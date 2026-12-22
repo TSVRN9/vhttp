@@ -7,6 +7,10 @@
 //! The statements of the claims stay `pipeline::report_sound`'s, `e9::e9_report_sound` and `taint::taint_sound`: a line of
 //! a report is one of the lines those speak of (`lemma_line`), and names the root it is read for (`lemma_root`,
 //! `lemma_pass`, `lemma_bounded`: a path that holds a space is refused, since a line could then be read two ways).
+use crate::claim_text::{all_digits, full_x, has_space, pinned_total_x, texts_x, total_x};
+#[cfg(verus_keep_ghost)]
+use crate::claim_text::{full, nosp, pinned_total, texts, total};
+pub use crate::claim_text::verdict;
 use crate::e9_run::e9_pipeline;
 #[cfg(verus_keep_ghost)]
 use crate::e9::e9_report_sound;
@@ -21,9 +25,9 @@ use crate::mir::MirCrate;
 use crate::pipeline::{cat, pipeline, Mode};
 #[cfg(verus_keep_ghost)]
 use crate::pipeline::{bounded_ok, cost_mir, decl_once, line_ok, pass_ok, pass_panic_line, pass_steps_line, report_sound, root_ok};
-use crate::policy::{has_exec, parse_manifests, split_exec, starts_pub, sub, words_exec};
+use crate::policy::{ents_exec, has_bytes, has_exec, parse_manifests, split_exec, starts_pub, sub, words_exec};
 #[cfg(verus_keep_ghost)]
-use crate::policy::{all_ents, cpol, has, paths_of, policy_of, split, split_from, starts, upto, words_from, Policy};
+use crate::policy::{all_ents, cpol, distinct, has, paths_of, policy_of, split, split_from, starts, upto, words_from, Policy};
 #[cfg(verus_keep_ghost)]
 use crate::rel::{root_of, views};
 #[cfg(verus_keep_ghost)]
@@ -86,6 +90,19 @@ pub open spec fn read_name(root: Seq<u8>, out: Seq<u8>, i: int) -> Seq<u8> {
     else if i < ND + 12 { root + b"/tools/ct-driver/"@ + text_name(i - ND) }
     else { out + b"/"@ + text_name(i - ND) }
 }
+
+/// Report `q`'s file under `CT_OUT`: 15 is E9's, 16 the secret-reach check's.
+pub open spec fn out_name(q: int) -> Seq<u8> {
+    if q == 0 { b"/crypto/selftest-crypto.txt"@ } else if q == 1 { b"/parsers/selftest-wire.txt"@ } else if q == 2 { b"/parsers/selftest-h3.txt"@ }
+    else if q == 3 { b"/parsers/selftest-quic.txt"@ } else if q == 4 { b"/glue/selftest-tls.txt"@ } else if q == 5 { b"/glue/selftest-quictls.txt"@ }
+    else if q == 6 { b"/glue/selftest-loader.txt"@ } else if q == 7 { b"/parsers/cost-wire.txt"@ } else if q == 8 { b"/parsers/cost-h3.txt"@ }
+    else if q == 9 { b"/parsers/cost-quic.txt"@ } else if q == 10 { b"/crypto/report-crypto.txt"@ } else if q == 11 { b"/glue/report-tls.txt"@ }
+    else if q == 12 { b"/glue/report-quictls.txt"@ } else if q == 13 { b"/glue/report-quic.txt"@ } else if q == 14 { b"/glue/report-loader.txt"@ }
+    else if q == 15 { b"/shipped/e9.txt"@ } else { b"/taint.txt"@ }
+}
+
+/// The files `claim <root> <out>` writes, in order.
+pub open spec fn writes_spec(out: Seq<u8>) -> Seq<Seq<u8>> { Seq::new((NR + 2) as nat, |q: int| out + out_name(q)) }
 
 /// The files `claim <root> <out>` reads: the dumps, then the texts.
 pub open spec fn reads_spec(root: Seq<u8>, out: Seq<u8>) -> Seq<Seq<u8>> { Seq::new((ND + NT) as nat, |i: int| read_name(root, out, i)) }
@@ -198,10 +215,54 @@ pub open spec fn roots_ok(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, os: Seq<Seq<u8>>) -
     &&& forall|k: int| 0 <= k < roots_in(t[PM as int]).len() ==> glue_claimed(ds, t, os, #[trigger] roots_in(t[PM as int])[k])
 }
 
-/// Every cost root the targets file predicts bounded is claimed.
+/// Manifest `m` holds only lines of kind `kind` (comments and blank lines aside).
+pub open spec fn only(m: Seq<u8>, kind: Seq<u8>) -> bool { forall|k: int| 0 <= k < all_ents(seq![m]).len() ==> (#[trigger] all_ents(seq![m])[k])[0] == kind }
+
+/// The targets file's cost roots.
+pub open spec fn cost_roots(t: Seq<Seq<u8>>) -> Seq<Seq<u8>> { paths_of(all_ents(seq![t[TARGETS as int]]), b"cost-root"@) }
+
+/// Line `l` of cost report `q` bounds a cost root of the targets file, whose bound holds and which has a completing vector.
+#[verifier::opaque]
+pub open spec fn line_covered(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, os: Seq<Seq<u8>>, q: int, l: Seq<u8>) -> bool {
+    exists|p: Seq<u8>| cost_roots(t).contains(p) && starts(l, bounded_pre(p)) && #[trigger] cost_claimed(ds, t, os, q, p)
+}
+
+/// **Coverage**: every `bounded` line of the cost reports is covered.
+pub open spec fn bounds_covered(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, os: Seq<Seq<u8>>) -> bool {
+    forall|q: int, k: int| 7 <= q < 10 && 0 <= k < lines_of(os[q]).len() && starts(#[trigger] lines_of(os[q])[k], b"bounded "@)
+        ==> line_covered(ds, t, os, q, lines_of(os[q])[k])
+}
+
+pub open spec fn none_pre(p: Seq<u8>) -> Seq<u8> { b"none "@ + p + b" "@ }
+
+/// How many verdicts (`bounded`, `none`) of `p` reports `7..q` hold, one per report and kind.
+pub open spec fn verdicts(os: Seq<Seq<u8>>, p: Seq<u8>, q: int) -> nat
+    decreases q,
+{
+    if q <= 7 { 0 } else {
+        verdicts(os, p, q - 1) + if none_starts(lines_of(os[q - 1]), bounded_pre(p)) { 0nat } else { 1 }
+            + if none_starts(lines_of(os[q - 1]), none_pre(p)) { 0nat } else { 1 }
+    }
+}
+
+/// The pre-registered denominator: 36, and 9b3's sort_ids_w.
+pub const COST_ROOTS: usize = 37;
+
+/// The cost claims: the targets file holds the pre-registered number of cost roots and no other line (the selftests do not
+/// read it, so a policy line in it would make the coverage join compare two policies); each has one verdict; every one it
+/// predicts bounded is claimed; every bounded line is covered; and the verdicts are `expected-cost.txt`'s.
 pub open spec fn costs_ok(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, os: Seq<Seq<u8>>) -> bool {
-    forall|k: int, p: Seq<u8>| 0 <= k < split(t[TARGETS as int], 10u8).len() && #[trigger] predicts(split(t[TARGETS as int], 10u8)[k], p)
+    &&& only(t[TARGETS as int], b"cost-root"@) && cost_roots(t).len() == COST_ROOTS
+    &&& forall|k: int| 0 <= k < cost_roots(t).len() ==> verdicts(os, #[trigger] cost_roots(t)[k], 10) == 1
+    &&& forall|k: int, p: Seq<u8>| 0 <= k < split(t[TARGETS as int], 10u8).len() && #[trigger] predicts(split(t[TARGETS as int], 10u8)[k], p)
         ==> some_cost(ds, t, os, p)
+    &&& bounds_covered(ds, t, os)
+    &&& cost_pinned(t, os)
+}
+
+/// The cost reports' lines, as `expected-cost.txt` writes a verdict (`claim_text::verdict_spec`), are its lines in some order.
+pub open spec fn cost_pinned(t: Seq<Seq<u8>>, os: Seq<Seq<u8>>) -> bool {
+    full(lines_of(t[COST_PIN as int])).to_multiset() == (texts(lines_of(os[7])) + texts(lines_of(os[8])) + texts(lines_of(os[9]))).to_multiset()
 }
 
 // ------------------------------------------------------------------ the pins
@@ -229,10 +290,18 @@ pub open spec fn all_start(ls: Seq<Seq<u8>>, p: Seq<u8>) -> bool { forall|k: int
 
 pub open spec fn lines_of(b: Seq<u8>) -> Seq<Seq<u8>> { split(b, 10u8) }
 
-/// Selftest `q`: every vector passes, with the steps `expected-steps.txt` pins for its crate, in order.
+/// Selftest `q`: every vector passes, with the steps `expected-steps.txt` pins for its crate, in order; they total
+/// `step-budget.txt`'s number; and there is one line per vector of the crate in `selftest.txt`.
 pub open spec fn steps_pinned(t: Seq<Seq<u8>>, os: Seq<Seq<u8>>, q: int) -> bool {
-    all_start(lines_of(os[q]), b"pass "@)
-        && keep(lines_of(os[q]), b"pass "@) == strip(lines_of(t[STEPS as int]), dump_name(dq(q)) + b" "@)
+    steps_ok(dump_name(dq(q)), lines_of(os[q]), t[STEPS as int], t[BUDGET as int], t[VECTORS as int])
+}
+
+pub open spec fn steps_ok(c: Seq<u8>, ls: Seq<Seq<u8>>, steps: Seq<u8>, budget: Seq<u8>, vectors: Seq<u8>) -> bool {
+    let got = keep(ls, b"pass "@);
+    &&& all_start(ls, b"pass "@)
+    &&& got == strip(lines_of(steps), c + b" "@)
+    &&& total(got) is Some && pinned_total(lines_of(budget), c, total(got)->Some_0)
+    &&& got.len() == keep(lines_of(vectors), c + b"::"@).len()
 }
 
 /// Check `q`: no reject, the `checked` lines as pinned, and no declassify site that crypto's report does not hold.
@@ -260,29 +329,54 @@ pub open spec fn e9_covers(ls: Seq<Seq<u8>>, c: Seq<u8>) -> bool {
 }
 
 /// E9 over the shipped dumps: the pinned lines are exactly the culprits, E9 is complete when only entries are pinned, and
-/// it covers every verified crate (os, the adapter, is E9's one exception, design §5.5).
+/// it covers every verified crate (os, the adapter, is E9's one exception, design §5.5), whose dumps it still reads.
 pub open spec fn e9_pinned(t: Seq<Seq<u8>>, out: Seq<u8>, all: bool) -> bool {
     let (ls, pin) = (lines_of(out), lines_of(t[E9_PIN as int]));
     &&& forall|k: int| 0 <= k < ls.len() && culprit(#[trigger] ls[k]) ==> pin.contains(ls[k])
     &&& forall|k: int| 0 <= k < pin.len() && (#[trigger] pin[k]).len() > 0 ==> ls.contains(pin[k])
-    &&& all_start(pin, b"e9-entry "@) ==> all
+    &&& all_start(pin, b"e9-entry "@) == all
     &&& forall|i: int| 1 <= i < ND && i != 5 ==> e9_covers(ls, #[trigger] dump_name(i))
+    &&& os_read(ls)
 }
 
-/// **What `claim` claims** of the dumps `ds` and texts `t`, `os` the reports it writes.
-pub open spec fn claim_ok(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, os: Seq<Seq<u8>>) -> bool {
-    &&& ds.len() == ND && t.len() == NT && os.len() == NR + 2
+/// `l` holds `p`.
+pub open spec fn within(l: Seq<u8>, p: Seq<u8>) -> bool { exists|j: int| 0 <= j <= l.len() - p.len() && #[trigger] l.subrange(j, j + p.len()) == p }
+
+/// E9 read os's dumps: a line about an `os::` instance, and `os::main`'s entry line.
+pub open spec fn os_read(ls: Seq<Seq<u8>>) -> bool {
+    (exists|k: int| 0 <= k < ls.len() && starts(#[trigger] ls[k], b"e9 "@) && within(ls[k], b"os::"@)) && !none_starts(ls, b"e9-entry os::main "@)
+}
+
+/// E9's run manifest is the reviewed one, which holds no `verus-args` line, and `verus-args` records after it.
+pub open spec fn run_manifest(man: Seq<u8>, run: Seq<u8>) -> bool {
+    none_starts(lines_of(man), b"verus-args"@) && starts(run, man) && all_start(lines_of(run.subrange(man.len() as int, run.len() as int)), b"verus-args "@)
+}
+
+/// The claims of reports `0..NR` (`os`).
+pub open spec fn runs_claimed(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, os: Seq<Seq<u8>>) -> bool {
     &&& forall|q: int| 0 <= q < NR ==> report_of(ds[dq(q)], mq(t, q), #[trigger] os[q])
     &&& roots_ok(ds, t, os) && costs_ok(ds, t, os)
     &&& forall|q: int| 0 <= q < 7 ==> #[trigger] steps_pinned(t, os, q)
     &&& forall|q: int| CHECK <= q < NR ==> #[trigger] labels_pinned(t, os, q)
+}
+
+/// **What `claim` claims** of the dumps `ds` and texts `t`, `os` the reports it writes. The two generated label files hold
+/// `label` lines only, so they can add no root, no policy and no declassify to the reviewed manifests.
+pub open spec fn claim_ok(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, os: Seq<Seq<u8>>) -> bool {
+    &&& ds.len() == ND && t.len() == NT && os.len() == NR + 2
+    &&& only(t[LAB_CRYPTO as int], b"label"@) && only(t[LAB_TLS as int], b"label"@)
+    &&& runs_claimed(ds, t, os.subrange(0, NR as int))
+    &&& run_manifest(t[E9_CRATES as int], t[E9_RUN as int])
     &&& exists|all: bool| #[trigger] e9_report_sound(ds, t[E9_RUN as int], os[15], all) && e9_pinned(t, os[15], all)
     &&& taint_sound(ds, t[TAINT as int], seq![t[CM as int], t[PM as int]], true)
 }
 
-/// `claim_ok` of the files read and the files written.
-pub open spec fn claimed(fs: Seq<Seq<u8>>, ws: Seq<(Vec<u8>, Vec<u8>)>) -> bool {
-    fs.len() == ND + NT && claim_ok(fs.subrange(0, ND as int), fs.subrange(ND as int, (ND + NT) as int), ws.map_values(|w: (Vec<u8>, Vec<u8>)| w.1@))
+/// `claim_ok` of the files read (`reads_spec`'s, in order) and the files written: report `q` goes to `out` + `out_name(q)`,
+/// each to a path of its own.
+pub open spec fn claimed(out: Seq<u8>, fs: Seq<Seq<u8>>, ws: Seq<(Vec<u8>, Vec<u8>)>) -> bool {
+    &&& fs.len() == ND + NT
+    &&& ws.map_values(|w: (Vec<u8>, Vec<u8>)| w.0@) == writes_spec(out) && distinct(writes_spec(out))
+    &&& claim_ok(fs.subrange(0, ND as int), fs.subrange(ND as int, (ND + NT) as int), ws.map_values(|w: (Vec<u8>, Vec<u8>)| w.1@))
 }
 
 // ------------------------------------------------------------------ a report's lines
@@ -363,9 +457,6 @@ proof fn lemma_line(d: Seq<u8>, ms: Seq<Seq<u8>>, out: Seq<u8>, x: Seq<u8>) -> (
     assert(line_ok(m, pol, lines[k], lines));
     (m, pol, lines)
 }
-
-/// `s` holds no space.
-pub open spec fn nosp(s: Seq<u8>) -> bool { forall|i: int| 0 <= i < s.len() ==> s[i] != 32u8 }
 
 /// The bytes of the literals the lemmas below read (`lits` checks them: the solver does not see a literal's bytes).
 pub open spec fn lits_ok() -> bool {
@@ -571,48 +662,6 @@ fn cat3(a: &[u8], b: &[u8], c: &[u8]) -> (r: Vec<u8>)
     e
 }
 
-fn has_space(s: &[u8], a: usize) -> (r: bool)
-    requires a <= s@.len(),
-    ensures !r ==> nosp(s@.subrange(a as int, s@.len() as int)),
-{
-    let mut i = a;
-    while i < s.len()
-        invariant a <= i <= s@.len(), forall|k: int| a <= k < i ==> s@[k] != 32u8,
-        decreases s.len() - i,
-    {
-        if s[i] == 32 { return true; }
-        i += 1;
-    }
-    false
-}
-
-fn all_digits(s: &[u8], a: usize) -> bool {
-    if a >= s.len() { return false; }
-    let mut i = a;
-    while i < s.len()
-        decreases s.len() - i,
-    {
-        if !(48 <= s[i] && s[i] <= 57) { return false; }
-        i += 1;
-    }
-    true
-}
-
-/// The number the digits of `s` from `a` on say, `None` past `u64`.
-fn number(s: &[u8], a: usize) -> Option<u64> {
-    if !all_digits(s, a) { return None; }
-    let mut n: u64 = 0;
-    let mut i = a;
-    while i < s.len()
-        decreases s.len() - i,
-    {
-        if s[i] < 48 { return None; }
-        n = n.checked_mul(10)?.checked_add((s[i] - 48) as u64)?;
-        i += 1;
-    }
-    Some(n)
-}
-
 fn ends_with(l: &Vec<u8>, p: &[u8]) -> (r: bool)
     ensures r == ends(l@, p@),
 {
@@ -621,7 +670,9 @@ fn ends_with(l: &Vec<u8>, p: &[u8]) -> (r: bool)
     bytes_eq(t.as_slice(), p)
 }
 
-fn holds(l: &Vec<u8>, p: &[u8]) -> bool {
+fn holds(l: &Vec<u8>, p: &[u8]) -> (r: bool)
+    ensures r ==> within(l@, p@),
+{
     if p.len() > l.len() { return false; }
     let mut j: usize = 0;
     while j <= l.len() - p.len()
@@ -714,14 +765,14 @@ fn same(what: &[u8], want: &Vec<Vec<u8>>, got: &Vec<Vec<u8>>) -> (r: Result<(), 
 }
 
 fn first_start(ls: &Vec<Vec<u8>>, p: &[u8]) -> (r: Option<usize>)
-    ensures r is None ==> none_starts(views(ls@), p@), r matches Some(k) ==> k < ls@.len() && starts(ls@[k as int]@, p@),
+    ensures r is None <==> none_starts(views(ls@), p@), r matches Some(k) ==> k < ls@.len() && starts(ls@[k as int]@, p@),
 {
     let mut k: usize = 0;
     while k < ls.len()
         invariant k <= ls@.len(), forall|j: int| 0 <= j < k ==> !starts(#[trigger] views(ls@)[j], p@),
         decreases ls.len() - k,
     {
-        if starts_pub(&ls[k], p) { return Some(k); }
+        if starts_pub(&ls[k], p) { proof { assert(starts(views(ls@)[k as int], p@)); } return Some(k); }
         k += 1;
     }
     None
@@ -858,8 +909,10 @@ fn mq_x(t: &Vec<Vec<u8>>, q: usize) -> (r: Vec<Vec<u8>>)
     v
 }
 
-/// Report `q`'s file under `CT_OUT`.
-fn out_name(q: usize) -> &'static [u8] {
+
+pub fn out_name_x(q: usize) -> (r: &'static [u8])
+    ensures r@ == out_name(q as int),
+{
     match q {
         0 => b"/crypto/selftest-crypto.txt", 1 => b"/parsers/selftest-wire.txt", 2 => b"/parsers/selftest-h3.txt",
         3 => b"/parsers/selftest-quic.txt", 4 => b"/glue/selftest-tls.txt", 5 => b"/glue/selftest-quictls.txt",
@@ -1153,56 +1206,141 @@ fn some_cost_x(Ghost(ds): Ghost<Seq<Seq<u8>>>, Ghost(t): Ghost<Seq<Seq<u8>>>, rs
     false
 }
 
-/// The cost roots of the targets file, which may hold nothing else: the selftests do not read it, and a line that changed
-/// a run's call policy would make the coverage join compare two policies.
-fn targets_x(m: &Vec<u8>) -> Result<Vec<Vec<u8>>, Vec<u8>> {
+/// Whether manifest `m` holds only lines of kind `kind`.
+pub fn only_x(m: &Vec<u8>, kind: &[u8]) -> (r: bool)
+    ensures r ==> only(m@, kind@),
+{
+    let mut ms: Vec<Vec<u8>> = Vec::new();
+    ms.push(copy(m));
+    let (es, _) = ents_exec(&ms);
+    let ghost ev = es@.map_values(|e: Vec<Vec<u8>>| views(e@));
+    proof { assert(views(ms@) =~= seq![m@]); assert(ev == all_ents(seq![m@])); }
+    let mut k: usize = 0;
+    while k < es.len()
+        invariant k <= es@.len(), ev == es@.map_values(|e: Vec<Vec<u8>>| views(e@)), forall|i: int| 0 <= i < es@.len() ==> (#[trigger] es@[i])@.len() > 0,
+            forall|j: int| 0 <= j < k ==> (#[trigger] ev[j])[0] == kind@,
+        decreases es.len() - k,
+    {
+        proof { assert(es@[k as int]@.len() > 0); assert(ev[k as int] == views(es@[k as int]@)); }
+        if !bytes_eq(es[k][0].as_slice(), kind) { return false; }
+        k += 1;
+    }
+    true
+}
+
+/// The cost roots of the targets file.
+fn targets_x(m: &Vec<u8>) -> (r: Result<Vec<Vec<u8>>, Vec<u8>>)
+    ensures r matches Ok(v) ==> views(v@) == paths_of(all_ents(seq![m@]), b"cost-root"@) && v@.len() == COST_ROOTS && only(m@, b"cost-root"@),
+{
+    if !only_x(m, b"cost-root") { return Err(cat(b"cost-targets.txt holds a line that is not a cost-root line", b"")); }
     let mut ms: Vec<Vec<u8>> = Vec::new();
     ms.push(copy(m));
     let pol = parse_manifests(&ms)?;
-    if pol.roots.len() > 0 || pol.labels.len() > 0 || pol.internal_crates.len() > 0 || pol.translate_crates.len() > 0 || pol.declassify.len() > 0
-        || pol.ghost_unit.len() > 0 {
-        return Err(cat(b"cost-targets.txt holds a line that is not a cost-root line", b""));
-    }
-    // the pre-registered denominator: 36, and 9b3's sort_ids_w
-    if pol.cost_roots.len() != 37 { return Err(cat(b"cost targets: the pre-registered denominator is 37 roots", b"")); }
+    proof { assert(views(ms@) =~= seq![m@]); }
+    if pol.cost_roots.len() != COST_ROOTS { return Err(cat(b"cost targets: the pre-registered denominator is 37 roots", b"")); }
     Ok(pol.cost_roots)
 }
 
-/// Every one of `roots` has one verdict in the cost reports, every bounded one a vector that completes, and no `bounded`
-/// line names another path. The number bounded.
-fn verdicts_x(Ghost(ds): Ghost<Seq<Seq<u8>>>, Ghost(t): Ghost<Seq<Seq<u8>>>, rs: &Vec<Rep>, roots: &Vec<Vec<u8>>) -> (r: Result<usize, Vec<u8>>)
-    requires runs_ok(ds, t, rs@), rs@.len() >= NR, lits_ok(),
+/// Whether one verdict of the cost reports is `p`'s, and whether it is `bounded`.
+fn verdicts_x(rs: &Vec<Rep>, p: &Vec<u8>) -> (r: (bool, bool))
+    requires rs@.len() >= NR, forall|q: int| 0 <= q < rs@.len() ==> rep_wf(#[trigger] rs@[q]),
+    ensures r.0 ==> verdicts(outs(rs@), p@, 10) == 1,
+{
+    let (none, bounded) = (cat3(b"none ", p.as_slice(), b" "), cat3(b"bounded ", p.as_slice(), b" deg="));
+    let ghost os = outs(rs@);
+    let mut q: usize = 7;
+    let mut seen: usize = 0;
+    let mut hit = false;
+    while q < 10
+        invariant 7 <= q <= 10, seen <= 2 * (q - 7), rs@.len() >= NR, forall|z: int| 0 <= z < rs@.len() ==> rep_wf(#[trigger] rs@[z]),
+            os == outs(rs@), none@ == none_pre(p@), bounded@ == bounded_pre(p@), seen == verdicts(os, p@, q as int),
+        decreases 10 - q,
+    {
+        proof { assert(rep_wf(rs@[q as int])); assert(os[q as int] == rs@[q as int].out@); }
+        if first_start(&rs[q].ls, bounded.as_slice()).is_some() { hit = true; seen += 1; }
+        if first_start(&rs[q].ls, none.as_slice()).is_some() { seen += 1; }
+        q += 1;
+    }
+    (seen == 1, hit)
+}
+
+/// Every one of `roots` has one verdict. The number bounded.
+fn one_each(rs: &Vec<Rep>, roots: &Vec<Vec<u8>>) -> (r: Result<usize, Vec<u8>>)
+    requires rs@.len() >= NR, forall|q: int| 0 <= q < rs@.len() ==> rep_wf(#[trigger] rs@[q]),
+    ensures r is Ok ==> forall|k: int| 0 <= k < roots@.len() ==> verdicts(outs(rs@), #[trigger] views(roots@)[k], 10) == 1,
 {
     let mut n: usize = 0;
     let mut k: usize = 0;
     while k < roots.len()
-        invariant n <= k <= roots@.len(), runs_ok(ds, t, rs@), rs@.len() >= NR, lits_ok(),
+        invariant n <= k <= roots@.len(), rs@.len() >= NR, forall|q: int| 0 <= q < rs@.len() ==> rep_wf(#[trigger] rs@[q]),
+            forall|j: int| 0 <= j < k ==> verdicts(outs(rs@), #[trigger] views(roots@)[j], 10) == 1,
         decreases roots.len() - k,
     {
-        let p = &roots[k];
-        if !nosp_x(p) { return Err(cat(b"coverage: a cost root's path holds a space: ", p.as_slice())); }
-        let (none, bounded) = (cat3(b"none ", p.as_slice(), b" "), cat3(b"bounded ", p.as_slice(), b" deg="));
-        let mut q: usize = 7;
-        let mut seen: usize = 0;
-        let mut hit = false;
-        while q < 10
-            invariant 7 <= q <= 10, seen <= 2 * (q - 7), rs@.len() >= NR,
-            decreases 10 - q,
-        {
-            if first_start(&rs[q].ls, bounded.as_slice()).is_some() { hit = true; seen += 1; }
-            if first_start(&rs[q].ls, none.as_slice()).is_some() { seen += 1; }
-            q += 1;
-        }
-        if seen != 1 { return Err(cat(b"cost-root without exactly one verdict: ", p.as_slice())); }
-        if hit {
-            if !some_cost_x(Ghost(ds), Ghost(t), rs, p) { return Err(cat(b"coverage parsers: no vector completes for cost root ", p.as_slice())); }
-            n += 1;
-        }
+        let (one, hit) = verdicts_x(rs, &roots[k]);
+        if !one { return Err(cat(b"cost-root without exactly one verdict: ", roots[k].as_slice())); }
+        if hit { n += 1; }
         k += 1;
     }
-    let c = (count(&rs[7].ls, b"bounded "), count(&rs[8].ls, b"bounded "), count(&rs[9].ls, b"bounded "));
-    if c.0 > n || c.1 > n - c.0 || c.2 != n - c.0 - c.1 { return Err(cat(b"coverage: a bounded line names no cost root of cost-targets.txt", b"")); }
     Ok(n)
+}
+
+/// `bounded` line `l` of cost report `q` is covered.
+fn cover_line(Ghost(ds): Ghost<Seq<Seq<u8>>>, Ghost(t): Ghost<Seq<Seq<u8>>>, rs: &Vec<Rep>, roots: &Vec<Vec<u8>>, q: usize, l: &Vec<u8>) -> (r: Result<(), Vec<u8>>)
+    requires runs_ok(ds, t, rs@), rs@.len() >= NR, lits_ok(), 7 <= q < 10, views(roots@) == cost_roots(t),
+    ensures r is Ok ==> line_covered(ds, t, outs(rs@), q as int, l@),
+{
+    let ws = words_exec(l.as_slice());
+    if ws.len() < 2 { return Err(cat(b"coverage: a bounded line names no path: ", l.as_slice())); }
+    let p = &ws[1];
+    let pre = cat3(b"bounded ", p.as_slice(), b" deg=");
+    if !has_line(roots, p.as_slice()) || !nosp_x(p) || !starts_pub(l, pre.as_slice()) {
+        return Err(cat(b"coverage: a bounded line names no cost root of cost-targets.txt: ", l.as_slice()));
+    }
+    if cost_x(Ghost(ds), Ghost(t), rs, q, p) != 0 { return Err(cat(b"coverage parsers: no vector completes for cost root ", p.as_slice())); }
+    proof {
+        reveal(line_covered);
+        assert(cost_claimed(ds, t, outs(rs@), q as int, p@));
+        assert(cost_roots(t).contains(p@) && starts(l@, bounded_pre(p@)));
+    }
+    Ok(())
+}
+
+/// Every `bounded` line of cost report `q` is covered.
+fn cover_report(Ghost(ds): Ghost<Seq<Seq<u8>>>, Ghost(t): Ghost<Seq<Seq<u8>>>, rs: &Vec<Rep>, roots: &Vec<Vec<u8>>, q: usize) -> (r: Result<(), Vec<u8>>)
+    requires runs_ok(ds, t, rs@), rs@.len() >= NR, lits_ok(), 7 <= q < 10, views(roots@) == cost_roots(t),
+    ensures r is Ok ==> forall|k: int| 0 <= k < lines_of(outs(rs@)[q as int]).len() && starts(#[trigger] lines_of(outs(rs@)[q as int])[k], b"bounded "@)
+        ==> line_covered(ds, t, outs(rs@), q as int, lines_of(outs(rs@)[q as int])[k]),
+{
+    let ls = &rs[q].ls;
+    let ghost lv = lines_of(outs(rs@)[q as int]);
+    proof { assert(rep_wf(rs@[q as int])); assert(outs(rs@)[q as int] == rs@[q as int].out@); assert(lv == views(ls@)); }
+    let mut k: usize = 0;
+    while k < ls.len()
+        invariant k <= ls@.len(), lv == views(ls@), runs_ok(ds, t, rs@), rs@.len() >= NR, lits_ok(), 7 <= q < 10, views(roots@) == cost_roots(t),
+            forall|j: int| 0 <= j < k && starts(#[trigger] lv[j], b"bounded "@) ==> line_covered(ds, t, outs(rs@), q as int, lv[j]),
+        decreases ls.len() - k,
+    {
+        proof { assert(lv[k as int] == ls@[k as int]@); }
+        if starts_pub(&ls[k], b"bounded ") { cover_line(Ghost(ds), Ghost(t), rs, roots, q, &ls[k])?; }
+        k += 1;
+    }
+    Ok(())
+}
+
+/// The verdicts equal `expected-cost.txt`'s.
+fn cost_pins(t: &Vec<Vec<u8>>, rs: &Vec<Rep>) -> (r: Result<(), Vec<u8>>)
+    requires t@.len() == NT, rs@.len() >= NR, forall|q: int| 0 <= q < rs@.len() ==> rep_wf(#[trigger] rs@[q]),
+    ensures r is Ok ==> cost_pinned(views(t@), outs(rs@)),
+{
+    let ghost os = outs(rs@);
+    proof {
+        assert(rep_wf(rs@[7]) && rep_wf(rs@[8]) && rep_wf(rs@[9]));
+        assert(os[7] == rs@[7].out@ && os[8] == rs@[8].out@ && os[9] == rs@[9].out@);
+        assert(views(t@)[COST_PIN as int] == t@[COST_PIN as int]@);
+    }
+    let got = texts_x(&rs[7].ls, &rs[8].ls, &rs[9].ls);
+    let want = full_x(&split_exec(t[COST_PIN].as_slice(), 10u8));
+    same(b"cost verdicts, tools/ct-driver/expected-cost.txt", &want, &got)
 }
 
 fn predicted_ok(Ghost(ds): Ghost<Seq<Seq<u8>>>, Ghost(t): Ghost<Seq<Seq<u8>>>, rs: &Vec<Rep>, ps: &Vec<Vec<u8>>) -> (r: Result<(), Vec<u8>>)
@@ -1221,29 +1359,6 @@ fn predicted_ok(Ghost(ds): Ghost<Seq<Seq<u8>>>, Ghost(t): Ghost<Seq<Seq<u8>>>, r
     Ok(())
 }
 
-/// The cost reports' lines as `expected-cost.txt` pins them, sorted.
-fn cost_lines(rs: &Vec<Rep>) -> Vec<Vec<u8>>
-    requires rs@.len() >= NR,
-{
-    let mut got: Vec<Vec<u8>> = Vec::new();
-    let mut q: usize = 7;
-    while q < 10
-        invariant rs@.len() >= NR,
-        decreases 10 - q,
-    {
-        let ls = &rs[q].ls;
-        let mut k: usize = 0;
-        while k < ls.len()
-            decreases ls.len() - k,
-        {
-            if ls[k].len() > 0 { insert(&mut got, verdict(&ls[k])); }
-            k += 1;
-        }
-        q += 1;
-    }
-    got
-}
-
 /// Every cost root has a verdict; a bounded one has a vector that completes; every one the targets file predicts is
 /// bounded; the verdicts equal `expected-cost.txt`. The counts: bounded, all.
 fn cover_costs(ds: Ghost<Seq<Seq<u8>>>, t: &Vec<Vec<u8>>, rs: &Vec<Rep>) -> (r: Result<(usize, usize), Vec<u8>>)
@@ -1253,12 +1368,14 @@ fn cover_costs(ds: Ghost<Seq<Seq<u8>>>, t: &Vec<Vec<u8>>, rs: &Vec<Rep>) -> (r: 
     let ghost tv = views(t@);
     proof { assert(tv[TARGETS as int] == t@[TARGETS as int]@ && t@.len() == NT); }
     let roots = targets_x(&t[TARGETS])?;
-    let n = verdicts_x(ds, Ghost(tv), rs, &roots)?;
+    let n = one_each(rs, &roots)?;
+    cover_report(ds, Ghost(tv), rs, &roots, 7)?;
+    cover_report(ds, Ghost(tv), rs, &roots, 8)?;
+    cover_report(ds, Ghost(tv), rs, &roots, 9)?;
+    cost_pins(t, rs)?;
     let tl = split_exec(t[TARGETS].as_slice(), 10u8);
     let ps = predicted_x(&tl);
     predicted_ok(ds, Ghost(tv), rs, &ps)?;
-    let want = nonempty(&split_exec(t[COST_PIN].as_slice(), 10u8));
-    same(b"cost verdicts, tools/ct-driver/expected-cost.txt", &want, &cost_lines(rs))?;
     proof {
         let sl = split(tv[TARGETS as int], 10u8);
         assert(views(tl@) == sl && tl@.len() == sl.len());
@@ -1271,165 +1388,36 @@ fn cover_costs(ds: Ghost<Seq<Seq<u8>>>, t: &Vec<Vec<u8>>, rs: &Vec<Rep>) -> (r: 
     Ok((n, roots.len()))
 }
 
-// ------------------------------------------------------------------ exec: the pinned verdicts' text (no claim: a regression pin)
-
-fn nonempty(ls: &Vec<Vec<u8>>) -> Vec<Vec<u8>> {
-    let mut out: Vec<Vec<u8>> = Vec::new();
-    let mut k: usize = 0;
-    while k < ls.len()
-        decreases ls.len() - k,
-    {
-        if ls[k].len() > 0 { out.push(copy(&ls[k])); }
-        k += 1;
-    }
-    out
-}
-
-fn less(a: &Vec<u8>, b: &Vec<u8>) -> bool {
-    let mut i: usize = 0;
-    while i < a.len() && i < b.len()
-        decreases a.len() - i,
-    {
-        if a[i] != b[i] { return a[i] < b[i]; }
-        i += 1;
-    }
-    a.len() < b.len()
-}
-
-/// Inserts `x` into the sorted `v` (bytewise).
-fn insert(v: &mut Vec<Vec<u8>>, x: Vec<u8>) {
-    let mut k: usize = 0;
-    while k < v.len() && less(&v[k], &x)
-        invariant k <= v@.len(),
-        decreases v.len() - k,
-    {
-        k += 1;
-    }
-    v.insert(k, x);
-}
-
-/// `w` without a trailing `(<digits>)`.
-fn no_index(w: &Vec<u8>) -> Vec<u8> {
-    let n = w.len();
-    if n < 3 || w[n - 1] != 41 { return copy(w); }
-    let mut i: usize = n - 1;
-    while i > 0 && 48 <= w[i - 1] && w[i - 1] <= 57
-        invariant i <= n - 1, n == w@.len(),
-        decreases i,
-    {
-        i -= 1;
-    }
-    if i == 0 || i == n - 1 || w[i - 1] != 40 { return copy(w); }
-    sub(w.as_slice(), 0, i - 1)
-}
-
-/// Monomial `w`'s atoms: `w` without its coefficient, `None` for a constant.
-fn atoms(w: &Vec<u8>) -> Option<Vec<u8>> {
-    let mut i: usize = 0;
-    while i < w.len() && 48 <= w[i] && w[i] <= 57
-        invariant i <= w@.len(),
-        decreases w.len() - i,
-    {
-        i += 1;
-    }
-    if i == w.len() { return None; }
-    if i > 0 && w[i] == 42 { Some(sub(w.as_slice(), i + 1, w.len())) } else { Some(copy(w)) }
-}
-
-/// A cost line as `expected-cost.txt` pins it: `bounded <path> deg=<d>` and its non-constant monomials' atoms, without
-/// coefficients; `none <path> <Why>` without a first error's text or an index into the closure's own numbering.
-pub fn verdict(l: &Vec<u8>) -> Vec<u8> {
-    let ws = words_exec(l.as_slice());
-    if ws.len() < 3 { return copy(l); }
-    let bounded = bytes_eq(ws[0].as_slice(), b"bounded");
-    if !bounded && !bytes_eq(ws[0].as_slice(), b"none") { return copy(l); }
-    let a = cat3(ws[0].as_slice(), b" ", ws[1].as_slice());
-    let w2 = if bounded { copy(&ws[2]) } else { no_index(&ws[2]) };
-    let mut out = cat3(a.as_slice(), b" ", w2.as_slice());
-    if bounded {
-        // deg=<d> steps <= <mono> + <mono> ..; a `sat(a - b)` atom holds spaces, so cut at ` + `
-        let mut k: usize = 5;
-        let mut mono: Vec<u8> = Vec::new();
-        while k <= ws.len()
-            invariant 5 <= k, ws@.len() >= 3,
-            decreases ws.len() + 1 - k,
-        {
-            if k == ws.len() || bytes_eq(ws[k].as_slice(), b"+") {
-                if let Some(x) = atoms(&mono) { put(&mut out, b" "); put(&mut out, x.as_slice()); }
-                mono = Vec::new();
-            } else {
-                if mono.len() > 0 { put(&mut mono, b" "); }
-                put(&mut mono, ws[k].as_slice());
-            }
-            if k == ws.len() { break; }
-            k += 1;
-        }
-    } else if !bytes_eq(ws[2].as_slice(), b"Unsupported") && !bytes_eq(ws[2].as_slice(), b"Unresolved") {
-        let mut k: usize = 3;
-        while k < ws.len()
-            decreases ws.len() - k,
-        {
-            put(&mut out, b" ");
-            put(&mut out, ws[k].as_slice());
-            k += 1;
-        }
-    }
-    out
-}
-
 // ------------------------------------------------------------------ exec: the pins
 
-/// Selftest `ls` of run `c`: every vector passes with the steps pinned for it, the total is `step-budget.txt`'s, and there is
-/// one line per vector of the crate. The number of vectors.
+/// Selftest `ls` of run `c` against its pins (`steps_ok`). The number of vectors.
 pub fn steps_x(c: &[u8], ls: &Vec<Vec<u8>>, steps: &Vec<u8>, budget: &Vec<u8>, vectors: &Vec<u8>) -> (r: Result<usize, Vec<u8>>)
-    ensures r is Ok ==> all_start(views(ls@), b"pass "@) && keep(views(ls@), b"pass "@) == strip(lines_of(steps@), c@ + b" "@),
+    ensures r is Ok ==> steps_ok(c@, views(ls@), steps@, budget@, vectors@),
 {
-    let what = cat3(b"selftest ", c, b"");
+    let what = cat(b"selftest ", c);
     if let Some(k) = first_other(ls, b"pass ") { return Err(cat3(what.as_slice(), b": a vector failed: ", ls[k].as_slice())); }
-    let pc = cat(c, b" ");
-    let pre = cat3(c, b" ", b"");
-    proof { assert(pre@ =~= c@ + b" "@); }
+    let (pre, vp) = (cat3(c, b" ", b""), cat3(c, b"::", b""));
     let want = strip_x(&split_exec(steps.as_slice(), 10u8), pre.as_slice());
     if want.len() == 0 { return Err(cat(what.as_slice(), b": expected-steps.txt has no line of this run")); }
     let got = keep_x(ls, b"pass ");
     let w = cat(what.as_slice(), b", tools/ct-driver/expected-steps.txt");
     same(w.as_slice(), &want, &got)?;
-    let mut sum: u64 = 0;
-    let mut k: usize = 0;
-    while k < got.len()
-        decreases got.len() - k,
-    {
-        let ws = split_exec(got[k].as_slice(), 32u8);
-        if ws.len() != 3 { return Err(cat3(what.as_slice(), b": a pass line is not 3 fields: ", got[k].as_slice())); }
-        if starts_pub(&ws[2], b"steps=") && ws[2].len() > 6 {
-            sum = match number(ws[2].as_slice(), 6) {
-                Some(n) => match sum.checked_add(n) { Some(s) => s, None => { return Err(cat(what.as_slice(), b": the steps overflow")); } },
-                None => { return Err(cat3(what.as_slice(), b": malformed pass line: ", got[k].as_slice())); },
-            };
-        } else if !bytes_eq(ws[2].as_slice(), b"panic") {
-            return Err(cat3(what.as_slice(), b": malformed pass line: ", got[k].as_slice()));
-        }
-        k += 1;
+    let sum = match total_x(&got) { Ok(n) => n, Err(l) => { return Err(cat3(what.as_slice(), b": malformed pass line, or the steps overflow: ", l.as_slice())); } };
+    if !pinned_total_x(&split_exec(budget.as_slice(), 10u8), c, sum) {
+        let d = dec(sum);
+        return Err(cat3(what.as_slice(), b": step-budget.txt does not pin this run's total, which is ", d.as_slice()));
     }
-    let bl = split_exec(budget.as_slice(), 10u8);
-    let mut pin: Option<u64> = None;
-    let mut k: usize = 0;
-    while k < bl.len()
-        decreases bl.len() - k,
-    {
-        let ws = words_exec(bl[k].as_slice());
-        if ws.len() == 2 && bytes_eq(ws[0].as_slice(), c) { pin = number(ws[1].as_slice(), 0); }
-        k += 1;
+    let vs = keep_x(&split_exec(vectors.as_slice(), 10u8), vp.as_slice());
+    proof {
+        assert(views(vs@).len() == vs@.len() && views(got@).len() == got@.len());
+        assert(pre@ =~= c@ + b" "@ && vp@ =~= c@ + b"::"@);
+        assert(views(got@) == keep(views(ls@), b"pass "@));
+        assert(views(got@) == strip(lines_of(steps@), c@ + b" "@));
+        assert(pinned_total(lines_of(budget@), c@, sum as nat));
+        assert(views(vs@) == keep(lines_of(vectors@), c@ + b"::"@));
     }
-    let d = dec(sum);
-    match pin {
-        None => { return Err(cat(what.as_slice(), b": step-budget.txt has no '<run> <steps>' line of this run")); },
-        Some(n) => if n != sum { return Err(cat3(what.as_slice(), b": the total is not step-budget.txt's: ", d.as_slice())); },
-    }
-    let vp = cat(c, b"::");
-    let nv = count(&split_exec(vectors.as_slice(), 10u8), vp.as_slice());
-    if nv != got.len() || pc.len() == 0 { return Err(cat(what.as_slice(), b": not one pass line per vector of selftest.txt")); }
-    Ok(nv)
+    if vs.len() != got.len() { return Err(cat(what.as_slice(), b": not one pass line per vector of selftest.txt")); }
+    Ok(got.len())
 }
 
 /// A CT check's lines `ls` against its pin `want`: no reject, the `checked` lines as pinned, and no declassify site that
@@ -1523,7 +1511,7 @@ pub fn e9_pins_x(ls: &Vec<Vec<u8>>, pin: &Vec<Vec<u8>>, all: bool) -> (r: Result
         let (l, p) = (views(ls@), views(pin@));
         &&& forall|k: int| 0 <= k < l.len() && culprit(#[trigger] l[k]) ==> p.contains(l[k])
         &&& forall|k: int| 0 <= k < p.len() && (#[trigger] p[k]).len() > 0 ==> l.contains(p[k])
-        &&& all_start(p, b"e9-entry "@) ==> all
+        &&& all_start(p, b"e9-entry "@) == all
         &&& forall|i: int| 1 <= i < ND && i != 5 ==> e9_covers(l, #[trigger] dump_name(i))
     },
 {
@@ -1559,14 +1547,16 @@ pub fn e9_pins_x(ls: &Vec<Vec<u8>>, pin: &Vec<Vec<u8>>, all: bool) -> (r: Result
     Ok(())
 }
 
-/// E9 still reads os's dumps: a line about an `os::` instance, and `os::main`'s entry line.
-fn os_seen(ls: &Vec<Vec<u8>>) -> bool {
+pub fn os_seen(ls: &Vec<Vec<u8>>) -> (r: bool)
+    ensures r ==> os_read(views(ls@)),
+{
     let mut k: usize = 0;
     let mut a = false;
     while k < ls.len()
+        invariant a ==> exists|j: int| 0 <= j < views(ls@).len() && starts(#[trigger] views(ls@)[j], b"e9 "@) && within(views(ls@)[j], b"os::"@),
         decreases ls.len() - k,
     {
-        if starts_pub(&ls[k], b"e9 ") && holds(&ls[k], b"os::") { a = true; }
+        if starts_pub(&ls[k], b"e9 ") && holds(&ls[k], b"os::") { proof { assert(views(ls@)[k as int] == ls@[k as int]@); } a = true; }
         k += 1;
     }
     a && first_start(ls, b"e9-entry os::main ").is_some()
@@ -1586,8 +1576,9 @@ fn count_ok(ls: &Vec<Vec<u8>>) -> usize {
     n
 }
 
-/// The run manifest is the checked-in one and `verus-args` records after it; the checked-in one holds none.
-fn e9_man(man: &Vec<u8>, run: &Vec<u8>) -> Result<(), Vec<u8>> {
+pub fn e9_man(man: &Vec<u8>, run: &Vec<u8>) -> (r: Result<(), Vec<u8>>)
+    ensures r is Ok ==> run_manifest(man@, run@),
+{
     if first_start(&split_exec(man.as_slice(), 10u8), b"verus-args").is_some() { return Err(cat(b"e9: tools/ct-driver/e9-crates.txt holds a verus-args line", b"")); }
     if !starts_pub(run, man.as_slice()) { return Err(cat(b"e9: the run manifest does not start with tools/ct-driver/e9-crates.txt", b"")); }
     let rest = sub(run.as_slice(), man.len(), run.len());
@@ -1603,6 +1594,7 @@ fn e9_x(ds: &Vec<Vec<u8>>, t: &Vec<Vec<u8>>, rs: &mut Vec<Rep>, say: &mut Vec<u8
         && outs(final(rs)@).subrange(0, NR as int) == outs(old(rs)@)
         && exists|all: bool| #[trigger] e9_report_sound(views(ds@), t@[E9_RUN as int]@, final(rs)@[15].out@, all)
             && e9_pinned(views(t@), final(rs)@[15].out@, all),
+        r is Ok ==> run_manifest(t@[E9_CRATES as int]@, t@[E9_RUN as int]@),
 {
     e9_man(&t[E9_CRATES], &t[E9_RUN])?;
     let (out, all) = e9_pipeline(ds, t[E9_RUN].as_slice())?;
@@ -1621,7 +1613,7 @@ fn e9_x(ds: &Vec<Vec<u8>>, t: &Vec<Vec<u8>>, rs: &mut Vec<Rep>, say: &mut Vec<u8
         assert(e9_pinned(views(t@), rs@[15].out@, all));
     }
     let n = dec(count_ok(&rs[NR].ls) as u64);
-    let c = dec(nonempty(&pin).len() as u64);
+    let c = dec(full_x(&pin).len() as u64);
     put(say, b"ct-check: e9 real tree "); put(say, n.as_slice()); put(say, b" roots ok, "); put(say, c.as_slice()); put(say, b" culprit lines (pinned)\n");
     Ok(())
 }
@@ -1649,7 +1641,7 @@ fn taint_x(ds: &Vec<Vec<u8>>, t: &Vec<Vec<u8>>, rs: &mut Vec<Rep>, say: &mut Vec
         }
         return Err(e);
     }
-    let full = nonempty(ls);
+    let full = full_x(ls);
     if full.len() > 0 {
         let l = &full[full.len() - 1];
         let s = if starts_pub(l, b"taint: ") && l.len() >= 7 { sub(l.as_slice(), 7, l.len()) } else { copy(l) };
@@ -1665,96 +1657,172 @@ fn say_n(say: &mut Vec<u8>, a: &[u8], n: usize, b: &[u8]) {
     put(say, a); put(say, d.as_slice()); put(say, b);
 }
 
-/// Decides every claim over dumps `ds` and texts `t`; `rs` takes the reports, `say` the summary.
-fn claim(ds: &Vec<Vec<u8>>, t: &Vec<Vec<u8>>, rs: &mut Vec<Rep>, say: &mut Vec<u8>) -> (r: Result<(), Vec<u8>>)
-    requires ds@.len() == ND, t@.len() == NT, old(rs)@.len() == 0,
-    ensures r is Ok ==> claim_ok(views(ds@), views(t@), outs(final(rs)@)),
+/// Makes reports `0..NR` and decides their claims.
+fn claim_runs(ds: &Vec<Vec<u8>>, t: &Vec<Vec<u8>>, rs: &mut Vec<Rep>, say: &mut Vec<u8>) -> (r: Result<(), Vec<u8>>)
+    requires ds@.len() == ND, t@.len() == NT, old(rs)@.len() == 0, lits_ok(),
+    ensures r is Ok ==> final(rs)@.len() == NR && runs_ok(views(ds@), views(t@), final(rs)@) && runs_claimed(views(ds@), views(t@), outs(final(rs)@)),
 {
     let ghost (dv, tv) = (views(ds@), views(t@));
-    if !lits() { return Err(cat(b"claim: literals", b"")); }
     runs(ds, t, rs)?;
-    let ghost o0 = outs(rs@);
     pins(Ghost(dv), t, rs, say)?;
     let (a, g) = cover_roots(Ghost(dv), t, rs)?;
     let (n, nt) = cover_costs(Ghost(dv), t, rs)?;
-    let ghost r0 = rs@;
+    say_runs(rs, say, a, g, n, nt);
+    proof {
+        let os = outs(rs@);
+        assert forall|q: int| 0 <= q < NR implies report_of(dv[dq(q)], mq(tv, q), #[trigger] os[q]) by { assert(os[q] == rs@[q].out@); }
+        assert(runs_claimed(dv, tv, os));
+    }
+    Ok(())
+}
+
+/// The summary lines of reports `0..NR`.
+fn say_runs(rs: &Vec<Rep>, say: &mut Vec<u8>, a: usize, g: usize, n: usize, nt: usize)
+    requires rs@.len() >= NR,
+{
     say_n(say, b"ct-check: cost ", n, b"/"); say_n(say, b"", nt, b" bounded\n");
     say_n(say, b"ct-check: crypto ok (", count(&rs[CHECK].ls, b"checked "), b" fns, ");
     say_n(say, b"", a, b" roots, "); say_n(say, b"", count(&rs[CHECK].ls, b"declassify "), b" declassify)\n");
     say_n(say, b"ct-check: glue ok (", g, b" roots: tls, quictls, quic, loader)\n");
     say_n(say, b"ct-check: done roots ", a, b"/"); say_n(say, b"", a, b", bounded "); say_n(say, b"", n, b"/"); say_n(say, b"", n, b", glue ");
     say_n(say, b"", g, b"/"); say_n(say, b"", g, b"\n");
+}
+
+/// The parts of `claim_ok`: `o0`, `o1`, `os` the reports after the runs, after E9 and at the end.
+proof fn lemma_claim(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, o0: Seq<Seq<u8>>, o1: Seq<Seq<u8>>, os: Seq<Seq<u8>>)
+    requires ds.len() == ND, t.len() == NT, o0.len() == NR, o1.len() == NR + 1, os.len() == NR + 2,
+        o1.subrange(0, NR as int) == o0, os.subrange(0, NR + 1) == o1, runs_claimed(ds, t, o0),
+        only(t[LAB_CRYPTO as int], b"label"@) && only(t[LAB_TLS as int], b"label"@),
+        run_manifest(t[E9_CRATES as int], t[E9_RUN as int]),
+        exists|all: bool| #[trigger] e9_report_sound(ds, t[E9_RUN as int], o1[15], all) && e9_pinned(t, o1[15], all),
+        taint_sound(ds, t[TAINT as int], seq![t[CM as int], t[PM as int]], true),
+    ensures claim_ok(ds, t, os),
+{
+    assert(os.subrange(0, NR as int) =~= os.subrange(0, NR + 1).subrange(0, NR as int));
+    assert(os[15] == os.subrange(0, NR + 1)[15]);
+}
+
+/// Decides every claim over dumps `ds` and texts `t`; `rs` takes the reports, `say` the summary.
+fn claim(ds: &Vec<Vec<u8>>, t: &Vec<Vec<u8>>, rs: &mut Vec<Rep>, say: &mut Vec<u8>) -> (r: Result<(), Vec<u8>>)
+    requires ds@.len() == ND, t@.len() == NT, old(rs)@.len() == 0,
+    ensures r is Ok ==> claim_ok(views(ds@), views(t@), outs(final(rs)@)),
+{
+    if !lits() { return Err(cat(b"claim: literals", b"")); }
+    if !only_x(&t[LAB_CRYPTO], b"label") || !only_x(&t[LAB_TLS], b"label") {
+        return Err(cat(b"glue: a generated label file holds a line that is not a label line", b""));
+    }
+    claim_runs(ds, t, rs, say)?;
+    let ghost o0 = outs(rs@);
     e9_x(ds, t, rs, say)?;
-    let ghost r1 = rs@;
+    let ghost o1 = outs(rs@);
+    proof { assert(o1[15] == rs@[15].out@); }
     taint_x(ds, t, rs, say)?;
     proof {
-        let os = outs(rs@);
-        assert forall|q: int| 0 <= q < NR implies #[trigger] os[q] == o0[q] by {
-            assert(outs(r1).subrange(0, NR as int)[q] == outs(r1)[q]);
-            assert(os.subrange(0, NR + 1)[q] == os[q]);
-        }
-        assert(os[15] == outs(r1)[15]) by { assert(os.subrange(0, NR + 1)[15] == os[15]); }
-        assert forall|q: int| 0 <= q < NR implies report_of(dv[dq(q)], mq(tv, q), #[trigger] os[q]) by { assert(o0[q] == r0[q].out@); }
-        assert(tv[E9_RUN as int] == t@[E9_RUN as int]@ && tv[TAINT as int] == t@[TAINT as int]@ && tv[CM as int] == t@[CM as int]@ && tv[PM as int] == t@[PM as int]@);
-        lemma_prefix(dv, tv, o0, os);
+        let tv = views(t@);
+        assert(tv.len() == NT && forall|i: int| 0 <= i < NT ==> tv[i] == t@[i]@);
+        lemma_claim(views(ds@), tv, o0, o1, outs(rs@));
     }
     Ok(())
 }
 
-/// The claims about reports `0..NR` read no later report.
-proof fn lemma_prefix(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, a: Seq<Seq<u8>>, b: Seq<Seq<u8>>)
-    requires a.len() == NR, b.len() >= NR, forall|q: int| 0 <= q < NR ==> #[trigger] b[q] == a[q],
-    ensures roots_ok(ds, t, a) ==> roots_ok(ds, t, b), costs_ok(ds, t, a) ==> costs_ok(ds, t, b),
-        forall|q: int| 0 <= q < 7 && steps_pinned(t, a, q) ==> #[trigger] steps_pinned(t, b, q),
-        forall|q: int| CHECK <= q < NR && labels_pinned(t, a, q) ==> #[trigger] labels_pinned(t, b, q),
+/// The paths of the reports under `out`, `None` if two are one.
+fn paths_x(out: &Vec<u8>) -> (r: Option<Vec<Vec<u8>>>)
+    ensures r matches Some(v) ==> views(v@) == writes_spec(out@) && distinct(writes_spec(out@)),
 {
-    assert forall|q: int, p: Seq<u8>| CHECK <= q < NR && #[trigger] root_claimed(ds, t, a, q, p) implies root_claimed(ds, t, b, q, p) by {
-        reveal(root_claimed);
-        assert(b[q] == a[q] && b[sq(q)] == a[sq(q)]);
+    let mut v: Vec<Vec<u8>> = Vec::new();
+    let mut q: usize = 0;
+    while q < NR + 2
+        invariant q <= NR + 2, v@.len() == q, forall|k: int| 0 <= k < q ==> (#[trigger] v@[k])@ == out@ + out_name(k),
+            forall|i: int, j: int| 0 <= i < j < q ==> v@[i]@ != v@[j]@,
+        decreases NR + 2 - q,
+    {
+        let p = cat3(out.as_slice(), out_name_x(q), b"");
+        proof { assert(p@ =~= out@ + out_name(q as int)); }
+        if has_bytes(&v, &p) { return None; }
+        let ghost o = v@;
+        v.push(p);
+        proof {
+            assert forall|k: int| 0 <= k < q + 1 implies (#[trigger] v@[k])@ == out@ + out_name(k) by { if k < q { assert(v@[k] == o[k]); } }
+            assert forall|i: int, j: int| 0 <= i < j < q + 1 implies v@[i]@ != v@[j]@ by { assert(v@[i] == o[i]); if j == q { assert(o[i]@ != p@); } }
+        }
+        q += 1;
     }
-    assert forall|q: int, p: Seq<u8>| 7 <= q < 10 && #[trigger] cost_claimed(ds, t, a, q, p) implies cost_claimed(ds, t, b, q, p) by {
-        reveal(cost_claimed);
-        assert(b[q] == a[q] && b[sq(q)] == a[sq(q)]);
+    proof {
+        assert(views(v@) =~= writes_spec(out@));
+        assert forall|i: int, j: int| 0 <= i < j < writes_spec(out@).len() implies writes_spec(out@)[i] != writes_spec(out@)[j] by {
+            assert(views(v@)[i] == v@[i]@ && views(v@)[j] == v@[j]@);
+        }
     }
-    assert forall|p: Seq<u8>| #[trigger] some_cost(ds, t, a, p) implies some_cost(ds, t, b, p) by {
-        reveal(some_cost);
-        let q = choose|q: int| 7 <= q < 10 && #[trigger] cost_claimed(ds, t, a, q, p);
-        assert(cost_claimed(ds, t, b, q, p));
+    Some(v)
+}
+
+proof fn lemma_len(ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, os: Seq<Seq<u8>>)
+    requires claim_ok(ds, t, os),
+    ensures os.len() == NR + 2,
+{
+}
+
+proof fn lemma_claimed(out: Seq<u8>, fs: Seq<Seq<u8>>, ds: Seq<Seq<u8>>, t: Seq<Seq<u8>>, os: Seq<Seq<u8>>, ws: Seq<(Vec<u8>, Vec<u8>)>)
+    requires fs.len() == ND + NT, ds == fs.subrange(0, ND as int), t == fs.subrange(ND as int, (ND + NT) as int), claim_ok(ds, t, os),
+        ws.map_values(|w: (Vec<u8>, Vec<u8>)| w.1@) == os, ws.map_values(|w: (Vec<u8>, Vec<u8>)| w.0@) == writes_spec(out),
+        distinct(writes_spec(out)),
+    ensures claimed(out, fs, ws),
+{
+}
+
+/// Report `q` at path `q`, as far as both go.
+fn files_x(paths: &Vec<Vec<u8>>, rs: &Vec<Rep>) -> (r: Vec<(Vec<u8>, Vec<u8>)>)
+    ensures paths@.len() == rs@.len() ==> r@.map_values(|w: (Vec<u8>, Vec<u8>)| w.0@) == views(paths@)
+        && r@.map_values(|w: (Vec<u8>, Vec<u8>)| w.1@) == outs(rs@),
+{
+    let mut writes: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut q: usize = 0;
+    while q < rs.len() && q < paths.len()
+        invariant q <= rs@.len(), q <= paths@.len(), writes@.len() == q,
+            forall|k: int| 0 <= k < q ==> (#[trigger] writes@[k]).1@ == rs@[k].out@ && writes@[k].0@ == paths@[k]@,
+        decreases rs.len() - q,
+    {
+        writes.push((copy(&paths[q]), copy(&rs[q].out)));
+        q += 1;
     }
-    assert forall|p: Seq<u8>| #[trigger] glue_claimed(ds, t, a, p) implies glue_claimed(ds, t, b, p) by {
-        reveal(glue_claimed);
-        let q = choose|q: int| 11 <= q < 15 && #[trigger] root_claimed(ds, t, a, q, p);
-        assert(root_claimed(ds, t, b, q, p));
+    proof {
+        if paths@.len() == rs@.len() {
+            assert(writes@.map_values(|w: (Vec<u8>, Vec<u8>)| w.0@) =~= views(paths@));
+            assert(writes@.map_values(|w: (Vec<u8>, Vec<u8>)| w.1@) =~= outs(rs@));
+        }
     }
+    writes
 }
 
 /// **`ct-front claim <root> <out>`**: `fs` holds the files `reads` names. Exit 0 only when `claimed`; the reports made are
 /// written either way.
 pub fn run_claim_cmd(out: &Vec<u8>, fs: Vec<Vec<u8>>) -> (o: Outcome)
-    ensures o.code == 0 || o.code == 1, o.code == 0 ==> claimed(views(fs@), o.writes@),
+    ensures o.code == 0 || o.code == 1, o.code == 0 ==> claimed(out@, views(fs@), o.writes@),
 {
     let ghost f = views(fs@);
     let mut rs: Vec<Rep> = Vec::new();
     let mut say: Vec<u8> = Vec::new();
     let mut ds = fs;
     if ds.len() != ND + NT { return Outcome { code: 1, writes: Vec::new(), out: Vec::new(), err: cat(b"ct-front: claim: not every file was read\n", b"") }; }
+    let paths = match paths_x(out) {
+        Some(v) => v,
+        None => { return Outcome { code: 1, writes: Vec::new(), out: Vec::new(), err: cat(b"ct-front: claim: two reports have one path\n", b"") }; },
+    };
     let t = ds.split_off(ND);
     proof {
         assert(views(ds@) =~= f.subrange(0, ND as int));
         assert(views(t@) =~= f.subrange(ND as int, (ND + NT) as int));
     }
     let r = claim(&ds, &t, &mut rs, &mut say);
+    proof { if r is Ok { lemma_len(views(ds@), views(t@), outs(rs@)); } }
     let ghost os = outs(rs@);
-    let mut writes: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
-    let mut q: usize = 0;
-    while q < rs.len()
-        invariant q <= rs@.len(), os == outs(rs@), writes@.len() == q, forall|k: int| 0 <= k < q ==> (#[trigger] writes@[k]).1@ == os[k],
-        decreases rs.len() - q,
-    {
-        writes.push((cat(out.as_slice(), out_name(q)), copy(&rs[q].out)));
-        q += 1;
+    let writes = files_x(&paths, &rs);
+    proof {
+        assert(views(paths@).len() == paths@.len() && os.len() == rs@.len() && writes_spec(out@).len() == NR + 2);
+        if r is Ok {
+            lemma_claimed(out@, f, views(ds@), views(t@), os, writes@);
+        }
     }
-    proof { assert(writes@.map_values(|w: (Vec<u8>, Vec<u8>)| w.1@) =~= os); }
     match r {
         Ok(()) => Outcome { code: 0, writes, out: say, err: Vec::new() },
         Err(e) => Outcome { code: 1, writes, out: Vec::new(), err: cat3(b"ct-front: ", e.as_slice(), b"\n") },

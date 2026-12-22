@@ -1,6 +1,7 @@
 //! ct-front's command line (`front`) and the shipped build's pins (`claim`): what each decision refuses. The passing case
 //! over the real dumps is scripts/ct-check.sh's `ct-front claim` run.
-use ctmir::claim::{e9_pins_x, labels_x, rep_new, steps_x, verdict, dump_name_x, ND, NT};
+use ctmir::claim::{dump_name_x, e9_man, e9_pins_x, labels_x, only_x, os_seen, out_name_x, rep_new, steps_x, verdict, CHECK, ND, NR, NT};
+use ctmir::claim_text::{number, texts_x};
 use ctmir::front::{reads, run};
 
 const TINY: &[u8] = include_bytes!("data/tiny.json");
@@ -45,9 +46,11 @@ fn a_vector_fails() { refused(steps("wire", &REP.replace("pass wire::b panic", "
 
 #[test]
 fn budget_differs() {
-    refused(steps("wire", REP, STEPS, "wire\t61\n", VECS), "the total is not step-budget.txt's: 60");
-    refused(steps("wire", REP, STEPS, "wire\t59\n", VECS), "the total is not step-budget.txt's: 60");
-    refused(steps("wire", REP, STEPS, "h3\t60\n", VECS), "no '<run> <steps>' line");
+    refused(steps("wire", REP, STEPS, "wire\t61\n", VECS), "does not pin this run's total, which is 60");
+    refused(steps("wire", REP, STEPS, "wire\t59\n", VECS), "does not pin this run's total, which is 60");
+    refused(steps("wire", REP, STEPS, "h3\t60\n", VECS), "does not pin");
+    refused(steps("wire", REP, STEPS, "wire\t60\nwire\t61\n", VECS), "does not pin"); // two pins
+    refused(steps("wire", REP, STEPS, "wire\t6o\n", VECS), "does not pin");
 }
 
 #[test]
@@ -56,7 +59,7 @@ fn malformed_pass_line() {
     let (r, p) = both("=20", "=2x");
     refused(steps("wire", &r, &p, "wire\t60\n", VECS), "malformed pass line");
     let (r, p) = both("=20", "=20 ");
-    refused(steps("wire", &r, &p, "wire\t60\n", VECS), "not 3 fields");
+    refused(steps("wire", &r, &p, "wire\t60\n", VECS), "malformed pass line");
 }
 
 #[test]
@@ -103,7 +106,56 @@ fn e9_differs() {
     refused(e9_pins_x(&ls(&r.replace("e9 quic::f ok\n", "")), &ls(E9PIN), false), "no ok root in crate quic");
 }
 
+#[test]
+fn e9_run_manifest() {
+    let man = "member os\nexternal std\n";
+    let run = |r: &str| e9_man(&v(man), &v(r));
+    assert!(run(&format!("{man}verus-args a b\nverus-args c\n")).is_ok());
+    refused(run("member os\nverus-args a\n"), "does not start with");
+    refused(run(&format!("{man}external evil\n")), "no verus-args record");
+    refused(e9_man(&v("verus-args a\n"), &v("verus-args a\n")), "e9-crates.txt holds a verus-args line");
+}
+
+#[test]
+fn e9_reads_os() {
+    assert!(os_seen(&ls("e9 <os::Io as shell::Io>::clock Unverified\ne9-entry os::main ok\n")));
+    assert!(!os_seen(&ls("e9 h3::f ok\ne9-entry os::main ok\n")));
+    assert!(!os_seen(&ls("e9 os::f ok\n")));
+}
+
+// ------------------------------------------------------------------ the generated label files, the targets, the paths
+
+#[test]
+fn only_one_kind() {
+    assert!(only_x(&v("# c\n\nlabel a::f secret(x)\n  label a::g public(y) # d\n"), b"label"));
+    assert!(only_x(&v(""), b"label"));
+    for l in ["root a::f", "ghost ct_fixtures::ct::ghost_fallback", "declassify a::ct::declassify", "translate-crate a", "labels a::f"] {
+        assert!(!only_x(&v(&format!("label a::f secret(x)\n{l}\n")), b"label"), "{l}");
+    }
+}
+
+/// scripts/verify.sh hands `declassify-gate.sh` crypto's CT report by this path.
+#[test]
+fn report_paths() {
+    assert_eq!(s(out_name_x(CHECK)), "/crypto/report-crypto.txt");
+    let names: std::collections::BTreeSet<_> = (0..NR + 2).map(out_name_x).collect();
+    assert_eq!(names.len(), NR + 2);
+}
+
+#[test]
+fn numbers() {
+    assert_eq!(number(b"x0120", 1), Some(120));
+    assert_eq!(number(b"18446744073709551615", 0), Some(u64::MAX));
+    for b in ["", "1x", "18446744073709551616"] { assert_eq!(number(b.as_bytes(), 0), None, "{b}"); }
+}
+
 // ------------------------------------------------------------------ the cost lines
+
+#[test]
+fn cost_verdicts_sorted() {
+    let r = texts_x(&ls("none b::g CalleeNone(3)\nbounded b::f deg=0 steps <= 7\n"), &ls(""), &ls("bounded a::f deg=1 steps <= 2*len(b)\n"));
+    assert_eq!(r.iter().map(|x| s(x)).collect::<Vec<_>>(), ["bounded a::f deg=1 len(b)", "bounded b::f deg=0", "none b::g CalleeNone"]);
+}
 
 #[test]
 fn cost_verdict_text() {

@@ -102,7 +102,7 @@ pub open spec fn run_ok(args: Seq<Seq<u8>>, fs: Seq<Seq<u8>>, o: Outcome) -> boo
         Cmd::E9 => exists|r: Seq<u8>| #[trigger] wrote(args, o, r) && e9_report_sound(cut(fs, 1, n), fs[0], r, o.code == 0),
         Cmd::Taint => (exists|r: Seq<u8>| #[trigger] wrote(args, o, r))
             && taint_sound(cut(fs, listed(args), n), fs[0], cut(fs, 1, listed(args)), o.code == 0),
-        Cmd::Claim => crate::claim::claimed(fs, o.writes@),
+        Cmd::Claim => crate::claim::claimed(args[2], fs, o.writes@),
         Cmd::Usage => false,
     }
 }
