@@ -325,10 +325,10 @@ fn ctx_keeps(a: &AbsState, j: &AbsState) -> (r: bool) {
     true
 }
 
-/// Bytes (estimated: `state_mem`, about half of what the allocator holds) one inference pass's entries and worklist may
+/// Bytes (estimated: `state_mem`; the process holds about 1.5 times that) one inference pass's entries and worklist may
 /// take, looked at every `GSTEP` steps: past it the root is rejected, well under ct-check's 6 GiB cap on ct-front, whose
 /// abort would lose every root's report (docs/rca/2026-12-20-ctfront-oom-past-stop.md).
-pub const GMEM: u128 = 2_200_000_000;
+pub const GMEM: u128 = 3_400_000_000;
 pub const GSTEP: u64 = 256;
 
 /// A state's estimated bytes: its registers, slots, memory intervals and NUM facts.
