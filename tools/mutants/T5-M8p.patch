@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/handshake.rs b/crates/quic/src/handshake.rs
-index 7937c9fd..61ac614f 100644
+index 3d99e4fc..b3f70df4 100644
 --- a/crates/quic/src/handshake.rs
 +++ b/crates/quic/src/handshake.rs
 @@ -274,7 +274,7 @@ pub fn from_first(kind: PacketKind, dcid: &[u8], scid: &[u8], local_scid: [u8; 8
@@ -19,4 +19,4 @@ index 7937c9fd..61ac614f 100644
 +    Some(HandshakeIds { odcid: slice_to_vec(dcid), client_scid: slice_to_vec(dcid), local_scid })
  }
  
- impl HandshakeIds {
+ //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3

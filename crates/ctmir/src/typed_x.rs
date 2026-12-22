@@ -37,7 +37,7 @@ verus! {
 
 // ------------------------------------------------------------------ types
 
-fn ity_eq(a: &CTy, b: &CTy) -> (r: bool)
+pub fn ity_eq(a: &CTy, b: &CTy) -> (r: bool)
     ensures r == (*a == *b),
 {
     match (a, b) {
@@ -825,9 +825,19 @@ proof fn lemma_typed_body(m: MirCrate, pol: CallPolicy, s: Set<nat>, rf: spec_fn
     }
 }
 
+/// Every instance of `s` is one of `infos`, and the root is in it.
+pub open spec fn over(s: Set<nat>, infos: Seq<FnInfo>) -> bool {
+    infos.len() > 0 && s.contains(infos[0].inst as nat) && forall|j: nat| #[trigger] s.contains(j) ==> 0 <= idx_of(infos, j) < infos.len() && infos[idx_of(infos, j)].inst as nat == j
+}
+
+/// `typed_in` of the root, on a set of the translated instances.
+pub open spec fn typed_over(m: MirCrate, pol: CallPolicy, infos: Seq<FnInfo>) -> bool {
+    exists|s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, at: spec_fn(nat) -> spec_fn(nat) -> Set<nat>| #[trigger] typed(m, pol, s, rs, at) && over(s, infos)
+}
+
 proof fn lemma_typed_root(m: MirCrate, pol: Policy, root: Seq<u8>, p: ctcore::syntax::Program, infos: Seq<FnInfo>, w: Seq<(Seq<bool>, Seq<Vec<bool>>)>)
     requires lowers(m, pol, root, p, infos), infos.len() > 0, all_x(m, cpol(pol), infos, w, infos.len() as int),
-    ensures typed_in(m, cpol(pol), infos[0].inst as nat),
+    ensures typed_in(m, cpol(pol), infos[0].inst as nat), typed_over(m, cpol(pol), infos),
 {
     hide(body_in);
     hide(body_t);
@@ -856,7 +866,7 @@ pub open spec fn stuck_ub_at(m: MirCrate, cp: CallPolicy, i: nat, args: Seq<Val>
 /// The rules hold of every body of the translated root `infos[0]`.
 pub fn typed_root(m: &MirCrate, tb: &Tabs, pol: &Policy, infos: &Vec<FnInfo>, Ghost(root): Ghost<Seq<u8>>, Ghost(p): Ghost<ctcore::syntax::Program>) -> (r: bool)
     requires tabs_ok(*m, *tb), lowers(*m, *pol, root, p, infos@),
-    ensures r ==> infos@.len() > 0 && stuck_ub(*m, cpol(*pol), infos@[0].inst as nat),
+    ensures r ==> infos@.len() > 0 && stuck_ub(*m, cpol(*pol), infos@[0].inst as nat), r ==> typed_over(*m, cpol(*pol), infos@),
 {
     let ghost mut w: Seq<(Seq<bool>, Seq<Vec<bool>>)> = Seq::empty();
     let mut g: usize = 0;

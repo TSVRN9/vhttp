@@ -5,7 +5,9 @@
 //! fact and keeps the call. The ensures is about the buffer's value. That no copy is left elsewhere (registers, spills,
 //! moved-from slots) and that a later compiler keeps the call are not stated anywhere (TRUSTED.md, secret lifetime).
 //! A fixed-size wipe is one array assignment and no loop, so it costs nothing in the per-iteration work measure; a
-//! `Vec`'s is a loop and returns its work. No fn here is generic: a generic one would be compiled into its caller's crate.
+//! `Vec`'s is a loop and returns its work. The sizes a verified `Drop` calls are proved neither to unwind nor
+//! to open an invariant: their zeros are written out, as vstd does not say so of `[0u8; N]`. It does not of `Vec`'s methods
+//! either, so no `Drop` can wipe a `Vec`: its owner calls `wipe_prefix`. No fn here is generic: a generic one would be compiled into its caller's crate.
 use vstd::prelude::*;
 
 verus! {
@@ -17,11 +19,25 @@ pub open spec fn zeroed(n: nat) -> Seq<u8> {
 
 #[inline(never)]
 #[ct::secret(a)]
+pub fn wipe12(a: &mut [u8; 12])
+    ensures
+        final(a)@ == zeroed(12),
+    opens_invariants none
+    no_unwind
+{
+    *a = [0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    assert(a@ =~= zeroed(12));
+}
+
+#[inline(never)]
+#[ct::secret(a)]
 pub fn wipe16(a: &mut [u8; 16])
     ensures
         final(a)@ == zeroed(16),
+    opens_invariants none
+    no_unwind
 {
-    *a = [0u8; 16];
+    *a = [0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     assert(a@ =~= zeroed(16));
 }
 
@@ -30,8 +46,10 @@ pub fn wipe16(a: &mut [u8; 16])
 pub fn wipe32(a: &mut [u8; 32])
     ensures
         final(a)@ == zeroed(32),
+    opens_invariants none
+    no_unwind
 {
-    *a = [0u8; 32];
+    *a = [0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     assert(a@ =~= zeroed(32));
 }
 
@@ -57,6 +75,22 @@ pub fn wipe64(a: &mut [u8; 64])
 
 #[inline(never)]
 #[ct::secret(a)]
+pub fn wipe96(a: &mut [u8; 96])
+    ensures
+        final(a)@ == zeroed(96),
+    opens_invariants none
+    no_unwind
+{
+    *a = [
+        0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    assert(a@ =~= zeroed(96));
+}
+
+#[inline(never)]
+#[ct::secret(a)]
 pub fn wipe97(a: &mut [u8; 97])
     ensures
         final(a)@ == zeroed(97),
@@ -77,12 +111,40 @@ pub fn wipe128(a: &mut [u8; 128])
 
 #[inline(never)]
 #[ct::secret(a)]
+pub fn wipe129(a: &mut [u8; 129])
+    ensures
+        final(a)@ == zeroed(129),
+    opens_invariants none
+    no_unwind
+{
+    *a = [
+        0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0,
+    ];
+    assert(a@ =~= zeroed(129));
+}
+
+#[inline(never)]
+#[ct::secret(a)]
 pub fn wipe176(a: &mut [u8; 176])
     ensures
         final(a)@ == zeroed(176),
 {
     *a = [0u8; 176];
     assert(a@ =~= zeroed(176));
+}
+
+#[inline(never)]
+#[ct::secret(a)]
+pub fn wipe579(a: &mut [u8; 579])
+    ensures
+        final(a)@ == zeroed(579),
+{
+    *a = [0u8; 579];
+    assert(a@ =~= zeroed(579));
 }
 
 #[inline(never)]

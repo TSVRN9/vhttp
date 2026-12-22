@@ -50,14 +50,15 @@ pub mod receive;
 pub mod settle;
 pub mod steps;
 pub mod tls_step;
+pub mod tls_tp;
 
 use inv::*;
 
 verus! {
 
-/// T7: `QuicServerG`'s own fields (the key slots, the key phase, the next secrets), its glue and TLS not included (each
+/// T7: `QuicServerG`'s own fields (the key slots, the key phase, the next secrets, the transport parameters' parser), its glue and TLS not included (each
 /// counts itself; rustc checks it, at the end of this file).
-pub const QSG_OWN_BYTES: usize = 1024;
+pub const QSG_OWN_BYTES: usize = 4096;
 
 /// D13's stash: a well-formed buffer reserved for at most one UDP payload.
 pub open spec fn stash_wf(s: Option<(CapVec<u8>, PathId)>) -> bool {
@@ -74,7 +75,8 @@ pub open spec fn stash_bytes(s: Option<(CapVec<u8>, PathId)>) -> nat {
 
 pub struct QuicServerG<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> {
     pub s: S,
-    pub tls: T,
+    /// TLS, and the client's transport parameters parsed as they arrive.
+    pub tls: tls_tp::TlsTp<T>,
     pub keys: [Option<KeyPair>; 3],
     /// TLS's receive level: Initial; Handshake at `Secrets { Handshake }`; OneRtt at `Complete`.
     pub level: Level,

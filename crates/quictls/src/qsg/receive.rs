@@ -11,6 +11,8 @@ use quic::api::p4d::opt_kp_wf;
 #[allow(unused_imports)]
 use super::kp::*;
 #[cfg(verus_keep_ghost)]
+use byteq::wipe::zeroed;
+#[cfg(verus_keep_ghost)]
 use quic::conn::{conn_cids_by, lemma_cids_by_trans};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_view::qs_rand_cids;
@@ -227,14 +229,14 @@ pub proof fn lemma_ledger_receive(d: nat, m: nat, e: nat, n: nat)
     tls::api::lemma_tls_cost_values();
     assert(tls::hs_exec::EV_CAP == 6);
     assert(tls::api::c_tls_byte() * (m + 1) == 0x200 * m + 0x200);
-    assert(u_ev() == 0x30_0000 + 3 * k_h3s() + 0x2002200);
-    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x1087719c00);
-    assert(x_apply(EV_CAP as nat, 0) == 0x17d19c00);
-    assert(x_feed(Level::Initial, m) == 0x1095c8be08 + 0x100200 * m);
-    assert(x_feed(Level::Handshake, m) == 0x2628be08 + 0x100200 * m);
-    assert(x_feed(Level::OneRtt, m) == 0x2628be08 + 0x100200 * m);
+    assert(u_ev() == 0x30_0000 + 3 * k_h3s() + 0x2000);
+    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b719000);
+    assert(x_apply(EV_CAP as nat, 0) == 0xbd19000);
+    assert(x_feed(Level::Initial, m) == 0x1089c8b3c8 + 0x100800 * m);
+    assert(x_feed(Level::Handshake, m) == 0x1a28b3c8 + 0x100800 * m);
+    assert(x_feed(Level::OneRtt, m) == 0x1a28b3c8 + 0x100800 * m);
     assert(k_rx(d) == k_bytes(d) + 0x4_0000 * d + 1 + 13392);
-    assert(x_rx(d, m) <= 0x10e7db6a18 + 0x280000 * d + 0x300600 * m + 0x1_0000);
+    assert(x_rx(d, m) <= 0x10c3db4b58 + 0x280000 * d + 0x301800 * m + 0x1_0000);
     assert(x_aead() <= 0x300_0000);
     let l = e + 2 * d;
     assert((l + 1) * k_h3s() == 0x819000 * l + 0x819000);
@@ -435,6 +437,9 @@ proof fn lemma_refeed_end(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicSe
         v_loads_ok(v0.h3s.conn),
         h3s_step_refeed_kp(v0.h3s, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, r.refeed, s2b.h3s, s2b.kp,
             s2b.failed_lh),
+        // `lemma_refeed_pipe`'s, of the same step
+        s2b.h3s.conn.v_crypto_kept_g(v0.h3s.conn, dgram_g(d)),
+        ev_load(s2b.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
         s2b.sec == sec_after(v0.kp, s2b.kp, v0.sec),
         s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, ..v0 }),
         kp_ok(s2b),
@@ -503,8 +508,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }
         }
         let p0 = self.kp_phase();
-        let nn = self.next_pair(Tracked(b));
+        let mut nn = self.next_pair(Tracked(b));
         self.s.refeed_kp(d, path, now, &r.refeed, &self.keys, &mut self.kp, &mut self.failed_lh, &nn, Tracked(b));
+        let ghost nv = nn@;
+        nn.wipe();
+        assert(nn@.rx.key == zeroed(16) && nn@.tx.key == zeroed(16));
         self.advance_sec(p0, Ghost(v0.kp), Tracked(b));
         let ghost s2b = self.view();
         let ghost cb = s2b.h3s.conn;
@@ -514,7 +522,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 k.lemma_wf();
             }
             if v0.kp is None {
-                lemma_refeed_nn(v0.h3s, v0.keys, v0.failed_lh, nn@, qs_nn(v0), d@, path, now, r.refeed@, s2b.h3s, s2b.kp,
+                lemma_refeed_nn(v0.h3s, v0.keys, v0.failed_lh, nv, qs_nn(v0), d@, path, now, r.refeed@, s2b.h3s, s2b.kp,
                     s2b.failed_lh);
             }
             lemma_refeed_ok(v0, s2b, qs_nn(v0), d@, path, now, r.refeed@);
@@ -570,8 +578,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_v_room_held_ok(v0.h3s.conn);
         }
         let p0 = self.kp_phase();
-        let nn = self.next_pair(Tracked(b));
+        let mut nn = self.next_pair(Tracked(b));
         self.s.receive_kp(d, path, now, &r.conn, &self.keys, &mut self.kp, &mut self.failed_lh, &nn, Tracked(b));
+        let ghost nv = nn@;
+        nn.wipe();
+        assert(nn@.rx.key == zeroed(16) && nn@.tx.key == zeroed(16));
         self.advance_sec(p0, Ghost(v0.kp), Tracked(b));
         proof {
             self.s.lemma_wf();
@@ -580,7 +591,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 k.lemma_wf();
             }
             if v0.kp is None {
-                lemma_receive_nn(v0.h3s, v0.keys, v0.failed_lh, nn@, qs_nn(v0), d@, path, now, r.conn@, v.h3s, v.kp,
+                lemma_receive_nn(v0.h3s, v0.keys, v0.failed_lh, nv, qs_nn(v0), d@, path, now, r.conn@, v.h3s, v.kp,
                     v.failed_lh);
             }
             lemma_receive_ok(v0, v, qs_nn(v0), d@, path, now, r.conn@);

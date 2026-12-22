@@ -1587,9 +1587,16 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
             Ok(t) => rfc_transport_params(b@, from_client) == Ok::<SpecTp, u64>(t@),
             Err(e) => rfc_transport_params(b@, from_client) == Err::<SpecTp, u64>(e),
         },
+        // Rule 5: a server (`from_client`) refuses only what RFC 9000 §7.4, §18, §18.2 and §20.1 allow, and all of it.
+        r is Err ==> r == Err::<TransportParams, u64>(TRANSPORT_PARAMETER_ERROR),
+        r is Err && from_client ==> allowed_tp_err(b@),
+        from_client && allowed_tp_err(b@) ==> r is Err,
 {
     hide(rfc_varint_decode);
     hide(rfc_tp_apply);
+    proof {
+        lemma_tp_err_allowed(b@);
+    }
     let mut t = default_transport_params();
     let mut seen: u32 = 0;
     // every parameter takes two bytes at least, so this holds the unknown IDs and no push passes it
@@ -1598,6 +1605,8 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
     while p < b.len()
         invariant
             p <= b.len(),
+            // Rule 5 (`lemma_tp_err_allowed`).
+            from_client ==> (rfc_transport_params(b@, true) is Err <==> allowed_tp_err(b@)),
             unk.wf(),
             unk.cap() == b.len() / 2,
             2 * unk@.len() <= p,

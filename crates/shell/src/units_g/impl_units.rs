@@ -3,6 +3,7 @@
 //! hole), makes its main call, then `finish`: the shell's own calls (`tail`), the slot's bookkeeping (`settle`) or,
 //! for the backlog unit, its removal once droppable; the views are built from what the calls returned
 //! (`tail_view`).
+use byteq::wipe::*;
 use vstd::prelude::*;
 
 use super::costs::*;
@@ -886,7 +887,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 return self.no_slot(Ghost(v0.hist));
             },
         };
-        let rr = pool_part(rnd, 0);
+        let mut draw = pool_part(rnd, 0);
+        let ghost rr = draw;
         let ghost q0 = g.q.view();
         proof {
             lemma_unit_covers(0, v0.size);
@@ -894,7 +896,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             g.q.lemma_wf();
             lemma_q_le(quictls::api::qs_events(q0), QS_EVENTS_CAP as nat, g.q.mem_len());
         }
-        let ev = g.q.on_timeout(now, &rr, Tracked(b));
+        let ev = g.q.on_timeout(now, &draw, Tracked(b));
+        // the call's randomness is done with (tr-43)
+        wipe129(&mut draw);
+        assert(draw@ == zeroed(129));
         let ghost ks = part_ranges(rand_of(rnd@).conn);
         proof {
             assert(timeout_step(q0, now, rr@, g.q.view(), ev@));

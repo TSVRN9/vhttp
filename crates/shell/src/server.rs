@@ -5,6 +5,7 @@
 //!
 //! `turn` takes the server by value and returns it (S7 finding 3): Verus refuses a `&mut` borrow of a field of a
 //! type-invariant struct unless the callee is `no_unwind`, which every `Units` fill below would then have to be.
+use byteq::wipe::*;
 use vstd::prelude::*;
 use vstd::array::array_as_slice;
 use vstd::slice::slice_subrange;
@@ -118,11 +119,17 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     {
         let mut pool = [0u8; RAND_POOL];
         io.random(&mut pool);
-        let key: [u8; 16] = [
+        let mut key: [u8; 16] = [
             pool[0], pool[1], pool[2], pool[3], pool[4], pool[5], pool[6], pool[7],
             pool[8], pool[9], pool[10], pool[11], pool[12], pool[13], pool[14], pool[15],
         ];
-        match U::boot(args, files, &key, cfg) {
+        let ghost pool0 = pool@;
+        let booted = U::boot(args, files, &key, cfg);
+        // the pool and the route key's copy are done with (tr-43)
+        wipe579(&mut pool);
+        wipe16(&mut key);
+        assert(pool@ == zeroed(579) && key@ == zeroed(16));
+        match booted {
             None => None,
             Some(u) => {
                 let mut u = u;
@@ -130,7 +137,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 let ghost e = Ev::DfRequested { ok: df };
                 u.record(Ghost(e));
                 let ghost s1 = u.view();
-                let ghost e2 = Ev::Rand { bytes: pool@ };
+                let ghost e2 = Ev::Rand { bytes: pool0 };
                 u.record(Ghost(e2));
                 let ghost s2 = u.view();
                 let ghost run0 = seq![s0, s1, s2];
@@ -206,6 +213,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             Ghost(units2),
             Tracked(&mut b),
         );
+        // the turn's randomness is done with (tr-43)
+        wipe579(&mut pool);
+        assert(pool@ == zeroed(579));
         let ghost v3 = u.view();
         let ghost b3 = b.n();
         proof {
