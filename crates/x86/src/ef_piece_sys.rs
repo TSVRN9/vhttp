@@ -144,7 +144,7 @@ proof fn lemma_reshaped_ptrs(kn: Known, mem: Mem, l: Lie, mem2: Mem)
 }
 
 /// The placement with the answer to one more `mmap`.
-pub open spec fn ch_mp(ch: Ch, x: nat) -> Ch { Ch { ob: ch.ob, mp: ch.mp.push(x) } }
+pub open spec fn ch_mp(ch: Ch, x: nat) -> Ch { Ch { mp: ch.mp.push(x), ..ch } }
 
 /// What a system call leaves: the relation, the caller's registers, the kernel's answer as the result.
 pub open spec fn answered_at(kn: Known, l: Lie, top: int, a: Mid, b: Mid, bs: Seq<AB>) -> bool {
