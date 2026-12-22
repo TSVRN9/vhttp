@@ -146,6 +146,8 @@ pub open spec fn stmt_lb(t: Lt, s: Sr, lab: Seq<u32>, st: Statement) -> bool {
         StatementKind::Assign(p, rv) => dest_lok(t, lab, p) && rv_lb(t, s, lab, rv, place_lb(t, lab, p)),
         // the fields stay, so their labels must not depend on the variant
         StatementKind::SetDiscriminant { place, .. } => dest_lok(t, lab, place) && !is_enum(t, place_lb(t, lab, place)),
+        // a false promise is UB, which the run leaves out: only its reads are seen
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => op_lok(t, lab, x),
         _ => true,
     }
 }
@@ -166,6 +168,9 @@ pub open spec fn std_lb(t: Lt, s: Sr, f: StdFn, xs: Seq<u32>, a: u32) -> bool {
         StdFn::VecIndex => xs.len() == 2 && !is_sec(t, xs[1]) && cp(t, s, el(t, dl(t, xs[0])), dl(t, a)),
         StdFn::SliceSubrange => xs.len() == 3 && !is_sec(t, xs[1]) && !is_sec(t, xs[2]) && cp(t, s, el(t, dl(t, xs[0])), el(t, dl(t, a))),
         StdFn::SliceToVec => xs.len() == 1 && cp(t, s, el(t, dl(t, xs[0])), el(t, a)),
+        // the box is one value with its content in field 0; its drop writes nothing
+        StdFn::BoxNew => xs.len() == 1 && cp(t, s, xs[0], fl(t, a, 0, 0)),
+        StdFn::BoxDrop => true,
         StdFn::Wrapping(_, _) => xs.len() == 2 && (is_sec(t, a) || (!is_sec(t, xs[0]) && !is_sec(t, xs[1]))),
     }
 }
