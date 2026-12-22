@@ -902,22 +902,30 @@ pub open spec fn sat_rec_1rtt() -> crate::api_spec::conn_api::SpecRecovery {
     crate::api_spec::conn_api::SpecRecovery { space_count: seq![0, 0, 1], records_total: 1, ..rec_init(0) }
 }
 
-/// QC6-CUT4 (class C7): `next_timeout_ok`'s liveness clause is not vacuous. On the Open witness's last view with a
-/// 1-RTT record in flight on `rs`, the 1-RTT timer is due, and `None` (no timer) does not meet the relation.
-pub proof fn lemma_rec_armed_nonvacuous(w: SatOpen, p: SatOpenParts)
+/// QC6-CUT4 (class C7): `next_timeout_ok`'s liveness clause is not vacuous. On the Open witness's last view on a path with room
+/// (`sat_probe_paths`) with a 1-RTT record in flight on `rs`, the 1-RTT timer is due, and `None` (no timer) does not meet the relation.
+pub proof fn lemma_rec_armed_nonvacuous(w: SatOpen, p: SatOpenParts, pp: crate::path::Paths)
     requires
         sat_open_base(w, p),
+        sat_probe_paths_ok(pp),
     ensures
-        (SpecConn { rs: Some(sat_rec_1rtt()), ..w.zu }).v_rec_due(PacketKind::OneRtt),
-        !next_timeout_ok(SpecConn { rs: Some(sat_rec_1rtt()), ..w.zu }, None),
+        ({
+            let z = SpecConn { paths: SpecPaths { paths: pp, ..w.zu.paths }, rs: Some(sat_rec_1rtt()), ..w.zu };
+            &&& z.v_rec_due(PacketKind::OneRtt)
+            &&& !next_timeout_ok(z, None)
+        }),
 {
-    let z = SpecConn { rs: Some(sat_rec_1rtt()), ..w.zu };
+    let z = SpecConn { paths: SpecPaths { paths: pp, ..w.zu.paths }, rs: Some(sat_rec_1rtt()), ..w.zu };
     lemma_sat_open_evidence(w, p);
     assert(z.v_live(PacketKind::OneRtt) == w.zu.v_live(PacketKind::OneRtt));
     assert(z.v_phase_spec() == w.zu.v_phase_spec());
-    assert(z.paths == w.zs.paths);
-    assert(z.hs.hs_path == 0);
-    assert(!z.v_amp_blocked_spec());
+    let k = PacketKind::OneRtt;
+    super::unfold::lemma_unfold_v_left_for_ack(z);
+    super::unfold::lemma_unfold_v_active_dcid_spec(z);
+    super::unfold::lemma_unfold_v_header_bytes_spec(z, k);
+    super::unfold::lemma_unfold_v_room_spec(z, k, z.v_left_for_ack() as nat);
+    super::unfold::lemma_unfold_v_pto_blocked_spec(z, k);
+    assert(!z.v_pto_blocked_spec(k));
     assert(crate::api::recovery::bl_count(sat_rec_1rtt(), PacketKind::OneRtt) == 0);
     super::unfold::lemma_unfold_v_rec_due(z, PacketKind::OneRtt);
     super::unfold::lemma_unfold_v_rs_term(z, PacketKind::OneRtt);

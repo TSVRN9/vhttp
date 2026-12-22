@@ -248,7 +248,7 @@ impl Connection {
             lemma_pn_step(s0.out_log@, d@, PacketKind::Handshake, s0.sent(PacketKind::Handshake).next_pn_spec());
             lemma_pn_step(s0.out_log@, d@, PacketKind::OneRtt, s0.sent(PacketKind::OneRtt).next_pn_spec());
             super::sizes::lemma_sizes_ok_log(s0.out_log@, d@, s0.rs);
-            assert(self.amp_blocked_spec() || !s0.amp_blocked_spec());
+            self.lemma_blocked_less(s0);
             reveal(Connection::tx_timers);
             assert forall|t: u64| #[trigger] self.tx_timers(s0, t) by {
                 assert forall|r: PathId|

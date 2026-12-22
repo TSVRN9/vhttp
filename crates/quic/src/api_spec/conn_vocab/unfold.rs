@@ -72,16 +72,6 @@ pub proof fn lemma_unfold_v_active_dcid_spec(this: SpecConn)
 {
 }
 
-/// `v_amp_blocked_spec`'s body.
-#[verifier::spinoff_prover]
-pub proof fn lemma_unfold_v_amp_blocked_spec(this: SpecConn)
-    ensures
-        this.v_amp_blocked_spec() == ({
-            !(this.paths.paths.state_spec(this.paths.paths.active_spec()) is Validated) && this.paths.paths.budget_spec(this.paths.paths.active_spec()) == 0
-        }),
-{
-}
-
 /// `v_amp_trace`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_amp_trace(this: SpecConn, q: PathId)
@@ -109,7 +99,7 @@ pub proof fn lemma_unfold_v_burst_armed(this: SpecConn, r: Option<u64>)
         this.v_burst_armed(r) == ({
             this.v_phase_spec() is Open && this.v_burst_live() && (this.rs matches Some(v) && crate::api::recovery::burst_spent(v))
                 ==> exists|k: PacketKind| #[trigger] this.v_live(k) && crate::api::recovery::rec_flight(this.rs->0, k)
-                    && ((r is Some && r->0 <= this.v_rec_deadline(k)) || this.v_probe_owed_spec(k) || this.v_amp_blocked_spec())
+                    && ((r is Some && r->0 <= this.v_rec_deadline(k)) || this.v_probe_owed_spec(k) || this.v_pto_blocked_spec(k))
         }),
 {
 }
@@ -680,7 +670,11 @@ pub proof fn lemma_unfold_v_ld_env(this: SpecConn)
         this.v_ld_env() == ({
             crate::api::ld_timer::LdEnv {
                 live: seq![this.v_live(PacketKind::Initial), this.v_live(PacketKind::Handshake), this.v_live(PacketKind::OneRtt)],
-                blocked: this.v_amp_blocked_spec(),
+                blocked: seq![
+                    this.v_pto_blocked_spec(PacketKind::Initial),
+                    this.v_pto_blocked_spec(PacketKind::Handshake),
+                    this.v_pto_blocked_spec(PacketKind::OneRtt),
+                ],
                 active: this.paths.paths.active_spec(),
                 mad: this.v_peer_mad_spec(),
             }
@@ -909,6 +903,20 @@ pub proof fn lemma_unfold_v_probes_out(this: SpecConn)
 {
 }
 
+/// `v_pto_blocked_spec`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_pto_blocked_spec(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_pto_blocked_spec(k) == ({
+            &&& !(this.paths.paths.state_spec(this.paths.paths.active_spec()) is Validated)
+            &&& !{
+                &&& this.v_room_spec(k, this.v_left_for_ack() as nat) matches Some(r) && r >= 1
+                &&& k is Initial ==> this.v_left_for_ack() >= MIN_INITIAL_DATAGRAM
+            }
+        }),
+{
+}
+
 /// `v_pto_spec`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_pto_spec(this: SpecConn)
@@ -1013,7 +1021,7 @@ pub proof fn lemma_unfold_v_rec_waits(this: SpecConn, k: PacketKind)
                 &&& v.probes_owed[crate::api::recovery::sp(k)] == 0
             }
             &&& this.v_live(k)
-            &&& !this.v_amp_blocked_spec()
+            &&& !this.v_pto_blocked_spec(k)
         }),
 {
 }

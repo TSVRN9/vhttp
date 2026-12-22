@@ -372,11 +372,16 @@ impl Connection {
             !s0.paths.path(q).owed ==> self.paths.path(q).challenge == s0.paths.path(q).challenge && self.paths.path(q).owed == s0.paths.path(q).owed,
             self.paths.path(q).state == s0.paths.path(q).state,
             self.paths.path(q).budget == s0.paths.path(q).budget,
+            self.paths.path(q).dcid == s0.paths.path(q).dcid,
         ensures
             self.tx_timers(s0, now),
     {
         reveal(Connection::tx_timers);
-        assert(self.amp_blocked_spec() || !s0.amp_blocked_spec());
+        let a = s0.paths.active_spec();
+        if a != q {
+            assert(self.paths.path(a) == s0.paths.path(a));
+        }
+        self.lemma_blocked_less(s0);
         assert forall|r: PathId|
             #[trigger] self.paths.has(r) && timed(self.paths.path(r)) implies s0.paths.has(r) && (self.paths.path(r).challenge
                 == s0.paths.path(r).challenge && timed(s0.paths.path(r)) || now <= self.paths.path(r).challenge.unwrap().1) by {

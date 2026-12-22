@@ -114,12 +114,6 @@ impl SpecConn {
         self.paths.paths.path(self.paths.paths.active_spec()).dcid->0
     }
 
-    /// Sending on the active path, the one a probe goes on, is blocked by §8.1 (RFC 9002 §6.2.2.1: no PTO then;
-    /// `api_spec::p6::amp_blocked_active`).
-    pub closed spec fn v_amp_blocked_spec(&self) -> bool {
-        !(self.paths.paths.state_spec(self.paths.paths.active_spec()) is Validated) && self.paths.paths.budget_spec(self.paths.paths.active_spec()) == 0
-    }
-
     /// Path `q`'s amplification trace: its receives, sends and validation, in order (§8.1).
     pub closed spec fn v_amp_trace(&self, q: PathId) -> Seq<AmpEv> {
         self.paths.paths.amp_trace(q)
@@ -132,12 +126,12 @@ impl SpecConn {
 
     /// The burst gate's wake-up (RFC 9002 §7.7): while the burst limit leaves an Open connection no room for a packet, a
     /// record is in flight in a live space and `r` is armed no later than its deadline, where `on_timeout` opens a new
-    /// allowance. Two exceptions, each with its own event: the client's next bytes (§8.1 blocks every send), or a probe
+    /// allowance. Two exceptions, each with its own event: the client's next bytes (§8.1 lets no probe out), or a probe
     /// owed, which the limit does not gate and the next `poll_transmit` sends.
     pub open spec fn v_burst_armed(&self, r: Option<u64>) -> bool {
         self.v_phase_spec() is Open && self.v_burst_live() && (self.rs matches Some(v) && crate::api::recovery::burst_spent(v))
             ==> exists|k: PacketKind| #[trigger] self.v_live(k) && crate::api::recovery::rec_flight(self.rs->0, k)
-                && ((r is Some && r->0 <= self.v_rec_deadline(k)) || self.v_probe_owed_spec(k) || self.v_amp_blocked_spec())
+                && ((r is Some && r->0 <= self.v_rec_deadline(k)) || self.v_probe_owed_spec(k) || self.v_pto_blocked_spec(k))
     }
 
     /// The burst gate is live on an Open connection (RFC 9002 §7.7, `burst_ok`): while the limit leaves no room for a
@@ -529,7 +523,11 @@ impl SpecConn {
     pub closed spec fn v_ld_env(&self) -> crate::api::ld_timer::LdEnv {
         crate::api::ld_timer::LdEnv {
             live: seq![self.v_live(PacketKind::Initial), self.v_live(PacketKind::Handshake), self.v_live(PacketKind::OneRtt)],
-            blocked: self.v_amp_blocked_spec(),
+            blocked: seq![
+                self.v_pto_blocked_spec(PacketKind::Initial),
+                self.v_pto_blocked_spec(PacketKind::Handshake),
+                self.v_pto_blocked_spec(PacketKind::OneRtt),
+            ],
             active: self.paths.paths.active_spec(),
             mad: self.v_peer_mad_spec(),
         }
@@ -670,6 +668,17 @@ impl SpecConn {
         self.lc.lc.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] self.v_probe_fits(k) ==> !self.v_probe_owed_spec(k)
     }
 
+    /// §8.1's limit lets no probe of space `k` out: the active path, the one a probe goes on, is not validated, and its budget
+    /// leaves no byte of frames after `k`'s packet overhead, or no 1200 bytes for an Initial (§14.1). RFC 9002 §6.2.2.1: no
+    /// PTO of `k` then. The room is `probe_fits`'s.
+    pub closed spec fn v_pto_blocked_spec(&self, k: PacketKind) -> bool {
+        &&& !(self.paths.paths.state_spec(self.paths.paths.active_spec()) is Validated)
+        &&& !{
+            &&& self.v_room_spec(k, self.v_left_for_ack() as nat) matches Some(r) && r >= 1
+            &&& k is Initial ==> self.v_left_for_ack() >= MIN_INITIAL_DATAGRAM
+        }
+    }
+
     /// The current 1-RTT probe timeout (RFC 9002 §6.2.1; QC6CUT5-R2, ruling QC6CUT6-R6): the largest of `rs`'s over the
     /// connection's paths (`pto_max`): never below the active path's, so the idle floor (RFC 9000 §10.1: at least 3 x
     /// the current PTO), path validation's expiry (§8.2.4: 3 x the larger of the current PTO and the new path's) and
@@ -751,7 +760,7 @@ impl SpecConn {
 
     /// Space `k` waits for an acknowledgment that a timer must back: Open, the space in use, a record of it in flight in its
     /// store (`space_count` less the backlog's unprocessed records, which acknowledged or lost are out of flight), no probe
-    /// of it already owed, and sending not blocked by §8.1.
+    /// of it already owed, and §8.1 lets a probe of it out.
     pub closed spec fn v_rec_waits(&self, k: PacketKind) -> bool {
         &&& self.lc.lc.phase_spec() is Open
         &&& self.rs matches Some(v) && {
@@ -759,7 +768,7 @@ impl SpecConn {
             &&& v.probes_owed[crate::api::recovery::sp(k)] == 0
         }
         &&& self.v_live(k)
-        &&& !self.v_amp_blocked_spec()
+        &&& !self.v_pto_blocked_spec(k)
     }
 
     pub closed spec fn v_recv(&self, k: PacketKind) -> RecvPns {
@@ -793,7 +802,7 @@ impl SpecConn {
     }
 
     /// Space `k`'s part of that timer (`ld_term`; `lemma_ld_terms`: the timer is the earliest part): its loss time; with
-    /// no loss time set in any space, its PTO, unless §8.1 blocks sending (§6.2.2.1) or the PTO already fired and its
+    /// no loss time set in any space, its PTO, unless §8.1 lets no probe of `k` out (§6.2.2.1) or the PTO already fired and its
     /// probe is owed (A.9: the probe goes out at the next `poll_transmit`, whose `probes_out` proves it, QC6CUT5-R1).
     pub closed spec fn v_rs_term(&self, k: PacketKind) -> Option<u64> {
         match self.rs {
