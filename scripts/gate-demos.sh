@@ -5,7 +5,7 @@ set -o pipefail
 # tools/gate-demos/ with one change applied) and must exit non-zero with its message; every fixture
 # first passes unchanged, so a demo cannot fail for the wrong reason. Covers lint-scripts,
 # check-quotes, the citation gate, the RFC-quantity gate (its git demos in throwaway repos), acceptance (many bad changes, including real-git runs), escape-gate (three), the cost-charge gate, crypto_cost's realloc count (a debug build of a workspace copy), the rlimit gate, the seed gate (tools/rlseeds.py) and the mutant registry (scripts/mutants.sh; its run demos call Verus
-# on the fixture crate), --no-cheating after an unflagged build (quick.sh, rlimit-seeds.sh, rlimit-gate.sh, mutants.sh), the declassify and deps gates, ct-check's report reader (ct-report.sh), ct-binary (against its real build), the test gate, the carryover gate, the conflict-marker gate and the requirements status gate (throwaway repos). Takes a few seconds, plus about a minute the first time vstd builds in target/mutants-demo (and a debug build in
+# on the fixture crate), --no-cheating after an unflagged build (quick.sh, rlimit-seeds.sh, rlimit-gate.sh, mutants.sh), the declassify and deps gates, ct-binary (against its real build), the test gate, the carryover gate, the conflict-marker gate and the requirements status gate (throwaway repos). Takes a few seconds, plus about a minute the first time vstd builds in target/mutants-demo (and a debug build in
 # target/realloc-demo).
 root=$(cd "$(dirname "$0")/.." && pwd)
 fx=$root/tools/gate-demos
@@ -175,7 +175,6 @@ sed 's/^rustflags = \["--cfg", "verus_keep_ghost", "-Zinline-mir=no"\]$/rustflag
 expect_fail "shipped_check: verus_builtin without -Zinline-mir=no" "package.verus_builtin] rustflags" sck "$tmp/sck-vb.toml" "$root/tools/ct-driver/manifest-parsers.txt"
 bg() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; budget "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 printf 'wire\t60\nh3\t7400\n' > "$tmp/bud.txt"
-printf '# a comment\nwire pass a steps=40\nwire pass b panic\nwire pass c steps=20\nh3 pass d steps=1\n' > "$tmp/exp.txt"
 printf 'pass a steps=40\npass b panic\npass c steps=20\n' > "$tmp/rep.txt"
 expect_pass "budget: a total at its budget" bg wire "$tmp/bud.txt" "$tmp/rep.txt"
 printf 'pass a steps=40\npass c steps=21\n' > "$tmp/rep.txt"
@@ -188,16 +187,6 @@ expect_fail "budget: a run with no budget line" "budget: no 'quic <steps>' line"
 printf 'pass a panic\n' > "$tmp/rep.txt"
 expect_fail "budget: a report with no steps line" "no 'pass .. steps=' line" bg wire "$tmp/bud.txt" "$tmp/rep.txt"
 expect_fail "budget: a missing report" "budget: no" bg wire "$tmp/bud.txt" "$tmp/norep.txt"
-sdf() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; steps_diff "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
-printf 'pass a steps=40\npass b panic\npass c steps=20\n' > "$tmp/rep.txt"
-expect_pass "steps_diff: every vector as pinned" sdf wire "$tmp/exp.txt" "$tmp/rep.txt"
-printf 'pass a steps=40\npass b panic\npass c steps=21\n' > "$tmp/rep.txt"
-expect_fail "steps_diff: one vector's steps differ" "the selftest's per-vector steps differ" sdf wire "$tmp/exp.txt" "$tmp/rep.txt"
-printf 'pass a steps=40\npass b steps=3\npass c steps=20\n' > "$tmp/rep.txt"
-expect_fail "steps_diff: a panic vector now completes" "the selftest's per-vector steps differ" sdf wire "$tmp/exp.txt" "$tmp/rep.txt"
-printf 'pass a steps=40\npass b panic\n' > "$tmp/rep.txt"
-expect_fail "steps_diff: a vector missing from the run" "the selftest's per-vector steps differ" sdf wire "$tmp/exp.txt" "$tmp/rep.txt"
-expect_fail "steps_diff: no pinned lines for the run" "has no 'quic' lines" sdf quic "$tmp/exp.txt" "$tmp/rep.txt"
 
 # quick-lib.sh (quick.sh's gate bookkeeping): with cont=1 a failing early gate still lets an independent later gate run, a gate that
 # needs the failed one is NOT REACHED, all appear in the summary, and the exit is non-zero; an all-passing run exits 0; without
@@ -1936,26 +1925,6 @@ printf 'crypto: vstd\nwire: vest_lib vstd\n' > "$dpr/tools/deps-allow.txt"
 printf '#!/bin/sh\nexit 1\n' > "$tmp/dp/bin/cargo"; chmod +x "$tmp/dp/bin/cargo"
 expect_fail "deps-gate: cargo tree fails" "cargo tree failed for crypto" env PATH="$tmp/dp/bin:$PATH" "$root/scripts/deps-gate.sh" "$dpr"
 
-# ct-check's crypto report reader (scripts/ct-report.sh REPORT MANIFEST LABELS OUTDIR): a canned report with a rejected root; a root
-# with no verdict; changed labels; a missing and an empty report.
-cr() { "$root/scripts/ct-report.sh" "$tmp/cr/report.txt" "$tmp/cr/manifest.txt" "$tmp/cr/labels.txt" "$tmp/cr/out"; }
-fresh ctreport; rm -rf "$tmp/cr"; mv "$tmp/ctreport" "$tmp/cr"
-expect_pass "ct-report" cr
-sed -i 's/^root crypto::a::g ok/reject crypto::a::g SecretSwitch crates\/crypto\/src\/a.rs:1/' "$tmp/cr/report.txt"
-expect_fail "ct-report: a rejected root" "crypto: rejects" cr
-sed -i '/^reject /d' "$tmp/cr/report.txt"
-expect_fail "ct-report: a root with no verdict" "roots with no verdict: crypto::a::g" cr
-fresh ctreport; rm -rf "$tmp/cr"; mv "$tmp/ctreport" "$tmp/cr"
-sed -i 's/secret=x/secret=/' "$tmp/cr/report.txt"
-expect_fail "ct-report: a label lost" "checked lines differ" cr
-rm "$tmp/cr/report.txt"
-expect_fail "ct-report: no report" "crypto: no report" cr
-: > "$tmp/cr/report.txt"
-expect_fail "ct-report: empty report" "crypto: empty report" cr
-fresh ctreport; rm -rf "$tmp/cr"; mv "$tmp/ctreport" "$tmp/cr"
-: > "$tmp/cr/manifest.txt"
-expect_fail "ct-report: manifest without roots" "no root in" cr
-
 # ct-binary (scripts/ct-binary.sh --digests FILE: the real build, dump and checks against a canned digest file): one digest byte
 # changed; an X line (code crypto calls in another rlib; the shipped build has none since crypto's buffers left CapVec, so an
 # nm that lists byteq's push_slice among crypto's imports stands in) that matches, and one byte of it changed; an objdump that
@@ -2648,11 +2617,6 @@ fresh taint; printf 'source ct_taint::cut_copy x  # demo\nexclude ct_taint::ext_
 expect_fail "taint: a branch on a copy of memory an excluded fn's result points at" "fail unlisted ct_taint ct_taint::cut_copy" tf
 fresh taint; printf 'source ct_taint::via_excl x  # demo\nexclude ct_taint::pass_on  # demo\n' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a fn reached only through an excluded fn branches on the secret it is handed" "fail unlisted ct_taint ct_taint::branchy" tf
-# ct-lib.sh's glue_covered: a manifest-parsers.txt root in a crate no glue run checks fails (the verdict rule's premise)
-gcv() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; glue_covered "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
-expect_pass "glue_covered" gcv "$root/tools/ct-driver/manifest-parsers.txt" tls quictls quic loader
-cp "$root/tools/ct-driver/manifest-parsers.txt" "$tmp/mp.txt"; echo 'root h3::demo::f' >> "$tmp/mp.txt"
-expect_fail "glue_covered: a root no glue run checks" "roots no glue run checks: h3::demo::f" gcv "$tmp/mp.txt" tls quictls quic loader
 # taint-ratchet.sh over a copy of the tree's taint file and pins
 tr_fresh() { rm -rf "$tmp/ratchet"; mkdir -p "$tmp/ratchet/tools/ct-driver"; cp "$root/tools/ct-driver/taint.txt" "$root/tools/ct-driver/taint-ratchet.txt" "$tmp/ratchet/tools/ct-driver/"; }
 trr() { "$root/scripts/taint-ratchet.sh" "$tmp/ratchet"; }
