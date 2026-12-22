@@ -85,7 +85,8 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.streams.dead is None
     &&& z.streams.events.len() == 0
     &&& z.cids.cid_updates.len() == 0
-    &&& crate::conn::n9_empty(z)
+    &&& crate::conn::n9_polled(z)
+    &&& crate::conn::conn_cids_ok(z)
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
     &&& z.cids.peer_cids.entries()[0].2 is None
@@ -181,8 +182,8 @@ proof fn lemma_sat_inv(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
         conn_inv(z),
         conn_inv(zc),
 {
-    crate::conn::lemma_cids_inv_empty(zc);
-    crate::conn::lemma_cids_inv_empty(z);
+    crate::conn::lemma_cids_inv_polled(zc);
+    crate::conn::lemma_cids_inv_polled(z);
     crate::api_spec::p6::lemma_resp_ratio_empty(z);
     crate::api_spec::cid_hist::lemma_cid_reuse_empty(z);
     crate::api_spec::p6::lemma_resp_ratio_empty(zc);
@@ -232,7 +233,7 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
         conn_step_on_timeout(z, z, 0, sat_rand()),
         conn_step_on_reset_candidate(z, z, Seq::new(16, |_i: int| 0u8), 0),
 {
-    crate::conn::lemma_cids_inv_empty(z);
+    crate::conn::lemma_cids_inv_polled(z);
     crate::conn::lemma_rec_kept_refl(z);
     crate::conn::lemma_credits_view_same(z);
     lemma_sat_rx_quiet(z, z, 1, Seq::empty(), z.v_now_spec(), z.v_peer_mad_spec());
@@ -261,7 +262,7 @@ proof fn lemma_sat_tls(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
         conn_step_on_handshake_complete(z, z, Seq::empty(), 0, sat_rand()),
         conn_step_on_tls_alert(z, z, 0, 0),
 {
-    crate::conn::lemma_cids_inv_empty(z);
+    crate::conn::lemma_cids_inv_polled(z);
     crate::conn::lemma_rec_kept_refl(z);
     lemma_sat_crypto(z);
     reveal(SpecConn::v_read_same);
@@ -303,7 +304,7 @@ proof fn lemma_sat_teardown(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
         conn_step_discard_closed(z, z),
         conn_droppable(zc),
 {
-    crate::conn::lemma_cids_inv_empty(z);
+    crate::conn::lemma_cids_inv_polled(z);
     crate::conn::lemma_rec_kept_refl(z);
     lemma_sat_crypto(z);
     lemma_sat_crypto(zc);
@@ -412,7 +413,8 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.live == SpecLive { live_i: true, live_h: false, complete: false }
     &&& z.streams == SpecStreams { streams: None, dead: None, events: Seq::empty() }
     &&& z.cids.cid_updates.len() == 0
-    &&& crate::conn::n9_empty(z)
+    &&& crate::conn::n9_polled(z)
+    &&& crate::rfc_conn::conn_cids_fresh(z)
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
     &&& z.cids.peer_cids.entries()[0].2 is None
@@ -689,7 +691,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         sat_ctx(z.crypto.ctx_i),
         sat_ctx(z.crypto.ctx_h),
         z.cids.cid_updates.len() == 0,
-        crate::conn::n9_empty(z),
+        crate::conn::n9_polled(z),
         z.out_log.len() == 0,
         z.paths.paths.ids().len() > 0,
         // RFC 9002 §7.7: one packet sent at most, so the allowance has room.
@@ -702,7 +704,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
     crate::api_spec::p6::lemma_resp_ratio_empty(z);
     crate::api_spec::cid_hist::lemma_cid_reuse_empty(z);
     super::trans::lemma_v_pto_pos(z);
-    crate::conn::lemma_cids_inv_empty(z);
+    crate::conn::lemma_cids_inv_polled(z);
     lemma_sat_crypto(z);
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_sent(z, PacketKind::OneRtt);
     if let Some(s) = z.streams.streams {
@@ -886,7 +888,7 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.paths.paths.active_spec() == 0
     &&& z.paths.paths.path(0).challenge is None
     &&& z.cids.cid_updates.len() == 0
-    &&& crate::conn::n9_empty(z)
+    &&& crate::conn::n9_polled(z)
     &&& z.cids.tokens_registered.len() == 0
     &&& z.cids.peer_cids.entries().len() == 1
     &&& z.cids.peer_cids.entries()[0].2 is None
@@ -1012,7 +1014,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     crate::conn::lemma_judged_empty(z, z, 1, 0);
     crate::rfc_conn::lemma_logged_none(z, z, 1, 0, 0, Seq::empty());
     reveal(crate::api::recovery::burst_ok);
-    crate::conn::lemma_cids_inv_empty(z);
+    crate::conn::lemma_cids_inv_polled(z);
     super::unfold::lemma_unfold_v_updates_spec(z);
     assert(z.cids.cid_updates =~= Seq::<crate::route::CidUpdate>::empty());
     crate::conn::lemma_fold_empty(z.cids.routed_g);
@@ -1049,7 +1051,7 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
 {
     reveal(crate::api::recovery::burst_ok);
     super::unfold::lemma_unfold_v_streams_out(z);
-    crate::conn::lemma_cids_inv_empty(z);
+    crate::conn::lemma_cids_inv_polled(z);
     super::unfold::lemma_unfold_v_updates_spec(z);
     assert(z.cids.cid_updates =~= Seq::<crate::route::CidUpdate>::empty());
     crate::conn::lemma_fold_empty(z.cids.routed_g);
@@ -1088,7 +1090,7 @@ proof fn lemma_sat_open_hs(w: SatOpen, p: SatOpenParts)
         conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand()),
 {
     lemma_sat_only_path0(w.zp);
-    crate::conn::lemma_cids_inv_empty(w.zq);
+    crate::conn::lemma_cids_inv_polled(w.zq);
     crate::conn::lemma_rec_kept_same(w.zp, w.zq);
     crate::conn::lemma_rec_kept_same(w.zq, w.zo);
     crate::conn::lemma_rec_kept_same(w.zq, w.zx);
@@ -1114,7 +1116,7 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
         conn_step_poll_transmit(w.zo, w.zy, 0, None),
 {
     reveal(crate::api::recovery::burst_ok);
-    crate::conn::lemma_cids_inv_empty(w.zy);
+    crate::conn::lemma_cids_inv_polled(w.zy);
     let (zo, zs) = (w.zy, w.zs);
     crate::api::recovery::lemma_sat_rec_chain();
     reveal(crate::conn::conn_rec_kept);

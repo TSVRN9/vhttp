@@ -206,24 +206,24 @@ pub open spec fn conn_accept_cids(first: SpecPlain, rand: Seq<u8>, c: SpecConn) 
     &&& c.cids.dirty_g == 0
 }
 
-/// No N9 state: nothing issued, polled or waiting (the satisfiability witnesses').
-pub open spec fn n9_empty(v: SpecConn) -> bool {
-    &&& v.cids.issued_g.len() == 0
-    &&& v.cids.add_mark == 0
+/// The handshake connection ID alone issued, and its `Add` polled (the satisfiability witnesses').
+pub open spec fn n9_polled(v: SpecConn) -> bool {
+    &&& v.cids.issued_g.len() == 1
+    &&& v.cids.add_mark == 1
     &&& v.cids.od_add.len() == 0
     &&& v.cids.routed_g == Set::<Seq<u8>>::empty()
     &&& v.cids.dirty_g > 0
 }
 
-/// N9's invariant on a view holding no update and no N9 state.
-pub proof fn lemma_cids_inv_empty(v: SpecConn)
+/// N9's invariant on such a view with no update waiting.
+pub proof fn lemma_cids_inv_polled(v: SpecConn)
     requires
         v.cids.cid_updates.len() == 0,
-        n9_empty(v),
+        n9_polled(v),
     ensures
         v_cids_inv(v),
 {
-    assert(v.cids.od_add + v.cids.issued_g.subrange(0, 0) =~= Seq::<Seq<u8>>::empty());
+    assert(v.cids.od_add + v.cids.issued_g.subrange(1, 1) =~= Seq::<Seq<u8>>::empty());
     assert(adds_of(v.cids.cid_updates) =~= Seq::<Seq<u8>>::empty());
 }
 

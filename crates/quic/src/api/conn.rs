@@ -913,8 +913,8 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
             peer_cids,
             cid_updates: Seq::empty(),
             tokens_registered: Seq::empty(),
-            issued_g: Seq::empty(),
-            add_mark: 0,
+            issued_g: local_cids.issued(),
+            add_mark: 1,
             od_add: Seq::empty(),
             routed_g: Set::empty(),
             dirty_g: 1,
@@ -1213,7 +1213,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         max_ack_delay: 25,
         disable_active_migration: true,
         active_connection_id_limit: 2,
-        initial_source_connection_id: Some(Vec::new()),
+        initial_source_connection_id: Some(slice_to_vec(&dcid)),
         retry_source_connection_id: Some(slice_to_vec(&dcid)),
     };
     let tp_peer = TransportParams {
@@ -1265,8 +1265,8 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
             peer_cids,
             cid_updates: Seq::empty(),
             tokens_registered: Seq::empty(),
-            issued_g: Seq::empty(),
-            add_mark: 0,
+            issued_g: local_cids.issued(),
+            add_mark: 1,
             od_add: Seq::empty(),
             routed_g: Set::empty(),
             dirty_g: 1,
@@ -1321,6 +1321,9 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         assert(Seq::<crate::amp::AmpEv>::empty().push(crate::amp::AmpEv::Recv(1200)) =~= seq![
             crate::amp::AmpEv::Recv(1200),
         ]);
+        assert(crate::rfc_conn::conn_cids_fresh(zp)) by {
+            assert(tp@.initial_source_connection_id->0 =~= local_cids.issued()[0]);
+        }
         assert(sat_open_zp(w));
         assert(sat_open_views(w, p));
         assert(sat_open_streams(w, p));
