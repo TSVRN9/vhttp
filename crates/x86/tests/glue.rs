@@ -53,7 +53,6 @@ fn the_runtimes_calls_are_rows() {
     assert!(!check_start(&img, s["rt_exit"], s["rt_start"]));
 }
 
-/// `Asm::sys6` with a byte changed.
 /// `__rust_realloc` and `__rust_alloc_zeroed`; not with a routine in another's place, and not from another address.
 #[test]
 fn the_alloc_crates_calls_are_rows() {
@@ -78,15 +77,17 @@ fn the_alloc_crates_calls_are_rows() {
             }
         }
         // Changes without a meaning: in a REX prefix (a bit the instruction has no use for, and W where the word loaded is below 2^32), which register the
-        // slot that aligns the stack is filled from, and XOR esi, esi written the other way round.
+        // slot that aligns the stack is filled from, XOR esi, esi written the other way round, and JE as JBE
+        // after TEST, which clears CF.
         passed.retain(|(o, x)| {
             let b = img.segs[k].data[at + o];
-            !(b & 0xf0 == 0x40 || b == 0x50 && *o == 7 || b == 0x31 && *x == 2)
+            !(b & 0xf0 == 0x40 || b == 0x50 && *o == 7 || b == 0x31 && *x == 2 || b == 0x74 && *x == 2)
         });
         assert_eq!(passed, []);
     }
 }
 
+/// `Asm::sys6` with a byte changed.
 #[test]
 fn a_changed_wrapper_is_refused() {
     let Some((mut img, s)) = image() else { return };
