@@ -240,7 +240,7 @@ fn a_backup_of_tables_while_statements_run() {
     draft.publish().unwrap();
     drop(to);
     assert!(backup(&mut (&mut db, b), &p, &q).is_err(), "it does not replace");
-    let (mut to, _) = files::open(&q).unwrap();
+    let (mut to, _) = files::open(&q, true).unwrap();
     let c = to.connect();
     for (sql, n) in [("SELECT COUNT(*) FROM t", 300), ("SELECT COUNT(*) FROM t WHERE b = 'x3'", 43)] {
         let Ok(Out::Rows(_, r)) = to.run(c, sql.as_bytes(), &vec![]) else { panic!() };
