@@ -6,8 +6,7 @@ use crate::tree::*;
 use crate::update::*;
 use dbspec::bytes::*;
 #[allow(unused_imports)]
-#[cfg(verus_only)]
-use dbspec::seams::{opt_view, pairs_view};
+use dbspec::seams::*;
 use vstd::prelude::*;
 
 verus! {
@@ -243,6 +242,7 @@ fn descend<S: PageTxn>(store: &mut S, id: u64, key: &[u8], top: Option<Vec<u8>>,
             full ==> f,
             r0 == old(store).reads(),
             p == old(store).pages(),
+            top0 == hiv(top),
         decreases g,
     {
         proof {
@@ -252,9 +252,7 @@ fn descend<S: PageTxn>(store: &mut S, id: u64, key: &[u8], top: Option<Vec<u8>>,
         let (leaf, mut c) = decode(&page, Ghost(u.leaf), Ghost(u.cells));
         if leaf {
             proof {
-                if f && c@.len() == 0 {
-                    assert(size(c@) == 0);
-                }
+                assert(size(Seq::<CellV>::empty()) == 0);
             }
             return Ok(Down { cells: c, hi, sib, lo: Ghost(l), leaf: Ghost(u), nt: Ghost(nt), nh: Ghost(nh) });
         }
@@ -314,6 +312,1041 @@ fn descend<S: PageTxn>(store: &mut S, id: u64, key: &[u8], top: Option<Vec<u8>>,
             g = (g - 1) as nat;
             f = true;
         }
+    }
+}
+
+// Entries of one leaf.
+
+/// `s` is exactly the cells with keys in `[from, to)`, in order.
+pub open spec fn taken(s: Seq<(Bytes, Bytes)>, c: Seq<CellV>, from: Bytes, to: Option<Bytes>) -> bool {
+    &&& forall|i: int, j: int| #![trigger s[i], s[j]] 0 <= i < j < s.len() ==> lex_lt(s[i].0, s[j].0)
+    &&& forall|i: int| 0 <= i < s.len() ==> in_range((#[trigger] s[i]).0, from, to) && has_cell(c, s[i].0, s[i].1)
+    &&& forall|m: int| 0 <= m < c.len() && in_range((#[trigger] c[m]).k, from, to) ==> exists|i: int|
+        0 <= i < s.len() && (#[trigger] s[i]).0 == c[m].k
+}
+
+fn take_range(c: &Cells, from: &[u8], to: Option<&[u8]>) -> (r: Vec<(Vec<u8>, Vec<u8>)>)
+    requires
+        sorted(c@),
+    ensures
+        taken(pairs_view(r@), c@, from@, opt_view(to)),
+{
+    let (a, _) = locate(c, from);
+    let b = match to {
+        Some(t) => locate(c, t).0,
+        None => c.v.len(),
+    };
+    let mut r: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut i = a;
+    while i < b
+        invariant
+            a <= i,
+            i <= b || r@.len() == 0,
+            b <= c.v@.len(),
+            c@.len() == c.v@.len(),
+            r@.len() == i - a,
+            forall|m: int| 0 <= m < r@.len() ==> #[trigger] pairs_view(r@)[m] == (c@[a + m].k, c@[a + m].v),
+        decreases b - i,
+    {
+        let ghost r0 = r@;
+        assert(c@[i as int] == c.v@[i as int]@);
+        r.push((copy(c.v[i].k.as_slice()), copy(c.v[i].v.as_slice())));
+        i += 1;
+        assert forall|m: int| 0 <= m < r@.len() implies #[trigger] pairs_view(r@)[m] == (c@[a + m].k, c@[a + m].v) by {
+            if m < r0.len() {
+                assert(pairs_view(r0)[m] == (c@[a + m].k, c@[a + m].v));
+                assert(r@[m] == r0[m]);
+            }
+        }
+    }
+    proof {
+        lemma_taken(pairs_view(r@), c@, a as int, b as int, from@, opt_view(to));
+    }
+    r
+}
+
+proof fn lemma_taken(s: Seq<(Bytes, Bytes)>, c: Seq<CellV>, a: int, b: int, from: Bytes, to: Option<Bytes>)
+    requires
+        sorted(c),
+        0 <= a <= c.len(),
+        0 <= b <= c.len(),
+        s.len() == (if a <= b { b - a } else { 0 }),
+        forall|m: int| 0 <= m < s.len() ==> #[trigger] s[m] == (c[a + m].k, c[a + m].v),
+        forall|m: int| 0 <= m < a ==> lex_lt((#[trigger] c[m]).k, from),
+        forall|m: int| a <= m < c.len() ==> lex_le(from, (#[trigger] c[m]).k),
+        to matches Some(t) ==> forall|m: int| 0 <= m < b ==> lex_lt((#[trigger] c[m]).k, t),
+        to matches Some(t) ==> forall|m: int| b <= m < c.len() ==> lex_le(t, (#[trigger] c[m]).k),
+        to is None ==> b == c.len(),
+    ensures
+        taken(s, c, from, to),
+{
+    broadcast use lt_asym;
+
+    assert forall|i: int, j: int| #![trigger s[i], s[j]] 0 <= i < j < s.len() implies lex_lt(s[i].0, s[j].0) by {
+        assert(lex_lt(c[a + i].k, c[a + j].k));
+    }
+    assert forall|i: int| 0 <= i < s.len() implies in_range((#[trigger] s[i]).0, from, to) && has_cell(c, s[i].0, s[i].1) by {
+        assert(c[a + i] == (CellV { k: s[i].0, v: s[i].1 }));
+    }
+    assert forall|m: int| 0 <= m < c.len() && in_range((#[trigger] c[m]).k, from, to) implies exists|i: int|
+        0 <= i < s.len() && (#[trigger] s[i]).0 == c[m].k by {
+        lemma_lex_irrefl(from);
+        if let Some(t) = to {
+            lemma_lex_irrefl(t);
+        }
+        assert(a <= m < b);
+        assert(s[m - a].0 == c[m].k);
+    }
+}
+
+/// A leaf's part of the range is the map's, as far as the leaf's range goes.
+proof fn lemma_scan(s: Seq<(Bytes, Bytes)>, t: Tree, leaf: Tree, m: KvMap, lo: Bytes, hi: Option<Bytes>, from: Bytes, to: Option<Bytes>)
+    requires
+        leaf.leaf,
+        taken(s, leaf.cells, from, to),
+        agree(t, leaf, lo, hi),
+        forall|k: Bytes, v: Bytes| #[trigger] has_kv(t, k, v) <==> m.contains_pair(k, v),
+        lex_le(lo, from),
+        hi matches Some(h) ==> to is Some && lex_le(to->0, h),
+    ensures
+        is_scan(s, m, from, to),
+{
+    broadcast use order;
+
+    assert forall|k: Bytes| in_range(k, from, to) implies in_range(k, lo, hi) by {}
+    assert forall|i: int| 0 <= i < s.len() implies in_range((#[trigger] s[i]).0, from, to) && m.contains_pair(s[i].0, s[i].1) by {
+        assert(in_range(s[i].0, lo, hi));
+        assert(has_kv(leaf, s[i].0, s[i].1));
+        assert(has_kv(t, s[i].0, s[i].1));
+    }
+    assert forall|k: Bytes| #[trigger] m.contains_key(k) && in_range(k, from, to) implies exists|i: int|
+        0 <= i < s.len() && (#[trigger] s[i]).0 == k by {
+        assert(m.contains_pair(k, m[k]));
+        assert(has_kv(t, k, m[k]));
+        assert(in_range(k, lo, hi));
+        assert(has_kv(leaf, k, m[k]));
+        let j = choose|j: int| 0 <= j < leaf.cells.len() && #[trigger] leaf.cells[j] == (CellV { k, v: m[k] });
+        assert(in_range(leaf.cells[j].k, from, to));
+    }
+}
+
+/// Whether the leaf's end `hi` is before the range's end, so that there is more to read.
+fn more(hi: &Option<Vec<u8>>, to: Option<&[u8]>) -> (r: bool)
+    ensures
+        r ==> hi is Some && (to matches Some(t) ==> lex_lt(hi->0@, t@)),
+        !r ==> (hi matches Some(h) ==> to is Some && lex_le(to->0@, h@)),
+{
+    match hi {
+        None => false,
+        Some(h) => match to {
+            None => true,
+            Some(t) => less(h.as_slice(), t),
+        },
+    }
+}
+
+fn as_opt(o: &Option<Vec<u8>>) -> (r: Option<&[u8]>)
+    ensures
+        opt_view(r) == hiv(*o),
+{
+    match o {
+        Some(b) => Some(b.as_slice()),
+        None => None,
+    }
+}
+
+proof fn lemma_agree_trans(t: Tree, u: Tree, w: Tree, lo: Bytes, hi: Option<Bytes>, hi2: Option<Bytes>)
+    requires
+        agree(t, u, lo, hi),
+        agree(u, w, lo, hi2),
+        hi matches Some(z) ==> hi2 is Some && lex_le(hi2->0, z),
+    ensures
+        agree(t, w, lo, hi2),
+{
+    broadcast use order;
+
+    assert forall|k: Bytes, v: Bytes| in_range(k, lo, hi2) implies (#[trigger] has_kv(t, k, v) <==> has_kv(w, k, v)) by {
+        assert(in_range(k, lo, hi));
+        assert(has_kv(t, k, v) <==> has_kv(u, k, v));
+    }
+}
+
+/// Nothing in `[from, u)`, then `s`.
+proof fn lemma_scan_from(s: Seq<(Bytes, Bytes)>, m: KvMap, from: Bytes, u: Bytes, to: Option<Bytes>)
+    requires
+        is_scan(Seq::empty(), m, from, Some(u)),
+        is_scan(s, m, u, to),
+        lex_lt(from, u),
+    ensures
+        is_scan(s, m, from, to),
+{
+    broadcast use order;
+
+    let none = Seq::<(Bytes, Bytes)>::empty();
+    assert forall|i: int| 0 <= i < s.len() implies in_range((#[trigger] s[i]).0, from, to) by {
+        assert(in_range(s[i].0, u, to));
+    }
+    assert forall|k: Bytes| #[trigger] m.contains_key(k) && in_range(k, from, to) implies exists|i: int|
+        0 <= i < s.len() && (#[trigger] s[i]).0 == k by {
+        if lex_lt(k, u) {
+            assert(in_range(k, from, Some(u)));
+            let i = choose|i: int| 0 <= i < none.len() && (#[trigger] none[i]).0 == k;
+            assert(false);
+        }
+        lemma_lex_total(k, u);
+        assert(in_range(k, u, to));
+    }
+}
+
+/// The batch from the leaf at `u`, when `[from, u)` holds nothing.
+fn rest(d: Down, u: &[u8], Ghost(from): Ghost<Bytes>, to: Option<&[u8]>, Ghost(t): Ghost<Tree>, Ghost(m): Ghost<KvMap>) -> (b: Batch)
+    requires
+        d.leaf@.leaf,
+        d.cells@ == d.leaf@.cells,
+        d.cells@.len() > 0,
+        cells_ok(true, d.cells@, u@, hiv(d.hi)),
+        d.lo@ == u@,
+        in_range(u@, u@, hiv(d.hi)),
+        agree(t, d.leaf@, u@, hiv(d.hi)),
+        forall|k: Bytes, v: Bytes| #[trigger] has_kv(t, k, v) <==> m.contains_pair(k, v),
+        is_scan(Seq::empty(), m, from, Some(u@)),
+        lex_lt(from, u@),
+    ensures
+        is_scan(pairs_view(b.entries@), m, from, upto(b.next, opt_view(to))),
+        b.next matches Some(n) ==> {
+            &&& b.entries@.len() > 0
+            &&& lex_lt(from, n@)
+            &&& opt_view(to) matches Some(t) ==> lex_lt(n@, t)
+        },
+{
+    if more(&d.hi, to) {
+        let entries = take_range(&d.cells, u, as_opt(&d.hi));
+        proof {
+            lemma_scan(pairs_view(entries@), t, d.leaf@, m, u@, hiv(d.hi), u@, hiv(d.hi));
+            lemma_scan_from(pairs_view(entries@), m, from, u@, hiv(d.hi));
+            lemma_lex_trans(from, u@, d.hi->0@);
+            assert(in_range(d.cells@[0].k, u@, hiv(d.hi)));
+        }
+        Batch { entries, next: d.hi }
+    } else {
+        let entries = take_range(&d.cells, u, to);
+        proof {
+            lemma_scan(pairs_view(entries@), t, d.leaf@, m, u@, hiv(d.hi), u@, opt_view(to));
+            lemma_scan_from(pairs_view(entries@), m, from, u@, opt_view(to));
+        }
+        Batch { entries, next: None }
+    }
+}
+
+// The root.
+
+/// `t` moved to page `n`, its content copied there.
+proof fn lemma_grow(ts: Seq<Tree>, k: Bytes, n: u64, p0: Pages, p1: Pages, h: nat) -> (t: Tree)
+    requires
+        ts.len() == 2,
+        fstored(ts, p0),
+        !p0.contains_key(n),
+        wf(ts[0], h, Seq::empty(), Some(k), true),
+        wf(ts[1], h, k, None, true),
+        lex_lt(Seq::empty(), k),
+        k.len() <= MAX_KEY,
+        ({
+            let c = seq![CellV { k: Seq::empty(), v: ptr(n) }, CellV { k, v: ptr(ts[1].id) }];
+            p1 == p0.insert(n, p0[ts[0].id]).insert(ts[0].id, enc(false, c))
+        }),
+    ensures
+        t.id == ts[0].id,
+        !t.leaf,
+        t.cells.len() == 2,
+        wf(t, h + 1, Seq::empty(), None, false),
+        stored(t, p1),
+        step(p0, p1, fof(ts), of(t)),
+        forall|k: Bytes, v: Bytes| #[trigger] has_kv(t, k, v) <==> fhas_kv(ts, k, v),
+{
+    let c = seq![CellV { k: Seq::empty(), v: ptr(n) }, CellV { k, v: ptr(ts[1].id) }];
+    let a = Tree { id: n, ..ts[0] };
+    let kids = seq![a, ts[1]];
+    let t = Tree { id: ts[0].id, leaf: false, cells: c, kids };
+    assert(a == (Tree { id: n, ..ts[0] }));
+    assert(t.kids =~= seq![Tree { id: n, ..ts[0] }, ts[1]]);
+    lemma_grow_wf(ts, k, n, h, t);
+    assert(stored(ts[0], p0) && stored(ts[1], p0));
+    let root = t.id;
+    assert forall|x: u64| #[trigger] fhas(ts[0].kids, x) implies same(p0, p1, x) by {
+        lemma_fowned(ts[0].kids, p0, x);
+    }
+    assert forall|x: u64| #[trigger] has(ts[1], x) implies same(p0, p1, x) && x != n && x != root by {
+        lemma_owned(ts[1], p0, x);
+        assert(has(ts[0], root));
+        assert(!(has(ts[0], x) && has(ts[1], x)));
+    }
+    lemma_part_stored(ts[0].kids, 0, ts[0].kids.len() as int, p0, p1);
+    assert(ts[0].kids.subrange(0, ts[0].kids.len() as int) =~= ts[0].kids);
+    assert(!fhas(ts[0].kids, n)) by {
+        if fhas(ts[0].kids, n) {
+            lemma_fowned(ts[0].kids, p0, n);
+        }
+    }
+    assert(has(ts[0], root));
+    lemma_owned(ts[0], p0, root);
+    assert(stored(a, p1));
+    lemma_stored_frame(ts[1], p0, p1);
+    assert forall|x: u64| #[trigger] has(a, x) <==> x == n || fhas(ts[0].kids, x) by {
+        lemma_has(a, x);
+    }
+    assert(disjoint(kids)) by {
+        assert forall|i: int, j: int, x: u64| #![trigger has(kids[i], x), has(kids[j], x)] 0 <= i < j < kids.len()
+            implies !(has(kids[i], x) && has(kids[j], x)) by {
+            assert(i == 0 && j == 1);
+            if has(a, x) && has(ts[1], x) {
+                assert(fhas(ts[0].kids, x));
+                lemma_has(ts[0], x);
+                assert(has(ts[0], x) && has(ts[1], x));
+            }
+        }
+    }
+    assert forall|i: int| 0 <= i < kids.len() implies stored(#[trigger] kids[i], p1) by {
+        assert(i == 0 || i == 1);
+    }
+    lemma_fhas2(kids, root);
+    assert(stored(t, p1));
+    let (f, g) = (fof(ts), of(t));
+    assert forall|x: u64| #[trigger] g(x) <==> x == n || f(x) by {
+        lemma_has(t, x);
+        lemma_fhas2(kids, x);
+        lemma_fhas2(ts, x);
+        lemma_has(ts[0], x);
+        assert(has(a, x) <==> x == n || fhas(ts[0].kids, x));
+    }
+    assert forall|x: u64| #[trigger] f(x) implies p0.contains_key(x) by {
+        lemma_fowned(ts, p0, x);
+    }
+    assert(f(root)) by {
+        assert(has(ts[0], root));
+    }
+    assert forall|k: Bytes, v: Bytes| #[trigger] has_kv(t, k, v) <==> fhas_kv(ts, k, v) by {
+        assert(has_kv(a, k, v) <==> has_kv(ts[0], k, v));
+        if has_kv(t, k, v) {
+            let i = choose|i: int| 0 <= i < t.kids.len() && has_kv(#[trigger] t.kids[i], k, v);
+            assert(has_kv(ts[i], k, v));
+        }
+        if fhas_kv(ts, k, v) {
+            let i = choose|i: int| 0 <= i < ts.len() && has_kv(#[trigger] ts[i], k, v);
+            assert(has_kv(t.kids[i], k, v));
+        }
+    }
+    t
+}
+
+proof fn lemma_grow_wf(ts: Seq<Tree>, k: Bytes, n: u64, h: nat, t: Tree)
+    requires
+        ts.len() == 2,
+        wf(ts[0], h, Seq::empty(), Some(k), true),
+        wf(ts[1], h, k, None, true),
+        lex_lt(Seq::empty(), k),
+        k.len() <= MAX_KEY,
+        t.cells == seq![CellV { k: Seq::empty(), v: ptr(n) }, CellV { k, v: ptr(ts[1].id) }],
+        t.kids == seq![Tree { id: n, ..ts[0] }, ts[1]],
+        !t.leaf,
+    ensures
+        wf(t, h + 1, Seq::empty(), None, false),
+        size(t.cells) <= CAP,
+{
+    let c = t.cells;
+    lemma_le_len(n as nat, 8);
+    lemma_le_len(ts[1].id as nat, 8);
+    assert(c =~= seq![c[0]] + seq![c[1]]);
+    lemma_size_add(seq![c[0]], seq![c[1]]);
+    lemma_size_one(c[0]);
+    lemma_size_one(c[1]);
+    lemma_wf(ts[0], h, Seq::empty(), Some(k), true);
+    lemma_wf(t.kids[0], h, Seq::empty(), Some(k), true);
+    assert(kid_ok(c, t.kids, 0, h, None));
+    assert(kid_ok(c, t.kids, 1, h, None));
+    assert forall|i: int| 0 <= i < c.len() implies #[trigger] kid_ok(c, t.kids, i, h, None) by {
+        assert(i == 0 || i == 1);
+    }
+    lemma_wf(t, h + 1, Seq::empty(), None, false);
+}
+
+/// The root was cut in two: its left part moves to a fresh page, and a new root above both takes its page.
+fn grow<S: PageTxn>(store: &mut S, root: u64, k: Vec<u8>, id2: u64, Ghost(ts): Ghost<Seq<Tree>>, Ghost(h): Ghost<nat>) -> (r: Result<Ghost<Tree>, S::Err>)
+    requires
+        old(store).wf(),
+        ts.len() == 2,
+        fstored(ts, old(store).pages()),
+        ts[0].id == root,
+        ts[1].id == id2,
+        wf(ts[0], h, Seq::empty(), Some(k@), true),
+        wf(ts[1], h, k@, None, true),
+        lex_lt(Seq::empty(), k@),
+        k@.len() <= MAX_KEY,
+    ensures
+        final(store).wf(),
+        final(store).reads() <= old(store).reads() + 1,
+        final(store).writes() <= old(store).writes() + 3,
+        r is Err ==> kept(old(store).pages(), final(store).pages(), fof(ts)),
+        r matches Ok(t) ==> {
+            &&& t@.id == root
+            &&& !t@.leaf
+            &&& t@.cells.len() == 2
+            &&& wf(t@, h + 1, Seq::empty(), None, false)
+            &&& stored(t@, final(store).pages())
+            &&& step(old(store).pages(), final(store).pages(), fof(ts), of(t@))
+            &&& forall|k: Bytes, v: Bytes| #[trigger] has_kv(t@, k, v) <==> fhas_kv(ts, k, v)
+        },
+{
+    let ghost p0 = store.pages();
+    proof {
+        assert(stored(ts[0], p0));
+        assert(has(ts[0], root));
+        lemma_wf(ts[0], h, Seq::empty(), Some(k@), true);
+        lemma_enc(ts[0].leaf, ts[0].cells);
+    }
+    let page = store.read(root)?;
+    let n = store.alloc()?;
+    let ghost p1 = store.pages();
+    let ghost a = |x: u64| x == root || x == n;
+    match store.write(n, page) {
+        Err(e) => {
+            proof {
+                lemma_kept_but(p1, store.pages(), n, a);
+                lemma_kept_via(p0, p1, store.pages(), fof(ts), a);
+            }
+            return Err(e);
+        },
+        Ok(_) => {},
+    }
+    let ghost p2 = store.pages();
+    let ghost k0 = k@;
+    let mut c = Cells::new();
+    c.push(Cell { k: Vec::new(), v: ptr_of(n) });
+    c.push(Cell { k, v: ptr_of(id2) });
+    let ghost cv = seq![CellV { k: Seq::empty(), v: ptr(n) }, CellV { k: k0, v: ptr(id2) }];
+    let ghost nt = Tree { id: root, leaf: false, cells: cv, kids: seq![Tree { id: n, ..ts[0] }, ts[1]] };
+    proof {
+        assert(c@ =~= cv);
+        lemma_grow_wf(ts, k0, n, h, nt);
+    }
+    let b = encode(false, &c);
+    match store.write(root, b) {
+        Err(e) => {
+            proof {
+                assert(p2.remove(n) =~= p1.remove(n));
+                lemma_kept_but2(p1, p2, store.pages(), n, root, a);
+                lemma_kept_via(p0, p1, store.pages(), fof(ts), a);
+            }
+            return Err(e);
+        },
+        Ok(_) => {},
+    }
+    let ghost t;
+    proof {
+        assert(store.pages() =~= p0.insert(n, p0[root]).insert(root, enc(false, cv)));
+        t = lemma_grow(ts, k0, n, p0, store.pages(), h);
+    }
+    Ok(Ghost(t))
+}
+
+/// `u`, the only child of the root `t`, takes the root's page.
+proof fn lemma_shrink(t: Tree, u: Tree, p0: Pages, p1: Pages) -> (r: Tree)
+    requires
+        stored(t, p0),
+        t.kids.len() == 1,
+        t.kids[0] == u,
+        !t.leaf,
+        p1 == p0.insert(t.id, p0[u.id]).remove(u.id),
+    ensures
+        r == (Tree { id: t.id, ..u }),
+        stored(r, p1),
+        step(p0, p1, of(t), of(r)),
+        forall|k: Bytes, v: Bytes| #[trigger] has_kv(r, k, v) <==> has_kv(t, k, v),
+{
+    let r = Tree { id: t.id, ..u };
+    assert(stored(t.kids[0], p0));
+    assert(has(t.kids[0], u.id));
+    assert(t.id != u.id);
+    assert forall|x: u64| #[trigger] fhas(t.kids, x) <==> has(u, x) by {
+        if has(u, x) {
+            assert(has(t.kids[0], x));
+        }
+    }
+    assert(!fhas(t.kids, t.id));
+    assert(has(u, t.id) == false);
+    lemma_has(u, t.id);
+    assert forall|x: u64| #[trigger] fhas(u.kids, x) implies same(p0, p1, x) by {
+        lemma_fowned(u.kids, p0, x);
+        lemma_has(u, x);
+    }
+    lemma_part_stored(u.kids, 0, u.kids.len() as int, p0, p1);
+    assert(u.kids.subrange(0, u.kids.len() as int) =~= u.kids);
+    assert(stored(r, p1));
+    let (a, b) = (of(t), of(r));
+    assert forall|x: u64| #[trigger] a(x) <==> x == t.id || x == u.id || fhas(u.kids, x) by {
+        lemma_has(t, x);
+        lemma_has(u, x);
+        assert(fhas(t.kids, x) <==> has(u, x));
+    }
+    assert forall|x: u64| #[trigger] b(x) <==> x == t.id || fhas(u.kids, x) by {
+        lemma_has(r, x);
+    }
+    assert forall|x: u64| #[trigger] b(x) implies p1.contains_key(x) && a(x) by {}
+    assert forall|k: Bytes, v: Bytes| #[trigger] has_kv(r, k, v) <==> has_kv(t, k, v) by {
+        assert(has_kv(r, k, v) <==> has_kv(u, k, v));
+        if has_kv(u, k, v) {
+            assert(has_kv(t.kids[0], k, v));
+        }
+    }
+    r
+}
+
+/// The root has one child left: the child takes the root's page.
+fn shrink<S: PageTxn>(store: &mut S, root: u64, c: &Cells, Ghost(t): Ghost<Tree>, Ghost(h): Ghost<nat>) -> (r: Result<Ghost<Tree>, S::Err>)
+    requires
+        old(store).wf(),
+        stored(t, old(store).pages()),
+        wf(t, h, Seq::empty(), None, false),
+        !t.leaf,
+        root == t.id,
+        c@ == t.cells,
+        c@.len() == 1,
+    ensures
+        final(store).wf(),
+        final(store).reads() <= old(store).reads() + 1,
+        final(store).writes() <= old(store).writes() + 2,
+        r is Err ==> kept(old(store).pages(), final(store).pages(), of(t)),
+        r matches Ok(u) ==> {
+            &&& h > 0
+            &&& u@.id == t.id
+            &&& !u@.leaf ==> u@.cells.len() >= 2
+            &&& wf(u@, (h - 1) as nat, Seq::empty(), None, false)
+            &&& stored(u@, final(store).pages())
+            &&& step(old(store).pages(), final(store).pages(), of(t), of(u@))
+            &&& forall|k: Bytes, v: Bytes| #[trigger] has_kv(u@, k, v) <==> has_kv(t, k, v)
+        },
+{
+    let ghost p0 = store.pages();
+    let ghost u = t.kids[0];
+    let ghost g = (h - 1) as nat;
+    proof {
+        lemma_wf(t, h, Seq::empty(), None, false);
+        assert(kid_ok(t.cells, t.kids, 0, g, None));
+        assert(c.v@[0]@ == t.cells[0]);
+        assert(stored(t.kids[0], p0));
+        assert(has(t.kids[0], u.id));
+        assert(has(t, u.id));
+        assert(fhas(t.kids, u.id));
+        lemma_wf(u, g, Seq::empty(), None, true);
+        lemma_wf(Tree { id: t.id, ..u }, g, Seq::empty(), None, false);
+        lemma_enc(u.leaf, u.cells);
+        if !u.leaf && u.cells.len() < 2 {
+            assert(cell_ok(false, u.cells[0]));
+            assert(u.cells =~= seq![u.cells[0]]);
+            lemma_size_one(u.cells[0]);
+        }
+    }
+    let kid = ptr_get(&c.v[0].v, Ghost(u.id));
+    let page = store.read(kid)?;
+    match store.write(root, page) {
+        Err(e) => {
+            proof {
+                lemma_kept_but(p0, store.pages(), root, of(t));
+            }
+            return Err(e);
+        },
+        Ok(_) => {},
+    }
+    let ghost p1 = store.pages();
+    match store.free(kid) {
+        Err(e) => {
+            proof {
+                assert(p1.remove(root) =~= p0.remove(root));
+                lemma_kept_but2(p0, p1, store.pages(), root, kid, of(t));
+            }
+            return Err(e);
+        },
+        Ok(_) => {},
+    }
+    let ghost r;
+    proof {
+        r = lemma_shrink(t, u, p0, store.pages());
+    }
+    Ok(Ghost(r))
+}
+
+/// The new tree is the handle's new state.
+proof fn lemma_install(x: Job, p1: Pages, p2: Pages, ts: Seq<Tree>, t: Tree, h: nat, m: KvMap, foot: Set<u64>) -> (foot2: Set<u64>)
+    requires
+        rooted(x.t, x.h, x.p, x.t.id, m, foot),
+        step(x.p, p1, of(x.t), fof(ts)),
+        step(p1, p2, fof(ts), of(t)),
+        forall|k: Bytes, v: Bytes| #[trigger] fhas_kv(ts, k, v) <==> x.after(k, v),
+        forall|k: Bytes, v: Bytes| #[trigger] has_kv(t, k, v) <==> fhas_kv(ts, k, v),
+        t.id == x.t.id,
+        wf(t, h, Seq::empty(), None, false),
+        !t.leaf ==> t.cells.len() >= 2,
+        stored(t, p2),
+    ensures
+        foot2 == p2.dom().difference(x.p.dom().difference(foot)),
+        holds(p2, x.t.id, apply1(m, (x.key, x.val)), foot2),
+        step(x.p, p2, inset(foot), inset(foot2)),
+{
+    let foot2 = p2.dom().difference(x.p.dom().difference(foot));
+    let m2 = apply1(m, (x.key, x.val));
+    lemma_step_trans(x.p, p1, p2, of(x.t), fof(ts), of(t));
+    let (a, b) = (of(x.t), of(t));
+    assert forall|q: u64| #[trigger] has(t, q) <==> foot2.contains(q) by {
+        assert(has(x.t, q) <==> foot.contains(q));
+        assert(b(q) == has(t, q));
+        assert(p2.contains_key(q) ==> b(q) || (x.p.contains_key(q) && !a(q)));
+    }
+    let (a2, b2) = (inset(foot), inset(foot2));
+    assert forall|q: u64| #[trigger] a2(q) <==> a(q) by {
+        assert(has(x.t, q) <==> foot.contains(q));
+    }
+    assert forall|q: u64| #[trigger] b2(q) <==> b(q) by {
+        assert(has(t, q) <==> foot2.contains(q));
+    }
+    lemma_step_ext(x.p, p2, a, b, a2, b2);
+    assert forall|k: Bytes, v: Bytes| #[trigger] has_kv(t, k, v) <==> m2.contains_pair(k, v) by {
+        assert(has_kv(t, k, v) <==> fhas_kv(ts, k, v));
+        assert(fhas_kv(ts, k, v) <==> x.after(k, v));
+        assert(has_kv(x.t, k, v) <==> m.contains_pair(k, v));
+    }
+    assert(rooted(t, h, p2, x.t.id, m2, foot2));
+    foot2
+}
+
+/// `m[k]`, if any.
+pub open spec fn lookup(m: KvMap, k: Bytes) -> Option<Bytes> {
+    if m.contains_key(k) {
+        Some(m[k])
+    } else {
+        None
+    }
+}
+
+/// A tree none of whose pages changed is as it was: trees with disjoint `foot`s share a store.
+pub proof fn lemma_frame(p0: Pages, p1: Pages, root: u64, m: KvMap, foot: Set<u64>)
+    requires
+        holds(p0, root, m, foot),
+        forall|x: u64| #[trigger] foot.contains(x) ==> same(p0, p1, x),
+    ensures
+        holds(p1, root, m, foot),
+{
+    let (t, h) = choose|t: Tree, h: nat| #[trigger] rooted(t, h, p0, root, m, foot);
+    assert forall|x: u64| #[trigger] has(t, x) implies same(p0, p1, x) by {
+        assert(foot.contains(x));
+    }
+    lemma_stored_frame(t, p0, p1);
+    assert(rooted(t, h, p1, root, m, foot));
+}
+
+impl BTree {
+    pub open spec fn inv(&self, p: Pages) -> bool {
+        holds(p, self.root, self.m@, self.foot@)
+    }
+
+    /// The entries.
+    pub open spec fn view(&self) -> KvMap {
+        self.m@
+    }
+
+    /// An empty tree on a fresh page.
+    pub fn create<S: PageTxn>(store: &mut S) -> (r: Result<BTree, S::Err>)
+        requires
+            old(store).wf(),
+        ensures
+            final(store).wf(),
+            final(store).reads() == old(store).reads(),
+            final(store).writes() <= old(store).writes() + 2,
+            r matches Ok(b) ==> {
+                &&& b.inv(final(store).pages())
+                &&& b@ == KvMap::empty()
+                &&& step(old(store).pages(), final(store).pages(), |x: u64| false, inset(b.foot@))
+            },
+            r is Err ==> kept(old(store).pages(), final(store).pages(), |x: u64| false),
+    {
+        let ghost p0 = store.pages();
+        let root = store.alloc()?;
+        let ghost p1 = store.pages();
+        let c = Cells::new();
+        assert(size(c@) == 0);
+        let b = encode(true, &c);
+        match store.write(root, b) {
+            Err(e) => {
+                proof {
+                    let a = |x: u64| x == root;
+                    lemma_kept_but(p1, store.pages(), root, a);
+                    lemma_kept_via(p0, p1, store.pages(), |x: u64| false, a);
+                }
+                return Err(e);
+            },
+            Ok(_) => {},
+        }
+        let ghost foot = Set::<u64>::empty().insert(root);
+        proof {
+            let t = Tree { id: root, leaf: true, cells: c@, kids: Seq::empty() };
+            assert(rooted(t, 0, store.pages(), root, KvMap::empty(), foot));
+        }
+        Ok(BTree { root, m: Ghost(KvMap::empty()), foot: Ghost(foot) })
+    }
+
+    /// The handle of a tree known to be there, e.g. after recovery.
+    pub fn open(root: u64, Ghost(p): Ghost<Pages>, Ghost(m): Ghost<KvMap>, Ghost(foot): Ghost<Set<u64>>) -> (b: BTree)
+        requires
+            holds(p, root, m, foot),
+        ensures
+            b.inv(p),
+            b.root == root,
+            b@ == m,
+            b.foot@ == foot,
+    {
+        BTree { root, m: Ghost(m), foot: Ghost(foot) }
+    }
+
+    pub fn get<S: PageTxn>(&self, store: &mut S, key: &[u8]) -> (r: Result<Option<Vec<u8>>, S::Err>)
+        requires
+            old(store).wf(),
+            self.inv(old(store).pages()),
+        ensures
+            final(store).wf(),
+            final(store).pages() == old(store).pages(),
+            final(store).reads() <= old(store).reads() + lg(self@.len()) + 1,
+            final(store).writes() == old(store).writes(),
+            r matches Ok(v) ==> hiv(v) == lookup(self@, key@),
+    {
+        let ghost (t, h) = choose|t: Tree, h: nat| #[trigger] rooted(t, h, store.pages(), self.root, self.m@, self.foot@);
+        proof {
+            lemma_height(t, h, store.pages(), self.root, self.m@, self.foot@);
+            lemma_empty_least(key@);
+        }
+        let mut d = descend(store, self.root, key, None, Ghost(t), Ghost(h), Ghost(Seq::empty()), Ghost(false))?;
+        let (i, hit) = locate(&d.cells, key);
+        let ghost c = d.cells@;
+        if hit {
+            assert(c[i as int] == d.cells.v@[i as int]@);
+            let cell = d.cells.v.remove(i);
+            proof {
+                assert(c[i as int] == (CellV { k: key@, v: cell.v@ }));
+                assert(has_kv(d.leaf@, key@, cell.v@));
+                assert(has_kv(t, key@, cell.v@));
+            }
+            Ok(Some(cell.v))
+        } else {
+            proof {
+                if self@.contains_key(key@) {
+                    let v = self@[key@];
+                    assert(self@.contains_pair(key@, v));
+                    assert(has_kv(t, key@, v));
+                    assert(has_kv(d.leaf@, key@, v));
+                    let m = choose|m: int| 0 <= m < c.len() && #[trigger] c[m] == (CellV { k: key@, v });
+                    lemma_lex_irrefl(key@);
+                }
+            }
+            Ok(None)
+        }
+    }
+
+    /// The first entries of `[from, to)`: at most one leaf of them, at least one unless there is none.
+    pub fn scan<S: PageTxn>(&self, store: &mut S, from: &[u8], to: Option<&[u8]>) -> (r: Result<Batch, S::Err>)
+        requires
+            old(store).wf(),
+            self.inv(old(store).pages()),
+        ensures
+            final(store).wf(),
+            final(store).pages() == old(store).pages(),
+            final(store).reads() <= old(store).reads() + 2 * lg(self@.len()) + 2,
+            final(store).writes() == old(store).writes(),
+            r matches Ok(b) ==> {
+                &&& is_scan(pairs_view(b.entries@), self@, from@, upto(b.next, opt_view(to)))
+                &&& b.next matches Some(n) ==> {
+                    &&& b.entries@.len() > 0
+                    &&& lex_lt(from@, n@)
+                    &&& opt_view(to) matches Some(t) ==> lex_lt(n@, t)
+                }
+            },
+    {
+        let ghost p = store.pages();
+        let ghost (t, h) = choose|t: Tree, h: nat| #[trigger] rooted(t, h, p, self.root, self.m@, self.foot@);
+        proof {
+            lemma_height(t, h, p, self.root, self.m@, self.foot@);
+            lemma_empty_least(from@);
+        }
+        let d = descend(store, self.root, from, None, Ghost(t), Ghost(h), Ghost(Seq::empty()), Ghost(false))?;
+        if !more(&d.hi, to) {
+            let entries = take_range(&d.cells, from, to);
+            proof {
+                lemma_scan(pairs_view(entries@), t, d.leaf@, self@, d.lo@, hiv(d.hi), from@, opt_view(to));
+            }
+            return Ok(Batch { entries, next: None });
+        }
+        let entries = take_range(&d.cells, from, as_opt(&d.hi));
+        proof {
+            lemma_scan(pairs_view(entries@), t, d.leaf@, self@, d.lo@, hiv(d.hi), from@, hiv(d.hi));
+        }
+        if entries.len() > 0 {
+            return Ok(Batch { entries, next: d.hi });
+        }
+        let (hi, sib, nt, nh) = (d.hi, d.sib, d.nt, d.nh);
+        match (hi, sib) {
+            (Some(u), Some((nid, e))) => {
+                let d2 = descend(store, nid, u.as_slice(), e, nt, nh, Ghost(u@), Ghost(true))?;
+                proof {
+                    lemma_agree_trans(t, nt@, d2.leaf@, u@, hiv(e), hiv(d2.hi));
+                    assert(pairs_view(entries@) =~= Seq::empty());
+                }
+                Ok(rest(d2, u.as_slice(), Ghost(from@), to, Ghost(t), Ghost(self@)))
+            },
+            _ => Ok(Batch { entries, next: None }),
+        }
+    }
+
+    #[allow(unused_variables)]
+    fn modify<S: PageTxn>(&mut self, store: &mut S, key: &[u8], val: Option<Vec<u8>>) -> (r: Result<Option<Vec<u8>>, S::Err>)
+        requires
+            old(store).wf(),
+            old(self).inv(old(store).pages()),
+            opt(val) matches Some(v) ==> fits(key@, v),
+        ensures
+            final(store).wf(),
+            final(store).reads() <= old(store).reads() + 2 * lg(old(self)@.len()) + 2,
+            final(store).writes() <= old(store).writes() + 5 * lg(old(self)@.len()) + 6,
+            r matches Ok(v) ==> {
+                &&& hiv(v) == lookup(old(self)@, key@)
+                &&& final(self).inv(final(store).pages())
+                &&& final(self)@ == apply1(old(self)@, (key@, opt(val)))
+                &&& final(self).root == old(self).root
+                &&& step(old(store).pages(), final(store).pages(), inset(old(self).foot@), inset(final(self).foot@))
+            },
+            r is Err ==> *final(self) == *old(self) && kept(old(store).pages(), final(store).pages(), inset(old(self).foot@)),
+    {
+        let root = self.root;
+        let ghost p0 = store.pages();
+        let ghost (t, h) = choose|t: Tree, h: nat| #[trigger] rooted(t, h, p0, root, self.m@, self.foot@);
+        let ghost x = Job { t, h, lo: Seq::empty(), hi: None, p: p0, key: key@, val: opt(val) };
+        let ghost (a, a2) = (of(t), inset(self.foot@));
+        proof {
+            lemma_height(t, h, p0, root, self.m@, self.foot@);
+            lemma_empty_least(key@);
+            assert forall|q: u64| #[trigger] a2(q) <==> a(q) by {
+                assert(has(t, q) <==> self.foot@.contains(q));
+            }
+        }
+        let up = match update(store, root, key, val, Ghost(x)) {
+            Err(e) => {
+                assert(kept(p0, store.pages(), a2));
+                return Err(e);
+            },
+            Ok(up) => up,
+        };
+        let ghost p1 = store.pages();
+        let (prev, leaf, out, ts) = (up.prev, up.leaf, up.out, up.ts);
+        proof {
+            lemma_prev(x, prev, self.m@);
+        }
+        let ghost nt: Tree;
+        let ghost nh: nat;
+        match out {
+            Out::Two { k, id: id2, m: _ } => {
+                match grow(store, root, k, id2, ts, Ghost(h)) {
+                    Err(e) => {
+                        proof {
+                            lemma_kept_trans(p0, p1, store.pages(), a, fof(ts@), fof(ts@));
+                            assert(kept(p0, store.pages(), a2));
+                        }
+                        return Err(e);
+                    },
+                    Ok(t2) => {
+                        proof {
+                            nt = t2@;
+                            nh = h + 1;
+                        }
+                    },
+                }
+            },
+            Out::One(u) => {
+                let ghost one = ts@[0];
+                proof {
+                    lemma_single(ts@);
+                    lemma_wf(one, h, Seq::empty(), None, false);
+                    lemma_wf(t, h, Seq::empty(), None, false);
+                    if !one.leaf && one.cells.len() < 2 && size(one.cells) >= MIN_FILL {
+                        assert(cell_ok(false, one.cells[0]));
+                        assert(one.cells =~= seq![one.cells[0]]);
+                        lemma_size_one(one.cells[0]);
+                    }
+                }
+                let small = match &u {
+                    Some(c) => !leaf && c.len() == 1,
+                    None => false,
+                };
+                if small {
+                    if let Some(c) = u {
+                        match shrink(store, root, &c, Ghost(one), Ghost(h)) {
+                            Err(e) => {
+                                proof {
+                                    lemma_kept_trans(p0, p1, store.pages(), a, fof(ts@), of(one));
+                                    assert(kept(p0, store.pages(), a2));
+                                }
+                                return Err(e);
+                            },
+                            Ok(t2) => {
+                                proof {
+                                    nt = t2@;
+                                    nh = (h - 1) as nat;
+                                    lemma_step_ext(p1, store.pages(), of(one), of(nt), fof(ts@), of(nt));
+                                }
+                            },
+                        }
+                    } else {
+                        proof {
+                            assert(false);
+                            nt = one;
+                            nh = h;
+                        }
+                    }
+                } else {
+                    proof {
+                        nt = one;
+                        nh = h;
+                        lemma_step_self(ts@, one, p1);
+                    }
+                }
+            },
+        }
+        let ghost foot2;
+        proof {
+            foot2 = lemma_install(x, p1, store.pages(), ts@, nt, nh, self.m@, self.foot@);
+        }
+        self.m = Ghost(apply1(self.m@, (key@, x.val)));
+        self.foot = Ghost(foot2);
+        Ok(prev)
+    }
+
+    /// Sets `key` to `val`; returns the value it had.
+    pub fn put<S: PageTxn>(&mut self, store: &mut S, key: &[u8], val: Vec<u8>) -> (r: Result<Option<Vec<u8>>, Error<S::Err>>)
+        requires
+            old(store).wf(),
+            old(self).inv(old(store).pages()),
+        ensures
+            final(store).wf(),
+            final(store).reads() <= old(store).reads() + 2 * lg(old(self)@.len()) + 2,
+            final(store).writes() <= old(store).writes() + 5 * lg(old(self)@.len()) + 6,
+            r matches Ok(v) ==> {
+                &&& hiv(v) == lookup(old(self)@, key@)
+                &&& final(self).inv(final(store).pages())
+                &&& final(self)@ == old(self)@.insert(key@, val@)
+                &&& final(self).root == old(self).root
+                &&& step(old(store).pages(), final(store).pages(), inset(old(self).foot@), inset(final(self).foot@))
+            },
+            r is Err ==> *final(self) == *old(self) && kept(old(store).pages(), final(store).pages(), inset(old(self).foot@)),
+            r matches Err(Error::TooBig) ==> !fits(key@, val@) && *final(store) == *old(store),
+            !fits(key@, val@) ==> r matches Err(Error::TooBig),
+    {
+        if key.len() > MAX_KEY || val.len() > MAX_ENTRY - key.len() {
+            return Err(Error::TooBig);
+        }
+        match self.modify(store, key, Some(val)) {
+            Ok(v) => Ok(v),
+            Err(e) => Err(Error::Store(e)),
+        }
+    }
+
+    /// Removes `key`; returns the value it had.
+    pub fn delete<S: PageTxn>(&mut self, store: &mut S, key: &[u8]) -> (r: Result<Option<Vec<u8>>, S::Err>)
+        requires
+            old(store).wf(),
+            old(self).inv(old(store).pages()),
+        ensures
+            final(store).wf(),
+            final(store).reads() <= old(store).reads() + 2 * lg(old(self)@.len()) + 2,
+            final(store).writes() <= old(store).writes() + 5 * lg(old(self)@.len()) + 6,
+            r matches Ok(v) ==> {
+                &&& hiv(v) == lookup(old(self)@, key@)
+                &&& final(self).inv(final(store).pages())
+                &&& final(self)@ == old(self)@.remove(key@)
+                &&& final(self).root == old(self).root
+                &&& step(old(store).pages(), final(store).pages(), inset(old(self).foot@), inset(final(self).foot@))
+            },
+            r is Err ==> *final(self) == *old(self) && kept(old(store).pages(), final(store).pages(), inset(old(self).foot@)),
+    {
+        self.modify(store, key, None)
+    }
+
+    /// Frees an empty tree's one page. A tree with entries is emptied first, by `scan` and `delete`, each a bounded call.
+    pub fn destroy<S: PageTxn>(self, store: &mut S) -> (r: Result<(), S::Err>)
+        requires
+            old(store).wf(),
+            self.inv(old(store).pages()),
+            self@ == KvMap::empty(),
+        ensures
+            final(store).wf(),
+            final(store).reads() == old(store).reads(),
+            final(store).writes() == old(store).writes() + 1,
+            r is Ok ==> step(old(store).pages(), final(store).pages(), inset(self.foot@), |x: u64| false),
+            r is Err ==> kept(old(store).pages(), final(store).pages(), inset(self.foot@)),
+    {
+        let ghost p0 = store.pages();
+        proof {
+            let (t, h) = choose|t: Tree, h: nat| #[trigger] rooted(t, h, p0, self.root, self.m@, self.foot@);
+            lemma_height(t, h, p0, self.root, self.m@, self.foot@);
+            lemma_wf(t, h, Seq::empty(), None, false);
+            assert forall|q: u64| #[trigger] self.foot@.contains(q) <==> q == self.root by {
+                lemma_has(t, q);
+                assert(has(t, q) <==> self.foot@.contains(q));
+            }
+            assert(self.foot@.contains(self.root));
+        }
+        match store.free(self.root) {
+            Ok(_) => Ok(()),
+            Err(e) => {
+                proof {
+                    lemma_kept_but(p0, store.pages(), self.root, inset(self.foot@));
+                }
+                Err(e)
+            },
+        }
+    }
+}
+
+proof fn lemma_prev(x: Job, prev: Option<Vec<u8>>, m: KvMap)
+    requires
+        x.was(prev),
+        forall|k: Bytes, v: Bytes| #[trigger] has_kv(x.t, k, v) <==> m.contains_pair(k, v),
+    ensures
+        hiv(prev) == lookup(m, x.key),
+{
+    if m.contains_key(x.key) {
+        assert(m.contains_pair(x.key, m[x.key]));
+        assert(has_kv(x.t, x.key, m[x.key]));
+    }
+}
+
+proof fn lemma_single(ts: Seq<Tree>)
+    requires
+        ts.len() == 1,
+    ensures
+        forall|x: u64| #[trigger] fof(ts)(x) <==> of(ts[0])(x),
+        forall|x: u64| #[trigger] of(ts[0])(x) <==> fof(ts)(x),
+        forall|k: Bytes, v: Bytes| #[trigger] fhas_kv(ts, k, v) <==> has_kv(ts[0], k, v),
+        forall|k: Bytes, v: Bytes| #[trigger] has_kv(ts[0], k, v) <==> fhas_kv(ts, k, v),
+{
+}
+
+proof fn lemma_step_self(ts: Seq<Tree>, t: Tree, p: Pages)
+    requires
+        ts.len() == 1,
+        ts[0] == t,
+        fstored(ts, p),
+    ensures
+        step(p, p, fof(ts), of(t)),
+{
+    lemma_single(ts);
+    assert(stored(ts[0], p));
+    let b = of(t);
+    assert forall|x: u64| #[trigger] b(x) implies p.contains_key(x) by {
+        lemma_owned(t, p, x);
     }
 }
 

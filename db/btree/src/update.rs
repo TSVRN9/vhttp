@@ -215,7 +215,7 @@ pub open spec fn grown(ts: Seq<Tree>, id: u64, out: Out, h: nat, lo: Bytes, hi: 
     }
 }
 
-proof fn lemma_emit_shape(id: u64, leaf: bool, c: Seq<CellV>, kids: Seq<Tree>, out: Out, h: nat, lo: Bytes, hi: Option<Bytes>, p0: Pages, p1: Pages, spare: Option<u64>)
+pub proof fn lemma_emit_shape(id: u64, leaf: bool, c: Seq<CellV>, kids: Seq<Tree>, out: Out, h: nat, lo: Bytes, hi: Option<Bytes>, p0: Pages, p1: Pages, spare: Option<u64>)
     requires
         nwf(leaf, c, kids, h, lo, hi),
         emitted(p0, p1, id, spare, leaf, c, out),
@@ -235,7 +235,7 @@ proof fn lemma_emit_shape(id: u64, leaf: bool, c: Seq<CellV>, kids: Seq<Tree>, o
     }
 }
 
-proof fn lemma_emit_kv(id: u64, leaf: bool, c: Seq<CellV>, kids: Seq<Tree>, out: Out, k: Bytes, v: Bytes)
+pub proof fn lemma_emit_kv(id: u64, leaf: bool, c: Seq<CellV>, kids: Seq<Tree>, out: Out, k: Bytes, v: Bytes)
     requires
         out matches Out::Two { k, id, m } ==> 0 < m@ < c.len() && (!leaf ==> kids.len() == c.len()),
     ensures
@@ -299,7 +299,7 @@ proof fn lemma_emit_kv(id: u64, leaf: bool, c: Seq<CellV>, kids: Seq<Tree>, out:
 }
 
 /// Part of a stored list, its pages untouched, is stored.
-proof fn lemma_part_stored(kids: Seq<Tree>, i: int, j: int, p0: Pages, p1: Pages)
+pub proof fn lemma_part_stored(kids: Seq<Tree>, i: int, j: int, p0: Pages, p1: Pages)
     requires
         0 <= i <= j <= kids.len(),
         fstored(kids, p0),
@@ -323,7 +323,7 @@ proof fn lemma_part_stored(kids: Seq<Tree>, i: int, j: int, p0: Pages, p1: Pages
     }
 }
 
-proof fn lemma_fowned(kids: Seq<Tree>, p: Pages, x: u64)
+pub proof fn lemma_fowned(kids: Seq<Tree>, p: Pages, x: u64)
     requires
         fstored(kids, p),
         fhas(kids, x),
@@ -385,7 +385,7 @@ pub proof fn lemma_fhas2(ts: Seq<Tree>, x: u64)
 }
 
 /// Two nodes share out the children `a + b`.
-proof fn lemma_two_stored(ts: Seq<Tree>, p: Pages)
+pub proof fn lemma_two_stored(ts: Seq<Tree>, p: Pages)
     requires
         ts.len() == 2,
         fstored(ts[0].kids, p),
@@ -427,7 +427,7 @@ proof fn lemma_two_stored(ts: Seq<Tree>, p: Pages)
     }
 }
 
-proof fn lemma_emit_stored(id: u64, spare: Option<u64>, leaf: bool, c: Seq<CellV>, kids: Seq<Tree>, out: Out, p0: Pages, p1: Pages)
+pub proof fn lemma_emit_stored(id: u64, spare: Option<u64>, leaf: bool, c: Seq<CellV>, kids: Seq<Tree>, out: Out, p0: Pages, p1: Pages)
     requires
         emitted(p0, p1, id, spare, leaf, c, out),
         if leaf { kids.len() == 0 } else { kids.len() == c.len() },
@@ -534,7 +534,7 @@ pub struct Up {
     pub ts: Ghost<Seq<Tree>>,
 }
 
-proof fn lemma_step_ext(
+pub proof fn lemma_step_ext(
     p0: Pages,
     p1: Pages,
     a: spec_fn(u64) -> bool,
@@ -552,7 +552,7 @@ proof fn lemma_step_ext(
 }
 
 /// The children went through a step; the node owns its own page beside.
-proof fn lemma_step_node(t: Tree, kids: Seq<Tree>, p0: Pages, p1: Pages)
+pub proof fn lemma_step_node(t: Tree, kids: Seq<Tree>, p0: Pages, p1: Pages)
     requires
         stored(t, p0),
         step(p0, p1, fof(t.kids), fof(kids)),
@@ -579,7 +579,7 @@ proof fn lemma_step_node(t: Tree, kids: Seq<Tree>, p0: Pages, p1: Pages)
     }
 }
 
-proof fn lemma_kept_trans(p0: Pages, p1: Pages, p2: Pages, a: spec_fn(u64) -> bool, b: spec_fn(u64) -> bool, c: spec_fn(u64) -> bool)
+pub proof fn lemma_kept_trans(p0: Pages, p1: Pages, p2: Pages, a: spec_fn(u64) -> bool, b: spec_fn(u64) -> bool, c: spec_fn(u64) -> bool)
     requires
         step(p0, p1, a, b),
         kept(p1, p2, c),
@@ -595,7 +595,7 @@ proof fn lemma_kept_trans(p0: Pages, p1: Pages, p2: Pages, a: spec_fn(u64) -> bo
 }
 
 /// Writes the node of the job's tree out with its new contents.
-fn finish<S: PageTxn>(store: &mut S, id: u64, leaf: bool, c: Cells, prev: Option<Vec<u8>>, Ghost(x): Ghost<Job>, Ghost(kids): Ghost<Seq<Tree>>) -> (r:
+pub fn finish<S: PageTxn>(store: &mut S, id: u64, leaf: bool, c: Cells, prev: Option<Vec<u8>>, Ghost(x): Ghost<Job>, Ghost(kids): Ghost<Seq<Tree>>) -> (r:
     Result<Up, S::Err>)
     requires
         old(store).wf(),
@@ -662,7 +662,7 @@ pub open spec fn entry(key: Bytes, val: Option<Bytes>) -> Seq<CellV> {
     }
 }
 
-proof fn lemma_leaf_cells(c: Seq<CellV>, i: int, j: int, key: Bytes, val: Option<Bytes>, lo: Bytes, hi: Option<Bytes>)
+pub proof fn lemma_leaf_cells(c: Seq<CellV>, i: int, j: int, key: Bytes, val: Option<Bytes>, lo: Bytes, hi: Option<Bytes>)
     requires
         cells_ok(true, c, lo, hi),
         place(c, i, j, key),
@@ -696,7 +696,7 @@ proof fn lemma_leaf_cells(c: Seq<CellV>, i: int, j: int, key: Bytes, val: Option
     }
 }
 
-proof fn lemma_leaf_kv(c: Seq<CellV>, i: int, j: int, key: Bytes, val: Option<Bytes>, k: Bytes, v: Bytes)
+pub proof fn lemma_leaf_kv(c: Seq<CellV>, i: int, j: int, key: Bytes, val: Option<Bytes>, k: Bytes, v: Bytes)
     requires
         place(c, i, j, key),
     ensures
@@ -729,7 +729,7 @@ proof fn lemma_leaf_kv(c: Seq<CellV>, i: int, j: int, key: Bytes, val: Option<By
     }
 }
 
-proof fn lemma_leaf(i: int, j: int, x: Job)
+pub proof fn lemma_leaf(i: int, j: int, x: Job)
     requires
         x.ok(),
         x.t.leaf,
@@ -758,7 +758,7 @@ proof fn lemma_leaf(i: int, j: int, x: Job)
 }
 
 /// The key's place: where, and whether its entry is there.
-fn locate(c: &Cells, key: &[u8]) -> (r: (usize, bool))
+pub fn locate(c: &Cells, key: &[u8]) -> (r: (usize, bool))
     requires
         sorted(c@),
     ensures
@@ -789,7 +789,7 @@ fn locate(c: &Cells, key: &[u8]) -> (r: (usize, bool))
 }
 
 /// Nothing to delete: the tree stands as it is.
-proof fn lemma_miss(x: Job, up: Up)
+pub proof fn lemma_miss(x: Job, up: Up)
     requires
         x.ok(),
         x.t.leaf,
@@ -819,7 +819,7 @@ proof fn lemma_miss(x: Job, up: Up)
     }
 }
 
-fn update_leaf<S: PageTxn>(store: &mut S, id: u64, mut c: Cells, key: &[u8], val: Option<Vec<u8>>, Ghost(x): Ghost<Job>) -> (r:
+pub fn update_leaf<S: PageTxn>(store: &mut S, id: u64, mut c: Cells, key: &[u8], val: Option<Vec<u8>>, Ghost(x): Ghost<Job>) -> (r:
     Result<Up, S::Err>)
     requires
         old(store).wf(),
@@ -893,7 +893,7 @@ pub open spec fn cells_for(id: u64, out: Out, lo: Bytes) -> Seq<CellV> {
     }
 }
 
-proof fn lemma_grown_fwf(ts: Seq<Tree>, id: u64, out: Out, h: nat, lo: Bytes, hi: Option<Bytes>)
+pub proof fn lemma_grown_fwf(ts: Seq<Tree>, id: u64, out: Out, h: nat, lo: Bytes, hi: Option<Bytes>)
     requires
         grown(ts, id, out, h, lo, hi),
         out is One ==> size(ts[0].cells) >= MIN_FILL,
@@ -926,7 +926,7 @@ pub open spec fn kid_job(x: Job, i: int) -> Job {
     Job { t: x.t.kids[i], h: (x.h - 1) as nat, lo: x.t.cells[i].k, hi: end(x.t.cells, i, x.hi), ..x }
 }
 
-proof fn lemma_kid_job(x: Job, i: int)
+pub proof fn lemma_kid_job(x: Job, i: int)
     requires
         x.ok(),
         !x.t.leaf,
@@ -963,7 +963,7 @@ proof fn lemma_kid_job(x: Job, i: int)
 }
 
 /// Child `i` went through its job: what that means for the parent.
-proof fn lemma_kid_done(x: Job, i: int, p1: Pages, up: Up)
+pub proof fn lemma_kid_done(x: Job, i: int, p1: Pages, up: Up)
     requires
         x.ok(),
         !x.t.leaf,
@@ -1028,7 +1028,7 @@ proof fn lemma_kid_done(x: Job, i: int, p1: Pages, up: Up)
 }
 
 /// Neighbours `l` and `l + 1` as one node's contents with two pages.
-proof fn lemma_pair_stored(kids: Seq<Tree>, l: int, p: Pages)
+pub proof fn lemma_pair_stored(kids: Seq<Tree>, l: int, p: Pages)
     requires
         fstored(kids, p),
         0 <= l,
@@ -1043,6 +1043,10 @@ proof fn lemma_pair_stored(kids: Seq<Tree>, l: int, p: Pages)
             &&& !fhas(j, b.id)
             &&& p.contains_key(a.id)
             &&& p.contains_key(b.id)
+            &&& stored(a, p)
+            &&& stored(b, p)
+            &&& fof(kids)(a.id)
+            &&& fof(kids)(b.id)
             &&& forall|x: u64| fof(kids.subrange(l, l + 2))(x) <==> #[trigger] owner(a.id, Some(b.id), j)(x)
         }),
 {
@@ -1055,6 +1059,8 @@ proof fn lemma_pair_stored(kids: Seq<Tree>, l: int, p: Pages)
     }
     lemma_has(a, a.id);
     lemma_has(b, b.id);
+    assert(has(kids[l], a.id));
+    assert(has(kids[l + 1], b.id));
     lemma_has(a, b.id);
     lemma_has(b, a.id);
     lemma_fhas_cut(a.kids, b.kids, a.id);
@@ -1088,7 +1094,7 @@ proof fn lemma_pair_stored(kids: Seq<Tree>, l: int, p: Pages)
     }
 }
 
-proof fn lemma_pair_kv(w: Seq<Tree>, k: Bytes, v: Bytes)
+pub proof fn lemma_pair_kv(w: Seq<Tree>, k: Bytes, v: Bytes)
     requires
         w.len() == 2,
         w[0].leaf == w[1].leaf,
@@ -1136,7 +1142,7 @@ proof fn lemma_pair_kv(w: Seq<Tree>, k: Bytes, v: Bytes)
     }
 }
 
-proof fn lemma_pair_done_kv(kids: Seq<Tree>, l: int, out: Out, k: Bytes, v: Bytes)
+pub proof fn lemma_pair_done_kv(kids: Seq<Tree>, l: int, out: Out, k: Bytes, v: Bytes)
     requires
         0 <= l,
         l + 1 < kids.len(),
@@ -1165,7 +1171,7 @@ proof fn lemma_pair_done_kv(kids: Seq<Tree>, l: int, out: Out, k: Bytes, v: Byte
 }
 
 /// The pair `l`, `l + 1` of `kids` went out as `out`: pages and meaning.
-proof fn lemma_pair_done(kids: Seq<Tree>, l: int, out: Out, p1: Pages, p2: Pages)
+pub proof fn lemma_pair_done(kids: Seq<Tree>, l: int, out: Out, p1: Pages, p2: Pages)
     requires
         fstored(kids, p1),
         0 <= l,
@@ -1206,7 +1212,7 @@ proof fn lemma_pair_done(kids: Seq<Tree>, l: int, out: Out, p1: Pages, p2: Pages
 }
 
 /// The pair's joined contents, and what they become in the parent.
-proof fn lemma_pair_join(c: Seq<CellV>, kids0: Seq<Tree>, i: int, u: Tree, l: int, h: nat, lo: Bytes, hi: Option<Bytes>)
+pub proof fn lemma_pair_join(c: Seq<CellV>, kids0: Seq<Tree>, i: int, u: Tree, l: int, h: nat, lo: Bytes, hi: Option<Bytes>)
     requires
         fwf(c, kids0, h, lo, hi),
         0 <= i < c.len(),
@@ -1268,7 +1274,7 @@ proof fn lemma_pair_join(c: Seq<CellV>, kids0: Seq<Tree>, i: int, u: Tree, l: in
 }
 
 /// The pair went out: the parent's cells and children.
-proof fn lemma_pair_parent(c: Seq<CellV>, kids0: Seq<Tree>, i: int, u: Tree, l: int, h: nat, lo: Bytes, hi: Option<Bytes>, out: Out, p1: Pages, p2: Pages)
+pub proof fn lemma_pair_parent(c: Seq<CellV>, kids0: Seq<Tree>, i: int, u: Tree, l: int, h: nat, lo: Bytes, hi: Option<Bytes>, out: Out, p1: Pages, p2: Pages)
     requires
         fwf(c, kids0, h, lo, hi),
         0 <= i < c.len(),
@@ -1308,7 +1314,7 @@ proof fn lemma_pair_parent(c: Seq<CellV>, kids0: Seq<Tree>, i: int, u: Tree, l: 
     assert(splice(kids0, l, l + 2, ts) =~= splice(kids, l, l + 2, ts));
 }
 
-proof fn lemma_two_key(id: u64, leaf: bool, c: Seq<CellV>, kids: Seq<Tree>, out: Out, h: nat, lo: Bytes, hi: Option<Bytes>, p0: Pages, p1: Pages, spare: u64)
+pub proof fn lemma_two_key(id: u64, leaf: bool, c: Seq<CellV>, kids: Seq<Tree>, out: Out, h: nat, lo: Bytes, hi: Option<Bytes>, p0: Pages, p1: Pages, spare: u64)
     requires
         nwf(leaf, c, kids, h, lo, hi),
         emitted(p0, p1, id, Some(spare), leaf, c, out),
@@ -1321,7 +1327,7 @@ proof fn lemma_two_key(id: u64, leaf: bool, c: Seq<CellV>, kids: Seq<Tree>, out:
 }
 
 /// The parent's cells `l`, `l + 1` after their children went out as `out`.
-fn relink(c: &mut Cells, l: usize, out: Out, Ghost(idl): Ghost<u64>, Ghost(idr): Ghost<u64>)
+pub fn relink(c: &mut Cells, l: usize, out: Out, Ghost(idl): Ghost<u64>, Ghost(idr): Ghost<u64>)
     requires
         l + 1 < old(c)@.len(),
         old(c)@[l as int].v == ptr(idl),
@@ -1365,7 +1371,7 @@ fn relink(c: &mut Cells, l: usize, out: Out, Ghost(idl): Ghost<u64>, Ghost(idr):
 }
 
 /// Reads page `id`, which holds `s`, and puts its cells before (`left`) or after `cc`.
-fn read_join<S: PageTxn>(store: &mut S, id: u64, left: bool, cc: Cells, Ghost(s): Ghost<Tree>) -> (r: Result<Cells, S::Err>)
+pub fn read_join<S: PageTxn>(store: &mut S, id: u64, left: bool, cc: Cells, Ghost(s): Ghost<Tree>) -> (r: Result<Cells, S::Err>)
     requires
         old(store).wf(),
         stored(s, old(store).pages()),
@@ -1391,7 +1397,7 @@ fn read_join<S: PageTxn>(store: &mut S, id: u64, left: bool, cc: Cells, Ghost(s)
 }
 
 /// Joins the underfull child `i` (contents `cc`) with a neighbour, and writes the result out as one page or two.
-fn rebalance<S: PageTxn>(
+pub fn rebalance<S: PageTxn>(
     store: &mut S,
     c: &mut Cells,
     i: usize,
@@ -1432,6 +1438,11 @@ fn rebalance<S: PageTxn>(
     hide(nwf);
     hide(wf);
     hide(emitted);
+    hide(stored);
+    hide(fstored);
+    hide(step);
+    hide(has);
+    hide(has_kv);
     let ghost p1 = store.pages();
     let ghost c0 = c@;
     let ghost kids = splice(kids0, i as int, i + 1, seq![u]);
@@ -1444,7 +1455,6 @@ fn rebalance<S: PageTxn>(
         lemma_pair_stored(kids, l as int, p1);
         assert(c0[l as int] == c.v@[l as int]@);
         assert(c0[r as int] == c.v@[r as int]@);
-        assert(stored(a, p1) && stored(b, p1));
     }
     let idl = ptr_get(&c.v[l].v, Ghost(a.id));
     let idr = ptr_get(&c.v[r].v, Ghost(b.id));
@@ -1457,10 +1467,6 @@ fn rebalance<S: PageTxn>(
         Err(e) => {
             proof {
                 let (f, g) = (owner(idl, Some(idr), Seq::empty()), fof(kids));
-                lemma_has(a, a.id);
-                lemma_has(b, b.id);
-                assert(has(kids[l as int], a.id));
-                assert(has(kids[r as int], b.id));
                 assert forall|x: u64| #[trigger] f(x) implies g(x) by {}
             }
             return Err(e);
@@ -1477,7 +1483,7 @@ fn rebalance<S: PageTxn>(
     Ok(Ghost(new))
 }
 
-proof fn lemma_in_place_wf(x: Job, i: int, p1: Pages, kup: Up)
+pub proof fn lemma_in_place_wf(x: Job, i: int, p1: Pages, kup: Up)
     requires
         x.ok(),
         !x.t.leaf,
@@ -1505,7 +1511,7 @@ proof fn lemma_in_place_wf(x: Job, i: int, p1: Pages, kup: Up)
     lemma_wf(t, x.h, x.lo, x.hi, false);
 }
 
-proof fn lemma_in_place_stored(x: Job, kids: Seq<Tree>, p1: Pages)
+pub proof fn lemma_in_place_stored(x: Job, kids: Seq<Tree>, p1: Pages)
     requires
         stored(x.t, x.p),
         fstored(kids, p1),
@@ -1531,7 +1537,7 @@ proof fn lemma_in_place_stored(x: Job, kids: Seq<Tree>, p1: Pages)
 }
 
 /// The child was rewritten in its own page, and is full: the node's page stands.
-proof fn lemma_kid_in_place(x: Job, i: int, p1: Pages, kup: Up, up: Up)
+pub proof fn lemma_kid_in_place(x: Job, i: int, p1: Pages, kup: Up, up: Up)
     requires
         x.ok(),
         !x.t.leaf,
@@ -1574,7 +1580,8 @@ pub open spec fn mid(x: Job, i: int, p1: Pages, kup: Up) -> bool {
 }
 
 /// The child is underfull: join it with a neighbour, then write this node.
-fn kid_under<S: PageTxn>(
+#[allow(unused_variables)]
+pub fn kid_under<S: PageTxn>(
     store: &mut S,
     id: u64,
     mut c: Cells,
@@ -1634,7 +1641,7 @@ fn kid_under<S: PageTxn>(
     }
 }
 
-proof fn lemma_cut_parent(x: Job, i: int, p1: Pages, kup: Up, cell: CellV)
+pub proof fn lemma_cut_parent(x: Job, i: int, p1: Pages, kup: Up, cell: CellV)
     requires
         mid(x, i, p1, kup),
         kup.out matches Out::Two { k, id, m } && cell == (CellV { k: k@, v: ptr(id) }),
@@ -1667,7 +1674,7 @@ proof fn lemma_cut_parent(x: Job, i: int, p1: Pages, kup: Up, cell: CellV)
 }
 
 /// The child was cut in two: a cell for the new page, then write this node.
-fn kid_cut<S: PageTxn>(
+pub fn kid_cut<S: PageTxn>(
     store: &mut S,
     id: u64,
     mut c: Cells,
@@ -1734,7 +1741,7 @@ pub fn update<S: PageTxn>(store: &mut S, id: u64, key: &[u8], val: Option<Vec<u8
         lemma_wf(x.t, x.h, x.lo, x.hi, false);
     }
     let page = store.read(id)?;
-    let (leaf, mut c) = decode(&page, Ghost(x.t.leaf), Ghost(c0));
+    let (leaf, c) = decode(&page, Ghost(x.t.leaf), Ghost(c0));
     if leaf {
         return update_leaf(store, id, c, key, val, Ghost(x));
     }
@@ -1757,7 +1764,7 @@ pub fn update<S: PageTxn>(store: &mut S, id: u64, key: &[u8], val: Option<Vec<u8
         assert(c0[i as int] == c.v@[i as int]@);
     }
     let kid = ptr_get(&c.v[i].v, Ghost(kids0[i as int].id));
-    let Up { prev, leaf: kleaf, out, ts } = match update(store, kid, key, val, Ghost(y)) {
+    let up = match update(store, kid, key, val, Ghost(y)) {
         Err(e) => {
             proof {
                 let (a, b) = (of(y.t), of(x.t));
@@ -1770,12 +1777,10 @@ pub fn update<S: PageTxn>(store: &mut S, id: u64, key: &[u8], val: Option<Vec<u8
         Ok(up) => up,
     };
     let ghost p1 = store.pages();
-    let ghost kup = Up { prev, leaf: kleaf, out, ts };
-    let ghost kids1 = splice(kids0, i as int, i + 1, ts@);
-    proof {
-        lemma_kid_done(x, i as int, p1, kup);
-    }
-    match out {
+    let ghost kup = up;
+    let ghost kids1 = splice(kids0, i as int, i + 1, kup.ts@);
+    let (prev, kleaf) = (up.prev, up.leaf);
+    match up.out {
         Out::One(None) => {
             let ghost nt = seq![Tree { kids: kids1, ..x.t }];
             let up = Up { prev, leaf: false, out: Out::One(None), ts: Ghost(nt) };
@@ -1787,7 +1792,7 @@ pub fn update<S: PageTxn>(store: &mut S, id: u64, key: &[u8], val: Option<Vec<u8
         Out::One(Some(cc)) => {
             kid_under(store, id, c, i, prev, kleaf, cc, Ghost(x), Ghost(kup))
         },
-        Out::Two { k, id: id2, m } => {
+        Out::Two { k, id: id2, m: _ } => {
             kid_cut(store, id, c, i, prev, k, id2, Ghost(x), Ghost(kup))
         },
     }
