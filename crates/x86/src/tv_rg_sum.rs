@@ -60,6 +60,7 @@ proof fn lemma_flat_add(ns: Seq<Node>, q: Rho, t1: Seq<usize>, t2: Seq<usize>, c
 }
 
 /// The term as a sum.
+#[verifier::spinoff_prover]
 fn flat(a: &Arena, t: usize, fuel: u8) -> (r: Sum)
     requires a.wf(), a.has(t),
     ensures forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(add_up(a.ns@, q, r.ts@) + r.c),
@@ -95,6 +96,7 @@ fn flat(a: &Arena, t: usize, fuel: u8) -> (r: Sum)
     proof {
         assert forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(add_up(a.ns@, q, ts@) + 0) by {
             reveal_with_fuel(add_up, 2);
+            reveal(wrap);
             assert(ts@.drop_last() =~= seq![]);
             vstd::arithmetic::div_mod::lemma_small_mod(val(a.ns@, q, t) as nat, 0x1_0000_0000_0000_0000);
         }

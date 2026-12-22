@@ -361,6 +361,58 @@ proof fn lemma_at8(sp: u64, c: u64, at: u64)
     lemma_add_wrap_r(sp as int, c + 8);
 }
 
+/// Store a pair to the stack frame at `rsp0 + c`, one word after the other.
+#[verifier::spinoff_prover]
+fn store_two(a: &mut Arena, stk: u64, m: &mut MS, c: u64, p: (usize, usize)) -> (r: bool)
+    requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), old(a).has(p.0), old(a).has(p.1),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r ==> ms_in(final(a).ns@, stk, *final(m)) && final(m).g == old(m).g && final(m).fl == old(m).fl && final(m).pc == old(m).pc
+            && forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(old(a).ns@, q, lay, s0, *old(m), stk, s) ==> {
+                    &&& write_mem(s, wrap(lay.rsp + c), 16, wide(val(old(a).ns@, q, p.0), val(old(a).ns@, q, p.1)) as nat) matches Some(s2)
+                        && rel(final(a).ns@, q, lay, s0, *final(m), stk, s2) && s2.flags == s.flags && s2.rip == s.rip
+                },
+{
+    hide(op_val);
+    hide(writable);
+    hide(put_bytes);
+    hide(mrel);
+    hide(write_mem);
+    hide(wrap);
+    hide(wide);
+    let ghost a0 = *a;
+    let ghost m0 = *m;
+    let c8 = c.wrapping_add(8);
+    if !sym_store(a, stk, m, c, 8, p.0) { return false; }
+    let ghost a2 = *a;
+    let ghost m1 = *m;
+    proof { lemma_ext(a0, a2); }
+    if !sym_store(a, stk, m, c8, 8, p.1) { return false; }
+    proof {
+        lemma_ext_trans(a0, a2, *a);
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(a0.ns@, q, lay, s0, m0, stk, s) implies ({
+                &&& write_mem(s, wrap(lay.rsp + c), 16, wide(val(a0.ns@, q, p.0), val(a0.ns@, q, p.1)) as nat) matches Some(s2)
+                    && rel(a.ns@, q, lay, s0, *m, stk, s2) && s2.flags == s.flags && s2.rip == s.rip
+            }) by {
+            let at = wrap(lay.rsp + c);
+            let at8 = wrap(at + 8);
+            assert(at8 == wrap(lay.rsp + c8)) by { assert(c8 == wrap(c + 8)) by { reveal(wrap); } lemma_at8(lay.rsp, c, at); }
+            let (lo, hi) = (val(a0.ns@, q, p.0), val(a0.ns@, q, p.1));
+            let v = wide(lo, hi) as nat;
+            lemma_wide(lo, hi);
+            assert(v % bmod(8) == lo as nat % bmod(8));
+            let s1 = MState { mem: put_bytes(s.mem, at, 8, v), ..s };
+            assert(writable(s, at, 8) && rel(a2.ns@, q, lay, s0, m1, stk, s1));
+            assert(hi as nat % bmod(8) == val(a2.ns@, q, p.1) as nat % bmod(8));
+            let s2 = MState { mem: put_bytes(s1.mem, at8, 8, hi as nat), ..s1 };
+            assert(writable(s1, at8, 8) && rel(a.ns@, q, lay, s0, *m, stk, s2));
+            assert(writable(s, at8, 8)) by { reveal(writable); }
+            lemma_write16(s, at, lo, hi);
+        }
+    }
+    true
+}
+
 /// Store a pair to the stack frame; the address.
 #[verifier::spinoff_prover]
 pub fn x_store(a: &mut Arena, stk: u64, m: &mut MS, mm: Mem, al: bool, p: (usize, usize)) -> (r: Option<usize>)
@@ -377,8 +429,6 @@ pub fn x_store(a: &mut Arena, stk: u64, m: &mut MS, mm: Mem, al: bool, p: (usize
                 },
 {
     hide(op_val);
-    hide(writable);
-    hide(put_bytes);
     hide(mem_rel);
     hide(mrel);
     hide(write_mem);
@@ -393,15 +443,9 @@ pub fn x_store(a: &mut Arena, stk: u64, m: &mut MS, mm: Mem, al: bool, p: (usize
     proof { lemma_rel_ext(a0, a1, stk, m0); lemma_ext(a0, a1); }
     let c = resolve(a, ad)?;
     if al && c % 16 != 8 { return None; }
-    let c8 = c.wrapping_add(8);
-    if !sym_store(a, stk, m, c, 8, p.0) { return None; }
-    let ghost a2 = *a;
-    let ghost m1 = *m;
-    proof { lemma_ext_trans(a0, a1, a2); lemma_ext(a1, a2); lemma_ext(a0, a2); }
-    if !sym_store(a, stk, m, c8, 8, p.1) { return None; }
+    if !store_two(a, stk, m, c, p) { return None; }
     proof {
-        lemma_ext_trans(a0, a2, *a);
-        lemma_ext_trans(a1, a2, *a);
+        lemma_ext_trans(a0, a1, *a);
         lemma_ext(a1, *a);
         assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(a0.ns@, q, lay, s0, m0, stk, s) implies ({
                 let at = ea(s, mm, s.rip);
@@ -411,22 +455,8 @@ pub fn x_store(a: &mut Arena, stk: u64, m: &mut MS, mm: Mem, al: bool, p: (usize
             }) by {
             assert(rel(a1.ns@, q, lay, s0, m0, stk, s));
             lemma_rel_facts(a0.ns@, q, lay, s0, m0, stk, s);
-            let at = ea(s, mm, s.rip);
-            assert(at == wrap(lay.rsp + c));
-            let at8 = wrap(at + 8);
-            assert(at8 == wrap(lay.rsp + c8)) by { assert(c8 == wrap(c + 8)) by { reveal(wrap); } lemma_at8(lay.rsp, c, at); }
+            assert(ea(s, mm, s.rip) == wrap(lay.rsp + c));
             if al { assert(lay.rsp % 16 == 8) by { reveal(mem_rel); } lemma_aligned(lay.rsp, c); }
-            let (lo, hi) = (val(a0.ns@, q, p.0), val(a0.ns@, q, p.1));
-            let v = wide(lo, hi) as nat;
-            lemma_wide(lo, hi);
-            assert(v % bmod(8) == val(a1.ns@, q, p.0) as nat % bmod(8));
-            let s1 = MState { mem: put_bytes(s.mem, at, 8, v), ..s };
-            assert(writable(s, at, 8) && rel(a2.ns@, q, lay, s0, m1, stk, s1));
-            assert(hi as nat % bmod(8) == val(a2.ns@, q, p.1) as nat % bmod(8));
-            let s2 = MState { mem: put_bytes(s1.mem, at8, 8, hi as nat), ..s1 };
-            assert(writable(s1, at8, 8) && rel(a.ns@, q, lay, s0, *m, stk, s2));
-            assert(writable(s, at8, 8)) by { reveal(writable); }
-            lemma_write16(s, at, lo, hi);
         }
     }
     Some(ad)
