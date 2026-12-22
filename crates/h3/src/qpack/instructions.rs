@@ -149,7 +149,7 @@ pub fn process_encoder_stream(buf: &[u8]) -> (r: (Result<usize, u64>, Ghost<nat>
             assert(rest@ =~= buf@.skip(pos as int));
             lemma_prefix_int_consumed(5, rest@);
         }
-        let (pi, Ghost(cp)) = parse_prefix_int_w(5, rest);
+        let (pi, Ghost(cp)) = parse_prefix_int(5, rest);
         proof {
             work = work + cp;
         }
@@ -362,7 +362,7 @@ pub fn process_decoder_stream(buf: &[u8]) -> (r: (Result<usize, u64>, Ghost<nat>
             assert(rest@ =~= buf@.skip(pos as int));
             lemma_prefix_int_consumed(6, rest@);
         }
-        let (pi, Ghost(cp)) = parse_prefix_int_w(6, rest);
+        let (pi, Ghost(cp)) = parse_prefix_int(6, rest);
         proof {
             work = work + cp;
         }

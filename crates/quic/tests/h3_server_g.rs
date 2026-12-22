@@ -467,7 +467,7 @@ fn get_end_to_end() {
     let v = poll_all(&mut s, 41);
     let mut w = Vec::new();
     assert!(collect(&v, 0, &mut w));
-    let FrameHeader::Complete { ty: 1, len, hdr_len } = parse_frame_header(&w) else { panic!("no HEADERS") };
+    let FrameHeader::Complete { ty: 1, len, hdr_len } = parse_frame_header(&w).0 else { panic!("no HEADERS") };
     let end = hdr_len + len as usize;
     let fields = decode_field_section(&w[hdr_len..end]).0.unwrap();
     assert_eq!(fields.len(), 2);
