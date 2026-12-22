@@ -10,3 +10,4 @@ crates/tls/src/rfc_scope.rs	rfc9001#section-8.2	Endpoints MUST send the quic_tra
 crates/tls/src/rfc_scope.rs	rfc8446#section-4.1.2	In that case	the client answers a HelloRetryRequest: the second ClientHello
 crates/tls/src/server.rs	rfc8446#section-4.1.2	In that case	the client answers a HelloRetryRequest: the second ClientHello
 crates/h3/src/conn/spec_responses.rs	rfc9114#section-4.3.2	For responses	resp_fields encodes a response
+crates/quic/src/conn/mod.rs	rfc9001#section-4.1.3	When an endpoint receives a QUIC packet containing a CRYPTO frame from the network	the bytes counted came in CRYPTO frames; conn_vocab.rs copies this comment
