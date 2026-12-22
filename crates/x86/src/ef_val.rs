@@ -523,9 +523,13 @@ proof fn lemma_word_rd(w: u64)
     vstd::arithmetic::div_mod::lemma_small_mod(w as nat, bmod(8));
 }
 
+/// The bytes have one provenance, or none has any: no part of a pointer is among them. Of others `eff_abi::byte_rep` claims nothing, and
+/// `sem_eff::dec_pv` still reads an address from them; who uses `pointer` must show this (docs/x86/bytes.md §1, open).
+pub open spec fn one_prov(bs: Seq<AB>) -> bool { forall|i: int, j: int| 0 <= i < bs.len() && 0 <= j < bs.len() && bs[i] is By && bs[j] is By ==> (#[trigger] bs[i])->By_1 == (#[trigger] bs[j])->By_1 }
+
 /// A word chunk is its pointer.
 proof fn lemma_word_ptr(v: Vw, bs: Seq<AB>, w: u64)
-    requires bs.len() == 8, bytes_rep(v.kn, v.mem, v.l, bs, |i: int| byte_of(w, i)),
+    requires bs.len() == 8, one_prov(bs), bytes_rep(v.kn, v.mem, v.l, bs, |i: int| byte_of(w, i)),
     ensures dec_pv(bs) matches Some(p) ==> ptr_rep(v.kn, v.mem, v.l, p, w as nat),
 {
     let rd = |i: int| byte_of(w, i);
@@ -537,6 +541,8 @@ proof fn lemma_word_ptr(v: Vw, bs: Seq<AB>, w: u64)
             assert(byte_rep(v.kn, v.mem, v.l, bs, 0, rd));
             assert(bs[0] == AB::By(bs[0]->By_0, p.prov));
         } else {
+            assert(bs[0] is By && forall|i: int| 0 <= i < 8 ==> (#[trigger] bs[i])->By_1 == bs[0]->By_1);
+            assert(bs[0]->By_1 is None);
             assert forall|i: int| 0 <= i < 8 implies #[trigger] bs[i] is Un || bs[i] == AB::By(byte_of(w, i), None) by { assert(byte_rep(v.kn, v.mem, v.l, bs, i, rd)); assert(i - i % 8 == 0); }
             lemma_ints_dec(bs, w);
             lemma2_to64();
@@ -549,14 +555,14 @@ proof fn lemma_word_ptr(v: Vw, bs: Seq<AB>, w: u64)
 pub fn pointer(a: &Arena, cs: &Vec<Ck>) -> (r: Option<PK>)
     requires a.wf(), cks_in(a.ns@, cs@),
     ensures r matches Some(k) ==> (match k { PK::Word(t) => a.has(t), PK::Own { off, .. } => a.has(off) })
-        && forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, a.ns@, q, cs@, bs) ==> (dec_pv(bs) matches Some(p) ==> pk_ok(v, a.ns@, q, k, p)),
+        && forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, a.ns@, q, cs@, bs) && one_prov(bs) ==> (dec_pv(bs) matches Some(p) ==> pk_ok(v, a.ns@, q, k, p)),
 {
     if cs.len() != 1 || cs[0].n != 8 { return None; }
     let c = cs[0];
     let k = match c.k { CK::Un => return None, CK::Int(t) | CK::Word(t) => PK::Word(t), CK::Own { ob, off } => PK::Own { ob, off } };
     proof {
         assert(ck_in(a.ns@, cs@[0]));
-        assert forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, a.ns@, q, cs@, bs) implies (dec_pv(bs) matches Some(p) ==> pk_ok(v, a.ns@, q, k, p)) by {
+        assert forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, a.ns@, q, cs@, bs) && one_prov(bs) implies (dec_pv(bs) matches Some(p) ==> pk_ok(v, a.ns@, q, k, p)) by {
             assert(cks_ok(v, a.ns@, q, cs@.drop_first(), bs.skip(8)));
             assert(cs@.drop_first().len() == 0);
             assert(bs.take(8) =~= bs);
