@@ -179,12 +179,20 @@ pub open spec fn v_keys_ordered(v: SpecQuicServer) -> bool {
     }
 }
 
-/// `v_keys_ordered` from the invariant's parts.
+/// RFC 9001 §5.1: the Handshake keys and the first 1-RTT keys held are those of the secrets RFC 8446's schedule gives for
+/// this handshake (`wire.hs`, `wire.ap`, which `rfc8446_server` ties to the bytes exchanged).
+pub open spec fn v_keys_tls(v: SpecQuicServer) -> bool {
+    &&& v.keys[1] matches Some(k) ==> v.tls.wire.hs matches Some(s) && k == pair_of_sec(s)
+    &&& v.keys[2] matches Some(k) ==> v.tls.wire.ap matches Some(s) && k == pair_of_sec(s)
+}
+
+/// `v_keys_ordered` and `v_keys_tls` from the invariant's parts.
 pub proof fn lemma_keys_ordered(v: SpecQuicServer)
     requires
         qs_kp_inv(v),
     ensures
         v_keys_ordered(v),
+        v_keys_tls(v),
 {
     reveal(qs_slots_ok);
     reveal(kp_history);

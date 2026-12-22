@@ -59,7 +59,7 @@ pub mod tls_tp;
 
 use inv::*;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::qs_kp::{lemma_keys_ordered, v_keys_ordered};
+use crate::api_spec::qs_kp::{lemma_keys_ordered, v_keys_ordered, v_keys_tls};
 
 verus! {
 
@@ -168,6 +168,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v_keys_dropped(self.view()),
             // Higher packet numbers go with the same or newer keys, each phase's of TLS's secrets (RFC 9001 §5.5, §6.1, §6.4).
             v_keys_ordered(self.view()),
+            v_keys_tls(self.view()),
             self.view().v_conn_spec().v_phase_spec() is Open ==> v_tls_going(self.view()),
     {
         self.s.lemma_wf();

@@ -307,6 +307,8 @@ pub trait QuicServerApi<'a>: Sized {
             v_keys_dropped(self.view()),
             // Higher packet numbers go with the same or newer keys, each phase's of TLS's secrets (RFC 9001 §5.5, §6.1, §6.4).
             v_keys_ordered(self.view()),
+            // The Handshake and first 1-RTT keys are those of the handshake's own secrets (RFC 9001 §5.1).
+            v_keys_tls(self.view()),
             // While the connection is open TLS has sent no alert, every level it left was read to its end, and the
             // connection took every byte TLS sent, and it is complete exactly when TLS is.
             self.view().v_conn_spec().v_phase_spec() is Open ==> v_tls_going(self.view()),
