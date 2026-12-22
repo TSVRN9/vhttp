@@ -1074,6 +1074,7 @@ pub struct Query {
     pub out: Vec<XExpr>,
     pub desc: Vec<bool>,
     pub names: Vec<Vec<u8>>,
+    pub distinct: bool,
     pub win: Window,
 }
 
@@ -1092,9 +1093,80 @@ impl View for Query {
             out: rvs(self.out@),
             desc: self.desc@,
             names: names(self.names@),
+            distinct: self.distinct,
             win: self.win@,
         }
     }
+}
+
+fn same_val(a: &Value, b: &Value) -> (r: bool)
+    ensures
+        r == (a@ == b@),
+{
+    proof {
+        lemma_val_eq(a@, b@);
+    }
+    matches!(val_cmp_exec(a, b), core::cmp::Ordering::Equal)
+}
+
+fn same_expr(a: &XExpr, b: &XExpr) -> (r: bool)
+    ensures
+        r == (rv(*a) == rv(*b)),
+    decreases a,
+{
+    match (a, b) {
+        (RExpr::Lit(x), RExpr::Lit(y)) => same_val(x, y),
+        (RExpr::Col(x), RExpr::Col(y)) => *x == *y,
+        (RExpr::Not(x), RExpr::Not(y)) => same_expr(x, y),
+        (RExpr::Neg(x), RExpr::Neg(y)) => same_expr(x, y),
+        (RExpr::IsNull(x), RExpr::IsNull(y)) => same_expr(x, y),
+        (RExpr::Bin(o, x, u), RExpr::Bin(p, y, v)) => *o == *p && same_expr(x, y) && same_expr(u, v),
+        (RExpr::If(c, x, u), RExpr::If(d, y, v)) => same_expr(c, d) && same_expr(x, y) && same_expr(u, v),
+        (RExpr::Coalesce(x, u), RExpr::Coalesce(y, v)) => same_expr(x, y) && same_expr(u, v),
+        (RExpr::Fun(f, x), RExpr::Fun(g, y)) => *f == *g && same_expr(x, y),
+        _ => false,
+    }
+}
+
+fn order_listed_exec(es: &Vec<XExpr>, k: usize) -> (r: bool)
+    requires
+        k <= es@.len(),
+    ensures
+        r == order_listed(rvs(es@), k as int),
+{
+    let ghost s = rvs(es@);
+    let mut i = 0;
+    while i < k
+        invariant
+            i <= k <= es@.len(),
+            s == rvs(es@),
+            forall|x: int| 0 <= x < i ==> #[trigger] s.skip(k as int).contains(s[x]),
+        decreases k - i,
+    {
+        let mut j = k;
+        let mut found = false;
+        while j < es.len() && !found
+            invariant
+                i < k <= j <= es@.len(),
+                s == rvs(es@),
+                found ==> s.skip(k as int).contains(s[i as int]),
+                !found ==> forall|x: int| k <= x < j ==> s[x] != s[i as int],
+            decreases es@.len() - j + if found { 0int } else { 1 },
+        {
+            if same_expr(&es[i], &es[j]) {
+                found = true;
+                assert(s.skip(k as int)[j - k] == s[i as int]);
+            } else {
+                j += 1;
+            }
+        }
+        if !found {
+            assert(!s.skip(k as int).contains(s[i as int]));
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 fn desc_exec(o: &Vec<OrderItem>) -> (r: Vec<bool>)
@@ -1157,6 +1229,9 @@ pub fn bind_select_exec(q: &Select, f: From, params: &Vec<Value>, Ghost(db): Gho
     }
     let win = bind_limit_exec(&q.limit, params)?;
     let desc = desc_exec(&q.order);
+    if q.distinct && !order_listed_exec(&l.es, q.order.len()) {
+        return Err(SqlErr::NotGrouped);
+    }
     let group = if grouped { Some((g, aggs)) } else { None };
     let From { tables, known: _, scope: _, on } = f;
     let b = Query {
@@ -1167,6 +1242,7 @@ pub fn bind_select_exec(q: &Select, f: From, params: &Vec<Value>, Ghost(db): Gho
         out: l.es,
         desc,
         names: l.names,
+        distinct: q.distinct,
         win,
     };
     Ok(b)

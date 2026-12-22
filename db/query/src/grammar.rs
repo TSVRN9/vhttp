@@ -331,9 +331,17 @@ pub open spec fn y_items(s: Seq<SItem>) -> Seq<STok> {
     }
 }
 
-/// `SELECT items [FROM t {, t | JOIN t ON e}] [WHERE e] [GROUP BY cols] [HAVING e] [ORDER BY keys] [LIMIT n [OFFSET m]]`
+pub open spec fn y_distinct(d: bool) -> Seq<STok> {
+    if d {
+        k(K::Distinct)
+    } else {
+        Seq::empty()
+    }
+}
+
+/// `SELECT [DISTINCT] items [FROM t {, t | JOIN t ON e}] [WHERE e] [GROUP BY cols] [HAVING e] [ORDER BY keys] [LIMIT n [OFFSET m]]`
 pub open spec fn y_select(s: SSelect) -> Seq<STok> {
-    k(K::Select) + (y_items(s.items) + (y_opt(k(K::From), s.from, |t: STableRef| y_tref(t)) + (y_cat(
+    k(K::Select) + (y_distinct(s.distinct) + (y_items(s.items) + (y_opt(k(K::From), s.from, |t: STableRef| y_tref(t)) + (y_cat(
         s.joins,
         |j: SJoinItem| y_join(j),
     ) + (y_where(s.wher) + (y_optl(seq![Tok::K(K::Group), Tok::K(K::By)], s.group, |c: SColRef| y_colref(c)) + (y_opt(
@@ -344,7 +352,7 @@ pub open spec fn y_select(s: SSelect) -> Seq<STok> {
         k(K::Limit),
         s.limit,
         |l: SLimitC| y_limit(l),
-    ))))))))
+    )))))))))
 }
 
 pub open spec fn wf_select(s: SSelect) -> bool {

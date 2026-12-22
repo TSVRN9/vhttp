@@ -13,7 +13,7 @@ used by ORDER BY, MIN/MAX, GROUP BY and primary keys. Comparison operators in ex
 
 `CREATE TABLE`, `DROP TABLE`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma or `JOIN .. ON`), `WHERE`,
 `GROUP BY`, `HAVING`, `COUNT/SUM/MIN/MAX`, `ORDER BY`, `LIMIT .. OFFSET`; expressions have `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE`,
-`CASE` in both forms, `COALESCE`, `ABS`, `LENGTH`, `LOWER`, `UPPER`; parameters are `$1`, `$2`, ... The grammar is a printer
+`CASE` in both forms, `SELECT DISTINCT`, `COALESCE`, `ABS`, `LENGTH`, `LOWER`, `UPPER`; parameters are `$1`, `$2`, ... The grammar is a printer
 (`y_*`: the tokens a tree stands for) with conditions (`wf_*`: precedence, nesting at most 200). `parse` finds the tree of a
 text or shows there is none, and no text has two (`lemma_unambiguous`).
 
@@ -27,6 +27,7 @@ text or shows there is none, and no text has two (`lemma_unambiguous`).
 | The conjuncts of a condition count one by one: a row is out as soon as one is FALSE or NULL, even if another fails (`holds`) | PostgreSQL's list of quals; without it a scan by an index on `n` for `n > 0` could not skip the rows whose `n` is NULL. A NULL inside `OR` or `NOT`, or in a SELECT list, still meets the error |
 | `x BETWEEN a AND b` is `x >= a AND x <= b`, `x IN (a, b)` is `x = a OR x = b`, `CASE x WHEN a` is `CASE WHEN x = a`, also in the result of binding | the standard's definitions; so BETWEEN bounds a scan of an index with nothing more to prove. IN does not: it reads the table, or what another conjunct leaves |
 | The operand `x` of these three cannot hold one of them (`SqlErr::TooMany`) | it is copied for each `a`, and copies of copies would let a short text ask for exponential work (`sem::repeats`) |
+| DISTINCT groups the result rows by all they have (`sem::unrepeated`), so without ORDER BY they come sorted; an ORDER BY key must be one of the selected expressions (`SqlErr::NotGrouped`) | nothing new to trust or to run; the standard's rule, as in PostgreSQL. SQLite takes the key of some row |
 | LIKE is case-sensitive, has no escape character, and `_` is one UTF-8 character | the standard, PostgreSQL's case rule; SQLite ignores case by default |
 | Functions are no keywords, an unknown one is `SqlErr::Syntax`; `LOWER` and `UPPER` change ASCII letters only | `length` can still name a column; no tables of Unicode to trust, as in SQLite |
 | Index names are the table's own, so `DROP INDEX` names the table | MySQL and SQL Server; no second name space, and a table's schema holds all about it |
@@ -134,5 +135,5 @@ which is quadratic in the number of columns (at most 1000) and tables (at most 6
 
 ## Not in it
 
-`DEFAULT`, `CHECK`, foreign keys, `ALTER`, subqueries, outer joins, `UNION`, `DISTINCT`, `AVG`,
+`DEFAULT`, `CHECK`, foreign keys, `ALTER`, subqueries, outer joins, `UNION`, `COUNT(DISTINCT)`, `AVG`,
 other functions, floating point, dates. Limits: an expression tree of height 200, so about as many items in one IN list, 1000 columns, 64 tables in a FROM clause, 64 bytes in the name of a table or index.

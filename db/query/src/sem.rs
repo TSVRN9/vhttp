@@ -41,7 +41,8 @@ pub enum SqlErr {
     Unique,
     /// An aggregate in WHERE, ON, VALUES, SET, or another aggregate.
     Aggregate,
-    /// A column that is neither in GROUP BY nor inside an aggregate, in a grouped query.
+    /// A column that is neither in GROUP BY nor inside an aggregate, in a grouped query; or an ORDER BY key that a SELECT DISTINCT
+    /// does not select.
     NotGrouped,
     /// BEGIN, COMMIT and ROLLBACK belong to the layer that owns transactions.
     TxnControl,
@@ -1525,7 +1526,15 @@ pub ghost struct SQuery {
     pub out: Seq<SRExpr>,
     pub desc: Seq<bool>,
     pub names: Seq<Name>,
+    /// No two equal rows.
+    pub distinct: bool,
     pub win: SWindow,
+}
+
+/// With DISTINCT, only what is selected can order the result: the first `k` of `es` are the ORDER BY keys, the others the
+/// select list. So rows that agree in the list agree in the keys.
+pub open spec fn order_listed(es: Seq<SRExpr>, k: int) -> bool {
+    forall|i: int| 0 <= i < k ==> #[trigger] es.skip(k).contains(es[i])
 }
 
 pub open spec fn desc_of(o: Seq<SOrderItem>) -> Seq<bool> {
@@ -1560,7 +1569,9 @@ pub open spec fn bind_select(q: SSelect, params: Seq<SVal>, db: SDb) -> Res<SQue
                                 Err(e) => Err(e),
                                 Ok(l) => match bind_limit(q.limit, params) {
                                     Err(e) => Err(e),
-                                    Ok(win) => Ok(
+                                    Ok(win) => if q.distinct && !order_listed(l.es, q.order.len() as int) {
+                                        Err(SqlErr::NotGrouped)
+                                    } else { Ok(
                                         SQuery {
                                             tables: f.tables,
                                             pred: RExpr::Bin(BinOp::And, Box::new(f.on), Box::new(w.e)),
@@ -1569,9 +1580,10 @@ pub open spec fn bind_select(q: SSelect, params: Seq<SVal>, db: SDb) -> Res<SQue
                                             out: l.es,
                                             desc: desc_of(q.order),
                                             names: l.names,
+                                            distinct: q.distinct,
                                             win,
                                         },
-                                    ),
+                                    ) },
                                 },
                             },
                         },
@@ -1582,10 +1594,10 @@ pub open spec fn bind_select(q: SSelect, params: Seq<SVal>, db: SDb) -> Res<SQue
     }
 }
 
-/// Without ORDER BY, LIMIT ends the query as soon as it has its rows.
+/// Without ORDER BY and DISTINCT, LIMIT ends the query as soon as it has its rows.
 pub open spec fn cap_of(q: SQuery) -> Option<nat> {
     match q.win.take {
-        Some(n) => if q.desc.len() == 0 {
+        Some(n) => if q.desc.len() == 0 && !q.distinct {
             Some(q.win.skip + n)
         } else {
             None
@@ -1620,22 +1632,49 @@ pub open spec fn agg_stage(pred: SRExpr, g: Seq<usize>, aggs: Seq<SAgg>) -> SSta
     SStage { pred, out: g.map_values(|i: usize| RExpr::Col(i)) + aggs.map_values(|a: SAgg| a.arg), cap: None }
 }
 
-pub open spec fn run_query(q: SQuery, db: SDb) -> Acc {
-    let src = cross(Seq::empty(), q.tables.map_values(|n: Name| db[n].rows));
-    let last = SStage { pred: q.having, out: q.out, cap: cap_of(q) };
-    let r = match q.group {
-        None => collect(SStage { pred: q.pred, ..last }, src),
-        Some((g, aggs)) => match collect(agg_stage(q.pred, g, aggs), src) {
+/// With DISTINCT the rows are grouped by all they have, so they come in their own order unless ORDER BY gives another.
+pub open spec fn unrepeated(rs: Seq<SRow>, q: SQuery) -> Res<Seq<SRow>> {
+    if q.distinct && q.out.len() > 0 {
+        group_rows(rs, q.out.len() as int, Seq::empty())
+    } else {
+        Ok(rs)
+    }
+}
+
+/// What the first pass computes on each source row that ON and WHERE leave.
+pub open spec fn first_stage(q: SQuery) -> SStage {
+    match q.group {
+        None => SStage { pred: q.pred, out: q.out, cap: cap_of(q) },
+        Some((g, aggs)) => agg_stage(q.pred, g, aggs),
+    }
+}
+
+/// Of a grouped query, `rs` being what the first pass gave: the groups that HAVING leaves.
+pub open spec fn grouped(rs: Seq<SRow>, q: SQuery) -> Acc {
+    match q.group {
+        None => Ok(rs),
+        Some((g, aggs)) => match group_rows(rs, g.len() as int, aggs.map_values(|a: SAgg| a.f)) {
             Err(e) => Err(e),
-            Ok(rs) => match group_rows(rs, g.len() as int, aggs.map_values(|a: SAgg| a.f)) {
-                Err(e) => Err(e),
-                Ok(gs) => collect(last, gs),
-            },
+            Ok(gs) => collect(SStage { pred: q.having, out: q.out, cap: cap_of(q) }, gs),
         },
-    };
-    match r {
+    }
+}
+
+/// From what the first pass gave to the result.
+pub open spec fn end_query(rs: Seq<SRow>, q: SQuery) -> Res<Seq<SRow>> {
+    match grouped(rs, q) {
         Err(e) => Err(e),
-        Ok(rs) => Ok(finish(rs, q)),
+        Ok(rs) => match unrepeated(rs, q) {
+            Err(e) => Err(e),
+            Ok(rs) => Ok(finish(rs, q)),
+        },
+    }
+}
+
+pub open spec fn run_query(q: SQuery, db: SDb) -> Acc {
+    match collect(first_stage(q), cross(Seq::empty(), q.tables.map_values(|n: Name| db[n].rows))) {
+        Err(e) => Err(e),
+        Ok(rs) => end_query(rs, q),
     }
 }
 

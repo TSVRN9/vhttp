@@ -301,6 +301,19 @@ fn comparisons_that_are_no_operator() {
 }
 
 #[test]
+fn distinct() {
+    let mut db = Db::new(T);
+    db.rows("INSERT INTO t VALUES (4, 10), (5, NULL)");
+    assert_eq!(db.rows("SELECT DISTINCT n FROM t"), "null;10;20");
+    assert_eq!(db.rows("SELECT DISTINCT n FROM t ORDER BY n DESC LIMIT 1"), "20");
+    assert_eq!(db.rows("SELECT DISTINCT n AS k, 1 FROM t ORDER BY k LIMIT 1 OFFSET 1"), "10,1");
+    assert_eq!(db.rows("SELECT DISTINCT * FROM t WHERE id > 3 ORDER BY id DESC"), "5,null;4,10");
+    assert_eq!(db.rows("SELECT DISTINCT COUNT(*) FROM t GROUP BY n"), "1;2");
+    assert_eq!(db.rows("SELECT DISTINCT n FROM t WHERE id > 9"), "");
+    assert_eq!(db.err("SELECT DISTINCT n FROM t ORDER BY id"), "not grouped");
+}
+
+#[test]
 fn case_and_functions() {
     let mut db = Db::new(T);
     assert_eq!(db.rows("SELECT CASE WHEN n > 10 THEN 'big' WHEN n IS NULL THEN 'none' ELSE 'small' END FROM t"), "small;big;none");

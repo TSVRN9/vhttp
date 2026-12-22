@@ -359,6 +359,15 @@ pub open spec fn group_cost(n: nat, ng: int) -> nat {
     }
 }
 
+pub proof fn lemma_group_cost_up(a: nat, b: nat, ng: int)
+    requires
+        a <= b,
+    ensures
+        group_cost(a, ng) <= group_cost(b, ng),
+{
+    lemma_sort_cost_up(a, b);
+}
+
 /// Without GROUP BY there is one group.
 pub open spec fn group_most(n: nat, ng: int) -> nat {
     if ng == 0 {

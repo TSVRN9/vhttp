@@ -118,15 +118,16 @@ fn tail_exec(r: &Row, k: usize) -> (x: Row)
     x
 }
 
-fn cap_exec(win: &Window, desc: &Vec<bool>, Ghost(q): Ghost<SQuery>) -> (r: Option<u128>)
+fn cap_exec(win: &Window, desc: &Vec<bool>, distinct: bool, Ghost(q): Ghost<SQuery>) -> (r: Option<u128>)
     requires
         q.desc == desc@,
         q.win == win@,
+        q.distinct == distinct,
     ensures
         capv(r) == cap_of(q),
 {
     match win.take {
-        Some(n) => if desc.len() == 0 {
+        Some(n) => if desc.len() == 0 && !distinct {
             Some(win.skip as u128 + n as u128)
         } else {
             None
@@ -224,6 +225,234 @@ fn run_groups<M: OrderedMap>(m: &mut Meter<M>, src: Vec<Row>, ng: usize, fns: &V
     r
 }
 
+/// The rows without repetitions, if `distinct`.
+fn distinct_exec(c: &mut Tally, rs: Vec<Row>, distinct: bool, w: usize) -> (r: Result<Vec<Row>, SqlErr>)
+    requires
+        wide(rs@, w as nat),
+    ensures
+        old(c).n() <= final(c).n() <= old(c).n() + if distinct && w > 0 { group_cost(rs@.len(), w as int) } else { 0 },
+        r matches Ok(v) ==> wide(v@, w as nat) && v@.len() <= rs@.len(),
+        match r {
+            Ok(v) => Ok::<Seq<SRow>, SqlErr>(rows(v@)),
+            Err(e) => Err(e),
+        } == if distinct && w > 0 {
+            group_rows(rows(rs@), w as int, Seq::empty())
+        } else {
+            Ok(rows(rs@))
+        },
+{
+    if distinct && w > 0 {
+        let none: Vec<AggFn> = Vec::new();
+        assert(none@ =~= Seq::empty());
+        group_rows_exec(c, rs, w, &none)
+    } else {
+        Ok(rs)
+    }
+}
+
+/// From the rows that the last stage gave, which are in memory, to the result.
+#[verifier::spinoff_prover]
+fn last_rows<M: OrderedMap>(m: &mut Meter<M>, rs: Vec<Row>, desc: &Vec<bool>, win: &Window, distinct: bool, width: usize, Ghost(q): Ghost<SQuery>) -> (r:
+    Result<Vec<Row>, SqlErr>)
+    requires
+        wide(rs@, width as nat),
+        width == q.out.len(),
+        desc@.len() <= width,
+        q.desc == desc@,
+        q.win == win@,
+        q.distinct == distinct,
+        old(m).work().held >= rs@.len(),
+    ensures
+        same_map(*old(m), *final(m)),
+        ({
+            let (w0, w1, n) = (old(m).work(), final(m).work(), rs@.len());
+            &&& w1.reads == w0.reads
+            &&& w1.writes == w0.writes
+            &&& w0.cmps <= w1.cmps <= w0.cmps + distinct_cost(q, n) + sort_cost(n)
+            &&& w1.held == w0.held - n + if r is Ok { r->Ok_0@.len() } else { 0 }
+            &&& w0.peak <= w1.peak <= most(w0.peak, w0.held + n)
+            &&& r matches Ok(v) ==> v@.len() <= n
+        }),
+        match r {
+            Ok(v) => unrepeated(rows(rs@), q) matches Ok(d) && finish(d, q) == rows(v@),
+            Err(e) => unrepeated(rows(rs@), q) == Err::<Seq<SRow>, SqlErr>(e),
+        },
+{
+    hide(group_cost);
+    hide(sort_cost);
+    hide(group_rows);
+    hide(finish);
+    let ghost n = rs@.len();
+    let mut c = Tally::new();
+    let d = distinct_exec(&mut c, rs, distinct, width);
+    proof {
+        assert(group_cost(n, 0) == 0) by {
+            reveal(group_cost);
+        }
+    }
+    let rs = match d {
+        Ok(rs) => rs,
+        Err(e) => {
+            m.compared(Ghost(c.n()));
+            m.free(Ghost(n));
+            return Err(e);
+        },
+    };
+    proof {
+        lemma_sort_cost_up(rs@.len(), n);
+    }
+    let r = finish_exec(&mut c, rs, desc, win, Ghost(q), Ghost(width as nat));
+    m.compared(Ghost(c.n()));
+    m.hold(Ghost(r@.len()));
+    m.free(Ghost(n));
+    Ok(r)
+}
+
+/// Grouping, if there is any; `last` is then the stage over the groups.
+#[verifier::spinoff_prover]
+fn grouped_exec<M: OrderedMap>(m: &mut Meter<M>, rs: Vec<Row>, group: Option<(usize, Vec<AggFn>)>, last: &Stage, Ghost(q): Ghost<SQuery>) -> (r:
+    Result<Vec<Row>, SqlErr>)
+    requires
+        group_as(group, last@, q),
+        wide(rs@, first_stage(q).out.len()),
+        old(m).work().held >= rs@.len(),
+    ensures
+        same_map(*old(m), *final(m)),
+        ({
+            let (w0, w1, n) = (old(m).work(), final(m).work(), rs@.len());
+            &&& w1.reads == w0.reads
+            &&& w1.writes == w0.writes
+            &&& w0.cmps <= w1.cmps
+            &&& w1.held == w0.held - n + if r is Ok { r->Ok_0@.len() } else { 0 }
+            &&& w0.peak <= w1.peak <= most(w0.peak, (w0.held + end_peak(q, n)) as nat)
+            &&& match r {
+                Ok(v) => wide(v@, q.out.len()) && 2 * v@.len() <= n + end_peak(q, n) && w1.cmps + distinct_cost(q, v@.len()) + sort_cost(
+                    v@.len(),
+                ) <= w0.cmps + end_cmps(q, n),
+                Err(_) => w1.cmps <= w0.cmps + end_cmps(q, n),
+            }
+        }),
+        match r {
+            Ok(v) => grouped(rows(rs@), q) == Ok::<Seq<SRow>, SqlErr>(rows(v@)),
+            Err(e) => grouped(rows(rs@), q) == Err::<Seq<SRow>, SqlErr>(e),
+        },
+{
+    hide(group_cost);
+    hide(group_most);
+    hide(group_rows);
+    hide(sort_cost);
+    hide(distinct_cost);
+    hide(collect);
+    match group {
+        None => Ok(rs),
+        Some((ng, fns)) => {
+            let ghost k = group_most(rs@.len(), ng as int);
+            let r = run_groups(m, rs, ng, &fns, last);
+            proof {
+                if r is Ok {
+                    lemma_end_cost_up(q, r->Ok_0@.len(), k);
+                }
+            }
+            r
+        },
+    }
+}
+
+/// The parts of a query as `grouped_exec` takes them.
+pub open spec fn group_as(group: Option<(usize, Vec<AggFn>)>, last: SStage, q: SQuery) -> bool {
+    match (group, q.group) {
+        (None, None) => true,
+        (Some((ng, fns)), Some((g, aggs))) => {
+            &&& ng == g.len()
+            &&& fns@ == aggs.map_values(|a: SAgg| a.f)
+            &&& last == (SStage { pred: q.having, out: q.out, cap: cap_of(q) })
+        },
+        _ => false,
+    }
+}
+
+/// `sem::end_query`
+#[verifier::spinoff_prover]
+fn end_exec<M: OrderedMap>(m: &mut Meter<M>, rs: Vec<Row>, e: Ending, Ghost(q): Ghost<SQuery>) -> (r: Result<Vec<Row>, SqlErr>)
+    requires
+        e.of(q),
+        wide(rs@, first_stage(q).out.len()),
+        old(m).work().held >= rs@.len(),
+    ensures
+        same_map(*old(m), *final(m)),
+        ({
+            let (w0, w1, n) = (old(m).work(), final(m).work(), rs@.len());
+            &&& w1.reads == w0.reads
+            &&& w1.writes == w0.writes
+            &&& w0.cmps <= w1.cmps <= w0.cmps + end_cmps(q, n)
+            &&& w1.held == w0.held - n + if r is Ok { r->Ok_0@.len() } else { 0 }
+            &&& w0.peak <= w1.peak <= most(w0.peak, (w0.held + end_peak(q, n)) as nat)
+        }),
+        match r {
+            Ok(v) => end_query(rows(rs@), q) == Ok::<Seq<SRow>, SqlErr>(rows(v@)),
+            Err(e) => end_query(rows(rs@), q) == Err::<Seq<SRow>, SqlErr>(e),
+        },
+{
+    hide(end_cmps);
+    hide(end_peak);
+    hide(sort_cost);
+    hide(distinct_cost);
+    hide(grouped);
+    hide(unrepeated);
+    hide(finish);
+    hide(first_stage);
+    let rs = grouped_exec(m, rs, e.group, &e.last, Ghost(q))?;
+    last_rows(m, rs, &e.desc, &e.win, e.distinct, e.width, Ghost(q))
+}
+
+/// What a query does after its first pass.
+pub struct Ending {
+    pub group: Option<(usize, Vec<AggFn>)>,
+    pub last: Stage,
+    pub distinct: bool,
+    pub width: usize,
+    pub desc: Vec<bool>,
+    pub win: Window,
+}
+
+impl Ending {
+    pub open spec fn of(&self, q: SQuery) -> bool {
+        &&& group_as(self.group, self.last@, q)
+        &&& self.distinct == q.distinct
+        &&& self.width == q.out.len()
+        &&& self.desc@ == q.desc
+        &&& self.desc@.len() <= self.width
+        &&& self.win@ == q.win
+    }
+}
+
+/// The first pass of a query, and the rest.
+fn stages(q: Query) -> (r: (Stage, Ending, Vec<Vec<u8>>))
+    requires
+        q.desc@.len() <= q.out@.len(),
+    ensures
+        r.0@ == first_stage(q@),
+        r.0.out@.len() == first_stage(q@).out.len(),
+        r.1.of(q@),
+        names(r.2@) == q@.names,
+{
+    let ghost sq = q@;
+    let cap = cap_exec(&q.win, &q.desc, q.distinct, Ghost(sq));
+    let Query { tables: _, pred, group, having, out, desc, names: cols, distinct, win } = q;
+    let width = out.len();
+    match group {
+        None => (
+            Stage { pred, out, cap },
+            Ending { group: None, last: Stage { pred: having, out: Vec::new(), cap: None }, distinct, width, desc, win },
+            cols,
+        ),
+        Some((g, aggs)) => {
+            let (first, fns) = agg_stage_exec(pred, &g, aggs);
+            (first, Ending { group: Some((g.len(), fns)), last: Stage { pred: having, out, cap }, distinct, width, desc, win }, cols)
+        },
+    }
+}
+
 /// Runs a bound query over its tables; gives the names of the columns and the rows.
 #[verifier::spinoff_prover]
 pub fn run_query_exec<M: OrderedMap>(m: &mut Meter<M>, q: Query, tabs: &Vec<Tab>, Ghost(db): Ghost<SDb>) -> (r: Result<
@@ -255,60 +484,33 @@ pub fn run_query_exec<M: OrderedMap>(m: &mut Meter<M>, q: Query, tabs: &Vec<Tab>
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
 {
-    hide(scan_cost);
     hide(collect_cost);
     hide(given);
     hide(kept_of);
     hide(stores);
     hide(db_wf);
-    hide(sort_cost);
-    hide(group_cost);
-    hide(group_most);
+    hide(end_cmps);
+    hide(end_peak);
+    hide(end_query);
+    hide(first_stage);
+    hide(collect);
+    hide(cross);
+    hide(tabs_ok);
     let ghost sq = q@;
-    let cap = cap_exec(&q.win, &q.desc, Ghost(sq));
-    let Query { tables: _, pred, group, having, out, desc, names: cols, win } = q;
-    let ghost width = out@.len();
-    let ghost ts = tables_of(sq.tables, db);
-    proof {
-        assert(tab_rows(tabs@, db) =~= rows_of(ts));
-        assert(rows_of(ts) =~= sq.tables.map_values(|n: Name| db[n].rows));
+    assert(tab_rows(tabs@, db) == sq.tables.map_values(|n: Name| db[n].rows)) by {
+        assert(tab_rows(tabs@, db) =~= rows_of(tab_tables(tabs@, db)));
+        assert(tab_rows(tabs@, db) =~= sq.tables.map_values(|n: Name| db[n].rows));
     }
-    let rs = match group {
-        None => {
-            let st = Stage { pred, out, cap };
-            match collect_scan(m, &st, tabs, Ghost(db)) {
-                Err(e) => return Err(DbErr::Store(e)),
-                Ok(Err(e)) => return Err(DbErr::Sql(e)),
-                Ok(Ok(rs)) => rs,
-            }
-        },
-        Some((g, aggs)) => {
-            let (first, fns) = agg_stage_exec(pred, &g, aggs);
-            let src = match collect_scan(m, &first, tabs, Ghost(db)) {
-                Err(e) => return Err(DbErr::Store(e)),
-                Ok(Err(e)) => return Err(DbErr::Sql(e)),
-                Ok(Ok(rs)) => rs,
-            };
-            let st = Stage { pred: having, out, cap };
-            proof {
-                let k = group_most(src@.len(), g@.len() as int);
-                assert forall|j: nat| j <= k implies sort_cost(j) <= sort_cost(k) by {
-                    lemma_sort_cost_up(j, k);
-                }
-            }
-            match run_groups(m, src, g.len(), &fns, &st) {
-                Err(e) => return Err(DbErr::Sql(e)),
-                Ok(rs) => rs,
-            }
-        },
+    let (first, end, cols) = stages(q);
+    let rs = match collect_scan(m, &first, tabs, Ghost(db)) {
+        Err(e) => return Err(DbErr::Store(e)),
+        Ok(Err(e)) => return Err(DbErr::Sql(e)),
+        Ok(Ok(rs)) => rs,
     };
-    let ghost n = rs@.len();
-    let mut c = Tally::new();
-    let r = finish_exec(&mut c, rs, &desc, &win, Ghost(sq), Ghost(width));
-    m.compared(Ghost(c.n()));
-    m.hold(Ghost(r@.len()));
-    m.free(Ghost(n));
-    Ok((cols, r))
+    match end_exec(m, rs, end, Ghost(sq)) {
+        Ok(r) => Ok((cols, r)),
+        Err(e) => Err(DbErr::Sql(e)),
+    }
 }
 
 // ---- UPDATE and DELETE ----

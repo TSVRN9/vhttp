@@ -107,6 +107,12 @@ def select():
         h = f" HAVING {rnd.choice(['COUNT(*) > 1', 'SUM(a) < 5', 'MIN(a) >= 0', 'b IS NOT NULL'])}" if rnd.random() < 0.6 else ""
         return f"SELECT b, COUNT(*) AS n, SUM(a + 1) FROM t{where(['a', 'b'], ['c'])} GROUP BY b{h} ORDER BY n DESC, b{lim}", True
     if k == 5:
+        if random.random() < 0.6:
+            es = random.choice([["b", "c"], ["b"], ["c", "b"], ["a % 3", "c"]])
+            keys = ", ".join(e + random.choice(["", " DESC"]) for e in random.sample(es, len(es)))
+            return f"SELECT DISTINCT {', '.join(es)} FROM t{where(['a', 'b'], ['c'])} ORDER BY {keys}{lim}", True
+        if random.random() < 0.5:
+            return f"SELECT DISTINCT COUNT(*), MAX(c) FROM t{where(['a', 'b'], ['c'])} GROUP BY b", False
         return f"SELECT * FROM v{where(['a', 'd'], ['c'])} ORDER BY a", True
     c = ["p.a", "q.a", "p.b", "q.b"]
     return f"SELECT p.a, q.a, q.c FROM t p, t q WHERE p.a = q.b AND {cond(c, ['p.c', 'q.c'], 2)}", False

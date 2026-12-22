@@ -1197,7 +1197,7 @@ pub open spec fn p_joins(from: bool, s: Seq<STok>) -> Option<(Seq<SJoinItem>, Se
 }
 
 /// From WHERE on, given what comes before.
-pub open spec fn p_tail(items: Seq<SItem>, from: Option<STableRef>, joins: Seq<SJoinItem>, s: Seq<STok>) -> Option<
+pub open spec fn p_tail(distinct: bool, items: Seq<SItem>, from: Option<STableRef>, joins: Seq<SJoinItem>, s: Seq<STok>) -> Option<
     (SSelect, Seq<STok>),
 > {
     match p_opt::<PExpr>(K::Where, s) {
@@ -1210,7 +1210,7 @@ pub open spec fn p_tail(items: Seq<SItem>, from: Option<STableRef>, joins: Seq<S
                     None => None,
                     Some((order, s)) => match p_opt::<LimitC>(K::Limit, s) {
                         None => None,
-                        Some((limit, s)) => Some((SSelect { items, from, joins, wher, group, having, order, limit }, s)),
+                        Some((limit, s)) => Some((SSelect { distinct, items, from, joins, wher, group, having, order, limit }, s)),
                     },
                 },
             },
@@ -1222,13 +1222,14 @@ pub open spec fn p_select(s: Seq<STok>) -> Option<(SSelect, Seq<STok>)> {
     if !starts(s, K::Select) {
         None
     } else {
-        match p_items(s.skip(1)) {
+        let distinct = starts(s.skip(1), K::Distinct);
+        match p_items(s.skip(if distinct { 2 } else { 1 })) {
             None => None,
             Some((items, s)) => match p_opt::<TableRef>(K::From, s) {
                 None => None,
                 Some((from, s)) => match p_joins(from is Some, s) {
                     None => None,
-                    Some((joins, s)) => p_tail(items, from, joins, s),
+                    Some((joins, s)) => p_tail(distinct, items, from, joins, s),
                 },
             },
         }
@@ -1255,16 +1256,16 @@ spec fn wf_tail(s: SSelect) -> bool {
     &&& s.limit matches Some(l) ==> wf_limit(l)
 }
 
-proof fn lemma_tail_sound(items: Seq<SItem>, from: Option<STableRef>, joins: Seq<SJoinItem>, s: Seq<STok>)
+proof fn lemma_tail_sound(distinct: bool, items: Seq<SItem>, from: Option<STableRef>, joins: Seq<SJoinItem>, s: Seq<STok>)
     ensures
-        p_tail(items, from, joins, s) matches Some((q, r)) ==> wf_tail(q) && s == y_tail(q) + r && q.items == items && q.from
+        p_tail(distinct, items, from, joins, s) matches Some((q, r)) ==> wf_tail(q) && s == y_tail(q) + r && q.distinct == distinct && q.items == items && q.from
             == from && q.joins == joins,
 {
     let fe = |e: SExpr| y_expr(e);
     let fc = |c: SColRef| y_colref(c);
     let fo = |o: SOrderItem| y_order(o);
     let fl = |l: SLimitC| y_limit(l);
-    if let Some((q, r)) = p_tail(items, from, joins, s) {
+    if let Some((q, r)) = p_tail(distinct, items, from, joins, s) {
         lemma_opt_sound::<PExpr>(K::Where, s, fe);
         let s1 = (p_opt::<PExpr>(K::Where, s)->0).1;
         lemma_optl_sound::<ColRef>(K::Group, K::By, s1, fc);
@@ -1289,12 +1290,20 @@ proof fn lemma_tail_sound(items: Seq<SItem>, from: Option<STableRef>, joins: Seq
     }
 }
 
-proof fn lemma_tail_complete(q: SSelect, r: Seq<STok>)
+/// The text of a SELECT from WHERE on, clause by clause.
+proof fn lemma_tail_parts(q: SSelect, r: Seq<STok>, s1: Seq<STok>, s2: Seq<STok>, s3: Seq<STok>, s4: Seq<STok>)
     requires
-        wf_tail(q),
+        s4 == y_opt(k(K::Limit), q.limit, |l: SLimitC| y_limit(l)) + r,
+        s3 == y_optl(seq![Tok::K(K::Order), Tok::K(K::By)], q.order, |o: SOrderItem| y_order(o)) + s4,
+        s2 == y_opt(k(K::Having), q.having, |e: SExpr| y_expr(e)) + s3,
+        s1 == y_optl(seq![Tok::K(K::Group), Tok::K(K::By)], q.group, |c: SColRef| y_colref(c)) + s2,
         fol(r, 8),
     ensures
-        p_tail(q.items, q.from, q.joins, y_tail(q) + r) == Some((q, r)),
+        y_tail(q) + r == y_where(q.wher) + s1,
+        fol(s4, 7),
+        fol(s3, 6),
+        fol(s2, 5),
+        fol(s1, 4),
         fol(y_tail(q) + r, 3),
 {
     hide(p_opt);
@@ -1312,15 +1321,33 @@ proof fn lemma_tail_complete(q: SSelect, r: Seq<STok>)
     lemma_assoc(c, d + e, r);
     lemma_assoc(b, c + (d + e), r);
     lemma_assoc(a, b + (c + (d + e)), r);
-    let s4 = e + r;
-    let s3 = d + s4;
-    let s2 = c + s3;
-    let s1 = b + s2;
     lemma_fol(e, r, 7);
     lemma_fol(d, s4, 6);
     lemma_fol(c, s3, 5);
     lemma_fol(b, s2, 4);
     lemma_fol(a, s1, 3);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_tail_complete(q: SSelect, r: Seq<STok>)
+    requires
+        wf_tail(q),
+        fol(r, 8),
+    ensures
+        p_tail(q.distinct, q.items, q.from, q.joins, y_tail(q) + r) == Some((q, r)),
+        fol(y_tail(q) + r, 3),
+{
+    hide(p_opt);
+    hide(p_optl);
+    let fe = |e: SExpr| y_expr(e);
+    let fc = |c: SColRef| y_colref(c);
+    let fo = |o: SOrderItem| y_order(o);
+    let fl = |l: SLimitC| y_limit(l);
+    let s4 = y_opt(k(K::Limit), q.limit, fl) + r;
+    let s3 = y_optl(seq![Tok::K(K::Order), Tok::K(K::By)], q.order, fo) + s4;
+    let s2 = y_opt(k(K::Having), q.having, fe) + s3;
+    let s1 = y_optl(seq![Tok::K(K::Group), Tok::K(K::By)], q.group, fc) + s2;
+    lemma_tail_parts(q, r, s1, s2, s3, s4);
     lemma_opt_complete::<LimitC>(K::Limit, q.limit, r, fl);
     lemma_optl_complete::<OrderItem>(K::Order, K::By, q.order, s4, fo);
     lemma_opt_complete::<PExpr>(K::Having, q.having, s3, fe);
@@ -1352,6 +1379,19 @@ proof fn lemma_items_sound(s: Seq<STok>)
     }
 }
 
+proof fn lemma_items_start(v: Seq<SItem>, r: Seq<STok>)
+    requires
+        all_wf::<Item>(v),
+    ensures
+        !starts(y_items(v) + r, K::Distinct),
+{
+    if v.len() > 0 {
+        assert(Item::wf(v[0]));
+        lemma_star(v[0].e);
+        assert((y_items(v) + r)[0] == y_expr(v[0].e)[0]);
+    }
+}
+
 proof fn lemma_items_complete(v: Seq<SItem>, r: Seq<STok>)
     requires
         all_wf::<Item>(v),
@@ -1380,7 +1420,9 @@ proof fn lemma_select_sound(s: Seq<STok>)
         let ft = |t: STableRef| y_tref(t);
         let fj = |j: SJoinItem| y_join(j);
         lemma_uncons(s);
-        let s0 = s.skip(1);
+        let v = y_distinct(q.distinct);
+        let s0 = s.skip(if q.distinct { 2 } else { 1 });
+        assert(s.skip(1) =~= v + s0);
         lemma_items_sound(s0);
         let s1 = (p_items(s0)->0).1;
         lemma_opt_sound::<TableRef>(K::From, s1, ft);
@@ -1388,7 +1430,7 @@ proof fn lemma_select_sound(s: Seq<STok>)
         lemma_cat_sound::<JoinItem>(Seq::empty(), s2, fj);
         assert(y_cat(Seq::<SJoinItem>::empty(), fj) + s2 =~= s2);
         let s3 = (p_joins(from is Some, s2)->0).1;
-        lemma_tail_sound(q.items, q.from, q.joins, s3);
+        lemma_tail_sound(q.distinct, q.items, q.from, q.joins, s3);
         let a = y_items(q.items);
         let b = y_opt(k(K::From), q.from, ft);
         let c = y_cat(q.joins, fj);
@@ -1396,7 +1438,8 @@ proof fn lemma_select_sound(s: Seq<STok>)
         lemma_assoc(c, d, r);
         lemma_assoc(b, c + d, r);
         lemma_assoc(a, b + (c + d), r);
-        lemma_assoc(k(K::Select), a + (b + (c + d)), r);
+        lemma_assoc(v, a + (b + (c + d)), r);
+        lemma_assoc(k(K::Select), v + (a + (b + (c + d))), r);
         assert forall|i: int| 0 <= i < q.items.len() implies wf_item(#[trigger] q.items[i]) by {
             assert(Item::wf(q.items[i]));
         }
@@ -1427,12 +1470,21 @@ proof fn lemma_select_complete(q: SSelect, r: Seq<STok>)
     lemma_assoc(c, d, r);
     lemma_assoc(b, c + d, r);
     lemma_assoc(a, b + (c + d), r);
-    lemma_assoc(k(K::Select), a + (b + (c + d)), r);
+    let v = y_distinct(q.distinct);
+    lemma_assoc(v, a + (b + (c + d)), r);
+    lemma_assoc(k(K::Select), v + (a + (b + (c + d))), r);
     let s3 = d + r;
     let s2 = c + s3;
     let s1 = b + s2;
     lemma_tail_complete(q, r);
-    lemma_cons_skip(Tok::K(K::Select), a + s1);
+    lemma_cons_skip(Tok::K(K::Select), v + (a + s1));
+    if q.distinct {
+        lemma_cons_skip(Tok::K(K::Distinct), a + s1);
+        assert((k(K::Select) + (v + (a + s1))).skip(2) =~= a + s1);
+    } else {
+        assert(v + (a + s1) =~= a + s1);
+        lemma_items_start(q.items, s1);
+    }
     if q.joins.len() > 0 {
         assert(JoinItem::wf(q.joins[0]));
         assert(c[0] == y_join(q.joins[0])[0]);
@@ -1467,7 +1519,8 @@ fn parse_select(t: &Vec<Token>, i: usize) -> (r: Option<(Select, usize)>)
     if !at(t, i, K::Select) {
         return None;
     }
-    let i = i + 1;
+    let distinct = at(t, i + 1, K::Distinct);
+    let i = if distinct { i + 2 } else { i + 1 };
     let (items, i) = if at(t, i, K::Star) {
         let v: Vec<Item> = Vec::new();
         assert(vws(v@) =~= Seq::empty());
@@ -1492,17 +1545,17 @@ fn parse_select(t: &Vec<Token>, i: usize) -> (r: Option<(Select, usize)>)
         assert(vws(v@) =~= Seq::empty());
         (v, i)
     };
-    parse_tail(t, i, items, from, joins)
+    parse_tail(t, i, distinct, items, from, joins)
 }
 
-fn parse_tail(t: &Vec<Token>, i: usize, items: Vec<Item>, from: Option<TableRef>, joins: Vec<JoinItem>) -> (r: Option<
+fn parse_tail(t: &Vec<Token>, i: usize, distinct: bool, items: Vec<Item>, from: Option<TableRef>, joins: Vec<JoinItem>) -> (r: Option<
     (Select, usize),
 >)
     requires
         i <= t@.len(),
     ensures
         ({
-            let p = p_tail(vws(items@), ovw(from), vws(joins@), rest(t@, i as int));
+            let p = p_tail(distinct, vws(items@), ovw(from), vws(joins@), rest(t@, i as int));
             match r {
                 Some((v, j)) => i <= j <= t@.len() && p == Some((v@, rest(t@, j as int))),
                 None => p is None,
@@ -1531,7 +1584,7 @@ fn parse_tail(t: &Vec<Token>, i: usize, items: Vec<Item>, from: Option<TableRef>
         Some(x) => x,
         None => return None,
     };
-    let q = Select { items, from, joins, wher, group, having, order, limit };
+    let q = Select { distinct, items, from, joins, wher, group, having, order, limit };
     proof {
         assert(vws(q.items@) =~= q@.items);
         assert(vws(q.joins@) =~= q@.joins);

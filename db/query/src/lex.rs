@@ -41,6 +41,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Delete)
     } else if w == b"desc"@ {
         Some(K::Desc)
+    } else if w == b"distinct"@ {
+        Some(K::Distinct)
     } else if w == b"drop"@ {
         Some(K::Drop)
     } else if w == b"else"@ {
@@ -381,6 +383,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Delete)
     } else if same(s, b"desc") {
         Some(K::Desc)
+    } else if same(s, b"distinct") {
+        Some(K::Distinct)
     } else if same(s, b"drop") {
         Some(K::Drop)
     } else if same(s, b"else") {

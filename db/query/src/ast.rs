@@ -8,7 +8,7 @@ verus! {
 /// Keywords and punctuation.
 #[derive(PartialEq, Eq, Structural, Clone, Copy)]
 pub enum K {
-    And, As, Asc, Begin, Between, Boolean, By, Case, Commit, Count, Create, Delete, Desc, Drop, Else, End, False, From, Group, Having,
+    And, As, Asc, Begin, Between, Boolean, By, Case, Commit, Count, Create, Delete, Desc, Distinct, Drop, Else, End, False, From, Group, Having,
     In, Index, Insert, Integer, Into, Is, Join, Key, Like, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Primary, Rollback,
     Select, Set, Sum, Table, Text, Then, True, Unique, Update, Values, When, Where,
     LParen, RParen, Comma, Dot, Semi, Star, Plus, Minus, Slash, Percent, Eq, Ne, Lt, Le, Gt, Ge,
@@ -241,6 +241,7 @@ pub struct SLimitC {
 
 /// An empty `items` is `*`; an empty `from` is no FROM clause; `joins` follow the first table.
 pub struct Select {
+    pub distinct: bool,
     pub items: Vec<Item>,
     pub from: Option<TableRef>,
     pub joins: Vec<JoinItem>,
@@ -252,6 +253,7 @@ pub struct Select {
 }
 
 pub struct SSelect {
+    pub distinct: bool,
     pub items: Seq<SItem>,
     pub from: Option<STableRef>,
     pub joins: Seq<SJoinItem>,
@@ -390,6 +392,7 @@ impl View for Select {
 
     open spec fn view(&self) -> SSelect {
         SSelect {
+            distinct: self.distinct,
             items: self.items@.map_values(|x: Item| x@),
             from: match self.from {
                 Some(t) => Some(t@),

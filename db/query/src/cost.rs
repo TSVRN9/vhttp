@@ -48,25 +48,53 @@ pub open spec fn kept_of(q: SStage, ts: Seq<STable>) -> nat {
     }
 }
 
-/// A SELECT reads its tables once (`scan_cost`) and keeps the rows that the condition leaves, up to LIMIT unless it sorts or
-/// groups. Grouping sorts those rows and compares neighbours; ORDER BY sorts what is left. Each sort of `n` rows takes at most
-/// `n * lg(n)` comparisons.
-pub open spec fn query_cost(q: SQuery, db: SDb) -> Cost {
-    let ts = tables_of(q.tables, db);
+/// DISTINCT groups the result rows.
+pub open spec fn distinct_cost(q: SQuery, n: nat) -> nat {
+    if q.distinct {
+        group_cost(n, q.out.len() as int)
+    } else {
+        0
+    }
+}
+
+pub proof fn lemma_end_cost_up(q: SQuery, a: nat, b: nat)
+    requires
+        a <= b,
+    ensures
+        distinct_cost(q, a) + sort_cost(a) <= distinct_cost(q, b) + sort_cost(b),
+{
+    lemma_sort_cost_up(a, b);
+    lemma_group_cost_up(a, b, q.out.len() as int);
+}
+
+/// The comparisons after the first pass gave `n` rows.
+pub open spec fn end_cmps(q: SQuery, n: nat) -> nat {
     match q.group {
-        None => {
-            let st = SStage { pred: q.pred, out: q.out, cap: cap_of(q) };
-            let c = collect_cost(st, ts);
-            Cost { cmps: c.cmps + sort_cost(given(st, ts)), peak: c.peak + 2 * kept_of(st, ts), ..c }
-        },
-        Some((g, aggs)) => {
-            let st = agg_stage(q.pred, g, aggs);
-            let c = collect_cost(st, ts);
-            let n = given(st, ts);
+        None => distinct_cost(q, n) + sort_cost(n),
+        Some((g, _)) => {
             let k = group_most(n, g.len() as int);
-            Cost { cmps: c.cmps + group_cost(n, g.len() as int) + sort_cost(k), peak: c.peak + kept_of(st, ts) + 2 * k, ..c }
+            group_cost(n, g.len() as int) + distinct_cost(q, k) + sort_cost(k)
         },
     }
+}
+
+/// The rows in memory then, besides those `n`.
+pub open spec fn end_peak(q: SQuery, n: nat) -> nat {
+    match q.group {
+        None => n,
+        Some((g, _)) => 2 * group_most(n, g.len() as int),
+    }
+}
+
+/// A SELECT reads its tables once (`scan_cost`) and keeps the rows that the condition leaves, up to LIMIT unless it sorts or
+/// groups. Grouping sorts those rows and compares neighbours, and so does DISTINCT; ORDER BY sorts what is left. Each sort of `n`
+/// rows takes at most `n * lg(n)` comparisons.
+pub open spec fn query_cost(q: SQuery, db: SDb) -> Cost {
+    let ts = tables_of(q.tables, db);
+    let st = first_stage(q);
+    let c = collect_cost(st, ts);
+    let n = given(st, ts);
+    Cost { cmps: c.cmps + end_cmps(q, n), peak: c.peak + kept_of(st, ts) + end_peak(q, n), ..c }
 }
 
 /// `n` rows put in or taken out, with their entries in every index; an entry too long for a key is read first (`slots`).
@@ -350,11 +378,7 @@ pub proof fn lemma_query_most(q: SQuery, db: SDb)
         query_cost(q, db).reads <= nested(tables_of(q.tables, db)),
         query_cost(q, db).writes == 0,
 {
-    let ts = tables_of(q.tables, db);
-    match q.group {
-        None => lemma_scan_most(SStage { pred: q.pred, out: q.out, cap: cap_of(q) }, Ok(Seq::empty()), Seq::empty(), ts),
-        Some((g, aggs)) => lemma_scan_most(agg_stage(q.pred, g, aggs), Ok(Seq::empty()), Seq::empty(), ts),
-    }
+    lemma_scan_most(first_stage(q), Ok(Seq::empty()), Seq::empty(), tables_of(q.tables, db));
 }
 
 } // verus!

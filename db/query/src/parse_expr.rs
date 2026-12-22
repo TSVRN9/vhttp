@@ -897,6 +897,7 @@ proof fn lemma_y_len(e: SExpr)
         y_expr(e)[0] != Tok::<Name>::K(K::Primary),
         y_expr(e)[0] != Tok::<Name>::K(K::Unique),
         y_expr(e)[0] != Tok::<Name>::K(K::Star),
+        y_expr(e)[0] != Tok::<Name>::K(K::Distinct),
         y_expr(e)[0] != Tok::<Name>::K(K::When),
     decreases e,
 {
@@ -1016,11 +1017,12 @@ proof fn lemma_c_bin(min: int, d: nat, o: BinOp, a: SExpr, b: SExpr, r: Seq<STok
     u_op(min, d, a, u, o);
 }
 
-/// No expression starts with `*`, so `SELECT *` is not a list.
+/// No expression starts with `*`, so `SELECT *` is not a list; nor with DISTINCT.
 pub proof fn lemma_star(e: SExpr)
     ensures
         y_expr(e).len() > 0,
         y_expr(e)[0] != Tok::<Name>::K(K::Star),
+        y_expr(e)[0] != Tok::<Name>::K(K::Distinct),
 {
     lemma_y_len(e);
 }

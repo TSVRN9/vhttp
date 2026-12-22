@@ -721,6 +721,9 @@ fn exec_update<M: OrderedMap>(
     hide(insert_all);
     hide(collect);
     hide(kept);
+    hide(bind_update);
+    hide(update_cost);
+    hide(with_rows);
     let ghost n = table@;
     let ghost b0 = m.work();
     proof {
@@ -770,42 +773,40 @@ fn remove_rows<M: OrderedMap>(
     del_rows(m, hd, sc, gone, gone.len(), Ghost(n), Ghost(db), Ghost(kept(pred, db[n].rows)))
 }
 
+/// DELETE once its condition is bound. `b0`: before the schema was read.
 #[verifier::spinoff_prover]
-fn exec_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, wher: &Option<PExpr>, params: &Vec<Value>, Ghost(db): Ghost<SDb>) -> (r: Result<
-    Out,
-    DbErr<M::Error>,
->)
+fn run_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, sc: Schema, pred: XExpr, Ghost(b0): Ghost<Work>, Ghost(db): Ghost<SDb>) -> (r:
+    Result<Out, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
+        db.dom().contains(table@),
+        at_table(db, table@, sc@, head(true, table@)),
+        old(m).work() == (Work { reads: b0.reads + 1, ..b0 }),
     ensures
         final(m).base() == old(m).base(),
-        ran(*old(m), *final(m), db, sem(SStmt::Delete { table: table@, wher: oev(*wher) }, vals(params@), db), r),
-        paid(old(m).work(), final(m).work(), cost(SStmt::Delete { table: table@, wher: oev(*wher) }, vals(params@), db), r),
+        ran(
+            *old(m),
+            *final(m),
+            db,
+            match collect(SStage { pred: rv(pred), out: Seq::empty(), cap: None }, db[table@].rows) {
+                Err(e) => Err(e),
+                Ok(new) => Ok((with_rows(db, table@, kept(rv(pred), db[table@].rows)), SOut::Count(new.len()))),
+            },
+            r,
+        ),
+        paid(b0, final(m).work(), after(1, delete_cost(db[table@], rv(pred))), r),
 {
     hide(schema_wf);
     hide(db_wf);
     hide(stores);
-    hide(sem);
-    hide(cost);
-    hide(bind_cond);
+    hide(delete_cost);
+    hide(collect_cost);
+    hide(given);
+    hide(kept_of);
     hide(collect);
     hide(hits);
     hide(kept);
     let ghost n = table@;
-    let ghost b0 = m.work();
-    proof {
-        lemma_cost_delete(n, oev(*wher), vals(params@), db);
-        lemma_sem_delete(n, oev(*wher), vals(params@), db);
-    }
-    let sc = need_schema(m, table, Ghost(db))?;
-    let mut scope: Vec<ScopeCol> = Vec::new();
-    push_scope(&mut scope, table, &sc.cols);
-    assert(scopev(scope@) =~= scope_of(n, sc@.cols));
-    let env = Env { scope: &scope, params, group: None };
-    let pred = match bind_plain(wher, &env) {
-        Err(e) => return Err(DbErr::Sql(e)),
-        Ok(p) => p,
-    };
     let ghost p = rv(pred);
     let ghost b1 = m.work();
     let tabs = one_tab(head_exec(true, table), sc, Ghost(n), Ghost(db));
@@ -830,6 +831,46 @@ fn exec_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, wher: &Option<P
             Ok(Out::Count(old.len() as u64))
         },
     }
+}
+
+#[verifier::spinoff_prover]
+fn exec_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, wher: &Option<PExpr>, params: &Vec<Value>, Ghost(db): Ghost<SDb>) -> (r: Result<
+    Out,
+    DbErr<M::Error>,
+>)
+    requires
+        ready(*old(m), db),
+    ensures
+        final(m).base() == old(m).base(),
+        ran(*old(m), *final(m), db, sem(SStmt::Delete { table: table@, wher: oev(*wher) }, vals(params@), db), r),
+        paid(old(m).work(), final(m).work(), cost(SStmt::Delete { table: table@, wher: oev(*wher) }, vals(params@), db), r),
+{
+    hide(schema_wf);
+    hide(db_wf);
+    hide(stores);
+    hide(sem);
+    hide(cost);
+    hide(bind_cond);
+    hide(collect);
+    hide(kept);
+    hide(delete_cost);
+    hide(with_rows);
+    let ghost n = table@;
+    let ghost b0 = m.work();
+    proof {
+        lemma_cost_delete(n, oev(*wher), vals(params@), db);
+        lemma_sem_delete(n, oev(*wher), vals(params@), db);
+    }
+    let sc = need_schema(m, table, Ghost(db))?;
+    let mut scope: Vec<ScopeCol> = Vec::new();
+    push_scope(&mut scope, table, &sc.cols);
+    assert(scopev(scope@) =~= scope_of(n, sc@.cols));
+    let env = Env { scope: &scope, params, group: None };
+    let pred = match bind_plain(wher, &env) {
+        Err(e) => return Err(DbErr::Sql(e)),
+        Ok(p) => p,
+    };
+    run_delete(m, table, sc, pred, Ghost(b0), Ghost(db))
 }
 
 // ---- SELECT ----
