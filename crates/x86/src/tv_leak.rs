@@ -260,6 +260,67 @@ pub open spec fn pend(ns: Seq<Node>, q: Rho, w: PT) -> (Seq<Event>, Seq<Leak>, X
     }
 }
 
+pub open spec fn xt_in(ns: Seq<Node>, w: XT) -> bool
+    decreases w,
+{
+    match w {
+        XT::Lk(ls, x) => sls_in(ns, ls@) && xt_in(ns, *x),
+        XT::If(i, x, y) => i < ns.len() && xt_in(ns, *x) && xt_in(ns, *y),
+        XT::End => true,
+        XT::Goto(_, ids) => forall|k: int| 0 <= k < ids@.len() ==> #[trigger] ids@[k] < ns.len(),
+    }
+}
+
+pub proof fn lemma_sls_ext(a: Arena, b: Arena, ls: Seq<SL>)
+    requires ext(a, b), sls_in(a.ns@, ls),
+    ensures sls_in(b.ns@, ls), forall|q: Rho| #[trigger] sl_vals(b.ns@, q, ls) == sl_vals(a.ns@, q, ls),
+{
+    assert forall|i: int| 0 <= i < ls.len() implies sl_in(b.ns@, #[trigger] ls[i]) by {
+        assert(sl_in(a.ns@, ls[i]));
+        if let SL::Vt(xs) = ls[i] { assert forall|j: int| 0 <= j < xs@.len() implies #[trigger] xs@[j] < b.ns@.len() by { assert(xs@[j] < a.ns@.len()); } }
+    }
+    assert forall|q: Rho| #[trigger] sl_vals(b.ns@, q, ls) == sl_vals(a.ns@, q, ls) by {
+        assert forall|i: int| 0 <= i < ls.len() implies sl_val(b.ns@, q, #[trigger] ls[i]) == sl_val(a.ns@, q, ls[i]) by {
+            assert(sl_in(a.ns@, ls[i]));
+            match ls[i] {
+                SL::Pc(_) => {},
+                SL::Rd(x, _) | SL::Wr(x, _) => lemma_ext_val(a, b, q, x),
+                SL::Vt(xs) => {
+                    assert forall|j: int| 0 <= j < xs@.len() implies val(b.ns@, q, xs@[j]) == val(a.ns@, q, #[trigger] xs@[j]) by { lemma_ext_val(a, b, q, xs@[j]); }
+                    assert(sl_val(b.ns@, q, ls[i])->Vt_0 =~= sl_val(a.ns@, q, ls[i])->Vt_0);
+                },
+            }
+        }
+        assert(sl_vals(b.ns@, q, ls) =~= sl_vals(a.ns@, q, ls));
+    }
+}
+
+pub proof fn lemma_xt_ext(a: Arena, b: Arena, w: XT)
+    requires ext(a, b), xt_in(a.ns@, w),
+    ensures xt_in(b.ns@, w), forall|q: Rho| #[trigger] xend(b.ns@, q, w) == xend(a.ns@, q, w),
+    decreases w,
+{
+    match w {
+        XT::Lk(ls, x) => { lemma_sls_ext(a, b, ls@); lemma_xt_ext(a, b, *x); },
+        XT::If(i, x, y) => { lemma_ext(a, b); lemma_xt_ext(a, b, *x); lemma_xt_ext(a, b, *y); },
+        XT::End => {},
+        XT::Goto(_, ids) => assert forall|k: int| 0 <= k < ids@.len() implies #[trigger] ids@[k] < b.ns@.len() by { assert(ids@[k] < a.ns@.len()); },
+    }
+    assert forall|q: Rho| #[trigger] xend(b.ns@, q, w) == xend(a.ns@, q, w) by {
+        match w {
+            XT::Lk(ls, x) => {
+                assert(sl_vals(b.ns@, q, ls@) == sl_vals(a.ns@, q, ls@));
+                assert(xend(b.ns@, q, *x) == xend(a.ns@, q, *x));
+            },
+            XT::If(i, x, y) => {
+                assert(val(b.ns@, q, i) == val(a.ns@, q, i));
+                assert(xend(b.ns@, q, *x) == xend(a.ns@, q, *x) && xend(b.ns@, q, *y) == xend(a.ns@, q, *y));
+            },
+            _ => {},
+        }
+    }
+}
+
 /// Every term the interpreter evaluates is one it can: `fls[c]` marks the public variables of cut `c`.
 pub open spec fn xt_pub(ns: Seq<Node>, fls: Seq<Seq<bool>>, fl: Seq<bool>, bd: Seq<usize>, w: XT) -> bool
     decreases w,
