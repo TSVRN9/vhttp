@@ -518,11 +518,6 @@ fn all_keys() -> BTreeSet<String> {
     v.iter().map(key).collect()
 }
 
-/// Keys the decoder or the semantics does not have yet (group `arith`, task cl-x86-arith).
-fn known_missing(k: &str) -> bool {
-    ["un.", "muldiv.", "imul", "conv.", "cwd.", "lock.inc", "lock.dec"].iter().any(|p| k.starts_with(p))
-}
-
 /// The keys no state can compare: the model refuses them by design.
 fn never_runs(k: &str) -> bool {
     k == "ud2" || k == "syscall"
@@ -611,6 +606,7 @@ struct Tally {
     both_fault: u64,
     covered: BTreeSet<String>,
     forms: BTreeSet<String>,
+    divided: BTreeMap<String, u64>,
     refused: BTreeMap<String, (u64, String)>,
     failed: BTreeMap<String, (u64, String)>,
 }
@@ -657,6 +653,21 @@ impl Harness {
             Instr::Sh { .. } | Instr::Shd { .. } => {
                 if r.below(2) == 0 {
                     gpr[1] = r.pick(&[0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 255]) | (r.next() << 8);
+                }
+            },
+            // mostly a dividend whose quotient fits: rdx (ah for the byte form) zero, rax's sign, or small
+            Instr::MulDiv { op: MulDiv::Div | MulDiv::Idiv, w, src } => {
+                if r.below(4) != 0 {
+                    let sign = if (gpr[0] >> ((8 << w as usize) - 1)) & 1 == 1 { u64::MAX } else { 0 };
+                    gpr[2] = r.pick(&[0, sign, sign, 1, 2]);
+                    if w == Width::W1 {
+                        gpr[0] = (gpr[0] & !0xff00) | (r.pick(&[0, 1, 0xff, (gpr[0] >> 7 & 1) * 0xff]) << 8);
+                    }
+                }
+                if let Opnd::Reg(g) = src {
+                    if r.below(2) == 0 && !matches!(g, Gpr::Rax | Gpr::Rdx) {
+                        gpr[gi(g)] = r.pick(&[0, 1, u64::MAX, 2, 3, 0x7f, 0x80, 0x100, 0x7fff_ffff, 0x8000_0000, i64::MIN as u64]);
+                    }
                 }
             },
             Instr::RepMovs { .. } | Instr::RepStos { .. } => {
@@ -856,6 +867,9 @@ impl Harness {
         self.tally.compared += 1;
         self.tally.covered.insert(key(&instr));
         self.tally.forms.insert(form(&instr));
+        if let Instr::MulDiv { op: MulDiv::Div | MulDiv::Idiv, .. } = instr {
+            *self.tally.divided.entry(form(&instr)).or_default() += 1;
+        }
         let s = &self.model;
         let mut diff = String::new();
         for k in 0..16 {
@@ -952,6 +966,7 @@ fn step_x_matches_the_cpu() {
     let t = &h.tally;
     eprintln!("{} cases over {} forms: {} compared, {} fault on both sides, {:?}", t.cases, by_key.len(), t.compared,
         t.both_fault, start.elapsed());
+    eprintln!("divisions compared by form: {:?}", t.divided);
     let idle: Vec<_> = by_key.keys().filter(|f| !t.forms.contains(*f)).collect();
     eprintln!("forms decoded and never compared: {idle:?}");
     let all = all_keys();
@@ -975,8 +990,7 @@ fn step_x_matches_the_cpu() {
         eprintln!("  {n:6} {f}: {why}");
     }
     assert!(t.failed.is_empty(), "the model and the CPU differ");
-    let uncovered: Vec<_> = missing.iter().filter(|k| !known_missing(k)).collect();
-    assert!(uncovered.is_empty(), "not covered: {uncovered:?}");
+    assert!(missing.is_empty(), "not covered: {missing:?}");
     for k in ["ud2", "syscall"] {
         assert!(decoded.contains(k), "{k} does not decode");
     }
