@@ -309,6 +309,7 @@ mod crates/quic/src/conn/mod.rs rec_pump ;
 mod crates/quic/src/conn/mod.rs rec_room ;
 mod crates/quic/src/conn/mod.rs tx_probe ;
 mod crates/quic/src/conn/mod.rs rec_ack ;
+mod crates/quic/src/conn/mod.rs ack_exact ;
 mod crates/quic/src/conn/mod.rs pub bridge ;
 mod crates/quic/src/conn/mod.rs pub api_lemmas ;
 mod crates/quic/src/conn/mod.rs api_impl ;

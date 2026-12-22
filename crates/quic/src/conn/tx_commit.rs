@@ -1,6 +1,8 @@
 //! Transmit: committing a built packet or datagram to the connection state.
 
 use super::*;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use super::tx_record::elic;
 
 verus! {
 
@@ -889,6 +891,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
     requires
         old(rs).wf(),
         old(rs).view().cc.contains_key(q),
+        elic(p@),
         out_packet_sized(p@),
         out_packet_len(p@) <= MAX_DATAGRAM,
         p@.frames.len() <= MAX_REC_FRAMES,
@@ -906,10 +909,10 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         crate::api::recovery::rec_step_sent(old(rs).view(), final(rs).view(), k, p@.pn, t, q, out_packet_len(p@) as u64, true,
             !pd && old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0),
         final(rs).store(k).ents().len() > 0,
-        // COORD-CT121: the record pushed carries `p`'s number and length.
+        // COORD-CT121: the record pushed carries `p`'s number and length, and that it is ack-eliciting (RFC 9002 §5.1).
         final(rs).store(k).ents() == old(rs).store(k).ents().push(final(rs).store(k).ents().last()),
         final(rs).store(k).ents().last().0 == p@.pn,
-        final(rs).store(k).ents().last().1.size == out_packet_len(p@),
+        super::sizes::rec_of(final(rs).store(k).ents().last().1, p@),
         final(rs).store(k).ents().last().1.path == q,
         final(rs).store(k).ents().last().1.path_datagram == pd,
         final(rs).view().cc.dom() == old(rs).view().cc.dom(),
