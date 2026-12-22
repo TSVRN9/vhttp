@@ -26,6 +26,8 @@ use dbtree::store::PageStore;
 use dbtree::check::yes;
 #[cfg(verus_only)]
 use dbtree::tree::{same, step, Pages};
+#[cfg(verus_only)]
+use dbspec::serial::lookup;
 use vstd::prelude::*;
 
 verus! {
@@ -316,8 +318,8 @@ impl<D: Disk> TreeKv<D> {
         assert(self.hist() =~= self.dev().trace.map_values(|m: Media| recovers_to(m)));
     }
 
-    /// One write of the batch.
-    fn write1(&mut self, w: &WriteV) -> (r: Result<(), DbError>)
+    /// One write of the batch; what it replaced.
+    fn write1(&mut self, w: &WriteV) -> (r: Result<Option<Vec<u8>>, DbError>)
         requires
             old(self).p.wf(),
             old(self).seated(),
@@ -326,7 +328,10 @@ impl<D: Disk> TreeKv<D> {
             final(self).p.base() == old(self).p.base(),
             final(self).s == old(self).s,
             final(self).p.ghost_writes() <= old(self).p.ghost_writes() + work1(old(self).t@, write_view(*w)),
-            r is Ok ==> final(self).seated() && final(self).t@ == apply1(old(self).t@, write_view(*w)),
+            r matches Ok(o) ==> was(o) == lookup(old(self).t@, w.0@) && final(self).seated() && final(self).t@ == apply1(
+                old(self).t@,
+                write_view(*w),
+            ),
             r is Err ==> {
                 ||| old(self).p.faulty()
                 ||| final(self).p.full()
@@ -336,12 +341,12 @@ impl<D: Disk> TreeKv<D> {
         let ghost o = *self;
         let r = match &w.1 {
             Some(v) => match self.t.put(&mut self.p, w.0.as_slice(), v) {
-                Ok(_) => Ok(()),
+                Ok(o) => Ok(o),
                 Err(Error::TooBig) => Err(DbError::TooBig),
                 Err(Error::Store(e)) => Err(e),
             },
             None => match self.t.delete(&mut self.p, w.0.as_slice()) {
-                Ok(_) => Ok(()),
+                Ok(o) => Ok(o),
                 Err(e) => Err(e),
             },
         };
@@ -1076,10 +1081,10 @@ impl<D: Disk> Kv for TreeKv<D> {
         Ok(Outline { rows, next, pages: Ghost(s.reads()) })
     }
 
-    fn append(&mut self, ws: &Vec<WriteV>) -> (r: Result<bool, DbError>)
+    fn append(&mut self, ws: &Vec<WriteV>) -> (r: Result<Appended, DbError>)
         ensures
             calls(old(self).dev(), final(self).dev()) <= old(self).room().append_calls(work(old(self).view(), writes_view(ws@))),
-            r matches Ok(flushed) ==> old(self).room().appended(final(self).room(), work(old(self).view(), writes_view(ws@)), flushed),
+            r matches Ok(a) ==> old(self).room().appended(final(self).room(), work(old(self).view(), writes_view(ws@)), a.flushed),
     {
         let ghost o = *self;
         let ghost (all, m0) = (writes_view(ws@), self.t@);
@@ -1092,6 +1097,7 @@ impl<D: Disk> Kv for TreeKv<D> {
             assert(old_t == o.t);
         }
         let mut i: usize = 0;
+        let mut olds: Vec<Option<Vec<u8>>> = Vec::with_capacity(ws.len());
         while i < ws.len()
             invariant
                 i <= ws@.len(),
@@ -1100,6 +1106,8 @@ impl<D: Disk> Kv for TreeKv<D> {
                 self.p.base() == base,
                 self.seated(),
                 self.t@ == apply(m0, all.take(i as int)),
+                olds@.len() == i,
+                forall|j: int| 0 <= j < i ==> was(#[trigger] olds@[j]) == lookup(apply(m0, all.take(j)), all[j].0),
                 self.s == o.s,
                 old_t == o.t,
                 o.wf(),
@@ -1119,13 +1127,16 @@ impl<D: Disk> Kv for TreeKv<D> {
                 self.p.lemma_pending();
                 assert(all[i as int] == write_view(ws@[i as int]));
             }
-            if let Err(e) = r {
-                self.p.rollback();
-                self.t = old_t;
-                proof {
-                    lemma_back(&o, self);
-                }
-                return Err(if matches!(e, DbError::Io) { DbError::Read } else { e });
+            match r {
+                Ok(o) => olds.push(o),
+                Err(e) => {
+                    self.p.rollback();
+                    self.t = old_t;
+                    proof {
+                        lemma_back(&o, self);
+                    }
+                    return Err(if matches!(e, DbError::Io) { DbError::Read } else { e });
+                },
             }
             i += 1;
         }
@@ -1137,7 +1148,8 @@ impl<D: Disk> Kv for TreeKv<D> {
             lemma_append_calls(self.p.pending() + 1, work(m0, all) + 1, r.queue, r.free, r.log);
             lemma_append_calls(self.p.pending() + 1, work(m0, all) + 1, 0, r.free, r.log);
         }
-        self.finish(old_t, Ghost(o))
+        let flushed = self.finish(old_t, Ghost(o))?;
+        Ok(Appended { flushed, olds })
     }
 
     fn sync(&mut self) -> (r: Result<(), DbError>)

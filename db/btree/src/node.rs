@@ -694,6 +694,18 @@ pub fn slice(b: &Vec<u8>, at: usize, n: usize) -> (r: Vec<u8>)
     copy(vstd::slice::slice_subrange(b.as_slice(), at, at + n))
 }
 
+/// `slice(b, at, n)` put at the end of `out`.
+pub fn add_slice(out: &mut Vec<u8>, b: &Vec<u8>, at: usize, n: usize)
+    requires
+        at + n <= b@.len(),
+    ensures
+        final(out)@ == old(out)@ + b@.subrange(at as int, at + n),
+{
+    assert(at + n <= b.len());
+    out.extend_from_slice(vstd::slice::slice_subrange(b.as_slice(), at, at + n));
+    assert(out@ =~= old(out)@ + b@.subrange(at as int, at + n));
+}
+
 pub fn encode(leaf: bool, c: &Cells) -> (r: Vec<u8>)
     requires
         size(c@) <= CAP,

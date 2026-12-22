@@ -161,49 +161,80 @@ impl<K: Kv> Mvcc<K> {
         }
         Mvcc { kv, base: 0, undo: Vec::new(), dead: false, dur: 0, v: Ghost(v) }
     }
+}
 
-    /// What the keys of `w` hold now.
-    fn before(&self, w: &Batch) -> (r: Result<Batch, DbError>)
-        requires
-            self.ok(),
-            !self.dead,
-            w.inv(),
-        ensures
-            r is Err ==> self.kv.faulty(),
-            r matches Ok(u) ==> u.ents.wf() && u.ents@.len() == w.ents@.len() && forall|i: int|
-                0 <= i < w.ents@.len() ==> (#[trigger] u.ents@[i]).0@ == w.ents@[i].0@ && val_view(u.ents@[i].1) == lookup(
-                    self.kv.view(),
-                    w.ents@[i].0@,
-                ),
+/// The keys of `ws`, each with what it held before.
+fn undo_of(ws: Vec<WriteV>, olds: Vec<Option<Vec<u8>>>) -> (u: Batch)
+    requires
+        olds@.len() == ws@.len(),
+    ensures
+        u.ents.wf(),
+        u.ents@.len() == ws@.len(),
+        forall|i: int| 0 <= i < ws@.len() ==> (#[trigger] u.ents@[i]).0 == ws@[i].0 && u.ents@[i].1 == olds@[i],
+{
+    let ghost (w0, o0) = (ws@, olds@);
+    let n = ws.len();
+    let mut ws = reversed(ws);
+    let mut olds = reversed(olds);
+    let mut ents: Runs<WriteV> = Runs::new();
+    let mut j: usize = 0;
+    while ws.len() > 0
+        invariant
+            ents.wf(),
+            ents@.len() == j,
+            j + ws@.len() == w0.len(),
+            olds@.len() == ws@.len(),
+            o0.len() == w0.len(),
+            w0.len() == n,
+            forall|i: int| 0 <= i < ws@.len() ==> #[trigger] ws@[i] == w0[w0.len() - 1 - i],
+            forall|i: int| 0 <= i < olds@.len() ==> #[trigger] olds@[i] == o0[w0.len() - 1 - i],
+            forall|i: int| 0 <= i < j ==> (#[trigger] ents@[i]).0 == w0[i].0 && ents@[i].1 == o0[i],
+        decreases ws@.len(),
     {
-        let n = w.ents.len();
-        let mut ents: Runs<WriteV> = Runs::new();
-        let mut j = 0;
-        while j < n
-            invariant
-                self.ok(),
-                !self.dead,
-                n == w.ents@.len(),
-                j <= n,
-                w.inv(),
-                ents.wf(),
-                ents@.len() == j,
-                forall|i: int|
-                    0 <= i < j ==> (#[trigger] ents@[i]).0@ == w.ents@[i].0@ && val_view(ents@[i].1) == lookup(
-                        self.kv.view(),
-                        w.ents@[i].0@,
-                    ),
-            decreases n - j,
-        {
-            match self.kv.get(&w.ents.at(j).0) {
-                Ok(o) => {
-                    ents.insert(j, (copy(&w.ents.at(j).0), o));
-                },
-                Err(e) => return Err(e),
-            }
+        if let (Some(w), Some(o)) = (ws.pop(), olds.pop()) {
+            ents.insert(j, (w.0, o));
             j += 1;
         }
-        Ok(Batch { ents })
+    }
+    Batch { ents }
+}
+
+/// The keys of a sorted batch differ, so what a write replaced is what was there before the batch.
+proof fn lemma_olds(s: KvMap, e: Seq<WriteV>, olds: Seq<Option<Vec<u8>>>, u: Seq<WriteV>)
+    requires
+        sorted(e),
+        replaced(olds, s, writes_view(e)),
+        u.len() == e.len(),
+        forall|i: int| 0 <= i < e.len() ==> (#[trigger] u[i]).0 == e[i].0 && u[i].1 == olds[i],
+    ensures
+        forall|i: int| 0 <= i < e.len() ==> (#[trigger] u[i]).0@ == e[i].0@ && val_view(u[i].1) == lookup(s, e[i].0@),
+{
+    let ws = writes_view(e);
+    assert forall|i: int| 0 <= i < e.len() implies (#[trigger] u[i]).0@ == e[i].0@ && val_view(u[i].1) == lookup(s, e[i].0@) by {
+        assert(was(olds[i]) == lookup(apply(s, ws.take(i)), ws[i].0));
+        assert forall|j: int| 0 <= j < i implies (#[trigger] ws.take(i)[j]).0 != e[i].0@ by {
+            assert(lex_lt(e[j].0@, e[i].0@));
+            lemma_lex_irrefl(e[i].0@);
+        }
+        lemma_apart(s, ws.take(i), e[i].0@);
+    }
+}
+
+/// Writes of other keys leave `k` alone.
+proof fn lemma_apart(s: KvMap, ws: Seq<Write>, k: Bytes)
+    requires
+        forall|j: int| 0 <= j < ws.len() ==> (#[trigger] ws[j]).0 != k,
+    ensures
+        lookup(apply(s, ws), k) == lookup(s, k),
+    decreases ws.len(),
+{
+    if ws.len() > 0 {
+        let t = ws.drop_last();
+        assert forall|j: int| 0 <= j < t.len() implies (#[trigger] t[j]).0 != k by {
+            assert(t[j] == ws[j]);
+        }
+        lemma_apart(s, t, k);
+        assert(ws[ws.len() - 1].0 != k);
     }
 }
 
@@ -459,31 +490,11 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
             assert(dead.at(v.latest() as int) == s);
             assert(dead.at(v.durable as int) == s0);
         }
-        let u = match self.before(&w) {
-            Ok(u) => u,
-            Err(e) => {
-                if matches!(e, DbError::Io) {
-                    // the first failure of the device ends the use of it, a read too
-                    self.dead = true;
-                    self.v = Ghost(dead);
-                    proof {
-                        lemma_still_settled(self.kv.hist(), self.kv.hist(), v, dead);
-                        assert forall|i: int| 0 <= i < self.undo@.len() implies #[trigger] self.undoes(i) by {
-                            assert(old(self).undoes(i));
-                            assert(dead.at(v.base + i + 1) == v.at(v.base + i + 1));
-                            assert(dead.at(v.base + i) == v.at(v.base + i));
-                        }
-                    }
-                }
-                return Err(e);
-            },
-        };
         let ghost t = over(s, w@);
         let ghost next = v.appended(w@);
         proof {
             lemma_last_writes(w.ents@);
             lemma_apply_last(s, writes_view(w.ents@));
-            lemma_undo(s, w.ents@, u.ents@);
             lemma_at_appended(v, w@);
             assert(next.at(v.latest() as int + 1) == t);
             assert(v.holds(v.latest() as int) && v.holds(v.durable as int));
@@ -491,8 +502,14 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
         }
         let ws = w.ents.into_vec();
         match self.kv.append(&ws) {
-            Ok(flushed) => {
-                if flushed {
+            Ok(a) => {
+                let ghost olds = a.olds@;
+                let u = undo_of(ws, a.olds);
+                proof {
+                    lemma_olds(s, w.ents@, olds, u.ents@);
+                    lemma_undo(s, w.ents@, u.ents@);
+                }
+                if a.flushed {
                     self.dur = self.base + self.undo.len() as u64;
                 }
                 let ghost next = StoreView { durable: self.dur as nat, ..next };

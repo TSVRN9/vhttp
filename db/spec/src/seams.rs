@@ -1,5 +1,7 @@
 //! The seams: the traits by which one layer sees the layer below, so each is proved against a trait and composed later.
 //! `Kv` (offered by the B-tree on the pager to the transaction layer) and `KvTxn` (one open transaction). Crash safety crosses a seam as a `History`: for every moment, what a crash then recovers to.
+#[cfg(verus_only)]
+use crate::serial::lookup;
 use vstd::prelude::*;
 
 #[allow(unused_imports)]
@@ -218,6 +220,26 @@ pub proof fn lemma_rows_cut<V: Shown>(rows: Seq<(Vec<u8>, V)>, m: KvMap, lo: Byt
     }
 }
 
+/// What `Kv::append` returns.
+pub struct Appended {
+    pub flushed: bool,
+    /// What each write replaced. Whoever keeps old versions need not look first for what the writes find anyway.
+    pub olds: Vec<Option<Vec<u8>>>,
+}
+
+pub open spec fn was(o: Option<Vec<u8>>) -> Option<Bytes> {
+    match o {
+        Some(v) => Some(v@),
+        None => None,
+    }
+}
+
+/// `olds[i]` is what the key of `ws[i]` held just before that write.
+pub open spec fn replaced(olds: Seq<Option<Vec<u8>>>, m: KvMap, ws: Seq<Write>) -> bool {
+    &&& olds.len() == ws.len()
+    &&& forall|i: int| 0 <= i < olds.len() ==> was(#[trigger] olds[i]) == lookup(apply(m, ws.take(i)), ws[i].0)
+}
+
 /// An ordered map on disk whose one mutation is an atomic batch. Batches are visible at once and become durable together, with
 /// `sync`. Single-threaded; transactions are the layer above.
 pub trait Kv: Sized {
@@ -295,9 +317,9 @@ pub trait Kv: Sized {
             r is Err ==> self.faulty(),
     ;
 
-    /// All of `ws` or none of it. An `Err` that is not `Io` changed nothing. `Ok(flushed)`: a crash returns to where it did
-    /// before; but if there was no room to remember one more batch, all the batches before this one were made durable.
-    fn append(&mut self, ws: &Vec<WriteV>) -> (r: Result<bool, DbError>)
+    /// All of `ws` or none of it. An `Err` that is not `Io` changed nothing. After `Ok` a crash returns to where it did before;
+    /// but if there was no room to remember one more batch, all the batches before this one were made durable (`flushed`).
+    fn append(&mut self, ws: &Vec<WriteV>) -> (r: Result<Appended, DbError>)
         requires
             old(self).wf(),
             !old(self).dead(),
@@ -307,11 +329,12 @@ pub trait Kv: Sized {
             r is Err ==> old(self).faulty() || !old(self).fits(writes_view(ws@)),
             r matches Err(DbError::Io) ==> old(self).faulty(),
             atomic(old(self).hist(), final(self).hist(), old(self).synced(), old(self).view()),
-            r matches Ok(flushed) ==> {
+            r matches Ok(a) ==> {
                 &&& !final(self).dead()
                 &&& final(self).view() == apply(old(self).view(), writes_view(ws@))
-                &&& flushed ==> final(self).synced() == old(self).view()
-                &&& !flushed ==> final(self).synced() == old(self).synced() && final(self).hist() == old(self).hist()
+                &&& replaced(a.olds@, old(self).view(), writes_view(ws@))
+                &&& a.flushed ==> final(self).synced() == old(self).view()
+                &&& !a.flushed ==> final(self).synced() == old(self).synced() && final(self).hist() == old(self).hist()
             },
             r matches Err(e) ==> {
                 ||| e is Io && final(self).dead()

@@ -726,8 +726,8 @@ fn load<S: PageStore>(store: &mut S, s: &Vec<u8>, Ghost(v): Ghost<Bytes>, Ghost(
     }
 }
 
-/// Frees what the value that `s` stands for has to itself.
-fn release<S: PageStore>(store: &mut S, s: &Vec<u8>, Ghost(v): Ghost<Bytes>, Ghost(ids): Ghost<Seq<u64>>) -> (r: Result<(), S::Err>)
+/// Frees what the value that `s` stands for has to itself, and gives back the value.
+fn release<S: PageStore>(store: &mut S, s: &Vec<u8>, Ghost(v): Ghost<Bytes>, Ghost(ids): Ghost<Seq<u64>>) -> (r: Result<Vec<u8>, S::Err>)
     requires
         old(store).wf(),
         entry(old(store).pages(), s@, v, ids),
@@ -737,7 +737,7 @@ fn release<S: PageStore>(store: &mut S, s: &Vec<u8>, Ghost(v): Ghost<Bytes>, Gho
         final(store).reads() <= old(store).reads() + pages_for(v.len()),
         final(store).writes() <= old(store).writes() + pages_for(v.len()),
         kept(old(store).pages(), final(store).pages(), among(ids)),
-        r is Ok ==> step(old(store).pages(), final(store).pages(), among(ids), nothing()),
+        r matches Ok(b) ==> b@ == v && step(old(store).pages(), final(store).pages(), among(ids), nothing()),
         r is Err ==> S::faulty(old(store).base()) || final(store).full(),
 {
     match held(s) {
@@ -747,7 +747,11 @@ fn release<S: PageStore>(store: &mut S, s: &Vec<u8>, Ghost(v): Ghost<Bytes>, Gho
             }
             free_chain(store, at, len, Ghost(ids), Ghost(v))
         },
-        _ => Ok(()),
+        _ => {
+            let b = slice(s, 1, s.len() - 1);
+            assert(b@ =~= v);
+            Ok(b)
+        },
     }
 }
 
@@ -1174,8 +1178,8 @@ impl BigTree {
         Ok((out, b.next))
     }
 
-    /// Sets `key` to `val`, or removes it.
-    fn modify<S: PageStore>(&mut self, store: &mut S, key: &[u8], val: Option<&Vec<u8>>) -> (r: Result<(), S::Err>)
+    /// Sets `key` to `val`, or removes it, and gives back what it held.
+    fn modify<S: PageStore>(&mut self, store: &mut S, key: &[u8], val: Option<&Vec<u8>>) -> (r: Result<Option<Vec<u8>>, S::Err>)
         requires
             old(store).wf(),
             old(self).inv(old(store).pages()),
@@ -1186,7 +1190,8 @@ impl BigTree {
             final(store).reads() <= old(store).reads() + 2 * lg(old(self)@.len()) + 2 + pages_for(len_at(old(self)@, key@)),
             final(store).writes() <= old(store).writes() + 5 * lg(old(self)@.len()) + 6 + pages_for(len_at(old(self)@, key@)) + 2 * (
             if val is Some { pages_for(val->0@.len()) } else { 0 }),
-            r is Ok ==> {
+            r matches Ok(was) ==> {
+                &&& hiv(was) == lookup(old(self)@, key@)
                 &&& final(self).inv(final(store).pages())
                 &&& final(self)@ == match val {
                     Some(v) => old(self)@.insert(key@, v@),
@@ -1259,10 +1264,10 @@ impl BigTree {
             },
             Err(Error::TooBig) => {
                 assert(false);
-                return Ok(());
+                return Ok(None);
             },
         };
-        if let Some(b) = was {
+        let was = if let Some(b) = was {
             let ghost ids = o.cs@[key@];
             proof {
                 assert(o.t@.contains_key(key@));
@@ -1273,13 +1278,14 @@ impl BigTree {
             proof {
                 lemma_kept3(c, store.pages());
             }
-            f?;
+            Some(f?)
         } else {
             proof {
                 assert(!o@.contains_key(key@));
                 assert(step(p2, p2, among(Seq::empty()), nothing()));
             }
-        }
+            None
+        };
         proof {
             let c = Change { p3: store.pages(), ..c };
             assert(c.ok());
@@ -1290,11 +1296,11 @@ impl BigTree {
         self.m = Ghost(c.m2());
         self.foot = Ghost(c.foot2());
         self.cs = Ghost(c.cs2());
-        Ok(())
+        Ok(was)
     }
 
-    /// Sets `key` to `val`.
-    pub fn put<S: PageStore>(&mut self, store: &mut S, key: &[u8], val: &Vec<u8>) -> (r: Result<(), Error<S::Err>>)
+    /// Sets `key` to `val`. Gives back what `key` held.
+    pub fn put<S: PageStore>(&mut self, store: &mut S, key: &[u8], val: &Vec<u8>) -> (r: Result<Option<Vec<u8>>, Error<S::Err>>)
         requires
             old(store).wf(),
             old(self).inv(old(store).pages()),
@@ -1305,7 +1311,8 @@ impl BigTree {
             final(store).writes() <= old(store).writes() + 5 * lg(old(self)@.len()) + 6 + pages_for(len_at(old(self)@, key@)) + 2 * pages_for(
                 val@.len(),
             ),
-            r is Ok ==> {
+            r matches Ok(was) ==> {
+                &&& hiv(was) == lookup(old(self)@, key@)
                 &&& final(self).inv(final(store).pages())
                 &&& final(self)@ == old(self)@.insert(key@, val@)
                 &&& final(self).root() == old(self).root()
@@ -1325,8 +1332,8 @@ impl BigTree {
         }
     }
 
-    /// Removes `key`.
-    pub fn delete<S: PageStore>(&mut self, store: &mut S, key: &[u8]) -> (r: Result<(), S::Err>)
+    /// Removes `key`, and gives back what it held.
+    pub fn delete<S: PageStore>(&mut self, store: &mut S, key: &[u8]) -> (r: Result<Option<Vec<u8>>, S::Err>)
         requires
             old(store).wf(),
             old(self).inv(old(store).pages()),
@@ -1335,7 +1342,8 @@ impl BigTree {
             final(store).base() == old(store).base(),
             final(store).reads() <= old(store).reads() + 2 * lg(old(self)@.len()) + 2 + pages_for(len_at(old(self)@, key@)),
             final(store).writes() <= old(store).writes() + 5 * lg(old(self)@.len()) + 6 + pages_for(len_at(old(self)@, key@)),
-            r is Ok ==> {
+            r matches Ok(was) ==> {
+                &&& hiv(was) == lookup(old(self)@, key@)
                 &&& final(self).inv(final(store).pages())
                 &&& final(self)@ == old(self)@.remove(key@)
                 &&& final(self).root() == old(self).root()

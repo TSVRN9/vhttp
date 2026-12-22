@@ -111,7 +111,8 @@ fn run(seed: u64, ops: u64) -> (Pages, BigTree, Model) {
         assert!(s.writes - w0 <= bound);
         s.fuse = None;
         match r {
-            Ok(()) => {
+            Ok(was) => {
+                assert_eq!(was.as_ref(), m.get(&k));
                 match v {
                     Some(v) => m.insert(k.clone(), v),
                     None => m.remove(&k),

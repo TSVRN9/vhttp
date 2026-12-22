@@ -6,6 +6,8 @@ use crate::model::*;
 use crate::range::*;
 use dbspec::bytes::*;
 use dbspec::seams::*;
+#[cfg(verus_only)]
+use dbspec::serial::lookup;
 use vstd::prelude::*;
 
 verus! {
@@ -103,10 +105,11 @@ impl Kv for MemKv {
         Ok(Outline { rows, next, pages: Ghost(0) })
     }
 
-    fn append(&mut self, ws: &Vec<WriteV>) -> (r: Result<bool, DbError>) {
+    fn append(&mut self, ws: &Vec<WriteV>) -> (r: Result<Appended, DbError>) {
         let ghost s = self.view();
         let ghost all = writes_view(ws@);
         let mut i = 0;
+        let mut olds: Vec<Option<Vec<u8>>> = Vec::with_capacity(ws.len());
         while i < ws.len()
             invariant
                 i <= ws@.len(),
@@ -115,6 +118,8 @@ impl Kv for MemKv {
                 self.h@ == old(self).h@,
                 self.s@ == old(self).s@,
                 over(Map::empty(), self.rows@) == apply(s, all.take(i as int)),
+                olds@.len() == i,
+                forall|j: int| 0 <= j < i ==> was(#[trigger] olds@[j]) == lookup(apply(s, all.take(j)), all[j].0),
             decreases ws@.len() - i,
         {
             let ghost w = write_view(ws@[i as int]);
@@ -123,13 +128,21 @@ impl Kv for MemKv {
                 assert(all.take(i + 1).drop_last() =~= all.take(i as int));
                 assert(all.take(i + 1).last() == w);
             }
+            let old = match self.rows.find(&ws[i].0) {
+                Some(e) => copy_opt(&e.1),
+                None => None,
+            };
+            proof {
+                lemma_over(Map::empty(), self.rows@, w.0);
+            }
+            olds.push(old);
             self.rows.put(crate::key::copy(&ws[i].0), copy_opt(&ws[i].1));
             i += 1;
         }
         proof {
             assert(all.take(i as int) =~= all);
         }
-        Ok(false)
+        Ok(Appended { flushed: false, olds })
     }
 
     fn sync(&mut self) -> (r: Result<(), DbError>) {
