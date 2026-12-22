@@ -64,10 +64,12 @@ proof fn lemma_full(a: [Option<Addr>; MAX_PATHS], s: SpecSlot, from: Addr)
 }
 
 /// The last 16 bytes of `d` (a reset candidate's token, RFC 9000 §10.3.1).
-fn last16(d: &[u8]) -> (r: [u8; 16])
+fn last16(d: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: [u8; 16])
     requires
         d@.len() >= 16,
+        old(b).n() >= 16,
     ensures
+        old(b).n() - final(b).n() <= 16,
         r@ == d@.subrange(d@.len() - 16, d@.len() as int),
 {
     let n = d.len();
@@ -79,8 +81,11 @@ fn last16(d: &[u8]) -> (r: [u8; 16])
             n == d@.len(),
             n >= 16,
             forall|j: int| 0 <= j < i ==> r@[j] == d@[n - 16 + j],
+            old(b).n() >= 16,
+            old(b).n() - b.n() == i,
         decreases 16 - i,
     {
+        tick(Tracked(b), 1);
         r[i] = d[n - 16 + i];
         i += 1;
     }
@@ -245,7 +250,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             dispatch_ok(a.v@, d@, from, now, rand_of(rnd@), r.2@[0]),
             admitted_ok(a.v@, r.2@[0]),
             unit_end(a.v@, r, final(self).v@),
-            old(b).n() - final(b).n() + SHELL_OPS <= x_rx(d@.len()) + x_finish(),
+            old(b).n() - final(b).n() + 0x100 <= x_rx(d@.len()) + x_finish(),
     {
         let ghost v0 = a.v@;
         let ghost cc = c as u64;
@@ -256,7 +261,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(v0.slots.contains_key(cc));
             assert(slot_ok(a.slots@[c as int]->Some_0, s0));
         }
-        let rr = pool_rand(rnd);
+        let rr = pool_rand(rnd, Tracked(b));
         let ghost q0 = g.q.view();
         proof {
             g.q.lemma_wf();
@@ -701,7 +706,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 }
             }
         }
-        let rr = pool_rand(rnd);
+        let rr = pool_rand(rnd, Tracked(b));
         proof {
             lemma_q_le(d@.len() as nat, d@.len() as nat, 0);
         }
@@ -834,7 +839,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 return self.no_slot(Ghost(recv));
             },
         };
-        let tail = last16(d);
+        let tail = last16(d, Tracked(b));
         let ghost q0 = g.q.view();
         proof {
             g.q.lemma_wf();
