@@ -26,14 +26,14 @@ verus! {
 pub enum Cb { N, S, D }
 
 /// `c` may be read as `d`.
-pub open spec fn cle(c: Cb, d: Cb) -> bool { c == d || c is N }
+pub open spec fn cle(c: Cb, d: Cb) -> bool { c == d || c is N || d is S }
 
 /// A byte in the two runs.
 pub open spec fn bg(c: Cb, x: AB, y: AB) -> bool {
     match c {
         Cb::D => x == y,
         Cb::N => x == y && (x is By ==> x->By_1 is None),
-        Cb::S => x is By <==> y is By && (x is By ==> x->By_1 is None && y->By_1 is None),
+        Cb::S => x == y || x is By && y is By && x->By_1 is None && y->By_1 is None,
     }
 }
 
@@ -169,8 +169,8 @@ pub open spec fn is_ptr(r: RigidTy) -> bool { r is Ref || r is RawPtr || r is Fn
 pub open spec fn nl(m: MirCrate, t: Ty, l: Seq<Cb>, k: Seq<Cb>, fuel: nat) -> bool
     decreases fuel, 0nat, 0nat,
 {
-    fuel > 0 && l.len() == k.len() && match (szal(m, t), rigid(m, t)) {
-        (Some((n, _)), Some(r)) => n == l.len() && {
+    l.len() == k.len() && (fuel == 0 || match (szal(m, t), rigid(m, t)) {
+        (Some((n, _)), Some(r)) => n == l.len() ==> {
             let f = (fuel - 1) as nat;
             if prim(m, t) is Some { int_to(l, k) } else {
                 match r {
@@ -196,12 +196,12 @@ pub open spec fn nl(m: MirCrate, t: Ty, l: Seq<Cb>, k: Seq<Cb>, fuel: nat) -> bo
             }
         },
         _ => true,
-    }
+    })
 }
 
 /// The bytes of the tag of a `t`, if it has one, are not secret.
 pub open spec fn tag_pub(m: MirCrate, t: Ty, l: Seq<Cb>) -> bool {
-    layout(m, t) matches Some(y) && (tag_at(y) matches Some((off, n, _)) ==> off + n <= l.len() && pb(cpart(l, off, n)))
+    layout(m, t) matches Some(y) ==> (tag_at(y) matches Some((off, n, _)) ==> (off + n <= l.len() ==> pb(cpart(l, off, n))))
 }
 
 pub open spec fn nl_flds(m: MirCrate, ts: Seq<Ty>, os: Seq<MachineSize>, l: Seq<Cb>, k: Seq<Cb>, fuel: nat, n: nat) -> bool
@@ -227,9 +227,12 @@ pub proof fn lemma_active(m: MirCrate, t: Ty, l: Seq<Cb>, x: Seq<AB>, y: Seq<AB>
     ensures
         active(m, t, x) == active(m, t, y),
 {
-    if let Some((off, n, _)) = tag_at(layout(m, t)->Some_0) {
-        lemma_lo_part(l, x, y, off, n);
-        lemma_lo_pub(cpart(l, off, n), part(x, off, n), part(y, off, n));
+    if layout(m, t) is Some && tag_at(layout(m, t)->Some_0) is Some {
+        let (off, n, _) = tag_at(layout(m, t)->Some_0)->Some_0;
+        if off + n <= l.len() {
+            lemma_lo_part(l, x, y, off, n);
+            lemma_lo_pub(cpart(l, off, n), part(x, off, n), part(y, off, n));
+        }
     }
 }
 
@@ -316,7 +319,8 @@ pub proof fn lemma_norm(m: MirCrate, t: Ty, l: Seq<Cb>, k: Seq<Cb>, x: Seq<AB>, 
         rb(k, norm(m, t, x, fuel), norm(m, t, y, fuel)),
     decreases fuel, 0nat, 0nat,
 {
-    if let (Some((n, _)), Some(r)) = (szal(m, t), rigid(m, t)) {
+    if fuel > 0 && szal(m, t) is Some && szal(m, t)->Some_0.0 == l.len() && rigid(m, t) is Some {
+        let (n, r) = (szal(m, t)->Some_0.0, rigid(m, t)->Some_0);
         let f = (fuel - 1) as nat;
         lemma_lo_dec(l, x, y);
         if let Some(it) = prim(m, t) {
@@ -362,7 +366,8 @@ spec fn nl_all(m: MirCrate, t: Ty, l: Seq<Cb>, k: Seq<Cb>, f: nat, n: nat) -> bo
 proof fn lemma_nl_adt(m: MirCrate, t: Ty, l: Seq<Cb>, k: Seq<Cb>, fuel: nat)
     requires
         nl(m, t, l, k, fuel),
-        szal(m, t) is Some,
+        fuel > 0,
+        szal(m, t) is Some && szal(m, t)->Some_0.0 == l.len(),
         rigid(m, t) is Some && rigid(m, t)->Some_0 is Adt,
         adt_row(m, t) is Some && !(adt_row(m, t)->Some_0.kind is Union),
         prim(m, t) is None,
