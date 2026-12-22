@@ -7,6 +7,8 @@ use crate::chain::*;
 use crate::check::*;
 use crate::node::*;
 use crate::order::*;
+#[cfg(verus_only)]
+use crate::page::lies;
 use crate::store::*;
 use crate::tree::*;
 use dbspec::bytes::*;
@@ -1055,8 +1057,8 @@ impl BigTree {
         leaf_at(p, self.t.root, self.t.m@, self.t.foot@, k)
     }
 
-    /// The first entries of `[from, to)`, as `BTree::scan` finds them, but `most` at most, and long values left out: so it reads
-    /// no page for a value.
+    /// The first entries of `[from, to)`, as `BTree::span` finds them, but `most` at most, and long values left out: so it reads
+    /// no page for a value, and copies nothing else out of the leaf.
     pub fn outline<S: PageStore>(&self, store: &mut S, from: &[u8], to: Option<&[u8]>, most: usize) -> (r: Result<
         (Vec<(Vec<u8>, Slot)>, Option<Vec<u8>>),
         S::Err,
@@ -1087,22 +1089,27 @@ impl BigTree {
         proof {
             self.lemma_len(p);
         }
-        let b = self.t.scan(store, from, to)?;
-        let ghost s = pairs_view(b.entries@);
+        let b = self.t.span(store, from, to)?;
+        let ghost s = b@;
         let ghost hi = upto(b.next, opt_view(to));
-        let n = if b.entries.len() <= most {
-            b.entries.len()
+        let all = b.end - b.i;
+        let n = if all <= most {
+            all
         } else {
             most
         };
         let mut out: Vec<(Vec<u8>, Slot)> = Vec::with_capacity(n);
         let mut i: usize = 0;
+        let mut at = b.at;
         while i < n
             invariant
-                i <= n <= b.entries@.len(),
-                s == pairs_view(b.entries@),
+                i <= n <= all,
+                b.ok(),
+                all == b.end - b.i,
+                s == b@,
                 is_scan(s, self.t@, from@, hi),
                 self.inv(p),
+                lies(b.node.c@, b.i + i, at as int),
                 out@.len() == i,
                 forall|j: int| 0 <= j < i ==> {
                     &&& (#[trigger] out@[j]).0@ == s[j].0
@@ -1112,40 +1119,44 @@ impl BigTree {
                 heft(filled(out@, self@)) >= bulk(s.take(i as int)),
             decreases n - i,
         {
-            let e = &b.entries[i];
-            let ghost k = e.0@;
             let ghost o = out@;
+            let ghost m = b.i + i;
+            let (kl, vl) = b.node.lens(at, Ghost(m));
+            let k = copy(b.node.key(at, kl, Ghost(m)));
+            let e = b.node.val(at, kl, vl, Ghost(m));
             proof {
-                assert(s[i as int] == (e.0@, e.1@));
+                assert(s[i as int] == (k@, e@));
                 assert(self.t@.contains_pair(s[i as int].0, s[i as int].1));
-                assert(self@.contains_key(k));
-                assert(entry(p, e.1@, self@[k], self.cs@[k]));
-                lemma_entry_len(p, e.1@, self@[k], self.cs@[k]);
+                assert(self@.contains_key(k@));
+                assert(entry(p, e@, self@[k@], self.cs@[k@]));
+                lemma_entry_len(p, e@, self@[k@], self.cs@[k@]);
             }
-            let v = match held(&e.1) {
-                Some(Held::Here) => {
-                    let v = slice(&e.1, 1, e.1.len() - 1);
-                    assert(v@ =~= e.1@.skip(1));
-                    Slot::Here(v)
-                },
-                _ => Slot::Long,
+            let v = if e[0] == 0 {
+                let v = copy(vstd::slice::slice_subrange(e, 1, e.len()));
+                assert(v@ =~= e@.skip(1));
+                Slot::Here(v)
+            } else {
+                Slot::Long
             };
-            out.push((copy(e.0.as_slice()), v));
+            let ghost kv = k@;
+            out.push((k, v));
             proof {
                 let (f, f2) = (filled(o, self@), filled(out@, self@));
-                assert(f2 =~= f.push((k, self@[k])));
+                assert(f2 =~= f.push((kv, self@[kv])));
                 assert(f2.drop_last() =~= f);
                 let (t, t2) = (s.take(i as int), s.take(i + 1));
                 assert(t2.drop_last() =~= t);
                 assert(t2.last() == s[i as int]);
             }
+            at = at + 4 + kl + vl;
             i += 1;
         }
         proof {
             assert forall|k: Bytes| #[trigger] self@.contains_key(k) implies self.t@.contains_key(k) by {}
         }
-        if n < b.entries.len() {
-            let next = copy(b.entries[n].0.as_slice());
+        if n < all {
+            let (kl, _) = b.node.lens(at, Ghost(b.i + n));
+            let next = copy(b.node.key(at, kl, Ghost(b.i + n)));
             proof {
                 assert(next@ == s[n as int].0);
                 lemma_scan_start(s, self.t@, from@, hi, n as int);

@@ -268,18 +268,8 @@ pub fn copy_bytes(s: &[u8]) -> (r: Vec<u8>)
         r@ == s@,
 {
     let mut r: Vec<u8> = Vec::with_capacity(s.len());
-    let mut i = 0;
-    while i < s.len()
-        invariant
-            i <= s@.len(),
-            r@ == s@.take(i as int),
-        decreases s@.len() - i,
-    {
-        r.push(s[i]);
-        i += 1;
-        assert(r@ =~= s@.take(i as int));
-    }
-    assert(s@.take(i as int) =~= s@);
+    r.extend_from_slice(s);
+    assert(r@ =~= s@);
     r
 }
 

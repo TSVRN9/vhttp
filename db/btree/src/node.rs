@@ -172,7 +172,7 @@ fn put_le(out: &mut Vec<u8>, x: u64, n: usize)
     assert(out@ =~= old(out)@ + le_bytes(x as nat, n as nat));
 }
 
-fn get_le(b: &Vec<u8>, at: usize, n: usize, Ghost(x): Ghost<u64>) -> (r: u64)
+pub fn get_le(b: &Vec<u8>, at: usize, n: usize, Ghost(x): Ghost<u64>) -> (r: u64)
     requires
         at + n <= b@.len(),
         b@.subrange(at as int, at + n) == le_bytes(x as nat, n as nat),
@@ -684,45 +684,14 @@ impl Cells {
     }
 }
 
-fn extend(out: &mut Vec<u8>, b: &Vec<u8>)
-    ensures
-        final(out)@ == old(out)@ + b@,
-{
-    let mut i: usize = 0;
-    while i < b.len()
-        invariant
-            i <= b.len(),
-            out@ == old(out)@ + b@.take(i as int),
-        decreases b.len() - i,
-    {
-        out.push(b[i]);
-        i += 1;
-        assert(out@ =~= old(out)@ + b@.take(i as int));
-    }
-    assert(b@.take(i as int) =~= b@);
-}
-
 pub fn slice(b: &Vec<u8>, at: usize, n: usize) -> (r: Vec<u8>)
     requires
         at + n <= b@.len(),
     ensures
         r@ == b@.subrange(at as int, at + n),
 {
-    let mut r: Vec<u8> = Vec::with_capacity(n);
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            i <= n,
-            at + n <= b@.len(),
-            r@ == b@.subrange(at as int, at + i),
-        decreases n - i,
-    {
-        assert(at + i < b.len());
-        r.push(b[at + i]);
-        i += 1;
-        assert(r@ =~= b@.subrange(at as int, at + i));
-    }
-    r
+    assert(at + n <= b.len());
+    copy(vstd::slice::slice_subrange(b.as_slice(), at, at + n))
 }
 
 pub fn encode(leaf: bool, c: &Cells) -> (r: Vec<u8>)
@@ -755,8 +724,8 @@ pub fn encode(leaf: bool, c: &Cells) -> (r: Vec<u8>)
         assert(x == c.v@[i as int]@);
         put_le(&mut r, c.v[i].k.len() as u64, 2);
         put_le(&mut r, c.v[i].v.len() as u64, 2);
-        extend(&mut r, &c.v[i].k);
-        extend(&mut r, &c.v[i].v);
+        r.extend_from_slice(c.v[i].k.as_slice());
+        r.extend_from_slice(c.v[i].v.as_slice());
         i += 1;
         proof {
             assert(r@ =~= r0 + enc_cell(x));
@@ -835,7 +804,7 @@ pub fn decode(b: &Vec<u8>, Ghost(leaf): Ghost<bool>, Ghost(c): Ghost<Seq<CellV>>
 }
 
 /// The number in any two bytes.
-fn get16(b: &Vec<u8>, at: usize) -> (r: usize)
+pub fn get16(b: &Vec<u8>, at: usize) -> (r: usize)
     requires
         at + 2 <= b@.len(),
     ensures

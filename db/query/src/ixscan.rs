@@ -575,12 +575,12 @@ pub fn read_index<M: OrderedMap>(
                 }
                 break;
             },
-            Ok(Some((k, v))) => {
+            Ok(Some((_k, v))) => {
                 let ghost i = choose|i: int|
                     {
                         &&& 0 <= i < rs.len()
                         &&& #[trigger] ahead(db, n, x, from, i)
-                        &&& k@ == entry_at(db, n, x, i)
+                        &&& _k@ == entry_at(db, n, x, i)
                         &&& vals(v@) == ix_vals(sc@, x, rs[i])
                     };
                 proof {

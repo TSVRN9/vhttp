@@ -9,6 +9,7 @@ use crate::plan::past;
 #[cfg(verus_only)]
 use crate::sem::*;
 use crate::val::*;
+#[cfg(verus_only)]
 use core::cmp::Ordering;
 use vstd::prelude::*;
 
@@ -24,6 +25,7 @@ const LARGEST: usize = 256;
 /// The entries from `at` up to `to`. Those up to `hi` are read and kept; what is written there from now on is not seen, so a
 /// caller may write only before `at` (`lemma_written`).
 pub struct Cursor {
+    #[allow(dead_code)]
     at: Ghost<Bytes>,
     /// Read and not yet given out, the last first.
     rows: Vec<(Vec<u8>, Vec<u8>)>,

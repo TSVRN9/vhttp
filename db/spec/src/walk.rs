@@ -1,5 +1,6 @@
 //! What a whole walk by `Kv::chunk` reads: from what each call promises to a bound by the entries and their bytes.
-use crate::bytes::*;
+use crate::bytes::Bytes;
+#[cfg(verus_only)]
 use crate::seams::*;
 use vstd::prelude::*;
 
