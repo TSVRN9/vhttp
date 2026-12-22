@@ -279,6 +279,7 @@ proof fn lemma_run_push_ans(run: Seq<SpecServer>, u: Unit, new: SpecServer)
     requires
         run.len() > 0,
         answers_ok(run),
+        requests_ok(run),
         step_ok(run.last(), u, new),
         new.cfg == run.last().cfg,
     ensures
@@ -286,17 +287,22 @@ proof fn lemma_run_push_ans(run: Seq<SpecServer>, u: Unit, new: SpecServer)
 {
     let old = run.last();
     reveal(answers_ok);
+    reveal(requests_ok);
     assert(slots_answered(old));
+    assert(slots_held(old));
     assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) implies conn_replied(
         new.cfg,
         new.slots[c].q.h3s,
-    ) by {
+    ) && conn_own_ok(new.slots[c].q.h3s) by {
         if old.slots.contains_key(c) {
             assert(conn_moved(cert_names(old.cfg), old.slots[c].q, new.slots[c].q));
             lemma_moved_answered(old.cfg, old.slots[c].q, new.slots[c].q);
+            lemma_moved_held(cert_names(old.cfg), old.slots[c].q, new.slots[c].q);
         } else {
             lemma_new_slot_answered(old, u, new, c);
+            lemma_new_slot_held(old, u, new, c);
         }
+        lemma_conn_own(new.cfg, new.slots[c].q.h3s);
     }
     let run2 = run.push(new);
     assert forall|i: int| 0 <= i < run2.len() implies #[trigger] slots_answered(run2[i]) by {

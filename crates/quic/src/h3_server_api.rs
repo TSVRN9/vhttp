@@ -62,7 +62,7 @@ use crate::api_spec::conn_api::next_timeout_ok;
 #[cfg(verus_keep_ghost)]
 use crate::api::conn::{conn_droppable, conn_has_backlog, conn_inv, conn_step_crypto_drop};
 #[cfg(verus_keep_ghost)]
-use h3::api::{h3_droppable, h3_load_ok, h3_step_drain};
+use h3::api::{h3_ctrl_ok, h3_droppable, h3_load_ok, h3_step_drain};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::pipe_step::accept_datagram_step;
 #[cfg(verus_keep_ghost)]
@@ -178,12 +178,14 @@ pub open spec fn h3s_held_at(h: SpecH3, held: Map<u64, SpecRequest>, ex: Option<
 
 /// What holds of the glue between calls, for whoever carries it over a run: no request is lost between h3 and the
 /// application (C34, `h3s_held_at` with no call in progress), every byte h3 emitted is written or still queued
-/// (`h3s_bytes_ok`), h3 read each stream's bytes in order (`h3s_rx_ok`), and h3 is closed only under a connection that is closing (`h3s_shut_ok`).
+/// (`h3s_bytes_ok`), h3 read each stream's bytes in order (`h3s_rx_ok`), h3 is closed only under a connection that is
+/// closing (`h3s_shut_ok`), and our control stream has RFC 9114's form (`h3_ctrl_ok`).
 pub open spec fn h3s_held_ok(v: SpecH3Server) -> bool {
     &&& h3s_held_at(v.h3, v.held, None)
     &&& h3s_bytes_ok(v)
     &&& h3s_rx_ok(v)
     &&& h3s_shut_ok(v)
+    &&& h3_ctrl_ok(v.h3)
 }
 
 /// h3 closes only with the connection (RFC 9114 §8: an HTTP/3 connection error closes the QUIC connection), so an open
@@ -1158,6 +1160,7 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
         h3_load_ok(r.h3),
 {
     assert(h3s_around(c).h3.rstate.dom() =~= Set::<u64>::empty());
+    reveal(h3_ctrl_ok);
     reveal(h3s_held_at);
     reveal(h3s_asked);
     lemma_sat_bytes(h3s_around(c));

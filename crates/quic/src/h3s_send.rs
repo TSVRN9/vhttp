@@ -288,6 +288,7 @@ pub open spec fn h3s_shut_h3(old: SpecH3Server, new: SpecH3Server) -> bool {
         &&& new.v_emitted(3) == old.v_emitted(3) + h3s_goaway_bytes(id as u64)
     }
     &&& forall|j: u64| j != 3 ==> #[trigger] new.v_emitted(j) == old.v_emitted(j)
+    &&& h3s_own_kept(old, new)
 }
 
 /// `h3s_shut_h3` from h3's step and the write history it leaves.
@@ -314,6 +315,16 @@ proof fn lemma_shut_h3(v0: SpecH3Server, v1: SpecH3Server, o1: Seq<Output>)
         assert(v1.v_emitted(j) == v0.v_emitted(j) + writes_on(o, j));
         assert(v0.v_emitted(j) + Seq::<u8>::empty() =~= v0.v_emitted(j));
     }
+    h3::api_spec::h3_codes::lemma_added_empty(o1);
+    assert(v1.v_emitted(3) == v0.v_emitted(3) + writes_on(outs_view(o1), 3));
+    assert(h3s_own_kept(v0, v1)) by {
+        reveal(h3s_own_at);
+        assert forall|x: u64| h3s_own_at(v0.h3, v0.emitted) && x % 4 != 0 && x != 3 implies (#[trigger] (v1.emitted)(x)).len()
+            == 0 by {
+            assert(v1.v_emitted(x) == v0.v_emitted(x));
+            assert((v0.emitted)(x).len() == 0);
+        }
+    }
 }
 
 /// The queue has no part in `h3s_shut_h3`.
@@ -322,6 +333,7 @@ proof fn lemma_shut_queue(v0: SpecH3Server, vm: SpecH3Server, v1: SpecH3Server)
         h3s_shut_h3(v0, vm),
         v1.h3 == vm.h3,
         v1.emitted == vm.emitted,
+        v1.started == vm.started,
     ensures
         h3s_shut_h3(v0, v1),
 {

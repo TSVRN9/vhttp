@@ -123,7 +123,8 @@ pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {
     &&& s.fed_h == 0
     &&& s.stash is None
     &&& s.log == Seq::<crate::glue::TlsCall>::empty()
-    // Nothing heard on any stream, nothing written.
+    // Nothing heard on any stream, nothing written, h3 new.
+    &&& quic::h3_server_api::h3s_fresh(s.h3s)
     &&& forall|j: u64| #[trigger] s.h3s.v_heard(j) == Seq::<u8>::empty()
     &&& forall|j: u64| #[trigger] s.h3s.v_emitted(j) == Seq::<u8>::empty()
 }
