@@ -375,7 +375,7 @@ Flags not listed become unknown, and an instruction that reads an unknown one is
 |---|---|---|
 | `tv_step_adc` | ADC, SBB at 1, 2, 4, 8 bytes, CF known | all |
 | `tv_step_sh` | SHL, SHR, SAR by a constant, 1 or CL; SAR of 1 or 2 bytes only by a constant below the width | ZF, SF for a constant count other than 0 |
-| `tv_step_rot` | ROL, ROR by a constant below the width, the stack frame only | ZF, SF stay |
+| `tv_step_rot` | ROL, ROR by a constant below the width | ZF, SF stay |
 | `tv_mir_div` | MIR: unsigned `/` and `%` by a constant power of two | |
 | `tv_step_mul` | MUL at 4, 8 bytes | CF, OF |
 | `tv_step_shd` | SHLD, SHRD at 8 bytes by 1 to 63 | none |

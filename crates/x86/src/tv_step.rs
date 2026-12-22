@@ -19,7 +19,6 @@ use crate::tv_step_ext::*;
 use crate::tv_step_ctl::*;
 use crate::tv_step_mov::*;
 use crate::tv_step_rg::*;
-use crate::tv_step_rot::*;
 use crate::tv_step_un::*;
 use crate::tv_sym::*;
 use crate::tv_term::*;
@@ -82,7 +81,6 @@ fn sym_group(a: &mut Arena, stk: u64, m: &mut MS, i: &Instr, l: u64) -> (r: Opti
         Instr::Setcc { c, dst } => sym_setcc(a, stk, m, c, dst, l),
         Instr::Cmov { c, w, dst, src } => sym_cmov(a, stk, m, c, w, dst, src, l),
         Instr::Un { op, w, dst } => sym_un(a, stk, m, op, w, dst, l),
-        Instr::Sh { op: op @ (Shift::Rol | Shift::Ror), w, dst, count } => sym_rot(a, stk, m, op, w, dst, count, l),
         Instr::Imul { w, dst, src, imm } => sym_imul(a, stk, m, w, dst, src, imm, l),
         _ => None,
     }
