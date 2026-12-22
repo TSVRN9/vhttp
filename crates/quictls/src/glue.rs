@@ -41,8 +41,9 @@ impl Drop for Rand {
 
 /// The glue's TLS calls, logged (ghost).
 pub enum TlsCall {
-    /// `on_crypto` was given the bytes `data` of `level` while TLS received at `current`, and answered `out`, or refused them.
-    Fed { level: Level, current: Level, data: Seq<u8>, out: Option<Seq<SpecTlsEvent>> },
+    /// `on_crypto` was given the bytes `data` of `level` and the draw `rand` while TLS received at `current`, and answered
+    /// `out`, or refused them.
+    Fed { level: Level, current: Level, data: Seq<u8>, rand: Seq<u8>, out: Option<Seq<SpecTlsEvent>> },
     /// Keys above `lower` were installed with `unread` bytes left at `lower`.
     KeyChange { lower: Level, unread: nat },
     /// TLS's traffic secrets of `level`: its packet keys were installed from them.

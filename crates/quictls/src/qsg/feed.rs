@@ -143,15 +143,15 @@ pub proof fn lemma_fed(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, l:
 }
 
 /// A `Fed` call at or above TLS's level keeps the log's clauses.
-pub proof fn lemma_log_fed(log: Seq<TlsCall>, l: Level, cur: Level, data: Seq<u8>, out: Option<Seq<SpecTlsEvent>>)
+pub proof fn lemma_log_fed(log: Seq<TlsCall>, l: Level, cur: Level, data: Seq<u8>, rand: Seq<u8>, out: Option<Seq<SpecTlsEvent>>)
     requires
         qsg_log_ok(log),
         level_rank(l) >= level_rank(cur),
     ensures
-        qsg_log_ok(log.push(TlsCall::Fed { level: l, current: cur, data, out })),
+        qsg_log_ok(log.push(TlsCall::Fed { level: l, current: cur, data, rand, out })),
 {
     reveal(qsg_log_ok);
-    let l2 = log.push(TlsCall::Fed { level: l, current: cur, data, out });
+    let l2 = log.push(TlsCall::Fed { level: l, current: cur, data, rand, out });
     assert forall|i: int| 0 <= i < l2.len() implies (#[trigger] l2[i] matches TlsCall::Fed { level, current, .. }
         ==> level_rank(level) >= level_rank(current)) by {
         if i < log.len() {
@@ -238,7 +238,7 @@ proof fn lemma_called_state(v0: SpecQuicServer, v: SpecQuicServer, l: Level, dat
         data.len() > 0,
         v == (SpecQuicServer {
             tls: SpecTls { hs: spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rand).0, ..v0.tls },
-            log: v0.log.push(fed_entry(l, v0.level, data, spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rand).1)),
+            log: v0.log.push(fed_entry(l, v0.level, data, rand, spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rand).1)),
             ..v0
         }),
         tls::send_bound::send_pot(v.tls.hs.phase) <= v0.h3s.conn.v_tls_left_spec(),
@@ -248,9 +248,9 @@ proof fn lemma_called_state(v0: SpecQuicServer, v: SpecQuicServer, l: Level, dat
 {
     hide(spec_on_crypto);
     let t0 = v0.tls;
-    let e = fed_entry(l, v0.level, data, spec_on_crypto(t0.cfg, t0.tp, t0.hs, l, data, rand).1);
+    let e = fed_entry(l, v0.level, data, rand, spec_on_crypto(t0.cfg, t0.tp, t0.hs, l, data, rand).1);
     lemma_fed(t0.cfg, t0.tp, t0.hs, l, data, rand);
-    lemma_log_fed(v0.log, l, v0.level, data, e->Fed_out);
+    lemma_log_fed(v0.log, l, v0.level, data, rand, e->Fed_out);
     lemma_other_kept(v0.log, e, v0.keys, t0.cfg, t0.tp);
     lemma_secrets_new(v0.log.push(e), t0, l, data, rand);
     lemma_core_tls(v0, v);
@@ -264,7 +264,7 @@ proof fn lemma_called_events(v0: SpecQuicServer, v: SpecQuicServer, l: Level, da
         data.len() > 0,
         v.h3s == v0.h3s,
         v.tls == (SpecTls { hs: spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rand).0, ..v0.tls }),
-        v.log == v0.log.push(fed_entry(l, v0.level, data, spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rand).1)),
+        v.log == v0.log.push(fed_entry(l, v0.level, data, rand, spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rand).1)),
         spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rand).1 == Ok::<Seq<SpecTlsEvent>, u64>(evs),
         tls_params_fit(evs),
         tls_send_bytes(evs) + tls::send_bound::send_pot(v.tls.hs.phase) <= v0.h3s.conn.v_tls_left_spec(),
@@ -275,7 +275,7 @@ proof fn lemma_called_events(v0: SpecQuicServer, v: SpecQuicServer, l: Level, da
 {
     hide(spec_on_crypto);
     let t0 = v0.tls;
-    let e = fed_entry(l, v0.level, data, spec_on_crypto(t0.cfg, t0.tp, t0.hs, l, data, rand).1);
+    let e = fed_entry(l, v0.level, data, rand, spec_on_crypto(t0.cfg, t0.tp, t0.hs, l, data, rand).1);
     lemma_fed(t0.cfg, t0.tp, t0.hs, l, data, rand);
     lemma_hello_order(t0.cfg, t0.tp, t0.hs, l, data, rand);
     lemma_other_kept(v0.log, e, v0.keys, t0.cfg, t0.tp);
@@ -295,7 +295,7 @@ proof fn lemma_called(v0: SpecQuicServer, v: SpecQuicServer, l: Level, data: Seq
         data.len() > 0,
         v == (SpecQuicServer {
             tls: v.tls,
-            log: v0.log.push(fed_entry(l, v0.level, data, spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rand).1)),
+            log: v0.log.push(fed_entry(l, v0.level, data, rand, spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rand).1)),
             ..v0
         }),
         tls_step(v0.tls, l, data, rand, v.tls, Seq::empty(), ev, res),
@@ -651,7 +651,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         hide(spec_on_crypto);
         let ghost v0 = self.view();
         let ghost t0 = v0.tls;
-        let ghost e = fed_entry(l, self.level, data@, spec_on_crypto(t0.cfg, t0.tp, t0.hs, l, data@, r.tls@).1);
+        let ghost e = fed_entry(l, self.level, data@, r.tls@, spec_on_crypto(t0.cfg, t0.tp, t0.hs, l, data@, r.tls@).1);
         self.log = Ghost(self.log@.push(e));
         let res = self.tls.on_crypto(l, data.as_slice(), &r.tls, Tracked(b));
         proof {

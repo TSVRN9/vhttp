@@ -15,6 +15,8 @@ use quic::api_spec::conn_vocab::*;
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use quic::reassembly::{frames_grown, lemma_carries_next, rfc_carries, rfc_prefix, rfc_received};
+#[allow(unused_imports)]
+use tls::config::SpecCertChain;
 use tls::api_spec::SpecTls;
 use tls::flight::{Level, SpecTlsEvent};
 use tls::server::*;
@@ -87,9 +89,39 @@ pub open spec fn ran_by(log: Seq<TlsCall>, t: SpecTls, r: TlsRun) -> bool {
     &&& !(t.hs.phase is Failed) ==> r.s == t.hs && r.n == log.len()
 }
 
+/// RFC 8446's server run over the logged calls, each with its bytes and its own draw: the state, all it answered, and the
+/// alert that stopped it, if one did.
+pub open spec fn tls_fold(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>) -> (
+    SpecServerHs,
+    Seq<SpecTlsEvent>,
+    Option<u64>,
+)
+    decreases log.len(),
+{
+    if log.len() == 0 {
+        (hs_start(), Seq::empty(), None)
+    } else {
+        let (s, evs, stop) = tls_fold(cfg, tp, log.drop_last());
+        match log.last() {
+            TlsCall::Fed { level, data, rand, .. } if stop is None => match spec_on_crypto(cfg, tp, s, level, data, rand) {
+                (n, Ok(e)) => (n, evs + e, None),
+                (n, Err(c)) => (n, evs, Some(c)),
+            },
+            _ => (s, evs, stop),
+        }
+    }
+}
+
+/// TLS is where the calls bring it, and answered what they give.
+pub open spec fn fold_ok(log: Seq<TlsCall>, t: SpecTls) -> bool {
+    let (s, evs, stop) = tls_fold(t.cfg, t.tp, log);
+    s == t.hs && evs == answers(log) && (stop is Some) == (s.phase is Failed)
+}
+
 #[verifier::opaque]
 pub open spec fn ran_ok(log: Seq<TlsCall>, t: SpecTls) -> bool {
-    exists|r: TlsRun| #[trigger] ran_by(log, t, r)
+    &&& exists|r: TlsRun| #[trigger] ran_by(log, t, r)
+    &&& fold_ok(log, t)
 }
 
 /// The bytes TLS was given are the client's CRYPTO streams, from their first byte: at their offsets in the CRYPTO frames that
@@ -280,6 +312,32 @@ pub proof fn lemma_told_logged(log: Seq<TlsCall>, e: TlsCall, t: SpecTls)
     }
 }
 
+/// `fold_ok` over a call. A call after a refusal is refused again, and changes nothing.
+#[verifier::spinoff_prover]
+proof fn lemma_fold_fed(log: Seq<TlsCall>, t: SpecTls, l: Level, cur: Level, data: Seq<u8>, rand: Seq<u8>)
+    requires
+        fold_ok(log, t),
+        data.len() > 0,
+    ensures
+        ({
+            let (n, res) = spec_on_crypto(t.cfg, t.tp, t.hs, l, data, rand);
+            fold_ok(log.push(fed_entry(l, cur, data, rand, res)), SpecTls { hs: n, ..t })
+        }),
+{
+    hide(spec_drain);
+    hide(spec_step);
+    let (n, res) = spec_on_crypto(t.cfg, t.tp, t.hs, l, data, rand);
+    let b = log.push(fed_entry(l, cur, data, rand, res));
+    assert(b.drop_last() =~= log);
+    match res {
+        Ok(_) => lemma_ok_not_failed(t.cfg, t.tp, t.hs, l, data, rand),
+        Err(_) => {
+            lemma_refused_failed(t, l, data, rand);
+            assert(answers(log) + Seq::<SpecTlsEvent>::empty() =~= answers(log));
+        },
+    }
+}
+
 /// The call that gives TLS `data` at `l`, answered as TLS answers.
 pub proof fn lemma_ran_fed(log: Seq<TlsCall>, t: SpecTls, l: Level, cur: Level, data: Seq<u8>, rand: Seq<u8>)
     requires
@@ -288,7 +346,7 @@ pub proof fn lemma_ran_fed(log: Seq<TlsCall>, t: SpecTls, l: Level, cur: Level, 
     ensures
         ({
             let (n, res) = spec_on_crypto(t.cfg, t.tp, t.hs, l, data, rand);
-            let e = fed_entry(l, cur, data, res);
+            let e = fed_entry(l, cur, data, rand, res);
             let b = log.push(e);
             &&& ran_ok(b, SpecTls { hs: n, ..t })
             &&& forall|k: Level| #[trigger] read_of(b, k) == read_of(log, k) + (if k == l { data } else { Seq::empty() })
@@ -302,13 +360,14 @@ pub proof fn lemma_ran_fed(log: Seq<TlsCall>, t: SpecTls, l: Level, cur: Level, 
     hide(spec_step);
     hide(hs_whole);
     let (n, res) = spec_on_crypto(t.cfg, t.tp, t.hs, l, data, rand);
-    let e = fed_entry(l, cur, data, res);
+    let e = fed_entry(l, cur, data, rand, res);
     let b = log.push(e);
     let t1 = SpecTls { hs: n, ..t };
     assert(b.drop_last() =~= log);
     assert(b.take(b.len() as int) =~= b);
     assert(log.take(log.len() as int) =~= log);
     reveal(ran_ok);
+    lemma_fold_fed(log, t, l, cur, data, rand);
     let r = choose|r: TlsRun| #[trigger] ran_by(log, t, r);
     match res {
         Ok(evs) => {
@@ -329,11 +388,12 @@ pub proof fn lemma_ran_fed(log: Seq<TlsCall>, t: SpecTls, l: Level, cur: Level, 
 }
 
 /// The log's entry of a call answered with `res`.
-pub open spec fn fed_entry(l: Level, cur: Level, data: Seq<u8>, res: Result<Seq<SpecTlsEvent>, u64>) -> TlsCall {
+pub open spec fn fed_entry(l: Level, cur: Level, data: Seq<u8>, rand: Seq<u8>, res: Result<Seq<SpecTlsEvent>, u64>) -> TlsCall {
     TlsCall::Fed {
         level: l,
         current: cur,
         data,
+        rand,
         out: match res {
             Ok(evs) => Some(evs),
             Err(_) => None,
@@ -626,7 +686,7 @@ pub proof fn lemma_told_fed(o: SpecQuicServer, n: SpecQuicServer, l: Level, cur:
         data.len() > 0,
         n == (SpecQuicServer {
             tls: SpecTls { hs: spec_on_crypto(o.tls.cfg, o.tls.tp, o.tls.hs, l, data, rand).0, ..o.tls },
-            log: o.log.push(fed_entry(l, cur, data, spec_on_crypto(o.tls.cfg, o.tls.tp, o.tls.hs, l, data, rand).1)),
+            log: o.log.push(fed_entry(l, cur, data, rand, spec_on_crypto(o.tls.cfg, o.tls.tp, o.tls.hs, l, data, rand).1)),
             ..o
         }),
     ensures
@@ -679,6 +739,7 @@ pub proof fn lemma_told_start(v: SpecQuicServer)
     reveal(done_told);
     let e = Seq::<SpecTlsEvent>::empty();
     assert(answers(v.log) =~= e && e.take(0) =~= e);
+    assert(tls_fold(v.tls.cfg, v.tls.tp, v.log) == (hs_start(), e, None::<u64>));
     lemma_hs_whole_none(v.tls.cfg, v.tls.tp, Seq::empty());
     reveal(ran_ok);
     assert(v.log.take(0) =~= v.log);
