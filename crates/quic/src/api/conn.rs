@@ -1061,10 +1061,10 @@ pub open spec fn conn_sat_open(w: SatOpen) -> bool {
     &&& conn_sat_open_at(w.zu, w.tp_peer)
 }
 
-/// The Open witness's stream ops: the frame, its release and poll, a delivery, the flush, the reset and STOP_SENDING.
+/// The Open witness's stream ops: the table, the frame, its release and poll, a delivery, the flush, the reset and STOP_SENDING.
 #[cfg(verus_keep_ghost)]
 pub open spec fn c_sat_open() -> nat {
-    crate::streams::c_srx(sat_frame()) + crate::streams::c_release() + crate::streams::EV_CAP as nat * crate::streams::c_polled()
+    crate::streams::c_streams_new() + crate::streams::c_srx(sat_frame()) + crate::streams::c_release() + crate::streams::EV_CAP as nat * crate::streams::c_polled()
         + crate::conn::c_dsome() + crate::streams::c_find() + 2 * crate::streams::c_swap()
         + crate::send_stream::c_sfree() + crate::streams::c_find() + 3 * crate::streams::c_swap()
         + crate::streams::c_stop_sending()
@@ -1099,7 +1099,7 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams, Tracked
         crate::handshake::lemma_local_tp_streams(tp@);
     }
     // The streams `on_peer_params` installs, then the trace's stream ops.
-    let mut s = Streams::new(tp, tp_peer);
+    let mut s = Streams::new(tp, tp_peer, Tracked(bud));
     let ghost s0 = s;
     let mut data: Vec<u8> = Vec::new();
     data.push(7u8);

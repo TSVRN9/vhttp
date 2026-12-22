@@ -29,7 +29,7 @@ fn stream(id: u64, off: u64, d: &[u8], fin: bool) -> Frame {
 #[test]
 fn deliver_write_reset_ack() {
     let (l, p) = params();
-    let mut s = Streams::new(&l, &p);
+    let mut s = Streams::new(&l, &p, Tracked::assume_new());
     // The application takes each call's events at once: a queued one gates its stream's next delivery (EVCAP-R3).
     let mut ev: Vec<StreamEvent> = Vec::new();
     for f in [stream(4, 3, b"lo", true), stream(4, 0, b"hel", false), stream(0, 0, b"x", true)] {
@@ -76,7 +76,7 @@ fn deliver_write_reset_ack() {
 fn reset_past_the_scan_window_goes_out() {
     let (mut l, p) = params();
     l.initial_max_streams_bidi = 40;
-    let mut s = Streams::new(&l, &p);
+    let mut s = Streams::new(&l, &p, Tracked::assume_new());
     let mut ev: Vec<StreamEvent> = Vec::new();
     for i in 0..20u64 {
         assert!(s.on_frame(&stream(4 * i, 0, b"x", false), &mut ev, Tracked::assume_new()).is_ok());

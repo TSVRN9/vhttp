@@ -52,7 +52,7 @@ fn poll(s: &mut Streams, budget: usize) -> Vec<Frame> {
 fn own_uni_cap() {
     let mut p = peer();
     p.initial_max_streams_uni = 100;
-    let mut s = Streams::new(&local(), &p);
+    let mut s = Streams::new(&local(), &p, Tracked::assume_new());
     assert_eq!(s.write_b(3, b"a", false, Tracked::assume_new()), Ok(()));
     assert_eq!(s.write_b(7, b"a", false, Tracked::assume_new()), Ok(()));
     assert_eq!(s.write_b(11, b"a", false, Tracked::assume_new()), Ok(()));
@@ -65,7 +65,7 @@ fn full_buffer() -> Streams {
     let mut p = peer();
     p.initial_max_data = 1 << 30;
     p.initial_max_stream_data_bidi_local = 1 << 30;
-    let mut s = Streams::new(&local(), &p);
+    let mut s = Streams::new(&local(), &p, Tracked::assume_new());
     assert_eq!(feed(&mut s, S(0, 0, b"GET", true)), Ok(()));
     assert_eq!(s.send_room_b(0, Tracked::assume_new()), ROOM);
     assert_eq!(s.write_b(0, &vec![7u8; ROOM as usize + 1], false, Tracked::assume_new()), Err(()));
@@ -107,7 +107,7 @@ fn room_after_ack() {
 
 #[test]
 fn room_after_reset() {
-    let mut s = Streams::new(&local(), &peer());
+    let mut s = Streams::new(&local(), &peer(), Tracked::assume_new());
     assert_eq!(feed(&mut s, S(0, 0, b"GET", false)), Ok(()));
     assert_eq!(s.write_b(0, &[1; 1000], false, Tracked::assume_new()), Ok(()));
     assert_eq!(s.send_room_b(0, Tracked::assume_new()), ROOM - 1000);
@@ -128,7 +128,7 @@ fn range_gate_pto_cycles() {
     let mut p = peer();
     p.initial_max_data = 1 << 30;
     p.initial_max_stream_data_bidi_local = 1;
-    let mut s = Streams::new(&local(), &p);
+    let mut s = Streams::new(&local(), &p, Tracked::assume_new());
     assert_eq!(feed(&mut s, S(0, 0, b"GET", true)), Ok(()));
     assert_eq!(s.write_b(0, &[9; 10_000], true, Tracked::assume_new()), Ok(()));
     let mut outstanding: Vec<Frame> = Vec::new();
@@ -191,7 +191,7 @@ fn held_capacity_within_cap() {
     p.initial_max_stream_data_bidi_local = 1 << 30;
     let mut l = local();
     l.initial_max_streams_bidi = 100;
-    let mut s = Streams::new(&l, &p);
+    let mut s = Streams::new(&l, &p, Tracked::assume_new());
     let mut refused = 0;
     let mut written = Vec::new();
     for k in 0..40u64 {
@@ -237,7 +237,7 @@ fn room_refills_as_acks_arrive() {
     let mut p = peer();
     p.initial_max_data = 1 << 30;
     p.initial_max_stream_data_bidi_local = 1 << 30;
-    let mut s = Streams::new(&local(), &p);
+    let mut s = Streams::new(&local(), &p, Tracked::assume_new());
     assert_eq!(feed(&mut s, S(0, 0, b"GET", true)), Ok(()));
     assert_eq!(feed(&mut s, S(4, 0, b"GET", true)), Ok(()));
     assert_eq!(s.write_b(0, &vec![7u8; ROOM as usize], false, Tracked::assume_new()), Ok(()));
@@ -277,7 +277,7 @@ fn stop_sending_reaps_by_pump() {
     let mut p = peer();
     p.initial_max_data = 1 << 30;
     p.initial_max_stream_data_bidi_local = 1 << 30;
-    let mut s = Streams::new(&local(), &p);
+    let mut s = Streams::new(&local(), &p, Tracked::assume_new());
     assert_eq!(feed(&mut s, S(0, 0, b"GET", true)), Ok(()));
     assert_eq!(s.write_b(0, &vec![7u8; ROOM as usize], false, Tracked::assume_new()), Ok(()));
     let mut sent = Vec::new();

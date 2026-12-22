@@ -31,6 +31,9 @@ struct Link {
     right: u32,
 }
 
+/// A cell's bytes besides its value's slot: its link and its place in the free stack (checked by rustc below).
+pub const LINK_BYTES: usize = 28;
+
 /// What a cell in use holds.
 pub ghost struct Cell<V> {
     pub key: u64,
@@ -1897,3 +1900,5 @@ proof fn lemma_swap_right<V>(t: Tree<V>, n: Tree<V>, i: int, k: u64, v: V)
 }
 
 } // verus!
+
+const _: () = assert!(core::mem::size_of::<Link>() + core::mem::size_of::<u32>() <= LINK_BYTES);

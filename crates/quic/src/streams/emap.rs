@@ -5,7 +5,9 @@
 #![allow(unused_variables)]
 use super::*;
 use crate::avl;
-use crate::avl::Node;
+use crate::avl::slab::*;
+#[allow(unused_imports)]
+use vstd::resource::Loc;
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 use vstd::arithmetic::power2::*;
@@ -84,184 +86,41 @@ pub proof fn lemma_map_ht<V>(t: avl::Tree<V>)
 }
 
 
-/// Swaps the value under key `k` (the `i`-th entry) with `*v`: one descent, the tree's shape and keys unchanged.
-fn tree_swap<V>(t: &mut avl::Tree<V>, k: u64, v: &mut V, Ghost(i): Ghost<int>, Tracked(bud): Tracked<&mut Budget>)
-    requires
-        avl::wf(*old(t)),
-        0 <= i < avl::seq(*old(t)).len(),
-        avl::seq(*old(t))[i].0 == k,
-        old(bud).n() >= avl::ht(*old(t)),
-    ensures
-        avl::wf(*final(t)),
-        avl::ht(*final(t)) == avl::ht(*old(t)),
-        avl::seq(*final(t)) == avl::seq(*old(t)).update(i, (k, *old(v))),
-        *final(v) == avl::seq(*old(t))[i].1,
-        *final(t) is Some && avl::seq((*final(t))->0.left).len() == avl::seq((*old(t))->0.left).len(),
-        old(bud).n() - final(bud).n() <= avl::ht(*old(t)),
-    decreases avl::ht(*old(t)),
-{
-    let ghost t0 = *t;
-    proof {
-        avl::lemma_wf_sorted(t0);
-        avl::lemma_seq_node(t0);
-    }
-    tick(Tracked(bud), 1);
-    let mut n = t.take().unwrap();
-    let ghost (l0, r0) = (n.left, n.right);
-    let ghost nl = avl::seq(l0).len() as int;
-    proof {
-        assert(avl::wf(l0) && avl::wf(r0));
-    }
-    if k < n.key {
-        proof {
-            if i >= nl {
-                assert(avl::seq(t0)[nl].0 <= avl::seq(t0)[i].0);
-            }
-        }
-        tree_swap(&mut n.left, k, v, Ghost(i), Tracked(bud));
-        proof {
-            assert forall|j: int| 0 <= j < avl::seq(n.left).len() implies #[trigger] avl::seq(n.left)[j].0 < n.key by {
-                assert(avl::seq(n.left)[j].0 == avl::seq(l0)[j].0);
-            }
-        }
-    } else if k > n.key {
-        proof {
-            if i <= nl {
-                assert(avl::seq(t0)[i].0 <= avl::seq(t0)[nl].0);
-            }
-        }
-        tree_swap(&mut n.right, k, v, Ghost(i - nl - 1), Tracked(bud));
-        proof {
-            assert forall|j: int| 0 <= j < avl::seq(n.right).len() implies #[trigger] avl::seq(n.right)[j].0 > n.key by {
-                assert(avl::seq(n.right)[j].0 == avl::seq(r0)[j].0);
-            }
-        }
-    } else {
-        proof {
-            if i < nl {
-                assert(avl::seq(t0)[i].0 < avl::seq(t0)[nl].0);
-            } else if i > nl {
-                assert(avl::seq(t0)[nl].0 < avl::seq(t0)[i].0);
-            }
-        }
-        core::mem::swap(&mut n.val, v);
-    }
-    *t = Some(n);
-    proof {
-        avl::lemma_seq_node(*t);
-        assert(avl::seq(*t) =~= avl::seq(t0).update(i, (k, *old(v))));
-    }
-}
-
-/// `i` is the first index of `s` whose key exceeds `k`, and holds key `key`.
-pub open spec fn first_gt<V>(s: Seq<(u64, V)>, k: u64, i: int, key: u64) -> bool {
-    &&& 0 <= i < s.len()
-    &&& s[i].0 == key
-    &&& key > k
-    &&& forall|j: int| 0 <= j < i ==> #[trigger] s[j].0 <= k
-}
-
-/// The least key above `k`, if any: one descent.
-pub(super) fn tree_gt<V>(t: &avl::Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
-    requires
-        avl::wf(*t),
-        old(bud).n() >= avl::ht(*t) + 1,
-    ensures
-        r is Some ==> exists|i: int| #[trigger] first_gt(avl::seq(*t), k, i, r->0),
-        r is None ==> forall|j: int| 0 <= j < avl::seq(*t).len() ==> #[trigger] avl::seq(*t)[j].0 <= k,
-        old(bud).n() - final(bud).n() <= avl::ht(*t) + 1,
-    decreases *t,
-{
-    tick(Tracked(bud), 1);
-    match t {
-        None => None,
-        Some(b) => {
-            proof {
-                avl::lemma_seq_node(*t);
-                avl::lemma_wf_sorted(*t);
-                assert(avl::wf(b.left) && avl::wf(b.right));
-                assert(avl::ht(b.left) + 1 <= avl::ht(*t) && avl::ht(b.right) + 1 <= avl::ht(*t));
-            }
-            let ghost nl = avl::seq(b.left).len() as int;
-            if b.key <= k {
-                let r = tree_gt(&b.right, k, Tracked(bud));
-                proof {
-                    assert forall|j: int| 0 <= j <= nl implies #[trigger] avl::seq(*t)[j].0 <= k by {
-                        if j < nl {
-                            assert(avl::seq(*t)[j].0 < avl::seq(*t)[nl].0);
-                        }
-                    }
-                    match r {
-                        Some(key) => {
-                            let i = choose|i: int| #[trigger] first_gt(avl::seq(b.right), k, i, key);
-                            assert(avl::seq(*t)[nl + 1 + i] == avl::seq(b.right)[i]);
-                            assert forall|j: int| 0 <= j < nl + 1 + i implies #[trigger] avl::seq(*t)[j].0 <= k by {
-                                if j > nl {
-                                    assert(avl::seq(*t)[j] == avl::seq(b.right)[j - nl - 1]);
-                                }
-                            }
-                            assert(first_gt(avl::seq(*t), k, nl + 1 + i, key));
-                        },
-                        None => {
-                            assert forall|j: int| 0 <= j < avl::seq(*t).len() implies #[trigger] avl::seq(*t)[j].0
-                                <= k by {
-                                if j > nl {
-                                    assert(avl::seq(*t)[j] == avl::seq(b.right)[j - nl - 1]);
-                                }
-                            }
-                        },
-                    }
-                    assert(r is Some ==> exists|i: int| #[trigger] first_gt(avl::seq(*t), k, i, r->0));
-                }
-                r
-            } else {
-                let r = tree_gt(&b.left, k, Tracked(bud));
-                match r {
-                    Some(key) => {
-                        proof {
-                            let i = choose|i: int| #[trigger] first_gt(avl::seq(b.left), k, i, key);
-                            assert(avl::seq(*t)[i] == avl::seq(b.left)[i]);
-                            assert forall|j: int| 0 <= j < i implies #[trigger] avl::seq(*t)[j].0 <= k by {
-                                assert(avl::seq(*t)[j] == avl::seq(b.left)[j]);
-                            }
-                            assert(first_gt(avl::seq(*t), k, i, key));
-                        }
-                        Some(key)
-                    },
-                    None => {
-                        proof {
-                            assert forall|j: int| 0 <= j < nl implies #[trigger] avl::seq(*t)[j].0 <= k by {
-                                assert(avl::seq(*t)[j] == avl::seq(b.left)[j]);
-                            }
-                            assert(first_gt(avl::seq(*t), k, nl, b.key));
-                        }
-                        let res = Some(b.key);
-                        proof {
-                            assert(first_gt(avl::seq(*t), k, nl, res->0));
-                        }
-                        res
-                    },
-                }
-            }
-        },
-    }
-}
-
 // ---- The map ----
 
 /// The entries, keyed by stream id, and their count.
 pub(super) struct EntryMap {
-    t: avl::Tree<Entry>,
+    /// The entries' cells, `ENTRY_CELLS` of them, reserved when the map is made.
+    es: Slab<Entry>,
+    t: Root<Entry>,
     n: usize,
     /// Σ of the entries' send reservations (`val(e, 9)`, `Streams::tx_held`), kept so `send_room` is O(1).
     held: u64,
     /// ruling POLLC-R1: the ids of the entries owing a control frame (`pend::ent_ctl`), kept exact by every swap,
     /// insert and removal (`ix_ok`).
-    ctl: avl::Tree<()>,
+    ctl: Root<()>,
     /// The ids of the entries owing STREAM data whatever the credit (`pend::ent_own`).
-    own: avl::Tree<()>,
+    own: Root<()>,
     /// The ids of the entries with new STREAM bytes within their own credit (`pend::ent_dat`).
-    dat: avl::Tree<()>,
+    dat: Root<()>,
+    /// The three sets' cells, one per entry each.
+    ix: Slab<()>,
+}
+
+/// The cells reserved for the entries: `max_entries()`.
+pub(super) const ENTRY_CELLS: u32 = 203;
+
+/// The cells reserved for the pending sets.
+pub(super) const IX_CELLS: u32 = 3 * ENTRY_CELLS;
+
+/// `em_new`: the two slabs' reservation.
+pub open spec fn c_emap_new() -> nat {
+    c_slab_new(203) + c_slab_new(609)
+}
+
+/// `Streams::new`: the entry map's reservation.
+pub open spec fn c_streams_new() -> nat {
+    c_emap_new()
 }
 
 /// An entry's sending part, if any, is well formed and has the application streams' queue capacity.
@@ -469,7 +328,7 @@ impl View for EntryMap {
 
     /// The entries in id order.
     closed spec fn view(&self) -> Seq<Entry> {
-        avl::seq(self.t).map_values(|p: (u64, Entry)| p.1)
+        avl::seq(self.t.tree()).map_values(|p: (u64, Entry)| p.1)
     }
 }
 
@@ -510,38 +369,52 @@ impl EntryMap {
     pub(super) closed spec fn wf(&self) -> bool {
         &&& self.wf_core()
         &&& self.ix_ok()
+        &&& self.ix_mem()
+    }
+
+    /// The pending sets sit in `ix`'s cells, and nothing else does.
+    closed spec fn ix_mem(&self) -> bool {
+        &&& self.ix.wf()
+        &&& self.ix.cap() == IX_CELLS
+        &&& self.ctl.on(self.ix.id())
+        &&& self.own.on(self.ix.id())
+        &&& self.dat.on(self.ix.id())
+        &&& self.ix.used() == avl::seq(self.ctl.tree()).len() + avl::seq(self.own.tree()).len() + avl::seq(
+            self.dat.tree(),
+        ).len()
     }
 
     /// ruling POLLC-R1: the pending sets hold exactly the due entries' ids.
     pub(super) closed spec fn ix_ok(&self) -> bool {
-        &&& ix_exact(self@, self.ctl, 0)
-        &&& ix_exact(self@, self.own, 1)
-        &&& ix_exact(self@, self.dat, 2)
+        &&& ix_exact(self@, self.ctl.tree(), 0)
+        &&& ix_exact(self@, self.own.tree(), 1)
+        &&& ix_exact(self@, self.dat.tree(), 2)
     }
 
     /// A dead map (`DeadStreams`): the pending sets no longer kept, each within one key per entry so the removals drain
     /// them.
     pub(super) closed spec fn wf_dead(&self) -> bool {
         &&& self.wf_core()
-        &&& avl::wf(self.ctl)
-        &&& avl::wf(self.own)
-        &&& avl::wf(self.dat)
-        &&& avl::seq(self.ctl).len() <= self.n
-        &&& avl::seq(self.own).len() <= self.n
-        &&& avl::seq(self.dat).len() <= self.n
+        &&& self.ix_mem()
+        &&& avl::wf(self.ctl.tree())
+        &&& avl::wf(self.own.tree())
+        &&& avl::wf(self.dat.tree())
+        &&& avl::seq(self.ctl.tree()).len() <= self.n
+        &&& avl::seq(self.own.tree()).len() <= self.n
+        &&& avl::seq(self.dat.tree()).len() <= self.n
     }
 
     /// The pending sets (empty tree when `None`).
     pub(super) closed spec fn ctl_set(&self) -> avl::Tree<()> {
-        self.ctl
+        self.ctl.tree()
     }
 
     pub(super) closed spec fn own_set(&self) -> avl::Tree<()> {
-        self.own
+        self.own.tree()
     }
 
     pub(super) closed spec fn dat_set(&self) -> avl::Tree<()> {
-        self.dat
+        self.dat.tree()
     }
 
     /// Set `kind` (`pend::ent_due`).
@@ -584,20 +457,29 @@ impl EntryMap {
             assert(max_entries() == 203) by (compute_only);
         }
         if kind == 0 {
-            ix_ge_b(&self.ctl, c, Tracked(bud))
+            ix_ge(&self.ix, &self.ctl, c, Tracked(bud))
         } else if kind == 1 {
-            ix_ge_b(&self.own, c, Tracked(bud))
+            ix_ge(&self.ix, &self.own, c, Tracked(bud))
         } else {
-            ix_ge_b(&self.dat, c, Tracked(bud))
+            ix_ge(&self.ix, &self.dat, c, Tracked(bud))
         }
+    }
+
+    /// The entries sit in `es`'s cells, and nothing else does.
+    closed spec fn es_ok(&self) -> bool {
+        &&& self.es.wf()
+        &&& self.es.cap() == ENTRY_CELLS
+        &&& self.es.used() == self.n
+        &&& self.t.on(self.es.id())
     }
 
     /// avl's search tree, its count, each entry under its own id, and the held sum.
     closed spec fn wf_core(&self) -> bool {
-        &&& avl::wf(self.t)
-        &&& self.n == avl::seq(self.t).len()
-        &&& forall|i: int| 0 <= i < avl::seq(self.t).len() ==> (#[trigger] avl::seq(self.t)[i]).0 == avl::seq(
-            self.t,
+        &&& self.es_ok()
+        &&& avl::wf(self.t.tree())
+        &&& self.n == avl::seq(self.t.tree()).len()
+        &&& forall|i: int| 0 <= i < avl::seq(self.t.tree()).len() ==> (#[trigger] avl::seq(self.t.tree())[i]).0 == avl::seq(
+            self.t.tree(),
         )[i].1.id
         &&& forall|i: int| 0 <= i < self@.len() ==> ent_ok(#[trigger] self@[i])
         &&& self.held as int == sum(self@, 9)
@@ -605,7 +487,7 @@ impl EntryMap {
 
     /// The rank of the root's entry (`reap`'s, O(1) to reach).
     pub(super) closed spec fn root_rank(&self) -> int {
-        match self.t {
+        match self.t.tree() {
             Some(b) => avl::seq(b.left).len() as int,
             None => 0,
         }
@@ -625,8 +507,8 @@ impl EntryMap {
             self.n_spec() == self@.len(),
             forall|k: int| 0 <= k < self@.len() ==> ent_ok(#[trigger] self@[k]),
     {
-        avl::lemma_wf_sorted(self.t);
-        let s = avl::seq(self.t);
+        avl::lemma_wf_sorted(self.t.tree());
+        let s = avl::seq(self.t.tree());
         assert forall|i: int, j: int| #![trigger self@[i], self@[j]] 0 <= i < j < self@.len() implies self@[i].id
             < self@[j].id by {
             assert(s[i].0 == s[i].1.id && s[j].0 == s[j].1.id);
@@ -640,10 +522,10 @@ impl EntryMap {
             self.wf_core(),
             self@.len() <= max_entries(),
         ensures
-            avl::ht(self.t) <= map_ht(),
-            avl::seq(self.t).len() + 1 < pow2(63),
+            avl::ht(self.t.tree()) <= map_ht(),
+            avl::seq(self.t.tree()).len() + 1 < pow2(63),
     {
-        lemma_map_ht(self.t);
+        lemma_map_ht(self.t.tree());
         lemma2_to64();
         lemma2_to64_rest();
         assert(max_entries() == 203) by (compute_only);
@@ -655,14 +537,14 @@ impl EntryMap {
             self.wf(),
             self@.len() <= max_entries(),
         ensures
-            avl::seq(self.ctl).len() <= self@.len(),
-            avl::seq(self.own).len() <= self@.len(),
-            avl::seq(self.dat).len() <= self@.len(),
+            avl::seq(self.ctl.tree()).len() <= self@.len(),
+            avl::seq(self.own.tree()).len() <= self@.len(),
+            avl::seq(self.dat.tree()).len() <= self@.len(),
     {
         self.lemma_wf();
-        lemma_ix_len(self@, self.ctl, 0);
-        lemma_ix_len(self@, self.own, 1);
-        lemma_ix_len(self@, self.dat, 2);
+        lemma_ix_len(self@, self.ctl.tree(), 0);
+        lemma_ix_len(self@, self.own.tree(), 1);
+        lemma_ix_len(self@, self.dat.tree(), 2);
     }
 
     /// A live map leaves Open whole (`Streams::into_dead`).
@@ -676,16 +558,30 @@ impl EntryMap {
         self.lemma_ix_ht();
     }
 
-    /// No entry.
-    pub(super) fn em_new() -> (r: EntryMap)
+    /// No entry; every cell the map will ever hold is reserved here.
+    pub(super) fn em_new(Tracked(bud): Tracked<&mut Budget>) -> (r: EntryMap)
+        requires
+            old(bud).n() >= c_emap_new(),
         ensures
+            old(bud).n() - final(bud).n() <= c_emap_new(),
             r.wf(),
             r@ == Seq::<Entry>::empty(),
     {
-        let r = EntryMap { t: None, n: 0, held: 0, ctl: None, own: None, dat: None };
+        let es = Slab::new(ENTRY_CELLS, Tracked(bud));
+        let ix = Slab::new(IX_CELLS, Tracked(bud));
+        let r = EntryMap {
+            es,
+            t: Root::empty(),
+            n: 0,
+            held: 0,
+            ctl: Root::empty(),
+            own: Root::empty(),
+            dat: Root::empty(),
+            ix,
+        };
         proof {
             assert(r@ =~= Seq::<Entry>::empty());
-            assert(avl::seq(r.ctl) =~= Seq::<(u64, ())>::empty());
+            assert(avl::seq(r.ctl.tree()) =~= Seq::<(u64, ())>::empty());
         }
         r
     }
@@ -707,48 +603,6 @@ impl EntryMap {
             r == sum(self@, 9),
     {
         self.held
-    }
-
-    /// The `i`-th entry, stream `k`'s: one descent.
-    pub(super) fn em_get(&self, k: u64, Ghost(i): Ghost<usize>) -> (r: (&Entry, Ghost<nat>))
-        requires
-            self.wf(),
-            self@.len() <= max_entries(),
-            i < self@.len(),
-            self@[i as int].id == k,
-        ensures
-            *r.0 == self@[i as int],
-            r.1@ <= c_swap(),
-    {
-        proof {
-            self.lemma_ht();
-            avl::lemma_wf_sorted(self.t);
-        }
-        let (g, Ghost(c)) = avl::get_le(&self.t, k);
-        let ghost s = avl::seq(self.t);
-        proof {
-            assert(s[i as int].0 == k);
-            if g is None {
-                assert(s[i as int].0 > k);
-            }
-        }
-        let (key, v) = g.unwrap();
-        proof {
-            let j = choose|j: int| #[trigger] avl::last_le(s, k, j, key, *v);
-            if j < i {
-                assert(s[i as int].0 > k);
-            } else if j > i {
-                assert(s[i as int].0 < s[j].0);
-            }
-            assert(c <= c_swap()) by (nonlinear_arith)
-                requires
-                    c <= avl::c_get() * (avl::ht(self.t) + 1),
-                    avl::ht(self.t) <= map_ht(),
-                    c_swap() >= map_ht() + 1,
-                    avl::c_get() == 1,
-            ;
-        }
-        (v, Ghost(c))
     }
 
     /// A dead map's swap: the tree only (the pending sets drain at removals, `em_remove_root`).
@@ -775,11 +629,11 @@ impl EntryMap {
         proof {
             self.lemma_ht();
         }
-        let ghost s0 = avl::seq(self.t);
+        let ghost s0 = avl::seq(self.t.tree());
         let ghost e0 = *e;
         let ghost v0 = self@;
         let r_in = ent_res(e);
-        tree_swap(&mut self.t, k, e, Ghost(i as int), Tracked(bud));
+        self.es.swap_b(&mut self.t, k, e, Ghost(i as int), Tracked(bud));
         proof {
             assert(*e == v0[i as int]);
             lemma_upd_held(v0, i as int, e0, self.held as int);
@@ -787,7 +641,7 @@ impl EntryMap {
         let r_out = ent_res(e);
         self.held = self.held - r_out + r_in;
         proof {
-            let s1 = avl::seq(self.t);
+            let s1 = avl::seq(self.t.tree());
             assert(s1 == s0.update(i as int, (k, e0)));
             assert forall|j: int| 0 <= j < s1.len() implies (#[trigger] s1[j]).0 == s1[j].1.id by {
                 if j != i {
@@ -827,17 +681,18 @@ impl EntryMap {
         requires
             m0.wf_core(),
             m0@.len() <= max_entries(),
-            avl::wf(m1.t),
+            avl::wf(m1.t.tree()),
+            m1.es_ok(),
             m1.n == m0.n + 1,
             ent_ok(e),
             m1.held as int == sum(m0@, 9) + val(e, 9),
-            avl::seq(m0.t) == a + b,
-            avl::seq(m1.t) == a + seq![(e.id, e)] + b,
+            avl::seq(m0.t.tree()) == a + b,
+            avl::seq(m1.t.tree()) == a + seq![(e.id, e)] + b,
         ensures
             m1.wf_core(),
             m1@ == m0@.insert(a.len() as int, e),
     {
-        let (s0, s1) = (avl::seq(m0.t), avl::seq(m1.t));
+        let (s0, s1) = (avl::seq(m0.t.tree()), avl::seq(m1.t.tree()));
         let na = a.len() as int;
         assert(s1 =~= s0.insert(na, (e.id, e)));
         assert forall|j: int| 0 <= j < s1.len() implies (#[trigger] s1[j]).0 == s1[j].1.id by {
@@ -857,17 +712,18 @@ impl EntryMap {
     proof fn lemma_remove_view(m0: EntryMap, m1: EntryMap, a: Seq<(u64, Entry)>, b: Seq<(u64, Entry)>, x: u64, v: Entry)
         requires
             m0.wf_core(),
-            avl::wf(m1.t),
+            avl::wf(m1.t.tree()),
+            m1.es_ok(),
             m1.n == m0.n - 1,
-            avl::seq(m0.t) == a + seq![(x, v)] + b,
-            avl::seq(m1.t) == a + b,
+            avl::seq(m0.t.tree()) == a + seq![(x, v)] + b,
+            avl::seq(m1.t.tree()) == a + b,
             m1.held as int == m0.held - val(v, 9),
         ensures
             m1.wf_core(),
             m1@ == m0@.remove(a.len() as int),
             v == m0@[a.len() as int],
     {
-        let (s0, s1) = (avl::seq(m0.t), avl::seq(m1.t));
+        let (s0, s1) = (avl::seq(m0.t.tree()), avl::seq(m1.t.tree()));
         let na = a.len() as int;
         assert(s0[na] == (x, v));
         assert(s1 =~= s0.remove(na));
@@ -893,15 +749,16 @@ impl EntryMap {
             self@[r.1@ as int].id == r.0,
     {
         proof {
-            avl::lemma_seq_node(self.t);
+            avl::lemma_seq_node(self.t.tree());
         }
-        let b = self.t.as_ref().unwrap();
+        let k = self.es.root_key(&self.t);
         proof {
-            let s = avl::seq(self.t);
+            let s = avl::seq(self.t.tree());
+            let b = self.t.tree()->0;
             let nl = avl::seq(b.left).len() as int;
             assert(s[nl] == (b.key, b.val));
         }
-        (b.key, Ghost(avl::seq(b.left).len() as usize))
+        (k, Ghost(self.root_rank() as usize))
     }
 
 }
@@ -923,16 +780,16 @@ impl EntryMap {
         proof {
             self.lemma_ht();
             self.lemma_wf();
-            assert(avl::c_get() * (avl::ht(self.t) + 1) <= c_find() - 1) by (nonlinear_arith)
+            assert(avl::c_get() * (avl::ht(self.t.tree()) + 1) <= c_find() - 1) by (nonlinear_arith)
                 requires
-                    avl::ht(self.t) <= map_ht(),
+                    avl::ht(self.t.tree()) <= map_ht(),
                     c_find() == avl::c_get() * (map_ht() + 1) + 1,
                     avl::c_get() == 1,
             ;
         }
         tick(Tracked(bud), 1);
-        let g = avl::get_le_b(&self.t, k, Tracked(bud));
-        let s = Ghost(avl::seq(self.t));
+        let g = self.es.get_le_b(&self.t, k, Tracked(bud));
+        let s = Ghost(avl::seq(self.t.tree()));
         match g {
             Some((key, v)) => {
                 let ghost i = choose|i: int| #[trigger] avl::last_le(s@, k, i, key, *v);
@@ -978,10 +835,10 @@ impl EntryMap {
     {
         proof {
             self.lemma_ht();
-            avl::lemma_wf_sorted(self.t);
+            avl::lemma_wf_sorted(self.t.tree());
         }
-        let g = avl::get_le_b(&self.t, k, Tracked(bud));
-        let ghost s = avl::seq(self.t);
+        let g = self.es.get_le_b(&self.t, k, Tracked(bud));
+        let ghost s = avl::seq(self.t.tree());
         proof {
             assert(s[i as int].0 == k);
             if g is None {
@@ -1023,14 +880,27 @@ impl EntryMap {
             self.lemma_ix_ht();
             self.lemma_wf();
         }
-        let ghost s0 = avl::seq(self.t);
+        proof {
+            // Each set that lacks the entry's id has a cell to spare.
+            assert(max_entries() == 203) by (compute_only);
+            if !avl::has_key(self.ctl.tree(), k) {
+                lemma_ix_room(self@, self.ctl.tree(), i as int, 0);
+            }
+            if !avl::has_key(self.own.tree(), k) {
+                lemma_ix_room(self@, self.own.tree(), i as int, 1);
+            }
+            if !avl::has_key(self.dat.tree(), k) {
+                lemma_ix_room(self@, self.dat.tree(), i as int, 2);
+            }
+        }
+        let ghost s0 = avl::seq(self.t.tree());
         let ghost e0 = *e;
         let ghost v0 = self@;
-        let ghost (x0, z0, y0) = (self.ctl, self.own, self.dat);
+        let ghost (x0, z0, y0) = (self.ctl.tree(), self.own.tree(), self.dat.tree());
         let ghost b0 = bud.n();
         let r_in = ent_res(e);
         let (nc, no, nd) = ent_bits(e);
-        tree_swap(&mut self.t, k, e, Ghost(i as int), Tracked(bud));
+        self.es.swap_b(&mut self.t, k, e, Ghost(i as int), Tracked(bud));
         proof {
             assert(*e == v0[i as int]);
             lemma_upd_held(v0, i as int, e0, self.held as int);
@@ -1040,11 +910,11 @@ impl EntryMap {
         self.held = self.held - r_out + r_in;
         // ruling POLLC-R1: the pending sets follow the entry.
         let (oc, oo, od) = ent_bits(e);
-        ix_set(&mut self.ctl, k, oc, nc, Tracked(bud));
-        ix_set(&mut self.own, k, oo, no, Tracked(bud));
-        ix_set(&mut self.dat, k, od, nd, Tracked(bud));
+        ix_set(&mut self.ix, &mut self.ctl, k, oc, nc, Tracked(bud));
+        ix_set(&mut self.ix, &mut self.own, k, oo, no, Tracked(bud));
+        ix_set(&mut self.ix, &mut self.dat, k, od, nd, Tracked(bud));
         proof {
-            let s1 = avl::seq(self.t);
+            let s1 = avl::seq(self.t.tree());
             assert(s1 == s0.update(i as int, (k, e0)));
             assert forall|j: int| 0 <= j < s1.len() implies (#[trigger] s1[j]).0 == s1[j].1.id by {
                 if j != i {
@@ -1052,9 +922,9 @@ impl EntryMap {
                 }
             }
             assert(self@ =~= old(self)@.update(i as int, e0));
-            lemma_ix_swap(v0, x0, self.ctl, i as int, e0, 0);
-            lemma_ix_swap(v0, z0, self.own, i as int, e0, 1);
-            lemma_ix_swap(v0, y0, self.dat, i as int, e0, 2);
+            lemma_ix_swap(v0, x0, self.ctl.tree(), i as int, e0, 0);
+            lemma_ix_swap(v0, z0, self.own.tree(), i as int, e0, 1);
+            lemma_ix_swap(v0, y0, self.dat.tree(), i as int, e0, 2);
         }
     }
 
@@ -1063,7 +933,7 @@ impl EntryMap {
     pub(super) fn em_insert(&mut self, e: Entry, Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<usize>)
         requires
             old(self).wf(),
-            old(self)@.len() <= max_entries(),
+            old(self)@.len() < max_entries(),
             !has_id(old(self)@, e.id),
             ent_ok(e),
             ent_idle(e),
@@ -1075,11 +945,14 @@ impl EntryMap {
             old(bud).n() - final(bud).n() <= c_ins(),
     {
         let ghost m0 = *self;
+        proof {
+            assert(max_entries() == 203) by (compute_only);
+        }
         let r = self.em_ins_raw(e, Tracked(bud));
         proof {
-            lemma_ix_insert(m0@, m0.ctl, r@ as int, e, 0);
-            lemma_ix_insert(m0@, m0.own, r@ as int, e, 1);
-            lemma_ix_insert(m0@, m0.dat, r@ as int, e, 2);
+            lemma_ix_insert(m0@, m0.ctl.tree(), r@ as int, e, 0);
+            lemma_ix_insert(m0@, m0.own.tree(), r@ as int, e, 1);
+            lemma_ix_insert(m0@, m0.dat.tree(), r@ as int, e, 2);
         }
         r
     }
@@ -1088,7 +961,7 @@ impl EntryMap {
     pub(super) fn em_insert_due_b(&mut self, e: Entry, Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<usize>)
         requires
             old(self).wf(),
-            old(self)@.len() <= max_entries(),
+            old(self)@.len() < max_entries(),
             !has_id(old(self)@, e.id),
             ent_ok(e),
             old(bud).n() >= c_ins() + 3 * c_ixu(),
@@ -1101,26 +974,27 @@ impl EntryMap {
         let ghost m0 = *self;
         proof {
             self.lemma_ix_ht();
-            if avl::has_key(self.ctl, e.id) {
+            assert(max_entries() == 203) by (compute_only);
+            if avl::has_key(self.ctl.tree(), e.id) {
                 assert(has_id(m0@, e.id));
             }
-            if avl::has_key(self.own, e.id) {
+            if avl::has_key(self.own.tree(), e.id) {
                 assert(has_id(m0@, e.id));
             }
-            if avl::has_key(self.dat, e.id) {
+            if avl::has_key(self.dat.tree(), e.id) {
                 assert(has_id(m0@, e.id));
             }
         }
         let (c, o, d) = ent_bits(&e);
         let k = e.id;
         let r = self.em_ins_raw(e, Tracked(bud));
-        ix_set(&mut self.ctl, k, false, c, Tracked(bud));
-        ix_set(&mut self.own, k, false, o, Tracked(bud));
-        ix_set(&mut self.dat, k, false, d, Tracked(bud));
+        ix_set(&mut self.ix, &mut self.ctl, k, false, c, Tracked(bud));
+        ix_set(&mut self.ix, &mut self.own, k, false, o, Tracked(bud));
+        ix_set(&mut self.ix, &mut self.dat, k, false, d, Tracked(bud));
         proof {
-            lemma_ix_insert_due(m0@, m0.ctl, self.ctl, r@ as int, e, 0);
-            lemma_ix_insert_due(m0@, m0.own, self.own, r@ as int, e, 1);
-            lemma_ix_insert_due(m0@, m0.dat, self.dat, r@ as int, e, 2);
+            lemma_ix_insert_due(m0@, m0.ctl.tree(), self.ctl.tree(), r@ as int, e, 0);
+            lemma_ix_insert_due(m0@, m0.own.tree(), self.own.tree(), r@ as int, e, 1);
+            lemma_ix_insert_due(m0@, m0.dat.tree(), self.dat.tree(), r@ as int, e, 2);
         }
         r
     }
@@ -1129,25 +1003,27 @@ impl EntryMap {
     fn em_ins_raw(&mut self, e: Entry, Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<usize>)
         requires
             old(self).wf_core(),
-            old(self)@.len() <= max_entries(),
+            old(self)@.len() < max_entries(),
             !has_id(old(self)@, e.id),
             ent_ok(e),
             old(bud).n() >= c_ins(),
         ensures
             final(self).wf_core(),
-            final(self).ctl_set() == old(self).ctl_set(),
-            final(self).own_set() == old(self).own_set(),
-            final(self).dat_set() == old(self).dat_set(),
+            final(self).ix == old(self).ix,
+            final(self).ctl == old(self).ctl,
+            final(self).own == old(self).own,
+            final(self).dat == old(self).dat,
             r@ <= old(self)@.len(),
             final(self)@ == old(self)@.insert(r@ as int, e),
             old(bud).n() - final(bud).n() <= c_ins(),
     {
         proof {
             self.lemma_ht();
-            avl::lemma_wf_sorted(self.t);
+            assert(max_entries() == 203) by (compute_only);
+            avl::lemma_wf_sorted(self.t.tree());
         }
-        let ghost s0 = avl::seq(self.t);
-        let ghost t0 = self.t;
+        let ghost s0 = avl::seq(self.t.tree());
+        let ghost t0 = self.t.tree();
         let ghost b0 = bud.n();
         let k = e.id;
         let t = self.t.take();
@@ -1160,22 +1036,22 @@ impl EntryMap {
             assert(avl::c_split6() * emap_ht1() + avl::c_join() * emap_ht1() == c_ins()) by (compute_only);
             assert(avl::c_split6() * emap_ht1() + avl::c_pop() * emap_ht1() + avl::c_join2() * emap_ht1() == c_rm())
                 by (compute_only);
-            assert(t == t0);
+            assert(t.tree() == t0);
         }
-        let (a, b) = avl::split_b(t, k, Tracked(bud));
-        let ghost na = avl::seq(a).len() as int;
+        let (a, b) = self.es.split_b(t, k, Tracked(bud));
+        let ghost na = avl::seq(a.tree()).len() as int;
         proof {
-            avl::lemma_split_cost(t0, a, b, avl::c_join() * (avl::ht(a) + avl::ht(b) + 4 * (avl::ht(t0) + 1)) + avl::c_split() * (avl::ht(t0) + 1));
-            Self::lemma_split_at(s0, a, b, k);
-            assert forall|j: int| 0 <= j < avl::seq(b).len() implies #[trigger] avl::seq(b)[j].0 > k by {
-                assert(s0[na + j] == avl::seq(b)[j]);
+            avl::lemma_split_cost(t0, a.tree(), b.tree(), avl::c_join() * (avl::ht(a.tree()) + avl::ht(b.tree()) + 4 * (avl::ht(t0) + 1)) + avl::c_split() * (avl::ht(t0) + 1));
+            Self::lemma_split_at(s0, a.tree(), b.tree(), k);
+            assert forall|j: int| 0 <= j < avl::seq(b.tree()).len() implies #[trigger] avl::seq(b.tree())[j].0 > k by {
+                assert(s0[na + j] == avl::seq(b.tree())[j]);
                 assert(old(self)@[na + j].id == s0[na + j].0);
             }
-            assert(avl::c_join() * (vstd::math::abs(avl::ht(a) - avl::ht(b)) + 1) <= avl::c_join() * emap_ht1())
+            assert(avl::c_join() * (vstd::math::abs(avl::ht(a.tree()) - avl::ht(b.tree())) + 1) <= avl::c_join() * emap_ht1())
                 by (nonlinear_arith)
                 requires
-                    avl::ht(a) <= map_ht(),
-                    avl::ht(b) <= map_ht(),
+                    avl::ht(a.tree()) <= map_ht(),
+                    avl::ht(b.tree()) <= map_ht(),
                     emap_ht1() == map_ht() + 1,
             ;
         }
@@ -1185,12 +1061,12 @@ impl EntryMap {
             lemma_ins_held(old(self)@, na, ev, self.held as int);
             lemma_sum_insert(old(self)@, na, ev, 9);
         }
-        let t2 = avl::join_b(a, k, e, b, Tracked(bud));
+        let t2 = self.es.join_b(a, k, e, b, Tracked(bud));
         self.t = t2;
         self.n = self.n + 1;
         self.held = self.held + re;
         proof {
-            Self::lemma_insert_view(*old(self), *self, avl::seq(a), avl::seq(b), ev);
+            Self::lemma_insert_view(*old(self), *self, avl::seq(a.tree()), avl::seq(b.tree()), ev);
         }
         Ghost(na as usize)
     }
@@ -1213,42 +1089,42 @@ impl EntryMap {
     {
         proof {
             self.lemma_ht();
-            avl::lemma_wf_sorted(self.t);
+            avl::lemma_wf_sorted(self.t.tree());
         }
-        let ghost s0 = avl::seq(self.t);
-        let ghost t0 = self.t;
+        let ghost s0 = avl::seq(self.t.tree());
+        let ghost t0 = self.t.tree();
         let t = self.t.take();
         proof {
             lemma_hc(avl::c_split6(), avl::ht(t0) as int);
             lemma_rm_sum();
-            assert(t == t0);
+            assert(t.tree() == t0);
         }
-        let (a, b) = avl::split_b(t, k, Tracked(bud));
+        let (a, b) = self.es.split_b(t, k, Tracked(bud));
         proof {
-            avl::lemma_split_cost(t0, a, b, avl::c_join() * (avl::ht(a) + avl::ht(b) + 4 * (avl::ht(t0) + 1)) + avl::c_split() * (avl::ht(t0) + 1));
-            Self::lemma_rm_split(*old(self), a, b, k, i as int);
-            lemma_hc(avl::c_pop(), avl::ht(b) as int);
+            avl::lemma_split_cost(t0, a.tree(), b.tree(), avl::c_join() * (avl::ht(a.tree()) + avl::ht(b.tree()) + 4 * (avl::ht(t0) + 1)) + avl::c_split() * (avl::ht(t0) + 1));
+            Self::lemma_rm_split(*old(self), a.tree(), b.tree(), k, i as int);
+            lemma_hc(avl::c_pop(), avl::ht(b.tree()) as int);
         }
-        let (b2, k2, v) = avl::pop_min_b(b, Tracked(bud));
+        let (b2, k2, v) = self.es.pop_min_b(b, Tracked(bud));
         proof {
-            lemma_rm_pop(a, b, b2, k2, v, k);
-            lemma_hc2(avl::c_join2(), avl::ht(a) as int, avl::ht(b2) as int);
+            lemma_rm_pop(a.tree(), b.tree(), b2.tree(), k2, v, k);
+            lemma_hc2(avl::c_join2(), avl::ht(a.tree()) as int, avl::ht(b2.tree()) as int);
         }
-        let t2 = avl::join2_b(a, b2, Tracked(bud));
+        let t2 = self.es.join2_b(a, b2, Tracked(bud));
         self.t = t2;
         self.n = self.n - 1;
         proof {
-            assert(s0 =~= avl::seq(a) + seq![(k2, v)] + avl::seq(b2));
+            assert(s0 =~= avl::seq(a.tree()) + seq![(k2, v)] + avl::seq(b2.tree()));
             lemma_rm_held(old(self)@, i as int, old(self).held as int);
         }
         let rv = ent_res(&v);
         self.held = self.held - rv;
         proof {
-            Self::lemma_remove_view(*old(self), *self, avl::seq(a), avl::seq(b2), k2, v);
+            Self::lemma_remove_view(*old(self), *self, avl::seq(a.tree()), avl::seq(b2.tree()), k2, v);
             old(self).lemma_wf();
-            lemma_ix_remove(old(self)@, self.ctl, i as int, 0);
-            lemma_ix_remove(old(self)@, self.own, i as int, 1);
-            lemma_ix_remove(old(self)@, self.dat, i as int, 2);
+            lemma_ix_remove(old(self)@, self.ctl.tree(), i as int, 0);
+            lemma_ix_remove(old(self)@, self.own.tree(), i as int, 1);
+            lemma_ix_remove(old(self)@, self.dat.tree(), i as int, 2);
         }
         v
     }
@@ -1260,16 +1136,16 @@ impl EntryMap {
             m0.wf(),
             0 <= i < m0@.len(),
             m0@[i].id == k,
-            avl::seq(a) + avl::seq(b) == avl::seq(m0.t),
+            avl::seq(a) + avl::seq(b) == avl::seq(m0.t.tree()),
             avl::keys_lt(a, k),
             avl::keys_ge(b, k),
         ensures
             avl::seq(a).len() == i,
             avl::seq(b).len() > 0,
-            avl::seq(m0.t)[i] == avl::seq(b)[0],
+            avl::seq(m0.t.tree())[i] == avl::seq(b)[0],
     {
-        let s0 = avl::seq(m0.t);
-        avl::lemma_wf_sorted(m0.t);
+        let s0 = avl::seq(m0.t.tree());
+        avl::lemma_wf_sorted(m0.t.tree());
         Self::lemma_split_at(s0, a, b, k);
         let na = avl::seq(a).len() as int;
         assert(s0[i].0 == k);
@@ -1294,13 +1170,12 @@ impl EntryMap {
     {
         proof {
             self.lemma_ht();
-            avl::lemma_wf_sorted(self.t);
-            avl::lemma_seq_node(self.t);
+            avl::lemma_wf_sorted(self.t.tree());
+            avl::lemma_seq_node(self.t.tree());
         }
-        let ghost s0 = avl::seq(self.t);
-        let ghost t0 = self.t;
-        let n = self.t.take().unwrap();
-        let Node { key: x, val: v, h: _, left: l, right: r } = *n;
+        let ghost s0 = avl::seq(self.t.tree());
+        let ghost t0 = self.t.tree();
+        let ghost (l, r, x) = (t0->0.left, t0->0.right, t0->0.key);
         proof {
             assert(avl::wf(l) && avl::wf(r) && avl::keys_lt(l, x) && avl::keys_gt(r, x));
             assert(avl::ht(l) < avl::ht(t0) && avl::ht(r) < avl::ht(t0));
@@ -1317,7 +1192,8 @@ impl EntryMap {
             ;
             assert(max_entries() == 203) by (compute_only);
         }
-        let t2 = avl::join2_b(l, r, Tracked(bud));
+        let t = self.t.take();
+        let (t2, _k, v) = self.es.pop_root_b(t, Tracked(bud));
         self.t = t2;
         self.n = self.n - 1;
         proof {
@@ -1327,9 +1203,9 @@ impl EntryMap {
         let rv = ent_res(&v);
         self.held = self.held - rv;
         // ruling POLLC-R1: each pending set drops a key, so it keeps within one per entry left.
-        ix_drop1(&mut self.ctl, Tracked(bud));
-        ix_drop1(&mut self.own, Tracked(bud));
-        ix_drop1(&mut self.dat, Tracked(bud));
+        ix_drop1(&mut self.ix, &mut self.ctl, Tracked(bud));
+        ix_drop1(&mut self.ix, &mut self.own, Tracked(bud));
+        ix_drop1(&mut self.ix, &mut self.dat, Tracked(bud));
         proof {
             assert(s0 == avl::seq(l) + seq![(x, v)] + avl::seq(r));
             Self::lemma_remove_view(*old(self), *self, avl::seq(l), avl::seq(r), x, v);
@@ -1342,17 +1218,13 @@ impl EntryMap {
 
 #[cfg(feature = "test-support")]
 impl EntryMap {
-    /// Test support: the entries in id order, by an in-order walk.
+    /// Test support: the entries in id order.
     pub(super) fn entries_vec(&self) -> Vec<&Entry> {
-        fn walk<'a>(t: &'a avl::Tree<Entry>, out: &mut Vec<&'a Entry>) {
-            if let Some(b) = t {
-                walk(&b.left, out);
-                out.push(&b.val);
-                walk(&b.right, out);
-            }
+        let (mut v, mut c) = (Vec::new(), 0);
+        while let Some(k) = self.es.ge_b(&self.t, c, Tracked::assume_new()) {
+            v.push(self.es.get_le_b(&self.t, k, Tracked::assume_new()).unwrap().1);
+            c = k + 1;
         }
-        let mut v = Vec::new();
-        walk(&self.t, &mut v);
         v
     }
 }

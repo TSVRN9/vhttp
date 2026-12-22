@@ -39,7 +39,7 @@ impl DeadStreams {
         &&& self.entries@.len() <= max_entries()
         &&& forall|k: int| 0 <= k < self.entries@.len() ==> dead_ok(#[trigger] self.entries@[k])
         // T7: the bytes held, carried from the open streams' bound (`reap` never raises an entry's).
-        &&& ents_bytes(self.entries@) <= STREAMS_MEM_CAP as nat
+        &&& MAP_BYTES as nat + ents_bytes(self.entries@) <= STREAMS_MEM_CAP as nat
     }
 
     /// D13's measure for a closed connection's streams: one per entry and its sending part's weighted nodes, and one
@@ -177,7 +177,7 @@ impl DeadStreams {
     /// T7: the bytes the closed connection's entry map holds.
     pub closed spec fn heap_bytes(&self) -> nat {
         let DeadStreams { entries } = *self;
-        ents_bytes(entries@)
+        MAP_BYTES as nat + ents_bytes(entries@)
     }
 
     /// Within `STREAMS_MEM_CAP` (`wf` carries it from `into_dead`).

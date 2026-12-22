@@ -537,7 +537,7 @@ fn reset_allocates_nothing() {
 fn streams_new_allocates_nothing() {
     let (l, p) = (default_transport_params(), default_transport_params());
     let k0 = K.with(|k| k.get());
-    let s = Streams::new(&l, &p);
+    let s = Streams::new(&l, &p, Tracked::assume_new());
     let k1 = K.with(|k| k.get());
     drop(s);
     let k2 = K.with(|k| k.get());

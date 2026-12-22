@@ -132,8 +132,9 @@ impl ConnApi for Connection {
     }
 
     fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(b): Tracked<&mut Budget>) {
+        proof { lemma_conn_cost_values(); lemma_api_costs(); }
         let ghost o = *self;
-        Connection::on_peer_params(self, tp, now);
+        Connection::on_peer_params(self, tp, now, Tracked(b));
         proof { lemma_step_on_peer_params(o, *self, tp, now); }
     }
 

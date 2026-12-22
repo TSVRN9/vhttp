@@ -2785,8 +2785,9 @@ impl Streams {
     /// `local` is our transport parameters, `peer` the client's. `initial_max_streams_uni >= 3`
     /// is `h3::limits::MIN_PEER_UNI_STREAMS`, written as a literal so `quic` needn't depend on
     /// `h3`.
-    pub fn new(local: &TransportParams, peer: &TransportParams) -> (r: Streams)
+    pub fn new(local: &TransportParams, peer: &TransportParams, Tracked(bud): Tracked<&mut Budget>) -> (r: Streams)
         requires
+            old(bud).n() >= c_streams_new(),
             local.initial_max_streams_uni >= 3,
             local.initial_max_streams_bidi <= MAX_LOCAL_STREAMS,
             local.initial_max_streams_uni <= MAX_LOCAL_STREAMS,
@@ -2796,6 +2797,7 @@ impl Streams {
             stream_tp_ok(local@),
             stream_tp_ok(peer@),
         ensures
+            old(bud).n() - final(bud).n() <= c_streams_new(),
             r.wf(),
             !r.failed_spec(),
             r.init_max_streams(true) == local.initial_max_streams_bidi,
@@ -2831,7 +2833,7 @@ impl Streams {
                 local.initial_max_streams_uni,
                 peer.initial_max_streams_uni,
             ),
-            entries: EntryMap::em_new(),
+            entries: EntryMap::em_new(Tracked(bud)),
             conn_recv: RecvCredit::new(local.initial_max_data, VARINT_MAX),
             conn_counted: 0,
             conn_send: SendCredit::new(peer.initial_max_data),

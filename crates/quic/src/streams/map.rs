@@ -4,22 +4,6 @@ verus! {
 
 impl Streams {
 
-    /// Entry `i` (stream `id`'s): one descent (`c_swap`).
-    pub(super) fn entry(&self, id: u64, Ghost(i): Ghost<usize>) -> (r: (&Entry, Ghost<nat>))
-        requires
-            self.wf(),
-            i < self.entries@.len(),
-            self.entries@[i as int].id == id,
-        ensures
-            *r.0 == self.entries@[i as int],
-            r.1@ <= c_swap(),
-    {
-        proof {
-            lemma_entries_bound(*self);
-        }
-        self.entries.em_get(id, Ghost(i))
-    }
-
     //= https://www.rfc-editor.org/rfc/rfc9000#section-3.2
     //# Before a stream is created, all streams of the same type with lower-
     //# numbered stream IDs MUST be created.

@@ -304,12 +304,14 @@ impl Connection {
     }
 
     /// TLS delivered the client's transport parameters.
-    pub fn on_peer_params(&mut self, tp: &TransportParams, now: u64)
+    pub fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(bud).n() >= crate::streams::c_streams_new(),
             old(self).wf(),
             old(self).settled(),
             peer_tp_wf(tp@),
         ensures
+            old(bud).n() - final(bud).n() <= crate::streams::c_streams_new(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
@@ -322,7 +324,7 @@ impl Connection {
         let ghost o_rk = *self;
         let r_rk = {
             let ghost o = *self;
-            self.on_peer_params_body(tp, now);
+            self.on_peer_params_body(tp, now, Tracked(bud));
             proof {
                 Connection::lemma_conn_opened(o, *self);
             }
@@ -347,12 +349,14 @@ impl Connection {
     //# parameter from the server as a connection error of type
     //# TRANSPORT_PARAMETER_ERROR.
     #[verifier::spinoff_prover]
-    pub(super) fn on_peer_params_body(&mut self, tp: &TransportParams, now: u64)
+    pub(super) fn on_peer_params_body(&mut self, tp: &TransportParams, now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(bud).n() >= crate::streams::c_streams_new(),
             old(self).wf(),
             old(self).settled(),
             peer_tp_wf(tp@),
         ensures
+            old(bud).n() - final(bud).n() <= crate::streams::c_streams_new(),
             Connection::rs_kept(*old(self), *final(self)),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, peer_tp: final(self).peer_tp, ..*old(self) }),
@@ -398,7 +402,7 @@ impl Connection {
             lemma_peer_tp_stream_ok(tp@);
         }
         let ghost c0 = *self;
-        self.streams = Some(Streams::new(&self.local_tp, tp));
+        self.streams = Some(Streams::new(&self.local_tp, tp, Tracked(bud)));
         self.peer_tp = Some(copy_tp(tp));
         proof {
             Connection::lemma_new_conn(*old(self), *self);

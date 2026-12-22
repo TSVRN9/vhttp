@@ -252,7 +252,7 @@ fn poll(w: &mut Meter, p: bool, s: &mut Streams) -> Vec<Frame> {
 fn streams_receive() {
     linear("streams_receive", 4096, |n, w| {
         let (b, mut got) = (bytes(n), Vec::new());
-        let mut s = Streams::new(&open_tp(10), &open_tp(10));
+        let mut s = Streams::new(&open_tp(10), &open_tp(10), Tracked::assume_new());
         for o in (0..n).rev() {
             let f = Frame::Stream { stream_id: 0, offset: o as u64, data: vec![b[o]], fin: o + 1 == n };
             feed(w, o == 0, &mut s, &f, &mut got);
@@ -266,7 +266,7 @@ fn streams_receive() {
 fn streams_send() {
     linear("streams_send", 4096, |n, w| {
         let b = bytes(n);
-        let mut s = Streams::new(&open_tp(10), &open_tp(10));
+        let mut s = Streams::new(&open_tp(10), &open_tp(10), Tracked::assume_new());
         feed(w, false, &mut s, &Frame::Stream { stream_id: 0, offset: 0, data: vec![], fin: true }, &mut Vec::new());
         let mut sent = Vec::new();
         for o in (0..n).step_by(16) {
@@ -300,7 +300,7 @@ fn streams_send() {
 #[test]
 fn streams_many() {
     linear("streams_many", 64, |n, w| {
-        let mut s = Streams::new(&open_tp(n as u64), &open_tp(n as u64));
+        let mut s = Streams::new(&open_tp(n as u64), &open_tp(n as u64), Tracked::assume_new());
         let mut got = Vec::new();
         for i in 0..n as u64 {
             let f = Frame::Stream { stream_id: 4 * i, offset: 0, data: vec![i as u8], fin: true };

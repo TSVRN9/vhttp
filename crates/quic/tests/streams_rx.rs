@@ -35,11 +35,11 @@ fn D(id: u64, d: &[u8], fin: bool) -> StreamEvent {
 }
 
 fn fresh() -> Streams {
-    Streams::new(&local(), &peer())
+    Streams::new(&local(), &peer(), Tracked::assume_new())
 }
 
 fn with(l: &TransportParams, p: &TransportParams) -> Streams {
-    Streams::new(l, p)
+    Streams::new(l, p, Tracked::assume_new())
 }
 
 /// One frame into `s`, returning the result and the events it pushed, which the application takes at once
