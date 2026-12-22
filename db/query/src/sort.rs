@@ -736,6 +736,23 @@ proof fn lemma_split(v0: Seq<Row>, v1: Seq<Row>, len: int, n: int, h: int)
     assert(v1.take(len - n) =~= v0.take(len - n));
 }
 
+/// The last `n` rows of `v0` are sorted once the last `h` and the `n - h` before are, and merged.
+proof fn lemma_two_runs(v0: Seq<Row>, v1: Seq<Row>, n: int, h: int, d: Seq<bool>)
+    requires
+        0 <= h <= n <= v0.len(),
+        v1 == v0.take(v0.len() - h),
+    ensures
+        v1.take(v0.len() - n) == v0.take(v0.len() - n),
+        v1.len() - (n - h) == v0.len() - n,
+        sort(rows(v0.skip(v0.len() - n)), d) == merge(sort(rows(v1.skip(v0.len() - n)), d), sort(rows(v0.skip(v0.len() - h)), d), d),
+        ordered(sort(rows(v0.skip(v0.len() - h)), d), d),
+{
+    let len = v0.len() as int;
+    lemma_split(v0, v1, len, n, h);
+    lemma_sort_add(rows(v1.skip(len - n)), rows(v0.skip(len - h)), d);
+    lemma_sort(rows(v0.skip(len - h)), d);
+}
+
 /// Takes the last `n` rows off `v` and returns them sorted.
 fn sort_last(c: &mut Tally, v: &mut Pile<Row>, n: usize, desc: &Vec<bool>, Ghost(w): Ghost<nat>) -> (r: Pile<Row>)
     requires
@@ -777,12 +794,7 @@ fn sort_last(c: &mut Tally, v: &mut Pile<Row>, n: usize, desc: &Vec<bool>, Ghost
     let ghost v1 = v@;
     let a = sort_last(c, v, n - h, desc, Ghost(w));
     proof {
-        let sa = v1.skip(len - n);
-        let sb = v0.skip(len - h);
-        lemma_split(v0, v1, len, n as int, h as int);
-        assert(v@ == v1.take(len - n));
-        lemma_sort_add(rows(sa), rows(sb), desc@);
-        lemma_sort(rows(sb), desc@);
+        lemma_two_runs(v0, v1, n as int, h as int, desc@);
         lemma_sort_halves(n as nat);
     }
     merge_exec(c, a, b, desc, Ghost(w))

@@ -444,11 +444,12 @@ pub open spec fn cut(c: Seq<CellV>, a: int, b: int) -> Seq<(Bytes, Bytes)> {
     Seq::new((b - a) as nat, |m: int| (c[a + m].k, c[a + m].v))
 }
 
-/// Which entries are in `[from, to)`: the first, where it lies, and the end.
-fn range(c: &Node, from: &[u8], to: Option<&[u8]>) -> (r: (usize, usize, usize))
+/// Which entries are in `[from, to)`: the first, where it lies, and the end. `all`: every key is before `to`.
+fn range(c: &Node, from: &[u8], to: Option<&[u8]>, all: bool) -> (r: (usize, usize, usize))
     requires
         c.ok(),
         sorted(c.c@),
+        all ==> to is Some && forall|m: int| 0 <= m < c.c@.len() ==> lex_lt((#[trigger] c.c@[m]).k, to->0@),
     ensures
         r.0 <= r.2 <= c.c@.len(),
         lies(c.c@, r.0 as int, r.1 as int),
@@ -462,6 +463,7 @@ fn range(c: &Node, from: &[u8], to: Option<&[u8]>) -> (r: (usize, usize, usize))
     assert(s.take(0) =~= Seq::empty());
     let (a, at) = c.low(from, 0, 4);
     let b = match to {
+        Some(_) if all => c.n,
         Some(t) => if less(from, t) {
             proof {
                 broadcast use lt_trans;
@@ -732,13 +734,13 @@ fn start(d: &Down, from: &[u8], to: Option<&[u8]>, Ghost(t): Ghost<Tree>, Ghost(
         },
 {
     if !more(&d.hi, to) {
-        let e = range(&d.node, from, to);
+        let e = range(&d.node, from, to, false);
         proof {
             lemma_scan(cut(d.node.c@, e.0 as int, e.2 as int), t, d.leaf@, m, d.lo@, hiv(d.hi), from@, opt_view(to));
         }
         return (e, false);
     }
-    let e = range(&d.node, from, as_opt(&d.hi));
+    let e = range(&d.node, from, as_opt(&d.hi), true);
     proof {
         lemma_scan(cut(d.node.c@, e.0 as int, e.2 as int), t, d.leaf@, m, d.lo@, hiv(d.hi), from@, hiv(d.hi));
     }
@@ -772,7 +774,7 @@ fn rest(d: Down, u: &[u8], Ghost(from): Ghost<Bytes>, to: Option<&[u8]>, Ghost(t
         bulk(b@) <= CAP,
 {
     if more(&d.hi, to) {
-        let e = range(&d.node, u, as_opt(&d.hi));
+        let e = range(&d.node, u, as_opt(&d.hi), true);
         proof {
             lemma_scan(cut(d.node.c@, e.0 as int, e.2 as int), t, d.leaf@, m, u@, hiv(d.hi), u@, hiv(d.hi));
             lemma_scan_from(cut(d.node.c@, e.0 as int, e.2 as int), m, from, u@, hiv(d.hi));
@@ -781,7 +783,7 @@ fn rest(d: Down, u: &[u8], Ghost(from): Ghost<Bytes>, to: Option<&[u8]>, Ghost(t
         }
         Span { node: d.node, i: e.0, at: e.1, end: e.2, next: d.hi }
     } else {
-        let e = range(&d.node, u, to);
+        let e = range(&d.node, u, to, false);
         proof {
             lemma_scan(cut(d.node.c@, e.0 as int, e.2 as int), t, d.leaf@, m, u@, hiv(d.hi), u@, opt_view(to));
             lemma_scan_from(cut(d.node.c@, e.0 as int, e.2 as int), m, from, u@, opt_view(to));
