@@ -39,12 +39,13 @@ The bound counts ticks, so it says nothing about work no tick pays. Three parts 
 
 Units: one per byte or slot read, copied or wiped; one per flat buffer freed; one per slot whose drop does work.
 
-## Uncharged on the TLS side
+## Uncharged
 
-Done: quictls's key wipes, its walks over the event list, and the events' drops (a `Secrets` event wipes 64 bytes).
-`Rand`'s wipe is charged by the shell that draws it. tls's key schedule returns its work and its callers assert it.
-Left: `accept`'s parse of the first DCID, and tls's own wipes and drops (`wipe_kx_b`, `KeyPhase`), each to be read against its
-tick. Drops in general are carryover sc-budget-drops.
+Drops: none left. Every owner of values frees them on the Budget and `paid_drops` refuses no drop in the shipped binary's
+dump (docs/rca/2026-12-22-owned-slots-leak.md; shell respond_g's three `.._give_their_memory_back` tests).
+Library work with no tick, by `paid_loops` on that dump: 69 sites in quic and 12 in crypto (copies and fills of a few bytes
+to a datagram, cl-costcid's), and `byteq::list::List::push`, whose growth may move the list (carryover sc-budget-drops).
+tls's key schedule returns its work and its callers assert it.
 
 ## Order
 
@@ -56,12 +57,8 @@ tick. Drops in general are carryover sc-budget-drops.
 
 ## In progress (2026-12-22, not ready: no prepush yet)
 
-- quic, crypto, tls and loader are cl-costcid's, whole. Its b23a7c95 did the quic sweep on its own and further than ours (the
-  unbudgeted twins deleted, buffers that refuse an unpaid drop, `List`, the slab), so our quic sweep is dropped for it. Kept
-  from here: h3's refills, the constructors that pay their fill, `paid_loops`, `paid_drops`.
-- `paid_loops` and `paid_drops` on the merged dump: quictls clean; h3 and the shell down to byteq's helpers and
-  `authority_covered`; quic about 170 lines, sent to cl-costcid. `ctmir::cost_ctl` (its whole-program check) may replace both:
-  one of the two stays.
+- cl-costcid has quic's and crypto's charges; the frees of owned values in quic are done here.
+- `ctmir::cost_ctl` (its whole-program check) may replace `paid_loops` and `paid_drops`: one of the two stays.
 - To do before `Ready:`: the os-bin dump on the rules; `expected-budget*.txt`, `expected-steps.txt`, the selftest vectors;
   `scripts/ct-check.sh` past `claim`; carryover `sc-budget-unticked`; a fresh reviewer; `scripts/prepush.sh`.
 - Merges ahead. cl-mirarea (f5f3c2f3): keep its `ByteQueue::with_slots_b` over our `new_b`; `paid_drops` must read the raw dump,
