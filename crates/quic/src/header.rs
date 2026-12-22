@@ -559,9 +559,6 @@ pub proof fn theorem_long_header_roundtrip(
             )
         }),
 {
-    hide(rfc_long_header);
-    hide(rfc_token);
-    hide(rfc_varint_decode);
     let w = spec_long_header_bytes(ty, dcid, scid, pn, pn_len, p.len());
     let d = dcid.len() as int;
     let s = scid.len() as int;
@@ -843,10 +840,6 @@ pub fn serialize_long_header(
             ),
 {
     // Every byte fact is `lemma_long_header_out`'s: the parts stay opaque here.
-    hide(spec_long_head);
-    hide(spec_long_header_bytes);
-    hide(spec_varint);
-    hide(pn_be);
     let ghost start = out@;
     let start_len = out.len();
     let initial = match ty {

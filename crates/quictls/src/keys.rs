@@ -259,8 +259,6 @@ pub fn next_secret(s: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (r: [u8;
         r@ == rfc_next_secret(s@),
         old(bud).n() - final(bud).n() <= x_next_secret(),
 {
-    hide(spec_hkdf_expand_label);
-    hide(c_expand_label);
     // four SHA-256 blocks, the pads and the wipes (`c_label_1`)
     tick(Tracked(bud), 1300);
     let (r, Ghost(w)) = label_1(s, &LABEL_QUIC_KU, 32);

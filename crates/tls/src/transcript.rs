@@ -333,8 +333,6 @@ impl Sha256Stream {
             final(self)@ == old(self)@ + s@.subrange(i as int, i + 64),
             r@ <= 64 * c_absorb(),
     {
-        hide(sha256_compress);
-        hide(sha256_blocks);
         let mut blk = [0u8; 64];
         let mut j: usize = 0;
         while j < 64
@@ -549,8 +547,6 @@ impl Sha256Stream {
             final(self).n == 0,
             old(bud).n() - final(bud).n() == 192,
     {
-        hide(sha256_compress);
-        hide(sha256_blocks);
         // 64 bytes zero-initialised, 64 copied, 64 compressed
         tick(Tracked(bud), 192);
         let mut blk = [0u8; 64];
