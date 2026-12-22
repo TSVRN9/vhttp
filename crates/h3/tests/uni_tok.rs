@@ -101,6 +101,7 @@ fn stream_types() {
     assert!(seen.encoder);
     assert_eq!(run_with(&[0x02], false, &mut seen).0, Err(H3_STREAM_CREATION_ERROR));
     assert_eq!(run(&[0x02, 0x3f, 0xbd, 0x01], false).0, Err(QPACK_ENCODER_STREAM_ERROR));
+    assert_eq!(run(&[0x02, 0x21], false).0, Err(QPACK_ENCODER_STREAM_ERROR));
     let mut s = UniTok::new();
     let mut seen = fresh();
     assert_eq!(s.on_data_b(&[0x03], false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
