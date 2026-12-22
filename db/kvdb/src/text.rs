@@ -57,6 +57,16 @@ proof fn lemma_sem_rows(q: SStmt, params: Seq<SVal>, db: SDb)
     hide(bind_cond);
     hide(with_rows);
     hide(with_idx);
+    hide(new_col);
+    hide(can_fill);
+    hide(more_cols);
+    match q {
+        SStmt::Select(_) => {},
+        SStmt::Insert { .. } => {},
+        SStmt::Update { .. } => {},
+        SStmt::Delete { .. } => {},
+        _ => {},
+    }
 }
 
 /// The most that running the text `sql` on the database `db` costs (`db_query::cost`).

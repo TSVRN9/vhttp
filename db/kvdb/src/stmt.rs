@@ -17,6 +17,8 @@ use db_query::cost::cost;
 #[allow(unused_imports)]
 use db_query::map::OrderedMap;
 use db_query::meter::Meter;
+#[cfg(verus_only)]
+use db_query::meter::{Cost, Work};
 use db_query::parse_stmt::parse;
 #[allow(unused_imports)]
 use db_query::sem::*;
@@ -59,6 +61,36 @@ pub fn read(sql: &[u8]) -> (r: (Kind, Option<Stmt>))
     (k, q)
 }
 
+/// The toll after a run that counted from nothing.
+proof fn lemma_toll<E>(a: Toll, z: Work, w: Work, c: Cost, r: Result<Out, DbErr<E>>)
+    requires
+        paid(z, w, c, r),
+        z.reads == 0,
+        z.writes == 0,
+        z.cmps == 0,
+    ensures
+        within(a, tolled(a, w), 1, c),
+{
+}
+
+/// What a run did to the map that the meter had.
+proof fn lemma_ran<M: OrderedMap>(a: Meter<M>, b: Meter<M>, db: SDb, want: Res<(SDb, SOut)>, r: Result<Out, DbErr<M::Error>>)
+    requires
+        ran(a, b, db, want, r),
+        a.view() == a.map().view(),
+        b.inv() == b.map().inv(),
+        b.failed() == b.map().failed(),
+        b.view() == b.map().view(),
+    ensures
+        ran(a.map(), b.map(), db, want, r),
+{
+    hide(db_query::layout::stores);
+}
+
+spec fn tolled(a: Toll, w: Work) -> Toll {
+    Toll { runs: a.runs + 1, reads: a.reads + w.reads, writes: a.writes + w.writes, cmps: a.cmps + w.cmps }
+}
+
 /// Runs a statement on a map that counts, and adds what it counted to the toll.
 fn counted<M: OrderedMap>(m: &mut M, q: &Stmt, params: &Vec<Value>, Ghost(db): Ghost<SDb>, toll: &mut Ghost<Toll>) -> (r: Result<
     Out,
@@ -75,15 +107,21 @@ fn counted<M: OrderedMap>(m: &mut M, q: &Stmt, params: &Vec<Value>, Ghost(db): G
     hide(db_query::layout::stores);
     hide(sem);
     hide(cost);
+    hide(paid);
+    hide(within);
+    hide(ran);
     let mut c = Meter::new(m);
+    let ghost z = c.work();
+    let ghost c0 = c;
     proof {
         c.lemma_map();
     }
     let r = execute_on(&mut c, q, params, Ghost(db));
     proof {
         c.lemma_map();
-        let (a, w) = (toll@, c.work());
-        toll@ = Toll { runs: a.runs + 1, reads: a.reads + w.reads, writes: a.writes + w.writes, cmps: a.cmps + w.cmps };
+        lemma_ran(c0, c, db, sem(q@, vals(params@), db), r);
+        lemma_toll(toll@, z, c.work(), cost(q@, vals(params@), db), r);
+        toll@ = tolled(toll@, c.work());
     }
     c.finish();
     r
