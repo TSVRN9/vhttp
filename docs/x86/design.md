@@ -92,14 +92,13 @@ Two changes to that list, announced in Intel document
 By §3.1.1-3.1.2 of the same document, CPUs that enumerate the mode "DOITM" give these timings in user code only while it
 is on.
 
-**D9, open question for the owner** (`cl-x86-doit`): what the claim says about this mode. A condition on the host would
-change premise P-CPU, so none is adopted here, and `TRUSTED.md` is not to state one before the owner decides. Until then the
-leakage model has this gap: it takes the list's timings as given, whether the mode is on or not. The options:
+**D9, the owner's ruling (2026-12-22, given through the coordinator).** Premise P-CPU gains the condition "the kernel enabled
+DOITM, or the CPU does not enumerate it".
 
-- **Check it at start-up** with SETDOITM and RDDOITM. Reading 1 proves the mode is on for the process. Where the CPU or kernel
-  does not offer that control, both instructions are NOPs and user code cannot see the mode.
-- **For those hosts, refuse to start.** This trusts least, but rules out most hardware in use today.
-- **For those hosts, state a condition in P-CPU**: "the kernel enabled DOITM, or the CPU does not enumerate it".
+- **Start-up still checks the mode where the control exists** (`cl-x86-doit`): it executes SETDOITM and reads the result with
+  RDDOITM. Reading 1 proves the mode is on for the process, and the condition is then checked, not assumed.
+- **Elsewhere the condition is assumed.** Both instructions are NOPs there, and user code cannot see the mode.
+- `TRUSTED.md` gets the condition when the model is proved (`cl-x86-land`), not before.
 
 How each event of `ctcore::sem::Event` maps to the machine trace:
 
@@ -351,7 +350,7 @@ only: it needs no MIR and says nothing of results. The two phases complement eac
 | Microarchitecture below the leakage model | speculation, frequency scaling, contention (as today) |
 | `elf_image`, `loaded`, `mem`'s contracts and the ABI relations as statements | part of what the claim means |
 | The system call contracts (`sys`) | P-OS, read at the SYSCALL instruction (D8). No libc, dynamic loader or unwinder |
-| Whether the CPU's constant-time mode is on | open question for the owner (D9); no premise states it yet |
+| The constant-time mode DOITM, on hosts where start-up cannot check it | P-CPU's condition, by the owner's ruling (D9) |
 | The MIR channel, `ctmir::sem` | the claim meets the source proofs at MIR |
 | **The checker's own executable** | rustc and LLVM compile it, as they do Verus and Z3 |
 
@@ -362,7 +361,7 @@ checker twice, at different optimisation levels, and demanding equal answers red
 | `TRUSTED.md` item | Effect when the phase lands |
 |---|---|
 | Row "Compiler and CPU preserve MIR-level CT" | closes for the compiler; its CPU part moves to P-CPU |
-| P-CPU | reworded: "the CPU behaves, and leaks, as `x86::step` says" |
+| P-CPU | reworded: "the CPU behaves, and leaks, as `x86::step` says; the kernel enabled DOITM, or the CPU does not enumerate it" |
 | The three "Timing of ..." rows | their compiler caveat goes; the rest of each row stays |
 | P-OS 2, "sufficient stack" | becomes a checked bound against a stated stack size |
 | P-OS 2, "maps the binary as built" | stays, for the kernel alone: no dynamic loader takes part |
