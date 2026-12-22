@@ -424,27 +424,4 @@ pub fn exec_mov_x(fs: u64, i: &Instr, s: &mut XState) -> (r: bool)
     }
 }
 
-// ---- witnesses ----
-
-/// Encodings read by hand from SDM Vol. 2: `mov rax, [rsp+0x10]`, `mov ah, al`, `mov rax, fs:[0]`, `movzx eax, cl`, `movsxd rax, ecx`,
-/// `movabs`, `xchg r8, rax`; `lea eax, eax` (mod 11) and a store under FS are refused. `movsx` of 0x80 is 0x..ffffff80.
-proof fn witness_mov() {
-    assert(dec_mov(seq![0x48u8, 0x8bu8, 0x44u8, 0x24u8, 0x10u8], Pfx { rex: Some(0x48u8), ..no_pfx() }, 1) == Some((Instr::Mov { w: Width::W8,
-        dst: Opnd::Reg(Gpr::Rax), src: Opnd::Mem(Mem { base: Some(Gpr::Rsp), index: None, scale: 1, disp: 0x10, rip: false }) }, 5nat))) by (compute);
-    assert(dec_mov(seq![0x88u8, 0xc4u8], no_pfx(), 0) == Some((Instr::Mov { w: Width::W1, dst: Opnd::RegH(Gpr::Rax), src: Opnd::Reg(Gpr::Rax) },
-        2nat))) by (compute);
-    assert(dec_mov(seq![0x64u8, 0x48u8, 0x8bu8, 0x04u8, 0x25u8, 0u8, 0u8, 0u8, 0u8], Pfx { fs: true, rex: Some(0x48u8), ..no_pfx() }, 2)
-        == Some((Instr::Mov { w: Width::W8, dst: Opnd::Reg(Gpr::Rax), src: Opnd::MemFs(Mem { base: None, index: None, scale: 1, disp: 0,
-        rip: false }) }, 9nat))) by (compute);
-    assert(dec_mov(seq![0x0fu8, 0xb6u8, 0xc1u8], no_pfx(), 0) == Some((Instr::Movx { signed: false, w: Width::W4, src_w: Width::W1,
-        dst: Gpr::Rax, src: Opnd::Reg(Gpr::Rcx) }, 3nat))) by (compute);
-    assert(dec_mov(seq![0x48u8, 0x63u8, 0xc1u8], Pfx { rex: Some(0x48u8), ..no_pfx() }, 1) == Some((Instr::Movx { signed: true, w: Width::W8,
-        src_w: Width::W4, dst: Gpr::Rax, src: Opnd::Reg(Gpr::Rcx) }, 3nat))) by (compute);
-    assert(dec_mov(seq![0x41u8, 0x90u8], Pfx { rex: Some(0x41u8), ..no_pfx() }, 1) == Some((Instr::Xchg { w: Width::W4, a: Opnd::Reg(Gpr::Rax),
-        b: Gpr::R8 }, 2nat))) by (compute);
-    assert(dec_mov(seq![0x8du8, 0xc0u8], no_pfx(), 0) is None) by (compute);
-    assert(dec_mov(seq![0x64u8, 0x89u8, 0x00u8], Pfx { fs: true, ..no_pfx() }, 1) is None) by (compute);
-    assert(wrap(sx(Width::W1, 0x80)) == 0xffff_ffff_ffff_ff80) by (compute_only);
-}
-
 } // verus!

@@ -1,6 +1,6 @@
 //! exit_group(2) does not return, but the model lets a run go on past the call (`sys::sys_post`). A claim about the code
 //! after such a SYSCALL is about code that never runs, so a faulting instruction must follow it: `stops`. Then every run
-//! ends there (`lemma_stops`). `check_exits` finds every SYSCALL in a piece of code, at every byte offset, and lists those
+//! ends there (`over`). `check_exits` finds every SYSCALL in a piece of code, at every byte offset, and lists those
 //! no UD2 follows. A listed one must be shown never to be made with rax = 231; until a checker of `eff` rows does that, the
 //! gate compares the list with the one routine whose contract says so (`rt_sys6`).
 #[cfg(verus_keep_ghost)]
@@ -117,9 +117,34 @@ pub proof fn lemma_stops(z: Fix, s: MState, o: int, k: nat, n: nat)
     assert(run(z.ctx, z.e, s, z.ret, z.rsp0, k, n).calls =~= seq![(s1, s2)]);
 }
 
-/// **Every SYSCALL in `code`**, whatever offset execution enters at: UD2 is next, or its opcode's offset is in the list.
+/// The SYSCALL whose opcode is at `e` ends every run in which it is an exit_group: the run makes that one call more and faults.
+pub open spec fn over(bs: Seq<u8>, e: int) -> bool {
+    forall|z: Fix, s: MState, o: int, k: nat, n: nat| #![trigger pc(z, o), run(z.ctx, z.e, s, z.ret, z.rsp0, k, n)]
+        z.bs == bs && env_ok(z.e) && state_ok(s) && code_in(z, s.mem, s.wr) && 0 <= o && o + 15 <= bs.len() && s.rip == pc(z, o) && s.gpr[0] == SYS_EXIT_GROUP && n >= 2
+            && (dec(window(z.ctx, s), s.rip) matches Some((Instr::Syscall, l)) && o + l - 2 == e && z.ret != pc(z, o) && z.ret != pc(z, o + l)) ==> {
+                let r = run(z.ctx, z.e, s, z.ret, z.rsp0, k, n);
+                r.end is Faulted && r.calls.len() == 1 && r.calls[0].0.gpr[0] == SYS_EXIT_GROUP
+            }
+}
+
+proof fn lemma_over(bs: Seq<u8>, e: int)
+    requires stops(bs, e),
+    ensures over(bs, e),
+{
+    hide(dec);
+    hide(run);
+    hide(code_in);
+    assert forall|z: Fix, s: MState, o: int, k: nat, n: nat| #![trigger pc(z, o), run(z.ctx, z.e, s, z.ret, z.rsp0, k, n)]
+        z.bs == bs && env_ok(z.e) && state_ok(s) && code_in(z, s.mem, s.wr) && 0 <= o && o + 15 <= bs.len() && s.rip == pc(z, o) && s.gpr[0] == SYS_EXIT_GROUP && n >= 2
+            && (dec(window(z.ctx, s), s.rip) matches Some((Instr::Syscall, l)) && o + l - 2 == e && z.ret != pc(z, o) && z.ret != pc(z, o + l)) implies {
+                let r = run(z.ctx, z.e, s, z.ret, z.rsp0, k, n);
+                r.end is Faulted && r.calls.len() == 1 && r.calls[0].0.gpr[0] == SYS_EXIT_GROUP
+            } by { lemma_stops(z, s, o, k, n); }
+}
+
+/// **Every SYSCALL in `code`**, whatever offset execution enters at: an exit_group made there is the end, or its opcode's offset is in the list.
 pub fn check_exits(code: &[u8]) -> (r: Vec<usize>)
-    ensures forall|e: int| #[trigger] sys_at(code@, e) ==> stops(code@, e) || r@.contains(e as usize),
+    ensures forall|e: int| #[trigger] sys_at(code@, e) ==> over(code@, e) || r@.contains(e as usize),
 {
     let mut r: Vec<usize> = Vec::new();
     let mut o: usize = 0;
@@ -143,6 +168,7 @@ pub fn check_exits(code: &[u8]) -> (r: Vec<usize>)
         }
         o += 1;
     }
+    proof { assert forall|e: int| #[trigger] sys_at(code@, e) implies over(code@, e) || r@.contains(e as usize) by { if stops(code@, e) { lemma_over(code@, e); } } }
     r
 }
 

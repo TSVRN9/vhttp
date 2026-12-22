@@ -58,12 +58,6 @@ pub open spec fn last_rel(rels: Seq<Rel>, i: int, at: u64, w: u8) -> bool {
 
 // ---- what a loaded image gives ----
 
-proof fn lemma_byte_of(v: int, j: int)
-    requires 0 <= v, 0 <= j,
-    ensures byte_of(v, j) == byte_of(v / 0x100, j - 1) || j == 0,
-{
-}
-
 /// The bytes of `v` are `v`, up to the width.
 proof fn lemma_le_of(m: Map<u64, u8>, a: u64, n: nat, v: int)
     requires 0 <= v, forall|j: int| 0 <= j < n ==> m[#[trigger] wrap(a + j)] == byte_of(v, j),
@@ -209,13 +203,6 @@ fn ro_x(img: &Image, a: u64) -> (r: Option<u8>)
         k += 1;
     }
     None
-}
-
-/// Two segments do not give one address two bytes.
-proof fn lemma_one_byte(img: Image, a: int, d: u8)
-    requires ro_byte(img, a, d),
-    ensures ro_byte(img, a, file_at(img, a)),
-{
 }
 
 /// The word's file bytes, low first, and that they are for good. `None` too if two segments claim the address.

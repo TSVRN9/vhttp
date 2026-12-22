@@ -38,18 +38,6 @@ pub open spec fn elem_is(ns: Seq<Node>, v: SV, t: usize, r: SV) -> bool {
     sv_in(ns, r) && forall|q: Rho| el(#[trigger] sval(ns, q, v), val(ns, q, t) as int, sval(ns, q, r))
 }
 
-proof fn lemma_elem_ext(a: Arena, b: Arena, v: SV, t: usize, r: SV)
-    requires ext(a, b), elem_is(a.ns@, v, t, r), sv_in(a.ns@, v), t < a.ns@.len(),
-    ensures elem_is(b.ns@, v, t, r),
-{
-    lemma_sval_ext(a, b, rho0(), r);
-    assert forall|q: Rho| true implies el(#[trigger] sval(b.ns@, q, v), val(b.ns@, q, t) as int, sval(b.ns@, q, r)) by {
-        lemma_sval_ext(a, b, q, v);
-        lemma_sval_ext(a, b, q, r);
-        lemma_ext_val(a, b, q, t);
-    }
-}
-
 fn as_const(a: &Arena, t: usize) -> (r: Option<u64>)
     requires a.wf(), a.has(t),
     ensures r matches Some(c) ==> forall|q: Rho| #[trigger] val(a.ns@, q, t) == c,

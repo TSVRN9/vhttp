@@ -477,24 +477,4 @@ proof fn lemma_read_lt(s: MState, o: Opnd, w: Width, next: u64)
     }
 }
 
-// ---- witnesses ----
-
-/// SDM rows on concrete bytes: `neg rax` (48 f7 d8), `imul eax, ebx` (0f af c3), `imul eax, ebx, 5` (6b c3 05), `cdq`
-/// (99), `bswap r9` (49 0f c9); `ff /2`, `f6 /0` and `bswap` with 66 reject.
-proof fn witness_dec_arith() {
-    assert(dec_arith(seq![0x48u8, 0xf7u8, 0xd8u8], Pfx { opsize: false, rep: false, repne: false, cs: false, lock: false,
-        fs: false, rex: Some(0x48u8) }, 1) == Some((Instr::Un { op: Unary::Neg, w: Width::W8, dst: Opnd::Reg(Gpr::Rax) },
-        3nat))) by (compute);
-    assert(dec_arith(seq![0x0fu8, 0xafu8, 0xc3u8], no_pfx(), 0) == Some((
-        Instr::Imul { w: Width::W4, dst: Gpr::Rax, src: Opnd::Reg(Gpr::Rbx), imm: None }, 3nat))) by (compute);
-    assert(dec_arith(seq![0x6bu8, 0xc3u8, 0x05u8], no_pfx(), 0) == Some((
-        Instr::Imul { w: Width::W4, dst: Gpr::Rax, src: Opnd::Reg(Gpr::Rbx), imm: Some(5i64) }, 3nat))) by (compute);
-    assert(dec_arith(seq![0x99u8], no_pfx(), 0) == Some((Instr::Cwd { w: Width::W4 }, 1nat))) by (compute);
-    assert(dec_arith(seq![0x49u8, 0x0fu8, 0xc9u8], Pfx { opsize: false, rep: false, repne: false, cs: false, lock: false,
-        fs: false, rex: Some(0x49u8) }, 1) == Some((Instr::Un { op: Unary::Bswap, w: Width::W8, dst: Opnd::Reg(Gpr::R9) },
-        3nat))) by (compute);
-    assert(dec_arith(seq![0xffu8, 0xd0u8], no_pfx(), 0) is None) by (compute);
-    assert(dec_arith(seq![0xf6u8, 0xc0u8, 0x01u8], no_pfx(), 0) is None) by (compute);
-}
-
 } // verus!

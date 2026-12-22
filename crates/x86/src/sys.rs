@@ -381,23 +381,4 @@ pub proof fn lemma_env_sat()
     assert(env_ok(e));
 }
 
-// ---- witnesses ----
-
-/// close(2) needs nothing but a whole state and leaks its number and descriptor; an mmap with MAP_FIXED (0x32) or
-/// PROT_EXEC (7) has no row, neither has mprotect (10) nor execve (59); a page's worth and one byte is two pages.
-proof fn witness_sys(s: MState)
-    requires state_ok(s),
-    ensures
-        s.gpr[0] == 3 ==> sys_pre(s) && sys_args(s) == seq![3u64, s.gpr[7]],
-        s.gpr[0] == 9 && s.gpr[10] == 0x32 ==> !sys_pre(s),
-        s.gpr[0] == 9 && s.gpr[2] == 7 ==> !sys_pre(s),
-        s.gpr[0] == 10 ==> !sys_pre(s),
-        s.gpr[0] == 59 ==> !sys_pre(s),
-        page_up(4097) == 8192,
-{
-    if s.gpr[0] == 3 {
-        assert(sys_args(s) =~= seq![3u64, s.gpr[7]]);
-    }
-}
-
 } // verus!

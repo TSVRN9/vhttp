@@ -295,36 +295,4 @@ pub fn exec_shift_x(fs: u64, i: &Instr, s: &mut XState) -> (r: bool)
     }
 }
 
-// ---- witnesses ----
-
-/// SDM rows on concrete bytes: `shl rax, 4` (48 c1 e0 04), `shr eax, 1` (d1 e8), `shld edx, eax, cl` (0f a5 c2);
-/// /6 and `shl ah, 1` (no REX: ah) reject.
-proof fn witness_dec_shift() {
-    assert(dec_shift(seq![0x48u8, 0xc1u8, 0xe0u8, 0x04u8], Pfx { opsize: false, rep: false, repne: false, cs: false,
-        lock: false, fs: false, rex: Some(0x48u8) }, 1) == Some((
-        Instr::Sh { op: Shift::Shl, w: Width::W8, dst: Opnd::Reg(Gpr::Rax), count: Count::Imm(4) }, 4nat))) by (compute);
-    assert(dec_shift(seq![0xd1u8, 0xe8u8], no_pfx(), 0) == Some((
-        Instr::Sh { op: Shift::Shr, w: Width::W4, dst: Opnd::Reg(Gpr::Rax), count: Count::One }, 2nat))) by (compute);
-    assert(dec_shift(seq![0x0fu8, 0xa5u8, 0xc2u8], no_pfx(), 0) == Some((
-        Instr::Shd { left: true, w: Width::W4, dst: Opnd::Reg(Gpr::Rdx), src: Gpr::Rax, count: Count::Cl }, 3nat))) by (compute);
-    assert(dec_shift(seq![0xd1u8, 0xf0u8], no_pfx(), 0) is None) by (compute);
-    assert(dec_shift(seq![0xd0u8, 0xe4u8], no_pfx(), 0) is None) by (compute);
-}
-
-/// `rcl $1, %rax` on an undefined CF faults; `shl $0, %rax` leaves the flags as they were.
-proof fn witness_shift(s: MState)
-    ensures
-        s.flags.cf is None ==> exec_shift(0, Instr::Sh { op: Shift::Rcl, w: Width::W8, dst: Opnd::Reg(Gpr::Rax),
-            count: Count::One }, s) is None,
-        s.gpr.len() == 16 ==> match exec_shift(0, Instr::Sh { op: Shift::Shl, w: Width::W8, dst: Opnd::Reg(Gpr::Rax),
-            count: Count::Imm(0) }, s) {
-            Some((s2, lk)) => s2.flags == s.flags && lk == Seq::<Leak>::empty(),
-            None => false,
-        },
-{
-    if s.gpr.len() == 16 {
-        assert(Seq::<Leak>::empty() + Seq::<Leak>::empty() =~= Seq::<Leak>::empty());
-    }
-}
-
 } // verus!

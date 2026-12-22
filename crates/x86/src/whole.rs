@@ -19,6 +19,7 @@ use crate::refine::Row;
 #[cfg(verus_keep_ghost)]
 use crate::refine::{prefix, run_at};
 use crate::rt_boot::Boot;
+use crate::rt_boot_x::check_boot;
 #[cfg(verus_keep_ghost)]
 use crate::rt_boot::{boot_fix, boot_ok, boot_ret, boot_run, booted, handed};
 use crate::state::MState;
@@ -253,6 +254,25 @@ pub proof fn theorem_whole(w: World, t: Boot, r: Row)
         let (lay, a, sl, h) = choose|lay: Layout, a: Seq<Val>, sl: Seq<Val>, h: Heap| #[trigger] main_in(w, t, r, base, fs, s2, lay, a, sl, h);
         lemma_one_start(w, t, r, base, fs, e, s, s2, tr, m, lay, a, sl, h);
     }
+}
+
+/// The check of the shipped file: start-up is right, so the claim holds of it once `main` has its row.
+pub fn check_start(img: &Image, t: &Boot) -> (ok: bool)
+    ensures ok ==> forall|w: World, r: Row| w.img == *img && #[trigger] eff_refines(w, r) && main_entered(w, *t, r) ==> #[trigger] runs_as_mir(w, *t, r),
+{
+    hide(eff_refines);
+    hide(runs_as_mir);
+    hide(main_entered);
+    hide(boot_ok);
+    let ok = check_boot(img, t);
+    proof {
+        if ok {
+            assert forall|w: World, r: Row| w.img == *img && #[trigger] eff_refines(w, r) && main_entered(w, *t, r) implies #[trigger] runs_as_mir(w, *t, r) by {
+                theorem_whole(w, *t, r);
+            }
+        }
+    }
+    ok
 }
 
 } // verus!

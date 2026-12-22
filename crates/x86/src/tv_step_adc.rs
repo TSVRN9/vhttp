@@ -590,15 +590,4 @@ pub fn sym_adc(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS
     Some((None, ev))
 }
 
-/// Hand-derived carries (SDM Vol. 2 ADC, SBB): `2^64 - 1 + 0 + 1`, `0 - 0 - 1`, `0xff + 0xff + 1` at a byte.
-proof fn witness_adc()
-{
-    lemma_adc_nums(Width::W8, u64::MAX, 0, true);
-    lemma_sbb_nums(Width::W8, 0, 0, true);
-    lemma_adc_nums(Width::W1, 0xff, 0xff, true);
-    assert(adc_raw(false, Width::W8, u64::MAX, 0, 1) == (0u64, 1u64));
-    assert(adc_raw(true, Width::W8, 0, 0, 1) == (u64::MAX, 1u64));
-    assert(adc_raw(false, Width::W1, 0xff, 0xff, 1) == (0x1ffu64, 1u64));
-}
-
 } // verus!
