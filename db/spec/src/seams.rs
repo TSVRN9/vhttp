@@ -43,6 +43,8 @@ pub enum DbError {
     Full,
     TooBig,
     Conflict,
+    /// The device is lent out for a flush, and what was asked for is not in memory. Ask again when it is back.
+    Busy,
 }
 
 /// One write as code: `Some(v)` puts, `None` deletes.
@@ -256,6 +258,19 @@ pub trait Kv: Sized {
 
     spec fn dead(&self) -> bool;
 
+    /// The device while it is out for a flush, with the batches that wait for it.
+    type Loan;
+
+    /// What is lent. Meanwhile everything said here is as when it left: the flush counts from `land` on. What is in memory can be read, and
+    /// nothing be appended.
+    spec fn lent(&self) -> Option<Self::Loan>;
+
+    /// `l` can be flushed.
+    spec fn ready(l: Self::Loan) -> bool;
+
+    /// A `flush` that worked, or did not, made `b` of `a`.
+    spec fn flushed(a: Self::Loan, b: Self::Loan, ok: bool) -> bool;
+
     /// The devices below may fail. They are the only reason for a read to.
     spec fn faulty(&self) -> bool;
 
@@ -283,7 +298,7 @@ pub trait Kv: Sized {
         ensures
             r matches Ok(None) ==> !self.view().contains_key(k@),
             r matches Ok(Some(v)) ==> self.view().contains_pair(k@, v@),
-            r is Err ==> self.faulty(),
+            r is Err ==> self.faulty() || self.lent() is Some,
     ;
 
     /// The entries with keys in `[lo, hi)`, in order.
@@ -293,7 +308,7 @@ pub trait Kv: Sized {
             !self.dead(),
         ensures
             r matches Ok(s) ==> is_scan(pairs_view(s@), self.view(), lo@, opt_view(hi)),
-            r is Err ==> self.faulty(),
+            r is Err ==> self.faulty() || self.lent() is Some,
     ;
 
     /// The most pages that a `chunk` reads: two paths from the root to a leaf.
@@ -322,7 +337,7 @@ pub trait Kv: Sized {
                     filled(c.rows@, self.view()),
                 ) >= FILL)
             },
-            r is Err ==> self.faulty(),
+            r is Err ==> self.faulty() || self.lent() is Some,
     ;
 
     /// All of `ws` or none of it. An `Err` that is not `Io` changed nothing. After `Ok` a crash returns to where it did before;
@@ -331,8 +346,10 @@ pub trait Kv: Sized {
         requires
             old(self).wf(),
             !old(self).dead(),
+            old(self).lent() is None,
         ensures
             final(self).wf(),
+            final(self).lent() is None,
             final(self).faulty() == old(self).faulty(),
             // `Full` and `TooBig` are true whatever the device does, and every other error is the device's
             r matches Err(e) ==> {
@@ -369,8 +386,61 @@ pub trait Kv: Sized {
         requires
             old(self).wf(),
             !old(self).dead(),
+            old(self).lent() is None,
         ensures
             final(self).wf(),
+            final(self).lent() is None,
+            final(self).faulty() == old(self).faulty(),
+            forall|b: Seq<Write>| #[trigger] final(self).fits(b) == old(self).fits(b),
+            final(self).spare() == old(self).spare(),
+            atomic(old(self).hist(), final(self).hist(), old(self).synced(), old(self).view()),
+            r is Ok ==> {
+                &&& !final(self).dead()
+                &&& final(self).view() == old(self).view()
+                &&& final(self).synced() == old(self).view()
+            },
+            r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
+    ;
+
+    /// `sync` in three parts, so that others can read while the drive flushes. `None`: nothing waits for one.
+    fn lend(&mut self) -> (r: Option<Self::Loan>)
+        requires
+            old(self).wf(),
+            !old(self).dead(),
+            old(self).lent() is None,
+        ensures
+            final(self).wf(),
+            !final(self).dead(),
+            final(self).faulty() == old(self).faulty(),
+            final(self).view() == old(self).view(),
+            final(self).synced() == old(self).synced(),
+            final(self).hist() == old(self).hist(),
+            final(self).spare() == old(self).spare(),
+            forall|b: Seq<Write>| #[trigger] final(self).fits(b) == old(self).fits(b),
+            final(self).lent() == r,
+            r matches Some(l) ==> Self::ready(l),
+            r is None ==> final(self).synced() == final(self).view(),
+    ;
+
+    fn flush(l: &mut Self::Loan) -> (r: Result<(), DbError>)
+        requires
+            Self::ready(*old(l)),
+        ensures
+            Self::flushed(*old(l), *final(l), r is Ok),
+            r matches Err(e) ==> e is Io,
+    ;
+
+    /// What `sync` promises, from here.
+    fn land(&mut self, l: Self::Loan, r: Result<(), DbError>, from: Ghost<Self::Loan>)
+        requires
+            old(self).wf(),
+            old(self).lent() == Some(from@),
+            Self::flushed(from@, l, r is Ok),
+            r matches Err(e) ==> e is Io,
+        ensures
+            !old(self).dead(),
+            final(self).wf(),
+            final(self).lent() is None,
             final(self).faulty() == old(self).faulty(),
             forall|b: Seq<Write>| #[trigger] final(self).fits(b) == old(self).fits(b),
             final(self).spare() == old(self).spare(),

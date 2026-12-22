@@ -148,6 +148,7 @@ fn free_list<D: Disk>(vol: &Vol<D>, m: &Meta) -> (r: Result<Option<(Ghost<Seq<u6
     requires
         vol.inv(),
         !vol.dead(),
+        vol.lent() is None,
         1 <= m.hwm <= vol.pgs().len(),
         vol.pgs().len() <= usize::MAX,
         stored_to(vol.pgs(), m.hwm as int),
@@ -183,6 +184,7 @@ fn free_list<D: Disk>(vol: &Vol<D>, m: &Meta) -> (r: Result<Option<(Ghost<Seq<u6
         invariant
             vol.inv(),
             !vol.dead(),
+            vol.lent() is None,
             w == vol.pgs(),
             m.hwm <= w.len() <= usize::MAX,
             stored_to(w, m.hwm as int),
@@ -238,7 +240,9 @@ pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>
         old(vol).inv(),
         !old(vol).dead(),
         old(vol).idle(),
+        old(vol).lent() is None,
     ensures
+        final(vol).lent() is None,
         final(vol).inv(),
         final(vol).faulty() == old(vol).faulty(),
         steps(old(vol).dev(), final(vol).dev(), any()),
