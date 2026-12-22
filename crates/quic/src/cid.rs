@@ -1790,6 +1790,11 @@ impl PeerCids {
                     s,
                 ),
     {
+        // The steps' ensures and `lemma_skip_membership` say all that is needed of these.
+        hide(PeerCids::wf_parts);
+        hide(peer_has_seq);
+        hide(peer_has_cid);
+        hide(peer_used);
         let ghost e0 = self.active@;
         let ghost cur0 = self.current;
         let ghost w = choose|w: int| 0 <= w < e0.len() && same_at(#[trigger] e0[w], seq, c, t);
@@ -1811,7 +1816,8 @@ impl PeerCids {
             assert(peer_has_seq(e3, cur0) <==> peer_has_seq(e1, cur0));
             assert forall|s: u64|
                 peer_used(e0, s) && peer_has_seq(e3, s) implies peer_used(e3, s) by {
-                assert(peer_has_seq(e0, s));
+                assert(peer_has_seq(e1, s));
+                assert(peer_used(e1, s));
             }
         }
     }
