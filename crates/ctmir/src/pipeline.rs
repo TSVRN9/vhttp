@@ -9,7 +9,8 @@
 //! - **Cost** (`cost_mir`): a `bounded <path> deg=<d> steps <= <text>` line means every completed
 //!   run of the root on well-typed arguments takes at most `p` steps at its entry frame, `<text>`
 //!   being `poly_text_spec(p)` (`theorem_cost` carried by `theorem_sim` and
-//!   `lemma_entry_premises`).
+//!   `lemma_entry_premises`), and every run on more fuel than that returns or panics (`total_mir`,
+//!   `crate::total`).
 use crate::json::{bytes_eq, parse};
 #[cfg(verus_keep_ghost)]
 use crate::json_inj::jeq;
@@ -103,6 +104,20 @@ pub open spec fn cost_mir(m: MirCrate, cp: CallPolicy, i: nat, b: Poly) -> bool 
     forall|args: Seq<Val>, slots: Seq<Val>, fuel: nat| #![trigger mir_run_fn(m, cp, i, mir_entry(m, i, args, slots), fuel)]
         wt_args(m, i, args, slots) ==>
             (mir_run_fn(m, cp, i, mir_entry(m, i, args, slots), fuel) matches Some((f, t, n)) ==> n <= poly_val(mir_entry(m, i, args, slots), b))
+}
+
+/// **Termination over MIR**: a run of `insts[i]` on well-typed arguments, on more fuel than `b`'s value at its entry
+/// frame, returns or panics (`Out::Panic`, which includes stuck states): it neither runs out of fuel nor leaves the
+/// subset, so `cost_mir` is not vacuous for want of a completed run except by a panic.
+pub open spec fn total_mir(m: MirCrate, cp: CallPolicy, i: nat, b: Poly) -> bool {
+    forall|args: Seq<Val>, slots: Seq<Val>, fuel: nat| wt_args(m, i, args, slots) && poly_val(mir_entry(m, i, args, slots), b) < fuel
+        ==> #[trigger] run_ends(m, cp, i, args, slots, fuel)
+}
+
+/// The run of `insts[i]` from its entry frame at `fuel` returns or panics.
+pub open spec fn run_ends(m: MirCrate, cp: CallPolicy, i: nat, args: Seq<Val>, slots: Seq<Val>, fuel: nat) -> bool {
+    let o = mir_run(m, cp, i, mir_entry(m, i, args, slots), fuel);
+    o is Done || o is Panic
 }
 
 /// **Relative cost over MIR** (design §6.3, Task 16 F2): every completed run of `insts[i]` on well-typed arguments takes
@@ -281,10 +296,10 @@ pub open spec fn secrets_in(dec: Option<Option<Seq<bool>>>, lab: Seq<bool>) -> b
 
 /// What a `bounded ..` line claims: it is `bounded <path> deg=<d> steps <= <text>` for a root
 /// `insts[i]` and a bound `b` with `<text> == poly_text_spec(b)` in the root's parameter names,
-/// `<d> == deg_spec(b)`, and the cost theorem holds.
+/// `<d> == deg_spec(b)`, and the cost and termination theorems hold.
 pub open spec fn bounded_ok(m: MirCrate, pol: Policy, l: Seq<u8>) -> bool {
     exists|path: Seq<u8>, i: nat, b: Poly| #![trigger root_of(m, path, i), cost_mir(m, cpol(pol), i, b)]
-        root_of(m, path, i) && inst_body(m, i) is Some && cost_mir(m, cpol(pol), i, b)
+        root_of(m, path, i) && inst_body(m, i) is Some && cost_mir(m, cpol(pol), i, b) && total_mir(m, cpol(pol), i, b)
         && l == bounded_line(path, deg_spec(b), poly_text_spec(b, pnames(inst_body(m, i)->Some_0)))
 }
 
@@ -615,16 +630,25 @@ proof fn lemma_cost_run(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Program, 
         theorem_sim(m, pol, root, p, infos, 0, args, slots, fuel);
         lemma_entry_premises(m, pol, root, p, infos, 0, args, slots);
         ctcore::cost::theorem_cost(p, ls, certs, sums, 0, args, slots, fuel, b);
-        let rs = choose|rs: Seq<Seq<bool>>| lowers_rs(m, pol, root, p, infos, rs);
-        lemma_entry(m, pol, ords(infos), i, p, 0, rs[0], args, slots);
-        let fm = mir_entry(m, i, args, slots);
-        let fc = ctcore::sem::init_entry(p, 0, args, slots);
-        let bm = inst_body(m, i)->Some_0;
-        assert forall|x: nat| #[trigger] nth(fm.locals, x) == nth(fc.locals, x) by {
-            if x < fm.locals.len() { assert(fm.locals[x as int] == fc.locals[x as int]); }
-        }
-        lemma_monos_same(fm, fc, b.monos@);
+        lemma_entry_poly(m, pol, root, p, infos, b, args, slots);
     }
+}
+
+/// `b`'s value at the root's MIR entry frame is its value at core's.
+pub proof fn lemma_entry_poly(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Program, infos: Seq<FnInfo>, b: Poly, args: Seq<Val>, slots: Seq<Val>)
+    requires lowers(m, pol, root, p, infos), wt_args(m, infos[0].inst as nat, args, slots),
+    ensures poly_val(mir_entry(m, infos[0].inst as nat, args, slots), b) == poly_val(ctcore::sem::init_entry(p, 0, args, slots), b),
+{
+    let i = infos[0].inst as nat;
+    let rs = choose|rs: Seq<Seq<bool>>| lowers_rs(m, pol, root, p, infos, rs);
+    lemma_entry(m, pol, ords(infos), i, p, 0, rs[0], args, slots);
+    let fm = mir_entry(m, i, args, slots);
+    let fc = ctcore::sem::init_entry(p, 0, args, slots);
+    let bm = inst_body(m, i)->Some_0;
+    assert forall|x: nat| #[trigger] nth(fm.locals, x) == nth(fc.locals, x) by {
+        if x < fm.locals.len() { assert(fm.locals[x as int] == fc.locals[x as int]); }
+    }
+    lemma_monos_same(fm, fc, b.monos@);
 }
 
 // ------------------------------------------------------------------ the report's lines, exec
@@ -1420,6 +1444,7 @@ fn cost_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mut
             proof {
                 lemma_root_claim(*m, *pol, r@, p, infos@, _ls@);
                 theorem_cost_mir(*m, *pol, r@, p, infos@, _ls@, _certs@, sums@, *poly);
+                crate::total::theorem_total_mir(*m, *pol, r@, p, infos@, _ls@, _certs@, sums@, *poly);
             }
             let ghost i = infos@[0].inst as nat;
             let mut l = Vec::new();
@@ -1443,6 +1468,7 @@ fn cost_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mut
                 assert(l@.subrange(0, 8) =~= b"bounded "@);
                 assert(line_kind(l@));
                 assert(l@.drop_last() =~= body);
+                assert(cost_mir(*m, cpol(*pol), i, *poly) && total_mir(*m, cpol(*pol), i, *poly));
                 assert(bounded_ok(*m, *pol, l@));
                 lemma_acc_mono(*m, *pol, acc@, l);
             }

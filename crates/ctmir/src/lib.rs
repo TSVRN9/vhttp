@@ -70,3 +70,4 @@ pub mod declass;
 pub mod schema_fun;
 // fuel monotonicity of `sem` (phase cl-fuelmono), last for the same reason
 pub mod fuel;
+pub mod total;
