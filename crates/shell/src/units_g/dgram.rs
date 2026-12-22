@@ -17,6 +17,8 @@ use crate::units::*;
 use super::draw::*;
 #[allow(unused_imports)]
 use super::routes::*;
+#[cfg(verus_keep_ghost)]
+use super::tail_view::lemma_slot_hs;
 use byteq::budget::Budget;
 use quic::api::route::RouteApi;
 #[cfg(verus_keep_ghost)]
@@ -211,6 +213,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost ks = rand_ranges(rand_of(rnd@));
         proof {
             assert(receive_step(q0, d@, p as u64, now, qs_rand(rr), g.q.view(), ev@));
+            quictls::api::lemma_hs_dl(q0, g.q.view());
+            lemma_slot_hs(v0, cc, g.q.view());
             assert(tail_pre::<S>(v0.route, cc, g.q.view(), ks)) by {
                 assert(q0 == v0.slots[cc].q);
                 S::lemma_routed(q0, g.q.view(), arbitrary(), d@, p as u64, now, qs_rand(rr), arbitrary(), ev@,
@@ -489,6 +493,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 proof {
                     S::lemma_paths(g.q.view(), g.q.view(), 0);
                     assert(accepted_ok(d@, 0, now, qs_rand(rr), self.tp, Some(g.q.view()), ev@));
+                    quictls::api::lemma_hs_dl(g.q.view(), g.q.view());
                     assert(addrs_ok(g.addrs, sl.addrs));
                     assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
                     assert(!handshakes(v0).contains(cc));
@@ -603,6 +608,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             S::lemma_paths(q0, g.q.view(), 0);
             g.q.lemma_wf();
             assert(quic::h3_server_api::h3s_held_ok(g.q.view().h3s));
+            quictls::api::lemma_hs_dl(q0, g.q.view());
+            lemma_slot_hs(v0, cc, g.q.view());
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(recv.take(v0.hist.len() as int) =~= v0.hist);
             assert(slot_ok(a.slots@[c as int]->Some_0, s0));
