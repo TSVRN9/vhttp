@@ -327,6 +327,25 @@ pub proof fn lemma_sort_cost_up(a: nat, b: nat)
 }
 
 /// Sorting the halves and merging them.
+/// Two sorts are no more than one of all the rows.
+pub proof fn lemma_sort_cost_add(a: nat, b: nat)
+    ensures
+        sort_cost(a) + sort_cost(b) <= sort_cost(a + b),
+{
+    lemma_lg_up(a, a + b);
+    lemma_lg_up(b, a + b);
+    let l = lg(a + b);
+    assert(a * lg(a) <= a * l) by (nonlinear_arith)
+        requires
+            lg(a) <= l,
+    ;
+    assert(b * lg(b) <= b * l) by (nonlinear_arith)
+        requires
+            lg(b) <= l,
+    ;
+    assert(a * l + b * l == (a + b) * l) by (nonlinear_arith);
+}
+
 proof fn lemma_sort_halves(n: nat)
     requires
         n > 1,

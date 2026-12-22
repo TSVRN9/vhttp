@@ -102,10 +102,10 @@ def select():
         return f"SELECT x.a, b, y.a AS k, d, {num(c)} FROM t x JOIN u AS y ON {cond(c, ['c'], 1)}{w}", False
     if k == 2:
         c = ["t.a", "b", "u.a", "d"]
-        return f"SELECT COUNT(*), COUNT(b), SUM({num(c, 1)}), MIN(c), MAX(d) FROM t, u{where(c, ['c'])}", True
+        return f"SELECT COUNT(*), COUNT(b), COUNT(DISTINCT d), SUM({num(c, 1)}), MIN(c), MAX(d) FROM t, u{where(c, ['c'])}", True
     if k == 3:
-        h = f" HAVING {rnd.choice(['COUNT(*) > 1', 'SUM(a) < 5', 'MIN(a) >= 0', 'b IS NOT NULL'])}" if rnd.random() < 0.6 else ""
-        return f"SELECT b, COUNT(*) AS n, SUM(a + 1) FROM t{where(['a', 'b'], ['c'])} GROUP BY b{h} ORDER BY n DESC, b{lim}", True
+        h = f" HAVING {rnd.choice(['COUNT(*) > 1', 'SUM(a) < 5', 'COUNT(DISTINCT c) > 1', 'MIN(a) >= 0', 'b IS NOT NULL'])}" if rnd.random() < 0.6 else ""
+        return f"SELECT b, COUNT(*) AS n, SUM(a + 1), COUNT(DISTINCT c) FROM t{where(['a', 'b'], ['c'])} GROUP BY b{h} ORDER BY n DESC, b{lim}", True
     if k > 5:
         c = ["x.a", "x.b", "y.a", "d"]
         on = rnd.choice(["y.a = x.b", "y.a = x.a", cond(c, ["x.c"], 1)])

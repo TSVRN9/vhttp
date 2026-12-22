@@ -124,7 +124,7 @@ spec fn opener(w: Wrap) -> Seq<STok> {
         Wrap::Paren => k(K::LParen),
         Wrap::Not => k(K::Not),
         Wrap::Neg => k(K::Minus),
-        Wrap::Agg(f) => seq![Tok::K(agg_tok(f)), Tok::K(K::LParen)],
+        Wrap::Agg(f) => y_agg(f),
         Wrap::Case(s) => if s { k(K::Case) } else { seq![Tok::K(K::Case), Tok::K(K::When)] },
         Wrap::Call(f) => seq![Tok::Id(f), Tok::K(K::LParen)],
     }
@@ -141,7 +141,11 @@ spec fn wrap_at(s: Seq<STok>) -> Option<Wrap> {
     } else if starts(s, K::Case) {
         Some(Wrap::Case(!starts(s.skip(1), K::When)))
     } else if s.len() > 0 && tok_agg(s[0]) is Some && starts(s.skip(1), K::LParen) && !is_count_star(s) {
-        Some(Wrap::Agg(tok_agg(s[0])->0))
+        Some(Wrap::Agg(if s[0] == Tok::<Name>::K(K::Count) && starts(s.skip(2), K::Distinct) {
+            AggFn::CountDistinct
+        } else {
+            tok_agg(s[0])->0
+        }))
     } else if s.len() > 0 && s[0] is Id && starts(s.skip(1), K::LParen) {
         Some(Wrap::Call(s[0]->Id_0))
     } else {
@@ -928,6 +932,7 @@ proof fn lemma_c_wrap(min: int, d: nat, w: Wrap, x: SExpr, r: Seq<STok>)
     assert((k(closer(w)) + r).skip(1) =~= r);
     assert(forall|i: int| 0 <= i < o.len() ==> s[i] == o[i]);
     assert(s.skip(1)[0] == s[1]);
+    assert(s.len() > 2 ==> s.skip(2)[0] == s[2]);
     assert(s[o.len() as int] == y_expr(x)[0]);
     assert(wrap_at(s) == Some(w));
     u_full(min, d, s);
@@ -1472,6 +1477,9 @@ fn wrap_at_exec(t: &Vec<Token>, i: usize) -> (r: Option<(W, usize)>)
         return if is_count_star_exec(t, i) {
             None
         } else {
+            if at(t, i, K::Count) && at(t, i + 2, K::Distinct) {
+                return Some((W::Agg(AggFn::CountDistinct), 3));
+            }
             Some((W::Agg(f), 2))
         };
     }

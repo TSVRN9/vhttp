@@ -12,7 +12,7 @@ used by ORDER BY, MIN/MAX, GROUP BY and primary keys. Comparison operators in ex
 ## Statements
 
 `CREATE TABLE` (with `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `DEFAULT`), `DROP TABLE`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `LEFT [OUTER] JOIN .. ON`, `WHERE`,
-`GROUP BY`, `HAVING`, `COUNT/SUM/MIN/MAX`, `ORDER BY`, `LIMIT .. OFFSET`; expressions have `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE`,
+`GROUP BY`, `HAVING`, `COUNT/SUM/MIN/MAX`, `COUNT(DISTINCT x)`, `ORDER BY`, `LIMIT .. OFFSET`; expressions have `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE`,
 `CASE` in both forms, `SELECT DISTINCT`, `COALESCE`, `ABS`, `LENGTH`, `LOWER`, `UPPER`; parameters are `$1`, `$2`, ... The grammar is a printer
 (`y_*`: the tokens a tree stands for) with conditions (`wf_*`: precedence, nesting at most 200). `parse` finds the tree of a
 text or shows there is none, and no text has two (`lemma_unambiguous`).
@@ -115,7 +115,7 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
 | INSERT of `r` rows | `1 + r + 3rk` | `2r(1 + k)` | | `r` |
 | scan of a table by the primary key, `w` rows in range | `w + 1` | | | 1 |
 | the same by an index, `e` entries in range | `e + 1 + w` | | `w lg(w)` | `e + 1` |
-| SELECT | 1 for each table, and the scans | | the scans' and the sorts' | the scans' and `2h`; `3h` if it groups |
+| SELECT | 1 for each table, and the scans | | the scans' and the sorts' | the scans' and `2h`; `3h` if it groups, `4h` with a `COUNT(DISTINCT)` |
 | UPDATE | `1 + scan + h + 5hk` | `4h(1 + k)` | the scan's | the scan's and `2h` |
 | DELETE | `1 + scan + hk` | `h(1 + k)` | the scan's | the scan's and `2h` |
 
@@ -130,7 +130,7 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
   the rows so far and those the step makes are both in memory (`cost::steps_cost`); without a LEFT JOIN no product is ever held.
   `cost::lemma_mates_most`: a step over `n` rows and a table of `m` reads at most `n (2m + 1)`.
 - **A sort** is a merge sort, at most `n lg(n)` comparisons (`sort::sort_cost`), of the `h` rows that are left. GROUP BY sorts them, then
-  compares neighbours (`n` more), DISTINCT does the same with the result rows, then ORDER BY sorts the groups. ORDER BY does not use the order of an index, and with a LIMIT it still sorts
+  compares neighbours (`n` more), each `COUNT(DISTINCT x)` sorts a copy of its column group by group (`agg::aggs_cost`: at most `n lg(n) + n` more), DISTINCT groups the result rows, then ORDER BY sorts the groups. ORDER BY does not use the order of an index, and with a LIMIT it still sorts
   all.
 - The factor 2 of INSERT and 4 of UPDATE are for a statement that fails late and undoes its writes.
 
@@ -141,5 +141,5 @@ which is quadratic in the number of columns (at most 1000) and tables (at most 6
 
 ## Not in it
 
-`CHECK`, foreign keys, `ALTER`, subqueries, `RIGHT` and `FULL JOIN`, `UNION`, `COUNT(DISTINCT)`, `AVG`,
+`CHECK`, foreign keys, `ALTER`, subqueries, `RIGHT` and `FULL JOIN`, `UNION`, `SUM(DISTINCT)`, `AVG`,
 other functions, floating point, dates. Limits: an expression tree of height 200, so about as many items in one IN list, 1000 columns, 64 tables in a FROM clause, 64 bytes in the name of a table or index.

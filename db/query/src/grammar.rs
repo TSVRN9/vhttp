@@ -70,6 +70,16 @@ pub open spec fn agg_tok(f: AggFn) -> K {
         AggFn::Sum => K::Sum,
         AggFn::Min => K::Min,
         AggFn::Max => K::Max,
+        AggFn::CountDistinct => K::Count,
+    }
+}
+
+/// The tokens of an aggregate before its argument.
+pub open spec fn y_agg(f: AggFn) -> Seq<STok> {
+    if f == AggFn::CountDistinct {
+        seq![Tok::K(K::Count), Tok::K(K::LParen), Tok::K(K::Distinct)]
+    } else {
+        seq![Tok::K(agg_tok(f)), Tok::K(K::LParen)]
     }
 }
 
@@ -111,7 +121,7 @@ pub open spec fn y_expr(e: SExpr) -> Seq<STok>
         Expr::Case(s, x) => (if s { k(K::Case) } else { seq![Tok::K(K::Case), Tok::K(K::When)] }) + y_expr(*x) + k(K::End),
         Expr::Call(f, x) => seq![Tok::Id(f), Tok::K(K::LParen)] + y_expr(*x) + k(K::RParen),
         Expr::CountStar => seq![Tok::K(K::Count), Tok::K(K::LParen), Tok::K(K::Star), Tok::K(K::RParen)],
-        Expr::Agg(f, x) => seq![Tok::K(agg_tok(f)), Tok::K(K::LParen)] + y_expr(*x) + k(K::RParen),
+        Expr::Agg(f, x) => y_agg(f) + y_expr(*x) + k(K::RParen),
     }
 }
 

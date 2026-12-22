@@ -667,6 +667,21 @@ pub open spec fn best(vs: Seq<SVal>, want: Ordering) -> SVal
     }
 }
 
+/// How many different values there are, NULL left out: each counts where it comes first.
+pub open spec fn count_distinct(vs: Seq<SVal>) -> nat
+    decreases vs.len(),
+{
+    if vs.len() == 0 {
+        0
+    } else {
+        count_distinct(vs.drop_last()) + if vs.last() is Null || vs.drop_last().contains(vs.last()) {
+            0nat
+        } else {
+            1
+        }
+    }
+}
+
 /// SUM, MIN and MAX of no value but NULLs are NULL; COUNT is 0. SUM fails only when the total itself does not fit.
 pub open spec fn aggregate(f: AggFn, vs: Seq<SVal>) -> Res<SVal> {
     match f {
@@ -678,6 +693,7 @@ pub open spec fn aggregate(f: AggFn, vs: Seq<SVal>) -> Res<SVal> {
         },
         AggFn::Min => Ok(best(vs, Ordering::Less)),
         AggFn::Max => Ok(best(vs, Ordering::Greater)),
+        AggFn::CountDistinct => in_i64(count_distinct(vs) as int),
     }
 }
 
@@ -985,7 +1001,7 @@ pub open spec fn case_of(b: SExpr) -> SExpr
 
 pub open spec fn agg_ty(f: AggFn, arg: OTy) -> Res<OTy> {
     match f {
-        AggFn::Count => Ok(Some(Ty::Int)),
+        AggFn::Count | AggFn::CountDistinct => Ok(Some(Ty::Int)),
         AggFn::Sum => if fits(arg, Ty::Int) {
             Ok(Some(Ty::Int))
         } else {

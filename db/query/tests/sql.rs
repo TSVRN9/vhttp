@@ -301,6 +301,18 @@ fn comparisons_that_are_no_operator() {
 }
 
 #[test]
+fn count_distinct() {
+    let mut db = Db::new(&[]);
+    db.rows("CREATE TABLE d (id INT PRIMARY KEY, g INT, s TEXT)");
+    assert_eq!(db.rows("SELECT COUNT(DISTINCT s), COUNT(s) FROM d"), "0,0");
+    db.rows("INSERT INTO d VALUES (1, 1, 'a'), (2, 1, 'a'), (3, 1, NULL), (4, 2, 'b'), (5, 2, 'a'), (6, 3, NULL)");
+    assert_eq!(db.rows("SELECT COUNT(DISTINCT s), COUNT(s), COUNT(*), count(distinct g + 1) FROM d"), "2,4,6,3");
+    assert_eq!(db.rows("SELECT g, COUNT(DISTINCT s) FROM d GROUP BY g ORDER BY g"), "1,1;2,2;3,0");
+    assert_eq!(db.rows("SELECT g FROM d GROUP BY g HAVING COUNT(DISTINCT s) > 1"), "2");
+    assert_eq!(db.err("SELECT SUM(DISTINCT g) FROM d"), "syntax");
+}
+
+#[test]
 fn default() {
     let mut db = Db::new(&[]);
     db.rows("CREATE TABLE d (id INT PRIMARY KEY, n INT NOT NULL DEFAULT -1, s TEXT DEFAULT 'x' NOT NULL, b BOOL DEFAULT TRUE, z INT DEFAULT NULL UNIQUE)");

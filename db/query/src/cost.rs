@@ -67,13 +67,17 @@ pub proof fn lemma_end_cost_up(q: SQuery, a: nat, b: nat)
     lemma_group_cost_up(a, b, q.out.len() as int);
 }
 
+pub open spec fn fns_of(aggs: Seq<SAgg>) -> Seq<AggFn> {
+    aggs.map_values(|a: SAgg| a.f)
+}
+
 /// The comparisons after the first pass gave `n` rows.
 pub open spec fn end_cmps(q: SQuery, n: nat) -> nat {
     match q.group {
         None => distinct_cost(q, n) + sort_cost(n),
-        Some((g, _)) => {
+        Some((g, aggs)) => {
             let k = group_most(n, g.len() as int);
-            group_cost(n, g.len() as int) + distinct_cost(q, k) + sort_cost(k)
+            group_cost(n, g.len() as int) + aggs_cost(fns_of(aggs), n) + distinct_cost(q, k) + sort_cost(k)
         },
     }
 }
@@ -82,7 +86,7 @@ pub open spec fn end_cmps(q: SQuery, n: nat) -> nat {
 pub open spec fn end_peak(q: SQuery, n: nat) -> nat {
     match q.group {
         None => n,
-        Some((g, _)) => 2 * group_most(n, g.len() as int),
+        Some((g, aggs)) => aggs_held(fns_of(aggs), n) + 2 * group_most(n, g.len() as int),
     }
 }
 

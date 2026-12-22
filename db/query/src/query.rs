@@ -189,9 +189,9 @@ fn run_groups<M: OrderedMap>(m: &mut Meter<M>, src: Vec<Row>, ng: usize, fns: &V
             let (w0, w1, n, k) = (old(m).work(), final(m).work(), src@.len(), group_most(src@.len(), ng as int));
             &&& w1.reads == w0.reads
             &&& w1.writes == w0.writes
-            &&& w0.cmps <= w1.cmps <= w0.cmps + group_cost(n, ng as int)
+            &&& w0.cmps <= w1.cmps <= w0.cmps + group_cost(n, ng as int) + aggs_cost(fns@, n)
             &&& w1.held == w0.held - n + if r is Ok { r->Ok_0@.len() } else { 0 }
-            &&& w0.peak <= w1.peak <= most(w0.peak, (w0.held + 2 * k) as nat)
+            &&& w0.peak <= w1.peak <= most(w0.peak, (w0.held + aggs_held(fns@, n) + 2 * k) as nat)
             &&& r matches Ok(v) ==> v@.len() <= k
         }),
         ({
@@ -209,8 +209,10 @@ fn run_groups<M: OrderedMap>(m: &mut Meter<M>, src: Vec<Row>, ng: usize, fns: &V
     let mut c = Tally::new();
     let ghost n = src@.len();
     let ghost k = group_most(n, ng as int);
-    m.hold(Ghost(k));  // the groups
+    let ghost x = aggs_held(fns@, n);
+    m.hold(Ghost(k + x));  // the groups, and the copies that COUNT(DISTINCT) sorts
     let gs = group_rows_exec(&mut c, src, ng, fns);
+    m.free(Ghost(x));
     m.compared(Ghost(c.n()));
     m.free(Ghost(n));
     let r = match gs {
@@ -245,6 +247,7 @@ fn distinct_exec(c: &mut Tally, rs: Vec<Row>, distinct: bool, w: usize) -> (r: R
     if distinct && w > 0 {
         let none: Vec<AggFn> = Vec::new();
         assert(none@ =~= Seq::empty());
+        assert(aggs_cost(none@, rs@.len()) == 0);
         group_rows_exec(c, rs, w, &none)
     } else {
         Ok(rs)
@@ -365,7 +368,7 @@ pub open spec fn group_as(group: Option<(usize, Vec<AggFn>)>, last: SStage, q: S
         (None, None) => true,
         (Some((ng, fns)), Some((g, aggs))) => {
             &&& ng == g.len()
-            &&& fns@ == aggs.map_values(|a: SAgg| a.f)
+            &&& fns@ == fns_of(aggs)
             &&& last == (SStage { pred: q.having, out: q.out, cap: cap_of(q) })
         },
         _ => false,

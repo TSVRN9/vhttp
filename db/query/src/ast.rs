@@ -56,6 +56,8 @@ pub enum BinOp {
 #[derive(PartialEq, Eq, Structural, Clone, Copy)]
 pub enum AggFn {
     Count, Sum, Min, Max,
+    /// `COUNT(DISTINCT x)`
+    CountDistinct,
 }
 
 pub enum Expr<T> {
