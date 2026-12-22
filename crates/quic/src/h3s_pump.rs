@@ -1878,6 +1878,33 @@ proof fn lemma_feed_cost(rest: Seq<SpecStreamEvent>, k: int)
     assert(rest.take(rest.len() as int) =~= rest);
 }
 
+/// `feed_all`'s record of h3 over event `k` (split from `feed_all` for the rlimit): the calls so far, then this one.
+proof fn lemma_fed_next(h0: SpecH3, rest: Seq<SpecStreamEvent>, k: int, hm: SpecH3, h1: SpecH3)
+    requires
+        0 <= k < rest.len(),
+        v_fed(h0, rest.take(k), hm),
+        exists|o0: Seq<Output>, o1: Seq<Output>| #[trigger] v_one_call(hm, h1, rest[k], o0, o1),
+    ensures
+        v_fed(h0, rest.take(k + 1), h1),
+{
+    assert(rest.take(k + 1) =~= rest.take(k).push(rest[k]));
+    let (o0, o1) = choose|o0: Seq<Output>, o1: Seq<Output>| #[trigger] v_one_call(hm, h1, rest[k], o0, o1);
+    crate::h3_server_compose::lemma_h3s_fed_push(h0, rest.take(k), hm, rest[k], h1, o0, o1);
+}
+
+/// `feed_all`'s record of the queue over one event: the steps so far, then this event's.
+proof fn lemma_path_next(a: Seq<SpecPending>, b: Seq<SpecPending>, c: Seq<SpecPending>, p: Seq<Seq<SpecPending>>) -> (r: Seq<Seq<SpecPending>>)
+    requires
+        pq_path(a, b, p),
+        exists|pe: Seq<Seq<SpecPending>>| #[trigger] pq_path(b, c, pe),
+    ensures
+        pq_path(a, c, r),
+{
+    let pe = choose|pe: Seq<Seq<SpecPending>>| #[trigger] pq_path(b, c, pe);
+    lemma_path_cat(a, b, c, p, pe);
+    p + pe.skip(1)
+}
+
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// Feeds `evs` (the events `poll_stream_events` took, `rest` their views), in order: each to h3 (`feed_event`), and
     /// after a terminal event h3 no longer tracks, its stream's release (the transport credits the slot once both parts
@@ -2002,13 +2029,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             proof {
                 lemma_pump_kept_trans(self.conn.view(), c0, old(self).conn.view());
                 lemma_app_trans(a0, a1, app@);
-                assert(rest.take(k as int + 1) =~= rest.take(k as int).push(rest[k as int]));
-                let hm = h_cur;
-                let (o0, o1) = choose|o0: Seq<Output>, o1: Seq<Output>|
-                    #[trigger] v_one_call(hm, self.h3.view(), rest[k as int], o0, o1);
-                crate::h3_server_compose::lemma_h3s_fed_push(
-                    h_start, rest.take(k as int), hm, rest[k as int], self.h3.view(), o0, o1,
-                );
+                lemma_fed_next(h_start, rest, k as int, h_cur, self.h3.view());
             }
             let ghost h_new = self.h3.view();
             let ghost bq = b.n();
@@ -2020,9 +2041,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 assert(bq >= 0x4_A600);
             }
             proof {
-                let pe = choose|pe: Seq<Seq<SpecPending>>| #[trigger] pq_path(p_cur, self.pend.view(), pe);
-                lemma_path_cat(old(self).pend.view(), p_cur, self.pend.view(), path, pe);
-                path = path + pe.skip(1);
+                path = lemma_path_next(old(self).pend.view(), p_cur, self.pend.view(), path);
             }
             let ghost c_mid = self.conn.view();
             proof {
