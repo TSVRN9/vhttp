@@ -231,8 +231,8 @@ pub open spec fn frame_in_datagram(d: SpecOutDatagram, f: SpecFrame) -> bool {
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
-//# The HANDSHAKE_DONE frame MUST be retransmitted until it is
-//# acknowledged.
+//# *  The HANDSHAKE_DONE frame MUST be retransmitted until it is
+//#    acknowledged.
 /// What a report of an acknowledged or lost record does to HANDSHAKE_DONE's state: an owed frame stays owed unless a copy
 /// of it was acknowledged, a sent one is sent, lost (owed again) or acknowledged, an acknowledged one stays so.
 pub open spec fn done_kept(o: HsDone, c: HsDone) -> bool {
