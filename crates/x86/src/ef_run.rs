@@ -81,15 +81,23 @@ proof fn lemma_sys_io(e: EEnv, mem: Mem, io: Io, vs: Seq<EV>)
     hide(ctmir::sem_eff_sys::ret_ok);
     hide(ctmir::sem_eff_sys::write_outs);
     hide(ctmir::sem_eff_sys::total);
+    hide(ctmir::sem_eff_sys::map_ok);
     hide(num_arg);
     hide(prefix);
     assert forall|x: (IoCall, IoRet)| prefix(io, #[trigger] io.push(x)) by { reveal(prefix); lemma_prefix_push(io, x); }
+    assert(prefix(io, io)) by { reveal(prefix); lemma_prefix_refl(io); }
 }
 
 /// A call without a body makes one exchange at most.
+#[verifier::spinoff_prover]
 proof fn lemma_leaf_io(m: MirCrate, e: EEnv, mem: Mem, io: Io, l: Leaf, g: Option<GenericArgs>, vs: Seq<EV>, rt: Ty)
     ensures io_kept(io, leaf(m, e, mem, io, l, g, vs, rt)),
 {
+    hide(ctmir::sem_eff_ty::szal);
+    hide(ctmir::sem_eff_ev::dsz);
+    hide(ctmir::sem_eff_ty::tnorm);
+    hide(ctmir::sem_eff_ev::split_ptr);
+    hide(enc);
     hide(ptr_leaf);
     hide(heap_leaf);
     hide(ctmir::sem_eff_sys::sys_leaf);

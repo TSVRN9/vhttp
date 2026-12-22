@@ -17,6 +17,8 @@ use crate::decode::dec;
 use crate::eff::{call_in, io_in, io_of};
 use crate::eff::{Io, MirEnv};
 #[cfg(verus_keep_ghost)]
+use crate::ef_sim::{simulated, theorem_main as theorem_sim_main};
+#[cfg(verus_keep_ghost)]
 use crate::eff_abi::{EffRow, Known};
 #[cfg(verus_keep_ghost)]
 use crate::eff_whole::{main_row, theorem_main};
@@ -455,10 +457,11 @@ proof fn lemma_started_sat(img: Image, t: Boot, stk: nat)
     assert(started(img, t, stk, x));
 }
 
-/// What start-up proved right gives of the file `img`: the claim, once `rt_start` has its row; so too from a row with effects (`eff_whole`); exactly, if the
+/// What start-up proved right gives of the file `img`: the claim, once `rt_start` has its row; the row, once its MIR body and its code go in step (`ef_sim`); the claim too from a row with effects (`eff_whole`); exactly, if the
 /// MIR is defined; and then the file keeps what every run of the MIR keeps. And there is a start with `stk` bytes of stack, up to 16 MiB, so the claim is about something.
 pub open spec fn start_right(img: Image, t: Boot) -> bool {
     &&& forall|m: MirCrate, i: nat, stk: nat| #[trigger] main_refines(img, m, t, i, stk) ==> runs_as_mir(img, m, t, i, stk)
+    &&& forall|m: MirCrate, i: nat, stk: nat| #[trigger] simulated(img, m, t, i, stk) ==> main_refines(img, m, t, i, stk)
     &&& forall|w: World, kn: spec_fn(u64) -> Known, r: EffRow, stk: nat| w.img == img && #[trigger] main_row(w, t, kn, r, stk) ==>
         runs_as_mir(img, w.m, t, r.inst as nat, stk)
     &&& forall|m: MirCrate, i: nat, stk: nat| #[trigger] runs_as_mir(img, m, t, i, stk) && defined(m, i) ==> runs_exactly(img, m, t, i, stk)
@@ -490,6 +493,12 @@ proof fn lemma_right_whole(img: Image, t: Boot)
     assert forall|m: MirCrate, i: nat, stk: nat| #[trigger] main_refines(img, m, t, i, stk) implies runs_as_mir(img, m, t, i, stk) by { theorem_whole(img, m, t, i, stk); }
 }
 
+proof fn lemma_right_sim(img: Image, t: Boot)
+    ensures forall|m: MirCrate, i: nat, stk: nat| #[trigger] simulated(img, m, t, i, stk) ==> main_refines(img, m, t, i, stk),
+{
+    assert forall|m: MirCrate, i: nat, stk: nat| #[trigger] simulated(img, m, t, i, stk) implies main_refines(img, m, t, i, stk) by { theorem_sim_main(img, m, t, i, stk); }
+}
+
 proof fn lemma_right_exact(img: Image, t: Boot)
     ensures forall|m: MirCrate, i: nat, stk: nat| #[trigger] runs_as_mir(img, m, t, i, stk) && defined(m, i) ==> runs_exactly(img, m, t, i, stk),
 {
@@ -519,6 +528,7 @@ proof fn lemma_start_right(img: Image, t: Boot)
     ensures start_right(img, t),
 {
     lemma_right_whole(img, t);
+    lemma_right_sim(img, t);
     lemma_by_row(img, t);
     lemma_right_exact(img, t);
     lemma_right_keeps(img, t);
