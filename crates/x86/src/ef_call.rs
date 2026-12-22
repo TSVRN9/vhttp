@@ -238,16 +238,38 @@ proof fn lemma_lent(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: S
     }
 }
 
+/// Its slots are apart from what is lent.
+proof fn lemma_act_slots(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p),
+    ensures ({ let a = act_of(x, ns, st, b, v); forall|i: int| 0 <= i < site(t, a).m.stk@.len() ==> slot_apart(t, a, #[trigger] site(t, a).m.stk@[i]) }),
+{
+    hide(mir_ok);
+    hide(parts);
+    hide(mem_rep);
+    hide(texts);
+    hide(deep);
+    let a = act_of(x, ns, st, b, v);
+    lemma_area(t, we, c, x, ns, m, st, b, v, p);
+    assert forall|i: int| 0 <= i < site(t, a).m.stk@.len() implies slot_apart(t, a, #[trigger] site(t, a).m.stk@[i]) by {
+        let k = site(t, a).m.stk@[i];
+        assert(n_ok(k.n) && inside(fun(t, a), x.d, k.off, k.n as u64));
+        assert forall|y: u64| a.lay.rsp - k.off <= y < a.lay.rsp - k.off + k.n implies !#[trigger] lent(t, a, y) by {
+            if lent(t, a, y) { assert(lent_right(fun(t, a), x, b, y)); }
+        }
+    }
+}
+
 /// The caller waits as the table says.
 proof fn lemma_act(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
     requires enters_x(t, we, c, x, ns, m, st, b, v, p),
     ensures act_ok(t, act_of(x, ns, st, b, v)),
 {
+    hide(slot_apart);
     reveal(act_ok);
     let a = act_of(x, ns, st, b, v);
     lemma_lent(t, we, c, x, ns, m, st, b, v, p);
+    lemma_act_slots(t, we, c, x, ns, m, st, b, v, p);
     assert(mark_ok(v, st, p.c.stk, b.low.len()));
-    assert forall|i: int| 0 <= i < site(t, a).m.stk@.len() implies slot_apart(t, a, #[trigger] site(t, a).m.stk@[i]) by {}
     assert forall|i: int| 0 <= i < a.ob.len() implies #[trigger] a.ob[i] < a.len by { assert(x.ps@[i] < st.mark.1); }
 }
 
@@ -518,7 +540,7 @@ proof fn lemma_may_byte(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, s
 }
 
 /// Nothing may write a copy of a constant.
-proof fn lemma_copy_ro(kn: Known, mem: Mem, l: Lie, s: MState, k: nat, a: nat, y: u64)
+pub proof fn lemma_copy_ro(kn: Known, mem: Mem, l: Lie, s: MState, k: nat, a: nat, y: u64)
     requires mem_rep(kn, mem, l, s), on_copy(kn, mem, k, a, y),
     ensures !s.wr.contains(y),
 {
@@ -702,7 +724,7 @@ proof fn lemma_rest_in(acts: Seq<Act>, a: Act)
 }
 
 /// `may_next` is made of nothing else.
-proof fn lemma_may_made(b1: Bk, hs: Seq<Hole>, v: Vw)
+pub proof fn lemma_may_made(b1: Bk, hs: Seq<Hole>, v: Vw)
     ensures may_is(may_next(b1, hs, v), hs, b1.lay, v.kn, v.mem, v.l, b1.lent),
 {
     assert forall|y: u64, wr: bool| #[trigger] may_next(b1, hs, v).contains((y, wr)) implies (exists|k: nat| #[trigger] on_obj(v.mem, v.l, k, y) && (wr ==> v.mem.objs[k as int].wr))
@@ -727,6 +749,7 @@ proof fn lemma_starts_in(t: Tab, we: We, w: Side, c: Stop, x: Ent, ns: Seq<Node>
     let (b2, a, hs, hs2) = (b_in(t, x, ns, m, st, b, v, p), act_of(x, ns, st, b, v), t.funs[f as int].hs@, t.funs[c.f as int].hs@);
     let all = acts.push(a);
     lemma_wrote(t, we, w, f, ns, facts, m, st, b, v, p);
+    lemma_reach_up(b, v);
     thm_chain(t, acts, me(f, b), hs, b, stk, v, p.c.stk, p.s.mem);
     lemma_waits_in(t, we, c, x, ns, m, st, b, v, p, acts);
     lemma_chain_in(t, we, c, x, ns, m, st, b, v, p, acts);

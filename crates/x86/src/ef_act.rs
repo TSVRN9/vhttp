@@ -183,10 +183,25 @@ pub open spec fn starts(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk
     &&& u.lay == b.lay && u.lo == b.low.len() && b.low == stk.take(u.lo as int) && u.lo < stk.len() && back_of(stk, u.lo) == b.back
     &&& b.rest == rest_of(acts) && b.lent == lent_of(t, acts) && b.since == since_of(acts)
     &&& may_is(b.q.may, hs, b.lay, b.kn, b.mem0, b.l0, b.lent) && forall|j: int| 0 <= j < hs.len() ==> (#[trigger] hs[j]).n <= hs[j].off
+    &&& b.lay.rsp <= b.z.rsp0 && forall|i: int| 0 <= i < acts.len() ==> (#[trigger] acts[i]).lay.rsp <= b.z.rsp0
 }
 
-/// The machine wrote only to its own stack and where `may` lets it.
-pub open spec fn wrote(b: Bk, mm: Map<u64, u8>) -> bool { forall|x: u64| !own(b.lay, x) && !b.q.may.contains((x, true)) ==> #[trigger] mm[x] == b.s0.mem[x] }
+/// The stack from the return address of the one that runs up to that of the first function of the run: it holds the frames of those that wait.
+pub open spec fn higher(b: Bk, x: u64) -> bool { b.lay.rsp <= x < b.z.rsp0 + 8 }
+
+/// There the machine wrote only where `may` lets it.
+pub open spec fn wrote(b: Bk, mm: Map<u64, u8>) -> bool { forall|x: u64| higher(b, x) && !b.q.may.contains((x, true)) ==> #[trigger] mm[x] == b.s0.mem[x] }
+
+/// Of `reach`, what concerns those that wait: a new object that may be written and lies there is where `may` has room for it.
+pub open spec fn reach_up(b: Bk, v: Vw) -> bool {
+    forall|k: nat, x: u64| #[trigger] on_obj(v.mem, v.l, k, x) && v.mem.objs[k as int].wr && higher(b, x) && !seen(b.mem0, b.l0, k) ==> b.q.may.contains((x, true)) && k >= b.since
+}
+
+pub proof fn lemma_reach_up(b: Bk, v: Vw)
+    requires reach(b, v), calm(b, v),
+    ensures reach_up(b, v),
+{
+}
 
 /// A byte of the frame of one that waits, neither in a hole nor in the area lent, is as it was.
 proof fn lemma_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Seq<EFr>, mm: Map<u64, u8>, i: int, x: u64)
@@ -196,6 +211,7 @@ proof fn lemma_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Se
 {
     let a = acts[i];
     lemma_zones(t, acts, u, i);
+    assert(higher(b, x));
     if b.q.may.contains((x, true)) {
         if exists|k: nat| #[trigger] on_obj(b.mem0, b.l0, k, x) && b.mem0.objs[k as int].wr {
             let k = choose|k: nat| #[trigger] on_obj(b.mem0, b.l0, k, x) && b.mem0.objs[k as int].wr;
@@ -221,6 +237,25 @@ pub proof fn lemma_zones(t: Tab, acts: Seq<Act>, u: Up, i: int)
     if i < n { assert(acts[n].lay.rsp + 8 <= sp_of(t, acts[i])); }
 }
 
+/// Some bytes of it that nothing may write.
+proof fn lemma_bytes_same(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Seq<EFr>, mm: Map<u64, u8>, i: int, p: u64, n: nat)
+    requires
+        starts(t, acts, u, hs, b, stk), wrote(b, mm), 0 <= i < acts.len(), p + n <= u64::MAX, n > 0 ==> p >= sp_of(t, acts[i]),
+        forall|x: u64| p <= x < p + n ==> #[trigger] zone(t, acts[i], x) && !in_hole(fun(t, acts[i]).hs@, acts[i].lay, x) && !lent(t, acts[i], x),
+    ensures le_bytes(mm, p, n) == le_bytes(b.s0.mem, p, n),
+{
+    hide(starts);
+    hide(wrote);
+    hide(in_hole);
+    hide(lent);
+    assert forall|d: int| 0 <= d < n implies mm[#[trigger] wrap(p + d)] == b.s0.mem[wrap(p + d)] by {
+        let x = wrap(p + d);
+        assert(zone(t, acts[i], x));
+        lemma_kept(t, acts, u, hs, b, stk, mm, i, x);
+    }
+    lemma_le_same(mm, b.s0.mem, p, n);
+}
+
 /// Its frame in the machine's memory.
 proof fn lemma_mem_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Seq<EFr>, mm: Map<u64, u8>, i: int)
     requires starts(t, acts, u, hs, b, stk), wrote(b, mm), 0 <= i < acts.len(),
@@ -231,26 +266,15 @@ proof fn lemma_mem_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk
     assert(act_mem(t, a, b.s0.mem)) by { reveal(waits); }
     reveal(act_ok);
     reveal(act_mem);
-    assert forall|k: int| 0 <= k < 8 implies mm[#[trigger] wrap(a.lay.rsp + k)] == b.s0.mem[wrap(a.lay.rsp + k)] by {
-        let x = wrap(a.lay.rsp + k);
-        assert(zone(t, a, x));
-        lemma_kept(t, acts, u, hs, b, stk, mm, i, x);
-    }
-    lemma_le_same(mm, b.s0.mem, a.lay.rsp, 8);
+    assert forall|x: u64| a.lay.rsp <= x < a.lay.rsp + 8 implies #[trigger] zone(t, a, x) && !in_hole(fun(t, a).hs@, a.lay, x) && !lent(t, a, x) by {}
+    lemma_bytes_same(t, acts, u, hs, b, stk, mm, i, a.lay.rsp, 8);
     assert forall|j: int| 0 <= j < site(t, a).m.stk@.len() implies {
         let k = #[trigger] site(t, a).m.stk@[j];
         le_bytes(mm, (a.lay.rsp - k.off) as u64, k.n as nat) == tv(t, a, k.t)
     } by {
         let k = site(t, a).m.stk@[j];
         assert(slot_apart(t, a, k));
-        let p = (a.lay.rsp - k.off) as u64;
-        assert forall|d: int| 0 <= d < k.n implies mm[#[trigger] wrap(p + d)] == b.s0.mem[wrap(p + d)] by {
-            let x = wrap(p + d);
-            assert(zone(t, a, x));
-            assert(!lent(t, a, x));
-            lemma_kept(t, acts, u, hs, b, stk, mm, i, x);
-        }
-        lemma_le_same(mm, b.s0.mem, p, k.n as nat);
+        lemma_bytes_same(t, acts, u, hs, b, stk, mm, i, (a.lay.rsp - k.off) as u64, k.n as nat);
     }
 }
 
@@ -285,7 +309,7 @@ pub proof fn lemma_cks_view(v: Vw, v1: Vw, ns: Seq<Node>, q: Rho, cs: Seq<Ck>, b
 }
 
 /// A place too.
-proof fn lemma_pl_view(v: Vw, v1: Vw, ns: Seq<Node>, q: Rho, d: SPl, p: Pl)
+pub proof fn lemma_pl_view(v: Vw, v1: Vw, ns: Seq<Node>, q: Rho, d: SPl, p: Pl)
     requires
         pl_ok(v, ns, q, d, p), v1.kn == v.kn, v1.ob == v.ob, ptrs_kept(v.kn, v.mem, v.l, v1.mem, v1.l),
         forall|i: int| 0 <= i < v.ob.len() && (#[trigger] v.ob[i]) < v.mem.objs.len() ==> v.ob[i] < v1.mem.objs.len() && v1.mem.objs[v.ob[i] as int].addr == v.mem.objs[v.ob[i] as int].addr,
@@ -349,7 +373,7 @@ proof fn lemma_los(t: Tab, acts: Seq<Act>, u: Up, i: int)
 
 /// What others may see of its frame.
 proof fn lemma_clear_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Seq<EFr>, v: Vw, i: int)
-    requires starts(t, acts, u, hs, b, stk), calm(b, v), reach(b, v), v.kn == b.kn, 0 <= i < acts.len(),
+    requires starts(t, acts, u, hs, b, stk), calm(b, v), reach_up(b, v), v.kn == b.kn, 0 <= i < acts.len(),
     ensures act_clear(t, acts[i], v.mem, v.l),
 {
     let a = acts[i];
@@ -361,6 +385,7 @@ proof fn lemma_clear_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, s
             assert(same_place(b.mem0.objs[k as int], (b.l0.at)(k), v.mem.objs[k as int], (v.l.at)(k)));
             assert(on_obj(b.mem0, b.l0, k, x));
         } else {
+            assert(higher(b, x));
             assert(b.q.may.contains((x, true)));
             assert(a.len <= b.since) by { reveal(chain); assert(acts[i].len <= acts[acts.len() - 1].len || i == acts.len() - 1); }
             if exists|j: nat| #[trigger] on_obj(b.mem0, b.l0, j, x) && b.mem0.objs[j as int].wr {} else if b.lent.contains(x) {
@@ -373,7 +398,7 @@ proof fn lemma_clear_kept(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, s
 /// **What a piece does leaves the waiting ones as they were.**
 pub proof fn thm_chain(t: Tab, acts: Seq<Act>, u: Up, hs: Seq<Hole>, b: Bk, stk: Seq<EFr>, v: Vw, stk1: Seq<EFr>, mm: Map<u64, u8>)
     requires
-        starts(t, acts, u, hs, b, stk), wrote(b, mm), calm(b, v), reach(b, v), v.kn == b.kn, u.lo < stk1.len(), stk1.take(u.lo as int) == b.low, back_of(stk1, u.lo) == b.back,
+        starts(t, acts, u, hs, b, stk), wrote(b, mm), calm(b, v), reach_up(b, v), v.kn == b.kn, u.lo < stk1.len(), stk1.take(u.lo as int) == b.low, back_of(stk1, u.lo) == b.back,
     ensures waits(t, acts, u, v.kn, v.mem, v.l, stk1, mm),
 {
     reveal(waits);

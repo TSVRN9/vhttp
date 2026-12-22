@@ -330,7 +330,7 @@ pub open spec fn stirred(kn: Known, l: Lie, mem: Mem, mem2: Mem, s: MState, g: M
 }
 
 /// Only registers differ.
-proof fn lemma_stir_regs(hp: u64, heap: bool, d: spec_fn(int) -> bool, s: MState, t: MState)
+pub proof fn lemma_stir_regs(hp: u64, heap: bool, d: spec_fn(int) -> bool, s: MState, t: MState)
     requires heap ==> heap_ok(s, hp), t.mem == s.mem, t.wr == s.wr,
     ensures stirs(hp, heap, d, s, t),
 {

@@ -89,7 +89,7 @@ pub open spec fn footing(t: Tab, we: We, f: nat, b: Bk) -> bool {
     &&& f < t.funs.len() && b.kn == we.kn && b.f == we.f && b.sees == u.sees
     &&& b.s0.mem == b.q.mem && b.lay.stk == u.g.stk && we.floor + u.need <= b.lay.rsp && fun_ok(u)
     &&& texts(t, b) && deep(we, b) && loaded(we.img, b.lay.base, b.s0) && b.z.ctx == ctx_of(we.img, b.lay) && b.lay.rsp <= b.z.rsp0 && b.z.rsp0 + 8 <= u64::MAX
-    &&& forall|x: u64| we.floor <= x < b.lay.rsp ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x)
+    &&& forall|x: u64| we.floor <= x < b.z.rsp0 + 8 ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x)
     &&& forall|i: int, x: int| 0 <= i < b.low.len() && 0 <= x < b.low[i].locs.len() ==> #[trigger] b.low[i].locs[x] < b.since
     &&& may_has(b, u.hs@) && b.q.gs.len() == 0
     &&& forall|x: u64| #[trigger] b.lent.contains(x) ==> x >= b.lay.rsp + 8
@@ -339,7 +339,7 @@ proof fn lemma_free(we: We, ns: Seq<Node>, st: SSt, b: Bk, v: Vw, s1: MState, y:
 }
 
 /// A block lies in an area of the allocator.
-proof fn lemma_in_area(kn: Known, mem: Mem, l: Lie, s: MState, k: nat, x: int)
+pub proof fn lemma_in_area(kn: Known, mem: Mem, l: Lie, s: MState, k: nat, x: int)
     requires mem_rep(kn, mem, l, s), seen(mem, l, k), mem.objs[k as int].kind is Heap, within(extent(mem, l, k), x),
     ensures l.heap, areas(s, kn.recs, x),
 {
@@ -473,7 +473,7 @@ pub proof fn lemma_link_up(t: Tab, a: Act, u: Up, u2: Up)
 }
 
 /// What waits below `u` waits below `u2`, the same activation with other values of the variables past the entry's.
-proof fn lemma_same_up(t: Tab, acts: Seq<Act>, u: Up, u2: Up, kn: Known, mem: Mem, l: Lie, stk: Seq<EFr>, mm: Map<u64, u8>)
+pub proof fn lemma_same_up(t: Tab, acts: Seq<Act>, u: Up, u2: Up, kn: Known, mem: Mem, l: Lie, stk: Seq<EFr>, mm: Map<u64, u8>)
     requires chain(t, acts, u), waits(t, acts, u, kn, mem, l, stk, mm), u2 == (Up { vs: u2.vs, ..u }), forall|i: int| 0 <= i < V_CUT ==> #[trigger] u2.vs[i] == u.vs[i],
     ensures chain(t, acts, u2), waits(t, acts, u2, kn, mem, l, stk, mm),
 {
