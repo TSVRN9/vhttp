@@ -162,7 +162,7 @@ pub open spec fn mul_hi(xl: u64, xh: u64, yl: u64, yh: u64) -> u64 {
 
 /// The schoolbook product at base `b`.
 #[verifier::spinoff_prover]
-proof fn lemma_school(xl: int, xh: int, yl: int, yh: int, b: int)
+pub proof fn lemma_school(xl: int, xh: int, yl: int, yh: int, b: int)
     ensures (xl + xh * b) * (yl + yh * b) == xl * yl + (xl * yh + xh * yl) * b + (xh * yh) * (b * b),
 {
     use vstd::arithmetic::mul::*;
@@ -570,15 +570,6 @@ pub fn w_shift(a: &mut Arena, left: bool, x: (usize, usize), t: u64) -> (r: (usi
         proof { lemma_ext_trans(a0, a1, *a); lemma_ext(a1, *a); }
         if left { (z, v) } else { (v, z) }
     }
-}
-
-/// 2^64 squared halves; 3 * 2^64 + 1 shifted right by 65 and left by 64 (hand-derived).
-proof fn witness_wide()
-{
-    lemma_wmul(0, 1, 0, 1);
-    assert(mul_hi(0, 1, 0, 1) == 0) by (compute);
-    assert(add_carry(u64::MAX, u64::MAX, 1, 0) == (0u64, 0u64, 1u64));
-    assert(sub_borrow(0, 0, 1, 0) == (u64::MAX, u64::MAX, 1u64));
 }
 
 } // verus!

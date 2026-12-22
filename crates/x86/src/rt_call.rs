@@ -428,7 +428,7 @@ pub open spec fn owns(k: Set<u64>, p: int, n: int) -> bool { forall|x: u64| p <=
 /// **From the set-up to the first request**: the records at `hp`, which the kernel's token counted as mapped before
 /// (`k0`), hold `w`: that is the heap the entry points' contracts start from.
 #[verifier::spinoff_prover]
-pub proof fn lemma_ready(s: MState, hp: u64, w: Seq<u64>, rs: Seq<(u64, nat)>, k0: Set<u64>, k1: Set<u64>)
+proof fn lemma_ready(s: MState, hp: u64, w: Seq<u64>, rs: Seq<(u64, nat)>, k0: Set<u64>, k1: Set<u64>)
     requires
         set_up(w, rs, k0, k1), hp + 4096 <= u64::MAX, owns(k0, hp as int, 4096),
         forall|x: u64| #[trigger] k0.contains(x) ==> k1.contains(x),
@@ -460,6 +460,31 @@ pub proof fn lemma_ready(s: MState, hp: u64, w: Seq<u64>, rs: Seq<(u64, nat)>, k
         }
     }
     crate::alloc_wit::lemma_setup(s, hp, w, rs);
+}
+
+/// **The records `w` make a heap**: whichever state holds them at bytes the kernel's token counted as mapped before the set-up (`k0`), and has
+/// mapped what it counts after (`k1`), is one from which the entry points' contracts start, with nothing handed out.
+pub open spec fn makes_heap(w: Seq<u64>, k0: Set<u64>, k1: Set<u64>) -> bool {
+    forall|s: MState, hp: u64| {
+        &&& hp + 4096 <= u64::MAX && owns(k0, hp as int, 4096)
+        &&& forall|x: u64| #[trigger] k1.contains(x) ==> s.mem.dom().contains(x) && s.wr.contains(x)
+        &&& forall|b: int, j: int| 0 <= b < 64 && 0 <= j < 8 ==> #[trigger] rec_w(s, hp, b, j) == rw(w, b, j)
+    } ==> #[trigger] heap_ok(s, hp) && view(s, hp) == fresh_v(w) && fresh(view(s, hp))
+}
+
+pub proof fn lemma_makes_heap(w: Seq<u64>, rs: Seq<(u64, nat)>, k0: Set<u64>, k1: Set<u64>)
+    requires set_up(w, rs, k0, k1), forall|x: u64| #[trigger] k0.contains(x) ==> k1.contains(x),
+    ensures makes_heap(w, k0, k1),
+{
+    hide(heap_ok);
+    hide(fresh);
+    hide(rec_w);
+    hide(set_up);
+    assert forall|s: MState, hp: u64| {
+        &&& hp + 4096 <= u64::MAX && owns(k0, hp as int, 4096)
+        &&& forall|x: u64| #[trigger] k1.contains(x) ==> s.mem.dom().contains(x) && s.wr.contains(x)
+        &&& forall|b: int, j: int| 0 <= b < 64 && 0 <= j < 8 ==> #[trigger] rec_w(s, hp, b, j) == rw(w, b, j)
+    } implies #[trigger] heap_ok(s, hp) && view(s, hp) == fresh_v(w) && fresh(view(s, hp)) by { lemma_ready(s, hp, w, rs, k0, k1); }
 }
 
 } // verus!

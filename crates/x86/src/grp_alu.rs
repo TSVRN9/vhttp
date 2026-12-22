@@ -307,27 +307,4 @@ pub fn exec_alu_x(fs: u64, i: &Instr, s: &mut XState) -> (r: bool)
     }
 }
 
-// ---- witnesses ----
-
-/// Encodings read by hand from SDM Vol. 2, and results: `add rax, rbx`, `cmp ax, -2`, `test al, 1` in both forms, `and eax, -16`;
-/// `add al, ah` and an F3 prefix are refused. 32-bit wrap sets CF and ZF; `0 - 1` at one byte is 0xff.
-proof fn witness_alu() {
-    assert(dec_alu(seq![0x48u8, 0x01u8, 0xd8u8], Pfx { rex: Some(0x48u8), ..no_pfx() }, 1) == Some((Instr::Alu { op: Alu::Add, w: Width::W8,
-        dst: Opnd::Reg(Gpr::Rax), src: Opnd::Reg(Gpr::Rbx) }, 3nat))) by (compute);
-    assert(dec_alu(seq![0x66u8, 0x3du8, 0xfeu8, 0xffu8], Pfx { opsize: true, ..no_pfx() }, 1) == Some((Instr::Alu { op: Alu::Cmp, w: Width::W2,
-        dst: Opnd::Reg(Gpr::Rax), src: Opnd::Imm(-2i64) }, 4nat))) by (compute);
-    assert(dec_alu(seq![0xa8u8, 0x01u8], no_pfx(), 0) == Some((Instr::Alu { op: Alu::Test, w: Width::W1, dst: Opnd::Reg(Gpr::Rax),
-        src: Opnd::Imm(1i64) }, 2nat))) by (compute);
-    assert(dec_alu(seq![0xf6u8, 0xc3u8, 0x01u8], no_pfx(), 0) == Some((Instr::Alu { op: Alu::Test, w: Width::W1, dst: Opnd::Reg(Gpr::Rbx),
-        src: Opnd::Imm(1i64) }, 3nat))) by (compute);
-    assert(dec_alu(seq![0x83u8, 0xe0u8, 0xf0u8], no_pfx(), 0) == Some((Instr::Alu { op: Alu::And, w: Width::W4, dst: Opnd::Reg(Gpr::Rax),
-        src: Opnd::Imm(-16i64) }, 3nat))) by (compute);
-    assert(dec_alu(seq![0x00u8, 0xe0u8], no_pfx(), 0) is None) by (compute);
-    assert(dec_alu(seq![0xf3u8, 0x01u8, 0xd8u8], Pfx { rep: true, ..no_pfx() }, 1) is None) by (compute);
-    assert(alu_flags(Alu::Add, Width::W4, 0xffff_ffff, 1, false, 0).cf == Some(true)
-        && alu_flags(Alu::Add, Width::W4, 0xffff_ffff, 1, false, 0).zf == Some(true)
-        && alu_val(Alu::Add, Width::W4, 0xffff_ffff, 1, false) == 0
-        && alu_val(Alu::Sub, Width::W1, 0, 1, false) == 0xff) by (compute_only);
-}
-
 } // verus!

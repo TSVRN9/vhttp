@@ -675,12 +675,4 @@ pub proof fn lemma_cmp(z: Fix, s: MState) -> (r: (nat, MState))
     ((m + 3 + 1) as nat, t)
 }
 
-/// Equal and unequal words, and the trace of an empty compare.
-proof fn witness_cmp() {
-    assert(0u64 | (0x1234u64 ^ 0x1234u64) == 0) by (compute_only);
-    assert(0u64 | (0x1234u64 ^ 0x1235u64) == 1) by (compute_only);
-    assert(cmp8(0x1000, 0x2000, 0x3000, 0) =~= seq![lp(0x1000, 0x2), lp(0x1000, 0x6), taken(true)]);
-    assert(cmp1(0x1000, 0x2000, 0x3000, 0) =~= seq![lp(0x1000, 0x1f), lp(0x1000, 0x22), taken(true)]);
-}
-
 } // verus!

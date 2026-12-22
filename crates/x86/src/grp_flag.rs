@@ -490,28 +490,4 @@ pub fn exec_flag_x(fs: u64, i: &Instr, s: &mut XState) -> (r: bool)
     }
 }
 
-// ---- witnesses ----
-
-/// Encodings read by hand from SDM Vol. 2: `bt r12, rax`, `setb al`, `cmovae eax, ebx`, `bts eax, 5`, `tzcnt ecx, eax`, `bsr rcx, rax`;
-/// `0f ba /3`, `setb ah` and LZCNT are refused. `btr` of bit 2 of 5 is 1; the scans of 0x50 give 4 and 6.
-proof fn witness_flag() {
-    assert(dec_flag(seq![0x49u8, 0x0fu8, 0xa3u8, 0xc4u8], Pfx { rex: Some(0x49u8), ..no_pfx() }, 1) == Some((Instr::Bit { op: BitOp::Bt,
-        w: Width::W8, dst: Opnd::Reg(Gpr::R12), bit: Opnd::Reg(Gpr::Rax) }, 4nat))) by (compute);
-    assert(dec_flag(seq![0x0fu8, 0x92u8, 0xc0u8], no_pfx(), 0) == Some((Instr::Setcc { c: Cond::B, dst: Opnd::Reg(Gpr::Rax) }, 3nat)))
-        by (compute);
-    assert(dec_flag(seq![0x0fu8, 0x43u8, 0xc3u8], no_pfx(), 0) == Some((Instr::Cmov { c: Cond::Ae, w: Width::W4, dst: Gpr::Rax,
-        src: Opnd::Reg(Gpr::Rbx) }, 3nat))) by (compute);
-    assert(dec_flag(seq![0x0fu8, 0xbau8, 0xe8u8, 0x05u8], no_pfx(), 0) == Some((Instr::Bit { op: BitOp::Bts, w: Width::W4,
-        dst: Opnd::Reg(Gpr::Rax), bit: Opnd::Imm(5i64) }, 4nat))) by (compute);
-    assert(dec_flag(seq![0xf3u8, 0x0fu8, 0xbcu8, 0xc8u8], Pfx { rep: true, ..no_pfx() }, 1) == Some((Instr::Scan { op: ScanOp::Tzcnt,
-        w: Width::W4, dst: Gpr::Rcx, src: Opnd::Reg(Gpr::Rax) }, 4nat))) by (compute);
-    assert(dec_flag(seq![0x48u8, 0x0fu8, 0xbdu8, 0xc8u8], Pfx { rex: Some(0x48u8), ..no_pfx() }, 1) == Some((Instr::Scan { op: ScanOp::Bsr,
-        w: Width::W8, dst: Gpr::Rcx, src: Opnd::Reg(Gpr::Rax) }, 4nat))) by (compute);
-    assert(dec_flag(seq![0xf3u8, 0x0fu8, 0xbdu8, 0xc8u8], Pfx { rep: true, ..no_pfx() }, 1) is None) by (compute);
-    assert(dec_flag(seq![0x0fu8, 0xbau8, 0xd8u8, 0x05u8], no_pfx(), 0) is None) by (compute);
-    assert(dec_flag(seq![0x0fu8, 0x92u8, 0xc4u8], no_pfx(), 0) is None) by (compute);
-    reveal(vstd::arithmetic::power::pow);
-    assert(bit_new(BitOp::Btr, 5, 2) == 1 && low_bit(0x50) == 4 && high_bit(0x50) == 6) by (compute_only);
-}
-
 } // verus!

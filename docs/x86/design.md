@@ -340,8 +340,8 @@ As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
   in a dump (std, core, dependencies), 7 are accepted, 3 loop and need the producer's cuts, 3 stop at an instruction (CALL,
   a 16-bit rotate, `|` where MIR adds), 2 on the MIR side, 1 (`loader::load::dershape::mask64`) reads bits of a `bool` argument the ABI model leaves open.
 - **CALL**, direct and through the GOT, unless only panicking paths reach it; a table read whose index may be one of more than 1024 values.
-- **Instructions**, by table (§8.4): DIV and IDIV, SHLD and SHRD by CL, BSF, BSR, TZCNT, LOCK, REP, SSE lanes.
-- **MIR**: `/` and `%` but by a constant power of two on an unsigned type, `i128`, a shift of a `u128` by a variable, results that are not one integer, writes through references. Parameters are integers, `bool`, and shared
+- **Instructions**, by table (§8.4): IDIV, DIV of one byte, with a divisor that may be 0 or a high half not known to be 0, SHLD, SHRD, ROL and ROR by CL below 8 bytes, BSF, BSR, TZCNT, LOCK, REP, SSE lanes.
+- **MIR**: `/` and `%` of a signed type and of a `u128`, `i128`, results that are not one integer, writes through references. Parameters are integers, `bool`, and shared
   references to slices and arrays of integers.
 - Very large bodies need stack: the checker recurses along paths (`reset_scan`, 6 KB of code, overflows 2 MB).
 
@@ -365,21 +365,23 @@ The three trial functions of `tasks.md`:
 
 ### 8.3 LLVM's vectorisers: off
 
-The choice was between a build without them and a checker of their output. Measured on the shipped profile:
+The choice was between a build without them and a checker of their output. Measured on the shipped profile, before the flags:
 
-| | as shipped | `-Cno-vectorize-loops` | both off |
+| | before | `-Cno-vectorize-loops` | both off |
 |---|---|---|---|
 | lane instructions in our nine crates | 769, of 35 opcodes, in 35 functions | 226 in 24 functions | 0 |
 | instructions of our crates | 114,969 | | 113,552 |
 | bytes of `os` | 1,556,912 | | 1,546,960 |
 
-| Instructions executed (callgrind) | as shipped | both off | |
+| Instructions executed (callgrind), the build of `ct-binary.sh` with the flags as the only difference | vectorised | both off | |
 |---|---|---|---|
-| a connection with two requests, our crates | 409,729,615 | 418,855,373 | +2.2% |
-| AES-GCM seal, 1,200 bytes | 10,243,716 | 10,947,260 | +6.9% |
-| AES-GCM open, 1,200 bytes | 20,062,152 | 21,469,092 | +7.0% |
-| SHA-256, 1,200 bytes | 512,865 | 516,487 | +0.7% |
-| ECDSA signature | 69,884,659 | 69,930,983 | +0.07% |
+| a connection with two requests, start-up not counted, two runs | 308,567,905; 314,284,946 | 315,420,442; 315,419,757 | +0.4% to +2.2% |
+| AES-GCM seal, 1,200 bytes | 9,818,393 | 10,521,726 | +7.2% |
+| AES-GCM open, 1,200 bytes | 9,818,455 | 10,521,851 | +7.2% |
+| SHA-256, 1,200 bytes | 87,537 | 90,934 | +3.9% |
+| ECDSA signature | 69,459,370 | 69,503,919 | +0.06% |
+
+The executable of the std build goes from 1,557,032 to 1,547,112 bytes, the static one from 587,104 to 574,848.
 
 Nearly all of it is the SLP vectoriser in `crypto::aes::encrypt_rk`. Both are turned off, for these reasons:
 
@@ -390,10 +392,9 @@ Nearly all of it is the SLP vectoriser in `crypto::aes::encrypt_rk`. Both are tu
 - **Constant time.** No secret passes through a shuffle or a horizontal mask.
 
 What is left: the precompiled `core`, `alloc` and `std` keep their lanes (545 instructions) until `rt` builds them from source with the same
-flags. **The flags are not set on this branch.** They change the object code of `crypto`, and `scripts/ct-binary.sh` then asks for each changed
-symbol to be read again (`docs/crypto-binary-audit.md`, `docs/crypto-binary-digests.txt`, `tools/ct-binary-shape.txt`), with the pinned
-binutils 2.47. The change is `"-Cno-vectorize-loops", "-Cno-vectorize-slp"` in every flag list of `.cargo/shipped.toml` (the profile's and each
-package's; `shipped_check` in `scripts/ct-lib.sh` compares them), in one commit with that reading.
+flags. **The flags are set**, in every flag list of `.cargo/shipped.toml` (the profile's and each package's; `shipped_check` in `scripts/ct-lib.sh`
+requires them). They change the object code of `crypto`, and `scripts/ct-binary.sh` asks for each changed symbol to be read again (`docs/crypto-binary-audit.md`, `docs/crypto-binary-digests.txt`, `tools/ct-binary-shape.txt`), with the pinned
+binutils 2.47; `landing.md` §6 lists them. `scripts/ct-check.sh` gives the verdicts it gave before.
 
 ### 8.4 What each step file accepts
 
@@ -405,18 +406,26 @@ Flags not listed become unknown, and an instruction that reads an unknown one is
 | `tv_step_adc` | ADC, SBB at 1, 2, 4, 8 bytes, CF known | all |
 | `tv_step_sh` | SHL, SHR, SAR by a constant, 1 or CL; SAR of 1 or 2 bytes only by a constant below the width | ZF, SF for a constant count other than 0 |
 | `tv_step_rot` | ROL, ROR by a constant below the width | ZF, SF stay |
-| `tv_mir_div` | MIR: unsigned `/` and `%` by a constant power of two | |
+| `tv_step_div` | DIV at 2, 4, 8 bytes, the high half (`rdx`) the constant 0, the divisor not 0 by the facts: its range, an odd value, or a branch's fact on it. Results `x / y`, `x % y` | none; `Vt` is `rax`, `rdx`, the divisor |
+| `tv_div_term` | The terms of `/` and `%` for both sides, and at 4 bytes `Low(4, x)` for `x` when the facts put `x` below 2^32 (LLVM's branch on `(x \| y) >> 32`) | |
+| `tv_rule_div` | Rules of `Div(x, c)`, `c` no power of two: `Mulh(x, m) >> s`, `x * m >> k` that cannot wrap, `(((x - q) >> 1) + q) >> s`, a shift or quotient of either, a quotient masked by `-2^k`. `magic` checks the bound for every `x` the shape allows | |
+| `tv_rule_lin` | `c * z ± d * z`, `x + (-c) * z`, 0 shifted, a mask of a truncation that keeps the mask's bits | |
+| `tv_step_shcl` | SHLD, SHRD, ROL, ROR at 8 bytes by CL, any count (mod 64); `rol -2, cl` is `!(1 << cl)` | double shift: none; rotate: ZF, SF stay; `Vt` is CL |
+| `tv_dshv`, `tv_select` | The double shift by a count not known, right at 0 too; `if t { v } else { o }` as one term for CMOVE and CMOVNE | |
+| `tv_mir_div` | MIR: `/` and `%` of unsigned integers to 64 bits by a constant or a variable; event `DivOps`. A divisor of 0 has no value in MIR | |
+| `tv_wide_sh` | MIR: `u128` `<<`, `>>` by a word not known, mod 128; event `Shamt` | |
+| `tv_wide_mul` | MIR: the overflow flag of a `u128` `*`, any operands, in LLVM's shape | |
 | `tv_step_mul` | MUL at 4, 8 bytes | CF, OF |
 | `tv_step_shd` | SHLD, SHRD at 8 bytes by 1 to 63 | none |
 | `tv_step_bt` | BT, BTS of a register at 4, 8 bytes, the bit a register or an immediate | CF; ZF stays |
 | `tv_step_bsw` | BSWAP at 4, 8 bytes | all stay |
 | `tv_step_sse` | MOVAPS, MOVDQA, MOVUPS, MOVDQU; PXOR, XORPS, PAND, POR; MOVD, MOVQ with a general register or memory | all stay |
 
-- A load by MOVUPS or MOVDQU may also come from the image's constants (`tv_rom`, two words); MOVAPS from there is refused, the load base's
-  alignment is not known.
+- A 16-byte load may also come from the image's constants (`tv_rom`, two words). MOVAPS and MOVDQA need an address that is a multiple of 16:
+  accepted when the offset in the image is one and the image is linked for fixed addresses, whose load base `elf::loaded` puts at 0 (`RLen::Rom`'s `al`).
 - An aligned SSE access is accepted at `rsp + c` for a constant `c` with `c % 16 == 8`, `rsp` the one at entry (the psABI's alignment,
   `mem_rel`); at any other address it is refused, since the access would fault if it were not aligned.
-- MIR's `u128`: `+ - * & | ^`, comparisons, checked `+` and `-`, `!`, casts, shifts by a constant, constants; checked `*` when both high halves are 0 constants.
+- MIR's `u128`: `+ - * & | ^`, comparisons, checked `+` and `-`, `!`, casts, shifts by a constant or a word, constants, checked `*`.
 - The carry of `x + y` is `sum < x` whichever operand it is compared with (`tv_rule_carry`), and chains of ADD and of XOR have one order
   (`r_chain`), so LLVM's choice of operand does not show.
 

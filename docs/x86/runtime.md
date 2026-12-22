@@ -67,8 +67,8 @@ Each class has its own area and its own stack of free blocks. An allocation pops
 - `sys_post`'s `mmap` row allows no `MAP_NORESERVE`. So the kernel's overcommit heuristic, strict mode (`vm.overcommit_memory` = 2)
   or `RLIMIT_AS` may refuse the first sizes. That is what the halving is for; `cl-x86-sys` could add the flag.
 - With transparent huge pages set to `always`, the first touch of an area may cost 2 MiB.
-- **Start-up is proved.** `rt::alloc::init` ends with `set_up`: the records are those of regions that are mapped, writable, apart from
-  each other and from the records. `x86::rt_call::lemma_ready` takes that to `heap_ok` and an empty heap, where the contract starts.
+- **Start-up is proved.** `rt::alloc::init` ends with `x86::rt_call::makes_heap`: whichever state holds the records it wrote, and has
+  mapped what the kernel gave, is an empty heap (`heap_ok`), where the entry points' contracts start.
 - `realloc` is the trait's own: allocate, copy, free.
 
 ## 3. System calls
@@ -160,7 +160,7 @@ out the enum `A` and that the slices are off the callee's frame. `Wrap` stays a 
 - **How the contract crosses.** `x86::rt_call` reads `sys6_contract` at the states in which the registers hold the caller's numbers and
   slices: `sys6_may` is its precondition in every such state, `sys6_did` its postcondition from one of them. `lemma_may` and
   `lemma_told` turn the two into statements about bytes. They are proved, not believed.
-- **It is not empty.** `rt_call_wit::lemma_sat`: whatever fits a row can be passed, and an answer can come back.
+- **It is not empty.** A new token's contract says so (`rt_call_wit::answers`): whatever fits a row can be passed, and an answer can come back.
 - **`Kern`** is a ghost token: which memory was mapped through it, and what was exchanged. The records are in it from the start, so
   the regions that `mmap` grants cannot meet them.
 - **What the proofs say of `Io`**, beyond the absence of panics and of stray accesses: `send` makes one call, with exactly the datagram

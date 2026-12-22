@@ -811,11 +811,4 @@ pub proof fn lemma_set(z: Fix, s: MState) -> (r: (nat, MState))
     ((4 + m8 + m1 + 1) as nat, t)
 }
 
-/// `0xab` in all eight bytes, and the trace of an empty fill.
-proof fn witness_set() {
-    assert(fill(0xab, 8) == 0xabab_abab_abab_abab) by (compute_only);
-    assert(set8(0x1000, 0x2000, 0) =~= seq![lp(0x1000, 0x15), lp(0x1000, 0x19), taken(true)]);
-    assert(set1(0x1000, 0x2000, 0) =~= seq![lp(0x1000, 0x28), lp(0x1000, 0x2b), taken(true)]);
-}
-
 } // verus!

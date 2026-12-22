@@ -1013,20 +1013,12 @@ proof fn lemma_fwd(img: Image, c: Cert, ctx: Ctx, e: Env, x: Cf, y: Cf, ms: Seq<
         ctx.code == code_of(img, 0), env_ok(e), nxt(ctx, e, c.recs@, x) == Some(y), fair(ctx, c, x, y),
     ensures inv(img, c, y, ns, low),
 {
-    hide(loaded);
-    hide(pt_ok);
-    hide(frs_ok);
-    hide(at_pt);
     hide(dec);
     hide(exec_instr);
+    hide(pt_ok);
     hide(sys_pre);
     hide(sys_post);
     hide(sys_ret);
-    hide(to);
-    hide(call_ok);
-    hide(tab_ok);
-    hide(val_is);
-    hide(nears);
     let j = choose|j: int| 0 <= j < c.pts@.len() && at_pt(c, #[trigger] c.pts@[j], x.s, x.fr.last(), ms.last(), low);
     let p = c.pts@[j];
     assert(p.at == x.s.rip) by { reveal(at_pt); }
