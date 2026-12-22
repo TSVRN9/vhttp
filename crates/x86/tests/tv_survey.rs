@@ -183,11 +183,68 @@ fn one(img: &x86::elf::Image, m: &MirCrate, tb: &Tabs, pol: &ctmir::policy::Poli
             leaves(&mut at_, &t, &mut copy(), &mut |a, fs, g| trace(a, fs, &cx, x86::tv_mx::ms_clone(&c.m, at), g));
         }
     }
+    let (mut a4, f4) = (Arena { ns: c.a.ns.clone() }, x86::tv_mt::sf_clone(&c.f));
     if segment(&mx, b, &cx, &vec![c], 0).is_some() { return (9, "accepted".into(), more) }
     if loops(b) { return (3, "loop, needs the producer's cuts".into(), more) }
-    if !mir { return (3, "MIR side".into(), more) }
+    if !mir {
+        let mut why = None;
+        let mut left = 3000;
+        why_mir(&mx, b, &mut a4, f4, 0, 0, &mut left, &mut why);
+        return (3, "MIR side".into(), format!("{more} WHY {}", why.unwrap_or("fuel".into())));
+    }
     if !bad.is_empty() { return (4, "an instruction".into(), more) }
     (5, "both sides run, no match".into(), more)
+}
+
+/// Runs the MIR along every branch, without the facts, and says what is refused first. The frames at the returns.
+fn why_mir(x: &Mx, b: &Body, a: &mut Arena, f: x86::tv_sym::SF, bb: usize, depth: usize, left: &mut usize, why: &mut Option<String>) -> Vec<x86::tv_sym::SF> {
+    use x86::tv_mir::{sym_ret, sym_term, ST};
+    let (mut work, mut out) = (vec![(bb, f)], vec![]);
+    let short = |s: String| s.replace("projection: ", "").chars().take(230).collect::<String>();
+    while let Some((bb, mut f)) = work.pop() {
+        if *left == 0 || why.is_some() || depth > 30 { return out; }
+        *left -= 1;
+        let mut es = vec![];
+        for s in &b.blocks[bb].statements {
+            match x86::tv_mir_rv::e_stmt(x.m, x.tb, b, a, &mut f, s) {
+                Some(_) => {},
+                None => {
+                    let t = match &s.kind { StatementKind::Assign(p, _) => ctmir::eval_tab::t_place_ty(x.m, x.tb, b, p).map_or("?".into(), |t| ty(x.m, x.tb, t)), _ => String::new() };
+                    *why = Some(short(format!("stmt {t} <- {:?}", s.kind)));
+                    return out;
+                },
+            }
+        }
+        let t = &b.blocks[bb].terminator.kind;
+        match sym_term(x.m, x.tb, x.pol, b, a, &mut f, t, &mut es) {
+            None => {
+                let s = match t {
+                    TerminatorKind::Call { func, args, .. } => format!("call {} ({})",
+                        ctmir::eval_tab::t_callee_of(x.m, x.tb, func).map_or("?".into(), |(j, _)| String::from_utf8_lossy(&x.m.insts[j].name).into_owned()),
+                        args.iter().map(|o| ctmir::eval_tab::t_op_ty(x.m, x.tb, b, o).map_or("?".into(), |t| ty(x.m, x.tb, t))).collect::<Vec<_>>().join(", ")),
+                    t => format!("term {t:?}"),
+                };
+                *why = Some(short(s));
+                return out;
+            },
+            Some(ST::To { to, .. }) => work.push((to, f)),
+            Some(ST::Sw { br, other, .. }) => {
+                for (_, t) in &br { work.push((*t, x86::tv_mt::sf_clone(&f))); }
+                work.push((other, f));
+            },
+            Some(ST::Ret) => out.push(f),
+            Some(ST::Dead) => {},
+            Some(ST::Call { j, cf, to }) => {
+                let Some(cb) = t_inst_body(x.m, x.tb, j) else { *why = Some("callee without a body".into()); return out };
+                for g in why_mir(x, cb, a, cf, 0, depth + 1, left, why).into_iter().take(4) {
+                    let mut f2 = x86::tv_mt::sf_clone(&f);
+                    if !sym_ret(x.m, x.tb, a, &mut f2, t, &g, &mut es) { *why = Some(short(format!("return into {t:?}"))); return out; }
+                    work.push((to, f2));
+                }
+            },
+        }
+    }
+    out
 }
 
 /// Every end of the MIR tree with the facts on the way.
