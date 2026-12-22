@@ -351,13 +351,13 @@ proof fn lemma_refeed_conn(v0: SpecQuicServer, cb: SpecConn, v: SpecQuicServer, 
         v_loads_ok(v0.h3s.conn),
         cb.v_crypto_kept_g(v0.h3s.conn, dgram_g(d)),
         dgram_g(d) <= max,
-        ev_load(cb) <= ev_load(v0.h3s.conn) + d.len(),
+        ev_load(cb) <= ev_load(v0.h3s.conn) + EV_WEIGHT as nat * d.len(),
         v_fed_kept(v.h3s.conn, cb),
         v.h3s.conn.v_phase_spec() is Open && cb.v_crypto_held(PacketKind::OneRtt) <= MAX_CRYPTO_BUFFER + max
             ==> v.h3s.conn.v_crypto_held(PacketKind::OneRtt) <= MAX_CRYPTO_BUFFER,
     ensures
         qs_ensures_refeed(v0, v, d, path, now, r, max),
-        ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
+        ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + EV_WEIGHT as nat * d.len(),
 {
     let c0 = v0.h3s.conn;
     let c = v.h3s.conn;
@@ -428,7 +428,7 @@ proof fn lemma_refeed_num(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicSe
         conn_inv(v.h3s.conn),
     ensures
         qs_ensures_refeed(v0, v, d, path, now, r, max),
-        ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
+        ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + EV_WEIGHT as nat * d.len(),
 {
     let cb = s2b.h3s.conn;
     lemma_refeed_opened(v0, s2b, d, path, now, r);
