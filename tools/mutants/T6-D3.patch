@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/recv_stream.rs b/crates/quic/src/recv_stream.rs
-index 1637faa4..ff28765d 100644
+index 718f6cc1..a87895f9 100644
 --- a/crates/quic/src/recv_stream.rs
 +++ b/crates/quic/src/recv_stream.rs
-@@ -2341,9 +2341,6 @@ impl RecvStream {
+@@ -2351,9 +2351,6 @@ impl RecvStream {
              None => high,
          };
          let n_new = c2 - self.counted_exec();
