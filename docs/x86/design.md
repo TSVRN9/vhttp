@@ -98,7 +98,8 @@ is on.
 DOITM, or the CPU does not enumerate it".
 
 - **Start-up still checks the mode where the control exists** (`cl-x86-doit`): it executes SETDOITM and reads the result with
-  RDDOITM. Reading 1 proves the mode is on for the process, and the condition is then checked, not assumed.
+  RDDOITM. Reading 1 proves the mode is on at that moment. For the rest of the run the condition is assumed, here too: the
+  model promises nothing of the mode across a system call.
 - **Elsewhere the condition is assumed.** Both instructions are NOPs there, and user code cannot see the mode.
 - `TRUSTED.md` gets the condition when the model is proved (`cl-x86-land`), not before.
 
@@ -149,8 +150,10 @@ not see, and that differs from host to host.
   P-OS at the C ABI would have added glibc's wrappers, its `malloc` and the dynamic loader to what is trusted.
   - **It is feasible because std is used in one place.** Only `crates/os` (199 lines) uses std's files, sockets, clock and
     environment. The verified crates take only `fmt` and `mem` from it outside tests, which `core` has.
-  - **Position-independent still**, so address randomisation stays. Our `_start` applies the relocations. `loaded` is what
-    it establishes, and it is proved against `run` from the state the kernel hands over.
+  - **At fixed addresses** (coordinator, 2026-12-22, replacing "position-independent still"). The linker fills in every
+    address, so there is nothing to relocate and constants that hold addresses are never writable. That needs no promise about
+    mprotect. Address randomisation of the image is lost; `docs/x86/runtime.md` §4 says what that leaves. `_start` is proved
+    against `run` from the state the kernel hands over to a `loaded` one.
   - **The clock** is read by the system call, not through the kernel's vDSO, which is code outside the image.
   - **Panics abort**: `panic = "abort"`, with a handler that exits. The unwinder, landing pads and backtrace code go.
   - `core` and `alloc` are built from source (`-Zbuild-std`), so that their MIR is in the dump.
@@ -233,7 +236,7 @@ allocations, and the owner has rejected a premise on allocator history (CTP6-R3)
 `exit_rel` says that no byte outside the frame and the `&mut` arguments changes. `eff_refines` is the statement for these:
 
 - **The MIR side** is `eff_run`: `mir_run` with a heap (`ctmir::sem_heap`'s blocks) and a `MirEnv`, which answers each exchange
-  given those before it. `ctmir` does not have it yet: task `cl-x86-mir`.
+  given those before it. It is `ctmir::sem_eff` (`mir.md`).
 - **The observable** is the sequence of exchanges with the kernel: call number, scalar arguments and bytes sent; result and
   bytes received (`sys::io_abs`). Calls that only manage memory are left out.
 - **The heap** is related, not equal: every live MIR block has its bytes in the machine state (`eff_entry`, `eff_exit`). The
@@ -317,9 +320,10 @@ As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
   `lemma_all` closes the circle by induction on the fuel, and `lemma_refines` turns the claims into `fn_refines`. A row may use the leaks of
   the rows before it only: a call to itself or a later one costs it its leakage function, not its claim.
 - **The producer** is not written. It runs LLVM's debug locations, register liveness and search to guess the cuts; nothing it says is trusted.
-- **Taming LLVM.** Vectorised loops are the hardest case to relate. Spike: build with `-C no-vectorize-loops
-  -C no-vectorize-slp` and, separately, at `opt-level=1`; measure throughput and how many functions each leaves simple.
-  The flags change the shipped build, so the choice needs the numbers.
+- **Pairs.** A 128-bit integer of MIR is `SV::Wide(lo, hi)` (`tv_wide`, `tv_mir_wide`) and an XMM register is `Some((lo, hi))` or unknown
+  (`MS::x`, `tv_xmm`): two 64-bit terms each, so there is no 128-bit term and no rule for one. 16 bytes of memory are two words.
+- **LLVM's vectorisers are to be off** in the shipped build (`-Cno-vectorize-loops -Cno-vectorize-slp`), and the checker refuses every lane
+  narrower than 8 bytes. The decision and the numbers are in §8.3.
 - **The gate** runs the checker on the executable that ships and names its hash. It must be complete: every address
   reachable from the entry point lies in an accepted row or a byte routine.
 
@@ -335,8 +339,9 @@ As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
   signature `tv_entry` does not take (525 of them `&mut` to a struct and no result, mostly drop glue), 759 have no MIR body of that name
   in a dump (std, core, dependencies), 7 are accepted, 3 loop and need the producer's cuts, 3 stop at an instruction (CALL,
   a 16-bit rotate, `|` where MIR adds), 2 on the MIR side, 1 (`loader::load::dershape::mask64`) reads bits of a `bool` argument the ABI model leaves open.
-- **CALL**, direct and through the GOT, unless only panicking paths reach it; SSE; ADC, SBB, DIV; a table read whose index may be one of more than 1024 values.
-- **MIR**: 128-bit integers, DIV and REM, results that are not one integer, writes through references. Parameters are integers, `bool`, and shared
+- **CALL**, direct and through the GOT, unless only panicking paths reach it; a table read whose index may be one of more than 1024 values.
+- **Instructions**, by table (§8.4): DIV and IDIV, SHLD and SHRD by CL, BSF, BSR, TZCNT, LOCK, REP, SSE lanes.
+- **MIR**: `/` and `%` but by a constant power of two on an unsigned type, `i128`, a shift of a `u128` by a variable, results that are not one integer, writes through references. Parameters are integers, `bool`, and shared
   references to slices and arrays of integers.
 - Very large bodies need stack: the checker recurses along paths (`reset_scan`, 6 KB of code, overflows 2 MB).
 
@@ -357,6 +362,63 @@ The three trial functions of `tasks.md`:
 | `crypto::bignum::select_n` | result tuple `([u64; n], Vec)` without a layout, returned indirectly; CALL to `ct_mask`, `memset`, `memcpy`; a vectorised loop |
 | `wire::varint::parse_varint` | result enum without a layout, returned indirectly; a jump table; a CALL on the panic paths only |
 | `crypto::p256::scalar_in_range` | eight CALLs of `mont::load_be64`; `sbb` chains. `load_be64` itself needs no layout and no CALL |
+
+### 8.3 LLVM's vectorisers: off
+
+The choice was between a build without them and a checker of their output. Measured on the shipped profile:
+
+| | as shipped | `-Cno-vectorize-loops` | both off |
+|---|---|---|---|
+| lane instructions in our nine crates | 769, of 35 opcodes, in 35 functions | 226 in 24 functions | 0 |
+| instructions of our crates | 114,969 | | 113,552 |
+| bytes of `os` | 1,556,912 | | 1,546,960 |
+
+| Instructions executed (callgrind) | as shipped | both off | |
+|---|---|---|---|
+| a connection with two requests, our crates | 409,729,615 | 418,855,373 | +2.2% |
+| AES-GCM seal, 1,200 bytes | 10,243,716 | 10,947,260 | +6.9% |
+| AES-GCM open, 1,200 bytes | 20,062,152 | 21,469,092 | +7.0% |
+| SHA-256, 1,200 bytes | 512,865 | 516,487 | +0.7% |
+| ECDSA signature | 69,884,659 | 69,930,983 | +0.07% |
+
+Nearly all of it is the SLP vectoriser in `crypto::aes::encrypt_rk`. Both are turned off, for these reasons:
+
+- **Least trust.** A checker of lanes relies on the model's meaning of 35 more opcodes, for code we need not have. Without them our crates use
+  SSE to copy 16 bytes and to zero them, and nothing else.
+- **Maintenance.** A loop taken four at a time needs a cut that relates it to four MIR iterations, with a scalar tail, and reductions
+  reordered; which shape comes out changes with each LLVM. The flags are two words.
+- **Constant time.** No secret passes through a shuffle or a horizontal mask.
+
+What is left: the precompiled `core`, `alloc` and `std` keep their lanes (545 instructions) until `rt` builds them from source with the same
+flags. **The flags are not set on this branch.** They change the object code of `crypto`, and `scripts/ct-binary.sh` then asks for each changed
+symbol to be read again (`docs/crypto-binary-audit.md`, `docs/crypto-binary-digests.txt`, `tools/ct-binary-shape.txt`), with the pinned
+binutils 2.47. The change is `"-Cno-vectorize-loops", "-Cno-vectorize-slp"` in every flag list of `.cargo/shipped.toml` (the profile's and each
+package's; `shipped_check` in `scripts/ct-lib.sh` compares them), in one commit with that reading.
+
+### 8.4 What each step file accepts
+
+An operand "m" is the stack frame or a region, if not said otherwise; a store goes to the stack frame. A form not listed is refused.
+Flags not listed become unknown, and an instruction that reads an unknown one is refused.
+
+| File | Forms | Flags known after |
+|---|---|---|
+| `tv_step_adc` | ADC, SBB at 1, 2, 4, 8 bytes, CF known | all |
+| `tv_step_sh` | SHL, SHR, SAR by a constant, 1 or CL; SAR of 1 or 2 bytes only by a constant below the width | ZF, SF for a constant count other than 0 |
+| `tv_step_rot` | ROL, ROR by a constant below the width | ZF, SF stay |
+| `tv_mir_div` | MIR: unsigned `/` and `%` by a constant power of two | |
+| `tv_step_mul` | MUL at 4, 8 bytes | CF, OF |
+| `tv_step_shd` | SHLD, SHRD at 8 bytes by 1 to 63 | none |
+| `tv_step_bt` | BT, BTS of a register at 4, 8 bytes, the bit a register or an immediate | CF; ZF stays |
+| `tv_step_bsw` | BSWAP at 4, 8 bytes | all stay |
+| `tv_step_sse` | MOVAPS, MOVDQA, MOVUPS, MOVDQU; PXOR, XORPS, PAND, POR; MOVD, MOVQ with a general register or memory | all stay |
+
+- A load by MOVUPS or MOVDQU may also come from the image's constants (`tv_rom`, two words); MOVAPS from there is refused, the load base's
+  alignment is not known.
+- An aligned SSE access is accepted at `rsp + c` for a constant `c` with `c % 16 == 8`, `rsp` the one at entry (the psABI's alignment,
+  `mem_rel`); at any other address it is refused, since the access would fault if it were not aligned.
+- MIR's `u128`: `+ - * & | ^`, comparisons, checked `+` and `-`, `!`, casts, shifts by a constant, constants; checked `*` when both high halves are 0 constants.
+- The carry of `x + y` is `sum < x` whichever operand it is compared with (`tv_rule_carry`), and chains of ADD and of XOR have one order
+  (`r_chain`), so LLVM's choice of operand does not show.
 
 ## 9. Translation validation or verified compilation
 
@@ -444,7 +506,7 @@ only: it needs no MIR and says nothing of results. The two phases complement eac
 | Microarchitecture below the leakage model | speculation, frequency scaling, contention (as today) |
 | `elf_image`, `loaded`, `mem`'s contracts and the ABI relations as statements | part of what the claim means |
 | The system call contracts (`sys`) | P-OS, read at the SYSCALL instruction (D8). No libc, dynamic loader or unwinder |
-| The constant-time mode DOITM, on hosts where start-up cannot check it | P-CPU's condition, by the owner's ruling (D9) |
+| The constant-time mode DOITM, after start-up's check, and on hosts that have none | P-CPU's condition, by the owner's ruling (D9) |
 | The MIR channel, `ctmir::sem` | the claim meets the source proofs at MIR |
 | **The checker's own executable** | rustc and LLVM compile it, as they do Verus and Z3 |
 

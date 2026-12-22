@@ -29,9 +29,6 @@ proof fn lemma_att_leaf(cx: Cx, cuts: Seq<Cut>, n0: Seq<Node>, facts: Seq<Fact>,
     requires mx_right(cx, cuts, n0, facts, m, l, n1, w),
     ensures att_right(cx, cuts, n0, facts, m, MT::End(l), n1, w),
 {
-    hide(good);
-    hide(at);
-    hide(todo);
     assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState, r: Rem| #[trigger] at(cx, n0, facts, m, q, z, lay, s0, s) && #[trigger] left_t(cx, n0, q, MT::End(l), r)
         implies good(cx, cuts, n0, q, n1, z, lay, s0, s, r, w) by {
         lemma_end(*cx.x.m, cpol(*cx.x.pol), *cx.b, n0, q, l, r.wt, r.fr, r.tr);
@@ -43,10 +40,6 @@ proof fn lemma_att_ev(cx: Cx, cuts: Seq<Cut>, a0: Arena, facts: Seq<Fact>, m: MS
     requires att_right(cx, cuts, a0.ns@, facts, m, *t, a1.ns@, *w), ext(a0, a1), e.a < a0.ns@.len(), e.b < a0.ns@.len(),
     ensures att_right(cx, cuts, a0.ns@, facts, m, MT::Ev(e, t), a1.ns@, PT::Ev(e, w)),
 {
-    hide(ends);
-    hide(at);
-    hide(tdone);
-    hide(rows_ok);
     assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState, r: Rem| #[trigger] at(cx, a0.ns@, facts, m, q, z, lay, s0, s) && #[trigger] left_t(cx, a0.ns@, q, MT::Ev(e, t), r)
         implies good(cx, cuts, a0.ns@, q, a1.ns@, z, lay, s0, s, r, PT::Ev(e, w)) by {
         lemma_ev(*cx.x.m, cpol(*cx.x.pol), *cx.b, a0.ns@, q, e, t, r.wt, r.fr, r.tr);
@@ -72,12 +65,6 @@ proof fn lemma_att_if(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, a2: Arena, f
         att_right(cx, cuts, a0.ns@, g1, m, *t1, a1.ns@, *w1), att_right(cx, cuts, a1.ns@, g2, m, *t2, a2.ns@, *w2),
     ensures att_right(cx, cuts, a0.ns@, facts, m, MT::If(c, t1, t2), a2.ns@, PT::If(c, w1, w2)),
 {
-    hide(good);
-    hide(fixed);
-    hide(msim);
-    hide(rows_ok);
-    hide(todo);
-    hide(left_t);
     lemma_ext_trans(a0, a1, a2);
     let t = MT::If(c, t1, t2);
     assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState, r: Rem| #[trigger] at(cx, a0.ns@, facts, m, q, z, lay, s0, s) && #[trigger] left_t(cx, a0.ns@, q, t, r)
@@ -114,10 +101,6 @@ pub fn attach(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m:
         },
     decreases fuel, 1int, t,
 {
-    hide(att_right);
-    hide(cx_ok);
-    hide(mx_right);
-    hide(is_cmp);
     let ghost (a0, f0) = (*a, facts@);
     if a.ns.len() > MAX_TERMS { return None; }
     match t {
@@ -195,12 +178,6 @@ proof fn lemma_seg(cx: Cx, cuts: Seq<Cut>, c: Cut, a0: Arena, a1: Arena, a2: Are
         att_right(cx, cuts, a1.ns@, c.facts@, c.m, t, a2.ns@, w),
     ensures seg_ok(cx, cuts, c, a2.ns@, w),
 {
-    hide(run_block);
-    hide(fixed);
-    hide(msim);
-    hide(rows_ok);
-    hide(tdone);
-    hide(ends);
     lemma_ext_trans(c.a, a0, a1);
     assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState, n: nat, fr: Frame, tr: Seq<Event>|
         #[trigger] fixed(cx, q, z, lay, s0) && #[trigger] at_cut(c, q, lay, s0, sframe(c.a.ns@, q, c.f), s) && #[trigger] from_cut(cx, c, q, n, fr, tr) && rows_ok(cx, (pw(n) - 1) as nat)
@@ -283,9 +260,6 @@ pub fn segment(cx: &Cx, cuts: &Vec<Cut>, c: usize) -> (r: Option<(Arena, PT)>)
     requires cx_ok(*cx), c < cuts@.len(), cuts_in(cuts@, cx.stk),
     ensures r matches Some((a, w)) ==> ext(cuts@[c as int].a, a) && seg_ok(*cx, cuts@, cuts@[c as int], a.ns@, w),
 {
-    hide(seg_ok);
-    hide(mt_right);
-    hide(att_right);
     let cu = &cuts[c];
     proof { assert(cut_in(cuts@[c as int], cx.stk)); }
     let mut a = arena_clone(&cu.a);

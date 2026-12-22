@@ -671,6 +671,12 @@ expect_fail "escape-gate: external_body in crypto without a TRUSTED row" "has no
 fresh escape
 printf 'assume_specification[ f ](x: u8);\n' >> "$tmp/escape/crates/demo/src/lib.rs"
 expect_fail "escape-gate: assume_specification" "unaccounted escape" esc
+fresh escape
+printf 'pub fn bad() { f(Tracked::<Kern<A>>::assume_new()) }\n' >> "$tmp/escape/crates/demo/src/lib.rs"
+expect_fail "escape-gate: a proof token out of nothing in a library" "proof token or boundary outside the executable" esc
+fresh escape
+printf 'impl Wrap for B {}\n' >> "$tmp/escape/crates/demo/src/lib.rs"
+expect_fail "escape-gate: the runtime's boundary implemented elsewhere" "proof token or boundary outside the executable" esc
 
 # cost-charge gate (scripts/cost-charge.sh, 9b1 D6a), on copies of the real avl.rs, frags.rs, ranges.rs, send_stream.rs
 # (9b2 Task 8a: copied, so the gate's file list fails closed on neither), ring.rs (9b2 Task 9) and every byteq src/*.rs
@@ -1660,12 +1666,12 @@ cp -r "$root/scripts" "$nc/scripts"; cp "$root/tools/quick.py" "$root/tools/rl.p
 : > "$nc/tools/rlimit-ceilings.txt"; printf '# fixture: no features\n' > "$nc/tools/verus-features.txt"
 cp "$fx/mutants/Cargo.lock" "$root/rust-toolchain.toml" "$nc/"
 printf '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n' > "$nc/Cargo.toml"
-for c in wire byteq crypto ctcore ctmir x86 h3 tls loader quic quictls shell os; do
+for c in wire byteq crypto ctcore ctmir heap x86 h3 tls loader quic quictls shell nostd rt os; do
     mkdir -p "$nc/crates/$c/src"
     sed "s/^name = \"demo\"/name = \"$c\"/" "$fx/mutants/crates/demo/Cargo.toml" > "$nc/crates/$c/Cargo.toml"
     printf 'use vstd::prelude::*;\n\nverus! {\n\nproof fn p()\n    ensures\n        true,\n{\n}\n\n} // verus!\n' > "$nc/crates/$c/src/lib.rs"
 done
-printf 'use vstd::prelude::*;\n' > "$nc/crates/os/src/lib.rs"  # adapter code: rlimit-gate.sh fails an os with proofs
+for c in os nostd; do printf 'use vstd::prelude::*;\n' > "$nc/crates/$c/src/lib.rs"; done  # rlimit-gate.sh fails these with proofs
 git -C "$nc" init -q -b main; git -C "$nc" add -A; gitc nc commit -qm base  # rlimit-ceilings.sh reads main
 export CARGO_TARGET_DIR="$MUTANTS_TARGET_DIR/nc"
 ncq() { "$nc/scripts/quick.sh" quic; }

@@ -4,8 +4,10 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-vstd = "=0.0.0-2026-10-04-0306"
-byteq = { path = "../byteq" }
+vstd = { version = "=0.0.0-2026-10-04-0306", default-features = false, features = ["alloc"] }
+byteq = { path = "../byteq", default-features = false }
+# feature `nostd`: this package in the place of std (docs/x86/runtime.md)
+std = { path = "../nostd", package = "nostd", optional = true }
 
 [dev-dependencies]
 sha2 = { version = "=0.11.1", default-features = false }
@@ -16,6 +18,13 @@ hmac = { version = "=0.13.0", default-features = false }                        
 hkdf = { version = "=0.13.0", default-features = false }                                         # 5a differential tests
 aes = { version = "=0.9.3", default-features = false }                                           # 5b differential tests
 aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "alloc"] }         # 5b differential tests
+
+[features]
+# `std` is the build with std; the static executable turns it off and `nostd` on (docs/x86/runtime.md). It turns on the
+# `default` of the crates below, so each has the same features there as when Verus compiles it alone (ctmir::e9_feat).
+default = ["std"]
+std = ["vstd/std", "byteq/default"]
+nostd = ["dep:std", "byteq/nostd"]
 
 [package.metadata.verus]
 verify = true

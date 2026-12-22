@@ -76,7 +76,7 @@ pub open spec fn row_of(cx: Cx, ps: Seq<Prog>, p: Prog) -> bool {
 
 /// The machine returns from `s`, at cut `c` under `q`, with the result `fr`, and leaks what the interpreter says if `pb`.
 pub open spec fn fin(z: Fix, cx: Cx, ps: Seq<Prog>, pb: bool, c: nat, q: Rho, fl: Seq<bool>, lay: Layout, s0: MState, s: MState, fr: Frame, tr: Seq<Event>, r: (MState, nat, Seq<Leak>)) -> bool {
-    gos(z, s, r.0, r.2, r.1) && at_ret(cx.rk, *cx.en, cx.gs@, fr, lay, s0, r.0) && unit0(cx.rk, fr) && (pb ==> leaks_at(ps, cx.pbs@.len(), c, q.vars, fl, tr, r.2))
+    gos(z, s, r.0, r.2, r.1) && at_ret(*cx.rk, *cx.en, cx.gs@, fr, lay, s0, r.0) && unit0(*cx.rk, fr) && (pb ==> leaks_at(ps, cx.pbs@.len(), c, q.vars, fl, tr, r.2))
 }
 
 /// The interpreter over a segment `w`, taken by `q2`, and what is left.
@@ -146,15 +146,6 @@ proof fn lemma_follow(cx: Cx, cuts: Seq<Cut>, ps: Seq<Prog>, p: Prog, pb: bool, 
     ensures fin(z, cx, ps, pb, c, q, cuts[c as int].fl@, lay, s0, s, fr, tr, r),
     decreases n,
 {
-    hide(ran);
-    hide(fixed);
-    hide(at_ret);
-    hide(pend);
-    hide(cs_ok);
-    hide(all_pub);
-    hide(claim_x);
-    hide(leaks_at);
-    hide(gos);
     let cu = cuts[c as int];
     let (ns, w) = (p.cuts[c as int].a.ns@, p.cuts[c as int].t);
     let r0 = Rem { wt: (pw(n) - 1) as nat, fr, tr };
@@ -208,19 +199,32 @@ pub open spec fn gs_word(gs: Seq<Rg>, lay: Layout, r: int) -> Option<u64>
 /// Whether some region names register `r`.
 pub open spec fn gs_has(gs: Seq<Rg>, r: int) -> bool { exists|k: int| 0 <= k < gs.len() && ((#[trigger] gs[k]).p == r || (gs[k].len matches RLen::Reg(x) && x == r)) }
 
+/// What one region says of the words of its registers.
+proof fn lemma_rg_word(g: Rg, lay: Layout, s: MState)
+    requires rg_ok(g, lay, s),
+    ensures
+        g.p < 16 ==> g.arg < lay.ptrs.len() && lay.ptrs[g.arg as int].len() >= 1 && lay.ptrs[g.arg as int][0] == s.gpr[g.p as int],
+        g.len matches RLen::Reg(r) ==> g.arg < lay.ptrs.len() && lay.ptrs[g.arg as int].len() >= 2 && lay.ptrs[g.arg as int][1] == s.gpr[r as int],
+{
+    hide(rom_ok);
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_gs_word(gs: Seq<Rg>, lay: Layout, s: MState, r: int)
     requires rgs_ok(gs, lay, s), gs_has(gs, r), 0 <= r < 16,
     ensures gs_word(gs, lay, r) == Some(s.gpr[r]),
     decreases gs.len(),
 {
-    hide(rom_ok);
-    hide(crate::state::le_bytes);
+    hide(rg_ok);
+    hide(apart);
     let l = gs.last();
     assert(rg_ok(gs[gs.len() - 1], lay, s));
+    lemma_rg_word(l, lay, s);
     if l.p != r && !(l.len matches RLen::Reg(x) && x == r) {
         let k = choose|k: int| 0 <= k < gs.len() && ((#[trigger] gs[k]).p == r || (gs[k].len matches RLen::Reg(x) && x == r));
         assert(gs.drop_last()[k] == gs[k]);
         assert forall|j: int| 0 <= j < gs.drop_last().len() implies rg_ok(#[trigger] gs.drop_last()[j], lay, s) by { assert(gs.drop_last()[j] == gs[j]); }
+        assert(apart(gs.drop_last(), s)) by { reveal(apart); assert(forall|j: int| 0 <= j < gs.drop_last().len() ==> gs.drop_last()[j] == gs[j]); }
         lemma_gs_word(gs.drop_last(), lay, s, r);
     }
 }
@@ -242,7 +246,7 @@ proof fn lemma_leak_mono(ps: Seq<Prog>, k: nat)
 /// The entry cut: block 0, the entry's registers, the frame of the arguments.
 pub open spec fn cut0_ok(m: MirCrate, r: Row, c: Cut) -> bool {
     c.bb == 0 && c.src@.len() == 0 && forall|w: World, e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState, q: Rho|
-        w.m == m && #[trigger] entry(w, r, e, lay, a, sl, s) && #[trigger] pin(q, lay, s) && q.mem == s.mem && q.vars.len() == V_CUT
+        w.m == m && #[trigger] entry(w, r, e, lay, a, sl, s) && #[trigger] pin(q, lay, s) && q.mem == s.mem && q.vals == a && q.vars.len() == V_CUT
             ==> at_cut(c, q, lay, s, mir_entry(m, r.inst as nat, a, sl), s)
 }
 
@@ -267,7 +271,7 @@ proof fn lemma_enter(cx: Cx, g: Sig, code: Seq<u8>, e: Env, lay: Layout, a: Seq<
 {
     hide(holds);
     hide(crate::elf::loaded);
-    let z = Fix { ctx: ctx_of(cx.gh@.img, lay), e, ret: lay.ret, rsp0: lay.rsp, at: crate::state::wrap(lay.base + g.sym), bs: cx.code@ };
+    let z = Fix { ctx: ctx_of(cx.gh@.img, lay), e, ret: lay.ret, rsp0: lay.rsp, sp: lay.rsp, at: crate::state::wrap(lay.base + g.sym), bs: cx.code@ };
     let (q, q2, c) = (q0(g.gs@, lay, s, a), q0(cx.gs@, lay, s, a), g.cuts@[0]);
     reveal(grown);
     lemma_roms(cx.gh@.img, g.gs@, cx.gs@, lay, s);
@@ -299,7 +303,7 @@ proof fn lemma_grown(img: Image, rk: RK, en: Ends, gs: Seq<Rg>, all: Seq<Rg>, fr
 
 /// What the check of row `cx.pbs.len()` establishes, with the trees `p`.
 pub open spec fn row_facts(cx: Cx, g: Sig, p: Prog, pb: bool) -> bool {
-    &&& cx_ok(cx) && sig_in(g) && cx.bi == g.inst && cx.sym == g.sym && cx.stk == g.stk && cx.rk == g.rk && *cx.en == g.ends
+    &&& cx_ok(cx) && sig_in(g) && cx.bi == g.inst && cx.sym == g.sym && cx.stk == g.stk && *cx.rk == g.rk && *cx.en == g.ends
     &&& segs_ok(cx, g.cuts@, p) && (pb ==> all_pub(cx.pbs@.len(), g.cuts@, p)) && p.gs == g.gs@
     &&& grown(cx.gh@.img, g.gs@, cx.gs@) && holds(cx.gh@.img, g.sym, cx.code@)
 }
@@ -309,13 +313,6 @@ pub proof fn lemma_claim(cx: Cx, g: Sig, ps: Seq<Prog>, p: Prog, pb: bool, n: na
     requires row_facts(cx, g, p, pb), row_of(cx, ps, p), rows_ok(cx, (pw(n) - 1) as nat),
     ensures claim(cx.gh@.img, *cx.x.m, *cx.x.pol, ps, g, cx.pbs@.len(), pb, n),
 {
-    hide(rows_ok);
-    hide(row_facts);
-    hide(row_of);
-    hide(segs_ok);
-    hide(ent);
-    hide(did);
-    hide(mrun);
     let (img, m, cp, k) = (cx.gh@.img, *cx.x.m, cpol(*cx.x.pol), cx.pbs@.len());
     assert forall|e: Env, lay: Layout, s: MState, a: Seq<Val>, f: Frame, fr: Frame, tr: Seq<Event>|
         #[trigger] ent(img, g, lay, s, a, f) && #[trigger] mrun(m, cp, g.inst as nat, f, n, fr, tr) implies #[trigger] did(img, ps, g, k, pb, e, lay, s, a, fr, tr) by {
@@ -338,22 +335,6 @@ proof fn lemma_did(cx: Cx, g: Sig, ps: Seq<Prog>, p: Prog, pb: bool, e: Env, lay
         mrun(*cx.x.m, cpol(*cx.x.pol), g.inst as nat, f, n, fr, tr),
     ensures did(cx.gh@.img, ps, g, cx.pbs@.len(), pb, e, lay, s, a, fr, tr),
 {
-    hide(rows_ok);
-    hide(segs_ok);
-    hide(all_pub);
-    hide(cx_ok);
-    hide(mrun);
-    hide(ran);
-    hide(sframe);
-    hide(cut_in);
-    hide(row_of);
-    hide(fixed);
-    hide(at_ret);
-    hide(leaks_at);
-    hide(gos);
-    hide(holds);
-    hide(msim);
-    hide(facts_ok);
     let img = cx.gh@.img;
     let q = q0(cx.gs@, lay, s, a);
     let z = lemma_enter(cx, g, cx.code@, e, lay, a, f, s);
@@ -380,8 +361,6 @@ pub proof fn lemma_refines(w: World, pol: Policy, r: Row, g: Sig, ps: Seq<Prog>,
         sig_ok(w.img, w.m, pol, r, g), w.cp == cpol(pol), k < ps.len(), ps[k as int].gs == g.gs@, forall|n: nat| #[trigger] claim(w.img, w.m, pol, ps, g, k, pb, n),
     ensures fn_refines(w, r, leak_o(ps, k, pb)),
 {
-    hide(sig_ok);
-    hide(claim);
     let f = leak_o(ps, k, pb);
     assert(in_subset(w.m, w.cp, r.inst as nat)) by { reveal(sig_ok); }
     lemma_leak_mono(ps, k);
@@ -406,14 +385,6 @@ proof fn lemma_call(w: World, pol: Policy, r: Row, g: Sig, ps: Seq<Prog>, k: nat
             Out::Panic | Out::Fuel => true,
         },
 {
-    hide(entry);
-    hide(mir_run);
-    hide(li);
-    hide(at_cut);
-    hide(crate::elf::loaded);
-    hide(crate::abi::exit_rel);
-    hide(crate::step::run);
-    hide(gos);
     let f = mir_entry(w.m, r.inst as nat, a, sl);
     theorem_in_subset_no_unsup(w.m, w.cp, r.inst as nat, f, fuel);
     if let Out::Done(fr, t, _) = mir_out(w, r, a, sl, fuel) {
@@ -485,9 +456,12 @@ fn sv_ok(n: usize, v: &SV, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
     match v {
         SV::Int(i) => *i < n,
         SV::Tup(vs) | SV::Adt(_, vs) => svs_ok(n, vs, Ghost(ns)),
+        SV::Wide(l, h) => *l < n && *h < n,
         SV::Shr(b) => sv_ok(n, b, Ghost(ns)),
         SV::Arr { p, n: k, .. } => *p < n && *k < n,
-        _ => false,
+        SV::Upd(b, i, x) => sv_ok(n, b, Ghost(ns)) && *i < n && *x < n,
+        SV::Sel(c, x, y) => *c < n && sv_ok(n, x, Ghost(ns)) && sv_ok(n, y, Ghost(ns)),
+        SV::C(_) | SV::Free(_) => true,
     }
 }
 
@@ -618,7 +592,7 @@ proof fn lemma_cut0(m: MirCrate, r: Row, en: En, c: Cut, a1: Arena)
     lemma_facts_ext(en.a, c.a, en.facts@);
     lemma_sframe_ext(a1, c.a, c.f);
     assert forall|w: World, e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState, q: Rho|
-        w.m == m && #[trigger] entry(w, r, e, lay, a, sl, s) && #[trigger] pin(q, lay, s) && q.mem == s.mem && q.vars.len() == V_CUT
+        w.m == m && #[trigger] entry(w, r, e, lay, a, sl, s) && #[trigger] pin(q, lay, s) && q.mem == s.mem && q.vals == a && q.vars.len() == V_CUT
             implies at_cut(c, q, lay, s, mir_entry(m, r.inst as nat, a, sl), s) by {
         assert(a == svals(en.a.ns@, q, en.args@));
         assert(facts_ok(c.a.ns@, q, en.facts@));
@@ -725,8 +699,6 @@ fn trees(cx: &Cx, cuts: &Vec<Cut>, Ghost(g0): Ghost<Seq<Rg>>) -> (o: Option<(boo
     requires cx_ok(*cx), cuts_in(cuts@, cx.stk),
     ensures o matches Some((pb, p)) ==> segs_ok(*cx, cuts@, p@) && p@.gs == g0 && (pb ==> all_pub(cx.pbs@.len(), cuts@, p@)),
 {
-    hide(seg_ok);
-    hide(cx_ok);
     let fls = all_fls(cuts);
     let mut pb = true;
     let ghost mut pcs: Seq<PCut> = seq![];
@@ -758,12 +730,6 @@ fn head1(m: &MirCrate, tb: &Tabs, r: &Row, cert: Vec<Cut>) -> (o: Option<(Sig, G
         o matches Some((g, en)) ==> en_ok(*m, r.inst as nat, en@) && cut0_ok(*m, *r, g.cuts@[0]) && g.gs@ == en@.gs@ && g.stk == r.stk && g.inst == r.inst && g.sym == r.sym
             && g.cuts@.len() > 0 && cuts_in(g.cuts@, g.stk) && fl0(g.gs@, g.cuts@[0].fl@) && ex_ok(*m, r.inst as nat, g.rk, g.ends, g.gs@),
 {
-    hide(cut0_ok);
-    hide(ex_ok);
-    hide(en_ok);
-    hide(cut_in);
-    hide(fl0);
-    hide(tabs_ok);
     let (c0, rk, ends, gs, en) = match cut0(m, tb, r) { Some(x) => x, None => return None };
     let cuts = match all_cuts(c0, cert, r.stk) { Some(c) => c, None => return None };
     Some((Sig { inst: r.inst, sym: r.sym, stk: r.stk, cuts, rk, ends, gs }, en))
@@ -797,14 +763,6 @@ proof fn lemma_sig(img: Image, m: MirCrate, pol: Policy, r: Row, g: Sig, en: En)
         forall|w: World| w.img == img && w.m == m && w.cp == cpol(pol) ==> #[trigger] entry_sat(w, r),
     ensures sig_ok(img, m, pol, r, g),
 {
-    hide(cuts_in);
-    hide(ex_ok);
-    hide(entry_sat);
-    hide(in_subset);
-    hide(fl0);
-    hide(at_cut);
-    hide(crate::elf::loaded);
-    hide(entry);
     assert forall|w: World, e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState| w.img == img && w.m == m && #[trigger] entry(w, r, e, lay, a, sl, s)
         implies ent(img, g, lay, s, a, mir_entry(m, r.inst as nat, a, sl)) && lay.rsp + 8 <= u64::MAX by {
         let q = q0(g.gs@, lay, s, a);
@@ -820,14 +778,6 @@ pub fn check_fn(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, sigs: &Vec<S
     requires tabs_ok(*m, *tb), k == pbs@.len() == ps0.len(), k < sigs@.len(), forall|j: int| 0 <= j < sigs@.len() ==> sig_in(#[trigger] sigs@[j]),
     ensures o matches Some((pb, p)) ==> row_step(*img, *m, *pol, sigs@, ps0, pbs@, k as nat, p@, pb) && p@.gs == sigs@[k as int].gs@,
 {
-    hide(segs_ok);
-    hide(all_pub);
-    hide(holds);
-    hide(row_step);
-    hide(tabs_ok);
-    hide(ctmir::sem::inst_body);
-    hide(cut_in);
-    hide(seg_ok);
     let g = &sigs[k];
     let b = match t_inst_body(m, tb, g.inst) { Some(b) => b, None => return None };
     let code = match code_at(img, g.sym, len) { Some(v) => v, None => return None };
@@ -838,7 +788,7 @@ pub fn check_fn(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, sigs: &Vec<S
     let rows = insts(sigs);
     let stops = stops_of(&g.cuts);
     let x = Mx { m, tb, pol, rows: &rows };
-    let cx = Cx { code, sym: g.sym, stk: g.stk, rk: g.rk, en: &g.ends, gs, x: &x, bi: g.inst, b, stops: &stops, sigs, pbs, gh: Ghost(CG { img: *img, ps: ps0 }) };
+    let cx = Cx { code, sym: g.sym, stk: g.stk, rk: &g.rk, en: &g.ends, gs, x: &x, bi: g.inst, b, stops: &stops, sigs, pbs, gh: Ghost(CG { img: *img, ps: ps0 }) };
     let (pb, p) = match trees(&cx, &g.cuts, Ghost(g.gs@)) { Some(y) => y, None => return None };
     proof {
         assert(row_facts(cx, *g, p@, pb));
@@ -869,11 +819,6 @@ proof fn lemma_claim_take(img: Image, m: MirCrate, pol: Policy, ps: Seq<Prog>, q
     requires claim(img, m, pol, ps, g, k, pb, n), pb2 ==> pb && k < ps.len() && k < qs.len() && forall|i: int| 0 <= i <= k ==> #[trigger] ps[i] == qs[i],
     ensures claim(img, m, pol, qs, g, k, pb2, n),
 {
-    hide(ent);
-    hide(mrun);
-    hide(leaks_as);
-    hide(at_ret);
-    hide(gos);
     assert forall|e: Env, lay: Layout, s: MState, a: Seq<Val>, f: Frame, fr: Frame, tr: Seq<Event>|
         #[trigger] ent(img, g, lay, s, a, f) && #[trigger] mrun(m, cpol(pol), g.inst as nat, f, n, fr, tr) implies #[trigger] did(img, qs, g, k, pb2, e, lay, s, a, fr, tr) by {
         assert(did(img, ps, g, k, pb, e, lay, s, a, fr, tr));
@@ -888,8 +833,6 @@ proof fn lemma_row_step(cx: Cx, g: Sig, p: Prog, pb: bool)
     requires row_facts(cx, g, p, pb), cx.pbs@.len() < cx.sigs@.len(), g == cx.sigs@[cx.pbs@.len() as int], cx.pbs@.len() == cx.gh@.ps.len(),
     ensures row_step(cx.gh@.img, *cx.x.m, *cx.x.pol, cx.sigs@, cx.gh@.ps, cx.pbs@, cx.pbs@.len(), p, pb),
 {
-    hide(claim);
-    hide(row_facts);
     let (img, m, pol, k) = (cx.gh@.img, *cx.x.m, *cx.x.pol, cx.pbs@.len());
     assert forall|ps: Seq<Prog>, pbs: Seq<bool>, n: nat| #[trigger] begun(cx.gh@.ps, cx.pbs@, p, pb, k, ps, pbs) && #[trigger] below(img, m, pol, cx.sigs@, ps, pbs, n)
         implies claim(img, m, pol, ps, g, k, pb, n) by {

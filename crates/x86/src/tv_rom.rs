@@ -407,6 +407,23 @@ fn add_table(img: &Image, gs: &mut Vec<Rg>, at: u64, sym: u64, len: u64, Ghost(g
     }
 }
 
+/// How many eight-byte words are read from the address of a LEA on, for the callees that get it as a pointer.
+pub const WORDS: u64 = 32;
+
+fn add_words(img: &Image, gs: &mut Vec<Rg>, at: u64, Ghost(g0): Ghost<Seq<Rg>>)
+    requires segs_apart(*img), grown(*img, g0, old(gs)@),
+    ensures grown(*img, g0, final(gs)@),
+{
+    let mut k: u64 = 0;
+    while k < WORDS
+        invariant segs_apart(*img), grown(*img, g0, gs@), k <= WORDS,
+        decreases WORDS - k,
+    {
+        if add_rom(img, gs, at.wrapping_add(8 * k), 8, Ghost(g0)).is_none() { return; }
+        k += 1;
+    }
+}
+
 fn wbytes(w: Width) -> u8 { match w { Width::W1 => 1, Width::W2 => 2, Width::W4 => 4, Width::W8 => 8, Width::W16 => 16 } }
 
 /// An instruction's memory operand and its width; 0 for LEA's address, which reads nothing.
@@ -422,7 +439,7 @@ pub fn mem_of(i: &Instr) -> Option<(Mem, u8)> {
 }
 
 /// Adds to `gs` the words `code`, at image offset `sym`, may read: the RIP-relative operands, and from the address of each
-/// RIP-relative LEA on, the entries of a jump table; where a base and an index register are read, also as many elements from the last such
+/// RIP-relative LEA on, the entries of a jump table and `WORDS` words; where a base and an index register are read, also as many elements from the last such
 /// address.
 pub fn roms(img: &Image, code: &Vec<u8>, sym: u64, gs: &mut Vec<Rg>)
     requires segs_apart(*img),
@@ -449,6 +466,7 @@ pub fn roms(img: &Image, code: &Vec<u8>, sym: u64, gs: &mut Vec<Rg>)
                 let at = pc.wrapping_add(l as u64).wrapping_add(crate::tv_step_opnd::i2u(mm.disp));
                 if w == 0 {
                     add_table(img, gs, at, sym, len as u64, Ghost(g0));
+                    add_words(img, gs, at, Ghost(g0));
                     if tabs.len() < 64 { tabs.push(at); }
                 } else {
                     let _ = add_rom(img, gs, at, if w == 16 { 8 } else { w }, Ghost(g0));

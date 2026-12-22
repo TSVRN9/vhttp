@@ -59,7 +59,7 @@ pub open spec fn exec_instr(fs: u64, i: Instr, s: MState) -> Option<(MState, Seq
         Instr::Alu { .. } => exec_alu(fs, i, s),
         Instr::Mov { .. } | Instr::Movx { .. } | Instr::Lea { .. } | Instr::Xchg { .. } => exec_mov(fs, i, s),
         Instr::Push { .. } | Instr::Pop { .. } | Instr::Call { .. } | Instr::Jmp { .. } | Instr::Jcc { .. } | Instr::Ret
-            | Instr::Ud2 | Instr::Nop | Instr::Syscall => exec_ctl(fs, i, s),
+            | Instr::Ud2 | Instr::Nop | Instr::Setdoitm | Instr::Rddoitm { .. } | Instr::Syscall => exec_ctl(fs, i, s),
         Instr::Sh { .. } | Instr::Shd { .. } => exec_shift(fs, i, s),
         Instr::Un { .. } | Instr::MulDiv { .. } | Instr::Imul { .. } | Instr::Conv { .. } | Instr::Cwd { .. } => exec_arith(fs, i, s),
         Instr::Bit { .. } | Instr::Setcc { .. } | Instr::Cmov { .. } | Instr::Scan { .. } => exec_flag(fs, i, s),
@@ -143,7 +143,7 @@ pub fn exec_instr_x(fs: u64, i: &Instr, s: &mut XState) -> (r: bool)
         Instr::Alu { .. } => exec_alu_x(fs, i, s),
         Instr::Mov { .. } | Instr::Movx { .. } | Instr::Lea { .. } | Instr::Xchg { .. } => exec_mov_x(fs, i, s),
         Instr::Push { .. } | Instr::Pop { .. } | Instr::Call { .. } | Instr::Jmp { .. } | Instr::Jcc { .. } | Instr::Ret
-            | Instr::Ud2 | Instr::Nop | Instr::Syscall => exec_ctl_x(fs, i, s),
+            | Instr::Ud2 | Instr::Nop | Instr::Setdoitm | Instr::Rddoitm { .. } | Instr::Syscall => exec_ctl_x(fs, i, s),
         Instr::Sh { .. } | Instr::Shd { .. } => exec_shift_x(fs, i, s),
         Instr::Un { .. } | Instr::MulDiv { .. } | Instr::Imul { .. } | Instr::Conv { .. } | Instr::Cwd { .. } => exec_arith_x(fs, i, s),
         Instr::Bit { .. } | Instr::Setcc { .. } | Instr::Cmov { .. } | Instr::Scan { .. } => exec_flag_x(fs, i, s),

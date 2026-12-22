@@ -21,10 +21,13 @@ the signature, `requires`/`ensures` and doc comment of each fn marked `// SC-STU
 ## Status
 
 Filled on `phase-x86-fill`: `prim`, `xstate`, the nine groups, `elf`, `sys`, and `entry_rel`/`exit_rel` of `abi`. The
-differential test and the decoding of the shipped `.text` are `crates/x86/tests/diff.rs` and `decode_all.rs`; they are not
-yet called by `scripts/verify.sh`. `mem` is proved, `check_mem` included; its code is not yet in the
-image (`global_asm!`, with `cl-x86-rt`). Open: `eff`
-(needs `mir` and the allocator of `rt`), `tv`.
+differential test and the decoding of the shipped `.text` are `crates/x86/tests/diff.rs` and `decode_all.rs`. `mem` is proved, `check_mem` included.
+
+Done on `phase-x86-rt` (`docs/x86/runtime.md`): `rt` and `doit`. The static executable imports nothing; the allocator, the system-call
+wrappers and `_start` are proved on their bytes; `crates/x86/tests/image.rs` runs `check_mem`, `check_alloc`, `check_sys` and `check_boot` on it.
+The std build is still the default.
+
+Open: `eff`, `tv`.
 
 Findings on the frozen contracts, reported and not edited:
 - The dump has layouts only for the types of constants and what they hold; a tuple, struct or enum without one is refused.
@@ -32,6 +35,9 @@ Findings on the frozen contracts, reported and not edited:
   of a piece of code, at any byte offset, and lists those no UD2 follows; after the others a run with 231 in rax faults (`lemma_stops`). The gate
   (`cl-x86-land`) must call it on every executable segment and accept no address but the general wrapper's (`rt_sys6`), whose callers must then
   be shown never to pass 231: that is the `eff` rows' part.
+- `sys_post` of `exit_group` lets the run go on, so the image needs a UD2 after that SYSCALL. The runtime has one, and `rt_sys::check_sys` checks for it.
+- `sys` has no row for mprotect, without which a position-independent image cannot become `loaded` (RELRO). The static image
+  is therefore linked for fixed addresses and needs none (`docs/x86/runtime.md` §4).
 
 - `abi` says of a `bool` argument that its low byte is 0 or 1. rustc's callees rely on more: LLVM's `zeroext` makes the caller clear bits 8 to 31
   (`loader::load::dershape::mask64` is `mov eax, edi; neg rax`). The entry relation may promise it once every CALL checks it.
@@ -94,11 +100,31 @@ benchmark against glibc's on 1,200-byte datagrams goes into the report.
 | CALL: regions that are a part of the caller's or lie on its stack, exclusive regions, aggregate results, tail jumps, `mem`'s routines | the same | the shapes of phase-x86-tvtypes |
 | results and parameters that are tuples, structs, enums; the indirect result area | `tv_entry.rs`, `tv_mx.rs`, `tv_mir*.rs` | layouts in the dump (design §8.2) |
 | jump tables and constants of the image: done | `tv_rom.rs`, `tv_step_ro.rs`, `tv_case.rs`, `tv_lows.rs` | |
-| ADC, SBB, SAR, 128-bit MIR integers, MUL | `tv_step_flags.rs`, `tv_mir_int.rs`, rules in `tv_term.rs` | |
-| SSE as pairs of terms | `tv_sym.rs` and a `tv_step_sse.rs` | a decision on LLVM's vectoriser (design §8) |
+| ADC, SBB, SAR, 128-bit MIR integers, MUL | done (design §8.4) | |
+| SSE as pairs of terms | done for whole words; lanes stay refused (design §8.3) | the shipped flags, below |
+| DIV: a term operation, the fact that the divisor is not 0, LLVM's multiplication for `/` by other constants; `u128` shifts by a variable | `tv_term.rs`, a `tv_step_div.rs`, `tv_mir_div.rs`, `tv_wide.rs` | |
 | `&mut` parameters and stores outside the stack | interface in `tv_mem.rs`, `tv_shape.rs`; the stores and `ret_ok` | |
 | `eff` rows | `eff.rs`, `tv.rs` | cl-x86-mir |
 | the producer | unverified, outside this crate's proofs | |
+
+**What the checker takes of the shipped `.text`** (`tests/tv_forms.rs` by instruction, every state known, so a refusal is of the form;
+`tests/tv_survey.rs` runs the checker). Of the 640 functions of our nine crates, those with accepted forms only, but for CALL, UD2 and indirect
+jumps: 318 before ADC, 337 after the 128-bit integers, 578 with SSE moves, 598 now; the first three counts also let every read of the
+image's constants pass, which are real since `tv_rom`. In a build without LLVM's vectorisers it is 632, and the other 8 have DIV (2), MOVAPS from
+the image (3), SHLD by CL (2, GHASH) and ROL by CL (1). Of the survey's 1,822 functions 7 are accepted; the others stop at the signature (1,047), at the
+lack of a MIR body under that name (759), a loop without the producer's cuts (3), an instruction (3), the MIR side (2) or run on both sides
+without a match (1).
+
+**MOVAPS from the image** needs the load base to be a multiple of 16, which `elf::loaded` does not say. A page-aligned base, or the fixed one of
+`cl-x86-rt`'s static image, would give it; it is a premise of the entry state, so it was not added here.
+
+**The one without a match** is `loader`'s `mask64`: `mov eax, edi; neg rax` reads bits 8 to 31 of a `bool` parameter. LLVM lets a
+callee rely on `zeroext` and `signext`: a `bool`, `u8`, `u16`, `i8` or `i16` argument arrives extended to 32 bits. The psABI does not promise it and
+`abi.rs` does not say it, so the checker rightly refuses. To accept such rows `abi.rs` has to state the extension for arguments, and then a CALL has to
+prove it of the ones it passes.
+
+**The flags of the shipped build** (design §8.3): `-Cno-vectorize-loops -Cno-vectorize-slp` in `.cargo/shipped.toml`, with the audit of the
+symbols of `crypto` that change, under binutils 2.47.
 
 **The interface of `tv`'s ends**, for `tv_entry.rs`: a `&mut` parameter or the result area is a region `Rg` with `x: true` (`arg` the parameter's
 number, for the result area the parameter count) and `len` `One` for a single int. `en_ok` must give `rgs_ok`, so also that an exclusive region is
@@ -112,9 +138,9 @@ the result's shape and one `Mu` per `&mut` parameter; `ex_ok` then has `ends_ok`
 | Id | Work | Done when |
 |---|---|---|
 | cl-x86-diff | differential test: each form's bytes run natively and through `step_x` on random and edge states; flags the model calls undefined are skipped. Also: decode all of the shipped `.text` | every `Instr` form covered, under a minute, in `scripts/verify.sh` |
-| cl-x86-mir | `eff::eff_run`: `ctmir::sem` with an environment and a heap, for the whole program: raw pointers, heap graphs, trait objects, drop glue, bodies of `core` and `alloc` | the stub is filled; every function reachable from `main` outside panic paths has a MIR body in its subset |
-| cl-x86-rt | the static executable without libc (design D8): `_start` with relocation, system-call wrappers, allocator, panic handler, `crates/os` off std, `core` and `alloc` built from source | `nm -uD` lists nothing; the server passes its interop and load tests; a contract for the allocator's entry points like `mem`'s, given to `tv` |
-| cl-x86-doit | the constant-time mode DOITM (design D9): the forms SETDOITM and RDDOITM, one state bit, the check in `_start` | start-up proves the mode on when RDDOITM reads 1; else P-CPU's condition covers it, and the server logs that |
+| cl-x86-mir (interface and semantics written, `mir.md`; proofs and measurement open) | `eff::eff_run`: `ctmir::sem` with an environment and a heap, for the whole program: raw pointers, heap graphs, trait objects, drop glue, bodies of `core` and `alloc` | the stub is filled; every function reachable from `main` outside panic paths has a MIR body in its subset |
+| cl-x86-rt (done beside the std build: `runtime.md`; its boundary is §6 there) | the static executable without libc (design D8): `_start`, system-call wrappers, allocator, panic handler, `crates/os`'s part without std, `core` and `alloc` built from source | `nm -uD` lists nothing; the server passes its interop and load tests; a contract for the allocator's entry points like `mem`'s, given to `tv` |
+| cl-x86-doit | the constant-time mode DOITM (design D9): the forms SETDOITM and RDDOITM, one state bit, the check in `_start` | start-up proves the mode on, at start-up, when RDDOITM reads 1; P-CPU's condition covers the rest of the run, and the server logs the reading |
 | cl-x86-live | checking and proving `eff_refines` for functions that loop for ever: a measure between exchanges | `check_table` accepts `main`'s row |
 | cl-x86-land | the producer, the gate on the shipped executable, the `TRUSTED.md` rows of design §12 with P-CPU's DOITM condition (D9), ctasm moved onto this crate | gate in `scripts/verify.sh`; rows changed by the merge |
 
@@ -125,8 +151,8 @@ whole `verify.sh`. The three SC-STUBs in `eff.rs` still stop `verify.sh` until `
 
 ## Imports still in the binary
 
-Open work of `cl-x86-rt` (and `cl-x86-mem` for the first line). None of these gets an accepted contract; a line is done when
-`nm -uD` no longer lists its names. The list is that of `docs/x86/inventory.md` §6.
+The static executable of `cl-x86-rt` has none of these; the std build, still the default, has them all. None gets an accepted
+contract. The list is that of `docs/x86/inventory.md` §6.
 
 | Imports | Leaves by |
 |---|---|

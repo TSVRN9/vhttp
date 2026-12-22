@@ -71,6 +71,8 @@ fn all() {
         }
         let mut rs = Rows { rows: BTreeMap::new(), outs: outs0.clone(), stk: stk0.clone() };
         for w in &work { rs.rows.entry(w.3).or_insert((vec![], w.4)).0.push(w.0); }
+        // TV_ONLY: the addresses to look at, separated by commas; the others still give heads
+        if let Ok(x) = std::env::var("TV_ONLY") { let x: Vec<u64> = x.split(',').filter_map(|x| u64::from_str_radix(x, 16).ok()).collect(); work.retain(|w| x.contains(&w.3)); }
         let next = std::sync::atomic::AtomicUsize::new(0);
         let got = std::sync::Mutex::new(vec![]);
         std::thread::scope(|s| for _ in 0..3 {
@@ -221,7 +223,7 @@ fn one(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, rs: &Rows, i: usize, 
     let mut m0 = ms(at);
     m0.g = (0..16).map(|k| intern(&mut a, Node::Var(if k == 4 { 3 } else { 4 + k }))).collect();
     let c = Cut { a, m: m0, f, bb: 0, facts: copy(), src: vec![], fl: (0..20).map(|k| k < 4).collect() };
-    let cx = Cx { code, sym: at, stk: rs.stk[&at], rk: en.rk, en: &en.ends, gs: en.gs, x: &mx, bi: i, b, stops: &stops, sigs: &sigs, pbs: &pbs, gh: no_gh() };
+    let cx = Cx { code, sym: at, stk: rs.stk[&at], rk: &en.rk, en: &en.ends, gs: en.gs, x: &mx, bi: i, b, stops: &stops, sigs: &sigs, pbs: &pbs, gh: no_gh() };
     // why the machine's runs under the ends of the MIR tree stop, the first reason for each end
     let mut why: Vec<String> = vec![];
     if mir && !loops(b) {
@@ -263,7 +265,7 @@ thread_local! { static STEPS: std::cell::Cell<u32> = const { std::cell::Cell::ne
 fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut Vec<String>) {
     // a budget for the row, as paths can be many
     if why.len() >= 200 || STEPS.get() == 0 { return; }
-    let loud = std::env::var("TV_TRACE").ok().and_then(|n| u64::from_str_radix(&n, 16).ok()) == Some(cx.sym);
+    let loud = std::env::var("TV_ONLY").is_ok();
     let (code, at, gs): (&[u8], u64, &Vec<Rg>) = (&cx.code, cx.sym, &cx.gs);
     let with = |t: usize, v: u64| fs.iter().map(|x| Fact { t: x.t, v: x.v }).chain([Fact { t, v }]).collect::<Vec<_>>();
     let say = |a: &Arena, m: &MS, w: String| if loud { println!("  TRACE {:x} {w}; facts {}; regs {}", m.pc, fs.iter().map(|f| format!("{}={:x}", show(a, f.t, 5), f.v)).collect::<Vec<_>>().join(" "),
@@ -272,7 +274,19 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut V
         if let ML::Call(c) = l0 {
             if let Some(k) = x86::tv_call::callee(cx, c, m.pc) {
                 let s = x86::tv_callee::enter_row(cx, &cx.sigs[k], a, fs, &m, &c.cf);
-                why.push(if s.is_none() { "call: the callee's entry" } else { "after a call" }.into());
+                // past the call as `mx_call` goes, then every end of the MIR run's rest
+                if let Some(s) = s {
+                    say(a, &m, format!("same: enters {:#x}", m.pc));
+                    let v = x86::tv_call::fresh_var(a).unwrap();
+                    let m2 = x86::tv_call::state_x(a, cx.stk, &m, &s, v);
+                    let Some(cg) = x86::tv_call::result(a, &cx.sigs[k].rk, m2.g[0], m2.g[2]) else { why.push("call: the result".into()); return say(a, &m, "the result".into()) };
+                    let mut fs2: Vec<Fact> = with(0, 0);
+                    fs2.pop();
+                    let Some(t) = x86::tv_mt::resume(cx.x, cx.bi, cx.b, cx.stops, &c.ks, a, &mut fs2, cg, 400) else { why.push("MIR side after a call".into()); return say(a, &m2, "the MIR run after the call".into()) };
+                    leaves(a, &t, &mut fs2, &mut |a, fs, g| if why.len() < 200 { trace(a, fs, cx, x86::tv_mx::ms_clone(&m2, m2.pc), g, why) });
+                    return;
+                }
+                why.push("call: the callee's entry".into());
                 return say(a, &m, format!("call: {}, {} args {}", s.is_some(), cx.sigs[k].stk, c.cf.locals.iter().map(|v| if let SV::Int(t) = v { show(a, *t, 6) } else { "?".into() }).collect::<Vec<_>>().join(" ")));
             }
         }
@@ -328,7 +342,7 @@ fn show(a: &Arena, t: usize, d: usize) -> String {
 
 
 fn opn(o: Op) -> &'static str {
-    match o { Op::Add => "+", Op::Sub => "-", Op::Mul => "*", Op::And => "&", Op::Or => "|", Op::Xor => "^", Op::Shl => "<<", Op::Shr => ">>", Op::Lt => "<", Op::Slt => "<s", Op::Eq => "==" }
+    match o { Op::Add => "+", Op::Sub => "-", Op::Mul => "*", Op::Mulh => "*hi", Op::And => "&", Op::Or => "|", Op::Xor => "^", Op::Shl => "<<", Op::Shr => ">>", Op::Lt => "<", Op::Slt => "<s", Op::Eq => "==" }
 }
 
 /// A type's kind, `?` after one without a layout row.
@@ -352,7 +366,7 @@ fn kind(i: &Instr) -> &'static str {
         Shd { .. } => "Shd", Un { .. } => "Un", MulDiv { .. } => "MulDiv", Imul { .. } => "Imul", Bit { .. } => "Bit",
         Setcc { .. } => "Setcc", Cmov { .. } => "Cmov", Xchg { .. } => "Xchg", Push { .. } => "Push", Pop { .. } => "Pop",
         Call { .. } => "Call", Jmp { .. } => "Jmp", Jcc { .. } => "Jcc", Ret => "Ret", Ud2 => "Ud2",
-        Syscall => "Syscall", Nop => "Nop", Sse { .. } => "Sse", RepMovs { .. } => "RepMovs", RepStos { .. } => "RepStos",
+        Setdoitm => "Setdoitm", Rddoitm { .. } => "Rddoitm", Syscall => "Syscall", Nop => "Nop", Sse { .. } => "Sse", RepMovs { .. } => "RepMovs", RepStos { .. } => "RepStos",
         Cld => "Cld", Std => "Std", Scan { .. } => "Scan", Conv { .. } => "Conv", Cwd { .. } => "Cwd",
         Atomic { .. } => "Atomic",
     }

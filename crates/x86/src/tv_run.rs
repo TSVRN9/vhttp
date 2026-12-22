@@ -56,7 +56,7 @@ pub open spec fn ent(img: Image, g: Sig, lay: Layout, s: MState, a: Seq<Val>, f:
 }
 
 /// A run in `lay`; its code is wherever the image has it.
-pub open spec fn zf(img: Image, e: Env, lay: Layout) -> Fix { Fix { ctx: ctx_of(img, lay), e, ret: lay.ret, rsp0: lay.rsp, at: 0, bs: seq![] } }
+pub open spec fn zf(img: Image, e: Env, lay: Layout) -> Fix { Fix { ctx: ctx_of(img, lay), e, ret: lay.ret, rsp0: lay.rsp, sp: lay.rsp, at: 0, bs: seq![] } }
 
 /// `goes` that passes no return of a caller either: the run stays at or below `z.rsp0`.
 pub open spec fn gos(z: Fix, s: MState, s2: MState, ls: Seq<Leak>, n: nat) -> bool {
@@ -64,7 +64,7 @@ pub open spec fn gos(z: Fix, s: MState, s2: MState, ls: Seq<Leak>, n: nat) -> bo
 }
 
 /// A unit result is `()` in MIR.
-pub open spec fn unit0(rk: RK, fr: Frame) -> bool { rk.n == 0 ==> fr.locals[0] == Val::Unit }
+pub open spec fn unit0(rk: RK, fr: Frame) -> bool { rk.at is Ignore ==> fr.locals[0] == Val::Unit }
 
 pub open spec fn did_at(ps: Seq<Prog>, g: Sig, k: nat, pb: bool, lay: Layout, s: MState, a: Seq<Val>, fr: Frame, tr: Seq<Event>, z: Fix, s2: MState, ls: Seq<Leak>, n: nat) -> bool {
     &&& gos(z, s, s2, ls, n) && at_ret(g.rk, g.ends, g.gs@, fr, lay, s, s2) && unit0(g.rk, fr)
@@ -93,7 +93,7 @@ pub fn no_gh() -> Ghost<CG> { Ghost(arbitrary()) }
 /// The function: its code bytes, from image offset `sym` on, its stack bound and its result, the regions and image words it may read; its MIR
 /// body `b`, instance `bi`, and the blocks that have cuts; every row's `Sig`, and for the rows before, whether it has a leakage function.
 pub struct Cx<'a> {
-    pub code: Vec<u8>, pub sym: u64, pub stk: u64, pub rk: RK, pub en: &'a Ends, pub gs: Vec<Rg>,
+    pub code: Vec<u8>, pub sym: u64, pub stk: u64, pub rk: &'a RK, pub en: &'a Ends, pub gs: Vec<Rg>,
     pub x: &'a Mx<'a>, pub bi: usize, pub b: &'a Body, pub stops: &'a Vec<usize>, pub sigs: &'a Vec<Sig>, pub pbs: &'a Vec<bool>, pub gh: Ghost<CG>,
 }
 
@@ -137,7 +137,7 @@ pub open spec fn onward(cx: Cx, c: Cut, nv: Seq<u64>, q3: Rho, lay: Layout, s0: 
 /// The end `en` of a path, reached in `s2`: a return with the MIR run's result, or a cut where both go on.
 pub open spec fn fin_at(cx: Cx, cuts: Seq<Cut>, ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, s2: MState, en: XE, r: Rem) -> bool {
     match en {
-        XE::End => r.tr.len() == 0 && at_ret(cx.rk, *cx.en, cx.gs@, r.fr, lay, s0, s2) && unit0(cx.rk, r.fr),
+        XE::End => r.tr.len() == 0 && at_ret(*cx.rk, *cx.en, cx.gs@, r.fr, lay, s0, s2) && unit0(*cx.rk, r.fr),
         XE::Goto(c, ids) => c < cuts.len() && exists|q3: Rho, n: nat| #[trigger] onward(cx, cuts[c as int], next_vars(ns, q, ids), q3, lay, s0, s2, n, r),
         XE::Dead => false,
     }
@@ -227,8 +227,6 @@ pub proof fn lemma_ends_lk(cx: Cx, cuts: Seq<Cut>, ns: Seq<Node>, q: Rho, z: Fix
     requires ends(cx, cuts, ns, q, z, lay, s0, s1, r, *w), gos(z, s, s1, sl_vals(ns, q, ls@), n1),
     ensures ends(cx, cuts, ns, q, z, lay, s0, s, r, PT::Lk(ls, w)),
 {
-    hide(gos);
-    hide(fin_at);
     let p = pend(ns, q, *w);
     let (s2, n) = choose|s2: MState, n: nat| #[trigger] ends_at(cx, cuts, ns, q, z, lay, s0, s1, r, p, s2, n);
     lemma_gos_trans(z, s, s1, s2, sl_vals(ns, q, ls@), n1, p.1, n);
@@ -287,7 +285,7 @@ pub proof fn lemma_ends_call(cx: Cx, cuts: Seq<Cut>, ns: Seq<Node>, q: Rho, z: F
 }
 
 pub proof fn lemma_ends_ret(cx: Cx, cuts: Seq<Cut>, ns: Seq<Node>, q: Rho, z: Fix, lay: Layout, s0: MState, s: MState, r: Rem)
-    requires r.tr.len() == 0, at_ret(cx.rk, *cx.en, cx.gs@, r.fr, lay, s0, s), unit0(cx.rk, r.fr),
+    requires r.tr.len() == 0, at_ret(*cx.rk, *cx.en, cx.gs@, r.fr, lay, s0, s), unit0(*cx.rk, r.fr),
     ensures ends(cx, cuts, ns, q, z, lay, s0, s, r, PT::End),
 {
     hide(at_ret);
@@ -300,8 +298,6 @@ proof fn lemma_fin_goto(cx: Cx, cuts: Seq<Cut>, ns: Seq<Node>, q: Rho, lay: Layo
     requires c < cuts.len(), onward(cx, cuts[c as int], next_vars(ns, q, xs), q3, lay, s0, s, n, r),
     ensures fin_at(cx, cuts, ns, q, lay, s0, s, XE::Goto(c, xs), r),
 {
-    hide(next_vars);
-    hide(onward);
     let en = XE::Goto(c, xs);
     assert(en matches XE::Goto(c2, ids) && c2 == c && ids == xs);
     assert(en matches XE::Goto(c2, ids) && onward(cx, cuts[c2 as int], next_vars(ns, q, ids), q3, lay, s0, s, n, r));
@@ -313,8 +309,6 @@ pub proof fn lemma_ends_goto(cx: Cx, cuts: Seq<Cut>, ns: Seq<Node>, q: Rho, z: F
     requires c < cuts.len(), onward(cx, cuts[c as int], next_vars(ns, q, ids@), q3, lay, s0, s, n, r),
     ensures ends(cx, cuts, ns, q, z, lay, s0, s, r, PT::Goto(c, ids)),
 {
-    hide(onward);
-    hide(fin_at);
     lemma_gos_refl(z, s);
     assert(r.tr.take(0) =~= seq![]);
     assert(r.tr.skip(0) =~= r.tr);
@@ -355,8 +349,6 @@ pub proof fn lemma_at_ext(cx: Cx, a: Arena, b: Arena, facts: Seq<Fact>, m: MS, q
     requires ext(a, b), facts_in(a.ns@, facts), ms_in(a.ns@, cx.stk, m), at(cx, a.ns@, facts, m, q, z, lay, s0, s),
     ensures at(cx, b.ns@, facts, m, q, z, lay, s0, s),
 {
-    hide(fixed);
-    hide(mrel);
     lemma_facts_ext(a, b, facts);
     lemma_mrel_ext(a, b, cx.stk, m, q, lay, s0, s);
 }
@@ -415,8 +407,6 @@ pub proof fn lemma_good_lk(cx: Cx, cuts: Seq<Cut>, a: Arena, q: Rho, b: Arena, z
     requires ext(a, b), sls_in(a.ns@, ls@), q.vars.len() > 0, good(cx, cuts, a.ns@, q, b.ns@, z, lay, s0, s1, r, *w), gos(z, s, s1, sl_vals(a.ns@, q, ls@), n1),
     ensures good(cx, cuts, a.ns@, q, b.ns@, z, lay, s0, s, r, PT::Lk(ls, w)),
 {
-    hide(ends);
-    hide(gos);
     let q2 = choose|q2: Rho| #[trigger] same(a.ns@, q, q2) && ends(cx, cuts, b.ns@, q2, z, lay, s0, s1, r, *w);
     lemma_same_sls(a.ns@, q, q2, ls@);
     lemma_sls_ext(a, b, ls@);

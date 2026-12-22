@@ -89,6 +89,7 @@ proof fn lemma_same_sval(ns: Seq<Node>, q: Rho, q2: Rho, v: SV)
             lemma_same_val(ns, q, q2, n);
             assert(sval(ns, q2, v)->Arr_0 =~= sval(ns, q, v)->Arr_0);
         },
+        SV::Wide(l, h) => { lemma_same_val(ns, q, q2, l); lemma_same_val(ns, q, q2, h); },
         SV::Upd(x, i, t) => { lemma_same_sval(ns, q, q2, *x); lemma_same_val(ns, q, q2, i); lemma_same_val(ns, q, q2, t); },
         SV::Sel(c, x, y) => { lemma_same_val(ns, q, q2, c); lemma_same_sval(ns, q, q2, *x); lemma_same_sval(ns, q, q2, *y); },
         _ => {},

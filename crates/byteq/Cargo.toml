@@ -4,9 +4,15 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-vstd = "=0.0.0-2026-10-04-0306"
+vstd = { version = "=0.0.0-2026-10-04-0306", default-features = false, features = ["alloc"] }
+# feature `nostd`: this package in the place of std (docs/x86/runtime.md)
+std = { path = "../nostd", package = "nostd", optional = true }
 
 [features]
+# `std` is the build with std; the static executable turns it off and `nostd` on (docs/x86/runtime.md)
+default = ["std"]
+std = ["vstd/std"]
+nostd = ["dep:std"]
 # test-only accessors and derives (scaffold FD-2); enabled by the dev-dependency below, never by a shipped build
 test-support = []
 # Spec §6.3: `budget::mint`. Enabled only by the shell (design §5.2 rule 4, ruling 7), and dev-dependencies for tests.

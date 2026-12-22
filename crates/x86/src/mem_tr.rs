@@ -55,7 +55,7 @@ pub open spec fn next_is(t: Tr, o: int, i0: Instr, l: nat) -> bool {
 /// `t` and one more instruction, now in state `s`.
 pub open spec fn more(t: Tr, s: MState, tr: Seq<Leak>) -> Tr { Tr { z: t.z, s0: t.s0, s, tr, m: t.m + 1 } }
 
-proof fn x_one(t: Tr, o: int, i0: Instr, l: nat, b: MState, ev: Seq<Leak>)
+pub proof fn x_one(t: Tr, o: int, i0: Instr, l: nat, b: MState, ev: Seq<Leak>)
     requires
         ok(t), next_is(t, o, i0, l), inside(t.z, b), !(i0 is Syscall),
         step_instr(t.z.ctx.fs, abs_target(i0, pc(t.z, o + l)), l, t.s) == Some((b, ev)),
@@ -67,7 +67,7 @@ proof fn x_one(t: Tr, o: int, i0: Instr, l: nat, b: MState, ev: Seq<Leak>)
     lemma_next(t.z, t.s0, t.s, t.tr, t.m, o, i0, l, b, ev);
 }
 
-proof fn lemma_push(a: Seq<Leak>, x: Leak, y: Leak)
+pub proof fn lemma_push(a: Seq<Leak>, x: Leak, y: Leak)
     ensures a + seq![x] == a.push(x), a + (seq![x] + seq![y]) == a.push(x).push(y),
 {
     assert(a + seq![x] =~= a.push(x));
@@ -127,17 +127,17 @@ pub proof fn x_branch(t: Tr, o: int, op: Alu, r: Gpr, q: Opnd, l: nat, c: Cond, 
     more(t1, s2, t1.tr + ev)
 }
 
-/// A 64-bit ADD, SUB, OR or XOR into a register.
+/// A 64-bit ADD, SUB, OR, XOR or AND into a register.
 pub proof fn x_alu(t: Tr, o: int, op: Alu, r: Gpr, q: Opnd, l: nat) -> (u: Tr)
     requires
         ok(t), next_is(t, o, alu(op, rg(r), q), l), r != Gpr::Rsp,
-        op is Add || op is Sub || op is Or || op is Xor,
+        op is Add || op is Sub || op is Or || op is Xor || op is And,
         q is Reg || (q matches Opnd::Imm(k) && 0 <= k),
     ensures
         ok(u), u.z == t.z, u.s0 == t.s0, u.m == t.m + 1, u.tr == t.tr.push(p(t.z.at, o)),
         ({
             let (a, b) = (gv(t.s, r), src_val(t.s, q));
-            u.s == set_r(t, o + l, r, if op is Add { wrap(a + b) } else if op is Sub { wrap(a - b) } else if op is Or { a | b } else { a ^ b },
+            u.s == set_r(t, o + l, r, if op is Add { wrap(a + b) } else if op is Sub { wrap(a - b) } else if op is Or { a | b } else if op is Xor { a ^ b } else { a & b },
                 u.s.flags)
         }),
 {

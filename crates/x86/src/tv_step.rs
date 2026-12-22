@@ -15,11 +15,12 @@ use crate::step::{at_rip, exec_instr, step_instr};
 use crate::tv_step_alu::*;
 use crate::tv_step_base::*;
 use crate::tv_step_cc::*;
+use crate::tv_step_ext::*;
 use crate::tv_step_ctl::*;
 use crate::tv_step_mov::*;
 use crate::tv_step_rg::*;
-use crate::tv_step_rot::*;
 use crate::tv_step_un::*;
+use crate::tv_step_wr::sym_wr;
 use crate::tv_sym::*;
 use crate::tv_term::*;
 use vstd::prelude::*;
@@ -81,8 +82,6 @@ fn sym_group(a: &mut Arena, stk: u64, m: &mut MS, i: &Instr, l: u64) -> (r: Opti
         Instr::Setcc { c, dst } => sym_setcc(a, stk, m, c, dst, l),
         Instr::Cmov { c, w, dst, src } => sym_cmov(a, stk, m, c, w, dst, src, l),
         Instr::Un { op, w, dst } => sym_un(a, stk, m, op, w, dst, l),
-        Instr::Sh { op: op @ (Shift::Rol | Shift::Ror), w, dst, count } => sym_rot(a, stk, m, op, w, dst, count, l),
-        Instr::Sh { op, w, dst, count } => sym_sh(a, stk, m, op, w, dst, count, l),
         Instr::Imul { w, dst, src, imm } => sym_imul(a, stk, m, w, dst, src, imm, l),
         _ => None,
     }
@@ -105,6 +104,7 @@ pub fn sym_step(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
     if m.pc > u64::MAX - l {
         return None;
     }
+    if is_ext(i) { return sym_ext(a, stk, gs, fs, m, i, l); }
     let ghost a0 = *a;
     let ghost m0 = *m;
     let pc = m.pc;
@@ -113,6 +113,10 @@ pub fn sym_step(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
     proof { reveal(ms_in); }
     if off_stack(a, stk, m, src) {
         return sym_rg(a, stk, gs, fs, m, i, l);
+    }
+    let dst = match *i { Instr::Mov { dst, .. } => dst, _ => Opnd::Imm(0) };
+    if off_stack(a, stk, m, dst) {
+        return sym_wr(a, stk, gs, fs, m, i, l);
     }
     if let Instr::Jmp { t: Target::Ind(o) } = *i {
         return crate::tv_step_ro::sym_jmpi(a, stk, gs, fs, m, o, l);

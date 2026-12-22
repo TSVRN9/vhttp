@@ -23,9 +23,9 @@ verus! {
 /// A MIR value: an int or `bool` whose bit pattern is a term, a constant, an aggregate, a snapshot, or the valuation's
 /// `vals[k]` (a value nothing is known of). `Arr`: an array or slice of `n` ints of `w` bytes (1, 2, 4 or 8), read at `p` from
 /// the memory at the last cut; `p` and `n` are terms. `Upd(v, i, x)`: `v` with the int `x` at index `i`. `Sel(c, v, w)`: `v` if the term `c`
-/// is not 0, else `w`.
+/// is not 0, else `w`. `Wide(l, h)`: the `u128` with these halves.
 pub enum SV { Int(usize), C(CVal), Tup(Vec<SV>), Adt(usize, Vec<SV>), Shr(Box<SV>), Free(usize), Arr { p: usize, n: usize, w: u8 },
-    Upd(Box<SV>, usize, usize), Sel(usize, Box<SV>, Box<SV>) }
+    Upd(Box<SV>, usize, usize), Sel(usize, Box<SV>, Box<SV>), Wide(usize, usize) }
 
 /// Element `i` of an `Arr` at `p`.
 pub open spec fn elem(q: Rho, p: u64, w: u8, i: int) -> Val { Val::Int(le_bytes(q.mem, wrap(p + i * w), w as nat) as u128) }
@@ -45,6 +45,7 @@ pub open spec fn sval(ns: Seq<Node>, q: Rho, v: SV) -> Val
             Val::Arr(vs) => Val::Arr(vs.update(val(ns, q, i) as int, Val::Int(val(ns, q, x) as u128))),
             v => v,
         },
+        SV::Wide(l, h) => Val::Int(crate::tv_wide::wide(val(ns, q, l), val(ns, q, h))),
         SV::Sel(c, x, y) => if val(ns, q, c) != 0 { sval(ns, q, *x) } else { sval(ns, q, *y) },
     }
 }
@@ -72,6 +73,7 @@ pub open spec fn sv_in(ns: Seq<Node>, v: SV) -> bool
         SV::Int(i) => i < ns.len(),
         SV::Tup(vs) => forall|i: int| 0 <= i < vs@.len() ==> sv_in(ns, #[trigger] vs@[i]),
         SV::Adt(_, vs) => forall|i: int| 0 <= i < vs@.len() ==> sv_in(ns, #[trigger] vs@[i]),
+        SV::Wide(l, h) => l < ns.len() && h < ns.len(),
         SV::Shr(b) => sv_in(ns, *b),
         SV::C(_) | SV::Free(_) => true,
         SV::Arr { p, n, .. } => p < ns.len() && n < ns.len(),
@@ -107,6 +109,7 @@ pub proof fn lemma_sval_ext(a: Arena, b: Arena, q: Rho, v: SV)
         },
         SV::Shr(x) => lemma_sval_ext(a, b, q, *x),
         SV::Arr { p, n, .. } => { lemma_ext_val(a, b, q, p); lemma_ext_val(a, b, q, n); },
+        SV::Wide(l, h) => { lemma_ext_val(a, b, q, l); lemma_ext_val(a, b, q, h); },
         SV::Upd(x, i, t) => { lemma_sval_ext(a, b, q, *x); lemma_ext_val(a, b, q, i); lemma_ext_val(a, b, q, t); },
         SV::Sel(c, x, y) => { lemma_ext_val(a, b, q, c); lemma_sval_ext(a, b, q, *x); lemma_sval_ext(a, b, q, *y); },
         _ => {},
@@ -226,7 +229,7 @@ pub open spec fn own(lay: Layout, a: u64) -> bool { lay.rsp - lay.stk <= a < lay
 
 /// What of the stack and the memory never changes from the entry state `s0` on. The bytes off the stack are `mem_now`'s.
 pub open spec fn mem_rel(lay: Layout, s0: MState, s: MState) -> bool {
-    &&& lay.stk <= lay.rsp && lay.rsp + 8 <= u64::MAX
+    &&& lay.stk <= lay.rsp && lay.rsp + 8 <= u64::MAX && lay.rsp % 16 == 8
     &&& writable(s0, (lay.rsp - lay.stk) as u64, lay.stk as nat)
     &&& forall|a: u64| lay.rsp - lay.stk <= a < lay.rsp + 8 ==> #[trigger] s0.mem.dom().contains(a)
     &&& lay.ret == le_bytes(s0.mem, lay.rsp, 8)

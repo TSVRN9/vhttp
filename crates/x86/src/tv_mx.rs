@@ -37,10 +37,10 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Where the MIR result is checked: in the low `n` bytes of rax, at most `max`, or nowhere (`n` 0, a unit). The body has `slots`
-/// parameters.
-#[derive(Clone, Copy)]
-pub struct RK { pub n: u8, pub max: u64, pub slots: usize }
+pub use crate::tv_ret::RK;
+#[cfg(verus_keep_ghost)]
+use crate::tv_ret::ret_val;
+use crate::tv_ret::x_ret_val;
 
 /// `s2` is a return to the entry's caller with the MIR result of `fr` where `rk` and `en` say, and what `en` says of the `&mut` slots; it
 /// wrote nothing but its stack and the exclusive regions of `gs`.
@@ -49,7 +49,7 @@ pub open spec fn at_ret(rk: RK, en: Ends, gs: Seq<Rg>, fr: Frame, lay: Layout, s
     &&& s2.gpr[3] == s0.gpr[3] && s2.gpr[5] == s0.gpr[5] && forall|j: int| 12 <= j < 16 ==> #[trigger] s2.gpr[j] == s0.gpr[j]
     &&& mem_rel(lay, s0, s2) && ends_ok(en, gs, fr, lay, s0, s2)
     &&& fr.locals.len() > 0 && fr.slots.len() == rk.slots
-    &&& rk.n != 0 ==> (fr.locals[0] matches Val::Int(v) && v == s2.gpr[0] as nat % bmod(rk.n) && v <= rk.max)
+    &&& ret_val(rk, fr.locals[0], lay, s2)
 }
 
 pub open spec fn cuts_in(cuts: Seq<Cut>, stk: u64) -> bool { forall|c: int| 0 <= c < cuts.len() ==> cut_in(#[trigger] cuts[c], stk) }
@@ -146,8 +146,6 @@ proof fn lemma_step2(z: Fix, s: MState, j: Instr, l: nat, s2: MState, ev: Seq<Le
     requires dec(window(z.ctx, s), s.rip) == Some((j, l)), !(j is Syscall), step(z.ctx, s) == Some((s2, ev)), s.gpr[4] != wrap(z.rsp0 + 8),
     ensures goes(z, s, s2, ev, 1),
 {
-    hide(dec);
-    hide(step);
     reveal(goes);
     assert forall|k: nat, n: nat| #[trigger] run(z.ctx, z.e, s, z.ret, z.rsp0, k, n + 1) == {
         let r = run(z.ctx, z.e, s2, z.ret, z.rsp0, k, n);
@@ -217,6 +215,7 @@ pub fn simp(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u8) -> (r: usize)
     let ghost a0 = *a;
     if fuel == 0 { return i; }
     if let Some(c) = known(a, facts, i) { return konst(a, c); }
+    let i = crate::tv_simp::narrow(a, facts, i);
     proof { assert(node_ok(a.ns@[i as int], i as int)); }
     match a.ns[i] {
         Node::Bin(op, x, y) => {
@@ -252,7 +251,7 @@ pub fn simp(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u8) -> (r: usize)
                     proof { assert forall|q: Rho| facts_ok(a1.ns@, q, facts@) implies #[trigger] val(a1.ns@, q, u) as nat % bmod(n) == c by {} }
                     konst(a, c)
                 },
-                None => low(a, n, u),
+                None => crate::tv_simp::low_in(a, facts, n, u),
             };
             proof {
                 lemma_ext_trans(a0, a1, *a);
@@ -313,41 +312,18 @@ fn ret_ok(cx: &Cx, a: &mut Arena, facts: &Vec<Fact>, m: &MS, g: &SF) -> (r: bool
     requires old(a).wf(), ms_in(old(a).ns@, cx.stk, *m), sf_in(old(a).ns@, *g), facts_in(old(a).ns@, facts@),
     ensures
         final(a).wf(), ext(*old(a), *final(a)),
-        r ==> forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == cx.gs@ && facts_ok(old(a).ns@, q, facts@) && #[trigger] stepped(old(a).ns@, q, lay, s0, *m, Go::Ret, s)
-            ==> at_ret(cx.rk, *cx.en, cx.gs@, sframe(old(a).ns@, q, *g), lay, s0, s),
+        r ==> forall|q: Rho, lay: Layout, s0: MState, s: MState| cx.stk <= lay.stk && q.gs == cx.gs@ && facts_ok(old(a).ns@, q, facts@) && #[trigger] stepped(old(a).ns@, q, lay, s0, *m, Go::Ret, s)
+            ==> at_ret(*cx.rk, *cx.en, cx.gs@, sframe(old(a).ns@, q, *g), lay, s0, s),
 {
     let ghost a0 = *a;
     if !(reg_kept(a, m, 3) && reg_kept(a, m, 5) && reg_kept(a, m, 12) && reg_kept(a, m, 13) && reg_kept(a, m, 14) && reg_kept(a, m, 15)) { return false; }
     if g.locals.len() == 0 || g.slots.len() != cx.rk.slots || cx.en.res.is_some() || cx.en.muts.len() > 0 { return false; }
-    let n = cx.rk.n;
-    let ok = if n == 0 { true } else {
-            match &g.locals[0] {
-                SV::Int(v) => {
-                    proof { assert(sv_in(a.ns@, g.locals@[0])); assert(m.g@[0] < a.ns@.len()); }
-                    let x = low(a, n, m.g[0]);
-                    let ghost a1 = *a;
-                    proof { lemma_facts_ext(a0, a1, facts@); lemma_ext(a0, a1); }
-                    let r = eq_under(a, facts, x, *v) && ub(a, *v, 8) <= cx.rk.max;
-                    proof {
-                        lemma_ext_trans(a0, a1, *a);
-                        if r {
-                            assert forall|q: Rho| #[trigger] val(a0.ns@, q, *v) <= cx.rk.max by { lemma_ext_val(a0, *a, q, *v); assert(val(a.ns@, q, *v) <= cx.rk.max); }
-                            assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, facts@) implies val(a0.ns@, q, *v) == val(a0.ns@, q, m.g@[0]) as nat % bmod(n) by {
-                                assert(facts_ok(a1.ns@, q, facts@));
-                                assert(val(a1.ns@, q, x) == val(a0.ns@, q, m.g@[0]) as nat % bmod(n));
-                                assert(val(a1.ns@, q, *v) == val(a0.ns@, q, *v));
-                            }
-                        }
-                    }
-                    r
-                },
-                _ => false,
-            }
-    };
+    proof { assert(sv_in(a.ns@, g.locals@[0])); }
+    let ok = x_ret_val(cx.rk, a, facts, &cx.gs, m, &g.locals[0], Ghost(cx.stk));
     proof {
         if ok {
-            assert forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == cx.gs@ && facts_ok(a0.ns@, q, facts@) && #[trigger] stepped(a0.ns@, q, lay, s0, *m, Go::Ret, s)
-                implies at_ret(cx.rk, *cx.en, cx.gs@, sframe(a0.ns@, q, *g), lay, s0, s) by {
+            assert forall|q: Rho, lay: Layout, s0: MState, s: MState| cx.stk <= lay.stk && q.gs == cx.gs@ && facts_ok(a0.ns@, q, facts@) && #[trigger] stepped(a0.ns@, q, lay, s0, *m, Go::Ret, s)
+                implies at_ret(*cx.rk, *cx.en, cx.gs@, sframe(a0.ns@, q, *g), lay, s0, s) by {
                 assert forall|j: int| 0 <= j < 16 && a0.ns@[#[trigger] m.g@[j] as int] == Node::Var((V_GPR + j) as usize) && m.g@[j] < a0.ns@.len() implies s.gpr[j] == s0.gpr[j] by {
                     assert(q.vars[V_GPR + j] == s0.gpr[j]);
                 }
@@ -355,7 +331,8 @@ fn ret_ok(cx: &Cx, a: &mut Arena, facts: &Vec<Fact>, m: &MS, g: &SF) -> (r: bool
                 assert forall|j: int| 12 <= j < 16 implies #[trigger] s.gpr[j] == s0.gpr[j] by { let _ = m.g@[j]; }
                 assert(s.gpr[0] == val(a0.ns@, q, m.g@[0]));
                 assert(sframe(a0.ns@, q, *g).slots.len() == g.slots@.len() && sframe(a0.ns@, q, *g).locals.len() == g.locals@.len());
-                if cx.rk.n != 0 { let v = g.locals@[0]->Int_0; assert(val(a0.ns@, q, v) <= cx.rk.max); assert(sframe(a0.ns@, q, *g).locals[0] == sval(a0.ns@, q, g.locals@[0])); }
+                assert(s.gpr[2] == val(a0.ns@, q, m.g@[2]));
+                assert(sframe(a0.ns@, q, *g).locals[0] == sval(a0.ns@, q, g.locals@[0]));
             }
         }
     }
@@ -470,7 +447,7 @@ fn unit_x(rk: &RK, g: &SF) -> (r: bool)
     requires g.locals@.len() > 0,
     ensures r ==> forall|ns: Seq<Node>, q: Rho| unit0(*rk, #[trigger] sframe(ns, q, *g)),
 {
-    let r = rk.n != 0 || match &g.locals[0] { SV::C(CVal::Unit) => true, _ => false };
+    let r = !matches!(rk.at, crate::tv_mode::RM::Ignore) || match &g.locals[0] { SV::C(CVal::Unit) => true, _ => false };
     proof { if r { assert forall|ns: Seq<Node>, q: Rho| unit0(*rk, #[trigger] sframe(ns, q, *g)) by { assert(sframe(ns, q, *g).locals[0] == sval(ns, q, g.locals@[0])); } } }
     r
 }
@@ -481,11 +458,6 @@ proof fn lemma_mx_goto(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, facts: Seq<
         ext(a0, a1), sf_in(a0.ns@, g), c < cuts.len(), cuts[c as int].bb == bb, enters(cuts[c as int], a0.ns@, facts, m, g, a1.ns@, ids@),
     ensures mx_right(cx, cuts, a0.ns@, facts, m, ML::At(bb, g), a1.ns@, PT::Goto(c, ids)),
 {
-    hide(at_cut);
-    hide(ran);
-    hide(ends);
-    hide(msim);
-    hide(rows_ok);
     lemma_sframe_ext(a0, a1, g);
     assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState, r: Rem| #[trigger] at(cx, a0.ns@, facts, m, q, z, lay, s0, s) && #[trigger] left_l(cx, a0.ns@, q, ML::At(bb, g), r)
         implies good(cx, cuts, a0.ns@, q, a1.ns@, z, lay, s0, s, r, PT::Goto(c, ids)) by {
@@ -505,15 +477,11 @@ proof fn lemma_mx_goto(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, facts: Seq<
 proof fn lemma_mx_ret(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, a2: Arena, facts: Seq<Fact>, m0: MS, m1: MS, g: SF, ls: Vec<SL>, e: Box<PT>)
     requires
         ext(a0, a1), ext(a1, a2), sf_in(a0.ns@, g), facts_in(a0.ns@, facts), sls_in(a1.ns@, ls@), *e == PT::End,
-        fetched(cx, facts, a0.ns@, m0, a1.ns@, m1, Go::Ret, ls@), forall|ns: Seq<Node>, q: Rho| unit0(cx.rk, #[trigger] sframe(ns, q, g)),
-        forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == cx.gs@ && facts_ok(a1.ns@, q, facts) && #[trigger] stepped(a1.ns@, q, lay, s0, m1, Go::Ret, s)
-            ==> at_ret(cx.rk, *cx.en, cx.gs@, sframe(a1.ns@, q, g), lay, s0, s),
+        fetched(cx, facts, a0.ns@, m0, a1.ns@, m1, Go::Ret, ls@), forall|ns: Seq<Node>, q: Rho| unit0(*cx.rk, #[trigger] sframe(ns, q, g)),
+        forall|q: Rho, lay: Layout, s0: MState, s: MState| cx.stk <= lay.stk && q.gs == cx.gs@ && facts_ok(a1.ns@, q, facts) && #[trigger] stepped(a1.ns@, q, lay, s0, m1, Go::Ret, s)
+            ==> at_ret(*cx.rk, *cx.en, cx.gs@, sframe(a1.ns@, q, g), lay, s0, s),
     ensures mx_right(cx, cuts, a0.ns@, facts, m0, ML::Ret(g), a2.ns@, PT::Lk(ls, e)),
 {
-    hide(at_ret);
-    hide(ends);
-    hide(rows_ok);
-    hide(gos);
     lemma_sframe_ext(a0, a1, g);
     lemma_facts_ext(a0, a1, facts);
     lemma_ext_trans(a0, a1, a2);
@@ -541,8 +509,6 @@ pub fn mx(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m: MS,
         },
     decreases fuel, 0int, MT::End(ML::Dead),
 {
-    hide(mx_right);
-    hide(cx_ok);
     if fuel == 0 { return None; }
     let ghost (a0, f0) = (*a, facts@);
     match l {
@@ -574,7 +540,7 @@ pub fn mx(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m: MS,
     match go {
         Go::Ret => {
             let g = match l { ML::Ret(g) => g, _ => return None };
-            if g.locals.len() == 0 || !unit_x(&cx.rk, g) { return None; }
+            if g.locals.len() == 0 || !unit_x(cx.rk, g) { return None; }
             if !ret_ok(cx, a, facts, &m, g) {
                 let ghost ar = *a;
                 proof { lemma_ext_trans(a0, a1, ar); lemma_facts_ext(a0, ar, f0); }
@@ -681,10 +647,6 @@ proof fn lemma_after(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, a2: Arena, f0
         ext(a0, a2), pt_in(a2.ns@, PT::Lk(ls, w)),
         mx_right(cx, cuts, a0.ns@, f0, m0, l, a2.ns@, PT::Lk(ls, w)),
 {
-    hide(good);
-    hide(gos);
-    hide(left_l);
-    hide(ml_in);
     lemma_ext_trans(a0, a1, a2);
     lemma_sls_ext(a1, a2, ls@);
     lemma_facts_ext(a0, a1, f0);
@@ -717,11 +679,6 @@ proof fn lemma_split(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, a2: Arena, a3
         ext(a0, a3), pt_in(a3.ns@, PT::Lk(ls, w)),
         mx_right(cx, cuts, a0.ns@, f0, m0, l, a3.ns@, PT::Lk(ls, w)),
 {
-    hide(good);
-    hide(gos);
-    hide(left_l);
-    hide(ml_in);
-    hide(mrel);
     let c = go->c;
     lemma_ext_trans(a0, a1, a2);
     lemma_ext_trans(a1, a2, a3);

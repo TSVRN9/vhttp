@@ -15,7 +15,7 @@ use vstd::prelude::*;
 verus! {
 
 #[derive(PartialEq, Eq, Clone, Copy)]
-pub enum Op { Add, Sub, Mul, And, Or, Xor, Shl, Shr, Lt, Slt, Eq }
+pub enum Op { Add, Sub, Mul, Mulh, And, Or, Xor, Shl, Shr, Lt, Slt, Eq }
 
 /// `Var` is a variable of the valuation; `Low(n, x)` the low `n` bytes of `x`; `Load(n, a)` the `n` bytes at `a` of the
 /// memory at entry.
@@ -34,12 +34,13 @@ pub open spec fn s64(x: u64) -> int { if x >= 0x8000_0000_0000_0000 { x - 0x1_00
 
 pub open spec fn b2u(b: bool) -> u64 { if b { 1 } else { 0 } }
 
-/// Comparisons give 0 or 1; `Shl` and `Shr` take the count modulo 64.
+/// `Mulh` is the high word of the product; comparisons give 0 or 1; `Shl` and `Shr` take the count modulo 64.
 pub open spec fn op_val(op: Op, a: u64, b: u64) -> u64 {
     match op {
         Op::Add => wrap(a + b),
         Op::Sub => wrap(a - b),
         Op::Mul => wrap(a * b),
+        Op::Mulh => ((a * b) / 0x1_0000_0000_0000_0000) as u64,
         Op::And => a & b,
         Op::Or => a | b,
         Op::Xor => a ^ b,
@@ -131,7 +132,7 @@ pub fn op_eq(a: Op, b: Op) -> (r: bool)
     ensures r == (a == b),
 {
     match (a, b) {
-        (Op::Add, Op::Add) | (Op::Sub, Op::Sub) | (Op::Mul, Op::Mul) | (Op::And, Op::And) | (Op::Or, Op::Or) | (Op::Xor, Op::Xor)
+        (Op::Add, Op::Add) | (Op::Sub, Op::Sub) | (Op::Mul, Op::Mul) | (Op::Mulh, Op::Mulh) | (Op::And, Op::And) | (Op::Or, Op::Or) | (Op::Xor, Op::Xor)
         | (Op::Shl, Op::Shl) | (Op::Shr, Op::Shr) | (Op::Lt, Op::Lt) | (Op::Slt, Op::Slt) | (Op::Eq, Op::Eq) => true,
         _ => false,
     }
@@ -196,6 +197,7 @@ pub fn op_x(op: Op, a: u64, b: u64) -> (r: u64)
         Op::Add => a.wrapping_add(b),
         Op::Sub => a.wrapping_sub(b),
         Op::Mul => crate::tv_bits::mul_x(a, b),
+        Op::Mulh => crate::tv_rule_mulh::mulh_x(a, b),
         Op::And => a & b,
         Op::Or => a | b,
         Op::Xor => a ^ b,
@@ -283,79 +285,92 @@ pub fn r_fold(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     match (as_const(a, x), as_const(a, y)) { (Some(c), Some(d)) => Some(Rw::C(op_x(op, c, d))), _ => None }
 }
 
-/// Is `x` an XOR, and of what.
-fn xor_of(a: &Arena, x: usize) -> (r: Option<(usize, usize)>)
-    requires a.wf(), a.has(x),
+/// The ops whose nestings are one chain.
+pub open spec fn chains(op: Op) -> bool { op is Xor || op is Add }
+
+/// Is `x` an `op`, and of what.
+fn part_of(a: &Arena, op: Op, x: usize) -> (r: Option<(usize, usize)>)
+    requires a.wf(), a.has(x), chains(op),
     ensures
         r matches Some((u, v)) ==> a.has(u) && a.has(v)
-            && forall|q: Rho| #[trigger] val(a.ns@, q, x) == val(a.ns@, q, u) ^ val(a.ns@, q, v),
+            && forall|q: Rho| #[trigger] val(a.ns@, q, x) == op_val(op, val(a.ns@, q, u), val(a.ns@, q, v)),
 {
     proof { assert(node_ok(a.ns@[x as int], x as int)); }
     match a.ns[x] {
-        Node::Bin(Op::Xor, u, v) => {
-            proof { lemma_node_bin(*a, x, Op::Xor, u, v); }
+        Node::Bin(p, u, v) => {
+            if !op_eq(p, op) {
+                return None;
+            }
+            proof { lemma_node_bin(*a, x, op, u, v); }
             Some((u, v))
         },
         _ => None,
     }
 }
 
-/// XORs as one chain to the left, its operands in the order of their ids.
+proof fn lemma_chain(op: Op, u: u64, v: u64, w: u64)
+    requires chains(op),
+    ensures
+        op_val(op, u, op_val(op, v, w)) == op_val(op, op_val(op, u, v), w),
+        op_val(op, op_val(op, u, v), w) == op_val(op, op_val(op, u, w), v),
+        op_val(op, u, v) == op_val(op, v, u),
+{
+    if op is Xor {
+        assert(u ^ (v ^ w) == (u ^ v) ^ w && (u ^ v) ^ w == (u ^ w) ^ v && u ^ v == v ^ u) by (bit_vector);
+    } else {
+        crate::tv_bits::lemma_add_assoc(u, v, w);
+        crate::tv_bits::lemma_add_swap(u, v, w);
+    }
+}
+
+/// XORs, and additions, as one chain to the left, its operands in the order of their ids.
 pub fn r_chain(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     requires opnds_in(*a, x, y),
     ensures rw_right(*a, op, x, y, r),
 {
-    if !op_eq(op, Op::Xor) || as_const(a, y).is_some() || as_const(a, x).is_some() {
+    hide(op_val);
+    if !(op_eq(op, Op::Xor) || op_eq(op, Op::Add)) || as_const(a, y).is_some() || as_const(a, x).is_some() {
         return None;
     }
-    proof {
-        assert forall|u: u64, v: u64, w: u64| #![trigger (u ^ v) ^ w]
-            u ^ (v ^ w) == (u ^ v) ^ w && (u ^ v) ^ w == (u ^ w) ^ v && u ^ v == v ^ u by {
-            assert(u ^ (v ^ w) == (u ^ v) ^ w && (u ^ v) ^ w == (u ^ w) ^ v && u ^ v == v ^ u) by (bit_vector);
-        }
-    }
-    if let Some((c, d)) = xor_of(a, y) {
-        if xor_of(a, x).is_none() {
+    if let Some((c, d)) = part_of(a, op, y) {
+        if part_of(a, op, x).is_none() {
             proof {
-                assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::B(Op::Xor, y, x)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
-                    let (u, v) = (val(a.ns@, q, x), val(a.ns@, q, y));
-                    assert(u ^ v == v ^ u) by (bit_vector);
+                assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::B(op, y, x)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
+                    lemma_chain(op, val(a.ns@, q, x), val(a.ns@, q, y), 0);
                 }
             }
-            return Some(Rw::B(Op::Xor, y, x));
+            return Some(Rw::B(op, y, x));
         }
         proof {
-            assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Tri(Op::Xor, x, c, d)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
-                let (u, v, w) = (val(a.ns@, q, x), val(a.ns@, q, c), val(a.ns@, q, d));
-                assert(u ^ (v ^ w) == (u ^ v) ^ w) by (bit_vector);
+            assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Tri(op, x, c, d)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
+                lemma_chain(op, val(a.ns@, q, x), val(a.ns@, q, c), val(a.ns@, q, d));
             }
         }
-        return Some(Rw::Tri(Op::Xor, x, c, d));
+        return Some(Rw::Tri(op, x, c, d));
     }
-    if let Some((c, d)) = xor_of(a, x) {
+    if let Some((c, d)) = part_of(a, op, x) {
         if y < d && as_const(a, d).is_none() {
             proof {
-                assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Tri(Op::Xor, c, y, d)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
-                    let (u, v, w) = (val(a.ns@, q, c), val(a.ns@, q, d), val(a.ns@, q, y));
-                    assert((u ^ v) ^ w == (u ^ w) ^ v) by (bit_vector);
+                assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Tri(op, c, y, d)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
+                    lemma_chain(op, val(a.ns@, q, c), val(a.ns@, q, d), val(a.ns@, q, y));
                 }
             }
-            return Some(Rw::Tri(Op::Xor, c, y, d));
+            return Some(Rw::Tri(op, c, y, d));
         }
     }
     None
 }
 
-/// Constants to the right, else the smaller id to the left; an XOR chain stays on the left.
+/// Constants to the right, else the smaller id to the left; a chain stays on the left.
 pub fn r_swap(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     requires opnds_in(*a, x, y),
     ensures rw_right(*a, op, x, y, r),
 {
-    let comm = match op { Op::Add | Op::Mul | Op::And | Op::Or | Op::Xor | Op::Eq => true, _ => false };
+    let comm = match op { Op::Add | Op::Mul | Op::Mulh | Op::And | Op::Or | Op::Xor | Op::Eq => true, _ => false };
     if !comm || as_const(a, y).is_some() || (y >= x && as_const(a, x).is_none()) {
         return None;
     }
-    if op_eq(op, Op::Xor) && as_const(a, x).is_none() && xor_of(a, x).is_some() {
+    if (op_eq(op, Op::Xor) || op_eq(op, Op::Add)) && as_const(a, x).is_none() && part_of(a, op, x).is_some() {
         return None;
     }
     proof {
@@ -793,6 +808,10 @@ pub fn rules(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     if r.is_some() { return r; }
     let r = r_bytes(a, op, x, y);
     if r.is_some() { return r; }
+    let r = crate::tv_rule_carry::r_carry(a, op, x, y);
+    if r.is_some() { return r; }
+    let r = crate::tv_rule_mulh::r_mulh(a, op, x, y);
+    if r.is_some() { return r; }
     r_float(a, op, x, y)
 }
 
@@ -995,6 +1014,7 @@ pub fn low(a: &mut Arena, n: u8, x: usize) -> (r: usize)
 {
     let m = mask_of(n);
     let ghost a0 = *a;
+    let x = crate::tv_simp::strip(a, n, x, 4);
     if ub(a, x, 8) <= m {
         proof {
             assert forall|q: Rho| #[trigger] val(a.ns@, q, x) == val(a.ns@, q, x) as nat % bmod(n) by {
