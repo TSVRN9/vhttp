@@ -5,6 +5,7 @@
 use crate::aes::*;
 use crate::bytes::*;
 use crate::gcm::*;
+use byteq::wipe::*;
 use vstd::prelude::*;
 
 verus! {
@@ -327,7 +328,7 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
     hide(gctr);
     let ghost s = lo + 1 + d;
     let ghost icb = inc32(gcm_j0(nonce@));
-    let (rk, Ghost(wr)) = expand_key(key);
+    let (mut rk, Ghost(wr)) = expand_key(key);
     let m = masks(d);
     let e = w.len();
     let n = e - lo - 1;
@@ -355,6 +356,9 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
     let (t1, Ghost(w1)) = gcm_tag_exec(&rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 2), vstd::slice::slice_subrange(ys, 0, n - 1));
     let (t2, Ghost(w2)) = gcm_tag_exec(&rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 3), vstd::slice::slice_subrange(ys, 0, n - 2));
     let (t3, Ghost(w3)) = gcm_tag_exec(&rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 4), vstd::slice::slice_subrange(ys, 0, n - 3));
+    // the key schedule holds the key (tr-43)
+    wipe176(&mut rk);
+    assert(rk@ == zeroed(176));
     let (t, Ghost(ws)) = sel_block(&m, Ghost(d), &t0, &t1, &t2, &t3);
     // the key schedule, the shift, y's n + 1, GCTR, the four tags, the selection, out's allocation
     let ghost mut work: nat = wr + wx + (n as nat + 1) + wg + w0 + w1 + w2 + w3 + ws + 1;
@@ -447,7 +451,7 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
     let ghost s = lo + 1 + d;
     let ghost icb = inc32(gcm_j0(nonce@));
     let ghost ct = w@.skip(s as int);
-    let (rk, Ghost(wr)) = expand_key(key);
+    let (mut rk, Ghost(wr)) = expand_key(key);
     let m = masks(d);
     let e = w.len() - 16;
     let n = e - lo - 1;
@@ -472,6 +476,8 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
     // the declassified bit is a function of the return: `is None`
     assert(ne == (spec_gcm_open(key@, nonce@, w@.take(s as int), ct) is None));
     if ne {
+        wipe176(&mut rk);
+        assert(rk@ == zeroed(176));
         return (None, Ghost(wt));
     }
     // SP 800-38D §7.2 step 4: P = GCTR_K(inc32(J0), C), only after the tag matched
@@ -481,6 +487,8 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
         lemma_j0(nonce@);
     }
     let Ghost(wg) = gctr_write(&rk, Ghost(key@), nonce, 2, x.as_slice(), &mut y);
+    wipe176(&mut rk);
+    assert(rk@ == zeroed(176));
     let ghost c = w@.subrange(s as int, e as int);
     proof {
         lemma_gctr_len(key@, nonce@ + i2osp(2, 4), x@);

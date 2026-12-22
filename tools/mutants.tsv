@@ -141,3 +141,6 @@ SFC-M5	quic	recv_stream	lemma_recv_allowed_err_rejects	-	postcondition not satis
 RFCQ-M1	quic	conn::rfcq	lemma_ack_largest_rfc	-	postcondition not satisfied.*rfc_ack_refused	docs/design/rfcq-verus.md (sc-rfcq-meaning): allowed_ack_largest_err off by one also refuses the newest packet sent; its link to the wire trace fails
 RFCQ-M2	wire	rfcq	lemma_rfc_ack_refused_rejects	-	postcondition not satisfied.*rfc_ack_refused	docs/design/rfcq-verus.md non-vacuity (rule 5): rfc_ack_refused loses its "did not send" half and refuses every acknowledgment
 RFCQ-M3	quic	conn::rx	Connection::on_counted_one_b	-	postcondition not satisfied.*packet_refused	docs/design/rfcq-verus.md: the close carries another code than the refused frame error
+CLZ-M1	crypto	ecdsa	p256_ecdsa_sign	-	assertion failed.*t@ == zeroed\(32\)	tr-43 (RFC 8446 §6): the signer returns without wiping the ECDSA nonce k
+CLZ-M2	crypto	rsa	rsasp1	-	assertion failed.*d_be@ == zeroed\(k as nat\)	tr-43: RSASP1 leaves the last octet of d's padded copy
+CLZ-M3	tls	flight_s	flight_rest_b	-	assertion failed.*s_ap@ == zeroed\(32\)	tr-43 (RFC 8446 §6): the flight keeps its copy of the server's 1-RTT secret
