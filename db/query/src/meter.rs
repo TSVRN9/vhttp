@@ -51,6 +51,11 @@ pub open spec fn free_of_charge() -> Cost {
     Cost { reads: 0, writes: 0, cmps: 0, peak: 0 }
 }
 
+/// What a new `Meter` shows.
+pub open spec fn no_work() -> Work {
+    Work { reads: 0, writes: 0, cmps: 0, held: 0, peak: 0 }
+}
+
 pub open spec fn most(a: nat, b: nat) -> nat {
     if a >= b {
         a
@@ -109,7 +114,7 @@ impl<'a, M: OrderedMap> Meter<'a, M> {
             !r.failed(),
             r.map() == *old(m),
             r.view() == old(m).view(),
-            r.work() == (Work { reads: 0, writes: 0, cmps: 0, held: 0, peak: 0 }),
+            r.work() == no_work(),
             r.base().base == old(m).base(),
             r.base().end == *final(m),
     {
@@ -126,11 +131,13 @@ impl<'a, M: OrderedMap> Meter<'a, M> {
     {
     }
 
-    /// Gives the map back.
-    pub fn finish(self)
+    /// Gives the map back, and says what was counted.
+    pub fn finish(self) -> (w: Ghost<Work>)
         ensures
             self.base().end == self.map(),
+            w@ == self.work(),
     {
+        self.w
     }
 
     /// `n` more rows or keys are in memory.

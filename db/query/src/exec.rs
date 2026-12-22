@@ -1575,14 +1575,18 @@ pub fn execute_on<M: OrderedMap>(m: &mut Meter<M>, q: &Stmt, params: &Vec<Value>
     }
 }
 
-/// The same on a plain map.
+/// The same on a plain map. The second result is what a `Meter` around `m` counted, from nothing: every call that reached `m` is in it.
 #[verifier::spinoff_prover]
-pub fn execute_stmt<M: OrderedMap>(m: &mut M, q: &Stmt, params: &Vec<Value>, Ghost(db): Ghost<SDb>) -> (r: Result<Out, DbErr<M::Error>>)
+pub fn execute_stmt<M: OrderedMap>(m: &mut M, q: &Stmt, params: &Vec<Value>, Ghost(db): Ghost<SDb>) -> (r: (
+    Result<Out, DbErr<M::Error>>,
+    Ghost<Work>,
+))
     requires
         ready(*old(m), db),
     ensures
         final(m).base() == old(m).base(),
-        ran(*old(m), *final(m), db, sem(q@, vals(params@), db), r),
+        ran(*old(m), *final(m), db, sem(q@, vals(params@), db), r.0),
+        paid(no_work(), r.1@, cost(q@, vals(params@), db), r.0),
 {
     hide(db_wf);
     hide(stores);
@@ -1596,8 +1600,8 @@ pub fn execute_stmt<M: OrderedMap>(m: &mut M, q: &Stmt, params: &Vec<Value>, Gho
     proof {
         c.lemma_map();
     }
-    c.finish();
-    r
+    let w = c.finish();
+    (r, w)
 }
 
 /// The cost of a text (`cost::cost`); one that is no statement costs nothing.
@@ -1631,16 +1635,20 @@ pub fn execute_text_on<M: OrderedMap>(m: &mut Meter<M>, sql: &[u8], params: &Vec
     }
 }
 
-/// Runs the text of a statement.
-pub fn execute<M: OrderedMap>(m: &mut M, sql: &[u8], params: &Vec<Value>, Ghost(db): Ghost<SDb>) -> (r: Result<Out, DbErr<M::Error>>)
+/// Runs the text of a statement; the second result as in `execute_stmt`.
+pub fn execute<M: OrderedMap>(m: &mut M, sql: &[u8], params: &Vec<Value>, Ghost(db): Ghost<SDb>) -> (r: (
+    Result<Out, DbErr<M::Error>>,
+    Ghost<Work>,
+))
     requires
         ready(*old(m), db),
     ensures
         final(m).base() == old(m).base(),
-        ran(*old(m), *final(m), db, sem_text(sql@, vals(params@), db), r),
+        ran(*old(m), *final(m), db, sem_text(sql@, vals(params@), db), r.0),
+        paid(no_work(), r.1@, cost_text(sql@, vals(params@), db), r.0),
 {
     match parse(sql) {
-        None => Err(DbErr::Sql(SqlErr::Syntax)),
+        None => (Err(DbErr::Sql(SqlErr::Syntax)), Ghost(no_work())),
         Some(q) => {
             assert(is_text(sql@, q@));
             execute_stmt(m, &q, params, Ghost(db))
@@ -1652,6 +1660,8 @@ pub fn execute<M: OrderedMap>(m: &mut M, sql: &[u8], params: &Vec<Value>, Ghost(
 pub struct Session<M: OrderedMap> {
     pub map: M,
     pub db: Ghost<SDb>,
+    /// What the last statement took.
+    pub bill: Ghost<Work>,
 }
 
 impl<M: OrderedMap> Session<M> {
@@ -1673,7 +1683,7 @@ impl<M: OrderedMap> Session<M> {
         proof {
             lemma_stores_empty();
         }
-        Session { map, db: Ghost(Map::empty()) }
+        Session { map, db: Ghost(Map::empty()), bill: Ghost(no_work()) }
     }
 
     pub fn run(&mut self, sql: &[u8], params: &Vec<Value>) -> (r: Result<Out, DbErr<M::Error>>)
@@ -1682,12 +1692,14 @@ impl<M: OrderedMap> Session<M> {
         ensures
             final(self).map.base() == old(self).map.base(),
             ran(old(self).map, final(self).map, old(self).db@, sem_text(sql@, vals(params@), old(self).db@), r),
+            paid(no_work(), final(self).bill@, cost_text(sql@, vals(params@), old(self).db@), r),
             !(r matches Err(DbErr::Store(_))) ==> final(self).ok(),
             r is Ok ==> final(self).db@ == sem_text(sql@, vals(params@), old(self).db@)->Ok_0.0,
             r is Err ==> final(self).db == old(self).db,
     {
         let ghost want = sem_text(sql@, vals(params@), self.db@);
-        let r = execute(&mut self.map, sql, params, Ghost(self.db@));
+        let (r, bill) = execute(&mut self.map, sql, params, Ghost(self.db@));
+        self.bill = bill;
         if r.is_ok() {
             self.db = Ghost(want->Ok_0.0);
         }
