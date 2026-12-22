@@ -79,6 +79,11 @@ pub open spec fn c_tx_retire_cid() -> nat {
     (2 * PEER_CID_CAP as nat + crate::cid_evict::EVICT_RETIRE_CAP as nat + 1) * 2
 }
 
+/// `on_path_response`: which paths are Validated, and the path whose challenge the data answers.
+pub open spec fn c_path_resp() -> nat {
+    MAX_PATHS as nat + crate::path::c_path_find()
+}
+
 /// `on_reset_candidate`: the tail compared to the peer's reset tokens.
 pub open spec fn c_reset() -> nat {
     crate::cid::c_pc_reset()
@@ -1312,23 +1317,19 @@ impl Connection {
         }
     }
 
-    /// PATH_CHALLENGE or PATH_RESPONSE, arriving on `path`.
+    /// PATH_CHALLENGE, arriving on `path` (a PATH_RESPONSE: `on_path_response_rec_b`).
     #[verifier::spinoff_prover]
     pub(super) fn on_path_frame(
         &mut self,
         path: PathId,
         f: &Frame,
-        now: u64,
-        rand: &[u8; RAND_LEN],
     )
         requires
             old(self).wf(),
             old(self).paths.has(path),
             frame_wf(f@),
-            f@ is PathChallenge || f@ is PathResponse,
-            f@ is PathChallenge ==> old(self).slack(path),
-            // QC6CUT6-R7: on the budgeted chain a PATH_RESPONSE goes through `on_path_response_rec_b`, which resets
-            // `rs` (RFC 9000 §9.4); this arm resets only the pre-cutover recovery.
+            f@ is PathChallenge,
+            old(self).slack(path),
         ensures
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
@@ -1340,7 +1341,7 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
-            f@ is PathChallenge ==> Connection::rx_quiet(*old(self), *final(self)),
+            Connection::rx_quiet(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         match f {
@@ -1351,9 +1352,6 @@ impl Connection {
                     self.lemma_path_edit(s0, path);
                     self.lemma_dcids_same(s0, path);
                 }
-            },
-            Frame::PathResponse(d) => {
-                self.on_path_response(*d, now, rand);
             },
             _ => {},
         }
@@ -1376,10 +1374,12 @@ impl Connection {
     /// PATH_RESPONSE: §9.4's congestion reset only for a newly validated address (not an MTU probe's
     /// answer, nor §9.3.3's recheck of the old path), then an MTU probe if the path needs one.
     #[verifier::spinoff_prover]
-    pub(super) fn on_path_response(&mut self, data: [u8; 8], now: u64, rand: &[u8; RAND_LEN]) -> (r: Option<PathId>)
+    pub(super) fn on_path_response(&mut self, data: [u8; 8], now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<PathId>)
         requires
+            old(bud).n() >= c_path_resp(),
             old(self).wf(),
         ensures
+            old(bud).n() - final(bud).n() <= c_path_resp(),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             // QC6CUT6-R7: `r` is the path this response newly validated, if any (§9.4's trigger).
@@ -1397,7 +1397,7 @@ impl Connection {
             Connection::rx_fixed(*old(self), *final(self)),
     {
         let ghost s0 = *self;
-        let (v, res) = self.on_path_response_v(data);
+        let (v, res) = self.on_path_response_v(data, Tracked(bud));
         if let Some(q) = v {
             // A probe takes one of the datagram's 4 challenge slices only while `chal_used < 2`, so the last two stay for
             // `migrate`'s §9.3.3 challenges (new path, then the old one, which has no retry).
@@ -1423,10 +1423,12 @@ impl Connection {
     /// `on_path_response`'s validation (split from it for the rlimit): `r.0` is the path the response answered, `r.1`
     /// that path if it was not validated before (QC6CUT6-R7).
     #[verifier::spinoff_prover]
-    fn on_path_response_v(&mut self, data: [u8; 8]) -> (r: (Option<PathId>, Option<PathId>))
+    fn on_path_response_v(&mut self, data: [u8; 8], Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<PathId>, Option<PathId>))
         requires
+            old(bud).n() >= c_path_resp(),
             old(self).wf(),
         ensures
+            old(bud).n() - final(bud).n() <= c_path_resp(),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) <==> r.1 == Some(q),
@@ -1445,10 +1447,10 @@ impl Connection {
             Connection::rx_fixed(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
-        let was = self.validated_paths();
+        let was = self.validated_paths(Tracked(bud));
         let ghost s0 = *self;
         let mut res: Option<PathId> = None;
-        if let Some(q) = self.paths.on_response(data) {
+        if let Some(q) = self.paths.on_response(data, Tracked(bud)) {
             proof {
                 self.lemma_path_event(s0, q, AmpEv::Validated);
             }
@@ -1506,7 +1508,7 @@ impl Connection {
     pub(super) fn on_path_response_rec_b(&mut self, data: [u8; 8], now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(bud).n() >= crate::api::cost::x_rec(0),
+            old(bud).n() >= c_path_resp() + crate::api::cost::x_rec(0),
         ensures
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
@@ -1525,12 +1527,12 @@ impl Connection {
             // At most one path validated (QC6-LIFT: one event per frame).
             forall|q1: PathId, q2: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q1)
                 && #[trigger] Connection::newly_validated(*old(self), *final(self), q2) ==> q1 == q2,
-            old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
+            old(bud).n() - final(bud).n() <= c_path_resp() + crate::api::cost::x_rec(0),
             // QC6-LIFT (CONN-ACK).
             Connection::rx_fixed(*old(self), *final(self)),
     {
         let ghost s0 = *self;
-        let v = self.on_path_response(data, now, rand);
+        let v = self.on_path_response(data, now, rand, Tracked(bud));
         let ghost s1 = *self;
         if let Some(q) = v {
             proof {
@@ -1576,15 +1578,20 @@ impl Connection {
 
     /// Which paths are Validated, by entry (at most `MAX_PATHS`).
     #[verifier::spinoff_prover]
-    pub(super) fn validated_paths(&self) -> (r: Vec<bool>)
+    pub(super) fn validated_paths(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<bool>)
         requires
+            old(bud).n() >= MAX_PATHS,
             self.wf(),
         ensures
+            old(bud).n() - final(bud).n() <= MAX_PATHS,
             r@.len() == self.paths.ids().len(),
             forall|k: int|
                 0 <= k < r@.len() ==> r@[k] == (self.paths.state_spec(self.paths.ids()[k]) is Validated),
     {
-        proof { reveal(parts::wf_parts); }
+        proof {
+            reveal(parts::wf_parts);
+            self.paths.lemma_wf();
+        }
         let n = self.paths.len();
         let mut r: Vec<bool> = Vec::new();
         let mut i: usize = 0;
@@ -1596,8 +1603,12 @@ impl Connection {
                 r@.len() == i,
                 forall|k: int|
                     0 <= k < i ==> r@[k] == (self.paths.state_spec(self.paths.ids()[k]) is Validated),
+                n <= MAX_PATHS,
+                old(bud).n() >= MAX_PATHS,
+                old(bud).n() - bud.n() == i,
             decreases n - i,
         {
+            tick(Tracked(bud), 1);
             proof { reveal(parts::wf_parts); }
             let q = self.path_at(i);
             r.push(matches!(self.paths.state(q), PathState::Validated));

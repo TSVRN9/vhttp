@@ -502,7 +502,7 @@ impl Recovery {
 
     /// What space `k`'s loss detection timer reads (RFC 9002 A.8), on no budget, for the connection's budget-free
     /// `next_timeout` (CONN-IF; ruling QC6A2-R2's pattern): its loss time, its last in-flight send, whether its probe is
-    /// owed, and its PTO period on `active`. O(`MAX_PATHS` + `MAX_PTO_SHIFT`).
+    /// owed, and its PTO period on `active`. No loop.
     pub fn timer_core(&self, k: PacketKind, active: PathId, mad: u64) -> (r: (Option<u64>, u64, bool, u64))
         requires
             self.wf_r(),
@@ -522,24 +522,13 @@ impl Recovery {
             self.lemma_slot(i as int);
         }
         let base = self.slots[i].rtt.base(mad, k);
-        let mut d = base;
-        let mut j: u32 = 0;
-        while j < self.pto_count
-            invariant
-                self.wf_r(),
-                j <= self.pto_count <= MAX_PTO_SHIFT,
-                d == sat_shl(base, j as nat),
-            decreases self.pto_count - j,
-        {
-            d = d.saturating_add(d);
-            j = j + 1;
-        }
+        let d = crate::recovery::shl_sat(base, self.pto_count);
         let x = Self::idx(k);
         (self.loss_time[x], self.last_sent[x], self.probes_owed[x] > 0, d)
     }
 
     /// Path `q`'s slot epoch (RFC 9000 §9.4: the controller reset count a record is stamped with), on no budget.
-    /// O(`MAX_PATHS`).
+    /// No loop.
     pub fn epoch_core(&self, q: PathId) -> (r: u32)
         requires
             self.wf_r(),
@@ -613,21 +602,7 @@ impl Recovery {
             self.lemma_slot(i as int);
         }
         let base = self.slots[i].rtt.base(mad, k);
-        let mut d = base;
-        let mut j: u32 = 0;
-        while j < self.pto_count
-            invariant
-                self.wf_r(),
-                j <= self.pto_count <= MAX_PTO_SHIFT,
-                d == sat_shl(base, j as nat),
-                old(b).n() >= 0x100,
-                old(b).n() - b.n() <= 6 + j,
-            decreases self.pto_count - j,
-        {
-            tick(Tracked(b), 1);
-            d = d.saturating_add(d);
-            j = j + 1;
-        }
+        let d = crate::recovery::shl_sat(base, self.pto_count);
         proof {
             crate::recovery::lemma_shl_grows(base, 0, self.pto_count as nat);
         }

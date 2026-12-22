@@ -103,8 +103,11 @@ impl EvictedCids {
         self.pending.lemma_drop_work();
     }
 
-    pub fn new() -> (r: EvictedCids)
+    pub fn new(Tracked(bud): Tracked<&mut Budget>) -> (r: EvictedCids)
+        requires
+            old(bud).n() >= c_evict_new(),
         ensures
+            old(bud).n() - final(bud).n() == c_evict_new(),
             r.wf(),
             r.owed() == 0,
             r.room_spec(),
@@ -112,7 +115,7 @@ impl EvictedCids {
     {
         EvictedCids {
             gone: Vec::with_capacity(EVICT_GONE_CAP),
-            pending: SmallQ::new(EVICT_RETIRE_CAP + 1),
+            pending: SmallQ::new(EVICT_RETIRE_CAP + 1, Tracked(bud)),
             unacked: Vec::with_capacity(EVICT_RETIRE_CAP),
         }
     }
@@ -345,6 +348,11 @@ impl EvictedCids {
             }
         }
     }
+}
+
+/// `EvictedCids::new`: the ring's slots.
+pub open spec fn c_evict_new() -> nat {
+    EVICT_RETIRE_CAP as nat + 1
 }
 
 /// `retire`'s bound: the ranges scanned and rebuilt, the new list made, the old one freed, and the ring's push.

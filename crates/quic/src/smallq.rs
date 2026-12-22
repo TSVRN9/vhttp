@@ -94,11 +94,13 @@ impl<T> SmallQ<T> {
         self.len
     }
 
-    /// An empty queue of `cap` slots, all allocated now.
-    pub fn new(cap: usize) -> (r: SmallQ<T>)
+    /// An empty queue of `cap` slots, all allocated now: a unit each.
+    pub fn new(cap: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: SmallQ<T>)
         requires
             0 < cap <= 0x1_0000,
+            old(bud).n() >= cap,
         ensures
+            old(bud).n() - final(bud).n() == cap,
             r.wf(),
             r@ == Seq::<T>::empty(),
             r.cap_spec() == cap,
@@ -109,8 +111,11 @@ impl<T> SmallQ<T> {
             invariant
                 i <= cap,
                 buf@.len() == i,
+                old(bud).n() >= cap,
+                old(bud).n() - bud.n() == i,
             decreases cap - i,
         {
+            tick(Tracked(bud), 1);
             buf.push(None);
             i += 1;
         }

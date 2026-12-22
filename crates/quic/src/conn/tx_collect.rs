@@ -194,10 +194,12 @@ impl Connection {
     /// The ACK for space `k`, if one goes in this packet: only with room for every remembered range
     /// (3d Task 2 binding), so it reports every ack-eliciting packet number not yet reported.
     #[verifier::spinoff_prover]
-    pub(super) fn start_frames(&self, k: PacketKind, room: usize, now: u64) -> (r: (Vec<Frame>, usize))
+    pub(super) fn start_frames(&self, k: PacketKind, room: usize, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (Vec<Frame>, usize))
         requires
+            old(bud).n() >= c_ack_frame(),
             self.wf(),
         ensures
+            old(bud).n() - final(bud).n() <= c_ack_frame(),
             tx_frames(frames_view(r.0@), k, r.0@.len() as int, r.1 as nat, room as nat),
             r.0@.len() <= 1,
             ack_ok(frames_view(r.0@), self.recv(k)),
@@ -243,7 +245,7 @@ impl Connection {
         //= reason=client-only
         //# A client MUST NOT send 0-RTT packets once it starts processing 1-RTT
         //# packets from the server.
-        match self.recv_ref(k).build_ack(now, self.local_tp.ack_delay_exponent, room) {
+        match self.recv_ref(k).build_ack(now, self.local_tp.ack_delay_exponent, room, Tracked(bud)) {
             None => (fs, room),
             // Every range or none, so an ACK reports every packet number not yet reported.
             Some(a) => if a.ranges.len() + 1 != self.recv_ref(k).range_len() {
@@ -251,8 +253,11 @@ impl Connection {
             } else {
                 let ghost g = a@;
                 let ghost rc = self.recv(k);
+                proof {
+                    rc.lemma_wf();
+                }
+                let n = ack_len_b(&a, Tracked(bud));
                 let f = Frame::Ack(a);
-                let n = frame_len(&f);
                 let ghost sf = f@;
                 fs.push(f);
                 proof {
@@ -637,14 +642,17 @@ impl Connection {
         pn_len: u8,
         Ghost(base): Ghost<int>,
         Ghost(room): Ghost<nat>,
+        Tracked(bud): Tracked<&mut Budget>,
     ) -> (p: OutPacket)
         requires
+            old(bud).n() >= room,
             self.wf(),
             fs@.len() >= 1,
             room <= MAX_DATAGRAM,
             tx_frames(frames_view(fs@), k, base, 0, room),
             min_pn_len(self.sent(k).next_pn_spec(), self.sent(k).largest_acked_spec(), pn_len as nat),
         ensures
+            old(bud).n() - final(bud).n() <= room,
             p@.kind == k,
             p@.pn == self.sent(k).next_pn_spec(),
             p@.dcid == self.space_dcid(k),
@@ -691,7 +699,7 @@ impl Connection {
         proof {
             assert(p@.frames == frames);
         }
-        add_sample_padding(&mut p);
+        add_sample_padding(&mut p, Tracked(bud));
         proof {
             if fs@.len() == 1 && frames[0] is Ack {
                 lemma_ack_spans(frames[0]);
@@ -1098,7 +1106,7 @@ impl Connection {
             // The datagram's earlier packets keep their spaces' pieces pending, and `n` of them will be recorded.
             pend_of(old(self).pend@, k) == Multiset::<PieceKey>::empty(),
             n <= 3,
-            old(bud).n() >= c_tx_col(k),
+            old(bud).n() >= c_tx_col(k) - 2 * MAX_DATAGRAM,
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -1147,7 +1155,7 @@ impl Connection {
             r is None ==> final(self).pend@ == old(self).pend@,
             r matches Some((p, _, _)) ==> pend_of(final(self).pend@, k) == frame_pieces(p@.frames)
                 && pend_kept_but(old(self).pend@, final(self).pend@, k),
-            old(bud).n() - final(bud).n() <= c_tx_col(k),
+            old(bud).n() - final(bud).n() <= c_tx_col(k) - 2 * MAX_DATAGRAM,
             Connection::streams_tx(*old(self), *final(self)),
     {
         proof { reveal(Connection::tx_frame); }
@@ -1171,7 +1179,7 @@ impl Connection {
             },
         };
         let (fs, head) = self.frames_b(k, room, can_pad, n, now, Tracked(bud));
-        let eliciting = is_ack_eliciting(fs.as_slice());
+        let eliciting = is_ack_eliciting_b(fs.as_slice(), Tracked(bud));
         proof {
             lemma_eliciting(fs@, head as int);
             lemma_polled_empty(self.polled@, frames_view(fs@), head as int);
@@ -1180,7 +1188,7 @@ impl Connection {
         if !eliciting && !(head == 1 && self.ack_due(k, now)) {
             return None;
         }
-        let p = self.make_packet(k, fs, pn_len, Ghost(head as int), Ghost(room as nat));
+        let p = self.make_packet(k, fs, pn_len, Ghost(head as int), Ghost(room as nat), Tracked(bud));
         Some((p, eliciting, !eliciting))
     }
 }

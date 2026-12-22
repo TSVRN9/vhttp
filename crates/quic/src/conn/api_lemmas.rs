@@ -114,8 +114,9 @@ pub closed spec fn view_of(c: Connection) -> SpecConn {
 /// trait's cost ensures.
 pub proof fn lemma_api_costs()
     ensures
-        2 + crate::api::cost::x_rec_new() <= crate::api::cost::x_conn(0),
+        2 + crate::api::cost::x_rec_new() + crate::api::conn::c_conn_rings() <= crate::api::cost::x_conn(0),
         c_timeout() <= crate::api::cost::x_conn(0),
+        c_next_timeout() <= crate::api::cost::x_conn(0),
         2 * c_disc() <= crate::api::cost::x_conn(0),
         c_complete() <= crate::api::cost::x_conn(0),
         super::tls::c_peer_params() <= crate::api::cost::x_conn(0),
@@ -130,7 +131,9 @@ pub proof fn lemma_api_costs()
     crate::api::cost::lemma_conn_cost_values();
     crate::api::cost::lemma_rec_cost_values();
     crate::sent_store::lemma_st_costs();
+    assert(crate::api::conn::c_conn_rings() <= 0x100) by (compute);
     assert(c_timeout() <= 0x1_0000) by (compute);
+    assert(c_next_timeout() <= 0x1_0000) by (compute);
     assert(2 * c_disc() <= 0x1_0000) by (compute);
     assert(c_complete() <= 0x1_0000) by (compute);
     assert(super::tls::c_peer_params() <= 0x1_0000) by (compute);

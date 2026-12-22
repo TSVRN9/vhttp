@@ -707,16 +707,33 @@ pub open spec fn c_tx_fr(k: PacketKind) -> nat {
     }
 }
 
-/// QC6-CUT5: collecting a packet of space `k`: its frames and the send-room query on `rs` (RFC 9002 §7).
+/// `start_frames`: the ACK built, and its length.
+pub open spec fn c_ack_frame() -> nat {
+    c_ack_build() + MAX_ACK_RANGES as nat
+}
+
+/// QC6-CUT5: the frames of a packet of space `k`: its ACK (`start_frames`), the others and the send-room query on `rs`
+/// (RFC 9002 §7).
+pub open spec fn c_tx_frs(k: PacketKind) -> nat {
+    c_ack_frame() + c_tx_fr(k) + crate::api::cost::x_rec(0)
+}
+
+/// Collecting a packet of space `k`: its frames, the scan for an ack-eliciting one, and three lengths within a datagram:
+/// the packets before it (`datagram_len`), and its own for each padding (`add_sample_padding`, `add_len_padding`).
 pub open spec fn c_tx_col(k: PacketKind) -> nat {
-    c_tx_fr(k) + crate::api::cost::x_rec(0)
+    c_tx_frs(k) + crate::sent::MAX_REC_FRAMES as nat + 3 * MAX_DATAGRAM as nat
 }
 
 /// QC6-CUT5: an ack-eliciting packet's record on `rs` (RFC 9002 A.5 `OnPacketSent`): its descriptors (D19) and the
-/// store's insert.
-pub open spec fn c_tx_com() -> nat {
-    crate::rec_frames::c_rec_frames(crate::sent::MAX_REC_FRAMES as nat) + crate::sent_store::c_st_sent()
+/// store's insert, and its length (`packet_len`).
+pub open spec fn c_tx_rec() -> nat {
+    MAX_DATAGRAM as nat + crate::rec_frames::c_rec_frames(crate::sent::MAX_REC_FRAMES as nat) + crate::sent_store::c_st_sent()
         + crate::api::cost::x_rec(0)
+}
+
+/// A built packet's record: the step to it, the scan for an ack-eliciting frame, and `c_tx_rec`.
+pub open spec fn c_tx_com() -> nat {
+    1 + crate::sent::MAX_REC_FRAMES as nat + c_tx_rec()
 }
 
 /// One packet of space `k`: collected, and recorded once its datagram is padded.
@@ -724,14 +741,36 @@ pub open spec fn c_tx_pkt(k: PacketKind) -> nat {
     c_tx_col(k) + c_tx_com()
 }
 
-/// One datagram's packets: an Initial, a Handshake and a 1-RTT packet at most.
+/// One datagram's packets: an Initial, a Handshake and a 1-RTT packet at most; and its length read to pad it
+/// (`pad_built`) and to charge its path (`commit_datagram`).
 pub open spec fn c_tx_pkts() -> nat {
-    c_tx_pkt(PacketKind::Initial) + c_tx_pkt(PacketKind::Handshake) + c_tx_pkt(PacketKind::OneRtt)
+    2 * MAX_DATAGRAM as nat + c_tx_pkt(PacketKind::Initial) + c_tx_pkt(PacketKind::Handshake) + c_tx_pkt(PacketKind::OneRtt)
 }
 
-/// The windows of the paths owed a PATH frame, each read once (`choose_path`).
+/// A step a path, and the windows of those owed a PATH frame, each read once (`choose_path`).
 pub open spec fn c_paths() -> nat {
-    MAX_PATHS as nat * crate::api::cost::x_rec(0)
+    MAX_PATHS as nat * (1 + crate::api::cost::x_rec(0))
+}
+
+/// A path datagram: its frames taken, its length read to pad it and to charge its path, and its record.
+pub open spec fn c_tx_path() -> nat {
+    MAX_RESPONSES as nat + 1 + 2 * MAX_DATAGRAM as nat + c_tx_rec()
+}
+
+/// A closing datagram (at most two packets): a step for each and its sample padding, its number taken, and its length
+/// read to check it and to charge its path.
+pub open spec fn c_tx_close() -> nat {
+    2 * (2 + CLOSE_FRAME_MAX as nat) + 2 * MAX_DATAGRAM as nat
+}
+
+/// `poll_transmit_body_b`'s other datagrams cost no more than one of data.
+pub proof fn lemma_tx_others()
+    ensures
+        c_tx_path() <= c_tx_pkts(),
+        c_tx_close() <= c_tx_one(),
+{
+    crate::api::cost::lemma_rec_cost_values();
+    assert(MAX_RESPONSES + 1 + 2 * (2 + CLOSE_FRAME_MAX) <= 3 * MAX_DATAGRAM) by (compute);
 }
 
 /// One datagram: a path datagram, or one of data once no path datagram fits.

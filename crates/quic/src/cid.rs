@@ -63,6 +63,16 @@ pub const PEER_CID_CAP: u64 = 8;
 // Costs: one unit a table entry read, compared or moved, whatever its fixed size (a CID is at most 20 bytes, a token 16).
 // =============================================================================
 
+/// `LocalCids::new`: the owed list's slots.
+pub open spec fn c_lc_new() -> nat {
+    ISSUE_CAP_LIFETIME as nat + 1
+}
+
+/// `PeerCids::new`: the slots of the active list, of the owed list and of the evicted CIDs' list.
+pub open spec fn c_pc_new_table() -> nat {
+    3 * PEER_CID_CAP as nat + 1 + crate::cid_evict::c_evict_new()
+}
+
 /// A lookup among our active CIDs (`LocalCids::is_active`): each entry's step and its CID's 8 bytes.
 pub open spec fn c_lc_find() -> nat {
     ISSUE_CAP_ACTIVE as nat * 9
@@ -293,8 +303,11 @@ impl LocalCids {
         lemma_distinct_below(self.pending@, self.next_seq, self.active@);
     }
 
-    pub fn new(cid0: [u8; 8], token0: [u8; 16]) -> (r: LocalCids)
+    pub fn new(cid0: [u8; 8], token0: [u8; 16], Tracked(bud): Tracked<&mut Budget>) -> (r: LocalCids)
+        requires
+            old(bud).n() >= c_lc_new(),
         ensures
+            old(bud).n() - final(bud).n() == c_lc_new(),
             r.wf(),
             r.active_spec() == seq![(0u64, cid0, token0)],
             r.issued() == seq![cid0@],
@@ -306,7 +319,7 @@ impl LocalCids {
         active.push((0u64, cid0, token0));
         let mut ever = Vec::new();
         ever.push((cid0, token0));
-        let r = LocalCids { active, ever, next_seq: 1, max_sent: 0, pending: SmallQ::new(ISSUE_CAP_LIFETIME + 1) };
+        let r = LocalCids { active, ever, next_seq: 1, max_sent: 0, pending: SmallQ::new(ISSUE_CAP_LIFETIME + 1, Tracked(bud)) };
         assert(r.active@ =~= seq![(0u64, cid0, token0)]);
         assert(r.issued() =~= seq![cid0@]);
         r
@@ -1462,10 +1475,12 @@ impl PeerCids {
         }
     }
 
-    pub fn new(scid0: &[u8]) -> (r: PeerCids)
+    pub fn new(scid0: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: PeerCids)
         requires
             scid0@.len() <= MAX_CID_LEN,
+            old(bud).n() >= c_pc_new_table(),
         ensures
+            old(bud).n() - final(bud).n() == c_pc_new_table(),
             r.wf(),
             r.zero_len_spec() == (scid0@.len() == 0),
             r.entries().len() == 1,
@@ -1480,16 +1495,16 @@ impl PeerCids {
             forall|s: u64| !#[trigger] r.evicted(s),
     {
         proof { reveal(rings_of); reveal(ev_ok); }
-        let mut active: SmallQ<PeerEntry> = SmallQ::new(PEER_CID_CAP as usize);
+        let mut active: SmallQ<PeerEntry> = SmallQ::new(PEER_CID_CAP as usize, Tracked(bud));
         active.push((0u64, slice_to_vec(scid0), None, true));
         let r = PeerCids {
             zero_len: scid0.len() == 0,
             active,
             current: 0,
             largest_rpt: 0,
-            retire_pending: SmallQ::new(2 * PEER_CID_CAP as usize + 1),
+            retire_pending: SmallQ::new(2 * PEER_CID_CAP as usize + 1, Tracked(bud)),
             retire_unacked: Vec::new(),
-            ev: EvictedCids::new(),
+            ev: EvictedCids::new(Tracked(bud)),
             received: Ghost(Map::empty().insert(0u64, (scid0@, None))),
             acked: Ghost(Set::empty()),
         };
@@ -3651,17 +3666,19 @@ pub proof fn lemma_evicted_room(o: PeerCids, n: PeerCids, c: Seq<u8>)
 
 /// `sat_conn_evicts`' connection IDs from the peer: 0, in use, then `cid`, which an evicted path used, and a later one.
 #[cfg(verus_keep_ghost)]
-pub fn sat_peer_cids(cid: &[u8; 1]) -> (r: PeerCids)
+pub fn sat_peer_cids(cid: &[u8; 1], Tracked(bud): Tracked<&mut Budget>) -> (r: PeerCids)
     requires
         cid@[0] == 1,
+        old(bud).n() >= c_pc_new_table(),
     ensures
+        old(bud).n() - final(bud).n() <= c_pc_new_table(),
         r.wf(),
         r.evict_fits(cid@),
         r.entries().len() == 3,
 {
     let c0 = [0u8; 1];
     let c2 = [2u8; 1];
-    let mut active: SmallQ<PeerEntry> = SmallQ::new(PEER_CID_CAP as usize);
+    let mut active: SmallQ<PeerEntry> = SmallQ::new(PEER_CID_CAP as usize, Tracked(bud));
     active.push((0u64, slice_to_vec(c0.as_slice()), None, true));
     active.push((1u64, slice_to_vec(cid.as_slice()), Some([1u8; 16]), true));
     active.push((2u64, slice_to_vec(c2.as_slice()), Some([2u8; 16]), false));
@@ -3671,9 +3688,9 @@ pub fn sat_peer_cids(cid: &[u8; 1]) -> (r: PeerCids)
         active,
         current: 0,
         largest_rpt: 0,
-        retire_pending: SmallQ::new(2 * PEER_CID_CAP as usize + 1),
+        retire_pending: SmallQ::new(2 * PEER_CID_CAP as usize + 1, Tracked(bud)),
         retire_unacked: Vec::new(),
-        ev: EvictedCids::new(),
+        ev: EvictedCids::new(Tracked(bud)),
         received: Ghost(Map::empty().insert(0u64, (e[0].1@, e[0].2)).insert(1u64, (e[1].1@, e[1].2)).insert(2u64, (e[2].1@, e[2].2))),
         acked: Ghost(Set::empty()),
     };

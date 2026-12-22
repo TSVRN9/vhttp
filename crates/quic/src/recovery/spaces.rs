@@ -1281,8 +1281,9 @@ fn evict_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock): 
 /// D11: space `k` discarded: its store moves whole to the recovery's teardown in O(1) (freed a node per `pump_step`,
 /// D18), and its bytes leave flight at once. T24-C's R3: the old chain's `drain_inflight` copy and drop have no
 /// counterpart here.
-fn discard_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock): Ghost<u64>)
+fn discard_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>)
     requires
+        old(bud).n() >= crate::path::MAX_PATHS,
         old(rec).wf_r(),
         space_ok(old(rec).v(), *old(st), k, clock),
         backlog_by(old(rec).v(), clock),
@@ -1297,6 +1298,7 @@ fn discard_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock)
         final(st).next_pn_spec() == old(st).next_pn_spec(),
         final(st).issued() == old(st).issued(),
         final(st).largest_acked_spec() == old(st).largest_acked_spec(),
+        old(bud).n() - final(bud).n() <= crate::path::MAX_PATHS,
 {
     let ghost v = rec.v();
     let ghost e0 = st.ents();
@@ -1306,7 +1308,7 @@ fn discard_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock)
         assert(recs_view(e0).len() == e0.len());
     }
     let t = st.take_all();
-    rec.discard_core(k, t);
+    rec.discard_core(k, t, Tracked(bud));
     proof {
         let w = rec.v();
         let i = sp(k);
@@ -2090,15 +2092,14 @@ impl RecSpaces {
         proof {
             lemma_rec_cost_values();
         }
-        // `Recovery::on_discard`'s charge: the call and its pass over at most `MAX_PATHS` slots.
-        tick(Tracked(bud), (1 + crate::path::MAX_PATHS) as u64);
-        self.discard_core(k);
+        tick(Tracked(bud), 1);
+        self.discard_core(k, Tracked(bud));
     }
 
-    /// `discard_b`'s work, on no budget: for `discard_b`, which charges it, and the pre-cutover chain's discard, which
-    /// charges nothing (ruling QC6A2-R2; QC-6b deletes that caller).
-    pub fn discard_core(&mut self, k: PacketKind)
+    /// `discard_b`'s work: a tick a path's slot (`Recovery::discard_core`).
+    pub fn discard_core(&mut self, k: PacketKind, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(bud).n() >= crate::path::MAX_PATHS,
             old(self).wf(),
                 old(self).view().space_gen[sp(k)] == 0,
         ensures
@@ -2114,6 +2115,7 @@ impl RecSpaces {
             final(self).store(k).largest_acked_spec() == old(self).store(k).largest_acked_spec(),
             final(self).pieces(k) == Multiset::<PieceKey>::empty(),
             forall|k2: PacketKind| sp(k2) != sp(k) ==> #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
+            old(bud).n() - final(bud).n() <= crate::path::MAX_PATHS,
     {
         let ghost o = *self;
         let ghost c = self.clock;
@@ -2121,9 +2123,9 @@ impl RecSpaces {
             self.lemma_wf();
         }
         match k {
-            PacketKind::Initial => discard_w(&mut self.rec, &mut self.st_i, k, Ghost(c)),
-            PacketKind::Handshake => discard_w(&mut self.rec, &mut self.st_h, k, Ghost(c)),
-            PacketKind::OneRtt => discard_w(&mut self.rec, &mut self.st_1, k, Ghost(c)),
+            PacketKind::Initial => discard_w(&mut self.rec, &mut self.st_i, k, Ghost(c), Tracked(bud)),
+            PacketKind::Handshake => discard_w(&mut self.rec, &mut self.st_h, k, Ghost(c), Tracked(bud)),
+            PacketKind::OneRtt => discard_w(&mut self.rec, &mut self.st_1, k, Ghost(c), Tracked(bud)),
         }
         proof {
             o.lemma_wf();

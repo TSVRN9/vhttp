@@ -821,17 +821,25 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& conn_droppable(zc)
 }
 
+/// The rings a connection starts with (`Connection::accept`): the first path's responses, our CIDs' and the peer's.
+pub open spec fn c_conn_rings() -> nat {
+    crate::path::MAX_RESPONSES as nat + crate::cid::c_lc_new() + crate::cid::c_pc_new_table()
+}
+
 /// `ConnApi`'s satisfiability witness (§7.3). An exec fn, because the view's components (`Lifecycle`, `Paths`,
 /// `CryptoStream`, ...) are built by their own constructors, whose ensures are the only way to know their values; it is
 /// never called; it is compiled only with `verus_keep_ghost` (Verus, and the shipped build, which dumps its MIR). Every constructor it
 /// calls is total and terminating, so its ensures is reached: the view it returns exists. It holds no
 /// `[T; 0]` local (scripts/ct-zarr.py reads the shipped dump).
 #[cfg(verus_keep_ghost)]
-pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, TransportParams))
+pub fn sat_ConnApi(Tracked(b): Tracked<&mut Budget>) -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, TransportParams))
+    requires
+        old(b).n() >= c_conn_rings(),
     ensures
+        old(b).n() - final(b).n() <= c_conn_rings(),
         conn_sat(r.0@, r.1@, r.2, r.3),
 {
-    let paths = Paths::new(0);
+    let paths = Paths::new(0, Tracked(b));
     let mut lc = Lifecycle::new();
     let reason: Vec<u8> = Vec::new();
     lc.enter_closing(0, 1, false, 0, reason.as_slice());
@@ -846,10 +854,10 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
     let crx_1 = CryptoStream::new();
     let ctx_i = SendStream::new(0);
     let ctx_h = SendStream::new(0);
-    let local_cids = LocalCids::new([0u8; 8], [0u8; 16]);
+    let local_cids = LocalCids::new([0u8; 8], [0u8; 16], Tracked(b));
     let scid_v: Vec<u8> = Vec::new();
     let scid = scid_v.as_slice();
-    let peer_cids = PeerCids::new(scid);
+    let peer_cids = PeerCids::new(scid, Tracked(b));
     let dcid = [0u8; 8];
     let ids = match from_first(PacketKind::Initial, &dcid, scid, [0u8; 8]) {
         Some(h) => h,
@@ -1145,11 +1153,13 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
 /// `verus_keep_ghost`. Every call in it is total and terminating, so its ensures is reached. It holds no `[T; 0]`
 /// local (scripts/ct-zarr.py).
 #[cfg(verus_keep_ghost)]
-pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
+pub fn sat_ConnApi_open(Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<SatOpen>)
+    requires
+        old(b).n() >= c_conn_rings(),
     ensures
         conn_sat_open(r@),
 {
-    let mut paths = Paths::new(0);
+    let mut paths = Paths::new(0, Tracked(b));
     let ghost pa = paths;
     proof {
         assert(paths.ids()[0] == 0u64);
@@ -1184,10 +1194,10 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     let crx_1 = CryptoStream::new();
     let ctx_i = SendStream::new(0);
     let ctx_h = SendStream::new(0);
-    let local_cids = LocalCids::new([0u8; 8], [0u8; 16]);
+    let local_cids = LocalCids::new([0u8; 8], [0u8; 16], Tracked(b));
     let scid_v: Vec<u8> = Vec::new();
     let scid = scid_v.as_slice();
-    let peer_cids = PeerCids::new(scid);
+    let peer_cids = PeerCids::new(scid, Tracked(b));
     let dcid = [0u8; 8];
     let ids = match from_first(PacketKind::Initial, &dcid, scid, [0u8; 8]) {
         Some(h) => h,
