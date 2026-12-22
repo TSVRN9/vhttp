@@ -107,9 +107,15 @@ elsewhere which version to expect. Nothing here is a premise: the crash theorems
 
 ### At `open`
 
-Two turns. The first writes the log that was found into the other half, one generation on: from then on what is there is known, whatever was in flight at the crash. Then every table is read, and
-written into its other block. The second turn has a root that names those, and the size the device has now. So no version is given to two different contents, although a crash can leave
-pieces of a checkpoint that did not finish. A crash anywhere in it finds what it would have found before (`dbpager::reopen`).
+The log that was found is written into the other half, one generation on: from then on what is there is known, whatever was in flight at the crash. The generation it takes is
+the one a checkpoint that the crash cut off would have used, so no version is given to two different contents.
+
+Of a file that is known to be a database (`Store::open`, `known`) and as long as it was, the tables then stay where they are: they were flushed when the header was read
+(`reopen::lemma_still_rests`, `Store::resume`). Otherwise every table is read and written into its other block, and a second turn has a root that names those, and the size the device has now.
+A crash anywhere in it finds what it would have found before (`dbpager::reopen`).
+
+A known file's tables are thus not looked at when it opens. So each is compared with its version when it is read (`Tree::low`), as each page is. Without that an old table
+vouches for the old pages it names; `db-stress --lies` found it (seed 30232).
 
 **The device's size** is in the root. A device shorter than that is refused. A longer one is taken as it is and the next root says so, which commits as every root does: `grow` needs no write of its
 own that could be torn.
@@ -122,7 +128,8 @@ own that could be torn.
 - A `sync` writes one block more than before, the mirror. It cannot be had for nothing: if the last flush of a commit covers a single write and that is lost, the device is exactly
   as if the power had failed before it, and such a device must open. No flush is added to a `sync`.
 - The file has two logs of the size asked for, each with four blocks more and one for each 1360 for the mirrors.
-- `open` and `open_known` write the log twice, and each table once.
+- An open of a known file makes at most `29 + 2 (l + (l + 5) / 1360)` writes and flushes and one for each table (`store::open_calls`, in the `ensures` up to `dbkv::db::open_known`,
+  `Database::open_own` and `Sql::open`; `gave_up` for one that fails). The bound allows for a device that grew. If it did not, the log is written once and no table; that is the code's, not an `ensures`.
 - In memory: the tables of tables, one page for 2 GB of file, and 2048 tables in a cache of their own, 8 MiB.
 
 ### What is not covered

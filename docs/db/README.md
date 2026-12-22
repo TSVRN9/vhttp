@@ -135,8 +135,9 @@ What else the owner may have to add to that list is in `open-questions.md`.
 
 - **Everything old at once.** One old or lost block is noticed, but if the drive returns the whole file as it was some time ago, that is a database, of then
   (`open-questions.md`, 4).
-- **A quick `open`.** It checks every page in use, and writes each once more (`reviews/answers.md`, O1), so its time grows with the file.
-- **`Sql::open` on a file that another program made** or that holds keys and values without tables: its pages are checked, its tables are not. Use it on files that
+- **That an open finds damage.** `Sql::open` takes the time the log needs, not the file, and looks at no page; a damaged one is `Read` or `Corrupt` when a statement reads it.
+  `Sql::open_checked` reads and rewrites every page first. `dbkv::api::Database::open` does so too, `open_own` does not.
+- **`Sql::open` on a file that another program made** or that holds keys and values without tables: nothing says that it holds tables. Use it on files that
   `Sql::create` made.
 - **Time.** The bounds count entries, not pages or seconds. A
   transaction can conflict again and again.
