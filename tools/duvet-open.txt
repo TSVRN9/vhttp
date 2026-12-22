@@ -2,47 +2,8 @@
 # rfcN#SECTION<TAB>K[,K..]: the K-th MUST duvet extracts from that section. `scripts/duvet.sh list` prints their text.
 # The file only shrinks: annotate the MUST, delete its number here and lower MAX_OPEN in tools/duvet_open.py.
 # A number here says nobody has annotated the MUST, not why: it may be proved and uncited, not bind a server, or be unproved.
-rfc8446#section-2.2	1
-rfc8446#section-4.1.1	2
-rfc8446#section-4.1.2	1,4,5,6,7,8,12,14,15
-rfc8446#section-4.1.3	4,5,13,14
-rfc8446#section-4.1.4	3,4,5,6,7,9
-rfc8446#section-4.2.1	1,2,6,9,10,11
-rfc8446#section-4.2.2	3
-rfc8446#section-4.2.3	10,12,15,16
-rfc8446#section-4.2.5	1,2,3,4,5,6
-rfc8446#section-4.2.6	1
-rfc8446#section-4.2.7	1
-rfc8446#section-4.2.8	1,2,3,5,6,7,10,11
-rfc8446#section-4.2.8.1	1
-rfc8446#section-4.2.9	1,2,6,7
-rfc8446#section-4.2.10	1,2,3,5,6,7,8,9,10,11,12
-rfc8446#section-4.2.11	1,2,3,4,5,6,7,8,9
-rfc8446#section-4.2.11.1	1
-rfc8446#section-4.2.11.3	1
-rfc8446#section-4.3.2	1,2,3,4,5,6
-rfc8446#section-4.4.2	2,3,4,7
-rfc8446#section-4.4.2.1	1,4
-rfc8446#section-4.4.2.3	1,2,3
-rfc8446#section-4.4.2.4	1,2
-rfc8446#section-4.4.3	2,5,9,10
-rfc8446#section-4.5	1,2
-rfc8446#section-4.6.1	1,2,3,4,5,6,7
-rfc8446#section-4.6.2	1,2,3,4,5,6
 rfc8446#section-5.1	5,6
 rfc8446#section-6	1
-rfc8446#section-8	1,2,3
-rfc8446#section-8.2	1,2
-rfc8446#section-9.2	7,8
-rfc8446#section-9.3	1,3,5,6,7,8,9
-rfc8446#section-11	1,2
-rfc8446#appendix-D.1	1
-rfc8446#appendix-D.2	2,4
-rfc8446#appendix-D.3	1
-rfc8446#appendix-D.4	1
-rfc8446#appendix-D.5	5,9,10
-rfc8446#appendix-E.1	1,2
-rfc8446#appendix-E.5	1,2
 rfc9000#section-5.2.1	1
 rfc9000#section-6.2	1,2,3
 rfc9000#section-8.1.1	1
