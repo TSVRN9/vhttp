@@ -12,6 +12,8 @@ Goal: every MUST of RFC 8446, 9000, 9001 and 9002 has a proved statement as stro
    the citations. One pattern: a leaf fn's ensures is exact and the connection's relation (`conn_step_*`) drops it. The
    27 `dq-*` rows after `dq-9846-legacy-version` hold it, bugs first; the requirement rows they contradict are open.
    Fixed: the peer's ACK Delay was used without its ack_delay_exponent (RFC 9000 §19.3).
+   In work on branch `area-frames`: the lifts of the frame effects, acknowledgments, address validation, flow control
+   limits, challenge data, spin bit, connection IDs and transport parameters to `conn_step_*` and `conn_inv`.
 2. `dq-df`: done, `Server::boot` refuses to run without the DF bit.
 3. RFC 9846 (below): `dq-9846-legacy-version`, then its other new sentences.
 4. The `dq-*` rows. Done: what a received frame does (`dgram_fx`), what is sent (`acks_told`, `within_limits`,
