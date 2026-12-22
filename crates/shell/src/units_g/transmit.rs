@@ -1,4 +1,4 @@
-//! The transmit unit (aud-s4, aud-s3; UNITS-2): slot `slot`'s datagrams, at most `MAX_POLLS`, each sent to its
+//! The transmit unit (aud-s4; UNITS-2): slot `slot`'s datagrams, at most `MAX_POLLS`, each sent to its
 //! path's address and recorded with the result `send` gave (`sent_ok`), until the connection has nothing to send;
 //! then the slot's bookkeeping (`settle`: its timer re-armed, T6's flag, the ring).
 use vstd::prelude::*;
@@ -291,7 +291,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             S::cid_clean(final(g).q.view()) == S::cid_clean(s0.q),
             no_adds(qlog(final(g).q.view())),
             r.0 + (if r.1 { 1int } else { 0int }) <= MAX_POLLS,
-            // aud-F14: the timers later than `now` stay so, and a loop that ended leaves the ACK timers later too.
+            // the timers later than `now` stay so, and a loop that ended leaves the ACK timers later too.
             now < u64::MAX && s0.q.v_conn_spec().v_timers_later(now) ==> final(g).q.view().v_conn_spec().v_timers_later(now),
             r.0 < MAX_POLLS ==> final(g).q.view().v_conn_spec().v_acks_later(now),
             r.2@.len() == r.0 + 2 && r.3@.len() == r.0,

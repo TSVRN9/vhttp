@@ -185,7 +185,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         r.1@.last() == final(route).view(),
         S::qs_paths(final(q).view()).subset_of(S::qs_paths(old(q).view())),
         tail_post::<S>(old(route).view(), c, final(q).view(), final(route).view()),
-        // aud-F14: the timers `on_timeout` left later stay so.
+        // the timers `on_timeout` left later stay so.
         forall|t: u64| t < u64::MAX && #[trigger] woken(old(q).view(), t) ==> final(q).view().v_conn_spec().v_timers_later(t),
         old(b).n() - final(b).n() <= x_tail(),
 {
@@ -341,7 +341,7 @@ pub fn settle<'a, S: QsNeeds<'a>>(
         forall|s: u32| s != c ==> (#[trigger] final(timers).view().contains_key(s) <==> old(timers).view().contains_key(s)),
         forall|s: u32|
             s != c && #[trigger] old(timers).view().contains_key(s) ==> final(timers).view()[s] == old(timers).view()[s],
-        // cat-C9: the slot's timer is its connection's next timeout.
+        // the slot's timer is its connection's next timeout.
         next_timeout_ok(final(g).q.view().v_conn_spec(), idx_of(final(timers).view(), c)),
         final(backlog).wf(),
         final(backlog).cap() == old(backlog).cap(),

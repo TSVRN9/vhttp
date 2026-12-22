@@ -172,7 +172,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.mem_len() <= MEM_TOTAL(),
             r.last_used() <= x_turn(turn_in(s.hist(), r.hist()), turn_out(s.hist(), r.hist()), s.size()),
             r.last_used() <= X_TURN(),
-            // cat-C9, aud-F14 (`crate::wake`): every connection's deadline is in the timer index, and a turn with a
+            // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
             // timer due moves a due one past the turn's clock.
             timers_armed(r.view()),
             r.now_spec() < u64::MAX && timer_due(s.view(), r.now_spec()) ==> woke_ok(s.view(), r.view()),

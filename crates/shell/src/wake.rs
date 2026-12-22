@@ -1,4 +1,4 @@
-//! The wake contract (cat-C9, `aud-F14`), the composition of `on_timeout`, the transmit loop and `next_timeout` through
+//! The wake contract (docs/rca/catalog.md C9), the composition of `on_timeout`, the transmit loop and `next_timeout` through
 //! the shell's units. Each connection contract is proved on its own; here they are joined over the server's view:
 //! - `timers_armed`: the timer index holds, for every slot, a `next_timeout` of its connection as it is now
 //!   (`next_timeout_ok`: it covers every deadline the connection acts on), so a wait until the earliest timer sleeps

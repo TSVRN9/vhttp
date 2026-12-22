@@ -148,7 +148,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             self.view().slots.dom().finite(),
             self.mem_len() == slots_mem(self.view().slots) + self.tables_mem(),
             self.tables_mem() <= mem_tables(),
-            // cat-C9: every slot's timer is its connection's next timeout
+            // every slot's timer is its connection's next timeout
             timers_armed(self.view()),
     ;
 
@@ -225,7 +225,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             tail_ok(r, final(self).view()),
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
-            // aud-F14: the due slot's timers are then later than `now` (or the unit is deferred)
+            // the due slot's timers are then later than `now` (or the unit is deferred)
             now < u64::MAX ==> timer_ran(old(self).view(), now, r.0, final(self).view()) || starved(
                 old(rnd)@,
                 old(self).view().route,

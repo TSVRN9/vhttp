@@ -1,4 +1,4 @@
-//! The backlog ring (design §9.2, `aud-F14`): the slots that have backlog, FIFO, each at most once, in a buffer made at
+//! The backlog ring (design §9.2): the slots that have backlog, FIFO, each at most once, in a buffer made at
 //! its final length by `new` (boot, §6.6) and never grown. `push`, `pop` and `has_any` cost O(1), so `pump` and
 //! `has_backlog` never walk the connections. `unique_lt` (below) is the pigeonhole `TimerIndex` reuses.
 //!

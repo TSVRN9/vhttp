@@ -913,7 +913,7 @@ fn sleep_deadline(r: &mut Rig) -> Option<u64> {
     panic!("the server never waited");
 }
 
-/// aud-F14: a datagram for no connection costs one turn that sends nothing and touches no connection, and a datagram
+/// A datagram for no connection costs one turn that sends nothing and touches no connection, and a datagram
 /// for one connection leaves the other alone.
 #[test]
 fn datagram_touches_only_its_connection() {
@@ -944,7 +944,7 @@ fn datagram_touches_only_its_connection() {
     assert!(r.io.out.iter().all(|(_, to)| to.b == a.b));
 }
 
-/// aud-F14, cat-C9: a wait is never until a time already past, and a woken server is back waiting after a few turns.
+/// A wait is never until a time already past, and a woken server is back waiting after a few turns.
 #[test]
 fn timers_wake_the_server_without_a_spin() {
     let mut r = Rig::new();
@@ -964,7 +964,7 @@ fn timers_wake_the_server_without_a_spin() {
     assert!(turns <= 4 * waits, "{turns} turns for {waits} waits");
 }
 
-/// aud-s3: a failed send is a lost datagram (RFC 9002 §6.2): the connection's PTO sends the flight again.
+/// A failed send is a lost datagram (RFC 9002 §6.2): the connection's PTO sends the flight again.
 #[test]
 fn failed_sends_are_retransmitted() {
     let mut r = Rig::new();
@@ -999,7 +999,7 @@ fn failed_sends_are_retransmitted() {
     panic!("the flight never came again");
 }
 
-/// req-10a (RFC 8446 §9.1): the shipped server boots on an RSA key with its primality certificate, and a client that
+/// RFC 8446 §9.1: the shipped server boots on an RSA key with its primality certificate, and a client that
 /// checks the CertificateVerify signature (rsa_pss_rsae_sha256) completes the handshake and is answered.
 #[test]
 fn rsa_key_boots_and_signs() {

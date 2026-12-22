@@ -1,4 +1,4 @@
-"""Shell-call gate (C9, docs/rca/catalog.md; carryover cat-C9). Usage: python3 -I tools/shell_calls.py ROOT
+"""Shell-call gate (C9, docs/rca/catalog.md). Usage: python3 -I tools/shell_calls.py ROOT
 
 Verus checks a callee's `requires` at every call made in verified code, and trusts an implemented trait's `ensures`
 only where it checked the impl. Neither holds in the plain-Rust adapter ROOT/crates/os: a `requires` there is met by
