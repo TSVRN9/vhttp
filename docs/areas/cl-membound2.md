@@ -8,7 +8,8 @@ Follows docs/areas/cl-membound.md, which says what one connection's cap is made 
 | 0b | The same for quic's small lists, charged at their length while they grow by pushes | mem-pushed-len | done |
 | 0c | The buffers made by `Vec::with_capacity`, whose capacity std bounds from below only | mem-with-cap | open |
 | 1 | What a turn, and start-up, hold at their peak: the statement, the list of allocation sites, then a byte bound per function, composed upwards | mem-turn-peak, mem-ask-sites | statement and list below; started |
-| 2 | No address, and nothing not yet validated, holds more than its share | bind-maxconns | not started |
+| 2 | Nothing not yet validated holds more than its share | mem-unproven-share | done |
+| 2b | No address holds more than its share | mem-per-address, bind-maxconns | open |
 | 3 | Tables that grow on a gated packet only; a smaller number a connection without narrowing a contract | cat-C10 | not started |
 
 ## Choices
@@ -19,6 +20,22 @@ Follows docs/areas/cl-membound.md, which says what one connection's cap is made 
 - 0: `Octets` and not `CapVec` for the configuration. The secret-reach check follows the key into its holder, and a
   `CapVec`'s count would need a new `length` entry in tools/ct-driver/taint.txt, whose numbers may only fall.
 - 0: chains in arrays of `MAX_CHAINS`, so the lists have no buffer to bound.
+
+## Item 2: what a client that has proved nothing holds
+
+`shell::share::share_ok`, a conjunct of `server_ok_run`, holds at every view of the run, whatever the network sent:
+
+- at most 64 of the 102 slots are in their handshake: 881,590,272 bytes of slots, and 38 slots no such client reaches;
+- at most 8 of those were created without a valid Retry token: 110,198,784 bytes. A sender of forged addresses never sees
+  a token, so this is all it can hold, each slot until the handshake's deadline.
+
+It adds no code. Each step was limited already (`admitted_ok`, `initial_adm`); what was missing is that a complete handshake
+stays complete, which every call of a connection now says (`hs_dl_kept`, proved in `quictls::latch`).
+
+**Not limited: one validated address** (row mem-per-address). quinn-proto 0.11.19 limits what waits in total
+(`max_incoming` 65,536, 100 MiB of buffers) and tells the application whether the address is validated; quiche 0.30.2 leaves
+accepting to the application. A text search of their endpoint, configuration and connection code finds no limit per
+address. ngtcp2 was not looked at.
 
 ## Item 1: what a turn holds at its peak
 

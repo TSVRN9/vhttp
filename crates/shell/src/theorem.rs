@@ -779,6 +779,7 @@ pub open spec fn server_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     &&& requests_ok(run)  // C34
     &&& answers_ok(run)  // every byte sent on a request stream
     &&& handshakes_ok(run, units)  // the handshake deadline
+    &&& crate::share::share_ok(run, units)  // what clients that have proved nothing hold
 }
 
 /// C34 (ruling COORD-R6), per view: every request a connection's h3 lets the application answer is held for it
@@ -982,6 +983,7 @@ pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
     reveal(handshakes_ok);
     assert(hs_slots(s0));
     assert(run_ok(seq![Ev::Start { cfg }], cfg, run, units));
+    crate::share::lemma_share(seq![Ev::Start { cfg }], cfg, run, units);
     assert(server_ok_run(seq![Ev::Start { cfg }], cfg, run, units));
 }
 
@@ -1028,6 +1030,7 @@ pub proof fn lemma_boot_run(cfg: SpecConfig, s0: SpecServer)
     reveal(handshakes_ok);
     assert(hs_slots(s0));
     assert(run_ok(s0.hist, cfg, seq![s0], Seq::<Unit>::empty()));
+    crate::share::lemma_share(s0.hist, cfg, seq![s0], Seq::<Unit>::empty());
 }
 
 /// `handshakes_ok` after one step, from the step's own clauses.
@@ -1166,6 +1169,7 @@ pub proof fn lemma_run_observe(
         }
     }
     lemma_handshakes_push(run, units, Unit::Observe { e }, new);
+    crate::share::lemma_share(new.hist, cfg, run2, units2);
 }
 
 /// `server_ok` holds after boot's history and one observation (the DF request's result, a clock read).
