@@ -94,7 +94,7 @@ fn check_flight(evs: &[TlsEvent], vd: &[u8; 32], cert: &[u8]) -> (Vec<u8>, Vec<u
     let data = send_data(&evs[3], Level::Handshake);
     let ee = ser_ee_b(&[1, 0], Tracked::assume_new()).into_vec();
     let mut ct = Vec::new();
-    serialize_certificate(&vec![cert.to_vec()], &mut ct);
+    serialize_certificate(&vec![cert.to_vec()], &mut ct, vstd::prelude::Tracked::assume_new());
     let n = ee.len() + ct.len();
     assert_eq!(&data[..ee.len()], &ee[..]);
     assert_eq!(&data[ee.len()..n], &ct[..]);

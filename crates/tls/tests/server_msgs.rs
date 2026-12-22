@@ -78,7 +78,7 @@ fn rfc8448_s5_certificate() {
     assert_eq!(der.len(), 432);
     assert_eq!(&der[..4], &hex("308201ac")[..]);
     let mut out = Vec::new();
-    serialize_certificate(&vec![der], &mut out);
+    serialize_certificate(&vec![der], &mut out, vstd::prelude::Tracked::assume_new());
     assert_eq!(out, R5_CERT);
 }
 
@@ -86,7 +86,7 @@ fn rfc8448_s5_certificate() {
 fn two_cert_chain() {
     let der = R5_CERT[11..443].to_vec();
     let mut out = Vec::new();
-    serialize_certificate(&vec![der, vec![0x30, 0x00]], &mut out);
+    serialize_certificate(&vec![der, vec![0x30, 0x00]], &mut out, vstd::prelude::Tracked::assume_new());
     assert_eq!(&out[..15], &hex(&"0b0001c0 00 0001bc 0001b0 308201ac".replace(' ', ""))[..]);
     assert_eq!(&out[out.len() - 10..], &hex(&"e1 0000 000002 3000 0000".replace(' ', ""))[..]);
     assert_eq!(out.len(), 4 + 0x1c0);
@@ -118,7 +118,7 @@ fn finished_parse() {
 #[test]
 fn appends_cert() {
     let mut out = vec![0xee];
-    serialize_certificate(&vec![vec![1]], &mut out);
+    serialize_certificate(&vec![vec![1]], &mut out, vstd::prelude::Tracked::assume_new());
     assert_eq!(out[0], 0xee);
     assert_eq!(out.len(), 1 + 14);
     assert_eq!(ser_cv_b(0x0804, &[], Tracked::assume_new()).len(), 8);
@@ -144,14 +144,14 @@ fn reserved_edges() {
 #[test]
 fn chain_fits() {
     let der = R5_CERT[11..443].to_vec();
-    assert!(cert_chain_fits(&vec![der.clone()]).0);
-    assert!(cert_chain_fits(&vec![der, vec![0x30, 0x00]]).0);
-    assert!(!cert_chain_fits(&vec![]).0);
-    assert!(!cert_chain_fits(&vec![vec![]]).0);
-    assert!(!cert_chain_fits(&vec![vec![1], vec![]]).0);
+    assert!(cert_chain_fits(&vec![der.clone()], vstd::prelude::Tracked::assume_new()));
+    assert!(cert_chain_fits(&vec![der, vec![0x30, 0x00]], vstd::prelude::Tracked::assume_new()));
+    assert!(!cert_chain_fits(&vec![], vstd::prelude::Tracked::assume_new()));
+    assert!(!cert_chain_fits(&vec![vec![]], vstd::prelude::Tracked::assume_new()));
+    assert!(!cert_chain_fits(&vec![vec![1], vec![]], vstd::prelude::Tracked::assume_new()));
     // 3 + n + 2 + 4 <= 0xff_ffff: n = 0xff_fff6 fits, one more byte does not.
-    assert!(cert_chain_fits(&vec![vec![0; 0xff_fff6]]).0);
-    assert!(!cert_chain_fits(&vec![vec![0; 0xff_fff7]]).0);
-    assert!(!cert_chain_fits(&vec![vec![0; 0xff_ffff]]).0);
-    assert!(!cert_chain_fits(&vec![vec![0; 0x80_0000], vec![0; 0x80_0000]]).0);
+    assert!(cert_chain_fits(&vec![vec![0; 0xff_fff6]], vstd::prelude::Tracked::assume_new()));
+    assert!(!cert_chain_fits(&vec![vec![0; 0xff_fff7]], vstd::prelude::Tracked::assume_new()));
+    assert!(!cert_chain_fits(&vec![vec![0; 0xff_ffff]], vstd::prelude::Tracked::assume_new()));
+    assert!(!cert_chain_fits(&vec![vec![0; 0x80_0000], vec![0; 0x80_0000]], vstd::prelude::Tracked::assume_new()));
 }

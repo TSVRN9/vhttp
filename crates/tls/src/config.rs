@@ -2,7 +2,7 @@
 //!
 //! The key half of `ServerConfig::wf()` is established by the trusted PKCS#8 loader in the shell
 //! (TRUSTED.md); the chain-size half is checked here by `build_config`.
-use byteq::budget::Budget;
+use byteq::budget::{tick, Budget};
 use crate::codes::*;
 use crate::server_msgs::*;
 #[allow(unused_imports)] // spec-only under plain cargo
@@ -355,7 +355,7 @@ pub fn p256_signing_key(d: [u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (r: 
 }
 
 // =====================================================================================================================
-// build_config's work (SH-COST, ruling SHL-R1: a Ghost<nat> return, one unit per loop iteration and per octet put; the
+// build_config's work (SH-COST: spent of the Budget, one unit per loop iteration and per octet put; the
 // 2^16-entry fills charged their length). Boot time only: O(2^16 + the chains' octets and schemes).
 // =====================================================================================================================
 
@@ -409,15 +409,18 @@ proof fn lemma_take_last<T>(s: Seq<T>, i: int)
 }
 
 /// Every chain's chain-signature schemes as a flag per SignatureScheme (boot time: O(2^16 + total)).
-fn mark_schemes(chains: &Vec<CertChain>) -> (r: (Vec<bool>, Ghost<nat>))
+fn mark_schemes(chains: &Vec<CertChain>, Tracked(b): Tracked<&mut Budget>) -> (r: Vec<bool>)
+    requires
+        old(b).n() >= 0x1_0000 + s_sch(chains.deep_view()),
     ensures
-        r.0@.len() == 0x1_0000,
-        forall|x: u16| #[trigger] r.0@[x as int] == cfg_uses(chains.deep_view(), x),
-        r.1@ == 0x1_0000 + s_sch(chains.deep_view()),
+        r@.len() == 0x1_0000,
+        forall|x: u16| #[trigger] r@[x as int] == cfg_uses(chains.deep_view(), x),
+        old(b).n() - final(b).n() == 0x1_0000 + s_sch(chains.deep_view()),
 {
     let ghost cs = chains.deep_view();
+    let ghost b0 = b.n();
+    tick(Tracked(b), 0x1_0000);
     let mut seen: Vec<bool> = vec![false; 0x1_0000];
-    let ghost mut work: nat = 0x1_0000;
     let mut i: usize = 0;
     while i < chains.len()
         invariant
@@ -425,9 +428,16 @@ fn mark_schemes(chains: &Vec<CertChain>) -> (r: (Vec<bool>, Ghost<nat>))
             cs == chains.deep_view(),
             seen@.len() == 0x1_0000,
             forall|x: u16| #[trigger] seen@[x as int] == cfg_uses(cs.take(i as int), x),
-            work == 0x1_0000 + s_sch(cs.take(i as int)),
+            b0 == old(b).n(),
+            b0 >= 0x1_0000 + s_sch(cs),
+            b0 - b.n() == 0x1_0000 + s_sch(cs.take(i as int)),
         decreases chains@.len() - i,
     {
+        proof {
+            lemma_take_last(cs, i as int);
+            lemma_s_sch_mono(cs, i as int + 1);
+        }
+        tick(Tracked(b), 1);
         let c = &chains[i];
         assert(cs[i as int] == c@);
         let ks = key_scheme_of(&c.key);
@@ -443,13 +453,15 @@ fn mark_schemes(chains: &Vec<CertChain>) -> (r: (Vec<bool>, Ghost<nat>))
                 forall|x: u16| #[trigger] seen@[x as int] == (cfg_uses(cs.take(i as int), x) || x == key_scheme(
                     cs[i as int].key,
                 ) || c.chain_schemes@.take(j as int).contains(x)),
-                work == 0x1_0000 + s_sch(cs.take(i as int)) + j,
+                b0 == old(b).n(),
+                b0 >= 0x1_0000 + s_sch(cs.take(i as int)) + 1 + c.chain_schemes@.len(),
+                b0 - b.n() == 0x1_0000 + s_sch(cs.take(i as int)) + 1 + j,
             decreases c.chain_schemes@.len() - j,
         {
+            tick(Tracked(b), 1);
             let x = c.chain_schemes[j];
             seen.set(x as usize, true);
             proof {
-                work = work + 1;
                 assert forall|y: u16| #[trigger] c.chain_schemes@.take(j + 1).contains(y) == (c.chain_schemes@.take(
                     j as int,
                 ).contains(y) || y == x) by {
@@ -493,13 +505,11 @@ fn mark_schemes(chains: &Vec<CertChain>) -> (r: (Vec<bool>, Ghost<nat>))
                     assert(t[i as int] == cs[i as int]);
                 }
             }
-            lemma_take_last(cs, i as int);
-            work = work + 1;
         }
         i += 1;
     }
     assert(cs.take(i as int) =~= cs);
-    (seen, Ghost(work))
+    seen
 }
 
 /// `d` is strictly increasing, so a value's first index is the one position holding it.
@@ -555,21 +565,24 @@ pub open spec fn n_schemes(cfg: Seq<SpecCertChain>) -> nat {
 
 /// The scheme table of the flags: `d` in increasing order, then the index (boot time: O(2^16)). None above
 /// `MAX_SCHEMES`.
-fn build_table(seen: &Vec<bool>) -> (r: (Option<SchemeTable>, Ghost<nat>))
+fn build_table(seen: &Vec<bool>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<SchemeTable>)
     requires
+        old(b).n() >= 0x2_0000 + n_set(seen@, 0x1_0000),
         seen@.len() == 0x1_0000,
     ensures
-        r.0 is Some <==> n_set(seen@, 0x1_0000) <= MAX_SCHEMES,
-        r.0 matches Some(t) ==> t.wf() && forall|x: u16| #[trigger] t.d@.contains(x) <==> seen@[x as int],
-        r.1@ <= 0x2_0000 + n_set(seen@, 0x1_0000),
-        r.0 is Some ==> r.1@ == 0x2_0000 + n_set(seen@, 0x1_0000),
+        r is Some <==> n_set(seen@, 0x1_0000) <= MAX_SCHEMES,
+        r matches Some(t) ==> t.wf() && forall|x: u16| #[trigger] t.d@.contains(x) <==> seen@[x as int],
+        0 <= old(b).n() - final(b).n() <= 0x2_0000 + n_set(seen@, 0x1_0000),
+        r is Some ==> old(b).n() - final(b).n() == 0x2_0000 + n_set(seen@, 0x1_0000),
 {
-    let ghost mut work: nat = 0;
+    let ghost b0 = b.n();
     let mut d: Vec<u16> = Vec::new();
     let mut x: usize = 0;
     while x < 0x1_0000
         invariant
-            work == x,
+            b0 == old(b).n(),
+            b0 >= 0x2_0000 + n_set(seen@, 0x1_0000),
+            b.n() == b0 - x,
             x <= 0x1_0000,
             seen@.len() == 0x1_0000,
             d@.len() == n_set(seen@, x as nat),
@@ -579,12 +592,13 @@ fn build_table(seen: &Vec<bool>) -> (r: (Option<SchemeTable>, Ghost<nat>))
             forall|y: u16| (y as int) < x ==> (#[trigger] d@.contains(y) <==> seen@[y as int]),
         decreases 0x1_0000 - x,
     {
+        tick(Tracked(b), 1);
         if seen[x] {
             if d.len() == MAX_SCHEMES {
                 proof {
                     lemma_n_set_mono(seen@, (x + 1) as nat, 0x1_0000);
                 }
-                return (None, Ghost(work));
+                return None;
             }
             let ghost d0 = d@;
             d.push(x as u16);
@@ -618,14 +632,15 @@ fn build_table(seen: &Vec<bool>) -> (r: (Option<SchemeTable>, Ghost<nat>))
             }
         }
         x += 1;
-        proof { work = work + 1; }
     }
+    tick(Tracked(b), 0x1_0000);
     let mut idx: Vec<u8> = vec![0u8; 0x1_0000];
-    proof { work = work + 0x1_0000; }
     let mut k: usize = 0;
     while k < d.len()
         invariant
-            work == 0x2_0000 + k,
+            b0 == old(b).n(),
+            b0 >= 0x2_0000 + d@.len(),
+            b0 - b.n() == 0x2_0000 + k,
             d@.len() == n_set(seen@, 0x1_0000),
             k <= d@.len(),
             d@.len() <= MAX_SCHEMES,
@@ -637,12 +652,12 @@ fn build_table(seen: &Vec<bool>) -> (r: (Option<SchemeTable>, Ghost<nat>))
             }),
         decreases d@.len() - k,
     {
+        tick(Tracked(b), 1);
         proof {
             lemma_idx_sorted(d@, k as int);
         }
         idx.set(d[k] as usize, (k + 1) as u8);
         proof {
-            work = work + 1;
             assert forall|y: u16| #[trigger] idx@[y as int] == (match idx16(d@, y) {
                 Some(i) => if i < k + 1 { (i + 1) as u8 } else { 0u8 },
                 None => 0u8,
@@ -660,30 +675,34 @@ fn build_table(seen: &Vec<bool>) -> (r: (Option<SchemeTable>, Ghost<nat>))
             lemma_idx16(d@, y);
         }
     }
-    (Some(SchemeTable { d, idx }), Ghost(work))
+    Some(SchemeTable { d, idx })
 }
 
 /// Checks every chain's size (`cert_chain_fits`, the `serialize_certificate` precondition, and `MAX_CERT_CHAIN`), the
 /// number of chains and of schemes, and builds the scheme table; the keys arrive well formed from the trusted loader.
-pub fn build_config(chains: Vec<CertChain>) -> (r: (Option<ServerConfig>, Ghost<nat>))
+pub fn build_config(chains: Vec<CertChain>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<ServerConfig>)
     requires
+        old(b).n() >= c_build_config(chains.deep_view()),
         forall|i: int| 0 <= i < chains@.len() ==> key_wf(#[trigger] chains@[i].key@),
     ensures
-        r.0 is Some <==> (1 <= chains@.len() <= MAX_CHAINS && (forall|i: int|
+        r is Some <==> (1 <= chains@.len() <= MAX_CHAINS && (forall|i: int|
             0 <= i < chains@.len() ==> cert_chain_ok(#[trigger] chains@[i].der.deep_view()) && chain_capped(
                 chains@[i].der.deep_view(),
             )) && n_schemes(chains.deep_view()) <= MAX_SCHEMES),
-        r.0 matches Some(c) ==> c@ == chains.deep_view() && c.wf(),
+        r matches Some(c) ==> c@ == chains.deep_view() && c.wf(),
         // T7: one chain of the sizes the loader gives.
-        r.0 matches Some(c) ==> (chains@.len() == 1 && chains@[0].small() ==> c.mem_len() <= CFG_MEM),
-        r.1@ <= c_build_config(chains.deep_view()),
-        r.0 is Some ==> r.1@ == c_build_config(chains.deep_view()),
+        r matches Some(c) ==> (chains@.len() == 1 && chains@[0].small() ==> c.mem_len() <= CFG_MEM),
+        0 <= old(b).n() - final(b).n() <= c_build_config(chains.deep_view()),
+        r is Some ==> old(b).n() - final(b).n() == c_build_config(chains.deep_view()),
 {
     let ghost cs = chains.deep_view();
     if chains.len() == 0 || chains.len() > MAX_CHAINS {
-        return (None, Ghost(0));
+        return None;
     }
-    let ghost mut work: nat = 0;
+    let ghost b0 = b.n();
+    proof {
+        lemma_c_build_config_parts(cs);
+    }
     let mut i: usize = 0;
     while i < chains.len()
         invariant
@@ -692,7 +711,9 @@ pub fn build_config(chains: Vec<CertChain>) -> (r: (Option<ServerConfig>, Ghost<
             forall|j: int| 0 <= j < i ==> cert_chain_ok(#[trigger] chains@[j].der.deep_view()) && chain_capped(
                 chains@[j].der.deep_view(),
             ),
-            work == s_check(cs.take(i as int)),
+            b0 == old(b).n(),
+            b0 >= s_check(cs),
+            b0 - b.n() == s_check(cs.take(i as int)),
             s_check(cs.take(i as int)) <= s_check(cs),
         decreases chains@.len() - i,
     {
@@ -701,35 +722,32 @@ pub fn build_config(chains: Vec<CertChain>) -> (r: (Option<ServerConfig>, Ghost<
             lemma_s_check_mono(cs, i as int + 1);
             assert(cs[i as int].der == chains@[i as int].der.deep_view());
         }
-        let (fits, Ghost(w1)) = cert_chain_fits(&chains[i].der);
-        if !fits {
-            return (None, Ghost(work + w1));
+        tick(Tracked(b), 1);
+        if !cert_chain_fits(&chains[i].der, Tracked(b)) {
+            return None;
         }
-        let (el, Ghost(w2)) = cert_entries_len(&chains[i].der);
-        if el > MAX_CERT_CHAIN {
-            return (None, Ghost(work + w1 + w2));
+        if cert_entries_len(&chains[i].der, Tracked(b)) > MAX_CERT_CHAIN {
+            return None;
         }
-        proof { work = work + 1 + w1 + w2; }
         i += 1;
     }
     proof {
         assert(cs.take(i as int) =~= cs);
         lemma_c_build_config_parts(cs);
     }
-    let (seen, Ghost(w3)) = mark_schemes(&chains);
+    let seen = mark_schemes(&chains, Tracked(b));
     assert(seen@ =~= uses_flags(chains.deep_view()));
-    let (tab, Ghost(w4)) = build_table(&seen);
-    let tab = match tab {
+    let tab = match build_table(&seen, Tracked(b)) {
         Some(t) => t,
-        None => return (None, Ghost(work + w3 + w4)),
+        None => return None,
     };
     // the invariant is checked at the construction, so `wf` is proved of `chains` first
     assert forall|j: int| 0 <= j < chains.deep_view().len() implies chain_wf(#[trigger] chains.deep_view()[j])
         && chain_capped(chains.deep_view()[j].der) by {
         assert(chains.deep_view()[j] == chains@[j]@);
     }
-    let (cs, ks, Ghost(w5)) = build_masks(&chains, &tab);
-    let (cert_buf, cert_at, Ghost(w6)) = build_cert_msgs(&chains);
+    let (cs, ks) = build_masks(&chains, &tab, Tracked(b));
+    let (cert_buf, cert_at) = build_cert_msgs(&chains, Tracked(b));
     let ghost ch = chains@;
     let c = ServerConfig { chains, tab, cs, ks, cert_buf, cert_at };
     proof {
@@ -737,7 +755,7 @@ pub fn build_config(chains: Vec<CertChain>) -> (r: (Option<ServerConfig>, Ghost<
             c.lemma_cfg_mem();
         }
     }
-    (Some(c), Ghost(work + w3 + w4 + w5 + w6))
+    Some(c)
 }
 
 proof fn lemma_s_check_mono(cs: Seq<SpecCertChain>, i: int)
@@ -755,6 +773,36 @@ proof fn lemma_s_check_mono(cs: Seq<SpecCertChain>, i: int)
     }
 }
 
+proof fn lemma_s_sch_mono(cs: Seq<SpecCertChain>, i: int)
+    requires
+        0 <= i <= cs.len(),
+    ensures
+        s_sch(cs.take(i)) <= s_sch(cs),
+    decreases cs.len() - i,
+{
+    if i < cs.len() {
+        lemma_take_last(cs, i);
+        lemma_s_sch_mono(cs, i + 1);
+    } else {
+        assert(cs.take(i) =~= cs);
+    }
+}
+
+proof fn lemma_s_msgs_mono(cs: Seq<SpecCertChain>, i: int)
+    requires
+        0 <= i <= cs.len(),
+    ensures
+        s_msgs(cs.take(i)) <= s_msgs(cs),
+    decreases cs.len() - i,
+{
+    if i < cs.len() {
+        lemma_take_last(cs, i);
+        lemma_s_msgs_mono(cs, i + 1);
+    } else {
+        assert(cs.take(i) =~= cs);
+    }
+}
+
 /// `c_build_config` covers each failing exit: the table's work is at most `0x2_0000 + n_schemes`, and every part is
 /// nonnegative.
 proof fn lemma_c_build_config_parts(cs: Seq<SpecCertChain>)
@@ -764,16 +812,17 @@ proof fn lemma_c_build_config_parts(cs: Seq<SpecCertChain>)
 }
 
 /// One chain's masks (boot time: O(its chain schemes)).
-fn one_masks(c: &CertChain, tab: &SchemeTable) -> (r: (u64, u64, u64, Ghost<nat>))
+fn one_masks(c: &CertChain, tab: &SchemeTable, Tracked(b): Tracked<&mut Budget>) -> (r: (u64, u64, u64))
     requires
+        old(b).n() >= c@.chain_schemes.len(),
         tab.wf(),
         c@.chain_schemes.len() >= 0,
         tab.d().contains(key_scheme(c@.key)),
     ensures
         chain_masks_ok(tab.d(), c@, r.0, r.1, r.2),
-        r.3@ == c@.chain_schemes.len(),
+        old(b).n() - final(b).n() == c@.chain_schemes.len(),
 {
-    let ghost mut work: nat = 0;
+    let ghost b0 = b.n();
     let ghost d = tab.d();
     let ghost l = c.chain_schemes@;
     let mut cm: u64 = 0;
@@ -788,7 +837,9 @@ fn one_masks(c: &CertChain, tab: &SchemeTable) -> (r: (u64, u64, u64, Ghost<nat>
             d == tab.d(),
             l == c.chain_schemes@,
             k <= l.len(),
-            work == k,
+            b0 == old(b).n(),
+            b0 >= l.len(),
+            b.n() == b0 - k,
             forall|j: nat| j < 64 ==> #[trigger] bit(cm, j) == (j < d.len() && l.take(k as int).contains(d[j as int])),
             forall|j: nat| j < 64 ==> #[trigger] bit(sm, j) == (j < d.len() && l.take(k as int).contains(d[j as int])
                 && crate::negotiate::is_sha1(d[j as int])),
@@ -797,7 +848,7 @@ fn one_masks(c: &CertChain, tab: &SchemeTable) -> (r: (u64, u64, u64, Ghost<nat>
         let x = c.chain_schemes[k];
         let ghost cm0 = cm;
         let ghost sm0 = sm;
-        proof { work = work + 1; }
+        tick(Tracked(b), 1);
         cm = tab.mask_add(cm, x);
         let sha1 = x == RSA_PKCS1_SHA1 || x == DSA_SHA1_RESERVED || x == ECDSA_SHA1;
         if sha1 {
@@ -849,7 +900,7 @@ fn one_masks(c: &CertChain, tab: &SchemeTable) -> (r: (u64, u64, u64, Ghost<nat>
     assert(l.take(k as int) =~= l);
     let ks = key_scheme_of(&c.key);
     let kb = tab.mask_add(0, ks);
-    (cm, sm, kb, Ghost(work))
+    (cm, sm, kb)
 }
 
 proof fn lemma_bit_zero_all_c()
@@ -862,8 +913,9 @@ proof fn lemma_bit_zero_all_c()
 }
 
 /// Every chain's two mask pairs, `ServerConfig`'s `cs` and `ks` (boot time).
-fn build_masks(chains: &Vec<CertChain>, tab: &SchemeTable) -> (r: (Vec<(u64, u64)>, Vec<(u64, u64)>, Ghost<nat>))
+fn build_masks(chains: &Vec<CertChain>, tab: &SchemeTable, Tracked(b): Tracked<&mut Budget>) -> (r: (Vec<(u64, u64)>, Vec<(u64, u64)>))
     requires
+        old(b).n() >= s_sch(chains.deep_view()),
         tab.wf(),
         forall|x: u16| #[trigger] tab.d().contains(x) <==> cfg_uses(chains.deep_view(), x),
     ensures
@@ -871,10 +923,10 @@ fn build_masks(chains: &Vec<CertChain>, tab: &SchemeTable) -> (r: (Vec<(u64, u64
         r.1@.len() == chains@.len(),
         forall|i: int| 0 <= i < chains@.len() ==> chain_masks_ok(tab.d(), #[trigger] chains.deep_view()[i], r.0@[i].0,
             r.0@[i].1, r.1@[i].0) && r.1@[i].1 == key_scheme(chains.deep_view()[i].key),
-        r.2@ == s_sch(chains.deep_view()),
+        old(b).n() - final(b).n() == s_sch(chains.deep_view()),
 {
     let ghost cs = chains.deep_view();
-    let ghost mut work: nat = 0;
+    let ghost b0 = b.n();
     let mut ps: Vec<(u64, u64)> = Vec::new();
     let mut ks: Vec<(u64, u64)> = Vec::new();
     let mut i: usize = 0;
@@ -888,36 +940,40 @@ fn build_masks(chains: &Vec<CertChain>, tab: &SchemeTable) -> (r: (Vec<(u64, u64
             forall|q: int| 0 <= q < i ==> chain_masks_ok(tab.d(), #[trigger] chains.deep_view()[q], ps@[q].0, ps@[q].1,
                 ks@[q].0) && ks@[q].1 == key_scheme(chains.deep_view()[q].key),
             cs == chains.deep_view(),
-            work == s_sch(cs.take(i as int)),
+            b0 == old(b).n(),
+            b0 >= s_sch(cs),
+            b0 - b.n() == s_sch(cs.take(i as int)),
         decreases chains@.len() - i,
     {
-        assert(chains.deep_view()[i as int] == chains@[i as int]@);
-        assert(cfg_uses(chains.deep_view(), key_scheme(chains.deep_view()[i as int].key)));
-        let (a, b, k, Ghost(w)) = one_masks(&chains[i], tab);
-        ps.push((a, b));
-        ks.push((k, key_scheme_of(&chains[i].key) as u64));
         proof {
             lemma_take_last(cs, i as int);
-            work = work + 1 + w;
+            lemma_s_sch_mono(cs, i as int + 1);
         }
+        tick(Tracked(b), 1);
+        assert(chains.deep_view()[i as int] == chains@[i as int]@);
+        assert(cfg_uses(chains.deep_view(), key_scheme(chains.deep_view()[i as int].key)));
+        let (cm, sm, k) = one_masks(&chains[i], tab, Tracked(b));
+        ps.push((cm, sm));
+        ks.push((k, key_scheme_of(&chains[i].key) as u64));
         i += 1;
     }
     proof { assert(cs.take(i as int) =~= cs); }
-    (ps, ks, Ghost(work))
+    (ps, ks)
 }
 
 /// Every chain's Certificate message (boot time).
-fn build_cert_msgs(chains: &Vec<CertChain>) -> (r: (Vec<u8>, Vec<(u64, u64)>, Ghost<nat>))
+fn build_cert_msgs(chains: &Vec<CertChain>, Tracked(b): Tracked<&mut Budget>) -> (r: (Vec<u8>, Vec<(u64, u64)>))
     requires
+        old(b).n() >= s_msgs(chains.deep_view()),
         forall|i: int| 0 <= i < chains@.len() ==> cert_chain_ok(#[trigger] chains@[i].der.deep_view()),
     ensures
         r.1@.len() == chains@.len(),
         forall|i: int| 0 <= i < chains@.len() ==> msg_at(r.0@, #[trigger] r.1@[i], chains.deep_view()[i].der),
         chains@.len() == 1 ==> r.0@ == spec_certificate_bytes(chains.deep_view()[0].der),
-        r.2@ == s_msgs(chains.deep_view()),
+        old(b).n() - final(b).n() == s_msgs(chains.deep_view()),
 {
     let ghost cs = chains.deep_view();
-    let ghost mut work: nat = 0;
+    let ghost b0 = b.n();
     let mut buf: Vec<u8> = Vec::new();
     let mut at: Vec<(u64, u64)> = Vec::new();
     let mut i: usize = 0;
@@ -930,37 +986,40 @@ fn build_cert_msgs(chains: &Vec<CertChain>) -> (r: (Vec<u8>, Vec<(u64, u64)>, Gh
             i == 0 ==> buf@.len() == 0,
             i == 1 ==> buf@ == spec_certificate_bytes(chains.deep_view()[0].der),
             cs == chains.deep_view(),
-            work == s_msgs(cs.take(i as int)),
+            b0 == old(b).n(),
+            b0 >= s_msgs(cs),
+            b0 - b.n() == s_msgs(cs.take(i as int)),
         decreases chains@.len() - i,
     {
+        proof {
+            lemma_take_last(cs, i as int);
+            lemma_s_msgs_mono(cs, i as int + 1);
+        }
+        tick(Tracked(b), 1);
         assert(chains.deep_view()[i as int] == chains@[i as int]@);
-        let ghost b0 = buf@;
+        let ghost buf0 = buf@;
         let ghost at0 = at@;
         let lo = buf.len();
-        let Ghost(w) = serialize_certificate(&chains[i].der, &mut buf);
+        serialize_certificate(&chains[i].der, &mut buf, Tracked(b));
         at.push((lo as u64, buf.len() as u64));
         proof {
             let m = spec_certificate_bytes(chains.deep_view()[i as int].der);
-            assert(buf@ =~= b0 + m);
+            assert(buf@ =~= buf0 + m);
             if i == 0 {
                 assert(buf@ =~= m);
             }
             assert(buf@.subrange(lo as int, buf@.len() as int) =~= m);
             assert forall|q: int| 0 <= q < i + 1 implies msg_at(buf@, #[trigger] at@[q], chains.deep_view()[q].der) by {
                 if q < i {
-                    assert(msg_at(b0, at0[q], chains.deep_view()[q].der));
-                    assert(buf@.subrange(at0[q].0 as int, at0[q].1 as int) =~= b0.subrange(at0[q].0 as int, at0[q].1 as int));
+                    assert(msg_at(buf0, at0[q], chains.deep_view()[q].der));
+                    assert(buf@.subrange(at0[q].0 as int, at0[q].1 as int) =~= buf0.subrange(at0[q].0 as int, at0[q].1 as int));
                 }
             }
-        }
-        proof {
-            lemma_take_last(cs, i as int);
-            work = work + 1 + w;
         }
         i += 1;
     }
     proof { assert(cs.take(i as int) =~= cs); }
-    (buf, at, Ghost(work))
+    (buf, at)
 }
 
 // ---- T7: the configuration's memory. Boot builds it and nothing changes it after.

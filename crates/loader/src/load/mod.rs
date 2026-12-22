@@ -1630,8 +1630,9 @@ fn schemes_x(chain: &Vec<Vec<u8>>, v: &Vec<CertInfo>) -> (r: (Option<Vec<u16>>, 
 //# from any TLS version, with the exception of the end-entity certificate
 //# which MUST be first.
 /// The chain's checks and its `chain_schemes` (`spec_chain`), at most 710 units per certificate and 145 per octet.
-pub fn chain_x(chain: &Vec<Vec<u8>>, pk: &PubKey) -> (r: (Result<Vec<u16>, LoadErr>, Ghost<nat>))
+pub fn chain_x(chain: &Vec<Vec<u8>>, pk: &PubKey, Tracked(bu): Tracked<&mut Budget>) -> (r: (Result<Vec<u16>, LoadErr>, Ghost<nat>))
     requires
+        old(bu).n() >= chain@.len(),
         chain@.len() >= 1,
     ensures
         match r.0 {
@@ -1639,6 +1640,7 @@ pub fn chain_x(chain: &Vec<Vec<u8>>, pk: &PubKey) -> (r: (Result<Vec<u16>, LoadE
             Err(e) => allowed_chain_err(chain.deep_view(), pk@, e),
         },
         r.1@ <= 710 * chain@.len() + 145 * tot(chain.deep_view()),
+        0 <= old(bu).n() - final(bu).n() <= r.1@,
 {
     reveal(spec_chain);
     let ghost cd = chain.deep_view();
@@ -1687,7 +1689,9 @@ pub fn chain_x(chain: &Vec<Vec<u8>>, pk: &PubKey) -> (r: (Result<Vec<u16>, LoadE
         None => return (Err(LoadErr::CertSignature), Ghost(work)),
         Some(s) => s,
     };
-    let (fits, Ghost(w4)) = cert_chain_fits(chain);
+    let ghost b4 = bu.n();
+    let fits = cert_chain_fits(chain, Tracked(bu));
+    let ghost w4 = (b4 - bu.n()) as nat;
     proof {
         work = work + w4;
     }
@@ -2142,7 +2146,11 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
         lemma_tot_ge(sf, a.key as int);
         lemma_load_tail(sa, sf, a@, listen, chain.deep_view(), kdv, kcv, key@, pk@);
     }
-    let (cs_r, Ghost(w5)) = chain_x(&chain, &pk);
+    proof {
+        lemma_c_load_end(sa, sf, fc, fk, cn, ct, wp, 710 * cn, 0);
+        assert(old(bu).n() >= cn);
+    }
+    let (cs_r, Ghost(w5)) = chain_x(&chain, &pk, Tracked(bu));
     proof {
         work = work + w5;
         lemma_c_load_end(sa, sf, fc, fk, cn, ct, wp, w5, 0);
@@ -2166,8 +2174,9 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
         lemma_tot_ge(chain.deep_view(), 0);
         lemma_c_load_end(sa, sf, fc, fk, cn, ct, wp, w5 + 19 * chain.deep_view()[0].len() + 1, 0);
     }
+    let ghost b7 = bu.n();
     let nm = names(chain[0].as_slice(), Tracked(bu));
-    let ghost w7 = (old(bu).n() - bu.n()) as nat;
+    let ghost w7 = (b7 - bu.n()) as nat;
     proof {
         work = work + w7;
         lemma_tot_ge(chain.deep_view(), 0);
@@ -2183,7 +2192,14 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
     }
     let ghost vd = v.deep_view();
     assert(v@.len() == 1 && v@[0].small());
-    let (bc, Ghost(w6)) = build_config(v);
+    let ghost b6 = bu.n();
+    proof {
+        assert(vd =~= seq![ccv]);
+        assert(cfg_cand(sa, sf) == seq![ccv]);
+        lemma_c_load_end(sa, sf, fc, fk, cn, ct, wp, w5 + w7, c_build_config(vd));
+    }
+    let bc = build_config(v, Tracked(bu));
+    let ghost w6 = (b6 - bu.n()) as nat;
     proof {
         work = work + w6;
         assert(vd =~= seq![ccv]);
