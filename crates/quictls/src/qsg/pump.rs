@@ -493,6 +493,7 @@ proof fn lemma_pump_mid(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         kp_ok(v0),
         kp_ok(v3),
         qs_ensures_settle(v3, v4, Seq::empty(), ev),
+        v2.stash == v0.stash,
         v0.h3s.conn.v_phase_spec() is Open,
     ensures
         pump_mid(v0, now, r, v4, ev, v1, v2, v3),
