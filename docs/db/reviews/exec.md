@@ -1,6 +1,6 @@
 # Review of phase-db-exec: db/query and SQL on the database
 
-At `1fe0d146` (indexes included). Runs are release builds on devices in memory. Worst first; the owner is `phase-db-exec` unless said.
+At `1fe0d146` (indexes included); `8a5280bc` changes proofs only. Runs are release builds on devices in memory. Worst first; the owner is `phase-db-exec` unless said.
 
 **Verdict.** `sem` is a deterministic function of the statement, the parameters and the database, and `execute` returns exactly what it says, or
 an error of the map that did happen (`broken`: a failure cannot be made up). `blind::lemma_indexes_do_not_show` says the right thing: indexes
@@ -53,7 +53,8 @@ The cause below it is K12 in `kvdb.md`.
 Everything else in the transaction is lost with it, and the error does not say which statement was wrong. A key is stored in the row as
 well, so it counts twice. `semantics.md` does say for indexes that a long entry is "a failure of the map"; it does not say that the
 statement succeeds first. Do: name the limits, and refuse at the statement: `SqlMap::put` returning `TooBig` is enough. The real cure is
-`large-values`. Owners: `phase-db-exec`, `phase-db-lead` (K9).
+`large-values`, done on `phase-db-open` (`fd6b43cb`): after the merge only the limit on keys, and on the size of a
+transaction, is left. Owners: `phase-db-exec`, `phase-db-lead` (K9).
 
 ### X5. Medium: a table can be too big to delete
 
