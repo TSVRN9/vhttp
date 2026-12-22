@@ -1035,10 +1035,8 @@ impl Connection {
             // stores' walks and inserts, the stream-layer frames' work, an ACK's ranges, a PATH_RESPONSE's reset), each
             // packet's gate and record (`c_record`: its new burst allowance, and a Handshake packet's discard), and once the
             // streams the datagram opens. The records an ACK acknowledges are reported by
-            // `backlog_step`, one a call at `c_pump_rec`. Excluded, each a site of docs/rca/2026-11-12-cost-sweep.md owned by 9b4:
-            // the path tables (Q17, Q18), the reset tokens' walks (Q26, Q27), the frame path's event
-            // pushes (Q21), a close (`close_internal`, `close_on_error`; Class B). TLS's step is quictls's (D14, 9b5). The packets'
-            // and frames' buffers it frees are charged here (`c_pdrop`, `c_dgfix`); their builders are the opening's (Q22-Q25).
+            // `backlog_step`, one a call at `c_pump_rec`. TLS's step is quictls's (D14, 9b5). The packets' and frames' buffers it
+            // frees are charged here (`c_pdrop`, `c_dgfix`), their parse in the opening (`open_datagram_kp_b`).
             old(bud).n() - final(bud).n() <= c_dgram(crate::protect::plains_view(packets@)),
             // Nothing handed over: nothing freed, nothing done.
             packets@.len() == 0 && error is None ==> old(bud).n() - final(bud).n() <= 0,

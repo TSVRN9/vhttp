@@ -1,5 +1,5 @@
 //! P4D-PIPE: the datagram walk with the 1-RTT key phase (RFC 9001 §6, §6.6; `api_spec::p4d_pipe`). The walk is
-//! `open_datagram_w`'s with the 1-RTT case through `KeyPhaseApi::open_1rtt`, every failed long-header packet counted
+//! `open_datagram_b`'s with the 1-RTT case through `KeyPhaseApi::open_1rtt`, every failed long-header packet counted
 //! in `f`, and no packet opened once the failures across all keys pass the integrity limit (`rx_over`).
 #![allow(unused_imports)]
 use vstd::prelude::*;

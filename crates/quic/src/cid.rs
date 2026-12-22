@@ -4242,6 +4242,7 @@ fn ct_eq16_at(a: &[u8], off: usize, b: &[u8; 16], Tracked(bud): Tracked<&mut Bud
         old(bud).n() - final(bud).n() == 16,
         r == (a@.subrange(off as int, off + 16) == b@),
 {
+    assert(a.len() == a@.len());
     let mut acc: u8 = 0;
     let mut i: usize = 0;
     while i < 16
@@ -4250,6 +4251,7 @@ fn ct_eq16_at(a: &[u8], off: usize, b: &[u8; 16], Tracked(bud): Tracked<&mut Bud
             old(bud).n() >= 16,
             old(bud).n() - bud.n() == i,
             off + 16 <= a@.len(),
+            off + 16 <= usize::MAX,
             b@.len() == 16,
             (acc == 0) <==> (forall|j: int| 0 <= j < i ==> a@[off + j] == b@[j]),
         decreases 16 - i,

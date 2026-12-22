@@ -613,10 +613,8 @@ impl Connection {
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),
             crypto_drained(*final(self), k),
-            // The store's retire (`CryptoStream::retire`) and the send context's (`SendStream::retire`). Excluded: the
-            // space's in-flight drain and recovery reset (`drain_inflight`, `on_space_discarded`), the old receive
-            // state's drop, the CID update's push (Q27): the cost sweep's other sites (docs/rca/2026-11-12-cost-sweep.md,
-            // 9b4).
+            // The store's retire (`CryptoStream::retire`) and the send context's (`SendStream::retire`). The old
+            // receive state's drop is row sc-budget-drops.
             old(bud).n() - final(bud).n() <= c_disc_one(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).events == old(self).events,

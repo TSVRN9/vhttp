@@ -1520,8 +1520,8 @@ impl Connection {
             final(self).phase_spec() is Open ==> final(self).live(PacketKind::OneRtt),
             final(self).live(PacketKind::OneRtt) ==> crypto_drained(*final(self), PacketKind::Initial)
                 && crypto_drained(*final(self), PacketKind::Handshake),
-            // Initial's and Handshake's retires and the CIDs issued, only in the call that completes. Excluded: a close
-            // (`close_internal`), one of the cost sweep's other sites (9b4).
+            // Initial's and Handshake's retires and the CIDs issued, only in the call that completes; a close
+            // (`close_internal`) has no loop.
             old(bud).n() - final(bud).n() <= (if !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) {
                 c_complete()
             } else {
@@ -1613,8 +1613,8 @@ impl Connection {
             final(self).phase_spec() is Open ==> final(self).live(PacketKind::OneRtt),
             final(self).live(PacketKind::OneRtt) ==> crypto_drained(*final(self), PacketKind::Initial)
                 && crypto_drained(*final(self), PacketKind::Handshake),
-            // Initial's and Handshake's retires and the CIDs issued, only in the call that completes. Excluded: a close
-            // (`close_internal`), one of the cost sweep's other sites (9b4).
+            // Initial's and Handshake's retires and the CIDs issued, only in the call that completes; a close
+            // (`close_internal`) has no loop.
             old(bud).n() - final(bud).n() <= (if !o.live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) {
                 c_complete()
             } else {

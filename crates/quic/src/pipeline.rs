@@ -162,8 +162,7 @@ pub fn accept_datagram_b(
             c.crypto_held(k) <= d.len()) && (forall|k: PacketKind| #[trigger] c.crypto_load(k) <= d.len()),
         // The datagram's opening (`open_first_b`: AEAD and header protection, AEAD-COST), the pipeline half
         // (`Connection::on_datagram_b`): `c_pipe(d)`, and the connection's two send queues and its recovery
-        // (`Connection::accept_b`). Excluded: the opened packets' parse and collection (Q22-Q25) and the rest of the
-        // construction (`Connection::accept`'s tables): the cost sweep's sites (docs/rca/2026-11-12-cost-sweep.md, 9b4).
+        // (`Connection::accept_b`), with the first header's parse (`x_parse`) and the connection's tables (`c_conn_rings`).
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + x_parse(d@.len()) + MAX_CID_LEN + c_pipe(d.len() as nat) + 2 + crate::api::cost::x_rec_new() + crate::api::conn::c_conn_rings(),
 {
     hide(rfc_open_datagram);

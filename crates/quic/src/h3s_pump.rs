@@ -1837,7 +1837,6 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             let ghost h_cur = self.h3.view();
             let ghost p_cur = self.pend.view();
             let ghost bk = b.n();
-            tick(Tracked(b), 1);
             let e = evs.replace(k, StreamEvent::Reset { id: 0, code: 0 });
             let (id_t, term, stop) = match &e {
                 StreamEvent::Data { id, fin, .. } => (*id, *fin, false),
@@ -1859,6 +1858,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 assert(ev_load(e@) <= h3s_events_load(rest) - h3s_events_load(rest.take(k as int)));
                 assert(x_feed(ev_load(e@)) + x_rel() <= 0x200 * ev_load(e@) + 0xE_C000);
             }
+            tick(Tracked(b), 1);
             // Ruling H34F-R18: whether h3 tracked the stream a STOP_SENDING names, to release it if h3 drops it.
             let tr0 = if stop && id_t % 4 == 0 && !self.h3_closed {
                 self.h3.tracked(id_t, Tracked(b))
