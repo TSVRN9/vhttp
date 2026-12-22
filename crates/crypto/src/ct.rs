@@ -5,6 +5,8 @@ use crate::{
     gcm_sel::aes128_gcm_open_sel,
     p256::{p256_ecdh, p256_public_key, spec_p256_ecdh, spec_p256_public_key},
 };
+#[cfg(verus_keep_ghost)]
+use byteq::budget::Budget;
 use vstd::prelude::*;
 
 verus! {
@@ -40,12 +42,12 @@ pub(crate) proof fn lemma_shown(s: Site)
     ensures
         match s {
             Site::GcmOpen { key, nonce, aad, ct } =>
-                forall|r| #[trigger] call_ensures(aes128_gcm_open, (key, nonce, aad, ct), r) ==> (r is Some) == shows(s),
+                forall|b: Tracked<&mut Budget>, r| #[trigger] call_ensures(aes128_gcm_open, (key, nonce, aad, ct, b), r) ==> (r is Some) == shows(s),
             Site::GcmOpenSel { key, nonce, w, lo, d } =>
-                forall|r| #[trigger] call_ensures(aes128_gcm_open_sel, (key, nonce, w, lo, d), r) ==> (r.0 is Some) == shows(s),
-            Site::PublicKey { d } => forall|r| #[trigger] call_ensures(p256_public_key, (d,), r) ==> (r.0 is Some) == shows(s),
-            Site::Ecdh { d, peer } => forall|r| #[trigger] call_ensures(p256_ecdh, (d, peer), r) ==> (r.0 is Some) == shows(s),
-            Site::EcdsaSign { d, msg } => forall|r| #[trigger] call_ensures(p256_ecdsa_sign, (d, msg), r) ==> (r.0 is Some) == shows(s),
+                forall|b: Tracked<&mut Budget>, r| #[trigger] call_ensures(aes128_gcm_open_sel, (key, nonce, w, lo, d, b), r) ==> (r.0 is Some) == shows(s),
+            Site::PublicKey { d } => forall|b: Tracked<&mut Budget>, r| #[trigger] call_ensures(p256_public_key, (d, b), r) ==> (r.0 is Some) == shows(s),
+            Site::Ecdh { d, peer } => forall|b: Tracked<&mut Budget>, r| #[trigger] call_ensures(p256_ecdh, (d, peer, b), r) ==> (r.0 is Some) == shows(s),
+            Site::EcdsaSign { d, msg } => forall|b: Tracked<&mut Budget>, r| #[trigger] call_ensures(p256_ecdsa_sign, (d, msg, b), r) ==> (r.0 is Some) == shows(s),
         },
 {
     hide(spec_gcm_open);

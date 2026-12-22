@@ -4,6 +4,7 @@ use crate::bytes::*;
 #[allow(unused_imports)]
 use crate::sha256::*;
 use byteq::wipe::*;
+use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
 
 verus! {
@@ -50,18 +51,20 @@ pub open spec fn c_hmac(klen: nat, mlen: nat) -> nat {
 
 // RFC 2104 §2 steps (1)-(7), with the core's 2^61-byte hash bound on msg.
 #[ct::secret(key, msg)]
-pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<nat>))
+pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (res: ([u8; 32], Ghost<nat>))
     requires
+        old(bud).n() >= c_hmac(key@.len(), msg@.len()),
         key@.len() <= MAX_INPUT_LEN,
         msg@.len() + 64 < 0x2000_0000_0000_0000,
     ensures
         res.0@ == spec_hmac_sha256(key@, msg@),
         res.1@ == c_hmac(key@.len(), msg@.len()),
+        final(bud).n() == old(bud).n() - res.1@,
 {
     let long = key.len() > 64;
     let ghost mut work: nat = 0;
     let mut kh = if long {
-        let (kh, Ghost(wk)) = sha256_work(key);
+        let (kh, Ghost(wk)) = sha256_work(key, Tracked(bud));
         proof {
             work = wk;
         }
@@ -80,6 +83,8 @@ pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost
     let mut j: usize = 0;
     while j < 64
         invariant
+            old(bud).n() >= c_hmac(key@.len(), msg@.len()),
+            bud.n() + work == old(bud).n(),
             j <= 64,
             work == (if long { c_sha256(key@.len()) } else { 0 }) + j,
             long == (key@.len() > 64),
@@ -108,17 +113,18 @@ pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost
         ipad[j] = b ^ 0x36;
         opad[j] = b ^ 0x5c;
         j += 1;
+        tick(Tracked(bud), 1);
         proof {
             work = work + 1;
         }
     }
     assert(ipad@ =~= xi);
     assert(opad@ =~= xo);
-    let (mut inner, Ghost(w1)) = sha256_cat(ipad.as_slice(), msg);
+    let (mut inner, Ghost(w1)) = sha256_cat(ipad.as_slice(), msg, Tracked(bud));
     proof {
         lemma_spec_sha256_len(xi + msg@);
     }
-    let (out, Ghost(w2)) = sha256_cat(opad.as_slice(), inner.as_slice());
+    let (out, Ghost(w2)) = sha256_cat(opad.as_slice(), inner.as_slice(), Tracked(bud));
     // The key blocks and the inner hash are forgotten (tr-43).
     wipe32(&mut kh);
     wipe64(&mut ipad);
@@ -171,31 +177,35 @@ pub(crate) proof fn lemma_c_hmac32(m: nat)
 
 /// RFC 2104 §2 (B = 64, L = 32); verified against spec_hmac_sha256, with its work (one unit per loop iteration).
 #[ct::secret(key, msg)]
-pub fn hmac_sha256_work(key: &[u8], msg: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
+pub fn hmac_sha256_work(key: &[u8], msg: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: ([u8; 32], Ghost<nat>))
     requires
+        old(bud).n() >= c_hmac(key@.len(), msg@.len()),
         key@.len() <= MAX_INPUT_LEN,
         msg@.len() <= MAX_INPUT_LEN,
     ensures
         r.0@ == spec_hmac_sha256(key@, msg@),
         r.1@ == c_hmac(key@.len(), msg@.len()),
         r.1@ <= 3 * (key@.len() + msg@.len()) + 1400,
+        final(bud).n() == old(bud).n() - r.1@,
 {
     proof {
         lemma_c_hmac_le(key@.len(), msg@.len());
     }
-    hmac_sha256_core(key, msg)
+    hmac_sha256_core(key, msg, Tracked(bud))
 }
 
 /// RFC 2104 §2 (B = 64, L = 32); verified against spec_hmac_sha256.
 #[ct::secret(key, msg)]
-pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> (r: [u8; 32])
+pub fn hmac_sha256(key: &[u8], msg: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: [u8; 32])
     requires
+        old(bud).n() >= c_hmac(key@.len(), msg@.len()),
         key@.len() <= MAX_INPUT_LEN,
         msg@.len() <= MAX_INPUT_LEN,
     ensures
         r@ == spec_hmac_sha256(key@, msg@),
+        final(bud).n() == old(bud).n() - c_hmac(key@.len(), msg@.len()),
 {
-    hmac_sha256_core(key, msg).0
+    hmac_sha256_core(key, msg, Tracked(bud)).0
 }
 
 } // verus!

@@ -1,6 +1,7 @@
 use crypto::ecdsa::{p256_ecdsa_sign, serialize_ecdsa_der};
 use crypto::p256::p256_public_key;
 use p256::ecdsa::signature::{Signer, Verifier};
+use vstd::prelude::Tracked;
 
 fn h(s: &str) -> Vec<u8> {
     let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
@@ -13,22 +14,22 @@ const TEST: &str = "f1abb023518351cd71d881567b1ea663ed3efcf6c5132b354f28d3b0b7d3
 
 fn der(sig: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
-    serialize_ecdsa_der(sig, &mut out);
+    serialize_ecdsa_der(sig, &mut out, Tracked::assume_new());
     out
 }
 
 #[test]
 fn rfc6979_a25_sha256() {
     let d = h(D);
-    assert_eq!(p256_ecdsa_sign(&d, b"sample").0.unwrap().to_vec(), h(SAMPLE));
-    assert_eq!(p256_ecdsa_sign(&d, b"test").0.unwrap().to_vec(), h(TEST));
+    assert_eq!(p256_ecdsa_sign(&d, b"sample", Tracked::assume_new()).0.unwrap().to_vec(), h(SAMPLE));
+    assert_eq!(p256_ecdsa_sign(&d, b"test", Tracked::assume_new()).0.unwrap().to_vec(), h(TEST));
 }
 
 #[test]
 fn ecdsa_scalar_range() {
-    assert!(p256_ecdsa_sign(&[0u8; 32], b"sample").0.is_none());
-    assert!(p256_ecdsa_sign(&h("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551"), b"sample").0.is_none());
-    assert!(p256_ecdsa_sign(&h("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632550"), b"sample").0.is_some());
+    assert!(p256_ecdsa_sign(&[0u8; 32], b"sample", Tracked::assume_new()).0.is_none());
+    assert!(p256_ecdsa_sign(&h("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551"), b"sample", Tracked::assume_new()).0.is_none());
+    assert!(p256_ecdsa_sign(&h("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632550"), b"sample", Tracked::assume_new()).0.is_some());
 }
 
 #[test]
@@ -50,7 +51,7 @@ fn der_vectors() {
         h(&format!("304402207f{z31} 022000 80{z30}"))
     );
     let mut out = vec![0xAA];
-    serialize_ecdsa_der(&h(SAMPLE), &mut out);
+    serialize_ecdsa_der(&h(SAMPLE), &mut out, Tracked::assume_new());
     assert_eq!(out[0], 0xAA);
     assert_eq!(out[1..].to_vec(), der(&h(SAMPLE)));
 }
@@ -82,7 +83,7 @@ fn sign_matches_rustcrypto() {
         for len in MSG_LENS {
             let m = msg(i, len);
             let want: p256::ecdsa::Signature = sk.sign(&m);
-            assert_eq!(p256_ecdsa_sign(d, &m).0.unwrap().to_vec(), want.to_bytes().to_vec(), "{d:02x?} len {len}");
+            assert_eq!(p256_ecdsa_sign(d, &m, Tracked::assume_new()).0.unwrap().to_vec(), want.to_bytes().to_vec(), "{d:02x?} len {len}");
         }
     }
 }
@@ -90,10 +91,10 @@ fn sign_matches_rustcrypto() {
 #[test]
 fn sign_verifies() {
     for (i, d) in keys().iter().enumerate() {
-        let vk = p256::ecdsa::VerifyingKey::from_sec1_bytes(&p256_public_key(d).0.unwrap()).unwrap();
+        let vk = p256::ecdsa::VerifyingKey::from_sec1_bytes(&p256_public_key(d, Tracked::assume_new()).0.unwrap()).unwrap();
         for len in MSG_LENS {
             let m = msg(i, len);
-            let sig = p256::ecdsa::Signature::from_slice(&p256_ecdsa_sign(d, &m).0.unwrap()).unwrap();
+            let sig = p256::ecdsa::Signature::from_slice(&p256_ecdsa_sign(d, &m, Tracked::assume_new()).0.unwrap()).unwrap();
             assert!(vk.verify(&m, &sig).is_ok(), "{d:02x?} len {len}");
         }
     }

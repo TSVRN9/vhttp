@@ -2,6 +2,7 @@
 //! GF(p) and the scalars mod n; limbs are little-endian and saturated.
 #[allow(unused_imports)]
 use crate::bytes::*;
+use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::div_mod::*;
@@ -1056,8 +1057,10 @@ pub(crate) fn mont_pow(
     mp: u64,
     one: &[u64; 4],
     Ghost(ri): Ghost<int>,
+    Tracked(bud): Tracked<&mut Budget>,
 ) -> (res: ([u64; 4], Ghost<nat>))
     requires
+        old(bud).n() >= 288,
         (m[0] as int * mp as int + 1) % 0x1_0000_0000_0000_0000 == 0,
         (0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 * ri) % v4(*m) == 1,
         v4(*x) < v4(*m),
@@ -1066,6 +1069,7 @@ pub(crate) fn mont_pow(
         v4(res.0) < v4(*m),
         mdec(v4(res.0), v4(*m), ri) == pow(mdec(v4(*x), v4(*m), ri), os2ip(e@)) % v4(*m),
         res.1@ == 288,
+        final(bud).n() == old(bud).n() - res.1@,
 {
     // work (SH-COST): one unit per iteration of the 32 x 8 loop; the multiplies are loop free
     let ghost mut work: nat = 0;
@@ -1082,6 +1086,8 @@ pub(crate) fn mont_pow(
     let mut j: usize = 0;
     while j < 32
         invariant
+            old(bud).n() >= 288,
+            bud.n() + work == old(bud).n(),
             j <= 32,
             (m[0] as int * mp as int + 1) % 0x1_0000_0000_0000_0000 == 0,
             mm == v4(*m),
@@ -1104,6 +1110,9 @@ pub(crate) fn mont_pow(
         let mut k: u8 = 0;
         while k < 8
             invariant
+                old(bud).n() >= 288,
+                bud.n() + work == old(bud).n(),
+                j < 32,
                 k <= 8,
                 (m[0] as int * mp as int + 1) % 0x1_0000_0000_0000_0000 == 0,
                 mm == v4(*m),
@@ -1131,6 +1140,7 @@ pub(crate) fn mont_pow(
                     lemma_mdec_mul(v4(r), v4(r1), v4(*x), mm, 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000int, ri);
                 }
             }
+            tick(Tracked(bud), 1);
             proof {
                 assert(bit as nat == (((byte >> ((7 - k) as u8)) & 1) as nat));
                 assert(bit == 0 ==> mdec(v4(r), mm, ri) == pow(xd, 2 * ev) % mm);
@@ -1140,6 +1150,7 @@ pub(crate) fn mont_pow(
             }
             k = k + 1;
         }
+        tick(Tracked(bud), 1);
         proof {
             let t = e@.take(j + 1);
             assert(t.drop_last() =~= e@.take(j as int));
