@@ -1192,6 +1192,19 @@ pub proof fn theorem_lowers_in_subset(m: MirCrate, pol: Policy, root: Seq<u8>, p
     ensures in_subset(m, cpol(pol), infos[g].inst as nat),
         forall|fr: Frame, fuel: nat| !(#[trigger] mir_run(m, cpol(pol), infos[g].inst as nat, fr, fuel) is Unsup),
 {
+    let (s, rf) = lemma_lowers_closed(m, pol, root, p, infos);
+    assert(s.contains(infos[g].inst as nat));
+    assert forall|fr: Frame, fuel: nat| !(#[trigger] mir_run(m, cpol(pol), infos[g].inst as nat, fr, fuel) is Unsup) by {
+        crate::sem_subset::theorem_in_subset_no_unsup(m, cpol(pol), infos[g].inst as nat, fr, fuel);
+    }
+}
+
+/// The translated instances and their reached blocks are closed (`in_subset`'s witness).
+pub proof fn lemma_lowers_closed(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Program, infos: Seq<FnInfo>) -> (o: (Set<nat>, spec_fn(nat) -> Set<nat>))
+    requires lowers(m, pol, root, p, infos),
+    ensures closed(m, cpol(pol), o.0, o.1), forall|g: int| 0 <= g < infos.len() ==> o.0.contains((#[trigger] infos[g]).inst as nat),
+        forall|j: nat| #[trigger] o.0.contains(j) ==> 0 <= idx_of(infos, j) < infos.len() && infos[idx_of(infos, j)].inst as nat == j,
+{
     let rs = choose|rs: Seq<Seq<bool>>| lowers_rs(m, pol, root, p, infos, rs);
     let ord = ords(infos);
     let s = ord_set(ord);
@@ -1205,12 +1218,12 @@ pub proof fn theorem_lowers_in_subset(m: MirCrate, pol: Policy, root: Seq<u8>, p
         assert(lowers_body(m, pol, ord, infos[h].inst as nat, p.fns@[h], rs[h]));
         lemma_body_in(m, pol, ord, j, p.fns@[h], rs[h], rf);
     };
-    assert(closed(m, cpol(pol), s, rf));
-    assert(w[g] == infos[g].inst as nat);
-    assert(s.contains(infos[g].inst as nat));
-    assert forall|fr: Frame, fuel: nat| !(#[trigger] mir_run(m, cpol(pol), infos[g].inst as nat, fr, fuel) is Unsup) by {
-        crate::sem_subset::theorem_in_subset_no_unsup(m, cpol(pol), infos[g].inst as nat, fr, fuel);
+    assert forall|j: nat| #[trigger] s.contains(j) implies 0 <= idx_of(infos, j) < infos.len() && infos[idx_of(infos, j)].inst as nat == j by {
+        let k = choose|k: int| 0 <= k < w.len() && w[k] == j;
+        assert(infos[k].inst as nat == j);
     }
+    assert forall|g: int| 0 <= g < infos.len() implies s.contains((#[trigger] infos[g]).inst as nat) by { assert(w[g] == infos[g].inst as nat); }
+    (s, rf)
 }
 
 } // verus!
