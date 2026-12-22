@@ -85,6 +85,8 @@ Left in these crates:
 | `allowed_h3_response_err`, `allowed_h3_body_err`, `allowed_qs_send_err`, `allowed_qs_body_err` | Refusals of our own caller; whether they leave C8 is a decision (table below) |
 
 A tied root's lines stay in the allowlist: the script does not know of the proof, and fails on a read with no line.
+To decide: whether a tied root leaves the script before the last one moves (its lines and digest deleted together, which
+needs the script to skip it), or all lines go with the script.
 
 ## Moving the other roots
 
