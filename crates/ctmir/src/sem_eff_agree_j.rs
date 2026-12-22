@@ -106,14 +106,13 @@ pub proof fn lemma_elem_snap(m: MirCrate, mem: Mem, am: AMap, v: Val, pl: Pl, i:
     if n == 0 {
         assert(z == 0) by (nonlinear_arith) requires len * z == 0, i < len;
         assert(i * z == 0) by (nonlinear_arith) requires z == 0;
-        lemma_down(m, mem, am, v, r, seq![], seq![], PE::Index(i));
-        lemma_snap_child(m, mem, am, vget(v, PE::Index(i)), c, seq![], seq![]);
-    } else {
-        let id = pl.p.prov->Some_0->Obj_id;
-        let w = omask(mem, id, pl.p.prov->Some_0->Obj_since->Some_0);
-        lemma_down(m, mem, am, v, r, mem.objs[id as int].bytes, w, PE::Index(i));
-        lemma_snap_child(m, mem, am, vget(v, PE::Index(i)), c, mem.objs[id as int].bytes, w);
     }
+    let (bs, w) = if n == 0 { (seq![], seq![]) } else {
+        let id = pl.p.prov->Some_0->Obj_id;
+        (mem.objs[id as int].bytes, omask(mem, id, pl.p.prov->Some_0->Obj_since->Some_0))
+    };
+    lemma_down(m, mem, am, v, r, bs, w, PE::Index(i));
+    lemma_snap_child(m, mem, am, vget(v, PE::Index(i)), c, bs, w);
 }
 
 /// The element `i` of a place.
