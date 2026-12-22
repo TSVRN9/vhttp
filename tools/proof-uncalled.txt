@@ -93,6 +93,7 @@ ctmir::lemma_kwrite_pun	parked 2026-12-08: uncalled when the gate came (carryove
 ctmir::lemma_may_be_complete	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctmir::lemma_may_be_exact	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctmir::thm_agrees_plain	the final statement of cl-x86-mir (docs/x86/mir.md §5): sem_eff agrees with sem, without the strict checks and without Unsup; a theorem for review, no caller by design
+ctmir::thm_keep	a returned call kept memory's shape; the simulation's call pieces (docs/x86/calls.md, E5) need it
 h3::lemma_bounded_refines	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 h3::lemma_chunks_mono	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 h3::lemma_h3_drain_live	QSG-R3 liveness theorem (at most 2*H3_MAX_PEER_STREAMS drain steps): a statement for review; pump_backlog's measure proof uses lemma_h3_drain_count per step
@@ -229,3 +230,12 @@ quic::lemma_rx_kp_none	open work P4D-QSG: caller is P4D-QSG (receive_mid_kp with
 quic::lemma_protect_kp_len	open work P4D-QSG: caller is P4D-QSG (transmit, the seal length equality), delete the line when called
 x86::thm_contract	a final statement (docs/x86/source.md §2): the machine code of a row meets the Verus contract of its function; no caller by design
 x86::thm_word	the same for a function from an integer to a word, in registers; no caller by design
+x86::lemma_heap_call	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
+x86::lemma_local_room	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
+x86::lemma_mir_alloc	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
+x86::lemma_mir_block	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
+x86::thm_alloc	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
+x86::thm_free	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
+x86::thm_mmap	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
+x86::thm_refused	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
+x86::thm_sys	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
