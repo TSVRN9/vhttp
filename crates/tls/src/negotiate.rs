@@ -454,6 +454,12 @@ pub open spec fn solicited(b: Seq<u8>, x: Seq<SpecExt>) -> bool {
 //# Implementations MUST NOT send extension responses if the remote
 //# endpoint did not send the corresponding extension requests, with the
 //# exception of the "cookie" extension in the HelloRetryRequest.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.4
+//# As
+//# with the ServerHello, a HelloRetryRequest MUST NOT contain any
+//# extensions that were not first offered by the client in its
+//# ClientHello, with the exception of optionally the "cookie" (see
+//# Section 4.2.2) extension.
 /// Negotiation succeeds only on a ClientHello with a key_share extension (4a's §9.2
 /// supported_groups ⇔ key_share check), an ALPN one offering `h3` (step 2), a quic_transport_parameters and a
 /// supported_versions one offering TLS 1.3: the four types our ServerHello (`spec_server_hello_bytes`),

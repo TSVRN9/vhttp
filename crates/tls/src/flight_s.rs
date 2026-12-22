@@ -626,6 +626,61 @@ fn c_vec_b(out: &mut CapVec<u8>, ceiling: usize, c: &[u8], Tracked(b): Tracked<&
     assert(final(out)@ =~= old(out)@ + spec_vec_bytes(ceiling as nat, c@));
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//# legacy_version:  In previous versions of TLS, this field was used for
+//# version negotiation and represented the selected version number
+//# for the connection.  Unfortunately, some middleboxes fail when
+//# presented with new values.  In TLS 1.3, the TLS server indicates
+//# its version using the "supported_versions" extension
+//# (Section 4.2.1), and the legacy_version field MUST be set to
+//# 0x0303, which is the version number for TLS 1.2.  (See Appendix D
+//# for details about backward compatibility.)
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.2.1
+//# It MUST set the ServerHello.legacy_version field to
+//# 0x0303 (TLS 1.2).
+//= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
+//# Implementations MUST NOT send a ClientHello.legacy_version or
+//# ServerHello.legacy_version set to 0x0300 or less.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//# legacy_compression_method:  A single byte which MUST have the
+//# value 0.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.2.1
+//# A server which negotiates TLS 1.3 MUST respond by sending
+//# a "supported_versions" extension containing the selected version
+//# value (0x0304).
+//= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
+//# The security of SSL 3.0 [RFC6101] is considered insufficient for the
+//# reasons enumerated in [RFC7568], and it MUST NOT be negotiated for
+//# any reason.
+//= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
+//# The security of SSL 2.0 [SSL2] is considered insufficient for the
+//# reasons enumerated in [RFC6176], and it MUST NOT be negotiated for
+//# any reason.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.2
+//# An endpoint MUST terminate the connection if a
+//# version of TLS older than 1.3 is negotiated.
+// The only version ever sent is 0x0304.
+//= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
+//# Implementations MUST NOT offer or
+//# negotiate RC4 cipher suites for any version of TLS for any reason.
+//= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
+//# Ciphers with a strength less than 112 bits MUST NOT be offered or
+//# negotiated for any version of TLS for any reason.
+// The only suite ever sent is TLS_AES_128_GCM_SHA256 (128-bit AEAD).
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//# The ServerHello MUST only include
+//# extensions which are required to establish the cryptographic
+//# context and negotiate the protocol version.  All TLS 1.3
+//# ServerHello messages MUST contain the "supported_versions"
+//# extension.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-9.2
+//# All implementations MUST send and use these extensions when offering
+//# applicable features:
+//= https://www.rfc-editor.org/rfc/rfc8446#appendix-B.3.1.4
+//# Values within "obsolete_RESERVED" ranges are used in previous versions
+//# of TLS and MUST NOT be offered or negotiated by TLS 1.3
+//# implementations.
+// The two extensions are key_share, for secp256r1, and supported_versions.
 /// ServerHello (empty legacy_session_id_echo, the secp256r1 share `pk`) in an exact buffer: `SH_LEN + 1` for the
 /// buffer, 98 for the random and share, 32 for the rest.
 pub fn ser_server_hello_b(random: &[u8], pk: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
@@ -691,6 +746,8 @@ pub fn ser_server_hello_b(random: &[u8], pk: &[u8], Tracked(b): Tracked<&mut Bud
     out
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.4
+//# The server's extensions MUST contain "supported_versions".
 /// HelloRetryRequest for secp256r1 (empty legacy_session_id_echo) in an exact buffer.
 pub fn ser_hrr_b(Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
     requires
@@ -735,6 +792,23 @@ pub fn ser_hrr_b(Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
     out
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.3.1
+//= type=exception
+//= reason=client-only
+//# The client MUST check EncryptedExtensions for the
+//# presence of any forbidden extensions and if any are found MUST abort
+//# the handshake with an "illegal_parameter" alert.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-8.2
+//# Endpoints MUST send the quic_transport_parameters extension; endpoints
+//# that receive ClientHello or EncryptedExtensions messages without the
+//# quic_transport_parameters extension MUST close the connection with an
+//# error of type 0x016d (equivalent to a fatal TLS missing_extension
+//# alert, see Section 4.8).
+// The first half here; the second is `rfc_client_hello`'s step 9.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-8.2
+//# Endpoints MUST NOT send this extension in a TLS connection that does
+//# not use QUIC (such as the use of TLS with TCP defined in [TLS13]).
+// by construction: this crate has no record layer; its messages travel only in QUIC CRYPTO frames.
 /// EncryptedExtensions (ALPN h3, our transport parameters) in an exact buffer.
 pub fn ser_ee_b(tp: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
     requires
@@ -817,6 +891,49 @@ pub fn ser_36_b(ty: u8, v: &[u8; 32], Tracked(b): Tracked<&mut Budget>) -> (r: C
     out
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//= type=exception
+//= reason=client-only
+//# Upon receiving a message with type server_hello, implementations MUST
+//# first examine the Random value and, if it matches this value, process
+//# it as described in Section 4.1.4).
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//= type=exception
+//= reason=client-only
+//# A legacy TLS client performing renegotiation with TLS 1.2 or prior
+//# and which receives a TLS 1.3 ServerHello during renegotiation MUST
+//# abort the handshake with a "protocol_version" alert.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//# This structure is
+//# generated by the server and MUST be generated independently of the
+//# ClientHello.random.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//# The last 8 bytes MUST be overwritten as described below if negotiating
+//# TLS 1.2 or TLS 1.1, but the remaining bytes MUST be random.
+// The ServerHello random is rand[0..32], drawn for this call; no argument holds the ClientHello's.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//= type=exception
+//= reason=Vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
+//# TLS 1.3 servers which negotiate TLS 1.2 or below in
+//# response to a ClientHello MUST set the last 8 bytes of their Random
+//# value specially in their ServerHello.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//= type=exception
+//= reason=Vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
+//# If negotiating TLS 1.2, TLS 1.3 servers MUST set the last 8 bytes of
+//# their Random value to the bytes:
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//= type=exception
+//= reason=Vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
+//# If negotiating TLS 1.1 or below, TLS 1.3 servers MUST, and TLS 1.2
+//# servers SHOULD, set the last 8 bytes of their ServerHello.Random
+//# value to the bytes:
+//= https://www.rfc-editor.org/rfc/rfc8446#section-7.4.2
+//# Note that this octet string ("Z" in IEEE 1363 terminology) as output
+//# by FE2OSP (the Field Element to Octet String Conversion Primitive) has
+//# constant length for any given field; leading zeros found in this octet
+//# string MUST NOT be truncated.
+// The shared secret `z` is the full 32-octet x-coordinate, a [u8; 32].
 /// The key exchange and the ServerHello (none depends on a transcript hash).
 fn flight_kx_b(
     rand: &[u8; TLS_RAND_LEN],
@@ -941,6 +1058,11 @@ fn flight_mid_b(
     (hs, ee, th2)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
+//# When sent, this message MUST appear immediately after
+//# the Certificate message and immediately prior to the Finished
+//# message.
+// `data` is EncryptedExtensions, Certificate, CertificateVerify, Finished.
 /// After the signature: CertificateVerify, the server Finished, the 1-RTT secrets and the client Finished to expect,
 /// and the Handshake data (EncryptedExtensions, Certificate, CertificateVerify, Finished) in one exact buffer.
 fn flight_tail_b(
@@ -1069,6 +1191,15 @@ fn flight_sig_b(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &[u8; TL
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4
+//# Protocol messages MUST be sent in the order defined in Section 4.4.1
+//# and shown in the diagrams in Section 2.
+// `data` is EncryptedExtensions, Certificate, CertificateVerify, Finished (`flight_tail_b`).
+//= https://www.rfc-editor.org/rfc/rfc8446#section-2
+//# Application Data MUST NOT be sent prior to sending the Finished
+//# message, except as specified in Section 2.3.
+// The 1-RTT secrets are the last event, after the Finished; the connection seals no 1-RTT packet before
+// on_handshake_complete.
 /// The flight's five events, in `spec_flight`'s order (9b4 T8: into the caller's exact event buffer).
 fn flight_events_b(
     peer_tp: &[u8],
@@ -1099,10 +1230,6 @@ fn flight_events_b(
         ],
         old(b).n() - final(b).n() <= x_ev(),
 {
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-4
-    //# Protocol messages MUST be sent in the order defined in Section 4.4.1
-    //# and shown in the diagrams in Section 2.
-    // by construction: SH, then EE, Certificate, CertificateVerify, Finished, in spec_flight's order (theorem_flight_order)
     let mut tpv: CapVec<u8> = CapVec::with_slots_b(peer_tp.len(), Tracked(b));
     let _ = tpv.push_slice_b(peer_tp, Tracked(b));
     let tpv = tpv.into_vec();
@@ -1112,11 +1239,6 @@ fn flight_events_b(
     let e1 = TlsEvent::Send { level: Level::Initial, data: sh.into_vec() };
     let e2 = TlsEvent::Secrets { level: Level::Handshake, client: hs.client, server: hs.server };
     let e3 = TlsEvent::Send { level: Level::Handshake, data: data.into_vec() };
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-2
-    //# Application Data MUST NOT be sent prior to sending the Finished
-    //# message
-    // The 1-RTT secrets are the last event, after the Finished; 3d sends no 1-RTT packet before
-    // on_handshake_complete.
     let e4 = TlsEvent::Secrets { level: Level::OneRtt, client: *c_ap, server: *s_ap };
     let ghost (s0, s1, s2, s3, s4) = (e0.deep_view(), e1.deep_view(), e2.deep_view(), e3.deep_view(), e4.deep_view());
     evs.push(e0);
@@ -1235,6 +1357,36 @@ fn flight_rest_b(
     Ok(cfin)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-2
+//# If (EC)DHE key establishment is in use, then the ServerHello contains
+//# a "key_share" extension with the server's ephemeral Diffie-Hellman
+//# share; the server's share MUST be in the same group as one of the
+//# client's shares.
+// `flight_ch_ok`: `share` names a secp256r1 KeyShareEntry of the client; ours is secp256r1 (`spec_flight`).
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.3.1
+//# In all handshakes, the server MUST send the EncryptedExtensions
+//# message immediately after the ServerHello message.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
+//# The server MUST send a Certificate message whenever the agreed-upon
+//# key exchange method uses certificates for authentication (this
+//# includes all key exchange methods defined in this document except
+//# PSK).
+//= https://www.rfc-editor.org/rfc/rfc8446#appendix-C.5
+//# If no such mechanism is used, then the connection has no protection
+//# against active man-in-the-middle attack; applications MUST NOT use TLS
+//# in such a way absent explicit configuration or a specific application
+//# profile.
+// Every flight carries Certificate and CertificateVerify (`spec_flight`).
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
+//# The sender's certificate MUST come in the first
+//# CertificateEntry in the list.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
+//# with the exception of the end-entity certificate which
+//# MUST be first.
+// The Certificate keeps the configured order; the loader puts the end-entity certificate first (`load::spec_chain`).
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
+//# Servers MUST send this message when authenticating
+//# via a certificate.
 /// The server flight for a `Choice::Proceed`, on the transcript stream `hash` (which holds `t0`: the ClientHello, or
 /// message_hash(CH1), HelloRetryRequest and ClientHello2). Exact: Ok iff `spec_flight` is, for every key kind.
 pub fn build_flight_s_b(
@@ -1421,6 +1573,61 @@ fn c_vec(out: &mut CapVec<u8>, ceiling: usize, c: &[u8])
     assert(final(out)@ =~= old(out)@ + spec_vec_bytes(ceiling as nat, c@));
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//# legacy_version:  In previous versions of TLS, this field was used for
+//# version negotiation and represented the selected version number
+//# for the connection.  Unfortunately, some middleboxes fail when
+//# presented with new values.  In TLS 1.3, the TLS server indicates
+//# its version using the "supported_versions" extension
+//# (Section 4.2.1), and the legacy_version field MUST be set to
+//# 0x0303, which is the version number for TLS 1.2.  (See Appendix D
+//# for details about backward compatibility.)
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.2.1
+//# It MUST set the ServerHello.legacy_version field to
+//# 0x0303 (TLS 1.2).
+//= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
+//# Implementations MUST NOT send a ClientHello.legacy_version or
+//# ServerHello.legacy_version set to 0x0300 or less.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//# legacy_compression_method:  A single byte which MUST have the
+//# value 0.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.2.1
+//# A server which negotiates TLS 1.3 MUST respond by sending
+//# a "supported_versions" extension containing the selected version
+//# value (0x0304).
+//= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
+//# The security of SSL 3.0 [RFC6101] is considered insufficient for the
+//# reasons enumerated in [RFC7568], and it MUST NOT be negotiated for
+//# any reason.
+//= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
+//# The security of SSL 2.0 [SSL2] is considered insufficient for the
+//# reasons enumerated in [RFC6176], and it MUST NOT be negotiated for
+//# any reason.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.2
+//# An endpoint MUST terminate the connection if a
+//# version of TLS older than 1.3 is negotiated.
+// The only version ever sent is 0x0304.
+//= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
+//# Implementations MUST NOT offer or
+//# negotiate RC4 cipher suites for any version of TLS for any reason.
+//= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
+//# Ciphers with a strength less than 112 bits MUST NOT be offered or
+//# negotiated for any version of TLS for any reason.
+// The only suite ever sent is TLS_AES_128_GCM_SHA256 (128-bit AEAD).
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//# The ServerHello MUST only include
+//# extensions which are required to establish the cryptographic
+//# context and negotiate the protocol version.  All TLS 1.3
+//# ServerHello messages MUST contain the "supported_versions"
+//# extension.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-9.2
+//# All implementations MUST send and use these extensions when offering
+//# applicable features:
+//= https://www.rfc-editor.org/rfc/rfc8446#appendix-B.3.1.4
+//# Values within "obsolete_RESERVED" ranges are used in previous versions
+//# of TLS and MUST NOT be offered or negotiated by TLS 1.3
+//# implementations.
+// The two extensions are key_share, for secp256r1, and supported_versions.
 /// ServerHello (empty legacy_session_id_echo, the secp256r1 share `pk`) in an exact buffer: `SH_LEN + 1` for the
 /// buffer, 98 for the random and share, 32 for the rest.
 pub fn ser_server_hello(random: &[u8], pk: &[u8]) -> (r: CapVec<u8>)
@@ -1483,6 +1690,8 @@ pub fn ser_server_hello(random: &[u8], pk: &[u8]) -> (r: CapVec<u8>)
     out
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.4
+//# The server's extensions MUST contain "supported_versions".
 /// HelloRetryRequest for secp256r1 (empty legacy_session_id_echo) in an exact buffer.
 pub fn ser_hrr() -> (r: CapVec<u8>)
     requires
@@ -1524,6 +1733,23 @@ pub fn ser_hrr() -> (r: CapVec<u8>)
     out
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.3.1
+//= type=exception
+//= reason=client-only
+//# The client MUST check EncryptedExtensions for the
+//# presence of any forbidden extensions and if any are found MUST abort
+//# the handshake with an "illegal_parameter" alert.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-8.2
+//# Endpoints MUST send the quic_transport_parameters extension; endpoints
+//# that receive ClientHello or EncryptedExtensions messages without the
+//# quic_transport_parameters extension MUST close the connection with an
+//# error of type 0x016d (equivalent to a fatal TLS missing_extension
+//# alert, see Section 4.8).
+// The first half here; the second is `rfc_client_hello`'s step 9.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-8.2
+//# Endpoints MUST NOT send this extension in a TLS connection that does
+//# not use QUIC (such as the use of TLS with TCP defined in [TLS13]).
+// by construction: this crate has no record layer; its messages travel only in QUIC CRYPTO frames.
 /// EncryptedExtensions (ALPN h3, our transport parameters) in an exact buffer.
 pub fn ser_ee(tp: &[u8]) -> (r: CapVec<u8>)
     requires
@@ -1597,6 +1823,49 @@ pub fn ser_36(ty: u8, v: &[u8; 32]) -> (r: CapVec<u8>)
     out
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//= type=exception
+//= reason=client-only
+//# Upon receiving a message with type server_hello, implementations MUST
+//# first examine the Random value and, if it matches this value, process
+//# it as described in Section 4.1.4).
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//= type=exception
+//= reason=client-only
+//# A legacy TLS client performing renegotiation with TLS 1.2 or prior
+//# and which receives a TLS 1.3 ServerHello during renegotiation MUST
+//# abort the handshake with a "protocol_version" alert.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//# This structure is
+//# generated by the server and MUST be generated independently of the
+//# ClientHello.random.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//# The last 8 bytes MUST be overwritten as described below if negotiating
+//# TLS 1.2 or TLS 1.1, but the remaining bytes MUST be random.
+// The ServerHello random is rand[0..32], drawn for this call; no argument holds the ClientHello's.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//= type=exception
+//= reason=Vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
+//# TLS 1.3 servers which negotiate TLS 1.2 or below in
+//# response to a ClientHello MUST set the last 8 bytes of their Random
+//# value specially in their ServerHello.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//= type=exception
+//= reason=Vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
+//# If negotiating TLS 1.2, TLS 1.3 servers MUST set the last 8 bytes of
+//# their Random value to the bytes:
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//= type=exception
+//= reason=Vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
+//# If negotiating TLS 1.1 or below, TLS 1.3 servers MUST, and TLS 1.2
+//# servers SHOULD, set the last 8 bytes of their ServerHello.Random
+//# value to the bytes:
+//= https://www.rfc-editor.org/rfc/rfc8446#section-7.4.2
+//# Note that this octet string ("Z" in IEEE 1363 terminology) as output
+//# by FE2OSP (the Field Element to Octet String Conversion Primitive) has
+//# constant length for any given field; leading zeros found in this octet
+//# string MUST NOT be truncated.
+// The shared secret `z` is the full 32-octet x-coordinate, a [u8; 32].
 /// The key exchange and the ServerHello (none depends on a transcript hash).
 fn flight_kx(
     rand: &[u8; TLS_RAND_LEN],
@@ -1711,6 +1980,11 @@ fn flight_mid(
     (hs, ee, th2)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
+//# When sent, this message MUST appear immediately after
+//# the Certificate message and immediately prior to the Finished
+//# message.
+// `data` is EncryptedExtensions, Certificate, CertificateVerify, Finished.
 /// After the signature: CertificateVerify, the server Finished, the 1-RTT secrets and the client Finished to expect,
 /// and the Handshake data (EncryptedExtensions, Certificate, CertificateVerify, Finished) in one exact buffer.
 fn flight_tail(
@@ -1829,6 +2103,15 @@ fn flight_sig(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &[u8; TLS_
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4
+//# Protocol messages MUST be sent in the order defined in Section 4.4.1
+//# and shown in the diagrams in Section 2.
+// `data` is EncryptedExtensions, Certificate, CertificateVerify, Finished (`flight_tail`).
+//= https://www.rfc-editor.org/rfc/rfc8446#section-2
+//# Application Data MUST NOT be sent prior to sending the Finished
+//# message, except as specified in Section 2.3.
+// The 1-RTT secrets are the last event, after the Finished; the connection seals no 1-RTT packet before
+// on_handshake_complete.
 /// The flight's five events, in `spec_flight`'s order (9b4 T8: into the caller's exact event buffer).
 fn flight_events(
     peer_tp: &[u8],
@@ -1856,10 +2139,6 @@ fn flight_events(
             SpecTlsEvent::Secrets { level: Level::OneRtt, client: c_ap@, server: s_ap@ },
         ],
 {
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-4
-    //# Protocol messages MUST be sent in the order defined in Section 4.4.1
-    //# and shown in the diagrams in Section 2.
-    // by construction: SH, then EE, Certificate, CertificateVerify, Finished, in spec_flight's order (theorem_flight_order)
     let mut tpv: CapVec<u8> = CapVec::new(peer_tp.len());
     let _ = tpv.push_slice(peer_tp);
     let tpv = tpv.into_vec();
@@ -1868,11 +2147,6 @@ fn flight_events(
     let e1 = TlsEvent::Send { level: Level::Initial, data: sh.into_vec() };
     let e2 = TlsEvent::Secrets { level: Level::Handshake, client: hs.client, server: hs.server };
     let e3 = TlsEvent::Send { level: Level::Handshake, data: data.into_vec() };
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-2
-    //# Application Data MUST NOT be sent prior to sending the Finished
-    //# message
-    // The 1-RTT secrets are the last event, after the Finished; 3d sends no 1-RTT packet before
-    // on_handshake_complete.
     let e4 = TlsEvent::Secrets { level: Level::OneRtt, client: *c_ap, server: *s_ap };
     let ghost (s0, s1, s2, s3, s4) = (e0.deep_view(), e1.deep_view(), e2.deep_view(), e3.deep_view(), e4.deep_view());
     evs.push(e0);
@@ -1988,6 +2262,36 @@ fn flight_rest(
     Ok(cfin)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-2
+//# If (EC)DHE key establishment is in use, then the ServerHello contains
+//# a "key_share" extension with the server's ephemeral Diffie-Hellman
+//# share; the server's share MUST be in the same group as one of the
+//# client's shares.
+// `flight_ch_ok`: `share` names a secp256r1 KeyShareEntry of the client; ours is secp256r1 (`spec_flight`).
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.3.1
+//# In all handshakes, the server MUST send the EncryptedExtensions
+//# message immediately after the ServerHello message.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
+//# The server MUST send a Certificate message whenever the agreed-upon
+//# key exchange method uses certificates for authentication (this
+//# includes all key exchange methods defined in this document except
+//# PSK).
+//= https://www.rfc-editor.org/rfc/rfc8446#appendix-C.5
+//# If no such mechanism is used, then the connection has no protection
+//# against active man-in-the-middle attack; applications MUST NOT use TLS
+//# in such a way absent explicit configuration or a specific application
+//# profile.
+// Every flight carries Certificate and CertificateVerify (`spec_flight`).
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
+//# The sender's certificate MUST come in the first
+//# CertificateEntry in the list.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
+//# with the exception of the end-entity certificate which
+//# MUST be first.
+// The Certificate keeps the configured order; the loader puts the end-entity certificate first (`load::spec_chain`).
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
+//# Servers MUST send this message when authenticating
+//# via a certificate.
 /// The server flight for a `Choice::Proceed`, on the transcript stream `hash` (which holds `t0`: the ClientHello, or
 /// message_hash(CH1), HelloRetryRequest and ClientHello2). Exact: Ok iff `spec_flight` is, for every key kind.
 pub fn build_flight_s(

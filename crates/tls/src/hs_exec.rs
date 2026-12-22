@@ -965,10 +965,6 @@ impl<'a> ServerHandshake<'a> {
         }
     }
 
-    //= https://www.rfc-editor.org/rfc/rfc8446#appendix-E.5
-    //# In order to allow applications to implement this kind of
-    //# processing, TLS implementations MUST provide a way for the
-    //# application to determine if the handshake has completed.
     pub fn is_complete(&self) -> (r: bool)
         ensures
             r == (self@.phase is Complete),

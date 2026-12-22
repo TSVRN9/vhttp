@@ -448,6 +448,11 @@ pub trait QuicServerApi<'a>: Sized {
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     ;
 
+    //= https://www.rfc-editor.org/rfc/rfc8446#appendix-E.5
+    //# In order to allow applications to implement this kind of
+    //# processing, TLS implementations MUST provide a way for the
+    //# application to determine if the handshake has completed.
+    // `on_handshake_complete` alone makes them live.
     /// N2 (UNITS-C): 1-RTT keys are live (the handshake count), in O(1).
     fn is_established(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires

@@ -258,24 +258,6 @@ fn put_hs(out: &mut Vec<u8>, ty: u8, body: &[u8]) -> (w: Ghost<nat>)
 }
 
 // RFC 8446 §4.1.3 and §4.1.4: ServerHello and HelloRetryRequest share one layout.
-//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
-//# legacy_version:  In previous versions of TLS, this field was used for
-//# version negotiation and represented the selected version number
-//# for the connection.  Unfortunately, some middleboxes fail when
-//# presented with new values.  In TLS 1.3, the TLS server indicates
-//# its version using the "supported_versions" extension
-//# (Section 4.2.1), and the legacy_version field MUST be set to
-//# 0x0303, which is the version number for TLS 1.2.  (See Appendix D
-//# for details about backward compatibility.)
-//= https://www.rfc-editor.org/rfc/rfc8446#section-4.2.1
-//# It MUST set the ServerHello.legacy_version field to
-//# 0x0303 (TLS 1.2).
-//= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
-//# Implementations MUST NOT send a ClientHello.legacy_version or
-//# ServerHello.legacy_version set to 0x0300 or less.
-//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
-//# legacy_compression_method:  A single byte which MUST have the
-//# value 0.
 /// `exts` is the extension block content; the cipher suite is the constant 0x1301.
 fn put_hello(out: &mut Vec<u8>, random: &[u8], sid: &[u8], exts: &[u8])
     requires
@@ -292,17 +274,6 @@ fn put_hello(out: &mut Vec<u8>, random: &[u8], sid: &[u8], exts: &[u8])
     put_u16(&mut body, LEGACY_VERSION);
     put_bytes(&mut body, random);
     put_vec(&mut body, 32, sid);
-    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.2
-    //# An endpoint MUST terminate the connection if a
-    //# version of TLS older than 1.3 is negotiated.
-    // Only 0x0304 is ever sent, with its one suite.
-    //= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
-    //# Implementations MUST NOT offer or
-    //# negotiate RC4 cipher suites for any version of TLS for any reason.
-    //= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
-    //# Ciphers with a strength less than 112 bits MUST NOT be offered or
-    //# negotiated for any version of TLS for any reason.
-    // by construction: the only suite ever selected is TLS_AES_128_GCM_SHA256 (128-bit AEAD).
     put_u16(&mut body, TLS_AES_128_GCM_SHA256);
     body.push(0);
     put_vec(&mut body, 0xffff, exts);
@@ -311,19 +282,6 @@ fn put_hello(out: &mut Vec<u8>, random: &[u8], sid: &[u8], exts: &[u8])
 }
 
 /// The `supported_versions` extension of a ServerHello or HelloRetryRequest.
-//= https://www.rfc-editor.org/rfc/rfc8446#section-4.2.1
-//# A server which negotiates TLS 1.3 MUST respond by sending
-//# a "supported_versions" extension containing the selected version
-//# value (0x0304).
-//= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
-//# The security of SSL 3.0 [RFC6101] is considered insufficient for the
-//# reasons enumerated in [RFC7568], and it MUST NOT be negotiated for
-//# any reason.
-//= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.5
-//# The security of SSL 2.0 [SSL2] is considered insufficient for the
-//# reasons enumerated in [RFC6176], and it MUST NOT be negotiated for
-//# any reason.
-// by construction: the only selected version ever sent is 0x0304.
 fn put_sh_versions(out: &mut Vec<u8>)
     ensures
         final(out)@ == old(out)@ + spec_sh_versions_bytes(),
@@ -334,19 +292,6 @@ fn put_sh_versions(out: &mut Vec<u8>)
 }
 
 // RFC 8446 §4.1.3 and §9.2: key_share then supported_versions, nothing else.
-//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
-//# The ServerHello MUST only include
-//# extensions which are required to establish the cryptographic
-//# context and negotiate the protocol version.  All TLS 1.3
-//# ServerHello messages MUST contain the "supported_versions"
-//# extension.
-//= https://www.rfc-editor.org/rfc/rfc8446#section-9.2
-//# All implementations MUST send and use these extensions when offering
-//# applicable features:
-//= https://www.rfc-editor.org/rfc/rfc8446#appendix-B.3.1.4
-//# Values within "obsolete_RESERVED" ranges are used in previous versions
-//# of TLS and MUST NOT be offered or negotiated by TLS 1.3
-//# implementations.
 // Every non-PQ NamedGroup fits; 4b passes 65.
 pub fn serialize_server_hello(
     random: &[u8; 32],
@@ -377,14 +322,6 @@ pub fn serialize_server_hello(
     put_hello(out, random.as_slice(), session_id_echo, &exts);
 }
 
-//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.4
-//# The server's extensions MUST contain "supported_versions".
-//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.4
-//# As
-//# with the ServerHello, a HelloRetryRequest MUST NOT contain any
-//# extensions that were not first offered by the client in its
-//# ClientHello, with the exception of optionally the "cookie" (see
-//# Section 4.2.2) extension.
 pub fn serialize_hello_retry_request(
     session_id_echo: &[u8],
     selected_group: u16,
@@ -405,17 +342,6 @@ pub fn serialize_hello_retry_request(
 }
 
 // RFC 8446 §4.3.1 and RFC 9001 §8.2: ALPN `h3`, then quic_transport_parameters.
-//= https://www.rfc-editor.org/rfc/rfc9001#section-8.2
-//# Endpoints MUST send the quic_transport_parameters extension; endpoints
-//# that receive ClientHello or EncryptedExtensions messages without the
-//# quic_transport_parameters extension MUST close the connection with an
-//# error of type 0x016d (equivalent to a fatal TLS missing_extension
-//# alert, see Section 4.8).
-// The first half here; the second is `rfc_client_hello`'s step 9 (client_hello.rs).
-//= https://www.rfc-editor.org/rfc/rfc9001#section-8.2
-//# Endpoints MUST NOT send this extension in a TLS connection that does
-//# not use QUIC (such as the use of TLS with TCP defined in [TLS13]).
-// by construction: this crate has no record layer; its messages travel only in QUIC CRYPTO frames.
 // 3b's server TPs are < 256 bytes.
 pub fn serialize_encrypted_extensions(transport_params: &[u8], out: &mut Vec<u8>)
     requires

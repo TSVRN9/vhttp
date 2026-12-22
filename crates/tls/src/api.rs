@@ -207,6 +207,30 @@ pub trait TlsApi<'a>: Sized {
             old(b).n() - final(b).n() <= x_tls_new(local_tp@.len() as nat),
     ;
 
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2.1
+    //# TLS 1.3 servers MUST be able to process ClientHello messages that
+    //# include it, as it MAY be sent by clients that wish to use it in
+    //# earlier protocol versions.
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-9.3
+    //# For this to work, implementations MUST correctly handle extensible
+    //# fields:
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-9.3
+    //# - A server receiving a ClientHello MUST correctly ignore all
+    //# unrecognized cipher suites, extensions, and other parameters.
+    //= https://www.rfc-editor.org/rfc/rfc8446#appendix-D.2
+    //# If the "supported_versions" extension is present, the server MUST
+    //# negotiate using that extension as described in Section 4.2.1.
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-9.2
+    //# - "supported_versions" is REQUIRED for all ClientHello, ServerHello,
+    //# and HelloRetryRequest messages.
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-9.2
+    //# - "signature_algorithms" is REQUIRED for certificate authentication.
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-9.2
+    //# - "supported_groups" is REQUIRED for ClientHello messages using DHE or
+    //# ECDHE key exchange.
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-9.2
+    //# - "key_share" is REQUIRED for DHE or ECDHE key exchange.
+    // The step is `spec_on_crypto`'s (`tls_step`): each ClientHello is read as `rfc_client_hello` reads it.
     /// The CRYPTO bytes `data` at `level`; the result and the events, by move: at most `EV_CAP` of them
     /// (`theorem_events_bound`), in slots made at that length.
     fn on_crypto(
