@@ -45,6 +45,8 @@ pub mod mem_img;
 pub mod mem_run;
 pub mod mem_set;
 pub mod mem_tr;
+pub mod alloc;
+pub mod alloc_rep;
 pub mod refine;
 pub mod eff;
 pub mod tv;
