@@ -295,6 +295,8 @@ impl Connection {
             ),
             // The frame's stream work (`Streams::on_frame`, 9b2 Task 10d items 4 and 5).
             old(bud).n() - final(bud).n() <= c_srx(f@),
+            // The opens paid from the peer's stream credit.
+            old(bud).n() + final(self).open_debt() <= final(bud).n() + c_frame(f@) + old(self).open_debt(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14: the events appended weigh at most the frame's load.
