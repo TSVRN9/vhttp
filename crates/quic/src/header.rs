@@ -657,6 +657,8 @@ pub fn parse_long_header(b: &[u8]) -> (r: (Option<Header>, Ghost<nat>))
         },
         r.1@ <= c_header(header_used(b@, r.0)),
         b@.len() == 0 ==> r.1@ == 0,
+        // two connection IDs of at most 255 bytes, however long the datagram
+        r.0 matches Some(Header::UnsupportedVersion { .. }) ==> r.1@ <= 512,
 {
     if b.len() < 6 || b[0] & 0x80 == 0 {
         return (None, Ghost(0));
@@ -736,6 +738,28 @@ pub fn parse_long_header(b: &[u8]) -> (r: (Option<Header>, Ghost<nat>))
                 ), Ghost(wt + wl + (d + 1 + s + 1) as nat))
             }
         },
+    }
+}
+
+/// The Destination Connection ID of a client Initial: what the shell looks keys up by for
+/// `Route::NewInitial`. With the cost of the header's parse, which the caller ticks.
+pub fn initial_dcid(d: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
+    ensures
+        match r.0 {
+            Some(c) => rfc_long_header(d@) matches Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. })
+                && dcid == c@,
+            None => !(rfc_long_header(d@) matches Some(SpecHeader::Long { ty: LongType::Initial, .. })),
+        },
+        r.1@ <= c_header(d@.len()),
+        d@.len() == 0 ==> r.1@ == 0,
+{
+    proof {
+        crate::protect::lemma_header_bounds(d@);
+    }
+    let (h, w) = parse_long_header(d);
+    match h {
+        Some(Header::Long { ty: LongType::Initial, dcid, .. }) => (Some(dcid), w),
+        _ => (None, w),
     }
 }
 

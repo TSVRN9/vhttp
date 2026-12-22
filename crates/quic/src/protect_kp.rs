@@ -236,7 +236,7 @@ fn unprotect_at_kp(
     assert(1421 * end + 240100 <= c_open_byte() * end) by (nonlinear_arith)
         requires
             end >= 1,
-            c_open_byte() == 0x4_0000,
+            c_open_byte() == 0x3_C000,
     ;
     proof {
         lemma_open_wf(pkt@, kind, o as nat, k@, largest@[si as int]);
@@ -277,7 +277,7 @@ fn unprotect_kp(
         opt_kp_wf(*old(kp)),
         opt_kp_view(*old(kp)) matches Some(k) ==> hp_same(k.next, nn@),
         *old(f) < u64::MAX,
-        old(bud).n() >= x_open_datagram(b.len() as nat),
+        old(bud).n() >= x_open_work(b.len() as nat),
     ensures
         opt_kp_wf(*final(kp)),
         (unprotect_view(r), opt_kp_view(*final(kp)), *final(f) as nat) == rfc_unprotect_kp(
@@ -400,7 +400,7 @@ pub fn open_datagram_kp_b(
     requires
         opt_kp_wf(*old(kp)),
         opt_kp_view(*old(kp)) matches Some(k) ==> hp_same(k.next, nn@),
-        old(bud).n() >= x_open_datagram(d@.len()),
+        old(bud).n() >= x_open_work(d@.len()),
     ensures
         opt_kp_wf(*final(kp)),
         (r@, opt_kp_view(*final(kp)), *final(f) as nat) == rfc_open_datagram_kp(
@@ -418,6 +418,7 @@ pub fn open_datagram_kp_b(
         forall|i: int|
             0 <= i < r.packets.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i == r.packets.len() - 1,
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
+        old(bud).n() - final(bud).n() <= x_open_work(d@.len()),
 {
     hide(rfc_unprotect_kp);
     let ghost kd = keys.deep_view();
@@ -479,7 +480,7 @@ pub fn open_datagram_kp_b(
             forall|i: int|
                 0 <= i < packets@.len() && (#[trigger] packets@[i]).kind is OneRtt ==> i == packets@.len() - 1
                     && off == d.len(),
-            n0 >= x_open_datagram(d@.len()),
+            n0 >= x_open_work(d@.len()),
             n0 == old(bud).n(),
             f0 == *old(f) as nat,
             off < d.len() ==> n0 - bud.n() <= c_open_byte() * off,
@@ -500,12 +501,12 @@ pub fn open_datagram_kp_b(
         let ghost nb = bud.n();
         proof {
             assert(n0 - bud.n() <= c_open_byte() * off);
-            assert(bud.n() >= x_open_datagram(rest@.len())) by (nonlinear_arith)
+            assert(bud.n() >= x_open_work(rest@.len())) by (nonlinear_arith)
                 requires
                     n0 >= c_open_byte() * d@.len() + 1,
                     n0 - bud.n() <= c_open_byte() * off,
                     rest@.len() == d@.len() - off,
-                    x_open_datagram(rest@.len()) == c_open_byte() * rest@.len() + 1;
+                    x_open_work(rest@.len()) == c_open_byte() * rest@.len() + 1;
         }
         let res = unprotect_kp(rest, keys, largest, kp, f, nn, now, pto, Tracked(bud));
         match res {

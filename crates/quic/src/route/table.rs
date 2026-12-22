@@ -814,7 +814,9 @@ fn vn_part(d: &[u8], h: &Option<(Kind, usize, usize)>, Tracked(bud): Tracked<&mu
     match h {
         Some((Kind::Unsupported, _, _)) => {
             tick(Tracked(bud), 2048);
-            version_negotiation(d)
+            let (r, Ghost(w)) = version_negotiation(d);
+            assert(w <= 2048);
+            r
         },
         _ => None,
     }

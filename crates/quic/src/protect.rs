@@ -1835,7 +1835,7 @@ pub fn open_datagram(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u6
 /// The CT roots' and the decoders' work per byte of a received datagram: `c_open_ct(n) + c_decode(n) <=
 /// c_open_byte() * n` for a packet of `n >= 1` bytes (the constants spread over at least one byte).
 pub open spec fn c_open_byte() -> nat {
-    0x4_0000
+    0x3_C000
 }
 
 /// One packet's opening after its header: the CT root's work and the payload's parse. It leaves `c_open_byte() * n` room
@@ -1844,9 +1844,26 @@ pub open spec fn c_open_pkt(n: nat) -> nat {
     c_open_ct(n) + c_payload(n)
 }
 
-/// `open_datagram_b`'s cost for a `n`-byte datagram.
+/// The cost of a `n`-byte datagram: `open_datagram_b`'s (`x_open_work`), and its caller's own parse of the first header.
 pub open spec fn x_open_datagram(n: nat) -> nat {
+    0x4_0000 * n + 1
+}
+
+/// `open_datagram_b`'s own cost for a `n`-byte datagram.
+pub open spec fn x_open_work(n: nat) -> nat {
     c_open_byte() * n + 1
+}
+
+/// `x_open_datagram` holds the opening and one more header parse (an empty datagram's costs nothing).
+pub proof fn lemma_open_header(n: nat)
+    ensures
+        x_open_work(n) <= x_open_datagram(n),
+        n >= 1 ==> x_open_work(n) + c_header(n) <= x_open_datagram(n),
+{
+    assert(c_open_byte() * n == 0x3_C000 * n) by (nonlinear_arith)
+        requires
+            c_open_byte() == 0x3_C000,
+    ;
 }
 
 proof fn lemma_open_ct_per_byte(n: nat)
@@ -1863,9 +1880,10 @@ pub fn open_datagram_b(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
     &mut Budget,
 >) -> (r: Rx)
     requires
-        old(bud).n() >= x_open_datagram(d@.len()),
+        old(bud).n() >= x_open_work(d@.len()),
     ensures
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
+        old(bud).n() - final(bud).n() <= x_open_work(d@.len()),
         d@.len() > MAX_UDP_PAYLOAD ==> final(bud).n() == old(bud).n(),
         r@ == rfc_open_datagram(d@, keys.deep_view(), largest@),
         forall|i: int| 0 <= i < r.packets.len() ==> plain_wf(#[trigger] r.packets@[i]@),
@@ -1877,9 +1895,9 @@ pub fn open_datagram_b(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
 {
     let (r, Ghost(w)) = open_datagram_w(d, keys, largest);
     if d.len() <= MAX_UDP_PAYLOAD {
-        // at most 0x4_0000 * 65535 + 1 < 2^35
-        tick(Tracked(bud), 0x4_0000 * (d.len() as u64) + 1);
-        assert(w < 0x4_0000 * d@.len() + 1);
+        // at most 0x3_C000 * 65535 + 1 < 2^34
+        tick(Tracked(bud), 0x3_C000 * (d.len() as u64) + 1);
+        assert(w < 0x3_C000 * d@.len() + 1);
     }
     r
 }
