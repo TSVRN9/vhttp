@@ -1228,9 +1228,6 @@ pub fn key_x(kd: &[u8], kc: &Option<Vec<u8>>) -> (r: (Result<(SigningKey, PubKey
             }
             let ghost dv = d@;
             let (sk, Ghost(w1)) = p256_signing_key(d);
-            // the key holds its own copy (tr-43)
-            wipe32(&mut d);
-            assert(d@ == zeroed(32));
             proof {
                 work = work + w1;
             }
@@ -2210,7 +2207,7 @@ mod tests {
         assert!(matches!(pkcs8_fill(&Lay8::Other, &[0]), (true, KeyDer::Other, _)));
         let mut ec: Vec<u8> = [vec![1u8], (0u8..32).collect()].concat();
         let (ok, k, _) = pkcs8_fill(&Lay8::P256 { v: 0, d: 1 }, &ec);
-        assert!(ok && matches!(k, KeyDer::P256 { d } if d.to_vec() == (0u8..32).collect::<Vec<u8>>()));
+        assert!(ok && matches!(k, KeyDer::P256 { ref d } if d.to_vec() == (0u8..32).collect::<Vec<u8>>()));
         ec[0] = 2;
         assert!(!pkcs8_fill(&Lay8::P256 { v: 0, d: 1 }, &ec).0);
         let r = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)];

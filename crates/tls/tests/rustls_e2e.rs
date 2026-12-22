@@ -124,7 +124,7 @@ fn cfg(chains: Vec<(Vec<u8>, SigningKey)>) -> ServerConfig {
 }
 
 fn ecdsa_chain() -> (Vec<u8>, SigningKey) {
-    (ECDSA_CERT.to_vec(), SigningKey::EcdsaP256(ECDSA_D))
+    (ECDSA_CERT.to_vec(), SigningKey::EcdsaP256(Box::new(ECDSA_D)))
 }
 
 fn rsa_chain() -> (Vec<u8>, SigningKey) {
@@ -342,7 +342,7 @@ fn rustls_tampered_finished() {
 
 #[test]
 fn verifier_is_live() {
-    let cfg = cfg(vec![(ECDSA_CERT.to_vec(), SigningKey::EcdsaP256([0x42; 32]))]);
+    let cfg = cfg(vec![(ECDSA_CERT.to_vec(), SigningKey::EcdsaP256(Box::new([0x42; 32])))]);
     let mut hs = ServerHandshake::new_b(&cfg, LOCAL_TP.to_vec(), Tracked::assume_new());
     let (mut c, _) =
         client(vec![kx_group::SECP256R1], default_suites(), h3(), vec![SignatureScheme::ECDSA_NISTP256_SHA256]);

@@ -440,7 +440,7 @@ pub fn h3_ch(shares: &[(u16, Vec<u8>)], edit: impl FnOnce(&mut Vec<(u16, Vec<u8>
 }
 
 pub fn ecdsa() -> tls::config::SigningKey {
-    tls::config::SigningKey::EcdsaP256([1; 32])
+    tls::config::SigningKey::EcdsaP256(Box::new([1; 32]))
 }
 
 pub fn rsa() -> tls::config::SigningKey {
@@ -499,7 +499,7 @@ pub fn ecdsa_cfg_schemes(chain_schemes: Vec<u16>) -> tls::config::ServerConfig {
     tls::config::build_config(vec![tls::config::CertChain {
         der: vec![ECDSA_CERT.to_vec()],
         chain_schemes,
-        key: tls::config::SigningKey::EcdsaP256(ECDSA_D),
+        key: tls::config::SigningKey::EcdsaP256(Box::new(ECDSA_D)),
     }])
     .0
     .unwrap()

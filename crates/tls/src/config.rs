@@ -14,8 +14,10 @@ use vstd::prelude::*;
 
 verus! {
 
+/// The P-256 scalar has an object of its own, so no byte of the enum is a secret in one variant and a pointer in the other
+/// (leak_xd::x_secrets), and a move of the key leaves no copy of it.
 pub enum SigningKey {
-    EcdsaP256([u8; 32]),
+    EcdsaP256(Box<[u8; 32]>),
     Rsa(RsaKey),
 }
 
@@ -318,16 +320,21 @@ pub(crate) fn key_scheme_of(k: &SigningKey) -> (r: u16)
 
 /// The signing key for the P-256 scalar `d` and its public point, or `None` unless
 /// `1 <= d <= n - 1` (the range `ServerConfig::wf` needs; `p256_public_key` checks it).
-pub fn p256_signing_key(d: [u8; 32]) -> (r: (Option<(SigningKey, [u8; 65])>, Ghost<nat>))
+pub fn p256_signing_key(mut d: Box<[u8; 32]>) -> (r: (Option<(SigningKey, [u8; 65])>, Ghost<nat>))
     ensures
         r.0 is Some <==> scalar_valid(d@),
         r.0 matches Some((k, q)) ==> k@ == SpecSigningKey::EcdsaP256(d@) && key_wf(k@)
             && spec_p256_public_key(d@) == Some(q@),
         r.1@ == (if r.0 is Some { c_p256_public_key() } else { 0 }),
 {
-    let (q, w) = p256_public_key(&d);
+    let (q, w) = p256_public_key(d.as_slice());
     match q {
-        None => (None, w),
+        None => {
+            // a refused key is forgotten (tr-43)
+            byteq::wipe::wipe32(&mut d);
+            assert(d@ == byteq::wipe::zeroed(32));
+            (None, w)
+        },
         Some(q) => {
             assert(q.deep_view() =~= q@);
             let q = byteq::release::release_arr::<PublicPoint, 65>(&q, Ghost(PublicPoint { d: d@ }));

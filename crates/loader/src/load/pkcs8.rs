@@ -17,8 +17,10 @@ pub enum SpecKeyDer {
     Other,
 }
 
+/// The P-256 scalar has an object of its own, so no byte of the enum is a secret in one variant and a pointer in the other
+/// (leak_xd::x_secrets), and a move of the key leaves no copy of it.
 pub enum KeyDer {
-    P256 { d: [u8; 32] },
+    P256 { d: Box<[u8; 32]> },
     Rsa { n: Vec<u8>, e: Vec<u8>, d: Vec<u8>, p: Vec<u8>, q: Vec<u8> },
     Other,
 }
@@ -1167,7 +1169,10 @@ pub fn pkcs8_fill(l: &Lay8, b: &[u8]) -> (r: (bool, KeyDer, Ghost<nat>))
             proof {
                 assert(x@ =~= b@.subrange(dd as int, dd + 32));
             }
-            (ok, KeyDer::P256 { d: x }, Ghost(work))
+            let d = Box::new(x);
+            byteq::wipe::wipe32(&mut x);
+            assert(x@ == byteq::wipe::zeroed(32));
+            (ok, KeyDer::P256 { d }, Ghost(work))
         },
         Lay8::Other => (true, KeyDer::Other, Ghost(0)),
     }
