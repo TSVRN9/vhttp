@@ -45,9 +45,9 @@ state alone, so a crash state of the pair is a crash state of the one in motion 
 
 ## The theorem: `db_disk::history`
 
-- `run(&mut wal, &ops)`: for any `ops` (append, sync, reset), every state of the device during operation `k` promises
-  `legal(history before k, ops[k])`: recovery succeeds and yields a prefix of the records appended that includes every one a returned
-  `sync` covered. Only a crash during a reset may find the acknowledged records gone, and then all of them.
+- `run(&mut wal, &ops)`: for any `ops` (append, sync, reset), every state of the device in which operation `k` begins or which it
+  passes through promises `legal`: recovery succeeds and yields exactly the acknowledged records; if a sync was under way, those
+  or all appended ones; if a reset was, those or none.
 - `recover(dev, m, l)`: `dev` is the device after a crash in state `m`, from which `l` was promised. It returns records `l` allows, fails
   only if the device is faulty, and keeps the promise at every step, so any number of crashes during recovery are covered.
 
