@@ -780,6 +780,43 @@ tgfresh; printf '#[cfg_attr(all(), derive(Debug))]\npub struct K { k: [u8; 16] }
 expect_fail "textgate: derive(Debug) behind a cfg_attr other than test-support" "\`Debug\` derived in a shipped build" tg
 tgfresh; printf '#[cfg_attr(feature = "test-support", derive(Debug))]\npub struct K { k: [u8; 16] }\n' >> "$tga"
 expect_fail "textgate: a test-support derive(Debug) not pinned" "tools/textgate-pins.txt is not what crates/*/src/ holds" tg
+# C9: crates/os is not verified, so it may name no fn of shell or loader that has a requires (by method, path, `<S>::`, import or
+# value) and implement no trait there that owes anything. A `;` in an array type or an assert's own `requires` ends or adds nothing.
+tgo=$tmp/tg/crates/os/src/main.rs
+tgofresh() {
+  tgfresh; mkdir -p "$tmp/tg/crates/os/src" "$tmp/tg/crates/shell/src"
+  cat > "$tmp/tg/crates/shell/src/lib.rs" <<'RS'
+verus! {
+pub trait Io { fn clock(&mut self) -> u64; fn wake(&mut self); }
+pub trait Units { spec fn wf(&self) -> bool; fn tick(&mut self) ensures self.wf(); }
+impl S {
+    pub fn boot(a: [u8; 4]) -> (r: S) ensures r.n == 0, { assert(x) by (nonlinear_arith) requires y; S { n: 0 } }
+    pub fn step(&mut self, a: [u8; 4], n: u64) -> (r: [u8; 2]) requires n < 9, { }
+}
+}
+RS
+  cat > "$tgo" <<'RS'
+use shell::{Io, Units, S};
+struct O;
+impl Io for O { fn clock(&mut self) -> u64 { 0 } fn wake(&mut self) { } }
+fn run<U: Units>(u: U) { }
+fn main() { let mut s = S::boot([0; 4]); } // s.step(1)
+RS
+  git -C "$tmp/tg" add -A; "$root/scripts/textgate.sh" --pins "$tmp/tg" > /dev/null || die "textgate demo: --pins failed"
+}
+tgofresh
+expect_pass "textgate: an adapter that calls a fn without a requires and implements a trait without a contract" tg
+for l in 'fn g(s: S) { s.step([0; 4], 10); }' 'fn g(s: S) { S::step(s, [0; 4], 10); }' 'fn g(s: S) { <S>::r#step(s, [0; 4], 10); }' \
+    'fn g() { h(S::step); }' 'use shell::step as other;'; do
+  tgofresh; printf '%s\n' "$l" >> "$tgo"
+  expect_fail "textgate: the adapter names a fn with a requires, $l" "nothing would check the contract of \`fn step\` here" tg
+done
+for l in 'impl Units for O { fn tick(&mut self) { } }' "impl<'a> shell::Units for O { }" 'use shell::Units as V;'; do
+  tgofresh; printf '%s\n' "$l" >> "$tgo"
+  expect_fail "textgate: the adapter implements a trait with a contract, $l" "nothing would check the contract of \`trait Units\` here" tg
+done
+tgofresh; sed -i 's/fn clock(&mut self) -> u64;/fn clock(\&mut self) -> (r: u64) ensures r > 0;/' "$tmp/tg/crates/shell/src/lib.rs"
+expect_fail "textgate: an ensures given to a trait the adapter implements" "nothing would check the contract of \`trait Io\` here" tg
 # stub-gate (rule 8, docs/rca/2026-12-09-placeholder-vacuous-guarantee.md): a marked placeholder body is listed off main
 # and fails on main or under --strict (verify.sh); a malformed marker fails in every mode. The marked files are made
 # here at run time, so no tracked file under crates/ carries a marker.
@@ -822,28 +859,6 @@ printf 'pub trait Rec {\n    fn reset(&mut self);\n}\nimpl Rec for R {\n    fn r
 expect_pass "exec-callers: every exec trait method has a caller" eck
 printf 'pub trait Rec {\n    fn reset(&mut self);\n}\nimpl Rec for R {\n    fn reset(&mut self) { self.reset_b() }\n}\nfn on_datagram(r: &mut R) { /* r.reset(); */ }\n' > "$tmp/ec/crates/d/src/lib.rs"
 expect_fail "exec-callers: a step only its own impl names" "d::Rec::reset" eck
-# shell-calls (C9, docs/rca/catalog.md): the plain-Rust adapter crates/os calling a fn with a requires, by path or by
-# method, or implementing a trait with a contract, fails: nothing checks either there. The base has none.
-shc() { "$root/scripts/shell-calls.sh" "$tmp/shc"; }
-shcfresh() {
-    rm -rf "${tmp:?}/shc"; mkdir -p "$tmp/shc/crates/os/src" "$tmp/shc/crates/d/src"
-    printf '[package]\nname = "os"\n[dependencies]\nd = { path = "../d" }\n' > "$tmp/shc/crates/os/Cargo.toml"
-    printf 'verus! {\npub trait Io {\n    fn clock(&mut self) -> u64;\n}\npub struct S { n: u64 }\nimpl S {\n    pub fn boot() -> S {\n        S { n: 0 }\n    }\n    pub fn step(&mut self, n: u64)\n        requires\n            n < 9,\n    {\n    }\n    pub fn tick(&mut self) {\n    }\n}\n}\n' > "$tmp/shc/crates/d/src/lib.rs"
-    printf 'use d::{Io, S};\nstruct O;\nimpl Io for O {\n    fn clock(&mut self) -> u64 {\n        0\n    }\n}\nfn main() {\n    let mut s = S::boot();\n    s.tick();\n}\n' > "$tmp/shc/crates/os/src/main.rs"
-}
-shcfresh
-expect_pass "shell-calls: calls without a requires, a trait without a contract" shc
-sed -i 's/s\.tick()/s.step(10)/' "$tmp/shc/crates/os/src/main.rs"
-expect_fail "shell-calls: a method with a requires" "method call \`.step(..)\`" shc
-shcfresh
-sed -i 's/s\.tick()/S::step(\&mut s, 10)/' "$tmp/shc/crates/os/src/main.rs"
-expect_fail "shell-calls: the same by path" "\`d::S::step\` has a requires" shc
-shcfresh
-sed -i 's/fn clock(&mut self) -> u64;/fn clock(\&mut self) -> (r: u64) ensures r > 0;/' "$tmp/shc/crates/d/src/lib.rs"
-expect_fail "shell-calls: an implemented trait with an ensures" "whose \`clock\` has a contract" shc
-shcfresh
-sed -i 's/use d::{Io, S}/use d::*/' "$tmp/shc/crates/os/src/main.rs"
-expect_fail "shell-calls: a glob import of a workspace crate" "globs or renames" shc
 # A call is resolved to its definition (tools/rust_names.py, docs/rca/2026-12-22-callers-bare-names.md): each case below
 # passed while the gate matched bare names, or is a way of naming a fn that must still count.
 pcf() { cat > "$tmp/pc/crates/d/src/lib.rs"; }

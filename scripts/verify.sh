@@ -102,9 +102,6 @@ python3 -I "$root/tools/citations.py" closes "$root" "$root/tools/mutants.tsv" |
 # Uncalled steps (C9, scripts/exec-callers.sh): an exec method of a trait that nothing calls outside its own impl is
 # listed with why it stays (each contract is proved, and nothing says the caller owes the step).
 "$root/scripts/exec-callers.sh" "$root" || exit 1
-# Shell calls (C9, scripts/shell-calls.sh): the unverified adapter crates/os calls no verified fn that has a requires and
-# implements no trait with a contract (Verus checks neither there).
-"$root/scripts/shell-calls.sh" "$root" || exit 1
 # Gate demos: each cheap gate rejects its canned bad input.
 "$root/scripts/gate-demos.sh" || exit 1
 # Tests: the unverified adapter (crates/os) has no proofs, so its tests are its only guard.
