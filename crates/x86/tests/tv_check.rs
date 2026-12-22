@@ -10,16 +10,11 @@ use x86::tv_cut::Cut;
 use x86::tv::{check_cert, Cert};
 use x86::tv_leak::{pt_pub_x, PT};
 use x86::tv_mir::sym_entry;
-<<<<<<< HEAD
-use x86::tv_mt::{mt, sf_clone, Mx, MT};
-use x86::tv_mode::RM;
-use x86::tv_mx::{Cx, RK};
-use x86::tv_layout::Sh;
-=======
 use x86::tv_mt::{mt, sf_clone, Mx, ML, MT};
+use x86::tv_layout::Sh;
+use x86::tv_mode::RM;
 use x86::tv_mx::RK;
 use x86::tv_run::{no_gh, Cx, Sig};
->>>>>>> origin/phase-x86-tvcall
 use x86::tv_seg::segment;
 use x86::tv_sym::{RLen, Rg, MS, SFl, SF, SV};
 use x86::tv_term::{Arena, Fact, Node};
@@ -44,9 +39,12 @@ struct In { m: MirCrate, tb: Tabs, pol: Policy }
 static ENDS: x86::tv_shape::Ends = x86::tv_shape::Ends { res: None, muts: vec![] };
 static NONE: (Vec<Sig>, Vec<bool>, Vec<usize>) = (vec![], vec![], vec![]);
 
+/// A `u64` in rax.
+fn rk(slots: usize) -> RK { RK { sh: Sh::Int(8, u64::MAX), at: RM::One(8), slots, z: 0 } }
+
 /// The function `code` at `sym`, alone, one word or less in rax.
 fn cx_of<'a>(x: &'a Mx<'a>, bi: usize, stops: &'a Vec<usize>, code: Vec<u8>, sym: u64, slots: usize, gs: Vec<Rg>) -> Cx<'a> {
-    Cx { code, sym, stk: 64, rk: RK { n: 8, max: u64::MAX, slots }, en: &ENDS, gs, x, bi, b: t_inst_body(x.m, x.tb, bi).expect("body"), stops, sigs: &NONE.0, pbs: &NONE.1, gh: no_gh() }
+    Cx { code, sym, stk: 64, rk: Box::leak(Box::new(rk(slots))), en: &ENDS, gs, x, bi, b: t_inst_body(x.m, x.tb, bi).expect("body"), stops, sigs: &NONE.0, pbs: &NONE.1, gh: no_gh() }
 }
 
 fn load() -> Option<In> { Some(load_from(&std::env::var("TV_MIR_DUMP").ok()?)) }
@@ -72,15 +70,8 @@ fn cut0(x: &In, i: usize) -> Cut {
 fn check(x: &In, i: usize, code: &[u8]) -> Option<(Arena, PT)> {
     let mut code = code.to_vec();
     code.extend([0xcc; 15]);
-<<<<<<< HEAD
-    let cx = Cx { code, sym: SYM, stk: 64, rk: RK { sh: Sh::Int(8, u64::MAX), at: RM::One(8), slots: 1, z: 0 }, en: ENDS, gs: vec![] };
-    let mx = Mx { m: &x.m, tb: &x.tb, pol: &x.pol };
-    let b = t_inst_body(&x.m, &x.tb, i).expect("body");
-    segment(&mx, b, &cx, &vec![cut0(x, i)], 0)
-=======
     let mx = Mx { m: &x.m, tb: &x.tb, pol: &x.pol, rows: &NONE.2 };
     segment(&cx_of(&mx, i, &vec![0], code, SYM, 1, vec![]), &vec![cut0(x, i)], 0)
->>>>>>> origin/phase-x86-tvcall
 }
 
 fn leaves(t: &PT) -> usize {
@@ -165,10 +156,6 @@ fn varint_len_cut() {
     let mx = Mx { m: &x.m, tb: &x.tb, pol: &x.pol, rows: &NONE.2 };
     let mut code = VARINT_LEN.to_vec();
     code.extend([0xcc; 15]);
-<<<<<<< HEAD
-    let cx = Cx { code, sym: SYM, stk: 64, rk: RK { sh: Sh::Int(8, u64::MAX), at: RM::One(8), slots: 1, z: 0 }, en: ENDS, gs: vec![] };
-=======
->>>>>>> origin/phase-x86-tvcall
     let mk = |stop_bb: usize, change: u8| -> Option<Cut> {
         let c0 = cut0(&x, inst);
         let (mut a, mut m) = (c0.a, c0.m);
@@ -214,7 +201,7 @@ fn varint_len_by_call() {
     let one_int = |i: usize| t_inst_body(&x.m, &x.tb, i).is_some_and(|b| b.arg_count == 1 && b.blocks.len() > 4
         && t_int_ty(&x.m, &x.tb, b.locals[1].ty).is_some() && t_int_ty(&x.m, &x.tb, b.locals[0].ty).is_some());
     let inst = (0..x.m.insts.len()).find(|&i| i != outer && one_int(i) && check(&x, i, &VARINT_LEN).is_some()).expect("callee");
-    let sigs = |stk: u64| vec![Sig { inst, sym: SYM, stk, cuts: vec![cut0(&x, inst)], rk: RK { n: 8, max: u64::MAX, slots: 1 }, ends: x86::tv_shape::Ends { res: None, muts: vec![] }, gs: vec![] }];
+    let sigs = |stk: u64| vec![Sig { inst, sym: SYM, stk, cuts: vec![cut0(&x, inst)], rk: rk(1), ends: x86::tv_shape::Ends { res: None, muts: vec![] }, gs: vec![] }];
     let at = SYM + 0x100;
     let run = |code: &[u8], stk: u64, need: u64, row: bool, pb: bool| -> Option<bool> {
         let mut code = code.to_vec();
@@ -273,12 +260,7 @@ fn load_be64_as_shipped() {
     };
     let mx = Mx { m: &x.m, tb: &x.tb, pol: &x.pol, rows: &NONE.2 };
     let run = |code: Vec<u8>, gs: Vec<Rg>| {
-<<<<<<< HEAD
-        let cx = Cx { code, sym: s.value, stk: 64, rk: RK { sh: Sh::Int(8, u64::MAX), at: RM::One(8), slots: 2, z: 0 }, en: ENDS, gs };
-        segment(&mx, b, &cx, &vec![entry()], 0).map(|(a, t)| (a.ns.len(), pt_pub_x(&a, &vec![fl.clone()], &fl, &mut vec![], false, &t)))
-=======
         segment(&cx_of(&mx, inst, &vec![0], code, s.value, 2, gs), &vec![entry()], 0).map(|(a, t)| (a.ns.len(), pt_pub_x(0, &a, &vec![fl.clone()], &fl, &mut vec![], false, &t)))
->>>>>>> origin/phase-x86-tvcall
     };
     let g = Rg { arg: 0, p: 7, len: RLen::Reg(6), w: 1, x: false };
     let got = run(code.clone(), vec![g]);

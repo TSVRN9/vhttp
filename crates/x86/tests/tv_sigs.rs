@@ -14,7 +14,7 @@ use x86::tv_cut::Cut;
 use x86::tv_mir::sym_entry;
 use x86::tv_mt::{mt, Mx};
 use x86::tv_entry::entry_of;
-use x86::tv_mx::Cx;
+use x86::tv_run::{no_gh, Cx};
 use x86::tv_seg::segment;
 use x86::tv_step::sym_step;
 use x86::tv_sym::{Rg, MS, SFl};
@@ -110,17 +110,18 @@ fn one(d: &str, img: &x86::elf::Image, syms: &BTreeMap<String, (u64, u64)>, r: &
         let mut a = en.a;
         x86::tv_rom::roms(img, &code, at, &mut en.gs);
         let bad = refused(&code, at, size, &en.gs);
-        let mx = Mx { m: &m, tb: &tb, pol: &pol };
+        let (none, stops, sigs, pbs) = (vec![], vec![0], vec![], vec![]);
+        let mx = Mx { m: &m, tb: &tb, pol: &pol, rows: &none };
         let Some(f) = sym_entry(&m, &tb, i, &mut a, en.args) else { put(4, String::new(), vec![]); continue };
         let mut a3 = Arena { ns: a.ns.clone() };
         let f3 = x86::tv_mt::sf_clone(&f);
         let copy = || en.facts.iter().map(|x| Fact { t: x.t, v: x.v }).collect::<Vec<_>>();
-        let mir = mt(&mx, b, &vec![], &mut a3, &mut copy(), f3, 0, true, 400).is_some();
+        let mir = mt(&mx, i, b, &vec![], &mut a3, &mut copy(), f3, 0, true, 400).is_some();
         let mut m0 = ms(at);
         m0.g = (0..16).map(|k| intern(&mut a, Node::Var(if k == 4 { 3 } else { 4 + k }))).collect();
         let c = Cut { a, m: m0, f, bb: 0, facts: copy(), src: vec![], fl: (0..20).map(|k| k < 4).collect() };
-        let cx = Cx { code, sym: at, stk: 256, rk: en.rk, en: en.ends, gs: en.gs };
-        let got = segment(&mx, b, &cx, &vec![c], 0).is_some();
+        let cx = Cx { code, sym: at, stk: 256, rk: &en.rk, en: &en.ends, gs: en.gs, x: &mx, bi: i, b, stops: &stops, sigs: &sigs, pbs: &pbs, gh: no_gh() };
+        let got = segment(&cx, &vec![c], 0).is_some();
         put(if got { 0 } else if !mir { 3 } else if !bad.is_empty() { 2 } else { 1 }, bad.join(" "), bad);
     }
 }

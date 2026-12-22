@@ -633,7 +633,7 @@ proof fn lemma_cut0(m: MirCrate, r: Row, en: En, c: Cut, a1: Arena)
 }
 
 /// The `n` bytes of an executable segment at `sym`.
-fn code_at(img: &Image, sym: u64, n: u64) -> (r: Option<Vec<u8>>) {
+pub fn code_at(img: &Image, sym: u64, n: u64) -> (r: Option<Vec<u8>>) {
     let mut k: usize = 0;
     while k < img.segs.len()
         decreases img.segs@.len() - k,

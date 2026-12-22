@@ -221,17 +221,7 @@ fn one(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, rs: &Rows, i: usize, 
     let mut m0 = ms(at);
     m0.g = (0..16).map(|k| intern(&mut a, Node::Var(if k == 4 { 3 } else { 4 + k }))).collect();
     let c = Cut { a, m: m0, f, bb: 0, facts: copy(), src: vec![], fl: (0..20).map(|k| k < 4).collect() };
-<<<<<<< HEAD
-    let cx = Cx { code, sym: at, stk: 256, rk: en.rk, en: en.ends, gs: en.gs };
-    if std::env::var("TV_TRACE").ok().and_then(|n| u64::from_str_radix(&n, 16).ok()) == Some(at) {
-        let mut at_ = Arena { ns: c.a.ns.clone() };
-        if let Some(t) = mt(&mx, b, &vec![], &mut at_, &mut copy(), x86::tv_mt::sf_clone(&c.f), 0, true, 400) {
-            leaves(&mut at_, &t, &mut copy(), &mut |a, fs, g| trace(a, fs, &cx, x86::tv_mx::ms_clone(&c.m, at), g));
-        }
-    }
-    if segment(&mx, b, &cx, &vec![c], 0).is_some() { return (9, "accepted".into(), more) }
-=======
-    let cx = Cx { code, sym: at, stk: rs.stk[&at], rk: en.rk, en: &en.ends, gs: en.gs, x: &mx, bi: i, b, stops: &stops, sigs: &sigs, pbs: &pbs, gh: no_gh() };
+    let cx = Cx { code, sym: at, stk: rs.stk[&at], rk: &en.rk, en: &en.ends, gs: en.gs, x: &mx, bi: i, b, stops: &stops, sigs: &sigs, pbs: &pbs, gh: no_gh() };
     // why the machine's runs under the ends of the MIR tree stop, the first reason for each end
     let mut why: Vec<String> = vec![];
     if mir && !loops(b) {
@@ -244,7 +234,6 @@ fn one(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, rs: &Rows, i: usize, 
     }
     let c = vec![c];
     if segment(&cx, &c, 0).is_some() { return (9, "accepted".into(), more) }
->>>>>>> origin/phase-x86-tvcall
     if loops(b) { return (3, "loop, needs the producer's cuts".into(), more) }
     if !mir { return (3, "MIR side".into(), more) }
     if !why.is_empty() { return (4, why.join(", "), more) }
@@ -337,10 +326,6 @@ fn show(a: &Arena, t: usize, d: usize) -> String {
     }
 }
 
-<<<<<<< HEAD
-fn en_n(cx: &Cx) -> u8 { match cx.rk.sh { x86::tv_layout::Sh::Int(n, _) => n, _ => 8 } }
-=======
->>>>>>> origin/phase-x86-tvcall
 
 fn opn(o: Op) -> &'static str {
     match o { Op::Add => "+", Op::Sub => "-", Op::Mul => "*", Op::Mulh => "*hi", Op::And => "&", Op::Or => "|", Op::Xor => "^", Op::Shl => "<<", Op::Shr => ">>", Op::Lt => "<", Op::Slt => "<s", Op::Eq => "==" }

@@ -41,8 +41,9 @@ Findings on the frozen contracts, reported and not edited:
 - `sys` has no row for mprotect, without which a position-independent image cannot become `loaded` (RELRO). The static image
   is therefore linked for fixed addresses and needs none (`docs/x86/runtime.md` §4).
 
-- `abi` says of a `bool` argument that its low byte is 0 or 1. rustc's callees rely on more: LLVM's `zeroext` makes the caller clear bits 8 to 31
-  (`loader::load::dershape::mask64` is `mov eax, edi; neg rax`). The entry relation may promise it once every CALL checks it.
+- `zeroext`: rustc's callees read bits 8 to 31 of a `bool` argument, which the psABI leaves open. `abi_pass::extended` now makes clear bits the caller's
+  obligation, as a clause of `entry_rel`, and so a fact at the callee's entry. `tv_zext::extended_x` is the caller's check: a CALL row that does not pass it is refused.
+  rustc marks only `bool`-like scalars (`Scalar::is_bool`), on x86-64 no `u8`, `u16`, `i8` or `i16`.
 
 ## Order
 
@@ -119,11 +120,6 @@ without a match (1).
 
 **MOVAPS from the image** needs the load base to be a multiple of 16, which `elf::loaded` does not say. A page-aligned base, or the fixed one of
 `cl-x86-rt`'s static image, would give it; it is a premise of the entry state, so it was not added here.
-
-**The one without a match** is `loader`'s `mask64`: `mov eax, edi; neg rax` reads bits 8 to 31 of a `bool` parameter. LLVM lets a
-callee rely on `zeroext` and `signext`: a `bool`, `u8`, `u16`, `i8` or `i16` argument arrives extended to 32 bits. The psABI does not promise it and
-`abi.rs` does not say it, so the checker rightly refuses. To accept such rows `abi.rs` has to state the extension for arguments, and then a CALL has to
-prove it of the ones it passes.
 
 **The flags of the shipped build** (design §8.3): `-Cno-vectorize-loops -Cno-vectorize-slp` in `.cargo/shipped.toml`, with the audit of the
 symbols of `crypto` that change, under binutils 2.47.
