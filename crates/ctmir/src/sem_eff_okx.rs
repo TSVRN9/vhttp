@@ -1028,7 +1028,7 @@ pub fn x_ty_arg(g: &GenericArgs) -> (r: Option<Ty>) ensures r == ty_arg_in(*g) {
     None
 }
 
-fn x_nargs(l: &Leaf) -> (r: usize) ensures r as nat == nargs_of(*l) {
+pub fn x_nargs(l: &Leaf) -> (r: usize) ensures r as nat == nargs_of(*l) {
     match l {
         Leaf::Inhabited | Leaf::ZeroValid | Leaf::Nop => 0,
         Leaf::SizeOf | Leaf::AlignOf | Leaf::Ctpop | Leaf::Cttz | Leaf::Bswap | Leaf::Ctlz | Leaf::Known | Leaf::Load | Leaf::Exit => 1,
