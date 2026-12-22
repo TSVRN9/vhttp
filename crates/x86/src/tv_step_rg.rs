@@ -415,7 +415,7 @@ pub proof fn lemma_rg_bytes(lay: Layout, s0: MState, s: MState, g: Rg, at: u64, 
 
 /// Some region of `gs` holds the access.
 #[verifier::spinoff_prover]
-fn in_rgs(a: &Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, at: usize, n: u8) -> (r: bool)
+pub fn in_rgs(a: &Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, at: usize, n: u8) -> (r: bool)
     requires a.wf(), a.has(at), facts_in(a.ns@, fs@), n_ok(n),
     ensures r ==> forall|q: Rho, lay: Layout, s0: MState, s: MState|
         #![trigger pin(q, lay, s0), mem_rel(lay, s0, s), val(a.ns@, q, at)]
@@ -451,7 +451,7 @@ fn in_rgs(a: &Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, at: usize, n: u8) -> (r: bool
 }
 
 /// An access of at most eight bytes is a word.
-proof fn lemma_le_word(m: Map<u64, u8>, a: u64, n: u8)
+pub proof fn lemma_le_word(m: Map<u64, u8>, a: u64, n: u8)
     requires n_ok(n),
     ensures le_bytes(m, a, n as nat) <= u64::MAX,
 {

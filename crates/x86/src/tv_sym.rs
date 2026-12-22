@@ -229,7 +229,7 @@ pub open spec fn own(lay: Layout, a: u64) -> bool { lay.rsp - lay.stk <= a < lay
 
 /// What of the stack and the memory never changes from the entry state `s0` on. The bytes off the stack are `mem_now`'s.
 pub open spec fn mem_rel(lay: Layout, s0: MState, s: MState) -> bool {
-    &&& lay.stk <= lay.rsp && lay.rsp + 8 <= u64::MAX
+    &&& lay.stk <= lay.rsp && lay.rsp + 8 <= u64::MAX && lay.rsp % 16 == 8
     &&& writable(s0, (lay.rsp - lay.stk) as u64, lay.stk as nat)
     &&& forall|a: u64| lay.rsp - lay.stk <= a < lay.rsp + 8 ==> #[trigger] s0.mem.dom().contains(a)
     &&& lay.ret == le_bytes(s0.mem, lay.rsp, 8)

@@ -164,14 +164,14 @@ fn e_bin(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv): Gh
     let ghost a0 = *a;
     let cop = match x_core_bin(op) { Some(c) => c, None => return None };
     let (o, p) = match x_int_ops(m, tb, b, a, f, x, y) { Some(v) => v, None => return None };
-    if matches!(cop, BinOp::Div | BinOp::Rem) { return None; }
+    let div = matches!(cop, BinOp::Div | BinOp::Rem);
     let shift = matches!(cop, BinOp::Shl | BinOp::Shr);
     let ghost a1 = *a;
     let y1 = tr(a, o.w, p.raw);
     let ghost a2 = *a;
     proof { lemma_ext(a1, a2); }
     let t = match t_binop(a, &cop, &o.it, o.w, o.low, y1) { Some(t) => t, None => return None };
-    let ev = if shift { Some(SE { k: EK::Shamt, a: p.raw, b: p.raw }) } else { None };
+    let ev = if shift { Some(SE { k: EK::Shamt, a: p.raw, b: p.raw }) } else if div { Some(SE { k: EK::Div, a: o.raw, b: p.raw }) } else { None };
     proof {
         lemma_ext(a1, *a);
         lemma_ext(a2, *a);
