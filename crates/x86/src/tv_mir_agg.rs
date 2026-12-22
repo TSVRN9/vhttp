@@ -219,7 +219,7 @@ fn zeros_sv(n: u64) -> (r: SV)
 }
 
 /// The array of the ints `ts`.
-fn arr_of(a: &mut Arena, ts: &Vec<usize>) -> (r: SV)
+pub fn arr_of(a: &mut Arena, ts: &Vec<usize>) -> (r: SV)
     requires old(a).wf(), forall|i: int| 0 <= i < ts@.len() ==> old(a).has(#[trigger] ts@[i]),
     ensures
         final(a).wf(), ext(*old(a), *final(a)), sv_in(final(a).ns@, r),

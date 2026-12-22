@@ -72,6 +72,8 @@ pub mod tv_call;
 pub mod tv_area;
 pub mod tv_args;
 pub mod tv_callee;
+pub mod tv_wrote;
+pub mod tv_fits;
 pub mod tv_lows;
 pub mod tv_mem;
 pub mod tv_shape;

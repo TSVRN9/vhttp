@@ -284,7 +284,7 @@ proof fn lemma_stk_ok(lay: Layout, s0: MState, s: MState, off: u64, n: u8)
 }
 
 /// `rsp0 + c` is `rsp0 - off` for the offset `off == 0 - c`.
-proof fn lemma_neg(rsp: u64, c: u64, off: u64)
+pub proof fn lemma_neg(rsp: u64, c: u64, off: u64)
     requires off == wrap(-(c as int)), off <= rsp,
     ensures wrap(rsp + c) == rsp - off, c != 0 ==> wrap(-(off as int)) == c,
 {

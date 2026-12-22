@@ -24,6 +24,9 @@ use x86::tv_step::{sym_step, Go};
 use x86::tv_sym::{Rg, MS, SFl, SV};
 use x86::tv_term::{intern, Arena, Fact, Node, Op};
 
+/// A ghost argument, of which nothing is left in a plain build.
+fn proof_off<T>() -> vstd::prelude::Ghost<T> { vstd::prelude::Ghost::assume_new() }
+
 fn arena() -> Arena { Arena { ns: (0..20).map(Node::Var).collect() } }
 
 fn ms(pc: u64) -> MS {
@@ -278,8 +281,12 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut V
                 if let Some(s) = s {
                     say(a, &m, format!("same: enters {:#x}", m.pc));
                     let v = x86::tv_call::fresh_var(a).unwrap();
-                    let m2 = x86::tv_call::state_x(a, cx.stk, &m, &s, v);
-                    let Some(cg) = x86::tv_call::result(a, &cx.sigs[k].rk, m2.g[0], m2.g[2]) else { why.push("call: the result".into()); return say(a, &m, "the result".into()) };
+                    let sg = &cx.sigs[k];
+                    let after = x86::tv_wrote::put_all(a, &cx.gs, cx.stk, proof_off(), &m, &sg.gs, &s.ps, v + 16, proof_off())
+                        .and_then(|mw| x86::tv_call::area_x(&sg.rk, &sg.gs, &s.ps, v + 16, &mw.g, proof_off()).map(|p| (mw, p)));
+                    let Some((mw, (ar, r0))) = after else { why.push("call: what the callee wrote".into()); return say(a, &m, "what the callee wrote".into()) };
+                    let m2 = x86::tv_call::state_x(a, cx.stk, &mw, &s, v, r0);
+                    let Some(cg) = x86::tv_call::result(a, &sg.rk, m2.g[0], m2.g[2], ar) else { why.push("call: the result".into()); return say(a, &m, "the result".into()) };
                     let mut fs2: Vec<Fact> = with(0, 0);
                     fs2.pop();
                     let Some(t) = x86::tv_mt::resume(cx.x, cx.bi, cx.b, cx.stops, &c.ks, a, &mut fs2, cg, 400) else { why.push("MIR side after a call".into()); return say(a, &m2, "the MIR run after the call".into()) };
