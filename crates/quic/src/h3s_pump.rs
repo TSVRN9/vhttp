@@ -255,6 +255,26 @@ pub open spec fn x_flush() -> nat {
     0x4_0000 * (B_PUMP as nat + F_CALLS as nat) + F_CALLS as nat * x_fstep()
 }
 
+/// `flush`'s budget over one try, `t` tries left (stated apart for the rlimit): the try's cost is there, and what it
+/// leaves is what the tries after it need.
+proof fn lemma_flush_cost(left: nat, given: nat, t: nat)
+    requires
+        given <= left,
+        t >= 1,
+    ensures
+        x_conn(given) + x_fstep() <= 0x4_0000 * (left + t) + t * x_fstep(),
+        0x4_0000 * ((left - given) as nat + (t - 1) as nat) + (t - 1) as nat * x_fstep() + x_conn(given) + x_fstep()
+            == 0x4_0000 * (left + t) + t * x_fstep(),
+{
+    lemma_conn_cost_values();
+    assert(x_conn(given) == 0x4_0000 * (given + 1));
+    assert((t - 1) as nat * x_fstep() == t * x_fstep() - x_fstep()) by (nonlinear_arith)
+        requires
+            t >= 1,
+    ;
+    assert((t - 1) as nat * x_fstep() >= 0) by (nonlinear_arith);
+}
+
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// Releases request stream `id`, whose entry left the queue, unless h3 still tracks it or has closed (ruling
     /// H34F-R17: a stream's release waits for its entry; `feed_all` released none that had one).
@@ -508,16 +528,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             let given = if rest < allow { rest } else { allow };
             let ghost c1 = self.conn.view();
             let ghost b_in = b.n();
-            proof {
-                lemma_conn_cost_values();
-                assert(F_STEP == 112);
-                assert(given <= left);
-                assert(0x4_0000 * (given as nat + 1) <= 0x4_0000 * (left as nat + (F_CALLS - tries) as nat)) by (nonlinear_arith)
-                    requires given <= left, F_CALLS - tries >= 1;
-                assert(x_conn(given as nat) == 0x4_0000 * (given as nat + 1));
-                assert((F_CALLS - tries) as nat * x_fstep() >= x_fstep()) by (nonlinear_arith)
-                    requires F_CALLS - tries >= 1;
-            }
+            proof { lemma_flush_cost(left as nat, given as nat, (F_CALLS - tries) as nat); }
             let (done, Ghost(noff)) = self.flush_front(given, Tracked(b));
             proof {
                 lemma_pump_kept_trans(self.conn.view(), c1, c_init);
@@ -534,8 +545,6 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 }
                 att = att.push(id);
                 assert(b_in - b.n() <= x_fstep() + x_conn(given as nat));
-                assert((F_CALLS - (tries + 1)) as nat * x_fstep() == (F_CALLS - tries) as nat * x_fstep() - x_fstep()) by (nonlinear_arith)
-                    requires F_CALLS - tries >= 1;
             }
             left = left - given;
             tries = tries + 1;
