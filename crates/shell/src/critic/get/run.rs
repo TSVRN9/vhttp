@@ -69,6 +69,8 @@ pub struct Run {
     pub d3: Seq<u8>,
     pub w3: Seq<u8>,
     pub d4: Seq<u8>,
+    /// The history only up to the last clock read, before which the server sleeps.
+    pub short: bool,
 }
 
 /// The acknowledgment of packet `n` alone, at once.
@@ -134,7 +136,7 @@ pub open spec fn c_get(r: Run) -> SpecOutPacket {
         our_cid(r),
         Seq::empty(),
         0,
-        seq![one(0), SpecFrame::Stream { stream_id: 0, offset: 0, data: r.req, fin: true }],
+        seq![SpecFrame::Ping, SpecFrame::Stream { stream_id: 0, offset: 0, data: r.req, fin: true }],
         0,
     )
 }
@@ -187,7 +189,7 @@ pub open spec fn event(r: Run, i: int) -> Ev {
     } else if i == 12 {
         Ev::Sent { now: r.t3, to: r.from, bytes: r.w3, ok: true }
     } else if i == 13 {
-        Ev::Clock { read: r.t4, now: r.t4, slept: None }
+        Ev::Clock { read: r.t4, now: r.t4, slept: Some(Some(nap(r))) }
     } else if i == 14 {
         Ev::Rand { bytes: r.pool4 }
     } else {
@@ -196,7 +198,22 @@ pub open spec fn event(r: Run, i: int) -> Ev {
 }
 
 pub open spec fn hist(r: Run) -> Seq<Ev> {
-    Seq::new(16, |i: int| event(r, i))
+    Seq::new(if r.short { 13 } else { 16 }, |i: int| event(r, i))
+}
+
+/// The run cut before its last turn.
+pub open spec fn cut(r: Run) -> Run {
+    Run { short: true, ..r }
+}
+
+/// The history has what the first `n` acts are about.
+pub open spec fn within(r: Run, n: nat) -> bool {
+    n <= 13 && (r.short ==> n <= 11)
+}
+
+/// How long the server sleeps at most once the response is out: a millisecond, which no timer of RFC 9002 §6 is shorter than.
+pub open spec fn nap(r: Run) -> u64 {
+    (r.t3 + 1000) as u64
 }
 
 pub open spec fn two(p: SpecOutPacket, q: SpecOutPacket) -> Seq<SpecOutPacket> {
@@ -317,6 +334,8 @@ pub open spec fn tls_good(r: Run) -> bool {
 pub open spec fn events_good(r: Run) -> bool {
     &&& !(r.s1.phase is Complete) && r.s2.phase is Complete
     &&& tls_messages(r.e1, Level::Initial) == r.sh && tls_messages(r.e1, Level::Handshake) == r.fl
+    // no session ticket: the server sends none (`tls::negotiate`)
+    &&& tls_messages(r.e1 + r.e2, Level::OneRtt).len() == 0
     &&& keys_from(r.e1, PacketKind::Handshake) == Some(r.hk)
     &&& keys_from(r.e1 + r.e2, PacketKind::OneRtt) == Some(r.ak)
     &&& peer_params(r.e1) matches Some(b) && peer_params(r.e1 + r.e2) == Some(b) && quic::tp::rfc_transport_params(b, true) == Ok::<SpecTp, u64>(r.tp)
@@ -330,7 +349,7 @@ pub open spec fn ours_wf(r: Run) -> bool {
 
 /// The numbers that must have room: the client's limits for us, and ours for the client.
 pub open spec fn roomy_run(r: Run) -> bool {
-    &&& r.t1 <= r.t2 <= r.t3 <= r.t4
+    &&& r.t1 <= r.t2 <= r.t3 <= r.t4 && r.t3 + 1000 <= u64::MAX
     &&& r.pool1.len() == crate::io::RAND_POOL
     &&& r.p.kind is Initial && r.p.pn < 10 && r.p.dcid.len() == 8 && r.p.scid.len() == 0
     &&& r.p.frames == seq![SpecFrame::Crypto { offset: 0, data: r.ch }]
@@ -344,9 +363,9 @@ pub open spec fn roomy_run(r: Run) -> bool {
     &&& ctrl_preamble().len() + r.resp.len() <= r.tp.initial_max_data
     // ours
     &&& ours_wf(r)
-    &&& r.cfg.params@.initial_max_streams_bidi >= 1
+    &&& r.cfg.params@.initial_max_streams_bidi >= 2
     &&& r.req.len() <= r.cfg.params@.initial_max_stream_data_bidi_remote
-    &&& r.req.len() <= r.cfg.params@.initial_max_data
+    &&& r.req.len() < r.cfg.params@.initial_max_data
 }
 
 /// The request is one the server answers with `resp`.

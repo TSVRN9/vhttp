@@ -173,19 +173,19 @@ pub open spec fn plain_len(f: SpecFrame) -> nat {
         SpecFrame::Ack(_) => 5,
         SpecFrame::Crypto { data, .. } => 2 + wire::varint::rfc_varint_min_len(data.len() as u64) + data.len(),
         SpecFrame::Stream { data, .. } => 2 + wire::varint::rfc_varint_min_len(data.len() as u64) + data.len(),
-        SpecFrame::HandshakeDone => 1,
+        SpecFrame::Ping | SpecFrame::HandshakeDone => 1,
         _ => 4,
     }
 }
 
-/// The frames the good run is made of: one packet acknowledged at once, data from offset 0, HANDSHAKE_DONE, and a close with
+/// The frames the good run is made of: one packet acknowledged at once, data from offset 0, PING, HANDSHAKE_DONE, and a close with
 /// H3_NO_ERROR.
 pub open spec fn is_plain(f: SpecFrame) -> bool {
     match f {
         SpecFrame::Ack(a) => a.largest < 64 && a.delay == 0 && a.first_range == 0 && a.ranges.len() == 0 && a.ecn is None,
         SpecFrame::Crypto { offset, data } => offset == 0 && data.len() < 16384,
         SpecFrame::Stream { stream_id, offset, data, .. } => stream_id < 64 && offset == 0 && data.len() < 16384,
-        SpecFrame::HandshakeDone => true,
+        SpecFrame::Ping | SpecFrame::HandshakeDone => true,
         SpecFrame::ConnectionClose { app, error_code, frame_type, reason } => app && error_code == 0x100 && frame_type == 0 && reason.len() == 0,
         _ => false,
     }

@@ -168,6 +168,7 @@ proof fn lemma_room(r: Run, n: nat)
     requires
         sending(n),
         roomy_run(r),
+        !r.short,
         shapes_good(r),
     ensures
         flight_bytes(hist(r), r.cfg, life(r), upto(r, n), r.from) + 1200 <= cc(hist(r), upto(r, n), r.from).cwnd,
@@ -233,6 +234,7 @@ proof fn lemma_to_client(r: Run, n: nat)
     requires
         sending(n),
         roomy_run(r),
+        !r.short,
     ensures
         cid_for(hist(r), upto(r, n), Seq::empty(), r.from),
 {
@@ -331,6 +333,7 @@ proof fn lemma_acks(r: Run, n: nat)
     requires
         n == 2 || n == 10,
         roomy_run(r),
+        !r.short,
     ensures
         n == 2 ==> was_opened(upto(r, n), PacketKind::Initial, r.p.pn) && opened_time(hist(r), upto(r, n), PacketKind::Initial, r.p.pn) == when(r, n),
         n == 10 ==> was_opened(upto(r, n), PacketKind::OneRtt, 0) && opened_time(hist(r), upto(r, n), PacketKind::OneRtt, 0) == when(r, n),
@@ -702,6 +705,7 @@ proof fn lemma_frames_resp(r: Run)
 
 proof fn lemma_fresh(r: Run)
     requires
+        !r.short,
         r.pool1.len() == crate::io::RAND_POOL,
     ensures
         fresh_fine(hist(r), life(r), 4, o_hello(r)),

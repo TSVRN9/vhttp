@@ -39,7 +39,7 @@ pub open spec fn tls_at(r: Run, n: nat) -> (SpecServerHs, Seq<SpecTlsEvent>, Opt
 
 pub proof fn lemma_tls(r: Run, n: nat)
     requires
-        n <= 13,
+        within(r, n),
         tls_good(r),
     ensures
         tls(hist(r), r.cfg, life(r), upto(r, n)) == tls_at(r, n),
@@ -59,7 +59,7 @@ pub proof fn lemma_tls(r: Run, n: nat)
 /// The handshake is complete from the sixth act on.
 pub proof fn lemma_complete(r: Run, n: nat)
     requires
-        n <= 13,
+        within(r, n),
         tls_good(r),
         events_good(r),
     ensures
@@ -73,7 +73,7 @@ pub proof fn lemma_complete(r: Run, n: nat)
 
 pub proof fn lemma_opened(r: Run, n: nat)
     requires
-        n <= 13,
+        within(r, n),
         r.p.kind is Initial,
     ensures
         forall|i: int| 0 <= i < n ==> #[trigger] upto(r, n)[i] == act(r, i),
@@ -90,7 +90,7 @@ pub proof fn lemma_opened(r: Run, n: nat)
 
 pub proof fn lemma_discarded(r: Run, n: nat)
     requires
-        n <= 13,
+        within(r, n),
         tls_good(r),
         events_good(r),
         r.p.kind is Initial,
@@ -109,7 +109,7 @@ pub proof fn lemma_discarded(r: Run, n: nat)
 /// The keys each kind has.
 pub proof fn lemma_keys(r: Run, n: nat)
     requires
-        n <= 13,
+        within(r, n),
         tls_good(r),
         events_good(r),
     ensures
@@ -125,7 +125,7 @@ pub proof fn lemma_keys(r: Run, n: nat)
 /// The client is at one address, validated once its Handshake packet came.
 pub proof fn lemma_validated(r: Run, n: nat)
     requires
-        n <= 13,
+        within(r, n),
         r.p.kind is Initial,
         r.p.frames.len() == 1,
         r.p.frames[0] is Crypto,
@@ -144,7 +144,7 @@ pub proof fn lemma_validated(r: Run, n: nat)
 
 pub proof fn lemma_unchallenged(r: Run, n: nat)
     requires
-        n <= 13,
+        within(r, n),
     ensures
         forall|i: int, x: Addr, b: bool| 0 <= i < n ==> !#[trigger] challenged(hist(r), upto(r, n), i, x, b),
 {
@@ -159,7 +159,8 @@ pub proof fn lemma_unchallenged(r: Run, n: nat)
 
 pub proof fn lemma_path(r: Run, n: nat)
     requires
-        1 <= n <= 13,
+        1 <= n,
+        within(r, n),
         r.p.kind is Initial,
     ensures
         current_path(hist(r), r.cfg, life(r), upto(r, n)) == r.from,
@@ -179,7 +180,7 @@ pub proof fn lemma_path(r: Run, n: nat)
 /// Nothing was acknowledged, lost or probed, and no new address confirmed: the window is the initial one.
 pub proof fn lemma_window(r: Run, n: nat)
     requires
-        n <= 13,
+        within(r, n),
         r.p.kind is Initial,
         r.p.frames.len() == 1,
         r.p.frames[0] is Crypto,
@@ -205,6 +206,7 @@ pub proof fn lemma_window(r: Run, n: nat)
 pub proof fn lemma_still_open(r: Run, n: nat)
     requires
         n <= 12,
+        within(r, n),
         r.p.frames.len() == 1,
         r.p.frames[0] is Crypto,
         r.p.kind is Initial,
@@ -270,7 +272,7 @@ proof fn lemma_count_le(xs: Seq<Pkt>, k: PacketKind)
 /// Far from any limit of a key or a packet number space.
 pub proof fn lemma_unspent(r: Run, n: nat)
     requires
-        n <= 13,
+        within(r, n),
     ensures
         !spent(hist(r), r.cfg, life(r), upto(r, n)),
         forall|k: PacketKind, g: nat| #[trigger] sealed(upto(r, n), k, g) <= 13,

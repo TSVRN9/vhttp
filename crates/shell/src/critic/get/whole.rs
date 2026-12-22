@@ -6,6 +6,8 @@ use crate::critic::alert::{act_fine, acts_fine, b_params, life_fine, tokens_fine
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::bytes::*;
 #[cfg(verus_keep_ghost)]
+use crate::critic::get::asleep::*;
+#[cfg(verus_keep_ghost)]
 use crate::critic::get::calm::*;
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::folds::*;
@@ -87,6 +89,7 @@ proof fn lemma_in_turn(r: Run, i: nat, b: nat)
 proof fn lemma_one_clock(r: Run)
     requires
         roomy_run(r),
+        !r.short,
     ensures
         one_clock(hist(r)),
 {
@@ -112,11 +115,13 @@ proof fn lemma_clocks_le(h: Seq<Ev>)
 
 /// What each event is.
 proof fn lemma_kinds(r: Run)
+    requires
+        !r.short,
     ensures
         forall|at: int| 0 <= at < 16 && #[trigger] hist(r)[at] is Clock ==> at == 1 || at == 5 || at == 9 || at == 13,
         forall|at: int| 0 <= at < 16 && #[trigger] hist(r)[at] is Recv ==> at == 3 || at == 7 || at == 11 || at == 15,
         forall|at: int| 0 <= at < 16 && #[trigger] hist(r)[at] is Sent ==> at == 4 || at == 8 || at == 12,
-        forall|at: int| 0 <= at < 16 ==> ((#[trigger] hist(r)[at]) matches Ev::Clock { slept, .. } ==> slept is None),
+        forall|at: int| 0 <= at < 16 ==> ((#[trigger] hist(r)[at]) matches Ev::Clock { slept, .. } ==> slept is None || at == 13 && slept == Some(Some(nap(r)))),
 {
     lemma_event(r);
 }
@@ -208,6 +213,8 @@ proof fn lemma_one_act(r: Run, i: nat)
 
 /// The clock reads are in order, and every one after the birth is there.
 proof fn lemma_ticks(r: Run)
+    requires
+        !r.short,
     ensures
         forall|i: int, j: int| 0 <= i < j < 13 ==> ((#[trigger] life(r).acts[i]) matches Act::Tick { at } ==> ((#[trigger] life(r).acts[j]) matches
             Act::Tick { at: b } ==> at < b)),
@@ -234,7 +241,8 @@ proof fn lemma_life_is(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         forall|i: int, j: int| 0 <= i < j < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Tick { at } ==> ((#[trigger] l.acts[j]) matches
             Act::Tick { at: b } ==> at < b)),
         forall|at: int| born(l) < at < h.len() && #[trigger] h[at] is Clock ==> until_tick(l, at) is Some,
-        forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept, .. } ==> slept is None),
+        forall|at: int| 0 <= at < h.len() ==> ((#[trigger] h[at]) matches Ev::Clock { slept: Some(u), .. } ==> (until_tick(l, at) matches Some(a)
+            ==> sleeps_ok(h.take(at), cfg, l, a, u))),
     ensures
         life_fine(h, cfg, l),
 {
@@ -242,6 +250,7 @@ proof fn lemma_life_is(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     reveal(acts_fine);
     reveal(act_fine);
     reveal(life_fine);
+    reveal(sleeps_ok);
 }
 
 proof fn lemma_life(r: Run)
@@ -259,6 +268,8 @@ proof fn lemma_life(r: Run)
     lemma_ticks(r);
     lemma_kinds(r);
     assert(life(r).acts[0] == act(r, 0));
+    lemma_until_one(r, 13, 11);
+    lemma_asleep(r);
     lemma_life_is(hist(r), r.cfg, life(r));
 }
 
@@ -364,6 +375,7 @@ proof fn lemma_named(r: Run, n: nat)
     requires
         n == 3 || n == 7 || n == 11,
         roomy_run(r),
+        !r.short,
     ensures
         in_use(hist(r), r.cfg, life(r), upto(r, n), our_cid(r)),
 {
@@ -395,6 +407,7 @@ proof fn lemma_unretired(g: Seq<Fr>)
 
 proof fn lemma_heading(r: Run, i: nat)
     requires
+        !r.short,
         opening(i),
         bytes_good(r),
     ensures

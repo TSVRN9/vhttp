@@ -31,14 +31,19 @@ pub proof fn lemma_one(n: u64)
     assert(ack_range(x, -1).0 == n && ack_range(x, -1).1 == n);
 }
 
-pub open spec fn good_run(r: Run) -> bool {
+pub open spec fn calm_run(r: Run) -> bool {
     &&& roomy_run(r) && tls_good(r) && events_good(r) && http_good(r)
+}
+
+/// The same of the whole run.
+pub open spec fn good_run(r: Run) -> bool {
+    calm_run(r) && !r.short
 }
 
 /// The chunks of the request's stream.
 pub proof fn lemma_req_bytes(r: Run, n: nat)
     requires
-        n <= 13,
+        within(r, n),
         roomy_run(r),
     ensures
         n >= 9 ==> bytes_in(frames_in(hist(r), upto(r, n)), 0) == r.req,
@@ -58,7 +63,7 @@ pub proof fn lemma_req_bytes(r: Run, n: nat)
 
 pub proof fn lemma_read(r: Run, n: nat)
     requires
-        n <= 13,
+        within(r, n),
         roomy_run(r),
     ensures
         forall|id: u64| #[trigger] h3_read(upto(r, n), id) == if n >= 10 && id == 0 { (r.req.len(), true) } else { (0, false) },
@@ -80,7 +85,7 @@ pub proof fn lemma_read(r: Run, n: nat)
 
 proof fn lemma_read_ids(r: Run, n: nat)
     requires
-        n <= 13,
+        within(r, n),
     ensures
         read_ids(upto(r, n)).contains(0) == (n >= 10),
     decreases n,
@@ -106,7 +111,8 @@ proof fn lemma_req_calm(r: Run, t: h3::api_spec::h3_refused::RfcH3Trace, c: u64)
 
 proof fn lemma_seen(r: Run, n: nat)
     requires
-        10 <= n <= 13,
+        10 <= n,
+        within(r, n),
         roomy_run(r),
     ensures
         h3_seen(hist(r), life(r), upto(r, n)).req[0] == r.req,
@@ -118,7 +124,7 @@ proof fn lemma_seen(r: Run, n: nat)
 /// Nor does the client touch a critical stream.
 proof fn lemma_uncritical(r: Run, n: nat)
     requires
-        n <= 13,
+        within(r, n),
         roomy_run(r),
     ensures
         forall|id: u64| !#[trigger] reset_by(frames_in(hist(r), upto(r, n)), id),
@@ -134,8 +140,8 @@ proof fn lemma_uncritical(r: Run, n: nat)
 /// No HTTP/3 error.
 proof fn lemma_h3_calm(r: Run, n: nat, c: u64)
     requires
-        n <= 13,
-        good_run(r),
+        within(r, n),
+        calm_run(r),
     ensures
         !broken(hist(r), r.cfg, life(r), upto(r, n), true, c),
 {
@@ -174,7 +180,7 @@ proof fn lemma_no_streams(fs: Seq<Fr>)
 }
 
 /// What was received before the request holds no stream data.
-proof fn lemma_no_data(r: Run)
+pub proof fn lemma_no_data(r: Run)
     requires
         roomy_run(r),
     ensures
@@ -188,7 +194,7 @@ proof fn lemma_no_data(r: Run)
     lemma_no_streams(g);
 }
 
-proof fn lemma_limits(fs: Seq<Fr>, id: u64, m: u64)
+pub proof fn lemma_limits(fs: Seq<Fr>, id: u64, m: u64)
     ensures
         max_data(fs, m) >= m,
         max_stream_data(fs, id, m) >= m,
@@ -226,7 +232,7 @@ proof fn lemma_req_fine(r: Run, no_id: bool, c: u64)
 /// Packet `i` of the client's breaks no rule.
 proof fn lemma_act_calm(r: Run, n: nat, i: int, c: u64)
     requires
-        n <= 13,
+        within(r, n),
         roomy_run(r),
     ensures
         !act_broken(hist(r), r.cfg, upto(r, n), i, c),
@@ -265,8 +271,8 @@ proof fn lemma_act_calm(r: Run, n: nat, i: int, c: u64)
 
 proof fn lemma_quic_calm(r: Run, n: nat, c: u64)
     requires
-        n <= 13,
-        good_run(r),
+        within(r, n),
+        calm_run(r),
     ensures
         !broken(hist(r), r.cfg, life(r), upto(r, n), false, c),
 {
@@ -285,7 +291,8 @@ proof fn lemma_quic_calm(r: Run, n: nat, c: u64)
 pub proof fn lemma_calm(r: Run, n: nat)
     requires
         n <= 12,
-        good_run(r),
+        within(r, n),
+        calm_run(r),
     ensures
         !ending(hist(r), r.cfg, life(r), upto(r, n)),
         !must_close(hist(r), r.cfg, life(r), upto(r, n)),

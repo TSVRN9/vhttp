@@ -74,6 +74,19 @@ proof fn lemma_taken_bit(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: 
     reveal(phase_bit);
 }
 
+/// Keys that open a packet are of its Key Phase.
+proof fn lemma_wrong_phase(d: Seq<u8>, key: SpecKeyPair, x: Option<SpecKeyPair>, p: SpecPlain)
+    requires
+        holds(d, key, p),
+        p.kind is OneRtt,
+        x is Some ==> x->0.rx.hp == key.rx.hp && phase_bit(d.skip(0), x->0.rx.hp),
+    ensures
+        x is None,
+{
+    assert(d.skip(0) =~= d);
+    lemma_clear_bit(d, key, p);
+}
+
 /// A key of `k` other than the first opens nothing of `d`: there is none, or the packet's Key Phase bit is not its.
 proof fn lemma_no_other_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g: nat, d: Seq<u8>, key: SpecKeyPair, p: SpecPlain)
     requires
@@ -86,8 +99,7 @@ proof fn lemma_no_other_gen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, g
 {
     if p.kind is OneRtt && g == 1 && keys_of(h, cfg, l, a, p.kind, g) is Some {
         lemma_same_hp(h, cfg, l, a, g);
-        assert(d.skip(0) =~= d);
-        lemma_clear_bit(d, key, p);
+        lemma_wrong_phase(d, key, keys_of(h, cfg, l, a, PacketKind::OneRtt, g), p);
     }
 }
 
@@ -117,6 +129,30 @@ pub open spec fn taken_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: 
     all_opened(h, cfg, l, a, b, at) && errors_seen(h, cfg, l, a, b, at)
 }
 
+/// Every packet the statement would have of `d` is the one it holds.
+proof fn lemma_one_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, d: Seq<u8>, key: SpecKeyPair, p: SpecPlain, off: nat, g: nat, q: SpecPlain)
+    requires
+        ev_data(h[at]) == d,
+        holds(d, key, p),
+        keys_of(h, cfg, l, a, p.kind, 0) == Some(key),
+        gen_got(a) == 0 && gen_sent(a) == 0,
+        forall|k: PacketKind| (#[trigger] largest_opened(a, k)) matches Some(n) ==> n < 10,
+        taken_ok(h, cfg, l, a, at, off, g, a.len(), q),
+        tries_gen(h, cfg, l, a, q.kind, g),
+    ensures
+        unprotected(h, cfg, l, a, d, off, q.kind, g, largest_opened(a, q.kind)) matches Ok((x, _)) && (x is Some ==> x == Some(p)),
+{
+    lemma_holds_header(d, key, p);
+    lemma_one_packet(d, off);
+    if q.kind == p.kind {
+        if p.kind is OneRtt {
+            lemma_taken_bit(h, cfg, l, a, at, g, a.len(), q);
+        }
+        lemma_no_other_gen(h, cfg, l, a, g, d, key, p);
+    }
+    lemma_opens_or_not(h, cfg, l, a, d, q.kind, g, largest_opened(a, q.kind), key, p);
+}
+
 proof fn lemma_taken_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, d: Seq<u8>, key: SpecKeyPair, p: SpecPlain)
     requires
         ev_data(h[at]) == d,
@@ -128,7 +164,6 @@ proof fn lemma_taken_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Se
     ensures
         taken_up(h, cfg, l, a, b, at),
 {
-    lemma_holds_header(d, key, p);
     assert forall|off: nat, g: nat, q: SpecPlain| #[trigger] taken_ok(h, cfg, l, a, at, off, g, a.len(), q) && tries_gen(h, cfg, l, a, q.kind, g) implies unprotected(
         h,
         cfg,
@@ -140,14 +175,7 @@ proof fn lemma_taken_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Se
         g,
         largest_opened(a, q.kind),
     ) matches Ok((x, _)) && (x is Some ==> x == Some(p)) by {
-        lemma_one_packet(d, off);
-        if q.kind == p.kind {
-            if p.kind is OneRtt {
-                lemma_taken_bit(h, cfg, l, a, at, g, a.len(), q);
-            }
-            lemma_no_other_gen(h, cfg, l, a, g, d, key, p);
-        }
-        lemma_opens_or_not(h, cfg, l, a, d, q.kind, g, largest_opened(a, q.kind), key, p);
+        lemma_one_taken(h, cfg, l, a, at, d, key, p, off, g, q);
     }
     assert(a.take(a.len() as int) =~= a);
     reveal(taken_up);
@@ -193,6 +221,8 @@ pub proof fn lemma_largest(r: Run, n: nat)
 
 /// Which clock read each event is after.
 pub proof fn lemma_turns(r: Run)
+    requires
+        !r.short,
     ensures
         tick_of(hist(r), 2) == 1 && tick_of(hist(r), 3) == 1 && tick_of(hist(r), 4) == 1,
         tick_of(hist(r), 5) == 5 && tick_of(hist(r), 6) == 5 && tick_of(hist(r), 7) == 5 && tick_of(hist(r), 8) == 5,
@@ -368,6 +398,7 @@ proof fn lemma_fed(r: Run, n: nat)
     requires
         n == 1 || n == 5,
         roomy_run(r),
+        !r.short,
     ensures
         n == 1 ==> tls_fed(upto(r, n), Level::Initial) == 0 && in_order_of(crypto_chunks(frames_in(hist(r), upto(r, n)), PacketKind::Initial)) == r.ch,
         n == 5 ==> tls_fed(upto(r, n), Level::Handshake) == 0 && in_order_of(crypto_chunks(frames_in(hist(r), upto(r, n)), PacketKind::Handshake))
@@ -424,6 +455,7 @@ pub proof fn lemma_read_act(r: Run)
 pub proof fn lemma_tick_act(r: Run, n: nat)
     requires
         n == 3 || n == 7 || n == 11,
+        !r.short,
     ensures
         act_fine(hist(r), r.cfg, life(r), upto(r, n), act(r, n as int)),
 {

@@ -573,6 +573,7 @@ mod crates/quictls/src/qsg/mod.rs pub settle ;
 mod crates/quictls/src/qsg/mod.rs pub steps ;
 mod crates/quictls/src/qsg/mod.rs pub tls_step ;
 mod crates/quictls/src/qsg/mod.rs pub tls_tp ;
+mod crates/shell/src/critic/get/mod.rs pub asleep ;
 mod crates/shell/src/critic/get/mod.rs pub built ;
 mod crates/shell/src/critic/get/mod.rs pub bytes ;
 mod crates/shell/src/critic/get/mod.rs pub calm ;

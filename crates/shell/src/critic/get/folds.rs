@@ -99,14 +99,14 @@ pub open spec fn packets(r: Run, n: nat) -> Seq<Pkt> {
 
 pub proof fn lemma_event(r: Run)
     ensures
-        hist(r).len() == 16,
-        forall|i: int| 0 <= i < 16 ==> #[trigger] hist(r)[i] == event(r, i),
+        hist(r).len() == if r.short { 13 } else { 16int },
+        forall|i: int| 0 <= i < hist(r).len() ==> #[trigger] hist(r)[i] == event(r, i),
 {
 }
 
 pub proof fn lemma_when(r: Run, n: nat)
     requires
-        n <= 13,
+        within(r, n),
     ensures
         time_of(hist(r), upto(r, n)) == when(r, n),
         last_tick(upto(r, n)) == tick_at(n),
@@ -150,7 +150,7 @@ proof fn lemma_frs_two(k: PacketKind, pn: u64, now: u64, r: Run, fs: Seq<SpecFra
 
 pub proof fn lemma_got(r: Run, n: nat)
     requires
-        n <= 13,
+        within(r, n),
         r.p.kind is Initial,
         r.p.frames.len() == 1,
     ensures
@@ -194,7 +194,7 @@ pub proof fn lemma_of_two(now: u64, to: Addr, p: SpecOutPacket, q: SpecOutPacket
 
 pub proof fn lemma_sent(r: Run, n: nat)
     requires
-        n <= 13,
+        within(r, n),
     ensures
         frames_out(hist(r), upto(r, n)) == sent(r, n),
     decreases n,
@@ -220,7 +220,7 @@ pub proof fn lemma_sent(r: Run, n: nat)
 
 pub proof fn lemma_packets(r: Run, n: nat)
     requires
-        n <= 13,
+        within(r, n),
     ensures
         pkts(hist(r), upto(r, n)) == packets(r, n),
     decreases n,

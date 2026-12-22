@@ -119,6 +119,7 @@ proof fn lemma_permitted(k: PacketKind, f: SpecFrame)
 proof fn lemma_client_shapes(r: Run)
     requires
         roomy_run(r),
+        !r.short,
         sized(r),
     ensures
         protect_ok(c_fin(r)) && protect_ok(c_get(r)) && protect_ok(c_close(r)),
@@ -134,6 +135,7 @@ proof fn lemma_client_shapes(r: Run)
 proof fn lemma_late_shapes(r: Run)
     requires
         roomy_run(r),
+        !r.short,
         sized(r),
     ensures
         protect_ok(o_done(r)) && protect_ok(o_resp(r)),
@@ -148,6 +150,7 @@ proof fn lemma_late_shapes(r: Run)
 proof fn lemma_flight_shapes(r: Run)
     requires
         roomy_run(r),
+        !r.short,
         sized(r),
     ensures
         protect_ok(o_hello(r)) && protect_ok(o_flight(r)),
@@ -162,6 +165,7 @@ proof fn lemma_flight_shapes(r: Run)
 proof fn lemma_all_plain(r: Run)
     requires
         roomy_run(r),
+        !r.short,
         sized(r),
         ctrl_preamble().len() <= 100,
     ensures
@@ -196,6 +200,7 @@ proof fn lemma_first(r: Run)
 proof fn lemma_shapes(r: Run)
     requires
         roomy_run(r),
+        !r.short,
         sized(r),
     ensures
         shapes_good(r),
@@ -257,6 +262,7 @@ proof fn lemma_one_datagram(r: Run, d: Seq<u8>, q: SpecOutPacket, key: quic::aea
 proof fn lemma_client_bytes(r: Run)
     requires
         roomy_run(r),
+        !r.short,
         sized(r),
         wired_up(r),
     ensures
