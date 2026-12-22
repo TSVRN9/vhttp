@@ -282,6 +282,17 @@ expect_pass "check-quotes" "$root/scripts/check-quotes.sh" "$tmp/quotes/crates"
 sed -i 's/integers are encoded/integers are NEVER encoded/' "$tmp/quotes/crates/demo/src/lib.rs"
 expect_fail "check-quotes: altered quote" "quote not in section" "$root/scripts/check-quotes.sh" "$tmp/quotes/crates"
 
+# aud-s1: a substring that says nothing, an edge inside a word, a keyword's clause cut short, and a short code line quoted in part
+qdemo() {  # qdemo <name> <message> <section of RFC 9000> <quote>
+    fresh quotes
+    printf '//= https://www.rfc-editor.org/rfc/rfc9000#%s\n//# %s\npub const Y: u8 = 0;\n' "$3" "$4" >> "$tmp/quotes/crates/demo/src/lib.rs"
+    expect_fail "check-quotes: $1" "$2" "$root/scripts/check-quotes.sh" "$tmp/quotes/crates"
+}
+qdemo "a bare MUST" "under 5 words" section-17.4 "MUST"
+qdemo "a quote cut inside a word" "inside a word" section-17.4 "ndpoint that does not support this feature MUST disable it,"
+qdemo "a MUST quoted without its rule" "stops before its clause ends" section-17.4 "endpoint that does not support this feature MUST"
+qdemo "part of a pseudocode line" "not whole lines" appendix-A.3 "largest_pn + 1"
+
 fresh quotes
 sed -i 's|^//= https|//=https|' "$tmp/quotes/crates/demo/src/lib.rs"
 expect_fail "check-quotes: quote without a recognised citation" "not preceded by a recognised" "$root/scripts/check-quotes.sh" "$tmp/quotes/crates"
@@ -1189,7 +1200,7 @@ expect_fail "rlimit-ceilings: no main" "cannot resolve the merge-base" rceil rc1
 
 # citation gate (tools/citations.py, C1): the fixture crate has a predicate, a code-mapping spec fn and two close-code fns, each cited
 # and (the close fns) named by a mutant row. cite: a predicate, a close-code fn and a mapping fn each with its citation stripped
-# (also keeping only a `///` doc line, or a `//=` without a `//#` quote); a blank line between citation and fn; no crates/; no
+# (also keeping only a `///` doc line, or a `//=` without a `//#` quote, with an exception or a quote of no rule); a blank line between citation and fn; no crates/; no
 # codes.rs; no predicate; no close-code fn. closes: a close-code fn with no row; a row naming it only in the origin column;
 # an empty or missing tsv.
 cfresh() { rm -rf "${tmp:?}/cit"; cp -r "$fx/citations" "$tmp/cit"; }
@@ -1211,6 +1222,10 @@ cfresh; strip_cite '^pub fn demo_map'
 expect_fail "citations: a second close-code fn without a citation" "demo_map has no" cite
 cfresh; sed -i '/^\/\/# /d' "$cit"
 expect_fail "citations: citation lines without a quote" "has no" cite
+cfresh; sed -i 's|^\(//= https://.*\)|\1\n//= type=exception\n//= reason=Client-only.|' "$cit"
+expect_fail "citations: an exception is no citation of the rule" "allowed_demo_err has no" cite
+cfresh; sed -i 's|^//# An endpoint MUST.*|//# This document defines the fields of|; s|^//# TRANSPORT_PARAMETER_ERROR.|//# a packet.|' "$cit"
+expect_fail "citations: a quote that states no rule" "allowed_demo_err has no" cite
 cfresh; sed -i 's|^/// A parameter the RFC rejects.|\n/// A parameter the RFC rejects.|' "$cit"
 expect_fail "citations: a blank line between the citation and the predicate" "allowed_demo_err has no" cite
 cfresh; strip_cite '^pub open spec fn allowed_demo_err_from'

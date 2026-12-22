@@ -32,7 +32,8 @@ The gates accept both predicate forms.
 ## RFC annotations
 
 A citation sits beside the spec fn, ensures or branch that carries the requirement: the section's URL, then the RFC's own words.
-`check-quotes.sh` checks the words. Quote the whole sentence that holds the MUST.
+`check-quotes.sh` checks the words, and refuses a quote that stops before its clause ends or has under 5 words (whole lines of code or a
+table apart). Quote the whole sentence that holds the MUST.
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-17.4
     //# An
