@@ -10,8 +10,7 @@ statement about a state nobody can look at. What is not proved is listed honestl
 ### A1. Medium: `lemma_power` forgets the committed state, so it allows an old value (T1 of `txn.md` again)
 
 `left_by(h, init, s)` is `exists es, now: in_flight(es) && crash_consistent(h + es, init, now, s)`. `now` is any map. `crash_consistent` names the
-committed state for one reason: without it, two overlapping transactions that only write may be put in either order. Run (from the definitions, not a machine-checked
-counterexample):
+committed state for one reason: without it, two overlapping transactions that only write may be put in either order. Run:
 
     t1, t2 begin.  t1: x = 1.  t2: x = 2.  commit(t1), commit(t2): both Ok, both synced.  state() is {x: 2}. Nobody reads x.
     t3 writes y; the power fails inside its commit.
@@ -19,6 +18,9 @@ counterexample):
 `lemma_power` allows `{x: 1}` afterwards: take the order `t2, t1` and `now = {x: 1}`. `lemma_kept` does not exclude it: both transactions are "in"
 the state. `db::lemma_power_in_call` excludes it, since it names `a.state()` and `b.state()`. The code is right; the statement for
 threads is weaker than the one for a single caller.
+
+Checked with Verus in a scratch copy of `past.rs`, for the history `h` of the first line (both begin, both write, both commit, `Sync`):
+`strictly_serializable(h, {}, {x: 2})`, `synced(h, t1)`, `synced(h, t2)` and `left_by(h, {}, {x: 1})` all hold.
 
 Do: keep the committed state in the log (`Step::Said(e, state)`, or `Went(set, now)`), and in `left_by` let `now` be the state before the call or after it.
 
