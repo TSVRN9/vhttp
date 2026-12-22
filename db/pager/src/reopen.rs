@@ -883,6 +883,9 @@ proof fn lemma_smaller(rs: Records, n: u64, c: nat)
     ensures
         0 <= root_pages(rs[0], n as int) <= page_count(c as int),
 {
+    let f = root_size(rs[0]) - 1 - n;
+    lemma_more_room(f, c as int);
+    assert(0 <= page_count(f));
 }
 
 proof fn lemma_rooted_held(rs: Records, a: Maps, t: Pgs, n: int, len: int)

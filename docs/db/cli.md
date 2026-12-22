@@ -9,6 +9,8 @@ The SQL is that of `query/semantics.md`; statements end with a semicolon.
   transaction, about 250 changed pages a MiB. `--grow-mib N` adds room for pages when a commit has said `Full`.
 - `--mode list|quote|table`: `list` is the `sqlite3` shell's default (`|` between values, NULL as nothing), `quote` writes SQL literals, `table`
   has names and is the default at a terminal.
+- `--check`: read every page in use before anything else, and refuse the file if one is damaged. Without it a damaged page is an error when a statement reads it, and opening takes the time
+  the log needs, not the file. That is the default because the shell makes its files itself.
 - `--stats` or `.stats on`: after each statement its time and the calls on the device, by part of the file.
 - `.conn N`: another connection, with a transaction of its own, so conflicts can be tried by hand. `.open` closes and opens again, which
   is what an `Io` error asks for.

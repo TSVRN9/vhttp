@@ -17,6 +17,11 @@ exactly when and that nothing changed. A verified caller loses nothing: everythi
 
 `abort` also works after the device failed. `create` and `open` ask only that nobody else uses the device. `open` is
 `db::open`: it checks the whole file, and gives the device back on failure.
+
+`open_own` is `db::open_known`, in a time that does not grow with the file. The caller vouches that `create` made the file and only this program changed it since; Rust does not check that.
+What is noticed all the same, when a page or a table is read: a checksum that is wrong, and a version that is not the one its table says. Then the call says `Read` or `Corrupt`.
+Not noticed: damage to what nobody reads, until somebody does; a file forged with good checksums. That old blocks are refused is tested (`db-stress --lies`), and proved only of single
+ones (`disk/design.md`). `Sql::open` is this one, because it always asked for the same; `Sql::open_checked` reads every page first. `Database::open` asks for nothing, so it stays the one that checks.
 `Database::theorem` is `db::theorem` without a precondition to check: any handle that is `whole()` has it.
 
 Decisions:
