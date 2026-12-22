@@ -85,6 +85,8 @@ pub mod tv_mx;
 pub mod tv_mir_val;
 pub mod tv_mir_wide;
 pub mod tv_wide;
+pub mod tv_wide_mul;
+pub mod tv_wide_sh;
 pub mod tv_xmm;
 pub mod tv_rule_carry;
 pub mod tv_div_term;

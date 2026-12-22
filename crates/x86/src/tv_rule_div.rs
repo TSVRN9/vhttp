@@ -491,7 +491,8 @@ fn r_cut(a: &Arena, i: usize, s: u64) -> (r: Option<Rw>)
         let r = div_by(a, i, crate::tv_bits::pow2_x(s));
         proof {
             vstd::arithmetic::power2::lemma_pow2_pos(s as nat);
-            if let Some(w) = r {
+            if r is Some {
+                let w = r->Some_0;
                 assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, w) == op_val(Op::Shr, val(a.ns@, q, i), s) by { crate::tv_step_rot::lemma_shr_val(val(a.ns@, q, i), s); }
             }
         }
