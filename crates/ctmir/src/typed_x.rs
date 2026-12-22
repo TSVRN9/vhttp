@@ -548,32 +548,60 @@ fn x_succs(t: &TerminatorKind, r: &Vec<bool>, ats: &Vec<Vec<bool>>, out: &Vec<bo
     }
 }
 
+/// Statement `s` meets the rules from `out`, which then marks what it leaves initialized.
+fn x_stmt_t(m: &MirCrate, tb: &Tabs, b: &Body, s: &Statement, out: &mut Vec<bool>) -> (ok: bool)
+    requires tabs_ok(*m, *tb), old(out)@.len() == b.locals@.len(),
+    ensures final(out)@.len() == b.locals@.len(), ok ==> stmt_t(*m, *b, marks(old(out)@), *s)
+        && marks(final(out)@) == match s.kind { StatementKind::Assign(p, _) => ini_put(marks(old(out)@), p), _ => marks(old(out)@) },
+{
+    hide(rv_t);
+    hide(marks);
+    hide(tabs_ok);
+    if let StatementKind::Assign(p, rv) = &s.kind {
+        let t = match x_dest_t(m, tb, b, p) { Some(t) => t, None => return false };
+        if !x_rv_t(m, tb, b, out, rv, t) { return false; }
+        x_put(out, p);
+    }
+    true
+}
+
+/// A block's statements meet the rules from `ini`; the locals initialized after them.
+fn x_stmts_t(m: &MirCrate, tb: &Tabs, b: &Body, ss: &Vec<Statement>, ini: &Vec<bool>) -> (r: Option<Vec<bool>>)
+    requires tabs_ok(*m, *tb), ini@.len() == b.locals@.len(),
+    ensures r matches Some(out) ==> out@.len() == b.locals@.len() && marks(out@) == ini_after(marks(ini@), ss@, ss@.len())
+        && forall|i: int| 0 <= i < ss@.len() ==> stmt_t(*m, *b, ini_after(marks(ini@), ss@, i as nat), #[trigger] ss@[i]),
+{
+    hide(stmt_t);
+    hide(marks);
+    hide(tabs_ok);
+    let mut out = ini.clone();
+    proof { assert(out@ =~= ini@); }
+    let mut n: usize = 0;
+    while n < ss.len()
+        invariant
+            n <= ss@.len(), tabs_ok(*m, *tb), out@.len() == b.locals@.len(), marks(out@) == ini_after(marks(ini@), ss@, n as nat),
+            forall|i: int| 0 <= i < n ==> stmt_t(*m, *b, ini_after(marks(ini@), ss@, i as nat), #[trigger] ss@[i]),
+        decreases ss.len() - n,
+    {
+        if !x_stmt_t(m, tb, b, &ss[n], &mut out) { return None; }
+        n += 1;
+    }
+    Some(out)
+}
+
 fn x_block_t(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, blk: &BasicBlock, r: &Vec<bool>, ats: &Vec<Vec<bool>>, ini: &Vec<bool>) -> (ok: bool)
     requires tabs_ok(*m, *tb), ini@.len() == b.locals@.len(), b.locals@.len() > 0,
     ensures ok ==> block_t(*m, cpol(*pol), *b, *blk, marks(ini@), at_of(ats@)) && succs_in(blk.terminator.kind, marks(r@)),
 {
-    hide(rv_t);
+    hide(stmt_t);
     hide(term_t);
     hide(succs_ini);
     hide(succs_in);
     hide(at_of);
-    let mut out = ini.clone();
-    proof { assert(out@ =~= ini@); }
-    let mut n: usize = 0;
-    while n < blk.statements.len()
-        invariant
-            n <= blk.statements@.len(), tabs_ok(*m, *tb), out@.len() == b.locals@.len(),
-            marks(out@) == ini_after(marks(ini@), blk.statements@, n as nat),
-            forall|i: int| 0 <= i < n ==> stmt_t(*m, *b, ini_after(marks(ini@), blk.statements@, i as nat), #[trigger] blk.statements@[i]),
-        decreases blk.statements.len() - n,
-    {
-        if let StatementKind::Assign(p, rv) = &blk.statements[n].kind {
-            let t = match x_dest_t(m, tb, b, p) { Some(t) => t, None => return false };
-            if !x_rv_t(m, tb, b, &out, rv, t) { return false; }
-            x_put(&mut out, p);
-        }
-        n += 1;
-    }
+    hide(marks);
+    hide(tabs_ok);
+    hide(ini_after);
+    let mut out = match x_stmts_t(m, tb, b, &blk.statements, ini) { Some(o) => o, None => return false };
     let t = &blk.terminator.kind;
     if !x_term_t(m, tb, pol, b, &out, t) { return false; }
     if let TerminatorKind::Call { destination, .. } = t {
@@ -605,8 +633,7 @@ fn x_entry(m: &MirCrate, tb: &Tabs, b: &Body) -> (r: Vec<bool>)
 pub open spec fn body_x(m: MirCrate, pol: CallPolicy, b: Body, r: Seq<bool>, ats: Seq<Vec<bool>>) -> bool {
     &&& marks(r).contains(0)
     &&& forall|k: nat| #[trigger] at_of(ats)(0).contains(k) ==> ini_entry(m, b, k)
-    &&& forall|bb: nat| #[trigger] marks(r).contains(bb) ==> bb < b.blocks@.len()
-        && succs_in(b.blocks@[bb as int].terminator.kind, marks(r)) && block_t(m, pol, b, b.blocks@[bb as int], at_of(ats)(bb), at_of(ats))
+    &&& forall|bb: nat| #[trigger] marks(r).contains(bb) ==> block_x(m, pol, b, r, ats, bb)
 }
 
 /// Meet `out` into successor `x`'s set and reach it; whether anything changed.
@@ -709,15 +736,11 @@ fn flow(b: &Body, entry: Vec<bool>) -> (o: (Vec<bool>, Vec<Vec<bool>>))
     (r, ats)
 }
 
-fn x_body(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body) -> (o: Option<(Ghost<Seq<bool>>, Ghost<Seq<Vec<bool>>>)>)
-    requires tabs_ok(*m, *tb),
-    ensures o matches Some((r, ats)) ==> body_x(*m, cpol(*pol), *b, r@, ats@),
+/// Block 0 needs only locals initialized at entry.
+fn x_at0(m: &MirCrate, tb: &Tabs, b: &Body, ats: &Vec<Vec<bool>>) -> (ok: bool)
+    requires tabs_ok(*m, *tb), ats@.len() > 0,
+    ensures ok ==> forall|k: nat| #[trigger] at_of(ats@)(0).contains(k) ==> ini_entry(*m, *b, k),
 {
-    hide(block_t);
-    hide(succs_in);
-    if b.blocks.len() == 0 || b.locals.len() == 0 { return None; }
-    let (r, ats) = flow(b, x_entry(m, tb, b));
-    if !x_ini(&r, 0) { return None; }
     let entry = x_entry(m, tb, b);
     let a0 = &ats[0];
     let mut k: usize = 0;
@@ -725,7 +748,7 @@ fn x_body(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body) -> (o: Option<(Ghost<
         invariant k <= a0@.len(), forall|j: int| 0 <= j < k && #[trigger] a0@[j] ==> j < entry@.len() && entry@[j],
         decreases a0.len() - k,
     {
-        if a0[k] && !(k < entry.len() && entry[k]) { return None; }
+        if a0[k] && !(k < entry.len() && entry[k]) { return false; }
         k += 1;
     }
     proof {
@@ -735,20 +758,45 @@ fn x_body(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body) -> (o: Option<(Ghost<
             assert(a0@[k as int]);
         }
     }
+    true
+}
+
+/// Block `i` meets the rules.
+pub open spec fn block_x(m: MirCrate, pol: CallPolicy, b: Body, r: Seq<bool>, ats: Seq<Vec<bool>>, i: nat) -> bool {
+    i < b.blocks@.len() && succs_in(b.blocks@[i as int].terminator.kind, marks(r)) && block_t(m, pol, b, b.blocks@[i as int], at_of(ats)(i), at_of(ats))
+}
+
+/// `x_block_t` at block `i`.
+fn x_block_x(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, r: &Vec<bool>, ats: &Vec<Vec<bool>>, i: usize) -> (ok: bool)
+    requires tabs_ok(*m, *tb), i < b.blocks@.len(), i < ats@.len(), b.locals@.len() > 0,
+    ensures ok ==> block_x(*m, cpol(*pol), *b, r@, ats@, i as nat),
+{
+    hide(block_t);
+    hide(succs_in);
+    ats[i].len() == b.locals.len() && x_block_t(m, tb, pol, b, &b.blocks[i], r, ats, &ats[i])
+}
+
+fn x_body(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body) -> (o: Option<(Ghost<Seq<bool>>, Ghost<Seq<Vec<bool>>>)>)
+    requires tabs_ok(*m, *tb),
+    ensures o matches Some((r, ats)) ==> body_x(*m, cpol(*pol), *b, r@, ats@),
+{
+    hide(block_x);
+    hide(at_of);
+    hide(tabs_ok);
+    if b.blocks.len() == 0 || b.locals.len() == 0 { return None; }
+    let (r, ats) = flow(b, x_entry(m, tb, b));
+    if !x_ini(&r, 0) || !x_at0(m, tb, b, &ats) { return None; }
     let mut bb: usize = 0;
     while bb < b.blocks.len()
         invariant
             bb <= b.blocks@.len(), tabs_ok(*m, *tb), r@.len() == b.blocks@.len(), ats@.len() == b.blocks@.len(), b.locals@.len() > 0,
-            forall|i: nat| i < bb && #[trigger] marks(r@).contains(i) ==> succs_in(b.blocks@[i as int].terminator.kind, marks(r@))
-                && block_t(*m, cpol(*pol), *b, b.blocks@[i as int], at_of(ats@)(i), at_of(ats@)),
+            forall|i: nat| i < bb && #[trigger] marks(r@).contains(i) ==> block_x(*m, cpol(*pol), *b, r@, ats@, i),
         decreases b.blocks.len() - bb,
     {
-        if x_ini(&r, bb) {
-            if ats[bb].len() != b.locals.len() || !x_block_t(m, tb, pol, b, &b.blocks[bb], &r, &ats, &ats[bb]) { return None; }
-        }
+        if x_ini(&r, bb) && !x_block_x(m, tb, pol, b, &r, &ats, bb) { return None; }
         bb += 1;
     }
-    proof { assert forall|i: nat| #[trigger] marks(r@).contains(i) implies i < b.blocks@.len() by { lemma_marks(r@, i); } }
+    proof { assert forall|i: nat| #[trigger] marks(r@).contains(i) implies i < bb by { lemma_marks(r@, i); } }
     Some((Ghost(r@), Ghost(ats@)))
 }
 
