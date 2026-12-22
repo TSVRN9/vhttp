@@ -2,7 +2,8 @@
 
 Status: a proposal for the reviewer. `tools/rfc-quantity-allow.txt` and `ALLOW_DIGEST` are unchanged, so
 `scripts/rfc-quantity.sh` fails from the commit that adds these predicates until the lines below are reviewed and written:
-no `root` line for the 15 predicates here. No other root's lines or digest change.
+no `root` line for the 15 predicates here. One reviewed root changes digest
+too, `quic::recv_allowed_err` (step 2).
 
 Each predicate's body is one RFC function applied to the bytes or values received, so most need one `call` line. Method
 reads take no line; they carry `// rfc-quantity:` comments in the source.
@@ -10,9 +11,12 @@ reads take no line; they carry `// rfc-quantity:` comments in the source.
 ## How to apply
 
 1. Append the lines below (tab-separated, in this order) to `tools/rfc-quantity-allow.txt`.
-2. Set `ALLOW_DIGEST` from `python3 -I tools/rfc_quantity.py --print-digest allowlist`; with exactly these lines added to
-   today's list it is `9b2ff97399ff945168c1e743043934d40f9966b41e1b6339b2b7351837af1c5b`.
-3. A `root` digest covers the text of every fn the predicate reaches. If a merge changed any, re-review and recompute it with
+2. Re-pin `quic::recv_allowed_err` to `1dd889ee90451e5ea57908bb8d4a15e149d4a247363f594cf626c974d81ddf6a`: the proof fn
+   `recv_stream::lemma_step`, whose text it pins, moved its last match arm into `lemma_flag_step` (it ran out of rlimit under
+   seed 2). No spec fn it reads changed.
+3. Set `ALLOW_DIGEST` from `python3 -I tools/rfc_quantity.py --print-digest allowlist`; with exactly these changes to
+   today's list it is `5b813028cbbabe48f881829b84e6b6a4662c32b2edec5d68622f91e414054c9e`.
+4. A `root` digest covers the text of every fn the predicate reaches. If a merge changed any, re-review and recompute it with
    `--print-digest ROOT`.
 
 Tried with `--allow` and `--allow-digest` on a scratch copy of the list: `rfc-quantity: ok (63 allowed predicates, 91 spec fns read, 328 allowlist lines, 0 open reads in 0 lines)`, exit 0.
@@ -20,9 +24,9 @@ Tried with `--allow` and `--allow-digest` on a scratch copy of the list: `rfc-qu
 ## Lines
 
 ```
-call	quic::allowed_frame_err	quic::allowed_frame_err	quic::rfc_frame	one frame from the front of b: its type, a varint in its shortest encoding (RFC 9000 §12.4), then the body rfc_frame_body reads (RFC 9000 §19), or the code of the first failing check, each cited there
-name	quic::allowed_frame_err	quic::allowed_frame_err	e	the connection error code returned, a transport error code of RFC 9000 §20.1
-root	quic::allowed_frame_err	107433f532417febf5c26426b29f89cac6bb98d2857c5033cd369132d98d2bb8
+call	quic::allowed_frame_parse_err	quic::allowed_frame_parse_err	quic::rfc_frame	one frame from the front of b: its type, a varint in its shortest encoding (RFC 9000 §12.4), then the body rfc_frame_body reads (RFC 9000 §19), or the code of the first failing check, each cited there
+name	quic::allowed_frame_parse_err	quic::allowed_frame_parse_err	e	the connection error code returned, a transport error code of RFC 9000 §20.1
+root	quic::allowed_frame_parse_err	fe779261555bccad15b362ea1f360322ee525b345c70311de9ba979b040006e1
 call	quic::allowed_frame_body_err	quic::allowed_frame_body_err	quic::rfc_frame_body	the fields of a frame of type ty from the front of b (RFC 9000 §19), PROTOCOL_VIOLATION for a frame only a server sends (RFC 9000 §19.7, §19.20), FRAME_ENCODING_ERROR for one badly formatted (RFC 9000 §20.1)
 name	quic::allowed_frame_body_err	quic::allowed_frame_body_err	e	the connection error code returned, a transport error code of RFC 9000 §20.1
 root	quic::allowed_frame_body_err	0290263400886e3ea173cdb253c2e14e6a650a46de366bb15c26efe70adcec8a
@@ -65,10 +69,10 @@ call	wire::allowed_varint_err	wire::allowed_varint_err	wire::rfc_varint_min_len	
 name	wire::allowed_varint_err	wire::allowed_varint_err	minimal	whether the shortest encoding is required, as for the Frame Type field (RFC 9000 §12.4)
 name	wire::allowed_varint_err	wire::allowed_varint_err	n	the bytes the varint at the front of b takes (RFC 9000 §16)
 name	wire::allowed_varint_err	wire::allowed_varint_err	e.kind	the parser's reason, no wire quantity: input ended (RFC 9000 §16) or not the shortest encoding (RFC 9000 §12.4)
-root	wire::allowed_varint_err	a24eadb1a13928fb017de0e9a660c134c4496a6b92e3fd8b15f5fad19ec9ccc4
+root	wire::allowed_varint_err	6ddf51fc25c8adbc25c825bb7ddc47d568309c4bc6e20ea790263b239cb22848
 name	wire::allowed_varint_value_err	wire::allowed_varint_value_err	v	the value to encode, against the largest a varint holds, 2^62 - 1 (RFC 9000 §16)
 name	wire::allowed_varint_value_err	wire::allowed_varint_value_err	e.kind	the serializer's reason, no wire quantity: the value has no encoding (RFC 9000 §16)
-root	wire::allowed_varint_value_err	64023793d53a7f4e396c895b2fe5ca482a2b555097b6b2f90cd5d746846078be
+root	wire::allowed_varint_value_err	5a5b8d3b5f291e30f91ec3342a4e5d042b9d0741192179a6c4300024d5d26921
 call	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	quic::allowed_ack_largest_err	an ACK whose Largest Acknowledged is no packet sent in its space, its own root (RFC 9000 §13.1)
 call	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	quic::crypto_allowed_err	CRYPTO data past the buffer, its own root (RFC 9000 §7.5)
 call	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	quic::allowed_new_cid_err	the NEW_CONNECTION_ID rules, its own root (RFC 9000 §5.1.1, §19.15)

@@ -109,6 +109,11 @@ pub open spec fn rfc_varint_min_len(v: u64) -> nat {
 //# Values do not need to be encoded on the minimum number of bytes
 //# necessary, with the sole exception of the Frame Type field; see
 //# Section 12.4.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.4
+//# An endpoint MAY treat the
+//# receipt of a frame type that uses a longer encoding than necessary as
+//# a connection error of type PROTOCOL_VIOLATION.
 /// Rule 5: a varint is refused only when `b` ends before the length its first byte announces (RFC 9000 §16), or, where the
 /// shortest encoding is asked for (the Frame Type field, §12.4), when it is longer than that.
 pub open spec fn allowed_varint_err(b: Seq<u8>, minimal: bool, e: ParseError) -> bool {
@@ -120,6 +125,16 @@ pub open spec fn allowed_varint_err(b: Seq<u8>, minimal: bool, e: ParseError) ->
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-16
 //# | 11   | 8      | 62          | 0-4611686018427387903 |
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.6
+//# If a max_streams transport parameter or a MAX_STREAMS frame is
+//# received with a value greater than 2^60, this would allow a maximum
+//# stream ID that cannot be expressed as a variable-length integer; see
+//# Section 16.  If either is received, the connection MUST be closed
+//# immediately with a connection error of type TRANSPORT_PARAMETER_ERROR
+//# if the offending value was received in a transport parameter or of
+//# type FRAME_ENCODING_ERROR if it was received in a frame; see
+//# Section 10.2.
 /// Rule 5: a value is refused for encoding only when no varint holds it: above 2^62 - 1 (RFC 9000 §16).
 pub open spec fn allowed_varint_value_err(v: u64, e: PreSerializeError) -> bool {
     v > VARINT_MAX && e.kind is NotCompliant
@@ -278,87 +293,6 @@ mod derived_specs {
 
         open spec fn byte_len(&self, v: Self::T) -> nat {
             quic_varint_fmt::<MINIMAL>().byte_len(v)
-        }
-    }
-
-}
-
-mod derived_proofs {
-    use super::*;
-
-    impl<const MINIMAL: bool> SafeParser for QuicVarInt<MINIMAL> {
-        proof fn lemma_parse_safe(&self, ibuf: Seq<u8>) {
-            quic_varint_fmt::<MINIMAL>().lemma_parse_safe(ibuf);
-        }
-    }
-
-    impl<const MINIMAL: bool> Productive for QuicVarInt<MINIMAL> {
-        proof fn lemma_productive(&self, s: Seq<u8>) {
-            quic_varint_fmt::<MINIMAL>().lemma_productive(s);
-        }
-    }
-
-    impl SoundParser for QuicVarInt<true> {
-        proof fn lemma_parse_sound_consumption(&self, ibuf: Seq<u8>) {
-            lemma_fmt_sound_inv();
-            quic_varint_fmt::<true>().lemma_parse_sound_consumption(ibuf);
-        }
-
-        proof fn lemma_parse_sound_value(&self, ibuf: Seq<u8>) {
-            lemma_fmt_sound_inv();
-            quic_varint_fmt::<true>().lemma_parse_sound_value(ibuf);
-            if let Some((_, v)) = self.spec_parse(ibuf) {
-                lemma_consistent_iff::<true>(v);
-            }
-        }
-    }
-
-    impl<const MINIMAL: bool> NonTailFmt for QuicVarInt<MINIMAL> {
-        proof fn lemma_serialize_dps_prepend(&self, v: Self::SValue, obuf: Seq<u8>) {
-            quic_varint_fmt::<MINIMAL>().lemma_serialize_dps_prepend(v, obuf);
-        }
-
-        proof fn lemma_serialize_dps_len(&self, v: Self::SValue, obuf: Seq<u8>) {
-            quic_varint_fmt::<MINIMAL>().lemma_serialize_dps_len(v, obuf);
-        }
-    }
-
-    impl<const MINIMAL: bool> GoodSerializer for QuicVarInt<MINIMAL> {
-        proof fn lemma_serialize_len(&self, v: Self::SVal) {
-            quic_varint_fmt::<MINIMAL>().lemma_serialize_len(v);
-        }
-    }
-
-    impl<const MINIMAL: bool> SPRoundTripDps for QuicVarInt<MINIMAL> {
-        proof fn theorem_serialize_dps_parse_roundtrip(&self, v: Self::T, obuf: Seq<u8>) {
-            lemma_fmt_unambiguous::<MINIMAL>();
-            lemma_consistent_iff::<MINIMAL>(v);
-            quic_varint_fmt::<MINIMAL>().theorem_serialize_dps_parse_roundtrip(v, obuf);
-        }
-    }
-
-    impl<const MINIMAL: bool> NoLookAhead for QuicVarInt<MINIMAL> {
-        proof fn lemma_no_lookahead(&self, i1: Seq<u8>, i2: Seq<u8>) {
-            quic_varint_fmt::<MINIMAL>().lemma_no_lookahead(i1, i2);
-        }
-    }
-
-    impl NonMalleable for QuicVarInt<true> {
-        proof fn lemma_parse_non_malleable(&self, buf1: Seq<u8>, buf2: Seq<u8>) {
-            lemma_fmt_sound_inv();
-            quic_varint_fmt::<true>().lemma_parse_non_malleable(buf1, buf2);
-        }
-    }
-
-    impl<const MINIMAL: bool> EquivSerializersGeneral for QuicVarInt<MINIMAL> {
-        proof fn lemma_serialize_equiv(&self, v: Self::SVal, obuf: Seq<u8>) {
-            quic_varint_fmt::<MINIMAL>().lemma_serialize_equiv(v, obuf);
-        }
-    }
-
-    impl<const MINIMAL: bool> EquivSerializers for QuicVarInt<MINIMAL> {
-        proof fn lemma_serialize_equiv_on_empty(&self, v: Self::SVal) {
-            quic_varint_fmt::<MINIMAL>().lemma_serialize_equiv_on_empty(v);
         }
     }
 
@@ -744,27 +678,6 @@ proof fn lemma_map_sound(v: u64)
     }
 }
 
-proof fn lemma_fmt_sound_inv()
-    ensures
-        quic_varint_fmt::<true>().sound_inv(),
-        quic_varint_fmt::<true>().nonmal_inv(),
-{
-    let fmt = quic_varint_fmt::<true>();
-    assert forall|x: (u8, QuicVarIntBodyVal)| #[trigger]
-        fmt.inner.consistent(x) implies (fmt.mapper.1)((fmt.mapper.0)(x)) == x by {
-        let (b0, body) = x;
-        match body {
-            L(_) => lemma_len1(b0),
-            R(L(r)) => lemma_len2(b0, r),
-            R(R(L(r))) => lemma_len4(b0, r),
-            R(R(R(r))) => {
-                assert(b0 >> 6 <= 3) by (bit_vector);
-                lemma_len8(b0, r);
-            },
-        }
-    }
-}
-
 // =============================================================================
 // Equivalence with the RFC
 // =============================================================================
@@ -851,7 +764,9 @@ pub proof fn theorem_serialize_matches_rfc(v: u64)
         QuicVarInt::<true>.spec_serialize(v).len() == rfc_varint_min_len(v),
 {
     let s = QuicVarInt::<true>.spec_serialize(v);
-    QuicVarInt::<true>.theorem_serialize_parse_roundtrip(v);
+    lemma_fmt_unambiguous::<true>();
+    lemma_consistent_iff::<true>(v);
+    quic_varint_fmt::<true>().theorem_serialize_parse_roundtrip(v);
     theorem_matches_rfc(s);
 }
 

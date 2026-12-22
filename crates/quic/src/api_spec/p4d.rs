@@ -50,8 +50,9 @@ pub struct SpecKeyPhase {
     /// The next phase's keys, always held (§6.3: "endpoints MUST be able to retain two sets of packet protection keys
     /// for receiving packets: the current and the next").
     pub next: SpecKeyPair,
-    /// The previous phase's receive keys (§6.5), until `prev_until`.
+    /// The previous phase's receive keys (§6.5), until `kp_prev_due`.
     pub prev_rx: Option<SpecKeys>,
+    /// 3 PTO after the first packet received with the current keys (read only once there is one, `first_rx`).
     pub prev_until: u64,
     /// The lowest packet number sent with the current keys (§6.1).
     pub first_tx: Option<u64>,
@@ -199,15 +200,31 @@ pub open spec fn allowed_open_1rtt_err(c: u64, payload: Option<u64>, unacked: bo
         && allowed_key_update_err(unacked, next)
 }
 
+/// `now` plus three times the PTO.
+pub open spec fn pto3_after(now: u64, pto: u64) -> u64 {
+    crate::recovery::sat_add(now, crate::recovery::sat_add(pto, crate::recovery::sat_add(pto, pto)))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# An endpoint MUST retain old keys until it has successfully
+//# unprotected a packet sent using the new keys.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.5
+//# An endpoint SHOULD retain old read keys for no more than three times
+//# the PTO after having received a packet protected using the new keys.
+/// The previous receive keys may go: a packet under the current keys was unprotected, 3 PTO ago.
+pub open spec fn kp_prev_due(v: SpecKeyPhase, now: u64) -> bool {
+    v.first_rx is Some && now >= v.prev_until
+}
+
 /// The state after a rotation to the next phase at `now`: the next keys become current, `nn` (the phase after,
-/// derived by the caller with `next_secret`) next, the current receive keys previous for 3 PTO (§6.5's SHOULD).
+/// derived by the caller with `next_secret`) next, the current receive keys previous until `kp_prev_due`.
 pub open spec fn rotated(v: SpecKeyPhase, nn: SpecKeyPair, now: u64, pto: u64) -> SpecKeyPhase {
     SpecKeyPhase {
         phase: !v.phase,
         cur: v.next,
         next: nn,
         prev_rx: Some(v.cur.rx),
-        prev_until: crate::recovery::sat_add(now, crate::recovery::sat_add(pto, crate::recovery::sat_add(pto, pto))),
+        prev_until: pto3_after(now, pto),
         first_tx: None,
         first_rx: None,
         sent: 0,
@@ -247,6 +264,11 @@ pub open spec fn kp_rx_step(
                         None => pn,
                     },
                 ),
+                prev_until: if old.first_rx is None {
+                    pto3_after(now, pto)
+                } else {
+                    old.prev_until
+                },
                 ..old
             },
             KeySel::Prev => new == old,
@@ -315,13 +337,35 @@ pub open spec fn kp_tx_step(old: SpecKeyPhase, new: SpecKeyPhase, p: SpecOutPack
 //# the handshake (Section 4.1.2).  An endpoint MUST NOT initiate a
 //# subsequent key update unless it has received an acknowledgment for a
 //# packet that was sent protected with keys from the current key phase.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# An endpoint MUST retain old keys until it has successfully
+//# unprotected a packet sent using the new keys.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
+//# It is RECOMMENDED that endpoints immediately close the
+//# connection with a connection error of type AEAD_LIMIT_REACHED before
+//# reaching a state where key updates are not possible.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
+//# Endpoints MUST initiate a key update
+//# before sending more protected packets than the confidentiality limit
+//# for the selected AEAD permits.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.5
+//# Endpoints SHOULD wait three times
+//# the PTO before initiating a key update after receiving an
+//# acknowledgment that confirms that the previous key update was
+//# received.
 /// §6.1's permission: the handshake confirmed (a server's at completion, RFC 9001 §4.1.2) and an acknowledgment, the
 /// 1-RTT space's largest acknowledged `acked`, of a packet sent in this phase; and the previous keys gone or due, so a
 /// rotation never drops keys a delayed packet still needs (§6.5).
+/// With a packet of this phase acknowledged but none received, an update would drop old keys that MUST be retained, so
+/// it is not possible, and near the confidentiality limit AEAD_LIMIT_REACHED is allowed (`allowed_aead_limit_err`'s
+/// `!may`). A peer following §6.2 does not produce that state: it updates its send keys before it acknowledges, so
+/// its acknowledgment comes in a packet of this phase.
+/// Once a packet of this phase was received, the 3 PTO are only §6.5's SHOULD: at `ku_close_at` §6.6's MUST wins and the
+/// update goes ahead without them. Delayed packets under the old keys may then be lost (`lemma_may_initiate_rejects`).
 pub open spec fn may_initiate(v: SpecKeyPhase, confirmed: bool, acked: Option<u64>, now: u64) -> bool {
     &&& confirmed
     &&& v.first_tx matches Some(f) && acked matches Some(a) && a >= f
-    &&& v.prev_rx is None || now >= v.prev_until
+    &&& v.prev_rx is None || kp_prev_due(v, now) || v.first_rx is Some && v.sent >= ku_close_at()
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
@@ -360,19 +404,18 @@ pub open spec fn allowed_aead_limit_err(failed: nat, sent: nat, may: bool) -> bo
         && !may  // rfc-quantity: may: RFC 9001 §6.1's permission to initiate a key update (may_initiate), "a key update is not possible" when false
 }
 
-/// The old receive keys are dropped at their deadline (§6.5: "SHOULD retain old read keys for no more than three
-/// times the PTO").
+/// The old receive keys are dropped at their deadline (§6.1, §6.5; `kp_prev_due`).
 pub open spec fn kp_timeout_step(old: SpecKeyPhase, new: SpecKeyPhase, now: u64) -> bool {
-    if old.prev_rx is Some && now >= old.prev_until {
+    if old.prev_rx is Some && kp_prev_due(old, now) {
         new == SpecKeyPhase { prev_rx: None, ..old }
     } else {
         new == old
     }
 }
 
-/// The key state's next deadline.
+/// The key state's next deadline (none while no packet under the current keys came: the old keys stay).
 pub open spec fn kp_deadline(v: SpecKeyPhase) -> Option<u64> {
-    if v.prev_rx is Some {
+    if v.prev_rx is Some && v.first_rx is Some {
         Some(v.prev_until)
     } else {
         None
@@ -401,6 +444,60 @@ pub proof fn lemma_allowed_aead_limit_err_rejects()
         !allowed_aead_limit_err(0, 0, false),
         !allowed_aead_limit_err(0, ku_close_at() as nat, true),
         allowed_aead_limit_err(integ_limit() + 1, 0, true),
+{
+}
+
+/// `may_initiate` with the retention counted from the update alone (`until`, `rotated`'s 3 PTO), whether or not a packet
+/// under the current keys was opened: what §6.1's MUST rules out.
+pub open spec fn may_initiate_by_clock(v: SpecKeyPhase, confirmed: bool, acked: Option<u64>, now: u64, until: u64) -> bool {
+    &&& confirmed
+    &&& v.first_tx matches Some(f) && acked matches Some(a) && a >= f
+    &&& v.prev_rx is None || now >= until
+}
+
+/// Rule 5 for `may_initiate`. `w`: confirmed, a packet of the phase acknowledged, none received, at `ku_close_at`: the
+/// state its retention adds to AEAD_LIMIT_REACHED's acceptance, and the only one, against the clock alone. At
+/// `ku_close_at` an update is not possible only unconfirmed, with nothing of this phase acknowledged, or in `w`'s state.
+/// `x`: `w` once a packet of the phase came, its 3 PTO still running: the update goes ahead. Any update, that one too,
+/// leaves the current receive keys as the previous ones, not due and with no deadline until a packet of the new phase
+/// comes, so the timer step leaves them (`kp_timeout_step`).
+pub proof fn lemma_may_initiate_rejects(cur: SpecKeyPair, next: SpecKeyPair, nn: SpecKeyPair)
+    requires
+        hp_same(cur, next),
+        hp_same(next, nn),
+    ensures
+        ({
+            let w = SpecKeyPhase { first_tx: Some(7), sent: ku_close_at(), ..rotated(kp_init(cur, next), nn, 0, 1) };
+            let x = SpecKeyPhase { first_rx: Some(5), prev_until: 9, ..w };
+            &&& kp_inv(w)
+            &&& !may_initiate(w, true, Some(7), 3)
+            &&& may_initiate_by_clock(w, true, Some(7), 3, 3)
+            &&& allowed_aead_limit_err(0, w.sent, may_initiate(w, true, Some(7), 3))
+            &&& !allowed_aead_limit_err(0, w.sent, may_initiate_by_clock(w, true, Some(7), 3, 3))
+            &&& kp_inv(x) && ku_due(x) && !kp_prev_due(x, 3)
+            &&& may_initiate(x, true, Some(7), 3)
+            &&& !may_initiate(SpecKeyPhase { sent: ku_at(), ..x }, true, Some(7), 3)
+            &&& !aead_close_due(x, may_initiate(x, true, Some(7), 3))
+        }),
+        forall|v: SpecKeyPhase, confirmed: bool, acked: Option<u64>, now: u64|
+            v.sent >= ku_close_at() && !#[trigger] may_initiate(v, confirmed, acked, now) ==> {
+                ||| !confirmed
+                ||| !(v.first_tx matches Some(f) && acked matches Some(a) && a >= f)
+                ||| v.prev_rx is Some && v.first_rx is None
+            },
+        forall|v: SpecKeyPhase, confirmed: bool, acked: Option<u64>, now: u64, until: u64|
+            allowed_aead_limit_err(v.failed, v.sent, #[trigger] may_initiate(v, confirmed, acked, now))
+                && !allowed_aead_limit_err(v.failed, v.sent, #[trigger] may_initiate_by_clock(v, confirmed, acked, now, until))
+                ==> v.sent >= ku_close_at() && v.prev_rx is Some && v.first_rx is None,
+        forall|v: SpecKeyPhase, n: SpecKeyPair, now: u64, pto: u64, t: u64|
+            #![trigger kp_prev_due(rotated(v, n, now, pto), t)]
+            {
+                let r = rotated(v, n, now, pto);
+                &&& r.prev_rx == Some(v.cur.rx)
+                &&& !kp_prev_due(r, t)
+                &&& kp_deadline(r) is None
+                &&& kp_timeout_step(r, r, t)
+            },
 {
 }
 

@@ -53,7 +53,7 @@ verus! {
 //# padded so that the combined lengths of the encoded packet number and
 //# protected payload is at least 4 bytes longer than the sample required
 //# for header protection.
-/// A packet `protect` accepts: `out_packet_wf` without the `pn_len_ok` minimality clauses,
+/// A packet `protect` accepts: `out_packet_wf` without the clauses that fix the packet number length,
 /// plus a packet number within `PN_MAX` (the nonce's domain). With the 16-byte tag, the
 /// `MIN_PN_AND_PAYLOAD` clause makes the packet number and protected payload 20 bytes: the
 /// 4 bytes assumed for the packet number and the 16-byte sample.

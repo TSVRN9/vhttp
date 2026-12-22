@@ -24,46 +24,6 @@ pub proof fn lemma_shape_refl(a: Val)
     }
 }
 
-pub proof fn lemma_shape_sym(a: Val, b: Val)
-    requires shape_eq(a, b),
-    ensures shape_eq(b, a),
-    decreases a,
-{
-    match a {
-        Val::Tup(xs) => if let Val::Tup(ys) = b {
-            assert forall|i: int| 0 <= i < ys.len() implies shape_eq(#[trigger] ys[i], xs[i]) by { lemma_shape_sym(xs[i], ys[i]); }
-        },
-        Val::Adt(_, xs) => if let Val::Adt(_, ys) = b {
-            assert forall|i: int| 0 <= i < ys.len() implies shape_eq(#[trigger] ys[i], xs[i]) by { lemma_shape_sym(xs[i], ys[i]); }
-        },
-        Val::Arr(xs) => if let Val::Arr(ys) = b {
-            assert forall|i: int| 0 <= i < ys.len() implies shape_eq(#[trigger] ys[i], xs[i]) by { lemma_shape_sym(xs[i], ys[i]); }
-        },
-        Val::Shr(x) => if let Val::Shr(y) = b { lemma_shape_sym(*x, *y); },
-        _ => {},
-    }
-}
-
-pub proof fn lemma_shape_trans(a: Val, b: Val, c: Val)
-    requires shape_eq(a, b), shape_eq(b, c),
-    ensures shape_eq(a, c),
-    decreases a,
-{
-    match a {
-        Val::Tup(xs) => if let Val::Tup(ys) = b { if let Val::Tup(zs) = c {
-            assert forall|i: int| 0 <= i < xs.len() implies shape_eq(#[trigger] xs[i], zs[i]) by { lemma_shape_trans(xs[i], ys[i], zs[i]); }
-        } },
-        Val::Adt(_, xs) => if let Val::Adt(_, ys) = b { if let Val::Adt(_, zs) = c {
-            assert forall|i: int| 0 <= i < xs.len() implies shape_eq(#[trigger] xs[i], zs[i]) by { lemma_shape_trans(xs[i], ys[i], zs[i]); }
-        } },
-        Val::Arr(xs) => if let Val::Arr(ys) = b { if let Val::Arr(zs) = c {
-            assert forall|i: int| 0 <= i < xs.len() implies shape_eq(#[trigger] xs[i], zs[i]) by { lemma_shape_trans(xs[i], ys[i], zs[i]); }
-        } },
-        Val::Shr(x) => if let Val::Shr(y) = b { if let Val::Shr(z) = c { lemma_shape_trans(*x, *y, *z); } },
-        _ => {},
-    }
-}
-
 /// `val_rel` at either label implies `shape_eq`.
 pub proof fn lemma_rel_shape(s: bool, a: Val, b: Val)
     requires val_rel(s, a, b),

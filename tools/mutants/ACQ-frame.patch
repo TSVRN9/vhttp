@@ -5,7 +5,7 @@ index d69142b4..67b40ecd 100644
 @@ -573,7 +573,7 @@ pub open spec fn rfc_frame(b: Seq<u8>) -> Result<(SpecFrame, nat), u64> {
  //# connection error of type FRAME_ENCODING_ERROR.
  /// Rule 5: a frame is refused only with the code `rfc_frame` gives it (RFC 9000 §12.4, §19, §20.1).
- pub open spec fn allowed_frame_err(b: Seq<u8>, e: u64) -> bool {
+ pub open spec fn allowed_frame_parse_err(b: Seq<u8>, e: u64) -> bool {
 -    rfc_frame(b) == Err::<(SpecFrame, nat), u64>(e)
 +    rfc_frame(b) == Err::<(SpecFrame, nat), u64>(e) || e == FRAME_ENCODING_ERROR
  }

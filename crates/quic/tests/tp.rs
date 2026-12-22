@@ -75,12 +75,13 @@ fn tp_errors() {
     assert_eq!(client(&hex("40")), Err(TPE));
     assert_eq!(client(&hex("01")), Err(TPE));
     assert_eq!(client(&hex("0140")), Err(TPE));
-    // preferred_address and retry_source_connection_id are refused. With `false` this only
-    // reads back our own parameters, which never hold them; stricter than §18.2 for a client.
+    // A client's preferred_address and retry_source_connection_id are refused. With `false` this only
+    // reads back our own parameters, which never hold the first; stricter than §18.2 for a client.
     assert_eq!(client(&hex("0d00")), Err(TPE));
     assert_eq!(client(&hex("1000")), Err(TPE));
     assert_eq!(parse_transport_params(&hex("0d00"), false), Err(TPE));
-    assert_eq!(parse_transport_params(&hex("1000"), false), Err(TPE));
+    assert_eq!(parse_transport_params(&[&hex("1015")[..], &[0; 21]].concat(), false), Err(TPE));
+    assert_eq!(parse_transport_params(&hex("1000 1000"), false), Err(TPE));
     // A duplicate known ID with differing values; uni streams 2^60+1; an empty integer value.
     assert_eq!(client(&hex("0901 00 09088000000000000001")), Err(TPE));
     assert_eq!(client(&hex("0908d000000000000001")), Err(TPE));
@@ -147,5 +148,29 @@ fn server_params_roundtrip() {
     assert_eq!(parse_transport_params(&out, false), Ok(server_params()));
     assert_eq!(parse_transport_params(&out, true), Err(TPE));
     // The proven bound that 4a's EncryptedExtensions budget relies on.
+    assert!(out.len() <= MAX_SERVER_TP_LEN);
+}
+
+/// After a Retry, 0x10 comes last (§7.3); a client may not send it (§18.2). Three 20-byte IDs fit the bound.
+#[test]
+fn server_params_after_retry() {
+    let p = || TransportParams { retry_source_connection_id: Some(hex("0102030405060708")), ..server_params() };
+    let (mut plain, mut out) = (Vec::new(), Vec::new());
+    serialize_server_params(&server_params(), &mut plain);
+    serialize_server_params(&p(), &mut out);
+    assert_eq!(out, [&plain[..], &hex("1008 0102030405060708")[..]].concat());
+    assert_eq!(parse_transport_params(&out, false), Ok(p()));
+    assert_eq!(parse_transport_params(&out, true), Err(TPE));
+    let big = 1 << 59;
+    let most = TransportParams {
+        original_destination_connection_id: Some(vec![1; 20]),
+        initial_source_connection_id: Some(vec![2; 20]),
+        retry_source_connection_id: Some(vec![3; 20]),
+        initial_max_data: big,
+        initial_max_streams_bidi: big,
+        ..server_params()
+    };
+    let mut out = Vec::new();
+    serialize_server_params(&most, &mut out);
     assert!(out.len() <= MAX_SERVER_TP_LEN);
 }

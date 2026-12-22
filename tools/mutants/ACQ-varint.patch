@@ -1,8 +1,8 @@
 diff --git a/crates/wire/src/varint.rs b/crates/wire/src/varint.rs
-index f1c6b5eb..4c3254f0 100644
+index 133ddac7..d3a10dbc 100644
 --- a/crates/wire/src/varint.rs
 +++ b/crates/wire/src/varint.rs
-@@ -114,7 +114,7 @@ pub open spec fn rfc_varint_min_len(v: u64) -> nat {
+@@ -119,7 +119,7 @@ pub open spec fn rfc_varint_min_len(v: u64) -> nat {
  pub open spec fn allowed_varint_err(b: Seq<u8>, minimal: bool, e: ParseError) -> bool {
      match rfc_varint_decode(b) {
          None => e.kind is UnexpectedEof,

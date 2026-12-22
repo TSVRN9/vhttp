@@ -18,6 +18,7 @@
 pub mod ack;
 pub mod codec_c;
 pub mod ack_track;
+pub mod admission;
 pub mod aead;
 pub mod amp;
 pub mod bits;

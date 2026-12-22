@@ -4,7 +4,10 @@ Usage: python3 -I check_quotes.py [--spec-dir DIR] FILE.rs...
 Each `//= <url>#<section>` line starts a citation; the `//#` lines that follow, up to the first
 other line, are its quote. The quote, with whitespace runs collapsed to one space, must occur in
 the named section of DIR/<host>/<path>.txt (default: the repo's .duvet/specifications), whose page
-headers and footers are dropped. Prints each bad citation, then `N citations, B bad`; exit 1 if B > 0 (a `//#` line outside any citation counts as bad),
+headers and footers are dropped. So that a quote says something (`//# MUST` is a substring of most sections; aud-s1), some
+occurrence must start and end at a word's edge; one with a BCP 14 keyword must end where its clause ends (punctuation, a
+list item, `and` or `or`); and it has 5 words, or, with no keyword in it, is whole lines of the section (a line of a table,
+of code or of presentation language). Prints each bad citation, then `N citations, B bad`; exit 1 if B > 0 (a `//#` line outside any citation counts as bad),
 if there are no files or no citations, or if DIR is missing (fail closed).
 """
 import os, re, sys
@@ -12,8 +15,21 @@ import os, re, sys
 HEAD = re.compile(r'^(?:Appendix )?([A-Z]|\d+)((?:\.\d+)*)\.\s{2}\S')
 PAGE = re.compile(r'^(RFC \d+ .* \d{4}|.*\[Page \d+\])$')
 
+KEYWORD = re.compile(r'\b(MUST|REQUIRED|SHALL|SHOULD|RECOMMENDED|MAY|OPTIONAL)\b')
+MIN_WORDS = 5
+
 def norm(s):
     return ' '.join(s.split())
+
+def section(lines):
+    """A section's text, whitespace collapsed, and the offsets in it at which a source line starts and ends."""
+    text, starts, ends = '', set(), set()
+    for line in filter(None, map(norm, lines)):
+        text += ' ' if text else ''
+        starts.add(len(text))
+        text += line
+        ends.add(len(text))
+    return text, starts, ends
 
 def sections(path):
     out, cur, buf = {}, None, []
@@ -23,14 +39,32 @@ def sections(path):
         m = HEAD.match(line)
         if m:
             if cur:
-                out[cur] = norm(' '.join(buf))
+                out[cur] = section(buf)
             kind = 'section' if m.group(1).isdigit() else 'appendix'
             cur, buf = f'{kind}-{m.group(1)}{m.group(2)}', [line]
         elif cur:
             buf.append(line)
     if cur:
-        out[cur] = norm(' '.join(buf))
+        out[cur] = section(buf)
     return out
+
+def refuse(q, sec):
+    """Why the normalized quote q does not stand for a requirement of the section, or None. One occurrence that passes is enough."""
+    text, starts, ends = sec
+    why, a = 'quote not in section', text.find(q)
+    while a >= 0:
+        b = a + len(q)
+        rest = text[b:].lstrip()
+        if (text[a - 1:a] + q[0]).isalnum() and a > 0 or (q[-1] + text[b:b + 1]).isalnum() and b < len(text):
+            why = 'quote starts or ends inside a word'
+        elif len(q.split()) < MIN_WORDS and (KEYWORD.search(q) or a not in starts or b not in ends):
+            why = f'quote of under {MIN_WORDS} words that is not whole lines of the section, or holds a keyword'
+        elif KEYWORD.search(q) and q[-1] not in '.;:,)?' and rest and not re.match(r'[.;:,()*]|(?:and|or)\b', rest):
+            why = "quote with a keyword stops before its clause ends (quote the whole sentence)"
+        else:
+            return None
+        a = text.find(q, a + 1)
+    return why
 
 def main(argv):
     spec_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '.duvet', 'specifications')
@@ -75,8 +109,8 @@ def main(argv):
                 why = f'no {sec} in {host_path}'
             elif not q:
                 why = 'empty quote'
-            elif q not in secs[sec]:
-                why = 'quote not in section'
+            else:
+                why = refuse(q, secs[sec])
             if why:
                 bad += 1
                 print(f'{f}:{start}: {host_path}#{sec}: {why}: {q[:100]}')

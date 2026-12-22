@@ -113,6 +113,19 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-shellcheck | every gate runs under `#!/bin/bash --posix` and passes the pinned ShellCheck (0.11.0), both in lint-scripts.sh | merged | 8 | `6e66281c` |
 | cl-e2e | tr-38: RFC 9000 §9.5 proved over `out_log`'s history of sends, a conjunct of `conn_inv`, for each CID the peer issued once; its TRUSTED.md row deleted | merged | 8 | `4fb83d73` |
 | cl-shellrows | tr-66, aud-F14, aud-s3, req-10a: every timer proved armed and a due one moved past the clock (`shell::wake`); `scripts/shell-calls.sh` scans crates/os's calls | merged | 8 | `42890082` |
+| cl-kpclose | qt-pump-kp: `pump_step` states the key phase across a pump; RFC 9001 §6.1's MUST retain old keys until a packet under the new ones is opened (RCA old-keys-dropped-early) | merged | 8 | `ae8f97c1` |
+| cl-depsgate | x-dep-bump, x-dev-deps: deps-gate allow-lists dev- and build-dependencies and pins version, source and checksum of every package in Cargo.lock and the CT tools' locks | merged | 8 | `296400a9` |
+| cl-zeroise | tr-43 (part): `byteq::wipe` zeroes crypto's and tls's named secret buffers, each write's effect proved | merged | 8 | `6c5bcb2b` |
+| cl-taint | sc-ct-taint (part): writes through a punned pointer into a buffer's length are checked (`taint::pun_ok`), and a root's Vec lengths follow from ct-check's `shape_eq`; the three sc-ct-taint rows stay open | merged | 8 | `44432190` |
+| cl-seedfast | the seed gate shares one Verus front-end run between its seeds (`tools/rlreplay.py`); a seed that does not replay exactly gets its own Verus run | merged | 8 | `51ddd01b` |
+| cl-gatebits | sc-mutant-compile, r9a2-plan-mut, cat-C4, cat-C2, aud-s1: `mutants.sh check` type-checks patches, planned mutants tied to the registry, the missing gate demos, a doclint gate, quotes and citations must state a rule | merged | 8 | `ab8df19c` |
+| cl-quicct | tr-42 (part): every packet number is sent in 4 bytes, so nothing depends on its length; the packet assembly and quictls's key handling are CT roots | merged | 8 | `08c4058c`, `61e4a5e4` |
+| cl-callersfix | proof-callers resolves each call to its definition (RCA callers-bare-names); 43 uncalled proof fns deleted | merged | 8 | `be90b507` |
+| cl-ctfrontio | ct-front's `main` is the verified `ctmir::fmain::main_x`; the std forwarding stays open (ct-front-os-forward) | merged | 8 | `07d9e2a8` |
+| cl-pathevict | sc-cf-validated-history closed: path eviction and validated-path history proved (`PathEvictApi`, not wired; sc-cf-path-evict, aud-s6 stay open) | merged | 8 | `953609bb` |
+| cl-retry | the Retry token (`quic::admission`): keyed MAC over an injective encoding, compared in constant time; its transport parameter read back only from our own parameters | merged | 8 | `b5170a89` |
+| cl-smalltests | tests only: h3 and quic operation-count ratios, and RCA burst-never-reset (its row stays open for cl-burst) | merged | 8 | `44375727` |
+| cl-declassreq | every `ct::declassify` requires its bit released: a function of the fn's proved outcome (`ct::outcome`) or a row only (`ct::row_only`) | merged | 8 | `163b2d65` |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.
