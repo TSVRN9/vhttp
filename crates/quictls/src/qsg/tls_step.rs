@@ -155,6 +155,112 @@ pub open spec fn levels_post(v0: SpecQuicServer, v: SpecQuicServer, was: bool) -
         #[trigger] v.h3s.conn.v_crypto_held(k) <= MAX_CRYPTO_BUFFER || v_crypto_drained(v.h3s.conn, k)
 }
 
+/// One feed's frame, as `feed` ensures it.
+spec fn feed_frame(o: SpecQuicServer, n: SpecQuicServer) -> bool {
+    &&& n.tls.cfg == o.tls.cfg
+    &&& n == (SpecQuicServer {
+        h3s: n.h3s,
+        tls: n.tls,
+        keys: n.keys, kp: n.kp, sec: n.sec,
+        level: n.level,
+        init_end: n.init_end,
+        fed_i: n.fed_i,
+        fed_h: n.fed_h,
+        init_rx: n.init_rx,
+        log: n.log,
+        ..o
+    })
+}
+
+/// One of `feed_hs_levels`' feeds, at level `l`: as `feed` ensures it when it runs (`go`), else nothing. Opaque: the
+/// body only passes it to `lemma_hs_post`.
+#[verifier::opaque]
+spec fn hs_part(o: SpecQuicServer, n: SpecQuicServer, l: Level, now: u64, r: SpecRand, max: nat, go: bool, ok: bool,
+    w: (SpecQuicServer, Seq<u8>)) -> bool {
+    if go {
+        qs_ensures_feed(o, n, l, now, r, false, max, ok, w.0, w.1) && kp_step(o, n) && feed_frame(o, n)
+    } else {
+        n == o && ok
+    }
+}
+
+/// `feed_hs_levels`' held bytes: with both feeds done and the connection still open, every level is back within
+/// `MAX_CRYPTO_BUFFER` or drained.
+#[verifier::spinoff_prover]
+proof fn lemma_hs_held(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer, now: u64, r: SpecRand, max: nat,
+    fed_i: bool, ok1: bool, w1: (SpecQuicServer, Seq<u8>), fed_h: bool, o2: bool, w2: (SpecQuicServer, Seq<u8>))
+    requires
+        fed_i ==> qs_ensures_feed(v0, v1, Level::Initial, now, r, false, max, ok1, w1.0, w1.1),
+        !fed_i ==> v1 == v0 && ok1,
+        fed_h ==> ok1 && qs_ensures_feed(v1, v, Level::Handshake, now, r, false, max, o2, w2.0, w2.1),
+        !fed_h ==> v == v1,
+        fed_i == (v0.level is Initial),
+        fed_h == (ok1 && !(v1.level is OneRtt)),
+        qsg_core_ok(v1),
+        conn_inv(v0.h3s.conn),
+        conn_inv(v.h3s.conn),
+        !v0.h3s.conn.v_live(PacketKind::OneRtt),
+        held_ok_plus(v0.h3s.conn, max),
+        !(v0.level is Initial) ==> v_crypto_drained(v0.h3s.conn, PacketKind::Initial),
+        v.h3s.conn.v_phase_spec() is Open,
+    ensures
+        forall|k: PacketKind| #[trigger] v.h3s.conn.v_crypto_held(k) <= MAX_CRYPTO_BUFFER || v_crypto_drained(v.h3s.conn, k),
+{
+    let c0 = v0.h3s.conn;
+    let c = v.h3s.conn;
+    reveal(qsg_init_ok);
+    lemma_kept_refl(c0);
+    assert(v_crypto_drained(c0, PacketKind::OneRtt));
+    assert(c0.v_crypto_held(PacketKind::Initial) <= MAX_CRYPTO_BUFFER + max);
+    assert(c0.v_crypto_held(PacketKind::Handshake) <= MAX_CRYPTO_BUFFER + max);
+    if fed_h {
+        lemma_fed_kept_trans(c, v1.h3s.conn, c0);
+    }
+    assert(v_crypto_drained(c, PacketKind::OneRtt));
+    assert(c.v_crypto_held(PacketKind::Initial) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, PacketKind::Initial));
+    assert(c.v_crypto_held(PacketKind::Handshake) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, PacketKind::Handshake));
+    lemma_held_levels(c);
+}
+
+/// `feed_hs_levels`' outcome from its two feeds.
+#[verifier::spinoff_prover]
+proof fn lemma_hs_post(v0: SpecQuicServer, v1: SpecQuicServer, v: SpecQuicServer, now: u64, r: SpecRand, max: nat,
+    fed_i: bool, ok1: bool, w1: (SpecQuicServer, Seq<u8>), fed_h: bool, o2: bool, w2: (SpecQuicServer, Seq<u8>))
+    requires
+        hs_part(v0, v1, Level::Initial, now, r, max, fed_i, ok1, w1),
+        hs_part(v1, v, Level::Handshake, now, r, max, fed_h, o2, w2),
+        fed_i == (v0.level is Initial),
+        fed_h == (ok1 && !(v1.level is OneRtt)),
+        qsg_core_ok(v1),
+        qsg_core_ok(v),
+        conn_inv(v0.h3s.conn),
+        conn_inv(v.h3s.conn),
+        !v0.h3s.conn.v_live(PacketKind::OneRtt),
+        held_ok_plus(v0.h3s.conn, max),
+        !(v0.level is Initial) ==> v_crypto_drained(v0.h3s.conn, PacketKind::Initial),
+    ensures
+        levels_post(v0, v, false),
+        feed_stop_ok(v0, v, now, r, max, false),
+        conn_cids_by(v0.h3s.conn, v.h3s.conn, qs_rand_cids(r)),
+{
+    hide(qsg_core_ok);
+    reveal(hs_part);
+    lemma_hs_stop(v0, v1, v, now, r, max, fed_i, ok1, w1, fed_h, o2, w2);
+    let c0 = v0.h3s.conn;
+    let c1 = v1.h3s.conn;
+    lemma_kept_refl(c0);
+    assert(conn_cids_by(c0, c1, qs_rand_cids(r)));
+    if fed_h {
+        lemma_fed_kept_trans(v.h3s.conn, c1, c0);
+        lemma_cids_by_trans(c0, c1, v.h3s.conn, qs_rand_cids(r));
+        lemma_kp_step_trans(v0, v1, v);
+    }
+    if v.h3s.conn.v_phase_spec() is Open {
+        lemma_hs_held(v0, v1, v, now, r, max, fed_i, ok1, w1, fed_h, o2, w2);
+    }
+    reveal(levels_post);
+}
+
 /// No feed: the outcome is the state itself, closed by `superseded`.
 pub proof fn lemma_levels_refl(va: SpecQuicServer, was: bool)
     requires
@@ -341,6 +447,36 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
     }
 
+    /// One of `feed_hs_levels`' feeds, or nothing (`go` false).
+    #[verifier::spinoff_prover]
+    fn feed_hs_part(&mut self, go: bool, l: Level, now: u64, r: &Rand, max: usize, Tracked(b): Tracked<&mut Budget>)
+        -> (res: (bool, Ghost<(SpecQuicServer, Seq<u8>)>))
+        requires
+            old(self).s.wf(),
+            old(self).tls.wf(),
+            qsg_core_ok(old(self).view()),
+            go ==> level_rank(l) >= level_rank(old(self).view().level),
+            !(l is OneRtt),
+            max <= MAX_FEED,
+            old(b).n() >= x_feed(l, max as nat),
+        ensures
+            final(self).s.wf(),
+            final(self).tls.wf(),
+            final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
+            qsg_core_ok(final(self).view()),
+            hs_part(old(self).view(), final(self).view(), l, now, qs_rand(*r), max as nat, go, res.0, res.1@),
+            old(b).n() - final(b).n() <= x_feed(l, max as nat),
+    {
+        hide(qs_ensures_feed);
+        proof { reveal(hs_part); }
+        if go {
+            self.feed(l, now, r, false, max, Tracked(b))
+        } else {
+            (true, Ghost((self.view(), Seq::<u8>::empty())))
+        }
+    }
+
     /// `feed_levels` before completion: Initial while TLS is there, then Handshake unless TLS completed.
     #[verifier::spinoff_prover]
     fn feed_hs_levels(&mut self, now: u64, r: &Rand, max: usize, Tracked(b): Tracked<&mut Budget>)
@@ -364,64 +500,19 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             feed_stop_ok(old(self).view(), final(self).view(), now, qs_rand(*r), max as nat, false),
             old(b).n() - final(b).n() <= x_feeds(max as nat),
     {
-        hide(qs_ensures_feed);
+        hide(qsg_core_ok);
         let ghost v0 = self.view();
-        let ghost c0 = v0.h3s.conn;
         proof {
             self.s.lemma_wf();
-            assert(v_crypto_drained(c0, PacketKind::OneRtt));
-            assert(c0.v_crypto_held(PacketKind::Initial) <= MAX_CRYPTO_BUFFER + max);
-            assert(c0.v_crypto_held(PacketKind::Handshake) <= MAX_CRYPTO_BUFFER + max);
         }
-        let mut ok = true;
-        let ghost mut w1 = (v0, Seq::<u8>::empty());
-        let ghost fed_i = false;
-        if matches!(self.level, Level::Initial) {
-            let (o, Ghost(wx)) = self.feed(Level::Initial, now, r, false, max, Tracked(b));
-            ok = o;
-            proof {
-                w1 = wx;
-                fed_i = true;
-            }
-        }
+        let gi = matches!(self.level, Level::Initial);
+        let (ok1, Ghost(w1)) = self.feed_hs_part(gi, Level::Initial, now, r, max, Tracked(b));
         let ghost v1 = self.view();
-        let ghost ok1 = ok;
-        let ghost mut w2 = (v0, Seq::<u8>::empty());
-        let ghost mut o2 = true;
-        let ghost fed_h = false;
-        let ghost c1 = v1.h3s.conn;
+        let gh = ok1 && !matches!(self.level, Level::OneRtt);
+        let (o2, Ghost(w2)) = self.feed_hs_part(gh, Level::Handshake, now, r, max, Tracked(b));
         proof {
-            reveal(qs_ensures_feed);
             self.s.lemma_wf();
-            reveal(qsg_init_ok);
-            lemma_kept_refl(c0);
-            assert(conn_cids_by(c0, c1, qs_rand_cids(qs_rand(*r))));
-        }
-        if ok && !matches!(self.level, Level::OneRtt) {
-            let (o, Ghost(wx2)) = self.feed(Level::Handshake, now, r, false, max, Tracked(b));
-            proof {
-                reveal(qs_ensures_feed);
-                lemma_fed_kept_trans(self.view().h3s.conn, c1, c0);
-                lemma_cids_by_trans(c0, c1, self.view().h3s.conn, qs_rand_cids(qs_rand(*r)));
-                lemma_kp_step_trans(v0, v1, self.view());
-                o2 = o;
-                w2 = wx2;
-                fed_h = true;
-            }
-        }
-        proof {
-            lemma_hs_stop(v0, v1, self.view(), now, qs_rand(*r), max as nat, fed_i, ok1, w1, fed_h, o2, w2);
-        }
-        proof {
-            let c = self.view().h3s.conn;
-            self.s.lemma_wf();
-            if c.v_phase_spec() is Open {
-                assert(v_crypto_drained(c, PacketKind::OneRtt));
-                assert(c.v_crypto_held(PacketKind::Initial) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, PacketKind::Initial));
-                assert(c.v_crypto_held(PacketKind::Handshake) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, PacketKind::Handshake));
-                lemma_held_levels(c);
-            }
-            reveal(levels_post);
+            lemma_hs_post(v0, v1, self.view(), now, qs_rand(*r), max as nat, gi, ok1, w1, gh, o2, w2);
         }
     }
 

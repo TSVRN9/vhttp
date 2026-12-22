@@ -785,7 +785,7 @@ fn respond(w: &mut work::Meter, p: bool, n: usize, piece: usize) -> Option<Vec<O
     unreachable!()
 }
 
-/// 8 KiB at most in all: a longer response stops (`response_longer_than_one_burst`).
+/// 8 KiB at most in all; longer ones are `response_longer_than_one_burst` and `response_of_one_mebibyte`.
 #[test]
 fn ratio_response_body() {
     work::linear("ratio_response_body", 2048, |n, w| {
@@ -794,11 +794,19 @@ fn ratio_response_body() {
     });
 }
 
-/// A 32 KiB response to a client that acknowledges every packet and never blocks it by flow control. The connection never
-/// calls `burst_reset`, so the burst limit (RFC 9002 §7.7) holds for its whole life: 12,000 bytes, then nothing.
+/// A 32 KiB response to a client that acknowledges every packet and never blocks it by flow control: each datagram that
+/// authenticates opens a new burst allowance (RFC 9002 §7.7; docs/rca/2026-12-22-burst-never-reset.md).
 #[test]
-#[ignore = "rca-burst-never-reset: docs/rca/2026-12-22-burst-never-reset.md"]
 fn response_longer_than_one_burst() {
     let all = respond(&mut work::Meter::default(), false, 32768, 1024);
     assert!(all.is_some(), "the server stopped sending with response data owed and nothing in flight");
+}
+
+/// The same for 1 MiB, every byte of it.
+#[test]
+fn response_of_one_mebibyte() {
+    let n = 1 << 20;
+    let all = respond(&mut work::Meter::default(), false, n, 16384).expect("the server stopped sending with response data owed");
+    let mut body = Vec::new();
+    assert!(collect(&all, 0, &mut body) && body.len() > n);
 }
