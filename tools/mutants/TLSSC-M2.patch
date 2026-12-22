@@ -1,11 +1,11 @@
 diff --git a/crates/tls/src/client_hello.rs b/crates/tls/src/client_hello.rs
-index 0b6353b..d73638a 100644
+index 52e468b3..510f9a50 100644
 --- a/crates/tls/src/client_hello.rs
 +++ b/crates/tls/src/client_hello.rs
-@@ -320,6 +320,8 @@ pub open spec fn rfc_client_hello(body: Seq<u8>) -> Result<SpecClientHello, u64>
-                 Err(ALERT_DECODE_ERROR)
-             } else if ks matches Some(d) && rfc_key_shares(d) is None {
-                 Err(ALERT_DECODE_ERROR)
+@@ -323,6 +323,8 @@ pub open spec fn rfc_client_hello(body: Seq<u8>) -> Result<SpecClientHello, u64>
+             } else if sn matches Some(d) && rfc_sn_twice(d) {
+                 // 3b: RFC 6066 §3, one host_name at most.
+                 Err(ALERT_ILLEGAL_PARAMETER)
 +            } else if f.compression != seq![0u8] {
 +                Err(ALERT_ILLEGAL_PARAMETER)
              } else if f.legacy_version <= SSL30 {

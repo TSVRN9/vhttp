@@ -1,8 +1,8 @@
 diff --git a/crates/tls/src/rfc_scope.rs b/crates/tls/src/rfc_scope.rs
-index 6fad550..8c9f4a5 100644
+index 385de30c..56d0df03 100644
 --- a/crates/tls/src/rfc_scope.rs
 +++ b/crates/tls/src/rfc_scope.rs
-@@ -160,7 +160,7 @@ pub open spec fn rfc_tls13_only_server_version_abort(x: Seq<SpecExt>) -> bool {
+@@ -169,7 +169,7 @@ pub open spec fn rfc_any_version_ch_two_host_names_abort(x: Seq<SpecExt>) -> boo
  //# "illegal_parameter" alert.
  /// A TLS 1.3 ClientHello only: an older one may list other compression methods.
  pub open spec fn rfc_tls13_ch_compression_abort(x: Seq<SpecExt>, compression: Seq<u8>) -> bool {
