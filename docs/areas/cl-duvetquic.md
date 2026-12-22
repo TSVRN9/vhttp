@@ -8,9 +8,14 @@ Goal: every MUST of RFC 8446, 9000, 9001 and 9002 has a proved statement as stro
 1. Citation audit. Every citation and exception read again as an adversary: does the cited ensures imply the sentence over
    the whole connection, on the path the shipped server runs? A weak one is proved, a wrong exception removed, a gap in
    another area becomes a row there.
-2. `dq-df`: `Server::boot` refuses to run without the DF bit. Done when the shell and os checks pass.
+   First pass done 2026-12-22, by reading alone: RFC 9000, 9001, 9002 and 8446 each read by a reviewer that did not write
+   the citations. One pattern: a leaf fn's ensures is exact and the connection's relation (`conn_step_*`) drops it. The
+   27 `dq-*` rows after `dq-9846-legacy-version` hold it, bugs first; the requirement rows they contradict are open.
+   Fixed: the peer's ACK Delay was used without its ack_delay_exponent (RFC 9000 §19.3).
+2. `dq-df`: done, `Server::boot` refuses to run without the DF bit.
 3. RFC 9846 (below): `dq-9846-legacy-version`, then its other new sentences.
-4. The remaining `dq-*` rows: `dq-pto-over-loss` (ptoloss), `dq-handshake-done`, `dq-crypto-level`, `dq-keyphase-timing`,
+4. The `dq-*` rows, the bugs first (`dq-migrate-zero-cid`, `dq-pto-no-room`, `dq-second-probe`, `dq-kp-dropped-trigger`,
+   `dq-evict-as-lost`), then the lifts to `conn_step_*`. In other areas: `dq-pto-over-loss` (ptoloss), `dq-handshake-done`, `dq-crypto-level`, `dq-keyphase-timing`,
    `dq-aead-limit-hs` (halfrtt, closes) are fed there; `dq-retry-token` goes with the Retry wiring (retrywire).
 5. requirements.md: each `proved:` names the statement the audit found to carry the row.
 
