@@ -3057,10 +3057,10 @@ pub fn reset_scan(toks: &[u8; 128], live: &[u8; 8], tail: &[u8; 16]) -> (r: bool
                 0 <= j < i && live@[j] != 0 && #[trigger] toks@.subrange(16 * j, 16 * j + 16) == tail@,
         decreases 8 - i,
     {
-        let eq = ct_eq16_at(toks.as_slice(), 16 * i, tail);
+        let eq = ct_eq16_at(toks, 16 * i, tail);
         let ghost h0 = hit;
         // read out of line: LLVM then keeps one counter for both tables
-        hit = hit | (eq & (crypto::bytes::byte_at(live.as_slice(), i) != 0));
+        hit = hit | (eq & (crypto::bytes::byte_at(live, i) != 0));
         proof {
             if hit && !h0 {
                 assert(live@[i as int] != 0 && toks@.subrange(16 * i, 16 * i + 16) == tail@);

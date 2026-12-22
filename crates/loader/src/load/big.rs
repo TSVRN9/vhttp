@@ -518,7 +518,8 @@ pub fn sub_w_into(x: &[u8], y: &[u8], out: &mut [u8]) -> (r: (bool, Ghost<nat>))
             assert(out@.subrange(0, 0) =~= x@);
             lemma_os2ip_small(0);
         }
-        return (false, Ghost(work));
+        // not `false`: a constant tuple is not a CT-front constant
+        return (w != 0, Ghost(work));
     }
     // the loop's bounds checks, once
     let _ = y[w - 1];

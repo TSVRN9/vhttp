@@ -52,6 +52,21 @@ pub open spec fn rfc_initial_keys(dcid: Seq<u8>) -> SpecKeyPair {
     }
 }
 
+/// One output block's charge is over `label_1`'s work, its copy and its wipe.
+proof fn lemma_expand_ge(ll: nat, len: nat)
+    requires
+        1 <= len <= 32,
+    ensures
+        c_expand_label(ll, 0, len) >= 1200,
+{
+    let x = (3 * (10 + ll + 0) + 1100) as nat;
+    assert((len + 31) / 32 == 1);
+    assert(((len + 31) / 32) as nat * x == x) by (nonlinear_arith)
+        requires
+            (len + 31) / 32 == 1,
+    ;
+}
+
 #[ct::secret(secret)] #[ct::public(label)]
 fn expand_16(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
     requires
@@ -61,6 +76,9 @@ fn expand_16(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
         r.0@ == spec_hkdf_expand_label(secret@, label@, seq![], 16),
         r.1@ <= c_expand_label(label@.len(), 0, 16) + 16,
 {
+    hide(spec_hkdf_expand_label);
+    hide(c_label_1);
+    proof { lemma_c_label_1(); lemma_expand_ge(label@.len(), 16); }
     let (mut v, Ghost(we)) = label_1(secret, label, 16);
     assert(seq![] =~= Seq::<u8>::empty());
     let mut r = [0u8; 16];
@@ -89,6 +107,9 @@ fn expand_12(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 12], Ghost<nat>))
         r.0@ == spec_hkdf_expand_label(secret@, label@, seq![], 12),
         r.1@ <= c_expand_label(label@.len(), 0, 12) + 12,
 {
+    hide(spec_hkdf_expand_label);
+    hide(c_label_1);
+    proof { lemma_c_label_1(); lemma_expand_ge(label@.len(), 12); }
     let (mut v, Ghost(we)) = label_1(secret, label, 12);
     assert(seq![] =~= Seq::<u8>::empty());
     let mut r = [0u8; 12];
@@ -196,7 +217,9 @@ pub fn initial_keys_w(dcid: &[u8]) -> (r: (KeyPair, Ghost<nat>))
 {
     hide(spec_hkdf_expand_label);
     hide(c_expand_label);
+    hide(c_label_1);
     proof {
+        lemma_c_label_1();
         lemma_expand_consts();
     }
     let (init, Ghost(wx)) = hkdf_extract_work(&INITIAL_SALT, dcid);
@@ -272,6 +295,8 @@ pub fn next_secret(s: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (r: [u8;
 {
     hide(spec_hkdf_expand_label);
     hide(c_expand_label);
+    hide(c_label_1);
+    proof { lemma_c_label_1(); }
     // four SHA-256 blocks, the pads and the wipes (`c_label_1`)
     tick(Tracked(bud), 1300);
     let (r, Ghost(w)) = label_1(s, &LABEL_QUIC_KU, 32);

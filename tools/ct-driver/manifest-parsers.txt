@@ -15,7 +15,7 @@ ghost vest_lib::prelude::Ghost::assume_new_fallback
 # crypto and tls are built with -Zalways-encode-mir (.cargo/shipped.toml) so their bodies are dumped.
 translate-crate crypto
 translate-crate tls
-root byteq::wipe::wipe32
+root tls::schedule::wipe_secret
 root tls::hs_exec::ct_eq32
 root tls::hkdf_label::hkdf_expand_label_into
 root tls::hkdf_label::derive_secret

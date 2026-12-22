@@ -507,7 +507,7 @@ proof fn lemma_sub_step(dl: int, e: int, tl: int, ml: int, v: int, x: int, e2: i
 
 // d - e * R == t - m on nl limbs. The limb fns write their results in place: a [u64; 64] returned by value is a memcpy in
 // the binary, one more copy of a secret on the stack.
-#[ct::secret(t, m)] #[ct::public(nl)]
+#[ct::secret(t, m, d)] #[ct::public(nl)]
 fn sub_n(t: &[u64; 66], m: &[u64; 64], nl: usize, d: &mut [u64; 64]) -> (r: (u64, Ghost<nat>))
     requires
         1 <= nl <= 64,
@@ -617,7 +617,7 @@ pub(crate) fn ct_mask(b: u64) -> (r: u64)
 
 // t - m if t >= m, else t, over the nl + 2 limb value t < 2m.
 #[inline(never)]
-#[ct::secret(t, m)] #[ct::public(nl)]
+#[ct::secret(t, m, r)] #[ct::public(nl)]
 fn cond_sub(t: &[u64; 66], m: &[u64; 64], nl: usize, r: &mut [u64; 64]) -> (w: Ghost<nat>)
     requires
         1 <= nl <= 64,
@@ -672,7 +672,7 @@ fn cond_sub(t: &[u64; 66], m: &[u64; 64], nl: usize, r: &mut [u64; 64]) -> (w: G
 
 // Montgomery product: r < m and r * R == a * b (mod m), R = wp(nl).
 #[inline(never)]
-#[ct::secret(a, b, m, mp)] #[ct::public(nl)]
+#[ct::secret(a, b, m, mp, r)] #[ct::public(nl)]
 pub(crate) fn mont_mul_n(a: &[u64; 64], b: &[u64; 64], m: &[u64; 64], mp: u64, nl: usize, r: &mut [u64; 64]) -> (w: Ghost<nat>)
     requires
         1 <= nl <= 64,
@@ -750,7 +750,7 @@ pub(crate) proof fn lemma_limbs_zero(s: Seq<u64>, n: nat)
 
 // masked select over nl limbs.
 #[inline(never)]
-#[ct::secret(b, x, y)] #[ct::public(nl)]
+#[ct::secret(b, x, y, r)] #[ct::public(nl)]
 pub(crate) fn select_n(b: u64, x: &[u64; 64], y: &[u64; 64], nl: usize, r: &mut [u64; 64]) -> (w: Ghost<nat>)
     requires b <= 1, nl <= 64,
     ensures limbs(final(r)@, nl as nat) == limbs((if b == 1 { *x } else { *y })@, nl as nat), w@ == nl,
@@ -970,7 +970,9 @@ proof fn lemma_os2ip_zeros(n: nat)
 
 /// `out[..len]` := `b` as `len` big-endian octets (its value kept), the rest unchanged: `b`'s low `len` octets, or `b`
 /// after the zeros `out[..len]` already holds (the caller's fresh buffer; no allocation, CTASM-R17).
+/// Out of line: inlined three times into `rsasp1`, its compare and subtraction share one flag CT-ASM loses at a join.
 #[ct::secret(b, out)] #[ct::public(len)]
+#[inline(never)]
 pub(crate) fn pad_be_into(b: &[u8], len: usize, out: &mut [u8]) -> (w: Ghost<nat>)
     requires
         os2ip(b@) < pow(256, len as nat),
@@ -1006,9 +1008,22 @@ pub(crate) fn pad_be_into(b: &[u8], len: usize, out: &mut [u8]) -> (w: Ghost<nat
     Ghost(work)
 }
 
+/// Where limb `j` of `nl` big-endian limbs starts. Out of line, with its compare: in the loop LLVM keeps the offset as a
+/// second counter that runs down beside `j`, a relation CT-ASM would have to find.
+#[ct::public(nl, j)]
+#[inline(never)]
+fn be_off(nl: usize, j: usize) -> (r: usize)
+    requires
+        j < nl <= 64,
+    ensures
+        r == 8 * (nl - 1 - j),
+{
+    if j < nl { (nl - j) * 8 - 8 } else { 0 }
+}
+
 // Limbs of the big-endian 8 * nl octets.
 #[verifier::spinoff_prover]
-#[ct::secret(b)] #[ct::public(nl)]
+#[ct::secret(b, r)] #[ct::public(nl)]
 pub(crate) fn limbs_from_be_n(b: &[u8], nl: usize, r: &mut [u64; 64]) -> (w: Ghost<nat>)
     requires
         nl <= 64,
@@ -1033,7 +1048,7 @@ pub(crate) fn limbs_from_be_n(b: &[u8], nl: usize, r: &mut [u64; 64]) -> (w: Gho
         decreases nl - j,
     {
         let ghost r0 = r@;
-        let off = 8 * (nl - 1 - j);
+        let off = be_off(nl, j);
         let v = load_be64(b, off);
         r[j] = v;
         proof {
@@ -1181,7 +1196,7 @@ proof fn lemma_cond_is_mod(rv: int, t: int, m: int)
 }
 
 #[verifier::spinoff_prover]
-#[ct::secret(m)] #[ct::public(nl, count)]
+#[ct::secret(m, r)] #[ct::public(nl, count)]
 pub(crate) fn pow2_mod(m: &[u64; 64], nl: usize, count: usize, r: &mut [u64; 64]) -> (w: Ghost<nat>)
     requires
         1 <= nl <= 64,

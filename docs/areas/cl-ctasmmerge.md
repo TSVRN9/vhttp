@@ -41,7 +41,8 @@ the merge with the stage and the judge's lanes. The design is `docs/design/ct-as
   | 8 | rejected, 393 | ok, 182 | rejected |
   | 12 | rejected, 364 | ok, 194 | rejected |
   | 16 | rejected, 519 | ok, 185 | rejected |
-  | none | rejected (fuel) | ok, 326 wall | ok, 81 wall |
+  | none | rejected (fuel) | ok, 326 wall | rejected |
 
-  No N serves all three. `rsa_pss_sign_inner_into` stops at the same place for each N, `rsasp1`'s `n - m` after its
-  `jae` (a9c83), so one fact is lost there: find it, or try N = 4 first and the full search on a reject.
+  N = 4 is the only one that serves `rsa_arith_ok`. `rsa_pss_sign_inner_into` stops at the same place with and without
+  the trial, `rsasp1`'s `k - len` after a `jae` on `len - k`: the build changed under it (it passed on an older one), so
+  the trial is not the cause. The other large roots have not been run with it.

@@ -30,6 +30,14 @@ pub open spec fn c_label_1() -> nat {
     64 + c_hmac_n(1)
 }
 
+/// `c_label_1`'s value, for callers whose own bound is a number.
+pub proof fn lemma_c_label_1()
+    ensures
+        c_label_1() == 828,
+{
+    assert(c_label_1() == 828) by (compute);
+}
+
 /// One output block of HKDF-Expand-Label is one HMAC over `label_msg`.
 proof fn lemma_label_1(secret: Seq<u8>, label: Seq<u8>, ctx: Seq<u8>, len: nat)
     requires
@@ -61,7 +69,7 @@ proof fn lemma_label_msg(label: Seq<u8>, ctx: Seq<u8>, len: nat)
 
 /// The padded block of `label_msg`. Out of line, so that its loop counts from 0 in one place whatever the labels are
 /// (docs/design/ct-asm.md, octets out of line).
-#[ct::public(label, ctx, len)]
+#[ct::secret(ctx)] #[ct::public(label, len)]
 #[inline(never)]
 fn label_block(label: &[u8], ctx: &[u8], len: u8) -> (r: [u8; 64])
     requires
@@ -131,7 +139,7 @@ pub fn label_1(secret: &[u8; 32], label: &[u8], len: u8) -> (r: ([u8; 32], Ghost
 {
     hide(spec_hmac_sha256);
     let z = [0u8; 1];
-    let e = vstd::slice::slice_subrange(z.as_slice(), 0, 0);
+    let e = vstd::slice::slice_subrange(&z, 0, 0);
     assert(e@ =~= Seq::<u8>::empty());
     proof {
         lemma_label_msg(label@, e@, len as nat);
@@ -144,7 +152,7 @@ pub fn label_1(secret: &[u8; 32], label: &[u8], len: u8) -> (r: ([u8; 32], Ghost
 }
 
 /// HKDF-Expand-Label(secret, label, ctx, 32) of a 32-octet context: Derive-Secret for `ctx` a transcript hash.
-#[ct::secret(secret)] #[ct::public(label, ctx)]
+#[ct::secret(secret, ctx)] #[ct::public(label)]
 pub fn label_ctx(secret: &[u8; 32], label: &[u8], ctx: &[u8; 32]) -> (r: [u8; 32])
     requires
         label@.len() <= 12,
