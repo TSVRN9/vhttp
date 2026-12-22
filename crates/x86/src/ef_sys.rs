@@ -627,7 +627,7 @@ proof fn lemma_bytes_kept_all(kn: Known, mem: Mem, l: Lie, mem2: Mem, o: ctmir::
     ensures obj_rep(kn, mem2, l, o, a, s),
 {
     hide(ptr_rep);
-    lemma_bytes_kept(kn, mem, l, mem2, l, o.bytes, crate::abi_val::mem_rd(s.mem, a as int), crate::abi_val::mem_rd(s.mem, a as int));
+    lemma_bytes_kept(kn, mem, l, mem2, l, o.bytes, o.addr, crate::abi_val::mem_rd(s.mem, a as int), crate::abi_val::mem_rd(s.mem, a as int));
 }
 
 } // verus!

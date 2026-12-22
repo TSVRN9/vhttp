@@ -51,7 +51,9 @@ the theorem is an induction over the pieces.
 number, made along the run, and beside it the answers to `mmap` (`ef_sim::Ch`; `Er::Env` must be shown never to happen: `room`). **A placement is not where the
 machine has the object.** LLVM merges equal constants, keeps one copy for two locals, builds a result where the caller wants it. So the relation gives each live public
 object a machine place of its own (`eff_abi::Lie::at`), and its MIR address only needs room: a heap block's is computed from its place in the
-allocator, every other object lies below `top` (that both have room: `ef_room.rs`). A local that LLVM keeps in registers or removes is *private*: it has a MIR address and no
+allocator, every other object lies below (that both have room: `ef_room.rs`): a global or a
+local has 2^32 addresses to itself, the locals of all activations numbered through, so a call, a return and a loop that makes a local anew find
+their places by counting (`ef_frame::laid`). A local that LLVM keeps in registers or removes is *private*: it has a MIR address and no
 machine place, and its bytes are terms.
 
 **Stack and address space.** Each suspended activation has a bound on what its callees take of both, a function of its arguments (`need`), because 102
@@ -88,10 +90,11 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 | E1 the simulation theorem: local steps give `main_refines` | `ef_run.rs`, `ef_sim.rs` (`theorem_main`) | proved |
 | E2 the relation on memory; load, store, new object, death of an object keep it | `eff_abi.rs`, `ef_mem.rs`, `ef_wrote.rs` | proved: `thm_load`, `thm_store`, `thm_local`, `thm_see`, `thm_private`, `thm_frame`, `thm_kill_all`; E3 to E6 are to call them |
 | E3 the MIR side: bytes as terms; places, operands, rvalues, statements | `ef_val.rs`, `ef_state.rs`, `ef_place.rs`, `ef_rv.rs`, .. | x86-tvtypes; values are proved (`bytes.md`) |
-| E4 terminators: calls unfolded in place, returns, intrinsics, drops | `ef_term.rs` | x86-mir |
+| E4 terminators: calls unfolded in place, returns, intrinsics, drops | `ef_frame.rs`, `ef_term.rs` | proved, on memory: a call that MIR may make puts the callee's activation on the stack, its locals private and in free stretches (`thm_call`); a return (`thm_ret`); `StorageLive`, `StorageDead` (`thm_live`, `thm_dead`); all else keeps the layout (`thm_laid`), which the start has (`ef_begin::thm_first_laid`). Open: the same on terms (`ef_term.rs`), after E3's state |
 | E5 permission facts in the machine's steps, and frame bytes that others may reach | `tv_mem.rs`, `tv_step_rg.rs`, `tv_step_wr.rs`, `tv_words.rs` | proved for permissions of constant length; `tests/tv_can.rs`. Refused: a load after a write that may meet it, and a length that is a term |
 | E6 a piece from cut to cut, both logs compared, calls and returns between machine frames | `ef_seg.rs` | x86-tvcall |
-| E7 leaves: the allocator, `sys6`, exit (`rt_call.rs`) | `ef_leaf.rs`, `ef_sys.rs` | x86-tvdiv, with the cuts. Proved: a request granted, refused, a block given back (`thm_alloc`, `thm_refused`, `thm_free`); any writes to seen objects (`ef_wrote::thm_wrote`); every system call that returns (`ef_sys::thm_sys`, `thm_mmap`), if bytes sent are no part of a pointer and no buffer cuts one. Open: `realloc` and `alloc_zeroed`, whose code in the image has no row; the pieces of `ef_sim` made from these |
+| E7 leaves: the allocator, `sys6`, exit (`rt_call.rs`) | `ef_leaf.rs`, `ef_sys.rs`, `rt_mid.rs`, `rt_re.rs`, `ef_re.rs` | x86-tvdiv, with the cuts. Proved: a request granted, refused, a block given back (`thm_alloc`, `thm_refused`, `thm_free`); any writes to seen objects (`ef_wrote::thm_wrote`); every system call that returns (`ef_sys::thm_sys`, `thm_mmap`), if the bytes sent are no part of a pointer. `__rust_realloc` and `__rust_alloc_zeroed`, the image's code and MIR's step in one theorem each (`ef_re::thm_realloc_run`, `thm_zeroed_run`), if the frame is no part of the heap or of an object. Open: exit; the pieces of `ef_sim` made from these |
+| E8 after a panic: `check_dies` runs the panic code of the image on known, `rsp`-relative and unknown words, both sides of a branch it cannot decide; what it passes is `panics`: a piece that leads to such an entry shows `dies`. `rust_begin_unwind` first, whose pass ends the runs of the others | `ef_die_fx.rs`, `ef_die.rs` | proved; passes on the shipped file from 12 entries (`tests/image.rs`) |
 
 ## 3. Calls of the byte routines
 

@@ -46,7 +46,7 @@ pub open spec fn ck_ok(v: Vw, ns: Seq<Node>, q: Rho, c: Ck, bs: Seq<AB>) -> bool
     bs.len() == c.n && match c.k {
         CK::Un => forall|i: int| 0 <= i < bs.len() ==> #[trigger] bs[i] is Un,
         CK::Int(t) => c.n <= 8 && ints(bs, val(ns, q, t)),
-        CK::Word(t) => c.n == 8 && bytes_rep(v.kn, v.mem, v.l, bs, |i: int| byte_of(val(ns, q, t), i)),
+        CK::Word(t) => c.n == 8 && bytes_rep(v.kn, v.mem, v.l, bs, 0, |i: int| byte_of(val(ns, q, t), i)),
         CK::Own { ob, off } => c.n == 8 && owns(v, ob, val(ns, q, off), bs),
     }
 }
@@ -529,7 +529,7 @@ pub open spec fn one_prov(bs: Seq<AB>) -> bool { forall|i: int, j: int| 0 <= i <
 
 /// A word chunk is its pointer.
 proof fn lemma_word_ptr(v: Vw, bs: Seq<AB>, w: u64)
-    requires bs.len() == 8, one_prov(bs), bytes_rep(v.kn, v.mem, v.l, bs, |i: int| byte_of(w, i)),
+    requires bs.len() == 8, one_prov(bs), bytes_rep(v.kn, v.mem, v.l, bs, 0, |i: int| byte_of(w, i)),
     ensures dec_pv(bs) matches Some(p) ==> ptr_rep(v.kn, v.mem, v.l, p, w as nat),
 {
     let rd = |i: int| byte_of(w, i);
@@ -538,12 +538,12 @@ proof fn lemma_word_ptr(v: Vw, bs: Seq<AB>, w: u64)
         assert(bs.subrange(0, 8) =~= bs);
         lemma_word_rd(w);
         if p.prov is Some {
-            assert(byte_rep(v.kn, v.mem, v.l, bs, 0, rd));
+            assert(byte_rep(v.kn, v.mem, v.l, bs, 0, 0, rd));
             assert(bs[0] == AB::By(bs[0]->By_0, p.prov));
         } else {
             assert(bs[0] is By && forall|i: int| 0 <= i < 8 ==> (#[trigger] bs[i])->By_1 == bs[0]->By_1);
             assert(bs[0]->By_1 is None);
-            assert forall|i: int| 0 <= i < 8 implies #[trigger] bs[i] is Un || bs[i] == AB::By(byte_of(w, i), None) by { assert(byte_rep(v.kn, v.mem, v.l, bs, i, rd)); assert(i - i % 8 == 0); }
+            assert forall|i: int| 0 <= i < 8 implies #[trigger] bs[i] is Un || bs[i] == AB::By(byte_of(w, i), None) by { assert(byte_rep(v.kn, v.mem, v.l, bs, 0, i, rd)); assert(i - i % 8 == 0); }
             lemma_ints_dec(bs, w);
             lemma2_to64();
             vstd::arithmetic::div_mod::lemma_small_mod(w as nat, bmod(8));

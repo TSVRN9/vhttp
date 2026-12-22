@@ -3,7 +3,12 @@
 //! for the records, which lie where the machine has them. Where in its stretch an object starts is the relation's to choose (`at`), for MIR and the
 //! machine must agree modulo 4096.
 #[cfg(verus_keep_ghost)]
+use crate::ef_frame::{in_slot, is_local, laid, locs_of};
+#[cfg(verus_keep_ghost)]
 use crate::ef_sim::*;
+#[cfg(verus_keep_ghost)]
+use crate::eff_abi::is_block;
+use crate::eff_abi::Lie;
 #[cfg(verus_keep_ghost)]
 use crate::whole::*;
 #[cfg(verus_keep_ghost)]
@@ -326,6 +331,33 @@ pub proof fn lemma_begin(m: MirCrate, i: nat, b: Body, fx: Fx, e: EEnv, d: EEnv,
     lemma_main_apart(m, e, b, at, recs);
     lemma_enter(m, i, b, fx, e, at, recs, mode);
     assert(mem0(m, b, e, at, recs, mode, b.locals@.len()) == mem0(m, b, d, at, recs, mode, b.locals@.len()));
+}
+
+/// **The first memory is laid out** as `ef_frame` has it from there on: the globals and the records first, then the locals of `rt_start`.
+pub proof fn thm_first_laid(m: MirCrate, i: nat, b: Body, fx: Fx, e: EEnv, at: spec_fn(nat) -> nat, recs: nat, mode: u64, l: Lie)
+    requires
+        takes_two(m, i, b), at_ok(m, b, at), fx_at(m, fx, at), e.glob == fx.glob, recs + 4096 <= BASE, forall|k: nat| (#[trigger] (l.block)(k)) is None,
+    ensures ({ let c = cfg0(m, i, b, e, at, recs, mode); laid(c.mem, l, first(m), locs_of(c.stk)) }),
+{
+    hide(muts_of);
+    hide(main_mem);
+    let (c, n) = (cfg0(m, i, b, e, at, recs, mode), b.locals@.len());
+    let (g, all) = (main_mem(m, e, recs), Seq::new(n, |j: int| first(m) + j as nat));
+    lemma_main_placed(m, e, b, at, recs);
+    assert(g.objs.len() == first(m)) by { reveal(main_mem); }
+    reveal_with_fuel(locs_of, 2);
+    assert(c.stk.drop_last() =~= seq![]);
+    assert(locs_of(c.stk) =~= all);
+    assert(forall|k: nat| !#[trigger] is_block(c.mem, l, k));
+    assert forall|k: nat| k < c.mem.objs.len() && (#[trigger] c.mem.objs[k as int]).live implies
+        if k < first(m) { in_slot(c.mem.objs[k as int], k) || c.mem.objs[k as int].addr + c.mem.objs[k as int].size <= BASE } else { exists|j: int| #[trigger] is_local(c.mem, first(m), all, k, j) } by {
+        if k < first(m) { assert(c.mem.objs[k as int] == g.objs[k as int]); } else {
+            let j = k - first(m);
+            assert(c.mem.objs[k as int] == local0(m, b, at, recs, mode, j));
+            assert(szal(m, b.locals@[j].ty) matches Some((n, al)) && fits_slot(at, first(m) + j as nat, n, al));
+            assert(is_local(c.mem, first(m), all, k, j));
+        }
+    }
 }
 
 proof fn lemma_seat(at: spec_fn(nat) -> nat, k: nat, n: nat, al: nat)

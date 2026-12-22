@@ -154,7 +154,9 @@ out the enum `A` and that the slices are off the callee's frame. `Wrap` stays a 
   They are the caller's frame, which every caller has.
 - **The kernel writes in the `Out` slices and nowhere else** (`rt_glue6::lemma_outs`), from `sys6_may` alone: the precondition holds in every state the wrapper is
   entered in, so also in the one where nothing but those slices is writable.
-- `__rust_realloc` and `__rust_alloc_zeroed` are `GlobalAlloc`'s default bodies, compiled from `core`. They call the two above and `memcpy` or `memset`; their rows are the CALL rule's.
+- `__rust_realloc` and `__rust_alloc_zeroed` are `GlobalAlloc`'s default bodies, compiled from `core`. They call the two above and `memcpy` or `memset`, and go on
+  after the calls. `rt_mid::check_leap` walks such code from the middle of a function to its next call or its return; `rt_re::thm_re` and `thm_ze` join the walks
+  and the routines' theorems to one run, whose effect on memory they state. `check_realloc` and `check_zeroed` find the pieces in the image. They say nothing about the leaks.
 - **Words of the image that are code addresses.** The compiler calls through constant words in `.got`. In an image for fixed addresses they have no relocation, and `tv_rom`
   now reads such a word as "load base plus offset" when it lies in an executable segment (the base is 0). Before, every indirect call of the static image was refused.
 - **How the contract crosses.** `x86::rt_call` reads `sys6_contract` at the states in which the registers hold the caller's numbers and
