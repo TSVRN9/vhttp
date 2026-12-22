@@ -2950,7 +2950,7 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
             decreases succ.len() - j,
         {
             let b = &succ[j].1;
-            let end_lp = if succ[j].0 <= pc && matches!(i, Instr::Jcc { .. } | Instr::Jmp { .. }) { pc + n as u64 } else { succ[j].0 };
+            let end_lp = if succ[j].0 <= pc && matches!(i, Instr::Jcc { .. } | Instr::Jmp { .. }) { pc.saturating_add(n as u64) } else { succ[j].0 };
             let mut fz = st.fuel;
             let e = edge(img, seed, d, i, pc, n as u64, &s, &ga, j, b, &mut fz);
             st.fuel = fz;
