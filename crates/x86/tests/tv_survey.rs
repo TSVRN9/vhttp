@@ -28,6 +28,9 @@ use x86::tv_step::{sym_step, Go};
 use x86::tv_sym::{Rg, MS, SFl, SV};
 use x86::tv_term::{intern, Arena, Fact, Node, Op};
 
+/// No byte routine is at these addresses.
+static NOMEM: x86::mem::MemTab = x86::mem::MemTab { memcpy: u64::MAX, memmove: u64::MAX, memset: u64::MAX, bcmp: u64::MAX };
+
 /// A ghost argument, of which nothing is left in a plain build.
 fn proof_off<T>() -> vstd::prelude::Ghost<T> { vstd::prelude::Ghost::assume_new() }
 
@@ -287,7 +290,7 @@ fn one(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, rs: &Rows, i: usize, 
     let mut m0 = ms(at);
     m0.g = (0..16).map(|k| intern(&mut a, Node::Var(if k == 4 { 3 } else { 4 + k }))).collect();
     let c = Cut { a, m: m0, f, bb: 0, facts: copy(), src: vec![], fl: (0..20).map(|k| k < 4).collect() };
-    let cx = Cx { code, sym: at, stk: rs.stk[&at], rk: &en.rk, en: &en.ends, gs: en.gs, x: &mx, bi: i, b, stops: &stops, sigs: &sigs, pbs: &pbs, gh: no_gh() };
+    let cx = Cx { code, sym: at, stk: rs.stk[&at], rk: &en.rk, en: &en.ends, gs: en.gs, x: &mx, bi: i, b, stops: &stops, sigs: &sigs, pbs: &pbs, mt: &NOMEM, gh: no_gh() };
     // why the machine's runs under the ends of the MIR tree stop, the first reason for each end
     let mut why: Vec<String> = vec![];
     if mir && !loops(b) {
@@ -346,7 +349,7 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut V
                     let after = x86::tv_wrote::put_all(a, &cx.gs, cx.stk, proof_off(), &m, &sg.gs, &s.ps, v + 16, proof_off())
                         .and_then(|mw| x86::tv_res::area_x(&sg.rk, &sg.gs, &s.ps, v + 16, &mw.g, proof_off()).map(|p| (mw, p)));
                     let Some((mw, (ar, r0))) = after else { why.push("call: what the callee wrote".into()); return say(a, &m, "what the callee wrote".into()) };
-                    let m2 = x86::tv_call::state_x(a, cx.stk, &mw, &s, v, r0);
+                    let m2 = x86::tv_call::state_x(a, cx.stk, &mw, s.off, s.ra, v, r0);
                     let Some(sl) = x86::tv_back::back_slots(cx.x, &c.ks, a, sg, &s.ps, v + 16) else { why.push("call: what `&mut` arguments hold after it".into()); return say(a, &m, "back".into()) };
                     let Some(cg) = x86::tv_res::result(a, &sg.rk, m2.g[0], m2.g[2], ar) else { why.push("call: the result".into()); return say(a, &m, "the result".into()) };
                     let cg = x86::tv_sym::SF { locals: cg.locals, slots: sl };

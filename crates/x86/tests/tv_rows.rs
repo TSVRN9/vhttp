@@ -14,6 +14,9 @@ use x86::tv_seg::segment;
 use x86::tv_sym::*;
 use x86::tv_term::*;
 
+/// No byte routine is at these addresses.
+static NOMEM: x86::mem::MemTab = x86::mem::MemTab { memcpy: u64::MAX, memmove: u64::MAX, memset: u64::MAX, bcmp: u64::MAX };
+
 const SYM: u64 = 0x1000;
 
 struct In { m: MirCrate, tb: Tabs, pol: Policy }
@@ -51,7 +54,7 @@ fn ok_with(x: &In, name: &str, code: &[u8], sigs: Vec<Sig>) -> bool {
     let (stops, rows, pbs) = (vec![0], sigs.iter().map(|s| s.inst).collect(), vec![]);
     let mx = Mx { m: &x.m, tb: &x.tb, pol: &x.pol, rows: &rows };
     let b = t_inst_body(&x.m, &x.tb, i).expect("body");
-    let cx = Cx { code, sym: SYM, stk: 64, rk: &g.rk, en: &g.ends, gs: g.gs, x: &mx, bi: i, b, stops: &stops, sigs: &sigs, pbs: &pbs, gh: no_gh() };
+    let cx = Cx { code, sym: SYM, stk: 64, rk: &g.rk, en: &g.ends, gs: g.gs, x: &mx, bi: i, b, stops: &stops, sigs: &sigs, pbs: &pbs, mt: &NOMEM, gh: no_gh() };
     segment(&cx, &g.cuts, 0).is_some()
 }
 
