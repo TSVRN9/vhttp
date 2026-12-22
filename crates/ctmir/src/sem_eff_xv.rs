@@ -459,7 +459,7 @@ fn x_typed(c: &Cx, t: Ty, k: usize, vs: &Vec<XEV>) -> (r: bool)
     true
 }
 
-fn x_agg_of(c: &Cx, ak: &AggregateKind, dt: Ty) -> (r: bool)
+pub fn x_agg_of(c: &Cx, ak: &AggregateKind, dt: Ty) -> (r: bool)
     requires cx_ok(*c),
     ensures r == agg_of(*c.m, *ak, dt),
 {

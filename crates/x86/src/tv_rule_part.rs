@@ -68,7 +68,7 @@ pub fn part(a: &mut Arena, i: usize) -> (r: usize)
     let ghost a0 = *a;
     proof { lemma_ext(a0, a0); assert(node_ok(a.ns@[i as int], i as int)); lemma2_to64(); }
     let (n, t) = match a.ns[i] {
-        Node::Low(n, t) => (n, t),
+        Node::Low(n, t) => if n == 0 { return i; } else { (n, t) },
         Node::Bin(Op::Shr, _, _) => (0, i),
         _ => return i,
     };

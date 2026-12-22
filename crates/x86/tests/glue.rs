@@ -2,6 +2,7 @@
 use std::collections::BTreeMap;
 use x86::alloc::AllocTab;
 use x86::elf::{read_elf, Image};
+use x86::rt_al::{check_alloc, check_dealloc};
 use x86::rt_boot::Boot;
 use x86::rt_boot_main::check_main;
 use x86::rt_glue::check_tails;
@@ -83,6 +84,37 @@ fn the_alloc_crates_calls_are_rows() {
             let b = img.segs[k].data[at + o];
             !(b & 0xf0 == 0x40 || b == 0x50 && *o == 7 || b == 0x31 && *x == 2 || b == 0x74 && *x == 2)
         });
+        assert_eq!(passed, []);
+    }
+}
+
+/// `__rust_alloc` and `__rust_dealloc` are jumps into our own routines: each is its row, not the other's, and a changed byte is refused.
+#[test]
+fn the_alloc_crates_jumps_are_rows() {
+    let Some((mut img, s)) = image() else { return };
+    let (al, de) = (named(&s, &["___rustc12___rust_alloc"]), named(&s, &["14___rust_dealloc"]));
+    let t = ReTab { alloc: s["rt_alloc"], free: s["rt_free"], cpy: s["memcpy"], set: s["memset"], recs: s["rt_recs"] };
+    assert!(check_alloc(&img, &t, al), "__rust_alloc");
+    assert!(check_dealloc(&img, &t, de), "__rust_dealloc");
+    assert!(!check_alloc(&img, &t, de) && !check_dealloc(&img, &t, al));
+    let off = ReTab { recs: t.recs + 8, ..t };
+    assert!(!check_alloc(&img, &off, al) && !check_dealloc(&img, &off, de));
+    let swapped = ReTab { alloc: t.free, free: t.alloc, ..t };
+    assert!(!check_alloc(&img, &swapped, al) && !check_dealloc(&img, &swapped, de));
+    for (sym, dealloc) in [(al, false), (de, true)] {
+        let k = img.segs.iter().position(|g| g.x && g.vaddr <= sym && sym - g.vaddr < g.data.len() as u64).unwrap();
+        let at = (sym - img.segs[k].vaddr) as usize;
+        let n = (1..64).find(|&n| img.segs[k].data[at + n..at + n + 2] == [0xff, 0x25]).unwrap() + 6;
+        let mut passed = Vec::new();
+        for o in 0..n {
+            for x in [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80] {
+                img.segs[k].data[at + o] ^= x;
+                if if dealloc { check_dealloc(&img, &t, sym) } else { check_alloc(&img, &t, sym) } { passed.push((o, x, img.segs[k].data[at + o])); }
+                img.segs[k].data[at + o] ^= x;
+            }
+        }
+        // Changes without a meaning: a REX prefix's X and B where the instruction has no index and no base, and W where the word loaded is below 2^32.
+        passed.retain(|(_, x, b)| !(b & 0xf0 == 0x40 && matches!(x, 1 | 2 | 8)));
         assert_eq!(passed, []);
     }
 }

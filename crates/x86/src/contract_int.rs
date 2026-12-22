@@ -78,6 +78,7 @@ pub open spec fn word_kept<A: Num, R: Num, F>(w: World, r: Row, f: F) -> bool wh
 }
 
 /// The MIR side: the number that `sem` returns is a result that `f` allows.
+#[verifier::spinoff_prover]
 proof fn lemma_mir<A: Num, R: Num, F: FnOnce(A) -> R>(m: MirCrate, cp: CallPolicy, rk: Seq<usize>, i: nat, f: F, a: A, slot: Val, fuel: nat, x: u128)
     requires
         meets(m, i, f, true), can(m, cp, rk, i), int1::<A, R>(m, i), call_requires(f, (a,)),
