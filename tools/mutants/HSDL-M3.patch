@@ -1,9 +1,9 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index b30028fe..15a2a393 100644
+index 99afc48e..21cf63b9 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -906,6 +906,7 @@ impl Connection {
-             PacketKind::OneRtt => self.recv_1.on_packet(pn, eliciting, now),
+@@ -940,6 +940,7 @@ impl Connection {
+             PacketKind::OneRtt => self.recv_1.on_packet_b(pn, eliciting, now, Tracked(bud)),
          }
          self.idle.on_packet_processed(now);
 +        self.hs_dl = crate::lifecycle::sat_add(now, 10_000_000);

@@ -1,5 +1,6 @@
 //! The glue's shared vocabulary (CUTOVER: moved here from the deleted `quictls::server`): the shell's randomness per
 //! call, the TLS call log, the feed cap and the level maps.
+use byteq::wipe::*;
 use vstd::prelude::*;
 
 #[allow(unused_imports)]
@@ -23,12 +24,31 @@ pub struct Rand {
     pub tls: [u8; TLS_RAND_LEN],
 }
 
+/// Each call's randomness (the ECDHE scalar and the PSS salt among it) is zeroed when the call is done (tr-43).
+impl Drop for Rand {
+    fn drop(&mut self)
+        opens_invariants none
+        no_unwind
+    {
+        wipe129(&mut self.conn);
+        wipe129(&mut self.refeed);
+        wipe129(&mut self.complete);
+        wipe96(&mut self.tls);
+        assert(self.conn@ == zeroed(129) && self.refeed@ == zeroed(129) && self.complete@ == zeroed(129));
+        assert(self.tls@ == zeroed(96));
+    }
+}
+
 /// The glue's TLS calls, logged (ghost).
 pub enum TlsCall {
     /// `on_crypto` was given bytes of `level` while TLS received at `current`.
     Fed { level: Level, current: Level },
     /// Keys above `lower` were installed with `unread` bytes left at `lower`.
     KeyChange { lower: Level, unread: nat },
+    /// TLS gave the packet keys of `level`.
+    Secrets { level: Level },
+    /// TLS's new bytes went to `level`'s CRYPTO stream.
+    Sent { level: Level },
 }
 
 /// The most CRYPTO bytes one `feed` hands TLS: at least a UDP payload, so a datagram's own bytes always fit.

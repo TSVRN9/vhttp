@@ -1,4 +1,5 @@
-//! The path slots (wt-6 D13): at most `MAX_PATHS`, in a fixed array, one per path id, never reused. Each holds the
+//! The path slots (wt-6 D13): at most `MAX_PATHS`, in a fixed array, one per path slot (`path_slot`), kept
+//! when a new path replaces an evicted one. Each holds the
 //! path's estimator, controller and persistent-congestion fold, and the bytes each space has in flight on it (D11).
 //! `smap` views the first `n` slots as a map keyed by path id, as `SpecRecovery`'s `rtt`, `cc` and `space_bytes` are.
 #![allow(unused_imports)]

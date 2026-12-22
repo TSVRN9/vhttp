@@ -1,8 +1,7 @@
 //! CONN-IF-2, Phase 9c's interface (spec only): the close seams. Rule 6 asks every close for two facts: the connection
 //! is Closing with that exact code, and every datagram sent afterwards carries CONNECTION_CLOSE with that code at the
-//! right key level. `conn_step_close` and its siblings state the first; `conn_step_poll_transmit` states only
-//! `v_only_close` (every frame a CONNECTION_CLOSE, any code, any level), so the second is stated here
-//! (`close_carries`) for 9c's fill to add. The other seams: a reported error closes with its code
+//! right key level. `conn_step_close` and its siblings state the first; `conn_step_poll_transmit` states the second
+//! as `close_tx_ok`. The other seams: a reported error closes with its code
 //! (`error_closes`), the first MUST-close violation of a datagram decides the code (`violations_close`, catalog C7's
 //! `violates ==> closed_with(X)` at the dispatcher), and an HTTP/3 connection error closes the QUIC connection with an
 //! application CONNECTION_CLOSE carrying the HTTP/3 code (`h3_closes`).
@@ -87,7 +86,7 @@ pub open spec fn close_carries(v: SpecConn, d: SpecOutDatagram) -> bool {
     )
 }
 
-/// 9c's clause for `conn_step_poll_transmit` (next to P3's `v_only_close`): a datagram polled while Closing carries
+/// `conn_step_poll_transmit`'s clause (next to P3's `v_only_close`): a datagram polled while Closing carries
 /// the recorded close at the right level.
 pub open spec fn close_tx_ok(old: SpecConn, r: Option<SpecOutDatagram>) -> bool {
     match r {

@@ -6,39 +6,46 @@ verus! {
 
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
-/// A discarded space's CRYPTO send context was retired at its discard: terminal, its sets moved to its slot.
+/// A discarded space's CRYPTO send context was retired at its discard: terminal, its sets moved to its slot. A live one
+/// was never reset and has no FIN (CRYPTO has neither, RFC 9000 §19.6), so it takes every write that fits.
 /// Opaque: `wf` carries it as one atom; `lemma_ctx_done` states it.
 #[verifier::opaque]
 pub open spec fn ctx_done(c: SendStream, live: bool) -> bool {
-    !live ==> (c.state() is ResetRecvd || c.state() is DataRecvd) && c.ranges_held() == 0
+    &&& !live ==> (c.state() is ResetRecvd || c.state() is DataRecvd) && c.ranges_held() == 0
+    &&& live ==> c.reset_spec() is None && !c.fin_written_spec()
 }
 
 /// Both contexts' `ctx_done`, unfolded.
 pub(super) proof fn lemma_ctx_both(c: Connection)
     ensures
-        ctxs_done(c.ctx_i, c.live_i, c.ctx_h, c.live_h) == (ctx_done(c.ctx_i, c.live_i) && ctx_done(c.ctx_h, c.live_h)
+        ctxs_done(c.ctx_i, c.live_i, c.ctx_h, c.live_h, c.tls_left@) == (ctx_done(c.ctx_i, c.live_i) && ctx_done(c.ctx_h, c.live_h)
             && c.ctx_i.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP
-            && c.ctx_h.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP),
-        ctx_done(c.ctx_i, c.live_i) == (!c.live_i ==> (c.ctx_i.state() is ResetRecvd || c.ctx_i.state() is DataRecvd)
-            && c.ctx_i.ranges_held() == 0),
-        ctx_done(c.ctx_h, c.live_h) == (!c.live_h ==> (c.ctx_h.state() is ResetRecvd || c.ctx_h.state() is DataRecvd)
-            && c.ctx_h.ranges_held() == 0),
+            && c.ctx_h.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP
+            && c.ctx_i.all_written().len() + c.ctx_h.all_written().len() + c.tls_left@
+                <= crate::send_stream::CRYPTO_SEND_CAP),
+        ctx_done(c.ctx_i, c.live_i) == ((!c.live_i ==> (c.ctx_i.state() is ResetRecvd || c.ctx_i.state() is DataRecvd)
+            && c.ctx_i.ranges_held() == 0) && (c.live_i ==> c.ctx_i.reset_spec() is None && !c.ctx_i.fin_written_spec())),
+        ctx_done(c.ctx_h, c.live_h) == ((!c.live_h ==> (c.ctx_h.state() is ResetRecvd || c.ctx_h.state() is DataRecvd)
+            && c.ctx_h.ranges_held() == 0) && (c.live_h ==> c.ctx_h.reset_spec() is None && !c.ctx_h.fin_written_spec())),
 {
     reveal(ctx_done);
     reveal(ctxs_done);
 }
 
-/// Both contexts' `ctx_done`, and both queues' capacity at `CRYPTO_SEND_CAP` (every `SendStream` op keeps
-/// `cap_spec`), one atom in `wf`.
+/// Both contexts' `ctx_done`, both queues' capacity at `CRYPTO_SEND_CAP` (every `SendStream` op keeps `cap_spec`), and
+/// the bytes ever written to both, with the `left` TLS may still write, within one queue's
+/// capacity; one atom in `wf`.
 #[verifier::opaque]
-pub open spec fn ctxs_done(ci: SendStream, li: bool, ch: SendStream, lh: bool) -> bool {
+pub open spec fn ctxs_done(ci: SendStream, li: bool, ch: SendStream, lh: bool, left: nat) -> bool {
     &&& ctx_done(ci, li) && ctx_done(ch, lh)
     &&& ci.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP && ch.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP
+    &&& ci.all_written().len() + ch.all_written().len() + left <= crate::send_stream::CRYPTO_SEND_CAP
 }
 
 pub proof fn lemma_ctx_done(c: SendStream, live: bool)
     ensures
-        ctx_done(c, live) == (!live ==> (c.state() is ResetRecvd || c.state() is DataRecvd) && c.ranges_held() == 0),
+        ctx_done(c, live) == ((!live ==> (c.state() is ResetRecvd || c.state() is DataRecvd) && c.ranges_held() == 0) && (live
+            ==> c.reset_spec() is None && !c.fin_written_spec())),
 {
     reveal(ctx_done);
 }
@@ -240,38 +247,68 @@ pub(super) fn count_challenges(frames: &[Frame]) -> (r: usize)
     n
 }
 
-/// §9.1: some frame is not a probing frame.
+/// One pass over a packet's frames, one unit a frame: whether the packet is ack-eliciting (`is_ack_eliciting`),
+/// whether some frame is not a probing frame (§9.1), and its PATH_CHALLENGE frames (`count_challenges`).
 #[verifier::spinoff_prover]
-pub(super) fn has_non_probing(frames: &[Frame]) -> (r: bool)
+pub(super) fn scan_frames_b(frames: &[Frame], Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, bool, usize))
+    requires
+        old(bud).n() >= frames@.len(),
     ensures
-        r == exists|i: int|
+        old(bud).n() - final(bud).n() == frames@.len(),
+        r.0 == exists|i: int| 0 <= i < frames.len() && ack_eliciting(spec_frame_type(#[trigger] frames@[i]@)),
+        r.1 == exists|i: int|
             #![trigger frames@[i]]
             0 <= i < frames@.len() && !(frames@[i] is PathChallenge || frames@[i] is PathResponse
                 || frames@[i] is NewConnectionId || frames@[i] is Padding),
+        r.2 == count_ch(frames@),
 {
+    let mut eliciting = false;
+    let mut non_probing = false;
+    let mut n: usize = 0;
     let mut i: usize = 0;
+    proof {
+        assert(frames@.take(0) =~= Seq::<Frame>::empty());
+    }
     while i < frames.len()
         invariant
-            i <= frames@.len(),
-            forall|j: int|
+            old(bud).n() >= frames@.len(),
+            old(bud).n() - bud.n() == i,
+            n <= i <= frames@.len(),
+            n == count_ch(frames@.take(i as int)),
+            eliciting == exists|j: int| 0 <= j < i && ack_eliciting(spec_frame_type(#[trigger] frames@[j]@)),
+            non_probing == exists|j: int|
                 #![trigger frames@[j]]
-                0 <= j < i ==> frames@[j] is PathChallenge || frames@[j] is PathResponse
-                    || frames@[j] is NewConnectionId || frames@[j] is Padding,
+                0 <= j < i && !(frames@[j] is PathChallenge || frames@[j] is PathResponse
+                    || frames@[j] is NewConnectionId || frames@[j] is Padding),
         decreases frames@.len() - i,
     {
-        if !matches!(
+        tick(Tracked(bud), 1);
+        proof {
+            assert(frames@.take(i + 1).drop_last() =~= frames@.take(i as int));
+        }
+        if matches!(frames[i], Frame::PathChallenge(_)) {
+            n += 1;
+        }
+        let ty = frame_type_of(&frames[i]);
+        let e = !(ty == FRAME_PADDING || ty == FRAME_ACK || ty == FRAME_ACK_ECN || ty == FRAME_CONNECTION_CLOSE
+            || ty == FRAME_CONNECTION_CLOSE_APP);
+        let p = matches!(
             frames[i],
             Frame::PathChallenge(_) | Frame::PathResponse(_) | Frame::NewConnectionId { .. } | Frame::Padding
-        ) {
-            return true;
-        }
+        );
+        assert(e == ack_eliciting(spec_frame_type(frames@[i as int]@)));
+        eliciting = eliciting || e;
+        non_probing = non_probing || !p;
         i += 1;
     }
-    false
+    proof {
+        assert(frames@.take(i as int) =~= frames@);
+    }
+    (eliciting, non_probing, n)
 }
 
 /// `TransportParams` derives no `Clone`.
-pub(super) fn copy_tp(t: &TransportParams) -> (r: TransportParams)
+pub(crate) fn copy_tp(t: &TransportParams) -> (r: TransportParams)
     ensures
         r@ == t@,
 {
@@ -524,43 +561,6 @@ pub proof fn lemma_ack_step(b0: nat, u0: nat, u1: nat, n_old: nat, n0: nat, n1: 
 }
 
 
-// ---- The receive twins' budget arithmetic (FD-7 lane conn).
-
-/// Before a call in a `c_unit()`-per-load loop: what is left covers the call's load.
-pub proof fn lemma_unit_room(b0: nat, u: nat, before: nat, step: nat, all: nat, after: nat)
-    requires
-        b0 >= c_unit() * all,
-        b0 - u <= c_unit() * before,
-        after == before + step,
-        after <= all,
-    ensures
-        u >= c_unit() * step,
-{
-    assert(c_unit() * before + c_unit() * step == c_unit() * after) by (nonlinear_arith)
-        requires
-            after == before + step,
-    ;
-    assert(c_unit() * after <= c_unit() * all) by (nonlinear_arith)
-        requires
-            after <= all,
-    ;
-}
-
-/// After a call in a `c_unit()`-per-load loop: the spent budget adds up.
-pub proof fn lemma_unit_step_b(b0: nat, u0: nat, u1: nat, before: nat, step: nat, after: nat)
-    requires
-        b0 - u0 <= c_unit() * before,
-        u0 - u1 <= c_unit() * step,
-        after == before + step,
-    ensures
-        b0 - u1 <= c_unit() * after,
-{
-    assert(c_unit() * before + c_unit() * step == c_unit() * after) by (nonlinear_arith)
-        requires
-            after == before + step,
-    ;
-}
-
 pub proof fn lemma_pdrop_take(ps: Seq<SpecPlain>, i: int)
     requires
         0 <= i < ps.len(),
@@ -655,15 +655,10 @@ pub open spec fn c_disc() -> nat {
     c_disc_one() + c_one_rtt_retire()
 }
 
-/// What follows a packet's frames (`after_frames_b`): the new burst allowance and at most the Initial discard.
-pub open spec fn c_after() -> nat {
-    crate::api::cost::x_rec(0) + c_disc()
-}
-
-/// One packet of space `k`'s frames: its stream poll (1-RTT) or its CRYPTO chunk.
+/// One packet of space `k`'s frames: its CID frames and its stream poll (1-RTT) or its CRYPTO chunk.
 pub open spec fn c_tx_fr(k: PacketKind) -> nat {
     if k is OneRtt {
-        c_tx_stream()
+        c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream()
     } else {
         c_tx_crypto()
     }
@@ -784,7 +779,7 @@ pub proof fn lemma_tx_fits()
     crate::api::cost::lemma_rec_cost_values();
     lemma_tx_com();
     assert(c_free() <= 0x40_0000) by (compute);
-    assert(c_tx_stream() + 2 * c_tx_crypto() + 3 * 0x1000 + 0x40_0000 <= 0x4_0000 * 1200 + 0x4_0000) by (compute);
+    assert(c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream() + 2 * c_tx_crypto() + 3 * 0x1000 + 0x40_0000 <= 0x4_0000 * 1200 + 0x4_0000) by (compute);
 }
 
 } // verus!

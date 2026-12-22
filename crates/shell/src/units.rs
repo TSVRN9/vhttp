@@ -168,17 +168,25 @@ pub trait Units<'a>: Sized + private::Sealed {
             self.view().slots.dom().finite(),
             self.mem_len() == slots_mem(self.view().slots) + self.tables_mem(),
             self.tables_mem() <= mem_tables(),
+            // the same in numbers, each connection's share included
+            crate::cost::mem_shipped(self.view(), self.mem_len()),
             // every slot's timer is its connection's next timeout
             timers_armed(self.view()),
     ;
 
     /// Builds the configuration from the operator's bytes (§9.2's `boot`; the loader clause is `loader::load::config_of`'s,
     /// fills SH-6..8) into `cfg` (§9.2's `cfg_slot`: the connections borrow it for `'a`, `QuicServerApi::accept`).
-    /// `key` is the route table's SipHash key (`RouteApi::new`), drawn by `Server::boot` from `Io::random`.
-    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], cfg: &'a mut Option<ServerConfig>) -> (r: Option<
-        Self,
-    >)
+    /// `key` is the route table's SipHash key (`RouteApi::new`) and `rkey` the Retry token key (`AdmissionApi`), both
+    /// drawn by `Server::boot` from `Io::random`.
+    fn boot(
+        args: &[Vec<u8>],
+        files: &[Vec<u8>],
+        key: &[u8; 16],
+        rkey: [u8; 32],
+        cfg: &'a mut Option<ServerConfig>,
+    ) -> (r: Option<Self>)
         ensures
+            r matches Some(u) ==> u.view().cfg.retry_key == rkey@,
             r matches Some(u) ==> u.wf() && booted(u.view()),
             config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is None ==> r is None,
             r matches Some(u) ==> u.view().cfg.chains == config_of(
@@ -198,7 +206,7 @@ pub trait Units<'a>: Sized + private::Sealed {
     ;
 
     /// The datagram unit (T1, T6): the route over the table as it was decides the branch (`dispatch_ok`); a Version
-    /// Negotiation answer goes out through `io` in this unit; then the shell's own calls on the slot it
+    /// Negotiation answer or a Retry goes out through `io` in this unit; then the shell's own calls on the slot it
     /// touched (`tail_ok`). `r.0` is that slot, if it is still there.
     fn on_datagram<I: Io>(
         &mut self,

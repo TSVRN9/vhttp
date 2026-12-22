@@ -1,0 +1,12 @@
+diff --git a/crates/h3/src/conn/stream_data.rs b/crates/h3/src/conn/stream_data.rs
+--- a/crates/h3/src/conn/stream_data.rs
++++ b/crates/h3/src/conn/stream_data.rs
+@@ -197,7 +197,7 @@
+         } else {
+             // Server-initiated IDs: the peer cannot send on them (RFC 9000 §2.1); the QUIC layer
+             // normally refuses such data first.
+-            self.close(H3_STREAM_CREATION_ERROR, out);
++            self.close(H3_CLOSED_CRITICAL_STREAM, out);
+             // The close's output.
+             tick(Tracked(bud), 1);
+         }

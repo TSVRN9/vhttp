@@ -14,6 +14,12 @@ use crate::timers::TimerIndex;
 use crate::units::units_inv;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::wake::{armed, timers_armed};
+use quic::admission::RetryKey;
+#[allow(unused_imports)]
+use quic::api::p10a::AdmissionApi;
+use loader::load::names::Names;
+#[cfg(verus_keep_ghost)]  // the bound of T7's sum
+use loader::load::names::NAMES_MEM;
 use quic::api::route::RouteApi;
 #[allow(unused_imports)]
 use quic::datagram::PathId;
@@ -37,6 +43,10 @@ pub struct SlotG<S> {
     pub hshake: bool,
 }
 
+/// T7: a slot of the table, its connection's inline fields included (rustc checks it at the shipped types,
+/// qsg_needs.rs): the table is made whole at boot, so an empty slot takes as much.
+pub const SLOT_BYTES: usize = 16384;
+
 pub struct UnitsG<'a, S, R> {
     pub cfg: &'a ServerConfig,
     pub tp: TransportParams,
@@ -47,6 +57,10 @@ pub struct UnitsG<'a, S, R> {
     pub backlog: IdRing,
     pub hs: usize,
     pub handler: StaticHandler,
+    /// The Retry token key and the admission decision (`AdmissionApi`).
+    pub adm: RetryKey,
+    /// The certificate's names (RFC 9110 §7.4): what a request's authority must be one of.
+    pub names: Names,
     pub v: Ghost<SpecServer>,
 }
 
@@ -270,11 +284,21 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     pub open spec fn view_ok(&self) -> bool {
         &&& self.cfg.wf()
         &&& self.cfg@ == self.v@.cfg.chains
+        &&& self.names_ok()
         &&& self.tp == self.v@.cfg.params
+        &&& quic::tp::tp_cids_ok(self.tp@)
+        &&& self.adm.key() == self.v@.cfg.retry_key
         &&& self.v@.slots.dom().finite()
         &&& self.hs == handshakes(self.v@).len()
         &&& self.v@.size == self.v@.slots.dom().len()
         &&& units_inv(self.v@)
+    }
+
+    /// The names are the certificate's.
+    pub open spec fn names_ok(&self) -> bool {
+        &&& self.names.wf()
+        &&& self.names@ == cert_names(self.v@.cfg)
+        &&& self.names.mem() <= NAMES_MEM
     }
 
     pub open spec fn inv(&self) -> bool {
@@ -286,10 +310,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& timers_armed(self.v@)
     }
 
-    /// T7: the route table, the timer index and the two rings (their `mem_len`, by capacity), and `recv`'s buffer
-    /// (held by `Server`).
+    /// T7: the slot table, the route table, the timer index and the two rings (their `mem_len`, by capacity), our transport
+    /// parameters' buffers, `recv`'s buffer (held by `Server`), and the certificate's names. The configuration (the
+    /// operator's chains and keys) is loaded once at boot and lent: no peer moves it, so it is not in the sum.
     pub open spec fn tables_mem_spec(&self) -> nat {
-        self.route.mem_len() + self.timers.cap() * 16 + self.backlog.cap() * 5 + self.free.cap() * 5 + MAX_RECV as nat
+        self.slots@.len() * (SLOT_BYTES as nat) + self.route.mem_len() + self.timers.cap() * 16 + self.backlog.cap() * 5 + self.free.cap() * 5
+            + self.tp.mem_len() + MAX_RECV as nat + self.names.mem()
     }
 
     /// The state after a unit on slot `c` (`z`, from `a`): the slot table changed at `c` alone (`x` there), every
@@ -303,7 +329,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             x matches Some(g) ==> slot_ok(g, z.v@.slots[c]),
             units_frame(a.v@, z.v@, Some(c)),
             z.cfg == a.cfg,
-            z.tp == a.tp,
+            z.names == a.names,
+            z.tp == a.tp && z.adm == a.adm,
             z.v@.cfg == a.v@.cfg,
             z.v@.slots.dom().finite(),
             z.v@.size == z.v@.slots.dom().len(),

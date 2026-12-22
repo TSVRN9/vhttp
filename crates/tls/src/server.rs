@@ -545,7 +545,7 @@ pub proof fn lemma_step_facts(
 }
 
 /// The events of one step: the HelloRetryRequest, the five-event flight, or `Complete`.
-proof fn lemma_step_events(
+pub proof fn lemma_step_events(
     cfg: Seq<SpecCertChain>,
     tp: Seq<u8>,
     s: SpecServerHs,
@@ -895,6 +895,99 @@ pub proof fn theorem_event_discipline(
                 }
             }
         }
+    }
+}
+
+/// The order of the levels.
+pub open spec fn spec_level_rank(l: Level) -> nat {
+    match l {
+        Level::Initial => 0,
+        Level::Handshake => 1,
+        Level::OneRtt => 2,
+    }
+}
+
+/// The level of the keys `e` installs.
+pub open spec fn spec_secrets_of(e: SpecTlsEvent) -> Option<Level> {
+    match e {
+        SpecTlsEvent::Secrets { level, .. } => Some(level),
+        _ => None,
+    }
+}
+
+/// The level `e` sends at.
+pub open spec fn spec_send_of(e: SpecTlsEvent) -> Option<Level> {
+    match e {
+        SpecTlsEvent::Send { level, .. } => Some(level),
+        _ => None,
+    }
+}
+
+/// New data goes at the highest level whose keys came before it (`theorem_new_data_level`): no `Send` after a higher
+/// level's `Secrets`, and above Initial only after its own level's.
+pub open spec fn spec_sends_highest(evs: Seq<SpecTlsEvent>) -> bool {
+    &&& forall|i: int, j: int|
+        0 <= i < j < evs.len() ==> (#[trigger] spec_secrets_of(evs[i]) matches Some(a) ==> (#[trigger] spec_send_of(evs[j]) matches Some(b)
+            ==> spec_level_rank(a) <= spec_level_rank(b)))
+    &&& forall|j: int|
+        0 <= j < evs.len() ==> (#[trigger] spec_send_of(evs[j]) matches Some(b) ==> b is Initial || exists|i: int|
+            0 <= i < j && #[trigger] spec_secrets_of(evs[i]) == Some(b))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9
+//# Though an endpoint might retain older keys, new data MUST be sent at
+//# the highest currently available encryption level.
+/// In every successful call, new data goes at the highest level whose keys TLS has given: within the call
+/// (`spec_sends_highest`), and against every earlier one, since a call that sends or gives keys begins in a ClientHello
+/// phase and one that gives keys leaves them for good (`spec_rank` never rises).
+#[verifier::spinoff_prover]
+pub proof fn theorem_new_data_level(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    s: SpecServerHs,
+    level: Level,
+    data: Seq<u8>,
+    rand: Seq<u8>,
+)
+    ensures
+        ({
+            let (s2, res) = spec_on_crypto(cfg, tp, s, level, data, rand);
+            res matches Ok(evs) ==> {
+                &&& spec_sends_highest(evs)
+                &&& forall|i: int|
+                    0 <= i < evs.len() && (#[trigger] spec_send_of(evs[i]) is Some) ==> s.phase is Start || s.phase is HrrSent
+                &&& forall|i: int|
+                    0 <= i < evs.len() && (#[trigger] spec_secrets_of(evs[i]) is Some) ==> spec_rank(s2.phase) <= 1
+            }
+        }),
+{
+    hide(spec_step);
+    if !(s.phase is Failed) && !(data.len() > 0 && !(spec_expected(s.phase) matches Some((l, _))
+        && l == level)) {
+        let s0 = spec_with_reader(s, level, spec_reader(s, level) + data);
+        lemma_drain_events(cfg, tp, s0, level, rand, seq![]);
+        let (s2, res) = spec_drain(cfg, tp, s0, level, rand, seq![]);
+        if let Ok(evs) = res {
+            assert(evs.subrange(0, evs.len() as int) =~= evs);
+            lemma_shape_highest(evs, s0.phase, s2.phase);
+        }
+    }
+}
+
+/// `spec_sends_highest` of each shape a call has.
+#[verifier::spinoff_prover]
+proof fn lemma_shape_highest(x: Seq<SpecTlsEvent>, p: SpecPhase, p2: SpecPhase)
+    requires
+        spec_call_shape(x, p, p2),
+    ensures
+        spec_sends_highest(x),
+{
+    if x.len() == 6 {
+        let f = x.subrange(1, 6);
+        assert(f[0] == x[1] && f[1] == x[2] && f[2] == x[3] && f[3] == x[4] && f[4] == x[5]);
+        assert(spec_secrets_of(x[3]) == Some(Level::Handshake));
+    } else if x.len() == 5 {
+        assert(spec_secrets_of(x[2]) == Some(Level::Handshake));
     }
 }
 

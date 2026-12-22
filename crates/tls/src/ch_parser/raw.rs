@@ -11,6 +11,8 @@ use crate::ch_raw::*;
 use crate::codes::*;
 #[allow(unused_imports)]
 use crate::server::*;
+#[allow(unused_imports)]
+use crate::tp_held::*;
 use vstd::prelude::*;
 
 verus! {
@@ -107,6 +109,35 @@ impl XRw {
             assert(kept.region().skip(self.xstart as int) =~= Seq::<u8>::empty());
             assert(self.acc@ + Seq::<u8>::empty() =~= Seq::<u8>::empty());
             assert(kept.bytes(F_X as int) == Seq::<u8>::empty());
+        }
+    }
+
+    /// A keeping parse's transport parameters so far (`rw_held`), a slice of its region.
+    pub fn held<'k>(&self, kept: &'k ChKept) -> (r: Option<(&'k [u8], usize)>)
+        requires self.wf(), kept.wf(), self.wf_k(kept),
+        ensures
+            r is Some == rw_held(self@) is Some,
+            r matches Some((t, n)) ==> rw_held(self@) == Some((t@, n as nat)),
+    {
+        proof { kept.lemma_blen(); }
+        if self.tp_seen {
+            let t = kept.tp();
+            Some((t, t.len()))
+        } else if self.e.head4() && self.e.hv.n as u16 == EXT_QUIC_TRANSPORT_PARAMETERS {
+            let t = kept.from(self.estart + 4);
+            proof {
+                let a = self.acc@;
+                let r = kept.region();
+                assert(a + Seq::<u8>::empty() =~= a);
+                assert(a.skip(a.len() - self.cur@.len()) =~= r.skip(self.estart as int));
+                assert(a.len() + self.xstart == r.len());
+                assert(r.skip(self.xstart as int) == a);
+                assert(self.cur@ == a.skip(a.len() - self.cur@.len()));
+                assert(t@ =~= self.cur@.skip(4));
+            }
+            Some((t, self.e.lv.n as usize))
+        } else {
+            None
         }
     }
 

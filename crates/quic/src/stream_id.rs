@@ -238,6 +238,12 @@ impl StreamIds {
             final(self).wf(),
             r is Err <==> !peer_id_allowed(id, old(self).peer_limit_spec(id % 4 == 0)),
             r matches Err(e) ==> e == STREAM_LIMIT_ERROR && *final(self) == *old(self),
+            // Rule 5: the code the table gives a STREAM frame that names `id`.
+            r matches Err(e) ==> crate::streams::stream_check_allowed_err(
+                *old(self),
+                crate::frame::SpecFrame::Stream { stream_id: id, offset: 0, data: Seq::empty(), fin: false },
+                e,
+            ),
             r matches Ok(Opened::Existing) ==> id / 4 < old(self).peer_opened_spec(id % 4 == 0)
                 && *final(self) == *old(self),
             r matches Ok(Opened::New { first, count }) ==> {

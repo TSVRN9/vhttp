@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/api_spec/p4d.rs b/crates/quic/src/api_spec/p4d.rs
-index 96f2d90..9cba497 100644
+index fab0ca42..f0dd9d61 100644
 --- a/crates/quic/src/api_spec/p4d.rs
 +++ b/crates/quic/src/api_spec/p4d.rs
-@@ -365,7 +365,7 @@ pub open spec fn kp_tx_step(old: SpecKeyPhase, new: SpecKeyPhase, p: SpecOutPack
+@@ -375,7 +375,7 @@ pub open spec fn kp_tx_step(old: SpecKeyPhase, new: SpecKeyPhase, p: SpecOutPack
  pub open spec fn may_initiate(v: SpecKeyPhase, confirmed: bool, acked: Option<u64>, now: u64) -> bool {
      &&& confirmed
      &&& v.first_tx matches Some(f) && acked matches Some(a) && a >= f

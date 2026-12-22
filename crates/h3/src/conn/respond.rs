@@ -101,6 +101,7 @@ impl H3Conn {
                 + k_resp(),
         ensures
             r.1.wf(),
+            r.1.cap() == 1,
             r.1@.len() <= r.1.cap(),
             Self::send_response_ensures_b(*old(self), *final(self), stream_id, resp, fin, r.1@, r.0),
             r.0 is Err ==> old(self).closed() || !old(self).req_answerable(stream_id) || !valid_response_f(
@@ -112,6 +113,7 @@ impl H3Conn {
             r.0 is Err ==> allowed_h3_response_err(old(self).spec_h3(), stream_id, resp@, fin),
             // Ruling H34F-R20: the stream is forgotten only once its FIN was seen (`end_send_b`).
             old(self).req_known(stream_id) && !final(self).req_known(stream_id) ==> old(self).req_state(stream_id)->0.fin_seen,
+            uni_kept(*old(self), *final(self), stream_id),
             old(b).n() - final(b).n() <= c_resp() * (fields_size(resp_fields(resp@)) + resp@.body.len() + 1) + c_map() * (ht_of(*old(self), stream_id) + 1)
                 + k_resp(),
     {
@@ -224,6 +226,7 @@ impl H3Conn {
             old(b).n() >= c_wb(data@.len()) + c_map() * (ht_of(*old(self), stream_id) + 1) + k_resp(),
         ensures
             r.1.wf(),
+            r.1.cap() == 1,
             r.1@.len() <= r.1.cap(),
             Self::send_body_ensures_b(*old(self), *final(self), stream_id, data@, fin, r.1@, r.0),
             r.0 is Err ==> old(self).closed() || !old(self).req_body_open(stream_id) || (old(self).req_state(stream_id)->0.is_head
@@ -231,6 +234,7 @@ impl H3Conn {
             r.0 is Err ==> allowed_h3_body_err(old(self).spec_h3(), stream_id, data@),
             // Ruling H34F-R20: the stream is forgotten only once its FIN was seen (`end_send_b`).
             old(self).req_known(stream_id) && !final(self).req_known(stream_id) ==> old(self).req_state(stream_id)->0.fin_seen,
+            uni_kept(*old(self), *final(self), stream_id),
             old(b).n() - final(b).n() <= c_wb(data@.len()) + c_map() * (ht_of(*old(self), stream_id) + 1) + k_resp(),
     {
         hide(body_piece_outs);

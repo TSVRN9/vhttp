@@ -50,19 +50,34 @@ pub mod receive;
 pub mod settle;
 pub mod steps;
 pub mod tls_step;
+pub mod tls_tp;
 
 use inv::*;
 
 verus! {
 
-/// The memory the glue holds of its own: the stash's datagram (at most `MAX_UDP_PAYLOAD` bytes) and the key slots.
-pub open spec fn qsg_own_mem() -> nat {
-    0x1_0000
+/// T7: `QuicServerG`'s own fields, its glue and TLS not included (each counts itself; rustc checks it, at the end of this
+/// file): the key slots, the key phase, the next secrets, and the transport parameters' parser and its result, whose heap
+/// buffers `TlsTp::mem_len` counts.
+pub const QSG_OWN_BYTES: usize = 2048;
+
+/// D13's stash: a well-formed buffer reserved for at most one UDP payload.
+pub open spec fn stash_wf(s: Option<(CapVec<u8>, PathId)>) -> bool {
+    s matches Some((v, _)) ==> v.wf() && v.cap() <= MAX_UDP_PAYLOAD
+}
+
+/// The bytes the stash reserves.
+pub open spec fn stash_bytes(s: Option<(CapVec<u8>, PathId)>) -> nat {
+    match s {
+        Some((v, _)) => v.cap(),
+        None => 0,
+    }
 }
 
 pub struct QuicServerG<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> {
     pub s: S,
-    pub tls: T,
+    /// TLS, and the client's transport parameters parsed as they arrive.
+    pub tls: tls_tp::TlsTp<T>,
     pub keys: [Option<KeyPair>; 3],
     /// TLS's receive level: Initial; Handshake at `Secrets { Handshake }`; OneRtt at `Complete`.
     pub level: Level,
@@ -116,12 +131,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         &&& self.s.wf()
         &&& self.tls.wf()
         &&& quic::api::p4d::opt_kp_wf(self.kp)
-        &&& self.stash matches Some((v, _)) ==> v.wf()
+        &&& stash_wf(self.stash)
         &&& qsg_inv(self.view())
     }
 
+    /// T7: the glue's, TLS's, the stash's and the struct's own bytes.
     pub open spec fn mem_len(&self) -> nat {
-        self.s.mem_len() + self.tls.mem_len() + qsg_own_mem()
+        self.s.mem_len() + self.tls.mem_len() + QSG_OWN_BYTES as nat + stash_bytes(self.stash)
     }
 
     pub proof fn lemma_wf(&self)
@@ -141,10 +157,22 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         assert(quic::recv_stream::event_views(ev).len() == ev.len());
         self.tls.lemma_wf();
         lemma_qs_mem_parts();
+        if crate::qsg::tls_tp::tp_open(self.tls.view().hs) {
+            // No streams yet, so the parser's bytes are in their share.
+            assert(!self.s.view().conn.v_peer_tp_known_spec()) by { reveal(crate::qsg::inv::qsg_phase_ok); }
+            self.s.lemma_mem_early();
+        }
     }
 }
 
 } // verus!
+
+type OwnProbe = QuicServerG<'static, quic::conn::Connection, tls::hs_exec::ServerHandshake<'static>, h3::conn::H3Conn,
+    quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>;
+const _: () = assert!(
+    core::mem::size_of::<OwnProbe>() <= core::mem::size_of::<quic::h3s_glue::H3ServerG<quic::conn::Connection, h3::conn::H3Conn>>()
+        + core::mem::size_of::<tls::hs_exec::ServerHandshake<'static>>() + QSG_OWN_BYTES
+);
 
 // Duvet exceptions the old `quictls::server` carried (moved here by the cutover, unchanged): what RFC 8446 and RFC 9001
 // leave to a TLS record layer, to 0-RTT, or to a client, none of which the glue has.
@@ -450,3 +478,294 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
 //# carried over the underlying transport after the TLS connection is
 //# closed, the TLS implementation MUST receive a "close_notify" alert
 //# before indicating end-of-data to the application layer.
+
+// Duvet exceptions: the MUSTs of RFC 9000, 9001 and 9002 (and RFC 8446 §5.1, §6) that bind a client, IANA or a
+// specification, or that name a feature this server does not offer.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.2.1
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# If a client receives a packet that uses a different version than it initially selected, it MUST discard that
+//# packet.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-6.2
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# A client that supports only this version of QUIC MUST abandon the current connection attempt if it receives a
+//# Version Negotiation packet, with the following two exceptions. A client MUST discard any Version Negotiation
+//# packet if it has received and successfully processed any other packet, including an earlier Version Negotiation
+//# packet. A client MUST discard a Version Negotiation packet that lists the QUIC version selected by the client.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.2
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# This token MUST be repeated by the client in all Initial packets it sends for that connection after it receives
+//# the Retry packet.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.6.1
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# If path validation fails, the client MUST continue sending all future packets to the server's original IP
+//# address.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.6.2
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# A client that migrates to a preferred address MUST validate the address it chooses before migrating; see Section
+//# 21.5.3.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.6.2
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# A client MUST NOT use these for other connections, including connections that are resumed from the current
+//# connection.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.6.3
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# If path validation of the server's preferred address succeeds, the client MUST abandon validation of the
+//# original address and migrate to using the server's preferred address.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.2.5
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# The value in the Unused field is set to an arbitrary value by the server; a client MUST ignore these bits.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.2.5.1
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# A client MUST discard a Retry packet that contains a Source Connection ID field that is identical to the
+//# Destination Connection ID field of its Initial packet. The client MUST use the value from the Source Connection
+//# ID field of the Retry packet in the Destination Connection ID field of subsequent packets that it sends.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.2.5.2
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# A client MUST accept and process at most one Retry packet for each connection attempt. After the client has
+//# received and processed an Initial or Retry packet from the server, it MUST discard any subsequent Retry packets
+//# that it receives. Clients MUST discard Retry packets that have a Retry Integrity Tag that cannot be validated;
+//# see Section 5.8 of [QUIC-TLS].
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.2.5.2
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# A client MUST discard a Retry packet with a zero-length Retry Token field.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.2.5.2
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# The client MUST NOT change the Source Connection ID because the server could include the connection ID as part
+//# of its token validation logic; see Section 8.1.4.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.2.5.3
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# A client MUST use the same cryptographic handshake message it included in this packet.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.2.5.3
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# A client MUST NOT reset the packet number for any packet number space after processing a Retry packet.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-18.2
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# A client MUST treat a violation of these requirements as a connection error of type TRANSPORT_PARAMETER_ERROR.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.7
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# A client MUST treat receipt of a NEW_TOKEN frame with an empty Token field as a connection error of type
+//# FRAME_ENCODING_ERROR.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.7
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# Clients MUST NOT send NEW_TOKEN frames.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-21.5.3
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# A client MUST NOT send non-probing frames to a preferred address prior to validating that address; see Section
+//# 8.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.2
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# Clients MUST NOT offer TLS versions older than 1.3.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.4
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# A client MUST authenticate the identity of the server.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.6.1
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# A client MUST treat receipt of a NewSessionTicket that contains an early_data extension with any other value as
+//# a connection error of type PROTOCOL_VIOLATION.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-5.7
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# Even if it has 1-RTT secrets, a client MUST NOT process incoming 1-RTT protected packets before the TLS
+//# handshake is complete.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-8.1
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# While [ALPN] only specifies that servers use this alert, QUIC clients MUST use error 0x0178 to terminate a
+//# connection when ALPN negotiation fails.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-8.1
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# Similarly, a client MUST treat the selection of an incompatible application protocol by a server as a connection
+//# error of type 0x0178.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-8.4
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# A client MUST NOT request the use of the TLS 1.3 compatibility mode.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-9.3
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# First, the packet containing a ClientHello MUST be padded to a minimum size.
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2.1
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# That is, the client MUST set the PTO timer if the client has not received an acknowledgment for any of its
+//# Handshake packets and the handshake is not confirmed (see Section 4.1.2 of [QUIC-TLS]), even if there are no
+//# packets in flight. When the PTO fires, the client MUST send a Handshake packet if it has Handshake keys,
+//# otherwise it MUST send an Initial packet in a UDP datagram with a payload of at least 1200 bytes.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-18.2
+//= type=exception
+//= reason=This server never initiates migration and never sends from another local address.
+//# An endpoint that receives this transport parameter MUST NOT use a new local address when sending to the address
+//# that the peer used during the handshake.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.6.2
+//= type=exception
+//= reason=Vacuous: this server never sends preferred_address (`SpecTp`, which `spec_server_tp_bytes` writes, has no such field), so nobody migrates to one.
+//# The server MUST send non- probing packets from its original address until it receives a non- probing packet from
+//# the client at its preferred address and until the server has validated the new path. The server MUST probe on
+//# the path toward the client from its preferred address.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.6.3
+//= type=exception
+//= reason=Vacuous: this server never sends preferred_address (`SpecTp`, which `spec_server_tp_bytes` writes, has no such field), so nobody migrates to one.
+//# If packets received at the server's preferred address have a different source address than observed from the
+//# client during the handshake, the server MUST protect against potential attacks as described in Sections 9.3.1
+//# and 9.3.2.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-18.2
+//= type=exception
+//= reason=Vacuous: this server never sends preferred_address (`SpecTp`, which `spec_server_tp_bytes` writes, has no such field), so nobody migrates to one.
+//# A server that chooses a zero-length connection ID MUST NOT provide a preferred address. Similarly, a server MUST
+//# NOT include a zero- length connection ID in this transport parameter.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.4
+//= type=exception
+//= reason=Vacuous: this server sends no NEW_TOKEN frame and no NewSessionTicket (docs/requirements.md, "Declined").
+//# Tokens sent in NEW_TOKEN frames MUST include information that allows the server to verify that the client IP
+//# address has not changed from when the token was issued.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.7
+//= type=exception
+//= reason=Vacuous: this server sends no NEW_TOKEN frame and no NewSessionTicket (docs/requirements.md, "Declined").
+//# The token MUST NOT be empty.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.6.1
+//= type=exception
+//= reason=Vacuous: this server sends no NEW_TOKEN frame and no NewSessionTicket (docs/requirements.md, "Declined").
+//# Servers MUST NOT send the early_data extension with a max_early_data_size field set to any value other than
+//# 0xffffffff.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-9.2
+//= type=exception
+//= reason=Vacuous: this server sends no NEW_TOKEN frame and no NewSessionTicket (docs/requirements.md, "Declined").
+//# These MUST NOT be used to communicate application semantics between endpoints; clients MUST treat them as opaque
+//# values.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-9.2
+//= type=exception
+//= reason=0-RTT is declined: 0-RTT packets are dropped unopened (`rfc_unprotect`), so no early data can be replayed.
+//# Endpoints MUST implement and use the replay protections described in [TLS13], however it is recognized that
+//# these protections are imperfect.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.21
+//= type=exception
+//= reason=No QUIC extension frame is implemented: `serialize_payload` writes RFC 9000 frames only.
+//# An extension to QUIC that wishes to use a new type of frame MUST first ensure that a peer is able to understand
+//# the frame.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.21
+//= type=exception
+//= reason=No QUIC extension frame is implemented: `serialize_payload` writes RFC 9000 frames only.
+//# Extension frames MUST be congestion controlled and MUST cause an ACK frame to be sent.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-21.5
+//= type=exception
+//= reason=Binds whoever specifies a TLS version, cipher suite, header protection, extension or application protocol for QUIC, not an endpoint.
+//# Any future extension that allows server migration MUST also define countermeasures for forgery attacks.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-21.12
+//= type=exception
+//= reason=Binds whoever specifies a TLS version, cipher suite, header protection, extension or application protocol for QUIC, not an endpoint.
+//# Future versions of QUIC that use Version Negotiation packets MUST define a mechanism that is robust against
+//# version downgrade attacks.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-5.1
+//= type=exception
+//= reason=Binds whoever specifies a TLS version, cipher suite, header protection, extension or application protocol for QUIC, not an endpoint.
+//# Other versions of TLS MUST provide a similar function in order to be used with QUIC.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
+//= type=exception
+//= reason=Binds whoever specifies a TLS version, cipher suite, header protection, extension or application protocol for QUIC, not an endpoint.
+//# Any TLS cipher suite that is specified for use with QUIC MUST define limits on the use of the associated AEAD
+//# function that preserves margins for confidentiality and integrity. That is, limits MUST be specified for the
+//# number of packets that can be authenticated and for the number of packets that can fail authentication.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-9.2
+//= type=exception
+//= reason=Binds whoever specifies a TLS version, cipher suite, header protection, extension or application protocol for QUIC, not an endpoint.
+//# An application protocol that uses QUIC MUST describe how the protocol uses 0-RTT and the measures that are
+//# employed to protect against replay attack.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-9.2
+//= type=exception
+//= reason=Binds whoever specifies a TLS version, cipher suite, header protection, extension or application protocol for QUIC, not an endpoint.
+//# QUIC extensions MUST either describe how replay attacks affect their operation or prohibit the use of the
+//# extension in 0-RTT. Application protocols MUST either prohibit the use of extensions that carry application
+//# semantics in 0-RTT or provide replay mitigation strategies.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-9.4
+//= type=exception
+//= reason=Binds whoever specifies a TLS version, cipher suite, header protection, extension or application protocol for QUIC, not an endpoint.
+//# Future header protection variants based on this construction MUST use a PRF to ensure equivalent security
+//# guarantees.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-22.1.2
+//= type=exception
+//= reason=IANA registry procedure, not endpoint behaviour.
+//# IANA MUST allocate the selected codepoint if the codepoint is unassigned and the requirements of the
+//# registration policy are met.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-22.1.3
+//= type=exception
+//= reason=IANA registry procedure, not endpoint behaviour.
+//# A request to remove a codepoint MUST be reviewed by the designated experts. The experts MUST attempt to
+//# determine whether the codepoint is still in use.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-22.1.3
+//= type=exception
+//= reason=IANA registry procedure, not endpoint behaviour.
+//# If any use of the codepoints is identified by this search or a request to update the registration is made, the
+//# codepoint MUST NOT be reclaimed.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-22.1.4
+//= type=exception
+//= reason=IANA registry procedure, not endpoint behaviour.
+//# All registrations made by Standards Track publications MUST be permanent.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-22.2
+//= type=exception
+//= reason=IANA registry procedure, not endpoint behaviour.
+//# All codepoints that follow the pattern 0x?a?a?a?a are reserved, MUST NOT be assigned by IANA, and MUST NOT
+//# appear in the listing of assigned values.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-22.3
+//= type=exception
+//= reason=IANA registry procedure, not endpoint behaviour.
+//# In addition to the fields listed in Section 22.1.1, permanent registrations in this registry MUST include the
+//# following field:
+//= https://www.rfc-editor.org/rfc/rfc9000#section-22.3
+//= type=exception
+//= reason=IANA registry procedure, not endpoint behaviour.
+//# Each value of the form "31 * N + 27" for integer values of N (that is, 27, 58, 89, ...) are reserved; these
+//# values MUST NOT be assigned by IANA and MUST NOT appear in the listing of assigned values.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-22.4
+//= type=exception
+//= reason=IANA registry procedure, not endpoint behaviour.
+//# In addition to the fields listed in Section 22.1.1, permanent registrations in this registry MUST include the
+//# following field:
+//= https://www.rfc-editor.org/rfc/rfc9000#section-22.5
+//= type=exception
+//= reason=IANA registry procedure, not endpoint behaviour.
+//# In addition to the fields listed in Section 22.1.1, permanent registrations in this registry MUST include the
+//# following fields:
+//= https://www.rfc-editor.org/rfc/rfc9001#section-8.2
+//= type=exception
+//= reason=Vacuous: this TLS runs only in QUIC CRYPTO frames; there is no other transport.
+//# A fatal unsupported_extension alert MUST be sent by an implementation that supports this extension if the
+//# extension is received when the transport is not QUIC.
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7
+//= type=exception
+//= reason=Vacuous: the controller is the NewReno of RFC 9002 §7 (`cc_on_acked`, `cc_on_lost`), not a different one.
+//# If a sender uses a different controller than that specified in this document, the chosen controller MUST conform
+//# to the congestion control guidelines specified in Section 3.1 of [RFC8085].
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6
+//= type=exception
+//= reason=QUIC carries no TLS alert records (RFC 9001 §4.8), so none is received; the peer's error is a CONNECTION_CLOSE.
+//# Upon receiving an error alert, the TLS implementation SHOULD indicate an error to the application and MUST NOT
+//# allow any further data to be sent or received on the connection.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-5.1
+//= type=exception
+//= reason=TLS records are not used by QUIC (RFC 9001 §4), so there is no record boundary; RFC 9001 §4.1.3 replaces the check and its code (`allowed_qs_key_changes_err`).
+//# Implementations MUST verify that all messages immediately preceding a key change align with a record boundary;
+//# if not, then they MUST terminate the connection with an "unexpected_message" alert. Because the ClientHello,
+//# EndOfEarlyData, ServerHello, Finished, and KeyUpdate messages can immediately precede a key change,
+//# implementations MUST send these messages in alignment with a record boundary.

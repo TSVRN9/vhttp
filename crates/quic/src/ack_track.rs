@@ -2,6 +2,7 @@
 //! duplicate suppression, the ranges an ACK frame reports, and when an ACK is due.
 use vstd::prelude::*;
 use byteq::capvec::CapVec;
+use byteq::budget::{tick, Budget};
 use wire::varint::*;
 
 use crate::ack::*;
@@ -20,6 +21,16 @@ pub const MAX_ACK_RANGES: usize = 32;
 /// First ACK Range (at most 8 bytes each but the type), a one-byte range count, and
 /// `MAX_ACK_RANGES - 1` pairs of 8-byte varints. `max_len` this large always gets every range.
 pub const FULL_ACK_LEN: usize = 522;
+
+/// `RecvPns::is_duplicate`'s cost: one per remembered range.
+pub open spec fn c_rp_dup() -> nat {
+    MAX_ACK_RANGES as nat
+}
+
+/// `RecvPns::on_packet_b`'s cost: the walk to the packet number's place, and the pairs an insert or a removal there shifts.
+pub open spec fn c_rp_add() -> nat {
+    2 * MAX_ACK_RANGES as nat + 1
+}
 
 /// `p` lies in one of the inclusive ranges `r`.
 pub open spec fn in_ranges(r: Seq<(u64, u64)>, p: u64) -> bool {
@@ -145,6 +156,34 @@ pub struct RecvPns {
 }
 
 impl RecvPns {
+    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
+    pub closed spec fn drop_work(&self) -> nat {
+        let RecvPns {
+            kind: _,
+            ranges: _ranges,
+            floor: _,
+            largest: _,
+            largest_time: _,
+            eliciting_since_ack: _,
+            first_unacked_time: _,
+            new_since_ack: _,
+            unacked_low: _,
+            seen: _,
+            received: _,
+            unreported: _,
+            eliciting_rcvd: _,
+            ack_only_sent: _,
+        } = *self;
+        // `ranges`: `Copy` elements.
+        1
+    }
+
+    pub proof fn lemma_drop_work(&self)
+        ensures
+            self.drop_work() == 1,
+    {
+    }
+
     /// Every packet number processed in this space.
     pub closed spec fn seen(&self) -> Set<u64> {
         self.seen@
@@ -426,10 +465,12 @@ impl RecvPns {
     //# number from the same packet number space.
     /// `pn` was processed already, is below the floor where we can no longer tell, or would
     /// force out a range that may hold an unacknowledged ack-eliciting packet.
-    pub fn is_duplicate(&self, pn: u64) -> (d: bool)
+    pub fn is_duplicate(&self, pn: u64, Tracked(bud): Tracked<&mut Budget>) -> (d: bool)
         requires
             self.wf(),
+            old(bud).n() >= c_rp_dup(),
         ensures
+            old(bud).n() - final(bud).n() <= c_rp_dup(),
             d == self.is_duplicate_spec(pn),
             !d ==> !self.seen().contains(pn),
     {
@@ -437,14 +478,20 @@ impl RecvPns {
             return true;
         }
         let mut i: usize = 0;
+        let ghost b0 = bud.n();
         while i < self.ranges.len()
             invariant
+                self.ranges@.len() <= MAX_ACK_RANGES,
+                b0 >= c_rp_dup(),
+                b0 == old(bud).n(),
+                bud.n() + i == b0,
                 i <= self.ranges@.len(),
                 forall|j: int|
                     #![trigger self.ranges@[j]]
                     0 <= j < i ==> !(self.ranges@[j].0 <= pn <= self.ranges@[j].1),
             decreases self.ranges@.len() - i,
         {
+            tick(Tracked(bud), 1);
             let (lo, hi) = self.ranges[i];
             if lo <= pn && pn <= hi {
                 assert(self.ranges@[i as int].0 <= pn <= self.ranges@[i as int].1);
@@ -488,14 +535,15 @@ impl RecvPns {
         self.largest
     }
 
-    // O(ranges) insert, with ranges <= 32 (MAX_ACK_RANGES).
     /// Records `pn`, processed at `now`.
-    pub fn on_packet(&mut self, pn: u64, ack_eliciting: bool, now: u64)
+    pub fn on_packet_b(&mut self, pn: u64, ack_eliciting: bool, now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(bud).n() >= c_rp_add(),
             old(self).wf(),
             !old(self).is_duplicate_spec(pn),
             pn <= PN_MAX,
         ensures
+            old(bud).n() - final(bud).n() <= c_rp_add(),
             final(self).wf(),
             final(self).seen() == old(self).seen().insert(pn),
             final(self).received_pns() == old(self).received_pns().insert(pn),
@@ -542,7 +590,7 @@ impl RecvPns {
             lemma_not_seen(self.ranges@, self.floor, self.seen@, pn);
             lemma_unreported_pre(self.ranges@, self.unacked_low, self.unreported@, u1, pn);
         }
-        add_range(&mut self.ranges, &mut self.floor, pn, Ghost(self.seen@), Ghost(u1));
+        add_range(&mut self.ranges, &mut self.floor, pn, Ghost(self.seen@), Ghost(u1), Tracked(bud));
         let keep = match self.largest {
             Some(l) => l > pn,
             None => false,
@@ -901,8 +949,10 @@ fn add_range(
     pn: u64,
     Ghost(seen): Ghost<Set<u64>>,
     Ghost(unrep): Ghost<Set<u64>>,
+    Tracked(bud): Tracked<&mut Budget>,
 )
     requires
+        old(bud).n() >= c_rp_add(),
         ranges_wf(old(v)@, *old(floor), seen),
         !(pn < *old(floor) || in_ranges(old(v)@, pn)),
         pn <= PN_MAX,
@@ -910,6 +960,7 @@ fn add_range(
         old(v)@.len() == MAX_ACK_RANGES ==> pn >= old(v)@.last().0 && forall|p: u64|
             #[trigger] unrep.contains(p) && p != pn ==> p > old(v)@.last().1,
     ensures
+        old(bud).n() - final(bud).n() <= c_rp_add(),
         ranges_wf(final(v)@, *final(floor), seen.insert(pn)),
         final(v)@.len() > 0,
         final(v)@[0].1 == if old(v)@.len() > 0 && old(v)@[0].1 > pn {
@@ -924,9 +975,10 @@ fn add_range(
     hide(insert_post);
     let ghost r0 = v@;
     proof {
+        assert(r0.len() <= MAX_ACK_RANGES) by { reveal(ranges_wf); }
         lemma_insert_ready(r0, *floor, seen, pn);
     }
-    insert_pn(v, pn, Ghost(*floor));
+    insert_pn(v, pn, Ghost(*floor), Tracked(bud));
     let ghost mid = v@;
     proof {
         lemma_insert_inv(r0, mid, *floor, seen, pn, unrep);
@@ -957,10 +1009,13 @@ fn add_range(
 }
 
 /// Adds `pn` to the ranges in place: extend a neighbour, bridge two, or insert a new one.
-fn insert_pn(v: &mut Vec<(u64, u64)>, pn: u64, Ghost(m): Ghost<u64>)
+fn insert_pn(v: &mut Vec<(u64, u64)>, pn: u64, Ghost(m): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>)
     requires
         insert_pre(old(v)@, pn, m),
+        old(v)@.len() <= MAX_ACK_RANGES,
+        old(bud).n() >= c_rp_add(),
     ensures
+        old(bud).n() - final(bud).n() <= c_rp_add(),
         insert_post(old(v)@, final(v)@, pn, m),
 {
     hide(insert_pre);
@@ -968,19 +1023,26 @@ fn insert_pn(v: &mut Vec<(u64, u64)>, pn: u64, Ghost(m): Ghost<u64>)
     let ghost r = v@;
     let n = v.len();
     let mut i: usize = 0;
+    let ghost b0 = bud.n();
     while i < n && v[i].1 > pn
         invariant
             n == v@.len(),
+            n <= MAX_ACK_RANGES,
+            b0 >= c_rp_add(),
+            bud.n() + i == b0,
             v@ == r,
             i <= n,
             forall|j: int| #![trigger r[j]] 0 <= j < i ==> r[j].1 > pn,
         decreases n - i,
     {
+        tick(Tracked(bud), 1);
         i = i + 1;
     }
     proof {
         lemma_position(r, i as int, pn, m);
     }
+    // The pairs from `i` on, which `remove` and `insert` shift by one.
+    tick(Tracked(bud), (n - i) as u64 + 1);
     let above = i > 0 && v[i - 1].0 - 1 == pn;
     let below = i < n && pn > 0 && v[i].1 == pn - 1;
     if above && below {

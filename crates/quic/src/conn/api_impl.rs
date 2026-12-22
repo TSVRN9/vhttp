@@ -36,6 +36,11 @@ impl ConnApi for Connection {
         self.lemma_mem();
     }
 
+    proof fn lemma_mem_early(&self) {
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_tp_known_spec(self.view());
+        Connection::lemma_mem_early(self);
+    }
+
     fn accept(
         first: &PlainPacket,
         datagram_len: usize,
@@ -66,6 +71,7 @@ impl ConnApi for Connection {
         let ghost pk = packets;
         let ghost er = error;
         proof { Connection::lemma_room_view(*self, crate::crypto_count::plains_crypto(crate::protect::plains_view(packets@))); }
+        proof { lemma_dgram_fits(crate::protect::plains_view(packets@)); }
         self.on_datagram_b(path, datagram_len, packets, error, now, rand, Tracked(b));
         proof { lemma_step_on_datagram(o, *self, path, datagram_len, pk, er, now, rand, Ghost(0)); lemma_close_refused(o, *self, crate::protect::plains_view(pk@), error_code(er)); }
     }
@@ -83,6 +89,7 @@ impl ConnApi for Connection {
         proof {
             lemma_bridge_timers_cover();
             lemma_bridge_rec_armed();
+            lemma_bridge_ld_alone();
             lemma_bridge_burst_armed();
             lemma_bridge_timers_later();
             lemma_bridge_acks_later();
@@ -106,7 +113,7 @@ impl ConnApi for Connection {
     }
 
     fn crypto_write(&mut self, level: PacketKind, data: &[u8], Tracked(b): Tracked<&mut Budget>) {
-        proof { lemma_conn_cost_values(); self.lemma_crypto_cap_le(level); }
+        proof { lemma_conn_cost_values(); self.lemma_crypto_cap_le(level); lemma_bridge_tls_left_spec(); }
         let ghost o = *self;
         self.crypto_write_b(level, data, Tracked(b));
         proof { lemma_step_crypto_write(o, *self, level, data); }
@@ -228,7 +235,16 @@ impl ConnApi for Connection {
         proof { lemma_step_discard_closed(o, *self, Ghost(0)); }
     }
 
+    /// The drop at this fn's end is charged here: `drop_work`, at most the constant `CONN_DROP`.
     fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {
+        proof {
+            lemma_conn_cost_values();
+            lemma_bridge_closed_retired();
+            lemma_bridge_td_pending();
+            lemma_bridge_updates_spec();
+            self.lemma_drop_work();
+        }
+        tick(Tracked(b), mem::CONN_DROP);
     }
 
     fn largest_pn(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {

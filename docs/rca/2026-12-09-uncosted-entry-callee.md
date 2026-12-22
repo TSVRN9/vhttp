@@ -40,3 +40,5 @@
     `parse_transport_params_b`, `serialize_server_params_c`, `initial_keys_b`, `packet_keys_b`. Until then the
     remaining uncosted callees on these paths are named in cat-C15-9b4 (the frame and header codecs) and
     sc-budget-unticked.
+
+2026-12-22: `quic::tp_exec::TpParser`, fed byte by byte as the ClientHello arrives, replaced `parse_transport_params_b`, which is deleted.

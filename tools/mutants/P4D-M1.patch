@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/key_phase.rs b/crates/quic/src/key_phase.rs
-index 623f692a..1759b31c 100644
+index e6777aed..488585bd 100644
 --- a/crates/quic/src/key_phase.rs
 +++ b/crates/quic/src/key_phase.rs
-@@ -524,7 +524,7 @@ impl KeyPhaseApi for KeyPhase {
+@@ -581,7 +581,7 @@ impl KeyPhaseApi for KeyPhase {
              },
              Some((pn, r)) => {
                  let ku = match sel {

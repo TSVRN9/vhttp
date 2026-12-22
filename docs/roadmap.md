@@ -130,6 +130,29 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-budget | Every shipped fn that takes the Budget is a cost root with a pinned verdict (3 unpaid, capped); `label_1` in place of the HKDF label buffers | merged | 8 | 6e5fe7a7 |
 | cl-turnaround | `scripts/prepush.sh` and `scripts/cloud-setup.sh`: a cloud session runs the merge checks itself before it pushes | merged | 8 | 5a7468b1 |
 | cl-pollmerge | `poll_transmit` terminates (cl-pollterm) and the burst limit resets when nothing is in flight or a timer fires (cl-burst); sc-cf-poll-termination and aud-s4 closed; the exec-callers gate | merged | 8 | 86b14ab3 |
+| cl-rfcqmean | h3 input-byte refusals and `allowed_qs_superseded_err` tied to RFC rules over the wire trace (`h3_refused`, `rfc_crypto_late`); sc-rfcq-meaning stays open | merged | 8 | c9679d74 |
+| cl-ctstd | labels summarised per call site (`ctcore::infer`, `ctmir` lowering); `fe_from_be` and `sec1_decode_exec` declassify nothing | merged | 8 | 1317a170 |
+| cl-parsecost | the transport parameters are parsed in place while the ClientHello is read (`tp_exec`, `tp_ids`, `tls::tp_held`), their work charged per call | merged | 8 | f95f3268 |
+| cl-costroots | the receive path charges its frame, ACK-range and stream-table work where it is done (`rx_cost`); cat-C15-9b4 and sc-budget-roots stay open | merged | 8 | 18daa34f |
+| cl-accquic | every close of the receive path has an allowed predicate with a witness and its converse; 22 baseline lines gone, 4 matches left | merged | 7 | a3029978 |
+| cl-zeroise2 | the loader's key parsing and the packet keys' pairs wipe every freed copy | merged | 8 | 2c40a67d |
+| cl-duvethttp | the HTTP RFCs (9110, 9111, 9114): MUSTs cited, open list 495 to 291, ten gap rows `rfcgap-*` | merged | 7 | 911ff1ee |
+| cl-costsem | in `quic::frags`, `quic::reassembly` and `byteq` every loop and recursion on a Budget decreases it; cat-C5-insert closed | merged | 9 | 296f9160 |
+| cl-ubguards | ctmir refuses an unguarded read in a bounded root (`MirUnguarded`); all 25 bounded roots pass | merged | 8 | feda5da5 |
+| cl-closes | every datagram sent after a close carries that close, stated on ConnApi and up to QuicServerApi (`close_tx_ok`, `conn_close_kept`); 98 requirements rows lose open:9b | merged | 9b | e02563b8 |
+| cl-evictwire | an evicted path gives its connection ID back (retired, lost and acked like any other) and its slot is reused; aud-s6 and sc-cf-path-evict stay open | merged | 10a | 3213d6b7 |
+| cl-retrywire | `Retry` is sent and its token checked by the shell under load (address under the MAC, a stale token never answered with a second Retry); bind-retry stays open | merged | 10a | 59b80b83 |
+| cl-callgraph | proof-callers asks for a path from a shipped root, not just a caller; the proofs only unshipped exec fns use are listed and capped (`proof-unshipped.txt`); adapter_ok proved in textgate, `fn:` evidence names one fn by path | merged | 12 | e18e8805 |
+| cl-ptoloss | one loss detection timer for all spaces (`ld_timer`, RFC 9002 A.8, A.9): no PTO while a loss time is set; ptol-pc-spaces open; TLS's bytes at their own level over every datagram sent, at most 2^23 packets under each handshake key, no PTO of a space without room | merged | 6 | 08e05b22 |
+| cl-httpgapsh | the certificate names decide the authority (421), preconditions, 405 and 501, in the static handler (`static_response`); the rfcgap rows it closes say how | merged | 7 | 0718f6a0 |
+| cl-trusted | TRUSTED.md: checks behind a claim are open work until proved; development tools have no row | merged | 12 | b79c90d9 |
+| cl-membound | the memory bound per connection and for the server at the shipped limits (102 connections of at most 13,774,848 bytes; theorem_mem_shipped, ensured by Server::boot and turn), the connection's drop charged, crypto_write requires its bytes to fit | merged | 9b4 | 07db7cab |
+| cl-costcid | the connection IDs (issue, receive, retire, route) on the Budget; evicted CIDs too | merged | 9b4 | 25bc0e3f |
+| cl-duvetquic | RFC 9000, 9001 and 9002 MUSTs cited or listed as open rows; ACK Delay read with the peer's exponent; boot refuses without the DF bit | merged | 12 | 23c2c976 |
+| cl-incr | the Z3 query replay and touched-crate checks for development (no gate of record uses them); 36 budget-less tls twins deleted | merged | 12 | 9a438b07 |
+| cl-outsdrop | h3 output lists, frame and header parses charged to the Budget where they are dropped or made | merged | 9b4 | 8326b90e |
+| cl-taintsem | noninterference theorem for the taint check over a MIR subset, on the evaluator's own runs; the shipped Drop rule tightened (sc-ct-taint-sem stays open) | merged | 8 | 81c6acc5 |
+| cl-devfast | `scripts/dev.sh`: a development proof check on a cut copy of the crate (no gate calls it) | merged | 12 | 7448d372 |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.

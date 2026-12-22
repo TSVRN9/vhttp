@@ -18,7 +18,11 @@ use quictls::api::{qs_poll_cids_step, qs_retire_step};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api::route::{route_step_apply, route_step_remove_conn};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::p10a::hs_deadline;
+use quic::api_spec::p10a::{
+    admission_spec, hs_deadline, initial_of, retry_stamp, retry_token, retry_ttl_us, rfc_retry_packet, token_check, tp_for,
+};
+#[allow(unused_imports)]
+use quic::api_spec::p10a::{Admission, Token};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api::{hs_dl_kept, hs_open};
 #[allow(unused_imports)]
@@ -46,14 +50,18 @@ verus! {
 // The history (§5.3)
 // =====================================================================================================================
 
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use loader::load::names::{covers, spec_names};
 pub use loader::Addr;
 
 /// What the server runs with: the certificate chains `build_config` checked, our transport parameters (what each
-/// accepted connection gets), and their encoding (what TLS sends; `SpecTls::cfg`/`tp`).
+/// accepted connection gets, `tp_for`), their encoding (what TLS sends; `SpecTls::cfg`/`tp`), and the Retry token key
+/// (`Server::boot` draws it; every unit keeps it, `units_frame`).
 pub struct SpecConfig {
     pub chains: Seq<SpecCertChain>,
     pub params: quic::tp::TransportParams,
     pub tp: Seq<u8>,
+    pub retry_key: Seq<u8>,
 }
 
 /// Every `Io` call appends exactly what it saw (§5.3).
@@ -71,8 +79,8 @@ pub const MAX_RECV: usize = 65535;
 
 pub const MAX_POLLS: usize = 1024;
 
-/// The handshakes in progress at which a new client Initial is refused (`allowed_refuse_err`, RFC 9000 §5.2.2; a Retry
-/// in its place is carryover bind-retry, 10a).
+/// The handshakes in progress at which a client Initial with a valid Retry token is refused (`allowed_refuse_err`,
+/// RFC 9000 §5.2.2); one without is sent a Retry from `retry_hs_at()` on (`initial_ok`).
 pub const RETRY_THRESHOLD: usize = 64;
 
 // =====================================================================================================================
@@ -199,11 +207,108 @@ pub open spec fn delivered(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, n
     &&& units_frame(old, new, Some(c))
 }
 
+/// What the token of client Initial `d` from `from` is at time `t` (`token_check`).
+pub open spec fn token_of(s: SpecServer, d: Seq<u8>, from: Addr, t: u64) -> Token<Seq<u8>> {
+    token_check(s.cfg.retry_key, initial_of(d)->Some_0.2, from.b@, t)
+}
+
+/// The original DCID a valid token carries (`token_of`).
+pub open spec fn token_od(s: SpecServer, d: Seq<u8>, from: Addr, t: u64) -> Option<Seq<u8>> {
+    match token_of(s, d, from, t) {
+        Token::Valid(o) => Some(o),
+        _ => None,
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.3
+//# When a server receives an Initial packet with an address validation
+//# token, it MUST attempt to validate the token, unless it has already
+//# completed address validation.
+/// What `AdmissionApi::decide` answers for client Initial `d` (`admission_spec`): on the handshakes in progress, the
+/// slots in use, and what its token is (`token_of`). A token that is not ours counts as none (§8.1.3).
+pub open spec fn initial_adm(s: SpecServer, d: Seq<u8>, from: Addr, now: u64) -> Admission {
+    admission_spec(handshakes(s).len(), s.slots.dom().len(), MAX_CONNS as nat, token_of(s, d, from, now))
+}
+
+/// The Source Connection ID of a Retry sent with random input `rnd`: its first CID range (`cand(pool, 0)`).
+pub open spec fn retry_scid(rnd: SpecRand) -> Seq<u8> {
+    rnd.conn.subrange(0, 8)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.2.5.1
+//# This value MUST NOT be equal to the Destination
+//# Connection ID field of the packet sent by the client.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.2.5.1
+//# A server MUST NOT send more than one Retry
+//# packet in response to a single UDP datagram.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
+//# Prior to validating the client address, servers MUST NOT send more
+//# than three times as many bytes as the number of bytes they have
+//# received.
+/// A Retry in answer to client Initial `d`: no state kept, one datagram sent to `from`, the Retry packet
+/// (`rfc_retry_packet`) to the client's SCID from our new `retry_scid`, its token bound to `from` and the client's DCID
+/// under the server's key. The new SCID is not the client's DCID and no connection of ours has it, so the Initial that
+/// answers the Retry comes back here; the packet is no longer than `d`.
+pub open spec fn retry_sent(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
+    let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
+    let (dcid, scid, _) = initial_of(d)->Some_0;
+    let e = (retry_stamp(now) + retry_ttl_us()) as u64;
+    &&& units_frame(old, new, None) && new.slots == old.slots
+    &&& retry_scid(rnd) != dcid && find_key(old.route.cids, retry_scid(rnd)) is None
+    &&& new.hist.len() == recv.len() + 1 && new.hist.take(recv.len() as int) == recv
+    &&& new.hist.last() matches Ev::Sent { now: t, to, bytes, .. } && t == now && to == from && bytes == rfc_retry_packet(
+        scid,
+        retry_scid(rnd),
+        retry_token(old.cfg.retry_key, e, from.b@, dcid),
+        dcid,
+    ) && bytes.len() <= d.len()
+}
+
+/// A new slot for client Initial `d` on path 0, its connection `accept`'s; after a Retry its transport parameters name
+/// the original DCID the token carried (`tp_for`, RFC 9000 §7.3).
+pub open spec fn accepted(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
+    &&& new.hist == old.hist.push(Ev::Recv { now, from, bytes: d })
+    &&& exists|c: ConnId, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
+        new.slots.contains_key(c) && !old.slots.contains_key(c) && tp_for(tp, old.cfg.params, token_od(old, d, from, now))
+            && #[trigger] accepted_ok(d, 0, now, rnd, tp, Some(new.slots[c].q), ev) && new.slots[c].addrs
+            == Map::empty().insert(0, from) && new.slots[c].started == now && units_frame(old, new, Some(c))
+}
+
+/// The connection refused `d` (`accept` returned none).
+pub open spec fn accept_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand) -> bool {
+    exists|tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
+        tp_for(tp, old.cfg.params, token_od(old, d, from, now)) && #[trigger] accepted_ok(d, 0, now, rnd, tp, None, ev)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.2
+//# In response to processing an Initial packet containing a token that
+//# was provided in a Retry packet, a server cannot send another Retry
+//# packet; it can only refuse the connection or permit it to proceed.
+/// `dispatch_ok`'s clause for a client Initial that matches no connection, decided by `initial_adm` before any
+/// connection is made: refused with nothing sent (the table full, or a token of ours that has expired or was sent to
+/// another address), answered with a Retry, or a new slot (or refused, under `allowed_refuse_err` or by the connection).
+pub open spec fn initial_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
+    let quiet = units_frame(old, new, None) && new.slots == old.slots && new.hist == old.hist.push(
+        Ev::Recv { now, from, bytes: d },
+    );
+    match initial_adm(old, d, from, now) {
+        Admission::Refuse => quiet && (allowed_refuse_err(old) || token_of(old, d, from, now) is Stale),
+        Admission::Retry => retry_sent(old, d, from, now, rnd, new),
+        Admission::New => accepted(old, d, from, now, rnd, new) || (quiet && (allowed_refuse_err(old) || accept_refused(
+            old,
+            d,
+            from,
+            now,
+            rnd,
+        ))),
+    }
+}
+
 /// T1's per-datagram clause (`dispatch_ok`): the route spec over the table as it was decides the branch.
 /// - Existing(c): delivered to `c` (a CID that names no slot is dropped: the table and slots move together).
-/// - NewInitial: a new slot accepted (`accepted_ok`), or refused with nothing sent: by the shell under
-///   `allowed_refuse_err`, or by the connection (`accepted_ok(.., None, ..)`, whose refusal outputs no datagram).
-///   Retry and CONNECTION_REFUSED under load are carryover bind-retry (10a).
+/// - NewInitial: by its admission (`initial_ok`): a new slot, a Retry, or nothing.
 /// - VersionNegotiation(v): no state; the answer `v` goes out in the same unit (`Sent` with `v`'s bytes).
 /// - Reset(c): the candidate goes to `c` (`on_reset_candidate`, RFC 9000 §10.3.1).
 /// - Drop: nothing.
@@ -218,23 +323,7 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
         } else {
             units_frame(old, new, None) && new.slots == old.slots
         },
-        // accepted; or refused with nothing sent (COORD-R1: no datagram that is not the connection's output)
-        SpecRoute::NewInitial => (new.hist == recv && exists|c: ConnId, ev: Seq<AppEvent>| new.slots.contains_key(c)
-            && !old.slots.contains_key(c) && #[trigger] accepted_ok(
-            d,
-            0,
-            now,
-            rnd,
-            old.cfg.params,
-            Some(new.slots[c].q),
-            ev,
-        ) && new.slots[c].addrs == Map::empty().insert(0, from) && new.slots[c].started == now && units_frame(
-            old,
-            new,
-            Some(c),
-        )) || (units_frame(old, new, None) && new.slots == old.slots && (allowed_refuse_err(old) || exists|ev: Seq<
-            AppEvent,
-        >| #[trigger] accepted_ok(d, 0, now, rnd, old.cfg.params, None, ev)) && new.hist == recv),
+        SpecRoute::NewInitial => initial_ok(old, d, from, now, rnd, new),
         SpecRoute::VersionNegotiation(v) => units_frame(old, new, None) && new.slots == old.slots && new.hist.len()
             == recv.len() + 1 && new.hist.take(recv.len() as int) == recv && (new.hist.last() matches Ev::Sent {
             to,
@@ -284,7 +373,7 @@ pub proof fn lemma_allowed_refuse_err_rejects(s: SpecServer)
 }
 
 /// T6 per datagram (`admitted_ok`): at most `MAX_CONNS` slots; a slot is created only while handshakes are under
-/// `RETRY_THRESHOLD` (above it a client Initial is answered with a Retry, §9.11); nothing else grows the slots.
+/// `RETRY_THRESHOLD` (from `retry_hs_at()` on, only for a valid Retry token: `initial_ok`); nothing else grows the slots.
 pub open spec fn admitted_ok(old: SpecServer, new: SpecServer) -> bool {
     &&& new.slots.dom().len() <= MAX_CONNS
     &&& forall|c: ConnId| #[trigger] new.slots.contains_key(c) && !old.slots.contains_key(c) ==> handshakes(old).len()
@@ -457,6 +546,23 @@ pub open spec fn shell_sent(a: SpecQuicServer, b: SpecQuicServer) -> bool {
         send_body_step(a, id, data, fin, b, ev, r)
 }
 
+/// The names of the certificate the server proves itself with (`loader::load::names`).
+pub open spec fn cert_names(cfg: SpecConfig) -> Seq<Seq<u8>> {
+    spec_names(cfg.chains[0].der[0])
+}
+
+/// The shell's own call from `a` to `b`, a response judged: a request whose authority `names` do not cover is answered
+/// 421 (RFC 9110 §7.4, §15.5.20), whatever the handler. The other calls are the CID poll and the retire.
+pub open spec fn authority_judged(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
+    ||| qs_retire_step(a, b)
+    ||| exists|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|
+        #[trigger] respond_step(a, id, resp, fin, b, ev, r) && h3s_next_req(a.h3s, id) && a.h3s.held.contains_key(id) && (covers(
+            names,
+            a.h3s.held[id].authority,
+        ) || resp.status == 421)
+}
+
 /// `Unit::Slot { c }`: slot `c` moved by one of the shell's own calls, its paths and start kept, the table by its CID
 /// poll (`route_by_poll`); or removed, only when droppable, with its timer and its table entries
 /// (`route_step_remove_conn`). Every other slot is framed; the history does not move.
@@ -468,6 +574,7 @@ pub open spec fn slot_step(old: SpecServer, c: ConnId, new: SpecServer) -> bool 
         &&& new.slots[c].addrs == old.slots[c].addrs
         &&& new.slots[c].started == old.slots[c].started
         &&& shell_moved(old.slots[c].q, new.slots[c].q)
+        &&& authority_judged(cert_names(old.cfg), old.slots[c].q, new.slots[c].q)
         &&& route_by_poll(old.slots[c].q, new.slots[c].q, c, old.route, new.route)
     } else {
         &&& slot_droppable(old.slots[c].q)
@@ -1243,7 +1350,7 @@ pub open spec fn draw_od(t: SpecTable, d: Seq<u8>) -> Option<Seq<u8>> {
     }
 }
 
-/// A client Initial's DCID (`quic::pipeline::initial_dcid`).
+/// A client Initial's DCID (`quic::header::initial_dcid`).
 pub open spec fn initial_od(d: Seq<u8>) -> Option<Seq<u8>> {
     match rfc_long_header(d) {
         Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. }) => Some(dcid),

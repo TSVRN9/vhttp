@@ -32,6 +32,8 @@ EVENT = re.compile(r'[{}]|\b(mod|use|impl|trait|fn|struct|enum|union|type)\b|\b(
 MODS = re.compile(r'(?:\b(?:pub(?:\s*\([^)]*\))?|open(?:\s*\([^)]*\))?|closed|uninterp|broadcast|axiom|proof|spec(?:\s*\(checked\))?|exec|tracked|const|'
                   r'unsafe|async|default)\s+)*$')
 ID = re.compile(r'[A-Za-z_]\w*')
+# a name a fn binds: by `let`, as a parameter or a field (`x:`), in a closure's or quantifier's `|a, b|`
+LOCAL = re.compile(r'\blet\s+(?=(?:(?:ghost|tracked|mut|Ghost|Tracked)\b[\s(]*)*(\w+))|(?<!:)\b(\w+)\s*:(?!:)|\|(?=\s*((?:\w+\s*,\s*)*(?:\w+\s*\|)?))')
 EXT = 'ext'
 OUTSIDE = 'outside-proof-methods.txt'
 GHOST = re.compile(r'(?:lemma|theorem|sat|fact|sanity)_')   # names std gives no method
@@ -232,6 +234,7 @@ class File:
 class Call:
     def __init__(self, name, file, pos, inside, hits, sure, why, generic):
         self.name, self.file, self.pos, self.inside, self.hits, self.sure, self.why = name, file, pos, inside, hits, sure, why
+        self.value = False       # a mention as a value, not a call (calls(values=True))
         self.generic = generic   # through a generic parameter or `Self` in a trait: any impl of the trait may be what runs
 
     def where(self):
@@ -266,6 +269,7 @@ class Tree:
         if not self.files:
             raise Fail('no lib.rs or main.rs under %s' % base)
         self.memo, self.busy, self.cut, self.glob_memo, self.glob_busy = {}, {}, 1 << 30, {}, {}
+        self.locals = {}   # fn: the names it binds
         self.by_type = {}
         for sc in self.impls:
             self.by_type.setdefault(self.type_key(sc.self_text, sc), []).append(sc)
@@ -717,8 +721,12 @@ class Tree:
                 break
         return out
 
-    def calls(self, names):
-        names, size = set(names), -1
+    def calls(self, names, values=False, want=None):
+        """A Call for each call of a fn whose last segment is in names; with values, for each mention of one as a value too
+        (a fn handed to another, `f(x, dec_adt)`), a local of the name included as an unsure one.
+        want(name, the innermost fn around or None), if given, drops the calls it is false of before they are resolved
+        (never one by a name `use .. as` gives: what that names is not known yet)."""
+        asked, names, size = set(names), set(names), -1
         while size != len(names):   # a call by a name `use .. as` gives is a call too
             size = len(names)
             names |= {new for old, new in self.renames if old in names and new != '_'}
@@ -741,9 +749,17 @@ class Tree:
                     while e > 0 and s[e:e + 1].isspace():
                         e += 1
                 via = re.search(r'\bvia$', prev) is not None
-                if not via and (e < 0 or s[e:e + 1] != '(') or re.search(r'\bfn$', prev):
+                if re.search(r'\bfn$', prev):
                     continue
-                yield self.one(f, n, p, prev)
+                value = not via and (e < 0 or s[e:e + 1] != '(')
+                if value:
+                    if not values or e < 0 or prev.endswith('.') or not self.fns_at(f, p):
+                        continue
+                if want and n in asked and not want(n, next(iter(self.fns_at(f, p)), None)):
+                    continue
+                c = self.one(f, n, p, prev)
+                c.value = value
+                yield c
 
     def broadcast(self, f, m, names):
         sc = Scope('block', '', self.scope_at(f, m.start()), f, 0, 0)
@@ -760,8 +776,9 @@ class Tree:
         if not prev.endswith('::'):
             hits = self.path([n], scope, 'v')
             if fns:
-                body = s[fns[-1].pos:fns[-1].end]
-                if re.search(r'\blet\s+(?:(?:ghost|tracked|mut|Ghost|Tracked)\b[\s(]*)*%s\b|(?<!:)\b%s\s*:(?!:)|\|\s*(?:\w+\s*,\s*)*%s\s*[,|]' % (n, n, n), body):
+                if fns[-1] not in self.locals:
+                    self.locals[fns[-1]] = {x for m in LOCAL.finditer(s, fns[-1].pos, fns[-1].end) for x in re.findall(r'\w+', m.group(1) or m.group(2) or m.group(3) or '')}
+                if n in self.locals[fns[-1]]:
                     return self.finish(f, n, p, hits | {None}, 'a local of this name')
             return self.finish(f, n, p, hits)
         segs, q, qual = [n], p, None

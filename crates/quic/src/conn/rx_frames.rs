@@ -6,7 +6,128 @@ verus! {
 
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
+/// What the refusal of a frame reads (`allowed_conn_frame_err`): what we sent and advertised, and what we received.
+pub(super) ghost struct RxLimits {
+    /// The packet number space's next packet number.
+    pub next_pn: u64,
+    /// The encryption level's CRYPTO stream.
+    pub crx: CryptoStream,
+    pub peer_cids: PeerCids,
+    /// The active_connection_id_limit we advertised.
+    pub cid_limit: u64,
+    /// The largest sequence number of a CID we sent.
+    pub max_seq_sent: u64,
+    /// The CIDs we issued, not retired.
+    pub local_active: Seq<LocalEntry>,
+    pub streams: Streams,
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+//# After processing a NEW_CONNECTION_ID frame and
+//# adding and retiring active connection IDs, if the number of active
+//# connection IDs exceeds the value advertised in its
+//# active_connection_id_limit transport parameter, an endpoint MUST
+//# close the connection with an error of type CONNECTION_ID_LIMIT_ERROR.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.16
+//# Receipt of a RETIRE_CONNECTION_ID frame containing a sequence number
+//# greater than any previously sent to the peer MUST be treated as a
+//# connection error of type PROTOCOL_VIOLATION.
+/// Rule 5 on the dispatcher: the frame `f`, in a packet to `dcid`, closes a connection at `q` with `c`, one
+/// rule per frame kind: an ACK of a packet not sent (RFC 9000 §13.1), CRYPTO past the buffer (§7.5), the stream table and
+/// the flow-control and final-size rules (§4.1, §4.5, §4.6, §19.4-§19.13), and the CID rules (§5.1.1, §19.15, §19.16). No
+/// other frame that parses closes with an error.
+pub(super) open(super) spec fn allowed_conn_frame_err(q: RxLimits, dcid: Seq<u8>, f: SpecFrame, c: u64) -> bool {
+    match f {
+        SpecFrame::Ack(a) => c == PROTOCOL_VIOLATION && crate::sent_store::allowed_ack_largest_err(
+            a.largest,  // rfc-quantity: a.largest: the ACK frame's Largest Acknowledged field (RFC 9000 §19.3)
+            q.next_pn,  // rfc-quantity: q.next_pn: the space's next packet number (RFC 9000 §12.3): every number below it was sent or skipped, none at or above it
+        ),
+        SpecFrame::Crypto { offset, data } => crypto_allowed_err(
+            q.crx,  // rfc-quantity: q.crx: the CRYPTO stream of the packet's encryption level, whose frames received crypto_allowed_err reads (RFC 9000 §7.5)
+            offset,
+            data.len(),
+            c,
+        ),
+        SpecFrame::NewConnectionId { seq, retire_prior_to, cid, reset_token } => allowed_new_cid_err(
+            q.peer_cids,  // rfc-quantity: q.peer_cids: the CIDs the peer issued (RFC 9000 §5.1.1)
+            seq,
+            retire_prior_to,
+            cid,
+            reset_token,
+            q.cid_limit,  // rfc-quantity: q.cid_limit: the active_connection_id_limit we advertised (RFC 9000 §18.2)
+            c,
+        ),
+        SpecFrame::RetireConnectionId(seq) => allowed_retire_cid_err(
+            q.max_seq_sent,  // rfc-quantity: q.max_seq_sent: the largest sequence number of a CID we sent the peer (RFC 9000 §19.16)
+            q.local_active,  // rfc-quantity: q.local_active: the CIDs we issued that the peer has not retired (RFC 9000 §5.1.1)
+            seq,
+            dcid,
+            c,
+        ),
+        _ => is_stream_layer_frame(f) && allowed_conn_stream_err(
+            q.streams,  // rfc-quantity: q.streams: the streams, whose limits sent and frames received the stream rules read (RFC 9000 §4, §19)
+            f,
+            c,
+        ),
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.6
+//# Endpoints MUST NOT exceed the limit set by their peer.  An endpoint
+//# that receives a frame with a stream ID exceeding the limit it has
+//# sent MUST treat this as a connection error of type
+//# STREAM_LIMIT_ERROR; see Section 11 for details on error handling.
+/// Rule 5: a stream-layer frame's error, from the direction, creation and limit table or, for STREAM and RESET_STREAM, the
+/// stream's flow control and final size.
+pub(super) open(super) spec fn allowed_conn_stream_err(s: Streams, f: SpecFrame, c: u64) -> bool {
+    let id = frame_stream_id(f)->0;
+    ||| stream_check_allowed_err(
+        s.ids_spec(),  // rfc-quantity: s.ids_spec(): the stream IDs we opened and the MAX_STREAMS limits we sent (RFC 9000 §4.6)
+        f,
+        c,
+    )
+    ||| frame_recv_in(f) is Some
+        && !s.is_removed(id)  // rfc-quantity: s.is_removed(id): the stream is closed and its state dropped, where the errors are "not mandatory" (RFC 9000 §4.5)
+        && recv_allowed_err(
+        s.rx_window(id),  // rfc-quantity: s.rx_window(id): the initial_max_stream_data_* we advertised for this kind of stream (RFC 9000 §18.2)
+        s.rx_trace(id),  // rfc-quantity: s.rx_trace(id): the STREAM and RESET_STREAM frames received on the stream, and the MAX_STREAM_DATA sent (RFC 9000 §4.1, §4.5)
+        frame_end(f),
+        0,
+        frame_final(f),
+        s.conn_room() as nat,  // rfc-quantity: s.conn_room(): the MAX_DATA we sent less the credit every stream consumed, lemma_conn_credit (RFC 9000 §4.1, §19.9)
+        c,
+    )
+}
+
+/// `allowed_conn_frame_err` is not vacuous: PING is never refused.
+proof fn lemma_allowed_conn_frame_err_rejects(q: RxLimits, dcid: Seq<u8>, c: u64)
+    ensures
+        !allowed_conn_frame_err(q, dcid, SpecFrame::Ping, c),
+{
+}
+
+/// `allowed_conn_stream_err` is not vacuous: MAX_DATA names no stream and is never refused.
+proof fn lemma_allowed_conn_stream_err_rejects(s: Streams, v: u64, c: u64)
+    ensures
+        !allowed_conn_stream_err(s, SpecFrame::MaxData(v), c),
+{
+}
+
 impl Connection {
+
+    /// The quantities a frame in a packet of kind `k` is judged by.
+    pub(super) open(super) spec fn rx_limits(&self, k: PacketKind) -> RxLimits {
+        RxLimits {
+            next_pn: self.sent(k).next_pn_spec(),
+            crx: self.crx_spec(k),
+            peer_cids: self.peer_cids,
+            cid_limit: self.local_tp.active_connection_id_limit,
+            max_seq_sent: self.local_cids.max_sent_spec(),
+            local_active: self.local_cids.active_spec(),
+            streams: self.streams->0,
+        }
+    }
 
     /// `on_crypto_frame`'s close on CRYPTO_BUFFER_EXCEEDED: Closing with that code and no reason, the streams buried
     /// (split for the rlimit).
@@ -43,19 +164,24 @@ impl Connection {
 
     /// NEW_CONNECTION_ID or RETIRE_CONNECTION_ID, in a packet with this DCID.
     #[verifier::spinoff_prover]
-    pub(super) fn on_cid_frame(&mut self, dcid: &[u8], f: &Frame, rand: &[u8; RAND_LEN]) -> (r: Result<(), u64>)
+    pub(super) fn on_cid_frame(&mut self, dcid: &[u8], f: &Frame, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires
+            old(bud).n() >= c_frame(f@),
             old(self).wf(),
             frame_wf(f@),
             f@ is NewConnectionId || f@ is RetireConnectionId,
             dcid@.len() <= MAX_CID_LEN,
         ensures
+            old(bud).n() - final(bud).n() <= c_frame(f@),
             // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             r matches Err(c) ==> c <= VARINT_MAX,
+            // Rule 5, both ways (RFC 9000 §5.1.1, §19.15, §19.16).
+            r matches Err(c) ==> allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid@, f@, c),
+            (exists|c: u64| #[trigger] allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid@, f@, c)) ==> r is Err,
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK).
@@ -74,6 +200,7 @@ impl Connection {
                     cid.as_slice(),
                     *reset_token,
                     limit,
+                    Tracked(bud),
                 );
                 if let Err(c) = r {
                     return Err(c);
@@ -81,17 +208,18 @@ impl Connection {
                 proof {
                     self.lemma_after_new_cid(s0);
                 }
-                self.rewrite_stale(rand);
-                self.assign_owed(rand);
+                self.rewrite_stale(rand, Tracked(bud));
+                self.assign_owed(rand, Tracked(bud));
                 Ok(())
             },
             Frame::RetireConnectionId(s) => {
                 let ghost a0 = self.local_cids.active_spec();
-                match self.local_cids.on_retire(*s, dcid) {
+                match self.local_cids.on_retire(*s, dcid, Tracked(bud)) {
                 Err(c) => Err(c),
                 Ok(None) => Ok(()),
                 Ok(Some(c)) => {
                     let ghost l0 = self.cid_updates@;
+                    tick(Tracked(bud), 1);
                     self.cid_updates.push(CidUpdate::Remove(slice_to_vec(c.as_slice())));
                     proof {
                         reveal(parts::wf_cidq);
@@ -106,7 +234,7 @@ impl Connection {
                             self.ids@.odcid, a0, i, self.cid_updates@.last());
                     }
                     // §5.1.1 SHOULD replace.
-                    self.issue_cids(rand);
+                    self.issue_cids(rand, Tracked(bud));
                     Ok(())
                 },
                 }
@@ -131,8 +259,9 @@ impl Connection {
             self.wf_parts(),
             self.wf_streams(),
             self.wf_pn(),
+            self.wf_written(),
             self.wf_pieces(),
-            self.streams == o.streams && self.events == o.events && self.peer_tp == o.peer_tp,
+            self.streams == o.streams && self.dead == o.dead && self.events == o.events && self.peer_tp == o.peer_tp,
             self.cid_updates == o.cid_updates && self.live_i == o.live_i && self.local_cids == o.local_cids,
             self.tokens_registered == o.tokens_registered,
             self.ids == o.ids,
@@ -269,6 +398,16 @@ impl Connection {
         r
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
+    //# Errors that result in the connection being unusable, such as an
+    //# obvious violation of protocol semantics or corruption of state that
+    //# affects an entire connection, MUST be signaled using a
+    //# CONNECTION_CLOSE frame (Section 19.19).
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
+    //# A receiver MUST close the connection with an error of type
+    //# FLOW_CONTROL_ERROR if the sender violates the advertised connection
+    //# or stream data limits; see Section 11 for details on error handling.
+    /// A stream-layer frame: its error closes the connection at once, with that code.
     #[verifier::spinoff_prover]
     pub(super) fn on_stream_frame_b(&mut self, f: &Frame, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires
@@ -293,8 +432,28 @@ impl Connection {
             r matches Err(c) ==> final(self).phase_spec() is Closing && final(self).close_spec() == Some(
                 (false, c, Seq::<u8>::empty()),
             ),
+            // Rule 5: the direction, creation and limit table (RFC 9000 §4.6, §19.4-§19.13), or the frame's flow control
+            // or final size (§4.1, §4.5), a RESET_STREAM judged as a FIN at its Final Size.
+            r matches Err(c) ==> ({
+                let s = old(self).streams->0;
+                let id = frame_stream_id(f@)->0;
+                stream_check_allowed_err(s.ids_spec(), f@, c) || recv_allowed_err(
+                    s.rx_window(id),
+                    s.rx_trace(id),
+                    frame_end(f@),
+                    0,
+                    frame_final(f@),
+                    s.conn_room() as nat,
+                    c,
+                )
+            }),
+            // Rule 5's converse: a frame with a reason in the table, or in its flow control or final size, fails.
+            r matches Err(c) ==> allowed_conn_stream_err(old(self).streams->0, f@, c),
+            (exists|c: u64| #[trigger] allowed_conn_stream_err(old(self).streams->0, f@, c)) ==> r is Err,
             // The frame's stream work (`Streams::on_frame`, 9b2 Task 10d items 4 and 5).
             old(bud).n() - final(bud).n() <= c_srx(f@),
+            // The opens paid from the peer's stream credit.
+            old(bud).n() + final(self).open_debt() <= final(bud).n() + c_frame(f@) + old(self).open_debt(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14: the events appended weigh at most the frame's load.
@@ -313,6 +472,12 @@ impl Connection {
         proof {
             if s0.fc_judged(f@) {
                 s0.theorem_stream_fc(f@);
+            }
+            s0.lemma_rx_outcome_err(f@);
+            assert forall|c: u64| #[trigger] allowed_conn_stream_err(s0, f@, c) implies r is Err by {
+                if s0.fc_judged(f@) {
+                    s0.lemma_recv_allowed_fails(f@, c);
+                }
             }
         }
         proof {

@@ -34,13 +34,15 @@
 //!   and gives argument `k`'s base local, when it is not free or is read through a part, the callee's parameter's tag bit
 //!   (followed), or else the tag bit when the call may write through it (`kcond`) and its type reaches an enum;
 //! - a drop gives its glue's parameter (a pointer to the place) the place's location as own bits and its local's tag bit;
+//!   and gives the place's local, when the value is not free (`dfree`), the glue's parameter's tag bit
+//!   (followed), or else the tag bit when taint enters the drop or its glue originates it (`drop_in`) and its type
+//!   reaches an enum: the glue writes through the borrows the value holds, as a callee through its arguments;
 //! - a source has every bit.
 //!
-//! A local whose `t` is unset needs no bit (`km`). The refined flow test `kflow_ok` asks what `flow_ok` asks of `t`, of
+//! A local whose `t` is unset needs no bit (`km`). The flow test `kflow_ok` asks of
 //! the own bits of the value a decision reads (`kown`): a branch, an assert, a division, a shift amount, a pointer offset,
 //! a `cast_vt` cast and a copy's count; a branch or an assert on a bool asks only of its bool byte, the accept table's
-//! bit (`taint_acc::aown`); an index is still checked on `t`. `lemma_flow_kflow` shows every fn `flow_ok`
-//! passes `kflow_ok`.
+//! bit (`taint_acc::aown`); an index is still checked on `t`.
 #[allow(unused_imports)]
 use crate::look::*;
 #[allow(unused_imports)]
@@ -443,13 +445,23 @@ pub open spec fn k_call(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o
         && kback_in(m, pol, tp, t, o, kt, i, b, func, args, dest, k, op_base(args[k])[q]) ==> km(t, kt.k, i, op_base(args[k])[q])
 }
 
-/// A drop: its glue's parameter (a pointer to the place) takes the place's location as own bits, and its local's tag bit.
-pub open spec fn k_drop(m: MirCrate, t: Seq<Seq<bool>>, kt: KTabs, i: nat, b: Body, p: Place) -> bool {
+/// The dropped place's local takes the tag bit from its glue `g` (`kback_in`'s argument route).
+pub open spec fn kdrop_back(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, kt: KTabs, i: nat, b: Body, g: nat, p: Place) -> bool {
+    if follows(m, pol, tp, g) { kb(t, kt.k, g, 1) } else { drop_in(t, o, i, g, p) && !lef(m, b, p.local as nat) }
+}
+
+/// A drop: its glue's parameter (a pointer to the place) takes the place's location as own bits, and its local's tag bit;
+/// the place's local, the value not `dfree`, takes the glue's back (`kdrop_back`).
+pub open spec fn k_drop(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, kt: KTabs, i: nat, b: Body, p: Place) -> bool {
     match drop_target(m, b, p) {
-        Some(Some(g)) => inst_body(m, g) is Some ==> {
-            let l = kld(t, kt, i, p);
-            &&& l ==> km(t, kt.o, g, 1) && km(t, kt.p, g, 1)
-            &&& kb(t, kt.k, i, p.local as nat) || l ==> km(t, kt.k, g, 1)
+        Some(Some(g)) => {
+            &&& inst_body(m, g) is Some ==> {
+                let l = kld(t, kt, i, p);
+                &&& l ==> km(t, kt.o, g, 1) && km(t, kt.p, g, 1)
+                &&& kb(t, kt.k, i, p.local as nat) || l ==> km(t, kt.k, g, 1)
+            }
+            &&& !dfree(m, b, p) && kdrop_back(m, pol, tp, t, o, kt, i, b, g, p)
+                ==> km(t, kt.k, i, p.local as nat)
         },
         _ => true,
     }
@@ -458,7 +470,7 @@ pub open spec fn k_drop(m: MirCrate, t: Seq<Seq<bool>>, kt: KTabs, i: nat, b: Bo
 pub open spec fn k_term(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, kt: KTabs, i: nat, b: Body, tk: TerminatorKind) -> bool {
     match tk {
         TerminatorKind::Call { func, args, destination, .. } => k_call(m, pol, tp, t, o, kt, i, b, func, args@, destination),
-        TerminatorKind::Drop { place, .. } => k_drop(m, t, kt, i, b, place),
+        TerminatorKind::Drop { place, .. } => k_drop(m, pol, tp, t, o, kt, i, b, place),
         _ => true,
     }
 }
@@ -544,37 +556,6 @@ pub proof fn lemma_kop_t(m: MirCrate, tp: TPol, b: Body, t: Seq<Seq<bool>>, kt: 
         Operand::Copy(p) => lemma_krd_t(m, tp, b, t, kt, i, p),
         Operand::Move(p) => lemma_krd_t(m, tp, b, t, kt, i, p),
         _ => {},
-    }
-}
-
-/// **The refined test is a relaxation**: a fn whose flows are clean on `t` is clean by kind.
-pub proof fn lemma_flow_kflow(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, i: nat, b: Body)
-    requires flow_ok(m, t, i, b),
-    ensures kflow_ok(m, tp, t, kt, at, i, b),
-{
-    assert forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
-        implies kstmt_flow_ok(m, tp, b, t, kt, i, #[trigger] b.blocks@[bb].statements@[k]) by {
-        let s = b.blocks@[bb].statements@[k];
-        assert(stmt_flow_ok(m, b, t, i, s));
-        match s.kind {
-            StatementKind::Assign(_, rv) => match rv {
-                Rvalue::BinaryOp(_, x, y) => { lemma_kop_t(m, tp, b, t, kt, i, x); lemma_kop_t(m, tp, b, t, kt, i, y); },
-                Rvalue::CheckedBinaryOp(_, x, y) => { lemma_kop_t(m, tp, b, t, kt, i, x); lemma_kop_t(m, tp, b, t, kt, i, y); },
-                Rvalue::Cast(_, o, _) => lemma_kop_t(m, tp, b, t, kt, i, o),
-                _ => {},
-            },
-            StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(c)) => lemma_kop_t(m, tp, b, t, kt, i, c.count),
-            _ => {},
-        }
-    }
-    assert forall|bb: int| 0 <= bb < b.blocks@.len() implies kterm_flow_ok(m, tp, b, t, kt, at, i, #[trigger] b.blocks@[bb].terminator.kind) by {
-        let tk = b.blocks@[bb].terminator.kind;
-        assert(term_flow_ok(t, i, tk));
-        match tk {
-            TerminatorKind::SwitchInt { discr, .. } => crate::taint_acc::lemma_aown_t(m, tp, b, t, kt, at, i, discr),
-            TerminatorKind::Assert { cond, .. } => crate::taint_acc::lemma_aown_t(m, tp, b, t, kt, at, i, cond),
-            _ => {},
-        }
     }
 }
 

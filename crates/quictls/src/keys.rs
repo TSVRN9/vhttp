@@ -6,6 +6,7 @@ use crypto::hkdf::*;
 use quic::aead::*;
 use vstd::prelude::*;
 use byteq::budget::{tick, Budget};
+use byteq::wipe::*;
 
 verus! {
 
@@ -126,7 +127,8 @@ pub fn initial_keys(dcid: &[u8]) -> (r: KeyPair)
     initial_keys_w(dcid).0
 }
 
-/// `packet_keys`' work (AEAD-COST): three HKDF-Expand-Label calls of one output block each and their copies.
+/// `packet_keys`' work (AEAD-COST): three HKDF-Expand-Label calls of one output block each, their copies and the
+/// wipes of what was copied.
 pub open spec fn x_packet_keys() -> nat {
     0x1000
 }
@@ -184,13 +186,17 @@ pub fn initial_keys_w(dcid: &[u8]) -> (r: (KeyPair, Ghost<nat>))
     proof {
         lemma_expand_consts();
     }
-    let (init, Ghost(wx)) = hkdf_extract_work(&INITIAL_SALT, dcid);
+    let (mut init, Ghost(wx)) = hkdf_extract_work(&INITIAL_SALT, dcid);
     let e: Vec<u8> = Vec::new();
     assert(e@ =~= Seq::<u8>::empty());
-    let (c, Ghost(wc)) = hkdf_expand_label_32_w(&init, &LABEL_CLIENT_IN, e.as_slice());
-    let (s, Ghost(ws)) = hkdf_expand_label_32_w(&init, &LABEL_SERVER_IN, e.as_slice());
+    let (mut c, Ghost(wc)) = hkdf_expand_label_32_w(&init, &LABEL_CLIENT_IN, e.as_slice());
+    let (mut s, Ghost(ws)) = hkdf_expand_label_32_w(&init, &LABEL_SERVER_IN, e.as_slice());
     let (rx, Ghost(wr)) = packet_keys_w(&c);
     let (tx, Ghost(wt)) = packet_keys_w(&s);
+    wipe32(&mut init);
+    wipe32(&mut c);
+    wipe32(&mut s);
+    assert(init@ == zeroed(32) && c@ == zeroed(32) && s@ == zeroed(32));
     (KeyPair { rx, tx }, Ghost(wx + wc + ws + wr + wt))
 }
 
@@ -272,8 +278,10 @@ pub fn next_keys(secret: &[u8; 32], hp: &[u8; 16], Tracked(bud): Tracked<&mut Bu
         r@ == rfc_next_keys(secret@, hp@),
         old(bud).n() - final(bud).n() <= x_packet_keys(),
 {
-    let k = packet_keys_b(secret, Tracked(bud));
-    PacketKeys { key: k.key, iv: k.iv, hp: *hp }
+    let mut k = packet_keys_b(secret, Tracked(bud));
+    // the header protection key derived beside them is not used (RFC 9001 §6.1): the kept one overwrites it
+    k.hp = *hp;
+    k
 }
 
 /// `initial_keys` on the budget (AEAD-COST).

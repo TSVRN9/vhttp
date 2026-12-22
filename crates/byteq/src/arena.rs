@@ -177,6 +177,8 @@ impl Arena {
         ensures
             self@.len() <= ARENA_MAX,
             self.bytes() <= arena_bytes_max(),
+            // The chunks follow the bytes stored: less than a chunk is unused.
+            self.bytes() <= ARENA_CHUNKS * ARENA_SLOT_BYTES + ARENA_CHUNK - 1 + self@.len(),
             self.allocs() <= 1 + ARENA_CHUNKS,
     {
         if self.len > 0 {
@@ -397,7 +399,7 @@ impl Arena {
                 b0 == old(bud).n(),
                 b0 >= arena_cost(l0, l0 + s@.len()),
                 b0 - bud.n() == arena_cost(l0, (l0 + i) as nat),
-            decreases s@.len() - i,
+            decreases bud.n(),
         {
             proof {
                 lemma_arena_cost_add(l0, (l0 + i) as nat, (l0 + i + 1) as nat);
@@ -416,3 +418,5 @@ impl Arena {
 }
 
 } // verus!
+
+const _: () = assert!(core::mem::size_of::<crate::capvec::Slot<CapVec<u8>>>() <= ARENA_SLOT_BYTES);

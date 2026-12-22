@@ -23,10 +23,11 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 verus! {
 
 /// The shell's calls after the main step: each moves the connection by one of the shell's relations and the table by
-/// its CID poll only (`route_by_poll`, T1's (a)).
-pub open spec fn tail_chain(qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, c: ConnId) -> bool {
+/// its CID poll only (`route_by_poll`, T1's (a)), each response with its request's authority judged by `names`.
+pub open spec fn tail_chain(names: Seq<Seq<u8>>, qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, c: ConnId) -> bool {
     &&& qs.len() > 0 && qs.len() == ts.len()
     &&& forall|i: int| 0 <= i < qs.len() - 1 ==> #[trigger] route_by_poll(qs[i], qs[i + 1], c, ts[i], ts[i + 1])
+        && authority_judged(names, qs[i], qs[i + 1])
 }
 
 pub open spec fn kept_view(base: SpecServer, c: ConnId, q: SpecQuicServer, t: SpecTable) -> SpecServer {
@@ -94,18 +95,20 @@ pub proof fn lemma_route_shell(a: SpecQuicServer, b: SpecQuicServer, c: ConnId, 
 }
 
 /// One more call in the chain.
-pub proof fn lemma_chain_push(qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, c: ConnId, q: SpecQuicServer, t: SpecTable)
+pub proof fn lemma_chain_push(names: Seq<Seq<u8>>, qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, c: ConnId, q: SpecQuicServer, t: SpecTable)
     requires
-        tail_chain(qs, ts, c),
+        tail_chain(names, qs, ts, c),
         route_by_poll(qs.last(), q, c, ts.last(), t),
+        authority_judged(names, qs.last(), q),
     ensures
-        tail_chain(qs.push(q), ts.push(t), c),
+        tail_chain(names, qs.push(q), ts.push(t), c),
         qs.push(q)[0] == qs[0],
         ts.push(t)[0] == ts[0],
 {
     let q2 = qs.push(q);
     let t2 = ts.push(t);
-    assert forall|i: int| 0 <= i < q2.len() - 1 implies #[trigger] route_by_poll(q2[i], q2[i + 1], c, t2[i], t2[i + 1]) by {
+    assert forall|i: int| 0 <= i < q2.len() - 1 implies #[trigger] route_by_poll(q2[i], q2[i + 1], c, t2[i], t2[i + 1])
+        && authority_judged(names, q2[i], q2[i + 1]) by {
         if i < qs.len() - 1 {
             assert(route_by_poll(qs[i], qs[i + 1], c, ts[i], ts[i + 1]));
         }
@@ -113,9 +116,9 @@ pub proof fn lemma_chain_push(qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, c: Co
 }
 
 /// The shell's calls keep the handshake deadline.
-pub proof fn lemma_chain_hs(qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, c: ConnId)
+pub proof fn lemma_chain_hs(names: Seq<Seq<u8>>, qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, c: ConnId)
     requires
-        tail_chain(qs, ts, c),
+        tail_chain(names, qs, ts, c),
     ensures
         quictls::api::hs_dl_kept(qs[0], qs.last()),
     decreases qs.len(),
@@ -123,10 +126,11 @@ pub proof fn lemma_chain_hs(qs: Seq<SpecQuicServer>, ts: Seq<SpecTable>, c: Conn
     let n = qs.len() as int;
     if n > 1 {
         let (q2, t2) = (qs.drop_last(), ts.drop_last());
-        assert forall|i: int| 0 <= i < q2.len() - 1 implies #[trigger] route_by_poll(q2[i], q2[i + 1], c, t2[i], t2[i + 1]) by {
+        assert forall|i: int| 0 <= i < q2.len() - 1 implies #[trigger] route_by_poll(q2[i], q2[i + 1], c, t2[i], t2[i + 1])
+            && authority_judged(names, q2[i], q2[i + 1]) by {
             assert(route_by_poll(qs[i], qs[i + 1], c, ts[i], ts[i + 1]));
         }
-        lemma_chain_hs(q2, t2, c);
+        lemma_chain_hs(names, q2, t2, c);
         assert(route_by_poll(qs[n - 2], qs[n - 2 + 1], c, ts[n - 2], ts[n - 2 + 1]));
         quictls::api::lemma_hs_dl(qs[n - 2], qs[n - 1]);
     }
@@ -157,7 +161,7 @@ pub proof fn lemma_tail_slot(
         base.slots.contains_key(c),
         base.slots.dom().finite(),
         base.slots.dom().len() <= MAX_CONNS,
-        tail_chain(qs, ts, c),
+        tail_chain(cert_names(base.cfg), qs, ts, c),
         drop ==> drop_ok(base, c, qs.last(), ts.last(), td),
     ensures
         slot_tail(c, tail_views(base, c, qs, ts, drop, td)),

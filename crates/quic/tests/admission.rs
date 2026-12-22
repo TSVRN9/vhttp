@@ -3,7 +3,7 @@
 use byteq::capvec::CapVec;
 use quic::admission::{integrity_tag, RetryKey};
 use quic::api::p10a::AdmissionApi;
-use quic::api_spec::p10a::Admission;
+use quic::api_spec::p10a::{Admission, Token};
 use quic::header::{parse_long_header, Header};
 use vstd::prelude::Tracked;
 
@@ -18,7 +18,7 @@ fn retry(k: &RetryKey, now: u64) -> Vec<u8> {
 }
 
 fn retry_to(k: &RetryKey, addr: &[u8], now: u64) -> Vec<u8> {
-    let mut out = CapVec::new(1 + 64 + CLIENT.len() + SCID.len() + ODCID.len()); // exactly `retry_packet_len` free
+    let mut out = CapVec::new(1 + 65 + CLIENT.len() + SCID.len() + ODCID.len() + addr.len()); // exactly `retry_packet_len` free
     out.push(0xaa);
     k.retry(&CLIENT, &SCID, &ODCID, addr, now, &mut out, Tracked::assume_new());
     let mut out = out.into_vec();
@@ -30,8 +30,17 @@ fn token(p: &[u8]) -> Vec<u8> {
     p[7 + CLIENT.len() + SCID.len()..p.len() - 16].to_vec()
 }
 
-fn decide(k: &RetryKey, hs: u64, live: u64, t: &[u8], a: &[u8], now: u64) -> (Admission, Option<Vec<u8>>) {
+fn decide(k: &RetryKey, hs: u64, live: u64, t: &[u8], a: &[u8], now: u64) -> (Admission, Token<Vec<u8>>) {
     k.decide(hs, live, 102, t, a, now, Tracked::assume_new())
+}
+
+/// What `t` from `a` is at `now`: the DCID of a valid token, or the kind of one that is not.
+fn kind(k: &RetryKey, t: &[u8], a: &[u8], now: u64) -> Result<Vec<u8>, &'static str> {
+    match decide(k, 0, 0, t, a, now).1 {
+        Token::Valid(o) => Ok(o),
+        Token::Stale => Err("stale"),
+        Token::NotOurs => Err("not ours"),
+    }
 }
 
 /// RFC 9001 Appendix A.4.
@@ -55,49 +64,51 @@ fn retry_layout_and_size() {
     assert_eq!(p[11], 8);
     assert_eq!(p[12..20], SCID);
     // Far under three times the 1200-byte Initial it answers (RFC 9000 §8.1).
-    assert_eq!(p.len(), 7 + 5 + 8 + (8 + 1 + 8 + 32) + 16);
+    assert_eq!(p.len(), 7 + 5 + 8 + (8 + 1 + 8 + 1 + 19 + 32) + 16);
     // Our own parser reads no server packet of this type, and never answers one.
-    assert!(!matches!(parse_long_header(&p), Some(Header::Long { .. })));
+    assert!(!matches!(parse_long_header(&p).0, Some(Header::Long { .. })));
 }
 
 #[test]
 fn token_round_trip_and_refusals() {
     let k = RetryKey::new([9; 32]);
     let t = token(&retry(&k, 5));
-    assert_eq!(decide(&k, 0, 0, &t, &ADDR, 5).1, Some(ODCID.to_vec()));
-    assert_eq!(decide(&k, 0, 0, &t, &ADDR, 5 + TTL - 1).1, Some(ODCID.to_vec()));
-    assert_eq!(decide(&k, 0, 0, &t, &ADDR, 5 + TTL).1, None); // expired
+    assert_eq!(kind(&k, &t, &ADDR, 5), Ok(ODCID.to_vec()));
+    assert_eq!(kind(&k, &t, &ADDR, 5 + TTL - 1), Ok(ODCID.to_vec()));
+    assert_eq!(kind(&k, &t, &ADDR, 5 + TTL), Err("stale")); // expired
     let mut other = ADDR;
     other[18] ^= 1;
-    assert_eq!(decide(&k, 0, 0, &t, &other, 5).1, None);
-    assert_eq!(decide(&RetryKey::new([8; 32]), 0, 0, &t, &ADDR, 5).1, None);
+    assert_eq!(kind(&k, &t, &other, 5), Err("stale"));
+    assert_eq!(kind(&k, &t, &ADDR[..18], 5), Err("stale"));
+    assert_eq!(kind(&RetryKey::new([8; 32]), &t, &ADDR, 5), Err("not ours"));
     for i in 0..t.len() {
         let mut u = t.clone();
         u[i] ^= 1;
-        assert_eq!(decide(&k, 0, 0, &u, &ADDR, 5).1, None, "byte {i}");
-        assert_eq!(decide(&k, 0, 0, &t[..i], &ADDR, 5).1, None, "length {i}");
+        assert_eq!(kind(&k, &u, &ADDR, 5), Err("not ours"), "byte {i}");
+        assert_eq!(kind(&k, &t[..i], &ADDR, 5), Err("not ours"), "length {i}");
     }
     let mut long = t.clone();
     long.push(0);
-    assert_eq!(decide(&k, 0, 0, &long, &ADDR, 5).1, None);
+    assert_eq!(kind(&k, &long, &ADDR, 5), Err("not ours"));
 }
 
-/// The MAC fixes where the address ends: a client that cuts the front off its token's ODCID (and lowers the length byte)
-/// has no token for its address with those bytes appended, nor by moving address bytes into the ODCID.
+/// The MAC fixes where the DCID ends and the address starts: moving bytes between them, with both length bytes made to
+/// agree, gives no token of ours.
 #[test]
 fn token_bytes_do_not_move_into_the_address() {
     let k = RetryKey::new([9; 32]);
     let addr = [7u8; 7];
     let t = token(&retry_to(&k, &addr, 5));
-    assert_eq!(decide(&k, 0, 0, &t, &addr, 5).1, Some(ODCID.to_vec()));
-    for n in 1..=ODCID.len() {
-        let mut cut = t[..8].to_vec();
-        cut.push((ODCID.len() - n) as u8);
-        cut.extend_from_slice(&t[9 + n..]);
-        let longer = [&addr[..], &ODCID[..n]].concat();
-        assert_eq!(decide(&k, 0, 0, &cut, &longer, 5).1, None, "{n} bytes cut");
-        let grown = [&t[..8], &[(ODCID.len() + n) as u8], &addr[7 - n.min(7)..], &t[9..]].concat();
-        assert_eq!(decide(&k, 0, 0, &grown, &addr[..7 - n.min(7)], 5).1, None, "{n} bytes moved");
+    assert_eq!(kind(&k, &t, &addr, 5), Ok(ODCID.to_vec()));
+    let mac = &t[t.len() - 32..];
+    let forge = |o: &[u8], a: &[u8]| [&t[..8], &[o.len() as u8], o, &[a.len() as u8], a, mac].concat();
+    assert_eq!(forge(&ODCID, &addr), t);
+    for n in 1..=addr.len() {
+        let (o, a) = ODCID.split_at(ODCID.len() - n);
+        let a = [a, &addr[..]].concat();
+        assert_eq!(kind(&k, &forge(o, &a), &a, 5), Err("not ours"), "{n} bytes cut");
+        let (o, a) = ([&ODCID[..], &addr[..n]].concat(), &addr[n..]);
+        assert_eq!(kind(&k, &forge(&o, a), a, 5), Err("not ours"), "{n} bytes moved");
     }
 }
 
@@ -107,6 +118,12 @@ fn decisions() {
     let t = token(&retry(&k, 5));
     assert!(matches!(decide(&k, 7, 7, &[], &ADDR, 5).0, Admission::New));
     assert!(matches!(decide(&k, 8, 8, &[], &ADDR, 5).0, Admission::Retry));
+    assert!(matches!(decide(&k, 8, 8, &[0; 60], &ADDR, 5).0, Admission::Retry));
     assert!(matches!(decide(&k, 8, 8, &t, &ADDR, 5).0, Admission::New));
+    // Ours, expired or from another address: never another Retry, under load or not (RFC 9000 §8.1.2).
+    for hs in [0, 8] {
+        assert!(matches!(decide(&k, hs, 8, &t, &ADDR, 5 + TTL).0, Admission::Refuse));
+        assert!(matches!(decide(&k, hs, 8, &t, &[8; 19], 5).0, Admission::Refuse));
+    }
     assert!(matches!(decide(&k, 0, 102, &t, &ADDR, 5).0, Admission::Refuse));
 }

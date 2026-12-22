@@ -748,7 +748,7 @@ fn e_return_to(m: &MirCrate, tb: &Tabs, cb: &Body, Ghost(vv): Ghost<Seq<Val>>, l
         None => r is None,
     },
 {
-    let CFrame { locals: mut cl, slots: cs } = cf;
+    let CFrame { locals: mut cl, slots: cs, .. } = cf;
     if cl.len() == 0 || !x_mut_free(&cl[0]) { return None; }
     if !e_write_back(m, tb, cb, Ghost(vv), ls, cs, fr) { return None; }
     let ghost c0 = cvs(cl@);

@@ -1,0 +1,12 @@
+diff --git a/crates/h3/src/conn/stream_data.rs b/crates/h3/src/conn/stream_data.rs
+--- a/crates/h3/src/conn/stream_data.rs
++++ b/crates/h3/src/conn/stream_data.rs
+@@ -705,7 +705,7 @@
+                     lemma_tables_close(self.reqs, self.unis, self.rhist@, self.uhist@, self.rstate@, self.uset@);
+                 }
+                 e.stream.discard(Tracked(bud));
+-                self.close(c, out);
++                self.close(H3_CLOSED_CRITICAL_STREAM, out);
+                 // The close's output.
+                 tick(Tracked(bud), 1);
+             },

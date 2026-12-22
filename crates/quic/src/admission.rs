@@ -1,6 +1,6 @@
-//! `AdmissionApi`'s implementation (bind-retry): the Retry token key, the check of a token a client Initial carries, and
-//! the Retry packet (RFC 9000 §8.1.2, §17.2.5; RFC 9001 §5.8). No state is kept per client: the token carries its expiry
-//! and the original DCID, authenticated with the client's address under the key (quinn's and ngtcp2's tokens carry the
+//! `AdmissionApi`'s implementation: the Retry token key, the check of a token a client Initial carries, and
+//! the Retry packet (RFC 9000 §8.1.2, §17.2.5; RFC 9001 §5.8). No state is kept per client: the token carries its expiry,
+//! the original DCID and the client's address, authenticated under the key (quinn's and ngtcp2's tokens carry the
 //! same three; quiche leaves the token to its application). The token does not bind the Retry's Source Connection ID, which
 //! quinn's does (`retry_token`).
 use vstd::prelude::*;
@@ -9,7 +9,9 @@ use vstd::prelude::*;
 use crate::api::cost::{lemma_conn_cost_values, x_conn};
 use crate::api::p10a::AdmissionApi;
 use crate::api_spec::p10a::*;
-use crate::header::put_slice;
+use crate::conn::copy_tp;
+use crate::header::{parse_long_header, put_slice, Header, LongType};
+use crate::tp::TransportParams;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use crypto::gcm_sel::aes128_gcm_seal_sel;
@@ -25,8 +27,8 @@ use crypto::sha256::{lemma_spec_sha256_len, spec_sha256};
 
 verus! {
 
-/// A Retry token's bytes besides its DCID: the expiry, the DCID's length, the HMAC.
-const TOKEN_FIXED: usize = 41;
+/// A Retry token's bytes besides its DCID and address: the expiry, their lengths, the HMAC.
+const TOKEN_FIXED: usize = 42;
 
 /// The server's Retry token key.
 pub struct RetryKey {
@@ -111,6 +113,8 @@ pub proof fn lemma_mac_input_inj(e1: u64, addr1: Seq<u8>, o1: Seq<u8>, e2: u64, 
     requires
         o1.len() <= 20,
         o2.len() <= 20,
+        addr1.len() <= 255,
+        addr2.len() <= 255,
         retry_mac_input(e1, addr1, o1) == retry_mac_input(e2, addr2, o2),
     ensures
         e1 == e2,
@@ -126,121 +130,108 @@ pub proof fn lemma_mac_input_inj(e1: u64, addr1: Seq<u8>, o1: Seq<u8>, e2: u64, 
     let n = 9 + o1.len() as int;
     assert(a.subrange(9, n) =~= o1);
     assert(b.subrange(9, n) =~= o2);
-    assert(a.skip(n) =~= addr1);
-    assert(b.skip(n) =~= addr2);
+    assert(a.skip(n + 1) =~= addr1);
+    assert(b.skip(n + 1) =~= addr2);
 }
 
-/// `lemma_mac_input_inj` for every other input at once.
-proof fn lemma_mac_input_only(e: u64, addr: Seq<u8>, o: Seq<u8>)
-    requires
-        o.len() <= 20,
-    ensures
-        forall|e2: u64, addr2: Seq<u8>, o2: Seq<u8>| o2.len() <= 20 && #[trigger] retry_mac_input(e2, addr2, o2) == retry_mac_input(
-            e,
-            addr,
-            o,
-        ) ==> e2 == e && addr2 == addr && o2 == o,
-{
-    assert forall|e2: u64, addr2: Seq<u8>, o2: Seq<u8>| o2.len() <= 20 && #[trigger] retry_mac_input(e2, addr2, o2)
-        == retry_mac_input(e, addr, o) implies e2 == e && addr2 == addr && o2 == o by {
-        lemma_mac_input_inj(e2, addr2, o2, e, addr, o);
-    }
+/// The token bytes `t`: its MAC input `m` (`retry_mac_input` of `e`, `a`, `o`), then `h`.
+spec fn parts(t: Seq<u8>, e: u64, a: Seq<u8>, o: Seq<u8>, h: Seq<u8>) -> bool {
+    let n = 9 + o.len() as int;
+    &&& t.len() == TOKEN_FIXED + o.len() + a.len()
+    &&& t.take(8) == be64(e)
+    &&& t[8] == o.len()
+    &&& t.subrange(9, n) == o
+    &&& t[n] == a.len()
+    &&& t.subrange(n + 1, n + 1 + a.len()) == a
+    &&& t.skip(n + 1 + a.len()) == h
 }
 
-/// Eight bytes, a DCID with its length and 32 bytes, read back.
-proof fn lemma_split(p: Seq<u8>, o: Seq<u8>, m: Seq<u8>)
-    requires
-        p.len() == 8,
-        o.len() <= 20,
-        m.len() == 32,
-    ensures
-        ({
-            let t = p + lv(o) + m;
-            &&& t.len() == TOKEN_FIXED + o.len()
-            &&& t.take(8) == p
-            &&& t[8] == o.len()
-            &&& t.subrange(9, 9 + o.len() as int) == o
-            &&& t.skip(9 + o.len() as int) == m
-        }),
-{
-    let t = p + lv(o) + m;
-    assert(t.take(8) =~= p);
-    assert(t.subrange(9, 9 + o.len() as int) =~= o);
-    assert(t.skip(9 + o.len() as int) =~= m);
-}
-
-/// A token's parts read back.
-proof fn lemma_token_parts(key: Seq<u8>, e: u64, addr: Seq<u8>, o: Seq<u8>)
+/// `parts` and the concatenation are the same.
+proof fn lemma_parts(t: Seq<u8>, e: u64, a: Seq<u8>, o: Seq<u8>, h: Seq<u8>)
     requires
         o.len() <= 20,
+        a.len() <= 32,
+        h.len() == 32,
     ensures
-        ({
-            let t = retry_token(key, e, addr, o);
-            &&& t.len() == TOKEN_FIXED + o.len()
-            &&& t.take(8) == be64(e)
-            &&& t[8] == o.len()
-            &&& t.subrange(9, 9 + o.len() as int) == o
-            &&& t.skip(9 + o.len() as int) == spec_hmac_sha256(key, retry_mac_input(e, addr, o))
-        }),
+        parts(t, e, a, o, h) <==> t == retry_mac_input(e, a, o) + h,
 {
-    hide(spec_hmac_sha256);
-    hide(retry_mac_input);
-    hide(lv);
-    let m = retry_mac_input(e, addr, o);
-    lemma_mac_len(key, m);
+    let n = 9 + o.len() as int;
+    let u = retry_mac_input(e, a, o) + h;
     assert(be64(e).len() == 8);
-    lemma_split(be64(e), o, spec_hmac_sha256(key, m));
+    assert(u.take(8) =~= be64(e));
+    assert(u.subrange(9, n) =~= o);
+    assert(u.subrange(n + 1, n + 1 + a.len()) =~= a);
+    assert(u.skip(n + 1 + a.len()) =~= h);
+    assert(parts(u, e, a, o, h));
+    if parts(t, e, a, o, h) {
+        assert(t =~= t.take(8) + (seq![t[8]] + t.subrange(9, n)) + (seq![t[n]] + t.subrange(n + 1, n + 1 + a.len())) + t.skip(
+            n + 1 + a.len(),
+        ));
+        assert(t =~= u);
+    }
 }
 
-/// `tok` splits as `e`, `o` and a MAC: it is valid exactly when the MAC is ours and `e` is in the future, and the DCID
-/// it carries is then `o`. The MAC was computed over this expiry, address and DCID and no others.
-proof fn lemma_token_valid(key: Seq<u8>, tok: Seq<u8>, addr: Seq<u8>, now: u64, e: u64, o: Seq<u8>)
+/// A token of ours, read back.
+proof fn lemma_token_parts(key: Seq<u8>, tok: Seq<u8>, e: u64, a: Seq<u8>, o: Seq<u8>)
+    requires
+        is_token(key, tok, e, a, o),
+    ensures
+        parts(tok, e, a, o, spec_hmac_sha256(key, retry_mac_input(e, a, o))),
+{
+    hide(spec_hmac_sha256);
+    let m = retry_mac_input(e, a, o);
+    lemma_mac_len(key, m);
+    lemma_parts(tok, e, a, o, spec_hmac_sha256(key, m));
+}
+
+/// `tok` splits as `e`, `o`, `a` and a MAC: it is ours exactly when the MAC is, and is then the token of this expiry,
+/// address and DCID and of no others.
+proof fn lemma_token_check(key: Seq<u8>, tok: Seq<u8>, addr: Seq<u8>, now: u64, e: u64, a: Seq<u8>, o: Seq<u8>, h: Seq<u8>)
     requires
         o.len() <= 20,
-        tok.len() == TOKEN_FIXED + o.len(),
-        tok.take(8) == be64(e),
-        tok[8] == o.len(),
-        tok.subrange(9, 9 + o.len() as int) == o,
+        a.len() <= 32,
+        h.len() == 32,
+        parts(tok, e, a, o, h),
     ensures
-        token_valid(key, tok, addr, now) == (if now < e && tok.skip(9 + o.len() as int) == spec_hmac_sha256(
-            key,
-            retry_mac_input(e, addr, o),
-        ) {
-            Some(o)
+        token_check(key, tok, addr, now) == (if h != spec_hmac_sha256(key, retry_mac_input(e, a, o)) {
+            Token::NotOurs
+        } else if now < e && a == addr {
+            Token::Valid(o)
         } else {
-            None
+            Token::Stale
         }),
-        forall|e2: u64, addr2: Seq<u8>, o2: Seq<u8>| o2.len() <= 20 && #[trigger] retry_mac_input(e2, addr2, o2) == retry_mac_input(
-            e,
-            addr,
-            o,
-        ) ==> e2 == e && addr2 == addr && o2 == o,
 {
-    hide(retry_mac_input);
     hide(spec_hmac_sha256);
-    let good = now < e && tok.skip(9 + o.len() as int) == spec_hmac_sha256(key, retry_mac_input(e, addr, o));
+    let good = h == spec_hmac_sha256(key, retry_mac_input(e, a, o));
+    lemma_parts(tok, e, a, o, h);
     if good {
-        assert(tok =~= tok.take(8) + (seq![tok[8]] + tok.subrange(9, 9 + o.len() as int)) + tok.skip(9 + o.len() as int));
-        assert(o.len() as u8 == tok[8]);
-        assert(tok == retry_token(key, e, addr, o));
+        assert(is_token(key, tok, e, a, o));
     }
-    assert forall|e2: u64, o2: Seq<u8>| o2.len() <= 20 && now < e2 && #[trigger] retry_token(key, e2, addr, o2) == tok implies good
+    assert forall|e2: u64, a2: Seq<u8>, o2: Seq<u8>| #[trigger] is_token(key, tok, e2, a2, o2) implies good && e2 == e && a2 == a
         && o2 == o by {
-        lemma_token_parts(key, e2, addr, o2);
-        lemma_be64_inj(e, e2);
+        lemma_token_parts(key, tok, e2, a2, o2);
+        let (m, m2) = (retry_mac_input(e, a, o), retry_mac_input(e2, a2, o2));
+        assert(m.len() == tok.len() - 32 && m2.len() == tok.len() - 32);
+        lemma_mac_len(key, m2);
+        assert(m =~= tok.take(tok.len() - 32));
+        assert(m2 =~= tok.take(tok.len() - 32));
+        lemma_mac_input_inj(e2, a2, o2, e, a, o);
+        assert(h =~= spec_hmac_sha256(key, m2));
     }
-    lemma_mac_input_only(e, addr, o);
 }
 
-/// A token too short, or whose length disagrees with its DCID length byte, is not ours.
+/// Bytes too short, or whose length disagrees with the length bytes, are no token of ours.
 proof fn lemma_token_malformed(key: Seq<u8>, tok: Seq<u8>, addr: Seq<u8>, now: u64)
     requires
-        tok.len() < TOKEN_FIXED || tok[8] > 20 || tok.len() != TOKEN_FIXED + tok[8],
+        tok.len() < TOKEN_FIXED || tok[8] > 20 || tok.len() < TOKEN_FIXED + tok[8] || tok[9 + tok[8] as int] > 32
+            || tok.len() != TOKEN_FIXED + tok[8] + tok[9 + tok[8] as int],
     ensures
-        token_valid(key, tok, addr, now) is None,
+        token_check(key, tok, addr, now) is NotOurs,
 {
-    assert forall|e: u64, o: Seq<u8>| o.len() <= 20 && now < e implies #[trigger] retry_token(key, e, addr, o) != tok by {
-        lemma_token_parts(key, e, addr, o);
+    assert forall|e: u64, a: Seq<u8>, o: Seq<u8>| !#[trigger] is_token(key, tok, e, a, o) by {
+        if is_token(key, tok, e, a, o) {
+            lemma_token_parts(key, tok, e, a, o);
+        }
     }
 }
 
@@ -327,10 +318,35 @@ fn mac_eq(a: &[u8; 32], b: &[u8]) -> (r: bool)
     diff == 0
 }
 
-/// A connection ID with its length byte, appended.
+/// `a == b`, both public: an address in a token of ours and the client's.
+fn same_bytes(a: &[u8], b: &[u8]) -> (r: bool)
+    ensures
+        r == (a@ == b@),
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < a.len()
+        invariant
+            i <= a@.len(),
+            a@.len() == b@.len(),
+            forall|k: int| 0 <= k < i ==> #[trigger] a@[k] == b@[k],
+        decreases a@.len() - i,
+    {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    assert(a@ =~= b@);
+    true
+}
+
+/// A connection ID or an address with its length byte, appended.
 fn put_lv(c: &[u8], out: &mut Vec<u8>)
     requires
-        c@.len() <= 20,
+        c@.len() <= 32,
     ensures
         final(out)@ == old(out)@ + lv(c@),
 {
@@ -340,17 +356,18 @@ fn put_lv(c: &[u8], out: &mut Vec<u8>)
 }
 
 /// RFC 9001 §5.8's Retry pseudo-packet: the original DCID with its length, then the packet up to its tag, its token
-/// expiring at `e` with the MAC `m`.
-fn pseudo_packet(dcid: &[u8], scid: &[u8], odcid: &[u8], e: u64, m: &[u8; 32]) -> (w: Vec<u8>)
+/// for `addr` expiring at `e` with the MAC `m`.
+fn pseudo_packet(dcid: &[u8], scid: &[u8], odcid: &[u8], addr: &[u8], e: u64, m: &[u8; 32]) -> (w: Vec<u8>)
     requires
         dcid@.len() <= 20,
         scid@.len() <= 20,
         odcid@.len() <= 20,
+        addr@.len() <= 32,
     ensures
-        w@ == lv(odcid@) + retry_head(dcid@, scid@, be64(e) + lv(odcid@) + m@),
-        8 <= w@.len() <= 131,
+        w@ == lv(odcid@) + retry_head(dcid@, scid@, retry_mac_input(e, addr@, odcid@) + m@),
+        8 <= w@.len() <= 162,
 {
-    let mut w: Vec<u8> = Vec::with_capacity(131);
+    let mut w: Vec<u8> = Vec::with_capacity(162);
     put_lv(odcid, &mut w);
     let first: [u8; 5] = [0xf0, 0, 0, 0, 1];
     assert(first@ =~= seq![0xf0u8, 0x00, 0x00, 0x00, 0x01]);
@@ -359,16 +376,17 @@ fn pseudo_packet(dcid: &[u8], scid: &[u8], odcid: &[u8], e: u64, m: &[u8; 32]) -
     put_lv(scid, &mut w);
     put_be64(e, &mut w);
     put_lv(odcid, &mut w);
+    put_lv(addr, &mut w);
     put_slice(m.as_slice(), &mut w);
     assert(be64(e).len() == 8);
-    assert(w@ =~= lv(odcid@) + retry_head(dcid@, scid@, be64(e) + lv(odcid@) + m@));
+    assert(w@ =~= lv(odcid@) + retry_head(dcid@, scid@, retry_mac_input(e, addr@, odcid@) + m@));
     w
 }
 
 /// The Retry Integrity Tag of pseudo-packet `w` (RFC 9001 §5.8), with its work.
 pub fn integrity_tag(w: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
     requires
-        8 <= w@.len() <= 131,
+        8 <= w@.len() <= 162,
     ensures
         r.0@ == spec_gcm_seal(retry_key(), retry_nonce(), w@, Seq::empty()),
         r.0@.len() == 16,
@@ -393,6 +411,43 @@ pub fn integrity_tag(w: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
     (tag, Ghost(ws + 32))
 }
 
+/// A client Initial's header fields an admission reads (`initial_of`).
+pub struct InitialParts {
+    pub dcid: Vec<u8>,
+    pub scid: Vec<u8>,
+    pub token: Vec<u8>,
+}
+
+/// `initial_of`. With the cost of the header's parse, which the caller ticks.
+pub fn initial_parts(d: &[u8]) -> (r: (Option<InitialParts>, Ghost<nat>))
+    ensures
+        match r.0 {
+            Some(p) => initial_of(d@) == Some((p.dcid@, p.scid@, p.token@)) && p.dcid@.len() <= 20 && p.scid@.len() <= 20
+                && p.token@.len() <= d@.len(),
+            None => initial_of(d@) is None,
+        },
+        r.1@ <= crate::header::c_header(d@.len()),
+{
+    proof {
+        crate::protect::lemma_header_bounds(d@);
+    }
+    let (h, w) = parse_long_header(d);
+    match h {
+        Some(Header::Long { ty: LongType::Initial, dcid, scid, token, .. }) => (Some(InitialParts { dcid, scid, token }), w),
+        _ => (None, w),
+    }
+}
+
+/// `tp` for the connection of a client whose Retry token carried the original DCID `od` (`tp_for`).
+pub fn retry_params(tp: &TransportParams, od: Vec<u8>) -> (r: TransportParams)
+    ensures
+        tp_for(r, *tp, Some(od@)),
+{
+    let mut r = copy_tp(tp);
+    r.original_destination_connection_id = Some(od);
+    r
+}
+
 impl RetryKey {
     /// The key `k`, 32 random bytes drawn at start.
     pub fn new(k: [u8; 32]) -> (r: Self)
@@ -410,56 +465,60 @@ impl RetryKey {
             odcid@.len() <= 20,
         ensures
             r.0@ == spec_hmac_sha256(self.key(), retry_mac_input(e, addr@, odcid@)),
-            // 3 * (32 + 61) + 1400: the key and an input of at most 8 + 21 + 32 bytes
-            r.1@ <= 1679,
+            // 3 * (32 + 62) + 1400: the key and an input of at most 8 + 21 + 33 bytes
+            r.1@ <= 1682,
     {
-        let mut m: Vec<u8> = Vec::with_capacity(9 + odcid.len() + addr.len());
+        let mut m: Vec<u8> = Vec::with_capacity(10 + odcid.len() + addr.len());
         put_be64(e, &mut m);
         put_lv(odcid, &mut m);
-        put_slice(addr, &mut m);
+        put_lv(addr, &mut m);
         assert(m@ =~= retry_mac_input(e, addr@, odcid@));
-        hmac_sha256_work(self.key.as_slice(), m.as_slice())
+        // the key's one read (bind-retry: where the secret-reach check can take it as a source)
+        let k = self.key.as_slice();
+        hmac_sha256_work(k, m.as_slice())
     }
 
-    /// `token_valid`: the original DCID `token` carries, if it is ours for `addr` and unexpired.
-    fn check(&self, token: &[u8], addr: &[u8], now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
+    /// `token_check`: what `token` from `addr` is, by one MAC.
+    fn check(&self, token: &[u8], addr: &[u8], now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Token<Vec<u8>>)
         requires
             addr@.len() <= 32,
             old(b).n() >= 2048,
         ensures
-            match r {
-                Some(o) => token_valid(self.key(), token@, addr@, now) == Some(o@),
-                None => token_valid(self.key(), token@, addr@, now) is None,
-            },
+            token_view(r) == token_check(self.key(), token@, addr@, now),
             old(b).n() - final(b).n() <= 2048,
     {
         let n = token.len();
-        if n < TOKEN_FIXED || token[8] > 20 || n != TOKEN_FIXED + token[8] as usize {
+        let (ol, al) = if n >= TOKEN_FIXED && token[8] <= 20 && n >= TOKEN_FIXED + token[8] as usize {
+            (token[8] as usize, token[9 + token[8] as usize] as usize)
+        } else {
+            (0, 33)
+        };
+        if al > 32 || n != TOKEN_FIXED + ol + al {
             proof {
                 lemma_token_malformed(self.key(), token@, addr@, now);
             }
-            return None;
+            return Token::NotOurs;
         }
-        let ol = token[8] as usize;
         let e = get_be64(token);
         let mut o: Vec<u8> = Vec::with_capacity(ol);
         put_slice(vstd::slice::slice_subrange(token, 9, 9 + ol), &mut o);
+        let a = vstd::slice::slice_subrange(token, 10 + ol, 10 + ol + al);
+        let h = vstd::slice::slice_subrange(token, 10 + ol + al, n);
         proof {
             assert(o@ =~= token@.subrange(9, 9 + ol));
-            lemma_token_valid(self.key(), token@, addr@, now, e, o@);
-            assert(token@.skip(9 + ol) =~= token@.subrange(9 + ol, 9 + ol + 32));
+            assert(h@ =~= token@.skip(10 + ol + al));
+            lemma_token_check(self.key(), token@, addr@, now, e, a@, o@, h@);
         }
-        if now >= e {
-            return None;
-        }
-        let (m, Ghost(w)) = self.mac(e, addr, o.as_slice());
-        // the HMAC, the copies (its input's 61 bytes and the DCID's 20 at most) and the compare's 32
-        assert(w + 113 <= 2048);
+        let (m, Ghost(w)) = self.mac(e, a, o.as_slice());
+        // the HMAC, the copies (its input's 62 bytes and the DCID's 20 at most) and the two compares' 64
+        assert(w + 146 <= 2048);
         tick(Tracked(b), 2048);
-        if mac_eq(&m, vstd::slice::slice_subrange(token, 9 + ol, n)) {
-            Some(o)
+        if !mac_eq(&m, h) {
+            Token::NotOurs
+        } else if now < e && same_bytes(a, addr) {
+            Token::Valid(o)
         } else {
-            None
+            Token::Stale
         }
     }
 }
@@ -485,17 +544,19 @@ impl AdmissionApi for RetryKey {
         addr: &[u8],
         now: u64,
         Tracked(b): Tracked<&mut Budget>,
-    ) -> (r: (Admission, Option<Vec<u8>>)) {
+    ) -> (r: (Admission, Token<Vec<u8>>)) {
         proof {
             lemma_conn_cost_values();
         }
         let o = self.check(token, addr, now, Tracked(b));
         let a = if live >= cap {
             Admission::Refuse
-        } else if o.is_none() && hs >= 8 {
-            Admission::Retry
         } else {
-            Admission::New
+            match &o {
+                Token::Stale => Admission::Refuse,
+                Token::NotOurs if hs >= 8 => Admission::Retry,
+                _ => Admission::New,
+            }
         };
         (a, o)
     }
@@ -517,10 +578,10 @@ impl AdmissionApi for RetryKey {
         }
         let e = now + 10_000_000;
         let (m, Ghost(wm)) = self.mac(e, addr, odcid);
-        let w = pseudo_packet(dcid, scid, odcid, e, &m);
+        let w = pseudo_packet(dcid, scid, odcid, addr, e, &m);
         let ghost h = retry_head(dcid@, scid@, retry_token(self.key(), e, addr@, odcid@));
         let (tag, Ghost(ws)) = integrity_tag(w.as_slice());
-        // the MAC, the seal, and the copies: the MAC's input (61 bytes at most), `w` (131) and the tag (16); the two into
+        // the MAC, the seal, and the copies: the MAC's input (62 bytes at most), `w` (162) and the tag (16); the two into
         // `out` pay their own
         assert(wm + ws + 1024 <= 0x8_0000);
         tick(Tracked(b), 0x8_0000);

@@ -27,6 +27,9 @@ root ct_fixtures::fx::neg_secret_div
 root ct_fixtures::fx::neg_secret_rem_u128
 root ct_fixtures::fx::neg_secret_shift
 root ct_fixtures::fx::neg_secret_to_unlabeled_helper
+root ct_fixtures::fx::pos_context_public_branch
+root ct_fixtures::fx::neg_context_secret_branch
+root ct_fixtures::fx::neg_context_mut_raised
 root ct_fixtures::fx::neg_unresolved_callee
 root ct_fixtures::fx::neg_unknown_param_name
 root ct_fixtures::fx::neg_missing_param_name

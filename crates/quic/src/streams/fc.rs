@@ -401,6 +401,67 @@ impl Streams {
         }
     }
 
+    /// `recv_allowed_err`'s reasons are the RFC's triggers over the connection (§4.1, §4.5), so a judged frame with one
+    /// always fails (`theorem_stream_fc`).
+    pub proof fn lemma_recv_allowed_fails(&self, f: SpecFrame, c: u64)
+        requires
+            self.wf(),
+            self.fc_judged(f),
+            recv_allowed_err(
+                self.rx_window(frame_stream_id(f)->0),
+                self.rx_trace(frame_stream_id(f)->0),
+                frame_end(f),
+                0,
+                frame_final(f),
+                self.conn_room() as nat,
+                c,
+            ),
+        ensures
+            rx_outcome(*self, f) is Err,
+    {
+        self.lemma_conn_credit();
+        self.theorem_stream_fc(f);
+        reveal(flow_trigger);
+        reveal(recv_allowed_err);
+    }
+
+    /// Rule 5 for the receive path: an error `rx_outcome` gives is one `recv_allowed_err` allows the frame, a RESET_STREAM
+    /// judged as a FIN at its Final Size.
+    pub proof fn lemma_rx_outcome_err(&self, f: SpecFrame)
+        requires
+            self.wf(),
+        ensures
+            rx_outcome(*self, f) matches Err(c) ==> frame_stream_id(f) matches Some(id) && recv_allowed_err(
+                self.rx_window(id),
+                self.rx_trace(id),
+                frame_end(f),
+                0,
+                frame_final(f),
+                self.conn_room() as nat,
+                c,
+            ),
+    {
+        if rx_outcome(*self, f) is Err {
+            let id = frame_stream_id(f)->0;
+            let w = self.rx_window(id);
+            let t = self.rx_trace(id);
+            let room = self.conn_room() as nat;
+            self.lemma_conn_credit();
+            self.lemma_no_err(id);
+            lemma_recv_push(id, w, t, frame_recv_in(f)->0);
+            reveal(recv_allowed_err);
+            match f {
+                SpecFrame::Stream { offset, data, fin, .. } => {
+                    lemma_recv_err_rfc(id, w, t, offset as nat, data, fin, room);
+                },
+                SpecFrame::ResetStream { error_code, final_size, .. } => {
+                    lemma_reset_err_rfc(id, w, t, error_code, final_size as nat, room);
+                },
+                _ => {},
+            }
+        }
+    }
+
     /// STREAM flow control and final size, both ways (§4.1, §4.5, §19.9, §19.10): a STREAM or RESET_STREAM frame that
     /// reaches a receiving part (`fc_judged`) fails only if it breaks the final size or a limit we sent, with that
     /// error's code; one that breaks the final size always fails with FINAL_SIZE_ERROR, and any other that exceeds a

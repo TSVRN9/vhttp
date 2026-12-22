@@ -663,10 +663,9 @@ pub(crate) fn fe_from_be(b: &[u8], off: usize) -> (r: Option<[u64; 4]>)
     let (d, bo) = sub4(&x, &P_LIMBS);
     proof {
         lemma_v4_bound(d);
-        crate::ct::outcome(crate::ct::Site::FeFromBe { b, off });
     }
-    // ct: declassify x >= p (peer input only; it is this fn's public None outcome)
-    if crate::ct::declassify(bo) == 0 {
+    // ct: branch on public input (x >= p, computed from public b)
+    if bo == 0 {
         None
     } else {
         let r = mont_mul(&x, &R2_P, &P_LIMBS, P_MP);
@@ -938,8 +937,7 @@ proof fn lemma_curve_rhs(x: int, b: int, r: int)
 }
 
 // SEC 1 v2 §2.3.4 step 3.5: y y == x x x - 3 x + b (mod p), in the spec's association (D8).
-// ct: peer input only (x, y are secret-labeled only because fe_from_be's limbs come from secret-labeled helpers)
-#[ct::secret(x, y)]
+// ct: public x, y (peer input only; never call on secret data)
 fn on_curve_fe(x: [u64; 4], y: [u64; 4]) -> (r: bool)
     requires
         fe_ok(x),
@@ -979,11 +977,8 @@ pub(crate) fn sec1_decode_exec(b: &[u8]) -> (r: Option<AffPt>)
     }
     // ct: branch on public input
     if let (Some(x), Some(y)) = (fe_from_be(b, 1), fe_from_be(b, 33)) {
-        proof {
-            crate::ct::outcome(crate::ct::Site::Sec1Decode { b });
-        }
-        // ct: declassify the on-curve check (peer input only; it is this fn's public None outcome)
-        if crate::ct::declassify(on_curve_fe(x, y)) {
+        // ct: branch on public input (the on-curve check, computed from public b)
+        if on_curve_fe(x, y) {
             Some(AffPt { x, y, inf: 0 })
         } else {
             None

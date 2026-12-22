@@ -36,10 +36,11 @@ DOMAIN = {
     'sent_i': 'spaces', 'sent_h': 'spaces', 'sent_1': 'spaces',
     'live_i': 'live', 'live_h': 'live', 'complete': 'live',
     'crx_i': 'crypto', 'crx_h': 'crypto', 'crx_1': 'crypto', 'ctx_i': 'crypto', 'ctx_h': 'crypto',
+    'tls_left': 'crypto',
     'streams': 'streams', 'dead': 'streams', 'events': 'streams',
     'local_cids': 'cids', 'peer_cids': 'cids', 'cid_updates': 'cids', 'tokens_registered': 'cids',
     'issued_g': 'cids', 'add_mark': 'cids', 'od_add': 'cids', 'routed_g': 'cids', 'dirty_g': 'cids',
-    'out_log': None, 'polled': None,
+    'out_log': None, 'polled': None, 'tls_out': None,
 }
 # View fields that are no Connection field (QC-6b): each space's sent packet numbers are the recovery's store's
 # (`Connection::sent`), so the view packs them from `rs` and a body's `pns_of(<c>.rs.store(k))` reads them back.
@@ -60,14 +61,14 @@ FRAME_WRITES = {
     'backlog_step': {'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'events', 'hs_done', 'local_cids', 'peer_cids', 'streams'},
     'close': {'dead', 'lc', 'now', 'streams'},
     'crypto_read': {'crx_1', 'crx_h', 'crx_i', 'lc'},
-    'crypto_write': {'ctx_h', 'ctx_i', 'lc'},
+    'crypto_write': {'ctx_h', 'ctx_i', 'lc', 'tls_left', 'tls_out'},
     'discard_closed': {'cid_updates', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'events', 'ids', 'lc', 'live_h', 'live_i', 'local_cids', 'recv_1', 'recv_h', 'recv_i', 'sent_h', 'sent_i'},
     'free_teardown': {'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead'},
-    'on_datagram': {'chal_used', 'cid_updates', 'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'events', 'hs_done', 'idle', 'ids', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'recv_1', 'recv_h', 'recv_i', 'sent_1', 'sent_h', 'sent_i', 'spin', 'streams'},
+    'on_datagram': {'chal_used', 'cid_updates', 'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'events', 'idle', 'ids', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'recv_1', 'recv_h', 'recv_i', 'sent_1', 'sent_h', 'sent_i', 'spin', 'streams'},
     'on_handshake_complete': {'chal_used', 'cid_updates', 'complete', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'hs_done', 'ids', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'peer_tp', 'recv_h', 'recv_i', 'sent_h', 'sent_i', 'spin', 'streams'},
     'on_peer_params': {'dead', 'ids', 'lc', 'now', 'peer_tp', 'streams'},
     'on_reset_candidate': {'dead', 'lc', 'now', 'peer_cids', 'streams'},
-    'on_timeout': {'cid_updates', 'ctx_h', 'ctx_i', 'dead', 'hs_done', 'issued_g', 'lc', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'sent_1', 'sent_h', 'sent_i', 'streams'},
+    'on_timeout': {'cid_updates', 'ctx_h', 'ctx_i', 'dead', 'issued_g', 'lc', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'sent_1', 'sent_h', 'sent_i', 'streams'},
     'on_tls_alert': {'dead', 'lc', 'now', 'streams'},
     'poll_cid_updates': {'add_mark', 'cid_updates', 'dirty_g', 'od_add', 'peer_cids', 'routed_g', 'tokens_registered'},
     'poll_stream_events': {'events', 'streams'},
@@ -80,7 +81,7 @@ FRAME_WRITES = {
 # Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
 FIELDS_ALL = set()
 OPAQUE = set()  # vocabulary accessors marked #[verifier::opaque]: their unfold and bridge reveal them
-VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'polled', 'issued_g', 'add_mark', 'od_add', 'routed_g', 'dirty_g'}  # Vec / Ghost: the view holds `@`
+VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'polled', 'tls_out', 'issued_g', 'add_mark', 'od_add', 'routed_g', 'dirty_g', 'tls_left'}  # Vec / Ghost: the view holds `@`
 # Arguments taken by their views: a packet as `SpecPlain` (its frames as `Seq<SpecFrame>`), as the relations get them.
 VIEW_ARGS = {
     'gate_spec': [('p: &PlainPacket', 'p: SpecPlain'), ('p.scid@', 'p.scid'), ('p.dcid@', 'p.dcid'),
@@ -147,7 +148,7 @@ def defs_of(lines):
 
 def closure(d):
     # the op relations, and the API-level relations' extra vocabulary (next_timeout's)
-    roots = [n for n in d if n.endswith('_ensures')] + ['timers_cover', 'crypto_held_ok', 'rec_armed', 'burst_armed']
+    roots = [n for n in d if n.endswith('_ensures')] + ['timers_cover', 'crypto_held_ok', 'rec_armed', 'ld_alone', 'burst_armed']
     seen, st = set(), list(roots)
     while st:
         n = st.pop()
@@ -291,6 +292,13 @@ PATHS_STEP = {
     'on_timeout': ['conn_paths_kept(old, new)'],
     'poll_transmit': ['conn_paths_kept(old, new)', 'conn_sent_held(old, r)'],
 }
+# Phase 9b P4 (rule 6): a datagram sent while Closing carries the recorded close (api_spec/p9c.rs), which the CRYPTO ops
+# keep (conn/stream_count.rs; the other ops' `conn_no_revival` or frame says so).
+CLOSE_STEP = {
+    'poll_transmit': ['close_tx_ok(old, r)'],
+    'crypto_read': ['conn_close_kept(old, new)'],
+    'crypto_write': ['conn_close_kept(old, new)'],
+}
 # N9 (SCT-R10, conn/cid_log.rs): the ops that issue CIDs grow `issued_g` by their draws only; every other op's frame
 # keeps it (only `issue_cids` writes it). Ensured by the op's pub fns like REC_STEP.
 CIDS_STEP = {_op: ['conn_issued_by(old, new, rand_cids(rand))'] for _op in ('on_datagram', 'on_timeout',
@@ -370,6 +378,9 @@ def step_of(name, text, frames):
     if op in PATHS_STEP:
         kept.append('    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).\n' +
                     '\n'.join('    &&& ' + c for c in PATHS_STEP[op]))
+    if op in CLOSE_STEP:
+        kept.append('    // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).\n' +
+                    '\n'.join('    &&& ' + c for c in CLOSE_STEP[op]))
     if op in CIDS_STEP:
         kept.append('    // N9 (SCT-R10): the CIDs issued grow by the op\'s draws only (conn/cid_log.rs).\n' +
                     '\n'.join('    &&& ' + c for c in CIDS_STEP[op]))
@@ -721,7 +732,8 @@ def step_lemmas(d, step_text, frames, names):
         if op in frames:
             req.append('        frame_%s(old.view_spec(), new.view_spec()),' % op)
         sub = {vn: a for (vn, _), a in zip(vps, args)}
-        for c in STREAMS_STEP.get(op, []) + REC_STEP.get(op, []) + PATHS_STEP.get(op, []) + CIDS_STEP.get(op, []):
+        for c in STREAMS_STEP.get(op, []) + REC_STEP.get(op, []) + PATHS_STEP.get(op, []) + \
+                CLOSE_STEP.get(op, []) + CIDS_STEP.get(op, []):
             req.append('        %s,' % re.sub(r'\b(%s)\b' % '|'.join(map(re.escape, sub)), lambda m: sub[m.group(1)], c))
         o += ['/// `%s`\'s ensures over the views is `conn_step_%s`.' % (n, op), '#[verifier::spinoff_prover]',
               'pub(super) proof fn lemma_step_%s(%s)' % (op, ', '.join('%s: %s' % p for p in cps)), '    requires'] + req + \
@@ -811,7 +823,7 @@ def main():
     methods, frees = [], []
     for n in keep:
         method, text, pub = d[n]
-        if not method and pub and 'Connection' not in '\n'.join(text):
+        if not method and pub and not re.search(r'\bConnection\b', '\n'.join(text)):
             continue
         body = rewrite(n, method, text)
         for a_, b_ in VIEW_ARGS.get(n, []):
@@ -858,7 +870,8 @@ def main():
     # the step relations and their frames
     fns = exec_fns(lines)
     ops = sorted(n[:-len('_ensures')] for n in d if n.endswith('_ensures'))
-    for op in list(STREAMS_STEP) + list(REC_STEP) + list(PATHS_STEP) + list(CIDS_STEP) + list(FRAME_WRITES):
+    for op in list(STREAMS_STEP) + list(REC_STEP) + list(PATHS_STEP) + list(CLOSE_STEP) + list(CIDS_STEP) + \
+            list(FRAME_WRITES):
         if op not in ops:
             sys.exit('sc_conn_view: STREAMS_STEP names %s, which has no Connection::%s_ensures' % (op, op))
     # `accept` builds a connection: no old view to frame against.

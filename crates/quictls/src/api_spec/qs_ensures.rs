@@ -60,6 +60,8 @@ use quic::codes::{INTERNAL_ERROR, MAX_CID_LEN, PROTOCOL_VIOLATION, TRANSPORT_PAR
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::tp::{allowed_tp_err, lemma_allowed_tp_err_rejects, rfc_transport_params};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use super::qs_refused::{initial_trace, rfc_crypto_late};
 #[allow(unused_imports)]
 use tls::api_spec::SpecTls;
 #[allow(unused_imports)]
@@ -361,6 +363,9 @@ pub open spec fn qs_ensures_tls_step(old: SpecQuicServer, new: SpecQuicServer, n
     // QSG-G7: §4.1.3's close carries PROTOCOL_VIOLATION (rule 6).
     &&& !(old.v_level_spec() is Initial) && old.v_conn_spec().v_crypto_end_spec(PacketKind::Initial) > old.init_end && old.v_conn_spec().v_phase_spec() is Open
         ==> new.v_conn_spec().v_phase_spec() is Closing && new.v_conn_spec().v_close_spec() == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty()))
+    // C8: and only for data the RFC calls late, over the CRYPTO offsets received.
+    &&& !(old.v_level_spec() is Initial) && old.v_conn_spec().v_crypto_end_spec(PacketKind::Initial) > old.init_end
+        && old.v_conn_spec().v_phase_spec() is Open ==> rfc_crypto_late(initial_trace(old))
     // QSG-G7: any other stop is one feed's refusal (`qs_ensures_feed` with `ok` false carries its code and acceptance):
     // the feed from `old`, or the Handshake feed after an Initial feed from `old` that went on.
     &&& old.v_conn_spec().v_phase_spec() is Open && !(new.v_conn_spec().v_phase_spec() is Open) && !(!(old.v_level_spec() is Initial) && old.v_conn_spec().v_crypto_end_spec(PacketKind::Initial) > old.init_end)
@@ -388,6 +393,18 @@ pub open spec fn qs_ensures_refeed(old: SpecQuicServer, new: SpecQuicServer, d: 
         })
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.8
+//# As QUIC provides alternative mechanisms for connection termination and
+//# the TLS connection is only closed if an error is encountered, a QUIC
+//# endpoint MUST treat any alert from TLS as if it were at the "fatal"
+//# level.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6.2
+//# Upon transmission or receipt of a fatal alert message, both parties
+//# MUST immediately close the connection.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6.2
+//# The phrases "terminate the connection with an X alert" and "abort the
+//# handshake with an X alert" mean that the implementation MUST send
+//# alert X if it sends any alert.
 /// `QuicServer::feed`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
 /// cost. Stand-in for T12's `feed_ensures` (the split's f_ensures replaces it with no change of meaning).
 /// The witness `w`, `wb`: the server after the read and the bytes read, which the acceptance clause names (QT-2).

@@ -98,7 +98,7 @@ pub(super) fn fill(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, q: u64
         r.0.cap() == r.0@.len(),
         r.0@ == Seq::new(n as nat, |j: int| src(mp(cl@), data@, off as nat, (q + j) as nat)),
         cur(mp(cl@), r.1 as int, (q + n) as nat),
-        r.2@ <= 2 * n + 1,
+        r.2@ == 2 * n + 1,
 {
     let ghost c = mp(cl@);
     let ghost mut work: nat = 1;
@@ -124,7 +124,7 @@ pub(super) fn fill(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, q: u64
             v@ == Seq::new(j as nat, |i: int| src(c, data@, off as nat, (q + i) as nat)),
             forall|k: nat| q <= k < q + n && !#[trigger] pos(c).contains(k) ==> off <= k < off + data@.len(),
             forall|i: int, k: nat| #[trigger] inf(c, i, k) ==> pos(c).contains(k) && at(c, k) == c[i].1[k - c[i].0],
-            work <= 1 + n + j,
+            work == 1 + n + j,
         decreases n - j,
     {
         let p = q + j;
@@ -330,7 +330,7 @@ pub(super) fn fill_all(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, s0
         cwf(r.0@),
         pcs(mp(r.0@), s0 as nat, me2 as nat, me2 as nat, mp(cl@), data@, off as nat),
         r.0.cap() == r.0@.len(),
-        r.1@ <= 2 * (me2 - s0) + 3 * r.0@.len() + 1,
+        r.1@ == 2 * (me2 - s0) + 3 * r.0@.len() + 1,
 {
     let ghost c = mp(cl@);
     let ghost mut work: nat = 1;
@@ -368,7 +368,7 @@ pub(super) fn fill_all(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, s0
             s0 <= q <= me2 <= VARINT_MAX,
             pcs(mp(ps@), s0 as nat, q as nat, me2 as nat, c, data@, off as nat),
             cur(c, ci as int, q as nat),
-            work <= 1 + np + 2 * (q - s0) + 2 * ps@.len(),
+            work == 1 + np + 2 * (q - s0) + 2 * ps@.len(),
         decreases me2 - q,
     {
         let rem = me2 - q;
@@ -410,7 +410,7 @@ pub(super) fn size<V>(t: &Tree<V>) -> (r: (usize, Ghost<nat>))
         seq(*t).len() <= usize::MAX,
     ensures
         r.0 == seq(*t).len(),
-        r.1@ <= 2 * seq(*t).len() + 1,
+        r.1@ == 2 * seq(*t).len() + 1,
     decreases *t,
 {
     let ghost mut work: nat = 1;
@@ -556,7 +556,7 @@ pub(super) fn build(v: &mut CapVec<(u64, CapVec<u8>)>, n: usize) -> (r: (Tree<Ca
         seq(r.0) == old(v)@.skip(old(v)@.len() - n),
         crate::avl::wf(r.0),
         ht(r.0) == hb(n as nat),
-        r.1@ <= 2 * n + 1,
+        r.1@ == 2 * n + 1,
     decreases n,
 {
     let ghost o = v@;
@@ -924,7 +924,8 @@ pub(super) fn gather(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64, 
         r.0.1 is Some ==> (r.0.1->0).0 == r.2 && keys_gt(r.1, r.2),
         r.0.1 is None ==> keys_ge(r.1, r.2),
         r.0.0.cap() == seq(m).len() + 1,
-        r.3@ <= 5 * seq(m).len() + 7 * (ht(b) + 1) + 4,
+        seq(m).len() <= r.0.0@.len() + 1,
+        5 * seq(m).len() + 4 <= r.3@ <= 5 * seq(m).len() + 7 * (ht(b) + 1) + 4,
 {
     let ghost fm = mp(seq(m));
     let ghost fb = mp(seq(b));
@@ -1591,6 +1592,42 @@ pub(super) proof fn lemma_split_frame(
     lemma_mfacts(f, fa, fm, fb, s0 as nat, s as nat, e as nat, lc);
 }
 
+/// Chunk `j` starts two positions past `s` per chunk since `k`, less one if it is a follower: a chunk that is none leaves
+/// a gap before it, and a follower holds `K` bytes, so the next start makes the one up.
+proof fn lemma_m_gap(fm: Seq<(nat, Seq<u8>)>, s: nat, k: int, j: int)
+    requires
+        ok(fm),
+        0 <= k <= j < fm.len(),
+        fm[k].0 > s,
+    ensures
+        fm[j].0 + (if fol(fm, j) { 1int } else { 0 }) >= s + 1 + 2 * (j - k),
+    decreases j - k,
+{
+    if k < j {
+        lemma_m_gap(fm, s, k, j - 1);
+        assert(end(fm[j - 1]) <= fm[j].0);
+        assert(fol(fm, j - 1) ==> fm[j - 1].1.len() >= K);
+    }
+}
+
+/// `2 |M| <= (e - s) + 3`: what pays for freeing `M`'s chunks within `merge`'s bound.
+pub(super) proof fn lemma_m_half(fm: Seq<(nat, Seq<u8>)>, fb: Seq<(nat, Seq<u8>)>, s0: nat, s: nat, e: nat, lc: bool)
+    requires
+        mfacts(fm, fb, s0, s, e, lc),
+    ensures
+        2 * fm.len() <= (e - s) + 3,
+{
+    lemma_gather_ok(fm, fb, s0, s, e, lc);
+    reveal(mfacts);
+    let k: int = if lc { 1 } else { 0 };
+    let n = fm.len() as int;
+    if n > k {
+        assert(fm[k].0 > s);
+        lemma_m_gap(fm, s, k, n - 1);
+        assert(fm[n - 1].0 < e);
+    }
+}
+
 /// D3 steps 1-2 on the tree `t` of chunks `f`: find `Lc` (whether it exists, `s0`), then split at `s0` and at `e`
 /// into `A`, `M`, `B`.
 pub(super) fn split_frame(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat, Seq<u8>)>>) -> (r: (
@@ -1663,6 +1700,8 @@ pub(super) fn open_up(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat, S
     ensures
         r.0.1.wf() && cwf(r.0.1@) && zwf(r.0.2) && cwf(seq(r.0.0)) && cwf(seq(r.0.3)),
         r.0.1.cap() <= (e - s) + 1,
+        r.0.1.cap() <= r.0.1@.len() + 2,
+        2 * r.0.1@.len() <= (e - s) + 5,
         ({
             let (a, cl, z, b2) = (r.0.0, mp(r.0.1@), r.0.2, r.0.3);
             let (s0, me2) = (r.1.0 as nat, r.1.1 as nat);
@@ -1687,6 +1726,8 @@ pub(super) fn open_up(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat, S
     let ghost (fa, fm, fb) = (mp(seq(a)), mp(seq(m)), mp(seq(b)));
     let ((mv, z), b2, me2, Ghost(c3)) = gather(m, b, s, e, s0, lc);
     proof {
+        mv.lemma_wf();
+        lemma_m_half(fm, fb, s0 as nat, s as nat, e as nat, lc);
         lemma_open_end(_f, fa, fm, fb, mp(mv@), zs(z) + mp(seq(b2)), s0 as nat, me2 as nat, s as nat, e as nat, lc);
         work = work + c0 + c3;
     }
@@ -1743,7 +1784,7 @@ pub(super) fn join_pieces(a: Tree<CapVec<u8>>, ps: CapVec<(u64, CapVec<u8>)>, _s
         seq(r.0).len() == seq(a).len() + ps@.len(),
         keys_lt(r.0, _me2),
         ht(r.0) <= _hh@ + ps@.len() + 1,
-        r.1@ <= 13 * (_hh@ + ps@.len() + 1) + 3 * ps@.len() + 3,
+        3 * ps@.len() + 4 <= r.1@ <= 13 * (_hh@ + ps@.len() + 1) + 3 * ps@.len() + 3,
 {
     let ghost ps0 = ps@;
     let ghost np = ps@.len();
@@ -1808,7 +1849,7 @@ pub(super) fn close_up(
         cwf(seq(r.0)),
         crate::avl::wf(r.0),
         mp(seq(r.0)) == mp(seq(a)) + mp(ps@) + (zs(z) + mp(seq(b2))),
-        r.1@ <= 26 * (_hh@ + 1) + 29 * ps@.len() + 17,
+        3 * ps@.len() + 6 <= r.1@ <= 26 * (_hh@ + 1) + 29 * ps@.len() + 17,
 {
     let ghost ps0 = ps@;
     let ghost mut work: nat = 1;
@@ -2053,7 +2094,7 @@ pub(super) fn rebuild(
             &&& pos(fa + p + rest).len() == sum_len(fa + p + rest)
             &&& hi_of(fa + p + rest) == (if rest.len() == 0 { me2 as nat } else { hi_of(_f@) })
         }),
-        r.2@ <= 26 * (_hh@ + 1) + 3 * (me2 - s0) + 146,
+        2 * (me2 - s0) + 14 <= r.2@ <= 26 * (_hh@ + 1) + 3 * (me2 - s0) + 140,
 {
     let ghost f = _f@;
     let ghost fa = mp(seq(a));
@@ -2135,10 +2176,10 @@ pub(super) fn merge(
         }
     }
     let (t2, Ghost(_p), Ghost(c2)) = rebuild(&mv, a, z, b2, data, lo, off, s0, me2, Ghost(h), Ghost(f));
-    // `mv` (M's drained chunks) drops at the end of this fn: its `|M| + 1` slots visited (`cap() + 1` with the buffer's
-    // free, ruling 13); the chunks it frees are frees (TRUSTED.md's Vec row, cat-C15-semantic-cost).
+    // `mv` (M's drained chunks) drops at the end of this fn: its slots visited and its buffer freed (`cap() + 1`, ruling
+    // 13), and each chunk left in it freed. Every node of M was freed, and charged, by `drain_cap`.
     proof {
-        work = work + c1 + c2 + mv.cap() + 1;
+        work = work + c1 + c2 + mv.cap() + 1 + mv@.len();
     }
     (t2, hi, Ghost(work))
 }
@@ -2346,7 +2387,7 @@ pub(super) fn fill_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, q: u
         r.0.cap() == r.0@.len(),
         r.0@ == Seq::new(n as nat, |j: int| src(mp(cl@), data@, off as nat, (q + j) as nat)),
         cur(mp(cl@), r.1 as int, (q + n) as nat),
-        old(bud).n() - final(bud).n() <= 2 * n + 1,
+        old(bud).n() - final(bud).n() == 2 * n + 1,
 {
     let ghost c = mp(cl@);
     tick(Tracked(bud), 1);
@@ -2375,8 +2416,8 @@ pub(super) fn fill_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, q: u
             forall|k: nat| q <= k < q + n && !#[trigger] pos(c).contains(k) ==> off <= k < off + data@.len(),
             forall|i: int, k: nat| #[trigger] inf(c, i, k) ==> pos(c).contains(k) && at(c, k) == c[i].1[k - c[i].0],
             old(bud).n() >= 2 * n + 1,
-            old(bud).n() - bud.n() <= 1 + n + j,
-        decreases n - j,
+            old(bud).n() - bud.n() == 1 + n + j,
+        decreases bud.n(),
     {
         tick(Tracked(bud), 1);
         let p = q + j;
@@ -2436,7 +2477,7 @@ pub(super) fn fill_all_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, 
         pcs(mp(r@), s0 as nat, me2 as nat, me2 as nat, mp(cl@), data@, off as nat),
         r.cap() == r@.len(),
         r@.len() == npc(me2 - s0),
-        old(bud).n() - final(bud).n() <= 2 * (me2 - s0) + 3 * r@.len() + 1,
+        old(bud).n() - final(bud).n() == 2 * (me2 - s0) + 3 * r@.len() + 1,
 {
     let ghost c = mp(cl@);
     tick(Tracked(bud), 1);
@@ -2475,8 +2516,8 @@ pub(super) fn fill_all_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, 
             pcs(mp(ps@), s0 as nat, q as nat, me2 as nat, c, data@, off as nat),
             cur(c, ci as int, q as nat),
             old(bud).n() >= 2 * (me2 - s0) + 3 * np + 1,
-            old(bud).n() - bud.n() <= 1 + np + 2 * (q - s0) + 2 * ps@.len(),
-        decreases me2 - q,
+            old(bud).n() - bud.n() == 1 + np + 2 * (q - s0) + 2 * ps@.len(),
+        decreases bud.n(),
     {
         let rem = me2 - q;
         let n = if rem <= CAP {
@@ -2518,8 +2559,8 @@ pub(super) fn size_b<V>(t: &Tree<V>, Tracked(bud): Tracked<&mut Budget>) -> (r: 
         old(bud).n() >= 2 * seq(*t).len() + 1,
     ensures
         r == seq(*t).len(),
-        old(bud).n() - final(bud).n() <= 2 * seq(*t).len() + 1,
-    decreases *t,
+        old(bud).n() - final(bud).n() == 2 * seq(*t).len() + 1,
+    decreases old(bud).n(),
 {
     tick(Tracked(bud), 1);
     match t {
@@ -2549,8 +2590,8 @@ pub(super) fn build_b(v: &mut CapVec<(u64, CapVec<u8>)>, n: usize, Tracked(bud):
         seq(r) == old(v)@.skip(old(v)@.len() - n),
         crate::avl::wf(r),
         ht(r) == hb(n as nat),
-        old(bud).n() - final(bud).n() <= 2 * n + 1,
-    decreases n,
+        old(bud).n() - final(bud).n() == 2 * n + 1,
+    decreases old(bud).n(),
 {
     let ghost o = v@;
     let ghost m = o.len() as int;
@@ -2669,7 +2710,8 @@ pub(super) fn gather_b(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64
         r.0.1 is Some ==> (r.0.1->0).0 == r.2 && keys_gt(r.1, r.2),
         r.0.1 is None ==> keys_ge(r.1, r.2),
         r.0.0.cap() == seq(m).len() + 1,
-        old(bud).n() - final(bud).n() <= 5 * seq(m).len() + 7 * (ht(b) + 1) + 4,
+        seq(m).len() <= r.0.0@.len() + 1,
+        5 * seq(m).len() + 4 <= old(bud).n() - final(bud).n() <= 5 * seq(m).len() + 7 * (ht(b) + 1) + 4,
 {
     let ghost fm = mp(seq(m));
     let ghost fb = mp(seq(b));
@@ -2837,6 +2879,8 @@ pub(super) fn open_up_b(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat,
     ensures
         r.0.1.wf() && cwf(r.0.1@) && zwf(r.0.2) && cwf(seq(r.0.0)) && cwf(seq(r.0.3)),
         r.0.1.cap() <= (e - s) + 1,
+        r.0.1.cap() <= r.0.1@.len() + 2,
+        2 * r.0.1@.len() <= (e - s) + 5,
         ({
             let (a, cl, z, b2) = (r.0.0, mp(r.0.1@), r.0.2, r.0.3);
             let (s0, me2) = (r.1.0 as nat, r.1.1 as nat);
@@ -2864,6 +2908,8 @@ pub(super) fn open_up_b(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat,
     }
     let ((mv, z), b2, me2) = gather_b(m, b, s, e, s0, lc, Tracked(bud));
     proof {
+        mv.lemma_wf();
+        lemma_m_half(fm, fb, s0 as nat, s as nat, e as nat, lc);
         lemma_open_end(_f, fa, fm, fb, mp(mv@), zs(z) + mp(seq(b2)), s0 as nat, me2 as nat, s as nat, e as nat, lc);
     }
     ((a, mv, z, b2), (s0, me2))
@@ -2892,7 +2938,7 @@ pub(super) fn join_pieces_b(a: Tree<CapVec<u8>>, ps: CapVec<(u64, CapVec<u8>)>, 
         seq(r).len() == seq(a).len() + ps@.len(),
         keys_lt(r, _me2),
         ht(r) <= _hh@ + ps@.len() + 1,
-        old(bud).n() - final(bud).n() <= 13 * (_hh@ + ps@.len() + 1) + 3 * ps@.len() + 3,
+        3 * ps@.len() + 4 <= old(bud).n() - final(bud).n() <= 13 * (_hh@ + ps@.len() + 1) + 3 * ps@.len() + 3,
 {
     let ghost ps0 = ps@;
     let ghost np = ps@.len();
@@ -2965,7 +3011,7 @@ pub(super) fn close_up_b(
         cwf(seq(r)),
         crate::avl::wf(r),
         mp(seq(r)) == mp(seq(a)) + mp(ps@) + (zs(z) + mp(seq(b2))),
-        old(bud).n() - final(bud).n() <= 26 * (_hh@ + 1) + 29 * ps@.len() + 17,
+        3 * ps@.len() + 6 <= old(bud).n() - final(bud).n() <= 26 * (_hh@ + 1) + 29 * ps@.len() + 17,
 {
     let ghost ps0 = ps@;
     tick(Tracked(bud), 1);
@@ -3041,7 +3087,7 @@ pub(super) fn rebuild_b(
         z is Some ==> (z->0).0 == me2 && keys_gt(b2, me2),
         z is None ==> keys_ge(b2, me2),
         seq(a).len() + seq(b2).len() <= _f@.len() <= VARINT_MAX,
-        old(bud).n() >= 26 * (_hh@ + 1) + 3 * (me2 - s0) + 146,
+        old(bud).n() >= 26 * (_hh@ + 1) + 3 * (me2 - s0) + 140,
     ensures
         cwf(seq(r.0)),
         ({
@@ -3053,7 +3099,7 @@ pub(super) fn rebuild_b(
             &&& pos(fa + p + rest).len() == sum_len(fa + p + rest)
             &&& hi_of(fa + p + rest) == (if rest.len() == 0 { me2 as nat } else { hi_of(_f@) })
         }),
-        old(bud).n() - final(bud).n() <= 26 * (_hh@ + 1) + 3 * (me2 - s0) + 146,
+        2 * (me2 - s0) + 14 <= old(bud).n() - final(bud).n() <= 26 * (_hh@ + 1) + 3 * (me2 - s0) + 140,
 {
     let ghost f = _f@;
     let ghost fa = mp(seq(a));
@@ -3137,10 +3183,10 @@ pub(super) fn merge_b(
         }
     }
     let (t2, Ghost(_p)) = rebuild_b(&mv, a, z, b2, data, lo, off, s0, me2, Ghost(h), Ghost(f), Tracked(bud));
-    // `mv` (M's drained chunks) drops at the end of this fn: its `|M| + 1` slots visited (`cap() + 1` with the buffer's
-    // free, ruling 13); the chunks it frees are frees (TRUSTED.md's Vec row, cat-C15-semantic-cost).
-    // `cap() <= (e - s) + 1` (`open_up_b`), and the exec side has no `cap()`: charge that bound.
-    tick(Tracked(bud), (e - s) + 2);
+    // `mv` (M's drained chunks) drops at the end of this fn: its slots visited and its buffer freed (`cap() + 1`, ruling
+    // 13), and each chunk left in it freed. Every node of M was freed, and charged, by `drain_cap_b`.
+    // `cap() <= mv.len() + 2` (`open_up_b`), and the exec side has no `cap()`: charge that bound.
+    tick(Tracked(bud), 2 * mv.len() as u64 + 3);
     (t2, hi)
 }
 

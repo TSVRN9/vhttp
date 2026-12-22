@@ -37,12 +37,12 @@ ctcore::sanity_vec_index_idx	spec sanity witness: checks what a spec means, no c
 ctcore::sanity_vec_set_events	spec sanity witness: checks what a spec means, no caller by design
 ctcore::sanity_with_capacity_alloc	spec sanity witness: checks what a spec means, no caller by design
 ctcore::sanity_wrapping_events	spec sanity witness: checks what a spec means, no caller by design
-ctmir::lemma_flow_kflow	theorem about two specs: every fn the unrefined flow test (flow_ok) passes, kflow_ok passes; only statement of it, and no exec checks flow_ok
 ctmir::lemma_heap_fresh	heap model theorem tools/ct-driver/taint.txt and taint_org rest on (sc-ct-taint-fresh): what a returned pointer and the stored bytes come from; no code runs heap_step
 ctmir::lemma_heap_ok	heap model theorem: live blocks stay disjoint under an allocator that keeps its contract (apol_ok); only statement of it, no code runs heap_step
 ctmir::lemma_heap_shape	heap model theorem taint_heap::hsites_ok rests on: outcome, address and shape depend only on the shape and the hshape arguments; no code runs heap_step
 ctmir::lemma_kwrite_pun	theorem about a rule: a pun write marks every kind table (docs/rca/2026-12-08-taint-pun-write.md); only statement of it
 ctmir::lemma_may_be_exact	theorem about a rule: item_may_be admits nothing beyond may_key, the converse of lemma_may_be_complete (docs/rca/2026-12-07-ct-generic-item-ambiguity.md)
+ctmir::theorem_leak_sem	the noninterference theorem of row sc-ct-taint-sem: two runs of ctmir::sem of a certified labelling show the same up to a release; its caller is the certificate check, still to be written
 h3::lemma_h3_drain_live	QSG-R3 liveness theorem (at most 2*H3_MAX_PEER_STREAMS drain steps): a statement for review; pump_backlog's measure proof uses lemma_h3_drain_count per step
 h3::lemma_send_open_kept	the only statement that a send keeps every open entry's stream quiet (h3_quiet_open; its siblings lemma_open_kept_data/stop/reset are called by quic's h3s_pend.rs): the glue sends only on an empty queue, so it holds no entry to carry across one
 h3::sat_H3Api	a spec witness (design §7.3): H3Api's ensures met on a closed view for every input; a statement for review, nothing composes with it
@@ -65,11 +65,12 @@ quic::theorem_recv_order_free	theorem for review (RFC 9000 §2.2): the same for 
 quic::theorem_unprotect_protect	theorem for review (RFC 9001 §5): the only statement that unprotecting a protected packet gives it back; relates two endpoints' specs, so no one body has both
 quic::lemma_crypto_allowed_err_held	rule 5 witness (CMEM-R2b): a refusal the held_after disjunct of crypto_allowed_err allows is reachable; no caller by design
 quic::lemma_crypto_floor	RFC 9000 §7.5's floor stated over held bytes, the 9a T7 statement mutants T7-M1 and T7-M8 target; lemma_crypto_floor_held (FLOOR-R3, called by on_crypto_frame_b) proves the floor itself and no longer goes through it
-quic::theorem_tp	theorem for review (9b5 P7, spec half): the transport-parameter machine fed the whole value gives rfc_transport_params; no exec parser runs the machine yet (carryover cat-C15-tp-parse)
 quic::api::p10a::AdmissionApi::lemma_wf	the interface's fact for its client, which is not there yet: the Retry key is 32 bytes; the shell's fill (10a) is its first caller
 quic::admission::<RetryKey as AdmissionApi>::lemma_wf	the implementation of AdmissionApi::lemma_wf (above), called through the trait once the shell's fill (10a) is a client
 quictls::lemma_qs_cost_covers	the only statement that QuicServerApi's per-unit cost constants cover their callees' (RCA C23; docs/rca/2026-12-09-cost-callee-fixed.md keeps it as the per-unit envelope); QuicServerG's own cost proofs sum fixed terms instead
 quictls::sat_QuicServerApi	spec sanity witness: QuicServerApi's methods are satisfiable relative to ConnApi (design s7.3); assembles every sat_qs_*, no caller by design
+quictls::lemma_close_dgram	theorem for review (rule 6, RFC 9000 §10.2.3): every datagram transmit returns while Closing is the recorded close, sealed; the QuicServerApi-level claim, no caller by design
+quictls::lemma_close_kept	theorem for review (rule 6, RFC 9000 §10.2): no QuicServerApi call reopens a connection or changes its recorded close; with lemma_close_dgram, no caller by design
 shell::lemma_turn_satisfiable	spec sanity witness: server_ok and turn_events_ok hold together of a real turn (C9, docs/rca/2026-12-03-turn-unsatisfiable.md), no caller by design
 shell::lemma_units_frame	the only statement that unit_ok alone, for every unit, touches at most one slot (Review Focus 2); the Units methods state their own frames, so no caller
 shell::sat_Handler	spec sanity witness: Handler's cost clause is satisfiable from every budget its requires admits (design s7.3), no caller by design

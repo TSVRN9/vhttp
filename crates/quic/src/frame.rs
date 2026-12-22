@@ -568,6 +568,44 @@ pub open spec fn rfc_frame(b: Seq<u8>) -> Result<(SpecFrame, nat), u64> {
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.4
+//# An endpoint MUST treat the receipt of a frame of unknown type as a
+//# connection error of type FRAME_ENCODING_ERROR.
+/// Rule 5: a frame is refused only with the code `rfc_frame` gives it (RFC 9000 §12.4, §19, §20.1).
+pub open spec fn allowed_frame_parse_err(b: Seq<u8>, e: u64) -> bool {
+    rfc_frame(b) == Err::<(SpecFrame, nat), u64>(e)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-20.1
+//# FRAME_ENCODING_ERROR (0x07):  An endpoint received a frame that was
+//# badly formatted -- for instance, a frame of an unknown type or an
+//# ACK frame that has more acknowledgment ranges than the remainder
+//# of the packet could carry.
+/// Rule 5: a frame body of type `ty` is refused only with the code `rfc_frame_body` gives it (RFC 9000 §19, §20.1).
+pub open spec fn allowed_frame_body_err(ty: u64, b: Seq<u8>, e: u64) -> bool {
+    rfc_frame_body(ty, b) == Err::<(SpecFrame, nat), u64>(e)
+}
+
+/// `allowed_frame_parse_err` is not vacuous: a one-byte PING is refused with no code.
+pub proof fn lemma_allowed_frame_parse_err_rejects(e: u64)
+    ensures
+        !allowed_frame_parse_err(seq![1u8], e),
+{
+    let b = seq![1u8];
+    assert(1u8 >> 6 == 0) by (bit_vector);
+    assert(1u8 << 0u8 == 1u8) by (bit_vector);
+    assert(1u8 & 0x3f == 1u8) by (bit_vector);
+    assert(b.subrange(1, 1).len() == 0);
+    assert(rfc_varint_decode(b) == Some((1nat, 1u64)));
+}
+
+/// `allowed_frame_body_err` is not vacuous: PING has no fields, so no body of it is refused.
+pub proof fn lemma_allowed_frame_body_err_rejects(b: Seq<u8>, e: u64)
+    ensures
+        !allowed_frame_body_err(FRAME_PING, b, e),
+{
+}
+
 // =============================================================================
 // Serialization specs
 // =============================================================================
@@ -1217,12 +1255,36 @@ pub proof fn theorem_frame_roundtrip(f: SpecFrame, rest: Seq<u8>)
 // Executable code
 // =============================================================================
 
+/// The bytes a field decoder consumed.
+pub open spec fn used(r: Option<(Frame, usize)>) -> nat {
+    match r {
+        Some((_, n)) => n as nat,
+        None => 0,
+    }
+}
+
+/// The cost of a frame's fields other than an ACK's, `n` the bytes consumed (0 when they are refused, before their data is
+/// copied): at most three varints and a copy of `n` bytes at most, the fixed arrays included.
+pub open spec fn c_fields(n: nat) -> nat {
+    n + 40
+}
+
+/// The cost of a frame after its type, `n` the bytes consumed (all of them on an error): an ACK's, the most per byte.
+pub open spec fn c_body(n: nat) -> nat {
+    c_ack_dec(n)
+}
+
+/// The cost of a frame type: its varint and the check that it is minimal.
+pub open spec fn c_type() -> nat {
+    c_varint() + 1
+}
+
 /// The varint at offset `off`, with the offset after it.
-fn vint_at(b: &[u8], off: usize) -> (r: Option<(u64, usize)>)
+fn vint_at(b: &[u8], off: usize) -> (r: (Option<(u64, usize)>, Ghost<nat>))
     requires
         off <= b.len(),
     ensures
-        match r {
+        match r.0 {
             Some((v, q)) => {
                 &&& rfc_vint(b@, off as int) == Some((v, q as int))
                 &&& off < q <= b.len()
@@ -1230,85 +1292,94 @@ fn vint_at(b: &[u8], off: usize) -> (r: Option<(u64, usize)>)
             },
             None => rfc_vint(b@, off as int) is None,
         },
+        r.1@ <= c_varint(),
 {
-    match varint_at(b, off) {
-        Some((n, v)) => Some((v, off + n)),
-        None => None,
+    let (x, w) = varint_at(b, off);
+    match x {
+        Some((n, v)) => (Some((v, off + n)), w),
+        None => (None, w),
     }
 }
 
-/// A copy of the `len` bytes at offset `off`, made only once they are known to be present.
-fn bytes_at(b: &[u8], off: usize, len: u64) -> (r: Option<(Vec<u8>, usize)>)
+/// A copy of the `len` bytes at offset `off`, made only once they are known to be present: its allocation and its bytes.
+fn bytes_at(b: &[u8], off: usize, len: u64) -> (r: (Option<(Vec<u8>, usize)>, Ghost<nat>))
     requires
         off <= b.len(),
     ensures
-        match r {
-            Some((v, q)) => rfc_bytes(b@, off as int, len as int) == Some((v@, q as int)) && q
-                <= b.len(),
-            None => rfc_bytes(b@, off as int, len as int) is None,
+        match r.0 {
+            Some((v, q)) => rfc_bytes(b@, off as int, len as int) == Some((v@, q as int)) && off <= q
+                <= b.len() && q - off == len && r.1@ == len + 1,
+            None => rfc_bytes(b@, off as int, len as int) is None && r.1@ == 0,
         },
 {
     if len > (b.len() - off) as u64 {
-        return None;
+        return (None, Ghost(0));
     }
     let q = off + len as usize;
-    Some((slice_to_vec(slice_subrange(b, off, q)), q))
+    (Some((slice_to_vec(slice_subrange(b, off, q)), q)), Ghost(len as nat + 1))
 }
 
-fn stream_data_at(b: &[u8], off: usize, offset: u64, len: u64) -> (r: Option<(Vec<u8>, usize)>)
+fn stream_data_at(b: &[u8], off: usize, offset: u64, len: u64) -> (r: (Option<(Vec<u8>, usize)>, Ghost<nat>))
     requires
         off <= b.len(),
         offset <= VARINT_MAX,
     ensures
-        match r {
+        match r.0 {
             Some((v, q)) => rfc_stream_data(b@, off as int, offset, len as int) == Some(
                 (v@, q as int),
-            ) && q <= b.len(),
-            None => rfc_stream_data(b@, off as int, offset, len as int) is None,
+            ) && off <= q <= b.len() && r.1@ == q - off + 1,
+            None => rfc_stream_data(b@, off as int, offset, len as int) is None && r.1@ == 0,
         },
 {
     if len > VARINT_MAX - offset {
-        return None;
+        return (None, Ghost(0));
     }
     bytes_at(b, off, len)
 }
 
-fn parse_reset_stream(b: &[u8]) -> (r: Option<(Frame, usize)>)
+fn parse_reset_stream(b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Some((f, n)) => rfc_reset_stream(b@) == Some((f@, n as int)) && n <= b.len(),
             None => rfc_reset_stream(b@) is None,
         },
+        r.1@ <= c_fields(used(r.0)),
 {
-    let (stream_id, p1) = match vint_at(b, 0) {
+    let (x, Ghost(w1)) = vint_at(b, 0);
+    let (stream_id, p1) = match x {
         Some(x) => x,
-        None => return None,
+        None => return (None, Ghost(w1)),
     };
-    let (error_code, p2) = match vint_at(b, p1) {
+    let (x, Ghost(w2)) = vint_at(b, p1);
+    let (error_code, p2) = match x {
         Some(x) => x,
-        None => return None,
+        None => return (None, Ghost(w1 + w2)),
     };
-    let (final_size, q) = match vint_at(b, p2) {
+    let (x, Ghost(w3)) = vint_at(b, p2);
+    let (final_size, q) = match x {
         Some(x) => x,
-        None => return None,
+        None => return (None, Ghost(w1 + w2 + w3)),
     };
-    Some((Frame::ResetStream { stream_id, error_code, final_size }, q))
+    (Some((Frame::ResetStream { stream_id, error_code, final_size }, q)), Ghost(w1 + w2 + w3))
 }
 
-fn parse_two_varints(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
+fn parse_two_varints(ty: u64, b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Some((f, n)) => rfc_two_varints(ty, b@) == Some((f@, n as int)) && n <= b.len(),
             None => rfc_two_varints(ty, b@) is None,
         },
+        r.1@ <= c_fields(used(r.0)),
 {
-    let (x, p1) = match vint_at(b, 0) {
+    let (v, Ghost(w1)) = vint_at(b, 0);
+    let (x, p1) = match v {
         Some(v) => v,
-        None => return None,
+        None => return (None, Ghost(w1)),
     };
-    let (y, q) = match vint_at(b, p1) {
+    let (v, Ghost(w2)) = vint_at(b, p1);
+    let (y, q) = match v {
         Some(v) => v,
-        None => return None,
+        None => return (None, Ghost(w1 + w2)),
     };
     let f = if ty == FRAME_STOP_SENDING {
         Frame::StopSending { stream_id: x, error_code: y }
@@ -1317,75 +1388,86 @@ fn parse_two_varints(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
     } else {
         Frame::StreamDataBlocked { stream_id: x, max: y }
     };
-    Some((f, q))
+    (Some((f, q)), Ghost(w1 + w2))
 }
 
-fn parse_crypto(b: &[u8]) -> (r: Option<(Frame, usize)>)
+fn parse_crypto(b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Some((f, n)) => rfc_crypto(b@) == Some((f@, n as int)) && n <= b.len(),
             None => rfc_crypto(b@) is None,
         },
+        r.1@ <= c_fields(used(r.0)),
 {
-    let (offset, p1) = match vint_at(b, 0) {
+    let (x, Ghost(w1)) = vint_at(b, 0);
+    let (offset, p1) = match x {
         Some(x) => x,
-        None => return None,
+        None => return (None, Ghost(w1)),
     };
-    let (len, p2) = match vint_at(b, p1) {
+    let (x, Ghost(w2)) = vint_at(b, p1);
+    let (len, p2) = match x {
         Some(x) => x,
-        None => return None,
+        None => return (None, Ghost(w1 + w2)),
     };
-    let (data, q) = match stream_data_at(b, p2, offset, len) {
+    let (x, Ghost(wd)) = stream_data_at(b, p2, offset, len);
+    let (data, q) = match x {
         Some(x) => x,
-        None => return None,
+        None => return (None, Ghost(w1 + w2 + wd)),
     };
-    Some((Frame::Crypto { offset, data }, q))
+    (Some((Frame::Crypto { offset, data }, q)), Ghost(w1 + w2 + wd))
 }
 
-fn parse_stream(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
+fn parse_stream(ty: u64, b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Some((f, n)) => rfc_stream(ty, b@) == Some((f@, n as int)) && n <= b.len(),
             None => rfc_stream(ty, b@) is None,
         },
+        r.1@ <= c_fields(used(r.0)),
 {
-    let (stream_id, p1) = match vint_at(b, 0) {
+    let (x, Ghost(w1)) = vint_at(b, 0);
+    let (stream_id, p1) = match x {
         Some(x) => x,
-        None => return None,
+        None => return (None, Ghost(w1)),
     };
-    let (offset, p2) = if ty & 0x04 != 0 {
-        match vint_at(b, p1) {
-            Some(x) => x,
-            None => return None,
+    let (offset, p2, Ghost(w2)) = if ty & 0x04 != 0 {
+        let (x, w) = vint_at(b, p1);
+        match x {
+            Some((v, p)) => (v, p, w),
+            None => return (None, Ghost(w1 + w@)),
         }
     } else {
-        (0, p1)
+        (0, p1, Ghost(0))
     };
-    let (len, p3) = if ty & 0x02 != 0 {
-        match vint_at(b, p2) {
-            Some(x) => x,
-            None => return None,
+    let (len, p3, Ghost(w3)) = if ty & 0x02 != 0 {
+        let (x, w) = vint_at(b, p2);
+        match x {
+            Some((v, p)) => (v, p, w),
+            None => return (None, Ghost(w1 + w2 + w@)),
         }
     } else {
-        ((b.len() - p2) as u64, p2)
+        ((b.len() - p2) as u64, p2, Ghost(0))
     };
-    let (data, q) = match stream_data_at(b, p3, offset, len) {
+    let (x, Ghost(wd)) = stream_data_at(b, p3, offset, len);
+    let (data, q) = match x {
         Some(x) => x,
-        None => return None,
+        None => return (None, Ghost(w1 + w2 + w3 + wd)),
     };
-    Some((Frame::Stream { stream_id, offset, data, fin: ty & 0x01 != 0 }, q))
+    (Some((Frame::Stream { stream_id, offset, data, fin: ty & 0x01 != 0 }, q)), Ghost(w1 + w2 + w3 + wd))
 }
 
-fn parse_one_varint(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
+fn parse_one_varint(ty: u64, b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Some((f, n)) => rfc_one_varint(ty, b@) == Some((f@, n as int)) && n <= b.len(),
             None => rfc_one_varint(ty, b@) is None,
         },
+        r.1@ <= c_fields(used(r.0)),
 {
-    let (v, q) = match vint_at(b, 0) {
+    let (x, Ghost(w)) = vint_at(b, 0);
+    let (v, q) = match x {
         Some(x) => x,
-        None => return None,
+        None => return (None, Ghost(w)),
     };
     let f = if ty == FRAME_MAX_DATA {
         Frame::MaxData(v)
@@ -1394,58 +1476,67 @@ fn parse_one_varint(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
     } else if ty == FRAME_RETIRE_CONNECTION_ID {
         Frame::RetireConnectionId(v)
     } else if v > MAX_STREAMS_LIMIT {
-        return None;
+        return (None, Ghost(w));
     } else if ty == FRAME_MAX_STREAMS_BIDI || ty == FRAME_MAX_STREAMS_UNI {
         Frame::MaxStreams { bidi: ty == FRAME_MAX_STREAMS_BIDI, max: v }
     } else {
         Frame::StreamsBlocked { bidi: ty == FRAME_STREAMS_BLOCKED_BIDI, max: v }
     };
-    Some((f, q))
+    (Some((f, q)), Ghost(w))
 }
 
-fn parse_new_connection_id(b: &[u8]) -> (r: Option<(Frame, usize)>)
+fn parse_new_connection_id(b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Some((f, n)) => rfc_new_connection_id(b@) == Some((f@, n as int)) && n <= b.len(),
             None => rfc_new_connection_id(b@) is None,
         },
+        r.1@ <= c_fields(used(r.0)),
 {
-    let (seq, p1) = match vint_at(b, 0) {
+    let (x, Ghost(w1)) = vint_at(b, 0);
+    let (seq, p1) = match x {
         Some(x) => x,
-        None => return None,
+        None => return (None, Ghost(w1)),
     };
-    let (retire_prior_to, p2) = match vint_at(b, p1) {
+    let (x, Ghost(w2)) = vint_at(b, p1);
+    let (retire_prior_to, p2) = match x {
         Some(x) => x,
-        None => return None,
+        None => return (None, Ghost(w1 + w2)),
     };
     if p2 >= b.len() {
-        return None;
+        return (None, Ghost(w1 + w2));
     }
     let l = b[p2];
     if l < 1 || l as usize > MAX_CID_LEN || retire_prior_to > seq {
-        return None;
+        return (None, Ghost(w1 + w2));
     }
-    let (cid, p3) = match bytes_at(b, p2 + 1, l as u64) {
+    let (x, Ghost(wc)) = bytes_at(b, p2 + 1, l as u64);
+    let (cid, p3) = match x {
         Some(x) => x,
-        None => return None,
+        None => return (None, Ghost(w1 + w2 + wc)),
     };
     if RESET_TOKEN_LEN > b.len() - p3 {
-        return None;
+        // the connection ID dropped
+        return (None, Ghost(w1 + w2 + wc + 1));
     }
     let mut reset_token = [0u8; 16];
     reset_token.copy_from_slice(slice_subrange(b, p3, p3 + RESET_TOKEN_LEN));
-    Some((Frame::NewConnectionId { seq, retire_prior_to, cid, reset_token }, p3 + RESET_TOKEN_LEN))
+    (
+        Some((Frame::NewConnectionId { seq, retire_prior_to, cid, reset_token }, p3 + RESET_TOKEN_LEN)),
+        Ghost(w1 + w2 + wc + RESET_TOKEN_LEN as nat),
+    )
 }
 
-fn parse_path(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
+fn parse_path(ty: u64, b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Some((f, n)) => rfc_path(ty, b@) == Some((f@, n as int)) && n <= b.len(),
             None => rfc_path(ty, b@) is None,
         },
+        r.1@ <= c_fields(used(r.0)),
 {
     if b.len() < 8 {
-        return None;
+        return (None, Ghost(0));
     }
     let mut d = [0u8; 8];
     d.copy_from_slice(slice_subrange(b, 0, 8));
@@ -1454,51 +1545,57 @@ fn parse_path(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
     } else {
         Frame::PathResponse(d)
     };
-    Some((f, 8))
+    (Some((f, 8)), Ghost(8))
 }
 
-fn parse_close(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
+fn parse_close(ty: u64, b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Some((f, n)) => rfc_close(ty, b@) == Some((f@, n as int)) && n <= b.len(),
             None => rfc_close(ty, b@) is None,
         },
+        r.1@ <= c_fields(used(r.0)),
 {
     let app = ty == FRAME_CONNECTION_CLOSE_APP;
-    let (error_code, p1) = match vint_at(b, 0) {
+    let (x, Ghost(w1)) = vint_at(b, 0);
+    let (error_code, p1) = match x {
         Some(x) => x,
-        None => return None,
+        None => return (None, Ghost(w1)),
     };
-    let (frame_type, p2) = if app {
-        (0, p1)
+    let (frame_type, p2, Ghost(w2)) = if app {
+        (0, p1, Ghost(0))
     } else {
-        match vint_at(b, p1) {
-            Some(x) => x,
-            None => return None,
+        let (x, w) = vint_at(b, p1);
+        match x {
+            Some((v, p)) => (v, p, w),
+            None => return (None, Ghost(w1 + w@)),
         }
     };
-    let (len, p3) = match vint_at(b, p2) {
+    let (x, Ghost(w3)) = vint_at(b, p2);
+    let (len, p3) = match x {
         Some(x) => x,
-        None => return None,
+        None => return (None, Ghost(w1 + w2 + w3)),
     };
-    let (reason, q) = match bytes_at(b, p3, len) {
+    let (x, Ghost(wr)) = bytes_at(b, p3, len);
+    let (reason, q) = match x {
         Some(x) => x,
-        None => return None,
+        None => return (None, Ghost(w1 + w2 + w3 + wr)),
     };
-    Some((Frame::ConnectionClose { app, error_code, frame_type, reason }, q))
+    (Some((Frame::ConnectionClose { app, error_code, frame_type, reason }, q)), Ghost(w1 + w2 + w3 + wr))
 }
 
-fn parse_frame_fields(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
+fn parse_frame_fields(ty: u64, b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Some((f, n)) => rfc_frame_fields(ty, b@) == Some((f@, n as int)) && n <= b.len(),
             None => rfc_frame_fields(ty, b@) is None,
         },
+        r.1@ <= c_fields(used(r.0)),
 {
     if ty == FRAME_PADDING {
-        Some((Frame::Padding, 0))
+        (Some((Frame::Padding, 0)), Ghost(0))
     } else if ty == FRAME_PING {
-        Some((Frame::Ping, 0))
+        (Some((Frame::Ping, 0)), Ghost(0))
     } else if ty == FRAME_RESET_STREAM {
         parse_reset_stream(b)
     } else if ty == FRAME_STOP_SENDING || ty == FRAME_MAX_STREAM_DATA || ty
@@ -1519,78 +1616,88 @@ fn parse_frame_fields(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
     } else if ty == FRAME_CONNECTION_CLOSE || ty == FRAME_CONNECTION_CLOSE_APP {
         parse_close(ty, b)
     } else {
-        None
+        (None, Ghost(0))
     }
 }
 
 /// The frame type at the front of `b` and its encoded length.
-pub fn parse_frame_type(b: &[u8]) -> (r: Result<(u64, usize), u64>)
+pub fn parse_frame_type(b: &[u8]) -> (r: (Result<(u64, usize), u64>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Ok((v, n)) => rfc_frame_type(b@) == Ok::<(u64, nat), u64>((v, n as nat)) && n
                 <= b.len(),
             Err(e) => rfc_frame_type(b@) == Err::<(u64, nat), u64>(e),
         },
+        r.0 matches Err(e) ==> allowed_frame_parse_err(b@, e),
+        r.1@ <= c_type(),
 {
     proof {
         lemma_skip0(b@);
     }
     // Lenient parse, then the length check: the minimal parser alone cannot tell a
     // non-minimal type (PROTOCOL_VIOLATION) from a truncated one (FRAME_ENCODING_ERROR).
-    match varint_at(b, 0) {
+    let (x, Ghost(w)) = varint_at(b, 0);
+    let r = match x {
         None => Err(FRAME_ENCODING_ERROR),
         Some((n, v)) => if n == varint_len(v) {
             Ok((v, n))
         } else {
             Err(PROTOCOL_VIOLATION)
         },
-    }
+    };
+    (r, Ghost(w + 1))
 }
 
 /// The frame body after type `ty`, as a server receives it, with the bytes consumed.
-pub fn parse_frame_body(ty: u64, b: &[u8]) -> (r: Result<(Frame, usize), u64>)
+pub fn parse_frame_body(ty: u64, b: &[u8]) -> (r: (Result<(Frame, usize), u64>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Ok((f, n)) => rfc_frame_body(ty, b@) == Ok::<(SpecFrame, nat), u64>((f@, n as nat))
-                && n <= b.len(),
-            Err(e) => rfc_frame_body(ty, b@) == Err::<(SpecFrame, nat), u64>(e),
+                && n <= b.len() && r.1@ <= c_body(n as nat),
+            Err(e) => rfc_frame_body(ty, b@) == Err::<(SpecFrame, nat), u64>(e) && r.1@ <= c_body(b@.len()),
         },
+        r.0 matches Err(e) ==> allowed_frame_body_err(ty, b@, e),
 {
     if ty == FRAME_NEW_TOKEN || ty == FRAME_HANDSHAKE_DONE {
-        return Err(PROTOCOL_VIOLATION);
+        return (Err(PROTOCOL_VIOLATION), Ghost(0));
     }
     if ty == FRAME_ACK || ty == FRAME_ACK_ECN {
-        return match parse_ack(ty, b) {
-            Ok((a, n)) => Ok((Frame::Ack(a), n)),
-            Err(e) => Err(e),
+        let (x, w) = parse_ack(ty, b);
+        return match x {
+            Ok((a, n)) => (Ok((Frame::Ack(a), n)), w),
+            Err(e) => (Err(e), w),
         };
     }
-    match parse_frame_fields(ty, b) {
-        Some((f, n)) => Ok((f, n)),
-        None => Err(FRAME_ENCODING_ERROR),
+    let (x, w) = parse_frame_fields(ty, b);
+    match x {
+        Some((f, n)) => (Ok((f, n)), w),
+        None => (Err(FRAME_ENCODING_ERROR), w),
     }
 }
 
 /// One whole frame from the front of `b`, with the bytes consumed.
-pub fn parse_frame(b: &[u8]) -> (r: Result<(Frame, usize), u64>)
+pub fn parse_frame(b: &[u8]) -> (r: (Result<(Frame, usize), u64>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Ok((f, n)) => rfc_frame(b@) == Ok::<(SpecFrame, nat), u64>((f@, n as nat)) && n
-                <= b.len(),
-            Err(e) => rfc_frame(b@) == Err::<(SpecFrame, nat), u64>(e),
+                <= b.len() && r.1@ <= c_type() + c_body(n as nat),
+            Err(e) => rfc_frame(b@) == Err::<(SpecFrame, nat), u64>(e) && r.1@ <= c_type() + c_body(b@.len()),
         },
+        r.0 matches Err(e) ==> allowed_frame_parse_err(b@, e),
 {
-    let (ty, n) = match parse_frame_type(b) {
+    let (x, Ghost(wt)) = parse_frame_type(b);
+    let (ty, n) = match x {
         Ok(x) => x,
-        Err(e) => return Err(e),
+        Err(e) => return (Err(e), Ghost(wt)),
     };
     let body = slice_subrange(b, n, b.len());
     proof {
         assert(body@ =~= b@.skip(n as int));
     }
-    match parse_frame_body(ty, body) {
-        Ok((f, m)) => Ok((f, n + m)),
-        Err(e) => Err(e),
+    let (x, Ghost(wb)) = parse_frame_body(ty, body);
+    match x {
+        Ok((f, m)) => (Ok((f, n + m)), Ghost(wt + wb)),
+        Err(e) => (Err(e), Ghost(wt + wb)),
     }
 }
 

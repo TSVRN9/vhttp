@@ -9,6 +9,8 @@ use byteq::budget::{tick, Budget};
 use crate::smallq::SmallQ;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api_spec::p10a::first_evictable;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::evict::{path_id_max, path_slot, paths_replace, slot_free};
 use crate::amp::*;
 #[allow(unused_imports)]
 use crate::codes::*;
@@ -20,7 +22,7 @@ verus! {
 // `Connection` adds a path only for a packet that passes its gate, so spoofed garbage and replays take
 // no slot, but an on-path attacker racing first copies of authentic packets from other addresses still
 // can. `evict_for_new` makes room; no connection or shell calls it yet, so a 5th distinct path is
-// still dropped (carryover sc-cf-path-evict).
+// still dropped (carryover sc-cf-path-evict). An ID is never used twice (`fresh_id`).
 pub const MAX_PATHS: usize = 4;
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-21.9
@@ -66,6 +68,43 @@ pub struct Path {
     responses_taken: Ghost<Seq<[u8; 8]>>,
     dcids: Ghost<Seq<Seq<u8>>>,
     peer_dcids: Ghost<Seq<Seq<u8>>>,
+}
+
+impl Path {
+    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
+    closed spec fn drop_work(&self) -> nat {
+        let Path {
+            id: _,
+            amp,
+            state: _,
+            challenge: _,
+            challenge_owed: _,
+            mtu_ok: _,
+            mtu_failed: _,
+            responses,
+            dcid: _dcid,
+            peer_used: _peer_used,
+            challenges_rcvd: _,
+            responses_taken: _,
+            dcids: _,
+            peer_dcids: _,
+        } = *self;
+        amp.drop_work()
+        // `responses`: `Copy` elements.
+        + responses.drop_work()
+        // `dcid`
+        + 1
+        // `peer_used`
+        + 1
+    }
+
+    proof fn lemma_drop_work(&self)
+        ensures
+            self.drop_work() == self.responses.cap_spec() + 3,
+    {
+        self.amp.lemma_drop_work();
+        self.responses.lemma_drop_work();
+    }
 }
 
 pub struct SpecPath {
@@ -298,8 +337,10 @@ pub struct Paths {
     /// fallback).
     hist: [PathId; MAX_PATHS],
     nh: usize,
-    /// The evicted paths and their amplification traces, in order.
-    retired: Ghost<Seq<(PathId, Seq<AmpEv>)>>,
+    /// Per slot (`path_slot`), the least ID not yet used in it: an evicted path's ID never comes back.
+    next: [PathId; MAX_PATHS],
+    /// The evicted paths, each as it was when it left.
+    retired: Ghost<Map<PathId, SpecPath>>,
 }
 
 /// The validation history `h` without `id` (each path is in it at most once).
@@ -402,6 +443,36 @@ impl Paths {
         (PATH_BYTES as nat) * self.paths@.len() + crate::mem::sum_of(self.paths@, |p: Path| path_heap(p@))
     }
 
+    /// What dropping the paths visits and frees (no `..`, as `Path::drop_work`): the vector's slots and its buffer, and
+    /// each path's own.
+    pub closed spec fn drop_work(&self) -> nat {
+        let Paths { paths, active: _, hist: _, nh: _, retired: _, next: _ } = *self;
+        paths@.len() + 1 + crate::mem::sum_of(paths@, |p: Path| p.drop_work())
+    }
+
+    pub proof fn lemma_drop_work(&self)
+        requires
+            self.wf(),
+        ensures
+            self.drop_work() <= 64,
+    {
+        let m = MAX_RESPONSES as nat + 3;
+        assert forall|i: int| 0 <= i < self.paths@.len() implies (|p: Path| p.drop_work())(
+            #[trigger] self.paths@[i],
+        ) <= m by {
+            assert(path_wf(self.paths@[i]));
+            Path::lemma_drop_work(&self.paths@[i]);
+        }
+        crate::mem::lemma_sum_of_le(self.paths@, |p: Path| p.drop_work(), m);
+        let n = self.paths@.len();
+        assert(MAX_PATHS == 4 && m == 7);
+        assert(n * m <= 28) by (nonlinear_arith)
+            requires
+                n <= 4,
+                m == 7,
+        ;
+    }
+
     pub proof fn lemma_heap(&self)
         requires
             self.wf(),
@@ -438,12 +509,33 @@ impl Paths {
         }
     }
 
-    /// The path with this id (meaningful when `has(id)`).
+    /// The path with this id (meaningful when `ever(id)`): an evicted one as it was when it left.
     pub closed spec fn path(&self, id: PathId) -> SpecPath {
         match self.index_spec(id) {
             Some(i) => self.paths@[i as int]@,
-            None => arbitrary(),
+            None => if self.retired@.contains_key(id) {
+                self.retired@[id]
+            } else {
+                arbitrary()
+            },
         }
+    }
+
+    /// The connection has, or had, a path with this id.
+    pub open spec fn ever(&self, id: PathId) -> bool {
+        self.has(id) || self.retired_spec().contains_key(id)
+    }
+
+    /// `insert` takes `id`: its slot is free and was never used under `id` or a larger ID.
+    pub open spec fn fresh_id(&self, id: PathId) -> bool {
+        &&& id <= path_id_max()
+        &&& slot_free(*self, path_slot(id))
+        &&& self.next_id(path_slot(id)) <= id
+    }
+
+    /// Slot `s` (below `MAX_PATHS`) takes no ID below this: one past the last it had, 0 before any.
+    pub closed spec fn next_id(&self, s: PathId) -> PathId {
+        self.next@[s as int]
     }
 
     pub open spec fn amp_trace(&self, id: PathId) -> Seq<AmpEv> {
@@ -471,8 +563,8 @@ impl Paths {
         }
     }
 
-    /// The evicted paths and the amplification trace each had, in order.
-    pub closed spec fn retired_spec(&self) -> Seq<(PathId, Seq<AmpEv>)> {
+    /// The evicted paths, each as it was when it left.
+    pub closed spec fn retired_spec(&self) -> Map<PathId, SpecPath> {
         self.retired@
     }
 
@@ -506,10 +598,20 @@ impl Paths {
                 == #[trigger] self.paths@[j].id ==> i == j
         &&& forall|i: int| 0 <= i < self.paths@.len() ==> path_wf(#[trigger] self.paths@[i])
         &&& self.has(self.active)
-        &&& forall|i: int| 0 <= i < self.retired@.len() ==> amp_ok((#[trigger] self.retired@[i]).1)
+        &&& self.retired_ok()
         &&& self.nh <= MAX_PATHS
         &&& self.hist_spec().no_duplicates()
         &&& forall|p: PathId| #[trigger] self.hist_spec().contains(p) <==> self.has(p) && usable(self.path(p))
+    }
+
+    /// The evicted paths' IDs name no live path; no ID ever used is fresh, and live paths have distinct slots.
+    closed spec fn retired_ok(&self) -> bool {
+        &&& forall|q: PathId| #[trigger] self.retired@.contains_key(q) ==> !self.has(q) && path_ok(self.retired@[q])
+            && self.retired@[q].id == q
+        &&& forall|q: PathId| #[trigger] self.ever(q) ==> q < self.next@[path_slot(q) as int] || q == u64::MAX
+        // A live path's ID is its slot's latest, so the next one is free once it leaves (`replace_path`).
+        &&& forall|q: PathId| #[trigger] self.has(q) ==> self.next@[path_slot(q) as int] <= q + 1
+        &&& forall|p: PathId, q: PathId| #[trigger] self.has(p) && #[trigger] self.has(q) && path_slot(p) == path_slot(q) ==> p == q
     }
 
     proof fn lemma_index(&self, i: int)
@@ -577,12 +679,17 @@ impl Paths {
             self.wf(),
         ensures
             self.ids().len() <= MAX_PATHS,
+            self.ids().no_duplicates(),
             self.has(self.active_spec()),
             self.last_validated_spec() matches Some(p) ==> self.has(p) && usable(self.path(p)),
             self.prev_validated_spec() matches Some(p) ==> self.has(p) && usable(self.path(p))
                 && self.last_validated_spec() != Some(p),
             // §8.1 of every path instance there ever was: an evicted one never sent over its limit either.
-            forall|i: int| 0 <= i < self.retired_spec().len() ==> amp_ok((#[trigger] self.retired_spec()[i]).1),
+            forall|q: PathId| #[trigger] self.ever(q) ==> path_ok(self.path(q)) && self.path(q).id == q,
+            forall|q: PathId| #[trigger] self.retired_spec().contains_key(q) ==> !self.has(q),
+            // An ID ever used is never fresh again; live paths have distinct slots.
+            forall|q: PathId| #[trigger] self.fresh_id(q) ==> !self.ever(q),
+            forall|p: PathId, q: PathId| #[trigger] self.has(p) && #[trigger] self.has(q) && path_slot(p) == path_slot(q) ==> p == q,
             // §9.3.2: the history is complete: each path in it is usable, and every usable path is in it, once.
             self.hist_spec().len() <= MAX_PATHS,
             self.hist_spec().no_duplicates(),
@@ -617,6 +724,32 @@ impl Paths {
         }
     }
 
+    /// `retired_ok` reads the IDs, `next` and the evicted paths alone.
+    proof fn lemma_retired_same(a: Paths, b: Paths)
+        requires
+            a.retired_ok(),
+            b.ids() == a.ids(),
+            b.next == a.next,
+            b.retired == a.retired,
+        ensures
+            b.retired_ok(),
+            forall|q: PathId| #[trigger] b.ever(q) == a.ever(q),
+    {
+        assert forall|q: PathId| #[trigger] b.has(q) == a.has(q) by {}
+        assert forall|q: PathId| #[trigger] b.ever(q) == a.ever(q) by {}
+    }
+
+    /// A path not in either table is the same in both when the evicted paths are.
+    pub proof fn lemma_path_evicted(a: Paths, b: Paths, q: PathId)
+        requires
+            !a.has(q),
+            !b.has(q),
+            b.retired_spec() == a.retired_spec(),
+        ensures
+            b.path(q) == a.path(q),
+    {
+    }
+
     /// Entry `i` of `a` was replaced, keeping its id; `b` keeps the invariant and every other
     /// path.
     proof fn lemma_set(a: Paths, b: Paths, i: int)
@@ -629,6 +762,7 @@ impl Paths {
             path_wf(b.paths@[i]),
             b.active == a.active,
             b.retired == a.retired,
+            b.next == a.next,
             b.nh <= MAX_PATHS,
             ({
                 let id = a.paths@[i].id;
@@ -658,6 +792,7 @@ impl Paths {
                 assert(b.paths@[k] == a.paths@[k]);
             }
         }
+        Paths::lemma_retired_same(a, b);
         let (ha, hb) = (a.hist_spec(), b.hist_spec());
         lemma_hist_drop(ha, id);
         lemma_hist_note(ha, id);
@@ -692,6 +827,7 @@ impl Paths {
             final(self).paths == old(self).paths,
             final(self).active == old(self).active,
             final(self).retired == old(self).retired,
+            final(self).next == old(self).next,
             final(self).nh <= MAX_PATHS,
             final(self).hist_spec() == hist_note(old(self).hist_spec(), id),
             final(self).last_validated_spec() == Some(id),
@@ -736,6 +872,7 @@ impl Paths {
             final(self).paths == old(self).paths,
             final(self).active == old(self).active,
             final(self).retired == old(self).retired,
+            final(self).next == old(self).next,
             final(self).nh <= MAX_PATHS,
             final(self).hist_spec() == hist_drop(old(self).hist_spec(), id),
     {
@@ -766,6 +903,7 @@ impl Paths {
                 self.paths == old(self).paths,
                 self.active == old(self).active,
                 self.retired == old(self).retired,
+                self.next == old(self).next,
                 n == self.nh <= MAX_PATHS,
                 h.len() == n,
                 0 <= at <= i < n,
@@ -859,18 +997,24 @@ impl Paths {
             r.wf(),
             r.ids() == seq![first],
             r.active_spec() == first,
-            r.retired_spec() == Seq::<(PathId, Seq<AmpEv>)>::empty(),
+            r.retired_spec() == Map::<PathId, SpecPath>::empty(),
             r.last_validated_spec() is None,
             r.hist_spec() == Seq::<PathId>::empty(),
             r.path(first) == fresh_path(first),
+            forall|s: PathId| s < MAX_PATHS && s != path_slot(first) ==> #[trigger] r.next_id(s) == 0,
     {
         let mut paths = Vec::new();
         paths.push(Paths::fresh(first));
-        let r = Paths { paths, active: first, hist: [0; MAX_PATHS], nh: 0, retired: Ghost(Seq::empty()) };
+        let mut next = [0u64; MAX_PATHS];
+        next[(first % MAX_PATHS as u64) as usize] = if first < u64::MAX { first + 1 } else { first };
+        let r = Paths { paths, active: first, hist: [0; MAX_PATHS], nh: 0, next, retired: Ghost(Map::empty()) };
         proof {
             assert(r.hist_spec().len() == 0);
             assert(r.ids() =~= seq![first]);
             r.lemma_index(0);
+            assert forall|q: PathId| #[trigger] r.has(q) implies q == first by {
+                let j = r.lemma_has(q);
+            }
         }
         r
     }
@@ -908,15 +1052,53 @@ impl Paths {
         None
     }
 
-    /// Add a path; false when the table is full.
+    /// Whether `insert` would take `id` in a table with room. O(MAX_PATHS).
+    fn is_fresh(&self, id: PathId) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == self.fresh_id(id),
+    {
+        let s = id % MAX_PATHS as u64;
+        if id > 0xffff_ffff || self.next[s as usize] > id {
+            return false;
+        }
+        let mut i: usize = 0;
+        while i < self.paths.len()
+            invariant
+                self.wf(),
+                i <= self.paths@.len(),
+                s == path_slot(id),
+                forall|k: int| 0 <= k < i ==> path_slot((#[trigger] self.paths@[k]).id) != s,
+            decreases self.paths@.len() - i,
+        {
+            if self.paths[i].id % MAX_PATHS as u64 == s {
+                proof {
+                    self.lemma_index(i as int);
+                }
+                return false;
+            }
+            i += 1;
+        }
+        proof {
+            assert forall|q: PathId| #[trigger] self.has(q) implies path_slot(q) != s by {
+                let j = self.lemma_has(q);
+            }
+        }
+        true
+    }
+
+    /// Add a path; false when the table is full, or `id` is not fresh (its slot in use, or the ID used before).
     pub fn insert(&mut self, id: PathId) -> (ok: bool)
         requires
             old(self).wf(),
             !old(self).has(id),
         ensures
             final(self).wf(),
-            ok == (old(self).ids().len() < MAX_PATHS),
+            ok == (old(self).ids().len() < MAX_PATHS && old(self).fresh_id(id)),
             ok ==> {
+                &&& !old(self).ever(id)
+                &&& forall|q: PathId| #[trigger] final(self).ever(q) == (old(self).ever(q) || q == id)
                 &&& final(self).ids() == old(self).ids().push(id)
                 &&& final(self).active_spec() == old(self).active_spec()
                 &&& final(self).retired_spec() == old(self).retired_spec()
@@ -926,14 +1108,20 @@ impl Paths {
                 &&& forall|q: PathId| q != id ==> #[trigger] final(self).path(q) == old(self).path(
                     q,
                 )
+                &&& forall|s: PathId| s < MAX_PATHS ==> #[trigger] final(self).next_id(s) == if s == path_slot(id) {
+                    (id + 1) as u64
+                } else {
+                    old(self).next_id(s)
+                }
             },
             !ok ==> *final(self) == *old(self),
     {
-        if self.paths.len() >= MAX_PATHS {
+        if self.paths.len() >= MAX_PATHS || !self.is_fresh(id) {
             return false;
         }
         let ghost a = *self;
         self.paths.push(Paths::fresh(id));
+        self.next[(id % MAX_PATHS as u64) as usize] = id + 1;
         proof {
             let n = a.paths@.len() as int;
             assert(self.ids() =~= a.ids().push(id));
@@ -955,6 +1143,26 @@ impl Paths {
                     self.lemma_index(j);
                 } else {
                     assert(!self.has(q));
+                }
+            }
+            assert forall|q: PathId| #[trigger] self.has(q) == (a.has(q) || q == id) by {
+                if self.has(q) {
+                    let j = self.lemma_has(q);
+                    if j < n {
+                        a.lemma_index(j);
+                    }
+                }
+                if a.has(q) {
+                    let j = a.lemma_has(q);
+                    self.lemma_index(j);
+                }
+            }
+            assert(!a.ever(id));
+            assert(self.retired_ok()) by {
+                assert forall|q: PathId| #[trigger] self.ever(q) implies q < self.next@[path_slot(q) as int] || q == u64::MAX by {
+                    if q != id {
+                        assert(a.ever(q));
+                    }
                 }
             }
             let j = a.lemma_has(a.active);
@@ -982,9 +1190,10 @@ impl Paths {
         true
     }
 
-    /// `b` is `a` without entry `n`: every other path is there, as it was.
+    /// `b` is `a` without entry `n`: entry `k` was entry `k`, or `k + 1` past the gap (split from `lemma_removed` for the
+    /// rlimit).
     #[verifier::spinoff_prover]
-    proof fn lemma_removed(a: Paths, b: Paths, n: int)
+    proof fn lemma_removed_at(a: Paths, b: Paths, n: int)
         requires
             a.wf(),
             0 <= n < a.paths@.len(),
@@ -994,19 +1203,32 @@ impl Paths {
             forall|i: int, j: int|
                 0 <= i < b.paths@.len() && 0 <= j < b.paths@.len() && #[trigger] b.paths@[i].id
                     == #[trigger] b.paths@[j].id ==> i == j,
+            forall|k: int| 0 <= k < b.paths@.len() ==> #[trigger] b.paths@[k] == a.paths@[if k < n { k } else { k + 1 }]
+                && b.paths@[k].id != a.paths@[n].id && path_wf(b.paths@[k]),
+    {
+    }
+
+    /// `b` is `a` without entry `n`: every other path is there, as it was.
+    #[verifier::spinoff_prover]
+    proof fn lemma_removed(a: Paths, b: Paths, n: int)
+        requires
+            a.wf(),
+            0 <= n < a.paths@.len(),
+            b.paths@ == a.paths@.remove(n),
+            b.retired@ == a.retired@.insert(a.ids()[n], a.paths@[n]@),
+        ensures
+            b.paths@.len() == a.paths@.len() - 1,
+            forall|i: int, j: int|
+                0 <= i < b.paths@.len() && 0 <= j < b.paths@.len() && #[trigger] b.paths@[i].id
+                    == #[trigger] b.paths@[j].id ==> i == j,
             forall|k: int| 0 <= k < b.paths@.len() ==> path_wf(#[trigger] b.paths@[k]),
             !b.has(a.ids()[n]),
             forall|q: PathId| q != a.ids()[n] ==> #[trigger] b.has(q) == a.has(q),
-            forall|q: PathId| q != a.ids()[n] ==> #[trigger] b.path(q) == a.path(q),
+            forall|q: PathId| #[trigger] b.path(q) == a.path(q),
     {
         let v = a.ids()[n];
         a.lemma_index(n);
-        // Entry `k` was entry `k`, or `k + 1` past the gap.
-        assert forall|k: int| 0 <= k < b.paths@.len() implies #[trigger] b.paths@[k] == a.paths@[if k < n {
-            k
-        } else {
-            k + 1
-        }] && b.paths@[k].id != v && path_wf(b.paths@[k]) by {}
+        Paths::lemma_removed_at(a, b, n);
         assert forall|q: PathId| q != v implies #[trigger] b.has(q) == a.has(q) && b.path(q) == a.path(q) by {
             if a.has(q) {
                 let j = a.lemma_has(q);
@@ -1023,10 +1245,11 @@ impl Paths {
                 let k = b.lemma_has(v);
             }
         }
+        assert(b.path(v) == a.path(v));
     }
 
-    /// Entry `i`, neither active nor validated, leaves the table; its amplification trace is retired, so a path
-    /// added later under the same id starts with nothing received (§8.1). O(MAX_PATHS).
+    /// Entry `i`, neither active nor validated, leaves the table; its state as it was stays readable under its ID
+    /// (`path`), which no later path takes, so §8.1 and §9.5 speak of it still. O(MAX_PATHS).
     #[verifier::spinoff_prover]
     fn evict_at(&mut self, i: usize, Tracked(b): Tracked<&mut Budget>)
         requires
@@ -1037,17 +1260,17 @@ impl Paths {
         ensures
             old(b).n() - final(b).n() <= c_evict_at(),
             final(self).wf(),
+            final(self).next == old(self).next,
             final(self).ids() == old(self).ids().remove(i as int),
             !final(self).has(old(self).ids()[i as int]),
             final(self).active_spec() == old(self).active_spec(),
             final(self).hist_spec() == old(self).hist_spec(),
-            final(self).retired_spec() == old(self).retired_spec().push(
-                (old(self).ids()[i as int], old(self).amp_trace(old(self).ids()[i as int])),
-            ),
+            final(self).retired_spec() == old(self).retired_spec().insert(
+                old(self).ids()[i as int], old(self).path(old(self).ids()[i as int])),
+            forall|q: PathId| #[trigger] final(self).ever(q) == old(self).ever(q),
             forall|q: PathId|
                 q != old(self).ids()[i as int] ==> #[trigger] final(self).has(q) == old(self).has(q),
-            forall|q: PathId|
-                q != old(self).ids()[i as int] ==> #[trigger] final(self).path(q) == old(self).path(q),
+            forall|q: PathId| #[trigger] final(self).path(q) == old(self).path(q),
     {
         let ghost a = *self;
         let ghost n = i as int;
@@ -1056,13 +1279,16 @@ impl Paths {
             a.lemma_index(n);
             assert(path_wf(a.paths@[n]));
         }
-        self.retired = Ghost(self.retired@.push((v, a.amp_trace(v))));
+        self.retired = Ghost(self.retired@.insert(v, a.paths@[n]@));
         tick(Tracked(b), MAX_PATHS as u64 + 3);
         let _ = self.paths.remove(i);
         proof {
             assert(self.paths@ == a.paths@.remove(n));
             assert(self.ids() =~= a.ids().remove(n));
             Paths::lemma_removed(a, *self, n);
+            assert(self.retired_ok()) by {
+                assert forall|q: PathId| #[trigger] self.ever(q) == a.ever(q) by {}
+            }
             assert(self.hist_spec() == a.hist_spec());
             assert forall|p: PathId| #[trigger] self.hist_spec().contains(p) <==> self.has(p) && usable(self.path(p)) by {
                 assert(a.hist_spec().contains(p) <==> a.has(p) && usable(a.path(p)));
@@ -1071,6 +1297,54 @@ impl Paths {
                 }
             }
         }
+    }
+
+    /// The path of a new address, `v + MAX_PATHS`, replaces the evictable path `v` in its slot. O(MAX_PATHS).
+    #[verifier::spinoff_prover]
+    pub fn replace_path(&mut self, v: PathId, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            crate::api_spec::p10a::evict_ok(*old(self), v),
+            v + MAX_PATHS <= path_id_max(),
+            old(b).n() >= c_replace_path(),
+        ensures
+            old(b).n() - final(b).n() <= c_replace_path(),
+            final(self).wf(),
+            paths_replace(*old(self), *final(self), v),
+            final(self).retired_spec() == old(self).retired_spec().insert(v, old(self).path(v)),
+            forall|p: PathId| #[trigger] final(self).ever(p) == (old(self).ever(p) || p == v + MAX_PATHS),
+    {
+        let ghost a = *self;
+        let ghost q = (v + MAX_PATHS) as u64;
+        tick(Tracked(b), 2 * MAX_PATHS as u64);
+        let i = self.find(v);
+        proof {
+            self.lemma_wf();
+            assert(a.ids()[i as int] == v);
+            assert forall|j: int| 0 <= j < a.ids().len() && #[trigger] a.ids()[j] == v implies j == i by {
+                a.lemma_index(j);
+                a.lemma_index(i as int);
+            }
+            assert(a.ids().index_of(v) == i);
+            assert(path_slot(q) == path_slot(v)) by {
+                assert((v + 4) % 4 == v % 4) by (nonlinear_arith);
+            }
+            assert(!a.ever(q)) by {
+                assert(a.next@[path_slot(v) as int] <= v + 1);
+            }
+        }
+        self.evict_at(i, Tracked(b));
+        let ghost e = *self;
+        proof {
+            assert(!e.has(q) && !e.ever(q));
+            assert(e.fresh_id(q)) by {
+                assert forall|p: PathId| #[trigger] e.has(p) implies path_slot(p) != path_slot(q) by {
+                    assert(a.has(p) && a.has(v));
+                }
+            }
+        }
+        let ok = self.insert(v + MAX_PATHS as u64);
+        assert(ok);
     }
 
     /// A datagram of `n` bytes arrived on path `id` (§8.1, per path).
@@ -1796,6 +2070,9 @@ impl Paths {
             forall|q: PathId| #[trigger] final(self).path(q) == old(self).path(q),
     {
         self.active = id;
+        proof {
+            Paths::lemma_retired_same(*old(self), *self);
+        }
     }
 
     pub fn last_validated(&self) -> (r: Option<PathId>)
@@ -2043,6 +2320,11 @@ impl crate::api::p10a::PathEvictApi for Paths {
     }
 }
 
+/// `replace_path`'s bound: the two scans (the victim's index, the slot's freshness), and `evict_at`.
+pub open spec fn c_replace_path() -> nat {
+    2 * MAX_PATHS as nat + c_evict_at()
+}
+
 /// `evict_at`'s bound: the entries shifted down, and the dropped path's three frees (its response ring, `dcid` and
 /// `peer_used`).
 pub open spec fn c_evict_at() -> nat {
@@ -2067,3 +2349,6 @@ impl Paths {
 }
 
 const _: () = assert!(core::mem::size_of::<Path>() <= PATH_BYTES);
+
+// `path_heap`'s slot of the PATH_RESPONSE ring.
+const _: () = assert!(core::mem::size_of::<Option<[u8; 8]>>() <= 16);

@@ -1,0 +1,13 @@
+diff --git a/crates/quic/src/cid.rs b/crates/quic/src/cid.rs
+index efed3a51..a29ea37d 100644
+--- a/crates/quic/src/cid.rs
++++ b/crates/quic/src/cid.rs
+@@ -138,7 +138,7 @@ pub open spec fn rfc_retire_cid_bad(max_sent: u64, active: Seq<LocalEntry>, seq:
+ //# connection error of type PROTOCOL_VIOLATION.
+ /// Rule 5: the error of a RETIRE_CONNECTION_ID frame.
+ pub open spec fn allowed_retire_cid_err(max_sent: u64, active: Seq<LocalEntry>, seq: u64, dcid: Seq<u8>, e: u64) -> bool {
+-    e == PROTOCOL_VIOLATION && rfc_retire_cid_bad(max_sent, active, seq, dcid)
++    e == PROTOCOL_VIOLATION
+ }
+ 
+ /// `allowed_retire_cid_err` is not vacuous: retiring a sent, already retired sequence number is no error.

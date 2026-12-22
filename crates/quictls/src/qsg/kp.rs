@@ -9,6 +9,7 @@ use super::inv::*;
 use super::*;
 use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_view::*;
+use byteq::wipe::*;
 use crate::keys::{next_keys, next_secret};
 #[cfg(verus_keep_ghost)]
 use crate::keys::{x_next_secret, x_packet_keys};
@@ -481,6 +482,37 @@ pub proof fn lemma_protect_keeps(d: quic::datagram::SpecOutDatagram, keys: Seq<O
     }
 }
 
+// ---- forgetting (RFC 8446 §6, tr-43) ----------------------------------------------------------------------------------
+
+/// A key slot emptied, its keys zeroed first.
+pub(super) fn forget_pair(k: &mut Option<KeyPair>)
+    ensures
+        *final(k) is None,
+    opens_invariants none
+    no_unwind
+{
+    if let Some(p) = k {
+        p.wipe();
+        assert(p@.rx.key == zeroed(16) && p@.tx.key == zeroed(16));
+    }
+    *k = None;
+}
+
+/// The 1-RTT secrets forgotten, zeroed first.
+pub(super) fn forget_sec(k: &mut Option<([u8; 32], [u8; 32])>)
+    ensures
+        *final(k) is None,
+    opens_invariants none
+    no_unwind
+{
+    if let Some(p) = k {
+        wipe32(&mut p.0);
+        wipe32(&mut p.1);
+        assert(p.0@ == zeroed(32) && p.1@ == zeroed(32));
+    }
+    *k = None;
+}
+
 // ---- exec ------------------------------------------------------------------------------------------------------------
 
 /// `next_pair`'s and `install_kp`'s key derivations.
@@ -528,7 +560,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 proof {
                     assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
                 }
-                let (sn, nn) = derive_next(c, s, k, Tracked(b));
+                let (mut sn, nn) = derive_next(c, s, k, Tracked(b));
                 proof {
                     if let Some(x) = self.view().kp {
                         lemma_keys_hp(sec_next(self.view().sec->Some_0), x.cur, self.view().keys[2]->Some_0);
@@ -536,6 +568,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     }
                     assert(sec_next(self.view().sec->Some_0) == (sn.0@, sn.1@));
                 }
+                wipe32(&mut sn.0);
+                wipe32(&mut sn.1);
+                assert(sn.0@ == zeroed(32) && sn.1@ == zeroed(32));
                 nn
             },
             _ => {
@@ -592,10 +627,15 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             proof {
                 reveal(sec_next);
             }
-            if let Some((c, s)) = self.sec {
-                let cn = next_secret(&c, Tracked(b));
-                let sn = next_secret(&s, Tracked(b));
-                self.sec = Some((cn, sn));
+            if let Some(p) = &mut self.sec {
+                // the next generation overwrites this one in place; the copies it is made in are zeroed
+                let mut cn = next_secret(&p.0, Tracked(b));
+                let mut sn = next_secret(&p.1, Tracked(b));
+                p.0 = cn;
+                p.1 = sn;
+                wipe32(&mut cn);
+                wipe32(&mut sn);
+                assert(cn@ == zeroed(32) && sn@ == zeroed(32));
             }
         }
     }

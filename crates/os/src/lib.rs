@@ -11,7 +11,7 @@ use shell::theorem::{Addr, MAX_RECV};
 use shell::units::Units;
 use std::fs::File;
 use std::io::Read;
-use std::net::{Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, UdpSocket};
+use std::net::{Ipv6Addr, SocketAddr, UdpSocket};
 use std::os::fd::AsRawFd;
 use std::time::{Duration, Instant};
 
@@ -40,27 +40,27 @@ pub fn socket_of(a: &Addr) -> SocketAddr {
     ip.copy_from_slice(&a.b[1..17]);
     let ip = Ipv6Addr::from(ip);
     match (a.b[0], ip.to_ipv4_mapped()) {
-        (4, Some(v4)) => SocketAddr::V4(SocketAddrV4::new(v4, port)),
-        _ => SocketAddr::V6(SocketAddrV6::new(ip, port, 0, 0)),
+        (4, Some(v4)) => SocketAddr::from((v4, port)),
+        _ => SocketAddr::from((ip, port)),
     }
 }
 
 /// Requests the DF bit (RFC 9000 §14; design §5.5 item 4), the adapter's one `unsafe` item: std has no API for it.
 /// IPv4: `IP_PMTUDISC_PROBE`. IPv6: `IPV6_PMTUDISC_PROBE` and `IPV6_DONTFRAG`, and `IP_PMTUDISC_PROBE` too, which the
 /// kernel applies to a dual-stack socket's v4-mapped peers (quinn-udp sets the same three). Every option is tried;
-/// the result, `true` when all were set, is recorded in the history (`Ev::DfRequested`).
+/// the result, `true` when all were set, is recorded in the history (`Ev::DfRequested`); `Server::boot` refuses `false`.
 #[allow(unsafe_code)]
-fn request_df(sock: &UdpSocket, v6: bool) -> bool {
+fn request_df(sock: &UdpSocket, ipv6: bool) -> bool {
     let fd = sock.as_raw_fd();
-    let set = |level: libc::c_int, name: libc::c_int, val: libc::c_int| {
+    let opt = |level: libc::c_int, name: libc::c_int, val: libc::c_int| {
         let p = &val as *const libc::c_int as *const libc::c_void;
         // SAFETY: `fd` is the open socket `sock` owns; `p` points to a live `c_int` whose size is passed.
         unsafe { libc::setsockopt(fd, level, name, p, std::mem::size_of::<libc::c_int>() as libc::socklen_t) == 0 }
     };
-    let v4 = set(libc::IPPROTO_IP, libc::IP_MTU_DISCOVER, libc::IP_PMTUDISC_PROBE);
-    if v6 {
-        set(libc::IPPROTO_IPV6, libc::IPV6_MTU_DISCOVER, libc::IPV6_PMTUDISC_PROBE)
-            & set(libc::IPPROTO_IPV6, libc::IPV6_DONTFRAG, 1)
+    let v4 = opt(libc::IPPROTO_IP, libc::IP_MTU_DISCOVER, libc::IP_PMTUDISC_PROBE);
+    if ipv6 {
+        opt(libc::IPPROTO_IPV6, libc::IPV6_MTU_DISCOVER, libc::IPV6_PMTUDISC_PROBE)
+            & opt(libc::IPPROTO_IPV6, libc::IPV6_DONTFRAG, 1)
             & v4
     } else {
         v4
@@ -79,8 +79,8 @@ impl OsIo {
 impl Io for OsIo {
     fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> Option<(usize, Addr)> {
         // a zero timeout is an error for std, so the wait is at least 1 µs
-        let wait = wait_until.map(|t| Duration::from_micros(t.saturating_sub(self.clock()).max(1)));
-        self.sock.set_read_timeout(wait).ok()?;
+        let limit = wait_until.map(|t| Duration::from_micros(t.saturating_sub(self.clock()).max(1)));
+        self.sock.set_read_timeout(limit).ok()?;
         let (n, from) = self.sock.recv_from(buf).ok()?;
         Some((n, addr_of(from)))
     }
@@ -115,7 +115,7 @@ pub fn inputs() -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
         .iter()
         .map(|a| match std::fs::metadata(a) {
             Ok(m) if m.is_file() => std::fs::read(a).unwrap_or_default(),
-            _ => Vec::new(),
+            _ => vec![],
         })
         .collect();
     (args.into_iter().map(|a| a.into_encoded_bytes()).collect(), files)
@@ -127,11 +127,16 @@ pub type ShippedServer<'a, S> = Server<'a, shell::units_g::ShellUnits<'a, S>>;
 /// Reads the inputs, binds the socket with the DF request, and boots the verified server with units `U`: what the
 /// `os` binary runs before `shell::run`. `cfg` holds the loaded configuration the connections borrow.
 pub fn start<'a, U: Units<'a>>(cfg: &'a mut Option<shell::server::ServerConfig>) -> Result<(Server<'a, U>, OsIo), String> {
-    let (args, files) = inputs();
+    let (args, mut files) = inputs();
     // the verified loader's address (`loader::load::listen`); `boot` refuses the same arguments when this is None
     let addr = socket_of(&loader::load::listen(&args).0.ok_or("usage: --cert FILE --key FILE [ADDRESS]")?);
     let (mut io, df) = OsIo::bind(addr).map_err(|e| format!("bind {addr}: {e}"))?;
-    let s = Server::<U>::boot(&args, &files, df, &mut io, cfg).ok_or_else(|| "configuration refused".to_string())?;
+    let s = Server::<U>::boot(&args, &files, df, &mut io, cfg);
+    // the key file's bytes are done with (tr-43)
+    let _ = loader::load::forget_files(&mut files);
+    let s = s.ok_or_else(|| {
+        if df { "configuration refused" } else { "the kernel refused the DF bit (RFC 9000 section 14)" }.to_string()
+    })?;
     Ok((s, io))
 }
 

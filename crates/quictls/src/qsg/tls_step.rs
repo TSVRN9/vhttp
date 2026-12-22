@@ -24,6 +24,8 @@ use super::inv::*;
 use super::keys::x_sync;
 use super::*;
 use crate::api_spec::qs_ensures::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::api_spec::qs_refused::{initial_trace, rfc_crypto_late};
 #[cfg(verus_keep_ghost)]
 use crate::api::qs_rand;
 use crate::glue::{Rand, MAX_FEED};
@@ -280,6 +282,7 @@ pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: Spe
     requires
         was == v0.h3s.conn.v_live(PacketKind::OneRtt),
         v_loads_ok(v0.h3s.conn),
+        !cont && v0.h3s.conn.v_phase_spec() is Open ==> rfc_crypto_late(initial_trace(v0)),
         va == (SpecQuicServer { h3s: va.h3s, ..v0 }),
         v_fed_kept(va.h3s.conn, v0.h3s.conn),
         va.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
@@ -338,6 +341,25 @@ pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: Spe
     }
 }
 
+/// `allowed_qs_superseded_err`'s reads are the RFC's quantities: `init_end` is past every Initial offset received when TLS
+/// left Initial (`qsg_init_ok`), so an offset at or past it is late.
+pub proof fn lemma_superseded_rfc(s: SpecQuicServer)
+    requires
+        qsg_core_ok(s),
+        allowed_qs_superseded_err(s),
+    ensures
+        rfc_crypto_late(initial_trace(s)),
+{
+    reveal(qsg_init_ok);
+    let t = initial_trace(s);
+    let p = choose|p: nat| p >= s.init_end as nat && #[trigger] s.v_conn_spec().v_crypto_received(PacketKind::Initial, p);
+    let before = t.before->0;
+    assert((t.now)(p));
+    assert forall|q: nat| #[trigger] before(q) implies q < p by {
+        assert(s.init_rx.v_crypto_received(PacketKind::Initial, q));
+    }
+}
+
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
     //# *  If the packet is from a previously installed encryption level, it
@@ -370,6 +392,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             // Acceptance (rule 5) and its converse (rule 6).
             !cont && old(self).view().h3s.conn.v_phase_spec() is Open ==> {
                 &&& allowed_qs_superseded_err(old(self).view())
+                &&& rfc_crypto_late(initial_trace(old(self).view()))
                 &&& final(self).view().h3s.conn.v_phase_spec() is Closing
                 &&& final(self).view().h3s.conn.v_close_spec() == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty()))
             },
@@ -391,6 +414,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         if e > self.init_end {
             proof {
                 assert(c0.v_crypto_received(PacketKind::Initial, (e - 1) as nat));
+                lemma_superseded_rfc(v0);
             }
             self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
             return false;

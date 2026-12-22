@@ -13,7 +13,7 @@ impl Connection {
         requires
             self.wf(),
         ensures
-            r matches Some(n) ==> self.sent(k).next_pn_spec() < PN_MAX && min_pn_len(
+            r matches Some(n) ==> self.sent(k).next_pn_spec() < pn_end(k) && min_pn_len(
                 self.sent(k).next_pn_spec(),
                 self.sent(k).largest_acked_spec(),
                 n as nat,
@@ -22,7 +22,7 @@ impl Connection {
         proof { reveal(parts::wf_parts); }
         proof {
         }
-        if self.sent_next_pn(k) >= PN_MAX {
+        if self.sent_next_pn(k) >= pn_end_of(k) {
             return None;
         }
         pn_encode_len(self.sent_next_pn(k), self.sent_largest_acked(k))
@@ -35,6 +35,7 @@ impl Connection {
             self.wf(),
             code <= VARINT_MAX,
             reason@.len() <= 64,
+            self.close_spec() == Some((app, code, reason@)),
             min_pn_len(self.sent(k).next_pn_spec(), self.sent(k).largest_acked_spec(), pn_len as nat),
         ensures
             self.close_built(p@, k),
@@ -43,6 +44,11 @@ impl Connection {
         let ghost g = f@;
         proof {
             lemma_close_len(g);
+            assert(g == close_frame_spec(app, code, reason@, k)) by {
+                if app && !(k is OneRtt) {
+                    assert(g->ConnectionClose_reason =~= Seq::<u8>::empty());
+                }
+            }
         }
         let mut fs: Vec<Frame> = Vec::new();
         fs.push(f);
@@ -59,7 +65,8 @@ impl Connection {
         self.make_packet(k, fs, pn_len, Ghost(1int), Ghost(CLOSE_FRAME_MAX as nat))
     }
 
-    /// `p` is `self`'s close for space `k`: one CONNECTION_CLOSE, under the next packet number.
+    /// `p` is `self`'s close for space `k`: one CONNECTION_CLOSE carrying the recorded close at `k`'s level
+    /// (`close_frame_spec`, RFC 9000 §10.2.3), under the next packet number.
     pub(super) open(super) spec fn close_built(&self, p: SpecOutPacket, k: PacketKind) -> bool {
         &&& p.kind == k
         &&& p.pn == self.sent(k).next_pn_spec()
@@ -67,7 +74,86 @@ impl Connection {
         &&& out_packet_wf(p, self.sent(k).largest_acked_spec())
         &&& out_packet_len(p) <= CLOSE_PACKET_MAX
         &&& p.frames.len() == 1
-        &&& p.frames[0] is ConnectionClose
+        &&& self.close_spec() matches Some(c) && p.frames[0] == close_frame_spec(c.0, c.1, c.2, k)
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.3
+    //# After the handshake is confirmed (see
+    //# Section 4.1.2 of [QUIC-TLS]), an endpoint MUST send any
+    //# CONNECTION_CLOSE frames in a 1-RTT packet.
+    /// Rule 6's second fact (`p9c::close_carries`, on the connection): a datagram polled from `o`, closing, carries the
+    /// close `o` recorded, and nothing else, at the live key levels, one of them the highest.
+    pub open(super) spec fn close_tx(o: Connection, r: Option<OutDatagram>) -> bool {
+        r matches Some(d) ==> (o.phase_spec() is Closing ==> (o.close_spec() matches Some(c) && close_carries_at(
+            o.live(PacketKind::Initial),
+            o.live(PacketKind::Handshake),
+            o.live(PacketKind::OneRtt),
+            c,
+            d@,
+        )))
+    }
+
+    /// What `close_tx` reads of `close_built`.
+    #[verifier::spinoff_prover]
+    proof fn lemma_built_frame(&self, p: SpecOutPacket, k: PacketKind)
+        requires
+            self.close_built(p, k),
+        ensures
+            p.kind == k,
+            self.close_spec() matches Some(c) && p.frames =~= seq![close_frame_spec(c.0, c.1, c.2, k)],
+    {
+    }
+
+    /// Packets of one close frame each, one per space of `close_spaces`, are `close_carries_at`.
+    #[verifier::spinoff_prover]
+    proof fn lemma_close_carries(li: bool, lh: bool, l1: bool, c: (bool, u64, Seq<u8>), d: SpecOutDatagram, ks: Seq<PacketKind>)
+        requires
+            ks.len() > 0,
+            ks == (if l1 { seq![PacketKind::OneRtt] } else { spec_close_spaces(li, lh, false) }),
+            d.packets.len() == ks.len(),
+            forall|i: int| 0 <= i < ks.len() ==> (#[trigger] d.packets[i]).kind == ks[i] && d.packets[i].frames
+                == seq![close_frame_spec(c.0, c.1, c.2, ks[i])],
+        ensures
+            close_carries_at(li, lh, l1, c, d),
+    {
+        let w: int = if !l1 && li && lh { 1 } else { 0 };
+        assert(d.packets[w].kind == top_live(li, lh, l1));
+    }
+
+    /// The datagram of `close_packets` for `close_spaces`' spaces is `close_tx`.
+    #[verifier::spinoff_prover]
+    proof fn lemma_close_tx(&self, d: OutDatagram, spaces: Seq<PacketKind>)
+        requires
+            d@.packets.len() == spaces.len(),
+            spaces.len() > 0,
+            self.complete ==> spaces == seq![PacketKind::OneRtt],
+            !self.complete ==> spaces == spec_close_spaces(self.live_i, self.live_h, false),
+            forall|i: int| 0 <= i < d@.packets.len() ==> self.close_built(#[trigger] d@.packets[i], spaces[i]),
+        ensures
+            Connection::close_tx(*self, Some(d)),
+    {
+        hide(Connection::close_built);
+        hide(close_carries_at);
+        let c = self.close_spec()->0;
+        self.lemma_built_frame(d@.packets[0], spaces[0]);
+        assert forall|i: int| 0 <= i < spaces.len() implies (#[trigger] d@.packets[i]).kind == spaces[i]
+            && d@.packets[i].frames == seq![close_frame_spec(c.0, c.1, c.2, spaces[i])] by {
+            self.lemma_built_frame(d@.packets[i], spaces[i]);
+        }
+        Connection::lemma_close_carries(self.live_i, self.live_h, self.complete, c, d@, spaces);
+    }
+
+    /// `close_tx` from `m`, which freed recovery room on `o`, on `o`'s view.
+    pub(super) proof fn lemma_close_tx_view(o: Connection, m: Connection, r: Option<OutDatagram>)
+        requires
+            Connection::freed_frame(o, m),
+            Connection::close_tx(m, r),
+        ensures
+            close_tx_ok(o.view_spec(), match r { Some(d) => Some(d@), None => None }),
+    {
+        super::bridge::lemma_bridge_phase_spec();
+        super::bridge::lemma_bridge_close_spec();
+        super::bridge::lemma_bridge_live();
     }
 
     /// `spaces` are distinct live spaces, at most 2 (`close_spaces`).
@@ -120,12 +206,13 @@ impl Connection {
             self.wf(),
             code <= VARINT_MAX,
             reason@.len() <= 64,
+            self.close_spec() == Some((app, code, reason@)),
             spaces@.len() <= 2,
         ensures
             r matches Some(ps) ==> {
                 &&& ps@.len() == spaces@.len()
                 &&& forall|i: int| 0 <= i < ps@.len() ==> self.close_built(#[trigger] ps@[i]@, spaces@[i])
-                &&& forall|i: int| 0 <= i < ps@.len() ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() < PN_MAX
+                &&& forall|i: int| 0 <= i < ps@.len() ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() < pn_end(spaces@[i])
                 &&& packets_len(packets_view(ps@)) <= CLOSE_PACKET_MAX * ps@.len()
             },
     {
@@ -139,11 +226,12 @@ impl Connection {
                 self.wf(),
                 code <= VARINT_MAX,
                 reason@.len() <= 64,
+                self.close_spec() == Some((app, code, reason@)),
                 spaces@.len() <= 2,
                 j <= spaces@.len(),
                 ps@.len() == j,
                 forall|i: int| 0 <= i < j ==> self.close_built(#[trigger] ps@[i]@, spaces@[i]),
-                forall|i: int| 0 <= i < j ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() < PN_MAX,
+                forall|i: int| 0 <= i < j ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() < pn_end(spaces@[i]),
                 packets_len(packets_view(ps@)) <= CLOSE_PACKET_MAX * j,
             decreases spaces@.len() - j,
         {
@@ -178,7 +266,7 @@ impl Connection {
             old(self).spaces_ok(spaces@),
             s.len() == spaces@.len(),
             forall|i: int| 0 <= i < s.len() ==> old(self).close_built(#[trigger] s[i], spaces@[i]),
-            forall|i: int| 0 <= i < s.len() ==> old(self).sent(#[trigger] spaces@[i]).next_pn_spec() < PN_MAX,
+            forall|i: int| 0 <= i < s.len() ==> old(self).sent(#[trigger] spaces@[i]).next_pn_spec() < pn_end(spaces@[i]),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -207,7 +295,7 @@ impl Connection {
                 c0.spaces_ok(spaces@),
                 s.len() == spaces@.len(),
                 forall|i: int| 0 <= i < s.len() ==> c0.close_built(#[trigger] s[i], spaces@[i]),
-                forall|i: int| 0 <= i < s.len() ==> c0.sent(#[trigger] spaces@[i]).next_pn_spec() < PN_MAX,
+                forall|i: int| 0 <= i < s.len() ==> c0.sent(#[trigger] spaces@[i]).next_pn_spec() < pn_end(spaces@[i]),
                 self.wf(),
                 self.settled(),
                 j <= spaces@.len(),
@@ -223,12 +311,13 @@ impl Connection {
             let ghost v = s[j as int];
             proof {
                 assert(c0.close_built(s[j as int], spaces@[j as int]));
-                assert(c0.sent(spaces@[j as int]).next_pn_spec() < PN_MAX);
+                assert(c0.sent(spaces@[j as int]).next_pn_spec() < pn_end(spaces@[j as int]));
                 assert(self.sent(k).next_pn_spec() == c0.sent(k).next_pn_spec());
             }
             self.commit_pn(k);
             proof {
                 super::sizes::lemma_ents_kept(c.rs, self.rs, k);
+                Connection::lemma_tx_levels(c, *self);
                 Connection::lemma_tx_frame_trans(*old(self), c, *self);
                 self.lemma_sent_kept(c, k);
                 self.lemma_seen_kept(c);
@@ -292,6 +381,7 @@ impl Connection {
                 &&& final(self).path_rules(o, d@)
                 &&& final(self).poll_left() < old(self).poll_left()
             },
+            Connection::close_tx(*old(self), r),
             final(self).lc.phase_spec() is Closed || (final(self).lc.phase_spec() is Closing
                 && final(self).lc.deadline_spec() == old(self).lc.deadline_spec()),
             final(self).expiries_kept(*old(self)),
@@ -340,6 +430,9 @@ impl Connection {
                 ;
             }
         }
+        proof {
+            self.lemma_close_tx(d, spaces@);
+        }
         let n = datagram_len(&d) as u64;
         //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
         //# An endpoint in the closing state MUST either discard
@@ -374,7 +467,7 @@ impl Connection {
             d@.path == q,
             d@.packets.len() == spaces@.len(),
             forall|i: int| 0 <= i < d@.packets.len() ==> old(self).close_built(#[trigger] d@.packets[i], spaces@[i]),
-            forall|i: int| 0 <= i < d@.packets.len() ==> old(self).sent(#[trigger] spaces@[i]).next_pn_spec() < PN_MAX,
+            forall|i: int| 0 <= i < d@.packets.len() ==> old(self).sent(#[trigger] spaces@[i]).next_pn_spec() < pn_end(spaces@[i]),
             out_datagram_sized(d@),
             out_datagram_len(d@) <= MAX_DATAGRAM,
             n == out_datagram_len(d@),
@@ -412,6 +505,7 @@ impl Connection {
             super::sizes::lemma_rs_sub_ents(o.rs, self.rs);
             Connection::lemma_built_unrec(*self, o, s);
             self.lemma_built_no_response(o, d@);
+            self.lemma_built_crypto(o, d@);
             self.lemma_built_held(o, d@);
         }
         let ghost c = *self;

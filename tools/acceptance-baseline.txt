@@ -2,52 +2,5 @@
 # One path-independent key per line (tools/acceptance.py pinned_keys: crate::Type::fn, or crate::fn for a free fn whose name is unique in its crate), or `KEY split-of PARENT`. The baseline only shrinks: delete a line when its fn gains the clause.
 h3::validate_request
 h3::decode_lines_bounded
-quic::parse_ack
-quic::LocalCids::on_retire
-quic::PeerCids::on_new_cid
-quic::Connection::on_cid_frame
-quic::Connection::on_path_frame
-quic::parse_frame
-quic::parse_frame_body
-quic::parse_frame_type
-quic::HandshakeIds::check_peer_tp
-quic::check_alpn
-quic::parse_payload
-quic::open_one
-quic::unprotect
-quic::unprotect_at
-quic::StreamIds::on_peer_stream
-quic::Streams::apply_recv
-quic::Streams::deliver
-quic::Streams::deliver_at
-quic::Streams::on_frame
-quic::Streams::stream_frame
-quic::feed_recv
-quic::parse_transport_params
-tls::parse_client_hello
-tls::check_ch_exts
-tls::build_flight
-tls::negotiate
-tls::parse_finished
-tls::sign_cv
-wire::QuicVarInt as Parser::parse
-wire::QuicVarInt as Prepare::prepare
-quic::SendStream::write_b split-of quic::SendStream::write
-quic::Streams::apply_recv_b split-of quic::Streams::apply_recv
-quic::Streams::deliver_at_b split-of quic::Streams::deliver_at
-quic::Streams::deliver_b split-of quic::Streams::deliver
-quic::Streams::on_frame_b split-of quic::Streams::on_frame
-quic::Streams::stream_frame_b split-of quic::Streams::stream_frame
-quic::Streams::write_at_b split-of quic::Streams::write_at
-quic::Streams::write_b split-of quic::Streams::write
-quic::Streams::write_new_b split-of quic::Streams::write_new
-quic::feed_recv_b split-of quic::feed_recv
-quic::Connection::on_frame_b split-of quic::Connection::on_frame
-quic::Connection::on_frame_rec_b split-of quic::Connection::on_frame_b
 quic::Connection::on_frames_b split-of quic::Connection::on_frames
 quic::Connection::on_packet_b split-of quic::Connection::on_packet
-quic::Connection::on_stream_frame_b split-of quic::Connection::on_stream_frame
-quic::Connection::stream_write_core_b split-of quic::Connection::stream_write
-quic::Connection::stream_write_part_b split-of quic::Connection::stream_write_core_b
-tls::flight::flight_rest split-of tls::build_flight
-tls::sign_cv_r split-of tls::sign_cv

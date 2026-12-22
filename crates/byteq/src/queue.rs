@@ -213,7 +213,7 @@ impl ByteQueue {
                 self@ == old(self)@ + s@.subrange(0, i as int),
                 n0 >= 2 * s@.len(),
                 b.n() + 2 * i == n0,
-            decreases s@.len() - i,
+            decreases b.n(),
         {
             tick(Tracked(b), 2);
             self.put(s[i]);

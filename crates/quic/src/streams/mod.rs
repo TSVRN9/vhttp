@@ -123,9 +123,22 @@ struct Entry {
     released: bool,
 }
 
-/// The most peer streams of each type we let the peer have open (our `initial_max_streams_*`). The map's height bound
+/// The most bidirectional streams we let the peer have open (our `initial_max_streams_bidi`). The map's height bound
 /// (`emap::lemma_map_ht`, through `max_entries()`) fails to verify if this grows past it: raise `map_ht()` with it.
 pub const MAX_LOCAL_STREAMS: u64 = 100;
+
+/// The most unidirectional streams we let the peer have open (our `initial_max_streams_uni`): HTTP/3 needs 3 (RFC 9114
+/// section 6.2), the rest are room for extension streams. Every one is memory a peer can take, so no more are offered.
+pub const MAX_LOCAL_UNI: u64 = 8;
+
+/// The most peer streams of one type (`bidi` or not) open at once.
+pub open spec fn local_streams_max(bidi: bool) -> u64 {
+    if bidi {
+        MAX_LOCAL_STREAMS
+    } else {
+        MAX_LOCAL_UNI
+    }
+}
 
 // One 1 MiB send budget per connection, shared by every stream (one response can starve others).
 /// The most bytes all send buffers of a connection hold together.
@@ -1943,6 +1956,12 @@ pub open spec fn c_srx(f: SpecFrame) -> nat {
     c_open() + c_find() + c_srx_at(f)
 }
 
+/// `c_srx` but the implicit opens: the id lookup and the cost at the entry. The opens are paid from the peer's stream
+/// credit (`Streams::open_debt`), so a datagram of many frames pays them once.
+pub open spec fn c_sframe(f: SpecFrame) -> nat {
+    c_find() + c_srx_at(f)
+}
+
 /// `deliver_some`'s map work: the id lookup, the head entry's two swaps and the removal's read, the removal, and two
 /// units (the removal's and the delivery's).
 pub open spec fn c_dmap() -> nat {
@@ -1978,8 +1997,8 @@ pub proof fn lemma_map_costs()
         c_ins() == 473,
         c_rm() == 616,
         c_gc() == 878,
-        c_open() == 96_900,
-        c_open() + c_find() + 3 * c_swap() == 102_489,
+        c_open() == 53_200,
+        c_open() + c_find() + 3 * c_swap() == 58_789,
         c_dmap() == 6207,
         c_ack_part() == 56_429,
 {
@@ -1988,12 +2007,12 @@ pub proof fn lemma_map_costs()
     assert(c_ins() == 473) by (compute_only);
     assert(c_rm() == 616) by (compute_only);
     assert(c_gc() == 878) by (compute_only);
-    assert(c_open() == 96_900) by (compute_only);
+    assert(c_open() == 53_200) by (compute_only);
     assert(c_dmap() == 6207) by (compute_only);
     assert(c_ack_part() == 56_429) by (compute_only);
 }
 
-/// A STREAM frame's `c_srx` is within `26·d + 109,000` (conn's `lemma_frame_unit` restates it, F-QS1-callsites.patch).
+/// A STREAM frame's `c_srx` is within `26·d + 109,000`, `c_open()` = 96,900 of it (conn's `rx_cost::lemma_frame_unit`).
 pub proof fn lemma_srx_stream(f: SpecFrame)
     requires
         f is Stream,
@@ -2011,7 +2030,7 @@ pub proof fn lemma_srx_stream(f: SpecFrame)
 
 /// The most entries: our peer streams of both directions and our own unidirectional ones.
 pub open spec fn max_entries() -> nat {
-    (2 * MAX_LOCAL_STREAMS + MAX_OWN_UNI) as nat
+    (MAX_LOCAL_STREAMS + MAX_LOCAL_UNI + MAX_OWN_UNI) as nat
 }
 
 /// `Streams::wf`'s scalar limits: the id allocator, both credits and the pinned receive windows.
@@ -2034,7 +2053,7 @@ spec fn wf_limits(
     &&& crate::ring::window_ok(rx_bidi)
     &&& crate::ring::window_ok(rx_uni)
     &&& ids.peer_credit_spec(true).window_spec() <= MAX_LOCAL_STREAMS
-    &&& ids.peer_credit_spec(false).window_spec() <= MAX_LOCAL_STREAMS
+    &&& ids.peer_credit_spec(false).window_spec() <= MAX_LOCAL_UNI
     &&& tx_uni <= VARINT_MAX
     &&& conn_recv.window_spec() == rx_conn
     &&& rx_conn <= crate::ring::LOCAL_MAX_DATA
@@ -2679,7 +2698,7 @@ impl Streams {
             // Live peer streams: at most our initial limit (binding obligation 1).
             forall|b: bool|
                 0 <= #[trigger] self.live_peer_streams(b) <= self.init_max_streams(b)
-                    <= MAX_LOCAL_STREAMS,
+                    <= local_streams_max(b),
             // E5: a removed stream's receiving part is terminal, so its terminal event went out.
             forall|id: u64| #[trigger]
                 self.is_removed(id) ==> terminal(self.rx_spec(id).state) && self.rx_spec(
@@ -2720,7 +2739,7 @@ impl Streams {
         lemma_sum_kind_nonneg(s, 6);
         assert forall|b: bool|
             0 <= #[trigger] self.live_peer_streams(b) <= self.init_max_streams(b)
-                <= MAX_LOCAL_STREAMS by {
+                <= local_streams_max(b) by {
             assert(self.ids.peer_side_ok(b));
         }
         assert forall|id: u64| #[trigger] self.is_removed(id) implies terminal(
@@ -2782,7 +2801,7 @@ impl Streams {
         requires
             local.initial_max_streams_uni >= 3,
             local.initial_max_streams_bidi <= MAX_LOCAL_STREAMS,
-            local.initial_max_streams_uni <= MAX_LOCAL_STREAMS,
+            local.initial_max_streams_uni <= MAX_LOCAL_UNI,
             local.initial_max_stream_data_bidi_remote <= MAX_RECV_WINDOW,
             local.initial_max_stream_data_uni <= MAX_RECV_WINDOW,
             local.initial_max_data <= crate::ring::LOCAL_MAX_DATA,
@@ -3005,6 +3024,59 @@ proof fn lemma_ins_step_b(b0: nat, b1: nat, b2: nat, n0: nat, n1: nat, n2: nat)
     ;
 }
 
+impl Streams {
+    /// What the implicit opens still allowed can cost: `c_open1()` for each stream the peer may open within the limits
+    /// we sent (RFC 9000 §4.6). An open lowers it by its cost; only a MAX_STREAMS we send raises it.
+    pub closed spec fn open_debt(&self) -> nat {
+        ((self.ids.peer_limit_spec(true) - self.ids.peer_opened_spec(true) + self.ids.peer_limit_spec(false)
+            - self.ids.peer_opened_spec(false)) as nat) * c_open1()
+    }
+
+    /// The streams the peer may still open number at most `max_entries()`.
+    pub proof fn lemma_open_debt(&self)
+        requires
+            self.wf(),
+        ensures
+            self.open_debt() <= c_open(),
+    {
+        reveal(wf_limits);
+        self.ids.lemma_wf();
+        let n = (self.ids.peer_limit_spec(true) - self.ids.peer_opened_spec(true) + self.ids.peer_limit_spec(false)
+            - self.ids.peer_opened_spec(false)) as nat;
+        assert(n * c_open1() <= (max_entries() + 1) * c_open1()) by (nonlinear_arith)
+            requires
+                n <= max_entries() + 1,
+        ;
+    }
+
+    /// Opening one peer stream lowers `open_debt` by `c_open1()`.
+    proof fn lemma_open_debt_step(s0: Streams, s1: Streams, b: bool)
+        requires
+            s0.wf(),
+            s1.wf(),
+            forall|x: bool| #[trigger] s1.ids.peer_credit_spec(x) == s0.ids.peer_credit_spec(x),
+            s1.ids.peer_opened_spec(b) == s0.ids.peer_opened_spec(b) + 1,
+            s1.ids.peer_opened_spec(!b) == s0.ids.peer_opened_spec(!b),
+        ensures
+            s0.open_debt() == s1.open_debt() + c_open1(),
+    {
+        reveal(wf_limits);
+        s0.ids.lemma_wf();
+        s1.ids.lemma_wf();
+        assert(s1.ids.peer_credit_spec(b) == s0.ids.peer_credit_spec(b));
+        assert(s1.ids.peer_credit_spec(!b) == s0.ids.peer_credit_spec(!b));
+        let n = (s1.ids.peer_limit_spec(true) - s1.ids.peer_opened_spec(true) + s1.ids.peer_limit_spec(false)
+            - s1.ids.peer_opened_spec(false)) as nat;
+        assert((n + 1) * c_open1() == n * c_open1() + c_open1()) by (nonlinear_arith);
+    }
+}
+
+/// The peer streams opened, both directions, are as they were.
+pub(super) closed spec fn opened_kept(s0: Streams, s1: Streams) -> bool {
+    &&& s1.ids.peer_opened_spec(true) == s0.ids.peer_opened_spec(true)
+    &&& s1.ids.peer_opened_spec(false) == s0.ids.peer_opened_spec(false)
+}
+
 /// The budget left for one more insert in `open_to_b`: at most `max_entries()` inserts are charged before it.
 proof fn lemma_open_room(b0: nat, b1: nat, n0: nat, n1: nat)
     requires
@@ -3121,7 +3193,7 @@ proof fn lemma_entries_bound(st: Streams)
     }
     lemma_sum7_le(s, st.ids.local_uni_spec().used_spec() as nat);
     assert(st.live_peer_streams(true) <= MAX_LOCAL_STREAMS);
-    assert(st.live_peer_streams(false) <= MAX_LOCAL_STREAMS);
+    assert(st.live_peer_streams(false) <= MAX_LOCAL_UNI);
 }
 
 /// Entry `i` of `t1` with its sending part's slot reaped (`ne`, all but the slot as before): the entry invariants
@@ -3916,8 +3988,21 @@ fn feed_recv(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEvent
     ensures
         fed(*old(rs), *final(rs), f@, room, old(ev)@, final(ev)@, r.0),
         r.1@ <= c_feed(f@),
+        // Rule 5: `on_data`'s errors, or `on_reset`'s, a RESET_STREAM judged as a FIN at its Final Size (RFC 9000 §4.5).
+        r.0 matches Err(c) ==> recv_allowed_err(
+            old(rs).window_spec(),
+            old(rs).trace(),
+            frame_end(f@),
+            0,
+            frame_final(f@),
+            room as nat,
+            c,
+        ),
 {
     proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+    proof {
+        reveal(recv_allowed_err);
+    }
     let ghost r0 = *rs;
     let ghost mut work: nat = 0;
     match f {
@@ -6821,8 +6906,21 @@ fn feed_recv_b(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEve
     ensures
         fed(*old(rs), *final(rs), f@, room, old(ev)@, final(ev)@, r),
         old(bud).n() - final(bud).n() <= c_feed(f@),
+        // Rule 5: `on_data`'s errors, or `on_reset`'s, a RESET_STREAM judged as a FIN at its Final Size (RFC 9000 §4.5).
+        r matches Err(c) ==> recv_allowed_err(
+            old(rs).window_spec(),
+            old(rs).trace(),
+            frame_end(f@),
+            0,
+            frame_final(f@),
+            room as nat,
+            c,
+        ),
 {
     proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+    proof {
+        reveal(recv_allowed_err);
+    }
     let ghost r0 = *rs;
     match f {
         Frame::Stream { .. } => {

@@ -306,3 +306,32 @@ pub mod uni_tok;
 //= reason=Binds the authors of extensions: we define and use none.
 //# If a setting is used for extension negotiation, the default value MUST be defined in such a fashion that the
 //# extension is disabled if the setting is omitted.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-10.6
+//= type=exception
+//= reason=Vacuous: content is never compressed (`body_frames` sends it unchanged), and our QPACK encoder has no dynamic table, so no compression context holds data of any source.
+//# Implementations communicating on a secure channel MUST NOT compress content that includes both confidential
+//# and attacker-controlled data unless separate compression contexts are used for each source of data.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-10.6
+//= type=exception
+//= reason=Vacuous: content is never compressed (`body_frames` sends it unchanged), and our QPACK encoder has no dynamic table, so no compression context holds data of any source.
+//# Compression MUST NOT be used if the source of data cannot be reliably determined.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.3.1
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# If the scheme does not have a mandatory authority component and none is provided in the request target, the
+//# request MUST NOT contain the :authority pseudo-header or Host header fields.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.5
+//= type=exception
+//= reason=Client-only: this endpoint is a server.
+//# If a PUSH_PROMISE frame is received on the control stream, the client MUST respond with a connection error
+//# of type H3_FRAME_UNEXPECTED.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
+//= type=exception
+//= reason=Vacuous: a server initiates no request, and server push is declined: h3 writes only on its control stream and on streams the client opened.
+//# Endpoints MUST NOT initiate new requests or promise new pushes on the connection after receipt of a GOAWAY
+//# frame from the peer.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
+//= type=exception
+//= reason=Vacuous: the one unidirectional stream we open is the control stream (`h3_writes_only`, stream 3); no QPACK or extension stream is opened.
+//# However, stream types that could modify the state or semantics of existing protocol components, including
+//# QPACK or other extensions, MUST NOT be sent until the peer is known to support them.

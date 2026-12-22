@@ -1,0 +1,13 @@
+diff --git a/crates/tls/src/ext.rs b/crates/tls/src/ext.rs
+index 3c3115f0..66b3020a 100644
+--- a/crates/tls/src/ext.rs
++++ b/crates/tls/src/ext.rs
+@@ -122,7 +122,7 @@ pub open spec fn rfc_ch_ext_check(s: Seq<SpecExt>) -> Result<(), u64> {
+ /// Rule 5: a ClientHello's extension block is refused only with the alert `rfc_ch_ext_check` gives it (RFC 8446 §4.2,
+ /// §4.2.11).
+ pub open spec fn allowed_ch_ext_err(s: Seq<SpecExt>, e: u64) -> bool {
+-    rfc_ch_ext_check(s) == Err::<(), u64>(e)
++    rfc_ch_ext_check(s) == Err::<(), u64>(e) || e == ALERT_ILLEGAL_PARAMETER
+ }
+ 
+ /// `allowed_ch_ext_err` is not vacuous: a block of one extension, not oid_filters, is never refused.

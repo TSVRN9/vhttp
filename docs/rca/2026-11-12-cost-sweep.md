@@ -199,3 +199,21 @@ slack between a connection call's stated cost and its share (`units_g::costs::SH
 | S9 | no change | one `Box<[u8; MAX_RECV]>` made at boot, moved by pointer each turn |
 
 §F's comment server/src/lib.rs:200 went with the crate.
+
+## Status of the QUIC rows Q9-Q27 (cl-costroots, 2026-12-22)
+
+Judged at today's code. "Constant, not ticked" means that a fixed capacity bounds the work, but no fn returns or
+charges it, so nothing would show a second pass. T7, T8 and T11 (tls event and outbound builders) are not judged here.
+
+| row | status | evidence |
+|---|---|---|
+| Q9, Q10 | no shift and no rebuild left | `h3s_queue::PendQ`: a ring at a fixed capacity; removal moves the back entry into the hole. Constant, not ticked: `find`, `bytes` |
+| Q13, Q14 | closed by cl-costcid | one unit a table entry read, compared or moved, ticked in the loops, whose invariants are exact (a deleted tick fails Verus). `SmallQ::insert`, `remove`, `drop_front`: exact. `LocalCids::on_retire` at most `c_lc_retire()` = 42, `issue` 19, `PeerCids::on_new_cid` at most `c_pc_new()` = 65, `retire_acked` and `retire_lost` 33. The walks after them: `rewrite_stale`, `assign_owed`, `repair_pairs`, `cur_taken`, `issue_cids`, one unit a path and their callees' (`conn/cids.rs`). Charged at `on_frame_b` (`c_frame`: `c_new_cid()`, `c_retire_cid()`), the gate and the record (`c_gate`, `c_record`), `on_handshake_complete` (`c_complete()`), `on_timeout` (`c_timeout()`), the transmit's CID frames (`c_tx_fr`) and the ACK and loss of a CID frame (within `c_ack_part()`). `c_unit()` and every `x_*` bound are as they were. Not in it: the path table's own lookups (Q18's row); the reset-token walks (`used_tokens`, `matches_reset`, `has_token`, `push_removes`, `push_adds`), under Q26, Q27 |
+| Q15 | closed by cl-costroots | `RecvPns::is_duplicate` at most `c_rp_dup()` = 32 units, `RecvPns::on_packet_b` at most `c_rp_add()` = 65 (the walk, and the pairs shifted), ticked in the loops, both in `rx_cost::c_plain`. The packet's scans of its frames were not charged either: `scan_frames_b`, one unit a frame, run twice |
+| Q17, Q18 | open: constant, not ticked | `path.rs`: `SmallQ`s at `MAX_PATHS` and `MAX_RESPONSES`; `Connection::on_path_frame` takes no Budget |
+| Q19 | open for the deletion only | `route::CidTable` still shifts and rebuilds, but outside `quic::route` only `crates/quic/tests/route.rs` uses it; the shipped table is `route/table.rs`, on the Budget |
+| Q20 | closed (scaffold QS-1) | the row's own text |
+| Q11, Q12, Q16, Q21-Q27 | not judged | |
+
+A close (`close_internal`, `close_on_error`) and an error header's own frames (`count_challenges`; the opening hands
+none) stay outside `c_dgram`, as `close_on_error`'s comment says.
