@@ -209,7 +209,7 @@ shipped() {
 # `verus-args` line into a new file of <out> (CT_VARGS). <out> is emptied and the comma-separated <packages> are cleaned
 # in <target dir> first: cargo runs no rustc for a fresh unit, so without the clean a member would leave no record. The
 # wrapper resolves as in `shipped`. cargo's output goes to <out>.log; fails if no record was written. Its variables are vr_*.
-# What it records is not proved: no claim rests on it (TRUSTED.md, "No script is part of the guarantee").
+# The trust in what it records: TRUSTED.md row "E9's Verus-configuration record".
 vrun() {
     [ $# -ge 6 ] || fail "vrun: usage: vrun DRIVER_DIR OUT TARGET_DIR PACKAGES CARGO_ARGS DIR.."
     vr_dir=$1 vr_out=$2 vr_td=$3 vr_pk=$4 vr_args=$5
