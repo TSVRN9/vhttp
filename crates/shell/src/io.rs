@@ -15,13 +15,51 @@ use crate::theorem::{Addr, MAX_RECV};
 use quic::conn::RAND_LEN;
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::SpecRand;
-use tls::codes::TLS_RAND_LEN;
+use crate::theorem::{DRAW_K, SPARE_OFF};
+use byteq::wipe::*;
 
 verus! {
 
-/// The bytes one `random` call fills: the three connection pools and the TLS random of `quictls`' `Rand`, then
-/// `DRAW_K` 8-byte spares a unit redraws colliding CID ranges from (SCT-R10).
-pub const RAND_POOL: usize = crate::theorem::SPARE_OFF + 8 * crate::theorem::DRAW_K;
+/// The bytes one `random` call fills with bytes that go out in the clear or name what does: the three connection pools
+/// and the ServerHello random of `quictls`' `Rand`, then `DRAW_K` 8-byte spares a unit redraws colliding CID ranges from
+/// (SCT-R10).
+pub const OPEN_LEN: usize = SPARE_OFF + 8 * DRAW_K;
+
+/// The bytes one `random` call fills with secrets: the ECDHE scalar and the signature's salt; at boot, the keys.
+pub const SEC_LEN: usize = 64;
+
+pub const RAND_POOL: usize = OPEN_LEN + SEC_LEN;
+
+/// One pool of random bytes, public and secret ones apart: two arrays filled by two draws, so that what the kernel is
+/// asked for tells which bytes must stay secret (`ctmir::leak_xd::x_secrets`).
+pub struct Pool {
+    pub open: [u8; OPEN_LEN],
+    pub sec: [u8; SEC_LEN],
+}
+
+impl View for Pool {
+    type V = Seq<u8>;
+
+    open spec fn view(&self) -> Seq<u8> {
+        self.open@ + self.sec@
+    }
+}
+
+impl Pool {
+    pub fn zero() -> (r: Self) {
+        Pool { open: [0; OPEN_LEN], sec: [0; SEC_LEN] }
+    }
+
+    /// Zeroed when the turn is done with it (tr-43).
+    pub fn wipe(&mut self)
+        ensures
+            final(self)@ == zeroed(RAND_POOL as nat),
+    {
+        wipe515(&mut self.open);
+        wipe64(&mut self.sec);
+        assert(self@ =~= zeroed(RAND_POOL as nat));
+    }
+}
 
 /// The same process behind it, and a stop once asked for stays so.
 pub open spec fn kept<I: Io>(a: I, b: I) -> bool {
@@ -68,7 +106,7 @@ pub trait Io {
     ;
 
     /// Fresh random bytes; any bytes are accepted (§5.5).
-    fn random(&mut self, out: &mut [u8; RAND_POOL])
+    fn random(&mut self, out: &mut Pool)
         ensures
             final(self).origin() == old(self).origin(),
             old(self).asked() ==> final(self).asked(),
@@ -103,13 +141,13 @@ pub trait Io {
 }
 
 /// The pool `random` filled, split the way `quictls::glue::Rand` is (today's `crates/server` layout): the
-/// connection's, the refeed's, the completion's, then TLS's.
+/// connection's, the refeed's, the completion's, then TLS's: its ServerHello random, and the secret bytes.
 pub open spec fn rand_of(p: Seq<u8>) -> SpecRand {
     SpecRand {
         conn: p.subrange(0, RAND_LEN as int),
         refeed: p.subrange(RAND_LEN as int, 2 * RAND_LEN as int),
         complete: p.subrange(2 * RAND_LEN as int, 3 * RAND_LEN as int),
-        tls: p.subrange(3 * RAND_LEN as int, 3 * RAND_LEN as int + TLS_RAND_LEN as int),
+        tls: p.subrange(3 * RAND_LEN as int, SPARE_OFF as int) + p.subrange(OPEN_LEN as int, RAND_POOL as int),
     }
 }
 

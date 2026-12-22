@@ -4,7 +4,7 @@
 use byteq::wipe::*;
 use vstd::prelude::*;
 
-use crate::io::{Io, RAND_POOL};
+use crate::io::{Io, Pool, OPEN_LEN, SEC_LEN};
 use crate::server::{Server, ServerConfig};
 use crate::sockaddr::*;
 use crate::sys::*;
@@ -22,7 +22,7 @@ use crate::units_g::qsg_needs::ShippedUnits;
 use byteq::budget::mint;
 use loader::load::args::args;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use loader::load::args::{lemma_args_in, spec_args};
+use loader::load::args::{files_of, lemma_args_in, spec_args};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use loader::load::{allowed_load_err, config_of, spec_listen, tot};
 use loader::load::{listen, LoadErr};
@@ -124,18 +124,6 @@ pub open spec fn signal_calls(fd: i32, acts: (u64, u64)) -> Seq<Call> {
     ]
 }
 
-/// The files as the loader takes them: one for each argument, empty but for the two the arguments name.
-pub open spec fn files_ok(argv: Strs, files: Strs, cert: Strs, key: Strs) -> bool {
-    &&& files.len() == argv.len()
-    &&& spec_args(argv) matches Some(a) && forall|i: int| 0 <= i < files.len() ==> #[trigger] files[i] == if i == a.cert {
-        joined(cert)
-    } else if i == a.key {
-        joined(key)
-    } else {
-        Seq::empty()
-    }
-}
-
 /// **What a start-up that serves did**: the certificate file read whole, then the key file, then the socket at the
 /// address the arguments name, then the stop signals, and no other call. So the two files are all it opens, the DF bit is asked for on every
 /// path (RFC 9000 §14), and no option asks the kernel for ICMP errors.
@@ -156,7 +144,7 @@ pub open spec fn started_by(
     key: Strs,
     acts: (u64, u64),
 ) -> bool {
-    &&& files_ok(argv, files, cert, key)
+    &&& files == files_of(argv, joined(cert), joined(key))
     &&& spec_args(argv) matches Some(a) && spec_listen(argv, a) matches Some(at) && calls == file_calls(argv[a.cert], cfd, cert)
         + file_calls(argv[a.key], kfd, key) + socket_calls(sock, at) + signal_calls(sig, acts)
 }
@@ -190,6 +178,23 @@ pub proof fn lemma_turned_push(a: Seq<Call>, b: Seq<Call>, sock: i32, c: Call)
     ensures
         turned(a, b.push(c), sock),
 {
+}
+
+pub proof fn lemma_turned_trans(a: Seq<Call>, b: Seq<Call>, c: Seq<Call>, sock: i32)
+    requires
+        turned(a, b, sock),
+        turned(b, c, sock),
+    ensures
+        turned(a, c, sock),
+{
+    assert forall|i: int| 0 <= i < a.len() implies #[trigger] c[i] == a[i] by {
+        assert(c[i] == b[i]);
+    }
+    assert forall|i: int| a.len() <= i < c.len() implies turn_call(#[trigger] c[i], sock) by {
+        if i < b.len() {
+            assert(c[i] == b[i]);
+        }
+    }
 }
 
 pub proof fn lemma_turned_refl(a: Seq<Call>, sock: i32)
@@ -430,6 +435,17 @@ pub proof fn lemma_allowed_start_err_rejects(argv: Strs, calls: Seq<Call>)
 // =====================================================================================================================
 // Start-up
 // =====================================================================================================================
+
+/// `read_file` of the key file. What the reads made in here return is secret: the policy of `ctmir::leak_xd::x_secrets`
+/// names this fn.
+fn read_key<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Option<i64>>, Ghost<(i32, Strs)>))
+    ensures
+        r.0 matches Ok(b) ==> b@ == joined(r.1@.1) && final(h).log() == old(h).log() + file_calls(path@, r.1@.0, r.1@.1),
+        r.0 matches Err(e) ==> old(h).log().len() <= final(h).log().len() && final(h).log().take(old(h).log().len() as int)
+            == old(h).log() && allowed_file_err(path@, final(h).log().skip(old(h).log().len() as int), e),
+{
+    read_file(h, path)
+}
 
 /// The whole file at `path`: exactly the bytes the reads returned up to the one that returned none.
 fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Option<i64>>, Ghost<(i32, Strs)>))
@@ -688,11 +704,11 @@ proof fn lemma_prefix(l0: Seq<Call>, f: Seq<Call>, l: Seq<Call>)
     assert(l.skip(l0.len() as int).skip(f.len() as int) =~= l.skip((l0.len() + f.len()) as int));
 }
 
-/// Reads the two files the arguments name and makes the socket (`started`): the files, one per argument, the
-/// socket, the signals' descriptor, and the calls made.
-pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec<u8>>, i32, i32, Ghost<Seq<Call>>), Refusal>)
+/// Reads the two files the arguments name and makes the socket (`started`): the certificate file, the key file,
+/// the socket, the signals' descriptor, and the calls made.
+pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<u8>, Vec<u8>, i32, i32, Ghost<Seq<Call>>), Refusal>)
     ensures
-        r matches Ok(x) ==> final(h).log() == old(h).log() + x.3@ && started(strs(argv@), strs(x.0@), x.1, x.2, x.3@),
+        r matches Ok(x) ==> final(h).log() == old(h).log() + x.4@ && started(strs(argv@), files_of(strs(argv@), x.0@, x.1@), x.2, x.3, x.4@),
         r matches Err(e) ==> old(h).log().len() <= final(h).log().len() && final(h).log().take(old(h).log().len() as int)
             == old(h).log() && allowed_start_err(
             strs(argv@),
@@ -715,7 +731,6 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
             return Err(Refusal::Load(LoadErr::Address));
         },
     };
-    let n = argv.len();
     proof {
         lemma_args_in(sa);
     }
@@ -731,7 +746,7 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
         },
     };
     let ghost l1 = h.log();
-    let (key, Ghost(kg)) = read_file(h, &argv[a.key]);
+    let (key, Ghost(kg)) = read_key(h, &argv[a.key]);
     let key = match key {
         Ok(b) => b,
         Err(r) => {
@@ -780,54 +795,18 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
             return Err(e);
         },
     };
-    let ghost (cb, kb) = (cert@, key@);
-    let mut cert = Some(cert);
-    let mut key = Some(key);
-    let mut files: Vec<Vec<u8>> = Vec::with_capacity(n);
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            i <= n,
-            files@.len() == i,
-            i <= a.cert ==> (cert matches Some(b) && b@ == cb),
-            i <= a.key ==> (key matches Some(b) && b@ == kb),
-            forall|j: int| 0 <= j < i ==> (#[trigger] files@[j])@ == if j == a.cert {
-                cb
-            } else if j == a.key {
-                kb
-            } else {
-                Seq::<u8>::empty()
-            },
-        decreases n - i,
-    {
-        let f = if i == a.cert {
-            cert.take()
-        } else if i == a.key {
-            key.take()
-        } else {
-            None
-        };
-        files.push(
-            match f {
-                Some(b) => b,
-                None => Vec::new(),
-            },
-        );
-        i += 1;
-    }
     let ghost calls = file_calls(argv@[a.cert as int]@, cg.0, cg.1) + file_calls(argv@[a.key as int]@, kg.0, kg.1) + socket_calls(
         sock,
         at,
     ) + signal_calls(sig, acts);
     proof {
         assert(h.log() =~= l0 + calls);
-        assert(files_ok(sa, strs(files@), cg.1, kg.1));
         assert(sa[a@.cert] == argv@[a.cert as int]@ && sa[a@.key] == argv@[a.key as int]@);
-        assert(started_by(sa, strs(files@), sock, sig, calls, cg.0, cg.1, kg.0, kg.1, acts));
-        assert(started(strs(argv@), strs(files@), sock, sig, calls));
+        assert(started_by(sa, files_of(sa, cert@, key@), sock, sig, calls, cg.0, cg.1, kg.0, kg.1, acts));
+        assert(started(sa, files_of(sa, cert@, key@), sock, sig, calls));
         assert(h.log() == old(h).log() + calls);
     }
-    Ok((files, sock, sig, Ghost(calls)))
+    Ok((cert, key, sock, sig, Ghost(calls)))
 }
 
 // =====================================================================================================================
@@ -960,6 +939,137 @@ proof fn lemma_waited_more(a: Seq<Call>, b: Seq<Call>, c: Seq<Call>, until: Opti
     if until is Some {
         assert(c[a.len() + 1int] == c.take(b.len() as int)[a.len() + 1int]);
     }
+}
+
+/// One draw of `RAND_CHUNK` bytes; without them the process ends.
+fn draw<S: Sys>(t: &mut Turns<S>, b: &mut [u8; RAND_CHUNK])
+    ensures
+        final(t).same(old(t)),
+        turned(old(t).log(), final(t).log(), old(t).sock()),
+        final(t).log() == random_calls(old(t).log(), seq![final(b)@]),
+        sends(final(t).log()) == sends(old(t).log()) && gets(final(t).log()) == gets(old(t).log()),
+{
+    broadcast use {group_wire, lemma_asked_more};
+
+    let ghost l1 = t.log();
+    let r = t.getrandom(b);
+    proof {
+        lemma_turned_refl(l1, t.sock());
+        lemma_turned_push(l1, l1, t.sock(), t.log().last());
+        lemma_sends_push(l1, t.log().last());
+        lemma_gets_push(l1, t.log().last());
+        assert(random_calls(l1, seq![b@]) =~= l1.push(Call::Random { got: b@ }));
+    }
+    if r != RAND_CHUNK as i64 {
+        t.write(b"server: getrandom failed\n");
+        t.stop_failed();
+    }
+}
+
+/// The pool's public bytes: connection ids and their reset tokens, path challenges, the ServerHello random.
+fn draw_open<S: Sys>(t: &mut Turns<S>, out: &mut [u8; OPEN_LEN]) -> (g: Ghost<Strs>)
+    ensures
+        final(t).same(old(t)),
+        turned(old(t).log(), final(t).log(), old(t).sock()),
+        final(t).log() == random_calls(old(t).log(), g@),
+        sends(final(t).log()) == sends(old(t).log()) && gets(final(t).log()) == gets(old(t).log()),
+        g@.len() == DRAWS_OPEN,
+        forall|i: int| 0 <= i < g@.len() ==> (#[trigger] g@[i]).len() == RAND_CHUNK,
+        final(out)@ == joined(g@).take(OPEN_LEN as int),
+{
+    broadcast use {group_wire, lemma_asked_more};
+
+    let ghost l0 = t.log();
+    let ghost sock = t.sock();
+    let ghost mut got: Strs = Seq::empty();
+    proof {
+        lemma_turned_refl(l0, sock);
+        assert(random_calls(l0, got) =~= l0);
+    }
+    let mut at: usize = 0;
+    while at < OPEN_LEN
+        invariant
+            at <= OPEN_LEN,
+            t.sock() == sock && t.same(old(t)),
+            turned(l0, t.log(), sock),
+            t.log() == random_calls(l0, got),
+            sends(t.log()) == sends(l0) && gets(t.log()) == gets(l0),
+            joined(got).len() >= at,
+            at < OPEN_LEN ==> joined(got).len() == at,
+            joined(got).len() == got.len() * RAND_CHUNK,
+            got.len() > 0 ==> (got.len() - 1) * RAND_CHUNK < OPEN_LEN,
+            forall|i: int| 0 <= i < got.len() ==> (#[trigger] got[i]).len() == RAND_CHUNK,
+            out@.take(at as int) == joined(got).take(at as int),
+        decreases OPEN_LEN - at,
+    {
+        let mut b = [0u8; RAND_CHUNK];
+        let ghost l1 = t.log();
+        draw(t, &mut b);
+        let ghost at0 = at;
+        let ghost j0 = joined(got);
+        proof {
+            assert(random_calls(random_calls(l0, got), seq![b@]) =~= random_calls(l0, got.push(b@)));
+            lemma_turned_trans(l0, l1, t.log(), sock);
+            let g0 = got;
+            got = got.push(b@);
+            assert(got.last() == b@);
+            assert(got.drop_last() =~= g0);
+            assert(joined(got) =~= j0 + b@);
+        }
+        let mut j: usize = 0;
+        while j < RAND_CHUNK && at < OPEN_LEN
+            invariant
+                j <= RAND_CHUNK,
+                at0 < OPEN_LEN,
+                at0 + j == at <= OPEN_LEN,
+                j0.len() == at0,
+                out@.take(at as int) == (j0 + b@).take(at as int),
+            decreases RAND_CHUNK - j,
+        {
+            out[at] = b[j];
+            assert(out@.take(at + 1) =~= out@.take(at as int).push(b@[j as int]));
+            assert((j0 + b@).take(at + 1) =~= (j0 + b@).take(at as int).push(b@[j as int]));
+            at += 1;
+            j += 1;
+        }
+        // `out` holds them now (tr-43)
+        wipe256(&mut b);
+        assert(b@ == zeroed(256));
+    }
+    assert(out@ =~= out@.take(OPEN_LEN as int));
+    Ghost(got)
+}
+
+/// The pool's secret bytes. What the kernel returns in here is secret: the policy of `ctmir::leak_xd::x_secrets` names
+/// this fn.
+fn draw_secret<S: Sys>(t: &mut Turns<S>, out: &mut [u8; SEC_LEN]) -> (g: Ghost<Seq<u8>>)
+    ensures
+        final(t).same(old(t)),
+        turned(old(t).log(), final(t).log(), old(t).sock()),
+        final(t).log() == random_calls(old(t).log(), seq![g@]),
+        sends(final(t).log()) == sends(old(t).log()) && gets(final(t).log()) == gets(old(t).log()),
+        g@.len() == RAND_CHUNK,
+        final(out)@ == g@.take(SEC_LEN as int),
+{
+    let mut b = [0u8; RAND_CHUNK];
+    draw(t, &mut b);
+    let ghost g = b@;
+    let mut j: usize = 0;
+    while j < SEC_LEN
+        invariant
+            j <= SEC_LEN,
+            b@ == g,
+            forall|k: int| 0 <= k < j ==> out@[k] == g[k],
+        decreases SEC_LEN - j,
+    {
+        out[j] = b[j];
+        j += 1;
+    }
+    assert(out@ =~= g.take(SEC_LEN as int));
+    // `out` holds them now (tr-43)
+    wipe256(&mut b);
+    assert(b@ == zeroed(256));
+    Ghost(g)
 }
 
 impl<S: Sys> Io for Host<S> {
@@ -1095,87 +1205,31 @@ impl<S: Sys> Io for Host<S> {
         micros_x(s, ns)
     }
 
-    /// The pool, `RAND_CHUNK` bytes a call. There is no fallback: without fresh bytes the process ends.
-    fn random(&mut self, out: &mut [u8; RAND_POOL])
+    /// The pool: its public bytes, then its secret ones, `RAND_CHUNK` bytes a call. There is no fallback: without fresh
+    /// bytes the process ends.
+    fn random(&mut self, out: &mut Pool)
         ensures
             final(self).t.same(&old(self).t),
             turned(old(self).t.log(), final(self).t.log(), old(self).t.sock()),
             // the pool is the kernel's bytes, each used once
             exists|got: Strs| #[trigger]
-                random_calls(old(self).t.log(), got) == final(self).t.log() && joined(got).len() >= RAND_POOL && final(out)@
-                    == joined(got).take(RAND_POOL as int),
+                random_calls(old(self).t.log(), got) == final(self).t.log() && got.len() == DRAWS && (forall|i: int|
+                    0 <= i < got.len() ==> (#[trigger] got[i]).len() == RAND_CHUNK) && final(out)@ == pool_of(got),
             final(self).until == old(self).until,
     {
         broadcast use {group_wire, lemma_asked_more};
 
         let ghost l0 = self.t.log();
         let ghost sock = self.t.sock();
-        let ghost mut got: Strs = Seq::empty();
+        let Ghost(g0) = draw_open(&mut self.t, &mut out.open);
+        let ghost l1 = self.t.log();
+        let Ghost(g1) = draw_secret(&mut self.t, &mut out.sec);
         proof {
-            lemma_turned_refl(l0, sock);
-        }
-        let mut at: usize = 0;
-        while at < RAND_POOL
-            invariant
-                at <= RAND_POOL,
-                self.t.sock() == sock && self.t.same(&old(self).t),
-                self.until == old(self).until,
-                turned(l0, self.t.log(), sock),
-                self.t.log() == random_calls(l0, got),
-                sends(self.t.log()) == sends(l0) && gets(self.t.log()) == gets(l0),
-                joined(got).len() >= at,
-                at < RAND_POOL ==> joined(got).len() == at,
-                joined(got).len() == got.len() * RAND_CHUNK,
-                got.len() > 0 ==> (got.len() - 1) * RAND_CHUNK < RAND_POOL,
-                out@.take(at as int) == joined(got).take(at as int),
-            decreases RAND_POOL - at,
-        {
-            let mut b = [0u8; RAND_CHUNK];
-            let ghost l1 = self.t.log();
-            let r = self.t.getrandom(&mut b);
-            proof {
-                lemma_turned_push(l0, l1, sock, self.t.log().last());
-                lemma_sends_push(l1, self.t.log().last());
-                lemma_gets_push(l1, self.t.log().last());
-            }
-            if r != RAND_CHUNK as i64 {
-                self.t.write(b"server: getrandom failed\n");
-                self.t.stop_failed();
-            }
-            let ghost at0 = at;
-            let ghost j0 = joined(got);
-            proof {
-                assert(random_calls(l0, got).push(Call::Random { got: b@ }) =~= random_calls(l0, got.push(b@)));
-                let g0 = got;
-                got = got.push(b@);
-                assert(got.last() == b@);
-                assert(got.drop_last() =~= g0);
-                assert(joined(got) =~= j0 + b@);
-            }
-            let mut j: usize = 0;
-            while j < RAND_CHUNK && at < RAND_POOL
-                invariant
-                    j <= RAND_CHUNK,
-                    at0 < RAND_POOL,
-                    at0 + j == at <= RAND_POOL,
-                    j0.len() == at0,
-                    out@.take(at as int) == (j0 + b@).take(at as int),
-                decreases RAND_CHUNK - j,
-            {
-                out[at] = b[j];
-                assert(out@.take(at + 1) =~= out@.take(at as int).push(b@[j as int]));
-                assert((j0 + b@).take(at + 1) =~= (j0 + b@).take(at as int).push(b@[j as int]));
-                at += 1;
-                j += 1;
-            }
-            // `out` holds them now (tr-43)
-            wipe256(&mut b);
-            assert(b@ == zeroed(256));
-        }
-        proof {
-            assert(got.len() == DRAWS);
+            let got = g0.push(g1);
+            assert(got.drop_last() =~= g0);
+            assert(random_calls(l1, seq![g1]) =~= random_calls(l0, got));
+            lemma_turned_trans(l0, l1, self.t.log(), sock);
             lemma_pools_drawn(l0, got);
-            assert(out@ =~= out@.take(RAND_POOL as int));
         }
     }
 
@@ -1346,7 +1400,7 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
     proof {
         assert(l0 =~= seq![Call::Args(sa)]);
     }
-    let (mut files, sock, sig, Ghost(calls)) = match start(&mut h, &argv) {
+    let (cert, mut key, sock, sig, Ghost(calls)) = match start(&mut h, &argv) {
         Ok(x) => x,
         Err(e) => {
             let ghost l1 = h.log();
@@ -1360,7 +1414,7 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
             return (1, Ghost(l));
         },
     };
-    let ghost b = Began { argv: sa, files: strs(files@), calls, loaded: false };
+    let ghost b = Began { argv: sa, files: files_of(sa, cert@, key@), calls, loaded: false };
     proof {
         assert(h.log() =~= b.log());
         assert(b.ok(sock, sig));
@@ -1368,9 +1422,9 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
     }
     let mut io = Host { t: Turns::begin(h, sock, sig, Ghost(b)), until: None };
     let mut cfg: Option<ServerConfig> = None;
-    let booted = Server::<ShippedUnits<'_>>::boot(argv.as_slice(), files.as_slice(), true, &mut io, &mut cfg);
+    let booted = Server::<ShippedUnits<'_>>::boot(argv.as_slice(), cert.as_slice(), key.as_slice(), true, &mut io, &mut cfg);
     // the key file's octets are done with (tr-43): the configuration has its own key
-    let _ = loader::load::forget_files(&mut files);
+    let _ = loader::load::pem::forget(&mut key);
     let ghost (sock, sig) = (io.t.sock(), io.t.sig());
     let _ = io.t.history();
     match booted {

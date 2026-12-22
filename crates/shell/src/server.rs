@@ -13,9 +13,9 @@ use vstd::slice::slice_subrange;
 use crate::compose::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::io::rand_of;
-use crate::io::{Io, RAND_POOL};
+use crate::io::{Io, Pool, OPEN_LEN, RAND_POOL};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use loader::load::{allowed_load_err, config_of};
+use loader::load::{allowed_load_err, args::files_of, config_of};
 use loader::load::LoadErr;
 #[allow(unused_imports)]
 use crate::theorem::*;
@@ -126,7 +126,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     }
 
     /// Builds the server from the operator's bytes and the result of the adapter's DF request (§5.5 item 4), then draws
-    /// a random pool whose first 16 bytes key the route table's reset-token index (design §9.4, fill QR-2) and whose next
+    /// a random pool whose first 16 secret bytes key the route table's reset-token index (design §9.4, fill QR-2) and whose next
     /// 32 are the Retry token key (`initial_ok`). The history records both:
     /// `[Start { cfg }, DfRequested { ok: true }, Rand { bytes }]`, a history `server_ok` holds of.
     ///
@@ -141,7 +141,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     //# prevent fragmentation on the path.
     pub fn boot<I: Io>(
         args: &[Vec<u8>],
-        files: &[Vec<u8>],
+        cert: &[u8],
+        key: &[u8],
         df: bool,
         io: &mut I,
         cfg: &'a mut Option<ServerConfig>,
@@ -150,7 +151,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r matches Ok(s) ==> {
                 &&& exists|p: Seq<u8>|
                     s.hist() == seq![Ev::Start { cfg: s.cfg_spec() }, Ev::DfRequested { ok: true }, Ev::Rand { bytes: p }]
-                        && s.cfg_spec().retry_key == p.subrange(16, 48)
+                        && s.cfg_spec().retry_key == p.subrange(OPEN_LEN + 16, OPEN_LEN + 48)
                 &&& server_ok(s.hist(), s.cfg_spec())
                 &&& s.mem_len() <= MEM_TOTAL()
                 &&& mem_shipped(s.view(), s.mem_len())
@@ -158,13 +159,13 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 &&& timers_armed(s.view())
                 &&& s.cfg_spec().chains == config_of(
                     args@.map_values(|v: Vec<u8>| v@),
-                    files@.map_values(|v: Vec<u8>| v@),
+                    files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@),
                 )->Some_0.chains
             },
             // it runs exactly when the loader takes the bytes; a refusal is the loader's, with its reason, or is for the DF bit
-            r is Ok ==> df && config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is Some,
+            r is Ok ==> df && config_of(args@.map_values(|v: Vec<u8>| v@), files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@)) is Some,
             r matches Err(e) ==> match e {
-                Some(e) => allowed_load_err(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
+                Some(e) => allowed_load_err(args@.map_values(|v: Vec<u8>| v@), files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@), e),
                 None => !df,
             },
             // the process behind `io` is still the one that began
@@ -175,20 +176,20 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         if !df {
             return Err(None);
         }
-        let mut pool = [0u8; RAND_POOL];
+        let mut pool = Pool::zero();
         io.random(&mut pool);
-        let mut key: [u8; 16] = [
-            pool[0], pool[1], pool[2], pool[3], pool[4], pool[5], pool[6], pool[7],
-            pool[8], pool[9], pool[10], pool[11], pool[12], pool[13], pool[14], pool[15],
+        let mut sip: [u8; 16] = [
+            pool.sec[0], pool.sec[1], pool.sec[2], pool.sec[3], pool.sec[4], pool.sec[5], pool.sec[6], pool.sec[7],
+            pool.sec[8], pool.sec[9], pool.sec[10], pool.sec[11], pool.sec[12], pool.sec[13], pool.sec[14], pool.sec[15],
         ];
         let ghost pool0 = pool@;
         let mut rkey = retry_key_of(&pool);
-        let booted = U::boot(args, files, &key, &rkey, cfg);
+        let booted = U::boot(args, cert, key, &sip, &rkey, cfg);
         // the pool and the copies of the route and Retry keys are done with (tr-43)
-        wipe579(&mut pool);
-        wipe16(&mut key);
+        pool.wipe();
+        wipe16(&mut sip);
         wipe32(&mut rkey);
-        assert(pool@ == zeroed(579) && key@ == zeroed(16) && rkey@ == zeroed(32));
+        assert(pool@ == zeroed(RAND_POOL as nat) && sip@ == zeroed(16) && rkey@ == zeroed(32));
         match booted {
             Err(e) => Err(Some(e)),
             Ok(u) => {
@@ -284,8 +285,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             Tracked(&mut b),
         );
         // the turn's randomness is done with (tr-43)
-        wipe579(&mut pool);
-        assert(pool@ == zeroed(579));
+        pool.wipe();
+        assert(pool@ == zeroed(RAND_POOL as nat));
         let ghost v3 = u.view();
         let ghost b3 = b.n();
         proof {
@@ -469,23 +470,23 @@ impl<'a, U: Units<'a>> Server<'a, U> {
 
 }
 
-/// The Retry token key: bytes 16 to 47 of the pool drawn at boot.
-fn retry_key_of(pool: &[u8; RAND_POOL]) -> (k: [u8; 32])
+/// The Retry token key: bytes 16 to 47 of the secret part of the pool drawn at boot.
+fn retry_key_of(pool: &Pool) -> (k: [u8; 32])
     ensures
-        k@ == pool@.subrange(16, 48),
+        k@ == pool@.subrange(OPEN_LEN + 16, OPEN_LEN + 48),
 {
     let mut k = [0u8; 32];
     let mut i: usize = 0;
     while i < 32
         invariant
             i <= 32,
-            forall|j: int| 0 <= j < i ==> k@[j] == pool@[16 + j],
+            forall|j: int| 0 <= j < i ==> k@[j] == pool.sec@[16 + j],
         decreases 32 - i,
     {
-        k[i] = pool[16 + i];
+        k[i] = pool.sec[16 + i];
         i += 1;
     }
-    assert(k@ =~= pool@.subrange(16, 48));
+    assert(k@ =~= pool@.subrange(OPEN_LEN + 16, OPEN_LEN + 48));
     k
 }
 
@@ -640,7 +641,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
     io: &mut I,
     run: Ghost<Seq<SpecServer>>,
     units: Ghost<Seq<Unit>>,
-) -> (r: (u64, [u8; RAND_POOL], Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<Ev>, Ghost<Ev>))
+) -> (r: (u64, Pool, Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<Ev>, Ghost<Ev>))
     requires
         old(u).wf(),
         last_now == old(u).view().last_now,
@@ -681,7 +682,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
     proof {
         lemma_unit_preserves_observe(v0, run@, units@, e1, v1);
     }
-    let mut pool = [0u8; RAND_POOL];
+    let mut pool = Pool::zero();
     io.random(&mut pool);
     let ghost e2 = Ev::Rand { bytes: pool@ };
     u.record(Ghost(e2));
@@ -707,7 +708,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
 fn one_unit<'a, U: Units<'a>, I: Io>(
     u: &mut U,
     now: u64,
-    pool: &mut [u8; RAND_POOL],
+    pool: &mut Pool,
     rx: &[u8; MAX_RECV],
     held: Option<(usize, Addr)>,
     io: &mut I,

@@ -6,7 +6,7 @@ use vstd::prelude::*;
 #[allow(unused_imports)]
 use quic::conn::RAND_LEN;
 use quic::payload::PacketKind;
-use tls::codes::TLS_RAND_LEN;
+use tls::codes::TlsRand;
 use tls::flight::Level;
 
 verus! {
@@ -21,7 +21,7 @@ pub struct Rand {
     pub conn: [u8; RAND_LEN],
     pub refeed: [u8; RAND_LEN],
     pub complete: [u8; RAND_LEN],
-    pub tls: [u8; TLS_RAND_LEN],
+    pub tls: TlsRand,
 }
 
 /// Each call's randomness (the ECDHE scalar and the PSS salt among it) is zeroed when the call is done (tr-43).
@@ -33,9 +33,11 @@ impl Drop for Rand {
         wipe129(&mut self.conn);
         wipe129(&mut self.refeed);
         wipe129(&mut self.complete);
-        wipe96(&mut self.tls);
+        wipe32(&mut self.tls.hello);
+        wipe32(&mut self.tls.scalar);
+        wipe32(&mut self.tls.salt);
         assert(self.conn@ == zeroed(129) && self.refeed@ == zeroed(129) && self.complete@ == zeroed(129));
-        assert(self.tls@ == zeroed(96));
+        assert(self.tls@ =~= zeroed(96));
     }
 }
 

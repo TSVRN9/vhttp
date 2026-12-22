@@ -7,7 +7,7 @@ use vstd::prelude::*;
 use super::costs::x_rt;
 #[cfg(verus_keep_ghost)]
 use super::costs::lemma_route_size;
-use crate::io::RAND_POOL;
+use crate::io::{Pool, OPEN_LEN, RAND_POOL};
 #[allow(unused_imports)]
 use crate::theorem::*;
 use byteq::budget::Budget;
@@ -57,10 +57,10 @@ proof fn lemma_ranges_apart(i: int, j: int)
 }
 
 /// The 8 bytes at `x` and at `y` are equal.
-fn same8(p: &[u8; RAND_POOL], x: usize, y: usize) -> (r: bool)
+fn same8(p: &Pool, x: usize, y: usize) -> (r: bool)
     requires
-        x + 8 <= RAND_POOL,
-        y + 8 <= RAND_POOL,
+        x + 8 <= OPEN_LEN,
+        y + 8 <= OPEN_LEN,
     ensures
         r == (p@.subrange(x as int, x + 8) == p@.subrange(y as int, y + 8)),
 {
@@ -68,12 +68,12 @@ fn same8(p: &[u8; RAND_POOL], x: usize, y: usize) -> (r: bool)
     while m < 8
         invariant
             m <= 8,
-            x + 8 <= RAND_POOL,
-            y + 8 <= RAND_POOL,
+            x + 8 <= OPEN_LEN,
+            y + 8 <= OPEN_LEN,
             forall|k: int| #![trigger p@[x + k]] 0 <= k < m ==> p@[x + k] == p@[y + k],
         decreases 8 - m,
     {
-        if p[x + m] != p[y + m] {
+        if p.open[x + m] != p.open[y + m] {
             proof {
                 assert(p@.subrange(x as int, x + 8)[m as int] != p@.subrange(y as int, y + 8)[m as int]);
             }
@@ -91,9 +91,9 @@ fn same8(p: &[u8; RAND_POOL], x: usize, y: usize) -> (r: bool)
 }
 
 /// The 8 bytes at `x` are `od`.
-fn is_od(p: &[u8; RAND_POOL], x: usize, od: &Option<Vec<u8>>) -> (r: bool)
+fn is_od(p: &Pool, x: usize, od: &Option<Vec<u8>>) -> (r: bool)
     requires
-        x + 8 <= RAND_POOL,
+        x + 8 <= OPEN_LEN,
     ensures
         r == (od_view(*od) == Some(p@.subrange(x as int, x + 8))),
 {
@@ -110,13 +110,13 @@ fn is_od(p: &[u8; RAND_POOL], x: usize, od: &Option<Vec<u8>>) -> (r: bool)
             while m < 8
                 invariant
                     m <= 8,
-                    x + 8 <= RAND_POOL,
+                    x + 8 <= OPEN_LEN,
                     v@.len() == 8,
                     od_view(*od) == Some(v@),
                     forall|k: int| #![trigger v@[k]] 0 <= k < m ==> v@[k] == p@[x + k],
                 decreases 8 - m,
             {
-                if v[m] != p[x + m] {
+                if v[m] != p.open[x + m] {
                     proof {
                         assert(v@[m as int] != p@.subrange(x as int, x + 8)[m as int]);
                         assert(v@ != p@.subrange(x as int, x + 8));
@@ -139,9 +139,9 @@ fn is_od(p: &[u8; RAND_POOL], x: usize, od: &Option<Vec<u8>>) -> (r: bool)
 
 /// Whether the table holds key `k` (8 bytes at `x`): a lookup on a short header carrying it as its DCID
 /// (`rfc_header` at `LOCAL_CID_LEN`), which `route_spec` routes to `Existing` exactly when the key is present.
-fn in_table<R: RouteApi>(p: &[u8; RAND_POOL], x: usize, route: &R, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+fn in_table<R: RouteApi>(p: &Pool, x: usize, route: &R, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
     requires
-        x + 8 <= RAND_POOL,
+        x + 8 <= OPEN_LEN,
         route.wf(),
         old(b).n() >= x_rt(),
     ensures
@@ -154,13 +154,13 @@ fn in_table<R: RouteApi>(p: &[u8; RAND_POOL], x: usize, route: &R, Tracked(b): T
     while m < 8
         invariant
             m <= 8,
-            x + 8 <= RAND_POOL,
+            x + 8 <= OPEN_LEN,
             h@.len() == 21,
             h@[0] == 0x40u8,
             forall|k: int| #![trigger h@[1 + k]] 0 <= k < m ==> h@[1 + k] == p@[x + k],
         decreases 8 - m,
     {
-        h[1 + m] = p[x + m];
+        h[1 + m] = p.open[x + m];
         m += 1;
     }
     proof {
@@ -188,7 +188,7 @@ fn in_table<R: RouteApi>(p: &[u8; RAND_POOL], x: usize, route: &R, Tracked(b): T
 }
 
 /// Whether range `j` of `p` is fresh as it stands: new to the table, not `od`, unlike every earlier range.
-fn fresh_at<R: RouteApi>(p: &[u8; RAND_POOL], j: usize, route: &R, od: &Option<Vec<u8>>, Tracked(b): Tracked<
+fn fresh_at<R: RouteApi>(p: &Pool, j: usize, route: &R, od: &Option<Vec<u8>>, Tracked(b): Tracked<
     &mut Budget,
 >) -> (r: bool)
     requires
@@ -233,7 +233,7 @@ fn fresh_at<R: RouteApi>(p: &[u8; RAND_POOL], j: usize, route: &R, od: &Option<V
 }
 
 /// Copies spare `s` over range `j`.
-fn put_spare(p: &mut [u8; RAND_POOL], j: usize, s: usize)
+fn put_spare(p: &mut Pool, j: usize, s: usize)
     requires
         j < N_RANGES,
         s < DRAW_K,
@@ -253,14 +253,19 @@ fn put_spare(p: &mut [u8; RAND_POOL], j: usize, s: usize)
             x == range_off(j as int),
             x + 8 <= SPARE_OFF,
             y == SPARE_OFF + 8 * s,
-            y + 8 <= RAND_POOL,
+            y + 8 <= OPEN_LEN,
             p@.len() == RAND_POOL,
             p0.len() == RAND_POOL,
             forall|k: int| #![trigger p@[x + k]] 0 <= k < m ==> p@[x + k] == p0[y + k],
             forall|i: int| 0 <= i < RAND_POOL && !(x <= i < x + m) ==> p@[i] == p0[i],
         decreases 8 - m,
     {
-        p[x + m] = p[y + m];
+        let ghost q = p@;
+        assert(q[y + m] == p0[y + m] && p.open@[y + m] == q[y + m]);
+        p.open[x + m] = p.open[y + m];
+        proof {
+            assert(p@ =~= q.update(x + m, p0[y + m]));
+        }
         m += 1;
     }
     proof {
@@ -566,7 +571,7 @@ proof fn lemma_dinv_spare(
 
 /// SCT-R10: redraws `p`'s colliding CID ranges from its spares. `true`: every range is fresh (`fresh_pool`); `false`:
 /// the spares ran out, so the pool as drawn is `starved`. Either way `p` is the drawn pool (`drawn_pool`).
-pub fn draw<R: RouteApi>(p: &mut [u8; RAND_POOL], route: &R, od: &Option<Vec<u8>>, Tracked(b): Tracked<&mut Budget>) -> (ok:
+pub fn draw<R: RouteApi>(p: &mut Pool, route: &R, od: &Option<Vec<u8>>, Tracked(b): Tracked<&mut Budget>) -> (ok:
     bool)
     requires
         route.wf(),

@@ -93,10 +93,11 @@ pub open spec fn spec_args(a: Seq<Seq<u8>>) -> Option<SpecArgs> {
 proof fn lemma_args_from_in(a: Seq<Seq<u8>>, i: int, cert: Option<int>, key: Option<int>, addr: Option<int>)
     requires
         0 <= i,
-        cert matches Some(c) ==> 0 <= c < a.len(),
-        key matches Some(k) ==> 0 <= k < a.len(),
+        cert matches Some(c) ==> 0 <= c < i && c < a.len(),
+        key matches Some(k) ==> 0 <= k < i && k < a.len(),
+        cert matches Some(c) ==> key != Some(c),
     ensures
-        spec_args_from(a, i, cert, key, addr) matches Some(x) ==> 0 <= x.cert < a.len() && 0 <= x.key < a.len(),
+        spec_args_from(a, i, cert, key, addr) matches Some(x) ==> 0 <= x.cert < a.len() && 0 <= x.key < a.len() && x.cert != x.key,
     decreases a.len() - i,
 {
     if i < a.len() {
@@ -114,12 +115,28 @@ proof fn lemma_args_from_in(a: Seq<Seq<u8>>, i: int, cert: Option<int>, key: Opt
     }
 }
 
-/// The two files `spec_args` names are arguments.
+/// The two files `spec_args` names are two arguments.
 pub proof fn lemma_args_in(a: Seq<Seq<u8>>)
     ensures
-        spec_args(a) matches Some(x) ==> 0 <= x.cert < a.len() && 0 <= x.key < a.len(),
+        spec_args(a) matches Some(x) ==> 0 <= x.cert < a.len() && 0 <= x.key < a.len() && x.cert != x.key,
 {
     lemma_args_from_in(a, 0, None, None, None);
+}
+
+/// The operator's files, one for each argument, empty but for the two the arguments name. The program keeps the key file's
+/// octets apart from the rest: nothing public is stored beside them (`ctmir::leak_xd::x_secrets`).
+pub open spec fn files_of(args: Seq<Seq<u8>>, cert: Seq<u8>, key: Seq<u8>) -> Seq<Seq<u8>> {
+    let a = spec_args(args);
+    Seq::new(
+        args.len(),
+        |i: int| if a matches Some(a) && i == a.cert {
+            cert
+        } else if a matches Some(a) && i == a.key {
+            key
+        } else {
+            Seq::empty()
+        },
+    )
 }
 
 /// `spec_args`, and the work: at most 12 units per argument (one per argument read, and each flag compare's octets).

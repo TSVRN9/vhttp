@@ -41,7 +41,6 @@ use quic::route::find_key;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::header::{rfc_long_header, LongType, SpecHeader};
 use quic::conn::RAND_LEN;
-use tls::codes::TLS_RAND_LEN;
 use quictls::api_spec::qs_step::*;
 use quic::api_spec::h3s_view::SpecH3Server;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
@@ -1532,8 +1531,8 @@ pub const DRAW_K: usize = 12;
 /// the refeed's and the completion's parts (`rand_of`).
 pub const N_RANGES: usize = 12;
 
-/// Where the spares start: after the parts `rand_of` takes.
-pub const SPARE_OFF: usize = 3 * RAND_LEN + TLS_RAND_LEN;
+/// Where the spares start: after the public parts `rand_of` takes, the last of them the 32-byte ServerHello random.
+pub const SPARE_OFF: usize = 3 * RAND_LEN + 32;
 
 /// Range `j`'s offset in the pool.
 pub open spec fn range_off(j: int) -> int {
