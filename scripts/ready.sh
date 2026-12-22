@@ -65,14 +65,10 @@ key() {
     case $1 in
         tests-*) # the whole tree but the files no test reads
             git ls-tree -r HEAD | awk -F'\t' '$2 !~ /^docs\/|^[^\/]*\.md$|^tools\/(mutants|textgate-pins|proof-uncalled|rfc-quantity)/' ;;
-        *) # the crate, the workspace crates it builds on, and what builds and judges the run
-            deps=$(cargo tree --locked -q -p "${1#verus-}" -e normal,build --all-features --prefix none -f '{p}' |
-                sed -n 's|.*/\(crates/[a-z0-9_-]*\)).*|\1|p' | sort -u)
+        *) # which modules, what a Verus run reads of the sources and the pins, and what judges the run
             sed -n "s/^${1#verus-} //p" "$d/plan"
-            # shellcheck disable=SC2086 # $deps is a word list
-            git ls-tree HEAD -- $deps Cargo.toml Cargo.lock rust-toolchain.toml .cargo scripts/ready.sh \
-                scripts/verus-features.sh tools/verus-features.txt tools/verus-pin.txt tools/rlreplay.py tools/incr \
-                tools/rlimit-ceilings.txt ;;
+            python3 -I tools/incr/cratekey.py . "${1#verus-}"
+            git ls-tree HEAD -- scripts/ready.sh scripts/verus-features.sh tools/rlreplay.py tools/incr tools/rlimit-ceilings.txt ;;
     esac; } | sha256sum | cut -c1-32
 }
 # once NAME CMD..: run, unless NAME already passed on the same key

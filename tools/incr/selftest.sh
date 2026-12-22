@@ -237,6 +237,24 @@ aff() {
     git -C "$g" checkout -q .
     echo "incr selftest: affected, $1: ${got:-nothing}"
 }
+# ck NAME CRATES FILE SED: cratekey.py gives a new key after SED on FILE to CRATES, and to no other
+ck() {
+    python3 -I "$root/tools/incr/cratekey.py" "$g" dep app > "$tmp/k0"
+    sed -i "$4" "$g/crates/$3"
+    python3 -I "$root/tools/incr/cratekey.py" "$g" dep app > "$tmp/k1"
+    git -C "$g" checkout -q .
+    got=$({ diff "$tmp/k0" "$tmp/k1" || [ $? -eq 1 ]; } | sed -n 's/^> \([a-z]*\) .*/\1/p' | tr '\n' ' ')
+    [ "$got" = "$2" ] || die "cratekey, $1: new keys for '$got', want '$2'"
+    echo "incr selftest: cratekey, $1: ${got:-none}"
+}
+ck "a comment and a line" "" dep/src/a.rs 's|/// half|/// a half\n|'
+ck "a dependency's exec body" "dep " dep/src/a.rs 's|n / 2|n / 3|'
+ck "a dependency's proof block" "dep " dep/src/a.rs 's|by { }|by { reveal(bound); }|'
+ck "a dependency's ensures" "dep app " dep/src/a.rs 's|r < self.n }|r <= self.n }|'
+ck "a dependency's closed spec" "dep app " dep/src/c.rs 's|self.v as nat|self.v as nat + 1|'
+ck "a dependency's attribute" "dep app " dep/src/a.rs 's|#.inline.|#[verifier::external_body]|'
+ck "its own body" "app " app/src/u.rs 's|Ghost(0)|Ghost(1)|'
+ck "the lock file" "dep app " ../Cargo.lock 's|version = 4|version = 3|'
 aff "a comment and a line" "" dep/src/a.rs 's|/// half|/// a half\n|'
 aff "an exec body" "dep a;" dep/src/a.rs 's|n / 2|n / 3|'
 aff "a proof block in it" "dep a;" dep/src/a.rs 's|by { }|by { reveal(bound); }|'
