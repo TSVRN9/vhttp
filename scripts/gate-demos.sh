@@ -1469,13 +1469,13 @@ expect_fail "rlimit-ceilings: no main" "cannot resolve the merge-base" rceil rc1
 # and (the close fns) named by a mutant row. cite: a predicate, a close-code fn and a mapping fn each with its citation stripped
 # (also keeping only a `///` doc line, or a `//=` without a `//#` quote, with an exception or a quote of no rule); a blank line between citation and fn; no crates/; no
 # codes.rs; no predicate; no close-code fn. closes: a close-code fn with no row; a row naming it only in the origin column;
-# an empty or missing tsv.
+# an empty or missing tsv; and a close of the matches spelling or through a close helper (aud-F7).
 cfresh() { rm -rf "${tmp:?}/cit"; cp -r "$fx/citations" "$tmp/cit"; }
 cit=$tmp/cit/crates/quic/src/conn.rs
 cite() { python3 -I "$root/tools/citations.py" cite "$tmp/cit"; }
 closes() { python3 -I "$root/tools/citations.py" closes "$tmp/cit" "$tmp/cit/tools/mutants.tsv"; }
 cfresh
-expect_pass "citations: cite (the uncited echo getter demo_info is not a close-code fn)" cite
+expect_pass "citations: cite (the uncited echo getter demo_info, helpers and sat_ witness are not close-code fns)" cite
 expect_pass "citations: closes" closes
 # strip_cite <fn-line pattern>: delete the //= and //# lines directly above the matching line (and its doc comment)
 strip_cite() { awk -v pat="$1" '{ l[NR] = $0 } END { for (i = 1; i <= NR; i++) if (l[i] ~ pat) { j = i - 1; while (j > 0 && l[j] ~ /^(\/\/[=#]|\/\/\/|#\[)/) { if (l[j] ~ /^\/\/[=#]/) l[j] = "\001"; j-- } } for (i = 1; i <= NR; i++) if (l[i] != "\001") print l[i] }' "$cit" > "$cit.new"; mv "$cit.new" "$cit"; }
@@ -1517,8 +1517,23 @@ cfresh; rm "$tmp/cit/crates/quic/src/codes.rs"
 expect_fail "citations: no codes.rs" "cannot scan crates/" cite
 cfresh; sed -i 's/^pub open spec fn allowed_demo_err/pub open spec fn demo_pred/' "$cit"
 expect_fail "citations: no allowed predicate" "no allowed_*err spec fn" cite
-cfresh; sed -i 's/final(c).close_spec() == Some/final(c).phase_spec() == Some/' "$cit"
+cfresh; sed -i 's/\.close_spec()/.phase_spec()/' "$cit"
 expect_fail "citations: no close-code fn" "no close-code fn" cite
+# aud-F7: the `matches` spelling, and a close whose code only the body shows, found as a caller of a close helper
+cfresh; strip_cite '^pub fn demo_match'
+expect_fail "citations: a close code pinned by the matches spelling, no citation" "demo_match has no" cite
+cfresh; sed -i '/^D3/d' "$tmp/cit/tools/mutants.tsv"
+expect_fail "citations: a close code pinned by the matches spelling, no row" "close-code fn quic::conn::demo_match has no row" closes
+cfresh; strip_cite '^pub fn demo_literal'
+expect_fail "citations: a close helper called with a literal code, no citation" "demo_literal has no" cite
+cfresh; sed -i '/^D4/d' "$tmp/cit/tools/mutants.tsv"
+expect_fail "citations: a close helper called with a literal code, no row" "close-code fn quic::conn::Conn::demo_literal has no row" closes
+cfresh; sed -i '/final(self).close_spec() == Some((false, code/d' "$cit"
+expect_fail "citations: a helper's caller that passes its parameter on but pins nothing" "demo_pass has no" cite
+cfresh; sed -i 's/self.demo_shut(0, code)/self.demo_shut(0, code + 1)/' "$cit"
+expect_fail "citations: a helper that changes the code it was given" "demo_pass has no" cite
+cfresh; sed -i '/final(self).close_spec()/d' "$cit"
+expect_fail "citations: no close helper" "no close helper" cite
 cfresh; sed -i '/^D1/d' "$tmp/cit/tools/mutants.tsv"
 expect_fail "citations: close-code fn with no mutant row" "close-code fn quic::conn::demo_close has no row" closes
 cfresh; cp "$cit" "$tmp/cit/crates/quic/src/conn2.rs"
@@ -2166,6 +2181,12 @@ vj 1 false; cat "$v.json" "$v.json" > "$v.2"; mv "$v.2" "$v.json"
 expect_fail "mutants verdict: two JSON objects" "2 Verus result objects" killed
 vj 1 false demo::acc::other
 expect_fail "mutants verdict: another fn checked too" "want exactly demo::acc::demo" killed
+# a method named by the module that declares its type, a sibling of its impl's (h3s_pump's impl H3ServerG)
+vm() { python3 -I "$root/tools/mutants.py" killed "$v" quic h3s_pump H3ServerG::apply_one 'postcondition not satisfied.*allowed_demo_err'; }
+vj 1 false; sed -i 's/demo::acc::demo/quic::h3s_glue::H3ServerG::apply_one/' "$v.json"
+expect_pass "mutants verdict: a method under its type's module" vm
+vj 1 false; sed -i 's/demo::acc::demo/quic::lifecycle::H3ServerG::apply_one/' "$v.json"
+expect_fail "mutants verdict: a method under a module that does not declare its type" "want exactly quic::h3s_pump::H3ServerG::apply_one" vm
 vj 0 true
 expect_fail "mutants verdict: still verifies" "the mutant still verifies" killed
 VJ_VERSION=0.2025.01.01.0000000 vj 1 false

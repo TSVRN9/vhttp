@@ -6,6 +6,8 @@ use vstd::prelude::*;
 
 use crate::api_spec::conn_step::*;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::p9c::closed_with;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec;
 #[cfg(verus_keep_ghost)]
 use h3::api::{x_h3_call, x_h3_stream_data};
@@ -583,6 +585,10 @@ pub fn h3s_wire_code(c: u64) -> (r: u64)
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    //= https://www.rfc-editor.org/rfc/rfc9114#section-8
+    //# Similar to stream errors, an HTTP/3 implementation can terminate a
+    //# QUIC connection and communicate the reason using an error code from
+    //# Section 8.1.
     /// Closes the connection with `code` (an application close, no reason).
     pub fn close_with(
         &mut self,
@@ -600,6 +606,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             code <= VARINT_MAX,
             old(b).n() >= 0x8_0000,
         ensures
+            // Rule 6 (RFC 9114 §8): Closing with exactly this HTTP/3 code, an application close.
+            closed_with(old(self).conn.view(), final(self).conn.view(), true, code),
             final(self).wf_at(rest, ex),
             h3s_batch_ok(final(self).es@, rest),
             h3s_write_ok(final(self).conn.view(), final(self).h3.view(), final(self).es@, final(self).pend.view(), tail, nw),
@@ -627,6 +635,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             let c1 = self.conn.view();
             lemma_pump_kept_close(c0, c1, code, true, none@, now);
             assert(none@ =~= Seq::<u8>::empty());
+            assert(crate::conn::reason_cap(none@) =~= none@);
             lemma_batch_step(c0, c1, self.h3.view(), self.es@, rest);
         }
         self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
@@ -701,6 +710,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9114#section-8
+    //# Similar to stream errors, an HTTP/3 implementation can terminate a
+    //# QUIC connection and communicate the reason using an error code from
+    //# Section 8.1.
     /// Carries out one of h3's outputs: a write joins the pending queue (it always fits: `h3s_write_ok`, rulings
     /// H34F-R16, H34F-R17), a reset drops the stream's queued writes and resets it, the rest go to the connection or the
     /// application. `tail` is the batch still to feed, `nw` the next write among h3's outputs (kept joinable while `o`
@@ -735,6 +748,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             o is CloseConnection ==> o->CloseConnection_code <= VARINT_MAX,
             old(b).n() >= x_apply(),
         ensures
+            // Rule 6 (RFC 9114 §8): h3's close is the connection's, with h3's code.
+            o@ matches SpecOutput::CloseConnection { code } ==> closed_with(
+                old(self).conn.view(),
+                final(self).conn.view(),
+                true,
+                code,
+            ),
             final(self).wf_at(rest, ex),
             h3s_batch_ok(final(self).es@, rest),
             h3s_batch_pend(final(self).h3.view(), final(self).pend.view(), tail),
