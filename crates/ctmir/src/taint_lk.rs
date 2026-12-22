@@ -1,5 +1,5 @@
 //! The link between the runs of the secret-reach theorem and `sem`'s: where `sem::mir_run` and `taint_nr::nrun` in the
-//! unobserved world (`taint_nr::bare`) both complete, they emit the same events and end in frames that hold the same
+//! with no release (`taint_nr::bare`) both complete, they emit the same events and end in frames that hold the same
 //! (`linked`). `sem` copies the pointee of each `&mut` argument into a slot of the callee and writes it back when the callee
 //! returns; `nrun` keeps one memory. The callee's slot `j` stands for the place the argument points to (`sg[j]`), and the
 //! caller's cells hold the slots' values there (`taint_lp::lay`).
@@ -9,8 +9,6 @@
 //! field in the callee's slot and loses it at the write-back, so the two runs differ there. And a `declassify` leaf's argument
 //! holds no `&mut`: its event would name the location, which the two runs number differently.
 //!
-//! **Not here**: the observed runs `taint_ni` compares. Nothing ties them to `bare` yet (the row's point (f)).
-//!
 //! A root's run is the case of a call (`lemma_lk_body`) from a frame whose locals are the root's `&mut` pointees and which has no slots.
 #[allow(unused_imports)]
 use crate::mir::*;
@@ -18,8 +16,6 @@ use crate::mir::*;
 use crate::policy::{cpol, Policy};
 #[cfg(verus_keep_ghost)]
 use crate::sem::*;
-#[cfg(verus_keep_ghost)]
-use crate::taint::TPol;
 #[cfg(verus_keep_ghost)]
 use crate::taint_lp::*;
 #[cfg(verus_keep_ghost)]
@@ -453,17 +449,16 @@ proof fn lemma_exec(m: MirCrate, b: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, f:
     }
 }
 
-proof fn lemma_stmts(m: MirCrate, tp: TPol, i: nat, b: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame, ss: Seq<Statement>, k: nat)
+proof fn lemma_stmts(m: MirCrate, b: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame, ss: Seq<Statement>, k: nat)
     requires linked(bs, sg, f, n), k <= ss.len(), forall|j: int| 0 <= j < ss.len() ==> nstmt_ok(m, b, #[trigger] ss[j]), f.locals.len() == b.locals@.len(),
-    ensures frel(bs, sg, f.locals.len(), exec_stmts(m, b, f, ss, k), nstmts(bare(), m, tp, i, b, n, ss, k)),
+    ensures frel(bs, sg, f.locals.len(), exec_stmts(m, b, f, ss, k), nstmts(m, b, n, ss, k)),
     decreases k,
 {
     if k > 0 {
         let p = (k - 1) as nat;
-        lemma_stmts(m, tp, i, b, bs, sg, f, n, ss, p);
-        if let (Some((f1, _, _)), Some((n1, _))) = (exec_stmts(m, b, f, ss, p), nstmts(bare(), m, tp, i, b, n, ss, p)) {
+        lemma_stmts(m, b, bs, sg, f, n, ss, p);
+        if let (Some((f1, _, _)), Some((n1, _))) = (exec_stmts(m, b, f, ss, p), nstmts(m, b, n, ss, p)) {
             lemma_exec(m, b, bs, sg, f1, n1, ss[p as int]);
-            if let Some((_, e)) = nexec(m, b, n1, ss[p as int]) { assert(e + Seq::<Event>::empty() =~= e); }
         }
     }
 }
@@ -775,13 +770,6 @@ pub open spec fn rrel(bs: Seq<Val>, sg: Seq<Option<Loc>>, k: nat, a: Out, b: Opt
     (a matches Out::Done(f, e, _) && b matches Some((n, e2))) ==> linked(bs, sg, a->Done_0, b->Some_0.0) && b->Some_0.1 == a->Done_1 && a->Done_0.locals.len() == k
 }
 
-proof fn lemma_bare(m: MirCrate, tp: TPol, i: nat, n: Frame, k: nat)
-    ensures src_entry(bare(), m, tp, i, n, k) == n,
-    decreases k,
-{
-    if k > 0 { lemma_bare(m, tp, i, n, (k - 1) as nat); }
-}
-
 /// The mark's event names an amount, not a location.
 proof fn lemma_mark(k: ctcore::syntax::Mark, r: Ren, vs: Seq<Val>)
     ensures mark_ev(k, rsq(r, vs)) == mark_ev(k, vs),
@@ -793,27 +781,29 @@ proof fn lemma_mark(k: ctcore::syntax::Mark, r: Ren, vs: Seq<Val>)
 }
 
 /// A body call. A root's run is the case where `f` and `n` hold the root's `&mut` pointees in their locals and have no slots.
-proof fn lemma_lk_body(m: MirCrate, pol: Policy, tp: TPol, j: nat, cb: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame, vs: Seq<Val>, fuel: nat)
+proof fn lemma_lk_body(m: MirCrate, pol: Policy, j: nat, cb: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame, vs: Seq<Val>, fuel: nat)
     requires linked(bs, sg, f, n), inst_body(m, j) == Some(cb), call_sol(m, cpol(pol), j, cb, vs, f, fuel),
-    ensures crel(bs, sg, f, okv(body_call(m, cpol(pol), j, cb, vs, f, fuel)), nbody(bare(), m, pol, tp, j, cb, rsq(sub(sg, f), vs), n, fuel)),
+    ensures crel(bs, sg, f, okv(body_call(m, cpol(pol), j, cb, vs, f, fuel)), nbody(bare(), m, pol, j, cb, rsq(sub(sg, f), vs), n, fuel)),
     decreases fuel, 0nat,
 {
     let ws = rsq(sub(sg, f), vs);
-    if okv(body_call(m, cpol(pol), j, cb, vs, f, fuel)) is Some && nbody(bare(), m, pol, tp, j, cb, ws, n, fuel) is Some {
+    if okv(body_call(m, cpol(pol), j, cb, vs, f, fuel)) is Some && nbody(bare(), m, pol, j, cb, ws, n, fuel) is Some {
         let (fe, en) = (mir_entry(m, j, vs, call_slots(m, cb, f, vs)), enter(m, cb, n, ws));
         let q = (fuel - 1) as nat;
         lemma_enter(m, j, cb, bs, sg, f, n, vs, ws);
-        lemma_lk_run(m, pol, tp, j, cb, rsq(out(n), cells(n)), csg(m, cb, n, ws), fe, en, q);
-        let (cf, cn) = (mir_run(m, cpol(pol), j, fe, q)->Done_0, nrun(bare(), m, pol, tp, j, en, q)->Some_0.0);
+        lemma_lk_run(m, pol, j, cb, rsq(out(n), cells(n)), csg(m, cb, n, ws), fe, en, q);
+        let (cf, cn) = (mir_run(m, cpol(pol), j, fe, q)->Done_0, nrun(bare(), m, pol, j, en, q)->Some_0.0);
         lemma_leave(m, cb, bs, sg, f, n, vs, ws, cf, cn);
         lemma_mark(key_mark(m.insts@[j as int]), sub(sg, f), vs);
         assert((cn.slots.len() - n.slots.len()) as nat == n.locals.len());
+        let e = mark_ev(key_mark(m.insts@[j as int]), ws) + nrun(bare(), m, pol, j, en, q)->Some_0.1;
+        assert(e + Seq::<Event>::empty() =~= e);
     }
 }
 
-proof fn lemma_lk_call(m: MirCrate, pol: Policy, tp: TPol, i: nat, b: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame, t: TerminatorKind, fuel: nat)
+proof fn lemma_lk_call(m: MirCrate, pol: Policy, b: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame, t: TerminatorKind, fuel: nat)
     requires linked(bs, sg, f, n), t is Call, nterm_ok(m, cpol(pol), b, t), term_sol(m, cpol(pol), b, t, f, fuel), f.locals.len() == b.locals@.len(),
-    ensures trel(bs, sg, f.locals.len(), step_term(m, cpol(pol), b, t, f, fuel), nterm(bare(), m, pol, tp, i, b, t, n, fuel)),
+    ensures trel(bs, sg, f.locals.len(), step_term(m, cpol(pol), b, t, f, fuel), nterm(bare(), m, pol, b, t, n, fuel)),
     decreases fuel, 1nat,
 {
     if let TerminatorKind::Call { func, args, destination, target: Some(tb), unwind: _ } = t {
@@ -829,12 +819,11 @@ proof fn lemma_lk_call(m: MirCrate, pol: Policy, tp: TPol, i: nat, b: Body, bs: 
                     lemma_leaf(m, cpol(pol), key, g, dty, vs, bs, sg, f, n);
                     (leaf_call(m, cpol(pol), key, g, dty, vs, f), nocost(leaf_call(m, cpol(pol), key, g, dty, ws, n)))
                 } else if let Some(cb) = inst_body(m, j) {
-                    lemma_lk_body(m, pol, tp, j, cb, bs, sg, f, n, vs, fuel);
-                    (okv(body_call(m, cpol(pol), j, cb, vs, f, fuel)), nbody(bare(), m, pol, tp, j, cb, ws, n, fuel))
+                    lemma_lk_body(m, pol, j, cb, bs, sg, f, n, vs, fuel);
+                    (okv(body_call(m, cpol(pol), j, cb, vs, f, fuel)), nbody(bare(), m, pol, j, cb, ws, n, fuel))
                 } else { (None, None) };
                 if let (Some((v, f2, e3, _)), Some((_, n2, _))) = (a, c) {
                     lemma_put(bs, sg, f2, n2, l, l2, v);
-                    assert(e1 + e3 + e2 + Seq::<Event>::empty() =~= e1 + e3 + e2);
                 }
             }
         }
@@ -842,71 +831,68 @@ proof fn lemma_lk_call(m: MirCrate, pol: Policy, tp: TPol, i: nat, b: Body, bs: 
 }
 
 /// The glue's run on a `&mut` of the place.
-proof fn lemma_lk_glue(m: MirCrate, pol: Policy, tp: TPol, j: nat, gb: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame, l: Loc, l2: Loc, fuel: nat)
+proof fn lemma_lk_glue(m: MirCrate, pol: Policy, j: nat, gb: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame, l: Loc, l2: Loc, fuel: nat)
     requires linked(bs, sg, f, n), inst_body(m, j) == Some(gb), mv(sub(sg, f), l) == Val::Mut(l2), call_sol(m, cpol(pol), j, gb, seq![Val::Mut(l)], f, fuel),
-    ensures crel(bs, sg, f, okv(body_call(m, cpol(pol), j, gb, seq![Val::Mut(l)], f, fuel)), nbody(bare(), m, pol, tp, j, gb, seq![Val::Mut(l2)], n, fuel)),
+    ensures crel(bs, sg, f, okv(body_call(m, cpol(pol), j, gb, seq![Val::Mut(l)], f, fuel)), nbody(bare(), m, pol, j, gb, seq![Val::Mut(l2)], n, fuel)),
     decreases fuel, 1nat,
 {
-    lemma_lk_body(m, pol, tp, j, gb, bs, sg, f, n, seq![Val::Mut(l)], fuel);
+    lemma_lk_body(m, pol, j, gb, bs, sg, f, n, seq![Val::Mut(l)], fuel);
     assert(rsq(sub(sg, f), seq![Val::Mut(l)]) =~= seq![Val::Mut(l2)]);
 }
 
-proof fn lemma_lk_drop(m: MirCrate, pol: Policy, tp: TPol, i: nat, b: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame, place: Place, tb: nat, fuel: nat)
+proof fn lemma_lk_drop(m: MirCrate, pol: Policy, b: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame, place: Place, tb: nat, fuel: nat)
     requires linked(bs, sg, f, n), place.local < f.locals.len(),
         place_ty(m, b, place) matches Some(ty) ==> (eval_place(f, place) matches Some((PRes::At(l), _)) ==> (drop_row(m, ty) matches Some(d) ==>
             d.empty || vec_int(m, ty) || (glue_of(m, d.glue) matches Some((j, gb)) ==> call_sol(m, cpol(pol), j, gb, seq![Val::Mut(l)], f, fuel)))),
-    ensures trel(bs, sg, f.locals.len(), drop_step(m, cpol(pol), b, place, tb, f, fuel), ndrop(bare(), m, pol, tp, i, b, place, tb, n, fuel)),
+    ensures trel(bs, sg, f.locals.len(), drop_step(m, cpol(pol), b, place, tb, f, fuel), ndrop(bare(), m, pol, b, place, tb, n, fuel)),
     decreases fuel, 2nat,
 {
     lemma_place(bs, sg, f, n, place);
     if let (Some(ty), Some((PRes::At(l), e)), Some((PRes::At(l2), _))) = (place_ty(m, b, place), eval_place(f, place), eval_place(n, place)) {
         if let Some(d) = drop_row(m, ty) { if !(d.empty || vec_int(m, ty)) { if let Some((j, gb)) = glue_of(m, d.glue) {
-            lemma_lk_glue(m, pol, tp, j, gb, bs, sg, f, n, l, l2, fuel);
-            if let Some((_, _, e2)) = nbody(bare(), m, pol, tp, j, gb, seq![Val::Mut(l2)], n, fuel) { assert(e + e2 + Seq::<Event>::empty() =~= e + e2); }
+            lemma_lk_glue(m, pol, j, gb, bs, sg, f, n, l, l2, fuel);
         } } }
     }
 }
 
-proof fn lemma_lk_term(m: MirCrate, pol: Policy, tp: TPol, i: nat, b: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame, t: TerminatorKind, fuel: nat)
+proof fn lemma_lk_term(m: MirCrate, pol: Policy, b: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame, t: TerminatorKind, fuel: nat)
     requires linked(bs, sg, f, n), nterm_ok(m, cpol(pol), b, t), term_sol(m, cpol(pol), b, t, f, fuel), f.locals.len() == b.locals@.len(),
-    ensures trel(bs, sg, f.locals.len(), step_term(m, cpol(pol), b, t, f, fuel), nterm(bare(), m, pol, tp, i, b, t, n, fuel)),
+    ensures trel(bs, sg, f.locals.len(), step_term(m, cpol(pol), b, t, f, fuel), nterm(bare(), m, pol, b, t, n, fuel)),
     decreases fuel, 3nat,
 {
     match t {
         TerminatorKind::SwitchInt { discr, .. } => lemma_op(m, bs, sg, f, n, discr),
         TerminatorKind::Assert { cond, .. } => lemma_op(m, bs, sg, f, n, cond),
-        TerminatorKind::Drop { place, target, .. } => lemma_lk_drop(m, pol, tp, i, b, bs, sg, f, n, place, target as nat, fuel),
-        TerminatorKind::Call { .. } => lemma_lk_call(m, pol, tp, i, b, bs, sg, f, n, t, fuel),
+        TerminatorKind::Drop { place, target, .. } => lemma_lk_drop(m, pol, b, bs, sg, f, n, place, target as nat, fuel),
+        TerminatorKind::Call { .. } => lemma_lk_call(m, pol, b, bs, sg, f, n, t, fuel),
         _ => {},
     }
 }
 
-proof fn lemma_lk_block(m: MirCrate, pol: Policy, tp: TPol, i: nat, b: Body, bb: nat, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame, fuel: nat)
+proof fn lemma_lk_block(m: MirCrate, pol: Policy, b: Body, bb: nat, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame, fuel: nat)
     requires linked(bs, sg, f, n), block_sol(m, cpol(pol), b, bb, f, fuel), f.locals.len() == b.locals@.len(),
-    ensures rrel(bs, sg, f.locals.len(), run_block(m, cpol(pol), b, bb, f, fuel), nblock(bare(), m, pol, tp, i, b, bb, n, fuel)),
+    ensures rrel(bs, sg, f.locals.len(), run_block(m, cpol(pol), b, bb, f, fuel), nblock(bare(), m, pol, b, bb, n, fuel)),
     decreases fuel, 4nat,
 {
-    if run_block(m, cpol(pol), b, bb, f, fuel) is Done && nblock(bare(), m, pol, tp, i, b, bb, n, fuel) is Some {
+    if run_block(m, cpol(pol), b, bb, f, fuel) is Done && nblock(bare(), m, pol, b, bb, n, fuel) is Some {
         let blk = b.blocks@[bb as int];
         let ss = blk.statements@;
-        lemma_stmts(m, tp, i, b, bs, sg, f, n, ss, ss.len());
-        let (f1, n1) = (exec_stmts(m, b, f, ss, ss.len())->Some_0.0, nstmts(bare(), m, tp, i, b, n, ss, ss.len())->Some_0.0);
-        lemma_lk_term(m, pol, tp, i, b, bs, sg, f1, n1, blk.terminator.kind, fuel);
-        if let (Step::Jump(t, f2, _, _), Some((_, n2, _))) = (step_term(m, cpol(pol), b, blk.terminator.kind, f1, fuel), nterm(bare(), m, pol, tp, i, b, blk.terminator.kind, n1, fuel)) {
-            lemma_lk_block(m, pol, tp, i, b, t, bs, sg, f2, n2, (fuel - 1) as nat);
+        lemma_stmts(m, b, bs, sg, f, n, ss, ss.len());
+        let (f1, n1) = (exec_stmts(m, b, f, ss, ss.len())->Some_0.0, nstmts(m, b, n, ss, ss.len())->Some_0.0);
+        lemma_lk_term(m, pol, b, bs, sg, f1, n1, blk.terminator.kind, fuel);
+        if let (Step::Jump(t, f2, _, _), Some((_, n2, _))) = (step_term(m, cpol(pol), b, blk.terminator.kind, f1, fuel), nterm(bare(), m, pol, b, blk.terminator.kind, n1, fuel)) {
+            lemma_lk_block(m, pol, b, t, bs, sg, f2, n2, (fuel - 1) as nat);
         }
     }
 }
 
 /// **The link**: from linked frames, completed runs of one fn end in linked frames with one trace.
-proof fn lemma_lk_run(m: MirCrate, pol: Policy, tp: TPol, i: nat, b: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame, fuel: nat)
+proof fn lemma_lk_run(m: MirCrate, pol: Policy, i: nat, b: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame, fuel: nat)
     requires linked(bs, sg, f, n), run_sol(m, cpol(pol), i, f, fuel), inst_body(m, i) == Some(b), f.locals.len() == b.locals@.len(),
-    ensures rrel(bs, sg, f.locals.len(), mir_run(m, cpol(pol), i, f, fuel), nrun(bare(), m, pol, tp, i, n, fuel)),
+    ensures rrel(bs, sg, f.locals.len(), mir_run(m, cpol(pol), i, f, fuel), nrun(bare(), m, pol, i, n, fuel)),
     decreases fuel, 5nat,
 {
-    lemma_bare(m, tp, i, n, b.arg_count as nat);
-    lemma_lk_block(m, pol, tp, i, b, 0, bs, sg, f, n, fuel);
-    if let Some((_, e)) = nblock(bare(), m, pol, tp, i, b, 0, n, fuel) { assert(Seq::<Event>::empty() + e =~= e); }
+    lemma_lk_block(m, pol, b, 0, bs, sg, f, n, fuel);
 }
 
 } // verus!

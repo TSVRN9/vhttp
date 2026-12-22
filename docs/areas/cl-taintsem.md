@@ -28,7 +28,8 @@ the 28 `exclude` lines.
 
 ## Order
 
-1. `lab*.rs`: labels, the typing rules, and the theorem over `taint_nr::nrun`: an accepted instance is noninterferent.
+1. **Done.** Labels (`taint_lb.rs`), the typing rules (`taint_ni.rs`), and the theorem over `taint_nr::nrun`
+   (`taint_ind::theorem_ni`, `taint_er::theorem_leak`): a certified labelling is noninterferent.
 2. The verified exec checker of a certificate, and the search for one.
 3. One whole-program dump for the check: a body missing outside a fixed list of panics, intrinsics and OS calls fails.
 4. Sources where the bytes enter (`Io::random` split by what is sent in clear, the key file) and releases by proof: the
@@ -38,5 +39,4 @@ the 28 `exclude` lines.
    every block the server reaches is covered; until then the check counts the blocks that are not, and the count only falls.
 7. The link from the observed runs to `sem::mir_run` (points (b), (c), (f)).
 
-What stays from the first design: `taint_nr` (runs with one memory), `taint_lp`/`taint_lk` (their link to `mir_run`).
-`taint_ni`/`taint_ind` state the theorem for the old tables; they go with the tables, unproved rules and all.
+The first design's `taint_nr` (runs with one memory) and `taint_lp`/`taint_lk` (their link to `mir_run`) stay.

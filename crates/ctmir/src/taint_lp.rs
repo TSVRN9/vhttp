@@ -442,33 +442,6 @@ pub proof fn lemma_lay_id(bs: Seq<Val>, sg: Seq<Option<Loc>>, vs: Seq<Val>, n: n
     }
 }
 
-pub proof fn lemma_lay_ren(r: Ren, bs: Seq<Val>, sg: Seq<Option<Loc>>, vs: Seq<Val>, n: nat)
-    requires good(bs, sg), n <= sg.len(), sg.len() == vs.len(),
-    ensures rsq(r, lay(bs, sg, vs, n)) == lay(rsq(r, bs), sg, rsq(r, vs), n),
-    decreases n,
-{
-    if n > 0 {
-        let p = (n - 1) as nat;
-        lemma_lay_ren(r, bs, sg, vs, p);
-        lemma_lay(bs, sg, vs, p);
-        let x = lay(bs, sg, vs, p);
-        if let Some(l) = sg[p as int] {
-            let k = l.root->Slot_0 as int;
-            lemma_ren_write(r, x[k], l.path, vs[p as int]);
-            assert(rsq(r, put1(x, Some(l), vs[p as int])) =~= put1(rsq(r, x), Some(l), ren(r, vs[p as int])));
-        }
-    }
-}
-
-pub proof fn lemma_good_ren(r: Ren, bs: Seq<Val>, sg: Seq<Option<Loc>>)
-    requires good(bs, sg),
-    ensures good(rsq(r, bs), sg),
-{
-    assert forall|j: int| 0 <= j < sg.len() implies (#[trigger] sg[j] matches Some(l) ==> solid1(rsq(r, bs), l)) by {
-        if let Some(l) = sg[j] { lemma_ren_solid(r, bs[l.root->Slot_0 as int], l.path); }
-    }
-}
-
 // ------------------------------------------------------------------ constants hold no `&mut`
 
 proof fn lemma_uls_mf(m: MirCrate, ts: Seq<Ty>, fuel: nat, n: nat, clos: bool)

@@ -1,31 +1,21 @@
 //! The runs of the secret-reach check's theorem (`taint_ni::taint_ni`; carryover sc-ct-taint-sem): `nrun` runs a dump's fn as
-//! `sem::mir_run` does, with `sem`'s own values, places, operands, rvalues and leaf calls. Two things differ.
+//! `sem::mir_run` does, with `sem`'s own values, places, operands, rvalues and leaf calls, and shows the same events. Two
+//! things differ.
 //!
 //! **One memory.** `sem` copies a `&mut` argument's pointee into a slot and back, so no other value a call takes, returns or
 //! writes may hold a `&mut`. Here a call renames locations instead (`Ren`): the callee's slots are the cells of all frames
 //! below it (`enter`, `leave`). A `&mut` in a struct, a tuple or an enum is followed into the callee and out of it, and what a
 //! drop's glue writes stays: `ct_taint::drop_orig` and `ct_taint::drop_back`, the fixtures of the hole in the drop rules
-//! (docs/rca/2026-12-22-taint-drop-back.md), pass the static gate (`nblock_ok`). `sem_eff` has the same form (objects with an
-//! identity, no copies), so the statement can move onto it.
+//! (docs/rca/2026-12-22-taint-drop-back.md), pass the static gate (`nblock_ok`).
 //!
-//! **Observation** (`World::obs`; unset, a run shows what `mir_run` shows):
-//! - the world picks what a `source` node holds: each value written to one, at its fn's entry, by an assignment
-//!   or by a call, becomes `w.src(i, l, v)`. Two runs that differ only in the sources are two worlds (`worlds`: each
-//!   keeps the value's shape, `ctcore::ct::shape_eq`, since a buffer's length is public, spec D7);
-//! - the trace holds the leakage events of the fns the reach follows (`taint::follows`). A callee it does not follow (a
-//!   manifest root, which ct-check checks, or an `exclude`) adds no event of its own;
-//! - what a reviewed entry declares public is a release, a `Declass` event, as `ct_mir`'s are: every `public` node's value
-//!   at every step (`pubs`), and of a callee the reach does not follow, its `public` parameters and the shape of its
-//!   result and of the memory it could reach through its parameters when it was entered, by location (`outs`,
-//!   `entry_locs`; for a `verdict` root, its accept bits too). No other cell of the frames below is released: a secret
-//!   variant there ends no claim. The shape holds the variants an excluded fn returns or leaves in that memory, which the
-//!   check itself takes as secret (`taint_kind::kret`), and those that memory held at entry and the callee kept: so the
-//!   claim is of runs where these agree, weaker there than what the check tests.
+//! **Releases** (`Rel`): when a fn the policy names returns, the parts of its result the policy shows (`msk`) go to the trace as
+//! a `Declass` event, beside the events of its body. With no release (`bare`) the trace is `mir_run`'s.
 //!
 //! **`None`**: beside a run `mir_run` would not complete, one that executes a block outside the subset (`nblock_ok`: `sem`'s,
 //! any fn signature, and a transmute of an integer; so no raw pointer, union, `Box`, other transmute, `copy_nonoverlapping`
-//! or closure with captures), meets UB (`ctmir::ub`), enters a fn with two arguments whose `&mut`s lead to the same memory (`entry_apart`), or reaches a state whose
-//! values do not have their locals' types (`fits`: the "rustc-typed MIR" premise of TRUSTED.md's "CT semantics" row).
+//! or closure with captures), meets UB (`ctmir::ub`), enters a fn with two arguments whose `&mut`s lead to the same memory
+//! (`entry_apart`), or uses a `&mut` into a variant of an enum that has since become another (`dead`), which Rust's borrow
+//! rules forbid. No premise on the types of values.
 #[cfg(verus_keep_ghost)]
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
@@ -33,15 +23,9 @@ use crate::policy::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem::*;
 #[cfg(verus_keep_ghost)]
-use crate::taint::{follows, pub_node, src_node, vroot, TPol};
+use crate::taint_lb::{live};
 #[cfg(verus_keep_ghost)]
-use crate::taint_acc::vacc;
-#[cfg(verus_keep_ghost)]
-use crate::typed::field_ty;
-#[cfg(verus_keep_ghost)]
-use crate::ub::{op_ub, ops_ub, place_ub, stmt_ub};
-#[cfg(verus_keep_ghost)]
-use ctcore::ct::shape_eq;
+use crate::ub::{op_ub, ops_ub, place_base, place_ub, stmt_ub};
 #[cfg(verus_keep_ghost)]
 use ctcore::sem::{mark_ev, Root, PE};
 use ctcore::sem::{Event, Frame, Loc, Val};
@@ -49,150 +33,80 @@ use vstd::prelude::*;
 
 verus! {
 
-// ------------------------------------------------------------------ worlds
-
-/// What the sources hold: a value `v` written to `source` node `(i, l)` becomes `src(i, l, v)`. `obs`: the run is observed
-/// (the sources are picked, the releases shown, and the events of the fns the reach does not follow left out); else it
-/// changes nothing and shows every event, as `sem::mir_run` does (`bare`).
-pub ghost struct World { pub src: spec_fn(nat, nat, Val) -> Val, pub obs: bool }
-
-pub open spec fn bare() -> World { World { src: |_i: nat, _l: nat, v: Val| v, obs: false } }
-
-/// Two observed worlds, each of which keeps the shape of a source's value: its lengths, its variants and where it points.
-pub open spec fn worlds(w1: World, w2: World) -> bool {
-    &&& w1.obs && w2.obs
-    &&& forall|i: nat, l: nat, v: Val| shape_eq(v, #[trigger] (w1.src)(i, l, v))
-    &&& forall|i: nat, l: nat, v: Val| shape_eq(v, #[trigger] (w2.src)(i, l, v))
-}
-
-/// The value local `l` stands for: what a `&mut` local points to, else its own.
-pub open spec fn cell(fr: Frame, l: nat) -> Option<Val> {
-    match root_val(fr, Root::Local(l)) { Some(Val::Mut(x)) => load(fr, x), r => r }
-}
-
-/// `fr` after a write to local `l` of fn `i`, in world `w`.
-pub open spec fn src_put(w: World, m: MirCrate, tp: TPol, i: nat, fr: Frame, l: nat) -> Frame {
-    if w.obs && src_node(m, tp, i, l) {
-        match root_val(fr, Root::Local(l)) {
-            Some(Val::Mut(x)) => match load(fr, x) {
-                Some(v) => match store(fr, x, (w.src)(i, l, v)) { Some(f) => f, None => fr },
-                None => fr,
-            },
-            Some(v) => set_root(fr, Root::Local(l), (w.src)(i, l, v)),
-            None => fr,
-        }
-    } else { fr }
-}
-
-/// Fn `i`'s entry frame in world `w`: each source among its first `n` parameters picked.
-pub open spec fn src_entry(w: World, m: MirCrate, tp: TPol, i: nat, fr: Frame, n: nat) -> Frame
-    decreases n,
-{
-    if n == 0 { fr } else { src_put(w, m, tp, i, src_entry(w, m, tp, i, fr, (n - 1) as nat), n) }
-}
-
 // ------------------------------------------------------------------ releases
 
-/// The value with every integer 0: two values have one shape exactly when their skeletons are equal.
-pub open spec fn skel(v: Val) -> Val
+/// What a release shows of a value: nothing, all of it, of a tuple, a struct or any variant field `k` as `Parts` says (nothing
+/// past its end), or of an array's elements or a shared reference's pointee.
+pub enum Show { No, All, Parts(Vec<Show>), Under(Box<Show>) }
+
+pub open spec fn show_at(ss: Seq<Show>, k: int) -> Show { if 0 <= k < ss.len() { ss[k] } else { Show::No } }
+
+/// The parts of `v` that `sh` shows, `Unit` for the others.
+pub open spec fn msk(sh: Show, v: Val) -> Val
     decreases v,
 {
-    match v {
-        Val::Int(_) => Val::Int(0),
-        Val::Tup(vs) => Val::Tup(Seq::new(vs.len(), |k: int| if 0 <= k < vs.len() { skel(vs[k]) } else { Val::Unit })),
-        Val::Adt(d, vs) => Val::Adt(d, Seq::new(vs.len(), |k: int| if 0 <= k < vs.len() { skel(vs[k]) } else { Val::Unit })),
-        Val::Arr(vs) => Val::Arr(Seq::new(vs.len(), |k: int| if 0 <= k < vs.len() { skel(vs[k]) } else { Val::Unit })),
-        Val::Shr(b) => Val::Shr(Box::new(skel(*b))),
-        _ => v,
+    match (sh, v) {
+        (Show::All, _) => v,
+        (Show::Parts(ss), Val::Tup(vs)) => Val::Tup(Seq::new(vs.len(), |k: int| if 0 <= k < vs.len() { msk(show_at(ss@, k), vs[k]) } else { Val::Unit })),
+        (Show::Parts(ss), Val::Adt(d, vs)) => Val::Adt(d, Seq::new(vs.len(), |k: int| if 0 <= k < vs.len() { msk(show_at(ss@, k), vs[k]) } else { Val::Unit })),
+        (Show::Under(s), Val::Arr(vs)) => Val::Arr(Seq::new(vs.len(), |k: int| if 0 <= k < vs.len() { msk(*s, vs[k]) } else { Val::Unit })),
+        (Show::Under(s), Val::Shr(b)) => Val::Shr(Box::new(msk(*s, *b))),
+        _ => Val::Unit,
     }
 }
 
-/// An accept tuple's release: its bool fields, and the other fields' shapes.
-pub open spec fn acc_skel(m: MirCrate, ty: Ty, v: Val) -> Val {
-    match (rigid(m, ty), v) {
-        (Some(RigidTy::Tuple(ts)), Val::Tup(vs)) => Val::Tup(Seq::new(vs.len(), |k: int|
-            if k < ts@.len() && rigid(m, ts@[k]) == Some(RigidTy::Bool) { vs[k] } else { skel(vs[k]) })),
-        _ => skel(v),
+/// What fn `insts[j]`'s result releases when it returns, `None` for nothing.
+pub type Rel = spec_fn(nat) -> Option<Show>;
+
+pub open spec fn bare() -> Rel { |_j: nat| None }
+
+pub open spec fn rel_ev(rel: Rel, j: nat, r: Val) -> Seq<Event> { match rel(j) { Some(sh) => seq![Event::Declass(msk(sh, r))], None => seq![] } }
+
+// ------------------------------------------------------------------ dead borrows
+
+/// `v` is a `&mut` into a variant that its enum no longer is.
+pub open spec fn dead(fr: Frame, v: Val) -> bool { v matches Val::Mut(l) && (root_val(fr, l.root) matches Some(x) && !live(x, l.path)) }
+
+/// Evaluating place `p` follows a dead `&mut`.
+pub open spec fn place_dead(fr: Frame, p: Place) -> bool {
+    exists|n: nat| n < p.projection@.len() && #[trigger] places(fr, place_base(p), p.projection@, n) is Some && p.projection@[n as int] is Deref
+        && (pres_val(fr, places(fr, place_base(p), p.projection@, n)->Some_0.0) matches Some(v) && dead(fr, v))
+}
+
+/// Evaluating operand `x` does, or `x` is one.
+pub open spec fn op_dead(fr: Frame, x: Operand) -> bool {
+    match x {
+        Operand::Copy(p) => place_dead(fr, p) || (read_place(fr, p) matches Some((v, _)) && dead(fr, v)),
+        Operand::Move(p) => place_dead(fr, p) || (read_place(fr, p) matches Some((v, _)) && dead(fr, v)),
+        _ => false,
     }
 }
 
-/// The releases of an observed run.
-pub open spec fn rel(w: World, e: Seq<Event>) -> Seq<Event> { if w.obs { e } else { seq![] } }
+pub open spec fn ops_dead(fr: Frame, xs: Seq<Operand>) -> bool { exists|k: int| 0 <= k < xs.len() && op_dead(fr, #[trigger] xs[k]) }
 
-/// The memory a fn entered in `en` can reach: the locations its parameters lead to. Two entry frames whose parameters differ
-/// only in integers, and in variants that hold no `&mut`, have one such set.
-pub open spec fn entry_locs(en: Frame) -> ISet<Loc> {
-    ISet::new(|l: Loc| exists|x: int, n: nat| 0 <= x < en.locals.len() && #[trigger] leads(en, en.locals[x], l, n))
-}
-
-pub open spec fn lists(ls: Seq<Loc>, s: ISet<Loc>) -> bool { forall|l: Loc| #[trigger] ls.contains(l) <==> s.contains(l) }
-
-/// A list of `s`'s members, a function of `s` alone (a frame's cells are finite values, so `entry_locs` has one).
-pub open spec fn listed(s: ISet<Loc>) -> Seq<Loc> { choose|ls: Seq<Loc>| lists(ls, s) }
-
-/// What a completed call of fn `j`, which the reach does not follow, releases: of its result what its entry declares public
-/// (at least the shape), and of its final frame `cf` the shape of the memory it could reach when it was entered in `en`, and
-/// of no other cell of the frames below.
-pub open spec fn outs(m: MirCrate, pol: Policy, tp: TPol, j: nat, en: Frame, cf: Frame) -> Seq<Event> {
-    let ty = inst_body(m, j)->Some_0.locals@[0].ty;
-    let r = cf.locals[0];
-    let x = if vroot(m, pol, tp, j) { r } else if vacc(m, pol, tp, j) { acc_skel(m, ty, r) } else { skel(r) };
-    let ls = listed(entry_locs(en));
-    seq![Event::Declass(Val::Tup(seq![x] + Seq::new(ls.len(), |k: int| match load(cf, ls[k]) { Some(v) => skel(v), None => Val::Unit })))]
-}
-
-/// The values of fn `i`'s `public` nodes among its first `n` locals.
-pub open spec fn pubs(m: MirCrate, tp: TPol, i: nat, fr: Frame, n: nat) -> Seq<Event>
-    decreases n,
-{
-    if n == 0 { seq![] } else {
-        pubs(m, tp, i, fr, (n - 1) as nat) + match cell(fr, (n - 1) as nat) {
-            Some(v) => if pub_node(m, tp, i, (n - 1) as nat) { seq![Event::Declass(v)] } else { Seq::<Event>::empty() },
-            None => Seq::<Event>::empty(),
-        }
+pub open spec fn rv_dead(fr: Frame, rv: Rvalue) -> bool {
+    match rv {
+        Rvalue::Use(x, _) => op_dead(fr, x),
+        Rvalue::BinaryOp(_, x, y) => op_dead(fr, x) || op_dead(fr, y),
+        Rvalue::CheckedBinaryOp(_, x, y) => op_dead(fr, x) || op_dead(fr, y),
+        Rvalue::UnaryOp(_, x) => op_dead(fr, x),
+        Rvalue::Cast(_, x, _) => op_dead(fr, x),
+        Rvalue::Aggregate(_, xs) => ops_dead(fr, xs@),
+        Rvalue::Repeat(x, _) => op_dead(fr, x),
+        Rvalue::Ref(_, _, p) => place_dead(fr, p),
+        Rvalue::Len(p) => place_dead(fr, p),
+        Rvalue::Discriminant(p) => place_dead(fr, p),
+        Rvalue::CopyForDeref(p) => place_dead(fr, p),
+        _ => false,
     }
 }
 
-// ------------------------------------------------------------------ typed states
-
-/// The type of part `k` of a tuple's, a variant's, a sequence's or a shared reference's value of type `ty` (`None`: not known).
-pub open spec fn part_ty(m: MirCrate, ty: Option<Ty>, v: Val, k: nat) -> Option<Ty> {
-    match ty {
-        Some(t) => match v {
-            Val::Tup(_) => field_ty(m, strip_pat(m, t), None, k),
-            Val::Adt(d, _) => field_ty(m, strip_pat(m, t), Some(d), k),
-            Val::Arr(_) => crate::typed::elem_ty(m, strip_pat(m, t)),
-            Val::Shr(_) => match rigid(m, t) { Some(RigidTy::Ref(_, p, _)) => Some(p), _ => None },
-            _ => None,
-        },
-        None => None,
+pub open spec fn stmt_dead(fr: Frame, s: Statement) -> bool {
+    match s.kind {
+        StatementKind::Assign(p, rv) => rv_dead(fr, rv) || place_dead(fr, p),
+        StatementKind::SetDiscriminant { place, .. } => place_dead(fr, place),
+        _ => false,
     }
-}
-
-/// Every `&mut` in `v`, a value of type `ty`, and in what it points to, `n` deep, points to a value of its pointee type
-/// (or to none yet, `Unit`). A `&mut` in a snapshot (`Shr`) is never followed (`sem::proj_step`).
-pub open spec fn ptrs_fit(m: MirCrate, fr: Frame, ty: Option<Ty>, v: Val, n: nat) -> bool
-    decreases n, v,
-{
-    match v {
-        Val::Mut(l) => ty matches Some(t) && (rigid(m, t) matches Some(RigidTy::Ref(_, p, Mutability::Mut))
-            && (load(fr, l) matches Some(x) && (x is Unit || (wt_rec(m, p, x) && (n > 0 ==> ptrs_fit(m, fr, Some(p), x, (n - 1) as nat)))))),
-        Val::Tup(vs) => forall|k: int| 0 <= k < vs.len() ==> ptrs_fit(m, fr, part_ty(m, ty, v, k as nat), #[trigger] vs[k], n),
-        Val::Adt(_, vs) => forall|k: int| 0 <= k < vs.len() ==> ptrs_fit(m, fr, part_ty(m, ty, v, k as nat), #[trigger] vs[k], n),
-        Val::Arr(vs) => forall|k: int| 0 <= k < vs.len() ==> ptrs_fit(m, fr, part_ty(m, ty, v, k as nat), #[trigger] vs[k], n),
-        _ => true,
-    }
-}
-
-/// `v` may be held by a local of type `ty`: unassigned (`Unit`), or a value of the type whose `&mut`s, however deep, lead
-/// to values of their pointee types.
-pub open spec fn fit(m: MirCrate, fr: Frame, ty: Ty, v: Val) -> bool {
-    v is Unit || (wt_rec(m, ty, v) && forall|n: nat| #[trigger] ptrs_fit(m, fr, Some(ty), v, n))
-}
-
-/// Every local's value fits its type.
-pub open spec fn fits(m: MirCrate, b: Body, fr: Frame) -> bool {
-    fr.locals.len() == b.locals@.len() && forall|l: int| 0 <= l < fr.locals.len() ==> fit(m, fr, b.locals@[l].ty, #[trigger] fr.locals[l])
 }
 
 // ------------------------------------------------------------------ one memory: calls rename locations
@@ -348,60 +262,43 @@ pub open spec fn nexec(m: MirCrate, b: Body, fr: Frame, s: Statement) -> Option<
 /// A step's result: the next block (`None`: the fn returned), the frame and the trace.
 pub type NStep = Option<(Option<nat>, Frame, Seq<Event>)>;
 
-/// The local a statement writes.
-pub open spec fn stmt_dest(s: Statement) -> Option<nat> { match s.kind { StatementKind::Assign(p, _) => Some(p.local as nat), _ => None } }
-
 /// The first `n` statements.
-pub open spec fn nstmts(w: World, m: MirCrate, tp: TPol, i: nat, b: Body, fr: Frame, ss: Seq<Statement>, n: nat) -> Option<(Frame, Seq<Event>)>
+pub open spec fn nstmts(m: MirCrate, b: Body, fr: Frame, ss: Seq<Statement>, n: nat) -> Option<(Frame, Seq<Event>)>
     decreases n,
 {
     if n == 0 { Some((fr, seq![])) } else if n > ss.len() { None } else {
-        match nstmts(w, m, tp, i, b, fr, ss, (n - 1) as nat) {
-            Some((f1, e1)) => match nstmt(w, m, tp, i, b, f1, ss[n - 1]) { Some((f2, e2)) => Some((f2, e1 + e2)), None => None },
+        match nstmts(m, b, fr, ss, (n - 1) as nat) {
+            Some((f1, e1)) => match nstmt(m, b, f1, ss[n - 1]) { Some((f2, e2)) => Some((f2, e1 + e2)), None => None },
             None => None,
         }
     }
 }
 
-/// One statement: `nexec`, the world's pick, and the public nodes.
-pub open spec fn nstmt(w: World, m: MirCrate, tp: TPol, i: nat, b: Body, fr: Frame, s: Statement) -> Option<(Frame, Seq<Event>)> {
-    match nexec(m, b, fr, s) {
-        Some((f1, e)) => if stmt_ub(m, b, fr, s) { None } else {
-            let f2 = match stmt_dest(s) { Some(l) => src_put(w, m, tp, i, f1, l), None => f1 };
-            if fits(m, b, f2) { Some((f2, e + rel(w, pubs(m, tp, i, f2, b.locals@.len())))) } else { None }
-        },
-        None => None,
-    }
+/// One statement: `nexec`, without UB or a dead `&mut`.
+pub open spec fn nstmt(m: MirCrate, b: Body, fr: Frame, s: Statement) -> Option<(Frame, Seq<Event>)> {
+    if stmt_ub(m, b, fr, s) || stmt_dead(fr, s) { None } else { nexec(m, b, fr, s) }
 }
 
 /// A completed run of `insts[i]` from entry frame `fr`: its final frame and trace; `None` when `sem`'s run would not
-/// return, or a state's values do not fit their types. Fuel as in `sem::mir_run`.
-pub open spec fn nrun(w: World, m: MirCrate, pol: Policy, tp: TPol, i: nat, fr: Frame, fuel: nat) -> Option<(Frame, Seq<Event>)>
+/// return, or as the header lists. Fuel as in `sem::mir_run`.
+pub open spec fn nrun(rel: Rel, m: MirCrate, pol: Policy, i: nat, fr: Frame, fuel: nat) -> Option<(Frame, Seq<Event>)>
     decreases fuel, 4nat,
 {
     match inst_body(m, i) {
-        Some(b) => {
-            let f0 = src_entry(w, m, tp, i, fr, b.arg_count as nat);
-            if entry_apart(fr, b.arg_count as nat) && fits(m, b, f0) {
-                match nblock(w, m, pol, tp, i, b, 0, f0, fuel) {
-                    Some((f, e)) => Some((f, rel(w, pubs(m, tp, i, f0, b.locals@.len())) + e)),
-                    None => None,
-                }
-            } else { None }
-        },
+        Some(b) => if entry_apart(fr, b.arg_count as nat) { nblock(rel, m, pol, b, 0, fr, fuel) } else { None },
         None => None,
     }
 }
 
-pub open spec fn nblock(w: World, m: MirCrate, pol: Policy, tp: TPol, i: nat, b: Body, bb: nat, fr: Frame, fuel: nat) -> Option<(Frame, Seq<Event>)>
+pub open spec fn nblock(rel: Rel, m: MirCrate, pol: Policy, b: Body, bb: nat, fr: Frame, fuel: nat) -> Option<(Frame, Seq<Event>)>
     decreases fuel, 3nat,
 {
     if fuel == 0 || bb >= b.blocks@.len() || !nblock_ok(m, cpol(pol), b, b.blocks@[bb as int]) { None } else {
         let blk = b.blocks@[bb as int];
-        match nstmts(w, m, tp, i, b, fr, blk.statements@, blk.statements@.len()) {
-            Some((f1, e1)) => match nterm(w, m, pol, tp, i, b, blk.terminator.kind, f1, fuel) {
+        match nstmts(m, b, fr, blk.statements@, blk.statements@.len()) {
+            Some((f1, e1)) => match nterm(rel, m, pol, b, blk.terminator.kind, f1, fuel) {
                 Some((None, f2, e2)) => Some((f2, e1 + e2)),
-                Some((Some(t), f2, e2)) => match nblock(w, m, pol, tp, i, b, t, f2, (fuel - 1) as nat) {
+                Some((Some(t), f2, e2)) => match nblock(rel, m, pol, b, t, f2, (fuel - 1) as nat) {
                     Some((f3, e3)) => Some((f3, e1 + e2 + e3)),
                     None => None,
                 },
@@ -412,18 +309,18 @@ pub open spec fn nblock(w: World, m: MirCrate, pol: Policy, tp: TPol, i: nat, b:
     }
 }
 
-pub open spec fn nterm(w: World, m: MirCrate, pol: Policy, tp: TPol, i: nat, b: Body, t: TerminatorKind, fr: Frame, fuel: nat) -> NStep
+pub open spec fn nterm(rel: Rel, m: MirCrate, pol: Policy, b: Body, t: TerminatorKind, fr: Frame, fuel: nat) -> NStep
     decreases fuel, 2nat,
 {
     match t {
         TerminatorKind::Goto { target } => Some((Some(target as nat), fr, seq![])),
-        TerminatorKind::SwitchInt { discr, targets } => if op_ub(fr, discr) { None } else { nplain(switch_step(m, fr, discr, targets)) },
+        TerminatorKind::SwitchInt { discr, targets } => if op_ub(fr, discr) || op_dead(fr, discr) { None } else { nplain(switch_step(m, fr, discr, targets)) },
         TerminatorKind::Assert { cond, expected, msg: _, target, unwind: _ } =>
-            if op_ub(fr, cond) { None } else { nplain(assert_step(m, fr, cond, expected, target)) },
+            if op_ub(fr, cond) || op_dead(fr, cond) { None } else { nplain(assert_step(m, fr, cond, expected, target)) },
         TerminatorKind::Return => Some((None, fr, seq![])),
-        TerminatorKind::Drop { place, target, unwind: _ } => ndrop(w, m, pol, tp, i, b, place, target as nat, fr, fuel),
+        TerminatorKind::Drop { place, target, unwind: _ } => ndrop(rel, m, pol, b, place, target as nat, fr, fuel),
         TerminatorKind::Call { func, args, destination, target, unwind: _ } => match target {
-            Some(tb) => ncall(w, m, pol, tp, i, b, func, args@, destination, tb as nat, fr, fuel),
+            Some(tb) => ncall(rel, m, pol, b, func, args@, destination, tb as nat, fr, fuel),
             None => None,
         },
         _ => None,
@@ -433,64 +330,58 @@ pub open spec fn nterm(w: World, m: MirCrate, pol: Policy, tp: TPol, i: nat, b: 
 /// `sem`'s step of a branch or an assert.
 pub open spec fn nplain(s: Step) -> NStep { match s { Step::Jump(t, f, e, _) => Some((Some(t), f, e)), _ => None } }
 
-/// A body call: the result, the caller's frame and the trace: the callee's, with its mark, when the reach follows it (or
-/// the run is not observed), else its releases.
-pub open spec fn nbody(w: World, m: MirCrate, pol: Policy, tp: TPol, j: nat, cb: Body, vs: Seq<Val>, fr: Frame, fuel: nat) -> Option<(Val, Frame, Seq<Event>)>
+/// A body call: the result, the caller's frame, and the callee's trace, after its mark and before its release.
+pub open spec fn nbody(rel: Rel, m: MirCrate, pol: Policy, j: nat, cb: Body, vs: Seq<Val>, fr: Frame, fuel: nat) -> Option<(Val, Frame, Seq<Event>)>
     decreases fuel, 0nat,
 {
-    let en = enter(m, cb, fr, vs);
     if fuel == 0 || vs.len() != cb.arg_count || cb.arg_count >= cb.locals@.len() { None } else {
-        match nrun(w, m, pol, tp, j, en, (fuel - 1) as nat) {
-            Some((cf, e)) => Some((ren(Ren::Back(fr.slots.len(), (cf.slots.len() - fr.slots.len()) as nat), cf.locals[0]), leave(fr.slots.len(), cf),
-                if !w.obs || follows(m, pol, tp, j) { mark_ev(key_mark(m.insts@[j as int]), vs) + e } else {
-                    pubs(m, tp, j, src_entry(w, m, tp, j, en, cb.arg_count as nat), cb.locals@.len()) + outs(m, pol, tp, j, en, cf)
-                })),
+        match nrun(rel, m, pol, j, enter(m, cb, fr, vs), (fuel - 1) as nat) {
+            Some((cf, e)) => {
+                let r = ren(Ren::Back(fr.slots.len(), (cf.slots.len() - fr.slots.len()) as nat), cf.locals[0]);
+                Some((r, leave(fr.slots.len(), cf), mark_ev(key_mark(m.insts@[j as int]), vs) + e + rel_ev(rel, j, r)))
+            },
             None => None,
         }
     }
 }
 
-/// `sem::call_step`, the destination a source's pick, and the public nodes.
-pub open spec fn ncall(w: World, m: MirCrate, pol: Policy, tp: TPol, i: nat, b: Body, func: Operand, args: Seq<Operand>, dest: Place, tb: nat, fr: Frame, fuel: nat)
-    -> NStep
+/// A call's end: the result goes to location `l`.
+pub open spec fn call_end(l: Loc, tb: nat, e1: Seq<Event>, e2: Seq<Event>, r: Option<(Val, Frame, Seq<Event>)>) -> NStep {
+    match r {
+        Some((v, f2, e3)) => if dead(f2, Val::Mut(l)) { None } else { match store(f2, l, v) { Some(f3) => Some((Some(tb), f3, e1 + e3 + e2)), None => None } },
+        None => None,
+    }
+}
+
+/// `sem::call_step`.
+pub open spec fn ncall(rel: Rel, m: MirCrate, pol: Policy, b: Body, func: Operand, args: Seq<Operand>, dest: Place, tb: nat, fr: Frame, fuel: nat) -> NStep
     decreases fuel, 1nat,
 {
     match (callee_of(m, func), eval_ops(m, fr, args, args.len()), eval_place(fr, dest)) {
-        (Some((j, gargs)), Some((vs, e1, _)), Some((PRes::At(l), e2))) => if j >= m.insts@.len() || ops_ub(fr, args) || place_ub(fr, dest) { None } else {
-            let key = m.insts@[j as int].key@;
-            let r = if is_leaf(m, cpol(pol), key, gargs) {
-                match leaf_call(m, cpol(pol), key, gargs, place_ty(m, b, dest), vs, fr) { Some((v, f, e, _)) => Some((v, f, e)), None => None }
-            } else {
-                match inst_body(m, j) { Some(cb) => nbody(w, m, pol, tp, j, cb, vs, fr, fuel), None => None }
-            };
-            match r {
-                Some((v, f2, e3)) => match store(f2, l, v) {
-                    Some(f3) => {
-                        let f4 = src_put(w, m, tp, i, f3, dest.local as nat);
-                        if fits(m, b, f4) { Some((Some(tb), f4, e1 + e3 + e2 + rel(w, pubs(m, tp, i, f4, b.locals@.len())))) } else { None }
-                    },
-                    None => None,
-                },
-                None => None,
-            }
-        },
+        (Some((j, gargs)), Some((vs, e1, _)), Some((PRes::At(l), e2))) =>
+            if j >= m.insts@.len() || ops_ub(fr, args) || place_ub(fr, dest) || ops_dead(fr, args) || place_dead(fr, dest) { None } else {
+                let key = m.insts@[j as int].key@;
+                let r = if is_leaf(m, cpol(pol), key, gargs) {
+                    match leaf_call(m, cpol(pol), key, gargs, place_ty(m, b, dest), vs, fr) { Some((v, f, e, _)) => Some((v, f, e)), None => None }
+                } else {
+                    match inst_body(m, j) { Some(cb) => nbody(rel, m, pol, j, cb, vs, fr, fuel), None => None }
+                };
+                call_end(l, tb, e1, e2, r)
+            },
         _ => None,
     }
 }
 
 /// `sem::drop_step`: the glue runs on a `&mut` of the place, and what it writes, there and through the borrows the value
-/// holds, stays; then the public nodes, as after a call.
-pub open spec fn ndrop(w: World, m: MirCrate, pol: Policy, tp: TPol, i: nat, b: Body, place: Place, tb: nat, fr: Frame, fuel: nat) -> NStep
+/// holds, stays.
+pub open spec fn ndrop(rel: Rel, m: MirCrate, pol: Policy, b: Body, place: Place, tb: nat, fr: Frame, fuel: nat) -> NStep
     decreases fuel, 1nat,
 {
     match (place_ty(m, b, place), eval_place(fr, place)) {
-        (Some(t), Some((PRes::At(l), e))) => if place_ub(fr, place) { None } else { match drop_row(m, t) {
+        (Some(t), Some((PRes::At(l), e))) => if place_ub(fr, place) || place_dead(fr, place) { None } else { match drop_row(m, t) {
             Some(d) => if d.empty || vec_int(m, t) { Some((Some(tb), fr, e)) } else {
                 match glue_of(m, d.glue) {
-                    Some((j, gb)) => match nbody(w, m, pol, tp, j, gb, seq![Val::Mut(l)], fr, fuel) {
-                        Some((_, f2, e2)) => if fits(m, b, f2) { Some((Some(tb), f2, e + e2 + rel(w, pubs(m, tp, i, f2, b.locals@.len())))) } else { None },
-                        None => None,
-                    },
+                    Some((j, gb)) => match nbody(rel, m, pol, j, gb, seq![Val::Mut(l)], fr, fuel) { Some((_, f2, e2)) => Some((Some(tb), f2, e + e2)), None => None },
                     None => None,
                 }
             },
