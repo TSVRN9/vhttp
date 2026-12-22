@@ -1,5 +1,5 @@
 //! `db_guard::file`: a database whose file grows while threads use it, and what is refused.
-use db_guard::file::{Growth, NotOpened, Session, Size, SqlFile};
+use db_guard::file::{Flushes, Growth, NotOpened, Session, Size, SqlFile};
 use db_query::exec::Out;
 use db_query::val::Val;
 use dbkv::session::Fail;
@@ -48,9 +48,14 @@ fn put(s: &mut Session, i: i64) -> Result<Out, Fail> {
 /// Four threads fill it many times over. Nobody sees `Full` but in a transaction, and nothing is lost or done twice.
 #[test]
 fn grows_under_everybody() {
-    let dir = Dir::new("grows");
+    grows(Flushes::Two);
+    grows(Flushes::One);
+}
+
+fn grows(k: Flushes) {
+    let dir = Dir::new(&format!("grows-{k:?}"));
     let p = dir.at("a.db");
-    let db = SqlFile::open_or_create(&p, SMALL, SLOW).unwrap();
+    let db = SqlFile::open_or_create_as(&p, SMALL, SLOW, k).unwrap();
     db.session().ok().unwrap().run(b"CREATE TABLE t (id INT PRIMARY KEY, x TEXT)", &vec![]).ok().unwrap();
     let was = std::fs::metadata(&p).unwrap().len();
     let gone = AtomicU64::new(0);

@@ -96,6 +96,22 @@ fn a_backup_and_a_smaller_file() {
     assert_eq!(std::fs::read_dir(&d.0).unwrap().count(), 2);
 }
 
+/// `--one-flush` is for a new file, which remembers it, and so do its copies.
+#[test]
+fn one_flush_a_commit() {
+    let d = Dir::new("one");
+    let kind = |n: &str| std::fs::read(d.0.join(n)).unwrap()[17];
+    assert_eq!(d.sh(&["--one-flush", "--pages-mib", "8", "d", "CREATE TABLE t (a INT PRIMARY KEY)", "INSERT INTO t VALUES (1)"], "").2, 0);
+    assert_eq!(d.sh(&["two", "CREATE TABLE t (a INT PRIMARY KEY)"], "").2, 0);
+    assert_eq!(d.sh(&["--one-flush", "two", "SELECT COUNT(*) FROM t"], "").0, "0\n");
+    assert_eq!((kind("d"), kind("two")), (1, 0));
+    assert_eq!(d.sh(&["d"], ".backup copy\n.compact\nINSERT INTO t VALUES (2);\n").2, 0);
+    assert_eq!((kind("d"), kind("copy")), (1, 1));
+    assert_eq!(d.sh(&["--grow-mib", "1", "d", "INSERT INTO t VALUES (3)"], "").2, 0);
+    assert_eq!(d.sh(&["d", "SELECT COUNT(*) FROM t"], "").0, "3\n");
+    assert_eq!(d.sh(&["copy", "SELECT COUNT(*) FROM t"], "").0, "1\n");
+}
+
 #[test]
 fn a_full_file_can_grow() {
     let d = Dir::new("grow");
