@@ -1,5 +1,5 @@
 diff --git a/crates/quictls/src/api.rs b/crates/quictls/src/api.rs
-index 2aa237591..a8bbcef51 100644
+index 5346ba25d..95769eb0a 100644
 --- a/crates/quictls/src/api.rs
 +++ b/crates/quictls/src/api.rs
 @@ -169,7 +169,7 @@ pub open spec fn qs_end_step(old: SpecQuicServer, new: SpecQuicServer, now: u64)

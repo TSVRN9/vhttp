@@ -1,5 +1,5 @@
 diff --git a/crates/h3/src/api_spec/h3_refused.rs b/crates/h3/src/api_spec/h3_refused.rs
-index 86b584da..be81271c 100644
+index 86b584da7..be81271cc 100644
 --- a/crates/h3/src/api_spec/h3_refused.rs
 +++ b/crates/h3/src/api_spec/h3_refused.rs
 @@ -95,7 +95,7 @@ pub open spec fn rfc_h3_abort(t: RfcH3Trace, id: u64, fin: bool, c: u64) -> bool

@@ -1,5 +1,5 @@
 diff --git a/crates/loader/src/load/mod.rs b/crates/loader/src/load/mod.rs
-index 6f5a11fa9..37b4d0417 100644
+index 28543b59c..8d79b2404 100644
 --- a/crates/loader/src/load/mod.rs
 +++ b/crates/loader/src/load/mod.rs
 @@ -373,7 +373,7 @@ pub open spec fn config_of(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> Option<Sp

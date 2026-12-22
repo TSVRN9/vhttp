@@ -521,6 +521,30 @@ pub proof fn lemma_batch_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<
     }
 }
 
+/// Stream `x`'s events in the batch minus its first event are still the end of its history.
+#[verifier::spinoff_prover]
+proof fn lemma_suf_skip(s: Streams, rest: Seq<SpecStreamEvent>, x: u64)
+    requires
+        rest.len() > 0,
+        h3s_suf_one(s, rest, x),
+    ensures
+        h3s_suf_one(s, rest.skip(1), x),
+{
+    lemma_rx_of_add(rest.take(1), rest.skip(1), x);
+    assert(rest.take(1) + rest.skip(1) =~= rest);
+    let r = rx_of(rest, x);
+    let r1 = rx_of(rest.skip(1), x);
+    let hh = s.rx_spec(x).events;
+    assert(r.len() >= r1.len());
+    assert(r1 =~= r.subrange(r.len() - r1.len(), r.len() as int));
+    let a = hh.len() - r.len();
+    assert(hh.subrange(hh.len() - r1.len(), hh.len() as int) =~= r1) by {
+        assert forall|i: int| 0 <= i < r1.len() implies hh.subrange(hh.len() - r1.len(), hh.len() as int)[i] == r1[i] by {
+            assert(hh.subrange(a, hh.len() as int)[r.len() - r1.len() + i] == r[r.len() - r1.len() + i]);
+        }
+    }
+}
+
 /// The batch minus its first event is a batch.
 pub proof fn lemma_batch_skip(es: Option<Streams>, rest: Seq<SpecStreamEvent>)
     requires
@@ -534,20 +558,8 @@ pub proof fn lemma_batch_skip(es: Option<Streams>, rest: Seq<SpecStreamEvent>)
         assert(rest.skip(1)[k] == rest[k + 1]);
     }
     assert forall|x: u64| #[trigger] h3s_suf_one(s, rest.skip(1), x) by {
-        lemma_rx_of_add(rest.take(1), rest.skip(1), x);
-        assert(rest.take(1) + rest.skip(1) =~= rest);
-        let r = rx_of(rest, x);
-        let r1 = rx_of(rest.skip(1), x);
-        let hh = s.rx_spec(x).events;
         assert(h3s_suf_one(s, rest, x));
-        assert(r.len() >= r1.len());
-        assert(r1 =~= r.subrange(r.len() - r1.len(), r.len() as int));
-        let a = hh.len() - r.len();
-        assert(hh.subrange(hh.len() - r1.len(), hh.len() as int) =~= r1) by {
-            assert forall|i: int| 0 <= i < r1.len() implies hh.subrange(hh.len() - r1.len(), hh.len() as int)[i] == r1[i] by {
-                assert(hh.subrange(a, hh.len() as int)[r.len() - r1.len() + i] == r[r.len() - r1.len() + i]);
-            }
-        }
+        lemma_suf_skip(s, rest, x);
     }
 }
 

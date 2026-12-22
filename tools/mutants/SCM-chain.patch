@@ -1,5 +1,5 @@
 diff --git a/crates/loader/src/load/mod.rs b/crates/loader/src/load/mod.rs
-index 6f5a11fa9..2af16466e 100644
+index 28543b59c..fe6ff5ad1 100644
 --- a/crates/loader/src/load/mod.rs
 +++ b/crates/loader/src/load/mod.rs
 @@ -317,7 +317,7 @@ pub open spec fn spec_chain(chain: Seq<Seq<u8>>, pk: SpecSpki) -> Result<Seq<u16

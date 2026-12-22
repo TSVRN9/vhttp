@@ -1593,6 +1593,16 @@ cfresh; sed -i 's/^pub open spec fn allowed_demo_err/pub open spec fn demo_pred/
 expect_fail "citations: no allowed predicate" "no allowed_*err spec fn" cite
 cfresh; sed -i 's/\.close_spec()/.phase_spec()/' "$cit"
 expect_fail "citations: no close-code fn" "no close-code fn" cite
+# a predicate of shell::host names its system call's standard instead; nowhere else, no call off the list, none its code does not use
+csys() { cfresh; mkdir -p "$tmp/cit/crates/shell/src"; printf '%s\n' '//! demo' 'verus! {' '' "/// $2" 'pub open spec fn allowed_sys_err(c: Call) -> bool {' '    c matches Call::Open { fd, .. } && fd < 0' '}' '' '} // verus!' > "$tmp/cit/crates/shell/src/$1.rs"; }
+csys host 'POSIX.1 open: the open that failed.'
+expect_pass "citations: a shell::host predicate with its system call's standard" cite
+csys other 'POSIX.1 open: the open that failed.'
+expect_fail "citations: a system call's standard outside shell::host" "allowed_sys_err has no" cite
+csys host 'POSIX.1 frobnicate: the call that failed.'
+expect_fail "citations: a shell::host predicate with an unknown call" "allowed_sys_err has no" cite
+csys host 'POSIX.1 read: the read that failed.'
+expect_fail "citations: a shell::host predicate with a call its code does not name" "allowed_sys_err has no" cite
 # aud-F7: the `matches` spelling, and a close whose code only the body shows, found as a caller of a close helper
 cfresh; strip_cite '^pub fn demo_match'
 expect_fail "citations: a close code pinned by the matches spelling, no citation" "demo_match has no" cite

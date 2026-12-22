@@ -2263,18 +2263,8 @@ impl Connection {
                 r
             },
             Frame::ConnectionClose { .. } => {
-                proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
-                let pto = self.pto();
-                self.lc.enter_draining(now, pto);
-                let ghost cs = *self;
-                self.bury_streams();
-                proof {
-                    Connection::lemma_streams_conn(cs, *self);
-                    reveal(Connection::dgram_frame);
-                    Connection::lemma_still_struct(*old(self), *self, path);
-                    Connection::lemma_frame_still(*old(self), *self, cx, i, j, true);
-                    super::rx_frames::lemma_verdict_none(lim, dcid@, f@);
-                }
+                self.on_peer_close_b(path, now, Ghost(f@), Ghost(cx), Ghost(i), Ghost(j));
+                proof { super::rx_frames::lemma_verdict_none(lim, dcid@, f@); }
                 Ok(())
             },
             Frame::ResetStream { .. }
@@ -2317,6 +2307,48 @@ impl Connection {
             assert(Connection::rx_frame_work(*old(self), *self, evs, cx, i, j, r is Ok));
         }
         r
+    }
+
+    /// `on_frame_b`'s CONNECTION_CLOSE (split from it for the rlimit): the connection drains.
+    #[verifier::spinoff_prover]
+    fn on_peer_close_b(&mut self, path: PathId, now: u64, Ghost(f): Ghost<SpecFrame>, Ghost(cx): Ghost<RxCx>, Ghost(i): Ghost<int>, Ghost(j): Ghost<int>)
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).paths.has(path),
+            0 <= i < cx.packets.len(),
+            0 <= j < cx.packets[i].frames.len(),
+            cx.packets[i].frames[j] == f,
+            cx.path == path,
+            cx.now == now,
+            now == old(self).now,
+            cx.tp == old(self).peer_ack_tp_spec(),
+            f is ConnectionClose,
+        ensures
+            final(self).amp_grew(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept_g(*old(self), frame_crypto(f)),
+            final(self).open_debt() <= old(self).open_debt(),
+            Connection::rw_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            Connection::dgram_frame(*old(self), *final(self)),
+            final(self).now == old(self).now,
+            Connection::rx_frame_work(*old(self), *final(self), Seq::<RxRecEv>::empty(), cx, i, j, true),
+            final(self).phase_spec() is Draining,
+            final(self).close_carried(Ok::<(), u64>(())),
+            forall|s: Seq<_>| #[trigger] Connection::n9_from(*old(self), *final(self), s),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); Connection::lemma_dgram_frame_refl(*self); }
+        let pto = self.pto();
+        self.lc.enter_draining(now, pto);
+        let ghost cs = *self;
+        self.bury_streams();
+        proof {
+            Connection::lemma_streams_conn(cs, *self);
+            reveal(Connection::dgram_frame);
+            Connection::lemma_still_struct(*old(self), *self, path);
+            Connection::lemma_frame_still(*old(self), *self, cx, i, j, true);
+        }
     }
 
     /// `on_frame_b`'s recovery frames, ACK and PATH_RESPONSE (split from it for the rlimit).

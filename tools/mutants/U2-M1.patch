@@ -1,5 +1,5 @@
 diff --git a/crates/shell/src/theorem.rs b/crates/shell/src/theorem.rs
-index 4a360e9c4..64864f47a 100644
+index 138ef8f86..f52883ba5 100644
 --- a/crates/shell/src/theorem.rs
 +++ b/crates/shell/src/theorem.rs
 @@ -437,7 +437,7 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64,

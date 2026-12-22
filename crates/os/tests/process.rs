@@ -89,7 +89,10 @@ fn negotiates(from: &str, to: &str) {
 #[test]
 fn stop_signals_end_the_server() {
     for sig in ["-TERM", "-INT"] {
-        let mut s = serve("127.0.0.1");
+        // a gate's background job ignores SIGINT, and what is ignored at the start stays ignored
+        let mut env = Command::new("env");
+        env.args(["--default-signal=INT,TERM", env!("CARGO_BIN_EXE_os")]);
+        let mut s = serve_by(env, "127.0.0.1");
         // it has answered, so the signals are blocked
         negotiates("127.0.0.1:0", &format!("127.0.0.1:{}", s.1));
         assert!(Command::new("kill").args([sig, &s.0.id().to_string()]).status().unwrap().success());

@@ -288,8 +288,9 @@ pub proof fn lemma_covers_len(names: Seq<Seq<u8>>, a: Seq<u8>)
     reveal(covers);
 }
 
-/// The octets the names of a chain within `tls::config::MAX_CERT_CHAIN` take, at most: 192 for each of the certificate's.
-pub const NAMES_MEM: usize = 24 + 192 * 0x1_0000;
+/// The octets the names of a chain within `tls::config::MAX_CERT_CHAIN` take, at most: 96 for each of the certificate's (a
+/// node of 12 a bit), in a buffer made at the nodes' number (`Trie::fit`).
+pub const NAMES_MEM: usize = 12 + 96 * 0x1_0000;
 
 /// The names of the server's certificate, as `covers` reads them.
 pub struct Names {
@@ -501,8 +502,8 @@ fn gnames(b: &[u8], g0: usize, g1: usize, Tracked(bu): Tracked<&mut Budget>) -> 
     ensures
         match r {
             None => spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) is None,
-            Some(n) => n.wf() && spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) == Some(n@) && n.mem() <= 24 + 192
-                * b@.len(),
+            Some(n) => n.wf() && spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) == Some(n@) && n.t.size() <= 1 + 8 * (
+            g1 - g0),
         },
         0 <= old(bu).n() - final(bu).n() <= 10 * (g1 - g0),
 {
@@ -647,13 +648,13 @@ fn san_range(b: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<(usize, 
 pub fn names(b: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Names>)
     requires
         b@.len() <= 0x100_0000,
-        old(bu).n() >= 11 * b@.len(),
+        old(bu).n() >= 19 * b@.len() + 1,
     ensures
         match r {
             None => spec_names(b@).len() == 0,
-            Some(n) => n.wf() && n@ == spec_names(b@) && n@.len() > 0 && n.mem() <= 24 + 192 * b@.len(),
+            Some(n) => n.wf() && n@ == spec_names(b@) && n@.len() > 0 && n.mem() <= 12 + 96 * b@.len(),
         },
-        0 <= old(bu).n() - final(bu).n() <= 11 * b@.len(),
+        0 <= old(bu).n() - final(bu).n() <= 19 * b@.len() + 1,
 {
     proof {
         reveal(spec_names);
@@ -663,7 +664,7 @@ pub fn names(b: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Names>)
     if n.t.is_empty() {
         None
     } else {
-        Some(n)
+        Some(Names { t: n.t.fit(Tracked(bu)) })
     }
 }
 

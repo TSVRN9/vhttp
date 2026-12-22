@@ -58,7 +58,7 @@ impl Sys for Os {
         res(unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) } as i64)
     }
 
-    fn close(&mut self, fd: i32) -> i64 {
+    fn close_fd(&mut self, fd: i32) -> i64 {
         // SAFETY: no pointer; nothing here owns a descriptor by type.
         res(unsafe { libc::close(fd) } as i64)
     }
