@@ -319,6 +319,32 @@ proof fn lemma_count(v: SpecServer, w: SpecServer, c: ConnId, now: bool)
     }
 }
 
+/// A due timeout run on connection `q`, its randomness the pool's first part, wiped once used (tr-43).
+#[verifier::spinoff_prover]
+fn fire<'a, S: QsNeeds<'a>>(q: &mut S, now: u64, rnd: &[u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<AppEvent>)
+    requires
+        old(q).wf(),
+        old(b).n() >= x_q(QS_EVENTS_CAP as nat),
+    ensures
+        final(q).wf(),
+        timeout_step(old(q).view(), now, rand_of(rnd@).conn, final(q).view(), ev@),
+        ev.wf(),
+        ev.cap() <= qs_ev_cap(),
+        old(b).n() - final(b).n() <= x_q(QS_EVENTS_CAP as nat),
+{
+    let mut draw = pool_part(rnd, 0);
+    let ghost rr = draw;
+    proof {
+        q.lemma_wf();
+        lemma_q_le(quictls::api::qs_events(q.view()), QS_EVENTS_CAP as nat, q.mem_len());
+    }
+    let ev = q.on_timeout(now, &draw, Tracked(b));
+    wipe129(&mut draw);
+    assert(draw@ == zeroed(129));
+    assert(rr@ == rand_of(rnd@).conn);
+    ev
+}
+
 /// `finish`'s premises once slot `c`'s timeout has run (`timer_unit`): the keys it may route by, and its handshake's
 /// deadline.
 #[verifier::spinoff_prover]
@@ -1089,19 +1115,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 return self.no_slot(Ghost(v0.hist));
             },
         };
-        let mut draw = pool_part(rnd, 0);
-        let ghost rr = draw;
         let ghost q0 = g.q.view();
         proof {
             lemma_unit_covers(0, v0.size);
-            g.q.lemma_wf();
-            g.q.lemma_wf();
-            lemma_q_le(quictls::api::qs_events(q0), QS_EVENTS_CAP as nat, g.q.mem_len());
         }
-        let ev = g.q.on_timeout(now, &draw, Tracked(b));
-        // the call's randomness is done with (tr-43)
-        wipe129(&mut draw);
-        assert(draw@ == zeroed(129));
+        let ev = fire(&mut g.q, now, rnd, Tracked(b));
         let ghost ks = part_ranges(rand_of(rnd@).conn);
         proof {
             lemma_timed_pre::<S>(v0, cc, now, g.q.view(), ev@, rnd@);
@@ -1111,7 +1129,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ..v0
         };
         proof {
-            assert(timeout_step(q0, now, rr@, g.q.view(), ev@));
+            assert(timeout_step(q0, now, rand_of(rnd@).conn, g.q.view(), ev@));
             S::lemma_paths(q0, g.q.view(), 0);
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
@@ -1120,10 +1138,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             let s1 = r.2@[0];
             let rs = rand_of(rnd@);
-            assert(rr@ == rs.conn);
             lemma_timer_end(v0, s1, cc, now, rs, ev@);
             if now < u64::MAX {
-                lemma_timeout_woken(q0, now, rr@, g.q.view(), ev@);
+                lemma_timeout_woken(q0, now, rand_of(rnd@).conn, g.q.view(), ev@);
             }
         }
         r
