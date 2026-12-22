@@ -6,6 +6,7 @@ use crate::isa::*;
 use crate::state::{Flags, Leak, MState};
 #[cfg(verus_keep_ghost)]
 use crate::state::{le_bytes, state_ok, wrap, writable};
+pub use crate::tv_mem::*;
 use crate::tv_term::*;
 #[cfg(verus_keep_ghost)]
 use ctcore::sem::mk_frame;
@@ -21,8 +22,10 @@ verus! {
 
 /// A MIR value: an int or `bool` whose bit pattern is a term, a constant, an aggregate, a snapshot, or the valuation's
 /// `vals[k]` (a value nothing is known of). `Arr`: an array or slice of `n` ints of `w` bytes (1, 2, 4 or 8), read at `p` from
-/// the memory at entry; `p` and `n` are terms.
-pub enum SV { Int(usize), C(CVal), Tup(Vec<SV>), Adt(usize, Vec<SV>), Shr(Box<SV>), Free(usize), Arr { p: usize, n: usize, w: u8 } }
+/// the memory at the last cut; `p` and `n` are terms. `Upd(v, i, x)`: `v` with the int `x` at index `i`. `Sel(c, v, w)`: `v` if the term `c`
+/// is not 0, else `w`.
+pub enum SV { Int(usize), C(CVal), Tup(Vec<SV>), Adt(usize, Vec<SV>), Shr(Box<SV>), Free(usize), Arr { p: usize, n: usize, w: u8 },
+    Upd(Box<SV>, usize, usize), Sel(usize, Box<SV>, Box<SV>) }
 
 /// Element `i` of an `Arr` at `p`.
 pub open spec fn elem(q: Rho, p: u64, w: u8, i: int) -> Val { Val::Int(le_bytes(q.mem, wrap(p + i * w), w as nat) as u128) }
@@ -38,6 +41,11 @@ pub open spec fn sval(ns: Seq<Node>, q: Rho, v: SV) -> Val
         SV::Shr(b) => Val::Shr(Box::new(sval(ns, q, *b))),
         SV::Free(k) => q.vals[k as int],
         SV::Arr { p, n, w } => Val::Arr(Seq::new(val(ns, q, n) as nat, |i: int| elem(q, val(ns, q, p), w, i))),
+        SV::Upd(b, i, x) => match sval(ns, q, *b) {
+            Val::Arr(vs) => Val::Arr(vs.update(val(ns, q, i) as int, Val::Int(val(ns, q, x) as u128))),
+            v => v,
+        },
+        SV::Sel(c, x, y) => if val(ns, q, c) != 0 { sval(ns, q, *x) } else { sval(ns, q, *y) },
     }
 }
 
@@ -67,6 +75,8 @@ pub open spec fn sv_in(ns: Seq<Node>, v: SV) -> bool
         SV::Shr(b) => sv_in(ns, *b),
         SV::C(_) | SV::Free(_) => true,
         SV::Arr { p, n, .. } => p < ns.len() && n < ns.len(),
+        SV::Upd(b, i, x) => sv_in(ns, *b) && i < ns.len() && x < ns.len(),
+        SV::Sel(c, x, y) => c < ns.len() && sv_in(ns, *x) && sv_in(ns, *y),
     }
 }
 
@@ -97,6 +107,8 @@ pub proof fn lemma_sval_ext(a: Arena, b: Arena, q: Rho, v: SV)
         },
         SV::Shr(x) => lemma_sval_ext(a, b, q, *x),
         SV::Arr { p, n, .. } => { lemma_ext_val(a, b, q, p); lemma_ext_val(a, b, q, n); },
+        SV::Upd(x, i, t) => { lemma_sval_ext(a, b, q, *x); lemma_ext_val(a, b, q, i); lemma_ext_val(a, b, q, t); },
+        SV::Sel(c, x, y) => { lemma_ext_val(a, b, q, c); lemma_sval_ext(a, b, q, *x); lemma_sval_ext(a, b, q, *y); },
         _ => {},
     }
 }
@@ -117,7 +129,7 @@ pub proof fn lemma_sframe_ext(a: Arena, b: Arena, f: SF)
         assert(svals(b.ns@, q, f.locals@) =~= svals(a.ns@, q, f.locals@));
         assert(svals(b.ns@, q, f.slots@) =~= svals(a.ns@, q, f.slots@));
     }
-    let q = Rho { vars: seq![], mem: Map::empty(), vals: seq![] };
+    let q = rho0();
     assert forall|i: int| 0 <= i < f.locals@.len() implies sv_in(b.ns@, #[trigger] f.locals@[i]) by { lemma_sval_ext(a, b, q, f.locals@[i]); }
     assert forall|i: int| 0 <= i < f.slots@.len() implies sv_in(b.ns@, #[trigger] f.slots@[i]) by { lemma_sval_ext(a, b, q, f.slots@[i]); }
 }
@@ -151,12 +163,18 @@ pub const V_RSP: usize = 3;
 pub const V_GPR: usize = 4;
 pub const V_CUT: usize = 20;
 
-/// `q` belongs to the call entered in `s0` at `lay`.
-pub open spec fn pin(q: Rho, lay: Layout, s0: MState) -> bool {
+/// `q`'s variables are those of the call entered in `s0` at `lay`.
+pub open spec fn pinv(q: Rho, lay: Layout, s0: MState) -> bool {
     &&& q.vars.len() >= V_CUT
     &&& q.vars[0] == lay.base && q.vars[1] == lay.fs && q.vars[2] == lay.ret && q.vars[3] == lay.rsp
     &&& forall|i: int| 0 <= i < 16 ==> #[trigger] q.vars[V_GPR + i] == s0.gpr[i]
-    &&& q.mem == s0.mem
+}
+
+/// `q` belongs to the call entered in `s0` at `lay`: its memory, that at the last cut, differs from the entry's only where the call may write.
+pub open spec fn pin(q: Rho, lay: Layout, s0: MState) -> bool {
+    &&& pinv(q, lay, s0)
+    &&& rgs_ok(q.gs, lay, s0)
+    &&& q.mem.dom() == s0.mem.dom() && same_off(q.gs, lay, s0, q.mem)
 }
 
 /// The flags, each `None` (nothing known) or the 0/1 term it equals; `lt` is SF != OF.
@@ -178,8 +196,19 @@ pub struct Slot { pub off: u64, pub n: u8, pub t: usize }
 
 pub open spec fn n_ok(n: u8) -> bool { n == 1 || n == 2 || n == 4 || n == 8 }
 
-/// A machine state: the registers, the flags, the slots written, and the image offset of the next instruction.
-pub struct MS { pub g: Vec<usize>, pub fl: SFl, pub stk: Vec<Slot>, pub pc: u64 }
+/// An XMM register: its low and high eight bytes as terms, or nothing known.
+pub type Xm = Option<(usize, usize)>;
+
+/// A machine state: the registers, the flags, the slots written, the image offset of the next instruction, the writes outside the call's
+/// stack since the last cut (oldest first), and the XMM registers, by number (one past the end of `x` is not known).
+pub struct MS { pub g: Vec<usize>, pub fl: SFl, pub stk: Vec<Slot>, pub pc: u64, pub log: Vec<Wr>, pub x: Vec<Xm> }
+
+pub open spec fn xm_in(ns: Seq<Node>, x: Xm) -> bool { x matches Some((l, h)) ==> l < ns.len() && h < ns.len() }
+
+pub open spec fn xm_ok(ns: Seq<Node>, q: Rho, x: Xm, v: u128) -> bool { x matches Some((l, h)) ==> v == val(ns, q, l) + 0x1_0000_0000_0000_0000 * val(ns, q, h) }
+
+/// The XMM registers `xs` that are known hold their terms.
+pub open spec fn xms_ok(ns: Seq<Node>, q: Rho, xs: Seq<Xm>, s: MState) -> bool { forall|i: int| 0 <= i < xs.len() ==> xm_ok(ns, q, #[trigger] xs[i], s.xmm[i]) }
 
 /// Slot `k` lies in the callee's `stk` bytes.
 pub open spec fn slot_in(ns: Seq<Node>, stk: u64, k: Slot) -> bool { n_ok(k.n) && k.n <= k.off <= stk && k.t < ns.len() }
@@ -188,19 +217,20 @@ pub open spec fn ms_in(ns: Seq<Node>, stk: u64, m: MS) -> bool {
     &&& m.g@.len() == 16
     &&& forall|i: int| 0 <= i < 16 ==> #[trigger] m.g@[i] < ns.len()
     &&& forall|i: int| 0 <= i < m.stk@.len() ==> slot_in(ns, stk, #[trigger] m.stk@[i])
+    &&& log_in(ns, m.log@)
+    &&& m.x@.len() <= 16 && forall|i: int| 0 <= i < m.x@.len() ==> xm_in(ns, #[trigger] m.x@[i])
 }
 
 /// The call's own stack bytes.
 pub open spec fn own(lay: Layout, a: u64) -> bool { lay.rsp - lay.stk <= a < lay.rsp }
 
-/// What of the stack and the memory never changes, and what `s` still shares with the entry state `s0`.
+/// What of the stack and the memory never changes from the entry state `s0` on. The bytes off the stack are `mem_now`'s.
 pub open spec fn mem_rel(lay: Layout, s0: MState, s: MState) -> bool {
     &&& lay.stk <= lay.rsp && lay.rsp + 8 <= u64::MAX
     &&& writable(s0, (lay.rsp - lay.stk) as u64, lay.stk as nat)
     &&& forall|a: u64| lay.rsp - lay.stk <= a < lay.rsp + 8 ==> #[trigger] s0.mem.dom().contains(a)
     &&& lay.ret == le_bytes(s0.mem, lay.rsp, 8)
     &&& s.mem.dom() == s0.mem.dom() && s.wr == s0.wr
-    &&& forall|a: u64| !own(lay, a) ==> #[trigger] s.mem[a] == s0.mem[a]
 }
 
 /// **The machine relation** at every point but the instruction pointer, which `at_pc` gives: `s`, reached from the entry
@@ -208,7 +238,7 @@ pub open spec fn mem_rel(lay: Layout, s0: MState, s: MState) -> bool {
 pub open spec fn mrel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, s: MState) -> bool {
     &&& pin(q, lay, s0)
     &&& state_ok(s) && !s.df
-    &&& mem_rel(lay, s0, s)
+    &&& mem_rel(lay, s0, s) && mem_now(ns, q, lay, s0, m.log@, s) && xms_ok(ns, q, m.x@, s)
     &&& forall|i: int| 0 <= i < 16 ==> s.gpr[i] == val(ns, q, #[trigger] m.g@[i])
     &&& fl_ok(ns, q, m.fl, s.flags)
     &&& forall|i: int| 0 <= i < m.stk@.len() ==> le_bytes(s.mem, (lay.rsp - (#[trigger] m.stk@[i]).off) as u64, m.stk@[i].n as nat) == val(ns, q, m.stk@[i].t)
@@ -217,28 +247,6 @@ pub open spec fn mrel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, s: 
 pub open spec fn at_pc(lay: Layout, pc: u64, s: MState) -> bool { s.rip == wrap(lay.base + pc) }
 
 pub open spec fn msim(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, s: MState) -> bool { mrel(ns, q, lay, s0, m, s) && at_pc(lay, m.pc, s) }
-
-/// The length of a region: the word register `r` holds at entry, or fixed.
-#[derive(Clone, Copy)]
-pub enum RLen { Reg(usize), Fix(u64) }
-
-/// What shared parameter `arg` points to: `len` elements of `w` bytes at the address register `p` holds at entry.
-#[derive(Clone, Copy)]
-pub struct Rg { pub arg: usize, pub p: usize, pub len: RLen, pub w: u8 }
-
-pub open spec fn rg_len(g: Rg, s0: MState) -> u64 { match g.len { RLen::Reg(r) => s0.gpr[r as int], RLen::Fix(n) => n } }
-
-/// Region `g` in the entry state `s0`: it does not wrap, is mapped, and lies off the call's own stack, so its bytes stay as they were
-/// (`mem_rel`). Its address and length words are those `lay.ptrs` holds.
-pub open spec fn rg_ok(g: Rg, lay: Layout, s0: MState) -> bool {
-    &&& g.p < 16 && n_ok(g.w) && g.arg < lay.ptrs.len()
-    &&& lay.ptrs[g.arg as int].len() >= 1 && lay.ptrs[g.arg as int][0] == s0.gpr[g.p as int]
-    &&& g.len matches RLen::Reg(r) ==> r < 16 && lay.ptrs[g.arg as int].len() >= 2 && lay.ptrs[g.arg as int][1] == s0.gpr[r as int]
-    &&& s0.gpr[g.p as int] + rg_len(g, s0) * g.w <= 0x1_0000_0000_0000_0000
-    &&& forall|a: u64| s0.gpr[g.p as int] <= a < s0.gpr[g.p as int] + rg_len(g, s0) * g.w ==> #[trigger] s0.mem.dom().contains(a) && !own(lay, a)
-}
-
-pub open spec fn rgs_ok(gs: Seq<Rg>, lay: Layout, s0: MState) -> bool { forall|k: int| 0 <= k < gs.len() ==> rg_ok(#[trigger] gs[k], lay, s0) }
 
 // ---- leaks ----
 

@@ -497,7 +497,6 @@ pub fn sym_adc(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS
 {
     hide(op_val);
     hide(mrel);
-    hide(rgs_ok);
     hide(facts_ok);
     hide(read_opnd);
     hide(write_opnd);
@@ -540,7 +539,7 @@ pub fn sym_adc(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS
     proof {
         let op = adc_op(sub);
         let i = Instr::Alu { op, w, dst, src };
-        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| rgs_ok(gs@, lay, s0) && facts_ok(a0.ns@, q, fs@)
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == gs@ && facts_ok(a0.ns@, q, fs@)
             && #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s) implies eff_at(a.ns@, *m, i, l as nat, Go::On, None, ev@, q, lay, s0, s) by {
             let s1 = at_rip(s, wrap(s.rip + l));
             lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
@@ -575,7 +574,7 @@ pub fn sym_adc(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS
             }
             assert(exec_instr(lay.fs, i, s1) == exec_alu(lay.fs, i, s1));
             assert(exec_alu(lay.fs, i, s1) == Some((s3, rl + rl2 + wl)));
-            lemma_on(a.ns@, MS { g: m1.g, fl, stk: m1.stk, pc: m1.pc }, *m, stk, m0.pc, l, i, None, ev@, q, lay, s0, s, s3);
+            lemma_on(a.ns@, MS { g: m1.g, fl, stk: m1.stk, pc: m1.pc, log: m1.log, x: m1.x }, *m, stk, m0.pc, l, i, None, ev@, q, lay, s0, s, s3);
         }
     }
     Some((None, ev))

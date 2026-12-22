@@ -28,7 +28,10 @@ image (`global_asm!`, with `cl-x86-rt`). Open: `eff`
 
 Findings on the frozen contracts, reported and not edited:
 - The dump has layouts only for the types of constants and what they hold; a tuple, struct or enum without one is refused.
-- `sys_post` of `exit_group` lets the run go on, so the image needs a UD2 after that SYSCALL, and nothing checks for it.
+- `sys_post` of `exit_group` lets the run go on, so the image needs a UD2 after that SYSCALL. `tv_exit::check_exits` now finds every SYSCALL
+  of a piece of code, at any byte offset, and lists those no UD2 follows; after the others a run with 231 in rax faults (`lemma_stops`). The gate
+  (`cl-x86-land`) must call it on every executable segment and accept no address but the general wrapper's (`rt_sys6`), whose callers must then
+  be shown never to pass 231: that is the `eff` rows' part.
 
 ## Order
 
@@ -89,9 +92,16 @@ benchmark against glibc's on 1,200-byte datagrams goes into the report.
 | jump tables and constants of the image | `tv_step_ctl.rs`, `tv_step_rg.rs` | `loaded` for the read-only segments |
 | ADC, SBB, SAR, 128-bit MIR integers, MUL | `tv_step_flags.rs`, `tv_mir_int.rs`, rules in `tv_term.rs` | |
 | SSE as pairs of terms | `tv_sym.rs` and a `tv_step_sse.rs` | a decision on LLVM's vectoriser (design §8) |
-| `&mut` parameters and stores outside the stack | `tv_sym.rs` (`mem_rel` changes), `tv_mir*.rs` | |
+| `&mut` parameters and stores outside the stack | interface in `tv_mem.rs`, `tv_shape.rs`; the stores and `ret_ok` | |
 | `eff` rows | `eff.rs`, `tv.rs` | cl-x86-mir |
 | the producer | unverified, outside this crate's proofs | |
+
+**The interface of `tv`'s ends**, for `tv_entry.rs`: a `&mut` parameter or the result area is a region `Rg` with `x: true` (`arg` the parameter's
+number, for the result area the parameter count) and `len` `One` for a single int. `en_ok` must give `rgs_ok`, so also that an exclusive region is
+writable, off the return address and apart from every other. Initial slots are terms over `Rho::mem`, the entry's memory there. `En::ends` names
+the result's shape and one `Mu` per `&mut` parameter; `ex_ok` then has `ends_ok` to derive `exit_rel` from. `SV::Sel` is a value that depends on a term
+(an enum parameter's variant), `SV::Upd` an array with one element replaced. `tv_entry` sets neither regions with `x` nor `ends` yet, and
+`tv_mx::ret_ok` refuses non-empty `ends`.
 
 ## Around the model
 

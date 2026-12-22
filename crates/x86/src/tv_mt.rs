@@ -86,7 +86,7 @@ pub proof fn lemma_mt_ext(a: Arena, b: Arena, t: MT)
         forall|q: Rho| #[trigger] mend(b.ns@, q, t) == mend(a.ns@, q, t),
         forall|q: Rho| ml_same(a.ns@, b.ns@, q, (#[trigger] mend(a.ns@, q, t)).1),
 {
-    lemma_mend_ext(a, b, t, Rho { vars: seq![], mem: Map::empty(), vals: seq![] });
+    lemma_mend_ext(a, b, t, rho0());
     assert forall|q: Rho| #[trigger] mend(b.ns@, q, t) == mend(a.ns@, q, t) by { lemma_mend_ext(a, b, t, q); }
     assert forall|q: Rho| ml_same(a.ns@, b.ns@, q, (#[trigger] mend(a.ns@, q, t)).1) by { lemma_mend_ext(a, b, t, q); }
 }

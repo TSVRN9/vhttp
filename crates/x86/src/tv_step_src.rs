@@ -29,7 +29,7 @@ verus! {
 /// operands a form outside Intel's list leaks.
 pub open spec fn eff_x(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, m0: MS, n1: Seq<Node>, m1: MS, stk: u64, i: Instr, l: nat,
     vt: Option<Vec<usize>>, ev: Seq<SL>) -> bool {
-    forall|q: Rho, lay: Layout, s0: MState, s: MState| rgs_ok(gs, lay, s0) && facts_ok(n0, q, fs)
+    forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == gs && facts_ok(n0, q, fs)
         && #[trigger] pre(n0, q, lay, s0, m0, stk, s) ==> eff_at(n1, m1, i, l, Go::On, vt, ev, q, lay, s0, s)
 }
 
@@ -62,12 +62,11 @@ pub fn sym_src(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, o:
         r matches Some((t, ad)) ==> final(a).has(t) && ad_in(final(a).ns@, ad) && (o is Mem <==> ad is Some)
             && forall|q: Rho, lay: Layout, s0: MState, s: MState, next: u64|
                 #![trigger rel(old(a).ns@, q, lay, s0, *m, stk, s), read_opnd(s, o, w, next)]
-                rel(old(a).ns@, q, lay, s0, *m, stk, s) && rgs_ok(gs@, lay, s0) && facts_ok(old(a).ns@, q, fs@) ==> {
+                rel(old(a).ns@, q, lay, s0, *m, stk, s) && q.gs == gs@ && facts_ok(old(a).ns@, q, fs@) ==> {
                     &&& read_opnd(s, o, w, next) == Some((val(final(a).ns@, q, t), rd_ev(final(a).ns@, q, ad, wn(w))))
                     &&& val(final(a).ns@, q, t) < wmod(w)
                 },
 {
-    hide(rgs_ok);
     hide(mrel);
     let ghost a0 = *a;
     let r = if off_stack(a, stk, m, o) {
@@ -84,7 +83,7 @@ pub fn sym_src(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, o:
         if let Some((t, ad)) = r {
             assert forall|q: Rho, lay: Layout, s0: MState, s: MState, next: u64|
                 #![trigger rel(a0.ns@, q, lay, s0, *m, stk, s), read_opnd(s, o, w, next)]
-                rel(a0.ns@, q, lay, s0, *m, stk, s) && rgs_ok(gs@, lay, s0) && facts_ok(a0.ns@, q, fs@) implies {
+                rel(a0.ns@, q, lay, s0, *m, stk, s) && q.gs == gs@ && facts_ok(a0.ns@, q, fs@) implies {
                     &&& read_opnd(s, o, w, next) == Some((val(a.ns@, q, t), rd_ev(a.ns@, q, ad, wn(w))))
                     &&& val(a.ns@, q, t) < wmod(w)
                 } by {
@@ -191,7 +190,7 @@ pub fn finish(a: &mut Arena, stk: u64, m: &mut MS, dst: Opnd, w: Width, v: usize
                     let s3 = MState { flags: f, ..s2 };
                     crate::tv_step_alu::lemma_fl_ext(a1, *a, q, fl, f);
                     lemma_set_flags(a.ns@, q, lay, s0, m1, stk, s2, fl, f);
-                    lemma_on(a.ns@, MS { g: m1.g, fl, stk: m1.stk, pc: m1.pc }, *m, stk, m0.pc, l, i, vt, ev@, q, lay, s0, s, s3);
+                    lemma_on(a.ns@, MS { g: m1.g, fl, stk: m1.stk, pc: m1.pc, log: m1.log, x: m1.x }, *m, stk, m0.pc, l, i, vt, ev@, q, lay, s0, s, s3);
                 }
             }
         }
@@ -213,8 +212,7 @@ pub proof fn lemma_transfers_x(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, m0: MS
     hide(doit);
     hide(mrel);
     hide(rebased);
-    hide(rgs_ok);
-    assert forall|q: Rho, lay: Layout, s0: MState, s: MState| stk <= lay.stk && rgs_ok(gs, lay, s0) && facts_ok(n0, q, fs)
+    assert forall|q: Rho, lay: Layout, s0: MState, s: MState| stk <= lay.stk && q.gs == gs && facts_ok(n0, q, fs)
         && #[trigger] msim(n0, q, lay, s0, m0, s) implies
         (step_instr(lay.fs, rebased(lay.base, i), l, s) matches Some((s2, tr)) && tr == sl_vals(n1, q, ls)
             && stepped(n1, q, lay, s0, m1, Go::On, s2)) by {

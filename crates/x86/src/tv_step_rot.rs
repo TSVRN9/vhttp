@@ -333,8 +333,8 @@ pub fn sym_rot(a: &mut Arena, stk: u64, m: &mut MS, op: Shift, w: Width, dst: Op
             lemma_fl_ext(a0, *a, q, m0.fl, s.flags);
             assert(fl_ok(a.ns@, q, fl, g));
             lemma_set_flags(a.ns@, q, lay, s0, m1, stk, s2, fl, g);
-            let m3 = MS { g: m1.g, fl, stk: m1.stk, pc: m.pc };
-            lemma_rel_pc(a.ns@, q, lay, s0, MS { g: m1.g, fl, stk: m1.stk, pc: m1.pc }, stk, s3, m.pc);
+            let m3 = MS { g: m1.g, fl, stk: m1.stk, pc: m.pc, log: m1.log, x: m1.x };
+            lemma_rel_pc(a.ns@, q, lay, s0, MS { g: m1.g, fl, stk: m1.stk, pc: m1.pc, log: m1.log, x: m1.x }, stk, s3, m.pc);
             assert(exec_sh(op, w, dst, count, s1) == Some((s3, rl + wl)));
             assert(exec_instr(lay.fs, rebased(lay.base, i), s1) == Some((s3, rl + wl)));
             assert(sl_vals(a.ns@, q, ev@) =~= rl + wl) by {

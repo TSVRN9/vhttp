@@ -300,7 +300,7 @@ fn in_rg(a: &Arena, fs: &Vec<Fact>, g: Rg, at: usize, n: u8) -> (r: bool)
     if g.p >= 16 || !(g.w == 1 || g.w == 2 || g.w == 4 || g.w == 8) {
         return false;
     }
-    let lr = match g.len { RLen::Reg(r) => if r < 16 { Some(r) } else { return false }, RLen::Fix(_) => None };
+    let lr = match g.len { RLen::Reg(r) => if r < 16 { Some(r) } else { return false }, RLen::Fix(_) | RLen::One => None };
     let l = lin(a, at, 4);
     // the atom that is the region's address
     let var = V_GPR + g.p;
@@ -328,6 +328,7 @@ fn in_rg(a: &Arena, fs: &Vec<Fact>, g: Rg, at: usize, n: u8) -> (r: bool)
             (Some(end), Some(size)) => end <= size,
             _ => false,
         },
+        RLen::One => rest.is_none() && c <= g.w as u64 && n as u64 <= g.w as u64 - c,
         RLen::Reg(_) => false,
     };
     if fixed {
@@ -377,21 +378,38 @@ fn in_rg(a: &Arena, fs: &Vec<Fact>, g: Rg, at: usize, n: u8) -> (r: bool)
     }
 }
 
-/// A region's bytes are mapped and as at entry.
+/// `[at, at + n)` does not wrap, is mapped, and is off the call's stack.
+pub open spec fn off_own(lay: Layout, s: MState, at: u64, n: u8) -> bool {
+    at + n <= 0x1_0000_0000_0000_0000 && mapped(s, at, n as nat) && forall|b: u64| at <= b < at + n ==> !own(lay, b)
+}
+
+/// Such bytes are the last cut's under the writes since.
+#[verifier::spinoff_prover]
+pub proof fn lemma_off_read(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, log: Seq<Wr>, s: MState, at: u64, n: u8)
+    requires off_own(lay, s, at, n), mem_now(ns, q, lay, s0, log, s),
+    ensures le_bytes(s.mem, at, n as nat) == le_bytes(lmem(ns, q, log), at, n as nat),
+{
+    let m = lmem(ns, q, log);
+    assert forall|j: int| 0 <= j < n implies s.mem[#[trigger] wrap(at + j)] == m[wrap(at + j)] by {
+        lemma_wrap_id((at + j) as u64);
+        assert(!own(lay, (at + j) as u64));
+    }
+    crate::mem_run::lemma_le_same(s.mem, m, at, n as nat);
+}
+
+/// A region's bytes are mapped and off the stack.
 #[verifier::spinoff_prover]
 proof fn lemma_rg_bytes(lay: Layout, s0: MState, s: MState, g: Rg, at: u64, n: u8)
     requires mem_rel(lay, s0, s), rg_ok(g, lay, s0), s0.gpr[g.p as int] <= at, at + n <= s0.gpr[g.p as int] + rg_len(g, s0) * g.w,
-    ensures mapped(s, at, n as nat), le_bytes(s.mem, at, n as nat) == le_bytes(s0.mem, at, n as nat),
+    ensures off_own(lay, s, at, n),
 {
     let p = s0.gpr[g.p as int];
     let end = p + rg_len(g, s0) * g.w;
-    assert forall|j: int| 0 <= j < n implies s.mem.dom().contains(#[trigger] wrap(at + j)) && s.mem[wrap(at + j)] == s0.mem[wrap(at + j)] by {
+    assert forall|j: int| 0 <= j < n implies s.mem.dom().contains(#[trigger] wrap(at + j)) by {
         lemma_wrap_id((at + j) as u64);
-        let b = (at + j) as u64;
-        assert(p <= b < end);
-        assert(s0.mem.dom().contains(b) && !own(lay, b));
+        assert(rg_has(g, s0, (at + j) as u64));
     }
-    crate::mem_run::lemma_le_same(s.mem, s0.mem, at, n as nat);
+    assert forall|b: u64| at <= b < at + n implies !own(lay, b) by { assert(rg_has(g, s0, b)); }
 }
 
 /// Some region of `gs` holds the access.
@@ -400,15 +418,11 @@ fn in_rgs(a: &Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, at: usize, n: u8) -> (r: bool
     requires a.wf(), a.has(at), facts_in(a.ns@, fs@), n_ok(n),
     ensures r ==> forall|q: Rho, lay: Layout, s0: MState, s: MState|
         #![trigger pin(q, lay, s0), mem_rel(lay, s0, s), val(a.ns@, q, at)]
-        pin(q, lay, s0) && rgs_ok(gs@, lay, s0) && facts_ok(a.ns@, q, fs@) && mem_rel(lay, s0, s) ==> {
-            &&& mapped(s, val(a.ns@, q, at), n as nat)
-            &&& le_bytes(s.mem, val(a.ns@, q, at), n as nat) == le_bytes(q.mem, val(a.ns@, q, at), n as nat)
-        },
+        pin(q, lay, s0) && q.gs == gs@ && facts_ok(a.ns@, q, fs@) && mem_rel(lay, s0, s) ==> off_own(lay, s, val(a.ns@, q, at), n),
 {
     hide(rg_ok);
     hide(mem_rel);
-    hide(mapped);
-    hide(le_bytes);
+    hide(off_own);
     hide(inside);
     let mut k: usize = 0;
     while k < gs.len()
@@ -420,10 +434,7 @@ fn in_rgs(a: &Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, at: usize, n: u8) -> (r: bool
             proof {
                 assert forall|q: Rho, lay: Layout, s0: MState, s: MState|
                     #![trigger pin(q, lay, s0), mem_rel(lay, s0, s), val(a.ns@, q, at)]
-                    pin(q, lay, s0) && rgs_ok(gs@, lay, s0) && facts_ok(a.ns@, q, fs@) && mem_rel(lay, s0, s) implies {
-                        &&& mapped(s, val(a.ns@, q, at), n as nat)
-                        &&& le_bytes(s.mem, val(a.ns@, q, at), n as nat) == le_bytes(q.mem, val(a.ns@, q, at), n as nat)
-                    } by {
+                    pin(q, lay, s0) && q.gs == gs@ && facts_ok(a.ns@, q, fs@) && mem_rel(lay, s0, s) implies off_own(lay, s, val(a.ns@, q, at), n) by {
                     assert(rg_ok(gs@[k as int], lay, s0));
                     let v = val(a.ns@, q, at);
                     assert(inside(q, g, s0, v, n));
@@ -475,15 +486,16 @@ pub fn sym_rg_read(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS
         r matches Some((t, ad)) ==> final(a).has(t) && final(a).has(ad)
             && forall|q: Rho, lay: Layout, s0: MState, s: MState, next: u64|
                 #![trigger rel(old(a).ns@, q, lay, s0, *m, stk, s), read_opnd(s, Opnd::Mem(mm), w, next)]
-                rel(old(a).ns@, q, lay, s0, *m, stk, s) && rgs_ok(gs@, lay, s0) && facts_ok(old(a).ns@, q, fs@) ==>
+                rel(old(a).ns@, q, lay, s0, *m, stk, s) && q.gs == gs@ && facts_ok(old(a).ns@, q, fs@) ==>
                     read_opnd(s, Opnd::Mem(mm), w, next)
                         == Some((val(final(a).ns@, q, t), seq![Leak::Rd(val(final(a).ns@, q, ad), width_bytes(w))])),
 {
-    hide(rgs_ok);
     hide(mem_rel);
     hide(mapped);
     hide(le_bytes);
     hide(op_val);
+    hide(mem_now);
+    if m.log.len() > 0 { return None; }
     let ghost a0 = *a;
     let ad = sym_ea(a, stk, m, mm);
     let ghost a1 = *a;
@@ -502,7 +514,7 @@ pub fn sym_rg_read(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS
         lemma_ext(a1, *a);
         assert forall|q: Rho, lay: Layout, s0: MState, s: MState, next: u64|
             #![trigger rel(a0.ns@, q, lay, s0, *m, stk, s), read_opnd(s, Opnd::Mem(mm), w, next)]
-            rel(a0.ns@, q, lay, s0, *m, stk, s) && rgs_ok(gs@, lay, s0) && facts_ok(a0.ns@, q, fs@) implies
+            rel(a0.ns@, q, lay, s0, *m, stk, s) && q.gs == gs@ && facts_ok(a0.ns@, q, fs@) implies
                 read_opnd(s, Opnd::Mem(mm), w, next) == Some((val(a.ns@, q, t), seq![Leak::Rd(val(a.ns@, q, ad), width_bytes(w))])) by {
             assert(facts_ok(a1.ns@, q, fs@)) by {
                 assert forall|k: int| 0 <= k < fs@.len() implies val(a1.ns@, q, (#[trigger] fs@[k]).t) == fs@[k].v by {
@@ -514,7 +526,8 @@ pub fn sym_rg_read(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS
             assert(pin(q, lay, s0)) by { reveal(mrel); }
             let v = val(a1.ns@, q, ad);
             assert(v == ea(s, mm, next));
-            assert(mapped(s, v, n as nat) && le_bytes(s.mem, v, n as nat) == le_bytes(q.mem, v, n as nat));
+            lemma_off_read(a0.ns@, q, lay, s0, m.log@, s, v, n);
+            assert(lmem(a0.ns@, q, m.log@) == q.mem);
             lemma_le_word(q.mem, v, n);
             assert(val(a.ns@, q, t) == le_bytes(q.mem, v, n as nat));
             assert(val(a.ns@, q, ad) == v);
@@ -529,7 +542,7 @@ pub fn sym_rg_read(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS
 /// `tv_step::eff` for a load: under the regions and the facts of the path.
 pub open spec fn eff_rg(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, m0: MS, n1: Seq<Node>, m1: MS, stk: u64, i: Instr, l: nat,
     ev: Seq<SL>) -> bool {
-    forall|q: Rho, lay: Layout, s0: MState, s: MState| rgs_ok(gs, lay, s0) && facts_ok(n0, q, fs)
+    forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == gs && facts_ok(n0, q, fs)
         && #[trigger] pre(n0, q, lay, s0, m0, stk, s) ==> eff_at(n1, m1, i, l, Go::On, None, ev, q, lay, s0, s)
 }
 
@@ -565,7 +578,6 @@ fn sym_load_reg(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
     hide(op_val);
     hide(sx);
     hide(mrel);
-    hide(rgs_ok);
     hide(read_opnd);
     hide(write_opnd);
     hide(exec_instr);
@@ -600,7 +612,7 @@ fn sym_load_reg(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
     }
     let ev = evs(Some(ad), None, n, Ghost(a.ns@));
     proof {
-        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| rgs_ok(gs@, lay, s0) && facts_ok(a0.ns@, q, fs@)
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == gs@ && facts_ok(a0.ns@, q, fs@)
             && #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s) implies eff_at(a.ns@, *m, i, l as nat, Go::On, None, ev@, q, lay, s0, s) by {
             let s1 = at_rip(s, wrap(s.rip + l));
             lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
@@ -643,8 +655,7 @@ proof fn lemma_transfers_rg(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, m0: MS, n
     hide(doit);
     hide(mrel);
     hide(rebased);
-    hide(rgs_ok);
-    assert forall|q: Rho, lay: Layout, s0: MState, s: MState| stk <= lay.stk && rgs_ok(gs, lay, s0) && facts_ok(n0, q, fs)
+    assert forall|q: Rho, lay: Layout, s0: MState, s: MState| stk <= lay.stk && q.gs == gs && facts_ok(n0, q, fs)
         && #[trigger] msim(n0, q, lay, s0, m0, s) implies
         (step_instr(lay.fs, rebased(lay.base, i), l, s) matches Some((s2, tr)) && tr == sl_vals(n1, q, ls)
             && stepped(n1, q, lay, s0, m1, Go::On, s2)) by {
@@ -682,7 +693,6 @@ fn sym_load_alu(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
     hide(sl_vals);
     hide(rd_ev);
     hide(wr_ev);
-    hide(rgs_ok);
     hide(exec_instr);
     if matches!(w, Width::W16) || matches!(op, Alu::Adc) || matches!(op, Alu::Sbb) {
         return None;
@@ -723,7 +733,7 @@ fn sym_load_alu(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
     let ghost m1 = *m;
     m.fl = fl;
     m.pc = m.pc + l;
-    let ghost m2 = MS { g: m1.g, fl: m1.fl, stk: m1.stk, pc: m.pc };
+    let ghost m2 = MS { g: m1.g, fl: m1.fl, stk: m1.stk, pc: m.pc, log: m1.log, x: m1.x };
     let n = wn_x(w);
     proof {
         lemma_ext_trans(a0, a4, *a);
@@ -742,7 +752,7 @@ fn sym_load_alu(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
             if !writes { lemma_rel_ext(a0, *a, stk, m0); }
             assert(forall|i: int| 0 <= i < 16 ==> #[trigger] m.g@[i] < a.ns@.len());
         }
-        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| rgs_ok(gs@, lay, s0) && facts_ok(a0.ns@, q, fs@)
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == gs@ && facts_ok(a0.ns@, q, fs@)
             && #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s)
             implies eff_at(a.ns@, *m, i, l as nat, Go::On, None, ev@, q, lay, s0, s) by {
             let s1 = at_rip(s, wrap(s.rip + l));

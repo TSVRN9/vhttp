@@ -265,8 +265,18 @@ As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
   the value, so equal terms get the same index. There is no SMT solver in the trusted base. A missing rule rejects a
   function; it never accepts one.
 - **States** (`tv_sym`). The MIR frame is a function of the valuation (`sframe`). The machine state is a relation (`msim`):
-  registers, flags, the stack slots written; memory off the call's own stack is that at entry. `Rg` describes the integers a
-  shared parameter points to, by entry registers only, so it holds at every point of the call (`rgs_ok`).
+  registers, flags, the stack slots written, the XMM registers known as pairs of terms, and the writes outside the call's stack.
+- **Memory** (`tv_mem`). `Rho::mem` is the memory at the last cut, not at entry: a `Load` term reads it, so a segment never has to
+  relate two memories, and a cut after a store or a CALL starts from the new one. `MS::log` lists the writes since, as address and value
+  terms; off the call's own stack the machine's bytes are `Rho::mem` with them (`mem_now`). `Rg` describes the integers a reference
+  parameter points to, by entry registers only, so it holds at every point of the call; one marked `x` is exclusive (a `&mut`, the
+  result area): writable, off the stack and the return address, and it meets no other region (`rgs_ok`, `Rho::gs`). Every byte that is
+  neither the call's stack nor in an exclusive region is the entry's at every point (`same_off`), which is what keeps the code, the
+  image's constants and the return address in place and gives `exit_rel` its frame condition. There are no memory terms: a read that
+  the writes since the cut do not settle is refused.
+- **What a return leaves** (`tv_shape`). `Sh` says which bytes make which part of a MIR value. `Ends` gives the result's shape, in
+  rax:rdx or in the area behind the hidden pointer, and the shape of each `&mut` slot; `at_ret` promises them (`ends_ok`). `tv_entry` derives
+  shapes from layouts and proves that `ends_ok` is the ABI's `repr`; the explorer checks the machine's bytes against the MIR frame.
 - **Transfer contract** (`tv_step::transfers`). From every state the symbolic one describes, `step_instr` succeeds, leaks
   exactly the leaks given as terms, and ends in a state the new symbolic one describes. It may use the regions and the path's
   facts. One file per instruction group; `None` refuses and claims nothing.

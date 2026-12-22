@@ -19,7 +19,7 @@ fn state(pc: u64) -> (Arena, MS) {
     g[4] = 3;
     let k = Some;
     let stk = vec![Slot { off: 64, n: 8, t: 30 }, Slot { off: 56, n: 8, t: 31 }];
-    (a, MS { g, fl: SFl { cf: k(20), zf: k(21), sf: k(22), of: k(23), lt: k(24) }, stk, pc })
+    (a, MS { g, fl: SFl { cf: k(20), zf: k(21), sf: k(22), of: k(23), lt: k(24) }, stk, pc, log: vec![], x: vec![] })
 }
 
 fn on_stack(o: Opnd) -> Opnd {

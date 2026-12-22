@@ -116,7 +116,6 @@ pub fn sym_mul(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS
 {
     hide(op_val);
     hide(mrel);
-    hide(rgs_ok);
     hide(facts_ok);
     hide(read_opnd);
     hide(mul_val);
@@ -158,7 +157,7 @@ pub fn sym_mul(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS
     let n = wn_x(w);
     let ev = evs(rd, None, n, Ghost(a.ns@));
     proof {
-        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| rgs_ok(gs@, lay, s0) && facts_ok(a0.ns@, q, fs@)
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == gs@ && facts_ok(a0.ns@, q, fs@)
             && #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s) implies eff_at(a.ns@, *m, i, l as nat, Go::On, None, ev@, q, lay, s0, s) by {
             let s1 = next_of(s, l);
             lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
@@ -195,7 +194,7 @@ pub fn sym_mul(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS
             assert(exec_instr(lay.fs, i, s1) == exec_muldiv(MulDiv::Mul, w, src, s1));
             assert(exec_muldiv(MulDiv::Mul, w, src, s1) == Some((t3, rl)));
             assert(sl_vals(a.ns@, q, ev@) =~= rl) by { if let Some(ad) = rd { assert(a1.has(ad)); } }
-            lemma_on(a.ns@, MS { g: m2.g, fl, stk: m2.stk, pc: m2.pc }, *m, stk, m0.pc, l, i, None, ev@, q, lay, s0, s, t3);
+            lemma_on(a.ns@, MS { g: m2.g, fl, stk: m2.stk, pc: m2.pc, log: m2.log, x: m2.x }, *m, stk, m0.pc, l, i, None, ev@, q, lay, s0, s, t3);
         }
     }
     Some((None, ev))

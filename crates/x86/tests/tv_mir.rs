@@ -16,17 +16,7 @@ use x86::tv_mir::{sym_entry, sym_ret, sym_stmts, sym_term, ST};
 use x86::tv_sym::{RLen, SE, SF, SV};
 use x86::tv_term::{intern, Arena, Node};
 
-fn dup(v: &SV) -> SV {
-    match v {
-        SV::Int(i) => SV::Int(*i),
-        SV::C(c) => SV::C(ctmir::interp_val::cclone(c)),
-        SV::Tup(vs) => SV::Tup(vs.iter().map(dup).collect()),
-        SV::Adt(k, vs) => SV::Adt(*k, vs.iter().map(dup).collect()),
-        SV::Shr(b) => SV::Shr(Box::new(dup(b))),
-        SV::Free(k) => SV::Free(*k),
-        SV::Arr { p, n, w } => SV::Arr { p: *p, n: *n, w: *w },
-    }
-}
+fn dup(v: &SV) -> SV { x86::tv_mir_val::sv_clone(v) }
 
 fn dup_f(f: &SF) -> SF { SF { locals: f.locals.iter().map(dup).collect(), slots: f.slots.iter().map(dup).collect() } }
 
