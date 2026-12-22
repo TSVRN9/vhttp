@@ -639,6 +639,7 @@ impl SpecConn {
         &&& o.now <= self.now
         &&& forall|t: u64| t < u64::MAX && t <= o.now && #[trigger] o.v_timers_later(t) ==> self.v_timers_later(t)
         &&& self.v_crypto_same(o)
+        &&& self.v_pns_same(o)
         &&& self.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
         // Nothing received: the STREAM backlog does not grow (D13).
         &&& self.v_rx_measure() <= o.v_rx_measure()

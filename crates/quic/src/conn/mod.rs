@@ -886,6 +886,7 @@ impl Connection {
     proof fn lemma_one_rtt_retired(o: Connection, c: Connection)
         requires
             c == (Connection { recv_1: c.recv_1, events: c.events, ..o }),
+            c.recv_1.received_pns() == o.recv_1.received_pns(),
         ensures
             c.crypto_kept(o),
             drained_kept(c, o),

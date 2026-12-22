@@ -3,6 +3,7 @@
 //! `QuicServerApi`'s step relations (qs_step.rs). Spec only: no exec fn lives here.
 pub mod qs_ensures;
 pub mod qs_acts;
+pub mod qs_link;
 pub mod qs_taken;
 pub mod qs_gen;
 pub mod qs_held;

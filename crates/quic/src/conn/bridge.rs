@@ -1190,6 +1190,7 @@ pub(super) proof fn lemma_bridge_keeps_later()
 {
     lemma_bridge_timers_later();
     lemma_bridge_crypto_same();
+    lemma_bridge_pns_same();
     lemma_bridge_rx_measure();
     assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_keeps_later(o.view_spec())] #![trigger cn.keeps_later(o)] cn.view_spec().v_keeps_later(o.view_spec()) == cn.keeps_later(o) by {
         lemma_unfold_v_keeps_later(cn.view_spec(), o.view_spec());

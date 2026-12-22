@@ -677,6 +677,7 @@ impl Connection {
         &&& o.now <= self.now
         &&& forall|t: u64| t < u64::MAX && t <= o.now && #[trigger] o.timers_later(t) ==> self.timers_later(t)
         &&& self.crypto_same(o)
+        &&& self.pns_same(o)
         &&& self.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open
         // Nothing received: the STREAM backlog does not grow (D13).
         &&& self.rx_measure() <= o.rx_measure()

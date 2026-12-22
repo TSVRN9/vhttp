@@ -838,6 +838,7 @@ pub proof fn lemma_unfold_v_keeps_later(this: SpecConn, o: SpecConn)
             &&& o.now <= this.now
             &&& forall|t: u64| t < u64::MAX && t <= o.now && #[trigger] o.v_timers_later(t) ==> this.v_timers_later(t)
             &&& this.v_crypto_same(o)
+            &&& this.v_pns_same(o)
             &&& this.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
             &&& this.v_rx_measure() <= o.v_rx_measure()
         }),
