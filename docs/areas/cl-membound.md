@@ -68,6 +68,10 @@ What does work, each a decision for the owner:
 ## Next
 
 1. Bound what one turn allocates and frees, and put it into `mem_shipped`, so that nothing the process holds is left out.
+   Counted with an allocator around `Server::turn` over the shell's rustls tests (ordinary traffic, not a bound): at
+   most 9,999 bytes in a turn, 109,802 before `parse_payload` stopped reserving an 88-byte frame per payload byte. A
+   payload of more than 16 frames still reserves that, up to 5.8 MB for a 65,535-byte datagram. Verus keeps no record of
+   allocations, so a bound needs a ghost meter through the fns that allocate; its form is asked of cl-live.
 2. A stream never holds a delivered head and a head's decoder at once: proving it lowers the cap with the trailers kept.
 3. The glue's pending queue, 1,048,576. h3's own answers in it take at most 101 x 256 bytes; the rest is there for the
    first piece of one application response, up to 983,040 (`H3S_PIECE_CAP`). A smaller piece is a design size, as ruled,

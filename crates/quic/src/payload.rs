@@ -494,6 +494,71 @@ pub fn is_ack_eliciting(frames: &[Frame]) -> (r: bool)
     false
 }
 
+/// The frames a packet's list has room for before `parse_payload` makes one for the whole payload.
+pub const FEW_FRAMES: usize = 16;
+
+/// `v`'s frames in a list of `c` slots, in order: two moves each.
+fn more_room(v: CapVec<Frame>, c: usize) -> (r: CapVec<Frame>)
+    requires
+        v.wf(),
+        v@.len() <= c,
+    ensures
+        r.wf(),
+        r@ == v@,
+        r.cap() == c,
+{
+    let mut v = v;
+    let ghost s = v@;
+    let n = v.len();
+    let mut rev: CapVec<Frame> = CapVec::new(n);
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            v.wf(),
+            rev.wf(),
+            rev.cap() == n,
+            i <= n == s.len(),
+            v@ == s.take(n - i),
+            rev@.len() == i,
+            forall|j: int| 0 <= j < i ==> #[trigger] rev@[j] == s[n - 1 - j],
+        decreases n - i,
+    {
+        if let Some(f) = v.pop() {
+            rev.push(f);
+        }
+        proof {
+            assert(s.take(n - i).drop_last() =~= s.take(n - i - 1));
+        }
+        i += 1;
+    }
+    let mut r: CapVec<Frame> = CapVec::new(c);
+    let mut k: usize = 0;
+    while k < n
+        invariant
+            rev.wf(),
+            r.wf(),
+            r.cap() == c,
+            k <= n <= c,
+            n == s.len(),
+            rev@.len() == n - k,
+            forall|j: int| 0 <= j < n - k ==> #[trigger] rev@[j] == s[n - 1 - j],
+            r@ == s.take(k as int),
+        decreases n - k,
+    {
+        if let Some(f) = rev.pop() {
+            r.push(f);
+        }
+        proof {
+            assert(s.take(k + 1) =~= s.take(k as int).push(s[k as int]));
+        }
+        k += 1;
+    }
+    proof {
+        assert(r@ =~= s);
+    }
+    r
+}
+
 /// A packet payload of kind `k` as a server receives it: its frames, PADDING dropped.
 /// Every frame consumes at least one byte, so there are at most `b.len()` of them.
 // A run of 1-byte frames (PING) gives one `Frame` per byte, bounded by the datagram size.
@@ -517,8 +582,10 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
     if b.len() == 0 {
         return Err(PROTOCOL_VIOLATION);
     }
-    // An exact buffer (no growth): every frame takes at least one byte.
-    let mut out: CapVec<Frame> = CapVec::new(b.len());
+    // Room for the frames of an ordinary packet; `more_room` moves them once if there are more. Every frame takes at
+    // least one byte, so `b.len()` slots always do.
+    let mut room: usize = if b.len() < FEW_FRAMES { b.len() } else { FEW_FRAMES };
+    let mut out: CapVec<Frame> = CapVec::new(room);
     let mut p: usize = 0;
     proof {
         if let Ok(fs) = rfc_frames(b@, 0, k) {
@@ -529,7 +596,8 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
         invariant
             p <= b.len(),
             out.wf(),
-            out.cap() == b.len(),
+            out.cap() == room,
+            room == b.len() || room == FEW_FRAMES < b.len(),
             out@.len() <= p,
             rfc_frames(b@, 0, k) == prepend(frames_view(out@), rfc_frames(b@, p as int, k)),
             rfc_payload(b@, k) matches Ok(fs) ==> frames_received(fs, k),
@@ -568,6 +636,10 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
         match f {
             Frame::Padding => {},
             _ => {
+                if out.len() >= room {
+                    out = more_room(out, b.len());
+                    room = b.len();
+                }
                 out.push(f);
                 assert(out@ =~= o0.push(f));
             },
