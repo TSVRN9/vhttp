@@ -1682,7 +1682,6 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
-        let ghost g = frames_crypto(p@.frames);
         proof {
             self.lemma_grew_same(*self);
             Connection::lemma_rx_cut(*old(self), *self);
@@ -1692,7 +1691,6 @@ impl Connection {
             Connection::lemma_add_nil(*self, cx);
             Connection::lemma_one_nil(*self, path, p@);
         }
-        let ghost mut e_add: Seq<RxRecEv> = Seq::empty();
         // §12.2: a packet with another DCID is ignored.
         tick(Tracked(bud), 1);
         if eq_bytes(p.dcid.as_slice(), first) && {
@@ -1700,83 +1698,156 @@ impl Connection {
             self.gate_packet(path, datagram_len, &p, ch, Tracked(bud))
         } {
             proof { Connection::lemma_gate_admits(*self, path, datagram_len, &p); }
-            let mut known = known;
-            if !known {
-                // §9: at `MAX_PATHS` the datagram is dropped uncounted; §8.1: else the whole datagram is counted,
-                // including packets the gate already dropped.
-                proof { self.lemma_solo(path); }
-                let ok = self.admit_count(path, datagram_len as u64, Ghost(cx));
-                if !ok {
-                    proof {
-                        Connection::lemma_rx_cut(*old(self), *self);
-                        Connection::lemma_one_still(*old(self), *self, cx, i);
-                        Connection::lemma_admitted_took(*old(self), *self, path, cx.packets[i]);
-                        Connection::lemma_got_same(*self, *self, p@.kind, Seq::empty());
-                        Connection::lemma_in_pre(*old(self), *self, *self, cx.packets[i], false);
-                        Connection::lemma_one(*old(self), *self, path, cx.packets[i], false);
-                    }
-                    return None;
-                }
+            return self.on_gated_one_b(path, datagram_len, known, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
+        }
+        Some(known)
+    }
+
+    /// `on_counted_one_b` past the gate (split for the rlimit).
+    #[verifier::spinoff_prover]
+    pub(super) fn on_gated_one_b(
+        &mut self,
+        path: PathId,
+        datagram_len: usize,
+        known: bool,
+        p: PlainPacket,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(bud): Tracked<&mut Budget>,
+        Ghost(cx): Ghost<RxCx>,
+        Ghost(i): Ghost<int>,
+    ) -> (r: Option<bool>)
+        requires
+            // QC6-LIFT (CONN-ACK): packet `i` of the datagram `cx`, handled at its time.
+            0 <= i < cx.packets.len(),
+            cx.packets[i] == p@,
+            cx.path == path,
+            cx.now == now,
+            now == old(self).now,
+            cx.mad == old(self).peer_mad_spec(),
+            old(self).wf(),
+            old(self).settled(),
+            old(self).phase_spec() is Open,
+            known == old(self).paths.has(path),
+            known ==> old(self).slack(path),
+            plain_wf(p@),
+            old(self).crypto_room(frames_crypto(p@.frames)),
+            // The gate let it through; its work is charged but for that.
+            old(self).gate_spec(path, datagram_len, &p),
+            Connection::admits(*old(self), p@),
+            old(bud).n() >= p@.frames.len() + c_frames(p@.frames) + c_record(p@.kind) + old(self).open_debt() + c_open(),
+        ensures
+            // RFC 9000 §8.2.2, §8.2.3 (conn/rx_paths.rs): the PATH frames taken.
+            final(self).took_one(*old(self), path, p@),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).amp_grew(*old(self)),
+            final(self).crypto_kept_g(*old(self), frames_crypto(p@.frames)),
+            r matches Some(kn) ==> final(self).phase_spec() is Open && kn == final(self).paths.has(path)
+                && (kn ==> final(self).slack(path)),
+            Connection::paths_within(*old(self), *final(self), path),
+            // The packet's (`on_packet`).
+            old(bud).n() + final(self).open_debt() <= final(bud).n() + p@.frames.len() + c_frames(p@.frames) + c_record(p@.kind) + old(self).open_debt(),
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_rx(*old(self), *final(self)),
+            // H34F-R14.
+            Connection::ev_load(*old(self), *final(self)) <= plain_load(p@),
+            // G2: the datagram's frame, and the clock.
+            Connection::dgram_frame(*old(self), *final(self)),
+            final(self).now == old(self).now,
+            // QC6-LIFT (CONN-ACK): the packet's recovery events, after its path's admission.
+            exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(*old(self), *final(self), e, cx, i),
+            // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
+            r is None && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
+                && packet_refused(old(self).out_log(), p@, c)),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+    {
+        let ghost g = frames_crypto(p@.frames);
+        let ghost mut e_add: Seq<RxRecEv> = Seq::empty();
+        proof {
+            self.lemma_grew_same(*self);
+            Connection::lemma_dgram_frame_refl(*self);
+            Connection::lemma_add_nil(*self, cx);
+            Connection::lemma_still_struct(*self, *self, path);
+            Connection::lemma_one_nil(*self, path, p@);
+        }
+        let mut known = known;
+        if !known {
+            // §9: at `MAX_PATHS` the datagram is dropped uncounted; §8.1: else the whole datagram is counted,
+            // including packets the gate already dropped.
+            proof { self.lemma_solo(path); }
+            let ok = self.admit_count(path, datagram_len as u64, Ghost(cx));
+            if !ok {
                 proof {
-                    e_add = seq![RxRecEv::AddPath(path)];
+                    Connection::lemma_rx_cut(*old(self), *self);
+                    Connection::lemma_one_still(*old(self), *self, cx, i);
                     Connection::lemma_admitted_took(*old(self), *self, path, cx.packets[i]);
-                }
-                known = true;
-            }
-            let ghost b2 = *self;
-            //= https://www.rfc-editor.org/rfc/rfc9000#section-5.2
-            //# An
-            //# endpoint MUST generate a connection error if processing the contents
-            //# of these packets prior to discovering an error, or fully revert any
-            //# changes made during that processing.
-            proof { Connection::lemma_dgram_frame_keys(*old(self), b2); }
-            proof {
-                Connection::lemma_crypto_kept_g_refl(*old(self), 0);
-                Connection::lemma_room_kept(*old(self), b2, 0, g, g);
-            }
-            let r = self.on_packet_b(path, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
-            let ghost e1 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_packet_work(b2, *self, e, cx, i);
-            proof {
-                Connection::lemma_paths_within_ids(*old(self), b2, *self, path);
-                Connection::lemma_one_cat(*old(self), b2, *self, e_add, e1, cx, i);
-                Connection::lemma_dgram_frame_trans(*old(self), b2, *self);
-                self.lemma_grew_trans(b2, *old(self));
-                Connection::lemma_crypto_kept_g_trans(*old(self), b2, *self, 0, g);
-                Connection::lemma_rx_cut(*old(self), b2);
-                Connection::lemma_rx_trans(*old(self), b2, *self);
-            }
-            if let Err(c) = r {
-                let ghost b3 = *self;
-                self.close_internal(c);
-                proof {
-                    assert(Connection::dgram_frame(b3, *self)) by { reveal(Connection::dgram_frame); }
-                    Connection::lemma_paths_within_ids(*old(self), b3, *self, path);
-                    Connection::lemma_dgram_frame_trans(*old(self), b3, *self);
-                    Connection::lemma_rx_cut(b3, *self);
-                    Connection::lemma_rx_trans(*old(self), b3, *self);
-                    self.lemma_grew_same(b3);
-                    self.lemma_grew_trans(b3, *old(self));
-                    Connection::lemma_crypto_kept_g_trans(*old(self), b3, *self, g, 0);
-                    Connection::lemma_dgram_frame_keys(*old(self), b3);
-                    Connection::lemma_still_struct(b3, *self, path);
-                    Connection::lemma_one_after(*old(self), b3, *self, e_add + e1, cx, i);
-                    Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true);
-                    Connection::lemma_one(*old(self), *self, path, cx.packets[i], true);
+                    Connection::lemma_got_same(*self, *self, p@.kind, Seq::empty());
+                    Connection::lemma_in_pre(*old(self), *self, *self, cx.packets[i], false);
+                    Connection::lemma_one(*old(self), *self, path, cx.packets[i], false);
                 }
                 return None;
             }
-            proof { Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true); }
-            // CONNECTION_CLOSE, or a closed connection.
-            if !matches!(self.lc.phase(), Phase::Open) {
-                proof { Connection::lemma_one(*old(self), *self, path, cx.packets[i], true); }
-                return None;
-            }
             proof {
-                self.lemma_slack_kept(b2, path);
-                Connection::lemma_admit_took(*old(self), b2, *self, path, cx.packets[i], true);
+                e_add = seq![RxRecEv::AddPath(path)];
+                Connection::lemma_admitted_took(*old(self), *self, path, cx.packets[i]);
+            }
+            known = true;
+        }
+        let ghost b2 = *self;
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-5.2
+        //# An
+        //# endpoint MUST generate a connection error if processing the contents
+        //# of these packets prior to discovering an error, or fully revert any
+        //# changes made during that processing.
+        proof { Connection::lemma_dgram_frame_keys(*old(self), b2); }
+        proof {
+            Connection::lemma_crypto_kept_g_refl(*old(self), 0);
+            Connection::lemma_room_kept(*old(self), b2, 0, g, g);
+        }
+        let r = self.on_packet_b(path, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
+        let ghost e1 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_packet_work(b2, *self, e, cx, i);
+        proof {
+            Connection::lemma_paths_within_ids(*old(self), b2, *self, path);
+            Connection::lemma_one_cat(*old(self), b2, *self, e_add, e1, cx, i);
+            Connection::lemma_dgram_frame_trans(*old(self), b2, *self);
+            self.lemma_grew_trans(b2, *old(self));
+            Connection::lemma_crypto_kept_g_trans(*old(self), b2, *self, 0, g);
+            Connection::lemma_rx_cut(*old(self), b2);
+            Connection::lemma_rx_trans(*old(self), b2, *self);
+        }
+        if let Err(c) = r {
+            let ghost b3 = *self;
+            self.close_internal(c);
+            proof {
+                assert(Connection::dgram_frame(b3, *self)) by { reveal(Connection::dgram_frame); }
+                Connection::lemma_paths_within_ids(*old(self), b3, *self, path);
+                Connection::lemma_dgram_frame_trans(*old(self), b3, *self);
+                Connection::lemma_rx_cut(b3, *self);
+                Connection::lemma_rx_trans(*old(self), b3, *self);
+                self.lemma_grew_same(b3);
+                self.lemma_grew_trans(b3, *old(self));
+                Connection::lemma_crypto_kept_g_trans(*old(self), b3, *self, g, 0);
+                Connection::lemma_dgram_frame_keys(*old(self), b3);
+                Connection::lemma_still_struct(b3, *self, path);
+                Connection::lemma_one_after(*old(self), b3, *self, e_add + e1, cx, i);
+                Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true);
                 Connection::lemma_one(*old(self), *self, path, cx.packets[i], true);
             }
-            return Some(known);
+            return None;
+        }
+        proof { Connection::lemma_in_pre(*old(self), b2, *self, cx.packets[i], true); }
+        // CONNECTION_CLOSE, or a closed connection.
+        if !matches!(self.lc.phase(), Phase::Open) {
+            proof { Connection::lemma_one(*old(self), *self, path, cx.packets[i], true); }
+            return None;
+        }
+        proof {
+            self.lemma_slack_kept(b2, path);
+            Connection::lemma_admit_took(*old(self), b2, *self, path, cx.packets[i], true);
+            Connection::lemma_one(*old(self), *self, path, cx.packets[i], true);
         }
         Some(known)
     }

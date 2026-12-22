@@ -1143,9 +1143,10 @@ impl PeerCids {
             retire_unacked: _retire_unacked,
             received: _,
             acked: _,
+            ev,
         } = *self;
         active.drop_work() + crate::mem::sum_of(active@, |e: PeerEntry| peer_entry_drop(e))
-        + retire_pending.drop_work()
+        + retire_pending.drop_work() + ev.drop_work()
         // `retire_unacked`: `Copy` elements.
         + 1
     }
@@ -1154,12 +1155,14 @@ impl PeerCids {
         requires
             self.wf(),
         ensures
-            self.drop_work() <= 4 * PEER_CID_CAP + 4,
+            self.drop_work() <= 4 * PEER_CID_CAP + 8 + crate::cid_evict::EVICT_RETIRE_CAP,
     {
         reveal(rings_of);
         self.lemma_wf();
         self.active.lemma_drop_work();
         self.retire_pending.lemma_drop_work();
+        assert(self.ev.wf()) by { reveal(ev_ok); }
+        self.ev.lemma_drop_work();
         crate::mem::lemma_sum_of_le(self.active@, |e: PeerEntry| peer_entry_drop(e), 1);
     }
 

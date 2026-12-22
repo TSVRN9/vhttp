@@ -40,6 +40,22 @@ pub struct EvictedCids {
 }
 
 impl EvictedCids {
+    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
+    pub closed spec fn drop_work(&self) -> nat {
+        let EvictedCids { gone: _gone, pending, unacked: _unacked } = *self;
+        // `gone`, `unacked`: `Copy` elements.
+        pending.drop_work() + 2
+    }
+
+    pub proof fn lemma_drop_work(&self)
+        requires
+            self.wf(),
+        ensures
+            self.drop_work() == EVICT_RETIRE_CAP + 4,
+    {
+        self.pending.lemma_drop_work();
+    }
+
     pub closed spec fn wf(&self) -> bool {
         &&& self.pending.wf()
         &&& self.pending.cap_spec() == EVICT_RETIRE_CAP + 1

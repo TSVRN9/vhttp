@@ -475,7 +475,7 @@ impl Paths {
     /// What dropping the paths visits and frees (no `..`, as `Path::drop_work`): the vector's slots and its buffer, and
     /// each path's own.
     pub closed spec fn drop_work(&self) -> nat {
-        let Paths { paths, active: _, hist: _, nh: _, retired: _ } = *self;
+        let Paths { paths, active: _, hist: _, nh: _, retired: _, next: _ } = *self;
         paths@.len() + 1 + crate::mem::sum_of(paths@, |p: Path| p.drop_work())
     }
 
