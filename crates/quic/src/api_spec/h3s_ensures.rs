@@ -11,6 +11,8 @@ use crate::conn::*;
 use crate::datagram::{PathId, SpecPlain};
 #[allow(unused_imports)]
 use crate::h3_server_api::SendError;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use crate::h3_server_api::h3s_can_start;
 #[allow(unused_imports)]
 use crate::h3s_event::AppEvent;
 #[allow(unused_imports)]
@@ -99,8 +101,7 @@ pub open spec fn h3s_ensures_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<
     // 2b obligation 2: nothing reaches h3 before `start`.
     &&& !new.v_started_spec() ==> new.v_h3_spec() == old.v_h3_spec()
             && new.v_conn_spec().v_events_spec() == old.v_conn_spec().v_events_spec()
-    &&& !old.v_started_spec() && !(old.v_conn_spec().v_live(PacketKind::OneRtt)
-            && old.v_conn_spec().v_phase_spec() is Open) ==> !new.v_started_spec()
+    &&& !old.v_started_spec() && !h3s_can_start(old.v_conn_spec()) ==> !new.v_started_spec()
     &&& old.v_started_spec() ==> new.v_started_spec()
     // 2b obligation 1: every event, in order, meets its h3 method's ensures (`one_call`), and
     // none is left behind.
