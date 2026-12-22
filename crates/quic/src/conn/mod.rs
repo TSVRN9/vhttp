@@ -115,6 +115,7 @@ mod rec_pump;
 mod rec_room;
 mod tx_probe;
 mod rec_ack;
+mod ack_exact;
 #[cfg(verus_keep_ghost)]
 pub use rec_pump::{c_bstep, c_pump_rec, lemma_bstep_fits};
 #[allow(unused_imports)]

@@ -564,7 +564,7 @@ impl Connection {
             c.rs.view() == self.rs.view(),
             self.paths.has(d.path),
             forall|j: int| 0 <= j < w.frames.len() ==> #[trigger] w.frames[j] is PathResponse || w.frames[j] is PathChallenge,
-            w.frames.len() <= MAX_REC_FRAMES,
+            0 < w.frames.len() <= MAX_REC_FRAMES,
             out_packet_sized(w),
             out_datagram_len(d) <= MAX_DATAGRAM,
             out_datagram_len(d) <= send_room_spec(self.rs.view(), d.path),
@@ -577,6 +577,9 @@ impl Connection {
             out_packet_len(w) == out_datagram_len(d),
     {
         hide(out_packet_sized);
+        assert(elic(w)) by {
+            assert(ack_eliciting(spec_frame_type(w.frames[0])));
+        }
         lemma_one_packet(w, w.kind);
         lemma_frame_pieces_none(w.frames);
         Connection::lemma_log_below(*self, PacketKind::OneRtt);
@@ -648,7 +651,7 @@ impl Connection {
                 &&& w.kind is OneRtt
                 &&& w.pn == old(self).sent(PacketKind::OneRtt).next_pn_spec()
                 &&& w.pn < PN_MAX
-                &&& w.frames.len() <= MAX_REC_FRAMES
+                &&& 0 < w.frames.len() <= MAX_REC_FRAMES
                 &&& out_packet_sized(w)
                 &&& forall|j: int|
                     0 <= j < w.frames.len() ==> #[trigger] w.frames[j] is PathResponse || w.frames[j] is PathChallenge
