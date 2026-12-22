@@ -5,7 +5,7 @@ use db_disk_file::FileDisk;
 use dbkv::session::Sql;
 use dbpager::tree::MOST;
 use dbpager::vol::{blocks_for, parts, MAX_LOG};
-use std::fs::{File, TryLockError};
+use std::fs::{File, Permissions, TryLockError};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
@@ -26,7 +26,7 @@ impl Default for Size {
     }
 }
 
-fn at(p: &Path, e: impl std::fmt::Display) -> String {
+pub(crate) fn at(p: &Path, e: impl std::fmt::Display) -> String {
     format!("{}: {e}", p.display())
 }
 
@@ -50,22 +50,68 @@ fn clear(p: &Path) -> Result<(), String> {
     }
 }
 
+/// A file being made: under a temporary name until `publish` or `replace`, and gone if neither comes.
+pub struct Draft {
+    new: PathBuf,
+    path: PathBuf,
+    done: bool,
+}
+
+impl Draft {
+    /// The file that is to be `path`, of `size`, with zeros.
+    pub fn new(path: &Path, size: Size) -> Result<(Draft, FileDisk), String> {
+        let new = new_name(path);
+        clear(&new)?;
+        if !(5..=MAX_LOG).contains(&size.log) || size.pages > MOST {
+            return Err(at(path, format!("no database has {} blocks of log and {} of pages", size.log, size.pages)));
+        }
+        let disk = FileDisk::create(&new, blocks_for(size.log, size.pages)).map_err(|e| at(&new, e))?;
+        Ok((Draft { new, path: path.into(), done: false }, disk))
+    }
+
+    /// Who may read and write it.
+    pub fn allow(&self, p: Permissions) -> Result<(), String> {
+        std::fs::set_permissions(&self.new, p).map_err(|e| at(&self.new, e))
+    }
+
+    pub fn len(&self) -> Result<u64, String> {
+        Ok(std::fs::metadata(&self.new).map_err(|e| at(&self.new, e))?.len())
+    }
+
+    /// It is whole, and gets its name, which no file has yet.
+    pub fn publish(mut self) -> Result<(), String> {
+        FileDisk::publish(&self.new, &self.path).map_err(|e| at(&self.path, e))?;
+        self.done = true;
+        Ok(())
+    }
+
+    /// It is whole, and takes the place of the file that has its name (`FileDisk::replace`).
+    pub fn replace(mut self) -> Result<(), String> {
+        FileDisk::replace(&self.new, &self.path).map_err(|e| at(&self.path, e))?;
+        self.done = true;
+        Ok(())
+    }
+}
+
+impl Drop for Draft {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = std::fs::remove_file(&self.new);
+        }
+    }
+}
+
+pub(crate) fn must_be_free(path: &Path) -> Result<(), String> {
+    if path.symlink_metadata().is_ok() { Err(at(path, "exists")) } else { Ok(()) }
+}
+
 /// A new file of `size` that `format` makes a database. It has its name only once it is whole and on the drive.
 pub fn create_with<T>(path: &Path, size: Size, format: impl FnOnce(Dev, u64) -> Result<T, String>) -> Result<(T, Tallies), String> {
-    if path.symlink_metadata().is_ok() {
-        return Err(at(path, "exists"));
-    }
-    let new = new_name(path);
-    clear(&new)?;
-    if !(5..=MAX_LOG).contains(&size.log) || size.pages > MOST {
-        return Err(at(path, format!("no database has {} blocks of log and {} of pages", size.log, size.pages)));
-    }
-    let disk = FileDisk::create(&new, blocks_for(size.log, size.pages)).map_err(|e| at(&new, e))?;
+    must_be_free(path)?;
+    let (draft, disk) = Draft::new(path, size)?;
     let (dev, t) = Counted::new(disk, parts(size.log));
-    let db = format(dev, size.log).inspect_err(|_| {
-        let _ = std::fs::remove_file(&new);
-    })?;
-    FileDisk::publish(&new, path).map_err(|e| at(path, e))?;
+    let db = format(dev, size.log)?;
+    draft.publish()?;
     Ok((db, t))
 }
 
@@ -84,6 +130,18 @@ fn log_of(path: &Path) -> Result<u64, String> {
         Ok(()) if b.starts_with(b"vdbfile3") => Ok(u64::from_le_bytes(b[8..].try_into().unwrap_or_default())),
         _ => Err(at(path, "not a database")),
     }
+}
+
+/// The size that a new file needs for a log like that of the database `path`.
+pub(crate) fn log_like(path: &Path) -> Result<u64, String> {
+    let both = log_of(path)?;
+    // `parts` rises with the log, by 2 at least
+    let (mut lo, mut hi) = (5, MAX_LOG);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if parts(mid) < both { lo = mid + 1 } else { hi = mid }
+    }
+    if parts(lo) == both { Ok(lo) } else { Err(at(path, "not a database")) }
 }
 
 /// The device of an existing database.

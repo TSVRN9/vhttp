@@ -97,6 +97,9 @@ fn main() -> Result<(), String> {
   limit. A transaction that only read may go on reading past the limit and then keeps nothing. One that has written, or writes after that, gets
   `Fail::Limit` and is rolled back. A limit of 0 is for a transaction that only reads. Send ROLLBACK or COMMIT when done.
 - **A longer file.** After `Full`: drop the database, `FileDisk::grow(&path, blocks)`, open again.
+- **A backup while the database is in use:** `dbkv::copy` (keys and values) and `dbkv::session::copy` (SQL) copy a snapshot in steps, with other
+  transactions between them; `db_cli::backup` does it for files, and `compact` puts a small copy in the place of a file. The copy is proved to be the snapshot, what
+  is around it is tested: `kvdb/backup.md`.
 - **After `Io`** the database is dead. Open it again to see whether the last commit is in it: it is there whole or not at all.
 - **Keys and values without SQL:** `dbkv::api`. **From many threads:** `db_guard::Db`, keys and values only: reads run side by side, also while a commit
   flushes, and commits share flushes. It is a small wrapper in plain Rust, tested and not proved (`kvdb/threads.md`).
@@ -143,7 +146,7 @@ What else the owner may have to add to that list is in `open-questions.md`.
   transaction can conflict again and again.
 - **Memory** besides what a transaction keeps for its COMMIT: the rows of one answer and of a sort are held in memory, and so is what was changed since the oldest open
   transaction began.
-- **`db-guard`** and `dbsh` are plain Rust around the verified calls.
+- **`db-guard`**, `dbsh` and what gives a backup its size and name are plain Rust around the verified calls.
 
 ## More
 

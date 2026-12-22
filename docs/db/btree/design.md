@@ -57,6 +57,9 @@ crate is in `TRUSTED.md`. To trust it, read `store.rs` (what it asks for), `BTre
 13. **A write gives back what it replaced.** The path is walked anyway, so whoever needs the old value (`Mvcc`) looks nothing up before.
 14. **No cursor that keeps its path.** A scan goes on by key, with a descent for each leaf (`span`), so a write between two steps needs no rule
    and a step holds no page. The inner pages of a descent are in the pager's cache.
+15. **A node that overflows at its end is cut near its end** (`Cells::split_for`): the left part keeps all it can while the right one is legal,
+   about three quarters. Keys that come in order, as in a copy or an append, never return to the left part, and a cut in the middle left all
+   pages half full. Any other cut is in the middle.
 
 ## Bounds
 

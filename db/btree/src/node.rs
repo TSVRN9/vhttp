@@ -637,8 +637,63 @@ impl Cells {
         n
     }
 
-    /// Where to cut an overfull node so that both halves are legal.
-    pub fn split_at(&self, total: usize) -> (m: usize)
+    /// Where to cut an overfull node so that both parts are legal: in the middle, or if its last entry is the new one, as far to the
+    /// right as it goes. Entries that come in key order never fill the left part again.
+    pub fn split_for(&self, total: usize, last: bool) -> (m: usize)
+        requires
+            total == size(self@),
+            CAP < total <= CAP + MAX_CELL,
+            forall|i: int| 0 <= i < self@.len() ==> csz(#[trigger] self@[i]) <= MAX_CELL,
+        ensures
+            0 < m < self@.len(),
+            MIN_FILL <= size(self@.take(m as int)) <= CAP,
+            MIN_FILL <= size(self@.skip(m as int)) <= CAP,
+    {
+        let mut i = self.split_at(total);
+        if !last {
+            return i;
+        }
+        let mut n: usize = 0;
+        let mut j: usize = 0;
+        assert(self@.take(0) =~= Seq::empty());
+        while j < self.v.len()
+            invariant
+                j <= self.v@.len(),
+                self@.len() == self.v@.len(),
+                total == size(self@) <= CAP + MAX_CELL,
+                n == size(self@.take(j as int)),
+                n <= total,
+                0 < i < self@.len(),
+                MIN_FILL <= size(self@.take(i as int)) <= CAP,
+                MIN_FILL <= size(self@.skip(i as int)) <= CAP,
+            decreases self.v@.len() - j,
+        {
+            proof {
+                lemma_size_take(self@, j as int);
+                assert(self@[j as int] == self.v@[j as int]@);
+                lemma_size_add(self@.take(j + 1), self@.skip(j + 1));
+                assert(self@ =~= self@.take(j + 1) + self@.skip(j + 1));
+            }
+            n = n + 4 + self.v[j].k.len() + self.v[j].v.len();
+            j += 1;
+            if n > CAP || total - n < MIN_FILL {
+                return i;
+            }
+            assert(size(self@.take(j as int)) == n && size(self@.skip(j as int)) == total - n);
+            if j > i && n >= MIN_FILL {
+                assert(j < self.v.len()) by {
+                    if j == self.v.len() {
+                        assert(self@.take(j as int) =~= self@);
+                    }
+                }
+                i = j;
+            }
+        }
+        i
+    }
+
+    /// The cut in the middle.
+    fn split_at(&self, total: usize) -> (m: usize)
         requires
             total == size(self@),
             CAP < total <= CAP + MAX_CELL,

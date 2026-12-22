@@ -46,6 +46,20 @@ pub proof fn lemma_is_rel(m: KvMap)
 {
 }
 
+/// Two maps with the same tables are one map: rows and indexes have one way to be stored.
+pub proof fn lemma_same_map(m: KvMap, n: KvMap)
+    requires
+        is_rel(m),
+        is_rel(n),
+        rel(m) == rel(n),
+    ensures
+        m == n,
+{
+    lemma_is_rel(m);
+    lemma_is_rel(n);
+    lemma_stores_map(m, n, rel(m));
+}
+
 /// The statement would make a database with an entry that the store cannot take.
 pub open spec fn too_long(sql: Seq<u8>, params: Seq<SVal>, db: SDb) -> bool {
     means(sql, params, db) matches Ok(w) && over_long(w.0)
