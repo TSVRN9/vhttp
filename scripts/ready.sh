@@ -112,7 +112,7 @@ t() {
     renice -n 5 "$BASHPID" > /dev/null
     [ -n "$crates" ] || return 0
     # shellcheck disable=SC2086 # $pkgs is a word list
-    run build cargo build --locked -q $pkgs
+    run build cargo check --locked -q $pkgs
     # shellcheck disable=SC2086 # $pkgs is a word list
     once "tests$(printf '%s' "$pkgs" | sed 's/ -p /-/g')" cargo test --locked -q $pkgs
 }
