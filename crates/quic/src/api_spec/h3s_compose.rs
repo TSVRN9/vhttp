@@ -33,6 +33,8 @@ use h3::codes::H3_REQUEST_CANCELLED;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use super::conn_paths::conn_paths_kept;
+#[cfg(verus_keep_ghost)]
+use super::conn_rx::conn_rx_run;
 verus! {
 
 /// Only the connection moved: h3, the pending queue, the write history and the reset-id set are as they were. Every
@@ -238,6 +240,8 @@ pub open spec fn h3s_step_send_body(
     // The peer's transport parameters stay, and the stream table goes only when the connection leaves Open.
     &&& new.v_conn_spec().hs.peer_tp == old.v_conn_spec().hs.peer_tp
     &&& conn_no_revival(old.v_conn_spec(), new.v_conn_spec())
+    // Master clause A1: no frame received, and what was read of each stream is still read (api_spec/conn_rx.rs).
+    &&& conn_rx_run(old.v_conn_spec(), new.v_conn_spec(), Seq::empty())
     &&& new.reset_ids == old.reset_ids
     // No send completes the handshake (RFC 9001 §4.1.2).
     &&& new.conn.v_live(crate::payload::PacketKind::OneRtt) == old.conn.v_live(crate::payload::PacketKind::OneRtt)
