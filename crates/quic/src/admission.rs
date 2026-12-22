@@ -6,7 +6,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::api::cost::{lemma_conn_cost_values, x_conn};
+use crate::api::cost::{lemma_conn_cost_values, x_admit};
 use crate::api::p10a::AdmissionApi;
 use crate::api_spec::p10a::*;
 use crate::conn::copy_tp;

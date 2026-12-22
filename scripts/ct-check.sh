@@ -287,6 +287,18 @@ r=$CT_OUT/rel/report-ct_rel.txt
 front $t check "$CT_OUT/rel/mir-ct_rel.json" "$r" "$rx/manifest-ct.txt"
 fixture_stage "rel CT fixture" "$rx/manifest-ct.txt" "$r" "$fx/expected-rel-ct.txt" "$CT_OUT/rel/verdicts.txt"
 echo "ct-check: costrel fixtures $n/$n, rel CT fixture $(wc -l < "$fx/expected-rel-ct.txt" | tr -d ' ')"
+# The flat-tick fixtures (ctmir::paid_loops, docs/rca/2026-12-22-flat-ticks.md): budgeted fns whose contracts hold though no
+# tick pays a loop, a callee's loop or a recursion where it is made. The verified pipeline must refuse the dump, its lines
+# exactly expected-flat.txt's: the `flat_*` fns, and no `paid_*` one.
+dump relflat ct_rel_flat --manifest-path "$rx/Cargo.toml" -p ct_rel_flat
+u=$CT_OUT/relflat/flat
+if hang $t "$front_bin" costrel "$CT_OUT/relflat/mir-ct_rel_flat.json" "$u.txt" "$rx/manifest-flat.txt" 2> "$u.log"; then
+    fail "costrel: the flat-tick fixtures were accepted"
+fi
+grep -q '^ct-front: steps no tick pays' "$u.log" || fail "costrel: the flat-tick fixtures were refused for another reason: $(cat "$u.log")"
+grep '^ct_rel_flat::' "$u.log" | LC_ALL=C sort > "$u-lines.txt" || true
+diff -u "$fx/expected-flat.txt" "$u-lines.txt" || fail "flat-tick fixtures: the refusals differ from expected-flat.txt: $(cat "$u.log")"
+echo "ct-check: flat-tick fixtures refused $(wc -l < "$fx/expected-flat.txt" | tr -d ' ')"
 # The wrong-marker fixtures (review R2, R3), each a byteq stub in its own workspace: rel-bad's `budget::tick` has
 # another signature (refused), rel-nested's `::budget::tick` is nested in a fn (no marker). Each whole report against
 # expected-cost-<dir>.txt.
@@ -336,20 +348,23 @@ xi=$ct/expected-budget-inst.txt
 budget_roots() { sed -nE 's/^cost-rel (.*)$/cost-root \1/p; s/^none (.*) [A-Za-z]+$/cost-root \1/p'; }
 { echo 'translate-crate verus_builtin'; budget_roots < "$xb"; } > "$b/manifest.txt"
 [ "$(grep -c '^cost-root ' "$b/manifest.txt")" -eq "$(wc -l < "$xb")" ] || fail "expected-budget.txt: a line is neither 'cost-rel PATH' nor 'none PATH KIND'"
-# each dump's manifest: the items' roots (the binary has none of its own) and that dump's instances
+# each dump's manifest: the items' roots and that dump's instances
 bc='byteq wire h3 quic quictls tls shell os-bin'
 for c in $bc; do
-    case $c in
-        os-bin) printf 'translate-crate %s\n' verus_builtin shell quictls quic h3 ;;
-        *) cat "$b/manifest.txt" ;;
-    esac > "$b/manifest-$c.txt"
+    cp "$b/manifest.txt" "$b/manifest-$c.txt"
     sed -n "s/^$c //p" "$xi" | budget_roots >> "$b/manifest-$c.txt"
 done
 [ "$(for c in $bc; do sed -n "s/^$c //p" "$xi"; done | budget_roots | wc -l)" -eq "$(wc -l < "$xi")" ] || fail "expected-budget-inst.txt: a line is neither 'DUMP cost-rel NAME' nor 'DUMP none NAME KIND'"
+# The callees off the Budget whose steps their callers tick (counted-budget.txt), for ctmir::paid_loops; a line that names no fn
+# of a dump is stale.
+cb=$ct/counted-budget.txt
+sed -n 's/^counted //p' "$cb" | while read -r k; do
+    grep -qF "\"key\":\"$k\"" "$shp"/mir-*.json || fail "counted-budget.txt: no dump has $k"
+done
 # one front per dump, side by side (quic's is the longest, 95 s of CPU)
 pids=
 for c in $bc; do
-    front 1500 costrel "$shp/mir-$c.json" "$b/$c.txt" "$pm" "$b/manifest-$c.txt" &
+    front 1500 costrel "$shp/mir-$c.json" "$b/$c.txt" "$pm" "$cb" "$b/manifest-$c.txt" &
     pids="$pids $!"
 done
 bad=0

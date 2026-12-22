@@ -620,7 +620,7 @@ pub fn parse_payload(b: &[u8], k: PacketKind, Tracked(bud): Tracked<&mut Budget>
 //# in the application data packet number space.
 //
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.5
-//# All other frame types MUST only be sent in the application data
+//# * All other frame types MUST only be sent in the application data
 //# packet number space.
 /// Writes `frames` back to back as the payload of a packet of kind `k`: at least one frame,
 /// each one permitted in that packet type.

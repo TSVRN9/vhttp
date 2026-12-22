@@ -1,6 +1,7 @@
 //! The handshake against rustls 0.23.45 (ring) as a real QUIC client, in memory.
 mod common;
 
+use vstd::prelude::Tracked;
 use common::*;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::ring::{cipher_suite, default_provider, kx_group};

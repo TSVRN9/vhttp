@@ -35,7 +35,7 @@ use quic::pipeline::rx_keys;
 #[cfg(verus_keep_ghost)]
 use quic::conn::cids_kept;
 #[cfg(verus_keep_ghost)]
-use super::apply::k_bytes;
+use super::apply::k_copy;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p9c::closed_with;
 use quic::codes::AEAD_LIMIT_REACHED;
@@ -444,7 +444,7 @@ pub proof fn lemma_moved_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyP
 /// Each packet of a datagram takes at least a byte.
 pub proof fn lemma_packets_count(ps: Seq<quic::datagram::SpecOutPacket>)
     ensures
-        ps.len() <= quic::datagram::packets_len(ps),
+        17 * ps.len() <= quic::datagram::packets_len(ps),
     decreases ps.len(),
 {
     if ps.len() > 0 {
@@ -702,8 +702,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp),
             qsg_core_ok(old(self).view()),
             kp_ok(old(self).view()),
-            old(b).n() >= k_bytes(0) + 3 * k_h3s(),
+            old(b).n() >= k_copy(0) + 3 * k_h3s(),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
             *final(self) == (QuicServerG { s: final(self).s, ..*old(self) }),
@@ -715,7 +716,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             kp_step(old(self).view(), final(self).view()),
             kp_pre(final(self).view()),
-            old(b).n() - final(b).n() <= k_bytes(0) + 3 * k_h3s(),
+            old(b).n() - final(b).n() <= k_copy(0) + 3 * k_h3s(),
     {
         let ghost v0 = self.view();
         proof {

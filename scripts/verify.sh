@@ -4,6 +4,8 @@ set -o pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 # A green run must describe a commit: a dirty tree stops here unless VERIFY_DIRTY=1 (then the final line says it vouches for no commit).
 pfx="verify.sh:"
+# The pinned Verus's own Z3, never a stand-in: tools/incr/z3.py replays answers, for the development loop only.
+[ -z "${VERUS_Z3_PATH+set}" ] || { echo "verify.sh: VERUS_Z3_PATH is set; the run of record uses the pinned Verus's own Z3" >&2; exit 1; }
 head=$(git -C "$root" rev-parse HEAD) || { echo "verify.sh: git rev-parse HEAD failed" >&2; exit 1; }
 "$root/scripts/clean-tree.sh" "$root" || {
     [ "${VERIFY_DIRTY:-}" = 1 ] || exit 1

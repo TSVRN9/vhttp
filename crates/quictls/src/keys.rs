@@ -158,21 +158,6 @@ pub open spec fn x_initial_keys(d: nat) -> nat {
     3 * d + 0x4000
 }
 
-proof fn lemma_expand_consts()
-    ensures
-        c_expand_label(8, 0, 16) + 16 <= 1300,
-        c_expand_label(7, 0, 12) + 12 <= 1300,
-        c_expand_label(7, 0, 16) + 16 <= 1300,
-        c_expand_label(9, 0, 32) + 32 <= 1300,
-        c_expand_label(7, 0, 32) + 32 <= 1300,
-{
-    assert(c_expand_label(7, 0, 32) + 32 <= 1300) by (compute);
-    assert(c_expand_label(8, 0, 16) == 1243) by (compute);
-    assert(c_expand_label(7, 0, 12) == 1232) by (compute);
-    assert(c_expand_label(7, 0, 16) == 1236) by (compute);
-    assert(c_expand_label(9, 0, 32) == 1266) by (compute);
-}
-
 /// `packet_keys`, with its work.
 #[ct::secret(secret)]
 pub fn packet_keys_w(secret: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (r: (PacketKeys, Ghost<nat>))
@@ -280,7 +265,6 @@ pub fn next_secret(s: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (r: [u8;
         old(bud).n() - final(bud).n() <= x_next_secret(),
 {
     hide(spec_hkdf_expand_label);
-    hide(c_expand_label);
     // four SHA-256 blocks, the pads and the wipes (`c_label_1`)
     let (r, _) = label_1(s, &LABEL_QUIC_KU, 32, Tracked(bud));
     assert(r@ =~= r@.take(32));

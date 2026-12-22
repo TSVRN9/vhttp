@@ -59,6 +59,7 @@ cost-rel h3::uni::UniStream::determine_b
 cost-rel h3::uni::UniStream::discard_b
 cost-rel h3::uni::UniStream::top_up_b
 cost-rel quic::ack_track::RecvPns::is_duplicate
+cost-rel quic::cid_evict::EvictedCids::is_gone
 cost-rel quic::codec_c::put_long_head_c
 cost-rel quic::codec_c::put_s
 cost-rel quic::codec_c::put_u8
@@ -269,9 +270,40 @@ none quic::ack_track::add_range Unresolved
 none quic::ack_track::insert_pn Unresolved
 none quic::admission::RetryKey::check Unresolved
 none quic::api_spec::evict::sat_conn_evicts Unresolved
+none quic::cid::LocalCids::ever_has Unsupported
+none quic::cid::LocalCids::find_cid Unsupported
+none quic::cid::LocalCids::find_seq Unsupported
+none quic::cid::LocalCids::is_active Unresolved
+none quic::cid::LocalCids::issue Unsupported
+none quic::cid::LocalCids::on_frame_lost Unresolved
+none quic::cid::LocalCids::on_retire Unresolved
+none quic::cid::LocalCids::pending_frame Unresolved
+none quic::cid::LocalCids::seq_of Unresolved
+none quic::cid::LocalCids::unpend Unsupported
+none quic::cid::PeerCids::add_fresh Unsupported
+none quic::cid::PeerCids::current Unsupported
+none quic::cid::PeerCids::current_idx Unsupported
 none quic::cid::PeerCids::evict_cid Unsupported
 none quic::cid::PeerCids::evict_entry Unsupported
+none quic::cid::PeerCids::fix_current Unsupported
+none quic::cid::PeerCids::gone_raise Unsupported
+none quic::cid::PeerCids::insert_entry Unsupported
+none quic::cid::PeerCids::is_active Unsupported
+none quic::cid::PeerCids::on_new_cid Unsupported
+none quic::cid::PeerCids::repeat_raise Unsupported
+none quic::cid::PeerCids::retire_acked Unsupported
+none quic::cid::PeerCids::retire_lost Unsupported
+none quic::cid::PeerCids::retire_prefix Unsupported
+none quic::cid::PeerCids::use_next Unsupported
+none quic::cid::contains_q Unresolved
+none quic::cid::contains_u64 Unresolved
+none quic::cid::count_prefix Unsupported
+none quic::cid::index_of_q Unsupported
+none quic::cid::index_of_u64 Unsupported
+none quic::cid::match_scan Unsupported
+none quic::cid_evict::EvictedCids::prune Unsupported
 none quic::cid_evict::EvictedCids::retire Unsupported
+none quic::cid_evict::EvictedCids::settle Unresolved
 none quic::codec_c::put_ack_head_c Unresolved
 none quic::codec_c::put_close_body_c Unresolved
 none quic::codec_c::put_ecn_c Unresolved

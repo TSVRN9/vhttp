@@ -92,21 +92,22 @@ pub open spec fn c_pc_walk() -> nat {
     PEER_CID_CAP as nat
 }
 
-/// `PeerCids::retire_prefix`: a RETIRE_CONNECTION_ID queued per sequence number retired, and the entries dropped.
+/// `PeerCids::retire_prefix`: a RETIRE_CONNECTION_ID queued per sequence number retired, the entries dropped, and the
+/// evicted CIDs' ranges pruned.
 pub open spec fn c_pc_prefix() -> nat {
-    2 * PEER_CID_CAP as nat + c_pc_walk() + crate::cid_evict::EVICT_GONE_CAP as nat
+    2 * PEER_CID_CAP as nat + c_pc_walk() + crate::cid_evict::c_retire()
 }
 
 /// `PeerCids::on_new_cid`: the scan for a repeat or clash, the count of the entries retired, their retirement, the new
 /// entry's place and insertion, and the walk to `current`.
 pub open spec fn c_pc_new() -> nat {
-    2 * c_pc_walk() + c_pc_prefix() + 2 * c_pc_walk() + c_pc_walk() + 1 + crate::cid_evict::EVICT_GONE_CAP as nat
+    2 * c_pc_walk() + crate::cid_evict::EVICT_GONE_CAP as nat + c_pc_prefix() + 2 * c_pc_walk() + c_pc_walk() + 1
 }
 
 /// `PeerCids::retire_acked` and `retire_lost`: the sent list's scan and shift, and a push on the owed list; or, after
 /// that scan found nothing, the same on an evicted path's lists.
 pub open spec fn c_pc_retired() -> nat {
-    4 * PEER_CID_CAP as nat + 1 + crate::cid_evict::EVICT_RETIRE_CAP as nat
+    4 * PEER_CID_CAP as nat + 1 + crate::cid_evict::c_settle()
 }
 
 // =============================================================================
@@ -173,6 +174,25 @@ pub struct LocalCids {
 }
 
 impl LocalCids {
+    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
+    pub closed spec fn drop_work(&self) -> nat {
+        let LocalCids { active: _active, ever: _ever, next_seq: _, max_sent: _, pending } = *self;
+        // `active`: `Copy` elements.
+        1
+        // `ever`: `Copy` elements.
+        + 1
+        + pending.drop_work()
+    }
+
+    pub proof fn lemma_drop_work(&self)
+        requires
+            self.wf(),
+        ensures
+            self.drop_work() == ISSUE_CAP_LIFETIME + 4,
+    {
+        self.pending.lemma_drop_work();
+    }
+
     pub closed spec fn wf(&self) -> bool {
         &&& self.ever@.len() <= ISSUE_CAP_LIFETIME
         &&& self.next_seq == self.ever@.len()
@@ -961,6 +981,12 @@ proof fn lemma_distinct_below(s: Seq<u64>, n: u64, a: Seq<LocalEntry>)
 /// Seq 0 (the peer's handshake Source Connection ID) has no token.
 pub type PeerEntry = (u64, Vec<u8>, Option<[u8; 16]>, bool);
 
+/// What dropping an entry frees past its slot: the CID's buffer.
+pub open spec fn peer_entry_drop(e: PeerEntry) -> nat {
+    let (_seq, _cid, _token, _used) = e;
+    1
+}
+
 pub open spec fn tok_is(o: Option<[u8; 16]>, t: Seq<u8>) -> bool {
     o matches Some(x) && x@ == t
 }
@@ -1204,6 +1230,40 @@ pub proof fn lemma_allowed_new_cid_err_rejects(s: PeerCids, seq: u64, rpt: u64, 
 }
 
 impl PeerCids {
+    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
+    pub closed spec fn drop_work(&self) -> nat {
+        let PeerCids {
+            zero_len: _,
+            active,
+            current: _,
+            largest_rpt: _,
+            retire_pending,
+            retire_unacked: _retire_unacked,
+            received: _,
+            acked: _,
+            ev,
+        } = *self;
+        active.drop_work() + crate::mem::sum_of(active@, |e: PeerEntry| peer_entry_drop(e))
+        + retire_pending.drop_work() + ev.drop_work()
+        // `retire_unacked`: `Copy` elements.
+        + 1
+    }
+
+    pub proof fn lemma_drop_work(&self)
+        requires
+            self.wf(),
+        ensures
+            self.drop_work() <= 4 * PEER_CID_CAP + 4 + crate::cid_evict::EVICT_RETIRE_CAP + 4,
+    {
+        reveal(rings_of);
+        self.lemma_wf();
+        self.active.lemma_drop_work();
+        self.retire_pending.lemma_drop_work();
+        assert(self.ev.wf()) by { reveal(ev_ok); }
+        self.ev.lemma_drop_work();
+        crate::mem::lemma_sum_of_le(self.active@, |e: PeerEntry| peer_entry_drop(e), 1);
+    }
+
     /// The two rings are well formed, at their fixed capacities.
     closed spec fn rings_ok(&self) -> bool {
         rings_of(self.active, self.retire_pending)
@@ -2149,6 +2209,7 @@ impl PeerCids {
     #[verifier::spinoff_prover]
     fn gone_raise(&mut self, k: usize, rpt: u64, Ghost(seq): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(bud).n() >= c_pc_prefix() + c_pc_walk() + 1,
             old(self).wf(),
             old(bud).n() >= c_pc_prefix() + c_pc_walk() + 1,
             old(self).evicted(seq),
@@ -3716,6 +3777,7 @@ proof fn lemma_ev_moved(o: PeerCids, n: PeerCids)
 fn find_cid(v: &SmallQ<PeerEntry>, cid: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<usize>)
     requires
         v.wf(),
+        forall|i: int| 0 <= i < v@.len() ==> (#[trigger] v@[i]).1@.len() <= MAX_CID_LEN,
         old(bud).n() >= v@.len(),
     ensures
         old(bud).n() - final(bud).n() <= v@.len(),
@@ -3726,6 +3788,7 @@ fn find_cid(v: &SmallQ<PeerEntry>, cid: &[u8], Tracked(bud): Tracked<&mut Budget
     while i < v.len()
         invariant
             v.wf(),
+            forall|i: int| 0 <= i < v@.len() ==> (#[trigger] v@[i]).1@.len() <= MAX_CID_LEN,
             i <= v@.len(),
             old(bud).n() >= v@.len(),
             old(bud).n() - bud.n() == i,

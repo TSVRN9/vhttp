@@ -3862,9 +3862,10 @@ proof fn lemma_stream_ins_load(id: u64, w: u64, t: Seq<SpecRecvIn>, off: nat, da
 pub(super) proof fn lemma_deliver_load(id: u64, w: u64, t: Seq<SpecRecvIn>, max: nat)
     ensures
         rfc_recv(id, w, t).events.is_prefix_of(rfc_recv(id, w, t.push(SpecRecvIn::Deliver { max })).events),
-        h3s_events_load(
+        one_delivery(
             rfc_recv(id, w, t.push(SpecRecvIn::Deliver { max })).events.skip(rfc_recv(id, w, t).events.len() as int),
-        ) <= max + 1,
+            max,
+        ),
 {
     let s = rfc_recv(id, w, t);
     let d = SpecRecvIn::Deliver { max };
@@ -6554,7 +6555,7 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut List<StreamEvent>, Tracked
         r.1 == eready(*final(e)),
         final(e).queued == r.1,
         // QS-G (G9): the events queued weigh at most the budget plus one.
-        h3s_events_load(ev_pushed(old(ev)@, final(ev)@)) <= budget as nat + 1,
+        one_delivery(ev_pushed(old(ev)@, final(ev)@), budget as nat),
         old(bud).n() - final(bud).n() <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1,
 {
     proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }

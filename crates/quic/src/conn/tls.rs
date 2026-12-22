@@ -246,6 +246,10 @@ impl Connection {
             c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
             c1.ctx_i.cap_spec() == c0.ctx_i.cap_spec(),
             c1.ctx_h.cap_spec() == c0.ctx_h.cap_spec(),
+            c1.ctx_i.all_written() == c0.ctx_i.all_written(),
+            c1.ctx_h.all_written() == c0.ctx_h.all_written(),
+            c1.ctx_i.reset_spec() == c0.ctx_i.reset_spec() && c1.ctx_i.fin_written_spec() == c0.ctx_i.fin_written_spec(),
+            c1.ctx_h.reset_spec() == c0.ctx_h.reset_spec() && c1.ctx_h.fin_written_spec() == c0.ctx_h.fin_written_spec(),
             c1.dead matches Some(d) ==> d.wf(),
             c1.dead is Some ==> c0.dead is Some,
         ensures
@@ -629,8 +633,10 @@ impl Connection {
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
             // QS-G (G9): the events queued weigh at most the pump's budget plus one (one `Data` event of at most
             // `B_PUMP` bytes, `Streams::deliver_some`).
-            h3s_events_load(ev_pushed(old(self).view_spec().streams.events, final(self).view_spec().streams.events))
-                <= B_PUMP as nat + 1,
+            crate::streams::one_delivery(
+                ev_pushed(old(self).view_spec().streams.events, final(self).view_spec().streams.events),
+                B_PUMP as nat,
+            ),
             // CONN-IF (QC6A2-R10): the recovery pump's progress, strict while it has a backlog.
             conn_rec_step(old(self).view_spec(), final(self).view_spec()),
             final(self).rec_measure_spec() <= old(self).rec_measure_spec(),
@@ -1024,6 +1030,7 @@ impl Connection {
                 rs: final(self).rs,
                 ..*old(self)
             }),
+            done_kept(old(self).hs_done, final(self).hs_done),
             final(self).wf(),
             final(self).settled(),
             old(self).crypto_td_total() > 0 ==> final(self).crypto_backlog() < old(self).crypto_backlog(),
@@ -1049,7 +1056,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= c_bstep(),
             Connection::streams_delivered(*old(self), *final(self)),
-            Connection::ev_load(*old(self), *final(self)) <= B_PUMP as nat + 1,
+            crate::streams::one_delivery(ev_pushed(old(self).events@, final(self).events@), B_PUMP as nat),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_backlog_spec() ==> final(self).rec_w() < old(self).rec_w(),
@@ -1100,20 +1107,29 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_dsome(),
             Connection::streams_delivered(*old(self), *final(self)),
             // QS-G (G9): the events queued weigh at most the pump's budget plus one.
-            Connection::ev_load(*old(self), *final(self)) <= B_PUMP as nat + 1,
+            crate::streams::one_delivery(ev_pushed(old(self).events@, final(self).events@), B_PUMP as nat),
             Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
         // No streams: nothing is delivered or reaped, so nothing is ticked.
-        match &mut self.streams {
-            Some(s) => s.deliver_some(B_PUMP, &mut self.events, Tracked(bud)),
-            None => {},
+        // Nor before the handshake is complete: no stream has data then.
+        if self.complete {
+            match &mut self.streams {
+                Some(s) => s.deliver_some(B_PUMP, &mut self.events, Tracked(bud)),
+                None => {},
+            }
         }
         proof {
+            if !o.complete {
+                assert(ev_pushed(o.events@, o.events@) =~= Seq::<crate::recv_stream::SpecStreamEvent>::empty());
+                if let Some(s) = o.streams {
+                    crate::streams::lemma_peer_step_refl(s, ev_pushed(o.events@, o.events@));
+                }
+            }
             Connection::lemma_streams_conn(o, *self);
             Connection::lemma_ev_plain(o, *self);
-            if o.streams is None {
+            if o.streams is None || !o.complete {
                 crate::streams::lemma_ev_load_none(o.events@);
             }
         }
@@ -1471,6 +1487,7 @@ impl Connection {
                 local_cids: final(self).local_cids,
                 ..*old(self)
             }),
+            final(self).hs_done == if !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) { HsDone::Pending } else { old(self).hs_done },
             // CONN-IF (G1): the streams kept, or closed with no event (a close).
             Connection::streams_opened(*old(self), *final(self)),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -1512,7 +1529,9 @@ impl Connection {
             }
             return;
         }
+        let ghost m = *self;
         self.complete_checked_b(alpn, rand, Ghost(*old(self)), Tracked(bud));
+        proof { Connection::lemma_pns_trans(*old(self), m, *self); }
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9001#section-8.1
@@ -1561,6 +1580,7 @@ impl Connection {
                 local_cids: final(self).local_cids,
                 ..o
             }),
+            final(self).hs_done == if !o.live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) { HsDone::Pending } else { o.hs_done },
             // CONN-IF (G1): the streams kept, or closed with no event (a close).
             Connection::streams_opened(o, *final(self)),
             final(self).rx_measure() <= o.rx_measure(),
@@ -1655,6 +1675,7 @@ impl Connection {
             final(self).phase_spec() == old(self).phase_spec(),
             drained_kept(*final(self), *old(self)),
             final(self).live(PacketKind::OneRtt),
+            final(self).hs_done is Pending,
             crypto_drained(*final(self), PacketKind::Initial) && crypto_drained(*final(self), PacketKind::Handshake),
             old(bud).n() - final(bud).n() <= c_complete(),
             Connection::rs_kept(*old(self), *final(self)),
@@ -1672,7 +1693,7 @@ impl Connection {
             reveal(crate::crx::crx_ok);
         }
         self.complete = true;
-        proof { reveal(parts::wf_solo); reveal(parts::wf_pn); }
+        proof { reveal(parts::wf_solo); reveal(parts::wf_pn); reveal(parts::wf_ev); }
         self.hs_done = HsDone::Pending;
         self.spin = rand[128] & 1 == 1;
         self.issue_cids(rand, Tracked(bud));
@@ -1721,6 +1742,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             !(level is OneRtt),
+            data@.len() <= old(self).tls_left_spec(),
             old(bud).n() >= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
         ensures
             // The frame (G2): every field ConnApi's frame names is unchanged.
@@ -1749,15 +1771,29 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             !(level is OneRtt),
+            data@.len() <= old(self).tls_left_spec(),
             old(bud).n() >= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
         ensures
             // The frame (G2): no other field moves.
-            *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, ..*old(self) }),
+            *final(self) == (Connection {
+                ctx_i: final(self).ctx_i,
+                ctx_h: final(self).ctx_h,
+                tls_left: final(self).tls_left,
+                ..*old(self)
+            }),
+            final(self).tls_left_spec() == old(self).tls_left_spec() - data@.len(),
+            // The bytes are queued, all or (closed, or the level discarded) none; the other level's stay.
+            final(self).crypto_written_spec(level) == if old(self).phase_spec() is Open && old(self).live(level) {
+                old(self).crypto_written_spec(level) + data@
+            } else {
+                old(self).crypto_written_spec(level)
+            },
+            forall|k: PacketKind| k != level ==> #[trigger] final(self).crypto_written_spec(k) == old(self).crypto_written_spec(k),
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
-            final(self).crypto_kept(*old(self)),
+            final(self).crypto_kept_sent(*old(self)),
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
             final(self).phase_spec() == old(self).phase_spec(),
             drained_kept(*final(self), *old(self)),
@@ -1766,10 +1802,12 @@ impl Connection {
             old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
             Connection::rs_kept(*old(self), *final(self)),
     {
-        // The queue holds at most `CRYPTO_SEND_CAP` bytes (`SendStream::write`'s requires, checked by `fits`); nothing
-        // proves a bound on the bytes TLS writes per level yet, so a write past it is dropped, as one past `VARINT_MAX`
-        // is (carryover cat-C15-crypto-write).
-        proof { reveal(parts::wf_pieces); reveal(parts::wf_parts); }
+        proof {
+            reveal(parts::wf_pieces);
+            reveal(parts::wf_parts);
+            // The bytes ever written and those TLS may still write are within `CRYPTO_SEND_CAP`, so the write fits.
+            lemma_ctx_both(*self);
+        }
         self.crypto_write_ctx_b(level, data, Tracked(bud));
         proof {
             // Writes only reach a live space's context; a flush keeps the state and the sets.
@@ -1779,17 +1817,38 @@ impl Connection {
     }
 
     /// `crypto_write_body_b`'s mutation alone (split for the rlimit): the write to a live, open level's send context
-    /// when it fits, then the flush; only the two send contexts move, each keeping what `wf` reads of it.
+    /// (it fits: `tls_left`), then the flush; only the two send contexts move, each keeping what `wf` reads of it.
     #[verifier::spinoff_prover]
     fn crypto_write_ctx_b(&mut self, level: PacketKind, data: &[u8], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).ctx_i.wf(),
             old(self).ctx_h.wf(),
+            old(self).ctx_i.cap_spec() == CRYPTO_SEND_CAP,
+            old(self).ctx_h.cap_spec() == CRYPTO_SEND_CAP,
+            old(self).ctx_i.all_written().len() + old(self).ctx_h.all_written().len() + old(self).tls_left_spec()
+                <= CRYPTO_SEND_CAP,
             !(level is OneRtt),
+            data@.len() <= old(self).tls_left_spec(),
             old(bud).n() >= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
+            // A live level's context takes the write (`ctx_done`).
+            old(self).live_i ==> old(self).ctx_i.reset_spec() is None && !old(self).ctx_i.fin_written_spec(),
+            old(self).live_h ==> old(self).ctx_h.reset_spec() is None && !old(self).ctx_h.fin_written_spec(),
         ensures
             // The frame (G2): no other field moves.
-            *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, ..*old(self) }),
+            *final(self) == (Connection {
+                ctx_i: final(self).ctx_i,
+                ctx_h: final(self).ctx_h,
+                tls_left: final(self).tls_left,
+                ..*old(self)
+            }),
+            final(self).tls_left_spec() == old(self).tls_left_spec() - data@.len(),
+            // The bytes are queued, all or (closed, or the level discarded) none; the other level's stay.
+            final(self).crypto_written_spec(level) == if old(self).phase_spec() is Open && old(self).live(level) {
+                old(self).crypto_written_spec(level) + data@
+            } else {
+                old(self).crypto_written_spec(level)
+            },
+            forall|k: PacketKind| k != level ==> #[trigger] final(self).crypto_written_spec(k) == old(self).crypto_written_spec(k),
             final(self).ctx_i.wf(),
             final(self).ctx_i.cap_spec() == old(self).ctx_i.cap_spec(),
             final(self).ctx_i.ranges_held() == old(self).ctx_i.ranges_held(),
@@ -1797,6 +1856,8 @@ impl Connection {
             final(self).ctx_i.td_window() == old(self).ctx_i.td_window(),
             final(self).ctx_i.state() == old(self).ctx_i.state(),
             final(self).ctx_i.flight_spec() == old(self).ctx_i.flight_spec(),
+            final(self).ctx_i.reset_spec() == old(self).ctx_i.reset_spec(),
+            final(self).ctx_i.fin_written_spec() == old(self).ctx_i.fin_written_spec(),
             final(self).ctx_h.wf(),
             final(self).ctx_h.cap_spec() == old(self).ctx_h.cap_spec(),
             final(self).ctx_h.ranges_held() == old(self).ctx_h.ranges_held(),
@@ -1804,22 +1865,36 @@ impl Connection {
             final(self).ctx_h.td_window() == old(self).ctx_h.td_window(),
             final(self).ctx_h.state() == old(self).ctx_h.state(),
             final(self).ctx_h.flight_spec() == old(self).ctx_h.flight_spec(),
+            final(self).ctx_h.reset_spec() == old(self).ctx_h.reset_spec(),
+            final(self).ctx_h.fin_written_spec() == old(self).ctx_h.fin_written_spec(),
             final(self).crypto_flushed(level),
+            final(self).ctx_i.all_written().len() + final(self).ctx_h.all_written().len()
+                <= old(self).ctx_i.all_written().len() + old(self).ctx_h.all_written().len() + data@.len(),
             old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
             Connection::rs_kept(*old(self), *final(self)),
     {
+        proof {
+            self.ctx_i.lemma_wf();
+            self.ctx_h.lemma_wf();
+        }
         // An empty write queues nothing: skipped, so it takes no unit (ConnApi's `x_conn(0)`).
-        if matches!(self.lc.phase(), Phase::Open) && data.len() > 0 && data.len() <= MAX_QUEUE {
+        if matches!(self.lc.phase(), Phase::Open) && data.len() > 0 {
             match level {
-                PacketKind::Initial => if self.live_i && self.ctx_i.fits(data.len()) {
+                PacketKind::Initial => if self.live_i {
                     let _ = self.ctx_i.write_b(data, false, Tracked(bud));
                 },
-                PacketKind::Handshake => if self.live_h && self.ctx_h.fits(data.len()) {
+                PacketKind::Handshake => if self.live_h {
                     let _ = self.ctx_h.write_b(data, false, Tracked(bud));
                 },
                 PacketKind::OneRtt => {},
             }
         }
+        proof {
+            if data@.len() == 0 {
+                assert(self.crypto_written_spec(level) + data@ =~= self.crypto_written_spec(level));
+            }
+        }
+        self.tls_left = Ghost((self.tls_left@ - data@.len()) as nat);
         self.crypto_flush_ctx(level);
     }
 
@@ -1838,6 +1913,8 @@ impl Connection {
             final(self).ctx_i.td_window() == old(self).ctx_i.td_window(),
             final(self).ctx_i.state() == old(self).ctx_i.state(),
             final(self).ctx_i.flight_spec() == old(self).ctx_i.flight_spec(),
+            final(self).ctx_i.reset_spec() == old(self).ctx_i.reset_spec(),
+            final(self).ctx_i.fin_written_spec() == old(self).ctx_i.fin_written_spec(),
             final(self).ctx_h.wf(),
             final(self).ctx_h.cap_spec() == old(self).ctx_h.cap_spec(),
             final(self).ctx_h.ranges_held() == old(self).ctx_h.ranges_held(),
@@ -1845,7 +1922,11 @@ impl Connection {
             final(self).ctx_h.td_window() == old(self).ctx_h.td_window(),
             final(self).ctx_h.state() == old(self).ctx_h.state(),
             final(self).ctx_h.flight_spec() == old(self).ctx_h.flight_spec(),
+            final(self).ctx_h.reset_spec() == old(self).ctx_h.reset_spec(),
+            final(self).ctx_h.fin_written_spec() == old(self).ctx_h.fin_written_spec(),
             final(self).crypto_flushed(level),
+            final(self).ctx_i.all_written() == old(self).ctx_i.all_written(),
+            final(self).ctx_h.all_written() == old(self).ctx_h.all_written(),
             Connection::rs_kept(*old(self), *final(self)),
     {
         // Every write is a flush point: a TLS message goes at the next transmission (D10 (c)).

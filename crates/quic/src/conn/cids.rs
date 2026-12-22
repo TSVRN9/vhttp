@@ -2030,6 +2030,7 @@ impl Connection {
             c.streams == o.streams,
             c.events == o.events,
             c.peer_tp == o.peer_tp,
+            c.complete == o.complete,
             c.cid_updates == o.cid_updates,
             c.tokens_registered == o.tokens_registered,
             c.live_i == o.live_i,
@@ -2210,7 +2211,8 @@ impl Connection {
     /// the connection-ID tables and `pend`; every other field is as it was (the frame `backlog_step` keeps).
     #[verifier::opaque]
     pub(super) open(super) spec fn rec_kept(o: Connection, c: Connection) -> bool {
-        c == (Connection {
+        &&& done_kept(o.hs_done, c.hs_done)
+        &&& c == (Connection {
             streams: c.streams,
             ctx_i: c.ctx_i,
             ctx_h: c.ctx_h,
@@ -2228,6 +2230,7 @@ impl Connection {
             Connection::rec_kept(o, c),
         ensures
             c.rs == o.rs,
+            done_kept(o.hs_done, c.hs_done),
             Connection::rs_kept(o, c),
     {
         reveal(Connection::rec_kept);

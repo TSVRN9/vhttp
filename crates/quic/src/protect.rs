@@ -553,6 +553,11 @@ pub(crate) fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3]) -> (r: (bool, b
     (all, elic)
 }
 
+/// What the test-side `protect_datagram` pays a byte: `c_seal_ct`'s constant over a packet's at least 21 bytes.
+pub open spec fn c_seal_byte() -> nat {
+    0x4000
+}
+
 /// Appends `rfc_protect_datagram(d, keys)`: the packets in order, each with its space's `tx`
 /// keys, skipping unkeyed ones unless that would leave an ack-eliciting Initial short of 1200
 /// bytes, in which case nothing is written.
@@ -561,7 +566,7 @@ pub fn protect_datagram(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut 
     &mut Budget,
 >)
     requires
-        old(bud).n() >= c_protect_byte() * out_datagram_len(d@),
+        old(bud).n() >= c_seal_byte() * out_datagram_len(d@),
         forall|i: int| 0 <= i < d@.packets.len() ==> protect_ok(#[trigger] d@.packets[i]),
     ensures
         final(out)@ == old(out)@ + rfc_protect_datagram(d@, keys.deep_view()),
@@ -572,7 +577,7 @@ pub fn protect_datagram(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut 
         kept_eliciting_initial(d@.packets, keys.deep_view()) && final(out)@.len() > old(out)@.len()
             ==> final(out)@.len() == old(out)@.len() + out_datagram_len(d@),
         // the CT roots' work, per byte
-        old(bud).n() - final(bud).n() <= c_protect_byte() * out_datagram_len(d@),
+        old(bud).n() - final(bud).n() <= c_seal_byte() * out_datagram_len(d@),
 {
     hide(rfc_protect);
     hide(has_eliciting_initial);
@@ -600,11 +605,11 @@ fn protect_kept(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>,
     &mut Budget,
 >)
     requires
-        old(bud).n() >= c_protect_byte() * out_datagram_len(d@),
+        old(bud).n() >= c_seal_byte() * out_datagram_len(d@),
         forall|i: int| 0 <= i < d@.packets.len() ==> protect_ok(#[trigger] d@.packets[i]),
     ensures
         final(out)@ == old(out)@ + protect_keyed(d@.packets, keys.deep_view()),
-        old(bud).n() - final(bud).n() <= c_protect_byte() * out_datagram_len(d@),
+        old(bud).n() - final(bud).n() <= c_seal_byte() * out_datagram_len(d@),
 {
     hide(rfc_protect);
     hide(protect_ok);
@@ -621,8 +626,8 @@ fn protect_kept(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>,
             kd == keys.deep_view(),
             forall|j: int| 0 <= j < ps.len() ==> protect_ok(#[trigger] ps[j]),
             out@ == start + protect_keyed(ps.take(i as int), kd),
-            old(bud).n() >= c_protect_byte() * packets_len(ps),
-            old(bud).n() - bud.n() <= c_protect_byte() * packets_len(ps.take(i as int)),
+            old(bud).n() >= c_seal_byte() * packets_len(ps),
+            old(bud).n() - bud.n() <= c_seal_byte() * packets_len(ps.take(i as int)),
         decreases d.packets.len() - i,
     {
         let p = &d.packets[i];
@@ -791,6 +796,9 @@ pub open spec fn rfc_unprotect_at(
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.6.2
+//# When rejecting 0-RTT, a server MUST NOT process any 0-RTT packets,
+//# even if it could.
 /// The packet at the front of `b`, as a server receives it with the keys and largest packet
 /// numbers of each space: `Ok((Some(p), n))` a packet, `Ok((None, n))` a drop, each consuming
 /// `n` bytes (the rest of `b` for a short header, or what the header does not parse); `Err` a
@@ -877,6 +885,11 @@ pub proof fn lemma_allowed_unprotect_err_rejects(b: Seq<u8>, keys: Seq<Option<Sp
 {
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+//# For example, if decryption fails (because the keys are not available
+//# or for any other reason), the receiver MAY either discard or buffer
+//# the packet for later processing and MUST attempt to process the
+//# remaining packets.
 /// The packets of `d` from offset `off`, each `rfc_unprotect`ed in turn, and the first error.
 pub open spec fn open_from(
     d: Seq<u8>,
@@ -1550,7 +1563,7 @@ pub(crate) fn open_one(
             requires
                 pkt@.len() >= 21,
                 c_payload(pkt@.len()) == 4 * pkt@.len() + 4,
-                c_open_byte() == 0x3A00;
+                c_open_byte() == 0x3880;
     }
     let (opened, _) = open_ct(pkt, o, k, largest, Tracked(bud));
     match opened {
@@ -1891,9 +1904,9 @@ pub fn open_datagram_b(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
 }
 
 /// The work per byte of a received datagram, the CT roots' and the parse's: `c_open_ct(n) + c_payload(n) <=
-/// c_open_byte() * n` for a packet of `n >= 1` bytes (the constant spread over at least one byte).
+/// c_open_byte() * n` for a packet of `n >= 21` bytes.
 pub open spec fn c_open_byte() -> nat {
-    0x3A00
+    0x3880
 }
 
 /// `open_datagram_b`'s cost for a `n`-byte datagram.

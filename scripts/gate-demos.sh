@@ -2153,6 +2153,8 @@ expect_fail "mutants run: a misspelt test name" "test demo/acc:demo_eleven_is_er
 mrow m6 's/\tacc\tdemo\t/\tacc\tdemo2\t/'
 expect_fail "mutants run: a fn name that is not in the module" "D-kill.clean.json: a VIR error, or not a --verify-function run" mut m6 run D-kill
 
+# the run of record never takes an answer from a Z3 stand-in (tools/incr; its own tools/incr/selftest.sh is run by prepush.sh)
+expect_fail "verify.sh: a stand-in for Z3" "VERUS_Z3_PATH is set" env VERUS_Z3_PATH="$root/tools/incr/z3.py" "$root/scripts/verify.sh"
 # --no-cheating cannot ride on a cache: cargo verus does not fingerprint verus args, so after an unflagged build a bare
 # flagged `cargo verus focus` finds the crate fresh and checks nothing. Each flagged script cleans the crate first, so
 # after an unflagged build of a crate holding `assume(false)`, quick.sh, rlimit-seeds.sh, rlimit-gate.sh and mutants.sh
@@ -2163,6 +2165,7 @@ nc=$tmp/nc
 rm -rf "$nc"; mkdir -p "$nc/tools"
 cp -r "$root/scripts" "$nc/scripts"; cp "$root/tools/quick.py" "$root/tools/rl.py" "$root/tools/rlseeds.py" "$root/tools/ratchet_walk.py" "$root/tools/verus-pin.txt" \
     "$nc/tools/"
+cp -r "$root/tools/incr" "$nc/tools/incr"  # quick.sh runs Verus under it
 : > "$nc/tools/rlimit-ceilings.txt"; printf '# fixture: no features\n' > "$nc/tools/verus-features.txt"
 cp "$fx/mutants/Cargo.lock" "$root/rust-toolchain.toml" "$nc/"
 printf '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n' > "$nc/Cargo.toml"

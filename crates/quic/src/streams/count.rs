@@ -626,6 +626,63 @@ pub open spec fn h3s_events_load(e: Seq<SpecStreamEvent>) -> nat
     }
 }
 
+/// What h3 costs for the events it is fed, in payload bytes: a byte is one, an event `EV_WEIGHT` besides (its call into
+/// h3, that call's outputs and the stream's release). A few large events cost far less than as many bytes one by one.
+pub const EV_WEIGHT: u64 = 0x800;
+
+/// `EV_WEIGHT` an event and one a payload byte.
+pub open spec fn h3s_events_weight(e: Seq<SpecStreamEvent>) -> nat {
+    (EV_WEIGHT - 1) as nat * e.len() + h3s_events_load(e)
+}
+
+/// What one delivery queues: at most one event, of at most `budget` bytes.
+pub open spec fn one_delivery(e: Seq<SpecStreamEvent>, budget: nat) -> bool {
+    &&& e.len() <= 1
+    &&& h3s_events_load(e) <= budget + 1
+}
+
+/// The weight adds over a concatenation; it is at most `EV_WEIGHT` a unit of load, and a delivery's at most one event's
+/// and its bytes.
+pub proof fn lemma_events_weight(a: Seq<SpecStreamEvent>, b: Seq<SpecStreamEvent>)
+    ensures
+        h3s_events_weight(a + b) == h3s_events_weight(a) + h3s_events_weight(b),
+        h3s_events_weight(b) <= EV_WEIGHT as nat * h3s_events_load(b),
+        forall|m: nat| #[trigger] one_delivery(b, m) ==> h3s_events_weight(b) <= EV_WEIGHT as nat + m,
+{
+    lemma_events_load_cat(a, b);
+    lemma_load_covers_len(b);
+    let (m, n, l) = (a.len(), b.len(), h3s_events_load(b));
+    assert(0x7FF * (m + n) == 0x7FF * m + 0x7FF * n && 0x7FF * n + l <= 0x800 * l) by (nonlinear_arith)
+        requires
+            n <= l,
+    ;
+}
+
+/// No events, no weight.
+pub proof fn lemma_weight_none(e: Seq<SpecStreamEvent>)
+    requires
+        e.len() == 0,
+    ensures
+        h3s_events_weight(e) == 0,
+{
+    let k = (EV_WEIGHT - 1) as nat;
+    assert(k * e.len() == 0) by (nonlinear_arith)
+        requires
+            e.len() == 0,
+    ;
+}
+
+/// A list's load: one unit an event and its payload bytes (N4).
+pub proof fn lemma_load_covers_len(e: Seq<SpecStreamEvent>)
+    ensures
+        h3s_events_load(e) == e.len() + crate::streams::sev_bytes(e),
+    decreases e.len(),
+{
+    if e.len() > 0 {
+        lemma_load_covers_len(e.drop_last());
+    }
+}
+
 /// `h3s_events_load` adds over a concatenation.
 pub proof fn lemma_events_load_cat(a: Seq<SpecStreamEvent>, b: Seq<SpecStreamEvent>)
     ensures

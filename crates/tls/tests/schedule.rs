@@ -1,7 +1,7 @@
 mod common;
 
 use common::*;
-use crypto::hkdf::hkdf_extract;
+use tls::label_block::extract_1;
 use crypto::p256::{p256_ecdh, p256_public_key};
 use crypto::sha256::sha256;
 use tls::hkdf_label::derive_secret;
@@ -74,9 +74,9 @@ fn rfc8448_s5_hrr() {
 #[test]
 fn early_secret_constant() {
     let early = s32("33ad0a1c607ec03b09e6cd9893680ce210adf300aa1f2660e1b22e10f170f92a");
-    assert_eq!(hkdf_extract(&[0; 32], &[0; 32], Tracked::assume_new()), early);
+    assert_eq!(extract_1(&[0; 32], &[0; 32], Tracked::assume_new()).0, early);
     let derived = derive_secret(&early, b"derived", &sha256(b"", Tracked::assume_new()), Tracked::assume_new());
     assert_eq!(derived, s32("6f2615a108c702c5678f54fc9dbab69716c076189c48250cebeac3576c3611ba"));
     let s = handshake_secrets(&[0; 32], &[0; 32], Tracked::assume_new());
-    assert_eq!(s.hs, hkdf_extract(&derived, &[0; 32], Tracked::assume_new()));
+    assert_eq!(s.hs, extract_1(&derived, &[0; 32], Tracked::assume_new()).0);
 }

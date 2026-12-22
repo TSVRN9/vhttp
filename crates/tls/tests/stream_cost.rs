@@ -7,6 +7,7 @@
 //! APIs (9b2's `MAX_TLS_FEED`, 9b4's event returns; F11).
 mod common;
 
+use vstd::prelude::Tracked;
 use common::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

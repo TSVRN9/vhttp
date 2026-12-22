@@ -24,7 +24,7 @@ use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::h3s_compose::{h3s_conn_only, h3s_step_pump};
 #[cfg(verus_keep_ghost)]
-use quic::h3_server_api::h3s_start_ok;
+use quic::h3_server_api::{h3s_due, h3s_start_ok, lemma_due_step, lemma_pump_rests};
 #[cfg(verus_keep_ghost)]
 use quic::api::conn::conn_step_crypto_drop;
 use quic::lifecycle::Phase;
@@ -34,7 +34,7 @@ verus! {
 
 /// `settle`'s charge: the pump at its load, the phase getter, `crypto_drop`, and the sync.
 pub open spec fn x_settle(load: nat) -> nat {
-    pump_cap(load) + k_h3s() + (0x10_0000 * (quic::conn::B_PUMP as nat + 1) + k_h3s()) + 4 * k_h3s()
+    pump_cap(load) + k_h3s() + k_step() + 4 * k_h3s()
 }
 
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
@@ -46,7 +46,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_core_ok(old(self).view()),
             old(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(old(self).view().h3s.conn),
             v_loads_ok(old(self).view().h3s.conn),
-            old(b).n() >= x_settle(qs_events(old(self).view())),
+            old(b).n() >= x_settle(h3s_due(old(self).view().h3s)),
         ensures
             final(self).s.wf(),
             final(self).tls == old(self).tls,
@@ -58,6 +58,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ev.cap() <= quic::h3_server_api::h3s_pump_ev_cap(),
             final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
             qsg_conn_ok(final(self).view()),
+            qsg_rest(final(self).view()),
             quic::h3s_event::app_grew(Seq::empty(), ev@),
             final(self).view().h3s.conn.v_crypto_backlog() <= old(self).view().h3s.conn.v_crypto_backlog(),
             final(self).view().h3s.conn.v_rx_measure() <= old(self).view().h3s.conn.v_rx_measure(),
@@ -65,12 +66,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             exists|m: SpecH3Server| #[trigger] h3s_step_pump(old(self).view().h3s, m, Seq::empty(), ev@)
                 && h3s_start_ok(old(self).view().h3s, m) && (final(self).view().h3s == m || !(m.conn.v_phase_spec() is Open)
                 && conn_step_crypto_drop(m.conn, final(self).view().h3s.conn) && h3s_conn_only(m, final(self).view().h3s)),
-            old(b).n() - final(b).n() <= x_settle(qs_events(old(self).view())) - 4 * k_h3s(),
+            old(b).n() - final(b).n() <= x_settle(h3s_due(old(self).view().h3s)) - 4 * k_h3s(),
     {
         let ghost v0 = self.view();
         proof {
             self.s.lemma_wf();
-            lemma_pump_le(qs_events(v0), self.s.mem_len());
+            lemma_pump_le(h3s_due(v0.h3s), self.s.mem_len());
             quic::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(v0.h3s.conn);
         }
         let ev = self.s.pump(Tracked(b));
@@ -78,6 +79,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             lemma_pump_kept(v0.h3s, v1.h3s, Seq::empty(), ev@);
             self.s.lemma_wf();
+            lemma_pump_rests(v0.h3s, v1.h3s, Seq::empty(), ev@);
             lemma_core_kept(v0, v1);
             lemma_cost_floor(self.s.mem_len(), 0, 0);
         }
@@ -92,6 +94,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 self.s.lemma_wf();
                 lemma_crypto_kept_trans(v2.h3s.conn, v1.h3s.conn, v0.h3s.conn);
                 lemma_core_kept(v0, v2);
+                quic::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(v1.h3s.conn);
+                quic::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(v2.h3s.conn);
+                lemma_rest_kept(v1, v2);
             }
         }
         let ghost v2 = self.view();
@@ -110,14 +115,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         requires
             old(self).s.wf(),
             old(self).tls.wf(),
-            old(self).stash matches Some((v, _)) ==> v.wf(),
+            stash_wf(old(self).stash),
             qsg_core_ok(old(self).view()),
             old(self).view().keys.len() == 3,
             opt_kp_wf(old(self).kp),
             kp_pre(old(self).view()),
             old(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(old(self).view().h3s.conn),
             v_loads_ok(old(self).view().h3s.conn),
-            old(b).n() >= x_settle(qs_events(old(self).view())),
+            old(b).n() >= x_settle(h3s_due(old(self).view().h3s)),
         ensures
             final(self).wf(),
             ev.wf(),
@@ -126,7 +131,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qs_ensures_settle(old(self).view(), final(self).view(), Seq::empty(), ev@),
             kp_step(old(self).view(), final(self).view()),
             final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, keys: final(self).view().keys, kp: final(self).view().kp, sec: final(self).view().sec, ..old(self).view() }),
-            old(b).n() - final(b).n() <= x_settle(qs_events(old(self).view())),
+            old(b).n() - final(b).n() <= x_settle(h3s_due(old(self).view().h3s)),
     {
         let ghost v0 = self.view();
         let ev = self.settle_conn(Tracked(b));

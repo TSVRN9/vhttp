@@ -221,11 +221,11 @@ pub(crate) proof fn lemma_rx_fits(c: SpecConn, ps: Seq<SpecPlain>, d: nat)
         v_crypto_room(c, crate::aead::MAX_UDP_PAYLOAD as nat),
     ensures
         v_crypto_room(c, plains_crypto(ps)),
-        x_conn(plains_load(ps)) <= x_conn(d),
+        x_conn_rx(plains_load(ps)) <= x_conn_rx(d),
 {
     lemma_conn_cost_values();
     lemma_v_room_mono(c, crate::aead::MAX_UDP_PAYLOAD as nat, plains_crypto(ps));
-    assert(0x4_0000 * plains_load(ps) <= 0x4_0000 * d) by (nonlinear_arith)
+    assert(0x4700 * plains_load(ps) <= 0x4700 * d) by (nonlinear_arith)
         requires
             plains_load(ps) <= d,
     ;
@@ -247,12 +247,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
             rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
             v_crypto_room(old(self).view().conn, plains_crypto(rx@.packets)),
-            old(b).n() >= x_conn(plains_load(rx@.packets)) + x_conn(0),
+            old(b).n() >= x_conn_rx(plains_load(rx@.packets)) + x_conn(0),
         ensures
             final(self).wf(),
             pipe_receive_rx(old(self).view().conn, rx@, d@, path, now, rand@, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_conn(plains_load(rx@.packets)) + x_conn(0),
+            old(b).n() - final(b).n() <= x_conn_rx(plains_load(rx@.packets)) + x_conn(0),
     {
         let ghost c0 = self.conn.view();
         let ghost rxv = rx@;
@@ -297,7 +297,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
             rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
             v_crypto_room(old(self).view().conn, plains_crypto(rx@.packets)),
-            old(b).n() >= x_conn(plains_load(rx@.packets)),
+            old(b).n() >= x_conn_rx(plains_load(rx@.packets)),
         ensures
             final(self).wf(),
             all_to_spec(rx@, first@) ==> conn_step_on_datagram(
@@ -312,7 +312,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             ),
             !all_to_spec(rx@, first@) ==> final(self).view().conn == old(self).view().conn,
             h3s_conn_only(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_conn(plains_load(rx@.packets)),
+            old(b).n() - final(b).n() <= x_conn_rx(plains_load(rx@.packets)),
     {
         if all_to_g(&rx, first) {
             let ghost c0 = self.conn.view();
@@ -373,11 +373,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     pub fn transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
             old(self).wf(),
-            old(b).n() >= x_h3s_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
+            old(b).n() >= x_h3s_tx(old(self).mem_len()),
         ensures
             final(self).wf(),
             h3s_step_transmit(old(self).view(), final(self).view(), now, h3s_out_view(r)),
-            old(b).n() - final(b).n() <= x_h3s_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_tx(old(self).mem_len()),
     {
         proof {
             lemma_conn_le_glue(MAX_DATAGRAM as nat, old(self).mem_len());

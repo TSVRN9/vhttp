@@ -393,6 +393,19 @@ impl CryptoStream {
         }
     }
 
+    /// A level that holds nothing has no heap memory.
+    pub proof fn lemma_heap_empty(&self)
+        requires
+            self.wf(),
+            self.held_spec() == 0,
+            self.td_nodes() == 0,
+        ensures
+            self.heap_bytes() == 0,
+    {
+        lemma_store_bytes(*self);
+        assert(crate::avl::seq(self.td) =~= Seq::<(u64, CapVec<u8>)>::empty());
+    }
+
     /// Byte `p` arrived in a CRYPTO frame. `inserted_frames()` also holds `retire`'s record of the bytes
     /// below its base, which were read but are not data received anew.
     pub closed spec fn received(&self, p: nat) -> bool {

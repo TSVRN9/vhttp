@@ -151,7 +151,7 @@ pub open spec fn of_item(m: MirCrate, i: int) -> bool {
 /// The name instance `i` has as a root (`root_of`): its key if it is an item's, else its full name.
 pub open spec fn root_name(m: MirCrate, i: int) -> Seq<u8> { if of_item(m, i) { m.insts@[i].key@ } else { m.insts@[i].name@ } }
 
-fn is_budget_x(m: &MirCrate, t: Ty) -> (r: bool)
+pub fn is_budget_x(m: &MirCrate, t: Ty) -> (r: bool)
     ensures r == is_budget(*m, t),
 {
     let mut k: usize = 0;
@@ -165,7 +165,7 @@ fn is_budget_x(m: &MirCrate, t: Ty) -> (r: bool)
     false
 }
 
-fn has_ty(v: &Vec<Ty>, t: Ty) -> (r: bool)
+pub fn has_ty(v: &Vec<Ty>, t: Ty) -> (r: bool)
     ensures r == v@.contains(t),
 {
     let mut k: usize = 0;
@@ -384,7 +384,7 @@ fn add_parts(m: &MirCrate, d: &Vec<Ty>, s: &mut Vec<Ty>, t: Ty) -> (r: bool)
 }
 
 /// The types reached so far: `ok` holds none that carries the Budget; `no` those found to (or not decided).
-struct Seen { ok: Vec<Ty>, no: Vec<Ty> }
+pub struct Seen { pub ok: Vec<Ty>, pub no: Vec<Ty> }
 
 /// Walks what `t` is made of, one row of the type table per step at most. `false` proves that `t` does not carry the Budget.
 fn budget_ty_x(m: &MirCrate, w: &mut Seen, t: Ty) -> (r: bool)
@@ -445,7 +445,7 @@ fn budget_ty_x(m: &MirCrate, w: &mut Seen, t: Ty) -> (r: bool)
 }
 
 /// `false` proves that `b` does not take the Budget.
-fn budgeted_x(m: &MirCrate, w: &mut Seen, b: &Body) -> (r: bool)
+pub fn budgeted_x(m: &MirCrate, w: &mut Seen, b: &Body) -> (r: bool)
     requires clean(*m, old(w).ok@, old(w).ok@),
     ensures clean(*m, final(w).ok@, final(w).ok@), !r ==> !budgeted(*m, *b),
 {
@@ -479,14 +479,14 @@ fn has_root(rs: &Vec<Vec<u8>>, p: &Vec<u8>) -> (r: bool)
     false
 }
 
-fn is_lib(s: &Vec<u8>) -> (r: bool)
+pub fn is_lib(s: &Vec<u8>) -> (r: bool)
     ensures r ==> lib_crate(s@),
 {
     let s = s.as_slice();
     bytes_eq(s, b"core") || bytes_eq(s, b"alloc") || bytes_eq(s, b"std") || bytes_eq(s, b"vstd") || bytes_eq(s, b"verus_builtin")
 }
 
-fn is_ghost(m: &MirCrate, i: usize) -> (r: bool)
+pub fn is_ghost(m: &MirCrate, i: usize) -> (r: bool)
     requires i < m.insts@.len(),
     ensures r ==> inst_ghost(*m, i as int),
 {

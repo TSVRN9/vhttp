@@ -2233,7 +2233,9 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
         r is Ok && *mode is CostRel ==> exists|j: Json, m: MirCrate, pol: Policy|
             #![trigger decode_crate(j, m), policy_of(views(manifests@), pol)]
             print(j) == dump@ && decode_crate(j, m) && policy_of(views(manifests@), pol)
-                && crate::budget_cover::budget_covered(m, pol),
+                && crate::budget_cover::budget_covered(m, pol)
+                // nor a loop or a call of one that no tick pays
+                && crate::paid_loops::steps_paid(m, pol),
 {
     let j = match parse(dump) { Some(j) => j, None => return Err(cat(b"dump: not JSON in the dump's subset", b"")) };
     let ghost jj = j;
@@ -2284,6 +2286,8 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
             if let Some(q) = crate::budget_cover::uncovered(&m, &pol) {
                 return Err(cat(b"a fn that takes the Budget is no cost-root: ", crate::budget_cover::x_root_name(&m, q).as_slice()));
             }
+            let up = crate::paid_loops::unpaid(&m, &pol);
+            if up.len() > 0 { return Err(cat(b"steps no tick pays (tick on each round, or hand the Budget to the callee):\n", up.as_slice())); }
             let mut k: usize = 0;
             while k < pol.cost_roots.len()
                 invariant acc_ok(m, pol, acc@),

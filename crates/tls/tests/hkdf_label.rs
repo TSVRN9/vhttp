@@ -1,6 +1,9 @@
+#[path = "../../crypto/tests/common/hkdf.rs"]
+mod hkdf5869;
 use crypto::sha256::sha256;
 use tls::codes::*;
-use tls::hkdf_label::*;
+use hkdf5869::{hkdf_expand_label, hkdf_extract, hkdf_label};
+use tls::hkdf_label::derive_secret;
 use vstd::prelude::Tracked;
 
 fn hex(s: &str) -> Vec<u8> {
@@ -31,7 +34,7 @@ fn labels_rfc8448() {
 /// `label_ctx_1`, `hmac_1`, `extract_1` and `sha256_empty` against the general forms, at every length they take.
 #[test]
 fn fixed_blocks_are_the_general_forms() {
-    use crypto::{hkdf::hkdf_extract, hmac::hmac_sha256};
+    use crypto::hmac::hmac_sha256;
     use tls::label_block::*;
     let s = s32("3403e781e2af7b6508da28574f6e95a1abf162de83a97927c37672a4a0cef8a1");
     let msg: Vec<u8> = (0..64u8).map(|i| i.wrapping_mul(37) ^ 0xa5).collect();

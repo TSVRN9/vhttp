@@ -73,7 +73,7 @@ impl Connection {
             assert(event_views(self.events@) =~= Seq::<SpecStreamEvent>::empty());
             assert(crate::streams::sev_bytes(Seq::<SpecStreamEvent>::empty()) == 0);
             assert(crate::streams::ev_bytes(self.events@) == 0);
-            assert(parts::wf_ev(self.streams, self.events@, self.peer_tp is None));
+            assert(parts::wf_ev(self.streams, self.events@, self.peer_tp is None, self.complete));
         }
     }
 
@@ -385,6 +385,30 @@ impl Connection {
                 None => 25,
             },
         )
+    }
+
+    /// What the peer's parameters say of its ACK frames (`AckTp`); the defaults (§18.2) until TLS delivers them.
+    pub open(super) spec fn peer_ack_tp_spec(&self) -> crate::api::recovery::AckTp {
+        crate::api::recovery::AckTp {
+            mad: self.peer_mad_spec(),
+            exp: match self.peer_tp {
+                Some(t) => t.ack_delay_exponent,
+                None => 3u64,
+            },
+        }
+    }
+
+    pub(super) fn peer_ack_tp(&self) -> (r: crate::api::recovery::AckTp)
+        ensures
+            r == self.peer_ack_tp_spec(),
+    {
+        crate::api::recovery::AckTp {
+            mad: self.peer_mad(),
+            exp: match &self.peer_tp {
+                Some(t) => t.ack_delay_exponent,
+                None => 3,
+            },
+        }
     }
 
     /// The current 1-RTT probe timeout (RFC 9002 §6.2.1; QC6CUT5-R2, ruling QC6CUT6-R6): the largest of `rs`'s over the

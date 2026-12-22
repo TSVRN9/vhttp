@@ -316,8 +316,8 @@ fn seal_into(p: &OutPacket, k: &PacketKeys, kp: bool, out: &mut CapVec<u8>, Trac
             requires
                 t <= pt + 41,
                 pt >= 1,
-                c_protect_pkt() == 0x4_B000,
-                c_protect_byte() == 0x4000,
+                c_protect_pkt() == 0x4_C000,
+                c_protect_byte() == 0x600,
         ;
     }
     let (r, _) = protect_bytes_b(p, k, kp, Tracked(b));
