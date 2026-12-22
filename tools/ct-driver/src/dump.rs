@@ -21,7 +21,8 @@ use crate::ct_key;
 use rustc_public::mir::alloc::{AllocId, GlobalAlloc};
 use rustc_public::mir::mono::{Instance, InstanceKind};
 use rustc_public::mir::visit::Location;
-use rustc_public::mir::{AggregateKind, Body, MirVisitor, ProjectionElem, Rvalue, TerminatorKind, VarDebugInfo};
+use rustc_hir::LangItem;
+use rustc_public::mir::{AggregateKind, AssertMessage, BinOp, Body, MirVisitor, ProjectionElem, Rvalue, TerminatorKind, VarDebugInfo};
 use rustc_public::mir::VarDebugInfoContents;
 use rustc_public::ty::{AdtDef, AdtKind, Allocation, ConstantKind, GenericArgs, MirConst, Pattern, RigidTy, Span, Ty};
 use rustc_public::ty::{ClosureKind, TyConst, TyConstId, TyConstKind, TyKind};
@@ -160,6 +161,9 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path, args: &[String
         *row = row.replacen(r#","kind":"#, &format!(r#","path":{},"parent_kind":{},"kind":"#, js!(path), js!(parent_kind)), 1);
     }
     d.layouts();
+    if d.all {
+        syms(tcx, &d.order, file, out)?;
+    }
     // every local item (generic ones too: another crate's dump may instantiate them) and every dumped instance's def
     let defs: Vec<rustc_public::DefId> = rustc_public::all_local_items().iter().map(|i| i.def_id())
         .chain(d.order.iter().map(|i| i.def.def_id())).collect();
@@ -203,6 +207,25 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path, args: &[String
     // never over another dump: a hard link fails if `file` exists (two compilations of one crate name and type)
     std::fs::hard_link(&tmp, &file).map_err(|e| format!("{}: {e} (a second dump of this crate?)", file.display()))?;
     std::fs::remove_file(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))
+}
+
+/// `CT_LAYOUTS=all`: `out/syms-<file>.txt`, a line `<id> <symbol>` for each name the machine code of a row of `insts` can have in the
+/// executable (LLVM may add a suffix `.llvm.<n>`): a generic's names the crate that instantiated it, any of the build's.
+/// A hint for who pairs the two; no claim rests on it.
+fn syms(tcx: TyCtxt<'_>, order: &[Instance], file: &str, out: &Path) -> Result<(), String> {
+    let mut text = String::new();
+    // an intrinsic and a virtual dispatch have no symbol
+    for i in order.iter().filter(|i| matches!(i.kind, InstanceKind::Item | InstanceKind::Shim)) {
+        let (id, inst) = (js!(i.def), internal(tcx, *i));
+        let krates = std::iter::once(rustc_span::def_id::LOCAL_CRATE).chain(tcx.crates(()).iter().copied());
+        let mut names: Vec<String> = krates.map(|c| rustc_symbol_mangling::symbol_name_for_instance_in_crate(tcx, inst, c)).collect();
+        names.push(i.mangled_name()); // `no_mangle`, `export_name`
+        names.sort();
+        names.dedup();
+        names.iter().for_each(|n| text += &format!("{id} {n}\n"));
+    }
+    let f = out.join(format!("syms-{file}.txt"));
+    std::fs::write(&f, text).map_err(|e| format!("{}: {e}", f.display()))
 }
 
 /// One `marks` row per def in `defs` and per ancestor of one (`opt_parent` up to the crate root), first seen first: its
@@ -595,6 +618,11 @@ impl Dump {
                     let row = format!(r#"{{"ty":{},"glue":{},"empty":{}}}"#, js!(t), js!(g.def), js!(g.is_empty_shim()));
                     self.drops.push(row);
                 }
+                TerminatorKind::Assert { msg, .. } if self.all => {
+                    if let Some(d) = assert_fn(msg).and_then(|l| tcx.lang_items().get(l)) {
+                        self.inst(stable(rustc_middle::ty::Instance::mono(tcx, d)));
+                    }
+                }
                 _ => {}
             }
         }
@@ -726,6 +754,29 @@ impl Dump {
         }
         self.allocs.push(format!(r#"{{"id":{},"alloc":{}}}"#, js!(a), js!(g)));
     }
+}
+
+/// The function that the code of a failed `Assert` calls (rustc's `AssertKind::panic_function`); of coroutines, none.
+fn assert_fn(m: &AssertMessage) -> Option<LangItem> {
+    Some(match m {
+        AssertMessage::BoundsCheck { .. } => LangItem::PanicBoundsCheck,
+        AssertMessage::Overflow(op, _, _) => match op {
+            BinOp::Add => LangItem::PanicAddOverflow,
+            BinOp::Sub => LangItem::PanicSubOverflow,
+            BinOp::Mul => LangItem::PanicMulOverflow,
+            BinOp::Div => LangItem::PanicDivOverflow,
+            BinOp::Rem => LangItem::PanicRemOverflow,
+            BinOp::Shl => LangItem::PanicShlOverflow,
+            BinOp::Shr => LangItem::PanicShrOverflow,
+            _ => return None,
+        },
+        AssertMessage::OverflowNeg(_) => LangItem::PanicNegOverflow,
+        AssertMessage::DivisionByZero(_) => LangItem::PanicDivZero,
+        AssertMessage::RemainderByZero(_) => LangItem::PanicRemZero,
+        AssertMessage::MisalignedPointerDereference { .. } => LangItem::PanicMisalignedPointerDereference,
+        AssertMessage::NullPointerDereference => LangItem::PanicNullPointerDereference,
+        _ => return None,
+    })
 }
 
 /// A `calls` row.
