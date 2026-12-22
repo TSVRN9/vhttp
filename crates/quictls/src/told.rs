@@ -239,7 +239,7 @@ pub proof fn lemma_told(old: SpecQuicServer, new: SpecQuicServer)
         forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
             pump_step(old, now, r, new, ev, p) ==> qs_told_kept(old, new),
         forall|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
-            qs_ensures_on_reset_candidate(old, new, tail, now, Seq::empty(), ev) ==> qs_told_kept(old, new),
+            qs_reset_step(old, tail, now, new, ev) ==> qs_told_kept(old, new),
         forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger]
             transmit_step(old, now, new, p, o) ==> qs_told_kept(old, new),
         forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> qs_told_kept(old, new),
@@ -265,6 +265,10 @@ pub proof fn lemma_told(old: SpecQuicServer, new: SpecQuicServer)
         pump_step(old, now, r, new, ev, p) implies qs_told_kept(old, new) by {
         lemma_told_backlog(old, now, r, new, ev, p);
         lemma_told_of(old, new);
+    }
+    assert forall|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
+        qs_reset_step(old, tail, now, new, ev) implies qs_told_kept(old, new) by {
+        reveal(qs_reset_step);
     }
     assert forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger]
         transmit_step(old, now, new, p, o) implies qs_told_kept(old, new) by {
