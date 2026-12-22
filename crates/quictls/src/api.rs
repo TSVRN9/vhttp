@@ -664,6 +664,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
 
 /// `sat_qs_receive`'s key-phase walk: with no key phase the pipeline's step is the key phase's, its failures at most
 /// the datagram's bytes.
+#[verifier::spinoff_prover]
 proof fn sat_qs_rx_kp(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, nn: SpecKeyPair)
     -> (f: nat)
     requires
@@ -673,6 +674,11 @@ proof fn sat_qs_rx_kp(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: Path
         h3s_step_receive_kp(h0, seq![None, None, None], None, 0, nn, d, path, now, rand, h1, None, f),
         f <= d.len(),
 {
+    // The walks and the pipeline stay atoms: the lemmas state what this uses of them (rlimit under other seeds).
+    hide(quic::api_spec::p4d_pipe::rfc_open_datagram_kp);
+    hide(quic::protect::rfc_open_datagram);
+    hide(quic::api_spec::p4d_pipe::pipe_receive_rx);
+    hide(crate::qsg::kp::kp_moved);
     let keys = seq![None::<SpecKeyPair>, None, None];
     let c0 = h0.conn;
     let o = rx_of_kp(c0, keys, None, 0, nn, d, now);

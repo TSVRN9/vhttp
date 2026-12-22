@@ -164,6 +164,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     //# provides keys for a higher encryption level, if there is data from
     //# a previous encryption level that TLS has not consumed, this MUST
     //# be treated as a connection error of type PROTOCOL_VIOLATION.
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-5.1
+    //# - Handshake messages MUST NOT span key changes.
     /// The pre-checks: none of `ev` is applied if TLS moves past a level with bytes unread there.
     #[verifier::spinoff_prover]
     pub(super) fn key_changes(&mut self, ev: &CapVec<TlsEvent>, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ok:

@@ -169,6 +169,55 @@ fn gate<'a, S: QsNeeds<'a>, R: RouteApi>(
     u.adm.decide(u.hs as u64, live as u64, MAX_CONNS as u64, tok, addr, now, Tracked(b))
 }
 
+/// The free list `f0` less its head `c`: exactly the slots neither taken nor `c`.
+proof fn lemma_free_pop(f0: Seq<u32>, taken: Set<ConnId>, c: ConnId)
+    requires
+        f0.len() > 0,
+        c < MAX_CONNS,
+        f0[0] == c as u32,
+        forall|i: int, j: int| 0 <= i < j < f0.len() ==> f0[i] != f0[j],
+        forall|d: ConnId| d < MAX_CONNS ==> (#[trigger] f0.contains(d as u32) <==> !taken.contains(d)),
+    ensures
+        forall|d: ConnId|
+            d < MAX_CONNS ==> (#[trigger] f0.drop_first().contains(d as u32) <==> !(taken.contains(d) || d == c)),
+{
+    let f1 = f0.drop_first();
+    assert forall|d: ConnId| d < MAX_CONNS implies (#[trigger] f1.contains(d as u32) <==> !(taken.contains(d) || d
+        == c)) by {
+        if f1.contains(d as u32) {
+            let k = choose|k: int| 0 <= k < f1.len() && f1[k] == d as u32;
+            assert(f0[k + 1] == d as u32);
+            assert(f0.contains(d as u32));
+            assert(f0[0] != f0[k + 1]);
+        }
+        if !(taken.contains(d) || d == c) {
+            assert(f0.contains(d as u32));
+            let k = choose|k: int| 0 <= k < f0.len() && f0[k] == d as u32;
+            assert(k != 0);
+            assert(f1[k - 1] == d as u32);
+        }
+    }
+}
+
+/// A client Initial's budget holds its header's parse (`c_header`) besides its `accept` and the shell's own
+/// operations: the room for events and the pump.
+proof fn lemma_dcid_room(d: nat)
+    requires
+        d <= MAX_RECV,
+    ensures
+        quictls::api::x_qs_bytes(d, 0) + SHELL_OPS + quic::header::c_header(d) <= x_q(d + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat),
+{
+    let a = quictls::api::c_qs_byte();
+    let k = QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat;
+    quictls::api::lemma_qs_cost_values();
+    lemma_q_le(d, d + 1, 0);
+    assert(a * (d + 2) + d + 24 <= a * (d + k + 1)) by (nonlinear_arith)
+        requires
+            a >= d + 24,
+            k >= 2,
+    ;
+}
+
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// `Units::on_datagram`.
     pub fn datagram<I: Io>(
@@ -494,7 +543,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_od_fresh(d@, self.v@.route);
             quic::api::cost::lemma_conn_cost_values();
         }
-        let p = match initial_parts(d) {
+        proof {
+            lemma_dcid_room(d@.len());
+        }
+        let (p, Ghost(w)) = initial_parts(d);
+        // The header's parse, `c_header(d)`: out of the Retry's share of `x_adm`, or on a Retry out of `open_conn`'s `x_q`.
+        tick(Tracked(b), d.len() as u64 + 24);
+        assert(w <= d.len() + 24);
+        let p = match p {
             Some(p) => p,
             None => {
                 proof {
@@ -762,24 +818,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             a.free.lemma_unique();
             assert(a.free.items().contains(s));
-            assert(cc as u32 == s);
-            let f0 = a.free.items();
-            let f1 = self.free.items();
-            assert forall|d: ConnId| d < MAX_CONNS implies (#[trigger] f1.contains(d as u32) <==> !(v0.slots.contains_key(d)
-                || d == cc)) by {
-                if f1.contains(d as u32) {
-                    let k = choose|k: int| 0 <= k < f1.len() && f1[k] == d as u32;
-                    assert(f0[k + 1] == d as u32);
-                    assert(f0.contains(d as u32));
-                    assert(f0[0] != f0[k + 1]);
-                }
-                if !(v0.slots.contains_key(d) || d == cc) {
-                    assert(f0.contains(d as u32));
-                    let k = choose|k: int| 0 <= k < f0.len() && f0[k] == d as u32;
-                    assert(k != 0);
-                    assert(f1[k - 1] == d as u32);
-                }
-            }
+            assert((cc as u32) == s);
+            assert(a.free.items().contains(cc as u32));
+            assert(!v0.slots.contains_key(cc));
+            assert(!self.free.items().contains(s));
+            assert(self.free.items() == a.free.items().drop_first());
+            lemma_free_pop(a.free.items(), v0.slots.dom(), cc);
         }
         c
     }

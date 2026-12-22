@@ -24,6 +24,7 @@ pub(crate) open spec fn wf_parts(
     complete: bool,
     ctx_i: SendStream,
     ctx_h: SendStream,
+    tls_left: nat,
     local_cids: LocalCids,
     peer_cids: PeerCids,
     local_tp: TransportParams,
@@ -47,7 +48,7 @@ pub(crate) open spec fn wf_parts(
     &&& crate::crx::crx_ok(crx_i, crx_h, crx_1, live_i, live_h, complete, lc.phase_spec() is Open)
     &&& ctx_i.wf()
     &&& ctx_h.wf()
-    &&& ctxs_done(ctx_i, live_i, ctx_h, live_h)
+    &&& ctxs_done(ctx_i, live_i, ctx_h, live_h, tls_left)
     &&& local_cids.wf()
     &&& peer_cids.wf()
     &&& local_tp_ok(local_tp@)

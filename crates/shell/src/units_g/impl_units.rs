@@ -1224,7 +1224,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
     proof fn lemma_wf(&self) {
         self.route.lemma_wf();
         crate::cost::lemma_mem_sum(self.v@, 0);
-        crate::cost::lemma_mem_sum(self.v@, self.tables_mem_spec());
+        assert(self.slots@.len() == MAX_CONNS);
+        crate::cost::theorem_mem_shipped(self.v@, self.tables_mem_spec());
     }
 
     fn boot(

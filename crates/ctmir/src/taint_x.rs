@@ -248,7 +248,7 @@ pub fn x_body_bad(b: &Body) -> (r: bool)
 
 pub open spec fn on(o: Option<usize>) -> Option<nat> { match o { Some(x) => Some(x as nat), None => None } }
 
-pub enum Tgt { Call { cal: Option<usize>, tgt: Option<usize> }, Drop { d: Option<Option<usize>> }, Other }
+pub enum Tgt { Call { cal: Option<usize>, tgt: Option<usize> }, Drop { d: Option<Option<usize>>, df: bool }, Other }
 
 /// `x` is terminator `tk`'s target in `m` (body `b`).
 pub open spec fn tgt_ok(m: MirCrate, b: Body, tk: TerminatorKind, x: Tgt) -> bool {
@@ -256,8 +256,8 @@ pub open spec fn tgt_ok(m: MirCrate, b: Body, tk: TerminatorKind, x: Tgt) -> boo
         TerminatorKind::Call { func, args, .. } => x matches Tgt::Call { cal, tgt }
             && (match cal { Some(j) => callee_of(m, func) matches Some((j2, _)) && j2 == j as nat, None => callee_of(m, func) is None })
             && on(tgt) == call_target(m, func, args@.len()),
-        TerminatorKind::Drop { place, .. } => x matches Tgt::Drop { d }
-            && (match d { Some(g) => drop_target(m, b, place) == Some(on(g)), None => drop_target(m, b, place) is None }),
+        TerminatorKind::Drop { place, .. } => x matches Tgt::Drop { d, df }
+            && (match d { Some(g) => drop_target(m, b, place) == Some(on(g)), None => drop_target(m, b, place) is None }) && (df ==> dfree(m, b, place)),
         _ => x is Other,
     }
 }
@@ -404,7 +404,7 @@ pub open spec fn tab_ok(m: MirCrate, pol: Policy, tp: TPol, i: nat, x: FnTab) ->
             &&& forall|bb: int| 0 <= bb < b.blocks@.len() ==> tgt_ok(m, b, (#[trigger] b.blocks@[bb]).terminator.kind, x.tg@[bb])
             &&& forall|bb: int| 0 <= bb < b.blocks@.len() ==> match #[trigger] x.tg@[bb] {
                 Tgt::Call { cal, tgt } => (cal matches Some(j) ==> j < m.insts@.len()) && (tgt matches Some(j) ==> j < m.insts@.len()),
-                Tgt::Drop { d } => d matches Some(Some(g)) ==> g < m.insts@.len(),
+                Tgt::Drop { d, .. } => d matches Some(Some(g)) ==> g < m.insts@.len(),
                 _ => true,
             }
             &&& x.opq == body_opq(b)
@@ -641,18 +641,22 @@ pub fn fn_tab(m: &MirCrate, pol: &Policy, tp: &TPol, i: usize, fuel: usize, memo
     let mut tg: Vec<Tgt> = Vec::new();
     let mut bb: usize = 0;
     while bb < b.blocks.len()
-        invariant bb <= b.blocks@.len(), tg@.len() == bb, inst_body(*m, i as nat) == Some(*b),
+        invariant bb <= b.blocks@.len(), tg@.len() == bb, inst_body(*m, i as nat) == Some(*b), fuel as nat == tfuel(*m),
+            memo@.len() == old(memo)@.len(), forall|u: int| 0 <= u < memo@.len() && memo@[u] == 1u8 ==> ty_free(*m, u as Ty, tfuel(*m), false),
             forall|x: int| 0 <= x < bb ==> tgt_ok(*m, *b, (#[trigger] b.blocks@[x]).terminator.kind, tg@[x]),
             forall|x: int| 0 <= x < bb ==> match #[trigger] tg@[x] {
                 Tgt::Call { cal, tgt } => (cal matches Some(j) ==> j < m.insts@.len()) && (tgt matches Some(j) ==> j < m.insts@.len()),
-                Tgt::Drop { d } => d matches Some(Some(g)) ==> g < m.insts@.len(),
+                Tgt::Drop { d, .. } => d matches Some(Some(g)) ==> g < m.insts@.len(),
                 _ => true,
             },
         decreases b.blocks.len() - bb,
     {
         let x = match &b.blocks[bb].terminator.kind {
             TerminatorKind::Call { func, args, .. } => { let (cal, tgt) = x_call_target(m, func, args.len()); Tgt::Call { cal, tgt } },
-            TerminatorKind::Drop { place, .. } => Tgt::Drop { d: x_drop_target(m, b, place) },
+            TerminatorKind::Drop { place, .. } => {
+                let df = match x_tplace_ty(m, b, place) { Some(ty) => free_memo(m, fuel, ty, memo), None => false };
+                Tgt::Drop { d: x_drop_target(m, b, place), df }
+            },
             _ => Tgt::Other,
         };
         tg.push(x);
