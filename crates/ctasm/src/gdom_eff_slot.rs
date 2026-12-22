@@ -109,6 +109,23 @@ pub proof fn lemma_slot_sum(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: I
     }
 }
 
+/// What a `slot_sum` that holds an equation says: the slot `m` names, its value, and the equation.
+#[verifier::spinoff_prover]
+proof fn lemma_slot_sum_syn(e: Env, i: Instr, next: u64, a: AbsSt, b: AbsSt, op: Alu, d: Gpr, m: Mem) -> (r: (Range, AbsVal))
+    requires i == (Instr::Alu { op, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Mem(m) }), slot_sum(e, i, next, a, b).len() > 0,
+    ensures op == Alu::Add || op == Alu::Sub,
+        acc(e, a, m, next, 8, false) == Some((Region::Stack, r.0)), crate::taint_ops::exact(r.0),
+        slot_at(a.stk, r.0.lo as int) == Some(r.1),
+        ({ let sz: i64 = if op == Alu::Add { 1 } else { -1i64 };
+            &&& ex2(b.gpr[gi(d)], Aff { y: d, sy: 1, z: d, sz, c: 0 }, a.gpr[gi(d)], r.1)
+            &&& slot_sum(e, i, next, a, b) == seq![eq0(seq![(EV::Post(Var::G(d)), 1int), (EV::Pre(Var::G(d)), -1int), (EV::Pre(Var::S(r.0.lo)), -(sz as int))], 0)]
+        }),
+{
+    hide(ex2);
+    let rg = acc(e, a, m, next, 8, false)->Some_0.1;
+    (rg, slot_at(a.stk, rg.lo as int)->Some_0)
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_slot_sum1(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int,
     op: Alu, d: Gpr, m: Mem)
@@ -121,6 +138,9 @@ proof fn lemma_slot_sum1(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
     hide(read_mem);
     hide(crate::sem_alu::alu_exec);
     hide(at_pc);
+    hide(slot_sum);
+    hide(slot_at);
+    hide(desc);
     hide(ex2);
     hide(ea);
     hide(rep);
@@ -129,9 +149,7 @@ proof fn lemma_slot_sum1(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
     let b = succ[j].1;
     let next = (pc + n) as u64;
     lemma_ctx_parts(e, f, pc, a, s, i, n, succ, t, j);
-    let rg = acc(e, a, m, next, 8, false)->Some_0.1;
-    assert(acc(e, a, m, next, 8, false) == Some((Region::Stack, rg)) && crate::taint_ops::exact(rg));
-    let v = slot_at(a.stk, rg.lo as int)->Some_0;
+    let (rg, v) = lemma_slot_sum_syn(e, i, next, a, b, op, d, m);
     let y = lemma_sum_step(e, f, pc, s, i, n, t, op, d, m);
     lemma_ld_slot(e, f, a, s, m, next, rg);
     let sz: i64 = if op == Alu::Add { 1 } else { -1i64 };

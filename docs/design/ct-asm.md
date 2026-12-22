@@ -26,7 +26,7 @@ Build: `scripts/ct-binary.sh` (the shipped invocation, `scripts/ct-lib.sh` `ship
 libgcc_s, not stripped, sha256 `2058ec56...edd6d`). Every measurement script was a throwaway Python read of `objdump`
 and `readelf` output. None of it is in any guarantee path.
 
-### 2.1 The 39 manifest roots in the linked executable
+### 2.1 The 39 manifest roots in the linked executable (census of 2026-12-13; `tools/ct-driver/manifest*.txt` has today's)
 
 There are 14 crypto roots (`tools/ct-driver/manifest.txt`) and 25 glue roots (`manifest-parsers.txt`).
 

@@ -359,7 +359,8 @@ pub fn hmac_pub(key: &[u8; 32], m: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
         m@.len() <= 119,
     ensures
         r.0@ == spec_hmac_sha256(key@, m@),
-        r.1@ <= 128 + c_hmac_n(2),
+        // the padding's loop and at most two message blocks: 128 + c_hmac_n(2)
+        r.1@ <= 1053,
 {
     hide(sha256_compress);
     hide(spec_hmac_sha256);
@@ -394,7 +395,7 @@ pub fn hmac_pub(key: &[u8; 32], m: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
         }
     }
     let (r, Ghost(w)) = hmac_run(key, &a, &b, two);
-    assert(c_hmac_n(1) <= c_hmac_n(2)) by (compute);
+    assert(c_hmac_n(1) <= 925 && c_hmac_n(2) == 925) by (compute);
     (r, Ghost(128 + w))
 }
 

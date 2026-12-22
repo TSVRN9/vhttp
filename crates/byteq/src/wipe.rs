@@ -7,7 +7,7 @@
 //! A fixed-size wipe is one array assignment and no loop, so it costs nothing in the per-iteration work measure; a
 //! `Vec`'s is a loop and returns its work. The sizes a verified `Drop` calls are proved neither to unwind nor
 //! to open an invariant: their zeros are written out, as vstd does not say so of `[0u8; N]`. It does not of `Vec`'s methods
-//! either, so no `Drop` can wipe a `Vec`: its owner calls `wipe_prefix`. No fn here is generic: a generic one would be compiled into its caller's crate.
+//! either, so no `Drop` can wipe a `Vec`: its owner calls `wipe_bytes`. No fn here is generic: a generic one would be compiled into its caller's crate.
 use vstd::prelude::*;
 
 verus! {
