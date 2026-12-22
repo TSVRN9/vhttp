@@ -442,7 +442,8 @@ impl KeyPhase {
             (Some(f), Some(a)) => a >= f,
             _ => false,
         };
-        confirmed && ok && (self.prev_rx.is_none() || (self.first_rx.is_some() && now >= self.prev_until))
+        confirmed && ok && (self.prev_rx.is_none() || (self.first_rx.is_some() && (now >= self.prev_until || self.sent
+            >= 0x7F_FC00)))
     }
 }
 

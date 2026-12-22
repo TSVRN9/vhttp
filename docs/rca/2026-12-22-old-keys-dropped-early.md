@@ -20,5 +20,7 @@ closes.
 
 Fix: `kp_prev_due`: a packet under the current keys was opened (`first_rx`), 3 PTO ago; `prev_until` is set by that
 packet. Until then there is no deadline and no further update of ours.
+After it, near the confidentiality limit (`ku_close_at`), the update does not wait the 3 PTO (§6.6's MUST over §6.5's
+SHOULD).
 
 Evidence: mutant P4D-M7 (`on_timeout` without the `first_rx` test).
