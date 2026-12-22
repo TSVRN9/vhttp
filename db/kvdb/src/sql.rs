@@ -78,6 +78,12 @@ pub ghost struct Rest {
     pub snaps: IMap<nat, KvMap>,
 }
 
+/// The same for a map that borrows the database, with what the database is when the borrow ends.
+pub ghost struct Base<S: VersionedStore> {
+    pub rest: Rest,
+    pub end: TxnDb<S>,
+}
+
 pub open spec fn rest<S: VersionedStore>(db: &TxnDb<S>, t: nat) -> Rest {
     Rest {
         t,
@@ -86,6 +92,45 @@ pub open spec fn rest<S: VersionedStore>(db: &TxnDb<S>, t: nat) -> Rest {
         hist: db.hist(),
         others: others(db.history(), t),
         snaps: IMap::new(|u: nat| born(db.history(), u), |u: nat| db.snapshot(u)),
+    }
+}
+
+/// Taking out what `t` said leaves what the others said, and where they stand.
+proof fn lemma_others(h: Seq<Event>, t: nat, u: nat)
+    requires
+        u != t,
+    ensures
+        calls(others(h, t), u) == calls(h, u),
+        status(others(h, t), u) == status(h, u),
+    decreases h.len(),
+{
+    if h.len() > 0 {
+        let p = h.drop_last();
+        lemma_others(p, t, u);
+        lemma_push(others(p, t), h.last(), u);
+        assert(p.push(h.last()) =~= h);
+        lemma_push(p, h.last(), u);
+    }
+}
+
+/// Databases that agree on the rest look the same to every other transaction.
+pub proof fn lemma_rest_same<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: nat, u: nat)
+    requires
+        rest(a, t) == rest(b, t),
+        a.active(u),
+    ensures
+        b.init() == a.init(),
+        b.state() == a.state(),
+        b.hist() == a.hist(),
+        b.snapshot(u) == a.snapshot(u),
+        u != t ==> b.active(u) && calls(b.history(), u) == calls(a.history(), u),
+{
+    let (x, y) = (rest(a, t).snaps, rest(b, t).snaps);
+    assert(x.dom().contains(u));
+    assert(x[u] == a.snapshot(u) && y[u] == b.snapshot(u));
+    if u != t {
+        lemma_others(a.history(), t, u);
+        lemma_others(b.history(), t, u);
     }
 }
 
@@ -135,7 +180,7 @@ impl<'a, S: VersionedStore> SqlMap<'a, S> {
 
     pub proof fn lemma_base(&self)
         ensures
-            self.base() == rest(&self.db(), self.txn()),
+            self.base().rest == rest(&self.db(), self.txn()),
             self.view() == self.db().seen(self.txn()),
             self.inv() ==> self.db().inv() && !self.db().dead() && self.db().active(self.txn()),
     {
@@ -152,19 +197,28 @@ impl<'a, S: VersionedStore> SqlMap<'a, S> {
             r.view() == old(db).seen(t as nat),
             r.db() == *old(db),
             r.txn() == t,
-            r.base() == rest(old(db), t as nat),
+            r.base().rest == rest(old(db), t as nat),
+            r.base().end == *final(db),
     {
         SqlMap { db, t, failed: Ghost(false) }
+    }
+
+    /// Gives the database back.
+    pub fn finish(self)
+        ensures
+            self.base().end == self.db(),
+    {
     }
 }
 
 impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
     type Error = DbError;
 
-    type Base = Rest;
+    type Base = Base<S>;
 
-    closed spec fn base(&self) -> Rest {
-        rest(self.db, self.t as nat)
+    #[verifier::prophetic]
+    closed spec fn base(&self) -> Base<S> {
+        Base { rest: rest(self.db, self.t as nat), end: *final(self.db) }
     }
 
     closed spec fn view(&self) -> Map<Bytes, Bytes> {

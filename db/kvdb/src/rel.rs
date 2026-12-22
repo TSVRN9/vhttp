@@ -1,4 +1,5 @@
-//! The relational reading of a map: the one database `sem` speaks of that the map stores, if there is one.
+//! The relational reading of a map: the one database `sem` speaks of that the map stores, if there is one. `is_rel` and `rel`
+//! are closed so that the proofs above this do not carry the layout of rows.
 use db_query::ast::Name;
 use db_query::codec::*;
 use db_query::layout::*;
@@ -11,12 +12,12 @@ use vstd::prelude::*;
 verus! {
 
 /// The map is what the query layer made of some database.
-pub open spec fn is_rel(m: KvMap) -> bool {
+pub closed spec fn is_rel(m: KvMap) -> bool {
     exists|db: SDb| #[trigger] stores(m, db)
 }
 
 /// That database.
-pub open spec fn rel(m: KvMap) -> SDb {
+pub closed spec fn rel(m: KvMap) -> SDb {
     choose|db: SDb| #[trigger] stores(m, db)
 }
 
@@ -30,6 +31,14 @@ pub proof fn lemma_rel(m: KvMap, db: SDb)
         stores(m, rel(m)),
 {
     lemma_unique_db(m, rel(m), db);
+}
+
+pub proof fn lemma_is_rel(m: KvMap)
+    requires
+        is_rel(m),
+    ensures
+        stores(m, rel(m)),
+{
 }
 
 /// A map without entries is a database without tables.

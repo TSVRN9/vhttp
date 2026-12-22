@@ -77,6 +77,15 @@ pub open spec fn crash_safe_commit<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>
         ))
 }
 
+/// A call that commits `t`: a crash at any moment of it, or after it, leaves what a crash before it could leave, or the
+/// committed state with all of `t` in it, whether the call returns `Ok` or not.
+pub open spec fn whole<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: nat) -> bool {
+    let s1 = after(a.state(), calls(a.history(), t));
+    &&& forall|k: int, r: Option<KvMap>|
+        a.hist().len() <= k < b.hist().len() && #[trigger] b.hist()[k].contains(r) ==> r is Some && (a.leaves(r->0) || r->0 == s1)
+    &&& forall|s: KvMap| #[trigger] b.leaves(s) ==> a.leaves(s) || s == s1
+}
+
 /// A seek as an event: the scan that stops right after the entry found, or finds none to the end.
 pub open spec fn seek_event(from: Bytes, r: Option<(Bytes, Bytes)>) -> TxEv {
     match r {
@@ -144,6 +153,30 @@ impl<S: VersionedStore> TxnDb<S> {
     /// The store failed: only `abort` may be called, until the database is opened again.
     pub closed spec fn dead(&self) -> bool {
         self.store.view().dead
+    }
+
+    /// The open transaction `t` has written nothing; its commit changes nothing.
+    pub closed spec fn reads_only(&self, t: nat) -> bool {
+        self.m@.acts[t].writes == Map::<Bytes, Option<Bytes>>::empty()
+    }
+
+    /// A crash before the next call may leave `s`.
+    pub closed spec fn leaves(&self, s: KvMap) -> bool {
+        self.store.view().may_leave(s)
+    }
+
+    /// A crash now leaves one of `leaves`, and when nothing committed waits for a `sync`, that is the committed state.
+    pub proof fn lemma_leaves(&self)
+        requires
+            self.inv(),
+        ensures
+            self.hist().len() > 0,
+            forall|r: Option<KvMap>| #[trigger] self.hist().last().contains(r) ==> r is Some && self.leaves(r->0),
+            !self.dead() && self.store().view().durable == self.store().view().latest() ==> forall|s: KvMap| #[trigger]
+                self.leaves(s) ==> s == self.state(),
+    {
+        self.store.lemma_ok();
+        self.lemma_state();
     }
 
     pub open spec fn active(&self, t: nat) -> bool {
@@ -403,6 +436,46 @@ impl<S: VersionedStore> TxnDb<S> {
             Some(i) => i,
             None => 0,
         }
+    }
+
+    /// Whether nothing was committed since `t` began; if something was, then by whom.
+    pub fn is_newest(&self, t: u64) -> (r: bool)
+        requires
+            self.inv(),
+            self.active(t as nat),
+        ensures
+            r ==> self.snapshot(t as nat) == self.state(),
+            !r ==> exists|u: nat| #[trigger] overlaps(self.history(), t as nat, u),
+    {
+        let i = self.index(t);
+        proof {
+            self.store.lemma_ok();
+            assert(self.txn_ok(self.txns@[i as int]));
+            assert(self.m@.snap.contains_key(t as nat));
+            let v = self.m@.snap[t as nat] as int;
+            if v < self.who@.len() {
+                assert(overlaps(self.m@.h, t as nat, self.who@[v]));
+            }
+        }
+        self.txns[i].snap == self.store.latest()
+    }
+
+    /// Whether `t` has written nothing: what it sees is what it began with.
+    pub fn is_reader(&self, t: u64) -> (r: bool)
+        requires
+            self.inv(),
+            self.active(t as nat),
+        ensures
+            r == self.reads_only(t as nat),
+            r ==> self.seen(t as nat) == self.snapshot(t as nat),
+    {
+        let i = self.index(t);
+        proof {
+            self.lemma_seen(i as int);
+            assert(self.txn_ok(self.txns@[i as int]));
+            lemma_over_empty(self.snapshot(t as nat));
+        }
+        self.txns[i].writes.is_empty()
     }
 
     /// Opens a transaction on the committed contents. `Full`: 2^64 transactions were opened.
@@ -1008,6 +1081,56 @@ impl<S: VersionedStore> TxnDb<S> {
         }
     }
 
+    /// What an append leaves behind: what the store could leave before it, or its newest version under the writes.
+    proof fn lemma_append_leaves(a: StoreView, b: StoreView, w: Writes)
+        requires
+            a.ok(),
+            a.doubt is None,
+            ({
+                ||| b == (StoreView { dead: true, doubt: Some(w), ..a })
+                ||| b.durable >= a.durable && b == (StoreView { durable: b.durable, ..a.appended(w) })
+            }),
+        ensures
+            forall|s: KvMap| #[trigger] b.may_leave(s) ==> a.may_leave(s) || s == over(a.at(a.latest() as int), w),
+    {
+        lemma_at_appended(a, w);
+        assert forall|s: KvMap| #[trigger] b.may_leave(s) implies a.may_leave(s) || s == over(a.at(a.latest() as int), w) by {
+            if exists|v: int| b.durable <= v <= b.latest() && s == #[trigger] b.at(v) {
+                let v = choose|v: int| b.durable <= v <= b.latest() && s == #[trigger] b.at(v);
+                if v <= a.latest() {
+                    assert(a.holds(v));
+                    assert(a.appended(w).at(v) == a.at(v));
+                    assert(b.writes == a.writes ==> b.at(v) == a.at(v));
+                    assert(b.writes == a.appended(w).writes ==> b.at(v) == a.appended(w).at(v));
+                } else {
+                    assert(b.at(v) == a.appended(w).at(v));
+                }
+            } else {
+                assert(b.at(b.latest() as int) == a.at(a.latest() as int));
+            }
+        }
+    }
+
+    /// Forgetting versions that are not needed after a crash changes nothing about crashes.
+    proof fn lemma_forgot_leaves(a: StoreView, v: int)
+        requires
+            a.ok(),
+            a.base <= v <= a.durable,
+        ensures
+            forall|s: KvMap| #[trigger] a.forgot(v).may_leave(s) ==> a.may_leave(s),
+    {
+        let b = a.forgot(v);
+        lemma_at_forgot(a, v);
+        assert forall|s: KvMap| #[trigger] b.may_leave(s) implies a.may_leave(s) by {
+            if exists|u: int| b.durable <= u <= b.latest() && s == #[trigger] b.at(u) {
+                let u = choose|u: int| b.durable <= u <= b.latest() && s == #[trigger] b.at(u);
+                assert(b.at(u) == a.at(u));
+            } else {
+                assert(b.at(b.latest() as int) == a.at(b.latest() as int));
+            }
+        }
+    }
+
     /// Drops the versions no open transaction reads.
     fn collect(&mut self)
         requires
@@ -1019,6 +1142,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).m == old(self).m,
             final(self).who == old(self).who,
             final(self).store.hist() == old(self).store.hist(),
+            forall|s: KvMap| #[trigger] final(self).leaves(s) ==> old(self).leaves(s),
     {
         proof {
             self.store.lemma_ok();
@@ -1036,6 +1160,7 @@ impl<S: VersionedStore> TxnDb<S> {
         if v > self.store.base() {
             proof {
                 lemma_at_forgot(self.store.view(), v as int);
+                Self::lemma_forgot_leaves(self.store.view(), v as int);
             }
             self.store.forget(v);
             proof {
@@ -1073,6 +1198,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).hist() == old(self).hist(),
             final(self).state() == old(self).state(),
             final(self).history() == old(self).history().push(Event::Abort { t: t as nat }),
+            forall|s: KvMap| #[trigger] final(self).leaves(s) ==> old(self).leaves(s),
     {
         let i = self.index(t);
         self.txns.remove(i);
@@ -1200,6 +1326,9 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).inv(),
             frame(old(self), final(self)),
             crash_safe(old(self), final(self)),
+            whole(old(self), final(self), t as nat),
+            old(self).reads_only(t as nat) ==> r is Ok && final(self).state() == old(self).state() && final(self).hist()
+                == old(self).hist(),
             r is Ok ==> {
                 let c = calls(old(self).history(), t as nat);
                 &&& !final(self).dead()
@@ -1215,6 +1344,7 @@ impl<S: VersionedStore> TxnDb<S> {
             r matches Err(e) ==> {
                 &&& final(self).state() == old(self).state()
                 &&& e is Io <==> final(self).dead()
+                &&& !(e is Io) ==> final(self).hist() == old(self).hist()
                 &&& e is Conflict ==> overtaken(old(self).history(), t as nat)
                 &&& final(self).history() == old(self).history().push(
                     if e is Io {
@@ -1257,10 +1387,18 @@ impl<S: VersionedStore> TxnDb<S> {
         }
         let txn = self.txns.remove(i);
         let ghost w = txn.writes@;
+        let ghost v0 = self.store.view();
+        proof {
+            // the reads are as they were, so the calls do to the newest version what their write set does
+            lemma_commit_writer(m, t as nat);
+            assert(v0.at(v0.latest() as int) == m.vers.last()) by {
+                assert(v0.holds(v0.latest() as int));
+            }
+        }
         match self.store.append(txn.writes) {
             Ok(()) => {
                 proof {
-                    lemma_commit_writer(m, t as nat);
+                    Self::lemma_append_leaves(v0, self.store.view(), w);
                     let v = m.vers.push(over(m.vers.last(), w));
                     self.m@ = m.commit(t as nat, m.order.len() as int, m.vers.len(), v);
                     self.who@ = self.who@.push(t as nat);
@@ -1276,6 +1414,7 @@ impl<S: VersionedStore> TxnDb<S> {
                 match e {
                     DbError::Io => {
                         proof {
+                            Self::lemma_append_leaves(v0, self.store.view(), w);
                             lemma_in_doubt(m, t as nat);
                             self.m@ = m.in_doubt(t as nat);
                             Self::lemma_ended(old(self), self, i as int);
@@ -1353,6 +1492,27 @@ impl<S: VersionedStore> TxnDb<S> {
         }
     }
 
+    /// A `sync` adds no state a crash could leave.
+    proof fn lemma_sync_leaves(&self, a: &Self, ok: bool)
+        requires
+            a.inv(),
+            !a.dead(),
+            self.store.inv(),
+            ok ==> self.store.view() == (StoreView { durable: a.store.view().latest(), ..a.store.view() }),
+            !ok ==> self.store.view() == (StoreView { dead: true, ..a.store.view() }),
+        ensures
+            forall|s: KvMap| #[trigger] self.store.view().may_leave(s) ==> a.store.view().may_leave(s),
+            ok ==> forall|s: KvMap| #[trigger] self.store.view().may_leave(s) ==> s == a.state(),
+    {
+        a.store.lemma_ok();
+        a.lemma_state();
+        let (p, q) = (a.store.view(), self.store.view());
+        assert forall|s: KvMap| #[trigger] q.may_leave(s) implies p.may_leave(s) && (ok ==> s == a.state()) by {
+            let v = choose|v: int| q.durable <= v <= q.latest() && s == #[trigger] q.at(v);
+            assert(q.at(v) == p.at(v));
+        }
+    }
+
     /// Returns `Ok` when every commit so far, and all it depends on, will survive any crash.
     pub fn sync(&mut self) -> (r: Result<(), DbError>)
         requires
@@ -1363,6 +1523,11 @@ impl<S: VersionedStore> TxnDb<S> {
             frame(old(self), final(self)),
             crash_safe(old(self), final(self)),
             final(self).state() == old(self).state(),
+            forall|k: int, r: Option<KvMap>|
+                old(self).hist().len() <= k < final(self).hist().len() && #[trigger] final(self).hist()[k].contains(r) ==> r is Some
+                    && old(self).leaves(r->0),
+            forall|s: KvMap| #[trigger] final(self).leaves(s) ==> old(self).leaves(s),
+            r is Ok ==> forall|s: KvMap| #[trigger] final(self).leaves(s) ==> s == final(self).state(),
             r is Ok ==> !final(self).dead() && final(self).history() == old(self).history().push(Event::Sync),
             r is Err ==> final(self).dead() && final(self).history() == old(self).history(),
     {
@@ -1370,6 +1535,9 @@ impl<S: VersionedStore> TxnDb<S> {
             self.store.lemma_ok();
         }
         let r = self.store.sync();
+        proof {
+            self.lemma_sync_leaves(old(self), r is Ok);
+        }
         if r.is_ok() {
             self.m = Ghost(self.m@.sync());
         }
@@ -1409,6 +1577,9 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).inv(),
             frame(old(self), final(self)),
             crash_safe_commit(old(self), final(self), t as nat),
+            whole(old(self), final(self), t as nat),
+            old(self).reads_only(t as nat) ==> final(self).state() == old(self).state(),
+            r is Ok ==> forall|s: KvMap| #[trigger] final(self).leaves(s) ==> s == final(self).state(),
             r is Ok ==> {
                 let c = calls(old(self).history(), t as nat);
                 &&& !final(self).dead()

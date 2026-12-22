@@ -31,7 +31,9 @@ pub trait OrderedMap: Sized {
     type Base;
 
     /// Never changed by an operation of this trait, whether it fails or not. So a caller of the query layer still knows, after
-    /// a statement, everything about the store that it knew before and that is not the content of this map.
+    /// a statement, everything about the store that it knew before and that is not the content of this map. Prophetic, so that
+    /// a map that borrows the store can say what the store will be when the borrow ends.
+    #[verifier::prophetic]
     spec fn base(&self) -> Self::Base;
 
     spec fn view(&self) -> Map<Bytes, Bytes>;
