@@ -2,7 +2,8 @@
 
 Plan of the data area (`phase-x86-tvtypes`). It covers functions that `fn_refines` cannot speak of: `Box`, `Vec`, raw pointers, `&mut` to any type,
 drops, results and copies in memory. In the static executable these are nearly all functions, as LLVM inlines the small pure ones (design §8.1).
-**State: this plan; no code yet.** `eff.rs` still has `eff_entry` and `eff_exit` as `false`.
+**State: this plan.** The one row over bytes that is stated is `rt_start`'s, `whole::main_refines`: its placement of objects (`whole::Places`) is chosen after the
+machine's run, as §2 asks. It is an open hypothesis, and no checker for it exists.
 
 ## 1. Why not `sem`
 
@@ -23,7 +24,7 @@ every load, comparison and cast, and a pointer cast to an integer would have no 
 **The environment follows the run.** Those choices are known only as the machine runs, so a row says: *there are* addresses such that the runs agree. Each step
 of the MIR run gets its own environment. Objects are only appended and exchanges only added, so no two steps ask the same question, and one
 lemma joins the steps' environments into one `EEnv`. Rows then compose at a CALL by joining runs. Globals and functions have one address throughout.
-Today's `eff_refines` quantifies over all environments and ties none to the machine: no row could satisfy it.
+`whole::same_io` has this form for the whole run; a row for a callee needs it for entry, exit and memory too.
 
 **One relation between memories** (`brel`): each initialised byte of each live object that is not a local held in registers is the machine's byte at the same
 address, mapped, and writable if the object is; objects meet neither the image's code nor the stack below the frame nor each other. Uninitialised MIR bytes may be
@@ -39,9 +40,9 @@ offsets say otherwise. LLVM also uses `noalias` on `&mut` arguments. Where a fun
 
 | | Piece | Files | Depends on |
 |---|---|---|---|
-| 1 | `brel`, entry and exit of a row on `sem_eff::Mem` and `EV`, replacing the two stubs; `eff_refines` by a run that chooses addresses | `eff.rs`, `tvb_rel.rs` | |
+| 1 | `brel`, entry and exit of a callee's row on `sem_eff::Mem` and `EV` | `tvb_rel.rs` | |
 | 2 | Joining the steps' environments; a call's run as a piece of its caller's (`sem_eff` never looks at the frames below, but at the return) | `tvb_env.rs`, `tvb_run.rs` | 1 |
-| 3 | `whole.rs` on the new statement; `main`'s entry has no arguments, so `main_entered` becomes: start-up leaves the globals in memory | `whole.rs` | 1 |
+| 3 | `whole::main_refines` from `rt_start`'s row and the rows of all it calls | `whole.rs` | 2 |
 | 4 | Symbolic bytes: an object as a list of (offset, length, term), a pointer as (object, term); load, store, copy, over the arena of `tv_term` | `tvb_mem.rs` | |
 | 5 | The symbolic step of `sem_eff`: places, operands, rvalues, statements, terminators; one function per spec function, as `sem_eff_x*` has them | `tvb_ev.rs`, `tvb_step.rs` | 4 |
 | 6 | The machine side: `sym_step` as it is, regions of the form "the bytes of object `k`" beside `Rg`'s | `tv_step_rg.rs`, `tv_step_wr.rs` | 4 |

@@ -333,13 +333,14 @@ As built for `fn_refines` rows. `eff` rows are refused.
 
 - **Every row of the std build.** It imports from glibc, so `elf::loaded` holds of no state and no entry exists
   (`sat_row`, `mem_img::img_ok`). Rows can be accepted once the build has no libc (D8, `cl-x86-rt`). The tests drop those relocations.
-- **Census** (`tests/tv_survey.rs`, 2026-12-22, every local's layout in the dump). *Std build*, 1,822 symbols: 12 accepted with all they call, 908 stop
-  at the signature, 759 have no MIR body of that name in a dump (std, core, dependencies), 50 need cuts, 55 stop on the MIR side, the rest at a call, the return or an instruction. *Static executable*, 851 symbols, each with
-  its MIR instance from `image.txt`: 13 accepted with all they call, 651 stop at the signature, 85 on the MIR side, 51 need cuts, 11 are assembly or have
-  no body, the other 40 stop at a call, the return or an instruction. LLVM has inlined most small pure functions. Of the 651, 563 have a `Box`,
-  a `Vec` or a raw pointer in the signature, 69 more a reference to a struct, enum or tuple (`bytes.md`), and 19 neither: `crypto::sha256::compress`, `gcm::ghash_padded`,
-  `rsakey::congruent` and the like.
-- **Rows of the shipped file.** `check_table` accepts 12 of the 13 as one table on the static executable, with nothing left out of the file
+- **Census** (`tests/tv_survey.rs`, 2026-12-22, every local's layout in the dump). *Std build*, 1,822 symbols: 14 accepted with all they call, 908 stop
+  at the signature, 759 have no MIR body of that name in a dump (std, core, dependencies), 50 need cuts, 53 stop on the MIR side, the rest at a call, the return or an instruction. *Static executable*, 851 symbols, each with
+  its MIR instance from `image.txt`: 14 accepted with all they call, 651 stop at the signature, 85 on the MIR side, 51 need cuts, 11 are assembly or have
+  no body, the other 39 stop at a call, the return or an instruction. LLVM has inlined most small pure functions. By types, through references (`TV_OWNS=1`), 702 of the 840 with
+  a body have a `Box`, a `Vec` or another raw pointer in the signature and 84 more in a local only: those need `bytes.md`. 25 of the refused signatures have none.
+  They stop at a `&mut` (`sha256::compress`, `heap::setup::set_class`), at arguments past the sixth register (`gcm::ghash_padded`, `rsakey::congruent`) or at a
+  `&str`; `abi.rs` states the first two already, so they are work on the checker alone. Most also loop or call a function without a row.
+- **Rows of the shipped file.** `check_table` accepts 12 of the 14 as one table on the static executable, with nothing left out of the file
   (`tests/tv_data.rs`, `table_of_the_static_executable`); 7 have a leakage function. The policy must let the translator into every crate of the
   dump (`translate-crate`), as the witness check goes through it; `cpol`, which the semantics reads, does not hold that list.
 - **CALL**, direct and through the GOT, unless only panicking paths reach it; a table read whose index may be one of more than 1024 values.

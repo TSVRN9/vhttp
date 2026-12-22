@@ -168,7 +168,8 @@ fn loops(b: &Body) -> bool {
 fn owns(m: &MirCrate, tb: &Tabs, t: Ty, seen: &mut std::collections::BTreeSet<Ty>) -> bool {
     if !seen.insert(t) { return false; }
     match t_rigid(m, tb, t) {
-        Some(RigidTy::Ref(_, p, _)) => owns(m, tb, *p, seen),
+        // `Pat`: `NonNull` is a pattern type over a raw pointer
+        Some(RigidTy::Ref(_, p, _)) | Some(RigidTy::Pat(p, _)) => owns(m, tb, *p, seen),
         Some(RigidTy::Tuple(ts)) => ts.iter().any(|t| owns(m, tb, *t, seen)),
         Some(RigidTy::Slice(e)) | Some(RigidTy::Array(e, _)) => owns(m, tb, *e, seen),
         Some(RigidTy::Adt(_, _)) => match t_adt_row(m, tb, t) {
