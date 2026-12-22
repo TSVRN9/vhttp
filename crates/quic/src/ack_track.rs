@@ -1398,6 +1398,9 @@ proof fn lemma_new_range(r: Seq<(u64, u64)>, i: int, pn: u64, m: u64)
     ensures
         insert_post(r, r.insert(i, (pn, pn)), pn, m),
 {
+    hide(insert_post);
+    hide(ranges_ok);
+    hide(lo_ge);
     let x = (pn, pn);
     lemma_eq_insert(r, i, x);
     assert(ranges_ok(r) && lo_ge(r, m));
