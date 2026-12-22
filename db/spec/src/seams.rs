@@ -64,6 +64,21 @@ pub open spec fn pairs_view(s: Seq<(Vec<u8>, Vec<u8>)>) -> Seq<(Bytes, Bytes)> {
     s.map_values(|p: (Vec<u8>, Vec<u8>)| (p.0@, p.1@))
 }
 
+/// The entries from some key on, as many as came at once, and the key where the next ones begin.
+pub struct Chunk {
+    pub rows: Vec<(Vec<u8>, Vec<u8>)>,
+    pub next: Option<Vec<u8>>,
+}
+
+impl Chunk {
+    pub open spec fn end(&self) -> Option<Bytes> {
+        match self.next {
+            Some(n) => Some(n@),
+            None => None,
+        }
+    }
+}
+
 /// An ordered map on disk whose one mutation is an atomic batch. Single-threaded; transactions are the layer above.
 pub trait Kv: Sized {
     spec fn wf(&self) -> bool;
@@ -115,6 +130,19 @@ pub trait Kv: Sized {
             !self.dead(),
         ensures
             r matches Ok(o) ==> is_seek(pair_view(o), self.view(), from@),
+            r is Err ==> self.faulty(),
+    ;
+
+    /// The entries at and after `from`, those that one descent finds: at least one if there is one.
+    fn chunk(&self, from: &[u8]) -> (r: Result<Chunk, DbError>)
+        requires
+            self.wf(),
+            !self.dead(),
+        ensures
+            r matches Ok(c) ==> {
+                &&& is_scan(pairs_view(c.rows@), self.view(), from@, c.end())
+                &&& c.end() matches Some(n) ==> lex_lt(from@, n) && c.rows@.len() > 0
+            },
             r is Err ==> self.faulty(),
     ;
 

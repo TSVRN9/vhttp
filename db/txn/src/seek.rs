@@ -1,6 +1,7 @@
 //! `seek` through write sets: the first entry at or after a key, without reading the rest of the range.
 use crate::batch::*;
 use crate::key::*;
+use crate::merge::*;
 use crate::model::*;
 use crate::store::*;
 use dbspec::bytes::*;
@@ -74,7 +75,110 @@ pub proof fn lemma_seek_scan(r: Option<(Bytes, Bytes)>, m: KvMap, from: Bytes)
     }
 }
 
-/// The first entry at or after `from` of version `ver` of `s` under the writes `w`.
+/// Nothing in `[cur, next)` either.
+proof fn lemma_skip_to(m: KvMap, from: Bytes, cur: Bytes, next: Bytes)
+    requires
+        skipped(m, from, cur),
+        lex_lt(cur, next),
+        is_scan(Seq::empty(), m, cur, Some(next)),
+    ensures
+        skipped(m, from, next),
+{
+    broadcast use group_key;
+
+    assert forall|k: Bytes| #[trigger] m.contains_key(k) && lex_le(from, k) implies lex_le(next, k) by {
+        assert(!in_range(k, cur, Some(next)));
+        lemma_lex_total(k, next);
+    }
+}
+
+/// The first row of a scan is what a seek finds, from wherever nothing was skipped.
+proof fn lemma_first(s: Seq<(Bytes, Bytes)>, m: KvMap, from: Bytes, cur: Bytes, hi: Option<Bytes>)
+    requires
+        skipped(m, from, cur),
+        is_scan(s, m, cur, hi),
+        s.len() > 0 || hi is None,
+    ensures
+        is_seek(if s.len() > 0 { Some(s[0]) } else { None }, m, from),
+{
+    broadcast use group_key;
+
+    if s.len() > 0 {
+        assert(in_range(s[0].0, cur, hi));
+        assert forall|j: Bytes| #[trigger] m.contains_key(j) && lex_le(from, j) implies lex_le(s[0].0, j) by {
+            if in_range(j, cur, hi) {
+                let i = choose|i: int| 0 <= i < s.len() && (#[trigger] s[i]).0 == j;
+                assert(i > 0 ==> lex_lt(s[0].0, s[i].0));
+            } else {
+                lemma_lex_total(j, hi->0);
+            }
+        }
+    }
+}
+
+/// `seek_over` by walking: a descent for each leaf that has nothing to show, not for each entry.
+fn walk<S: VersionedStore>(s: &S, ver: u64, w: &Batch, from: Vec<u8>) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>)
+    requires
+        s.inv(),
+        !s.view().dead,
+        s.view().holds(ver as int),
+        w.inv(),
+    ensures
+        r matches Ok(o) ==> is_seek(pair_view(o), over(s.view().at(ver as int), w@), from@),
+        r is Err ==> s.faulty(),
+{
+    let ghost b = s.view().at(ver as int);
+    let ghost m = over(b, w@);
+    let ghost f = from@;
+    let mut cur = from;
+    loop
+        invariant
+            s.inv(),
+            !s.view().dead,
+            s.view().holds(ver as int),
+            w.inv(),
+            f == from@,
+            b == s.view().at(ver as int),
+            m == over(b, w@),
+            skipped(m, f, cur@),
+        decreases s.left(cur@),
+    {
+        let c = s.chunk(&cur, ver)?;
+        let next = c.next;
+        let hi = match &next {
+            Some(n) => Some(n.as_slice()),
+            None => None,
+        };
+        let mut rows = merge(c.rows, w, &cur, hi, Ghost(b));
+        let ghost v = pairs_view(rows@);
+        if rows.len() > 0 {
+            proof {
+                lemma_first(v, m, f, cur@, val_view(next));
+            }
+            let e = rows.remove(0);
+            assert(v[0] == (e.0@, e.1@));
+            return Ok(Some(e));
+        }
+        assert(v =~= Seq::empty());
+        match next {
+            Some(n) => {
+                proof {
+                    lemma_skip_to(m, f, cur@, n@);
+                }
+                cur = n;
+            },
+            None => {
+                proof {
+                    lemma_first(v, m, f, cur@, None);
+                }
+                return Ok(None);
+            },
+        }
+    }
+}
+
+/// The first entry at or after `from` of version `ver` of `s` under the writes `w`. One descent, or, if `w` hides what that
+/// finds, a walk from there on (`walk`).
 pub fn seek_over<S: VersionedStore>(s: &S, ver: u64, w: &Batch, from: &[u8]) -> (r: Result<
     Option<(Vec<u8>, Vec<u8>)>,
     DbError,
@@ -160,10 +264,16 @@ pub fn seek_over<S: VersionedStore>(s: &S, ver: u64, w: &Batch, from: &[u8]) -> 
             }
         }
         if matches!(side, Ord3::Same) {
-            a = match s.seek(&next, ver) {
-                Ok(a) => a,
-                Err(x) => return Err(x),
-            };
+            let ghost n = next@;
+            let r = walk(s, ver, w, next)?;
+            proof {
+                if let Some(x) = pair_view(r) {
+                    assert forall|y: Bytes| #[trigger] m.contains_key(y) && lex_le(from@, y) implies lex_le(x.0, y) by {
+                        assert(lex_le(n, y));
+                    }
+                }
+            }
+            return Ok(r);
         } else {
             proof {
                 if let Some(x) = pair_view(a) {

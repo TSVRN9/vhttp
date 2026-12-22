@@ -215,6 +215,23 @@ pub trait VersionedStore: Sized {
             r is Err ==> self.faulty(),
     ;
 
+    /// What a walk by `chunk` from `from` on has still before it.
+    spec fn left(&self, from: Bytes) -> nat;
+
+    /// The entries at and after `from`, as many as come at once; there may be none though more follow.
+    fn chunk(&self, from: &[u8], ver: u64) -> (r: Result<Chunk, DbError>)
+        requires
+            self.inv(),
+            !self.view().dead,
+            self.view().holds(ver as int),
+        ensures
+            r matches Ok(c) ==> {
+                &&& is_scan(pairs_view(c.rows@), self.view().at(ver as int), from@, c.end())
+                &&& c.end() matches Some(n) ==> lex_lt(from@, n) && self.left(n) < self.left(from@)
+            },
+            r is Err ==> self.faulty(),
+    ;
+
     /// Whether a write newer than `since` is to a key in `r` (a rewrite of the same value counts).
     fn touched(&self, r: &KeyRange, since: u64) -> (b: bool)
         requires

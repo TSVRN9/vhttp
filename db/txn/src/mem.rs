@@ -128,6 +128,10 @@ impl Kv for MemKv {
         Ok(None)
     }
 
+    fn chunk(&self, from: &[u8]) -> (r: Result<Chunk, DbError>) {
+        Ok(Chunk { rows: self.scan(from, None)?, next: None })
+    }
+
     fn apply(&mut self, ws: &Vec<WriteV>) -> (r: Result<(), DbError>) {
         let ghost s = self.view();
         let ghost all = writes_view(ws@);

@@ -24,6 +24,28 @@ pub struct Mvcc<K: Kv> {
     v: Ghost<StoreView>,
 }
 
+/// The keys of `m` at and after `from`.
+spec fn from_on(m: KvMap, from: Bytes) -> Set<Bytes> {
+    m.dom().filter(|k: Bytes| lex_le(from, k))
+}
+
+/// They are fewer beyond one of them.
+proof fn lemma_from_on(m: KvMap, from: Bytes, k: Bytes, next: Bytes)
+    requires
+        m.contains_key(k),
+        in_range(k, from, Some(next)),
+        lex_lt(from, next),
+    ensures
+        from_on(m, next).len() < from_on(m, from).len(),
+{
+    broadcast use group_key;
+
+    let (a, b) = (from_on(m, next), from_on(m, from));
+    assert forall|x: Bytes| #[trigger] a.contains(x) implies b.remove(k).contains(x) by {}
+    assert(b.contains(k));
+    vstd::set_lib::lemma_len_subset(a, b.remove(k));
+}
+
 /// Writing back what each written key held restores the contents.
 proof fn lemma_undo(s: KvMap, e: Seq<WriteV>, u: Seq<WriteV>)
     requires
@@ -541,6 +563,44 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
             }
             cur = next;
         }
+    }
+
+    closed spec fn left(&self, from: Bytes) -> nat {
+        from_on(self.kv.view(), from).len()
+    }
+
+    fn chunk(&self, from: &[u8], ver: u64) -> (r: Result<Chunk, DbError>) {
+        let ghost v = self.v@;
+        let c = self.kv.chunk(from)?;
+        let next = c.next;
+        let mut rows = c.rows;
+        proof {
+            if let Some(n) = val_view(next) {
+                assert(rows@[0].0@ == pairs_view(rows@)[0].0);
+                lemma_from_on(self.kv.view(), from@, rows@[0].0@, n);
+            }
+        }
+        let i0 = (ver - self.base) as usize;
+        let mut i = self.undo.len();
+        while i > i0
+            invariant
+                self.ok(),
+                v == self.v@,
+                i0 <= i <= self.undo@.len(),
+                is_scan(pairs_view(rows@), v.at(v.base + i), from@, val_view(next)),
+            decreases i,
+        {
+            i -= 1;
+            proof {
+                assert(self.undoes(i as int));
+            }
+            let hi = match &next {
+                Some(n) => Some(n.as_slice()),
+                None => None,
+            };
+            rows = merge(rows, &self.undo[i], from, hi, Ghost(v.at(v.base + i + 1)));
+        }
+        Ok(Chunk { rows, next })
     }
 
     fn touched(&self, r: &KeyRange, since: u64) -> (b: bool) {

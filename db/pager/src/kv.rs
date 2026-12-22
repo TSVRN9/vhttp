@@ -974,6 +974,12 @@ impl<D: Disk> Kv for TreeKv<D> {
         self.seek_counted(from).0
     }
 
+    fn chunk(&self, from: &[u8]) -> (r: Result<Chunk, DbError>) {
+        let mut s = Reader::new(&self.p);
+        let b = self.t.scan(&mut s, from, None)?;
+        Ok(Chunk { rows: b.entries, next: b.next })
+    }
+
     fn apply(&mut self, ws: &Vec<WriteV>) -> (r: Result<(), DbError>) {
         let ghost o = *self;
         let ghost (all, m0) = (writes_view(ws@), self.t@);
