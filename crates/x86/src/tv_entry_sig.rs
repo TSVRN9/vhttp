@@ -342,6 +342,23 @@ pub proof fn lemma_par_any(m: MirCrate, b: Body, j: int, q: Par)
     }
 }
 
+/// The words before the first parameter: the hidden pointer's.
+proof fn lemma_cursor_0(m: MirCrate, b: Body, rk: RK)
+    requires ret_is(m, b, rk),
+    ensures cursor(m, b, 0) == (hid(rk), 0nat),
+{
+}
+
+/// One parameter further.
+#[verifier::spinoff_prover]
+proof fn lemma_cursor_step(m: MirCrate, b: Body, j: nat, q: Par, r: nat)
+    requires j > 0, par_is(m, b, j - 1, q), cursor(m, b, (j - 1) as nat) == (r, 0nat), r + nregs(q) <= 6,
+    ensures cursor(m, b, j) == (r + nregs(q), 0nat),
+{
+    lemma_par_any(m, b, j - 1, q);
+    assert(q matches Par::Val { at, .. } ==> !(at is Area));
+}
+
 /// With such parameters only, `j`'s words are in the argument registers from `regs` on.
 pub proof fn lemma_cursor(m: MirCrate, b: Body, ps: Seq<Par>, rk: RK, j: nat)
     requires
@@ -352,8 +369,10 @@ pub proof fn lemma_cursor(m: MirCrate, b: Body, ps: Seq<Par>, rk: RK, j: nat)
 {
     if j > 0 {
         lemma_cursor(m, b, ps, rk, (j - 1) as nat);
-        lemma_par_any(m, b, j - 1, ps[j - 1]);
         lemma_regs_mono(hid(rk), ps, j, ps.len());
+        lemma_cursor_step(m, b, j, ps[j - 1], regs(hid(rk), ps, (j - 1) as nat));
+    } else {
+        lemma_cursor_0(m, b, rk);
     }
 }
 

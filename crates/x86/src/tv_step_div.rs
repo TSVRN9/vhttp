@@ -270,6 +270,37 @@ fn div_vals(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, w: Wi
     Some((y0, rd, lo, hi))
 }
 
+/// The operands that leak: `rax`, `rdx` and the divisor.
+#[verifier::spinoff_prover]
+proof fn lemma_div_vals(a0: Arena, a1: Arena, a: Arena, q: Rho, lay: Layout, s0: MState, m0: MS, stk: u64, s: MState, y0: usize, v: Seq<usize>)
+    requires
+        ext(a0, a1), ext(a1, a), ms_in(a0.ns@, stk, m0), rel(a0.ns@, q, lay, s0, m0, stk, s), a1.has(y0), v == seq![m0.g@[0], m0.g@[2], y0],
+    ensures vals(a.ns@, q, v) == seq![s.gpr[0], s.gpr[2], val(a1.ns@, q, y0)],
+{
+    hide(mrel);
+    lemma_rel_facts(a0.ns@, q, lay, s0, m0, stk, s);
+    lemma_ext(a0, a1);
+    lemma_ext(a1, a);
+    assert(a0.has(m0.g@[0]) && a0.has(m0.g@[2]));
+    assert(a1.has(m0.g@[0]) && a1.has(m0.g@[2]));
+    assert(vals(a.ns@, q, v) =~= seq![s.gpr[0], s.gpr[2], val(a1.ns@, q, y0)]);
+}
+
+/// The registers written, the state after: no flag is known.
+#[verifier::spinoff_prover]
+proof fn lemma_div_state(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, stk: u64, t: MState)
+    requires rel(ns, q, lay, s0, m, stk, t),
+    ensures ({
+        let fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None };
+        rel(ns, q, lay, s0, MS { g: m.g, fl, stk: m.stk, pc: m.pc, log: m.log, x: m.x }, stk, MState { flags: div_flags(), ..t })
+    }),
+{
+    hide(mrel);
+    let fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None };
+    assert(fl_ok(ns, q, fl, div_flags()));
+    lemma_set_flags(ns, q, lay, s0, m, stk, t, fl, div_flags());
+}
+
 #[verifier::spinoff_prover]
 pub fn sym_div(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, w: Width, src: Opnd, l: u64)
     -> (r: Option<(Option<Vec<usize>>, Vec<SL>)>)
@@ -301,6 +332,7 @@ pub fn sym_div(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS
     v.push(m.g[0]);
     v.push(m.g[2]);
     v.push(y0);
+    assert(v@ =~= seq![m0.g@[0], m0.g@[2], y0]);
     put_two(a, stk, m, w, lo, hi);
     let ghost m2 = *m;
     let fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None };
@@ -323,18 +355,13 @@ pub fn sym_div(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS
             assert(rel(a0.ns@, q, lay, s0, m0, stk, s1));
             assert(divided(a1.ns@, q, lay.fs, w, src, s1, y0, rd, lo, hi));
             assert(rel(a1.ns@, q, lay, s0, m0, stk, s1));
-            lemma_rel_facts(a0.ns@, q, lay, s0, m0, stk, s1);
             let (l0, h0) = (val(a1.ns@, q, lo), val(a1.ns@, q, hi));
             let t2 = MState { gpr: put_pair(s1.gpr, w, l0 as nat, h0 as nat), ..s1 };
             assert(rel(a.ns@, q, lay, s0, m2, stk, t2));
             let t3 = MState { flags: div_flags(), ..t2 };
-            assert(fl_ok(a.ns@, q, fl, div_flags()));
-            lemma_set_flags(a.ns@, q, lay, s0, m2, stk, t2, fl, div_flags());
+            lemma_div_state(a.ns@, q, lay, s0, m2, stk, t2);
             assert(sl_vals(a.ns@, q, ev@) =~= rd_ev(a1.ns@, q, rd, wn(w))) by { if let Some(ad) = rd { assert(a1.has(ad)); } }
-            assert(vals(a.ns@, q, v@) =~= seq![s1.gpr[0], s1.gpr[2], val(a1.ns@, q, y0)]) by {
-                assert(a0.has(m0.g@[0]) && a0.has(m0.g@[2]) && a1.has(y0) && a1.has(m0.g@[0]) && a1.has(m0.g@[2]));
-                assert(s1.gpr[0] == val(a0.ns@, q, m0.g@[0]) && s1.gpr[2] == val(a0.ns@, q, m0.g@[2]));
-            }
+            lemma_div_vals(a0, a1, *a, q, lay, s0, m0, stk, s1, y0, v@);
             lemma_on(a.ns@, MS { g: m2.g, fl, stk: m2.stk, pc: m2.pc, log: m2.log, x: m2.x }, *m, stk, m0.pc, l, i, vt, ev@, q, lay, s0, s, t3);
         }
     }
