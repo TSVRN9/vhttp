@@ -14,6 +14,8 @@ pub mod ended;
 pub mod handler;
 pub mod host;
 pub mod io;
+pub mod lives;
+pub mod outs;
 pub mod master;
 pub mod master_proof;
 mod rfc9110;

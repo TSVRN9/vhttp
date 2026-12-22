@@ -267,6 +267,8 @@ pub open spec fn pump_step(
     prog: (nat, nat, nat),
 ) -> bool {
     &&& qs_ensures_pump_backlog(old, new, now, r, Seq::empty(), ev, prog)
+    // Nothing sent: only `transmit` adds to what the connection has sent.
+    &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
     // N6: one pump's events (`settle`).
     &&& ev.len() <= qs_ev_cap()
     // N7 (COORD-R3b): no path the connection has not received on (the stash's refeed may admit the stash's).

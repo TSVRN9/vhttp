@@ -18,7 +18,9 @@ use crate::io::{Io, RAND_POOL};
 use loader::load::{allowed_load_err, config_of};
 use loader::load::LoadErr;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::master::{cost_ok, mem_bounded, one_clock};
+use crate::master::{cost_ok, mem_bounded};
+#[cfg(verus_keep_ghost)]
+use crate::outs::{accounted, lemma_accounted};
 #[allow(unused_imports)]
 use crate::master::Res;
 #[cfg(verus_keep_ghost)]
@@ -171,7 +173,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 &&& mem_shipped(s.view(), s.mem_len())
                 &&& s.last_used() == 0
                 // T, F and G of the master statement (`crate::master`)
-                &&& one_clock(s.hist())
+                &&& accounted(s.hist(), s.cfg_spec())
                 &&& mem_bounded(s.res())
                 &&& cost_ok(s.hist(), s.res())
                 &&& timers_armed(s.view())
@@ -228,7 +230,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     assert(seq![s0, s1].push(s2) =~= run0);
                     assert(seq![Unit::Observe { e }].push(Unit::Observe { e: e2 }) =~= units0);
                     lemma_explained_server_ok(s2, run0, units0);
-                    lemma_one_clock(s2, run0, units0);
+                    lemma_accounted(s2, run0, units0);
                     assert(s2.hist =~= seq![Ev::Start { cfg: s0.cfg }, e, e2]);
                     lemma_cost_boot(s2.hist, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty() });
                     lemma_mem_bounded(s2, u.mem_len(), u.tables_mem(), Seq::empty());
@@ -270,7 +272,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.last_used() <= x_turn(turn_in(s.hist(), r.hist()), turn_out(s.hist(), r.hist()), s.size()),
             r.last_used() <= X_TURN(),
             // T, F and G of the master statement (`crate::master`), for every turn so far
-            one_clock(r.hist()),
+            accounted(r.hist(), r.cfg_spec()),
             mem_bounded(r.res()),
             cost_ok(r.hist(), r.res()),
             // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
@@ -357,7 +359,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             u.lemma_wf();
             lemma_turn_preserves(v0, v2, v3, v4, run4, units4, din, tout, e1, e2, b3, b.n());
             lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
-            lemma_one_clock(v4, run4, units4);
+            lemma_accounted(v4, run4, units4);
             lemma_x_turn_size(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size);
             let r0 = Res { conns: Seq::empty(), mem: 0, steps: steps@ };
             lemma_cost_turn(v0.hist, v4.hist, v0.last_now, r0, Res { steps: steps@.push(used), ..r0 }, used);
@@ -425,7 +427,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             told_kept(s.view(), r.view()),
             r.mem_len() <= MEM_TOTAL(),
             // T, F and G of the master statement
-            one_clock(r.hist()),
+            accounted(r.hist(), r.cfg_spec()),
             mem_bounded(r.res()),
             cost_ok(r.hist(), r.res()),
     {
@@ -443,7 +445,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 lemma_tally_seen(a, v0.hist, Ev::Stop, a);
             }
             lemma_explained_server_ok(v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }));
-            lemma_one_clock(v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }));
+            lemma_accounted(v1, run@.push(v1), units@.push(Unit::Observe { e: Ev::Stop }));
             lemma_cost_quiet(v0.hist, Ev::Stop, Res { conns: Seq::empty(), mem: 0, steps: steps@ });
             lemma_mem_bounded(v1, u.mem_len(), u.tables_mem(), steps@);
         }
@@ -477,7 +479,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.mem_len() <= MEM_TOTAL(),
             r.last_used() <= X_TURN(),
             // T, F and G of the master statement
-            one_clock(r.hist()),
+            accounted(r.hist(), r.cfg_spec()),
             mem_bounded(r.res()),
             cost_ok(r.hist(), r.res()),
             timers_armed(r.view()),
@@ -499,7 +501,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 lemma_explained_server_ok(v0, run@, units@);
                 lemma_explained_held(v0, run@, units@);
                 lemma_rested(v0);
-                lemma_one_clock(v0, run@, units@);
+                lemma_accounted(v0, run@, units@);
                 lemma_mem_bounded(v0, u.mem_len(), u.tables_mem(), steps@);
             }
             return Server { u, cfg, last_now, used: Ghost(0), steps, run, units, rx, held };
@@ -547,7 +549,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             lemma_turn_preserves(v0, v2, v3, v4, run4, units4, 0, tout, e1, e2, b3, b.n());
             lemma_explained_held(v4, run4, units4);
             lemma_rested(v4);
-            lemma_one_clock(v4, run4, units4);
+            lemma_accounted(v4, run4, units4);
             lemma_x_turn_size(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size);
             let r0 = Res { conns: Seq::empty(), mem: 0, steps: steps@ };
             lemma_cost_turn(v0.hist, v4.hist, v0.last_now, r0, Res { steps: steps@.push(used), ..r0 }, used);
