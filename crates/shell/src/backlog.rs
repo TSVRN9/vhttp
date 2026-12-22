@@ -86,15 +86,19 @@ impl IdRing {
     }
 
     /// Reserved at boot (§6.6): O(cap) once, never again.
-    pub fn new(cap: usize) -> (r: IdRing)
+    /// Its two tables filled, a unit a cell.
+    pub fn new(cap: usize, Tracked(b): Tracked<&mut Budget>) -> (r: IdRing)
         requires
             0 < cap < 0x1_0000_0000,
+            old(b).n() >= 2 * cap,
         ensures
+            old(b).n() - final(b).n() == 2 * cap,
             r.wf(),
             r.cap() == cap,
             r.items() == Seq::<u32>::empty(),
             r.mem_len() == cap * 5,
     {
+        tick(Tracked(b), 2 * cap as u64);
         let r = IdRing { buf: vec![0u32; cap], inq: vec![false; cap], head: 0, n: 0 };
         proof {
             assert(r.items() =~= Seq::<u32>::empty());

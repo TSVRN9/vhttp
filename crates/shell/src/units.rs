@@ -95,6 +95,13 @@ pub open spec fn hs_slot_ok(s: SpecSlot, c: ConnId, timers: Map<ConnId, u64>) ->
     &&& hs_open(s.q) ==> timers.contains_key(c) && timers[c] <= hs_deadline(s.started)
 }
 
+/// Start-up's work, once a process and before the first datagram: the loader's (`loader::load::c_load`: linear in the
+/// arguments and files, and at most quadratic in the key file, whose RSA key and primality certificate are checked), then
+/// the routes and the tables of `MAX_CONNS` cells (the slots, the free ring, the backlog ring, the timers).
+pub open spec fn x_units_boot(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> nat {
+    loader::load::c_load(args, files) + quic::api::cost::x_route_op(0) + 8 * MAX_CONNS as nat
+}
+
 /// The view `boot` leaves: the history `[Start { cfg }]`, no slot, the clock at 0 (`lemma_server_ok_boot`'s start).
 pub open spec fn booted(s: SpecServer) -> bool {
     &&& s.hist == seq![Ev::Start { cfg: s.cfg }]
@@ -204,11 +211,18 @@ pub trait Units<'a>: Sized + private::Sealed {
     /// fills SH-6..8) into `cfg` (§9.2's `cfg_slot`: the connections borrow it for `'a`, `QuicServerApi::accept`).
     /// `key` is the route table's SipHash key (`RouteApi::new`) and `rkey` the Retry token key (`AdmissionApi`), both
     /// drawn by `Server::boot` from `Io::random`; the caller wipes its copies.
-    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], rkey: &[u8; 32], cfg: &'a mut Option<ServerConfig>) -> (r: Result<
-        Self,
-        LoadErr,
-    >)
+    fn boot(
+        args: &[Vec<u8>],
+        files: &[Vec<u8>],
+        key: &[u8; 16],
+        rkey: &[u8; 32],
+        cfg: &'a mut Option<ServerConfig>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: Result<Self, LoadErr>)
+        requires
+            old(b).n() >= x_units_boot(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
         ensures
+            0 <= old(b).n() - final(b).n() <= x_units_boot(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
             r matches Ok(u) ==> u.view().cfg.retry_key == rkey@,
             r matches Ok(u) ==> u.wf() && booted(u.view()),
             r is Ok ==> config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is Some,

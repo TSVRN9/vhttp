@@ -89,6 +89,12 @@ pub open spec fn carried<'a, U: Units<'a>, I: Io>(s: Server<'a, U>, io: I) -> bo
     tallies(io.seen(), s.hist(), s.held_spec()) && asks_of(s.sched().ts) == io.seen().asks && placed(s.sched())
 }
 
+/// `Server::boot`'s work (clause G's start-up part): the units' (`x_units_boot`), the random pool drawn and wiped, and
+/// the receive buffer.
+pub open spec fn x_boot(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> nat {
+    x_units_boot(args, files) + X_RANDOM as nat + 627 + MAX_RECV as nat
+}
+
 impl<'a, U: Units<'a>> Server<'a, U> {
     /// The datagram received and not yet dispatched, if there is one.
     pub closed spec fn held_spec(&self) -> Seq<Came> {
@@ -184,8 +190,12 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         df: bool,
         io: &mut I,
         cfg: &'a mut Option<ServerConfig>,
+        Tracked(b): Tracked<&mut Budget>,
     ) -> (r: Result<Self, Option<LoadErr>>)
+        requires
+            old(b).n() >= x_boot(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
         ensures
+            0 <= old(b).n() - final(b).n() <= x_boot(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
             r matches Ok(s) ==> {
                 &&& exists|p: Seq<u8>|
                     s.hist() == seq![Ev::Start { cfg: s.cfg_spec() }, Ev::DfRequested { ok: true }, Ev::Rand { bytes: p }]
@@ -219,15 +229,16 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             return Err(None);
         }
         let mut pool = [0u8; RAND_POOL];
-        let Tracked(mut pb) = mint(Ghost(X_RANDOM as nat));
-        io.random(&mut pool, Tracked(&mut pb));
+        io.random(&mut pool, Tracked(b));
         let mut key: [u8; 16] = [
             pool[0], pool[1], pool[2], pool[3], pool[4], pool[5], pool[6], pool[7],
             pool[8], pool[9], pool[10], pool[11], pool[12], pool[13], pool[14], pool[15],
         ];
         let ghost pool0 = pool@;
         let mut rkey = retry_key_of(&pool);
-        let booted = U::boot(args, files, &key, &rkey, cfg);
+        let booted = U::boot(args, files, &key, &rkey, cfg, Tracked(b));
+        // the wipes below, a unit a byte
+        tick(Tracked(b), 627);
         // the pool and the copies of the route and Retry keys are done with (tr-43)
         wipe579(&mut pool);
         wipe16(&mut key);
@@ -237,6 +248,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             Err(e) => Err(Some(e)),
             Ok(u) => {
                 let mut u = u;
+                // the receive buffer's zeros
+                tick(Tracked(b), MAX_RECV as u64);
                 let ghost s0 = u.view();
                 let ghost e = Ev::DfRequested { ok: df };
                 u.record(Ghost(e));

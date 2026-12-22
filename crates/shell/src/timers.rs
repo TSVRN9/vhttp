@@ -158,16 +158,20 @@ impl TimerIndex {
     }
 
     /// Reserved at boot (§6.6): O(cap) once, never again.
-    pub fn new(cap: usize) -> (r: TimerIndex)
+    /// Its three tables filled, a unit a cell.
+    pub fn new(cap: usize, Tracked(b): Tracked<&mut Budget>) -> (r: TimerIndex)
         requires
             0 < cap <= MAX_CAP,
+            old(b).n() >= 3 * cap,
         ensures
+            old(b).n() - final(b).n() == 3 * cap,
             r.wf(),
             r.cap() == cap,
             r.count() == 0,
             r.mem_len() == cap * 16,
             forall|s: u32| !r.view().contains_key(s),
     {
+        tick(Tracked(b), 3 * cap as u64);
         let r = TimerIndex { heap: vec![0u32; cap], pos: vec![NONE; cap], dl: vec![0u64; cap], n: 0 };
         proof {
             assert(r.sound());
