@@ -18,6 +18,8 @@ use quictls::api::qs_told;
 use quic::api_spec::p10a::tp_for;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]
+use crate::fair::{head_pumped, Turn};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::units::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -62,31 +64,160 @@ pub open spec fn explained(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>
     &&& server_ok_run(v.hist, v.cfg, run, units)
 }
 
-/// Run `b` is `a` with more steps after it.
+/// The units a turn's label names: a datagram's (dropped or not), a backlog step, a stopping server's step on a connection.
+pub open spec fn is_work(u: Unit) -> bool {
+    u is Datagram || u is Dropped || u is Pump || u is Part
+}
+
+/// The work step `u` from `old` to `new` is the one turn `t` is labelled with: a backlog step is that of `t.pumped`, the head
+/// of the ring `t.fore`.
+pub open spec fn works_as(old: SpecServer, u: Unit, new: SpecServer, t: Turn) -> bool {
+    match u {
+        Unit::Pump { now, rnd } => t.fore == old.backlog && (t.pumped matches Some(c) && head_pumped(old, now, rnd, c, new)),
+        Unit::Part { .. } => t.src is Aside,
+        _ => t.src is Datagram,
+    }
+}
+
+/// Turn `t`'s label names a work step.
+pub open spec fn has_work(t: Turn) -> bool {
+    t.pumped is Some || t.src is Datagram
+}
+
+/// The run's steps from view `m` to view `n` are turn `t`'s: at most one of them is work, it is the one `t` names, and it is
+/// there if `t` names one. `None`: no step is work.
+pub open spec fn stretch(run: Seq<SpecServer>, units: Seq<Unit>, m: int, n: int, t: Option<Turn>) -> bool {
+    &&& forall|i: int| m <= i < n && is_work(#[trigger] units[i]) ==> (t matches Some(t) && works_as(run[i], units[i], run[i + 1], t))
+    &&& forall|i: int, j: int| m <= i < n && m <= j < n && is_work(#[trigger] units[i]) && is_work(#[trigger] units[j]) ==> i == j
+    &&& (t matches Some(t) && has_work(t)) ==> exists|i: int| m <= i < n && is_work(#[trigger] units[i])
+}
+
+/// Run `run` is `run0` with more steps after it, those of turn `t` (`stretch`).
 #[verifier::opaque]
-pub open spec fn extends(a: Seq<SpecServer>, b: Seq<SpecServer>) -> bool {
-    a.len() <= b.len() && b.take(a.len() as int) == a
+pub open spec fn ran(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, t: Option<Turn>) -> bool {
+    &&& run0.len() == units0.len() + 1 && run.len() == units.len() + 1 && run0.len() <= run.len()
+    &&& run.take(run0.len() as int) == run0 && units.take(units0.len() as int) == units0
+    &&& stretch(run, units, run0.len() - 1, run.len() - 1, t)
 }
 
-pub proof fn lemma_extends_push(a: Seq<SpecServer>, v: SpecServer)
-    ensures
-        extends(a, a),
-        extends(a, a.push(v)),
-{
-    reveal(extends);
-    assert(a.take(a.len() as int) =~= a);
-    assert(a.push(v).take(a.len() as int) =~= a);
-}
-
-pub proof fn lemma_extends_trans(a: Seq<SpecServer>, b: Seq<SpecServer>, c: Seq<SpecServer>)
+pub proof fn lemma_ran_refl(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>)
     requires
-        extends(a, b),
-        extends(b, c),
+        explained(v, run, units),
     ensures
-        extends(a, c),
+        ran(run, units, run, units, None),
 {
-    reveal(extends);
-    assert(c.take(b.len() as int).take(a.len() as int) =~= c.take(a.len() as int));
+    reveal(explained);
+    reveal(ran);
+    assert(run.take(run.len() as int) =~= run);
+    assert(units.take(units.len() as int) =~= units);
+}
+
+/// One more step, `u` to `new`: turn `t`'s work, or no work.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ran_push(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer, t: Option<Turn>)
+    requires
+        explained(v, run, units),
+        if is_work(u) {
+            t matches Some(t) && works_as(v, u, new, t)
+        } else {
+            t matches Some(t) ==> !has_work(t)
+        },
+    ensures
+        ran(run, units, run.push(new), units.push(u), t),
+{
+    reveal(explained);
+    reveal(ran);
+    let (r2, u2) = (run.push(new), units.push(u));
+    let m = run.len() - 1;
+    assert(r2.take(run.len() as int) =~= run);
+    assert(u2.take(units.len() as int) =~= units);
+    assert(u2[m] == u && r2[m] == v && r2[m + 1] == new);
+}
+
+/// Of two stretches in a row at most one has work: `t` is its turn.
+pub open spec fn either(a: Option<Turn>, b: Option<Turn>) -> Option<Turn> {
+    if a is None {
+        b
+    } else {
+        a
+    }
+}
+
+#[verifier::spinoff_prover]
+pub proof fn lemma_ran_trans(
+    run0: Seq<SpecServer>,
+    units0: Seq<Unit>,
+    run1: Seq<SpecServer>,
+    units1: Seq<Unit>,
+    run2: Seq<SpecServer>,
+    units2: Seq<Unit>,
+    a: Option<Turn>,
+    b: Option<Turn>,
+)
+    requires
+        ran(run0, units0, run1, units1, a),
+        ran(run1, units1, run2, units2, b),
+        a is None || b is None,
+    ensures
+        ran(run0, units0, run2, units2, either(a, b)),
+{
+    reveal(ran);
+    let t = either(a, b);
+    let (l, m, n) = (run0.len() - 1, run1.len() - 1, run2.len() - 1);
+    assert(run2.take(run1.len() as int).take(run0.len() as int) =~= run2.take(run0.len() as int));
+    assert(units2.take(units1.len() as int).take(units0.len() as int) =~= units2.take(units0.len() as int));
+    assert forall|i: int| 0 <= i < m implies units2[i] == units1[i] && run2[i] == run1[i] && run2[i + 1] == run1[i + 1] by {
+        assert(units2.take(units1.len() as int)[i] == units1[i]);
+        assert(run2.take(run1.len() as int)[i] == run1[i] && run2.take(run1.len() as int)[i + 1] == run1[i + 1]);
+    }
+    assert forall|i: int| l <= i < n && is_work(#[trigger] units2[i]) implies (t matches Some(t) && works_as(
+        run2[i],
+        units2[i],
+        run2[i + 1],
+        t,
+    )) && (i < m <==> a is Some) by {
+        if i < m {
+            assert(is_work(units1[i]));
+        }
+    }
+    assert forall|i: int, j: int| l <= i < n && l <= j < n && is_work(#[trigger] units2[i]) && is_work(#[trigger] units2[j]) implies i
+        == j by {
+        if a is Some {
+            assert(is_work(units1[i]) && is_work(units1[j]));
+        }
+    }
+    if t matches Some(t) && has_work(t) {
+        if a is Some {
+            let i = choose|i: int| l <= i < m && is_work(#[trigger] units1[i]);
+            assert(is_work(units2[i]));
+        } else {
+            let i = choose|i: int| m <= i < n && is_work(#[trigger] units2[i]);
+            assert(l <= i < n);
+        }
+    }
+}
+
+/// Steps with no work are those of a turn whose label names none.
+pub proof fn lemma_ran_idle(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, t: Turn)
+    requires
+        ran(run0, units0, run, units, None),
+        !has_work(t),
+    ensures
+        ran(run0, units0, run, units, Some(t)),
+{
+    reveal(ran);
+}
+
+/// An aside's steps are those of any aside.
+pub proof fn lemma_ran_aside(run0: Seq<SpecServer>, units0: Seq<Unit>, run: Seq<SpecServer>, units: Seq<Unit>, t: Turn, z: Turn)
+    requires
+        ran(run0, units0, run, units, Some(t)),
+        t.src is Aside && t.pumped is None,
+        z.src is Aside && z.pumped is None,
+    ensures
+        ran(run0, units0, run, units, Some(z)),
+{
+    reveal(ran);
 }
 
 /// Every connection present before and after a step moved by one of its relations (T2-T5's per-step clause).
@@ -778,14 +909,14 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
         explained(vs[0], run, units),
     ensures
         explained(vs.last(), r.0, r.1),
-        extends(run, r.0),
+        ran(run, units, r.0, r.1, None),
         vs.last().hist == vs[0].hist,
         told_kept(vs[0], vs.last()),
     decreases vs.len(),
 {
     if vs.len() == 1 {
         lemma_told_refl(vs[0]);
-        lemma_extends_push(run, vs[0]);
+        lemma_ran_refl(vs[0], run, units);
         (run, units)
     } else {
         let n = vs.len() - 1;
@@ -800,8 +931,8 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
         assert(ws.last() == vs[i] && vs[i + 1] == vs.last());
         lemma_unit_preserves_slot(vs[i], r0, u0, c, vs[i + 1]);
         lemma_told_trans(vs[0], vs[i], vs[i + 1]);
-        lemma_extends_push(r0, vs[n]);
-        lemma_extends_trans(run, r0, r0.push(vs[n]));
+        lemma_ran_push(vs[i], r0, u0, Unit::Slot { c }, vs[n], None);
+        lemma_ran_trans(run, units, r0, u0, r0.push(vs[n]), u0.push(Unit::Slot { c }), None, None);
         (r0.push(vs[n]), u0.push(Unit::Slot { c }))
     }
 }
@@ -948,7 +1079,7 @@ proof fn lemma_sends_prefix(
         0 <= i <= new.hist.len() - v.hist.len(),
     ensures
         explained(send_view(v, slot, new, chain, i), r.0, r.1),
-        extends(run, r.0),
+        ran(run, units, r.0, r.1, None),
         told_kept(v, send_view(v, slot, new, chain, i)),
     decreases i,
 {
@@ -958,7 +1089,7 @@ proof fn lemma_sends_prefix(
         assert(s0.hist =~= v.hist);
         assert(s0 == v);
         lemma_told_refl(v);
-        lemma_extends_push(run, v);
+        lemma_ran_refl(v, run, units);
         (run, units)
     } else {
         let (r0, u0) = lemma_sends_prefix(v, run, units, slot, now, new, chain, paths, i - 1);
@@ -966,8 +1097,8 @@ proof fn lemma_sends_prefix(
         let s = send_view(v, slot, new, chain, i);
         lemma_explained_push(send_view(v, slot, new, chain, i - 1), r0, u0, Unit::Transmit { slot, now }, s);
         lemma_told_trans(v, send_view(v, slot, new, chain, i - 1), s);
-        lemma_extends_push(r0, s);
-        lemma_extends_trans(run, r0, r0.push(s));
+        lemma_ran_push(send_view(v, slot, new, chain, i - 1), r0, u0, Unit::Transmit { slot, now }, s, None);
+        lemma_ran_trans(run, units, r0, u0, r0.push(s), u0.push(Unit::Transmit { slot, now }), None, None);
         (r0.push(s), u0.push(Unit::Transmit { slot, now }))
     }
 }
@@ -988,7 +1119,7 @@ pub proof fn lemma_unit_preserves_transmit(
         v.slots.dom().len() <= MAX_CONNS,
     ensures
         explained(new, r.0, r.1),
-        extends(run, r.0),
+        ran(run, units, r.0, r.1, None),
         told_kept(v, new),
         all_sent(new.hist, v.hist.len() as int, new.hist.len() as int),
 {
@@ -1000,8 +1131,8 @@ pub proof fn lemma_unit_preserves_transmit(
     lemma_send_last(v, slot, now, new, chain, paths);
     lemma_explained_push(send_view(v, slot, new, chain, k), r0, u0, Unit::Transmit { slot, now }, new);
     lemma_told_trans(v, send_view(v, slot, new, chain, k), new);
-    lemma_extends_push(r0, new);
-    lemma_extends_trans(run, r0, r0.push(new));
+    lemma_ran_push(send_view(v, slot, new, chain, k), r0, u0, Unit::Transmit { slot, now }, new, None);
+    lemma_ran_trans(run, units, r0, u0, r0.push(new), u0.push(Unit::Transmit { slot, now }), None, None);
     (r0.push(new), u0.push(Unit::Transmit { slot, now }))
 }
 

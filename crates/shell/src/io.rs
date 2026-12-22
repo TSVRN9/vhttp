@@ -19,7 +19,7 @@ use tls::codes::TLS_RAND_LEN;
 
 verus! {
 
-/// The bytes one `random` call fills: the three connection pools and the TLS random of `quictls`' `Rand`, then
+/// One of the two pools a `random` call fills: the three connection pools and the TLS random of `quictls`' `Rand`, then
 /// `DRAW_K` 8-byte spares a unit redraws colliding CID ranges from (SCT-R10).
 pub const RAND_POOL: usize = crate::theorem::SPARE_OFF + 8 * crate::theorem::DRAW_K;
 

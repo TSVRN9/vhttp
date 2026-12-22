@@ -1294,8 +1294,8 @@ pub proof fn lemma_x_turn_max(d_in: nat, d_out: nat, n: nat)
     ;
 }
 
-// The units' shares of `x_turn` (Task 22): `turn` runs one unit (a datagram, a due timer or a backlog step) and then
-// `transmit` on the slot it touched. A unit's per-call bound is in its own `size()` (rule 7), and a unit may grow the
+// The units' shares of `x_turn` (Task 22): `turn` runs a due timer and then a datagram or a backlog step, each
+// with `transmit` on the slot it touched (`x_two` sums them). A unit's per-call bound is in its own `size()` (rule 7), and a unit may grow the
 // size by `size_step()`, so `transmit` runs at most at `log2(n + size_step()) <= log2(n) + 11`; the shares are set so
 // that both units and `turn`'s own work fit `x_turn` at the turn's starting size (`lemma_units_fit_turn`).
 

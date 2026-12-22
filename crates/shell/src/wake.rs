@@ -4,9 +4,7 @@
 //!   (`qs_next_timeout_kp`: it covers every deadline the connection and its key phase act on), so a wait until the earliest timer sleeps
 //!   past no deadline;
 //! - `woke_ok`: a turn with a timer due runs `on_timeout` on a due slot and leaves that slot's timer later than the
-//!   turn's clock, so the wait cannot spin, unless the turn sent `MAX_POLLS` datagrams (one transmit unit sends at most
-//!   `MAX_POLL_DGRAMS`, fewer: quic's conn/poll_term.rs) or its random pool gave no fresh connection IDs (`starved`; the
-//!   next turn draws again).
+//!   turn's clock, so the wait cannot spin, unless its random pool gave no fresh connection IDs (`starved`; the next turn draws again).
 use vstd::prelude::*;
 
 #[allow(unused_imports)]
@@ -105,7 +103,6 @@ pub open spec fn timer_served(v0: SpecServer, v1: SpecServer, c: ConnId) -> bool
 pub open spec fn woke_ok(v0: SpecServer, v1: SpecServer) -> bool {
     let n = v0.hist.len() as int;
     ||| exists|c: ConnId| #[trigger] timer_served(v0, v1, c)
-    ||| v1.hist.len() >= n + 2 + MAX_POLLS
     ||| v1.hist.len() > n + 1 && (v1.hist[n + 1] matches Ev::Rand { bytes } && starved(bytes, v0.route, None))
 }
 

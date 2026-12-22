@@ -458,7 +458,9 @@ pub trait Units<'a>: Sized + private::Sealed {
             // the ring's head was served, unless the unit is deferred
             r.0 matches Some(c) ==> c == r.1@,
             head_pumped(old(self).view(), now, rand_of(final(rnd)@), r.1@, r.2@[0]) && ring_popped(old(self).view().backlog, final(self).view().backlog, r.1@)
-                || final(self).view() == old(self).view() && r.0 is None && starved(old(rnd)@, old(self).view().route, None),
+                && unit_ok(old(self).view(), Unit::Pump { now, rnd: rand_of(final(rnd)@) }, r.2@[0])
+                || final(self).view() == old(self).view() && r.0 is None && starved(old(rnd)@, old(self).view().route, None)
+                && unit_ok(old(self).view(), Unit::Deferred { pool: old(rnd)@ }, r.2@[0]),
             timer_left(old(self).view(), now, r, final(self).view()),
             cids_drawn(old(self).view().route, final(self).view().route, final(rnd)@, N_RANGES as int),
             old(b).n() - final(b).n() <= x_pump(old(self).size()),

@@ -12,5 +12,8 @@ Status: fixed on phase-cl-outsdrop2 (offered at 21b6f55c), before any merge. Cla
   is placed in its turn by the count of clock reads before it (`placed`).
 - **Class.** A top-level `exists` ties its witness to the outside only by what its body says. The check is a review question, not a gate: for
   each bound variable of a top statement, what stops a bad server from choosing it? It is in the review brief of this area
-  (docs/areas/cl-outsdrop2.md). What a turn's label says of the run's units is the part still open there.
-- **Evidence.** `fair::woven_at`, `host::turns_of`.
+  (docs/areas/cl-outsdrop2.md).
+- **The same once more.** The second review of the area found the next one down: the view between a turn's two halves was bound by an
+  `exists` in `fair::pump_ran` alone, so with a timer due a connection could be labelled pumped that was not. A label now names a step of
+  the run itself (`compose::stretch`).
+- **Evidence.** `fair::woven_at`, `compose::stretch`, `host::turns_of`.

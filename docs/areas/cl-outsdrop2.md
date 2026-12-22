@@ -10,8 +10,9 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
 | 1 | The backlog and the datagrams take turns (cl-outsdrop, 400881be) | approved at a68dd6dc |
 | 1b | Merge onto cl-httpgapsh (459d3269): `Server::stop` and `Server::part` as asides of the run, every turn's labels tied (`step_fair`), `wait_turn` keeps both sides' ensures | approved at a68dd6dc |
 | 4b | `turns_fair`'s views are views of `server_ok`'s run (`fair::woven`), each with its timers and backlog sound (`view_sound`): a review met the first form with invented views | approved at 21b6f55c |
-| 2 | A turn with a due timer serves it, then does one backlog or one datagram unit | in work |
-| 3 | A due timer waits for fewer than `MAX_CONNS` (102) turns, whatever the others do (`fair::timers_looked`) | in work |
+| 2 | A turn with a due timer serves it, then does one backlog or one datagram unit | proved; offered |
+| 3 | A due timer waits for fewer than `MAX_CONNS` (102) turns, whatever the others do (`fair::timers_looked`) | proved; offered |
+| 3b | A turn's label names a step of `server_ok`'s run (`compose::stretch`) | proved; offered |
 | 4 | Every socket wait on record (`Seen::asks`), tied to the turns (`carried`, `host::turns_fair`); a turn waits only with an empty backlog and no timer due, past no timer (`fair::sleep_ok`) | approved at a68dd6dc |
 | 5 | E6 as one statement: a bound, in turns, on how long any connection waits | open |
 
@@ -46,6 +47,16 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
   the pools first and does the timer alone if they share one (`pools_clash`). A third pool would not remove the case.
 - **Cost.** `x_turn` and `X_TURN` are unchanged. `x_two` is the exact sum of the units' own bounds, and is below `x_turn`.
   It fits because a transmit sends at most quic's `MAX_POLL_DGRAMS` (673) datagrams, not `MAX_POLLS` (1024).
+- **`woke_ok` lost its second way out.** It let a turn off that sent 1024 datagrams. One transmit cannot (673), but a turn has two
+  now, so the clause would have let go of turns it used to hold. It is proved without it.
+
+## Decisions (step 3b)
+
+- **A label is worth what ties it to the run.** `pump_ran` gives states for the timer's and the work's units, and with a timer due
+  some of them are free: a review met it with a server that took a connection out of the ring, never pumped it and put it back.
+  So `woven` now says of the run's own steps between two views (`stretch`): at most one is a datagram's, a backlog step or a
+  stopping server's; it is there exactly if the label says so; and a backlog step is that of the connection named, at the ring's head.
+- `ran` takes the place of `extends` in every step's ensures: the longer run, and which turn's steps it adds.
 
 ## Decisions (step 3)
 

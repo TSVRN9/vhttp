@@ -250,12 +250,13 @@ pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<E
 /// (`fair::run_fair`), which go from view to view of that run (`woven`), each a stretch of `h` (`run_in`). Every wait of `l` is
 /// that of the turn it was made in (`asks_of`, `placed`): one that could block, only with an empty backlog, no
 /// request owed an answer (clause E2) and no timer due; none past a connection's timer (`fair::sleep_ok`). A turn with a timer due moves a due one past its clock, but for a turn
-/// that drew no fresh connection IDs, sent `MAX_POLLS` datagrams or read the clock's last value (`wake::woke_ok`). A connection
+/// that drew no fresh connection IDs or read the clock's last value (`wake::woke_ok`). A connection
 /// waits in the backlog no longer than its place there says (`backlog_served`, but for a turn that drew no fresh connection
 /// IDs), and of any two turns one takes a datagram or asks the socket and gets none (`socket_asked`), whether or not a timer is
 /// due: both count every turn but one that had a timer due and drew the same connection ID twice (`Src::Timer`).
 /// Of any `MAX_CONNS` turns in a row one looks at each slot's timer, and serves it if it is due (`timers_looked`).
-/// Open: a turn's label is tied to the views it goes between, not to each of the run's units between them, so units with no event can be read in or out.
+/// The steps of the run between two views are those of the turn between them: at most one is a datagram's, a backlog step or
+/// a stopping server's, and it is there, on the connection named, exactly if the turn's label says so (`compose::stretch`).
 /// That no wait is made with a datagram held is `Server::turn`'s ensures alone.
 pub open spec fn turns_fair(l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
     exists|r: Run, next: bool, run: Seq<SpecServer>, units: Seq<Unit>| #[trigger]
@@ -264,7 +265,7 @@ pub open spec fn turns_fair(l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
 
 pub open spec fn turns_of(r: Run, next: bool, run: Seq<SpecServer>, units: Seq<Unit>, l: Seq<Call>, h: Seq<Ev>, cfg: SpecConfig) -> bool {
     &&& server_ok_run(h, cfg, run, units) && run.len() > 0
-    &&& run_at(r, run.last(), next) && woven(r, run) && run_in(r, h)
+    &&& run_at(r, run.last(), next) && woven(r, run, units) && run_in(r, h)
     &&& asks_of(r.ts) == asks(l) && placed(r)
     &&& backlog_served(r) && socket_asked(r) && timers_looked(r)
 }
@@ -285,7 +286,7 @@ proof fn lemma_turns_fair(l: Seq<Call>, r: Run, v: SpecServer, next: bool)
     theorem_timers(r, v, next);
     reveal(sched_real);
     reveal(explained);
-    let (run, units) = choose|run: Seq<SpecServer>, units: Seq<Unit>| #[trigger] explained(v, run, units) && woven(r, run);
+    let (run, units) = choose|run: Seq<SpecServer>, units: Seq<Unit>| #[trigger] explained(v, run, units) && woven(r, run, units);
     assert(turns_of(r, next, run, units, l, v.hist, v.cfg));
 }
 

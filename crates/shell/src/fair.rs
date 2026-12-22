@@ -22,7 +22,9 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::compose::{all_sent, dispatch_hist, explained, extends, lemma_extends_trans, slot_tail};
+use crate::compose::{
+    all_sent, dispatch_hist, explained, has_work, is_work, lemma_ran_aside, lemma_ran_trans, ran, slot_tail, stretch, works_as,
+};
 #[cfg(verus_keep_ghost)]
 use crate::wake::{timer_served, timers_armed, woke_ok};
 #[cfg(verus_keep_ghost)]
@@ -59,7 +61,7 @@ pub enum Src {
     Timer,
     Backlog,
     Datagram,
-    /// No timer due, nothing backlogged, nothing received.
+    /// Nothing backlogged, nothing received; a timer may have been served.
     Nothing,
     /// No turn: `Server::stop` or `Server::part` between two turns. What they do to the slots is their own ensures.
     Aside,
@@ -1020,24 +1022,26 @@ pub open spec fn view_sound(v: SpecServer) -> bool {
     units_inv(v) && timers_armed(v) && rested(v)
 }
 
-/// The schedule's views are the server's own: `r.views` are views of `run`, in its order, the last its last.
+/// The schedule is the server's own: `r.views` are views of `run`, in its order, the last its last, and the steps between two
+/// of them are those of the turn between them (`compose::stretch`): its work is the one its label names, and no other.
 #[verifier::opaque]
-pub open spec fn woven(r: Run, run: Seq<SpecServer>) -> bool {
-    &&& exists|at: Seq<int>| #[trigger] woven_at(r.views, run, at)
+pub open spec fn woven(r: Run, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
+    &&& exists|at: Seq<int>| #[trigger] woven_at(r, run, units, at)
     &&& forall|k: int| 0 <= k < r.views.len() ==> view_sound(#[trigger] r.views[k])
 }
 
-pub open spec fn woven_at(views: Seq<SpecServer>, run: Seq<SpecServer>, at: Seq<int>) -> bool {
-    &&& at.len() == views.len() && at.len() > 0
+pub open spec fn woven_at(r: Run, run: Seq<SpecServer>, units: Seq<Unit>, at: Seq<int>) -> bool {
+    &&& at.len() == r.views.len() && at.len() == r.ts.len() + 1
     &&& at.last() == run.len() - 1
-    &&& forall|k: int| 0 <= k < at.len() ==> 0 <= #[trigger] at[k] < run.len() && run[at[k]] == views[k]
+    &&& forall|k: int| 0 <= k < at.len() ==> 0 <= #[trigger] at[k] < run.len() && run[at[k]] == r.views[k]
     &&& forall|j: int, k: int| 0 <= j <= k < at.len() ==> #[trigger] at[j] <= #[trigger] at[k]
+    &&& forall|k: int| 0 <= k < r.ts.len() ==> stretch(run, units, at[k], at[k + 1], Some(#[trigger] r.ts[k]))
 }
 
 /// The schedule `r` is that of a run the server theorem holds of (`server_ok`'s), ending at `v`.
 #[verifier::opaque]
 pub open spec fn sched_real(r: Run, v: SpecServer) -> bool {
-    exists|run: Seq<SpecServer>, units: Seq<Unit>| #[trigger] explained(v, run, units) && woven(r, run)
+    exists|run: Seq<SpecServer>, units: Seq<Unit>| #[trigger] explained(v, run, units) && woven(r, run, units)
 }
 
 pub proof fn lemma_woven_new(v: SpecServer, next: bool, run: Seq<SpecServer>, units: Seq<Unit>)
@@ -1045,41 +1049,100 @@ pub proof fn lemma_woven_new(v: SpecServer, next: bool, run: Seq<SpecServer>, un
         explained(v, run, units),
         view_sound(v),
     ensures
-        woven(run_new(v, next), run),
+        woven(run_new(v, next), run, units),
         sched_real(run_new(v, next), v),
 {
     reveal(explained);
     reveal(woven);
     reveal(sched_real);
-    assert(woven_at(run_new(v, next).views, run, seq![run.len() - 1]));
+    assert(woven_at(run_new(v, next), run, units, seq![run.len() - 1]));
 }
 
 /// One more step of the schedule, over a longer run.
 #[verifier::spinoff_prover]
-pub proof fn lemma_woven_push(r: Run, q: Run, run0: Seq<SpecServer>, run: Seq<SpecServer>, units: Seq<Unit>, v: SpecServer)
+pub proof fn lemma_woven_push(
+    r: Run,
+    q: Run,
+    run0: Seq<SpecServer>,
+    units0: Seq<Unit>,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    v: SpecServer,
+    t: Turn,
+)
     requires
-        woven(r, run0),
-        extends(run0, run),
+        woven(r, run0, units0),
+        ran(run0, units0, run, units, Some(t)),
         explained(v, run, units),
         q.views == r.views.push(v),
+        q.ts == r.ts.push(t),
         view_sound(v),
     ensures
-        woven(q, run),
+        woven(q, run, units),
         sched_real(q, v),
 {
     reveal(explained);
     reveal(woven);
     reveal(sched_real);
-    reveal(extends);
-    let at0 = choose|at: Seq<int>| #[trigger] woven_at(r.views, run0, at);
+    reveal(ran);
+    let at0 = choose|at: Seq<int>| #[trigger] woven_at(r, run0, units0, at);
     let at = at0.push(run.len() - 1);
+    assert forall|i: int| 0 <= i < run0.len() implies #[trigger] run[i] == run0[i] by {
+        assert(run.take(run0.len() as int)[i] == run[i]);
+    }
+    assert forall|i: int| 0 <= i < units0.len() implies #[trigger] units[i] == units0[i] by {
+        assert(units.take(units0.len() as int)[i] == units[i]);
+    }
     assert forall|k: int| 0 <= k < at.len() implies 0 <= #[trigger] at[k] < run.len() && run[at[k]] == q.views[k] by {
         if k < at0.len() {
             assert(at[k] == at0[k]);
-            assert(run.take(run0.len() as int)[at0[k]] == run[at0[k]]);
         }
     }
-    assert(woven_at(q.views, run, at));
+    assert forall|k: int| 0 <= k < q.ts.len() implies stretch(run, units, at[k], at[k + 1], Some(#[trigger] q.ts[k])) by {
+        if k < r.ts.len() {
+            assert(q.ts[k] == r.ts[k]);
+            assert(at[k] == at0[k] && at[k + 1] == at0[k + 1] && at0[k + 1] <= at0[at0.len() - 1]);
+            lemma_stretch_same(run0, units0, run, units, at[k], at[k + 1], Some(r.ts[k]));
+        } else {
+            assert(at[k] == run0.len() - 1);
+        }
+    }
+    assert(woven_at(q, run, units, at));
+}
+
+/// A stretch is one of any longer run.
+proof fn lemma_stretch_same(
+    run0: Seq<SpecServer>,
+    units0: Seq<Unit>,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    m: int,
+    n: int,
+    t: Option<Turn>,
+)
+    requires
+        stretch(run0, units0, m, n, t),
+        0 <= m,
+        n < run0.len(),
+        run0.len() == units0.len() + 1,
+        forall|i: int| 0 <= i < run0.len() ==> #[trigger] run[i] == run0[i],
+        forall|i: int| 0 <= i < units0.len() ==> #[trigger] units[i] == units0[i],
+    ensures
+        stretch(run, units, m, n, t),
+{
+    assert forall|i: int| m <= i < n && is_work(#[trigger] units[i]) implies (t matches Some(t) && works_as(
+        run[i],
+        units[i],
+        run[i + 1],
+        t,
+    )) by {
+        assert(is_work(units0[i]));
+        assert(run[i] == run0[i] && run[i + 1] == run0[i + 1]);
+    }
+    if t matches Some(t) && has_work(t) {
+        let i = choose|i: int| m <= i < n && is_work(#[trigger] units0[i]);
+        assert(is_work(units[i]));
+    }
 }
 
 /// The run of a server just booted.
@@ -1242,6 +1305,9 @@ pub proof fn lemma_sched_turn(
     run2: Seq<SpecServer>,
     runt: Seq<SpecServer>,
     run4: Seq<SpecServer>,
+    units0: Seq<Unit>,
+    units2: Seq<Unit>,
+    unitst: Seq<Unit>,
     units4: Seq<Unit>,
     v0: SpecServer,
     v2: SpecServer,
@@ -1258,8 +1324,9 @@ pub proof fn lemma_sched_turn(
 ) -> (q: Run)
     requires
         run_at(r, v0, an),
-        woven(r, run0),
-        extends(run0, run2) && extends(run2, runt) && extends(runt, run4),
+        woven(r, run0, units0),
+        ran(run0, units0, run2, units2, None) && ran(run2, units2, runt, unitst, None),
+        ran(runt, unitst, run4, units4, Some(t)),
         explained(v4, run4, units4),
         view_sound(v4),
         v2 == (SpecServer { hist: v0.hist.push(e1).push(e2), last_now: now, ..v0 }),
@@ -1287,20 +1354,29 @@ pub proof fn lemma_sched_turn(
         asks_of(q.ts) == asks_of(r.ts) + ask_seq(t.ask),
         backlog_served(q),
         socket_asked(q),
-        woven(q, run4),
+        woven(q, run4, units4),
         sched_real(q, v4),
         placed(r) && (t.ask matches Some(a) ==> a.after == reads_of(v0.hist).len()) ==> placed(q),
 {
     lemma_turn_tied(v0, v2, vt, v4, e1, e2, now, p, pool, t);
     let q = lemma_sched_push(r, v0, an, t, v4, zn);
-    lemma_extends_trans(run0, run2, runt);
-    lemma_extends_trans(run0, runt, run4);
-    lemma_woven_push(r, q, run0, run4, units4, v4);
+    lemma_ran_trans(run0, units0, run2, units2, runt, unitst, None, None);
+    lemma_ran_trans(run0, units0, runt, unitst, run4, units4, None, Some(t));
+    assert(q.views == r.views.push(v4)) by {
+        reveal(run_step);
+        reveal(run_at);
+    }
+    lemma_woven_push(r, q, run0, units0, run4, units4, v4, t);
     if placed(r) && (t.ask matches Some(a) ==> a.after == reads_of(v0.hist).len()) {
         reveal(run_step);
         lemma_placed_push(r, q, v0, an);
     }
     q
+}
+
+/// The label of an aside's steps, before its rings are known.
+pub open spec fn aside() -> Turn {
+    Turn { src: Src::Aside, pumped: None, fore: Seq::empty(), mid: Seq::empty(), ask: None, starved: false }
 }
 
 /// One more aside; `mid`: the ring before its transmit.
@@ -1318,7 +1394,8 @@ pub proof fn lemma_sched_aside(r: Run, v0: SpecServer, an: bool, mid: Seq<ConnId
         run_at(q, v1, an),
         run_aside(r, q),
         slot_at(q.ts) == slot_at(r.ts),
-        q.ts.last().ask is None,
+        q.ts.last().ask is None && q.ts.last().pumped is None,
+        q.ts == r.ts.push(q.ts.last()),
         q.views == r.views.push(v1),
         asks_of(q.ts) == asks_of(r.ts),
         backlog_served(q),
@@ -1336,11 +1413,14 @@ pub proof fn lemma_sched_aside(r: Run, v0: SpecServer, an: bool, mid: Seq<ConnId
     q
 }
 
-/// `Server::part`'s aside, whole: over the runs that explain its two ends.
+/// `Server::part`'s aside, whole: over the runs that explain its two ends, by way of the view before its transmit (`run3`).
 #[verifier::spinoff_prover]
 pub proof fn lemma_sched_part(
     r: Run,
     run0: Seq<SpecServer>,
+    units0: Seq<Unit>,
+    run3: Seq<SpecServer>,
+    units3: Seq<Unit>,
     run4: Seq<SpecServer>,
     units4: Seq<Unit>,
     v0: SpecServer,
@@ -1350,8 +1430,8 @@ pub proof fn lemma_sched_part(
 ) -> (q: Run)
     requires
         run_at(r, v0, an),
-        woven(r, run0),
-        extends(run0, run4),
+        woven(r, run0, units0),
+        ran(run0, units0, run3, units3, Some(aside())) && ran(run3, units3, run4, units4, None),
         explained(v1, run4, units4),
         view_sound(v1),
         ring_grew(v0.backlog, mid),
@@ -1367,12 +1447,17 @@ pub proof fn lemma_sched_part(
         asks_of(q.ts) == asks_of(r.ts),
         backlog_served(q),
         socket_asked(q),
-        woven(q, run4),
+        woven(q, run4, units4),
         sched_real(q, v1),
         placed(r) ==> placed(q),
 {
     let q = lemma_sched_aside(r, v0, an, mid, v1);
-    lemma_woven_push(r, q, run0, run4, units4, v1);
+    assert(q.ts.last().src is Aside) by {
+        reveal(run_aside);
+    }
+    lemma_ran_trans(run0, units0, run3, units3, run4, units4, Some(aside()), None);
+    lemma_ran_aside(run0, units0, run4, units4, aside(), q.ts.last());
+    lemma_woven_push(r, q, run0, units0, run4, units4, v1, q.ts.last());
     if placed(r) {
         reveal(run_aside);
         lemma_placed_push(r, q, v0, an);

@@ -2,11 +2,11 @@ diff --git a/crates/shell/src/server.rs b/crates/shell/src/server.rs
 index fc9e4f50b..d7078a3c8 100644
 --- a/crates/shell/src/server.rs
 +++ b/crates/shell/src/server.rs
-@@ -333,7 +333,6 @@ impl<'a, U: Units<'a>> Server<'a, U> {
+@@ -352,7 +352,6 @@ impl<'a, U: Units<'a>> Server<'a, U> {
              Tracked(&mut b),
          );
          // the turn's randomness is done with (tr-43)
 -        wipe579(&mut pool);
-         assert(pool@ == zeroed(579));
-         let ghost v3 = u.view();
-         let ghost b3 = b.n();
+         wipe579(&mut more);
+         assert(pool@ == zeroed(579) && more@ == zeroed(579));
+         let ghost v4 = u.view();
