@@ -228,6 +228,7 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, g: &x86::tv_sym::SF)
                 let x = x86::tv_mx::simp(a, fs, m.g[0], 32);
                 let w = match &g.locals[0] {
                     x86::tv_sym::SV::Int(t) => { let lo = x86::tv_term::low(a, en_n(cx), x); let x = x86::tv_mx::simp(a, fs, lo, 32); let y = x86::tv_mx::simp(a, fs, *t, 32); if x == y { return println!("  TRACE same"); } show(a, y, 6) },
+                    x86::tv_sym::SV::Adt(_, fs1) | x86::tv_sym::SV::Tup(fs1) => fs1.iter().filter_map(|v| if let x86::tv_sym::SV::Int(t) = v { Some(*t) } else { None }).map(|t| { let y = x86::tv_mx::simp(a, fs, t, 32); let xl = x86::tv_mx::simp(a, fs, x, 32); let xl = x86::tv_simp::low_in(a, fs, 1, xl); differ(a, xl, y); show(a, y, 6) }).collect::<Vec<_>>().join(", "),
                     _ => "no int".into(),
                 };
                 if let Some((t, ks)) = x86::tv_case::a_byte(a, fs) {
@@ -246,6 +247,25 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, g: &x86::tv_sym::SF)
                     return;
                 },
             },
+        }
+    }
+}
+
+/// Every term in `x`.
+fn below(a: &Arena, x: usize, r: &mut std::collections::BTreeSet<usize>) {
+    if !r.insert(x) { return; }
+    match a.ns[x] { Node::Bin(_, u, v) => { below(a, u, r); below(a, v, r) }, Node::Low(_, u) | Node::Load(_, u) => below(a, u, r), _ => {} }
+}
+
+/// Prints where two different terms begin to differ: the terms of one side only whose operands both sides have.
+fn differ(a: &Arena, x: usize, y: usize) {
+    let (mut l, mut r) = Default::default();
+    below(a, x, &mut l);
+    below(a, y, &mut r);
+    for (n, p, q) in [("left", &l, &r), ("right", &r, &l)] {
+        for t in p.difference(q) {
+            let new = match a.ns[*t] { Node::Bin(_, u, v) => q.contains(&u) && q.contains(&v), Node::Low(_, u) | Node::Load(_, u) => q.contains(&u), _ => true };
+            if new { println!("  DIFFER {n} {t}: {}", show(a, *t, 6)); }
         }
     }
 }

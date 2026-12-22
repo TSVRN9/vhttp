@@ -209,7 +209,7 @@ pub fn low_in(a: &mut Arena, fs: &Vec<Fact>, n: u8, u: usize) -> (r: usize)
             }
         }
     }
-    low(a, n, u)
+    crate::tv_rule_low::low_bits(a, n, u, 16)
 }
 
 /// `known`, also for what is computed from known terms: a branch the facts of the path decide.

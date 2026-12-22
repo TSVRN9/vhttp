@@ -96,6 +96,8 @@ pub mod tv_dshv;
 pub mod tv_rule_div;
 pub mod tv_rule_lin;
 pub mod tv_rule_mulh;
+pub mod tv_rule_low;
+pub mod tv_rule_msk;
 pub mod tv_rule_or;
 pub mod tv_rg_sum;
 pub mod tv_rom;
