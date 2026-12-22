@@ -14,7 +14,7 @@ Judged as someone choosing a database would. In this order; each line is true wh
 | an online check in steps (`Sql::check`), damage named by page and kind; block 0 says whether a file holds tables or keys and values (`pager/interface.md`) | *done*; no version number for the user, which a table of their own does better |
 | log records that hold what changed in a page, not all of it (`pager/interface.md`): a commit of one row writes 15 KiB, was 28; SQLite 9 | *done* |
 | the log is emptied during a flush, outside the lock (`kvdb/threads.md`) | *done* |
-| one flush a commit without a new premise (below) | designed; a second format, since it gives up noticing a lost last write |
+| one flush a commit without a new premise (below) | in work: the block code and a ring with the calls of `Journal` (`db/disk`), then the choice at `create`; a second format, since it gives up noticing a lost last write |
 | SQL from many threads: snapshots that read beside each other and beside whoever writes (`kvdb/threads.md`, "SQL") | *done* |
 | SQL commits that share flushes, and flush while others read; `Told::safe` says what no crash takes back (`kvdb/threads.md`, "SQL") | *done* |
 | a full or failed database goes on without a restart of the program, with its sessions (`db_guard::sql::Sql::reopen`) | *done* |

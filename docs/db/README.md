@@ -9,6 +9,8 @@ and its limits are listed below.
 `dbkv` (`db/kvdb`) is the database, `db-disk-file` (`db/disk-file`) the file under it, `db-query` (`db/query`) has the values. `cargo test -p dbkv` compiles
 and runs the program below as it stands here.
 
+For a program with threads, and a file that grows by itself, take `db_guard::file::SqlFile` (`db/guard`); `db/guard/examples/accounts.rs` is a whole program. The one below uses the verified handle alone, on one thread.
+
 ```rust
 use db_disk_file::FileDisk;
 use db_query::exec::Out;

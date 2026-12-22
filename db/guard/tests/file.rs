@@ -8,6 +8,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::thread;
 
+#[path = "../examples/accounts.rs"]
+mod accounts;
+
 struct Dir(PathBuf);
 
 impl Dir {
@@ -160,4 +163,10 @@ fn another_file_has_the_name() {
     assert!(std::fs::read(&p).unwrap() == was);
     let db = SqlFile::open(&q, SLOW).unwrap();
     assert_eq!(count(&mut db.session().ok().unwrap()), n);
+}
+
+#[test]
+fn the_example() {
+    let dir = Dir::new("example");
+    accounts::run(&dir.at("a.db")).unwrap();
 }
