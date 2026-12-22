@@ -382,6 +382,7 @@ pub open spec fn frame_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s
 }
 
 /// The frames sent before frame `i` of packet `j`.
+#[verifier::opaque]
 pub open spec fn sent_before(h: Seq<Ev>, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, j: int, i: int) -> Seq<Fr> {
     frames_out(h, a) + frames_of(now, to, ps.take(j)) + frs(ps[j].kind, ps[j].pn, now, to, ps[j].frames.take(i))
 }
@@ -397,6 +398,31 @@ pub proof fn lemma_few_frames(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
 {
     reveal(frame_fine);
     reveal(frames_fine);
+    reveal(sent_before);
+}
+
+proof fn lemma_hello_ack(r: Run, s: Seq<Fr>)
+    requires
+        good_run(r),
+    ensures
+        frame_fine(hist(r), r.cfg, life(r), upto(r, 2), s, PacketKind::Initial, 0, r.from, one(r.p.pn)),
+{
+    lemma_acks(r, 2);
+    lemma_when(r, 2);
+    lemma_ack_frame(hist(r), r.cfg, life(r), upto(r, 2), s, PacketKind::Initial, 0, r.from, r.p.pn);
+}
+
+proof fn lemma_hello_crypto(r: Run, s: Seq<Fr>)
+    requires
+        good_run(r),
+    ensures
+        frame_fine(hist(r), r.cfg, life(r), upto(r, 2), s, PacketKind::Initial, 0, r.from, SpecFrame::Crypto { offset: 0, data: r.sh }),
+        frame_fine(hist(r), r.cfg, life(r), upto(r, 2), s, PacketKind::Handshake, 0, r.from, SpecFrame::Crypto { offset: 0, data: r.fl }),
+{
+    lemma_tls(r, 2);
+    lemma_messages(r);
+    lemma_crypto_frame(hist(r), r.cfg, life(r), upto(r, 2), s, PacketKind::Initial, 0, r.from, r.sh);
+    lemma_crypto_frame(hist(r), r.cfg, life(r), upto(r, 2), s, PacketKind::Handshake, 0, r.from, r.fl);
 }
 
 proof fn lemma_frames_hello(r: Run, ps: Seq<SpecOutPacket>)
@@ -407,15 +433,10 @@ proof fn lemma_frames_hello(r: Run, ps: Seq<SpecOutPacket>)
         frames_fine(hist(r), r.cfg, life(r), upto(r, 2), when(r, 2), r.from, ps, 0),
         frames_fine(hist(r), r.cfg, life(r), upto(r, 2), when(r, 2), r.from, ps, 1),
 {
-    let (h, l, a) = (hist(r), life(r), upto(r, 2));
-    let t = when(r, 2);
-    lemma_tls(r, 2);
-    lemma_acks(r, 2);
-    lemma_when(r, 2);
-    lemma_messages(r);
-    lemma_ack_frame(h, r.cfg, l, a, sent_before(h, a, t, r.from, ps, 0, 0), PacketKind::Initial, 0, r.from, r.p.pn);
-    lemma_crypto_frame(h, r.cfg, l, a, sent_before(h, a, t, r.from, ps, 0, 1), PacketKind::Initial, 0, r.from, r.sh);
-    lemma_crypto_frame(h, r.cfg, l, a, sent_before(h, a, t, r.from, ps, 1, 0), PacketKind::Handshake, 0, r.from, r.fl);
+    let (h, l, a, t) = (hist(r), life(r), upto(r, 2), when(r, 2));
+    lemma_hello_ack(r, sent_before(h, a, t, r.from, ps, 0, 0));
+    lemma_hello_crypto(r, sent_before(h, a, t, r.from, ps, 0, 1));
+    lemma_hello_crypto(r, sent_before(h, a, t, r.from, ps, 1, 0));
     lemma_few_frames(h, r.cfg, l, a, t, r.from, ps, 0);
     lemma_few_frames(h, r.cfg, l, a, t, r.from, ps, 1);
 }
@@ -602,6 +623,7 @@ proof fn lemma_second(r: Run, n: nat, q: SpecOutPacket)
         n == 6 ==> sent_before(hist(r), upto(r, n), when(r, n), r.from, just(q), 0, 1) == sent(r, 10).take(4),
         n == 10 ==> sent_before(hist(r), upto(r, n), when(r, n), r.from, just(q), 0, 1) == sent(r, 13).take(6),
 {
+    reveal(sent_before);
     lemma_sent(r, n);
     let (h, t) = (hist(r), when(r, n));
     let ps = just(q);
@@ -731,14 +753,17 @@ pub open spec fn shut(p: SpecOutPacket, x: quic::aead::SpecKeys) -> Seq<u8> {
     rfc_protect_g(p, x, false)
 }
 
-proof fn lemma_wire_push(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>, p: SpecOutPacket)
+/// One more packet, `wire`'s own step.
+proof fn lemma_wire_last(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, qs: Seq<SpecOutPacket>, gs: Seq<nat>, w: Seq<u8>, x: quic::aead::SpecKeys)
     requires
-        ps.len() == gens.len(),
+        qs.len() > 0 && qs.len() == gs.len() && gs.last() == 0,
+        wired(h, cfg, l, a, qs.drop_last(), gs.drop_last(), w),
+        tx_of(h, cfg, l, a, qs.last().kind, x),
     ensures
-        wire(h, cfg, l, a, ps.push(p), gens.push(0)) == wire(h, cfg, l, a, ps, gens) + rfc_protect_g(p, keys_of(h, cfg, l, a, p.kind, 0)->0.tx, false),
+        wired(h, cfg, l, a, qs, gs, w + shut(qs.last(), x)),
 {
-    assert(ps.push(p).drop_last() =~= ps);
-    assert(gens.push(0).drop_last() =~= gens);
+    reveal(wired);
+    reveal(shut);
 }
 
 proof fn lemma_wire_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: Seq<SpecOutPacket>, gens: Seq<nat>, w: Seq<u8>, p: SpecOutPacket,
@@ -750,9 +775,9 @@ proof fn lemma_wire_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: 
     ensures
         wired(h, cfg, l, a, ps.push(p), gens.push(0), w + shut(p, x)),
 {
-    lemma_wire_push(h, cfg, l, a, ps, gens, p);
-    reveal(wired);
-    reveal(shut);
+    assert(ps.push(p).drop_last() =~= ps);
+    assert(gens.push(0).drop_last() =~= gens);
+    lemma_wire_last(h, cfg, l, a, ps.push(p), gens.push(0), w, x);
 }
 
 proof fn lemma_wire_none(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
@@ -1071,6 +1096,17 @@ pub proof fn lemma_sent_act(r: Run, n: nat)
     }
 }
 
+proof fn lemma_sendable_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        a.len() > 0 && !(a.last() is Gone),
+        sendable(h, cfg, l, a, at, ps, gens),
+    ensures
+        act_fine(h, cfg, l, a, Act::Sent { at, ps, gens }),
+{
+    reveal(sendable);
+    reveal(act_fine);
+}
+
 proof fn lemma_is_sent(r: Run, n: nat)
     requires
         sending(n),
@@ -1081,8 +1117,7 @@ proof fn lemma_is_sent(r: Run, n: nat)
     assert(!(upto(r, n).last() is Gone)) by {
         assert(upto(r, n)[n - 1] == act(r, n - 1));
     }
-    reveal(sendable);
-    reveal(act_fine);
+    lemma_sendable_act(hist(r), r.cfg, life(r), upto(r, n), n as int + 2, act(r, n as int)->Sent_ps, act(r, n as int)->Sent_gens);
 }
 
 proof fn lemma_high_zero(fs: Seq<Fr>, id: u64)

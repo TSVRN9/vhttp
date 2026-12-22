@@ -232,7 +232,7 @@ proof fn lemma_ticks(r: Run)
 }
 
 /// `life_ok` from its clauses.
-proof fn lemma_life_is(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+pub proof fn lemma_life_is(h: Seq<Ev>, cfg: SpecConfig, l: Life)
     requires
         l.acts.len() > 0,
         tokens_fine(h, l),

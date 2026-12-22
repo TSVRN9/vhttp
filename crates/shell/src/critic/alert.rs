@@ -147,6 +147,36 @@ pub open spec fn fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u6
 }
 
 #[verifier::opaque]
+pub open spec fn opened_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain) -> bool {
+    opened_ok(h, cfg, l, a, at, off, gen, seen, p)
+}
+
+pub proof fn lemma_opened_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain, n: nat)
+    requires
+        taken_ok(h, cfg, l, a, at, off, gen, seen, p),
+        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, largest_opened(a.take(seen as int), p.kind)) == Ok::<(Option<SpecPlain>, nat),
+            (u64, SpecPlain)>((Some(p), n)),
+    ensures
+        opened_fine(h, cfg, l, a, at, off, gen, seen, p),
+{
+    reveal(opened_fine);
+}
+
+/// The act that opens a packet, of this turn, is allowed: the rest of `act_ok`.
+pub proof fn lemma_opened_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
+    requires
+        opened_fine(h, cfg, l, a, at, off, gen, seen, p),
+        this_turns(h, a, at),
+        a.len() > 0 ==> !(a.last() is Gone),
+        a.len() == 0 ==> p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8,
+    ensures
+        act_fine(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),
+{
+    reveal(opened_fine);
+    reveal(act_fine);
+}
+
+#[verifier::opaque]
 pub open spec fn act_fine(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
     act_ok(h, cfg, l, a, x)
 }
@@ -784,7 +814,6 @@ pub proof fn lemma_alert_act_0(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlai
     ensures
         act_fine(h, cfg, l, l.acts.take(0), l.acts[0]),
 {
-    reveal(act_fine);
     lemma_hello_act(h, cfg, l, l.acts.take(0), p, read, from, d, n);
 }
 

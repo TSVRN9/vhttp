@@ -265,9 +265,10 @@ proof fn lemma_first_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: S
             (Some(p), n),
         ),
     ensures
-        act_ok(h, cfg, l, a, Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
+        crate::critic::alert::act_fine(h, cfg, l, a, Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
 {
-    assert(opened_ok(h, cfg, l, a, 3, 0, 0, 0, p));
+    crate::critic::alert::lemma_opened_fine(h, cfg, l, a, 3, 0, 0, 0, p, n);
+    crate::critic::alert::lemma_opened_act(h, cfg, l, a, 3, 0, 0, 0, p);
 }
 
 /// It has given no reset token yet.
@@ -289,20 +290,33 @@ proof fn lemma_hello_tokens(h: Seq<Ev>, l: Life, p: SpecPlain)
     assert(quic::tp::rfc_transport_params(l.tp, false) == Ok::<quic::tp::SpecTp, u64>(quic::tp::spec_default_tp()));
 }
 
+proof fn lemma_one_act(h: Seq<Ev>, cfg: SpecConfig, l: Life)
+    requires
+        l.acts.len() == 1,
+        tokens_ok(h, l),
+        crate::critic::alert::act_fine(h, cfg, l, l.acts.take(0), l.acts[0]),
+    ensures
+        crate::critic::alert::acts_fine(h, cfg, l),
+        crate::critic::alert::tokens_fine(h, l),
+{
+    reveal(crate::critic::alert::acts_fine);
+    reveal(crate::critic::alert::tokens_fine);
+}
+
 proof fn lemma_hello_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>)
     requires
         hello(h, cfg, read, from, d),
         h.len() == 4,
         hello_life(l, p),
         tokens_ok(h, l),
-        act_ok(h, cfg, l, l.acts.take(0), l.acts[0]),
+        crate::critic::alert::act_fine(h, cfg, l, l.acts.take(0), l.acts[0]),
     ensures
         life_ok(h, cfg, l),
 {
-    assert forall|i: int| 0 <= i < l.acts.len() implies act_ok(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i]) by {
-        assert(i == 0);
-    }
+    lemma_one_act(h, cfg, l);
     assert(born(l) == 3);
+    crate::critic::get::whole::lemma_life_is(h, cfg, l);
+    reveal(crate::critic::alert::life_fine);
 }
 
 proof fn lemma_hello_ticks(h: Seq<Ev>, cfg: SpecConfig, read: u64, from: Addr, d: Seq<u8>)
@@ -412,7 +426,7 @@ pub proof fn lemma_hello_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, 
         l.odcid.len() >= 8,
         opens_to(d, l.odcid, p, n),
     ensures
-        act_ok(h, cfg, l, a, Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
+        crate::critic::alert::act_fine(h, cfg, l, a, Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
 {
     lemma_first_keys(h, cfg, l, a);
     lemma_first_opens(h, cfg, l, a, d, p, n);
@@ -467,7 +481,7 @@ proof fn lemma_good_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
         hello_life(l, p),
         ls.len() == 1 && ls[0] == l,
         tokens_ok(h, l),
-        act_ok(h, cfg, l, l.acts.take(0), l.acts[0]),
+        crate::critic::alert::act_fine(h, cfg, l, l.acts.take(0), l.acts[0]),
         !names_none(h, cfg, ls, 3),
     ensures
         accounts(h, cfg, ls),

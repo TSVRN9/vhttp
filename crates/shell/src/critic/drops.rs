@@ -189,6 +189,17 @@ pub proof fn lemma_rest_finding(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: 
     }
 }
 
+/// A datagram's bytes count for a connection it names, or begins.
+proof fn lemma_counted(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int, c: Seq<u8>)
+    requires
+        0 <= at < h.len() && h[at] is Recv,
+        dcid_of(ev_data(h[at])) == Some(c),
+        names(h, cfg, l, at, c) || at == born(l),
+    ensures
+        bytes_from(h, cfg, l, (at + 1) as nat, ev_peer(h[at])) == bytes_from(h, cfg, l, at as nat, ev_peer(h[at])) + ev_data(h[at]).len(),
+{
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1
 //# For the purposes of
 //# avoiding amplification prior to address validation, servers MUST
@@ -213,6 +224,11 @@ pub proof fn lemma_counted_twice(h: Seq<Ev>, cfg: SpecConfig, x: Life, y: Life, 
         bytes_from(h, cfg, x, (at + 1) as nat, ev_peer(h[at])) == bytes_from(h, cfg, x, at as nat, ev_peer(h[at])) + ev_data(h[at]).len(),
         bytes_from(h, cfg, y, (at + 1) as nat, ev_peer(h[at])) == bytes_from(h, cfg, y, at as nat, ev_peer(h[at])) + ev_data(h[at]).len(),
 {
+    lemma_counted(h, cfg, x, at, c);
+    lemma_counted(h, cfg, y, at, c);
+    reveal(crate::critic::alert::opened_fine);
+    crate::critic::alert::lemma_opened_act(h, cfg, y, Seq::empty(), at, off, 0, 0, p);
+    reveal(crate::critic::alert::act_fine);
 }
 
 /// The same, for `account::lemma_account_findings`.

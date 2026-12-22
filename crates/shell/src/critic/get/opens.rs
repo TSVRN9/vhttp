@@ -2,7 +2,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::critic::alert::{act_fine, lemma_one_chunk};
+use crate::critic::alert::{lemma_opened_act, lemma_opened_fine, act_fine, lemma_one_chunk};
 #[cfg(verus_keep_ghost)]
 use crate::critic::get::bytes::*;
 #[cfg(verus_keep_ghost)]
@@ -334,7 +334,8 @@ pub proof fn lemma_open_act(r: Run, i: nat)
     assert(!(a.last() is Gone)) by {
         assert(a[i - 1] == act(r, i - 1));
     }
-    reveal(act_fine);
+    lemma_opened_fine(hist(r), r.cfg, life(r), a, place(i), 0, 0, i, p, ev_data(hist(r)[place(i)]).len());
+    lemma_opened_act(hist(r), r.cfg, life(r), a, place(i), 0, 0, i, p);
 }
 
 pub proof fn lemma_first_open(r: Run)
