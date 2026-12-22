@@ -340,13 +340,18 @@ impl Connection {
 
     /// `n9_kept` of a send, which may send a NEW_CONNECTION_ID.
     pub(super) open(super) spec fn n9_tx(o: Connection, c: Connection) -> bool {
+        &&& Connection::n9_marks(o, c)
+        &&& peer_ids_same(o.peer_cids, c.peer_cids)
+    }
+
+    /// N9's ghost fields alone.
+    pub(super) open(super) spec fn n9_marks(o: Connection, c: Connection) -> bool {
         &&& c.issued_g == o.issued_g
         &&& c.add_mark == o.add_mark
         &&& c.od_add == o.od_add
         &&& c.routed_g == o.routed_g
         &&& c.dirty_g == o.dirty_g
         &&& c.hs_dl == o.hs_dl
-        &&& peer_ids_same(o.peer_cids, c.peer_cids)
     }
 
     /// N9 inside an op: the CIDs issued grow by `ks`'s only, none polled.
@@ -388,6 +393,31 @@ impl Connection {
     {
         c0.lemma_cids_inv();
         c1.lemma_cids_inv();
+    }
+
+    /// `conn_ids_kept` from the fields.
+    pub(super) proof fn lemma_ids_fields(c0: Connection, c1: Connection, ks: Seq<Seq<u8>>)
+        requires
+            c0.wf(),
+            c1.wf(),
+            Connection::n9_from(c0, c1, ks),
+            peer_ids_same(c0.peer_cids, c1.peer_cids),
+        ensures
+            conn_ids_kept(c0.view_spec(), c1.view_spec()),
+    {
+        c0.lemma_cids_ok();
+    }
+
+    /// `wf` of both records of connection IDs, over the view.
+    pub proof fn lemma_cids_ok(&self)
+        requires
+            self.wf(),
+        ensures
+            conn_cids_ok(self.view_spec()),
+    {
+        reveal(parts::wf_parts);
+        reveal(parts::wf_cidq);
+        self.local_cids.lemma_wf();
     }
 
     /// `wf` gives N9's view invariant.

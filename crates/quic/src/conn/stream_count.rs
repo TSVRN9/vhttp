@@ -259,11 +259,20 @@ pub open spec fn conn_poll_step(old: SpecConn, new: SpecConn) -> bool {
     }
 }
 
-/// What a received connection ID frame is judged by stands: the NEW_CONNECTION_IDs sent, the peer's connection IDs (not
-/// which we use) and the highest Retire Prior To.
+/// What a received connection ID frame is judged by stands: the NEW_CONNECTION_IDs sent, our handshake connection ID,
+/// and what the client gave and told us to retire (not which of its IDs we use).
 pub open spec fn conn_ids_kept(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.local_cids.sent_spec() == old.cids.local_cids.sent_spec()
+    &&& new.cids.issued_g.len() > 0 && new.cids.issued_g[0] == old.cids.issued_g[0]
     &&& peer_ids_same(old.cids.peer_cids, new.cids.peer_cids)
+}
+
+/// Both records of connection IDs are well formed, and `issued_g` is ours.
+pub open spec fn conn_cids_ok(v: SpecConn) -> bool {
+    &&& v.cids.local_cids.wf()
+    &&& v.cids.peer_cids.wf()
+    &&& v.cids.local_cids.issued() == v.cids.issued_g
+    &&& v.cids.issued_g.len() > 0
 }
 
 /// `poll_transmit`'s: the NEW_CONNECTION_IDs sent grow by the datagram's.
@@ -272,6 +281,7 @@ pub open spec fn conn_ids_sent(old: SpecConn, new: SpecConn, r: Option<SpecOutDa
         Some(d) => ids_of(packets_frames(d.packets)),
         None => Seq::empty(),
     }
+    &&& new.cids.issued_g == old.cids.issued_g
     &&& peer_ids_same(old.cids.peer_cids, new.cids.peer_cids)
 }
 

@@ -16,7 +16,7 @@ use crate::api_spec::conn_vocab::unfold;
 use crate::codes::*;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{
-    conn_counted, conn_frames_judged, conn_judges_kept, conn_no_revival, conn_peer_inv, conn_peer_step, conn_rec_kept, frame_ends, frame_moves, frame_runs, frame_stop, frames_end, frames_run, in_tail, log_pns,
+    conn_cids_ok, conn_counted, conn_frames_judged, conn_judges_kept, conn_no_revival, conn_peer_inv, conn_peer_step, conn_rec_kept, frame_ends, frame_moves, frame_runs, frame_stop, frames_end, frames_run, in_tail, log_pns,
     packet_runs, packet_settles, packet_stops, packet_taken, packets_frames, packets_from, packets_pns, packets_run, plain_frames, pns_built,
     polled_placed, rxq_of, RxQ,
 };
@@ -466,6 +466,7 @@ pub proof fn lemma_logged_none(old: SpecConn, new: SpecConn, path: PathId, len: 
 /// `lemma_judged_one`, logged.
 pub proof fn lemma_logged_one(old: SpecConn, new: SpecConn, path: PathId, len: usize, now: u64, p: SpecPlain)
     requires
+        conn_cids_ok(new),
         old.v_phase_spec() is Open,
         new.v_phase_spec() is Open,
         old.v_gate_spec(path, len, p),

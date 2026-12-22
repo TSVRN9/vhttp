@@ -1070,6 +1070,7 @@ impl Connection {
         requires
             old(self).wf(),
             rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@),
+            crate::frame::frame_wf(SpecFrame::Ack(a@)),
             old(bud).n() >= c_rs_ack(a.ranges@.len() as nat),
         ensures
             Connection::n9_kept(*old(self), *final(self)),

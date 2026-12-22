@@ -9,7 +9,7 @@ use crate::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_gate_spec;
 #[cfg(verus_keep_ghost)]
-use crate::cid::{peer_clash, peer_same};
+use crate::cid::{peer_clash, peer_has_seq, peer_same, tok_is};
 #[allow(unused_imports)]
 use crate::cid::{LocalCids, PeerCids};
 #[allow(unused_imports)]
@@ -130,6 +130,35 @@ pub open spec fn retire_stop(l: LocalCids, dcid: Seq<u8>, seq: u64) -> Option<u6
     }
 }
 
+/// `new_cid_stop`'s frame taken: the client gave `cid` with `seq`, and we retire every sequence number below the largest
+/// Retire Prior To (§5.1.2). One already below it, or a repeat, is not recorded again.
+pub open spec fn new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: u64, cid: Seq<u8>, token: Seq<u8>, p2: PeerCids) -> bool {
+    let (m, m2) = (p.received_cids(), p2.received_cids());
+    &&& p2.wf()
+    &&& p.entries().len() <= limit ==> p2.entries().len() <= limit
+    &&& p2.zero_len_spec() == p.zero_len_spec()
+    &&& p2.largest_rpt_spec() == if rpt > p.largest_rpt_spec() { rpt } else { p.largest_rpt_spec() }
+    &&& if peer_has_seq(p.entries(), seq) || seq < p.largest_rpt_spec() {
+        m2 == m
+    } else {
+        &&& m2.dom() == m.dom().insert(seq)
+        &&& forall|s: u64| s != seq && #[trigger] m.dom().contains(s) ==> m2[s] == m[s]
+        &&& m2[seq].0 == cid && tok_is(m2[seq].1, token)
+    }
+}
+
+/// Which of the client's connection IDs are in use may change, nothing it gave does.
+pub open spec fn peer_uses(p: PeerCids, p2: PeerCids) -> bool {
+    p2.wf() && peer_ids_same(p, p2)
+}
+
+/// Our connection IDs retired and issued; none sent.
+pub open spec fn local_moves(l: LocalCids, l2: LocalCids) -> bool {
+    &&& l2.wf()
+    &&& l2.sent_spec() == l.sent_spec()
+    &&& l2.issued()[0] == l.issued()[0]
+}
+
 /// The code the frame `f`, in a packet of kind `k` sent to `dcid`, closes the connection with; `None` if it breaks no
 /// rule.
 #[verifier::opaque]
@@ -196,8 +225,12 @@ pub open spec fn frame_moves(q: RxQ, k: PacketKind, f: SpecFrame, q2: RxQ) -> bo
                 PacketKind::OneRtt => RxQ { crx_1: q2.crx_1, ..q },
             }
         },
-        SpecFrame::NewConnectionId { .. } | SpecFrame::PathResponse(_) => q2 == (RxQ { peer_cids: q2.peer_cids, ..q }),
-        SpecFrame::RetireConnectionId(_) => q2 == (RxQ { local_cids: q2.local_cids, ..q }),
+        SpecFrame::NewConnectionId { seq, retire_prior_to, cid, reset_token } => {
+            &&& q2 == (RxQ { peer_cids: q2.peer_cids, ..q })
+            &&& new_cid_moves(q.peer_cids, q.cid_limit, seq, retire_prior_to, cid, reset_token, q2.peer_cids)
+        },
+        SpecFrame::PathResponse(_) => q2 == (RxQ { peer_cids: q2.peer_cids, ..q }) && peer_uses(q.peer_cids, q2.peer_cids),
+        SpecFrame::RetireConnectionId(_) => q2 == (RxQ { local_cids: q2.local_cids, ..q }) && local_moves(q.local_cids, q2.local_cids),
         _ => if is_stream_layer_frame(f) {
             &&& q2 == (RxQ { streams: q2.streams, ..q })
             &&& q.streams matches Some(s) && q2.streams matches Some(s2) && streams_move(s, f, s2)
@@ -230,6 +263,7 @@ pub open spec fn frame_ends(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<SpecFr
     &&& 0 <= n < fs.len()
     &&& frames_run(q, k, dcid, fs.take(n), m)
     &&& frame_stop(m, k, dcid, fs[n]) == x
+    &&& crate::frame::frame_wf(fs[n])
     &&& x is None ==> fs[n] is ConnectionClose || fs[n] is NewConnectionId
 }
 
@@ -275,7 +309,9 @@ pub proof fn lemma_frames_end(q: RxQ, k: PacketKind, dcid: Seq<u8>, fs: Seq<Spec
 /// What the end of a packet of kind `k` leaves of `q`: migration may change the connection IDs in use, and a client's
 /// first Handshake packet discards the Initial level (RFC 9001 §4.9.1), whose CRYPTO stream then judges nothing.
 pub open spec fn packet_settles(k: PacketKind, q: RxQ, q2: RxQ) -> bool {
-    q2 == (RxQ { local_cids: q2.local_cids, peer_cids: q2.peer_cids, crx_i: if k is Handshake { q2.crx_i } else { q.crx_i }, ..q })
+    &&& q2 == (RxQ { local_cids: q2.local_cids, peer_cids: q2.peer_cids, crx_i: if k is Handshake { q2.crx_i } else { q.crx_i }, ..q })
+    &&& local_moves(q.local_cids, q2.local_cids)
+    &&& peer_uses(q.peer_cids, q2.peer_cids)
 }
 
 /// The connection `v` processes the packet `p` of a datagram of `len` bytes on `path` whose first packet has the
@@ -401,6 +437,7 @@ pub proof fn lemma_judged_empty(old: SpecConn, new: SpecConn, path: PathId, len:
 /// A datagram of one packet with one frame, taken and breaking no rule.
 pub proof fn lemma_judged_one(old: SpecConn, new: SpecConn, path: PathId, len: usize, p: SpecPlain)
     requires
+        conn_cids_ok(new),
         old.v_phase_spec() is Open,
         new.v_phase_spec() is Open,
         old.v_gate_spec(path, len, p),
@@ -470,6 +507,7 @@ impl Connection {
     #[verifier::opaque]
     pub(super) open(super) spec fn frame_judged(o: Connection, c: Connection, k: PacketKind, dcid: Seq<u8>, f: SpecFrame, r: Result<(), u64>) -> bool {
         &&& stops_with(r, frame_stop(o.rxq(), k, dcid, f))
+        &&& crate::frame::frame_wf(f)
         // An error's close is the caller's, unless the frame's own handler made it.
         &&& r is Err ==> c.phase_spec() is Open || c.phase_spec() is Closing
         &&& r is Ok && c.phase_spec() is Open ==> frame_moves(o.rxq(), k, f, c.rxq())
@@ -479,9 +517,11 @@ impl Connection {
     /// A frame that breaks no rule and moves at most the peer's connection IDs in use, and only for a PATH_RESPONSE.
     pub(super) proof fn lemma_judged_still(o: Connection, c: Connection, f: SpecFrame, r: Result<(), u64>)
         requires
+            crate::frame::frame_wf(f),
             r is Ok,
             f is Padding || f is Ping || f is HandshakeDone || f is PathResponse || f is ConnectionClose,
             f is ConnectionClose ==> !(c.phase_spec() is Open),
+            f is PathResponse ==> peer_uses(o.peer_cids, c.peer_cids),
             !(f is ConnectionClose) ==> c.phase_spec() is Open && c.rxq() == (RxQ { peer_cids: c.peer_cids, ..o.rxq() })
                 && (f is PathResponse || c.peer_cids == o.peer_cids),
         ensures
@@ -494,6 +534,7 @@ impl Connection {
 
     pub(super) proof fn lemma_judged_crypto(o: Connection, c: Connection, k: PacketKind, offset: u64, data: Seq<u8>, r: Result<(), u64>)
         requires
+            crate::frame::frame_wf(SpecFrame::Crypto { offset, data }),
             stops_with(r, if crypto_allowed_err(o.crx_spec(k), offset, data.len(), CRYPTO_BUFFER_EXCEEDED) { Some(CRYPTO_BUFFER_EXCEEDED) } else { None }),
             r is Ok ==> c == (Connection { crx_i: c.crx_i, crx_h: c.crx_h, crx_1: c.crx_1, ..o }) && crypto_moves(o.rxq().crx(k), offset, data, c.rxq().crx(k))
                 && (forall|j: PacketKind| j != k ==> #[trigger] c.rxq().crx(j) == o.rxq().crx(j)),
@@ -515,6 +556,7 @@ impl Connection {
 
     pub(super) proof fn lemma_judged_stream(o: Connection, c: Connection, f: SpecFrame, ev0: Seq<crate::recv_stream::SpecStreamEvent>, ev1: Seq<crate::recv_stream::SpecStreamEvent>, r: Result<(), u64>)
         requires
+            crate::frame::frame_wf(f),
             is_stream_layer_frame(f),
             o.streams matches Some(s) && s.wf(),
             c.streams matches Some(s) ==> s.wf(),
