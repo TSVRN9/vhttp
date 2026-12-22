@@ -14,6 +14,7 @@ pub mod critic;
 pub mod handler;
 pub mod io;
 pub mod master;
+pub mod master_proof;
 mod rfc9110;
 pub mod server;
 pub mod timers;

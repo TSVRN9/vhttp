@@ -74,8 +74,7 @@ pub open spec fn hs_slot_ok(s: SpecSlot, c: ConnId, timers: Map<ConnId, u64>) ->
 /// The view `boot` leaves: the history `[Start { cfg }]`, no slot, the clock at 0 (`lemma_server_ok_boot`'s start).
 pub open spec fn booted(s: SpecServer) -> bool {
     &&& s.hist == seq![Ev::Start { cfg: s.cfg }]
-    &&& s.slots == Map::<ConnId, SpecSlot>::empty()
-    &&& s.last_now == 0
+    &&& first_view(s)
 }
 
 /// What `record` takes: an `Io` observation `observe_ok` admits, a clock read with its monotone `now`.
@@ -342,10 +341,10 @@ pub open spec fn sat_hs(q: SpecQuicServer) -> SpecQuicServer {
 /// the view `t`'s connection (`sat_Units_timer`, `sat_Units_pump`), whose satisfiability is `QuicServerApi`'s witness
 /// (`sat_QuicServerApi`).
 #[allow(non_snake_case)]
-pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Addr, q: SpecQuicServer, c: ConnId)
+pub proof fn sat_Units(cfg: SpecConfig, from: Addr, q: SpecQuicServer, c: ConnId)
     ensures
         ({
-            let s0 = sat_boot_view(cfg, route);
+            let s0 = sat_boot_view(cfg, quic::api::route::route_empty());
             let e = Ev::Clock { read: 7, now: 7, slept: None };
             let s1 = SpecServer { hist: s0.hist.push(e), last_now: 7, ..s0 };
             let rnd = Seq::new(RAND_POOL as nat, |i: int| 0u8);
@@ -382,6 +381,7 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
                 }
         }),
 {
+    let route = quic::api::route::route_empty();
     let s0 = sat_boot_view(cfg, route);
     let e = Ev::Clock { read: 7, now: 7, slept: None };
     let s1 = SpecServer { hist: s0.hist.push(e), last_now: 7, ..s0 };

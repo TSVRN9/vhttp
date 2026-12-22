@@ -16,6 +16,12 @@ use crate::io::rand_of;
 use crate::io::{Io, RAND_POOL};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use loader::load::config_of;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::master::{cost_ok, mem_bounded};
+#[allow(unused_imports)]
+use crate::master::Res;
+#[cfg(verus_keep_ghost)]
+use crate::master_proof::*;
 #[allow(unused_imports)]
 use crate::theorem::*;
 use crate::units::*;
@@ -37,6 +43,8 @@ pub struct Server<'a, U: Units<'a>> {
     last_now: u64,
     /// The units ticked in the last turn (T8's Verus half).
     used: Ghost<nat>,
+    /// The steps of every turn so far (`master::cost_ok`).
+    steps: Ghost<Seq<nat>>,
     /// The run explaining the history (`server_ok`'s witness), ending at the current view (`compose::explained`).
     run: Ghost<Seq<SpecServer>>,
     units: Ghost<Seq<Unit>>,
@@ -53,6 +61,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         &&& self.u.wf()
         &&& self.last_now == self.u.view().last_now
         &&& explained(self.u.view(), self.run@, self.units@)
+        &&& cost_ok(self.u.view().hist, Res { conns: Seq::empty(), mem: 0, steps: self.steps@ })
         &&& self.held matches Some((len, _)) ==> len <= MAX_RECV
     }
 
@@ -84,6 +93,12 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     }
 
     /// The units ticked in the last turn.
+    /// What the server measures of itself: the bytes each connection holds, the bytes it holds, the steps of each turn
+    /// (`master::Res`).
+    pub closed spec fn res(&self) -> Res {
+        Res { conns: slot_bytes(self.u.view().slots), mem: self.u.mem_len(), steps: self.steps@ }
+    }
+
     pub closed spec fn last_used(&self) -> nat {
         self.used@
     }
@@ -106,6 +121,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 &&& server_ok(s.hist(), s.cfg_spec())
                 &&& s.mem_len() <= MEM_TOTAL()
                 &&& s.last_used() == 0
+                // F and G of the master statement (`crate::master`)
+                &&& mem_bounded(s.res())
+                &&& cost_ok(s.hist(), s.res())
                 &&& timers_armed(s.view())
                 &&& s.cfg_spec().chains == config_of(
                     args@.map_values(|v: Vec<u8>| v@),
@@ -147,6 +165,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     assert(seq![Unit::Observe { e }].push(Unit::Observe { e: e2 }) =~= units0);
                     lemma_explained_server_ok(s2, run0, units0);
                     assert(s2.hist =~= seq![Ev::Start { cfg: s0.cfg }, e, e2]);
+                    lemma_cost_boot(s2.hist, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty() });
+                    lemma_mem_bounded(s2, u.mem_len(), u.tables_mem(), Seq::empty());
                 }
                 Some(
                     Server {
@@ -154,6 +174,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                         cfg: core::marker::PhantomData,
                         last_now: 0,
                         used: Ghost(0),
+                        steps: Ghost(Seq::empty()),
                         run: Ghost(run0),
                         units: Ghost(units0),
                         rx: Box::new([0u8; MAX_RECV]),
@@ -179,6 +200,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.mem_len() <= MEM_TOTAL(),
             r.last_used() <= x_turn(turn_in(s.hist(), r.hist()), turn_out(s.hist(), r.hist()), s.size()),
             r.last_used() <= X_TURN(),
+            // F and G of the master statement (`crate::master`), for every turn so far
+            mem_bounded(r.res()),
+            cost_ok(r.hist(), r.res()),
             // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
             // timer due moves a due one past the turn's clock.
             timers_armed(r.view()),
@@ -189,7 +213,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         proof {
             use_type_invariant(&s);
         }
-        let Server { mut u, cfg, last_now, used: _, run, units, mut rx, held } = s;
+        let Server { mut u, cfg, last_now, used: _, steps, run, units, mut rx, held } = s;
         let ghost v0 = u.view();
         proof {
             u.lemma_wf();
@@ -247,6 +271,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             u.lemma_wf();
             lemma_turn_preserves(v0, v2, v3, v4, run4, units4, din, tout, e1, e2, b3, b.n());
             lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
+            lemma_x_turn_size(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size);
+            let r0 = Res { conns: Seq::empty(), mem: 0, steps: steps@ };
+            lemma_cost_turn(v0.hist, v4.hist, v0.last_now, r0, Res { steps: steps@.push(used), ..r0 }, used);
+            lemma_mem_bounded(v4, u.mem_len(), u.tables_mem(), steps@.push(used));
             if now < u64::MAX && timer_due(v0, now) {
                 let c = choose|c: ConnId| #[trigger] v0.timers.contains_key(c) && v0.timers[c] <= now;
                 assert(v2.timers.contains_key(c) && v2.timers[c] <= now);
@@ -255,7 +283,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 lemma_turn_woke(v0, v2, v3, v4, din, e1, e2, now, touched);
             }
         }
-        Server { u, cfg, last_now: now, used: Ghost(used), run: Ghost(run4), units: Ghost(units4), rx, held }
+        Server { u, cfg, last_now: now, used: Ghost(used), steps: Ghost(steps@.push(used)), run: Ghost(run4), units: Ghost(units4), rx, held }
     }
 
 }
@@ -417,6 +445,8 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         old(u).wf(),
         held matches Some((len, _)) ==> len <= MAX_RECV,
         explained(old(u).view(), run@, units@),
+        now == old(u).view().last_now,
+        pool_drawn(old(u).view().hist, old(pool)@),
         old(b).n() == X_TURN(),
     ensures
         final(u).wf(),
@@ -540,6 +570,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
     requires
         old(u).wf(),
         explained(old(u).view(), run@, units@),
+        now == old(u).view().last_now,
         touched matches Some(c) ==> old(u).view().slots.contains_key(c),
         old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(u).view().size),
     ensures
