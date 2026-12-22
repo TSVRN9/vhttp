@@ -87,8 +87,8 @@ impl ConnApi for Connection {
         proof {
             lemma_step_poll_transmit(o, *self, now, r);
             self.lemma_conn_peer_inv();
-            if let Some(d) = r {
-                lemma_sent_tied(o.view_spec(), self.view_spec(), d@);
+            if r is Some {
+                lemma_sent_tied(o.view_spec(), self.view_spec(), (r->0)@);
             } else {
                 lemma_unsent_tied(o.view_spec(), self.view_spec());
             }
