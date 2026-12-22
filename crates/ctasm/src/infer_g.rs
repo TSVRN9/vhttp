@@ -99,6 +99,20 @@ fn post_of(ts: &Vec<(Var, i128)>) -> Vec<(EV, i128)> {
     match ev_comb(&out, 1, &Vec::new(), 0) { Some(x) => x, None => out }
 }
 
+/// A term of `ts` is over the `Post` variable `v`.
+fn has_var(ts: &Vec<(Var, i128)>, v: EV) -> bool {
+    let x = match v { EV::Post(x) => x, _ => return false };
+    let mut k = 0;
+    while k < ts.len()
+        invariant k <= ts.len(),
+        decreases ts.len() - k,
+    {
+        if crate::rel_x::eq_var(ts[k].0, x) { return true; }
+        k += 1;
+    }
+    false
+}
+
 /// `ts` without its `Post` wrapper, divided by `g` (None if a term is `Pre`).
 fn var_of(ts: &Vec<(EV, i128)>, g: i128) -> Option<Vec<(Var, i128)>>
     requires g > 0,
@@ -1104,7 +1118,8 @@ fn loose_by(bw: &Vec<Row>, fs: &Vec<GF>, ts: &Vec<(EV, i128)>, c: i128, z: usize
         invariant k <= fs.len(),
         decreases fs.len() - k,
     {
-        let d = post_of(&fs[k].ts);
+        let named = has_var(&fs[k].ts, v);
+        let d = if named { post_of(&fs[k].ts) } else { Vec::new() };
         let p = crate::infer_gfm::coef(&d, v);
         if p != 0 && p > -LIM && p < LIM && a > -LIM && a < LIM && (p > 0) == (a > 0) && a % p == 0 {
             let q = a / p;
@@ -1128,7 +1143,7 @@ fn one_row(fs: &Vec<GF>, ts: &Vec<(EV, i128)>, c: i128) -> bool {
         invariant k <= fs.len(),
         decreases fs.len() - k,
     {
-        if fs[k].ts.len() == ts.len() {
+        if fs[k].ts.len() == ts.len() && ts.len() > 0 && has_var(&fs[k].ts, ts[0].0) {
             let mu = scale_of(&post_of(&fs[k].ts), ts);
             if mu >= 1 {
                 if let Some(p) = mu.checked_mul(c) { if fs[k].c >= p { return true; } }

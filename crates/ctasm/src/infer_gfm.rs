@@ -965,6 +965,7 @@ fn pair_dead(rows: &Vec<Row>) -> Option<Row> {
 /// with rows of the system, so it keeps a provenance.
 pub fn star(s: &mut Sys) {
     let mut round: usize = 0;
+    let mut fresh = true;
     while round < 256 && s.fuel > 0 && s.dead.is_none()
         decreases 256 - round,
     {
@@ -983,7 +984,7 @@ pub fn star(s: &mut Sys) {
             k += 1;
         }
         match best {
-            Some((x, r1, r2)) => subst(s, EV::Post(x), r1, r2),
+            Some((x, r1, r2)) => { subst(s, EV::Post(x), r1, r2, fresh); fresh = false; },
             None => { s.dead = pair_dead(&s.ri); return; },
         }
     }
@@ -1002,36 +1003,67 @@ fn named(rows: &Vec<Row>, v: EV, r1: usize, r2: usize) -> bool {
     false
 }
 
-/// `v` replaced, by the equality rows `r1` and `r2` (opposite), in every other row of two terms or more.
-fn subst(s: &mut Sys, v: EV, r1: usize, r2: usize) {
+/// `v` replaced, by the equality rows `r1` and `r2` (opposite), in every other row of two terms or more. `fresh`: two rows
+/// of `s` may have the same terms; else only a rewritten row is looked up (`put`), and an untouched one among those.
+fn subst(s: &mut Sys, v: EV, r1: usize, r2: usize, fresh: bool) {
     if r1 >= s.ri.len() || r2 >= s.ri.len() { return; }
     let (p, m) = (clone_row(&s.ri[r1]), clone_row(&s.ri[r2]));
     let (bp, bm) = (coef(&p.ts, v), coef(&m.ts, v));
     if !((bp == 1 && bm == -1) || (bp == -1 && bm == 1)) { return; }
     let mut out: Vec<Row> = Vec::new();
     let mut dead: Option<Row> = None;
+    // the rewritten rows of `out`
+    let mut re: Vec<usize> = Vec::new();
     out.push(clone_row(&p));
     out.push(clone_row(&m));
-    let mut q = 0;
-    while q < s.ri.len()
-        invariant q <= s.ri.len(),
-        decreases s.ri.len() - q,
+    // the rows in reverse, to move them out in order
+    let mut old: Vec<Row> = Vec::new();
+    let mut rev: Vec<Row> = Vec::new();
+    std::mem::swap(&mut old, &mut s.ri);
+    while old.len() > 0
+        decreases old.len(),
     {
+        match old.pop() { Some(r) => rev.push(r), None => break }
+    }
+    let mut q: usize = 0;
+    while rev.len() > 0
+        invariant q + rev.len() <= usize::MAX,
+        decreases rev.len(),
+    {
+        let r = match rev.pop() { Some(r) => r, None => break };
         if q != r1 && q != r2 {
-            let r = clone_row(&s.ri[q]);
             let a = coef(&r.ts, v);
             if a == 0 || a == i128::MIN || r.ts.len() < 2 {
-                put(&mut out, r);
+                if fresh { put(&mut out, r); } else { put_in(&mut out, r, &re); }
             } else {
                 if s.fuel > 0 { s.fuel = s.fuel - 1; }
                 let side = if (a > 0) == (bp > 0) { &m } else { &p };
+                let n = out.len();
                 match row_comb(&r, 1, side, if a < 0 { -a } else { a }) { Some(x) => keep(&mut out, &mut dead, x), None => out.push(r) }
+                if out.len() > n { re.push(n); }
             }
         }
         q += 1;
     }
     s.ri = out;
     if dead.is_some() { s.dead = dead; }
+}
+
+/// `put` against the rows `at` of `out` alone.
+fn put_in(out: &mut Vec<Row>, r: Row, at: &Vec<usize>) {
+    let mut z = 0;
+    while z < at.len()
+        invariant z <= at.len(),
+        decreases at.len() - z,
+    {
+        let k = at[z];
+        if k < out.len() && scale_of(&out[k].ts, &r.ts) == 1 {
+            if r.c > out[k].c || (r.c == out[k].c && uses_goal(&r.li) && !uses_goal(&out[k].li)) { out.set(k, r); }
+            return;
+        }
+        z += 1;
+    }
+    out.push(r);
 }
 
 /// Eliminates every `Pre` variable: by an equality where one names it, else by Fourier-Motzkin, cheapest first.
