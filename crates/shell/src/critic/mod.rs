@@ -6,6 +6,7 @@ use vstd::prelude::*;
 pub mod conns;
 pub mod cost;
 pub mod frames;
+pub mod keys;
 pub mod silent;
 
 #[cfg(verus_keep_ghost)]
