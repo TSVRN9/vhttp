@@ -1098,6 +1098,7 @@ impl<S: Sys> Io for Host<S> {
             lemma_turned_refl(l0, self.t.sock());
             lemma_turned_push(l0, l0, self.t.sock(), send_call(self.t.sock(), to, d@, r));
             lemma_seen_push(l0, send_call(self.t.sock(), to, d@, r));
+            lemma_asks_skip(l0, send_call(self.t.sock(), to, d@, r));
         }
         r >= 0 && r as u64 == d.len() as u64
     }
@@ -1408,7 +1409,6 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
             let l = io.t.history();
             proof {
                 end.lemma_held_one();
-                end.lemma_sched_at();
                 lemma_turns_fair(l@, end.sched(), end.view(), end.next_spec());
                 lemma_datagrams(end.hist(), cfg);
                 assert(served_by(l@, io.t.began(), io.t.sock(), io.t.sig(), end.hist(), cfg, end.held_spec()));

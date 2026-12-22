@@ -95,19 +95,6 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     {
     }
 
-    /// The schedule's run begins at boot and stands at the server.
-    pub proof fn lemma_sched_at(tracked &self)
-        ensures
-            self.hist() == self.view().hist,
-            run_at(self.sched(), self.view(), self.next_spec()),
-            backlog_served(self.sched()),
-            socket_asked(self.sched()),
-    {
-        use_type_invariant(self);
-        reveal(run_at);
-        theorem_fair(self.sched@);
-    }
-
     #[verifier::type_invariant]
     spec fn inv(&self) -> bool {
         &&& self.u.wf()
@@ -121,8 +108,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         self.u.view()
     }
 
-    pub closed spec fn hist(&self) -> Seq<Ev> {
-        self.u.view().hist
+    pub open spec fn hist(&self) -> Seq<Ev> {
+        self.view().hist
     }
 
     pub closed spec fn cfg_spec(&self) -> SpecConfig {
