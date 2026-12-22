@@ -34,7 +34,7 @@ fn x_fld_at(c: &Cx, ts: &Vec<Ty>, os: &Vec<MachineSize>, i: usize) -> (r: Option
     match (x_off_at(os, i), x_szal(c, ts[i])) { (Some(o), Some((z, _))) => Some((o, z)), _ => None }
 }
 
-fn x_flds_ok(c: &Cx, ts: &Vec<Ty>, os: &Vec<MachineSize>, n: usize) -> (r: bool)
+pub fn x_flds_ok(c: &Cx, ts: &Vec<Ty>, os: &Vec<MachineSize>, n: usize) -> (r: bool)
     requires cx_ok(*c),
     ensures r ==> flds_ok(*c.m, ts@, os@, n as nat),
 {
