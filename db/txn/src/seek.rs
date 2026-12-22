@@ -109,7 +109,7 @@ pub fn read_over<S: VersionedStore>(s: &S, ver: u64, w: &Batch, from: &[u8], to:
     requires
         s.inv(),
         !s.view().dead,
-        s.view().holds(ver as int),
+        s.vers().contains(ver as nat),
         w.inv(),
         most > 0,
     ensures
@@ -133,7 +133,7 @@ pub fn read_over<S: VersionedStore>(s: &S, ver: u64, w: &Batch, from: &[u8], to:
         invariant
             s.inv(),
             !s.view().dead,
-            s.view().holds(ver as int),
+            s.vers().contains(ver as nat),
             w.inv(),
             b == s.view().at(ver as int),
             m == over(b, w@),
@@ -214,7 +214,7 @@ pub fn get_over<S: VersionedStore>(s: &S, ver: u64, w: &Batch, k: &[u8]) -> (r: 
     requires
         s.inv(),
         !s.view().dead,
-        s.view().holds(ver as int),
+        s.vers().contains(ver as nat),
         w.inv(),
     ensures
         r matches Ok(o) ==> val_view(o) == lookup(over(s.view().at(ver as int), w@), k@),
@@ -234,7 +234,7 @@ pub fn with_values<S: VersionedStore>(s: &S, ver: u64, w: &Batch, c: Outline, Gh
     requires
         s.inv(),
         !s.view().dead,
-        s.view().holds(ver as int),
+        s.vers().contains(ver as nat),
         w.inv(),
         is_rows(c.rows@, over(s.view().at(ver as int), w@), from, ends(c.next, to)),
         goes_on(c.next, from, to),
@@ -260,7 +260,7 @@ pub fn with_values<S: VersionedStore>(s: &S, ver: u64, w: &Batch, c: Outline, Gh
         invariant
             s.inv(),
             !s.view().dead,
-            s.view().holds(ver as int),
+            s.vers().contains(ver as nat),
             w.inv(),
             m == over(s.view().at(ver as int), w@),
             is_rows(all, m, from, e),

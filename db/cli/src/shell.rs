@@ -61,6 +61,7 @@ pub fn why(f: &Fail) -> String {
         Fail::Store(DbError::Read) => "Read: a page could not be read; the transaction is rolled back".into(),
         Fail::Store(DbError::Corrupt) => "Corrupt: a page is damaged; the transaction is rolled back".into(),
         Fail::RolledBack => "RolledBack: the transaction was rolled back by an earlier error; ROLLBACK ends it".into(),
+        Fail::Limit => "Limit: the transaction would keep more answers for its COMMIT than the connection may; it is rolled back".into(),
         Fail::Closed => "Closed: the device failed earlier; .open the database again".into(),
         Fail::NoConn => "NoConn: no such connection".into(),
     }

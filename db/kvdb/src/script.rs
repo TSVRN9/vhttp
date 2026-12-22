@@ -2,7 +2,7 @@
 //! Only `db_query`'s `sem` gives statements their meaning here; no key, version or transaction number occurs.
 #[cfg(verus_only)]
 use crate::text::*;
-#[allow(unused_imports)]
+#[cfg(verus_only)]
 use db_query::meter::{free_of_charge, then, Cost};
 #[allow(unused_imports)]
 use db_query::sem::*;

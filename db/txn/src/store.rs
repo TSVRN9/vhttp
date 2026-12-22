@@ -151,6 +151,10 @@ pub trait VersionedStore: Sized {
     /// The most pages that the batch `ws` changes in the map `m`.
     spec fn needs(m: KvMap, ws: Seq<Write>) -> nat;
 
+    /// The versions that can be read, from `base` to `latest`, rising. A read of one goes through a list of old values for each version
+    /// here that is newer, so what a read costs grows with this and not with the commits in between.
+    spec fn vers(&self) -> Seq<nat>;
+
     /// What a crash recovers, for every moment so far (`dbspec::seams::History`).
     spec fn hist(&self) -> History<KvMap>;
 
@@ -160,6 +164,10 @@ pub trait VersionedStore: Sized {
         ensures
             self.view().ok(),
             settled(self.hist(), self.view()),
+            self.vers().len() > 0,
+            self.vers()[0] == self.view().base,
+            self.vers().last() == self.view().latest(),
+            forall|i: int, j: int| 0 <= i < j < self.vers().len() ==> #[trigger] self.vers()[i] < #[trigger] self.vers()[j],
     ;
 
     fn base(&self) -> (r: u64)
@@ -194,7 +202,7 @@ pub trait VersionedStore: Sized {
         requires
             self.inv(),
             !self.view().dead,
-            self.view().holds(ver as int),
+            self.vers().contains(ver as nat),
         ensures
             r matches Ok(o) ==> val_view(o) == lookup(self.view().at(ver as int), key@),
             r is Err ==> self.faulty(),
@@ -204,7 +212,7 @@ pub trait VersionedStore: Sized {
         requires
             self.inv(),
             !self.view().dead,
-            self.view().holds(ver as int),
+            self.vers().contains(ver as nat),
         ensures
             r matches Ok(s) ==> is_scan(pairs_view(s@), self.view().at(ver as int), lo@, opt_view(hi)),
             r is Err ==> self.faulty(),
@@ -222,7 +230,7 @@ pub trait VersionedStore: Sized {
         requires
             self.inv(),
             !self.view().dead,
-            self.view().holds(ver as int),
+            self.vers().contains(ver as nat),
             most > 0,
         ensures
             r matches Ok(c) ==> {
@@ -239,7 +247,7 @@ pub trait VersionedStore: Sized {
     fn touched(&self, r: &KeyRange, since: u64) -> (b: bool)
         requires
             self.inv(),
-            self.view().holds(since as int),
+            self.vers().contains(since as nat),
         ensures
             b == self.view().touched(r.lo@, val_view(r.hi), since as int),
     ;
@@ -258,7 +266,9 @@ pub trait VersionedStore: Sized {
             r is Ok ==> final(self).view().durable >= old(self).view().durable && final(self).view() == (StoreView {
                 durable: final(self).view().durable,
                 ..old(self).view().appended(w@)
-            }),
+            }) && forall|v: nat| #[trigger] final(self).vers().contains(v) <==> old(self).vers().contains(v) || v
+                == old(self).view().latest() + 1,
+            r is Err ==> final(self).vers() == old(self).vers(),
             // `Full` and `TooBig` are true whatever the device does, and every other error is the device's
             r matches Err(e) ==> {
                 &&& e is Full ==> old(self).spare() <= Self::needs(
@@ -291,12 +301,30 @@ pub trait VersionedStore: Sized {
             final(self).spare() == old(self).spare(),
             covered(old(self).hist(), final(self).hist(), old(self).view(), final(self).view()),
             r is Ok ==> final(self).view() == (StoreView { durable: old(self).view().latest(), ..old(self).view() }),
+            final(self).vers() == old(self).vers(),
             r is Err ==> old(self).faulty(),
             r is Err ==> final(self).view() == (StoreView { dead: true, ..old(self).view() }),
     ;
 
-    /// Frees what only the versions below `ver` need.
-    fn forget(&mut self, ver: u64)
+    /// Nobody will read version `ver` again, though older ones are still read: what leads back to it and what leads back from it
+    /// become one list.
+    fn merge(&mut self, ver: u64)
+        requires
+            old(self).inv(),
+            old(self).vers().contains(ver as nat),
+            old(self).view().base < ver < old(self).view().latest(),
+        ensures
+            final(self).inv(),
+            final(self).faulty() == old(self).faulty(),
+            final(self).hist() == old(self).hist(),
+            final(self).view() == old(self).view(),
+            forall|v: nat| #[trigger] final(self).vers().contains(v) <==> old(self).vers().contains(v) && v != ver,
+            forall|ws: Seq<Write>| #[trigger] final(self).fits(ws) == old(self).fits(ws),
+            final(self).spare() == old(self).spare(),
+    ;
+
+    /// Frees what only the versions below `b` need, the newest that can be read and is not above `ver`.
+    fn forget(&mut self, ver: u64) -> (b: Ghost<nat>)
         requires
             old(self).inv(),
             !old(self).view().dead,
@@ -305,7 +333,11 @@ pub trait VersionedStore: Sized {
             final(self).inv(),
             final(self).faulty() == old(self).faulty(),
             final(self).hist() == old(self).hist(),
-            final(self).view() == old(self).view().forgot(ver as int),
+            old(self).view().base <= b@ <= ver,
+            old(self).vers().contains(b@),
+            old(self).vers().contains(ver as nat) ==> b@ == ver,
+            final(self).view() == old(self).view().forgot(b@ as int),
+            forall|v: nat| #[trigger] final(self).vers().contains(v) <==> old(self).vers().contains(v) && b@ <= v,
             forall|ws: Seq<Write>| #[trigger] final(self).fits(ws) == old(self).fits(ws),
             final(self).spare() == old(self).spare(),
     ;

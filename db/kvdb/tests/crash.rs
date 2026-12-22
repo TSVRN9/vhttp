@@ -298,6 +298,7 @@ fn ask<D: Disk>(db: &mut Sql<D>, c: usize, sql: &str) -> String {
         Err(Fail::Sql(_)) => "sql error".into(),
         Err(Fail::Store(e)) => format!("{e:?}"),
         Err(Fail::RolledBack) => "rolled back".into(),
+        Err(Fail::Limit) => "limit".into(),
         Err(Fail::Closed) => "closed".into(),
         Err(Fail::NoConn) => "no connection".into(),
     }
@@ -366,6 +367,64 @@ fn sql_transactions() {
     let mut db = Sql::open(Sim(m.clone())).unwrap_or_else(|e| panic!("{:?}", e.why));
     let c = db.connect();
     assert_eq!(ask(&mut db, c, "SELECT id, v FROM t ORDER BY id"), "1,uno;2,zwei;3,drei");
+}
+
+/// Who only read never conflicts, whatever the others did meanwhile, also when a statement of it failed.
+#[test]
+fn a_reader_never_conflicts() {
+    let mut db = Sql::create(Sim(Machine::new(301, 6)), 100).unwrap_or_else(|e| panic!("{e:?}"));
+    let (a, b) = (db.connect(), db.connect());
+    let mut say = |c, sql, want: &str| assert_eq!(ask(&mut db, c, sql), want, "{sql}");
+    say(a, "CREATE TABLE t (id INT PRIMARY KEY, n INT)", "done");
+    say(a, "INSERT INTO t VALUES (1, 1)", "1");
+    say(a, "BEGIN", "done");
+    say(a, "SELECT n FROM t", "1");
+    say(a, "INSERT INTO t VALUES (1, 2)", "sql error");
+    say(b, "UPDATE t SET n = 2", "1");
+    say(b, "UPDATE t SET id = 5", "1");
+    say(a, "SELECT n FROM t", "1");
+    say(a, "COMMIT", "done");
+    say(a, "SELECT n FROM t", "2");
+}
+
+/// `dbkv::weight` is at least what the lists of a transaction take, and the limit is reached exactly there.
+#[test]
+fn what_a_transaction_keeps_is_limited() {
+    use dbkv::weight::{CELL, HEAD};
+    use std::mem::size_of;
+    assert!(size_of::<Value>() <= CELL && size_of::<Vec<Value>>() <= CELL && size_of::<Vec<u8>>() <= CELL);
+    // four times: a list that grows by doubling holds the old and the new one while it does
+    assert!(4 * size_of::<dbkv::again::Again>() <= HEAD);
+
+    let mut db = Sql::create(Sim(Machine::new(301, 7)), 100).unwrap_or_else(|e| panic!("{e:?}"));
+    let (a, b) = (db.connect(), db.connect());
+    assert_eq!(ask(&mut db, a, "CREATE TABLE t (id INT PRIMARY KEY, v TEXT)"), "done");
+    assert_eq!(ask(&mut db, a, "INSERT INTO t VALUES (1, 'one'), (2, 'three')"), "2");
+    let text = "SELECT id, v FROM t";
+    // the text, no parameters, two names, two rows of an integer and a string
+    let one = HEAD + text.len() + CELL + (CELL + 2) + (CELL + 1) + 2 * 3 * CELL + 3 + 5;
+    for (limit, last) in [(3 * one, "1,one;2,three"), (3 * one - 1, "limit")] {
+        assert!(db.set_limit(a, limit));
+        assert_eq!(ask(&mut db, a, "BEGIN"), "done");
+        assert_eq!(ask(&mut db, a, text), "1,one;2,three");
+        assert_eq!(ask(&mut db, a, text), "1,one;2,three");
+        // not below what is kept already
+        assert!(!db.set_limit(a, 2 * one - 1));
+        assert_eq!(ask(&mut db, a, text), last);
+        if last == "limit" {
+            assert_eq!(ask(&mut db, a, text), "rolled back");
+        }
+        assert_eq!(ask(&mut db, a, "ROLLBACK"), "done");
+        // nothing is kept outside a transaction, and each connection has its own limit
+        assert!(db.set_limit(a, 0));
+        assert_eq!(ask(&mut db, a, text), "1,one;2,three");
+        assert_eq!(ask(&mut db, b, "BEGIN"), "done");
+        for _ in 0..9 {
+            assert_eq!(ask(&mut db, b, text), "1,one;2,three");
+        }
+        assert_eq!(ask(&mut db, b, "COMMIT"), "done");
+    }
+    assert!(!db.set_limit(2, 1000));
 }
 
 #[test]

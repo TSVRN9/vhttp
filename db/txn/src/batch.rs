@@ -462,4 +462,110 @@ proof fn lemma_put(s0: Seq<WriteV>, s1: Seq<WriteV>, k: Bytes, v: Option<Bytes>,
     assert(a =~= b);
 }
 
+// ---- two lists of old values as one ----
+
+/// `a` and `b` as one: where both have a key, `a` has the say.
+pub open spec fn is_fold(u: Writes, a: Writes, b: Writes) -> bool {
+    forall|k: Bytes| #![trigger u.dom().contains(k)]
+        (u.dom().contains(k) <==> a.dom().contains(k) || b.dom().contains(k)) && (u.dom().contains(k) ==> u[k] == (
+        if a.dom().contains(k) {
+            a[k]
+        } else {
+            b[k]
+        }))
+}
+
+/// The shorter one is put into the longer one, so an entry moves only into a list of at least twice the length it was in.
+pub fn fold(a: Batch, b: Batch) -> (u: Batch)
+    requires
+        a.inv(),
+        b.inv(),
+    ensures
+        u.inv(),
+        is_fold(u@, a@, b@),
+{
+    if a.ents.len() <= b.ents.len() {
+        let ghost e = a.ents@;
+        let ghost n = e.len();
+        let mut xs = a.ents.into_vec();
+        let mut u = b;
+        proof {
+            lemma_set_of(e);
+        }
+        while xs.len() > 0
+            invariant
+                u.inv(),
+                a@ == set_of(e),
+                n == e.len(),
+                xs@.len() <= n,
+                xs@ == e.take(xs@.len() as int),
+                forall|i: int| 0 <= i < n ==> a@.dom().contains(#[trigger] e[i].0@) && a@[e[i].0@] == val_view(e[i].1),
+                forall|k: Bytes| #![trigger u@.dom().contains(k)]
+                    (u@.dom().contains(k) <==> b@.dom().contains(k) || exists|i: int| xs@.len() <= i < n && #[trigger] e[i].0@ == k)
+                        && ((exists|i: int| xs@.len() <= i < n && #[trigger] e[i].0@ == k) ==> u@[k] == a@[k]) && (!(exists|
+                        i: int,
+                    |
+                        xs@.len() <= i < n && #[trigger] e[i].0@ == k) ==> u@[k] == b@[k]),
+            decreases xs@.len(),
+        {
+            let ghost u0 = u@;
+            let ghost m = xs@.len() as int;
+            if let Some((k, v)) = xs.pop() {
+                assert(e[m - 1] == (k, v));
+                u.put(k, v);
+                proof {
+                    assert forall|x: Bytes| #![trigger u@.dom().contains(x)]
+                        (exists|i: int| m - 1 <= i < n && #[trigger] e[i].0@ == x) == (x == k@ || exists|i: int|
+                            m <= i < n && #[trigger] e[i].0@ == x) by {
+                        assert(e[m - 1].0@ == k@);
+                    }
+                    assert forall|x: Bytes| #[trigger] u@.dom().contains(x) == (x == k@ || u0.dom().contains(x)) by {}
+                }
+            }
+        }
+        u
+    } else {
+        let ghost e = b.ents@;
+        let ghost n = e.len();
+        let mut xs = b.ents.into_vec();
+        let mut u = a;
+        proof {
+            lemma_set_of(e);
+        }
+        while xs.len() > 0
+            invariant
+                u.inv(),
+                b@ == set_of(e),
+                n == e.len(),
+                xs@.len() <= n,
+                xs@ == e.take(xs@.len() as int),
+                forall|i: int| 0 <= i < n ==> b@.dom().contains(#[trigger] e[i].0@) && b@[e[i].0@] == val_view(e[i].1),
+                forall|k: Bytes| #![trigger u@.dom().contains(k)]
+                    (u@.dom().contains(k) <==> a@.dom().contains(k) || exists|i: int| xs@.len() <= i < n && #[trigger] e[i].0@ == k)
+                        && (a@.dom().contains(k) ==> u@[k] == a@[k]) && (!a@.dom().contains(k) && u@.dom().contains(k) ==> u@[k]
+                        == b@[k]),
+            decreases xs@.len(),
+        {
+            let ghost u0 = u@;
+            let ghost m = xs@.len() as int;
+            if let Some((k, v)) = xs.pop() {
+                assert(e[m - 1] == (k, v));
+                let new = u.find(&k).is_none();
+                if new {
+                    u.put(k, v);
+                }
+                proof {
+                    assert forall|x: Bytes| #![trigger u@.dom().contains(x)]
+                        (exists|i: int| m - 1 <= i < n && #[trigger] e[i].0@ == x) == (x == k@ || exists|i: int|
+                            m <= i < n && #[trigger] e[i].0@ == x) by {
+                        assert(e[m - 1].0@ == k@);
+                    }
+                    assert forall|x: Bytes| #[trigger] u@.dom().contains(x) == (x == k@ || u0.dom().contains(x)) by {}
+                }
+            }
+        }
+        u
+    }
+}
+
 } // verus!
