@@ -74,6 +74,26 @@ fn same_instr(a: Instr, b: Instr) -> (r: bool)
 
 // ---- the bytes ----
 
+proof fn lemma_at(x: u64, y: u64, l: u64)
+    requires l < 16, (l + x) % 0x1_0000_0000_0000_0000 == (l + y) % 0x1_0000_0000_0000_0000,
+    ensures x == y,
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_inj(i: Instr, j: Instr, l: u64)
+    requires l < 16, abs_target(i, l) == abs_target(j, l),
+    ensures i == j,
+{
+    match (i, j) {
+        (Instr::Call { t: Target::Direct(x) }, Instr::Call { t: Target::Direct(y) }) => lemma_at(x, y, l),
+        (Instr::Jmp { t: Target::Direct(x) }, Instr::Jmp { t: Target::Direct(y) }) => lemma_at(x, y, l),
+        (Instr::Jcc { c, t: x }, Instr::Jcc { c: d, t: y }) => lemma_at(x, y, l),
+        _ => {},
+    }
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_undo(bs: Seq<u8>, i0: Instr, l: nat)
     requires dec(bs, 0) == Some((abs_target(i0, l as u64), l)),
     ensures dec0(bs) == Some((i0, l)),
@@ -81,6 +101,8 @@ proof fn lemma_undo(bs: Seq<u8>, i0: Instr, l: nat)
     hide(prefixes);
     hide(dec_fam);
     hide(fam);
+    hide(abs_target);
+    lemma_inj(dec0(bs)->Some_0.0, i0, l as u64);
 }
 
 fn lea_x(t: &Boot, o: u64, r: Gpr, a: u64) -> (i: Instr)
