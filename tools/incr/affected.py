@@ -183,6 +183,13 @@ def module(p):
     return m[1], '-' if n in ('lib', '') else n
 
 
+def inner(t, m):
+    """the modules written inside file module M: `mod x { .. }`, tests apart"""
+    a = (tuple(t[i:i + 3]) for i in range(len(t)) if t[i] == 'mod' and t[i + 2:i + 3] == ['{'] and
+         'test' not in t[max(0, i - 7):i])
+    return {x[1] if m == '-' else m + '::' + x[1] for x in a}
+
+
 def main():
     every = sys.argv[1] == '-w'
     root, base = sys.argv[1 + every:]
@@ -259,10 +266,14 @@ def main():
         for n, w in changed.items():
             print('#', n, '<-', w)
     size = collections.Counter(module(p)[0] for p in text)
+    for p, t in text.items():
+        c, m = module(p)
+        if m in out[c]:
+            out[c] |= inner(t, m)
 
     def depth(c):
         return 1 + max((depth(x) for x in deps.get(c, ())), default=0)
-    for c in sorted((set(out) | whole) & set(size) - {'os'}, key=lambda c: (depth(c), c)):  # os: no proofs
+    for c in sorted(({c for c in out if out[c]} | whole) & set(size) - {'os'}, key=lambda c: (depth(c), c)):  # os: no proofs
         print(c, 'all' if every or c in whole or 5 * len(out[c]) > 2 * size[c] else ' '.join(sorted(out[c])))
 
 
