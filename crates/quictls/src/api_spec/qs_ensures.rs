@@ -442,8 +442,8 @@ pub open spec fn qs_ensures_feed(old: SpecQuicServer, new: SpecQuicServer, l: Le
             <= MAX_CRYPTO_BUFFER + max ==> new.v_conn_spec().v_crypto_held(level_kind(l)) <= MAX_CRYPTO_BUFFER
     &&& ok && old.v_conn_spec().v_phase_spec() is Open ==> new.v_conn_spec().v_phase_spec() is Open
     // Acceptance (P7 at `feed`): a stop only for a refusal `feed_allowed_err` names, on the witness: the server
-    // after the read and the bytes read. That they are the level's next CRYPTO bytes is the transcript relation
-    // (QT-7, the interface's named gap).
+    // after the read and the bytes read. They join TLS's record, which `QuicServerApi::lemma_wf` says holds the
+    // level's CRYPTO bytes in order (`v_tls_fed`).
     &&& !ok && old.v_conn_spec().v_phase_spec() is Open ==> new.v_conn_spec().v_phase_spec() is Closing
             && (new.v_conn_spec().v_close_spec() matches Some((false, code, why)) && why == Seq::<u8>::empty()
             && allowed_qs_feed_err(w, new.tls.hs, old.tls.cfg, old.tls.tp, l, wb, r.tls, code))

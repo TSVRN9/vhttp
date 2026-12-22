@@ -1055,6 +1055,8 @@ impl Connection {
             crate::api_spec::conn_step::frame_poll_transmit(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): the paths kept, and a datagram only on one of them.
             conn_paths_kept(old(self).view_spec(), final(self).view_spec()),
+            // RFC 9001 §4.9: a send neither ends the handshake nor processes a packet.
+            crate::api_spec::crypto_log::hs_same(old(self).view_spec(), final(self).view_spec()),
             conn_sent_held(old(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
     {
         // QC6CUT5-R4: a probe owed has its record slots before the datagram is built.

@@ -21,8 +21,10 @@ the client's transport parameters, the random bytes drawn for the flight, and th
 - out: each sent message, parsed by the RFC's grammar, has the content the RFC asks for;
 - the transcript is the wire bytes in order (`message_hash` for ClientHello1), and the secrets, CertificateVerify and Finished are over it.
 
-`TlsApi::lemma_wf` ensures it for every handshake at every moment; `QuicServerApi::lemma_wf` re-exports it, with the received bytes tied to the
-connection's CRYPTO streams.
+`TlsApi::lemma_wf` ensures it for every handshake at every moment; `QuicServerApi::lemma_wf` re-exports it and ties the record to the wire both
+ways: `v_tls_fed` (received: the CRYPTO bytes that arrived), `v_tls_sent` (every CRYPTO frame ever sent), `v_tls_going` (an open connection has
+no alert, no unread byte and the whole flight). `theorem_run_rfc8446` states clause C over any run of calls, for the master theorem's fold.
+`docs/rfc8446-server.md` goes through every MUST of RFC 8446, and of RFC 9001 §4 and §8, and says where it is met or why it binds nothing.
 
 ## Work
 
@@ -33,8 +35,9 @@ connection's CRYPTO streams.
 | 3 | grammars of the sent messages, and that ours parse to the required content | grammars and round trips done (`rfc8446_sent.rs`) |
 | 4 | `SpecHsWire`, `rfc8446_server`, its invariant over `spec_on_crypto` | done (`rfc8446.rs`, `rfc8446_inv.rs`) |
 | 5 | the ghost record beside `ServerHandshake`; `tls_step`, `lemma_wf`; `QuicServerApi::lemma_wf` re-exports it | done (`recorded.rs`) |
-| 6 | quictls: received bytes are the CRYPTO streams' prefixes; no open connection has bytes TLS left unread | open |
-| 7 | every server MUST of RFC 8446, and of RFC 9001 §4 and §8 for TLS: follows from the statement, or why it does not bind | open |
+| 6 | quictls: received bytes are the CRYPTO streams' prefixes; no open connection has bytes TLS left unread; the packet keys are the record's secrets (`qs_slots_ok`) | done (`qsg/rx.rs`, `qsg/kp.rs`) |
+| 6b | the bytes TLS sent are those QUIC sends: no `Send` is dropped while the connection is open, and every CRYPTO frame carries them | done (`qsg/out.rs`; quic: `spaces_kept`, `open_kinds.rs`) |
+| 7 | every server MUST of RFC 8446, and of RFC 9001 §4 and §8 for TLS: follows from the statement, or why it does not bind | done (`docs/rfc8446-server.md`) |
 
 ## Decisions
 
@@ -43,4 +46,10 @@ connection's CRYPTO streams.
 - Bytes left at Initial or Handshake after its last message, in the call that ends the level, stay unread in TLS; QUIC closes on them
   (RFC 9001 §4.1.3). The statement names them, and piece 6 shows that no open connection has any.
 - Received bytes are named by level, not by call, so the statement does not depend on how the stream was cut.
+- `v_tls_sent` is over the log of datagrams, not over the send buffer, so nothing in quic between the buffer and the packet is trusted.
+- After an alert the record holds the bytes up to the call that raised it, that one included (`tls_heard`).
+- quinn, quiche and ngtcp2 leave TLS to a library, so rustls (0.23.45, read) is the one compared. It checks each message against its own state
+  and states no list of what a server must refuse, so there was no form to copy. After a HelloRetryRequest it checks that the second ClientHello
+  gives the same suite (`server/hs.rs:481`) and has the share asked for (`server/tls13.rs:234`); we compare all that RFC 8446 §4.1.2 does not
+  except. A handshake message cut by a key change is an error in both (`check_aligned_handshake`; here `rfc_levels_read`).
 - The record is a ghost field of a wrapper, `recorded::TlsServer`, which is the `TlsApi` implementation: the machine itself knows nothing of it.

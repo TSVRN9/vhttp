@@ -279,6 +279,8 @@ impl SpecConn {
     pub closed spec fn v_crypto_kept_bg(&self, o: SpecConn, skip: Option<PacketKind>, g: nat) -> bool {
         &&& self.v_crypto_recv_kept(o, skip, g)
         &&& self.v_tls_left_spec() >= o.v_tls_left_spec()
+        // Only `crypto_write` moves what TLS wrote.
+        &&& self.v_tls_out() == o.v_tls_out()
     }
 
     /// The frame of `crypto_kept_base`, but level `skip`'s read offset may move (`crypto_read`):
@@ -362,6 +364,7 @@ impl SpecConn {
         &&& self.live.complete == o.live.complete
         &&& self.hs.hs_dl == o.hs.hs_dl
         &&& self.crypto.tls_left == o.crypto.tls_left
+        &&& self.tls_out == o.tls_out
         &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
         &&& self.live.live_i == o.live.live_i
         &&& self.live.live_h == o.live.live_h

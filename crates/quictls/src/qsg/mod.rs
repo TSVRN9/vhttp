@@ -42,6 +42,9 @@ pub mod keychg;
 pub mod keys;
 pub mod kp;
 pub mod ops;
+/// The bytes TLS sent are the bytes QUIC was given.
+#[cfg(verus_keep_ghost)]
+pub mod out;
 /// N7 (COORD-R3).
 pub mod paths;
 pub mod pipe;
@@ -154,6 +157,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             // Clause C (`TlsApi::lemma_wf`).
             tls::rfc8446::rfc8446_server(self.view().tls.cfg, self.view().tls.tp, self.view().tls.wire),
             v_tls_fed(self.view()),
+            v_tls_sent(self.view()),
             self.view().v_conn_spec().v_phase_spec() is Open ==> v_tls_going(self.view()),
     {
         self.s.lemma_wf();
@@ -164,6 +168,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.tls.lemma_wf();
         reveal(rx::qsg_rx_ok);
         reveal(inv::qsg_known_ok);
+        out::lemma_out_wf(self.view());
         lemma_qs_mem_parts();
         if crate::qsg::tls_tp::tp_open(self.tls.view().hs) {
             // No streams yet, so the parser's bytes are in their share.

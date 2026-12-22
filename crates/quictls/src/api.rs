@@ -1,14 +1,15 @@
 //! `QuicServerApi` (SC-1b, design §7.1, §9.3): one QUIC+TLS+HTTP/3 connection's frozen contract, today's
 //! `quictls::server::QuicServer`, to be implemented as `QuicServerG<C: ConnApi, T: TlsApi, H: H3Api, S: H3ServerApi>`
-//! (fills QT-*), which reaches the connection and h3 only through `S`. It is stated over the view `SpecQuicServer`
+//! which reaches the connection and h3 only through `S`. It is stated over the view `SpecQuicServer`
 //! (api_spec/qs_view.rs). Each method ensures its step relation: Task 19's (`accepted_ok`, `receive_step`,
 //! `transmit_step`, `timeout_step`, `pump_step`, `respond_step`, api_spec/qs_step.rs), or, for the calls Task 19 left
 //! without one, `qs_poll_cids_step`, `qs_reset_step` and `qs_retire_step` below, each today's ensures with its
 //! composition through `H3ServerApi` and its frame. Events come back by move.
 //!
-//! Named fills, not stated here (S19's split; each a strengthening §7.5 allows): `accepted_ok`'s Retry clauses
-//! (§9.11, SH-9/QT; `accept` takes no `RetryInfo` until that type exists), the TLS transcript relation inside
-//! `receive_step` and `pump_step` (QT-*).
+//! Named fill, not stated here (S19's split; a strengthening §7.5 allows): `accepted_ok`'s Retry clauses (§9.11, SH-9/QT;
+//! `accept` takes no `RetryInfo` until that type exists). TLS's transcript is stated: its steps are `tls_fed_by` in
+//! `accepted_ok`, `receive_step` and `pump_step`, and `lemma_wf` ties its record to the CRYPTO bytes both ways
+//! (`rfc8446_server`, `v_tls_fed`, `v_tls_sent`; docs/rfc8446-server.md).
 //!
 //! The satisfiability witnesses (§7.3) are relative to the connection's, as `H3ServerApi`'s are: each `sat_qs_*`
 //! takes as premises the connection-level facts `ConnApi`'s witness (Task 20) supplies.
@@ -253,7 +254,10 @@ pub trait QuicServerApi<'a>: Sized {
             tls::rfc8446::rfc8446_server(self.view().tls.cfg, self.view().tls.tp, self.view().tls.wire),
             // And the bytes received there are the CRYPTO bytes that arrived, each level's from its first on.
             v_tls_fed(self.view()),
-            // While the connection is open TLS has sent no alert, and every level it left was read to its end.
+            // And the bytes sent there are the CRYPTO bytes of every datagram sent, at their own level.
+            v_tls_sent(self.view()),
+            // While the connection is open TLS has sent no alert, every level it left was read to its end, and the
+            // connection took every byte TLS sent.
             self.view().v_conn_spec().v_phase_spec() is Open ==> v_tls_going(self.view()),
     ;
 

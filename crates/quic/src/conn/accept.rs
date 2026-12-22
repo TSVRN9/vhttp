@@ -41,6 +41,7 @@ impl Connection {
                 > MAX_CID_LEN || !local_tp_ok(local_tp@)),
             r matches Some(c) ==> c.wf() && c.out_log() == Seq::<SpecOutDatagram>::empty(),
             r matches Some(c) ==> c.settled(),
+            crate::api_spec::crypto_log::hs_fresh(match r { Some(c) => Some(c.view_spec()), None => None }),
             r matches Some(c) ==> c.tls_left_spec() == CRYPTO_SEND_CAP,
             r matches Some(c) ==> c.hs_dl_spec() == hs_deadline(now) && !c.live(PacketKind::OneRtt),
             r matches Some(c) ==> c.paths.ids() == seq![path],
@@ -239,6 +240,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 2 + crate::api::cost::x_rec_new(),
             // N7 (COORD-R3): the first path only.
             conn_accept_paths(match r { Some(c) => Some(c.view_spec()), None => None }, path),
+            crate::api_spec::crypto_log::hs_fresh(match r { Some(c) => Some(c.view_spec()), None => None }),
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
     {
         let r = Self::accept_body(first, datagram_len, path, now, rand, local_tp, Tracked(bud));

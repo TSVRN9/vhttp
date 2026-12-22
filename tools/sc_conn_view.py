@@ -292,6 +292,13 @@ PATHS_STEP = {
     'on_timeout': ['conn_paths_kept(old, new)'],
     'poll_transmit': ['conn_paths_kept(old, new)', 'conn_sent_held(old, r)'],
 }
+# RFC 9001 §4.9 (api_spec/crypto_log.rs): which ops end the handshake or process a Handshake packet, so that the CRYPTO
+# bytes TLS writes find their space live. Every other op's frame keeps `live.complete` and `recv_h`.
+HS_STEP = {
+    'accept': ['crate::api_spec::crypto_log::hs_fresh(r)'],
+    'on_datagram': ['crate::api_spec::crypto_log::hs_moved_by(old, new, packets)'],
+    'poll_transmit': ['crate::api_spec::crypto_log::hs_same(old, new)'],
+}
 # Phase 9b P4 (rule 6): a datagram sent while Closing carries the recorded close (api_spec/p9c.rs), which the CRYPTO ops
 # keep (conn/stream_count.rs; the other ops' `conn_no_revival` or frame says so).
 CLOSE_STEP = {
@@ -378,6 +385,9 @@ def step_of(name, text, frames):
     if op in PATHS_STEP:
         kept.append('    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).\n' +
                     '\n'.join('    &&& ' + c for c in PATHS_STEP[op]))
+    if op in HS_STEP:
+        kept.append('    // RFC 9001 §4.9: the handshake\'s spaces (api_spec/crypto_log.rs).\n' +
+                    '\n'.join('    &&& ' + c for c in HS_STEP[op]))
     if op in CLOSE_STEP:
         kept.append('    // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).\n' +
                     '\n'.join('    &&& ' + c for c in CLOSE_STEP[op]))
@@ -732,7 +742,7 @@ def step_lemmas(d, step_text, frames, names):
         if op in frames:
             req.append('        frame_%s(old.view_spec(), new.view_spec()),' % op)
         sub = {vn: a for (vn, _), a in zip(vps, args)}
-        for c in STREAMS_STEP.get(op, []) + REC_STEP.get(op, []) + PATHS_STEP.get(op, []) + \
+        for c in STREAMS_STEP.get(op, []) + REC_STEP.get(op, []) + PATHS_STEP.get(op, []) + HS_STEP.get(op, []) + \
                 CLOSE_STEP.get(op, []) + CIDS_STEP.get(op, []):
             req.append('        %s,' % re.sub(r'\b(%s)\b' % '|'.join(map(re.escape, sub)), lambda m: sub[m.group(1)], c))
         o += ['/// `%s`\'s ensures over the views is `conn_step_%s`.' % (n, op), '#[verifier::spinoff_prover]',
@@ -870,7 +880,7 @@ def main():
     # the step relations and their frames
     fns = exec_fns(lines)
     ops = sorted(n[:-len('_ensures')] for n in d if n.endswith('_ensures'))
-    for op in list(STREAMS_STEP) + list(REC_STEP) + list(PATHS_STEP) + list(CLOSE_STEP) + list(CIDS_STEP) + \
+    for op in list(STREAMS_STEP) + list(REC_STEP) + list(PATHS_STEP) + list(HS_STEP) + list(CLOSE_STEP) + list(CIDS_STEP) + \
             list(FRAME_WRITES):
         if op not in ops:
             sys.exit('sc_conn_view: STREAMS_STEP names %s, which has no Connection::%s_ensures' % (op, op))

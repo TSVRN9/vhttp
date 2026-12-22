@@ -243,6 +243,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
             !(l is OneRtt),
+            // The bytes are TLS's next at `l`, whose level is live, so none is dropped (out.rs).
+            old(self).view().h3s.conn.v_phase_spec() is Open && old(self).view().h3s.conn.v_live(level_kind(l)),
+            super::out::out_prefix(
+                old(self).view().h3s.conn.v_tls_out().wrote(level_kind(l), data@),
+                super::out::out_of(old(self).view().tls.wire),
+            ),
             // The connection has room for these bytes and what TLS may still send.
             data@.len() + tls::send_bound::send_pot(old(self).view().tls.hs.phase)
                 <= old(self).view().h3s.conn.v_tls_left_spec(),
@@ -274,6 +280,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ),
             final(self).view().h3s.conn.v_hs_known_same(old(self).view().h3s.conn),
             final(self).view().h3s.conn.v_phase_spec() == old(self).view().h3s.conn.v_phase_spec(),
+            quiet_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
             // RFC 9001 §4.9: to `l`'s stream and no other, whole while the connection is open and the level live, else not at all.
             final(self).view().h3s.conn.v_tls_out() == if old(self).view().h3s.conn.v_phase_spec() is Open
                 && old(self).view().h3s.conn.v_live(level_kind(l)) {
@@ -293,6 +300,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
             lemma_fed_kept_sent(self.view().h3s.conn, v0.h3s.conn);
+            reveal(super::out::qsg_out_ok);
             lemma_batch_sent(v0, self.view());
         }
     }
@@ -333,6 +341,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ok ==> final(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial)
                 == old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial),
             ok == (final(self).view().h3s.conn.v_phase_spec() is Open),
+            final(self).view().h3s.conn.v_tls_out() == old(self).view().h3s.conn.v_tls_out(),
+            quiet_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
             // Nothing written, no level discarded.
             ok ==> final(self).view().h3s.conn.live == old(self).view().h3s.conn.live
                 && final(self).view().h3s.conn.crypto == old(self).view().h3s.conn.crypto,
@@ -363,6 +373,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 self.shut(TRANSPORT_PARAMETER_ERROR, now, Tracked(b));
                 proof {
                     lemma_kept_base_of(self.view().h3s.conn, c0);
+                    lemma_kept_elim(self.view().h3s.conn, c0);
                 }
                 false
             },
@@ -376,6 +387,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 proof {
                     let c = self.view().h3s.conn;
                     lemma_fed_kept_base(c, c0);
+                    lemma_base_elim(c, c0);
                     lemma_batch_kept_base(v0, self.view());
                 }
                 matches!(ph, Phase::Open)

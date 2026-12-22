@@ -9,6 +9,8 @@ use crate::datagram::SpecOutDatagram;
 use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use crate::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use crate::datagram::SpecPlain;
 use vstd::prelude::*;
 
 verus! {
@@ -83,6 +85,45 @@ pub open spec fn initial_ended(v: SpecConn) -> bool {
     v.spaces.recv_h.received_pns() == Set::<u64>::empty() || !v.live.live_i
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.9
+//# An endpoint cannot discard keys for a given encryption level unless
+//# it has received all the cryptographic handshake messages from its
+//# peer at that encryption level and its peer has done the same.
+/// Nothing else ends a space: an open connection whose handshake is not complete has its Handshake space, and its Initial
+/// space until a Handshake packet was processed. So TLS's flight is never handed to a level that is gone.
+pub open spec fn spaces_kept(v: SpecConn) -> bool {
+    v.lc.lc.phase_spec() is Open && !v.live.complete ==> v.live.live_h && (v.live.live_i || v.spaces.recv_h.received_pns()
+        != Set::<u64>::empty())
+}
+
+/// The handshake is where it was in `old`: not newly complete, and no Handshake packet processed since. Said of an open
+/// connection only: a closed one sends no CRYPTO.
+pub open spec fn hs_same(old: SpecConn, new: SpecConn) -> bool {
+    new.lc.lc.phase_spec() is Open ==> {
+        &&& new.live.complete == old.live.complete
+        &&& new.spaces.recv_h.received_pns() == old.spaces.recv_h.received_pns()
+    }
+}
+
+/// `hs_same` but for a Handshake packet among `packets`: without one, none is newly processed.
+pub open spec fn hs_moved_by(old: SpecConn, new: SpecConn, packets: Seq<SpecPlain>) -> bool {
+    new.lc.lc.phase_spec() is Open ==> {
+        &&& new.live.complete == old.live.complete
+        &&& (forall|i: int| 0 <= i < packets.len() ==> !((#[trigger] packets[i]).kind is Handshake)) ==> new.spaces.recv_h.received_pns().subset_of(
+            old.spaces.recv_h.received_pns(),
+        )
+    }
+}
+
+/// A connection just accepted: TLS wrote nothing yet, and no Handshake packet was processed.
+pub open spec fn hs_fresh(r: Option<SpecConn>) -> bool {
+    r matches Some(c) ==> {
+        &&& c.tls_out == SpecTlsOut::none()
+        &&& !c.live.complete
+        &&& c.spaces.recv_h.received_pns() == Set::<u64>::empty()
+    }
+}
+
 /// `w` grew at one level by `data`: what was sent before is still what TLS wrote.
 pub proof fn lemma_log_wrote(log: Seq<SpecOutDatagram>, w: SpecTlsOut, k: PacketKind, data: Seq<u8>)
     requires
@@ -109,6 +150,23 @@ pub proof fn lemma_log_wrote(log: Seq<SpecOutDatagram>, w: SpecTlsOut, k: Packet
             }
         }
     }
+}
+
+/// What was sent out of `w` is out of any `z` that `w` begins, level by level.
+pub proof fn lemma_log_prefix(log: Seq<SpecOutDatagram>, w: SpecTlsOut, z: SpecTlsOut)
+    requires
+        log_crypto(log, w),
+        w.i.is_prefix_of(z.i),
+        w.h.is_prefix_of(z.h),
+    ensures
+        log_crypto(log, z),
+{
+    let zi = z.i.skip(w.i.len() as int);
+    let zh = z.h.skip(w.h.len() as int);
+    lemma_log_wrote(log, w, PacketKind::Initial, zi);
+    lemma_log_wrote(log, w.wrote(PacketKind::Initial, zi), PacketKind::Handshake, zh);
+    assert(w.i + zi =~= z.i);
+    assert(w.h + zh =~= z.h);
 }
 
 /// `d` joins the log.

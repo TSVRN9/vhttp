@@ -1,0 +1,292 @@
+//! The bytes TLS's record says were sent (`SpecHsWire::tx_i`, `tx_h`, which RFC 8446's statement `rfc8446_server` is
+//! about) are the bytes QUIC was given to send (`SpecConn::tls_out`, which `log_crypto` ties to every CRYPTO frame of
+//! every datagram ever sent). So the peer reads the flight RFC 8446 asks for, and no `Send` is dropped (RFC 9001 §4.1.3).
+use vstd::prelude::*;
+
+use super::hello::no_complete;
+use super::inv::hs_quiet;
+use crate::api_spec::qs_view::*;
+use crate::glue::level_kind;
+use quic::api::conn::conn_inv;
+use quic::api_spec::conn_view::SpecConn;
+use quic::api_spec::conn_vocab::unfold::*;
+use quic::api_spec::crypto_log::*;
+use quic::payload::PacketKind;
+use tls::api_spec::{tls_next, SpecTls};
+use tls::flight::{Level, SpecTlsEvent};
+use tls::rfc8446::*;
+use tls::server::spec_rank;
+
+verus! {
+
+/// `w`, then the `Send`s of `dv`, in order.
+pub open spec fn out_sent(w: SpecTlsOut, dv: Seq<SpecTlsEvent>) -> SpecTlsOut
+    decreases dv.len(),
+{
+    if dv.len() == 0 {
+        w
+    } else {
+        match dv.last() {
+            SpecTlsEvent::Send { level, data } => out_sent(w, dv.drop_last()).wrote(level_kind(level), data),
+            _ => out_sent(w, dv.drop_last()),
+        }
+    }
+}
+
+/// Each level of `a` begins `b`'s.
+pub open spec fn out_prefix(a: SpecTlsOut, b: SpecTlsOut) -> bool {
+    a.i.is_prefix_of(b.i) && a.h.is_prefix_of(b.h)
+}
+
+/// Whatever became of the connection, what it was given to send begins what TLS's record has: a close cuts the flight
+/// short, and nothing else is ever sent.
+#[verifier::opaque]
+pub open spec fn qsg_out_ok(c: SpecConn, w: SpecHsWire) -> bool {
+    out_prefix(c.v_tls_out(), out_of(w))
+}
+
+/// An open connection was given the whole of it. Until TLS leaves its ClientHello phases it gave no handshake secrets,
+/// so the connection processed no Handshake packet, and both handshake spaces are live for the flight to come.
+#[verifier::opaque]
+pub open spec fn qsg_out_open(c: SpecConn, t: SpecTls) -> bool {
+    &&& c.v_tls_out() == out_of(t.wire)
+    &&& spec_rank(t.hs.phase) > 1 ==> t.wire.hs is None && hs_quiet(c)
+}
+
+/// `dv` has a `Send`.
+pub open spec fn has_send(dv: Seq<SpecTlsEvent>) -> bool {
+    exists|k: int| 0 <= k < dv.len() && #[trigger] dv[k] is Send
+}
+
+/// Of the batch `dv` that took TLS to `t`, on the connection `c` still as it was: its `Send`s are what `c` lacks of TLS's
+/// record, and they come while both handshake spaces are live and stay so.
+#[verifier::opaque]
+pub open spec fn events_out(c: SpecConn, t: SpecTls, dv: Seq<SpecTlsEvent>) -> bool {
+    &&& out_sent(c.v_tls_out(), dv) == out_of(t.wire)
+    &&& has_send(dv) || spec_rank(t.hs.phase) > 1 ==> hs_quiet(c) && no_complete(dv, 0)
+    &&& spec_rank(t.hs.phase) > 1 ==> t.wire.hs is None
+}
+
+/// The batch `dv` from the connection `o`, applied up to index `i`: its `Send`s so far were all taken.
+#[verifier::opaque]
+pub open spec fn batch_out(c: SpecConn, o: SpecConn, dv: Seq<SpecTlsEvent>, i: int) -> bool {
+    &&& c.v_tls_out() == out_sent(o.v_tls_out(), dv.take(i))
+    &&& no_complete(dv, 0) && hs_quiet(o) ==> hs_quiet(c)
+}
+
+proof fn lemma_prefix_trans(a: SpecTlsOut, b: SpecTlsOut, c: SpecTlsOut)
+    requires
+        out_prefix(a, b),
+        out_prefix(b, c),
+    ensures
+        out_prefix(a, c),
+{
+    assert(a.i =~= c.i.take(a.i.len() as int));
+    assert(a.h =~= c.h.take(a.h.len() as int));
+}
+
+/// Sending only appends.
+proof fn lemma_sent_prefix(w: SpecTlsOut, dv: Seq<SpecTlsEvent>, i: int)
+    requires
+        0 <= i <= dv.len(),
+    ensures
+        out_prefix(out_sent(w, dv.take(i)), out_sent(w, dv)),
+    decreases dv.len(),
+{
+    if i == dv.len() {
+        assert(dv.take(i) =~= dv);
+    } else {
+        lemma_sent_prefix(w, dv.drop_last(), i);
+        assert(dv.drop_last().take(i) =~= dv.take(i));
+        lemma_prefix_trans(out_sent(w, dv.take(i)), out_sent(w, dv.drop_last()), out_sent(w, dv));
+    }
+}
+
+/// TLS's record over a batch is its `Send`s appended, and the handshake secrets come only as `Secrets`.
+pub proof fn lemma_wire_out(w: SpecHsWire, dv: Seq<SpecTlsEvent>)
+    ensures
+        out_of(wire_events(w, dv)) == out_sent(out_of(w), dv),
+        (forall|k: int| 0 <= k < dv.len() ==> !(#[trigger] dv[k] is Secrets)) ==> wire_events(w, dv).hs == w.hs,
+    decreases dv.len(),
+{
+    if dv.len() > 0 {
+        let p = dv.drop_last();
+        lemma_wire_out(w, p);
+        assert(forall|k: int| 0 <= k < p.len() ==> p[k] == dv[k]);
+        assert(dv.last() == dv[dv.len() - 1]);
+    }
+}
+
+/// The clauses `QuicServerApi::lemma_wf` states.
+pub proof fn lemma_out_wf(v: SpecQuicServer)
+    requires
+        conn_inv(v.h3s.conn),
+        qsg_out_ok(v.h3s.conn, v.tls.wire),
+        v.h3s.conn.v_phase_spec() is Open ==> qsg_out_open(v.h3s.conn, v.tls),
+    ensures
+        v_tls_sent(v),
+        v.h3s.conn.v_phase_spec() is Open ==> v.h3s.conn.v_tls_out() == out_of(v.tls.wire),
+{
+    let c = v.h3s.conn;
+    reveal(qsg_out_ok);
+    reveal(qsg_out_open);
+    lemma_unfold_v_tls_out(c);
+    lemma_unfold_v_out_log(c);
+    lemma_log_prefix(c.out_log, c.tls_out, out_of(v.tls.wire));
+}
+
+/// `qsg_out_ok` over a step that leaves what TLS wrote.
+pub proof fn lemma_out_kept(c: SpecConn, o: SpecConn, w: SpecHsWire)
+    requires
+        qsg_out_ok(o, w),
+        c.v_tls_out() == o.v_tls_out(),
+    ensures
+        qsg_out_ok(c, w),
+{
+    reveal(qsg_out_ok);
+}
+
+/// `qsg_out_open` over a step that leaves what TLS wrote and, before the flight, processes no Handshake packet.
+pub proof fn lemma_open_kept(c: SpecConn, o: SpecConn, t: SpecTls)
+    requires
+        qsg_out_open(o, t),
+        c.v_tls_out() == o.v_tls_out(),
+        spec_rank(t.hs.phase) > 1 ==> (hs_quiet(o) ==> hs_quiet(c)),
+    ensures
+        qsg_out_open(c, t),
+{
+    reveal(qsg_out_open);
+}
+
+/// Before the batch.
+pub proof fn lemma_batch_out_none(c: SpecConn, dv: Seq<SpecTlsEvent>)
+    ensures
+        batch_out(c, c, dv, 0),
+{
+    reveal(batch_out);
+}
+
+/// Every `Send` of the batch finds its level live, and carries TLS's next bytes.
+pub proof fn lemma_send_live(c: SpecConn, o: SpecConn, t: SpecTls, dv: Seq<SpecTlsEvent>, i: int, l: Level, data: Seq<u8>)
+    requires
+        0 <= i < dv.len(),
+        dv[i] == (SpecTlsEvent::Send { level: l, data }),
+        !(l is OneRtt),
+        events_out(o, t, dv),
+        batch_out(c, o, dv, i),
+        c.v_phase_spec() is Open,
+        spaces_kept(c),
+    ensures
+        c.v_live(level_kind(l)),
+        out_prefix(c.v_tls_out().wrote(level_kind(l), data), out_of(t.wire)),
+{
+    reveal(events_out);
+    reveal(batch_out);
+    assert(has_send(dv));
+    assert(dv.take(i + 1).drop_last() =~= dv.take(i));
+    assert(dv.take(i + 1).last() == dv[i]);
+    lemma_sent_prefix(o.v_tls_out(), dv, i + 1);
+    lemma_unfold_v_phase_spec(c);
+    lemma_unfold_v_live(c, level_kind(l));
+}
+
+/// Past the `Send` at `i`, which the connection `b` took.
+pub proof fn lemma_batch_out_send(c: SpecConn, b: SpecConn, o: SpecConn, dv: Seq<SpecTlsEvent>, i: int, l: Level, data: Seq<u8>)
+    requires
+        0 <= i < dv.len(),
+        dv[i] == (SpecTlsEvent::Send { level: l, data }),
+        batch_out(b, o, dv, i),
+        c.v_tls_out() == b.v_tls_out().wrote(level_kind(l), data),
+        hs_quiet(b) ==> hs_quiet(c),
+    ensures
+        batch_out(c, o, dv, i + 1),
+{
+    reveal(batch_out);
+    assert(dv.take(i + 1).drop_last() =~= dv.take(i));
+    assert(dv.take(i + 1).last() == dv[i]);
+}
+
+/// Past the event at `i`, no `Send`.
+pub proof fn lemma_batch_out_other(c: SpecConn, b: SpecConn, o: SpecConn, dv: Seq<SpecTlsEvent>, i: int)
+    requires
+        0 <= i < dv.len(),
+        !(dv[i] is Send),
+        batch_out(b, o, dv, i),
+        c.v_tls_out() == b.v_tls_out(),
+        dv[i] is Complete || (hs_quiet(b) ==> hs_quiet(c)),
+    ensures
+        batch_out(c, o, dv, i + 1),
+{
+    reveal(batch_out);
+    assert(dv.take(i + 1).drop_last() =~= dv.take(i));
+    assert(dv.take(i + 1).last() == dv[i]);
+}
+
+/// Partway through the batch, what the connection was given begins TLS's record.
+pub proof fn lemma_batch_out_ok(c: SpecConn, o: SpecConn, t: SpecTls, dv: Seq<SpecTlsEvent>, i: int)
+    requires
+        0 <= i <= dv.len(),
+        events_out(o, t, dv),
+        batch_out(c, o, dv, i),
+    ensures
+        qsg_out_ok(c, t.wire),
+{
+    reveal(events_out);
+    reveal(batch_out);
+    reveal(qsg_out_ok);
+    lemma_sent_prefix(o.v_tls_out(), dv, i);
+}
+
+/// The whole batch applied.
+pub proof fn lemma_batch_out_end(c: SpecConn, o: SpecConn, t: SpecTls, dv: Seq<SpecTlsEvent>)
+    requires
+        events_out(o, t, dv),
+        batch_out(c, o, dv, dv.len() as int),
+    ensures
+        qsg_out_open(c, t),
+{
+    reveal(events_out);
+    reveal(batch_out);
+    reveal(qsg_out_open);
+    assert(dv.take(dv.len() as int) =~= dv);
+}
+
+/// TLS called on `data`: its record gains the call's `Send`s, on a connection that has all of what went before.
+pub proof fn lemma_out_called(c: SpecConn, t0: SpecTls, l: Level, data: Seq<u8>, rand: Seq<u8>)
+    requires
+        qsg_out_open(c, t0),
+        !(t0.wire.out is Alert),
+    ensures
+        qsg_out_ok(c, tls_next(t0, l, data, rand).wire),
+        tls::server::spec_on_crypto(t0.cfg, t0.tp, t0.hs, l, data, rand).1 matches Ok(dv) ==> events_out(
+            c,
+            tls_next(t0, l, data, rand),
+            dv,
+        ),
+{
+    let (s2, r) = tls::server::spec_on_crypto(t0.cfg, t0.tp, t0.hs, l, data, rand);
+    let t = tls_next(t0, l, data, rand);
+    let w = wire_rx(t0.wire, l, data, rand);
+    reveal(qsg_out_ok);
+    reveal(qsg_out_open);
+    reveal(events_out);
+    if let Ok(dv) = r {
+        lemma_wire_out(w, dv);
+        assert(out_of(w) == out_of(t0.wire));
+        lemma_sent_prefix(c.v_tls_out(), dv, 0);
+        tls::server::theorem_event_discipline(t0.cfg, t0.tp, t0.hs, l, data, rand);
+        tls::server::theorem_new_data_level(t0.cfg, t0.tp, t0.hs, l, data, rand);
+        super::hello::lemma_hello_order(t0.cfg, t0.tp, t0.hs, l, data, rand);
+        if has_send(dv) {
+            let k = choose|k: int| 0 <= k < dv.len() && #[trigger] dv[k] is Send;
+            assert(tls::server::spec_send_of(dv[k]) is Some);
+        }
+        if spec_rank(s2.phase) > 1 {
+            assert forall|k: int| 0 <= k < dv.len() implies !(#[trigger] dv[k] is Secrets) by {
+                assert(!(tls::server::spec_secrets_of(dv[k]) is Some));
+            }
+        }
+    }
+}
+
+} // verus!

@@ -29,6 +29,10 @@ use tls::api_spec::SpecTls;
 use tls::flight::Level;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use tls::rfc8446::rfc_levels_read;
+use tls::rfc8446::SpecHsWire;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::crypto_log::log_crypto;
+use quic::api_spec::crypto_log::SpecTlsOut;
 
 verus! {
 
@@ -203,10 +207,24 @@ pub open spec fn v_tls_fed(v: SpecQuicServer) -> bool {
 //# provides keys for a higher encryption level, if there is data from
 //# a previous encryption level that TLS has not consumed, this MUST
 //# be treated as a connection error of type PROTOCOL_VIOLATION.
-/// TLS has not failed (RFC 9001 §4.8: an alert closes the connection), and no level it has left has a byte unread.
+/// TLS has not failed (RFC 9001 §4.8: an alert closes the connection), no level it has left has a byte unread, and the
+/// connection took every handshake byte TLS sent (what it still owes the peer it sends and resends, §4).
 pub open spec fn v_tls_going(v: SpecQuicServer) -> bool {
     &&& !(v.tls.wire.out is Alert)
     &&& rfc_levels_read(v.tls.wire)
+    &&& v.h3s.conn.v_tls_out() == out_of(v.tls.wire)
+}
+
+/// The bytes on TLS's record as sent, per level.
+pub open spec fn out_of(w: SpecHsWire) -> SpecTlsOut {
+    SpecTlsOut { i: w.tx_i, h: w.tx_h }
+}
+
+/// Every CRYPTO frame of every datagram the connection ever sent, first copy or retransmission, carries at its offset
+/// the bytes TLS's record holds as sent at the packet's own level: the peer reads the flight `rfc8446_server` speaks of,
+/// and nothing else (RFC 9001 §4, §4.9).
+pub open spec fn v_tls_sent(v: SpecQuicServer) -> bool {
+    log_crypto(v.h3s.conn.v_out_log(), out_of(v.tls.wire))
 }
 
 /// quictls's `loads_ok`, over the view.

@@ -315,6 +315,7 @@ pub proof fn lemma_unfold_v_crypto_kept_bg(this: SpecConn, o: SpecConn, skip: Op
         this.v_crypto_kept_bg(o, skip, g) == ({
             &&& this.v_crypto_recv_kept(o, skip, g)
             &&& this.v_tls_left_spec() >= o.v_tls_left_spec()
+            &&& this.v_tls_out() == o.v_tls_out()
         }),
 {
 }
@@ -420,6 +421,7 @@ pub proof fn lemma_unfold_v_crypto_same(this: SpecConn, o: SpecConn)
             &&& this.live.complete == o.live.complete
             &&& this.hs.hs_dl == o.hs.hs_dl
             &&& this.crypto.tls_left == o.crypto.tls_left
+            &&& this.tls_out == o.tls_out
             &&& this.hs.peer_tp is Some ==> o.hs.peer_tp is Some
             &&& this.live.live_i == o.live.live_i
             &&& this.live.live_h == o.live.live_h

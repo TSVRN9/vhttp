@@ -82,6 +82,7 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& sat_ctx(z.crypto.ctx_i)
     &&& sat_ctx(z.crypto.ctx_h)
     &&& z.spaces.recv_1.range_count() == 0
+    &&& z.spaces.recv_h.received_pns() == Set::<u64>::empty()
     &&& !z.live.live_i && !z.live.live_h && !z.live.complete
     &&& z.streams.streams is None
     &&& z.streams.dead is None
@@ -92,6 +93,7 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.cids.peer_cids.entries().len() == 1
     &&& z.cids.peer_cids.entries()[0].2 is None
     &&& z.out_log.len() == 0
+    &&& z.tls_out == crate::api_spec::crypto_log::SpecTlsOut::none()
     &&& z.polled.len() == 0
     // CONN-IF: no budgeted-chain recovery (`conn_rec_step`, `conn_has_backlog`'s recovery term).
     &&& z.rs is None
@@ -418,7 +420,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.spaces.recv_h.eliciting_since_ack() == 0
     &&& z.spaces.recv_1.eliciting_since_ack() == 0
     &&& z.spaces.recv_h.received_pns() == Set::<u64>::empty()
-    &&& z.live == SpecLive { live_i: true, live_h: false, complete: false }
+    &&& z.live == SpecLive { live_i: true, live_h: true, complete: false }
     &&& z.streams == SpecStreams { streams: None, dead: None, events: Seq::empty() }
     &&& z.cids.cid_updates.len() == 0
     &&& crate::conn::n9_empty(z)
@@ -426,6 +428,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.cids.peer_cids.entries().len() == 1
     &&& z.cids.peer_cids.entries()[0].2 is None
     &&& z.out_log.len() == 0
+    &&& z.tls_out == crate::api_spec::crypto_log::SpecTlsOut::none()
     &&& z.polled.len() == 0
     &&& z.rs == Some(rec_init(0))
     &&& server_tp_wf(w.tp@)
@@ -690,6 +693,8 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         crate::conn::n9_empty(z),
         z.out_log.len() == 0,
         z.spaces.recv_h.received_pns() == Set::<u64>::empty(),
+        // RFC 9001 §4.9: open and not complete, both handshake spaces are live.
+        z.lc.lc.phase_spec() is Open && !z.live.complete ==> z.live.live_i && z.live.live_h,
         z.paths.paths.ids().len() > 0,
         // RFC 9002 §7.7: one packet sent at most, so the allowance has room.
         z.rs matches Some(v) ==> !crate::api::recovery::burst_spent(v),

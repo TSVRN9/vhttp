@@ -409,9 +409,15 @@ pub open spec fn rfc_server_negotiate_abort(cfg: Seq<SpecCertChain>, f: SpecChFi
 //# -  Including a "cookie" extension if one was provided in the
 //# HelloRetryRequest.
 //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.2
+//# -  Updating the "pre_shared_key" extension if present by recomputing
+//# the "obfuscated_ticket_age" and binder values and (optionally)
+//# removing any PSKs which are incompatible with the server's
+//# indicated cipher suite.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.2
 //# -  Optionally adding, removing, or changing the length of the
 //# "padding" extension [RFC7685].
-/// §4.1.2's exceptions, by extension type: key_share, early_data, cookie, pre_shared_key and padding.
+/// §4.1.2's exceptions, by extension type: key_share (its rule is `rfc_after_secp256r1_hrr_share_abort`), early_data,
+/// cookie, pre_shared_key (we select none, so a stale binder is not ours to refuse) and padding.
 pub open spec fn rfc_ch2_exempt_ext(t: u16) -> bool {
     t == EXT_KEY_SHARE || t == EXT_EARLY_DATA || t == EXT_COOKIE || t == EXT_PRE_SHARED_KEY || t == EXT_PADDING
 }

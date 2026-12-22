@@ -219,6 +219,7 @@ pub open spec fn h3s_step_send_body(
     &&& new.v_conn_spec().hs.hs_dl == old.v_conn_spec().hs.hs_dl
     // The peer's transport parameters stay, and the stream table goes only when the connection leaves Open.
     &&& new.v_conn_spec().hs.peer_tp == old.v_conn_spec().hs.peer_tp
+    &&& crate::api_spec::crypto_log::hs_same(old.v_conn_spec(), new.v_conn_spec())
     &&& conn_no_revival(old.v_conn_spec(), new.v_conn_spec())
     &&& new.reset_ids == old.reset_ids
     // N7 (COORD-R3): the connection's paths kept.

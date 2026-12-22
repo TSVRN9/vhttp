@@ -61,6 +61,10 @@ use quic::header::initial_dcid;
 #[cfg(verus_keep_ghost)]
 use quic::pipeline::rx_keys;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::crypto_log::SpecTlsOut;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::open_kinds::lemma_open_datagram_kinds;
+#[cfg(verus_keep_ghost)]
 use quic::protect::rfc_open_datagram;
 #[cfg(verus_keep_ghost)]
 use quic::recv_stream::event_views;
@@ -101,6 +105,8 @@ pub proof fn lemma_accept_pipe(
         c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0,
         c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake)
             == 0,
+        c.v_tls_out() == SpecTlsOut::none(),
+        keys.len() == 3 && keys[1] is None && c.v_phase_spec() is Open ==> hs_quiet(c),
 {
     // The header and packet parses stay atoms: the lemmas below state what this proof uses of them.
     hide(rfc_open_datagram);
@@ -121,6 +127,11 @@ pub proof fn lemma_accept_pipe(
     lemma_kept_g_mono(c, c0, g, d.len());
     lemma_kept_g_elim(c, c0, d.len());
     super::rx::lemma_rx_kept_g(c, c0, d.len());
+    lemma_unfold_v_tls_out(c0);
+    if keys.len() == 3 && keys[1] is None {
+        lemma_open_datagram_kinds(d, ks, none3);
+        lemma_quiet_moved(c, c0, rx.packets, ks);
+    }
 }
 
 /// A fresh connection (no backlog, no event) holds and loads no CRYPTO byte and no event byte.
@@ -162,6 +173,8 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
         v.h3s.conn.v_tls_left_spec() >= quic::send_stream::CRYPTO_SEND_CAP,
         v.tls.hs.phase is Start,
         v.tls.wire == tls::rfc8446::wire_start(),
+        v.h3s.conn.v_tls_out() == SpecTlsOut::none(),
+        v.h3s.conn.v_phase_spec() is Open ==> hs_quiet(v.h3s.conn),
         v.h3s.conn.v_phase_spec() is Open ==> v.h3s.conn.v_crypto_base_spec(PacketKind::OneRtt) == 0,
         v.h3s.conn.v_phase_spec() is Open && v.h3s.conn.v_live(PacketKind::Initial) ==> v.h3s.conn.v_crypto_base_spec(
             PacketKind::Initial,
@@ -179,6 +192,8 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
     reveal(qsg_send_ok);
     reveal(qsg_known_ok);
     reveal(super::rx::qsg_rx_ok);
+    reveal(super::out::qsg_out_ok);
+    reveal(super::out::qsg_out_open);
 }
 
 /// `accept`'s charge past the connection: its parameters' getter and encoding, TLS's start, TLS's first step and
@@ -416,6 +431,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0,
             c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake)
                 == 0,
+            c.v_tls_out() == SpecTlsOut::none(),
+            c.v_phase_spec() is Open ==> hs_quiet(c),
             old(b).n() >= x_accept_run(d@.len() as nat),
         ensures
             res.0.wf(),

@@ -915,6 +915,7 @@ impl Connection {
             final(self).pend@ == pend_empty(),
             // The first Handshake packet still owes the Initial space's discard (`initial_done`).
             !(k is Handshake) || !old(self).live_i ==> final(self).settled(),
+            final(self).spaces_kept(),
             final(self).paths == old(self).paths,
             final(self).out_log() == old(self).out_log(),
             final(self).crypto_kept(*old(self)),
@@ -940,6 +941,9 @@ impl Connection {
             PacketKind::OneRtt => self.recv_1.on_packet_b(pn, eliciting, now, Tracked(bud)),
         }
         self.idle.on_packet_processed(now);
+        proof {
+            assert(k is Handshake ==> self.recv_h.received_pns().contains(pn));
+        }
     }
 
 }
@@ -980,6 +984,8 @@ impl Connection {
             crate::api_spec::conn_step::frame_on_datagram(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): at most the datagram's path added.
             conn_paths_within(old(self).view_spec(), final(self).view_spec(), path),
+            // RFC 9001 §4.9: a Handshake packet is processed only if the datagram has one.
+            crate::api_spec::crypto_log::hs_moved_by(old(self).view_spec(), final(self).view_spec(), crate::protect::plains_view(packets@)),
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), error_code(error), c)),
@@ -997,6 +1003,8 @@ impl Connection {
             Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@));
             lemma_rx_burst(o_rk.rs_view(), self.rs_view(), path, crate::protect::plains_view(packets@), self.now_spec(),
                 o_rk.peer_ack_tp_spec(), self.rx_rec_req(o_rk, path));
+            Connection::lemma_hs_moved(o_rk, *self, path, crate::protect::plains_view(packets@), self.now_spec(),
+                o_rk.peer_ack_tp_spec());
         }
         r_rk
     }
@@ -1717,6 +1725,9 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).pend@ == pend_empty(),
+            // §4.9.1: only a Handshake packet processed ends the Initial space of an open connection.
+            old(self).spaces_kept(),
+            old(self).recv(PacketKind::Handshake).received_pns() != Set::<u64>::empty(),
             old(bud).n() >= c_disc(),
         ensures
             // C8: no close here (docs/design/rfcq-verus.md).
@@ -1971,6 +1982,9 @@ impl Connection {
         match k {
             PacketKind::Handshake => {
                 // `live_i` too: the discard is owed however the path was validated (§4.9.1).
+                proof {
+                    assert(self.recv(k).received_pns() == s1.recv(k).received_pns() && s1.recv(k).received_pns().contains(pn));
+                }
                 if self.live_i || !matches!(self.paths.state(self.hs_path), PathState::Validated) {
                     self.validate_hs_path_b(Tracked(bud));
                     proof {

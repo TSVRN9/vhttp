@@ -745,6 +745,8 @@ impl Connection {
     pub closed spec fn crypto_kept_bg(&self, o: Connection, skip: Option<PacketKind>, g: nat) -> bool {
         &&& self.crypto_recv_kept(o, skip, g)
         &&& self.tls_left_spec() >= o.tls_left_spec()
+        // Only `crypto_write` moves what TLS wrote.
+        &&& self.tls_out() == o.tls_out()
     }
 
     /// The CRYPTO bytes TLS may still write.
@@ -808,6 +810,7 @@ impl Connection {
         &&& self.complete == o.complete
         &&& self.hs_dl == o.hs_dl
         &&& self.tls_left == o.tls_left
+        &&& self.tls_out == o.tls_out
         &&& self.peer_tp is Some ==> o.peer_tp is Some
         &&& self.live_i == o.live_i
         &&& self.live_h == o.live_h
@@ -1930,10 +1933,19 @@ impl Connection {
         &&& self.initial_done()
     }
 
-    /// RFC 9001 §4.9.1: a Handshake packet processed, the Initial space is not live. Not in `wf`: `after_frames_b` records
-    /// the first one just before it discards the space.
+    /// RFC 9001 §4.9.1: a Handshake packet processed, the Initial space is not live, and nothing but that packet or the
+    /// handshake's end takes a space from an open connection. Not in `wf`: `after_frames_b` records the first one just
+    /// before it discards the space, and `on_complete_b` discards both just before it is complete.
     closed spec fn initial_done(&self) -> bool {
-        self.recv_h.received_pns() == Set::<u64>::empty() || !self.live_i
+        &&& self.recv_h.received_pns() == Set::<u64>::empty() || !self.live_i
+        &&& self.spaces_kept()
+    }
+
+    /// An open connection whose handshake is not complete has its Handshake space, and its Initial space until a
+    /// Handshake packet was processed (RFC 9001 §4.9.1, §4.9.2).
+    closed spec fn spaces_kept(&self) -> bool {
+        self.lc.phase_spec() is Open && !self.complete ==> self.live_h && (self.live_i || self.recv_h.received_pns()
+            != Set::<u64>::empty())
     }
 
     // -------------------------------------------------------------------------

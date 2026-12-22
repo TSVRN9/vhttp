@@ -39,6 +39,23 @@ pub open spec fn tls_run(v: SpecTls, fs: Seq<SpecTlsFeed>) -> SpecTls
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6.2
+//# Whenever an implementation encounters a fatal error condition, it
+//# SHOULD send an appropriate fatal alert and MUST close the connection
+//# without sending or receiving any additional data.
+/// How many of the calls `fs` TLS heard: those up to its first alert, that one included; all of them without one.
+pub open spec fn tls_heard(v: SpecTls, fs: Seq<SpecTlsFeed>) -> nat
+    decreases fs.len(),
+{
+    if fs.len() == 0 {
+        0
+    } else if tls_run(v, fs.drop_last()).wire.out is Alert {
+        tls_heard(v, fs.drop_last())
+    } else {
+        fs.len()
+    }
+}
+
 /// The bytes the calls `fs` hand over at `level`.
 pub open spec fn fed_at(fs: Seq<SpecTlsFeed>, level: Level) -> Seq<u8>
     decreases fs.len(),
@@ -156,6 +173,11 @@ pub proof fn theorem_run_rfc8446(v: SpecTls, fs: Seq<SpecTlsFeed>)
     ensures
         rfc8446_server(v.cfg, v.tp, tls_run(v, fs).wire),
         // The record's received bytes are those handed over, until an alert ends it.
+        // The record holds the bytes of the calls up to the alert, that one's included, and of every call without one.
+        tls_heard(v, fs) <= fs.len(),
+        tls_run(v, fs).wire.rx_i == fed_at(fs.take(tls_heard(v, fs) as int), Level::Initial),
+        tls_run(v, fs).wire.rx_h == fed_at(fs.take(tls_heard(v, fs) as int), Level::Handshake),
+        tls_run(v, fs).wire.rx_1 == fed_at(fs.take(tls_heard(v, fs) as int), Level::OneRtt),
         !(tls_run(v, fs).wire.out is Alert) ==> {
             &&& tls_run(v, fs).wire.rx_i == fed_at(fs, Level::Initial)
             &&& tls_run(v, fs).wire.rx_h == fed_at(fs, Level::Handshake)
@@ -163,6 +185,7 @@ pub proof fn theorem_run_rfc8446(v: SpecTls, fs: Seq<SpecTlsFeed>)
         },
 {
     lemma_run_inv(v, fs);
+    assert(fs.take(fs.len() as int) =~= fs);
     let r = tls_run(v, fs);
     lemma_wire_rfc(v.cfg, v.tp, r.hs, r.wire);
 }
@@ -278,11 +301,11 @@ proof fn lemma_run_inv(v: SpecTls, fs: Seq<SpecTlsFeed>)
             &&& r.cfg == v.cfg
             &&& r.tp == v.tp
             &&& wire_inv(v.cfg, v.tp, r.hs, r.wire)
-            &&& !(r.wire.out is Alert) ==> {
-                &&& r.wire.rx_i == fed_at(fs, Level::Initial)
-                &&& r.wire.rx_h == fed_at(fs, Level::Handshake)
-                &&& r.wire.rx_1 == fed_at(fs, Level::OneRtt)
-            }
+            &&& tls_heard(v, fs) <= fs.len()
+            &&& !(r.wire.out is Alert) ==> tls_heard(v, fs) == fs.len()
+            &&& r.wire.rx_i == fed_at(fs.take(tls_heard(v, fs) as int), Level::Initial)
+            &&& r.wire.rx_h == fed_at(fs.take(tls_heard(v, fs) as int), Level::Handshake)
+            &&& r.wire.rx_1 == fed_at(fs.take(tls_heard(v, fs) as int), Level::OneRtt)
         }),
     decreases fs.len(),
 {
@@ -291,6 +314,7 @@ proof fn lemma_run_inv(v: SpecTls, fs: Seq<SpecTlsFeed>)
     hide(send_cfg_ok);
     if fs.len() == 0 {
         lemma_wire_start(v.cfg, v.tp, v.hs);
+        assert(fs.take(0) =~= fs);
         assert(v.wire.rx_i =~= fed_at(fs, Level::Initial));
         assert(v.wire.rx_h =~= fed_at(fs, Level::Handshake));
         assert(v.wire.rx_1 =~= fed_at(fs, Level::OneRtt));
@@ -302,6 +326,10 @@ proof fn lemma_run_inv(v: SpecTls, fs: Seq<SpecTlsFeed>)
         }
         lemma_run_inv(v, gs);
         let q = tls_run(v, gs);
+        let n = tls_heard(v, gs) as int;
+        assert(gs.take(n) =~= fs.take(n));
+        assert(gs.take(gs.len() as int) =~= gs);
+        assert(fs.take(fs.len() as int) =~= fs);
         theorem_wire_step(v.cfg, v.tp, q.hs, q.wire, f.level, f.data, f.rand);
         let w1 = wire_rx(q.wire, f.level, f.data, f.rand);
         if let Ok(evs) = spec_on_crypto(q.cfg, q.tp, q.hs, f.level, f.data, f.rand).1 {
