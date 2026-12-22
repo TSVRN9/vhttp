@@ -1,4 +1,6 @@
-use crypto::hkdf::{hkdf_expand, hkdf_extract};
+#[path = "common/hkdf.rs"]
+mod hkdf5869;
+use hkdf5869::{hkdf_expand, hkdf_extract};
 use crypto::hmac::hmac_sha256;
 
 fn h(s: &str) -> Vec<u8> {

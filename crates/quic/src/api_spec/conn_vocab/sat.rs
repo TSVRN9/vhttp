@@ -717,8 +717,8 @@ proof fn lemma_sat_ev_data(tp: TransportParams, p: SatOpenParts)
     assert(event_views(Seq::<StreamEvent>::empty()) =~= e);
     assert(e + ev_pushed(Seq::<StreamEvent>::empty(), p.ev1) =~= ev_pushed(Seq::<StreamEvent>::empty(), p.ev1));
     assert(e + ev_pushed(Seq::<StreamEvent>::empty(), p.evb) =~= ev_pushed(Seq::<StreamEvent>::empty(), p.evb));
-    crate::streams::lemma_events_load_eq(event_views(p.ev1));
-    crate::streams::lemma_events_load_eq(event_views(p.evb));
+    crate::streams::lemma_load_covers_len(event_views(p.ev1));
+    crate::streams::lemma_load_covers_len(event_views(p.evb));
     assert(crate::crypto_count::frame_load(sat_frame()) == 2);
     assert(crate::streams::EV_DATA_CAP == 0x10_0000);
     assert(crate::conn::B_PUMP == 4096);

@@ -160,15 +160,6 @@ proof fn lemma_c_hmac_le(klen: nat, mlen: nat)
     lemma_c_sha256_cat_le(0, klen);
 }
 
-/// `c_hmac` under a 32-octet key (HKDF's PRK): at most 3m + 752.
-pub(crate) proof fn lemma_c_hmac32(m: nat)
-    ensures
-        c_hmac(32, m) <= 3 * m + 752,
-{
-    lemma_c_sha256_cat_le(64, m);
-    assert(c_sha256_cat(64, 32) == 296) by (compute_only);
-}
-
 /// RFC 2104 §2 (B = 64, L = 32); verified against spec_hmac_sha256, with its work (one unit per loop iteration).
 #[ct::secret(key, msg)]
 pub fn hmac_sha256_work(key: &[u8], msg: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
