@@ -4,7 +4,7 @@ use super::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::frame_fx::{
-    lemma_one_fx, lemma_pkts_done, lemma_pkts_fx_nil, lemma_pkts_fx_push, one_fx, path_only, pkts_done, pkts_fx, frame_fx, frames_done, frames_fx, lemma_frames_done, lemma_frames_fx_nil, lemma_frames_fx_push, lemma_marks_refl, lemma_packet_fx,
+    dgram_fx, lemma_one_fx, lemma_pkts_done, lemma_pkts_fx_nil, lemma_pkts_fx_push, one_fx, path_only, pkts_done, pkts_fx, frame_fx, frames_done, frames_fx, lemma_frames_done, lemma_frames_fx_nil, lemma_frames_fx_push, lemma_marks_refl, lemma_packet_fx,
     marks_only, packet_fx, packet_recorded,
 };
 

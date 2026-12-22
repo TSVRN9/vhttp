@@ -64,8 +64,6 @@ use crate::tp::*;
 use crate::amp::*;
 #[allow(unused_imports)]
 use wire::varint::*;
-#[allow(unused_imports)]
-use crate::api_spec::frame_fx::dgram_fx;
 
 verus! {
 

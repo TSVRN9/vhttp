@@ -622,6 +622,7 @@ def bridge_file(vdefs, cdefs, paths, steps=()):
          '#![allow(unused_imports)]', 'use vstd::prelude::*;', '', 'use super::*;', 'use crate::api_spec::conn_view::*;',
          'use crate::api_spec::conn_vocab::*;', 'use crate::api_spec::conn_step::*;', '#[cfg(verus_keep_ghost)]',
          'use crate::api_spec::conn_vocab::unfold::*;',
+         '#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build', 'use crate::api_spec::frame_fx::dgram_fx;',
          '#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build',
          'use crate::api_spec::conn_vocab::{%s};' % ', '.join('v_' + n for n in sorted(vdefs) if not vdefs[n][0]),
          '', 'verus! {', '', 'impl Connection {',
