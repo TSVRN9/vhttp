@@ -20,7 +20,7 @@ use crate::api_spec::h3s_view::SpecH3Server;
 use crate::header::SpecHeader;
 use crate::datagram::{OutDatagram, PathId, MAX_DATAGRAM};
 #[cfg(verus_keep_ghost)]
-use crate::datagram::plain_wf;
+use crate::datagram::{plain_wf, SpecPlain};
 use wire::varint::VARINT_MAX;
 use crate::h3_server_api::*;
 use crate::h3s_g1::*;
@@ -34,6 +34,8 @@ use crate::protect::*;
 use crate::conn::RAND_LEN;
 use byteq::budget::Budget;
 use h3::api::H3Api;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::p4d_pipe::{lemma_pipe_rx, pipe_receive_rx};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::pipe_step::*;
 #[cfg(verus_keep_ghost)]
@@ -141,7 +143,7 @@ proof fn lemma_h3s_refeed(
 }
 
 /// `refeed_one_rtt`'s gate: a header only for a complete, open connection and a datagram that has one.
-fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Option<Header>)
+pub(crate) fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Option<Header>)
     requires
         conn.wf(),
         old(b).n() >= 2 * x_conn(0),
@@ -166,7 +168,7 @@ fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&mut Budget>)
 
 /// `refeed_one_rtt`'s `k1`: only the 1-RTT key.
 #[verifier::spinoff_prover]
-fn one_rtt_only(keys: &[Option<KeyPair>; 3]) -> (k1: [Option<KeyPair>; 3])
+pub(crate) fn one_rtt_only(keys: &[Option<KeyPair>; 3]) -> (k1: [Option<KeyPair>; 3])
     ensures
         k1.deep_view() =~= seq![None, None, keys.deep_view()[2]],
 {
@@ -220,7 +222,125 @@ fn open_gen<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked
     rx
 }
 
+/// The opened packets fit the connection's CRYPTO room and `on_datagram`'s cost for a `d`-byte datagram.
+pub(crate) proof fn lemma_rx_fits(c: SpecConn, ps: Seq<SpecPlain>, d: nat)
+    requires
+        plains_load(ps) <= d,
+        plains_crypto(ps) <= d,
+        d > crate::aead::MAX_UDP_PAYLOAD ==> plains_crypto(ps) == 0,
+        v_crypto_room(c, crate::aead::MAX_UDP_PAYLOAD as nat),
+    ensures
+        v_crypto_room(c, plains_crypto(ps)),
+        x_conn(plains_load(ps)) <= x_conn(d),
+{
+    lemma_conn_cost_values();
+    lemma_v_room_mono(c, crate::aead::MAX_UDP_PAYLOAD as nat, plains_crypto(ps));
+    assert(0x4_0000 * plains_load(ps) <= 0x4_0000 * d) by (nonlinear_arith)
+        requires
+            plains_load(ps) <= d,
+    ;
+}
+
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    /// `receive` after the opening: the opened datagram `rx` to `on_datagram`, its reset tail to `on_reset_candidate`.
+    pub(crate) fn receive_rx(
+        &mut self,
+        rx: Rx,
+        d: &[u8],
+        path: PathId,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+            rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+            v_crypto_room(old(self).view().conn, plains_crypto(rx@.packets)),
+            old(b).n() >= x_conn(plains_load(rx@.packets)) + x_conn(0),
+        ensures
+            final(self).wf(),
+            pipe_receive_rx(old(self).view().conn, rx@, d@, path, now, rand@, final(self).view().conn),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_conn(plains_load(rx@.packets)) + x_conn(0),
+    {
+        let ghost c0 = self.conn.view();
+        let ghost rxv = rx@;
+        let Rx { packets, error, reset_tail } = rx;
+        proof {
+            assert(plains_view(packets@) == rxv.packets);
+        }
+        self.conn.on_datagram(path, d.len(), packets, error, now, rand, Tracked(b));
+        let ghost c1 = self.conn.view();
+        proof {
+            self.conn.lemma_wf();
+            lemma_rx_step_of(c0, c1);
+            lemma_g_step(c0, c1, self.h3.view(), self.es@, self.pend.view());
+        }
+        self.es = Ghost(h3s_es_next(c0, c1, self.es@));
+        if let Some(tail) = reset_tail {
+            self.conn.on_reset_candidate(&tail, now, Tracked(b));
+            proof {
+                self.conn.lemma_wf();
+                lemma_rx_step_of(c1, self.conn.view());
+                lemma_g_step(c1, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
+            }
+            self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
+        }
+        proof {
+            assert(pipe_mid(c0, rxv, d@, path, now, rand@, c1, self.conn.view()));
+        }
+    }
+
+    /// `refeed` after the opening: the opened 1-RTT packets to `on_datagram` when all are to `first`.
+    pub(crate) fn refeed_rx(
+        &mut self,
+        rx: Rx,
+        first: &[u8],
+        path: PathId,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+            rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+            v_crypto_room(old(self).view().conn, plains_crypto(rx@.packets)),
+            old(b).n() >= x_conn(plains_load(rx@.packets)),
+        ensures
+            final(self).wf(),
+            all_to_spec(rx@, first@) ==> conn_step_on_datagram(
+                old(self).view().conn,
+                final(self).view().conn,
+                path,
+                0,
+                rx@.packets,
+                rx@.error,
+                now,
+                rand@,
+            ),
+            !all_to_spec(rx@, first@) ==> final(self).view().conn == old(self).view().conn,
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_conn(plains_load(rx@.packets)),
+    {
+        if all_to_g(&rx, first) {
+            let ghost c0 = self.conn.view();
+            let ghost rxv = rx@;
+            let Rx { packets, error, .. } = rx;
+            proof {
+                assert(plains_view(packets@) == rxv.packets);
+            }
+            self.conn.on_datagram(path, 0, packets, error, now, rand, Tracked(b));
+            proof {
+                self.conn.lemma_wf();
+                lemma_rx_step_of(c0, self.conn.view());
+                lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
+            }
+            self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
+        }
+    }
+
     pub fn receive(
         &mut self,
         d: &[u8],
@@ -245,46 +365,17 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
         let rx = open_gen(&self.conn, d, keys, Tracked(b));
         let ghost c0 = self.conn.view();
-        let ghost rxv = rx@;
         proof {
-            lemma_open_datagram_load(d@, rx_keys(keys.deep_view(), c0.v_live(PacketKind::OneRtt)), largest3(c0));
-            lemma_open_datagram_crypto(d@, rx_keys(keys.deep_view(), c0.v_live(PacketKind::OneRtt)), largest3(c0));
+            let ks = rx_keys(keys.deep_view(), c0.v_live(PacketKind::OneRtt));
+            lemma_open_datagram_load(d@, ks, largest3(c0));
+            lemma_open_datagram_crypto(d@, ks, largest3(c0));
             reveal(rx_of);
-            assert(plains_load(rxv.packets) <= d@.len());
-            lemma_v_room_mono(c0, crate::aead::MAX_UDP_PAYLOAD as nat, plains_crypto(rxv.packets));
+            lemma_rx_fits(c0, rx@.packets, d@.len() as nat);
         }
-        let Rx { packets, error, reset_tail } = rx;
-        proof {
-            assert(plains_view(packets@) == rxv.packets);
-            assert(x_conn(plains_load(plains_view(packets@))) <= x_conn(d@.len() as nat)) by (nonlinear_arith)
-                requires
-                    plains_load(plains_view(packets@)) <= d@.len(),
-                    x_conn(plains_load(plains_view(packets@))) == 0x4_0000 * plains_load(plains_view(packets@))
-                        + 0x4_0000,
-                    x_conn(d@.len() as nat) == 0x4_0000 * d@.len() + 0x4_0000;
-        }
-        self.conn.on_datagram(path, d.len(), packets, error, now, rand, Tracked(b));
-        let ghost c1 = self.conn.view();
-        proof {
-            self.conn.lemma_wf();
-            lemma_rx_step_of(c0, c1);
-            lemma_g_step(c0, c1, self.h3.view(), self.es@, self.pend.view());
-        }
-        self.es = Ghost(h3s_es_next(c0, c1, self.es@));
-        if let Some(tail) = reset_tail {
-            self.conn.on_reset_candidate(&tail, now, Tracked(b));
-            proof {
-                self.conn.lemma_wf();
-            lemma_rx_step_of(c1, self.conn.view());
-            lemma_g_step(c1, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
-            }
-            self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
-        }
+        self.receive_rx(rx, d, path, now, rand, Tracked(b));
         proof {
             reveal(h3s_step_receive);
-            reveal(pipe_receive_step);
-            let c2 = self.conn.view();
-            assert(pipe_mid(c0, rx_of(c0, keys.deep_view(), d@), d@, path, now, rand@, c1, c2));
+            lemma_pipe_rx(c0, keys.deep_view(), d@, path, now, rand@, self.conn.view());
         }
     }
 
@@ -359,37 +450,20 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c0 = self.conn.view();
         let ghost rxv = rx@;
         proof {
-            lemma_open_datagram_load(d@, rx_keys(seq![None, None, keys.deep_view()[2]], c0.v_live(PacketKind::OneRtt)), largest3(c0));
-            lemma_open_datagram_crypto(d@, rx_keys(seq![None, None, keys.deep_view()[2]], c0.v_live(PacketKind::OneRtt)), largest3(c0));
+            let ks = rx_keys(seq![None, None, keys.deep_view()[2]], c0.v_live(PacketKind::OneRtt));
+            lemma_open_datagram_load(d@, ks, largest3(c0));
+            lemma_open_datagram_crypto(d@, ks, largest3(c0));
             reveal(rx_of);
-            assert(plains_load(rxv.packets) <= d@.len());
-            lemma_v_room_mono(c0, crate::aead::MAX_UDP_PAYLOAD as nat, plains_crypto(rxv.packets));
+            lemma_rx_fits(c0, rxv.packets, d@.len() as nat);
         }
-        if all_to_g(&rx, first.as_slice()) {
-            let Rx { packets, error, reset_tail } = rx;
-            proof {
-                assert(plains_view(packets@) == rxv.packets);
-                assert(x_conn(plains_load(plains_view(packets@))) <= x_conn(d@.len() as nat)) by (nonlinear_arith)
-                    requires
-                        plains_load(plains_view(packets@)) <= d@.len(),
-                        x_conn(plains_load(plains_view(packets@))) == 0x4_0000 * plains_load(plains_view(packets@))
-                            + 0x4_0000,
-                        x_conn(d@.len() as nat) == 0x4_0000 * d@.len() + 0x4_0000;
-            }
-            self.conn.on_datagram(path, 0, packets, error, now, rand, Tracked(b));
-            proof {
-                self.conn.lemma_wf();
-            lemma_rx_step_of(c0, self.conn.view());
-            lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
+        self.refeed_rx(rx, first.as_slice(), path, now, rand, Tracked(b));
+        proof {
+            if all_to_spec(rxv, header_dcid(h)) {
                 lemma_refeed_run(c0, self.conn.view(), keys.deep_view(), d@, path, now, rand@, h);
-                lemma_h3s_refeed(v0, SpecH3Server { conn: self.conn.view(), ..v0 }, keys.deep_view(), d@, path, now, rand@);
+            } else {
+                lemma_refeed_skip(c0, keys.deep_view(), d@, path, now, rand@);
             }
-            self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
-        } else {
-            proof {
-                lemma_refeed_skip(v0.conn, keys.deep_view(), d@, path, now, rand@);
-                lemma_h3s_refeed(v0, self.view(), keys.deep_view(), d@, path, now, rand@);
-            }
+            lemma_h3s_refeed(v0, self.view(), keys.deep_view(), d@, path, now, rand@);
         }
     }
 }

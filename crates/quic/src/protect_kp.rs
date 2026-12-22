@@ -297,6 +297,8 @@ fn unprotect_kp(
 {
     hide(rfc_unprotect_at_kp);
     hide(rfc_header);
+    hide(at_kp_err_in);
+    hide(unprotect_kp_err_in);
     proof {
         lemma_unprotect_kp_err(b@, keys.deep_view(), opt_kp_view(*kp), *f as nat, largest@, nn@, now, pto);
     }

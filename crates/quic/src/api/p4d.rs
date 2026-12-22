@@ -271,7 +271,6 @@ pub trait ConnKpApi: crate::api::conn::ConnApi {
 /// opening's allowance for the per-packet key-phase steps) plus today's.
 pub trait H3sKpApi: H3ServerApi {
     /// `H3ServerApi::accept`, and the accepting datagram's authentication failures (`accept_failed`).
-    // SC-STUB: bind-4d
     fn accept_kp(
         d: &[u8],
         path: PathId,
@@ -302,7 +301,6 @@ pub trait H3sKpApi: H3ServerApi {
     /// `KeyPhaseApi::open_1rtt`, every failure counted), to `on_datagram`, its reset tail to `on_reset_candidate`.
     /// `nn`: the keys of the phase after next (used only by a rotation; one per datagram, since a short-header packet
     /// ends its datagram).
-    // SC-STUB: bind-4d
     fn receive_kp(
         &mut self,
         d: &[u8],
@@ -345,7 +343,6 @@ pub trait H3sKpApi: H3ServerApi {
     ;
 
     /// `H3ServerApi::refeed` with the key phase.
-    // SC-STUB: bind-4d
     fn refeed_kp(
         &mut self,
         d: &[u8],
@@ -389,7 +386,6 @@ pub trait H3sKpApi: H3ServerApi {
 
     /// `protect_datagram_b` with the key phase (`rfc_protect_datagram_kp`): each keyed 1-RTT packet through
     /// `KeyPhaseApi::seal_1rtt` while `can_seal`; a packet's constant (`c_protect_pkt`) on top of the bytes' cost.
-    // SC-STUB: bind-4d
     fn protect_kp(
         d: &crate::datagram::OutDatagram,
         keys: &[Option<KeyPair>; 3],
@@ -418,7 +414,6 @@ pub trait H3sKpApi: H3ServerApi {
 
     /// The key phase's inputs from the connection: the handshake confirmed (a server's: complete, RFC 9001 §4.1.2; the
     /// 1-RTT gate's `live(OneRtt)`), the 1-RTT space's largest acknowledged packet number (§6.1) and the PTO (§6.5).
-    // SC-STUB: bind-4d
     fn kp_inputs(&self, Tracked(b): Tracked<&mut Budget>) -> (r: (bool, Option<u64>, u64))
         requires
             self.wf(),
