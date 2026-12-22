@@ -77,6 +77,11 @@ proof fn lemma_unval_not(w: Width, x: u64, f: Flags, reg: bool)
     requires !(w is W16), x < wmod(w),
     ensures un_val(Unary::Not, w, x, f, reg) == Some(((wmod(w) - 1 - x) as u64, f)),
 {
+    hide(wmod);
+    hide(flags_add);
+    hide(flags_sub);
+    hide(bsw);
+    lemma_wmod(w, x as int);
     assert(x as nat % wmod(w) == x);
 }
 

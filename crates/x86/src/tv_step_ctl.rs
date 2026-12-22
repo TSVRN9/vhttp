@@ -289,6 +289,15 @@ proof fn lemma_ret_slot(lay: Layout, s0: MState, s: MState)
     crate::mem_run::lemma_le_same(s.mem, s0.mem, ad, 8);
 }
 
+/// Adding the pattern of -8 takes eight off.
+proof fn lemma_minus8(x: u64)
+    ensures op_val(Op::Add, x, 0xffff_ffff_ffff_fff8) == wrap(x - 8),
+{
+    let m = 0x1_0000_0000_0000_0000int;
+    lemma_mod_once(x - 8, m);
+    lemma_mod_once(x + 0xffff_ffff_ffff_fff8, m);
+}
+
 /// The terms of a PUSH read the same in every arena it grew, and the address is eight below `rsp`.
 #[verifier::spinoff_prover]
 proof fn lemma_push_vals(a0: Arena, a1: Arena, a2: Arena, a3: Arena, a: Arena, m0: MS, t: usize, rd: Option<usize>, down: usize,
@@ -304,6 +313,9 @@ proof fn lemma_push_vals(a0: Arena, a1: Arena, a2: Arena, a3: Arena, a: Arena, m
         val(a2.ns@, q, t) == val(a1.ns@, q, t),
         rd_ev(a.ns@, q, rd, 8) == rd_ev(a1.ns@, q, rd, 8),
 {
+    hide(wrap);
+    hide(op_val);
+    lemma_minus8(rsp);
     lemma_ext_val(a0, a1, q, m0.g@[4]);
     lemma_ext_val(a1, a2, q, t);
     lemma_ext_val(a2, a3, q, down);
