@@ -10,6 +10,8 @@ use wire::varint::*;
 use byteq::capvec::CapVec;
 
 use crate::codes::*;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use crate::frame::allowed_frame_body_err;
 
 verus! {
 
@@ -864,6 +866,7 @@ pub fn parse_ack(ty: u64, b: &[u8]) -> (r: Result<(AckFrame, usize), u64>)
                 <= b.len(),
             Err(e) => rfc_ack(ty, b@) == Err::<(SpecAck, nat), u64>(e),
         },
+        r matches Err(e) ==> allowed_frame_body_err(ty, b@, e),
 {
     proof {
         assert(b@.skip(0) =~= b@);
