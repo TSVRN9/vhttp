@@ -3,7 +3,7 @@ set -eu
 set -o pipefail
 # prepush.sh [-k] CRATE..: everything a branch must pass before it is reported ready, for the crates it touched. Merges
 # origin/phase-srv-int and rekeys the mutants first; stops there if either leaves work. Then, cheapest first: the gates side by
-# side, the tests of CRATE.. and its dependents, 5 seeds of each CRATE. A failed gate stops the run before the long part; -k goes
+# side, the tests of CRATE.. and its dependents, the pinned step counts and budgets (ct-check.sh), 5 seeds of each CRATE. A failed gate stops the run before the long part; -k goes
 # on (for a failure only the reviewer may settle: MAX_UNCALLED, rfc-quantity's allowlist), and the exit is still 1.
 # No quick.sh run: rlimit-seeds.sh's seed 0 is the same whole-crate Verus run, judged by the same cap.
 # A test or seed run that passed on the same committed inputs, in any worktree of this clone, is skipped (.git/prepush), so a
@@ -68,6 +68,7 @@ key() {
         test-*) # the whole tree but the files no test reads
             git ls-tree -r HEAD | awk -F'\t' '$2 !~ /^docs\/|^[^\/]*\.md$|^tools\/(mutants|textgate-pins|proof-uncalled|rfc-quantity)/' ;;
         incr) git ls-tree HEAD -- tools/incr tools/verus-pin.txt ;;
+        ct-check) git ls-tree HEAD -- crates scripts tools Cargo.toml Cargo.lock .cargo rust-toolchain.toml ;;
         *) # what a whole-crate Verus run reads of the sources and the pins, and what judges the run
             python3 -I tools/incr/cratekey.py . "${1#seeds-}"
             git ls-tree HEAD -- scripts/rlimit-seeds.sh scripts/verus-features.sh tools/rlseeds.py tools/rlreplay.py tools/incr \
@@ -99,6 +100,7 @@ once incr tools/incr/selftest.sh
 for p in $pkgs; do
     once "test-$p" cargo test --locked -q -p "$p"
 done
+once ct-check scripts/ct-check.sh
 for c in "$@"; do
     once "seeds-$c" tools/incr/incr.sh scripts/rlimit-seeds.sh "$c" 5
 done
