@@ -1,4 +1,4 @@
-//! Where the machine's result is and that it is the MIR result (docs/x86/design.md §8.3): the bytes of rax and rdx are
+//! Where the machine's result is and that it is the MIR result (docs/x86/design.md §8.5): the bytes of rax and rdx are
 //! compared with the symbolic MIR value along the result's shape (`tv_layout`). Padding and the bytes above the value are
 //! not looked at.
 use crate::abi::Layout;

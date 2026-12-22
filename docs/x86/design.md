@@ -333,35 +333,35 @@ As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
 
 ### 8.1 What the checker refuses
 
-- **Every row of today's executable.** It imports from glibc, so `elf::loaded` holds of no state and no entry exists
+- **Every row of the std build.** It imports from glibc, so `elf::loaded` holds of no state and no entry exists
   (`sat_row`, `mem_img::img_ok`). Rows can be accepted once the build has no libc (D8, `cl-x86-rt`). The tests drop those relocations.
-- **Census** (`tests/tv_survey.rs`, over the 1822 function symbols of the shipped `.text`, with every local's layout in the dump): 1047 have a
-  signature `tv_entry` does not take (525 of them `&mut` to a struct and no result, mostly drop glue), 759 have no MIR body of that name
-  in a dump (std, core, dependencies), 7 are accepted, 3 loop and need the producer's cuts, 3 stop at an instruction (CALL,
-  a 16-bit rotate, `|` where MIR adds), 2 on the MIR side, 1 (`loader::load::dershape::mask64`) reads bits of a `bool` argument the ABI model leaves open.
+- **Census** (`tests/tv_survey.rs`, 2026-12-22, every local's layout in the dump). *Std build*, 1,822 symbols: 12 accepted with all they call, 908 stop
+  at the signature, 759 have no MIR body of that name in a dump (std, core, dependencies), 50 need cuts, 55 stop on the MIR side, the rest at a call, the return or an instruction. *Static executable*, 851 symbols, each with
+  its MIR instance from `image.txt`: 13 accepted with all they call, 651 stop at the signature, 85 on the MIR side, 51 need cuts, 11 are assembly or have
+  no body, the other 40 stop at a call, the return or an instruction. LLVM has inlined most small pure functions. Of the 651, 563 have a `Box`,
+  a `Vec` or a raw pointer in the signature, 69 more a reference to a struct, enum or tuple (`bytes.md`), and 19 neither: `crypto::sha256::compress`, `gcm::ghash_padded`,
+  `rsakey::congruent` and the like.
+- **Rows of the shipped file.** `check_table` accepts 12 of the 13 as one table on the static executable, with nothing left out of the file
+  (`tests/tv_data.rs`, `table_of_the_static_executable`); 7 have a leakage function. The policy must let the translator into every crate of the
+  dump (`translate-crate`), as the witness check goes through it; `cpol`, which the semantics reads, does not hold that list.
 - **CALL**, direct and through the GOT, unless only panicking paths reach it; a table read whose index may be one of more than 1024 values.
 - **Instructions**, by table (§8.4): IDIV, DIV of one byte, with a divisor that may be 0 or a high half not known to be 0, SHLD, SHRD, ROL and ROR by CL below 8 bytes, BSF, BSR, TZCNT, LOCK, REP, SSE lanes.
-- **MIR**: `/` and `%` of a signed type and of a `u128`, `i128`, results that are not one integer, writes through references. Parameters are integers, `bool`, and shared
-  references to slices and arrays of integers.
+- **MIR**: `/` and `%` of a signed type and of a `u128`, `i128`, and the types §8.5 refuses. Arguments past the sixth register.
 - Very large bodies need stack: the checker recurses along paths (`reset_scan`, 6 KB of code, overflows 2 MB).
 
 ### 8.2 What the dump lacks
 
-`tools/ct-driver/src/dump.rs` starts its layout walk (`lay_work`) from the types of allocated constants. It needs, from every
-local of every body, and from there through fields as now:
-
-- **a layout row for each tuple, struct and enum**, the ones only behind a reference included. Of the 210 functions, 75 return such a tuple,
-  38 such a struct or enum, and 97 have only a parameter like that. The model derives the pass mode from the layout (`abi_pass`), so no other row is needed for it;
-- **rustc's own pass modes** (`FnAbi`: `PassMode` of each argument and of the result), as a cross-check. `abi_pass` derives them from the
-  psABI's rules, but the Rust ABI is unspecified and the derivation has nothing in the dump to be compared with.
+With `CT_LAYOUTS=all`, `tools/ct-driver/src/dump.rs` writes the layout of every local's type and of all it holds. Still missing:
+**rustc's own pass modes** (`FnAbi`: `PassMode` of each argument and of the result), as a cross-check. `abi_pass` derives them from the
+psABI's rules, but the Rust ABI is unspecified and the derivation has nothing in the dump to be compared with.
 
 The three trial functions of `tasks.md`:
 
 | Function | Stops at |
 |---|---|
-| `crypto::bignum::select_n` | result tuple `([u64; n], Vec)` without a layout, returned indirectly; CALL to `ct_mask`, `memset`, `memcpy`; a vectorised loop |
-| `wire::varint::parse_varint` | result enum without a layout, returned indirectly; a jump table; a CALL on the panic paths only |
-| `crypto::p256::scalar_in_range` | eight CALLs of `mont::load_be64`; `sbb` chains. `load_be64` itself needs no layout and no CALL |
+| `crypto::bignum::select_n` | a loop: the producer's cuts; CALL to `memset`, `memcpy` |
+| `wire::varint::parse_varint` | its result, at the return |
+| `crypto::p256::scalar_in_range` | after a CALL of `mont::load_be64` |
 
 ### 8.3 LLVM's vectorisers: off
 
@@ -428,6 +428,34 @@ Flags not listed become unknown, and an instruction that reads an unknown one is
 - MIR's `u128`: `+ - * & | ^`, comparisons, checked `+` and `-`, `!`, casts, shifts by a constant or a word, constants, checked `*`.
 - The carry of `x + y` is `sum < x` whichever operand it is compared with (`tv_rule_carry`), and chains of ADD and of XOR have one order
   (`r_chain`), so LLVM's choice of operand does not show.
+
+### 8.5 Data by shape
+
+For `fn_refines` rows, parameters and results that are tuples, structs and enums, references to them, copies the caller made, and the result area.
+
+- **Layouts** come from rustc, in the dump (`CT_LAYOUTS=all`: every local's type and all it holds). Nothing is trusted beyond the dump: a wrong
+  layout is a wrong statement of the row, as a wrong MIR body is. A type without a layout row is refused.
+- **A shape** (`tv_layout::Sh`) is a type with its layout read off: ints, `()`, parts at offsets, variants by tag. `x_shape` is *right*: what
+  the shape accepts, `abi_val::repr` accepts. That is what a result needs. What it does not know is `No`, which accepts nothing.
+- **An exact shape** (`tv_exact`) has the other direction too: every representation is one it describes. That is what a parameter needs, whose
+  bytes must determine its value. `x_exact` checks it against type and layout again.
+- **Parameters** (`tv_par`, `tv_entry_at`). In registers, or as a region the call only reads: what a `&T` points to, or the caller's copy of
+  a by-value argument. A function that writes to its copy is refused. An enum becomes a choice on its tag (`SV::Sel`); `tv_fork` settles it
+  by the path's facts and runs a block that reads an unsettled discriminant once for each side, within the tree's work budget.
+- **Results** (`tv_ret`). In rax and rdx, or in the area behind the hidden pointer, whose address must be in rax at the return. The bytes are
+  compared along the shape of the MIR value: the tag's, then the active variant's fields. Padding and inactive bytes are not looked at.
+- **Results of calls** (`tv_res`). `()` or an aggregate in rax and rdx, as fresh terms read by the callee's shape. A callee with a result area
+  is refused, as it writes to its caller's stack.
+- **Refused**: `Box`, `Vec`, raw pointers, `&mut` to anything but ints and arrays of them, references inside aggregates, unions, niches
+  whose tag values do not tell the variants apart. `ctcore::sem::Val` has no heap, so the first three can have no `fn_refines` row: they need
+  rows on `sem_eff` (`bytes.md`).
+
+Two functions of the std build are refused because their machine code does not keep the row's statement, not for want of a rule:
+
+- `crypto::ecdsa::reduce_n` is internal to its crate and LLVM changed how it takes its arguments, so nothing holds at a psABI entry.
+- `loader::load::der::tlv` returns through the hidden area without leaving its address in rax, as its callers do not read rax.
+
+`tests/tv_data.rs` checks shipped functions of each kind with every bit of their code changed; each change that passes is listed with why it means the same.
 
 ## 9. Translation validation or verified compilation
 

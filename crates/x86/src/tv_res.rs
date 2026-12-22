@@ -1,4 +1,4 @@
-//! What a call to another row leaves as its MIR result (docs/x86/design.md §8.3): `()`, or the value the callee's rax and rdx hold by its
+//! What a call to another row leaves as its MIR result (docs/x86/design.md §8.5): `()`, or the value the callee's rax and rdx hold by its
 //! result's shape, an int, a tuple, a struct or an enum (`tv_par::x_sv`). Refused: other zero-sized results and the result area.
 use crate::tv_mode::RM;
 #[cfg(verus_keep_ghost)]

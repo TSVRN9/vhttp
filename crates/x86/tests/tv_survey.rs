@@ -1,6 +1,7 @@
 //! The census of the shipped `.text`: which function symbols the segment checker accepts without cuts, and what stops the others.
 //! `TV_DUMPS=<mir-a.json,mir-b.json> TV_OS=<binary> TV_SYMS=<nm -S --demangle's text symbols, "addr size t name">
 //! cargo test --release -p x86 --test tv_survey -- --nocapture`; skipped when unset. It asserts nothing.
+//! `TV_SYMS` may also be the static build's `image.txt` (`addr size symbol insts-id`), whose fourth column names the body: then no name is matched.
 //! `TV_TRACE=<hex address>` also runs that symbol's code under the facts of every end of its MIR tree and prints where each run stops.
 //! `TV_SHAPES=1` also prints the parameters and results of every signature refused, one line `SHAPE address shape` each.
 //! One line per symbol, `reason: name`, then the tally. A symbol in several dumps counts by the furthest it gets in one.
@@ -47,6 +48,12 @@ fn all() {
     let mut best: BTreeMap<u64, (usize, String, String)> = BTreeMap::new();
     for l in std::fs::read_to_string(sy).unwrap().lines() {
         let p: Vec<&str> = l.splitn(4, ' ').collect();
+        if p.len() == 4 && (p[3] == "-" || p[3].parse::<usize>().is_ok()) {
+            let (at, size) = (u64::from_str_radix(p[0], 16).unwrap(), u64::from_str_radix(p[1], 16).unwrap());
+            best.entry(at).or_insert((0, "no MIR body of that name".into(), format!("{} ({size:#x} bytes)", p[2])));
+            syms.entry(format!("#{}", p[3])).or_default().push((at, size));
+            continue;
+        }
         if p.len() < 4 || !p[2].eq_ignore_ascii_case("t") { continue; }
         let (at, size) = (u64::from_str_radix(p[0], 16).unwrap(), u64::from_str_radix(p[1], 16).unwrap());
         best.entry(at).or_insert((0, "no MIR body of that name".into(), format!("{} ({size:#x} bytes)", p[3])));
@@ -56,17 +63,19 @@ fn all() {
     let mut memo = BTreeMap::new();
     let stk0: BTreeMap<u64, u64> = outs0.keys().map(|at| (*at, stack(&outs0, *at, &mut vec![], &mut memo))).collect();
     let man = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/ct-driver/manifest.txt");
-    let pol = parse_manifests(&vec![std::fs::read(man).unwrap()]).ok().expect("policy");
     // TV_SKIP: addresses left out, separated by commas
     let skip: Vec<u64> = std::env::var("TV_SKIP").unwrap_or_default().split(',').filter_map(|x| u64::from_str_radix(x, 16).ok()).collect();
     for d in ds.split(',') {
         let Some(j) = parse(&std::fs::read(d).unwrap()) else { continue };
         let Some(m) = decode(j) else { println!("{d}: no decode"); continue };
+        // a dump of the whole program: the translator behind the witness check may go into every crate (`translate-crate`; `cpol` does not hold it)
+        let mut pol = parse_manifests(&vec![std::fs::read(man).unwrap()]).ok().expect("policy");
+        for x in &m.insts { if !pol.translate_crates.contains(&x.krate) { pol.translate_crates.push(x.krate.clone()); } }
         let Some(tb) = tabs(&m) else { println!("{d}: no tabs"); continue };
         let mut work: Vec<(usize, String, &Body, u64, u64)> = vec![];
         for (i, inst) in m.insts.iter().enumerate() {
             let name = String::from_utf8_lossy(&inst.name).into_owned();
-            let Some(ats) = syms.get(&canon(&name)) else { continue };
+            let Some(ats) = syms.get(&format!("#{}", inst.id)).or_else(|| syms.get(&canon(&name))) else { continue };
             let Some(b) = t_inst_body(&m, &tb, i) else { continue };
             for &(at, size) in ats { if skip.contains(&at) { best.insert(at, (9, "skipped".into(), name.clone())); continue; } work.push((i, name.clone(), b, at, size)); }
         }
@@ -249,7 +258,11 @@ fn one(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, rs: &Rows, i: usize, 
         why.dedup();
     }
     let c = vec![c];
-    if segment(&cx, &c, 0).is_some() { return (9, "accepted".into(), more) }
+    if segment(&cx, &c, 0).is_some() {
+        // the row also needs a call that MIR completes, with every body in this dump
+        if head(img, m, tb, pol, &Row { inst: i, sym: at, stk: rs.stk[&at], eff: false }, Cert { cuts: vec![], len: size + 15 }).is_none() { return (6, "no witness call".into(), more) }
+        return (9, "accepted".into(), more)
+    }
     if loops(b) { return (3, "loop, needs the producer's cuts".into(), more) }
     if !mir { return (3, "MIR side".into(), more) }
     if !why.is_empty() { return (4, why.join(", "), more) }

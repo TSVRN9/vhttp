@@ -51,16 +51,14 @@ use ctmir::eval_tab::tabs_ok;
 use ctmir::interp_val::CVal;
 #[cfg(verus_keep_ghost)]
 use ctmir::interp_val::{cv, cvs, lemma_cv};
-use ctmir::lower_fn::lower;
+use ctmir::lower_fn::lower_inst;
 #[cfg(verus_keep_ghost)]
-use ctmir::lower_fn::theorem_lowers_in_subset;
+use ctmir::lower_fn::theorem_from_in_subset;
 use ctmir::lower_term::Keys;
 use ctmir::mir::*;
 use ctmir::policy::Policy;
 #[cfg(verus_keep_ghost)]
 use ctmir::policy::cpol;
-#[cfg(verus_keep_ghost)]
-use ctmir::rel::lowers;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem::*;
 #[cfg(verus_keep_ghost)]
@@ -936,25 +934,19 @@ proof fn lemma_wit_push(v: Val, a: Seq<u64>, b: Seq<u64>, x: Par, r: nat, rsp: u
     if nregs(x) == 2 { assert(a[r as int + 1] == b[r as int + 1]); }
 }
 
-/// `insts[i]` is in the subset: `lower` accepts it as a root.
+/// `insts[i]` is in the subset: the constant-time pipeline translates it and all it calls.
 fn x_in_subset(m: &MirCrate, pol: &Policy, i: usize) -> (r: bool)
     ensures r ==> in_subset(*m, cpol(*pol), i as nat),
 {
     if i >= m.insts.len() { return false; }
     let mut keys: Keys = Vec::new();
-    let (p, infos) = match lower(m, pol, m.insts[i].key.as_slice(), &mut keys) { Ok(x) => x, Err(_) => return false };
-    let mut g: usize = 0;
-    while g < infos.len()
-        invariant g <= infos@.len(), lowers(*m, *pol, m.insts@[i as int].key@, p, infos@), i < m.insts@.len(),
-        decreases infos.len() - g,
-    {
-        if infos[g].inst == i {
-            proof { theorem_lowers_in_subset(*m, *pol, m.insts@[i as int].key@, p, infos@, g as int); }
-            return true;
-        }
-        g += 1;
+    match lower_inst(m, pol, i, &mut keys) {
+        Ok((p, infos)) => {
+            proof { theorem_from_in_subset(*m, *pol, i as nat, p, infos@, 0); }
+            true
+        },
+        Err(_) => false,
     }
-    false
 }
 
 /// The `k`th value tried for every int.

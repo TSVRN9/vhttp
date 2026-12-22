@@ -353,6 +353,7 @@ proof fn cmp8_step(z: Fix, s: MState) -> (s4: MState)
 }
 
 /// The 8-byte loop: it compares `8 * (n / 8)` bytes and leaves at 0x1f.
+#[verifier::spinoff_prover]
 proof fn loop8(z: Fix, s: MState) -> (r: (nat, MState))
     requires cloop_ok(z, s), s.rip == pc(z, 0x2),
     ensures
