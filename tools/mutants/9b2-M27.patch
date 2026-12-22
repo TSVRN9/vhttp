@@ -1,11 +1,11 @@
 diff --git a/crates/quic/src/send_stream.rs b/crates/quic/src/send_stream.rs
-index 8b1c43a7..087f36ff 100644
+index beb22de0..c0ff58d4 100644
 --- a/crates/quic/src/send_stream.rs
 +++ b/crates/quic/src/send_stream.rs
-@@ -2539,7 +2539,7 @@ impl SendStream {
+@@ -2812,7 +2812,7 @@ impl SendStream {
          } else {
-             self.td.flight.reap_some(budget)
-         };
+             self.td.flight.reap_some_b(budget, Tracked(bud));
+         }
 -        if self.td.acked.len() == 0 && self.td.lost.len() == 0 && self.td.flight.len() == 0 {
 +        if true {
              self.td_w = 0;

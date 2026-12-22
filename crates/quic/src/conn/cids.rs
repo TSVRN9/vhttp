@@ -2106,7 +2106,7 @@ proof fn lemma_part_op_le(p: SendStream)
     ;
 }
 
-/// `SendStream::on_data_acked_b` within `c_ack_part()` (its height bound applied apart, for the rlimit).
+/// `SendStream::on_data_acked` within `c_ack_part()` (its height bound applied apart, for the rlimit).
 fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(p).wf(),
@@ -2146,11 +2146,11 @@ fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud):
     proof {
         lemma_part_op_le(*p);
     }
-    p.on_data_acked_b(off, len, fin, Tracked(bud));
+    p.on_data_acked(off, len, fin, Tracked(bud));
 }
 
 
-/// `SendStream::on_data_lost_b` within `c_ack_part()` (its height bound applied apart, as `part_acked_b`).
+/// `SendStream::on_data_lost` within `c_ack_part()` (its height bound applied apart, as `part_acked_b`).
 fn part_lost_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(p).wf(),
@@ -2186,7 +2186,7 @@ fn part_lost_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): 
     proof {
         lemma_part_op_le(*p);
     }
-    p.on_data_lost_b(off, len, fin, Tracked(bud));
+    p.on_data_lost(off, len, fin, Tracked(bud));
 }
 
 
@@ -2357,7 +2357,7 @@ impl Connection {
             old(self).routing_kept(*final(self), k, frame_of_desc(*d)),
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).streams == old(self).streams,
-            // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
+            // The CRYPTO context's set update (`on_data_acked`), one sending-part worker call (L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
     {
         proof { reveal(Connection::rec_kept); }
@@ -2466,7 +2466,7 @@ impl Connection {
             old(self).routing_kept(*final(self), k, frame_of_desc(*d)),
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).streams == old(self).streams,
-            // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
+            // The CRYPTO context's set update (`on_data_acked`), one sending-part worker call (L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
     {
         proof { reveal(parts::wf_parts); }

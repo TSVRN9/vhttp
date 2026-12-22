@@ -234,14 +234,6 @@ impl<V> Slab<V> {
         &&& self.auth@@.dom().len() + self.nfree == self.links@.len()
     }
 
-    pub proof fn lemma_wf(&self)
-        requires
-            self.wf(),
-        ensures
-            self.used() <= self.cap() < NIL,
-    {
-    }
-
     /// `c` cells, all free. The only allocations of the slab's life.
     pub fn new(c: u32, Tracked(bud): Tracked<&mut Budget>) -> (r: Self)
         requires

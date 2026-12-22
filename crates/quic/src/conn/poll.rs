@@ -4,7 +4,7 @@ use super::*;
 
 verus! {
 
-/// `poll_stream_events_b`'s bound for `n` events: each is taken back to its stream (`Streams::on_polled_b`) and moved
+/// `poll_stream_events_b`'s bound for `n` events: each is taken back to its stream (`Streams::on_polled`) and moved
 /// four times (out of the queue, into the result by way of `vec_into_cap`'s buffer), and the result's slots; the
 /// allocations and frees of the two buffers.
 pub open spec fn c_poll_ev(n: nat) -> nat {
@@ -41,7 +41,7 @@ impl Connection {
             proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
             // H34F-R15: each event taken returns its bytes' credit and lets its stream deliver again.
             if let Some(s) = &mut self.streams {
-                s.on_polled_all_b(&self.events, Tracked(bud));
+                s.on_polled_all(&self.events, Tracked(bud));
             }
             // `append` empties the queue in place: its reservation (`EV_CAP`) stays.
             tick(Tracked(bud), 1);

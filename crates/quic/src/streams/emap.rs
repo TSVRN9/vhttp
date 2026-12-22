@@ -83,80 +83,9 @@ pub proof fn lemma_map_ht<V>(t: avl::Tree<V>)
     }
 }
 
+
 /// Swaps the value under key `k` (the `i`-th entry) with `*v`: one descent, the tree's shape and keys unchanged.
-fn tree_swap<V>(t: &mut avl::Tree<V>, k: u64, v: &mut V, Ghost(i): Ghost<int>) -> (r: Ghost<nat>)
-    requires
-        avl::wf(*old(t)),
-        0 <= i < avl::seq(*old(t)).len(),
-        avl::seq(*old(t))[i].0 == k,
-    ensures
-        avl::wf(*final(t)),
-        avl::ht(*final(t)) == avl::ht(*old(t)),
-        avl::seq(*final(t)) == avl::seq(*old(t)).update(i, (k, *old(v))),
-        *final(v) == avl::seq(*old(t))[i].1,
-        *final(t) is Some && avl::seq((*final(t))->0.left).len() == avl::seq((*old(t))->0.left).len(),
-        r@ <= avl::ht(*old(t)),
-    decreases avl::ht(*old(t)),
-{
-    let ghost t0 = *t;
-    proof {
-        avl::lemma_wf_sorted(t0);
-        avl::lemma_seq_node(t0);
-    }
-    let mut n = t.take().unwrap();
-    let ghost (l0, r0) = (n.left, n.right);
-    let ghost nl = avl::seq(l0).len() as int;
-    proof {
-        assert(avl::wf(l0) && avl::wf(r0));
-    }
-    let ghost mut work: nat = 1;
-    if k < n.key {
-        proof {
-            if i >= nl {
-                assert(avl::seq(t0)[nl].0 <= avl::seq(t0)[i].0);
-            }
-        }
-        let Ghost(c) = tree_swap(&mut n.left, k, v, Ghost(i));
-        proof {
-            work = work + c;
-            assert forall|j: int| 0 <= j < avl::seq(n.left).len() implies #[trigger] avl::seq(n.left)[j].0 < n.key by {
-                assert(avl::seq(n.left)[j].0 == avl::seq(l0)[j].0);
-            }
-        }
-    } else if k > n.key {
-        proof {
-            if i <= nl {
-                assert(avl::seq(t0)[i].0 <= avl::seq(t0)[nl].0);
-            }
-        }
-        let Ghost(c) = tree_swap(&mut n.right, k, v, Ghost(i - nl - 1));
-        proof {
-            work = work + c;
-            assert forall|j: int| 0 <= j < avl::seq(n.right).len() implies #[trigger] avl::seq(n.right)[j].0 > n.key by {
-                assert(avl::seq(n.right)[j].0 == avl::seq(r0)[j].0);
-            }
-        }
-    } else {
-        proof {
-            if i < nl {
-                assert(avl::seq(t0)[i].0 < avl::seq(t0)[nl].0);
-            } else if i > nl {
-                assert(avl::seq(t0)[nl].0 < avl::seq(t0)[i].0);
-            }
-        }
-        core::mem::swap(&mut n.val, v);
-    }
-    *t = Some(n);
-    proof {
-        avl::lemma_seq_node(*t);
-        assert(avl::seq(*t) =~= avl::seq(t0).update(i, (k, *old(v))));
-    }
-    Ghost(work)
-}
-
-
-/// `tree_swap` on the Budget API.
-fn tree_swap_b<V>(t: &mut avl::Tree<V>, k: u64, v: &mut V, Ghost(i): Ghost<int>, Tracked(bud): Tracked<&mut Budget>)
+fn tree_swap<V>(t: &mut avl::Tree<V>, k: u64, v: &mut V, Ghost(i): Ghost<int>, Tracked(bud): Tracked<&mut Budget>)
     requires
         avl::wf(*old(t)),
         0 <= i < avl::seq(*old(t)).len(),
@@ -189,7 +118,7 @@ fn tree_swap_b<V>(t: &mut avl::Tree<V>, k: u64, v: &mut V, Ghost(i): Ghost<int>,
                 assert(avl::seq(t0)[nl].0 <= avl::seq(t0)[i].0);
             }
         }
-        tree_swap_b(&mut n.left, k, v, Ghost(i), Tracked(bud));
+        tree_swap(&mut n.left, k, v, Ghost(i), Tracked(bud));
         proof {
             assert forall|j: int| 0 <= j < avl::seq(n.left).len() implies #[trigger] avl::seq(n.left)[j].0 < n.key by {
                 assert(avl::seq(n.left)[j].0 == avl::seq(l0)[j].0);
@@ -201,7 +130,7 @@ fn tree_swap_b<V>(t: &mut avl::Tree<V>, k: u64, v: &mut V, Ghost(i): Ghost<int>,
                 assert(avl::seq(t0)[i].0 <= avl::seq(t0)[nl].0);
             }
         }
-        tree_swap_b(&mut n.right, k, v, Ghost(i - nl - 1), Tracked(bud));
+        tree_swap(&mut n.right, k, v, Ghost(i - nl - 1), Tracked(bud));
         proof {
             assert forall|j: int| 0 <= j < avl::seq(n.right).len() implies #[trigger] avl::seq(n.right)[j].0 > n.key by {
                 assert(avl::seq(n.right)[j].0 == avl::seq(r0)[j].0);
@@ -233,100 +162,7 @@ pub open spec fn first_gt<V>(s: Seq<(u64, V)>, k: u64, i: int, key: u64) -> bool
 }
 
 /// The least key above `k`, if any: one descent.
-fn tree_gt<V>(t: &avl::Tree<V>, k: u64) -> (r: (Option<u64>, Ghost<nat>))
-    requires
-        avl::wf(*t),
-    ensures
-        r.0 is Some ==> exists|i: int| #[trigger] first_gt(avl::seq(*t), k, i, r.0->0),
-        r.0 is None ==> forall|j: int| 0 <= j < avl::seq(*t).len() ==> #[trigger] avl::seq(*t)[j].0 <= k,
-        r.1@ <= avl::ht(*t) + 1,
-    decreases *t,
-{
-    let ghost mut work: nat = 1;
-    match t {
-        None => (None, Ghost(work)),
-        Some(b) => {
-            proof {
-                avl::lemma_seq_node(*t);
-                avl::lemma_wf_sorted(*t);
-                assert(avl::wf(b.left) && avl::wf(b.right));
-                assert(avl::ht(b.left) + 1 <= avl::ht(*t) && avl::ht(b.right) + 1 <= avl::ht(*t));
-            }
-            let ghost nl = avl::seq(b.left).len() as int;
-            if b.key <= k {
-                let (r, Ghost(c)) = tree_gt(&b.right, k);
-                proof {
-                    work = work + c;
-                    assert forall|j: int| 0 <= j <= nl implies #[trigger] avl::seq(*t)[j].0 <= k by {
-                        if j < nl {
-                            assert(avl::seq(*t)[j].0 < avl::seq(*t)[nl].0);
-                        }
-                    }
-                    match r {
-                        Some(key) => {
-                            let i = choose|i: int| #[trigger] first_gt(avl::seq(b.right), k, i, key);
-                            assert(avl::seq(*t)[nl + 1 + i] == avl::seq(b.right)[i]);
-                            assert forall|j: int| 0 <= j < nl + 1 + i implies #[trigger] avl::seq(*t)[j].0 <= k by {
-                                if j > nl {
-                                    assert(avl::seq(*t)[j] == avl::seq(b.right)[j - nl - 1]);
-                                }
-                            }
-                            assert(first_gt(avl::seq(*t), k, nl + 1 + i, key));
-                        },
-                        None => {
-                            assert forall|j: int| 0 <= j < avl::seq(*t).len() implies #[trigger] avl::seq(*t)[j].0
-                                <= k by {
-                                if j > nl {
-                                    assert(avl::seq(*t)[j] == avl::seq(b.right)[j - nl - 1]);
-                                }
-                            }
-                        },
-                    }
-                    assert(r is Some ==> exists|i: int| #[trigger] first_gt(avl::seq(*t), k, i, r->0));
-                }
-                (r, Ghost(work))
-            } else {
-                let (r, Ghost(c)) = tree_gt(&b.left, k);
-                proof {
-                    work = work + c;
-                }
-                match r {
-                    Some(key) => {
-                        let ghost i = choose|i: int| #[trigger] first_gt(avl::seq(b.left), k, i, key);
-                        proof {
-                            assert(avl::seq(*t)[i] == avl::seq(b.left)[i]);
-                            assert forall|j: int| 0 <= j < i implies #[trigger] avl::seq(*t)[j].0 <= k by {
-                                assert(avl::seq(*t)[j] == avl::seq(b.left)[j]);
-                            }
-                            assert(first_gt(avl::seq(*t), k, i, key));
-                        }
-                        let res = Some(key);
-                        proof {
-                            assert(first_gt(avl::seq(*t), k, i, res->0));
-                        }
-                        (res, Ghost(work))
-                    },
-                    None => {
-                        proof {
-                            assert forall|j: int| 0 <= j < nl implies #[trigger] avl::seq(*t)[j].0 <= k by {
-                                assert(avl::seq(*t)[j] == avl::seq(b.left)[j]);
-                            }
-                            assert(first_gt(avl::seq(*t), k, nl, b.key));
-                        }
-                        let res = Some(b.key);
-                        proof {
-                            assert(first_gt(avl::seq(*t), k, nl, res->0));
-                        }
-                        (res, Ghost(work))
-                    },
-                }
-            }
-        },
-    }
-}
-
-/// `tree_gt` on the Budget API.
-pub(super) fn tree_gt_b<V>(t: &avl::Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
+pub(super) fn tree_gt<V>(t: &avl::Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
     requires
         avl::wf(*t),
         old(bud).n() >= avl::ht(*t) + 1,
@@ -348,7 +184,7 @@ pub(super) fn tree_gt_b<V>(t: &avl::Tree<V>, k: u64, Tracked(bud): Tracked<&mut 
             }
             let ghost nl = avl::seq(b.left).len() as int;
             if b.key <= k {
-                let r = tree_gt_b(&b.right, k, Tracked(bud));
+                let r = tree_gt(&b.right, k, Tracked(bud));
                 proof {
                     assert forall|j: int| 0 <= j <= nl implies #[trigger] avl::seq(*t)[j].0 <= k by {
                         if j < nl {
@@ -379,7 +215,7 @@ pub(super) fn tree_gt_b<V>(t: &avl::Tree<V>, k: u64, Tracked(bud): Tracked<&mut 
                 }
                 r
             } else {
-                let r = tree_gt_b(&b.left, k, Tracked(bud));
+                let r = tree_gt(&b.left, k, Tracked(bud));
                 match r {
                     Some(key) => {
                         proof {
@@ -873,63 +709,6 @@ impl EntryMap {
         self.held
     }
 
-    /// Whether stream `k` has an entry, and its rank if so: one descent and a compare.
-    pub(super) fn em_find(&self, k: u64) -> (r: (bool, Ghost<usize>, Ghost<nat>))
-        requires
-            self.wf(),
-            self@.len() <= max_entries(),
-        ensures
-            r.0 == has_id(self@, k),
-            r.0 ==> r.1@ < self@.len() && self@[r.1@ as int].id == k,
-            r.2@ <= c_find(),
-    {
-        proof {
-            self.lemma_ht();
-            self.lemma_wf();
-        }
-        let (g, Ghost(c)) = avl::get_le(&self.t, k);
-        proof {
-            assert(c <= c_find()) by (nonlinear_arith)
-                requires
-                    c <= avl::c_get() * (avl::ht(self.t) + 1),
-                    avl::ht(self.t) <= map_ht(),
-                    c_find() == avl::c_get() * (map_ht() + 1) + 1,
-                    avl::c_get() == 1,
-            ;
-        }
-        let s = Ghost(avl::seq(self.t));
-        match g {
-            Some((key, v)) => {
-                let ghost i = choose|i: int| #[trigger] avl::last_le(s@, k, i, key, *v);
-                if key == k {
-                    proof {
-                        assert(self@[i].id == k);
-                    }
-                    (true, Ghost(i as usize), Ghost(c + 1))
-                } else {
-                    proof {
-                        assert forall|j: int| 0 <= j < self@.len() implies (#[trigger] self@[j]).id != k by {
-                            assert(self@[j].id == s@[j].0);
-                            if j < i {
-                                assert(s@[j].0 < s@[i].0);
-                            }
-                        }
-                    }
-                    (false, Ghost(0), Ghost(c + 1))
-                }
-            },
-            None => {
-                proof {
-                    assert forall|j: int| 0 <= j < self@.len() implies (#[trigger] self@[j]).id != k by {
-                        assert(self@[j].id == s@[j].0);
-                        assert(s@[j].0 > k);
-                    }
-                }
-                (false, Ghost(0), Ghost(c + 1))
-            },
-        }
-    }
-
     /// The `i`-th entry, stream `k`'s: one descent.
     pub(super) fn em_get(&self, k: u64, Ghost(i): Ghost<usize>) -> (r: (&Entry, Ghost<nat>))
         requires
@@ -972,118 +751,8 @@ impl EntryMap {
         (v, Ghost(c))
     }
 
-    /// Swaps the `i`-th entry, stream `k`'s, with `*e`, another of stream `k`: one descent.
-    pub(super) fn em_swap(&mut self, k: u64, Ghost(i): Ghost<usize>, e: &mut Entry) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-            old(self)@.len() <= max_entries(),
-            i < old(self)@.len(),
-            old(self)@[i as int].id == k,
-            old(e).id == k,
-            ent_ok(*old(e)),
-        ensures
-            final(self).wf(),
-            final(self)@ == old(self)@.update(i as int, *old(e)),
-            *final(e) == old(self)@[i as int],
-            ent_ok(*final(e)),
-            final(self).root_rank() == old(self).root_rank(),
-            r@ <= c_swap(),
-    {
-        proof {
-            self.lemma_ht();
-            self.lemma_ix_ht();
-            self.lemma_wf();
-        }
-        let ghost s0 = avl::seq(self.t);
-        let ghost e0 = *e;
-        let ghost v0 = self@;
-        let ghost (x0, z0, y0) = (self.ctl, self.own, self.dat);
-        let ghost m0 = *self;
-        let r_in = ent_res(e);
-        let (nc, no, nd) = ent_bits(e);
-        let Ghost(c) = tree_swap(&mut self.t, k, e, Ghost(i as int));
-        proof {
-            assert(*e == v0[i as int]);
-            lemma_upd_held(v0, i as int, e0, self.held as int);
-        }
-        let r_out = ent_res(e);
-        self.held = self.held - r_out + r_in;
-        // ruling POLLC-R1: the pending sets follow the entry.
-        let (oc, oo, od) = ent_bits(e);
-        let Ghost(c1) = ix_set(&mut self.ctl, k, oc, nc);
-        let Ghost(c3) = ix_set(&mut self.own, k, oo, no);
-        let Ghost(c2) = ix_set(&mut self.dat, k, od, nd);
-        proof {
-            let s1 = avl::seq(self.t);
-            assert(s1 == s0.update(i as int, (k, e0)));
-            assert forall|j: int| 0 <= j < s1.len() implies (#[trigger] s1[j]).0 == s1[j].1.id by {
-                if j != i {
-                    assert(s1[j] == s0[j]);
-                }
-            }
-            assert(self@ =~= old(self)@.update(i as int, e0));
-            lemma_ix_swap(v0, x0, self.ctl, i as int, e0, 0);
-            lemma_ix_swap(v0, z0, self.own, i as int, e0, 1);
-            lemma_ix_swap(v0, y0, self.dat, i as int, e0, 2);
-            assert(c <= emap_ht1()) by (nonlinear_arith)
-                requires
-                    c <= avl::ht(m0.t),
-                    avl::ht(m0.t) <= map_ht(),
-                    emap_ht1() == map_ht() + 1,
-            ;
-        }
-        Ghost(c + c1 + c3 + c2)
-    }
-
     /// A dead map's swap: the tree only (the pending sets drain at removals, `em_remove_root`).
-    pub(super) fn em_swap_dead(&mut self, k: u64, Ghost(i): Ghost<usize>, e: &mut Entry) -> (r: Ghost<nat>)
-        requires
-            old(self).wf_dead(),
-            old(self)@.len() <= max_entries(),
-            i < old(self)@.len(),
-            old(self)@[i as int].id == k,
-            old(e).id == k,
-            ent_ok(*old(e)),
-        ensures
-            final(self).wf_dead(),
-            final(self).ctl_set() == old(self).ctl_set(),
-            final(self).own_set() == old(self).own_set(),
-            final(self).dat_set() == old(self).dat_set(),
-            final(self)@ == old(self)@.update(i as int, *old(e)),
-            *final(e) == old(self)@[i as int],
-            ent_ok(*final(e)),
-            final(self).root_rank() == old(self).root_rank(),
-            r@ <= c_swap_d(),
-    {
-        proof {
-            self.lemma_ht();
-        }
-        let ghost s0 = avl::seq(self.t);
-        let ghost e0 = *e;
-        let ghost v0 = self@;
-        let r_in = ent_res(e);
-        let Ghost(c) = tree_swap(&mut self.t, k, e, Ghost(i as int));
-        proof {
-            assert(*e == v0[i as int]);
-            lemma_upd_held(v0, i as int, e0, self.held as int);
-        }
-        let r_out = ent_res(e);
-        self.held = self.held - r_out + r_in;
-        proof {
-            let s1 = avl::seq(self.t);
-            assert(s1 == s0.update(i as int, (k, e0)));
-            assert forall|j: int| 0 <= j < s1.len() implies (#[trigger] s1[j]).0 == s1[j].1.id by {
-                if j != i {
-                    assert(s1[j] == s0[j]);
-                }
-            }
-            assert(self@ =~= old(self)@.update(i as int, e0));
-        }
-        Ghost(c)
-    }
-
-    /// A dead map's swap: the tree only (the pending sets drain at removals, `em_remove_root`).
-    pub(super) fn em_swap_dead_b(&mut self, k: u64, Ghost(i): Ghost<usize>, e: &mut Entry, Tracked(bud): Tracked<&mut Budget>)
+    pub(super) fn em_swap_dead(&mut self, k: u64, Ghost(i): Ghost<usize>, e: &mut Entry, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf_dead(),
             old(self)@.len() <= max_entries(),
@@ -1110,7 +779,7 @@ impl EntryMap {
         let ghost e0 = *e;
         let ghost v0 = self@;
         let r_in = ent_res(e);
-        tree_swap_b(&mut self.t, k, e, Ghost(i as int), Tracked(bud));
+        tree_swap(&mut self.t, k, e, Ghost(i as int), Tracked(bud));
         proof {
             assert(*e == v0[i as int]);
             lemma_upd_held(v0, i as int, e0, self.held as int);
@@ -1213,250 +882,6 @@ impl EntryMap {
         lemma_rm_held(m0@, na, m0.held as int);
     }
 
-    /// Inserts `e`, whose stream has no entry: `split` at its id, then `join` around it. Returns its rank.
-    /// Inserts `e`, whose entry is idle (ruling POLLC-R1: the pending sets keep).
-    pub(super) fn em_insert(&mut self, e: Entry) -> (r: (Ghost<usize>, Ghost<nat>))
-        requires
-            old(self).wf(),
-            old(self)@.len() <= max_entries(),
-            !has_id(old(self)@, e.id),
-            ent_ok(e),
-            ent_idle(e),
-        ensures
-            final(self).wf(),
-            r.0@ <= old(self)@.len(),
-            final(self)@ == old(self)@.insert(r.0@ as int, e),
-            r.1@ <= c_ins(),
-    {
-        let ghost m0 = *self;
-        let r = self.em_ins_raw(e);
-        proof {
-            lemma_ix_insert(m0@, m0.ctl, r.0@ as int, e, 0);
-            lemma_ix_insert(m0@, m0.own, r.0@ as int, e, 1);
-            lemma_ix_insert(m0@, m0.dat, r.0@ as int, e, 2);
-        }
-        r
-    }
-
-    /// The insert's tree work, the pending sets untouched.
-    fn em_ins_raw(&mut self, e: Entry) -> (r: (Ghost<usize>, Ghost<nat>))
-        requires
-            old(self).wf_core(),
-            old(self)@.len() <= max_entries(),
-            !has_id(old(self)@, e.id),
-            ent_ok(e),
-        ensures
-            final(self).wf_core(),
-            final(self).ctl_set() == old(self).ctl_set(),
-            final(self).own_set() == old(self).own_set(),
-            final(self).dat_set() == old(self).dat_set(),
-            r.0@ <= old(self)@.len(),
-            final(self)@ == old(self)@.insert(r.0@ as int, e),
-            r.1@ <= c_ins(),
-    {
-        proof {
-            self.lemma_ht();
-            avl::lemma_wf_sorted(self.t);
-        }
-        let ghost s0 = avl::seq(self.t);
-        let ghost t0 = self.t;
-        let k = e.id;
-        let t = self.t.take();
-        let (a, b, Ghost(cs)) = avl::split(t, k);
-        let ghost na = avl::seq(a).len() as int;
-        proof {
-            avl::lemma_split_cost(t0, a, b, cs);
-            Self::lemma_split_at(s0, a, b, k);
-            assert forall|j: int| 0 <= j < avl::seq(b).len() implies #[trigger] avl::seq(b)[j].0 > k by {
-                assert(s0[na + j] == avl::seq(b)[j]);
-                assert(old(self)@[na + j].id == s0[na + j].0);
-            }
-        }
-        let ghost ev = e;
-        let re = ent_res(&e);
-        proof {
-            lemma_ins_held(old(self)@, na, ev, self.held as int);
-            lemma_sum_insert(old(self)@, na, ev, 9);
-        }
-        let (t2, Ghost(cj)) = avl::join(a, k, e, b);
-        self.t = t2;
-        self.n = self.n + 1;
-        self.held = self.held + re;
-        proof {
-            Self::lemma_insert_view(*old(self), *self, avl::seq(a), avl::seq(b), ev);
-            assert(cj <= avl::c_join() * emap_ht1()) by (nonlinear_arith)
-                requires
-                    cj <= avl::c_join() * (vstd::math::abs(avl::ht(a) - avl::ht(b)) + 1),
-                    avl::ht(a) <= map_ht(),
-                    avl::ht(b) <= map_ht(),
-                    emap_ht1() == map_ht() + 1,
-            ;
-            assert(cs <= avl::c_split6() * emap_ht1()) by (nonlinear_arith)
-                requires
-                    cs <= avl::c_split6() * (avl::ht(t0) + 1),
-                    avl::ht(t0) <= map_ht(),
-                    emap_ht1() == map_ht() + 1,
-            ;
-        }
-        (Ghost(na as usize), Ghost(cs + cj))
-    }
-
-    /// Removes the `i`-th entry, stream `k`'s: `split` at `k`, `pop_min` of the upper half (the entry), `join2` of the
-    /// rest.
-    pub(super) fn em_remove(&mut self, k: u64, Ghost(i): Ghost<usize>) -> (r: (Entry, Ghost<nat>))
-        requires
-            old(self).wf(),
-            old(self)@.len() <= max_entries(),
-            i < old(self)@.len(),
-            old(self)@[i as int].id == k,
-            ent_idle(old(self)@[i as int]),
-        ensures
-            final(self).wf(),
-            final(self)@ == old(self)@.remove(i as int),
-            r.0 == old(self)@[i as int],
-            r.1@ <= c_rm(),
-    {
-        proof {
-            self.lemma_ht();
-            avl::lemma_wf_sorted(self.t);
-        }
-        let ghost s0 = avl::seq(self.t);
-        let ghost t0 = self.t;
-        let t = self.t.take();
-        let (a, b, Ghost(cs)) = avl::split(t, k);
-        let ghost na = avl::seq(a).len() as int;
-        proof {
-            avl::lemma_split_cost(t0, a, b, cs);
-            Self::lemma_split_at(s0, a, b, k);
-            assert(s0[i as int].0 == k);
-            assert(na == i) by {
-                if na < i {
-                    assert(s0[na].0 < s0[i as int].0);
-                }
-            }
-            assert(avl::seq(b).len() > 0);
-        }
-        let (b2, k2, v, Ghost(cp)) = avl::pop_min(b);
-        proof {
-            assert(avl::seq(b)[0] == (k2, v));
-            assert(s0[na] == avl::seq(b)[0]);
-            assert forall|j: int| 0 <= j < avl::seq(b2).len() implies #[trigger] avl::seq(b2)[j].0 >= k by {
-                assert(avl::seq(b)[j + 1] == avl::seq(b2)[j]);
-            }
-            avl::lemma_join2_order(a, b2, k);
-        }
-        let (t2, Ghost(cj)) = avl::join2(a, b2);
-        self.t = t2;
-        self.n = self.n - 1;
-        proof {
-            assert(v == old(self)@[i as int]);
-            lemma_rm_held(old(self)@, i as int, old(self).held as int);
-        }
-        let rv = ent_res(&v);
-        self.held = self.held - rv;
-        proof {
-            assert(avl::seq(b) == seq![(k2, v)] + avl::seq(b2));
-            assert(s0 =~= avl::seq(a) + seq![(k2, v)] + avl::seq(b2));
-            Self::lemma_remove_view(*old(self), *self, avl::seq(a), avl::seq(b2), k2, v);
-            assert(cs + cp + cj <= c_rm()) by (nonlinear_arith)
-                requires
-                    cs <= avl::c_split6() * (avl::ht(t0) + 1),
-                    cp <= avl::c_pop() * (avl::ht(b) + 1),
-                    cj <= avl::c_join2() * (vstd::math::max(avl::ht(a) as int, avl::ht(b2) as int) + 1),
-                    avl::ht(t0) <= map_ht(),
-                    avl::ht(a) <= map_ht(),
-                    avl::ht(b) <= map_ht(),
-                    avl::ht(b2) <= map_ht(),
-                    c_rm() == (avl::c_split6() + avl::c_pop() + avl::c_join2()) * (map_ht() + 1),
-            ;
-        }
-        proof {
-            old(self).lemma_wf();
-            lemma_ix_remove(old(self)@, self.ctl, i as int, 0);
-            lemma_ix_remove(old(self)@, self.own, i as int, 1);
-            lemma_ix_remove(old(self)@, self.dat, i as int, 2);
-        }
-        (v, Ghost(cs + cp + cj))
-    }
-
-    /// The first entry's id, if any: one descent of the left spine.
-    pub(super) fn em_first(&self) -> (r: (Option<u64>, Ghost<nat>))
-        requires
-            self.wf(),
-            self@.len() <= max_entries(),
-        ensures
-            r.0 == if self@.len() > 0 {
-                Some(self@[0].id)
-            } else {
-                None::<u64>
-            },
-            r.1@ <= c_swap(),
-    {
-        proof {
-            self.lemma_ht();
-        }
-        let (g, Ghost(c)) = avl::first(&self.t);
-        proof {
-            assert(c <= c_swap()) by (nonlinear_arith)
-                requires
-                    c <= avl::c_first() * (avl::ht(self.t) + 1),
-                    avl::ht(self.t) <= map_ht(),
-                    c_swap() >= map_ht() + 1,
-                    avl::c_first() == 1,
-            ;
-        }
-        match g {
-            Some((key, _v)) => (Some(key), Ghost(c)),
-            None => (None, Ghost(c)),
-        }
-    }
-
-    /// The id after the `i`-th entry's (stream `k`'s), if any: one descent.
-    pub(super) fn em_next(&self, k: u64, Ghost(i): Ghost<usize>) -> (r: (Option<u64>, Ghost<nat>))
-        requires
-            self.wf(),
-            self@.len() <= max_entries(),
-            i < self@.len(),
-            self@[i as int].id == k,
-        ensures
-            r.0 == if i + 1 < self@.len() {
-                Some(self@[i + 1].id)
-            } else {
-                None::<u64>
-            },
-            r.1@ <= c_swap(),
-    {
-        proof {
-            self.lemma_ht();
-            avl::lemma_wf_sorted(self.t);
-        }
-        let ghost s = avl::seq(self.t);
-        let (g, Ghost(c)) = tree_gt(&self.t, k);
-        proof {
-            assert(s[i as int].0 == k);
-            match g {
-                Some(key) => {
-                    let j = choose|j: int| #[trigger] first_gt(s, k, j, key);
-                    if j <= i {
-                        assert(s[j].0 <= s[i as int].0);
-                    }
-                    if j > i + 1 {
-                        assert(s[i + 1].0 > s[i as int].0);
-                        assert(s[i + 1].0 <= k);
-                    }
-                    assert(j == i + 1);
-                    assert(self@[i + 1].id == s[i + 1].0);
-                },
-                None => {
-                    if i + 1 < s.len() {
-                        assert(s[i + 1].0 > s[i as int].0);
-                    }
-                },
-            }
-        }
-        (g, Ghost(c))
-    }
-
     /// The root's id and rank (`DeadStreams::reap` works the root: O(1) to reach, O(log n) to remove).
     pub(super) fn em_root(&self) -> (r: (u64, Ghost<usize>))
         requires
@@ -1479,78 +904,13 @@ impl EntryMap {
         (b.key, Ghost(avl::seq(b.left).len() as usize))
     }
 
-    /// Removes the root's entry: `join2` of its subtrees.
-    pub(super) fn em_remove_root(&mut self) -> (r: (Entry, Ghost<nat>))
-        requires
-            old(self).wf_dead(),
-            old(self)@.len() > 0,
-            old(self)@.len() <= max_entries(),
-        ensures
-            final(self).wf_dead(),
-            final(self)@ == old(self)@.remove(old(self).root_rank()),
-            r.0 == old(self)@[old(self).root_rank()],
-            r.1@ <= c_rm_root(),
-    {
-        proof {
-            self.lemma_ht();
-            avl::lemma_wf_sorted(self.t);
-            avl::lemma_seq_node(self.t);
-        }
-        let ghost s0 = avl::seq(self.t);
-        let ghost t0 = self.t;
-        let n = self.t.take().unwrap();
-        let Node { key: x, val: v, h: _, left: l, right: r } = *n;
-        proof {
-            assert(avl::wf(l) && avl::wf(r) && avl::keys_lt(l, x) && avl::keys_gt(r, x));
-            assert(avl::ht(l) < avl::ht(t0) && avl::ht(r) < avl::ht(t0));
-            assert forall|j: int| 0 <= j < avl::seq(r).len() implies #[trigger] avl::seq(r)[j].0 >= x by {}
-            avl::lemma_join2_order(l, r, x);
-            lemma2_to64();
-            lemma2_to64_rest();
-        }
-        let (t2, Ghost(cj)) = avl::join2(l, r);
-        self.t = t2;
-        self.n = self.n - 1;
-        proof {
-            assert(v == old(self)@[old(self).root_rank()]);
-            lemma_rm_held(old(self)@, old(self).root_rank(), old(self).held as int);
-        }
-        let rv = ent_res(&v);
-        self.held = self.held - rv;
-        proof {
-            assert(s0 == avl::seq(l) + seq![(x, v)] + avl::seq(r));
-            Self::lemma_remove_view(*old(self), *self, avl::seq(l), avl::seq(r), x, v);
-            assert(cj <= avl::c_join2() * emap_ht1()) by (nonlinear_arith)
-                requires
-                    cj <= avl::c_join2() * (vstd::math::max(avl::ht(l) as int, avl::ht(r) as int) + 1),
-                    avl::ht(l) <= map_ht(),
-                    avl::ht(r) <= map_ht(),
-                    emap_ht1() == map_ht() + 1,
-            ;
-            assert(max_entries() == 203) by (compute_only);
-        }
-        // ruling POLLC-R1: each pending set drops a key, so it keeps within one per entry left.
-        let Ghost(c1) = ix_drop1(&mut self.ctl);
-        let Ghost(c3) = ix_drop1(&mut self.own);
-        let Ghost(c2) = ix_drop1(&mut self.dat);
-        proof {
-            assert(cj + c1 + c3 + c2 <= c_rm_root()) by (nonlinear_arith)
-                requires
-                    cj <= avl::c_join2() * emap_ht1(),
-                    c1 <= avl::c_pop() * emap_ht1(),
-                    c2 <= avl::c_pop() * emap_ht1(),
-                    c_rm_root() == (avl::c_join2() + 3 * avl::c_pop()) * emap_ht1(),
-                    c3 <= avl::c_pop() * emap_ht1(),
-            ;
-        }
-        (v, Ghost(cj + c1 + c3 + c2))
-    }
 }
 
 
 // ---- The budget forms (FD-7, T17-template.md): `NAME_b` is `NAME` with its ghost cost ticked on `bud`.
 impl EntryMap {
-    pub(super) fn em_find_b(&self, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, Ghost<usize>))
+    /// Whether stream `k` has an entry, and its rank if so: one descent and a compare.
+    pub(super) fn em_find(&self, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, Ghost<usize>))
         requires
             self.wf(),
             self@.len() <= max_entries(),
@@ -1640,7 +1000,8 @@ impl EntryMap {
         v
     }
 
-    pub(super) fn em_swap_b(&mut self, k: u64, Ghost(i): Ghost<usize>, e: &mut Entry, Tracked(bud): Tracked<&mut Budget>)
+    /// Swaps the `i`-th entry, stream `k`'s, with `*e`, another of stream `k`: one descent.
+    pub(super) fn em_swap(&mut self, k: u64, Ghost(i): Ghost<usize>, e: &mut Entry, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self)@.len() <= max_entries(),
@@ -1669,7 +1030,7 @@ impl EntryMap {
         let ghost b0 = bud.n();
         let r_in = ent_res(e);
         let (nc, no, nd) = ent_bits(e);
-        tree_swap_b(&mut self.t, k, e, Ghost(i as int), Tracked(bud));
+        tree_swap(&mut self.t, k, e, Ghost(i as int), Tracked(bud));
         proof {
             assert(*e == v0[i as int]);
             lemma_upd_held(v0, i as int, e0, self.held as int);
@@ -1679,9 +1040,9 @@ impl EntryMap {
         self.held = self.held - r_out + r_in;
         // ruling POLLC-R1: the pending sets follow the entry.
         let (oc, oo, od) = ent_bits(e);
-        ix_set_b(&mut self.ctl, k, oc, nc, Tracked(bud));
-        ix_set_b(&mut self.own, k, oo, no, Tracked(bud));
-        ix_set_b(&mut self.dat, k, od, nd, Tracked(bud));
+        ix_set(&mut self.ctl, k, oc, nc, Tracked(bud));
+        ix_set(&mut self.own, k, oo, no, Tracked(bud));
+        ix_set(&mut self.dat, k, od, nd, Tracked(bud));
         proof {
             let s1 = avl::seq(self.t);
             assert(s1 == s0.update(i as int, (k, e0)));
@@ -1697,8 +1058,9 @@ impl EntryMap {
         }
     }
 
-    /// `em_insert` on the Budget API.
-    pub(super) fn em_insert_b(&mut self, e: Entry, Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<usize>)
+    /// Inserts `e`, whose stream has no entry: `split` at its id, then `join` around it. Returns its rank.
+    /// Inserts `e`, whose entry is idle (ruling POLLC-R1: the pending sets keep).
+    pub(super) fn em_insert(&mut self, e: Entry, Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<usize>)
         requires
             old(self).wf(),
             old(self)@.len() <= max_entries(),
@@ -1713,7 +1075,7 @@ impl EntryMap {
             old(bud).n() - final(bud).n() <= c_ins(),
     {
         let ghost m0 = *self;
-        let r = self.em_ins_raw_b(e, Tracked(bud));
+        let r = self.em_ins_raw(e, Tracked(bud));
         proof {
             lemma_ix_insert(m0@, m0.ctl, r@ as int, e, 0);
             lemma_ix_insert(m0@, m0.own, r@ as int, e, 1);
@@ -1751,10 +1113,10 @@ impl EntryMap {
         }
         let (c, o, d) = ent_bits(&e);
         let k = e.id;
-        let r = self.em_ins_raw_b(e, Tracked(bud));
-        ix_set_b(&mut self.ctl, k, false, c, Tracked(bud));
-        ix_set_b(&mut self.own, k, false, o, Tracked(bud));
-        ix_set_b(&mut self.dat, k, false, d, Tracked(bud));
+        let r = self.em_ins_raw(e, Tracked(bud));
+        ix_set(&mut self.ctl, k, false, c, Tracked(bud));
+        ix_set(&mut self.own, k, false, o, Tracked(bud));
+        ix_set(&mut self.dat, k, false, d, Tracked(bud));
         proof {
             lemma_ix_insert_due(m0@, m0.ctl, self.ctl, r@ as int, e, 0);
             lemma_ix_insert_due(m0@, m0.own, self.own, r@ as int, e, 1);
@@ -1763,7 +1125,8 @@ impl EntryMap {
         r
     }
 
-    fn em_ins_raw_b(&mut self, e: Entry, Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<usize>)
+    /// The insert's tree work, the pending sets untouched.
+    fn em_ins_raw(&mut self, e: Entry, Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<usize>)
         requires
             old(self).wf_core(),
             old(self)@.len() <= max_entries(),
@@ -1832,7 +1195,9 @@ impl EntryMap {
         Ghost(na as usize)
     }
 
-    pub(super) fn em_remove_b(&mut self, k: u64, Ghost(i): Ghost<usize>, Tracked(bud): Tracked<&mut Budget>) -> (r: Entry)
+    /// Removes the `i`-th entry, stream `k`'s: `split` at `k`, `pop_min` of the upper half (the entry), `join2` of the
+    /// rest.
+    pub(super) fn em_remove(&mut self, k: u64, Ghost(i): Ghost<usize>, Tracked(bud): Tracked<&mut Budget>) -> (r: Entry)
         requires
             old(self).wf(),
             old(self)@.len() <= max_entries(),
@@ -1914,106 +1279,8 @@ impl EntryMap {
         assert(na == i);
     }
 
-    pub(super) fn em_first_b(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
-        requires
-            self.wf(),
-            self@.len() <= max_entries(),
-            old(bud).n() >= c_swap(),
-        ensures
-            r == if self@.len() > 0 {
-                Some(self@[0].id)
-            } else {
-                None::<u64>
-            },
-            old(bud).n() - final(bud).n() <= c_swap(),
-    {
-        proof {
-            self.lemma_ht();
-        }
-        let g = avl::first_b(&self.t, Tracked(bud));
-        match g {
-            Some((key, _v)) => Some(key),
-            None => None,
-        }
-    }
-
-    pub(super) fn em_next_b(&self, k: u64, Ghost(i): Ghost<usize>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
-        requires
-            self.wf(),
-            self@.len() <= max_entries(),
-            i < self@.len(),
-            self@[i as int].id == k,
-            old(bud).n() >= c_swap(),
-        ensures
-            r == if i + 1 < self@.len() {
-                Some(self@[i + 1].id)
-            } else {
-                None::<u64>
-            },
-            old(bud).n() - final(bud).n() <= c_swap(),
-    {
-        proof {
-            self.lemma_ht();
-            avl::lemma_wf_sorted(self.t);
-        }
-        let ghost s = avl::seq(self.t);
-        let g = tree_gt_b(&self.t, k, Tracked(bud));
-        proof {
-            assert(s[i as int].0 == k);
-            match g {
-                Some(key) => {
-                    let j = choose|j: int| #[trigger] first_gt(s, k, j, key);
-                    if j <= i {
-                        assert(s[j].0 <= s[i as int].0);
-                    }
-                    if j > i + 1 {
-                        assert(s[i + 1].0 > s[i as int].0);
-                        assert(s[i + 1].0 <= k);
-                    }
-                    assert(j == i + 1);
-                    assert(self@[i + 1].id == s[i + 1].0);
-                },
-                None => {
-                    if i + 1 < s.len() {
-                        assert(s[i + 1].0 > s[i as int].0);
-                    }
-                },
-            }
-        }
-        g
-    }
-
-    /// The first entry whose id is at least `c`, and its rank: one descent (the poll cursor's resume point).
-    pub(super) fn em_from_b(&self, c: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<u64>, Ghost<usize>))
-        requires
-            self.wf(),
-            self@.len() <= max_entries(),
-            old(bud).n() >= c_swap(),
-        ensures
-            r.0 matches Some(k) ==> r.1@ < self@.len() && self@[r.1@ as int].id == k,
-            old(bud).n() - final(bud).n() <= c_swap(),
-    {
-        proof {
-            self.lemma_ht();
-        }
-        if c == 0 {
-            let g = self.em_first_b(Tracked(bud));
-            (g, Ghost(0))
-        } else {
-            let g = tree_gt_b(&self.t, c - 1, Tracked(bud));
-            let ghost mut i: usize = 0;
-            proof {
-                if let Some(key) = g {
-                    let j = choose|j: int| #[trigger] first_gt(avl::seq(self.t), (c - 1) as u64, j, key);
-                    assert(self@[j].id == avl::seq(self.t)[j].0);
-                    i = j as usize;
-                }
-            }
-            (g, Ghost(i))
-        }
-    }
-
-    pub(super) fn em_remove_root_b(&mut self, Tracked(bud): Tracked<&mut Budget>) -> (r: Entry)
+    /// Removes the root's entry: `join2` of its subtrees.
+    pub(super) fn em_remove_root(&mut self, Tracked(bud): Tracked<&mut Budget>) -> (r: Entry)
         requires
             old(self).wf_dead(),
             old(self)@.len() > 0,
@@ -2060,9 +1327,9 @@ impl EntryMap {
         let rv = ent_res(&v);
         self.held = self.held - rv;
         // ruling POLLC-R1: each pending set drops a key, so it keeps within one per entry left.
-        ix_drop1_b(&mut self.ctl, Tracked(bud));
-        ix_drop1_b(&mut self.own, Tracked(bud));
-        ix_drop1_b(&mut self.dat, Tracked(bud));
+        ix_drop1(&mut self.ctl, Tracked(bud));
+        ix_drop1(&mut self.own, Tracked(bud));
+        ix_drop1(&mut self.dat, Tracked(bud));
         proof {
             assert(s0 == avl::seq(l) + seq![(x, v)] + avl::seq(r));
             Self::lemma_remove_view(*old(self), *self, avl::seq(l), avl::seq(r), x, v);

@@ -1,13 +1,13 @@
 diff --git a/crates/quic/src/recv_stream.rs b/crates/quic/src/recv_stream.rs
-index 1793aa7d..02de82ec 100644
+index 0d4a173f..b2fdd7e0 100644
 --- a/crates/quic/src/recv_stream.rs
 +++ b/crates/quic/src/recv_stream.rs
-@@ -2204,7 +2204,7 @@ impl RecvStream {
+@@ -2317,7 +2317,7 @@ impl RecvStream {
          let n_new = match self.data_gate(off, data, fin, conn_room) {
              Ok(n) => n,
              Err(c) => {
--                return (Err(c), Ghost(0));
-+                return (Ok(0), Ghost(0));
+-                return Err(c);
++                return Ok(0);
              },
          };
          if self.is_terminal() {

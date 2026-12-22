@@ -11,13 +11,13 @@ fn send_flow() {
     let mut s = SendStream::new(5);
     assert_eq!(s.write_b(b"abcdefgh", true, Tracked::assume_new()), Ok(()));
     assert_eq!(s.state_exec(), SendState::Ready);
-    assert_eq!(s.poll_data(100, 100), Some(C(0, b"abcde", false, 5)));
+    assert_eq!(s.poll_data(100, 100, Tracked::assume_new()), Some(C(0, b"abcde", false, 5)));
     assert_eq!(s.state_exec(), SendState::Send);
-    assert_eq!(s.poll_data(100, 100), None);
+    assert_eq!(s.poll_data(100, 100, Tracked::assume_new()), None);
     s.on_max_stream_data(4);
     assert_eq!(s.max(), 5);
     s.on_max_stream_data(8);
-    assert_eq!(s.poll_data(100, 100), Some(C(5, b"fgh", true, 3)));
+    assert_eq!(s.poll_data(100, 100, Tracked::assume_new()), Some(C(5, b"fgh", true, 3)));
     assert_eq!(s.state_exec(), SendState::DataSent);
     assert_eq!(s.sent_end(), 8);
 }
@@ -26,15 +26,15 @@ fn send_flow() {
 fn conn_limited() {
     let mut s = SendStream::new(100);
     assert_eq!(s.write_b(b"abcdef", false, Tracked::assume_new()), Ok(()));
-    assert_eq!(s.poll_data(100, 2), Some(C(0, b"ab", false, 2)));
-    assert_eq!(s.poll_data(100, 0), None);
+    assert_eq!(s.poll_data(100, 2, Tracked::assume_new()), Some(C(0, b"ab", false, 2)));
+    assert_eq!(s.poll_data(100, 0, Tracked::assume_new()), None);
 }
 
 #[test]
 fn fin_only() {
     let mut s = SendStream::new(0);
     assert_eq!(s.write_b(b"", true, Tracked::assume_new()), Ok(()));
-    assert_eq!(s.poll_data(100, 0), Some(C(0, b"", true, 0)));
+    assert_eq!(s.poll_data(100, 0, Tracked::assume_new()), Some(C(0, b"", true, 0)));
     assert_eq!(s.state_exec(), SendState::DataSent);
 }
 
@@ -43,8 +43,8 @@ fn fin_only() {
 fn max_len_split() {
     let mut s = SendStream::new(100);
     assert_eq!(s.write_b(b"abcdef", true, Tracked::assume_new()), Ok(()));
-    assert_eq!(s.poll_data(4, 100), None);
-    assert_eq!(s.poll_data(6, 100), Some(C(0, b"abcdef", true, 6)));
+    assert_eq!(s.poll_data(4, 100, Tracked::assume_new()), None);
+    assert_eq!(s.poll_data(6, 100, Tracked::assume_new()), Some(C(0, b"abcdef", true, 6)));
 }
 
 /// A lost short piece is resent whole: no split below `FLOOR` (D10 (c)).
@@ -52,13 +52,13 @@ fn max_len_split() {
 fn retransmit_same_bytes() {
     let mut s = SendStream::new(100);
     assert_eq!(s.write_b(b"abcdef", true, Tracked::assume_new()), Ok(()));
-    assert_eq!(s.poll_data(100, 100), Some(C(0, b"abcdef", true, 6)));
-    s.on_data_lost(0, 6, true);
-    assert_eq!(s.poll_data(4, 0), None);
-    assert_eq!(s.poll_data(6, 0), Some(C(0, b"abcdef", true, 0)));
-    s.on_data_acked(0, 6, true);
+    assert_eq!(s.poll_data(100, 100, Tracked::assume_new()), Some(C(0, b"abcdef", true, 6)));
+    s.on_data_lost(0, 6, true, Tracked::assume_new());
+    assert_eq!(s.poll_data(4, 0, Tracked::assume_new()), None);
+    assert_eq!(s.poll_data(6, 0, Tracked::assume_new()), Some(C(0, b"abcdef", true, 0)));
+    s.on_data_acked(0, 6, true, Tracked::assume_new());
     assert_eq!(s.state_exec(), SendState::DataRecvd);
-    assert_eq!(s.poll_data(100, 100), None);
+    assert_eq!(s.poll_data(100, 100, Tracked::assume_new()), None);
 }
 
 #[test]
@@ -66,12 +66,12 @@ fn all_acks_required() {
     let mut s = SendStream::new(100);
     assert_eq!(s.write_b(b"ab", false, Tracked::assume_new()), Ok(()));
     s.flush();
-    assert_eq!(s.poll_data(100, 100), Some(C(0, b"ab", false, 2)));
+    assert_eq!(s.poll_data(100, 100, Tracked::assume_new()), Some(C(0, b"ab", false, 2)));
     assert_eq!(s.write_b(b"cd", true, Tracked::assume_new()), Ok(()));
-    assert_eq!(s.poll_data(100, 100), Some(C(2, b"cd", true, 2)));
-    s.on_data_acked(2, 2, true);
+    assert_eq!(s.poll_data(100, 100, Tracked::assume_new()), Some(C(2, b"cd", true, 2)));
+    s.on_data_acked(2, 2, true, Tracked::assume_new());
     assert_eq!(s.state_exec(), SendState::DataSent);
-    s.on_data_acked(0, 2, false);
+    s.on_data_acked(0, 2, false, Tracked::assume_new());
     assert_eq!(s.state_exec(), SendState::DataRecvd);
 }
 
@@ -80,48 +80,48 @@ fn reset_stops_stream() {
     let mut s = SendStream::new(100);
     assert_eq!(s.write_b(b"abcdef", false, Tracked::assume_new()), Ok(()));
     // Three bytes of connection credit: a credit cut ends a short piece.
-    assert_eq!(s.poll_data(100, 3), Some(C(0, b"abc", false, 3)));
-    assert!(s.reset(9));
+    assert_eq!(s.poll_data(100, 3, Tracked::assume_new()), Some(C(0, b"abc", false, 3)));
+    assert!(s.reset(9, Tracked::assume_new()));
     assert_eq!(s.state_exec(), SendState::ResetSent);
-    assert_eq!(s.poll_data(100, 100), None);
+    assert_eq!(s.poll_data(100, 100, Tracked::assume_new()), None);
     assert_eq!(s.pending_reset(), Some((9, 3)));
     s.commit_reset();
     assert_eq!(s.pending_reset(), None);
-    s.on_data_lost(0, 3, false);
-    assert_eq!(s.poll_data(100, 100), None);
+    s.on_data_lost(0, 3, false, Tracked::assume_new());
+    assert_eq!(s.poll_data(100, 100, Tracked::assume_new()), None);
     assert_eq!(s.write_b(b"x", false, Tracked::assume_new()), Err(()));
     s.on_reset_lost();
     assert_eq!(s.pending_reset(), Some((9, 3)));
     s.commit_reset();
     s.on_reset_acked();
     assert_eq!(s.state_exec(), SendState::ResetRecvd);
-    assert!(!s.reset(1));
+    assert!(!s.reset(1, Tracked::assume_new()));
 }
 
 #[test]
 fn stop_sending_forces_reset() {
     let mut s = SendStream::new(100);
-    assert!(s.on_stop_sending(5).0);
+    assert!(s.on_stop_sending(5, Tracked::assume_new()));
     assert_eq!(s.pending_reset(), Some((5, 0)));
 
     let mut s = SendStream::new(100);
     assert_eq!(s.write_b(b"ab", true, Tracked::assume_new()), Ok(()));
-    assert!(s.poll_data(100, 100).is_some());
+    assert!(s.poll_data(100, 100, Tracked::assume_new()).is_some());
     assert_eq!(s.state_exec(), SendState::DataSent);
-    assert!(s.on_stop_sending(6).0);
+    assert!(s.on_stop_sending(6, Tracked::assume_new()));
     assert_eq!(s.pending_reset(), Some((6, 2)));
 
     let mut s = SendStream::new(100);
     assert_eq!(s.write_b(b"ab", true, Tracked::assume_new()), Ok(()));
-    assert!(s.poll_data(100, 100).is_some());
-    s.on_data_acked(0, 2, true);
+    assert!(s.poll_data(100, 100, Tracked::assume_new()).is_some());
+    s.on_data_acked(0, 2, true, Tracked::assume_new());
     assert_eq!(s.state_exec(), SendState::DataRecvd);
-    assert!(!s.on_stop_sending(7).0);
+    assert!(!s.on_stop_sending(7, Tracked::assume_new()));
     assert_eq!(s.pending_reset(), None);
 
     let mut s = SendStream::new(100);
-    assert!(s.reset(1));
-    assert!(!s.on_stop_sending(8).0);
+    assert!(s.reset(1, Tracked::assume_new()));
+    assert!(!s.on_stop_sending(8, Tracked::assume_new()));
 }
 
 #[test]
@@ -137,24 +137,24 @@ fn next_off_tracks_poll() {
     let mut s = SendStream::new(100);
     assert_eq!(s.write_b(b"abcd", false, Tracked::assume_new()), Ok(()));
     s.flush();
-    assert_eq!(s.next_off(), Some(0));
-    assert_eq!(s.poll_data(100, 100), Some(C(0, b"abcd", false, 4)));
-    assert_eq!(s.next_off(), None);
-    s.on_data_lost(0, 4, false);
-    assert_eq!(s.next_off(), Some(0));
-    assert_eq!(s.poll_data(100, 100), Some(C(0, b"abcd", false, 0)));
+    assert_eq!(s.next_off(Tracked::assume_new()), Some(0));
+    assert_eq!(s.poll_data(100, 100, Tracked::assume_new()), Some(C(0, b"abcd", false, 4)));
+    assert_eq!(s.next_off(Tracked::assume_new()), None);
+    s.on_data_lost(0, 4, false, Tracked::assume_new());
+    assert_eq!(s.next_off(Tracked::assume_new()), Some(0));
+    assert_eq!(s.poll_data(100, 100, Tracked::assume_new()), Some(C(0, b"abcd", false, 0)));
     assert_eq!(s.write_b(b"ef", true, Tracked::assume_new()), Ok(()));
-    assert_eq!(s.next_off(), Some(4));
-    assert_eq!(s.poll_data(100, 100), Some(C(4, b"ef", true, 2)));
-    assert_eq!(s.next_off(), None);
-    assert!(s.reset(0));
-    assert_eq!(s.next_off(), None);
+    assert_eq!(s.next_off(Tracked::assume_new()), Some(4));
+    assert_eq!(s.poll_data(100, 100, Tracked::assume_new()), Some(C(4, b"ef", true, 2)));
+    assert_eq!(s.next_off(Tracked::assume_new()), None);
+    assert!(s.reset(0, Tracked::assume_new()));
+    assert_eq!(s.next_off(Tracked::assume_new()), None);
 }
 
 /// Sends everything at room `m`, returning the pieces in order.
 fn send_all(s: &mut SendStream, m: u64) -> Vec<(u64, u64)> {
     let mut v = Vec::new();
-    while let Some(c) = s.poll_data(m, u64::MAX) {
+    while let Some(c) = s.poll_data(m, u64::MAX, Tracked::assume_new()) {
         v.push((c.off, c.data.len() as u64));
     }
     v
@@ -170,11 +170,11 @@ fn ack_releases_capacity() {
     let p = send_all(&mut s, 1200);
     let (lo, hi) = p.split_at(p.len() / 2);
     for (i, &(o, n)) in hi.iter().enumerate() {
-        s.on_data_acked(o, n, i == hi.len() - 1);
+        s.on_data_acked(o, n, i == hi.len() - 1, Tracked::assume_new());
     }
     assert!(s.buf_capacity() >= W / 2);
     for &(o, n) in lo {
-        s.on_data_acked(o, n, false);
+        s.on_data_acked(o, n, false, Tracked::assume_new());
     }
     assert_eq!(s.state_exec(), SendState::DataRecvd);
     assert_eq!(s.buf_capacity(), 0);
@@ -187,20 +187,20 @@ fn floor_skips_small_room() {
     let mut s = SendStream::new(1 << 20);
     assert_eq!(s.write_b(&[1; 600], false, Tracked::assume_new()), Ok(()));
     assert_eq!(send_all(&mut s, 600), vec![(0, 600)]);
-    s.on_data_lost(0, 600, false);
-    assert_eq!(s.poll_data(255, u64::MAX), None);
-    let c = s.poll_data(300, u64::MAX).unwrap();
+    s.on_data_lost(0, 600, false, Tracked::assume_new());
+    assert_eq!(s.poll_data(255, u64::MAX, Tracked::assume_new()), None);
+    let c = s.poll_data(300, u64::MAX, Tracked::assume_new()).unwrap();
     assert_eq!((c.off, c.data.len()), (0, 300));
     assert_eq!(s.range_sets().1, vec![(300, 600)]);
 
     let mut s = SendStream::new(1 << 20);
     assert_eq!(s.write_b(&[1; 1000], false, Tracked::assume_new()), Ok(()));
-    let c = s.poll_data(400, u64::MAX).unwrap();
+    let c = s.poll_data(400, u64::MAX, Tracked::assume_new()).unwrap();
     assert_eq!((c.off, c.data.len()), (0, 400));
-    s.on_data_lost(0, 400, false);
-    assert_eq!(s.poll_data(300, u64::MAX), None);
+    s.on_data_lost(0, 400, false, Tracked::assume_new());
+    assert_eq!(s.poll_data(300, u64::MAX, Tracked::assume_new()), None);
     assert_eq!(s.sent_end(), 400);
-    let c = s.poll_data(400, u64::MAX).unwrap();
+    let c = s.poll_data(400, u64::MAX, Tracked::assume_new()).unwrap();
     assert_eq!((c.off, c.data.len()), (0, 400));
 }
 
@@ -211,7 +211,7 @@ fn small_writes_coalesce() {
     let mut s = SendStream::new(1 << 20);
     for _ in 0..9 {
         assert_eq!(s.write_b(&[2; 10], false, Tracked::assume_new()), Ok(()));
-        assert_eq!(s.poll_data(1200, u64::MAX), None);
+        assert_eq!(s.poll_data(1200, u64::MAX, Tracked::assume_new()), None);
     }
     s.flush();
     assert_eq!(send_all(&mut s, 1200), vec![(0, 90)]);
@@ -242,10 +242,10 @@ fn flush_slots_cap() {
         sent.extend(send_all(&mut s, 1200));
     }
     assert_eq!(sent, vec![(0, 10), (10, 10), (20, 10), (30, 10)]);
-    s.on_data_acked(0, 10, false);
+    s.on_data_acked(0, 10, false, Tracked::assume_new());
     assert_eq!(send_all(&mut s, 1200), vec![(40, 10)]);
     assert_eq!(s.write_b(&[], true, Tracked::assume_new()), Ok(()));
-    assert_eq!(s.poll_data(1200, u64::MAX), Some(C(50, b"", true, 0)));
+    assert_eq!(s.poll_data(1200, u64::MAX, Tracked::assume_new()), Some(C(50, b"", true, 0)));
 }
 
 /// A credit cut ends a short piece, which takes a slot: four such pieces and the fifth waits.
@@ -259,7 +259,7 @@ fn credit_cut_short_piece() {
         assert_eq!(send_all(&mut s, 1200), vec![(100 + 10 * k as u64, 10)]);
     }
     s.on_max_stream_data(140);
-    assert_eq!(s.poll_data(1200, u64::MAX), None);
+    assert_eq!(s.poll_data(1200, u64::MAX, Tracked::assume_new()), None);
 }
 
 /// A seeded xorshift: the same run every time.
@@ -309,16 +309,16 @@ fn partition_never_forgets() {
                 }
             },
             1 | 2 => {
-                let _ = s.poll_data(1 + rng.below(1400), u64::MAX);
+                let _ = s.poll_data(1 + rng.below(1400), u64::MAX, Tracked::assume_new());
             },
             3 | 4 | 5 => {
                 let f = s.range_sets().2;
                 if !f.is_empty() {
                     let (x, y) = f[rng.below(f.len() as u64) as usize];
                     if rng.below(3) == 0 {
-                        s.on_data_lost(x, y - x, false);
+                        s.on_data_lost(x, y - x, false, Tracked::assume_new());
                     } else {
-                        s.on_data_acked(x, y - x, false);
+                        s.on_data_acked(x, y - x, false, Tracked::assume_new());
                         acked.extend(x..y);
                     }
                 }
@@ -334,10 +334,10 @@ fn partition_never_forgets() {
     while s.state_exec() != SendState::DataRecvd {
         let _ = send_all(&mut s, 1200);
         for (x, y) in s.range_sets().2 {
-            s.on_data_acked(x, y - x, y == written);
+            s.on_data_acked(x, y - x, y == written, Tracked::assume_new());
         }
         if s.range_sets().2.is_empty() && s.sent_end() == written {
-            s.on_data_acked(written, 0, true);
+            s.on_data_acked(written, 0, true, Tracked::assume_new());
         }
         partition_ok(&s, written);
     }
@@ -357,29 +357,29 @@ fn send_ranges_bounded_under_selective_acks() {
         assert!(a + l + f <= s.buffered() / 256 + 4, "{a} + {l} + {f} > {} / 256 + 4", s.buffered());
     };
     for (o, n) in send_all(&mut s, 1200) {
-        s.on_data_lost(o, n, o + n == W as u64);
+        s.on_data_lost(o, n, o + n == W as u64, Tracked::assume_new());
         bound(&s);
     }
     let mut parity = 0u64;
     for round in 0..8u64 {
-        assert_eq!(s.poll_data(1 + round, u64::MAX), None);
+        assert_eq!(s.poll_data(1 + round, u64::MAX, Tracked::assume_new()), None);
         bound(&s);
-        while s.poll_data(1200, u64::MAX).is_some() {
+        while s.poll_data(1200, u64::MAX, Tracked::assume_new()).is_some() {
             bound(&s);
         }
         for (x, y) in s.range_sets().2 {
             parity += 1;
             if parity % 2 == 0 {
-                s.on_data_acked(x, y - x, y == W as u64);
+                s.on_data_acked(x, y - x, y == W as u64, Tracked::assume_new());
             } else {
-                s.on_data_lost(x, y - x, y == W as u64);
+                s.on_data_lost(x, y - x, y == W as u64, Tracked::assume_new());
             }
             bound(&s);
         }
     }
     while s.state_exec() != SendState::DataRecvd {
         for (o, n) in send_all(&mut s, 1200) {
-            s.on_data_acked(o, n, o + n == W as u64);
+            s.on_data_acked(o, n, o + n == W as u64, Tracked::assume_new());
             bound(&s);
         }
     }
@@ -395,20 +395,20 @@ fn range_gate_closes() {
     assert_eq!(s.write_b(&vec![9u8; W], true, Tracked::assume_new()), Ok(()));
     let mut p = Vec::new();
     for _ in 0..130 {
-        let c = s.poll_data(256, u64::MAX).unwrap();
+        let c = s.poll_data(256, u64::MAX, Tracked::assume_new()).unwrap();
         p.push((c.off, c.data.len() as u64));
     }
     assert!(p.iter().all(|&(_, n)| n == 256));
     for &(o, n) in p.iter().skip(1).step_by(2) {
-        s.on_data_acked(o, n, false);
+        s.on_data_acked(o, n, false, Tracked::assume_new());
     }
     assert_eq!(s.range_counts().0, 65);
     assert!(s.sent_end() < W as u64);
-    assert_eq!(s.poll_data(1200, u64::MAX), None);
-    s.on_data_acked(p[0].0, p[0].1, false);
-    s.on_data_acked(p[2].0, p[2].1, false);
+    assert_eq!(s.poll_data(1200, u64::MAX, Tracked::assume_new()), None);
+    s.on_data_acked(p[0].0, p[0].1, false, Tracked::assume_new());
+    s.on_data_acked(p[2].0, p[2].1, false, Tracked::assume_new());
     assert_eq!(s.range_counts().0, 63);
-    let c = s.poll_data(1200, u64::MAX).unwrap();
+    let c = s.poll_data(1200, u64::MAX, Tracked::assume_new()).unwrap();
     assert_eq!(c.off, 130 * 256);
 }
 
@@ -418,14 +418,14 @@ fn ranged(w: usize) -> SendStream {
     let mut s = SendStream::with_cap(w as u64, w);
     assert_eq!(s.write_b(&vec![5u8; w], false, Tracked::assume_new()), Ok(()));
     let mut p = Vec::new();
-    while let Some(c) = s.poll_data(256, u64::MAX) {
+    while let Some(c) = s.poll_data(256, u64::MAX, Tracked::assume_new()) {
         p.push((c.off, c.data.len() as u64));
     }
     for (i, &(o, n)) in p.iter().enumerate() {
         if i % 2 == 1 {
-            s.on_data_acked(o, n, false);
+            s.on_data_acked(o, n, false, Tracked::assume_new());
         } else {
-            s.on_data_lost(o, n, false);
+            s.on_data_lost(o, n, false, Tracked::assume_new());
         }
     }
     s
@@ -438,19 +438,19 @@ fn reset_moves_trees() {
     let mut s = ranged(1 << 20);
     let (a, l, f) = s.range_counts();
     assert!(a >= 2000 && l >= 2000 && f == 0, "{a} acked, {l} lost, {f} in flight");
-    assert!(s.reset(3));
+    assert!(s.reset(3, Tracked::assume_new()));
     assert_eq!(s.range_counts(), (0, 0, 0));
     assert_eq!(s.td_len(), a + l);
     assert!(s.has_td());
     let mut calls = 0;
     while s.has_td() {
         let before = s.td_len();
-        let _ = s.reap(4096);
+        let _ = s.reap(4096, Tracked::assume_new());
         assert!(s.td_len() < before);
         calls += 1;
     }
     assert_eq!(s.td_len(), 0);
     // `pop_some`'s budget: `(4096 - 1) / (6·(h + 1) + 1)` nodes per call at height h, at least 1.
     assert!(calls >= 2 && calls < a + l, "{calls} calls for {} nodes", a + l);
-    assert!(!s.reset(4));
+    assert!(!s.reset(4, Tracked::assume_new()));
 }

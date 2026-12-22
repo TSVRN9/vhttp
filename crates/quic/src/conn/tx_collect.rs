@@ -725,8 +725,8 @@ impl Connection {
             lemma_ctx_room(self.ctx_h);
         }
         let next = match k {
-            PacketKind::Initial => self.ctx_i.next_off_b(Tracked(bud)),
-            _ => self.ctx_h.next_off_b(Tracked(bud)),
+            PacketKind::Initial => self.ctx_i.next_off(Tracked(bud)),
+            _ => self.ctx_h.next_off(Tracked(bud)),
         };
         let off = match next {
             Some(o) => o,
@@ -783,8 +783,8 @@ impl Connection {
             lemma_ctx_both(*self);
         }
         let chunk = match k {
-            PacketKind::Initial => self.ctx_i.poll_data_b(max_len as u64, VARINT_MAX, Tracked(bud)),
-            _ => self.ctx_h.poll_data_b(max_len as u64, VARINT_MAX, Tracked(bud)),
+            PacketKind::Initial => self.ctx_i.poll_data(max_len as u64, VARINT_MAX, Tracked(bud)),
+            _ => self.ctx_h.poll_data(max_len as u64, VARINT_MAX, Tracked(bud)),
         };
         proof {
             lemma_ctx_both(*self);
@@ -893,7 +893,7 @@ impl Connection {
         let ghost out0 = fs@;
         match &mut self.streams {
             Some(s) => {
-                s.poll_frames_b(left, fs, Tracked(bud));
+                s.poll_frames(left, fs, Tracked(bud));
                 proof {
                     lemma_polled(s0, out0, fs@, base, left as nat, room);
                 }

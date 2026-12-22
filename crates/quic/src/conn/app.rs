@@ -504,7 +504,7 @@ impl Connection {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
         if let Some(s) = &mut self.streams {
-            s.reset_b(id, code, Tracked(bud));
+            s.reset(id, code, Tracked(bud));
         }
         proof {
             Connection::lemma_streams_conn(o, *self);
@@ -563,7 +563,7 @@ impl Connection {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
         if let Some(s) = &mut self.streams {
-            s.release_b(id, Tracked(bud));
+            s.release(id, Tracked(bud));
         }
         proof {
             Connection::lemma_streams_conn(o, *self);

@@ -170,15 +170,6 @@ impl Frags {
         self.count
     }
 
-    /// The end of the last chunk, 0 with none.
-    pub fn hi(&self) -> (r: u64)
-        requires
-            self.wf(),
-        ensures
-            r == self.hi_spec(),
-    {
-        self.hi
-    }
 }
 
 impl Frags {

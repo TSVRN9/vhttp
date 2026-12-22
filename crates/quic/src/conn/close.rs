@@ -617,9 +617,9 @@ impl Connection {
                 self.live_i = false;
                 // Retired at its end, which the glue still checks (RFC 9001 §4.1.3); the store goes to
                 // the teardown slot, freed by `free_teardown`.
-                self.crx_i.retire_b(Tracked(bud));
+                self.crx_i.retire(Tracked(bud));
                 // Its three trees move to its teardown slot in O(1), freed by `free_teardown` (D10 (e)).
-                self.ctx_i.retire_b(Tracked(bud));
+                self.ctx_i.retire(Tracked(bud));
                 self.recv_i.restart(k);
                 let ghost l0 = self.cid_updates@;
                 self.cid_updates.push(CidUpdate::Remove(slice_to_vec(self.ids.odcid())));
@@ -636,8 +636,8 @@ impl Connection {
                     return;
                 }
                 self.live_h = false;
-                self.crx_h.retire_b(Tracked(bud));
-                self.ctx_h.retire_b(Tracked(bud));
+                self.crx_h.retire(Tracked(bud));
+                self.ctx_h.retire(Tracked(bud));
                 self.recv_h.restart(k);
             },
             PacketKind::OneRtt => {},

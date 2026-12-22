@@ -1,9 +1,9 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index 900bc02c..cce9603d 100644
+index 316d9d0e..ff0bf5ed 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -584,7 +584,7 @@ impl CryptoStream {
-             }
+@@ -1343,7 +1343,7 @@ impl CryptoStream {
+             let j = crate::avl::join2_b(slot, t, Tracked(bud));
              self.td = j;
          }
 -        self.base = end;
