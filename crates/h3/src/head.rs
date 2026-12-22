@@ -541,36 +541,6 @@ impl SecRequest {
         self.idx.hdr.len()
     }
 
-    /// Header `i` of the merged list: its line. A cookie header's value is the `"; "`-join of `cookies()`.
-    pub fn header_line(&self, i: usize) -> (r: usize)
-        requires
-            self.wf(),
-            i < self@.headers.len(),
-        ensures
-            r < self.lines().len(),
-            self@.headers[i as int].0 == self.lines()[r as int].0,
-            self.lines()[r as int].0 != lit_cookie() ==> self@.headers[i as int].1 == self.lines()[r as int].1,
-            self.lines()[r as int].0 == lit_cookie() ==> self@.headers[i as int].1 == join_semi(self.cookies()),
-    {
-        let ghost f = self.sec@;
-        let ghost rf = regular_first_cookie(f);
-        proof {
-            lemma_headers_join(f);
-            lemma_find(rf, lit_cookie());
-        }
-        let r = self.idx.hdr.get(i).v as usize;
-        proof {
-            assert(rf[i as int] == f[r as int]);
-            if let Some(k) = find_name(rf, lit_cookie()) {
-                if f[r as int].0 == lit_cookie() {
-                    // the one cookie line `regular_first_cookie` keeps is its first
-                    lemma_rfc_one_cookie(f, i as int, k);
-                }
-            }
-        }
-        r
-    }
-
     /// How many cookie lines the request has.
     pub fn cookie_count(&self) -> (r: usize)
         requires
@@ -602,44 +572,6 @@ impl SecRequest {
     {
         self.sec.discard(Tracked(bud));
         self.idx.discard(Tracked(bud));
-    }
-}
-
-/// `regular_first_cookie` keeps at most one cookie line.
-proof fn lemma_rfc_one_cookie(f: Fields, i: int, k: int)
-    requires
-        find_name(regular_first_cookie(f), lit_cookie()) == Some(k),
-        0 <= i < regular_first_cookie(f).len(),
-        regular_first_cookie(f)[i].0 == lit_cookie(),
-    ensures
-        i == k,
-    decreases f.len(),
-{
-    let r = regular_first_cookie(f);
-    lemma_find(r, lit_cookie());
-    if f.len() > 0 {
-        let p = f.drop_last();
-        let rp = regular_first_cookie(p);
-        let x = f.last();
-        lemma_find(rp, lit_cookie());
-        if r == rp {
-            lemma_rfc_one_cookie(p, i, k);
-        } else {
-            assert(r == rp.push(x));
-            assert(rp.push(x).drop_last() =~= rp);
-            if i < rp.len() {
-                assert(r[i] == rp[i]);
-                if find_name(rp, lit_cookie()) is None {
-                    assert(rp[i].0 != lit_cookie());
-                } else {
-                    assert(find_name(r, lit_cookie()) == find_name(rp, lit_cookie()));
-                    lemma_rfc_one_cookie(p, i, k);
-                }
-            } else {
-                // `x` is the line pushed: a cookie pushed only when `rp` holds none
-                assert(find_name(rp, lit_cookie()) is None);
-            }
-        }
     }
 }
 
