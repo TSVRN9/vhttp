@@ -126,6 +126,8 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-retry | the Retry token (`quic::admission`): keyed MAC over an injective encoding, compared in constant time; its transport parameter read back only from our own parameters | merged | 8 | `b5170a89` |
 | cl-smalltests | tests only: h3 and quic operation-count ratios, and RCA burst-never-reset (its row stays open for cl-burst) | merged | 8 | `44375727` |
 | cl-declassreq | every `ct::declassify` requires its bit released: a function of the fn's proved outcome (`ct::outcome`) or a row only (`ct::row_only`) | merged | 8 | `163b2d65` |
+| cl-neverstuck | Typed roots never get Stuck in the cost evaluator (`typed_x`); calls with no return target run their operands and callee | merged | 8 | edb55992 |
+| cl-budget | Every shipped fn that takes the Budget is a cost root with a pinned verdict (3 unpaid, capped); `label_1` in place of the HKDF label buffers | merged | 8 | 6e5fe7a7 |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.
