@@ -788,6 +788,35 @@ impl<D: Disk> Duo<D> {
         img
     }
 
+    /// If the write that let in the last records was lost, recovery finds them nevertheless (`Journal::lemma_lost`).
+    pub proof fn lemma_lost(&self, img: Image, x: Seq<u8>)
+        requires
+            self.inv(),
+            !self.dead(),
+            self.log().settled(),
+            self.dev().media.crash_image(img),
+            self.log().unflagged(x),
+        ensures
+            0 <= self.log().hinge() < self.n(),
+            both(self.n(), self.log()@.synced, self.log()@.synced, self.file(), -1)(img.update(1 + self.log().hinge(), x)),
+    {
+        hide(journal_good);
+        hide(journal_reads);
+        self.lemma_quiet();
+        let (d, n) = (self.dev@, self.n());
+        let (l, f) = (log_of(n, img), file_of(n, img));
+        let i = self.log.hinge();
+        let j = img.update(1 + i, x);
+        self.log.lemma_part(d);
+        self.log.part().lemma_cut(d.media, img);
+        assert(self.log.part().on(d).crash_image(l));
+        self.log.lemma_lost(d, l, x);
+        assert(log_of(n, j) =~= l.update(i, x));
+        assert(file_of(n, j) =~= f);
+        assert(j[0] == img[0]);
+        assert(both(n, self.log@.synced, self.log@.synced, self.file(), -1)(img));
+    }
+
     /// The records in the log fit in its blocks.
     pub proof fn lemma_size(&self)
         requires

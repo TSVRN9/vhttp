@@ -151,7 +151,7 @@ pub proof fn lemma_rooted_pages(rs: Records, m: Maps, b: Pgs, n: int, len: int)
 {
 }
 
-proof fn lemma_rooted_one(rs: Records, m: Maps, o: Maps, b: Pgs, n: int, len: int)
+pub proof fn lemma_rooted_one(rs: Records, m: Maps, o: Maps, b: Pgs, n: int, len: int)
     requires
         rooted(rs, m, b, n, len),
         rooted(rs, o, b, n, len),
@@ -576,6 +576,43 @@ impl<D: Disk> Store<D> {
             self.lemma_now(rs, img);
             lemma_stays_only(self.duo.n(), rs, self.tree.maps(), self.duo.file(), img);
         }
+    }
+
+    /// The block of the device whose flag let in the last batches.
+    pub closed spec fn hinge(&self) -> int {
+        1 + self.duo.log().hinge()
+    }
+
+    /// `x` differs from what the log has there at most in the flag.
+    pub closed spec fn unflagged(&self, x: Seq<u8>) -> bool {
+        self.duo.log().unflagged(x)
+    }
+
+    /// If the drive lost that write, recovery does not take the log to end before it: it finds the same as if it had not.
+    pub proof fn lemma_lost(&self, img: Image, x: Seq<u8>)
+        requires
+            self.inv(),
+            !self.dead(),
+            covers(self.file(), self.synced()),
+            whole(redo(self.file().pages, self.synced())),
+            self.dev().media.crash_image(img),
+            self.unflagged(x),
+        ensures
+            0 < self.hinge() < img.len(),
+            ({
+                let s = trim(redo(self.file().pages, self.synced()));
+                only(s, s)(img.update(self.hinge(), x))
+            }),
+    {
+        hide(rests);
+        hide(journal_good);
+        hide(journal_reads);
+        self.duo.lemma_quiet();
+        self.duo.lemma_lost(img, x);
+        let rs = self.duo.log()@.synced;
+        let j = img.update(self.hinge(), x);
+        self.lemma_now(rs, j);
+        lemma_stays_only(self.duo.n(), rs, self.tree.maps(), self.duo.file(), j);
     }
 
     /// An image that may be what is in the file with `rs` in the log.
@@ -1403,12 +1440,16 @@ fn read_root(x: &Vec<u8>, n: u64, blocks: u64) -> (r: Option<(u64, Vec<u8>)>)
     Some((size, top))
 }
 
-proof fn lemma_more_room(a: int, b: int)
+pub proof fn lemma_more_room(a: int, b: int)
     requires
         0 <= a <= b,
     ensures
         page_count(a) <= page_count(b),
 {
+    assert(a / 512 <= b / 512);
+    if a / 512 == b / 512 {
+        assert(a % 512 <= b % 512);
+    }
 }
 
 /// Tables that say nothing need nothing in the file.

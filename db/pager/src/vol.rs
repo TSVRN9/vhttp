@@ -370,6 +370,33 @@ impl<D: Disk> Vol<D> {
         assert(self.hist().last().contains(r));
     }
 
+    /// The block of the device whose flag made the last batches durable.
+    pub closed spec fn hinge(&self) -> int {
+        self.store.hinge()
+    }
+
+    /// `x` differs from what was written there at most in the flag.
+    pub closed spec fn unflagged(&self, x: Seq<u8>) -> bool {
+        self.store.unflagged(x)
+    }
+
+    /// If the drive said that write was done and it was not, recovery finds what it would have found: the flag is in two places
+    /// (`db_disk::log`), and the log does not seem to end early.
+    pub proof fn lemma_lost(&self, img: Image, x: Seq<u8>)
+        requires
+            self.inv(),
+            !self.dead(),
+            whole(self.safe()),
+            self.dev().media.crash_image(img),
+            self.unflagged(x),
+        ensures
+            0 < self.hinge() < img.len(),
+            forall|r: Option<Pgs>| #[trigger] rec(img.update(self.hinge(), x), r) ==> r == Some(trim(self.safe())),
+    {
+        self.store.lemma_file();
+        self.store.lemma_lost(img, x);
+    }
+
     /// A new volume on `dev` in which nothing is stored, with a log of `log` blocks for batches. Nothing is promised about a crash before it
     /// returns.
     pub fn create(dev: D, log: u64) -> (r: Result<Self, DbError>)

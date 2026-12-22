@@ -598,6 +598,56 @@ impl Journal {
         }
     }
 
+    /// The block whose flag let in the last records.
+    pub closed spec fn hinge(&self) -> int {
+        match self.main {
+            Some(w) => side(self.part.n as nat, self.s).lo + w.hinge(),
+            None => 0,
+        }
+    }
+
+    /// `x` differs from what the log has in that block at most in the flag.
+    pub closed spec fn unflagged(&self, x: Seq<u8>) -> bool {
+        self.main matches Some(w) && w.unflagged(x)
+    }
+
+    /// If the last write of that block was lost, so that its flag still says that the log ends there, recovery nevertheless finds every
+    /// record, and nothing else.
+    pub proof fn lemma_lost(&self, d: DiskState, img: Image, x: Seq<u8>)
+        requires
+            self.inv(d),
+            !d.dead,
+            self.settled(),
+            self.part().on(d).crash_image(img),
+            self.unflagged(x),
+        ensures
+            0 <= self.hinge() < self.part().n,
+            journal_yields(img.update(self.hinge(), x), self@.synced, self@.synced),
+    {
+        hide(pair_good);
+        hide(pair_reads);
+        hide(good);
+        hide(full);
+        hide(on_at);
+        hide(off_at);
+        hide(wal_turns);
+        let (p, s, w) = (self.part, self.s, self.main->Some_0);
+        let j = img.update(self.hinge(), x);
+        self.spare.lemma_quiet(d);
+        lemma_halves(p, d.media, s);
+        lemma_halves(p, d.media, !s);
+        let (u, y) = (half(img, s), half(img, !s));
+        assert(sub(p, s).on(d).crash_image(u));
+        assert(sub(p, !s).on(d).crash_image(y));
+        w.lemma_lost(d, u, x);
+        assert(half(j, s) =~= u.update(w.hinge(), x));
+        assert(half(j, !s) =~= y);
+        lemma_sides(j, s);
+        assert(wal_yields(y, self.spare@.synced, self.spare@.synced));
+        assert(off_at(y, 0));
+        lemma_pair_sync(half(j, s), y, w@.synced, w@.synced, self.gen);
+    }
+
     /// Room for two empty logs. There is no journal before the first `turn`.
     pub fn create<D: Disk>(part: Part, dev: &mut D) -> (r: Result<Journal, IoError>)
         requires

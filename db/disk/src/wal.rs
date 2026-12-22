@@ -730,10 +730,16 @@ impl Wal {
             self.part().on(d).crash_image(img),
             self.unflagged(x),
         ensures
+            0 <= self.hinge() < self.part().n,
             recovers(img.update(self.hinge(), x), self@.synced),
-            wal_yields(img.update(self.hinge(), x), self@.synced, self@.synced),
+            wal_turns(img.update(self.hinge(), x), self@.synced, self@.synced, self.gen()),
     {
         self.log.lemma_lost(d, img, x);
+        let j = img.update(self.hinge(), x);
+        lemma_begins(j, self.log@);
+        assert forall|ps: Seq<Seq<u8>>| #[trigger] holds(j, ps) && ps.len() > 0 implies tells(ps) by {
+            assert(stores(ps, self.synced@));
+        }
         lemma_yields(img.update(self.hinge(), x), self.log@, self.log@, self.synced@, self.synced@);
     }
 
