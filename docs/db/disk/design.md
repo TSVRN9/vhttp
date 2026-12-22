@@ -41,7 +41,7 @@ argument (GoTxn's shared `disk.Disk` does the same) and `Part::steps` says what 
 was, and the crash states of the database are the entries of the device's own `trace`.
 
 A flush for one part settles the other too. That costs nothing: the log's flushes come in `sync` and `reset`, when no page is in flight (the
-pages are written and flushed inside one checkpoint, before `reset`), so each flush carries the same bytes as with two files, and there
+pages are written and flushed inside one checkpoint, before the log is emptied), so each flush carries the same bytes as with two files, and there
 are as many: two a commit, two more a checkpoint. It gains a little at open, where one flush does for both.
 
 The log comes first and the pages last, so that the file can be made longer: the header names the log's length, not the file's.
@@ -76,59 +76,71 @@ is lost, and whoever writes pages in place needs the log to give them back.
 
 They also cover the block's own number (`crc::stamp`), which is not stored, so no format pays for it. A block written to the wrong place, or
 read from it, fails its checksum there. That is certain while both numbers are below 2^32 (`crc::lemma_place`): the two checksummed strings differ
-in 4 consecutive bytes, those of the number. This says nothing of a block that is in its place and old (`open-questions.md`, 4).
+in 4 consecutive bytes, those of the number. A block that is in its place and old is the next section's.
 
 ## Old blocks and lost writes
 
-**Being built; this section is the design, and says so until the proofs pass.** A drive that loses a write it acknowledged leaves the block's old contents, with a right checksum for the
-right place. To refuse them a reader must know from elsewhere which version to expect. Nothing here is a premise: the crash theorems do not use it, and what
-is said of old blocks is said of any image that has one.
+A drive that loses a write it acknowledged leaves the block's old contents, with a right checksum for the right place. To refuse them a reader must know from
+elsewhere which version to expect. Nothing here is a premise: the crash theorems do not use it, and what is said of old blocks is said of any image that has one
+(`dbpager::place`).
 
 ### What says which version
 
-- **A version goes under the checksum with the block's number** (`crc::tag`), and takes no room, as the number does not. Version and number are 4 bytes each, so
-  one wrong version differs in 4 consecutive bytes and is refused for certain. Versions are 31 bits and wrap, so an old block passes only
-  if its age is a multiple of 2^31 - 1 generations. No checksum of 32 bits can do better.
-- **A tree of versions.** A table block has 1020 entries of 4 bytes, the versions of the pages, or of the table blocks, below it. Two levels of table blocks lie among
-  the pages, four blocks before each 1020 pages, so a file can still be made longer. The top level, 1000 entries, is in the log. That covers 1000 * 1020 * 1020 pages, 4 TB;
-  a file has no more pages than that. An entry 0 says "never written", and then nothing is read.
-- **A table block has two places**, and the entry above it says which one counts. A checkpoint writes the other one, so table blocks need not be logged.
-- **The root commits with the emptying of the log.** There are two logs, used in turn. The first record of each is the root: its generation, the device's size, the top entries. A checkpoint
-  writes the pages and the changed table blocks, then the new root as the first record of the other, empty log. That one append is the commit: until its flag is
-  durable the old log and the old tables count, from then on the new ones. Then the old log is emptied. If both logs hold something the later generation counts.
+- **A page's version is in the page**, in its last 4 bytes, under the checksum with the block's number. The 4 bytes it takes from the page are in the page's
+  table, so whoever uses pages still has 4092 bytes. Not hidden in the checksum, as the number is: then the proof that a block from another place is refused
+  would hold only for the same version.
+- **A tree of versions** (`dbpager::tree`). A table has the versions and the last bytes of 508 pages; a table above it the versions of 1020 tables; the root, the first
+  record of the log, those of 1020 such. So a file has at most 528,523,200 pages, 2 TB. Version 0 says "never written", and then nothing is read.
+- **The file is cut into groups of 512 blocks**: two for the group's table, two for a table of tables (which only every 1020th group uses), 508 pages. So a file can still be
+  made longer. The tables take 0.8 %.
+- **A table has two blocks**, and the version above it says which one counts. A checkpoint writes the other one, so tables are not logged.
+- **The root commits with the emptying of the log.** There are two logs, used in turn. The first record of each is the root: its generation, the device's size, the top table. A
+  checkpoint writes the pages and the changed tables, flushes, and then writes the new root as the first record of the other, empty log. That one record is the commit:
+  until its flag is durable the old log and the old tables count, from then on the new ones. Then the old log is emptied. If both hold something the later generation counts.
 
 ### The log
 
-- **A block of the log has the generation under its checksum** too, so one left from an earlier use of the log is refused. The first block, which says what the
-  generation is, cannot have it. If that one is old, so are the entries in it, and every page changed since is refused by its version.
-- **Each commit's flag has a mirror**, three bytes in a block beside the log, written with the flag before the same flush. The log goes on if either says so. If one write is
-  lost the other is there, so the log is not read as ending early: the commit is found, which is better than refusing it. A crash that leaves one of the two leaves a commit that was under way, and both answers are right.
+- **A block of the log has its generation under its checksum**, so one left from an earlier use of the log is refused (`log::lemma_aged`). The first one, which says what the
+  generation is, cannot have it. If that one is old, so are the versions in it, and page 0, which every commit changes, is refused by its version.
+- **Each batch's flag has a mirror**, three bytes in a block behind the log, written with the flag before the same flush. The log goes on if either says so. If the last flag's write is
+  lost, the mirror is there, and the log does not end early: the commit is *found*, which is better than an error (`Log::lemma_lost` up to `Vol::lemma_lost`). A crash that leaves one of the two
+  leaves a commit that was under way, and both answers are right.
 
 ### At `open`
 
-- The log found is copied into the other one under a generation two higher. So no version is used twice for different contents, although a crash can leave blocks of a
-  checkpoint that did not finish.
-- **The device's size** is in the root. A device shorter than that is refused. A longer one is taken as it is, and the next root says so: `grow` needs no write of its
-  own that could be torn.
+Two turns. The first writes the log that was found into the other half, one generation on: from then on what is there is known, whatever was in flight at the crash. Then every table is read, and
+written into its other block. The second turn has a root that names those, and the size the device has now. So no version is given to two different contents, although a crash can leave
+pieces of a checkpoint that did not finish. A crash anywhere in it finds what it would have found before (`dbpager::reopen`).
+
+**The device's size** is in the root. A device shorter than that is refused. A longer one is taken as it is and the next root says so, which commits as every root does: `grow` needs no write of its
+own that could be torn.
 
 ### Costs
 
-- A checkpoint of `k` pages reads and writes at most `2 k` table blocks, whatever the size of the file: at most `k` on each of the two levels.
+- **A checkpoint of `k` pages makes at most `3 k + 11 + (l + 5) / 1360` writes and flushes** (`store::checkpoint_calls`, in the `ensures` of `Store::checkpoint` and, with the log's length for `k`, of every call above it that can
+  cause one): each page, at most one table for it and one table above that, and what the two logs take, `l` being the log's blocks. The file's size is not in it. It reads at most one table for each page; the tables of
+  tables are in memory. (Reads leave no trace in the model, so this bound is the code's, not an `ensures`.)
 - A `sync` writes one block more than before, the mirror. It cannot be had for nothing: if the last flush of a commit covers a single write and that is lost, the device is exactly
-  as if the power had failed before it, and such a device must open. No flush is added to a `sync`. A checkpoint has one more.
-- The file has two logs of the size asked for, each with one block for the root and one for each 1360 blocks for the mirrors, and 0.4 % for the tables.
-- A page read from the file needs its table blocks. They are kept in a cache of their own.
+  as if the power had failed before it, and such a device must open. No flush is added to a `sync`.
+- The file has two logs of the size asked for, each with four blocks more and one for each 1360 for the mirrors.
+- `open` and `open_known` write the log twice, and each table once.
+- In memory: the tables of tables, one page for 2 GB of file, and 2048 tables in a cache of their own, 8 MiB.
 
 ### What is not covered
 
-A page, both its table blocks and the root that are *all* old and fit together: then the device as a whole is one it once was. Only something outside it could tell.
+- Pages, tables and root that are *all* old and fit together: then the device as a whole is one it once was. Only something outside it could tell.
+- A block that is exactly 2^31 - 1 generations old.
+- An old block of the log that is also in the wrong place: each is refused by proof, both at once only by the checksum's odds.
+- A table that cannot be read when a checkpoint must write it ends the store's life, as a failed write does; `open` then finds what is there.
 
 ### Alternatives not taken
 
-- *Logging the table blocks* (the ordinary way to write a page): each commit's largest size would shrink, since the log must keep room for them, and the log would still not know its generation.
+- *One table block for each 1000 pages of the file, all written at each checkpoint*: no second level, but the cost grows with the file.
+- *Logging the tables* (the ordinary way to write a page): each commit's largest size would shrink, since the log must keep room for them.
 - *Versions in the B-tree's own pointers* (Btrfs): every commit would then change every page up to the root.
+- *Pages of 4088 bytes*: simpler, but the tree's format and its limits would change for it.
 - *Reading back after the flush, before the log is emptied*: finds a write lost at once, not a block that turns old later.
-- *A page of flags or a counter for the length of the log*: a counter is torn by a crash, and a torn block may have a right checksum by chance; single bytes are not torn.
+- *A counter for the length of the log*: a counter is torn by a crash, and a torn block may have a right checksum by chance; single bytes are not torn.
 
 ## Failures
 
@@ -137,9 +149,10 @@ After a failed write or flush the device is dead and every later call fails, sin
 
 ## Formats
 
-- Page: 4092 bytes, CRC-32C (little endian) of the page's number (8 bytes, not stored) and the page.
+- Block of the page file: 4092 bytes, CRC-32C (little endian) of the block's number (8 bytes, not stored) and those. The last 4 of the 4092 are the version.
+- Table: 508 versions, 508 last words of pages, or 1020 versions of tables; 4 bytes each, little endian. Then two or six bytes of nothing, and its own version.
 - Log block: payload length (4), payload (up to 4076) and zeros, CRC-32C (4) of the block's number in the log and all this, flag (12: all 1 or all 0). Block 0's payload is
-  `vdblog02`.
+  `vdblog03`.
 - Record: length (4), bytes. A batch starts on a fresh block; a record may cross blocks inside its batch.
 
 ## Sizes and costs
