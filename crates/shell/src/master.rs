@@ -1765,7 +1765,7 @@ pub open spec fn carried_by(h: Seq<Ev>, a: Seq<Act>, carries: spec_fn(Fr) -> boo
 }
 
 /// Byte `o` of stream `id` (or its end) is owed: never sent, or sent only in packets that were lost.
-pub open spec fn owes_stream(h: Seq<Ev>, a: Seq<Act>, l: Life, id: u64, o: nat) -> bool {
+pub open spec fn owes_stream(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, l: Life, id: u64, o: nat) -> bool {
     &&& answered(h, cfg, l, a, id) && !stream_stopped(h, a, id)
     &&& if id == 3 { o < ctrl_preamble().len() } else { o <= l.out[id].len() }
     &&& !carried_by(
@@ -1973,8 +1973,8 @@ pub open spec fn asleep_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
         &&& forall|id: u64| (#[trigger] head_on(h, a, id)) is Some && !stream_stopped(h, a, id) ==> answered(h, cfg, l, a, id)
         // and nothing that may go is kept
         &&& may_go(h, cfg, l, a) ==> {
-            &&& forall|id: u64, o: nat| #![trigger owes_stream(h, a, l, id, o)]
-                hs_complete(h, cfg, l, a) && has_credit(h, cfg, l, a, id, o) ==> !owes_stream(h, a, l, id, o)
+            &&& forall|id: u64, o: nat| #![trigger owes_stream(h, cfg, a, l, id, o)]
+                hs_complete(h, cfg, l, a) && has_credit(h, cfg, l, a, id, o) ==> !owes_stream(h, cfg, a, l, id, o)
             &&& forall|k: PacketKind, o: nat| !#[trigger] owes_crypto(h, cfg, l, a, k, o)
             &&& !owes_done(h, cfg, l, a)
             &&& forall|x: Seq<u8>| times_in(frames_out(h, a), SpecFrame::PathResponse(x)) >= #[trigger] times_in(g, SpecFrame::PathChallenge(x))
