@@ -146,6 +146,7 @@ impl Kv for MemKv {
             assert(all.take(i as int) =~= all);
         }
         self.h = Ghost(self.h@.push(only(self.view())));
+        assert(only(self.view()).contains(Some(self.view())));
         Ok(())
     }
 }

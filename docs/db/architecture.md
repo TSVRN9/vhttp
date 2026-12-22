@@ -38,9 +38,12 @@ other crate depends only on the ones above it in this table.
 `db-disk` states what a crash inside an operation does with `steps(pre, post, p)`. From the pager up, the same fact is a
 `dbspec::seams::History<S>`: for each moment, the set of abstract states a crash then recovers to (`None`: unreadable).
 
-- `durable(h, s)`: a crash now recovers `s`. The invariant of every layer between calls.
-- `atomic(h0, h1, old, new)`: every moment added between `h0` and `h1` recovers `old` or `new`. The postcondition of every
+- `durable(h, s)`: a crash now recovers `s`, and can. The invariant of every layer between calls.
+- `atomic(h0, h1, old, new)`: every moment added between `h0` and `h1` has an outcome, and each is `old` or `new`. The postcondition of every
   mutating call.
+
+That there is an outcome keeps a record of empty sets, which no device gives, from meeting the contract. It is proved from the
+devices' states: `disk::Media::some_image`, part of `steps`.
 
 A layer that reads its state out of the one below by a function `f` has `hist() == lift(lower.hist(), f)` and gets both
 predicates from `dbspec::lift`. Only `db-disk` and the pager reason about crash images.
@@ -73,7 +76,7 @@ Merge `phase-db-lead` first; it holds all the branches, in `db/`. Keep working i
 - **disk**: nothing.
 - **btree**: `PageStore` has a `Base` type and `base()`, which every operation keeps: without it a caller learns nothing about the
   committed state after a tree operation. Keep it when the crate changes.
-- **txn**: `TxnDb::store`, `Mvcc::kv` and their lemmas are new (specs only), so the theorem can name the devices. Nothing else.
+- **txn**: `TxnDb::store`, `Mvcc::kv` and their lemmas are new (specs only), so the theorem can name the device. Nothing else.
 - **query**: give `map::OrderedMap` the same `type Base; spec fn base(&self)`, kept by every operation. Without it a statement's
   contract says the transaction's view is right and nothing about the rest of the database behind the map (task `sql-session`).
 
@@ -81,26 +84,31 @@ Merge `phase-db-lead` first; it holds all the branches, in `db/`. Keep working i
 
 For every device that satisfies `Disk`, with `kv` the committed map:
 
-- **T1 Durability and atomicity.** Between calls, whatever a crash leaves reopens to a state that holds every synced transaction
-  and each transaction whole or not at all. During a call the same holds of the history before or after it.
-  *Proved:* `dbkv::db::theorem`, `lemma_power_in_call`, `lemma_power_in_commit`.
+- **T1 Durability and atomicity.** Between calls, whatever a crash leaves can be opened, and holds what the first transactions of the
+  serial order, all synced ones among them, lead to: each whole, in the order that explains every answer. While no call has failed with
+  `Io` it is exactly the committed state, since `Mvcc` syncs every commit; a store that defers the flush would leave a state no older than
+  the last sync. During a call the same holds of the history before or after it. Over any number of lives, crashes while opening and
+  failed `open`s included, the state found is what the transactions kept from each life lead to, life after life, from the first state.
+  *Proved:* `dbkv::db::theorem`, `lemma_power_in_call`, `lemma_power_in_commit`; `dbkv::lives::theorem_lives`, and `lives::lemma_in_open`,
+  `lemma_at_rest`, `lemma_in_call`, `lemma_in_commit`, which say that real runs are such lives; `example::three_lives` uses them on one.
 - **T2 Strict serializability.** `db_txn::history::strictly_serializable(h, s0, s1)` for the history `h` of everything clients
   asked and were answered: some order of exactly the committed transactions, run one by one, gives every answer and the
   current state, and respects real time; transactions that did not commit also saw one state of that order. `Conflict` is
   returned only when something the transaction read was written since it began. *Proved:* `theorem`.
-- **T3 Recovery.** `open` on a device whose every crash outcome is a database returns, if `Ok`, one of those outcomes, and a
-  crash while it runs is no worse than the one before, so it can be repeated. `theorem` gives `open`'s precondition for a device
-  this database wrote. *Proved:* `dbkv::db::open`, `lemma_reopened`.
+- **T3 Recovery.** `open` on a device whose every crash outcome is a database returns, if `Ok`, one of those outcomes. A crash while it
+  runs, or after it returned `Err`, is no worse than the one before, so it can be repeated; on `Err` the device comes back.
+  `theorem` gives `open`'s precondition for a device this database wrote. *Proved:* `dbkv::db::open`, `lemma_reopened`.
 - **T4 SQL.** Each statement's result and effect are `sem(stmt)` on the relational reading of the transaction's view. *Open*
   (`sql-executor`, `sql-session`).
 - **T5 Termination.** Every call returns (Verus' `decreases`), so T1 covers a crash inside a call. *Proved* by construction.
 
 Not claimed: a bound on running time or space, progress under contention (a transaction may conflict for ever), or that a
-healthy disk never returns `Err` (`DbError` other than `Conflict` is always allowed, and says what did not happen).
+healthy disk never returns `Err` (`DbError` other than `Conflict` is always allowed, and says what did not happen). Limits that a write
+meets only at commit: a key over 511 bytes or an entry over 1018 is `TooBig`, and so is a batch larger than the log.
 
 ## Premises
 
-`TRUSTED.md`.
+`TRUSTED.md`. `open-questions.md` has what the proofs use and it does not say; the owner decides.
 
 ## Work plan
 
@@ -136,7 +144,7 @@ top of this file; write every specification before its body; no escape hatch; rl
   `get` on an ended transaction or a dead database is out of contract. `Database<D>` wraps `Db` with a type invariant (`db.inv()`),
   and every call checks `is_dead` and `is_active` and returns `Err(Closed)` or `Err(NoTxn)`. `Drop` needs nothing.
 - **Proofs:** every method has no `requires`; its `ensures` are `TxnDb`'s, or `Err` with nothing changed. `create` and `open` keep one
-  precondition each, on the devices (`TRUSTED.md`, "Files this database did not write").
+  precondition each, on the device (`TRUSTED.md`, "Files this database did not write").
 - **Depends on:** nothing.
 
 ### open-any-file
@@ -144,7 +152,7 @@ top of this file; write every specification before its body; no escape hatch; rl
 - **Crate:** `db/pager` (`src/check.rs`, `kv.rs`), `db/kvdb` (`open`).
 - **Deliverable:** `TreeKv::open_checked`: no precondition but `ready()`; walks the tree and the free list and returns `Err(Corrupt)` when
   the pages are not a database.
-- **Proofs:** `Ok(k)` implies `has_db` of the recovered pages, hence `wf`; on devices this database wrote, `Err` only if a read failed.
+- **Proofs:** `Ok(k)` implies `has_db` of the recovered pages, hence `wf`; on a device this database wrote, `Err` only if a read failed.
   Needs in `db/btree` an exec checker for `holds` (visit each page once, bounds and fill checked, a seen-set for `foot`).
   `Vol::open` and `Wal::open` must drop their preconditions the same way or justify them.
 - **Depends on:** nothing. Removes a paragraph of `TRUSTED.md`.

@@ -112,6 +112,7 @@ impl Part {
         }
         let r = dev.write(x, data);
         proof {
+            lemma_image_write(a.media, x as int, data@, dev@.media);
             let (w, b) = (a.media.write(x as int, data@), dev@);
             assert(b.media.may.len() == a.media.may.len());
             assert forall|y: int| 0 <= y < a.media.may.len() && !self.has(y) implies #[trigger] tamer(a.media, b.media, y) by {
@@ -140,6 +141,7 @@ impl Part {
         let r = dev.flush();
         proof {
             let b = dev@;
+            lemma_image_flush(a.media, b.media);
             if r is Ok {
                 lemma_flushed(a.media);
                 assert(self.on(b).may =~= self.on(a).flushed().may);
@@ -162,6 +164,7 @@ impl Part {
         &&& b.blocks() == a.blocks()
         &&& b.media.may.len() == a.media.may.len()
         &&& b.faulty == a.faulty
+        &&& b.media.some_image()
         &&& self.spares(a, b)
     }
 

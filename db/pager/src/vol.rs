@@ -41,6 +41,45 @@ pub open spec fn hist_of(trace: Seq<Media>) -> History<Pgs> {
     trace.map_values(|m: Media| outcomes(m))
 }
 
+/// A crash at any moment has an outcome.
+pub proof fn lemma_possible(m: Media)
+    requires
+        m.some_image(),
+    ensures
+        possible(outcomes(m)),
+{
+    let img = choose|img: Image| #[trigger] m.crash_image(img);
+    if exists|n: u64| #[trigger] laid(img, n) && wal_good(log_of(n, img)) {
+        let n = choose|n: u64| #[trigger] laid(img, n) && wal_good(log_of(n, img));
+        let rs = lemma_good_recovers(log_of(n, img));
+        let s = redo(pages_of(file_of(n, img)), rs);
+        assert(rec(img, Some(s)));
+        assert(outcomes(m).contains(Some(s)));
+    } else {
+        assert(rec(img, None));
+        assert(outcomes(m).contains(None));
+    }
+}
+
+/// What a crash at `m` leads to, one at `m0` could; and it leads somewhere.
+pub open spec fn no_new(m: Media, m0: Media) -> bool {
+    possible(outcomes(m)) && forall|r: Option<Pgs>| #[trigger] outcomes(m).contains(r) ==> after_crash(m0, r)
+}
+
+/// `open` took the device from `a` to `b`. In the state it is left in, and in every one on the way, a crash leads only where
+/// one before could.
+pub open spec fn opened(a: DiskState, b: DiskState) -> bool {
+    &&& a.trace.is_prefix_of(b.trace)
+    &&& no_new(b.media, a.media)
+    &&& forall|k: int| a.trace.len() <= k < b.trace.len() ==> no_new(#[trigger] b.trace[k], a.media)
+}
+
+/// `open` did not succeed: why, and the device.
+pub struct NotOpened<D: Disk> {
+    pub err: DbError,
+    pub dev: D,
+}
+
 /// The last thing `ws` writes to page `b`.
 pub open spec fn last_write(ws: Seq<(u64, Vec<u8>)>, b: int) -> Option<Seq<u8>>
     decreases ws.len(),
@@ -117,6 +156,9 @@ proof fn lemma_step(d0: DiskState, d1: DiskState, n: u64, a: Records, b: Records
     assert forall|k: int| 0 <= k < h0.len() implies #[trigger] h1[k] == h0[k] by {
         assert(d1.trace.take(d0.trace.len() as int)[k] == d1.trace[k]);
     }
+    assert forall|k: int| h0.len() <= k < h1.len() implies possible(#[trigger] h1[k]) by {
+        lemma_possible(d1.trace[k]);
+    }
     assert forall|k: int, r: Option<Pgs>| h0.len() <= k < h1.len() && #[trigger] h1[k].contains(r) implies r == Some(
         redo(v.pages, a),
     ) || r == Some(redo(v.pages, b)) by {
@@ -128,7 +170,7 @@ proof fn lemma_step(d0: DiskState, d1: DiskState, n: u64, a: Records, b: Records
     }
 }
 
-/// While a file is opened a crash leads nowhere it could not lead before.
+/// While a file is opened, and when that failed, a crash leads nowhere it could not lead before.
 proof fn lemma_opened(d0: DiskState, d1: DiskState, n: u64)
     requires
         d0.media.wf(),
@@ -136,24 +178,29 @@ proof fn lemma_opened(d0: DiskState, d1: DiskState, n: u64)
         laid(d0.media.cur, n),
         wal_good(log_of(n, d0.media.cur)),
     ensures
-        forall|k: int, r: Option<Pgs>|
-            d0.trace.len() <= k < d1.trace.len() && #[trigger] hist_of(d1.trace)[k].contains(r) ==> after_crash(d0.media, r),
+        opened(d0, d1),
 {
     let cur = d0.media.cur;
     lemma_cur_image(d0.media);
-    assert forall|k: int, r: Option<Pgs>|
-        d0.trace.len() <= k < d1.trace.len() && #[trigger] hist_of(d1.trace)[k].contains(r) implies after_crash(d0.media, r) by {
+    assert forall|k: int| 0 <= k < d0.trace.len() implies #[trigger] d1.trace[k] == d0.trace[k] by {
+        assert(d1.trace.take(d0.trace.len() as int)[k] == d1.trace[k]);
+    }
+    assert(d0.trace.is_prefix_of(d1.trace));
+    lemma_possible(d0.media);
+    assert forall|k: int| d0.trace.len() <= k < d1.trace.len() implies no_new(#[trigger] d1.trace[k], d0.media) by {
         let m = d1.trace[k];
-        assert(after_crash(m, r));
-        let img = choose|img: Image| #[trigger] m.crash_image(img) && rec(img, r);
-        assert(opens(d0.media, n)(img));
-        if !d0.media.crash_image(img) {
-            assert(r is Some);
-            let (o, rs) = choose|o: u64, rs: Records| #[trigger]
-                laid(img, o) && #[trigger] recovers(log_of(o, img), rs) && r->0 == redo(pages_of(file_of(o, img)), rs);
-            lemma_laid(img, n, o);
-            assert(recovers(log_of(n, cur), rs));
-            assert(rec(cur, r));
+        lemma_possible(m);
+        assert forall|r: Option<Pgs>| #[trigger] outcomes(m).contains(r) implies after_crash(d0.media, r) by {
+            let img = choose|img: Image| #[trigger] m.crash_image(img) && rec(img, r);
+            assert(opens(d0.media, n)(img));
+            if !d0.media.crash_image(img) {
+                assert(r is Some);
+                let (o, rs) = choose|o: u64, rs: Records| #[trigger]
+                    laid(img, o) && #[trigger] recovers(log_of(o, img), rs) && r->0 == redo(pages_of(file_of(o, img)), rs);
+                lemma_laid(img, n, o);
+                assert(recovers(log_of(n, cur), rs));
+                assert(rec(cur, r));
+            }
         }
     }
 }
@@ -220,6 +267,14 @@ impl<D: Disk> Vol<D> {
         self.duo.lemma_quiet();
     }
 
+    /// Gives the device back.
+    pub fn close(self) -> (r: D)
+        ensures
+            r@ == self.dev(),
+    {
+        self.duo.close()
+    }
+
     pub open spec fn hist(&self) -> History<Pgs> {
         hist_of(self.dev().trace)
     }
@@ -240,6 +295,9 @@ impl<D: Disk> Vol<D> {
             assert(both(n, rs, rs, v, -1)(img));
             lemma_gives(img, n, rs, rs, v, -1);
         }
+        lemma_possible(self.dev().media);
+        let r = choose|r: Option<Pgs>| #[trigger] outcomes(self.dev().media).contains(r);
+        assert(self.hist().last().contains(r));
     }
 
     /// A new volume on `dev` in which nothing is stored, with a log of `log` blocks; one block is the header and the rest are
@@ -269,8 +327,9 @@ impl<D: Disk> Vol<D> {
     }
 
     /// Opens a volume as a crash left it, provided whatever that crash can leave is readable. What it finds is one of the
-    /// outcomes the crash could have, and from here on is durable; a crash meanwhile has no outcome the first could not.
-    pub fn open(dev: D) -> (r: Result<Self, DbError>)
+    /// outcomes the crash could have, and from here on is durable. A crash meanwhile, or after this failed, has no outcome the
+    /// first could not.
+    pub fn open(dev: D) -> (r: Result<Self, NotOpened<D>>)
         requires
             dev@.ready(),
             !after_crash(dev@.media, None),
@@ -279,14 +338,11 @@ impl<D: Disk> Vol<D> {
                 &&& v.inv()
                 &&& !v.dead()
                 &&& after_crash(dev@.media, Some(v.pgs()))
-                &&& forall|k: int, x: Option<Pgs>|
-                    dev@.trace.len() <= k < v.hist().len() && #[trigger] v.hist()[k].contains(x) ==> after_crash(dev@.media, x)
+                &&& opened(dev@, v.dev())
             },
+            r matches Err(e) ==> opened(dev@, e.dev@),
     {
         let blocks = dev.blocks();
-        if blocks > usize::MAX as u64 {
-            return Err(DbError::Full);
-        }
         let ghost d0 = dev@;
         let ghost cur = d0.media.cur;
         proof {
@@ -294,10 +350,26 @@ impl<D: Disk> Vol<D> {
             assert(!rec(cur, None));
         }
         let ghost n = choose|n: u64| #[trigger] laid(cur, n) && wal_good(log_of(n, cur));
+        if blocks > usize::MAX as u64 {
+            proof {
+                lemma_steps_refl(d0, opens(d0.media, n));
+                lemma_opened(d0, d0, n);
+            }
+            return Err(NotOpened { err: DbError::Full, dev });
+        }
         let (duo, recs) = match Duo::open(dev) {
             Ok(x) => x,
-            Err((WalError::Corrupt, _)) => return Err(DbError::Corrupt),
-            Err(_) => return Err(DbError::Io),
+            Err((e, dev)) => {
+                proof {
+                    assert(laid(cur, n));
+                    lemma_opened(d0, dev@, n);
+                }
+                let err = match e {
+                    WalError::Corrupt => DbError::Corrupt,
+                    _ => DbError::Io,
+                };
+                return Err(NotOpened { err, dev });
+            },
         };
         let count = duo.len();
         proof {

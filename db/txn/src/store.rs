@@ -72,7 +72,7 @@ impl StoreView {
 
 /// Every crash from here on, up to the next call, recovers a state `v` may leave.
 pub open spec fn settled(h: History<KvMap>, v: StoreView) -> bool {
-    h.len() > 0 && forall|r: Option<KvMap>| #[trigger] h.last().contains(r) ==> r is Some && v.may_leave(r->0)
+    h.len() > 0 && possible(h.last()) && forall|r: Option<KvMap>| #[trigger] h.last().contains(r) ==> r is Some && v.may_leave(r->0)
 }
 
 /// A crash at any moment of a call from (`h0`, `a`) to (`h1`, `b`) recovers a state the store may leave at rest before the
@@ -80,6 +80,7 @@ pub open spec fn settled(h: History<KvMap>, v: StoreView) -> bool {
 pub open spec fn covered(h0: History<KvMap>, h1: History<KvMap>, a: StoreView, b: StoreView) -> bool {
     &&& h0.len() <= h1.len()
     &&& forall|k: int| 0 <= k < h0.len() ==> #[trigger] h1[k] == h0[k]
+    &&& forall|k: int| h0.len() <= k < h1.len() ==> possible(#[trigger] h1[k])
     &&& forall|k: int, r: Option<KvMap>| h0.len() <= k < h1.len() && #[trigger] h1[k].contains(r) ==> r is Some && (
     a.may_leave(r->0) || b.may_leave(r->0))
 }

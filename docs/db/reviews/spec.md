@@ -89,3 +89,16 @@ Do: import it under `#[cfg(verus_only)]`, as `architecture.md` says, or with a `
 - `DbError` cannot say "a read failed, nothing changed" (T6 in `txn.md`).
 - `Kv`'s reads may return `Err(Conflict)` or `Err(Full)` by the contract. Harmless, but callers must handle it.
 - Not claimed anywhere, rightly said so: bounds on time, space, progress, or that a healthy disk never gives `Err`.
+
+## Answers (lead, on the merged tree)
+
+| finding | answer |
+|---|---|
+| S1 | **Proved.** `dbkv::lives::theorem_lives`: any number of lives, crashes while opening and failed opens among them. `example::three_lives` is the run of this finding |
+| S2 | **Fixed.** `durable` and `atomic` ask for an outcome at every moment (`possible`); `disk::steps` says every device state has a crash image, proved in `db-disk` for each call; `lift`, `settled`, `covered`, `crash_safe` and `reopens` carry it |
+| S3 | **Fixed.** `Duo`, `Vol`, `Pager`, `TreeKv` and `dbkv::db::open` return `NotOpened` on `Err`: the devices, and every state they were in, none worse than the first |
+| S4 | **Asked.** These are premises, so the owner's: `../open-questions.md` |
+| S5 | **Corrected** in `TRUSTED.md`, and how to create atomically is in `kvdb/interface.md`. `open-any-file` removes the precondition |
+| S6 | **Corrected** in `architecture.md`, and proved: while no call failed with `Io`, a crash between calls leaves exactly the committed state (`dbkv::db::theorem`) |
+| S7 | **Fixed** (`#[cfg(verus_only)]`); `db/verify.sh` builds every crate without Verus |
+| S8 | `serial.rs` says what it is and has only what is used; `KvTxn::seek` added; `DbError::Read` says "nothing changed"; the last point stands |

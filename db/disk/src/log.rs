@@ -85,6 +85,40 @@ pub open spec fn good(img: Image) -> bool {
     exists|t: int| good_to(img, t)
 }
 
+/// Recovery that succeeds yields something.
+pub proof fn lemma_good_holds(img: Image) -> (pages: Seq<Seq<u8>>)
+    requires
+        good(img),
+    ensures
+        holds(img, pages),
+{
+    let t = choose|t: int| good_to(img, t);
+    let n = lemma_first_unset(img, t);
+    let pages = Seq::new(n as nat, |i: int| choose|p: Seq<u8>| #[trigger] has_page(img[i + 1], p));
+    assert forall|i: int| 0 <= i <= pages.len() implies has_page(#[trigger] img[i], page_at(pages, i)) by {
+        assert(valid(img[i]));
+    }
+    pages
+}
+
+proof fn lemma_first_unset(img: Image, t: int) -> (n: int)
+    requires
+        0 <= t < img.len(),
+        unset(img[t]),
+    ensures
+        0 <= n <= t,
+        unset(img[n]),
+        forall|i: int| 0 <= i < n ==> !unset(#[trigger] img[i]),
+    decreases t,
+{
+    if exists|i: int| 0 <= i < t && unset(#[trigger] img[i]) {
+        let i = choose|i: int| 0 <= i < t && unset(#[trigger] img[i]);
+        lemma_first_unset(img, i)
+    } else {
+        t
+    }
+}
+
 /// Recovery of `img` succeeds and yields `a` or `b`.
 pub open spec fn yields(img: Image, a: Seq<Seq<u8>>, b: Seq<Seq<u8>>) -> bool {
     &&& good(img)

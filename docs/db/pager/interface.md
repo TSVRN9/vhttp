@@ -7,7 +7,7 @@ Everything below is implemented and proved; the contracts are in the source.
 | call | what |
 |---|---|
 | `create(dev, log)` | an empty map on a fresh device, `log` blocks of which are the log; a crash before it returns can leave anything |
-| `open(dev)` | needs `!recovers_to(m).contains(None)` for the device's present state `m`; returns one of the maps in `recovers_to(m)` |
+| `open(dev)` | needs `!recovers_to(m).contains(None)` for the device's present state `m`; returns one of the maps in `recovers_to(m)`; `Err(NotOpened)` has the device, in no state worse than `m` since |
 | `get`, `scan`, `seek` | `Kv`'s; `Err(Read)` or `Err(Corrupt)` when a page cannot be read, with nothing changed |
 | `apply(batch)` | all or nothing, also across a crash. `Err(Io)`: the handle is dead; other errors changed nothing: `TooBig` (an entry over 1018 bytes, a key over the tree's `MAX_KEY`, or a batch the log cannot hold), `Full` (no free page), `Read`, `Corrupt` |
 

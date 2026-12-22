@@ -66,6 +66,17 @@ pub open spec fn wal_good(img: Image) -> bool {
     &&& forall|ps: Seq<Seq<u8>>| #[trigger] holds(img, ps) ==> exists|rs: Records| stores(ps, rs)
 }
 
+/// Recovery that succeeds yields something.
+pub proof fn lemma_good_recovers(img: Image) -> (rs: Records)
+    requires
+        wal_good(img),
+    ensures
+        recovers(img, rs),
+{
+    let ps = lemma_good_holds(img);
+    choose|rs: Records| stores(ps, rs)
+}
+
 /// Recovery of `img` succeeds and yields `a` or `b`.
 pub open spec fn wal_yields(img: Image, a: Records, b: Records) -> bool {
     &&& wal_good(img)

@@ -109,6 +109,7 @@ fn put_head<D: Disk>(dev: &mut D, n: u64) -> (r: Result<(), IoError>)
     let r = dev.write(0, x.as_slice());
     let ghost d1 = dev@;
     proof {
+        lemma_image_write(d0.media, 0, x@, d1.media);
         lemma_steps_one(d0, d1, q);
     }
     r?;
@@ -121,6 +122,7 @@ fn put_head<D: Disk>(dev: &mut D, n: u64) -> (r: Result<(), IoError>)
                 lemma_cur_image(w);
             }
         }
+        lemma_image_flush(d1.media, dev@.media);
         lemma_steps_one(d1, dev@, q);
         lemma_steps_trans(d0, d1, dev@, q);
         assert(w.cur[0] == seal(head(n)));
@@ -213,6 +215,7 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
     // what is read from here on is durable
     let r = dev.flush();
     proof {
+        lemma_image_flush(d0.media, dev@.media);
         assert forall|n: u64| #[trigger] laid(cur, n) implies steps(d0, dev@, opens(d0.media, n)) by {
             assert forall|img: Image| #[trigger] dev@.media.crash_image(img) implies opens(d0.media, n)(img) by {
                 if r is Ok {
@@ -421,6 +424,14 @@ impl<D: Disk> Duo<D> {
         &&& !self.dead() ==> self.dev@.ready() && headed(self.dev@.media, self.n())
     }
 
+    /// Gives the device back.
+    pub fn close(self) -> (r: D)
+        ensures
+            r@ == self.dev(),
+    {
+        self.dev
+    }
+
     /// Between two calls: the present is the last state of the trace, and a crash loses the buffered records and nothing else.
     pub proof fn lemma_quiet(&self)
         requires
@@ -431,12 +442,14 @@ impl<D: Disk> Duo<D> {
             self.file().pages.len() == self.count(),
             self.file().settled.len() == self.count(),
             !self.dead() ==> {
+                &&& self.dev().media.some_image()
                 &&& forall|img: Image| #[trigger]
                     self.dev().media.crash_image(img) ==> both(self.n(), self.log()@.synced, self.log()@.synced, self.file(), -1)(img)
             },
     {
         if !self.dead() {
             let d = self.dev@;
+            lemma_cur_image(d.media);
             self.file.lemma_quiet(d);
             self.log.lemma_quiet(d);
             assert forall|img: Image| #[trigger] d.media.crash_image(img) implies both(

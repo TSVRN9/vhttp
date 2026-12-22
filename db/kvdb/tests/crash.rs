@@ -226,7 +226,7 @@ fn a_file() {
             db.commit(t).unwrap();
         }
         drop(db);
-        db = open(FileDisk::open(&p).unwrap()).unwrap_or_else(|e| panic!("{e:?}"));
+        db = open(FileDisk::open(&p).unwrap()).unwrap_or_else(|e| panic!("{:?}", e.err));
         assert_eq!(contents(&mut db).unwrap(), now);
     }
     drop(db);
