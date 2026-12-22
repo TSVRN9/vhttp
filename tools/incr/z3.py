@@ -31,6 +31,7 @@ import zlib
 DONE = b'(echo "<<DONE>>")'
 STAT = re.compile(rb'\((?::[a-z][a-z0-9_-]*\s+[0-9.]+\s*)+\)')
 GOOD = re.compile(rb'(?:\s|"?<<DONE>>"?|unsat\b|\(:version "[^"]*"\)|' + STAT.pattern + rb')*')
+ASKS = re.compile(rb'\(\s*(?:check-sat|get-|eval|echo)')
 COUNT = re.compile(rb':rlimit-count\s+(\d+)')
 FORMAT = b'incr 1\n'  # change it when what is stored, or what a key covers, changes
 
@@ -208,8 +209,8 @@ def main():
         h.update(piece)
         n = piece.count(b'(check-sat)')
         key = hashlib.sha256(h.digest() + (b'ask' if more else b'end')).digest()
-        if not more and sent and not solver:
-            break  # what follows the last question: nothing is asked, and nobody is left to tell
+        if not more and sent and not solver and not ASKS.search(piece):
+            break  # what follows the last question asks nothing
         a = None if solver else st.get(key)
         if a is not None:
             hits += n

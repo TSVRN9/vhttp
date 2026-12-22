@@ -155,6 +155,21 @@ INCR_Z3=$tmp/z3 passes all
 case_ another-verus # a Verus that sends other text: here, by a flag that puts each fn's query in a Z3 of its own
 passes some -V spinoff-all
 
+# the bare protocol: a last question with no echo after it is answered and counted too, both when new and when replayed
+name=no-last-echo
+printf '(declare-const x Int)\n(push)\n(assert (< x x))\n(check-sat)\n(echo "<<DONE>>")\n' > "$tmp/one"
+{ cat "$tmp/one"; printf '(pop)\n(assert (< x x))\n(check-sat)\n'; } > "$tmp/two"
+# bare FILE ANSWERS COUNTS: the stand-in, given FILE, prints ANSWERS and logs COUNTS
+bare() {
+    : > "$tmp/log"
+    a=$(INCR_LOG=$tmp/log "$root/tools/incr/z3.py" -smt2 -in < "$1" | tr '\n' ' ')
+    [ "$a" = "$2" ] && [ "$(cat "$tmp/log")" = "$3" ] || die "$name: answered '$a', logged '$(cat "$tmp/log")'; expected '$2', '$3'"
+}
+bare "$tmp/one" "unsat <<DONE>> " "replayed 0 asked 1 again 0"
+bare "$tmp/two" "unsat <<DONE>> unsat " "replayed 1 asked 1 again 1"
+bare "$tmp/two" "unsat <<DONE>> unsat " "replayed 2 asked 0 again 0"
+ok "answered and counted"
+
 # a damaged row is not used; a row that is whole but not what Z3 says is found when Z3 is brought up to a new query
 db() { python3 -I -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1] + "/answers.db"); c.execute(sys.argv[2]); c.commit()' "$INCR_DIR" "$1"; }
 db "update answer set answer = cast(x'00' || substr(answer, 2) as blob)"
