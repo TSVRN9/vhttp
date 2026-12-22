@@ -1304,6 +1304,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     let ghost zo = SpecConn {
         live: SpecLive { live_i: false, live_h: false, complete: true },
         hs: SpecHs { hs_done: HsDone::Pending, ..zq.hs },
+        rs: Some(crate::api_spec::conn_vocab::sat::sat_rec_done()),
         ..zq
     };
     let ghost zy = SpecConn { rs: Some(sat_v1()), ..zo };
