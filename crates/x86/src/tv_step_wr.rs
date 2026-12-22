@@ -201,7 +201,7 @@ pub open spec fn wr_off(ns: Seq<Node>, q: Rho, s0: MState, w: Wr, k: int) -> boo
 proof fn lemma_log_off(ns: Seq<Node>, q: Rho, s0: MState, log: Seq<Wr>, k: int, b: u64)
     requires
         apart(q.gs, s0), 0 <= k < q.gs.len(), rg_has(q.gs[k], s0, b),
-        forall|j: int| 0 <= j < q.gs.len() ==> s0.gpr[(#[trigger] q.gs[j]).p as int] + rg_len(q.gs[j], s0) * q.gs[j].w <= 0x1_0000_0000_0000_0000,
+        forall|j: int| 0 <= j < q.gs.len() && (#[trigger] q.gs[j]).x ==> s0.gpr[q.gs[j].p as int] + rg_len(q.gs[j], s0) * q.gs[j].w <= 0x1_0000_0000_0000_0000,
         forall|i: int| 0 <= i < log.len() ==> wr_off(ns, q, s0, #[trigger] log[i], k),
     ensures lmem(ns, q, log)[b] == q.mem[b],
     decreases log.len(),
@@ -255,11 +255,11 @@ pub fn log_off(a: &Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<Wr>, at: usize
     {
         k = k + 1;
     }
-    if k >= gs.len() { return false; }
+    if k >= gs.len() || matches!(gs[k].len, RLen::Rom { .. }) { return false; }
     let mut i: usize = 0;
     while i < log.len()
         invariant
-            a.wf(), facts_in(a.ns@, fs@), log_in(a.ns@, log@), i <= log@.len(), k < gs@.len(),
+            a.wf(), facts_in(a.ns@, fs@), log_in(a.ns@, log@), i <= log@.len(), k < gs@.len(), !(gs@[k as int].len is Rom),
             forall|q: Rho, lay: Layout, s0: MState, h: int| #![trigger pin(q, lay, s0), wr_off(a.ns@, q, s0, log@[h], k as int)]
                 pin(q, lay, s0) && q.gs == gs@ && facts_ok(a.ns@, q, fs@) && 0 <= h < i ==> wr_off(a.ns@, q, s0, log@[h], k as int),
         decreases log.len() - i,
@@ -285,7 +285,8 @@ pub fn log_off(a: &Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, log: &Vec<Wr>, at: usize
             let v = val(a.ns@, q, at);
             assert(rg_ok(gs@[k as int], lay, s0));
             assert(inside(q, gs@[k as int], s0, v, n));
-            assert forall|j: int| 0 <= j < q.gs.len() implies s0.gpr[(#[trigger] q.gs[j]).p as int] + rg_len(q.gs[j], s0) * q.gs[j].w <= 0x1_0000_0000_0000_0000 by {
+            assert(v + n <= 0x1_0000_0000_0000_0000) by { reveal(rg_ok); reveal(inside); }
+            assert forall|j: int| 0 <= j < q.gs.len() && (#[trigger] q.gs[j]).x implies s0.gpr[q.gs[j].p as int] + rg_len(q.gs[j], s0) * q.gs[j].w <= 0x1_0000_0000_0000_0000 by {
                 assert(rg_ok(q.gs[j], lay, s0));
                 reveal(rg_ok);
             }

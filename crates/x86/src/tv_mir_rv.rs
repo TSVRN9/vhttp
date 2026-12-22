@@ -225,6 +225,7 @@ proof fn lemma_checked_case(m: MirCrate, b: Body, fr: Frame, op: mir::BinOp, x: 
     assert(Seq::<Event>::empty() + Seq::<Event>::empty() =~= Seq::<Event>::empty());
 }
 
+#[verifier::spinoff_prover]
 fn e_checked(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv): Ghost<Rvalue>, op: &mir::BinOp, x: &Operand, y: &Operand)
     -> (r: Option<(SV, Option<SE>)>)
     requires tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *f), rv == Rvalue::CheckedBinaryOp(*op, *x, *y),
@@ -233,6 +234,10 @@ fn e_checked(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv)
     hide(val);
     hide(eval_op);
     hide(eval_rv);
+    hide(sflag_val);
+    hide(in_w);
+    hide(in_range);
+    hide(exact);
     let ghost a0 = *a;
     let cop = match op { mir::BinOp::Add => BinOp::Add, mir::BinOp::Sub => BinOp::Sub, mir::BinOp::Mul => BinOp::Mul, _ => return None };
     let (o, p) = match x_int_ops(m, tb, b, a, f, x, y) { Some(v) => v, None => return None };
@@ -268,20 +273,33 @@ fn e_checked(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv)
             let (rt, rf) = (val(a.ns@, q, t), val(a.ns@, q, fl));
             assert(binop(cop, o.it, u as u128, c as u128) == rt);
             let (lu, lc) = (val(a3.ns@, q, o.low), val(a3.ns@, q, y1));
-            if sg {
-                assert(rf == sflag_val(cop, o.w, lu, lc, rt));
-                lemma_sflag(cop, o.it, o.w, u, c, lu, lc, rt);
-                lemma_half(o.w);
-            } else {
-                assert(rf == b2u(!in_w(cop, o.it, o.w, u, c)));
-                lemma_in_range(cop, o.it, o.w, u, c);
-            }
+            assert(rf == if sg { sflag_val(cop, o.w, lu, lc, rt) } else { b2u(!in_w(cop, o.it, o.w, u, c)) });
+            lemma_over(cop, o.it, o.w, u, c, lu, lc, rt);
             lemma_checked_case(*m, *b, sframe(a0.ns@, q, *f), *op, *x, *y, cop, o.it, o.w, u, c, rt, rf);
             lemma_sval_agg(a.ns@, q, v);
             assert(svals(a.ns@, q, vs@) =~= seq![Val::Int(rt as u128), Val::Int(rf as u128)]);
         }
     }
     Some((v, None))
+}
+
+/// Either flag is "the exact result is out of range".
+#[verifier::spinoff_prover]
+proof fn lemma_over(op: BinOp, it: IntTy, w: u8, u: u64, v: u64, p: u64, s: u64, r: u64)
+    requires
+        w_ok(w), ctcore::sem::bits(it) == w, binop(op, it, u as u128, v as u128) == r,
+        ctcore::sem::signed(it) ==> w != 1 && (op is Add || op is Sub) && p == u as nat % md(w) && s == v as nat % md(w),
+    ensures
+        (if ctcore::sem::signed(it) { sflag_val(op, w, p, s, r) } else { b2u(!in_w(op, it, w, u, v)) }) == b2u(!in_range(it, exact(op, it, u, v))),
+{
+    hide(sflag_val);
+    hide(ctcore::sem::ival);
+    if ctcore::sem::signed(it) {
+        lemma_sflag(op, it, w, u, v, p, s, r);
+        lemma_half(w);
+    } else {
+        lemma_in_range(op, it, w, u, v);
+    }
 }
 
 proof fn lemma_half(w: u8)

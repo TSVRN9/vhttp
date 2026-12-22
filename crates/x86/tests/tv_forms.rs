@@ -1,6 +1,6 @@
 //! Which instruction forms of a whole executable `sym_step` transfers, whatever the function around them: every function of `TV_SYMS`
 //! (lines "addr size t demangled::name", as for `tv_survey`) in `TV_OS` is read instruction by instruction, each from a state that knows
-//! every register, XMM register, flag and stack slot, its memory operands moved to a stack slot at a multiple of 16. So a refusal here is of the form, not of an address
+//! every register, XMM register, flag and stack slot and the image's words, its other memory operands moved to a stack slot at a multiple of 16. So a refusal here is of the form, not of an address
 //! (`tv_survey` runs the checker itself). `cargo test --release -p x86 --test tv_forms -- --nocapture`; skipped when unset. It prints, for
 //! the nine verified crates and for all, the refused forms by count and how many functions hold none.
 use std::collections::BTreeMap;
@@ -54,6 +54,8 @@ fn form(i: Instr) -> (Instr, String) {
         Call { .. } => (i, "call ind".into()),
         Jmp { t: Target::Direct(_) } => (i, "jmp".into()),
         Jmp { .. } => (i, "jmp ind".into()),
+        Setdoitm => (i, "setdoitm".into()),
+        Rddoitm { .. } => (i, "rddoitm".into()),
         Sse { op, ps, dst, src, imm } => {
             let p = match ps { PsKind::Sll(n) => format!("sll{n}"), PsKind::Srl(n) => format!("srl{n}"), PsKind::Sra(n) => format!("sra{n}"), PsKind::Slldq => "slldq".into(), PsKind::Srldq => "srldq".into() };
             let n = if matches!(op, x86::isa::Sse::PsImm) { p } else { sse(op).into() };
@@ -105,13 +107,15 @@ fn forms() {
         let code = &g.data[o..(o + size as usize + 15).min(g.data.len())];
         let (mut p, mut bad): (usize, BTreeMap<String, usize>) = (0, BTreeMap::new());
         let (mut cnt, mut ok) = (0, 0);
+        let mut gs = vec![];
+        x86::tv_rom::roms(&img, &code.to_vec(), at, &mut gs);
         while p < size as usize {
             let Some((i, l)) = decode(&code[p..], at + p as u64) else { *bad.entry("undecoded".into()).or_default() += 1; break };
             let (i, nm) = form(i);
             let (mut ar, mut m) = state(at + p as u64);
             cnt += 1;
             // RET needs the entry's `rsp`, which this state has
-            if sym_step(&mut ar, 4096, &vec![], &vec![], &mut m, &i, l as u64).is_some() { ok += 1 } else { *bad.entry(nm).or_default() += 1 }
+            if sym_step(&mut ar, 4096, &gs, &vec![], &mut m, &i, l as u64).is_some() { ok += 1 } else { *bad.entry(nm).or_default() += 1 }
             p += l;
         }
         let k = n.trim_start_matches('<');
@@ -121,7 +125,7 @@ fn forms() {
             t.instrs += cnt;
             t.ok += ok;
             t.whole += bad.is_empty() as usize;
-            t.but_call += bad.keys().all(|k| k.starts_with("call") || k.contains("rip") || k == "jmp ind" || k == "ud2") as usize;
+            t.but_call += bad.keys().all(|k| k.starts_with("call") || k == "jmp ind" || k == "ud2") as usize;
             for (k, c) in &bad {
                 let e = t.bad.entry(k.clone()).or_default();
                 e.0 += c;
@@ -130,7 +134,7 @@ fn forms() {
         }
     }
     for (n, t) in [("verified crates", ours), ("whole .text", all)] {
-        println!("{n}: {} functions, {} of them of accepted forms only, {} but for CALL, UD2, jump tables and image constants; {} instructions, {} accepted", t.fns, t.whole, t.but_call, t.instrs, t.ok);
+        println!("{n}: {} functions, {} of them of accepted forms only, {} but for CALL, UD2 and indirect jumps; {} instructions, {} accepted", t.fns, t.whole, t.but_call, t.instrs, t.ok);
         let mut v: Vec<_> = t.bad.into_iter().collect();
         v.sort_by_key(|(_, (c, _))| std::cmp::Reverse(*c));
         for (k, (c, f)) in v { println!("  {c:6} in {f:4} functions: {k}"); }

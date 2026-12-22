@@ -19,7 +19,6 @@ use crate::tv_step_ext::*;
 use crate::tv_step_ctl::*;
 use crate::tv_step_mov::*;
 use crate::tv_step_rg::*;
-use crate::tv_step_rot::*;
 use crate::tv_step_un::*;
 use crate::tv_step_wr::sym_wr;
 use crate::tv_sym::*;
@@ -83,7 +82,6 @@ fn sym_group(a: &mut Arena, stk: u64, m: &mut MS, i: &Instr, l: u64) -> (r: Opti
         Instr::Setcc { c, dst } => sym_setcc(a, stk, m, c, dst, l),
         Instr::Cmov { c, w, dst, src } => sym_cmov(a, stk, m, c, w, dst, src, l),
         Instr::Un { op, w, dst } => sym_un(a, stk, m, op, w, dst, l),
-        Instr::Sh { op: op @ (Shift::Rol | Shift::Ror), w, dst, count } => sym_rot(a, stk, m, op, w, dst, count, l),
         Instr::Imul { w, dst, src, imm } => sym_imul(a, stk, m, w, dst, src, imm, l),
         _ => None,
     }
@@ -119,6 +117,9 @@ pub fn sym_step(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
     let dst = match *i { Instr::Mov { dst, .. } => dst, _ => Opnd::Imm(0) };
     if off_stack(a, stk, m, dst) {
         return sym_wr(a, stk, gs, fs, m, i, l);
+    }
+    if let Instr::Jmp { t: Target::Ind(o) } = *i {
+        return crate::tv_step_ro::sym_jmpi(a, stk, gs, fs, m, o, l);
     }
     let out = sym_group(a, stk, m, i, l);
     let (go, vt, ev) = match out { Some(x) => x, None => return None };

@@ -527,7 +527,7 @@ proof fn lemma_entry_int(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>
 /// A shared region that `pointee_ok` accepts is `rg_ok`'s.
 proof fn lemma_region(w: World, b: Body, lay: Layout, st: nat, s: MState, g: Rg, al: int)
     requires
-        stack_ok(w.img, lay, st, s), lay.rsp == s.gpr[4], g.p < 16, n_ok(g.w), !g.x, g.arg < lay.ptrs.len(),
+        stack_ok(w.img, lay, st, s), lay.rsp == s.gpr[4], g.p < 16, n_ok(g.w), !g.x, !(g.len is Rom), g.arg < lay.ptrs.len(),
         lay.ptrs[g.arg as int].len() >= 1, lay.ptrs[g.arg as int][0] == s.gpr[g.p as int],
         g.len matches RLen::Reg(r) ==> r < 16 && lay.ptrs[g.arg as int].len() >= 2 && lay.ptrs[g.arg as int][1] == s.gpr[r as int],
         pointee_ok(s.mem, shared_ok(w, b, lay, st), s.gpr[g.p as int] as int, rg_len(g, s) * g.w, al),
@@ -1005,6 +1005,27 @@ proof fn lemma_exit_ret(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>,
     }
 }
 
+/// What the call may not change is in no exclusive region.
+proof fn lemma_kept_x(w: World, b: Body, lay: Layout, s: MState, ps: Seq<Par>, rk: RK, gs: Seq<Rg>, a: u64)
+    requires
+        gs_all(rk, gs, ps), kept(w, b, lay, a),
+        rk.at is Area ==> excl(w.m, b, lay.ptrs, b.arg_count as int) == Some((s.gpr[7] as int, rk.z as int)),
+    ensures !xset(gs, s, a),
+{
+    hide(excl);
+    hide(cursor);
+    if xset(gs, s, a) {
+        let k = choose|k: int| 0 <= k < gs.len() && (#[trigger] gs[k]).x && rg_has(gs[k], s, a);
+        if rk.at is Area {
+            if k < gs.len() - 1 { assert(gs[k] == gs.drop_last()[k]); }
+            assert(gs[k] == rg_area(rk));
+            let j = b.arg_count as int;
+            assert(excl(w.m, b, lay.ptrs, j) is Some);
+            assert(rk.z * 1 == rk.z) by (nonlinear_arith);
+        }
+    }
+}
+
 proof fn lemma_exit(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, fr: Frame, s2: MState, ps: Seq<Par>, rk: RK, en: Ends, gs: Seq<Rg>)
     requires sig_is(w.m, i, ps, rk), gs_all(rk, gs, ps), entry_rel(w, i, sym, lay, args, sl, s), at_ret(rk, en, gs, fr, lay, s, s2),
     ensures exit_rel(w, i, lay, fr, s, s2),
@@ -1023,17 +1044,10 @@ proof fn lemma_exit(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl:
         assert(par_is(w.m, b, j, ps[j]));
         lemma_par_any(w.m, b, j, ps[j]);
     }
+    if rk.at is Area { lemma_entry_area(w, i, sym, lay, args, sl, s, ps, rk); }
     assert forall|a: u64| #[trigger] s.mem.dom().contains(a) && kept(w, b, lay, a) implies s2.mem[a] == s.mem[a] by {
         assert(!own(lay, a));
-        assert(!xset(gs, s, a)) by {
-            if xset(gs, s, a) {
-                let k = choose|k: int| 0 <= k < gs.len() && (#[trigger] gs[k]).x && rg_has(gs[k], s, a);
-                if rk.at is Area {
-                    lemma_entry_area(w, i, sym, lay, args, sl, s, ps, rk);
-                    if k < gs.len() - 1 { assert(gs[k] == gs.drop_last()[k]); }
-                }
-            }
-        }
+        lemma_kept_x(w, b, lay, s, ps, rk, gs, a);
     }
 }
 

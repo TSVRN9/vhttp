@@ -241,6 +241,23 @@ proof fn lemma_shift_bound(op: Shift, w: Width, v: u64, cnt: nat, cf: bool)
     vstd::arithmetic::div_mod::lemma_div_is_ordered_by_denominator(x as int, 1, p as int);
 }
 
+/// The machine's side of the step, from the read of `x` and the write of the result.
+proof fn lemma_sh_exec(fs: u64, op: Shift, w: Width, dst: Opnd, count: Count, s: MState, x: u64, rl: Seq<Leak>, z: u64, s2: MState, wl: Seq<Leak>)
+    requires
+        op is Shl || op is Shr || op is Sar, read_opnd(s, dst, w, s.rip) == Some((x, rl)),
+        z == shift_val(op, w, x, count_val(s, count), s.flags.cf == Some(true)), write_opnd(s, dst, w, z, s.rip) == Some((s2, wl)),
+    ensures
+        exec_instr(fs, Instr::Sh { op, w, dst, count }, s)
+            == Some((MState { flags: flags_shift(op, w, x, count_val(s, count), s.flags), ..s2 }, rl + wl)),
+        doit(Instr::Sh { op, w, dst, count }) <==> !(count is Cl),
+        count is Cl ==> data_operands(Instr::Sh { op, w, dst, count }, s) == seq![count_val(s, count) as u64],
+{
+    hide(read_opnd);
+    hide(write_opnd);
+    hide(shift_val);
+    hide(flags_shift);
+}
+
 /// SHL, SHR, SAR by a constant, by 1 or by CL, whose value then leaks.
 #[verifier::spinoff_prover]
 pub fn sym_shift(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, op: Shift, w: Width, dst: Opnd, count: Count, l: u64)
@@ -259,6 +276,11 @@ pub fn sym_shift(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut 
     hide(flags_shift);
     hide(sl_vals);
     hide(rd_ev);
+    hide(exec_instr);
+    hide(doit);
+    hide(data_operands);
+    hide(sh_out);
+    hide(count_val);
     if matches!(w, Width::W16) || !matches!(op, Shift::Shl | Shift::Shr | Shift::Sar) {
         return None;
     }
@@ -302,7 +324,7 @@ pub fn sym_shift(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut 
             assert(val(a2.ns@, q, x) == p && val(a2.ns@, q, t) == shift_count(w, cnt));
             let z = shift_val(op, w, p, cnt, cf);
             assert(sh_out(a2.ns@, a3.ns@, op, w, x, t, v, q, cnt, cf));
-            assert(val(a3.ns@, q, v) == z && val(a4.ns@, q, v) == z);
+            assert(val(a3.ns@, q, v) == z && z < wmod(w) && val(a4.ns@, q, v) == z) by { reveal(sh_out); }
             let f = flags_shift(op, w, p, cnt, s1.flags);
             assert(fl_ok(a4.ns@, q, fl_for(fl, q), f));
             let (s2, wl) = write_opnd(s1, dst, w, val(a4.ns@, q, v), s1.rip)->Some_0;
@@ -312,8 +334,7 @@ pub fn sym_shift(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut 
             }
             let rl = rd_ev(a4.ns@, q, rd, wn(w));
             assert(rl + rd_ev(a4.ns@, q, None, wn(w)) + wl =~= rl + wl) by { reveal(rd_ev); }
-            assert(exec_instr(lay.fs, i, s1) == exec_sh(op, w, dst, count, s1));
-            assert(exec_sh(op, w, dst, count, s1) == Some((MState { flags: f, ..s2 }, rl + wl)));
+            lemma_sh_exec(lay.fs, op, w, dst, count, s1, p, rl, z, s2, wl);
             if let Some(d) = data {
                 assert(a2.has(d) && val(a4.ns@, q, d) == cnt);
                 assert(vals(a4.ns@, q, vt->Some_0@) =~= data_operands(i, s1));

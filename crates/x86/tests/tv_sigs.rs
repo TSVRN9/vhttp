@@ -98,7 +98,7 @@ fn one(d: &str, img: &x86::elf::Image, syms: &BTreeMap<String, (u64, u64)>, r: &
         let g = img.segs.iter().find(|g| g.x && g.vaddr <= at && at < g.vaddr + g.data.len() as u64).unwrap();
         let o = (at - g.vaddr) as usize;
         let code = g.data[o..(o + size as usize + 15).min(g.data.len())].to_vec();
-        let Some(en) = entry_of(&m, &tb, i) else {
+        let Some(mut en) = entry_of(&m, &tb, i) else {
             let tys: Vec<String> = (0..=b.arg_count).map(|k| ty(&m, &tb, b.locals[k].ty, 3)).collect();
             let mut bad: Vec<String> = tys.iter().enumerate().map(|(k, t)| format!("{} {t}", if k == 0 { "result" } else { "parameter" })).collect();
             bad.retain(|t| !matches!(&t[..], "result int" | "result ()" | "result zst" | "parameter int" | "parameter ()" | "parameter zst" | "parameter &[int]" | "parameter &[int;n]"));
@@ -108,6 +108,7 @@ fn one(d: &str, img: &x86::elf::Image, syms: &BTreeMap<String, (u64, u64)>, r: &
             continue;
         };
         let mut a = en.a;
+        x86::tv_rom::roms(img, &code, at, &mut en.gs);
         let bad = refused(&code, at, size, &en.gs);
         let mx = Mx { m: &m, tb: &tb, pol: &pol };
         let Some(f) = sym_entry(&m, &tb, i, &mut a, en.args) else { put(4, String::new(), vec![]); continue };

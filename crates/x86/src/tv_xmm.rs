@@ -7,7 +7,7 @@ use crate::state::MState;
 use crate::state::*;
 use crate::tv_step_base::*;
 use crate::tv_step_opnd::*;
-use crate::tv_step_rg::in_rgs;
+use crate::tv_step_rg::{in_rgs, sym_rg_read};
 #[cfg(verus_keep_ghost)]
 use crate::tv_step_rg::{lemma_le_word, lemma_off_read, off_own};
 use crate::tv_step_src::*;
@@ -183,6 +183,76 @@ proof fn lemma_aligned(rsp: u64, c: u64)
 {
 }
 
+/// The operand 8 bytes further on.
+proof fn lemma_ea8(s: MState, mm: Mem, m8: Mem, next: u64)
+    requires mm.rip, mm.disp + 8 <= i64::MAX, m8 == (Mem { disp: (mm.disp + 8) as i64, ..mm }),
+    ensures ea(s, m8, next) == wrap(ea(s, mm, next) + 8),
+{
+    lemma_add_wrap_l(next + mm.disp, 8);
+}
+
+/// `x_load` of a RIP-relative operand, two words of the image (`tv_rom`); `to` is the offset in the image of the next instruction. Never for a
+/// form that faults on an address that is no multiple of 16: nothing says that the load base is one.
+#[verifier::spinoff_prover]
+pub fn x_load_ro(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, mm: Mem, to: u64) -> (r: Option<((usize, usize), usize)>)
+    requires old(a).wf(), ms_in(old(a).ns@, stk, *m), facts_in(old(a).ns@, fs@),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some((p, ad)) ==> final(a).has(p.0) && final(a).has(p.1) && final(a).has(ad)
+            && forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(old(a).ns@, q, lay, s0, *m, stk, s) && q.gs == gs@
+                && facts_ok(old(a).ns@, q, fs@) && s.rip == wrap(lay.base + to) ==> {
+                    let at = ea(s, mm, s.rip);
+                    &&& val(final(a).ns@, q, ad) == at
+                    &&& read_mem(s, at, 16) == Some(wide(val(final(a).ns@, q, p.0), val(final(a).ns@, q, p.1)) as nat)
+                },
+{
+    hide(op_val);
+    hide(mrel);
+    hide(ea);
+    if !mm.rip || mm.disp > i64::MAX - 8 { return None; }
+    let ghost a0 = *a;
+    let (lo, ad) = sym_rg_read(a, stk, gs, fs, m, mm, Width::W8, to)?;
+    let ghost a1 = *a;
+    proof { lemma_rel_ext(a0, a1, stk, *m); lemma_facts_ext(a0, a1, fs@); }
+    let m8 = Mem { disp: mm.disp + 8, ..mm };
+    let (hi, ad8) = sym_rg_read(a, stk, gs, fs, m, m8, Width::W8, to)?;
+    proof {
+        lemma_ext(a1, *a);
+        lemma_ext_trans(a0, a1, *a);
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] rel(a0.ns@, q, lay, s0, *m, stk, s) && q.gs == gs@
+            && facts_ok(a0.ns@, q, fs@) && s.rip == wrap(lay.base + to) implies ({
+                let at = ea(s, mm, s.rip);
+                &&& val(a.ns@, q, ad) == at
+                &&& read_mem(s, at, 16) == Some(wide(val(a.ns@, q, lo), val(a.ns@, q, hi)) as nat)
+            }) by {
+            assert(rel(a1.ns@, q, lay, s0, *m, stk, s) && facts_ok(a1.ns@, q, fs@));
+            let at = ea(s, mm, s.rip);
+            let (r1, r2) = (read_opnd(s, Opnd::Mem(mm), Width::W8, s.rip), read_opnd(s, Opnd::Mem(m8), Width::W8, s.rip));
+            assert(r1 == Some((val(a1.ns@, q, lo), seq![Leak::Rd(val(a1.ns@, q, ad), 8)])));
+            assert(r2 == Some((val(a.ns@, q, hi), seq![Leak::Rd(val(a.ns@, q, ad8), 8)])));
+            lemma_ea8(s, mm, m8, s.rip);
+            lemma_read_two(s, mm, val(a1.ns@, q, lo), val(a1.ns@, q, ad));
+            lemma_read_two(s, m8, val(a.ns@, q, hi), val(a.ns@, q, ad8));
+            lemma_read16(s, at, val(a.ns@, q, lo), val(a.ns@, q, hi));
+        }
+    }
+    Some(((lo, hi), ad))
+}
+
+/// What a word's read says of the memory.
+proof fn lemma_read_two(s: MState, mm: Mem, v: u64, ad: u64)
+    requires read_opnd(s, Opnd::Mem(mm), Width::W8, s.rip) == Some((v, seq![Leak::Rd(ad, 8)])),
+    ensures ad == ea(s, mm, s.rip), mapped(s, ad, 8), le_bytes(s.mem, ad, 8) == v,
+{
+    hide(ea);
+    hide(mapped);
+    hide(le_bytes);
+    let l = seq![Leak::Rd(ad, 8)];
+    let k = read_opnd(s, Opnd::Mem(mm), Width::W8, s.rip)->Some_0.1;
+    assert(k[0] == l[0]);
+    crate::mem_run::lemma_le_max(s.mem, ea(s, mm, s.rip));
+}
+
 /// The 16 bytes a load's address names, as a pair, and the address. `al`: the form faults on an address that is no multiple of 16; one
 /// off the stack frame is then refused.
 #[verifier::spinoff_prover]
@@ -282,6 +352,15 @@ pub fn x_load(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, mm:
     Some(((lo, hi), ad))
 }
 
+/// The second half's address, from the first's.
+proof fn lemma_at8(sp: u64, c: u64, at: u64)
+    requires at == wrap(sp + c),
+    ensures wrap(at + 8) == wrap(sp + wrap(c + 8)),
+{
+    lemma_add_wrap_l(sp + c, 8);
+    lemma_add_wrap_r(sp as int, c + 8);
+}
+
 /// Store a pair to the stack frame; the address.
 #[verifier::spinoff_prover]
 pub fn x_store(a: &mut Arena, stk: u64, m: &mut MS, mm: Mem, al: bool, p: (usize, usize)) -> (r: Option<usize>)
@@ -304,6 +383,8 @@ pub fn x_store(a: &mut Arena, stk: u64, m: &mut MS, mm: Mem, al: bool, p: (usize
     hide(mrel);
     hide(write_mem);
     hide(ea);
+    hide(wrap);
+    hide(wide);
     if mm.rip { return None; }
     let ghost a0 = *a;
     let ghost m0 = *m;
@@ -333,10 +414,7 @@ pub fn x_store(a: &mut Arena, stk: u64, m: &mut MS, mm: Mem, al: bool, p: (usize
             let at = ea(s, mm, s.rip);
             assert(at == wrap(lay.rsp + c));
             let at8 = wrap(at + 8);
-            assert(at8 == wrap(lay.rsp + c8)) by {
-                lemma_add_wrap_l(lay.rsp + c, 8);
-                lemma_add_wrap_r(lay.rsp as int, c + 8);
-            }
+            assert(at8 == wrap(lay.rsp + c8)) by { assert(c8 == wrap(c + 8)) by { reveal(wrap); } lemma_at8(lay.rsp, c, at); }
             if al { assert(lay.rsp % 16 == 8) by { reveal(mem_rel); } lemma_aligned(lay.rsp, c); }
             let (lo, hi) = (val(a0.ns@, q, p.0), val(a0.ns@, q, p.1));
             let v = wide(lo, hi) as nat;
