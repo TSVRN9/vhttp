@@ -9,6 +9,7 @@ pub mod cost;
 pub mod frames;
 pub mod http;
 pub mod keys;
+pub mod master_runs;
 pub mod random;
 pub mod runs;
 pub mod silent;
@@ -82,9 +83,9 @@ pub proof fn lemma_open_findings(
     mids: (SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer),
     y: (SpecConn, SpecConn, usize, Seq<SpecPlain>, Option<(u64, SpecPlain)>, Seq<u8>, Lifecycle, SpecOutDatagram, (int, int)),
     z: (Result<usize, SendError>, Result<(), SendError>, SpecResponse),
-    w: (Life, Seq<Act>, Act, (int, int, int), (u64, u64, u64), Seq<Fr>, SpecOutPacket, (Seq<u8>, Seq<u8>), SpecAck),
+    w: (Life, Seq<Act>, (int, int, int), (u64, u64, u64), Seq<Fr>, SpecOutPacket, (Seq<u8>, Seq<u8>), SpecAck),
 ) {
-    account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, w.6, w.7, w.8);
+    account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, w.6, w.7);
     lemma_open_slot_findings(v, c, x.0, x.1, d, from, now, rnd, x.2, x.3, x.4, mids, x.5, x.6, z);
     lemma_open_conn_findings(y.0, y.1, x.2, y.2, y.3, y.4, now, y.5, y.6, y.7, y.8);
     if silent::mute(h, cfg) {
@@ -102,6 +103,7 @@ pub proof fn lemma_open_findings(
     }
     silent::lemma_time_is_free(cfg, from);
     runs::lemma_good_vn(cfg, now, d, from, true);
+    master_runs::lemma_master_good_vn(cfg, now, d, from, true);
     if server_ok(h, cfg) && h.len() > 1 && h.last() is Rand {
         random::lemma_random_is_unused(h, cfg, h.len() - 1, d);
     }

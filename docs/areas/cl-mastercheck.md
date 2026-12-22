@@ -61,14 +61,15 @@ Read, not yet lemmas:
 
 ## Findings against `master::master` (statement at ccd4f175, nothing ensures it yet)
 
-It checks each act against the history's bytes, so by reading it closes MC-1 to MC-6 and MC-10; no `*_rejects` lemma
-says so yet. Lemmas in `critic/account.rs`:
+It checks each act against the history's bytes, so by reading it closes MC-1 to MC-6 and MC-10. The witnesses below
+prove that for the clocks (MC-3, MC-6); for the others no `*_rejects` lemma says so yet. Lemmas in `critic/account.rs`:
 
 | id | What the statement allows | Lemma | RFC | State |
 |----|---------------------------|-------|-----|-------|
 | MM-1 | Hanging up on everyone: H3_NO_ERROR is always a reason, and APPLICATION_ERROR stands for it in Initial packets. | `lemma_hang_up` | 9000 §10.2, 9114 §5.2 | open |
 | MM-2 | A life that is over may leave out its clock reads, and then nothing is owed at any of them, nor any datagram taken up. `grows` would forbid it and is not in `master`. | `lemma_deaf_life` | 9000 §13.2.1 | open |
 | MM-3 | `moves` counts any act: reading nothing from an unused stream is one, for ever. | `lemma_idle_act` | - | open |
+| MM-4 | A probe timeout obliges no probe: after `Act::Pto` nothing sent and not lost is owed. | `lemma_probe_not_owed` | 9002 §6.2.4 | open |
 | MM-5 | SETTINGS is never owed while the witness has no stream 3. | `lemma_settings_not_owed` | 9114 §6.2.1 | open |
 | MM-6 | A violation may be met by silence: no CONNECTION_CLOSE is owed, nor an `Act::Refused` for a packet that opens to an error. | `lemma_silent_violation`, `lemma_error_ignored` | 9000 §11.1 | open |
 | MM-7 | A connection ID may be bytes of the pool TLS draws its secrets from. | `lemma_secret_on_the_wire` | 8446 C.1, 9000 §5.1 | open |
@@ -76,8 +77,7 @@ says so yet. Lemmas in `critic/account.rs`:
 | MM-10 | The measurements `r` are anyone's: zeros meet F and G. | `lemma_free_measurements` | - | open |
 | MM-11 | Too strict: the server drops an unfinished handshake at 10 s (`hs_timeout_step`); `gone_ok` forbids it. | `lemma_handshake_deadline_forbidden` | 9000 §10 | open |
 
-Read, not yet lemmas: MM-4, a PTO obliges no probe (RFC 9002 §6.2.4), and a lost tail with no later ACK is never owed;
-MM-9, not owed: aborting a malformed request, RESET_STREAM after STOP_SENDING, RETIRE_CONNECTION_ID, a PATH_CHALLENGE
+Read, not a lemma: MM-9, not owed: aborting a malformed request, RESET_STREAM after STOP_SENDING, RETIRE_CONNECTION_ID, a PATH_CHALLENGE
 after a migration, new credit.
 
 ## Witnesses (`crates/shell/src/critic/runs.rs`)
@@ -93,6 +93,15 @@ after a migration, new credit.
 The rejections are instances of `lemma_sent_before_a_client`: until a datagram that can open a connection comes, nothing
 but such an answer is sent. After one has come, no rejection is proved yet. The handshake, GET, response and close run is
 still to do; it needs MC-26's witness first.
+
+Against `master::accounts` (`critic/master_runs.rs`), whatever account is offered:
+
+| Run | Verdict | Lemma |
+|-----|---------|-------|
+| The Version Negotiation run above | accepted, with no connection | `lemma_master_good_vn` |
+| A datagram sent before any of 1200 bytes came, and no Version Negotiation answer | rejected | `lemma_master_unprompted_send_rejects` |
+| A clock that runs back | rejected | `lemma_master_clock_back_rejects` |
+| A datagram whose time is not its turn's | rejected | `lemma_master_free_time_rejects` |
 
 ## Plan
 

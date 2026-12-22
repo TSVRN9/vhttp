@@ -551,6 +551,7 @@ mod crates/shell/src/critic/mod.rs pub cost ;
 mod crates/shell/src/critic/mod.rs pub frames ;
 mod crates/shell/src/critic/mod.rs pub http ;
 mod crates/shell/src/critic/mod.rs pub keys ;
+mod crates/shell/src/critic/mod.rs pub master_runs ;
 mod crates/shell/src/critic/mod.rs pub random ;
 mod crates/shell/src/critic/mod.rs pub runs ;
 mod crates/shell/src/critic/mod.rs pub silent ;

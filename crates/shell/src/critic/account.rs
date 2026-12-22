@@ -30,7 +30,6 @@ pub proof fn lemma_hang_up(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
         close_ok(h, cfg, l, a, PacketKind::OneRtt, true, h3::codes::H3_NO_ERROR),
         close_ok(h, cfg, l, a, PacketKind::Initial, false, APPLICATION_ERROR),
 {
-    hide(reason_ok);
     lemma_no_error(h, cfg, l, a);
 }
 
@@ -47,72 +46,84 @@ proof fn lemma_no_error(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 /// MM-2: a connection opened by `x` and dropped at the clock read `h[at]`, once it has been idle long enough, may be
 /// silent all its life: every clock read between is left out of the account, which `life_ok` lets a life that is over
 /// do, so nothing says what the server owed at any of them. No other datagram of the client need be taken up.
-pub proof fn lemma_deaf_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Act, at: int)
+pub proof fn lemma_deaf_life(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int)
     requires
-        l.acts == seq![x, Act::Tick { at }, Act::Gone],
-        x is Opened,
-        act_ok(h, cfg, l, Seq::empty(), x),
+        deaf(l, at),
+        act_ok(h, cfg, l, l.acts.take(0), l.acts[0]),
         0 <= at < h.len(),
         h[at] matches Ev::Clock { slept, .. } && slept is None,
-        gone_ok(h, cfg, l, seq![x, Act::Tick { at }]),
+        gone_ok(h, cfg, l, l.acts.take(2)),
     ensures
         life_ok(h, cfg, l),
         forall|b: int| b != at ==> #[trigger] until_tick(l, b) is None,
 {
-    hide(act_ok);
-    hide(until_tick);
-    hide(asleep_ok);
-    lemma_deaf_acts(h, cfg, l, x, at);
-    lemma_deaf_ticks(l, x, at);
-    let a = l.acts;
-    assert(a.len() == 3 && a.last() == Act::Gone && a[0] == x && a[1] == (Act::Tick { at }));
-    assert(forall|i: int| 0 <= i < 3 && #[trigger] a[i] is Tick ==> i == 1);
-    assert forall|b: int| 0 <= b < h.len() implies ((#[trigger] h[b]) matches Ev::Clock { slept: Some(until), .. } ==> (
-    until_tick(l, b) matches Some(q) ==> asleep_ok(h.take(b), cfg, l, q, until))) by {
-        assert(b != at ==> until_tick(l, b) is None);
-    }
+    lemma_deaf_acts(h, cfg, l, at);
+    lemma_deaf_ticks(l, at);
+    lemma_deaf_waits(h, cfg, l, at);
 }
 
-proof fn lemma_deaf_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Act, at: int)
+/// `life_ok`'s clauses on clock reads: only the last one is in the account, and it ended no wait.
+proof fn lemma_deaf_waits(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int)
     requires
-        l.acts == seq![x, Act::Tick { at }, Act::Gone],
-        x is Opened,
-        act_ok(h, cfg, l, Seq::empty(), x),
+        deaf(l, at),
+        h[at] matches Ev::Clock { slept, .. } && slept is None,
+    ensures
+        forall|i: int, j: int| 0 <= i < j < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Tick { at } ==> ((
+        #[trigger] l.acts[j]) matches Act::Tick { at: b } ==> at < b)),
+        forall|b: int| 0 <= b < h.len() ==> ((#[trigger] h[b]) matches Ev::Clock { slept: Some(until), .. } ==> (until_tick(l, b)
+            matches Some(a) ==> asleep_ok(h.take(b), cfg, l, a, until))),
+{
+    lemma_deaf_ticks(l, at);
+}
+
+/// The whole account of `l` is a packet opened, the clock read `h[at]` and the end.
+pub open spec fn deaf(l: Life, at: int) -> bool {
+    l.acts.len() == 3 && l.acts[0] is Opened && l.acts[1] == (Act::Tick { at }) && l.acts[2] is Gone
+}
+
+proof fn lemma_deaf_acts(h: Seq<Ev>, cfg: SpecConfig, l: Life, at: int)
+    requires
+        deaf(l, at),
+        act_ok(h, cfg, l, l.acts.take(0), l.acts[0]),
         0 <= at < h.len(),
         h[at] is Clock,
-        gone_ok(h, cfg, l, seq![x, Act::Tick { at }]),
+        gone_ok(h, cfg, l, l.acts.take(2)),
     ensures
         forall|i: int| 0 <= i < l.acts.len() ==> act_ok(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i]),
 {
-    hide(act_ok);
-    hide(gone_ok);
-    let a = l.acts;
-    assert(a.take(0) =~= Seq::<Act>::empty());
-    assert(a.take(1) =~= seq![x]);
-    assert(a.take(2) =~= seq![x, Act::Tick { at }]);
-    lemma_deaf_steps(h, cfg, l, x, at);
-    assert forall|i: int| 0 <= i < a.len() implies act_ok(h, cfg, l, a.take(i), #[trigger] a[i]) by {
-        assert(i == 0 || i == 1 || i == 2);
+    assert forall|i: int| 0 <= i < l.acts.len() implies act_ok(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i]) by {
+        if i == 1 {
+            lemma_tick_ok(h, cfg, l, l.acts.take(1), at);
+        } else if i == 2 {
+            lemma_gone(h, cfg, l, l.acts.take(2));
+        }
     }
 }
 
-proof fn lemma_deaf_steps(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Act, at: int)
+proof fn lemma_tick_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int)
     requires
-        x is Opened,
+        a.len() > 0,
+        !(a.last() is Gone),
         0 <= at < h.len(),
         h[at] is Clock,
-        gone_ok(h, cfg, l, seq![x, Act::Tick { at }]),
     ensures
-        act_ok(h, cfg, l, seq![x], Act::Tick { at }),
-        act_ok(h, cfg, l, seq![x, Act::Tick { at }], Act::Gone),
+        act_ok(h, cfg, l, a, Act::Tick { at }),
 {
-    hide(gone_ok);
 }
 
-proof fn lemma_deaf_ticks(l: Life, x: Act, at: int)
+proof fn lemma_gone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
-        l.acts == seq![x, Act::Tick { at }, Act::Gone],
-        x is Opened,
+        a.len() > 0,
+        !(a.last() is Gone),
+        gone_ok(h, cfg, l, a),
+    ensures
+        act_ok(h, cfg, l, a, Act::Gone),
+{
+}
+
+proof fn lemma_deaf_ticks(l: Life, at: int)
+    requires
+        deaf(l, at),
     ensures
         forall|b: int| b != at ==> #[trigger] until_tick(l, b) is None,
 {
@@ -132,6 +143,47 @@ pub proof fn lemma_idle_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i
 {
     let b = a.push(Act::Read { id, n: 0, fin: false });
     assert(b.last() == (Act::Read { id, n: 0, fin: false }));
+}
+
+/// A packet not lost carries byte `o` of stream `id`, or its end.
+pub open spec fn carried(h: Seq<Ev>, a: Seq<Act>, id: u64, o: nat) -> bool {
+    carried_by(
+        h,
+        a,
+        |x: Fr| x.f matches SpecFrame::Stream { stream_id, offset, data, fin } && stream_id == id && offset <= o && (o < offset
+            + data.len() || fin && o == offset + data.len()),
+    )
+}
+
+/// MM-4: a probe timeout obliges the server to send nothing (RFC 9002 §6.2.4: "When a PTO timer expires, a sender MUST
+/// send at least one ack-eliciting packet in the packet number space as a probe."): after `Act::Pto` the account is as
+/// quiet as before it, all but the timer, which backs off. What was sent and not lost is owed no more than before.
+pub proof fn lemma_probe_not_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, id: u64, o: nat)
+    requires
+        !owes_stream(h, a, l, id, o),
+        carried(h, a, id, o),
+    ensures
+        pto_count(a.push(Act::Pto { k })) == pto_count(a) + 1,
+        frames_out(h, a.push(Act::Pto { k })) == frames_out(h, a),
+        !owes_stream(h, a.push(Act::Pto { k }), l, id, o),
+{
+    let b = a.push(Act::Pto { k });
+    assert(b.drop_last() =~= a);
+    assert(b.last() == (Act::Pto { k }));
+    assert(frames_out(h, b) == frames_out(h, a));
+    let f = |x: Fr| x.f matches SpecFrame::Stream { stream_id, offset, data, fin } && stream_id == id && offset <= o && (o < offset
+        + data.len() || fin && o == offset + data.len());
+    let i = choose|i: int| 0 <= i < frames_out(h, a).len() && f(#[trigger] frames_out(h, a)[i]) && !is_lost(a, frames_out(h, a)[i].k,
+        frames_out(h, a)[i].pn);
+    let x = frames_out(h, a)[i];
+    assert(!is_lost(b, x.k, x.pn)) by {
+        if is_lost(b, x.k, x.pn) {
+            let n = choose|n: int| 0 <= n < b.len() && ((#[trigger] b[n]) matches Act::Lost { k: k2, pn: q } && k2 == x.k && q == x.pn);
+            assert(n < a.len());
+            assert(a[n] == b[n]);
+        }
+    }
+    assert(frames_out(h, b)[i] == x && f(x));
 }
 
 /// MM-5: the control stream and its SETTINGS are never owed (RFC 9114 §6.2.1: "Each side MUST initiate a single control
@@ -204,8 +256,6 @@ pub proof fn lemma_any_ack_delay(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     ensures
         frame_ok(h, cfg, l, a, s, k, pn, SpecFrame::Ack(SpecAck { delay, ..x })),
 {
-    hide(quic::ack::ack_contains);
-    hide(was_opened);
     let y = SpecAck { delay, ..x };
     assert forall|n: u64| #[trigger] quic::ack::ack_contains(y, n) implies was_opened(a, k, n) by {
         lemma_same_ranges(x, delay, n);
@@ -254,29 +304,21 @@ pub proof fn lemma_handshake_deadline_forbidden(h: Seq<Ev>, cfg: SpecConfig, l: 
 }
 
 /// Every finding above, for `critic::lemma_open_findings`.
-pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, at: (int, int, int), n: (u64, u64, u64),
+pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: (int, int, int), n: (u64, u64, u64),
     s: Seq<Fr>, p: SpecOutPacket, r: (Seq<u8>, Seq<u8>), y: SpecAck)
 {
-    hide(must_close);
-    hide(closed_by_us);
-    hide(act_ok);
-    hide(gone_ok);
-    hide(h3_read);
-    hide(end_at);
-    hide(idle_at);
-    hide(time_of);
-    hide(frame_ok);
-    hide(unprotected);
-    hide(tls_rand);
     if !must_close(h, cfg, l, a) && closed_by_us(h, a) is None {
         lemma_hang_up(h, cfg, l, a);
     }
-    if l.acts == seq![x, Act::Tick { at: at.0 }, Act::Gone] && x is Opened && act_ok(h, cfg, l, Seq::empty(), x) && 0 <= at.0 < h.len()
-        && (h[at.0] matches Ev::Clock { slept, .. } && slept is None) && gone_ok(h, cfg, l, seq![x, Act::Tick { at: at.0 }]) {
-        lemma_deaf_life(h, cfg, l, x, at.0);
+    if deaf(l, at.0) && act_ok(h, cfg, l, l.acts.take(0), l.acts[0]) && 0 <= at.0 < h.len() && (h[at.0] matches Ev::Clock { slept, .. }
+        && slept is None) && gone_ok(h, cfg, l, l.acts.take(2)) {
+        lemma_deaf_life(h, cfg, l, at.0);
     }
     if a.len() > 0 && !(a.last() is Gone) && n.0 % 2 == 0 && h3_read(a, n.0) == (0nat, false) {
         lemma_idle_act(h, cfg, l, a, n.0);
+    }
+    if at.2 >= 0 && !owes_stream(h, a, l, n.0, at.2 as nat) && carried(h, a, n.0, at.2 as nat) {
+        lemma_probe_not_owed(h, cfg, l, a, p.kind, n.0, at.2 as nat);
     }
     if !l.out.contains_key(3) {
         lemma_settings_not_owed(h, a, l);
