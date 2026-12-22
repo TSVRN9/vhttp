@@ -141,6 +141,91 @@ proof fn lemma_call_reps(m: MirCrate, e: EEnv, mem: Mem, b: Body, f: EFr, am: AM
     }
 }
 
+/// Where a call's result goes, in both.
+proof fn lemma_call_dest(m: MirCrate, e: EEnv, mem: Mem, b: Body, f: EFr, am: AMap, fr: Frame, lo: nat, p: Place)
+    requires ctx(m, e, mem, b, f, am, fr, lo), eval_place(fr, p) is Some, eval_place(fr, p)->Some_0.0 is At, place(m, e, b, mem, f, p) is Ok,
+    ensures dest_ok(m, mem, am, Some(eval_place(fr, p)->Some_0.0->At_0), Some(place(m, e, b, mem, f, p)->Ok_0)),
+{
+    hide(frel); hide(place); hide(eval_place); hide(lay_ok);
+    lemma_place(m, e, mem, b, f, am, fr, lo, p);
+}
+
+/// What `sem` says of a completed `Call`.
+proof fn lemma_call_sem(
+    m: MirCrate, pol: CallPolicy, b: Body, func: Operand, args: Vec<Operand>, destination: Place, target: Option<BasicBlockIdx>, unwind: Json, fr: Frame, fuel: nat, i: nat, ga: GenericArgs,
+)
+    requires
+        callee_of(m, func) == Some((i, ga)),
+        ({
+            let t = TerminatorKind::Call { func, args, destination, target, unwind };
+            term_ok(m, pol, b, t) && plain_term(m, pol, b, t) && step_term(m, pol, b, t, fr, fuel) is Jump
+        }),
+    ensures
+        ({
+            let j = step_term(m, pol, b, TerminatorKind::Call { func, args, destination, target, unwind }, fr, fuel);
+            let cb = inst_body(m, i)->Some_0;
+            let vs = eval_ops(m, fr, args@, args@.len())->Some_0.0;
+            let q = eval_place(fr, destination)->Some_0.0;
+            let r = body_call(m, pol, i, cb, vs, fr, fuel);
+            &&& target is Some && j->Jump_0 == target->Some_0 as nat && inst_body(m, i) is Some && eval_ops(m, fr, args@, args@.len()) is Some && eval_place(fr, destination) is Some && q is At
+            &&& r is Ok && crate::sem::args_typed(m, b, args@, cb)
+        }),
+{
+    hide(step_term); hide(ctx); hide(eval_ops); hide(eval_place); hide(body_call); hide(inst_body); hide(leaf_of); hide(term_ok); hide(plain_term); hide(callees_in); hide(vstore);
+    hide(crate::sem::args_typed); hide(rust_call);
+    lemma_old_call(m, pol, b, func, args, destination, target, unwind, fr, fuel);
+}
+
+proof fn lemma_call_in(
+    m: MirCrate, e: EEnv, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, c: Cfg, mem: Mem, b: Body, f: EFr, am: AMap, fr: Frame, lo: nat, func: Operand, args: Vec<Operand>,
+    destination: Place, target: Option<BasicBlockIdx>, unwind: Json, fuel: nat, i: nat, ga: GenericArgs,
+)
+    requires term_rq(m, e, pol, s, rs, c, mem, b, f, am, fr, lo, TerminatorKind::Call { func, args, destination, target, unwind }, fuel), callee_of(m, func) == Some((i, ga)),
+    ensures leaf_of(m.insts@[i as int]) is None && s.contains(i) && world(m, pol, s, rs) && ctx(m, e, mem, b, f, am, fr, lo) && lo <= mem.objs.len() && c.stk.len() > 0,
+{
+    hide(step_term); hide(ctx); hide(eval_ops); hide(eval_place); hide(body_call); hide(inst_body); hide(leaf_of); hide(term_ok); hide(plain_term); hide(vstore); hide(crate::sem::args_typed);
+    hide(rust_call);
+    reveal(term_rq);
+    lemma_old_call(m, pol, b, func, args, destination, target, unwind, fr, fuel);
+}
+
+/// A call's arguments, put together.
+proof fn lemma_ca(m: MirCrate, e: EEnv, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, c: Cfg, mem: Mem, b: Body, f: EFr, am: AMap, fr: Frame, lo: nat, a: Ca, fuel: nat)
+    requires
+        world(m, pol, s, rs), s.contains(a.i), inst_body(m, a.i) == Some(a.cb), leaf_of(m.insts@[a.i as int]) is None, ctx(m, e, mem, b, f, am, fr, lo), lo <= mem.objs.len(), c.stk.len() > 0,
+        a.us.len() == a.vs.len(), body_call(m, pol, a.i, a.cb, a.vs, fr, fuel) is Ok, dest_ok(m, mem, am, a.dl, a.dest),
+        forall|k: int| 0 <= k < a.us.len() ==> (#[trigger] a.us[k]).ty == a.cb.locals@[k + 1].ty && rep(m, mem, am, a.vs[k], a.cb.locals@[k + 1].ty, a.us[k].bs, yes(a.us[k].bs.len())),
+    ensures callee_rq(m, e, pol, s, rs, c, mem, b, f, am, fr, lo, a, fuel),
+{
+    hide(ctx); hide(rep); hide(body_call); hide(inst_body); hide(leaf_of); hide(dest_ok);
+    reveal(callee_rq);
+}
+
+proof fn lemma_ca_out(m: MirCrate, pol: CallPolicy, fr: Frame, a: Ca, fuel: nat)
+    ensures ca_out(m, pol, fr, a, fuel) == put_ret((body_call(m, pol, a.i, a.cb, a.vs, fr, fuel)->Ok_0).1, a.dl, (body_call(m, pol, a.i, a.cb, a.vs, fr, fuel)->Ok_0).0)->Some_0,
+{
+    hide(body_call); hide(put_ret);
+    reveal(ca_out);
+}
+
+/// The arguments of a call hold `sem`'s: no terminator in sight.
+proof fn lemma_call_flat(
+    m: MirCrate, e: EEnv, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, c: Cfg, mem: Mem, b: Body, f: EFr, am: AMap, fr: Frame, lo: nat, xs: Seq<Operand>,
+    p: Place, fuel: nat, a: Ca,
+)
+    requires
+        world(m, pol, s, rs), s.contains(a.i), inst_body(m, a.i) == Some(a.cb), leaf_of(m.insts@[a.i as int]) is None, ctx(m, e, mem, b, f, am, fr, lo), lo <= mem.objs.len(), c.stk.len() > 0,
+        eval_ops(m, fr, xs, xs.len()) is Some, opers(m, e, b, mem, f, xs, xs.len()) is Ok, crate::sem::args_typed(m, b, xs, a.cb), eval_place(fr, p) is Some, eval_place(fr, p)->Some_0.0 is At,
+        place(m, e, b, mem, f, p) is Ok, a.vs == eval_ops(m, fr, xs, xs.len())->Some_0.0, a.us == opers(m, e, b, mem, f, xs, xs.len())->Ok_0, a.dl == Some(eval_place(fr, p)->Some_0.0->At_0),
+        a.dest == Some(place(m, e, b, mem, f, p)->Ok_0), body_call(m, pol, a.i, a.cb, a.vs, fr, fuel) is Ok,
+    ensures callee_rq(m, e, pol, s, rs, c, mem, b, f, am, fr, lo, a, fuel),
+{
+    hide(dest_ok); hide(ctx); hide(rep); hide(frel); hide(opers); hide(place); hide(eval_ops); hide(eval_place); hide(body_call); hide(inst_body); hide(leaf_of); hide(crate::sem::args_typed);
+    lemma_call_reps(m, e, mem, b, f, am, fr, lo, xs, a.cb);
+    lemma_call_dest(m, e, mem, b, f, am, fr, lo, p);
+    lemma_ca(m, e, pol, s, rs, c, mem, b, f, am, fr, lo, a, fuel);
+}
+
 /// The arguments of a `Call` hold `sem`'s.
 proof fn lemma_call_rq(
     m: MirCrate, e: EEnv, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, c: Cfg, mem: Mem, b: Body, f: EFr, am: AMap, fr: Frame, lo: nat, func: Operand, args: Vec<Operand>,
@@ -156,21 +241,19 @@ proof fn lemma_call_rq(
             &&& a.i == i && a.g == Some(ga) && a.us == opers(m, e, b, mem, f, args@, args@.len())->Ok_0 && a.dest == Some(place(m, e, b, mem, f, destination)->Ok_0)
         }),
 {
-    hide(step_term); hide(ctx); hide(rep); hide(frel); hide(opers); hide(place); hide(eval_ops); hide(eval_place); hide(body_call); hide(inst_body); hide(leaf_of); hide(term_ok);
-    hide(plain_term); hide(callees_in); hide(lay_ok); hide(oper);
-    reveal(term_rq); reveal(ca_out);
-    lemma_old_call(m, pol, b, func, args, destination, target, unwind, fr, fuel);
-    let cb = inst_body(m, i)->Some_0;
-    let (vs, _, _) = eval_ops(m, fr, args@, args@.len())->Some_0;
-    let l = eval_place(fr, destination)->Some_0.0->At_0;
-    let us = opers(m, e, b, mem, f, args@, args@.len())->Ok_0;
-    let d = place(m, e, b, mem, f, destination)->Ok_0;
-    lemma_call_reps(m, e, mem, b, f, am, fr, lo, args@, cb);
-    assert(frel(m, e, mem, b, f, am, fr, lo) && lay_ok(m) && e.strict) by { reveal(ctx); }
-    lemma_place(m, e, mem, b, f, am, fr, lo, destination);
-    assert(s.contains(i)) by { reveal(callees_in); }
-    let a = Ca { i, cb, us, vs, dl: Some(l), dest: Some(d), next: target->Some_0 as nat, g: Some(ga) };
-    assert(callee_rq(m, e, pol, s, rs, c, mem, b, f, am, fr, lo, a, fuel)) by { reveal(callee_rq); }
+    hide(step_term); hide(ctx); hide(opers); hide(place); hide(eval_ops); hide(eval_place); hide(body_call); hide(inst_body); hide(leaf_of); hide(term_ok); hide(plain_term); hide(callees_in);
+    hide(oper); hide(crate::sem::args_typed); hide(callee_of); hide(put_ret);
+    let t = TerminatorKind::Call { func, args, destination, target, unwind };
+    assert(term_ok(m, pol, b, t) && plain_term(m, pol, b, t) && step_term(m, pol, b, t, fr, fuel) is Jump) by { reveal(term_rq); }
+    lemma_call_sem(m, pol, b, func, args, destination, target, unwind, fr, fuel, i, ga);
+    lemma_call_in(m, e, pol, s, rs, c, mem, b, f, am, fr, lo, func, args, destination, target, unwind, fuel, i, ga);
+    let a = Ca {
+        i, cb: inst_body(m, i)->Some_0, us: opers(m, e, b, mem, f, args@, args@.len())->Ok_0, vs: eval_ops(m, fr, args@, args@.len())->Some_0.0, dl: Some(eval_place(fr, destination)->Some_0.0->At_0),
+        dest: Some(place(m, e, b, mem, f, destination)->Ok_0), next: target->Some_0 as nat, g: Some(ga),
+    };
+    lemma_call_flat(m, e, pol, s, rs, c, mem, b, f, am, fr, lo, args@, destination, fuel, a);
+    lemma_call_out(m, pol, b, func, args, destination, target, unwind, fr, fuel, i, ga);
+    lemma_ca_out(m, pol, fr, a, fuel);
     a
 }
 
@@ -570,6 +653,71 @@ proof fn lemma_mid(m: MirCrate, e: EEnv, pol: CallPolicy, s: Set<nat>, rs: spec_
     x
 }
 
+proof fn lemma_ret_facts(
+    m: MirCrate, e: EEnv, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, c: Cfg, j: nat, b: Body, am: AMap, fr: Frame, lo: nat, fuel: nat, m1: Mem, f1: EFr,
+)
+    requires
+        run_rq(m, e, pol, s, rs, c, j, b, am, fr, lo, fuel), b.blocks@[c.stk.last().bb as int].terminator.kind is Return,
+        ({
+            let ss = b.blocks@[c.stk.last().bb as int].statements@;
+            stmts(m, e, b, c.mem, c.stk.last(), ss, ss.len()) == Ok::<(Mem, EFr), Er>((m1, f1))
+        }),
+    ensures
+        ({
+            let ss = b.blocks@[c.stk.last().bb as int].statements@;
+            c.stk.len() > 0 && step(m, e, c) == ret(m, e, c, b, m1, f1) && run_block(m, pol, b, c.stk.last().bb, fr, fuel)->Done_0 == exec_stmts(m, b, fr, ss, ss.len())->Some_0.0
+        }),
+{
+    hide(run_block); hide(exec_stmts); hide(stmts); hide(step_term); hide(ctx); hide(stmt_ok); hide(plain_stmt); hide(step); hide(ret); hide(term_ok); hide(plain_term);
+    hide(callees_in); hide(stmts_kinds); hide(term); hide(stop);
+    lemma_run_facts(m, e, pol, s, rs, c, j, b, am, fr, lo, fuel);
+    assert(c.stk.len() > 0) by { reveal(run_rq); }
+    lemma_term_return(m, e, c, b, m1, f1);
+}
+
+/// After a block's statements, at a `Return`.
+proof fn lemma_exec_ret(m: MirCrate, e: EEnv, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, c: Cfg, j: nat, b: Body, am: AMap, fr: Frame, lo: nat, fuel: nat, m1: Mem, f1: EFr, a1: AMap) -> (g: Got)
+    requires
+        run_rq(m, e, pol, s, rs, c, j, b, am, fr, lo, fuel),
+        ({
+            let ss = b.blocks@[c.stk.last().bb as int].statements@;
+            stmts(m, e, b, c.mem, c.stk.last(), ss, ss.len()) == Ok::<(Mem, EFr), Er>((m1, f1)) && ctx(m, e, m1, b, f1, a1, exec_stmts(m, b, fr, ss, ss.len())->Some_0.0, lo)
+                && foot(m, c.mem, m1, am.slots, lo) && a1.slots == am.slots && same_act(c.stk.last(), f1)
+        }),
+        b.blocks@[c.stk.last().bb as int].terminator.kind is Return,
+    ensures fin(m, e, c, b, am, run_block(m, pol, b, c.stk.last().bb, fr, fuel)->Done_0, lo, g),
+{
+    hide(run_block); hide(exec_stmts); hide(stmts); hide(term); hide(ctx); hide(foot); hide(step); hide(ret);
+    let ss = b.blocks@[c.stk.last().bb as int].statements@;
+    lemma_ret_facts(m, e, pol, s, rs, c, j, b, am, fr, lo, fuel, m1, f1);
+    let g = Got { k: 0, c, mem: m1, f: f1, am: a1 };
+    lemma_fin_ret(m, e, c, b, am, exec_stmts(m, b, fr, ss, ss.len())->Some_0.0, lo, g);
+    g
+}
+
+/// After a block's statements: it returns, or its terminator is next.
+proof fn lemma_exec_done(m: MirCrate, e: EEnv, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, c: Cfg, j: nat, b: Body, am: AMap, fr: Frame, lo: nat, fuel: nat, m1: Mem, f1: EFr, a1: AMap) -> (h: Result<Got, Bs>)
+    requires
+        run_rq(m, e, pol, s, rs, c, j, b, am, fr, lo, fuel),
+        ({
+            let ss = b.blocks@[c.stk.last().bb as int].statements@;
+            stmts(m, e, b, c.mem, c.stk.last(), ss, ss.len()) == Ok::<(Mem, EFr), Er>((m1, f1)) && ctx(m, e, m1, b, f1, a1, exec_stmts(m, b, fr, ss, ss.len())->Some_0.0, lo)
+                && foot(m, c.mem, m1, am.slots, lo) && a1.slots == am.slots && same_act(c.stk.last(), f1)
+        }),
+    ensures
+        match h {
+            Ok(g) => fin(m, e, c, b, am, run_block(m, pol, b, c.stk.last().bb, fr, fuel)->Done_0, lo, g),
+            Err(x) => mid(m, e, pol, s, rs, c, j, b, am, fr, lo, fuel, x),
+        },
+{
+    hide(run_block); hide(exec_stmts); hide(stmts); hide(ctx); hide(foot);
+    if b.blocks@[c.stk.last().bb as int].terminator.kind is Return {
+        Ok(lemma_exec_ret(m, e, pol, s, rs, c, j, b, am, fr, lo, fuel, m1, f1, a1))
+    } else {
+        Err(lemma_mid(m, e, pol, s, rs, c, j, b, am, fr, lo, fuel, m1, f1, a1))
+    }
+}
+
 proof fn lemma_run_head(m: MirCrate, e: EEnv, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, c: Cfg, j: nat, b: Body, am: AMap, fr: Frame, lo: nat, fuel: nat) -> (h: Result<Got, Bs>)
     requires run_rq(m, e, pol, s, rs, c, j, b, am, fr, lo, fuel),
     ensures
@@ -594,13 +742,7 @@ proof fn lemma_run_head(m: MirCrate, e: EEnv, pol: CallPolicy, s: Set<nat>, rs: 
     }
     let (m1, f1) = stmts(m, e, b, c.mem, f, ss, ss.len())->Ok_0;
     let a1 = lemma_stmts(m, e, c.mem, b, f, am, fr, lo, ss, ss.len());
-    if t is Return {
-        assert(term(m, e, c, b, m1, f1, t) == ret(m, e, c, b, m1, f1)) by { reveal(term); }
-        let g = Got { k: 0, c, mem: m1, f: f1, am: a1 };
-        lemma_fin_ret(m, e, c, b, am, fr1, lo, g);
-        return Ok(g);
-    }
-    Err(lemma_mid(m, e, pol, s, rs, c, j, b, am, fr, lo, fuel, m1, f1, a1))
+    lemma_exec_done(m, e, pol, s, rs, c, j, b, am, fr, lo, fuel, m1, f1, a1)
 }
 
 /// After the jump, the run goes on from the next block.

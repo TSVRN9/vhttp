@@ -444,6 +444,19 @@ pub proof fn lemma_call_step(m: MirCrate, pol: CallPolicy, b: Body, func: Operan
     hide(step_term); hide(place_ty); hide(callee_of);
 }
 
+/// The frame after a completed `call_step`.
+pub proof fn lemma_call_put(m: MirCrate, pol: CallPolicy, b: Body, func: Operand, args: Seq<Operand>, dest: Place, tb: nat, fr: Frame, fuel: nat, i: nat, ga: GenericArgs, cb: Body)
+    requires callee_of(m, func) == Some((i, ga)), i < m.insts@.len(), !is_leaf(m, pol, m.insts@[i as int].key@, ga), inst_body(m, i) == Some(cb), crate::sem::call_step(m, pol, b, func, args, dest, tb, fr, fuel) is Jump,
+    ensures
+        ({
+            let r = body_call(m, pol, i, cb, eval_ops(m, fr, args, args.len())->Some_0.0, fr, fuel);
+            put_ret(r->Ok_0.1, Some(eval_place(fr, dest)->Some_0.0->At_0), r->Ok_0.0) == Some(crate::sem::call_step(m, pol, b, func, args, dest, tb, fr, fuel)->Jump_1)
+        }),
+{
+    hide(eval_ops); hide(eval_place); hide(body_call); hide(inst_body); hide(vstore); hide(is_leaf); hide(crate::sem::call_step); hide(callee_of);
+    lemma_call_step(m, pol, b, func, args, dest, tb, fr, fuel, i, ga, cb);
+}
+
 /// What a completed `Call` did in `sem`.
 pub proof fn lemma_old_call(m: MirCrate, pol: CallPolicy, b: Body, func: Operand, args: Vec<Operand>, destination: Place, target: Option<BasicBlockIdx>, unwind: Json, fr: Frame, fuel: nat)
     requires
@@ -644,6 +657,37 @@ pub proof fn lemma_not_done(m: MirCrate, pol: CallPolicy, b: Body, t: Terminator
     ensures !(step_term(m, pol, b, t, fr, fuel) matches Step::Stop(Out::Done(_, _, _))),
 {
     hide(run_block); hide(mir_run); hide(crate::sem::leaf_call);
+}
+
+/// `Return` in `sem_eff`.
+pub proof fn lemma_term_return(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, f: EFr)
+    ensures term(m, e, c, b, mem, f, TerminatorKind::Return) == ret(m, e, c, b, mem, f),
+{
+    hide(ret); hide(oper); hide(opers); hide(place); hide(call);
+}
+
+/// The frame `sem` goes on with after a completed `Call`.
+pub proof fn lemma_call_out(
+    m: MirCrate, pol: CallPolicy, b: Body, func: Operand, args: Vec<Operand>, destination: Place, target: Option<BasicBlockIdx>, unwind: Json, fr: Frame, fuel: nat, i: nat, ga: GenericArgs,
+)
+    requires
+        callee_of(m, func) == Some((i, ga)),
+        ({
+            let t = TerminatorKind::Call { func, args, destination, target, unwind };
+            term_ok(m, pol, b, t) && plain_term(m, pol, b, t) && step_term(m, pol, b, t, fr, fuel) is Jump
+        }),
+    ensures
+        ({
+            let j = step_term(m, pol, b, TerminatorKind::Call { func, args, destination, target, unwind }, fr, fuel);
+            let r = body_call(m, pol, i, inst_body(m, i)->Some_0, eval_ops(m, fr, args@, args@.len())->Some_0.0, fr, fuel);
+            put_ret(r->Ok_0.1, Some(eval_place(fr, destination)->Some_0.0->At_0), r->Ok_0.0) == Some(j->Jump_1)
+        }),
+{
+    hide(eval_ops); hide(eval_place); hide(inst_body); hide(vstore); hide(is_leaf); hide(run_block); hide(mir_run); hide(crate::sem::call_step); hide(step_term); hide(body_call);
+    hide(callee_of); hide(term_ok); hide(plain_term); hide(crate::sem::args_typed); hide(leaf_of); hide(rust_call); hide(put_ret);
+    lemma_old_call_step(m, pol, b, func, args, destination, target, unwind, fr, fuel);
+    lemma_call_ok(m, pol, b, func, args, destination, target, unwind);
+    lemma_call_put(m, pol, b, func, args@, destination, target->Some_0 as nat, fr, fuel, i, ga, inst_body(m, i)->Some_0);
 }
 
 } // verus!
