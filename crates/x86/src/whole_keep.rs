@@ -110,6 +110,7 @@ proof fn lemma_kept(m: MirCrate, i: nat, at: nat, mode: u64, f: MachIo, p: spec_
     lemma_answered(f);
     let pl = choose|pl: Places| #[trigger] fits(m, i, at, mode, f, me, pl);
     let e = env_of(me, pl);
+    assert(some_run(m, i, e, at, mode, f(n)));
     let fuel = choose|fuel: nat| allowed(#[trigger] main_out(m, i, e, at, mode, fuel), f(n));
     lemma_allowed_keeps(p, main_out(m, i, e, at, mode, fuel), f(n));
 }
