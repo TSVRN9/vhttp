@@ -135,7 +135,8 @@ proof fn lemma_sel_gen(log: Seq<TlsCall>, k: SpecKeyPhase, s: (Seq<u8>, Seq<u8>)
     (gen_sel(g, sel), gen_keys(log[i]->client, log[i]->server, gen_sel(g, sel)))
 }
 
-/// What `lemma_may_take` reads of the state.
+/// What `lemma_takes` reads of the state.
+#[verifier::opaque]
 pub open spec fn rx_ready(v: SpecQuicServer) -> bool {
     &&& link_ok(v)
     &&& largest_ok(v.h3s.conn)
@@ -160,6 +161,7 @@ proof fn lemma_largest(v: SpecQuicServer, k: PacketKind)
 {
     hide(rfc_initial_keys);
     hide(key_sel);
+    reveal(rx_ready);
     reveal(largest_ok);
     reveal(taken_same);
     let c = v.h3s.conn;
@@ -202,6 +204,19 @@ proof fn lemma_may_take_now(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a
     assert(a.take(a.len() as int) =~= a);
 }
 
+/// TLS's state is the log's run.
+proof fn lemma_ran_done(v: SpecQuicServer)
+    requires
+        ran_ok(v.log, v.tls),
+    ensures
+        done_at(v.tls.cfg, v.tls.tp, v.log) == (v.tls.hs.phase is Complete),
+{
+    hide(tls_fold);
+    hide(ran_by);
+    hide(answers);
+    reveal(ran_ok);
+}
+
 proof fn lemma_not_gone(v: SpecQuicServer, k: PacketKind)
     requires
         rx_ready(v),
@@ -210,14 +225,13 @@ proof fn lemma_not_gone(v: SpecQuicServer, k: PacketKind)
         !gone(v.tls.cfg, v.tls.tp, v.log, k),
         k is OneRtt ==> done_at(v.tls.cfg, v.tls.tp, v.log),
 {
+    hide(done_at);
     hide(rfc_initial_keys);
-    hide(key_sel);
-    hide(tls_fold);
-    reveal(ran_ok);
-    reveal(taken_same);
+    reveal(rx_ready);
+    lemma_ran_done(v);
     if k is Initial {
         assert forall|pn: u64| !#[trigger] was_got(v.log, PacketKind::Handshake, pn) by {
-            assert(!v.h3s.conn.v_recv(PacketKind::Handshake).received_pns().contains(pn));
+            lemma_not_got(v, PacketKind::Handshake, pn);
         }
     }
 }
@@ -244,6 +258,7 @@ proof fn lemma_key_long(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<
 {
     hide(entry_keys);
     hide(rfc_initial_keys);
+    reveal(rx_ready);
     reveal(key_fits);
     reveal(held_ok);
     assert(ks[space_idx(k)] == v.keys[space_idx(k)]);
@@ -265,6 +280,7 @@ proof fn lemma_key_short(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
     hide(kp_pn);
     hide(gen_keys);
     hide(key_is);
+    reveal(rx_ready);
     reveal(key_fits);
     assert(ks[2] == v.keys[2]);
     let lg = largest3(v.h3s.conn)[2];
@@ -305,7 +321,10 @@ proof fn lemma_key_at(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8
     lemma_largest(v, k);
     lemma_not_gone(v, k);
     assert(v.log.take(v.log.len() as int) =~= v.log);
-    lemma_not_got(v, k, pn);
+    assert(!was_got(v.log, k, pn)) by {
+        reveal(rx_ready);
+        lemma_not_got(v, k, pn);
+    }
     let r = if k is OneRtt { lemma_key_short(v, ks, d, off) } else { lemma_key_long(v, ks, d, off, k) };
     reveal(key_fits);
     lemma_unprotected_rx(d, off, k, r.1, keys_at(ks, v.kp, d, off, k, lg), lg);
