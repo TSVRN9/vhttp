@@ -223,4 +223,66 @@ pub open spec fn arval(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>, rv: Rvalue
     }
 }
 
+// ------------------------------------------------------------------ raw copies
+
+/// `x` may be an offset in an object of region `r`.
+pub open spec fn inr(r: Reg, x: int) -> bool { r.rep || x < r.cells@.len() }
+
+/// Byte `i` of a raw copy of values of `z` bytes from offset `s` of `r1` to `q` of `r2`: its cell may go there, and a pointer's word is
+/// inside one value, so no count cuts it.
+pub open spec fn mv1(r1: Reg, r2: Reg, s: int, q: int, i: int, z: nat) -> bool {
+    let (a, b) = (cat(r1, s + i), cat(r2, q + i));
+    cto1(a, b) && (a matches Cell::P(_, k) ==> b is S || k <= i % (z as int) && i % (z as int) - k + 8 <= z)
+}
+
+/// **A raw copy** of values of `z` bytes, below `lim` bytes if that is known, from where `d1` goes to where `d2` does.
+pub open spec fn mv_ok(c: Cert, d1: Pd, d2: Pd, z: nat, lim: Option<nat>) -> bool {
+    let (r1, r2) = (reg_of(c, d1.reg as nat), reg_of(c, d2.reg as nat));
+    z > 0 ==> forall|s: int, q: int, i: int| pin(d1, s) && pin(d2, q) && 0 <= i && inr(r1, s + i) && inr(r2, q + i) && (lim matches Some(n) ==> i < n) ==> #[trigger] mv1(r1, r2, s, q, i, z)
+}
+
+// ------------------------------------------------------------------ statements
+
+/// A fn's locals: regions that are there, as long as the locals if they do not repeat.
+pub open spec fn ls_ok(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>) -> bool {
+    ls.len() == b.locals@.len() && forall|x: int| 0 <= x < ls.len() ==> (#[trigger] ls[x]) < c.regs@.len()
+        && (!reg_of(c, ls[x] as nat).rep ==> (szal(m, b.locals@[x].ty) matches Some((n, _)) ==> n == reg_of(c, ls[x] as nat).cells@.len()))
+}
+
+/// A public operand.
+pub open spec fn apub(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>, x: Operand) -> bool { aop(c, m, b, ls, x) matches Some(l) && nos(l) }
+
+/// An operand's type.
+pub open spec fn aty(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>, x: Operand) -> Option<Ty> {
+    match x {
+        Operand::Copy(p) => match aplace(c, m, b, ls, p) { Some(a) => Some(a.ty), None => None },
+        Operand::Move(p) => match aplace(c, m, b, ls, p) { Some(a) => Some(a.ty), None => None },
+        Operand::Constant(o) => Some(o.const_.ty),
+        _ => None,
+    }
+}
+
+pub open spec fn acno(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>, x: CopyNonOverlapping) -> bool {
+    apub(c, m, b, ls, x.count) && match (aop(c, m, b, ls, x.src), aop(c, m, b, ls, x.dst), aty(c, m, b, ls, x.src)) {
+        (Some(l), Some(r), Some(t)) => match (aptrs(l), aptrs(r), pointee(m, t)) {
+            (Some((d1, _)), Some((d2, _)), Some(q)) => szal(m, q) matches Some((z, _)) && mv_ok(c, d1, d2, z, None),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+pub open spec fn astmt(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>, s: StatementKind) -> bool {
+    match s {
+        StatementKind::Assign(p, rv) => aplace(c, m, b, ls, p) matches Some(a) && (arval(c, m, b, ls, rv, a.ty) matches Some(k) && wr(c, a.d, k)),
+        StatementKind::SetDiscriminant { place, .. } => aplace(c, m, b, ls, place) matches Some(a) && (szal(m, a.ty) matches Some((n, _)) && crate::leak_stm::tag_fits(m, a.ty, n)),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => apub(c, m, b, ls, x),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(x)) => acno(c, m, b, ls, x),
+        _ => true,
+    }
+}
+
+/// The regions after a statement.
+pub open spec fn srm(b: Body, ls: Seq<usize>, s: StatementKind, rm: Rm) -> Rm { match s { StatementKind::StorageLive(x) => if x < ls.len() { rm.push(ls[x as int] as nat) } else { rm }, _ => rm } }
+
 } // verus!

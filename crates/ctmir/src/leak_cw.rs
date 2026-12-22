@@ -512,7 +512,7 @@ pub proof fn lemma_arep(c: Cert, rm: Rm, m: MirCrate, mem: Mem, u: EV, l: Cs, x:
 }
 
 /// `h` further in the same block.
-proof fn lemma_rep_at(i: int, h: int, z: int)
+pub proof fn lemma_rep_at(i: int, h: int, z: int)
     requires
         z > 0,
         0 <= i % z + h < z,
@@ -525,7 +525,7 @@ proof fn lemma_rep_at(i: int, h: int, z: int)
 }
 
 /// The block around `i` is inside.
-proof fn lemma_rep_block(i: int, j: int, z: int, n: int)
+pub proof fn lemma_rep_block(i: int, j: int, z: int, n: int)
     requires
         z > 0,
         0 <= i < n,

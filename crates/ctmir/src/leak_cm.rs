@@ -251,6 +251,46 @@ pub proof fn lemma_mok_bytes(c: Cert, rm: Rm, mem: Mem, m2: Mem, id: nat)
     assert(labs(c, rm, m2) =~= labs(c, rm, mem));
 }
 
+/// Memory after a write: as the certificate says, at the same places.
+pub open spec fn kpt(c: Cert, rm: Rm, mem: Mem, m2: Mem) -> bool { mok(c, rm, m2) && labs(c, rm, m2) == labs(c, rm, mem) && placed(mem, m2) && m2.objs.len() == mem.objs.len() }
+
+/// A write of a value that may go to where it goes.
+pub proof fn lemma_write1(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV, v: Cs, bs: Seq<AB>, al: nat)
+    requires
+        regs_ok(c),
+        mok(c, rm, mem),
+        ptok(c, rm, mem, d, p),
+        vok(c, rm, mem, v, bs),
+        bs.len() > 0 && target(mem, p, bs.len()) is Some ==> cto(v, cut(reg_of(c, d.reg as nat), pos(reg_of(c, d.reg as nat), target(mem, p, bs.len())->Some_0.1 as int), bs.len())),
+    ensures
+        store(false, mem, p, bs, al) matches Ok(m2) ==> kpt(c, rm, mem, m2),
+        bs.len() > 0 && target(mem, p, bs.len()) is Some ==> lle(clss(v), cl_at(labs(c, rm, mem), mem, p, bs.len())),
+{
+    let n = bs.len();
+    if n > 0 && target(mem, p, n) is Some {
+        lemma_at(c, rm, mem, d, p, n);
+        let (id, off) = target(mem, p, n)->Some_0;
+        let r = reg_of(c, d.reg as nat);
+        let k = cut(r, pos(r, off as int), n);
+        lemma_cto_cls(v, k);
+        if store(false, mem, p, bs, al) is Ok {
+            let o = mem.objs[id as int];
+            assert(ook(c, rm, mem, reg_of(c, rm[id as int]), o));
+            lemma_over(c, rm, mem, cut(r, 0, o.size), o.bytes, off, v, bs);
+            lemma_mok_bytes(c, rm, mem, store(false, mem, p, bs, al)->Ok_0, id);
+        }
+    }
+}
+
+pub proof fn lemma_cto_cls(v: Cs, k: Cs)
+    requires
+        cto(v, k),
+    ensures
+        lle(clss(v), clss(k)),
+{
+    assert forall|i: int| 0 <= i < v.len() implies cle(#[trigger] clss(v)[i], clss(k)[i]) by { assert(cto1(v[i], k[i])); }
+}
+
 /// **A write.**
 pub proof fn lemma_write(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV, v: Cs, bs: Seq<AB>, al: nat)
     requires
@@ -260,23 +300,58 @@ pub proof fn lemma_write(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV, v: Cs, bs: Seq
         vok(c, rm, mem, v, bs),
         wr(c, d, v),
     ensures
-        store(false, mem, p, bs, al) matches Ok(m2) ==> mok(c, rm, m2) && labs(c, rm, m2) == labs(c, rm, mem) && placed(mem, m2) && m2.objs.len() == mem.objs.len(),
+        store(false, mem, p, bs, al) matches Ok(m2) ==> kpt(c, rm, mem, m2),
         bs.len() > 0 && target(mem, p, bs.len()) is Some ==> lle(clss(v), cl_at(labs(c, rm, mem), mem, p, bs.len())),
 {
     let n = bs.len();
     if n > 0 && target(mem, p, n) is Some {
         lemma_at(c, rm, mem, d, p, n);
-        let (id, off) = target(mem, p, n)->Some_0;
         let r = reg_of(c, d.reg as nat);
-        let k = cut(r, pos(r, off as int), n);
+        let k = cut(r, pos(r, target(mem, p, n)->Some_0.1 as int), n);
         assert(cto(v, k));
-        assert forall|i: int| 0 <= i < n implies cle(#[trigger] clss(v)[i], clss(k)[i]) by { assert(cto1(v[i], k[i])); }
-        if store(false, mem, p, bs, al) is Ok {
-            let o = mem.objs[id as int];
-            assert(ook(c, rm, mem, reg_of(c, rm[id as int]), o));
-            lemma_over(c, rm, mem, cut(r, 0, o.size), o.bytes, off, v, bs);
-            lemma_mok_bytes(c, rm, mem, store(false, mem, p, bs, al)->Ok_0, id);
-        }
+    }
+    lemma_write1(c, rm, mem, d, p, v, bs, al);
+}
+
+/// Where a store of any classes goes, for the half on two runs.
+pub proof fn lemma_write_to(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV, v: Cs)
+    requires
+        regs_ok(c),
+        mok(c, rm, mem),
+        ptok(c, rm, mem, d, p),
+        wf(v),
+        wr(c, d, v),
+    ensures
+        crate::leak_leaves::store_to(labs(c, rm, mem), mem, p, clss(v)),
+{
+    lemma_raw_blank(c, rm, mem, v);
+    lemma_write(c, rm, mem, d, p, v, blank(v.len()), 1);
+}
+
+// ------------------------------------------------------------------ numbers over anything
+
+/// Numbers written in the middle of what is there.
+pub proof fn lemma_poke(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV, n: nat, al: nat, o: nat, v: nat, z: nat)
+    requires
+        regs_ok(c),
+        mok(c, rm, mem),
+        ptok(c, rm, mem, d, p),
+        o + z <= n,
+        load(false, mem, p, n, al) is Ok,
+    ensures
+        store(false, mem, p, over(load(false, mem, p, n, al)->Ok_0, o, enc(v, z, None)), al) matches Ok(m2) ==> kpt(c, rm, mem, m2),
+{
+    let x = over(load(false, mem, p, n, al)->Ok_0, o, enc(v, z, None));
+    if store(false, mem, p, x, al) is Ok && n > 0 {
+        lemma_at(c, rm, mem, d, p, n);
+        let (id, off) = target(mem, p, n)->Some_0;
+        let ob = mem.objs[id as int];
+        let k = cut(reg_of(c, d.reg as nat), 0, ob.size);
+        assert(ook(c, rm, mem, reg_of(c, rm[id as int]), ob));
+        lemma_enc(v, z, None);
+        lemma_num_over(c, rm, mem, k, ob.bytes, off + o, v, z);
+        assert(over(ob.bytes, off, x) =~= over(ob.bytes, off + o, enc(v, z, None)));
+        lemma_mok_bytes(c, rm, mem, store(false, mem, p, x, al)->Ok_0, id);
     }
 }
 
