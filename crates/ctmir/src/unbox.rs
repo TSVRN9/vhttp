@@ -13,6 +13,9 @@ use crate::look::{x_adt_row, x_box_elem, x_rigid, x_sized};
 use crate::lower::x_proj_ty;
 use crate::mir::*;
 use crate::json::bytes_eq;
+use crate::swap::{fix_swap, x_is_swap, x_swap_elem};
+#[cfg(verus_keep_ghost)]
+use crate::swap::{is_swap, swap_ty, swapped};
 #[cfg(verus_keep_ghost)]
 use crate::sem::{adt_row, box_elem, rigid, sized, tys_along};
 use vstd::prelude::*;
@@ -193,10 +196,11 @@ pub open spec fn un_body(m: MirCrate, b: Body, b2: Body) -> bool {
 
 pub open spec fn un_inst(m: MirCrate, x: Inst, y: Inst) -> bool {
     &&& y == (Inst { body: y.body, ..x })
-    &&& match x.body { Some(b) => y.body matches Some(b2) && un_body(m, b, b2), None => y.body is None }
+    &&& match x.body { Some(b) => y.body matches Some(b2) && if is_swap(m, b) { swapped(m, b, b2) } else { un_body(m, b, b2) }, None => y.body is None }
 }
 
-/// **`m` is the crate `m0` with its boxes' contents reached without pointers**: the same tables, and each body by `un_body`.
+/// **`m` is the crate `m0` with its boxes' contents reached without pointers**: the same tables, and each body by `un_body`, or
+/// by `swap::swapped` if it is `mem::swap`'s.
 pub open spec fn unboxed(m0: MirCrate, m: MirCrate) -> bool {
     &&& m == (MirCrate { insts: m.insts, ..m0 })
     &&& m.insts@.len() == m0.insts@.len() && forall|i: int| 0 <= i < m0.insts@.len() ==> un_inst(m0, m0.insts@[i], #[trigger] m.insts@[i])
@@ -612,13 +616,14 @@ fn x_unit_ty(m: &MirCrate) -> (r: Option<Ty>)
     None
 }
 
-/// What a body's rewrite needs: the locals to retype and each block's targets.
-struct Plan { xs: Vec<Local>, ts: Vec<Vec<Option<Tg>>> }
+/// What a body's rewrite needs: the locals to retype and each block's targets; `sw`, the `T` of a `mem::swap::<T>`.
+struct Plan { xs: Vec<Local>, ts: Vec<Vec<Option<Tg>>>, sw: Option<Ty> }
 
 /// `x` is set to a pointer into a box before statement `n` of `ss` at the latest.
 spec fn upto(m: MirCrate, b: Body, ss: Seq<Statement>, n: nat, x: Local) -> bool { exists|i: nat| i <= n && #[trigger] at(m, b, ss, i, x) }
 
 spec fn plan_ok(m: MirCrate, o: Body, p: Plan) -> bool {
+    &&& if is_swap(m, o) { p.sw is Some && p.sw == swap_ty(m, o.locals@[1].ty, o.locals@[3].ty) } else { p.sw is None }
     &&& p.ts@.len() == o.blocks@.len()
     &&& forall|j: int| 0 <= j < p.ts@.len() ==> #[trigger] tgs_ok(m, o, j, p.ts@[j]@)
     &&& forall|x: Local| #[trigger] p.xs@.contains(x) <==> boxed(m, o, x as int)
@@ -667,7 +672,8 @@ fn plan(m: &MirCrate, b: &Body) -> (r: Plan)
             assert(boxed_to(*m, *b, x as int, k as int) <==> boxed(*m, *b, x as int));
         }
     }
-    Plan { xs, ts }
+    let sw = if x_is_swap(m, b) { Some(x_swap_elem(m, b)) } else { None };
+    Plan { xs, ts, sw }
 }
 
 /// `unit` is the type of `()`, or the plan retypes no local.
@@ -769,7 +775,9 @@ fn fix_inst(Ghost(m): Ghost<MirCrate>, x: &mut Inst, p: &Option<Plan>, unit: Opt
     requires inst_plan(m, *old(x), *p, unit),
     ensures un_inst(m, *old(x), *final(x)),
 {
-    if let (Some(b), Some(p)) = (&mut x.body, p) { fix_body(Ghost(m), b, p, unit); }
+    if let (Some(b), Some(p)) = (&mut x.body, p) {
+        match p.sw { Some(t) => fix_swap(Ghost(m), b, t), None => fix_body(Ghost(m), b, p, unit) }
+    }
 }
 
 } // verus!

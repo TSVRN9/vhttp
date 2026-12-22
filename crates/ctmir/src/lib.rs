@@ -84,6 +84,7 @@ pub mod guard_x;
 pub mod fmain;
 pub mod budget_cover;
 // `sem`'s view of box contents, last for the same reason
+pub mod swap;
 pub mod unbox;
 pub mod boxes;
 pub mod names;
