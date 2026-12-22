@@ -185,6 +185,86 @@ proof fn lemma_fields_nonneg(f: Seq<(Seq<u8>, Seq<u8>)>)
     }
 }
 
+/// `tail`'s answer: the next request due, if any, answered by the handler (one step of the slot's chain).
+#[verifier::spinoff_prover]
+fn tail_answer<'a, S: QsNeeds<'a>>(
+    q: &mut S,
+    handler: &mut StaticHandler,
+    names: &Names,
+    c: ConnId,
+    Ghost(t0): Ghost<SpecTable>,
+    Ghost(t): Ghost<SpecTable>,
+    Ghost(qs0): Ghost<Seq<SpecQuicServer>>,
+    Ghost(ts0): Ghost<Seq<SpecTable>>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: (Ghost<Seq<SpecQuicServer>>, Ghost<Seq<SpecTable>>))
+    requires
+        old(q).wf(),
+        names.wf(),
+        old(b).n() >= x_q(0) + c_authority() + c_resp() + x_q(RESP_MAX as nat + B_PUMP as nat) + 1,
+        tail_chain(names@, qs0, ts0, c),
+        qs0.last() == old(q).view() && ts0.last() == t,
+        tail_post::<S>(t0, c, old(q).view(), t),
+    ensures
+        final(q).wf(),
+        tail_chain(names@, r.0@, r.1@, c),
+        r.0@[0] == qs0[0] && r.1@[0] == ts0[0],
+        r.0@.last() == final(q).view() && r.1@.last() == t,
+        S::qs_paths(final(q).view()).subset_of(S::qs_paths(old(q).view())),
+        tail_post::<S>(t0, c, final(q).view(), t),
+        forall|u: u64| u < u64::MAX && #[trigger] woken(old(q).view(), u) ==> woken(final(q).view(), u),
+        old(b).n() - final(b).n() + SHELL_OPS <= x_q(0) + c_authority() + c_resp() + x_q(RESP_MAX as nat + B_PUMP as nat) + 1,
+{
+    let ghost b1 = b.n();
+    let ghost mut qs = qs0;
+    let ghost mut ts = ts0;
+    proof {
+        q.lemma_wf();
+        lemma_q_le(0, 0, q.mem_len());
+    }
+    // C34 (ruling COORD-R6): the glue holds every request head until it is answered; one per unit (`RESP_PER_UNIT`),
+    // and while more are due the slot stays on the backlog ring (`has_backlog`), so the next backlog unit answers the
+    // next one (quiche's `poll`, h3's `accept`: the application takes requests one at a time). `next_request` gives the
+    // least held stream ID, and none while earlier output waits for send room (`shell_answered`).
+    let req = q.next_request(Tracked(b));
+    let ghost b2 = b.n();
+    match req {
+        Some((stream_id, head)) => {
+            let resp = answer(handler, names, head, Tracked(b));
+            proof {
+                q.lemma_wf();
+                lemma_fields_nonneg(h3::conn::spec_responses::resp_fields(resp@));
+                lemma_q_le(resp_size(resp) as nat + B_PUMP as nat, RESP_MAX as nat + B_PUMP as nat, q.mem_len());
+            }
+            let ghost a = q.view();
+            let (res, ev2) = q.send_response(stream_id, &resp, true, Tracked(b));
+            proof {
+                assert(respond_step(a, stream_id, resp@, true, q.view(), ev2@, res));
+                lemma_shell_woken(a, q.view());
+                lemma_due_not_busy(a, stream_id, resp@, true, q.view(), ev2@, res);
+                assert(shell_answered(a, q.view()));
+                assert(shell_sent(a, q.view()));
+                lemma_sent_routes::<S>(a, q.view());
+                lemma_tail_post_sent::<S>(t0, c, a, q.view(), t);
+                assert(route_by_poll(a, q.view(), c, t, t));
+                assert(authority_judged(names@, a, q.view()));
+                lemma_chain_push(names@, qs, ts, c, q.view(), t);
+                lemma_route_shell(a, q.view(), c, t, t);
+                S::lemma_paths(a, q.view(), 0);
+                qs = qs.push(q.view());
+                ts = ts.push(t);
+                lemma_ev_drop_values();
+            }
+            drop_events(ev2, 0, Tracked(b));
+        },
+        None => {},
+    }
+    proof {
+        assert(b1 - b2 + SHELL_OPS <= x_q(0));
+    }
+    (Ghost(qs), Ghost(ts))
+}
+
 /// The shell's own calls on connection `q` (slot `c`) after its main call: one `Unit::Slot` step each
 /// (`tail_chain`), the connection and the table before each in `r.0`, `r.1`. The CID poll comes first, so the log it
 /// applies holds only the main call's fresh `ks` (`tail_pre`, SCT-R10) and the table ends mirroring the connection
@@ -254,51 +334,12 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         qs = qs.push(q.view());
         ts = ts.push(route.view());
     }
-    let ghost b1 = b.n();
+    let (Ghost(qa), Ghost(ta)) = tail_answer(q, handler, names, c, Ghost(t0), Ghost(route.view()), Ghost(qs), Ghost(ts), Tracked(b));
     proof {
-        q.lemma_wf();
-        lemma_q_le(0, 0, q.mem_len());
-    }
-    // C34 (ruling COORD-R6): the glue holds every request head until it is answered; one per unit (`RESP_PER_UNIT`),
-    // and while more are due the slot stays on the backlog ring (`has_backlog`), so the next backlog unit answers the
-    // next one (quiche's `poll`, h3's `accept`: the application takes requests one at a time). `next_request` gives the
-    // least held stream ID, and none while earlier output waits for send room (`shell_answered`).
-    let req = q.next_request(Tracked(b));
-    let ghost b2 = b.n();
-    match req {
-        Some((stream_id, head)) => {
-            let resp = answer(handler, names, head, Tracked(b));
-            proof {
-                q.lemma_wf();
-                lemma_fields_nonneg(h3::conn::spec_responses::resp_fields(resp@));
-                lemma_q_le(resp_size(resp) as nat + B_PUMP as nat, RESP_MAX as nat + B_PUMP as nat, q.mem_len());
-            }
-            let ghost a = q.view();
-            let (res, ev2) = q.send_response(stream_id, &resp, true, Tracked(b));
-            proof {
-                assert(respond_step(a, stream_id, resp@, true, q.view(), ev2@, res));
-                lemma_shell_woken(a, q.view());
-                lemma_due_not_busy(a, stream_id, resp@, true, q.view(), ev2@, res);
-                assert(shell_answered(a, q.view()));
-                assert(shell_sent(a, q.view()));
-                lemma_sent_routes::<S>(a, q.view());
-                lemma_tail_post_sent::<S>(t0, c, a, q.view(), route.view());
-                assert(route_by_poll(a, q.view(), c, route.view(), route.view()));
-                assert(authority_judged(names@, a, q.view()));
-                lemma_chain_push(names@, qs, ts, c, q.view(), route.view());
-                lemma_route_shell(a, q.view(), c, route.view(), route.view());
-                S::lemma_paths(a, q.view(), 0);
-                qs = qs.push(q.view());
-                ts = ts.push(route.view());
-                lemma_ev_drop_values();
-            }
-            drop_events(ev2, 0, Tracked(b));
-        },
-        None => {},
+        qs = qa;
+        ts = ta;
     }
     proof {
-        assert(b1 - b2 + SHELL_OPS <= x_q(0));
-        assert(b2 - b.n() <= resp_part + 1);
         q.lemma_wf();
         lemma_q_le(0, 0, q.mem_len());
     }

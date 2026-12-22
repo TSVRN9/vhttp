@@ -45,7 +45,7 @@ use quic::datagram::PathId;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::{accepted_ok, receive_step};
 #[allow(unused_imports)]
-use quictls::api_spec::qs_view::SpecRand;
+use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 
 verus! {
 
@@ -62,6 +62,43 @@ proof fn lemma_full(a: [Option<Addr>; MAX_PATHS], s: SpecSlot, from: Addr)
         assert(s.addrs.contains_key(p));
         assert(a@[p as int] == Some(s.addrs[p]));
     }
+}
+
+/// `finish`'s premises once slot `c` has taken a datagram (`deliver`): the keys it may route by, and its handshake's
+/// deadline.
+#[verifier::spinoff_prover]
+proof fn lemma_received_pre<'a, S: QsNeeds<'a>>(
+    v0: SpecServer,
+    c: ConnId,
+    d: Seq<u8>,
+    p: PathId,
+    now: u64,
+    r: SpecRand,
+    q: SpecQuicServer,
+    ev: Seq<AppEvent>,
+    pool: Seq<u8>,
+)
+    requires
+        units_inv(v0),
+        routes_ok::<S>(v0.slots, v0.route),
+        v0.slots.dom().finite(),
+        v0.slots.dom().len() <= MAX_CONNS,
+        v0.slots.contains_key(c),
+        receive_step(v0.slots[c].q, d, p, now, r, q, ev),
+        r == rand_of(pool),
+        pool.len() == RAND_POOL,
+        fresh_pool(pool, v0.route, None),
+    ensures
+        tail_pre::<S>(v0.route, c, q, rand_ranges(r)),
+        hs_at(SpecSlot { q, ..v0.slots[c] }),
+{
+    let q0 = v0.slots[c].q;
+    quictls::api::lemma_hs_dl(q0, q);
+    lemma_slot_hs(v0, c, q);
+    S::lemma_routed(q0, q, arbitrary(), d, p, now, r, arbitrary(), ev, arbitrary(), arbitrary(), arbitrary(), arbitrary());
+    S::lemma_issues(q0, q, d, p, now, r, arbitrary(), ev, arbitrary(), arbitrary(), arbitrary(), arbitrary());
+    lemma_ks_pool(pool, v0.route, None, rand_ranges(r));
+    lemma_pre_slot::<S>(v0, c, q, rand_ranges(r));
 }
 
 /// `finish`'s premise on the keys a new connection may route by: the pool's ranges and the client's own DCID (N9, N11).
@@ -376,18 +413,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ev = g.q.receive(d, p as u64, now, &rr, Tracked(b));
         let ghost ks = rand_ranges(rand_of(rnd@));
         proof {
-            assert(receive_step(q0, d@, p as u64, now, qs_rand(rr), g.q.view(), ev@));
-            quictls::api::lemma_hs_dl(q0, g.q.view());
-            lemma_slot_hs(v0, cc, g.q.view());
-            assert(tail_pre::<S>(v0.route, cc, g.q.view(), ks)) by {
-                assert(q0 == v0.slots[cc].q);
-                S::lemma_routed(q0, g.q.view(), arbitrary(), d@, p as u64, now, qs_rand(rr), arbitrary(), ev@,
-                    arbitrary(), arbitrary(), arbitrary(), arbitrary());
-                S::lemma_issues(q0, g.q.view(), d@, p as u64, now, qs_rand(rr), arbitrary(), ev@, arbitrary(),
-                    arbitrary(), arbitrary(), arbitrary());
-                lemma_ks_pool(rnd@, v0.route, None, ks);
-                lemma_pre_slot::<S>(v0, cc, g.q.view(), ks);
-            }
+            lemma_received_pre::<S>(v0, cc, d@, p as u64, now, qs_rand(rr), g.q.view(), ev@, rnd@);
         }
         let ghost a0 = g.addrs;
         g.addrs[p] = Some(from);
