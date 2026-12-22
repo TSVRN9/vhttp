@@ -1,6 +1,6 @@
 # Answers to the reviews
 
-By `phase-db-lead`, on the tree with `phase-db-onefile` 30286a93, `-shell` 327f2be9, `-sql2` ce8ae098 and `-adversary` 6b857669 merged. `spec.md` has its answers in
+By `phase-db-lead`, on the tree with `phase-db-onefile` 30286a93, `-shell` 327f2be9 and `-adversary` 6b857669 merged. `spec.md` has its answers in
 place. *Proved* and *fixed* are in the code; *said* is in the documents only; *open* is neither.
 
 | finding | answer |
