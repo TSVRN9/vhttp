@@ -605,7 +605,7 @@ impl Connection {
             Connection::dgram_frame(*old(self), *final(self)),
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
-            // bind-path-amp: the datagram's PATH_CHALLENGEs may be owed one.
+            // the datagram's PATH_CHALLENGEs may be owed one.
             final(self).slack(path),
     {
         proof { reveal(parts::wf_parts); reveal(Connection::dgram_frame); }
@@ -681,7 +681,7 @@ impl Connection {
             self.paths.wf(),
             kept(o.paths, self.paths, id),
             sent_entries(self.paths.amp_trace(id)) == sent_entries(o.paths.amp_trace(id)),
-            // bind-path-amp: the trace kept or continued, and no response owed without the slack for its datagram.
+            // the trace kept or continued, and no response owed without the slack for its datagram.
             o.paths.has(id),
             o.paths.amp_trace(id).len() <= self.paths.amp_trace(id).len(),
             forall|i: int| 0 <= i < o.paths.amp_trace(id).len() ==> #[trigger] self.paths.amp_trace(id)[i]

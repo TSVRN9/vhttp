@@ -122,7 +122,7 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& v.v_phase_spec() is Open && v.v_live(PacketKind::OneRtt) ==> v.v_peer_tp_known_spec() && v.v_streams_known_spec()
     // QS-G (G10): the receive work left is within its cap (`Connection::lemma_rx_measure`).
     &&& v.v_rx_measure() <= crate::conn::rx_cap()
-    // bind-path-amp (CONN-IF2-R4): on every path, no more PATH_RESPONSE datagrams than datagrams received.
+    // §8.2.2 (ruling CONN-IF2-R4): on every path, no more PATH_RESPONSE datagrams than datagrams received.
     &&& crate::api_spec::p6::resp_ratio_ok(v)
 }
 

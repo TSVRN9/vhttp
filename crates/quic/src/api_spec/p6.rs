@@ -1,7 +1,7 @@
 //! CONN-IF-2, Phase 6's interface (spec only): the recovery rows still open after QC-6b and QC6-CUT* (the old-path clause of RFC 9000 §9.4 is proved).
 //! - Active-path amp blocking (closed, P6-FILL): RFC 9002 §6.2.2.1's "no additional data can be sent" is read on the path a probe goes on (the
 //!   active path, where `probe_fits` and `room_spec` already look), not `hs_path` (`amp_blocked_on`).
-//! - bind-path-amp (closed; ruling CONN-IF2-R4): owed PATH_RESPONSEs of a path leave in one datagram, so path-response
+//! - PATH_RESPONSE amplification (closed; ruling CONN-IF2-R4): owed PATH_RESPONSEs of a path leave in one datagram, so path-response
 //!   datagrams on a path never outnumber the datagrams received on it (`resp_ratio_ok`).
 //! - req-6, the RTT half of RFC 9000 §9.4: an RTT sample updates only the estimator of the path the acknowledged
 //!   packet was sent on, and only if it was sent in that path's current epoch (`rtt_sample_framed`).
@@ -200,7 +200,7 @@ pub proof fn lemma_resp_recv(log: Seq<SpecOutDatagram>, a: SpecPath, b: SpecPath
     assert(b.amp_trace.drop_last() =~= a.amp_trace);
 }
 
-/// bind-path-amp (ruling CONN-IF2-R4): on every path, no more PATH_RESPONSE datagrams than datagrams received. Each
+/// Ruling CONN-IF2-R4: on every path, no more PATH_RESPONSE datagrams than datagrams received. Each
 /// challenge is still answered (the MUST above): owed responses share one datagram, so a 62-byte datagram of challenges
 /// draws one padded 1200-byte datagram (19:1, on a path whose address is already validated or within §8.1's budget).
 /// A conjunct of `conn_inv` (`ConnApi::lemma_wf`), from the connection's per-path `resp_ok`.

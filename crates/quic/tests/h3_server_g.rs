@@ -621,7 +621,7 @@ fn padded_initial_counts_its_padding() {
     }
 }
 
-/// bind-path-amp: one datagram of four PATH_CHALLENGEs draws one 1200-byte datagram with the four PATH_RESPONSEs, counted
+/// One datagram of four PATH_CHALLENGEs draws one 1200-byte datagram with the four PATH_RESPONSEs, counted
 /// in its path's flight until acknowledged; once the window is spent, further responses wait.
 #[test]
 fn path_responses_share_a_counted_datagram() {

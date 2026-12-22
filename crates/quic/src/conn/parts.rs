@@ -116,7 +116,7 @@ pub(crate) open spec fn wf_ev(streams: Option<Streams>, events: Seq<StreamEvent>
 }
 
 /// §8.1, per path: the budget's `Sent` entries are exactly the logged datagrams, and PATH_RESPONSE datagrams, sent or
-/// owed, number at most the datagrams received (bind-path-amp).
+/// owed, number at most the datagrams received.
 #[verifier::opaque]
 pub(crate) open spec fn wf_amp(paths: Paths, out_log: Seq<SpecOutDatagram>) -> bool {
     forall|q: PathId|

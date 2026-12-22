@@ -205,7 +205,7 @@ impl Connection {
                     packets_pns(d@.packets, k),
                     old(self).sent(k).next_pn_spec(),
                 ),
-            // bind-path-amp: a datagram of PATH_RESPONSEs answers a datagram received, and leaves none owed.
+            // a datagram of PATH_RESPONSEs answers a datagram received, and leaves none owed.
             crate::api_spec::p6::has_response(d@) ==> old(self).paths.path(q).responses.len() == 0 && old(self).slack(q),
             // COORD-CT121: every record of `d`'s packets has that packet's length.
             super::sizes::built_sizes(old(self).rs, d@.packets),
