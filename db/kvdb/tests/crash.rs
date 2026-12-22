@@ -10,7 +10,7 @@ use dbkv::db::{create, open, Db};
 use dbkv::session::{Fail, Sql};
 use dbkv::sql::SqlMap;
 use dbspec::seams::DbError;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -383,4 +383,71 @@ fn sql_under_power_cuts() {
         assert_eq!(ask(&mut db, c, "SELECT SUM(bal) FROM acct"), "800");
     }
     assert!(commits > 50, "{commits}");
+}
+
+/// Counts the flushes.
+struct Counted(Sim, Rc<Cell<u32>>);
+
+impl Disk for Counted {
+    fn blocks(&self) -> u64 {
+        self.0.blocks()
+    }
+
+    fn read(&self, b: u64) -> Result<Vec<u8>, IoError> {
+        self.0.read(b)
+    }
+
+    fn write(&mut self, b: u64, data: &[u8]) -> Result<(), IoError> {
+        self.0.write(b, data)
+    }
+
+    fn flush(&mut self) -> Result<(), IoError> {
+        self.1.set(self.1.get() + 1);
+        self.0.flush()
+    }
+}
+
+#[test]
+fn lazy_commits_share_a_flush() {
+    let m = Machine::new(301, 3);
+    let n = Rc::new(Cell::new(0));
+    let mut db = create(Counted(Sim(m.clone()), n.clone()), 100).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut put = |db: &mut Db<_>, i: u8, sync: bool| {
+        let t = db.begin().unwrap();
+        db.write(t, vec![i], Some(vec![i; 10]));
+        if sync { db.commit(t) } else { db.commit_lazy(t) }.unwrap();
+    };
+    put(&mut db, 0, true);
+    let one = n.replace(0);
+    for i in 1..=8 {
+        put(&mut db, i, false);
+    }
+    assert_eq!((n.get(), db.count_waiting()), (0, 8));
+    assert_eq!(contents(&mut db).unwrap().len(), 9);
+    db.sync().unwrap();
+    assert!(n.get() <= one, "{} {one}", n.get());
+    assert_eq!(db.count_waiting(), 0);
+    n.set(0);
+    db.sync().unwrap();
+    assert_eq!(n.get(), 0);
+    // what waits is lost together
+    put(&mut db, 20, false);
+    put(&mut db, 21, false);
+    drop(db);
+    m.borrow_mut().crash();
+    let mut db = open(Sim(m.clone())).unwrap_or_else(|e| panic!("{:?}", e.err));
+    assert_eq!(contents(&mut db).unwrap().len(), 9);
+    // more than the log takes: it syncs by itself, and keeps an order
+    for i in 0..200u8 {
+        let t = db.begin().unwrap();
+        db.write(t, vec![100, i], Some(vec![i; 900]));
+        db.commit_lazy(t).unwrap();
+        assert!(db.count_waiting() < 100);
+    }
+    drop(db);
+    m.borrow_mut().crash();
+    let mut db = open(Sim(m.clone())).unwrap_or_else(|e| panic!("{:?}", e.err));
+    let left = contents(&mut db).unwrap().len() - 9;
+    assert!(100 < left && left < 200, "{left}");
+    assert!((0..left as u8).all(|i| contents(&mut db).unwrap().contains_key(&vec![100, i])));
 }

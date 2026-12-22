@@ -194,6 +194,28 @@ impl<D: Disk> TreeKv<D> {
         self.p.lemma_dev();
     }
 
+    /// Pages in memory between two calls, besides the at most `SETS * WAYS` of the cache (`cache`).
+    pub closed spec fn held(&self) -> nat {
+        self.p.held()
+    }
+
+    /// Blocks the empty log has room for: `log - 1`, for a database created with `log`.
+    pub closed spec fn log_blocks(&self) -> nat {
+        self.p.log_blocks()
+    }
+
+    /// Memory does not grow with the file.
+    pub proof fn lemma_held(&self)
+        requires
+            self.wf(),
+            !self.dead(),
+        ensures
+            self.held() <= self.log_blocks(),
+    {
+        self.p.lemma_held();
+        self.p.lemma_pending();
+    }
+
     pub proof fn lemma_hist(&self)
         ensures
             self.hist() == self.dev().trace.map_values(|m: Media| recovers_to(m)),

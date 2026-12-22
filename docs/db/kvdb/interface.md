@@ -12,6 +12,7 @@
 - `lives::theorem_lives`: the claim over any number of lives; `example.rs` is a program over three.
 - `db::theorem(&db)`: the claim, between calls, about `device(&db)`. `lemma_power_in_call`, `lemma_power_in_commit`: inside one. `lemma_reopened`: from any of them to
   `open_known`'s precondition, and what either `open` returns.
+- When a commit returns `Full`: close the database, `FileDisk::grow`, open again (`../pager/interface.md`, "A longer file").
 - `sql::SqlMap::new(&mut db, t)`: transaction `t` as `db_query::map::OrderedMap`.
 
 After `Err(Io)` the database is dead: drop it and `open` again, on a file handle that reads the drive (`docs/db/TRUSTED.md`, the adapter).

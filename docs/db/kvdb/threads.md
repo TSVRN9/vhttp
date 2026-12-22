@@ -42,7 +42,7 @@ after a panic of a device under the lock (never released, so all others wait for
   functions without preconditions and nothing proved rests on it: a mistake there leaves a transaction open or a thread waiting. It aborts
   a dropped transaction, closes the database with its last clone (`vstd`'s lock leaks what it holds, open files and their locks included; the test
   on files found this), lets waiters sleep in a `std::sync::Mutex` in front of the lock, and turns a panic into `Closed` for everyone.
-- **One call at a time**, a commit's flush included. Group commit (`commit_lazy` by many, one `sync`) is there in the interface; that the flush
-  runs outside the lock needs the task `group-commit`.
+- **One call at a time**, a commit's flush included. Group commit is `commit_lazy` by many and one `sync`; only the `sync`
+  flushes, but it holds the lock while it does.
 
 `db/guard/tests/threads.rs`: writers and readers on threads (no increment lost, a sum never torn, abort on drop), a panic, and real files.

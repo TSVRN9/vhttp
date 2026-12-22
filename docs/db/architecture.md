@@ -38,7 +38,7 @@ other crate depends only on the ones above it in this table.
 `db-disk` states what a crash inside an operation does with `steps(pre, post, p)`. From the pager up, the same fact is a
 `dbspec::seams::History<S>`: for each moment, the set of abstract states a crash then recovers to (`None`: unreadable).
 
-- `durable(h, s)`: a crash now recovers `s`, and can. The invariant of every layer between calls.
+- `durable(h, s)`: a crash now recovers `s`, and can. The invariant of every layer between calls, `s` being the state last synced.
 - `atomic(h0, h1, old, new)`: every moment added between `h0` and `h1` has an outcome, and each is `old` or `new`. The postcondition of every
   mutating call.
 
@@ -59,7 +59,7 @@ statement in the public `ensures`, where a reader can check it; its price is the
 2. **Redo log, no-steal, whole-batch commit**, as SQLite's WAL. A transaction's pages stay in memory until commit; commit
    is one log record and one sync; the page file is written only from the log's committed pages, at a checkpoint.
 3. **Single writer below, many transactions above.** The pager runs one batch at a time; `db-txn` keeps open transactions'
-   writes and versions in memory. Group commit later merges batches without changing a seam.
+   writes and versions in memory. Many `commit_lazy` and one `sync` are one log write (group commit).
 4. **Free pages are a linked list through the page file, its head and the high-water mark in page 0** (SQLite's
    freelist). They commit with the tree's pages, so no page leaks across a crash.
 5. **One file: header, log, pages.** SQLite keeps its log in a second file and has to bind the two by salts and naming; a backup or a rename
@@ -168,23 +168,20 @@ that it gives (`layout::stores`); a statement that fails for a reason of its own
 - **Proofs:** all that stand now, on the weaker `Media`. The page file needs nothing new: a page in flight is still in the log.
 - **Depends on:** after `one-file`, which rewrites the same files.
 
-### page-table
+### page-table (done)
 
-- **Crate:** `db/pager` (`vol.rs`, `pager.rs`).
-- **Deliverable:** `Vol::over` and `Pager::dirty` are vectors with one entry per page of the file: 24 bytes a page and `O(pages)` at open.
-  Replace them by a map of the pages present (sorted vector or hash map in verified code), add a bounded cache of clean pages
-  (`read` goes to the device and checks the CRC each time), and let the page file grow with use.
-- **Proofs:** contracts unchanged; memory at most log blocks + cache + pages of the transaction.
-- **Depends on:** after `one-file`.
+- `dbpager::table` (pages by number, a hash table) for the pages the log holds and those a transaction changed, and `dbpager::cache`, a bounded
+  cache of pages read. `TreeKv::lemma_held`: between calls no more pages are in memory than the log has blocks, whatever the size of the file,
+  and the cache's 2048 at most. `dbpager::grow`: the file can be made longer between two lives. How and why: `pager/interface.md`.
 
-### group-commit
+### group-commit (done)
 
-- **Crate:** `db/spec` (`seams.rs`, by the lead), `db/pager` (`kv.rs`, `vol.rs`), `db/txn` (`mvcc.rs`).
-- **Deliverable:** `Kv::apply` split in `append` (visible, not durable) and `sync`, as `VersionedStore` already has them, so that
-  `commit_lazy` costs no flush. `Wal::append` and `Wal::sync` already differ.
-- **Proofs:** the crash set after `append` is the durable state or any later whole batch (a prefix); `Mvcc` tracks `durable` below
-  `latest`; `theorem` unchanged.
-- **Depends on:** after `page-table`.
+- `Kv::append` is visible at once, `Kv::sync` makes all of it durable. `commit_lazy` touches the device only when the log is full. A crash then returns to
+  `Kv::synced()`, exactly, and one inside `sync` to that or to `view()`. `TxnDb::waiting()` counts the commits a crash can take back.
+- `theorem`'s last clause, "exactly the committed state", was true of every live database only because each commit was synced by itself. It
+  now has the condition `waiting() == 0`, which `sync` and `commit` establish and which a history shows (`all_synced`, `lemma_none_waits`). The
+  other clauses are as they were.
+- *Open:* a flush outside the lock of `dbkv::shared` (`kvdb/threads.md`): readers wait while one runs.
 
 ### large-values
 

@@ -13,7 +13,7 @@ use db_disk::log::DATA;
 use db_disk::page::*;
 #[allow(unused_imports)]
 use db_disk::wal::*;
-#[allow(unused_imports)]
+#[cfg(verus_only)]
 use dbspec::lift::lemma_atomic_trans;
 use dbspec::seams::*;
 use vstd::prelude::*;

@@ -10,7 +10,6 @@ Each task is written out in `architecture.md` under its name; that section is wh
 |---|---|---|---|---|
 | now | `checked-api`, then `threads` | `phase-db-api` | `db/kvdb/src/{api,shared}.rs` | a database plain Rust can call without preconditions |
 | now | `open-any-file` | `phase-db-open` | `db/btree`, `db/pager/src/{check,kv,vol}.rs` | `open` without a precondition |
-| now | `page-table`, then `group-commit` | `phase-db-onefile` | `db/pager/src/*`, `db/disk` | contracts kept |
 | now | `adversary` | `phase-db-adversary` | `docs/db/reviews/` | none |
 | now | `costs`, integration | `phase-db-lead` | `db/spec`, `db/txn`, `db/pager/src/{pager,redo}.rs`, `db/kvdb/src/{db,lives,example}.rs` | bounds in the `ensures` |
 | now, `sql-executor` is done | `sql-session` | `phase-db-lead` | `db/kvdb/src/session.rs` | T4 over the whole stack: SQL text in, `sem` out |
@@ -24,6 +23,7 @@ each state has a crash image (`lemma_steps_write` and `lemma_steps_flush` add on
 moment has an outcome.
 
 Done on `phase-db-open`, on top of `one-file`: `open-any-file` (`dbkv::db::open` has no precondition; `open_known` is the fast one) and
-`large-values` (`dbtree::big`, values up to 2^30 bytes). `db/kvdb/src/api.rs` still has the tree's limit of 1018 bytes an entry
-(`dbtree::node::MAX_ENTRY`): once merged its test for `TooBig` should be `dbtree::big::fits`. A usable SQL database is the first
+`large-values` (`dbtree::big`, values up to 2^30 bytes). Done on `phase-db-onefile`: `one-file`, `page-table`,
+`group-commit`, and `api`, `shared` and `session` moved to one device. New for whoever builds on it: `Kv::append` and `Kv::sync` instead of `apply`, `TxnDb::waiting`,
+and `Sql::torn` (the last commit may be lost when its flush failed). A usable SQL database is the first
 three rows of "now" and `sql-session`; the rest is speed, size and less trust.

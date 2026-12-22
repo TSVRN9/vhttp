@@ -89,12 +89,15 @@ impl Kv for Failing {
     fn seek(&self, from: &[u8]) -> Result<Option<(Vec<u8>, Vec<u8>)>, DbError> {
         self.0.seek(from)
     }
-    fn apply(&mut self, ws: &Vec<WriteV>) -> Result<(), DbError> {
+    fn append(&mut self, ws: &Vec<WriteV>) -> Result<bool, DbError> {
         if self.1 == 0 {
             return Err((self.2)());
         }
         self.1 -= 1;
-        self.0.apply(ws)
+        self.0.append(ws)
+    }
+    fn sync(&mut self) -> Result<(), DbError> {
+        self.0.sync()
     }
 }
 
