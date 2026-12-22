@@ -161,3 +161,6 @@ CIDH-M1	quic	conn::cids	Connection::rewrite_active	-	precondition not satisfied.
 CLZ-M1	crypto	ecdsa	p256_ecdsa_sign	-	assertion failed.*t@ == zeroed\(32\)	tr-43 (RFC 8446 §6): the signer returns without wiping the ECDSA nonce k
 CLZ-M2	crypto	rsa	rsasp1	-	assertion failed.*d_be@ == zeroed\(k as nat\)	tr-43: RSASP1 leaves the last octet of d's padded copy
 CLZ-M3	tls	flight_s	flight_rest_b	-	assertion failed.*s_ap@ == zeroed\(32\)	tr-43 (RFC 8446 §6): the flight keeps its copy of the server's 1-RTT secret
+DCR-M1	crypto	p256	p256_public_key	-	precondition not satisfied.*released\(x\)	cl-declassreq: the proof that the declassified key-validity bit is the return's `is Some` deleted; ct::declassify's requires fails (before, it was an assert nothing read)
+DCR-M2	crypto	gcm	aes128_gcm_open	-	precondition not satisfied.*released\(ct@	cl-declassreq: the proof that the tag verdict is the return's `is None` deleted; tag_ne's requires (the released verdict) fails
+DCR-M3	crypto	ct	lemma_shown	-	postcondition not satisfied.*match s \{.*call_ensures\(aes128_gcm_open	cl-declassreq: a site's released bit is another bit of the key, not the one its result shows; the site's line in lemma_shown fails

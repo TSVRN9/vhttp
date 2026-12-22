@@ -210,8 +210,9 @@ pub fn p256_public_key(d: &[u8]) -> (r: (Option<[u8; 65]>, Ghost<nat>))
     hide(finv);
     // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
     let ok = scalar_in_range(d);
-    // the declassified bit is a function of the return: `is Some`
-    assert(ok == (spec_p256_public_key(d@) is Some));
+    proof {
+        crate::ct::outcome(crate::ct::Site::PublicKey { d });
+    }
     if !crate::ct::declassify(ok) {
         return (None, Ghost(0));
     }
@@ -265,8 +266,9 @@ pub fn p256_ecdh(d: &[u8], peer: &[u8]) -> (r: (Option<[u8; 32]>, Ghost<nat>))
     wipe32(&mut d1);
     assert(d1@ == zeroed(32));
     let good = ecdh_good(ok as u64, q.inf);
-    // the declassified bit is a function of the return: `is Some`
-    assert((good == 1) == (spec_p256_ecdh(d@, peer@) is Some));
+    proof {
+        crate::ct::outcome(crate::ct::Site::Ecdh { d, peer });
+    }
     // ct: declassify d in [1, n - 1] and P != O (ECDH failure is a public outcome, D8)
     if crate::ct::declassify(good) == 0 {
         return (None, Ghost(w));
@@ -608,11 +610,32 @@ proof fn lemma_finv_fmod(z: int)
     vstd::arithmetic::power::lemma_pow_mod_noop(z, (p256_p() - 2) as nat, p256_p());
 }
 
+// `fe_from_be`'s product with R^2 is x in Montgomery form.
+proof fn lemma_to_mont(x: [u64; 4], r: [u64; 4])
+    requires
+        v4(x) < p256_p(),
+        (v4(r) * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000) % p256_p() == (v4(x) * v4(R2_P)) % p256_p(),
+    ensures
+        fe(r) == v4(x),
+{
+    lemma_mont_consts_p();
+    let (p, rr, xv) = (p256_p(), 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000int, v4(x));
+    lemma_mdec_mul(v4(r), xv, v4(R2_P), p, rr, rinv_p());
+    // (x ri mod p) (R mod p) == x (R ri) == x (mod p)
+    lemma_mod_mul_cong(xv * rinv_p(), rr, p);
+    assert((xv * rinv_p()) * rr == xv * (rr * rinv_p())) by {
+        broadcast use vstd::arithmetic::mul::group_mul_properties;
+    }
+    vstd::arithmetic::div_mod::lemma_mul_mod_noop_right(xv, rr * rinv_p(), p);
+    lemma_v4_bound(x);
+    vstd::arithmetic::div_mod::lemma_small_mod(xv as nat, p as nat);
+}
+
 // The field element encoded by b[off..off + 32], or None if that integer is >= p.
 // ct: public b, off (peer input only; never call on secret data)
 // `d` is read only by proof code, which a plain `cargo build` erases.
 #[allow(unused_variables)]
-fn fe_from_be(b: &[u8], off: usize) -> (r: Option<[u64; 4]>)
+pub(crate) fn fe_from_be(b: &[u8], off: usize) -> (r: Option<[u64; 4]>)
     requires
         off + 32 <= b@.len(),
     ensures
@@ -626,6 +649,7 @@ fn fe_from_be(b: &[u8], off: usize) -> (r: Option<[u64; 4]>)
     let (d, bo) = sub4(&x, &P_LIMBS);
     proof {
         lemma_v4_bound(d);
+        crate::ct::outcome(crate::ct::Site::FeFromBe { b, off });
     }
     // ct: declassify x >= p (peer input only; it is this fn's public None outcome)
     if crate::ct::declassify(bo) == 0 {
@@ -633,16 +657,7 @@ fn fe_from_be(b: &[u8], off: usize) -> (r: Option<[u64; 4]>)
     } else {
         let r = mont_mul(&x, &R2_P, &P_LIMBS, P_MP);
         proof {
-            let (p, rr, xv) = (p256_p(), 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000int, v4(x));
-            lemma_mdec_mul(v4(r), xv, v4(R2_P), p, rr, rinv_p());
-            // (x ri mod p) (R mod p) == x (R ri) == x (mod p)
-            lemma_mod_mul_cong(xv * rinv_p(), rr, p);
-            assert((xv * rinv_p()) * rr == xv * (rr * rinv_p())) by {
-                broadcast use vstd::arithmetic::mul::group_mul_properties;
-            }
-            vstd::arithmetic::div_mod::lemma_mul_mod_noop_right(xv, rr * rinv_p(), p);
-            lemma_v4_bound(x);
-            vstd::arithmetic::div_mod::lemma_small_mod(xv as nat, p as nat);
+            lemma_to_mont(x, r);
         }
         Some(r)
     }
@@ -937,7 +952,7 @@ fn on_curve_fe(x: [u64; 4], y: [u64; 4]) -> (r: bool)
 // SEC 1 v2 §2.3.4 step 3, uncompressed only (RFC 8446 §4.2.8.2): 0x04 || X || Y with X, Y < p
 // (§2.3.6 step 1) and on the curve (step 3.5).
 // ct: public b (peer input only; never call on secret data)
-fn sec1_decode_exec(b: &[u8]) -> (r: Option<AffPt>)
+pub(crate) fn sec1_decode_exec(b: &[u8]) -> (r: Option<AffPt>)
     ensures
         r.is_some() == sec1_decode(b@).is_some(),
         r.is_some() ==> pt_ok(r.unwrap()) && Some(pt_view(r.unwrap())) == sec1_decode(b@),
@@ -950,6 +965,9 @@ fn sec1_decode_exec(b: &[u8]) -> (r: Option<AffPt>)
     }
     // ct: branch on public input
     if let (Some(x), Some(y)) = (fe_from_be(b, 1), fe_from_be(b, 33)) {
+        proof {
+            crate::ct::outcome(crate::ct::Site::Sec1Decode { b });
+        }
         // ct: declassify the on-curve check (peer input only; it is this fn's public None outcome)
         if crate::ct::declassify(on_curve_fe(x, y)) {
             Some(AffPt { x, y, inf: 0 })

@@ -1,0 +1,11 @@
+diff --git a/crates/crypto/src/gcm.rs b/crates/crypto/src/gcm.rs
+--- a/crates/crypto/src/gcm.rs
++++ b/crates/crypto/src/gcm.rs
+@@ -1055,7 +1055,6 @@
+     assert(t@ == gcm_tag(key@, nonce@, aad@, ct@.subrange(0, ct.len() - 16)));
+     // SP 800-38D §7.2 step 8: compare T with T'.
+     proof {
+-        crate::ct::outcome(crate::ct::Site::GcmOpen { key, nonce, aad, ct });
+     }
+     let (ne, _) = tag_ne(&t, ct, n);
+     if ne {

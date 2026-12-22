@@ -1,6 +1,7 @@
 # Proof fns with no caller, read by tools/proof_callers.py (C30, docs/rca/2026-12-08-lemma-stale-premise.md): `crate::name<TAB>why it stays`.
 # Shrinks only (MAX_UNCALLED). Parked lines are open work (carryover sc-proof-uncalled): call, delete or give each a reason.
 crypto::lemma_n_prime	the only statement that p256_n() is prime (FIPS 186-5 §6.4.1's k^-1 rests on it); the Fermat and ord(G) proofs take the fact from lemma_prime_N, so no caller
+crypto::lemma_shown	proves each declassify outcome from the site fn's own ensures (exhaustive over ct::Site); those fns are what would call it, and a fn citing its own ensures is a cycle, so no caller
 ctcore::sanity_args_agree_witness	spec sanity witness: checks what a spec means, no caller by design
 ctcore::sanity_assert_failure_is_none	spec sanity witness: checks what a spec means, no caller by design
 ctcore::sanity_call_trace_includes_callee	spec sanity witness: checks what a spec means, no caller by design

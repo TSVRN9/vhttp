@@ -423,6 +423,21 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
     (out, Ghost(work))
 }
 
+// The tag verdict of `aes128_gcm_open_sel` is its outcome, so it may be released.
+proof fn lemma_sel_verdict(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8, t: Seq<u8>)
+    requires
+        lo + 17 + d <= w@.len(),
+        t == gcm_tag(key@, nonce@, w@.take(lo + 1 + d), w@.skip(lo + 1 + d).subrange(0, w@.len() - lo - 17 - d)),
+    ensures
+        crate::ct::released(w@.subrange(w@.len() - 16, w@.len() as int) != t),
+{
+    hide(gcm_tag);
+    hide(gctr);
+    let ct = w@.skip(lo + 1 + d);
+    assert(ct.subrange(ct.len() - 16, ct.len() as int) =~= w@.subrange(w@.len() - 16, w@.len() as int));
+    crate::ct::outcome(crate::ct::Site::GcmOpenSel { key, nonce, w, lo, d });
+}
+
 /// SP 800-38D §7.2 at the secret split `s = lo + 1 + d` of `w`: `w[..s]` is the associated data and `w[s..]` the
 /// ciphertext and tag. `None` exactly when GCM open fails; otherwise the plaintext, then `d` zero bytes, so its
 /// length `w.len() - 16 - lo - 1` is public. All four candidate tags are computed at their public splits and the
@@ -468,13 +483,14 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
         assert(t@ == gcm_tag(key@, nonce@, w@.take(s as int), ct.subrange(0, ct.len() - 16)));
     }
     // SP 800-38D §7.2 step 8
+    proof {
+        lemma_sel_verdict(key, nonce, w, lo, d, t@);
+    }
     let (ne, Ghost(wn)) = tag_ne(&t, w, e);
     let ghost wt = wr + w0 + w1 + w2 + w3 + ws + wn;
     proof {
         lemma_open_work_tag(w@.len() as int, lo as int, n as int, wr, w0, w1, w2, w3, ws, wn);
     }
-    // the declassified bit is a function of the return: `is None`
-    assert(ne == (spec_gcm_open(key@, nonce@, w@.take(s as int), ct) is None));
     if ne {
         wipe176(&mut rk);
         assert(rk@ == zeroed(176));
