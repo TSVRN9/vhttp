@@ -503,7 +503,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             lemma_log_installed(v0.log, l, client@, server@);
             lemma_new_data_push(v0.log, v0.tls, v0.tls, TlsCall::Installed { level: l, client: client@, server: server@ });
-            reveal(fresh_ok);
+            reveal(unkeyed_ok);
         }
         self.place_keys(l, &kp, client, server, Tracked(b));
         // the slots hold the keys now

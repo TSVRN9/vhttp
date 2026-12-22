@@ -193,7 +193,7 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
 {
     crate::api_spec::qs_tls::lemma_told_start(v);
     reveal(qsg_log_ok);
-    reveal(fresh_ok);
+    reveal(unkeyed_ok);
     reveal(installed);
     reveal(qsg_new_data_ok);
     reveal(qsg_init_ok);

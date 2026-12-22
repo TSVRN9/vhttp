@@ -1755,6 +1755,11 @@ impl Connection {
         Some(known)
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
+    //# Errors that result in the connection being unusable, such as an
+    //# obvious violation of protocol semantics or corruption of state that
+    //# affects an entire connection, MUST be signaled using a
+    //# CONNECTION_CLOSE frame (Section 19.19).
     /// `on_counted_one_b` past the gate (split for the rlimit).
     #[verifier::spinoff_prover]
     pub(super) fn on_gated_one_b(
@@ -2167,6 +2172,7 @@ impl Connection {
             Connection::lemma_quiet_took(*self, *self, path, SpecFrame::Ping);
         }
         //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
+        //# Thus, a client MUST discard Initial keys when it first sends a
         //# Handshake packet and a server MUST discard Initial keys when it first
         //# successfully processes a Handshake packet.
         if matches!(k, PacketKind::Handshake) && (self.live_i || !matches!(self.paths.state(self.hs_path), PathState::Validated)) {

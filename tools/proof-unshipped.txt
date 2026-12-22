@@ -154,6 +154,7 @@ quic::lemma_ins_step
 quic::lemma_long_header_out
 quic::lemma_long_header_parses
 quic::lemma_pipe_le
+quic::lemma_pn_inv_empty
 quic::lemma_rec_kept_refl
 quic::lemma_rec_kept_same
 quic::lemma_refeed_run
@@ -167,6 +168,7 @@ quic::lemma_room_held
 quic::lemma_rx_rec_steps_quiet
 quic::lemma_sat_accept
 quic::lemma_sat_app
+quic::lemma_sat_came
 quic::lemma_sat_conn
 quic::lemma_sat_crypto
 quic::lemma_sat_ev_caps
@@ -189,6 +191,7 @@ quic::lemma_sat_open_send
 quic::lemma_sat_open_timers
 quic::lemma_sat_open_trace
 quic::lemma_sat_open_tx
+quic::lemma_sat_pn
 quic::lemma_sat_rec_amended
 quic::lemma_sat_rec_chain
 quic::lemma_sat_rec_full
@@ -200,6 +203,8 @@ quic::lemma_sat_teardown
 quic::lemma_sat_timers
 quic::lemma_sat_tls
 quic::lemma_sat_took
+quic::lemma_sat_tops
+quic::lemma_sat_unwritten
 quic::lemma_slot_next
 quic::lemma_step_free_teardown
 quic::lemma_step_on_tls_alert

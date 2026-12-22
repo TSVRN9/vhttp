@@ -1,4 +1,4 @@
-//! Which keys a connection holds (cl-halfrtt): each install of TLS's traffic secrets is an entry of the ghost TLS log, a
+//! Which keys a connection holds: each install of TLS's traffic secrets is an entry of the ghost TLS log, a
 //! level has one entry at most in the connection's life, and the Handshake and 1-RTT keys held are those of their level's
 //! entry. So a key is TLS's own, never replaced and, once forgotten, never installed again.
 #![allow(unused_imports)]
@@ -67,7 +67,7 @@ pub open spec fn one_rtt_from(log: Seq<TlsCall>, k: SpecKeyPair, s: (Seq<u8>, Se
 
 /// Nothing is installed before TLS has left its ClientHello phases.
 #[verifier::opaque]
-pub open spec fn fresh_ok(log: Seq<TlsCall>, p: SpecPhase) -> bool {
+pub open spec fn unkeyed_ok(log: Seq<TlsCall>, p: SpecPhase) -> bool {
     spec_rank(p) >= 2 ==> forall|l: Level| !#[trigger] installed(log, l)
 }
 
@@ -191,7 +191,7 @@ pub proof fn lemma_other_kept(a: Seq<TlsCall>, e: TlsCall, keys: Seq<Option<Spec
         log_ext(a, a.push(e)),
         held_ok(a, keys, cfg, tp) ==> held_ok(a.push(e), keys, cfg, tp),
         installed(a.push(e), Level::OneRtt) == installed(a, Level::OneRtt),
-        forall|p: SpecPhase| #[trigger] fresh_ok(a, p) ==> fresh_ok(a.push(e), p),
+        forall|p: SpecPhase| #[trigger] unkeyed_ok(a, p) ==> unkeyed_ok(a.push(e), p),
         forall|t: SpecTls, dv: Seq<SpecTlsEvent>| #[trigger] secrets_new(a, t, dv) ==> secrets_new(a.push(e), t, dv),
 {
     let b = a.push(e);
@@ -221,7 +221,7 @@ pub proof fn lemma_other_kept(a: Seq<TlsCall>, e: TlsCall, keys: Seq<Option<Spec
             assert(installs(a, i, l) && installs(a, j, l));
         }
     }
-    reveal(fresh_ok);
+    reveal(unkeyed_ok);
     reveal(secrets_new);
 }
 
@@ -348,16 +348,16 @@ pub proof fn lemma_install(
 /// TLS's step gives secrets only from a ClientHello phase, before any install (`theorem_secrets_once`).
 pub proof fn lemma_secrets_new(log: Seq<TlsCall>, t: SpecTls, l: Level, data: Seq<u8>, rand: Seq<u8>)
     requires
-        fresh_ok(log, t.hs.phase),
+        unkeyed_ok(log, t.hs.phase),
     ensures
         ({
             let (s2, res) = spec_on_crypto(t.cfg, t.tp, t.hs, l, data, rand);
-            &&& fresh_ok(log, s2.phase)
+            &&& unkeyed_ok(log, s2.phase)
             &&& res matches Ok(evs) ==> secrets_new(log, SpecTls { hs: s2, ..t }, evs)
         }),
 {
     hide(spec_on_crypto);
-    reveal(fresh_ok);
+    reveal(unkeyed_ok);
     reveal(secrets_new);
     theorem_event_discipline(t.cfg, t.tp, t.hs, l, data, rand);
     theorem_secrets_once(t.cfg, t.tp, t.hs, l, data, rand);

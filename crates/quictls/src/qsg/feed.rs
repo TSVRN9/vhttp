@@ -199,7 +199,7 @@ pub proof fn lemma_core_tls(v0: SpecQuicServer, v1: SpecQuicServer)
     requires
         qsg_calls_ok(v0),
         qsg_log_ok(v1.log),
-        fresh_ok(v1.log, v1.tls.hs.phase),
+        unkeyed_ok(v1.log, v1.tls.hs.phase),
         qsg_new_data_ok(v1.log, v1.tls),
         v1 == (SpecQuicServer { tls: v1.tls, log: v1.log, ..v0 }),
         spec_rank(v1.tls.hs.phase) <= spec_rank(v0.tls.hs.phase),
@@ -660,6 +660,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 ..old(self).view()
             }),
             called(old(self).view(), final(self).view(), l, data@, r.tls@, res.0, tls_events(res.1@)),
+            // Rule 5: TLS refuses only what `allowed_tls_err` names.
+            res.0 matches Err(e) ==> allowed_tls_err(old(self).view().tls.cfg, old(self).view().tls.tp, old(self).view().tls.hs, l, data@, r.tls@, e),
             res.1.wf(),
             res.1@.len() <= EV_CAP,
             final(self).tls.ready(tls_events(res.1@)),

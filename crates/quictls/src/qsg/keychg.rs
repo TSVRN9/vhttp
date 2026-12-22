@@ -198,6 +198,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     //# provides keys for a higher encryption level, if there is data from
     //# a previous encryption level that TLS has not consumed, this MUST
     //# be treated as a connection error of type PROTOCOL_VIOLATION.
+    // scope: When an endpoint receives a QUIC packet containing a CRYPTO frame from the network: the unread bytes came in such frames.
     //= https://www.rfc-editor.org/rfc/rfc8446#section-5.1
     //# - Handshake messages MUST NOT span key changes.
     /// The pre-checks: none of `ev` is applied if TLS moves past a level with bytes unread there.

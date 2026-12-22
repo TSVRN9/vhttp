@@ -345,7 +345,7 @@ pub proof fn lemma_upto_kept(o: SpecQuicServer, n: SpecQuicServer, m: int)
 /// `qsg_core_ok` less `qsg_known_ok` and `qsg_done_ok`: what holds while the events of TLS's last step are being applied.
 pub open spec fn qsg_batch_ok(v: SpecQuicServer) -> bool {
     &&& qsg_log_ok(v.log)
-    &&& fresh_ok(v.log, v.tls.hs.phase)
+    &&& unkeyed_ok(v.log, v.tls.hs.phase)
     &&& qsg_new_data_ok(v.log, v.tls)
     &&& qsg_init_ok(v.h3s.conn, v.level, v.init_end, v.fed_i, v.init_rx)
     &&& qsg_fed_ok(v.h3s.conn, v.fed_i, v.fed_h)

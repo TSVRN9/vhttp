@@ -226,7 +226,6 @@ impl View for Frame {
 //# An endpoint MAY treat the
 //# receipt of a frame type that uses a longer encoding than necessary as
 //# a connection error of type PROTOCOL_VIOLATION.
-// scope: For frame types defined in this document: this server negotiates no extension that defines another.
 /// The frame type and its encoded length. A type that decodes but not at its shortest length
 /// is PROTOCOL_VIOLATION; one that does not decode is FRAME_ENCODING_ERROR.
 pub open spec fn rfc_frame_type(b: Seq<u8>) -> Result<(u64, nat), u64> {

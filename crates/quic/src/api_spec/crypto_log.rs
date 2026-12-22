@@ -74,7 +74,8 @@ pub open spec fn log_crypto(log: Seq<SpecOutDatagram>, w: SpecTlsOut) -> bool {
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
-//# a server MUST discard Initial keys when it first
+//# Thus, a client MUST discard Initial keys when it first sends a
+//# Handshake packet and a server MUST discard Initial keys when it first
 //# successfully processes a Handshake packet.  Endpoints MUST NOT send
 //# Initial packets after this point.
 /// Once a Handshake packet was processed (`received_pns`: every number ever recorded, kept past the space's discard),

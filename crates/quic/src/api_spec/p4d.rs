@@ -159,6 +159,7 @@ pub open spec fn kp_pn(pkt: Seq<u8>, o: nat, hp: Seq<u8>, largest: Option<u64>) 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.3
 //# For this reason, endpoints MUST be able to retain two sets of packet
 //# protection keys for receiving packets: the current and the next.
+// scope: For this reason: the peer may update its keys at any time once the last update is acknowledged.
 /// `rfc_unprotect_at`'s 1-RTT case under key update (4d replaces its `rfc_open(.., kp.rx, ..)` with this): the packet
 /// opened with `key_sel`'s keys, with the selection; a packet that opens with the next keys while the peer's last
 /// update is unacknowledged is the MAY above, taken (ruling CONN-IF2-R3, quinn's choice): `Err(KEY_UPDATE_ERROR)`.

@@ -197,6 +197,7 @@ pub open spec fn qs_complete_ok(v: SpecQuicServer) -> bool {
 //# confirmed (Section 4.1.2).
 //
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
+//# Thus, a client MUST discard Initial keys when it first sends a
 //# Handshake packet and a server MUST discard Initial keys when it first
 //# successfully processes a Handshake packet.
 /// No key of a discarded space is held: Initial's and Handshake's go with their spaces, both by the handshake's

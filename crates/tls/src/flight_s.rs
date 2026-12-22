@@ -894,6 +894,7 @@ fn flight_kx_b(
     //# by FE2OSP (the Field Element to Octet String Conversion Primitive) has
     //# constant length for any given field; leading zeros found in this octet
     //# string MUST NOT be truncated.
+    // scope: For secp256r1: the exchange here is the P-256 one.
     // The shared secret is the full 32-octet x-coordinate, a [u8; 32].
     let (z, Ghost(w2)) = p256_ecdh(d, peer);
     proof {

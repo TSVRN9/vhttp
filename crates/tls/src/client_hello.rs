@@ -707,6 +707,7 @@ pub(crate) fn has_u16(v: &Vec<u16>, t: u16) -> (r: bool)
 //= https://www.rfc-editor.org/rfc/rfc8446#section-9.3
 //# For this to work, implementations MUST correctly handle extensible
 //# fields:
+// scope: For this to work: extensions and versions this server does not know are ignored, so a newer client still connects.
 //= https://www.rfc-editor.org/rfc/rfc8446#section-9.3
 //# - A server receiving a ClientHello MUST correctly ignore all
 //# unrecognized cipher suites, extensions, and other parameters.
