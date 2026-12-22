@@ -67,6 +67,15 @@ impl Kv for MemKv {
         true
     }
 
+    /// Never short of pages: it has none.
+    closed spec fn spare(&self) -> int {
+        1
+    }
+
+    closed spec fn needs(m: KvMap, ws: Seq<Write>) -> nat {
+        0
+    }
+
     proof fn lemma_wf(&self) {
     }
 

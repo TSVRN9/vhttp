@@ -260,6 +260,12 @@ pub trait Kv: Sized {
     /// There is room for the batch `ws` now. `append` refuses no batch that fits.
     spec fn fits(&self, ws: Seq<Write>) -> bool;
 
+    /// Pages that nothing committed uses.
+    spec fn spare(&self) -> int;
+
+    /// The most pages that the batch `ws` changes in the map `m`.
+    spec fn needs(m: KvMap, ws: Seq<Write>) -> nat;
+
     proof fn lemma_wf(&self)
         requires
             self.wf(),
@@ -328,6 +334,9 @@ pub trait Kv: Sized {
             final(self).faulty() == old(self).faulty(),
             r is Err ==> old(self).faulty() || !old(self).fits(writes_view(ws@)),
             r matches Err(DbError::Io) ==> old(self).faulty(),
+            // these two are never said of a device that failed
+            r matches Err(DbError::Full) ==> old(self).spare() <= Self::needs(old(self).view(), writes_view(ws@)),
+            (r matches Err(e) && (e is Full || e is TooBig)) ==> !old(self).fits(writes_view(ws@)),
             atomic(old(self).hist(), final(self).hist(), old(self).synced(), old(self).view()),
             r matches Ok(a) ==> {
                 &&& !final(self).dead()
@@ -343,6 +352,8 @@ pub trait Kv: Sized {
                     &&& final(self).view() == old(self).view()
                     &&& final(self).synced() == old(self).synced()
                     &&& final(self).hist() == old(self).hist()
+                    &&& final(self).spare() == old(self).spare()
+                    &&& forall|b: Seq<Write>| #[trigger] final(self).fits(b) == old(self).fits(b)
                 }
             },
     ;
@@ -355,6 +366,8 @@ pub trait Kv: Sized {
         ensures
             final(self).wf(),
             final(self).faulty() == old(self).faulty(),
+            forall|b: Seq<Write>| #[trigger] final(self).fits(b) == old(self).fits(b),
+            final(self).spare() == old(self).spare(),
             atomic(old(self).hist(), final(self).hist(), old(self).synced(), old(self).view()),
             r is Ok ==> {
                 &&& !final(self).dead()

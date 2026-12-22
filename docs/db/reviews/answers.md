@@ -5,7 +5,7 @@ place. *Proved* and *fixed* are in the code; *said* is in the documents only; *o
 
 | finding | answer |
 |---|---|
-| K1, K10, S8, A2, R1 | *Proved* from `db::open` to `api`, `session` and `shared`: every `Err` has a cause (`faulty`, `fits`, `has_room`, `too_small`, all ids used; `Sql::because`). *Open:* for threads, that a commit refused as `Full` had no room (`Past` does not tell the room) |
+| K1, K10, S8, A2, R1 | *Proved* from `db::open` to `api`, `session` and `shared`: every `Err` has a cause (`faulty`, `fits`, `has_room`, `too_small`, all ids used; `Sql::because`). `Full` and `TooBig` mean no room, also on a device that may fail and for threads (`past::short`) |
 | K2 to K6, F1, F2, F5 | *proved*, with one device |
 | K7, F8, A4 | not in `TRUSTED.md`: no premise is added without the owner. `open-questions.md`, 1 to 7 |
 | K8 | *Fixed:* write set and read set are cut into runs (`db_txn::runs`), so a key anywhere moves at most 512 entries. *Proved:* the writes and flushes of a commit, `architecture.md`, `costs`. *Open:* the scan of the open transactions, versions since an old snapshot |

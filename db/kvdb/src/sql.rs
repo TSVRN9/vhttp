@@ -116,6 +116,9 @@ pub ghost struct Rest {
     pub faulty: bool,
     /// The writes there is room for.
     pub takes: ISet<Seq<Write>>,
+    /// The pages left, and whether a number is left for one more version.
+    pub spare: int,
+    pub worn: bool,
     /// Nothing was committed since `t` began.
     pub newest: bool,
     pub others: Seq<Event>,
@@ -138,6 +141,8 @@ pub open spec fn rest<S: VersionedStore>(db: &TxnDb<S>, t: nat) -> Rest {
         waiting: db.waiting(),
         faulty: db.faulty(),
         takes: ISet::new(|ws: Seq<Write>| db.takes(ws)),
+        spare: db.spare(),
+        worn: db.worn(),
         newest: db.newest(t),
         others: others(db.history(), t),
         snaps: IMap::new(|u: nat| born(db.history(), u), |u: nat| db.snapshot(u)),
@@ -223,14 +228,14 @@ pub proof fn lemma_rest<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: nat)
     }
 }
 
-/// A read does not fail for a conflict, whatever the store below calls it.
+/// A read fails for the device, whatever the store below calls it.
 fn why_not(e: DbError) -> (r: DbError)
     ensures
-        !(r is Conflict),
+        r is Read || r is Corrupt,
 {
     match e {
-        DbError::Conflict => DbError::Read,
-        e => e,
+        DbError::Corrupt => DbError::Corrupt,
+        _ => DbError::Read,
     }
 }
 
@@ -285,7 +290,7 @@ impl<'a, S: VersionedStore> SqlMap<'a, S> {
         ensures
             self.base().end == self.db(),
             r is Some == self.failed(),
-            r matches Some(e) ==> !(e is Conflict) && (e is TooBig || self.db().faulty()),
+            r matches Some(e) ==> e is TooBig || (e is Read || e is Corrupt) && self.db().faulty(),
     {
         self.why
     }
@@ -307,7 +312,7 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
 
     closed spec fn inv(&self) -> bool {
         &&& self.db.inv() && !self.db.dead() && self.db.active(self.t as nat)
-        &&& self.why matches Some(e) ==> !(e is Conflict) && (e is TooBig || self.db.faulty())
+        &&& self.why matches Some(e) ==> e is TooBig || (e is Read || e is Corrupt) && self.db.faulty()
     }
 
     closed spec fn failed(&self) -> bool {

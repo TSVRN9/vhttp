@@ -256,7 +256,7 @@ pub fn again<S: VersionedStore>(db: &mut TxnDb<S>, t: u64, l: &Vec<Again>, Ghost
             match r {
                 Ok(true) => is_rel(e) && run(d, s) == Some(rel(e)),
                 Ok(false) => run(d, s) is None,
-                Err(e) => !(e is Conflict) && (e is TooBig || old(db).faulty()),
+                Err(e) => e is TooBig || (e is Read || e is Corrupt) && old(db).faulty(),
             }
         }),
 {

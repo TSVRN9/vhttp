@@ -13,7 +13,7 @@ exactly when and that nothing changed. A verified caller loses nothing: everythi
 | `Full` | `begin` | nothing changed |
 | `Conflict` | commits | a transaction that committed since `t` began wrote a key `t` read (`history::overtaken`); `t` left no trace |
 | `Io` | `commit`, `commit_lazy`, `sync` | exactly when the database is closed from here on; `t` survives whole or not at all |
-| `Read`, `Corrupt`, `Full`, `TooBig` | commits | the store refused; `t` left no trace. *Which* of them it is, is not proved: `Kv::append` does not say |
+| `Read`, `Corrupt`, `Full`, `TooBig` | commits | the store refused; `t` left no trace. `Full`: no more pages are left than `t` can change (`TxnDb::crowded`); `TooBig`: it does not fit the log (`has_room`). Neither is ever said of a device that failed; the others only of one, or where there was no room |
 
 `abort` also works after the device failed. `create` and `open` ask only that nobody else uses the device. `open` is
 `db::open`: it checks the whole file, and gives the device back on failure.

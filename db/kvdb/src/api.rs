@@ -13,7 +13,7 @@ use db_disk::disk::{steps, Media};
 #[cfg(verus_only)]
 use db_disk::part::*;
 #[cfg(verus_only)]
-use db_txn::db::{born, crash_safe, crash_safe_commit, frame, seek_event};
+use db_txn::db::{born, crash_safe, crash_safe_commit, frame, same_room, seek_event};
 #[allow(unused_imports)]
 use db_txn::history::*;
 #[cfg(verus_only)]
@@ -114,6 +114,7 @@ pub open spec fn quiet<D: Disk>(a: &Db<D>, b: &Db<D>) -> bool {
     &&& b.state() == a.state()
     &&& b.dead() == a.dead()
     &&& b.waiting() == a.waiting()
+    &&& same_room(a, b)
 }
 
 /// `quiet`, and `t` goes on seeing what it saw.
@@ -147,6 +148,9 @@ pub open spec fn committed_lazy<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat, r: Result
         &&& e is Conflict ==> overtaken(a.history(), t)
         &&& e is Io ==> a.faulty()
         &&& !(e is Conflict) ==> a.faulty() || !a.has_room(t)
+        &&& e is Full ==> a.crowded(t)
+        &&& e is Full || e is TooBig ==> !a.has_room(t)
+        &&& !(e is Io) ==> same_room(a, b)
         &&& b.history() == a.history().push(
             if e is Io {
                 Event::InDoubt { t }
@@ -174,6 +178,9 @@ pub open spec fn committed_now<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat, r: Result<
         &&& e is Conflict ==> overtaken(a.history(), t)
         &&& e is Io ==> a.faulty()
         &&& !(e is Conflict) ==> a.faulty() || !a.has_room(t)
+        &&& e is Full ==> a.crowded(t)
+        &&& e is Full || e is TooBig ==> !a.has_room(t)
+        &&& !(e is Io) ==> same_room(a, b)
         &&& e is Io ==> {
             ||| b.state() == a.state() && b.history() == a.history().push(Event::InDoubt { t })
             ||| b.history() == h && took_effect(c, a.snapshot(t), a.state(), b.state())
@@ -602,6 +609,7 @@ impl<D: Disk> Database<D> {
                 &&& frame(&a, &b)
                 &&& crash_safe(&a, &b)
                 &&& b.state() == a.state()
+                &&& same_room(&a, &b)
                 &&& r is Ok ==> !b.dead() && b.history() == a.history().push(Event::Sync)
                 &&& r matches Err(e) ==> e is Io && b.dead() && b.history() == a.history()
             },

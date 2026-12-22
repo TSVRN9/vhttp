@@ -23,7 +23,10 @@ and `sync` return one, and it can be copied and compared.
   call allows, with that call done, half done (committed, not synced) or not done. `lemma_kept`: every transaction synced in the earlier is in it.
 - `Txn::commit`: `Ok(p)`: `synced(p.history(), id())`, with exactly the calls of the handle. `Err`: `failed` says what the history's last event is;
   `Conflict` only if `overtaken`, `Io` only if the device may fail (`names().faulty`), and so for a read that fails. `begin` fails with evidence that all
-  numbers are used. Not said: that a commit refused as `Full` had no room.
+  numbers are used.
+- A commit refused as `Full` had no room (`past::short`): in the committed state of that moment, `Past::now()`, the pages nothing uses were no more
+  than the writes of the transaction can change (`dbpager::kv::work`), or all version numbers were used. That holds on a device that may fail too:
+  its failures are never called `Full`. `TooBig`: the writes do not fit the log. `Now` is in the log of the `Past`s, so all of them agree on it.
 - `close` returns the `Database` and a `Past` that agrees with it, down to the device.
 
 **Not proved:** that a waiting thread gets the lock (`vstd` says so of its lock), so termination (T5) is for a call that has it; anything

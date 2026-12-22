@@ -18,7 +18,7 @@ use db_disk::disk::Disk;
 #[cfg(verus_only)]
 use db_txn::batch::val_view;
 #[cfg(verus_only)]
-use db_txn::db::{born, crash_safe, crash_safe_commit, frame, seek_event};
+use db_txn::db::{born, crash_safe, crash_safe_commit, frame, same_room, seek_event};
 #[allow(unused_imports)]
 use db_txn::history::*;
 #[cfg(verus_only)]
@@ -45,6 +45,21 @@ pub struct Core<D: Disk> {
     books: Tracked<Books>,
 }
 
+/// The committed state of `d`, and the room in it.
+pub open spec fn now_of<D: Disk>(d: Db<D>) -> Now {
+    Now { map: d.state(), spare: d.spare(), worn: d.worn(), takes: ISet::new(|ws: Seq<Write>| d.takes(ws)) }
+}
+
+proof fn lemma_now<D: Disk>(a: Db<D>, b: Db<D>)
+    requires
+        same_room(&a, &b),
+        b.state() == a.state(),
+    ensures
+        now_of(b) == now_of(a),
+{
+    assert(now_of(b).takes =~= now_of(a).takes);
+}
+
 /// `l` is what there is to know of the open transaction `t`.
 spec fn owned<D: Disk>(d: Db<D>, t: nat, l: Local) -> bool {
     &&& d.active(t)
@@ -52,11 +67,31 @@ spec fn owned<D: Disk>(d: Db<D>, t: nat, l: Local) -> bool {
     &&& calls(d.history(), t) == l.calls
 }
 
+/// A commit refused in `b` that said there is no room was right.
+proof fn lemma_short<D: Disk>(a: Db<D>, b: Db<D>, t: nat, l: Local, why: Error)
+    requires
+        a.inv(),
+        owned(a, t, l),
+        same_room(&a, &b),
+        b.state() == a.state(),
+        why is Full ==> a.crowded(t),
+        why is TooBig ==> !a.has_room(t),
+    ensures
+        short(why, l.snap, l.calls, now_of(b)),
+{
+    a.lemma_buffer(t);
+    lemma_now(a, b);
+    let ws = a.buffer(t);
+    assert(is_batch(l.snap, l.calls, ws));
+    assert(why is Full ==> now_of(a).crowds(ws));
+    assert(why is TooBig ==> !now_of(a).takes.contains(ws));
+}
+
 /// The books `b` are right about `d`.
 spec fn right<D: Disk>(n: Names, d: Db<D>, b: Books) -> bool {
     &&& d.init() == n.init
     &&& d.faulty() == n.faulty
-    &&& b.say(n, d.history(), d.state(), d.hist())
+    &&& b.say(n, d.history(), now_of(d), d.hist())
     &&& forall|t: nat| #[trigger] b.txns@.contains_key(t) ==> owned(d, t, b.txns@[t])
 }
 
@@ -72,7 +107,7 @@ spec fn ran<D: Disk>(a: Db<D>, b: Db<D>, es: Seq<Event>) -> bool {
     &&& frame(&a, &b)
     &&& b.history() == a.history() + es
     &&& es.len() <= 2
-    &&& es.len() == 0 ==> b.state() == a.state()
+    &&& es.len() == 0 ==> now_of(b) == now_of(a)
     &&& a.hist().len() <= b.hist().len()
     &&& forall|k: int| 0 <= k < a.hist().len() ==> #[trigger] b.hist()[k] == a.hist()[k]
     &&& forall|k: int| a.hist().len() <= k < b.hist().len() ==> all_left_by(#[trigger] b.hist()[k], a.history(), a.init(), a.state())
@@ -115,7 +150,9 @@ proof fn lemma_quiet<D: Disk>(a: Db<D>, b: Db<D>, es: Seq<Event>)
         es.len() <= 2,
     ensures
         ran(a, b, es),
+        now_of(b) == now_of(a),
 {
+    lemma_now(a, b);
 }
 
 proof fn lemma_ran<D: Disk>(a: Db<D>, b: Db<D>, es: Seq<Event>)
@@ -125,10 +162,14 @@ proof fn lemma_ran<D: Disk>(a: Db<D>, b: Db<D>, es: Seq<Event>)
         leads(a.history(), es, a.state(), b.state()),
         b.history() == a.history() + es,
         in_flight(es),
+        es.len() == 0 ==> same_room(&a, &b),
     ensures
         ran(a, b, es),
 {
     let none = Seq::<Event>::empty();
+    if es.len() == 0 {
+        lemma_now(a, b);
+    }
     assert(a.history() + none =~= a.history());
     assert forall|k: int| a.hist().len() <= k < b.hist().len() implies all_left_by(#[trigger] b.hist()[k], a.history(), a.init(), a.state()) by {
         assert forall|r: Option<KvMap>| #[trigger] b.hist()[k].contains(r) implies r is Some && left_by(a.history(), a.init(), a.state(), r->0) by {
@@ -149,6 +190,7 @@ proof fn lemma_ran_commit<D: Disk>(a: Db<D>, b: Db<D>, t: nat, es: Seq<Event>)
         b.state() == a.state() || es[0] == (Event::Commit { t }),
         b.history() == a.history() + es,
         in_flight(es),
+        es.len() > 0,
     ensures
         ran(a, b, es),
 {
@@ -179,7 +221,7 @@ proof fn witness<D: Disk>(tracked bk: &Books, n: Names, d: Db<D>) -> (tracked r:
         r.names() == n,
         r.log() == bk.j,
         r.history() == d.history(),
-        r.state() == d.state(),
+        r.now() == now_of(d),
         r.moments() == device(&d).trace,
         r.live() == !d.dead(),
 {
@@ -189,7 +231,7 @@ proof fn witness<D: Disk>(tracked bk: &Books, n: Names, d: Db<D>) -> (tracked r:
         d.lemma_none_waits();
         d.lemma_leaves();
     }
-    bk.past(n, d.history(), d.state(), device(&d).trace, !d.dead())
+    bk.past(n, d.history(), now_of(d), device(&d).trace, !d.dead())
 }
 
 /// Books what a call did, but for the handles.
@@ -198,20 +240,20 @@ proof fn book<D: Disk>(tracked bk: &mut Books, n: Names, a: Db<D>, b: Db<D>, es:
         right(n, a, *old(bk)),
         ran(a, b, es),
     ensures
-        final(bk).say(n, b.history(), b.state(), b.hist()),
+        final(bk).say(n, b.history(), now_of(b), b.hist()),
         final(bk).txns == old(bk).txns,
         old(bk).j.is_prefix_of(final(bk).j),
 {
     let h = a.history();
-    bk.move_to(n, h, a.state(), a.hist(), b.hist());
+    bk.move_to(n, h, now_of(a), a.hist(), b.hist());
     if es.len() == 0 {
         assert(h + es =~= h);
     } else if es.len() == 1 {
-        bk.say_one(n, h, a.state(), b.hist(), es[0], b.state());
+        bk.say_one(n, h, now_of(a), b.hist(), es[0], now_of(b));
         assert(h + es =~= h.push(es[0]));
     } else {
-        bk.say_one(n, h, a.state(), b.hist(), es[0], b.state());
-        bk.say_one(n, h.push(es[0]), b.state(), b.hist(), es[1], b.state());
+        bk.say_one(n, h, now_of(a), b.hist(), es[0], now_of(b));
+        bk.say_one(n, h.push(es[0]), now_of(b), b.hist(), es[1], now_of(b));
         assert(h + es =~= h.push(es[0]).push(es[1]));
     }
 }
@@ -229,7 +271,7 @@ proof fn booked<D: Disk>(tracked bk: &mut Books, n: Names, a: Db<D>, b: Db<D>, e
         r.names() == n,
         r.log() == final(bk).j,
         r.history() == b.history(),
-        r.state() == b.state(),
+        r.now() == now_of(b),
         r.moments() == device(&b).trace,
         r.live() == !b.dead(),
 {
@@ -263,7 +305,7 @@ proof fn booked_begin<D: Disk>(tracked bk: &mut Books, n: Names, a: Db<D>, b: Db
         r.1.names() == n,
         r.1.log() == final(bk).j,
         r.1.history() == b.history(),
-        r.1.state() == a.state(),
+        r.1.now() == now_of(a),
         r.1.moments() == device(&b).trace,
 {
     let es = seq![Event::Begin { t }];
@@ -379,6 +421,7 @@ proof fn booked_end<D: Disk>(
         r.log() == final(bk).j,
         r.history() == b.history(),
         r.live() == !b.dead(),
+        r.now() == now_of(b),
         calls(r.history(), p.key()) == p.value().calls,
 {
     let t = p.key();
@@ -462,7 +505,7 @@ impl<D: Disk> Shared<D> {
                 &&& s.start().names() == s.names()
                 &&& s.start().log() == Seq::<Step>::empty()
                 &&& s.start().history() == db.db().history()
-                &&& s.start().state() == db.db().state()
+                &&& s.start().now() == now_of(db.db())
                 &&& s.start().moments() == device(&db.db()).trace
             },
     {
@@ -475,7 +518,7 @@ impl<D: Disk> Shared<D> {
         let ghost n: Names;
         proof {
             db.theorem();
-            let tracked (b, m) = Books::new(d.init(), d.history(), d.state(), d.hist(), d.faulty());
+            let tracked (b, m) = Books::new(d.init(), d.history(), now_of(d), d.hist(), d.faulty());
             n = m@;
             p = witness(&b, n, d);
             bk = b;
@@ -509,7 +552,7 @@ impl<D: Disk> Shared<D> {
             c.db.theorem();
             w = witness(c.books.borrow(), n, c.db.db());
             if p@.names() == n {
-                c.books.borrow().lemma_knows(p.borrow(), n, c.db.db().history(), c.db.db().state(), c.db.db().hist());
+                c.books.borrow().lemma_knows(p.borrow(), n, c.db.db().history(), now_of(c.db.db()), c.db.db().hist());
             }
         }
         h.release_write(c);
@@ -528,7 +571,7 @@ impl<D: Disk> Shared<D> {
                 &&& p@.names() == self.names()
                 &&& p@.init() == d.db().init()
                 &&& p@.history() == d.db().history()
-                &&& p@.state() == d.db().state()
+                &&& p@.now() == now_of(d.db())
                 &&& p@.moments() == device(&d.db()).trace
             },
     {
@@ -575,7 +618,7 @@ impl<D: Disk> Shared<D> {
         let ghost a = c.db.db();
         proof {
             if p@.names() == n {
-                c.books.borrow().lemma_knows(p.borrow(), n, a.history(), a.state(), a.hist());
+                c.books.borrow().lemma_knows(p.borrow(), n, a.history(), now_of(a), a.hist());
             }
         }
         match c.db.begin() {
@@ -695,7 +738,7 @@ fn enter<'a, D: Disk>(db: &'a Shared<D>, tok: &Tracked<GhostPointsTo<nat, Local>
         if c.db.whole() {
             let ghost d = c.db.db();
             tok.borrow().agree(&c.books.borrow().txns);
-            c.books.borrow().lemma_knows(past.borrow(), db.names(), d.history(), d.state(), d.hist());
+            c.books.borrow().lemma_knows(past.borrow(), db.names(), d.history(), now_of(d), d.hist());
         }
     }
     (c, h)
@@ -798,6 +841,7 @@ impl<D: Disk> Txn<D> {
     pub open spec fn failed(&self, why: Error, p: Past) -> bool {
         let h = p.history();
         &&& self.ended(p)
+        &&& !(why is Io) ==> short(why, self.snap(), self.calls(), p.now())
         &&& match why {
             Error::Io => self.names().faulty && (h.last() == (Event::InDoubt { t: self.id() }) || h.last() == (Event::Commit {
                 t: self.id(),
@@ -1098,6 +1142,9 @@ impl<D: Disk> Txn<D> {
         }
         let ghost a = c.db.db();
         let ghost n = o.db.names();
+        proof {
+            c.db.theorem();
+        }
         let r = c.db.commit(o.t);
         if let Err(Error::Closed) = r {
             h.release_write(c);
@@ -1127,6 +1174,9 @@ impl<D: Disk> Txn<D> {
                 let h = a.history();
                 lemma_push(h, Event::Commit { t }, t);
                 lemma_push(h.push(Event::Commit { t }), Event::Sync, t);
+            }
+            if r is Err && !(r->Err_0 is Io) {
+                lemma_short(a, b, t, tok@.value(), r->Err_0);
             }
             w = booked_end(c.books.borrow_mut(), tok.get(), n, a, b, es);
             assert(w.history().drop_last() =~= a.history() || r is Ok);
@@ -1164,6 +1214,9 @@ impl<D: Disk> Txn<D> {
         }
         let ghost a = c.db.db();
         let ghost n = o.db.names();
+        proof {
+            c.db.theorem();
+        }
         let r = c.db.commit_lazy(o.t);
         if let Err(Error::Closed) = r {
             h.release_write(c);
@@ -1185,6 +1238,9 @@ impl<D: Disk> Txn<D> {
             };
             assert(a.history() + es =~= b.history());
             lemma_ran(a, b, es);
+            if r is Err && !(r->Err_0 is Io) {
+                lemma_short(a, b, t, tok@.value(), r->Err_0);
+            }
             w = booked_end(c.books.borrow_mut(), tok.get(), n, a, b, es);
             assert(w.history().drop_last() =~= a.history() || r is Ok);
         }

@@ -250,6 +250,25 @@ pub open spec fn sizes_ok(ws: Seq<Write>) -> bool {
     forall|i: int| 0 <= i < ws.len() && (#[trigger] ws[i]).1 is Some ==> fits(ws[i].0, ws[i].1->0)
 }
 
+/// Why the store below the tree failed: `Full` when no page is left and never else, so that nobody makes a file longer for a
+/// device that fails.
+fn cause<D: Disk>(p: &Pager<D>, e: DbError) -> (r: DbError)
+    requires
+        p.wf(),
+    ensures
+        r is Full ==> p.full(),
+        !(r is TooBig),
+{
+    match e {
+        DbError::Full | DbError::TooBig => if p.is_full() {
+            DbError::Full
+        } else {
+            DbError::Read
+        },
+        e => e,
+    }
+}
+
 // --- the map ---
 
 pub struct TreeKv<D: Disk> {
@@ -337,17 +356,19 @@ impl<D: Disk> TreeKv<D> {
                 ||| final(self).p.full()
                 ||| w.1 is Some && !fits(w.0@, w.1->0@)
             },
+            r matches Err(DbError::Full) ==> final(self).p.full(),
+            r matches Err(DbError::TooBig) ==> w.1 is Some && !fits(w.0@, w.1->0@),
     {
         let ghost o = *self;
         let r = match &w.1 {
             Some(v) => match self.t.put(&mut self.p, w.0.as_slice(), v) {
                 Ok(o) => Ok(o),
                 Err(Error::TooBig) => Err(DbError::TooBig),
-                Err(Error::Store(e)) => Err(e),
+                Err(Error::Store(e)) => Err(cause(&self.p, e)),
             },
             None => match self.t.delete(&mut self.p, w.0.as_slice()) {
                 Ok(o) => Ok(o),
-                Err(e) => Err(e),
+                Err(e) => Err(cause(&self.p, e)),
             },
         };
         proof {
@@ -373,6 +394,7 @@ impl<D: Disk> TreeKv<D> {
             final(self).faulty() == o.faulty(),
             r is Err ==> o.faulty() || !takes(o.room().log, old(self).p.pending() + 1),
             r matches Err(DbError::Io) ==> o.faulty(),
+            r matches Err(e) ==> e is Io || final(self).room() == (Room { writes: final(self).room().writes, ..o.room() }) && e is TooBig && !takes(o.room().log, old(self).p.pending() + 1),
             calls(o.dev(), final(self).dev()) <= o.room().append_calls(old(self).p.pending()),
             r matches Ok(flushed) ==> o.room().appended(final(self).room(), old(self).p.pending(), flushed),
             atomic(o.hist(), final(self).hist(), o.s@, o.t@),
@@ -425,6 +447,37 @@ impl<D: Disk> TreeKv<D> {
                 Err(e)
             },
         }
+    }
+
+    /// Goes back to `o` from the middle of a batch.
+    fn forget(&mut self, old_t: BigTree, Ghost(o): Ghost<Self>)
+        requires
+            o.wf(),
+            !o.dead(),
+            old_t == o.t,
+            old(self).p.wf(),
+            old(self).p.base() == o.p.base(),
+            old(self).s == o.s,
+        ensures
+            final(self).back(&o),
+    {
+        self.p.rollback();
+        self.t = old_t;
+        proof {
+            lemma_back(&o, self);
+        }
+    }
+
+    /// Nothing happened since `o`.
+    spec fn back(&self, o: &Self) -> bool {
+        &&& self.wf()
+        &&& !self.dead()
+        &&& self.view() == o.view()
+        &&& self.synced() == o.synced()
+        &&& self.hist() == o.hist()
+        &&& self.faulty() == o.faulty()
+        &&& self.dev() == o.dev()
+        &&& self.room() == (Room { writes: self.room().writes, ..o.room() })
     }
 
     proof fn lemma_view(&self)
@@ -1047,6 +1100,14 @@ impl<D: Disk> Kv for TreeKv<D> {
         sizes_ok(ws) && self.room().takes(work(self.view(), ws))
     }
 
+    open spec fn spare(&self) -> int {
+        self.room().spare
+    }
+
+    open spec fn needs(m: KvMap, ws: Seq<Write>) -> nat {
+        work(m, ws)
+    }
+
     proof fn lemma_wf(&self) {
         self.p.lemma_durable();
         lemma_lift_durable(self.p.hist(), map_of(), self.p.safe(), self.s@);
@@ -1130,11 +1191,12 @@ impl<D: Disk> Kv for TreeKv<D> {
             match r {
                 Ok(o) => olds.push(o),
                 Err(e) => {
-                    self.p.rollback();
-                    self.t = old_t;
                     proof {
-                        lemma_back(&o, self);
+                        if e is TooBig {
+                            assert(!sizes_ok(all));
+                        }
                     }
+                    self.forget(old_t, Ghost(o));
                     return Err(if matches!(e, DbError::Io) { DbError::Read } else { e });
                 },
             }

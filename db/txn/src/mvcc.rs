@@ -326,6 +326,14 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
         self.kv().fits(ws)
     }
 
+    open spec fn spare(&self) -> int {
+        self.kv().spare()
+    }
+
+    open spec fn needs(m: KvMap, ws: Seq<Write>) -> nat {
+        K::needs(m, ws)
+    }
+
     proof fn lemma_ok(&self) {
     }
 

@@ -79,7 +79,7 @@ pub fn statement<S: VersionedStore>(
             match r {
                 Ok(o) => is_rel(e) && means(sql, vals(params@), d) == Ok::<(SDb, SOut), SqlErr>((rel(e), o@)),
                 Err(DbErr::Sql(x)) => is_rel(e) && rel(e) == d && (goes_on ==> e == old(db).seen(t as nat)) && means(sql, vals(params@), d) == Err::<(SDb, SOut), SqlErr>(x),
-                Err(DbErr::Store(e)) => !(e is Conflict) && (e is TooBig || old(db).faulty()),
+                Err(DbErr::Store(e)) => e is TooBig || (e is Read || e is Corrupt) && old(db).faulty(),
             }
         }),
 {

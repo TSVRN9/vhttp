@@ -3,6 +3,8 @@
 //! part of the one history of that database has happened. Clients on any threads can hold them, copy them and put them side
 //! by side: of two, one is the beginning of the other (`lemma_one`). So all answers all clients ever got stand in one
 //! history, and that one is strictly serializable (`theorem`); and what a crash leaves later keeps it (`lemma_power`).
+#[allow(unused_imports)]
+use crate::api::Error;
 #[cfg(verus_only)]
 use crate::db::reopens;
 #[allow(unused_imports)]
@@ -10,7 +12,7 @@ use db_txn::history::*;
 #[allow(unused_imports)]
 use db_disk::disk::Media;
 #[cfg(verus_only)]
-use dbpager::kv::{lemma_restart, recovers_to};
+use dbpager::kv::{lemma_restart, recovers_to, work};
 #[allow(unused_imports)]
 use dbspec::bytes::*;
 #[allow(unused_imports)]
@@ -24,10 +26,42 @@ use vstd::resource::Loc;
 
 verus! {
 
+/// The committed state at some moment, and the room there was then for more.
+pub ghost struct Now {
+    pub map: KvMap,
+    /// Pages that nothing committed used.
+    pub spare: int,
+    /// No number was left for one more version (`TxnDb::worn`).
+    pub worn: bool,
+    /// The writes there was room for, in the file and in the log (`TxnDb::takes`).
+    pub takes: ISet<Seq<Write>>,
+}
+
+impl Now {
+    /// The pages left were no more than the writes `ws` can change.
+    pub open spec fn crowds(self, ws: Seq<Write>) -> bool {
+        self.worn || self.spare <= work(self.map, ws)
+    }
+}
+
+/// `ws` is what the calls `c` on the state `snap` wrote, each key once, in order.
+pub open spec fn is_batch(snap: KvMap, c: Seq<TxEv>, ws: Seq<Write>) -> bool {
+    &&& apply(snap, ws) == after(snap, c)
+    &&& forall|i: int, j: int| 0 <= i < j < ws.len() ==> lex_lt((#[trigger] ws[i]).0, (#[trigger] ws[j]).0)
+    &&& forall|i: int| 0 <= i < ws.len() ==> wrote(c, (#[trigger] ws[i]).0)
+}
+
+/// A commit of what the calls `c` wrote, refused for `why` in the state `now`: if it said that there is no room, there was none,
+/// whether or not the device may fail. `Full`: the pages left were no more than its writes can change. `TooBig`: it does not fit the log.
+pub open spec fn short(why: Error, snap: KvMap, c: Seq<TxEv>, now: Now) -> bool {
+    &&& why is Full ==> exists|ws: Seq<Write>| #[trigger] is_batch(snap, c, ws) && now.crowds(ws)
+    &&& why is TooBig ==> exists|ws: Seq<Write>| #[trigger] is_batch(snap, c, ws) && !now.takes.contains(ws)
+}
+
 /// One thing that happened to the database since it was shared.
 pub ghost enum Step {
     /// A client was answered, and this was the committed state then.
-    Said(Event, KvMap),
+    Said(Event, Now),
     /// The device entered a state that recovers to one of these.
     Went(ISet<Option<KvMap>>),
 }
@@ -38,7 +72,7 @@ pub ghost struct Names {
     pub txns: Loc,
     pub init: KvMap,
     /// The committed state and the history when it was shared, and what the device's states so far recover to.
-    pub now: KvMap,
+    pub now: Now,
     pub before: Seq<Event>,
     pub hist: History<KvMap>,
     /// The device may fail.
@@ -72,7 +106,7 @@ pub open spec fn went(j: Seq<Step>) -> History<KvMap>
 }
 
 /// The committed state after `j`.
-pub open spec fn now_at(n: Names, j: Seq<Step>) -> KvMap
+pub open spec fn now_at(n: Names, j: Seq<Step>) -> Now
     decreases j.len(),
 {
     if j.len() == 0 {
@@ -112,14 +146,14 @@ pub open spec fn sound(n: Names, j: Seq<Step>) -> bool
 {
     j.len() == 0 || {
         &&& sound(n, j.drop_last())
-        &&& j.last() matches Step::Went(r) ==> all_left_by(r, n.before + said(j.drop_last()), n.init, now_at(n, j.drop_last()))
+        &&& j.last() matches Step::Went(r) ==> all_left_by(r, n.before + said(j.drop_last()), n.init, now_at(n, j.drop_last()).map)
     }
 }
 
 /// `s` is what a crash may leave when the log is somewhere between `p` and `q`, both included, with the call in flight then.
 pub open spec fn left_between(n: Names, p: Seq<Step>, q: Seq<Step>, s: KvMap) -> bool {
     exists|j: Seq<Step>|
-        p.is_prefix_of(j) && j.is_prefix_of(q) && #[trigger] left_by(n.before + said(j), n.init, now_at(n, j), s)
+        p.is_prefix_of(j) && j.is_prefix_of(q) && #[trigger] left_by(n.before + said(j), n.init, now_at(n, j).map, s)
 }
 
 pub proof fn lemma_push_step(n: Names, j: Seq<Step>, x: Step)
@@ -136,7 +170,7 @@ pub proof fn lemma_push_step(n: Names, j: Seq<Step>, x: Step)
             Step::Said(..) => went(j),
             Step::Went(s) => went(j).push(s),
         }),
-        sound(n, j.push(x)) <==> sound(n, j) && (x matches Step::Went(r) ==> all_left_by(r, n.before + said(j), n.init, now_at(n, j))),
+        sound(n, j.push(x)) <==> sound(n, j) && (x matches Step::Went(r) ==> all_left_by(r, n.before + said(j), n.init, now_at(n, j).map)),
 {
     assert(j.push(x).drop_last() =~= j);
 }
@@ -178,12 +212,12 @@ proof fn lemma_left(n: Names, p: Seq<Step>, q: Seq<Step>, k: int)
             assert forall|r: Option<KvMap>| #[trigger] went(q)[k].contains(r) implies r is Some && left_between(n, p, q, r->0) by {
                 assert(went(o)[k].contains(r));
                 let j = choose|j: Seq<Step>|
-                    p.is_prefix_of(j) && j.is_prefix_of(o) && #[trigger] left_by(n.before + said(j), n.init, now_at(n, j), r->0);
+                    p.is_prefix_of(j) && j.is_prefix_of(o) && #[trigger] left_by(n.before + said(j), n.init, now_at(n, j).map, r->0);
                 assert(j.is_prefix_of(q));
             }
         } else {
             assert forall|r: Option<KvMap>| #[trigger] went(q)[k].contains(r) implies r is Some && left_between(n, p, q, r->0) by {
-                assert(left_by(n.before + said(o), n.init, now_at(n, o), r->0));
+                assert(left_by(n.before + said(o), n.init, now_at(n, o).map, r->0));
             }
         }
     }
@@ -206,7 +240,7 @@ pub open spec fn rests(hist: History<KvMap>, h: Seq<Event>, init: KvMap, now: Kv
 pub tracked struct Past {
     ghost names: Names,
     ghost log: Seq<Step>,
-    ghost state: KvMap,
+    ghost now: Now,
     ghost moments: Seq<Media>,
     ghost live: bool,
     tracked held: GhostPersistentSubmap<int, Step>,
@@ -218,11 +252,11 @@ impl Past {
         &&& self.held.id() == self.names.log
         &&& steps_of(self.log, self.held@)
         &&& sound(self.names, self.log)
-        &&& self.state == now_at(self.names, self.log)
+        &&& self.now == now_at(self.names, self.log)
         &&& well_formed(self.history())
-        &&& strictly_serializable(self.history(), self.names.init, self.state)
+        &&& strictly_serializable(self.history(), self.names.init, self.now.map)
         &&& self.moments.map_values(|m: Media| recovers_to(m)) == self.hist()
-        &&& rests(self.hist(), self.history(), self.names.init, self.state, self.live)
+        &&& rests(self.hist(), self.history(), self.names.init, self.now.map, self.live)
     }
 
     pub closed spec fn names(self) -> Names {
@@ -234,9 +268,13 @@ impl Past {
         self.log
     }
 
-    /// The committed state then.
-    pub closed spec fn state(self) -> KvMap {
-        self.state
+    /// The committed state then, and the room there was.
+    pub closed spec fn now(self) -> Now {
+        self.now
+    }
+
+    pub open spec fn state(self) -> KvMap {
+        self.now().map
     }
 
     /// Every state the device had been in then, oldest first (`db::past`).
@@ -261,7 +299,7 @@ impl Past {
     /// The log has the committed state.
     pub proof fn lemma_state(tracked &self)
         ensures
-            self.state() == now_at(self.names(), self.log()),
+            self.now() == now_at(self.names(), self.log()),
     {
         use_type_invariant(self);
     }
@@ -391,7 +429,7 @@ impl Past {
     pub open spec fn same(self, r: Past) -> bool {
         &&& r.names() == self.names()
         &&& r.log() == self.log()
-        &&& r.state() == self.state()
+        &&& r.now() == self.now()
         &&& r.moments() == self.moments()
         &&& r.live() == self.live()
     }
@@ -402,7 +440,7 @@ impl Past {
     {
         use_type_invariant(self);
         let tracked held = self.held.duplicate();
-        let tracked r = Past { names: self.names, log: self.log, state: self.state, moments: self.moments, live: self.live, held };
+        let tracked r = Past { names: self.names, log: self.log, now: self.now, moments: self.moments, live: self.live, held };
         r
     }
 }
@@ -446,16 +484,16 @@ pub proof fn lemma_kept(n: Names, p: Seq<Step>, q: Seq<Step>, s: KvMap, t: nat)
         synced(n.before + said(p), t),
     ensures
         exists|j: Seq<Step>, es: Seq<Event>, to: KvMap|
-            p.is_prefix_of(j) && j.is_prefix_of(q) && in_flight(es) && leads(n.before + said(j), es, now_at(n, j), to) && synced(
+            p.is_prefix_of(j) && j.is_prefix_of(q) && in_flight(es) && leads(n.before + said(j), es, now_at(n, j).map, to) && synced(
                 n.before + said(j) + es,
                 t,
             ) && #[trigger] crash_consistent(n.before + said(j) + es, n.init, to, s),
 {
     let j = choose|j: Seq<Step>|
-        p.is_prefix_of(j) && j.is_prefix_of(q) && #[trigger] left_by(n.before + said(j), n.init, now_at(n, j), s);
+        p.is_prefix_of(j) && j.is_prefix_of(q) && #[trigger] left_by(n.before + said(j), n.init, now_at(n, j).map, s);
     let h = n.before + said(j);
     let (es, to) = choose|es: Seq<Event>, to: KvMap|
-        in_flight(es) && leads(h, es, now_at(n, j), to) && #[trigger] crash_consistent(h + es, n.init, to, s);
+        in_flight(es) && leads(h, es, now_at(n, j).map, to) && #[trigger] crash_consistent(h + es, n.init, to, s);
     lemma_prefix(p, j);
     assert((n.before + said(p)).is_prefix_of(h + es));
     lemma_synced(n.before + said(p), h + es);
@@ -480,7 +518,7 @@ pub tracked struct Books {
 
 impl Books {
     /// The books have `h` as the history, `now` as the committed state and `hist` as what each device state recovers to.
-    pub open spec fn say(self, n: Names, h: Seq<Event>, now: KvMap, hist: History<KvMap>) -> bool {
+    pub open spec fn say(self, n: Names, h: Seq<Event>, now: Now, hist: History<KvMap>) -> bool {
         &&& self.log.id() == n.log
         &&& self.known.id() == n.log
         &&& self.txns.id() == n.txns
@@ -493,7 +531,7 @@ impl Books {
     }
 
     /// The books of a database that is shared now.
-    pub proof fn new(init: KvMap, h: Seq<Event>, now: KvMap, hist: History<KvMap>, faulty: bool) -> (tracked r: (Books, Ghost<Names>))
+    pub proof fn new(init: KvMap, h: Seq<Event>, now: Now, hist: History<KvMap>, faulty: bool) -> (tracked r: (Books, Ghost<Names>))
         ensures
             r.0.say(r.1@, h, now, hist),
             r.0.j.len() == 0,
@@ -516,10 +554,10 @@ impl Books {
     }
 
     /// One more step in the log.
-    proof fn step(tracked &mut self, n: Names, h: Seq<Event>, now: KvMap, hist: History<KvMap>, x: Step)
+    proof fn step(tracked &mut self, n: Names, h: Seq<Event>, now: Now, hist: History<KvMap>, x: Step)
         requires
             old(self).say(n, h, now, hist),
-            x matches Step::Went(r) ==> all_left_by(r, h, n.init, now),
+            x matches Step::Went(r) ==> all_left_by(r, h, n.init, now.map),
         ensures
             final(self).j == old(self).j.push(x),
             final(self).txns == old(self).txns,
@@ -555,7 +593,7 @@ impl Books {
     }
 
     /// The history grew by one event, which led to the state `to`.
-    pub proof fn say_one(tracked &mut self, n: Names, h: Seq<Event>, now: KvMap, hist: History<KvMap>, e: Event, to: KvMap)
+    pub proof fn say_one(tracked &mut self, n: Names, h: Seq<Event>, now: Now, hist: History<KvMap>, e: Event, to: Now)
         requires
             old(self).say(n, h, now, hist),
         ensures
@@ -567,12 +605,12 @@ impl Books {
     }
 
     /// The device moved on to `new`, before the history grew.
-    pub proof fn move_to(tracked &mut self, n: Names, h: Seq<Event>, now: KvMap, hist: History<KvMap>, new: History<KvMap>)
+    pub proof fn move_to(tracked &mut self, n: Names, h: Seq<Event>, now: Now, hist: History<KvMap>, new: History<KvMap>)
         requires
             old(self).say(n, h, now, hist),
             hist.len() <= new.len(),
             forall|k: int| 0 <= k < hist.len() ==> #[trigger] new[k] == hist[k],
-            forall|k: int| hist.len() <= k < new.len() ==> all_left_by(#[trigger] new[k], h, n.init, now),
+            forall|k: int| hist.len() <= k < new.len() ==> all_left_by(#[trigger] new[k], h, n.init, now.map),
         ensures
             final(self).say(n, h, now, new),
             final(self).txns == old(self).txns,
@@ -589,7 +627,7 @@ impl Books {
     }
 
     /// What anyone knows is in the books.
-    pub proof fn lemma_knows(tracked &self, tracked p: &Past, n: Names, h: Seq<Event>, now: KvMap, hist: History<KvMap>)
+    pub proof fn lemma_knows(tracked &self, tracked p: &Past, n: Names, h: Seq<Event>, now: Now, hist: History<KvMap>)
         requires
             self.say(n, h, now, hist),
             p.names() == n,
@@ -617,22 +655,22 @@ impl Books {
     }
 
     /// The evidence of all there is.
-    pub proof fn past(tracked &self, n: Names, h: Seq<Event>, state: KvMap, ms: Seq<Media>, live: bool) -> (tracked r: Past)
+    pub proof fn past(tracked &self, n: Names, h: Seq<Event>, now: Now, ms: Seq<Media>, live: bool) -> (tracked r: Past)
         requires
-            self.say(n, h, state, ms.map_values(|m: Media| recovers_to(m))),
+            self.say(n, h, now, ms.map_values(|m: Media| recovers_to(m))),
             well_formed(h),
-            strictly_serializable(h, n.init, state),
-            rests(ms.map_values(|m: Media| recovers_to(m)), h, n.init, state, live),
+            strictly_serializable(h, n.init, now.map),
+            rests(ms.map_values(|m: Media| recovers_to(m)), h, n.init, now.map, live),
         ensures
             r.names() == n,
             r.log() == self.j,
             r.history() == h,
-            r.state() == state,
+            r.now() == now,
             r.moments() == ms,
             r.live() == live,
     {
         let tracked held = self.known.duplicate();
-        let tracked r = Past { names: n, log: self.j, state, moments: ms, live, held };
+        let tracked r = Past { names: n, log: self.j, now, moments: ms, live, held };
         r
     }
 }

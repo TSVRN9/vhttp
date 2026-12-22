@@ -145,6 +145,12 @@ pub trait VersionedStore: Sized {
     /// There is room for the batch `ws` now.
     spec fn fits(&self, ws: Seq<Write>) -> bool;
 
+    /// Pages that nothing committed uses.
+    spec fn spare(&self) -> int;
+
+    /// The most pages that the batch `ws` changes in the map `m`.
+    spec fn needs(m: KvMap, ws: Seq<Write>) -> nat;
+
     /// What a crash recovers, for every moment so far (`dbspec::seams::History`).
     spec fn hist(&self) -> History<KvMap>;
 
@@ -255,9 +261,17 @@ pub trait VersionedStore: Sized {
             }),
             r is Err ==> old(self).faulty() || !old(self).fits(writes_view(w.ents@)),
             r matches Err(DbError::Io) ==> old(self).faulty(),
+            // these two are never said of a device that failed
+            r matches Err(DbError::Full) ==> old(self).spare() <= Self::needs(
+                old(self).view().at(old(self).view().latest() as int),
+                writes_view(w.ents@),
+            ),
+            (r matches Err(e) && (e is Full || e is TooBig)) ==> !old(self).fits(writes_view(w.ents@)),
             r matches Err(e) ==> {
                 ||| e is Io && final(self).view() == (StoreView { dead: true, doubt: Some(w@), ..old(self).view() })
                 ||| !(e is Io) && final(self).view() == old(self).view() && final(self).hist() == old(self).hist()
+                    && final(self).spare() == old(self).spare() && forall|ws: Seq<Write>| #[trigger]
+                    final(self).fits(ws) == old(self).fits(ws)
             },
     ;
 
@@ -269,6 +283,8 @@ pub trait VersionedStore: Sized {
         ensures
             final(self).inv(),
             final(self).faulty() == old(self).faulty(),
+            forall|b: Seq<Write>| #[trigger] final(self).fits(b) == old(self).fits(b),
+            final(self).spare() == old(self).spare(),
             covered(old(self).hist(), final(self).hist(), old(self).view(), final(self).view()),
             r is Ok ==> final(self).view() == (StoreView { durable: old(self).view().latest(), ..old(self).view() }),
             r is Err ==> old(self).faulty(),
@@ -287,6 +303,7 @@ pub trait VersionedStore: Sized {
             final(self).hist() == old(self).hist(),
             final(self).view() == old(self).view().forgot(ver as int),
             forall|ws: Seq<Write>| #[trigger] final(self).fits(ws) == old(self).fits(ws),
+            final(self).spare() == old(self).spare(),
     ;
 }
 

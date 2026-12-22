@@ -128,9 +128,11 @@ pub open spec fn frame<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>) -> bool {
     &&& forall|t: nat| #[trigger] born(a.history(), t) ==> born(b.history(), t) && b.snapshot(t) == a.snapshot(t)
 }
 
-/// The store has room for the same writes as before.
+/// The store has room for the same writes as before, and as many pages.
 pub open spec fn same_room<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>) -> bool {
-    forall|ws: Seq<Write>| #[trigger] b.takes(ws) == a.takes(ws)
+    &&& forall|ws: Seq<Write>| #[trigger] b.takes(ws) == a.takes(ws)
+    &&& b.spare() == a.spare()
+    &&& b.worn() == a.worn()
 }
 
 impl<S: VersionedStore> TxnDb<S> {
@@ -271,6 +273,30 @@ impl<S: VersionedStore> TxnDb<S> {
     /// `t` can commit as far as the store goes: there is room for what it wrote, and for one more version.
     pub open spec fn has_room(&self, t: nat) -> bool {
         self.takes(self.buffer(t))
+    }
+
+    /// Pages that nothing committed uses.
+    pub open spec fn spare(&self) -> int {
+        self.store().spare()
+    }
+
+    /// The most pages that the writes `ws` change in the map `m`.
+    pub open spec fn needs(m: KvMap, ws: Seq<Write>) -> nat {
+        S::needs(m, ws)
+    }
+
+    /// 2^64 transactions have written, and there is no number for one more version.
+    pub open spec fn worn(&self) -> bool {
+        self.store().view().latest() == u64::MAX
+    }
+
+    /// The one meaning of `Full` at a commit: the pages left are no more than the writes of `t` can change, or no number is left.
+    pub open spec fn crowded(&self, t: nat) -> bool {
+        self.crowds(self.buffer(t))
+    }
+
+    pub open spec fn crowds(&self, ws: Seq<Write>) -> bool {
+        self.worn() || self.spare() <= Self::needs(self.state(), ws)
     }
 
     /// Nothing was committed since the open transaction `t` began.
@@ -1787,10 +1813,12 @@ impl<S: VersionedStore> TxnDb<S> {
             r matches Err(e) ==> {
                 &&& final(self).state() == old(self).state()
                 &&& e is Io <==> final(self).dead()
-                &&& !(e is Io) ==> final(self).hist() == old(self).hist() && final(self).waiting() == old(self).waiting()
+                &&& !(e is Io) ==> final(self).hist() == old(self).hist() && final(self).waiting() == old(self).waiting() && same_room(old(self), final(self))
                 &&& e is Conflict ==> overtaken(old(self).history(), t as nat) && !old(self).newest(t as nat)
                 &&& e is Io ==> old(self).faulty()
                 &&& !(e is Conflict) ==> old(self).faulty() || !old(self).has_room(t as nat)
+                &&& e is Full ==> old(self).crowded(t as nat)
+                &&& e is Full || e is TooBig ==> !old(self).has_room(t as nat)
                 &&& final(self).history() == old(self).history().push(
                     if e is Io {
                         Event::InDoubt { t: t as nat }
@@ -1979,6 +2007,7 @@ impl<S: VersionedStore> TxnDb<S> {
             r is Ok ==> forall|s: KvMap| #[trigger] final(self).leaves(s) ==> s == final(self).state(),
             r is Ok ==> !final(self).dead() && final(self).history() == old(self).history().push(Event::Sync),
             r is Ok ==> final(self).waiting() == 0,
+            same_room(old(self), final(self)),
             r is Err ==> final(self).dead() && final(self).history() == old(self).history() && old(self).faulty(),
     {
         proof {
@@ -2047,6 +2076,8 @@ impl<S: VersionedStore> TxnDb<S> {
                 &&& e is Conflict ==> overtaken(old(self).history(), t as nat)
                 &&& e is Io ==> old(self).faulty()
                 &&& !(e is Conflict) ==> old(self).faulty() || !old(self).has_room(t as nat)
+                &&& e is Full ==> old(self).crowded(t as nat)
+                &&& e is Full || e is TooBig ==> !old(self).has_room(t as nat)
                 &&& e is Io ==> {
                     // the store failed in the commit, or in the flush after it
                     ||| final(self).state() == old(self).state() && final(self).history() == old(self).history().push(
@@ -2066,6 +2097,7 @@ impl<S: VersionedStore> TxnDb<S> {
                 }
                 &&& !(e is Io) ==> final(self).state() == old(self).state() && final(self).history()
                     == old(self).history().push(Event::Abort { t: t as nat })
+                &&& !(e is Io) ==> same_room(old(self), final(self))
             },
     {
         match self.commit_lazy(t) {

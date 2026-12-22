@@ -250,17 +250,18 @@ impl<D: Disk> Sql<D> {
         &&& grows(a.log(), b.log())
     }
 
-    /// Why the store failed in a call from `a` to `b`, if it did not say `Conflict`: the device may; a key or a value was too
-    /// long; 2^64 transactions were opened; or a transaction that ended in this call wrote more than there is room for.
+    /// Why the store failed in a call from `a` to `b`, if it did not say `Conflict`: 2^64 transactions were opened; a key or a value
+    /// was too long; the device may fail, which is never what `Full` means; or a transaction that ended in this call wrote more than
+    /// there was room for.
     pub open spec fn because(a: &Self, b: &Self, e: DbError) -> bool {
-        ||| a.db().faulty()
         ||| e is TooBig
         ||| e is Full && forall|t: nat| t < u64::MAX ==> #[trigger] born(a.db().history(), t)
-        ||| exists|t: nat, ws: Seq<Write>| #[trigger] Self::refused(a, b, t, ws)
+        ||| !(e is Full) && a.db().faulty()
+        ||| exists|t: nat, ws: Seq<Write>| #[trigger] Self::refused(a, b, t, ws, e)
     }
 
-    /// `ws` is what `t` wrote, each key once, and the store has no room for it.
-    pub open spec fn refused(a: &Self, b: &Self, t: nat, ws: Seq<Write>) -> bool {
+    /// `ws` is what `t` wrote, each key once, and the store has no room for it; if it said `Full`, no pages (`TxnDb::crowds`).
+    pub open spec fn refused(a: &Self, b: &Self, t: nat, ws: Seq<Write>, e: DbError) -> bool {
         let c = calls(b.db().history(), t);
         &&& !(status(a.db().history(), t) is Done)
         &&& status(b.db().history(), t) is Done
@@ -268,20 +269,21 @@ impl<D: Disk> Sql<D> {
         &&& forall|i: int| 0 <= i < ws.len() ==> wrote(c, (#[trigger] ws[i]).0)
         &&& apply(a.db().state(), ws) == after(a.db().state(), c)
         &&& !a.db().takes(ws)
+        &&& e is Full ==> a.db().crowds(ws)
     }
 
     /// The same reason, for a caller that did something quiet before.
-    proof fn lemma_because(a: &Self, m: &Self, b: &Self, t: nat)
+    proof fn lemma_because(a: &Self, m: &Self, b: &Self, t: nat, e: DbError)
         requires
             Self::quiet(a, m),
             !(status(a.db.history(), t) is Done),
-            exists|ws: Seq<Write>| #[trigger] Self::refused(m, b, t, ws),
+            exists|ws: Seq<Write>| #[trigger] Self::refused(m, b, t, ws, e),
         ensures
-            exists|t: nat, ws: Seq<Write>| #[trigger] Self::refused(a, b, t, ws),
+            exists|t: nat, ws: Seq<Write>| #[trigger] Self::refused(a, b, t, ws, e),
     {
-        let ws = choose|ws: Seq<Write>| #[trigger] Self::refused(m, b, t, ws);
+        let ws = choose|ws: Seq<Write>| #[trigger] Self::refused(m, b, t, ws, e);
         assert(m.db.takes(ws) == a.db.takes(ws));
-        assert(Self::refused(a, b, t, ws));
+        assert(Self::refused(a, b, t, ws, e));
     }
 
     /// A crash at any moment of a call from `a` to `b` leaves the tables from before it, or from after it.
@@ -674,7 +676,7 @@ impl<D: Disk> Sql<D> {
                         &&& final(self).db.snapshot(t as nat) == old(self).db.snapshot(t as nat)
                         &&& final(self).log == old(self).log
                     },
-                    Err(Fail::Store(e)) => y.state is Failed && !(e is Conflict) && (e is TooBig || old(self).db.faulty()),
+                    Err(Fail::Store(e)) => y.state is Failed && (e is TooBig || (e is Read || e is Corrupt) && old(self).db.faulty()),
                     _ => false,
                 }
             }),
@@ -751,7 +753,7 @@ impl<D: Disk> Sql<D> {
                         &&& not || b.db.dead() && wrote
                         &&& e is Io ==> a.db.faulty()
                         &&& !(e is Conflict)
-                        &&& a.db.faulty() || exists|ws: Seq<Write>| #[trigger] Self::refused(&a, &b, t as nat, ws)
+                        &&& !(e is Full) && a.db.faulty() || exists|ws: Seq<Write>| #[trigger] Self::refused(&a, &b, t as nat, ws, e)
                     },
                 }
             }),
@@ -784,11 +786,11 @@ impl<D: Disk> Sql<D> {
         match r {
             Err(e) => {
                 proof {
-                    if !a.db.faulty() {
+                    if e is Full || !a.db.faulty() {
                         let ws = a.db.buffer(t as nat);
                         a.db.lemma_buffer(t as nat);
                         lemma_push(a.db.history(), Event::Abort { t: t as nat }, t as nat);
-                        assert(Self::refused(&a, self, t as nat, ws));
+                        assert(Self::refused(&a, self, t as nat, ws, e));
                     }
                 }
                 let ghost m = *self;
@@ -815,10 +817,10 @@ impl<D: Disk> Sql<D> {
                     }
                 }
                 proof {
-                    if !a.db.faulty() {
+                    if e is Full || !a.db.faulty() {
                         let ws = a.db.buffer(t as nat);
-                        assert(Self::refused(&a, &m, t as nat, ws));
-                        assert(Self::refused(&a, self, t as nat, ws));
+                        assert(Self::refused(&a, &m, t as nat, ws, e));
+                        assert(Self::refused(&a, self, t as nat, ws, e));
                     }
                 }
                 Err(e)
@@ -1005,8 +1007,8 @@ impl<D: Disk> Sql<D> {
         let r = self.finish(c, u);
         proof {
             assert(forall|s: KvMap| #[trigger] m.left(s) == a.left(s));
-            if r is Err && !a.db.faulty() {
-                Self::lemma_because(&a, &m, self, u as nat);
+            if r is Err && (r->Err_0 is Full || !a.db.faulty()) {
+                Self::lemma_because(&a, &m, self, u as nat, r->Err_0);
             }
         }
         r
@@ -1051,8 +1053,8 @@ impl<D: Disk> Sql<D> {
                     Err(e) => {
                         proof {
                             assert(forall|s: KvMap| #[trigger] b.left(s) == a.left(s));
-                            if !a.db.faulty() {
-                                Self::lemma_because(&a, &b, self, t as nat);
+                            if e is Full || !a.db.faulty() {
+                                Self::lemma_because(&a, &b, self, t as nat, e);
                             }
                         }
                         Err(Fail::Store(e))

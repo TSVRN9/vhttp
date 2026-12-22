@@ -587,6 +587,22 @@ impl<D: Disk> Pager<D> {
         assert(self.now() =~= old(self).now().update(id as int, Some(d@)));
     }
 
+    /// Whether no page is left.
+    pub fn is_full(&self) -> (r: bool)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            r == self.full(),
+    {
+        proof {
+            if self.fl@.len() > 0 {
+                assert(free_at(self.now(), self.m, self.fl@, self.fl@.len() - 1));
+            }
+        }
+        self.m.head == 0 && self.m.hwm >= self.vol.len() as u64
+    }
+
     /// Drops the transaction: everything is as committed again.
     pub fn rollback(&mut self)
         requires
@@ -648,7 +664,8 @@ impl<D: Disk> Pager<D> {
                     &&& final(self).pgs() == old(self).pgs()
                     &&& final(self).safe() == old(self).safe()
                     &&& final(self).hist() == old(self).hist()
-                    &&& old(self).faulty() || !takes(old(self).room().log, old(self).pending() + 1)
+                    &&& final(self).room() == (Room { writes: final(self).room().writes, ..old(self).room() })
+                    &&& e is TooBig && !takes(old(self).room().log, old(self).pending() + 1)
                 }
             },
     {
@@ -704,6 +721,8 @@ impl<D: Disk> Pager<D> {
             steps(old(self).dev(), final(self).dev(), any()),
             calls(old(self).dev(), final(self).dev()) <= old(self).room().sync_calls(),
             r is Ok ==> old(self).room().synced(final(self).room()),
+            final(self).room().spare == old(self).room().spare,
+            final(self).room().log == old(self).room().log,
             r is Ok ==> {
                 &&& !final(self).dead()
                 &&& final(self).clean() == old(self).clean()
