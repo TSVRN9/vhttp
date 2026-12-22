@@ -18,6 +18,12 @@ use crate::sem_eff_leaf::Leaf;
 use crate::sem_eff_leaf::*;
 use crate::sem_eff_ok::*;
 #[cfg(verus_keep_ghost)]
+use crate::sem_eff::*;
+#[cfg(verus_keep_ghost)]
+use crate::sem_eff_okp::minv;
+#[cfg(verus_keep_ghost)]
+use crate::sem_eff_oks::{cls, thm_eff_run_ok, thm_prog_ok};
+#[cfg(verus_keep_ghost)]
 use crate::sem_eff_run::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_ty::*;
@@ -1315,6 +1321,25 @@ pub fn x_closed(cx: &Cx) -> (r: bool)
         invariant cx_ok(*cx), *w == *cx.w, forall|k: nat| k < j && #[trigger] on(w.s@, k) ==> fn_ok(*cx.m, *w, k),
     {
         if w.s[j] && x_fn(cx, j).len() != 0 { return false; }
+    }
+    true
+}
+
+/// **The check of a whole program**: `true` only if no run of `insts[i]` meets a construct without a meaning, for any
+/// environment and arguments that name only what the witness lists, and none of `prog_run`.
+pub fn x_runs_ok(cx: &Cx, i: usize) -> (r: bool)
+    requires cx_ok(*cx),
+    ensures
+        r ==> forall|e: EEnv, n: nat| !(#[trigger] prog_run(*cx.m, e, i as nat, n) matches EOut::Stop(q, _) && q is Unsup),
+        r ==> forall|e: EEnv, vs: Seq<EV>, mem: Mem, io: Io, n: nat| minv(*cx.m, *cx.w, mem) && cls(*cx.m, *cx.w, vs)
+            ==> !(#[trigger] eff_run(*cx.m, e, i as nat, vs, mem, io, n) matches EOut::Stop(q, _) && q is Unsup),
+{
+    if !x_on(&cx.w.s, i) || !x_closed(cx) { return false; }
+    proof {
+        let (m, w, j) = (*cx.m, *cx.w, i as nat);
+        assert forall|e: EEnv, n: nat| !(#[trigger] prog_run(m, e, j, n) matches EOut::Stop(q, _) && q is Unsup) by { thm_prog_ok(m, w, e, j, n); }
+        assert forall|e: EEnv, vs: Seq<EV>, mem: Mem, io: Io, n: nat| minv(m, w, mem) && cls(m, w, vs) implies
+            !(#[trigger] eff_run(m, e, j, vs, mem, io, n) matches EOut::Stop(q, _) && q is Unsup) by { thm_eff_run_ok(m, w, e, j, vs, mem, io, n); }
     }
     true
 }

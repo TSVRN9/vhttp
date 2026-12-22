@@ -264,6 +264,9 @@ fn main() {
         d.sort_by_key(|r| std::cmp::Reverse(r.1));
         for (t, n) in d.iter().take(40) { println!("       {n:6} {t}"); }
     }
-    if good == f.fns.len() && !x_closed(&cx) { die("every function passes but the set is not closed") }
+    if good == f.fns.len() {
+        if !x_runs_ok(&cx, main) { die("every function passes but the set is not closed") }
+        println!("mir-subset: the set is closed (x_runs_ok): no run of {} ends in Unsup", text(&m.insts[main].name));
+    }
     std::fs::write(out, list).unwrap_or_else(|e| die(&format!("{out}: {e}")));
 }

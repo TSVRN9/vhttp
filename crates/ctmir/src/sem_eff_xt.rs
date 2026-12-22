@@ -938,7 +938,7 @@ pub fn x_norm(c: &Cx, t: Ty, bs: &Vec<XB>, off: usize, n: usize, out: &mut Vec<X
                     if k > 16 { return Err(Halt::Gave); }
                     proof { assert(part(w, 0, k as nat) =~= vbs(bs@).subrange(off as int, off + k)); }
                     match x_dec(bs, off, k) {
-                        Some(v) => if (if lo <= hi { lo <= v && v <= hi } else { lo <= v || v <= hi }) { Ok(()) } else { ub(Uk::Invalid) },
+                        Some(v) => if if lo <= hi { lo <= v && v <= hi } else { lo <= v || v <= hi } { Ok(()) } else { ub(Uk::Invalid) },
                         None => ub(Uk::Invalid),
                     }
                 },

@@ -12,8 +12,8 @@ of `x86::eff`. `sem` and its theorems are unchanged.
 | `sem_eff_leaf.rs`, `sem_eff_sys.rs` | intrinsics, the allocator, system calls | yes |
 | `sem_eff_run.rs` | statements, calls, the step relation, `eff_run`, `prog_run` | yes |
 | `sem_eff_val.rs` | the same at `sem`'s values, for `x86::eff` | yes |
-| `sem_eff_agree*.rs` | the relation to `sem`, the statement of agreement and its proof (`theorem_agrees`) | the statement |
-| `sem_eff_strict.rs` | proof that the `strict` checks only stop runs (`thm_strict`), and agreement without them | no |
+| `sem_eff_agree*.rs` | the relation to `sem`, the statement of agreement and its proof (`theorem_agrees`, `thm_agrees_plain`) | the statement |
+| `sem_eff_strict.rs` | proof that the `strict` checks only stop runs (`thm_strict`) | no |
 | `sem_eff_ok.rs` | the subset: which bodies have a meaning for every construct (`fn_ok`, `closed`) | no |
 | `sem_eff_okp.rs`, `sem_eff_okr.rs`, `sem_eff_oks.rs` | proof that no run of a closed set ends in `Unsup` (`thm_prog_ok`) | no |
 | `sem_eff_okx.rs` | the checker of the subset, with reasons, verified against `sem_eff_ok` | no |
@@ -84,11 +84,11 @@ all: for any arguments, any environment and `strict`, if `mir_run` completes the
 - returns the same result and leaves the same `&mut` pointees, with no system call; or
 - is undefined, stops on an unusable address (`Env`), or on an `Unsup` construct. It is not a panic and not a run without end.
 
-`thm_agrees_plain` carries this to the run without `strict`: it ends that way, or the `strict` checks stop the other run.
+`sem_eff_agree_x::thm_agrees_plain` carries this to the run without `strict`, for a function of a closed set (§8): it returns the same,
+or is undefined or `Env`, never `Unsup`; or the `strict` checks stop the other run as undefined.
 
 - **`Ub` is in the conclusion.** `sem` has no memory, so it gives a value to some bodies that Rust calls undefined. The theorem does not say
   that a body of the subset has no undefined behaviour.
-- `Unsup` is excluded by `thm_eff_run_ok` for the functions of a closed set (§8).
 - The arguments are related by `args_rep`, the globals must be in memory (`mem_ok`), and the result and the pointees must hold no
   reference to the frame that ends (`fr_free`). `sem` asks the last of its own callers (`return_to`).
 - Calls that `sem` answers from its std table or policy are outside (`plain`): there `sem` has an axiom and this semantics runs the body.
@@ -138,10 +138,10 @@ function called, dropped or pointed to must be in the list.
 
 `scripts/x86-mir.sh` dumps the static executable and runs `tools/mir-subset`. It walks from `os::rt_main` and leaves out the calls of
 `panics` that do not return. The list for each function is in `target/x86-mir/subset.txt`. It is a measurement and not a gate. The walk is
-not verified, but the checker that accepts its result (`x_closed`) is.
+not verified, but the checker of its result (`x_runs_ok`) is.
 
-**Of the 14410 functions reached from `rt_main`, all 14410 are in the subset**, and the checker accepts the set as closed. So
-`thm_eff_run_ok` applies to `rt_main` in that dump: no run of it ends in `Unsup`.
+**Of the 14410 functions reached from `rt_main`, all 14410 are in the subset**, and `x_runs_ok` accepts the set: no run
+of `rt_main` in that dump ends in `Unsup`, for any arguments and memory that name only what the witness lists.
 
 Before the leaves `rt_sys6`, `rt_exit` and `compare_bytes`, 11 of these were outside: 9, 1 and 1. The std build
 (`scripts/x86-mir.sh std`, from `os::main`), counted before those leaves too, had 49 of 16306 outside, and its set is not closed.

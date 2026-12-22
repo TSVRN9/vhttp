@@ -1,16 +1,9 @@
 //! `EEnv::strict` only stops runs: a strict run is the plain one, or ends as undefined or without a meaning
-//! (`thm_strict`). So where a strict run completes, `sem_eff_agree`'s agreement holds of the plain run (`thm_agrees_plain`),
-//! which is the one `x86::eff` makes claims about.
+//! (`thm_strict`).
 #[allow(unused_imports)]
 use crate::mir::*;
 #[allow(unused_imports)]
-use crate::sem::{CallPolicy, Out};
-#[cfg(verus_keep_ghost)]
-use crate::sem::{inst_body, mir_entry, mir_run};
-#[allow(unused_imports)]
 use crate::sem_eff::*;
-#[allow(unused_imports)]
-use crate::sem_eff_agree::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_ev::*;
 #[allow(unused_imports)]
@@ -21,8 +14,6 @@ use crate::sem_eff_run::*;
 use crate::sem_eff_sys::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_ty::*;
-#[allow(unused_imports)]
-use ctcore::sem::Val;
 use vstd::prelude::*;
 
 verus! {
@@ -468,28 +459,6 @@ pub proof fn thm_strict(m: MirCrate, e: EEnv, i: nat, vs: Seq<EV>, mem: Mem, io:
             if let Ok((m1, f)) = enter(m, e, mem, i, b, vs, None, None) { lemma_run(m, e, Cfg { mem: m1, stk: seq![f], io }, n); }
         }
     }
-}
-
-/// **Agreement without `strict`**: if `sem` completes, the plain run ends as `ends` says, or the strict checks stop it.
-pub proof fn thm_agrees_plain(
-    m: MirCrate, pol: CallPolicy, i: nat, e: EEnv, mem: Mem, vs: Seq<EV>, args: Seq<Val>, slots: Seq<Val>, rs: Seq<Option<Rg>>, io: Io, fuel: nat,
-) -> (n: nat)
-    requires
-        agrees(m, pol, i), e.strict, mem_ok(m, e, mem), args_rep(m, mem, inst_body(m, i)->Some_0, vs, args, slots, rs),
-        mir_run(m, pol, i, mir_entry(m, i, args, slots), fuel) matches Out::Done(fr, _, _) && fr_free(fr, rs),
-    ensures
-        ({
-            let fr = mir_run(m, pol, i, mir_entry(m, i, args, slots), fuel)->Done_0;
-            ||| ends(m, inst_body(m, i)->Some_0, fr, rs, io, eff_run(m, lax(e), i, vs, mem, io, n))
-            ||| eff_run(m, e, i, vs, mem, io, n) matches EOut::Stop(r, _) && out(r)
-        }),
-{
-    hide(mir_run); hide(eff_run); hide(ends); hide(args_rep); hide(mem_ok);
-    assert(agrees_at(m, pol, i, e, mem, vs, args, slots, rs, io, fuel));
-    let fr = mir_run(m, pol, i, mir_entry(m, i, args, slots), fuel)->Done_0;
-    let n = choose|n: nat| ends(m, inst_body(m, i)->Some_0, fr, rs, io, #[trigger] eff_run(m, e, i, vs, mem, io, n));
-    thm_strict(m, e, i, vs, mem, io, n);
-    n
 }
 
 } // verus!
