@@ -126,8 +126,12 @@ quic checked quic::hp::first_byte secret=b,m ret=s
 quic checked quic::hp::hp_mask secret=hp,sample ret=s
 quic checked quic::hp::remove_hp secret=hp ret=s
 quic checked quic::hp::xor_header secret=buf,m,b0,p ret=p
+quic checked quic::pkt_ct::byte_mask secret=x ret=s
+quic checked quic::pkt_ct::lt_any secret=a,b ret=s
 quic checked quic::pkt_ct::open_ct secret=k ret=s
+quic checked quic::pkt_ct::open_sel_ct secret=cur,next,prev,phase,first ret=s
 quic checked quic::pkt_ct::seal_ct secret=k,pn,pn_len,frames ret=s
+quic checked quic::pkt_ct::select_ct secret=cur,next,prev,phase,first ret=s
 quic checked quic::pn::decode_pn secret=truncated,pn_len ret=s
 quic checked quic::pn::eq_mask secret=x,k ret=s
 quic checked quic::pn::lt_bit secret=a,b ret=s

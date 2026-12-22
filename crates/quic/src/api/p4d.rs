@@ -100,6 +100,7 @@ pub trait KeyPhaseApi: Sized {
                 },
                 old(self).view().unacked_update is Some,
                 r.1 is Next,
+                r.0 matches Err(e) && kp_late(old(self).view(), r.1, e.0),
             ),
             old(b).n() - final(b).n() <= crate::protect::x_open_datagram(pkt.len() as nat),
             // the CT root and the payload's parse (tr-51), which leaves `x_open_datagram` room for the packet's header

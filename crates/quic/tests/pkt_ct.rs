@@ -2,6 +2,7 @@
 //! tools/ct-driver/selftest.txt pin, checked against the compiled fns.
 mod common;
 use common::*;
+use quic::aead::PacketKeys;
 use quic::cid::reset_scan;
 use quic::pkt_ct::*;
 
@@ -27,6 +28,27 @@ fn seal_open_ct_every_pn_len() {
         want.resize(40 - 4 - n as usize - 16, 0);
         want.resize(want.len() + n as usize - 1, 0);
         assert_eq!(pt, want);
+    }
+}
+
+#[test]
+fn select_ct_vectors() {
+    let pkt = seal_ct(&CLIENT, 2, 2, &[0x40, 0xaa], &[0x01], 22).0;
+    let prev = PacketKeys { key: std::array::from_fn(|i| i as u8), iv: std::array::from_fn(|i| 16 + i as u8), hp: [7; 16] };
+    let with_hp = |k: PacketKeys| PacketKeys { hp: CLIENT.hp, ..k };
+    // (previous keys held, phase, first number opened in it) and the keys named
+    for (held, phase, first, code, want) in [
+        (true, false, None, 0, CLIENT),
+        (true, true, Some(3), 2, with_hp(prev)),
+        (true, true, None, 2, with_hp(prev)),
+        (true, true, Some(2), 1, with_hp(SERVER)),
+        (true, true, Some(1), 1, with_hp(SERVER)),
+        (false, true, None, 1, with_hp(SERVER)),
+        (false, true, Some(3), 1, with_hp(SERVER)),
+    ] {
+        let r = select_ct(&pkt, 2, Some(1), &CLIENT, &SERVER, &prev, held, phase, first.unwrap_or(0), first.is_some());
+        assert_eq!(r.0, code);
+        assert!(r.1 == want);
     }
 }
 

@@ -81,6 +81,7 @@ fn open_1rtt_kp(
             open_1rtt_err_in(pkt@, o as nat, old(k).view(), largest).0,
             open_1rtt_err_in(pkt@, o as nat, old(k).view(), largest).1,
             open_1rtt_err_in(pkt@, o as nat, old(k).view(), largest).2,
+            open_1rtt_err_in(pkt@, o as nat, old(k).view(), largest).3,
         ),
         final(k).wf(),
         ({
@@ -170,7 +171,8 @@ fn unprotect_at_kp(
         *old(f) < u64::MAX,
         dcid@.len() <= MAX_CID_LEN,
         scid@.len() <= MAX_CID_LEN,
-        old(b).n() >= c_open_pkt(pkt.len() as nat),
+        // Shorter than a packet number and its sample, it is dropped unopened (RFC 9001 §5.4.2).
+        pkt.len() >= 21 ==> old(b).n() >= c_open_pkt(pkt.len() as nat),
     ensures
         opt_kp_wf(*final(kp)),
         (unprotect_view(r), opt_kp_view(*final(kp)), *final(f) as nat) == rfc_unprotect_at_kp(
@@ -195,6 +197,7 @@ fn unprotect_at_kp(
             at_kp_err_in(pkt@, kind, o as nat, keys.deep_view(), opt_kp_view(*old(kp)), largest@).0,
             at_kp_err_in(pkt@, kind, o as nat, keys.deep_view(), opt_kp_view(*old(kp)), largest@).1,
             at_kp_err_in(pkt@, kind, o as nat, keys.deep_view(), opt_kp_view(*old(kp)), largest@).2,
+            at_kp_err_in(pkt@, kind, o as nat, keys.deep_view(), opt_kp_view(*old(kp)), largest@).3,
         ),
         r matches Ok((_, n)) ==> n == pkt.len(),
         r matches Ok((Some(p), _)) ==> plain_wf(p@) && pkt.len() >= 21 && (p.kind == kind),
@@ -224,6 +227,12 @@ fn unprotect_at_kp(
     if end < o + 20 || exhausted {
         return Ok((None, end));
     }
+    assert(c_open_pkt(end as nat) <= c_open_byte() * end) by (nonlinear_arith)
+        requires
+            end >= 21,
+            c_open_byte() == 0x3_C000,
+            c_open_pkt(end as nat) == 1422 * end + 276420,
+    ;
     if let PacketKind::OneRtt = kind {
         if let Some(x) = kp {
             return open_1rtt_kp(pkt, dcid, scid, token, o, x, largest[si], nn, now, pto, Tracked(b));
@@ -301,6 +310,7 @@ fn unprotect_kp(
             unprotect_kp_err_in(b@, keys.deep_view(), opt_kp_view(*old(kp)), largest@).0,
             unprotect_kp_err_in(b@, keys.deep_view(), opt_kp_view(*old(kp)), largest@).1,
             unprotect_kp_err_in(b@, keys.deep_view(), opt_kp_view(*old(kp)), largest@).2,
+            unprotect_kp_err_in(b@, keys.deep_view(), opt_kp_view(*old(kp)), largest@).3,
         ),
         r matches Ok((_, n)) ==> (n < b.len() ==> old(bud).n() - final(bud).n() <= c_open_byte() * n),
 {
@@ -693,6 +703,7 @@ proof fn lemma_seal_cost(p: SpecOutPacket)
 }
 
 /// `protect_keyed_kp`'s step from the first `i` packets to the first `i + 1`.
+#[verifier::spinoff_prover]
 proof fn lemma_keyed_kp_step(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>, k: SpecKeyPhase, i: int)
     requires
         0 <= i < ps.len(),
@@ -713,7 +724,13 @@ proof fn lemma_keyed_kp_step(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPai
             }
         }),
 {
-    assert(ps.take(i + 1).drop_last() =~= ps.take(i));
+    hide(rfc_protect_kp);
+    hide(rfc_protect);
+    hide(kp_tx_next);
+    hide(space_idx);
+    let q = ps.take(i + 1);
+    assert(q.drop_last() =~= ps.take(i));
+    assert(q.last() == ps[i]);
 }
 
 /// Pass 2 of the seal (`protect_kept_c` with the key phase): each keyed packet protected in order, a 1-RTT one under

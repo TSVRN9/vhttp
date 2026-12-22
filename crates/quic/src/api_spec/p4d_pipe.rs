@@ -47,8 +47,12 @@ pub open spec fn kp_rx_next(
 ) -> SpecKeyPhase {
     match r {
         None => SpecKeyPhase { failed: old.failed + 1, ..old },
-        Some((pn, res, sel)) => match sel {
+        Some((pn, res, sel)) => if kp_refused(old, sel, pn) {
+            old
+        } else {
+            match sel {
             KeySel::Cur => SpecKeyPhase {
+                top: pn_max(old.top, pn),
                 first_rx: Some(
                     match old.first_rx {
                         Some(f) => if pn < f {
@@ -67,17 +71,20 @@ pub open spec fn kp_rx_next(
                 rx: old.rx.push((pn, old.gen)),
                 ..old
             },
-            KeySel::Prev => SpecKeyPhase { rx: old.rx.push((pn, (old.gen - 1) as nat)), ..old },
-            KeySel::Next => if old.unacked_update is Some {
-                old
-            } else {
-                SpecKeyPhase {
-                    first_rx: Some(pn),
-                    unacked_update: Some(pn),
-                    rx: old.rx.push((pn, old.gen + 1)),
-                    ..rotated(old, nn, now, pto)
-                }
+            KeySel::Prev => SpecKeyPhase {
+                top: pn_max(old.top, pn),
+                top_prev: pn_max(old.top_prev, pn),
+                rx: old.rx.push((pn, (old.gen - 1) as nat)),
+                ..old
             },
+            KeySel::Next => SpecKeyPhase {
+                first_rx: Some(pn),
+                unacked_update: Some(pn),
+                top: pn_max(old.top, pn),
+                rx: old.rx.push((pn, old.gen + 1)),
+                ..rotated(old, nn, now, pto)
+            },
+            }
         },
     }
 }
@@ -549,6 +556,7 @@ pub proof fn lemma_count_1rtt_step(ps: Seq<SpecOutPacket>, i: int)
 
 /// The last packet's share of `protect_keyed_kp`: at most its `out_packet_len` bytes, all of them when it is keyed and
 /// (a 1-RTT one) under the confidentiality limit.
+#[verifier::spinoff_prover]
 proof fn lemma_keyed_kp_last(p: SpecOutPacket, keys: Seq<Option<SpecKeyPair>>, r: (Seq<u8>, SpecKeyPhase))
     requires
         protect_ok(p),
@@ -578,8 +586,13 @@ proof fn lemma_keyed_kp_last(p: SpecOutPacket, keys: Seq<Option<SpecKeyPair>>, r
     hide(rfc_protect_g);
     hide(protect_ok);
     hide(out_packet_len);
+    hide(space_idx);
+    hide(kp_tx_next);
     if let Some(kp) = keys[space_idx(p.kind)] {
         if p.kind is OneRtt {
+            assert(kp_tx_next(r.1, p).sent == r.1.sent + 1) by {
+                reveal(kp_tx_next);
+            }
             lemma_protect_g(p, r.1.cur.tx, r.1.phase);
             lemma_rfc_protect_g_len(p, r.1.cur.tx, r.1.phase);
         } else {
@@ -1103,14 +1116,16 @@ pub proof fn lemma_pipe_rx(
 // ---- receive: the walk's acceptance clauses (rule 5) ---------------------------------------------------------------
 
 /// A 1-RTT packet's error inputs under the key phase `v` (`allowed_open_1rtt_err`'s): its own `rfc_open` error under
-/// the key `key_sel` picks (RFC 9000 §12.4, §17.3.1), whether our update is unacknowledged, and whether that key is the
-/// next phase's (RFC 9001 §6.2).
+/// the key `key_sel` picks (RFC 9000 §12.4, §17.3.1), whether our update is unacknowledged, whether that key is the
+/// next phase's (RFC 9001 §6.2), and whether its number is below one opened with older keys (§6.4).
 pub open spec fn open_1rtt_err_in(pkt: Seq<u8>, o: nat, v: SpecKeyPhase, largest: Option<u64>) -> (
     Option<u64>,
     bool,
     bool,
+    bool,
 ) {
-    let sel = key_sel(v, kp_bit(pkt, o, v.cur.rx.hp), kp_pn(pkt, o, v.cur.rx.hp, largest));
+    let pn = kp_pn(pkt, o, v.cur.rx.hp, largest);
+    let sel = key_sel(v, kp_bit(pkt, o, v.cur.rx.hp), pn);
     (
         match rfc_open(pkt, PacketKind::OneRtt, o, sel_keys(v, sel), largest) {
             Some((_, Err(e))) => Some(e),
@@ -1118,6 +1133,7 @@ pub open spec fn open_1rtt_err_in(pkt: Seq<u8>, o: nat, v: SpecKeyPhase, largest
         },
         v.unacked_update is Some,
         sel is Next,
+        kp_late(v, sel, pn),
     )
 }
 
@@ -1130,7 +1146,7 @@ pub open spec fn at_kp_err_in(
     keys: Seq<Option<SpecKeyPair>>,
     kp: Option<SpecKeyPhase>,
     largest: Seq<Option<u64>>,
-) -> (Option<u64>, bool, bool) {
+) -> (Option<u64>, bool, bool, bool) {
     let si = space_idx(kind);
     if kind is OneRtt && kp is Some {
         open_1rtt_err_in(pkt, o, kp->Some_0, largest[si])
@@ -1143,8 +1159,9 @@ pub open spec fn at_kp_err_in(
                 },
                 false,
                 false,
+                false,
             ),
-            None => (None, false, false),
+            None => (None, false, false, false),
         }
     }
 }
@@ -1155,9 +1172,9 @@ pub open spec fn unprotect_kp_err_in(
     keys: Seq<Option<SpecKeyPair>>,
     kp: Option<SpecKeyPhase>,
     largest: Seq<Option<u64>>,
-) -> (Option<u64>, bool, bool) {
+) -> (Option<u64>, bool, bool, bool) {
     if b.len() > MAX_UDP_PAYLOAD {
-        (None, false, false)
+        (None, false, false, false)
     } else {
         match rfc_header(b, LOCAL_CID_LEN as nat) {
             Some(SpecHeader::Long { ty, pn_offset, packet_end, .. }) => at_kp_err_in(
@@ -1173,7 +1190,7 @@ pub open spec fn unprotect_kp_err_in(
                 largest,
             ),
             Some(SpecHeader::Short { pn_offset, .. }) => at_kp_err_in(b, PacketKind::OneRtt, pn_offset, keys, kp, largest),
-            _ => (None, false, false),
+            _ => (None, false, false, false),
         }
     }
 }
@@ -1201,6 +1218,7 @@ pub proof fn lemma_at_kp_err(
             at_kp_err_in(pkt, kind, o, keys, kp, largest).0,
             at_kp_err_in(pkt, kind, o, keys, kp, largest).1,
             at_kp_err_in(pkt, kind, o, keys, kp, largest).2,
+            at_kp_err_in(pkt, kind, o, keys, kp, largest).3,
         ),
         // RFC 9001 §6: only 1-RTT keys are updated, so a long header's error is never judged with the key-update flags.
         !(kind is OneRtt) ==> !at_kp_err_in(pkt, kind, o, keys, kp, largest).1 && !at_kp_err_in(
@@ -1214,6 +1232,18 @@ pub proof fn lemma_at_kp_err(
 {
     hide(rfc_open);
     hide(kp_rx_next);
+    if let Some(k) = kp {
+        let si = space_idx(kind);
+        lemma_open_pn(pkt, kind, o, sel_keys(k, key_sel(k, kp_bit(pkt, o, k.cur.rx.hp), kp_pn(pkt, o, k.cur.rx.hp, largest[si]))),
+            largest[si]);
+    }
+}
+
+/// The number `rfc_open` gives is `kp_pn`'s.
+proof fn lemma_open_pn(pkt: Seq<u8>, kind: PacketKind, o: nat, k: SpecKeys, largest: Option<u64>)
+    ensures
+        rfc_open(pkt, kind, o, k, largest) matches Some((pn, _)) ==> pn == kp_pn(pkt, o, k.hp, largest),
+{
 }
 
 /// Every error `rfc_unprotect_kp` returns is accepted (`lemma_at_kp_err` on the front packet).
@@ -1233,6 +1263,7 @@ pub proof fn lemma_unprotect_kp_err(
             unprotect_kp_err_in(b, keys, kp, largest).0,
             unprotect_kp_err_in(b, keys, kp, largest).1,
             unprotect_kp_err_in(b, keys, kp, largest).2,
+            unprotect_kp_err_in(b, keys, kp, largest).3,
         ),
         rfc_header(b, LOCAL_CID_LEN as nat) matches Some(SpecHeader::Long { .. }) ==> !unprotect_kp_err_in(
             b,

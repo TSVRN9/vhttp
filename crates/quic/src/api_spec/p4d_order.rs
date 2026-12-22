@@ -16,7 +16,7 @@ verus! {
 
 /// `kp_history` of a key phase's state.
 pub open spec fn hist_ok(v: SpecKeyPhase) -> bool {
-    kp_history(v.phase, v.gen, v.prev_rx is Some, v.first_rx, v.rx, v.tx)
+    kp_history(v.phase, v.gen, v.prev_rx is Some, v.first_rx, (v.top, v.top_prev, v.top_older), v.rx, v.tx)
 }
 
 /// `sel` is what `key_sel` gives a packet numbered `pn`, for its Key Phase bit.
@@ -30,6 +30,94 @@ pub proof fn lemma_hist_init(cur: SpecKeyPair, next: SpecKeyPair)
         hist_ok(kp_init(cur, next)),
 {
     reveal(kp_history);
+    reveal(top_of);
+}
+
+/// One more packet opened: `top_of` for the phases before `g`.
+proof fn lemma_top_push(rx: Seq<(u64, nat)>, t: u64, g: int, pn: u64, h: nat)
+    requires
+        top_of(rx, t, g),
+    ensures
+        top_of(rx.push((pn, h)), if h < g { pn_max(t, pn) } else { t }, g),
+{
+    reveal(top_of);
+    let n = rx.push((pn, h));
+    assert(n[rx.len() as int] == (pn, h));
+    assert(forall|i: int| 0 <= i < rx.len() ==> n[i] == rx[i]);
+    if t > 0 {
+        let i = choose|i: int| 0 <= i < rx.len() && (#[trigger] rx[i]).1 < g && rx[i].0 == t;
+        assert(n[i] == rx[i]);
+    }
+}
+
+/// `top_of` for every phase, once no packet was opened in a later one.
+proof fn lemma_top_up(rx: Seq<(u64, nat)>, t: u64, g: int)
+    requires
+        top_of(rx, t, g),
+        forall|i: int| 0 <= i < rx.len() ==> (#[trigger] rx[i]).1 < g,
+    ensures
+        top_of(rx, t, g + 1),
+{
+    reveal(top_of);
+}
+
+/// `rx_ordered` with packet `pn` opened in phase `h`: numbered below no packet of an older phase, and above none of a newer.
+proof fn lemma_ordered_push(rx: Seq<(u64, nat)>, t: u64, pn: u64, h: nat)
+    requires
+        rx_ordered(rx),
+        top_of(rx, t, h as int),
+        t <= pn,
+        forall|i: int| 0 <= i < rx.len() && (#[trigger] rx[i]).0 < pn ==> rx[i].1 <= h,
+    ensures
+        rx_ordered(rx.push((pn, h))),
+{
+    reveal(top_of);
+    let n = rx.push((pn, h));
+    assert(n[rx.len() as int] == (pn, h));
+    assert(forall|i: int| 0 <= i < rx.len() ==> n[i] == rx[i]);
+}
+
+/// `lemma_hist_rx`'s order and its highest numbers: `g` the phase whose keys opened the packet, `n` the phase after it.
+#[verifier::spinoff_prover]
+proof fn lemma_hist_tops(v: SpecKeyPhase, sel: KeySel, pn: u64, g: nat, n: SpecKeyPhase)
+    requires
+        hist_ok(v),
+        sel_of(v, sel, pn),
+        !kp_late(v, sel, pn),
+        g == match sel {
+            KeySel::Cur => v.gen,
+            KeySel::Next => v.gen + 1,
+            KeySel::Prev => (v.gen - 1) as nat,
+        },
+        n.gen == if sel is Next { v.gen + 1 } else { v.gen },
+        n.rx == v.rx.push((pn, g)),
+        n.top == pn_max(v.top, pn),
+        n.top_prev == match sel {
+            KeySel::Cur => v.top_prev,
+            KeySel::Next => v.top,
+            KeySel::Prev => pn_max(v.top_prev, pn),
+        },
+        n.top_older == if sel is Next { v.top_prev } else { v.top_older },
+    ensures
+        rx_ordered(n.rx),
+        top_of(n.rx, n.top, n.gen as int + 1),
+        top_of(n.rx, n.top_prev, n.gen as int),
+        top_of(n.rx, n.top_older, n.gen - 1),
+{
+    reveal(kp_history);
+    let k = v.gen as int;
+    if sel is Next {
+        lemma_top_up(v.rx, v.top, k + 1);
+        lemma_top_push(v.rx, v.top, k + 2, pn, g);
+        lemma_top_push(v.rx, v.top, k + 1, pn, g);
+        lemma_top_push(v.rx, v.top_prev, k, pn, g);
+        lemma_ordered_push(v.rx, v.top, pn, g);
+    } else {
+        lemma_top_push(v.rx, v.top, k + 1, pn, g);
+        lemma_top_push(v.rx, v.top_prev, k, pn, g);
+        lemma_top_push(v.rx, v.top_older, k - 1, pn, g);
+        lemma_ordered_push(v.rx, if sel is Cur { v.top_prev } else { v.top_older }, pn, g);
+    }
 }
 
 /// A packet opened with the keys `key_sel` names for its number.
@@ -47,10 +135,17 @@ pub proof fn lemma_hist_rx(
     ensures
         hist_ok(kp_rx_next(v, r, nn, now, pto)),
 {
+    hide(rx_ordered);
     reveal(kp_history);
     let n = kp_rx_next(v, r, nn, now, pto);
     if let Some((pn, _, sel)) = r {
-        if n.rx != v.rx {
+        if !kp_refused(v, sel, pn) {
+            let g = match sel {
+                KeySel::Cur => v.gen,
+                KeySel::Next => v.gen + 1,
+                KeySel::Prev => (v.gen - 1) as nat,
+            };
+            lemma_hist_tops(v, sel, pn, g, n);
             let l = v.rx.len() as int;
             assert(n.rx[l] == n.rx.last() && n.rx.last().0 == pn);
             assert forall|i: int| 0 <= i < l implies n.rx[i] == v.rx[i] by {}
@@ -91,6 +186,7 @@ pub proof fn lemma_hist_rotate(v: SpecKeyPhase, nn: SpecKeyPair, now: u64, pto: 
 {
     reveal(kp_history);
     let n = rotated(v, nn, now, pto);
+    lemma_top_up(v.rx, v.top, v.gen as int + 1);
     assert forall|i: nat| i <= n.gen && !#[trigger] rx_held(n.gen, true, i) implies rx_after(n.rx, i) by {
         if rx_held(v.gen, v.prev_rx is Some, i) {
             let j = choose|j: int| 0 <= j < v.rx.len() && (#[trigger] v.rx[j]).1 == v.gen;
@@ -298,7 +394,8 @@ pub proof fn lemma_logged_push(log: Seq<SpecOutDatagram>, d: SpecOutDatagram, ke
 
 /// Non-vacuity: our own update (initiated once a packet of phase 0 was acknowledged), then a packet of the new phase numbered 5
 /// opened. The history holds, the previous keys are still held, and no selection tries packet 9 with them; packet 4 may be. A
-/// history in which packet 9 was opened with them is refused.
+/// history in which packet 9 was opened with them is refused. And packet 4 of phase 0 opened, the peer's update may not begin with
+/// packet 2, nor may packet 2 follow under the current keys once ours has (`kp_late`).
 pub proof fn lemma_kp_order_rejects(cur: SpecKeyPair, next: SpecKeyPair, nn: SpecKeyPair, p: SpecOutPacket)
     requires
         p.pn == 3,
@@ -313,6 +410,11 @@ pub proof fn lemma_kp_order_rejects(cur: SpecKeyPair, next: SpecKeyPair, nn: Spe
             &&& !sel_of(h3, KeySel::Prev, 9)
             &&& sel_of(h3, KeySel::Prev, 4)
             &&& !hist_ok(SpecKeyPhase { rx: h3.rx.push((9, 0)), ..h3 })
+            &&& ({
+                let k1 = kp_rx_next(h1, Some((4, Ok(Seq::empty()), KeySel::Cur)), nn, 0, 1);
+                &&& kp_refused(k1, KeySel::Next, 2) && !kp_refused(k1, KeySel::Next, 5)
+                &&& kp_refused(rotated(k1, nn, 0, 1), KeySel::Cur, 2) && !kp_refused(rotated(k1, nn, 0, 1), KeySel::Cur, 5)
+            })
         }),
 {
     let h0 = kp_init(cur, next);

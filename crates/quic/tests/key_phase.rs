@@ -1,6 +1,7 @@
 //! dq-kp-dropped-trigger: RFC 9001 §6.1, §6.2. A peer may update its keys again once any packet of the current phase is
 //! acknowledged, so the packet that began the phase need not be the one: the connection may have dropped it.
 //! The proof is `kp_tx_step` (`acks_from`); this is the peer's two updates, run.
+//! And §6.4: packets whose numbers are not in their keys' order are KEY_UPDATE_ERROR whichever came first (`kp_late`).
 mod common;
 
 use byteq::capvec::CapVec;
@@ -85,4 +86,33 @@ fn an_ack_of_the_phase_before_does_not() {
     let mut k = updated();
     ack(&mut k, 1);
     assert_eq!(open(&mut k, 2, 7), Some(KEY_UPDATE_ERROR));
+}
+
+#[test]
+fn an_update_below_a_packet_of_the_phase_before_is_refused() {
+    let mut k = KeyPhase::new(phase(0), phase(1));
+    assert_eq!(open(&mut k, 0, 20), None);
+    assert_eq!(open(&mut k, 1, 10), Some(KEY_UPDATE_ERROR));
+    assert!(!k.phase());
+}
+
+#[test]
+fn a_current_packet_below_a_delayed_old_one_is_refused() {
+    let mut k = updated();
+    // packet 4 of phase 0, late, and then packet 3 of phase 1
+    assert_eq!(open(&mut k, 0, 4), None);
+    assert_eq!(open(&mut k, 1, 6), None);
+    assert_eq!(open(&mut k, 1, 3), Some(KEY_UPDATE_ERROR));
+}
+
+#[test]
+fn an_old_packet_below_an_older_one_is_refused() {
+    let mut k = KeyPhase::new(phase(0), phase(1));
+    assert_eq!(open(&mut k, 0, 4), None);
+    assert_eq!(open(&mut k, 1, 6), None);
+    ack(&mut k, 6);
+    assert_eq!(open(&mut k, 2, 9), None);
+    // phase 1's keys are the previous ones now: 7 is between, 3 is below phase 0's packet 4
+    assert_eq!(open(&mut k, 1, 7), None);
+    assert_eq!(open(&mut k, 1, 3), Some(KEY_UPDATE_ERROR));
 }

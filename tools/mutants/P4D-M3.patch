@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/protect_kp.rs b/crates/quic/src/protect_kp.rs
-index 66ba7e87..bded33a1 100644
+index 3bdec0c5b..bd517eab8 100644
 --- a/crates/quic/src/protect_kp.rs
 +++ b/crates/quic/src/protect_kp.rs
-@@ -441,7 +441,7 @@ pub fn open_datagram_kp_b(
+@@ -451,7 +451,7 @@ pub fn open_datagram_kp_b(
          let w = open_from_kp(d@, 0, kd, kv0, f0, lv, nn@, now, pto);
          assert(plains_view(packets@) + w.0 =~= w.0);
      }

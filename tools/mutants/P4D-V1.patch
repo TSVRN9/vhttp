@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/api_spec/p4d.rs b/crates/quic/src/api_spec/p4d.rs
-index 2e820b30a..3b3bb771d 100644
+index b155f3fa7..44f76dd28 100644
 --- a/crates/quic/src/api_spec/p4d.rs
 +++ b/crates/quic/src/api_spec/p4d.rs
-@@ -243,8 +243,7 @@ pub open spec fn rfc_open_1rtt(pkt: Seq<u8>, o: nat, v: SpecKeyPhase, largest: O
+@@ -295,8 +295,7 @@ pub open spec fn rfc_open_1rtt(pkt: Seq<u8>, o: nat, v: SpecKeyPhase, largest: O
  //# KEY_UPDATE_ERROR.
  /// `KEY_UPDATE_ERROR`'s acceptance clause (rule 5): only a second peer update before ours acknowledged the first.
  pub open spec fn allowed_key_update_err(unacked: bool, next: bool) -> bool {

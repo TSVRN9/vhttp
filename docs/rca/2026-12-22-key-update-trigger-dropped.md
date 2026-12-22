@@ -16,7 +16,8 @@
   our own updates (`may_initiate`: `acked >= first_tx`), seen from the other side. The ACK's ranges need no walk any more.
 - **Peers**: ngtcp2 (ngtcp2-sys 0.3.0, `conn_handle_unconfirmed_key_update_from_remote`) has this rule: the largest acknowledged number
   against the lowest of the new keys. quinn-proto 0.11.9 and quiche 0.24.0 clear the flag on any packet sent, with or without an
-  ACK. That never closes on a conforming peer either, and misses updates the RFC lets one refuse; ours misses none that §6.1 forbids.
+  ACK. That never closes on a conforming peer either, and misses updates the RFC lets one refuse. Ours takes our ACK as received once sent, as
+  §6.2 does ("before it has sent"): a peer that updates again when that ACK was lost breaks §6.1 and is not refused.
 - **Catch**: proof, both ways. `KeyPhaseApi::seal_1rtt` ensures `kp_tx_step` exactly, so a test narrower than `acks_from` fails; and it
   ensures that §6.2's own acknowledgment clears the flag, from `kp_inv`'s new clause (the packet that began the phase is not
   below `first_rx`), so the rule cannot become laxer about closing than the RFC's sentence.

@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/key_phase.rs b/crates/quic/src/key_phase.rs
-index 342816011..f3dd3d0f4 100644
+index 3ca5d3875..6851313ce 100644
 --- a/crates/quic/src/key_phase.rs
 +++ b/crates/quic/src/key_phase.rs
-@@ -594,7 +594,7 @@ impl KeyPhaseApi for KeyPhase {
+@@ -624,7 +624,7 @@ impl KeyPhaseApi for KeyPhase {
      }
  
      fn on_timeout(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) {

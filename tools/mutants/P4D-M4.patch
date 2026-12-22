@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/protect_kp.rs b/crates/quic/src/protect_kp.rs
-index 1a06492bd..3d1411681 100644
+index 3bdec0c5b..ceadd7c0c 100644
 --- a/crates/quic/src/protect_kp.rs
 +++ b/crates/quic/src/protect_kp.rs
-@@ -871,7 +871,7 @@ fn protect_some_kp(
+@@ -888,7 +888,7 @@ fn protect_some_kp(
      let c = count_1rtt_b(d, Tracked(bud));
      let s = k.sent();
      assert(kd[0] == keys@[0].deep_view());

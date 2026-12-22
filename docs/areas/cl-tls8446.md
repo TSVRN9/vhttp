@@ -47,6 +47,9 @@ no alert, no unread byte and the whole flight). `theorem_run_rfc8446` states cla
 | 7 | every server MUST of RFC 8446, and of RFC 9001 §4 and §8 for TLS: follows from the statement, or why it does not bind | done (`docs/rfc8446-server.md`) |
 | 8 | next to it: the peer's second key update is refused only while no packet of the phase is acknowledged (RFC 9001 §6.2); RCA | done (`acks_from`) |
 | 9 | next to it: over the connection's life, higher packet numbers go with the same or newer keys, each phase's of TLS's secrets (RFC 9001 §5.5, §6.1, §6.4) | done (`v_keys_ordered`) |
+| 10 | next to it: completing the handshake resets the PTO and loss timers (RFC 9002 §6.2.2) | done (`rec_completed`) |
+| 11 | next to it: a key phase's receive keys are chosen without a branch on the packet (RFC 9001 §6.3), and the choice is charged | done (`open_sel_ct`) |
+| 12 | next to it: a packet out of the keys' order is KEY_UPDATE_ERROR whichever of the two came first (RFC 9001 §6.4) | done (`kp_late`) |
 
 ## Decisions
 
