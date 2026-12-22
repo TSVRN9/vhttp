@@ -7,8 +7,10 @@ use vstd::prelude::*;
 use super::cost::*;
 use super::inv::*;
 use super::*;
+use crate::api_spec::qs_held::*;
 use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_view::*;
+use crate::glue::TlsCall;
 use crate::keys::{next_keys, next_secret};
 #[cfg(verus_keep_ghost)]
 use crate::keys::{x_next_secret, x_packet_keys};
@@ -55,6 +57,8 @@ pub open spec fn kp_ok(v: SpecQuicServer) -> bool {
         v.sec->Some_0,
         k.cur,
     )
+    &&& held_ok(v.log, v.keys, v.tls.cfg, v.tls.tp)
+    &&& v.v_conn_spec().v_phase_spec() is Open && v.kp is None ==> !installed(v.log, Level::OneRtt)
 }
 
 /// What a connection keeps of the key phase between two calls, and AEAD_LIMIT_REACHED's converse.
@@ -72,22 +76,45 @@ pub open spec fn kp_step(o: SpecQuicServer, n: SpecQuicServer) -> bool {
         &&& !(o.v_conn_spec().v_phase_spec() is Open) ==> !(n.v_conn_spec().v_phase_spec() is Open)
         &&& o.kp is Some ==> (n.kp == o.kp && n.sec == o.sec && n.keys[2] == o.keys[2]) || (n.kp is None && !(
         n.v_conn_spec().v_phase_spec() is Open))
+        &&& log_ext(o.log, n.log)
         &&& o.kp is None ==> n.kp is None || n.kp == Some(kp_at_install(n.keys[2]->Some_0, n.sec->Some_0))
+            && !installed(o.log, Level::OneRtt) && one_rtt_from(n.log, n.keys[2]->Some_0, n.sec->Some_0)
         &&& o.kp is None && !(o.v_conn_spec().v_phase_spec() is Open) ==> n.kp is None
     }
 }
 
-/// A step that leaves the 1-RTT slot, the key phase, its secrets and the count.
+/// A step that leaves the 1-RTT slot, the key phase, its secrets, the count, TLS and its log; the Handshake keys may go.
 pub proof fn lemma_kp_same(o: SpecQuicServer, n: SpecQuicServer)
     requires
         n.kp == o.kp,
         n.sec == o.sec,
         n.keys[2] == o.keys[2],
         n.failed_lh == o.failed_lh,
+        n.log == o.log,
+        n.tls.cfg == o.tls.cfg,
+        n.tls.tp == o.tls.tp,
+        n.keys[1] == o.keys[1] || n.keys[1] is None,
         !(o.v_conn_spec().v_phase_spec() is Open) ==> !(n.v_conn_spec().v_phase_spec() is Open),
     ensures
         kp_step(o, n),
 {
+    lemma_ext_refl(o.log);
+    if kp_ok(o) {
+        lemma_held_forget(o.log, o.keys, n.keys, o.tls.cfg, o.tls.tp);
+    }
+}
+
+/// An entry of the log that installs nothing, and nothing else of the glue but TLS's handshake.
+pub proof fn lemma_kp_logged(o: SpecQuicServer, n: SpecQuicServer, e: TlsCall)
+    requires
+        !(e is Installed),
+        n == (SpecQuicServer { log: o.log.push(e), tls: n.tls, ..o }),
+        n.tls.cfg == o.tls.cfg,
+        n.tls.tp == o.tls.tp,
+    ensures
+        kp_step(o, n),
+{
+    lemma_other_kept(o.log, e, o.keys, o.tls.cfg, o.tls.tp);
 }
 
 pub proof fn lemma_kp_step_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer)
@@ -97,6 +124,30 @@ pub proof fn lemma_kp_step_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQu
     ensures
         kp_step(a, c),
 {
+    if kp_ok(a) {
+        lemma_ext_trans(a.log, b.log, c.log);
+        if installed(a.log, Level::OneRtt) {
+            lemma_ext_installed(a.log, b.log, Level::OneRtt);
+        }
+        if a.kp is None && b.kp is Some && c.kp is Some {
+            lemma_ext_from(b.log, c.log, b.keys[2]->Some_0, b.sec->Some_0);
+        }
+    }
+}
+
+/// Without an install, no 1-RTT key phase.
+pub proof fn lemma_no_phase(v: SpecQuicServer)
+    requires
+        !installed(v.log, Level::OneRtt),
+    ensures
+        kp_ok(v) ==> v.kp is None,
+{
+    if kp_ok(v) && v.kp is Some {
+        reveal(held_ok);
+        reveal(installed);
+        let i = choose|i: int| #[trigger] installs(v.log, i, Level::OneRtt) && v.keys[2]->Some_0 == entry_keys(v.log[i]);
+        assert(installs(v.log, i, Level::OneRtt));
+    }
 }
 
 /// `kp_step` is `qs_kp_glue`.
@@ -251,6 +302,9 @@ pub proof fn lemma_receive_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKe
         h3s_step_receive_kp(s0.h3s, s0.keys, s0.kp, s0.failed_lh, nn, d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
         s1.keys == s0.keys,
         s1.sec == sec_after(s0.kp, s1.kp, s0.sec),
+        s1.log == s0.log,
+        s1.tls == s0.tls,
+        !(s0.v_conn_spec().v_phase_spec() is Open) ==> !(s1.v_conn_spec().v_phase_spec() is Open),
     ensures
         kp_ok(s1),
 {
@@ -270,6 +324,9 @@ pub proof fn lemma_refeed_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKey
         h3s_step_refeed_kp(s0.h3s, s0.keys, s0.kp, s0.failed_lh, nn, d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
         s1.keys == s0.keys,
         s1.sec == sec_after(s0.kp, s1.kp, s0.sec),
+        s1.log == s0.log,
+        s1.tls == s0.tls,
+        !(s0.v_conn_spec().v_phase_spec() is Open) ==> !(s1.v_conn_spec().v_phase_spec() is Open),
     ensures
         kp_ok(s1),
 {
@@ -430,6 +487,9 @@ pub proof fn lemma_moved_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyP
         s1.kp matches Some(k) ==> kp_inv(k),
         s1.keys == s0.keys,
         s1.sec == sec_after(s0.kp, s1.kp, s0.sec),
+        s1.log == s0.log,
+        s1.tls == s0.tls,
+        !(s0.v_conn_spec().v_phase_spec() is Open) ==> !(s1.v_conn_spec().v_phase_spec() is Open),
     ensures
         kp_ok(s1),
 {

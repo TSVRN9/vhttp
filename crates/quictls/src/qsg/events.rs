@@ -4,6 +4,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_held::*;
 use crate::api_spec::qs_kp::*;
 #[allow(unused_imports)]
 use quic::api::p4d::H3sKpApi;
@@ -164,6 +166,8 @@ pub open spec fn no_done_before(dv: Seq<SpecTlsEvent>, i: int) -> bool {
 /// call that left the ClientHello phases while the peer's parameters were unknown, within a TLS extension's 0xffff
 /// bytes (`tls_params_fit`, G11).
 pub open spec fn events_ok(s: SpecQuicServer, dv: Seq<SpecTlsEvent>) -> bool {
+    // `theorem_secrets_once`: the connection's first secrets, once per level.
+    &&& secrets_new(s.log, s.tls, dv)
     &&& tls_params_fit(dv)
     &&& forall|k: int| 0 <= k < dv.len() ==> !spec_send_level(#[trigger] dv[k], Level::OneRtt)
     &&& forall|k: int|
@@ -205,9 +209,11 @@ pub open spec fn apply_inv(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTls
         level: v.level,
         init_end: v.init_end,
         init_rx: v.init_rx,
+        log: v.log,
         ..s
     })
     &&& kp_step(s, v)
+    &&& batch_installs(s.log, v.log, dv, i)
     &&& c.v_phase_spec() is Open
     &&& v_fed_kept(c, o)
     &&& c.v_out_log() == o.v_out_log()
@@ -234,6 +240,7 @@ pub open spec fn apply_stop(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTl
         level: v.level,
         init_end: v.init_end,
         init_rx: v.init_rx,
+        log: v.log,
         ..s
     })
     &&& kp_step(s, v)
@@ -420,6 +427,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             0 <= i < dv.len(),
             dv[i] == (SpecTlsEvent::Secrets { level: l, client: client@, server: server@ }),
+            events_ok(s, dv),
             apply_inv(s, old(self).view(), dv, i),
             old(b).n() >= u_ev(),
         ensures
@@ -440,11 +448,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 assert(spec_secrets_level(dv[i], Level::Handshake));
                 assert(v_spec_key_events(dv).0);
             }
+            lemma_batch_secret(s.log, v0.log, s.tls, dv, i);
         }
         self.on_secrets(l, client, server, Tracked(b));
         proof {
             reveal(apply_inv);
             lemma_kp_step_trans(s, v0, self.view());
+            assert(spec_secrets_level(dv[i], l));
+            lemma_batch_installs(s.log, v0.log, self.view().log, dv, i);
             lemma_sent_other(self.view().h3s.conn, v0.h3s.conn, s.h3s.conn, dv, i);
             lemma_done_before(dv, i);
             assert(no_pp_before(dv, i + 1) == no_pp_before(dv, i)) by {
@@ -694,6 +705,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             reveal(apply_inv);
             lemma_sent_none(s1.h3s.conn, dv);
             assert(no_done_before(dv, 0));
+            assert(batch_installs(s1.log, s1.log, dv, 0)) by {
+                reveal(batch_installs);
+            }
+            lemma_kp_same(s1, s1);
             assert(apply_inv(s1, s1, dv, 0));
             lemma_send_le(dv, 0);
         }
@@ -712,6 +727,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 apply_inv(s1, self.view(), dv, i as int),
                 conn_cids_by(s0.h3s.conn, self.view().h3s.conn, qs_rand_cids(qs_rand(*r))),
                 s1 == (SpecQuicServer { log: s1.log, ..s0 }),
+                kp_step(s0, s1),
                 s0 == old(self).view(),
                 b0 == old(b).n(),
                 b0 >= x_apply(ev@.len(), tls_send_bytes(dv)),
@@ -736,6 +752,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     let code = self.view().h3s.conn.v_close_spec().unwrap().1;
                     assert(allowed_qs_apply_err(s1, dv, code) == allowed_qs_apply_err(s0, dv, code));
                     assert(s1.h3s == s0.h3s);
+                    lemma_kp_step_trans(s0, s1, self.view());
                 }
                 return false;
             }
@@ -745,6 +762,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             lemma_batch_end(s1, self.view(), dv);
             reveal(apply_inv);
+            lemma_kp_step_trans(s0, s1, self.view());
             assert(s1.h3s == s0.h3s);
             assert(dv.take(i as int) =~= dv);
         }

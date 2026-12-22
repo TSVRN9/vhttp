@@ -9,6 +9,7 @@
 use vstd::prelude::*;
 
 use super::qs_ensures::*;
+use super::qs_held::*;
 use super::qs_step::*;
 use super::qs_view::*;
 use crate::keys::*;
@@ -53,8 +54,7 @@ pub open spec fn sec_next(s: (Seq<u8>, Seq<u8>)) -> (Seq<u8>, Seq<u8>) {
 }
 
 /// The key phase at the 1-RTT keys' install: phase 0 under `k`, the next phase from `s`, the secrets TLS gave `k`
-/// one phase on (`s == sec_next((client, server))`; that `client`/`server` are TLS's 1-RTT secrets is the glue's
-/// transcript relation, named gap QT-*, as for `k` itself).
+/// one phase on (`s == sec_next((client, server))`; that `client`/`server` are TLS's 1-RTT secrets is `one_rtt_from`).
 pub open spec fn kp_at_install(k: SpecKeyPair, s: (Seq<u8>, Seq<u8>)) -> SpecKeyPhase {
     kp_init(k, keys_of_sec(s, k))
 }
@@ -111,17 +111,23 @@ pub open spec fn qs_kp_inv(v: SpecQuicServer) -> bool {
     // §6.6: an open connection is within the integrity limit, and its keys within the confidentiality limit
     &&& v.h3s.conn.v_phase_spec() is Open ==> !rx_over(v.kp, v.failed_lh)
     &&& v.kp matches Some(k) ==> k.sent < conf_limit()
+    // the keys held are those of the secrets TLS gave, each level's installed once
+    &&& held_ok(v.log, v.keys, v.tls.cfg, v.tls.tp)
+    // an open connection keeps the 1-RTT keys it was given
+    &&& v.h3s.conn.v_phase_spec() is Open && v.kp is None ==> !installed(v.log, Level::OneRtt)
 }
 
 /// A step that opens and seals nothing (TLS's step, a CRYPTO feed, `settle`): the count kept; the key phase kept but
-/// forgotten with the 1-RTT keys, or installed with them.
+/// forgotten with the 1-RTT keys, or installed with them: only for the connection's first 1-RTT secrets, and from those.
 pub open spec fn qs_kp_glue(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     &&& new.failed_lh == old.failed_lh
+    &&& log_ext(old.log, new.log)
     &&& if old.kp is Some {
         new.kp == kp_synced(new.keys, old.kp) && new.sec == sec_synced(new.keys, old.sec)
     } else {
         ||| new.kp is None && new.sec is None
         ||| new.keys[2] is Some && new.sec is Some && new.kp == Some(kp_at_install(new.keys[2]->Some_0, new.sec->Some_0))
+            && !installed(old.log, Level::OneRtt) && one_rtt_from(new.log, new.keys[2]->Some_0, new.sec->Some_0)
     }
 }
 

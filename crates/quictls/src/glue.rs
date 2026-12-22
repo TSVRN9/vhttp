@@ -29,6 +29,8 @@ pub enum TlsCall {
     Fed { level: Level, current: Level },
     /// Keys above `lower` were installed with `unread` bytes left at `lower`.
     KeyChange { lower: Level, unread: nat },
+    /// TLS's traffic secrets of `level`: its packet keys were installed from them.
+    Installed { level: Level, client: Seq<u8>, server: Seq<u8> },
 }
 
 /// The most CRYPTO bytes one `feed` hands TLS: at least a UDP payload, so a datagram's own bytes always fit.

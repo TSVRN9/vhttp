@@ -4,6 +4,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_held::*;
 use crate::api_spec::qs_kp::*;
 #[allow(unused_imports)]
 use quic::api::p4d::{H3sKpApi};
@@ -169,6 +171,8 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
         qsg_core_ok(v),
 {
     reveal(qsg_log_ok);
+    reveal(fresh_ok);
+    reveal(installed);
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);

@@ -11,6 +11,8 @@ use super::kp::*;
 
 use super::inv::*;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_held::*;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_kp::{kp_synced, sec_synced};
 use super::*;
 use byteq::budget::Budget;
@@ -86,6 +88,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(k0[1] == old(self).keys@[1].deep_view());
             assert(k0[2] == old(self).keys@[2].deep_view());
             assert(k1[2] is None <==> self.keys@[2] is None);
+            let v0 = old(self).view();
+            lemma_ext_refl(v0.log);
+            if kp_ok(v0) {
+                lemma_held_forget(v0.log, k0, k1, v0.tls.cfg, v0.tls.tp);
+            }
         }
     }
 }

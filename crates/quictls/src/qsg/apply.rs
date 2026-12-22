@@ -5,6 +5,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_held::*;
 use crate::api_spec::qs_kp::*;
 #[allow(unused_imports)]
 use quic::api_spec::p4d::*;
@@ -354,6 +356,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ) <= old(self).view().h3s.conn.v_crypto_base_spec(PacketKind::Initial)
                 && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= old(self).view().fed_i,
             old(self).view().h3s.conn.v_phase_spec() is Open,
+            // `theorem_secrets_once`: level `l`'s first secrets.
+            spec_rank(old(self).view().tls.hs.phase) <= 1,
+            !installed(old(self).view().log, l),
+            !(l is Initial),
+            secrets_of_flight(old(self).view().tls.cfg, old(self).view().tls.tp, l, client@, server@),
             old(b).n() >= k_h3s() + 2 * x_packet_keys() + x_kp_keys(),
         ensures
             kp_step(old(self).view(), final(self).view()),
@@ -368,9 +375,15 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 level: final(self).view().level,
                 init_end: final(self).view().init_end,
                 init_rx: final(self).view().init_rx,
+                log: final(self).view().log,
                 ..old(self).view()
             }),
             qsg_batch_ok(final(self).view()),
+            final(self).view().log == old(self).view().log.push(
+                TlsCall::Installed { level: l, client: client@, server: server@ },
+            ),
+            forall|m: Level| #[trigger] installed(final(self).view().log, m) ==> m == l || installed(
+                old(self).view().log, m),
             !(l is Handshake) ==> final(self).view().level == old(self).view().level,
             l is Handshake ==> final(self).view().level is Handshake,
             !(l is OneRtt) ==> final(self).view().keys[2] == old(self).view().keys[2],
@@ -382,6 +395,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_cost_floor(self.s.mem_len(), 0, 0);
         }
         let kp = key_pair_b(client, server, Tracked(b));
+        self.log = Ghost(self.log@.push(TlsCall::Installed { level: l, client: client@, server: server@ }));
+        proof {
+            lemma_log_installed(v0.log, l, client@, server@);
+            reveal(fresh_ok);
+        }
         match l {
             Level::Initial => self.keys[0] = Some(kp),
             Level::Handshake => {
@@ -402,8 +420,20 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
             assert(v0.keys[2] == old(self).keys@[2].deep_view());
+            assert(self.keys.deep_view()[1] == self.keys@[1].deep_view());
+            assert(v0.keys[1] == old(self).keys@[1].deep_view());
             let v = self.view();
+            let e = TlsCall::Installed { level: l, client: client@, server: server@ };
+            lemma_log_installed(v0.log, l, client@, server@);
+            reveal(fresh_ok);
+            let kg = v0.keys.update(if l is OneRtt { 2 } else { 1 }, Some(entry_keys(e)));
+            lemma_install(v0.log, v0.keys, l, client@, server@, kg, v0.tls.cfg, v0.tls.tp);
+            // No key phase before the install (`kp_ok`).
+            if l is OneRtt {
+                lemma_no_phase(v0);
+            }
             if kp_ok(v0) {
+                lemma_held_forget(v.log, kg, v.keys, v0.tls.cfg, v0.tls.tp);
                 if l is OneRtt && v0.kp is None {
                     assert(v.kp == Some(kp_at_install(v.keys[2]->Some_0, v.sec->Some_0)));
                 }

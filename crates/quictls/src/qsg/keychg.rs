@@ -3,6 +3,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_held::*;
 use crate::api_spec::qs_kp::*;
 #[allow(unused_imports)]
 use quic::api::p4d::H3sKpApi;
@@ -190,6 +192,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_batch_ok(final(self).view()),
             ok ==> final(self).s == old(self).s,
             !ok ==> final(self).view().log == old(self).view().log,
+            // Nothing is installed yet, whatever the batch gives.
+            kp_step(old(self).view(), final(self).view()),
+            forall|t: SpecTls, dv: Seq<SpecTlsEvent>| #[trigger]
+                secrets_new(old(self).view().log, t, dv) ==> secrets_new(final(self).view().log, t, dv),
             ok && (v_spec_key_events(tls_events(ev@)).0 || v_spec_key_events(tls_events(ev@)).1) ==> !v_tls_unconsumed(
                 old(self).view(),
                 Level::Initial,
@@ -213,26 +219,47 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let (to_hs, done) = key_events(ev);
         if (to_hs || done) && self.unconsumed(Level::Initial, PacketKind::Initial, Tracked(b)) {
             self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
+            proof {
+                lemma_kp_same(v0, self.view());
+            }
             return false;
         }
         if done && self.unconsumed(Level::Handshake, PacketKind::Handshake, Tracked(b)) {
             self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
+            proof {
+                lemma_kp_same(v0, self.view());
+            }
             return false;
         }
         proof {
             lemma_kept_refl(v0.h3s.conn);
+            lemma_kp_same(v0, v0);
         }
         if to_hs || done {
             proof {
                 lemma_log_key_change(self.log@, Level::Initial);
             }
+            let ghost va = self.view();
             self.log = Ghost(self.log@.push(TlsCall::KeyChange { lower: Level::Initial, unread: 0 }));
+            proof {
+                let e = TlsCall::KeyChange { lower: Level::Initial, unread: 0 };
+                lemma_kp_logged(va, self.view(), e);
+                lemma_other_kept(va.log, e, va.keys, va.tls.cfg, va.tls.tp);
+                lemma_kp_step_trans(v0, va, self.view());
+            }
         }
         if done {
             proof {
                 lemma_log_key_change(self.log@, Level::Handshake);
             }
+            let ghost va = self.view();
             self.log = Ghost(self.log@.push(TlsCall::KeyChange { lower: Level::Handshake, unread: 0 }));
+            proof {
+                let e = TlsCall::KeyChange { lower: Level::Handshake, unread: 0 };
+                lemma_kp_logged(va, self.view(), e);
+                lemma_other_kept(va.log, e, va.keys, va.tls.cfg, va.tls.tp);
+                lemma_kp_step_trans(v0, va, self.view());
+            }
         }
         true
     }
