@@ -31,6 +31,8 @@ use quic::route::ConnId;
 use quictls::api_spec::qs_step::{pump_step, timeout_step};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::wake::*;
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::SpecQuicServer;
 
@@ -146,6 +148,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             self.view().slots.dom().finite(),
             self.mem_len() == slots_mem(self.view().slots) + self.tables_mem(),
             self.tables_mem() <= mem_tables(),
+            // cat-C9: every slot's timer is its connection's next timeout
+            timers_armed(self.view()),
     ;
 
     /// Builds the configuration from the operator's bytes (§9.2's `boot`; the loader clause is `loader::load::config_of`'s,
@@ -221,6 +225,12 @@ pub trait Units<'a>: Sized + private::Sealed {
             tail_ok(r, final(self).view()),
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
+            // aud-F14: the due slot's timers are then later than `now` (or the unit is deferred)
+            now < u64::MAX ==> timer_ran(old(self).view(), now, r.0, final(self).view()) || starved(
+                old(rnd)@,
+                old(self).view().route,
+                None,
+            ),
             old(b).n() - final(b).n() <= x_timer(old(self).size()),
     ;
 
@@ -256,6 +266,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             sent_ok(old(self).view(), slot, now, final(self).view()),
             admitted_ok(old(self).view(), final(self).view()),
             unit_frame(old(self).view(), final(self).view(), Some(slot)),
+            sent_later(old(self).view(), slot, now, final(self).view()),
             old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).view(), final(self).view()), old(self).size()),
     ;
 
@@ -308,7 +319,7 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
                 backlog: seq![c],
                 ..s0
             };
-            &&& units_inv(s0) && booted(s0)
+            &&& units_inv(s0) && booted(s0) && timers_armed(s0)
             &&& observable(e, s0.last_now) && observe_ok(s0, e, s1) && units_inv(s1)
             &&& drawn_pool(rnd, rnd)
             &&& dispatch_ok(s0, Seq::empty(), from, 0, rand_of(rnd), s2) && admitted_ok(s0, s2) && unit_frame(

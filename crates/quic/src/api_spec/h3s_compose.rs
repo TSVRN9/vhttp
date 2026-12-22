@@ -131,6 +131,8 @@ pub open spec fn h3s_step_send_response(
         ==> h3s_cancel_conn(old.conn, new.conn, id)
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
+    // aud-F14: no timer moves to a time `on_timeout` has passed (`shell::wake`).
+    &&& new.conn.v_keeps_later(old.conn)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1

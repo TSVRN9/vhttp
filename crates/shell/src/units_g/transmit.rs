@@ -28,6 +28,10 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::transmit_step;
 #[cfg(verus_keep_ghost)]
+use crate::wake::{armed, lemma_transmit_later, sent_later};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::next_timeout_ok;
+#[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 
 verus! {
@@ -195,6 +199,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             sent_ok(old(self).v@, slot, now, final(self).v@),
             admitted_ok(old(self).v@, final(self).v@),
             unit_frame(old(self).v@, final(self).v@, Some(slot)),
+            sent_later(old(self).v@, slot, now, final(self).v@),
             old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).v@, final(self).v@), old(self).v@.size),
     {
         let ghost a = *self;
@@ -286,6 +291,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             S::cid_clean(final(g).q.view()) == S::cid_clean(s0.q),
             no_adds(qlog(final(g).q.view())),
             r.0 + (if r.1 { 1int } else { 0int }) <= MAX_POLLS,
+            // aud-F14: the timers later than `now` stay so, and a loop that ended leaves the ACK timers later too.
+            now < u64::MAX && s0.q.v_conn_spec().v_timers_later(now) ==> final(g).q.view().v_conn_spec().v_timers_later(now),
+            r.0 < MAX_POLLS ==> final(g).q.view().v_conn_spec().v_acks_later(now),
             r.2@.len() == r.0 + 2 && r.3@.len() == r.0,
             r.2@[0] == s0.q && r.2@.last() == final(g).q.view(),
             r.2@[r.0 + 1] == r.2@[r.0 as int] || transmit_step(r.2@[r.0 as int], now, r.2@[r.0 + 1], None, Seq::empty()),
@@ -314,6 +322,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 S::cid_routed(g.q.view()) == S::cid_routed(s0.q),
                 S::cid_clean(g.q.view()) == S::cid_clean(s0.q),
                 no_adds(qlog(g.q.view())),
+                now < u64::MAX && s0.q.v_conn_spec().v_timers_later(now) ==> g.q.view().v_conn_spec().v_timers_later(now),
+                done ==> g.q.view().v_conn_spec().v_acks_later(now),
                 k <= MAX_POLLS,
                 chain.len() == k + 1,
                 paths.len() == k,
@@ -342,6 +352,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 S::lemma_issues(a1, g.q.view(), arbitrary(), arbitrary(), now, arbitrary(), arbitrary(), arbitrary(),
                     arbitrary(), arbitrary(), p, out@);
                 lemma_tx(a1, now, g.q.view(), p, out@);
+                lemma_transmit_later(a1, now, g.q.view(), p, out@);
             }
             match p {
                 None => {
@@ -430,6 +441,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             k <= MAX_POLLS,
             self.v@.hist.take(a.v@.hist.len() as int) == a.v@.hist,
             self.timers.wf() && self.timers.cap() == MAX_CONNS,
+            next_timeout_ok(chain.last().v_conn_spec(), idx_of(self.timers.view(), slot as u32)),
             forall|s: u32|
                 s != slot as u32 ==> (#[trigger] self.timers.view().contains_key(s) <==> a.timers.view().contains_key(s)),
             forall|s: u32|
@@ -480,6 +492,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         assert(self.free_ok());
         assert(self.tables_ok());
         lemma_routes_q::<S>(v0, slot, w);
+        assert(armed(w, slot));
         Self::lemma_inv_after(a, *self, slot, x);
     }
 }
