@@ -1880,6 +1880,8 @@ fn load_back(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: 
         },
         r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
 {
+    hide(c_load);
+    hide(cfg_cand);
     let ghost sa = argv@.map_values(|v: Vec<u8>| v@);
     let ghost sf = files@.map_values(|v: Vec<u8>| v@);
     let ghost mut work: nat = w0 + w2;
@@ -1985,29 +1987,6 @@ proof fn lemma_first_len(chain: Seq<Seq<u8>>)
     }
 }
 
-/// A refused key is not used: its secret parts are wiped (tr-43).
-fn key_drop(mut key: SigningKey) -> (w: Ghost<nat>)
-    ensures
-        w@ <= key.octets(),
-{
-    let Ghost(wz) = match &mut key {
-        SigningKey::EcdsaP256(d) => {
-            wipe32(d);
-            Ghost(0)
-        },
-        SigningKey::Rsa(k) => {
-            let mut d = Octets::zeroed(0);
-            core::mem::swap(&mut k.d, &mut d);
-            let mut d = d.into_vec();
-            let w = forget(&mut d);
-            assert(d@ == zeroed(d@.len()));
-            w
-        },
-    };
-    assert(key matches SigningKey::EcdsaP256(d) ==> d@ == zeroed(32));
-    Ghost(wz)
-}
-
 /// The configuration of the one chain `load` read (split from `load_end` for the rlimit).
 fn build_one(cc: CertChain) -> (r: (Option<ServerConfig>, Ghost<nat>))
     requires
@@ -2096,7 +2075,23 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
     }
     let cs = match cs_r {
         Err(e) => {
-            let Ghost(wz) = key_drop(key);
+            // a refused key is not used: its secret parts are wiped (tr-43)
+            let mut key = key;
+            let Ghost(wz) = match &mut key {
+                SigningKey::EcdsaP256(d) => {
+                    wipe32(d);
+                    Ghost(0)
+                },
+                SigningKey::Rsa(k) => {
+                    let mut d = Octets::zeroed(0);
+                    core::mem::swap(&mut k.d, &mut d);
+                    let mut d = d.into_vec();
+                    let w = forget(&mut d);
+                    assert(d@ == zeroed(d@.len()));
+                    w
+                },
+            };
+            assert(key matches SigningKey::EcdsaP256(d) ==> d@ == zeroed(32));
             return (Err(e), Ghost(work + wz));
         },
         Ok(s) => s,
