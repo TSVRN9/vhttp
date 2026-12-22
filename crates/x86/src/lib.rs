@@ -51,12 +51,6 @@ pub mod alloc_rep;
 pub mod alloc_run;
 pub mod alloc_wit;
 pub mod alloc_heap;
-#[cfg(verus_keep_ghost)]
-pub mod contract;
-#[cfg(verus_keep_ghost)]
-pub mod contract_row;
-#[cfg(verus_keep_ghost)]
-pub mod contract_int;
 pub mod refine;
 pub mod rt_code;
 pub mod rt_run;
@@ -66,6 +60,12 @@ pub mod rt_boot;
 pub mod rt_boot_x;
 pub mod rt_more;
 pub mod rt_sys;
+#[cfg(verus_keep_ghost)]
+pub mod contract;
+#[cfg(verus_keep_ghost)]
+pub mod contract_row;
+#[cfg(verus_keep_ghost)]
+pub mod contract_int;
 pub mod eff;
 pub mod eff_abi;
 pub mod eff_place;
@@ -115,6 +115,14 @@ pub mod tv_rule_carry;
 pub mod tv_div_term;
 pub mod tv_dshv;
 pub mod tv_rule_div;
+pub mod tv_canon;
+pub mod tv_lin;
+pub mod tv_ord;
+pub mod tv_facts;
+pub mod tv_rule_bool;
+pub mod tv_rule_brw;
+pub mod tv_rule_eq;
+pub mod tv_rule_part;
 pub mod tv_rule_lin;
 pub mod tv_rule_mulh;
 pub mod tv_rule_low;

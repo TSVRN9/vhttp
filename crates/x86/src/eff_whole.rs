@@ -66,9 +66,14 @@ proof fn lemma_call_io(w: World, t: Boot, r: EffRow, x: Start, c: ECall, n: nat)
     assert(call_io(w, c)(n) =~= io_of(run_at(w, c.e, c.lay, c.s, n).calls));
 }
 
+/// What a table of rows has to give of `rt_start`: its row `r`, wherever the image lies, that its body has no return, and that its starts are calls.
+pub open spec fn main_row(w: World, t: Boot, kn: spec_fn(u64) -> Known, r: EffRow, stk: nat) -> bool {
+    (forall|b: u64| eff_refines(w, #[trigger] kn(b), r)) && no_return(w.m, r.inst as nat) && enters(w, t, kn, r, stk)
+}
+
 /// **`rt_start`'s row gives the last hypothesis of `theorem_whole`.**
 pub proof fn theorem_main(w: World, t: Boot, kn: spec_fn(u64) -> Known, r: EffRow, stk: nat)
-    requires forall|b: u64| eff_refines(w, #[trigger] kn(b), r), no_return(w.m, r.inst as nat), enters(w, t, kn, r, stk),
+    requires main_row(w, t, kn, r, stk),
     ensures main_refines(w.img, w.m, t, r.inst as nat, stk),
 {
     let i = r.inst as nat;

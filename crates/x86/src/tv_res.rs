@@ -1,4 +1,4 @@
-//! What a call to another row leaves as its MIR result (docs/x86/design.md §8.3): `()`, the value the callee's rax and rdx hold by its result's
+//! What a call to another row leaves as its MIR result (docs/x86/design.md §8.5): `()`, the value the callee's rax and rdx hold by its result's
 //! shape, or the value it stored in the result area its caller gave it, read out of the words of `tv_wrote`. Refused: other zero-sized results.
 use crate::tv_area::Pl;
 use crate::tv_callee::*;

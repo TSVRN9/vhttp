@@ -1,4 +1,4 @@
-//! A parameter by its shape (docs/x86/design.md §8.3): the symbolic value of what registers or memory hold by a shape of `tv_layout`
+//! A parameter by its shape (docs/x86/design.md §8.5): the symbolic value of what registers or memory hold by a shape of `tv_layout`
 //! (`x_sv`), and a concrete one from chosen registers (`x_read`, for the witness entry). An enum becomes a choice on its tag (`SV::Sel`),
 //! which `tv_fork` settles. Refused: a zero-sized part (its value is not in the bytes), and tags that do not tell the variants apart.
 #[cfg(verus_keep_ghost)]
@@ -537,17 +537,29 @@ fn x_arr(a: &mut Arena, s: &Sh, n: usize, z: usize, e: &Sh, w: Wd, o: usize) -> 
         lemma_wd_ext(a0, *a, w);
         assert(sv_in(a.ns@, v));
         assert forall|q: Rho, x: Val| #[trigger] holds(*s, x, wd_rd(a.ns@, q, w), o as int) implies x == sval(a.ns@, q, v) by {
-            let base = val(a0.ns@, q, p);
-            assert(wd_rd(a.ns@, q, w) == wd_rd(a0.ns@, q, w));
-            assert(val(a1.ns@, q, u) == wrap(base + o)) by { reveal(op_val); }
+            assert(val(a1.ns@, q, u) == wrap(val(a0.ns@, q, p) + o)) by { reveal(op_val); }
             lemma_ext_val(a1, *a, q, u);
-            assert(val(a.ns@, q, k) == n);
-            lemma_arr_is(*s, n, z, *e, b, x, q.mem, base, o as int, sval(a.ns@, q, v));
+            lemma_ext_val(a0, *a, q, p);
+            lemma_arr_sv(a.ns@, q, *s, n, z, *e, b, x, p, u, k, o as int);
         }
     }
     Some(v)
 }
 
+/// The array at `val(p) + o` as the term `x_arr` gives.
+#[verifier::spinoff_prover]
+proof fn lemma_arr_sv(ns: Seq<Node>, q: Rho, s: Sh, n: usize, z: usize, e: Sh, b: u8, x: Val, p: usize, u: usize, k: usize, o: int)
+    requires
+        s matches Sh::Arr { n: n1, z: z1, e: e1 } && n1 == n && z1 == z && *e1 == e, e matches Sh::Int(b1, _) && b1 == b, b == z, 0 <= o,
+        holds(s, x, wd_rd(ns, q, Wd::Mem { p }), o), val(ns, q, u) == wrap(val(ns, q, p) + o), val(ns, q, k) == n,
+    ensures x == sval(ns, q, SV::Arr { p: u, n: k, w: b }),
+{
+    hide(holds);
+    hide(le_bytes);
+    lemma_arr_is(s, n, z, e, b, x, q.mem, val(ns, q, p), o, sval(ns, q, SV::Arr { p: u, n: k, w: b }));
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_arr_is(s: Sh, n: usize, z: usize, e: Sh, b: u8, x: Val, mem: Map<u64, u8>, base: u64, o: int, y: Val)
     requires
         s matches Sh::Arr { n: n1, z: z1, e: e1 } && n1 == n && z1 == z && *e1 == e, e matches Sh::Int(b1, _) && b1 == b, b == z, 0 <= o,

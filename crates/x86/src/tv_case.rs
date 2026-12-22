@@ -152,7 +152,7 @@ pub fn cases(cx: &Cx, a: &mut Arena, fs: &Vec<Fact>, m: &MS) -> (r: Option<(usiz
 }
 
 /// The arena as it was when it had `n` nodes.
-fn back_to(a: &mut Arena, n: usize, Ghost(a0): Ghost<Arena>)
+pub fn back_to(a: &mut Arena, n: usize, Ghost(a0): Ghost<Arena>)
     requires ext(a0, *old(a)), a0.wf(), n == a0.ns@.len(),
     ensures final(a).ns@ == a0.ns@, final(a).wf(),
 {
@@ -173,11 +173,12 @@ pub fn decide(a: &mut Arena, fs: &Vec<Fact>, c: usize) -> (r: Option<u64>)
 {
     if let Some(v) = known(a, fs, c) { return Some(v); }
     if let Some(v) = crate::tv_eqc::cond(a, fs, c) { return Some(v); }
+    if let Some(v) = crate::tv_ord::ord(a, fs, c) { return Some(v); }
     let ghost a0 = *a;
     let n = a.ns.len();
     let u = simp(a, fs, c, 32);
     proof { lemma_facts_ext(a0, *a, fs@); }
-    let r = known(a, fs, u);
+    let r = match known(a, fs, u) { Some(v) => Some(v), None => crate::tv_ord::ord(a, fs, u) };
     proof {
         assert forall|q: Rho| facts_ok(a0.ns@, q, fs@) && r is Some implies #[trigger] val(a0.ns@, q, c) == r->Some_0 by { assert(val(a.ns@, q, u) == val(a0.ns@, q, c)); }
     }
