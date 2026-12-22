@@ -368,4 +368,388 @@ pub proof fn lemma_aptr(c: Cert, rm: Rm, mem: Mem, l: Cs, bs: Seq<AB>)
     if !pubw(l) { assert forall|i: int| 0 <= i < l.len() implies !((#[trigger] l[i]) is S) by { assert(pw(l[0]->P_0)[i] == l[i]); } }
 }
 
+// ------------------------------------------------------------------ places
+
+/// **A place is as computed.**
+pub open spec fn plok(c: Cert, rm: Rm, mem: Mem, pl: Pl, a: Ap) -> bool {
+    &&& pl.ty == a.ty && pl.var == a.var && (pl.meta is Some <==> a.wide)
+    &&& pd_ok(c, a.d) && ptok(c, rm, mem, a.d, pl.p)
+    &&& pl.meta matches Some(q) ==> wptr(rm, q)
+}
+
+/// Each local's object is in its region.
+pub open spec fn locs_ok(c: Cert, rm: Rm, locs: Seq<nat>, ls: Seq<usize>) -> bool {
+    locs.len() == ls.len() && forall|x: int| 0 <= x < locs.len() ==> (#[trigger] locs[x]) < rm.len() && rm[locs[x] as int] == ls[x] && ls[x] < c.regs@.len()
+}
+
+pub proof fn lemma_base(c: Cert, rm: Rm, mem: Mem, b: Body, fr: EFr, ls: Seq<usize>, x: nat)
+    requires
+        regs_ok(c),
+        mok(c, rm, mem),
+        locs_ok(c, rm, fr.locs, ls),
+        x < ls.len(),
+        x < b.locals@.len(),
+    ensures
+        loc_pl(b, mem, fr, x) matches Ok(pl) && plok(c, rm, mem, pl, Ap { d: at0(ls[x as int]), ty: b.locals@[x as int].ty, var: None, wide: false }),
+{
+    let k = fr.locs[x as int];
+    assert(rm[k as int] == ls[x as int]);
+    let r = reg_of(c, ls[x as int] as nat);
+    assert(reg_ok(c, c.regs@[ls[x as int] as int]));
+    if r.rep { lemma_small_mod(0, r.cells@.len()); }
+}
+
+/// What a typed read of a scalar or a pointer finds public is public in memory.
+pub proof fn lemma_rd_pub(c: Cert, rm: Rm, m: MirCrate, mem: Mem, d: Pd, pl: Pl)
+    requires
+        regs_ok(c),
+        mok(c, rm, mem),
+        ptok(c, rm, mem, d, pl.p),
+        prim(m, pl.ty) is Some || pointee(m, pl.ty) is Some,
+        rd(c, m, d, pl.ty) matches Some(l) && nos(l),
+    ensures
+        pl_pub(m, labs(c, rm, mem), mem, pl),
+{
+    if let Some((n, _)) = szal(m, pl.ty) { if n > 0 && target(mem, pl.p, n) is Some {
+        lemma_at(c, rm, mem, d, pl.p, n);
+        let s = pos(reg_of(c, d.reg as nat), target(mem, pl.p, n)->Some_0.1 as int);
+        lemma_nos_tc(m, pl.ty, cut(reg_of(c, d.reg as nat), s, n));
+    } }
+}
+
+pub proof fn lemma_nos_tc(m: MirCrate, t: Ty, l: Cs)
+    requires
+        prim(m, t) is Some || pointee(m, t) is Some,
+        szal(m, t) matches Some((n, _)) && n == l.len() && n > 0,
+        tc(m, t, l, tfuel(m)) matches Some(v) && nos(v),
+    ensures
+        nos(l),
+{
+    let v = tc(m, t, l, tfuel(m))->Some_0;
+    assert(!(v[0] is S));
+    if prim(m, t) is None {
+        if l.len() == 8 { lemma_nos_word(l); }
+        else if l.len() == 16 {
+            let (a, b) = (csub(l, 0, 8), csub(l, 8, 8));
+            assert forall|i: int| 0 <= i < 8 implies !((#[trigger] tword(a)[i]) is S) by { assert(v[i] == tword(a)[i]); }
+            assert forall|i: int| 0 <= i < 8 implies !((#[trigger] tword(b)[i]) is S) by { assert(v[i + 8] == tword(b)[i]); }
+            lemma_nos_word(a);
+            lemma_nos_word(b);
+            assert forall|i: int| 0 <= i < 16 implies !((#[trigger] l[i]) is S) by { if i < 8 { assert(a[i] == l[i]); } else { assert(b[i - 8] == l[i]); } }
+        }
+    }
+}
+
+proof fn lemma_nos_word(l: Cs)
+    requires
+        l.len() == 8,
+        nos(tword(l)),
+    ensures
+        nos(l),
+{
+    let k = tword(l);
+    assert(!(k[0] is S));
+    if !alnn(l) && !pubw(l) { assert forall|i: int| 0 <= i < 8 implies !((#[trigger] l[i]) is S) by { assert(pw(l[0]->P_0)[i] == l[i]); } }
+}
+
+/// Pointers in what is read stay in their regions.
+pub open spec fn pds_ok(c: Cert, l: Cs) -> bool { forall|i: int| 0 <= i < l.len() ==> ((#[trigger] l[i]) matches Cell::P(d, _) ==> d.reg != 0 && pd_ok(c, d)) }
+
+pub proof fn lemma_cut_pds(c: Cert, k: nat, x: int, n: nat)
+    requires
+        regs_ok(c),
+        k < c.regs@.len(),
+    ensures
+        pds_ok(c, cut(reg_of(c, k), x, n)),
+{
+    let r = reg_of(c, k);
+    assert(reg_ok(c, c.regs@[k as int]));
+    assert forall|i: int| 0 <= i < n implies ((#[trigger] cut(r, x, n)[i]) matches Cell::P(d, _) ==> d.reg != 0 && pd_ok(c, d)) by {
+        let j = pos(r, x + i);
+        if 0 <= j < r.cells@.len() { assert(cut(r, x, n)[i] == r.cells@[j]); }
+    }
+}
+
+pub proof fn lemma_cput_pds(c: Cert, a: Cs, o: nat, v: Cs)
+    requires
+        pds_ok(c, a),
+        pds_ok(c, v),
+        o + v.len() <= a.len(),
+    ensures
+        pds_ok(c, cput(a, o, v)),
+{
+    assert forall|i: int| 0 <= i < a.len() implies ((#[trigger] cput(a, o, v)[i]) matches Cell::P(d, _) ==> d.reg != 0 && pd_ok(c, d)) by {
+        if o <= i < o + v.len() { assert(v[i - o] == v[i - o]); assert(a[i] == a[i]); }
+    }
+}
+
+pub proof fn lemma_tc_pds(c: Cert, m: MirCrate, t: Ty, l: Cs, fuel: nat)
+    requires
+        pds_ok(c, l),
+    ensures
+        tc(m, t, l, fuel) matches Some(v) ==> pds_ok(c, v),
+    decreases fuel, 0nat, 0nat,
+{
+    if fuel > 0 && szal(m, t) is Some && szal(m, t)->Some_0.0 == l.len() && rigid(m, t) is Some && prim(m, t) is None && tc(m, t, l, fuel) is Some {
+        let f = (fuel - 1) as nat;
+        match rigid(m, t)->Some_0 {
+            RigidTy::Ref(_, _, _) | RigidTy::RawPtr(_, _) | RigidTy::FnPtr(_) => {
+                if l.len() == 16 {
+                    let v = tc(m, t, l, fuel)->Some_0;
+                    assert forall|i: int| 0 <= i < 16 implies ((#[trigger] v[i]) matches Cell::P(d, _) ==> d.reg != 0 && pd_ok(c, d)) by {
+                        if v[i] is P { if i < 8 { assert(v[i] == l[i]); } else { assert(tword(csub(l, 8, 8))[i - 8] == csub(l, 8, 8)[i - 8]); assert(v[i] == l[i]); } }
+                    }
+                }
+            },
+            RigidTy::Pat(base, _) => lemma_tc_pds(c, m, base, l, f),
+            RigidTy::Array(_, _) => if let (Some((e, z)), Some(k)) = (elem(m, t), arr_len(m, t)) { lemma_tc_elems_pds(c, m, e, z, l, f, k); lemma_mend_pds(c, tc_elems(m, e, z, l, f, k)->Some_0); },
+            RigidTy::Tuple(_) | RigidTy::Closure(_, _) => if let (Some(ts), Some(os)) = (fld_tys(m, t, 0), offs_of(layout(m, t)->Some_0.fields)) {
+                if ts.len() == os.len() { lemma_tc_flds_pds(c, m, ts, os, l, f, ts.len()); lemma_mend_pds(c, tc_flds(m, ts, os, l, f, ts.len())->Some_0); }
+            },
+            RigidTy::Adt(_, _) => if let Some(row) = adt_row(m, t) {
+                if row.kind is Union { lemma_mend_pds(c, l); } else { lemma_tc_vars_pds(c, m, t, l, f, row.variants@.len()); lemma_mend_pds(c, tc_vars(m, t, l, f, row.variants@.len())->Some_0); }
+            },
+            _ => {},
+        }
+    }
+}
+
+proof fn lemma_mend_pds(c: Cert, l: Cs)
+    requires
+        pds_ok(c, l),
+    ensures
+        pds_ok(c, mend(l)),
+{
+    assert forall|i: int| 0 <= i < l.len() implies ((#[trigger] mend(l)[i]) matches Cell::P(d, _) ==> d.reg != 0 && pd_ok(c, d)) by { if whole(l, i) { assert(mend(l)[i] == l[i]); } }
+}
+
+proof fn lemma_tc_vars_pds(c: Cert, m: MirCrate, t: Ty, l: Cs, fuel: nat, n: nat)
+    requires
+        pds_ok(c, l),
+    ensures
+        tc_vars(m, t, l, fuel, n) matches Some(v) ==> pds_ok(c, v) && v.len() == l.len(),
+    decreases fuel, 2nat, n,
+{
+    if n > 0 {
+        let v = (n - 1) as nat;
+        lemma_tc_vars_pds(c, m, t, l, fuel, v);
+        if let (Some(ts), Some(os)) = (fld_tys(m, t, v), var_offs(layout(m, t)->Some_0, v)) {
+            lemma_tc_flds_pds(c, m, ts, os, l, fuel, ts.len());
+            if let (Some(a), Some(b)) = (tc_vars(m, t, l, fuel, v), tc_flds(m, ts, os, l, fuel, ts.len())) {
+                assert forall|i: int| 0 <= i < l.len() implies ((#[trigger] cjoins(a, b)[i]) matches Cell::P(d, _) ==> d.reg != 0 && pd_ok(c, d)) by { assert(a[i] == a[i] && b[i] == b[i]); }
+            }
+        }
+    }
+}
+
+proof fn lemma_tc_flds_pds(c: Cert, m: MirCrate, ts: Seq<Ty>, os: Seq<MachineSize>, l: Cs, fuel: nat, n: nat)
+    requires
+        pds_ok(c, l),
+    ensures
+        tc_flds(m, ts, os, l, fuel, n) matches Some(v) ==> pds_ok(c, v) && v.len() == l.len(),
+    decreases fuel, 1nat, n,
+{
+    if 0 < n <= ts.len() {
+        let i = (n - 1) as nat;
+        lemma_tc_flds_pds(c, m, ts, os, l, fuel, i);
+        if let (Some(a), Some(o), Some((z, _))) = (tc_flds(m, ts, os, l, fuel, i), off_at(os, i), szal(m, ts[i as int])) { if o + z <= l.len() {
+            assert forall|j: int| 0 <= j < z implies ((#[trigger] csub(l, o, z)[j]) matches Cell::P(d, _) ==> d.reg != 0 && pd_ok(c, d)) by { assert(csub(l, o, z)[j] == l[o + j]); }
+            lemma_tc_pds(c, m, ts[i as int], csub(l, o, z), fuel);
+            lemma_tc_len(m, ts[i as int], csub(l, o, z), fuel);
+            if let Some(v) = tc(m, ts[i as int], csub(l, o, z), fuel) { lemma_cput_pds(c, a, o, v); }
+        } }
+    }
+}
+
+proof fn lemma_tc_elems_pds(c: Cert, m: MirCrate, e: Ty, z: nat, l: Cs, fuel: nat, n: nat)
+    requires
+        pds_ok(c, l),
+    ensures
+        tc_elems(m, e, z, l, fuel, n) matches Some(v) ==> pds_ok(c, v) && v.len() == l.len(),
+    decreases fuel, 1nat, n,
+{
+    if n > 0 {
+        let i = (n - 1) as nat;
+        lemma_tc_elems_pds(c, m, e, z, l, fuel, i);
+        if let Some(a) = tc_elems(m, e, z, l, fuel, i) { if n * z <= l.len() {
+            let o = i * z;
+            assert(o + z == n * z) by (nonlinear_arith) requires o == i * z, n == i + 1;
+            assert forall|j: int| 0 <= j < z implies ((#[trigger] csub(l, o, z)[j]) matches Cell::P(d, _) ==> d.reg != 0 && pd_ok(c, d)) by { assert(csub(l, o, z)[j] == l[o + j]); }
+            lemma_tc_pds(c, m, e, csub(l, o, z), fuel);
+            lemma_tc_len(m, e, csub(l, o, z), fuel);
+            if let Some(v) = tc(m, e, csub(l, o, z), fuel) { lemma_cput_pds(c, a, o, v); }
+        } }
+    }
+}
+
+/// A typed copy has as many cells.
+pub proof fn lemma_tc_len(m: MirCrate, t: Ty, l: Cs, fuel: nat)
+    ensures
+        tc(m, t, l, fuel) matches Some(v) ==> v.len() == l.len(),
+{
+    // of uninitialised bytes, in a run without objects
+    let c = Cert { regs: arbitrary(), qs: arbitrary(), wq: arbitrary() };
+    let mem = Mem { objs: seq![], log: seq![], maps: seq![] };
+    lemma_raw_blank(c, seq![], mem, l);
+    lemma_tc(c, seq![], mem, m, t, l, blank(l.len()), fuel);
+}
+
+pub proof fn lemma_rd_pds(c: Cert, m: MirCrate, d: Pd, t: Ty)
+    requires
+        regs_ok(c),
+        d.reg < c.regs@.len(),
+    ensures
+        rd(c, m, d, t) matches Some(l) ==> pds_ok(c, l),
+{
+    if let Some((n, _)) = szal(m, t) {
+        lemma_cut_pds(c, d.reg as nat, d.lo as int, n);
+        lemma_tc_pds(c, m, t, cut(reg_of(c, d.reg as nat), d.lo as int, n), tfuel(m));
+    }
+}
+
+/// **A pointer value**, of one word or two.
+pub proof fn lemma_aptrs(c: Cert, rm: Rm, mem: Mem, l: Cs, bs: Seq<AB>)
+    requires
+        regs_ok(c),
+        raw(c, rm, mem, l, bs),
+        pds_ok(c, l),
+        aptrs(l) is Some,
+    ensures
+        split_ptr(bs) matches Ok((p, meta)) ==> ptok(c, rm, mem, aptrs(l)->Some_0.0, p) && (meta is Some <==> aptrs(l)->Some_0.1) && (meta matches Some(q) ==> wptr(rm, q)),
+        pd_ok(c, aptrs(l)->Some_0.0),
+        nos(l),
+{
+    if l.len() == 8 { assert(l[0] == l[0]); lemma_aptr(c, rm, mem, l, bs); } else {
+        let (a, b) = (csub(l, 0, 8), csub(l, 8, 8));
+        lemma_raw_part(c, rm, mem, l, bs, 0, 8);
+        lemma_raw_part(c, rm, mem, l, bs, 8, 8);
+        assert(a[0] == l[0] && b[0] == l[8]);
+        lemma_aptr(c, rm, mem, a, part(bs, 0, 8));
+        lemma_aptr(c, rm, mem, b, part(bs, 8, 8));
+        assert forall|i: int| 0 <= i < 16 implies !((#[trigger] l[i]) is S) by { if i < 8 { assert(a[i] == l[i]); } else { assert(b[i - 8] == l[i]); } }
+    }
+}
+
+proof fn lemma_afld(c: Cert, rm: Rm, m: MirCrate, mem: Mem, pl: Pl, a: Ap, i: nat, ft: Ty)
+    requires
+        regs_ok(c),
+        mok(c, rm, mem),
+        plok(c, rm, mem, pl, a),
+        afld(c, m, a, i, ft) is Some,
+    ensures
+        meta_pub(labs(c, rm, mem), mem, pl.meta),
+        fld_pl(m, mem, pl, i, ft) matches Ok(q) ==> plok(c, rm, mem, q, afld(c, m, a, i, ft)->Some_0),
+{
+    if let Some(d) = pl.meta {
+        lemma_wpub(c, rm, mem, PV { addr: d.addr + 8 * 1, prov: d.prov }, 8);
+        lemma_wpub(c, rm, mem, PV { addr: d.addr + 8 * 2, prov: d.prov }, 8);
+    }
+    if let Ok(q) = fld_pl(m, mem, pl, i, ft) {
+        let (l, fl) = (layout(m, a.ty)->Some_0, layout(m, ft)->Some_0);
+        let o = foff(m, l, a.ty, a.var, i)->Some_0;
+        let p = match pl.var { Some(k) => guard(mem, pl.p, pl.ty, k), None => pl.p };
+        assert(ptok(c, rm, mem, a.d, p));
+        if unsz_lay(fl) {
+            assert(q.p.prov == p.prov);
+            assert(wptr(rm, q.p));
+            lemma_wd(c, rm, mem, q.p);
+        } else {
+            assert(round(o, 1) == o);
+            lemma_shift_add(c, rm, mem, a.d, p, o);
+        }
+    }
+}
+
+proof fn lemma_aelem(c: Cert, rm: Rm, m: MirCrate, mem: Mem, pl: Pl, a: Ap, i: nat)
+    requires
+        regs_ok(c),
+        mok(c, rm, mem),
+        plok(c, rm, mem, pl, a),
+        aelem(c, m, a) is Some,
+    ensures
+        elem_pl(m, mem, pl, i) matches Ok(q) ==> plok(c, rm, mem, q, aelem(c, m, a)->Some_0),
+{
+    if elem_pl(m, mem, pl, i) is Ok { lemma_shift_step(c, rm, mem, a.d, pl.p, elem(m, a.ty)->Some_0.1, i as int, if a.wide { None } else { arr_len(m, a.ty) }); }
+}
+
+pub proof fn lemma_aproj(c: Cert, rm: Rm, m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, ls: Seq<usize>, pl: Pl, a: Ap, pe: ProjectionElem)
+    requires
+        regs_ok(c),
+        mok(c, rm, mem),
+        !e.strict,
+        locs_ok(c, rm, fr.locs, ls),
+        plok(c, rm, mem, pl, a),
+        aproj(c, m, b, ls, a, pe) is Some,
+    ensures
+        proj_pub(m, labs(c, rm, mem), b, mem, fr, pl, pe),
+        proj(m, e, b, mem, fr, pl, pe) matches Ok(q) ==> plok(c, rm, mem, q, aproj(c, m, b, ls, a, pe)->Some_0),
+{
+    match pe {
+        ProjectionElem::Deref => {
+            let l = rd(c, m, a.d, a.ty)->Some_0;
+            lemma_rd_pds(c, m, a.d, a.ty);
+            lemma_read(c, rm, m, e, mem, a.d, pl);
+            lemma_raw_blank(c, rm, mem, l);
+            lemma_aptrs(c, rm, mem, l, blank(l.len()));
+            lemma_rd_pub(c, rm, m, mem, a.d, pl);
+            if let Ok(v) = get(m, e, mem, pl) { lemma_aptrs(c, rm, mem, l, v.bs); }
+        },
+        ProjectionElem::Field(i, ft) => lemma_afld(c, rm, m, mem, pl, a, i as nat, ft),
+        ProjectionElem::Index(x) => {
+            lemma_base(c, rm, mem, b, fr, ls, x as nat);
+            let ip = loc_pl(b, mem, fr, x as nat)->Ok_0;
+            lemma_rd_pub(c, rm, m, mem, at0(ls[x as int]), ip);
+            if let Ok(v) = get(m, e, mem, ip) { if let Ok(i) = int_val(v.bs) { lemma_aelem(c, rm, m, mem, pl, a, i as nat); } }
+        },
+        ProjectionElem::ConstantIndex { offset, from_end, .. } => {
+            if let (Some((_, z)), Ok(n)) = (elem(m, a.ty), pl_len(m, pl)) {
+                if !from_end { lemma_shift_add(c, rm, mem, a.d, pl.p, offset as nat * z); }
+                else if !a.wide && offset <= n { lemma_shift_add(c, rm, mem, a.d, pl.p, (n - offset) as nat * z); }
+                else if offset <= n { lemma_aelem(c, rm, m, mem, pl, a, (n - offset) as nat); }
+            }
+        },
+        ProjectionElem::Subslice { from, .. } => { lemma_shift_add(c, rm, mem, a.d, pl.p, from as nat * elem(m, a.ty)->Some_0.1); },
+        _ => {},
+    }
+}
+
+proof fn lemma_aprojs(c: Cert, rm: Rm, m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, ls: Seq<usize>, base: Pl, a: Ap, ps: Seq<ProjectionElem>, n: nat)
+    requires
+        regs_ok(c),
+        mok(c, rm, mem),
+        !e.strict,
+        locs_ok(c, rm, fr.locs, ls),
+        plok(c, rm, mem, base, a),
+        aprojs(c, m, b, ls, a, ps, n) is Some,
+    ensures
+        projs_pub(m, e, labs(c, rm, mem), b, mem, fr, base, ps, n),
+        projs(m, e, b, mem, fr, base, ps, n) matches Ok(q) ==> plok(c, rm, mem, q, aprojs(c, m, b, ls, a, ps, n)->Some_0),
+    decreases n,
+{
+    hide(aproj);
+    hide(proj);
+    hide(proj_pub);
+    hide(plok);
+    if n > 0 {
+        lemma_aprojs(c, rm, m, e, b, mem, fr, ls, base, a, ps, (n - 1) as nat);
+        if let Ok(q) = projs(m, e, b, mem, fr, base, ps, (n - 1) as nat) { lemma_aproj(c, rm, m, e, b, mem, fr, ls, q, aprojs(c, m, b, ls, a, ps, (n - 1) as nat)->Some_0, ps[n - 1]); }
+    }
+}
+
+/// **A place of a run is where the certificate says**, and nothing it was found by is secret.
+pub proof fn lemma_aplace(c: Cert, rm: Rm, m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, ls: Seq<usize>, p: Place)
+    requires
+        regs_ok(c),
+        mok(c, rm, mem),
+        !e.strict,
+        locs_ok(c, rm, fr.locs, ls),
+        aplace(c, m, b, ls, p) is Some,
+    ensures
+        place_pub(m, e, labs(c, rm, mem), b, mem, fr, p),
+        place(m, e, b, mem, fr, p) matches Ok(q) ==> plok(c, rm, mem, q, aplace(c, m, b, ls, p)->Some_0),
+{
+    lemma_base(c, rm, mem, b, fr, ls, p.local as nat);
+    lemma_aprojs(c, rm, m, e, b, mem, fr, ls, loc_pl(b, mem, fr, p.local as nat)->Ok_0, Ap { d: at0(ls[p.local as int]), ty: b.locals@[p.local as int].ty, var: None, wide: false }, p.projection@, p.projection@.len());
+}
+
 } // verus!

@@ -117,7 +117,7 @@ pub proof fn lemma_world(c: Cert, x: int, n: nat)
 
 // ------------------------------------------------------------------ reads
 
-pub proof fn lemma_load(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV, n: nat, al: nat, s0: int) -> (s: int)
+pub proof fn lemma_peek(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV, n: nat, al: nat, s0: int) -> (s: int)
     requires
         regs_ok(c),
         mok(c, rm, mem),
@@ -135,7 +135,7 @@ pub proof fn lemma_load(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV, n: nat, al: nat
 }
 
 /// **A typed read.**
-pub proof fn lemma_get(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, d: Pd, pl: Pl)
+pub proof fn lemma_read(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, d: Pd, pl: Pl)
     requires
         regs_ok(c),
         mok(c, rm, mem),
@@ -155,7 +155,7 @@ pub proof fn lemma_get(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, d: Pd, p
     lemma_raw_blank(c, rm, mem, l0);
     lemma_tc(c, rm, mem, m, pl.ty, l0, blank(n), tfuel(m));
     if load(false, mem, pl.p, n, al) is Ok {
-        let s = lemma_load(c, rm, mem, d, pl.p, n, al, d.lo as int);
+        let s = lemma_peek(c, rm, mem, d, pl.p, n, al, d.lo as int);
         lemma_tc(c, rm, mem, m, pl.ty, cut(r, s, n), load(false, mem, pl.p, n, al)->Ok_0, tfuel(m));
     }
     if n > 0 && target(mem, pl.p, n) is Some {
@@ -252,7 +252,7 @@ pub proof fn lemma_mok_bytes(c: Cert, rm: Rm, mem: Mem, m2: Mem, id: nat)
 }
 
 /// **A write.**
-pub proof fn lemma_store(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV, v: Cs, bs: Seq<AB>, al: nat)
+pub proof fn lemma_write(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV, v: Cs, bs: Seq<AB>, al: nat)
     requires
         regs_ok(c),
         mok(c, rm, mem),
