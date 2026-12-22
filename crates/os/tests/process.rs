@@ -55,10 +55,14 @@ impl Drop for Server {
 
 /// A server on `host`, at a port that was free.
 fn serve(host: &str) -> Server {
+    serve_by(Command::new(env!("CARGO_BIN_EXE_os")), host)
+}
+
+/// The same, started by `cmd`, which is given the server's arguments.
+fn serve_by(mut cmd: Command, host: &str) -> Server {
     let port = UdpSocket::bind(format!("{host}:0")).unwrap().local_addr().unwrap().port();
     let args = ["--cert", &format!("{DATA}cert.pem"), "--key", &format!("{DATA}key.pem"), &format!("{host}:{port}")];
-    let c = Command::new(env!("CARGO_BIN_EXE_os")).args(args).stderr(Stdio::inherit()).spawn().unwrap();
-    Server(c, port)
+    Server(cmd.args(args).stderr(Stdio::inherit()).spawn().unwrap(), port)
 }
 
 /// Sends a long header of an unknown version until the server answers: a Version Negotiation packet (RFC 9000 §17.2.1)
@@ -99,6 +103,23 @@ fn stop_signals_end_the_server() {
         }
         assert_eq!(code.and_then(|c| c.code()), Some(0), "{sig}");
     }
+}
+
+/// A SIGINT that was ignored when the server started, as in a shell's background job, stays ignored; SIGTERM ends it.
+#[test]
+fn an_ignored_signal_stays_ignored() {
+    let mut sh = Command::new("sh");
+    sh.args(["-c", "trap '' INT; exec \"$0\" \"$@\"", env!("CARGO_BIN_EXE_os")]);
+    let mut s = serve_by(sh, "127.0.0.1");
+    let to = format!("127.0.0.1:{}", s.1);
+    negotiates("127.0.0.1:0", &to);
+    let kill = |sig: &str, id: u32| assert!(Command::new("kill").args([sig, &id.to_string()]).status().unwrap().success());
+    kill("-INT", s.0.id());
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(s.0.try_wait().unwrap().is_none());
+    negotiates("127.0.0.1:0", &to);
+    kill("-TERM", s.0.id());
+    assert_eq!(s.0.wait().unwrap().code(), Some(0));
 }
 
 #[test]

@@ -34,6 +34,9 @@ pub const SIGINT: u64 = 2;
 
 pub const SIGTERM: u64 = 15;
 
+/// What `sigaction` gives for an ignored signal.
+pub const SIG_IGN: u64 = 1;
+
 /// The length of a `sockaddr_in6`, the longest address used.
 pub const SA_MAX: usize = 28;
 
@@ -76,6 +79,9 @@ pub trait Sys {
 
     /// bind(2) to the first `len` bytes of `sa`.
     fn bind(&mut self, fd: i32, sa: &[u8; SA_MAX], len: usize) -> (r: i64);
+
+    /// rt_sigaction(2), asking only: what signal `sig` does now, its handler's address or `SIG_IGN`.
+    fn sigaction(&mut self, sig: u64) -> (r: (i64, u64));
 
     /// rt_sigprocmask(2), SIG_BLOCK: the signals of `mask` (bit `n - 1` is signal `n`) wait.
     fn sigblock(&mut self, mask: u64) -> (r: i64);
@@ -121,6 +127,7 @@ pub ghost enum Call {
     Socket { domain: i32, fd: i64 },
     SetOpt { fd: i32, level: i32, name: i32, val: i32, r: i64 },
     Bind { fd: i32, sa: Seq<u8>, r: i64 },
+    SigAction { sig: u64, r: (i64, u64) },
     SigBlock { mask: u64, r: i64 },
     SignalFd { mask: u64, fd: i64 },
     Wait { fd: i32, sig: i32, timeout: Option<(i64, i64)>, r: (i64, i16, i16) },
@@ -249,6 +256,15 @@ impl<S: Sys> Rec<S> {
     {
         let r = self.s.bind(fd, sa, len);
         self.log = Ghost(self.log@.push(Call::Bind { fd, sa: front(sa@, len as int), r }));
+        r
+    }
+
+    pub fn sigaction(&mut self, sig: u64) -> (r: (i64, u64))
+        ensures
+            final(self).log() == old(self).log().push(Call::SigAction { sig, r }),
+    {
+        let r = self.s.sigaction(sig);
+        self.log = Ghost(self.log@.push(Call::SigAction { sig, r }));
         r
     }
 

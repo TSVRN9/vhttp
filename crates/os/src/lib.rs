@@ -18,6 +18,7 @@ const _: () = {
     assert!(sys::IPV6_V6ONLY == libc::IPV6_V6ONLY && sys::IPV6_DONTFRAG == libc::IPV6_DONTFRAG);
     assert!(sys::PMTUDISC_PROBE == libc::IP_PMTUDISC_PROBE && sys::PMTUDISC_PROBE == libc::IPV6_PMTUDISC_PROBE);
     assert!(sys::SIGINT == libc::SIGINT as u64 && sys::SIGTERM == libc::SIGTERM as u64);
+    assert!(sys::SIG_IGN == libc::SIG_IGN as u64);
     assert!(sys::IP_PKTINFO == libc::IP_PKTINFO && sys::IPV6_RECVPKTINFO == libc::IPV6_RECVPKTINFO);
     assert!(SA_MAX == std::mem::size_of::<libc::sockaddr_in6>());
     // SAFETY: CMSG_LEN and CMSG_SPACE only compute.
@@ -81,6 +82,14 @@ impl Sys for Os {
     fn bind(&mut self, fd: i32, sa: &[u8; SA_MAX], len: usize) -> i64 {
         // SAFETY: `sa` is readable for `len` cut to its size; the kernel copies it, whatever its alignment.
         res(unsafe { libc::bind(fd, sa.as_ptr().cast(), len.min(SA_MAX) as libc::socklen_t) } as i64)
+    }
+
+    fn sigaction(&mut self, sig: u64) -> (i64, u64) {
+        // SAFETY: a `sigaction` of zeros is one: the default handler, no flags, an empty set.
+        let mut a: libc::sigaction = unsafe { std::mem::zeroed() };
+        // SAFETY: no new action is given, and `a` is writable for the old one.
+        let r = res(unsafe { libc::sigaction(sig as i32, std::ptr::null(), &raw mut a) } as i64);
+        (r, a.sa_sigaction as u64)
     }
 
     fn sigblock(&mut self, mask: u64) -> i64 {

@@ -96,13 +96,26 @@ pub open spec fn socket_calls(fd: i32, a: loader::Addr) -> Seq<Call> {
     ]
 }
 
-/// The signals that ask the server to stop, as the kernel's set.
-pub const STOP_MASK: u64 = 0x4002;
+/// The signals that ask the server to stop, as the kernel's set: SIGINT and SIGTERM, but for one that was ignored when the
+/// process started (`acts`: what each does), as a shell without job control has SIGINT ignored in a background job.
+pub open spec fn stop_mask(acts: (u64, u64)) -> u64 {
+    match (acts.0 == SIG_IGN, acts.1 == SIG_IGN) {
+        (false, false) => 0x4002,
+        (true, false) => 0x4000,
+        (false, true) => 0x2,
+        (true, true) => 0,
+    }
+}
 
-/// The calls that make SIGTERM and SIGINT readable instead of deadly: blocked, then a descriptor. No handler runs beside
-/// the server's code.
-pub open spec fn signal_calls(fd: i32) -> Seq<Call> {
-    seq![Call::SigBlock { mask: STOP_MASK, r: 0 }, Call::SignalFd { mask: STOP_MASK, fd: fd as i64 }]
+/// The calls that make SIGTERM and SIGINT readable instead of deadly: what each does is asked, then those not ignored are
+/// blocked, then a descriptor made for them. No handler runs beside the server's code.
+pub open spec fn signal_calls(fd: i32, acts: (u64, u64)) -> Seq<Call> {
+    seq![
+        Call::SigAction { sig: SIGINT, r: (0, acts.0) },
+        Call::SigAction { sig: SIGTERM, r: (0, acts.1) },
+        Call::SigBlock { mask: stop_mask(acts), r: 0 },
+        Call::SignalFd { mask: stop_mask(acts), fd: fd as i64 },
+    ]
 }
 
 /// The files as the loader takes them: one for each argument, empty but for the two the arguments name.
@@ -121,8 +134,8 @@ pub open spec fn files_ok(argv: Strs, files: Strs, cert: Strs, key: Strs) -> boo
 /// address the arguments name, then the stop signals, and no other call. So the two files are all it opens, the DF bit is asked for on every
 /// path (RFC 9000 §14), and no option asks the kernel for ICMP errors.
 pub open spec fn started(argv: Strs, files: Strs, sock: i32, sig: i32, calls: Seq<Call>) -> bool {
-    exists|cfd: i32, cert: Strs, kfd: i32, key: Strs| #[trigger]
-        started_by(argv, files, sock, sig, calls, cfd, cert, kfd, key)
+    exists|cfd: i32, cert: Strs, kfd: i32, key: Strs, acts: (u64, u64)| #[trigger]
+        started_by(argv, files, sock, sig, calls, cfd, cert, kfd, key, acts)
 }
 
 pub open spec fn started_by(
@@ -135,10 +148,11 @@ pub open spec fn started_by(
     cert: Strs,
     kfd: i32,
     key: Strs,
+    acts: (u64, u64),
 ) -> bool {
     &&& files_ok(argv, files, cert, key)
     &&& spec_args(argv) matches Some(a) && spec_listen(argv, a) matches Some(at) && calls == file_calls(argv[a.cert], cfd, cert)
-        + file_calls(argv[a.key], kfd, key) + socket_calls(sock, at) + signal_calls(sig)
+        + file_calls(argv[a.key], kfd, key) + socket_calls(sock, at) + signal_calls(sig, acts)
 }
 
 /// The calls a turn's `Io` makes, on the socket and the log alone: none opens, configures or binds anything.
@@ -285,6 +299,7 @@ pub open spec fn allowed_socket_err(last: Call, e: Refusal) -> bool {
 /// The stop signals were not made readable: `e` is the call that failed, and `last` that call.
 pub open spec fn allowed_signal_err(last: Call, e: Refusal) -> bool {
     e matches Refusal::Signals(r) && match last {
+        Call::SigAction { r: got, .. } => got.0 == r && r != 0,
         Call::SigBlock { r: got, .. } => got == r && r != 0,
         Call::SignalFd { fd, .. } => fd == r && !(0 <= r <= i32::MAX),
         _ => false,
@@ -307,8 +322,8 @@ pub open spec fn allowed_start_err(argv: Strs, calls: Seq<Call>, e: Refusal) -> 
                     r,
                 )
         },
-        _ => exists|cfd: i32, cert: Strs, kfd: i32, key: Strs, fd: i32| #[trigger]
-            unmade(argv, calls, e, cfd, cert, kfd, key, fd),
+        _ => exists|cfd: i32, cert: Strs, kfd: i32, key: Strs, fd: i32, acts: (u64, u64)| #[trigger]
+            unmade(argv, calls, e, cfd, cert, kfd, key, fd, acts),
     }
 }
 
@@ -334,13 +349,14 @@ pub open spec fn unmade(
     kfd: i32,
     key: Strs,
     fd: i32,
+    acts: (u64, u64),
 ) -> bool {
     spec_args(argv) matches Some(a) && spec_listen(argv, a) matches Some(at) && {
         let f = file_calls(argv[a.cert], cfd, cert) + file_calls(argv[a.key], kfd, key);
         let s = f + socket_calls(fd, at);
         ||| calls.len() > f.len() && calls.take(f.len() as int) == f && cut_short(calls.skip(f.len() as int), socket_calls(fd, at))
             && allowed_socket_err(calls.last(), e)
-        ||| calls.len() > s.len() && calls.take(s.len() as int) == s && cut_short(calls.skip(s.len() as int), signal_calls(0))
+        ||| calls.len() > s.len() && calls.take(s.len() as int) == s && cut_short(calls.skip(s.len() as int), signal_calls(0, acts))
             && allowed_signal_err(calls.last(), e)
     }
 }
@@ -591,33 +607,54 @@ fn make_socket<S: Sys>(h: &mut Rec<S>, a: &loader::Addr) -> (r: Result<i32, Refu
 }
 
 /// The descriptor that is ready once SIGTERM or SIGINT came (`signal_calls`).
-fn watch_signals<S: Sys>(h: &mut Rec<S>) -> (r: Result<i32, Refusal>)
+fn watch_signals<S: Sys>(h: &mut Rec<S>) -> (r: (Result<i32, Refusal>, Ghost<(u64, u64)>))
     ensures
-        r matches Ok(fd) ==> final(h).log() == old(h).log() + signal_calls(fd),
-        r matches Err(e) ==> final(h).log().len() > old(h).log().len() && final(h).log().take(old(h).log().len() as int)
+        r.0 matches Ok(fd) ==> final(h).log() == old(h).log() + signal_calls(fd, r.1@),
+        r.0 matches Err(e) ==> final(h).log().len() > old(h).log().len() && final(h).log().take(old(h).log().len() as int)
             == old(h).log() && allowed_signal_err(final(h).log().last(), e) && cut_short(
             final(h).log().skip(old(h).log().len() as int),
-            signal_calls(0),
+            signal_calls(0, r.1@),
         ),
 {
     let ghost l0 = h.log();
-    assert((1u64 << 1) | (1u64 << 14) == 0x4002) by (bit_vector);
-    let r = h.sigblock(STOP_MASK);
+    assert((1u64 << 1) | (1u64 << 14) == 0x4002 && 1u64 << 1 == 0x2 && 1u64 << 14 == 0x4000) by (bit_vector);
+    let intr = h.sigaction(SIGINT);
+    if intr.0 != 0 {
+        proof {
+            lemma_cut(l0, h.log(), signal_calls(0, (0, 0)));
+        }
+        return (Err(Refusal::Signals(intr.0)), Ghost((0, 0)));
+    }
+    let term = h.sigaction(SIGTERM);
+    if term.0 != 0 {
+        proof {
+            lemma_cut(l0, h.log(), signal_calls(0, (intr.1, 0)));
+        }
+        return (Err(Refusal::Signals(term.0)), Ghost((intr.1, 0)));
+    }
+    let ghost acts = (intr.1, term.1);
+    let mask: u64 = match (intr.1 == SIG_IGN, term.1 == SIG_IGN) {
+        (false, false) => 0x4002,
+        (true, false) => 0x4000,
+        (false, true) => 0x2,
+        (true, true) => 0,
+    };
+    let r = h.sigblock(mask);
     if r != 0 {
         proof {
-            lemma_cut(l0, h.log(), signal_calls(0));
+            lemma_cut(l0, h.log(), signal_calls(0, acts));
         }
-        return Err(Refusal::Signals(r));
+        return (Err(Refusal::Signals(r)), Ghost(acts));
     }
-    let r = h.signalfd(STOP_MASK);
+    let r = h.signalfd(mask);
     if r < 0 || r > i32::MAX as i64 {
         proof {
-            lemma_cut(l0, h.log(), signal_calls(0));
+            lemma_cut(l0, h.log(), signal_calls(0, acts));
         }
-        return Err(Refusal::Signals(r));
+        return (Err(Refusal::Signals(r)), Ghost(acts));
     }
-    assert(h.log() =~= l0 + signal_calls(r as i32));
-    Ok(r as i32)
+    assert(h.log() =~= l0 + signal_calls(r as i32, acts));
+    (Ok(r as i32), Ghost(acts))
 }
 
 proof fn lemma_prefix(l0: Seq<Call>, f: Seq<Call>, l: Seq<Call>)
@@ -711,20 +748,21 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
                 let new = h.log().skip(l0.len() as int);
                 let fd = choose|fd: i32| cut_short(h.log().skip(l2.len() as int), #[trigger] socket_calls(fd, at));
                 lemma_prefix(l0, f, h.log());
-                assert(unmade(sa, new, e, cg.0, cg.1, kg.0, kg.1, fd));
+                assert(unmade(sa, new, e, cg.0, cg.1, kg.0, kg.1, fd, (0, 0)));
             }
             return Err(e);
         },
     };
     let ghost l3 = h.log();
-    let sig = match watch_signals(h) {
+    let (sig, Ghost(acts)) = watch_signals(h);
+    let sig = match sig {
         Ok(s) => s,
         Err(e) => {
             proof {
                 let new = h.log().skip(l0.len() as int);
                 assert(l3 =~= l0 + (f + socket_calls(sock, at)));
                 lemma_prefix(l0, f + socket_calls(sock, at), h.log());
-                assert(unmade(sa, new, e, cg.0, cg.1, kg.0, kg.1, sock));
+                assert(unmade(sa, new, e, cg.0, cg.1, kg.0, kg.1, sock, acts));
             }
             return Err(e);
         },
@@ -767,12 +805,12 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
     let ghost calls = file_calls(argv@[a.cert as int]@, cg.0, cg.1) + file_calls(argv@[a.key as int]@, kg.0, kg.1) + socket_calls(
         sock,
         at,
-    ) + signal_calls(sig);
+    ) + signal_calls(sig, acts);
     proof {
         assert(h.log() =~= l0 + calls);
         assert(files_ok(sa, strs(files@), cg.1, kg.1));
         assert(sa[a@.cert] == argv@[a.cert as int]@ && sa[a@.key] == argv@[a.key as int]@);
-        assert(started_by(sa, strs(files@), sock, sig, calls, cg.0, cg.1, kg.0, kg.1));
+        assert(started_by(sa, strs(files@), sock, sig, calls, cg.0, cg.1, kg.0, kg.1, acts));
         assert(started(strs(argv@), strs(files@), sock, sig, calls));
         assert(h.log() == old(h).log() + calls);
     }
