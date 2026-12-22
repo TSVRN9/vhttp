@@ -16,12 +16,13 @@ Branch `phase-cl-closes`. Rows owned: `req-9b`, `req-9c`, `aud-F6`, `aud-F7`, `c
 | # | Statement | Rows | Status |
 |---|---|---|---|
 | S0 | `lemma_close_dgram`, `lemma_close_kept` (quictls closing.rs): what is sent after a close, and that it is kept | all, the datagram half | done |
-| S1 | A packet-pipeline error closes with its code (`p9c::error_closes`), unless an earlier packet of the datagram ended the connection first | malformed frames, frames in the wrong space, headers | next |
+| S1 | A packet-pipeline error closes with its code (`p9c::error_closes`), unless an earlier packet of the datagram ended the connection first; at `receive`, `accept` and both refeeds (`lemma_receive_error`), and over the server's run (`closes_ok`, shell closes.rs) | malformed frames, frames in the wrong space, headers | done |
 | S2 | A frame that breaks a state-dependent rule closes with the rule's code: the converse of `conn_close_refused`, per frame arm (`p9c::violations_close`) | flow control, final size, stream limits, connection IDs, CRYPTO buffer | open |
-| S3 | An HTTP/3 or QPACK connection error closes QUIC with that code, an application close (`p9c::h3_closes`), from `apply_one` through the pump to `receive` | RFC 9114, RFC 9204 | `close_with` and `apply_one` done |
-| S4 | A TLS alert, a bad transport parameter, a key change over unread CRYPTO bytes, a missing ALPN: `feed`, `on_params`, `key_changes`, `superseded` state their codes; carry them out of the opaque posts to `receive_step` | RFC 8446, RFC 9001, RFC 9000 §7.x and §18.2 | open |
+| S3 | An HTTP/3 or QPACK connection error closes QUIC with that code, an application close, and the pump makes no other close once h3 has started (`h3s_pump_closes`, quic api_spec/h3s_closes.rs); `h3_violates` lists the events the RFCs make connection errors. At `receive`, `accept`, the backlog pump, the timer and the reset candidate (closing_h3.rs), and in `closes_ok`, unless an earlier step of the call ended the connection first | RFC 9114, RFC 9204, but for the stream errors | done |
+| S4 | What TLS refuses closes with the RFC's code, exactly: `tls_stop` (quictls api_spec/tls_stop.rs) is the close as a function of the state and the CRYPTO bytes received, `None` when the handshake goes on; a TLS alert, a bad transport parameter, a key change over unread bytes, bytes at a superseded level. At `receive`, `accept` and the pump (closing_tls.rs), and in `closes_ok` | RFC 8446, RFC 9001, RFC 9000 §7.x and §18.2 | done |
 
-A row loses `open:9c` only when a statement above reaches `QuicServerApi` for its violation.
+A row loses `open:9c` only when a statement above reaches `QuicServerApi` for its violation. `closes_ok` is a conjunct of `server_ok`: S2 to S4
+add their clause there, so every lemma of this area has a caller.
 
 ## The scripts
 

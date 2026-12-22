@@ -1,4 +1,4 @@
-//! S3 (docs/areas/cl-closes.md): an HTTP/3 or QPACK connection error closes the QUIC connection with that error's code.
+//! S3: an HTTP/3 or QPACK connection error closes the QUIC connection with that error's code.
 //! `h3s_pump_closes` is the pump's clause (in `h3s_step_pump`): the held stream events are fed to h3 one call each
 //! (`h3_calls`), a code h3 reports (`h3_reports`: the CloseConnection among a call's outputs) closes the connection
 //! with an application close carrying it, and with none reported the phase and the recorded close stay. Which bytes

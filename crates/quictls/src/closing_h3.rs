@@ -603,7 +603,7 @@ proof fn lemma_step_kept(o: SpecQuicServer, n: SpecQuicServer)
         p: Option<PathId>,
         x: Seq<u8>,
     | #[trigger] server_call(o, n, out, d, path, now, r, rand, ev, prog, p, x);
-    lemma_close_kept(o, n, out, d, path, now, r, rand, ev, prog, p, x);
+    lemma_close_kept(o, n);
 }
 
 /// `vs` are a server's states over a run of calls.

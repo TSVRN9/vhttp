@@ -1,0 +1,330 @@
+//! T4 over the run (`closes_ok`, a conjunct of `server_ok`): a connection that has ended keeps the close it recorded,
+//! every datagram the server sends for it afterwards is that close and nothing else, at the highest key level it holds,
+//! and a datagram with a packet in error, or with CRYPTO bytes TLS refuses, ends the connection it reaches with that
+//! error's code. An HTTP/3 or QPACK connection error in any unit that runs h3 ends the connection with an application
+//! close carrying its code (`unit_h3_closes`). Each clause follows
+//! from the run alone (`lemma_closes`): it is the connection's own theorem (quictls closing.rs) at each unit.
+use vstd::prelude::*;
+
+#[allow(unused_imports)]
+use crate::theorem::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::conn::conn_close_kept;
+#[allow(unused_imports)]
+use quic::datagram::PathId;
+#[allow(unused_imports)]
+use quic::h3_server_api::SendError;
+#[allow(unused_imports)]
+use quic::h3s_event::AppEvent;
+#[allow(unused_imports)]
+use quic::payload::PacketKind;
+#[allow(unused_imports)]
+use quic::route::{CidUpdate, ConnId};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quictls::api::{qs_poll_cids_step, qs_reset_step, qs_retire_step};
+#[allow(unused_imports)]
+use quictls::api_spec::qs_step::*;
+#[allow(unused_imports)]
+use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
+#[cfg(verus_keep_ghost)]  // spec fns and proof fns: erased in a plain build
+use quictls::closing::{
+    accept_error_ok, close_sent, has_ended, lemma_accept_error, lemma_close_dgram, lemma_close_kept, lemma_pump_error,
+    lemma_receive_error, pump_error_ok, receive_error_ok,
+};
+#[cfg(verus_keep_ghost)]  // spec fns and proof fns: erased in a plain build
+use quictls::closing_h3::{
+    h3_accept_ok, h3_backlog_ok, h3_receive_ok, h3_reset_ok, h3_timeout_ok, lemma_accept_h3_closes,
+    lemma_backlog_h3_closes, lemma_receive_h3_closes, lemma_reset_h3_closes, lemma_timeout_h3_closes,
+};
+#[cfg(verus_keep_ghost)]  // spec fns and proof fns: erased in a plain build
+use quic::api_spec::conn_api::route_spec;
+#[allow(unused_imports)]
+use quic::route::SpecRoute;
+#[cfg(verus_keep_ghost)]  // spec fns and proof fns: erased in a plain build
+use quictls::closing_tls::{
+    accept_tls_ok, lemma_accept_tls, lemma_pump_tls, lemma_receive_tls, pump_tls_ok, receive_tls_ok,
+};
+
+verus! {
+
+/// Record `n0 + j` of the history is a datagram sent at `now` from the state `q`, and it is the close `x`.
+pub open spec fn close_at(h: Seq<Ev>, n0: int, j: int, q: SpecQuicServer, now: u64, x: (bool, u64, Seq<u8>)) -> bool {
+    h[n0 + j] matches Ev::Sent { bytes, .. } && close_sent(q, now, x, bytes)
+}
+
+/// A transmit unit on a slot whose connection had ended with the close `x`: every datagram it sent is `x`.
+pub open spec fn only_close_sent(old: SpecServer, slot: ConnId, now: u64, new: SpecServer, x: (bool, u64, Seq<u8>)) -> bool {
+    exists|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger] sends_chain(old, slot, now, new, chain, paths)
+        && forall|j: int| 0 <= j < paths.len() ==> #[trigger] close_at(new.hist, old.hist.len() as int, j, chain[j], now, x)
+}
+
+/// The datagram `d` delivered to the open connection of slot `c`: a packet of it in error ended the connection
+/// (`receive_error_ok`).
+pub open spec fn error_ended(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, new: SpecServer) -> bool {
+    old.slots[c].q.v_conn_spec().v_phase_spec() is Open ==> exists|path: PathId| #[trigger] receive_error_ok(
+        old.slots[c].q,
+        d,
+        path,
+        now,
+        new.slots[c].q,
+    ) && path_of(old.slots[c], from, path, new.slots[c])
+}
+
+/// The datagram `d` delivered to the open connection of slot `c`: what TLS refused of its CRYPTO bytes ended the
+/// connection with the alert's code, or RFC 9001 §4.1.3's or RFC 9000 §7.4's (`receive_tls_ok`).
+pub open spec fn tls_error_ended(old: SpecServer, c: ConnId, d: Seq<u8>, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
+    exists|path: PathId| #[trigger] receive_tls_ok(old.slots[c].q, d, path, now, rnd, new.slots[c].q)
+}
+
+/// The datagram `d` delivered to slot `c`: a connection error h3 reported on what it carried closed the connection
+/// with that code (`h3_receive_ok`).
+pub open spec fn h3_error_ended(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, now: u64, new: SpecServer) -> bool {
+    exists|path: PathId| #[trigger] h3_receive_ok(old.slots[c].q, d, path, now, new.slots[c].q) && path_of(
+        old.slots[c],
+        from,
+        path,
+        new.slots[c],
+    )
+}
+
+/// T4's half for RFC 9114 and RFC 9204: every call that runs h3's pump, in whichever unit makes it.
+pub open spec fn unit_h3_closes(old: SpecServer, u: Unit, new: SpecServer) -> bool {
+    match u {
+        Unit::Datagram { d, from, now, rnd } => {
+            &&& forall|c: ConnId| #[trigger] delivered(old, c, d, from, now, rnd, new) ==> h3_error_ended(
+                old, c, d, from, now, new)
+            // the datagram that opened a connection
+            &&& forall|c: ConnId| #[trigger] new.slots.contains_key(c) && !old.slots.contains_key(c) ==> h3_accept_ok(
+                d, 0, now, new.slots[c].q)
+            // a Stateless Reset candidate
+            &&& forall|c: ConnId| route_spec(old.route, d) == SpecRoute::Reset(c) && #[trigger] old.slots.contains_key(c)
+                ==> h3_reset_ok(old.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, new.slots[c].q)
+        },
+        Unit::Timer { now, rnd } => forall|c: ConnId, ev: Seq<AppEvent>|
+            old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] timeout_step(
+                old.slots[c].q, now, rnd.conn, new.slots[c].q, ev) ==> h3_timeout_ok(old.slots[c].q, now, new.slots[c].q),
+        Unit::Pump { now, rnd } => forall|c: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
+            old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] pump_step(
+                old.slots[c].q, now, rnd, new.slots[c].q, ev, prog) ==> h3_backlog_ok(old.slots[c].q, now, new.slots[c].q),
+        _ => true,
+    }
+}
+
+/// One unit's half of T4.
+pub open spec fn unit_closes(old: SpecServer, u: Unit, new: SpecServer) -> bool {
+    &&& u matches Unit::Transmit { slot, now } ==> forall|x: (bool, u64, Seq<u8>)| #[trigger] has_ended(
+        old.slots[slot].q,
+        x,
+    ) ==> only_close_sent(old, slot, now, new, x)
+    &&& u matches Unit::Datagram { d, from, now, rnd } ==> forall|c: ConnId| #[trigger] delivered(
+        old,
+        c,
+        d,
+        from,
+        now,
+        rnd,
+        new,
+    ) ==> error_ended(old, c, d, from, now, new) && tls_error_ended(old, c, d, now, rnd, new)
+    // the datagram that opened a connection
+    &&& u matches Unit::Datagram { d, from, now, rnd } ==> forall|c: ConnId| #[trigger] new.slots.contains_key(c) && !old.slots.contains_key(c)
+        ==> accept_error_ok(d, 0, new.slots[c].q) && accept_tls_ok(d, 0, now, rnd, old.cfg.params, new.slots[c].q)
+    // a datagram stashed until TLS completed
+    &&& u matches Unit::Pump { now, rnd } ==> forall|c: ConnId| #[trigger] old.slots.contains_key(c) && new.slots.contains_key(c)
+        ==> pump_error_ok(old.slots[c].q, now, new.slots[c].q) && pump_tls_ok(old.slots[c].q, now, new.slots[c].q)
+    &&& unit_h3_closes(old, u, new)
+}
+
+/// The recorded close is kept over one unit, for a slot held before and after it.
+pub open spec fn close_kept(old: SpecServer, new: SpecServer, c: ConnId) -> bool {
+    old.slots.contains_key(c) && new.slots.contains_key(c) ==> conn_close_kept(
+        old.slots[c].q.v_conn_spec(),
+        new.slots[c].q.v_conn_spec(),
+    )
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+//# An endpoint
+//# in the closing state sends a packet containing a CONNECTION_CLOSE
+//# frame in response to any incoming packet that it attributes to the
+//# connection.
+/// T4 over the run: for every slot and unit, the close recorded is kept and (in a transmit) is all that is sent; a
+/// packet in error ends its connection.
+#[verifier::opaque]
+pub open spec fn closes_ok(run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
+    &&& forall|i: int, c: ConnId| 0 <= i < units.len() ==> #[trigger] close_kept(run[i], run[i + 1], c)
+    &&& forall|i: int| 0 <= i < units.len() ==> unit_closes(run[i], #[trigger] units[i], run[i + 1])
+}
+
+/// Every step of the shell's on a connection keeps the close it recorded.
+proof fn lemma_moved_close(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        conn_moved(a, b),
+    ensures
+        conn_close_kept(a.v_conn_spec(), b.v_conn_spec()),
+{
+    lemma_close_kept(a, b);
+}
+
+/// The states before each send of a transmit unit on an ended connection have the same close recorded.
+proof fn lemma_chain_ended(
+    old: SpecServer,
+    slot: ConnId,
+    now: u64,
+    new: SpecServer,
+    chain: Seq<SpecQuicServer>,
+    paths: Seq<PathId>,
+    j: int,
+    x: (bool, u64, Seq<u8>),
+)
+    requires
+        sends_chain(old, slot, now, new, chain, paths),
+        has_ended(old.slots[slot].q, x),
+        0 <= j <= paths.len(),
+    ensures
+        has_ended(chain[j], x),
+    decreases j,
+{
+    if j > 0 {
+        lemma_chain_ended(old, slot, now, new, chain, paths, j - 1, x);
+        assert(sent_at(new.hist, old.hist.len() as int, old.slots[slot], now, paths, chain, j - 1));
+        lemma_close_kept(chain[j - 1], chain[j]);
+    }
+}
+
+proof fn lemma_transmit_closes(old: SpecServer, slot: ConnId, now: u64, new: SpecServer, x: (bool, u64, Seq<u8>))
+    requires
+        sent_ok(old, slot, now, new),
+        has_ended(old.slots[slot].q, x),
+    ensures
+        only_close_sent(old, slot, now, new, x),
+{
+    let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger]
+        sends_chain(old, slot, now, new, chain, paths);
+    let n0 = old.hist.len() as int;
+    assert forall|j: int| 0 <= j < paths.len() implies #[trigger] close_at(new.hist, n0, j, chain[j], now, x) by {
+        lemma_chain_ended(old, slot, now, new, chain, paths, j, x);
+        assert(sent_at(new.hist, n0, old.slots[slot], now, paths, chain, j));
+        let bytes = new.hist[n0 + j]->Sent_bytes;
+        lemma_close_dgram(chain[j], now, chain[j + 1], Some(paths[j]), bytes);
+    }
+}
+
+proof fn lemma_unit_h3_closes(old: SpecServer, u: Unit, new: SpecServer)
+    requires
+        unit_ok(old, u, new),
+    ensures
+        unit_h3_closes(old, u, new),
+{
+    match u {
+        Unit::Datagram { d, from, now, rnd } => {
+            assert(dispatch_ok(old, d, from, now, rnd, new));
+            assert forall|c: ConnId| #[trigger] delivered(old, c, d, from, now, rnd, new) implies h3_error_ended(
+                old, c, d, from, now, new) by {
+                let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                    path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(
+                        old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+                lemma_receive_h3_closes(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+            }
+            assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) && !old.slots.contains_key(c)
+                implies h3_accept_ok(d, 0, now, new.slots[c].q) by {
+                let (k, ev) = choose|k: ConnId, ev: Seq<AppEvent>| new.slots.contains_key(k)
+                    && !old.slots.contains_key(k) && #[trigger] accepted_ok(d, 0, now, rnd, old.cfg.params,
+                    Some(new.slots[k].q), ev) && units_frame(old, new, Some(k));
+                lemma_accept_h3_closes(d, 0, now, rnd, old.cfg.params, new.slots[k].q, ev);
+            }
+            assert forall|c: ConnId| route_spec(old.route, d) == SpecRoute::Reset(c) && #[trigger] old.slots.contains_key(c)
+                implies h3_reset_ok(old.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, new.slots[c].q) by {
+                let tail = d.subrange(d.len() - 16, d.len() as int);
+                let ev = choose|ev: Seq<AppEvent>| #[trigger] qs_reset_step(old.slots[c].q, tail, now, new.slots[c].q, ev);
+                lemma_reset_h3_closes(old.slots[c].q, tail, now, new.slots[c].q, ev);
+            }
+        },
+        Unit::Timer { now, rnd } => {
+            assert forall|c: ConnId, ev: Seq<AppEvent>|
+                old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] timeout_step(
+                    old.slots[c].q, now, rnd.conn, new.slots[c].q, ev) implies h3_timeout_ok(
+                old.slots[c].q, now, new.slots[c].q) by {
+                lemma_timeout_h3_closes(old.slots[c].q, now, rnd.conn, new.slots[c].q, ev);
+            }
+        },
+        Unit::Pump { now, rnd } => {
+            assert forall|c: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
+                old.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] pump_step(
+                    old.slots[c].q, now, rnd, new.slots[c].q, ev, prog) implies h3_backlog_ok(
+                old.slots[c].q, now, new.slots[c].q) by {
+                lemma_backlog_h3_closes(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog);
+            }
+        },
+        _ => {},
+    }
+}
+
+proof fn lemma_unit_closes(old: SpecServer, u: Unit, new: SpecServer)
+    requires
+        unit_ok(old, u, new),
+    ensures
+        unit_closes(old, u, new),
+{
+    lemma_unit_h3_closes(old, u, new);
+    match u {
+        Unit::Transmit { slot, now } => {
+            assert forall|x: (bool, u64, Seq<u8>)| #[trigger] has_ended(old.slots[slot].q, x) implies only_close_sent(
+                old, slot, now, new, x) by {
+                lemma_transmit_closes(old, slot, now, new, x);
+            }
+        },
+        Unit::Datagram { d, from, now, rnd } => {
+            assert forall|c: ConnId| #[trigger] delivered(old, c, d, from, now, rnd, new) implies error_ended(
+                old, c, d, from, now, new) && tls_error_ended(old, c, d, now, rnd, new) by {
+                let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                    path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(
+                        old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+                lemma_receive_tls(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+                if old.slots[c].q.v_conn_spec().v_phase_spec() is Open {
+                    lemma_receive_error(old.slots[c].q, d, path, now, rnd, new.slots[c].q, ev);
+                }
+            }
+            assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) && !old.slots.contains_key(c)
+                implies accept_error_ok(d, 0, new.slots[c].q) && accept_tls_ok(d, 0, now, rnd, old.cfg.params, new.slots[c].q) by {
+                assert(dispatch_ok(old, d, from, now, rnd, new));
+                let (k, ev) = choose|k: ConnId, ev: Seq<AppEvent>| new.slots.contains_key(k)
+                    && !old.slots.contains_key(k) && #[trigger] accepted_ok(d, 0, now, rnd, old.cfg.params,
+                    Some(new.slots[k].q), ev) && units_frame(old, new, Some(k));
+                lemma_accept_tls(d, 0, now, rnd, old.cfg.params, new.slots[k].q, ev);
+                lemma_accept_error(d, 0, now, rnd, old.cfg.params, new.slots[k].q, ev);
+            }
+        },
+        Unit::Pump { now, rnd } => {
+            assert forall|c: ConnId| #[trigger] old.slots.contains_key(c) && new.slots.contains_key(c)
+                implies pump_error_ok(old.slots[c].q, now, new.slots[c].q) && pump_tls_ok(old.slots[c].q, now, new.slots[c].q) by {
+                lemma_pump_tls(old.slots[c].q, now, new.slots[c].q);
+                lemma_pump_error(old.slots[c].q, now, new.slots[c].q);
+            }
+        },
+        _ => {},
+    }
+}
+
+/// T4's clause holds of every run whose units meet their relations.
+pub proof fn lemma_closes(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        run_ok(h, cfg, run, units),
+        forall|c: ConnId| #[trigger] conn_ok(run, c),
+    ensures
+        closes_ok(run, units),
+{
+    reveal(closes_ok);
+    assert forall|i: int, c: ConnId| 0 <= i < units.len() implies #[trigger] close_kept(run[i], run[i + 1], c) by {
+        assert(conn_ok(run, c));
+        reveal(conn_ok);
+        if run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c) {
+            lemma_moved_close(run[i].slots[c].q, run[i + 1].slots[c].q);
+        }
+    }
+    assert forall|i: int| 0 <= i < units.len() implies unit_closes(run[i], #[trigger] units[i], run[i + 1]) by {
+        assert(unit_ok(run[i], units[i], run[i + 1]));
+        lemma_unit_closes(run[i], units[i], run[i + 1]);
+    }
+}
+
+} // verus!

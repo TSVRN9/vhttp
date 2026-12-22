@@ -298,6 +298,8 @@ pub trait ConnApi: Sized {
             },
             // N9 (SCT-R10, conn/cid_log.rs).
             r matches Some(c) ==> crate::conn::conn_accept_cids(first@, rand@, c.view()),
+            // Open: its first datagram's packets are processed like any other's.
+            r matches Some(c) ==> c.view().v_phase_spec() is Open,
             old(b).n() - final(b).n() <= x_conn(datagram_len as nat),
     ;
 

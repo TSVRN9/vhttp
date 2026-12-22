@@ -101,18 +101,49 @@ pub open spec fn error_code(e: Option<(u64, PlainPacket)>) -> Option<u64> {
     }
 }
 
+/// `error_code` on the view.
+pub open spec fn error_code_v(e: Option<(u64, SpecPlain)>) -> Option<u64> {
+    match e {
+        Some((c, _)) => Some(c),
+        None => None,
+    }
+}
+
+/// The Destination Connection ID every packet of a datagram must have: its first packet's (RFC 9000 §12.2), which is
+/// the packet in error (`h`) when none was opened before it.
+pub open spec fn first_dcid(ps: Seq<SpecPlain>, h: SpecPlain) -> Seq<u8> {
+    if ps.len() > 0 {
+        ps[0].dcid
+    } else {
+        h.dcid
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
+//# Errors that result in the connection being unusable, such as an
+//# obvious violation of protocol semantics or corruption of state that
+//# affects an entire connection, MUST be signaled using a
+//# CONNECTION_CLOSE frame (Section 19.19).
+/// Rule 6, the detection half: a datagram that carried a packet in error leaves the connection open only if that packet
+/// is one to discard: another destination, a path not held, or a packet the gate refuses (`v_gate_spec`). With
+/// `conn_close_refused`, the connection closed with the error's code, or a packet before it ended the connection.
+pub open spec fn conn_error_ends(new: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, error: Option<(u64, SpecPlain)>) -> bool {
+    error matches Some((_, h)) ==> new.v_phase_spec() is Open ==> !(h.dcid == first_dcid(ps, h) && new.v_has_path(path)
+        && new.v_gate_spec(path, len, h))
+}
+
 /// `ConnApi::on_datagram`'s refusal clause (C8): a datagram that closes an open connection closes it with a transport
 /// error, for a reason in the RFC's quantities (`datagram_refused`) over what the connection has sent.
 pub open spec fn conn_close_refused(old: SpecConn, new: SpecConn, ps: Seq<SpecPlain>, err: Option<u64>) -> bool {
-    old.v_phase_spec() is Open && new.v_phase_spec() is Closing ==> (new.v_close_spec() matches Some((app, c, _)) && !app
-        && datagram_refused(old.v_out_log(), ps, err, c))
+    old.v_phase_spec() is Open && new.v_phase_spec() is Closing ==> (new.v_close_spec() matches Some((app, c, why)) && !app
+        && why == Seq::<u8>::empty() && datagram_refused(old.v_out_log(), ps, err, c))
 }
 
 /// `on_datagram_b`'s clause on the view.
 pub(super) proof fn lemma_close_refused(o: Connection, n: Connection, ps: Seq<SpecPlain>, err: Option<u64>)
     requires
-        o.phase_spec() is Open && n.phase_spec() is Closing ==> (n.close_spec() matches Some((app, c, _)) && !app
-            && datagram_refused(o.out_log(), ps, err, c)),
+        o.phase_spec() is Open && n.phase_spec() is Closing ==> (n.close_spec() matches Some((app, c, why)) && !app
+            && why == Seq::<u8>::empty() && datagram_refused(o.out_log(), ps, err, c)),
     ensures
         conn_close_refused(o.view_spec(), n.view_spec(), ps, err),
 {
@@ -121,11 +152,30 @@ pub(super) proof fn lemma_close_refused(o: Connection, n: Connection, ps: Seq<Sp
     super::bridge::lemma_bridge_out_log();
 }
 
+/// `error_ends` on the view.
+pub(super) proof fn lemma_error_ends(n: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, error: Option<(u64, PlainPacket)>)
+    requires
+        n.error_ends(path, len, ps, error),
+    ensures
+        conn_error_ends(n.view_spec(), path, len, ps, crate::protect::error_view(error)),
+{
+    super::bridge::lemma_bridge_phase_spec();
+    super::bridge::lemma_bridge_has_path();
+    super::bridge::lemma_bridge_gate_spec();
+}
+
 impl Connection {
+    /// `conn_error_ends` on the connection.
+    pub open(super) spec fn error_ends(&self, path: PathId, len: usize, ps: Seq<SpecPlain>, error: Option<(u64, PlainPacket)>) -> bool {
+        error matches Some((_, h)) ==> self.phase_spec() is Open ==> !(h@.dcid == first_dcid(ps, h@) && self.has_path(path)
+            && self.gate_spec(path, len, &h))
+    }
+
     /// After a frame, packet or their helper returned `r`: if the connection is closing, `r` is the error it closed
     /// with. (A CRYPTO or stream-layer frame's error closes at once; the others' close is `on_counted_one_b`'s.)
     pub(super) open(super) spec fn close_carried(&self, r: Result<(), u64>) -> bool {
-        self.phase_spec() is Closing ==> (r matches Err(c) && (self.close_spec() matches Some((app, c2, _)) && !app && c2 == c))
+        self.phase_spec() is Closing ==> (r matches Err(c) && (self.close_spec() matches Some((app, c2, why)) && !app && c2 == c
+            && why == Seq::<u8>::empty()))
     }
 }
 
