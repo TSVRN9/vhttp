@@ -433,6 +433,82 @@ proof fn lemma_says(x: Seq<u8>, n: u64, c: Content, k: Flushes)
     lemma_head(n, c, k);
 }
 
+/// Writes the header back as it was read, after a flush: it is there for certain from now on.
+fn settle_head<D: Disk>(dev: &mut D, n: u64, c: Content, f: Flushes, Ghost(d0): Ghost<DiskState>) -> (r: Result<(), Refused>)
+    requires
+        d0.ready(),
+        old(dev)@.ready(),
+        old(dev)@.media == d0.media.flushed(),
+        old(dev)@.blocks() == d0.blocks() > 0,
+        old(dev)@.faulty == d0.faulty,
+        steps(d0, old(dev)@, any()),
+        calls(d0, old(dev)@) <= 1,
+        duo_sure(d0.media) ==> steps(d0, old(dev)@, opens(d0.media)) && page_of(0, d0.media.cur[0]) == Some(head(n, c, f))
+            && old(dev)@.media.solid(0),
+        log_ok(n as int),
+        n < d0.blocks(),
+    ensures
+        calls(d0, final(dev)@) <= 3,
+        steps(d0, final(dev)@, any()),
+        duo_sure(d0.media) ==> steps(d0, final(dev)@, opens(d0.media)),
+        r is Ok ==> {
+            let b = final(dev)@;
+            &&& b.ready()
+            &&& b.blocks() == d0.blocks()
+            &&& b.faulty == d0.faulty
+            &&& b.trace.len() > 0
+            &&& b.trace.last() == b.media
+            &&& headed(b.media, n)
+            &&& flushes_in(b.media.cur) == f
+            &&& flushed_past(d0.media, b.media)
+        },
+        r matches Err(e) ==> e is Io && d0.faulty,
+{
+    hide(log_ok);
+    let ghost d1 = dev@;
+    let ghost m0 = d0.media;
+    let ghost all = duo_sure(m0);
+    let ghost q = opens(m0);
+    proof {
+        lemma_flushed(m0);
+        if all {
+            lemma_sure_opens(m0);
+        }
+    }
+    let r = put_head(dev, n, c, f);
+    let ghost d2 = dev@;
+    let ghost x = stamp(0, head(n, c, f));
+    let ghost w = d1.media.write(0, x);
+    proof {
+        lemma_steps_weaken(d1, d2, |img: Image| d1.media.write(0, stamp(0, head(n, c, f))).crash_image(img), any());
+        lemma_steps_trans(d0, d1, d2, any());
+        lemma_head(n, c, f);
+        lemma_stamp(0, head(n, c, f));
+        lemma_write_wf(d1.media, 0, x);
+        if all {
+            lemma_stamped(0, d1.media.cur[0]);
+            assert(d1.media.cur[0] == x);
+            assert forall|img: Image| #[trigger] w.crash_image(img) implies q(img) by {
+                lemma_same_write(d1.media, x, img);
+                lemma_flushed_image(m0, img);
+            }
+            lemma_steps_weaken(d1, d2, |img: Image| d1.media.write(0, stamp(0, head(n, c, f))).crash_image(img), q);
+            lemma_steps_trans(d0, d1, d2, q);
+        }
+    }
+    if r.is_err() {
+        return Err(Refused::Io);
+    }
+    proof {
+        lemma_flushed(w);
+        assert forall|y: int| 1 <= y < m0.cur.len() implies #[trigger] d2.media.cur[y] == m0.cur[y] && d2.media.loose[y]
+            == m0.loose[y] && d2.media.may[y] == m0.flushed().may[y] by {
+            assert(w.may[y] == m0.flushed().may[y]);
+        }
+    }
+    Ok(())
+}
+
 /// The log's size and kind from the header, which is durable afterwards, as is everything else that was not in flight at a crash.
 fn find_head<D: Disk>(dev: &mut D) -> (r: Result<(u64, Flushes), Refused>)
     requires
@@ -571,42 +647,11 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<(u64, Flushes), Refused>)
             lemma_says(x, n, c, f);
         }
     }
-    // written back: what was read is there for certain from now on
-    let r = put_head(dev, n, c, f);
-    let ghost d2 = dev@;
-    let ghost x = stamp(0, head(n, c, f));
-    let ghost w = d1.media.write(0, x);
-    proof {
-        lemma_steps_weaken(d1, d2, |img: Image| d1.media.write(0, stamp(0, head(n, c, f))).crash_image(img), any());
-        lemma_steps_trans(d0, d1, d2, any());
-        lemma_head(n, c, f);
-        lemma_stamp(0, head(n, c, f));
-        lemma_write_wf(d1.media, 0, x);
-        if all {
-            lemma_stamped(0, d1.media.cur[0]);
-            assert(d1.media.cur[0] == x);
-            assert forall|img: Image| #[trigger] w.crash_image(img) implies q(img) by {
-                lemma_same_write(d1.media, x, img);
-                lemma_flushed_image(m0, img);
-            }
-            lemma_steps_weaken(d1, d2, |img: Image| d1.media.write(0, stamp(0, head(n, c, f))).crash_image(img), q);
-            lemma_steps_trans(d0, d1, d2, q);
-        }
-    }
-    if r.is_err() {
-        return Err(Refused::Io);
-    }
-    proof {
-        lemma_flushed(w);
-        assert forall|y: int| 1 <= y < m0.cur.len() implies #[trigger] d2.media.cur[y] == m0.cur[y] && d2.media.loose[y]
-            == m0.loose[y] && d2.media.may[y] == m0.flushed().may[y] by {
-            assert(w.may[y] == m0.flushed().may[y]);
-        }
-    }
+    settle_head(dev, n, c, f, Ghost(d0))?;
     Ok((n, f))
 }
 
-/// What block 0 can be read as after a flush it could be before.
+/// What is said of a device after a flush holds of it before.
 proof fn lemma_fair_flushed(e: Refused, a: DiskState, b: DiskState)
     requires
         a.media.wf(),
@@ -1302,13 +1347,12 @@ impl<D: Disk> Duo<D> {
                     file.lemma_quiet(d3);
                     lemma_last(d2, d3, |img: Image| any()(part.cut(img)) && part.beside(d2.media, img));
                     if all {
-                        assert forall|img: Image| #[trigger] d3.media.crash_image(img) implies opens(m0)(img) by {
-                            lemma_opened_image(m0, d2, d3, n, k, img);
-                        }
+                        lemma_opened(m0, d2, d3, n, k);
                     }
                     if all || !d0.faulty {
+                        lemma_found_all(m0, d2, n, k, log@.synced);
                         assert forall|t: Pgs| #[trigger] picks(file.on(d3), t) implies found(m0, n, log@.synced, t) by {
-                            lemma_found(m0, d2, n, k, log@.synced, t);
+                            assert(picks(pages_view(file_part(n, m0.may.len()).on(d2)), t));
                         }
                     }
                 }
@@ -1901,6 +1945,43 @@ proof fn lemma_opening_one(m0: Media, a: DiskState, n: u64, k: Flushes, img: Ima
         let base = lemma_glue(m0, n, h, l, file_of(n, img));
         assert(laid(base, n));
         assert(log_reads(n, base, rs));
+    }
+}
+
+proof fn lemma_opened(m0: Media, a: DiskState, b: DiskState, n: u64, k: Flushes)
+    requires
+        m0.wf(),
+        a.ready(),
+        b.ready(),
+        a.blocks() == m0.may.len() <= u64::MAX,
+        headed(a.media, n),
+        flushes_in(a.media.cur) == k,
+        flushed_past(m0, a.media),
+        heads_as(m0, n, k),
+        log_part(n).steps(a, b, any()),
+        forall|l: Image| #[trigger] log_part(n).on(b).crash_image(l) ==> either_reopens(k, log_part(n).on(a))(l),
+    ensures
+        forall|img: Image| #[trigger] b.media.crash_image(img) ==> opens(m0)(img),
+{
+    assert forall|img: Image| #[trigger] b.media.crash_image(img) implies opens(m0)(img) by {
+        lemma_opened_image(m0, a, b, n, k, img);
+    }
+}
+
+proof fn lemma_found_all(m0: Media, d2: DiskState, n: u64, k: Flushes, rs: Records)
+    requires
+        m0.wf(),
+        d2.ready(),
+        log_ok(n as int),
+        1 + n <= m0.may.len() <= u64::MAX,
+        flushed_past(m0, d2.media),
+        heads_as(m0, n, k),
+        either_could(k, log_part(n).on(d2), rs),
+    ensures
+        forall|t: Pgs| #[trigger] picks(pages_view(file_part(n, m0.may.len()).on(d2)), t) ==> found(m0, n, rs, t),
+{
+    assert forall|t: Pgs| #[trigger] picks(pages_view(file_part(n, m0.may.len()).on(d2)), t) implies found(m0, n, rs, t) by {
+        lemma_found(m0, d2, n, k, rs, t);
     }
 }
 
