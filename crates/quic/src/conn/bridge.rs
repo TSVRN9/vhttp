@@ -1474,6 +1474,8 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
         h3s_events_load(ev_pushed(old.view_spec().streams.events, new.view_spec().streams.events)) <= plains_load(crate::protect::plains_view(packets@)),
         conn_rec_kept(old.view_spec(), new.view_spec()),
         conn_paths_within(old.view_spec(), new.view_spec(), path),
+        crate::conn::conn_close_refused(old.view_spec(), new.view_spec(), crate::protect::plains_view(packets@), crate::conn::error_code_v(crate::protect::error_view(error))),
+        crate::conn::conn_error_ends(new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error)),
         conn_issued_by(old.view_spec(), new.view_spec(), rand_cids(rand@)),
     ensures
         conn_step_on_datagram(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error), now, rand@),

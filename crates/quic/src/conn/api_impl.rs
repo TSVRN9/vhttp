@@ -67,7 +67,11 @@ impl ConnApi for Connection {
         let ghost er = error;
         proof { Connection::lemma_room_view(*self, crate::crypto_count::plains_crypto(crate::protect::plains_view(packets@))); }
         self.on_datagram_b(path, datagram_len, packets, error, now, rand, Tracked(b));
-        proof { lemma_step_on_datagram(o, *self, path, datagram_len, pk, er, now, rand, Ghost(0)); lemma_close_refused(o, *self, crate::protect::plains_view(pk@), error_code(er)); }
+        proof {
+            lemma_close_refused(o, *self, crate::protect::plains_view(pk@), error_code(er));
+            lemma_error_ends(*self, path, datagram_len, crate::protect::plains_view(pk@), er);
+            lemma_step_on_datagram(o, *self, path, datagram_len, pk, er, now, rand, Ghost(0));
+        }
     }
 
     fn poll_transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<OutDatagram>) {
