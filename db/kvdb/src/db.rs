@@ -20,6 +20,8 @@ use dbpager::store::{gave_up, open_calls, sized};
 use dbtree::space::{mass, WORTH};
 #[cfg(verus_only)]
 use dbpager::refused::fair;
+#[cfg(verus_only)]
+use dbpager::vol::{checked_calls, gave_up_checked};
 use dbpager::vol::NotOpened;
 #[allow(unused_imports)]
 use dbspec::bytes::*;
@@ -87,11 +89,13 @@ pub fn open<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
             &&& d.waiting() == 0
             &&& !dev@.faulty || !recovers_to(m).contains(None) ==> recovers_to(m).contains(Some(d.init()))
             &&& steps(dev@, device(&d), any())
+            &&& db_disk::disk::calls(dev@, device(&d)) <= checked_calls(d.store().kv().room().log as int, dev@.blocks() as int)
             &&& !recovers_to(m).contains(None) ==> harmless(dev@, device(&d))
         },
         r matches Err(e) ==> {
             &&& steps(dev@, e.dev@, any())
             &&& fair(e.why, dev@)
+            &&& gave_up_checked(dev@, e.dev@)
             &&& !recovers_to(dev@.media).contains(None) ==> harmless(dev@, e.dev@)
             &&& {
                 ||| dev@.faulty
