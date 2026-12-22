@@ -280,9 +280,10 @@ fn stop_sending_reaps_by_pump() {
     let mut s = Streams::new(&local(), &p);
     assert_eq!(feed(&mut s, S(0, 0, b"GET", true)), Ok(()));
     assert_eq!(s.write_b(0, &vec![7u8; ROOM as usize], false, Tracked::assume_new()), Ok(()));
+    // new bytes go out only with `2 * FLOOR` = 512 bytes of room
     let mut sent = Vec::new();
     loop {
-        let out = poll(&mut s, 280);
+        let out = poll(&mut s, 560);
         if out.is_empty() {
             break;
         }
@@ -296,7 +297,7 @@ fn stop_sending_reaps_by_pump() {
         }
     }
     let (a, l, f) = s.send_range_counts(0).unwrap();
-    assert!(a + l >= 50 && f == 0, "{a} acked, {l} lost, {f} in flight");
+    assert!(a + l >= 24 && f == 0, "{a} acked, {l} lost, {f} in flight");
     assert!(!s.stream_backlog());
     assert_eq!(feed(&mut s, Frame::StopSending { stream_id: 0, error_code: 5 }), Ok(()));
     assert_eq!(s.send_range_counts(0), Some((0, 0, 0)));
