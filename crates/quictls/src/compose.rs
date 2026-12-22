@@ -6,10 +6,11 @@
 //! follow from its calls fails here, before `QuicServerG`'s body (a fill) exists.
 //!
 //! Each lemma derives the step relation's own `qs_ensures_<op>` clauses from the calls (`settle`'s or the key
-//! sync's postcondition, and `H3ServerApi`'s relation), so none takes its conclusion as a premise. Named premises that
-//! are the fill's, not a trait's: `pump_progress` (D13's progress, from the CRYPTO feed, the stash refeed and
-//! `backlog_step`: fill QT-*) and the protection of `transmit`'s datagram under the held keys (`qs_ensures_transmit`'s
-//! clauses: fill QT-*).
+//! sync's postcondition, and `H3ServerApi`'s relation), so none takes its conclusion as a premise. A named premise that
+//! is the fill's, not a trait's: the protection of `transmit`'s datagram under the held keys (`qs_ensures_transmit`'s
+//! clauses: fill QT-*). `accept`, `receive` and `pump_backlog` compose over the glue's own steps, so their step
+//! relations are derived where those are proved: `qsg::accept::lemma_accepted_ok`, `qsg::receive`'s `receive`,
+//! `qsg::pump::lemma_pump_post`.
 use vstd::prelude::*;
 
 #[allow(unused_imports)]
@@ -17,23 +18,15 @@ use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
 use h3::message::SpecResponse;
-use quic::aead::SpecKeyPair;
-use quic::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
 use quic::api_spec::conn_vocab::*;
 #[allow(unused_imports)]
 use quic::api_spec::h3s_compose::*;
 #[allow(unused_imports)]
 use quic::api_spec::h3s_ensures::*;
-#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::pipe_step::accept_datagram_step;
 use quic::datagram::{PathId, SpecOutDatagram};
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
-#[allow(unused_imports)]
-use quic::payload::PacketKind;
-use quic::tp::TransportParams;
-use tls::flight::Level;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use quic::h3_server_api::{h3s_held_ok, c_h3s_byte, c_h3s_level, lemma_h3s_cost_values, mem_h3s, x_h3s_bytes, x_h3s_call};
 
@@ -44,89 +37,6 @@ verus! {
 pub open spec fn keys_synced(new: SpecQuicServer) -> bool {
     &&& new.v_one_rtt_forgotten()
     &&& v_crypto_held_ok(new.v_conn_spec())
-}
-
-/// `receive`: `H3ServerApi::receive` (the pipeline; only the glue moves), the TLS step, the refeed when TLS completed
-/// on this datagram (`H3ServerApi::refeed`, then the 1-RTT feed), the stash rule, then `settle`.
-pub proof fn lemma_receive_composes(
-    old: SpecQuicServer,
-    d: Seq<u8>,
-    path: PathId,
-    now: u64,
-    r: SpecRand,
-    s1: SpecQuicServer,
-    s2: SpecQuicServer,
-    s2b: SpecQuicServer,
-    s3: SpecQuicServer,
-    ok: bool,
-    w: SpecQuicServer,
-    wb: Seq<u8>,
-    new: SpecQuicServer,
-    ev: Seq<AppEvent>,
-)
-    requires
-        h3s_step_receive(old.h3s, old.keys, d, path, now, r.conn, s1.h3s),
-        s1 == (SpecQuicServer { h3s: s1.h3s, ..old }),
-        qs_ensures_tls_step(s1, s2, now, r, feed_max(d)),
-        s2.stash == s1.stash,
-        !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) ==> {
-            &&& qs_ensures_refeed(s2, s3, d, path, now, r, feed_max(d))
-            &&& h3s_step_refeed(s2.h3s, s2.keys, d, path, now, r.refeed, s2b.h3s)
-            &&& s2b == (SpecQuicServer { h3s: s2b.h3s, ..s2 })
-            &&& qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, feed_max(d), ok, w, wb)
-            &&& s3.stash == s2.stash
-        },
-        !(!old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt)) ==> s2b == s2
-            && s3 == s2,
-        qs_ensures_settle(SpecQuicServer { stash: stash_after(s3, d, path), ..s3 }, new, Seq::empty(), ev),
-        ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
-        h3s_held_ok(new.h3s),
-    ensures
-        receive_step(old, d, path, now, r, new, ev),
-{
-    assert(new.stash == stash_after(s3, d, path));
-    assert(receive_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3));
-    reveal(receive_step);
-}
-
-/// `accept`: `H3ServerApi::accept` under the Initial keys alone (RFC 9001 §5.2; a refusal accepts nothing), the glue
-/// around the new connection (`accept_fresh`), TLS's first step on its CRYPTO data, then `settle`.
-pub proof fn lemma_accept_composes(
-    d: Seq<u8>,
-    path: PathId,
-    now: u64,
-    r: SpecRand,
-    tp: TransportParams,
-    k: Seq<Option<SpecKeyPair>>,
-    c: Option<SpecConn>,
-    s1: SpecQuicServer,
-    s2: SpecQuicServer,
-    res: Option<SpecQuicServer>,
-    ev: Seq<AppEvent>,
-)
-    requires
-        k.len() == 3 && k[1] is None && k[2] is None,
-        accept_datagram_step(d, path, now, r.conn, tp, k, c),
-        c is None ==> res is None && ev == Seq::<AppEvent>::empty(),
-        c matches Some(cc) ==> {
-            &&& accept_fresh(s1, cc)
-            &&& s1.keys == k
-            &&& qs_ensures_tls_step(s1, s2, now, r, d.len())
-            &&& s2.stash == s1.stash
-            &&& res matches Some(q) && qs_ensures_settle(s2, q, Seq::empty(), ev)
-        },
-        ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
-        res matches Some(q) ==> h3s_held_ok(q.h3s),
-    ensures
-        accepted_ok(d, path, now, r, tp, res, ev),
-{
-    if let Some(cc) = c {
-        let q = res->Some_0;
-        assert(accept_mid(d, path, now, r, tp, q, ev, k, cc, s1, s2));
-    } else {
-        assert(Seq::<AppEvent>::empty().subrange(0, 0) =~= Seq::<AppEvent>::empty());
-    }
-    reveal(accepted_ok);
 }
 
 /// `transmit`: `H3ServerApi::transmit` (the connection's `poll_transmit`), its datagram protected under the keys held,
@@ -219,49 +129,6 @@ pub proof fn lemma_send_body_composes(
     reveal(h3s_step_send_body);
     assert(qs_ensures_send_body(old, new, id, data, fin, Seq::empty(), ev, r));
     reveal(send_body_step);
-}
-
-/// D13's progress of one backlog step and its measure (`pump_backlog`'s, from the CRYPTO feed, the stash refeed and
-/// `backlog_step`; fill QT-*): `qs_ensures_pump_backlog`'s progress clauses.
-pub open spec fn pump_progress(old: SpecQuicServer, new: SpecQuicServer, prog: (nat, nat, nat)) -> bool {
-    &&& old.v_has_backlog_spec() ==> prog.1 >= 1 || prog.2 >= 1 || (prog.0 >= 1 && prog.0 >= (if old.v_pending_unread()
-        < quic::conn::B_PUMP {
-        old.v_pending_unread()
-    } else {
-        quic::conn::B_PUMP as nat
-    })) || (old.v_conn_spec().v_phase_spec() is Open && !(new.v_conn_spec().v_phase_spec() is Open))
-    &&& old.v_conn_spec().v_stream_backlog() ==> prog.2 >= 1
-    &&& old.v_has_backlog_spec() ==> new.v_backlog_measure() < old.v_backlog_measure()
-}
-
-/// `pump_backlog`: its last call is `settle` (h3's pump, a closed connection's CRYPTO bytes dropped, the key slots
-/// synced), from the state `m` the backlog step left; with the step's progress, `pump_step` follows.
-pub proof fn lemma_pump_composes(
-    old: SpecQuicServer,
-    now: u64,
-    r: SpecRand,
-    m: SpecQuicServer,
-    new: SpecQuicServer,
-    ev: Seq<AppEvent>,
-    prog: (nat, nat, nat),
-)
-    requires
-        qs_ensures_settle(m, new, Seq::empty(), ev),
-        pump_progress(old, new, prog),
-        ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
-        // N7 (COORD-R3b): the steps before `settle` admitted at most the stash's path.
-        qs_paths(m).subset_of(qs_paths(old)),
-        // N9 (SCT-R10): the backlog step issued from the draws only.
-        quic::conn::conn_cids_by(old.v_conn_spec(), m.v_conn_spec(), crate::api_spec::qs_view::qs_rand_cids(r)),
-        h3s_held_ok(new.h3s),
-    ensures
-        pump_step(old, now, r, new, ev, prog),
-{
-    reveal(pump_step);
-    crate::qsg::paths::lemma_settle_paths(m, new, Seq::empty(), ev);
-    crate::qsg::paths::lemma_qs_paths_same(m, new);
-    crate::cids::lemma_settle_cids(m, new, Seq::empty(), ev);
-    quic::conn::lemma_cids_by_trans(old.h3s.conn, m.h3s.conn, new.h3s.conn, crate::api_spec::qs_view::qs_rand_cids(r));
 }
 
 } // verus!
