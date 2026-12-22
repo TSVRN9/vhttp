@@ -435,6 +435,7 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
         lemma_unfold_v_hs_dl_spec(q.h3s.conn);
     }
     assert(units_inv(t));
+    reveal(sends_chain);
     assert(sends_chain(t, c, 9, t, seq![q, q], Seq::empty()));
     assert(t.hist.take(t.hist.len() as int) =~= t.hist);
     assert(sent_ok(t, c, 9, t));

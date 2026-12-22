@@ -412,6 +412,7 @@ pub open spec fn sent_at(
 /// that found nothing to send (a `transmit_step` with no datagram, which may still move the connection's ACK timers;
 /// the unit always makes it: `polled_out`), the last the slot after; the k-th send's event carries its bytes, to its
 /// path's address.
+#[verifier::opaque]
 pub open spec fn sends_chain(
     old: SpecServer,
     slot: ConnId,

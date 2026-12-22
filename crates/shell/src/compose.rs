@@ -604,6 +604,7 @@ proof fn lemma_send_step(
             send_view(old, slot, new, chain, i + 1),
         ),
 {
+    reveal(sends_chain);
     let a = send_view(old, slot, new, chain, i);
     let b = send_view(old, slot, new, chain, i + 1);
     assert(a.slots.dom() =~= old.slots.dom());
@@ -667,6 +668,7 @@ proof fn lemma_send_last(
             new,
         ),
 {
+    reveal(sends_chain);
     let k = new.hist.len() - old.hist.len();
     let a = send_view(old, slot, new, chain, k);
     assert(a.slots.dom() =~= old.slots.dom());
@@ -746,6 +748,7 @@ pub proof fn lemma_unit_preserves_transmit(
         explained(new, r.0, r.1),
         all_sent(new.hist, v.hist.len() as int, new.hist.len() as int),
 {
+    reveal(sends_chain);
     let k = new.hist.len() - v.hist.len();
     let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger]
         sends_chain(v, slot, now, new, chain, paths);
@@ -888,6 +891,7 @@ pub proof fn lemma_sent_ok_all_sent(old: SpecServer, slot: ConnId, now: u64, new
     ensures
         all_sent(new.hist, old.hist.len() as int, new.hist.len() as int),
 {
+    reveal(sends_chain);
     let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger]
         sends_chain(old, slot, now, new, chain, paths);
     assert(sends_chain(old, slot, now, new, chain, paths));
