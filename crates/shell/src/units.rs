@@ -55,6 +55,8 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 use crate::wire::sent_of;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::dropped::{pump_less, slots_sound};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::io::kept;
 
 verus! {
@@ -186,6 +188,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             self.wf(),
         ensures
             units_inv(self.view()),
+            // each connection keeps its own invariants (`dropped`)
+            slots_sound(self.view()),
             self.hist() == self.view().hist,
             self.size() == self.view().size,
             self.mem_len() <= MEM_TOTAL(),
@@ -370,6 +374,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             // the ring's head was served, unless the unit is deferred
             r.0 matches Some(c) ==> c == r.1@,
             head_pumped(old(self).view(), now, rand_of(final(rnd)@), r.1@, r.2@[0]) && ring_popped(old(self).view().backlog, final(self).view().backlog, r.1@)
+                && pump_less(old(self).view(), final(self).view(), r.1@)
                 || final(self).view() == old(self).view() && r.0 is None && starved(old(rnd)@, old(self).view().route, None),
             old(b).n() - final(b).n() <= x_pump(old(self).size()),
     ;

@@ -266,6 +266,7 @@ pub open spec fn turns_of(r: Run, next: bool, run: Seq<SpecServer>, units: Seq<U
     &&& run_at(r, run.last(), next) && woven(r, run) && run_in(r, h)
     &&& asks_of(r.ts) == asks(l) && placed(r)
     &&& backlog_served(r) && socket_asked(r)
+    &&& crate::dropped::ended_dropped(r)
 }
 
 /// `turns_fair` of a server whose `carried` holds.
@@ -276,6 +277,7 @@ proof fn lemma_turns_fair(l: Seq<Call>, r: Run, v: SpecServer, next: bool)
         placed(r),
         asks_of(r.ts) == asks(l),
         backlog_served(r),
+        crate::dropped::ended_dropped(r),
         socket_asked(r),
     ensures
         turns_fair(l, v.hist, v.cfg),

@@ -20,6 +20,8 @@ use quic::api_spec::p10a::tp_for;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::units::*;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::dropped::none_new;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
 #[allow(unused_imports)]
@@ -431,6 +433,7 @@ proof fn lemma_step_told(old: SpecServer, u: Unit, new: SpecServer)
 {
     reveal(told_kept);
     lemma_units_frame(old, u, new);
+    crate::dropped::lemma_left_kept_moved(old, new);
     if old.stop {
         assert forall|c: ConnId| #[trigger] new.slots.contains_key(c) implies {
             &&& old.slots.contains_key(c)
@@ -448,10 +451,12 @@ pub proof fn lemma_told_trans(a: SpecServer, b: SpecServer, c: SpecServer)
     requires
         told_kept(a, b),
         told_kept(b, c),
+        a.slots == b.slots || none_new(b, c),
     ensures
         told_kept(a, c),
 {
     reveal(told_kept);
+    crate::dropped::lemma_left_kept_trans(a, b, c);
 }
 
 pub proof fn lemma_told_refl(a: SpecServer)
@@ -459,6 +464,7 @@ pub proof fn lemma_told_refl(a: SpecServer)
         told_kept(a, a),
 {
     reveal(told_kept);
+    crate::dropped::lemma_left_kept_same(a, a);
 }
 
 /// `explained` after one step.
@@ -531,6 +537,7 @@ pub proof fn lemma_unit_preserves_observe(v: SpecServer, run: Seq<SpecServer>, u
     reveal(explained);
     lemma_run_observe(v.hist, v.cfg, run, units, e, new);
     reveal(told_kept);
+    crate::dropped::lemma_left_kept_same(v, new);
 }
 
 /// A deferred unit (SCT-R10): nothing moves.
@@ -779,6 +786,7 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
         extends(run, r.0),
         vs.last().hist == vs[0].hist,
         told_kept(vs[0], vs.last()),
+        none_new(vs[0], vs.last()),
     decreases vs.len(),
 {
     if vs.len() == 1 {
@@ -797,6 +805,7 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
         assert(unit_ok(vs[i], Unit::Slot { c }, vs[i + 1]));
         assert(ws.last() == vs[i] && vs[i + 1] == vs.last());
         lemma_unit_preserves_slot(vs[i], r0, u0, c, vs[i + 1]);
+        assert(none_new(vs[i], vs[i + 1]));
         lemma_told_trans(vs[0], vs[i], vs[i + 1]);
         lemma_extends_push(r0, vs[n]);
         lemma_extends_trans(run, r0, r0.push(vs[n]));

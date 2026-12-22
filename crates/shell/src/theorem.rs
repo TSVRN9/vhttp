@@ -176,10 +176,12 @@ pub open spec fn conn_open(q: SpecQuicServer) -> bool {
 }
 
 /// What a server asked to stop keeps from view `a` to `b`: it still is, it has no new connection, a client that was told
-/// stays told, and a connection that ended stays ended.
+/// stays told, and a connection that ended stays ended. And of any server, that no more is left of one that ended
+/// (`dropped::left_kept`).
 #[verifier::opaque]
 pub open spec fn told_kept(a: SpecServer, b: SpecServer) -> bool {
-    a.stop ==> b.stop && forall|c: ConnId| #[trigger] b.slots.contains_key(c) ==> {
+    &&& crate::dropped::left_kept(a, b)
+    &&& a.stop ==> b.stop && forall|c: ConnId| #[trigger] b.slots.contains_key(c) ==> {
         &&& a.slots.contains_key(c)
         &&& qs_told(a.slots[c].q) ==> qs_told(b.slots[c].q)
         &&& !conn_open(a.slots[c].q) ==> !conn_open(b.slots[c].q)

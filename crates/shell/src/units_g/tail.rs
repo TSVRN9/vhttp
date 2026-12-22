@@ -33,6 +33,10 @@ use crate::handler::spec_answer;
 use loader::load::names::Names;
 #[allow(unused_imports)]
 use crate::theorem::*;
+#[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
+use crate::dropped::{lemma_tail_left, lemma_tail_left_poll, tail_left};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quictls::api::conn_ended;
 use byteq::budget::Budget;
 use byteq::capvec::CapVec;
 use quic::api::route::RouteApi;
@@ -218,6 +222,9 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         r.1@.last() == final(route).view(),
         S::qs_paths(final(q).view()).subset_of(S::qs_paths(old(q).view())),
         tail_post::<S>(old(route).view(), c, final(q).view(), final(route).view()),
+        // an ended connection is retired, with no more left of it, and one already retired is swept (`dropped`)
+        tail_left(old(q).view(), final(q).view()),
+        conn_ended(final(q).view()) ==> final(q).view().v_conn_spec().v_closed_retired(),
         // the timers `on_timeout` left later stay so.
         forall|t: u64| t < u64::MAX && #[trigger] woken(old(q).view(), t) ==> ready(final(q).view(), t),
         old(b).n() - final(b).n() <= x_tail(),
@@ -251,6 +258,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         assert(qs_poll_cids_step(a, q.view(), out@) && route_applied(t0, c, out@, route.view()));
         assert(route_by_poll(a, q.view(), c, t0, route.view()));
         assert(authority_judged(names@, a, q.view()));
+        lemma_tail_left_poll(a, q.view(), out@);
         lemma_chain_push(names@, qs, ts, c, q.view(), route.view());
         lemma_route_shell(a, q.view(), c, t0, route.view());
         S::lemma_paths(a, q.view(), 0);
@@ -286,6 +294,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
                 assert(shell_answered(a, q.view()));
                 assert(respond_step(a, stream_id, spec_answer(names@, a.h3s.held[stream_id]), true, q.view(), ev2@, res));
                 assert(request_answered(names@, a, q.view()));
+                lemma_tail_left(names@, q0, a, q.view());
                 assert(shell_sent(a, q.view()));
                 lemma_sent_routes::<S>(a, q.view());
                 lemma_tail_post_sent::<S>(t0, c, a, q.view(), route.view());
@@ -313,6 +322,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         q.retire(Tracked(b));
         proof {
             lemma_retire_later(a, q.view());
+            lemma_tail_left(names@, q0, a, q.view());
             assert(shell_sent(a, q.view()));
             lemma_sent_routes::<S>(a, q.view());
             lemma_tail_post_sent::<S>(t0, c, a, q.view(), route.view());

@@ -22,6 +22,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::compose::{all_sent, dispatch_hist, explained, extends, slot_tail};
 #[cfg(verus_keep_ghost)]
+use crate::dropped::{ended_dropped, ended_ok, left_kept, none_new, pump_less, queued, slots_sound};
+#[cfg(verus_keep_ghost)]
 use crate::wake::{timers_armed, woke_ok};
 #[cfg(verus_keep_ghost)]
 use crate::wire::reads_of;
@@ -227,7 +229,7 @@ pub open spec fn pump_ran(v0: SpecServer, v1: SpecServer, c: ConnId) -> bool {
 pub open spec fn turn_tied(v0: SpecServer, v1: SpecServer, t: Turn) -> bool {
     let n = v0.hist.len() as int;
     &&& v1.hist.len() > n && (v1.hist[n] matches Ev::Clock { now, .. } && now == v1.last_now)
-    &&& t.pumped matches Some(c) ==> pump_ran(v0, v1, c)
+    &&& t.pumped matches Some(c) ==> pump_ran(v0, v1, c) && pump_less(v0, v1, c)
     &&& t.starved ==> v1.hist.len() > n + 1 && (v1.hist[n + 1] matches Ev::Rand { bytes } && starved(bytes, v0.route, None))
     &&& t.src is Datagram <==> exists|i: int| n <= i < v1.hist.len() && #[trigger] v1.hist[i] is Recv
 }
@@ -235,7 +237,7 @@ pub open spec fn turn_tied(v0: SpecServer, v1: SpecServer, t: Turn) -> bool {
 /// The same for the turn's unit alone, from `v2` to `v3` with pool `pool`; `touched`: the slot it leaves to transmit.
 #[verifier::opaque]
 pub open spec fn unit_tied(v2: SpecServer, now: u64, pool: Seq<u8>, t: Turn, touched: Option<ConnId>, v3: SpecServer) -> bool {
-    &&& t.pumped matches Some(c) ==> (touched matches Some(x) ==> x == c) && exists|rnd: SpecRand, vs: Seq<SpecServer>|
+    &&& t.pumped matches Some(c) ==> pump_less(v2, v3, c) && (touched matches Some(x) ==> x == c) && exists|rnd: SpecRand, vs: Seq<SpecServer>|
         #[trigger] head_pumped(v2, now, rnd, c, vs[0]) && slot_tail(c, vs) && vs.last() == v3
     &&& t.starved ==> starved(pool, v2.route, None)
     &&& !(t.src is Datagram) ==> v3.hist == v2.hist
@@ -258,7 +260,8 @@ pub proof fn lemma_unit_tied(
         !(src is Datagram),
         v3.hist == v2.hist,
         tail_ok(r, v3),
-        src is Backlog && ran ==> head_pumped(v2, now, rnd, r.1@, r.2@[0]) && (r.0 matches Some(c) ==> c == r.1@),
+        src is Backlog && ran ==> head_pumped(v2, now, rnd, r.1@, r.2@[0]) && (r.0 matches Some(c) ==> c == r.1@)
+            && pump_less(v2, v3, r.1@),
         src is Backlog && !ran ==> starved(pool, v2.route, None),
     ensures
         unit_tied(v2, now, pool, turn_of_unit(src, ran, r.1@, v3.backlog, ask), r.0, v3),
@@ -301,6 +304,8 @@ pub proof fn lemma_turn_tied(
             Some(c) => sent_ok(v3, c, now, v4),
             None => v4 == v3,
         },
+        left_kept(v3, v4),
+        slots_sound(v4),
     ensures
         turn_tied(v0, v4, t),
 {
@@ -326,6 +331,10 @@ pub proof fn lemma_turn_tied(
         let (rnd, vs) = choose|rnd: SpecRand, vs: Seq<SpecServer>|
             #[trigger] head_pumped(v2, now, rnd, c, vs[0]) && slot_tail(c, vs) && vs.last() == v3;
         assert(pump_chain(observed(v0, v4), v4, c, rnd, vs));
+        crate::dropped::lemma_pump_less_then(v2, v3, v4, c);
+        assert(pump_less(v0, v4, c)) by {
+            reveal(pump_less);
+        }
     }
     if t.src is Datagram {
         let e = choose|e: Ev| e is Recv && #[trigger] dispatch_hist(h2, e, h3);
@@ -429,10 +438,10 @@ pub open spec fn aside_ok(v0: SpecServer, an: bool, t: Turn, v1: SpecServer, zn:
 }
 
 /// One step of the run, from `v0` to `v1`: a turn, at the clock it read, with its schedule, what its labels mean and its
-/// events; or an aside.
+/// events; or an aside. Of either: what it does to the connections that have ended (`dropped`).
 #[verifier::opaque]
 pub open spec fn step_fair(v0: SpecServer, an: bool, t: Turn, v1: SpecServer, zn: bool) -> bool {
-    if t.src is Aside {
+    ended_ok(v0, v1) && if t.src is Aside {
         aside_ok(v0, an, t, v1, zn)
     } else {
         &&& turn_fair(v0.backlog, an, timer_due(v0, v1.last_now), t, v1.backlog, zn)
@@ -783,6 +792,7 @@ proof fn lemma_run_push(r: Run, v0: SpecServer, an: bool, t: Turn, v1: SpecServe
         asks_of(q.ts) == asks_of(r.ts) + ask_seq(t.ask),
         q.ts.last() == t && q.views.last() == v1 && q.nexts.last() == zn,
         backlog_served(q),
+        ended_dropped(q),
         socket_asked(q),
 {
     let q = run_push(r, t, v1, zn);
@@ -809,6 +819,10 @@ proof fn lemma_run_push(r: Run, v0: SpecServer, an: bool, t: Turn, v1: SpecServe
         }
     }
     theorem_fair(q);
+    assert(queued(q.views[0])) by {
+        reveal(just_booted);
+    }
+    crate::dropped::theorem_ended_dropped(q);
     assert(q.ts.last() == t && q.views.last() == v1 && q.nexts.last() == zn);
     q
 }
@@ -824,6 +838,7 @@ pub proof fn lemma_sched_push(r: Run, v0: SpecServer, an: bool, t: Turn, v1: Spe
         turn_events_ok(v0.hist, v1.hist, v0.last_now),
         sleep_ok(v0, t.ask),
         timer_due(v0, v1.last_now) && v1.last_now < u64::MAX ==> woke_ok(v0, v1),
+        ended_ok(v0, v1),
     ensures
         run_at(q, v1, zn),
         run_step(r, q, timer_due(v0, v1.last_now)),
@@ -831,6 +846,7 @@ pub proof fn lemma_sched_push(r: Run, v0: SpecServer, an: bool, t: Turn, v1: Spe
         q.views == r.views.push(v1),
         asks_of(q.ts) == asks_of(r.ts) + ask_seq(t.ask),
         backlog_served(q),
+        ended_dropped(q),
         socket_asked(q),
 {
     assert(!(t.src is Aside) && (timer_due(v0, v1.last_now) == (t.src is Timer))) by {
@@ -858,6 +874,7 @@ pub proof fn lemma_sched_aside(r: Run, v0: SpecServer, an: bool, mid: Seq<ConnId
         v1.hist.len() >= v0.hist.len(),
         v1.hist.take(v0.hist.len() as int) == v0.hist,
         forall|i: int| v0.hist.len() <= i < v1.hist.len() ==> #[trigger] v1.hist[i] is Sent || v1.hist[i] is Stop,
+        ended_ok(v0, v1),
     ensures
         run_at(q, v1, an),
         run_aside(r, q),
@@ -865,6 +882,7 @@ pub proof fn lemma_sched_aside(r: Run, v0: SpecServer, an: bool, mid: Seq<ConnId
         q.views == r.views.push(v1),
         asks_of(q.ts) == asks_of(r.ts),
         backlog_served(q),
+        ended_dropped(q),
         socket_asked(q),
 {
     let t = Turn { src: Src::Aside, pumped: None, mid, ask: None, starved: false };
@@ -897,6 +915,35 @@ pub proof fn lemma_run_tied(r: Run, k: int)
     assert(step_fair(r.views[k], r.nexts[k], r.ts[k], r.views[k + 1], r.nexts[k + 1]));
     reveal(step_fair);
     reveal(aside_ok);
+}
+
+/// What step `k` does to the connections that have ended.
+pub proof fn lemma_run_ended(r: Run, k: int)
+    requires
+        run_fair(r),
+        0 <= k < r.ts.len(),
+    ensures
+        ended_ok(r.views[k], r.views[k + 1]),
+{
+    reveal(run_fair);
+    assert(step_fair(r.views[k], r.nexts[k], r.ts[k], r.views[k + 1], r.nexts[k + 1]));
+    reveal(step_fair);
+}
+
+/// Step `k` pumped `d`.
+pub proof fn lemma_run_pumped(r: Run, k: int, d: ConnId)
+    requires
+        run_fair(r),
+        0 <= k < r.ts.len(),
+        r.ts[k].pumped == Some(d),
+    ensures
+        pump_less(r.views[k], r.views[k + 1], d),
+{
+    reveal(run_fair);
+    assert(step_fair(r.views[k], r.nexts[k], r.ts[k], r.views[k + 1], r.nexts[k + 1]));
+    reveal(step_fair);
+    reveal(aside_ok);
+    reveal(turn_tied);
 }
 
 /// Every step of the run is a stretch of the history `h`: each view's history is a prefix of it, so what the labels of step `k`

@@ -10,6 +10,7 @@
 pub mod backlog;
 pub mod compose;
 pub mod cost;
+pub mod dropped;
 pub mod ended;
 pub mod fair;
 pub mod handler;
@@ -89,6 +90,8 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
         fair::run_at(r.sched(), r.view(), r.next_spec()),
         fair::sched_real(r.sched(), r.view()),
         fair::backlog_served(r.sched()),
+        // clause E5: a connection that has ended is dropped
+        dropped::ended_dropped(r.sched()),
         fair::socket_asked(r.sched()),
 {
     let mut s = s0;
