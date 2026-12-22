@@ -331,7 +331,7 @@ pub open spec fn io_got(s: MState, s2: MState) -> Seq<u8> {
     else { seq![] }
 }
 
-/// The exchange of the call made in `s` that came back in `s2`; `None` for one that only manages memory (`mmap`).
+/// The exchange of the call made in `s` that came back in `s2`; `None` for one that only manages memory.
 pub open spec fn io_abs(s: MState, s2: MState) -> Option<(IoCall, IoRet)> {
     if s.gpr[0] == SYS_MMAP {
         None
@@ -340,7 +340,8 @@ pub open spec fn io_abs(s: MState, s2: MState) -> Option<(IoCall, IoRet)> {
     }
 }
 
-/// The registers across a system call: only rax, rcx and r11 change (SDM Vol. 2, SYSCALL; psABI §A.2.1).
+/// The registers across a system call: only rax, rcx and r11 change (SDM Vol. 2, SYSCALL; psABI §A.2.1). Nothing
+/// is said of the constant-time mode: it may come back changed.
 pub open spec fn sys_ret(s: MState, s2: MState) -> bool {
     &&& s2.rip == s.rip
     &&& s2.xmm == s.xmm
@@ -383,13 +384,14 @@ pub proof fn lemma_env_sat()
 // ---- witnesses ----
 
 /// close(2) needs nothing but a whole state and leaks its number and descriptor; an mmap with MAP_FIXED (0x32) or
-/// PROT_EXEC (7) has no row, and neither has execve (59); a page's worth and one byte is two pages.
+/// PROT_EXEC (7) has no row, neither has mprotect (10) nor execve (59); a page's worth and one byte is two pages.
 proof fn witness_sys(s: MState)
     requires state_ok(s),
     ensures
         s.gpr[0] == 3 ==> sys_pre(s) && sys_args(s) == seq![3u64, s.gpr[7]],
         s.gpr[0] == 9 && s.gpr[10] == 0x32 ==> !sys_pre(s),
         s.gpr[0] == 9 && s.gpr[2] == 7 ==> !sys_pre(s),
+        s.gpr[0] == 10 ==> !sys_pre(s),
         s.gpr[0] == 59 ==> !sys_pre(s),
         page_up(4097) == 8192,
 {

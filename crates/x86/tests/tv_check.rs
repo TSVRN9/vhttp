@@ -10,7 +10,9 @@ use x86::tv_cut::Cut;
 use x86::tv_leak::{pt_pub_x, PT, XT};
 use x86::tv_mir::sym_entry;
 use x86::tv_mt::{mt, sf_clone, Mx, MT};
+use x86::tv_mode::RM;
 use x86::tv_mx::{Cx, RK};
+use x86::tv_layout::Sh;
 use x86::tv_seg::segment;
 use x86::tv_sym::{MS, SFl, SF, SV};
 use x86::tv_term::{Arena, Fact, Node};
@@ -57,7 +59,7 @@ fn cut0(x: &In, i: usize) -> Cut {
 fn check(x: &In, i: usize, code: &[u8]) -> Option<(Arena, PT)> {
     let mut code = code.to_vec();
     code.extend([0xcc; 15]);
-    let cx = Cx { code, sym: SYM, stk: 64, rk: RK { n: 8, max: u64::MAX, slots: 1 }, en: ENDS, gs: vec![] };
+    let cx = Cx { code, sym: SYM, stk: 64, rk: RK { sh: Sh::Int(8, u64::MAX), at: RM::One(8), slots: 1, z: 0 }, en: ENDS, gs: vec![] };
     let mx = Mx { m: &x.m, tb: &x.tb, pol: &x.pol };
     let b = t_inst_body(&x.m, &x.tb, i).expect("body");
     segment(&mx, b, &cx, &vec![cut0(x, i)], 0)
@@ -147,7 +149,7 @@ fn varint_len_cut() {
     let mx = Mx { m: &x.m, tb: &x.tb, pol: &x.pol };
     let mut code = VARINT_LEN.to_vec();
     code.extend([0xcc; 15]);
-    let cx = Cx { code, sym: SYM, stk: 64, rk: RK { n: 8, max: u64::MAX, slots: 1 }, en: ENDS, gs: vec![] };
+    let cx = Cx { code, sym: SYM, stk: 64, rk: RK { sh: Sh::Int(8, u64::MAX), at: RM::One(8), slots: 1, z: 0 }, en: ENDS, gs: vec![] };
     let mk = |stop_bb: usize, change: u8| -> Option<Cut> {
         let c0 = cut0(&x, inst);
         let (mut a, mut m) = (c0.a, c0.m);
@@ -209,7 +211,7 @@ fn load_be64_as_shipped() {
     let b = t_inst_body(&x.m, &x.tb, inst).expect("body");
     let mx = Mx { m: &x.m, tb: &x.tb, pol: &x.pol };
     let run = |code: Vec<u8>, gs: Vec<Rg>| {
-        let cx = Cx { code, sym: s.value, stk: 64, rk: RK { n: 8, max: u64::MAX, slots: 2 }, en: ENDS, gs };
+        let cx = Cx { code, sym: s.value, stk: 64, rk: RK { sh: Sh::Int(8, u64::MAX), at: RM::One(8), slots: 2, z: 0 }, en: ENDS, gs };
         segment(&mx, b, &cx, &vec![entry()], 0).map(|(a, t)| (a.ns.len(), pt_pub_x(&a, &vec![fl.clone()], &fl, &mut vec![], false, &t)))
     };
     let g = Rg { arg: 0, p: 7, len: RLen::Reg(6), w: 1, x: false };

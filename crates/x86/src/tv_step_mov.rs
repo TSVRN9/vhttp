@@ -11,6 +11,8 @@ use crate::step::{at_rip, exec_instr};
 use crate::grp_mov::{exec_mov, mov_src};
 #[cfg(verus_keep_ghost)]
 use crate::tv_step::{rebased, stepped};
+#[cfg(verus_keep_ghost)]
+use crate::tv_step_ctl::eff_at;
 use crate::tv_step::Go;
 use crate::abi::Layout;
 use crate::tv_step_base::*;
@@ -29,6 +31,8 @@ pub fn sym_mov(a: &mut Arena, stk: u64, m: &mut MS, w: Width, dst: Opnd, src: Op
             && eff(old(a).ns@, *old(m), final(a).ns@, *final(m), stk, Instr::Mov { w, dst, src }, l as nat, go, vt, ev@),
 {
     hide(op_val);
+    hide(exec_instr);
+    hide(doit);
     if matches!(w, Width::W16) {
         return None;
     }
@@ -55,6 +59,7 @@ pub fn sym_mov(a: &mut Arena, stk: u64, m: &mut MS, w: Width, dst: Opnd, src: Op
             &&& doit(rebased(lay.base, i))
         }) by {
             let s1 = at_rip(s, wrap(s.rip + l));
+            crate::mem_run::lemma_disp(lay.fs, i, s1);
             assert(rel(a0.ns@, q, lay, s0, m0, stk, s1));
             assert(rel(a1.ns@, q, lay, s0, m0, stk, s1));
             let (x, rl) = (val(a1.ns@, q, t), rd_ev(a1.ns@, q, rd, n));
@@ -112,6 +117,28 @@ pub fn sym_sext(a: &mut Arena, w: Width, t: usize) -> (r: usize)
     r
 }
 
+/// The machine's side of a MOVZX or MOVSX to a register.
+proof fn lemma_exec_movx(fs: u64, signed: bool, w: Width, src_w: Width, dst: Gpr, src: Opnd, s: MState, v: u64, rl: Seq<Leak>, y: u64, s2: MState, wl: Seq<Leak>)
+    requires
+        read_opnd(s, src, src_w, s.rip) == Some((v, rl)), y == (if signed { wrap(sx(src_w, v as nat)) } else { v }),
+        write_opnd(s, Opnd::Reg(dst), w, y, s.rip) == Some((s2, wl)),
+    ensures
+        exec_instr(fs, Instr::Movx { signed, w, src_w, dst, src }, s) == Some((s2, rl + wl)), doit(Instr::Movx { signed, w, src_w, dst, src }),
+{
+    hide(read_opnd);
+    hide(write_opnd);
+    hide(sx);
+}
+
+/// The machine's side of LEA.
+proof fn lemma_exec_lea(fs: u64, w: Width, dst: Gpr, mm: Mem, s: MState, v: u64, s2: MState, wl: Seq<Leak>)
+    requires v == ea(s, mm, s.rip), write_opnd(s, Opnd::Reg(dst), w, v, s.rip) == Some((s2, wl)), wl == Seq::<Leak>::empty(),
+    ensures exec_instr(fs, Instr::Lea { w, dst, m: mm }, s) == Some((s2, wl)), doit(Instr::Lea { w, dst, m: mm }),
+{
+    hide(ea);
+    hide(write_opnd);
+}
+
 #[verifier::spinoff_prover]
 pub fn sym_movx(a: &mut Arena, stk: u64, m: &mut MS, signed: bool, w: Width, src_w: Width, dst: Gpr, src: Opnd, l: u64)
     -> (r: Option<(Go, Option<Vec<usize>>, Vec<SL>)>)
@@ -122,6 +149,12 @@ pub fn sym_movx(a: &mut Arena, stk: u64, m: &mut MS, signed: bool, w: Width, src
 {
     hide(op_val);
     hide(sx);
+    hide(exec_instr);
+    hide(doit);
+    hide(mrel);
+    hide(sl_vals);
+    hide(write_opnd);
+    hide(read_opnd);
     if matches!(w, Width::W16) || matches!(src_w, Width::W16) || (signed && matches!(src_w, Width::W8)) {
         return None;
     }
@@ -148,13 +181,9 @@ pub fn sym_movx(a: &mut Arena, stk: u64, m: &mut MS, signed: bool, w: Width, src
     let ev = evs(rd, None, n, Ghost(a.ns@));
     proof {
         let i = Instr::Movx { signed, w, src_w, dst, src };
-        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s) implies ({
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s) implies eff_at(a.ns@, *m, i, l as nat, Go::On, None, ev@, q, lay, s0, s) by {
             let s1 = at_rip(s, wrap(s.rip + l));
-            &&& exec_instr(lay.fs, rebased(lay.base, i), s1) matches Some((s2, tr)) && tr == sl_vals(a.ns@, q, ev@)
-                && stepped(a.ns@, q, lay, s0, *m, Go::On, s2)
-            &&& doit(rebased(lay.base, i))
-        }) by {
-            let s1 = at_rip(s, wrap(s.rip + l));
+            lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
             assert(rel(a0.ns@, q, lay, s0, m0, stk, s1));
             assert(rel(a1.ns@, q, lay, s0, m0, stk, s1));
             assert(rel(a2.ns@, q, lay, s0, m0, stk, s1));
@@ -168,12 +197,12 @@ pub fn sym_movx(a: &mut Arena, stk: u64, m: &mut MS, signed: bool, w: Width, src
             let (s2, wl) = out->Some_0;
             assert(wl =~= Seq::<Leak>::empty());
             assert(rel(a.ns@, q, lay, s0, m1, stk, s2));
-            assert(rel(a.ns@, q, lay, s0, *m, stk, s2));
-            lemma_next(lay.base, m0.pc, l as nat);
             assert(rd_ev(a.ns@, q, rd, n) == rl) by {
                 if let Some(ad) = rd { assert(a1.has(ad)); }
             }
-            assert(sl_vals(a.ns@, q, ev@) =~= rl + wl);
+            lemma_exec_movx(lay.fs, signed, w, src_w, dst, src, s1, v, rl, y, s2, wl);
+            assert(sl_vals(a.ns@, q, ev@) == rl + wl) by { assert(rl + wl =~= rl); }
+            crate::tv_step_cc::lemma_on(a.ns@, m1, *m, stk, m0.pc, l, i, None, ev@, q, lay, s0, s, s2);
         }
     }
     Some((Go::On, None, ev))
@@ -242,6 +271,12 @@ pub fn sym_lea(a: &mut Arena, stk: u64, m: &mut MS, w: Width, dst: Gpr, mm: Mem,
             && eff(old(a).ns@, *old(m), final(a).ns@, *final(m), stk, Instr::Lea { w, dst, m: mm }, l as nat, go, vt, ev@),
 {
     hide(op_val);
+    hide(exec_instr);
+    hide(doit);
+    hide(mrel);
+    hide(sl_vals);
+    hide(write_opnd);
+    hide(ea);
     if matches!(w, Width::W16) {
         return None;
     }
@@ -260,13 +295,9 @@ pub fn sym_lea(a: &mut Arena, stk: u64, m: &mut MS, w: Width, dst: Gpr, mm: Mem,
     let ev: Vec<SL> = Vec::new();
     proof {
         let i = Instr::Lea { w, dst, m: mm };
-        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s) implies ({
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s) implies eff_at(a.ns@, *m, i, l as nat, Go::On, None, ev@, q, lay, s0, s) by {
             let s1 = at_rip(s, wrap(s.rip + l));
-            &&& exec_instr(lay.fs, rebased(lay.base, i), s1) matches Some((s2, tr)) && tr == sl_vals(a.ns@, q, ev@)
-                && stepped(a.ns@, q, lay, s0, *m, Go::On, s2)
-            &&& doit(rebased(lay.base, i))
-        }) by {
-            let s1 = at_rip(s, wrap(s.rip + l));
+            lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
             assert(rel(a0.ns@, q, lay, s0, m0, stk, s1));
             assert(rel(a1.ns@, q, lay, s0, m0, stk, s1));
             let v = val(a1.ns@, q, t);
@@ -276,9 +307,9 @@ pub fn sym_lea(a: &mut Arena, stk: u64, m: &mut MS, w: Width, dst: Gpr, mm: Mem,
             let (s2, wl) = out->Some_0;
             assert(wl =~= Seq::<Leak>::empty());
             assert(rel(a.ns@, q, lay, s0, m1, stk, s2));
-            assert(rel(a.ns@, q, lay, s0, *m, stk, s2));
-            lemma_next(lay.base, m0.pc, l as nat);
-            assert(sl_vals(a.ns@, q, ev@) =~= wl);
+            lemma_exec_lea(lay.fs, w, dst, mm, s1, v, s2, wl);
+            assert(sl_vals(a.ns@, q, ev@) =~= wl) by { reveal(sl_vals); }
+            crate::tv_step_cc::lemma_on(a.ns@, m1, *m, stk, m0.pc, l, i, None, ev@, q, lay, s0, s, s2);
         }
     }
     Some((Go::On, None, ev))

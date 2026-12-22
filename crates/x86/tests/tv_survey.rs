@@ -150,14 +150,13 @@ fn one(img: &x86::elf::Image, m: &MirCrate, tb: &Tabs, pol: &ctmir::policy::Poli
     let mut m0 = ms(at);
     m0.g = (0..16).map(|k| intern(&mut a, Node::Var(if k == 4 { 3 } else { 4 + k }))).collect();
     let c = Cut { a, m: m0, f, bb: 0, facts: copy(), src: vec![], fl: (0..20).map(|k| k < 4).collect() };
+    let cx = Cx { code, sym: at, stk: 256, rk: en.rk, en: en.ends, gs: en.gs };
     if std::env::var("TV_TRACE").ok().and_then(|n| u64::from_str_radix(&n, 16).ok()) == Some(at) {
         let mut at_ = Arena { ns: c.a.ns.clone() };
-        let cx = Cx { code: code.clone(), sym: at, stk: 256, rk: en.rk, en: x86::tv_shape::Ends { res: None, muts: vec![] }, gs: gs.to_vec() };
         if let Some(t) = mt(&mx, b, &vec![], &mut at_, &mut copy(), x86::tv_mt::sf_clone(&c.f), 0, true, 400) {
             leaves(&mut at_, &t, &mut copy(), &mut |a, fs, g| trace(a, fs, &cx, x86::tv_mx::ms_clone(&c.m, at), g));
         }
     }
-    let cx = Cx { code, sym: at, stk: 256, rk: en.rk, en: en.ends, gs: en.gs };
     if segment(&mx, b, &cx, &vec![c], 0).is_some() { return (9, "accepted".into(), more) }
     if loops(b) { return (3, "loop, needs the producer's cuts".into(), more) }
     if !mir { return (3, "MIR side".into(), more) }
@@ -236,7 +235,7 @@ fn show(a: &Arena, t: usize, d: usize) -> String {
     }
 }
 
-fn en_n(cx: &Cx) -> u8 { cx.rk.n.max(1) }
+fn en_n(cx: &Cx) -> u8 { match cx.rk.sh { x86::tv_layout::Sh::Int(n, _) => n, _ => 8 } }
 
 fn opn(o: Op) -> &'static str {
     match o { Op::Add => "+", Op::Sub => "-", Op::Mul => "*", Op::Mulh => "*hi", Op::And => "&", Op::Or => "|", Op::Xor => "^", Op::Shl => "<<", Op::Shr => ">>", Op::Lt => "<", Op::Slt => "<s", Op::Eq => "==" }
@@ -263,7 +262,7 @@ fn kind(i: &Instr) -> &'static str {
         Shd { .. } => "Shd", Un { .. } => "Un", MulDiv { .. } => "MulDiv", Imul { .. } => "Imul", Bit { .. } => "Bit",
         Setcc { .. } => "Setcc", Cmov { .. } => "Cmov", Xchg { .. } => "Xchg", Push { .. } => "Push", Pop { .. } => "Pop",
         Call { .. } => "Call", Jmp { .. } => "Jmp", Jcc { .. } => "Jcc", Ret => "Ret", Ud2 => "Ud2",
-        Syscall => "Syscall", Nop => "Nop", Sse { .. } => "Sse", RepMovs { .. } => "RepMovs", RepStos { .. } => "RepStos",
+        Setdoitm => "Setdoitm", Rddoitm { .. } => "Rddoitm", Syscall => "Syscall", Nop => "Nop", Sse { .. } => "Sse", RepMovs { .. } => "RepMovs", RepStos { .. } => "RepStos",
         Cld => "Cld", Std => "Std", Scan { .. } => "Scan", Conv { .. } => "Conv", Cwd { .. } => "Cwd",
         Atomic { .. } => "Atomic",
     }

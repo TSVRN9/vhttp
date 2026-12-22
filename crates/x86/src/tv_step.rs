@@ -20,6 +20,7 @@ use crate::tv_step_ctl::*;
 use crate::tv_step_mov::*;
 use crate::tv_step_rg::*;
 use crate::tv_step_un::*;
+use crate::tv_step_wr::sym_wr;
 use crate::tv_sym::*;
 use crate::tv_term::*;
 use vstd::prelude::*;
@@ -112,6 +113,10 @@ pub fn sym_step(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
     proof { reveal(ms_in); }
     if off_stack(a, stk, m, src) {
         return sym_rg(a, stk, gs, fs, m, i, l);
+    }
+    let dst = match *i { Instr::Mov { dst, .. } => dst, _ => Opnd::Imm(0) };
+    if off_stack(a, stk, m, dst) {
+        return sym_wr(a, stk, gs, fs, m, i, l);
     }
     if let Instr::Jmp { t: Target::Ind(o) } = *i {
         return crate::tv_step_ro::sym_jmpi(a, stk, gs, fs, m, o, l);

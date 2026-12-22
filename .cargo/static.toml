@@ -1,0 +1,17 @@
+# The static executable without libc (docs/x86/runtime.md), on top of the shipped flags:
+#   scripts/static-build.sh
+# core and alloc are built from source with those flags, so the analysis sees their MIR too.
+# Linked for fixed addresses, so nothing is relocated at start-up and constants that hold addresses are read-only from the start.
+# The code is compiled as for the std build (the first flag): only the link differs.
+[unstable]
+build-std = ["core", "alloc"]
+
+[profile.release]
+panic = "abort"
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = [
+    "-Crelocation-model=pie", "-Ctarget-feature=+crt-static", "-Cforce-unwind-tables=no",
+    "-Clink-arg=-nostartfiles", "-Clink-arg=-nostdlib", "-Clink-arg=-static", "-Clink-arg=-no-pie", "-Clink-arg=-Wl,-z,noexecstack",
+    "-Clink-arg=-Wl,-z,norelro", "-Clink-arg=-Wl,-T,crates/rt/static.ld", "-Clink-arg=-Wl,--orphan-handling=error",
+]

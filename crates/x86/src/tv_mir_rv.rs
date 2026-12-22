@@ -339,19 +339,18 @@ fn e_meta(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv): G
 {
     let ghost a0 = *a;
     let v = match e_op(m, tb, a, f, x) { Some(v) => v, None => return None };
-    let n = match &v {
-        SV::Shr(bx) => match &**bx { SV::Arr { n, .. } => *n, _ => return None },
-        _ => return None,
-    };
+    let ghost a1 = *a;
+    let n = match crate::tv_mir_agg::shr_n(a, &v) { Some(n) => n, None => return None };
     proof {
-        assert(sv_in(a.ns@, *v->Shr_0));
-        assert(n < a.ns@.len());
+        lemma_ext_trans(a0, a1, *a);
         assert forall|q: Rho| (#[trigger] eval_rv(*m, *b, sframe(a0.ns@, q, *f), rv)) is Some implies
             (eval_rv(*m, *b, sframe(a0.ns@, q, *f), rv) matches Some((w, evs, k))
                 ==> (w == sval(a.ns@, q, SV::Int(n)) && evs == opt_ev(a.ns@, q, None))) by {
             let fr = sframe(a0.ns@, q, *f);
             let cur = sval(a.ns@, q, v);
-            assert(cur == Val::Shr(Box::new(sval(a.ns@, q, *v->Shr_0))));
+            lemma_sval_ext(a1, *a, q, v);
+            assert(cur is Shr);
+            assert(cur == Val::Shr(Box::new(Val::Arr(cur->Shr_0->Arr_0))));
             lemma_meta(*m, *b, fr, *x, cur->Shr_0->Arr_0);
         }
     }
@@ -586,10 +585,12 @@ fn e_copy(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, rv: &Rvalue)
         },
         Rvalue::Len(p) => {
             let v = match e_read(Ghost(a.ns@), f, p) { Some(v) => v, None => return None };
-            let n = match v { SV::Arr { n, .. } => n, _ => return None };
+            let n = match crate::tv_mir_agg::arr_n(a, &v) { Some(n) => n, None => return None };
             proof {
+                assert forall|q: Rho| #[trigger] sval(a.ns@, q, v) == sval(a0.ns@, q, v) by { lemma_sval_ext(a0, *a, q, v); }
                 assert forall|q: Rho| (#[trigger] eval_rv(*m, *b, sframe(a0.ns@, q, *f), *rv)) is Some implies (eval_rv(*m, *b, sframe(a0.ns@, q, *f), *rv) matches Some((w, evs, k)) ==> (w == sval(a.ns@, q, SV::Int(n)) && evs == opt_ev(a.ns@, q, None))) by {
                     assert(eval_place(sframe(a0.ns@, q, *f), *p) is Some);
+                    assert(sval(a.ns@, q, v) is Arr);
                 }
             }
             Some((SV::Int(n), None))
@@ -617,6 +618,9 @@ pub fn e_rv(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, rv: &Rvalu
         Rvalue::CheckedBinaryOp(op, x, y) => e_checked(m, tb, b, a, f, Ghost(*rv), op, x, y),
         Rvalue::UnaryOp(op, x) => e_un(m, tb, b, a, f, Ghost(*rv), op, x),
         Rvalue::Cast(CastKind::IntToInt, x, to) => e_cast(m, tb, b, a, f, Ghost(*rv), x, *to),
+        Rvalue::Aggregate(AggregateKind::Array(_), ops) => crate::tv_mir_agg::e_arr(m, tb, b, a, f, Ghost(*rv), ops),
+        Rvalue::Repeat(x, c) => crate::tv_mir_agg::e_repeat(m, tb, b, a, f, Ghost(*rv), x, c),
+        Rvalue::Cast(ck, x, _) => crate::tv_mir_agg::e_keep(m, tb, b, a, f, Ghost(*rv), ck, x),
         Rvalue::Aggregate(ak, ops) => e_agg(m, tb, b, a, f, Ghost(*rv), ak, ops),
         Rvalue::Discriminant(p) => e_discr(m, tb, b, a, f, Ghost(*rv), p),
         _ => e_copy(m, tb, b, a, f, rv),
@@ -646,6 +650,23 @@ fn e_assign(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &mut SF, Ghost(
     let (v, e) = match e_rv(m, tb, b, a, f, rv) { Some(x) => x, None => return None };
     let ghost a1 = *a;
     proof { lemma_sframe_ext(a0, a1, f0); }
+    if x_indexed(p) {
+        // one event a statement: the rvalue's or the index's
+        if e.is_some() { return None; }
+        let ev = match crate::tv_mir_agg::e_write_index(a, f, p, v) { Some(ev) => ev, None => { proof { lemma_ext_trans(a0, a1, *a); } return None } };
+        proof {
+            lemma_ext_trans(a0, a1, *a);
+            assert forall|q: Rho| (#[trigger] exec_stmt(*m, *b, sframe(a0.ns@, q, f0), s)) is Some implies (exec_stmt(*m, *b, sframe(a0.ns@, q, f0), s) matches Some((f2, es, k)) ==> (f2 == sframe(a.ns@, q, *f) && es == opt_ev(a.ns@, q, ev))) by {
+                reveal(exec_stmt);
+                let fr = sframe(a0.ns@, q, f0);
+                assert(sframe(a1.ns@, q, f0) == fr);
+                assert(eval_rv(*m, *b, fr, *rv) is Some);
+                assert(eval_place(fr, *p) is Some);
+                assert(Seq::<Event>::empty() + opt_ev(a.ns@, q, ev) =~= opt_ev(a.ns@, q, ev));
+            }
+        }
+        return Some(ev);
+    }
     if !e_write(Ghost(a.ns@), f, p, v) { return None; }
     proof {
         assert forall|q: Rho| (#[trigger] exec_stmt(*m, *b, sframe(a0.ns@, q, f0), s)) is Some implies (exec_stmt(*m, *b, sframe(a0.ns@, q, f0), s) matches Some((f2, ev, k)) ==> (f2 == sframe(a.ns@, q, *f) && ev == opt_ev(a.ns@, q, e))) by {

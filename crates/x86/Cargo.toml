@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 ctcore = { path = "../ctcore" }
 ctmir = { path = "../ctmir" }
+heap = { path = "../heap" }
 vstd = "=0.0.0-2026-10-04-0306"
 
 [package.metadata.verus]

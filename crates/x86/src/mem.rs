@@ -127,7 +127,7 @@ pub proof fn lemma_mem_returns(img: Image, sym: u64, f: MemFn, e: Env, lay: Layo
     hide(run);
     hide(holds);
     hide(code_in);
-    let z = Fix { ctx: ctx_of(img, lay), e, ret: lay.ret, rsp0: lay.rsp, at: s.rip, bs: mem_code(f) };
+    let z = Fix { ctx: ctx_of(img, lay), e, ret: lay.ret, rsp0: lay.rsp, sp: lay.rsp, at: s.rip, bs: mem_code(f) };
     lemma_holds(img, sym, z, lay.base, s);
     let (m, r) = match f {
         MemFn::Memcpy | MemFn::Memmove => lemma_cpy(z, s, f),

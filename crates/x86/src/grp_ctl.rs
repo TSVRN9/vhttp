@@ -2,11 +2,12 @@
 //! (50-5F, 68, 6A, 70-7F, 8F /0, 90, C3, E8, E9, EB, FF /2 /4 /6, 0F 05, 0F 0B, 0F 1E FA, 0F 1F, 0F 80-8F). Direct targets
 //! are relative to the next instruction in `dec_ctl` and absolute in `exec_ctl`. UD2 is `None`, and
 //! so is SYSCALL, whose effect `step::run` takes from the environment. AST: `Push`, `Pop`, `Call`, `Jmp`, `Jcc`,
-//! `Ret`, `Ud2`, `Syscall`, `Nop`.
+//! `Ret`, `Ud2`, `Syscall`, `Nop`; and `Setdoitm`, `Rddoitm` (F3 0F 1E FC, F3 0F 1E F0-F7), which share ENDBR64's opcode.
 //! Bodies from phase ctasm's sem_ctl, decode_ctl (18ce0032).
 use crate::isa::*;
 use crate::prim::*;
 use crate::prim_ops::*;
+use crate::state::Doitm;
 #[cfg(verus_keep_ghost)]
 use crate::state::*;
 use crate::xops::*;
@@ -86,14 +87,25 @@ pub open spec fn nop1f_row(bs: Seq<u8>, p: Pfx, n: nat) -> Option<(Instr, nat)> 
     }
 }
 
-/// The F3 rows: PAUSE (F3 90) and ENDBR64 (F3 0F 1E FA), both without effect here (SDM Vol. 2 PAUSE, ENDBR64).
-pub open spec fn rep_row(bs: Seq<u8>, p: Pfx, n: nat) -> Option<(Instr, nat)> {
-    if !bare(p) {
+/// F3 0F 1E with ModRM `m`: ENDBR64 (FA), SETDOITM (FC), and RDDOITM (mod 3, reg 6: F0-F7), whose operand is ModRM.rm.
+pub open spec fn mode_row(p: Pfx, m: u8, end: nat) -> Option<(Instr, nat)> {
+    if bare(p) && m == 0xfa {
+        Some((Instr::Nop, end))
+    } else if bare(p) && m == 0xfc {
+        Some((Instr::Setdoitm, end))
+    } else if 0xf0 <= m <= 0xf7 && !p.opsize && !p.cs && rex_bit(p, 2) == 0 && rex_bit(p, 1) == 0 {
+        Some((Instr::Rddoitm { dst: plus_reg(p, m) }, end))
+    } else {
         None
-    } else if bs[n as int] == 0x90 {
+    }
+}
+
+/// The F3 rows: PAUSE (F3 90) and `mode_row`. PAUSE and ENDBR64 have no effect here (SDM Vol. 2 PAUSE, ENDBR64).
+pub open spec fn rep_row(bs: Seq<u8>, p: Pfx, n: nat) -> Option<(Instr, nat)> {
+    if bare(p) && bs[n as int] == 0x90 {
         Some((Instr::Nop, n + 1))
-    } else if n + 2 < bs.len() && bs[n as int] == 0x0f && bs[(n + 1) as int] == 0x1e && bs[(n + 2) as int] == 0xfa {
-        Some((Instr::Nop, n + 3))
+    } else if n + 2 < bs.len() && bs[n as int] == 0x0f && bs[(n + 1) as int] == 0x1e {
+        mode_row(p, bs[(n + 2) as int], n + 3)
     } else {
         None
     }
@@ -243,12 +255,19 @@ fn rep_row_x(s: &[u8], p: Pfx, n: usize) -> (r: Option<(Instr, usize)>)
     ensures r matches Some((i, l)) ==> rep_row(s@, p, n as nat) == Some((i, l as nat)) && n < l <= s@.len(),
 {
     let len = s.len();
-    if !bare_x(p) {
-        None
-    } else if s[n] == 0x90 {
+    if s[n] == 0x90 && bare_x(p) {
         Some((Instr::Nop, n + 1))
-    } else if len - n > 2 && s[n] == 0x0f && s[n + 1] == 0x1e && s[n + 2] == 0xfa {
-        Some((Instr::Nop, n + 3))
+    } else if len - n > 2 && s[n] == 0x0f && s[n + 1] == 0x1e {
+        let m = s[n + 2];
+        if bare_x(p) && m == 0xfa {
+            Some((Instr::Nop, n + 3))
+        } else if bare_x(p) && m == 0xfc {
+            Some((Instr::Setdoitm, n + 3))
+        } else if 0xf0 <= m && m <= 0xf7 && !p.opsize && !p.cs && rex_bit_x(p, 2) == 0 && rex_bit_x(p, 1) == 0 {
+            Some((Instr::Rddoitm { dst: plus_reg_x(p, m) }, n + 3))
+        } else {
+            None
+        }
     } else {
         None
     }
@@ -387,6 +406,11 @@ pub open spec fn exec_ctl(fs: u64, i: Instr, s: MState) -> Option<(MState, Seq<L
             None => None,
         },
         Instr::Nop => Some((s, seq![])),
+        // Intel document 370550-001 §7.1.3, §7.2.3
+        Instr::Setdoitm => Some((MState { doitm: if s.doitm is Nop { Doitm::Nop } else { Doitm::On }, ..s }, seq![])),
+        Instr::Rddoitm { dst } => Some((if s.doitm is Nop { s } else {
+            MState { gpr: s.gpr.update(gpr_index(dst) as int, if s.doitm is On { 1 } else { 0 }), ..s }
+        }, seq![])),
         _ => None,
     }
 }
@@ -493,6 +517,20 @@ pub fn exec_ctl_x(fs: u64, i: &Instr, s: &mut XState) -> (r: bool)
             None => false,
         },
         Instr::Nop => true,
+        Instr::Setdoitm => {
+            if !matches!(s.doitm, Doitm::Nop) { s.doitm = Doitm::On; }
+            true
+        },
+        Instr::Rddoitm { dst } => {
+            let ghost s0 = s@;
+            let i = Ops::gpr_index_x(*dst);
+            match s.doitm {
+                Doitm::Nop => {},
+                Doitm::Off => { s.gpr[i] = 0; proof { assert(s@.gpr =~= s0.gpr.update(i as int, 0)); } },
+                Doitm::On => { s.gpr[i] = 1; proof { assert(s@.gpr =~= s0.gpr.update(i as int, 1)); } },
+            }
+            true
+        },
         _ => false,
     }
 }
@@ -518,6 +556,9 @@ proof fn witness_ctl(fs: u64, s: MState, a: u64)
         == Some((Instr::Nop, 10nat))) by (compute);
     assert(dec_ctl(seq![0xf3u8, 0x90u8], Pfx { rep: true, ..no_pfx() }, 1) == Some((Instr::Nop, 2nat))) by (compute);
     assert(dec_ctl(seq![0xf3u8, 0x0fu8, 0x1eu8, 0xfau8], Pfx { rep: true, ..no_pfx() }, 1) == Some((Instr::Nop, 4nat))) by (compute);
+    assert(dec_ctl(seq![0xf3u8, 0x0fu8, 0x1eu8, 0xfcu8], Pfx { rep: true, ..no_pfx() }, 1) == Some((Instr::Setdoitm, 4nat))) by (compute);
+    assert(dec_ctl(seq![0xf3u8, 0x49u8, 0x0fu8, 0x1eu8, 0xf5u8], Pfx { rep: true, rex: Some(0x49u8), ..no_pfx() }, 2)
+        == Some((Instr::Rddoitm { dst: Gpr::R13 }, 5nat))) by (compute);
     assert(dec_ctl(seq![0xf3u8, 0xc3u8], Pfx { rep: true, ..no_pfx() }, 1) is None) by (compute);
     assert(dec_ctl(seq![0x66u8, 0x50u8], Pfx { opsize: true, ..no_pfx() }, 1) is None) by (compute);
 }

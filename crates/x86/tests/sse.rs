@@ -7,7 +7,7 @@ use core::arch::x86_64::*;
 use x86::decode::decode;
 use x86::grp_sse::exec_sse_x;
 use x86::isa::*;
-use x86::state::Flags;
+use x86::state::{Flags, Doitm};
 use x86::xstate::XState;
 
 const BASE: u64 = 0x1000;
@@ -48,7 +48,7 @@ fn state(r: &mut Rng) -> XState {
     }
     let flags = Flags { cf: None, pf: None, af: None, zf: None, sf: None, of: None };
     let mem = (0..64).map(|_| r.next() as u8).collect();
-    XState { rip: BASE, gpr, xmm, flags, df: false, base: BASE, mem, wlo: 0, whi: 64 }
+    XState { rip: BASE, gpr, xmm, flags, df: false, doitm: Doitm::Nop, base: BASE, mem, wlo: 0, whi: 64 }
 }
 
 /// Decodes all of `code` and runs it on `s`; `false` is a fault.

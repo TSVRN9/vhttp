@@ -139,7 +139,8 @@ fn varint_len_entry() {
     let tb = tabs(&m).expect("tabs");
     let i = m.insts.iter().position(|x| x.name == b"wire::varint::varint_len").expect("varint_len");
     let en = entry_of(&m, &tb, i).expect("entry_of");
-    assert_eq!((en.args.len(), en.facts.len(), en.rk.n, en.rk.max, en.rk.slots), (1, 0, 8, u64::MAX, 1));
+    assert_eq!((en.args.len(), en.facts.len(), en.rk.slots), (1, 0, 1));
+    assert!(matches!((&en.rk.sh, en.rk.at), (x86::tv_layout::Sh::Int(8, u64::MAX), x86::tv_mode::RM::One(8))));
     let mut img = read_image(&elf).expect("image");
     let has = |n: &[u8], p: &[u8]| n.windows(p.len()).any(|w| w == p);
     let sym = img.syms.iter().find(|s| has(&s.name, b"6varint10varint_len")).expect("symbol").value;
@@ -176,7 +177,7 @@ fn load_be64_paths() {
     println!("return term {t}: {}", show(&run.a, t, 40));
     // the entry: the slice in rdi and rsi (one region), `off` in rdx; and some call of it completes
     let en = entry_of(&m, &run.tb, i).expect("entry_of");
-    assert_eq!((en.args.len(), en.facts.len(), en.gs.len(), en.rk.n, en.rk.slots), (2, 0, 1, 8, 2));
+    assert_eq!((en.args.len(), en.facts.len(), en.gs.len(), en.rk.slots), (2, 0, 1, 2));
     let g = en.gs[0];
     assert!((g.arg, g.p, g.w) == (0, 7, 1) && matches!(g.len, RLen::Reg(6)));
     let Ok(bin) = std::env::var("TV_OS") else { return };

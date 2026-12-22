@@ -70,7 +70,7 @@ fn check_hdr(b: &[u8]) -> (ok: bool)
 {
     if b.len() < 64 { return false; }
     if b[0] != 0x7f || b[1] != 0x45 || b[2] != 0x4c || b[3] != 0x46 || b[4] != 2 || b[5] != 1 || b[6] != 1 { return false; }
-    if rd2(b, 16) != 3 || rd2(b, 18) != 62 || rd4(b, 20) != 1 { return false; }
+    if (rd2(b, 16) != 3 && rd2(b, 16) != 2) || rd2(b, 18) != 62 || rd4(b, 20) != 1 { return false; }
     if rd2(b, 52) != 64 || rd2(b, 54) != 56 || rd2(b, 58) != 64 { return false; }
     let phoff = rd8(b, 32);
     let shoff = rd8(b, 40);
@@ -460,7 +460,7 @@ pub fn read_image(b: &[u8]) -> (r: Option<Image>)
     let syms = read_syms(b, sy)?;
     let rels = read_rels(b)?;
     if !rels_in_segs(&segs, &rels) { return None; }
-    let img = Image { segs, syms, rels, relro_lo: lo, relro_hi: hi };
+    let img = Image { fixed: rd2(b, 16) == 2, segs, syms, rels, relro_lo: lo, relro_hi: hi };
     proof {
         assert(symtab_ok(b@, sy as int));
     }

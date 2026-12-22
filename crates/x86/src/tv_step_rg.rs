@@ -27,6 +27,7 @@ use crate::tv_step_cc::*;
 use crate::tv_step_ctl::eff_at;
 use crate::tv_step_mov::sym_sext;
 use crate::tv_step_opnd::*;
+use crate::tv_step_wr::log_off;
 use crate::tv_sym::*;
 use crate::tv_term::*;
 use vstd::prelude::*;
@@ -41,9 +42,9 @@ pub open spec fn oval(ns: Seq<Node>, q: Rho, x: Option<usize>) -> int {
 
 /// At most two terms and a constant.
 #[derive(Clone, Copy)]
-struct Lin { x: Option<usize>, y: Option<usize>, c: u64 }
+pub struct Lin { pub x: Option<usize>, pub y: Option<usize>, pub c: u64 }
 
-spec fn lin_ok(a: Arena, t: usize, r: Lin) -> bool {
+pub open spec fn lin_ok(a: Arena, t: usize, r: Lin) -> bool {
     &&& r.x matches Some(i) ==> a.has(i)
     &&& r.y matches Some(i) ==> a.has(i)
     &&& forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(oval(a.ns@, q, r.x) + oval(a.ns@, q, r.y) + r.c)
@@ -56,7 +57,7 @@ proof fn lemma_wrap_sum(x: int, y: int)
     lemma_add_wrap_r(x, y);
 }
 
-proof fn lemma_wrap_id(x: u64)
+pub proof fn lemma_wrap_id(x: u64)
     ensures wrap(x as int) == x,
 {
     vstd::arithmetic::div_mod::lemma_small_mod(x as nat, 0x1_0000_0000_0000_0000);
@@ -122,7 +123,7 @@ fn add_lin(a: &Arena, t: usize, x: usize, y: usize, l: Lin, k: Lin) -> (r: Lin)
 
 /// The sum `t` is, taken apart to a depth of `fuel`.
 #[verifier::spinoff_prover]
-fn lin(a: &Arena, t: usize, fuel: u8) -> (r: Lin)
+pub fn lin(a: &Arena, t: usize, fuel: u8) -> (r: Lin)
     requires a.wf(), a.has(t),
     ensures lin_ok(*a, t, r),
     decreases fuel,
@@ -306,7 +307,7 @@ proof fn lemma_rg_end(g: Rg, lay: Layout, s0: MState)
 
 /// The access of `n` bytes at `at` lies in region `g`.
 #[verifier::spinoff_prover]
-fn in_rg(a: &Arena, fs: &Vec<Fact>, g: Rg, at: usize, n: u8) -> (r: bool)
+pub fn in_rg(a: &Arena, fs: &Vec<Fact>, g: Rg, at: usize, n: u8) -> (r: bool)
     requires a.wf(), a.has(at), facts_in(a.ns@, fs@), n_ok(n),
     ensures r ==> forall|q: Rho, lay: Layout, s0: MState|
         #![trigger pin(q, lay, s0), val(a.ns@, q, at)]
@@ -422,7 +423,7 @@ pub proof fn lemma_off_read(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, log:
 
 /// A region's bytes are mapped and off the stack.
 #[verifier::spinoff_prover]
-proof fn lemma_rg_bytes(lay: Layout, s0: MState, s: MState, g: Rg, at: u64, n: u8)
+pub proof fn lemma_rg_bytes(lay: Layout, s0: MState, s: MState, g: Rg, at: u64, n: u8)
     requires mem_rel(lay, s0, s), rg_ok(g, lay, s0), s0.gpr[g.p as int] <= at, at + n <= s0.gpr[g.p as int] + rg_len(g, s0) * g.w,
     ensures off_own(lay, s, at, n),
 {
@@ -598,6 +599,13 @@ pub fn sym_rg_read(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS
         proof { lemma_ext_trans(a0, a1, a2); }
         return None;
     }
+    proof {
+        lemma_ext(a0, a1);
+        lemma_lmem_ext(a0, a1, rho0(), m.log@);
+    }
+    if !log_off(a, gs, fs, &m.log, ad, n) {
+        return None;
+    }
     let t = load(a, n, ad);
     proof {
         lemma_ext_trans(a0, a1, a2);
@@ -616,7 +624,8 @@ pub fn sym_rg_read(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS
             assert(val(a2.ns@, q, ad) == v);
             assert(off_own(lay, s, v, n));
             lemma_off_read(a0.ns@, q, lay, s0, m.log@, s, v, n);
-            assert(lmem(a0.ns@, q, m.log@) == q.mem);
+            lemma_lmem_ext(a0, a1, q, m.log@);
+            assert(le_bytes(lmem(a1.ns@, q, m.log@), v, n as nat) == le_bytes(q.mem, v, n as nat));
             lemma_le_word(q.mem, v, n);
             assert(val(a.ns@, q, t) == le_bytes(q.mem, v, n as nat));
             assert(val(a.ns@, q, ad) == v);
@@ -736,7 +745,7 @@ fn sym_load_reg(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
 }
 
 /// A load's effect, with `Pc` before its events, is the transfer contract.
-proof fn lemma_transfers_rg(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, m0: MS, n1: Seq<Node>, m1: MS, stk: u64, i: Instr,
+pub proof fn lemma_transfers_rg(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, m0: MS, n1: Seq<Node>, m1: MS, stk: u64, i: Instr,
     l: nat, ev: Seq<SL>, ls: Seq<SL>)
     requires eff_rg(gs, fs, n0, m0, n1, m1, stk, i, l, ev), ls == seq![SL::Pc(m0.pc)] + ev,
     ensures transfers(gs, fs, n0, m0, n1, m1, stk, i, l, Go::On, ls),

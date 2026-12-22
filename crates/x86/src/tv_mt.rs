@@ -3,6 +3,7 @@
 //! on switch values, and the frame it ends in.
 #[cfg(verus_keep_ghost)]
 use crate::tv_cut::lemma_facts_ext;
+pub use crate::tv_fork::mt;
 use crate::tv_mir::*;
 use crate::tv_mir_val::sv_clone_vec;
 #[cfg(verus_keep_ghost)]
@@ -806,7 +807,7 @@ pub struct Co<'a> { pub b: &'a Body, pub stops: &'a Vec<usize>, pub f: &'a SF, p
 
 /// The paths from the head of block `bb` in the frame `f`; a stop at `bb` itself counts unless `first`.
 #[verifier::spinoff_prover]
-pub fn mt(x: &Mx, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts: &mut Vec<Fact>, f: SF, bb: usize, first: bool, fuel: usize) -> (r: Option<MT>)
+pub fn mt_at(x: &Mx, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts: &mut Vec<Fact>, f: SF, bb: usize, first: bool, fuel: usize) -> (r: Option<MT>)
     requires tabs_ok(*x.m, *x.tb), old(a).wf(), sf_in(old(a).ns@, f), facts_in(old(a).ns@, old(facts)@),
     ensures
         r matches Some(t) ==> {
@@ -961,7 +962,7 @@ proof fn lemma_dead(m: MirCrate, pol: Policy, b: Body, bb: nat, a0: Arena, a1: A
     }
 }
 
-proof fn lemma_if_in(ns: Seq<Node>, c: usize, x: Box<MT>, y: Box<MT>)
+pub proof fn lemma_if_in(ns: Seq<Node>, c: usize, x: Box<MT>, y: Box<MT>)
     requires c < ns.len(), is_cmp(ns[c as int]), mt_in(ns, *x), mt_in(ns, *y),
     ensures mt_in(ns, MT::If(c, x, y)), no_stop(*x) && no_stop(*y) ==> no_stop(MT::If(c, x, y)),
 {
@@ -977,7 +978,7 @@ fn mt_sw(x: &Mx, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts: &mut Vec<Fa
             &&& mt_in(final(a).ns@, t) && (stops@.len() == 0 ==> no_stop(t))
             &&& sw_right(*x.m, *x.pol, *b, d, br@.skip(k as int), other, old(a).ns@, old(facts)@, *f, final(a).ns@, t)
         },
-    decreases fuel, 1nat, MT::Dead, br@.len() - k,
+    decreases fuel, 2nat, MT::Dead, br@.len() - k,
 {
     hide(mt_right);
     hide(sw_right);
@@ -1077,7 +1078,7 @@ proof fn lemma_sw_none(m: MirCrate, pol: Policy, b: Body, d: usize, br: Seq<(u64
 }
 
 /// `mt_right` from the larger arena `a1`.
-proof fn lemma_mt_right_up(m: MirCrate, pol: Policy, b: Body, bb: nat, a0: Arena, a1: Arena, a2: Arena, a3: Arena, facts: Seq<Fact>, f: SF, t: MT, lt: bool)
+pub proof fn lemma_mt_right_up(m: MirCrate, pol: Policy, b: Body, bb: nat, a0: Arena, a1: Arena, a2: Arena, a3: Arena, facts: Seq<Fact>, f: SF, t: MT, lt: bool)
     requires ext(a0, a1), ext(a2, a3), facts_in(a0.ns@, facts), sf_in(a0.ns@, f), mt_in(a2.ns@, t), mt_right(m, pol, b, bb, a0.ns@, facts, f, a2.ns@, t, lt),
     ensures mt_right(m, pol, b, bb, a1.ns@, facts, f, a3.ns@, t, lt),
 {
@@ -1092,7 +1093,7 @@ proof fn lemma_mt_right_up(m: MirCrate, pol: Policy, b: Body, bb: nat, a0: Arena
     }
 }
 
-proof fn lemma_with_fact_up(a0: Arena, a1: Arena, facts: Seq<Fact>, c: usize, v: u64, g: Seq<Fact>)
+pub proof fn lemma_with_fact_up(a0: Arena, a1: Arena, facts: Seq<Fact>, c: usize, v: u64, g: Seq<Fact>)
     requires ext(a0, a1), facts_in(a0.ns@, facts), facts_in(a0.ns@, g), c < a0.ns@.len(), with_fact(a0.ns@, facts, c, v, g),
     ensures with_fact(a1.ns@, facts, c, v, g),
 {
@@ -1150,7 +1151,7 @@ fn graft(x: &Mx, co: &Co, a: &mut Arena, facts: &mut Vec<Fact>, ct: &MT, fuel: u
             &&& mt_in(final(a).ns@, t) && (co.stops@.len() == 0 ==> no_stop(t))
             &&& graft_right(*x.m, *x.pol, *co.b, old(a).ns@, old(facts)@, *co.f, *co.tk, co.to, *ct, final(a).ns@, t)
         },
-    decreases fuel, 2nat, *ct, 0nat,
+    decreases fuel, 3nat, *ct, 0nat,
 {
     hide(mt_right);
     hide(graft_right);

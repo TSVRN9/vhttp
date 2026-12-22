@@ -19,7 +19,7 @@
 
 use crate::ct_key;
 use rustc_public::mir::alloc::{AllocId, GlobalAlloc};
-use rustc_public::mir::mono::Instance;
+use rustc_public::mir::mono::{Instance, InstanceKind};
 use rustc_public::mir::visit::Location;
 use rustc_public::mir::{AggregateKind, Body, MirVisitor, ProjectionElem, Rvalue, TerminatorKind, VarDebugInfo};
 use rustc_public::mir::VarDebugInfoContents;
@@ -48,13 +48,15 @@ struct Dump {
     seen_inst: HashSet<Instance>, seen_call: HashSet<Ty>, seen_drop: HashSet<Ty>, seen_ty: HashSet<Ty>,
     seen_const: HashSet<TyConstId>, seen_alloc: HashSet<AllocId>, seen_span: HashSet<Span>, seen_lay: HashSet<Ty>,
     adt_fields: HashMap<Ty, Vec<Ty>>,
+    /// `CT_LAYOUTS=all`: `layouts` also has each local's type and what it holds, for `ctmir::sem_eff`.
+    all_layouts: bool,
     inst_work: Vec<Instance>, ty_work: Vec<Ty>, alloc_work: Vec<AllocId>, lay_work: Vec<Ty>,
 }
 
 /// Dumps crate `krate` to `out/mir-<file>.json` (`file` is `krate`, or `<krate>-bin` for a bin). On a dangling id it
 /// fails, leaving only `mir-<file>.json.tmp`.
 pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path, args: &[String]) -> Result<(), String> {
-    let mut d = Dump::default();
+    let mut d = Dump { all_layouts: std::env::var("CT_LAYOUTS").is_ok_and(|v| v == "all"), ..Dump::default() };
     // rustc's codegen set (the query codegen reads next in this invocation), in its CGU order, each instance once.
     let (mut mono, mut statics, mut asms) = (Vec::new(), Vec::new(), Vec::new());
     let mut seen_mono = HashSet::new();
@@ -505,7 +507,11 @@ impl Dump {
     }
 
     fn instance(&mut self, i: Instance) -> Result<(), String> {
-        let body = i.body();
+        // a virtual dispatch has no MIR of its own, and rustc_public's query for it ICEs
+        let body = if matches!(i.kind, InstanceKind::Virtual { .. }) { None } else { i.body() };
+        if self.all_layouts {
+            body.iter().flat_map(|b| b.locals()).for_each(|l| self.lay(l.ty));
+        }
         let sig = i.ty().kind().fn_sig().map(|s| s.skip_binder());
         let _ = sig.visit(self);
         if let Some(b) = &body {
