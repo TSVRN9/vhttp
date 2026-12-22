@@ -10,6 +10,7 @@ pub mod conns;
 pub mod cost;
 pub mod fixed;
 pub mod frames;
+pub mod goaway;
 pub mod hello;
 pub mod http;
 pub mod keys;
