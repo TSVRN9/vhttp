@@ -102,7 +102,7 @@ pub closed spec fn c_rec_level() -> nat {
 /// Per call: the slot search over `MAX_PATHS`, the per-space counters, an RTT update, a NewReno step, a PTO period's
 /// `MAX_PTO_SHIFT` doublings (`new` has its own, `x_rec_new`). Tightened from `0x1_0000` (QC-6a2, rulings QC6A-R2 and
 /// QC6A2-R6: a strengthening of every RecoveryApi cost), so that `on_timeout`'s recovery calls fit `x_conn(0)`
-/// (`spaces::lemma_timeout_room`) and an ACK frame's fit `c_unit()`.
+/// (`c_rs_timeout`, conn/timers.rs; the bound is conn/api_lemmas.rs's) and an ACK frame's fit `c_unit()`.
 pub closed spec fn c_rec_call() -> nat {
     0x100
 }

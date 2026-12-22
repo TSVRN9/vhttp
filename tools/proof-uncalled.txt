@@ -57,7 +57,6 @@ quic::lemma_opened_unreleased	client lemma (H34F-R9): the only statement that st
 quic::lemma_probes_out_nonvacuous	non-vacuity witness for conn_step_poll_transmit's probes_out clause (QC6CUT5-R1): its value is that it verifies; nothing calls a witness
 quic::lemma_rec_armed_nonvacuous	non-vacuity witness (QC6-CUT4, C7) for next_timeout_ok's liveness clause: nothing calls a witness
 quic::lemma_request_stream_in_room	client lemma (QS-4b, G1) over ConnApi's relations: the only statement that a request stream no op ends stays in the peer's room; conn_inv (api/conn.rs) names it
-quic::lemma_timeout_room	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_v_peer_open_le_limit	client lemma (QS4-R3, G1; RFC 9000 §4.6, RFC 9114 §6.2) over ConnApi's view: open <= room <= H3_MAX_PEER_STREAMS; conn_inv (api/conn.rs) names it, the glue reads Streams::lemma_peer_room directly
 quic::sat_H3ServerApi	satisfiability witness (design §7.3) for H3ServerApi's relations: nothing calls a witness
 quic::sat_RouteApi	satisfiability witness (design §7.3) for RouteApi's relations: nothing calls a witness
@@ -66,6 +65,8 @@ quic::theorem_recv_order_free	theorem for review (RFC 9000 §2.2): the same for 
 quic::theorem_unprotect_protect	theorem for review (RFC 9001 §5): the only statement that unprotecting a protected packet gives it back; relates two endpoints' specs, so no one body has both
 quic::lemma_crypto_allowed_err_held	rule 5 witness (CMEM-R2b): a refusal the held_after disjunct of crypto_allowed_err allows is reachable; no caller by design
 quic::lemma_crypto_floor	RFC 9000 §7.5's floor stated over held bytes, the 9a T7 statement mutants T7-M1 and T7-M8 target; lemma_crypto_floor_held (FLOOR-R3, called by on_crypto_frame_b) proves the floor itself and no longer goes through it
+quic::theorem_tp	theorem for review (9b5 P7, spec half): the transport-parameter machine fed the whole value gives rfc_transport_params; no exec parser runs the machine yet (carryover cat-C15-tp-parse)
+quic::api::p10a::AdmissionApi::lemma_wf	an interface with no implementation and no client yet (its methods are bind-retry's stubs): the Retry key is 32 bytes; the shell's fill (10a) is its first caller
 quictls::lemma_qs_cost_covers	the only statement that QuicServerApi's per-unit cost constants cover their callees' (RCA C23; docs/rca/2026-12-09-cost-callee-fixed.md keeps it as the per-unit envelope); QuicServerG's own cost proofs sum fixed terms instead
 quictls::sat_QuicServerApi	spec sanity witness: QuicServerApi's methods are satisfiable relative to ConnApi (design s7.3); assembles every sat_qs_*, no caller by design
 shell::lemma_turn_satisfiable	spec sanity witness: server_ok and turn_events_ok hold together of a real turn (C9, docs/rca/2026-12-03-turn-unsatisfiable.md), no caller by design

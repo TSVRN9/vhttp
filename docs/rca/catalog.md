@@ -370,7 +370,8 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
  STATUS: caught (ConnApi)
 **C30 UNCALLED LEMMA** (a proof fn with no caller: a change elsewhere can make its premise unsatisfiable and it still verifies, vacuously).
  EXISTING NOW: tools/proof_callers.py (scripts/proof-callers.sh, quick.sh, verify.sh): every proof fn has a caller, is a `*_rejects` witness, or is listed in tools/proof-uncalled.txt with a reason (shrink-only, MAX_UNCALLED); gate-demos cover it.
- REMAINING GAP: name matching (a same-named item counts as a call); the 232 parked lines (carryover sc-proof-uncalled).
+ Calls are resolved to definitions by tools/rust_names.py, unsettled ones counting for none (docs/rca/2026-12-22-callers-bare-names.md).
+ REMAINING GAP: the resolver reads text and is unproved; `#[cfg]` is not read; a caller that is itself uncalled counts; the parked lines (carryover sc-proof-uncalled).
  STATUS: caught (structural)
 ---
 ---

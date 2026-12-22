@@ -617,4 +617,3 @@ debug crates/tls/src/negotiate.rs enum Choice
 mod crates/wire/src/lib.rs pub rfcq ;
 mod crates/wire/src/lib.rs pub varint ;
 mod crates/wire/src/varint.rs derived_specs {
-mod crates/wire/src/varint.rs derived_proofs {

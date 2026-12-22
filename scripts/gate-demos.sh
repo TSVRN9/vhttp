@@ -835,6 +835,76 @@ expect_fail "shell-calls: an implemented trait with an ensures" "whose \`clock\`
 shcfresh
 sed -i 's/use d::{Io, S}/use d::*/' "$tmp/shc/crates/os/src/main.rs"
 expect_fail "shell-calls: a glob import of a workspace crate" "globs or renames" shc
+# A call is resolved to its definition (tools/rust_names.py, docs/rca/2026-12-22-callers-bare-names.md): each case below
+# passed while the gate matched bare names, or is a way of naming a fn that must still count.
+pcf() { cat > "$tmp/pc/crates/d/src/lib.rs"; }
+printf 'd::top\tthe demo top\n' > "$tmp/pc/tools/proof-uncalled.txt"
+pcf <<'RS'
+mod a { pub proof fn lemma_x() {} }
+mod b { pub proof fn lemma_x() {} }
+proof fn top() { a::lemma_x(); }
+RS
+expect_fail "proof-callers: an uncalled lemma whose name another module's called lemma has" "d::b::lemma_x: a proof fn with no caller" pck
+printf 'd::top\tthe demo top\nd::lemma_x\twhy\n' > "$tmp/pc/tools/proof-uncalled.txt"
+expect_fail "proof-callers: a listed key that names two lemmas" "d::lemma_x names 2 proof fns" pck
+printf 'd::top\tthe demo top\nd::b::lemma_x\twhy\n' > "$tmp/pc/tools/proof-uncalled.txt"
+expect_pass "proof-callers: the uncalled one of two listed by its path" pck
+printf 'd::top\tthe demo top\n' > "$tmp/pc/tools/proof-uncalled.txt"
+pcf <<'RS'
+mod a { pub proof fn lemma_x() {} pub mod n { pub proof fn lemma_y() {} proof fn lemma_z() {} pub proof fn t() { lemma_z(); } } }
+mod b { pub use crate::a::lemma_x as lemma_r; pub proof fn lemma_z() {} }
+trait T { spec fn wf(&self) -> bool; proof fn lemma_t(&self) requires self.wf(); proof fn lemma_s() {} }
+struct S { r: R }
+struct R { x: u8 }
+impl R { proof fn lemma_m(&self) {} proof fn lemma_w() {} }
+impl S {
+    proof fn lemma_m(&self) { let c = '"'; self.r.lemma_m(); R::lemma_w(); Self::lemma_w(); }
+    proof fn lemma_w() { }
+}
+impl T for S { spec fn wf(&self) -> bool { true } proof fn lemma_t(&self) {} }
+proof fn gen<X: T>(x: X) { x.lemma_t(); X::lemma_s(); }
+spec fn f(n: nat) -> nat decreases n via lemma_via { n }
+#[via_fn] proof fn lemma_via(n: nat) {}
+proof fn top(s: S) {
+    use crate::a::n::*;
+    b::lemma_r(); { use crate::b::*; lemma_z(); }
+    lemma_y::<>(); t(); <S>::lemma_m(&s); gen::<S>(s); f(1);
+}
+RS
+expect_pass "proof-callers: globs, renames, Self, type paths, fields, trait bounds and via name their callee" pck
+pcf <<'RS'
+struct A { x: u8 }
+struct B { x: u8 }
+impl A { proof fn lemma_m(&self) {} }
+impl B { proof fn lemma_m(&self) {} }
+proof fn top() { let v = mk(); v.lemma_m(); }
+RS
+expect_fail "proof-callers: a method call on a receiver of no written type, two candidates" "1 calls may mean it but the text does not settle" pck
+pcf <<'RS'
+macro_rules! drop_it { ($($t:tt)*) => {}; }
+proof fn lemma_x() {}
+proof fn top() { drop_it! { lemma_x(); } }
+RS
+# shellcheck disable=SC2016 # backticks are the gate's own message
+expect_fail "proof-callers: a call written only inside another macro's arguments" 'inside `drop_it!`' pck
+pcf <<'RS'
+mod a { pub proof fn lemma_x() {} }
+use a::lemma_x;
+proof fn top() { }
+RS
+expect_fail "proof-callers: a lemma imported and never called" "d::lemma_x: a proof fn with no caller" pck
+pcf <<'RS'
+proof fn lemma_x(n: nat) decreases n { if n > 0 { lemma_x((n - 1) as nat); } }
+proof fn top() { }
+RS
+expect_fail "proof-callers: a lemma only its own recursion calls" "d::lemma_x: a proof fn with no caller" pck
+pcf <<'RS'
+proof fn lemma_x() {}
+proof fn top() { use vstd::seq_lib::*; lemma_x(); }
+RS
+expect_fail "proof-callers: a name an inner outside glob may shadow" "an inner import from outside the workspace may give it" pck
+printf 'proof fn top() {}\n' > "$tmp/pc/crates/d/src/lib.rs"; printf 'proof fn lemma_x() {}\n' > "$tmp/pc/crates/d/src/dead.rs"
+expect_fail "proof-callers: a file no mod reaches" "no \`mod\` reaches this file" pck
 gaccept() { "$tmp/$1/scripts/acceptance.sh"; }
 gitrepo g1
 gitc g1 checkout -qb feat
@@ -1442,6 +1512,8 @@ cfresh; sed -i 's/final(c).close_spec() == Some/final(c).phase_spec() == Some/' 
 expect_fail "citations: no close-code fn" "no close-code fn" cite
 cfresh; sed -i '/^D1/d' "$tmp/cit/tools/mutants.tsv"
 expect_fail "citations: close-code fn with no mutant row" "close-code fn quic::conn::demo_close has no row" closes
+cfresh; cp "$cit" "$tmp/cit/crates/quic/src/conn2.rs"
+expect_fail "citations: a second close-code fn of a name one row covers" "close-code fn quic::conn2::demo_close has no row" closes
 cfresh; sed -i 's/^D1\tquic\tconn\tdemo_close\t/D1\tquic\tconn\tdemo_other\t/; s/gate-demos$/gate-demos demo_close/' "$tmp/cit/tools/mutants.tsv"
 expect_fail "citations: close-code fn named only in the origin column" "close-code fn quic::conn::demo_close has no row" closes
 cfresh; sed -i 's/^D1\tquic\tconn\tdemo_close\t\(.*\)\tgate-demos$/D1\tquic\tconn\tdemo_other\t\1 demo_close\tgate-demos/' "$tmp/cit/tools/mutants.tsv"
@@ -1857,6 +1929,9 @@ mrepo m2
 sed -i 's/^verus! {$/verus! {\npub open spec fn other_allowed_err(c: u64) -> bool { c == 9 }/' "$tmp/m2/crates/demo/src/acc.rs"
 sed -i 's/^\(D-kill.*\)$/\1 other_allowed_err/' "$tmp/m2/tools/mutants.tsv"
 expect_fail "mutants check: an allowed_*err predicate named only in a row's origin" "allowed predicate with no mutant row (name it in a row's fn or regex column): other_allowed_err" mut m2 check
+mrepo m2
+cp "$tmp/m2/crates/demo/src/acc.rs" "$tmp/m2/crates/demo/src/acc2.rs"
+expect_fail "mutants check: two allowed_*err predicates of one name" "two allowed predicates of one name" mut m2 check
 
 # sc-mutant-compile (docs/rca/2026-12-22-mutant-compile.md): a patch that applies but does not compile, beside one that
 # does (the batch is halved to name it); run's own verdict for it, which is no kill.
@@ -2920,6 +2995,8 @@ expect_fail "requirements: a ticked row with tested: only" "ticked, but its Stat
 rqrepo rq1; sed -i 's/| ✅ done | proved:good_fn |/| ✅ done | proved:no_such_fn |/' "$tmp/rq1/$rqm"
 # shellcheck disable=SC2016 # backticks are the gate's own message
 expect_fail "requirements: a proved: fn that does not exist" 'no `fn no_such_fn` in a tracked .rs file' rq rq1
+rqrepo rq1; cp "$tmp/rq1/crates/a/src/lib.rs" "$tmp/rq1/crates/a/src/dup.rs"; git -C "$tmp/rq1" add -A
+expect_fail "requirements: a proved: name two fns have" "proved good_fn: 2 fns with an ensures have this name" rq rq1
 rqrepo rq1; sed -i 's/| ✅ done | proved:good_fn |/| ✅ done | proved:no_ens |/' "$tmp/rq1/$rqm"
 # shellcheck disable=SC2016 # backticks are the gate's own message
 expect_fail "requirements: a proved: fn with no ensures" 'proved no_ens: no fn `no_ens` with an ensures' rq rq1
@@ -3009,6 +3086,8 @@ grep -A12 'fn lemma_unfold_v_read_same' "$tmp/cv/api_spec/conn_vocab/unfold.rs" 
     || die "conn view: the opaque v_read_same's unfold does not reveal it"
 cvfresh; sed -i 's/^    #\[verifier::opaque\]$/    #[verifier::opaque]\n    #[verifier::rlimit(8)]/' "$tmp/cv/conn/mod.rs"
 expect_fail "conn view: an unmodelled verifier attribute on an accessor" "which the generated lemmas do not model" cv
+cvfresh; printf 'verus! {\npub open spec fn read_same() -> bool { true }\n}\n' >> "$tmp/cv/conn/timers.rs"
+expect_fail "conn view: two spec fns of a transcribed name" "more than one spec fn named read_same" cv
 # SAT-OPEN: every ConnApi relation has a sat witness from a Closing view and, unless its requires excludes Open, from an
 # Open one (docs/rca/2026-12-07-sat-open-vacuous.md).
 cvfresh; sed -i '/conn_step_stream_release(w.zs, w.zr, 0)/d' "$tmp/cv/api/conn.rs"
@@ -3038,6 +3117,8 @@ srfresh; sed -i '/h3_writes_le(outs_view(r.1@), h3_body_write_max/d' "$tmp/sr/cr
 expect_fail "sc_rel: an output-returning H3Api fn without a write-length ensures" "H3Api::send_body returns CapVec<Output> but its ensures state no" sr
 srfresh; sed -i 's|^\( *\)h3_writes_le(outs_view(r@), h3_answer_write_max()),|\1// h3_writes_le(outs_view(r@), h3_answer_write_max()),|' "$tmp/sr/crates/h3/src/api.rs"
 expect_fail "sc_rel: a write-length bound only in a comment" "H3Api::on_stream_data returns CapVec<Output> but its ensures state no" sr
+srfresh; printf 'verus! {\npub open spec fn rejected_id() -> bool { true }\n}\n' > "$tmp/sr/crates/h3/src/conn/zz.rs"
+expect_fail "sc_rel: a second spec fn of a copied name" "more than one spec fn rejected_id" sr
 
 # The other generators' --check modes (docs/rca/2026-12-09-generated-check-unwired.md): tls's budget-less twins, the QPACK
 # tables and their summaries, the P-256 group constants. Each tree passes; a hand edit of a generated block fails, and so

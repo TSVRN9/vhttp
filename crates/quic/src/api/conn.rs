@@ -1156,7 +1156,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         assert(crate::amp::recv_sum(t) == 1200);
         assert(crate::amp::sent_sum(t) == 0);
         assert(!crate::amp::validated_in(t));
-        paths.lemma_budget_open(0);
+        Paths::lemma_budget_open(&paths, 0);
     }
     let lc = Lifecycle::new();
     let reason: Vec<u8> = Vec::new();

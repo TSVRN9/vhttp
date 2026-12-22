@@ -35,7 +35,8 @@
 #   gate-branch ROOT         on a branch: nothing to demand while crates/, the root Cargo files and the registry equal the
 #                            merge-base's, else `gate`
 #   tree ROOT REV            sha256 of `git ls-tree REV -- Cargo.lock Cargo.toml crates rust-toolchain.toml` (all four needed)
-#   allowed ROOT TSV         every allowed_*err / *_allowed_err spec fn under ROOT/crates is named by a row's fn or regex column
+#   allowed ROOT TSV         every allowed_*err / *_allowed_err spec fn under ROOT/crates is named by a row's fn or regex column,
+#                            and no two have one name
 #   assemble ROWS RES..      mutants.sh run's parallel workers: one `<id> pass|fail|nocompile <blob>` line per row of ROWS across the
 #                            RES files, printed in ROWS order; a row with no line or two, a line for no row, or a malformed line fails
 # Every mode exits 1 with a "mutants: ..." message on failure, and fails closed on a missing or empty input.
@@ -503,9 +504,14 @@ def allowed(root, tsv):
     acc = importlib.util.module_from_spec(spec)
     try:
         spec.loader.exec_module(acc)
-        names = sorted({n for _, n, _ in acc.scan(root)[1]})
+        found = sorted({(f, n) for f, n, _ in acc.scan(root)[1]})
     except (ValueError, OSError) as e:
         die('cannot scan crates/ for allowed_*err predicates: %s' % e)
+    names = [n for _, n in found]
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:
+        die('two allowed predicates of one name (a row naming it, and an ensures calling it, could mean either: rename one): %s'
+            % ', '.join('%s in %s' % (n, f) for f, n in found if n in twice))
     # fn and regex columns only: a name in the free-text origin column is a comment, not a mutant of the predicate
     text = '\n'.join(' '.join(f[3:6:2]) for f in (l.split('\t') for l in read(tsv).split('\n') if l.strip() and not l.startswith('#')))
     bare = [n for n in names if not re.search(r'(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])' % re.escape(n), text)]

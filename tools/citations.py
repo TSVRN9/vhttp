@@ -142,9 +142,12 @@ def rows(root, tsv):
         segs = k.split('::')
         i = next((j for j in range(1, len(segs)) if segs[j][:1].isupper()), None)
         return '::'.join([segs[0]] + segs[i:]) if i is not None else segs[0] + '::' + segs[-1]
-    have |= {short(h) for h in have}
+    n = {}
+    for p in {p for _, _, p in closes}:
+        n[short(p)] = n.get(short(p), 0) + 1
+    have |= {short(h) for h in have if n.get(short(h), 0) < 2}  # one row cannot name two close-code fns of one name
     bad = ['%s:%d: close-code fn %s has no row in tools/mutants.tsv (crate module fn); add a delete-the-close or wrong-code mutant'
-           % (os.path.relpath(f, root), ln, p) for f, ln, p in closes if p not in have and short(p) not in have]
+           % (os.path.relpath(f, root), ln, p) for f, ln, p in closes if p not in have and (n[short(p)] > 1 or short(p) not in have)]
     if bad:
         die('\n'.join(bad))
     print('citations: %d close-code fns, each named by a mutant row' % len(closes))

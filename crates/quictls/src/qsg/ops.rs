@@ -188,7 +188,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 }
                 let did = k.initiate(&nn, confirmed, acked, now, pto, Tracked(b));
                 proof {
-                    k.lemma_wf();
+                    quic::key_phase::KeyPhase::lemma_wf(&k);
                     assert(did == (ku_due(k0) && qs_may(v0, k0, now)));
                 }
                 self.kp = Some(k);
