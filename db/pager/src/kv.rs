@@ -688,11 +688,13 @@ impl<D: Disk> TreeKv<D> {
                 &&& k.faulty() == dev@.faulty
                 &&& !k.faulty() || !s.contains(None) ==> s.contains(Some(k.view()))
                 &&& steps(dev@, k.dev(), any())
+                &&& calls(dev@, k.dev()) <= checked_calls(k.room().log as int, dev@.blocks() as int)
                 &&& !s.contains(None) ==> harmless(dev@, k.dev())
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
                 &&& fair(e.why, dev@)
+                &&& gave_up_checked(dev@, e.dev@)
                 &&& !recovers_to(dev@.media).contains(None) ==> harmless(dev@, e.dev@)
                 &&& {
                     ||| dev@.faulty
@@ -702,6 +704,8 @@ impl<D: Disk> TreeKv<D> {
             },
     {
         hide(trim);
+        hide(checked_calls);
+        hide(gave_up_checked);
         hide(map_of);
         hide(steps);
         hide(harmless);
@@ -777,6 +781,9 @@ impl<D: Disk> TreeKv<D> {
             },
     {
         hide(rec);
+        hide(open_calls);
+        hide(gave_up);
+        hide(fair);
         hide(file_ok);
         hide(steps);
         hide(harmless);
@@ -800,17 +807,7 @@ impl<D: Disk> TreeKv<D> {
         let ghost (a, fl, foot) = choose|a: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(s, a, fl, foot, m);
         proof {
             lemma_harmless(d0, p.dev());
-            p.lemma_clean();
-            lemma_map_trim(s);
-            assert(outcomes(m0).contains(Some(trim(s))));
-            if map_of()(s) is None {
-                assert(then(Some(trim(s)), map_of()) == None::<KvMap>);
-                assert(recovers_to(m0).contains(None));
-            }
-            assert(has_db(s, m));
-            p.lemma_clean();
-            lemma_meta_inj(a, p.meta());
-            lemma_free_unique(s, a, fl, p.free_list());
+            Self::lemma_whole_db(&p, m0, m, a, fl, foot);
         }
         let t = BigTree::open(p.root(), Ghost(p.live()), Ghost(m), Ghost(foot));
         let k = TreeKv { p, t, s: Ghost(t@) };
@@ -818,6 +815,39 @@ impl<D: Disk> TreeKv<D> {
             k.lemma_opened(m0);
         }
         Ok(k)
+    }
+
+    /// What a crash could leave is a database, so these pages are one, and this is where its map lies.
+    proof fn lemma_whole_db(p: &Pager<D>, m0: Media, m: KvMap, a: Meta, fl: Seq<u64>, foot: Set<u64>)
+        requires
+            p.inv(),
+            !p.dead(),
+            p.lent() is None,
+            p.clean(),
+            after_crash(m0, Some(trim(p.pgs()))),
+            !recovers_to(m0).contains(None),
+            has_db(p.pgs(), m) || !exists|m: KvMap| #[trigger] has_db(p.pgs(), m),
+            is_db(p.pgs(), a, fl, foot, m) || !has_db(p.pgs(), m),
+        ensures
+            is_db(p.pgs(), a, fl, foot, m),
+            a == p.meta(),
+            fl == p.free_list(),
+            used_map(p.pgs(), a, fl) == p.live(),
+    {
+        hide(rec);
+        hide(file_ok);
+        hide(trim);
+        let s = p.pgs();
+        p.lemma_clean();
+        lemma_map_trim(s);
+        assert(outcomes(m0).contains(Some(trim(s))));
+        if map_of()(s) is None {
+            assert(then(Some(trim(s)), map_of()) == None::<KvMap>);
+            assert(recovers_to(m0).contains(None));
+        }
+        assert(has_db(s, m));
+        lemma_meta_inj(a, p.meta());
+        lemma_free_unique(s, a, fl, p.free_list());
     }
 
     /// What a freshly opened map says of the device it came from.

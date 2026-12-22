@@ -5,7 +5,7 @@
 use crate::db::*;
 use crate::rel::*;
 use crate::script::*;
-use crate::session::Sql;
+use crate::session::{among, Sql};
 use db_disk::disk::*;
 use db_query::sem::*;
 use dbpager::grow::*;
@@ -29,9 +29,11 @@ pub ghost struct SqlLife {
 pub ghost struct SqlUsed {
     /// The tables that `open` found.
     pub first: SDb,
-    /// The transactions that wrote and committed, up to the last call that returned, but for one whose COMMIT was answered with `Io`.
+    /// The transactions that wrote and committed and are on the drive for sure: all, up to the last call that returned, unless `Sql::run_lazy` was used, but for one whose COMMIT was answered with `Io`.
     pub told: Seq<Script>,
-    /// Those that the crash may keep: `told`, or one more, which was in doubt or in the making.
+    /// These, and those that `Sql::run_lazy` committed after the last flush, or a flush that failed should have saved.
+    pub made: Seq<Script>,
+    /// Those that the crash may keep (`kept_more`).
     pub ends: ISet<Seq<Script>>,
 }
 
@@ -53,15 +55,15 @@ pub open spec fn sql_lived(l: SqlLife) -> bool {
         None => l.start is Some && no_worse(l.start->0, l.end),
         Some(u) => {
             &&& sql_began(l.start, u.first)
-            &&& forall|k: Seq<Script>| #[trigger] u.ends.contains(k) ==> kept_more(u.told, k)
+            &&& forall|k: Seq<Script>| #[trigger] u.ends.contains(k) ==> kept_more(u, k)
             &&& forall|n: Media| #[trigger] l.end.crashes_to(n) ==> reopens(n, |s: KvMap| sql_left(u, s))
         },
     }
 }
 
-/// `k` is `told`, or that and one transaction after it.
-pub open spec fn kept_more(told: Seq<Script>, k: Seq<Script>) -> bool {
-    told.is_prefix_of(k) && k.len() <= told.len() + 1
+/// `k` begins with `told` and is a beginning of `made`; or it is `made` and one transaction after it, which was in doubt or in the making.
+pub open spec fn kept_more(u: SqlUsed, k: Seq<Script>) -> bool {
+    u.told.is_prefix_of(k) && (k.is_prefix_of(u.made) || u.made.is_prefix_of(k) && k.len() == u.made.len() + 1)
 }
 
 /// Life `i` found the device as the crash that ended the one before it left it, but that it may have been made longer since.
@@ -81,7 +83,7 @@ pub open spec fn sql_chain(ls: Seq<SqlLife>) -> bool {
 pub open spec fn sql_kept(l: SqlLife, k: Seq<Script>) -> bool {
     match l.used {
         None => k.len() == 0,
-        Some(u) => u.ends.contains(k) && kept_more(u.told, k),
+        Some(u) => u.ends.contains(k) && kept_more(u, k),
     }
 }
 
@@ -244,24 +246,26 @@ pub proof fn lemma_run_both(db: SDb, a: Seq<Script>, b: Seq<Script>, mid: SDb)
 
 // --- real lives are such ---
 
-/// The transactions that wrote and whose client was told so.
+/// The transactions that wrote and that no crash takes back.
 pub open spec fn acknowledged<D: Disk>(d: &Sql<D>) -> Seq<Script> {
-    if d.torn() is Some {
-        d.log().done.drop_last()
+    let n = d.log().done.len();
+    d.log().done.take(if d.torn() is Some && d.late() == 0 {
+        n - 1
     } else {
-        d.log().done
-    }
+        n - d.late()
+    })
 }
 
 /// Those that a crash now may keep.
 pub open spec fn may_keep<D: Disk>(d: &Sql<D>, k: Seq<Script>) -> bool {
     ||| k == d.log().done
-    ||| k == acknowledged(d)
+    ||| d.torn() is Some && k == d.log().done.drop_last()
     ||| d.maybe() matches Some(x) && k == d.log().done.push(x)
+    ||| k.is_prefix_of(d.log().done) && d.log().done.len() <= k.len() + d.late()
 }
 
 /// What a crash leaves is what these transactions lead to.
-proof fn lemma_left<D: Disk>(d: &Sql<D>, s: KvMap)
+pub proof fn lemma_left<D: Disk>(d: &Sql<D>, s: KvMap)
     requires
         d.inv(),
         d.left(s),
@@ -275,6 +279,9 @@ proof fn lemma_left<D: Disk>(d: &Sql<D>, s: KvMap)
         assert(may_keep(d, done));
     } else if d.torn() == Some(rel(s)) {
         assert(may_keep(d, done.drop_last()));
+    } else if d.late() > 0 && among(d.log(), d.late(), rel(s)) {
+        let i = choose|i: int| 0 <= i <= done.len() <= i + d.late() && #[trigger] run_all(d.log().first, done.take(i)) == Some(rel(s));
+        assert(may_keep(d, done.take(i)));
     } else {
         let k = done.push(d.maybe()->0);
         assert(k.drop_last() =~= done);
@@ -291,6 +298,25 @@ pub proof fn lemma_sql_in_open(m: Media, end: Media)
 {
 }
 
+pub proof fn lemma_kept_more<D: Disk>(d: &Sql<D>, k: Seq<Script>)
+    requires
+        d.inv(),
+        may_keep(d, k),
+    ensures
+        acknowledged(d).is_prefix_of(k),
+        k.is_prefix_of(d.log().done) || d.log().done.is_prefix_of(k) && k.len() == d.log().done.len() + 1,
+{
+    let done = d.log().done;
+    let told = acknowledged(d);
+    d.theorem();
+    assert(told =~= k.take(told.len() as int));
+    if k.len() <= done.len() {
+        assert(k =~= done.take(k.len() as int));
+    } else {
+        assert(done =~= k.take(done.len() as int));
+    }
+}
+
 /// The crash struck between two calls.
 pub proof fn lemma_sql_at_rest<D: Disk>(d: &Sql<D>, start: Option<Media>) -> (l: SqlLife)
     requires
@@ -300,15 +326,15 @@ pub proof fn lemma_sql_at_rest<D: Disk>(d: &Sql<D>, start: Option<Media>) -> (l:
         sql_lived(l),
         l.start == start,
         l.end == past(&d.db()).last(),
-        l.used matches Some(u) && u.first == d.log().first && u.told == acknowledged(d) && u.ends == ISet::new(|k: Seq<Script>| may_keep(d, k)),
+        l.used matches Some(u) && u.first == d.log().first && u.told == acknowledged(d) && u.made == d.log().done && u.ends == ISet::new(|k: Seq<Script>| may_keep(d, k)),
 {
     hide(recovers_to);
     hide(past);
     d.theorem();
-    let u = SqlUsed { first: d.log().first, told: acknowledged(d), ends: ISet::new(|k: Seq<Script>| may_keep(d, k)) };
+    let u = SqlUsed { first: d.log().first, told: acknowledged(d), made: d.log().done, ends: ISet::new(|k: Seq<Script>| may_keep(d, k)) };
     let l = SqlLife { start, used: Some(u), end: past(&d.db()).last() };
-    assert forall|k: Seq<Script>| #[trigger] u.ends.contains(k) implies kept_more(u.told, k) by {
-        assert(may_keep(d, k));
+    assert forall|k: Seq<Script>| #[trigger] u.ends.contains(k) implies kept_more(u, k) by {
+        lemma_kept_more(d, k);
     }
     assert forall|n: Media| #[trigger] l.end.crashes_to(n) implies reopens(n, |s: KvMap| sql_left(u, s)) by {
         assert(reopens(n, |s: KvMap| d.left(s)));
@@ -322,14 +348,15 @@ pub proof fn lemma_sql_at_rest<D: Disk>(d: &Sql<D>, start: Option<Media>) -> (l:
     l
 }
 
-/// It struck inside a call of `Sql::run` that took the database from `a` to `b`, or would have. `a` was not dead: a dead one touches no device.
-pub proof fn lemma_sql_in_call<D: Disk>(a: &Sql<D>, b: &Sql<D>, k: int, start: Option<Media>) -> (l: SqlLife)
+/// It struck inside a call of `Sql::run`, or `run_lazy`, that took the database from `a` to `b`, or would have. `a` was not dead: a dead one touches no device.
+pub proof fn lemma_sql_in_call<D: Disk>(a: &Sql<D>, b: &Sql<D>, lazy: bool, k: int, start: Option<Media>) -> (l: SqlLife)
     requires
         a.inv(),
         b.inv(),
         !a.dead(),
         Sql::crash_safe(a, b),
         Sql::one_more(a, b),
+        Sql::later(a, b, lazy),
         grows(a.log(), b.log()),
         past(&a.db()).len() <= k < past(&b.db()).len(),
         sql_began(start, a.log().first),
@@ -337,7 +364,7 @@ pub proof fn lemma_sql_in_call<D: Disk>(a: &Sql<D>, b: &Sql<D>, k: int, start: O
         sql_lived(l),
         l.start == start,
         l.end == past(&b.db())[k],
-        l.used matches Some(u) && u.first == a.log().first && u.told == a.log().done && u.ends == ISet::new(
+        l.used matches Some(u) && u.first == a.log().first && u.told == acknowledged(a) && u.made == a.log().done && u.ends == ISet::new(
             |k: Seq<Script>| may_keep(a, k) || may_keep(b, k),
         ),
 {
@@ -347,11 +374,12 @@ pub proof fn lemma_sql_in_call<D: Disk>(a: &Sql<D>, b: &Sql<D>, k: int, start: O
     b.theorem();
     let u = SqlUsed {
         first: a.log().first,
-        told: a.log().done,
+        told: acknowledged(a),
+        made: a.log().done,
         ends: ISet::new(|k: Seq<Script>| may_keep(a, k) || may_keep(b, k)),
     };
     let l = SqlLife { start, used: Some(u), end: past(&b.db())[k] };
-    assert forall|k: Seq<Script>| #[trigger] u.ends.contains(k) implies kept_more(u.told, k) by {
+    assert forall|k: Seq<Script>| #[trigger] u.ends.contains(k) implies kept_more(u, k) by {
         assert(may_keep(a, k) || may_keep(b, k));
     }
     assert forall|n: Media| #[trigger] l.end.crashes_to(n) implies reopens(n, |s: KvMap| sql_left(u, s)) by {

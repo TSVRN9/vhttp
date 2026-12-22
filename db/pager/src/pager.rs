@@ -1165,14 +1165,19 @@ impl<D: Disk> Pager<D> {
                 &&& !p.faulty() ==> after_crash(dev@.media, Some(trim(p.pgs())))
                 &&& all_formed(dev@.media) ==> after_crash(dev@.media, Some(trim(p.pgs()))) && unhurt(dev@, p.dev())
                 &&& steps(dev@, p.dev(), any())
+                &&& calls(dev@, p.dev()) <= checked_calls(p.room().log as int, dev@.blocks() as int)
+                &&& gave_up_checked(dev@, p.dev())
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
                 &&& fair(e.why, dev@)
+                &&& gave_up_checked(dev@, e.dev@)
                 &&& all_formed(dev@.media) ==> unhurt(dev@, e.dev@)
                 &&& dev@.faulty || !all_formed(dev@.media) || dev@.blocks() > usize::MAX
             },
     {
+        hide(open_calls);
+        hide(settle_calls);
         hide(steps);
         hide(unhurt);
         hide(atomic);
@@ -1183,7 +1188,15 @@ impl<D: Disk> Pager<D> {
                 lemma_readable(d0.media);
             }
         }
-        let mut vol = Vol::open(dev, false)?;
+        let mut vol = match Vol::open(dev, false) {
+            Ok(v) => v,
+            Err(e) => {
+                proof {
+                    lemma_gave_up(d0, e.dev@);
+                }
+                return Err(e);
+            },
+        };
         let ghost v = vol;
         let ghost s = vol.pgs();
         proof {
@@ -1196,6 +1209,12 @@ impl<D: Disk> Pager<D> {
         let r = crate::check::allocator(&mut vol);
         proof {
             v.lemma_dev();
+            v.lemma_count();
+            lemma_no_more_pages(v.dev(), v.cap() as int, v.pgs().len() as int);
+            assert(v.dev().blocks() == d0.blocks()) by {
+                reveal(steps);
+            }
+            lemma_checked_calls(d0, v.dev(), vol.dev(), v.cap(), v.pgs().len());
             lemma_steps_trans(d0, v.dev(), vol.dev(), any());
             if all_formed(d0.media) {
                 lemma_unhurt(d0, v.dev(), vol.dev(), trim(s));

@@ -16,7 +16,7 @@ Judged as someone choosing a database would. In this order; each line is true wh
 | the log is emptied during a flush, outside the lock (`kvdb/threads.md`) | *done* |
 | one flush a commit without a new premise (below) | designed; a second format, since it gives up noticing a lost last write |
 | SQL from many threads: snapshots that read beside each other and beside whoever writes (`kvdb/threads.md`, "SQL") | *done* |
-| SQL commits that share flushes, and flush while others read | next |
+| SQL commits that share flushes, and flush while others read; `Told::safe` says what no crash takes back (`kvdb/threads.md`, "SQL") | *done* |
 | a file from anywhere as a SQL database, or a refusal (`dbkv::session::adopt`, below) | *done* |
 | what a reader of `README.md` could believe that `dbkv::db::theorem` does not say (below) | in work |
 
@@ -27,6 +27,7 @@ Judged as someone choosing a database would. In this order; each line is true wh
 Found by reading each sentence of `README.md` and asking which `ensures` it is:
 
 - *"There after any crash, also after a crash while recovering"* was a theorem for keys and values only. Now `dbkv::sqllives::theorem_sql_lives` says it for SQL, and `example::sql_three_lives` runs through it.
+- *BEGIN, ROLLBACK and a statement inside a transaction commit nothing*: `Sql::answered` said that the tables stay, not that the log gets no new transaction, one that changes nothing for example. It says so now.
 - *"On the drive when `run` returns"*, for a statement outside BEGIN and COMMIT: `run` said that its `Ok` changed the tables, not that the device had not failed, nor that the statement joined the log. Both are in
   `Sql::answered` now, and `Sql::one_more` says that a call commits one transaction at most, after all others.
 - *"What was deleted leaves no page lost"* and how much fits: `lemma_space`, tied to the size of the file by its header (`sized`).

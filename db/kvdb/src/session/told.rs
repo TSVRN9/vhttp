@@ -19,6 +19,9 @@ pub ghost enum Entry {
 pub ghost struct Id {
     pub log: Loc,
     pub modes: Loc,
+    pub safe: Loc,
+    /// The device while it is out for a flush (`many::Flight`).
+    pub air: Loc,
     /// The log when it was shared.
     pub start: Log,
     /// The device may fail.
@@ -48,6 +51,11 @@ pub open spec fn numbered(j: Seq<Entry>, m: Map<int, Entry>) -> bool {
     &&& forall|i: int| 0 <= i < j.len() ==> #[trigger] m[i] == j[i]
 }
 
+/// `m` has the first `n` numbers.
+pub open spec fn first(n: nat, m: Map<int, ()>) -> bool {
+    forall|i: int| #[trigger] m.contains_key(i) <==> 0 <= i < n
+}
+
 proof fn lemma_grows(start: Log, a: Seq<Entry>, b: Seq<Entry>)
     requires
         a.is_prefix_of(b),
@@ -69,6 +77,8 @@ pub tracked struct Told {
     ghost j: Seq<Entry>,
     ghost tables: SDb,
     tracked held: GhostPersistentSubmap<int, Entry>,
+    ghost n: nat,
+    tracked kept: GhostPersistentSubmap<int, ()>,
 }
 
 impl Told {
@@ -77,6 +87,9 @@ impl Told {
         &&& self.held.id() == self.id.log
         &&& numbered(self.j, self.held@)
         &&& accounts(self.log(), self.tables)
+        &&& self.kept.id() == self.id.safe
+        &&& first(self.n, self.kept@)
+        &&& self.n <= self.log().done.len()
     }
 
     pub closed spec fn id(self) -> Id {
@@ -97,6 +110,16 @@ impl Told {
         self.tables
     }
 
+    /// How many of `log().done`, from the first on, are on the drive: no crash takes one of them back (`Session::ran`, `Many::close`).
+    pub closed spec fn safe(self) -> nat {
+        self.n
+    }
+
+    /// All of them are.
+    pub open spec fn all_safe(self) -> bool {
+        self.safe() == self.log().done.len()
+    }
+
     /// It is of the same database and has all that `a` has.
     pub open spec fn follows(self, a: Told) -> bool {
         &&& self.id() == a.id()
@@ -108,6 +131,7 @@ impl Told {
     pub proof fn theorem(tracked &self)
         ensures
             accounts(self.log(), self.tables()),
+            self.safe() <= self.log().done.len(),
     {
         use_type_invariant(self);
     }
@@ -142,10 +166,14 @@ impl Told {
             r.id() == self.id(),
             r.entries() == self.entries(),
             r.tables() == self.tables(),
+            r.safe() == self.safe(),
     {
         use_type_invariant(self);
         let tracked held = self.held.duplicate();
-        let tracked r = Told { id: self.id, j: self.j, tables: self.tables, held };
+        let tracked kept = self.kept.duplicate();
+        assert(kept@ =~= self.kept@);
+        assert(held@ =~= self.held@);
+        let tracked r = Told { id: self.id, j: self.j, tables: self.tables, held, n: self.n, kept };
         assert(r.held@ =~= self.held@);
         r
     }
@@ -157,6 +185,9 @@ pub tracked struct Pages {
     pub tracked log: GhostMapAuth<int, Entry>,
     pub tracked known: GhostPersistentSubmap<int, Entry>,
     pub tracked modes: GhostMapAuth<int, Mode>,
+    pub ghost n: nat,
+    pub tracked safe: GhostMapAuth<int, ()>,
+    pub tracked kept: GhostPersistentSubmap<int, ()>,
 }
 
 impl Pages {
@@ -172,21 +203,29 @@ impl Pages {
         &&& numbered(self.j, self.log@)
         &&& numbered(self.j, self.known@)
         &&& l == log_of(id.start, self.j)
+        &&& self.safe.id() == id.safe
+        &&& self.kept.id() == id.safe
+        &&& first(self.n, self.safe@)
+        &&& first(self.n, self.kept@)
     }
 
-    pub proof fn new(l: Log, faulty: bool) -> (tracked r: (Pages, Ghost<Id>))
+    pub proof fn new(l: Log, faulty: bool, air: Loc) -> (tracked r: (Pages, Ghost<Id>))
         ensures
             r.0.say(r.1@, l),
             r.0.modes@ == Map::<int, Mode>::empty(),
             r.0.modes.id() == r.1@.modes,
             r.1@.start == l,
+            r.0.n == 0,
             r.1@.faulty == faulty,
+            r.1@.air == air,
     {
         let tracked (log, sub) = GhostMapAuth::<int, Entry>::new(Map::empty());
         let tracked (modes, _t) = GhostMapAuth::<int, Mode>::new(Map::empty());
         let tracked known = sub.persist();
-        let id = Id { log: log.id(), modes: modes.id(), start: l, faulty };
-        let tracked p = Pages { j: Seq::empty(), log, known, modes };
+        let tracked (safe, none) = GhostMapAuth::<int, ()>::new(Map::empty());
+        let tracked kept = none.persist();
+        let id = Id { log: log.id(), modes: modes.id(), safe: safe.id(), air, start: l, faulty };
+        let tracked p = Pages { j: Seq::empty(), log, known, modes, n: 0, safe, kept };
         (p, Ghost(id))
     }
 
@@ -196,6 +235,7 @@ impl Pages {
         ensures
             final(self).say(id, added(l, e)),
             final(self).modes == old(self).modes,
+            final(self).n == old(self).n,
             final(self).entries() == old(self).entries().push(e),
     {
         let j = self.j;
@@ -214,6 +254,7 @@ impl Pages {
         ensures
             final(self).say(id, m),
             final(self).modes == old(self).modes,
+            final(self).n == old(self).n,
             old(self).entries().is_prefix_of(final(self).entries()),
         decreases m.done.len() - l.done.len() + m.others.len() - l.others.len(),
     {
@@ -233,6 +274,27 @@ impl Pages {
         }
     }
 
+    /// The first `n` transactions are on the drive.
+    pub proof fn secure(tracked &mut self, id: Id, l: Log, n: nat)
+        requires
+            old(self).say(id, l),
+            old(self).n <= n,
+        ensures
+            final(self).say(id, l),
+            final(self).modes == old(self).modes,
+            final(self).entries() == old(self).entries(),
+            final(self).n == n,
+        decreases n - old(self).n,
+    {
+        if self.n < n {
+            let tracked p = self.safe.insert(self.n as int, ());
+            let tracked q = p.persist();
+            self.kept.combine_points_to(q);
+            self.n = self.n + 1;
+            self.secure(id, l, n);
+        }
+    }
+
     /// What anyone knows is in the books.
     pub proof fn lemma_knows(tracked &self, tracked p: &Told, id: Id, l: Log)
         requires
@@ -240,6 +302,7 @@ impl Pages {
             p.id() == id,
         ensures
             p.entries().is_prefix_of(self.entries()),
+            p.safe() <= self.n,
     {
         use_type_invariant(p);
         p.held.agree(&self.log);
@@ -253,6 +316,11 @@ impl Pages {
             assert(self.log@.contains_key(y.len() as int));
         }
         assert(x =~= y.take(x.len() as int));
+        p.kept.agree(&self.safe);
+        if p.n > self.n {
+            assert(p.kept@.contains_key(self.n as int));
+            assert(self.safe@.contains_key(self.n as int));
+        }
     }
 
     /// Evidence of all there is.
@@ -260,7 +328,9 @@ impl Pages {
         requires
             self.say(id, l),
             accounts(l, tables),
+            self.n <= l.done.len(),
         ensures
+            r.safe() == self.n,
             r.id() == id,
             r.log() == l,
             r.tables() == tables,
@@ -271,7 +341,8 @@ impl Pages {
         assert forall|p: Told| p.id() == id && #[trigger] p.entries().is_prefix_of(self.entries()) implies grows(p.log(), l) by {
             lemma_grows(id.start, p.entries(), self.j);
         }
-        let tracked r = Told { id, j: self.j, tables, held };
+        let tracked kept = self.kept.duplicate();
+        let tracked r = Told { id, j: self.j, tables, held, n: self.n, kept };
         r
     }
 }

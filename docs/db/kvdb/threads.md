@@ -110,8 +110,19 @@ flush included. Each flush was made 1 ms longer than this machine's 40 us, as on
 Why it was cheap: `Sql::run` always said that it leaves other connections alone (`rest_kept`), and a snapshot is a connection. What the reader needs is not the same tables but the same entries, and equal
 tables are equal entries (`rel::lemma_same_map`), as in `session::copy`. Nothing in the proof of `Sql` changed but one clause, that a device which cannot fail stays one.
 
-Left: a COMMIT flushes under the lock, so readers wait for it and commits do not share a flush. `Sql`'s invariant says that nothing waits for the drive between calls; lending the device as `Shared` does means to say
-instead which transactions of the log are not durable yet.
+**Commits share flushes.** `Sql::run_lazy` commits without a flush. `Sql::late` is how many of the last transactions a crash may take back; what is left is always a beginning of the log (`Sql::left`,
+`sqllives::kept_more`). `depart` takes the device out, `Flight::flush` runs without the lock, `Flight::land` gives it back, as with `Shared`. Meanwhile `Sql` is `sound`, which is `inv` but for the device: snapshots begin and
+end, readers read what is in memory, and `Session::run` is refused as `Busy`. All statements wait, not only commits: a statement may need any page, and one that waits is better than one that
+fails in the middle.
+
+**What a client knows to be safe** is `Told::safe`: so many transactions, from the first on, no crash takes back. It is a count that only grows, held by the lock like the log. `theorem_safe`: at any later time, whatever
+other threads did since, the tables found after a power failure are those of a beginning of the log that has these transactions. `Session::run` gives it for its own commit, `land` for all that had committed.
+
+**In `db-guard`** `run` is `run_lazy`, and then a wait for a flight that left after it. The door serves those who need the device in the order they came, so a leader takes everybody with it who waited for the last
+flight. One that was just told comes too late for the next, so of n busy sessions half go together: 8 sessions, 96 commits, 42 to 52 flushes, two a flight, where one session would need 192. Who only begins or ends a
+snapshot takes turns with them: without that three busy readers let 7 transactions through in two seconds, with it 426 and more. An answer that saw what another session has just committed waits too, and so does `reader`;
+a statement in an open transaction does not, since it sees what its BEGIN saw.
+That the wrapper waits long enough is argued in `Inner::settle` and tested, not proved: the proof says what a landing means, plain Rust which landing is waited for.
 
 ## Decisions
 

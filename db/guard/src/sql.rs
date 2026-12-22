@@ -4,15 +4,20 @@ use db_disk::disk::Disk;
 use db_query::exec::Out;
 use db_query::val::Value;
 use dbkv::copy::Stop;
-use dbkv::session::many::{self, Gate, Many, Refused};
+use dbkv::session::many::{self, Departed, Gate, Many, Refused};
 use dbkv::session::{self, Fail};
-use dbspec::seams::Damage;
+use dbspec::seams::{Damage, DbError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 /// The pages `Sql::check` reads before it lets others go on.
 const STEP: u64 = 64;
 
 /// Any number of reads at once, or one other call. Who waits to be alone goes before reads that come later, and reads that waited for it go before the next.
+///
+/// Of those who want to be alone, who needs the device and who does not (to begin or end a snapshot) take turns, or a crowd of readers would let no statement through.
+///
+/// Calls that need the device wait while it is out for a flush, and then go in the order they came. So a commit that waited is made before the next flush, which comes after it in the row, and
+/// is flushed by it: however many sessions commit at once, each waits for two flushes at most, and one flush serves them all.
 #[derive(Default)]
 struct Door {
     state: Mutex<State>,
@@ -23,11 +28,25 @@ struct Door {
 struct State {
     readers: u32,
     alone: bool,
-    /// How many wait to be alone, and how many to read.
+    /// The device is out.
+    out: bool,
+    /// Those who wait to be alone, and to read, where the device need not be there.
     alones: u32,
     reads: u32,
+    /// Those who wait to be alone with the device: the numbers `served..drawn`.
+    served: u64,
+    drawn: u64,
+    /// It is the turn of one of these.
+    homes: bool,
+    /// Reads that wait for the device.
+    home_reads: u32,
     /// Reads that go before anybody who wants to be alone.
     first: u32,
+    /// How often the device came back, and whether a flush failed.
+    landed: u64,
+    failed: bool,
+    /// A thread is at a flush, or on the way to one.
+    leading: bool,
     /// A call panicked, which leaves the lock behind the door taken for ever.
     stuck: bool,
 }
@@ -45,34 +64,54 @@ impl Door {
 pub struct Way(Arc<Door>);
 
 impl Gate for Way {
-    fn enter(&self) -> bool {
+    fn enter(&self, home: bool) -> bool {
         let mut s = self.0.state();
-        while !s.stuck && (s.alone || s.alones > 0 && s.first == 0) {
-            s.reads += 1;
+        let mut waited = false;
+        while !s.stuck && (s.alone || home && s.out || s.first == 0 && (s.alones > 0 || !s.out && s.served < s.drawn)) {
+            waited = true;
+            *(if home { &mut s.home_reads } else { &mut s.reads }) += 1;
             s = self.0.wait(s);
-            s.reads -= 1;
+            *(if home { &mut s.home_reads } else { &mut s.reads }) -= 1;
         }
-        s.first = s.first.saturating_sub(1);
+        if waited {
+            s.first = s.first.saturating_sub(1);
+        }
         s.readers += u32::from(!s.stuck);
-        !s.stuck
+        let (ok, news) = (!s.stuck, waited && s.first == 0);
+        drop(s);
+        if news {
+            self.0.news.notify_all();
+        }
+        ok
     }
 
     fn leave(&self) {
         let mut s = self.0.state();
         s.readers -= 1;
-        if s.readers == 0 && s.alones > 0 {
+        if s.readers == 0 && (s.alones > 0 || s.served < s.drawn) {
             drop(s);
             self.0.news.notify_all();
         }
     }
 
-    fn enter_alone(&self) -> bool {
+    fn enter_alone(&self, home: bool) -> bool {
         let mut s = self.0.state();
-        s.alones += 1;
-        while !s.stuck && (s.alone || s.readers > 0 || s.first > 0) {
-            s = self.0.wait(s);
+        if home {
+            let n = s.drawn;
+            s.drawn += 1;
+            while !s.stuck && (s.alone || s.readers > 0 || s.first > 0 || s.out || s.alones > 0 && !s.homes || s.served != n) {
+                s = self.0.wait(s);
+            }
+            s.served += 1;
+            s.homes = false;
+        } else {
+            s.alones += 1;
+            while !s.stuck && (s.alone || s.readers > 0 || s.first > 0 || s.homes && !s.out && s.served < s.drawn) {
+                s = self.0.wait(s);
+            }
+            s.alones -= 1;
+            s.homes = true;
         }
-        s.alones -= 1;
         s.alone = !s.stuck;
         !s.stuck
     }
@@ -80,9 +119,20 @@ impl Gate for Way {
     fn leave_alone(&self) {
         let mut s = self.0.state();
         s.alone = false;
-        s.first = s.reads;
+        s.first = s.reads + if s.out { 0 } else { s.home_reads };
         drop(s);
         self.0.news.notify_all();
+    }
+
+    fn away(&self) {
+        self.0.state().out = true;
+    }
+
+    fn back(&self, ok: bool) {
+        let mut s = self.0.state();
+        s.out = false;
+        s.landed += 1;
+        s.failed |= !ok;
     }
 }
 
@@ -113,11 +163,40 @@ impl<D: Disk> Inner<D> {
         c.done = true;
         r
     }
+
+    /// Returns when all is on the drive that has committed before, by this thread or by one it heard of. If not this thread, another flushes.
+    fn settle(&self) -> Result<(), Fail> {
+        let mut s = self.door.state();
+        // a flight that comes back from now on left after those commits: they are made only while the device is there, and `back` counts before anybody can make one
+        let since = s.landed;
+        loop {
+            if s.failed || s.stuck {
+                return Err(Fail::Store(DbError::Io));
+            }
+            if s.landed > since {
+                return Ok(());
+            }
+            if !s.leading {
+                break;
+            }
+            s = self.door.wait(s);
+        }
+        s.leading = true;
+        drop(s);
+        let r = self.call(|db| match db.depart()? {
+            Departed::Done(_) => Ok(()),
+            Departed::Out(f) => f.flush().land().map(|_| ()),
+        });
+        self.door.state().leading = false;
+        self.door.news.notify_all();
+        r
+    }
 }
 
 impl<D: Disk> Drop for Inner<D> {
-    /// Lets go of the device: the lock does not drop what it holds.
+    /// Lets go of the device: the lock does not drop what it holds. What `Session::run_lazy` left is flushed; who wants to know how that went calls `Sql::sync`.
     fn drop(&mut self) {
+        let _ = self.settle();
         drop(self.call(|db| db.close()));
     }
 }
@@ -142,9 +221,21 @@ impl<D: Disk> Sql<D> {
         Ok(Session { of: self.0.clone(), it: Some(self.0.call(|db| db.session())?) })
     }
 
-    /// What has committed, as it is now, for any number of statements that only read.
+    /// What has committed, as it is now, for any number of statements that only read. It waits until all of that is on the drive, one flush at most; its statements wait for no
+    /// flush, unless they need a page that is not in memory.
     pub fn reader(&self) -> Result<Reader<D>, Fail> {
-        Ok(Reader { of: self.0.clone(), it: Some(self.0.call(|db| db.reader())?) })
+        let it = self.0.call(|db| db.reader())?;
+        let late = it.is_late();
+        let r = Reader { of: self.0.clone(), it: Some(it) };
+        if late {
+            self.0.settle()?;
+        }
+        Ok(r)
+    }
+
+    /// Returns when all that has committed is on the drive: after `Session::run_lazy`.
+    pub fn sync(&self) -> Result<(), Fail> {
+        self.0.settle()
     }
 
     /// Copies what is committed now to a new database on `dev`, with a log of `log` blocks, `most` entries a step, while others read and write.
@@ -182,10 +273,22 @@ pub struct Session<D: Disk> {
 }
 
 impl<D: Disk> Session<D> {
-    /// Runs one statement (`dbkv::session::Sql::run`).
+    /// Runs one statement (`dbkv::session::Sql::run`). It returns when all that its answer rests on is on the drive, its own commit and those it saw. Sessions that
+    /// commit at the same time share a flush.
     pub fn run(&mut self, sql: &[u8], params: &Vec<Value>) -> Result<Out, Fail> {
         let it = self.it.as_mut().ok_or(Fail::Closed)?;
-        self.of.call(|_| it.run(sql, params))
+        let (r, late) = self.of.call(|_| it.run_lazy(sql, params));
+        if late {
+            self.of.settle()?;
+        }
+        r
+    }
+
+    /// `run`, but it does not wait: a crash may take back what this commits, and what it saw of others, until `Sql::sync` or any later `run` that waited has returned. What is
+    /// taken back are always the last transactions, never one without all that committed after it.
+    pub fn run_lazy(&mut self, sql: &[u8], params: &Vec<Value>) -> Result<Out, Fail> {
+        let it = self.it.as_mut().ok_or(Fail::Closed)?;
+        self.of.call(|_| it.run_lazy(sql, params)).0
     }
 }
 

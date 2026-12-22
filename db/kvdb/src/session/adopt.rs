@@ -31,7 +31,7 @@ spec fn still<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat) -> bool {
     &&& b.active(t)
     &&& b.seen(t) == a.seen(t)
     &&& b.state() == a.state()
-    &&& b.waiting() == a.waiting()
+    &&& same_risk(a, b)
     &&& b.lent() == a.lent()
     &&& b.hist() == a.hist()
     &&& b.faulty() == a.faulty()
@@ -174,7 +174,7 @@ fn same<D: Disk, E: Disk>(a: &mut Db<D>, b: &mut Db<E>) -> (r: Result<bool, DbEr
         final(a).inv(),
         !final(a).dead(),
         final(a).state() == old(a).state(),
-        final(a).waiting() == old(a).waiting(),
+        same_risk(old(a), final(a)),
         final(a).lent() == old(a).lent(),
         final(a).hist() == old(a).hist(),
         r matches Ok(x) ==> x ==> old(a).state() == old(b).state(),
