@@ -33,7 +33,7 @@ not), **missing**.
 | Clause | Spec fn | Rests on (RFC fns) | Needs, from which layer | Area | Status |
 |---|---|---|---|---|---|
 | A1 the requests are those the received bytes encode | `head_on`, `read_ok` | `rfc_request_stream` | quic: what the glue reads of a stream is `bytes_in(frames_in(..))`; h3: the events of all reads are `rfc_request_stream` of the whole | httpgaph3, cl-live | partial |
-| A2 the response is the one RFC 9110 and the configuration give | `reply` | `response_wire` | shell: the answer passed to `respond_step` is `reply(head)` | httpgapsh | missing: `reply` is what `StaticHandler` does today; it becomes `spec_answer` when that lands |
+| A2 the response is the one RFC 9110 and the configuration give | `reply` | `response_wire` | shell: the answer passed to `respond_step` is `reply(head)` | httpgapsh | missing: `reply` is `spec_answer` of the certificate's names and the request; the relation (`authority_judged`) names only the 421 so far |
 | A3 a stream's bytes are a piece of that response, and nothing else is sent | `answered`, `frame_ok` (Stream) | `response_wire`, `ctrl_preamble` | glue: bytes written = bytes emitted (a ghost the glue no longer keeps); quic: STREAM frames = bytes written | cl-live | missing |
 | B1 received packets are the client's, once each | `opened_ok` | `rfc_unprotect` | quictls: `receive_step`'s packets, with the keys of C | halfrtt | partial |
 | B2 sent packets are well-formed and protected with the handshake's keys | `sent_allowed`, `wire`, `packet_allowed` | `protect_ok`, `rfc_protect_g` | quictls: `qs_tx_kp`'s keys are `keys_of(..)` | halfrtt | partial |
@@ -45,6 +45,7 @@ not), **missing**.
 | B8 loss, RTT, PTO, persistent congestion | `lost_ok`, `rtt`, `pto_at`, `persistent_loss` | `rtt_update`, `rtt_base`, `loss_delay_spec` | as B7 | ptoloss | partial |
 | B9 the client's limits | `may_send`, `may_send_all` | `rfc_transport_params` | quic: send streams' limits = the largest received | cl-live | partial |
 | B10 the other frames: ACK, IDs, paths, credit | `frame_ok` | | quic: one invariant over `out_log` per frame kind | cl-live, ptoloss (paths) | partial |
+| B11 a datagram without a connection is a Version Negotiation or a Retry | `sent_for`, `retry_ok`, `token_in` | `rfc_version_negotiation`, `rfc_retry_packet`, `retry_token` | shell: `dispatch_ok` (`initial_ok`, `retry_sent`) says it per unit | cl-live | partial |
 | C1 TLS gets exactly the CRYPTO bytes, in order | `tls_ok` | `rfc_received` | quictls: `log` of `TlsCall`s = the bytes in order | halfrtt | partial |
 | C2 the handshake is RFC 8446's | `tls` | `spec_on_crypto` | tls: proved. quictls: drop `tls_step`'s second outcome, an internal error at any time, or prove it never happens | halfrtt | partial |
 | C3 CRYPTO frames are TLS's messages, at their level | `frame_ok` (Crypto), `tls_messages` | | quic: ptoloss item 3's ghost of the bytes written per level | ptoloss | partial |

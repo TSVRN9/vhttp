@@ -23,6 +23,9 @@ pub open spec fn next_timeout_ok(c: SpecConn, r: Option<u64>) -> bool {
     &&& c.v_timers_cover(r)
     // QC6-CUT4 (class C7): RFC 9002 §6.2.1's PTO timer is set while a record is in flight on the budgeted chain.
     &&& c.v_rec_armed(r)
+    // RFC 9002 §6.2.1 across the spaces: of the recovery, only the one loss detection timer of A.8, never a PTO beside a
+    // loss time.
+    &&& c.v_ld_alone(r)
     // RFC 9002 §7.7: a connection the burst limit stops has a timer (or the client's next bytes) still to come.
     &&& c.v_burst_armed(r)
     &&& forall|now: u64| #[trigger] c.v_timers_later(now) && c.v_acks_later(now) ==> later(r, now)

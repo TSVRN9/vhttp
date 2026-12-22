@@ -136,67 +136,6 @@ pub(crate) fn copy_fields(h: &[FieldLine], out: &mut CapVec<FieldLine>)
     }
 }
 
-pub(crate) proof fn lemma_fields_size_prefix(f: Fields, k: int)
-    requires
-        0 <= k <= f.len(),
-    ensures
-        fields_size(f) >= fields_size(f.take(k)),
-    decreases f.len(),
-{
-    if k < f.len() {
-        assert(f.drop_last().take(k) =~= f.take(k));
-        lemma_fields_size_prefix(f.drop_last(), k);
-    } else {
-        assert(f.take(k) =~= f);
-    }
-}
-
-/// Whether the lines' Σ(name + value + 32) fits the peer's limit; computed without overflow.
-pub(crate) fn fits_peer_x(fields: &[FieldLine], peer: Option<u64>) -> (r: bool)
-    ensures
-        r == fits_peer(peer, fields_size(fields_view(fields@))),
-{
-    let l = match peer {
-        None => return true,
-        Some(l) => l,
-    };
-    let ghost fv = fields_view(fields@);
-    let mut acc: u64 = 0;
-    let mut i: usize = 0;
-    while i < fields.len()
-        invariant
-            i <= fields@.len(),
-            fv == fields_view(fields@),
-            peer == Some(l),
-            acc <= l,
-            acc == fields_size(fv.take(i as int)),
-        decreases fields@.len() - i,
-    {
-        let n = fields[i].name.len() as u64;
-        let v = fields[i].value.len() as u64;
-        proof {
-            assert(fv.take(i + 1).drop_last() =~= fv.take(i as int));
-            assert(fv.take(i + 1).last() == fields@[i as int]@);
-            assert(fields_size(fv.take(i + 1)) == acc + n + v + 32);
-        }
-        if !(n <= l - acc && v <= l - acc - n && 32 <= l - acc - n - v) {
-            proof {
-                assert(acc + n + v + 32 > l);
-                assert(fields_size(fv.take(i + 1)) > l);
-                lemma_fields_size_prefix(fv, i + 1);
-                assert(fields_size(fv) > l);
-            }
-            return false;
-        }
-        acc = acc + n + v + 32;
-        i += 1;
-    }
-    proof {
-        assert(fv.take(fields@.len() as int) =~= fv);
-    }
-    true
-}
-
 /// A frame is its payload and a header of at most 16 bytes (two varints of at most 8).
 pub(crate) proof fn lemma_frame_len(ty: u64, p: Seq<u8>)
     requires
