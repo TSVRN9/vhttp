@@ -340,6 +340,7 @@ impl Connection {
             h.dcid@ == first@ && old(self).gate_spec(path, len, h) && old(self).paths.has(path)
                 ==> final(self).phase_spec() is Closing,
             final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _)) && c == code),
+            final(self).phase_spec() is Closing ==> Connection::admits(*old(self), h@),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
             // G2: the datagram's frame, and the clock.
@@ -359,6 +360,7 @@ impl Connection {
         if !(eq_bytes(h.dcid.as_slice(), first) && self.gate_packet(path, len, h, count_challenges(h.frames.as_slice()), Tracked(bud))) {
             return;
         }
+        proof { Connection::lemma_gate_admits(*self, path, len, h); }
         if !known {
             // §9: at `MAX_PATHS` the datagram is dropped uncounted.
             // §8.1: the whole datagram, as for a packet that admits the path.
@@ -1006,7 +1008,7 @@ impl Connection {
         let ghost o_rk = *self;
         let r_rk = {
             self.on_datagram_body_b(path, datagram_len, packets, error, now, rand, Tracked(bud));
-            proof { self.lemma_n_open(*old(self), path, crate::protect::plains_view(packets@)); }
+            proof { self.lemma_n_open(*old(self), path, crate::protect::plains_view(packets@), crate::protect::error_view(error)); }
             proof { Connection::lemma_conn_rx(*old(self), *self); }
         };
         proof {
@@ -1039,7 +1041,7 @@ impl Connection {
             old(bud).n() >= c_dgram(crate::protect::plains_view(packets@)) + c_open(),
         ensures
             // RFC 9000 §8.2.2, §8.2.3 (conn/rx_paths.rs): the PATH frames taken.
-            final(self).took_n(*old(self), path, crate::protect::plains_view(packets@), packets@.len()),
+            final(self).took_n(*old(self), path, crate::protect::plains_view(packets@), crate::protect::error_view(error), packets@.len()),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
             final(self).settled(),
@@ -1124,7 +1126,7 @@ impl Connection {
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + c_gate() + old(self).open_debt() + c_open(),
         ensures
             // RFC 9000 §8.2.2, §8.2.3 (conn/rx_paths.rs): the PATH frames taken.
-            final(self).took_n(*old(self), path, crate::protect::plains_view(packets@), packets@.len()),
+            final(self).took_n(*old(self), path, crate::protect::plains_view(packets@), crate::protect::error_view(error), packets@.len()),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
             final(self).settled(),
@@ -1176,7 +1178,7 @@ impl Connection {
                     Connection::lemma_still_struct(*old(self), *self, path);
                     Connection::lemma_work_still(*old(self), *self, cx);
                     Connection::lemma_work_steps(*old(self), *self, Seq::<RxRecEv>::empty(), cx);
-                    Connection::lemma_n_none(*old(self), *self, path, pv);
+                    Connection::lemma_n_none(*old(self), *self, path, pv, crate::protect::error_view(error));
                 }
                 return;
             },
@@ -1195,7 +1197,7 @@ impl Connection {
             assert forall|k: PacketKind| #[trigger] sc.recv(k).received_pns() == old(self).recv(k).received_pns() by {
                 assert(sc.recv(k) == old(self).recv(k));
             }
-            Connection::lemma_n_arrive(*old(self), sc, *self, path, pv);
+            Connection::lemma_n_arrive(*old(self), sc, *self, path, pv, crate::protect::error_view(error));
             Connection::lemma_rx_trans(*old(self), sc, *self);
             Connection::lemma_dgram_post(*old(self), sc, *self, path, datagram_len as nat, known, g);
             assert(Connection::dgram_frame(*old(self), sc)) by { reveal(Connection::dgram_frame); }
@@ -1232,7 +1234,7 @@ impl Connection {
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + c_gate() + old(self).open_debt() + c_open(),
         ensures
             // RFC 9000 §8.2.2, §8.2.3 (conn/rx_paths.rs): the PATH frames taken.
-            final(self).took_n(*old(self), path, crate::protect::plains_view(packets@), packets@.len()),
+            final(self).took_n(*old(self), path, crate::protect::plains_view(packets@), crate::protect::error_view(error), packets@.len()),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
             final(self).settled(),
@@ -1285,7 +1287,7 @@ impl Connection {
                 Connection::lemma_rx_cut(*old(self), *self);
                 Connection::lemma_still_struct(*old(self), *self, path);
                 Connection::lemma_work_still(*old(self), *self, cx);
-                Connection::lemma_n_none(*old(self), *self, path, cx.packets);
+                Connection::lemma_n_none(*old(self), *self, path, cx.packets, crate::protect::error_view(error));
             }
             return;
         }
@@ -1299,7 +1301,7 @@ impl Connection {
                 None => {
                     proof {
                         Connection::lemma_rx_cut(*old(self), *self);
-                        Connection::lemma_n_nil(*self, path, cx.packets);
+                        Connection::lemma_n_nil(*self, path, cx.packets, None);
                     }
                     return;
                 },
@@ -1348,7 +1350,7 @@ impl Connection {
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + c_gate() + old(self).open_debt() + c_open(),
         ensures
             // RFC 9000 §8.2.2, §8.2.3 (conn/rx_paths.rs): the PATH frames taken.
-            final(self).took_n(*old(self), path, crate::protect::plains_view(packets@), packets@.len()),
+            final(self).took_n(*old(self), path, crate::protect::plains_view(packets@), crate::protect::error_view(error), packets@.len()),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
             final(self).settled(),
@@ -1392,7 +1394,7 @@ impl Connection {
         proof {
             Connection::lemma_rx_cut(s1, *self);
             Connection::lemma_dupto_still(s1, s1, cx);
-            Connection::lemma_n_nil(s1, path, cx.packets);
+            Connection::lemma_n_nil(s1, path, cx.packets, None);
         }
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
         let ghost mut dn: int = 0;
@@ -1412,6 +1414,7 @@ impl Connection {
                 Some(kn) => known = kn,
                 None => {
                     proof {
+                        self.lemma_n_err(s1, path, cx.packets, crate::protect::error_view(error), cx.packets.len());
                         if self.phase_spec() is Closing {
                             lemma_datagram_refused_err(s1.out_log(), cx.packets, error_code(error), (self.close_spec()->0).1);
                         }
@@ -1450,11 +1453,16 @@ impl Connection {
                 Connection::lemma_rx_trans(s1, b4, *self);
                 self.lemma_grew_trans(b4, s1);
                 Connection::lemma_crypto_kept_g_trans(s1, b4, *self, g, 0);
-                assert(b4.took_n(s1, path, cx.packets, cx.packets.len()));
-                Connection::lemma_n_after(s1, b4, *self, path, cx.packets, rand_cids(rand@));
+                assert(b4.took_n(s1, path, cx.packets, None, cx.packets.len()));
+                Connection::lemma_n_after(s1, b4, *self, path, cx.packets, code, h@, g);
             }
         }
-        proof { Connection::lemma_dupto_work(s1, *self, evs, cx, dn); }
+        proof {
+            Connection::lemma_dupto_work(s1, *self, evs, cx, dn);
+            if error is None {
+                self.lemma_n_err(s1, path, cx.packets, None, cx.packets.len());
+            }
+        }
     }
 
     /// `on_counted_b`'s packets, in datagram order (split out for the rlimit): `None` once a packet closed the
@@ -1488,7 +1496,7 @@ impl Connection {
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + old(self).open_debt() + c_open(),
         ensures
             // RFC 9000 §8.2.2, §8.2.3 (conn/rx_paths.rs): the PATH frames taken.
-            final(self).took_n(*old(self), path, crate::protect::plains_view(packets@), packets@.len()),
+            final(self).took_n(*old(self), path, crate::protect::plains_view(packets@), None, packets@.len()),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).wf(),
             final(self).settled(),
@@ -1526,7 +1534,7 @@ impl Connection {
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
         proof {
             assert(self.paths.wf()) by { reveal(parts::wf_parts); }
-            Connection::lemma_n_nil(*self, path, cx.packets);
+            Connection::lemma_n_nil(*self, path, cx.packets, None);
         }
         let ghost ps = packets@;
         proof {
@@ -1535,7 +1543,7 @@ impl Connection {
         for p in it: packets
             invariant
                 Connection::rx_dgram_upto(s1, *self, evs, cx, it.index() as int),
-                self.took_n(s1, path, cx.packets, it.index() as nat),
+                self.took_n(s1, path, cx.packets, None, it.index() as nat),
                 self.peer_tp == s1.peer_tp,
                 self.hs_path == s1.hs_path,
                 cx.packets == crate::protect::plains_view(ps),
@@ -1593,7 +1601,7 @@ impl Connection {
                 let e2 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_one_work(b, *self, e, cx, i);
                 Connection::lemma_dupto_step(s1, b, *self, evs, e2, cx, i);
                 evs = evs + e2;
-                Connection::lemma_n_step(s1, b, *self, path, cx.packets, i as nat, plains_crypto(crate::protect::plains_view(ps).take(i)), rand_cids(rand@));
+                Connection::lemma_n_step(s1, b, *self, path, cx.packets, None, i as nat, plains_crypto(crate::protect::plains_view(ps).take(i)), rand_cids(rand@));
                 Connection::lemma_rx_trans(s1, b, *self);
                 self.lemma_grew_trans(b, s1);
                 Connection::lemma_crypto_kept_g_trans(s1, b, *self, plains_crypto(crate::protect::plains_view(ps).take(i)), frames_crypto(pv.frames));
@@ -1604,7 +1612,7 @@ impl Connection {
                 None => {
                     proof {
                         Connection::lemma_dupto_work(s1, *self, evs, cx, i + 1);
-                        Connection::lemma_n_pad(s1, *self, path, cx.packets, (i + 1) as nat);
+                        Connection::lemma_n_pad(s1, *self, path, cx.packets, None, (i + 1) as nat);
                         if self.phase_spec() is Closing {
                             lemma_datagram_refused(s1.out_log(), crate::protect::plains_view(ps), None, i, (self.close_spec()->0).1);
                         }

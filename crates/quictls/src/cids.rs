@@ -140,6 +140,7 @@ proof fn lemma_kept_cids(a: SpecConn, b: SpecConn)
         b.hs.hs_dl == a.hs.hs_dl,
         b.v_out_log() == a.v_out_log(),
         b.v_crypto_kept(a),
+        conn_close_kept(a, b),
     ensures
         cids_kept(a, b),
 {

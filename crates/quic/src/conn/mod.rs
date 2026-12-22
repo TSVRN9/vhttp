@@ -2132,7 +2132,7 @@ impl Connection {
         // RFC 9000 §12.3, §5.2, §19.6 (conn/took.rs): the packets processed, and their CRYPTO bytes; §8.2.2, §8.2.3, §19.17
         // (conn/rx_paths.rs): their PATH frames.
         &&& exists|took: Seq<bool>| took.len() == packets@.len() && #[trigger] new.dgram_in(old,
-            crate::protect::plains_view(packets@), took) && (new.phase_spec() is Open ==> new.dgram_took(old, path,
+            crate::protect::plains_view(packets@), took, crate::protect::error_view(error)) && (new.phase_spec() is Open ==> new.dgram_took(old, path,
             crate::protect::plains_view(packets@), took))
     }
 
@@ -2782,7 +2782,7 @@ impl Connection {
         // RFC 9000 §12.3, §5.2, §19.6 (conn/took.rs): the packets processed, and their CRYPTO bytes; §8.2.2, §8.2.3, §19.17
         // (conn/rx_paths.rs): their PATH frames.
         &&& exists|took: Seq<bool>| took.len() == packets@.len() && #[trigger] new.dgram_in(old,
-            crate::protect::plains_view(packets@), took) && (new.phase_spec() is Open ==> new.dgram_took(old, path,
+            crate::protect::plains_view(packets@), took, crate::protect::error_view(error)) && (new.phase_spec() is Open ==> new.dgram_took(old, path,
             crate::protect::plains_view(packets@), took))
     }
 }

@@ -191,6 +191,17 @@ pub proof fn lemma_unfold_v_close_spec(this: SpecConn)
 {
 }
 
+/// `v_closed_for`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_closed_for(this: SpecConn, o: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>, e: Option<(u64, SpecPlain)>, c: u64)
+    ensures
+        this.v_closed_for(o, ps, took, e, c) == ({
+            ||| exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && packet_refused(o.v_out_log(), ps[i], c)
+            ||| e matches Some((x, h)) && x == c && this.v_refused_new(o, ps, took, h)
+        }),
+{
+}
+
 /// `v_closed_retired`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_closed_retired(this: SpecConn)
@@ -558,9 +569,11 @@ pub proof fn lemma_unfold_v_deadline_passed(this: SpecConn, t: u64)
 
 /// `v_dgram_in`'s body.
 #[verifier::spinoff_prover]
-pub proof fn lemma_unfold_v_dgram_in(this: SpecConn, o: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>)
+pub proof fn lemma_unfold_v_dgram_in(this: SpecConn, o: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>, e: Option<(u64, SpecPlain)>)
     ensures
-        this.v_dgram_in(o, ps, took) == ({
+        this.v_dgram_in(o, ps, took, e) == ({
+            &&& o.v_phase_spec() is Open && this.v_phase_spec() is Closing ==> (this.v_close_spec() matches Some((app, c, _)) && !app
+                && this.v_closed_for(o, ps, took, e, c))
             &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> o.v_live(ps[i].kind) && !o.v_recv(ps[i].kind).received_pns().contains(
                 ps[i].pn,
             ) && (ps[i].dcid == o.v_odcid_spec() || this.cids.issued_g.contains(ps[i].dcid))
@@ -1199,6 +1212,19 @@ pub proof fn lemma_unfold_v_recv(this: SpecConn, k: PacketKind)
                 PacketKind::Handshake => this.spaces.recv_h,
                 PacketKind::OneRtt => this.spaces.recv_1,
             }
+        }),
+{
+}
+
+/// `v_refused_new`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_refused_new(this: SpecConn, o: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>, h: SpecPlain)
+    ensures
+        this.v_refused_new(o, ps, took, h) == ({
+            &&& o.v_live(h.kind)
+            &&& !o.v_recv(h.kind).received_pns().contains(h.pn)
+            &&& h.dcid == o.v_odcid_spec() || this.cids.issued_g.contains(h.dcid)
+            &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !(ps[i].kind == h.kind && ps[i].pn == h.pn)
         }),
 {
 }

@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_largest, acked_waiting, acks_left, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_one_rtt_retire, c_pdrop, c_plain, c_plains, c_record, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_frame_is, crypto_in, crypto_of, data_views, done_in, frame_in_datagram, has_done, has_eliciting_initial, initial_padded, known_path, later, one_if, owed_cap, packets_pns, path_expanded, path_took, paths_took, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
+use crate::conn::{acked_largest, acked_waiting, acks_left, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_one_rtt_retire, c_pdrop, c_plain, c_plains, c_record, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_frame_is, crypto_in, crypto_of, data_views, done_in, frame_in_datagram, has_done, has_eliciting_initial, initial_padded, known_path, later, one_if, owed_cap, packet_refused, packets_pns, path_expanded, path_took, paths_took, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -195,6 +195,12 @@ impl SpecConn {
     /// The close being sent: application or transport, code, reason.
     pub closed spec fn v_close_spec(&self) -> Option<(bool, u64, Seq<u8>)> {
         self.lc.lc.close_spec()
+    }
+
+    /// Why the datagram closed the connection with `c`: a processed packet's frames, or the error handed over.
+    pub closed spec fn v_closed_for(&self, o: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>, e: Option<(u64, SpecPlain)>, c: u64) -> bool {
+        ||| exists|i: int| 0 <= i < took.len() && #[trigger] took[i] && packet_refused(o.v_out_log(), ps[i], c)
+        ||| e matches Some((x, h)) && x == c && self.v_refused_new(o, ps, took, h)
     }
 
     /// What could hold a stream, store or tree outside a teardown slot is empty: no streams, no CRYPTO byte held at any
@@ -443,9 +449,12 @@ impl SpecConn {
     }
 
     /// Of the datagram's packets `ps`, `took` marks those processed: each in a space with keys, with a number new to it, to a
-    /// connection ID of ours. While the connection is open, their CRYPTO bytes are held.
+    /// connection ID of ours. While the connection is open, their CRYPTO bytes are held. If the datagram closed it, one of
+    /// them or the error `e` handed over is why.
     #[verifier::opaque]
-    pub closed spec fn v_dgram_in(&self, o: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>) -> bool {
+    pub closed spec fn v_dgram_in(&self, o: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>, e: Option<(u64, SpecPlain)>) -> bool {
+        &&& o.v_phase_spec() is Open && self.v_phase_spec() is Closing ==> (self.v_close_spec() matches Some((app, c, _)) && !app
+            && self.v_closed_for(o, ps, took, e, c))
         &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> o.v_live(ps[i].kind) && !o.v_recv(ps[i].kind).received_pns().contains(
             ps[i].pn,
         ) && (ps[i].dcid == o.v_odcid_spec() || self.cids.issued_g.contains(ps[i].dcid))
@@ -888,6 +897,15 @@ impl SpecConn {
             PacketKind::Handshake => self.spaces.recv_h,
             PacketKind::OneRtt => self.spaces.recv_1,
         }
+    }
+
+    /// The error `e` handed over with the datagram, code and header, of a packet that authenticated and could have been
+    /// processed after those of `took`: its space had keys, its number was new, it named this connection.
+    pub closed spec fn v_refused_new(&self, o: SpecConn, ps: Seq<SpecPlain>, took: Seq<bool>, h: SpecPlain) -> bool {
+        &&& o.v_live(h.kind)
+        &&& !o.v_recv(h.kind).received_pns().contains(h.pn)
+        &&& h.dcid == o.v_odcid_spec() || self.cids.issued_g.contains(h.dcid)
+        &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !(ps[i].kind == h.kind && ps[i].pn == h.pn)
     }
 
     pub closed spec fn v_registered(&self) -> Seq<[u8; 16]> {

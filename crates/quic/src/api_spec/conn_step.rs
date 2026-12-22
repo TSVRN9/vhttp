@@ -14,7 +14,7 @@ use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_cry
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_largest, acked_waiting, acks_left, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_one_rtt_retire, c_pdrop, c_plain, c_plains, c_record, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_frame_is, crypto_in, crypto_of, data_views, done_in, frame_in_datagram, has_done, has_eliciting_initial, initial_padded, known_path, later, one_if, owed_cap, packets_pns, path_expanded, path_took, paths_took, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
+use crate::conn::{acked_largest, acked_waiting, acks_left, answered_in, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_one_rtt_retire, c_pdrop, c_plain, c_plains, c_record, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_unit, came, came_in, carries_also, carries_path_frame, chal_same, challenges_in, covers, crypto_frame_is, crypto_in, crypto_of, data_views, done_in, frame_in_datagram, has_done, has_eliciting_initial, initial_padded, known_path, later, one_if, owed_cap, packet_refused, packets_pns, path_expanded, path_took, paths_took, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, taken_crypto, taken_frames, tokens_changed, tokens_covered, took_pn};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -489,7 +489,7 @@ pub open spec fn conn_step_on_datagram(
     // RFC 9000 §12.3, §5.2, §19.6 (conn/took.rs): the packets processed, and their CRYPTO bytes; §8.2.2, §8.2.3, §19.17
     // (conn/rx_paths.rs): their PATH frames.
     &&& exists|took: Seq<bool>| took.len() == packets.len() && #[trigger] new.v_dgram_in(old,
-        packets, took) && (new.v_phase_spec() is Open ==> new.v_dgram_took(old, path,
+        packets, took, error) && (new.v_phase_spec() is Open ==> new.v_dgram_took(old, path,
         packets, took))
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_datagram(old, new)

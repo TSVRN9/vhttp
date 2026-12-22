@@ -133,6 +133,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::cid_hist::cid_reuse_ok(v)
     // RFC 9000 §12.3, RFC 9001 §6.6: each packet sent has its own number, below its space's cap.
     &&& crate::api_spec::p4d_pipe::pn_inv(v)
+    // RFC 9000 A.3: a packet number is decoded against the highest one processed.
+    &&& crate::api_spec::pipe_step::largest_ok(v)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.
@@ -1283,7 +1285,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         hs: SpecHs { hs_done: HsDone::Pending, ..zq.hs },
         ..zq
     };
-    let ghost zy = SpecConn { rs: Some(sat_v1()), hs: SpecHs { hs_done: HsDone::Sent, ..zo.hs }, ..zo };
+    let ghost zy = SpecConn { rs: Some(sat_v1()), ..zo };
     let ghost zs = SpecConn {
         paths: SpecPaths { paths, ..zy.paths },
         streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },

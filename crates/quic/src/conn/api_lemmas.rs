@@ -89,6 +89,17 @@ pub proof fn lemma_conn_inv(c: Connection)
     c.lemma_resp_ratio();
     c.lemma_cid_reuse();
     c.lemma_pn_inv();
+    assert(crate::api_spec::pipe_step::largest_ok(v)) by {
+        reveal(crate::api_spec::pipe_step::largest_ok);
+        assert forall|k: PacketKind| v.v_phase_spec() is Open && #[trigger] v.v_live(k) implies crate::api_spec::pipe_step::is_top(
+            v.v_recv(k).received_pns(),
+            v.v_recv(k).largest_spec(),
+        ) by {
+            assert(c.live(k));
+            c.recv(k).lemma_wf();
+            assert(c.recv(k).whole());
+        }
+    }
     lemma_bridge_pto_spec();
     c.lemma_pto_spec_pos();
     assert forall|k: PacketKind| !v.v_live(k) implies #[trigger] v_crypto_drained(v, k) by {

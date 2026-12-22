@@ -399,6 +399,55 @@ pub(super) proof fn lemma_bridge_close_spec()
     }
 }
 
+/// `v_out_log` is `out_log` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_out_log()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_out_log()] #![trigger cn.out_log()] cn.view_spec().v_out_log() == cn.out_log(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_out_log()] #![trigger cn.out_log()] cn.view_spec().v_out_log() == cn.out_log() by {
+        lemma_unfold_v_out_log(cn.view_spec());
+    }
+}
+
+/// `v_odcid_spec` is `odcid_spec` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_odcid_spec()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_odcid_spec()] #![trigger cn.odcid_spec()] cn.view_spec().v_odcid_spec() == cn.odcid_spec(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_odcid_spec()] #![trigger cn.odcid_spec()] cn.view_spec().v_odcid_spec() == cn.odcid_spec() by {
+        lemma_unfold_v_odcid_spec(cn.view_spec());
+    }
+}
+
+/// `v_refused_new` is `refused_new` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_refused_new()
+    ensures
+        forall|cn: Connection, o: Connection, ps: Seq<SpecPlain>, took: Seq<bool>, h: SpecPlain| #![trigger cn.view_spec().v_refused_new(o.view_spec(), ps, took, h)] #![trigger cn.refused_new(o, ps, took, h)] cn.view_spec().v_refused_new(o.view_spec(), ps, took, h) == cn.refused_new(o, ps, took, h),
+{
+    lemma_bridge_live();
+    lemma_bridge_recv();
+    lemma_bridge_odcid_spec();
+    assert forall|cn: Connection, o: Connection, ps: Seq<SpecPlain>, took: Seq<bool>, h: SpecPlain| #![trigger cn.view_spec().v_refused_new(o.view_spec(), ps, took, h)] #![trigger cn.refused_new(o, ps, took, h)] cn.view_spec().v_refused_new(o.view_spec(), ps, took, h) == cn.refused_new(o, ps, took, h) by {
+        lemma_unfold_v_refused_new(cn.view_spec(), o.view_spec(), ps, took, h);
+    }
+}
+
+/// `v_closed_for` is `closed_for` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_closed_for()
+    ensures
+        forall|cn: Connection, o: Connection, ps: Seq<SpecPlain>, took: Seq<bool>, e: Option<(u64, SpecPlain)>, c: u64| #![trigger cn.view_spec().v_closed_for(o.view_spec(), ps, took, e, c)] #![trigger cn.closed_for(o, ps, took, e, c)] cn.view_spec().v_closed_for(o.view_spec(), ps, took, e, c) == cn.closed_for(o, ps, took, e, c),
+{
+    lemma_bridge_out_log();
+    lemma_bridge_refused_new();
+    assert forall|cn: Connection, o: Connection, ps: Seq<SpecPlain>, took: Seq<bool>, e: Option<(u64, SpecPlain)>, c: u64| #![trigger cn.view_spec().v_closed_for(o.view_spec(), ps, took, e, c)] #![trigger cn.closed_for(o, ps, took, e, c)] cn.view_spec().v_closed_for(o.view_spec(), ps, took, e, c) == cn.closed_for(o, ps, took, e, c) by {
+        lemma_unfold_v_closed_for(cn.view_spec(), o.view_spec(), ps, took, e, c);
+    }
+}
+
 /// `v_crx_spec` is `crx_spec` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_crx_spec()
@@ -889,31 +938,22 @@ pub(super) proof fn lemma_bridge_deadline_passed()
     }
 }
 
-/// `v_odcid_spec` is `odcid_spec` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_odcid_spec()
-    ensures
-        forall|cn: Connection| #![trigger cn.view_spec().v_odcid_spec()] #![trigger cn.odcid_spec()] cn.view_spec().v_odcid_spec() == cn.odcid_spec(),
-{
-    assert forall|cn: Connection| #![trigger cn.view_spec().v_odcid_spec()] #![trigger cn.odcid_spec()] cn.view_spec().v_odcid_spec() == cn.odcid_spec() by {
-        lemma_unfold_v_odcid_spec(cn.view_spec());
-    }
-}
-
 /// `v_dgram_in` is `dgram_in` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_dgram_in()
     ensures
-        forall|cn: Connection, o: Connection, ps: Seq<SpecPlain>, took: Seq<bool>| #![trigger cn.view_spec().v_dgram_in(o.view_spec(), ps, took)] #![trigger cn.dgram_in(o, ps, took)] cn.view_spec().v_dgram_in(o.view_spec(), ps, took) == cn.dgram_in(o, ps, took),
+        forall|cn: Connection, o: Connection, ps: Seq<SpecPlain>, took: Seq<bool>, e: Option<(u64, SpecPlain)>| #![trigger cn.view_spec().v_dgram_in(o.view_spec(), ps, took, e)] #![trigger cn.dgram_in(o, ps, took, e)] cn.view_spec().v_dgram_in(o.view_spec(), ps, took, e) == cn.dgram_in(o, ps, took, e),
 {
+    lemma_bridge_phase_spec();
+    lemma_bridge_close_spec();
+    lemma_bridge_closed_for();
     lemma_bridge_live();
     lemma_bridge_recv();
     lemma_bridge_odcid_spec();
-    lemma_bridge_phase_spec();
     lemma_bridge_crypto_frames();
-    assert forall|cn: Connection, o: Connection, ps: Seq<SpecPlain>, took: Seq<bool>| #![trigger cn.view_spec().v_dgram_in(o.view_spec(), ps, took)] #![trigger cn.dgram_in(o, ps, took)] cn.view_spec().v_dgram_in(o.view_spec(), ps, took) == cn.dgram_in(o, ps, took) by {
+    assert forall|cn: Connection, o: Connection, ps: Seq<SpecPlain>, took: Seq<bool>, e: Option<(u64, SpecPlain)>| #![trigger cn.view_spec().v_dgram_in(o.view_spec(), ps, took, e)] #![trigger cn.dgram_in(o, ps, took, e)] cn.view_spec().v_dgram_in(o.view_spec(), ps, took, e) == cn.dgram_in(o, ps, took, e) by {
         reveal(Connection::dgram_in);
-        lemma_unfold_v_dgram_in(cn.view_spec(), o.view_spec(), ps, took);
+        lemma_unfold_v_dgram_in(cn.view_spec(), o.view_spec(), ps, took, e);
     }
 }
 
@@ -1224,17 +1264,6 @@ pub(super) proof fn lemma_bridge_out_clear()
 {
     assert forall|cn: Connection| #![trigger cn.view_spec().v_out_clear()] #![trigger cn.out_clear()] cn.view_spec().v_out_clear() == cn.out_clear() by {
         lemma_unfold_v_out_clear(cn.view_spec());
-    }
-}
-
-/// `v_out_log` is `out_log` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_out_log()
-    ensures
-        forall|cn: Connection| #![trigger cn.view_spec().v_out_log()] #![trigger cn.out_log()] cn.view_spec().v_out_log() == cn.out_log(),
-{
-    assert forall|cn: Connection| #![trigger cn.view_spec().v_out_log()] #![trigger cn.out_log()] cn.view_spec().v_out_log() == cn.out_log() by {
-        lemma_unfold_v_out_log(cn.view_spec());
     }
 }
 

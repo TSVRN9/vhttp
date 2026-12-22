@@ -89,6 +89,7 @@ proof fn lemma_frames_len(fs: Seq<SpecFrame>)
     decreases fs.len(),
 {
     if fs.len() > 0 {
+        crate::frame::lemma_frame_type_small(fs[0]);
         crate::codec_c::lemma_vlen(crate::frame::spec_frame_type(fs[0]));
         lemma_frames_len(fs.skip(1));
     }
