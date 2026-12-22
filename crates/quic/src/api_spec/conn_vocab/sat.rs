@@ -23,7 +23,7 @@ use crate::amp::AmpEv;
 use crate::api_spec::ld_run::{sat_d2, sat_d3, sat_ld0, sat_ld1, sat_ld2, sat_ld3, sents};
 use crate::api_spec::ld_sent;
 use crate::api::recovery::{rec_has_backlog, rec_init, rec_measure, sat_v1};
-use crate::conn::{conn_limits_kept, conn_peer_step, conn_peer_step_by, conn_release_step, conn_rec_step, streams_fresh, v_rec_backlog, v_rec_measure, write_fin, conn_peer_inv};
+use crate::conn::{conn_ld_pumped, conn_limits_kept, conn_peer_step, conn_peer_step_by, conn_release_step, conn_rec_step, streams_fresh, v_rec_backlog, v_rec_measure, write_fin, conn_peer_inv};
 use crate::datagram::SpecPlain;
 use crate::frame::{spec_frame_type, SpecFrame};
 use crate::payload::frames_received;
@@ -310,6 +310,7 @@ proof fn lemma_sat_teardown(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
 {
     crate::conn::lemma_cids_inv_empty(z);
     crate::conn::lemma_rec_kept_refl(z);
+    crate::conn::lemma_ld_unpumped(z, z);
     lemma_sat_crypto(z);
     lemma_sat_crypto(zc);
 }
@@ -432,6 +433,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& peer_tp_wf(w.tp_peer@)
     &&& w.tp.max_idle_timeout == 0
     &&& w.tp_peer.max_idle_timeout == 0
+    &&& w.tp_peer.max_ack_delay == 25
     &&& w.tp_peer@.initial_source_connection_id == Some(Seq::<u8>::empty())
     &&& w.pkt == SpecPlain {
         kind: PacketKind::OneRtt,
@@ -832,6 +834,7 @@ proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
     ensures
         conn_sat_open_inv(w),
 {
+    reveal(conn_sat_open_inv);
     lemma_sat_open_ld(w, p);
     crate::api_spec::ld_run::lemma_sat_ld();
     lemma_sat_open_inv_a(w, p);
@@ -898,6 +901,7 @@ proof fn lemma_sat_open_evidence(w: SatOpen, p: SatOpenParts)
     ensures
         conn_sat_open_evidence(w),
 {
+    reveal(conn_sat_open_evidence);
     assert(p.s2.is_released(0));
 }
 
@@ -1103,6 +1107,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     ensures
         conn_sat_open_at(z, tp_peer),
 {
+    reveal(conn_sat_open_at);
     reveal(crate::api::recovery::burst_ok);
     crate::conn::lemma_cids_inv_empty(z);
     super::unfold::lemma_unfold_v_updates_spec(z);
@@ -1440,6 +1445,12 @@ proof fn lemma_sat_open_app(w: SatOpen, p: SatOpenParts)
     reveal(crate::conn::conn_rec_kept);
     crate::api_spec::ld_run::lemma_sat_ld();
     assert(Seq::<StreamEvent>::empty() + w.zr.v_events_spec() =~= w.zr.v_events_spec());
+    assert(conn_ld_pumped(w.ze, w.zb)) by {
+        reveal(conn_ld_pumped);
+        super::unfold::lemma_unfold_v_peer_mad_spec(w.ze);
+        assert(sat_ld2().last().clock == 0);
+        assert(crate::api_spec::ld_heard::did_one(sat_ld2(), sat_ld3(), crate::api_spec::ld_run::LdAct::Pump { mad: 25_000, now: 0 }));
+    }
     // The record the pump reports carried no frame.
     super::unfold::lemma_unfold_v_done_state(w.ze);
     super::unfold::lemma_unfold_v_done_state(w.zb);
@@ -1491,7 +1502,25 @@ proof fn lemma_sat_open_close(w: SatOpen, p: SatOpenParts)
     }
 }
 
+/// The trace's steps, each from its own lemma.
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_trace(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_sat_open_trace(w),
+{
+    lemma_sat_open_hs(w, p);
+    lemma_sat_open_dgram(w, p);
+    lemma_sat_open_send(w, p);
+    lemma_sat_open_app(w, p);
+    lemma_sat_open_writes(w, p);
+    lemma_sat_open_close(w, p);
+    reveal(conn_sat_open_trace);
+}
+
 /// Every conjunct of `conn_sat_open`.
+#[verifier::spinoff_prover]
 pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -1500,13 +1529,10 @@ pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
 {
     crate::api_spec::ld_run::lemma_sat_ld();
     lemma_sat_open_evidence(w, p);
-    lemma_sat_open_inv(w, p);
-    lemma_sat_open_hs(w, p);
-    lemma_sat_open_dgram(w, p);
-    lemma_sat_open_send(w, p);
-    lemma_sat_open_app(w, p);
-    lemma_sat_open_writes(w, p);
-    lemma_sat_open_close(w, p);
+    assert(conn_sat_open_inv(w)) by {
+        lemma_sat_open_inv(w, p);
+    }
+    lemma_sat_open_trace(w, p);
     lemma_sat_open_limits(w, p);
     assert(sat_open_ready(w.zu, w.tp_peer));
     lemma_sat_open_at(w.zu, w.tp_peer);

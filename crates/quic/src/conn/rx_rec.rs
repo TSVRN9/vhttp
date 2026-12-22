@@ -258,7 +258,7 @@ pub open spec fn rx_rec_ev_ok(
             && did_one(o.ld, n.ld, LdAct::Discard { k: PacketKind::Initial }),
         RxRecEv::Ack(i, j) => match rx_frame(packets, i, j) {
             Some(SpecFrame::Ack(a)) => rec_ack_step(o.v, n.v, packets[i as int].kind, a, now, tp)
-                && ld_acked(o.ld, n.ld, packets[i as int].kind, a, now, tp.mad),
+                && ld_acked(o.ld, n.ld, packets[i as int].kind, a, now, tp),
             _ => false,
         },
         RxRecEv::Validated(q, i, j) => rx_frame(packets, i, j) matches Some(SpecFrame::PathResponse(_))
