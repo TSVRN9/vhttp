@@ -289,6 +289,7 @@ pub trait VersionedStore: Sized {
             final(self).faulty() == old(self).faulty(),
             final(self).hist() == old(self).hist(),
             final(self).view() == old(self).view().forgot(ver as int),
+            forall|ws: Seq<Write>| #[trigger] final(self).fits(ws) == old(self).fits(ws),
     ;
 }
 

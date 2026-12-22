@@ -3,8 +3,15 @@ use crate::agg::*;
 use crate::ast::*;
 use crate::bind::*;
 use crate::change::*;
+#[cfg(verus_only)]
+use crate::cost::*;
 use crate::eval::*;
 use crate::map::*;
+#[cfg(verus_only)]
+use crate::layout::*;
+use crate::meter::*;
+#[cfg(verus_only)]
+use crate::reach::*;
 use crate::scan::*;
 #[cfg(verus_only)]
 use crate::schema::*;
@@ -20,7 +27,7 @@ use vstd::prelude::*;
 verus! {
 
 /// ORDER BY, LIMIT and OFFSET, and the sort keys dropped (`sem::finish`).
-fn finish_exec(rs: Vec<Row>, desc: &Vec<bool>, win: &Window, Ghost(q): Ghost<SQuery>, Ghost(w): Ghost<nat>) -> (r: Vec<Row>)
+fn finish_exec(c: &mut Tally, rs: Vec<Row>, desc: &Vec<bool>, win: &Window, Ghost(q): Ghost<SQuery>, Ghost(w): Ghost<nat>) -> (r: Vec<Row>)
     requires
         wide(rs@, w),
         desc@.len() <= w,
@@ -28,10 +35,12 @@ fn finish_exec(rs: Vec<Row>, desc: &Vec<bool>, win: &Window, Ghost(q): Ghost<SQu
         q.win == win@,
     ensures
         rows(r@) == finish(rows(rs@), q),
+        r@.len() <= rs@.len(),
+        old(c).n() <= final(c).n() <= old(c).n() + sort_cost(rs@.len()),
 {
     let nkeys = desc.len();
     let ghost all = sort(rows(rs@), desc@);
-    let mut s = sort_exec(rs, desc, Ghost(w));
+    let mut s = sort_exec(c, rs, desc, Ghost(w));
     let ghost s0 = s@;
     let lo: usize = if win.skip >= s.len() as u64 {
         s.len()
@@ -167,17 +176,73 @@ fn agg_stage_exec(pred: XExpr, g: &Vec<usize>, aggs: Vec<Agg>) -> (r: (Stage, Ve
     (Stage { pred, out, cap: None }, fns)
 }
 
+/// Groups the rows `src`, which are in memory, and runs the stage `st` over the groups. The rows go, and the result stays.
+fn run_groups<M: OrderedMap>(m: &mut Meter<M>, src: Vec<Row>, ng: usize, fns: &Vec<AggFn>, st: &Stage) -> (r: Result<Vec<Row>, SqlErr>)
+    requires
+        wide(src@, ng as nat + fns@.len()),
+        old(m).work().held >= src@.len(),
+    ensures
+        same_map(*old(m), *final(m)),
+        ({
+            let (w0, w1, n, k) = (old(m).work(), final(m).work(), src@.len(), group_most(src@.len(), ng as int));
+            &&& w1.reads == w0.reads
+            &&& w1.writes == w0.writes
+            &&& w0.cmps <= w1.cmps <= w0.cmps + group_cost(n, ng as int)
+            &&& w1.held == w0.held - n + if r is Ok { r->Ok_0@.len() } else { 0 }
+            &&& w0.peak <= w1.peak <= most(w0.peak, (w0.held + 2 * k) as nat)
+            &&& r matches Ok(v) ==> v@.len() <= k
+        }),
+        ({
+            let gs = group_rows(rows(src@), ng as int, fns@);
+            match r {
+                Ok(v) => gs is Ok && collect(st@, gs->Ok_0) == Ok::<Seq<SRow>, SqlErr>(rows(v@)) && wide(v@, st.out@.len()),
+                Err(e) => gs == Err::<Seq<SRow>, SqlErr>(e) || gs is Ok && collect(st@, gs->Ok_0) == Err::<Seq<SRow>, SqlErr>(e),
+            }
+        }),
+{
+    hide(group_cost);
+    hide(group_most);
+    hide(group_rows);
+    hide(collect);
+    let mut c = Tally::new();
+    let ghost n = src@.len();
+    let ghost k = group_most(n, ng as int);
+    m.hold(Ghost(k));  // the groups
+    let gs = group_rows_exec(&mut c, src, ng, fns);
+    m.compared(Ghost(c.n()));
+    m.free(Ghost(n));
+    let r = match gs {
+        Err(e) => Err(e),
+        Ok(gs) => {
+            m.hold(Ghost(k));  // what the stage makes of them
+            let r = collect_exec(st, &gs);
+            m.free(Ghost(k));
+            r
+        },
+    };
+    m.free(Ghost((k - if r is Ok { r->Ok_0@.len() } else { 0 }) as nat));
+    r
+}
+
 /// Runs a bound query over its tables; gives the names of the columns and the rows.
-pub fn run_query_exec<M: OrderedMap>(m: &mut M, q: Query, tabs: &Vec<Tab>, Ghost(db): Ghost<SDb>) -> (r: Result<
+#[verifier::spinoff_prover]
+pub fn run_query_exec<M: OrderedMap>(m: &mut Meter<M>, q: Query, tabs: &Vec<Tab>, Ghost(db): Ghost<SDb>) -> (r: Result<
     (Vec<Vec<u8>>, Vec<Row>),
     DbErr<M::Error>,
 >)
     requires
         ready(*old(m), db),
         tabs_ok(tabs@, db),
-        tab_rows(tabs@, db) == q@.tables.map_values(|n: Name| db[n].rows),
+        tab_tables(tabs@, db) == tables_of(q@.tables, db),
         q.desc@.len() <= q.out@.len(),
     ensures
+        spent(
+            old(m).work(),
+            final(m).work(),
+            query_cost(q@, db),
+            if r is Ok { r->Ok_0.1@.len() } else { 0 },
+            !(r matches Err(DbErr::Store(_))),
+        ),
         final(m).base() == old(m).base(),
         match r {
             Ok(v) => ready(*final(m), db) && final(m).view() == old(m).view() && run_query(q@, db) == Ok::<Seq<SRow>, SqlErr>(
@@ -190,10 +255,24 @@ pub fn run_query_exec<M: OrderedMap>(m: &mut M, q: Query, tabs: &Vec<Tab>, Ghost
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
 {
+    hide(scan_cost);
+    hide(collect_cost);
+    hide(given);
+    hide(kept_of);
+    hide(stores);
+    hide(db_wf);
+    hide(sort_cost);
+    hide(group_cost);
+    hide(group_most);
     let ghost sq = q@;
     let cap = cap_exec(&q.win, &q.desc, Ghost(sq));
     let Query { tables: _, pred, group, having, out, desc, names: cols, win } = q;
     let ghost width = out@.len();
+    let ghost ts = tables_of(sq.tables, db);
+    proof {
+        assert(tab_rows(tabs@, db) =~= rows_of(ts));
+        assert(rows_of(ts) =~= sq.tables.map_values(|n: Name| db[n].rows));
+    }
     let rs = match group {
         None => {
             let st = Stage { pred, out, cap };
@@ -210,18 +289,26 @@ pub fn run_query_exec<M: OrderedMap>(m: &mut M, q: Query, tabs: &Vec<Tab>, Ghost
                 Ok(Err(e)) => return Err(DbErr::Sql(e)),
                 Ok(Ok(rs)) => rs,
             };
-            let gs = match group_rows_exec(src, g.len(), &fns) {
-                Err(e) => return Err(DbErr::Sql(e)),
-                Ok(gs) => gs,
-            };
             let st = Stage { pred: having, out, cap };
-            match collect_exec(&st, &gs) {
+            proof {
+                let k = group_most(src@.len(), g@.len() as int);
+                assert forall|j: nat| j <= k implies sort_cost(j) <= sort_cost(k) by {
+                    lemma_sort_cost_up(j, k);
+                }
+            }
+            match run_groups(m, src, g.len(), &fns, &st) {
                 Err(e) => return Err(DbErr::Sql(e)),
                 Ok(rs) => rs,
             }
         },
     };
-    Ok((cols, finish_exec(rs, &desc, &win, Ghost(sq), Ghost(width))))
+    let ghost n = rs@.len();
+    let mut c = Tally::new();
+    let r = finish_exec(&mut c, rs, &desc, &win, Ghost(sq), Ghost(width));
+    m.compared(Ghost(c.n()));
+    m.hold(Ghost(r@.len()));
+    m.free(Ghost(n));
+    Ok((cols, r))
 }
 
 // ---- UPDATE and DELETE ----
@@ -308,7 +395,8 @@ proof fn lemma_both(pred: SRExpr, out: Seq<SRExpr>, n: nat, rs: Seq<SRow>)
 }
 
 /// UPDATE's and DELETE's scan of table `t`: for the rows that `pred` picks, `out` and the row.
-pub fn pick<M: OrderedMap>(m: &mut M, t: &Vec<Tab>, pred: XExpr, out: Vec<XExpr>, Ghost(db): Ghost<SDb>) -> (r: Result<
+#[verifier::spinoff_prover]
+pub fn pick<M: OrderedMap>(m: &mut Meter<M>, t: &Vec<Tab>, pred: XExpr, out: Vec<XExpr>, Ghost(db): Ghost<SDb>) -> (r: Result<
     (Vec<Row>, Vec<Row>),
     DbErr<M::Error>,
 >)
@@ -317,6 +405,22 @@ pub fn pick<M: OrderedMap>(m: &mut M, t: &Vec<Tab>, pred: XExpr, out: Vec<XExpr>
         tabs_ok(t@, db),
         t@.len() == 1,
     ensures
+        ({
+            let t = db[t@[0].name@];
+            let st = pick_stage(rv(pred), rvs(out@), t.schema.cols.len());
+            let c = collect_cost(st, seq![t]);
+            match r {
+                Ok((new, _)) => new@.len() == given(st, seq![t]) && kept_of(st, seq![t]) == new@.len() && spent(
+                    old(m).work(),
+                    final(m).work(),
+                    c,
+                    2 * new@.len(),
+                    true,
+                ),
+                Err(DbErr::Sql(_)) => spent(old(m).work(), final(m).work(), Cost { peak: c.peak + kept_of(st, seq![t]), ..c }, 0, true),
+                Err(DbErr::Store(_)) => spent(old(m).work(), final(m).work(), c, 0, false),
+            }
+        }),
         final(m).base() == old(m).base(),
         ({
             let rs = db[t@[0].name@].rows;
@@ -336,6 +440,12 @@ pub fn pick<M: OrderedMap>(m: &mut M, t: &Vec<Tab>, pred: XExpr, out: Vec<XExpr>
             }
         }),
 {
+    hide(scan_cost);
+    hide(collect_cost);
+    hide(given);
+    hide(kept_of);
+    hide(stores);
+    hide(db_wf);
     let k = out.len();
     let n = t[0].schema.cols.len();
     let ghost name = t@[0].name@;
@@ -366,6 +476,8 @@ pub fn pick<M: OrderedMap>(m: &mut M, t: &Vec<Tab>, pred: XExpr, out: Vec<XExpr>
         i += 1;
     }
     assert(rvs(out@).len() == k + n);
+    assert(tab_tables(t@, db) =~= seq![db[name]]);
+    assert(rvs(out@) =~= pick_stage(rv(pred), out0, n as nat).out);
     let st = Stage { pred, out, cap: None };
     match collect_scan(m, &st, t, Ghost(db)) {
         Err(e) => Err(DbErr::Store(e)),
@@ -374,6 +486,7 @@ pub fn pick<M: OrderedMap>(m: &mut M, t: &Vec<Tab>, pred: XExpr, out: Vec<XExpr>
             let ghost a = collect(SStage { pred: rv(pred), out: out0, cap: None }, rs)->Ok_0;
             let ghost h = hits(rv(pred), rs);
             let (new, old) = unzip(both, k, Ghost(n as nat));
+            m.hold(Ghost(new@.len()));  // a row was both
             proof {
                 lemma_hits_len(rv(pred), rs, n as nat);
                 assert(h.len() == a.len() == new@.len());

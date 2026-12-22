@@ -336,10 +336,36 @@ fn sql_transactions() {
     say(a, "UPDATE t SET v = 'eins' WHERE id = 1", "1");
     say(a, "COMMIT", "Conflict");
     say(a, "SELECT v FROM t WHERE id = 1", "uno");
+    // two writers of different rows, and two of one row that did not look at it: both commit
+    say(a, "BEGIN", "done");
+    say(b, "BEGIN", "done");
+    say(a, "UPDATE t SET v = 'zwei' WHERE id = 2", "1");
+    say(b, "UPDATE t SET v = 'drei' WHERE id = 3", "1");
+    say(b, "UPDATE t SET v = v WHERE id = 2", "1");
+    say(b, "COMMIT", "done");
+    say(a, "COMMIT", "done");
+    say(a, "SELECT id, v FROM t ORDER BY id", "1,uno;2,zwei;3,drei");
+    // the answer of a statement counts, also when it is an error
+    say(a, "BEGIN", "done");
+    say(a, "INSERT INTO t VALUES (1, 'x')", "sql error");
+    say(a, "INSERT INTO t VALUES (4, 'vier')", "1");
+    say(b, "DELETE FROM t WHERE id = 1", "1");
+    say(a, "COMMIT", "Conflict");
+    say(b, "INSERT INTO t VALUES (1, 'uno')", "1");
+    // a transaction whose every write was undone is one that only read
+    say(a, "BEGIN", "done");
+    say(b, "BEGIN", "done");
+    say(a, "INSERT INTO t VALUES (5, 'five'), (1, 'x')", "sql error");
+    say(b, "INSERT INTO t VALUES (6, 'six')", "1");
+    say(b, "DELETE FROM t WHERE id = 1", "1");
+    say(b, "INSERT INTO t VALUES (1, 'uno')", "1");
+    say(b, "DELETE FROM t WHERE id = 6", "1");
+    say(b, "COMMIT", "done");
+    say(a, "COMMIT", "done");
     drop(db);
     let mut db = Sql::open(Sim(m.clone())).unwrap_or_else(|e| panic!("{:?}", e.why));
     let c = db.connect();
-    assert_eq!(ask(&mut db, c, "SELECT id, v FROM t ORDER BY id"), "1,uno;2,two;3,three");
+    assert_eq!(ask(&mut db, c, "SELECT id, v FROM t ORDER BY id"), "1,uno;2,zwei;3,drei");
 }
 
 #[test]

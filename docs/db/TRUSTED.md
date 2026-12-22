@@ -46,8 +46,8 @@ which the theorem covers.
 What a reader must check to know what was proved: `db_disk::disk` (the premise), `dbspec::bytes` (key order, scans, batches),
 `dbspec::seams::{History, possible, durable, atomic}`, `dbspec::serial` and `db_txn::history` (serializability), `dbkv::db` and
 `dbkv::lives` (the theorem over the device's own `trace`: between calls, inside one, and over many lives, with
-`dbpager::grow::grows_to` for a file made longer between two), `dbkv::script` and
-`dbkv::session` (what a SQL client may rely on), and the SQL semantics in `db-query`. The traits between layers are not
+`dbpager::grow::grows_to` for a file made longer between two), `dbkv::session`, `script`, `text` and `rel`
+(what a SQL client may rely on), and the SQL semantics in `db-query`. The traits between layers are not
 trusted: each is implemented by verified code.
 
 ## Files this database did not write

@@ -237,7 +237,7 @@ fn agg_row_exec(rs: &Vec<Row>, lo: usize, hi: usize, ng: usize, fns: &Vec<AggFn>
     Ok(out)
 }
 
-fn same_key(a: &Row, b: &Row, ng: usize) -> (r: bool)
+pub fn same_key(a: &Row, b: &Row, ng: usize) -> (r: bool)
     requires
         ng <= a@.len(),
         ng <= b@.len(),
@@ -271,11 +271,13 @@ fn same_key(a: &Row, b: &Row, ng: usize) -> (r: bool)
     true
 }
 
-fn groups_exec(rs: &Vec<Row>, ng: usize, fns: &Vec<AggFn>) -> (r: Result<Vec<Row>, SqlErr>)
+fn groups_exec(c: &mut Tally, rs: &Vec<Row>, ng: usize, fns: &Vec<AggFn>) -> (r: Result<Vec<Row>, SqlErr>)
     requires
         ng > 0,
         wide(rs@, ng as nat + fns@.len()),
     ensures
+        old(c).n() <= final(c).n() <= old(c).n() + rs@.len(),
+        r matches Ok(v) ==> v@.len() <= rs@.len(),
         match r {
             Ok(v) => groups(Seq::empty(), rows(rs@), ng as int, fns@) == Ok::<Seq<SRow>, SqlErr>(rows(v@)) && wide(
                 v@,
@@ -298,6 +300,8 @@ fn groups_exec(rs: &Vec<Row>, ng: usize, fns: &Vec<AggFn>) -> (r: Result<Vec<Row
             w == ng + fns@.len(),
             wide(rs@, w),
             wide(out@, w),
+            out@.len() <= lo,
+            old(c).n() <= c.n() <= old(c).n() + lo,
             groups(rows(out@), s.skip(lo as int), ng as int, fns@) == groups(Seq::empty(), s, ng as int, fns@),
         decreases rs@.len() - lo,
     {
@@ -307,9 +311,12 @@ fn groups_exec(rs: &Vec<Row>, ng: usize, fns: &Vec<AggFn>) -> (r: Result<Vec<Row
         assert(rs@[lo as int]@.len() == w);
         let mut hi = lo + 1;
         assert(t.skip(1) =~= s.skip(hi as int));
-        while hi < rs.len() && same_key(&rs[hi], &rs[lo], ng)
+        while hi < rs.len()
+            invariant_except_break
+                c.n() <= old(c).n() + hi - 1,
             invariant
                 lo < hi <= rs@.len(),
+                old(c).n() <= c.n(),
                 s == rows(rs@),
                 w == ng + fns@.len(),
                 wide(rs@, w),
@@ -319,10 +326,14 @@ fn groups_exec(rs: &Vec<Row>, ng: usize, fns: &Vec<AggFn>) -> (r: Result<Vec<Row
                 forall|j: int| 0 <= j < rs@.len() ==> (#[trigger] rs@[j])@.len() == w,
             ensures
                 run_len(s.skip(hi as int), key, ng as int) == 0,
+                old(c).n() <= c.n() <= old(c).n() + hi,
             decreases rs@.len() - hi,
         {
             assert(s.skip(hi as int).skip(1) =~= s.skip(hi + 1));
             assert(s.skip(hi as int)[0] == vals(rs@[hi as int]@));
+            if !c.same_key(&rs[hi], &rs[lo], ng) {
+                break;
+            }
             hi += 1;
         }
         assert(t.skip(hi - lo) =~= s.skip(hi as int));
@@ -339,10 +350,30 @@ fn groups_exec(rs: &Vec<Row>, ng: usize, fns: &Vec<AggFn>) -> (r: Result<Vec<Row
     Ok(out)
 }
 
-pub fn group_rows_exec(rs: Vec<Row>, ng: usize, fns: &Vec<AggFn>) -> (r: Result<Vec<Row>, SqlErr>)
+/// The comparisons that grouping takes.
+pub open spec fn group_cost(n: nat, ng: int) -> nat {
+    if ng == 0 {
+        0
+    } else {
+        sort_cost(n) + n
+    }
+}
+
+/// Without GROUP BY there is one group.
+pub open spec fn group_most(n: nat, ng: int) -> nat {
+    if ng == 0 {
+        1
+    } else {
+        n
+    }
+}
+
+pub fn group_rows_exec(c: &mut Tally, rs: Vec<Row>, ng: usize, fns: &Vec<AggFn>) -> (r: Result<Vec<Row>, SqlErr>)
     requires
         wide(rs@, ng as nat + fns@.len()),
     ensures
+        old(c).n() <= final(c).n() <= old(c).n() + group_cost(rs@.len(), ng as int),
+        r matches Ok(v) ==> v@.len() <= group_most(rs@.len(), ng as int),
         match r {
             Ok(v) => group_rows(rows(rs@), ng as int, fns@) == Ok::<Seq<SRow>, SqlErr>(rows(v@)) && wide(v@, ng as nat + fns@.len()),
             Err(e) => group_rows(rows(rs@), ng as int, fns@) == Err::<Seq<SRow>, SqlErr>(e),
@@ -371,8 +402,8 @@ pub fn group_rows_exec(rs: Vec<Row>, ng: usize, fns: &Vec<AggFn>) -> (r: Result<
             desc.push(false);
         }
         assert(desc@ =~= Seq::new(ng as nat, |i: int| false));
-        let s = sort_exec(rs, &desc, Ghost(ng as nat + fns@.len()));
-        groups_exec(&s, ng, fns)
+        let s = sort_exec(c, rs, &desc, Ghost(ng as nat + fns@.len()));
+        groups_exec(c, &s, ng, fns)
     }
 }
 

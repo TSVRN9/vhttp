@@ -97,6 +97,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Text)
     } else if w == b"true"@ {
         Some(K::True)
+    } else if w == b"unique"@ {
+        Some(K::Unique)
     } else if w == b"update"@ {
         Some(K::Update)
     } else if w == b"values"@ {
@@ -419,6 +421,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Text)
     } else if same(s, b"true") {
         Some(K::True)
+    } else if same(s, b"unique") {
+        Some(K::Unique)
     } else if same(s, b"update") {
         Some(K::Update)
     } else if same(s, b"values") {

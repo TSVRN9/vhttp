@@ -54,7 +54,7 @@ pub fn is_blank(mut s: &[u8]) -> bool {
 pub fn why(f: &Fail) -> String {
     match f {
         Fail::Sql(e) => sql_error(e).into(),
-        Fail::Store(DbError::Conflict) => "Conflict: another transaction wrote since this one began; it is rolled back, run it again".into(),
+        Fail::Store(DbError::Conflict) => "Conflict: others have committed, and one of the answers of this transaction would now be another; it is rolled back, run it again".into(),
         Fail::Store(DbError::Io) => "Io: the device failed; .open the database again to see what was kept".into(),
         Fail::Store(DbError::TooBig) => "TooBig: a row, a key or the transaction is too large; it is rolled back".into(),
         Fail::Store(DbError::Full) => "Full: no room for more pages; the transaction is rolled back; dbsh --grow-mib makes the file longer".into(),

@@ -157,6 +157,8 @@ pub open spec fn p_con(s: Seq<STok>) -> Option<(ColCon, Seq<STok>)> {
         Some((ColCon::NotNull, s.skip(2)))
     } else if starts(s, K::Primary) && starts(s.skip(1), K::Key) {
         Some((ColCon::PrimaryKey, s.skip(2)))
+    } else if starts(s, K::Unique) {
+        Some((ColCon::Unique, s.skip(1)))
     } else {
         None
     }
@@ -187,15 +189,21 @@ impl Syn for ColCon {
 
     proof fn sound(s: Seq<STok>) {
         if let Some((v, r)) = p_con(s) {
-            assert(s.skip(1)[0] == s[1]);
+            if v != ColCon::Unique {
+                assert(s.skip(1)[0] == s[1]);
+            }
             assert(s =~= y_con(v) + r);
         }
     }
 
     proof fn complete(v: ColCon, r: Seq<STok>) {
         let s = y_con(v) + r;
-        assert(s.skip(1)[0] == s[1]);
-        assert(s.skip(2) =~= r);
+        if v == ColCon::Unique {
+            assert(s.skip(1) =~= r);
+        } else {
+            assert(s.skip(1)[0] == s[1]);
+            assert(s.skip(2) =~= r);
+        }
     }
 
     fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
@@ -208,6 +216,8 @@ impl Syn for ColCon {
             if at(t, i + 1, K::Key) {
                 return Some((ColCon::PrimaryKey, i + 2));
             }
+        } else if at(t, i, K::Unique) {
+            return Some((ColCon::Unique, i + 1));
         }
         None
     }
@@ -215,7 +225,7 @@ impl Syn for ColCon {
 
 impl CatSyn for ColCon {
     open spec fn begins(t: STok) -> bool {
-        t == Tok::<Name>::K(K::Not) || t == Tok::<Name>::K(K::Primary)
+        t == Tok::<Name>::K(K::Not) || t == Tok::<Name>::K(K::Primary) || t == Tok::<Name>::K(K::Unique)
     }
 
     proof fn cat_laws(v: ColCon, t: STok) {
@@ -223,7 +233,7 @@ impl CatSyn for ColCon {
 
     fn begins_exec(t: &Token) -> (r: bool) {
         match t {
-            Tok::K(K::Not) | Tok::K(K::Primary) => true,
+            Tok::K(K::Not) | Tok::K(K::Primary) | Tok::K(K::Unique) => true,
             _ => false,
         }
     }
@@ -1031,6 +1041,122 @@ impl ListSyn for Vec<Expr<Vec<u8>>> {
     }
 }
 
+// ---- constraints of a table ----
+
+/// After the comma: how many words there are before the names, and which constraint it is.
+pub open spec fn p_tabcon(s: Seq<STok>) -> Option<(STabCon, Seq<STok>)> {
+    if starts(s, K::Comma) && starts(s.skip(1), K::Primary) && starts(s.skip(2), K::Key) {
+        match p_paren::<Vec<u8>>(s.skip(3)) {
+            Some((ns, r)) => Some((STabCon::PrimaryKey(ns), r)),
+            None => None,
+        }
+    } else if starts(s, K::Comma) && starts(s.skip(1), K::Unique) {
+        match p_paren::<Vec<u8>>(s.skip(2)) {
+            Some((ns, r)) => Some((STabCon::Unique(ns), r)),
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+impl Syn for TabCon {
+    type V = STabCon;
+
+    open spec fn vw(self) -> STabCon {
+        self@
+    }
+
+    open spec fn y(v: STabCon) -> Seq<STok> {
+        y_tabcon(v)
+    }
+
+    open spec fn wf(v: STabCon) -> bool {
+        wf_tabcon(v)
+    }
+
+    open spec fn p(s: Seq<STok>) -> Option<(STabCon, Seq<STok>)> {
+        p_tabcon(s)
+    }
+
+    open spec fn ext(t: STok) -> bool {
+        false
+    }
+
+    proof fn sound(s: Seq<STok>) {
+        hide(p_paren);
+        if let Some((v, r)) = p_tabcon(s) {
+            assert(s.skip(1)[0] == s[1]);
+            let (n, ns) = match v {
+                STabCon::PrimaryKey(ns) => (3int, ns),
+                STabCon::Unique(ns) => (2int, ns),
+            };
+            if n == 3 {
+                assert(s.skip(2)[0] == s[2]);
+            }
+            lemma_paren_sound::<Vec<u8>>(s.skip(n), |n: Name| y_name(n));
+            let g = y_tabcon(v).take(n);
+            assert(g + y_names(ns) =~= y_tabcon(v));
+            assert(s =~= g + s.skip(n));
+            lemma_assoc(g, y_names(ns), r);
+        }
+    }
+
+    proof fn complete(v: STabCon, r: Seq<STok>) {
+        hide(p_paren);
+        let s = y_tabcon(v) + r;
+        let (n, ns) = match v {
+            STabCon::PrimaryKey(ns) => (3int, ns),
+            STabCon::Unique(ns) => (2int, ns),
+        };
+        assert(s.skip(1)[0] == s[1]);
+        if n == 3 {
+            assert(s.skip(2)[0] == s[2]);
+        }
+        assert(s.skip(n) =~= y_names(ns) + r);
+        lemma_paren_complete::<Vec<u8>>(ns, r, |n: Name| y_name(n));
+    }
+
+    fn parse(t: &Vec<Token>, i: usize) -> (r: Option<(Self, usize)>) {
+        if !at(t, i, K::Comma) {
+            return None;
+        }
+        let u = if at(t, i + 1, K::Primary) {
+            if !at(t, i + 2, K::Key) {
+                return None;
+            }
+            false
+        } else if at(t, i + 1, K::Unique) {
+            true
+        } else {
+            return None;
+        };
+        match parse_paren::<Vec<u8>>(t, if u { i + 2 } else { i + 3 }) {
+            Some((ns, j)) => {
+                assert(vws(ns@) =~= names(ns@));
+                Some((if u { TabCon::Unique(ns) } else { TabCon::PrimaryKey(ns) }, j))
+            },
+            None => None,
+        }
+    }
+}
+
+impl CatSyn for TabCon {
+    open spec fn begins(t: STok) -> bool {
+        t == Tok::<Name>::K(K::Comma)
+    }
+
+    proof fn cat_laws(v: STabCon, t: STok) {
+    }
+
+    fn begins_exec(t: &Token) -> (r: bool) {
+        match t {
+            Tok::K(K::Comma) => true,
+            _ => false,
+        }
+    }
+}
+
 // ---- SELECT ----
 
 /// Position of the clause a token starts, among those that can follow the select list; 0 for any other token.
@@ -1420,23 +1546,13 @@ pub open spec fn p_create(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
     if starts(s, K::Create) && starts(s.skip(1), K::Table) && s.len() > 2 && s[2] is Id && starts(s.skip(3), K::LParen) {
         match p_list::<ColDef>(Seq::empty(), s.skip(4)) {
             None => None,
-            Some((cols, r)) => if starts(r, K::Comma) {
-                if starts(r.skip(1), K::Primary) && starts(r.skip(2), K::Key) {
-                    match p_paren::<Vec<u8>>(r.skip(3)) {
-                        Some((pk, u)) => if starts(u, K::RParen) {
-                            Some((SStmt::Create { name: s[2]->Id_0, cols, pk }, u.skip(1)))
-                        } else {
-                            None
-                        },
-                        None => None,
-                    }
+            Some((cols, r)) => match p_cat::<TabCon>(Seq::empty(), r) {
+                None => None,
+                Some((cons, u)) => if starts(u, K::RParen) {
+                    Some((SStmt::Create { name: s[2]->Id_0, cols, cons }, u.skip(1)))
                 } else {
                     None
-                }
-            } else if starts(r, K::RParen) {
-                Some((SStmt::Create { name: s[2]->Id_0, cols, pk: Seq::empty() }, r.skip(1)))
-            } else {
-                None
+                },
             },
         }
     } else {
@@ -1452,15 +1568,25 @@ pub open spec fn p_drop(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
     }
 }
 
-pub open spec fn p_create_index(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
-    if starts(s, K::Create) && starts(s.skip(1), K::Index) && s.len() > 4 && s[2] is Id && starts(s.skip(3), K::On)
-        && s[4] is Id {
-        match p_paren::<Vec<u8>>(s.skip(5)) {
-            Some((cols, r)) => Some((SStmt::CreateIndex { name: s[2]->Id_0, table: s[4]->Id_0, cols }, r)),
+/// From INDEX on.
+pub open spec fn p_index(uniq: bool, s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
+    if starts(s, K::Index) && s.len() > 3 && s[1] is Id && starts(s.skip(2), K::On) && s[3] is Id {
+        match p_paren::<Vec<u8>>(s.skip(4)) {
+            Some((cols, r)) => Some((SStmt::CreateIndex { name: s[1]->Id_0, table: s[3]->Id_0, cols, uniq }, r)),
             None => None,
         }
     } else {
         None
+    }
+}
+
+pub open spec fn p_create_index(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
+    if !starts(s, K::Create) {
+        None
+    } else if starts(s.skip(1), K::Unique) {
+        p_index(true, s.skip(2))
+    } else {
+        p_index(false, s.skip(1))
     }
 }
 
@@ -1530,7 +1656,7 @@ pub open spec fn p_stmt(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
         None
     } else {
         match s[0] {
-            Tok::K(K::Create) => if starts(s.skip(1), K::Index) {
+            Tok::K(K::Create) => if starts(s.skip(1), K::Index) || starts(s.skip(1), K::Unique) {
                 p_create_index(s)
             } else {
                 p_create(s)
@@ -1555,72 +1681,83 @@ pub open spec fn p_stmt(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
     }
 }
 
-spec fn y_pk(pk: Seq<Name>) -> Seq<STok> {
-    if pk.len() == 0 {
-        Seq::empty()
-    } else {
-        seq![Tok::K(K::Comma), Tok::K(K::Primary), Tok::K(K::Key)] + y_names(pk)
-    }
-}
-
 proof fn lemma_create_sound(s: Seq<STok>)
     ensures
         p_create(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
 {
     hide(p_list);
-    hide(p_paren);
+    hide(p_cat);
     if let Some((q, z)) = p_create(s) {
         let fc = |c: SColDef| y_coldef(c);
+        let ft = |c: STabCon| y_tabcon(c);
         assert(s.skip(1)[0] == s[1] && s.skip(3)[0] == s[3]);
         let h: Seq<STok> = seq![Tok::K(K::Create), Tok::K(K::Table), s[2], Tok::K(K::LParen)];
         assert(s =~= h + s.skip(4));
         lemma_list0_sound::<ColDef>(s.skip(4), fc);
         let (cols, r) = p_list::<ColDef>(Seq::empty(), s.skip(4))->0;
-        if starts(r, K::Comma) {
-            assert(r.skip(1)[0] == r[1] && r.skip(2)[0] == r[2]);
-            lemma_paren_sound::<Vec<u8>>(r.skip(3), |n: Name| y_name(n));
-            let (pk, u) = p_paren::<Vec<u8>>(r.skip(3))->0;
-            lemma_uncons(u);
-            let g: Seq<STok> = seq![Tok::K(K::Comma), Tok::K(K::Primary), Tok::K(K::Key)];
-            assert(r =~= g + r.skip(3));
-            lemma_assoc(g, y_names(pk), u);
-            lemma_assoc(y_pk(pk), k(K::RParen), z);
-            lemma_assoc(y_list(cols, fc), y_pk(pk) + k(K::RParen), z);
-            lemma_assoc(h, y_list(cols, fc) + (y_pk(pk) + k(K::RParen)), z);
-        } else {
-            lemma_uncons(r);
-            let pk = Seq::<Name>::empty();
-            assert(r =~= y_pk(pk) + (k(K::RParen) + z));
-            lemma_assoc(y_pk(pk), k(K::RParen), z);
-            lemma_assoc(y_list(cols, fc), y_pk(pk) + k(K::RParen), z);
-            lemma_assoc(h, y_list(cols, fc) + (y_pk(pk) + k(K::RParen)), z);
+        lemma_cat_sound::<TabCon>(Seq::empty(), r, ft);
+        assert(y_cat(Seq::<STabCon>::empty(), ft) + r =~= r);
+        let (cons, u) = p_cat::<TabCon>(Seq::empty(), r)->0;
+        lemma_uncons(u);
+        assert forall|i: int| 0 <= i < cons.len() implies wf_tabcon(#[trigger] cons[i]) by {
+            assert(TabCon::wf(cons[i]));
         }
+        let c = y_cat(cons, ft);
+        lemma_assoc(c, k(K::RParen), z);
+        lemma_assoc(y_list(cols, fc), c + k(K::RParen), z);
+        lemma_assoc(h, y_list(cols, fc) + (c + k(K::RParen)), z);
     }
 }
 
-proof fn lemma_create_complete(name: Name, cols: Seq<SColDef>, pk: Seq<Name>, z: Seq<STok>)
-    requires
-        cols.len() > 0,
+/// What follows the columns of a table does not go on with their list.
+proof fn lemma_cons_after(cons: Seq<STabCon>, z: Seq<STok>)
     ensures
-        p_create(y_stmt(SStmt::Create { name, cols, pk }) + z) == Some((SStmt::Create { name, cols, pk }, z)),
+        ({
+            let r = y_cat(cons, |c: STabCon| y_tabcon(c)) + (k(K::RParen) + z);
+            r.len() > 0 && !more(r) && (r[0] == Tok::<Name>::K(K::Comma) || r[0] == Tok::<Name>::K(K::RParen))
+        }),
+{
+    let ft = |c: STabCon| y_tabcon(c);
+    let u = k(K::RParen) + z;
+    if cons.len() > 0 {
+        let t = y_tabcon(cons[0]);
+        let r = y_cat(cons, ft) + u;
+        assert(y_cat(cons, ft) == t + y_cat(cons.skip(1), ft));
+        assert(r[0] == t[0] && r[1] == t[1]);
+    } else {
+        assert(y_cat(cons, ft) + u =~= u);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_create_complete(name: Name, cols: Seq<SColDef>, cons: Seq<STabCon>, z: Seq<STok>)
+    requires
+        wf_stmt(SStmt::Create { name, cols, cons }),
+    ensures
+        p_create(y_stmt(SStmt::Create { name, cols, cons }) + z) == Some((SStmt::Create { name, cols, cons }, z)),
 {
     hide(p_list);
-    hide(p_paren);
+    hide(p_cat);
+    hide(y_cat);
+    hide(y_list);
+    hide(y_coldef);
+    hide(y_tabcon);
+    hide(more);
     let fc = |c: SColDef| y_coldef(c);
-    let s = y_stmt(SStmt::Create { name, cols, pk }) + z;
-    let r = (y_pk(pk) + k(K::RParen)) + z;
+    let ft = |c: STabCon| y_tabcon(c);
+    let s = y_stmt(SStmt::Create { name, cols, cons }) + z;
+    let c = y_cat(cons, ft);
+    let u = k(K::RParen) + z;
+    let r = c + u;
     assert(s.skip(1)[0] == s[1] && s.skip(3)[0] == s[3]);
     assert(s.skip(4) =~= y_list(cols, fc) + r);
-    if pk.len() == 0 {
-        assert(r.skip(1) =~= z);
-        assert(pk =~= Seq::empty());
-    } else {
-        let u = k(K::RParen) + z;
-        assert(r.skip(1)[0] == r[1] && r.skip(2)[0] == r[2]);
-        assert(r.skip(3) =~= y_names(pk) + u);
-        assert(u.skip(1) =~= z);
-        lemma_paren_complete::<Vec<u8>>(pk, u, |n: Name| y_name(n));
+    assert(u.skip(1) =~= z);
+    assert forall|i: int| 0 <= i < cons.len() implies TabCon::wf(#[trigger] cons[i]) by {
+        assert(wf_tabcon(cons[i]));
     }
+    lemma_cat_complete::<TabCon>(Seq::empty(), cons, u, ft);
+    assert(Seq::<STabCon>::empty() + cons =~= cons);
+    lemma_cons_after(cons, z);
     lemma_list0_complete::<ColDef>(cols, r, fc);
 }
 
@@ -1732,7 +1869,7 @@ proof fn lemma_stmt_sound(s: Seq<STok>)
     hide(wf_select);
     if let Some((q, r)) = p_stmt(s) {
         match s[0] {
-            Tok::K(K::Create) => if starts(s.skip(1), K::Index) {
+            Tok::K(K::Create) => if starts(s.skip(1), K::Index) || starts(s.skip(1), K::Unique) {
                 lemma_create_index_sound(s);
             } else {
                 lemma_create_sound(s);
@@ -1768,28 +1905,38 @@ proof fn lemma_create_index_sound(s: Seq<STok>)
 {
     hide(p_paren);
     if let Some((q, r)) = p_create_index(s) {
-        assert(s.skip(1)[0] == s[1] && s.skip(3)[0] == s[3]);
-        lemma_paren_sound::<Vec<u8>>(s.skip(5), |n: Name| y_name(n));
-        let (cols, _) = p_paren::<Vec<u8>>(s.skip(5))->0;
-        let h: Seq<STok> = seq![s[0], s[1], s[2], s[3], s[4]];
-        assert(s =~= h + s.skip(5));
+        assert(s.skip(1)[0] == s[1]);
+        let uniq = starts(s.skip(1), K::Unique);
+        let a = if uniq { 2int } else { 1int };
+        let t = s.skip(a);
+        assert(t[0] == s[a] && t.skip(2)[0] == t[2]);
+        lemma_paren_sound::<Vec<u8>>(t.skip(4), |n: Name| y_name(n));
+        let (cols, _) = p_paren::<Vec<u8>>(t.skip(4))->0;
+        let h: Seq<STok> = s.take(a + 4);
+        assert(s =~= h + t.skip(4));
         lemma_assoc(h, y_names(cols), r);
+        assert(y_stmt(q) =~= h + y_names(cols));
     }
 }
 
-proof fn lemma_create_index_complete(name: Name, table: Name, cols: Seq<Name>, z: Seq<STok>)
+proof fn lemma_create_index_complete(name: Name, table: Name, cols: Seq<Name>, uniq: bool, z: Seq<STok>)
     requires
         cols.len() > 0,
     ensures
-        p_create_index(y_stmt(SStmt::CreateIndex { name, table, cols }) + z) == Some(
-            (SStmt::CreateIndex { name, table, cols }, z),
-        ),
-        starts((y_stmt(SStmt::CreateIndex { name, table, cols }) + z).skip(1), K::Index),
+        ({
+            let q = SStmt::CreateIndex { name, table, cols, uniq };
+            let s = y_stmt(q) + z;
+            &&& p_create_index(s) == Some((q, z))
+            &&& starts(s.skip(1), K::Index) || starts(s.skip(1), K::Unique)
+        }),
 {
     hide(p_paren);
-    let s = y_stmt(SStmt::CreateIndex { name, table, cols }) + z;
-    assert(s.skip(1)[0] == s[1] && s.skip(3)[0] == s[3]);
-    assert(s.skip(5) =~= y_names(cols) + z);
+    let s = y_stmt(SStmt::CreateIndex { name, table, cols, uniq }) + z;
+    let a = if uniq { 2int } else { 1int };
+    let t = s.skip(a);
+    assert(s.skip(1)[0] == s[1]);
+    assert(t[0] == s[a] && t.skip(2)[0] == t[2]);
+    assert(t.skip(4) =~= y_names(cols) + z);
     lemma_paren_complete::<Vec<u8>>(cols, z, |n: Name| y_name(n));
 }
 
@@ -1844,12 +1991,12 @@ proof fn lemma_stmt_complete(q: SStmt, z: Seq<STok>)
     hide(y_select);
     let s = y_stmt(q) + z;
     match q {
-        SStmt::Create { name, cols, pk } => {
-            lemma_create_complete(name, cols, pk, z);
+        SStmt::Create { name, cols, cons } => {
+            lemma_create_complete(name, cols, cons, z);
             assert(s.skip(1)[0] == s[1]);
         },
-        SStmt::CreateIndex { name, table, cols } => {
-            lemma_create_index_complete(name, table, cols, z);
+        SStmt::CreateIndex { name, table, cols, uniq } => {
+            lemma_create_index_complete(name, table, cols, uniq, z);
         },
         SStmt::DropIndex { name, table } => {
             lemma_drop_index_complete(name, table, z);
@@ -1925,38 +2072,35 @@ fn parse_create(t: &Vec<Token>, i: usize) -> (r: Option<(Stmt, usize)>)
         None => return None,
     };
     assert(vws(cols@) =~= cols@.map_values(|x: ColDef| x@));
-    if at(t, j, K::Comma) {
-        if !at(t, j + 1, K::Primary) || !at(t, j + 2, K::Key) {
-            return None;
-        }
-        match parse_paren::<Vec<u8>>(t, j + 3) {
-            Some((pk, q)) => {
-                assert(vws(pk@) =~= names(pk@));
-                if at(t, q, K::RParen) {
-                    Some((Stmt::Create { name, cols, pk }, q + 1))
-                } else {
-                    None
-                }
-            },
-            None => None,
-        }
-    } else if at(t, j, K::RParen) {
-        let pk: Vec<Vec<u8>> = Vec::new();
-        assert(names(pk@) =~= Seq::empty());
-        Some((Stmt::Create { name, cols, pk }, j + 1))
-    } else {
-        None
+    match parse_cat::<TabCon>(t, j) {
+        Some((cons, q)) => {
+            assert(vws(cons@) =~= cons@.map_values(|x: TabCon| x@));
+            if at(t, q, K::RParen) {
+                Some((Stmt::Create { name, cols, cons }, q + 1))
+            } else {
+                None
+            }
+        },
+        None => None,
     }
 }
 
-/// `CREATE INDEX name ON table (cols)`, or `DROP INDEX name ON table`.
-fn parse_index(t: &Vec<Token>, i: usize, drop: bool) -> (r: Option<(Stmt, usize)>)
+/// `CREATE [UNIQUE] INDEX name ON table (cols)`, or `DROP INDEX name ON table`; `i` is at INDEX.
+fn parse_index(t: &Vec<Token>, i: usize, drop: bool, uniq: bool) -> (r: Option<(Stmt, usize)>)
     requires
         i <= t@.len(),
     ensures
         ({
             let s = rest(t@, i as int);
-            let p = if drop { p_drop_index(s) } else { p_create_index(s) };
+            let p = if drop {
+                if starts(s, K::Index) && s.len() > 3 && s[1] is Id && starts(s.skip(2), K::On) && s[3] is Id {
+                    Some((SStmt::DropIndex { name: s[1]->Id_0, table: s[3]->Id_0 }, s.skip(4)))
+                } else {
+                    None
+                }
+            } else {
+                p_index(uniq, s)
+            };
             match r {
                 Some((v, j)) => i <= j <= t@.len() && p == Some((v@, rest(t@, j as int))),
                 None => p is None,
@@ -1964,27 +2108,26 @@ fn parse_index(t: &Vec<Token>, i: usize, drop: bool) -> (r: Option<(Stmt, usize)
         }),
 {
     let ghost s = rest(t@, i as int);
-    let a = if drop { K::Drop } else { K::Create };
-    if !at(t, i, a) || !at(t, i + 1, K::Index) || !(i + 2 < t.len()) || !at(t, i + 3, K::On) || !(i + 4 < t.len()) {
+    if !at(t, i, K::Index) || !(i + 1 < t.len()) || !at(t, i + 2, K::On) || !(i + 3 < t.len()) {
         return None;
     }
-    assert(s[2] == t@[i + 2]@);
-    assert(s[4] == t@[i + 4]@);
-    let name = match &t[i + 2] {
+    assert(s[1] == t@[i + 1]@);
+    assert(s[3] == t@[i + 3]@);
+    let name = match &t[i + 1] {
         Tok::Id(n) => copy_bytes(n.as_slice()),
         _ => return None,
     };
-    let table = match &t[i + 4] {
+    let table = match &t[i + 3] {
         Tok::Id(n) => copy_bytes(n.as_slice()),
         _ => return None,
     };
     if drop {
-        return Some((Stmt::DropIndex { name, table }, i + 5));
+        return Some((Stmt::DropIndex { name, table }, i + 4));
     }
-    match parse_paren::<Vec<u8>>(t, i + 5) {
+    match parse_paren::<Vec<u8>>(t, i + 4) {
         Some((cols, j)) => {
             assert(vws(cols@) =~= names(cols@));
-            Some((Stmt::CreateIndex { name, table, cols }, j))
+            Some((Stmt::CreateIndex { name, table, cols, uniq }, j))
         },
         None => None,
     }
@@ -2103,12 +2246,21 @@ fn parse_stmt(t: &Vec<Token>) -> (r: Option<(Stmt, usize)>)
     match &t[0] {
         Tok::K(kw) => match *kw {
             K::Create => if at(t, 1, K::Index) {
-                parse_index(t, 0, false)
+                parse_index(t, 1, false, false)
+            } else if at(t, 1, K::Unique) {
+                parse_index(t, 2, false, true)
             } else {
                 parse_create(t, 0)
             },
             K::Drop => if at(t, 1, K::Index) {
-                parse_index(t, 0, true)
+                proof {
+                    let s = toks(t@);
+                    if s.len() > 4 {
+                        assert(s.skip(1).skip(2) =~= s.skip(3));
+                        assert(s.skip(1).skip(4) =~= s.skip(5));
+                    }
+                }
+                parse_index(t, 1, true, false)
             } else {
                 parse_drop_delete(t, 0, false)
             },

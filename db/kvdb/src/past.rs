@@ -41,6 +41,8 @@ pub ghost struct Names {
     pub now: KvMap,
     pub before: Seq<Event>,
     pub hist: History<KvMap>,
+    /// The device may fail.
+    pub faulty: bool,
 }
 
 pub open spec fn said(j: Seq<Step>) -> Seq<Event>
@@ -491,7 +493,7 @@ impl Books {
     }
 
     /// The books of a database that is shared now.
-    pub proof fn new(init: KvMap, h: Seq<Event>, now: KvMap, hist: History<KvMap>) -> (tracked r: (Books, Ghost<Names>))
+    pub proof fn new(init: KvMap, h: Seq<Event>, now: KvMap, hist: History<KvMap>, faulty: bool) -> (tracked r: (Books, Ghost<Names>))
         ensures
             r.0.say(r.1@, h, now, hist),
             r.0.j.len() == 0,
@@ -500,11 +502,12 @@ impl Books {
             r.1@.before == h,
             r.1@.now == now,
             r.1@.hist == hist,
+            r.1@.faulty == faulty,
     {
         let tracked (log, sub) = GhostMapAuth::<int, Step>::new(Map::empty());
         let tracked (txns, _t) = GhostMapAuth::<nat, Local>::new(Map::empty());
         let tracked known = sub.persist();
-        let n = Names { log: log.id(), txns: txns.id(), init, now, before: h, hist };
+        let n = Names { log: log.id(), txns: txns.id(), init, now, before: h, hist, faulty };
         let j = Seq::<Step>::empty();
         assert(h + said(j) =~= h);
         assert(hist + went(j) =~= hist);

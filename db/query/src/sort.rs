@@ -266,9 +266,132 @@ proof fn lemma_sort_add(a: Seq<SRow>, b: Seq<SRow>, d: Seq<bool>)
     }
 }
 
+// ---- what it costs ----
+
+/// The binary logarithm, rounded up: how often `n` things can be halved.
+pub open spec fn lg(n: nat) -> nat
+    decreases n,
+{
+    if n <= 1 {
+        0
+    } else {
+        1 + lg((n - n / 2) as nat)
+    }
+}
+
+/// So many comparisons sort `n` rows.
+pub open spec fn sort_cost(n: nat) -> nat {
+    n * lg(n)
+}
+
+/// `lg` is the logarithm: `2^(lg(n) - 1) < n <= 2^lg(n)`.
+pub proof fn lemma_lg(n: nat)
+    requires
+        n > 0,
+    ensures
+        n <= vstd::arithmetic::power2::pow2(lg(n)),
+        n > 1 ==> vstd::arithmetic::power2::pow2((lg(n) - 1) as nat) < n,
+    decreases n,
+{
+    vstd::arithmetic::power2::lemma2_to64();
+    if n > 1 {
+        let h = (n - n / 2) as nat;
+        lemma_lg(h);
+        vstd::arithmetic::power2::lemma_pow2_unfold(lg(n));
+        if h > 1 {
+            vstd::arithmetic::power2::lemma_pow2_unfold(lg(h));
+        }
+    }
+}
+
+proof fn lemma_lg_up(a: nat, b: nat)
+    requires
+        a <= b,
+    ensures
+        lg(a) <= lg(b),
+    decreases b,
+{
+    if a > 1 {
+        lemma_lg_up((a - a / 2) as nat, (b - b / 2) as nat);
+    }
+}
+
+pub proof fn lemma_sort_cost_up(a: nat, b: nat)
+    requires
+        a <= b,
+    ensures
+        sort_cost(a) <= sort_cost(b),
+{
+    lemma_lg_up(a, b);
+    vstd::arithmetic::mul::lemma_mul_upper_bound(a as int, b as int, lg(a) as int, lg(b) as int);
+}
+
+/// Sorting the halves and merging them.
+proof fn lemma_sort_halves(n: nat)
+    requires
+        n > 1,
+    ensures
+        sort_cost(n / 2) + sort_cost((n - n / 2) as nat) + n <= sort_cost(n),
+{
+    let h = n / 2;
+    let g = (n - h) as nat;
+    lemma_lg_up(h, g);
+    let l = lg(g);
+    assert(h * lg(h) <= h * l) by (nonlinear_arith)
+        requires
+            lg(h) <= l,
+    ;
+    assert(h * l + g * l + n == n * (1 + l)) by (nonlinear_arith)
+        requires
+            n == h + g,
+    ;
+}
+
+/// Counts comparisons of rows: only the methods here change the count, and each compares once.
+pub struct Tally {
+    n: Ghost<nat>,
+}
+
+impl Tally {
+    pub closed spec fn n(&self) -> nat {
+        self.n@
+    }
+
+    pub fn new() -> (r: Tally)
+        ensures
+            r.n() == 0,
+    {
+        Tally { n: Ghost(0) }
+    }
+
+    pub fn order_cmp(&mut self, a: &Row, b: &Row, desc: &Vec<bool>) -> (r: Ordering)
+        requires
+            desc@.len() <= a@.len(),
+            desc@.len() <= b@.len(),
+        ensures
+            r == order_cmp(vals(a@), vals(b@), desc@),
+            final(self).n() == old(self).n() + 1,
+    {
+        self.n = Ghost(self.n@ + 1);
+        order_cmp_exec(a, b, desc)
+    }
+
+    pub fn same_key(&mut self, a: &Row, b: &Row, ng: usize) -> (r: bool)
+        requires
+            ng <= a@.len(),
+            ng <= b@.len(),
+        ensures
+            r == (vals(a@).take(ng as int) == vals(b@).take(ng as int)),
+            final(self).n() == old(self).n() + 1,
+    {
+        self.n = Ghost(self.n@ + 1);
+        crate::agg::same_key(a, b, ng)
+    }
+}
+
 // ---- code ----
 
-pub fn order_cmp_exec(a: &Row, b: &Row, desc: &Vec<bool>) -> (r: Ordering)
+fn order_cmp_exec(a: &Row, b: &Row, desc: &Vec<bool>) -> (r: Ordering)
     requires
         desc@.len() <= a@.len(),
         desc@.len() <= b@.len(),
@@ -382,7 +505,7 @@ proof fn lemma_merge_pop(a: Seq<SRow>, b: Seq<SRow>, d: Seq<bool>, from_b: bool)
 }
 
 /// Takes the last row of the merge off its run.
-fn merge_pop(a: &mut Vec<Row>, b: &mut Vec<Row>, desc: &Vec<bool>, Ghost(w): Ghost<nat>) -> (x: Row)
+fn merge_pop(c: &mut Tally, a: &mut Vec<Row>, b: &mut Vec<Row>, desc: &Vec<bool>, Ghost(w): Ghost<nat>) -> (x: Row)
     requires
         old(a)@.len() > 0 || old(b)@.len() > 0,
         wide(old(a)@, w),
@@ -394,6 +517,7 @@ fn merge_pop(a: &mut Vec<Row>, b: &mut Vec<Row>, desc: &Vec<bool>, Ghost(w): Gho
         wide(final(a)@, w),
         wide(final(b)@, w),
         x@.len() == w,
+        old(c).n() <= final(c).n() <= old(c).n() + 1,
 {
     let ghost (a0, b0) = (a@, b@);
     proof {
@@ -409,7 +533,7 @@ fn merge_pop(a: &mut Vec<Row>, b: &mut Vec<Row>, desc: &Vec<bool>, Ghost(w): Gho
     } else if a.len() == 0 {
         true
     } else {
-        !matches!(order_cmp_exec(&a[a.len() - 1], &b[b.len() - 1], desc), Ordering::Greater)
+        !matches!(c.order_cmp(&a[a.len() - 1], &b[b.len() - 1], desc), Ordering::Greater)
     };
     proof {
         lemma_merge_pop(rows(a0), rows(b0), desc@, from_b);
@@ -429,7 +553,7 @@ proof fn lemma_push_rev(m: Seq<SRow>, o: Seq<Row>, x: Row)
     assert(m.push(vals(x@)) + rows(o).reverse() =~= m + rows(o.push(x)).reverse());
 }
 
-fn merge_exec(mut a: Vec<Row>, mut b: Vec<Row>, desc: &Vec<bool>, Ghost(w): Ghost<nat>) -> (r: Vec<Row>)
+fn merge_exec(c: &mut Tally, mut a: Vec<Row>, mut b: Vec<Row>, desc: &Vec<bool>, Ghost(w): Ghost<nat>) -> (r: Vec<Row>)
     requires
         wide(a@, w),
         wide(b@, w),
@@ -438,6 +562,7 @@ fn merge_exec(mut a: Vec<Row>, mut b: Vec<Row>, desc: &Vec<bool>, Ghost(w): Ghos
         rows(r@) == merge(rows(a@), rows(b@), desc@),
         r@.len() == a@.len() + b@.len(),
         wide(r@, w),
+        old(c).n() <= final(c).n() <= old(c).n() + a@.len() + b@.len(),
 {
     let ghost want = merge(rows(a@), rows(b@), desc@);
     let ghost total = a@.len() + b@.len();
@@ -450,10 +575,11 @@ fn merge_exec(mut a: Vec<Row>, mut b: Vec<Row>, desc: &Vec<bool>, Ghost(w): Ghos
             wide(out@, w),
             desc@.len() <= w,
             a@.len() + b@.len() + out@.len() == total,
+            old(c).n() <= c.n() <= old(c).n() + out@.len(),
             want == merge(rows(a@), rows(b@), desc@) + rows(out@).reverse(),
         decreases a@.len() + b@.len(),
     {
-        let x = merge_pop(&mut a, &mut b, desc, Ghost(w));
+        let x = merge_pop(c, &mut a, &mut b, desc, Ghost(w));
         proof {
             lemma_push_rev(merge(rows(a@), rows(b@), desc@), out@, x);
         }
@@ -477,7 +603,7 @@ proof fn lemma_split(v0: Seq<Row>, v1: Seq<Row>, len: int, n: int, h: int)
 }
 
 /// Takes the last `n` rows off `v` and returns them sorted.
-fn sort_last(v: &mut Vec<Row>, n: usize, desc: &Vec<bool>, Ghost(w): Ghost<nat>) -> (r: Vec<Row>)
+fn sort_last(c: &mut Tally, v: &mut Vec<Row>, n: usize, desc: &Vec<bool>, Ghost(w): Ghost<nat>) -> (r: Vec<Row>)
     requires
         n <= old(v)@.len(),
         wide(old(v)@, w),
@@ -487,6 +613,7 @@ fn sort_last(v: &mut Vec<Row>, n: usize, desc: &Vec<bool>, Ghost(w): Ghost<nat>)
         rows(r@) == sort(rows(old(v)@.skip(old(v)@.len() - n)), desc@),
         r@.len() == n,
         wide(r@, w),
+        old(c).n() <= final(c).n() <= old(c).n() + sort_cost(n as nat),
     decreases n,
 {
     let ghost v0 = v@;
@@ -511,20 +638,22 @@ fn sort_last(v: &mut Vec<Row>, n: usize, desc: &Vec<bool>, Ghost(w): Ghost<nat>)
         return r;
     }
     let h = n / 2;
-    let b = sort_last(v, h, desc, Ghost(w));
+    let b = sort_last(c, v, h, desc, Ghost(w));
     let ghost v1 = v@;
-    let a = sort_last(v, n - h, desc, Ghost(w));
+    let a = sort_last(c, v, n - h, desc, Ghost(w));
     proof {
         let sa = v1.skip(len - n);
         let sb = v0.skip(len - h);
         lemma_split(v0, v1, len, n as int, h as int);
         assert(v@ == v1.take(len - n));
         lemma_sort_add(rows(sa), rows(sb), desc@);
+        lemma_sort_halves(n as nat);
     }
-    merge_exec(a, b, desc, Ghost(w))
+    merge_exec(c, a, b, desc, Ghost(w))
 }
 
-pub fn sort_exec(mut v: Vec<Row>, desc: &Vec<bool>, Ghost(w): Ghost<nat>) -> (r: Vec<Row>)
+/// Moves the rows: at no time are there more of them in memory than there were.
+pub fn sort_exec(c: &mut Tally, mut v: Vec<Row>, desc: &Vec<bool>, Ghost(w): Ghost<nat>) -> (r: Vec<Row>)
     requires
         wide(v@, w),
         desc@.len() <= w,
@@ -532,10 +661,11 @@ pub fn sort_exec(mut v: Vec<Row>, desc: &Vec<bool>, Ghost(w): Ghost<nat>) -> (r:
         rows(r@) == sort(rows(v@), desc@),
         r@.len() == v@.len(),
         wide(r@, w),
+        old(c).n() <= final(c).n() <= old(c).n() + sort_cost(v@.len()),
 {
     let n = v.len();
     assert(v@.skip(0) =~= v@);
-    sort_last(&mut v, n, desc, Ghost(w))
+    sort_last(c, &mut v, n, desc, Ghost(w))
 }
 
 } // verus!
