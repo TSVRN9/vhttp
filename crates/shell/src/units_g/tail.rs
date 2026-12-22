@@ -13,6 +13,8 @@ use super::state::idx_of;
 use super::routes::*;
 use crate::backlog::IdRing;
 use crate::timers::TimerIndex;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::units::work_due;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
@@ -26,6 +28,8 @@ use quictls::api_spec::qs_kp::qs_next_timeout_kp;
 #[cfg(verus_keep_ghost)]
 use crate::handler::{c_authority, c_resp, resp_size, RESP_MAX};
 use crate::handler::{answer, StaticHandler};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::handler::spec_answer;
 use loader::load::names::Names;
 #[allow(unused_imports)]
 use crate::theorem::*;
@@ -280,6 +284,8 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
                 lemma_shell_woken(a, q.view());
                 lemma_due_not_busy(a, stream_id, resp@, true, q.view(), ev2@, res);
                 assert(shell_answered(a, q.view()));
+                assert(respond_step(a, stream_id, spec_answer(names@, a.h3s.held[stream_id]), true, q.view(), ev2@, res));
+                assert(request_answered(names@, a, q.view()));
                 assert(shell_sent(a, q.view()));
                 lemma_sent_routes::<S>(a, q.view());
                 lemma_tail_post_sent::<S>(t0, c, a, q.view(), route.view());
@@ -398,7 +404,7 @@ pub fn settle<'a, S: QsNeeds<'a>>(
         final(backlog).wf(),
         final(backlog).cap() == old(backlog).cap(),
         final(backlog).items() == old(backlog).items() || final(backlog).items() == old(backlog).items().push(c),
-        final(g).q.view().v_conn_spec().v_phase_spec() is Closed ==> final(backlog).items().contains(c),
+        work_due(final(g).q.view()) ==> final(backlog).items().contains(c),
         // the timer set by the handshake's deadline
         quictls::api::hs_open(final(g).q.view()) ==> final(timers).view().contains_key(c)
             && final(timers).view()[c] <= final(g).q.view().v_conn_spec().v_hs_dl_spec(),
@@ -430,6 +436,9 @@ pub fn settle<'a, S: QsNeeds<'a>>(
     }
     let closed = g.q.is_closed(Tracked(b));
     let held = g.q.has_backlog(Tracked(b));
+    proof {
+        reveal(work_due);
+    }
     if closed || held {
         backlog.push(c, Tracked(b));
         proof {

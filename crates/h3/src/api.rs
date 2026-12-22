@@ -12,6 +12,8 @@ use vstd::prelude::*;
 use crate::api_spec::h3_must::h3_must_close;
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use crate::api_spec::h3_refused::h3_refused;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::api_spec::h3_heads::{h3_head_kept, h3_heads_ok};
 use crate::api_spec::h3_step::*;
 use crate::api_spec::h3_view::SpecH3;
 #[allow(unused_imports)]
@@ -71,8 +73,8 @@ pub open spec fn h3_has_head(s: Seq<SpecReqEvent>) -> bool {
 /// `on_stop_sending` or `start` while this holds of its view: the connection closed; `y` is our control stream with its
 /// preamble written (one preamble over the connection's life, RFC 9114 §6.2.1); `y` is neither the control stream nor
 /// a request stream; or `y` is a request stream h3 tracks that is no longer received (answered, finished or
-/// abandoned) or whose head arrived (handed to the application, or answered: h3 answers only at a head, RFC 9114
-/// §4.1's one request per stream).
+/// abandoned) or whose head arrived (handed to the application, or answered: h3 answers only at a header
+/// section, RFC 9114 §4.1's one request per stream).
 pub open spec fn h3_quiet(v: SpecH3, y: u64) -> bool {
     ||| v.v_closed()
     ||| (y == 3 && v.v_ctrl_bytes().len() > 0)
@@ -87,6 +89,10 @@ pub open spec fn h3_written(o: Seq<SpecOutput>, y: u64) -> bool {
 
 //= https://www.rfc-editor.org/rfc/rfc9204#section-4.2
 //# Each endpoint MUST initiate, at most, one encoder stream and, at most, one decoder stream.
+//= https://www.rfc-editor.org/rfc/rfc9204#section-3.2.3
+//# When the maximum table capacity is zero, the encoder MUST NOT insert
+//# entries into the dynamic table and MUST NOT send any encoder
+//# instructions on the encoder stream.
 /// Every StreamWrite of `o` is on stream `id` (ruling H34F-R16: a peer-event call writes only the stream it was fed,
 /// `start` only our control stream).
 pub open spec fn h3_writes_only(o: Seq<SpecOutput>, id: u64) -> bool {
@@ -147,7 +153,7 @@ pub open spec fn h3_ctrl_write_max() -> int {
     64
 }
 
-/// The most bytes a response h3 answers itself carries (`on_stream_data`'s 501 and 421): `h3_resp_write_max` of an
+/// The most bytes a response h3 answers itself carries (`on_stream_data`'s 501, 421 and 431): `h3_resp_write_max` of an
 /// empty response, whose one `:status` line has size 42.
 pub open spec fn h3_answer_write_max() -> int {
     76
@@ -169,10 +175,6 @@ pub open spec fn h3_resp_too_long(r: SpecResponse) -> bool {
 //# A server
 //# sends zero or more interim HTTP responses on the same stream as the
 //# request, followed by a single final HTTP response, as detailed below.
-//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.2
-//# Intermediaries that process HTTP requests or responses (i.e., any
-//# intermediary not acting as a tunnel) MUST NOT forward a malformed
-//# request or response.
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.2.2
 //# An implementation that
 //# has received this parameter SHOULD NOT send an HTTP message header
@@ -239,23 +241,31 @@ pub open spec fn h3_body_too_long(d: Seq<u8>) -> bool {
 //# packets as belonging to the connection.
 /// When `send_body` may refuse (rule 5): the connection closed (RFC 9000 §10.2.1: nothing but CONNECTION_CLOSE); no
 /// response head sent on the stream, or its sending part already finished, reset or stopped (RFC 9114 §4.1: DATA
-/// follows the one HEADERS of the response, on an open stream); content for a HEAD response (RFC 9110 §9.3.2); or a
-/// piece no frame can carry (`h3_body_too_long`).
+/// follows the one HEADERS of the response, on an open stream); content for a HEAD response (RFC 9110 §9.3.2) or for a
+/// response whose status admits none (204, 205, 304: §15.3.5, §15.3.6, §15.4.5); or a piece no frame can carry
+/// (`h3_body_too_long`).
 pub open spec fn allowed_h3_body_err(v: SpecH3, id: u64, d: Seq<u8>) -> bool {
     ||| v.v_closed()  // rfc-quantity: v.v_closed(): whether the connection was closed (h3 emitted CloseConnection, its last output): the closing state, in which only CONNECTION_CLOSE is sent (RFC 9000 §10.2.1)
     ||| !v.v_req_body_open(id)  // rfc-quantity: v.v_req_body_open(id): whether stream id carries a response whose head was sent with its body to follow and whose sending part is still open, RFC 9114 §4.1's DATA after the one HEADERS of the response (H3Conn's ReqState: resp_open set by send_response without fin; send_open cleared by a finished response, STOP_SENDING or a reset)
     ||| (v.v_req_state(id)->0.is_head && d.len() > 0)  // rfc-quantity: v.v_req_state(id): the request's state, read only for is_head, whether its method was HEAD, which forbids response content (RFC 9114 §4.1 with RFC 9110 §9.3.2)
+    ||| (v.v_req_state(id)->0.no_content && d.len() > 0)  // rfc-quantity: v.v_req_state(id): the request's state, read only for no_content, whether the response head sent on the stream had status 204, 205 or 304, which forbids content (RFC 9110 §15.3.5, §15.3.6, §15.4.5)
     ||| h3_body_too_long(d)
 }
 
 /// `allowed_h3_body_err` is not vacuous: an empty piece on a stream whose response head was sent, on an open
-/// connection, may not be refused.
+/// connection, may not be refused, nor any piece a frame can carry when the response admits content. Content where the
+/// response admits none (`no_content`) may.
 pub proof fn lemma_allowed_h3_body_err_rejects(v: SpecH3, id: u64)
     requires
         !v.v_closed(),
         v.v_req_body_open(id),
     ensures
         !allowed_h3_body_err(v, id, Seq::empty()),
+        forall|d: Seq<u8>|
+            !v.v_req_state(id)->0.is_head && !v.v_req_state(id)->0.no_content && !h3_body_too_long(d)
+                ==> !#[trigger] allowed_h3_body_err(v, id, d),
+        forall|d: Seq<u8>|
+            v.v_req_state(id)->0.no_content && d.len() > 0 ==> #[trigger] allowed_h3_body_err(v, id, d),
 {
 }
 
@@ -509,6 +519,14 @@ pub trait H3Api: Sized {
             final(self).wf(),
             r.wf(),
             r.cap() == 1,
+            //= https://www.rfc-editor.org/rfc/rfc9114#section-3.2
+            //# After the QUIC connection is
+            //# established, a SETTINGS frame MUST be sent by each endpoint as the
+            //# initial frame of their respective HTTP control stream.
+            //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
+            //# Each side MUST initiate a single control stream at the beginning of
+            //# the connection and send its SETTINGS frame as the first frame on this
+            //# stream.
             h3_step_start(old(self).view(), final(self).view(), Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
             h3_writes_le(outs_view(r@), h3_ctrl_write_max()),
@@ -578,6 +596,9 @@ pub trait H3Api: Sized {
             h3_must_close(old(self).view(), final(self).view(), stream_id, data@, fin, outs_view(r@)),
             // C8, its converse: each close, reset and STOP_SENDING has a reason in what the peer's streams delivered.
             h3_refused(old(self).view(), stream_id, data@, fin, outs_view(r@)),
+            // A request handed out is the one its stream's bytes carry, and later bytes leave it so.
+            h3_heads_ok(final(self).view(), outs_view(r@)),
+            h3_head_kept(old(self).view(), final(self).view(), stream_id),
             h3_close_codes_ok(outs_view(r@)),
             h3_writes_le(outs_view(r@), h3_answer_write_max()),
             h3_writes_new(old(self).view(), final(self).view(), outs_view(r@)),
@@ -734,6 +755,8 @@ pub proof fn sat_H3Api(stream_id: u64, data: Seq<u8>, fin: bool, code: u64, resp
         h3_step_on_stream_data(r.1, r.1, stream_id, data, fin, Seq::empty(), Seq::empty()),
         h3_must_close(r.1, r.1, stream_id, data, fin, outs_view(Seq::empty())),
         h3_refused(r.1, stream_id, data, fin, outs_view(Seq::empty())),
+        h3_heads_ok(r.1, outs_view(Seq::empty())),
+        h3_head_kept(r.1, r.1, stream_id),
         h3_step_on_stream_reset(r.1, r.1, stream_id, code, Seq::empty(), Seq::empty()),
         h3_step_on_stop_sending(r.1, r.1, stream_id, code, Seq::empty(), Seq::empty()),
         h3_step_send_response(r.1, r.1, stream_id, resp, fin, Seq::empty(), Seq::empty(), Err(())),
