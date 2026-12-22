@@ -29,7 +29,7 @@ use tls::api_spec::SpecTls;
 use tls::flight::Level;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use tls::rfc8446::rfc_levels_read;
-use tls::rfc8446::SpecHsWire;
+use tls::rfc8446::{SpecHsOut, SpecHsWire};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::tp::{rfc_transport_params, SpecTp};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -218,6 +218,16 @@ pub open spec fn v_tls_going(v: SpecQuicServer) -> bool {
     &&& rfc_levels_read(v.tls.wire)
     &&& v.h3s.conn.v_tls_out() == out_of(v.tls.wire)
     &&& v.h3s.conn.v_live(PacketKind::OneRtt) <==> v.tls.wire.out is Done
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.8
+//# QUIC is only able to convey an alert level of "fatal".
+/// The code TLS ended the handshake with (an alert's, 0x0100 plus its AlertDescription, or the RFC 9000 code of a
+/// violation it found) is the code the connection closed with; every datagram it sends from then on is a
+/// CONNECTION_CLOSE with it (closing.rs `lemma_close_dgram`).
+pub open spec fn v_tls_failed(v: SpecQuicServer) -> bool {
+    v.tls.wire.out matches SpecHsOut::Alert(e) ==> !(v.h3s.conn.v_phase_spec() is Open) && v.h3s.conn.v_close_spec()
+        == Some((false, e, Seq::<u8>::empty()))
 }
 
 /// The bytes on TLS's record as sent, per level.

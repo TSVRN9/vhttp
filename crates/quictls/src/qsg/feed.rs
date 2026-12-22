@@ -391,7 +391,7 @@ pub open spec fn tls_called(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, da
     &&& v1.tls == tls_next(v0.tls, l, data, rt)
     &&& secrets_kept(v0.tls.wire, v1.tls.wire)
     &&& match spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rt).1 {
-        Err(e) => res == Err::<(), u64>(e),
+        Err(e) => res == Err::<(), u64>(e) && v1.tls.wire.out == tls::rfc8446::SpecHsOut::Alert(e),
         Ok(evs) => res is Ok && !(l is OneRtt) && dv == evs && (!(v0.tls.hs.phase is Failed) ==> !(
         v1.tls.hs.phase is Failed)),
     }
@@ -720,6 +720,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         requires
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
+            old(self).view().h3s.conn.v_phase_spec() is Open,
+            old(self).view().tls.wire.out == tls::rfc8446::SpecHsOut::Alert(code),
             old(b).n() >= k_bytes(0),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.

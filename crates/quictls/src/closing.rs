@@ -134,7 +134,7 @@ pub proof fn lemma_close_dgram(old: SpecQuicServer, now: u64, new: SpecQuicServe
 }
 
 /// A step that writes nothing of the lifecycle keeps the phase and the recorded close.
-proof fn lemma_close_same(o: SpecConn, c: SpecConn)
+pub proof fn lemma_close_same(o: SpecConn, c: SpecConn)
     requires
         c.lc == o.lc,
     ensures

@@ -125,7 +125,7 @@ pub proof fn lemma_close_step(o: SpecConn, c: SpecConn, code: u64, now: u64)
         o.v_phase_spec() is Open ==> c.v_phase_spec() is Closing && c.v_close_spec() == Some(
             (false, code, Seq::<u8>::empty()),
         ),
-        !(o.v_phase_spec() is Open) ==> c.v_phase_spec() == o.v_phase_spec(),
+        !(o.v_phase_spec() is Open) ==> c.v_phase_spec() == o.v_phase_spec() && c.v_close_spec() == o.v_close_spec(),
         !(c.v_phase_spec() is Open),
 {
     lemma_keeps_later_crypto_kept(c, o);
@@ -200,6 +200,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             qsg_batch_ok(old(self).view()),
             code <= 0x3fff_ffff_ffff_ffff,
+            // TLS's own code, if it ended the handshake.
+            if old(self).view().h3s.conn.v_phase_spec() is Open {
+                old(self).view().tls.wire.out matches tls::rfc8446::SpecHsOut::Alert(e) ==> code == v_report_code(e)
+            } else {
+                alert_closed(old(self).view().h3s.conn, old(self).view().tls.wire)
+            },
             old(b).n() >= k_bytes(0),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.
@@ -326,6 +332,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).view().tls.hs.phase is WaitFinished,
             old(self).tls.got matches Some(r) && super::tls_tp::tp_parsed(r, tp),
             old(self).view().tls.wire.peer_tp == Some(tp),
+            old(self).view().h3s.conn.v_phase_spec() is Open && !(old(self).view().tls.wire.out is Alert),
             old(b).n() >= 2 * k_bytes(0),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.

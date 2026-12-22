@@ -504,6 +504,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_keeps_later_crypto_kept(self.view().h3s.conn, v0.h3s.conn);
             lemma_keeps_later_live_drained(self.view().h3s.conn, v0.h3s.conn);
             lemma_kept_elim(self.view().h3s.conn, v0.h3s.conn);
+            crate::closing::lemma_close_same(v0.h3s.conn, self.view().h3s.conn);
             lemma_tp_kept_same(self.view().h3s.conn, v0.h3s.conn);
         }
         self.settle_keys(Ghost(v0), Tracked(b));

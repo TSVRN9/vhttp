@@ -39,6 +39,7 @@ no alert, no unread byte and the whole flight). `theorem_run_rfc8446` states cla
 | 6b | the bytes TLS sent are those QUIC sends: no `Send` is dropped while the connection is open, and every CRYPTO frame carries them | done (`qsg/out.rs`; quic: `spaces_kept`, `open_kinds.rs`) |
 | 6c | the transport parameters QUIC uses are those of the handshake, both sides' | done (`tp_told`; `qsg_tp_ok`) |
 | 6d | QUIC takes the handshake for complete exactly when TLS has verified the client's Finished | done (`v_tls_going`, `done_kept`) |
+| 6e | the code TLS ends the handshake with is the one the connection closed with | done (`v_tls_failed`, `alert_closed`) |
 | 7 | every server MUST of RFC 8446, and of RFC 9001 §4 and §8 for TLS: follows from the statement, or why it does not bind | done (`docs/rfc8446-server.md`) |
 
 ## Decisions

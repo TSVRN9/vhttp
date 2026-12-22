@@ -331,6 +331,7 @@ pub proof fn lemma_out_called(c: SpecConn, t0: SpecTls, l: Level, data: Seq<u8>,
         !(t0.wire.out is Alert),
     ensures
         qsg_out_ok(c, tls_next(t0, l, data, rand).wire),
+        tls::server::spec_on_crypto(t0.cfg, t0.tp, t0.hs, l, data, rand).1 is Ok ==> !(tls_next(t0, l, data, rand).wire.out is Alert),
         tls::server::spec_on_crypto(t0.cfg, t0.tp, t0.hs, l, data, rand).1 matches Ok(dv) ==> events_out(
             c,
             tls_next(t0, l, data, rand),

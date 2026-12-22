@@ -4,8 +4,11 @@ use vstd::prelude::*;
 
 #[allow(unused_imports)]
 use crate::api::*;
-#[allow(unused_imports)]
 use crate::api_spec::*;
+#[cfg(verus_keep_ghost)]
+use crate::client_hello::rfc_ch_fields;
+#[allow(unused_imports)]
+use crate::config::SpecCertChain;
 #[allow(unused_imports)]
 use crate::codes::*;
 use crate::flight::*;
@@ -288,6 +291,20 @@ pub proof fn lemma_next_secrets(v: SpecTls, level: Level, data: Seq<u8>, rand: S
             lemma_events_secrets(wire_rx(v.wire, level, data, rand), evs);
         }
     }
+}
+
+/// The code a handshake ends with is an alert's (0x0100 to 0x01ff) or one of the QUIC codes RFC 9000 gives (0x0a, 0x0d):
+/// a QUIC error code as it stands.
+#[verifier::spinoff_prover]
+pub proof fn lemma_alert_code(cfg: Seq<SpecCertChain>, tp: Seq<u8>, w: SpecHsWire)
+    requires
+        rfc8446_server(cfg, tp, w),
+    ensures
+        w.out matches SpecHsOut::Alert(e) ==> e <= 0x1ff,
+{
+    hide(rfc_ch_fields);
+    reveal(rfc8446_server);
+    reveal(rfc_flight_refused);
 }
 
 /// The client's transport parameters `evs` gives are those on the record `w`.

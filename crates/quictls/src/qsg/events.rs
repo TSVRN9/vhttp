@@ -180,6 +180,7 @@ pub open spec fn events_ok(s: SpecQuicServer, dv: Seq<SpecTlsEvent>) -> bool {
         0 <= k < dv.len() && #[trigger] dv[k] is Complete ==> tp_known(s.h3s.conn)
     &&& s.h3s.conn.v_phase_spec() is Open && past_hello(s.tls.hs.phase) ==> tp_known(s.h3s.conn) || exists|k: int|
         0 <= k < dv.len() && #[trigger] dv[k] is PeerParams
+    &&& !(s.tls.wire.out is Alert)
     // The secrets given are those on TLS's record, each level's once.
     &&& tls::rfc8446_run::secrets_all(s.tls.wire, dv)
     &&& tls::rfc8446_run::params_all(s.tls.wire, dv)

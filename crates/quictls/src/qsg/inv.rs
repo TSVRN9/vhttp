@@ -4,6 +4,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_ensures::v_report_code;
 use crate::api_spec::qs_view::*;
 #[cfg(verus_keep_ghost)]
 use super::rx::*;
@@ -49,6 +51,15 @@ pub open spec fn qsg_known_ok(c: SpecConn, t: SpecTls) -> bool {
     &&& c.v_phase_spec() is Open ==> readers_empty(t.hs)
     // The connection was given every byte TLS sent, and has the room for the flight to come (out.rs).
     &&& c.v_phase_spec() is Open ==> super::out::qsg_out_open(c, t)
+    // And with that alert (out.rs).
+    &&& alert_closed(c, t.wire)
+}
+
+/// The connection closed with the code TLS ended the handshake with, if it did.
+pub open spec fn alert_closed(c: SpecConn, w: tls::rfc8446::SpecHsWire) -> bool {
+    w.out matches tls::rfc8446::SpecHsOut::Alert(e) ==> !(c.v_phase_spec() is Open) && c.v_close_spec() == Some(
+        (false, v_report_code(e), Seq::<u8>::empty()),
+    )
 }
 
 /// No Handshake packet processed, and the handshake not complete.
@@ -62,9 +73,11 @@ pub open spec fn readers_empty(s: SpecServerHs) -> bool {
     &&& s.phase is Complete ==> s.handshake.len() == 0
 }
 
-/// A step that neither reopens the connection nor loses the parameters or the streams of one still open.
+/// A step that neither reopens the connection, nor changes the close it recorded, nor loses the parameters or the streams
+/// of one still open.
 pub open spec fn tp_base(c: SpecConn, o: SpecConn) -> bool {
-    c.v_phase_spec() is Open ==> o.v_phase_spec() is Open && (tp_known(o) ==> tp_known(c))
+    &&& quic::conn::conn_close_kept(o, c)
+    &&&     c.v_phase_spec() is Open ==> o.v_phase_spec() is Open && (tp_known(o) ==> tp_known(c))
 }
 
 /// A step that, on a connection still open, processed no Handshake packet and did not complete the handshake.
@@ -104,6 +117,7 @@ pub proof fn lemma_tp_kept_same(c: SpecConn, o: SpecConn)
         c.hs.peer_tp == o.hs.peer_tp,
         c.streams.streams == o.streams.streams,
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+        quic::conn::conn_close_kept(o, c),
         quic::api_spec::crypto_log::hs_same(o, c),
     ensures
         tp_kept(c, o),

@@ -6,7 +6,9 @@ secrets, the random draw and the outcome. `QuicServerApi::lemma_wf` ensures it o
 - `v_tls_fed`: the bytes received on the record are the CRYPTO bytes that arrived, per level, from the first on;
 - `v_tls_sent`: every CRYPTO frame ever sent carries the record's sent bytes, at its own level and offset;
 - `tp_told`: the connection's own transport parameters are what TLS sends, and the client's, those it goes by, are what the record's bytes say;
-- `v_tls_going`, while the connection is open: no alert, every ended level read to its end, all sent bytes taken by QUIC.
+- `v_tls_failed`: the code TLS ended the handshake with is the one the connection closed with (and `lemma_close_dgram`: every datagram from then on carries it);
+- `v_tls_going`, while the connection is open: no alert, every ended level read to its end, all sent bytes taken by QUIC,
+  and QUIC takes the handshake for complete exactly when TLS has verified the client's Finished.
 
 So "the statement" below speaks of the bytes on the connection, not of a state machine. This file lists every sentence of RFC 8446
 (sections 1 to 11 and the appendices) and of RFC 9001 §4 and §8 with MUST, MUST NOT, SHALL or REQUIRED that could bind a server. A
@@ -63,7 +65,7 @@ Allowed by the RFC, and the reason why many sentences have nothing to bind:
 | 5.1 | messages before a key change end on a record boundary | `rfc_levels_read`, for every open connection (`v_tls_going`) |
 | 6 | cannot be parsed: decode_error; well formed but invalid: illegal_parameter | `rfc_ch_fields` is `None`, `ch_ext_body_bad`; `rfc_server_ch_fields_abort` |
 | 6 | a failed connection's secrets and keys are forgotten | `tls_failed` (qsg/feed.rs) and the wipes on drop; what is not claimed of memory: TRUSTED.md, secret lifetime |
-| 6.2 | after a fatal alert the connection closes, and nothing more is sent or received | the record stops at the alert (`wire_step`); `v_tls_going`: an open connection has none |
+| 6.2 | after a fatal alert the connection closes, and nothing more is sent or received | the record stops at the alert (`wire_step`); `v_tls_failed`: the connection closed with that code |
 | 7.4.2 | the shared secret keeps its leading zeros; the all-zero check | `spec_p256_ecdh` gives 32 bytes; the check is for X25519 and X448 |
 | 9.1 | TLS_AES_128_GCM_SHA256, secp256r1, ecdsa_secp256r1_sha256, rsa_pss_rsae_sha256, rsa_pkcs1_sha256 in certificates | the choices above; both kinds of key load (`loader::load`) |
 | 9.2 | supported_groups without key_share or the reverse, neither of them: missing_extension | `rfc_tls13_cert_server_missing_ext_abort` |
@@ -85,7 +87,7 @@ Sentences that bind a specification, a middlebox, a registry, an exporter or an 
 | 4.2 | no TLS older than 1.3 | §D.2 above |
 | 4.4 | no post-handshake CertificateRequest | `tx_1` is empty |
 | 4.6.1, 4.6.2, 4.9.3, 8.3 | 0-RTT | no ticket is sent, no 0-RTT key exists, and a 0-RTT packet is dropped unopened (`rfc_unprotect`), CRYPTO frame or not |
-| 4.8 | every alert is fatal | `v_tls_going`; the close carries 0x0100 + the alert (`allowed_qs_feed_err`) |
+| 4.8 | every alert is fatal | `v_tls_failed`: the connection closed with 0x0100 + the alert |
 | 4.9 | new data at the highest level | each message of the flight at its own level (`rfc_flight`); STREAM frames at 1-RTT only (quic) |
 | 4.9.1 | Initial keys go with the first Handshake packet processed, and nothing is sent at Initial after | quic: `initial_ended`, `sent_live`; the keys: `sync_keys` |
 | 4.9.2 | Handshake keys go when the handshake is confirmed, for a server when it is complete | quic: `live_h` ends in `on_handshake_complete`; the keys: `sync_keys` |

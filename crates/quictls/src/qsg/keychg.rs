@@ -175,6 +175,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.wf(),
             ev.wf(),
             qsg_batch_ok(old(self).view()),
+            old(self).view().h3s.conn.v_phase_spec() is Open && !(old(self).view().tls.wire.out is Alert),
             old(b).n() >= 2 * k_h3s() + k_bytes(0),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.
