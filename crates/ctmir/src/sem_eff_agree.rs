@@ -168,7 +168,7 @@ pub open spec fn rep(m: MirCrate, mem: Mem, am: AMap, v: Val, t: Ty, bs: Seq<AB>
                             off + n <= mem.objs[id as int].size ==> rep(m, mem, am, *b, q, part(mem.objs[id as int].bytes, off, n), mask(mem, id, off, n, t0))
                         })
                     },
-                    None => false,
+                    None => true,
                 },
                 Err(_) => true,
             },
@@ -234,6 +234,15 @@ pub open spec fn arr_ok(m: MirCrate, t: Ty) -> bool {
     }
 }
 
+/// A scalar has its integer's size, a pattern type is one of a scalar or a raw pointer, and a reference to an array or
+/// to a type of one value is one word.
+pub open spec fn scalar_ok(m: MirCrate, t: Ty) -> bool {
+    &&& prim(m, strip_pat(m, t)) matches Some(it) ==> (szal(m, t) matches Some((n, _)) ==> n == pbytes(it))
+    &&& rigid(m, t) matches Some(RigidTy::Pat(b, _)) ==> prim(m, b) is Some || (rigid(m, b) matches Some(RigidTy::RawPtr(_, _)))
+    &&& rigid(m, t) matches Some(RigidTy::Ref(_, q, _)) ==> (rigid(m, q) matches Some(RigidTy::Array(_, _))) || unit_like(m, q, tfuel(m), true) is Some
+        ==> (szal(m, t) matches Some((n, _)) ==> n == 8)
+}
+
 /// **Every layout row places fields apart**, as rustc's do (Reference, "Type layout"): in an array, elements by the
 /// stride, which is their size, and as many as the type says; and a type of one value has a size.
 pub open spec fn lay_ok(m: MirCrate) -> bool {
@@ -246,6 +255,7 @@ pub open spec fn lay_ok(m: MirCrate) -> bool {
     &&& forall|t: Ty| (#[trigger] rigid(m, t)) is Some && rigid(m, t)->Some_0 is Array && layout(m, t) is Some ==> arr_ok(m, t)
     &&& forall|t: Ty| (#[trigger] rigid(m, t)) is Some && rigid(m, t)->Some_0 is Slice && elem(m, t) is Some ==>
         (szal(m, elem(m, t)->Some_0.0) matches Some((y, _)) ==> y == elem(m, t)->Some_0.1)
+    &&& forall|t: Ty| (#[trigger] rigid(m, t)) is Some ==> scalar_ok(m, t)
     &&& forall|t: Ty| (#[trigger] unit_like(m, t, tfuel(m), true)) is Some && layout(m, t) is Some ==> szal(m, t) is Some
 }
 
