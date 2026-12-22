@@ -227,6 +227,11 @@ pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (res: (Resul
         res.0 matches Err(e) ==> allowed_sign_err(key@, th@, salt@, e),
         res.1@ <= c_sign_pk(),
 {
+    hide(spec_cv_content);
+    hide(spec_ecdsa_p256_sha256_sign);
+    hide(c_rsa_sign_max);
+    hide(c_sign_ecdsa);
+    hide(c_cv_content);
     let (content, Ghost(wc)) = cv_content(th);
     let (sig, w): (Vec<u8>, Ghost<nat>) = match key {
         SigningKey::EcdsaP256(d) => {
