@@ -10,6 +10,13 @@ use vstd::slice::slice_subrange;
 pub use wire::varint::*;
 
 use crate::codes::*;
+// Ghost only: the control stream a payload arrives on.
+#[allow(unused_imports)]
+use crate::uni::SeenUni;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::uni::ctrl_payload_next;
+#[cfg(verus_keep_ghost)]
+use crate::uni_tok::allowed_uni_err;
 
 verus! {
 
@@ -1312,10 +1319,16 @@ pub fn parse_frame_payload(ty: u64, payload: &[u8]) -> (r: (Result<Frame, u64>, 
             Ok(f) => rfc_frame_payload(ty, payload@) == Ok::<SpecFrame, u64>(f@),
             Err(e) => rfc_frame_payload(ty, payload@) == Err::<SpecFrame, u64>(e),
         },
+        // RFC 9114 §7.1, §7.2.4: as the control stream's next frame, the payload earns the stream that error.
+        r.0 matches Err(e) ==> forall|all: Seq<u8>, f: bool, seen: SeenUni|
+            ctrl_payload_next(all, seen, ty, payload@) ==> #[trigger] allowed_uni_err(all, f, seen, e),
         ty == FRAME_SETTINGS ==> r.1@ <= c_pset() * (payload@.len() * (clog2(payload@.len() as nat) + 1) + 1),
         ty != FRAME_SETTINGS ==> r.1@ <= c_pfp() * (payload@.len() + 1),
         r.0 matches Ok(Frame::Settings(v)) ==> 2 * v@.len() <= payload@.len(),
 {
+    proof {
+        crate::uni::lemma_ctrl_payload_err(ty, payload@);
+    }
     if ty == FRAME_DATA {
         (Ok(Frame::Data), Ghost(0))
     } else if ty == FRAME_HEADERS {
@@ -1400,6 +1413,9 @@ fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
             Ok(f) => rfc_frame_payload(FRAME_SETTINGS, payload@) == Ok::<SpecFrame, u64>(f@),
             Err(e) => rfc_frame_payload(FRAME_SETTINGS, payload@) == Err::<SpecFrame, u64>(e),
         },
+        // RFC 9114 §7.1, §7.2.4: as the control stream's next frame, the payload earns the stream that error.
+        r.0 matches Err(e) ==> forall|all: Seq<u8>, f: bool, seen: SeenUni|
+            ctrl_payload_next(all, seen, FRAME_SETTINGS, payload@) ==> #[trigger] allowed_uni_err(all, f, seen, e),
         r.1@ <= c_pset() * (payload@.len() * (clog2(payload@.len() as nat) + 1) + 1),
         r.0 matches Ok(Frame::Settings(v)) ==> 2 * v@.len() <= payload@.len(),
 {
@@ -1451,6 +1467,9 @@ fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
                     // the iteration's charges are in what the exit returns (sc-budget-unticked)
                     crate::frame::lemma_paid(w_it, c1, work);
                 }
+                proof {
+                    crate::uni::lemma_ctrl_payload_err(FRAME_SETTINGS, payload@);
+                }
                 return (Err(H3_FRAME_ERROR), Ghost(ret));
             },
         };
@@ -1473,6 +1492,9 @@ fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
                 proof {
                     // the iteration's charges are in what the exit returns (sc-budget-unticked)
                     crate::frame::lemma_paid(w_it, c1 + c2, work);
+                }
+                proof {
+                    crate::uni::lemma_ctrl_payload_err(FRAME_SETTINGS, payload@);
                 }
                 return (Err(H3_FRAME_ERROR), Ghost(ret));
             },
@@ -1517,6 +1539,9 @@ fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
     if ok {
         (Ok(Frame::Settings(pairs)), Ghost(work + cs + co + 1))
     } else {
+        proof {
+            crate::uni::lemma_ctrl_payload_err(FRAME_SETTINGS, payload@);
+        }
         (Err(H3_SETTINGS_ERROR), Ghost(work + cs + co + 2))
     }
 }
@@ -2132,6 +2157,9 @@ fn parse_settings_b(payload: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: R
             Ok(f) => rfc_frame_payload(FRAME_SETTINGS, payload@) == Ok::<SpecFrame, u64>(f@),
             Err(e) => rfc_frame_payload(FRAME_SETTINGS, payload@) == Err::<SpecFrame, u64>(e),
         },
+        // RFC 9114 §7.1, §7.2.4: as the control stream's next frame, the payload earns the stream that error.
+        r matches Err(e) ==> forall|all: Seq<u8>, f: bool, seen: SeenUni|
+            ctrl_payload_next(all, seen, FRAME_SETTINGS, payload@) ==> #[trigger] allowed_uni_err(all, f, seen, e),
         old(bud).n() - final(bud).n() <= c_pset() * (payload@.len() * (clog2(payload@.len() as nat) + 1) + 1),
         r matches Ok(Frame::Settings(v)) ==> 2 * v@.len() <= payload@.len(),
 {
@@ -2185,6 +2213,9 @@ fn parse_settings_b(payload: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: R
                 proof {
                     lemma_pset_cost(d, np as nat, (1 + d / 2 + 9 * off + 18) as nat);
                 }
+                proof {
+                    crate::uni::lemma_ctrl_payload_err(FRAME_SETTINGS, payload@);
+                }
                 return Err(H3_FRAME_ERROR);
             },
         };
@@ -2199,6 +2230,9 @@ fn parse_settings_b(payload: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: R
                 tick(Tracked(bud), 1);
                 proof {
                     lemma_pset_cost(d, np as nat, (1 + d / 2 + 9 * off + 18) as nat);
+                }
+                proof {
+                    crate::uni::lemma_ctrl_payload_err(FRAME_SETTINGS, payload@);
                 }
                 return Err(H3_FRAME_ERROR);
             },
@@ -2246,6 +2280,9 @@ fn parse_settings_b(payload: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: R
         Ok(Frame::Settings(pairs))
     } else {
         tick(Tracked(bud), 1);
+        proof {
+            crate::uni::lemma_ctrl_payload_err(FRAME_SETTINGS, payload@);
+        }
         Err(H3_SETTINGS_ERROR)
     }
 }
@@ -2261,12 +2298,18 @@ pub fn parse_frame_payload_b(ty: u64, payload: &[u8], Tracked(bud): Tracked<&mut
             Ok(f) => rfc_frame_payload(ty, payload@) == Ok::<SpecFrame, u64>(f@),
             Err(e) => rfc_frame_payload(ty, payload@) == Err::<SpecFrame, u64>(e),
         },
+        // RFC 9114 §7.1, §7.2.4: as the control stream's next frame, the payload earns the stream that error.
+        r matches Err(e) ==> forall|all: Seq<u8>, f: bool, seen: SeenUni|
+            ctrl_payload_next(all, seen, ty, payload@) ==> #[trigger] allowed_uni_err(all, f, seen, e),
         ty == FRAME_SETTINGS ==> old(bud).n() - final(bud).n() <= c_pset() * (payload@.len() * (clog2(
             payload@.len() as nat,
         ) + 1) + 1),
         ty != FRAME_SETTINGS ==> old(bud).n() - final(bud).n() <= c_pfp() * (payload@.len() + 1),
         r matches Ok(Frame::Settings(v)) ==> 2 * v@.len() <= payload@.len(),
 {
+    proof {
+        crate::uni::lemma_ctrl_payload_err(ty, payload@);
+    }
     if ty == FRAME_DATA {
         Ok(Frame::Data)
     } else if ty == FRAME_HEADERS {
