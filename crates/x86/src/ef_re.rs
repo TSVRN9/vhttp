@@ -106,7 +106,6 @@ pub proof fn thm_realloc_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MSt
     requires
         re_row(img, tab, sym, b), enters_ef(img, tab, z, lay, 48, s, sym, kn, mem, l, top), s.gpr[1] >= 1, s.gpr[2] == pow2(k), k <= 40,
         is_block(mem, l, id), (l.at)(id) == Some(s.gpr[7] as nat), (l.block)(id) == Some(s.gpr[7]), mem.objs[id as int].size == s.gpr[6], mem.objs[id as int].align == s.gpr[2],
-        whole_ptrs(mem.objs[id as int].bytes, s.gpr[1] as nat),
     ensures ({
         let (g, x, mem2, l2) = r;
         let (n, al, n2) = (s.gpr[6] as nat, s.gpr[2] as nat, s.gpr[1] as nat);
@@ -124,7 +123,6 @@ pub proof fn thm_realloc_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MSt
     hide(heap_call);
     hide(moved_block);
     hide(ptr_rep);
-    hide(whole_ptrs);
     hide(realloc);
     hide(block_of);
     let (p, n, al, n2, hp, d) = (s.gpr[7], s.gpr[6], s.gpr[2], s.gpr[1], kn.recs, frame(lay.rsp, 48));
@@ -144,17 +142,6 @@ pub proof fn thm_realloc_run(img: Image, tab: ReTab, z: Fix, lay: Layout, s: MSt
         thm_aside(kn, mem2, l2, w.f, w.g, d);
         (w.g, x, mem2, l2)
     }
-}
-
-/// The allocator has the block.
-proof fn lemma_block_live(kn: Known, mem: Mem, l: Lie, s: MState, id: nat)
-    requires mem_rep(kn, mem, l, s), l.heap, is_block(mem, l, id),
-    ensures
-        mem.objs[id as int].size >= 1,
-        live(crate::alloc_rep::view(s, kn.recs), cls_of(mem.objs[id as int].size as u64, mem.objs[id as int].align as u64), (l.block)(id)->Some_0),
-{
-    hide(crate::alloc_rep::heap_ok);
-    hide(bytes_rep);
 }
 
 } // verus!

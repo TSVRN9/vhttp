@@ -85,7 +85,7 @@ pub proof fn thm_fill(kn: Known, mem: Mem, l: Lie, s: MState, t: MState, id: nat
     requires
         mem_rep(kn, mem, l, s), whole_objs(mem), seen(mem, l, id), mem.objs[id as int].wr, bs.len() == mem.objs[id as int].size, t.wr == s.wr, t.mem.dom() == s.mem.dom(),
         forall|x: u64| s.mem.dom().contains(x) && #[trigger] t.mem[x] != s.mem[x] ==> (l.at)(id)->Some_0 <= x < (l.at)(id)->Some_0 + mem.objs[id as int].size,
-        bytes_rep(kn, mem, l, bs, mem_rd(t.mem, (l.at)(id)->Some_0 as int)),
+        bytes_rep(kn, mem, l, bs, mem.objs[id as int].addr, mem_rd(t.mem, (l.at)(id)->Some_0 as int)),
     ensures
         mem_rep(kn, with_bytes(mem, id, bs), l, t), whole_objs(with_bytes(mem, id, bs)), forall|top: int| #[trigger] low(mem, l, top) ==> low(with_bytes(mem, id, bs), l, top),
         forall|p: PV, x: nat| #[trigger] ptr_rep(kn, with_bytes(mem, id, bs), l, p, x) == ptr_rep(kn, mem, l, p, x),
@@ -168,7 +168,7 @@ pub open spec fn got_block(hp: u64, s: MState, u: MState, t: MState, v: MState, 
 proof fn lemma_made(kn: Known, mem: Mem, l: Lie, s: MState, u: MState, t: MState, v: MState, w: MState, top: int, n: u64, al: u64, k: nat, bs: Seq<AB>, a: u64, d: spec_fn(int) -> bool) -> (x: nat)
     requires
         mem_rep(kn, mem, l, s), l.heap, whole_objs(mem), low(mem, l, top), top <= heap_base(), n >= 1, al == pow2(k), k <= 40, clear(kn, mem, l, s, d),
-        got_block(kn.recs, s, u, t, v, w, n, al, a, d), bs.len() == n, bytes_rep(kn, mem, l, bs, mem_rd(w.mem, a as int)),
+        got_block(kn.recs, s, u, t, v, w, n, al, a, d), bs.len() == n, bytes_rep(kn, mem, l, bs, a as nat, mem_rd(w.mem, a as int)),
     ensures ({
         let (mem2, l2) = (with_obj(mem, x, n as nat, al as nat, bs), lie_with(l, mem.objs.len(), a));
         &&& x == mir_at(view(t, kn.recs), cls_of(n, al), a) && x > 0 && room(mem, x, n as nat, al as nat)
@@ -199,8 +199,12 @@ proof fn lemma_made(kn: Known, mem: Mem, l: Lie, s: MState, u: MState, t: MState
     let (m1, l2) = (with_obj(mem, x, n as nat, al as nat, un), lie_with(l, id, a));
     lemma_clear_new(kn, mem, l, u, t, n, al, x, un, d);
     thm_aside(kn, m1, l2, t, v, d);
-    assert(bytes_rep(kn, m1, l2, bs, mem_rd(w.mem, a as int))) by { lemma_bytes_kept(kn, mem, l, m1, l2, bs, mem_rd(w.mem, a as int), mem_rd(w.mem, a as int)); }
     assert(seen(m1, l2, id));
+    assert(x % 8 == a % 8) by { lemma_phase_of(kn, m1, l2, v, id); }
+    assert(bytes_rep(kn, m1, l2, bs, x, mem_rd(w.mem, a as int))) by {
+        lemma_phase(kn, mem, l, bs, a as nat, x, mem_rd(w.mem, a as int));
+        lemma_bytes_kept(kn, mem, l, m1, l2, bs, x, mem_rd(w.mem, a as int), mem_rd(w.mem, a as int));
+    }
     thm_fill(kn, m1, l2, v, w, id, bs);
     assert(with_bytes(m1, id, bs) =~= with_obj(mem, x, n as nat, al as nat, bs)) by {
         assert(with_bytes(m1, id, bs).objs =~= with_obj(mem, x, n as nat, al as nat, bs).objs);
@@ -235,7 +239,7 @@ pub proof fn thm_zeroed(kn: Known, mem: Mem, l: Lie, s: MState, u: MState, t: MS
     let bs = zeros(n as nat);
     vstd::arithmetic::power2::lemma_pow2_pos(k);
     assert(a + n <= u64::MAX) by { lemma_given_end(kn, mem, l, s, u, t, v, w, n, al, a, d); }
-    assert forall|i: int| 0 <= i < bs.len() implies #[trigger] byte_rep(kn, mem, l, bs, i, mem_rd(w.mem, a as int)) by { assert(w.mem[(a + i) as u64] == 0); assert(wrap(a + i) == a + i); }
+    assert forall|i: int| 0 <= i < bs.len() implies #[trigger] byte_rep(kn, mem, l, bs, a as nat, i, mem_rd(w.mem, a as int)) by { assert(w.mem[(a + i) as u64] == 0); assert(wrap(a + i) == a + i); }
     let x = lemma_made(kn, mem, l, s, u, t, v, w, top, n, al, k, bs, a, d);
     vstd::arithmetic::power2::lemma_pow2_pos(k);
     let mem2 = with_obj(mem, x, n as nat, al as nat, bs);
@@ -262,28 +266,71 @@ proof fn lemma_given_end(kn: Known, mem: Mem, l: Lie, s: MState, u: MState, t: M
 /// The bytes of a block of `n` bytes after `realloc` to `n2`.
 pub open spec fn moved(old: Seq<AB>, n: nat, n2: nat) -> Seq<AB> { Seq::new(n2, |i: int| if i < n { old[i] } else { AB::Un }) }
 
-/// No pointer of the block lies partly within the `n2` bytes that are kept.
-pub open spec fn whole_ptrs(old: Seq<AB>, n2: nat) -> bool { forall|i: int| 0 <= i < old.len() && i < n2 && (#[trigger] old[i] matches AB::By(_, Some(_))) ==> i - i % 8 + 8 <= n2 }
-
-/// The bytes that were copied stand for what they stood for.
-proof fn lemma_moved(kn: Known, mem: Mem, l: Lie, old: Seq<AB>, n2: nat, f: spec_fn(int) -> u8, g: spec_fn(int) -> u8)
-    requires bytes_rep(kn, mem, l, old, f), whole_ptrs(old, n2), forall|i: int| 0 <= i < old.len() && i < n2 ==> #[trigger] g(i) == f(i),
-    ensures bytes_rep(kn, mem, l, moved(old, old.len(), n2), g),
+/// The bytes that were copied stand for what they stood for; a pointer that the new size cuts is one no more.
+proof fn lemma_moved(kn: Known, mem: Mem, l: Lie, old: Seq<AB>, n2: nat, ph: nat, f: spec_fn(int) -> u8, g: spec_fn(int) -> u8)
+    requires bytes_rep(kn, mem, l, old, ph, f), forall|i: int| 0 <= i < old.len() && i < n2 ==> #[trigger] g(i) == f(i),
+    ensures bytes_rep(kn, mem, l, moved(old, old.len(), n2), ph, g),
 {
     hide(ptr_rep);
     let bs = moved(old, old.len(), n2);
-    assert forall|i: int| 0 <= i < bs.len() implies #[trigger] byte_rep(kn, mem, l, bs, i, g) by {
+    assert forall|i: int| 0 <= i < bs.len() implies #[trigger] byte_rep(kn, mem, l, bs, ph, i, g) by {
         if i < old.len() {
-            assert(byte_rep(kn, mem, l, old, i, f));
+            assert(byte_rep(kn, mem, l, old, ph, i, f));
             assert(g(i) == f(i));
-            if old[i] matches AB::By(_, Some(_)) {
-                let j = i - i % 8;
-                assert(word_at(old, i) is Some);
+            if word_at(bs, ph, i) is Some {
+                let j = word_of(ph, i);
+                lemma_no_fresh(old, n2, ph, i);
                 assert(bs.subrange(j, j + 8) =~= old.subrange(j, j + 8));
                 lemma_rd_same(g, f, j, 8);
             }
         }
     }
+}
+
+/// A word that holds a pointer whole has none of the bytes added.
+proof fn lemma_no_fresh(old: Seq<AB>, n2: nat, ph: nat, i: int)
+    requires word_at(moved(old, old.len(), n2), ph, i) is Some, 0 <= i < old.len(), i < n2,
+    ensures 0 <= word_of(ph, i), word_of(ph, i) + 8 <= old.len(), word_of(ph, i) + 8 <= n2,
+{
+    let (bs, j) = (moved(old, old.len(), n2), word_of(ph, i));
+    if j + 8 > old.len() { assert(bs.subrange(j, j + 8)[7] == AB::Un); }
+}
+
+/// The words are the same for two addresses that agree modulo 8.
+proof fn lemma_phase(kn: Known, mem: Mem, l: Lie, bs: Seq<AB>, ph: nat, ph2: nat, f: spec_fn(int) -> u8)
+    requires bytes_rep(kn, mem, l, bs, ph, f), ph % 8 == ph2 % 8,
+    ensures bytes_rep(kn, mem, l, bs, ph2, f),
+{
+    hide(ptr_rep);
+    assert forall|i: int| 0 <= i < bs.len() implies #[trigger] byte_rep(kn, mem, l, bs, ph2, i, f) by {
+        assert(byte_rep(kn, mem, l, bs, ph, i, f));
+        assert(word_of(ph, i) == word_of(ph2, i));
+    }
+}
+
+proof fn lemma_phase_of(kn: Known, mem: Mem, l: Lie, s: MState, id: nat)
+    requires mem_rep(kn, mem, l, s), seen(mem, l, id),
+    ensures mem.objs[id as int].addr % 8 == (l.at)(id)->Some_0 % 8,
+{
+    hide(housed);
+    hide(bytes_rep);
+    assert(obj_rep(kn, mem, l, mem.objs[id as int], (l.at)(id)->Some_0, s));
+}
+
+/// Every block begins at a multiple of 16.
+proof fn lemma_block_even(h: HeapV, n: u64, al: u64, a: u64)
+    requires live(h, cls_of(n, al), a), n >= 1, al >= 1,
+    ensures a % 8 == 0,
+{
+    let b = cls_of(n, al);
+    lemma_cls(n, al);
+    vstd::arithmetic::power2::lemma2_to64();
+    lemma_pow2_div(3, (b + 1) as nat);
+    lemma_blk_pos(b);
+    let (x, m) = (a as int, blk(b) as int);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(x, m);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(m, 8);
+    assert(x == 8 * ((m / 8) * (x / m))) by (nonlinear_arith) requires x == m * (x / m), m == 8 * (m / 8);
 }
 
 /// What the machine did to move block `p` of `n` bytes to `n2`: a new block, the old one's bytes, its frame up to `y`, and the old one back.
@@ -305,7 +352,7 @@ proof fn lemma_swap(mem: Mem, id: nat, x: nat, n: nat, al: nat, bs: Seq<AB>)
 proof fn lemma_old_bytes(kn: Known, mem: Mem, l: Lie, s: MState, u: MState, t: MState, v: MState, w: MState, id: nat, n2: u64, al: u64, a: u64, d: spec_fn(int) -> bool)
     requires
         mem_rep(kn, mem, l, s), l.heap, whole_objs(mem), clear(kn, mem, l, s, d), n2 >= 1, al >= 1, got_block(kn.recs, s, u, t, v, w, n2, al, a, d), seen(mem, l, id),
-    ensures bytes_rep(kn, mem, l, mem.objs[id as int].bytes, mem_rd(v.mem, (l.at)(id)->Some_0 as int)),
+    ensures bytes_rep(kn, mem, l, mem.objs[id as int].bytes, mem.objs[id as int].addr, mem_rd(v.mem, (l.at)(id)->Some_0 as int)),
 {
     hide(housed);
     hide(bytes_rep);
@@ -327,7 +374,7 @@ proof fn lemma_old_bytes(kn: Known, mem: Mem, l: Lie, s: MState, u: MState, t: M
         if v.mem[x] != t.mem[x] { assert(d(x as int)); }
     }
     assert(ptrs_kept(kn, mem, l, mem, l));
-    lemma_bytes_kept(kn, mem, l, mem, l, o.bytes, mem_rd(u.mem, b), mem_rd(v.mem, b));
+    lemma_bytes_kept(kn, mem, l, mem, l, o.bytes, o.addr, mem_rd(u.mem, b), mem_rd(v.mem, b));
 }
 
 /// A block given back is not the frame's.
@@ -419,7 +466,6 @@ pub proof fn thm_realloc(
         mem_rep(kn, mem, l, s), l.heap, whole_objs(mem), low(mem, l, top), top <= heap_base(), n2 >= 1, al == pow2(k), k <= 40, clear(kn, mem, l, s, d),
         moved_block(kn.recs, s, u, t, v, w, y, f, p, n, al, n2, a, d),
         is_block(mem, l, id), (l.at)(id) == Some(p as nat), (l.block)(id) == Some(p), mem.objs[id as int].size == n, mem.objs[id as int].align == al,
-        whole_ptrs(mem.objs[id as int].bytes, n2 as nat),
     ensures
         given(kn, mem, l, r.1, r.2, f, top, r.0, mem.objs.len(), a), clear(kn, r.1, r.2, f, d),
         forall|e: EEnv| block_of(e, mem, q, n as nat, al as nat) == Ok::<nat, Er>(id) && (#[trigger] e.heap)(ctmir::sem_eff::mshape(kill(mem, id)), n2 as nat, al as nat) == Some(r.0) ==>
@@ -434,14 +480,21 @@ pub proof fn thm_realloc(
     hide(heap_call);
     hide(bytes_rep);
     hide(ptr_rep);
-    hide(whole_ptrs);
     hide(view);
     let (o, m2) = (mem.objs[id as int], mem.objs.len());
     vstd::arithmetic::power2::lemma_pow2_pos(k);
     assert(seen(mem, l, id));
     lemma_old_bytes(kn, mem, l, s, u, t, v, w, id, n2, al, a, d);
     let bs = moved(o.bytes, n as nat, n2 as nat);
-    lemma_moved(kn, mem, l, o.bytes, n2 as nat, mem_rd(v.mem, p as int), mem_rd(w.mem, a as int));
+    lemma_moved(kn, mem, l, o.bytes, n2 as nat, o.addr, mem_rd(v.mem, p as int), mem_rd(w.mem, a as int));
+    assert(o.addr % 8 == a % 8) by {
+        lemma_phase_of(kn, mem, l, s, id);
+        lemma_block_live(kn, mem, l, s, id);
+        lemma_block_even(view(s, kn.recs), n, al, p);
+        lemma_given_end(kn, mem, l, s, u, t, v, w, n2, al, a, d);
+        lemma_block_even(view(t, kn.recs), n2, al, a);
+    }
+    lemma_phase(kn, mem, l, bs, o.addr, a as nat, mem_rd(w.mem, a as int));
     let x = lemma_made(kn, mem, l, s, u, t, v, w, top, n2, al, k, bs, a, d);
     let (mem1, l1) = (with_obj(mem, x, n2 as nat, al as nat, bs), lie_with(l, m2, a));
     lemma_clear_made(kn, mem, l, s, u, t, v, w, top, n2, al, k, x, bs, a, d);
@@ -482,7 +535,7 @@ proof fn lemma_clear_made(kn: Known, mem: Mem, l: Lie, s: MState, u: MState, t: 
     lemma_clear_new(kn, mem, l, u, t, n, al, x0, un, d);
     thm_aside(kn, m1, l2, t, v, d);
     assert(seen(m1, l2, id));
-    assert forall|i: int| 0 <= i < un.len() implies #[trigger] byte_rep(kn, m1, l2, un, i, mem_rd(w.mem, a as int)) by {}
+    assert forall|i: int| 0 <= i < un.len() implies #[trigger] byte_rep(kn, m1, l2, un, m1.objs[id as int].addr, i, mem_rd(w.mem, a as int)) by {}
     thm_fill(kn, m1, l2, v, w, id, un);
     let mem2 = with_obj(mem, x, n as nat, al as nat, bs);
     assert forall|j: nat| #[trigger] seen(mem2, l2, j) implies seen(m1, l2, j) && extent(mem2, l2, j) == extent(m1, l2, j) by {}
@@ -493,6 +546,17 @@ pub proof fn lemma_mir_refused(e: EEnv, mem: Mem, q: PV, n: nat, al: nat, n2: na
     requires block_of(e, mem, q, n, al) == Ok::<nat, Er>(id), n2 > 0, al > 0, (e.heap)(ctmir::sem_eff::mshape(kill(mem, id)), n2, al) is None,
     ensures realloc(e, mem, q, n, al, n2) == Ok::<(Mem, PV), Er>((refused(mem), word(0))),
 {
+}
+
+/// The allocator has the block.
+pub proof fn lemma_block_live(kn: Known, mem: Mem, l: Lie, s: MState, id: nat)
+    requires mem_rep(kn, mem, l, s), l.heap, is_block(mem, l, id),
+    ensures
+        mem.objs[id as int].size >= 1,
+        live(view(s, kn.recs), cls_of(mem.objs[id as int].size as u64, mem.objs[id as int].align as u64), (l.block)(id)->Some_0),
+{
+    hide(heap_ok);
+    hide(bytes_rep);
 }
 
 } // verus!

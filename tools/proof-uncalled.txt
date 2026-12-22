@@ -93,7 +93,6 @@ ctmir::lemma_kwrite_pun	parked 2026-12-08: uncalled when the gate came (carryove
 ctmir::lemma_may_be_complete	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctmir::lemma_may_be_exact	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctmir::thm_agrees_plain	the final statement of cl-x86-mir (docs/x86/mir.md §5): sem_eff agrees with sem, without the strict checks and without Unsup; a theorem for review, no caller by design
-ctmir::thm_keep	a returned call kept memory's shape; the simulation's call pieces (docs/x86/calls.md, E5) need it
 h3::lemma_bounded_refines	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 h3::lemma_chunks_mono	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 h3::lemma_h3_drain_live	QSG-R3 liveness theorem (at most 2*H3_MAX_PEER_STREAMS drain steps): a statement for review; pump_backlog's measure proof uses lemma_h3_drain_count per step
@@ -228,10 +227,21 @@ tls::theorem_hs_floor	rule 5 witness (CCF-R5): a message within the 4096 bytes R
 quic::lemma_crypto_floor	RFC 9000 §7.5's floor stated over held bytes, the 9a T7 statement mutants T7-M1 and T7-M8 target; lemma_crypto_floor_held (FLOOR-R3, called by on_crypto_frame_b) proves the floor itself and no longer goes through it
 quic::lemma_rx_kp_none	open work P4D-QSG: caller is P4D-QSG (receive_mid_kp with no key phase reduces to h3s_step_receive), delete the line when called
 quic::lemma_protect_kp_len	open work P4D-QSG: caller is P4D-QSG (transmit, the seal length equality), delete the line when called
-x86::thm_contract	a final statement (docs/x86/source.md §2): the machine code of a row meets the Verus contract of its function; no caller by design
+x86::lemma_laid_low	the relation on memory for the pieces of the simulation (docs/x86/calls.md, E2 to E4), called by the pieces that are not built yet
 x86::lemma_local_room	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
 x86::lemma_mir_block	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
+x86::thm_call	the relation on memory for the pieces of the simulation (docs/x86/calls.md, E2 to E4), called by the pieces that are not built yet
+x86::thm_contract	a final statement (docs/x86/source.md §2): the machine code of a row meets the Verus contract of its function; no caller by design
+x86::thm_first_laid	the relation on memory for the pieces of the simulation (docs/x86/calls.md, E2 to E4), called by the pieces that are not built yet
+x86::thm_frame	the relation on memory for the pieces of the simulation (docs/x86/calls.md, E2 to E4), called by the pieces that are not built yet
+x86::thm_laid	the relation on memory for the pieces of the simulation (docs/x86/calls.md, E2 to E4), called by the pieces that are not built yet
+x86::thm_live	the relation on memory for the pieces of the simulation (docs/x86/calls.md, E2 to E4), called by the pieces that are not built yet
+x86::thm_load	the relation on memory for the pieces of the simulation (docs/x86/calls.md, E2 to E4), called by the pieces that are not built yet
 x86::thm_mmap	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
+x86::thm_private	the relation on memory for the pieces of the simulation (docs/x86/calls.md, E2 to E4), called by the pieces that are not built yet
 x86::thm_realloc_run	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
+x86::thm_ret	the relation on memory for the pieces of the simulation (docs/x86/calls.md, E2 to E4), called by the pieces that are not built yet
+x86::thm_see	the relation on memory for the pieces of the simulation (docs/x86/calls.md, E2 to E4), called by the pieces that are not built yet
+x86::thm_store	the relation on memory for the pieces of the simulation (docs/x86/calls.md, E2 to E4), called by the pieces that are not built yet
 x86::thm_sys	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet
 x86::thm_zeroed_run	the leaf stage of the simulation (docs/x86/calls.md, E7), called by the pieces of ef_sim that are not built yet

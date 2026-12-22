@@ -231,6 +231,8 @@ proof fn lemma_bytes(img: Image, tab: ReTab, z: Fix, lay: Layout, stk: u64, v: M
     assert(mem_pre(f, v));
     let (m, w) = if f is Memcpy { lemma_cpy(y, v, f) } else { lemma_set(y, v) };
     let tr = if f is Memcpy { cpy_leak(y.at, v.gpr[4], a, q, n) } else { set_leak(y.at, v.gpr[4], a, n) };
+    assert(away(y)) by { reveal(inside); }
+    lemma_goesa_goes(y, v, w, tr, m);
     lemma_went(z, y, v, w, tr, m);
     assert forall|x: u64| v.mem.dom().contains(x) && (r - stk <= x < r + 8 || !v.wr.contains(x)) implies #[trigger] w.mem[x] == v.mem[x] by {
         if within(x as int, a, n) { lemma_block_not_own(v, hp, b, a, x as int); }
