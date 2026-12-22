@@ -275,8 +275,24 @@ impl<U> Elem for Option<Box<U>> {
     }
 }
 
-/// quic's ACK ranges (Gap, ACK Range Length).
+
+/// quic's ranges: packet numbers received, and an ACK frame's (Gap, ACK Range Length).
 impl SlotType for (u64, u64) {
+
+}
+
+/// A connection ID we issued, with its sequence number and its reset token.
+impl SlotType for (u64, [u8; 8], [u8; 16]) {
+
+}
+
+/// A connection ID we issued and its reset token.
+impl SlotType for ([u8; 8], [u8; 16]) {
+
+}
+
+/// A reset token.
+impl SlotType for [u8; 16] {
 
 }
 
@@ -470,6 +486,107 @@ impl<T: Elem> CapVec<T> {
         Some(r)
     }
 
+    /// `x` in at `i`, what was from `i` on one place up: a tick per slot written.
+    pub fn insert_b(&mut self, i: usize, x: T, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            i <= old(self)@.len() < old(self).cap(),
+            old(b).n() >= old(self)@.len() - i + 1,
+        ensures
+            final(self).wf(),
+            final(self).cap() == old(self).cap(),
+            final(self)@ == old(self)@.insert(i as int, x),
+            old(b).n() - final(b).n() == old(self)@.len() - i + 1,
+    {
+        let mut s = T::put(x);
+        let ghost o = self.buf@;
+        let n = self.len;
+        let mut j = i;
+        let ghost b0 = b.n();
+        while j <= n
+            invariant
+                i <= j <= n + 1,
+                n < self.buf@.len() <= usize::MAX,
+                self.buf@.len() == o.len(),
+                n == self.len,
+                b0 == old(b).n(),
+                b0 >= n - i + 1,
+                b0 - b.n() == j - i,
+                T::get(if j == i { s } else { self.buf@[i as int] }) == Some(x),
+                j > i ==> s == o[j - 1],
+                forall|k: int| 0 <= k < i || j <= k < o.len() ==> #[trigger] self.buf@[k] == o[k],
+                forall|k: int| i < k < j ==> #[trigger] self.buf@[k] == o[k - 1],
+            decreases n + 1 - j,
+        {
+            tick(Tracked(b), 1);
+            self.buf.set_and_swap(j, &mut s);
+            j = j + 1;
+        }
+        self.len = n + 1;
+        proof {
+            assert forall|k: int| 0 <= k < self.len implies #[trigger] T::get(self.buf@[k]) is Some by {
+                if k < i {
+                    assert(self.buf@[k] == o[k]);
+                } else if k > i {
+                    assert(self.buf@[k] == o[k - 1]);
+                }
+            }
+            assert(self@ =~= old(self)@.insert(i as int, x));
+        }
+    }
+
+    /// Element `i` out, what was above it one place down: a tick per slot written.
+    pub fn remove_b(&mut self, i: usize, Tracked(b): Tracked<&mut Budget>) -> (r: T)
+        requires
+            old(self).wf(),
+            i < old(self)@.len(),
+            old(b).n() >= old(self)@.len() - i,
+        ensures
+            final(self).wf(),
+            final(self).cap() == old(self).cap(),
+            r == old(self)@[i as int],
+            final(self)@ == old(self)@.remove(i as int),
+            old(b).n() - final(b).n() == old(self)@.len() - i,
+    {
+        let mut s = T::blank();
+        let ghost o = self.buf@;
+        let n = self.len;
+        let mut j = n;
+        let ghost b0 = b.n();
+        while j > i
+            invariant
+                i <= j <= n,
+                i < n,
+                n <= self.buf@.len(),
+                self.buf@.len() == o.len(),
+                n == self.len,
+                b0 == old(b).n(),
+                b0 >= n - i,
+                b0 - b.n() == n - j,
+                T::vacant(if j == n { s } else { self.buf@[n - 1] }),
+                j < n ==> s == o[j as int],
+                forall|k: int| 0 <= k < j || n <= k < o.len() ==> #[trigger] self.buf@[k] == o[k],
+                forall|k: int| j <= k < n - 1 ==> #[trigger] self.buf@[k] == o[k + 1],
+            decreases j - i,
+        {
+            tick(Tracked(b), 1);
+            j = j - 1;
+            self.buf.set_and_swap(j, &mut s);
+        }
+        self.len = n - 1;
+        proof {
+            assert forall|k: int| 0 <= k < self.len implies #[trigger] T::get(self.buf@[k]) is Some by {
+                if k < i {
+                    assert(self.buf@[k] == o[k]);
+                } else {
+                    assert(self.buf@[k] == o[k + 1]);
+                }
+            }
+            assert(self@ =~= old(self)@.remove(i as int));
+        }
+        T::take(&mut s)
+    }
+
     pub fn index(&self, i: usize) -> (r: &T)
         requires
             self.wf(),
@@ -485,6 +602,26 @@ impl<T: Elem> CapVec<T> {
             r == self@.len(),
     {
         self.len
+    }
+}
+
+impl<T: SlotType> CapVec<T> {
+    /// Element `i`, to change in place.
+    pub fn at_mut(&mut self, i: usize) -> (r: &mut T)
+        requires
+            old(self).wf(),
+            i < old(self)@.len(),
+        ensures
+            *r == old(self)@[i as int],
+            final(self).wf(),
+            final(self).cap() == old(self).cap(),
+            final(self)@ == old(self)@.update(i as int, *final(r)),
+    {
+        assert(T::get(self.buf@[i as int]) is Some);
+        match &mut self.buf[i].0 {
+            Some(x) => x,
+            None => vstd::pervasive::unreached(),
+        }
     }
 }
 

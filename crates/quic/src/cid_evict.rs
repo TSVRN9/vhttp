@@ -10,6 +10,7 @@ use vstd::prelude::*;
 use wire::varint::*;
 
 use byteq::budget::{tick, Budget};
+use byteq::capvec::CapVec;
 
 use crate::cid::index_of_u64;
 use crate::smallq::SmallQ;
@@ -24,7 +25,7 @@ pub const EVICT_GONE_CAP: usize = 16;
 
 /// The most the evicted paths' CIDs hold: the ranges of retired sequence numbers, and the retirements owed and sent.
 pub open spec fn evict_mem() -> nat {
-    16 * (EVICT_GONE_CAP as nat) + (crate::mem::U64_SLOT_BYTES as nat) * (EVICT_RETIRE_CAP as nat + 1) + 8 * (EVICT_RETIRE_CAP as nat)
+    24 * (EVICT_GONE_CAP as nat) + (crate::mem::U64_SLOT_BYTES as nat) * (EVICT_RETIRE_CAP as nat + 1) + 8 * (EVICT_RETIRE_CAP as nat)
 }
 
 /// `s` is in one of the ranges `v` (each `[a, b)`).
@@ -39,13 +40,15 @@ spec fn joined(out: Seq<(u64, u64)>, a: u64, b: u64, x: u64) -> bool {
 
 /// Each list is allocated once at its cap (`retire` and `prune` rebuild `gone` at its cap), so none grows.
 pub struct EvictedCids {
-    gone: Vec<(u64, u64)>,
+    gone: CapVec<(u64, u64)>,
     pending: SmallQ<u64>,
-    unacked: Vec<u64>,
+    unacked: CapVec<u64>,
 }
 
 impl EvictedCids {
     pub closed spec fn wf(&self) -> bool {
+        &&& self.gone.wf() && self.gone.cap() == EVICT_GONE_CAP
+        &&& self.unacked.wf() && self.unacked.cap() == EVICT_RETIRE_CAP
         &&& self.pending.wf()
         &&& self.pending.cap_spec() == EVICT_RETIRE_CAP + 1
         &&& self.pending@.len() + self.unacked@.len() <= EVICT_RETIRE_CAP
@@ -78,10 +81,10 @@ impl EvictedCids {
         self.owed() < EVICT_RETIRE_CAP && self.gone@.len() < EVICT_GONE_CAP
     }
 
-    /// The heap bytes held, a term per buffer (no `..`): the ring at its capacity, and the two lists as reserved (`new`).
+    /// The heap bytes held, a term per buffer (no `..`): each at its capacity.
     pub closed spec fn heap_bytes(&self) -> nat {
-        let EvictedCids { gone: _gone, pending, unacked: _unacked } = *self;
-        16 * (EVICT_GONE_CAP as nat) + (crate::mem::U64_SLOT_BYTES as nat) * pending.cap_spec() + 8 * (EVICT_RETIRE_CAP as nat)
+        let EvictedCids { gone, pending, unacked } = *self;
+        24 * gone.cap() + (crate::mem::U64_SLOT_BYTES as nat) * pending.cap_spec() + 8 * unacked.cap()
     }
 
     pub proof fn lemma_wf(&self)
@@ -118,9 +121,9 @@ impl EvictedCids {
             forall|s: u64| !#[trigger] r.gone_spec(s),
     {
         EvictedCids {
-            gone: Vec::with_capacity(EVICT_GONE_CAP),
+            gone: CapVec::new(EVICT_GONE_CAP),
             pending: SmallQ::new(EVICT_RETIRE_CAP + 1),
-            unacked: Vec::with_capacity(EVICT_RETIRE_CAP),
+            unacked: CapVec::new(EVICT_RETIRE_CAP),
         }
     }
 
@@ -144,6 +147,7 @@ impl EvictedCids {
         let mut i: usize = 0;
         while i < self.gone.len()
             invariant
+                self.gone.wf(),
                 self.gone@.len() <= EVICT_GONE_CAP,
                 old(bud).n() >= EVICT_GONE_CAP as nat,
                 old(bud).n() - bud.n() == i,
@@ -152,7 +156,7 @@ impl EvictedCids {
             decreases self.gone@.len() - i,
         {
             tick(Tracked(bud), 1);
-            if self.gone[i].0 <= s && s < self.gone[i].1 {
+            if self.gone.index(i).0 <= s && s < self.gone.index(i).1 {
                 assert(self.gone@[i as int].0 <= s);
                 return true;
             }
@@ -177,8 +181,8 @@ impl EvictedCids {
             forall|x: u64| #[trigger] final(self).gone_spec(x) == (old(self).gone_spec(x) || x == s),
     {
         let ghost g0 = self.gone@;
-        tick(Tracked(bud), EVICT_GONE_CAP as u64 + 3);
-        let mut out: Vec<(u64, u64)> = Vec::with_capacity(EVICT_GONE_CAP);
+        tick(Tracked(bud), EVICT_GONE_CAP as u64 + 2);
+        let mut out: CapVec<(u64, u64)> = CapVec::with_slots_b(EVICT_GONE_CAP, Tracked(bud));
         let mut a = s;
         let mut b = s + 1;
         let mut i: usize = 0;
@@ -188,13 +192,15 @@ impl EvictedCids {
                 g0 == self.gone@,
                 self.wf(),
                 i <= g0.len(),
+                out.wf(),
+                out.cap() == EVICT_GONE_CAP,
                 out@.len() <= i,
                 a <= s < b <= VARINT_MAX + 1,
                 forall|j: int| 0 <= j < out@.len() ==> (#[trigger] out@[j]).0 < out@[j].1 <= VARINT_MAX + 1,
                 forall|x: u64| #[trigger] joined(out@, a, b, x) == (in_ranges(g0.take(i as int), x) || x == s),
             decreases g0.len() - i,
         {
-            let r = self.gone[i];
+            let r = *self.gone.index(i);
             let ghost (o0, a0, b0) = (out@, a, b);
             if r.1 == s {
                 if r.0 < a {
@@ -251,8 +257,8 @@ impl EvictedCids {
             forall|x: u64| x >= rpt ==> #[trigger] final(self).gone_spec(x) == old(self).gone_spec(x),
     {
         let ghost g0 = self.gone@;
-        tick(Tracked(bud), EVICT_GONE_CAP as u64 + 3);
-        let mut out: Vec<(u64, u64)> = Vec::with_capacity(EVICT_GONE_CAP);
+        tick(Tracked(bud), EVICT_GONE_CAP as u64 + 2);
+        let mut out: CapVec<(u64, u64)> = CapVec::with_slots_b(EVICT_GONE_CAP, Tracked(bud));
         let mut i: usize = 0;
         while i < self.gone.len()
             invariant
@@ -260,12 +266,14 @@ impl EvictedCids {
                 g0 == self.gone@,
                 self.wf(),
                 i <= g0.len(),
+                out.wf(),
+                out.cap() == EVICT_GONE_CAP,
                 out@.len() <= i,
                 forall|j: int| 0 <= j < out@.len() ==> (#[trigger] out@[j]).0 < out@[j].1 <= VARINT_MAX + 1,
                 forall|x: u64| x >= rpt ==> #[trigger] in_ranges(out@, x) == in_ranges(g0.take(i as int), x),
             decreases g0.len() - i,
         {
-            let r = self.gone[i];
+            let r = *self.gone.index(i);
             proof {
                 lemma_push(g0.take(i as int), r);
                 assert(g0.take(i + 1) =~= g0.take(i as int).push(r));
@@ -331,8 +339,8 @@ impl EvictedCids {
     {
         if let Some(i) = index_of_u64(&self.unacked, s, Tracked(bud)) {
             let ghost u0 = self.unacked@;
-            tick(Tracked(bud), EVICT_RETIRE_CAP as u64 + 1);
-            self.unacked.remove(i);
+            tick(Tracked(bud), 1);
+            let _ = self.unacked.remove_b(i, Tracked(bud));
             if again {
                 self.pending.push(s);
             }
@@ -346,9 +354,9 @@ impl EvictedCids {
     }
 }
 
-/// `retire`'s bound: the ranges scanned and rebuilt, the new list made, the old one freed, and the ring's push.
+/// `retire`'s bound: the ranges scanned, the new list made and filled, the old one freed, and the ring's push.
 pub open spec fn c_retire() -> nat {
-    EVICT_GONE_CAP as nat + 3
+    2 * EVICT_GONE_CAP as nat + 3
 }
 
 /// `EvictedCids::settle`'s bound: the sent list's scan and shift, and a push on the owed list.
@@ -378,3 +386,6 @@ proof fn lemma_push(v: Seq<(u64, u64)>, r: (u64, u64))
 }
 
 } // verus!
+
+// `evict_mem`'s slot of a range.
+const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<(u64, u64)>>() <= 24);

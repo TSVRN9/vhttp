@@ -357,23 +357,28 @@ fn retire_backlog() {
     assert!(p.retire_capacity() <= 33);
 }
 
+fn tokens(p: &PeerCids) -> Vec<[u8; 16]> {
+    let v = p.used_tokens();
+    (0..v.len()).map(|i| *v.index(i)).collect()
+}
+
 #[test]
 fn reset_token_used_only() {
     let mut p = peer();
     assert_eq!(N(&mut p, 1, 0, &A, T(1)), Ok(()));
     assert!(!p.matches_reset(&T(1)));
-    assert_eq!(p.used_tokens(), Vec::<[u8; 16]>::new());
+    assert_eq!(p.used_tokens().len(), 0);
     assert!(p.has_unused());
     assert_eq!(N(&mut p, 2, 1, &B, T(2)), Ok(()));
     assert_eq!(p.current(Tracked::assume_new()), &A);
     assert!(p.matches_reset(&T(1)));
     assert!(!p.matches_reset(&T(2)));
     assert!(!p.matches_reset(&[0; 16]));
-    assert_eq!(p.used_tokens(), vec![T(1)]);
+    assert_eq!(tokens(&p), vec![T(1)]);
     assert_eq!(p.use_next(Tracked::assume_new()), Some(B.to_vec()));
     assert!(p.matches_reset(&T(2)));
     assert!(!p.has_unused());
-    let mut u = p.used_tokens();
+    let mut u = tokens(&p);
     u.sort();
     assert_eq!(u, vec![T(1), T(2)]);
 }

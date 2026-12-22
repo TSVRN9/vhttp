@@ -887,6 +887,7 @@ impl Connection {
     /// Entry `i` of the path table.
     pub(super) fn path_at(&self, i: usize) -> (q: PathId)
         requires
+            self.paths.wf(),
             i < self.paths.ids().len(),
         ensures
             q == self.paths.ids()[i as int],

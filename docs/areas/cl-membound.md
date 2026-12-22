@@ -9,7 +9,7 @@ connections, each at most 13,774,848 (13.14 MiB), and slots and tables together 
 follows from the containers' caps: `H3Conn::lemma_mem`, `Connection::lemma_mem`, `lemma_streams_mem_cap` and
 `lemma_h3s_mem_parts` sum them upwards.
 
-Not yet tied to a capacity in that number: quic's small lists that grow by pushes (`mem-pushed-len`, `docs/carryovers.tsv`, open).
+Not yet tied to a proved capacity in that number: the buffers made by `Vec::with_capacity` (`mem-with-cap`, `docs/carryovers.tsv`, open).
 
 Outside the number: memory allocated and freed inside one turn.
 

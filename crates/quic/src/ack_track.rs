@@ -17,6 +17,9 @@ verus! {
 // RFC 9000 §13.2.3's "minimum packet number that increases as ranges are discarded" (proved at the MUST below).
 pub const MAX_ACK_RANGES: usize = 32;
 
+/// The range list's slots: one past the most it keeps.
+pub const RANGE_SLOTS: usize = MAX_ACK_RANGES + 1;
+
 /// The longest ACK frame `build_ack` can produce: type, Largest Acknowledged, ACK Delay and
 /// First ACK Range (at most 8 bytes each but the type), a one-byte range count, and
 /// `MAX_ACK_RANGES - 1` pairs of 8-byte varints. `max_len` this large always gets every range.
@@ -136,7 +139,8 @@ pub open spec fn ack_delay_field(now: u64, received: u64, exp: u64) -> u64 {
 /// Received packet numbers in one packet number space.
 pub struct RecvPns {
     kind: PacketKind,
-    ranges: Vec<(u64, u64)>,
+    /// Made once, with room for the range `add_range` puts in before it drops the lowest.
+    ranges: CapVec<(u64, u64)>,
     /// Every packet number below this is refused.
     floor: u64,
     largest: Option<u64>,
@@ -201,6 +205,7 @@ impl RecvPns {
     }
 
     pub closed spec fn wf(&self) -> bool {
+        &&& self.ranges.wf() && self.ranges.cap() == RANGE_SLOTS
         &&& ranges_wf(self.ranges@, self.floor, self.seen@)
         &&& match self.largest {
             Some(l) => {
@@ -318,6 +323,11 @@ impl RecvPns {
         lemma_full_ack_fits(self.ranges@, k, delay);
     }
 
+    /// The list's slots, all of them made with it (T7).
+    pub closed spec fn range_slots(&self) -> nat {
+        self.ranges.cap()
+    }
+
     /// Ranges remembered.
     pub closed spec fn range_count(&self) -> nat {
         self.ranges@.len()
@@ -347,6 +357,7 @@ impl RecvPns {
         requires
             self.wf(),
         ensures
+            self.range_slots() == RANGE_SLOTS,
             self.range_count() <= MAX_ACK_RANGES,
             (self.range_count() > 0) == (self.largest_spec() is Some),
             self.largest_spec() matches Some(l) ==> self.seen().contains(l) && forall|p: u64| #[trigger]
@@ -394,6 +405,7 @@ impl RecvPns {
         requires
             self.wf(),
         ensures
+            self.ranges.wf(),
             ranges_wf(self.ranges@, self.floor, self.seen@),
             self.ranges@.len() > 0 ==> self.largest == Some(self.ranges@[0].1),
             self.ranges@.len() == 0 ==> self.largest is None,
@@ -418,7 +430,7 @@ impl RecvPns {
     {
         RecvPns {
             kind,
-            ranges: Vec::new(),
+            ranges: CapVec::new(RANGE_SLOTS),
             floor: 0,
             largest: None,
             largest_time: 0,
@@ -435,12 +447,11 @@ impl RecvPns {
     }
 
     /// `new(kind)` for a discarded space, its history (`received_pns`) kept. Constant cost (rule 7): the one value dropped is
-    /// the range list, a `Vec` of at most `MAX_ACK_RANGES` `Copy` pairs (`wf`), freed in one deallocation.
+    /// the range list, `RANGE_SLOTS` pairs, and its successor has as many.
     pub fn restart(&mut self, kind: PacketKind)
         requires
             old(self).wf(),
         ensures
-            // The cost: the list freed holds at most `MAX_ACK_RANGES` pairs.
             old(self).range_count() <= MAX_ACK_RANGES,
             final(self).wf(),
             final(self).kind_spec() == kind,
@@ -481,6 +492,7 @@ impl RecvPns {
         let ghost b0 = bud.n();
         while i < self.ranges.len()
             invariant
+                self.ranges.wf(),
                 self.ranges@.len() <= MAX_ACK_RANGES,
                 b0 >= c_rp_dup(),
                 b0 == old(bud).n(),
@@ -492,7 +504,7 @@ impl RecvPns {
             decreases self.ranges@.len() - i,
         {
             tick(Tracked(bud), 1);
-            let (lo, hi) = self.ranges[i];
+            let (lo, hi) = *self.ranges.index(i);
             if lo <= pn && pn <= hi {
                 assert(self.ranges@[i as int].0 <= pn <= self.ranges@[i as int].1);
                 return true;
@@ -501,7 +513,7 @@ impl RecvPns {
         }
         let n = self.ranges.len();
         if n == MAX_ACK_RANGES {
-            let (lo, hi) = self.ranges[n - 1];
+            let (lo, hi) = *self.ranges.index(n - 1);
             if pn < lo {
                 return true;
             }
@@ -663,7 +675,7 @@ impl RecvPns {
         }
         let n = self.ranges.len();
         let blocked = n == MAX_ACK_RANGES && match self.unacked_low {
-            Some(u) => self.ranges[n - 1].1 >= u,
+            Some(u) => self.ranges.index(n - 1).1 >= u,
             None => false,
         };
         match self.first_unacked_time {
@@ -771,7 +783,7 @@ impl RecvPns {
         if n == 0 {
             return None;
         }
-        let (lo0, hi0) = self.ranges[0];
+        let (lo0, hi0) = *self.ranges.index(0);
         let delay = self.ack_delay(now, ack_delay_exponent);
         let first = hi0 - lo0;
         let ghost r = self.ranges@;
@@ -797,6 +809,7 @@ impl RecvPns {
                 1 <= i <= n,
                 n == r.len(),
                 r == self.ranges@,
+                self.ranges.wf(),
                 n <= MAX_ACK_RANGES,
                 ranges_ok(r),
                 delay <= VARINT_MAX,
@@ -923,8 +936,9 @@ impl RecvPns {
 //# The value of the Gap field establishes the largest packet number
 //# value for the subsequent ACK Range using the following formula:
 /// The (Gap, ACK Range Length) pair describing range `i`, below range `i - 1`.
-fn ack_pair(v: &Vec<(u64, u64)>, i: usize) -> (g: (u64, u64))
+fn ack_pair(v: &CapVec<(u64, u64)>, i: usize) -> (g: (u64, u64))
     requires
+        v.wf(),
         ranges_ok(v@),
         0 < i < v@.len(),
     ensures
@@ -934,8 +948,8 @@ fn ack_pair(v: &Vec<(u64, u64)>, i: usize) -> (g: (u64, u64))
     proof {
         lemma_pair_at(v@, i - 1);
     }
-    let (plo, _) = v[i - 1];
-    let (lo, hi) = v[i];
+    let (plo, _) = *v.index(i - 1);
+    let (lo, hi) = *v.index(i);
     assert(v@[i as int].1 + 1 < v@[i - 1].0);
     (plo - hi - 2, hi - lo)
 }
@@ -944,7 +958,7 @@ fn ack_pair(v: &Vec<(u64, u64)>, i: usize) -> (g: (u64, u64))
 /// floor above it. `unrep` (the unreported packet numbers, `pn` possibly among them) stays
 /// inside the ranges: the caller refuses any `pn` that would force out a range holding one.
 fn add_range(
-    v: &mut Vec<(u64, u64)>,
+    v: &mut CapVec<(u64, u64)>,
     floor: &mut u64,
     pn: u64,
     Ghost(seen): Ghost<Set<u64>>,
@@ -953,6 +967,8 @@ fn add_range(
 )
     requires
         old(bud).n() >= c_rp_add(),
+        old(v).wf(),
+        old(v).cap() == RANGE_SLOTS,
         ranges_wf(old(v)@, *old(floor), seen),
         !(pn < *old(floor) || in_ranges(old(v)@, pn)),
         pn <= PN_MAX,
@@ -961,6 +977,8 @@ fn add_range(
             #[trigger] unrep.contains(p) && p != pn ==> p > old(v)@.last().1,
     ensures
         old(bud).n() - final(bud).n() <= c_rp_add(),
+        final(v).wf(),
+        final(v).cap() == RANGE_SLOTS,
         ranges_wf(final(v)@, *final(floor), seen.insert(pn)),
         final(v)@.len() > 0,
         final(v)@[0].1 == if old(v)@.len() > 0 && old(v)@[0].1 > pn {
@@ -1009,13 +1027,17 @@ fn add_range(
 }
 
 /// Adds `pn` to the ranges in place: extend a neighbour, bridge two, or insert a new one.
-fn insert_pn(v: &mut Vec<(u64, u64)>, pn: u64, Ghost(m): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>)
+fn insert_pn(v: &mut CapVec<(u64, u64)>, pn: u64, Ghost(m): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>)
     requires
+        old(v).wf(),
+        old(v).cap() == RANGE_SLOTS,
         insert_pre(old(v)@, pn, m),
         old(v)@.len() <= MAX_ACK_RANGES,
         old(bud).n() >= c_rp_add(),
     ensures
         old(bud).n() - final(bud).n() <= c_rp_add(),
+        final(v).wf(),
+        final(v).cap() == RANGE_SLOTS,
         insert_post(old(v)@, final(v)@, pn, m),
 {
     hide(insert_pre);
@@ -1024,8 +1046,10 @@ fn insert_pn(v: &mut Vec<(u64, u64)>, pn: u64, Ghost(m): Ghost<u64>, Tracked(bud
     let n = v.len();
     let mut i: usize = 0;
     let ghost b0 = bud.n();
-    while i < n && v[i].1 > pn
+    while i < n && v.index(i).1 > pn
         invariant
+            v.wf(),
+            v.cap() == RANGE_SLOTS,
             n == v@.len(),
             n <= MAX_ACK_RANGES,
             b0 >= c_rp_add(),
@@ -1041,32 +1065,30 @@ fn insert_pn(v: &mut Vec<(u64, u64)>, pn: u64, Ghost(m): Ghost<u64>, Tracked(bud
     proof {
         lemma_position(r, i as int, pn, m);
     }
-    // The pairs from `i` on, which `remove` and `insert` shift by one.
-    tick(Tracked(bud), (n - i) as u64 + 1);
-    let above = i > 0 && v[i - 1].0 - 1 == pn;
-    let below = i < n && pn > 0 && v[i].1 == pn - 1;
+    let above = i > 0 && v.index(i - 1).0 - 1 == pn;
+    let below = i < n && pn > 0 && v.index(i).1 == pn - 1;
     if above && below {
-        let lo = v[i].0;
-        let hi = v[i - 1].1;
+        let lo = v.index(i).0;
+        let hi = v.index(i - 1).1;
         v.set(i - 1, (lo, hi));
-        v.remove(i);
+        let _ = v.remove_b(i, Tracked(bud));
         proof {
             lemma_merge(r, i as int, pn, m);
         }
     } else if above {
-        let hi = v[i - 1].1;
+        let hi = v.index(i - 1).1;
         v.set(i - 1, (pn, hi));
         proof {
             lemma_extend_down(r, i as int, pn, m);
         }
     } else if below {
-        let lo = v[i].0;
+        let lo = v.index(i).0;
         v.set(i, (lo, pn));
         proof {
             lemma_extend_up(r, i as int, pn, m);
         }
     } else {
-        v.insert(i, (pn, pn));
+        v.insert_b(i, (pn, pn), Tracked(bud));
         proof {
             lemma_new_range(r, i as int, pn, m);
         }

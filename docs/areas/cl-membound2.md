@@ -5,7 +5,8 @@ Follows docs/areas/cl-membound.md, which says what one connection's cap is made 
 | # | What | Rows | State |
 |---|---|---|---|
 | 0 | Every buffer in a memory sum is made once at its proved size; no growth factor | mem-exact-flag | done |
-| 0b | The same for quic's small lists, charged at their length while they grow by pushes | mem-pushed-len | next |
+| 0b | The same for quic's small lists, charged at their length while they grow by pushes | mem-pushed-len | done |
+| 0c | The buffers made by `Vec::with_capacity`, whose capacity std bounds from below only | mem-with-cap | open |
 | 1 | What a turn, and start-up, hold at their peak: the statement, the list of allocation sites, then a byte bound per function, composed upwards | | not started |
 | 2 | No address, and nothing not yet validated, holds more than its share | bind-maxconns | not started |
 | 3 | Tables that grow on a gated packet only; a smaller number a connection without narrowing a contract | cat-C10 | not started |

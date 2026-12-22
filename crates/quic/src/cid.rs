@@ -13,6 +13,7 @@ use crate::codes::*;
 use crate::frame::*;
 use crate::smallq::SmallQ;
 use byteq::budget::{tick, Budget};
+use byteq::capvec::CapVec;
 
 verus! {
 
@@ -56,6 +57,9 @@ pub const ISSUE_CAP_LIFETIME: usize = 16;
 
 /// The highest local `active_connection_id_limit` that `local_tp_ok` allows.
 pub const PEER_CID_CAP: u64 = 8;
+
+/// The RETIRE_CONNECTION_IDs sent and not yet acknowledged: the list's slots.
+pub const RETIRE_SLOTS: usize = 2 * PEER_CID_CAP as usize;
 
 // =============================================================================
 // Costs: one unit a table entry read, compared or moved, whatever its fixed size (a CID is at most 20 bytes, a token 16).
@@ -151,11 +155,11 @@ pub proof fn lemma_allowed_retire_cid_err_rejects(max_sent: u64, active: Seq<Loc
 {
 }
 
-/// T7: a local CID entry (`LocalEntry`), an issued-CID record (CID and reset token), and a slot of the peer CIDs' ring
+/// T7: a slot of the local CIDs (`LocalEntry`), of the issued CIDs (CID and reset token), and of the peer CIDs' ring
 /// (`Option<PeerEntry>`), its CID's buffer not included (rustc checks each, at the end of this file).
-pub const LOCAL_ENTRY_BYTES: usize = 32;
+pub const LOCAL_ENTRY_BYTES: usize = 40;
 
-pub const EVER_ENTRY_BYTES: usize = 24;
+pub const EVER_ENTRY_BYTES: usize = 25;
 
 pub const PEER_ENTRY_BYTES: usize = 56;
 
@@ -176,9 +180,9 @@ pub open spec fn peer_cids_mem() -> nat {
 #[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub struct LocalCids {
     /// Issued and not retired by the peer, ascending sequence number.
-    active: Vec<LocalEntry>,
+    active: CapVec<LocalEntry>,
     /// Every (CID, token) ever issued, indexed by sequence number.
-    ever: Vec<([u8; 8], [u8; 16])>,
+    ever: CapVec<([u8; 8], [u8; 16])>,
     next_seq: u64,
     /// The highest sequence number sent to the peer (seq 0 travels in the handshake).
     max_sent: u64,
@@ -197,10 +201,10 @@ impl LocalCids {
         + pending.drop_work()
     }
 
-    /// T7: the heap bytes held, a term per buffer (no `..`): the two lists, and the ring at its capacity.
+    /// T7: the heap bytes held, a term per buffer (no `..`), each at its capacity.
     pub closed spec fn heap_bytes(&self) -> nat {
         let LocalCids { active, ever, next_seq: _, max_sent: _, pending } = *self;
-        (LOCAL_ENTRY_BYTES as nat) * active@.len() + (EVER_ENTRY_BYTES as nat) * ever@.len() + (
+        (LOCAL_ENTRY_BYTES as nat) * active.cap() + (EVER_ENTRY_BYTES as nat) * ever.cap() + (
         crate::mem::U64_SLOT_BYTES as nat) * pending.cap_spec()
     }
 
@@ -222,6 +226,8 @@ impl LocalCids {
     }
 
     pub closed spec fn wf(&self) -> bool {
+        &&& self.active.wf() && self.active.cap() == ISSUE_CAP_ACTIVE
+        &&& self.ever.wf() && self.ever.cap() == ISSUE_CAP_LIFETIME
         &&& self.ever@.len() <= ISSUE_CAP_LIFETIME
         &&& self.next_seq == self.ever@.len()
         &&& self.max_sent < self.next_seq
@@ -318,9 +324,9 @@ impl LocalCids {
             r.max_sent_spec() == 0,
             r.pending_spec().len() == 0,
     {
-        let mut active = Vec::new();
+        let mut active: CapVec<LocalEntry> = CapVec::new(ISSUE_CAP_ACTIVE as usize);
         active.push((0u64, cid0, token0));
-        let mut ever = Vec::new();
+        let mut ever: CapVec<([u8; 8], [u8; 16])> = CapVec::new(ISSUE_CAP_LIFETIME);
         ever.push((cid0, token0));
         let r = LocalCids { active, ever, next_seq: 1, max_sent: 0, pending: SmallQ::new(ISSUE_CAP_LIFETIME + 1) };
         assert(r.active@ =~= seq![(0u64, cid0, token0)]);
@@ -331,6 +337,7 @@ impl LocalCids {
     /// Whether `cid` or `token` was ever issued.
     fn ever_has(&self, cid: &[u8; 8], token: &[u8; 16], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
+            self.ever.wf(),
             old(bud).n() >= self.ever@.len(),
         ensures
             old(bud).n() - final(bud).n() <= self.ever@.len(),
@@ -339,6 +346,7 @@ impl LocalCids {
         let mut i: usize = 0;
         while i < self.ever.len()
             invariant
+                self.ever.wf(),
                 i <= self.ever@.len(),
                 forall|j: int|
                     0 <= j < i ==> (#[trigger] self.ever@[j]).0@ != cid@ && self.ever@[j].1@
@@ -348,7 +356,7 @@ impl LocalCids {
             decreases self.ever@.len() - i,
         {
             tick(Tracked(bud), 1);
-            let e = self.ever[i];
+            let e = *self.ever.index(i);
             if eq_bytes(e.0.as_slice(), cid.as_slice()) || eq_bytes(
                 e.1.as_slice(),
                 token.as_slice(),
@@ -364,6 +372,7 @@ impl LocalCids {
     /// The index of the active entry with sequence number `s`.
     fn find_seq(&self, s: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<usize>)
         requires
+            self.active.wf(),
             old(bud).n() >= self.active@.len(),
         ensures
             old(bud).n() - final(bud).n() <= self.active@.len(),
@@ -373,6 +382,7 @@ impl LocalCids {
         let mut i: usize = 0;
         while i < self.active.len()
             invariant
+                self.active.wf(),
                 i <= self.active@.len(),
                 forall|j: int| 0 <= j < i ==> (#[trigger] self.active@[j]).0 != s,
                 old(bud).n() >= self.active@.len(),
@@ -380,7 +390,7 @@ impl LocalCids {
             decreases self.active@.len() - i,
         {
             tick(Tracked(bud), 1);
-            if self.active[i].0 == s {
+            if self.active.index(i).0 == s {
                 return Some(i);
             }
             i += 1;
@@ -391,6 +401,7 @@ impl LocalCids {
     /// The index of the active entry with CID `cid`.
     fn find_cid(&self, cid: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<usize>)
         requires
+            self.active.wf(),
             old(bud).n() >= self.active@.len(),
         ensures
             old(bud).n() - final(bud).n() <= self.active@.len(),
@@ -400,6 +411,7 @@ impl LocalCids {
         let mut i: usize = 0;
         while i < self.active.len()
             invariant
+                self.active.wf(),
                 i <= self.active@.len(),
                 forall|j: int| 0 <= j < i ==> (#[trigger] self.active@[j]).1@ != cid@,
                 old(bud).n() >= self.active@.len(),
@@ -407,7 +419,7 @@ impl LocalCids {
             decreases self.active@.len() - i,
         {
             tick(Tracked(bud), 1);
-            if eq_bytes(self.active[i].1.as_slice(), cid) {
+            if eq_bytes(self.active.index(i).1.as_slice(), cid) {
                 return Some(i);
             }
             i += 1;
@@ -581,7 +593,7 @@ impl LocalCids {
         let s = *self.pending.get(0);
         match self.find_seq(s, Tracked(bud)) {
             Some(i) => {
-                let e = self.active[i];
+                let e = *self.active.index(i);
                 assert(e.0 < ISSUE_CAP_LIFETIME);
                 assert(e.1@.len() == 8 && e.2@.len() == 16);
                 assert(self.active_spec()[i as int].0 == self.pending_spec()[0]);
@@ -777,7 +789,7 @@ impl LocalCids {
                 return Ok(None);
             },
         };
-        if eq_bytes(self.active[i].1.as_slice(), packet_dcid) {
+        if eq_bytes(self.active.index(i).1.as_slice(), packet_dcid) {
             assert(self.active_spec()[i as int].0 == seq);
             return Err(PROTOCOL_VIOLATION);
         }
@@ -794,9 +806,7 @@ impl LocalCids {
         }
         let ghost a0 = self.active@;
         let ghost p0 = self.pending@;
-        // The removed entry, and those after it, which `remove` shifts by one.
-        tick(Tracked(bud), (self.active.len() - i) as u64);
-        let e = self.active.remove(i);
+        let e = self.active.remove_b(i, Tracked(bud));
         proof {
             lemma_remove_ascending(a0, i as int);
             assert forall|j: int| 0 <= j < p0.len() implies (#[trigger] p0[j]) == seq
@@ -838,8 +848,8 @@ impl LocalCids {
             old(bud).n() - final(bud).n() <= 2 * old(self).pending@.len(),
             final(self).pending.wf(),
             final(self).pending.cap_spec() == ISSUE_CAP_LIFETIME + 1,
-            final(self).active@ == old(self).active@,
-            final(self).ever@ == old(self).ever@,
+            final(self).active == old(self).active,
+            final(self).ever == old(self).ever,
             final(self).next_seq == old(self).next_seq,
             final(self).max_sent == old(self).max_sent,
             final(self).pending@.no_duplicates(),
@@ -936,7 +946,7 @@ impl LocalCids {
         match self.find_cid(cid, Tracked(bud)) {
             Some(i) => {
                 assert(self.active_spec()[i as int].1@ == cid@);
-                Some(self.active[i].0)
+                Some(self.active.index(i).0)
             },
             None => None,
         }
@@ -1210,7 +1220,7 @@ pub struct PeerCids {
     largest_rpt: u64,
     /// RETIRE_CONNECTION_ID frames owed, and sent but not yet acknowledged.
     retire_pending: SmallQ<u64>,
-    retire_unacked: Vec<u64>,
+    retire_unacked: CapVec<u64>,
     /// The CIDs retired with an evicted path, and their RETIRE_CONNECTION_IDs (`evict_cid`).
     ev: EvictedCids,
     /// The peer's CIDs we have recorded (seq 0, and every NEW_CONNECTION_ID at or above the
@@ -1301,6 +1311,7 @@ impl PeerCids {
     closed spec fn wf_parts(&self) -> bool {
         let e = self.active@;
         &&& self.rings_ok()
+        &&& self.retire_unacked.wf() && self.retire_unacked.cap() == RETIRE_SLOTS
         &&& e.len() <= PEER_CID_CAP
         &&& peer_sorted(e)
         &&& peer_distinct(e)
@@ -1384,7 +1395,7 @@ impl PeerCids {
         self.retire_pending_spec().len() + self.evict_pending_spec().len()
     }
 
-    /// T7: the heap bytes held, a term per buffer (no `..`): each ring at its capacity, the CIDs' buffers, the lists.
+    /// T7: the heap bytes held, a term per buffer (no `..`): each ring and list at its capacity, the CIDs' buffers.
     pub closed spec fn heap_bytes(&self) -> nat {
         let PeerCids {
             zero_len: _,
@@ -1398,7 +1409,7 @@ impl PeerCids {
             ev,
         } = *self;
         (PEER_ENTRY_BYTES as nat) * active.cap_spec() + crate::mem::sum_of(active@, |e: PeerEntry| e.1@.len())
-            + (crate::mem::U64_SLOT_BYTES as nat) * retire_pending.cap_spec() + 8 * retire_unacked@.len() + ev.heap_bytes()
+            + (crate::mem::U64_SLOT_BYTES as nat) * retire_pending.cap_spec() + 8 * retire_unacked.cap() + ev.heap_bytes()
     }
 
     pub proof fn lemma_heap(&self)
@@ -1537,7 +1548,7 @@ impl PeerCids {
             current: 0,
             largest_rpt: 0,
             retire_pending: SmallQ::new(2 * PEER_CID_CAP as usize + 1),
-            retire_unacked: Vec::new(),
+            retire_unacked: CapVec::new(RETIRE_SLOTS),
             ev: EvictedCids::new(),
             received: Ghost(Map::empty().insert(0u64, (scid0@, None))),
             acked: Ghost(Set::empty()),
@@ -2689,9 +2700,9 @@ impl PeerCids {
         if let Some(i) = index_of_u64(&self.retire_unacked, seq, Tracked(bud)) {
             let ghost rp0 = self.retire_pending@;
             let ghost ru0 = self.retire_unacked@;
-            // The entries from `i` on, which `remove` shifts, and the push.
-            tick(Tracked(bud), (self.retire_unacked.len() - i) as u64 + 1);
-            self.retire_unacked.remove(i);
+            // The push; `remove_b` pays for the entries it shifts.
+            tick(Tracked(bud), 1);
+            let _ = self.retire_unacked.remove_b(i, Tracked(bud));
             self.retire_pending.push(seq);
             proof {
                 let rp = self.retire_pending@;
@@ -2773,8 +2784,7 @@ impl PeerCids {
     {
         if let Some(i) = index_of_u64(&self.retire_unacked, seq, Tracked(bud)) {
             let ghost ru0 = self.retire_unacked@;
-            tick(Tracked(bud), (self.retire_unacked.len() - i) as u64);
-            self.retire_unacked.remove(i);
+            let _ = self.retire_unacked.remove_b(i, Tracked(bud));
             self.acked = Ghost(self.acked@.insert(seq));
             proof {
                 let ru = self.retire_unacked@;
@@ -2825,6 +2835,7 @@ impl PeerCids {
             peer_distinct(self.active@),
             peer_shape(self.active@, self.largest_rpt),
             self.largest_rpt <= VARINT_MAX,
+            self.retire_unacked.wf() && self.retire_unacked.cap() == RETIRE_SLOTS,
             rp0.len() + ru0.len() <= 2 * PEER_CID_CAP,
             self.retire_pending@.len() + self.retire_unacked@.len() == rp0.len() + ru0.len(),
             forall|i: int| 0 <= i < rp0.len() ==> #[trigger] rp0[i] < self.largest_rpt,
@@ -2969,10 +2980,12 @@ impl PeerCids {
     }
 
     /// The reset tokens of every active CID we have used (registered with the shell).
-    pub fn used_tokens(&self) -> (r: Vec<[u8; 16]>)
+    pub fn used_tokens(&self) -> (r: CapVec<[u8; 16]>)
         requires
             self.wf(),
         ensures
+            r.wf(),
+            r.cap() == PEER_CID_CAP,
             r@.len() <= self.entries().len(),
             forall|j: int| 0 <= j < r@.len() ==> reset_match(self.entries(), (#[trigger] r@[j])@),
             forall|i: int|
@@ -2981,12 +2994,15 @@ impl PeerCids {
     {
         proof { reveal(rings_of); }
         let ghost e = self.active@;
-        let mut out: Vec<[u8; 16]> = Vec::new();
+        let mut out: CapVec<[u8; 16]> = CapVec::new(PEER_CID_CAP as usize);
         let mut i: usize = 0;
         while i < self.active.len()
             invariant
                 self.rings_ok(),
                 e == self.active@,
+                e.len() <= PEER_CID_CAP,
+                out.wf(),
+                out.cap() == PEER_CID_CAP,
                 i <= e.len(),
                 out@.len() <= i,
                 forall|j: int| 0 <= j < out@.len() ==> reset_match(e, (#[trigger] out@[j])@),
@@ -3703,7 +3719,7 @@ pub fn sat_peer_cids(cid: &[u8; 1]) -> (r: PeerCids)
         current: 0,
         largest_rpt: 0,
         retire_pending: SmallQ::new(2 * PEER_CID_CAP as usize + 1),
-        retire_unacked: Vec::new(),
+        retire_unacked: CapVec::new(RETIRE_SLOTS),
         ev: EvictedCids::new(),
         received: Ghost(Map::empty().insert(0u64, (e[0].1@, e[0].2)).insert(1u64, (e[1].1@, e[1].2)).insert(2u64, (e[2].1@, e[2].2))),
         acked: Ghost(Set::empty()),
@@ -4289,8 +4305,9 @@ fn index_of_q(v: &SmallQ<u64>, x: u64, Tracked(bud): Tracked<&mut Budget>) -> (r
     None
 }
 
-fn contains_u64(v: &Vec<u64>, x: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+fn contains_u64(v: &CapVec<u64>, x: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     requires
+        v.wf(),
         old(bud).n() >= v@.len(),
     ensures
         old(bud).n() - final(bud).n() <= v@.len(),
@@ -4299,8 +4316,9 @@ fn contains_u64(v: &Vec<u64>, x: u64, Tracked(bud): Tracked<&mut Budget>) -> (r:
     index_of_u64(v, x, Tracked(bud)).is_some()
 }
 
-pub(crate) fn index_of_u64(v: &Vec<u64>, x: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<usize>)
+pub(crate) fn index_of_u64(v: &CapVec<u64>, x: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<usize>)
     requires
+        v.wf(),
         old(bud).n() >= v@.len(),
     ensures
         old(bud).n() - final(bud).n() <= v@.len(),
@@ -4311,6 +4329,7 @@ pub(crate) fn index_of_u64(v: &Vec<u64>, x: u64, Tracked(bud): Tracked<&mut Budg
     let mut i: usize = 0;
     while i < v.len()
         invariant
+            v.wf(),
             i <= v@.len(),
             forall|j: int| 0 <= j < i ==> v@[j] != x,
             old(bud).n() >= v@.len(),
@@ -4318,7 +4337,7 @@ pub(crate) fn index_of_u64(v: &Vec<u64>, x: u64, Tracked(bud): Tracked<&mut Budg
         decreases v@.len() - i,
     {
         tick(Tracked(bud), 1);
-        if v[i] == x {
+        if *v.index(i) == x {
             return Some(i);
         }
         i += 1;
@@ -4339,6 +4358,6 @@ impl PeerCids {
     }
 }
 
-const _: () = assert!(core::mem::size_of::<LocalEntry>() <= LOCAL_ENTRY_BYTES);
-const _: () = assert!(core::mem::size_of::<([u8; 8], [u8; 16])>() <= EVER_ENTRY_BYTES);
+const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<LocalEntry>>() <= LOCAL_ENTRY_BYTES);
+const _: () = assert!(core::mem::size_of::<byteq::capvec::Slot<([u8; 8], [u8; 16])>>() <= EVER_ENTRY_BYTES);
 const _: () = assert!(core::mem::size_of::<Option<PeerEntry>>() <= PEER_ENTRY_BYTES);

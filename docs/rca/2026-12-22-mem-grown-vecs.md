@@ -19,8 +19,9 @@
     boot. Each buffer is a `byteq::octets::Octets`: `vec![0; n]`, no push and no way to grow, so its capacity is its length;
     unlike `CapVec` it has no count of filled slots, which the secret-reach check would have to be told is a length. The
     lists of chains are arrays of `MAX_CHAINS`. `grown` is gone and `CFG_MEM` falls from 1,048,576 to 132,104.
-- **Class status**: open, carryover mem-pushed-len. No memory spec uses a growth factor now. Some still charge a `Vec` that
-  grows by pushes at its length or its cap in elements, which is less than its buffer may take: the packet numbers'
-  `RecvPns.ranges`, `LocalCids.active` and `ever`, `PeerCids.retire_unacked`, `Paths.paths`, and
-  `Connection.tokens_registered`.
+- **Class status**: open, carryover mem-with-cap. No memory spec uses a growth factor, and quic's small lists that grew by pushes and were
+  charged at their length (`RecvPns.ranges`, `LocalCids.active` and `ever`, `PeerCids.retire_unacked`, `EvictedCids`' two
+  lists, `Paths.paths`, `Connection.tokens_registered`) are now `CapVec`s made at their cap and charged by the slot (row
+  mem-pushed-len). What is left is made at its size by `Vec::with_capacity(n)` or by copying a slice, where std promises a
+  capacity of at least n and not of n.
 - **Evidence**: `octets::tests::exact` reads the allocated capacity at nine sizes, 0 to 65,544.

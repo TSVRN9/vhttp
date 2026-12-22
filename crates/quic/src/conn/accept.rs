@@ -133,7 +133,7 @@ impl Connection {
             local_cids: LocalCids::new(l0, token0),
             peer_cids,
             cid_updates,
-            tokens_registered: Vec::new(),
+            tokens_registered: CapVec::new(PEER_CID_CAP as usize),
             issued_g: Ghost(ig0),
             add_mark: Ghost(0),
             od_add: Ghost(oa0),
