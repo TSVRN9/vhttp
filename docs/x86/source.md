@@ -46,4 +46,7 @@ borrow checker is what rules a breach out. For std's `unsafe` code only the test
   `ample` rules out (`thm_honours`).
 - `x86::contract::thm_contract`: with a row's `fn_refines`, the machine code returns that same result, making no system call.
 
-Both take `same_call`: the values in `sem`, in `sem_eff`'s memory and in Verus are of one call. No row is instantiated yet.
+- `x86::contract_int::thm_word`: for a function from an integer to a `u64` or `usize`, called from the program's first memory, `rax` at the
+  return is a number that `ensures` allows. Nothing of the two MIR memories is left in the statement but the environment.
+
+The first two take `same_call`: the values in `sem`, in `sem_eff`'s memory and in Verus are of one call. No row is instantiated yet.

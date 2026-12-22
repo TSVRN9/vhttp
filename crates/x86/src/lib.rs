@@ -54,6 +54,8 @@ pub mod alloc_heap;
 pub mod contract;
 #[cfg(verus_keep_ghost)]
 pub mod contract_row;
+#[cfg(verus_keep_ghost)]
+pub mod contract_int;
 pub mod refine;
 pub mod rt_code;
 pub mod rt_run;
