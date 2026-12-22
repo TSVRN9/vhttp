@@ -1447,6 +1447,108 @@ impl Connection {
         &&& frames_within(c.streams, p.frames)
     }
 
+    /// `build_space_packet_b`'s facts from its two steps (split from it for the rlimit): `s1` once the frames are
+    /// collected, `c` once the packet number and the ACK are taken.
+    #[verifier::spinoff_prover]
+    proof fn lemma_space_built(s0: Connection, s1: Connection, c: Connection, k: PacketKind, room: nat, can_pad: bool, n: nat, p: SpecOutPacket, eliciting: bool, now: u64)
+        requires
+            s0.wf(),
+            s1.wf(),
+            c.wf(),
+            Connection::tx_frame(s0, s1),
+            s1.tx_kept(s0),
+            s1.rs == s0.rs,
+            s1.paths == s0.paths,
+            s1.out_log() == s0.out_log(),
+            s0.packet_ok(p, k, room),
+            eliciting == exists|i: int| 0 <= i < p.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p.frames[i])),
+            if eliciting { s0.room_after(k, n) } else { lone_ack(p) },
+            p.frames.len() <= MAX_REC_FRAMES,
+            s1.in_out(p.frames, 0),
+            frames_within(s1.streams, p.frames),
+            k is Initial && eliciting ==> can_pad && length_field(p) >= 64,
+            pend_of(s1.pend@, k) == frame_pieces(p.frames),
+            pend_kept_but(s0.pend@, s1.pend@, k),
+            Connection::streams_tx(s0, s1),
+            s1.tx_timers(s0, now),
+            // `commit_space_packet_b`'s.
+            forall|j: PacketKind| #[trigger] acks_told(s1.recv(j), c.recv(j), j, seq![p]),
+            Connection::tx_frame(s1, c),
+            c.pend == s1.pend,
+            rs_pn(s1.rs, c.rs, k),
+            c.sent_kept(s1, k),
+            c.sent(k).next_pn_spec() == p.pn + 1,
+            c.seen_kept(s1),
+            !eliciting ==> c.acks_due() < s1.acks_due(),
+            c.tx_timers(s1, now),
+            Connection::streams_cut(s1, c),
+            s1.phase_spec() is Open && s0.phase_spec() is Open,
+        ensures
+            Connection::tx_frame(s0, c),
+            c.out_log() == s0.out_log(),
+            c.paths == s0.paths,
+            c.tx_timers(s0, now),
+            c.polled == s1.polled && c.done_g == s1.done_g,
+            c.local_cids == s1.local_cids,
+            Connection::packet_added(s0, c, k, room, can_pad, n, p, eliciting),
+            Connection::streams_tx(s0, c),
+    {
+        reveal(Connection::tx_frame);
+        s1.lemma_tx_kept(s0);
+        assert forall|j: PacketKind| #[trigger] acks_told(s0.recv(j), c.recv(j), j, seq![p]) by {
+            assert(s1.recv(j) == s0.recv(j));
+            assert(acks_told(s1.recv(j), c.recv(j), j, seq![p]));
+        }
+        Connection::lemma_stx_cut(s1, c);
+        Connection::lemma_stx_trans(s0, s1, c);
+        assert(frames_within(c.streams, p.frames)) by { reveal(frames_within); }
+        c.lemma_tx_trans(s1, s0, now);
+        c.lemma_sent_kept(s1, k);
+        assert(c.seen_kept(s0));
+        c.lemma_seen_kept(s0);
+        Connection::lemma_pns_sent(s1, s0);
+        assert forall|j: PacketKind| #[trigger] s1.sent(j) == s0.sent(j) by {
+            match j {
+                PacketKind::Initial => {},
+                PacketKind::Handshake => {},
+                PacketKind::OneRtt => {},
+            }
+        }
+        reveal(Connection::packet_added);
+    }
+
+    /// `build_space_packet_b`'s padding (split from it for the rlimit): an ack-eliciting Initial packet gets a 2-byte
+    /// Length (ruling P6F3-R1), so `pad_first` can fill any gap to 1200 exactly.
+    #[verifier::spinoff_prover]
+    fn pad_len(p: &mut OutPacket, k: PacketKind, eliciting: bool, Ghost(o): Ghost<Connection>, Ghost(room): Ghost<nat>)
+        requires
+            o.packet_ok(old(p)@, k, room),
+            eliciting == exists|i: int|
+                0 <= i < old(p)@.frames.len() && ack_eliciting(spec_frame_type(#[trigger] old(p)@.frames[i])),
+            forall|n: nat|
+                #[trigger] min_pn_len(o.sent(k).next_pn_spec(), o.sent(k).largest_acked_spec(), n) ==> room
+                    + o.header_bytes_spec(k) + n + AEAD_TAG_LEN + 3 <= MAX_DATAGRAM,
+            k is Initial && eliciting ==> room + o.header_bytes_spec(k) + 1 + AEAD_TAG_LEN + 3 >= 114,
+        ensures
+            o.packet_ok(final(p)@, k, room),
+            final(p)@.frames == old(p)@.frames && final(p)@.pn == old(p)@.pn && final(p)@.kind == old(p)@.kind,
+            !(k is Initial && eliciting) ==> final(p)@ == old(p)@,
+            k is Initial && eliciting ==> length_field(final(p)@) >= 64,
+            eliciting ==> !only_acks(final(p)@),
+    {
+        let ghost p0 = p@;
+        proof { assert(min_pn_len(o.sent(k).next_pn_spec(), o.sent(k).largest_acked_spec(), p@.pn_len as nat)); }
+        if matches!(k, PacketKind::Initial) && eliciting {
+            add_len_padding(p);
+        }
+        proof {
+            if eliciting {
+                let i = choose|i: int| 0 <= i < p@.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p@.frames[i]));
+                assert(!(p@.frames[i] is Ack) && !(p@.frames[i] is Padding));
+            }
+        }
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn build_space_packet_b(
         &mut self,
@@ -1507,8 +1609,14 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
     {
+        // The packet's frames are passed on unopened (rlimit).
+        hide(frames_sendable);
+        hide(crypto_of);
+        hide(no_path_frames);
+        hide(in_tail);
+        hide(ack_ok);
+        hide(Connection::tx_kept);
         proof { reveal(ids_added); }
-        proof { reveal(Connection::tx_frame); }
         let ghost s0 = *self;
         let (mut p, eliciting, ack_only) = match self.collect_frames_b(k, room, can_pad, n, now, Tracked(bud)) {
             Some(x) => x,
@@ -1523,62 +1631,17 @@ impl Connection {
                 return None;
             },
         };
-        // Ruling P6F3-R1: a 2-byte Length, so `pad_first` can fill any gap to 1200 exactly.
-        let ghost p0 = p@;
-        if matches!(k, PacketKind::Initial) && eliciting {
-            add_len_padding(&mut p);
-        }
+        Connection::pad_len(&mut p, k, eliciting, Ghost(s0), Ghost(room as nat));
         proof {
-            if k is Initial && eliciting {
-                assert(out_packet_wf(p@, s0.sent(k).largest_acked_spec()));
-            } else {
-                assert(p@ == p0);
-            }
-            assert(p@.frames == p0.frames && p@.pn == p0.pn && p@.pn_len == p0.pn_len && p@.kind == p0.kind);
-            assert(s0.packet_ok(p@, k, room as nat));
-        }
-        proof {
+            self.lemma_tx_kept(s0);
             self.lemma_tx_kept_timers(s0, now);
             assert(self.recv(k) == s0.recv(k));
             Connection::lemma_pns_sent(*self, s0);
             assert(self.sent(k) == s0.sent(k));
         }
         let ghost s1 = *self;
-        let ghost c1 = *self;
-        proof {
-            assert(min_pn_len(s0.sent(k).next_pn_spec(), s0.sent(k).largest_acked_spec(), p@.pn_len as nat));
-        }
-        proof {
-            if eliciting {
-                let i = choose|i: int| 0 <= i < p@.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p@.frames[i]));
-                assert(!(p@.frames[i] is Ack) && !(p@.frames[i] is Padding));
-                assert(!only_acks(p@));
-            }
-            self.lemma_tx_kept(s0);
-        }
         self.commit_space_packet_b(k, &p, ack_only, Ghost(now));
-        proof {
-            assert forall|j: PacketKind| #[trigger] acks_told(s0.recv(j), self.recv(j), j, seq![p@]) by {
-                assert(c1.recv(j) == s0.recv(j));
-                assert(acks_told(c1.recv(j), self.recv(j), j, seq![p@]));
-            }
-            Connection::lemma_stx_cut(c1, *self);
-            Connection::lemma_stx_trans(s0, c1, *self);
-            assert(frames_within(self.streams, p@.frames)) by { reveal(frames_within); }
-            self.lemma_tx_trans(s1, s0, now);
-            self.lemma_sent_kept(s1, k);
-            assert(self.seen_kept(s0));
-            self.lemma_seen_kept(s0);
-            Connection::lemma_pns_sent(s1, s0);
-            assert forall|j: PacketKind| #[trigger] s1.sent(j) == s0.sent(j) by {
-                match j {
-                    PacketKind::Initial => {},
-                    PacketKind::Handshake => {},
-                    PacketKind::OneRtt => {},
-                }
-            }
-            reveal(Connection::packet_added);
-        }
+        proof { Connection::lemma_space_built(s0, s1, *self, k, room as nat, can_pad, n as nat, p@, eliciting, now); }
         Some((p, eliciting, ack_only))
     }
 }
