@@ -56,6 +56,8 @@ pub mod tv_mx;
 pub mod tv_mir_val;
 pub mod tv_step;
 pub mod tv_step_base;
+pub mod tv_step_ctl;
+pub mod tv_step_flags;
 pub mod tv_step_mov;
 pub mod tv_step_opnd;
 pub mod tv_sym;

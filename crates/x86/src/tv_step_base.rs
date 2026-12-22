@@ -51,15 +51,6 @@ pub open spec fn kept(a0: Arena, a1: Arena, stk: u64, m1: MS, go: Go, vt: Option
     &&& go matches Go::Br { c, .. } ==> a1.has(c)
 }
 
-pub proof fn lemma_ext_trans(a: Arena, b: Arena, c: Arena)
-    requires ext(a, b), ext(b, c),
-    ensures ext(a, c),
-{
-    assert forall|i: int| 0 <= i < a.ns@.len() implies a.ns@[i] == #[trigger] c.ns@[i] by {
-        assert(a.ns@[i] == b.ns@[i]);
-    }
-}
-
 /// The relation holds over a longer arena too.
 pub proof fn lemma_rel_ext(a: Arena, b: Arena, stk: u64, m: MS)
     requires ext(a, b), ms_in(a.ns@, stk, m),
@@ -158,6 +149,34 @@ pub proof fn lemma_read_bound(s: MState, o: Opnd, w: Width, next: u64)
         crate::xops::lemma_le_bound(s.mem, a, width_bytes(w));
         crate::xops::lemma_wmod_pow2(w);
     }
+}
+
+/// The parts of `rel` a proof with `mrel` hidden reads.
+pub proof fn lemma_rel_facts(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, stk: u64, s: MState)
+    requires rel(ns, q, lay, s0, m, stk, s),
+    ensures
+        q.vars.len() >= V_CUT, q.vars[0] == lay.base, q.vars[3] == lay.rsp, stk <= lay.stk, state_ok(s), !s.df,
+        mem_rel(lay, s0, s),
+        forall|i: int| 0 <= i < 16 ==> s.gpr[i] == val(ns, q, #[trigger] m.g@[i]),
+        forall|rip: u64| #[trigger] rel(ns, q, lay, s0, m, stk, MState { rip, ..s }),
+{
+    assert forall|rip: u64| #[trigger] rel(ns, q, lay, s0, m, stk, MState { rip, ..s }) by {
+        assert(mem_rel(lay, s0, MState { rip, ..s }));
+    }
+}
+
+pub proof fn lemma_pre_rel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, stk: u64, s: MState, rip: u64)
+    requires pre(ns, q, lay, s0, m, stk, s),
+    ensures rel(ns, q, lay, s0, m, stk, MState { rip, ..s }), s.rip == wrap(lay.base + m.pc),
+{
+    assert(mem_rel(lay, s0, MState { rip, ..s }));
+}
+
+/// `rel` does not read `m.pc`.
+pub proof fn lemma_rel_pc(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, stk: u64, s: MState, pc: u64)
+    requires rel(ns, q, lay, s0, m, stk, s),
+    ensures rel(ns, q, lay, s0, MS { g: m.g, fl: m.fl, stk: m.stk, pc }, stk, s),
+{
 }
 
 } // verus!
