@@ -43,7 +43,7 @@ fn rand() -> [u8; 96] {
 }
 
 fn run(cfg: &ServerConfig, ch: &ClientHello, scheme: u16, rand: &[u8; 96]) -> Flight {
-    build_flight(cfg, &[1, 0], t0(), ch, 0, scheme, 0, rand)
+    build_flight(cfg, &[1, 0], t0(), ch, 0, scheme, 0, &tls_rand(rand))
 }
 
 fn send_data(e: &TlsEvent, want: Level) -> Vec<u8> {

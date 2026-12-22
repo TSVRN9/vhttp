@@ -805,9 +805,60 @@ pub fn ser_36_b(ty: u8, v: &[u8; 32], Tracked(b): Tracked<&mut Budget>) -> (r: C
     out
 }
 
+/// `flight_kx_b` past its check of the ServerHello random, `d` the scalar.
+fn kx_b(random: &[u8; 32], d: &[u8; 32], peer: &[u8], Ghost(rpeer): Ghost<Seq<u8>>, Tracked(b): Tracked<&mut Budget>) -> (r: Result<
+    (CapVec<u8>, [u8; 32], Ghost<Seq<u8>>),
+    u64,
+>)
+    requires
+        random@ != HRR_RANDOM@,
+        peer_ok(rpeer, peer@),
+        old(b).n() + 32 >= x_kx(),
+    ensures
+        match r {
+            Err(e) => flight_kx_allowed_err(SECP256R1, random@, d@, rpeer, e),
+            Ok((sh, z, pk)) => {
+                &&& spec_p256_public_key(d@) == Some(pk@)
+                &&& spec_p256_ecdh(d@, rpeer) == Some(z@)
+                &&& sh.wf()
+                &&& sh@ == spec_server_hello_bytes(random@, seq![], SECP256R1, pk@)
+                &&& sh@.len() == SH_LEN
+            },
+        },
+        old(b).n() - final(b).n() + 32 <= x_kx(),
+{
+    tick(Tracked(b), K_P256);
+    let (pk, Ghost(w1)) = p256_public_key(d.as_slice());
+    proof {
+        assert(c_p256_public_key() <= K_P256) by (compute);
+        assert(w1 <= K_P256);
+    }
+    let pk = match pk {
+        Some(pk) => pk,
+        None => return Err(ALERT_INTERNAL_ERROR),
+    };
+    assert(pk.deep_view() =~= pk@);
+    proof {
+        lemma_peer_ecdh(d@, rpeer, peer@);
+    }
+    tick(Tracked(b), K_P256);
+    let (z, Ghost(w2)) = p256_ecdh(d.as_slice(), peer);
+    proof {
+        assert(c_p256_ecdh() <= K_P256) by (compute);
+        assert(w2 <= K_P256);
+    }
+    let z = match z {
+        Some(z) => z,
+        None => return Err(ALERT_ILLEGAL_PARAMETER),
+    };
+    assert(z.deep_view() =~= z@);
+    let sh = ser_server_hello_b(random.as_slice(), pk.as_slice(), Tracked(b));
+    Ok((sh, z, Ghost(pk@)))
+}
+
 /// The key exchange and the ServerHello (none depends on a transcript hash).
 fn flight_kx_b(
-    rand: &[u8; TLS_RAND_LEN],
+    rand: &TlsRand,
     peer: &[u8],
     Ghost(rpeer): Ghost<Seq<u8>>,
     Tracked(b): Tracked<&mut Budget>,
@@ -832,39 +883,18 @@ fn flight_kx_b(
         }),
         old(b).n() - final(b).n() <= x_kx(),
 {
+    proof {
+        rand.lemma_parts();
+    }
     tick(Tracked(b), 32);
-    if is_hrr_random_at(rand) {
+    if is_hrr_random(&rand.hello) {
         return Err(ALERT_INTERNAL_ERROR);
     }
-    let d = slice_subrange(rand.as_slice(), 32, 64);
-    tick(Tracked(b), K_P256);
-    let (pk, Ghost(w1)) = p256_public_key(d);
-    proof {
-        assert(c_p256_public_key() <= K_P256) by (compute);
-        assert(w1 <= K_P256);
-    }
-    let pk = match pk {
-        Some(pk) => pk,
-        None => return Err(ALERT_INTERNAL_ERROR),
-    };
-    assert(pk.deep_view() =~= pk@);
-    proof {
-        lemma_peer_ecdh(d@, rpeer, peer@);
-    }
-    tick(Tracked(b), K_P256);
-    let (z, Ghost(w2)) = p256_ecdh(d, peer);
-    proof {
-        assert(c_p256_ecdh() <= K_P256) by (compute);
-        assert(w2 <= K_P256);
-    }
-    let z = match z {
-        Some(z) => z,
-        None => return Err(ALERT_ILLEGAL_PARAMETER),
-    };
-    assert(z.deep_view() =~= z@);
-    let random = slice_subrange(rand.as_slice(), 0, 32);
-    let sh = ser_server_hello_b(random, pk.as_slice(), Tracked(b));
-    Ok((sh, z, Ghost(pk@)))
+    // on its own: what is sliced holds secrets only
+    let mut d = rand.scalar;
+    let r = kx_b(&rand.hello, &d, peer, Ghost(rpeer), Tracked(b));
+    wipe32(&mut d);
+    r
 }
 
 /// From the ServerHello to the transcript hash the signature covers: ServerHello absorbed, the handshake secrets,
@@ -1019,7 +1049,7 @@ fn concat4_b(a: &[u8], c: &[u8], d: &[u8], e: &[u8], Tracked(b): Tracked<&mut Bu
 }
 
 /// The CertificateVerify signature over `th2` with chain `chain`'s key (salt `rand[64..96]`).
-fn flight_sig_b(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &[u8; TLS_RAND_LEN], Tracked(b): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
+fn flight_sig_b(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &TlsRand, Tracked(b): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
     requires
         cfg.wf(),
         chain < cfg@.len(),
@@ -1033,9 +1063,9 @@ fn flight_sig_b(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &[u8; TL
         old(b).n() - final(b).n() <= K_SIGN,
 {
     hide(spec_cv_signature);
-    let salt: [u8; 32] = [rand[64], rand[65], rand[66], rand[67], rand[68], rand[69], rand[70], rand[71], rand[72], rand[73], rand[74], rand[75], rand[76], rand[77], rand[78], rand[79], rand[80], rand[81], rand[82], rand[83], rand[84], rand[85], rand[86], rand[87], rand[88], rand[89], rand[90], rand[91], rand[92], rand[93], rand[94], rand[95]];
-    assert(salt@ =~= rand@.subrange(64, 96));
+    let salt = rand.salt;
     proof {
+        rand.lemma_parts();
         cfg.lemma_caps();
         assert(chain_wf(cfg@[chain as int]));
     }
@@ -1148,7 +1178,7 @@ fn flight_rest_b(
     chain: usize,
     scheme: u16,
     share: usize,
-    rand: &[u8; TLS_RAND_LEN],
+    rand: &TlsRand,
     evs: &mut CapVec<TlsEvent>,
     sh: CapVec<u8>,
     mut z: [u8; 32],
@@ -1235,7 +1265,7 @@ pub fn build_flight_s_b(
     chain: usize,
     scheme: u16,
     share: usize,
-    rand: &[u8; TLS_RAND_LEN],
+    rand: &TlsRand,
     evs: &mut CapVec<TlsEvent>,
     Tracked(b): Tracked<&mut Budget>,
 ) -> (r: Result<[u8; 32], u64>)
@@ -1284,7 +1314,7 @@ fn flight_end_b(
     chain: usize,
     scheme: u16,
     share: usize,
-    rand: &[u8; TLS_RAND_LEN],
+    rand: &TlsRand,
     sh: &CapVec<u8>,
     Ghost(z): Ghost<Seq<u8>>,
     Ghost(pk): Ghost<Seq<u8>>,

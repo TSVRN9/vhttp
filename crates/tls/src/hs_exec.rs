@@ -1571,7 +1571,7 @@ impl<'a> ServerHandshake<'a> {
     fn fin_done_b(
         &mut self,
         Ghost(m): Ghost<Seq<u8>>,
-        rand: &[u8; TLS_RAND_LEN],
+        rand: &TlsRand,
         evs: &mut CapVec<TlsEvent>,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: Result<(), u64>)
@@ -1636,7 +1636,7 @@ impl<'a> ServerHandshake<'a> {
         chain: usize,
         scheme: u16,
         share: usize,
-        rand: &[u8; TLS_RAND_LEN],
+        rand: &TlsRand,
         evs: &mut CapVec<TlsEvent>,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: Result<(), u64>)
@@ -1706,7 +1706,7 @@ impl<'a> ServerHandshake<'a> {
         chain: usize,
         scheme: u16,
         share: usize,
-        rand: &[u8; TLS_RAND_LEN],
+        rand: &TlsRand,
         evs: &mut CapVec<TlsEvent>,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: Result<(), u64>)
@@ -1922,7 +1922,7 @@ impl<'a> ServerHandshake<'a> {
     fn ch1_done_b(
         &mut self,
         Ghost(m): Ghost<Seq<u8>>,
-        rand: &[u8; TLS_RAND_LEN],
+        rand: &TlsRand,
         evs: &mut CapVec<TlsEvent>,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: Result<(), u64>)
@@ -1987,7 +1987,7 @@ impl<'a> ServerHandshake<'a> {
         Ghost(ch): Ghost<SpecClientHello>,
         Ghost(body): Ghost<Seq<u8>>,
         o: &ChOut,
-        rand: &[u8; TLS_RAND_LEN],
+        rand: &TlsRand,
         evs: &mut CapVec<TlsEvent>,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: Result<(), u64>)
@@ -2066,7 +2066,7 @@ impl<'a> ServerHandshake<'a> {
     fn ch2_done_b(
         &mut self,
         Ghost(m): Ghost<Seq<u8>>,
-        rand: &[u8; TLS_RAND_LEN],
+        rand: &TlsRand,
         evs: &mut CapVec<TlsEvent>,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: Result<(), u64>)
@@ -2138,7 +2138,7 @@ impl<'a> ServerHandshake<'a> {
         Ghost(ch): Ghost<SpecClientHello>,
         Ghost(body): Ghost<Seq<u8>>,
         o: &ChOut,
-        rand: &[u8; TLS_RAND_LEN],
+        rand: &TlsRand,
         evs: &mut CapVec<TlsEvent>,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: Result<(), u64>)
@@ -2214,7 +2214,7 @@ impl<'a> ServerHandshake<'a> {
         level: Level,
         ty: u8,
         Ghost(m): Ghost<Seq<u8>>,
-        rand: &[u8; TLS_RAND_LEN],
+        rand: &TlsRand,
         evs: &mut CapVec<TlsEvent>,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: Result<(), u64>)
@@ -2278,7 +2278,7 @@ impl<'a> ServerHandshake<'a> {
         &mut self,
         level: Level,
         data: &[u8],
-        rand: &[u8; TLS_RAND_LEN],
+        rand: &TlsRand,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: (Result<(), u64>, CapVec<TlsEvent>))
         requires
@@ -2432,7 +2432,7 @@ impl<'a> ServerHandshake<'a> {
         ty: u8,
         data: &[u8],
         i: usize,
-        rand: &[u8; TLS_RAND_LEN],
+        rand: &TlsRand,
         evs: &mut CapVec<TlsEvent>,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: MsgOut)
@@ -2545,7 +2545,7 @@ impl<'a> ServerHandshake<'a> {
         i: usize,
         j: usize,
         Ghost(r1): Ghost<Seq<u8>>,
-        rand: &[u8; TLS_RAND_LEN],
+        rand: &TlsRand,
         evs: &mut CapVec<TlsEvent>,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: MsgOut)
@@ -2634,7 +2634,7 @@ impl<'a> ServerHandshake<'a> {
         i: usize,
         j: usize,
         Ghost(r1): Ghost<Seq<u8>>,
-        rand: &[u8; TLS_RAND_LEN],
+        rand: &TlsRand,
         evs: &mut CapVec<TlsEvent>,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: MsgOut)
@@ -2761,7 +2761,7 @@ impl<'a> crate::api::TlsApi<'a> for ServerHandshake<'a> {
         &mut self,
         level: Level,
         data: &[u8],
-        rand: &[u8; TLS_RAND_LEN],
+        rand: &TlsRand,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: (Result<(), u64>, CapVec<TlsEvent>))
         ensures

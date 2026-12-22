@@ -454,7 +454,7 @@ pub type Pkts = Vec<(PacketKind, Vec<Frame>)>;
 
 use h3::frame::{parse_frame_header, serialize_frame_header, FrameHeader};
 use h3::qpack::field_section::{decode_field_section, encode_field_section, FieldLine};
-use shell::io::{Io, RAND_POOL};
+use shell::io::{Io, Pool};
 use shell::server::Server;
 use shell::theorem::{Addr, MAX_RECV};
 use shell::units_g::qsg_needs::ShippedUnits;
@@ -518,9 +518,9 @@ impl Io for MockIo {
         self.now += 1;
         self.now
     }
-    fn random(&mut self, out: &mut [u8; RAND_POOL]) {
+    fn random(&mut self, out: &mut Pool) {
         self.draws += 1;
-        for (i, x) in out.iter_mut().enumerate() {
+        for (i, x) in out.open.iter_mut().chain(out.sec.iter_mut()).enumerate() {
             *x = (self.draws.wrapping_mul(37) as u8).wrapping_add((i as u8).wrapping_mul(11)) ^ (self.draws >> 8) as u8;
         }
     }

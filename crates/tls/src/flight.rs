@@ -579,51 +579,27 @@ pub(crate) proof fn lemma_flight_ok(
 // Exec
 // =============================================================================
 
-/// `rand[0..32]`, the ServerHello random, is the HelloRetryRequest's special random (RFC 8446 §4.1.3). That random
+/// `r`, the ServerHello random, is the HelloRetryRequest's special random (RFC 8446 §4.1.3). That random
 /// is public (sent in the clear), so the early exit leaks nothing.
-pub fn is_hrr_random_at(rand: &[u8; TLS_RAND_LEN]) -> (b: bool)
+pub fn is_hrr_random(r: &[u8; 32]) -> (b: bool)
     ensures
-        b == (rand@.subrange(0, 32) == HRR_RANDOM@),
+        b == (r@ == HRR_RANDOM@),
 {
     let mut i: usize = 0;
     while i < 32
         invariant
             i <= 32,
-            rand@.len() == TLS_RAND_LEN,
-            forall|j: int| 0 <= j < i ==> rand@[j] == HRR_RANDOM@[j],
+            forall|j: int| 0 <= j < i ==> r@[j] == HRR_RANDOM@[j],
         decreases 32 - i,
     {
-        if rand[i] != HRR_RANDOM[i] {
-            assert(rand@.subrange(0, 32)[i as int] != HRR_RANDOM@[i as int]);
+        if r[i] != HRR_RANDOM[i] {
+            assert(r@[i as int] != HRR_RANDOM@[i as int]);
             return false;
         }
         i += 1;
     }
-    assert(rand@.subrange(0, 32) =~= HRR_RANDOM@);
+    assert(r@ =~= HRR_RANDOM@);
     true
-}
-
-fn take32(b: &[u8; TLS_RAND_LEN], off: usize) -> (r: [u8; 32])
-    requires
-        off + 32 <= TLS_RAND_LEN,
-    ensures
-        r@ == b@.subrange(off as int, off + 32),
-{
-    let mut r = [0u8; 32];
-    let mut i: usize = 0;
-    while i < 32
-        invariant
-            i <= 32,
-            off + 32 <= TLS_RAND_LEN,
-            b@.len() == TLS_RAND_LEN,
-            forall|j: int| 0 <= j < i ==> r@[j] == b@[off + j],
-        decreases 32 - i,
-    {
-        r[i] = b[off + i];
-        i += 1;
-    }
-    assert(r@ =~= b@.subrange(off as int, off + 32));
-    r
 }
 
 /// The flight's five events, in spec_flight's order (split from build_flight: C11).
@@ -772,7 +748,7 @@ fn flight_kx(
     ch: &ClientHello,
     chain: usize,
     share: usize,
-    rand: &[u8; TLS_RAND_LEN],
+    rand: &TlsRand,
 ) -> (r: Result<(Vec<u8>, Vec<u8>, Vec<u8>, [u8; 32], [u8; 32], Ghost<Seq<u8>>), u64>)
     requires
         cfg.wf(),
@@ -858,10 +834,13 @@ fn flight_kx(
     //# If negotiating TLS 1.1 or below, TLS 1.3 servers MUST, and TLS 1.2
     //# servers SHOULD, set the last 8 bytes of their ServerHello.Random
     //# value to the bytes:
-    let random = take32(rand, 0);
-    let d = take32(rand, 32);
-    let salt = take32(rand, 64);
-    if is_hrr_random_at(rand) {
+    let random = rand.hello;
+    let d = rand.scalar;
+    let salt = rand.salt;
+    proof {
+        rand.lemma_parts();
+    }
+    if is_hrr_random(&random) {
         return Err(ALERT_INTERNAL_ERROR);
     }
 
@@ -1027,7 +1006,7 @@ fn flight_rest(
     ch: &ClientHello,
     scheme: u16,
     share: usize,
-    rand: &[u8; TLS_RAND_LEN],
+    rand: &TlsRand,
     sh: Vec<u8>,
     ee: Vec<u8>,
     cert: Vec<u8>,
@@ -1146,7 +1125,7 @@ pub fn build_flight(
     chain: usize,
     scheme: u16,
     share: usize,
-    rand: &[u8; TLS_RAND_LEN],
+    rand: &TlsRand,
 ) -> (r: Result<(Vec<TlsEvent>, [u8; 32]), u64>)
     requires
         cfg.wf(),

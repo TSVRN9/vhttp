@@ -17,7 +17,7 @@ use quic::route::MAX_CONNS;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::io::rand_of;
-use crate::io::{Io, RAND_POOL};
+use crate::io::{Io, Pool, RAND_POOL};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use loader::load::{allowed_load_err, args::files_of, config_of};
 use loader::load::LoadErr;
@@ -287,7 +287,7 @@ pub trait Units<'a>: Sized + private::Sealed {
         d: &[u8],
         from: Addr,
         now: u64,
-        rnd: &mut [u8; RAND_POOL],
+        rnd: &mut Pool,
         io: &mut I,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
@@ -316,7 +316,7 @@ pub trait Units<'a>: Sized + private::Sealed {
     ;
 
     /// One due timer's slot step (`timeout_step`), then the shell's own calls on that slot; `r.0` is that slot.
-    fn on_timer(&mut self, now: u64, rnd: &mut [u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+    fn on_timer(&mut self, now: u64, rnd: &mut Pool, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).wf(),
             timer_due(old(self).view(), now),
@@ -343,7 +343,7 @@ pub trait Units<'a>: Sized + private::Sealed {
 
     /// One backlog step (`pump_step`, at most `B_PUMP` units of a slot's backlog), then the shell's own calls on that
     /// slot (its removal once droppable among them); `r.0` is that slot, if it is still there.
-    fn pump(&mut self, now: u64, rnd: &mut [u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+    fn pump(&mut self, now: u64, rnd: &mut Pool, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).wf(),
             old(self).view().backlog.len() > 0,

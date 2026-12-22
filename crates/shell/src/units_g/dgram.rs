@@ -13,7 +13,7 @@ use super::needs::*;
 use super::state::*;
 #[cfg(verus_keep_ghost)]
 use crate::io::rand_of;
-use crate::io::{Io, RAND_POOL};
+use crate::io::{Io, Pool, RAND_POOL};
 #[allow(unused_imports)]
 use crate::theorem::*;
 use crate::units::*;
@@ -233,7 +233,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         d: &[u8],
         from: Addr,
         now: u64,
-        rnd: &mut [u8; RAND_POOL],
+        rnd: &mut Pool,
         io: &mut I,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
@@ -366,7 +366,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         d: &[u8],
         from: Addr,
         now: u64,
-        rnd: &[u8; RAND_POOL],
+        rnd: &Pool,
         Ghost(a): Ghost<Self>,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
@@ -490,7 +490,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         d: &[u8],
         from: Addr,
         now: u64,
-        rnd: &mut [u8; RAND_POOL],
+        rnd: &mut Pool,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
         requires
@@ -579,7 +579,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         d: &[u8],
         from: Addr,
         now: u64,
-        rnd: &mut [u8; RAND_POOL],
+        rnd: &mut Pool,
         io: &mut I,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
@@ -684,7 +684,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         Ghost(d): Ghost<Seq<u8>>,
         from: Addr,
         now: u64,
-        rnd: &mut [u8; RAND_POOL],
+        rnd: &mut Pool,
         io: &mut I,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
@@ -733,7 +733,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             }
             return r;
         }
-        let scid = slice_subrange(array_as_slice(rnd), 0, 8);
+        let scid = slice_subrange(array_as_slice(&rnd.open), 0, 8);
         let ghost rs = rand_of(rnd@);
         proof {
             assert(scid@ =~= retry_scid(rs));
@@ -777,7 +777,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         dcid: Vec<u8>,
         from: Addr,
         now: u64,
-        rnd: &mut [u8; RAND_POOL],
+        rnd: &mut Pool,
         tp: Option<TransportParams>,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)

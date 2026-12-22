@@ -4,7 +4,7 @@
 use byteq::wipe::*;
 use vstd::prelude::*;
 
-use crate::io::{Io, RAND_POOL};
+use crate::io::{Io, Pool, OPEN_LEN, SEC_LEN};
 use crate::server::{Server, ServerConfig};
 use crate::sockaddr::*;
 use crate::sys::*;
@@ -178,6 +178,23 @@ pub proof fn lemma_turned_push(a: Seq<Call>, b: Seq<Call>, sock: i32, c: Call)
     ensures
         turned(a, b.push(c), sock),
 {
+}
+
+pub proof fn lemma_turned_trans(a: Seq<Call>, b: Seq<Call>, c: Seq<Call>, sock: i32)
+    requires
+        turned(a, b, sock),
+        turned(b, c, sock),
+    ensures
+        turned(a, c, sock),
+{
+    assert forall|i: int| 0 <= i < a.len() implies #[trigger] c[i] == a[i] by {
+        assert(c[i] == b[i]);
+    }
+    assert forall|i: int| a.len() <= i < c.len() implies turn_call(#[trigger] c[i], sock) by {
+        if i < b.len() {
+            assert(c[i] == b[i]);
+        }
+    }
 }
 
 pub proof fn lemma_turned_refl(a: Seq<Call>, sock: i32)
@@ -924,6 +941,137 @@ proof fn lemma_waited_more(a: Seq<Call>, b: Seq<Call>, c: Seq<Call>, until: Opti
     }
 }
 
+/// One draw of `RAND_CHUNK` bytes; without them the process ends.
+fn draw<S: Sys>(t: &mut Turns<S>, b: &mut [u8; RAND_CHUNK])
+    ensures
+        final(t).same(old(t)),
+        turned(old(t).log(), final(t).log(), old(t).sock()),
+        final(t).log() == random_calls(old(t).log(), seq![final(b)@]),
+        sends(final(t).log()) == sends(old(t).log()) && gets(final(t).log()) == gets(old(t).log()),
+{
+    broadcast use {group_wire, lemma_asked_more};
+
+    let ghost l1 = t.log();
+    let r = t.getrandom(b);
+    proof {
+        lemma_turned_refl(l1, t.sock());
+        lemma_turned_push(l1, l1, t.sock(), t.log().last());
+        lemma_sends_push(l1, t.log().last());
+        lemma_gets_push(l1, t.log().last());
+        assert(random_calls(l1, seq![b@]) =~= l1.push(Call::Random { got: b@ }));
+    }
+    if r != RAND_CHUNK as i64 {
+        t.write(b"server: getrandom failed\n");
+        t.stop_failed();
+    }
+}
+
+/// The pool's public bytes: connection ids and their reset tokens, path challenges, the ServerHello random.
+fn draw_open<S: Sys>(t: &mut Turns<S>, out: &mut [u8; OPEN_LEN]) -> (g: Ghost<Strs>)
+    ensures
+        final(t).same(old(t)),
+        turned(old(t).log(), final(t).log(), old(t).sock()),
+        final(t).log() == random_calls(old(t).log(), g@),
+        sends(final(t).log()) == sends(old(t).log()) && gets(final(t).log()) == gets(old(t).log()),
+        g@.len() == DRAWS_OPEN,
+        forall|i: int| 0 <= i < g@.len() ==> (#[trigger] g@[i]).len() == RAND_CHUNK,
+        final(out)@ == joined(g@).take(OPEN_LEN as int),
+{
+    broadcast use {group_wire, lemma_asked_more};
+
+    let ghost l0 = t.log();
+    let ghost sock = t.sock();
+    let ghost mut got: Strs = Seq::empty();
+    proof {
+        lemma_turned_refl(l0, sock);
+        assert(random_calls(l0, got) =~= l0);
+    }
+    let mut at: usize = 0;
+    while at < OPEN_LEN
+        invariant
+            at <= OPEN_LEN,
+            t.sock() == sock && t.same(old(t)),
+            turned(l0, t.log(), sock),
+            t.log() == random_calls(l0, got),
+            sends(t.log()) == sends(l0) && gets(t.log()) == gets(l0),
+            joined(got).len() >= at,
+            at < OPEN_LEN ==> joined(got).len() == at,
+            joined(got).len() == got.len() * RAND_CHUNK,
+            got.len() > 0 ==> (got.len() - 1) * RAND_CHUNK < OPEN_LEN,
+            forall|i: int| 0 <= i < got.len() ==> (#[trigger] got[i]).len() == RAND_CHUNK,
+            out@.take(at as int) == joined(got).take(at as int),
+        decreases OPEN_LEN - at,
+    {
+        let mut b = [0u8; RAND_CHUNK];
+        let ghost l1 = t.log();
+        draw(t, &mut b);
+        let ghost at0 = at;
+        let ghost j0 = joined(got);
+        proof {
+            assert(random_calls(random_calls(l0, got), seq![b@]) =~= random_calls(l0, got.push(b@)));
+            lemma_turned_trans(l0, l1, t.log(), sock);
+            let g0 = got;
+            got = got.push(b@);
+            assert(got.last() == b@);
+            assert(got.drop_last() =~= g0);
+            assert(joined(got) =~= j0 + b@);
+        }
+        let mut j: usize = 0;
+        while j < RAND_CHUNK && at < OPEN_LEN
+            invariant
+                j <= RAND_CHUNK,
+                at0 < OPEN_LEN,
+                at0 + j == at <= OPEN_LEN,
+                j0.len() == at0,
+                out@.take(at as int) == (j0 + b@).take(at as int),
+            decreases RAND_CHUNK - j,
+        {
+            out[at] = b[j];
+            assert(out@.take(at + 1) =~= out@.take(at as int).push(b@[j as int]));
+            assert((j0 + b@).take(at + 1) =~= (j0 + b@).take(at as int).push(b@[j as int]));
+            at += 1;
+            j += 1;
+        }
+        // `out` holds them now (tr-43)
+        wipe256(&mut b);
+        assert(b@ == zeroed(256));
+    }
+    assert(out@ =~= out@.take(OPEN_LEN as int));
+    Ghost(got)
+}
+
+/// The pool's secret bytes. What the kernel returns in here is secret: the policy of `ctmir::leak_xd::x_secrets` names
+/// this fn.
+fn draw_secret<S: Sys>(t: &mut Turns<S>, out: &mut [u8; SEC_LEN]) -> (g: Ghost<Seq<u8>>)
+    ensures
+        final(t).same(old(t)),
+        turned(old(t).log(), final(t).log(), old(t).sock()),
+        final(t).log() == random_calls(old(t).log(), seq![g@]),
+        sends(final(t).log()) == sends(old(t).log()) && gets(final(t).log()) == gets(old(t).log()),
+        g@.len() == RAND_CHUNK,
+        final(out)@ == g@.take(SEC_LEN as int),
+{
+    let mut b = [0u8; RAND_CHUNK];
+    draw(t, &mut b);
+    let ghost g = b@;
+    let mut j: usize = 0;
+    while j < SEC_LEN
+        invariant
+            j <= SEC_LEN,
+            b@ == g,
+            forall|k: int| 0 <= k < j ==> out@[k] == g[k],
+        decreases SEC_LEN - j,
+    {
+        out[j] = b[j];
+        j += 1;
+    }
+    assert(out@ =~= g.take(SEC_LEN as int));
+    // `out` holds them now (tr-43)
+    wipe256(&mut b);
+    assert(b@ == zeroed(256));
+    Ghost(g)
+}
+
 impl<S: Sys> Io for Host<S> {
     open spec fn origin(&self) -> Began {
         self.t.began()
@@ -1057,87 +1205,31 @@ impl<S: Sys> Io for Host<S> {
         micros_x(s, ns)
     }
 
-    /// The pool, `RAND_CHUNK` bytes a call. There is no fallback: without fresh bytes the process ends.
-    fn random(&mut self, out: &mut [u8; RAND_POOL])
+    /// The pool: its public bytes, then its secret ones, `RAND_CHUNK` bytes a call. There is no fallback: without fresh
+    /// bytes the process ends.
+    fn random(&mut self, out: &mut Pool)
         ensures
             final(self).t.same(&old(self).t),
             turned(old(self).t.log(), final(self).t.log(), old(self).t.sock()),
             // the pool is the kernel's bytes, each used once
             exists|got: Strs| #[trigger]
-                random_calls(old(self).t.log(), got) == final(self).t.log() && joined(got).len() >= RAND_POOL && final(out)@
-                    == joined(got).take(RAND_POOL as int),
+                random_calls(old(self).t.log(), got) == final(self).t.log() && got.len() == DRAWS && (forall|i: int|
+                    0 <= i < got.len() ==> (#[trigger] got[i]).len() == RAND_CHUNK) && final(out)@ == pool_of(got),
             final(self).until == old(self).until,
     {
         broadcast use {group_wire, lemma_asked_more};
 
         let ghost l0 = self.t.log();
         let ghost sock = self.t.sock();
-        let ghost mut got: Strs = Seq::empty();
+        let Ghost(g0) = draw_open(&mut self.t, &mut out.open);
+        let ghost l1 = self.t.log();
+        let Ghost(g1) = draw_secret(&mut self.t, &mut out.sec);
         proof {
-            lemma_turned_refl(l0, sock);
-        }
-        let mut at: usize = 0;
-        while at < RAND_POOL
-            invariant
-                at <= RAND_POOL,
-                self.t.sock() == sock && self.t.same(&old(self).t),
-                self.until == old(self).until,
-                turned(l0, self.t.log(), sock),
-                self.t.log() == random_calls(l0, got),
-                sends(self.t.log()) == sends(l0) && gets(self.t.log()) == gets(l0),
-                joined(got).len() >= at,
-                at < RAND_POOL ==> joined(got).len() == at,
-                joined(got).len() == got.len() * RAND_CHUNK,
-                got.len() > 0 ==> (got.len() - 1) * RAND_CHUNK < RAND_POOL,
-                out@.take(at as int) == joined(got).take(at as int),
-            decreases RAND_POOL - at,
-        {
-            let mut b = [0u8; RAND_CHUNK];
-            let ghost l1 = self.t.log();
-            let r = self.t.getrandom(&mut b);
-            proof {
-                lemma_turned_push(l0, l1, sock, self.t.log().last());
-                lemma_sends_push(l1, self.t.log().last());
-                lemma_gets_push(l1, self.t.log().last());
-            }
-            if r != RAND_CHUNK as i64 {
-                self.t.write(b"server: getrandom failed\n");
-                self.t.stop_failed();
-            }
-            let ghost at0 = at;
-            let ghost j0 = joined(got);
-            proof {
-                assert(random_calls(l0, got).push(Call::Random { got: b@ }) =~= random_calls(l0, got.push(b@)));
-                let g0 = got;
-                got = got.push(b@);
-                assert(got.last() == b@);
-                assert(got.drop_last() =~= g0);
-                assert(joined(got) =~= j0 + b@);
-            }
-            let mut j: usize = 0;
-            while j < RAND_CHUNK && at < RAND_POOL
-                invariant
-                    j <= RAND_CHUNK,
-                    at0 < RAND_POOL,
-                    at0 + j == at <= RAND_POOL,
-                    j0.len() == at0,
-                    out@.take(at as int) == (j0 + b@).take(at as int),
-                decreases RAND_CHUNK - j,
-            {
-                out[at] = b[j];
-                assert(out@.take(at + 1) =~= out@.take(at as int).push(b@[j as int]));
-                assert((j0 + b@).take(at + 1) =~= (j0 + b@).take(at as int).push(b@[j as int]));
-                at += 1;
-                j += 1;
-            }
-            // `out` holds them now (tr-43)
-            wipe256(&mut b);
-            assert(b@ == zeroed(256));
-        }
-        proof {
-            assert(got.len() == DRAWS);
+            let got = g0.push(g1);
+            assert(got.drop_last() =~= g0);
+            assert(random_calls(l1, seq![g1]) =~= random_calls(l0, got));
+            lemma_turned_trans(l0, l1, self.t.log(), sock);
             lemma_pools_drawn(l0, got);
-            assert(out@ =~= out@.take(RAND_POOL as int));
         }
     }
 

@@ -24,7 +24,7 @@ use crate::handler::StaticHandler;
 use crate::compose::slot_tail;
 #[cfg(verus_keep_ghost)]
 use crate::io::rand_of;
-use crate::io::{Io, RAND_POOL};
+use crate::io::{Io, Pool, OPEN_LEN, RAND_POOL};
 #[cfg(verus_keep_ghost)]
 use loader::load::{args::files_of, config_of};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
@@ -68,7 +68,7 @@ use quictls::api::QuicServerApi;
 #[cfg(verus_keep_ghost)]
 use quictls::api::{mem_qs, qs_rand, x_qs_bytes, x_qs_call};
 use quictls::glue::Rand;
-use tls::codes::TLS_RAND_LEN;
+use tls::codes::TlsRand;
 use tls::config::ServerConfig;
 
 verus! {
@@ -78,9 +78,9 @@ impl<'a, S, R> crate::units::private::Sealed for UnitsG<'a, S, R> {
 }
 
 /// `RAND_LEN` bytes of the pool from `off`.
-pub(crate) fn pool_part(p: &[u8; RAND_POOL], off: usize) -> (r: [u8; RAND_LEN])
+pub(crate) fn pool_part(p: &Pool, off: usize) -> (r: [u8; RAND_LEN])
     requires
-        off + RAND_LEN <= RAND_POOL,
+        off + RAND_LEN <= OPEN_LEN,
     ensures
         r@ == p@.subrange(off as int, off + RAND_LEN),
 {
@@ -89,11 +89,11 @@ pub(crate) fn pool_part(p: &[u8; RAND_POOL], off: usize) -> (r: [u8; RAND_LEN])
     while i < RAND_LEN
         invariant
             i <= RAND_LEN,
-            off + RAND_LEN <= RAND_POOL,
+            off + RAND_LEN <= OPEN_LEN,
             forall|j: int| 0 <= j < i ==> r@[j] == p@[off + j],
         decreases RAND_LEN - i,
     {
-        r[i] = p[off + i];
+        r[i] = p.open[off + i];
         i += 1;
     }
     assert(r@ =~= p@.subrange(off as int, off + RAND_LEN));
@@ -101,23 +101,27 @@ pub(crate) fn pool_part(p: &[u8; RAND_POOL], off: usize) -> (r: [u8; RAND_LEN])
 }
 
 /// The pool split the way `rand_of` reads it.
-pub(crate) fn pool_rand(p: &[u8; RAND_POOL]) -> (r: Rand)
+pub(crate) fn pool_rand(p: &Pool) -> (r: Rand)
     ensures
         qs_rand(r) == rand_of(p@),
 {
-    let mut t = [0u8; TLS_RAND_LEN];
+    let mut tls = TlsRand { hello: [0; 32], scalar: [0; 32], salt: [0; 32] };
     let mut i: usize = 0;
-    while i < TLS_RAND_LEN
+    while i < 32
         invariant
-            i <= TLS_RAND_LEN,
-            forall|j: int| 0 <= j < i ==> t@[j] == p@[3 * RAND_LEN + j],
-        decreases TLS_RAND_LEN - i,
+            i <= 32,
+            forall|j: int| 0 <= j < i ==> tls.hello@[j] == p.open@[3 * RAND_LEN + j],
+            forall|j: int| 0 <= j < i ==> tls.scalar@[j] == p.sec@[j],
+            forall|j: int| 0 <= j < i ==> tls.salt@[j] == p.sec@[32 + j],
+        decreases 32 - i,
     {
-        t[i] = p[3 * RAND_LEN + i];
+        tls.hello[i] = p.open[3 * RAND_LEN + i];
+        tls.scalar[i] = p.sec[i];
+        tls.salt[i] = p.sec[32 + i];
         i += 1;
     }
-    assert(t@ =~= p@.subrange(3 * RAND_LEN as int, 3 * RAND_LEN as int + TLS_RAND_LEN as int));
-    Rand { conn: pool_part(p, 0), refeed: pool_part(p, RAND_LEN), complete: pool_part(p, 2 * RAND_LEN), tls: t }
+    assert(tls@ =~= rand_of(p@).tls);
+    Rand { conn: pool_part(p, 0), refeed: pool_part(p, RAND_LEN), complete: pool_part(p, 2 * RAND_LEN), tls }
 }
 
 /// The path a datagram from `from` takes: the one holding `from`, else the first free one; `None` when every path
@@ -1242,7 +1246,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// The timer unit once its pool is drawn fresh (`draw`): the earliest due slot's `on_timeout`, then `finish`.
     #[verifier::spinoff_prover]
-    fn timer_unit(&mut self, now: u64, rnd: &[u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+    fn timer_unit(&mut self, now: u64, rnd: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).inv(),
             timer_due(old(self).v@, now),
@@ -1367,7 +1371,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
 
     /// The backlog unit once its pool is drawn fresh (`draw`): the ring's first slot's `pump_backlog`, then `finish`.
     #[verifier::spinoff_prover]
-    fn pump_unit(&mut self, now: u64, rnd: &[u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+    fn pump_unit(&mut self, now: u64, rnd: &Pool, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).inv(),
             old(self).v@.backlog.len() > 0,
@@ -1627,14 +1631,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         d: &[u8],
         from: Addr,
         now: u64,
-        rnd: &mut [u8; RAND_POOL],
+        rnd: &mut Pool,
         io: &mut I,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut) {
         self.datagram(d, from, now, rnd, io, Tracked(b))
     }
 
-    fn on_timer(&mut self, now: u64, rnd: &mut [u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut) {
+    fn on_timer(&mut self, now: u64, rnd: &mut Pool, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut) {
         let ghost v0 = self.v@;
         let ghost p0 = rnd@;
         proof {
@@ -1658,7 +1662,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         self.timer_unit(now, rnd, Tracked(b))
     }
 
-    fn pump(&mut self, now: u64, rnd: &mut [u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut) {
+    fn pump(&mut self, now: u64, rnd: &mut Pool, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut) {
         let ghost v0 = self.v@;
         let ghost p0 = rnd@;
         proof {

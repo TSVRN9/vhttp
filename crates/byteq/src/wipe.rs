@@ -149,12 +149,12 @@ pub fn wipe256(a: &mut [u8; 256])
 
 #[inline(never)]
 #[ct::secret(a)]
-pub fn wipe579(a: &mut [u8; 579])
+pub fn wipe515(a: &mut [u8; 515])
     ensures
-        final(a)@ == zeroed(579),
+        final(a)@ == zeroed(515),
 {
-    *a = [0u8; 579];
-    assert(a@ =~= zeroed(579));
+    *a = [0u8; 515];
+    assert(a@ =~= zeroed(515));
 }
 
 #[inline(never)]

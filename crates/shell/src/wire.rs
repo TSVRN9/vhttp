@@ -8,7 +8,7 @@ use crate::compose::dispatch_hist;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::host::{joined, micros, random_calls, Strs};
 #[allow(unused_imports)]
-use crate::io::RAND_POOL;
+use crate::io::{OPEN_LEN, SEC_LEN};
 #[allow(unused_imports)]
 use crate::sockaddr::*;
 #[allow(unused_imports)]
@@ -163,8 +163,15 @@ pub open spec fn reads(l: Seq<Call>) -> Seq<u64>
     }
 }
 
-/// The draws of one pool.
-pub const DRAWS: usize = (RAND_POOL + RAND_CHUNK - 1) / RAND_CHUNK;
+/// The draws of one pool's public bytes, and of the pool: one more, for its secret bytes.
+pub const DRAWS_OPEN: usize = (OPEN_LEN + RAND_CHUNK - 1) / RAND_CHUNK;
+
+pub const DRAWS: usize = DRAWS_OPEN + 1;
+
+/// The pool the draws `got` make: the first ones, cut to the public length, then the last, cut to the secret length.
+pub open spec fn pool_of(got: Strs) -> Seq<u8> {
+    joined(got.drop_last()).take(OPEN_LEN as int) + got.last().take(SEC_LEN as int)
+}
 
 /// `l` ends with a whole pool's draws.
 pub open spec fn drawn(l: Seq<Call>) -> bool {
@@ -172,7 +179,7 @@ pub open spec fn drawn(l: Seq<Call>) -> bool {
     &&& forall|i: int| l.len() - DRAWS <= i < l.len() ==> #[trigger] l[i] is Random
 }
 
-/// The random pools the calls `l` drew, in order: `DRAWS` results of `getrandom` in a row make one, cut to its length.
+/// The random pools the calls `l` drew, in order: `DRAWS` results of `getrandom` in a row make one (`pool_of`).
 #[verifier::opaque]
 pub open spec fn pools(l: Seq<Call>) -> Seq<Seq<u8>>
     decreases l.len(),
@@ -181,7 +188,7 @@ pub open spec fn pools(l: Seq<Call>) -> Seq<Seq<u8>>
         Seq::empty()
     } else if drawn(l) {
         let n = l.len() - DRAWS;
-        pools(l.take(n)).push(joined(Seq::new(DRAWS as nat, |i: int| l[n + i]->Random_got)).take(RAND_POOL as int))
+        pools(l.take(n)).push(pool_of(Seq::new(DRAWS as nat, |i: int| l[n + i]->Random_got)))
     } else {
         pools(l.drop_last())
     }
@@ -315,7 +322,7 @@ pub proof fn lemma_pools_drawn(l: Seq<Call>, got: Strs)
     requires
         got.len() == DRAWS,
     ensures
-        pools(random_calls(l, got)) == pools(l).push(joined(got).take(RAND_POOL as int)),
+        pools(random_calls(l, got)) == pools(l).push(pool_of(got)),
         reads(random_calls(l, got)) == reads(l),
 {
     let m = random_calls(l, got);

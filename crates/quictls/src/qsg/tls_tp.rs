@@ -17,7 +17,7 @@ use quic::tp_exec::*;
 use tls::api::*;
 #[allow(unused_imports)]
 use tls::api_spec::*;
-use tls::codes::TLS_RAND_LEN;
+use tls::codes::TlsRand;
 use tls::flight::{Level, TlsEvent};
 #[cfg(verus_keep_ghost)]
 use tls::hs_exec::EV_CAP;
@@ -215,7 +215,7 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
 
     /// `TlsApi::on_crypto`, then the parser reads the bytes it brought.
     #[verifier::spinoff_prover]
-    pub fn on_crypto(&mut self, level: Level, data: &[u8], rand: &[u8; TLS_RAND_LEN], Tracked(b): Tracked<&mut Budget>)
+    pub fn on_crypto(&mut self, level: Level, data: &[u8], rand: &TlsRand, Tracked(b): Tracked<&mut Budget>)
         -> (r: (Result<(), u64>, CapVec<TlsEvent>))
         requires
             old(self).wf(),
