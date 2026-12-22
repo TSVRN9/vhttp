@@ -278,6 +278,10 @@ hang $t "$front_bin" ctl "$shp/mir-os-bin.json" "$CT_OUT/cost-nobulk.txt" "$CT_O
 [ "$crc" -eq 3 ] || fail "cost: the rows without the fill's exited $crc (3 expected)"
 grep_hits '^unpaid .*extend_with$' "$CT_OUT/cost-nobulk.txt" > /dev/null || fail "cost: the unpaid fill was not named"
 echo "ct-check: whole-server cost $(tail -1 "$CT_OUT/cost.txt") ($(sed -n 's/^bodies //p' "$CT_OUT/cost.txt") bodies)"
+# Start-up, whose rows leave four drops open that a turn may not have.
+{ grep -v '^root ' "$ct/cost-rows.txt"; cat "$ct/cost-rows-boot.txt"; } > "$CT_OUT/cost-boot-rows.txt"
+front $t ctl "$shp/mir-os-bin.json" "$CT_OUT/cost-boot.txt" "$CT_OUT/cost-boot-rows.txt"
+echo "ct-check: start-up's cost $(tail -1 "$CT_OUT/cost-boot.txt") ($(sed -n 's/^bodies //p' "$CT_OUT/cost-boot.txt") bodies)"
 
 # The fixtures' step bounds.
 r=$CT_OUT/fixtures/cost-ct_fixtures.txt

@@ -45,23 +45,22 @@ Units: one per byte or slot read, copied or wiped; one per flat buffer freed; on
 
 Drops: none left in the turn. Every owner of values frees them on the Budget, and `cost_ctl` refuses any other
 (docs/rca/2026-12-22-owned-slots-leak.md; shell respond_g's three `.._give_their_memory_back` tests).
-Start-up: the loader's parsers count their rounds in a ghost value beside the Budget, so `cost_ctl` cannot start at
-`Server::boot` yet (next in the order).
+Start-up: a run of `cost_ctl` from `Server::boot`; four drops of emptied lists are still open there (sc-boot-empty-drops).
 Copies and fills of a length inside the standard library: the `open` rows of `tools/ct-driver/cost-rows.txt`
 (cat-C15-semantic-cost, cl-costcid's).
 
 ## Order
 
-0. The loader on the Budget, a unit a round, its ghost counts gone.
+0. The four open drops of start-up, then `host::program` as the root.
 1. The per-byte rate: weigh an event by its frame, not by each byte (at the 64 KiB cap the rate still admits 35 * d^2).
-2. `Server::boot` a root of `cost_ctl`, once 0 is in.
+2. The steps a tick stands for: 30000 now (1000000 before). What holds it above 5000 is listed by running `ct-front ctl` with a
+   lower `bound`: each is a round, or a stretch between two ticks, that wants a tick of its own.
 3. The `none` lines of tls and quictls: rewrite what needs no model (`Option::is_some`, tuple constants, `<[u8; 96]>::as_slice`);
    the rest is cl-mirarea's (std bodies, `Box`). quic, quictls, h3 and shell encoded, so the binary's dump holds every body.
 4. ct-check's comparison with the pins moved into `ctmir::claim` (sc-budget-unticked (4)).
 
 ## In progress (2026-12-22, not ready: no prepush yet)
 
-- The loader (order item 0) in a worktree of its own.
 - To do before `Ready:`: `expected-budget*.txt`, `expected-steps.txt`, the selftest vectors;
   `scripts/ct-check.sh` past `claim`; a fresh reviewer; `scripts/prepush.sh`.
 - Merges ahead: cl-mirarea (`Vec::set` at any type, `vstd::unreached`), then `translate-crate core`, `alloc` and `vstd`.

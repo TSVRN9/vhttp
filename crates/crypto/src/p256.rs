@@ -237,9 +237,10 @@ pub open spec fn c_p256_public_key() -> nat {
     c_scalar_mult() + 32
 }
 
-/// `scalar_mult_ct`: 32 octets of 8 bits, each bit two point additions of one inversion (`mont_pow`'s 288).
+/// `scalar_mult_ct`: 32 octets of 8 bits, each bit two point additions of one inversion (`mont_pow`'s 288) and four units for
+/// the multiplications around it.
 pub open spec fn c_scalar_mult() -> nat {
-    32 * (1 + 8 * (1 + 2 * 288))
+    32 * (1 + 8 * (1 + 2 * 292))
 }
 
 /// SEC 1 v2 §3.3.1; verified against spec_p256_ecdh.
@@ -882,13 +883,13 @@ proof fn lemma_point_add_xy(l: int, x1: int, y1: int, x2: int, x3: int, s: int, 
 #[verifier::spinoff_prover]
 fn point_add_ct(a: &AffPt, b: &AffPt, Tracked(bud): Tracked<&mut Budget>) -> (res: (AffPt, Ghost<nat>))
     requires
-        old(bud).n() >= 288,
+        old(bud).n() >= 292,
         pt_ok(*a),
         pt_ok(*b),
     ensures
         pt_ok(res.0),
         pt_view(res.0) == point_add(pt_view(*a), pt_view(*b)),
-        res.1@ == 288,
+        res.1@ == 292,
         final(bud).n() == old(bud).n() - res.1@,
 {
     hide(finv);
@@ -909,9 +910,13 @@ fn point_add_ct(a: &AffPt, b: &AffPt, Tracked(bud): Tracked<&mut Budget>) -> (re
     let dch = fe_sub(b.x, a.x);
     let num = select4(eqx, &ndbl, &nch);
     let den = select4(eqx, &ddbl, &dch);
+    tick(Tracked(bud), 1);
     let (inv, Ghost(w)) = fe_inv(den, Tracked(bud));
+    tick(Tracked(bud), 1);
     let lambda = fe_mul(num, inv);
+    tick(Tracked(bud), 1);
     let x3 = fe_sub(fe_sub(fe_mul(lambda, lambda), a.x), b.x);
+    tick(Tracked(bud), 1);
     let d13 = fe_sub(a.x, x3);
     let y3 = fe_sub(fe_mul(lambda, d13), a.y);
     // rule 3: x1 == x2 and y1 + y2 == 0 gives O
@@ -928,7 +933,7 @@ fn point_add_ct(a: &AffPt, b: &AffPt, Tracked(bud): Tracked<&mut Budget>) -> (re
     }
     let sum = AffPt { x: x3, y: y3, inf: o };
     let t = sel_pt(b.inf, a, &sum);  // rule 2: b == O
-    (sel_pt(a.inf, b, &t), Ghost(w))  // rule 1: a == O
+    (sel_pt(a.inf, b, &t), Ghost(w + 4))  // rule 1: a == O
 }
 
 // fmod(fmod(fmod(fmod(x x) x) - fmod(3 x)) + b) is the spec's fmod(x x x - 3 x + b).
@@ -1147,7 +1152,7 @@ pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt, Tracked(bud): Tracked<&mut Bu
             pv is Infinity || (pv is Affine && on_curve(pv->0, pv->1)),
             pt_ok(r),
             pt_view(r) == scalar_mult(os2ip(k@.take(j as int)), pv),
-            work == 4617 * j,
+            work == 4681 * j,
         decreases 32 - j,
     {
         let byte = k[j];
@@ -1170,7 +1175,7 @@ pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt, Tracked(bud): Tracked<&mut Bu
                 pt_ok(r),
                 ev == hi * pow2(b as nat) + ((byte as u32) >> ((8 - b) as u32)),
                 pt_view(r) == scalar_mult(ev, pv),
-                work == 4617 * j + 577 * b,
+                work == 4681 * j + 585 * b,
             decreases 8 - b,
         {
             proof {
@@ -1205,7 +1210,7 @@ pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt, Tracked(bud): Tracked<&mut Bu
     }
     proof {
         assert(k@.take(32) =~= k@);
-        assert(c_scalar_mult() == 4617 * 32);
+        assert(c_scalar_mult() == 4681 * 32);
     }
     (r, Ghost(work))
 }
