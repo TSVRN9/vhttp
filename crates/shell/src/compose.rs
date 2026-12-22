@@ -765,7 +765,9 @@ pub proof fn lemma_units_frame(old: SpecServer, u: Unit, new: SpecServer) -> (sl
     requires
         unit_ok(old, u, new),
     ensures
-        units_frame(old, new, slot),
+        // the request to stop is the one thing outside the slots that a unit moves, and only by recording it
+        units_frame(SpecServer { stop: new.stop, ..old }, new, slot),
+        new.stop == (old.stop || u == Unit::Observe { e: Ev::Stop }),
         forall|c: ConnId|
             slot != Some(c) && #[trigger] old.slots.contains_key(c) ==> new.slots.contains_key(c) && new.slots[c]
                 == old.slots[c],

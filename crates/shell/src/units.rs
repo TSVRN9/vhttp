@@ -77,6 +77,7 @@ pub open spec fn booted(s: SpecServer) -> bool {
     &&& s.hist == seq![Ev::Start { cfg: s.cfg }]
     &&& s.slots == Map::<ConnId, SpecSlot>::empty()
     &&& s.last_now == 0
+    &&& !s.stop
 }
 
 /// What `record` takes: an `Io` observation `observe_ok` admits, a clock read with its monotone `now`.
@@ -321,6 +322,7 @@ pub open spec fn sat_boot_view(cfg: SpecConfig, route: quic::route::SpecTable) -
         last_now: 0,
         hist: seq![Ev::Start { cfg }],
         size: 0,
+        stop: false,
     }
 }
 

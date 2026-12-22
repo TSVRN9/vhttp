@@ -176,7 +176,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             c < MAX_CONNS,
             a.slots@[c as int] == Some(g),
             old(self).slots@ == a.slots@.update(c as int, None),
-            old(self).cfg == a.cfg && old(self).names == a.names && old(self).tp == a.tp && old(self).route == a.route && old(self).timers == a.timers,
+            old(self).cfg == a.cfg && old(self).names == a.names && old(self).stop == a.stop && old(self).tp == a.tp && old(self).route == a.route && old(self).timers == a.timers,
             old(self).v == a.v && old(self).backlog == a.backlog && old(self).free == a.free && old(self).hs == a.hs,
             route_spec(a.v@.route, d@) == quic::route::SpecRoute::Existing(c as u64),
             d@.len() <= MAX_RECV,
@@ -250,7 +250,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             assert(a.inv() && c < MAX_CONNS);
             assert(self.slots@ == a.slots@.update(c as int, None));
-            assert(self.cfg == a.cfg && self.names == a.names && self.tp == a.tp && self.route == a.route && self.timers == a.timers);
+            assert(self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.tp == a.tp && self.route == a.route && self.timers == a.timers);
             assert(self.v == a.v);
             assert(self.backlog.wf() && self.backlog.cap() == MAX_CONNS && self.backlog.items() == a.backlog.items());
             assert(self.free.wf() && self.free.cap() == MAX_CONNS);
@@ -261,7 +261,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(g.q.wf());
             assert(addrs_ok(g.addrs, base0.slots[cc].addrs));
             assert(S::qs_paths(g.q.view()).subset_of(base0.slots[cc].addrs.dom()));
-            assert(base0.cfg == a.v@.cfg && base0.last_now == a.v@.last_now);
+            assert(base0.cfg == a.v@.cfg && base0.stop == a.v@.stop && base0.last_now == a.v@.last_now);
             assert(base0.slots.contains_key(cc) && base0.slots.dom() == a.v@.slots.dom().insert(cc));
             assert(forall|d: ConnId| d != cc && #[trigger] a.v@.slots.contains_key(d) ==> base0.slots[d] == a.v@.slots[d]);
             assert(base0.timers == a.v@.timers && base0.route == a.v@.route && base0.backlog == a.v@.backlog);
@@ -402,9 +402,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             lemma_drawn_refl(rnd@);
         }
-        if self.free.is_empty() || self.hs >= RETRY_THRESHOLD {
+        if self.stop || self.free.is_empty() || self.hs >= RETRY_THRESHOLD {
             proof {
-                assert(allowed_refuse_err(v0));
+                assert(v0.stop || allowed_refuse_err(v0));
             }
             return self.no_slot(Ghost(recv));
         }
@@ -523,7 +523,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 proof {
                     assert(a.inv() && c < MAX_CONNS);
                     assert(self.slots@ == a.slots@.update(c as int, None));
-                    assert(self.cfg == a.cfg && self.names == a.names && self.tp == a.tp && self.route == a.route && self.timers == a.timers);
+                    assert(self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.tp == a.tp && self.route == a.route && self.timers == a.timers);
                     assert(self.v == a.v);
                     assert(self.backlog.wf() && self.backlog.cap() == MAX_CONNS && self.backlog.items() == a.backlog.items());
                     assert(self.free.wf() && self.free.cap() == MAX_CONNS);
@@ -534,7 +534,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     assert(g.q.wf());
                     assert(addrs_ok(g.addrs, base0.slots[cc].addrs));
                     assert(S::qs_paths(g.q.view()).subset_of(base0.slots[cc].addrs.dom()));
-                    assert(base0.cfg == a.v@.cfg && base0.last_now == a.v@.last_now);
+                    assert(base0.cfg == a.v@.cfg && base0.stop == a.v@.stop && base0.last_now == a.v@.last_now);
                     assert(base0.slots.contains_key(cc) && base0.slots.dom() == a.v@.slots.dom().insert(cc));
                     assert(forall|d: ConnId| d != cc && #[trigger] a.v@.slots.contains_key(d) ==> base0.slots[d] == a.v@.slots[d]);
                     assert(base0.timers == a.v@.timers && base0.route == a.v@.route && base0.backlog == a.v@.backlog);
