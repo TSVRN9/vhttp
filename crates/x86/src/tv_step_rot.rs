@@ -1,4 +1,4 @@
-//! `tv_step`'s rotates: ROL and ROR by a constant. The result is the OR of the two shifts, the term the
+//! `tv_step`'s rotates: ROL and ROR by a constant (by CL: `tv_step_shcl`). The result is the OR of the two shifts, the term the
 //! MIR's `(x << n) | (x >> (bits - n))` builds.
 use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]

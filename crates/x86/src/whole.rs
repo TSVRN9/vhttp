@@ -109,9 +109,6 @@ proof fn lemma_more(ctx: Ctx, e: Env, s: MState, ret: u64, rsp0: u64, k: nat, n:
     ensures prefix(run(ctx, e, s, ret, rsp0, k, n).calls, run(ctx, e, s, ret, rsp0, k, n + m).calls),
     decreases n,
 {
-    hide(dec);
-    hide(step);
-    hide(crate::sys::sys_pre);
     let (x, y) = (run(ctx, e, s, ret, rsp0, k, n).calls, run(ctx, e, s, ret, rsp0, k, n + m).calls);
     if s.rip == ret && s.gpr[4] == wrap(rsp0 + 8) || n == 0 {
         assert(y.take(x.len() as int) =~= x);
@@ -188,11 +185,6 @@ proof fn lemma_one_start(w: World, t: Boot, r: Row, base: u64, fs: u64, e: Env, 
         main_in(w, t, r, base, fs, s2, lay, a, sl, h),
     ensures same_io(w, t, r, base, fs, e, s, a, sl, h),
 {
-    hide(goes);
-    hide(start_io);
-    hide(mach_io);
-    hide(eff_out);
-    hide(boot_fix);
     assert forall|me: MirEnv| #[trigger] answers(w, t, base, fs, e, s, me) implies {
         &&& forall|n: nat| exists|fuel: nat| allowed(#[trigger] eff_out(w, r, a, sl, h, me, fuel), #[trigger] start_io(w, t, base, fs, e, s, n))
         &&& forall|fuel: nat| made(w, t, base, fs, e, s, #[trigger] eff_out(w, r, a, sl, h, me, fuel))
@@ -240,10 +232,6 @@ pub proof fn theorem_whole(w: World, t: Boot, r: Row)
     requires boot_ok(w.img, t), eff_refines(w, r), main_entered(w, t, r),
     ensures runs_as_mir(w, t, r),
 {
-    hide(goes);
-    hide(eff_refines);
-    hide(same_io);
-    hide(boot_fix);
     assert forall|x: Start| #[trigger] started(w, t, r, x) implies
         exists|a: Seq<Val>, sl: Seq<Val>, h: Heap| #[trigger] same_io(w, t, r, x.base, x.fs, x.e, x.s, a, sl, h) by {
         let Start { base, fs, e, s } = x;

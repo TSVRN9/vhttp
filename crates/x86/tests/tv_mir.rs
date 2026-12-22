@@ -125,7 +125,7 @@ fn show(a: &Arena, t: usize, d: usize) -> String {
 
 fn opn(op: x86::tv_term::Op) -> &'static str {
     use x86::tv_term::Op::*;
-    match op { Add => "add", Sub => "sub", Mul => "mul", Mulh => "mulh", And => "and", Or => "or", Xor => "xor", Shl => "shl", Shr => "shr", Lt => "lt", Slt => "slt", Eq => "eq" }
+    match op { Add => "add", Sub => "sub", Mul => "mul", Mulh => "mulh", Div => "div", And => "and", Or => "or", Xor => "xor", Shl => "shl", Shr => "shr", Lt => "lt", Slt => "slt", Eq => "eq" }
 }
 
 #[test]

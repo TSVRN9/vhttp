@@ -128,9 +128,9 @@ fn refused() {
         ("pxor with it", &[0x66, 0x41, 0x0f, 0xef, 0xcf]), ("a load no slot covers", &[0x0f, 0x10, 0x4c, 0x24, 0x84]), ("a load over the return address", &[0x0f, 0x10, 0x4c, 0x24, 0xf9]),
         ("a store over it", &[0x0f, 0x11, 0x4c, 0x24, 0xf8]), ("a store below the frame", &[0x0f, 0x11, 0x8c, 0x24, 0xf0, 0xfe, 0xff, 0xff]), ("a store to no stack address", &[0x0f, 0x11, 0x09]),
         ("a load from no region", &[0x0f, 0x10, 0x09]), ("punpcklbw", &[0x66, 0x0f, 0x60, 0xca]), ("bt of memory", &[0x48, 0x0f, 0xa3, 0x4c, 0x24, 0x80]),
-        ("shld by cl", &[0x48, 0x0f, 0xa5, 0xca]), ("shld by 0", &[0x48, 0x0f, 0xa4, 0xca, 0]), ("shrd of 32 bits", &[0x0f, 0xac, 0xca, 9]), ("rol cl, 8", &[0xc0, 0xc1, 8]), ("rol cx, 16", &[0x66, 0xc1, 0xc1, 16]),
+        ("shld of 32 bits by cl", &[0x0f, 0xa5, 0xca]), ("shld by 0", &[0x48, 0x0f, 0xa4, 0xca, 0]), ("shrd of 32 bits", &[0x0f, 0xac, 0xca, 9]), ("rol cl, 8", &[0xc0, 0xc1, 8]), ("rol cx, 16", &[0x66, 0xc1, 0xc1, 16]),
         ("movaps from the image, at no known alignment", &[0x0f, 0x28, 0x0d, 0xf9, 0xef, 0x01, 0]), ("movups past the image's words", &[0x0f, 0x10, 0x0d, 0x01, 0xf0, 0x01, 0]),
-        ("sar cx, 16", &[0x66, 0xc1, 0xf9, 16]), ("div rcx", &[0x48, 0xf7, 0xf1]),
+        ("sar cx, 16", &[0x66, 0xc1, 0xf9, 16]), ("div rcx, which may be 0", &[0x48, 0xf7, 0xf1]),
     ] {
         let Some((i, l)) = decode(c, RIP) else { panic!("{n} does not decode") };
         let (mut a, mut m) = sym();
@@ -141,4 +141,23 @@ fn refused() {
     m.fl.cf = None;
     let (i, l) = decode(&[0x48, 0x11, 0xd1], RIP).unwrap();
     assert!(sym_step(&mut a, 0x100, &vec![], &vec![], &mut m, &i, l as u64).is_none());
+}
+
+/// An image at fixed addresses has base 0 (`al`): MOVAPS from it reads what MOVUPS does. Elsewhere nothing says that the base is a multiple of 16.
+#[test]
+fn movaps_from_an_image_at_fixed_addresses() {
+    let fixed = |on: bool| -> Vec<Rg> {
+        (0..3).map(|i| Rg { arg: 0, p: 16, len: RLen::Rom { at: BASE + 8 * i, v: if i < 2 { ROM[i as usize] } else { 5 }, rel: false, al: on }, w: 8, x: false }).collect()
+    };
+    let go = |c: &[u8], gs: &Vec<Rg>| {
+        let (i, l) = decode(c, RIP).unwrap();
+        let (mut a, mut m) = sym();
+        sym_step(&mut a, 0x100, gs, &vec![], &mut m, &i, l as u64).map(|_| m.x[1].map(|(lo, hi)| (ev(&a, &[], lo), ev(&a, &[], hi))))
+    };
+    let movaps = [0x0f, 0x28, 0x0d, 0xf9, 0xef, 0x01, 0];
+    assert_eq!(go(&movaps, &fixed(true)), Some(Some((ROM[0], ROM[1]))));
+    assert!(go(&movaps, &fixed(false)).is_none());
+    // 8 modulo 16
+    assert!(go(&[0x0f, 0x10, 0x0d, 1, 0xf0, 1, 0], &fixed(true)).is_some());
+    assert!(go(&[0x0f, 0x28, 0x0d, 1, 0xf0, 1, 0], &fixed(true)).is_none());
 }

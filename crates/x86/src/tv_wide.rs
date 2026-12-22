@@ -162,7 +162,7 @@ pub open spec fn mul_hi(xl: u64, xh: u64, yl: u64, yh: u64) -> u64 {
 
 /// The schoolbook product at base `b`.
 #[verifier::spinoff_prover]
-proof fn lemma_school(xl: int, xh: int, yl: int, yh: int, b: int)
+pub proof fn lemma_school(xl: int, xh: int, yl: int, yh: int, b: int)
     ensures (xl + xh * b) * (yl + yh * b) == xl * yl + (xl * yh + xh * yl) * b + (xh * yh) * (b * b),
 {
     use vstd::arithmetic::mul::*;
