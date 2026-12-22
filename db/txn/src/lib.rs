@@ -9,3 +9,5 @@ pub mod model;
 pub mod serial;
 pub mod range;
 pub mod store;
+pub mod mem;
+pub mod mvcc;
