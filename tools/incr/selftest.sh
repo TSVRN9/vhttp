@@ -188,4 +188,46 @@ case_ false-answer; sed -i 's/r <= x \/ 4,/&\n            r <= x,/' "$c/app.rs"
 ! app "$c" || die "false-answer: PASSED"
 grep -F "the cache was wrong" "$c/app.err" > /dev/null || die "false-answer: not reported"
 ok "reported"
+
+# affected.py: which modules a change reaches
+g=$tmp/ws
+for f in dep/a dep/b dep/c dep/d dep/lib app/u app/w app/x app/lib; do
+    mkdir -p "$g/crates/${f%/*}/src"
+    echo 'verus! { }' > "$g/crates/${f%/*}/src/${f#*/}.rs"
+done
+printf '[workspace]\nresolver = "2"\nmembers = ["crates/*"]\n' > "$g/Cargo.toml"
+printf '[package]\nname = "dep"\nversion = "0.0.0"\nedition = "2021"\n' > "$g/crates/dep/Cargo.toml"
+printf '[package]\nname = "app"\nversion = "0.0.0"\nedition = "2021"\n[dependencies]\ndep = { path = "../dep" }\n' > "$g/crates/app/Cargo.toml"
+cat > "$g/crates/dep/src/a.rs" <<'RS'
+verus! {
+pub struct S { pub n: u64 }
+impl S {
+    /// half
+    #[inline]
+    pub fn half(&self, b: Ghost<nat>) -> (r: u64)
+        requires self.n > 0, match b@ { 0 => true, _ => false },
+        ensures bound(r as nat), if r == 0 { true } else { r < self.n },
+    { let r = self.n / 2; assert(r < self.n) by { }; r }
+}
+}
+RS
+echo 'verus! { pub open spec fn bound(n: nat) -> bool { n < 100 } }' > "$g/crates/dep/src/b.rs"
+echo 'verus! { pub fn use_it(s: &dep::a::S) -> u64 { s.half(Ghost(0)) } }' > "$g/crates/app/src/u.rs"
+(cd "$g" && cargo generate-lockfile -q --offline && git init -q && git add . && git -c user.name=t -c user.email=t@t commit -qm base)
+# aff NAME WANT FILE SED: affected.py's lines after SED on FILE, then FILE as before
+aff() {
+    sed -i "$4" "$g/crates/$3"
+    git -C "$g" diff --quiet && die "affected, $1: the edit changed nothing"
+    got=$(python3 -I "$root/tools/incr/affected.py" "$g" HEAD | tr '\n' ';')
+    [ "$got" = "$2" ] || die "affected, $1: got '$got', want '$2'"
+    git -C "$g" checkout -q .
+    echo "incr selftest: affected, $1: ${got:-nothing}"
+}
+aff "a comment and a line" "" dep/src/a.rs 's|/// half|/// a half\n|'
+aff "an exec body" "dep a;" dep/src/a.rs 's|n / 2|n / 3|'
+aff "a proof block in it" "dep a;" dep/src/a.rs 's|by { }|by { reveal(bound); }|'
+aff "an ensures" "dep a;app u;" dep/src/a.rs 's|r < self.n }|r <= self.n }|'
+aff "a requires" "dep a;app u;" dep/src/a.rs 's|self.n > 0|self.n > 1|'
+aff "a spec under an ensures" "dep a b;app u;" dep/src/b.rs 's|< 100|< 101|'
+aff "a dependency's manifest" "dep all;app all;" dep/Cargo.toml 's|0.0.0|0.0.1|'
 echo "incr selftest: ok"

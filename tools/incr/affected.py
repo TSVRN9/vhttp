@@ -172,7 +172,7 @@ def decls(t, a, b, ctx, out):
 
 
 def git(root, *a):
-    return subprocess.run(['git', '-C', root] + list(a), check=True, stdout=subprocess.PIPE).stdout.decode()
+    return subprocess.run(['git', '-C', root] + list(a), check=True, capture_output=True).stdout.decode()
 
 
 def module(p):
