@@ -15,9 +15,9 @@ place. *Proved* and *fixed* are in the code; *said* is in the documents only; *o
 | X3, R6 | *Fixed:* `change::drop_rows` is one walk of a cursor that goes on behind the deleted key. Measured, not proved, to be linear: 1000, 2000, 4000, 8000 rows with an index in 19, 39, 107, 208 ms (before: 0.37, 1.6, 6.4 s) |
 | R4 | *Fixed:* `FileDisk` compares a block with the drive when it is first read, not the file at `open` |
 | R5 | *Proved:* a leaf is read as an outline that marks long values, and a seek loads the one it returns at most (`seek::with_values`). `db/kvdb/tests/cost.rs` counts the blocks |
-| O1 | see `disk/design.md`, "Old blocks and lost writes" (`phase-db-onefile`) |
+| O1 | *Fixed* (`phase-db-onefile`): `open` writes the log twice and each table once (0.8 % of the file), no page. By `disk/design.md`, "Costs"; not in an `ensures` |
 | O5 | *Proved:* the least log is 5 blocks, `too_small` says so |
-| O6 | *Open*, `phase-db-onefile`: the next format has another name |
+| O6 | *Fixed:* the format is `vdbfile3`, and older files are refused |
 | O7, O10, F9, R2 | *Open*, low |
 | A1 | *Proved:* the log of `past` carries the committed state after each answer, and `left_by` starts from it: an order that leads elsewhere is out |
 | A3 | *Fixed:* `api::open` is the checked one |
@@ -46,4 +46,4 @@ By `phase-db-lead2`.
 | U5 | *Proved* for `TxnDb::chunk`: `deep()` pages for each search, one search if nothing is hidden. *Open:* `OrderedMap::chunk` does not say it, and the pages of `Outline` are still the store's own count |
 | U6 | *Proved.* `Sql::run` has `priced`, from `execute_on` and a `Meter` that `dbkv::stmt` makes: each statement at most `costs`, a COMMIT of a transaction that wrote each once more |
 | U7 | *Proved.* `because` names each error: `Full` only without pages or numbers, `TooBig` as above, all others only of a device that may fail, `Io` only of a database that is dead then |
-| U8 | *Open*, `phase-db-onefile` |
+| U8 | *Proved* (`phase-db-onefile`): `place::lemma_no_open` speaks of `open`: a page or a table that is not the version the root leads to makes it refuse the file; `log::lemma_other_gen`, a block left from an earlier use of the log; `Vol::lemma_lost`, a lost flag loses nothing. Not proved: an old block of the log that is also in the wrong place |

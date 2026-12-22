@@ -123,7 +123,7 @@ Proved for the code that runs, by Verus, from the premises below:
 
 `TRUSTED.md` has them in full. In short:
 
-- **The drive.** What was flushed stays. A crash leaves of each byte written since the last flush an old or a new value, in any mixture, and all other bytes alone. A read
+- **The drive.** What was flushed stays (if a drive breaks that for one block, an old page is refused rather than returned: `disk/design.md`). A crash leaves of each byte written since the last flush an old or a new value, in any mixture, and all other bytes alone. A read
   gives back what is there or fails, except for damage of up to 4 bytes in a row in a block, which is noticed. Not assumed: that a block is written in one piece, or in order.
 - **Nobody else writes the file** while it is open.
 - **`db-disk-file`** does with the file what its contract says. It is plain Rust, about reading, writing and flushing.
