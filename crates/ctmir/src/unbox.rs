@@ -669,9 +669,12 @@ fn plan(m: &MirCrate, b: &Body) -> (r: Plan)
     Plan { xs, ts }
 }
 
-/// `b` through its boxes. `unit` is `()`'s type.
-fn fix_body(Ghost(m): Ghost<MirCrate>, b: &mut Body, p: &Plan, unit: Ty)
-    requires unit_ty(m, unit), plan_ok(m, *old(b), *p),
+/// `unit` is the type of `()`, or the plan retypes no local.
+spec fn unit_for(m: MirCrate, unit: Option<Ty>, p: Plan) -> bool { match unit { Some(t) => unit_ty(m, t), None => p.xs@.len() == 0 } }
+
+/// `b` through its boxes.
+fn fix_body(Ghost(m): Ghost<MirCrate>, b: &mut Body, p: &Plan, unit: Option<Ty>)
+    requires unit_for(m, unit, *p), plan_ok(m, *old(b), *p),
     ensures un_body(m, *old(b), *final(b)),
 {
     let ghost o = *b;
@@ -692,14 +695,14 @@ fn fix_body(Ghost(m): Ghost<MirCrate>, b: &mut Body, p: &Plan, unit: Ty)
     let nl = b.locals.len();
     k = 0;
     while k < nl
-        invariant k <= nl == b.locals@.len() == o.locals@.len(), unit_ty(m, unit), plan_ok(m, o, *p), b.arg_count == o.arg_count,
+        invariant k <= nl == b.locals@.len() == o.locals@.len(), unit_for(m, unit, *p), plan_ok(m, o, *p), b.arg_count == o.arg_count,
             b.var_debug_info == o.var_debug_info, b.spread_arg == o.spread_arg, b.span == o.span, b.blocks@ == bs,
             forall|j: int| 0 <= j < k ==> un_local(m, o, j, #[trigger] b.locals@[j]),
             forall|j: int| k <= j < nl ==> #[trigger] b.locals@[j] == o.locals@[j],
         decreases nl - k,
     {
         proof { assert(b.locals@[k as int] == o.locals@[k as int]); }
-        if listed(&p.xs, k) { b.locals[k].ty = unit; }
+        if listed(&p.xs, k) { if let Some(t) = unit { b.locals[k].ty = t; } }
         k += 1;
     }
 }
@@ -718,48 +721,51 @@ fn listed(xs: &Vec<Local>, x: Local) -> (r: bool)
     false
 }
 
-/// `m` with its boxes' contents reached without pointers; `None` if it has no type `()` to give the pointers' locals.
+/// `m` with its boxes' contents reached without pointers; `None` if it has such pointers and no type `()` to give their
+/// locals.
 pub fn unbox(m: MirCrate) -> (r: Option<MirCrate>)
     ensures r matches Some(m2) ==> unboxed(m, m2),
 {
     let ghost m0 = m;
-    let unit = match x_unit_ty(&m) { Some(t) => t, None => return None };
+    let unit = x_unit_ty(&m);
     let mut ps: Vec<Option<Plan>> = Vec::new();
     let n = m.insts.len();
     let mut k: usize = 0;
     while k < n
-        invariant k <= n == m.insts@.len(), ps@.len() == k, forall|i: int| 0 <= i < k ==> #[trigger] inst_plan(m, m.insts@[i], ps@[i]),
+        invariant k <= n == m.insts@.len(), ps@.len() == k, unit matches Some(t) ==> unit_ty(m, t),
+            forall|i: int| 0 <= i < k ==> #[trigger] inst_plan(m, m.insts@[i], ps@[i], unit),
         decreases n - k,
     {
         let p = match &m.insts[k].body { Some(b) => Some(plan(&m, b)), None => None };
+        if let (None, Some(q)) = (&unit, &p) { if q.xs.len() > 0 { return None; } }
         let ghost p0 = ps@;
-        proof { assert(inst_plan(m, m.insts@[k as int], p)); }
+        proof { assert(inst_plan(m, m.insts@[k as int], p, unit)); }
         ps.push(p);
-        proof { assert forall|i: int| 0 <= i < k + 1 implies #[trigger] inst_plan(m, m.insts@[i], ps@[i]) by { if i < k { assert(ps@[i] == p0[i]); } } }
+        proof { assert forall|i: int| 0 <= i < k + 1 implies #[trigger] inst_plan(m, m.insts@[i], ps@[i], unit) by { if i < k { assert(ps@[i] == p0[i]); } } }
         k += 1;
     }
     let mut m = m;
     k = 0;
     while k < n
-        invariant k <= n == m.insts@.len() == m0.insts@.len() == ps@.len(), m == (MirCrate { insts: m.insts, ..m0 }), unit_ty(m0, unit),
-            forall|i: int| 0 <= i < n ==> #[trigger] inst_plan(m0, m0.insts@[i], ps@[i]),
+        invariant k <= n == m.insts@.len() == m0.insts@.len() == ps@.len(), m == (MirCrate { insts: m.insts, ..m0 }),
+            forall|i: int| 0 <= i < n ==> #[trigger] inst_plan(m0, m0.insts@[i], ps@[i], unit),
             forall|i: int| 0 <= i < k ==> un_inst(m0, m0.insts@[i], #[trigger] m.insts@[i]),
             forall|i: int| k <= i < n ==> #[trigger] m.insts@[i] == m0.insts@[i],
         decreases n - k,
     {
-        proof { assert(m.insts@[k as int] == m0.insts@[k as int]); assert(inst_plan(m0, m0.insts@[k as int], ps@[k as int])); }
+        proof { assert(m.insts@[k as int] == m0.insts@[k as int]); assert(inst_plan(m0, m0.insts@[k as int], ps@[k as int], unit)); }
         fix_inst(Ghost(m0), &mut m.insts[k], &ps[k], unit);
         k += 1;
     }
     Some(m)
 }
 
-spec fn inst_plan(m: MirCrate, x: Inst, p: Option<Plan>) -> bool {
-    match x.body { Some(b) => p matches Some(p) && plan_ok(m, b, p), None => true }
+spec fn inst_plan(m: MirCrate, x: Inst, p: Option<Plan>, unit: Option<Ty>) -> bool {
+    match x.body { Some(b) => p matches Some(p) && plan_ok(m, b, p) && unit_for(m, unit, p), None => true }
 }
 
-fn fix_inst(Ghost(m): Ghost<MirCrate>, x: &mut Inst, p: &Option<Plan>, unit: Ty)
-    requires unit_ty(m, unit), inst_plan(m, *old(x), *p),
+fn fix_inst(Ghost(m): Ghost<MirCrate>, x: &mut Inst, p: &Option<Plan>, unit: Option<Ty>)
+    requires inst_plan(m, *old(x), *p, unit),
     ensures un_inst(m, *old(x), *final(x)),
 {
     if let (Some(b), Some(p)) = (&mut x.body, p) { fix_body(Ghost(m), b, p, unit); }
