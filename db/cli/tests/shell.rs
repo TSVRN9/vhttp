@@ -103,7 +103,15 @@ fn one_flush_a_commit() {
     let kind = |n: &str| std::fs::read(d.0.join(n)).unwrap()[17];
     assert_eq!(d.sh(&["--one-flush", "--pages-mib", "8", "d", "CREATE TABLE t (a INT PRIMARY KEY)", "INSERT INTO t VALUES (1)"], "").2, 0);
     assert_eq!(d.sh(&["two", "CREATE TABLE t (a INT PRIMARY KEY)"], "").2, 0);
-    assert_eq!(d.sh(&["--one-flush", "two", "SELECT COUNT(*) FROM t"], "").0, "0\n");
+    let (out, err, rc) = d.sh(&["--one-flush", "two", "SELECT COUNT(*) FROM t"], "");
+    assert!(out == "0\n" && err.contains("keeps them") && rc == 0, "{err}");
+    // a kind that is not known is refused before the file is made longer
+    let mut b = std::fs::read(d.0.join("two")).unwrap();
+    b[17] = 2;
+    std::fs::write(d.0.join("newer"), &b).unwrap();
+    let (_, err, rc) = d.sh(&["--grow-mib", "1", "newer"], "");
+    assert!(rc == 2 && err.contains("kind 2"), "{err}");
+    assert_eq!(std::fs::metadata(d.0.join("newer")).unwrap().len(), b.len() as u64);
     assert_eq!((kind("d"), kind("two")), (1, 0));
     assert_eq!(d.sh(&["d"], ".backup copy\n.compact\nINSERT INTO t VALUES (2);\n").2, 0);
     assert_eq!((kind("d"), kind("copy")), (1, 1));

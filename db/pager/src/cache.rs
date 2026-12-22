@@ -1,7 +1,7 @@
 //! Pages read from the file lately, so that `Vol::read` need not go to the device and check the sum each time. The cache is in `SHARDS` parts,
 //! each behind its own lock, so that readers of different pages rarely meet; page `k` can only be in part `k % SHARDS`, there in one row, and the one
 //! of its row not used for the longest makes room for another. Reading fills it, through a shared reference: hence the locks (`vstd`'s, proved).
-//! What a lock promises of its part, `Clean`, is what a read of the device would have answered. A page is copied out after the lock is let go.
+//! What a lock promises of its part, `Clean`, is what a read of the device would have answered. What is handed out is the page itself, shared (`Arc`), so nothing is copied.
 use crate::redo::*;
 use db_disk::page::PAGE;
 use std::sync::Arc;

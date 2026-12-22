@@ -60,7 +60,7 @@ batch whose checksum matches by chance is then recovered as if it were whole, so
 about checksums. Here a batch is written past the end of the log and flushed, then the flag of the last block is set and
 flushed. **No assumption about checksums is needed; the price is two flushes per batch instead of one.** Group commit
 (`append` many, `sync` once) spreads that over the batch. One flush with a checksum would mean a theorem with an
-assumption in it. `db_disk::ring` needs one flush without any such assumption, but does not notice a lost last write (`engine.md`); a database can be created with it.
+assumption in it. `db_disk::ring` needs one flush without any such assumption, but does not always notice a lost write (`engine.md`); a database can be created with it.
 
 The flag is three copies at offsets 4084, 4088 and 4092, read by majority. Torn, it may be read either way, and both are right:
 the batch was not acknowledged. Damage to a read reaches one copy at most. The mirror (below, "Old blocks and lost writes") is three copies too.

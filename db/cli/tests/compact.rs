@@ -42,7 +42,7 @@ fn count(p: &Path) -> i64 {
     }
 }
 fn log(p: &Path) -> u64 {
-    log_like(head(p).unwrap().0).unwrap()
+    log_like(head(p).unwrap().logs).unwrap()
 }
 
 /// `publish` is a second link, a flush of the directory and the removal of the first name: a crash between leaves both names on one file.

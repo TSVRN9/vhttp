@@ -117,19 +117,31 @@ pub fn must_be_free(path: &Path) -> Result<(), NotOpened> {
     if path.symlink_metadata().is_ok() { Err(NotOpened::Exists) } else { Ok(()) }
 }
 
-/// The blocks of both logs, and what the file was made for, as its first block says. Nothing is written, so what does not begin as a database does stays as it is.
-pub fn head(path: &Path) -> Result<(u64, Content), NotOpened> {
+/// What the first block of a file says, before anything vouches for it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Head {
+    /// The blocks of both logs.
+    pub logs: u64,
+    pub made_for: Content,
+    pub flushes: Flushes,
+}
+
+/// Nothing is written, so what does not begin as a database that this program knows stays as it is.
+pub fn head(path: &Path) -> Result<Head, NotOpened> {
     if !std::fs::metadata(path)?.is_file() {
         return Err(NotOpened::Refused(Refused::NotOurs));
     }
-    let mut b = [0; 17];
+    let mut b = [0; 18];
     match File::open(path).and_then(|mut f| f.read_exact(&mut b)) {
         Err(e) if e.kind() == ErrorKind::UnexpectedEof => Err(NotOpened::Refused(Refused::NotOurs)),
         Err(e) => Err(e.into()),
-        Ok(()) => match (glance(&b), Content::of(b[16])) {
-            (Some(e), _) => Err(NotOpened::Refused(e)),
-            (_, None) => Err(NotOpened::Refused(Refused::Header(Harm::Wrong))),
-            (_, Some(c)) => Ok((u64::from_le_bytes([b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]]), c)),
+        Ok(()) => match (glance(&b), Content::of(b[16]), Flushes::of(b[17])) {
+            (Some(e), ..) => Err(NotOpened::Refused(e)),
+            (_, None, _) => Err(NotOpened::Refused(Refused::Header(Harm::Wrong))),
+            (.., None) => Err(NotOpened::Refused(Refused::Flushes(b[17]))),
+            (_, Some(made_for), Some(flushes)) => {
+                Ok(Head { logs: u64::from_le_bytes([b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]]), made_for, flushes })
+            }
         },
     }
 }
@@ -324,7 +336,9 @@ impl SqlFile {
         Self::create_as(path, size, growth, Flushes::Two)
     }
 
-    /// `create`, of a file whose commits flush as often as `flushes` says, for ever: once is about twice as fast, and what it costs is in docs/db/pager/interface.md, "One flush a commit, or two".
+    /// `create`, of a file whose commits flush as often as `flushes` says, for ever (`head` tells it). A commit with one takes about 0.8 of the time on a fast drive and half on a slow one.
+    /// The price: if the drive loses a write that it said was flushed, a file with one can come back without the commits since the last checkpoint and say nothing, where one with two still has them or is refused
+    /// (docs/db/pager/interface.md, "One flush a commit, or two").
     pub fn create_as(path: &Path, size: Size, growth: Growth, flushes: Flushes) -> Result<Self, NotOpened> {
         must_be_free(path)?;
         let (draft, disk) = Draft::new(path, size)?;
@@ -340,7 +354,7 @@ impl SqlFile {
     /// What a crash or an orderly end left. The file must have been made here or by `dbkv::session::Sql::create`: if it says so and lies, answers mean nothing.
     pub fn open(path: &Path, growth: Growth) -> Result<Self, NotOpened> {
         // before anything is written to it
-        let (logs, _) = head(path)?;
+        let logs = head(path)?.logs;
         let disk = FileDisk::open(path)?;
         let file = disk.hold(path)?;
         Self::of(path, open(disk)?, file, growth, logs)

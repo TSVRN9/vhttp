@@ -17,7 +17,8 @@ Runs each SQL text, or statements from standard input. Makes the database if it 
   --bail                   stop at the first error
   --stats                  after each statement: time and what the devices were asked
   --log-mib N, --pages-mib N  sizes of a new database (4, 64)
-  --one-flush              a new database: a commit flushes once and not twice
+  --one-flush              a new database: a commit flushes once and not twice; if the drive loses a write
+                           that it said was done, the last commits may be gone without a word
   --cache-mib N            memory for pages (8)
   --grow-mib N             first make an existing database's file longer by this
   --check                  read every page of an existing database before anything else
@@ -261,7 +262,12 @@ fn main() -> ExitCode {
     let path = PathBuf::from(path);
     let ready = if longer > 0 { grow(&path, longer) } else { Ok(()) };
     let sh = match ready.and_then(|()| if foreign { adopt(&path) } else { open_or_create(&path, size, flushes, check) }) {
-        Ok((db, t)) => Some((shell(db, cache), t)),
+        Ok((db, t)) => {
+            if flushes == Flushes::One && db.flushes() != flushes {
+                eprintln!("dbsh: {}: made with two flushes a commit, and keeps them: --one-flush is for a new file", path.display());
+            }
+            Some((shell(db, cache), t))
+        }
         Err(e) => {
             eprintln!("dbsh: {e}");
             return ExitCode::from(2);

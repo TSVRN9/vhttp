@@ -26,8 +26,8 @@ verus! {
 
 // --- the header ---
 
-/// The name of the format of the whole file, `vdbfile5`: whatever changes in any part of it, the log included, changes this, so that an older file is
-/// refused by its first block (`Refused::Format`).
+/// The name of the format of the whole file, `vdbfile5`: whatever changes what an existing file means, in any part of it, the log included, changes this, so that an older file is
+/// refused by its first block (`Refused::Format`). A second kind of log did not: byte 17 was zero in every file before.
 pub open spec fn magic() -> Seq<u8> {
     seq![0x76, 0x64, 0x62, 0x66, 0x69, 0x6c, 0x65, 0x35]
 }

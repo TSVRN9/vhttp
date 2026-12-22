@@ -1,4 +1,4 @@
-//! One log or the other: `Journal`, which flushes twice a commit, or `Ring`, which flushes once and does not notice if the device loses the last write. Both have the same calls;
+//! One log or the other: `Journal`, which flushes twice a commit, or `Ring`, which flushes once and does not always notice if the device loses a write of the log. Both have the same calls;
 //! here each is said once, of a log of a kind (`Flushes`). What only one of them promises is said of that kind.
 use crate::disk::*;
 use crate::journal::*;

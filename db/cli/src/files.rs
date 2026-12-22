@@ -60,12 +60,12 @@ pub fn create_as(path: &Path, size: Size, flushes: Flushes) -> Result<(FileSql, 
 
 /// The blocks of both logs. A file that does not begin as a database does is refused here, before anything can write to it.
 fn log_of(path: &Path) -> Result<u64, String> {
-    file::head(path).map(|h| h.0).map_err(|e| opened(path, e))
+    file::head(path).map(|h| h.logs).map_err(|e| opened(path, e))
 }
 
 /// What the database `path` was made for.
 pub(crate) fn content(path: &Path) -> Result<Content, String> {
-    file::head(path).map(|h| h.1).map_err(|e| opened(path, e))
+    file::head(path).map(|h| h.made_for).map_err(|e| opened(path, e))
 }
 
 /// The size that a new file needs for a log like that of the database `path`.
