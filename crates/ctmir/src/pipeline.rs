@@ -2329,8 +2329,8 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
             {
                 if has_prefix_root(&pol.cost_roots[k], &m.crate_name) || crate::budget_cover::own_key(&m, &pol.cost_roots[k]) {
                     // a key map per root: two roots' programs may read one generic key at different types
-                    let mut ks: Keys = crate::lower_term::no_keys();
-                    cost_rel_root(&m, &pol, &pol.cost_roots[k], &mut ks, &mut acc)?;
+                    keys = crate::lower_term::next_root(keys);
+                    cost_rel_root(&m, &pol, &pol.cost_roots[k], &mut keys, &mut acc)?;
                 }
                 k += 1;
             }

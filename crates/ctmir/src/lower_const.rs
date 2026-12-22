@@ -35,8 +35,8 @@ pub fn msg(s: &[u8]) -> (v: Vec<u8>)
     v
 }
 
-/// The type-depth bound (`struct T { v: Vec<T> }` recurses).
-pub const TYF: usize = 17;
+/// The type-depth bound (`struct T { v: Vec<T> }` recurses): the shell's `Server` is 34 deep.
+pub const TYF: usize = 48;
 
 // ------------------------------------------------------------------ types
 

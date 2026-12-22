@@ -25,7 +25,7 @@ verus! {
 pub open spec fn core_cv(cv: c::ConstVal) -> ctcore::sem::Val { ctcore::sem::const_val(cv) }
 
 /// The type-depth bound of `lowers_ty`.
-pub open spec fn tyf() -> nat { 17 }
+pub open spec fn tyf() -> nat { 48 }
 
 // ------------------------------------------------------------------ types
 

@@ -25,6 +25,34 @@ pub struct Keys { pub v: Vec<(Vec<u8>, DefId, Option<usize>, bool)>, pub refused
 
 pub fn no_keys() -> Keys { Keys { v: Vec::new(), refused: Vec::new() } }
 
+/// The keys of a run that reads each root by itself: none bound, and what was refused kept, since a body's rejects are its
+/// own. A refusal by a key is the earlier roots', so it goes with their keys.
+pub fn next_root(keys: Keys) -> Keys {
+    let mut refused = keys.refused;
+    let mut k: usize = 0;
+    while k < refused.len()
+        decreases refused.len() - k,
+    {
+        let by_key = match &refused[k] { Some(es) => any_by_key(es), None => false };
+        if by_key { refused.set(k, None); }
+        k += 1;
+    }
+    Keys { v: Vec::new(), refused }
+}
+
+fn any_by_key(es: &Vec<Reject>) -> bool {
+    let mut k: usize = 0;
+    while k < es.len()
+        decreases es.len() - k,
+    {
+        if let Reject::Unsupported { what, .. } = &es[k] {
+            if crate::policy::starts_pub(what, b"ambiguous key ") { return true; }
+        }
+        k += 1;
+    }
+    false
+}
+
 fn reject_copy(e: &Reject) -> Reject {
     match e {
         Reject::Unsupported { path, what, site } => Reject::Unsupported { path: copy_bytes(path), what: copy_bytes(what), site: copy_bytes(site) },
