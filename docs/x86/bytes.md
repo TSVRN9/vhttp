@@ -28,8 +28,8 @@ A chunk never claims that a byte is initialised. The code that needs it is undef
 
 **Integers read from seen memory.** `sem_eff_ty::norm` lets an integer be read from the bytes of a pointer and gives the pointer's MIR address, without
 provenance; the machine reads its own address there, another number. The same for a pointer read from bytes of different provenances, and for 1, 2 or 4 bytes of a
-pointer. Such a read is undefined under the flag `EEnv::whole`, which the simulation's environment `whole::env_w` sets: `sem_eff_ev::get` refuses a value in which a byte lost its provenance
-(`stripped`). The claim of whole.rs is made without the flag; that the program has no such read is the hypothesis `whole::unstripped` of the simulation, an open row of `landing.md` §1. The other way, an invariant at every cut that the
+pointer. Such a read is undefined under the flag `EEnv::whole`, which `whole::env_of` sets: `sem_eff_ev::get` refuses a value in which a byte lost its provenance
+(`stripped`). So whole.rs claims nothing after such a read, and that the program has none is an open row of `landing.md` §1. The other way, an invariant at every cut that the
 integers a piece will read have no provenance, needs a quantifier over the elements of each `Vec`; and LLVM does not keep such reads faithful either. `ptr.addr()` and
 casts of a pointer value read no memory: they stay defined, with MIR's address.
 
