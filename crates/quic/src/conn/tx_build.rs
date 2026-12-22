@@ -1164,6 +1164,63 @@ impl Connection {
     {
     }
 
+    /// `add_built_b` when space `k` built nothing: the datagram so far stays built, and an empty one at the active
+    /// path's budget leaves no due ACK, ready probe or owed stream frame that fits (split out for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_none_built(
+        &self,
+        c: Connection,
+        o: Connection,
+        d: SpecOutDatagram,
+        k: PacketKind,
+        budget: nat,
+        left: nat,
+        room: nat,
+        can_pad: bool,
+        now: u64,
+    )
+        requires
+            c.wf(),
+            c.phase_spec() is Open,
+            self.phase_spec() is Open,
+            self.tx_kept(c),
+            self.now == c.now,
+            self.polled@.len() == 0,
+            c.live(k),
+            c.built_ok(o, d.packets),
+            d.packets.len() == 0 ==> now == c.now,
+            left == budget - out_datagram_len(d),
+            c.room_spec(k, left) == Some(room),
+            c.recv(k).has_new_spec() && c.recv(k).full_ack_fits(now, c.local_tp.ack_delay_exponent, room as int)
+                ==> !ack_is_due(c.recv(k), spec_ms_to_us(c.local_tp.max_ack_delay), now),
+            c.probe_owed_spec(k) && c.rs_view()->0.records_total + n_elic(d.packets) < crate::api::recovery::MAX_RECORDS
+                && room >= 1 && (k is Initial ==> can_pad) ==> false,
+            k is OneRtt && c.room_after(k, n_elic(d.packets)) && room >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN
+                ==> (self.streams matches Some(s) ==> s.tx_clear()),
+        ensures
+            self.built_ok(o, d.packets),
+            polled_placed(self.polled@, d),
+            forall|j: PacketKind| #[trigger] self.sent(j) == c.sent(j),
+            d.packets.len() == 0 && budget == c.left_for_ack() ==> later(self.ack_term(k), now),
+            d.packets.len() == 0 && budget == c.left_for_ack() && (k is Initial ==> can_pad) ==> !c.probe_ready(k),
+            k is OneRtt && d.packets.len() == 0 && budget == c.left_for_ack() && c.stream_fits()
+                ==> (self.streams matches Some(s) ==> s.tx_clear()),
+    {
+        reveal(parts::wf_parts);
+        c.recv(k).lemma_owed_has_new();
+        self.lemma_ack_term_kept(c, k);
+        if d.packets.len() == 0 {
+            assert(out_datagram_len(d) == 0);
+            assert(left == budget);
+            if budget == c.left_for_ack() && c.ack_fits(k) && c.recv(k).eliciting_since_ack() > 0 {
+                assert(c.recv(k).full_ack_fits(now, c.local_tp.ack_delay_exponent, room as int));
+                assert(!ack_is_due(c.recv(k), spec_ms_to_us(c.local_tp.max_ack_delay), now));
+            }
+        }
+        self.lemma_built_kept(c, o, d.packets);
+        self.lemma_tx_kept(c);
+    }
+
     /// `add_space_packet_b` once the space is live and has room (split out for the rlimit): the packet, if one is built.
     #[verifier::spinoff_prover]
     fn add_built_b(
@@ -1276,19 +1333,7 @@ impl Connection {
                 proof {
                     self.lemma_unrec_kept(*old(self), s);
                     if self.phase_spec() is Open {
-                        (*old(self)).recv(k).lemma_owed_has_new();
-                        self.lemma_ack_term_kept(*old(self), k);
-                        if s.len() == 0 {
-                            assert(out_datagram_len(d@) == 0);
-                            assert(left == budget);
-                            if budget == (*old(self)).left_for_ack() && (*old(self)).ack_fits(k) && (*old(self)).recv(k).eliciting_since_ack() > 0 {
-                                assert((*old(self)).recv(k).full_ack_fits(now, (*old(self)).local_tp.ack_delay_exponent, room as int));
-                                assert(!ack_is_due((*old(self)).recv(k), spec_ms_to_us((*old(self)).local_tp.max_ack_delay), now));
-                            }
-                        }
-                        self.lemma_built_kept(*old(self), o, s);
-                        self.lemma_tx_kept(*old(self));
-                        assert(polled_placed(self.polled@, d@));
+                        self.lemma_none_built(*old(self), o, d@, k, budget as nat, left as nat, room as nat, can_pad, now);
                     }
                 }
                 return;
