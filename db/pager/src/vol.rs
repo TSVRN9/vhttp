@@ -153,6 +153,39 @@ pub open spec fn pages_with(blocks: nat, log: nat) -> int {
     page_count(blocks - 1 - parts_for(log as int))
 }
 
+/// The blocks a device needs for `pages` pages beside a log of `log` blocks.
+pub fn blocks_for(log: u64, pages: u64) -> (n: u64)
+    requires
+        5 <= log <= MAX_LOG,
+        pages <= MOST,
+    ensures
+        pages_with(n as nat, log as nat) == pages,
+        n > parts_for(log as int),
+{
+    proof {
+        lemma_parts_for(log as int);
+    }
+    let r = pages % 508;
+    let b = pages / 508 * 512 + if r > 0 {
+        r + 4
+    } else {
+        0
+    };
+    assert(page_count(b as int) == pages);
+    1 + parts(log) + b
+}
+
+/// The blocks of both logs: the pages begin after them.
+pub fn parts(log: u64) -> (k: u64)
+    requires
+        5 <= log <= MAX_LOG,
+    ensures
+        k == parts_for(log as int),
+        k <= 4_000_000,
+{
+    2 * (log + 4 + (log + 4) / 1360)
+}
+
 /// The longest log, 4 GB: one is held in memory when it is opened.
 pub const MAX_LOG: u64 = 1_000_000;
 
@@ -419,7 +452,7 @@ impl<D: Disk> Vol<D> {
         if log < 5 || log > MAX_LOG || n > usize::MAX as u64 {
             return Err(DbError::Full);
         }
-        let k = 2 * (log + 4 + (log + 4) / 1360);
+        let k = parts(log);
         proof {
             lemma_parts_for(log as int);
         }

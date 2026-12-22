@@ -149,7 +149,7 @@ fn fill<D: Disk>(db: &mut Db<D>, t: u64, m: &mut Model, rng: &mut Rng) {
 }
 
 fn soak(seed: u64) {
-    let m = Machine::new(501, seed);
+    let m = Machine::new(700, seed);
     let mut rng = Rng(seed * 7919 + 1);
     let mut db = create(Sim(m.clone()), 100).unwrap_or_else(|e| panic!("create: {e:?}"));
     let mut now = Model::new();
@@ -212,7 +212,7 @@ fn power_cuts_lose_nothing_acknowledged() {
 
 #[test]
 fn conflicts_and_the_query_map() {
-    let m = Machine::new(201, 5);
+    let m = Machine::new(351, 5);
     let mut db = create(Sim(m.clone()), 100).unwrap_or_else(|e| panic!("{e:?}"));
     let (a, b) = (db.begin().unwrap(), db.begin().unwrap());
     // write skew: each reads what the other writes
@@ -242,7 +242,7 @@ fn a_file() {
     let dir = std::env::temp_dir().join(format!("dbkv-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let p = dir.join("db");
-    let mut db: TxnDb<_> = create(FileDisk::create(&p, 301).unwrap(), 100).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut db: TxnDb<_> = create(FileDisk::create(&p, 420).unwrap(), 100).unwrap_or_else(|e| panic!("{e:?}"));
     let mut now = Model::new();
     let mut rng = Rng(9);
     for _ in 0..3 {
@@ -256,7 +256,7 @@ fn a_file() {
         assert_eq!(contents(&mut db).unwrap(), now);
     }
     // until it is full; then the file is made longer
-    let mut blocks = 301;
+    let mut blocks = 420;
     for i in 0..600u32 {
         let (k, v) = (i.to_be_bytes().to_vec(), vec![i as u8; 900]);
         loop {
@@ -275,7 +275,7 @@ fn a_file() {
         }
         now.insert(k, v);
     }
-    assert!(blocks > 301);
+    assert!(blocks > 420);
     assert_eq!(contents(&mut db).unwrap(), now);
     drop(db);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -305,7 +305,7 @@ fn ask<D: Disk>(db: &mut Sql<D>, c: usize, sql: &str) -> String {
 
 #[test]
 fn sql_transactions() {
-    let m = Machine::new(301, 5);
+    let m = Machine::new(450, 5);
     let mut db = Sql::create(Sim(m.clone()), 100).unwrap_or_else(|e| panic!("{e:?}"));
     let (a, b) = (db.connect(), db.connect());
     let mut say = |c, sql, want: &str| assert_eq!(ask(&mut db, c, sql), want, "{sql}");
@@ -370,7 +370,7 @@ fn sql_transactions() {
 
 #[test]
 fn sql_under_power_cuts() {
-    let m = Machine::new(301, 11);
+    let m = Machine::new(450, 11);
     let mut rng = Rng(77);
     let mut db = Sql::create(Sim(m.clone()), 100).unwrap_or_else(|e| panic!("{e:?}"));
     let mut c = db.connect();
@@ -450,7 +450,7 @@ impl Disk for Counted {
 
 #[test]
 fn lazy_commits_share_a_flush() {
-    let m = Machine::new(301, 3);
+    let m = Machine::new(450, 3);
     let n = Rc::new(Cell::new(0));
     let mut db = create(Counted(Sim(m.clone()), n.clone()), 100).unwrap_or_else(|e| panic!("{e:?}"));
     let mut put = |db: &mut Db<_>, i: u8, sync: bool| {

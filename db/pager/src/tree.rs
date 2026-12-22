@@ -8,6 +8,7 @@
 //!
 //! The page file is cut into groups of 512 blocks: two for the table of the 508 pages in the last ones, and two for a table of 1020 such
 //! tables, which only every 1020th group uses.
+#[cfg(verus_only)]
 use crate::fmt::zeros;
 use crate::redo::*;
 use db_disk::crc::*;

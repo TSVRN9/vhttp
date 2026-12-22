@@ -220,6 +220,7 @@ dependencies = [
  "db-disk-file",
  "db-query",
  "dbkv",
+ "dbpager",
  "dbspec",
 ]
 

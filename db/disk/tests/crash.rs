@@ -3,7 +3,8 @@
 use db_disk::crc::Crc;
 use db_disk::disk::{Disk, IoError, BLOCK};
 use db_disk::part::Part;
-use db_disk::wal::{Wal, WalError};
+use db_disk::journal::Journal;
+use db_disk::wal::WalError;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -111,10 +112,16 @@ fn crc32c_known_answers() {
 }
 
 /// The log's blocks on the device.
-const LOG: Part = Part { lo: 2, n: 12 };
+const LOG: Part = Part { lo: 2, n: 26 };
+
+/// The records with their root, which names the next generation, in front.
+fn rooted(w: &Journal, all: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    let g = w.gen_exec() % 0x7fff_ffff + 1;
+    [&[g.to_le_bytes().to_vec()], all].concat()
+}
 
 /// Opens until recovery gets through, with crashes during recovery on the way.
-fn reopen(sim: &Sim) -> (Wal, Vec<Vec<u8>>) {
+fn reopen(sim: &Sim) -> (Journal, Vec<Vec<u8>>) {
     loop {
         {
             let mut s = sim.0.borrow_mut();
@@ -125,8 +132,14 @@ fn reopen(sim: &Sim) -> (Wal, Vec<Vec<u8>>) {
             s.fuel = if s.rng.next(2) == 0 { s.rng.next(8) } else { u64::MAX };
         }
         let rot = sim.0.borrow().rot;
-        match Wal::open(LOG, &mut sim.clone()) {
-            Ok(r) => return r,
+        match Journal::open(LOG, &mut sim.clone()) {
+            Ok((mut w, mut recs)) => {
+                recs.remove(0);
+                match w.turn(&mut sim.clone(), &rooted(&w, &recs)) {
+                    Ok(()) => return (w, recs),
+                    Err(e) => assert_eq!(e, WalError::Io),
+                }
+            }
             Err(WalError::Io) => {}
             Err(WalError::Corrupt) => assert!(rot, "recovery failed on a sound device"),
             Err(WalError::Full) => unreachable!(),
@@ -135,10 +148,11 @@ fn reopen(sim: &Sim) -> (Wal, Vec<Vec<u8>>) {
 }
 
 fn soak(seed: u64, rot: bool) {
-    let disk = (0..15).map(|_| Block { may: vec![vec![0; BLOCK]], loose: false }).collect();
+    let disk = (0..29).map(|_| Block { may: vec![vec![0; BLOCK]], loose: false }).collect();
     let state = State { disk, pending: vec![], fuel: u64::MAX, rot, rng: Rng(seed) };
     let mut sim = Sim(Rc::new(RefCell::new(state)));
-    let mut w = Wal::create(LOG, &mut sim).unwrap();
+    let mut w = Journal::create(LOG, &mut sim).unwrap();
+    w.turn(&mut sim, &rooted(&w, &[])).unwrap();
     let (mut all, mut acked): (Vec<Vec<u8>>, usize) = (vec![], 0);
     for _ in 0..40 {
         let fuel = sim.0.borrow_mut().rng.next(24);
@@ -155,7 +169,13 @@ fn soak(seed: u64, rot: bool) {
                 4..=6 => w.sync(&mut sim).map(|()| acked = all.len()),
                 _ => {
                     resetting = true;
-                    w.reset(&mut sim).map(|()| { all.drain(..acked); acked = 0; resetting = false; })
+                    // what waits for a sync is kept out of it
+                    if acked == all.len() {
+                        w.turn(&mut sim, &rooted(&w, &[])).map(|()| { all.clear(); acked = 0; resetting = false; }).map_err(|_| IoError)
+                    } else {
+                        resetting = false;
+                        Ok(())
+                    }
                 }
             };
             if r.is_err() {
@@ -178,6 +198,55 @@ fn crashes_lose_nothing_acknowledged() {
     for seed in 1..=60 {
         soak(seed, false);
     }
+}
+
+/// Any one block of the log put back to what it held before, as if its last write or the last few had been lost: every record is found, or the
+/// log is refused.
+#[test]
+fn lost_writes_are_found() {
+    let (mut refused, mut whole) = (0, 0);
+    for seed in 1..=40 {
+        let disk = (0..29).map(|_| Block { may: vec![vec![0; BLOCK]], loose: false }).collect();
+        let mut sim = Sim(Rc::new(RefCell::new(State { disk, pending: vec![], fuel: u64::MAX, rot: false, rng: Rng(seed) })));
+        let mut w = Journal::create(LOG, &mut sim).unwrap();
+        w.turn(&mut sim, &rooted(&w, &[])).unwrap();
+        let mut all: Vec<Vec<u8>> = vec![];
+        let now = |s: &Sim| -> Vec<Vec<u8>> { s.0.borrow().disk.iter().map(|b| b.may.last().unwrap().clone()).collect() };
+        let mut past = vec![now(&sim)];
+        for i in 0..30u8 {
+            let (what, len) = { let r = &mut sim.0.borrow_mut().rng; (r.next(5), r.next(9000)) };
+            let rec = vec![i; len as usize];
+            if what == 0 || w.append(&rec).is_err() {
+                w.turn(&mut sim, &rooted(&w, &[])).unwrap();
+                all.clear();
+            } else {
+                w.sync(&mut sim).unwrap();
+                all.push(rec);
+            }
+            let image = now(&sim);
+            for b in LOG.lo as usize..(LOG.lo + LOG.n) as usize {
+                let Some(old) = past.iter().rev().map(|p| &p[b]).find(|x| **x != image[b]) else { continue };
+                let disk = image.iter().enumerate().map(|(c, x)| Block { may: vec![if c == b { old.clone() } else { x.clone() }], loose: false }).collect();
+                let mut one = Sim(Rc::new(RefCell::new(State { disk, pending: vec![], fuel: u64::MAX, rot: false, rng: Rng(1) })));
+                match Journal::open(LOG, &mut one) {
+                    Ok((_, recs)) if recs[1..] == all[..] => whole += 1,
+                    // an old root: the file's tables tell, not the log
+                    Ok((_, recs)) if recs[0] != past_root(&w) => (),
+                    Ok((_, recs)) => panic!("seed {seed}, block {b}: {} records of {}", recs.len() - 1, all.len()),
+                    Err(e) => {
+                        assert_eq!(e, WalError::Corrupt);
+                        refused += 1;
+                    }
+                }
+            }
+            past.push(image);
+        }
+    }
+    assert!(refused > 100 && whole > 100, "{refused} {whole}");
+}
+
+fn past_root(w: &Journal) -> Vec<u8> {
+    w.gen_exec().to_le_bytes().to_vec()
 }
 
 #[test]
