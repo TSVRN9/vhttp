@@ -8,10 +8,10 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
 | Step | What | State |
 |---|---|---|
 | 1 | The backlog and the datagrams take turns (cl-outsdrop, 400881be) | merged here |
-| 1b | Merge onto cl-httpgapsh (459d3269): `Server::stop` and `Server::part` as asides of the run, every turn's labels tied (`step_fair`), `wait_turn` keeps both sides' ensures | in this merge |
-| 2 | A turn with a due timer serves it, then does one backlog or one datagram unit | next, after 4 |
+| 1b | Merge onto cl-httpgapsh (459d3269): `Server::stop` and `Server::part` as asides of the run, every turn's labels tied (`step_fair`), `wait_turn` keeps both sides' ensures | done |
+| 2 | A turn with a due timer serves it, then does one backlog or one datagram unit | in work |
 | 3 | A due timer waits for a bounded number of turns too: today the earliest deadline always goes first, and the second unit may arm an earlier one | open |
-| 4 | `Turn::empty` tied to what `Io::recv` returned, and a recv that may wait is made only with an empty backlog and no timer due | next |
+| 4 | Every socket wait on record (`Seen::asks`), tied to the turns (`carried`, `host::turns_fair`); a turn waits only with an empty backlog and no timer due, past no timer (`fair::sleep_ok`) | done |
 | 5 | E6 as one statement: a bound, in turns, on how long any connection waits | open |
 
 ## Decisions (step 1b)
@@ -21,6 +21,15 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
   bounds count turns, so an aside is not counted; it takes nobody's place in the ring.
 - **The run holds the server's views, not only its rings**, so what `turn_tied` says of the last turn is kept for every turn
   (`run_fair`, read by `lemma_run_tied` and `lemma_run_hist`).
+
+## Decisions (step 4)
+
+- **The record is read off the call log** (`wire::asks`): each `ppoll` with its limit and the clock read before it, and whether
+  the `recvmsg` after it gave a datagram. `Io::recv` promises one more, no longer than its deadline. `got: false` also covers
+  a failed call and a datagram whose addresses are no IP ones.
+- **With a backlog the deadline given is 0, not the last clock value**: past at any clock read, so "does not wait" does not
+  rest on the kernel's clock never going back.
+- `host::turns_fair` puts it in `served`: a run of turns since boot (`just_booted`), whose waits are the log's, one for one.
 
 ## Decisions (step 2)
 

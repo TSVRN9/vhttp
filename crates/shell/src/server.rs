@@ -36,6 +36,8 @@ use quic::datagram::MAX_DATAGRAM;
 use quic::route::{ConnId, MAX_CONNS};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api::qs_told;
+#[allow(unused_imports)]
+use crate::wire::Ask;
 #[cfg(verus_keep_ghost)]
 use crate::wire::*;
 pub use tls::config::ServerConfig;
@@ -76,9 +78,9 @@ pub open spec fn waiting(held: Option<(usize, Addr)>, rx: Seq<u8>) -> Seq<Came> 
 }
 
 /// The history lists exactly what went through `io`: every datagram sent, with its result, and every one received but the
-/// one the server still holds for its next turns.
+/// one the server still holds for its next turns. And its turns asked the socket when `io` was asked.
 pub open spec fn carried<'a, U: Units<'a>, I: Io>(s: Server<'a, U>, io: I) -> bool {
-    tallies(io.seen(), s.hist(), s.held_spec())
+    tallies(io.seen(), s.hist(), s.held_spec()) && asks_of(s.sched().ts) == io.seen().asks
 }
 
 impl<'a, U: Units<'a>> Server<'a, U> {
@@ -91,6 +93,19 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         ensures
             self.held_spec().len() <= 1,
     {
+    }
+
+    /// The schedule's run begins at boot and stands at the server.
+    pub proof fn lemma_sched_at(tracked &self)
+        ensures
+            self.hist() == self.view().hist,
+            run_at(self.sched(), self.view(), self.next_spec()),
+            backlog_served(self.sched()),
+            socket_asked(self.sched()),
+    {
+        use_type_invariant(self);
+        reveal(run_at);
+        theorem_fair(self.sched@);
     }
 
     #[verifier::type_invariant]
@@ -230,8 +245,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     assert(seq![s0, s1].push(s2) =~= run0);
                     assert(seq![Unit::Observe { e }].push(Unit::Observe { e: e2 }) =~= units0);
                     lemma_explained_server_ok(s2, run0, units0);
-                    lemma_sched_new(s2, false);
                     assert(s2.hist =~= seq![Ev::Start { cfg: s0.cfg }, e, e2]);
+                    lemma_just_booted(s2, Ev::Start { cfg: s0.cfg }, e, e2);
+                    lemma_sched_new(s2, false);
+                    lemma_new_asks(s2, false);
                     lemma_tally_boot(Ev::Start { cfg: s0.cfg }, e, pool0);
                 }
                 Ok(
@@ -277,6 +294,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             // `crate::requests`: no request is owed an answer once the backlog is empty, and only then the next turn waits
             rested(r.view()),
             r.now_spec() < u64::MAX && timer_due(s.view(), r.now_spec()) ==> woke_ok(s.view(), r.view()),
+            // `crate::fair`: it waits only with an empty backlog and no timer due, and past no timer
+            sleep_ok(s.view(), r.sched().ts.last().ask),
             // `crate::fair`: the backlog and the datagrams alternate, and over the whole run neither waits for the other
             run_step(s.sched(), r.sched(), timer_due(s.view(), r.now_spec())),
             turn_tied(s.view(), r.view(), r.sched().ts.last()),
@@ -297,7 +316,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         }
         let Tracked(mut b) = mint(Ghost(X_TURN()));
         // the wait comes first: the only `recv`, before the clock is read
-        let (held, Ghost(empty)) = wait_turn(&u, last_now, held, dgrams_next, &mut rx, io);
+        let (held, Ghost(ask)) = wait_turn(&u, last_now, held, dgrams_next, &mut rx, io);
         let (now, mut pool, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(&mut u, last_now, io, run, units);
         let ghost v2 = u.view();
         let ghost p0 = pool@;
@@ -311,7 +330,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             &rx,
             held,
             dgrams_next,
-            Ghost(empty),
+            Ghost(ask),
             io,
             Ghost(run2),
             Ghost(units2),
@@ -404,6 +423,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.cfg_spec() == s.cfg_spec(),
             forall|a: Seen| #[trigger]
                 tallies(a, s.hist(), s.held_spec()) ==> tallies(a, r.hist(), r.held_spec()),
+            asks_of(r.sched().ts) == asks_of(s.sched().ts),
             server_ok(r.hist(), r.cfg_spec()),
             told_kept(s.view(), r.view()),
             r.mem_len() <= MEM_TOTAL(),
@@ -603,8 +623,8 @@ proof fn lemma_turn_woke(
 }
 
 /// The turn's wait: with nothing held, no timer due at `last_now` and no backlog, `recv` until the earliest deadline;
-/// with a backlog, on the datagrams' turn, `recv` too but without waiting (its deadline has passed);
-/// `r.1`: the socket was asked and gave nothing. Nothing is recorded here:
+/// with a backlog, on the datagrams' turn, `recv` too but without waiting (its deadline is 0, past at any clock read);
+/// `r.1`: what the socket was asked. Nothing is recorded here:
 /// the datagram's `Recv` is the datagram unit's, in the turn that dispatches it, at that turn's clock.
 fn wait_turn<'a, U: Units<'a>, I: Io>(
     u: &U,
@@ -613,7 +633,7 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
     dgrams_next: bool,
     rx: &mut [u8; MAX_RECV],
     io: &mut I,
-) -> (r: (Option<(usize, Addr)>, Ghost<bool>))
+) -> (r: (Option<(usize, Addr)>, Ghost<Option<Ask>>))
     requires
         u.wf(),
         held matches Some((len, _)) ==> len <= MAX_RECV,
@@ -626,10 +646,17 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
                 waiting(r.0, final(rx)@),
             ),
         r.0 matches Some((len, _)) ==> len <= MAX_RECV,
-        !timer_due(u.view(), last_now) && (dgrams_next || u.view().backlog.len() == 0) ==> r.0 is Some || r.1@,
+        !timer_due(u.view(), last_now) && (dgrams_next || u.view().backlog.len() == 0) ==> r.0 is Some || nothing_came(r.1@),
+        final(io).seen().asks == old(io).seen().asks + ask_seq(r.1@),
+        // it waits only with an empty backlog and no timer due, and past no timer
+        last_now == u.view().last_now ==> sleep_ok(u.view(), r.1@),
 {
+    proof {
+        reveal(sleep_ok);
+        assert(io.seen().asks =~= io.seen().asks + ask_seq(None));
+    }
     if held.is_some() {
-        return (held, Ghost(false));
+        return (held, Ghost(None));
     }
     let dl = u.deadline();
     let due = match dl {
@@ -638,11 +665,11 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
     };
     let backlog = u.has_backlog();
     if due || backlog && !dgrams_next {
-        return (None, Ghost(false));
+        return (None, Ghost(None));
     }
-    // a deadline already gone: the socket is asked, and nothing is waited for
+    // a deadline gone at any clock read: the socket is asked, and nothing is waited for
     let until = if backlog {
-        Some(last_now)
+        Some(0)
     } else {
         dl
     };
@@ -657,9 +684,13 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
         ) by {
             assert(io.seen().got =~= got_of(h) + waiting(r, rx@));
         }
+        if last_now == u.view().last_now {
+            lemma_sleep_ok(u.view(), dl, until, io.seen().asks.last());
+        }
+        assert(io.seen().asks =~= old(io).seen().asks + ask_seq(Some(io.seen().asks.last())));
     }
-    let ghost empty = r is None;
-    (r, Ghost(empty))
+    let ghost ask = Some(io.seen().asks.last());
+    (r, Ghost(ask))
 }
 
 /// `Server::part`'s unit: `Units::part` and the shell's calls on the slot after it, explained, with budget left for the
@@ -697,8 +728,7 @@ fn part_unit<'a, U: Units<'a>>(
     let ghost v0 = u.view();
     proof {
         u.lemma_wf();
-        lemma_x_turn_max(0, (MAX_POLLS * MAX_DATAGRAM) as nat, v0.size);
-        lemma_units_fit_turn(0, (MAX_POLLS * MAX_DATAGRAM) as nat, v0.size, v0.size);
+        lemma_step_room(u, 0);
     }
     let (t, Ghost(tc), Ghost(vs)) = u.part(c, end, now, Tracked(b));
     let ghost v3 = u.view();
@@ -711,7 +741,7 @@ fn part_unit<'a, U: Units<'a>>(
         r3 = x;
         u3 = z;
         lemma_told_trans(v0, vs[0], v3);
-        lemma_units_fit_turn(0, (MAX_POLLS * MAX_DATAGRAM) as nat, v0.size, v3.size);
+        lemma_transmit_budget(v0, v3, 0, b.n());
         reveal(told_kept);
     }
     (t, Ghost(r3), Ghost(u3))
@@ -731,6 +761,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
         explained(old(u).view(), run@, units@),
     ensures
         kept(*old(io), *final(io)),
+        final(io).seen().asks == old(io).seen().asks,
         forall|w: Seq<Came>| #[trigger]
             tallies(old(io).seen(), old(u).view().hist, w) ==> tallies(
                 final(io).seen(),
@@ -912,7 +943,7 @@ fn timer_step<'a, U: Units<'a>>(
     now: u64,
     pool: &mut [u8; RAND_POOL],
     dgrams_next: Ghost<bool>,
-    empty: Ghost<bool>,
+    ask: Ghost<Option<Ask>>,
     run: Ghost<Seq<SpecServer>>,
     units: Ghost<Seq<Unit>>,
     Tracked(b): Tracked<&mut Budget>,
@@ -934,6 +965,7 @@ fn timer_step<'a, U: Units<'a>>(
         now < u64::MAX ==> timer_ran(old(u).view(), now, r.0, final(u).view()) || starved(old(pool)@, old(u).view().route, None),
         turn_fair(old(u).view().backlog, dgrams_next@, true, r.3@, final(u).view().backlog, dgrams_next@),
         r.3@.mid == final(u).view().backlog,
+        r.3@.ask == ask@,
         unit_tied(old(u).view(), now, old(pool)@, r.3@, r.0, final(u).view()),
         unit_hist(old(u).view().hist, final(u).view().hist, 0),
         old(b).n() - final(b).n() <= x_datagram(0, old(u).view().size),
@@ -952,10 +984,10 @@ fn timer_step<'a, U: Units<'a>>(
         rt = a;
         ut = z;
     }
-    let ghost tn = turn_of_unit(Src::Timer, true, tc, v3.backlog, empty@);
+    let ghost tn = turn_of_unit(Src::Timer, true, tc, v3.backlog, ask@);
     proof {
-        lemma_unit_fair(v2.backlog, dgrams_next@, true, false, empty@, Src::Timer, true, tc, v3.backlog);
-        lemma_unit_tied(v2, now, p0, rand_of(pool@), Src::Timer, true, (c, Ghost(tc), Ghost(vs)), v3, empty@);
+        lemma_unit_fair(v2.backlog, dgrams_next@, true, false, ask@, Src::Timer, true, tc, v3.backlog);
+        lemma_unit_tied(v2, now, p0, rand_of(pool@), Src::Timer, true, (c, Ghost(tc), Ghost(vs)), v3, ask@);
     }
     (c, Ghost(rt), Ghost(ut), Ghost(tn))
 }
@@ -968,7 +1000,7 @@ fn backlog_step<'a, U: Units<'a>>(
     pool: &mut [u8; RAND_POOL],
     Ghost(held): Ghost<bool>,
     dgrams_next: Ghost<bool>,
-    empty: Ghost<bool>,
+    ask: Ghost<Option<Ask>>,
     run: Ghost<Seq<SpecServer>>,
     units: Ghost<Seq<Unit>>,
     Tracked(b): Tracked<&mut Budget>,
@@ -979,7 +1011,7 @@ fn backlog_step<'a, U: Units<'a>>(
         old(b).n() == X_TURN(),
         old(u).view().backlog.len() > 0,
         !(dgrams_next@ && held),
-        dgrams_next@ ==> empty@,
+        dgrams_next@ ==> nothing_came(ask@),
     ensures
         final(u).wf(),
         explained(final(u).view(), r.1@, r.2@),
@@ -991,6 +1023,7 @@ fn backlog_step<'a, U: Units<'a>>(
         r.0 matches Some(c) ==> final(u).view().slots.contains_key(c),
         turn_fair(old(u).view().backlog, dgrams_next@, false, r.3@, final(u).view().backlog, true),
         r.3@.mid == final(u).view().backlog,
+        r.3@.ask == ask@,
         unit_tied(old(u).view(), now, old(pool)@, r.3@, r.0, final(u).view()),
         unit_hist(old(u).view().hist, final(u).view().hist, 0),
         old(b).n() - final(b).n() <= x_datagram(0, old(u).view().size),
@@ -1010,10 +1043,10 @@ fn backlog_step<'a, U: Units<'a>>(
         ut = z;
     }
     let ghost ran = head_pumped(v2, now, rand_of(pool@), tc, vs[0]) && ring_popped(v2.backlog, v3.backlog, tc);
-    let ghost tn = turn_of_unit(Src::Backlog, ran, tc, v3.backlog, empty@);
+    let ghost tn = turn_of_unit(Src::Backlog, ran, tc, v3.backlog, ask@);
     proof {
-        lemma_unit_fair(v2.backlog, dgrams_next@, false, held, empty@, Src::Backlog, ran, tc, v3.backlog);
-        lemma_unit_tied(v2, now, p0, rand_of(pool@), Src::Backlog, ran, (c, Ghost(tc), Ghost(vs)), v3, empty@);
+        lemma_unit_fair(v2.backlog, dgrams_next@, false, held, ask@, Src::Backlog, ran, tc, v3.backlog);
+        lemma_unit_tied(v2, now, p0, rand_of(pool@), Src::Backlog, ran, (c, Ghost(tc), Ghost(vs)), v3, ask@);
     }
     (c, Ghost(rt), Ghost(ut), Ghost(tn))
 }
@@ -1029,7 +1062,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
     from: Addr,
     io: &mut I,
     dgrams_next: Ghost<bool>,
-    empty: Ghost<bool>,
+    ask: Ghost<Option<Ask>>,
     run: Ghost<Seq<SpecServer>>,
     units: Ghost<Seq<Unit>>,
     Tracked(b): Tracked<&mut Budget>,
@@ -1045,6 +1078,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         explained(final(u).view(), r.1@, r.2@),
         told_kept(old(u).view(), final(u).view()),
         kept(*old(io), *final(io)),
+        final(io).seen().asks == old(io).seen().asks,
         tallies(old(io).seen(), old(u).view().hist, waiting(Some((len, from)), rx@)) ==> tallies(
             final(io).seen(),
             final(u).view().hist,
@@ -1056,6 +1090,7 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
         r.0 matches Some(c) ==> final(u).view().slots.contains_key(c),
         turn_fair(old(u).view().backlog, dgrams_next@, false, r.3@, final(u).view().backlog, false),
         r.3@.mid == final(u).view().backlog,
+        r.3@.ask == ask@,
         unit_tied(old(u).view(), now, old(pool)@, r.3@, r.0, final(u).view()),
         unit_hist(old(u).view().hist, final(u).view().hist, len as nat),
         old(b).n() - final(b).n() <= x_datagram(len as nat, old(u).view().size),
@@ -1079,9 +1114,9 @@ fn datagram_step<'a, U: Units<'a>, I: Io>(
             lemma_tally_taken(old(io).seen(), io.seen(), v2.hist, v3.hist, now, from, d@);
         }
     }
-    let ghost tn = turn_of_unit(Src::Datagram, true, tc, v3.backlog, empty@);
+    let ghost tn = turn_of_unit(Src::Datagram, true, tc, v3.backlog, ask@);
     proof {
-        lemma_unit_fair(v2.backlog, dgrams_next@, false, true, empty@, Src::Datagram, true, tc, v3.backlog);
+        lemma_unit_fair(v2.backlog, dgrams_next@, false, true, ask@, Src::Datagram, true, tc, v3.backlog);
         assert(unit_tied(v2, now, p0, tn, t, v3)) by {
             reveal(unit_tied);
             assert(dispatch_hist(v2.hist, Ev::Recv { now, from, bytes: d@ }, v3.hist));
@@ -1100,7 +1135,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
     rx: &[u8; MAX_RECV],
     held: Option<(usize, Addr)>,
     dgrams_next: bool,
-    Ghost(empty): Ghost<bool>,
+    Ghost(ask): Ghost<Option<Ask>>,
     io: &mut I,
     run: Ghost<Seq<SpecServer>>,
     units: Ghost<Seq<Unit>>,
@@ -1119,9 +1154,10 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         held matches Some((len, _)) ==> len <= MAX_RECV,
         explained(old(u).view(), run@, units@),
         old(b).n() == X_TURN(),
-        !timer_due(old(u).view(), now) && (dgrams_next || old(u).view().backlog.len() == 0) ==> held is Some || empty,
+        !timer_due(old(u).view(), now) && (dgrams_next || old(u).view().backlog.len() == 0) ==> held is Some || nothing_came(ask),
     ensures
         kept(*old(io), *final(io)),
+        final(io).seen().asks == old(io).seen().asks,
         tallies(old(io).seen(), old(u).view().hist, waiting(held, rx@)) ==> tallies(
             final(io).seen(),
             final(u).view().hist,
@@ -1148,6 +1184,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
             r.5,
         ),
         r.6@.mid == final(u).view().backlog,
+        r.6@.ask == ask,
         unit_tied(old(u).view(), now, old(pool)@, r.6@, r.0, final(u).view()),
         unit_hist(old(u).view().hist, final(u).view().hist, r.4@),
         r.4@ <= MAX_RECV,
@@ -1161,7 +1198,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
     let dl = u.deadline();
     if let Some(t) = dl {
         if t <= now {
-            let (c, rt, ut, tn) = timer_step(u, now, pool, Ghost(dgrams_next), Ghost(empty), run, units, Tracked(b));
+            let (c, rt, ut, tn) = timer_step(u, now, pool, Ghost(dgrams_next), Ghost(ask), run, units, Tracked(b));
             return (c, held, rt, ut, Ghost(0), dgrams_next, tn);
         }
     }
@@ -1173,7 +1210,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
             pool,
             Ghost(held is Some),
             Ghost(dgrams_next),
-            Ghost(empty),
+            Ghost(ask),
             run,
             units,
             Tracked(b),
@@ -1191,7 +1228,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
                 from,
                 io,
                 Ghost(dgrams_next),
-                Ghost(empty),
+                Ghost(ask),
                 run,
                 units,
                 Tracked(b),
@@ -1199,11 +1236,11 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
             (t, None, rt, ut, Ghost(len as nat), false, tn)
         },
         None => {
-            let ghost tn = turn_of_unit(Src::Nothing, true, 0, v2.backlog, empty);
+            let ghost tn = turn_of_unit(Src::Nothing, true, 0, v2.backlog, ask);
             proof {
                 lemma_told_refl(v2);
                 lemma_grew_same(v2.backlog);
-                lemma_unit_fair(v2.backlog, dgrams_next, false, false, empty, Src::Nothing, true, 0, v2.backlog);
+                lemma_unit_fair(v2.backlog, dgrams_next, false, false, ask, Src::Nothing, true, 0, v2.backlog);
                 reveal(unit_tied);
             }
             (None, None, run, units, Ghost(0), dgrams_next, Ghost(tn))
@@ -1228,6 +1265,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(u).view().size),
     ensures
         kept(*old(io), *final(io)),
+        final(io).seen().asks == old(io).seen().asks,
         forall|w: Seq<Came>| #[trigger]
             tallies(old(io).seen(), old(u).view().hist, w) ==> tallies(
                 final(io).seen(),

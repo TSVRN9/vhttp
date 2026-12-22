@@ -15,7 +15,9 @@ use crate::turns::{asked, lemma_asked_more};
 #[cfg(verus_keep_ghost)]
 use crate::wire::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::theorem::{server_ok, Ev, SpecConfig};
+use crate::theorem::{server_ok, Ev, SpecConfig, SpecServer};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::fair::{asks_of, backlog_served, run_at, socket_asked, Run};
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use crate::taken::{datagrams_ok, lemma_datagrams};
 use crate::units_g::qsg_needs::ShippedUnits;
@@ -239,6 +241,28 @@ pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<E
     &&& config_of(b.argv, b.files) matches Some(c) && cfg.chains == c.chains
     &&& server_ok(h, cfg) && datagrams_ok(h, cfg)
     &&& tallies(seen_by(l), h, w) && w.len() <= 1
+    &&& turns_fair(l, h)
+}
+
+/// Clause E6 over the calls `l` of a server with history `h`: its turns since boot (`fair::run_fair`), whose waits are those
+/// of `l`, one for one. No connection in the backlog waits for longer than its place there says (`backlog_served`), the
+/// socket is asked in one of any two turns that are no timer's (`socket_asked`), and the server slept only with nothing to
+/// do, never past a connection's timer (`fair::sleep_ok`, of every turn).
+pub open spec fn turns_fair(l: Seq<Call>, h: Seq<Ev>) -> bool {
+    exists|r: Run, v: SpecServer, next: bool| #[trigger]
+        run_at(r, v, next) && v.hist == h && asks_of(r.ts) == asks(l) && backlog_served(r) && socket_asked(r)
+}
+
+/// `turns_fair` of a server whose `carried` holds.
+proof fn lemma_turns_fair(l: Seq<Call>, r: Run, v: SpecServer, next: bool)
+    requires
+        run_at(r, v, next),
+        asks_of(r.ts) == asks(l),
+        backlog_served(r),
+        socket_asked(r),
+    ensures
+        turns_fair(l, v.hist),
+{
 }
 
 /// Start-up moves no datagram, reads no clock and draws nothing.
@@ -871,6 +895,7 @@ fn wait_of(now: u64, t: u64) -> (r: (i64, i64))
     ensures
         0 <= r.1 < 1_000_000_000,
         r.0 >= 0,
+        r.1 % 1000 == 0,
         r.0 * 1_000_000 + r.1 / 1000 == if t > now { t - now } else { 0 },
 {
     let d = if t > now {
@@ -1004,6 +1029,7 @@ impl<S: Sys> Io for Host<S> {
             None => None,
         };
         let ghost l1 = self.t.log();
+        let ghost mut aq: Ask;
         let w = self.t.wait(timeout);
         proof {
             lemma_turned_push(l0, l1, self.t.sock(), self.t.log().last());
@@ -1013,7 +1039,9 @@ impl<S: Sys> Io for Host<S> {
                 assert(l1 == l0.push(clock_call(r)));
                 lemma_reads_wait(l0, r, self.t.log().last());
             }
-            assert(seen_by(self.t.log()) == seen_by(l0));
+            lemma_asks_push(l1, self.t.log().last());
+            aq = asks(self.t.log()).last();
+            assert(seen_by(self.t.log()) == seen_by(l0).asked(aq));
         }
         if w.0 <= 0 {
             return None;
@@ -1029,6 +1057,8 @@ impl<S: Sys> Io for Host<S> {
             lemma_turned_push(l0, l2, self.t.sock(), recv_call(self.t.sock(), buf@, sa@, ctl@, (len, sl, cl)));
             assert(self.t.log().take(l2.len() as int) =~= l2);
             lemma_waited_more(l0, l2, self.t.log(), want);
+            lemma_asks_push(l2, self.t.log().last());
+            assert(asks(l0).push(aq).drop_last() =~= asks(l0));
         }
         if len < 0 || len > MAX_RECV as i64 {
             return None;
@@ -1377,6 +1407,8 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
             let l = io.t.history();
             proof {
                 end.lemma_held_one();
+                end.lemma_sched_at();
+                lemma_turns_fair(l@, end.sched(), end.view(), end.next_spec());
                 lemma_datagrams(end.hist(), cfg);
                 assert(served_by(l@, io.t.began(), io.t.sock(), io.t.sig(), end.hist(), cfg, end.held_spec()));
             }
