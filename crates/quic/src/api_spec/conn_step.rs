@@ -919,6 +919,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& conn_paths_kept(old, new)
     &&& conn_sent_held(old, r)
     &&& conn_limited(new, r)
+    &&& crate::api_spec::ld_sent::conn_sent_counted(old, new, r)
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
     &&& close_tx_ok(old, r)
 }

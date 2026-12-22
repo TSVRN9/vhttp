@@ -61,6 +61,9 @@ use crate::api_spec::p10a::hs_deadline;
 #[cfg(verus_keep_ghost)]
 use crate::path::Paths;
 #[cfg(verus_keep_ghost)]
+use crate::datagram::SpecOutPacket;
+#[cfg(verus_keep_ghost)]
+use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use crate::send_stream::SendStream;
 #[cfg(verus_keep_ghost)]
@@ -966,14 +969,33 @@ pub open spec fn sat_h2() -> Seq<u8> {
     seq![0x68u8, 0x32u8]
 }
 
+/// The datagram `poll_transmit`'s witness sends: an Initial packet with a PING, padded to 1200 bytes (RFC 9000 §14.1).
+pub open spec fn sat_ping() -> SpecOutDatagram {
+    SpecOutDatagram {
+        path: 0,
+        packets: seq![
+            SpecOutPacket {
+                kind: PacketKind::Initial,
+                dcid: Seq::empty(),
+                scid: Seq::empty(),
+                pn: 0,
+                pn_len: 4,
+                frames: seq![SpecFrame::Ping],
+                padding: 1169,
+                spin: false,
+            },
+        ],
+    }
+}
+
 /// SAT-OPEN: the views of `sat_ConnApi_open`'s trace, each the one before it after one `ConnApi` op:
 /// - `zp`, the connection `accept` builds (Open, no parameters, no streams);
 /// - `zq`, `on_peer_params` accepted the client's parameters, which install the stream table;
-/// - `zo`, `on_handshake_complete` with ALPN `h3` (complete, 1-RTT live); `zx`, `zq` closed for a non-h3 ALPN;
-/// - `zy`, `zo` with the recovery holding one sent record, its HANDSHAKE_DONE still owed (`poll_transmit` without a datagram: a send may raise the
-///   recovery's weight, no other op may);
-/// - `zs`, a datagram `pkt` on path 0 whose STREAM frame opened peer stream 0, its ACK leaving an acknowledged record
-///   to the recovery pump;
+/// - `zy`, `poll_transmit` sent one datagram, an Initial packet with a PING padded to 1200 bytes (`sat_ping`), which the
+///   recovery holds in flight; `zx`, `zq` closed for a non-h3 ALPN;
+/// - `zo`, `on_handshake_complete` with ALPN `h3` (complete, 1-RTT live): the Initial space is discarded, its record's
+///   node left for the recovery pump;
+/// - `zs`, a datagram `pkt` on path 0 whose STREAM frame opened peer stream 0;
 /// - `zr`, stream 0 released; `ze`, its events polled; `zb`, one backlog step (the pump's record, the stream's
 ///   delivery if any); `zw`, an empty write on stream 0 (flushed); `zt`, stream 0 reset; `zu`, STOP_SENDING on it;
 /// - from `zu`, the application's close `zc` and a TLS alert's close `za`.
@@ -1043,11 +1065,11 @@ pub open spec fn conn_sat_open_trace(w: SatOpen) -> bool {
     &&& conn_step_accept(sat_first(w.zp.v_odcid_spec()), 1200, 0, 0, sat_rand(), w.tp, Some(w.zp))
     &&& peer_tp_wf(w.tp_peer@)
     &&& conn_step_on_peer_params(w.zp, w.zq, w.tp_peer, 0)
-    &&& conn_step_on_handshake_complete(w.zq, w.zo, sat_h3(), 0, sat_rand())
+    &&& conn_step_on_handshake_complete(w.zy, w.zo, sat_h3(), 0, sat_rand())
     &&& conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand())
     &&& plain_wf(w.pkt)
-    &&& conn_step_poll_transmit(w.zo, w.zy, 0, None)
-    &&& conn_step_on_datagram(w.zy, w.zs, 0, 1200, seq![w.pkt], None, 0, sat_rand())
+    &&& conn_step_poll_transmit(w.zq, w.zy, 0, Some(sat_ping()))
+    &&& conn_step_on_datagram(w.zo, w.zs, 0, 1200, seq![w.pkt], None, 0, sat_rand())
     &&& conn_step_stream_release(w.zs, w.zr, 0)
     &&& conn_step_poll_stream_events(w.zr, w.ze, Seq::empty(), w.zr.v_events_spec())
     &&& conn_step_backlog_step(w.ze, w.zb)
@@ -1297,23 +1319,26 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         ..zp
     };
     let ghost zx = SpecConn { lc: SpecLifecycle { lc: lx, ..zq.lc }, ..zq };
-    let ghost zo = SpecConn {
-        live: SpecLive { live_i: false, live_h: false, complete: true },
-        hs: SpecHs { hs_done: HsDone::Pending, ..zq.hs },
-        ..zq
-    };
     let ghost zy = SpecConn {
-        spaces: SpecSpaces { sent_i: SpecPns { next_pn: 1, largest_acked: None }, ..zo.spaces },
+        spaces: SpecSpaces { sent_i: SpecPns { next_pn: 1, largest_acked: None }, ..zq.spaces },
         rs: Some(sat_v1()),
         ld: sat_ld1(),
-        ..zo
+        out_log: seq![sat_ping()],
+        ..zq
     };
-    let ghost zs = SpecConn {
-        paths: SpecPaths { paths, ..zy.paths },
-        streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },
+    let ghost zo = SpecConn {
+        live: SpecLive { live_i: false, live_h: false, complete: true },
+        hs: SpecHs { hs_done: HsDone::Pending, ..zy.hs },
+        rs: Some(sat_d2()),
+        ld: sat_ld2(),
         ..zy
     };
-    let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, rs: Some(sat_d2()), ld: sat_ld2(), ..zs };
+    let ghost zs = SpecConn {
+        paths: SpecPaths { paths, ..zo.paths },
+        streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },
+        ..zo
+    };
+    let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, ..zs };
     let ghost ze = SpecConn { streams: SpecStreams { streams: Some(se), events: Seq::empty(), ..zr.streams }, ..zr };
     let ghost zb = SpecConn {
         streams: SpecStreams { streams: Some(s3), events: evb, ..ze.streams },
