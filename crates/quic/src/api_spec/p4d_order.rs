@@ -203,7 +203,63 @@ proof fn lemma_keyed_rises(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>
     }
 }
 
+/// `a + b` rises: so does `b`, from its first number on, which `a` is below.
+#[verifier::spinoff_prover]
+proof fn lemma_rise_split(a: Seq<u64>, b: Seq<u64>, n1: u64) -> (n0: u64)
+    requires
+        pns_ok(a + b, n1),
+    ensures
+        pns_ok(a, n0),
+        pns_ok(b, n1),
+        forall|i: int| 0 <= i < b.len() ==> n0 <= #[trigger] b[i],
+{
+    let c = a + b;
+    let n0 = if b.len() == 0 { n1 } else { b[0] };
+    assert forall|i: int, j: int| 0 <= i < j < a.len() implies #[trigger] a[i] < #[trigger] a[j] by {
+        assert(c[i] == a[i] && c[j] == a[j]);
+    }
+    assert forall|i: int| 0 <= i < a.len() implies #[trigger] a[i] < n0 by {
+        assert(c[i] == a[i]);
+        if b.len() > 0 {
+            assert(c[a.len() as int] == b[0]);
+        }
+    }
+    assert forall|i: int, j: int| 0 <= i < j < b.len() implies #[trigger] b[i] < #[trigger] b[j] by {
+        assert(c[a.len() + i] == b[i] && c[a.len() + j] == b[j]);
+    }
+    assert forall|i: int| 0 <= i < b.len() implies #[trigger] b[i] < n1 && n0 <= b[i] by {
+        assert(c[a.len() + i] == b[i]);
+        assert(c[a.len() as int] == b[0]);
+    }
+    n0
+}
+
+/// `kp_logged`'s two facts from `rises`: `t`'s numbers are `z`'s, which are in `a`, or in `b`.
+#[verifier::spinoff_prover]
+proof fn lemma_rises_logged(t: Seq<(u64, nat)>, z: Seq<(u64, nat)>, a: Seq<u64>, b: Seq<u64>)
+    requires
+        rises(t, z, b),
+        forall|i: int| 0 <= i < z.len() ==> a.contains((#[trigger] z[i]).0),
+    ensures
+        forall|i: int, j: int| 0 <= i < j < t.len() ==> (#[trigger] t[i]).0 < (#[trigger] t[j]).0,
+        forall|i: int| 0 <= i < t.len() ==> (a + b).contains((#[trigger] t[i]).0),
+{
+    reveal(rises);
+    let c = a + b;
+    assert forall|i: int| 0 <= i < t.len() implies c.contains((#[trigger] t[i]).0) by {
+        if b.contains(t[i].0) {
+            let x = choose|x: int| 0 <= x < b.len() && b[x] == t[i].0;
+            assert(c[a.len() + x] == b[x]);
+        } else {
+            assert(a.contains(z[i].0));
+            let x = choose|x: int| 0 <= x < a.len() && a[x] == z[i].0;
+            assert(c[x] == a[x]);
+        }
+    }
+}
+
 /// The datagram `d` protected and logged, the log's numbers still rising (`conn_inv`).
+#[verifier::spinoff_prover]
 pub proof fn lemma_logged_push(log: Seq<SpecOutDatagram>, d: SpecOutDatagram, keys: Seq<Option<SpecKeyPair>>,
     kp: Option<SpecKeyPhase>, n1: u64)
     requires
@@ -212,42 +268,31 @@ pub proof fn lemma_logged_push(log: Seq<SpecOutDatagram>, d: SpecOutDatagram, ke
     ensures
         kp_logged(log.push(d), rfc_protect_datagram_kp(d, keys, kp).1),
 {
+    hide(protect_keyed_kp);
+    hide(pns_ok);
     reveal(kp_logged);
     if let Some(k) = kp {
         let (a, b) = (log_pns(log, PacketKind::OneRtt), packets_pns(d.packets, PacketKind::OneRtt));
-        assert(log.push(d).drop_last() =~= log);
-        let c = log_pns(log.push(d), PacketKind::OneRtt);
-        assert(c == a + b);
-        assert forall|i: int| 0 <= i < b.len() implies #[trigger] b[i] < n1 && b[0] <= b[i] by {
-            assert(c[a.len() + i] == b[i]);
-            assert(c[a.len() as int] == b[0]);
+        assert(log_pns(log.push(d), PacketKind::OneRtt) == a + b) by {
+            assert(log.push(d).drop_last() =~= log);
         }
-        assert forall|i: int, j: int| 0 <= i < j < b.len() implies #[trigger] b[i] < #[trigger] b[j] by {
-            assert(c[a.len() + i] == b[i] && c[a.len() + j] == b[j]);
-        }
-        let n0 = if b.len() == 0 { n1 } else { b[0] };
+        let n0 = lemma_rise_split(a, b, n1);
         assert forall|i: int| 0 <= i < d.packets.len() && (#[trigger] d.packets[i]).kind is OneRtt implies n0 <= d.packets[i].pn by {
             crate::conn::lemma_packets_pns_has(d.packets, i);
             let x = choose|x: int| 0 <= x < b.len() && b[x] == d.packets[i].pn;
-            assert(b[0] <= b[x]);
+            assert(n0 <= b[x]);
         }
-        assert forall|i: int| 0 <= i < k.tx.len() implies (#[trigger] k.tx[i]).0 < n0 && c.contains(k.tx[i].0) by {
+        assert forall|i: int| 0 <= i < k.tx.len() implies (#[trigger] k.tx[i]).0 < n0 by {
+            reveal(pns_ok);
             assert(a.contains(k.tx[i].0));
-            let x = choose|x: int| 0 <= x < a.len() && a[x] == k.tx[i].0;
-            assert(c[x] == a[x]);
-            if b.len() > 0 {
-                assert(c[a.len() as int] == b[0]);
-            }
         }
-        reveal(rises);
+        assert(rises(k.tx, k.tx, Seq::empty()) && rises(k.tx, k.tx, b)) by {
+            reveal(rises);
+        }
+        // A datagram held back whole seals nothing.
+        lemma_rises_logged(k.tx, k.tx, a, b);
         lemma_keyed_rises(d.packets, keys, k, n0, n1);
-        let t = protect_keyed_kp(d.packets, keys, k).1.tx;
-        assert forall|i: int| 0 <= i < t.len() implies c.contains((#[trigger] t[i]).0) by {
-            if b.contains(t[i].0) {
-                let x = choose|x: int| 0 <= x < b.len() && b[x] == t[i].0;
-                assert(c[a.len() + x] == b[x]);
-            }
-        }
+        lemma_rises_logged(protect_keyed_kp(d.packets, keys, k).1.tx, k.tx, a, b);
     }
 }
 
