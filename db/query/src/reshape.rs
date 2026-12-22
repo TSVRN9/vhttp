@@ -2,6 +2,7 @@
 //! of its keys, and a column that goes is in each row, so for these the table is written anew.
 use crate::ast::*;
 use crate::change::*;
+use crate::checks::*;
 use crate::codec::*;
 #[cfg(verus_only)]
 use crate::cost::*;
@@ -205,6 +206,7 @@ proof fn lemma_less_schema(sc: SSchema, p: int)
     assert forall|i: int, j: int| 0 <= i < j < s2.pk.len() implies #[trigger] s2.pk[i] != #[trigger] s2.pk[j] by {
         assert(sc.pk[i] != sc.pk[j] && sc.pk[i] != p && sc.pk[j] != p);
     }
+    lemma_less_checks_wf(sc.checks, sc.cols.len(), p);
     // the key is a column that stays
     assert(sc.pk[0] < sc.cols.len() && sc.pk[0] != p);
     lemma_few(sc.pk, sc.cols.len(), p);
@@ -263,6 +265,7 @@ proof fn lemma_less_cols(t: STable, p: int)
             assert(check_val(sc.cols[a], r[a]) is Ok);
         }
         lemma_same_vals(sc.pk, r, p);
+        lemma_less_checks(sc.checks, r, p);
     }
     assert forall|i: int, j: int| 0 <= i < j < t2.rows.len() implies row_lt(key_of(s2, #[trigger] t2.rows[i]), key_of(s2, #[trigger] t2.rows[j])) by {
         assert(row_lt(key_of(sc, t.rows[i]), key_of(sc, t.rows[j])));
@@ -562,7 +565,7 @@ fn less_schema(sc: &Schema, p: usize) -> (r: Schema)
         i += 1;
     }
     assert(colsv(cols@) =~= want);
-    Schema { cols, pk: less_col_exec(&sc.pk, p), idx: less_idx_exec(&sc.idx, p) }
+    Schema { cols, pk: less_col_exec(&sc.pk, p), idx: less_idx_exec(&sc.idx, p), checks: less_checks_exec(&sc.checks, p) }
 }
 
 fn less_row(r: &Row, p: usize) -> (x: Row)
@@ -712,11 +715,11 @@ fn rename_column<M: OrderedMap>(
         return Err(DbErr::Sql(SqlErr::DuplicateColumn));
     }
     let ghost t2 = col_named(db[table@], p as int, to@);
-    let Schema { mut cols, pk, idx } = sc;
+    let Schema { mut cols, pk, idx, checks } = sc;
     let ghost c0 = cols@;
     let c = Col { name: copy_bytes(to.as_slice()), ..copy_col(&cols[p]) };
     cols.set(p, c);
-    let sc = Schema { cols, pk, idx };
+    let sc = Schema { cols, pk, idx, checks };
     proof {
         assert(sc@.cols =~= colsv(c0).update(p as int, c@));
         assert(sc@ == t2.schema);

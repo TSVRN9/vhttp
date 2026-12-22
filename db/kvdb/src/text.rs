@@ -69,7 +69,6 @@ proof fn lemma_one_rows(q: SStmt, args: SArgs, db: SDb)
     hide(drop_index_sem);
     hide(insert_sem);
     hide(insert_select_sem);
-    hide(upsert_sem);
     hide(select_sem);
     hide(update_sem);
 }

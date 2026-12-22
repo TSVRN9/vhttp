@@ -39,6 +39,8 @@ pub enum SqlErr {
     DivisionByZero,
     /// NULL in a NOT NULL or primary-key column.
     NotNull,
+    /// A row that a CHECK is false for; or a CHECK of a column that ALTER TABLE adds.
+    Check,
     /// The primary key is there already.
     Unique,
     /// An aggregate in WHERE, ON, VALUES, SET, or another aggregate.
@@ -88,6 +90,8 @@ pub ghost struct SSchema {
     pub pk: Seq<usize>,
     /// In the order of their creation.
     pub idx: Seq<SIndex>,
+    /// CHECK: no row makes one of these false.
+    pub checks: Seq<SRExpr>,
 }
 
 /// A table is its rows in primary-key order.
@@ -140,6 +144,59 @@ pub open spec fn check_row(cols: Seq<SCol>, r: SRow) -> Res<()>
     }
 }
 
+/// There is a list of values in `e`: only a subquery gives one.
+pub open spec fn has_among(e: SRExpr) -> bool
+    decreases e,
+{
+    match e {
+        RExpr::Lit(_) | RExpr::Col(_) => false,
+        RExpr::Among(_, _) => true,
+        RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) => has_among(*x),
+        RExpr::Bin(_, l, r) | RExpr::Coalesce(l, r) => has_among(*l) || has_among(*r),
+        RExpr::If(c, l, r) => has_among(*c) || has_among(*l) || has_among(*r),
+    }
+}
+
+/// What a schema can hold: an expression over the table's `n` columns alone.
+pub open spec fn check_wf(e: SRExpr, n: nat) -> bool {
+    cols_below(e, n as int) && !has_among(e)
+}
+
+/// A CHECK is broken by a row that makes it false; one that it is NULL for passes. An error in it is the statement's.
+pub open spec fn check_one(e: SRExpr, r: SRow) -> Res<()> {
+    match eval(e, r) {
+        Err(x) => Err(x),
+        Ok(v) => if v == Val::<Seq<u8>>::Bool(false) {
+            Err(SqlErr::Check)
+        } else {
+            Ok(())
+        },
+    }
+}
+
+/// The first CHECK that fails decides the error. (Opaque: else each proof about rows has `eval` in it.)
+#[verifier::opaque]
+pub open spec fn check_all(cs: Seq<SRExpr>, r: SRow) -> Res<()>
+    decreases cs.len(),
+{
+    if cs.len() == 0 {
+        Ok(())
+    } else {
+        match check_all(cs.drop_last(), r) {
+            Ok(_) => check_one(cs.last(), r),
+            e => e,
+        }
+    }
+}
+
+/// What the schema says of a row alone: its columns, then the CHECKs.
+pub open spec fn check_new(sc: SSchema, r: SRow) -> Res<()> {
+    match check_row(sc.cols, r) {
+        Err(e) => Err(e),
+        Ok(_) => check_all(sc.checks, r),
+    }
+}
+
 /// Index names differ and are not too long, and each index has columns, not too many, all below `n`.
 pub open spec fn idx_wf(idx: Seq<SIndex>, n: nat) -> bool {
     &&& forall|i: int| 0 <= i < idx.len() ==> (#[trigger] idx[i]).name.len() <= MAX_NAME
@@ -155,10 +212,11 @@ pub open spec fn schema_wf(sc: SSchema) -> bool {
     &&& forall|i: int, j: int| 0 <= i < j < sc.pk.len() ==> #[trigger] sc.pk[i] != #[trigger] sc.pk[j]
     &&& forall|i: int| 0 <= i < sc.pk.len() ==> (#[trigger] sc.pk[i]) < sc.cols.len() && sc.cols[sc.pk[i] as int].not_null
     &&& idx_wf(sc.idx, sc.cols.len())
+    &&& forall|i: int| 0 <= i < sc.checks.len() ==> check_wf(#[trigger] sc.checks[i], sc.cols.len())
 }
 
 pub open spec fn row_ok(sc: SSchema, r: SRow) -> bool {
-    r.len() == sc.cols.len() && check_row(sc.cols, r) is Ok
+    r.len() == sc.cols.len() && check_new(sc, r) is Ok
 }
 
 pub open spec fn sorted_rows(sc: SSchema, rs: Seq<SRow>) -> bool {
@@ -2213,7 +2271,7 @@ pub open spec fn insert_all(sc: SSchema, rows: Seq<SRow>, new: Seq<SRow>) -> Res
     if new.len() == 0 {
         Ok(rows)
     } else {
-        match check_row(sc.cols, new[0]) {
+        match check_new(sc, new[0]) {
             Err(e) => Err(e),
             Ok(_) => if taken(sc, rows, new[0]) {
                 Err(SqlErr::Unique)
@@ -2444,7 +2502,7 @@ pub open spec fn distinct_names(cols: Seq<SColDef>) -> bool {
 
 /// The constraints of a column, those after its DEFAULT too.
 pub open spec fn has_con(c: SColDef, x: ColCon) -> bool {
-    c.cons.contains(x) || (c.def matches Some(d) && d.cons.contains(x))
+    c.cons.contains(SColItem::Is(x)) || (c.def matches Some(d) && d.cons.contains(SColItem::Is(x)))
 }
 
 /// The value of a literal for a column of type `t`.
@@ -2530,6 +2588,7 @@ pub open spec fn key_cols(pc: Seq<SCol>, key: Seq<Name>) -> Res<SSchema> {
                 cols: Seq::new(pc.len(), |i: int| SCol { not_null: pc[i].not_null || pos_of(k, i as usize) < k.len(), ..pc[i] }),
                 pk: k,
                 idx: Seq::empty(),
+                checks: Seq::empty(),
             },
         ),
     }
@@ -2600,7 +2659,85 @@ pub open spec fn add_uniqs(sc: SSchema, us: Seq<Seq<Name>>) -> Res<SSchema>
 pub open spec fn make_schema(cols: Seq<SColDef>, cons: Seq<STabCon>) -> Res<SSchema> {
     match make_base(cols, tab_pks(cons)) {
         Err(e) => Err(e),
-        Ok(sc) => add_uniqs(sc, col_uniqs(cols) + tab_uniqs(cons)),
+        Ok(sc) => match add_uniqs(sc, col_uniqs(cols) + tab_uniqs(cons)) {
+            Err(e) => Err(e),
+            Ok(sc) => add_checks(sc, col_checks(cols) + tab_checks(cons)),
+        },
+    }
+}
+
+/// The conditions among the constraints of a column.
+pub open spec fn item_checks(cs: Seq<SColItem>) -> Seq<SExpr>
+    decreases cs.len(),
+{
+    if cs.len() == 0 {
+        Seq::empty()
+    } else {
+        let s = item_checks(cs.drop_last());
+        match cs.last() {
+            SColItem::Check(e) => s.push(e),
+            _ => s,
+        }
+    }
+}
+
+pub open spec fn def_checks(c: SColDef) -> Seq<SExpr> {
+    item_checks(c.cons) + match c.def {
+        Some(d) => item_checks(d.cons),
+        None => Seq::empty(),
+    }
+}
+
+/// The CHECKs of the columns, then the CHECK clauses.
+pub open spec fn col_checks(cols: Seq<SColDef>) -> Seq<SExpr>
+    decreases cols.len(),
+{
+    if cols.len() == 0 {
+        Seq::empty()
+    } else {
+        col_checks(cols.drop_last()) + def_checks(cols.last())
+    }
+}
+
+pub open spec fn tab_checks(cons: Seq<STabCon>) -> Seq<SExpr>
+    decreases cons.len(),
+{
+    if cons.len() == 0 {
+        Seq::empty()
+    } else {
+        let s = tab_checks(cons.drop_last());
+        match cons.last() {
+            STabCon::Check(e) => s.push(e),
+            _ => s,
+        }
+    }
+}
+
+/// The condition of a CHECK: over the columns of the table, without parameters, subqueries and aggregates.
+pub open spec fn make_check(cols: Seq<SCol>, e: SExpr) -> Res<SRExpr> {
+    match bind_as(e, Cx { scope: scope_of(Seq::empty(), cols), args: no_subs(Seq::empty()), group: None, cols: Seq::empty() }, Seq::empty(), Ty::Bool) {
+        Err(e) => Err(e),
+        Ok(b) => if check_wf(b.e, cols.len()) {
+            Ok(b.e)
+        } else {
+            Err(SqlErr::Syntax)  // no text comes here
+        },
+    }
+}
+
+pub open spec fn add_checks(sc: SSchema, es: Seq<SExpr>) -> Res<SSchema>
+    decreases es.len(),
+{
+    if es.len() == 0 {
+        Ok(sc)
+    } else {
+        match add_checks(sc, es.drop_last()) {
+            Err(e) => Err(e),
+            Ok(s) => match make_check(sc.cols, es.last()) {
+                Err(e) => Err(e),
+                Ok(c) => Ok(SSchema { checks: s.checks.push(c), ..s }),
+            },
+        }
     }
 }
 
@@ -2658,7 +2795,7 @@ pub open spec fn with_idx(db: SDb, n: Name, idx: Seq<SIndex>) -> SDb {
 
 // ==== ALTER TABLE ====
 
-/// The column that `ALTER TABLE .. ADD COLUMN` gives a table with the columns `cols`. It can be neither PRIMARY KEY nor UNIQUE.
+/// The column that `ALTER TABLE .. ADD COLUMN` gives a table with the columns `cols`. It can be neither PRIMARY KEY nor UNIQUE, and has no CHECK.
 pub open spec fn new_col(cols: Seq<SCol>, c: SColDef) -> Res<SCol> {
     if cols.len() >= MAX_COLS {
         Err(SqlErr::TooMany)
@@ -2668,6 +2805,8 @@ pub open spec fn new_col(cols: Seq<SCol>, c: SColDef) -> Res<SCol> {
         Err(SqlErr::PrimaryKey)
     } else if has_con(c, ColCon::Unique) {
         Err(SqlErr::Unique)
+    } else if def_checks(c).len() > 0 {
+        Err(SqlErr::Check)
     } else {
         match defaults(seq![c]) {
             Err(e) => Err(e),
@@ -2792,11 +2931,58 @@ pub open spec fn less_idx(idx: Seq<SIndex>, p: int) -> Seq<SIndex>
     }
 }
 
-/// The table without its column `p`, which is not of the primary key. An index that has it goes too, as in PostgreSQL.
+/// `e` reads the column `p`.
+pub open spec fn reads_col(e: SRExpr, p: int) -> bool
+    decreases e,
+{
+    match e {
+        RExpr::Lit(_) => false,
+        RExpr::Col(i) => i == p,
+        RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) | RExpr::Among(x, _) => reads_col(*x, p),
+        RExpr::Bin(_, l, r) | RExpr::Coalesce(l, r) => reads_col(*l, p) || reads_col(*r, p),
+        RExpr::If(c, l, r) => reads_col(*c, p) || reads_col(*l, p) || reads_col(*r, p),
+    }
+}
+
+/// `e` over rows without the column `p`.
+pub open spec fn less_expr(e: SRExpr, p: int) -> SRExpr
+    decreases e,
+{
+    match e {
+        RExpr::Lit(v) => RExpr::Lit(v),
+        RExpr::Col(i) => RExpr::Col(if i > p { (i - 1) as usize } else { i }),
+        RExpr::Not(x) => RExpr::Not(Box::new(less_expr(*x, p))),
+        RExpr::Neg(x) => RExpr::Neg(Box::new(less_expr(*x, p))),
+        RExpr::IsNull(x) => RExpr::IsNull(Box::new(less_expr(*x, p))),
+        RExpr::Bin(o, l, r) => RExpr::Bin(o, Box::new(less_expr(*l, p)), Box::new(less_expr(*r, p))),
+        RExpr::If(c, a, b) => RExpr::If(Box::new(less_expr(*c, p)), Box::new(less_expr(*a, p)), Box::new(less_expr(*b, p))),
+        RExpr::Coalesce(a, b) => RExpr::Coalesce(Box::new(less_expr(*a, p)), Box::new(less_expr(*b, p))),
+        RExpr::Fun(f, x) => RExpr::Fun(f, Box::new(less_expr(*x, p))),
+        RExpr::Among(x, vs) => RExpr::Among(Box::new(less_expr(*x, p)), vs),
+    }
+}
+
+/// The CHECKs that do not read the column `p`, once it is gone.
+pub open spec fn less_checks(cs: Seq<SRExpr>, p: int) -> Seq<SRExpr>
+    decreases cs.len(),
+{
+    if cs.len() == 0 {
+        Seq::empty()
+    } else {
+        let l = less_checks(cs.drop_last(), p);
+        if reads_col(cs.last(), p) {
+            l
+        } else {
+            l.push(less_expr(cs.last(), p))
+        }
+    }
+}
+
+/// The table without its column `p`, which is not of the primary key. An index that has it goes too, and a CHECK that reads it, as in PostgreSQL.
 pub open spec fn less_cols(t: STable, p: int) -> STable {
     let sc = t.schema;
     STable {
-        schema: SSchema { cols: sc.cols.remove(p), pk: less_col(sc.pk, p), idx: less_idx(sc.idx, p) },
+        schema: SSchema { cols: sc.cols.remove(p), pk: less_col(sc.pk, p), idx: less_idx(sc.idx, p), checks: less_checks(sc.checks, p) },
         rows: t.rows.map_values(|r: SRow| r.remove(p)),
     }
 }
@@ -2907,6 +3093,7 @@ pub open spec fn agrees(cs: Seq<usize>, r: SRow) -> SRExpr
 
 /// Checks ON CONFLICT before any row is there, for a proposed row of NULLs: what is wrong with it does not depend on the rows.
 /// The columns that it names, if any.
+#[verifier::opaque]
 pub open spec fn bind_on(t: STable, name: Name, on: SOn, args: SArgs) -> Res<Option<Seq<usize>>> {
     if on.cols.len() == 0 {
         if on.act is Nothing {
@@ -2966,7 +3153,7 @@ pub open spec fn in_the_way(t: STable, name: Name, r: SRow, act: SOnAct, cs: Opt
 
 /// One proposed row: the rows after it, and the number of rows written.
 pub open spec fn up_step(t: STable, name: Name, r: SRow, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs) -> Res<(Seq<SRow>, nat)> {
-    match check_row(t.schema.cols, r) {
+    match check_new(t.schema, r) {
         Err(e) => Err(e),
         Ok(_) => if taken(t.schema, t.rows, r) {
             in_the_way(t, name, r, act, cs, args)
@@ -2977,6 +3164,7 @@ pub open spec fn up_step(t: STable, name: Name, r: SRow, act: SOnAct, cs: Option
 }
 
 /// The proposed rows one by one, each with the table as those before it left it. Counted are those that wrote.
+#[verifier::opaque]
 pub open spec fn up_all(t: STable, name: Name, new: Seq<SRow>, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs) -> Res<(Seq<SRow>, nat)>
     decreases new.len(),
 {
@@ -3003,6 +3191,7 @@ pub open spec fn into_table(src: SStmt) -> Name {
 }
 
 /// The rows that an INSERT proposes.
+#[verifier::opaque]
 pub open spec fn proposed(src: SStmt, args: SArgs, db: SDb) -> Res<Seq<SRow>> {
     match src {
         SStmt::Insert { table, cols, rows } => plan_insert(db[table], table, cols, rows, args),
@@ -3011,6 +3200,7 @@ pub open spec fn proposed(src: SStmt, args: SArgs, db: SDb) -> Res<Seq<SRow>> {
     }
 }
 
+#[verifier::opaque]
 pub open spec fn upsert_sem(src: SStmt, on: SOn, args: SArgs, db: SDb) -> Res<(SDb, nat)> {
     let n = into_table(src);
     if !db.dom().contains(n) {

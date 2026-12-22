@@ -17,7 +17,7 @@ pub open spec fn uniq_on(idx: Seq<SIndex>, cs: Seq<usize>) -> bool {
 
 /// The same columns, the same primary key, and the same is UNIQUE.
 pub open spec fn alike_schemas(a: SSchema, b: SSchema) -> bool {
-    a.cols == b.cols && a.pk == b.pk && forall|cs: Seq<usize>| #[trigger] uniq_on(a.idx, cs) <==> uniq_on(b.idx, cs)
+    a.cols == b.cols && a.pk == b.pk && a.checks == b.checks && forall|cs: Seq<usize>| #[trigger] uniq_on(a.idx, cs) <==> uniq_on(b.idx, cs)
 }
 
 /// `a` and `b` differ in their indexes that are not UNIQUE at most.
@@ -521,6 +521,7 @@ proof fn lemma_blind_bind_on(s: STable, t: STable, name: Name, on: SOn, args: SA
     hide(bind_vals);
     hide(bind_cond);
     hide(unique_cols);
+    reveal(bind_on);
     if let Ok(cs) = bind_cols(scope_of(name, s.schema.cols), on.cols) {
         if unique_cols(s.schema, cs) {
             lemma_blind_unique_cols(s.schema, t.schema, cs);
@@ -555,9 +556,10 @@ proof fn lemma_blind_up_step(s: STable, t: STable, name: Name, r: SRow, act: SOn
         lemma_blind_clash(t.schema, s.schema, s.rows, r);
     }
     lemma_blind_insert_key(s.schema, t.schema, s.rows, r);
-    assert(s.schema.cols == t.schema.cols) by {
+    assert(s.schema.cols == t.schema.cols && s.schema.checks == t.schema.checks) by {
         reveal(alike_schemas);
     }
+    assert(check_new(s.schema, r) == check_new(t.schema, r));
     if let SOnAct::Update { sets, wher } = act {
         if let Some(cs) = cs {
             let x = beside(args, s.schema, r);
@@ -582,6 +584,7 @@ proof fn lemma_blind_up_all(s: STable, t: STable, name: Name, new: Seq<SRow>, ac
 {
     hide(alike_schemas);
     hide(up_step);
+    reveal(up_all);
     if new.len() > 0 {
         lemma_blind_up_step(s, t, name, new[0], act, cs, args);
         if let Ok((rs, _)) = up_step(s, name, new[0], act, cs, args) {
@@ -605,8 +608,8 @@ proof fn lemma_blind_upsert(src: SStmt, on: SOn, args: SArgs, a: SDb, b: SDb)
         alike_ends(out_count(upsert_sem(src, on, args, a)), out_count(upsert_sem(src, on, args, b))),
 {
     hide(plan_select);
-    hide(bind_on);
-    hide(up_all);
+    reveal(proposed);
+    reveal(upsert_sem);
     let n = into_table(src);
     assert(a.dom().contains(n) <==> b.dom().contains(n));
     if a.dom().contains(n) {
@@ -676,6 +679,19 @@ proof fn lemma_less_alike(x: Seq<SIndex>, y: Seq<SIndex>, p: int)
     }
 }
 
+proof fn lemma_blind_add(table: Name, word: bool, col: SColDef, args: SArgs, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+    ensures
+        alike_ends(sem_one(SStmt::AddColumn { table, word, col }, args, a), sem_one(SStmt::AddColumn { table, word, col }, args, b)),
+{
+    hide(sem_one);
+    hide(new_col);
+    lemma_sem_alter(table, word, col, args, a);
+    lemma_sem_alter(table, word, col, args, b);
+    assert(a.dom().contains(table) <==> b.dom().contains(table));
+}
+
 proof fn lemma_blind_alter(table: Name, act: SAlter, args: SArgs, a: SDb, b: SDb)
     requires
         alike(a, b),
@@ -714,6 +730,7 @@ proof fn lemma_blind_reshape(table: Name, act: SAlter, a: SDb, b: SDb)
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
     requires
         alike(a, b),
@@ -799,9 +816,7 @@ proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
             assert(a.dom().contains(table) <==> b.dom().contains(table));
         },
         SStmt::AddColumn { table, word, col } => {
-            lemma_sem_alter(table, word, col, args, a);
-            lemma_sem_alter(table, word, col, args, b);
-            assert(a.dom().contains(table) <==> b.dom().contains(table));
+            lemma_blind_add(table, word, col, args, a, b);
         },
         SStmt::Alter { table, act } => {
             lemma_blind_alter(table, act, args, a, b);
