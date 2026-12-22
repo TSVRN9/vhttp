@@ -2,9 +2,9 @@
 //! that walks the whole buffer, a loop no tick can reach. Here the elements are in `ManuallyDrop`, so the buffer's own drop
 //! is one free, and the elements go through `pop` or `free`, which pays a tick for each.
 //!
-//! A `List` that is dropped instead (its `Drop` impl) still releases every element, so a forgotten `free` leaks nothing; but
-//! that loop pays nothing, so ctmir's `cost_ctl` refuses a server that can reach it.
-use crate::budget::{tick, Budget};
+//! A `List` that is dropped instead runs `unpaid`, which ctmir's `cost_ctl` refuses: in the shipped server every list is
+//! freed or shown to be empty (`gone`).
+use crate::budget::{tick, unpaid, Budget};
 use core::mem::ManuallyDrop;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -110,7 +110,8 @@ impl<T> List<T> {
             self@.len() == 0,
     {
         let mut s = self;
-        let v = core::mem::replace(&mut s.v, Vec::new());
+        let mut v = Vec::new();
+        core::mem::swap(&mut s.v, &mut v);
         // `s` has no buffer and no element left; its own `Drop` is not run.
         let _ = ManuallyDrop::new(s);
     }
@@ -144,16 +145,25 @@ impl<T> Drop for List<T> {
         opens_invariants none
         no_unwind
     {
-        while self.v.len() > 0
-            decreases self.v.len(),
-        {
-            match self.v.pop() {
-                Some(x) => {
-                    let _x = ManuallyDrop::into_inner(x);
-                },
-                None => {},
-            }
-        }
+        unpaid();
+    }
+}
+
+#[cfg(verus_keep_ghost)]
+impl<T> vstd::std_specs::core::IndexSpecImpl<usize> for List<T> {
+    open spec fn index_req(&self, i: &usize) -> bool {
+        *i < self@.len()
+    }
+}
+
+impl<T> core::ops::Index<usize> for List<T> {
+    type Output = T;
+
+    fn index(&self, i: usize) -> (r: &T)
+        ensures
+            *r == self@[i as int],
+    {
+        self.at(i)
     }
 }
 

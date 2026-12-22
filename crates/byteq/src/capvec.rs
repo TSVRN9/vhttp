@@ -4,7 +4,7 @@
 //! (u8, bool, u64; h3's `FieldLine`, quic's `Frame` and `PlainPacket`) is its own slot, so `CapVec<u8>`'s bytes are a `Vec<u8>` and `as_slice`/`into_vec` copy nothing;
 //! any other type opts in with `SlotType` and sits in a `Slot<T>`. Making any `CapVec` writes every slot (a `Plain` one
 //! zero-fills: cost `cap`, ruling R8, charged at the callers) and dropping a slot-type one visits every slot: O(cap).
-use crate::budget::{tick, Budget};
+use crate::budget::{flat, tick, unpaid, Budget};
 use core::mem::ManuallyDrop;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -15,6 +15,12 @@ verus! {
 /// How a `CapVec` holds a `T`: `get(s)` is the value slot `s` holds, `vacant(s)` says it owns no `T`.
 pub trait Elem: Sized {
     type S: Clone;
+
+    /// What dropping a buffer of these does: nothing when `Self` owns nothing, else `budget::unpaid`.
+    fn dropped()
+        opens_invariants none
+        no_unwind
+    ;
 
     spec fn get(s: Self::S) -> Option<Self>;
 
@@ -68,6 +74,10 @@ pub trait Plain: Elem<S = Self> {
 impl Elem for u8 {
     type S = u8;
 
+    fn dropped() {
+        flat::<u8>()
+    }
+
     open spec fn get(s: u8) -> Option<u8> {
         Some(s)
     }
@@ -103,6 +113,10 @@ impl Plain for u8 {
 
 impl Elem for bool {
     type S = bool;
+
+    fn dropped() {
+        flat::<bool>()
+    }
 
     open spec fn get(s: bool) -> Option<bool> {
         Some(s)
@@ -140,6 +154,10 @@ impl Plain for bool {
 impl Elem for u64 {
     type S = u64;
 
+    fn dropped() {
+        flat::<u64>()
+    }
+
     open spec fn get(s: u64) -> Option<u64> {
         Some(s)
     }
@@ -176,7 +194,8 @@ impl Plain for u64 {
 /// A slot for a type that is not its own slot. Its `clone` is the vacant slot: `vec![Slot(None); c]` needs a `Clone`,
 /// and it is only ever called on the vacant slot. The value is in a `ManuallyDrop`, so a slot has no drop glue and a
 /// buffer of slots is dropped by one free, whatever its length; the only way to a held value's own drop is out of the slot
-/// (`Elem::take`), which `CapVec::free` does one by one, a tick for each. A buffer dropped with values in it leaks them.
+/// (`Elem::take`), which `CapVec::free` does one by one, a tick for each. A buffer of owned
+/// values that is dropped instead runs `budget::unpaid`, which `cost_ctl` refuses.
 pub struct Slot<T>(pub ManuallyDrop<Option<T>>);
 
 impl<T> Slot<T> {
@@ -222,11 +241,19 @@ impl<T> Clone for Slot<T> {
 
 /// A type held in a `Slot` (any type that is not `Plain`); each opts in with an empty impl.
 pub trait SlotType: Sized {
-
+    /// `Elem::dropped`: `flat::<Self>()` for a `Copy` type, else `unpaid()`.
+    fn dropped()
+        opens_invariants none
+        no_unwind
+    ;
 }
 
 impl<T: SlotType> Elem for T {
     type S = Slot<T>;
+
+    fn dropped() {
+        <T as SlotType>::dropped()
+    }
 
     open spec fn get(s: Slot<T>) -> Option<T> {
         s.val()
@@ -281,6 +308,10 @@ impl<U> Clone for OptSlot<U> {
 impl<U> Elem for Option<Box<U>> {
     type S = OptSlot<U>;
 
+    fn dropped() {
+        unpaid()
+    }
+
     open spec fn get(s: OptSlot<U>) -> Option<Option<Box<U>>> {
         Some(s.0.val())
     }
@@ -331,16 +362,34 @@ pub fn filled<T: Clone>(x: T, n: usize, Tracked(b): Tracked<&mut Budget>) -> (r:
     vec![x; n]
 }
 
+impl<T: Elem> Drop for CapVec<T> {
+    fn drop(&mut self)
+        opens_invariants none
+        no_unwind
+    {
+        T::dropped()
+    }
+}
+
 /// quic's ACK ranges (Gap, ACK Range Length).
 impl SlotType for (u64, u64) {
+    fn dropped() {
+        flat::<(u64, u64)>()
+    }
 
 }
 
 impl<T: Elem> SlotType for (u64, CapVec<T>) {
+    fn dropped() {
+        unpaid()
+    }
 
 }
 
 impl<T: Elem> SlotType for CapVec<T> {
+    fn dropped() {
+        unpaid()
+    }
 
 }
 
@@ -528,6 +577,30 @@ impl<T: Elem> CapVec<T> {
         Some(r)
     }
 
+    /// The buffer and the count, out of the `CapVec`.
+    fn parts(self) -> (r: (Vec<T::S>, usize))
+        ensures
+            r.0 == self.buf,
+            r.1 == self.len,
+    {
+        let mut s = self;
+        let mut v = Vec::new();
+        core::mem::swap(&mut s.buf, &mut v);
+        let n = s.len;
+        // `s` has no buffer left; its own `Drop` is not run.
+        let _ = ManuallyDrop::new(s);
+        (v, n)
+    }
+
+    /// Drops an empty one: one free.
+    pub fn gone(self)
+        requires
+            self.wf(),
+            self@.len() == 0,
+    {
+        let _ = self.parts();
+    }
+
     /// Drops the elements, one tick each, then the buffer.
     pub fn free(self, Tracked(b): Tracked<&mut Budget>)
         requires
@@ -549,6 +622,7 @@ impl<T: Elem> CapVec<T> {
             tick(Tracked(b), 1);
             let _x = v.pop();
         }
+        v.gone();
     }
 
     pub fn index(&self, i: usize) -> (r: &T)
@@ -593,13 +667,14 @@ impl<T: Plain> CapVec<T> {
         ensures
             r@ == self@,
     {
-        let mut v = self.buf;
-        v.truncate(self.len);
+        let ghost s0 = self;
+        let (mut v, n) = self.parts();
+        v.truncate(n);
         proof {
-            assert forall|i: int| 0 <= i < self.len implies #[trigger] T::get(self.buf@[i]) == Some(self.buf@[i]) by {
-                T::lemma_get(self.buf@[i]);
+            assert forall|i: int| 0 <= i < s0.len implies #[trigger] T::get(s0.buf@[i]) == Some(s0.buf@[i]) by {
+                T::lemma_get(s0.buf@[i]);
             }
-            assert(v@ =~= self@);
+            assert(v@ =~= s0@);
         }
         v
     }
