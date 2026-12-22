@@ -6,8 +6,10 @@
 //! MIR statements and terminators passed, `t` at least the calls of `tick`, each of which lowers the Budget by one or more.
 //! `ctl_ok` says `n <= k1 * t + k0` for all of them: every cycle, in a body or through calls, passes a `tick`.
 //!
-//! What a run counts as one step without reading its body is a line of the rows file: `tick`, `const` (a body or intrinsic
-//! of constant cost, by reading) and `open` (not yet shown: the claim says nothing of the time spent inside).
+//! What a run does not read the body of is a line of the rows file: `tick` and `const` (a body or intrinsic of constant
+//! cost, by reading) count one step; `bulk` (one fill or block copy of a length it ticks itself, by reading) at most
+//! `BULK` per unit it ticks and `BULK` more; `open` is not yet shown and counts one step, so the claim says nothing of the
+//! time spent inside. An instance that no line names and that has no body is refused.
 //! A panic ends the program (`panic = "abort"`), so `Assert`'s failure and `unwind` edges are not followed.
 use crate::eval_tab::{tabs, t_callee_of, t_drop_row, t_inst_idx, t_place_ty, Tabs};
 #[cfg(verus_keep_ghost)]
@@ -37,7 +39,10 @@ verus! {
 
 /// What a block's terminator does with the control: `In(j)` runs instance `j` first.
 #[derive(Clone, Copy)]
-pub enum Tk { Ret, Stop, Go, Tick, Const, In(usize), Bad }
+pub enum Tk { Ret, Stop, Go, Tick, Const, Bulk, In(usize), Bad }
+
+/// The steps a `bulk` row takes per unit it ticks, and those it takes besides.
+pub const BULK: u64 = 64;
 
 pub ghost struct Blk { pub c: nat, pub tk: Tk, pub ss: Seq<nat> }
 
@@ -50,6 +55,7 @@ pub open spec fn listed(ls: Seq<Seq<u8>>, kw: Seq<u8>, x: Inst) -> bool {
 pub open spec fn enter(m: MirCrate, ls: Seq<Seq<u8>>, j: nat) -> Tk {
     if j >= m.insts@.len() || j > usize::MAX { Tk::Bad }
     else if listed(ls, b"tick "@, m.insts@[j as int]) { Tk::Tick }
+    else if listed(ls, b"bulk "@, m.insts@[j as int]) { Tk::Bulk }
     else if listed(ls, b"const "@, m.insts@[j as int]) || listed(ls, b"open "@, m.insts@[j as int]) { Tk::Const }
     else if inst_body(m, j) is Some { Tk::In(j as usize) }
     else { Tk::Bad }
@@ -106,6 +112,11 @@ pub open spec fn called(run: Runs, i: nat, j: nat, ss: Seq<nat>, fin: bool, n: i
     run(j, 0, true, n1, t1) && next_in(run, i, ss, fin, n - n1, t - t1)
 }
 
+/// A `bulk` row's run, of `n1` steps and `t1` ticks, then on.
+pub open spec fn bulked(run: Runs, i: nat, ss: Seq<nat>, fin: bool, n: int, t: int, n1: int, t1: int) -> bool {
+    0 <= t1 && n1 <= BULK * t1 + BULK && next_in(run, i, ss, fin, n - n1, t - t1)
+}
+
 /// From the start of a block of instance `i`: left inside it, or on as its terminator says.
 pub open spec fn from_blk(run: Runs, i: nat, x: Blk, fin: bool, n: int, t: int) -> bool {
     ||| !fin && n <= x.c && t == 0
@@ -116,6 +127,10 @@ pub open spec fn from_blk(run: Runs, i: nat, x: Blk, fin: bool, n: int, t: int) 
         Tk::Go => next_in(run, i, x.ss, fin, n - x.c, t),
         Tk::Const => next_in(run, i, x.ss, fin, n - x.c - 1, t),
         Tk::Tick => exists|t1: int| #[trigger] ticked(run, i, x.ss, fin, n - x.c - 1, t, t1),
+        Tk::Bulk => {
+            ||| !fin && 0 <= t && n - x.c <= BULK * t + BULK
+            ||| exists|n1: int, t1: int| #[trigger] bulked(run, i, x.ss, fin, n - x.c, t, n1, t1)
+        },
         Tk::In(j) => {
             ||| !fin && run(j as nat, 0, false, n - x.c, t)
             ||| exists|n1: int, t1: int| #[trigger] called(run, i, j as nat, x.ss, fin, n - x.c, t, n1, t1)
@@ -161,6 +176,7 @@ pub open spec fn edge_ok(p: Seq<Vec<u64>>, r: Seq<u64>, k1: u64, x: Blk, i: int,
         Tk::Go => on(x.c as int),
         Tk::Const => on((x.c + 1) as int),
         Tk::Tick => on(x.c + 1 - k1 as int),
+        Tk::Bulk => k1 >= BULK && me >= x.c + BULK && on(x.c + BULK),
         Tk::In(j) => j < p.len() && p[j as int]@.len() > 0 && me >= x.c + p[j as int]@[0] && on(x.c + p[j as int]@[0] - r[j as int]),
     }
 }
@@ -214,6 +230,17 @@ proof fn lemma_blk(run: Runs, p: Seq<Vec<u64>>, r: Seq<u64>, k1: u64, x: Blk, i:
                 let q = choose|q: int| 0 <= q < x.ss.len() && run(i, #[trigger] x.ss[q], fin, n - x.c - 1, t - t1);
                 assert(paid(p, r, k1, i, x.ss[q], fin, n - x.c - 1, t - t1));
                 assert(k1 * (t - t1) + k1 <= k1 * t) by (nonlinear_arith) requires t1 >= 1, k1 >= 0;
+            },
+            Tk::Bulk => {
+                if !fin && 0 <= t && n - x.c <= BULK * t + BULK {
+                    assert(BULK * t <= k1 * t) by (nonlinear_arith) requires t >= 0, k1 >= BULK;
+                } else {
+                    let (n1, t1) = choose|n1: int, t1: int| #[trigger] bulked(run, i, x.ss, fin, n - x.c, t, n1, t1);
+                    let q = choose|q: int| 0 <= q < x.ss.len() && run(i, #[trigger] x.ss[q], fin, n - x.c - n1, t - t1);
+                    assert(paid(p, r, k1, i, x.ss[q], fin, n - x.c - n1, t - t1));
+                    assert(BULK * t1 <= k1 * t1) by (nonlinear_arith) requires t1 >= 0, k1 >= BULK;
+                    assert(k1 * (t - t1) + k1 * t1 == k1 * t) by (nonlinear_arith);
+                }
             },
             Tk::In(j) => {
                 if !fin && run(j as nat, 0, false, n - x.c, t) {
@@ -322,6 +349,7 @@ fn enters(m: &MirCrate, ls: &Vec<Vec<u8>>) -> (r: Vec<Tk>)
         let j = r.len();
         let x = &m.insts[j];
         let e = if x_listed(ls, b"tick ", x) { Tk::Tick }
+            else if x_listed(ls, b"bulk ", x) { Tk::Bulk }
             else if x_listed(ls, b"const ", x) || x_listed(ls, b"open ", x) { Tk::Const }
             else if x_inst_body(m, j).is_some() { Tk::In(j) }
             else { Tk::Bad };
@@ -437,6 +465,7 @@ fn edge_x(p: &Vec<Vec<u64>>, r: &Vec<u64>, k1: u64, x: &Node, i: usize, k: usize
         Tk::Go => on_x(&p[i], me, c, 0, &x.ss),
         Tk::Const => on_x(&p[i], me, c + 1, 0, &x.ss),
         Tk::Tick => on_x(&p[i], me, c + 1, k1, &x.ss),
+        Tk::Bulk => k1 >= BULK && me as u128 >= c + BULK as u128 && on_x(&p[i], me, c + BULK as u128, 0, &x.ss),
         Tk::In(j) => {
             if j >= p.len() || p[j].len() == 0 { return false; }
             let pj = p[j][0] as u128;
@@ -589,6 +618,7 @@ fn relax(g: &Vec<Node>, so: &Sol, k1: i64) -> (r: (Vec<i64>, Vec<i64>, bool))
             let (w, top) = match x.tk {
                 Tk::Tick => (add(c, 1 - k1), c),
                 Tk::Const => (add(c, 1), c),
+                Tk::Bulk => (add(c, BULK as i64), add(c, BULK as i64)),
                 Tk::In(j) => if j < so.net.len() { (add(c, so.net[j]), add(c, so.peak[j])) } else { (c, c) },
                 _ => (c, c),
             };
