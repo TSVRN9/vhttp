@@ -31,6 +31,8 @@ pub mod ld_run;
 #[cfg(verus_keep_ghost)]
 pub mod ld_sent;
 #[cfg(verus_keep_ghost)]
+pub mod ld_heard;
+#[cfg(verus_keep_ghost)]
 pub mod ld_thm;
 pub mod p10a;
 pub mod p4d;

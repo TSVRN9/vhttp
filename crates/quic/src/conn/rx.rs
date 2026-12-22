@@ -396,6 +396,7 @@ impl Connection {
                 old(self).rs_view()->0, final(self).rs_view()->0, path_slot(path)),
             ok && !old(self).paths.has(path) ==> crate::api_spec::evict::rec_path_in(
                 old(self).rs_view()->0, final(self).rs_view()->0, path),
+            ok && !old(self).paths.has(path) ==> crate::api_spec::ld_heard::did_one(old(self).ld_run(), final(self).ld_run(), crate::api_spec::ld_run::LdAct::Path { q: path_slot(path) }),
             forall|q: PathId| q != path ==> #[trigger] final(self).paths.path(q) == old(self).paths.path(q),
             Connection::dgram_frame(*old(self), *final(self)),
             // N9: no CID issued.
@@ -442,6 +443,7 @@ impl Connection {
                 old(self).rs_view()->0, final(self).rs_view()->0, path_slot(path)),
             ok && !old(self).paths.has(path) ==> crate::api_spec::evict::rec_path_in(
                 old(self).rs_view()->0, final(self).rs_view()->0, path),
+            ok && !old(self).paths.has(path) ==> crate::api_spec::ld_heard::did_one(old(self).ld_run(), final(self).ld_run(), crate::api_spec::ld_run::LdAct::Path { q: path_slot(path) }),
             forall|q: PathId| q != path ==> #[trigger] final(self).paths.path(q) == old(self).paths.path(q),
     {
         proof { reveal(parts::wf_amp); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
@@ -484,6 +486,7 @@ impl Connection {
             }
             self.rs.add_path_core(slot_of(path));
             proof {
+                self.rs.lemma_did_one(r0, crate::api_spec::ld_run::LdAct::Path { q: path_slot(path) });
                 let r = self.rs;
                 reveal(parts::wf_pn);
                 reveal(rs_pend_of);
@@ -997,7 +1000,7 @@ impl Connection {
             lemma_rs_kept_view(o_rk, *self);
             reveal(Connection::dgram_frame);
             Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@));
-            lemma_rx_burst(o_rk.rs_view(), self.rs_view(), path, crate::protect::plains_view(packets@), self.now_spec(),
+            lemma_rx_burst(o_rk.rs_view(), self.rs_view(), o_rk.ld_run(), self.ld_run(), path, crate::protect::plains_view(packets@), self.now_spec(),
                 o_rk.peer_ack_tp_spec(), self.rx_rec_req(o_rk, path));
         }
         r_rk
@@ -1061,7 +1064,7 @@ impl Connection {
             // G2: the datagram's frame.
             Connection::dgram_frame(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK): the recovery's events, sound, in order and complete.
-            rx_rec_steps(old(self).rs_view(), final(self).rs_view(), path, crate::protect::plains_view(packets@),
+            rx_rec_steps(old(self).rs_view(), final(self).rs_view(), old(self).ld_run(), final(self).ld_run(), path, crate::protect::plains_view(packets@),
                 final(self).now, old(self).peer_ack_tp_spec(), final(self).rx_rec_req(*old(self), path)),
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
@@ -1135,7 +1138,7 @@ impl Connection {
             // G2: the datagram's frame.
             Connection::dgram_frame(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK): the recovery's events, sound, in order and complete.
-            rx_rec_steps(old(self).rs_view(), final(self).rs_view(), path, crate::protect::plains_view(packets@),
+            rx_rec_steps(old(self).rs_view(), final(self).rs_view(), old(self).ld_run(), final(self).ld_run(), path, crate::protect::plains_view(packets@),
                 final(self).now, old(self).peer_ack_tp_spec(), final(self).rx_rec_req(*old(self), path)),
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
@@ -1748,6 +1751,7 @@ impl Connection {
             !final(self).live(PacketKind::Initial),
             old(self).live(PacketKind::Initial) ==> crate::api::recovery::rec_step_discard(
                 old(self).rs_view()->0, final(self).rs_view()->0, PacketKind::Initial, old(self).rs.store(PacketKind::Initial).ents().len()),
+            old(self).live(PacketKind::Initial) ==> crate::api_spec::ld_heard::did_one(old(self).ld_run(), final(self).ld_run(), crate::api_spec::ld_run::LdAct::Discard { k: PacketKind::Initial }),
             !old(self).live(PacketKind::Initial) ==> final(self).rs == old(self).rs,
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
@@ -1962,6 +1966,7 @@ impl Connection {
             } by {
                 assert(s1.recv(j) == s01.recv(j));
             }
+            s1.rs.lemma_did_one(s01.rs, crate::api_spec::ld_run::LdAct::Burst);
             Connection::lemma_after_record(*old(self), s1, cx, i);
             s1.lemma_grew_same(*old(self));
         }
@@ -2200,7 +2205,8 @@ impl Connection {
             Connection::ev_load(*old(self), *final(self)) <= frame_load(f@),
             // QC6CUT6-R7, RFC 9000 §9.4: a PATH_RESPONSE that validates a path resets that path's slot on `rs`.
             f@ is PathResponse ==> forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
-                ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, path_slot(q)),
+                ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, path_slot(q))
+                    && crate::api_spec::ld_heard::did_one(old(self).ld_run(), final(self).ld_run(), crate::api_spec::ld_run::LdAct::Reset { q: path_slot(q) }),
             // G2: the datagram's frame, and the clock.
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
@@ -2397,7 +2403,8 @@ impl Connection {
             Connection::ev_load(*old(self), *final(self)) <= frame_load(f@),
             // QC6CUT6-R7, RFC 9000 §9.4: a PATH_RESPONSE that validates a path resets that path's slot on `rs`.
             f@ is PathResponse ==> forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
-                ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, path_slot(q)),
+                ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, path_slot(q))
+                    && crate::api_spec::ld_heard::did_one(old(self).ld_run(), final(self).ld_run(), crate::api_spec::ld_run::LdAct::Reset { q: path_slot(q) }),
             // G2: the datagram's frame, and the clock.
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,

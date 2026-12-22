@@ -205,13 +205,14 @@ proof fn lemma_sat_inv(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
 proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<SpecPlain>, now: u64, tp: crate::api::recovery::AckTp)
     requires
         n.rs == o.rs,
+        n.ld == o.ld,
         n.spaces == o.spaces,
         n.live == o.live,
         n.v_has_path(path) ==> o.v_has_path(path),
         forall|q: u64| #[trigger] o.v_has_path(q) && q != o.hs.hs_path
             ==> n.paths.paths.state_spec(q) == o.paths.paths.state_spec(q),
     ensures
-        crate::conn::rx_rec_steps(o.rs, n.rs, path, packets, now, tp, n.v_rx_rec_req(o, path)),
+        crate::conn::rx_rec_steps(o.rs, n.rs, o.ld, n.ld, path, packets, now, tp, n.v_rx_rec_req(o, path)),
 {
     let req = n.v_rx_rec_req(o, path);
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_rx_rec_req(n, o, path);
@@ -224,7 +225,7 @@ proof fn lemma_sat_rx_quiet(o: SpecConn, n: SpecConn, path: u64, packets: Seq<Sp
     }
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_live(n, PacketKind::Initial);
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_live(o, PacketKind::Initial);
-    crate::conn::lemma_rx_rec_steps_quiet(o.rs, path, packets, now, tp, req);
+    crate::conn::lemma_rx_rec_steps_quiet(o.rs, o.ld, path, packets, now, tp, req);
 }
 
 /// The relations whose clauses read the timers and paths: `on_datagram`, `poll_transmit`, `next_timeout`,

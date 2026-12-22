@@ -90,7 +90,7 @@ VIEW_ARGS = {
     'count_ch': [('s: Seq<Frame>', 's: Seq<SpecFrame>')],
 }
 SKIP = {'wf', 'settled', 'wf_parts', 'wf_streams', 'wf_amp', 'wf_pn', 'wf_log_paths', 'wf_dcids', 'wf_pieces',
-        'pieces_with', 'pend_empty', 'rs_view'}
+        'pieces_with', 'pend_empty', 'rs_view', 'ld_run', 'rec_st'}
 # QC6-CUT4 (ruling QC6CUT4-R1): `rs_view()`, `rs` by its view, is EXTRA_VIEW's `rs` itself: a body reads the budgeted
 # chain's recovery only through it (the liveness clause's timers), and the transcription reads the view's field.
 RS_VIEW = re.compile(r'\.rs_view\(\)')
@@ -235,7 +235,7 @@ TEXT = [
     ('crate::protect::plains_view(packets@)', 'packets'), ('packets@', 'packets'), (', &h)', ', h)'),
     ('first.dcid@', 'first.dcid'), ('first.scid@', 'first.scid'), ('data@', 'data'), ('alpn@', 'alpn'),
     ('reason@', 'reason'), ('tail@', 'tail'), ('old_out@', 'old_out'), ('new_out@', 'new_out'), ('(d@', '(d'),
-    (' d@', ' d'), ('c.wf() && ', ''), ('.rs_view()', '.rs'), ('rand@', 'rand'),
+    (' d@', ' d'), ('c.wf() && ', ''), ('.rs_view()', '.rs'), ('.ld_run()', '.ld'), ('rand@', 'rand'),
 ]
 # Conjuncts the trait states apart: `wf`/`settled` (ConnApi::wf), an output container's own invariants, the cost
 # (x_conn_<op>, Task 20: every conjunct reading the old `Ghost<nat>` work count `r@`).

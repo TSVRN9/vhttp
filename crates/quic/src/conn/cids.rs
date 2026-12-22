@@ -1685,7 +1685,8 @@ impl Connection {
             final(self).events == old(self).events,
             // §9.4: the path the response validated has its controller and RTT estimator reset; else `rs` is as it was.
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
-                ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, path_slot(q)),
+                ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, path_slot(q))
+                    && crate::api_spec::ld_heard::did_one(old(self).ld_run(), final(self).ld_run(), crate::api_spec::ld_run::LdAct::Reset { q: path_slot(q) }),
             (forall|q: PathId| !#[trigger] Connection::newly_validated(*old(self), *final(self), q)) ==> final(self).rs
                 == old(self).rs,
             // At most one path validated (QC6-LIFT: one event per frame).
@@ -1715,13 +1716,15 @@ impl Connection {
             }
             self.rs.on_path_validated_b(slot_of(q), Tracked(bud));
             proof {
+                self.rs.lemma_did_one(s1.rs, crate::api_spec::ld_run::LdAct::Reset { q: path_slot(q) });
                 Connection::lemma_validated_conn(s1, *self, q);
                 assert(self.rs.wf() && s1.rs.wf()) by { reveal(parts::wf_pn); assert(s1.wf_pn()); }
                 crate::recovery::spaces::RecSpaces::lemma_burst_stores(s1.rs, self.rs);
                 assert(Connection::rs_kept(s1, *self));
                 Connection::lemma_rs_kept_trans(s0, s1, *self);
                 assert forall|p: PathId| #[trigger] Connection::newly_validated(s0, *self, p)
-                    implies crate::api::recovery::rec_step_validated(s0.rs_view()->0, self.rs_view()->0, path_slot(p)) by {
+                    implies crate::api::recovery::rec_step_validated(s0.rs_view()->0, self.rs_view()->0, path_slot(p))
+                    && crate::api_spec::ld_heard::did_one(s0.ld_run(), self.ld_run(), crate::api_spec::ld_run::LdAct::Reset { q: path_slot(p) }) by {
                     assert(Connection::newly_validated(s0, s1, p));
                 }
                 assert(Connection::newly_validated(s0, *self, q));

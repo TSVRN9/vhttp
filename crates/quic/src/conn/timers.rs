@@ -196,6 +196,16 @@ impl Connection {
         Some(self.rs.view())
     }
 
+    /// The history of the recovery: SpecConn's `ld` (tools/sc_conn_view.py maps it there).
+    pub open(super) spec fn ld_run(&self) -> crate::api_spec::ld_run::LdRun {
+        self.rs.ld()
+    }
+
+    /// Both.
+    pub open(super) spec fn rec_st(&self) -> RecSt {
+        RecSt { v: self.rs.view(), ld: self.rs.ld() }
+    }
+
     /// What the loss detection timer reads beside `rs` (`LdEnv`): the spaces in use (§6.4: keys not discarded; §6.2.1:
     /// 1-RTT only once the handshake is confirmed, `complete` at a server), §8.1's block, the active path and the peer's
     /// `max_ack_delay`.

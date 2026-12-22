@@ -133,7 +133,7 @@ pub fn rs_on_ack(
         // P6ACK-R2: complete and exact, every packet in flight the frame acknowledges and no other.
         res is Ok ==> ack_exact(*old(r), *final(r), k, a@),
         // Every step it takes is the frame's: only packets in its ranges acknowledged, only those §6.1 names lost.
-        res is Ok ==> ld_by(old(r).ld(), final(r).ld(), LdCause::Ack { k, a: a@, now, q: active, mad: tp.mad }),
+        res is Ok ==> crate::api_spec::ld_heard::ld_ack(old(r).ld(), final(r).ld(), k, a@, now, tp.mad),
         old(bud).n() - final(bud).n() <= c_rs_ack(a.ranges@.len() as nat),
 {
     hide(lt_ok);
@@ -183,7 +183,6 @@ pub fn rs_on_ack(
     proof {
         lemma_batches_rtt(r1.view(), r2.view(), k, a@, cnt);
         lemma_batches_acked(r1.view(), r2.view(), k, a@, cnt);
-        lemma_by_trans(o.ld(), r1.ld(), r2.ld(), c);
     }
     //= https://www.rfc-editor.org/rfc/rfc9002#appendix-A.7
     //# if (newly_acked_packets.empty()):
@@ -195,6 +194,8 @@ pub fn rs_on_ack(
             lemma_step_of(o.view(), r2.view(), r.view(), k, a@, now, tp, cnt);
             lemma_ranges_lt(o, r1, *r, k);
             lemma_exact_ranges(o, r1, *r, k, a@);
+            lemma_by_refl(r2.ld(), c);
+            lemma_ack_heard(o, r1, r2, *r, k, a@, now, active, tp.mad);
         }
         return res;
     }
@@ -207,14 +208,40 @@ pub fn rs_on_ack(
     }
     rs_ack_after(r, k, a, now, active, tp, sample, Ghost(base), Tracked(bud));
     proof {
-        lemma_by_trans(o.ld(), r2.ld(), r.ld(), c);
         lemma_after_lt(o, r1, r2, *r, k);
         lemma_exact_lost(o, r1, r2, *r, k, a@);
+        lemma_ack_heard(o, r1, r2, *r, k, a@, now, active, tp.mad);
         super::sizes::lemma_rs_sub_trans(o, r2, *r);
         lemma_step_of(o.view(), r2.view(), r.view(), k, a@, now, tp, cnt);
         lemma_on_ack_framed(o.view(), r2.view(), r.view(), o.store(k).ents(), a.largest, sample);
     }
     res
+}
+
+/// The frame's steps in the history: named first, nothing it acknowledges left in flight.
+proof fn lemma_ack_heard(o: RecSpaces, r1: RecSpaces, r2: RecSpaces, r: RecSpaces, k: PacketKind, a: crate::ack::SpecAck, now: u64, q: PathId, mad: u64)
+    requires
+        r.wf(),
+        r1.ld_did(o, LdAct::Named { k, largest: a.largest }),
+        ld_by(o.ld(), r1.ld(), LdCause::Ack { k, a, now, q, mad }),
+        ld_by(r1.ld(), r2.ld(), LdCause::Ack { k, a, now, q, mad }),
+        ld_by(r2.ld(), r.ld(), LdCause::Ack { k, a, now, q, mad }),
+        ack_exact(o, r, k, a),
+    ensures
+        crate::api_spec::ld_heard::ld_ack(o.ld(), r.ld(), k, a, now, mad),
+{
+    reveal(ack_exact);
+    let c = LdCause::Ack { k, a, now, q, mad };
+    lemma_by_trans(r1.ld(), r2.ld(), r.ld(), c);
+    lemma_by_trans(o.ld(), r1.ld(), r.ld(), c);
+    lemma_by_grew(r1.ld(), r.ld(), c);
+    r1.lemma_did_one(o, LdAct::Named { k, largest: a.largest });
+    r.lemma_fl(k);
+    let s = r.store(k).ents();
+    assert forall|x: int| 0 <= x < r.ld().last().fl[crate::api::recovery::sp(k)].len() implies !ack_contains(a, (#[trigger] r.ld().last().fl[crate::api::recovery::sp(k)][x]).pn) by {
+        assert(!ack_contains(a, s[x].0));
+    }
+    crate::api_spec::ld_heard::lemma_ld_ack(o.ld(), r1.ld(), r.ld(), k, a, now, q, mad);
 }
 
 /// `rs_on_ack`'s `rtt_ack_framed` clause from `rs_ack_after`'s (its `old` is `m`, past the ranges, which kept the estimators and
@@ -1248,6 +1275,7 @@ impl Connection {
             // QC6-LIFT: the step on `rs` (RFC 9002 A.7; `rec_ack_step` at the call's time, before the clamp), and nothing
             // else moves.
             r is Ok ==> rec_ack_step(old(self).rs_view()->0, final(self).rs_view()->0, k, a@, now, old(self).peer_ack_tp_spec()),
+            r is Ok ==> crate::api_spec::ld_heard::ld_acked(old(self).ld_run(), final(self).ld_run(), k, a@, now, old(self).peer_ack_tp_spec().mad),
             r is Err ==> final(self).rs == old(self).rs,
             // P6ACK-R2.
             r is Ok ==> ack_exact(old(self).rs, final(self).rs, k, a@),
@@ -1280,6 +1308,7 @@ impl Connection {
                 lemma_ack_largest_rfc(c0.out_log@, k, a.largest, r0.store(k).next_pn_spec());
             }
             if res is Ok {
+                r0.lemma_fl(k);
                 lemma_rec_ack_step_now(r0.view(), self.rs.view(), k, a@, t, now, tp);
             }
         }

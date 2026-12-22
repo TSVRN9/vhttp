@@ -35,6 +35,9 @@ use crate::api::recovery::{
 };
 use crate::api::recovery::AckTp;
 use crate::api_spec::conn_api::{SpecRecord, SpecRecovery};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::api_spec::ld_heard::{did_one, ld_acked};
+use crate::api_spec::ld_run::{LdAct, LdRun};
 use crate::datagram::SpecPlain;
 use crate::frame::SpecFrame;
 
@@ -226,11 +229,17 @@ pub open spec fn rec_acked_batches(o: SpecRecovery, m: SpecRecovery, k: PacketKi
     }
 }
 
+/// The recovery and its history.
+pub struct RecSt {
+    pub v: SpecRecovery,
+    pub ld: LdRun,
+}
+
 /// Event `e` takes `o` to `n`, drawn from the datagram (`path`, `packets`), at the call's time `now`, with the peer's
 /// `max_ack_delay` `tp`.
 pub open spec fn rx_rec_ev_ok(
-    o: SpecRecovery,
-    n: SpecRecovery,
+    o: RecSt,
+    n: RecSt,
     e: RxRecEv,
     path: PathId,
     packets: Seq<SpecPlain>,
@@ -238,17 +247,24 @@ pub open spec fn rx_rec_ev_ok(
     tp: AckTp,
 ) -> bool {
     match e {
-        RxRecEv::AddPath(q) => q == path && crate::api_spec::evict::rec_path_in(o, n, q),
+        RxRecEv::AddPath(q) => {
+            let s = crate::api_spec::evict::path_slot(q);
+            &&& q == path && crate::api_spec::evict::rec_path_in(o.v, n.v, q)
+            &&& did_one(o.ld, n.ld, LdAct::Path { q: s }) || did_one(o.ld, n.ld, LdAct::Reset { q: s })
+        },
         // `nodes`: the Initial store's records. Tie: `RecSpaces::discard_b`'s `rec_step_discard(.., store(k).ents().len())`.
         RxRecEv::DiscardInitial(i) => i < packets.len() && packets[i as int].kind is Handshake
-            && exists|nodes: nat| #[trigger] rec_step_discard(o, n, PacketKind::Initial, nodes),
+            && exists|nodes: nat| #[trigger] rec_step_discard(o.v, n.v, PacketKind::Initial, nodes)
+            && did_one(o.ld, n.ld, LdAct::Discard { k: PacketKind::Initial }),
         RxRecEv::Ack(i, j) => match rx_frame(packets, i, j) {
-            Some(SpecFrame::Ack(a)) => rec_ack_step(o, n, packets[i as int].kind, a, now, tp),
+            Some(SpecFrame::Ack(a)) => rec_ack_step(o.v, n.v, packets[i as int].kind, a, now, tp)
+                && ld_acked(o.ld, n.ld, packets[i as int].kind, a, now, tp.mad),
             _ => false,
         },
         RxRecEv::Validated(q, i, j) => rx_frame(packets, i, j) matches Some(SpecFrame::PathResponse(_))
-            && rec_step_validated(o, n, crate::api_spec::evict::path_slot(q)),
-        RxRecEv::Burst(i) => i < packets.len() && rec_step_burst_reset(o, n),
+            && rec_step_validated(o.v, n.v, crate::api_spec::evict::path_slot(q))
+            && did_one(o.ld, n.ld, LdAct::Reset { q: crate::api_spec::evict::path_slot(q) }),
+        RxRecEv::Burst(i) => i < packets.len() && rec_step_burst_reset(o.v, n.v) && did_one(o.ld, n.ld, LdAct::Burst),
     }
 }
 
@@ -298,10 +314,10 @@ pub open spec fn rx_rec_complete(evs: Seq<RxRecEv>, path: PathId, packets: Seq<S
 /// The chain `t` of recovery views through the events `evs`: from `o` to `n`, in datagram order, each event sound,
 /// together complete.
 pub open spec fn rx_rec_chain(
-    o: SpecRecovery,
-    n: SpecRecovery,
+    o: RecSt,
+    n: RecSt,
     evs: Seq<RxRecEv>,
-    t: Seq<SpecRecovery>,
+    t: Seq<RecSt>,
     path: PathId,
     packets: Seq<SpecPlain>,
     now: u64,
@@ -322,6 +338,8 @@ pub open spec fn rx_rec_chain(
 pub open spec fn rx_rec_steps(
     o: Option<SpecRecovery>,
     n: Option<SpecRecovery>,
+    ol: LdRun,
+    nl: LdRun,
     path: PathId,
     packets: Seq<SpecPlain>,
     now: u64,
@@ -330,7 +348,7 @@ pub open spec fn rx_rec_steps(
 ) -> bool {
     match (o, n) {
         (None, None) => true,
-        (Some(o), Some(n)) => exists|evs: Seq<RxRecEv>, t: Seq<SpecRecovery>| #[trigger] rx_rec_chain(o, n, evs, t, path, packets, now, tp, req),
+        (Some(o), Some(n)) => exists|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: o, ld: ol }, RecSt { v: n, ld: nl }, evs, t, path, packets, now, tp, req),
         _ => false,
     }
 }
@@ -339,6 +357,8 @@ pub open spec fn rx_rec_steps(
 pub proof fn lemma_rx_rec_steps_unfold(
     o: Option<SpecRecovery>,
     n: Option<SpecRecovery>,
+    ol: LdRun,
+    nl: LdRun,
     path: PathId,
     packets: Seq<SpecPlain>,
     now: u64,
@@ -346,9 +366,9 @@ pub proof fn lemma_rx_rec_steps_unfold(
     req: RxRecReq,
 )
     ensures
-        rx_rec_steps(o, n, path, packets, now, tp, req) == match (o, n) {
+        rx_rec_steps(o, n, ol, nl, path, packets, now, tp, req) == match (o, n) {
             (None, None) => true,
-            (Some(o), Some(n)) => exists|evs: Seq<RxRecEv>, t: Seq<SpecRecovery>| #[trigger] rx_rec_chain(o, n, evs, t, path, packets, now, tp, req),
+            (Some(o), Some(n)) => exists|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(RecSt { v: o, ld: ol }, RecSt { v: n, ld: nl }, evs, t, path, packets, now, tp, req),
             _ => false,
         },
 {
@@ -356,21 +376,21 @@ pub proof fn lemma_rx_rec_steps_unfold(
 }
 
 /// Every event but a new allowance and a discard (which opens one, `rec_step_discard`) keeps the burst counted.
-proof fn lemma_ev_burst(o: SpecRecovery, n: SpecRecovery, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
+proof fn lemma_ev_burst(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
     requires
         rx_rec_ev_ok(o, n, e, path, packets, now, tp),
     ensures
-        n.burst_sent == if e is Burst || e is DiscardInitial { 0 } else { o.burst_sent },
+        n.v.burst_sent == if e is Burst || e is DiscardInitial { 0 } else { o.v.burst_sent },
 {
     if let RxRecEv::Ack(i, j) = e {
         let a = rx_frame(packets, i, j)->0->Ack_0;
         let k = packets[i as int].kind;
-        let (m1, cnt) = choose|m1: SpecRecovery, cnt: nat| #[trigger] rec_acked_batches(o, m1, k, a, cnt) && if cnt == 0 {
-            n == o
+        let (m1, cnt) = choose|m1: SpecRecovery, cnt: nat| #[trigger] rec_acked_batches(o.v, m1, k, a, cnt) && if cnt == 0 {
+            n.v == o.v
         } else {
-            rec_ack_after(m1, n, k, a, now, tp, o.backlog.len())
+            rec_ack_after(m1, n.v, k, a, now, tp, o.v.backlog.len())
         };
-        lemma_batches_burst(o, m1, k, a, cnt);
+        lemma_batches_burst(o.v, m1, k, a, cnt);
     }
 }
 
@@ -395,15 +415,15 @@ proof fn lemma_batches_burst(o: SpecRecovery, m: SpecRecovery, k: PacketKind, a:
 }
 
 /// The chain's burst after its first `x` events: 0 from the first new allowance on.
-proof fn lemma_chain_burst(o: SpecRecovery, n: SpecRecovery, evs: Seq<RxRecEv>, t: Seq<SpecRecovery>, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, req: RxRecReq, x: int)
+proof fn lemma_chain_burst(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, t: Seq<RecSt>, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, req: RxRecReq, x: int)
     requires
         rx_rec_chain(o, n, evs, t, path, packets, now, tp, req),
         0 <= x <= evs.len(),
     ensures
-        t[x].burst_sent == if exists|y: int| 0 <= y < x && ((#[trigger] evs[y]) is Burst || evs[y] is DiscardInitial) {
+        t[x].v.burst_sent == if exists|y: int| 0 <= y < x && ((#[trigger] evs[y]) is Burst || evs[y] is DiscardInitial) {
             0
         } else {
-            o.burst_sent
+            o.v.burst_sent
         },
     decreases x,
 {
@@ -418,16 +438,16 @@ proof fn lemma_chain_burst(o: SpecRecovery, n: SpecRecovery, evs: Seq<RxRecEv>, 
 }
 
 /// `rx_rec_steps` pins the burst allowance (`rx_burst_step`).
-pub proof fn lemma_rx_burst(o: Option<SpecRecovery>, n: Option<SpecRecovery>, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, req: RxRecReq)
+pub proof fn lemma_rx_burst(o: Option<SpecRecovery>, n: Option<SpecRecovery>, ol: LdRun, nl: LdRun, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, req: RxRecReq)
     requires
-        rx_rec_steps(o, n, path, packets, now, tp, req),
+        rx_rec_steps(o, n, ol, nl, path, packets, now, tp, req),
     ensures
         rx_burst_step(o, n, req),
 {
-    lemma_rx_rec_steps_unfold(o, n, path, packets, now, tp, req);
+    lemma_rx_rec_steps_unfold(o, n, ol, nl, path, packets, now, tp, req);
     if o is Some && n is Some {
-        let (v, w) = (o->0, n->0);
-        let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<SpecRecovery>| #[trigger] rx_rec_chain(v, w, evs, t, path, packets, now, tp, req);
+        let (v, w) = (RecSt { v: o->0, ld: ol }, RecSt { v: n->0, ld: nl });
+        let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(v, w, evs, t, path, packets, now, tp, req);
         let l = evs.len() as int;
         lemma_chain_burst(v, w, evs, t, path, packets, now, tp, req, l);
         assert(t[l] == w);
@@ -458,6 +478,7 @@ pub proof fn lemma_rx_burst(o: Option<SpecRecovery>, n: Option<SpecRecovery>, pa
 /// vacuous at an unchanged recovery (ConnApi's witnesses, api_spec/conn_vocab/sat.rs).
 pub proof fn lemma_rx_rec_steps_quiet(
     o: Option<SpecRecovery>,
+    l: LdRun,
     path: PathId,
     packets: Seq<SpecPlain>,
     now: u64,
@@ -470,10 +491,11 @@ pub proof fn lemma_rx_rec_steps_quiet(
         forall|x: (PacketKind, u64)| !#[trigger] (req.recorded)(x),
         forall|q: PathId| !#[trigger] (req.validated)(q),
     ensures
-        rx_rec_steps(o, o, path, packets, now, tp, req),
+        rx_rec_steps(o, o, l, l, path, packets, now, tp, req),
 {
-    lemma_rx_rec_steps_unfold(o, o, path, packets, now, tp, req);
-    if let Some(r) = o {
+    lemma_rx_rec_steps_unfold(o, o, l, l, path, packets, now, tp, req);
+    if let Some(v) = o {
+        let r = RecSt { v, ld: l };
         let evs = Seq::<RxRecEv>::empty();
         let t = seq![r];
         assert(t.last() == r);
@@ -511,8 +533,8 @@ pub struct RxCx {
     pub tp: AckTp,
 }
 
-/// `t` is a chain of recovery views from `o` to `n` through the events `evs`, each sound.
-pub open spec fn rx_sound_t(o: SpecRecovery, n: SpecRecovery, evs: Seq<RxRecEv>, t: Seq<SpecRecovery>, cx: RxCx) -> bool {
+/// `t` is a chain of the recovery and its history from `o` to `n` through the events `evs`, each sound.
+pub open spec fn rx_sound_t(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, t: Seq<RecSt>, cx: RxCx) -> bool {
     &&& t.len() == evs.len() + 1
     &&& t[0] == o
     &&& t.last() == n
@@ -520,8 +542,8 @@ pub open spec fn rx_sound_t(o: SpecRecovery, n: SpecRecovery, evs: Seq<RxRecEv>,
 }
 
 /// The events `evs` take `o` to `n`, each sound.
-pub open spec fn rx_sound(o: SpecRecovery, n: SpecRecovery, evs: Seq<RxRecEv>, cx: RxCx) -> bool {
-    exists|t: Seq<SpecRecovery>| #[trigger] rx_sound_t(o, n, evs, t, cx)
+pub open spec fn rx_sound(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, cx: RxCx) -> bool {
+    exists|t: Seq<RecSt>| #[trigger] rx_sound_t(o, n, evs, t, cx)
 }
 
 /// Every event of `e1` comes before every event of `e2` in datagram order.
@@ -536,7 +558,7 @@ pub open spec fn rx_acks_in(evs: Seq<RxRecEv>, packets: Seq<SpecPlain>, i: int) 
         ==> evs.contains(RxRecEv::Ack(i as nat, j as nat))
 }
 
-pub proof fn lemma_sound_nil(o: SpecRecovery, cx: RxCx)
+pub proof fn lemma_sound_nil(o: RecSt, cx: RxCx)
     ensures
         rx_sound(o, o, Seq::<RxRecEv>::empty(), cx),
 {
@@ -545,7 +567,7 @@ pub proof fn lemma_sound_nil(o: SpecRecovery, cx: RxCx)
     assert(rx_sound_t(o, o, Seq::<RxRecEv>::empty(), t, cx));
 }
 
-pub proof fn lemma_sound_one(o: SpecRecovery, n: SpecRecovery, e: RxRecEv, cx: RxCx)
+pub proof fn lemma_sound_one(o: RecSt, n: RecSt, e: RxRecEv, cx: RxCx)
     requires
         rx_rec_ev_ok(o, n, e, cx.path, cx.packets, cx.now, cx.tp),
     ensures
@@ -557,15 +579,15 @@ pub proof fn lemma_sound_one(o: SpecRecovery, n: SpecRecovery, e: RxRecEv, cx: R
     assert(rx_sound_t(o, n, seq![e], t, cx));
 }
 
-pub proof fn lemma_sound_cat(o: SpecRecovery, m: SpecRecovery, n: SpecRecovery, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, cx: RxCx)
+pub proof fn lemma_sound_cat(o: RecSt, m: RecSt, n: RecSt, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, cx: RxCx)
     requires
         rx_sound(o, m, e1, cx),
         rx_sound(m, n, e2, cx),
     ensures
         rx_sound(o, n, e1 + e2, cx),
 {
-    let t1 = choose|t: Seq<SpecRecovery>| #[trigger] rx_sound_t(o, m, e1, t, cx);
-    let t2 = choose|t: Seq<SpecRecovery>| #[trigger] rx_sound_t(m, n, e2, t, cx);
+    let t1 = choose|t: Seq<RecSt>| #[trigger] rx_sound_t(o, m, e1, t, cx);
+    let t2 = choose|t: Seq<RecSt>| #[trigger] rx_sound_t(m, n, e2, t, cx);
     let t = t1 + t2.skip(1);
     let e = e1 + e2;
     assert(t.len() == e.len() + 1);

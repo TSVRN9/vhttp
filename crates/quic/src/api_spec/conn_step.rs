@@ -483,7 +483,7 @@ pub open spec fn conn_step_on_datagram(
     &&& packets.len() == 0 && old.v_phase_spec() is Open ==> (!(error matches Some((_, h))
         && old.v_gate_spec(path, datagram_len, h)) ==> new.v_phase_spec() is Open)
     // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
-    &&& rx_rec_steps(old.rs, new.rs, path, packets, new.v_now_spec(),
+    &&& rx_rec_steps(old.rs, new.rs, old.ld, new.ld, path, packets, new.v_now_spec(),
         old.v_peer_ack_tp_spec(), new.v_rx_rec_req(old, path))
     // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
     &&& rx_burst_step(old.rs, new.rs, new.v_rx_rec_req(old, path))

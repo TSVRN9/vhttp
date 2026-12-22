@@ -1901,6 +1901,30 @@ impl RecSpaces {
         lemma_kind_then(o.ld(), act, self.ld_state());
     }
 
+    /// The history's last state holds each store's packets in flight, and the latest send's time.
+    pub proof fn lemma_fl(&self, k: PacketKind)
+        requires
+            self.wf(),
+        ensures
+            self.ld().last().fl[sp(k)] == recs_view(self.store(k).ents()),
+            forall|x: int| 0 <= x < self.store(k).ents().len() ==> (#[trigger] self.store(k).ents()[x]).0 == self.store(k).ents()[x].1.pn,
+            self.ld().last().clock == self.clock(),
+    {
+        self.lemma_wf();
+        self.store(k).lemma_wf();
+    }
+
+    /// `act` alone led here.
+    pub proof fn lemma_did_one(&self, o: RecSpaces, act: LdAct)
+        requires
+            self.ld_did(o, act),
+        ensures
+            crate::api_spec::ld_heard::did_one(o.ld(), self.ld(), act),
+    {
+        let s = LdStep { act, to: self.ld_state() };
+        assert(o.ld().steps.push(s).last() == s);
+    }
+
     /// `act`, which `c` causes, led from `o` here.
     pub proof fn lemma_did_by(&self, o: RecSpaces, act: LdAct, a: LdRun, c: LdCause)
         requires
