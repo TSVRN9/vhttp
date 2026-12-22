@@ -15,10 +15,10 @@ use crate::step::{at_rip, exec_instr, step_instr};
 use crate::tv_step_alu::*;
 use crate::tv_step_base::*;
 use crate::tv_step_cc::*;
+use crate::tv_step_ext::*;
 use crate::tv_step_ctl::*;
 use crate::tv_step_mov::*;
 use crate::tv_step_rg::*;
-use crate::tv_step_rot::*;
 use crate::tv_step_un::*;
 use crate::tv_sym::*;
 use crate::tv_term::*;
@@ -51,9 +51,9 @@ pub open spec fn stepped(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, 
 }
 
 /// **The transfer contract** of one instruction `i`, `l` bytes long: from every machine state `m0` describes, the step
-/// succeeds, leaks `ls`, and ends in one that `m1` and `go` describe. `gs` are the regions the call may read, `fs` the facts of the path.
+/// succeeds, leaks `ls`, and ends in one that `m1` and `go` describe. `gs` are the regions of the call's reference parameters, `fs` the facts of the path.
 pub open spec fn transfers(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, m0: MS, n1: Seq<Node>, m1: MS, stk: u64, i: Instr, l: nat, go: Go, ls: Seq<SL>) -> bool {
-    forall|q: Rho, lay: Layout, s0: MState, s: MState| stk <= lay.stk && rgs_ok(gs, lay, s0) && facts_ok(n0, q, fs) && #[trigger] msim(n0, q, lay, s0, m0, s) ==>
+    forall|q: Rho, lay: Layout, s0: MState, s: MState| stk <= lay.stk && q.gs == gs && facts_ok(n0, q, fs) && #[trigger] msim(n0, q, lay, s0, m0, s) ==>
         (step_instr(lay.fs, rebased(lay.base, i), l, s) matches Some((s2, tr)) && tr == sl_vals(n1, q, ls) && stepped(n1, q, lay, s0, m1, go, s2))
 }
 
@@ -81,8 +81,6 @@ fn sym_group(a: &mut Arena, stk: u64, m: &mut MS, i: &Instr, l: u64) -> (r: Opti
         Instr::Setcc { c, dst } => sym_setcc(a, stk, m, c, dst, l),
         Instr::Cmov { c, w, dst, src } => sym_cmov(a, stk, m, c, w, dst, src, l),
         Instr::Un { op, w, dst } => sym_un(a, stk, m, op, w, dst, l),
-        Instr::Sh { op: op @ (Shift::Rol | Shift::Ror), w, dst, count } => sym_rot(a, stk, m, op, w, dst, count, l),
-        Instr::Sh { op, w, dst, count } => sym_sh(a, stk, m, op, w, dst, count, l),
         Instr::Imul { w, dst, src, imm } => sym_imul(a, stk, m, w, dst, src, imm, l),
         _ => None,
     }
@@ -105,6 +103,7 @@ pub fn sym_step(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
     if m.pc > u64::MAX - l {
         return None;
     }
+    if is_ext(i) { return sym_ext(a, stk, gs, fs, m, i, l); }
     let ghost a0 = *a;
     let ghost m0 = *m;
     let pc = m.pc;
@@ -113,6 +112,9 @@ pub fn sym_step(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
     proof { reveal(ms_in); }
     if off_stack(a, stk, m, src) {
         return sym_rg(a, stk, gs, fs, m, i, l);
+    }
+    if let Instr::Jmp { t: Target::Ind(o) } = *i {
+        return crate::tv_step_ro::sym_jmpi(a, stk, gs, fs, m, o, l);
     }
     let out = sym_group(a, stk, m, i, l);
     let (go, vt, ev) = match out { Some(x) => x, None => return None };

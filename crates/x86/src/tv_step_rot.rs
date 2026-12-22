@@ -1,4 +1,4 @@
-//! `tv_step`'s rotates: ROL and ROR by a constant, 32 and 64 bits. The result is the OR of the two shifts, the term the
+//! `tv_step`'s rotates: ROL and ROR by a constant. The result is the OR of the two shifts, the term the
 //! MIR's `(x << n) | (x >> (bits - n))` builds.
 use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]
@@ -14,34 +14,31 @@ use crate::state::*;
 #[cfg(verus_keep_ghost)]
 use crate::step::{at_rip, exec_instr};
 #[cfg(verus_keep_ghost)]
-use crate::tv_step::rebased;
-use crate::tv_step::Go;
+use crate::tv_step::{rebased, Go};
 #[cfg(verus_keep_ghost)]
 use crate::tv_step_alu::lemma_fl_ext;
 use crate::tv_step_base::*;
-use crate::tv_step_cc::*;
 #[cfg(verus_keep_ghost)]
 use crate::tv_step_ctl::eff_at;
 #[cfg(verus_keep_ghost)]
 use crate::tv_step_flags::*;
 use crate::tv_step_opnd::*;
+use crate::tv_step_src::*;
 use crate::tv_sym::*;
 use crate::tv_term::*;
-#[cfg(verus_keep_ghost)]
-use crate::xops::with_flags;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
 use vstd::prelude::*;
 
 verus! {
 
-pub open spec fn rot_ok(op: Shift, w: Width) -> bool { (op is Rol || op is Ror) && (w is W4 || w is W8) }
+pub open spec fn rot_ok(op: Shift, w: Width) -> bool { (op is Rol || op is Ror) && !(w is W16) }
 
-pub open spec fn bits(w: Width) -> u64 { if w is W4 { 32 } else { 64 } }
+pub open spec fn bits(w: Width) -> u64 { if w is W1 { 8 } else if w is W2 { 16 } else if w is W4 { 32 } else { 64 } }
 
 /// A 64-bit shift left is the product, wrapped.
 #[verifier::spinoff_prover]
-proof fn lemma_shl64(x: u64, k: u64)
+pub proof fn lemma_shl64(x: u64, k: u64)
     requires 0 < k < 64,
     ensures x << k == wrap(x * pow2(k as nat)),
 {
@@ -131,6 +128,62 @@ proof fn lemma_rot32(x: u64, k: u64)
     assert(d as int == x as nat / pow2((32 - k) as nat));
 }
 
+/// And of a 16-bit one.
+#[verifier::spinoff_prover]
+proof fn lemma_rot16(x: u64, k: u64)
+    requires 0 < k < 16, x < 0x1_0000,
+    ensures ({
+        let hi = (x * pow2(k as nat)) % 0x1_0000;
+        let lo = x as nat / pow2((16 - k) as nat);
+        (hi as u64) | (lo as u64) == hi + lo && hi + lo < 0x1_0000
+    }),
+{
+    let j = (16 - k) as u64;
+    let p = pow2(k as nat);
+    vstd::bits::lemma_u64_pow2_no_overflow(k as nat);
+    vstd::bits::lemma_u64_shl_is_mul(1, k);
+    vstd::bits::lemma_u64_shr_is_div(x, j);
+    let h = 1u64 << k;
+    assert(h == p);
+    assert(h <= 0x1_0000) by (bit_vector) requires k < 16, h == 1u64 << k;
+    assert(x * h <= u64::MAX) by (nonlinear_arith) requires x < 0x1_0000, h <= 0x1_0000;
+    vstd::bits::lemma_u64_shl_is_mul(x, k);
+    let y = x << k;
+    let c = y % 0x1_0000;
+    let d = x >> j;
+    assert(c | d == add(c, d) && add(c, d) < 0x1_0000 && d <= x) by (bit_vector)
+        requires 0 < k < 16, j == 16 - k, x < 0x1_0000, y == x << k, c == y % 0x1_0000, d == x >> j;
+    assert(c as int == (x * p) % 0x1_0000);
+}
+
+/// And of an 8-bit one.
+#[verifier::spinoff_prover]
+proof fn lemma_rot8(x: u64, k: u64)
+    requires 0 < k < 8, x < 0x100,
+    ensures ({
+        let hi = (x * pow2(k as nat)) % 0x100;
+        let lo = x as nat / pow2((8 - k) as nat);
+        (hi as u64) | (lo as u64) == hi + lo && hi + lo < 0x100
+    }),
+{
+    let j = (8 - k) as u64;
+    let p = pow2(k as nat);
+    vstd::bits::lemma_u64_pow2_no_overflow(k as nat);
+    vstd::bits::lemma_u64_shl_is_mul(1, k);
+    vstd::bits::lemma_u64_shr_is_div(x, j);
+    let h = 1u64 << k;
+    assert(h == p);
+    assert(h <= 0x100) by (bit_vector) requires k < 8, h == 1u64 << k;
+    assert(x * h <= u64::MAX) by (nonlinear_arith) requires x < 0x100, h <= 0x100;
+    vstd::bits::lemma_u64_shl_is_mul(x, k);
+    let y = x << k;
+    let c = y % 0x100;
+    let d = x >> j;
+    assert(c | d == add(c, d) && add(c, d) < 0x100 && d <= x) by (bit_vector)
+        requires 0 < k < 8, j == 8 - k, x < 0x100, y == x << k, c == y % 0x100, d == x >> j;
+    assert(c as int == (x * p) % 0x100);
+}
+
 /// The result of a rotate as one of the left, `k` bits.
 #[verifier::spinoff_prover]
 proof fn lemma_rot_val(op: Shift, w: Width, x: u64, cnt: nat, cf: bool, k: u64)
@@ -147,15 +200,19 @@ proof fn lemma_rot_val(op: Shift, w: Width, x: u64, cnt: nat, cf: bool, k: u64)
     assert(wbits(w) == n);
     if w is W4 {
         lemma_rot32(x, k);
-    } else {
+    } else if w is W8 {
         lemma_rot64(x, k);
+    } else if w is W2 {
+        lemma_rot16(x, k);
+    } else {
+        lemma_rot8(x, k);
     }
 }
 
 /// The result term.
 #[verifier::spinoff_prover]
 fn sym_rotval(a: &mut Arena, left: bool, w: Width, x: usize, t: u64) -> (r: usize)
-    requires old(a).wf(), old(a).has(x), w is W4 || w is W8, 0 < t < bits(w),
+    requires old(a).wf(), old(a).has(x), !(w is W16), 0 < t < bits(w),
     ensures
         grew(*old(a), *final(a), r),
         forall|q: Rho, cnt: nat, cf: bool|
@@ -164,11 +221,11 @@ fn sym_rotval(a: &mut Arena, left: bool, w: Width, x: usize, t: u64) -> (r: usiz
 {
     hide(op_val);
     let ghost a0 = *a;
-    let n: u64 = if matches!(w, Width::W4) { 32 } else { 64 };
+    let n: u64 = match w { Width::W1 => 8, Width::W2 => 16, Width::W4 => 32, _ => 64 };
     let k = if left { t } else { n - t };
     let s = bin_c(a, Op::Shl, x, k, FUEL);
     let ghost a1 = *a;
-    let h = if matches!(w, Width::W4) { low(a, 4, s) } else { s };
+    let h = match w { Width::W1 => low(a, 1, s), Width::W2 => low(a, 2, s), Width::W4 => low(a, 4, s), _ => s };
     let ghost a2 = *a;
     proof {
         lemma_ext(a0, a1);
@@ -200,6 +257,10 @@ fn sym_rotval(a: &mut Arena, left: bool, w: Width, x: usize, t: u64) -> (r: usiz
                 lemma_rot_hi(w, v, k);
                 if w is W4 {
                     assert(val(a2.ns@, q, h) == p as nat % 0x1_0000_0000);
+                } else if w is W1 {
+                    assert(val(a2.ns@, q, h) == p as nat % 0x100);
+                } else if w is W2 {
+                    assert(val(a2.ns@, q, h) == p as nat % 0x1_0000);
                 } else {
                     assert(a2 == a1);
                 }
@@ -210,7 +271,7 @@ fn sym_rotval(a: &mut Arena, left: bool, w: Width, x: usize, t: u64) -> (r: usiz
                 lemma_shr_val(v, (n - k) as u64);
             }
             assert(val(a.ns@, q, r) == hi | lo) by { lemma_or_val(hi, lo); }
-            if w is W4 { lemma_rot32(v, k); } else { lemma_rot64(v, k); }
+            if w is W4 { lemma_rot32(v, k); } else if w is W8 { lemma_rot64(v, k); } else if w is W2 { lemma_rot16(v, k); } else { lemma_rot8(v, k); }
             lemma_rot_val(rop(left), w, v, cnt, cf, k);
         }
     }
@@ -219,14 +280,14 @@ fn sym_rotval(a: &mut Arena, left: bool, w: Width, x: usize, t: u64) -> (r: usiz
 
 pub open spec fn rop(left: bool) -> Shift { if left { Shift::Rol } else { Shift::Ror } }
 
-proof fn lemma_shl_val(v: u64, k: u64)
+pub proof fn lemma_shl_val(v: u64, k: u64)
     requires k < 64,
     ensures op_val(Op::Shl, v, k) == wrap(v * pow2(k as nat)),
 {
     assert(k % 64 == k);
 }
 
-proof fn lemma_shr_val(v: u64, k: u64)
+pub proof fn lemma_shr_val(v: u64, k: u64)
     requires k < 64,
     ensures op_val(Op::Shr, v, k) == v as nat / pow2(k as nat),
 {
@@ -242,9 +303,9 @@ proof fn lemma_or_val(x: u64, y: u64)
 }
 
 proof fn lemma_rot_hi(w: Width, v: u64, k: u64)
-    requires w is W4 || w is W8,
+    requires !(w is W16),
     ensures
-        (v * pow2(k as nat)) % (wmod(w) as int) == if w is W4 { wrap(v * pow2(k as nat)) as int % 0x1_0000_0000 } else {
+        (v * pow2(k as nat)) % (wmod(w) as int) == if w is W1 { wrap(v * pow2(k as nat)) as int % 0x100 } else if w is W2 { wrap(v * pow2(k as nat)) as int % 0x1_0000 } else if w is W4 { wrap(v * pow2(k as nat)) as int % 0x1_0000_0000 } else {
             wrap(v * pow2(k as nat)) as int },
 {
     crate::tv_step_opnd::lemma_mod_narrow(v * pow2(k as nat), w);
@@ -253,147 +314,85 @@ proof fn lemma_rot_hi(w: Width, v: u64, k: u64)
     }
 }
 
-/// The machine's side of a rotate by a count that is not 0.
-#[verifier::spinoff_prover]
-proof fn lemma_rot_exec(lay: Layout, op: Shift, w: Width, dst: Opnd, count: Count, s: MState, p: u64, rl: Seq<Leak>, s2: MState, wl: Seq<Leak>)
+/// The machine's side of a rotate, from the read of `p` and the write of the result.
+proof fn lemma_rot_exec(fs: u64, op: Shift, w: Width, dst: Opnd, count: Count, s: MState, p: u64, rl: Seq<Leak>, z: u64, s2: MState, wl: Seq<Leak>)
     requires
-        op is Rol || op is Ror, read_opnd(s, dst, w, s.rip) == Some((p, rl)),
-        write_opnd(s, dst, w, shift_val(op, w, p, count_val(s, count), s.flags.cf == Some(true)), s.rip) == Some((s2, wl)),
+        op is Rol || op is Ror, !(count is Cl), read_opnd(s, dst, w, s.rip) == Some((p, rl)),
+        z == shift_val(op, w, p, count_val(s, count), s.flags.cf == Some(true)), write_opnd(s, dst, w, z, s.rip) == Some((s2, wl)),
     ensures ({
-        let g = flags_shift(op, w, p, count_val(s, count), s.flags);
-        &&& g.zf == s.flags.zf && g.sf == s.flags.sf
-        &&& exec_instr(lay.fs, rebased(lay.base, Instr::Sh { op, w, dst, count }), s) == Some((MState { flags: g, ..s2 }, rl + wl))
+        let f = flags_shift(op, w, p, count_val(s, count), s.flags);
+        &&& exec_instr(fs, Instr::Sh { op, w, dst, count }, s) == Some((MState { flags: f, ..s2 }, rl + wl))
+        &&& f.zf == s.flags.zf && f.sf == s.flags.sf && doit(Instr::Sh { op, w, dst, count })
     }),
 {
     hide(read_opnd);
     hide(write_opnd);
     hide(shift_val);
-    let i = Instr::Sh { op, w, dst, count };
-    assert(exec_sh(op, w, dst, count, s) == Some((MState { flags: flags_shift(op, w, p, count_val(s, count), s.flags), ..s2 }, rl + wl)));
-    assert(rebased(lay.base, i) == i);
-    crate::mem_run::lemma_disp(lay.fs, i, s);
-}
-
-/// From the write of the result on: the flags, the instruction pointer, the step.
-#[verifier::spinoff_prover]
-proof fn lemma_rot_tail(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m0: MS, m1: MS, m: MS, stk: u64, s: MState, op: Shift, w: Width, dst: Opnd,
-    count: Count, l: u64, p: u64, rl: Seq<Leak>, s2: MState, wl: Seq<Leak>, ev: Seq<SL>)
-    requires
-        op is Rol || op is Ror, !(count is Cl), 1 <= l <= 15, m0.pc + l <= u64::MAX, s.rip == wrap(lay.base + m0.pc),
-        m1.fl == m0.fl, m1.pc == m0.pc, m == (MS { fl: SFl { cf: None, zf: m0.fl.zf, sf: m0.fl.sf, of: None, lt: None }, pc: (m0.pc + l) as u64, ..m1 }),
-        fl_ok(ns, q, m0.fl, s.flags), rel(ns, q, lay, s0, m1, stk, s2), sl_vals(ns, q, ev) == rl + wl,
-        ({
-            let s1 = at_rip(s, wrap(s.rip + l));
-            &&& s2.rip == s1.rip && read_opnd(s1, dst, w, s1.rip) == Some((p, rl))
-            &&& write_opnd(s1, dst, w, shift_val(op, w, p, count_val(s1, count), s1.flags.cf == Some(true)), s1.rip) == Some((s2, wl))
-        }),
-    ensures eff_at(ns, m, Instr::Sh { op, w, dst, count }, l as nat, Go::On, None, ev, q, lay, s0, s),
-{
-    hide(mrel);
-    hide(exec_instr);
-    hide(read_opnd);
-    hide(write_opnd);
-    hide(shift_val);
-    hide(flags_shift);
-    hide(sl_vals);
-    let s1 = at_rip(s, wrap(s.rip + l));
-    let g = flags_shift(op, w, p, count_val(s1, count), s1.flags);
-    lemma_rot_exec(lay, op, w, dst, count, s1, p, rl, s2, wl);
-    assert(fl_ok(ns, q, m.fl, g));
-    lemma_set_flags(ns, q, lay, s0, m1, stk, s2, m.fl, g);
-    let s3 = MState { flags: g, ..s2 };
-    lemma_rel_pc(ns, q, lay, s0, MS { fl: m.fl, ..m1 }, stk, s3, m.pc);
-    lemma_on(ns, m, m, stk, m0.pc, l, Instr::Sh { op, w, dst, count }, None, ev, q, lay, s0, s, s3);
 }
 
 /// ROL and ROR: CF and OF become unknown, ZF and SF stay.
 #[verifier::spinoff_prover]
-pub fn sym_rot(a: &mut Arena, stk: u64, m: &mut MS, op: Shift, w: Width, dst: Opnd, count: Count, l: u64)
-    -> (r: Option<(Go, Option<Vec<usize>>, Vec<SL>)>)
-    requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), 1 <= l <= 15, old(m).pc + l <= u64::MAX,
+pub fn sym_rot(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, op: Shift, w: Width, dst: Opnd, count: Count, l: u64)
+    -> (r: Option<(Option<Vec<usize>>, Vec<SL>)>)
+    requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), facts_in(old(a).ns@, fs@), 1 <= l <= 15, old(m).pc + l <= u64::MAX,
     ensures
-        r matches Some((go, vt, ev)) ==> kept(*old(a), *final(a), stk, *final(m), go, vt, ev@)
-            && eff(old(a).ns@, *old(m), final(a).ns@, *final(m), stk, Instr::Sh { op, w, dst, count }, l as nat, go, vt, ev@),
+        r matches Some((vt, ev)) ==> done_x(gs@, fs@, *old(a), *old(m), *final(a), *final(m), stk, Instr::Sh { op, w, dst, count }, l as nat, vt, ev@),
 {
     hide(op_val);
-    hide(exec_instr);
-    hide(eff_at);
-    hide(fl_ok);
     hide(mrel);
+    hide(facts_ok);
     hide(read_opnd);
     hide(write_opnd);
     hide(shift_val);
     hide(flags_shift);
+    hide(exec_instr);
+    hide(doit);
     hide(sl_vals);
     hide(rd_ev);
-    hide(wr_ev);
-    let n: u64 = match w { Width::W4 => 32, Width::W8 => 64, _ => return None };
+    let n: u64 = match w { Width::W1 => 8, Width::W2 => 16, Width::W4 => 32, Width::W8 => 64, _ => return None };
     let left = match op { Shift::Rol => true, Shift::Ror => false, _ => return None };
-    let t: u64 = match count { Count::Imm(k) => k as u64 % n, Count::One => 1, Count::Cl => return None };
-    if t == 0 {
+    let t: u64 = match count { Count::Imm(k) => k as u64 % (if n == 64 { 64 } else { 32 }), Count::One => 1, Count::Cl => return None };
+    if t == 0 || t >= n {
         return None;
     }
+    let ghost i = Instr::Sh { op, w, dst, count };
     let ghost a0 = *a;
     let ghost m0 = *m;
-    let (x, rd) = sym_read(a, stk, m, dst, w)?;
+    let (x, rd) = sym_src(a, stk, gs, fs, m, dst, w)?;
     let ghost a1 = *a;
-    proof { lemma_rel_ext(a0, a1, stk, m0); }
     let v = sym_rotval(a, left, w, x, t);
     let ghost a2 = *a;
-    proof {
-        lemma_rel_ext(a1, a2, stk, m0);
-        lemma_ext_trans(a0, a1, a2);
-    }
-    let wr = sym_write(a, stk, m, dst, w, v)?;
-    let ghost m1 = *m;
+    proof { lemma_ext(a1, a2); lemma_ext_trans(a0, a1, a2); }
     let fl = SFl { cf: None, zf: m.fl.zf, sf: m.fl.sf, of: None, lt: None };
-    m.fl = fl;
-    m.pc = m.pc + l;
-    let wn = wn_x(w);
+    let ev = finish(a, stk, m, dst, w, v, fl, rd, None, l, Ghost(a0), Ghost(i), Ghost(None))?;
     proof {
-        lemma_ext_trans(a0, a2, *a);
-        lemma_ext_trans(a1, a2, *a);
-        lemma_ext(a1, *a);
-        assert(a1.has(x) && a2.has(v));
-    }
-    let ev = evs(rd, wr, wn, Ghost(a.ns@));
-    proof {
-        let i = Instr::Sh { op, w, dst, count };
-        assert(ms_in(a.ns@, stk, *m)) by {
-            assert(forall|i: int| 0 <= i < 16 ==> #[trigger] m.g@[i] < a.ns@.len());
-        }
-        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s)
-            implies eff_at(a.ns@, *m, i, l as nat, Go::On, None, ev@, q, lay, s0, s) by {
-            let s1 = at_rip(s, wrap(s.rip + l));
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == gs@ && facts_ok(a0.ns@, q, fs@)
+            && #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s) implies eff_at(a.ns@, *m, i, l as nat, Go::On, None, ev@, q, lay, s0, s) by {
+            assert(finished(a0.ns@, m0, a2.ns@, a.ns@, *m, stk, i, l, dst, w, v, fl, rd, None, None, ev@, q, lay, s0, s));
+            let s1 = next_of(s, l);
             lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
-            lemma_rel_ext(a0, a1, stk, m0);
-            lemma_rel_ext(a1, a2, stk, m0);
-            assert(rel(a1.ns@, q, lay, s0, m0, stk, s1));
-            assert(rel(a2.ns@, q, lay, s0, m0, stk, s1));
-            let (p, rl) = (val(a1.ns@, q, x), rd_ev(a1.ns@, q, rd, wn));
-            assert(read_opnd(s1, dst, w, s1.rip) == Some((p, rl)));
-            lemma_read_bound(s1, dst, w, s1.rip);
-            assert(fl_ok(a0.ns@, q, m0.fl, s.flags)) by { reveal(mrel); }
-            let cnt = count_val(s1, count);
-            assert(shift_count(w, cnt) == t);
-            let z = shift_val(op, w, p, cnt, s1.flags.cf == Some(true));
-            assert(op == rop(left));
-            assert(val(a2.ns@, q, v) == z);
-            let out = write_opnd(s1, dst, w, z, s1.rip);
-            assert(out is Some && rel(a.ns@, q, lay, s0, m1, stk, out->Some_0.0) && out->Some_0.0.rip == s1.rip
-                && out->Some_0.1 == wr_ev(a.ns@, q, wr, wn));
-            let (s2, wl) = out->Some_0;
-            lemma_fl_ext(a0, *a, q, m0.fl, s.flags);
-            assert(sl_vals(a.ns@, q, ev@) =~= rl + wl) by {
+            assert(rel(a0.ns@, q, lay, s0, m0, stk, s1));
+            let p = val(a1.ns@, q, x);
+            let rl = rd_ev(a2.ns@, q, rd, wn(w));
+            assert(rl == rd_ev(a1.ns@, q, rd, wn(w))) by {
                 reveal(rd_ev);
-                reveal(wr_ev);
-                if let Some(ad) = rd { assert(a1.has(ad)); lemma_ext_val(a1, *a, q, ad); }
+                if let Some(ad) = rd { assert(a1.has(ad)); }
             }
-            lemma_rot_tail(a.ns@, q, lay, s0, m0, m1, *m, stk, s, op, w, dst, count, l, p, rl, s2, wl, ev@);
+            assert(read_opnd(s1, dst, w, s1.rip) == Some((p, rl)) && p < wmod(w));
+            let cnt = count_val(s1, count);
+            assert(shift_count(w, cnt) == t && op == rop(left));
+            let z = shift_val(op, w, p, cnt, s1.flags.cf == Some(true));
+            assert(val(a2.ns@, q, v) == z);
+            let (s2, wl) = write_opnd(s1, dst, w, z, s1.rip)->Some_0;
+            let f = flags_shift(op, w, p, cnt, s1.flags);
+            lemma_rot_exec(lay.fs, op, w, dst, count, s1, p, rl, z, s2, wl);
+            assert(fl_ok(a0.ns@, q, m0.fl, s.flags)) by { reveal(mrel); }
+            lemma_fl_ext(a0, a2, q, m0.fl, s.flags);
+            assert(fl_ok(a2.ns@, q, fl, f));
+            assert(rl + rd_ev(a2.ns@, q, None, wn(w)) + wl =~= rl + wl) by { reveal(rd_ev); }
         }
-        assert(eff(a0.ns@, m0, a.ns@, *m, stk, i, l as nat, Go::On, None, ev@)) by { reveal(eff_at); }
     }
-    Some((Go::On, None, ev))
+    Some((None, ev))
 }
 
 /// SDM Vol. 2 "RCL/RCR/ROL/ROR-Rotate": known rotates, by hand.

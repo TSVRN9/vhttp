@@ -60,7 +60,26 @@ pub fn sv_clone(v: &SV) -> (r: SV)
             r
         },
         SV::Free(k) => SV::Free(*k),
+        SV::Wide(l, h) => SV::Wide(*l, *h),
         SV::Arr { p, n, w } => SV::Arr { p: *p, n: *n, w: *w },
+        SV::Upd(b, i, t) => {
+            let x = sv_clone(&**b);
+            let r = SV::Upd(Box::new(x), *i, *t);
+            assert forall|ns: Seq<Node>, q: Rho| #[trigger] sval(ns, q, r) == sval(ns, q, *v) by { assert(sval(ns, q, x) == sval(ns, q, **b)); }
+            assert forall|ns: Seq<Node>| sv_in(ns, *v) implies #[trigger] sv_in(ns, r) by { assert(sv_in(ns, x)); }
+            r
+        },
+        SV::Sel(c, b, d) => {
+            let x = sv_clone(&**b);
+            let y = sv_clone(&**d);
+            let r = SV::Sel(*c, Box::new(x), Box::new(y));
+            assert forall|ns: Seq<Node>, q: Rho| #[trigger] sval(ns, q, r) == sval(ns, q, *v) by {
+                assert(sval(ns, q, x) == sval(ns, q, **b));
+                assert(sval(ns, q, y) == sval(ns, q, **d));
+            }
+            assert forall|ns: Seq<Node>| sv_in(ns, *v) implies #[trigger] sv_in(ns, r) by { assert(sv_in(ns, x)); assert(sv_in(ns, y)); }
+            r
+        },
     }
 }
 

@@ -221,7 +221,7 @@ proof fn lemma_ret(a0: Arena, a1: Arena, a: Arena, m0: MS, m1: MS, m: MS, stk: u
     assert(q.vars[3] == lay.rsp);
     assert(rsp == lay.rsp) by { assert(val(a0.ns@, q, sp) == wrap(q.vars[3] + c)); }
     assert(le_bytes(s1.mem, lay.rsp, 8) == lay.ret && mapped(s1, lay.rsp, 8)) by {
-        lemma_ret_slot(lay, s0, s1);
+        lemma_ret_slot(q, lay, s0, s1);
     }
     let x = val(a1.ns@, q, up);
     assert(x == wrap(rsp + 8)) by { reveal(op_val); }
@@ -276,8 +276,8 @@ pub fn sym_ret(a: &mut Arena, stk: u64, m: &mut MS, l: u64) -> (r: Option<(Go, O
 }
 
 /// The return address stays at the entry's `rsp`.
-proof fn lemma_ret_slot(lay: Layout, s0: MState, s: MState)
-    requires mem_rel(lay, s0, s),
+proof fn lemma_ret_slot(q: Rho, lay: Layout, s0: MState, s: MState)
+    requires mem_rel(lay, s0, s), same_off(q.gs, lay, s0, s.mem), rgs_ok(q.gs, lay, s0),
     ensures le_bytes(s.mem, lay.rsp, 8) == lay.ret, mapped(s, lay.rsp, 8),
 {
     let ad = lay.rsp;
@@ -285,6 +285,7 @@ proof fn lemma_ret_slot(lay: Layout, s0: MState, s: MState)
         assert(wrap(ad + j) == ad + j);
         assert(s0.mem.dom().contains((ad + j) as u64));
         assert(!own(lay, (ad + j) as u64));
+        if xset(q.gs, s0, (ad + j) as u64) { lemma_xset(q.gs, lay, s0, (ad + j) as u64); }
     }
     crate::mem_run::lemma_le_same(s.mem, s0.mem, ad, 8);
 }
