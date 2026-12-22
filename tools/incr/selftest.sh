@@ -191,7 +191,7 @@ ok "reported"
 
 # affected.py: which modules a change reaches
 g=$tmp/ws
-for f in dep/a dep/b dep/c dep/d dep/lib app/u app/w app/x app/lib; do
+for f in dep/a dep/b dep/c dep/d dep/lib app/u app/w app/x app/y app/lib; do
     mkdir -p "$g/crates/${f%/*}/src"
     echo 'verus! { }' > "$g/crates/${f%/*}/src/${f#*/}.rs"
 done
@@ -212,6 +212,20 @@ impl S {
 }
 RS
 echo 'verus! { pub open spec fn bound(n: nat) -> bool { n < 100 } }' > "$g/crates/dep/src/b.rs"
+# a trait with a bound, its impl; a view that its user writes `@`; two owners of one method name, one called through a field
+cat > "$g/crates/dep/src/c.rs" <<'RS'
+verus! {
+pub trait Api: Sized { fn go(&self) -> (r: u64) ensures r > 1; }
+pub trait Other { fn go(&self); }
+pub struct V { v: u64 }
+impl View for V { type V = nat; closed spec fn view(&self) -> nat { self.v as nat } }
+pub struct H { pub inner: V }
+impl V { pub fn len(&self) -> (r: u64) ensures r == self@, { self.v } }
+}
+RS
+echo 'verus! { pub struct Z; impl dep::c::Api for Z { fn go(&self) -> u64 { 2 } } }' > "$g/crates/app/src/w.rs"
+echo 'verus! { pub fn f(h: &dep::c::H) { let n = h.inner.len(); proof { closed_q(); } } }' > "$g/crates/app/src/x.rs"
+echo 'verus! { pub open spec fn has(x: dep::c::V) -> bool { x@ > 0 } }' > "$g/crates/app/src/y.rs"
 echo 'verus! { pub fn use_it(s: &dep::a::S) -> u64 { s.half(Ghost(0)) } }' > "$g/crates/app/src/u.rs"
 (cd "$g" && cargo generate-lockfile -q --offline && git init -q && git add . && git -c user.name=t -c user.email=t@t commit -qm base)
 # aff NAME WANT FILE SED: affected.py's lines after SED on FILE, then FILE as before
@@ -229,5 +243,8 @@ aff "a proof block in it" "dep a;" dep/src/a.rs 's|by { }|by { reveal(bound); }|
 aff "an ensures" "dep a;app u;" dep/src/a.rs 's|r < self.n }|r <= self.n }|'
 aff "a requires" "dep a;app u;" dep/src/a.rs 's|self.n > 0|self.n > 1|'
 aff "a spec under an ensures" "dep a b;app u;" dep/src/b.rs 's|< 100|< 101|'
+aff "a bounded trait's ensures" "dep c;app w;" dep/src/c.rs 's|r > 1|r > 0|'
+aff "a view" "dep c;app x y;" dep/src/c.rs 's|self.v as nat|self.v as nat + 1|'
+aff "a method called through a field" "dep c;app x;" dep/src/c.rs 's|r == self@|r <= self@|'
 aff "a dependency's manifest" "dep all;app all;" dep/Cargo.toml 's|0.0.0|0.0.1|'
 echo "incr selftest: ok"
