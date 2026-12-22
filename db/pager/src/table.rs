@@ -1,6 +1,7 @@
 //! Pages by number, only those present: the log's pages (`vol`) and a transaction's (`pager`). A chained hash table. Page
 //! numbers are handed out in order, so the number itself, modulo the rows, is a good hash.
 use db_disk::page::PAGE;
+use std::sync::Arc;
 use vstd::prelude::*;
 
 verus! {
@@ -8,24 +9,57 @@ verus! {
 /// Rows of the smallest table that is not empty.
 pub const ROWS: usize = 16;
 
-pub struct Table {
+/// How a table holds the bytes of a page: alone, or with others, who can then have the table without a copy of its pages.
+pub trait Held: View<V = Seq<u8>> + Sized {
+    fn bytes(&self) -> (r: &Vec<u8>)
+        ensures
+            r@ == self@,
+    ;
+
+    fn hold(d: Vec<u8>) -> (r: Self)
+        ensures
+            r@ == d@,
+    ;
+}
+
+impl Held for Vec<u8> {
+    fn bytes(&self) -> (r: &Vec<u8>) {
+        self
+    }
+
+    fn hold(d: Vec<u8>) -> (r: Self) {
+        d
+    }
+}
+
+impl Held for Arc<Vec<u8>> {
+    fn bytes(&self) -> (r: &Vec<u8>) {
+        &**self
+    }
+
+    fn hold(d: Vec<u8>) -> (r: Self) {
+        Arc::new(d)
+    }
+}
+
+pub struct Table<T = Vec<u8>> {
     /// Row `r` has the pages whose number is `r` modulo the number of rows.
-    rows: Vec<Vec<(u64, Vec<u8>)>>,
+    rows: Vec<Vec<(u64, T)>>,
     len: usize,
     map: Ghost<Map<u64, Seq<u8>>>,
 }
 
 /// Entry `i` of row `r`.
-spec fn cell(rows: Seq<Vec<(u64, Vec<u8>)>>, r: int, i: int) -> (u64, Vec<u8>) {
+spec fn cell<T: Held>(rows: Seq<Vec<(u64, T)>>, r: int, i: int) -> (u64, T) {
     rows[r]@[i]
 }
 
-spec fn has(row: Seq<(u64, Vec<u8>)>, k: u64) -> bool {
+spec fn has<T: Held>(row: Seq<(u64, T)>, k: u64) -> bool {
     exists|i: int| 0 <= i < row.len() && (#[trigger] row[i]).0 == k
 }
 
 /// The rows hold `map` and nothing else, nothing twice.
-spec fn holds(rows: Seq<Vec<(u64, Vec<u8>)>>, map: Map<u64, Seq<u8>>) -> bool {
+spec fn holds<T: Held>(rows: Seq<Vec<(u64, T)>>, map: Map<u64, Seq<u8>>) -> bool {
     &&& forall|r: int, i: int| 0 <= r < rows.len() && 0 <= i < rows[r]@.len() ==> {
         let e = #[trigger] cell(rows, r, i);
         e.0 as int % rows.len() as int == r && map.contains_key(e.0) && map[e.0] == e.1@
@@ -49,7 +83,7 @@ pub open spec fn paged(m: Map<u64, Seq<u8>>, n: nat) -> bool {
     forall|k: u64| #[trigger] m.contains_key(k) ==> k < n && m[k].len() == PAGE
 }
 
-impl Table {
+impl<T: Held> Table<T> {
     pub closed spec fn inv(&self) -> bool {
         &&& holds(self.rows@, self.map@)
         &&& self.len == self.map@.len()
@@ -94,7 +128,7 @@ impl Table {
         self.len
     }
 
-    pub fn get(&self, k: u64) -> (r: Option<&Vec<u8>>)
+    pub fn get(&self, k: u64) -> (r: Option<&T>)
         requires
             self.inv(),
         ensures
@@ -129,7 +163,7 @@ impl Table {
     }
 
     /// Puts page `k`, in place of the one there is.
-    pub fn set(&mut self, k: u64, d: Vec<u8>)
+    pub fn set(&mut self, k: u64, d: T)
         requires
             old(self).inv(),
             old(self)@.len() < usize::MAX,
@@ -150,7 +184,7 @@ impl Table {
     }
 
     /// `set` into the rows there are.
-    fn place(&mut self, k: u64, d: Vec<u8>)
+    fn place(&mut self, k: u64, d: T)
         requires
             holds(old(self).rows@, old(self).map@),
             old(self).len == old(self).map@.len(),
@@ -167,7 +201,7 @@ impl Table {
         let ghost m1 = m0.insert(k, d@);
         let n = self.rows.len();
         let r = (k % n as u64) as usize;
-        let mut row: Vec<(u64, Vec<u8>)> = Vec::new();
+        let mut row: Vec<(u64, T)> = Vec::new();
         self.rows.set_and_swap(r, &mut row);
         let ghost row0 = row@;
         let mut i: usize = 0;
@@ -246,7 +280,7 @@ impl Table {
         let n0 = self.len;
         let n = if n0 < ROWS { ROWS } else { 2 * n0 };
         let ws = self.drain();
-        let mut rows: Vec<Vec<(u64, Vec<u8>)>> = Vec::with_capacity(n);
+        let mut rows: Vec<Vec<(u64, T)>> = Vec::with_capacity(n);
         while rows.len() < n
             invariant
                 rows@.len() <= n,
@@ -292,7 +326,7 @@ impl Table {
     }
 
     /// Takes every page out, in no order.
-    pub fn drain(&mut self) -> (ws: Vec<(u64, Vec<u8>)>)
+    pub fn drain(&mut self) -> (ws: Vec<(u64, T)>)
         requires
             old(self).inv(),
         ensures
@@ -307,7 +341,7 @@ impl Table {
         core::mem::swap(self, &mut t);
         let mut rows = t.rows;
         let ghost rows0 = rows@;
-        let mut ws: Vec<(u64, Vec<u8>)> = Vec::with_capacity(t.len);
+        let mut ws: Vec<(u64, T)> = Vec::with_capacity(t.len);
         while rows.len() > 0
             invariant
                 holds(rows0, m),
@@ -440,8 +474,75 @@ impl Table {
     }
 }
 
+impl Table<Arc<Vec<u8>>> {
+    /// The same table again, with the same pages.
+    pub fn share(&self) -> (t: Self)
+        requires
+            self.inv(),
+        ensures
+            t.inv(),
+            t@ == self@,
+    {
+        let mut rows: Vec<Vec<(u64, Arc<Vec<u8>>)>> = Vec::with_capacity(self.rows.len());
+        while rows.len() < self.rows.len()
+            invariant
+                rows@.len() <= self.rows@.len(),
+                forall|r: int| 0 <= r < rows@.len() ==> (#[trigger] rows@[r])@.len() == self.rows@[r]@.len(),
+                forall|r: int, i: int| 0 <= r < rows@.len() && 0 <= i < rows@[r]@.len() ==> {
+                    let (a, b) = (#[trigger] cell(rows@, r, i), cell(self.rows@, r, i));
+                    a.0 == b.0 && a.1@ == b.1@
+                },
+            decreases self.rows@.len() - rows@.len(),
+        {
+            let ghost rows0 = rows@;
+            let from = &self.rows[rows.len()];
+            let mut row: Vec<(u64, Arc<Vec<u8>>)> = Vec::with_capacity(from.len());
+            while row.len() < from.len()
+                invariant
+                    row@.len() <= from@.len(),
+                    forall|i: int| 0 <= i < row@.len() ==> (#[trigger] row@[i]).0 == from@[i].0 && row@[i].1@ == from@[i].1@,
+                decreases from@.len() - row@.len(),
+            {
+                let e = &from[row.len()];
+                row.push((e.0, e.1.clone()));
+            }
+            rows.push(row);
+            proof {
+                assert forall|r: int, i: int| 0 <= r < rows@.len() && 0 <= i < rows@[r]@.len() implies {
+                    let (a, b) = (#[trigger] cell(rows@, r, i), cell(self.rows@, r, i));
+                    a.0 == b.0 && a.1@ == b.1@
+                } by {
+                    if r < rows0.len() {
+                        assert(rows@[r] == rows0[r]);
+                        assert(cell(rows@, r, i) == cell(rows0, r, i));
+                    }
+                }
+            }
+        }
+        let t = Table { rows, len: self.len, map: Ghost(self.map@) };
+        proof {
+            let (a, b, m) = (self.rows@, rows@, self.map@);
+            assert forall|k: u64| #[trigger] m.contains_key(k) implies b.len() > 0 && has(b[k as int % b.len() as int]@, k) by {
+                let r = k as int % a.len() as int;
+                assert(has(a[r]@, k));
+                let i = choose|i: int| 0 <= i < a[r]@.len() && (#[trigger] a[r]@[i]).0 == k;
+                assert(cell(b, r, i).0 == cell(a, r, i).0);
+                assert(b[r]@[i].0 == k);
+            }
+            assert forall|r: int, i: int, j: int| 0 <= r < b.len() && 0 <= i < j < b[r]@.len() implies (#[trigger] cell(b, r, i)).0 != (#[trigger] cell(
+                b,
+                r,
+                j,
+            )).0 by {
+                assert(cell(a, r, i).0 != cell(a, r, j).0);
+            }
+        }
+        t
+    }
+}
+
 /// `ws` lists `m`, each page once.
-pub open spec fn lists(ws: Seq<(u64, Vec<u8>)>, m: Map<u64, Seq<u8>>) -> bool {
+pub open spec fn lists<T: Held>(ws: Seq<(u64, T)>, m: Map<u64, Seq<u8>>) -> bool {
     &&& forall|j: int| 0 <= j < ws.len() ==> m.contains_key((#[trigger] ws[j]).0) && m[ws[j].0] == ws[j].1@
     &&& forall|i: int, j: int| 0 <= i < j < ws.len() ==> (#[trigger] ws[i]).0 != (#[trigger] ws[j]).0
     &&& forall|k: u64| #[trigger] m.contains_key(k) ==> exists|j: int| 0 <= j < ws.len() && (#[trigger] ws[j]).0 == k
@@ -475,13 +576,13 @@ proof fn lemma_len_le(a: Map<u64, Seq<u8>>, b: Map<u64, Seq<u8>>)
     vstd::set_lib::lemma_len_subset(a.dom(), b.dom());
 }
 
-proof fn lemma_lists_len(ws: Seq<(u64, Vec<u8>)>, m: Map<u64, Seq<u8>>)
+proof fn lemma_lists_len<T: Held>(ws: Seq<(u64, T)>, m: Map<u64, Seq<u8>>)
     requires
         lists(ws, m),
     ensures
         ws.len() == m.len(),
 {
-    let ks = ws.map_values(|e: (u64, Vec<u8>)| e.0);
+    let ks = ws.map_values(|e: (u64, T)| e.0);
     assert forall|i: int, j: int| 0 <= i < ks.len() && 0 <= j < ks.len() && i != j implies ks[i] != ks[j] by {
         if i < j {
             assert(ws[i].0 != ws[j].0);
