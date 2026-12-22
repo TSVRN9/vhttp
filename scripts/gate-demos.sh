@@ -76,6 +76,37 @@ done
 mkdir "$tmp/empty"
 expect_fail "lint-scripts: no scripts" "no *.sh" "$root/scripts/lint-scripts.sh" "$tmp/empty"
 
+# lint-scripts: a ShellCheck finding of the lowest severity, one that SHELLCHECK_OPTS or ~/.shellcheckrc would hide; a directive with
+# no reason, for the whole file, or of another kind; ShellCheck missing, of another version, or printing no version.
+fresh lint
+# shellcheck disable=SC2016 # script text for the linter
+printf 'v=$(pwd)\necho $v\n' >> "$tmp/lint/good.sh"
+expect_fail "lint-scripts: an unquoted expansion" "[SC2086]" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+expect_fail "lint-scripts: a finding SHELLCHECK_OPTS excludes" "[SC2086]" env SHELLCHECK_OPTS="-e SC2086" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+mkdir -p "$tmp/schome"; echo 'disable=SC2086' > "$tmp/schome/.shellcheckrc"
+expect_fail "lint-scripts: a finding ~/.shellcheckrc excludes" "[SC2086]" env HOME="$tmp/schome" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+for dv in '# shellcheck disable=SC2086' '# shellcheck disable=all # why' '#shellcheck disable=SC2086 # why' '# shellcheck shell=dash'; do
+    fresh lint
+    # shellcheck disable=SC2016 # script text for the linter
+    printf 'v=$(pwd)\n%s\necho $v\n' "$dv" >> "$tmp/lint/good.sh"
+    expect_fail "lint-scripts: directive $dv" "has a bad ShellCheck directive" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+done
+fresh lint
+# shellcheck disable=SC2016 # script text for the linter
+printf 'v=$(pwd)\n# shellcheck disable=SC2086 # a word list\necho $v\n' >> "$tmp/lint/good.sh"
+expect_pass "lint-scripts: a disable with its reason" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+sed -i '1a # shellcheck disable=SC2086 # a word list' "$tmp/lint/good.sh"
+expect_fail "lint-scripts: a disable for the whole file" "above the first command" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+fresh lint
+mkdir -p "$tmp/fakesc"
+printf '#!/bin/sh\necho "version: 0.10.0"\n' > "$tmp/fakesc/shellcheck"; chmod +x "$tmp/fakesc/shellcheck"
+expect_fail "lint-scripts: another ShellCheck version" "ShellCheck is version 0.10.0, tools/shellcheck-pin.txt pins" env PATH="$tmp/fakesc:$PATH" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+printf '#!/bin/sh\nexit 0\n' > "$tmp/fakesc/shellcheck"
+expect_fail "lint-scripts: a ShellCheck that prints no version" "ShellCheck is version unknown" env PATH="$tmp/fakesc:$PATH" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+mkdir -p "$tmp/nosc"
+for t in dirname sed awk grep env; do ln -s "$(command -v "$t")" "$tmp/nosc/$t"; done
+expect_fail "lint-scripts: no ShellCheck" "is needed and does not run" env PATH="$tmp/nosc" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+
 # Every script's own first line and leading `set` lines, followed by a pipe whose early stage fails, or by a command substitution
 # whose first command fails: each must exit non-zero there, run by path as the gates are (docs/rca/2026-12-22-shellcheck.md).
 for f in "$root"/scripts/*.sh; do
@@ -778,8 +809,9 @@ cfresh() {
   cp "$root"/crates/byteq/src/*.rs "$ccb/"
   # Every TWIN_OTHER exemption's target file too (the gate reads it), whatever directory it is in (RCA
   # docs/rca/2026-12-08-cost-demo-twin-target.md).
-  local f
-  for f in $(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import cost_charge; print("\n".join(sorted({v[0] for v in cost_charge.TWIN_OTHER.values()})))' "$root/tools"); do
+  local f tw
+  tw=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import cost_charge; print("\n".join(sorted({v[0] for v in cost_charge.TWIN_OTHER.values()})))' "$root/tools") || die "cost-charge demo: cannot read TWIN_OTHER"
+  for f in $tw; do
     mkdir -p "$(dirname "$tmp/cost/$f")"; cp "$root/$f" "$tmp/cost/$f"
   done
 }
@@ -2493,6 +2525,7 @@ vf() { "$root/scripts/verus-features.sh" "$@"; }
 [ "$(vf os)" = "-p os -p byteq --features root" ] || die "verus-features: os (byteq only through other crates) does not get root"
 [ -z "$(vf ctcore)" ] || die "verus-features: ctcore gets features"
 expect_pass "verus runners all use the feature table" vf --check
+expect_fail "verus features: --check with no script to read" "cannot read $tmp/nosuch/scripts/*.sh" vf --check "$tmp/nosuch"
 vfs() { rm -rf "${tmp:?}/vf"; mkdir -p "$tmp/vf/scripts" "$tmp/vf/tools" "$tmp/vf/crates/byteq"; cp "$root"/scripts/*.sh "$tmp/vf/scripts/"; cp "$root/tools/verus-features.txt" "$tmp/vf/tools/"; }
 for f in quick rlimit-gate rlimit-seeds mutants rfcq-shadow; do
     vfs
