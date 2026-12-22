@@ -50,6 +50,7 @@ counted std::intrinsics::typed_swap_nonoverlapping
 # Library work a tick beside it pays, in the fn named first (`counted <fn> <library fn>`): a fill or a copy, by a tick of its
 # own length in the same fn.
 counted byteq::capvec::CapVec::with_slots_b std::vec::from_elem
+counted byteq::capvec::CapVec::into_vec_b std::vec::Vec::truncate
 counted byteq::queue::ByteQueue::new_b std::vec::from_elem
 counted h3::frame::parse_settings_b std::vec::from_elem
 counted tls::ch_parser::ext::XExt::new std::vec::from_elem

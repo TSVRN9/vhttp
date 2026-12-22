@@ -537,6 +537,29 @@ impl<T: Plain> CapVec<T> {
         }
         v
     }
+
+    /// `into_vec` for entries whose drop does work: the cut drops each vacant slot, so it ticks a unit a slot.
+    pub fn into_vec_b(self, Tracked(b): Tracked<&mut Budget>) -> (r: Vec<T>)
+        requires
+            self.wf(),
+            old(b).n() >= self.cap(),
+        ensures
+            r@ == self@,
+            old(b).n() - final(b).n() == self.cap(),
+    {
+        let mut v = self.buf;
+        if v.len() > 0 {
+            tick(Tracked(b), v.len() as u64);
+        }
+        v.truncate(self.len);
+        proof {
+            assert forall|i: int| 0 <= i < self.len implies #[trigger] T::get(self.buf@[i]) == Some(self.buf@[i]) by {
+                T::lemma_get(self.buf@[i]);
+            }
+            assert(v@ =~= self@);
+        }
+        v
+    }
 }
 
 impl CapVec<u8> {

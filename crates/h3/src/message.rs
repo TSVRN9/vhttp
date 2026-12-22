@@ -3465,13 +3465,9 @@ fn build_headers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> 
     }
     let tot = cookie_scan_b(fields, Tracked(bud));
     let ghost w1 = b0 - bud.n();
-    // The two allocations, `merged`'s `tot` zero-filled bytes (ruling R8), and `out`'s slots twice: each written by
-    // `new`, each blank one dropped by `into_vec`'s cut.
-    tick(Tracked(bud), 1);
-    if fields.len() > 0 {
-        tick(Tracked(bud), 2 * fields.len() as u64);
-    }
-    let mut out: CapVec<FieldLine> = CapVec::new(fields.len());
+    // The two allocations, `merged`'s `tot` zero-filled bytes (ruling R8), and `out`'s slots, dropped again by
+    // `into_vec_b`'s cut: each ticks its own.
+    let mut out: CapVec<FieldLine> = CapVec::with_slots_b(fields.len(), Tracked(bud));
     let mut merged: CapVec<u8> = CapVec::with_slots_b(tot, Tracked(bud));
     let ck = x_cookie();
     let semi = x_semi();
@@ -3502,7 +3498,7 @@ fn build_headers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> 
             b0 >= c_bh() * (fields_bytes(fv) + fields@.len() + 1),
             tot <= fields_bytes(fv) + 2 * fields@.len(),
             w1 <= c_scan() * fields@.len() + 1,
-            b0 - bud.n() <= w1 + 2 + tot + 2 * fields@.len() + 12 * i + 2 * fields_bytes(fv.take(i as int)),
+            b0 - bud.n() <= w1 + 2 + tot + fields@.len() + 12 * i + 2 * fields_bytes(fv.take(i as int)),
         decreases fields.len() - i,
     {
         let f = &fields[i];
@@ -3565,7 +3561,7 @@ fn build_headers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> 
             }
         },
     }
-    out.into_vec()
+    out.into_vec_b(Tracked(bud))
 }
 
 /// `connect_x` on the Budget API.

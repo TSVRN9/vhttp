@@ -2344,8 +2344,7 @@ fn decode_lines_b(lines: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Optio
         assert(fields_view(Seq::<FieldLine>::empty()) =~= Seq::empty());
     }
     let ghost b0 = bud.n();
-    tick(Tracked(bud), 1 + 2 * lines.len() as u64);
-    let mut out: CapVec<FieldLine> = CapVec::new(lines.len());
+    let mut out: CapVec<FieldLine> = CapVec::with_slots_b(lines.len(), Tracked(bud));
     let mut pos: usize = 0;
     let ghost mut dec: nat = 0;
     while pos < lines.len()
@@ -2359,7 +2358,7 @@ fn decode_lines_b(lines: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Optio
             dec <= 76 * pos,
             b0 == old(bud).n(),
             b0 >= c_lines() * (lines@.len() + 1),
-            b0 - bud.n() <= 130 * pos + 2 * dec + 1 + 2 * lines@.len(),
+            b0 - bud.n() <= 130 * pos + 2 * dec + 1 + lines@.len(),
         decreases lines@.len() - pos,
     {
         let tail = slice_subrange(lines, pos, lines.len());
@@ -2383,8 +2382,8 @@ fn decode_lines_b(lines: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Optio
                 proof {
                     lemma_lines_none(lines@, pos as int, fields_view(out@));
                 }
-                // the exit's own charge: the free of `out` and its lines
-                tick(Tracked(bud), 2 * out.len() as u64 + 1);
+                // the exit's own charge: the free of `out`, its slots and its lines
+                tick(Tracked(bud), lines.len() as u64 + 2 * out.len() as u64 + 1);
                 return None;
             },
         }
@@ -2392,7 +2391,7 @@ fn decode_lines_b(lines: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Optio
     proof {
         lemma_lines_end(lines@, 0, pos as int, 0, fields_view(out@));
     }
-    Some(out.into_vec())
+    Some(out.into_vec_b(Tracked(bud)))
 }
 
 fn indexed_line_b(b: &[u8], left: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
@@ -2578,8 +2577,7 @@ fn decode_lines_bounded_b(lines: &[u8], budget: u64, Tracked(bud): Tracked<&mut 
         (budget / 32) as usize
     };
     let ghost b0 = bud.n();
-    tick(Tracked(bud), 1 + 2 * cap as u64);
-    let mut out: CapVec<FieldLine> = CapVec::new(cap);
+    let mut out: CapVec<FieldLine> = CapVec::with_slots_b(cap, Tracked(bud));
     let mut pos: usize = 0;
     let mut left: u64 = budget;
     let ghost mut dec: nat = 0;
@@ -2599,7 +2597,7 @@ fn decode_lines_bounded_b(lines: &[u8], budget: u64, Tracked(bud): Tracked<&mut 
             dec <= 76 * pos,
             b0 == old(bud).n(),
             b0 >= c_lines() * (lines@.len() + 1),
-            b0 - bud.n() <= 130 * pos + 2 * dec + 1 + 2 * cap,
+            b0 - bud.n() <= 130 * pos + 2 * dec + 1 + cap,
         decreases lines@.len() - pos,
     {
         let tail = slice_subrange(lines, pos, lines.len());
@@ -2628,8 +2626,8 @@ fn decode_lines_bounded_b(lines: &[u8], budget: u64, Tracked(bud): Tracked<&mut 
                 proof {
                     lemma_lines_bounded_err(lines@, budget, pos as int, left, fields_view(out@), e);
                 }
-                // the exit's own charge: the free of `out` and its lines
-                tick(Tracked(bud), 2 * out.len() as u64 + 1);
+                // the exit's own charge: the free of `out`, its slots and its lines
+                tick(Tracked(bud), cap as u64 + 2 * out.len() as u64 + 1);
                 return Err(e);
             },
         }
@@ -2637,7 +2635,7 @@ fn decode_lines_bounded_b(lines: &[u8], budget: u64, Tracked(bud): Tracked<&mut 
     proof {
         lemma_lines_end(lines@, budget, pos as int, left, fields_view(out@));
     }
-    Ok(out.into_vec())
+    Ok(out.into_vec_b(Tracked(bud)))
 }
 
 fn section_start_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<usize>)
