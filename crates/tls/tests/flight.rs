@@ -11,6 +11,7 @@ use tls::config::*;
 use tls::flight::*;
 use tls::schedule::*;
 use tls::server_msgs::*;
+use vstd::prelude::Tracked;
 
 type Flight = Result<(Vec<TlsEvent>, [u8; 32]), u64>;
 
@@ -19,7 +20,7 @@ fn s32(s: &str) -> [u8; 32] {
 }
 
 fn h(parts: &[&[u8]]) -> [u8; 32] {
-    sha256(&parts.concat())
+    sha256(&parts.concat(), Tracked::assume_new())
 }
 
 /// R5_CH2's typed fields, without its cookie, with ALPN `h3` and transport parameters `[1, 0]`.
@@ -34,7 +35,7 @@ fn ch2() -> ClientHello {
 
 /// message_hash(R5_CH1) || R5_HRR || R5_CH2, the raw RFC 8448 §5 bytes.
 fn t0() -> Vec<u8> {
-    [message_hash(R5_CH1).as_slice(), R5_HRR, R5_CH2].concat()
+    [message_hash(R5_CH1, Tracked::assume_new()).as_slice(), R5_HRR, R5_CH2].concat()
 }
 
 fn rand() -> [u8; 96] {
@@ -43,7 +44,7 @@ fn rand() -> [u8; 96] {
 }
 
 fn run(cfg: &ServerConfig, ch: &ClientHello, scheme: u16, rand: &[u8; 96]) -> Flight {
-    build_flight(cfg, &[1, 0], t0(), ch, 0, scheme, 0, rand)
+    build_flight(cfg, &[1, 0], t0(), ch, 0, scheme, 0, rand, Tracked::assume_new())
 }
 
 fn send_data(e: &TlsEvent, want: Level) -> Vec<u8> {
@@ -75,13 +76,13 @@ fn check_flight(evs: &[TlsEvent], vd: &[u8; 32], cert: &[u8]) -> (Vec<u8>, Vec<u
     let t0 = t0();
     let th_cv = h(&[&t0, R5_SH, &ee, &ct, &cv]);
     let mut want_fin = Vec::new();
-    serialize_finished(&verify_data(&s_hs, &th_cv), &mut want_fin);
+    serialize_finished(&verify_data(&s_hs, &th_cv, Tracked::assume_new()), &mut want_fin);
     assert_eq!(fin, &want_fin[..]);
     let th4 = h(&[&t0, R5_SH, &data]);
     let hs = s32("ce022e5e6e81e50736d773f2d3adfce8220d049bf510f0dbfac927ef4243b148");
-    let (c_ap, s_ap) = app_secrets(&master_secret(&hs), &th4);
+    let (c_ap, s_ap) = app_secrets(&master_secret(&hs, Tracked::assume_new()), &th4, Tracked::assume_new());
     assert_eq!(evs[4], TlsEvent::Secrets { level: Level::OneRtt, client: c_ap, server: s_ap });
-    assert_eq!(vd, &verify_data(&c_hs, &th4));
+    assert_eq!(vd, &verify_data(&c_hs, &th4, Tracked::assume_new()));
     let th_cert = h(&[&t0, R5_SH, &ee, &ct]);
     // RFC 8446 §4.4.3: 64 spaces, the context string, a 0 byte, then the transcript hash.
     let content = [&[0x20u8; 64][..], b"TLS 1.3, server CertificateVerify", &[0], &th_cert].concat();
@@ -105,7 +106,7 @@ fn ecdsa_flight() {
     assert_eq!(&cv[4..6], &[0x04, 0x03]);
     let n = u16::from_be_bytes([cv[6], cv[7]]) as usize;
     assert_eq!(cv.len(), 8 + n);
-    let pk = p256_public_key(&ECDSA_D).0.unwrap();
+    let pk = p256_public_key(&ECDSA_D, Tracked::assume_new()).0.unwrap();
     UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, pk)
         .verify(&content, &cv[8..])
         .expect("ECDSA verifies");

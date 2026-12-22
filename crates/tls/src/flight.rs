@@ -3,6 +3,7 @@
 //! Handshake level, with the handshake and 1-RTT traffic secrets as events.
 //!
 //! There is no 0-RTT level: 0-RTT is never accepted (RFC 9114 §7.2.4.2).
+use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use byteq::wipe::*;
 use crate::client_hello::*;
@@ -575,18 +576,24 @@ pub(crate) proof fn lemma_flight_ok(
 
 /// `rand[0..32]`, the ServerHello random, is the HelloRetryRequest's special random (RFC 8446 §4.1.3). That random
 /// is public (sent in the clear), so the early exit leaks nothing.
-pub fn is_hrr_random_at(rand: &[u8; TLS_RAND_LEN]) -> (b: bool)
+pub fn is_hrr_random_at(rand: &[u8; TLS_RAND_LEN], Tracked(bud): Tracked<&mut Budget>) -> (b: bool)
+    requires
+        old(bud).n() >= 32,
     ensures
         b == (rand@.subrange(0, 32) == HRR_RANDOM@),
+        old(bud).n() - final(bud).n() <= 32,
 {
     let mut i: usize = 0;
     while i < 32
         invariant
             i <= 32,
+            old(bud).n() >= 32,
+            bud.n() + i == old(bud).n(),
             rand@.len() == TLS_RAND_LEN,
             forall|j: int| 0 <= j < i ==> rand@[j] == HRR_RANDOM@[j],
         decreases 32 - i,
     {
+        tick(Tracked(bud), 1);
         if rand[i] != HRR_RANDOM[i] {
             assert(rand@.subrange(0, 32)[i as int] != HRR_RANDOM@[i as int]);
             return false;
@@ -597,22 +604,27 @@ pub fn is_hrr_random_at(rand: &[u8; TLS_RAND_LEN]) -> (b: bool)
     true
 }
 
-fn take32(b: &[u8; TLS_RAND_LEN], off: usize) -> (r: [u8; 32])
+fn take32(b: &[u8; TLS_RAND_LEN], off: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: [u8; 32])
     requires
+        old(bud).n() >= 32,
         off + 32 <= TLS_RAND_LEN,
     ensures
         r@ == b@.subrange(off as int, off + 32),
+        final(bud).n() == old(bud).n() - 32,
 {
     let mut r = [0u8; 32];
     let mut i: usize = 0;
     while i < 32
         invariant
             i <= 32,
+            old(bud).n() >= 32,
+            bud.n() + i == old(bud).n(),
             off + 32 <= TLS_RAND_LEN,
             b@.len() == TLS_RAND_LEN,
             forall|j: int| 0 <= j < i ==> r@[j] == b@[off + j],
         decreases 32 - i,
     {
+        tick(Tracked(bud), 1);
         r[i] = b[off + i];
         i += 1;
     }
@@ -733,27 +745,59 @@ proof fn lemma_flight_kx_allowed_err_rejects(d: Seq<u8>, peer: Seq<u8>, e: u64)
     }
 }
 
-/// `sign_cv`'s result without its work (this budget-less path states none), in the shape `build_flight` was proved against.
-fn sign_cv_r(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (r: Result<Vec<u8>, u64>)
+/// `sha256`'s work on a transcript of this flight, or more.
+spec fn c_flight_sha() -> nat {
+    3 * 0x202_0000 + 0x400
+}
+
+proof fn lemma_flight_sha(l: nat)
     requires
+        l <= 0x202_0000,
+    ensures
+        c_sha256(l) <= c_flight_sha(),
+{
+}
+
+/// `flight_kx`'s cost bound: the four 32-octet pieces of `rand` and the two P-256 calls.
+spec fn c_flight_kx() -> nat {
+    0x80 + c_p256_public_key() + c_p256_ecdh()
+}
+
+/// `flight_tail`'s: two transcript hashes and the key schedule's last steps.
+spec fn c_flight_tail() -> nat {
+    2 * c_flight_sha() + 2 * c_verify_data() + c_master_secret() + c_app_secrets()
+}
+
+/// `build_flight`'s: its parts, two transcript hashes and the handshake secrets.
+pub closed spec fn c_build_flight() -> nat {
+    c_flight_kx() + 2 * c_flight_sha() + c_handshake_secrets() + c_sign_pk() + c_flight_tail()
+}
+
+/// `sign_cv`'s result without its work (this path's callers use none), in the shape `build_flight` was proved against.
+fn sign_cv_r(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<Vec<u8>, u64>)
+    requires
+        old(bud).n() >= c_sign_pk(),
         key_wf(key@),
     ensures
         r matches Ok(s) ==> spec_cv_signature(key@, th@, salt@) == Some(s@),
         r matches Err(e) ==> e == ALERT_INTERNAL_ERROR,
         r is Ok <==> spec_cv_signature(key@, th@, salt@) is Some,
         r matches Err(e) ==> allowed_sign_err(key@, th@, salt@, e),
+        old(bud).n() - final(bud).n() <= c_sign_pk(),
 {
-    sign_cv(key, th, salt).0
+    sign_cv(key, th, salt, Tracked(bud)).0
 }
 
-/// `p256_ecdh`'s result without its work (this budget-less path states none), in the shape `flight_kx` was proved against.
-fn ecdh_z(d: &[u8], peer: &[u8]) -> (r: Option<[u8; 32]>)
+/// `p256_ecdh`'s result without its work (this path's callers use none), in the shape `flight_kx` was proved against.
+fn ecdh_z(d: &[u8], peer: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<[u8; 32]>)
     requires
+        old(bud).n() >= c_p256_ecdh(),
         d@.len() == 32,
     ensures
         r.deep_view() == spec_p256_ecdh(d@, peer@),
+        old(bud).n() - final(bud).n() <= c_p256_ecdh(),
 {
-    p256_ecdh(d, peer).0
+    p256_ecdh(d, peer, Tracked(bud)).0
 }
 
 /// build_flight's key exchange and its first three messages (ServerHello, EncryptedExtensions,
@@ -767,8 +811,10 @@ fn flight_kx(
     chain: usize,
     share: usize,
     rand: &[u8; TLS_RAND_LEN],
+    Tracked(bud): Tracked<&mut Budget>,
 ) -> (r: Result<(Vec<u8>, Vec<u8>, Vec<u8>, [u8; 32], [u8; 32], Ghost<Seq<u8>>), u64>)
     requires
+        old(bud).n() >= c_flight_kx(),
         cfg.wf(),
         local_tp@.len() <= 1024,
         exists|b: Seq<u8>| rfc_client_hello(b) == Ok::<SpecClientHello, u64>(ch@),
@@ -792,6 +838,7 @@ fn flight_kx(
                 },
             }
         }),
+        old(bud).n() - final(bud).n() <= c_flight_kx(),
 {
     hide(spec_server_hello_bytes);
     hide(rfc_client_hello);
@@ -851,14 +898,14 @@ fn flight_kx(
     //# If negotiating TLS 1.1 or below, TLS 1.3 servers MUST, and TLS 1.2
     //# servers SHOULD, set the last 8 bytes of their ServerHello.Random
     //# value to the bytes:
-    let random = take32(rand, 0);
-    let d = take32(rand, 32);
-    let salt = take32(rand, 64);
-    if is_hrr_random_at(rand) {
+    let random = take32(rand, 0, Tracked(bud));
+    let d = take32(rand, 32, Tracked(bud));
+    let salt = take32(rand, 64, Tracked(bud));
+    if is_hrr_random_at(rand, Tracked(bud)) {
         return Err(ALERT_INTERNAL_ERROR);
     }
 
-    let pk = match p256_public_key(d.as_slice()).0 {
+    let pk = match p256_public_key(d.as_slice(), Tracked(bud)).0 {
         Some(pk) => pk,
         None => return Err(ALERT_INTERNAL_ERROR),
     };
@@ -868,7 +915,7 @@ fn flight_kx(
     //# leading zeros found in this
     //# octet string MUST NOT be truncated.
     // The shared secret is the full 32-octet x-coordinate, a [u8; 32].
-    let z = match ecdh_z(d.as_slice(), peer.as_slice()) {
+    let z = match ecdh_z(d.as_slice(), peer.as_slice(), Tracked(bud)) {
         Some(z) => z,
         None => return Err(ALERT_ILLEGAL_PARAMETER),
     };
@@ -937,8 +984,10 @@ fn flight_tail(
     scheme: u16,
     sig: &Vec<u8>,
     hs: &HsSecrets,
+    Tracked(bud): Tracked<&mut Budget>,
 ) -> (r: (Vec<u8>, [u8; 32], [u8; 32], [u8; 32], Ghost<Seq<u8>>, Ghost<Seq<u8>>))
     requires
+        old(bud).n() >= c_flight_tail(),
         t.wf(),
         t@.len() <= 0x200_0000,
         t@.len() + 0x1_0008 + 36 <= t.cap(),
@@ -958,6 +1007,7 @@ fn flight_tail(
             &&& cfin@ == spec_hmac_sha256(spec_finished_key(hs.client@), spec_sha256(t4))
             &&& data@ == ee@ + cert@ + spec_certificate_verify_bytes(scheme, sig@) + spec_finished_bytes(sfin@)
         }),
+        old(bud).n() - final(bud).n() <= c_flight_tail(),
 {
     hide(zeros32);
     hide(spec_sha256);
@@ -980,8 +1030,11 @@ fn flight_tail(
     }
     let _ = t.push_slice(cv.as_slice());
     let ghost t3 = t@;
-    let th3 = sha256(t.as_slice());
-    let sfin = verify_data(&hs.server, &th3);
+    proof {
+        lemma_flight_sha(t3.len());
+    }
+    let th3 = sha256(t.as_slice(), Tracked(bud));
+    let sfin = verify_data(&hs.server, &th3, Tracked(bud));
     let mut fin: Vec<u8> = Vec::new();
     serialize_finished(&sfin, &mut fin);
     proof {
@@ -994,10 +1047,13 @@ fn flight_tail(
     let _ = dc.push_slice(cv.as_slice());
     let _ = dc.push_slice(fin.as_slice());
     let data = dc.into_vec();
-    let th4 = sha256(t.as_slice());
-    let master = master_secret(&hs.hs);
-    let (c_ap, s_ap) = app_secrets(&master, &th4);
-    let cfin = verify_data(&hs.client, &th4);
+    proof {
+        lemma_flight_sha(t@.len());
+    }
+    let th4 = sha256(t.as_slice(), Tracked(bud));
+    let master = master_secret(&hs.hs, Tracked(bud));
+    let (c_ap, s_ap) = app_secrets(&master, &th4, Tracked(bud));
+    let cfin = verify_data(&hs.client, &th4, Tracked(bud));
     (data, cfin, c_ap, s_ap, Ghost(sfin@), Ghost(master@))
 }
 
@@ -1024,8 +1080,10 @@ fn flight_rest(
     Ghost(t2): Ghost<Seq<u8>>,
     th2: [u8; 32],
     hs: HsSecrets,
+    Tracked(bud): Tracked<&mut Budget>,
 ) -> (r: Result<(Vec<TlsEvent>, [u8; 32]), u64>)
     requires
+        old(bud).n() >= c_sign_pk() + c_flight_tail(),
         chain_wf(c@),
         ci < cfgv.len(),
         cfgv[ci as int] == c@,
@@ -1069,6 +1127,7 @@ fn flight_rest(
             share as nat,
             rand@,
         ) is Ok,
+        old(bud).n() - final(bud).n() <= c_sign_pk() + c_flight_tail(),
 {
     hide(spec_sha256);
     hide(spec_hkdf_expand_label);
@@ -1082,7 +1141,7 @@ fn flight_rest(
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
     //# Servers MUST send this message when authenticating
     //# via a certificate.
-    let sig = match sign_cv_r(&c.key, &th2, &salt) {
+    let sig = match sign_cv_r(&c.key, &th2, &salt, Tracked(bud)) {
         Ok(s) => s,
         Err(e) => {
             proof {
@@ -1094,7 +1153,7 @@ fn flight_rest(
     proof {
         lemma_sig_facts(c.key@, th2@, salt@, sig@);
     }
-    let (data, cfin, c_ap, s_ap, Ghost(sfin), Ghost(master)) = flight_tail(t, &ee, &cert, scheme, &sig, &hs);
+    let (data, cfin, c_ap, s_ap, Ghost(sfin), Ghost(master)) = flight_tail(t, &ee, &cert, scheme, &sig, &hs, Tracked(bud));
     proof {
         lemma_flight_ok(
             cfgv,
@@ -1133,8 +1192,10 @@ pub fn build_flight(
     scheme: u16,
     share: usize,
     rand: &[u8; TLS_RAND_LEN],
+    Tracked(bud): Tracked<&mut Budget>,
 ) -> (r: Result<(Vec<TlsEvent>, [u8; 32]), u64>)
     requires
+        old(bud).n() >= c_build_flight(),
         cfg.wf(),
         local_tp@.len() <= 1024,
         t0@.len() <= 0x2_0000,
@@ -1162,6 +1223,7 @@ pub fn build_flight(
             share as nat,
             rand@,
         ) is Ok,
+        old(bud).n() - final(bud).n() <= c_build_flight(),
 {
     hide(spec_server_hello_bytes);
     hide(rfc_client_hello);
@@ -1181,26 +1243,33 @@ pub fn build_flight(
     proof {
         lemma_flight_kx_err(cfg@, local_tp@, t0v, ch@, chain as nat, scheme, share as nat, rand@);
     }
-    let (sh, ee, cert, z, salt, Ghost(pk)) = match flight_kx(cfg, local_tp, ch, chain, share, rand) {
+    let (sh, ee, cert, z, salt, Ghost(pk)) = match flight_kx(cfg, local_tp, ch, chain, share, rand, Tracked(bud)) {
         Ok(k) => k,
         Err(e) => return Err(e),
     };
     // Sized from bounds, not from the transcript's length: `t0` (<= 0x2_0000) and the ServerHello (<= 0x1000) by their
     // bounds, EncryptedExtensions and Certificate by the config (`local_tp`, the chain), then room for the largest
-    // CertificateVerify and Finished; its zero-fill (ruling R8), once per handshake, is constant in the state. No cost
-    // is stated on this path: no entry point calls it (the server's flight is `flight_s::build_flight_s_b`, costed).
+    // CertificateVerify and Finished; its zero-fill (ruling R8), once per handshake, is constant in the state. No entry
+    // point calls this path (the server's flight is `flight_s::build_flight_s_b`): its budget covers the hashes, the key
+    // schedule and the signature, not the copies.
     let mut t: CapVec<u8> = CapVec::new(0x2_0000 + 0x1000 + ee.len() + cert.len() + 0x1_0008 + 36);
     let _ = t.push_slice(t0.as_slice());
     let _ = t.push_slice(sh.as_slice());
     let ghost t1 = t@;
-    let th1 = sha256(t.as_slice());
-    let hs = handshake_secrets(&z, &th1);
+    proof {
+        lemma_flight_sha(t1.len());
+    }
+    let th1 = sha256(t.as_slice(), Tracked(bud));
+    let hs = handshake_secrets(&z, &th1, Tracked(bud));
     let _ = t.push_slice(ee.as_slice());
     let _ = t.push_slice(cert.as_slice());
     let ghost t2 = t@;
-    let th2 = sha256(t.as_slice());
+    proof {
+        lemma_flight_sha(t2.len());
+    }
+    let th2 = sha256(t.as_slice(), Tracked(bud));
 
-    flight_rest(c, Ghost(cfg@), Ghost(chain as nat), local_tp, Ghost(t0v), ch, scheme, share, rand, sh, ee, cert, z, salt, Ghost(pk), t, Ghost(t2), th2, hs)
+    flight_rest(c, Ghost(cfg@), Ghost(chain as nat), local_tp, Ghost(t0v), ch, scheme, share, rand, sh, ee, cert, z, salt, Ghost(pk), t, Ghost(t2), th2, hs, Tracked(bud))
 }
 
 } // verus!
