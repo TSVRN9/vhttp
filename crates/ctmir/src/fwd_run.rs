@@ -22,6 +22,7 @@ use crate::sem::inst_body;
 #[cfg(verus_keep_ghost)]
 use crate::taint::dumps_are;
 use crate::text::{copy, dec, put};
+use ctcore::syntax::IntTy as CTy;
 use vstd::prelude::*;
 
 verus! {
@@ -82,6 +83,17 @@ fn put_adt(m: &MirCrate, a: usize, out: &mut Vec<u8>)
     if a < m.adts.len() { put(out, m.adts[a].name.as_slice()); } else { proof { assert(out@ + adt_name(*m, a) =~= out@); } }
 }
 
+fn ity(it: &CTy) -> (r: &'static [u8])
+    ensures r@ == ity_text(*it),
+{
+    match it {
+        CTy::U8 => b" as u8)", CTy::U16 => b" as u16)", CTy::U32 => b" as u32)", CTy::U64 => b" as u64)",
+        CTy::U128 => b" as u128)", CTy::Usize => b" as usize)", CTy::I8 => b" as i8)", CTy::I16 => b" as i16)",
+        CTy::I32 => b" as i32)", CTy::I64 => b" as i64)", CTy::I128 => b" as i128)", CTy::Isize => b" as isize)",
+        CTy::Bool => b" as bool)",
+    }
+}
+
 /// `pre`, `b`, `post`.
 fn put_in(m: &MirCrate, pre: &[u8], b: &Term, post: &[u8], out: &mut Vec<u8>)
     ensures final(out)@ == old(out)@ + (pre@ + term_text(*m, *b) + post@),
@@ -121,7 +133,7 @@ fn put_list(m: &MirCrate, pre: &[u8], ts: &Terms, post: &[u8], out: &mut Vec<u8>
 
 /// The terms with no term in them.
 fn put_leaf(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
-    requires t is Par || t is Res || t is Left || t is Num || t is Lit || t is Fn || t is Unit,
+    requires t is Par || t is Res || t is Left || t is Kept || t is Num || t is Two || t is Lit || t is Fn || t is Unit,
     ensures final(out)@ == old(out)@ + term_text(*m, *t),
 {
     let ghost o = out@;
@@ -129,7 +141,9 @@ fn put_leaf(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
         Term::Par(j) => { put(out, b"p"); put_dec(*j, out); },
         Term::Res(j) => { put(out, b"r"); put_dec(*j, out); },
         Term::Left(j) => { put(out, b"left"); put_dec(*j, out); },
+        Term::Kept(q, k) => { put(out, b"raw"); put_dec(*q, out); put(out, b"@r"); put_dec(*k, out); },
         Term::Num(w, v) => { let d = dec(*v); put(out, d.as_slice()); put(out, b":"); put_dec(*w, out); },
+        Term::Two(x, y) => { let d = dec(*x); let e = dec(*y); put(out, d.as_slice()); put(out, b"+"); put(out, e.as_slice()); put(out, b":16"); },
         Term::Lit(id) => { put(out, b"&\""); put_lit(m, *id, out); put(out, b"\""); },
         Term::Fn(i) => { put(out, b"fn "); put_inst(m, *i, out); },
         Term::Unit(a) => { put_adt(m, *a, out); },
@@ -159,7 +173,7 @@ fn put_term(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
     let ghost o = out@;
     let ghost tt = term_text(*m, *t);
     match t {
-        Term::Par(_) | Term::Res(_) | Term::Left(_) | Term::Num(_, _) | Term::Lit(_) | Term::Fn(_) | Term::Unit(_) => put_leaf(m, t, out),
+        Term::Par(_) | Term::Res(_) | Term::Left(_) | Term::Kept(_, _) | Term::Num(_, _) | Term::Two(_, _) | Term::Lit(_) | Term::Fn(_) | Term::Unit(_) => put_leaf(m, t, out),
         Term::Tuple(ts) => put_list(m, b"(", ts, b")", out),
         Term::Array(ts) => put_list(m, b"[", ts, b"]", out),
         Term::Adt(a, v, ts) => put_adt_term(m, *a, *v, ts, out),
@@ -170,6 +184,8 @@ fn put_term(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
         Term::Ref(b) => { put_in(m, b"&", b, b"", out); proof { lemma_ends(b"&"@ + term_text(*m, **b)); } },
         Term::Mut(b) => { put_in(m, b"&mut ", b, b"", out); proof { lemma_ends(b"&mut "@ + term_text(*m, **b)); } },
         Term::Raw(b) => { put_in(m, b"&raw ", b, b"", out); proof { lemma_ends(b"&raw "@ + term_text(*m, **b)); } },
+        Term::RawMut(b) => { put_in(m, b"&raw mut ", b, b"", out); proof { lemma_ends(b"&raw mut "@ + term_text(*m, **b)); } },
+        Term::Conv(b, it) => put_in(m, b"(", b, ity(it), out),
         Term::Cast(b) => put_in(m, b"cast(", b, b")", out),
         Term::Tag(b) => put_in(m, b"tag(", b, b")", out),
         Term::Meta(b) => put_in(m, b"len(", b, b")", out),

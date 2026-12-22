@@ -20,15 +20,18 @@
 //!      unknown value, since whoever got the reference may have written to it.
 //!   3. Memory behind any other reference is never read or written, only its parts' addresses are taken (`Star`), so the
 //!      model has no heap. A read or write there is refused, not guessed.
-//!   4. `&raw const x` (the one `unsafe` item, setsockopt's pointer) is as `&x`, and x is never touched again (`raws`).
-//!   5. A cast is unsizing or pointer to pointer, and is shown. `Meta` is the length half of a slice reference.
+//!   4. `&raw const x` of a local is as `&x`, and x is never written again (`raws`). `&raw mut x` is x's value at that moment,
+//!      and from the next call on x holds `Kept`, unknown and new after each call, since any call may write through the pointer.
+//!      Once such an x is out of scope there is no further call or drop (`over`).
+//!   5. A cast is unsizing or pointer to pointer, or between integers, and is shown, the last with its type. `Meta` is the
+//!      length half of a slice reference.
 //!   6. A handle (a socket, a lock) is named, not opened: that the same name still acts on the same thing is std's.
-//! - Refused, so that nothing passes unread: loops, closures, arithmetic, dyn, statics, unions, writes to a part of a
+//! - Refused, so that nothing passes unread: loops, closures, arithmetic, dyn, statics, unions made here, writes to a part of a
 //!   local, constants with padding, and any statement or terminator not named in `stmt` and `block`.
 //! - Coverage (`covered`): every fn item of the adapters' crates, and every instance their dumps hold, has a section. An
 //!   unlisted fn changes the text; one that cannot be read fails the run. There is no way to list a fn as left out.
-//! - What a section's names mean is the reader's: std's docs, `Io`'s and `Os`'s, and libc's for `setsockopt`. Variants are
-//!   numbers: `Option` 0 None, 1 Some; `Result` 0 Ok, 1 Err; `IpAddr` and `SocketAddr` 0 V4, 1 V6. A bool is `0:1` or `1:1`.
+//! - What a section's names mean is the reader's: std's docs, `Sys`'s and `Os`'s, and the man pages. Variants are
+//!   numbers: `Option` 0 None, 1 Some; `Result` 0 Ok, 1 Err. A bool is `0:1` or `1:1`.
 #[cfg(verus_keep_ghost)]
 use crate::json::Json;
 #[cfg(verus_keep_ghost)]
@@ -37,9 +40,10 @@ use crate::mir::*;
 #[cfg(verus_keep_ghost)]
 use crate::policy::{split, starts};
 #[cfg(verus_keep_ghost)]
-use crate::sem::{alloc_mem, find, inst_body, inst_idx, rigid};
+use crate::sem::{alloc_mem, find, inst_body, inst_idx, int_ty, rigid};
 #[cfg(verus_keep_ghost)]
 use crate::taint::dumps_are;
+use ctcore::syntax::IntTy as CTy;
 use vstd::prelude::*;
 
 verus! {
@@ -54,8 +58,12 @@ pub enum Term {
     Res(usize),
     /// What a local holds after its `&mut`, the run's `n`-th from 0, was given away.
     Left(usize),
+    /// What the local of the run's `q`-th `&raw mut` holds after call `k`, both from 0.
+    Kept(usize, usize),
     /// A constant of `w` bytes: (w, its little-endian number).
     Num(usize, u64),
+    /// A constant of 16 bytes: the numbers of its two halves.
+    Two(u64, u64),
     /// A reference to constant bytes (a string or byte-string literal).
     Lit(usize),
     /// The fn item `insts[i]`, as a value.
@@ -75,7 +83,10 @@ pub enum Term {
     Ref(Box<Term>),
     Mut(Box<Term>),
     Raw(Box<Term>),
+    RawMut(Box<Term>),
     Cast(Box<Term>),
+    /// The value as another integer type.
+    Conv(Box<Term>, CTy),
     /// Which variant the value is.
     Tag(Box<Term>),
     Meta(Box<Term>),
@@ -148,9 +159,16 @@ pub open spec fn play_at(w: World, v: u128, cs: Cases, n: nat) -> Out
 
 // ------------------------------------------------------------------ the MIR model
 
-/// The state: each local's value, how many `&mut` of locals were taken, how many calls made, and the locals whose raw
-/// address was taken.
-pub ghost struct St { pub l: Seq<Option<Term>>, pub lent: nat, pub n: nat, pub raws: Seq<usize> }
+/// The state: each local's value, how many `&mut` of locals were taken, how many calls made, the locals whose raw address was
+/// taken, those of them by `&raw mut`, and whether one of them is out of scope.
+pub ghost struct St { pub l: Seq<Option<Term>>, pub lent: nat, pub n: nat, pub raws: Seq<usize>, pub muts: Seq<usize>, pub over: bool }
+
+/// The locals after call `n`, which may have written each of the first `k` of `muts`.
+pub open spec fn after(l: Seq<Option<Term>>, muts: Seq<usize>, k: nat, n: nat) -> Seq<Option<Term>>
+    decreases k,
+{
+    if k == 0 || k > muts.len() { l } else { after(l, muts, (k - 1) as nat, n).update(muts[k - 1] as int, Some(Term::Kept((k - 1) as usize, n as usize))) }
+}
 
 /// The little-endian number of `bs`, all of whose bytes are set.
 pub open spec fn le(bs: Seq<Option<u8>>) -> nat
@@ -197,6 +215,7 @@ pub open spec fn konst(m: MirCrate, c: MirConst) -> Option<Term> {
         },
         ConstantKind::Allocated(a) => if a.provenance.ptrs@.len() > 0 { lit(m, a) }
             else if 1 <= a.bytes@.len() <= 8 && all_set(a.bytes@) { Some(Term::Num(a.bytes@.len() as usize, le(a.bytes@) as u64)) }
+            else if a.bytes@.len() == 16 && all_set(a.bytes@) { Some(Term::Two(le(a.bytes@.subrange(0, 8)) as u64, le(a.bytes@.subrange(8, 16)) as u64)) }
             else { None },
         _ => None,
     }
@@ -300,8 +319,10 @@ pub open spec fn rvalue(m: MirCrate, s: St, rv: Rvalue, t: Ty) -> Option<(St, Te
     match rv {
         Rvalue::Use(o, _) => match operand(m, s, o) { Some(x) => Some((s, x)), None => None },
         Rvalue::CopyForDeref(p) => match read(s, p) { Some(x) => Some((s, x)), None => None },
-        Rvalue::Cast(k, o, _) => if k is PtrToPtr || (k matches CastKind::PointerCoercion(c) && c is Unsize) {
+        Rvalue::Cast(k, o, to) => if k is PtrToPtr || (k matches CastKind::PointerCoercion(c) && c is Unsize) {
             match operand(m, s, o) { Some(x) => Some((s, Term::Cast(Box::new(x)))), None => None }
+        } else if k is IntToInt {
+            match (operand(m, s, o), int_ty(m, to)) { (Some(x), Some(it)) => Some((s, Term::Conv(Box::new(x), it))), _ => None }
         } else { None },
         Rvalue::Aggregate(k, os) => match operands(m, s, os@, 0) {
             Some(ts) => match gather(m, k, ts, t) { Some(x) => Some((s, x)), None => None },
@@ -318,6 +339,11 @@ pub open spec fn rvalue(m: MirCrate, s: St, rv: Rvalue, t: Ty) -> Option<(St, Te
         Rvalue::Ref(_, k, p) => borrow(s, k, p),
         Rvalue::AddressOf(k, p) => if k matches Json::Str(w) && w@ == b"Const"@ && p.projection@.len() == 0 {
             match read(s, p) { Some(x) => Some((St { raws: s.raws.push(p.local), ..s }, Term::Raw(Box::new(x)))), None => None }
+        } else if k matches Json::Str(w) && w@ == b"Mut"@ && p.projection@.len() == 0 && !s.raws.contains(p.local) {
+            match read(s, p) {
+                Some(x) => Some((St { raws: s.raws.push(p.local), muts: s.muts.push(p.local), ..s }, Term::RawMut(Box::new(x)))),
+                None => None,
+            }
         } else { None },
         _ => None,
     }
@@ -329,7 +355,7 @@ pub open spec fn stmt(m: MirCrate, b: Body, s: St, k: StatementKind) -> Option<S
             match rvalue(m, s, rv, b.locals@[p.local as int].ty) { Some((s2, x)) => write(s2, p.local, x), None => None }
         } else { None },
         StatementKind::StorageLive(l) => if s.raws.contains(l) { None } else { Some(s) },
-        StatementKind::StorageDead(l) => if s.raws.contains(l) { None } else { Some(s) },
+        StatementKind::StorageDead(l) => if s.raws.contains(l) { Some(St { over: true, ..s }) } else { Some(s) },
         StatementKind::Nop => Some(s),
         _ => None,
     }
@@ -371,12 +397,12 @@ pub open spec fn block(m: MirCrate, b: Body, s: St, bb: usize) -> Option<(St, Ne
                 },
                 TerminatorKind::Return => Some((s, Next::Return(if s.l.len() > 0 { s.l[0] } else { None }))),
                 TerminatorKind::Unreachable => Some((s, Next::Never)),
-                TerminatorKind::Drop { place, target, .. } => match read(s, place) {
+                TerminatorKind::Drop { place, target, .. } => if s.over { None } else { match read(s, place) {
                     Some(x) => Some((s, Next::Do(Act::Drop(Box::new(x)), None, Some(target)))),
                     None => None,
-                },
+                } },
                 TerminatorKind::Call { func: Operand::Constant(c), args, destination, target, .. } =>
-                    if c.const_.kind is ZeroSized && destination.projection@.len() == 0 {
+                    if !s.over && c.const_.kind is ZeroSized && destination.projection@.len() == 0 {
                         match (item(m, c.const_.ty), operands(m, s, args@, 0)) {
                             (Some(i), Some(ts)) => Some((s, Next::Do(Act::Call(i as usize, Box::new(ts)), Some(destination.local), target))),
                             _ => None,
@@ -390,7 +416,7 @@ pub open spec fn block(m: MirCrate, b: Body, s: St, bb: usize) -> Option<(St, Ne
 
 /// The state after a call that came back.
 pub open spec fn came_back(s: St, d: Option<usize>) -> Option<St> {
-    let s2 = St { n: s.n + 1, ..s };
+    let s2 = St { n: s.n + 1, l: after(s.l, s.muts, s.muts.len(), s.n), ..s };
     match d { Some(l) => write(s2, l, Term::Res(s.n as usize)), None => Some(s2) }
 }
 
@@ -420,7 +446,7 @@ pub open spec fn run(m: MirCrate, b: Body, w: World, s: St, bb: usize, fuel: nat
 pub open spec fn entry(b: Body) -> St {
     St {
         l: Seq::new(b.locals@.len(), |j: int| if 1 <= j <= b.arg_count { Some(Term::Par(j as usize)) } else { None }),
-        lent: 0, n: 0, raws: seq![],
+        lent: 0, n: 0, raws: seq![], muts: seq![], over: false,
     }
 }
 
@@ -485,6 +511,16 @@ pub open spec fn adt_name(m: MirCrate, a: usize) -> Seq<u8> { if a < m.adts@.len
 
 pub open spec fn lit_text(m: MirCrate, id: usize) -> Seq<u8> { match alloc_mem(m, id) { Some(a) => quoted(a.bytes@), None => seq![] } }
 
+/// ` as `, the integer type and the closing bracket.
+pub open spec fn ity_text(it: CTy) -> Seq<u8> {
+    match it {
+        CTy::U8 => b" as u8)"@, CTy::U16 => b" as u16)"@, CTy::U32 => b" as u32)"@, CTy::U64 => b" as u64)"@,
+        CTy::U128 => b" as u128)"@, CTy::Usize => b" as usize)"@, CTy::I8 => b" as i8)"@, CTy::I16 => b" as i16)"@,
+        CTy::I32 => b" as i32)"@, CTy::I64 => b" as i64)"@, CTy::I128 => b" as i128)"@, CTy::Isize => b" as isize)"@,
+        CTy::Bool => b" as bool)"@,
+    }
+}
+
 pub open spec fn term_text(m: MirCrate, t: Term) -> Seq<u8>
     decreases t,
 {
@@ -492,7 +528,9 @@ pub open spec fn term_text(m: MirCrate, t: Term) -> Seq<u8>
         Term::Par(j) => b"p"@ + digits(j as nat),
         Term::Res(k) => b"r"@ + digits(k as nat),
         Term::Left(n) => b"left"@ + digits(n as nat),
+        Term::Kept(q, k) => b"raw"@ + digits(q as nat) + b"@r"@ + digits(k as nat),
         Term::Num(w, v) => digits(v as nat) + b":"@ + digits(w as nat),
+        Term::Two(x, y) => digits(x as nat) + b"+"@ + digits(y as nat) + b":16"@,
         Term::Lit(id) => b"&\""@ + lit_text(m, id) + b"\""@,
         Term::Fn(i) => b"fn "@ + inst_name(m, i),
         Term::Unit(a) => adt_name(m, a),
@@ -506,6 +544,8 @@ pub open spec fn term_text(m: MirCrate, t: Term) -> Seq<u8>
         Term::Ref(b) => b"&"@ + term_text(m, *b),
         Term::Mut(b) => b"&mut "@ + term_text(m, *b),
         Term::Raw(b) => b"&raw "@ + term_text(m, *b),
+        Term::RawMut(b) => b"&raw mut "@ + term_text(m, *b),
+        Term::Conv(b, it) => b"("@ + term_text(m, *b) + ity_text(it),
         Term::Cast(b) => b"cast("@ + term_text(m, *b) + b")"@,
         Term::Tag(b) => b"tag("@ + term_text(m, *b) + b")"@,
         Term::Meta(b) => b"len("@ + term_text(m, *b) + b")"@,

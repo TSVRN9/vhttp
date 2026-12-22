@@ -85,10 +85,10 @@ h3::qpack::huffman::huffman_decode f1e3c2e5f23a6ba0ab90f4ff => (Some(7777772e657
 h3::qpack::field_section::decode_field_line_bounded 510b2f696e6465782e68746d6c 0x10000u64 => (#0((#0(3a70617468,2f696e6465782e68746d6c),0xdusize)),())
 h3::qpack::field_section::decode_field_line_bounded 510b2f696e6465782e68746d6c 0x0u64 => (#1(#1()),())
 # Request-stream frame rules, Result<(), ReqError>: SETTINGS => H3_FRAME_UNEXPECTED
-# (frame_order), HEADERS over MAX_FIELD_SECTION_SIZE => H3_EXCESSIVE_LOAD (decoded_budget), a
+# (frame_order), HEADERS over MAX_FIELD_SECTION_SIZE => HeadTooLarge (decoded_budget), a
 # small HEADERS frame is accepted (simple_get), all in crates/h3/tests/request.rs
 h3::request::req_header_error #0() 0x4u64 0x0u64 => #1(#0(0x105u64))
-h3::request::req_header_error #0() 0x1u64 0x10001u64 => #1(#1(0x107u64))
+h3::request::req_header_error #0() 0x1u64 0x10001u64 => #1(#2())
 h3::request::req_header_error #0() 0x1u64 0x10u64 => #0(())
 # RESET_STREAM 04 04 07 5234: final size 0x1234 at offset 3 (small_frames in crates/quic/tests/frame.rs)
 quic::frame::vint_at 0404075234 0x3usize => (Some((0x1234u64,0x5usize)),())

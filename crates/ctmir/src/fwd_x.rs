@@ -4,7 +4,7 @@ use crate::fwd::*;
 use crate::json::{bytes_eq, Json};
 #[cfg(verus_keep_ghost)]
 use crate::look::lemma_find;
-use crate::look::{x_alloc_mem, x_call_row, x_inst_idx, x_rigid};
+use crate::look::{cp_ity, x_alloc_mem, x_call_row, x_inst_idx, x_int_ty, x_rigid};
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem::{find, inst_body};
@@ -22,7 +22,9 @@ pub fn cp(t: &Term) -> (r: Term)
         Term::Par(a) => Term::Par(*a),
         Term::Res(a) => Term::Res(*a),
         Term::Left(a) => Term::Left(*a),
+        Term::Kept(a, b) => Term::Kept(*a, *b),
         Term::Num(a, b) => Term::Num(*a, *b),
+        Term::Two(a, b) => Term::Two(*a, *b),
         Term::Lit(a) => Term::Lit(*a),
         Term::Fn(a) => Term::Fn(*a),
         Term::Unit(a) => Term::Unit(*a),
@@ -36,6 +38,8 @@ pub fn cp(t: &Term) -> (r: Term)
         Term::Ref(a) => Term::Ref(Box::new(cp(a))),
         Term::Mut(a) => Term::Mut(Box::new(cp(a))),
         Term::Raw(a) => Term::Raw(Box::new(cp(a))),
+        Term::RawMut(a) => Term::RawMut(Box::new(cp(a))),
+        Term::Conv(a, b) => Term::Conv(Box::new(cp(a)), cp_ity(b)),
         Term::Cast(a) => Term::Cast(Box::new(cp(a))),
         Term::Tag(a) => Term::Tag(Box::new(cp(a))),
         Term::Meta(a) => Term::Meta(Box::new(cp(a))),
@@ -67,9 +71,9 @@ fn x_far(t: &Term) -> (r: bool)
 
 // ------------------------------------------------------------------ the state
 
-pub struct StX { pub l: Vec<Option<Term>>, pub lent: usize, pub n: usize, pub raws: Vec<usize> }
+pub struct StX { pub l: Vec<Option<Term>>, pub lent: usize, pub n: usize, pub raws: Vec<usize>, pub muts: Vec<usize>, pub over: bool }
 
-pub open spec fn sv(s: StX) -> St { St { l: s.l@, lent: s.lent as nat, n: s.n as nat, raws: s.raws@ } }
+pub open spec fn sv(s: StX) -> St { St { l: s.l@, lent: s.lent as nat, n: s.n as nat, raws: s.raws@, muts: s.muts@, over: s.over } }
 
 fn cp_opt(t: &Option<Term>) -> (r: Option<Term>)
     ensures r == *t,
@@ -89,17 +93,24 @@ fn cp_st(s: &StX) -> (r: StX)
         l.push(cp_opt(&s.l[i]));
         i += 1;
     }
-    let mut raws: Vec<usize> = Vec::new();
+    proof { assert(l@ =~= s.l@); }
+    StX { l, lent: s.lent, n: s.n, raws: cp_ix(&s.raws), muts: cp_ix(&s.muts), over: s.over }
+}
+
+fn cp_ix(v: &Vec<usize>) -> (r: Vec<usize>)
+    ensures r@ == v@,
+{
+    let mut r: Vec<usize> = Vec::new();
     let mut i: usize = 0;
-    while i < s.raws.len()
-        invariant i <= s.raws@.len(), raws@ =~= s.raws@.subrange(0, i as int),
-        decreases s.raws.len() - i,
+    while i < v.len()
+        invariant i <= v@.len(), r@ =~= v@.subrange(0, i as int),
+        decreases v.len() - i,
     {
-        raws.push(s.raws[i]);
+        r.push(v[i]);
         i += 1;
     }
-    proof { assert(l@ =~= s.l@); assert(raws@ =~= s.raws@); }
-    StX { l, lent: s.lent, n: s.n, raws }
+    proof { assert(r@ =~= v@); }
+    r
 }
 
 fn is_raw(s: &StX, l: usize) -> (r: bool)
@@ -234,6 +245,8 @@ fn x_konst(m: &MirCrate, c: &MirConst) -> (r: Option<Term>)
             if 1 <= n && n <= 8 && x_all_set(&a.bytes) {
                 proof { assert(a.bytes@.subrange(0, n as int) =~= a.bytes@); }
                 Some(Term::Num(n, x_le(&a.bytes, 0, n)))
+            } else if n == 16 && x_all_set(&a.bytes) {
+                Some(Term::Two(x_le(&a.bytes, 0, 8), x_le(&a.bytes, 8, 16)))
             } else { None }
         },
         _ => None,
@@ -332,6 +345,44 @@ fn is_const(k: &Json) -> (r: bool)
     match k { Json::Str(w) => bytes_eq(w.as_slice(), b"Const"), _ => false }
 }
 
+fn is_mut(k: &Json) -> (r: bool)
+    ensures r == (*k matches Json::Str(w) && w@ == b"Mut"@), r ==> !(*k matches Json::Str(w) && w@ == b"Const"@),
+{
+    match k {
+        Json::Str(w) => {
+            proof { assert(b"Mut"@.len() != b"Const"@.len()); }
+            bytes_eq(w.as_slice(), b"Mut")
+        },
+        _ => false,
+    }
+}
+
+fn x_raw_mut(s: &mut StX, p: &Place) -> (r: Option<Term>)
+    ensures r matches Some(x) ==> read(sv(*old(s)), *p) == Some(*x->RawMut_0) && x is RawMut && !old(s).raws@.contains(p.local)
+        && sv(*final(s)) == (St { raws: sv(*old(s)).raws.push(p.local), muts: sv(*old(s)).muts.push(p.local), ..sv(*old(s)) }),
+{
+    if is_raw(s, p.local) { return None; }
+    match x_read(s, p) { Some(x) => { s.raws.push(p.local); s.muts.push(p.local); Some(Term::RawMut(Box::new(x))) }, None => None }
+}
+
+/// Call `s.n` came back: what it may have written is unknown.
+fn x_after(s: &mut StX)
+    ensures sv(*final(s)) == (St { l: after(old(s).l@, old(s).muts@, old(s).muts@.len(), old(s).n as nat), ..sv(*old(s)) }),
+{
+    let mut k: usize = 0;
+    let ghost l0 = s.l@;
+    while k < s.muts.len()
+        invariant k <= s.muts@.len(), s.l@ == after(l0, s.muts@, k as nat, s.n as nat), sv(*s) == (St { l: s.l@, ..sv(*old(s)) }),
+        decreases s.muts.len() - k,
+    {
+        let l = s.muts[k];
+        let n = s.n;
+        if l < s.l.len() { s.l.set(l, Some(Term::Kept(k, n))); }
+        proof { assert(s.l@ =~= after(l0, s.muts@, (k + 1) as nat, s.n as nat)); }
+        k += 1;
+    }
+}
+
 fn x_gather(m: &MirCrate, k: &AggregateKind, ts: Terms, t: Ty) -> (r: Option<Term>)
     ensures r is Some ==> r == gather(*m, *k, ts, t),
 {
@@ -366,7 +417,11 @@ fn x_rvalue(m: &MirCrate, s: &mut StX, rv: &Rvalue, t: Ty) -> (r: Option<Term>)
     match rv {
         Rvalue::Use(o, _) => x_operand(m, s, o),
         Rvalue::CopyForDeref(p) => x_read(s, p),
-        Rvalue::Cast(k, o, _) => {
+        Rvalue::Cast(k, o, to) => {
+            if let CastKind::IntToInt = k {
+                let x = match x_operand(m, s, o) { Some(x) => x, None => { return None; } };
+                return match x_int_ty(m, *to) { Some(it) => Some(Term::Conv(Box::new(x), it)), None => None };
+            }
             let ok = match k { CastKind::PtrToPtr => true, CastKind::PointerCoercion(PointerCoercion::Unsize) => true, _ => false };
             if !ok { return None; }
             match x_operand(m, s, o) { Some(x) => Some(Term::Cast(Box::new(x))), None => None }
@@ -383,7 +438,9 @@ fn x_rvalue(m: &MirCrate, s: &mut StX, rv: &Rvalue, t: Ty) -> (r: Option<Term>)
         Rvalue::Discriminant(p) => match x_read(s, p) { Some(x) => Some(Term::Tag(Box::new(x))), None => None },
         Rvalue::Ref(_, k, p) => x_borrow(s, k, p),
         Rvalue::AddressOf(k, p) => {
-            if !is_const(k) || p.projection.len() != 0 { return None; }
+            if p.projection.len() != 0 { return None; }
+            if is_mut(k) { return x_raw_mut(s, p); }
+            if !is_const(k) { return None; }
             x_raw(s, p)
         },
         _ => None,
@@ -399,7 +456,7 @@ fn x_stmt(m: &MirCrate, b: &Body, s: &mut StX, k: &StatementKind) -> (r: bool)
             match x_rvalue(m, s, rv, b.locals[p.local].ty) { Some(x) => x_write(s, p.local, x), None => false }
         },
         StatementKind::StorageLive(l) => !is_raw(s, *l),
-        StatementKind::StorageDead(l) => !is_raw(s, *l),
+        StatementKind::StorageDead(l) => { if is_raw(s, *l) { s.over = true; } true },
         StatementKind::Nop => true,
         _ => false,
     }
@@ -462,12 +519,12 @@ fn x_block(m: &MirCrate, b: &Body, s: &mut StX, bb: usize) -> (r: Option<NextX>)
         },
         TerminatorKind::Return => Some(NextX::Return(if s.l.len() > 0 { cp_opt(&s.l[0]) } else { None })),
         TerminatorKind::Unreachable => Some(NextX::Never),
-        TerminatorKind::Drop { place, target, .. } => match x_read(s, place) {
+        TerminatorKind::Drop { place, target, .. } => if s.over { None } else { match x_read(s, place) {
             Some(x) => Some(NextX::Do(Act::Drop(Box::new(x)), None, Some(*target))),
             None => None,
-        },
+        } },
         TerminatorKind::Call { func: Operand::Constant(c), args, destination, target, .. } => {
-            if !matches!(c.const_.kind, ConstantKind::ZeroSized) || destination.projection.len() != 0 { return None; }
+            if s.over || !matches!(c.const_.kind, ConstantKind::ZeroSized) || destination.projection.len() != 0 { return None; }
             let i = match x_item(m, c.const_.ty) { Some(i) => i, None => { return None; } };
             match x_operands(m, s, args, 0) {
                 Some(ts) => Some(NextX::Do(Act::Call(i, Box::new(ts)), Some(destination.local), *target)),
@@ -607,6 +664,7 @@ pub fn explore(m: &MirCrate, b: &Body, s: StX, bb: usize, fuel: usize) -> (r: Re
         NextX::Do(a, d, Some(t)) => {
             if s.n >= 1000 { return Err(bb); }
             let k = s.n;
+            x_after(&mut s);
             s.n = k + 1;
             if let Some(l) = d { if !x_write(&mut s, l, Term::Res(k)) { return Err(bb); } }
             let ghost s2 = sv(s);
@@ -763,8 +821,8 @@ fn x_entry(b: &Body) -> (s: StX)
         l.push(if 1 <= j && j <= b.arg_count { Some(Term::Par(j)) } else { None });
         j += 1;
     }
-    let s = StX { l, lent: 0, n: 0, raws: Vec::new() };
-    proof { assert(sv(s).l =~= entry(*b).l); assert(sv(s).raws =~= entry(*b).raws); }
+    let s = StX { l, lent: 0, n: 0, raws: Vec::new(), muts: Vec::new(), over: false };
+    proof { assert(sv(s).l =~= entry(*b).l); assert(sv(s).raws =~= entry(*b).raws); assert(sv(s).muts =~= entry(*b).muts); }
     s
 }
 
