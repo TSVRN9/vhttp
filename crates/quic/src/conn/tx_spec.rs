@@ -35,6 +35,8 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
             is HandshakeDone ==> c.live(PacketKind::OneRtt)
     // §13.2.1: an owed ACK is forgotten only when sent, and a lone ACK answers an ack-eliciting packet.
     &&& forall|k: PacketKind| #[trigger] acks_told(o.recv(k), c.recv(k), k, d.packets)
+    // §4.1: within the peer's limits.
+    &&& within_limits(c.streams, d.packets)
 }
 
 /// A packet of `s` is in its space's packet number list.
@@ -472,6 +474,50 @@ pub(super) proof fn lemma_polled(s0: Streams, out0: Seq<Frame>, out1: Seq<Frame>
         }
     }
     assert forall|i: int| 0 <= i < v0.len() implies #[trigger] v1[i] == v0[i] by {}
+}
+
+/// `try_place`'s frame `g`, no stream data, joined `v0`, or nothing did.
+pub(super) proof fn lemma_no_data_push(v0: Seq<SpecFrame>, out: Seq<Frame>, g: SpecFrame)
+    requires
+        !(g is Stream) && !(g is ResetStream),
+        extends(v0, frames_view(out)),
+        out.len() == v0.len() || (out.len() == v0.len() + 1 && out.last()@ == g),
+    ensures
+        no_stream_data(v0) ==> no_stream_data(frames_view(out)),
+{
+    let v1 = frames_view(out);
+    if no_stream_data(v0) {
+        assert forall|j: int| 0 <= j < v1.len() implies !(#[trigger] v1[j] is Stream) && !(v1[j] is ResetStream) by {
+            if j < v0.len() {
+                assert(v1[j] == v0[j]);
+            } else {
+                assert(v1[j] == out.last()@);
+            }
+        }
+    }
+}
+
+/// `poll_frames` appended `out1.skip(out0.len())`, each within the limits of `s` (`tx_ok`).
+pub(super) proof fn lemma_polled_within(s: Streams, out0: Seq<Frame>, out1: Seq<Frame>)
+    requires
+        no_stream_data(frames_view(out0)),
+        out1.len() >= out0.len(),
+        out1.subrange(0, out0.len() as int) == out0,
+        forall|k: int| 0 <= k < out1.skip(out0.len() as int).len() ==> tx_ok(s, (#[trigger] out1.skip(out0.len() as int)[k])@),
+    ensures
+        frames_within(Some(s), frames_view(out1)),
+{
+    reveal(frames_within);
+    let n = out0.len() as int;
+    let v1 = frames_view(out1);
+    assert forall|j: int| 0 <= j < v1.len() implies tx_ok(s, #[trigger] v1[j]) by {
+        if j < n {
+            assert(out1.subrange(0, n)[j] == out1[j]);
+            assert(frames_view(out0)[j] == v1[j]);
+        } else {
+            assert(out1.skip(n)[j - n] == out1[j]);
+        }
+    }
 }
 
 /// `in_tail` from a later base holds from an earlier one.

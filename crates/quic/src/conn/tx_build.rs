@@ -498,6 +498,10 @@ impl Connection {
             assert(!only_acks(p));
             lemma_told_same(o.recv(k), k, s);
         }
+        assert(within_limits(self.streams, s)) by {
+            lemma_no_data_within(self.streams, p.frames);
+            reveal(within_limits);
+        }
         assert forall|k: PacketKind| #[trigger] pns_ok(packets_pns(s, k), self.sent(k).next_pn_spec()) by {
             lemma_one_packet(p, k);
         }
@@ -1261,6 +1265,7 @@ impl Connection {
             forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == c.sent(j).largest_acked_spec(),
             forall|j: PacketKind| #[trigger] self.recv(j).seen() == c.recv(j).seen(),
             forall|j: PacketKind| #[trigger] acks_told(c.recv(j), self.recv(j), j, seq![v]),
+            frames_within(self.streams, v.frames),
             // The datagram and the flag after the push.
             d.packets == d0.packets.push(v),
             pad1 == (pad0 || (k is Initial && eliciting)),
@@ -1279,6 +1284,11 @@ impl Connection {
     {
         let s = d0.packets;
         assert(eliciting == elic(v));
+        assert forall|i: int| 0 <= i < s.len() implies !((#[trigger] s[i]).kind is OneRtt) && frames_sendable(s[i].frames, s[i].kind) by {
+            assert(o.packet_built(s[i]));
+            assert(sp(s[i].kind) < sp(k));
+        }
+        lemma_long_within(self.streams, s);
         self.lemma_built_push(c, o, s, v);
         assert(d.packets.drop_last() =~= s);
         assert(d.packets.last() == v);
@@ -1358,6 +1368,12 @@ impl Connection {
                 assert(c.recv(k).full_ack_fits(now, c.local_tp.ack_delay_exponent, room as int));
                 assert(!ack_is_due(c.recv(k), spec_ms_to_us(c.local_tp.max_ack_delay), now));
             }
+            assert forall|i: int| 0 <= i < s.len() implies !((#[trigger] s[i]).kind is OneRtt)
+                && frames_sendable(s[i].frames, s[i].kind) by {
+                assert(o.packet_built(s[i]));
+                assert(sp(s[i].kind) < sp(k));
+            }
+            lemma_long_within(self.streams, s);
             self.lemma_built_kept(c, o, s);
             self.lemma_tx_kept(c);
         }

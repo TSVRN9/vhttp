@@ -309,6 +309,7 @@ impl Connection {
             final(self).polled == old(self).polled,
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+            no_stream_data(frames_view(old(fs)@)) ==> no_stream_data(frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             final(self).pend == old(self).pend,
             final(self).hs_done == old(self).hs_done || (old(self).hs_done is Pending && final(self).hs_done is Sent),
@@ -382,6 +383,7 @@ impl Connection {
             final(self).polled == old(self).polled,
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+            no_stream_data(frames_view(old(fs)@)) ==> no_stream_data(frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             final(self).pend == old(self).pend,
             (final(fs)@.len() == old(fs)@.len() + 1) <==> (old(self).hs_done is Pending
@@ -401,9 +403,11 @@ impl Connection {
         // P9: this is 1-RTT, so `complete`; the long-header spaces do not permit the frame.
         if matches!(self.hs_done, HsDone::Pending) {
             let f = Frame::HandshakeDone;
+            let ghost sf0 = frames_view(fs@);
             if try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room)) {
                 self.hs_done = HsDone::Sent;
             }
+            proof { lemma_no_data_push(sf0, fs@, SpecFrame::HandshakeDone); }
         }
     }
 
@@ -428,6 +432,7 @@ impl Connection {
             final(self).polled == old(self).polled,
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+            no_stream_data(frames_view(old(fs)@)) ==> no_stream_data(frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             final(self).pend == old(self).pend,
             final(self).hs_done == old(self).hs_done,
@@ -452,6 +457,7 @@ impl Connection {
                 self.hs_done == s0.hs_done,
                 tx_frames(frames_view(fs@), PacketKind::OneRtt, base, *left as nat, room),
                 extends(sf0, frames_view(fs@)),
+                no_stream_data(sf0) ==> no_stream_data(frames_view(fs@)),
                 frame_pieces(frames_view(fs@)) == frame_pieces(sf0),
                 self.pend == s0.pend,
                 self.local_cids.pending_spec().len() + fs@.len() == total,
@@ -468,9 +474,12 @@ impl Connection {
             proof {
                 assert(f@ is NewConnectionId);
             }
+            let ghost g = f@;
+            let ghost sfi = frames_view(fs@);
             if !try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room)) {
                 break;
             }
+            proof { lemma_no_data_push(sfi, fs@, g); }
             let ghost c = *self;
             self.local_cids.commit_pending();
             proof {
@@ -503,6 +512,7 @@ impl Connection {
             final(self).polled == old(self).polled,
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+            no_stream_data(frames_view(old(fs)@)) ==> no_stream_data(frames_view(final(fs)@)),
             frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
             final(self).pend == old(self).pend,
             final(self).hs_done == old(self).hs_done,
@@ -528,6 +538,7 @@ impl Connection {
                 self.hs_done == s0.hs_done,
                 tx_frames(frames_view(fs@), PacketKind::OneRtt, base, *left as nat, room),
                 extends(sf0, frames_view(fs@)),
+                no_stream_data(sf0) ==> no_stream_data(frames_view(fs@)),
                 frame_pieces(frames_view(fs@)) == frame_pieces(sf0),
                 self.pend == s0.pend,
                 self.peer_cids.retire_pending_spec().len() + fs@.len() == total,
@@ -541,9 +552,12 @@ impl Connection {
                 Some(f) => f,
                 None => break,
             };
+            let ghost g = f@;
+            let ghost sfi = frames_view(fs@);
             if !try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room)) {
                 break;
             }
+            proof { lemma_no_data_push(sfi, fs@, g); }
             self.peer_cids.commit_retire();
         }
     }
@@ -690,6 +704,7 @@ impl Connection {
             final(self).polled == old(self).polled,
             tx_frames(frames_view(final(fs)@), k, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+            no_stream_data(frames_view(old(fs)@)) ==> no_stream_data(frames_view(final(fs)@)),
             pend_kept_but(old(self).pend@, final(self).pend@, k),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(old(self).pend@, k), pend_of(final(self).pend@, k)),
             old(bud).n() - final(bud).n() <= c_tx_crypto(),
@@ -856,6 +871,8 @@ impl Connection {
             tx_frames(frames_view(final(fs)@), PacketKind::OneRtt, base, 0, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             final(self).polled@ == frames_view(final(fs)@).skip(old(fs)@.len() as int),
+            // §4.1: every STREAM frame within the peer's limits.
+            no_stream_data(frames_view(old(fs)@)) ==> frames_within(final(self).streams, frames_view(final(fs)@)),
             final(fs)@.len() == old(fs)@.len() ==> final(fs)@ == old(fs)@,
             pend_kept_but(old(self).pend@, final(self).pend@, PacketKind::OneRtt),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), old(self).pend@.o, final(self).pend@.o),
@@ -874,11 +891,15 @@ impl Connection {
                 s.poll_frames_b(left, fs, Tracked(bud));
                 proof {
                     lemma_polled(s0, out0, fs@, base, left as nat, room);
+                    if no_stream_data(frames_view(out0)) {
+                        lemma_polled_within(*s, out0, fs@);
+                    }
                 }
             },
             None => {
                 proof {
                     assert(frames_view(fs@).skip(out0.len() as int) =~= Seq::<SpecFrame>::empty());
+                    reveal(frames_within);
                 }
             },
         }
@@ -979,6 +1000,7 @@ impl Connection {
             tx_frames(frames_view(final(fs)@), k, old(fs)@.len() as int, 0, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             in_tail(final(self).polled@, frames_view(final(fs)@), old(fs)@.len() as int),
+            no_stream_data(frames_view(old(fs)@)) ==> frames_within(final(self).streams, frames_view(final(fs)@)),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
             pend_kept_but(old(self).pend@, final(self).pend@, k),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(old(self).pend@, k), pend_of(final(self).pend@, k)),
@@ -1014,6 +1036,9 @@ impl Connection {
                 self.crypto_frame_b(k, &mut left, fs, Ghost(base), Ghost(room), Tracked(bud));
                 proof {
                     Connection::lemma_stx_cut(*old(self), *self);
+                    if no_stream_data(f0) {
+                        lemma_no_data_within(self.streams, frames_view(fs@));
+                    }
                     assert(self.polled@ =~= Seq::<SpecFrame>::empty());
                 }
             },
@@ -1082,6 +1107,7 @@ impl Connection {
                 &&& eliciting ==> old(self).room_after(k, n as nat)
                 &&& p@.frames.len() <= crate::sent::MAX_REC_FRAMES
                 &&& polled_in_packet(final(self).polled@, p@)
+                &&& frames_within(final(self).streams, p@.frames)
                 &&& k is Initial && eliciting ==> can_pad
             },
             // D10 (b): `pend` gains exactly the pieces of the packet's frames, in its space.

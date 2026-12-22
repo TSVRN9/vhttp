@@ -148,6 +148,88 @@ pub proof fn lemma_told_padded(r0: RecvPns, r1: RecvPns, k: PacketKind, s: Seq<S
     }
 }
 
+/// No frame of `fs` carries stream data or a final size.
+pub open spec fn no_stream_data(fs: Seq<SpecFrame>) -> bool {
+    forall|j: int| 0 <= j < fs.len() ==> !(#[trigger] fs[j] is Stream) && !(fs[j] is ResetStream)
+}
+
+/// Every STREAM frame of `fs` ends within its stream's bytes sent, which are within the peer's limits in `st` (`tx_ok`;
+/// their sum within MAX_DATA is `Streams::wf`), and a RESET_STREAM's final size is its stream's bytes sent.
+#[verifier::opaque]
+pub open spec fn frames_within(st: Option<Streams>, fs: Seq<SpecFrame>) -> bool {
+    st matches Some(x) ==> forall|j: int| 0 <= j < fs.len() ==> tx_ok(x, #[trigger] fs[j])
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
+//# Senders MUST NOT send data in excess of either limit.
+/// The packets `s` stay within the peer's flow control limits as the streams `st` hold them after the send.
+#[verifier::opaque]
+pub open spec fn within_limits(st: Option<Streams>, s: Seq<SpecOutPacket>) -> bool {
+    forall|i: int| 0 <= i < s.len() ==> frames_within(st, (#[trigger] s[i]).frames)
+}
+
+pub proof fn lemma_no_data_within(st: Option<Streams>, fs: Seq<SpecFrame>)
+    requires
+        no_stream_data(fs),
+    ensures
+        frames_within(st, fs),
+{
+    reveal(frames_within);
+}
+
+/// A long-header packet carries no stream data, so any streams' limits hold for it.
+pub proof fn lemma_long_within(st: Option<Streams>, s: Seq<SpecOutPacket>)
+    requires
+        forall|i: int| 0 <= i < s.len() ==> !((#[trigger] s[i]).kind is OneRtt) && frames_sendable(s[i].frames, s[i].kind),
+    ensures
+        within_limits(st, s),
+{
+    reveal(within_limits);
+    assert forall|i: int| 0 <= i < s.len() implies frames_within(st, (#[trigger] s[i]).frames) by {
+        let fs = s[i].frames;
+        assert forall|j: int| 0 <= j < fs.len() implies !(#[trigger] fs[j] is Stream) && !(fs[j] is ResetStream) by {
+            assert(frame_permitted(spec_frame_type(fs[j]), s[i].kind));
+            if let SpecFrame::Stream { offset, fin, .. } = fs[j] {
+                lemma_stream_type_bits(if offset > 0 { 4 } else { 0 }, if fin { 1 } else { 0 });
+            }
+        }
+        lemma_no_data_within(st, fs);
+    }
+}
+
+pub proof fn lemma_within_push(st: Option<Streams>, s: Seq<SpecOutPacket>, p: SpecOutPacket)
+    requires
+        within_limits(st, s),
+        frames_within(st, p.frames),
+    ensures
+        within_limits(st, s.push(p)),
+{
+    reveal(within_limits);
+    let t = s.push(p);
+    assert forall|i: int| 0 <= i < t.len() implies frames_within(st, (#[trigger] t[i]).frames) by {
+        if i < s.len() {
+            assert(t[i] == s[i]);
+        }
+    }
+}
+
+/// Padding changes no frame, and closed streams hold no limit.
+pub proof fn lemma_within_same(a: Option<Streams>, b: Option<Streams>, s: Seq<SpecOutPacket>, t: Seq<SpecOutPacket>)
+    requires
+        within_limits(a, s),
+        b == a || b is None,
+        t.len() == s.len(),
+        forall|i: int| 0 <= i < s.len() ==> (#[trigger] t[i]).frames == s[i].frames,
+    ensures
+        within_limits(b, t),
+{
+    reveal(within_limits);
+    reveal(frames_within);
+    assert forall|i: int| 0 <= i < t.len() implies frames_within(b, (#[trigger] t[i]).frames) by {
+        assert(frames_within(a, s[i].frames));
+    }
+}
+
 /// Strictly increasing, and below `next` (the space's next packet number).
 pub open spec fn pns_ok(s: Seq<u64>, next: u64) -> bool {
     &&& forall|i: int, j: int| 0 <= i < j < s.len() ==> #[trigger] s[i] < #[trigger] s[j]

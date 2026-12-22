@@ -436,6 +436,7 @@ impl Connection {
         &&& forall|k: PacketKind|
             pns_built(#[trigger] packets_pns(s, k), o.sent(k).next_pn_spec(), self.sent(k).next_pn_spec())
         &&& forall|k: PacketKind| #[trigger] acks_told(o.recv(k), self.recv(k), k, s)
+        &&& within_limits(self.streams, s)
     }
 
     /// `tx_kept` as `sent(j)`, `recv(j)` and `live(j)`.
@@ -486,6 +487,7 @@ impl Connection {
             assert(self.recv(k) == o.recv(k));
             lemma_told_same(o.recv(k), k, Seq::empty());
         }
+        lemma_long_within(self.streams, Seq::empty());
     }
 
     /// A space that sent nothing changed nothing `built_ok` reads.
@@ -493,6 +495,8 @@ impl Connection {
         requires
             c.built_ok(o, s),
             self.tx_kept(c),
+            // The streams' poll may have moved their state without a frame.
+            within_limits(self.streams, s),
         ensures
             self.built_ok(o, s),
     {
@@ -538,6 +542,8 @@ impl Connection {
             forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == c.sent(j).largest_acked_spec(),
             forall|j: PacketKind| #[trigger] self.recv(j).seen() == c.recv(j).seen(),
             forall|j: PacketKind| #[trigger] acks_told(c.recv(j), self.recv(j), j, seq![p]),
+            within_limits(self.streams, s),
+            frames_within(self.streams, p.frames),
         ensures
             self.built_ok(o, s.push(p)),
     {
@@ -549,6 +555,7 @@ impl Connection {
             assert(acks_told(c.recv(j), self.recv(j), j, seq![p]));
             lemma_told_push(o.recv(j), c.recv(j), self.recv(j), j, s, p);
         }
+        lemma_within_push(self.streams, s, p);
         assert(c.wf_parts());
         assert(o.sent(k).largest_acked_spec() == c.sent(k).largest_acked_spec());
         assert(c.recv(k).seen() == o.recv(k).seen());
@@ -629,6 +636,7 @@ impl Connection {
             assert(acks_told(o.recv(k), self.recv(k), k, s));
             lemma_told_padded(o.recv(k), self.recv(k), k, s, s2);
         }
+        lemma_within_same(self.streams, self.streams, s, s2);
         assert forall|m: int| 0 <= m < s2.len() implies o.packet_built(#[trigger] s2[m]) by {
             assert(o.packet_built(s[m]));
             assert(s2[m].kind == s[m].kind);
@@ -707,6 +715,7 @@ impl Connection {
             out_datagram_len(d) <= MAX_DATAGRAM,
             forall|j: PacketKind| #[trigger] self.sent(j) == c.sent(j),
             forall|j: PacketKind| #[trigger] self.recv(j) == c.recv(j),
+            Connection::streams_cut(c, *self),
             self.complete == c.complete,
             o.wf(),
             self.wf(),
@@ -724,6 +733,7 @@ impl Connection {
             assert(self.recv(k) == c.recv(k));
             assert(acks_told(o.recv(k), c.recv(k), k, d.packets));
         }
+        lemma_within_same(c.streams, self.streams, d.packets, d.packets);
         assert forall|i: int| 0 <= i < d.packets.len() implies out_packet_wf(
             #[trigger] d.packets[i],
             self.sent(d.packets[i].kind).largest_acked_spec(),
@@ -1264,6 +1274,7 @@ impl Connection {
                 &&& if eliciting { old(self).room_after(k, n as nat) } else { lone_ack(p@) }
                 &&& !eliciting ==> final(self).acks_due() < old(self).acks_due()
                 &&& polled_in_packet(final(self).polled@, p@)
+                &&& frames_within(final(self).streams, p@.frames)
                 &&& k is Initial && eliciting ==> can_pad
                 &&& k is Initial && eliciting ==> length_field(p@) >= 64
                 &&& eliciting == exists|i: int|
@@ -1341,6 +1352,7 @@ impl Connection {
             }
             Connection::lemma_stx_cut(c1, *self);
             Connection::lemma_stx_trans(s0, c1, *self);
+            assert(frames_within(self.streams, p@.frames)) by { reveal(frames_within); }
             self.lemma_tx_trans(s1, s0, now);
             self.lemma_sent_kept(s1, k);
             assert(self.seen_kept(s0));

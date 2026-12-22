@@ -162,6 +162,7 @@ impl Connection {
             tx_frames(frames_view(r.0@), k, r.2 as int, r.1 as nat, room as nat),
             forall|i: int| 0 <= i < r.2 ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(r.0@)[i])),
             r.2 == 1 ==> frames_view(r.0@)[0] is Ack,
+            no_stream_data(frames_view(r.0@)),
             ack_ok(frames_view(r.0@), self.recv(k)),
             frame_pieces(frames_view(r.0@)) == Multiset::<PieceKey>::empty(),
             r.0@.len() == r.2 + (if probe { 1int } else { 0int }),
@@ -180,6 +181,7 @@ impl Connection {
         let ghost sf0 = frames_view(fs@);
         proof {
             lemma_frame_pieces_none(sf0);
+            assert(no_stream_data(sf0));
         }
         if probe {
             proof {
@@ -189,6 +191,7 @@ impl Connection {
             let placed = try_place(Frame::Ping, &mut left, &mut fs, Ghost(k), Ghost(n as int), Ghost(room as nat));
             proof {
                 assert(placed);
+                lemma_no_data_push(sf0, fs@, SpecFrame::Ping);
                 lemma_ack_ok_extends(sf0, frames_view(fs@), self.recv(k), k, room as nat);
             }
         }
@@ -219,6 +222,7 @@ impl Connection {
             r.1 == 1 ==> frames_view(r.0@)[0] is Ack,
             ack_ok(frames_view(r.0@), old(self).recv(k)),
             in_tail(final(self).polled@, frames_view(r.0@), r.1 as int),
+            frames_within(final(self).streams, frames_view(r.0@)),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
             pend_kept_but(old(self).pend@, final(self).pend@, k),
             pend_of(final(self).pend@, k) == frame_pieces(frames_view(r.0@)),
@@ -252,6 +256,7 @@ impl Connection {
         let ghost sf1 = frames_view(fs@);
         proof {
             Connection::lemma_stx_cut(*old(self), *self);
+            lemma_no_data_within(self.streams, sf1);
         }
         if may_elicit {
             self.collect_others_b(k, left, &mut fs, Ghost(room as nat), Tracked(bud));
