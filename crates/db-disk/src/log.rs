@@ -838,6 +838,16 @@ impl<D: Disk> Log<D> {
         self.dev.blocks() - 1 - self.n
     }
 
+    pub fn is_failed(&self) -> (r: bool)
+        requires
+            self.inv(),
+        ensures
+            r == self.disk().dead,
+            r ==> self.disk().faulty,
+    {
+        self.failed
+    }
+
     pub fn close(self) -> (d: D)
         ensures
             d@ == self.disk(),
