@@ -712,7 +712,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             reveal(h3s_step_send_response);
         }
         tick(Tracked(b), 1);
-        let ev: CapVec<AppEvent> = CapVec::new(0);
+        let ev: CapVec<AppEvent> = CapVec::empty();
         proof {
             assert(app_grew(Seq::empty(), ev@));
         }
@@ -1006,7 +1006,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             reveal(h3s_step_send_body);
         }
         tick(Tracked(b), 1);
-        let ev: CapVec<AppEvent> = CapVec::new(0);
+        let ev: CapVec<AppEvent> = CapVec::empty();
         proof {
             assert(app_grew(Seq::empty(), ev@));
         }
@@ -1192,7 +1192,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             reveal(h3s_step_shutdown);
         }
         tick(Tracked(b), 1);
-        let ev: CapVec<AppEvent> = CapVec::new(0);
+        let ev: CapVec<AppEvent> = CapVec::empty();
         if self.started && self.goaways < 2 && !self.h3_closed {
             self.goaway(Tracked(b));
         }

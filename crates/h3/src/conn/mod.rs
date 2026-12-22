@@ -471,9 +471,7 @@ impl H3Conn {
             Self::start_ensures_b(*old(self), *final(self), r@),
             old(b).n() - final(b).n() <= 0x100,
     {
-        tick(Tracked(b), 1);
-        tick(Tracked(b), 1);
-        let mut out: CapVec<Output> = CapVec::new(1);
+        let mut out: CapVec<Output> = CapVec::with_slots_b(1, Tracked(b));
         self.start_into_b(&mut out, Tracked(b));
         out
     }

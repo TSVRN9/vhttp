@@ -207,7 +207,7 @@ impl Arena {
             r.bytes() == 0,
             r.allocs() == 0,
     {
-        let r = Arena { outer: CapVec::new(0), len: 0 };
+        let r = Arena { outer: CapVec::empty(), len: 0 };
         assert(r@ =~= Seq::<u8>::empty());
         r
     }
@@ -309,11 +309,10 @@ impl Arena {
         }
         if self.len % ARENA_CHUNK == 0 {
             if self.len == 0 {
-                tick(Tracked(bud), (1 + ARENA_CHUNKS) as u64);
-                self.outer = CapVec::new(ARENA_CHUNKS);
+                self.outer = CapVec::with_slots_b(ARENA_CHUNKS, Tracked(bud));
             }
-            tick(Tracked(bud), (4 + ARENA_CHUNK) as u64);
-            let mut c = CapVec::new(ARENA_CHUNK);
+            tick(Tracked(bud), 3);
+            let mut c = CapVec::with_slots_b(ARENA_CHUNK, Tracked(bud));
             c.push(x);
             proof {
                 assert(self.outer@.len() < ARENA_CHUNKS) by {
@@ -351,7 +350,7 @@ impl Arena {
             proof {
                 assert(old(self).chunk_ok(o.len() - 1));
             }
-            let mut c = self.outer.replace(j, CapVec::new(0));
+            let mut c = self.outer.replace(j, CapVec::empty());
             c.push(x);
             let ghost c1 = c;
             let _ = self.outer.replace(j, c);

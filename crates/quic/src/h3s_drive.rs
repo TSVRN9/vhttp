@@ -404,9 +404,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             }
             self.es = Ghost(h3s_es_next(c1, c2, self.es@));
             let m = evs.len();
-            // `CapVec::new`'s slot writes (ruling R8).
-            tick(Tracked(b), (7 * m + 1) as u64);
-            app = CapVec::new(7 * m);
+            app = CapVec::with_slots_b(7 * m, Tracked(b));
             proof {
                 assert(rest == ev0);
                 assert(app@.len() + 7 * rest.len() <= app.cap());
@@ -420,7 +418,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             }
         } else {
             tick(Tracked(b), 1);
-            app = CapVec::new(0);
+            app = CapVec::empty();
             proof {
                 lemma_pump_kept_refl(c1);
                 lemma_path_refl(p1);

@@ -289,9 +289,7 @@ impl Recovery {
             touched: [false, false, false],
         };
         let slots = [s0, s0, s0, s0];
-        // `CapVec::new` writes every slot (R8).
-        tick(Tracked(b), (FIFO_CAP + 1) as u64);
-        let mut fifo: CapVec<Batch> = CapVec::new(FIFO_CAP);
+        let mut fifo: CapVec<Batch> = CapVec::with_slots_b(FIFO_CAP, Tracked(b));
         let mut i: usize = 0;
         while i < FIFO_CAP
             invariant

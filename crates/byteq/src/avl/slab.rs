@@ -11,7 +11,7 @@
 use super::*;
 #[allow(unused_imports)]
 use crate::budget::{tick, Budget};
-use crate::capvec::Slot;
+use crate::capvec::{filled, Slot};
 use vstd::prelude::*;
 #[allow(unused_imports)]
 use vstd::resource::map::{GhostMapAuth, GhostPointsTo};
@@ -249,14 +249,10 @@ impl<V> Slab<V> {
             old(bud).n() - final(bud).n() == c_slab_new(c as nat),
     {
         let n = c as usize;
-        tick(Tracked(bud), c as u64);
-        let links = vec![Link { key: 0, h: 0, left: NIL, right: NIL }; n];
-        tick(Tracked(bud), c as u64);
-        let vals: Vec<Slot<V>> = vec![Slot::of(None); n];
-        tick(Tracked(bud), c as u64);
-        let mut free: Vec<u32> = vec![0u32; n];
-        // The three allocations.
-        tick(Tracked(bud), 3);
+        // The three allocations and their fills.
+        let links = filled(Link { key: 0, h: 0, left: NIL, right: NIL }, n, Tracked(bud));
+        let vals: Vec<Slot<V>> = filled(Slot::of(None), n, Tracked(bud));
+        let mut free: Vec<u32> = filled(0u32, n, Tracked(bud));
         let ghost b1 = bud.n();
         let mut i: usize = 0;
         while i < n

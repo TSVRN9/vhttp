@@ -227,8 +227,7 @@ pub fn record_frames_b(fs: &[Frame], Tracked(b): Tracked<&mut Budget>) -> (r: Ca
     proof {
         assert(vs.take(fs@.len() as int) =~= vs);
     }
-    tick(Tracked(b), (MAX_REC_FRAMES + 1) as u64);
-    let mut r = CapVec::new(n);
+    let mut r = CapVec::with_slots_b(n, Tracked(b));
     let mut j: usize = 0;
     while j < fs.len()
         invariant

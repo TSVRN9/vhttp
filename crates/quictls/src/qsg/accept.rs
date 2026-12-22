@@ -310,12 +310,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             Some(x) => x,
             None => {
                 tick(Tracked(b), 1);
-                return (None, CapVec::new(0));
+                return (None, CapVec::empty());
             },
         };
         if dcid.len() > MAX_CID_LEN {
             tick(Tracked(b), 1);
-            return (None, CapVec::new(0));
+            return (None, CapVec::empty());
         }
         proof {
             lemma_ledger_accept_refused(d@.len() as nat);
@@ -330,7 +330,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     lemma_ledger_accept_refused(d@.len() as nat);
                 }
                 tick(Tracked(b), 1);
-                return (None, CapVec::new(0));
+                return (None, CapVec::empty());
             },
         };
         let ghost c = s.view().conn;

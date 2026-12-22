@@ -312,6 +312,25 @@ impl<U> Elem for Option<Box<U>> {
     }
 }
 
+/// `n` copies of `x`, paid: one tick for the allocation and one per element, in one amount. The only place where the shipped
+/// server fills a buffer whose length is not a constant, and so the `bulk` row of ctmir's `cost_ctl` (tools/cost-rows.txt):
+/// the ticks of this fn, and nothing a caller does, pay the fill. `T`'s clone is of constant cost (a number, a vacant slot).
+pub fn filled<T: Clone>(x: T, n: usize, Tracked(b): Tracked<&mut Budget>) -> (r: Vec<T>)
+    requires
+        old(b).n() >= n + 1,
+    ensures
+        r@.len() == n,
+        forall|i: int| 0 <= i < n ==> cloned(x, #[trigger] r@[i]),
+        old(b).n() - final(b).n() == n + 1,
+{
+    tick(Tracked(b), 1);
+    if n == 0 {
+        return Vec::new();
+    }
+    tick(Tracked(b), n as u64);
+    vec![x; n]
+}
+
 /// quic's ACK ranges (Gap, ACK Range Length).
 impl SlotType for (u64, u64) {
 
@@ -378,9 +397,20 @@ impl<T: Elem> CapVec<T> {
         r
     }
 
-    /// `new` on the budget: the allocation and its `c` slot writes are ticked where they are done, so ctmir's relative
-    /// bound pays them (`cost_rel_mir`: a fill is paid by a tick of its own length in the same fn). A budgeted fn calls this
-    /// one: a tick beside a call of `new` leaves the fill unpaid.
+    /// A buffer of no slot: no allocation, no fill.
+    pub fn empty() -> (r: CapVec<T>)
+        ensures
+            r.wf(),
+            r@ == Seq::<T>::empty(),
+            r.cap() == 0,
+    {
+        let r = CapVec { buf: Vec::new(), len: 0 };
+        assert(r@ =~= Seq::<T>::empty());
+        r
+    }
+
+    /// `new` on the budget: the allocation and its `c` slot writes are ticked where they are done (`filled`). A budgeted fn
+    /// calls this one: a tick beside a call of `new` leaves the fill unpaid.
     pub fn with_slots_b(c: usize, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<T>)
         requires
             old(b).n() >= c + 1,
@@ -390,15 +420,8 @@ impl<T: Elem> CapVec<T> {
             r.cap() == c,
             old(b).n() - final(b).n() == c + 1,
     {
-        tick(Tracked(b), 1);
-        if c == 0 {
-            let r = CapVec { buf: Vec::new(), len: 0 };
-            assert(r@ =~= Seq::<T>::empty());
-            return r;
-        }
-        tick(Tracked(b), c as u64);
         let e = T::blank();
-        let buf = vec![e; c];
+        let buf = filled(e, c, Tracked(b));
         proof {
             assert forall|i: int| 0 <= i < c implies #[trigger] T::vacant(buf@[i]) by {
                 T::lemma_cloned(e, buf@[i]);

@@ -200,14 +200,14 @@ impl PendQ {
     /// An empty queue: every slot holds a blank entry.
     pub fn new(Tracked(b): Tracked<&mut Budget>) -> (r: PendQ)
         requires
-            old(b).n() >= 2 * H3S_PENDING_CAP,
+            old(b).n() >= 2 * H3S_PENDING_CAP + 1,
         ensures
             r.wf(),
             r.view() == Seq::<SpecPending>::empty(),
-            old(b).n() - final(b).n() <= 2 * H3S_PENDING_CAP,
+            old(b).n() - final(b).n() <= 2 * H3S_PENDING_CAP + 1,
     {
-        tick(Tracked(b), 2 * H3S_PENDING_CAP);
-        let mut entries: CapVec<PEntry> = CapVec::new(H3S_PENDING_CAP as usize);
+        let ghost n0 = b.n();
+        let mut entries: CapVec<PEntry> = CapVec::with_slots_b(H3S_PENDING_CAP as usize, Tracked(b));
         let mut i: usize = 0;
         while i < H3S_PENDING_CAP as usize
             invariant
@@ -215,8 +215,11 @@ impl PendQ {
                 entries.cap() == H3S_PENDING_CAP,
                 entries@.len() == i,
                 i <= H3S_PENDING_CAP,
+                n0 >= 2 * H3S_PENDING_CAP + 1,
+                n0 - b.n() == H3S_PENDING_CAP + 1 + i,
             decreases H3S_PENDING_CAP - i,
         {
+            tick(Tracked(b), 1);
             entries.push(PEntry { id: 0, data: Vec::new(), off: 0, fin: false });
             i += 1;
         }

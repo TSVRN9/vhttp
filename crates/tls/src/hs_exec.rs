@@ -608,7 +608,7 @@ fn no_events() -> (r: CapVec<TlsEvent>)
         r.wf(),
         r@ == Seq::<TlsEvent>::empty(),
 {
-    CapVec::new(0)
+    CapVec::empty()
 }
 
 impl<'a> ServerHandshake<'a> {

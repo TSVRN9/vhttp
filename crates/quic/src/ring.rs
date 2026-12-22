@@ -1558,8 +1558,7 @@ impl Ring {
             );
             self.lemma_none();
         }
-        tick(Tracked(bud), 1 + np as u64);
-        let mut v: CapVec<Option<Box<Page>>> = CapVec::new(np);
+        let mut v: CapVec<Option<Box<Page>>> = CapVec::with_slots_b(np, Tracked(bud));
         let mut i: usize = 0;
         while i < np
             invariant

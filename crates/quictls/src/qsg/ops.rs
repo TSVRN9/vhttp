@@ -284,7 +284,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             },
             None => {
                 tick(Tracked(b), 1);
-                (None, CapVec::new(0))
+                (None, CapVec::empty())
             },
         };
         let ghost v1 = self.view();

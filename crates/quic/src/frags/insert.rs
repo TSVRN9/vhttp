@@ -2390,11 +2390,7 @@ pub(super) fn fill_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, q: u
         old(bud).n() - final(bud).n() == 2 * n + 1,
 {
     let ghost c = mp(cl@);
-    tick(Tracked(bud), 1);
-    if n > 0 {
-        tick(Tracked(bud), n);
-    }
-    let mut v = CapVec::<u8>::new(n as usize);
+    let mut v = CapVec::<u8>::with_slots_b(n as usize, Tracked(bud));
     let mut j: u64 = 0;
     let mut ci = ci;
     proof {
@@ -2480,15 +2476,13 @@ pub(super) fn fill_all_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, 
         old(bud).n() - final(bud).n() == 2 * (me2 - s0) + 3 * r@.len() + 1,
 {
     let ghost c = mp(cl@);
-    tick(Tracked(bud), 1);
     proof {
         assert((me2 - s0 + (CAP - 1)) / (CAP as int) <= usize::MAX);
         assert(CAP == 256);
         assert(npc(me2 - s0) >= 1);
     }
     let np = ((me2 - s0 + (CAP - 1)) / CAP) as usize;
-    tick(Tracked(bud), np as u64);
-    let mut ps: CapVec<(u64, CapVec<u8>)> = CapVec::new(np);
+    let mut ps: CapVec<(u64, CapVec<u8>)> = CapVec::with_slots_b(np, Tracked(bud));
     let mut q = s0;
     let mut ci: usize = 0;
     proof {

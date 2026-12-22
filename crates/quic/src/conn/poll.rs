@@ -270,11 +270,7 @@ fn vec_into_cap<T: byteq::capvec::SlotType>(v: &mut Vec<T>, out: &mut CapVec<T>,
     let ghost o0 = out@;
     let ghost b0 = bud.n();
     let n = v.len();
-    tick(Tracked(bud), 1);
-    if n > 0 {
-        tick(Tracked(bud), n as u64);
-    }
-    let mut tmp: CapVec<T> = CapVec::new(n);
+    let mut tmp: CapVec<T> = CapVec::with_slots_b(n, Tracked(bud));
     while v.len() > 0
         invariant
             tmp.wf(),
@@ -348,8 +344,8 @@ impl Connection {
     {
         let ghost o = *self;
         let n = self.events.len();
-        // The two buffers' allocations and frees.
-        tick(Tracked(bud), 2);
+        // The first buffer's allocation; the second's is `with_slots_b`'s.
+        tick(Tracked(bud), 1);
         let mut v: Vec<StreamEvent> = Vec::with_capacity(n);
         let ghost v0 = v;
         self.poll_stream_events_body(&mut v, Tracked(bud));
@@ -358,10 +354,7 @@ impl Connection {
             lemma_rs_kept_view(o, *self);
             assert(v@ =~= o.events_spec());
         }
-        if v.len() > 0 {
-            tick(Tracked(bud), v.len() as u64);
-        }
-        let mut r: CapVec<StreamEvent> = CapVec::new(v.len());
+        let mut r: CapVec<StreamEvent> = CapVec::with_slots_b(v.len(), Tracked(bud));
         let ghost v1 = v;
         vec_into_cap(&mut v, &mut r, Tracked(bud));
         proof {

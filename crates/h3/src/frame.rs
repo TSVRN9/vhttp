@@ -1895,11 +1895,7 @@ fn sort_ids_w_b(v: &[(u64, u64)], Tracked(bud): Tracked<&mut Budget>) -> (r: Cap
         lemma_sort_cost_b(n as nat, 0, (4 * n + 3) as nat);
     }
     // the allocation and its zero-fill (ruling R8)
-    tick(Tracked(bud), 1);
-    if n > 0 {
-        tick(Tracked(bud), n as u64);
-    }
-    let mut a: CapVec<u64> = CapVec::new(n);
+    let mut a: CapVec<u64> = CapVec::with_slots_b(n, Tracked(bud));
     let mut i: usize = 0;
     while i < n
         invariant
@@ -1922,11 +1918,7 @@ fn sort_ids_w_b(v: &[(u64, u64)], Tracked(bud): Tracked<&mut Budget>) -> (r: Cap
         i += 1;
     }
     // the second buffer, filled once so each pass can write it in place
-    tick(Tracked(bud), 1);
-    if n > 0 {
-        tick(Tracked(bud), n as u64);
-    }
-    let mut b: CapVec<u64> = CapVec::new(n);
+    let mut b: CapVec<u64> = CapVec::with_slots_b(n, Tracked(bud));
     let mut f: usize = 0;
     while f < n
         invariant
