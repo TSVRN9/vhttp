@@ -99,7 +99,6 @@ proof fn lemma_after_ok(c: Cert, rm: Rm, m: MirCrate, e: EEnv, dc: Set<nat>, cf:
         cgood(c, m, e, dc, after(m, e, cf, fr, d, next, r), lnext(labs(c, rm, mem), nw, r)),
         r matches LRes::Val(m1, _, _) ==> store_to(lnext(labs(c, rm, mem), nw, r), m1, d.p, clss(k)),
 {
-    hide(mok); hide(regs_ok); hide(wr); hide(ptok); hide(glob_w); hide(labs); hide(stko); hide(cgood); hide(placed); hide(vok); hide(store); hide(store_to); hide(lnext); hide(fq);
     let l2 = lnext(labs(c, rm, mem), nw, r);
     lemma_stopped(c, m, e, dc, cf, l2);
     if let LRes::Val(m1, io, bs) = r {
@@ -151,8 +150,6 @@ pub proof fn lemma_acall_leaf(c: Cert, rm: Rm, m: MirCrate, e: EEnv, dc: Set<nat
     ensures
         call_to(se, m, e, labs(c, rm, mem), mem, cf.io, t, Some(d), next, clsss(ks), l2) && cgood(c, m, e, dc, call(m, e, cf, mem, fr, t, Some(d), next), l2),
 {
-    hide(mok); hide(regs_ok); hide(wr); hide(ptok); hide(glob_w); hide(labs); hide(stko); hide(cgood); hide(leaf_of); hide(leaf); hide(call); hide(after); hide(leaf_to); hide(lnext); hide(aleaf); hide(avs); hide(well);
-    hide(lfok); hide(store_to); hide(panics); hide(se_ok); hide(sys_leaf); hide(num_arg); hide(clsss); hide(ty_arg); hide(clss); hide(lnw); hide(szal); hide(call_to); hide(qof); hide(fq);
     let hot = qof(c, qs.last()).hot;
     let n = szal(m, d.ty)->Some_0.0;
     let k = aleaf(c, m, hot, l, ty_arg(t.g), ks, n, g)->Some_0;
@@ -172,7 +169,7 @@ proof fn lemma_sys_open(c: Cert, m: MirCrate, e: EEnv, mem: Mem, io: Io, hot: bo
         aleaf(c, m, hot, Leaf::Syscall, ty_arg(ga), ks, n, g) matches Some(k) ==> asys(c, hot, ks) && n == 8 && k == num(8, true),
         vs.len() == 7 ==> leaf(m, e, mem, io, Leaf::Syscall, ga, vs, rt) == sys_leaf(e, mem, io, vs),
 {
-    hide(asys); hide(sys_leaf);
+
 }
 
 proof fn lemma_lsys(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, io: Io, se: Set<nat>, hot: bool, ga: Option<GenericArgs>, ks: Seq<Cs>, vs: Seq<EV>, rt: Ty, n: nat, g: usize)
@@ -190,7 +187,6 @@ proof fn lemma_lsys(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, io: Io, se:
             leaf_to(se, m, e, labs(c, rm, mem), mem, io, Leaf::Syscall, ga, clsss(ks), vs, rt, clss(k), nw) && lfok(c, rm, mem, g, nw, k, r)
         }),
 {
-    hide(mok); hide(regs_ok); hide(labs); hide(leaf_to); hide(well); hide(lfok); hide(se_ok); hide(sys_leaf); hide(num_arg); hide(clsss); hide(ty_arg); hide(leaf); hide(aleaf); hide(vok); hide(pds_ok); hide(lnw); hide(num); hide(clss);
     lemma_sys_open(c, m, e, mem, io, hot, ga, ks, vs, rt, n, g);
     assert(ks.len() == 7 && vs.len() == 7) by { reveal(asys); }
     lemma_asys(c, rm, m, e, mem, io, se, hot, ga, ks, vs, rt, g);
@@ -212,7 +208,6 @@ proof fn lemma_lout(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, io: Io, se:
             leaf_to(se, m, e, labs(c, rm, mem), mem, io, l, ga, clsss(ks), vs, rt, clss(k), nw) && lfok(c, rm, mem, g, nw, k, r)
         }),
 {
-    hide(mok); hide(regs_ok); hide(glob_w); hide(labs); hide(leaf_to); hide(avs); hide(well); hide(lfok); hide(se_ok); hide(sys_leaf); hide(num_arg); hide(clsss); hide(ty_arg); hide(asys); hide(leaf); hide(aleaf); hide(szal); hide(clss); hide(lnw); hide(lenr);
     if l is Syscall {
         lemma_lsys(c, rm, m, e, mem, io, se, hot, ga, ks, vs, rt, n, g);
     } else { lemma_aleaf(c, rm, m, e, mem, io, se, hot, l, ga, ks, vs, rt, n, g); }

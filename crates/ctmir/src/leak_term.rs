@@ -190,7 +190,7 @@ pub open spec fn target_ptr(m: MirCrate, e: EEnv, func: EV, vs: Seq<EV>) -> Resu
     }
 }
 
-proof fn lemma_open_target(m: MirCrate, e: EEnv, mem: Mem, func: EV, vs: Seq<EV>)
+pub proof fn lemma_open_target(m: MirCrate, e: EEnv, mem: Mem, func: EV, vs: Seq<EV>)
     ensures
         target_of(m, e, mem, func, vs) == match rigid(m, func.ty) {
             Some(RigidTy::FnDef(_, _)) => match item_of(m, func.ty) { Some((j, g)) => target_item(m, e, mem, j, g, vs), None => Err(Er::Unsup) },

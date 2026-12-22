@@ -149,7 +149,7 @@ pub open spec fn sg(m: MirCrate, w: Wit, s: St) -> bool { match s { St::Go(c) =>
 pub open spec fn top(c: Cfg, fr: EFr) -> Seq<EFr> { c.stk.update(c.stk.len() - 1, fr) }
 
 /// More objects and another last frame of the same instance.
-proof fn lemma_ci(m: MirCrate, w: Wit, mem: Mem, stk: Seq<EFr>, m1: Mem, f1: EFr)
+pub proof fn lemma_ci(m: MirCrate, w: Wit, mem: Mem, stk: Seq<EFr>, m1: Mem, f1: EFr)
     requires ci(m, w, mem, stk), minv(m, w, m1), m1.objs.len() >= mem.objs.len(), fok(m, w, m1, f1), f1.inst == stk.last().inst, f1.next == stk.last().next,
     ensures ci(m, w, m1, stk.update(stk.len() - 1, f1)),
 {
@@ -291,7 +291,7 @@ proof fn lemma_devirt(m: MirCrate, w: Wit, e: EEnv, mem: Mem, idx: nat, vs: Seq<
 }
 
 /// The arguments as the callee takes them have clean bytes, as many as their types.
-proof fn lemma_untuple(m: MirCrate, w: Wit, x: Inst, vs: Seq<EV>, ts: Seq<Ty>)
+pub proof fn lemma_untuple(m: MirCrate, w: Wit, x: Inst, vs: Seq<EV>, ts: Seq<Ty>)
     requires vgs(m, w, vs, ts), rust_call(x), flat_st(m, x, ts) is Some,
     ensures vs.len() > 0, untuple(m, vs.last()) matches Ok(r) && ({
         let (us, fs) = (flat_st(m, x, ts)->Some_0, vs.drop_last() + r);
@@ -493,7 +493,7 @@ proof fn lemma_term_drop(m: MirCrate, w: Wit, e: EEnv, c: Cfg, mem: Mem, fr: EFr
 }
 
 /// What a call evaluates.
-proof fn lemma_operands(m: MirCrate, w: Wit, e: EEnv, b: Body, mem: Mem, fr: EFr, func: Operand, args: Seq<Operand>, dest: Place)
+pub proof fn lemma_operands(m: MirCrate, w: Wit, e: EEnv, b: Body, mem: Mem, fr: EFr, func: Operand, args: Seq<Operand>, dest: Place)
     requires nd_ok(m, w), minv(m, w, mem), lg(m, b, mem, fr.locs), oper_st(m, w, b, func) is Some, opers_st(m, w, b, args, args.len()) is Some, place_st(m, w, b, dest) is Some,
     ensures nu(oper(m, e, b, mem, fr, func)), oper(m, e, b, mem, fr, func) matches Ok(f) ==> f.ty == oper_st(m, w, b, func)->Some_0 && cl(m, w, f.bs),
         nu(opers(m, e, b, mem, fr, args, args.len())), opers(m, e, b, mem, fr, args, args.len()) matches Ok(vs) ==> vgs(m, w, vs, opers_st(m, w, b, args, args.len())->Some_0),

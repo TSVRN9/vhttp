@@ -86,7 +86,7 @@ verus! {
 
 // ------------------------------------------------------------------ calls where everything is public
 
-proof fn lemma_vsok_w(c: Cert, rm: Rm, mem: Mem, ks: Seq<Cs>, vs: Seq<EV>)
+pub proof fn lemma_vsok_w(c: Cert, rm: Rm, mem: Mem, ks: Seq<Cs>, vs: Seq<EV>)
     requires
         vsok(c, rm, mem, ks, vs),
         pubn(ks),
@@ -134,7 +134,6 @@ proof fn lemma_aind_to(c: Cert, rm: Rm, m: MirCrate, dc: Set<nat>, mem: Mem, j: 
     ensures
         dest matches Some(d) ==> to is Some && lto(c, rm, m, dc, mem, wq(c, j), d, to->Some_0.0),
 {
-    hide(regs_ok); hide(aret); hide(wr); hide(ptok); hide(tc); hide(szal); hide(fill);
     let q = qof(c, wq(c, j));
     if let Some(d) = dest {
         if d.ty == b.locals@[0].ty && aret(c, m, dc, q) is Some {
@@ -164,7 +163,6 @@ pub proof fn lemma_aind(c: Cert, rm: Rm, m: MirCrate, e: EEnv, dc: Set<nat>, se:
             call_to(se, m, e, labs(c, rm, mem), mem, cf.io, t, dest, next, ks, l2) && cgood(c, m, e, dc, call(m, e, cf, mem, fr, t, dest, next), l2)
         }),
 {
-    hide(stko); hide(aret); hide(wr); hide(ptok); hide(enter); hide(labs); hide(lcl); hide(enter_to); hide(inok); hide(ls_ok); hide(leaf_of); hide(call); hide(call_to); hide(cgood); hide(regs_ok); hide(mok); hide(glob_w); hide(wargs); hide(pbs); hide(tc); hide(szal); hide(lto); hide(awr);
     let q = wq(c, t.j);
     let to1 = match to { Some((d, _)) => Some(d), None => None };
     if let Some(b) = m.insts@[t.j as int].body {

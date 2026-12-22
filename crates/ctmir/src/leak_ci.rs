@@ -190,7 +190,6 @@ proof fn lemma_pushed(c: Cert, rm: Rm, rn: Rm, m: MirCrate, e: EEnv, dc: Set<nat
     ensures
         rio(c, rn, m, e, dc, b, qs.push(q), stk.push(f1)),
 {
-    hide(mok); hide(regs_ok); hide(fq); hide(aret); hide(wr); hide(ptok); hide(placed); hide(glob_w);
     assert(rm.len() == a.objs.len()) by { reveal(mok); }
     assert(fq(c, rm, qs[qs.len() - 1], stk[stk.len() - 1]));
     lemma_fq_later(c, rm, rn, qs.last(), stk.last());
@@ -227,7 +226,6 @@ pub proof fn lemma_entered(c: Cert, rm: Rm, m: MirCrate, e: EEnv, dc: Set<nat>, 
     ensures
         cgood(c, m, e, dc, entered(cf, fr, enter(m, e, mem, t.j, b, t.vs, dest, next)), labs(c, rm, mem) + lcl(c, m, b, qof(c, q).ls@)),
 {
-    hide(mok); hide(regs_ok); hide(aret); hide(wr); hide(ptok); hide(placed); hide(glob_w); hide(enter); hide(labs); hide(lcl); hide(locs_ok); hide(stko); hide(lto);
     let (r, rn) = (enter(m, e, mem, t.j, b, t.vs, dest, next), rm + nats(qof(c, q).ls@));
     let l2 = labs(c, rm, mem) + lcl(c, m, b, qof(c, q).ls@);
     if let Ok((m1, f1)) = r { lemma_pushed(c, rm, rn, m, e, dc, mem, m1, qs, tp(cf, fr), q, f1, to); }
@@ -268,7 +266,6 @@ pub proof fn lemma_called(c: Cert, rm: Rm, m: MirCrate, e: EEnv, dc: Set<nat>, s
             call_to(se, m, e, labs(c, rm, mem), mem, cf.io, t, dest, next, ks, l2) && cgood(c, m, e, dc, call(m, e, cf, mem, fr, t, dest, next), l2)
         }),
 {
-    hide(rio); hide(enter); hide(labs); hide(lcl); hide(enter_to); hide(inok); hide(panics); hide(leaf_of); hide(call); hide(call_to); hide(entered); hide(cgood); hide(lto); hide(dto); hide(after); hide(tp); hide(stop);
     let ls = lcl(c, m, m.insts@[t.j as int].body->Some_0, qof(c, q).ls@);
     lemma_fn_to(se, m, e, labs(c, rm, mem), mem, cf.io, t, dest, next, ks, ls);
     lemma_open_call(m, e, cf, mem, fr, t, dest, next);
@@ -291,7 +288,6 @@ pub proof fn lemma_acall(c: Cert, rm: Rm, m: MirCrate, e: EEnv, dc: Set<nat>, se
             call_to(se, m, e, labs(c, rm, mem), mem, cf.io, t, dest, next, clsss(ks), l2) && cgood(c, m, e, dc, call(m, e, cf, mem, fr, t, dest, next), l2)
         }),
 {
-    hide(stko); hide(aret); hide(wr); hide(ptok); hide(enter); hide(labs); hide(lcl); hide(aenter); hide(enter_to); hide(inok); hide(ls_ok); hide(vsok); hide(leaf_of); hide(call); hide(call_to); hide(clsss); hide(cgood); hide(regs_ok); hide(mok); hide(glob_w);
     let b = m.insts@[t.j as int].body->Some_0;
     lemma_aenter(c, rm, m, e, mem, b, qof(c, q as nat).ls@, ks, t.vs, t.j, dest, next);
     if let Some(d) = dest { assert(lto(c, rm, m, dc, mem, q as nat, d, to->Some_0)); }
