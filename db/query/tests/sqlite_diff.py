@@ -243,8 +243,31 @@ def select():
         if rnd.random() < 0.5:
             return f"SELECT DISTINCT COUNT(*), MAX(c) FROM t{where(['a', 'b'], ['c'])} GROUP BY b", False
         return f"SELECT * FROM v{where(['a', 'd'], ['c'])} ORDER BY a", True
+    if rnd.random() < 0.5:
+        return several()
     c = ["p.a", "q.a", "p.b", "q.b"]
     return f"SELECT p.a, q.a, q.c FROM t p, t q WHERE p.a = q.b AND {cond(c, ['p.c', 'q.c'], 2)}", False
+
+
+def several():
+    """Three or four tables, joined by columns of any two of them, so that another order than the one written is often the better."""
+    ts = [(rnd.choice("tuv"), n) for n in "wxyz"[:rnd.randrange(3, 5)]]
+    ints = {n: [f"{n}.{c}" for c in COLS[t] if c != "c"] for t, n in ts}
+    names = [n for _, n in ts]
+    on = [f"{n}.a = {rnd.choice(ints[rnd.choice([m for m in names if m != n])])}" for n in names if rnd.random() < 0.8]
+    on += [f"{rnd.choice(ints[n])} {rnd.choice(['=', '=', 'IN', '<'])} {rnd.randrange(5)}".replace("IN ", "IN (2, 3, ") + "" for n in names if rnd.random() < 0.4]
+    on = [e + ")" if "IN (" in e else e for e in on]
+    if rnd.random() < 0.3:
+        on.append(cond([c for n in names for c in ints[n]], [], 1))
+    rnd.shuffle(on)
+    w = f" WHERE {' AND '.join(on)}" if on else ""
+    f = f"FROM {', '.join(f'{t} {n}' for t, n in ts)}{w}"
+    if len(on) < 3 or rnd.random() < 0.3:
+        return f"SELECT COUNT(*), MIN(w.a), SUM(x.a), MAX(y.a) {f}", True
+    keys = ", ".join(f"{n}.a" for n in names)
+    if rnd.random() < 0.3:
+        return f"SELECT w.a, COUNT(*), SUM(x.a) {f} GROUP BY w.a ORDER BY w.a", True
+    return f"SELECT {keys}, x.a + y.a {f}" + (f" ORDER BY {keys}" if rnd.random() < 0.5 else ""), False
 
 
 def index():

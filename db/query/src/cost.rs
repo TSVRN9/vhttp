@@ -11,6 +11,10 @@ use crate::meter::*;
 #[cfg(verus_only)]
 use crate::reach::*;
 #[cfg(verus_only)]
+use crate::order::*;
+#[cfg(verus_only)]
+use crate::reorder::*;
+#[cfg(verus_only)]
 use crate::ways::*;
 #[cfg(verus_only)]
 use crate::sem::*;
@@ -156,8 +160,24 @@ pub open spec fn steps_cost(ws: Seq<SRow>, steps: Seq<SStep>, db: SDb) -> Cost
     }
 }
 
-/// A stage over the tables, and the rows it keeps.
+/// A stage over the tables, and the rows it keeps. If it goes over them in another order (`order`), then the rows found are sorted, and the stage
+/// goes over them. If that way it fails on a row, it goes over the tables as written, since the first error there is the one to give.
 pub open spec fn pass_cost(q: SStage, ts: Seq<STable>) -> Cost {
+    match order_of(q, schemas_of(ts)) {
+        None => written_cost(q, ts),
+        Some(o) => {
+            let st = turned_stage(q.pred, schemas_of(ts), o);
+            let c = written_cost(st, perm(ts, o));
+            match collect(st, cross(Seq::empty(), rows_of(perm(ts, o)))) {
+                Ok(rs) => Cost { cmps: c.cmps + sort_cost(rs.len()), peak: c.peak + rs.len(), ..c },
+                Err(_) => then(c, written_cost(q, ts)),
+            }
+        },
+    }
+}
+
+/// The same with the tables in the order they have.
+pub open spec fn written_cost(q: SStage, ts: Seq<STable>) -> Cost {
     let c = collect_cost(q, ts);
     Cost { peak: c.peak + kept_of(q, ts), ..c }
 }
@@ -879,16 +899,39 @@ pub proof fn lemma_after(b0: Work, b1: Work, b2: Work, n: nat, c: Cost, kept: na
 {
 }
 
+proof fn lemma_pass_most(q: SStage, ts: Seq<STable>)
+    ensures
+        pass_cost(q, ts).writes == 0,
+        pass_cost(q, ts).reads <= nested(most_ways(q.pred), ts) + match order_of(q, schemas_of(ts)) {
+            None => 0,
+            Some(o) => nested(most_ways(q.pred), perm(ts, o)),
+        },
+{
+    lemma_scan_most(q, Ok(Seq::empty()), Seq::empty(), ts);
+    if let Some(o) = order_of(q, schemas_of(ts)) {
+        let st = turned_stage(q.pred, schemas_of(ts), o);
+        lemma_scan_most(st, Ok(Seq::empty()), Seq::empty(), perm(ts, o));
+        lemma_renum_ways(q.pred, places(schemas_of(ts), o));
+    }
+}
+
 /// A SELECT costs at most this whatever the plan is: nested loops over whole tables, once for each path that its condition gives, and one
 /// sort of what they give.
 pub proof fn lemma_query_most(q: SQuery, db: SDb)
     ensures
-        q.steps.len() == 0 ==> query_cost(q, db).reads <= nested(most_ways(first_stage(q).pred), tables_of(q.tables, db)),
+        q.steps.len() == 0 ==> query_cost(q, db).reads <= ({
+            let k = most_ways(first_stage(q).pred);
+            let ts = tables_of(q.tables, db);
+            nested(k, ts) + match order_of(first_stage(q), schemas_of(ts)) {
+                None => 0,
+                Some(o) => nested(k, perm(ts, o)),
+            }
+        }),
         query_cost(q, db).writes == 0,
 {
     let ts = tables_of(q.tables, db);
-    lemma_scan_most(first_stage(q), Ok(Seq::empty()), Seq::empty(), ts);
-    lemma_scan_most(base_stage(q), Ok(Seq::empty()), Seq::empty(), ts);
+    lemma_pass_most(first_stage(q), ts);
+    lemma_pass_most(base_stage(q), ts);
     if let Ok(ws) = collect(base_stage(q), product(q, db)) {
         lemma_steps_write_nothing(ws, q.steps, db);
     }

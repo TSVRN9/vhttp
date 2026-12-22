@@ -3,9 +3,11 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use db_query::change::DbErr;
 use db_query::exec::{Out, Session};
 use db_query::map::{OrderedMap, Rows};
 use db_query::refmap::RefMap;
+use db_query::sem::SqlErr;
 use db_query::val::Val;
 
 /// A map that counts the entries it gives, and the calls that give none.
@@ -118,4 +120,36 @@ fn a_choice_for_each_row_and_in_a_change() {
     db.check("UPDATE t SET b = 9 WHERE id IN (8, 1009)", &[2], 20);
     db.check("DELETE FROM t WHERE id IN (8, 1009, 5000)", &[2], 24);
     db.check("SELECT COUNT(*) FROM t WHERE id IN (7, 8, 9, 1009)", &[2], 16);
+}
+
+/// `few` first, though `t` is written first: a table read whole for each row of the other is 2000 entries 3 times or 3 entries 2000 times.
+#[test]
+fn a_join_in_the_better_order() {
+    let mut db = Db::new();
+    db.check("SELECT id FROM t, few WHERE id = v", &[3, 1500], 24);
+    db.check("SELECT id FROM t JOIN few ON t.id = few.v WHERE few.k = 2", &[1500], 16);
+    // the order of the rows is that of the tables as written: by `id`, though `few` gives 1500 first
+    db.ask("UPDATE few SET v = 1600 WHERE k = 1");
+    db.check("SELECT id FROM t, few WHERE id = v", &[1500, 1600], 24);
+    db.check("SELECT k FROM t, few WHERE id = v", &[2, 1], 24);
+    db.check("SELECT k FROM few, t WHERE id = v", &[1, 2], 24);
+    // three tables, the first two not linked to each other
+    db.check("SELECT x.id FROM t x, t y, few WHERE x.id = y.b AND y.id = v", &[1500 % 7, 1600 % 7], 40);
+}
+
+/// With a LIMIT the tables are read as written, up to the row that is enough.
+#[test]
+fn a_join_with_a_limit() {
+    let mut db = Db::new();
+    db.check("SELECT id FROM t, few WHERE id < v LIMIT 2", &[0, 0], 30);
+}
+
+/// An error is the one that the order as written meets first.
+#[test]
+fn a_join_that_fails() {
+    let mut db = Db::new();
+    db.ask("CREATE TABLE big (k INT PRIMARY KEY, w INT)");
+    db.ask("INSERT INTO big VALUES (1, 9223372036854775807), (2, 5)");
+    let r = db.s.run(b"SELECT id FROM t, big WHERE id = k AND w + 1 > 0", &vec![]);
+    assert!(matches!(r, Err(DbErr::Sql(SqlErr::OutOfRange))), "{:?}", r.is_ok());
 }

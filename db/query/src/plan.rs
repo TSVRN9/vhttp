@@ -212,10 +212,10 @@ fn op_bounds_exec(o: BinOp, upper: bool) -> (r: bool)
 
 // ---- the choice, as a function: what a statement costs is said of the plan (`cost.rs`) ----
 
-/// The value of `e`, when the tables before suffice for it and it has type `t`.
+/// The value of `e`, when the tables before suffice for it and it has type `t` or is NULL.
 pub open spec fn value_of(e: SRExpr, row: SRow, t: Ty) -> Option<SVal> {
     match eval(e, row) {
-        Ok(v) => if cols_below(e, row.len() as int) && ty_of(v) == Some(t) {
+        Ok(v) => if cols_below(e, row.len() as int) && of_ty(v, t) {
             Some(v)
         } else {
             None
@@ -228,7 +228,7 @@ pub open spec fn compares(o: BinOp) -> bool {
     o is Eq || o is Ne || o is Lt || o is Le || o is Gt || o is Ge
 }
 
-/// The bound that `l o r` puts on column `c`.
+/// The bound that `l o r` puts on column `c`. Compared with NULL nothing is true, so what is left is nothing: no more than NULL, and not NULL.
 pub open spec fn bound_by(o: BinOp, l: SRExpr, r: SRExpr, row: SRow, c: usize, t: Ty, upper: bool) -> Option<SVal> {
     let left = l == RExpr::<Seq<u8>, Seq<SVal>>::Col(c);
     if !compares(o) || (!left && r != RExpr::<Seq<u8>, Seq<SVal>>::Col(c)) {
@@ -236,7 +236,9 @@ pub open spec fn bound_by(o: BinOp, l: SRExpr, r: SRExpr, row: SRow, c: usize, t
     } else {
         match value_of(if left { r } else { l }, row, t) {
             None => None,
-            Some(v) => if op_bounds(o, if left { upper } else { !upper }) {
+            Some(v) => if v is Null {
+                Some(if upper { Val::Null } else { least() })
+            } else if op_bounds(o, if left { upper } else { !upper }) {
                 Some(v)
             } else if !upper {
                 Some(least())
@@ -379,7 +381,7 @@ pub open spec fn optv(v: Option<Value>) -> Option<SVal> {
 fn known_value(e: &XExpr, row: &Row, t: Ty) -> (r: Option<Value>)
     ensures
         optv(r) == value_of(rv(*e), vals(row@), t),
-        r matches Some(v) ==> ty_of(v@) == Some(t) && forall|full: SRow| #[trigger]
+        r matches Some(v) ==> of_ty(v@, t) && forall|full: SRow| #[trigger]
             ext(vals(row@), full) ==> eval(rv(*e), full) == Ok::<SVal, SqlErr>(v@),
 {
     if !cols_below_exec(e, row.len()) {
@@ -388,17 +390,15 @@ fn known_value(e: &XExpr, row: &Row, t: Ty) -> (r: Option<Value>)
     match eval_exec(e, row) {
         Ok(v) => {
             match ty_of_exec(&v) {
-                Some(u) => if u == t {
+                Some(u) if u != t => None,
+                _ => {
                     proof {
                         assert forall|full: SRow| #[trigger] ext(vals(row@), full) implies eval(rv(*e), full) == Ok::<SVal, SqlErr>(v@) by {
                             lemma_eval_ext(rv(*e), vals(row@), full);
                         }
                     }
                     Some(v)
-                } else {
-                    None
                 },
-                None => None,
             }
         },
         Err(_) => None,
@@ -412,7 +412,7 @@ pub open spec fn least() -> SVal {
 
 proof fn lemma_cmp_bounds(o: BinOp, l: SRExpr, r: SRExpr, row: SRow, c: usize, t: Ty, upper: bool, v: SVal, left: bool)
     requires
-        ty_of(v) == Some(t),
+        of_ty(v, t),
         compares(o),
         (if left { l } else { r }) == RExpr::<Seq<u8>, Seq<SVal>>::Col(c),
         forall|full: SRow| #[trigger] ext(row, full) ==> eval(if left { r } else { l }, full) == Ok::<SVal, SqlErr>(v),
@@ -426,10 +426,11 @@ proof fn lemma_cmp_bounds(o: BinOp, l: SRExpr, r: SRExpr, row: SRow, c: usize, t
             v,
         ),
         !upper ==> bounds(RExpr::Bin(o, Box::new(l), Box::new(r)), row, c as int, t, upper, least()),
+        v is Null ==> bounds(RExpr::Bin(o, Box::new(l), Box::new(r)), row, c as int, t, upper, Val::Null),
 {
     let pred = RExpr::Bin(o, Box::new(l), Box::new(r));
     assert forall|full: SRow| #![trigger ext(row, full)]
-        ext(row, full) && c < full.len() && of_ty(full[c as int], t) && (full[c as int] is Null || (op_bounds(
+        ext(row, full) && c < full.len() && of_ty(full[c as int], t) && (v is Null || full[c as int] is Null || (op_bounds(
             o,
             if left { upper } else { !upper },
         ) && val_cmp(v, full[c as int]) == wrong(upper))) implies holds(pred, full) == Ok::<bool, SqlErr>(false) by {
@@ -472,7 +473,9 @@ fn cmp_bound(o: BinOp, l: &XExpr, r: &XExpr, row: &Row, c: usize, t: Ty, upper: 
             proof {
                 lemma_cmp_bounds(o, rv(*l), rv(*r), vals(row@), c, t, upper, v@, left);
             }
-            if op_bounds_exec(o, if left { upper } else { !upper }) {
+            if matches!(v, Val::Null) {
+                Some(if upper { Val::Null } else { Val::Bool(false) })
+            } else if op_bounds_exec(o, if left { upper } else { !upper }) {
                 Some(v)
             } else if !upper {
                 Some(Val::Bool(false))

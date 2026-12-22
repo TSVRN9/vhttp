@@ -91,8 +91,16 @@ map only.
   is first). The cost: LIMIT stops the fetching but not the reading of the range, and the keys of the range are held in memory.
   All columns of the condition being in the index does not save the fetch.
 - **Choice** (`plan::choose_path`, `ways::choose_plan`). For each table, given the rows of those before it: the index or primary key with the most leading
-  columns fixed to one value, then one with a range on the next column; the primary key on a tie. There are no statistics and no join
-  reordering. The choice is proved to be harmless, not to be good.
+  columns fixed to one value, then one with a range on the next column; the primary key on a tie. There are no statistics. The choice is proved
+  to be harmless, not to be good; what it costs is proved (Cost).
+- **The order of a join** (`order.rs`, `reorder.rs`, `pass.rs`). The tables are read in another order than the one written if fewer of them are then read
+  whole for each row of those before. For each table there is one candidate, which starts with it and then takes, again and again, the first in FROM
+  that the condition finds by a key or an index from the tables taken, else the first that is left. The best of those wins, and the order written on a tie. So `FROM big, small WHERE big.id = small.v` reads
+  `small` once and looks up `big`. No statistics are needed for that, and there are none; which of two tables that are both read whole is the smaller is not known.
+  The meaning fixes the order of the rows (by the primary keys of the tables as written), which LIMIT, SUM's overflow and ties of ORDER BY show: so the
+  rows found are sorted by those keys, then go on. `reorder::lemma_reordered` proves that they are the same rows in the same places. If a row
+  fails, the join is done again as written, since the first error there is the one to give. As written stays: a stage that LIMIT can stop early,
+  and FROM from its first LEFT, RIGHT or FULL JOIN on.
 - **IN and OR** (`ways.rs`, `gather.rs`). A conjunct that is `c IN (..)`, a list or a subquery, or an OR has choices. If each of them, together
   with the rest of the condition, gives a path that fixes a column and is better than the one path without it, the table is read by all of
   them: the primary keys that they lead to are put together, sorted, taken once each, and the rows fetched in that order (PostgreSQL's
@@ -120,9 +128,10 @@ map only.
 
 ## Execution
 
-Nested loops in FROM order, one row per table in memory. For each table, the condition's conjuncts of the form `column op e`, `e` known
+Nested loops, in FROM order or a better one (above), one row per table in memory. For each table, the condition's conjuncts of the form `column op e`, `e` known
 from the tables before, and `column IS [NOT] NULL`, bound the leading columns of the primary key or of an index on both sides (`plan.rs`),
-so a point lookup, a range scan and an index nested-loop join on such a prefix each read only their range. A row outside the bounds adds
+so a point lookup, a range scan and an index nested-loop join on such a prefix each read only their range. Compared with NULL a column is
+bounded to nothing, so a NULL foreign key finds no row and reads one at most. A row outside the bounds adds
 nothing, and none is read but the one that ends the range. Sorting, grouping, and the rows an UPDATE or DELETE changes are held in memory.
 
 ## Subqueries
@@ -205,6 +214,9 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
   primary key on the join column that is the matching rows and 1 more; without one it is the whole inner table each time, so two tables cost
   `n + n m`. That product is in the bound, not hidden: `cost::lemma_query_most` gives it as the most any plan reads. There is no hash or
   merge join.
+- **A join in another order** (`cost::pass_cost`) costs what the nested loops cost in that order, a sort of the `h` rows found, and those rows held twice, the found and the kept.
+  If a row fails, the join as written is paid too. Whether another order is taken depends on the statement and the schema only (`order::order_of`), so
+  the bound of a statement is known before it runs.
 - **From the first LEFT, RIGHT or FULL JOIN on** (`join.rs`) each step reads its table by one such scan for each row before it, by an index if ON allows one, and
   the rows so far and those the step makes are both in memory (`cost::steps_cost`); without one no product is ever held.
   `cost::lemma_mates_most`: a step over `n` rows and a table of `m` reads at most `n (2m + 1)`, and with an ON of `p` choices `n (pm + p + m)`.

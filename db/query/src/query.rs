@@ -7,6 +7,7 @@ use crate::change::*;
 use crate::cost::*;
 use crate::eval::*;
 use crate::join::*;
+use crate::pass::*;
 use crate::map::*;
 #[cfg(verus_only)]
 use crate::layout::*;
@@ -485,48 +486,6 @@ pub fn stages<'a>(q: Query<'a>) -> (r: (Beginning<'a>, Ending<'a>, Vec<Vec<u8>>)
                 cols,
             )
         },
-    }
-}
-
-/// A stage over the tables, with what it keeps.
-fn pass_exec<M: OrderedMap>(m: &mut Meter<M>, st: &Stage, tabs: &Vec<Tab>, Ghost(ts): Ghost<Seq<STable>>, Ghost(db): Ghost<SDb>) -> (r:
-    Result<Pile<Row>, DbErr<M::Error>>)
-    requires
-        ready(*old(m), db),
-        tabs_ok(tabs@, db),
-        tab_tables(tabs@, db) == ts,
-    ensures
-        final(m).base() == old(m).base(),
-        ({
-            let c = pass_cost(st@, ts);
-            match r {
-                Ok(v) => swapped(old(m).work(), final(m).work(), c, 0, v@.len()) && v@.len() <= c.peak,
-                Err(DbErr::Sql(_)) => swapped(old(m).work(), final(m).work(), c, 0, 0),
-                Err(DbErr::Store(_)) => spent(old(m).work(), final(m).work(), c, 0, false),
-            }
-        }),
-        match r {
-            Ok(v) => ready(*final(m), db) && final(m).view() == old(m).view() && collect(st@, cross(Seq::empty(), rows_of(ts))) == Ok::<
-                Seq<SRow>,
-                SqlErr,
-            >(rows(v@)) && wide(v@, st.out@.len()),
-            Err(DbErr::Sql(e)) => ready(*final(m), db) && final(m).view() == old(m).view() && collect(
-                st@,
-                cross(Seq::empty(), rows_of(ts)),
-            ) == Err::<Seq<SRow>, SqlErr>(e),
-            Err(DbErr::Store(_)) => broken(*final(m)),
-        },
-{
-    hide(collect_cost);
-    hide(given);
-    hide(kept_of);
-    hide(collect);
-    hide(cross);
-    assert(tab_rows(tabs@, db) =~= rows_of(ts));
-    match collect_scan(m, st, tabs, Ghost(db)) {
-        Err(e) => Err(DbErr::Store(e)),
-        Ok(Err(e)) => Err(DbErr::Sql(e)),
-        Ok(Ok(rs)) => Ok(rs),
     }
 }
 

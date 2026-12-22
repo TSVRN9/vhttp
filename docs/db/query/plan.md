@@ -13,11 +13,13 @@ What `db/query` still needs before an ordinary application can use it, in the or
 | 6 | `RIGHT` and `FULL JOIN` | done |
 | 7 | `ALTER TABLE .. RENAME`, `DROP COLUMN` | done |
 | 8 | `CHECK`, foreign keys: a new form of the schema's row, not a new version | done, without `ON DELETE` actions |
-| 9 | the planner: IN and OR by the primary key and by indexes (`ways.rs`); the order of joins | the first is done |
+| 9 | the planner: IN and OR by the primary key and by indexes (`ways.rs`); the order of joins (`order.rs`) | done |
 | 10 | prepared statements: bound once and run with many parameters | |
 | 11 | errors that name the table, the column and the place in the text | |
 | 12 | `EXPLAIN` | |
 | 13 | `JOIN .. USING`, `INTERSECT`, `EXCEPT`, IN on two columns | |
+
+Later, seen by `phase-db-engine`: an UPDATE writes all index entries of a row again though no indexed column changed (3.9 times SQLite's bytes).
 
 The rlimit: a `hide(f)` is not free. Each one is a disjunct in the axiom that says which functions are transparent, and the solver decides it
 for every function in reach: 13 of them cost 9.8M in a function with an empty body, 0.01M without. So hide only what the proof drowns in, never by

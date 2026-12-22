@@ -476,6 +476,78 @@ fn copy_col(c: &Col) -> (r: Col)
     Col { name: copy_bytes(c.name.as_slice()), ty: c.ty, not_null: c.not_null, default: c.default.copy() }
 }
 
+fn copy_cols(cs: &Vec<usize>) -> (r: Vec<usize>)
+    ensures
+        r@ == cs@,
+{
+    let mut out: Vec<usize> = Vec::new();
+    let mut i = 0;
+    while i < cs.len()
+        invariant
+            i <= cs@.len(),
+            out@ == cs@.take(i as int),
+        decreases cs@.len() - i,
+    {
+        out.push(cs[i]);
+        assert(out@ =~= cs@.take(i + 1));
+        i += 1;
+    }
+    assert(out@ =~= cs@);
+    out
+}
+
+pub fn copy_schema(sc: &Schema) -> (r: Schema)
+    ensures
+        r@ == sc@,
+{
+    let mut cols: Vec<Col> = Vec::new();
+    while cols.len() < sc.cols.len()
+        invariant
+            cols@.len() <= sc.cols@.len(),
+            forall|j: int| 0 <= j < cols@.len() ==> (#[trigger] cols@[j])@ == sc.cols@[j]@,
+        decreases sc.cols@.len() - cols@.len(),
+    {
+        let i = cols.len();
+        cols.push(copy_col(&sc.cols[i]));
+    }
+    let mut idx: Vec<Index> = Vec::new();
+    while idx.len() < sc.idx.len()
+        invariant
+            idx@.len() <= sc.idx@.len(),
+            forall|j: int| 0 <= j < idx@.len() ==> (#[trigger] idx@[j])@ == sc.idx@[j]@,
+        decreases sc.idx@.len() - idx@.len(),
+    {
+        let x = &sc.idx[idx.len()];
+        idx.push(Index { name: copy_bytes(x.name.as_slice()), cols: copy_cols(&x.cols), uniq: x.uniq });
+    }
+    let mut checks: Vec<CExpr> = Vec::new();
+    while checks.len() < sc.checks.len()
+        invariant
+            checks@.len() <= sc.checks@.len(),
+            forall|j: int| 0 <= j < checks@.len() ==> crate::eval::rv(#[trigger] checks@[j]) == crate::eval::rv(sc.checks@[j]),
+        decreases sc.checks@.len() - checks@.len(),
+    {
+        let i = checks.len();
+        checks.push(crate::dml::copy_expr(&sc.checks[i]));
+    }
+    let mut links: Vec<Link> = Vec::new();
+    while links.len() < sc.links.len()
+        invariant
+            links@.len() <= sc.links@.len(),
+            forall|j: int| 0 <= j < links@.len() ==> (#[trigger] links@[j])@ == sc.links@[j]@,
+        decreases sc.links@.len() - links@.len(),
+    {
+        let l = &sc.links[links.len()];
+        links.push(Link { table: copy_bytes(l.table.as_slice()), cols: copy_cols(&l.cols) });
+    }
+    let r = Schema { cols, pk: copy_cols(&sc.pk), idx, checks, links, kids: copy_names(&sc.kids) };
+    assert(r@.cols =~= sc@.cols);
+    assert(r@.idx =~= sc@.idx);
+    assert(r@.checks =~= sc@.checks);
+    assert(r@.links =~= sc@.links);
+    r
+}
+
 pub fn less_col_exec(cs: &Vec<usize>, p: usize) -> (r: Vec<usize>)
     ensures
         r@ == less_col(cs@, p as int),
