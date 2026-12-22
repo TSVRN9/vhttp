@@ -25,7 +25,7 @@ use crate::mem_run::goes;
 use crate::refine::prefix;
 use crate::rt_boot::Boot;
 #[cfg(verus_keep_ghost)]
-use crate::rt_boot::{boot_fix, boot_ok, boot_ret, boot_run, booted, handed, recs_zero, RECS};
+use crate::rt_boot::{boot_fix, boot_ok, boot_ret, boot_run, booted, handed, recs_zero, user_top, RECS};
 use crate::rt_boot_x::check_boot;
 #[cfg(verus_keep_ghost)]
 use crate::rt_boot_x::{stack_at, start_at, start_sat, STK_WIT};
@@ -176,7 +176,7 @@ pub open spec fn can_start(img: Image, t: Boot, stk: nat) -> bool { exists|x: St
 /// `x.s` is an entry of `rt_start(records, mode)`, called by `_start`.
 pub open spec fn at_main(img: Image, t: Boot, stk: nat, x: Start) -> bool {
     let (s, sp) = (x.s, x.s.gpr[4]);
-    &&& env_ok(x.e) && loaded(img, x.base, s) && s.rip == x.base + t.main && state_ok(s) && !s.df
+    &&& env_ok(x.e) && x.base <= user_top() && loaded(img, x.base, s) && s.rip == x.base + t.main && state_ok(s) && !s.df
     &&& sp % 16 == 8 && stk <= sp && mapped(s, (sp - stk) as u64, stk + 8) && writable(s, (sp - stk) as u64, stk + 8) && off_image(img, x.base, sp - stk, (stk + 8) as int)
     &&& le_bytes(s.mem, sp, 8) == boot_ret(t, x.base)
     &&& s.gpr[7] == x.base + t.recs && (x.base + t.recs) % 8 == 0 && recs_zero(s, x.base + t.recs) && s.gpr[6] == (if s.doitm is On { 1u64 } else { 0 })
