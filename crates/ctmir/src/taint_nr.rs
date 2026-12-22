@@ -105,6 +105,7 @@ pub open spec fn stmt_dead(fr: Frame, s: Statement) -> bool {
     match s.kind {
         StatementKind::Assign(p, rv) => rv_dead(fr, rv) || place_dead(fr, p),
         StatementKind::SetDiscriminant { place, .. } => place_dead(fr, place),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => op_dead(fr, x),
         _ => false,
     }
 }
