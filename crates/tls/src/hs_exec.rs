@@ -2292,6 +2292,7 @@ impl<'a> ServerHandshake<'a> {
         proof {
             crate::api::lemma_tls_cost_values();
             theorem_reader_bound(cfg, tp, s0, level, data@, rand@);
+            crate::rfc_scope::theorem_tls_err_in_scope(cfg, tp, s0, level, data@, rand@);
         }
         tick(Tracked(b), (EV_CAP + 1) as u64);
         let mut evs: CapVec<TlsEvent> = CapVec::new(EV_CAP);
@@ -2351,6 +2352,7 @@ impl<'a> ServerHandshake<'a> {
                 cfg == old(self).cfg_view(),
                 tp == old(self).tp_view(),
                 target == spec_on_crypto(cfg, tp, s0, level, data@, rand@),
+                target.1 matches Err(e) ==> crate::rfc_scope::rfc_server_abort(cfg, tp, s0, level, data@, rand@, e),
                 s0 == old(self)@,
                 spec_readers_ok(target.0),
                 i < data@.len(),
@@ -3686,6 +3688,7 @@ impl<'a> ServerHandshake<'a> {
         proof {
             crate::api::lemma_tls_cost_values();
             theorem_reader_bound(cfg, tp, s0, level, data@, rand@);
+            crate::rfc_scope::theorem_tls_err_in_scope(cfg, tp, s0, level, data@, rand@);
         }
         let mut evs: CapVec<TlsEvent> = CapVec::new(EV_CAP);
         if let SpecPhase::Failed = self.phase {
@@ -3744,6 +3747,7 @@ impl<'a> ServerHandshake<'a> {
                 cfg == old(self).cfg_view(),
                 tp == old(self).tp_view(),
                 target == spec_on_crypto(cfg, tp, s0, level, data@, rand@),
+                target.1 matches Err(e) ==> crate::rfc_scope::rfc_server_abort(cfg, tp, s0, level, data@, rand@, e),
                 s0 == old(self)@,
                 spec_readers_ok(target.0),
                 i < data@.len(),
