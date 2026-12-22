@@ -150,7 +150,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-membound2 | the memory bound's buffers held to their capacity by proof: the name trie's nodes and every `Vec` a mem spec counts twice, in byteq's CapVec (mem-exact-flag) | in progress | cl-membound | - |
 | cl-costcid | the connection IDs (issue, receive, retire, route) on the Budget; evicted CIDs too | merged | 9b4 | 25bc0e3f |
 | cl-duvetquic | RFC 9000, 9001 and 9002 MUSTs cited or listed as open rows; ACK Delay read with the peer's exponent; boot refuses without the DF bit | merged | 12 | 23c2c976 |
-| cl-incr | the Z3 query replay and touched-crate checks for development (no gate of record uses them); 36 budget-less tls twins deleted | merged | 12 | 9a438b07 |
+| cl-incr | the Z3 query replay and touched-crate checks for development (no gate of record uses them); 36 budget-less tls twins and the unshipped `build_flight` deleted; the dearest proofs split | merged | 12 | f4b597bd |
 | cl-outsdrop | h3 output lists, frame and header parses charged to the Budget where they are dropped or made | merged | 9b4 | 8326b90e |
 | cl-taintsem | noninterference theorem for the taint check over a MIR subset, on the evaluator's own runs; the shipped Drop rule tightened (sc-ct-taint-sem stays open) | merged | 8 | 81c6acc5 |
 | cl-devfast | `scripts/dev.sh`: a development proof check on a cut copy of the crate (no gate calls it) | merged | 12 | 7448d372 |

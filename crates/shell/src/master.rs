@@ -123,9 +123,10 @@ pub struct Life {
 /// Act `x`, after `a`.
 pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
     &&& a.len() == 0 ==> match x {
-        // RFC 9000 §7.2, §14.1: a connection begins with a client's Initial, in a datagram of at least 1200 bytes
-        Act::Opened { off, p, .. } => off == 0 && p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8,
-        Act::Refused { off, p, .. } => off == 0 && p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8,
+        // RFC 9000 §7.2, §14.1: a connection begins with a client's Initial, in a datagram of at least 1200 bytes; it is the
+        // first packet of the datagram that opens (§12.2 has the others processed when one does not)
+        Act::Opened { p, .. } => p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8,
+        Act::Refused { p, .. } => p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8,
         _ => false,
     }
     &&& a.len() > 0 ==> !(a.last() is Gone)

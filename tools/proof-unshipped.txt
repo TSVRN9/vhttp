@@ -188,6 +188,7 @@ quic::lemma_sat_open_inv_b
 quic::lemma_sat_open_limits
 quic::lemma_sat_open_send
 quic::lemma_sat_open_timers
+quic::lemma_sat_open_trace
 quic::lemma_sat_open_tx
 quic::lemma_sat_rec_amended
 quic::lemma_sat_rec_chain
@@ -213,16 +214,5 @@ quictls::lemma_send_body_composes
 tls::ext::lemma_bit_zero
 tls::lemma_bit_set_other
 tls::lemma_bit_set_same
-tls::lemma_cert_len
 tls::lemma_ch_err_rule
-tls::lemma_client_hello_ok
-tls::lemma_cv_len
-tls::lemma_ee_len
-tls::lemma_ext_len
-tls::lemma_fin_len
 tls::lemma_finished_err_rule
-tls::lemma_hs_len
-tls::lemma_key_share_list_lens
-tls::lemma_sh_len
-tls::lemma_sig_facts
-tls::lemma_vlen
