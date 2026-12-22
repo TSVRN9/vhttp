@@ -218,6 +218,9 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
             } else {
                 0
             },
+            // `TlsApi::on_crypto`'s: what TLS sent comes off what it may still send.
+            tls::send_bound::send_pot(final(self).view().hs.phase) + tls_send_bytes(tls_events(r.1@))
+                <= tls::send_bound::send_pot(old(self).view().hs.phase),
             tls_params_fit(tls_events(r.1@)),
             final(self).ready(tls_events(r.1@)),
             old(b).n() - final(b).n() <= x_tls_tp(data@.len()),
