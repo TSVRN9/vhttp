@@ -117,6 +117,43 @@ impl Connection {
     {
     }
 
+    /// Frame `x` of `fs`, from `b` to `c`, after those before it, from `a`: what the datagram's frame, the streams, the CIDs and
+    /// the CRYPTO bytes of the prefix come to.
+    #[verifier::spinoff_prover]
+    proof fn lemma_frame_onto(a: Connection, b: Connection, c: Connection, fs: Seq<SpecFrame>, x: int, ks: Seq<Seq<u8>>)
+        requires
+            0 <= x < fs.len(),
+            b.wf(),
+            Connection::n9_from(a, b, ks),
+            Connection::n9_from(b, c, ks) || Connection::n9_kept(b, c),
+            Connection::dgram_frame(a, b),
+            Connection::dgram_frame(b, c),
+            Connection::streams_rx(a, b),
+            Connection::streams_rx(b, c),
+            Connection::ev_load(a, b) <= frames_load(fs.take(x)),
+            Connection::ev_load(b, c) <= frame_load(fs[x]),
+            b.frames_kept_g(a, frames_crypto(fs.take(x))),
+            c.frames_kept_g(b, frame_crypto(fs[x])),
+        ensures
+            Connection::n9_from(a, c, ks),
+            Connection::dgram_frame(a, c),
+            Connection::streams_rx(a, c),
+            Connection::ev_load(a, c) <= frames_load(fs.take(x + 1)),
+            Connection::ev_load(a, c) <= frames_load(fs),
+            c.frames_kept_g(a, frames_crypto(fs.take(x + 1))),
+            c.frames_kept_g(a, frames_crypto(fs)),
+    {
+        lemma_frames_crypto_take(fs, x);
+        lemma_frames_crypto_take(fs, x + 1);
+        lemma_frames_load_take(fs, x);
+        lemma_frames_load_take(fs, x + 1);
+        Connection::lemma_n9_trans(a, b, c, ks);
+        Connection::lemma_dgram_frame_trans(a, b, c);
+        Connection::lemma_rx_trans(a, b, c);
+        Connection::lemma_frames_kept_g_trans(a, b, c, frames_crypto(fs.take(x)), frame_crypto(fs[x]));
+        Connection::lemma_frames_kept_g_mono(c, a, frames_crypto(fs.take(x + 1)), frames_crypto(fs));
+    }
+
     /// `frames_kept_g` for a larger growth.
     pub(super) proof fn lemma_frames_kept_g_mono(c: Connection, o: Connection, g1: nat, g2: nat)
         requires
@@ -2293,8 +2330,6 @@ impl Connection {
                 assert(frames_view(fs)[x] == f@);
                 lemma_frames_crypto_take(frames_view(fs), x);
                 lemma_frames_crypto_take(frames_view(fs), x + 1);
-                lemma_frames_load_take(frames_view(fs), x);
-                lemma_frames_load_take(frames_view(fs), x + 1);
             }
             proof {
                 lemma_c_frames_take(frames_view(fs), x);
@@ -2305,15 +2340,11 @@ impl Connection {
             tick(Tracked(bud), 1);
             let r = self.on_frame_b(k, path, dcid, &f, now, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(x));
             proof {
-                Connection::lemma_n9_trans(*old(self), s0, *self, rand_cids(rand@));
-                Connection::lemma_dgram_frame_trans(*old(self), s0, *self);
                 Connection::lemma_dgram_frame_keys(s0, *self);
                 let e2 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_frame_work(s0, *self, e, cx, i, x, r is Ok);
                 Connection::lemma_upto_step(*old(self), s0, *self, evs, e2, cx, i, x, r is Ok);
                 evs = evs + e2;
-                Connection::lemma_rx_trans(*old(self), s0, *self);
-                Connection::lemma_frames_kept_g_trans(*old(self), s0, *self, frames_crypto(frames_view(fs).take(x)), frame_crypto(f@));
-                Connection::lemma_frames_kept_g_mono(*self, *old(self), frames_crypto(frames_view(fs).take(x + 1)), frames_crypto(frames_view(fs)));
+                Connection::lemma_frame_onto(*old(self), s0, *self, frames_view(fs), x, rand_cids(rand@));
                 if r is Ok && self.phase_spec() is Open {
                     lemma_took_cat(old(self).paths, s0.paths, self.paths, old(self).hs_path, path, frames_view(fs).take(x), seq![f@]);
                     assert(frames_view(fs).take(x) + seq![f@] =~= frames_view(fs).take(x + 1));
