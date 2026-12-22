@@ -4,6 +4,7 @@ ok ct_fixtures::fx::pos_call_chain
 ok ct_fixtures::fx::pos_const_direct_tag
 ok ct_fixtures::fx::pos_const_niche
 ok ct_fixtures::fx::pos_const_ref_zst
+ok ct_fixtures::fx::pos_context_public_branch
 ok ct_fixtures::fx::pos_declassified_branch
 ok ct_fixtures::fx::pos_drop_bounded
 ok ct_fixtures::fx::pos_generic_two_instances
@@ -32,6 +33,8 @@ reject ct_fixtures::fx::neg_closure_call Unsupported
 reject ct_fixtures::fx::neg_const_pointer_tag Unsupported
 reject ct_fixtures::fx::neg_const_ref_non_zst Unsupported
 reject ct_fixtures::fx::neg_const_signed_tag Unsupported
+reject ct_fixtures::fx::neg_context_mut_raised SecretSwitch
+reject ct_fixtures::fx::neg_context_secret_branch SecretSwitch
 reject ct_fixtures::fx::neg_drop_non_vec Unresolved,Unsupported
 reject ct_fixtures::fx::neg_duplicate_param_name Attr
 reject ct_fixtures::fx::neg_dyn Unsupported

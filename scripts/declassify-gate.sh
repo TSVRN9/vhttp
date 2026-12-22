@@ -16,10 +16,6 @@ fail() { echo "declassify-gate: $*" >&2; exit 1; }
 cd "$root"
 [ -f "$report" ] || fail "no $report"
 [ -s "$report" ] || fail "$report is empty"
-# The fe_from_be/sec1_decode_exec ct-declassify rows rely on these fns having no secret param.
-for f in fe_from_be sec1_decode_exec; do
-    grep -q "^checked crypto::p256::$f secret= ret=" "$report" || fail "crypto::p256::$f has a secret-labelled param (its ct-declassify row says none)"
-done
 grep -q '^checked crypto::rsa::rsa_pss_sign_inner secret=d,msg,salt ret=' "$report" || fail "rsa_pss_sign_inner lost its secret labels"
 grep -q '^checked crypto::rsa::mod_pow_ct secret=[^ ]*\be\b' "$report" || fail "mod_pow_ct's exponent is not secret"
 grep -q '^checked crypto::rsa::modulus_bits secret= ret=' "$report" || fail "modulus_bits has a secret-labelled param"

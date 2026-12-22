@@ -705,7 +705,6 @@ none quic::tp::put_server_tail_c Unresolved
 none quic::tp::put_tp_entry_c Unresolved
 none quic::tp::put_tp_int_c Unresolved
 none quic::tp::serialize_server_params_c Unresolved
-none quic::tp_parse_b::parse_transport_params_b Unsupported
 none quictls::keys::initial_keys_b UnpaidCycle
 none shell::backlog::IdRing::pop Unresolved
 none shell::backlog::IdRing::push Unresolved

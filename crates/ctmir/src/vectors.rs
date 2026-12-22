@@ -1063,7 +1063,7 @@ fn got_want(fr: CFrame, v: &Vector) -> (r: Result<(), Vec<u8>>)
 {
     proof { reveal(want_ok); }
     let ghost vs = vector_v(*v);
-    let CFrame { locals: mut cl, slots: sl } = fr;
+    let CFrame { locals: mut cl, slots: sl, .. } = fr;
     let ghost l0 = cvs(cl@);
     let ret = if cl.len() > 0 { take_at(&mut cl, 0) } else { CVal::Unit };
     proof { assert(cv(ret) == nth(l0, 0)); }
