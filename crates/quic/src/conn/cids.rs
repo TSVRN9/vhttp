@@ -2099,7 +2099,7 @@ impl Connection {
 
 }
 
-/// One sending-part worker call of a well-formed part is at most `c_ack_part()` (heights at most 126).
+/// One sending-part worker call of a well-formed part is at most `c_ack_part()` (heights under `part_ht1()`).
 proof fn lemma_part_op_le(p: SendStream)
     requires
         p.wf(),
@@ -2107,9 +2107,9 @@ proof fn lemma_part_op_le(p: SendStream)
         c_ss1() * (p.ht() + 1) + c_ss2() * crate::ranges::MAX_FLUSH <= c_ack_part(),
 {
     p.lemma_ht_le();
-    assert(c_ss1() * (p.ht() + 1) <= c_ss1() * 127) by (nonlinear_arith)
+    assert(c_ss1() * (p.ht() + 1) <= c_ss1() * part_ht1()) by (nonlinear_arith)
         requires
-            p.ht() <= 126,
+            p.ht() + 1 <= part_ht1(),
     ;
 }
 

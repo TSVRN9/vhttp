@@ -707,6 +707,23 @@ impl RangeSet {
         }
     }
 
+    /// A set of at most `2^21 - 2` is at most 41 high (`avl::lemma_height`).
+    pub proof fn lemma_ht_count(&self)
+        requires
+            self.wf(),
+            self@.len() + 1 < 0x20_0000,
+        ensures
+            self.ht() <= 41,
+    {
+        crate::avl::lemma_height(self.t);
+        vstd::arithmetic::power2::lemma2_to64();
+        if ht(self.t) / 2 >= 21 {
+            if ht(self.t) / 2 > 21 {
+                vstd::arithmetic::power2::lemma_pow2_strictly_increases(21, ht(self.t) / 2);
+            }
+        }
+    }
+
     pub fn new() -> (r: RangeSet)
         ensures
             r.wf(),
@@ -1161,6 +1178,23 @@ impl PieceSet {
         lemma_count(self@);
         if let Some(b) = self.t {
             assert(b.h <= 126);
+        }
+    }
+
+    /// A set of at most `2^21 - 2` is at most 41 high (`avl::lemma_height`).
+    pub proof fn lemma_ht_count(&self)
+        requires
+            self.wf(),
+            self@.len() + 1 < 0x20_0000,
+        ensures
+            self.ht() <= 41,
+    {
+        crate::avl::lemma_height(self.t);
+        vstd::arithmetic::power2::lemma2_to64();
+        if ht(self.t) / 2 >= 21 {
+            if ht(self.t) / 2 > 21 {
+                vstd::arithmetic::power2::lemma_pow2_strictly_increases(21, ht(self.t) / 2);
+            }
         }
     }
 

@@ -70,10 +70,10 @@ pub open spec fn x_conn_rx(d: nat) -> nat {
     c_conn_rx() * d + c_conn_dgram()
 }
 
-/// `ConnApi::poll_transmit`: one datagram built (`conn::c_tx`, 105,360,000 units: a stream poll round for each byte of
-/// room, `streams::c_poll`).
+/// `ConnApi::poll_transmit`: one datagram built (`conn::c_tx`: three free rounds, and a stream poll round for each
+/// frame a record holds, `streams::c_poll`).
 pub closed spec fn x_conn_tx() -> nat {
-    0x650_0000
+    0x48_0000
 }
 
 /// `ConnApi::poll_stream_events` handing on `n` events.
@@ -90,10 +90,10 @@ pub closed spec fn x_retry() -> nat {
 /// descriptors are reported in one call (`conn_rec_step` takes one record per call), at most `MAX_REC_FRAMES` of them
 /// at `c_ack_part()` each, so the call's constant is above `c_conn_call()`: the pump's `x_rec(2)`, the stream
 /// delivery and teardown (`B_PUMP + c_dsome()`), the descriptors' work and their removals (`c_pump_rec`). A per-call
-/// constant, as every bound here (rule 7); `conn::lemma_bstep_fits` proves the work is within it. ruling POLLC-R1:
-/// 0x15_0000 (was 0x14_0000), each descriptor's swaps now keep the three pending-stream sets exact.
+/// constant, as every bound here (rule 7); `conn::lemma_bstep_fits` proves the work is within it. The
+/// descriptors' part counts a sending part's trees at their own height (`send_stream::part_ht1`).
 pub closed spec fn x_bstep() -> nat {
-    0x15_0000
+    0xC_4000
 }
 
 /// The memory a connection holds at most: its fixed buffers, created at full size at `accept`, and its trees' nodes
@@ -192,9 +192,9 @@ pub proof fn lemma_conn_cost_values()
         c_conn_dgram() == 0x3_0000,
         c_conn_ev() == 0x2100,
         c_conn_call() == 0xC000,
-        x_conn_tx() == 0x650_0000,
+        x_conn_tx() == 0x48_0000,
         x_retry() == 0x8_0200,
-        x_bstep() == 0x15_0000,
+        x_bstep() == 0xC_4000,
         conn_mem_cap() == 0x70_0000,
         c_route_level() == 0x400,
         c_route_call() == 0x1_0000,

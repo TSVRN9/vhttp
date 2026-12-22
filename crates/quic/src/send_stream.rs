@@ -912,6 +912,11 @@ pub open spec fn chunk_ok(
     &&& !(s2.state() is Ready)
 }
 
+/// One more than the most a sending part's trees are high (`SendStream::lemma_ht_le`).
+pub open spec fn part_ht1() -> nat {
+    42
+}
+
 impl SendStream {
     /// Every byte the application has written, in order.
     pub closed spec fn all_written(&self) -> Seq<u8> {
@@ -1060,18 +1065,20 @@ impl SendStream {
         }
     }
 
-    /// Each of the part's three trees (acked, lost, in flight) is at most 126 high: avl's `wf` caps a stored height at
-    /// 126, and each set's `wf` carries avl's `wf`. So the ACK, loss and poll workers' `c_ss1() · (ht + 1) + c_ss2() ·
-    /// MAX_FLUSH` is a constant (L-QS concern 2).
+    /// Each of the part's three trees (acked, lost, in flight) is under `part_ht1()` high: it holds at most a range per
+    /// `FLOOR` bytes of a full queue and `MAX_FLUSH` more. So the ACK, loss and poll workers' `c_ss1() · (ht + 1) +
+    /// c_ss2() · MAX_FLUSH` is a constant (L-QS concern 2).
     pub proof fn lemma_ht_le(&self)
         requires
             self.wf(),
         ensures
-            self.ht() <= 126,
+            self.ht() + 1 <= part_ht1(),
     {
-        self.acked.lemma_wf();
-        self.lost.lemma_wf();
-        self.flight.lemma_wf();
+        self.lemma_weight_max();
+        assert(3 * ((byteq::queue::MAX_QUEUE as nat) / (FLOOR as nat) + MAX_FLUSH) == 3 * 0x10_0004) by (compute);
+        self.acked.lemma_ht_count();
+        self.lost.lemma_ht_count();
+        self.flight.lemma_ht_count();
     }
 
     /// The part's reservation (`reserved()`: the queue's and the teardown slot's) is at most two full queues'.

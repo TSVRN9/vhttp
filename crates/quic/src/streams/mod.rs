@@ -1989,7 +1989,7 @@ pub proof fn lemma_map_costs()
         c_open() == 96_900,
         c_open() + c_find() + 3 * c_swap() == 102_489,
         c_dmap() == 6207,
-        c_ack_part() == 56_429,
+        c_ack_part() == 22_429,
 {
     assert(c_find() == 12) by (compute_only);
     assert(c_swap() == 1859) by (compute_only);
@@ -1998,7 +1998,7 @@ pub proof fn lemma_map_costs()
     assert(c_gc() == 878) by (compute_only);
     assert(c_open() == 96_900) by (compute_only);
     assert(c_dmap() == 6207) by (compute_only);
-    assert(c_ack_part() == 56_429) by (compute_only);
+    assert(c_ack_part() == 22_429) by (compute_only);
 }
 
 /// A STREAM frame's `c_srx` is within `26·d + 109,000`, `c_open()` = 96,900 of it (conn's `rx_cost::lemma_frame_unit`).
@@ -6770,10 +6770,10 @@ pub open spec fn c_find() -> nat {
 }
 
 /// The most one ACK or loss of a frame costs past its removal: the map lookup, three descents (two swaps and the
-/// removal's read) and the sending part's worker at height 126 (`SendStream::lemma_ht_le`). Input-only, so conn budgets
+/// removal's read) and the sending part's worker at height under `part_ht1()` (`SendStream::lemma_ht_le`). Input-only, so conn budgets
 /// the ACK/loss twins with it (`lemma_ack_cost_le`; L-QS concern 2).
 pub open spec fn c_ack_part() -> nat {
-    (c_ss1() * 127 + c_ss2() * crate::ranges::MAX_FLUSH + c_find() + 3 * c_swap()) as nat
+    (c_ss1() * part_ht1() + c_ss2() * crate::ranges::MAX_FLUSH + c_find() + 3 * c_swap()) as nat
 }
 
 /// `on_frame_acked`'s and `on_frame_lost_b`'s state-reading costs are within `c_ack_part()`.
@@ -6795,9 +6795,9 @@ pub proof fn lemma_ack_cost_le(s: Streams, f: SpecFrame)
             assert(entry_ok(a[k], s.rx_bidi, s.rx_uni));
             if let Some(p) = a[k].send {
                 p.lemma_ht_le();
-                assert(c_ss1() * (p.ht() + 1) <= c_ss1() * 127) by (nonlinear_arith)
+                assert(c_ss1() * (p.ht() + 1) <= c_ss1() * part_ht1()) by (nonlinear_arith)
                     requires
-                        p.ht() <= 126,
+                        p.ht() + 1 <= part_ht1(),
                 ;
             }
         }

@@ -645,7 +645,7 @@ pub fn free_packets(packets: List<PlainPacket>, Tracked(bud): Tracked<&mut Budge
 
 // ---- The transmit twins' budget (FD-7 lane conn).
 
-/// One CRYPTO chunk's poll: `next_off` and `poll_data` at height at most 126, its copy within a datagram.
+/// One CRYPTO chunk's poll: `next_off` and `poll_data` at height under `part_ht1()`, its copy within a datagram.
 pub open spec fn c_tx_crypto() -> nat {
     c_poll_it() + MAX_DATAGRAM as nat
 }
@@ -655,7 +655,7 @@ pub open spec fn c_tx_stream() -> nat {
     c_poll(MAX_DATAGRAM as nat)
 }
 
-/// One level's budgeted discard (`discard_b`): the CRYPTO store's retire (a join onto the slot, heights at most 126),
+/// One level's budgeted discard (`discard_b`): the CRYPTO store's retire (a join onto the slot, heights under `part_ht1()`),
 /// the send context's (`c_sfree()`) and the recovery's (`RecSpaces::discard_b`, RFC 9002 §6.4; QC-6a2).
 pub open spec fn c_disc_one() -> nat {
     crate::avl::c_join2() * 127 + 1 + c_sfree() + crate::api::cost::x_rec(0)
@@ -751,22 +751,22 @@ pub proof fn lemma_tx_com()
     assert(crate::rec_frames::c_rec_frames(crate::sent::MAX_REC_FRAMES as nat) == 2 * 16 + 16 + 3);
 }
 
-/// A send context's per-call height terms within the transmit constants (heights at most 126).
+/// A send context's per-call height terms within the transmit constants (heights under `part_ht1()`).
 pub proof fn lemma_ctx_room(p: SendStream)
     requires
         p.wf(),
     ensures
-        crate::ranges::c_rs() * (p.ht() + 1) <= crate::ranges::c_rs() * 127,
+        crate::ranges::c_rs() * (p.ht() + 1) <= crate::ranges::c_rs() * part_ht1(),
         c_ss1() * (p.ht() + 1) + c_ss2() * crate::ranges::MAX_FLUSH <= c_ack_part(),
 {
     p.lemma_ht_le();
-    assert(crate::ranges::c_rs() * (p.ht() + 1) <= crate::ranges::c_rs() * 127) by (nonlinear_arith)
+    assert(crate::ranges::c_rs() * (p.ht() + 1) <= crate::ranges::c_rs() * part_ht1()) by (nonlinear_arith)
         requires
-            p.ht() <= 126,
+            p.ht() + 1 <= part_ht1(),
     ;
-    assert(c_ss1() * (p.ht() + 1) <= c_ss1() * 127) by (nonlinear_arith)
+    assert(c_ss1() * (p.ht() + 1) <= c_ss1() * part_ht1()) by (nonlinear_arith)
         requires
-            p.ht() <= 126,
+            p.ht() + 1 <= part_ht1(),
     ;
 }
 
@@ -777,10 +777,6 @@ pub proof fn lemma_tx_stream_le(l: nat)
     ensures
         c_tx_poll(l) <= c_tx_stream(),
 {
-    assert((c_poll_it() + 1) * l <= (c_poll_it() + 1) * MAX_DATAGRAM as nat) by (nonlinear_arith)
-        requires
-            l <= MAX_DATAGRAM,
-    ;
 }
 
 /// `Streams::poll_frames`'s bound at room `l`.
@@ -796,8 +792,8 @@ pub proof fn lemma_tx_fits()
     crate::api::cost::lemma_conn_cost_values();
     crate::api::cost::lemma_rec_cost_values();
     lemma_tx_com();
-    assert(c_free() <= 0x40_0000) by (compute);
-    assert(c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream() + 2 * c_tx_crypto() + 3 * 0x1000 + 0x40_0000 <= 0x650_0000) by (compute);
+    assert(c_free() <= 0x25_0000) by (compute);
+    assert(c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream() + 2 * c_tx_crypto() + 3 * 0x1000 + 0x25_0000 <= 0x46_0000) by (compute);
 }
 
 } // verus!
