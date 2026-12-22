@@ -2793,6 +2793,26 @@ impl SendStream {
         }
     }
 
+    /// The end of a part whose sets and teardown slot are empty: its queue's buffer.
+    pub fn gone(self)
+        requires
+            self.wf(),
+            self.ranges_held() == 0,
+            self.td_nodes() == 0,
+    {
+        proof {
+            reveal(td_ok);
+        }
+        let SendStream { acked, lost, flight, td, .. } = self;
+        acked.gone();
+        lost.gone();
+        flight.gone();
+        let TdSets { acked, lost, flight } = td;
+        acked.gone();
+        lost.gone();
+        flight.gone();
+    }
+
     /// Frees part of the teardown slot within `budget` (`avl::pop_some`, D7(d)): at least one node while any remain.
     /// Nothing else changes, but the window, which goes to 0 with the last node.
     pub fn reap(&mut self, budget: u64, Tracked(bud): Tracked<&mut Budget>)

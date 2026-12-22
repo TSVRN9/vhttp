@@ -194,6 +194,7 @@ impl Streams {
         let ghost tr = e.recv->0.trace();
         let ghost ne = e;
         self.entries.em_swap(k, Ghost(i), &mut e, Tracked(bud));
+        e.gone();
         proof {
             assert(self.entries@ == a.update(i as int, ne));
             lemma_enqueue(s0, i as int, ne, enq);
@@ -301,11 +302,12 @@ impl Streams {
         if let Some(mut p) = e.send.take() {
             p.reap(budget, Tracked(bud));
             td = p.has_td();
-            e.send = Some(p);
+            byteq::drops::refill(&mut e.send, Some(p));
         }
         e.queued = ready || td;
         let ghost ne = e;
         self.entries.em_swap(k, Ghost(i), &mut e, Tracked(bud));
+        e.gone();
         proof {
             assert(e0 == a[i as int]);
             assert(self.entries@ == a.update(i as int, ne));
@@ -444,7 +446,7 @@ impl Streams {
                 Frame::MaxStreamData { max, .. } => p.on_max_stream_data(*max),
                 _ => {},
             }
-            e.send = Some(p);
+            byteq::drops::refill(&mut e.send, Some(p));
         }
         // A non-empty slot is queued, for `deliver_some` to reap (D10 (e)).
         let enq = !e.queued && match &e.send {
@@ -472,6 +474,7 @@ impl Streams {
             lemma_reset_enqueue(s0, i as int, ne, enq);
         }
         self.entries.em_swap(k, Ghost(i), &mut e, Tracked(bud));
+        e.gone();
         if enq {
             self.q.push(xid);
         }
@@ -950,7 +953,7 @@ fn peer_stop_entry(e: &mut Entry)
 {
     if let Some(mut r) = e.recv.take() {
         r.peer_stop();
-        e.recv = Some(r);
+        byteq::drops::refill(&mut e.recv, Some(r));
     }
 }
 

@@ -22,10 +22,29 @@ pub open spec fn glue_name() -> Seq<u8> { b"std::ptr::drop_glue"@ }
 
 pub open spec fn is_glue(m: MirCrate, j: int) -> bool { m.insts@[j].key@ == glue_name() }
 
+/// The type of the place a `Drop` names: `place_ty`, or, in the glue of a `Box`, what its raw pointer points to (`sem`
+/// gives such a place no type).
+pub open spec fn drop_ty(m: MirCrate, b: Body, p: Place) -> Option<Ty> {
+    if p.local < b.locals@.len() && p.projection@.len() == 1 && p.projection@[0] is Deref {
+        match rigid(m, b.locals@[p.local as int].ty) { Some(RigidTy::RawPtr(t, _)) => Some(t), _ => place_ty(m, b, p) }
+    } else { place_ty(m, b, p) }
+}
+
+fn drop_ty_x(m: &MirCrate, b: &Body, p: &Place) -> (r: Option<Ty>)
+    ensures r == drop_ty(*m, *b, *p),
+{
+    if p.local < b.locals.len() && p.projection.len() == 1 {
+        if let ProjectionElem::Deref = &p.projection[0] {
+            if let Some(RigidTy::RawPtr(t, _)) = crate::look::x_rigid(m, b.locals[p.local].ty) { return Some(*t); }
+        }
+    }
+    crate::lower::x_place_ty(m, b, p)
+}
+
 /// The instance block `x` of `b` runs: the fn it calls, or the glue of the value it drops.
 pub open spec fn runs(m: MirCrate, b: Body, x: int) -> Option<int> {
     match b.blocks@[x].terminator.kind {
-        TerminatorKind::Drop { place, .. } => match place_ty(m, b, place) {
+        TerminatorKind::Drop { place, .. } => match drop_ty(m, b, place) {
             Some(t) => match drop_row(m, t) {
                 Some(d) => if d.empty { None } else { match inst_idx(m, d.glue) { Some(j) => Some(j as int), None => None } },
                 None => None,
@@ -41,7 +60,7 @@ pub open spec fn runs(m: MirCrate, b: Body, x: int) -> Option<int> {
 pub open spec fn lost(m: MirCrate, b: Body, x: int) -> bool {
     match b.blocks@[x].terminator.kind {
         TerminatorKind::Drop { place, .. } => runs(m, b, x) is None
-            && !(place_ty(m, b, place) matches Some(t) && drop_row(m, t) matches Some(d) && d.empty),
+            && !(drop_ty(m, b, place) matches Some(t) && drop_row(m, t) matches Some(d) && d.empty),
         TerminatorKind::Call { target, .. } => target is Some && runs(m, b, x) is None,
         _ => false,
     }
@@ -188,7 +207,7 @@ fn block_run(m: &MirCrate, b: &Body, x: usize) -> (c: (bool, Option<usize>))
 {
     match &b.blocks[x].terminator.kind {
         TerminatorKind::Drop { place, .. } => {
-            let t = match crate::lower::x_place_ty(m, b, place) { Some(t) => t, None => return (true, None) };
+            let t = match drop_ty_x(m, b, place) { Some(t) => t, None => return (true, None) };
             match crate::look::x_drop_row(m, t) {
                 Some(d) => {
                     if d.empty { return (false, None); }

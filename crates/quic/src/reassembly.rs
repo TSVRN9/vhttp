@@ -543,6 +543,17 @@ impl Reassembly {
         fresh
     }
 
+    /// Frees the buffer (`Ring::free`).
+    pub fn free(self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            self.wf(),
+            old(bud).n() >= crate::ring::c_rempty(),
+        ensures
+            old(bud).n() - final(bud).n() <= crate::ring::c_rempty(),
+    {
+        self.r.free(Tracked(bud));
+    }
+
     /// Buffers `data` at `off` in the ring. Bytes below `base`, or at an offset already held, are dropped. The caller
     /// keeps `off + data.len()` within the window. Costs the ring's insert: `O(d + PAGE)`, plus the slot vector on the
     /// stream's first byte.

@@ -121,7 +121,7 @@ pub struct Meter([usize; 4]);
 const WHAT: [&str; 3] = ["allocations", "requested bytes", "copied bytes"];
 /// Per counter, what a difference may exceed its bound by: a tree or buffer that crosses a size step between two n.
 const SLACK: [usize; 3] = [32, 4096, 4096];
-/// Instructions one more unit of history may add to a probed call. A loop over the history takes over 20 per byte in a
+/// Instructions one more unit of history may add to a probed call. A loop over the history takes about 11 per byte in a
 /// test build (`counters_catch_quadratic`), a deeper range tree at most 4 (measured over the ratio tests).
 const PER_UNIT: usize = 8;
 /// Instructions a probed call may add whatever n is: a few tree levels, where a unit is a stream or a SETTINGS pair.

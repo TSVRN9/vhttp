@@ -83,8 +83,7 @@ impl Streams {
             })
         };
         if done {
-            // The ring and the queue, then the removal (`c_gc`).
-            tick(Tracked(bud), (NP_MAX + 4) as u64);
+            // The removal, then the ring and the queue (`c_gc`).
             let e = self.entries.em_remove(id, Ghost(i), Tracked(bud));
             proof {
                 assert(e == a[i as int]);
@@ -114,14 +113,17 @@ impl Streams {
                 lemma_sum_w_nonneg(a.remove(i as int));
                 lemma_entries_bound(s0);
             }
-            self.tx_gone = Ghost((self.tx_gone@ + val(e, 8)) as nat);
-            if e.id % 4 != 3 {
-                self.ids.on_peer_closed(e.id % 4 == 0);
-                self.removed = Ghost(self.removed@.insert(e.id));
-                self.gone = Ghost((self.gone@ + val(e, 0)) as nat);
+            let ghost gone = e;
+            let id = e.id;
+            e.free(Tracked(bud));
+            self.tx_gone = Ghost((self.tx_gone@ + val(gone, 8)) as nat);
+            if id % 4 != 3 {
+                self.ids.on_peer_closed(id % 4 == 0);
+                self.removed = Ghost(self.removed@.insert(id));
+                self.gone = Ghost((self.gone@ + val(gone, 0)) as nat);
             }
             proof {
-                lemma_gc(s0, *self, i as int, e);
+                lemma_gc(s0, *self, i as int, gone);
                 lemma_gc_flight(s0, *self, i as int);
                 lemma_gc_pending(s0, *self, i as int);
                 // The cost ensures, stated (9b3 Task 10: avl's move to byteq changed the SMT context and Z3 lost it).

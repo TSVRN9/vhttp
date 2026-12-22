@@ -59,6 +59,7 @@ impl Streams {
         e.released = true;
         let ghost ne = e;
         let _ = self.entries.em_swap(id, Ghost(i), &mut e, Tracked(bud));
+        e.gone();
         self.released = Ghost(self.released@.insert(id));
         let ghost s1 = *self;
         proof {
