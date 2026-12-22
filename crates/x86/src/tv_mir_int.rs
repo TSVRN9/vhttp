@@ -132,7 +132,7 @@ proof fn lemma_arith(it: IntTy, w: u8, a: u128, c: u128, x: int, y: int)
     vstd::arithmetic::div_mod::lemma_mul_mod_noop(x, y, m);
 }
 
-proof fn lemma_bitops(w: u8, a: u64, c: u64)
+pub proof fn lemma_bitops(w: u8, a: u64, c: u64)
     requires w_ok(w),
     ensures
         ((a as u128) ^ (c as u128)) as int % (md(w) as int) == ((a as int % (md(w) as int)) as u64 ^ (c as int % (md(w) as int)) as u64),

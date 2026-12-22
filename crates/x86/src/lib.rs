@@ -62,3 +62,5 @@ pub mod tv_step_opnd;
 pub mod tv_sym;
 pub mod tv_term;
 pub mod tv_mir_int;
+pub mod tv_mir_rv;
+pub mod tv_mir_term;
