@@ -1,6 +1,6 @@
 //! A scrub as compiled: it finds each damaged block that holds something, says which page that is, and finds nothing where nothing is damaged.
 use db_disk::disk::{Disk, IoError, BLOCK};
-use dbkv::api::Database;
+use dbkv::api::{Database, Error};
 use dbspec::seams::{Damage, Harm, Place};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -145,4 +145,24 @@ fn old_pages_are_found() {
         }
     }
     assert!(found > 3, "{found}");
+}
+
+/// A table that is not in memory either is named, not each of its pages, by a read as by a scrub.
+#[test]
+fn a_lost_table_is_named_once() {
+    let dev = Dev::default();
+    let db = filled(&dev);
+    let table = (0..dev.blocks()).find(|b| {
+        dev.lost.set(Some(*b));
+        scrub(&db, 5000) == [Damage { place: Place::Table(508), kind: Harm::Unreadable }]
+    });
+    dev.lost.set(None);
+    drop(db);
+    let Ok(mut db) = Database::open_own(dev.clone()) else { panic!() };
+    dev.lost.set(table);
+    assert_eq!(scrub(&db, 5000), [Damage { place: Place::Table(508), kind: Harm::Unreadable }]);
+    let t = db.begin().unwrap();
+    assert_eq!(db.scan(t, b"", None), Err(Error::Read(Place::Table(508))));
+    dev.lost.set(None);
+    assert_eq!(db.scan(t, b"", None).unwrap().len(), 44);
 }

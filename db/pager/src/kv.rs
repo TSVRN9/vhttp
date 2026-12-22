@@ -265,7 +265,7 @@ fn cause<D: Disk>(p: &Pager<D>, e: DbError) -> (r: DbError)
         return DbError::Full;
     }
     match e {
-        DbError::Full | DbError::TooBig => DbError::Read,
+        DbError::Full | DbError::TooBig => DbError::Read(Place::Unsaid),
         e => e,
     }
 }
@@ -712,7 +712,7 @@ impl<D: Disk> TreeKv<D> {
         }
         let t = match find_tree(&p, av) {
             Ok(Some(t)) => t,
-            Ok(None) => return Err(NotOpened { why: DbError::Corrupt, dev: p.into_dev() }),
+            Ok(None) => return Err(NotOpened { why: DbError::Corrupt(Place::Unsaid), dev: p.into_dev() }),
             Err(why) => return Err(NotOpened { why, dev: p.into_dev() }),
         };
         let k = TreeKv { p, t, s: Ghost(t@) };
@@ -1329,7 +1329,7 @@ impl<D: Disk> Kv for TreeKv<D> {
                     self.p.lemma_pending();
                 }
                 self.forget(old_t, Ghost(o));
-                return Err(if matches!(e, DbError::Io) { DbError::Read } else { e });
+                return Err(if matches!(e, DbError::Io) { DbError::Read(Place::Unsaid) } else { e });
             },
         };
         proof {

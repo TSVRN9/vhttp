@@ -272,7 +272,7 @@ pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>
         lemma_steps_refl(vol.dev(), any());
     }
     if vol.len() == 0 {
-        return Err(DbError::Corrupt);
+        return Err(DbError::Corrupt(Place::Unsaid));
     }
     vol.settle(1)?;
     let ghost v1 = *vol;
@@ -291,7 +291,7 @@ pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>
         }
     }
     if !ok || m.hwm < 1 || m.hwm > vol.len() as u64 {
-        return Err(DbError::Corrupt);
+        return Err(DbError::Corrupt(Place::Unsaid));
     }
     let r = vol.settle(m.hwm as usize);
     proof {
@@ -302,7 +302,7 @@ pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>
     }
     r?;
     match free_list(vol, &m)? {
-        None => Err(DbError::Corrupt),
+        None => Err(DbError::Corrupt(Place::Unsaid)),
         Some((fl, av)) => {
             proof {
                 let w = vol.pgs();

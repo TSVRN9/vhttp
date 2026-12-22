@@ -20,6 +20,7 @@ use db_disk::page::*;
 use db_disk::part::*;
 #[allow(unused_imports)]
 use db_disk::wal::*;
+use dbspec::seams::Damage;
 use vstd::prelude::*;
 
 verus! {
@@ -669,7 +670,7 @@ impl<D: Disk> Store<D> {
         h - h / 1361 - 5
     }
 
-    pub fn read(&self, p: u64) -> (r: Result<Vec<u8>, PageError>)
+    pub fn read(&self, p: u64) -> (r: Result<Vec<u8>, Damage>)
         requires
             self.inv(),
             !self.dead(),
@@ -679,6 +680,7 @@ impl<D: Disk> Store<D> {
             r matches Ok(d) ==> self.faulty() || self.file().gives[p as int].contains(Some(d@)),
             r is Err ==> self.faulty() || self.file().pages[p as int] is None,
             r is Err ==> self.faulty() || self.file().gives[p as int].contains(None),
+            r matches Err(e) ==> e.place.is_of(p),
     {
         self.tree.read(&self.duo, p)
     }
@@ -756,7 +758,7 @@ impl<D: Disk> Store<D> {
     }
 
     /// Reads what a checkpoint of the pages `over` needs. The checkpoint itself reads nothing, so a read that fails does no harm.
-    pub fn gather(&self, over: &Pages) -> (r: Result<Table, PageError>)
+    pub fn gather(&self, over: &Pages) -> (r: Result<Table, Damage>)
         requires
             self.inv(),
             !self.dead(),

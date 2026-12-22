@@ -1505,17 +1505,17 @@ impl<'a, D: Disk> PageStore for Reader<'a, D> {
 
     fn write(&mut self, id: u64, data: Vec<u8>) -> (r: Result<(), DbError>) {
         self.w = Ghost(self.w@ + 1);
-        Err(DbError::Read)
+        Err(DbError::Read(Place::Unsaid))
     }
 
     fn alloc(&mut self) -> (r: Result<u64, DbError>) {
         self.w = Ghost(self.w@ + 1);
-        Err(DbError::Read)
+        Err(DbError::Read(Place::Unsaid))
     }
 
     fn free(&mut self, id: u64) -> (r: Result<(), DbError>) {
         self.w = Ghost(self.w@ + 1);
-        Err(DbError::Read)
+        Err(DbError::Read(Place::Unsaid))
     }
 }
 

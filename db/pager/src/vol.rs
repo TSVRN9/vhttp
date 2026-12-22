@@ -8,6 +8,7 @@ use crate::patch::apply;
 use crate::redo::*;
 use crate::store::*;
 use crate::table::*;
+use crate::update::harm;
 #[allow(unused_imports)]
 use crate::tree::*;
 use db_disk::crc::read_le32;
@@ -91,8 +92,9 @@ pub open spec fn stored_from(s: Pgs, lo: int, hi: int) -> bool {
     forall|p: int| lo <= p < hi ==> #[trigger] s[p] is Some
 }
 
+/// `bad` names page `p`, or the table that says where it is.
 pub open spec fn page_bad(bad: Seq<Damage>, p: u64) -> bool {
-    exists|i: int| 0 <= i < bad.len() && (#[trigger] bad[i]).place == Place::Page(p)
+    exists|i: int| 0 <= i < bad.len() && (#[trigger] bad[i]).place.is_of(p)
 }
 
 /// Of the pages `lo..hi` each is in `bad`, or `got`, what was read, has it as `s` does.
@@ -114,17 +116,22 @@ proof fn lemma_checked_more(s: Pgs, lo: int, p: int, b0: Seq<Damage>, g0: Map<u6
     assert forall|q: u64| lo <= q < p + 1 implies #[trigger] page_bad(b1, q) || g1.contains_key(q) && s[q as int] == Some(g1[q]) by {
         if q < p {
             if page_bad(b0, q) {
-                let i = choose|i: int| 0 <= i < b0.len() && (#[trigger] b0[i]).place == Place::Page(q);
-                assert(b1[i].place == Place::Page(q));
+                let i = choose|i: int| 0 <= i < b0.len() && (#[trigger] b0[i]).place.is_of(q);
+                assert(b1[i].place.is_of(q));
             }
         }
     }
 }
 
-fn kind_of(e: PageError) -> (r: Harm) {
-    match e {
-        PageError::Io => Harm::Unreadable,
-        PageError::Corrupt => Harm::Wrong,
+/// What a damaged block makes of a read.
+fn read_failed(e: Damage) -> (r: DbError)
+    ensures
+        r is Read || r is Corrupt,
+        forall|p: u64| #[trigger] e.place.is_of(p) ==> r.blames(p),
+{
+    match e.kind {
+        Harm::Unreadable => DbError::Read(e.place),
+        Harm::Wrong => DbError::Corrupt(e.place),
     }
 }
 
@@ -780,7 +787,7 @@ impl<D: Disk> Vol<D> {
                     }
                 }
                 let why = match e {
-                    WalError::Corrupt => DbError::Corrupt,
+                    WalError::Corrupt => DbError::Corrupt(Place::Unsaid),
                     _ => DbError::Io,
                 };
                 return Err(NotOpened { why, dev });
@@ -905,6 +912,7 @@ impl<D: Disk> Vol<D> {
             r matches Ok(d) ==> d@.len() == PAGE && (self.pgs()[p as int] matches Some(x) ==> d@ == x),
             r matches Err(e) ==> e is Read || e is Corrupt || e is Busy,
             r matches Err(e) ==> e is Busy ==> self.lent() is Some,
+            r matches Err(e) ==> e.blames(p),
             self.pgs()[p as int] is Some && r is Err ==> self.faulty() || self.lent() is Some,
     {
         proof {
@@ -925,8 +933,7 @@ impl<D: Disk> Vol<D> {
                 self.cache.put(p, &d);
                 Ok(d)
             },
-            Err(PageError::Io) => Err(DbError::Read),
-            Err(PageError::Corrupt) => Err(DbError::Corrupt),
+            Err(e) => Err(read_failed(e)),
         }
     }
 
@@ -942,6 +949,7 @@ impl<D: Disk> Vol<D> {
             r matches Ok(d) ==> d@.len() == PAGE && (self.pgs()[p as int] matches Some(x) ==> d@ == x),
             r matches Ok(d) ==> self.faulty() || self.gives(p as int).contains(Some(d@)),
             r matches Err(e) ==> e is Read || e is Corrupt,
+            r matches Err(e) ==> e.blames(p),
             self.pgs()[p as int] is Some && r is Err ==> self.faulty(),
     {
         proof {
@@ -950,8 +958,7 @@ impl<D: Disk> Vol<D> {
         }
         match self.here().read(p) {
             Ok(d) => Ok(d),
-            Err(PageError::Io) => Err(DbError::Read),
-            Err(PageError::Corrupt) => Err(DbError::Corrupt),
+            Err(e) => Err(read_failed(e)),
         }
     }
 
@@ -993,7 +1000,7 @@ impl<D: Disk> Vol<D> {
             let ghost (b0, g0) = (bad@, got);
             if p == lo || p % LOW == 0 {
                 if let Err(e) = self.here().probe(p) {
-                    bad.push(Damage { place: Place::Table(p / LOW * LOW), kind: kind_of(e) });
+                    bad.push(Damage { place: Place::Table(p / LOW * LOW), kind: harm(e) });
                 }
             }
             if let Some(d) = self.over.get(p) {
@@ -1014,8 +1021,11 @@ impl<D: Disk> Vol<D> {
                         proof {
                             self.lemma_in_file(p);
                         }
-                        bad.push(Damage { place: Place::Page(p), kind: kind_of(e) });
-                        assert(bad@.last() == Damage { place: Place::Page(p), kind: bad@.last().kind });
+                        // one entry for a table, not one for each of its pages
+                        if bad.len() == 0 || bad[bad.len() - 1].place != e.place {
+                            bad.push(e);
+                        }
+                        assert(bad@.last().place.is_of(p));
                     },
                 }
             }
@@ -1551,12 +1561,7 @@ impl<D: Disk> Vol<D> {
         }
         let lows = match self.here().gather(&self.over) {
             Ok(l) => l,
-            Err(PageError::Io) => {
-                return Err(DbError::Read);
-            },
-            Err(PageError::Corrupt) => {
-                return Err(DbError::Corrupt);
-            },
+            Err(e) => return Err(read_failed(e)),
         };
         self.make_room(lows)?;
         let ghost o = *self;

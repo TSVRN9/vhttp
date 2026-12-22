@@ -160,7 +160,7 @@ fn a_source_that_fails() {
             Ok(true) => break,
             Ok(false) => {},
             Err(e) => {
-                assert_eq!(e, Stop::Source(Error::Read));
+                assert!(matches!(e, Stop::Source(Error::Read(_))), "{e:?}");
                 failed += 1;
             },
         }

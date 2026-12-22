@@ -9,6 +9,7 @@ use crate::fmt::copy;
 use db_disk::crc::*;
 use db_disk::disk::*;
 use db_disk::page::*;
+use dbspec::seams::{Damage, Harm, Place};
 use vstd::prelude::*;
 
 verus! {
@@ -287,7 +288,7 @@ impl Tree {
     }
 
     /// Page `p`.
-    pub fn read<D: Disk>(&self, duo: &Duo<D>, p: u64) -> (r: Result<Vec<u8>, PageError>)
+    pub fn read<D: Disk>(&self, duo: &Duo<D>, p: u64) -> (r: Result<Vec<u8>, Damage>)
         requires
             duo.inv(),
             !duo.dead(),
@@ -301,6 +302,7 @@ impl Tree {
                 &&& r is Err ==> duo.faulty() || v.pages[p as int] is None
                 &&& r is Err ==> duo.faulty() || v.gives[p as int].contains(None)
             }),
+            r matches Err(e) ==> e.place.is_of(p),
     {
         let ghost m = self.maps();
         let ghost v = duo.file();
@@ -309,7 +311,10 @@ impl Tree {
             lemma_inside(v.pages.len() as int, self.n as int);
             assert(p as int / 508 < low_count(self.n as int));
         }
-        let c = self.low(duo, p / LOW)?;
+        let c = match self.low(duo, p / LOW) {
+            Ok(c) => c,
+            Err(e) => return Err(Damage { place: Place::Table(p / LOW * LOW), kind: harm(e) }),
+        };
         let j = (p % LOW) as usize;
         let e = get_word(&c, j);
         let w = get_word(&c, 508 + j);
@@ -322,19 +327,19 @@ impl Tree {
         }
         if e == 0 {
             assert(page_in(v.pages[i], e, w) is None);
-            return Err(PageError::Corrupt);
+            return Err(Damage { place: Place::Page(p), kind: Harm::Wrong });
         }
         let mut d = match duo.read(b) {
             Ok(d) => d,
             Err(x) => {
                 assert(g.contains(None) ==> page_in(None, e, w) is None);
-                return Err(x);
+                return Err(Damage { place: Place::Page(p), kind: harm(x) });
             },
         };
         let ghost y = d@;
         if get_word(&d, 1022) != e {
             assert(page_in(Some(y), e, w) is None);
-            return Err(PageError::Corrupt);
+            return Err(Damage { place: Place::Page(p), kind: Harm::Wrong });
         }
         set_word(&mut d, 1022, w);
         proof {
@@ -989,8 +994,15 @@ pub open spec fn gathered(m: Maps, n: int, over: Map<u64, Seq<u8>>, dl: Map<u64,
     &&& forall|p: u64| #[trigger] over.contains_key(p) ==> dl.contains_key((p / 508) as u64)
 }
 
+pub(crate) fn harm(e: PageError) -> (r: Harm) {
+    match e {
+        PageError::Io => Harm::Unreadable,
+        PageError::Corrupt => Harm::Wrong,
+    }
+}
+
 /// Reads the tables of the pages `over`. A checkpoint has them before it writes anything, so that a read that fails changes nothing.
-pub fn gather<D: Disk>(duo: &Duo<D>, tr: &Tree, over: &Pages) -> (r: Result<Table, PageError>)
+pub fn gather<D: Disk>(duo: &Duo<D>, tr: &Tree, over: &Pages) -> (r: Result<Table, Damage>)
     requires
         duo.inv(),
         !duo.dead(),
@@ -1029,7 +1041,10 @@ pub fn gather<D: Disk>(duo: &Duo<D>, tr: &Tree, over: &Pages) -> (r: Result<Tabl
         let t = p / LOW;
         assert(p < n && t < low_count(n));
         if dl.get(t).is_none() {
-            let c = tr.low(duo, t)?;
+            let c = match tr.low(duo, t) {
+                Ok(c) => c,
+                Err(e) => return Err(Damage { place: Place::Table(t * LOW), kind: harm(e) }),
+            };
             dl.set(t, c);
         }
         i += 1;

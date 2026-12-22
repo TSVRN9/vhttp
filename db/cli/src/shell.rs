@@ -58,8 +58,8 @@ pub fn why(f: &Fail) -> String {
         Fail::Store(DbError::Io) => "Io: the device failed; .open the database again to see what was kept".into(),
         Fail::Store(DbError::TooBig) => "TooBig: a row, a key or the transaction is too large; it is rolled back".into(),
         Fail::Store(DbError::Full) => "Full: no room for more pages; the transaction is rolled back; dbsh --grow-mib makes the file longer".into(),
-        Fail::Store(DbError::Read) => "Read: a page could not be read; the transaction is rolled back".into(),
-        Fail::Store(DbError::Corrupt) => "Corrupt: a page is damaged; the transaction is rolled back".into(),
+        Fail::Store(DbError::Read(w)) => format!("Read: {} cannot be read; the transaction is rolled back", place(w)),
+        Fail::Store(DbError::Corrupt(w)) => format!("Corrupt: {} is damaged; the transaction is rolled back; .check names all that is", place(w)),
         // a SQL database never lends its device (`Sql::inv`)
         Fail::Store(DbError::Busy) => "Busy: the device is out for a flush; run it again".into(),
         Fail::RolledBack => "RolledBack: the transaction was rolled back by an earlier error; ROLLBACK ends it".into(),
@@ -101,9 +101,14 @@ pub fn damage(d: &Damage) -> String {
         Harm::Unreadable => "cannot be read",
         Harm::Wrong => "has a wrong checksum or is an old version",
     };
-    match d.place {
-        Place::Page(p) => format!("page {p} {what}"),
-        Place::Table(p) => format!("the table of pages {p} to {} {what}", p + 507),
+    format!("{} {what}", place(&d.place))
+}
+
+fn place(w: &Place) -> String {
+    match w {
+        Place::Page(p) => format!("page {p}"),
+        Place::Table(p) => format!("the table of pages {p} to {}", p + 507),
+        Place::Unsaid => "a page".into(),
     }
 }
 

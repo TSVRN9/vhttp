@@ -30,7 +30,7 @@ use dbpager::store::{gave_up, open_calls};
 use dbpager::vol::{Loan, NotOpened};
 #[allow(unused_imports)]
 use dbspec::bytes::*;
-use dbspec::seams::{Chunk, DbError, Scrub};
+use dbspec::seams::{Chunk, DbError, Place, Scrub};
 #[cfg(verus_only)]
 use dbspec::seams::{ends, goes_on, opt_view, pair_view, pairs_view};
 #[allow(unused_imports)]
@@ -55,10 +55,10 @@ pub enum Error {
     TooBig,
     /// No room for more pages, or 2^64 transactions.
     Full,
-    /// A page could not be read. What is stored is as it was.
-    Read,
-    /// What is stored is not what was written there.
-    Corrupt,
+    /// The device gave nothing for this page or table. What is stored is as it was.
+    Read(Place),
+    /// What is stored there is not what was written.
+    Corrupt(Place),
     /// The device failed. The database is closed from here on.
     Io,
     /// Only from `shared`, while a flush runs beside other calls (`Shared::depart`): what was asked for needs the device. Ask again when it is back.
@@ -68,8 +68,8 @@ pub enum Error {
 pub open spec fn error_of(e: DbError) -> Error {
     match e {
         DbError::Io => Error::Io,
-        DbError::Read => Error::Read,
-        DbError::Corrupt => Error::Corrupt,
+        DbError::Read(w) => Error::Read(w),
+        DbError::Corrupt(w) => Error::Corrupt(w),
         DbError::Full => Error::Full,
         DbError::TooBig => Error::TooBig,
         DbError::Conflict => Error::Conflict,
@@ -83,8 +83,8 @@ pub(crate) fn error(e: DbError) -> (r: Error)
 {
     match e {
         DbError::Io => Error::Io,
-        DbError::Read => Error::Read,
-        DbError::Corrupt => Error::Corrupt,
+        DbError::Read(w) => Error::Read(w),
+        DbError::Corrupt(w) => Error::Corrupt(w),
         DbError::Full => Error::Full,
         DbError::TooBig => Error::TooBig,
         DbError::Conflict => Error::Conflict,
@@ -105,10 +105,12 @@ pub open spec fn looked_in_vain(e: Error, faulty: bool, lent: bool) -> bool {
 pub(crate) fn read_error(e: DbError) -> (r: Error)
     ensures
         r is Read || r is Corrupt,
+        e is Read || e is Corrupt ==> r == error_of(e),
 {
     match e {
-        DbError::Corrupt => Error::Corrupt,
-        _ => Error::Read,
+        DbError::Read(w) => Error::Read(w),
+        DbError::Corrupt(w) => Error::Corrupt(w),
+        _ => Error::Read(Place::Unsaid),
     }
 }
 
