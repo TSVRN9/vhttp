@@ -85,7 +85,22 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 | E7 leaves: the allocator, `sys6`, exit (`rt_call.rs`) | `ef_leaf.rs`, `ef_sys.rs` | x86-tvdiv, with the cuts. Proved: a request granted, refused, a block given back (`thm_alloc`, `thm_refused`, `thm_free`); any writes to seen objects (`ef_wrote::thm_wrote`); every system call that returns (`ef_sys::thm_sys`, `thm_mmap`), if bytes sent are no part of a pointer and no buffer cuts one. Open: `realloc` and `alloc_zeroed`, whose code in the image has no row; the pieces of `ef_sim` made from these |
 | E8 after a panic: `check_dies` runs the panic code of the image on known, `rsp`-relative and unknown words, both sides of a branch it cannot decide; what it passes is `panics`: a piece that leads to such an entry shows `dies`. `rust_begin_unwind` first, whose pass ends the runs of the others | `ef_die_fx.rs`, `ef_die.rs` | proved; passes on the shipped file from 12 entries (`tests/image.rs`) |
 
-## 3. The order
+## 3. Calls of the byte routines
+
+LLVM writes `memcpy` and `memset` where MIR copies or fills, so the MIR path has no call there. `tv_memcall` takes one as a step of the machine alone, with any MIR leaf: from
+the routine's address (`Cx::mt`, which `check_mem` has compared with the image) to the return address in the slot at `rsp`. What it asks: both
+ranges where the caller may read or write them, by the check a callee's regions pass (`tv_area::place`); the length a constant under the facts. The run is `lemma_cpy`
+or `lemma_set`, its leaks a node `PT::Mem` of the row's leakage tree, whose addresses and length must be public as any leaked operand (not the
+byte `memset` stores).
+
+What it knows afterwards: the source is read as a list of words, the widest the state has, and written at the destination in the same words (`tv_words`), so a copy
+of a struct costs a term for 8 bytes. A byte that nothing is known of, such as padding or a `MaybeUninit`, becomes a variable of its own under the
+valuation at the return; it is refused only if the MIR result needs it. Overlap needs no case, for all is read before anything is written.
+
+Open: a length that is not constant (65 of the 212 calls of `memcpy`), which needs a write of symbolic length in the log; `bcmp`, which no shipped code calls; the tail jumps
+`jmp memcpy` and `jmp memset` (one of each).
+
+## 4. The order
 
 | Step | State |
 |---|---|
@@ -93,7 +108,7 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 | Jump tables, constants of the image | done |
 | `&mut` parameters: entry, writes in MIR, stores and read-modify-write of regions, the return | done for shapes with fixed offsets; a store at an index only bounded is refused |
 | A caller of a row with `&mut` parameters | done (`tv_back`), for pointees of a size the shape gives; `&mut [T]` is refused |
-| `mem`'s routines at a constant length, as a step (`mem_step`'s rows) | open |
+| Calls of `memcpy`, `memmove`, `memset` | done (`tv_memcall`, `tv_words`) for a constant length up to 4096, and for `memset` a constant byte; no shipped function is accepted by it alone, since those that call them are refused before (89 of 111 at the signature) |
 | Tail jumps: a JMP to a row's address with the stack as at entry | open |
 | Eff rows, stages E1 to E7 above | begun |
 | The producer of cuts for loops, unverified | open |

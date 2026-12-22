@@ -91,7 +91,7 @@ pub open spec fn q_after(q: Rho, v: usize, s2: MState, t: Seq<Event>, ls: Seq<Le
         cs: q.cs.insert(v, (t, ls)), ..q }
 }
 
-proof fn lemma_after_same(ns: Seq<Node>, q: Rho, v: usize, s2: MState, t: Seq<Event>, ls: Seq<Leak>, w: Seq<u64>)
+pub proof fn lemma_after_same(ns: Seq<Node>, q: Rho, v: usize, s2: MState, t: Seq<Event>, ls: Seq<Leak>, w: Seq<u64>)
     requires fresh(ns, v),
     ensures same(ns, q, q_after(q, v, s2, t, ls, w)),
 {
@@ -161,9 +161,9 @@ fn regs_x(a: &mut Arena, stk: u64, m: &MS, v: usize, r0: Option<usize>) -> (g: V
     g
 }
 
-pub fn state_x(a: &mut Arena, stk: u64, m: &MS, x: &Site, v: usize, r0: Option<usize>) -> (r: MS)
+pub fn state_x(a: &mut Arena, stk: u64, m: &MS, off: u64, ra: u64, v: usize, r0: Option<usize>) -> (r: MS)
     requires old(a).wf(), ms_in(old(a).ns@, stk, *m), v <= usize::MAX - 16, r0 matches Some(t) ==> old(a).has(t),
-    ensures final(a).wf(), ext(*old(a), *final(a)), ms_in(final(a).ns@, stk, r), returned(old(a).ns@, *m, final(a).ns@, r, x.off, x.ra, v, r0),
+    ensures final(a).wf(), ext(*old(a), *final(a)), ms_in(final(a).ns@, stk, r), returned(old(a).ns@, *m, final(a).ns@, r, off, ra, v, r0),
 {
     let ghost a0 = *a;
     let g = regs_x(a, stk, m, v, r0);
@@ -173,18 +173,18 @@ pub fn state_x(a: &mut Arena, stk: u64, m: &MS, x: &Site, v: usize, r0: Option<u
     while k < m.stk.len()
         invariant
             k <= m.stk@.len(), ms_in(a.ns@, stk, *m),
-            forall|i: int| 0 <= i < s@.len() ==> slot_in(a.ns@, stk, #[trigger] s@[i]) && s@[i].off <= x.off && exists|j: int| 0 <= j < m.stk@.len() && #[trigger] m.stk@[j] == s@[i],
+            forall|i: int| 0 <= i < s@.len() ==> slot_in(a.ns@, stk, #[trigger] s@[i]) && s@[i].off <= off && exists|j: int| 0 <= j < m.stk@.len() && #[trigger] m.stk@[j] == s@[i],
         decreases m.stk@.len() - k,
     {
         let t = m.stk[k];
-        if t.off <= x.off {
+        if t.off <= off {
             proof { assert(m.stk@[k as int] == t && slot_in(a.ns@, stk, m.stk@[k as int])); }
             s.push(t);
         }
         k += 1;
     }
-    let m2 = ms_clone(m, x.ra);
-    MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: s, pc: x.ra, log: m2.log, x: Vec::new() }
+    let m2 = ms_clone(m, ra);
+    MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: s, pc: ra, log: m2.log, x: Vec::new() }
 }
 
 /// The state with what the callee wrote: `mw` describes it, and it has the callee's memory but below the callee's `rsp`.
@@ -233,7 +233,7 @@ proof fn lemma_put_at(cx: Cx, a: Arena, w: Arena, facts: Seq<Fact>, m: MS, mw: M
 
 /// A state holds under every valuation that says the same of the terms there are.
 #[verifier::spinoff_prover]
-proof fn lemma_same_at(cx: Cx, a: Arena, facts: Seq<Fact>, m: MS, q: Rho, q2: Rho, z: Fix, lay: Layout, s0: MState, s: MState)
+pub proof fn lemma_same_at(cx: Cx, a: Arena, facts: Seq<Fact>, m: MS, q: Rho, q2: Rho, z: Fix, lay: Layout, s0: MState, s: MState)
     requires at(cx, a.ns@, facts, m, q, z, lay, s0, s), same(a.ns@, q, q2), q2.gs == q.gs, ms_in(a.ns@, cx.stk, m), facts_in(a.ns@, facts),
     ensures at(cx, a.ns@, facts, m, q2, z, lay, s0, s),
 {
@@ -262,6 +262,29 @@ proof fn lemma_back_at(cx: Cx, a: Arena, b: Arena, facts: Seq<Fact>, m: MS, m2: 
         q2.vars.len() >= v + 16, forall|k: int| v <= k < v + 16 ==> #[trigger] q2.vars[k] == s2.gpr[k - v],
         sp.gpr == s.gpr, sp.mem.dom() == s.mem.dom(), sp.wr == s.wr, forall|c: u64| !own(lay, c) || c >= lay.rsp - x.off ==> #[trigger] s2.mem[c] == sp.mem[c],
         at_ret(sg.rk, sg.ends, sg.gs@, fr, lay_of(sg, lay, s, x.off, x.ra), s, s2),
+    ensures at(cx, b.ns@, facts, m2, q2, z, lay, s0, s2),
+{
+    hide(at);
+    hide(returned);
+    lemma_back_core(cx, a, b, facts, m, m2, x.off, x.ra, v, r0, q2, z, lay, s0, s, sp, s2);
+}
+
+/// What the callee leaves of the machine, whatever it is: `s` the state of the CALL, `off` below the caller's `rsp` at entry; `ra` the return address in the image.
+pub open spec fn came_back(lay: Layout, s: MState, s2: MState, ra: u64) -> bool {
+    &&& s2.rip == wrap(lay.base + ra) && s2.gpr[4] == wrap(s.gpr[4] + 8) && !s2.df && state_ok(s2) && s2.mem.dom() == s.mem.dom() && s2.wr == s.wr
+    &&& s2.gpr[3] == s.gpr[3] && s2.gpr[5] == s.gpr[5] && forall|j: int| 12 <= j < 16 ==> #[trigger] s2.gpr[j] == s.gpr[j]
+}
+
+/// `lemma_back_at` for any callee.
+#[verifier::spinoff_prover]
+pub proof fn lemma_back_core(cx: Cx, a: Arena, b: Arena, facts: Seq<Fact>, m: MS, m2: MS, off: u64, ra: u64, v: usize, r0: Option<usize>, q2: Rho, z: Fix, lay: Layout, s0: MState, s: MState, sp: MState, s2: MState)
+    requires
+        ext(a, b), facts_in(a.ns@, facts), at(cx, a.ns@, facts, m, q2, z, lay, s0, sp), ms_in(a.ns@, cx.stk, m), ms_in(b.ns@, cx.stk, m2),
+        returned(a.ns@, m, b.ns@, m2, off, ra, v, r0), 8 <= off <= cx.stk, s.gpr[4] == lay.rsp - off, cx.stk <= lay.stk <= lay.rsp,
+        r0 matches Some(t) ==> t < a.ns@.len() && val(a.ns@, q2, t) == s2.gpr[0], v <= usize::MAX - 16,
+        q2.vars.len() >= v + 16, forall|k: int| v <= k < v + 16 ==> #[trigger] q2.vars[k] == s2.gpr[k - v],
+        sp.gpr == s.gpr, sp.mem.dom() == s.mem.dom(), sp.wr == s.wr, forall|c: u64| !own(lay, c) || c >= lay.rsp - off ==> #[trigger] s2.mem[c] == sp.mem[c],
+        came_back(lay, s, s2, ra),
     ensures at(cx, b.ns@, facts, m2, q2, z, lay, s0, s2),
 {
     hide(fixed);
@@ -497,7 +520,7 @@ pub fn mx_call(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m
     let ghost aw = *a;
     proof { assert(mw.g@.len() == 16 && forall|i: int| 0 <= i < mw.g@.len() ==> #[trigger] mw.g@[i] < aw.ns@.len()); }
     let (ar, r0) = match area_x(&sg.rk, &sg.gs, &x.ps, v + 16, &mw.g, Ghost(a.ns@)) { Some(p) => p, None => return None };
-    let m2 = state_x(a, cx.stk, &mw, &x, v, r0);
+    let m2 = state_x(a, cx.stk, &mw, x.off, x.ra, v, r0);
     let ghost ar1 = *a;
     let sl = match back_slots(cx.x, &c.ks, a, sg, &x.ps, v + 16) { Some(sl) => sl, None => return None };
     let ghost am = *a;

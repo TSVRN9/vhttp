@@ -515,6 +515,17 @@ fn x_arr_vars(a: &mut Arena, s: &Sh, n: usize, z: usize, e: &Sh, w: Wd, o: usize
     Some(v)
 }
 
+/// What an array in memory is.
+proof fn lemma_arr_sval(ns: Seq<Node>, q: Rho, p: usize, k: usize, b: u8, n: usize)
+    requires val(ns, q, k) == n,
+    ensures
+        sval(ns, q, SV::Arr { p, n: k, w: b }) matches Val::Arr(ys) && ys.len() == n
+            && forall|i: int| 0 <= i < n ==> #[trigger] ys[i] == Val::Int(le_bytes(q.mem, wrap(val(ns, q, p) + i * b), b as nat) as u128),
+{
+    hide(le_bytes);
+    hide(val);
+}
+
 /// An array of whole ints in memory.
 #[verifier::spinoff_prover]
 fn x_arr(a: &mut Arena, s: &Sh, n: usize, z: usize, e: &Sh, w: Wd, o: usize) -> (r: Option<SV>)

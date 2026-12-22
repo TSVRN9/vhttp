@@ -28,7 +28,7 @@ verus! {
 proof fn h_zero(z: Fix, s: MState, o: int, l: nat) -> (s2: MState)
     requires at_op(z, s, o, Instr::Alu { op: Alu::Xor, w: Width::W4, dst: rg(Gpr::Rax), src: rg(Gpr::Rax) }, l),
     ensures
-        inside(z, s2), goes(z, s, s2, seq![lp(z.at, o)], 1),
+        inside(z, s2), goesa(z, s, s2, seq![lp(z.at, o)], 1),
         s2 == (MState { rip: pc(z, o + l), flags: s2.flags, gpr: s.gpr.update(0, 0), ..s }),
 {
     hide(dec0);
@@ -37,7 +37,7 @@ proof fn h_zero(z: Fix, s: MState, o: int, l: nat) -> (s2: MState)
     room(z, s);
     f_zero(z.ctx.fs, s, l);
     let s2 = put_r(s, l, Gpr::Rax, 0, flags_logic(Width::W4, 0));
-    lemma_one(z, s, o, Instr::Alu { op: Alu::Xor, w: Width::W4, dst: rg(Gpr::Rax), src: rg(Gpr::Rax) }, l, s2, pc1(s));
+    lemma_one_a(z, s, o, Instr::Alu { op: Alu::Xor, w: Width::W4, dst: rg(Gpr::Rax), src: rg(Gpr::Rax) }, l, s2, pc1(s));
     s2
 }
 
@@ -47,7 +47,7 @@ proof fn h_ld8(z: Fix, s: MState, o: int, l: nat, r: Gpr, q: Gpr) -> (s2: MState
     requires
         at_op(z, s, o, Instr::Mov { w: Width::W8, dst: rg(r), src: md(q) }, l), r != Gpr::Rsp, mapped(s, gv(s, q), 8),
     ensures
-        inside(z, s2), goes(z, s, s2, seq![lp(z.at, o), Leak::Rd(gv(s, q), 8)], 1),
+        inside(z, s2), goesa(z, s, s2, seq![lp(z.at, o), Leak::Rd(gv(s, q), 8)], 1),
         s2 == (MState { rip: pc(z, o + l), gpr: s.gpr.update(gpr_index(r) as int, le_bytes(s.mem, gv(s, q), 8) as u64), ..s }),
 {
     hide(dec0);
@@ -59,7 +59,7 @@ proof fn h_ld8(z: Fix, s: MState, o: int, l: nat, r: Gpr, q: Gpr) -> (s2: MState
     f_ld8(z.ctx.fs, s, r, q, l);
     let s2 = put_r(s, l, r, le_bytes(s.mem, gv(s, q), 8) as u64, s.flags);
     let ev = pc1(s) + seq![Leak::Rd(gv(s, q), 8)];
-    lemma_one(z, s, o, Instr::Mov { w: Width::W8, dst: rg(r), src: md(q) }, l, s2, ev);
+    lemma_one_a(z, s, o, Instr::Mov { w: Width::W8, dst: rg(r), src: md(q) }, l, s2, ev);
     assert(ev =~= seq![lp(z.at, o), Leak::Rd(gv(s, q), 8)]);
     s2
 }
@@ -71,7 +71,7 @@ proof fn h_ldb(z: Fix, s: MState, o: int, l: nat, r: Gpr, q: Gpr) -> (s2: MState
         at_op(z, s, o, Instr::Movx { signed: false, w: Width::W4, src_w: Width::W1, dst: r, src: md(q) }, l), r != Gpr::Rsp,
         mapped(s, gv(s, q), 1),
     ensures
-        inside(z, s2), goes(z, s, s2, seq![lp(z.at, o), Leak::Rd(gv(s, q), 1)], 1),
+        inside(z, s2), goesa(z, s, s2, seq![lp(z.at, o), Leak::Rd(gv(s, q), 1)], 1),
         s2 == (MState { rip: pc(z, o + l), gpr: s.gpr.update(gpr_index(r) as int, s.mem[gv(s, q)] as u64), ..s }),
 {
     hide(dec0);
@@ -82,7 +82,7 @@ proof fn h_ldb(z: Fix, s: MState, o: int, l: nat, r: Gpr, q: Gpr) -> (s2: MState
     f_ldb(z.ctx.fs, s, r, q, l);
     let s2 = put_r(s, l, r, s.mem[gv(s, q)] as u64, s.flags);
     let ev = pc1(s) + seq![Leak::Rd(gv(s, q), 1)];
-    lemma_one(z, s, o, Instr::Movx { signed: false, w: Width::W4, src_w: Width::W1, dst: r, src: md(q) }, l, s2, ev);
+    lemma_one_a(z, s, o, Instr::Movx { signed: false, w: Width::W4, src_w: Width::W1, dst: r, src: md(q) }, l, s2, ev);
     assert(ev =~= seq![lp(z.at, o), Leak::Rd(gv(s, q), 1)]);
     s2
 }
@@ -92,7 +92,7 @@ proof fn h_ldb(z: Fix, s: MState, o: int, l: nat, r: Gpr, q: Gpr) -> (s2: MState
 proof fn h_xorm(z: Fix, s: MState, o: int, l: nat, r: Gpr, q: Gpr) -> (s2: MState)
     requires at_op(z, s, o, alu(Alu::Xor, rg(r), md(q)), l), r != Gpr::Rsp, mapped(s, gv(s, q), 8),
     ensures
-        inside(z, s2), goes(z, s, s2, seq![lp(z.at, o), Leak::Rd(gv(s, q), 8)], 1),
+        inside(z, s2), goesa(z, s, s2, seq![lp(z.at, o), Leak::Rd(gv(s, q), 8)], 1),
         s2 == (MState { rip: pc(z, o + l), flags: s2.flags,
             gpr: s.gpr.update(gpr_index(r) as int, gv(s, r) ^ (le_bytes(s.mem, gv(s, q), 8) as u64)), ..s }),
 {
@@ -106,7 +106,7 @@ proof fn h_xorm(z: Fix, s: MState, o: int, l: nat, r: Gpr, q: Gpr) -> (s2: MStat
     let v = gv(s, r) ^ (le_bytes(s.mem, gv(s, q), 8) as u64);
     let s2 = put_r(s, l, r, v, flags_logic(Width::W8, v));
     let ev = pc1(s) + seq![Leak::Rd(gv(s, q), 8)];
-    lemma_one(z, s, o, alu(Alu::Xor, rg(r), md(q)), l, s2, ev);
+    lemma_one_a(z, s, o, alu(Alu::Xor, rg(r), md(q)), l, s2, ev);
     assert(ev =~= seq![lp(z.at, o), Leak::Rd(gv(s, q), 8)]);
     s2
 }
@@ -116,7 +116,7 @@ proof fn h_xorm(z: Fix, s: MState, o: int, l: nat, r: Gpr, q: Gpr) -> (s2: MStat
 proof fn h_setne(z: Fix, s: MState, o: int, l: nat, b: bool) -> (s2: MState)
     requires at_op(z, s, o, Instr::Setcc { c: Cond::Ne, dst: rg(Gpr::Rax) }, l), cond(Cond::Ne, s.flags) == Some(b),
     ensures
-        inside(z, s2), goes(z, s, s2, seq![lp(z.at, o)], 1),
+        inside(z, s2), goesa(z, s, s2, seq![lp(z.at, o)], 1),
         s2 == (MState { rip: pc(z, o + l), gpr: s.gpr.update(0, merge_gpr(s.gpr[0], Width::W1, if b { 1u64 } else { 0u64 })), ..s }),
 {
     hide(dec0);
@@ -126,7 +126,7 @@ proof fn h_setne(z: Fix, s: MState, o: int, l: nat, b: bool) -> (s2: MState)
     room(z, s);
     f_setcc(z.ctx.fs, s, Cond::Ne, l, b);
     let s2 = put_r(s, l, Gpr::Rax, merge_gpr(s.gpr[0], Width::W1, if b { 1 } else { 0 }), s.flags);
-    lemma_one(z, s, o, Instr::Setcc { c: Cond::Ne, dst: rg(Gpr::Rax) }, l, s2, pc1(s));
+    lemma_one_a(z, s, o, Instr::Setcc { c: Cond::Ne, dst: rg(Gpr::Rax) }, l, s2, pc1(s));
     s2
 }
 
@@ -259,7 +259,7 @@ proof fn cmp8_head(z: Fix, s: MState) -> (s2: MState)
     requires inside(z, s), z.bs == cmp_code(), s.rip == pc(z, 0x2),
     ensures
         inside(z, s2),
-        goes(z, s, s2, seq![lp(z.at, 0x2), lp(z.at, 0x6), taken(s.gpr[2] < 8)], 2),
+        goesa(z, s, s2, seq![lp(z.at, 0x2), lp(z.at, 0x6), taken(s.gpr[2] < 8)], 2),
         s2 == (MState { rip: pc(z, if s.gpr[2] < 8 { 0x1fint } else { 0x8 }), flags: s2.flags, ..s }),
 {
     hide(dec0);
@@ -271,7 +271,7 @@ proof fn cmp8_head(z: Fix, s: MState) -> (s2: MState)
     cmp_dec(0x6);
     let s1 = h_cmp(z, s, 0x2, 4, Gpr::Rdx, Opnd::Imm(0x8));
     let s2 = h_jcc(z, s1, 0x6, 2, Cond::B, 0x17, 0x1f, s.gpr[2] < 8);
-    lemma_goes_trans(z, s, s1, s2, seq![lp(z.at, 0x2)], 1, seq![lp(z.at, 0x6), taken(s.gpr[2] < 8)], 1);
+    lemma_goesa_trans(z, s, s1, s2, seq![lp(z.at, 0x2)], 1, seq![lp(z.at, 0x6), taken(s.gpr[2] < 8)], 1);
     assert(seq![lp(z.at, 0x2)] + seq![lp(z.at, 0x6), taken(s.gpr[2] < 8)] =~= seq![lp(z.at, 0x2), lp(z.at, 0x6), taken(s.gpr[2] < 8)]);
     s2
 }
@@ -281,7 +281,7 @@ proof fn cmp8_data(z: Fix, s: MState) -> (s3: MState)
     requires cloop_ok(z, s), s.rip == pc(z, 0x8), s.gpr[2] >= 8,
     ensures
         inside(z, s3), s3.rip == pc(z, 0x11),
-        goes(z, s, s3, seq![lp(z.at, 0x8), Leak::Rd(s.gpr[6], 8), lp(z.at, 0xb), Leak::Rd(s.gpr[7], 8), lp(z.at, 0xe)], 3),
+        goesa(z, s, s3, seq![lp(z.at, 0x8), Leak::Rd(s.gpr[6], 8), lp(z.at, 0xb), Leak::Rd(s.gpr[7], 8), lp(z.at, 0xe)], 3),
         kept(s, s3), moved(s, s3, 0), accum(s, s3, 8),
 {
     hide(dec0);
@@ -324,7 +324,7 @@ proof fn cmp8_step(z: Fix, s: MState) -> (s4: MState)
         s.gpr[7] + s.gpr[2] <= u64::MAX, s.gpr[6] + s.gpr[2] <= u64::MAX,
     ensures
         inside(z, s4), s4.rip == pc(z, 0x2),
-        goes(z, s, s4, seq![lp(z.at, 0x11), lp(z.at, 0x15), lp(z.at, 0x19), lp(z.at, 0x1d), Leak::Vt(seq![])], 4),
+        goesa(z, s, s4, seq![lp(z.at, 0x11), lp(z.at, 0x15), lp(z.at, 0x19), lp(z.at, 0x1d), Leak::Vt(seq![])], 4),
         kept(s, s4), moved(s, s4, 8), s4.gpr[0] == s.gpr[0],
 {
     hide(dec0);
@@ -363,7 +363,7 @@ spec fn turn8(at: u64, d: u64, q: u64) -> Seq<Leak> {
 proof fn cmp8_turn(z: Fix, s: MState) -> (b: MState)
     requires cloop_ok(z, s), s.rip == pc(z, 0x2), s.gpr[2] >= 8,
     ensures
-        cloop_ok(z, b), b.rip == pc(z, 0x2), goes(z, s, b, turn8(z.at, s.gpr[7], s.gpr[6]), 9),
+        cloop_ok(z, b), b.rip == pc(z, 0x2), goesa(z, s, b, turn8(z.at, s.gpr[7], s.gpr[6]), 9),
         kept(s, b), moved(s, b, 8), accum(s, b, 8),
 {
     hide(cmp_code);
@@ -379,8 +379,8 @@ proof fn cmp8_turn(z: Fix, s: MState) -> (b: MState)
     lemma_sub_range(s, d, n as nat, 8, (n - 8) as nat);
     lemma_sub_range(s, q, n as nat, 8, (n - 8) as nat);
     assert(cloop_ok(z, b)) by { reveal(mapped); }
-    lemma_goes_trans(z, s, h, a, th, 2, ta, 3);
-    lemma_goes_trans(z, s, a, b, th + ta, 5, tb, 4);
+    lemma_goesa_trans(z, s, h, a, th, 2, ta, 3);
+    lemma_goesa_trans(z, s, a, b, th + ta, 5, tb, 4);
     assert(th + ta + tb =~= turn8(z.at, d, q));
     b
 }
@@ -390,7 +390,7 @@ proof fn cmp8_turn(z: Fix, s: MState) -> (b: MState)
 proof fn loop8(z: Fix, s: MState) -> (r: (nat, MState))
     requires cloop_ok(z, s), s.rip == pc(z, 0x2),
     ensures
-        goes(z, s, r.1, cmp8(z.at, s.gpr[7], s.gpr[6], s.gpr[2]), r.0),
+        goesa(z, s, r.1, cmp8(z.at, s.gpr[7], s.gpr[6], s.gpr[2]), r.0),
         inside(z, r.1), r.1.rip == pc(z, 0x1f),
         kept(s, r.1), moved(s, r.1, 8 * (s.gpr[2] / 8)), accum(s, r.1, 8 * (s.gpr[2] / 8)),
     decreases s.gpr[2],
@@ -404,7 +404,7 @@ proof fn loop8(z: Fix, s: MState) -> (r: (nat, MState))
         let b = cmp8_turn(z, s);
         let (d1, q1, n1) = ((d + 8) as u64, (q + 8) as u64, (n - 8) as u64);
         let (m, e) = loop8(z, b);
-        lemma_goes_trans(z, s, b, e, turn8(z.at, d, q), 9, cmp8(z.at, d1, q1, n1), m);
+        lemma_goesa_trans(z, s, b, e, turn8(z.at, d, q), 9, cmp8(z.at, d1, q1, n1), m);
         assert(turn8(z.at, d, q) + cmp8(z.at, d1, q1, n1) =~= cmp8(z.at, d, q, n));
         lemma_same_split(s.mem, d, q, 8, 8 * (n1 / 8));
         ((9 + m) as nat, e)
@@ -416,7 +416,7 @@ proof fn cmp1_head(z: Fix, s: MState) -> (s2: MState)
     requires inside(z, s), z.bs == cmp_code(), s.rip == pc(z, 0x1f),
     ensures
         inside(z, s2),
-        goes(z, s, s2, seq![lp(z.at, 0x1f), lp(z.at, 0x22), taken(s.gpr[2] == 0)], 2),
+        goesa(z, s, s2, seq![lp(z.at, 0x1f), lp(z.at, 0x22), taken(s.gpr[2] == 0)], 2),
         s2 == (MState { rip: pc(z, if s.gpr[2] == 0 { 0x3fint } else { 0x24 }), flags: s2.flags, ..s }),
 {
     hide(dec0);
@@ -428,7 +428,7 @@ proof fn cmp1_head(z: Fix, s: MState) -> (s2: MState)
     cmp_dec(0x22);
     let s1 = h_test(z, s, 0x1f, 3, Gpr::Rdx);
     let s2 = h_jcc(z, s1, 0x22, 2, Cond::E, 0x1b, 0x3f, s.gpr[2] == 0);
-    lemma_goes_trans(z, s, s1, s2, seq![lp(z.at, 0x1f)], 1, seq![lp(z.at, 0x22), taken(s.gpr[2] == 0)], 1);
+    lemma_goesa_trans(z, s, s1, s2, seq![lp(z.at, 0x1f)], 1, seq![lp(z.at, 0x22), taken(s.gpr[2] == 0)], 1);
     assert(seq![lp(z.at, 0x1f)] + seq![lp(z.at, 0x22), taken(s.gpr[2] == 0)] =~= seq![lp(z.at, 0x1f), lp(z.at, 0x22), taken(s.gpr[2] == 0)]);
     s2
 }
@@ -438,7 +438,7 @@ proof fn cmp1_data(z: Fix, s: MState) -> (s4: MState)
     requires cloop_ok(z, s), s.rip == pc(z, 0x24), s.gpr[2] >= 1,
     ensures
         inside(z, s4), s4.rip == pc(z, 0x31),
-        goes(z, s, s4, seq![lp(z.at, 0x24), Leak::Rd(s.gpr[6], 1), lp(z.at, 0x27), Leak::Rd(s.gpr[7], 1), lp(z.at, 0x2b),
+        goesa(z, s, s4, seq![lp(z.at, 0x24), Leak::Rd(s.gpr[6], 1), lp(z.at, 0x27), Leak::Rd(s.gpr[7], 1), lp(z.at, 0x2b),
             lp(z.at, 0x2e)], 4),
         kept(s, s4), moved(s, s4, 0), accum(s, s4, 1),
 {
@@ -488,7 +488,7 @@ proof fn cmp1_step(z: Fix, s: MState) -> (s4: MState)
         s.gpr[7] + s.gpr[2] <= u64::MAX, s.gpr[6] + s.gpr[2] <= u64::MAX,
     ensures
         inside(z, s4), s4.rip == pc(z, 0x1f),
-        goes(z, s, s4, seq![lp(z.at, 0x31), lp(z.at, 0x35), lp(z.at, 0x39), lp(z.at, 0x3d), Leak::Vt(seq![])], 4),
+        goesa(z, s, s4, seq![lp(z.at, 0x31), lp(z.at, 0x35), lp(z.at, 0x39), lp(z.at, 0x3d), Leak::Vt(seq![])], 4),
         kept(s, s4), moved(s, s4, 1), s4.gpr[0] == s.gpr[0],
 {
     hide(dec0);
@@ -520,7 +520,7 @@ proof fn cmp1_step(z: Fix, s: MState) -> (s4: MState)
 proof fn loop1(z: Fix, s: MState) -> (r: (nat, MState))
     requires cloop_ok(z, s), s.rip == pc(z, 0x1f),
     ensures
-        goes(z, s, r.1, cmp1(z.at, s.gpr[7], s.gpr[6], s.gpr[2]), r.0),
+        goesa(z, s, r.1, cmp1(z.at, s.gpr[7], s.gpr[6], s.gpr[2]), r.0),
         inside(z, r.1), r.1.rip == pc(z, 0x3f),
         kept(s, r.1), accum(s, r.1, s.gpr[2] as int),
     decreases s.gpr[2],
@@ -544,9 +544,9 @@ proof fn loop1(z: Fix, s: MState) -> (r: (nat, MState))
         lemma_sub_range(s, q, n as nat, 1, n1 as nat);
         assert(cloop_ok(z, b)) by { reveal(mapped); }
         let (m, e) = loop1(z, b);
-        lemma_goes_trans(z, s, h, a, th, 2, ta, 4);
-        lemma_goes_trans(z, s, a, b, th + ta, 6, tb, 4);
-        lemma_goes_trans(z, s, b, e, th + ta + tb, 10, cmp1(z.at, d1, q1, n1), m);
+        lemma_goesa_trans(z, s, h, a, th, 2, ta, 4);
+        lemma_goesa_trans(z, s, a, b, th + ta, 6, tb, 4);
+        lemma_goesa_trans(z, s, b, e, th + ta + tb, 10, cmp1(z.at, d1, q1, n1), m);
         assert(th + ta + tb + cmp1(z.at, d1, q1, n1) =~= cmp1(z.at, d, q, n));
         lemma_same_split(s.mem, d, q, 1, n1 as int);
         ((10 + m) as nat, e)
@@ -560,7 +560,7 @@ proof fn cmp_result(z: Fix, s: MState) -> (s3: MState)
     requires inside(z, s), z.bs == cmp_code(), s.rip == pc(z, 0x3f),
     ensures
         inside(z, s3), s3.rip == pc(z, 0x48),
-        goes(z, s, s3, seq![lp(z.at, 0x3f), lp(z.at, 0x42), lp(z.at, 0x45)], 3),
+        goesa(z, s, s3, seq![lp(z.at, 0x3f), lp(z.at, 0x42), lp(z.at, 0x45)], 3),
         kept(s, s3), s3.gpr[0] == if s.gpr[0] == 0 { 0u64 } else { 1u64 },
 {
     hide(dec0);
@@ -594,7 +594,7 @@ proof fn cmp_result(z: Fix, s: MState) -> (s3: MState)
 proof fn cmp_body(z: Fix, s: MState) -> (r: (nat, MState))
     requires cloop_ok(z, s), s.rip == z.at,
     ensures
-        goes(z, s, r.1, seq![lp(z.at, 0x0)] + cmp8(z.at, s.gpr[7], s.gpr[6], s.gpr[2])
+        goesa(z, s, r.1, seq![lp(z.at, 0x0)] + cmp8(z.at, s.gpr[7], s.gpr[6], s.gpr[2])
             + cmp1(z.at, (s.gpr[7] + 8 * (s.gpr[2] / 8)) as u64, (s.gpr[6] + 8 * (s.gpr[2] / 8)) as u64, s.gpr[2] % 8), r.0),
         inside(z, r.1), r.1.rip == pc(z, 0x3f), kept(s, r.1),
         (r.1.gpr[0] == 0) == same(s.mem, s.gpr[7], s.gpr[6], s.gpr[2] as int),
@@ -619,8 +619,8 @@ proof fn cmp_body(z: Fix, s: MState) -> (r: (nat, MState))
     lemma_same_split(s.mem, d, q, k as int, (n % 8) as int);
     let t8 = cmp8(z.at, d, q, n);
     let t1 = cmp1(z.at, (d + k) as u64, (q + k) as u64, n % 8);
-    lemma_goes_trans(z, s, a, b, seq![lp(z.at, 0x0)], 1, t8, m8);
-    lemma_goes_trans(z, s, b, c, seq![lp(z.at, 0x0)] + t8, 1 + m8, t1, m1);
+    lemma_goesa_trans(z, s, a, b, seq![lp(z.at, 0x0)], 1, t8, m8);
+    lemma_goesa_trans(z, s, b, c, seq![lp(z.at, 0x0)] + t8, 1 + m8, t1, m1);
     ((1 + m8 + m1) as nat, c)
 }
 
@@ -649,7 +649,7 @@ proof fn lemma_cmp_post(s: MState, b: MState)
             assert(b.gpr[j] == s.gpr[j]);
         }
     }
-    assert forall|w: u64| s.mem.dom().contains(w) implies #[trigger] t.mem[w] == mem_byte(MemFn::Bcmp, s, w) by {}
+    assert forall|w: u64| #[trigger] t.mem[w] == mem_byte(MemFn::Bcmp, s, w) by {}
     if same(s.mem, d, q, n as int) {
         assert(t.gpr[0] == 0);
         assert(mem_post(MemFn::Bcmp, s, t));
@@ -669,10 +669,10 @@ proof fn lemma_cmp_post(s: MState, b: MState)
 /// `bcmp`, from its entry to its return.
 pub proof fn lemma_cmp(z: Fix, s: MState) -> (r: (nat, MState))
     requires
-        inside(z, s), z.bs == cmp_code(), s.rip == z.at, z.ret == le_bytes(s.mem, s.gpr[4], 8),
+        inside(z, s), z.bs == cmp_code(), s.rip == z.at,
         mem_pre(MemFn::Bcmp, s),
     ensures
-        goes(z, s, r.1, cmp_leak(z.at, s.gpr[4], s.gpr[7], s.gpr[6], s.gpr[2]), r.0),
+        goesa(z, s, r.1, cmp_leak(z.at, s.gpr[4], s.gpr[7], s.gpr[6], s.gpr[2]), r.0),
         state_ok(r.1),
         mem_post(MemFn::Bcmp, s, r.1),
 {
@@ -691,8 +691,8 @@ pub proof fn lemma_cmp(z: Fix, s: MState) -> (r: (nat, MState))
     let t0 = seq![lp(z.at, 0x0)] + cmp8(z.at, d, q, n) + cmp1(z.at, (d + 8 * (n / 8)) as u64, (q + 8 * (n / 8)) as u64, n % 8);
     let tm = seq![lp(z.at, 0x3f), lp(z.at, 0x42), lp(z.at, 0x45)];
     let tr = seq![lp(z.at, 0x48), Leak::Vt(seq![]), Leak::Rd(sp, 8)];
-    lemma_goes_trans(z, s, a, b, t0, m, tm, 3);
-    lemma_goes_trans(z, s, b, t, t0 + tm, m + 3, tr, 1);
+    lemma_goesa_trans(z, s, a, b, t0, m, tm, 3);
+    lemma_goesa_trans(z, s, b, t, t0 + tm, m + 3, tr, 1);
     assert(t0 + tm + tr =~= cmp_leak(z.at, sp, d, q, n));
     crate::xops::lemma_le_bound(s.mem, sp, 8);
     assert(vstd::arithmetic::power2::pow2(64) == 0x1_0000_0000_0000_0000) by { vstd::arithmetic::power2::lemma2_to64(); }

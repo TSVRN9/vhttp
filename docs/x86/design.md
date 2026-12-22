@@ -338,6 +338,7 @@ As built for `fn_refines` rows. `eff` rows are refused.
   gives, its final ones are read out of the new bytes by the pointee's shape, and `after_call` writes them back as MIR does. The bounds
   of the shapes (a `bool` is 0 or 1) are facts from then on. Refused so far: a tail jump, `mem`'s routines, a system call, and a caller that leaves out
   a store because its callee overwrites the pointee unread (LLVM's `writeonly`): the callee's row holds from equal entry slots only.
+- A CALL of `memcpy`, `memmove` or `memset` with a constant length is one step of the machine that no MIR call matches (`tv_memcall`, `calls.md` §3).
 - **Table** (`tv.rs`). `row_step`: in every table that begins with the rows so far, row `k`'s claim at fuel `n` follows from all rows' at less;
   `lemma_all` closes the circle by induction on the fuel, and `lemma_refines` turns the claims into `fn_refines`. A row may use the leaks of
   the rows before it only: a call to itself or a later one costs it its leakage function, not its claim.
