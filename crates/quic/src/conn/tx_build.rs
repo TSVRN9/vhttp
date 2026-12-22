@@ -1,6 +1,12 @@
 //! Transmit: building datagrams (data, path) and `poll_transmit`.
 
 use super::*;
+#[cfg(verus_keep_ghost)]
+use crate::api::recovery::{send_room_spec, sp, MAX_RECORDS};
+#[cfg(verus_keep_ghost)]
+use super::tx_record::{elic, rec_pushed};
+#[cfg(verus_keep_ghost)]
+use super::sizes::built_sizes;
 
 verus! {
 
@@ -70,24 +76,31 @@ impl Connection {
     /// The length of the 1-RTT packet of PATH frames owed on `q`, with packet number length `n`.
     pub(super) open(super) spec fn path_packet_len(&self, q: PathId, n: nat) -> nat {
         let p = self.paths.path(q);
-        (1 + p.dcid->0.len() + n + 9 * ((if p.responses.len() > 0 {
-            1int
-        } else {
-            0
-        }) + (if p.owed {
-            1int
-        } else {
-            0
-        })) + AEAD_TAG_LEN) as nat
+        (1 + p.dcid->0.len() + n + 9 * n_path_frames(p) + AEAD_TAG_LEN) as nat
     }
 
-    /// The first path in table order with a PATH frame owed, a DCID to send it under, and room for it:
+    /// The bytes `path_packet_len` or 1200 (`padded`) fit path `q`'s window and the burst limit (RFC 9002 §7, §7.7), with
+    /// a record slot left and the 1-RTT space live.
+    pub(super) open(super) spec fn path_room(&self, q: PathId, padded: bool, n: nat) -> bool {
+        let v = self.rs.view();
+        &&& v.space_gen[sp(PacketKind::OneRtt)] == 0
+        &&& v.records_total < MAX_RECORDS
+        &&& (if padded { MIN_INITIAL_DATAGRAM as nat } else { self.path_packet_len(q, n) }) <= send_room_spec(v, q)
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
+    //# An endpoint MUST NOT delay transmission of a
+    //# packet containing a PATH_RESPONSE frame unless constrained by
+    //# congestion control.
+    /// The first path in table order with a PATH frame owed, a DCID to send it under, and room for all it is owed in
+    /// its §8.1 budget, its congestion window and the burst limit:
     /// the path, whether to expand to 1200, and the packet number length, which is None if the next
     /// packet number cannot be encoded. Skipped paths keep what they are owed.
     #[verifier::spinoff_prover]
-    pub(super) fn choose_path(&self) -> (r: Option<(PathId, bool, Option<u8>)>)
+    pub(super) fn choose_path(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(PathId, bool, Option<u8>)>)
         requires
             self.wf(),
+            old(bud).n() >= c_paths(),
         ensures
             r matches Some((q, padded, Some(n))) ==> {
                 &&& self.paths.has(q)
@@ -102,29 +115,46 @@ impl Connection {
                 &&& padded == (self.paths.budget_spec(q) >= 1200)
                 &&& !padded ==> self.path_packet_len(q, n as nat) <= self.paths.budget_spec(q)
                 &&& self.paths.mtu_failed_spec(q) ==> padded
+                &&& self.path_room(q, padded, n as nat)
             },
+            old(bud).n() - final(bud).n() <= c_paths(),
     {
-        proof { reveal(parts::wf_parts); }
+        proof {
+            reveal(parts::wf_parts);
+            self.paths.lemma_wf();
+        }
         let n = self.paths.len();
         let mut i: usize = 0;
         while i < n
             invariant
                 self.wf(),
                 n == self.paths.ids().len(),
-                i <= n,
+                i <= n <= MAX_PATHS,
+                old(bud).n() >= c_paths(),
+                old(bud).n() - bud.n() <= i * crate::api::cost::x_rec(0),
             decreases n - i,
         {
-            proof { reveal(parts::wf_parts); }
+            proof {
+                reveal(parts::wf_parts);
+                reveal(parts::wf_pn);
+                self.rs.lemma_wf();
+                let x = crate::api::cost::x_rec(0) as int;
+                assert(i * x + x == (i + 1) * x && (i + 1) * x <= MAX_PATHS * x) by (nonlinear_arith)
+                    requires
+                        i + 1 <= MAX_PATHS,
+                        x >= 0,
+                ;
+            }
             let q = self.path_at(i);
             i += 1;
-            let resp = self.paths.has_response(q);
+            let resp = MAX_RESPONSES - self.paths.response_room(q);
             let chal = self.paths.challenge_owed(q);
             // §9.5: no DCID, nothing sent; there is no fallback to another CID.
             let dlen = match self.paths.dcid(q) {
                 Some(c) => c.len(),
                 None => continue,
             };
-            if !resp && !chal {
+            if resp == 0 && !chal {
                 continue;
             }
             let pn_len = match self.next_pn_len(PacketKind::OneRtt) {
@@ -151,18 +181,112 @@ impl Connection {
             //# datagram containing the PATH_RESPONSE if the resulting data exceeds
             //# the anti-amplification limit.
             let padded = b >= MIN_INITIAL_DATAGRAM as u64;
-            let frames: usize = (if resp { 1 } else { 0 }) + (if chal { 1 } else { 0 });
+            let frames: usize = resp + (if chal { 1 } else { 0 });
             let len = 1 + dlen + pn_len as usize + 9 * frames + AEAD_TAG_LEN;
             // P17: a failed path is Validated, so `padded` holds there short of 2^64 bytes sent. Nothing
             // in `wf` says so, hence the guard.
-            if padded || (len as u64 <= b && !self.paths.mtu_failed(q)) {
+            if !padded && (len as u64 > b || self.paths.mtu_failed(q)) {
+                continue;
+            }
+            proof {
+                assert(self.paths.has(q));
+                assert(self.rs.view().cc.contains_key(q));
+            }
+            // Outside the window (RFC 9002 §7) the frames wait, as §8.2.2 lets a PATH_RESPONSE.
+            let need = if padded { MIN_INITIAL_DATAGRAM } else { len };
+            if self.rs.space_live(PacketKind::OneRtt) && need as u64 <= self.rs.rec().send_room(q, Tracked(bud)) {
                 return Some((q, padded, Some(pn_len)));
             }
+        }
+        proof {
+            assert(i * crate::api::cost::x_rec(0) <= MAX_PATHS * crate::api::cost::x_rec(0)) by (nonlinear_arith)
+                requires
+                    i <= MAX_PATHS,
+            ;
         }
         None
     }
 
-    /// The frames owed on `q`: its oldest response and its owed challenge, taken.
+    /// Path `q`'s owed responses, all taken, as PATH_RESPONSE frames.
+    #[verifier::spinoff_prover]
+    fn take_responses(paths: &mut Paths, q: PathId) -> (r: Vec<Frame>)
+        requires
+            old(paths).wf(),
+            old(paths).has(q),
+        ensures
+            final(paths).wf(),
+            kept(*old(paths), *final(paths), q),
+            ({
+                let a = old(paths).path(q);
+                &&& final(paths).path(q) == (SpecPath {
+                    responses: Seq::empty(),
+                    responses_taken: a.responses_taken + a.responses,
+                    ..a
+                })
+                &&& frames_view(r@) == resp_frames(a.responses)
+                &&& path_frames_ok(frames_view(r@))
+            }),
+    {
+        let ghost p0 = *paths;
+        let ghost a = p0.path(q);
+        let ghost mut n: int = 0;
+        // At most `MAX_RESPONSES` and a challenge: the reservation never grows.
+        let mut fs: Vec<Frame> = Vec::with_capacity(MAX_RESPONSES + 1);
+        proof {
+            assert(frames_view(fs@) =~= resp_frames(a.responses.take(0)));
+            assert(path_frames_ok(frames_view(fs@)));
+            assert(a.responses.skip(0) =~= a.responses);
+            assert(a.responses_taken + a.responses.take(0) =~= a.responses_taken);
+        }
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
+        //# On receiving a PATH_CHALLENGE frame, an endpoint MUST respond by
+        //# echoing the data contained in the PATH_CHALLENGE frame in a
+        //# PATH_RESPONSE frame.
+        //
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
+        //# An endpoint MUST NOT send more than one PATH_RESPONSE frame in
+        //# response to one PATH_CHALLENGE frame; see Section 13.3.
+        while let Some(x) = paths.take_response(q)
+            invariant
+                paths.wf(),
+                paths.has(q),
+                a == p0.path(q),
+                kept(p0, *paths, q),
+                0 <= n <= a.responses.len(),
+                paths.path(q) == (SpecPath {
+                    responses: a.responses.skip(n),
+                    responses_taken: a.responses_taken + a.responses.take(n),
+                    ..a
+                }),
+                frames_view(fs@) == resp_frames(a.responses.take(n)),
+                path_frames_ok(frames_view(fs@)),
+            ensures
+                n == a.responses.len(),
+            decreases a.responses.len() - n,
+        {
+            let f = Frame::PathResponse(x);
+            let ghost g = f@;
+            let ghost v = frames_view(fs@);
+            fs.push(f);
+            proof {
+                assert(a.responses.skip(n).drop_first() =~= a.responses.skip(n + 1));
+                assert(a.responses.take(n).push(a.responses[n]) =~= a.responses.take(n + 1));
+                assert((a.responses_taken + a.responses.take(n)).push(a.responses[n]) =~= a.responses_taken
+                    + a.responses.take(n + 1));
+                assert(frames_view(fs@) =~= v.push(g));
+                lemma_path_frame_push(v, g);
+                assert(v.push(g) =~= resp_frames(a.responses.take(n + 1)));
+                n = n + 1;
+            }
+        }
+        proof {
+            assert(a.responses.take(n) =~= a.responses);
+            assert(a.responses.skip(n) =~= Seq::empty());
+        }
+        fs
+    }
+
+    /// The frames owed on `q`: its responses, oldest first, and its owed challenge, taken.
     #[verifier::spinoff_prover]
     pub(super) fn take_path_frames(&mut self, q: PathId, padded: bool, now: u64) -> (r: Vec<Frame>)
         requires
@@ -180,10 +304,11 @@ impl Connection {
                 &&& b.dcid == a.dcid
                 &&& b.peer_used == a.peer_used
                 &&& b.budget == a.budget
-                &&& a.responses.len() > 0 ==> b.responses == a.responses.drop_first() && b.responses_taken
-                    == a.responses_taken.push(a.responses[0])
+                &&& b.amp_trace == a.amp_trace
+                &&& b.responses.len() == 0
+                &&& b.responses_taken == a.responses_taken + a.responses
                 &&& a.owed ==> b.challenge is Some && b.challenge.unwrap().2 == padded
-                &&& r@.len() == (if a.responses.len() > 0 { 1int } else { 0 }) + (if a.owed { 1int } else { 0 })
+                &&& r@.len() == n_path_frames(a)
                 &&& path_frames_ok(frames_view(r@))
                 &&& frames_view(r@) == path_frames_of(a)
             }),
@@ -195,31 +320,10 @@ impl Connection {
         hide(path_frames_ok);
         proof { reveal(Connection::tx_frame); }
         let ghost s0 = *self;
-        let mut fs: Vec<Frame> = Vec::new();
         proof {
             Connection::lemma_parts_facts(s0);
-            assert(frames_view(fs@) =~= Seq::<SpecFrame>::empty());
-            assert(path_frames_ok(Seq::<SpecFrame>::empty())) by {
-                reveal(path_frames_ok);
-            }
         }
-        //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
-        //# On receiving a PATH_CHALLENGE frame, an endpoint MUST respond by
-        //# echoing the data contained in the PATH_CHALLENGE frame in a
-        //# PATH_RESPONSE frame.
-        //
-        //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
-        //# An endpoint MUST NOT send more than one PATH_RESPONSE frame in
-        //# response to one PATH_CHALLENGE frame; see Section 13.3.
-        if let Some(x) = self.paths.take_response(q) {
-            let f = Frame::PathResponse(x);
-            let ghost g = f@;
-            fs.push(f);
-            proof {
-                assert(frames_view(fs@) =~= Seq::<SpecFrame>::empty().push(g));
-                lemma_path_frame_push(Seq::<SpecFrame>::empty(), g);
-            }
-        }
+        let mut fs = Connection::take_responses(&mut self.paths, q);
         let ghost v1 = frames_view(fs@);
         let ghost p1 = self.paths;
         proof {
@@ -285,7 +389,7 @@ impl Connection {
             self.wf(),
             self.paths.has(q),
             self.paths.path(q).dcid is Some,
-            1 <= fs@.len() <= 2,
+            1 <= fs@.len() <= MAX_RESPONSES + 1,
             path_frames_ok(frames_view(fs@)),
             min_pn_len(self.sent(PacketKind::OneRtt).next_pn_spec(), self.sent(PacketKind::OneRtt).largest_acked_spec(), pn_len as nat),
         ensures
@@ -393,28 +497,6 @@ impl Connection {
         }
     }
 
-    /// `send_path_datagram`'s timers: only the idle timer moved since `c2`, to `now` at the latest
-    /// (split from `send_path_datagram` for the rlimit).
-    #[verifier::spinoff_prover]
-    pub(super) proof fn lemma_idle_timers(&self, c2: Connection, s0: Connection, now: u64)
-        requires
-            c2.tx_timers(s0, now),
-            *self == (Connection { idle: self.idle, ..c2 }),
-            self.idle.last == c2.idle.last || self.idle.last == now,
-        ensures
-            self.tx_timers(s0, now),
-    {
-        reveal(Connection::tx_timers);
-        if !(self.lc.phase_spec() is Closed) {
-            assert forall|r: PathId|
-                #[trigger] self.paths.has(r) && timed(self.paths.path(r)) implies s0.paths.has(r) && (self.paths.path(r).challenge
-                    == s0.paths.path(r).challenge && timed(s0.paths.path(r)) || now <= self.paths.path(r).challenge.unwrap().1) by {
-                assert(c2.paths.has(r) && timed(c2.paths.path(r)));
-            }
-            assert forall|k: PacketKind| #[trigger] self.rs_term(k) == c2.rs_term(k) by {}
-        }
-    }
-
     /// P12-P14's frame rules for a one-packet datagram of `q`'s owed PATH frames (split from
     /// `send_path_datagram` for the rlimit).
     pub(super) proof fn lemma_path_frames_rules(&self, o: Connection, d: SpecOutDatagram, w: SpecOutPacket, q: PathId)
@@ -424,8 +506,8 @@ impl Connection {
             w.kind is OneRtt,
             w.frames == path_frames_of(o.paths.path(q)),
             path_ok(o.paths.path(q)),
-            o.paths.path(q).responses.len() > 0 ==> self.paths.path(q).responses == o.paths.path(q).responses.drop_first()
-                && self.paths.path(q).responses_taken == o.paths.path(q).responses_taken.push(o.paths.path(q).responses[0]),
+            self.paths.path(q).responses.len() == 0,
+            self.paths.path(q).responses_taken == o.paths.path(q).responses_taken + o.paths.path(q).responses,
             self.dcid_held(q, w.dcid),
         ensures
             only_path_frames(d),
@@ -453,28 +535,7 @@ impl Connection {
                 assert(w.frames[j] == sf[j]);
             }
         }
-        assert(self.responses_echoed(o, d)) by {
-            assert forall|i1: int, j1: int, i2: int, j2: int|
-                0 <= i1 < d.packets.len() && 0 <= j1 < d.packets[i1].frames.len() && 0 <= i2 < d.packets.len() && 0 <= j2
-                    < d.packets[i2].frames.len() && #[trigger] d.packets[i1].frames[j1] is PathResponse
-                    && #[trigger] d.packets[i2].frames[j2] is PathResponse implies i1 == i2 && j1 == j2 by {
-                assert(d.packets[i1] == w && d.packets[i2] == w);
-                assert(w.frames[j1] == sf[j1] && w.frames[j2] == sf[j2]);
-            }
-            assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() implies (#[trigger] d.packets[i].frames[j] matches SpecFrame::PathResponse(
-                x,
-            ) ==> {
-                let a = o.paths.path(d.path);
-                let b = self.paths.path(d.path);
-                &&& a.responses.len() > 0
-                &&& x == a.responses[0]@
-                &&& b.responses == a.responses.drop_first()
-                &&& b.responses_taken == a.responses_taken.push(a.responses[0])
-            }) by {
-                assert(d.packets[i] == w);
-                assert(w.frames[j] == sf[j]);
-            }
-        }
+        assert(d.packets[0] == w);
         assert(self.dcid_unshared(d)) by {
             assert forall|i: int| 0 <= i < d.packets.len() && #[trigger] d.packets[i].kind is OneRtt implies self.dcid_held(
                 d.path,
@@ -485,13 +546,183 @@ impl Connection {
         }
     }
 
-    /// Takes the frames owed on `q`, builds their packet and commits it. `q`'s budget was checked by
+    /// The one packet `w` of the path datagram `d`, about to take its number from `self` (`send_path_packet`): the
+    /// facts the record and the log need of it.
+    pub(super) proof fn lemma_path_fits(&self, c: Connection, d: SpecOutDatagram, w: SpecOutPacket)
+        requires
+            self.wf(),
+            c.wf(),
+            self.settled(),
+            d.packets == seq![w],
+            w.kind is OneRtt,
+            w.pn == self.sent(PacketKind::OneRtt).next_pn_spec(),
+            c.sent(PacketKind::OneRtt).next_pn_spec() == w.pn + 1,
+            forall|i: int| 0 <= i < c.rs.store(PacketKind::OneRtt).ents().len() ==> (#[trigger] c.rs.store(
+                PacketKind::OneRtt,
+            ).ents()[i]).0 < w.pn,
+            c.out_log@ == self.out_log@,
+            c.pend == self.pend,
+            c.paths == self.paths,
+            c.rs.view() == self.rs.view(),
+            self.paths.has(d.path),
+            forall|j: int| 0 <= j < w.frames.len() ==> #[trigger] w.frames[j] is PathResponse || w.frames[j] is PathChallenge,
+            w.frames.len() <= MAX_REC_FRAMES,
+            out_packet_sized(w),
+            out_datagram_len(d) <= MAX_DATAGRAM,
+            out_datagram_len(d) <= send_room_spec(self.rs.view(), d.path),
+            self.rs.view().space_gen[sp(PacketKind::OneRtt)] == 0,
+            self.rs.view().records_total < MAX_RECORDS,
+        ensures
+            c.unrec_fits(w, d.path, true),
+            built_sizes(c.rs, d.packets),
+            frame_pieces(w.frames) == Multiset::<PieceKey>::empty(),
+            out_packet_len(w) == out_datagram_len(d),
+    {
+        hide(out_packet_sized);
+        lemma_one_packet(w, w.kind);
+        lemma_frame_pieces_none(w.frames);
+        Connection::lemma_log_below(*self, PacketKind::OneRtt);
+        reveal(Connection::sent);
+        super::sizes::lemma_built_empty(c.rs);
+        super::sizes::lemma_built_new(c.rs, Seq::<SpecOutPacket>::empty(), w);
+        assert(d.packets =~= Seq::<SpecOutPacket>::empty().push(w));
+    }
+
+    /// `send_path_datagram`'s promises about `d` from its steps' (split for the rlimit): `s0` before, `s1` with the owed
+    /// frames taken, `self` with `d` sent.
+    #[verifier::spinoff_prover]
+    pub(super) proof fn lemma_path_sent(&self, o: Connection, s0: Connection, s1: Connection, d: SpecOutDatagram, w: SpecOutPacket)
+        requires
+            o.wf(),
+            s0.wf(),
+            s1.wf(),
+            self.wf(),
+            s0.tx_kept(o),
+            s0.paths.has(d.path),
+            kept(s0.paths, s1.paths, d.path),
+            s1 == (Connection { paths: s1.paths, ..s0 }),
+            s1.paths.path(d.path).responses.len() == 0,
+            s1.paths.path(d.path).responses_taken == s0.paths.path(d.path).responses_taken + s0.paths.path(d.path).responses,
+            self.paths_charged(s1, d.path),
+            Some(w.dcid) == s1.paths.path(d.path).dcid,
+            d.packets == seq![w],
+            w.kind is OneRtt,
+            w.pn == s0.sent(PacketKind::OneRtt).next_pn_spec(),
+            w.frames == path_frames_of(s0.paths.path(d.path)),
+            out_packet_wf(w, s0.sent(PacketKind::OneRtt).largest_acked_spec()),
+            out_datagram_len(d) <= MAX_DATAGRAM,
+            s0.paths.budget_spec(d.path) >= 1200 ==> out_datagram_len(d) == 1200,
+            self.sent(PacketKind::OneRtt).next_pn_spec() == w.pn + 1,
+            self.sent(PacketKind::OneRtt).largest_acked_spec() == s0.sent(PacketKind::OneRtt).largest_acked_spec(),
+        ensures
+            transmit_ok(o, *self, d),
+            initial_padded(d),
+            same_dcid(d),
+            self.path_rules(o, d),
+            only_path_frames(d),
+            s0.paths.budget_spec(d.path) >= 1200 ==> mtu_failed_frames(d),
+    {
+        let q = d.path;
+        reveal(Connection::path_rules);
+        Connection::lemma_parts_facts(s0);
+        Connection::lemma_parts_facts(s1);
+        s0.paths.lemma_wf();
+        s1.paths.lemma_wf();
+        assert(path_ok(s0.paths.path(q)));
+        lemma_path_frames_of(s0.paths.path(q));
+        assert(o.sent(PacketKind::OneRtt) == s0.sent(PacketKind::OneRtt));
+        self.lemma_one_sent(o, d, w);
+        self.lemma_held(q, w.dcid);
+        self.lemma_path_frames_rules(o, d, w, q);
+    }
+
+    /// The path datagram `d`, one final 1-RTT packet of PATH frames, sent: its number taken, its record made (RFC 9002
+    /// A.5), the datagram logged and charged to its path's §8.1 budget.
+    #[verifier::spinoff_prover]
+    pub(super) fn send_path_packet(&mut self, d: &OutDatagram, now: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(self).paths.has(d@.path),
+            d@.packets.len() == 1,
+            ({
+                let w = d@.packets[0];
+                &&& w.kind is OneRtt
+                &&& w.pn == old(self).sent(PacketKind::OneRtt).next_pn_spec()
+                &&& w.pn < PN_MAX
+                &&& w.frames.len() <= MAX_REC_FRAMES
+                &&& out_packet_sized(w)
+                &&& forall|j: int|
+                    0 <= j < w.frames.len() ==> #[trigger] w.frames[j] is PathResponse || w.frames[j] is PathChallenge
+            }),
+            out_datagram_len(d@) <= MAX_DATAGRAM,
+            out_datagram_len(d@) <= old(self).paths.budget_spec(d@.path),
+            out_datagram_len(d@) <= send_room_spec(old(self).rs.view(), d@.path),
+            old(self).rs.view().space_gen[sp(PacketKind::OneRtt)] == 0,
+            old(self).rs.view().records_total < MAX_RECORDS,
+            old(bud).n() >= c_tx_com(),
+        ensures
+            Connection::tx_frame(*old(self), *final(self)),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).polled == old(self).polled,
+            final(self).out_log() == old(self).out_log().push(d@),
+            Connection::path_counted(*old(self), *final(self), d@),
+            final(self).paths_charged(*old(self), d@.path),
+            final(self).sent(PacketKind::OneRtt).next_pn_spec() == d@.packets[0].pn + 1,
+            final(self).sent(PacketKind::OneRtt).largest_acked_spec() == old(self).sent(PacketKind::OneRtt).largest_acked_spec(),
+            final(self).tx_timers(*old(self), now),
+            Connection::streams_cut(*old(self), *final(self)),
+            old(bud).n() - final(bud).n() <= c_tx_com(),
+    {
+        let q = d.path;
+        let ghost s0 = *self;
+        let ghost w = d@.packets[0];
+        proof {
+            assert(d.packets@[0]@ == w);
+            assert(d@.packets =~= seq![w]);
+        }
+        self.commit_pn(PacketKind::OneRtt);
+        let ghost c = *self;
+        proof {
+            s0.lemma_path_fits(c, d@, w);
+            self.lemma_tx_same(s0, now);
+        }
+        self.commit_record_b(&d.packets[0], q, true, now, Tracked(bud));
+        let ghost c1 = *self;
+        proof {
+            super::tx_record::lemma_built_push_rec(c.rs, c1.rs, d@.packets, 0);
+            Connection::lemma_pns_sent(c1, c);
+            c1.lemma_one_fresh(s0, d@, w);
+            c1.lemma_tx_trans(c, s0, now);
+            Connection::lemma_tx_frame_trans(s0, c, c1);
+            assert(c1.pend@ == pend_empty());
+        }
+        self.commit_datagram(q, d);
+        proof {
+            self.lemma_only_logged(c1);
+            assert(self.tx_timers(c1, now));
+            self.lemma_tx_trans(c1, s0, now);
+            Connection::lemma_tx_frame_trans(s0, c1, *self);
+        }
+    }
+
+    /// Takes the frames owed on `q`, builds their packet and sends it. `q`'s budget and window were checked by
     /// `choose_path`, before anything was taken.
     #[verifier::spinoff_prover]
-    pub(super) fn send_path_datagram(&mut self, q: PathId, expand: bool, pn_len: u8, now: u64, Ghost(o): Ghost<Connection>) -> (d: OutDatagram)
+    pub(super) fn send_path_datagram(
+        &mut self,
+        q: PathId,
+        expand: bool,
+        pn_len: u8,
+        now: u64,
+        Ghost(o): Ghost<Connection>,
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (d: OutDatagram)
         requires
             o.wf(),
             old(self).wf(),
+            old(self).settled(),
             old(self).polled@.len() == 0,
             old(self).tx_kept(o),
             old(self).paths.has(q),
@@ -506,10 +737,12 @@ impl Connection {
             expand == (old(self).paths.budget_spec(q) >= 1200),
             !expand ==> old(self).path_packet_len(q, pn_len as nat) <= old(self).paths.budget_spec(q),
             old(self).paths.mtu_failed_spec(q) ==> expand,
+            old(self).path_room(q, expand, pn_len as nat),
+            old(bud).n() >= c_tx_com(),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
-            final(self).pend == old(self).pend,
+            final(self).settled(),
             final(self).polled@.len() == 0,
             final(self).out_log() == old(self).out_log().push(d@),
             d@.path == q,
@@ -519,21 +752,26 @@ impl Connection {
             o.mtu_failed_at(q) ==> mtu_failed_frames(d@) && out_datagram_len(d@) == 1200,
             final(self).path_rules(o, d@),
             only_path_frames(d@),
+            Connection::path_counted(*old(self), *final(self), d@),
             final(self).tx_timers(*old(self), now),
             // §8.2.3: only a sent challenge's real size can validate the MTU.
             o.paths.path(q).owed ==> final(self).paths.path(q).challenge is Some
                 && final(self).paths.path(q).challenge.unwrap().2 == (out_datagram_len(d@) == 1200),
             Connection::streams_cut(*old(self), *final(self)),
+            old(bud).n() - final(bud).n() <= c_tx_com(),
     {
-        proof { reveal(Connection::tx_frame); }
-        proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
+        proof {
+            Connection::lemma_parts_facts(s0);
+            s0.paths.lemma_wf();
+            assert(path_ok(s0.paths.path(q)));
+        }
         let fs = self.take_path_frames(q, expand, now);
         let ghost sf = frames_view(fs@);
         let ghost s1 = *self;
         let p = self.path_packet(q, fs, pn_len);
         let ghost v = p@;
-        let mut ps: Vec<OutPacket> = Vec::new();
+        let mut ps: Vec<OutPacket> = Vec::with_capacity(1);
         ps.push(p);
         let mut d = OutDatagram { path: q, packets: ps };
         proof {
@@ -564,42 +802,11 @@ impl Connection {
                 assert(out_packet_wf(d@.packets[0], la));
             }
         }
-        self.commit_pn(PacketKind::OneRtt);
+        self.send_path_packet(&d, now, Tracked(bud));
         proof {
-            self.lemma_one_fresh(s1, d@, w);
-            self.lemma_tx_same(s1, now);
+            Connection::lemma_tx_frame_trans(s0, s1, *self);
             self.lemma_tx_trans(s1, s0, now);
-        }
-        let ghost c = *self;
-        proof {
-            // Not recorded: no record of the 1-RTT store has `w`'s number, which `commit_pn` just took.
-            assert(d@.packets =~= Seq::<SpecOutPacket>::empty().push(w));
-            super::sizes::lemma_built_empty(c.rs);
-            super::sizes::lemma_built_new(c.rs, Seq::<SpecOutPacket>::empty(), w);
-        }
-        self.commit_datagram(q, &d);
-        let ghost c2 = *self;
-        // §10.1: these packets are ack-eliciting, though not recorded (E2).
-        self.idle.on_eliciting_sent(now);
-        proof {
-            assert(c2.tx_timers(c, now));
-            c2.lemma_tx_trans(c, s0, now);
-            self.lemma_idle_timers(c2, s0, now);
-            reveal(Connection::path_rules);
-            self.lemma_one_sent(o, d@, w);
-            lemma_path_frames_of(o.paths.path(q));
-            assert(sf == path_frames_of(o.paths.path(q)));
-            s1.paths.lemma_wf();
-            assert(self.paths.has(q)) by {
-                assert(s1.paths.has(q));
-            }
-            self.lemma_held(q, w.dcid);
-            s0.paths.lemma_wf();
-            assert(path_ok(o.paths.path(q))) by {
-                assert(o.paths.has(q));
-            }
-            assert(w.frames == sf);
-            self.lemma_path_frames_rules(o, d@, w, q);
+            self.lemma_path_sent(o, s0, s1, d@, w);
         }
         d
     }
@@ -612,12 +819,11 @@ impl Connection {
     //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
     //# A PATH_RESPONSE frame MUST be sent on the network path where the
     //# PATH_CHALLENGE frame was received.
-    // One datagram per owed response, outside congestion control (E2): on a validated path 62 bytes in draws 4800 out
-    // (77:1), attacker-paced; every owed response in one 1200-byte packet gives 19:1 (carryover bind-path-amp).
-    /// PATH_RESPONSE and PATH_CHALLENGE datagrams, ahead of data: one 1-RTT packet, not recorded (E2).
+    /// PATH_RESPONSE and PATH_CHALLENGE datagrams, ahead of data: one 1-RTT packet of everything the path is owed,
+    /// recorded and within the path's window (`path_counted`).
     /// A None with the connection still Open has left what `tx_kept` reads alone.
     #[verifier::spinoff_prover]
-    pub(super) fn build_path_datagram(&mut self, now: u64, Ghost(o): Ghost<Connection>) -> (r: Option<OutDatagram>)
+    pub(super) fn build_path_datagram(&mut self, now: u64, Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
             o.wf(),
             old(self).wf(),
@@ -625,6 +831,7 @@ impl Connection {
             old(self).phase_spec() is Open,
             old(self).polled@.len() == 0,
             old(self).tx_kept(o),
+            old(bud).n() >= c_tx_one(),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             r is None ==> final(self).now == old(self).now,
@@ -643,11 +850,13 @@ impl Connection {
                 &&& o.mtu_failed_at(d@.path) ==> mtu_failed_frames(d@) && out_datagram_len(d@) == 1200
                 &&& final(self).path_rules(o, d@)
                 &&& only_path_frames(d@)
+                &&& Connection::path_counted(*old(self), *final(self), d@)
                 &&& o.paths.path(d@.path).owed ==> final(self).paths.path(d@.path).challenge is Some
                     && final(self).paths.path(d@.path).challenge.unwrap().2 == (out_datagram_len(d@) == 1200)
             },
             final(self).tx_timers(*old(self), now),
             Connection::streams_cut(*old(self), *final(self)),
+            old(bud).n() - final(bud).n() <= if r is Some { c_tx_one() } else { c_paths() },
     {
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -659,7 +868,7 @@ impl Connection {
         if !self.complete {
             return None;
         }
-        match self.choose_path() {
+        match self.choose_path(Tracked(bud)) {
             None => None,
             Some((_, _, None)) => {
                 self.lc.close_silently();
@@ -673,7 +882,7 @@ impl Connection {
                 }
                 None
             },
-            Some((q, padded, Some(pn_len))) => Some(self.send_path_datagram(q, padded, pn_len, now, Ghost(o))),
+            Some((q, padded, Some(pn_len))) => Some(self.send_path_datagram(q, padded, pn_len, now, Ghost(o), Tracked(bud))),
         }
     }
 
@@ -1375,7 +1584,7 @@ impl Connection {
             o.now <= old(self).now,
             n0 <= old(self).now,
             forall|k: PacketKind| #[trigger] o.live(k) ==> o.sent(k).next_pn_spec() < PN_MAX,
-            old(bud).n() >= c_tx_pkts(),
+            old(bud).n() >= c_tx_one(),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -1404,7 +1613,7 @@ impl Connection {
                 0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX,
             final(self).crypto_kept(o),
             drained_kept(*final(self), o),
-            old(bud).n() - final(bud).n() <= c_tx_pkts(),
+            old(bud).n() - final(bud).n() <= c_tx_one(),
             Connection::streams_tx(*old(self), *final(self)),
     {
         proof {
@@ -1415,7 +1624,7 @@ impl Connection {
         proof {
             s0.lemma_tx_kept_timers(o, now);
         }
-        if let Some(d) = self.build_path_datagram(now, Ghost(o)) {
+        if let Some(d) = self.build_path_datagram(now, Ghost(o), Tracked(bud)) {
             proof {
                 Connection::lemma_stx_cut(s0, *self);
                 self.lemma_tx_trans(s0, o, now);
@@ -1516,7 +1725,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
-            old(bud).n() >= c_tx_pkts(),
+            old(bud).n() >= c_tx_one(),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -1565,7 +1774,7 @@ impl Connection {
                 0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX,
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),
-            old(bud).n() - final(bud).n() <= c_tx_pkts(),
+            old(bud).n() - final(bud).n() <= c_tx_one(),
             Connection::streams_tx(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); reveal(Connection::tx_frame); }

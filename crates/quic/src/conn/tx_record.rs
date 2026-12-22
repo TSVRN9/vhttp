@@ -4,6 +4,8 @@
 
 use super::*;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_api::SpecPathCc;
+#[cfg(verus_keep_ghost)]
 use super::sizes::{built_sizes, log_below, sizes_k, Ents};
 #[cfg(verus_keep_ghost)]
 use crate::api::recovery::{cwnd_gate, lost_pending, rec_step_sent, send_room_spec, sp, MAX_RECORDS};
@@ -186,7 +188,7 @@ proof fn lemma_n_elic_same(s: Seq<SpecOutPacket>, t: Seq<SpecOutPacket>)
 }
 
 /// Packet `i`'s record joined its store: every other packet of `s` is of another space.
-proof fn lemma_built_push_rec(r0: RecSpaces, r1: RecSpaces, s: Seq<SpecOutPacket>, i: int)
+pub(super) proof fn lemma_built_push_rec(r0: RecSpaces, r1: RecSpaces, s: Seq<SpecOutPacket>, i: int)
     requires
         0 <= i < s.len(),
         built_sizes(r0, s),
@@ -540,9 +542,10 @@ impl Connection {
             Connection::rec_mid(o, c, s, i),
             elic(s[i]),
             c.paths == o.paths,
+            c.paths.has(c.paths.active_spec()),
             c.out_log@ == o.out_log@,
         ensures
-            c.unrec_fits(s[i]),
+            c.unrec_fits(s[i], c.paths.active_spec(), false),
     {
         hide(out_packet_sized);
         reveal(Connection::unrec);
@@ -551,9 +554,10 @@ impl Connection {
         lemma_flight_room(s, i);
     }
 
-    /// What `commit_record_b` needs of packet `p`.
-    pub(super) open(super) spec fn unrec_fits(&self, p: SpecOutPacket) -> bool {
+    /// What `commit_record_b` needs of packet `p`, to send on `q` (`pd`: as a path datagram, never a probe).
+    pub(super) open(super) spec fn unrec_fits(&self, p: SpecOutPacket, q: PathId, pd: bool) -> bool {
         let (st, v) = (self.rs.store(p.kind), self.rs.view());
+        &&& self.paths.has(q)
         &&& out_packet_sized(p)
         &&& out_packet_len(p) <= MAX_DATAGRAM
         &&& p.frames.len() <= MAX_REC_FRAMES
@@ -564,7 +568,7 @@ impl Connection {
         // N8: a discarded space records nothing.
         &&& v.space_gen[sp(p.kind)] == 0
         &&& v.records_total < MAX_RECORDS
-        &&& v.probes_owed[sp(p.kind)] > 0 || out_packet_len(p) <= send_room_spec(v, self.paths.active_spec())
+        &&& !pd && v.probes_owed[sp(p.kind)] > 0 || out_packet_len(p) <= send_room_spec(v, q)
     }
 
     /// Packet `i` recorded.
@@ -657,6 +661,30 @@ impl Connection {
             <= send_room_spec(v0, q)
     }
 
+    /// `flight_counted` for the path datagram `d` sent from `o` (RFC 9000 Table 3 counts PATH_CHALLENGE and PATH_RESPONSE
+    /// packets in flight; no text of RFC 9000 §8.2 or RFC 9002 §7 exempts them): its packet has its record, with its
+    /// length on the wire and marked a path datagram's; the bytes in flight of the path it went on, and of no other, grew
+    /// by exactly its bytes; it fit that path's window and the burst limit (§7.7), padding included, and spent no probe.
+    pub(super) open(super) spec fn path_counted(o: Connection, c: Connection, d: SpecOutDatagram) -> bool {
+        let (v0, v1) = (o.rs.view(), c.rs.view());
+        let n = out_datagram_len(d) as u64;
+        let e = c.rs.store(PacketKind::OneRtt).ents().last();
+        &&& d.packets.len() == 1
+        &&& d.packets[0].kind is OneRtt
+        &&& c.rs.store(PacketKind::OneRtt).ents().len() == o.rs.store(PacketKind::OneRtt).ents().len() + 1
+        &&& e.0 == d.packets[0].pn
+        &&& e.1.size == out_datagram_len(d)
+        &&& e.1.path == d.path
+        &&& e.1.path_datagram
+        &&& v1.cc == v0.cc.insert(
+            d.path,
+            SpecPathCc { bytes_in_flight: (v0.cc[d.path].bytes_in_flight + n) as u64, ..v0.cc[d.path] },
+        )
+        &&& v1.burst_sent == crate::recovery::sat_add(v0.burst_sent, n)
+        &&& v1.probes_owed == v0.probes_owed
+        &&& out_datagram_len(d) <= send_room_spec(v0, d.path)
+    }
+
     /// The pass is done: nothing is pending, and the datagram is counted.
     #[verifier::spinoff_prover]
     proof fn lemma_mid_end(o: Connection, c: Connection, s: Seq<SpecOutPacket>)
@@ -726,10 +754,11 @@ impl Connection {
         if is_ack_eliciting(p.frames.as_slice()) {
             let ghost c = *self;
             proof {
-                Connection::lemma_mid_ready(o, c, s, i as int);
                 c.lemma_active_flight();
+                Connection::lemma_mid_ready(o, c, s, i as int);
             }
-            self.commit_record_b(p, now, Tracked(bud));
+            let q = self.paths.active();
+            self.commit_record_b(p, q, false, now, Tracked(bud));
             proof {
                 let t = if now > c.rs.clock() { now } else { c.rs.clock() };
                 Connection::lemma_mid_step(o, c, *self, s, i as int, t);
@@ -760,6 +789,7 @@ impl Connection {
         requires
             self.wf(),
         ensures
+            self.paths.has(self.paths.active_spec()),
             self.rs.view().probes_owed.len() == 3,
             self.rs.view().cc.contains_key(self.paths.active_spec()),
             self.rs.view().cc[self.paths.active_spec()].bytes_in_flight <= MAX_RECORDS * MAX_DATAGRAM,

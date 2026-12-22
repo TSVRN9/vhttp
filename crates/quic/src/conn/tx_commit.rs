@@ -752,22 +752,11 @@ impl Connection {
         self.paths.budget_spec(q)
     }
 
-    /// P12 (§8.2.2): every PATH_RESPONSE in `d` is the oldest response `o` owed on `d`'s path, now
+    /// P12 (§8.2.2): the PATH_RESPONSEs in `d` are the responses `o` owed on `d`'s path, all of them, each once, now
     /// moved to the taken ones. `wf` keeps the taken ones and the owed ones, in order, a subsequence
     /// of the challenges received on the path, so each echoes one challenge, once.
     pub open(super) spec fn responses_echoed(&self, o: Connection, d: SpecOutDatagram) -> bool {
-        &&& one_response_at_most(d)
-        &&& forall|i: int, j: int|
-            0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> (#[trigger] d.packets[i].frames[j] matches SpecFrame::PathResponse(
-                x,
-            ) ==> {
-                let a = o.paths.path(d.path);
-                let b = self.paths.path(d.path);
-                &&& a.responses.len() > 0
-                &&& x == a.responses[0]@
-                &&& b.responses == a.responses.drop_first()
-                &&& b.responses_taken == a.responses_taken.push(a.responses[0])
-            })
+        responses_from(o.paths.path(d.path), self.paths.path(d.path), d)
     }
 
     /// §8.2.1 at the send: every PATH_CHALLENGE in `d` carries the data `self` owed on `d`'s path,
@@ -824,8 +813,9 @@ impl Connection {
 }
 
 /// `commit_record_b`'s work on `rs` alone (split for the rlimit): packet `p` of space `k` recorded as sent on `q` at
-/// `max(now, clock)`, which it returns, with its descriptors (D19); an owed probe of `k` is consumed (A.9).
-fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: PathId, Tracked(bud): Tracked<&mut Budget>) -> (t: u64)
+/// `max(now, clock)`, which it returns, with its descriptors (D19); an owed probe of `k` is consumed (A.9), unless `p` is a
+/// path datagram's (`pd`), which is never a probe: the window's room holds it (§7).
+fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: PathId, pd: bool, Tracked(bud): Tracked<&mut Budget>) -> (t: u64)
     requires
         old(rs).wf(),
         old(rs).view().cc.contains_key(q),
@@ -836,7 +826,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         forall|i: int| 0 <= i < old(rs).store(k).ents().len() ==> (#[trigger] old(rs).store(k).ents()[i]).0 < p@.pn,
         old(rs).view().records_total < crate::api::recovery::MAX_RECORDS,
         old(rs).view().space_gen[crate::api::recovery::sp(k)] == 0,
-        old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0 || out_packet_len(p@)
+        !pd && old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0 || out_packet_len(p@)
             <= crate::api::recovery::send_room_spec(old(rs).view(), q),
         old(bud).n() >= c_tx_com(),
     ensures
@@ -844,12 +834,14 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         crate::recovery::spaces::epochs_kept(old(rs).view(), final(rs).view()),
         t == if now > old(rs).clock() { now } else { old(rs).clock() },
         crate::api::recovery::rec_step_sent(old(rs).view(), final(rs).view(), k, p@.pn, t, q, out_packet_len(p@) as u64, true,
-            old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0),
+            !pd && old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0),
         final(rs).store(k).ents().len() > 0,
         // COORD-CT121: the record pushed carries `p`'s number and length.
         final(rs).store(k).ents() == old(rs).store(k).ents().push(final(rs).store(k).ents().last()),
         final(rs).store(k).ents().last().0 == p@.pn,
         final(rs).store(k).ents().last().1.size == out_packet_len(p@),
+        final(rs).store(k).ents().last().1.path == q,
+        final(rs).store(k).ents().last().1.path_datagram == pd,
         final(rs).view().cc.dom() == old(rs).view().cc.dom(),
         final(rs).view().space_gen == old(rs).view().space_gen,
         final(rs).view().loss_time == old(rs).view().loss_time,
@@ -886,7 +878,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         path: q,
         epoch,
         ack_eliciting: true,
-        path_datagram: false,
+        path_datagram: pd,
         acked_before: false,
         frames,
     };
@@ -894,7 +886,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
     proof {
         crate::recovery::spaces::lemma_descs_pieces(p@.frames);
     }
-    rs.on_sent_b(k, rec, owed, Tracked(bud));
+    rs.on_sent_b(k, rec, !pd && owed, Tracked(bud));
     proof {
         assert(rs.store(k).ents().len() > 0);
         assert(rs.view().cc.dom() =~= r0.view().cc.dom());
@@ -916,24 +908,29 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
 impl Connection {
     /// QC6-CUT5: records ack-eliciting packet `p`, final (`record_built_b`), on `rs` (RFC 9002 A.5 `OnPacketSent`): its
-    /// descriptors (D19), sent on the active path at `max(now, clock)` (QC6A2-R4); an owed probe of its space is
-    /// consumed (A.9), else the window's room pays for its length (§7). The mirrors keep no record (QC6CUT4-R5).
+    /// descriptors (D19), sent on path `q` at `max(now, clock)` (QC6A2-R4); an owed probe of its space is
+    /// consumed (A.9), else `q`'s window pays for its length (§7), as always for a path datagram (`pd`). The mirrors keep
+    /// no record (QC6CUT4-R5).
     #[verifier::spinoff_prover]
     pub(super) fn commit_record_b(
         &mut self,
         p: &OutPacket,
+        q: PathId,
+        pd: bool,
         now: u64,
         Tracked(bud): Tracked<&mut Budget>,
     )
         requires
             old(self).wf(),
-            old(self).unrec_fits(p@),
+            old(self).unrec_fits(p@, q, pd),
             old(bud).n() >= c_tx_com(),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             // COORD-CT121: the record carries `p`'s length.
             rec_pushed(old(self).rs, final(self).rs, p@.kind, p@),
+            final(self).rs.store(p@.kind).ents().last().1.path == q,
+            final(self).rs.store(p@.kind).ents().last().1.path_datagram == pd,
             final(self).pend@ == pend_with(old(self).pend@, p@.kind, Multiset::empty()),
             final(self).sends_kept(*old(self)),
             final(self).seen_kept(*old(self)),
@@ -944,8 +941,8 @@ impl Connection {
                 let (v0, v1) = (old(self).rs_view()->0, final(self).rs_view()->0);
                 let k = p@.kind;
                 let t = if now > old(self).rs.clock() { now } else { old(self).rs.clock() };
-                crate::api::recovery::rec_step_sent(v0, v1, k, p@.pn, t, old(self).paths.active_spec(), out_packet_len(p@) as u64, true,
-                    v0.probes_owed[crate::api::recovery::sp(k)] > 0)
+                crate::api::recovery::rec_step_sent(v0, v1, k, p@.pn, t, q, out_packet_len(p@) as u64, true,
+                    !pd && v0.probes_owed[crate::api::recovery::sp(k)] > 0)
             }),
             Connection::pns_kept(*final(self), *old(self)),
             old(bud).n() - final(bud).n() <= c_tx_com(),
@@ -958,7 +955,6 @@ impl Connection {
         }
         let ghost c0 = *self;
         let k = p.kind;
-        let q = self.paths.active();
         let ghost r0 = self.rs;
         proof {
             self.rs.lemma_wf();
@@ -968,13 +964,13 @@ impl Connection {
                 match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
             }
         }
-        let t = rs_record_b(&mut self.rs, k, p, now, q, Tracked(bud));
+        let t = rs_record_b(&mut self.rs, k, p, now, q, pd, Tracked(bud));
         self.pend = Ghost(pend_with(self.pend@, k, Multiset::empty()));
         self.idle.on_eliciting_sent(now);
         proof {
             super::sizes::lemma_sizes_ok_rec(c0.out_log@, r0, self.rs, k, p@.pn);
             Connection::lemma_sent_conn(c0, *self, k);
-            self.lemma_sent_timers(c0, k, now, p@.pn, t, q, out_packet_len(p@) as u64, r0.view().probes_owed[crate::api::recovery::sp(k)] > 0);
+            self.lemma_sent_timers(c0, k, now, p@.pn, t, q, out_packet_len(p@) as u64, !pd && r0.view().probes_owed[crate::api::recovery::sp(k)] > 0);
         }
     }
 
