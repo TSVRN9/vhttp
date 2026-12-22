@@ -12,6 +12,7 @@ use crate::state::MState;
 use crate::state::*;
 #[cfg(verus_keep_ghost)]
 use crate::step::{at_rip, exec_instr};
+use crate::tv_rule_carry::carry;
 use crate::tv_step_base::*;
 use crate::tv_step_cc::*;
 #[cfg(verus_keep_ghost)]
@@ -308,6 +309,31 @@ pub fn two_lt(a: &mut Arena, x: usize, y: usize, u: usize, v: usize) -> (r: usiz
     k
 }
 
+/// The carries of `s = x + y` and `v = s + c`.
+#[verifier::spinoff_prover]
+pub fn two_carry(a: &mut Arena, s: usize, x: usize, y: usize, v: usize, c: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(s), old(a).has(x), old(a).has(y), old(a).has(v), old(a).has(c),
+    ensures
+        grew(*old(a), *final(a), r),
+        forall|q: Rho| val(old(a).ns@, q, s) == op_val(Op::Add, val(old(a).ns@, q, x), val(old(a).ns@, q, y))
+            && val(old(a).ns@, q, v) == op_val(Op::Add, val(old(a).ns@, q, s), val(old(a).ns@, q, c))
+            ==> #[trigger] val(final(a).ns@, q, r) == op_val(Op::Add,
+                op_val(Op::Lt, val(old(a).ns@, q, s), val(old(a).ns@, q, x)),
+                op_val(Op::Lt, val(old(a).ns@, q, v), val(old(a).ns@, q, s))),
+{
+    hide(op_val);
+    let ghost a0 = *a;
+    let p = carry(a, s, x, y);
+    let ghost a1 = *a;
+    proof { lemma_ext(a0, a1); }
+    let t = carry(a, v, s, c);
+    let ghost a2 = *a;
+    proof { lemma_ext(a1, a2); lemma_ext_trans(a0, a1, a2); }
+    let k = bin(a, Op::Add, p, t, FUEL);
+    proof { lemma_ext_trans(a0, a2, *a); }
+    k
+}
+
 /// The unreduced result and the carry out.
 #[verifier::spinoff_prover]
 fn adc_sum(a: &mut Arena, sub: bool, w: Width, x: usize, y: usize, c: usize) -> (r: (usize, usize))
@@ -330,7 +356,7 @@ fn adc_sum(a: &mut Arena, sub: bool, w: Width, x: usize, y: usize, c: usize) -> 
     let k = if sub {
         two_lt(a, x, y, s, c)
     } else if matches!(w, Width::W8) {
-        two_lt(a, s, x, v, s)
+        two_carry(a, s, x, y, v, c)
     } else {
         let z = konst(a, mask_of(wn_x(w)));
         let ghost b1 = *a;

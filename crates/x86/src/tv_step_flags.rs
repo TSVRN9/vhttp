@@ -330,7 +330,7 @@ pub fn add_fl(a: &mut Arena, x: usize, y: usize, r: usize, w: Width) -> (fl: SFl
     hide(flags_add);
     hide(wmod);
     let ghost a0 = *a;
-    let cf = bin(a, Op::Lt, r, x, FUEL);
+    let cf = if matches!(w, Width::W8) { crate::tv_rule_carry::carry(a, r, x, y) } else { bin(a, Op::Lt, r, x, FUEL) };
     let ghost a1 = *a;
     proof { lemma_ext(a0, a1); }
     let u = bin(a, Op::Xor, x, r, FUEL);
@@ -358,7 +358,11 @@ pub fn add_fl(a: &mut Arena, x: usize, y: usize, r: usize, w: Width) -> (fl: SFl
             assert(a0.has(x) && a0.has(y) && a0.has(r));
             assert(a1.has(cf) && a2.has(u) && a3.has(v) && a4.has(ov));
             assert(val(a4.ns@, q, r) == t);
-            assert(val(a4.ns@, q, cf) == b2u(c)) by { reveal(op_val); }
+            assert(val(a4.ns@, q, cf) == b2u(c)) by {
+                reveal(op_val);
+                if w is W8 { assert(t == wrap(p + s)) by { reveal(wmod); } }
+                assert(val(a1.ns@, q, cf) == op_val(Op::Lt, t, p));
+            }
             assert(val(a4.ns@, q, ov) == (p ^ t) & (s ^ t)) by { reveal(op_val); }
             lemma_sign2(w, p, t, s, t);
             assert(op_val(Op::Shr, val(a4.ns@, q, ov), top(w)) == b2u(o));

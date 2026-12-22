@@ -41,7 +41,7 @@ pub open spec fn bits(w: Width) -> u64 { if w is W4 { 32 } else { 64 } }
 
 /// A 64-bit shift left is the product, wrapped.
 #[verifier::spinoff_prover]
-proof fn lemma_shl64(x: u64, k: u64)
+pub proof fn lemma_shl64(x: u64, k: u64)
     requires 0 < k < 64,
     ensures x << k == wrap(x * pow2(k as nat)),
 {
@@ -219,14 +219,14 @@ fn sym_rotval(a: &mut Arena, left: bool, w: Width, x: usize, t: u64) -> (r: usiz
 
 pub open spec fn rop(left: bool) -> Shift { if left { Shift::Rol } else { Shift::Ror } }
 
-proof fn lemma_shl_val(v: u64, k: u64)
+pub proof fn lemma_shl_val(v: u64, k: u64)
     requires k < 64,
     ensures op_val(Op::Shl, v, k) == wrap(v * pow2(k as nat)),
 {
     assert(k % 64 == k);
 }
 
-proof fn lemma_shr_val(v: u64, k: u64)
+pub proof fn lemma_shr_val(v: u64, k: u64)
     requires k < 64,
     ensures op_val(Op::Shr, v, k) == v as nat / pow2(k as nat),
 {
