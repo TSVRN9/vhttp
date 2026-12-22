@@ -317,7 +317,7 @@ As built for `fn_refines` rows. `eff` rows are refused.
 - **Table** (`tv.rs`). `row_step`: in every table that begins with the rows so far, row `k`'s claim at fuel `n` follows from all rows' at less;
   `lemma_all` closes the circle by induction on the fuel, and `lemma_refines` turns the claims into `fn_refines`. A row may use the leaks of
   the rows before it only: a call to itself or a later one costs it its leakage function, not its claim.
-- **The producer** (`tests/cuts`) proposes the cuts of loops; nothing it says is trusted. For the rest it is to run LLVM's debug locations, register liveness and search.
+- **The producer** (`tests/cuts`, on `phase-x86-tvdiv` and not merged here yet) proposes the cuts of loops; nothing it says is trusted. For the rest it is to run LLVM's debug locations, register liveness and search.
 - **Pairs.** A 128-bit integer of MIR is `SV::Wide(lo, hi)` (`tv_wide`, `tv_mir_wide`) and an XMM register is `Some((lo, hi))` or unknown
   (`MS::x`, `tv_xmm`): two 64-bit terms each, so there is no 128-bit term and no rule for one. 16 bytes of memory are two words.
 - **LLVM's vectorisers are to be off** in the shipped build (`-Cno-vectorize-loops -Cno-vectorize-slp`), and the checker refuses every lane
