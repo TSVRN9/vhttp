@@ -13,4 +13,4 @@ shell: byteq crypto h3 loader quic quictls tls vstd
 os: libc loader shell
 x86: ctcore ctmir heap vstd
 nostd:
-rt: heap loader shell vstd x86
+rt: ctmir heap loader shell vstd wire x86

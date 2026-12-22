@@ -6,7 +6,7 @@ use crate::contract::*;
 use crate::contract_int::*;
 #[cfg(verus_keep_ghost)]
 use crate::contract_sem::{ample, both, Both};
-use crate::eval_tab::{ix_calls, t_drop_row, t_inst_body, t_inst_idx, t_rigid, tabs};
+use crate::eval_tab::{ix_calls, t_drop_row, t_inst_body, t_inst_idx, t_rigid};
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
 use crate::policy::cpol;
@@ -36,7 +36,7 @@ use crate::sem_eff_run::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_ty::*;
 use crate::sem_eff_xm::XEnv;
-use ctcore::syntax::IntTy;
+pub use ctcore::syntax::IntTy;
 use vstd::prelude::*;
 
 verus! {

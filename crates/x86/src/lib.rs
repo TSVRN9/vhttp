@@ -66,6 +66,7 @@ pub mod contract;
 pub mod contract_row;
 #[cfg(verus_keep_ghost)]
 pub mod contract_int;
+pub mod refined_table;
 pub mod eff;
 pub mod eff_abi;
 pub mod eff_place;
