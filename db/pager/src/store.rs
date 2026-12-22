@@ -1245,39 +1245,22 @@ impl<D: Disk> Store<D> {
             },
     {
         hide(tame);
-        hide(opens);
-        hide(found);
+        hide(begun);
         hide(picks);
+        hide(file_sure);
+        hide(may_be_one);
+        hide(fair);
+        hide(gave_up);
+        hide(steps);
+        hide(after_crash);
+        hide(covers);
         let ghost d0 = dev@;
-        let ghost m0 = d0.media;
-        let ghost sure = file_sure(m0);
-        proof {
-            if sure {
-                lemma_file_sure(m0);
-            }
-        }
-        let (duo, recs) = match Duo::open(dev) {
-            Ok(x) => x,
-            Err((e, dev)) => {
-                proof {
-                    lemma_gave_up_log(d0, dev@);
-                    if sure {
-                        lemma_opens_steps(m0, d0, dev@);
-                    }
-                }
-                return Err((e, dev));
-            },
-        };
-        proof {
-            if sure {
-                lemma_opens_steps(m0, d0, duo.dev());
-            }
-        }
-        proof {
-            duo.lemma_quiet();
-            lemma_open_calls(duo.flushes(), duo.n() as int, d0.blocks() as int);
-        }
+        let (duo, recs) = Self::log_open(dev)?;
         let ghost (o, k) = (duo.dev(), duo.flushes());
+        proof {
+            lemma_open_calls(k, duo.n() as int, d0.blocks() as int);
+            assert(d0.media.may.len() == d0.blocks());
+        }
         let r = Self::rooted_open(duo, recs, known, Ghost(d0));
         proof {
             if let Err((_, ref d)) = r {
@@ -1285,6 +1268,67 @@ impl<D: Disk> Store<D> {
             }
         }
         r
+    }
+
+    /// The first half of `open`: the log.
+    fn log_open(dev: D) -> (r: Result<(Duo<D>, Vec<Vec<u8>>), (Refused, D)>)
+        requires
+            dev@.ready(),
+            dev@.blocks() <= usize::MAX,
+        ensures
+            r matches Ok((duo, recs)) ==> {
+                &&& begun(duo, dev@.media, file_sure(dev@.media) || !dev@.faulty)
+                &&& duo.faulty() == dev@.faulty
+                &&& duo.log()@.synced == recs_of(recs@)
+                &&& duo.log()@.buffered.len() == 0
+                &&& duo.log().sure() || !file_sure(dev@.media)
+                &&& encode(duo.log()@.synced).len() <= duo.flushes().load() * (cap_of(duo.n() as int) + 2)
+                &&& steps(dev@, duo.dev(), any())
+                &&& file_sure(dev@.media) ==> steps(dev@, duo.dev(), tame(dev@.media))
+                &&& calls(dev@, duo.dev()) <= 3 + duo.flushes().opening(duo.n() as nat)
+                &&& log_ok(duo.n() as int)
+                &&& 1 + duo.n() + duo.count() == dev@.blocks()
+                &&& duo.flushes() is One ==> may_be_one(dev@)
+            },
+            r matches Err((e, d)) ==> {
+                &&& steps(dev@, d@, any())
+                &&& gave_up(dev@, d@)
+                &&& fair(e, dev@)
+                &&& file_sure(dev@.media) ==> steps(dev@, d@, tame(dev@.media))
+                &&& dev@.faulty || !file_sure(dev@.media)
+            },
+    {
+        hide(tame);
+        hide(opens);
+        hide(found);
+        hide(picks);
+        let ghost d0 = dev@;
+        let ghost m0 = d0.media;
+        proof {
+            if file_sure(m0) {
+                lemma_file_sure(m0);
+            }
+        }
+        match Duo::open(dev) {
+            Ok((duo, recs)) => {
+                proof {
+                    duo.lemma_quiet();
+                    if file_sure(m0) {
+                        lemma_opens_steps(m0, d0, duo.dev());
+                    }
+                }
+                Ok((duo, recs))
+            },
+            Err((e, dev)) => {
+                proof {
+                    lemma_gave_up_log(d0, dev@);
+                    if file_sure(m0) {
+                        lemma_opens_steps(m0, d0, dev@);
+                    }
+                }
+                Err((e, dev))
+            },
+        }
     }
 
     /// The rest of `open`, once there is a log.
@@ -1334,6 +1378,8 @@ impl<D: Disk> Store<D> {
         hide(covers);
         hide(turned);
         hide(rests);
+        hide(file_sure);
+        hide(encode);
         hide(rooted_calls);
         hide(log_calls);
         let ghost m0 = d0.media;
