@@ -521,6 +521,7 @@ proof fn lemma_pump_rel(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServ
         h3_load_ok(v2.h3s.h3),
         h3_load_ok(v4.h3s.h3),
         v1.h3s.conn.v_live(PacketKind::OneRtt) == was,
+        h3s_talked(v0.h3s.emitted, v0.h3s.heard, v4.h3s.emitted, v4.h3s.heard),
     ensures
         qs_ensures_pump_backlog(v0, v4, now, r, Seq::empty(), ev, pump_prog(va, v1, v2, drained)),
         was == v0.h3s.conn.v_live(PacketKind::OneRtt),
