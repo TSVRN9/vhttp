@@ -49,7 +49,7 @@ pub open spec fn emitted(p0: Pages, p1: Pages, id: u64, spare: Option<u64>, leaf
 
 /// Writes a node of up to one cell too many to page `id` and, if it must be cut, a second page: `spare`, or a fresh one. An
 /// unused `spare` is freed.
-pub fn emit<S: PageTxn>(store: &mut S, id: u64, spare: Option<u64>, leaf: bool, mut c: Cells) -> (r: Result<Out, S::Err>)
+pub fn emit<S: PageStore>(store: &mut S, id: u64, spare: Option<u64>, leaf: bool, mut c: Cells) -> (r: Result<Out, S::Err>)
     requires
         old(store).wf(),
         old(store).pages().contains_key(id),
@@ -595,7 +595,7 @@ pub proof fn lemma_kept_trans(p0: Pages, p1: Pages, p2: Pages, a: spec_fn(u64) -
 }
 
 /// Writes the node of the job's tree out with its new contents.
-pub fn finish<S: PageTxn>(store: &mut S, id: u64, leaf: bool, c: Cells, prev: Option<Vec<u8>>, Ghost(x): Ghost<Job>, Ghost(kids): Ghost<Seq<Tree>>) -> (r:
+pub fn finish<S: PageStore>(store: &mut S, id: u64, leaf: bool, c: Cells, prev: Option<Vec<u8>>, Ghost(x): Ghost<Job>, Ghost(kids): Ghost<Seq<Tree>>) -> (r:
     Result<Up, S::Err>)
     requires
         old(store).wf(),
@@ -819,7 +819,7 @@ pub proof fn lemma_miss(x: Job, up: Up)
     }
 }
 
-pub fn update_leaf<S: PageTxn>(store: &mut S, id: u64, mut c: Cells, key: &[u8], val: Option<Vec<u8>>, Ghost(x): Ghost<Job>) -> (r:
+pub fn update_leaf<S: PageStore>(store: &mut S, id: u64, mut c: Cells, key: &[u8], val: Option<Vec<u8>>, Ghost(x): Ghost<Job>) -> (r:
     Result<Up, S::Err>)
     requires
         old(store).wf(),
@@ -1371,7 +1371,7 @@ pub fn relink(c: &mut Cells, l: usize, out: Out, Ghost(idl): Ghost<u64>, Ghost(i
 }
 
 /// Reads page `id`, which holds `s`, and puts its cells before (`left`) or after `cc`.
-pub fn read_join<S: PageTxn>(store: &mut S, id: u64, left: bool, cc: Cells, Ghost(s): Ghost<Tree>) -> (r: Result<Cells, S::Err>)
+pub fn read_join<S: PageStore>(store: &mut S, id: u64, left: bool, cc: Cells, Ghost(s): Ghost<Tree>) -> (r: Result<Cells, S::Err>)
     requires
         old(store).wf(),
         stored(s, old(store).pages()),
@@ -1397,7 +1397,7 @@ pub fn read_join<S: PageTxn>(store: &mut S, id: u64, left: bool, cc: Cells, Ghos
 }
 
 /// Joins the underfull child `i` (contents `cc`) with a neighbour, and writes the result out as one page or two.
-pub fn rebalance<S: PageTxn>(
+pub fn rebalance<S: PageStore>(
     store: &mut S,
     c: &mut Cells,
     i: usize,
@@ -1581,7 +1581,7 @@ pub open spec fn mid(x: Job, i: int, p1: Pages, kup: Up) -> bool {
 
 /// The child is underfull: join it with a neighbour, then write this node.
 #[allow(unused_variables)]
-pub fn kid_under<S: PageTxn>(
+pub fn kid_under<S: PageStore>(
     store: &mut S,
     id: u64,
     mut c: Cells,
@@ -1674,7 +1674,7 @@ pub proof fn lemma_cut_parent(x: Job, i: int, p1: Pages, kup: Up, cell: CellV)
 }
 
 /// The child was cut in two: a cell for the new page, then write this node.
-pub fn kid_cut<S: PageTxn>(
+pub fn kid_cut<S: PageStore>(
     store: &mut S,
     id: u64,
     mut c: Cells,
@@ -1717,7 +1717,7 @@ pub fn kid_cut<S: PageTxn>(
 }
 
 /// Puts (`Some`) or deletes (`None`) `key` in the tree at page `id`.
-pub fn update<S: PageTxn>(store: &mut S, id: u64, key: &[u8], val: Option<Vec<u8>>, Ghost(x): Ghost<Job>) -> (r: Result<
+pub fn update<S: PageStore>(store: &mut S, id: u64, key: &[u8], val: Option<Vec<u8>>, Ghost(x): Ghost<Job>) -> (r: Result<
     Up,
     S::Err,
 >)

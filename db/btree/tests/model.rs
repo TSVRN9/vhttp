@@ -1,7 +1,7 @@
 //! The tree against `std`'s `BTreeMap` on random operations, with real page operations counted and store failures injected.
 //! The proofs carry the guarantee; this runs the compiled code once.
 use dbtree::btree::BTree;
-use dbtree::store::{PageTxn, PAGE};
+use dbtree::store::{PageStore, PAGE};
 use std::collections::BTreeMap;
 use std::ops::Bound::{Excluded, Included};
 
@@ -28,7 +28,7 @@ impl Counting {
     }
 }
 
-impl PageTxn for Counting {
+impl PageStore for Counting {
     type Err = ();
     fn read(&mut self, id: u64) -> Result<Vec<u8>, ()> {
         self.reads += 1;
@@ -105,7 +105,7 @@ fn run(seed: u64, ops: u64, keys: u64, max_key: u64, max_val: u64) {
             s.fuse = Some(g.below(12));
         }
         let (r0, w0) = (s.reads, s.writes);
-        let v = put.then(|| { let n = g.below(max_val.min(1019 - k.len() as u64) + 1); g.bytes(n) });
+        let v = put.then(|| { let n = g.below(max_val.min(1018 - k.len() as u64) + 1); g.bytes(n) });
         let r = match &v {
             Some(v) => t.put(&mut s, &k, v.clone()).map_err(|_| ()),
             None => t.delete(&mut s, &k),
@@ -143,7 +143,7 @@ fn small_entries() {
 
 #[test]
 fn largest_entries() {
-    run(2, 6_000, 1_500, 511, 1019);
+    run(2, 6_000, 1_500, 511, 1018);
 }
 
 #[test]
@@ -157,9 +157,9 @@ fn too_big_changes_nothing() {
     let mut t = BTree::create(&mut s).unwrap();
     let w = s.writes;
     assert!(t.put(&mut s, &[0; 512], vec![]).is_err());
-    assert!(t.put(&mut s, &[0; 511], vec![0; 509]).is_err());
+    assert!(t.put(&mut s, &[0; 511], vec![0; 508]).is_err());
     assert_eq!(s.writes, w);
-    assert_eq!(t.put(&mut s, &[0; 511], vec![7; 508]).map_err(|_| ()), Ok(None));
+    assert_eq!(t.put(&mut s, &[0; 511], vec![7; 507]).map_err(|_| ()), Ok(None));
 }
 
 #[test]

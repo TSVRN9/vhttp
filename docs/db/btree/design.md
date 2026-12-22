@@ -1,0 +1,52 @@
+# Index (db/btree, crate dbtree): design
+
+A B+-tree on 4092-byte pages, updated in place inside one atomic batch of the layer below. No escape hatch; nothing of this
+crate is in `TRUSTED.md`. To trust it, read `store.rs` (what it asks for), `BTree`'s `ensures` in `btree.rs`, and `holds`.
+
+| module | what |
+|---|---|
+| `store` | the trait `PageStore` (read, write, alloc, free, with ghost counters) |
+| `order` | `dbspec`'s key order as broadcasts, `less`, `copy` |
+| `node` | cells, sizes, the page codec (`enc`, `encode`, `decode`, `lemma_enc_inj`), search, the split point |
+| `tree` | the ghost tree: `wf`, `stored`, `has_kv`, `step`; splice, join, cut and height lemmas |
+| `update` | one put or delete: `emit`, `rebalance`, `update` |
+| `btree` | the public API, `holds`, `lemma_unique`, `lemma_frame` |
+| `mem` | a store in memory, proved to meet the trait |
+
+## Decisions
+
+1. **Cells are (key, bytes) in both kinds of node.** An inner cell is (start of the child's range, child page), so a node has as
+   many keys as children (btrfs, LMDB). Search, split and join are then one piece of code and one proof for leaves and inner
+   nodes. Cost: one more key per inner node.
+2. **Balance by bytes, not by count**, for keys and values of any length: every node but the root is at least a quarter full
+   (`MIN_FILL`), and a cell is at most a quarter of a page (`MAX_CELL`, SQLite's rule). Hence an overfull node always has a
+   legal cut, and an inner node has at least two children, which gives the height bound.
+3. **One write path.** Whatever changed below, a node goes out through `emit` as one page or two; an underfull child is joined with
+   a neighbour and goes through `emit` too. A changed separator can be longer than the old one, so a *delete* can split the
+   parent: the known trap of variable-length keys needs no case of its own here.
+4. **The root page never moves** (SQLite). A split root's left half moves to a fresh page; a last child is copied up.
+5. **No sibling pointers.** `scan` finds the next leaf from the parents, so an update touches one path only and pages can later be
+   copy-on-write.
+6. **Meaning is membership.** `has_kv(t, k, v)` says some leaf holds the entry; order is needed only to show that search finds it.
+   Every structural change is a `splice` of a list of subtrees over the same key range, so splits and joins keep the meaning
+   by index arithmetic alone.
+7. **Cost through the store.** `reads()` and `writes()` are ghost counters of the trait that every operation advances by one, so
+   a bound on them cannot be met by forgetting to charge.
+8. **Errors.** The handle is unchanged on an error and the caller rolls the batch back; no undo in the tree.
+
+## Bounds
+
+Height `h <= lg(n)`: a non-root node of height `h` has at least `2^h` keys below it (`lemma_many`). `get` reads `h + 1`
+pages; `put` and `delete` at most two a level and one at the root; `scan` two descents. `2` is the worst case, for 511-byte
+keys; with 16-byte keys an inner node has 32 children or more. That better bound is not stated.
+
+Work between page operations is a constant number of passes over at most three pages' cells. That is by reading, not a theorem:
+the counters count page operations only.
+
+## Limits and next steps
+
+* Entries over 1018 bytes return `TooBig`. Overflow pages, or splitting a value over keys in the layer above.
+* `decode` copies the whole page into vectors on each visit. Searching in the page's bytes needs a slot table in the format, and only
+  `node.rs` changes.
+* `scan` goes forward only. A backward scan is the mirror image of `descend`'s neighbour.
+* A full-range read costs a descent per leaf; a cursor that keeps its path would cost one read per leaf.
