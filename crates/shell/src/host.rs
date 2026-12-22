@@ -248,8 +248,8 @@ pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<E
 
 /// Clause E6 over the calls `l` of a server with history `h`: a run `server_ok` holds of, and its turns since boot
 /// (`fair::run_fair`), which go from view to view of that run (`woven`), each a stretch of `h` (`run_in`). Every wait of `l` is
-/// that of the turn it was made in (`asks_of`, `placed`): one that could block, only with an empty backlog and no timer due;
-/// none past a connection's timer (`fair::sleep_ok`). A turn with a timer due moves a due one past its clock, but for a turn
+/// that of the turn it was made in (`asks_of`, `placed`): one that could block, only with an empty backlog, no
+/// request owed an answer (clause E2) and no timer due; none past a connection's timer (`fair::sleep_ok`). A turn with a timer due moves a due one past its clock, but for a turn
 /// that drew no fresh connection IDs, sent `MAX_POLLS` datagrams or read the clock's last value (`wake::woke_ok`). Among the
 /// turns with none due, a connection waits in the backlog no longer than its place there says (`backlog_served`, but for a turn
 /// that drew no fresh connection IDs), and of any two one takes a datagram or asks the socket and gets none (`socket_asked`).
@@ -734,6 +734,77 @@ proof fn lemma_prefix(l0: Seq<Call>, f: Seq<Call>, l: Seq<Call>)
     assert(l.skip(l0.len() as int).skip(f.len() as int) =~= l.skip((l0.len() + f.len()) as int));
 }
 
+/// The key file could not be read after the certificate's was: what `allowed_start_err` asks of the calls since `l0`.
+proof fn lemma_key_failed(l0: Seq<Call>, l1: Seq<Call>, l: Seq<Call>, cert: Seq<u8>, fd: i32, c: Strs, key: Seq<u8>, r: Option<i64>)
+    requires
+        l1 == l0 + file_calls(cert, fd, c),
+        l1.len() <= l.len(),
+        l.take(l1.len() as int) == l1,
+        allowed_file_err(key, l.skip(l1.len() as int), r),
+    ensures
+        after_file(cert, fd, c, l.skip(l0.len() as int)),
+        allowed_file_err(key, l.skip(l0.len() as int).skip(file_calls(cert, fd, c).len() as int), r),
+{
+    let k = l1.len() - l0.len();
+    let new = l.skip(l0.len() as int);
+    assert(new.skip(k) =~= l.skip(l1.len() as int));
+    assert(new.take(k) =~= file_calls(cert, fd, c)) by {
+        assert forall|i: int| 0 <= i < k implies new.take(k)[i] == l1[l0.len() + i] by {
+            assert(l.take(l1.len() as int)[l0.len() + i] == l[l0.len() + i]);
+        }
+    }
+}
+
+/// The files as the loader takes them, one per argument (`n`): the certificate's at `ci`, the key's at `ki`, the rest empty.
+fn place(cert: Vec<u8>, key: Vec<u8>, ci: usize, ki: usize, n: usize) -> (files: Vec<Vec<u8>>)
+    ensures
+        files@.len() == n,
+        forall|j: int| 0 <= j < n ==> (#[trigger] files@[j])@ == if j == ci {
+            cert@
+        } else if j == ki {
+            key@
+        } else {
+            Seq::<u8>::empty()
+        },
+{
+    let ghost (cb, kb) = (cert@, key@);
+    let mut cert = Some(cert);
+    let mut key = Some(key);
+    let mut files: Vec<Vec<u8>> = Vec::with_capacity(n);
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            i <= n,
+            files@.len() == i,
+            i <= ci ==> (cert matches Some(b) && b@ == cb),
+            i <= ki ==> (key matches Some(b) && b@ == kb),
+            forall|j: int| 0 <= j < i ==> (#[trigger] files@[j])@ == if j == ci {
+                cb
+            } else if j == ki {
+                kb
+            } else {
+                Seq::<u8>::empty()
+            },
+        decreases n - i,
+    {
+        let f = if i == ci {
+            cert.take()
+        } else if i == ki {
+            key.take()
+        } else {
+            None
+        };
+        files.push(
+            match f {
+                Some(b) => b,
+                None => Vec::new(),
+            },
+        );
+        i += 1;
+    }
+    files
+}
+
 /// Reads the two files the arguments name and makes the socket (`started`): the files, one per argument, the
 /// socket, the signals' descriptor, and the calls made.
 pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec<u8>>, i32, i32, Ghost<Seq<Call>>), Refusal>)
@@ -782,17 +853,7 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
         Ok(b) => b,
         Err(r) => {
             proof {
-                let k = l1.len() - l0.len();
-                let new = h.log().skip(l0.len() as int);
-                assert(new.skip(k) =~= h.log().skip(l1.len() as int));
-                assert(allowed_file_err(sa[a.key as int], new.skip(k), r));
-                assert(h.log().take(l1.len() as int)[l1.len() - 1] == l1.last());
-                assert(new.take(k) =~= file_calls(sa[a.cert as int], cg.0, cg.1)) by {
-                    assert forall|i: int| 0 <= i < k implies new.take(k)[i] == l1[l0.len() + i] by {
-                        assert(h.log().take(l1.len() as int)[l0.len() + i] == h.log()[l0.len() + i]);
-                    }
-                }
-                assert(after_file(sa[a.cert as int], cg.0, cg.1, new));
+                lemma_key_failed(l0, l1, h.log(), sa[a.cert as int], cg.0, cg.1, sa[a.key as int], r);
             }
             return Err(Refusal::File { i: a.key, r });
         },
@@ -826,41 +887,7 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
             return Err(e);
         },
     };
-    let ghost (cb, kb) = (cert@, key@);
-    let mut cert = Some(cert);
-    let mut key = Some(key);
-    let mut files: Vec<Vec<u8>> = Vec::with_capacity(n);
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            i <= n,
-            files@.len() == i,
-            i <= a.cert ==> (cert matches Some(b) && b@ == cb),
-            i <= a.key ==> (key matches Some(b) && b@ == kb),
-            forall|j: int| 0 <= j < i ==> (#[trigger] files@[j])@ == if j == a.cert {
-                cb
-            } else if j == a.key {
-                kb
-            } else {
-                Seq::<u8>::empty()
-            },
-        decreases n - i,
-    {
-        let f = if i == a.cert {
-            cert.take()
-        } else if i == a.key {
-            key.take()
-        } else {
-            None
-        };
-        files.push(
-            match f {
-                Some(b) => b,
-                None => Vec::new(),
-            },
-        );
-        i += 1;
-    }
+    let files = place(cert, key, a.cert, a.key, n);
     let ghost calls = file_calls(argv@[a.cert as int]@, cg.0, cg.1) + file_calls(argv@[a.key as int]@, kg.0, kg.1) + socket_calls(
         sock,
         at,

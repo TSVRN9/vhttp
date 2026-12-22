@@ -39,7 +39,7 @@ pub trait Io {
     /// Every datagram, clock read, random pool and wait that went through it so far.
     spec fn seen(&self) -> Seen;
 
-    /// One datagram into `buf`, waiting at most until `wait_until` (µs on `clock`'s scale; `None`: no deadline), with
+    /// The one method that waits: one datagram into `buf`, waiting at most until `wait_until` (µs on `clock`'s scale; `None`: no deadline), with
     /// its length and sender; `None` when nothing arrived.
     fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> (r: Option<(usize, Addr)>)
         ensures

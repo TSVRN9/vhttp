@@ -9,7 +9,7 @@
 //!   connections do, unless one of those turns found no fresh connection IDs (`starved`).
 //! - `socket_asked`: of any two turns that are no timer's, one takes a datagram or asks the socket and gets
 //!   none.
-//! - `sleep_ok`, of every turn: it waits for a datagram only with an empty backlog and no timer due, and for no longer than
+//! - `sleep_ok`, of every turn: it waits for a datagram only with an empty backlog, no request owed an answer and no timer due, and for no longer than
 //!   to the earliest timer.
 //! A turn's `ask` is what it asked of the socket: `server::carried` ties `asks_of` the run to the `Io`'s own record, and
 //! `host::turns_fair` to the system calls.
@@ -22,8 +22,6 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::compose::{all_sent, dispatch_hist, explained, extends, slot_tail};
 #[cfg(verus_keep_ghost)]
-use crate::requests::rested;
-#[cfg(verus_keep_ghost)]
 use crate::wake::{timers_armed, woke_ok};
 #[cfg(verus_keep_ghost)]
 use crate::wire::reads_of;
@@ -31,6 +29,8 @@ use crate::wire::reads_of;
 use crate::theorem::{sent_ok, starved, turn_events_ok, units_frame};
 #[allow(unused_imports)]
 use crate::theorem::{Ev, SpecServer, SpecSlot, Unit};
+#[cfg(verus_keep_ghost)]
+use crate::requests::{at_rest, rested};
 #[allow(unused_imports)]
 use crate::wire::Ask;
 #[cfg(verus_keep_ghost)]
@@ -81,11 +81,12 @@ pub open spec fn nothing_came(ask: Option<Ask>) -> bool {
     ask matches Some(a) && !a.got
 }
 
-/// A turn from `v0` that asked `ask` waited for a datagram only with nothing else to do, and past no connection's timer.
+/// A turn from `v0` that asked `ask` waited for a datagram only with nothing else to do and no request owed an answer (clause
+/// E2, `requests::at_rest`), and past no connection's timer.
 #[verifier::opaque]
 pub open spec fn sleep_ok(v0: SpecServer, ask: Option<Ask>) -> bool {
     ask matches Some(a) ==> {
-        &&& a.sleeps() ==> v0.backlog.len() == 0 && !timer_due(v0, v0.last_now)
+        &&& a.sleeps() ==> at_rest(v0)
         &&& forall|c: ConnId| #[trigger] v0.timers.contains_key(c) ==> a.by_time(v0.timers[c])
     }
 }
@@ -749,6 +750,7 @@ pub proof fn lemma_new_asks(v: SpecServer, next: bool)
 /// `sleep_ok` from the deadline the wait was given: none with no timer, 0 with a backlog, else the earliest timer.
 pub proof fn lemma_sleep_ok(v0: SpecServer, dl: Option<u64>, until: Option<u64>, a: Ask)
     requires
+        rested(v0),
         deadline_ok(v0, dl),
         !timer_due(v0, v0.last_now),
         until == (if v0.backlog.len() > 0 { Some(0u64) } else { dl }),

@@ -282,10 +282,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
             // timer due moves a due one past the turn's clock.
             timers_armed(r.view()),
-            // `crate::requests`: no request is owed an answer once the backlog is empty, and only then the next turn waits
+            // `crate::requests`: once the backlog is empty, no request is owed an answer
             rested(r.view()),
             r.now_spec() < u64::MAX && timer_due(s.view(), r.now_spec()) ==> woke_ok(s.view(), r.view()),
-            // `crate::fair`: it waits only with an empty backlog and no timer due, and past no timer
+            // `crate::fair`: it waits only with an empty backlog, no request owed an answer and no timer due, and past no timer
             sleep_ok(s.view(), r.sched().ts.last().ask),
             // and never with a datagram held
             s.held_spec().len() > 0 ==> r.sched().ts.last().ask is None,
@@ -307,6 +307,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         let ghost v0 = u.view();
         proof {
             u.lemma_wf();
+            lemma_explained_held(v0, run@, units@);
+            lemma_rested(v0);
         }
         let Tracked(mut b) = mint(Ghost(X_TURN()));
         // the wait comes first: the only `recv`, before the clock is read
@@ -497,7 +499,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.mem_len() <= MEM_TOTAL(),
             r.last_used() <= X_TURN(),
             timers_armed(r.view()),
-            // `crate::requests`: no request is owed an answer once the backlog is empty, and only then the next turn waits
+            // `crate::requests`: once the backlog is empty, no request is owed an answer; and this step does not wait
             rested(r.view()),
             // `crate::fair`: no turn; the backlog only grows, so who waits in it waits no longer for this
             run_aside(s.sched(), r.sched()),
@@ -662,6 +664,7 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
     requires
         u.wf(),
         last_now == u.view().last_now,
+        rested(u.view()),
         held matches Some((len, _)) ==> len <= MAX_RECV,
     ensures
         r.1@ matches Some(a) ==> a.after == old(io).seen().reads.len(),
@@ -675,7 +678,7 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
         r.0 matches Some((len, _)) ==> len <= MAX_RECV,
         !timer_due(u.view(), last_now) && (dgrams_next || u.view().backlog.len() == 0) ==> r.0 is Some || nothing_came(r.1@),
         final(io).seen().asks == old(io).seen().asks + ask_seq(r.1@),
-        // it waits only with an empty backlog and no timer due, and past no timer
+        // it waits only with an empty backlog, no request owed an answer and no timer due, and past no timer
         sleep_ok(u.view(), r.1@),
         held is Some ==> r.1@ is None,
 {
