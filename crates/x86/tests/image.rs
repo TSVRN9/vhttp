@@ -11,6 +11,7 @@ use x86::isa::Instr;
 use x86::mem::{check_mem, MemTab};
 use x86::rt_boot::Boot;
 use x86::rt_boot_x::check_boot;
+use x86::rt_row::{check_rust4, Asms, Rust4};
 use x86::whole::check_start;
 use x86::ef_die::check_dies;
 use x86::rt_sys::check_sys;
@@ -133,4 +134,39 @@ fn a_panic_only_reports_and_exits() {
     assert!(bad.is_empty(), "{bad:?}");
     // the program's own entry is no such place
     assert!(!check_dies(&img, &vec![s["_start"]], 200_000));
+}
+
+/// The four allocator functions of the compiled code do what the allocator's rows say (`rt_row`), and with a bit of their code changed they do not, but
+/// for the changes that mean the same.
+#[test]
+fn the_allocator_functions_have_their_rows() {
+    let Some((mut img, s)) = image() else { return };
+    let t = Asms {
+        heap: AllocTab { alloc: s["rt_alloc"], free: s["rt_free"] },
+        mem: MemTab { memcpy: s["memcpy"], memmove: s["memmove"], memset: s["memset"], bcmp: s["bcmp"] },
+        recs: s["rt_recs"],
+    };
+    let f = |n: &str| *s.iter().find(|(k, _)| k.ends_with(n)).unwrap_or_else(|| panic!("{n}")).1;
+    let r = Rust4 { alloc: f("___rust_alloc"), dealloc: f("___rust_dealloc"), zeroed: f("___rust_alloc_zeroed"), realloc: f("___rust_realloc") };
+    assert!(check_rust4(&img, &t, &r));
+    assert!(!check_rust4(&img, &Asms { recs: t.recs + 8, ..t }, &r) && !check_rust4(&img, &t, &Rust4 { zeroed: r.alloc, ..r }) && !check_rust4(&img, &t, &Rust4 { realloc: r.zeroed, ..r }));
+    assert!(!check_rust4(&img, &t, &Rust4 { alloc: r.dealloc, ..r }) && !check_rust4(&img, &t, &Rust4 { dealloc: r.alloc, ..r }));
+    let k = img.segs.iter().position(|g| g.x).unwrap();
+    // the same meaning: a bit of REX that the instruction does not use (X, R of a push, pop or `/0`, B of a load at `rip`); the load of the records'
+    // address, below 4 GB, without REX.W; `je` as `jbe` after TEST, which clears CF; the other form of `xor esi, esi`; another register for the push that
+    // only aligns the stack
+    for (at, n, same) in [(r.zeroed, 0x2d, vec![(1, 1), (4, 1), (7, 0), (7, 1), (7, 3), (14, 1), (23, 1), (26, 1), (28, 1), (31, 1), (33, 1)]), (r.realloc, 0x67, vec![(0, 1), (0, 2), (2, 1), (2, 2), (4, 1), (4, 2), (7, 0), (7, 1), (7, 2), (8, 1), (11, 1), (14, 1), (17, 1), (20, 0), (20, 1), (20, 3), (27, 1), (36, 1),
+            (39, 1), (41, 1), (44, 1), (48, 1), (51, 1), (54, 1), (57, 1), (66, 0), (66, 1), (66, 3), (73, 1), (76, 1), (79, 1), (88, 1), (91, 1), (91, 2), (96, 1), (96, 2), (98, 1),
+            (98, 2), (100, 1), (100, 2)])] {
+        let o = (at - img.segs[k].vaddr) as usize;
+        let mut got: Vec<(usize, u32)> = vec![];
+        for i in 0..n {
+            for b in 0..8 {
+                img.segs[k].data[o + i] ^= 1 << b;
+                if check_rust4(&img, &t, &r) { got.push((i, b)); }
+                img.segs[k].data[o + i] ^= 1 << b;
+            }
+        }
+        assert_eq!(got, same, "{at:#x}: changes accepted");
+    }
 }

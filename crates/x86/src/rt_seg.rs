@@ -7,8 +7,7 @@ use crate::elf::Image;
 #[cfg(verus_keep_ghost)]
 use crate::elf::{code_of, loaded};
 #[cfg(verus_keep_ghost)]
-use crate::mem_img::{holds, lemma_holds};
-use crate::mem_img::img_ok;
+use crate::mem_img::{holds, img_ok, lemma_holds};
 #[cfg(verus_keep_ghost)]
 use crate::mem_run::*;
 use crate::rt_glue_at::code_of_x;
@@ -409,20 +408,22 @@ fn kn_x(a: &Arena, fs: &Vec<Fact>, t: usize, k: Kn, nv: u8) -> (r: bool)
                 lemma_ext_val_all(b1, b2, x);
             }
             let ghost b3 = b;
-            let (mut f1, mut f0) = (facts_clone(fs), facts_clone(fs));
-            add_fact(&b, &mut f1, c, 1);
-            add_fact(&b, &mut f0, c, 0);
-            let mut e = arena_clone(&b);
-            let r = same_x(&mut b, &f1, t, x) && same_x(&mut e, &f0, t, y);
+            let w = crate::tv_select::select(&mut b, c, x, y);
+            proof {
+                lemma_ext_trans(b0, b3, b);
+                lemma_facts_ext(b0, b, fs@);
+                lemma_ext_val_all(b0, b, t);
+            }
+            let ghost b4 = b;
+            let r = same_x(&mut b, fs, t, w);
             proof {
                 if r {
                     assert forall|q: Rho| vals_ok(q, nv as nat) && facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, t) == kn(q.vars.skip(V_CUT as int), k) by {
                         let (p, o) = (q.vars[V_CUT + i], q.vars[V_CUT + j]);
                         assert(val(b3.ns@, q, x) == p && val(b3.ns@, q, y) == o);
                         assert(val(b3.ns@, q, c) == b2u(p < o));
-                        assert(facts_ok(b3.ns@, q, fs@));
-                        if p < o { assert(facts_ok(b3.ns@, q, f1@)); } else { assert(facts_ok(b3.ns@, q, f0@)); }
-                        assert(val(b3.ns@, q, t) == val(a.ns@, q, t));
+                        assert(facts_ok(b4.ns@, q, fs@));
+                        assert(val(b4.ns@, q, t) == val(a.ns@, q, t));
                     }
                 }
             }

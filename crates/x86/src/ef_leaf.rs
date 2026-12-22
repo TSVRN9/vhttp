@@ -100,7 +100,7 @@ proof fn lemma_area_not_own(s: MState, hp: u64, b: int, x: int)
 }
 
 /// A block's bytes are not the allocator's.
-proof fn lemma_block_not_own(s: MState, hp: u64, b: int, a: u64, x: int)
+pub proof fn lemma_block_not_own(s: MState, hp: u64, b: int, a: u64, x: int)
     requires heap_ok(s, hp), live(view(s, hp), b, a), a <= x < a + blk(b),
     ensures !own(s, hp, x), x < u64::MAX, s.mem.dom().contains(x as u64) && s.wr.contains(x as u64),
 {
@@ -257,7 +257,7 @@ proof fn lemma_ptrs_push(kn: Known, mem: Mem, l: Lie, o: Obj, l2: Lie)
 }
 
 /// After a request nothing is `loose` that was not.
-proof fn lemma_loose_less(s: MState, t: MState, hp: u64, size: u64, align: u64, x: int)
+pub proof fn lemma_loose_less(s: MState, t: MState, hp: u64, size: u64, align: u64, x: int)
     requires heap_ok(s, hp), size >= 1, align >= 1, heap_call(s, t, hp, Req::Alloc { size, align }), loose(t, hp, x),
     ensures loose(s, hp, x),
 {
@@ -276,7 +276,7 @@ proof fn lemma_loose_less(s: MState, t: MState, hp: u64, size: u64, align: u64, 
 }
 
 /// The new block was `loose`.
-proof fn lemma_new_loose(s: MState, hp: u64, size: u64, align: u64, h2: HeapV, a: u64, x: int)
+pub proof fn lemma_new_loose(s: MState, hp: u64, size: u64, align: u64, h2: HeapV, a: u64, x: int)
     requires heap_ok(s, hp), size >= 1, align >= 1, (h2, a) == h_alloc(view(s, hp), size, align), a != 0, a <= x < a + blk(cls_of(size, align)),
     ensures loose(s, hp, x),
 {
@@ -358,7 +358,7 @@ proof fn lemma_placed_kept(kn: Known, mem: Mem, l: Lie, mem2: Mem, l2: Lie, s: M
 }
 
 /// The block a request was given.
-proof fn lemma_new_block(s: MState, t: MState, hp: u64, size: u64, align: u64, a: u64)
+pub proof fn lemma_new_block(s: MState, t: MState, hp: u64, size: u64, align: u64, a: u64)
     requires heap_ok(s, hp), size >= 1, align >= 1, heap_call(s, t, hp, Req::Alloc { size, align }), a == step(view(s, hp), Req::Alloc { size, align }).1, a != 0,
     ensures
         heap_ok(t, hp), heap_inv(view(t, hp)), same_areas(view(s, hp), view(t, hp)), granted(view(s, hp), size, align, view(t, hp), a),

@@ -291,7 +291,7 @@ pub open spec fn done(z: Fix, f: AllocFn, s: MState, m: nat, r: MState) -> bool 
     let v = alloc_pubs(f, s);
     &&& m <= 25
     &&& goes(z, s, r, alloc_leak(f, z.at, s.gpr[4], v), m)
-    &&& r.rip == le_bytes(s.mem, s.gpr[4], 8) && r.gpr[4] == wrap(z.sp + 8)
+    &&& r.rip == le_bytes(s.mem, s.gpr[4], 8) && r.gpr[4] == wrap(z.sp + 8) && state_ok(r)
     &&& alloc_post(f, s, r)
 }
 
