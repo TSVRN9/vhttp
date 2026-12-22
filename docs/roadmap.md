@@ -97,7 +97,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-unc-quic | sc-proof-uncalled for `crates/quic` | merged | 8 | `753ab744` |
 | cl-unc-tls | sc-proof-uncalled for `crates/tls`, quictls and shell | merged | 8 | `b8546607` |
 | cl-unc-ctmir | sc-proof-uncalled for ctmir and loader (19 relabelled `fact_*` rows kept parked until each is instantiated) | merged | 8 | `f3a136ae`, `dae78e22` (sc-proof-uncalled for ctmir: the other 21 semantic facts called on a built crate) |
-| cl-stuck | tr-49-stuck (part): bounded roots never run out of fuel above their bound (`total_mir`) | merged | 8 | `faa3286b`, `489890c1` (tr-49-stuck (part): `Out::Panic` split into `Panic` and `Stuck`) |
+| cl-stuck | tr-49-stuck (part): bounded roots never run out of fuel above their bound (`total_mir`) | merged | 8 | `faa3286b`, `489890c1`, `c147a7e1` (a typed body is Stuck only on UB); (tr-49-stuck (part): `Out::Panic` split into `Panic` and `Stuck`) |
 | cl-rfcqverus | sc-rfcq (pilot): `allowed_ack_largest_err` checked by Verus through `ConnApi::on_datagram`; design in docs/design/rfcq-verus.md | merged | 8 | `7bbcf7f0`, `82f8fc8a` (RFCQ-M1's regex, design note) |
 | cl-decodecost | tr-51 (h3 part): every frame and field-section decoder states its cost | merged | 8 | `8842016f` |
 | cl-duvet | Phase 7 exit (part): duvet annotations; mem-naming and mem-duvet-7541 closed | merged | 8 | `f91a3914` |
