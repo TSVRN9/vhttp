@@ -123,55 +123,6 @@ pub fn set_class(w: &mut [u64; 512], b: usize, lg: u32, p: u64) -> (r: bool)
     true
 }
 
-/// Whether a block for `(old, align)` serves `(new, align)` too: both sizes have the same class.
-pub fn same_class(old: u64, new: u64, align: u64) -> (r: bool)
-    ensures r ==> old >= 1 && new >= 1 && align >= 1 && cls_of(old, align) == cls_of(new, align),
-{
-    if old == 0 || new == 0 || align == 0 {
-        return false;
-    }
-    let (x, y) = ((old - 1) | (align - 1) | 15, (new - 1) | (align - 1) | 15);
-    let r = (x ^ y) < (x & y);
-    proof {
-        if r {
-            let (ghost_o, ghost_n, ghost_a) = ((old - 1) as u64, (new - 1) as u64, (align - 1) as u64);
-            assert((ghost_o | ghost_a | 15) >= 15) by (bit_vector);
-            assert((ghost_n | ghost_a | 15) >= 15) by (bit_vector);
-            lemma_same_top(x, y);
-        }
-    }
-    r
-}
-
-/// The highest bits agree when the differing bits are below them.
-proof fn lemma_same_top(x: u64, y: u64)
-    requires x > 0, y > 0, (x ^ y) < (x & y),
-    ensures top_bit(x as nat) == top_bit(y as nat),
-{
-    let k = top_bit(x as nat);
-    lemma_top_bit(x as nat);
-    lemma2_to64();
-    if k >= 64 {
-        if k > 64 { lemma_pow2_strictly_increases(64, k); }
-        assert(false);
-    }
-    let s = k as u64;
-    vstd::bits::lemma_u64_shr_is_div(x, s);
-    vstd::bits::lemma_u64_shr_is_div(y, s);
-    let p = pow2(k) as int;
-    lemma_pow2_adds(1, k);
-    assert(x as int / p == 1) by (nonlinear_arith)
-        requires p <= x < 2 * p, p > 0;
-    assert(x >> s == 1);
-    assert(y >> s == 1) by (bit_vector)
-        requires x >> s == 1, (x ^ y) < (x & y), s < 64;
-    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(y as int, p);
-    vstd::arithmetic::div_mod::lemma_mod_bound(y as int, p);
-    assert(p <= y < 2 * p) by (nonlinear_arith)
-        requires y as int == p * 1 + y as int % p, 0 <= y as int % p < p;
-    lemma_top_bit_is(y as nat, k);
-}
-
 /// The areas and stacks that records written by `set_class` describe, as a heap: `x86::alloc_rep` shows the entry
 /// points' invariant from it.
 pub open spec fn fresh_v(w: Seq<u64>) -> HeapV {

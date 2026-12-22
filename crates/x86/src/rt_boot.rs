@@ -1,7 +1,7 @@
 //! **Start-up** (docs/x86/runtime.md §4, design D8): `_start`, proved on its bytes in the image, takes the state the kernel
 //! hands over (`handed`) to the entry of `rt_start` with the image `elf::loaded`. The linker has filled in every address, so
 //! there is nothing to relocate and nothing to protect: the kernel's mapping is the image, and `_start` makes no system call.
-//! It asks for the constant-time mode and passes on what it reads back (design D9). `rt_boot_x::check_boot` compares the
+//! It passes on the address of the allocator's records, asks for the constant-time mode and passes on what it reads back (design D9). `rt_boot_x::check_boot` compares the
 //! bytes and the headers of the file with that, so neither the assembler's nor the linker's output is trusted.
 #[cfg(verus_keep_ghost)]
 use crate::alloc_wit::low;
@@ -26,8 +26,8 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Addresses in the file: `_start` and `rt_start`. They come from the symbol table and are not trusted.
-pub struct Boot { pub start: u64, pub main: u64 }
+/// Addresses in the file: `_start`, `rt_start` and the allocator's records. They come from the symbol table and are not trusted.
+pub struct Boot { pub start: u64, pub main: u64, pub recs: u64 }
 
 // ---- the code ----
 
@@ -36,23 +36,22 @@ pub open spec fn off_to(t: Boot, o: int, l: int, target: u64) -> int { target - 
 
 /// The instruction at offset `o` of `_start`, targets relative, and its length.
 pub open spec fn start_i(t: Boot, o: int) -> (Instr, nat) {
-    let mov = |r: Gpr, q: Gpr| (Instr::Mov { w: Width::W8, dst: rg(r), src: rg(q) }, 3nat);
-    if o == 0x0 { mov(Gpr::Rdi, Gpr::Rsp) }
-    else if o == 0x3 { (Instr::Setdoitm, 4) }
-    else if o == 0x7 { (Instr::Alu { op: Alu::Xor, w: Width::W4, dst: rg(Gpr::Rax), src: rg(Gpr::Rax) }, 2) }
-    else if o == 0x9 { (Instr::Rddoitm { dst: Gpr::Rax }, 5) }
-    else if o == 0xe { mov(Gpr::Rsi, Gpr::Rax) }
-    else if o == 0x11 { (Instr::Call { t: Target::Direct(wrap(off_to(t, 0x11, 5, t.main))) }, 5) }
-    else if o == 0x16 { (Instr::Ud2, 2) }
+    if o == 0x0 { (Instr::Lea { w: Width::W8, dst: Gpr::Rdi, m: mrip(off_to(t, 0x0, 7, t.recs) as i64) }, 7) }
+    else if o == 0x7 { (Instr::Setdoitm, 4) }
+    else if o == 0xb { (Instr::Alu { op: Alu::Xor, w: Width::W4, dst: rg(Gpr::Rax), src: rg(Gpr::Rax) }, 2) }
+    else if o == 0xd { (Instr::Rddoitm { dst: Gpr::Rax }, 5) }
+    else if o == 0x12 { (Instr::Mov { w: Width::W8, dst: rg(Gpr::Rsi), src: rg(Gpr::Rax) }, 3) }
+    else if o == 0x15 { (Instr::Call { t: Target::Direct(wrap(off_to(t, 0x15, 5, t.main))) }, 5) }
+    else if o == 0x1a { (Instr::Ud2, 2) }
     else { (Instr::Ud2, 0) }
 }
 
-pub open spec fn START_LEN() -> int { 0x25 }
+pub open spec fn START_LEN() -> int { 0x29 }
 
 /// `bs` decodes to that.
 pub open spec fn start_code(t: Boot, bs: Seq<u8>) -> bool {
     &&& bs.len() == START_LEN()
-    &&& forall|o: int| 0 <= o < 0x17 && (#[trigger] start_i(t, o)).1 != 0 ==> dec0(at15(bs, o)) == Some(start_i(t, o))
+    &&& forall|o: int| 0 <= o < 0x1b && (#[trigger] start_i(t, o)).1 != 0 ==> dec0(at15(bs, o)) == Some(start_i(t, o))
 }
 
 // ---- the image ----
@@ -77,11 +76,18 @@ pub open spec fn page_apart(g: Seg, h: Seg) -> bool {
 /// in a segment that is never writable, or `_start` would have to be trusted to leave it alone.
 pub open spec fn done(img: Image) -> bool { img.rels@.len() == 0 && img.relro_hi <= img.relro_lo }
 
-pub open spec fn small(t: Boot) -> bool { t.start < 0x4000_0000_0000 && t.main < 0x4000_0000_0000 }
+pub open spec fn small(t: Boot) -> bool { t.start < 0x4000_0000_0000 && t.main < 0x4000_0000_0000 && t.recs < 0x4000_0000_0000 }
+
+/// sizeof of the allocator's records, 64 of 8 words.
+pub open spec fn RECS() -> int { 4096 }
+
+/// The records' place: 8 bytes aligned, in a writable segment, past its file bytes, so zero.
+pub open spec fn recs_in(g: Seg, a: u64) -> bool { g.w && a % 8 == 0 && g.vaddr + g.data@.len() <= a && a + RECS() <= g.vaddr + g.memsz }
 
 /// What `rt_boot_x::check_boot` finds.
 pub open spec fn boot_img(img: Image, t: Boot) -> bool {
     &&& img_ok(img) && done(img) && small(t) && pages_ok(img) && low(img)
+    &&& exists|k: int| 0 <= k < img.segs@.len() && #[trigger] recs_in(img.segs@[k], t.recs)
     &&& exists|bs: Seq<u8>| #[trigger] start_code(t, bs) && holds(img, t.start, bs)
 }
 
@@ -111,16 +117,23 @@ pub open spec fn handed(img: Image, base: u64, s: MState) -> bool {
 
 // ---- what it gives ----
 
-/// The run's end for the caller: `rt_start` returns to the UD2 after its CALL, with the stack as the kernel left it.
-pub open spec fn boot_ret(t: Boot, base: u64) -> u64 { (base + t.start + 0x16) as u64 }
+/// `a` is mapped, writable and 0.
+pub open spec fn zero_at(s: MState, a: u64) -> bool { s.mem.dom().contains(a) && s.wr.contains(a) && s.mem[a] == 0 }
 
-/// `s2`, at the entry of `rt_start(stack, mode)`, from the kernel's `s`: beside `loaded`, all memory but the one stack slot is
+/// So are the records at `p`.
+pub open spec fn recs_zero(s: MState, p: int) -> bool { forall|a: u64| p <= a < p + RECS() ==> #[trigger] zero_at(s, a) }
+
+/// The run's end for the caller: `rt_start` returns to the UD2 after its CALL, with the stack as the kernel left it.
+pub open spec fn boot_ret(t: Boot, base: u64) -> u64 { (base + t.start + 0x1a) as u64 }
+
+/// `s2`, at the entry of `rt_start(records, mode)`, from the kernel's `s`: beside `loaded`, the records are zero and writable, all memory but the one stack slot is
 /// as the kernel left it, and so is what may be written.
 pub open spec fn booted(img: Image, t: Boot, base: u64, s: MState, s2: MState) -> bool {
     &&& loaded(img, base, s2)
     &&& s2.rip == base + t.main && state_ok(s2) && !s2.df
     &&& s2.gpr[4] == s.gpr[4] - 8 && s2.mem == put_bytes(s.mem, s2.gpr[4], 8, boot_ret(t, base) as nat) && s2.wr == s.wr
-    &&& s2.gpr[7] == s.gpr[4]
+    &&& s2.gpr[7] == base + t.recs && s2.gpr[7] % 8 == 0
+    &&& recs_zero(s2, base + t.recs)
     &&& s2.gpr[6] == (if s2.doitm is On { 1u64 } else { 0 })
 }
 
@@ -182,11 +195,11 @@ proof fn lemma_loaded(img: Image, base: u64, s: MState, u: MState)
     }
 }
 
-/// `_start` as run: its first 0x20 bytes, which end 15 after the last instruction before the return address.
-pub open spec fn head_of(bs: Seq<u8>) -> Seq<u8> { bs.subrange(0, 0x20) }
+/// `_start` as run: its first 0x24 bytes, which end 15 after the last instruction before the return address.
+pub open spec fn head_of(bs: Seq<u8>) -> Seq<u8> { bs.subrange(0, 0x24) }
 
 proof fn lemma_dec_head(t: Boot, bs: Seq<u8>, o: int)
-    requires start_code(t, bs), 0 <= o <= 0x11, start_i(t, o).1 != 0,
+    requires start_code(t, bs), 0 <= o <= 0x15, start_i(t, o).1 != 0,
     ensures dec0(at15(head_of(bs), o)) == Some(start_i(t, o)),
 {
     assert(at15(head_of(bs), o) =~= at15(bs, o));
@@ -198,7 +211,7 @@ proof fn lemma_boot_code(img: Image, t: Boot, bs: Seq<u8>, base: u64, s: MState,
     requires
         handed(img, base, s), img_ok(img), done(img), holds(img, t.start, bs), start_code(t, bs), z.at == base + t.start, z.bs == head_of(bs),
         z.ctx.code == code_of(img, base),
-    ensures code_in(z, s.mem, s.wr), base + t.start + 0x25 <= u64::MAX,
+    ensures code_in(z, s.mem, s.wr), base + t.start + 0x29 <= u64::MAX,
 {
     hide(handed);
     hide(holds);
@@ -221,7 +234,7 @@ proof fn lemma_steps(z: Fix, t: Boot, bs: Seq<u8>, base: u64, s: MState) -> (r: 
         s.gpr[4] >= 8, writable(s, (s.gpr[4] - 8) as u64, 8),
     ensures
         goes(z, s, r.0, r.1, r.2), r.0.rip == base + t.main, r.0.mem == put_bytes(s.mem, (s.gpr[4] - 8) as u64, 8, boot_ret(t, base) as nat),
-        r.0.wr == s.wr, state_ok(r.0), r.0.df == s.df, r.0.gpr[4] == s.gpr[4] - 8, r.0.gpr[7] == s.gpr[4],
+        r.0.wr == s.wr, state_ok(r.0), r.0.df == s.df, r.0.gpr[4] == s.gpr[4] - 8, r.0.gpr[7] == base + t.recs,
         r.0.gpr[6] == (if r.0.doitm is On { 1u64 } else { 0 }),
 {
     hide(dec0);
@@ -229,26 +242,108 @@ proof fn lemma_steps(z: Fix, t: Boot, bs: Seq<u8>, base: u64, s: MState) -> (r: 
     hide(start_code);
     hide(writable);
     hide(put_bytes);
-    assert(z.bs.len() == 0x20) by { reveal(start_code); }
+    assert(z.bs.len() == 0x24) by { reveal(start_code); }
     assert(pc(z, 0) == z.at);
     lemma_dec_head(t, bs, 0x0);
-    lemma_dec_head(t, bs, 0x3);
     lemma_dec_head(t, bs, 0x7);
-    lemma_dec_head(t, bs, 0x9);
-    lemma_dec_head(t, bs, 0xe);
-    lemma_dec_head(t, bs, 0x11);
+    lemma_dec_head(t, bs, 0xb);
+    lemma_dec_head(t, bs, 0xd);
+    lemma_dec_head(t, bs, 0x12);
+    lemma_dec_head(t, bs, 0x15);
     let t0 = x_start(z, s);
-    let t1 = x_mov(t0, 0x0, Gpr::Rdi, rg(Gpr::Rsp), 3);
-    let t2 = x_setdoitm(t1, 0x3, 4);
-    let t3 = x_zero(t2, 0x7, 2);
-    let t4 = x_rddoitm(t3, 0x9, Gpr::Rax, 5);
-    let t5 = x_mov(t4, 0xe, Gpr::Rsi, rg(Gpr::Rax), 3);
-    let rel = wrap(off_to(t, 0x11, 5, t.main));
+    let t1 = x_lea(t0, 0x0, Gpr::Rdi, off_to(t, 0x0, 7, t.recs) as i64, 7);
+    assert(wrap(z.at + 0x0 + 7 + (off_to(t, 0x0, 7, t.recs) as i64)) == base + t.recs);
+    let t2 = x_setdoitm(t1, 0x7, 4);
+    let t3 = x_zero(t2, 0xb, 2);
+    let t4 = x_rddoitm(t3, 0xd, Gpr::Rax, 5);
+    let t5 = x_mov(t4, 0x12, Gpr::Rsi, rg(Gpr::Rax), 3);
+    let rel = wrap(off_to(t, 0x15, 5, t.main));
     assert(writable(t5.s, wrap(t5.s.gpr[4] - 8), 8)) by { reveal(writable); }
-    x_call(t5, 0x11, rel, 5);
-    assert(wrap(z.at + 0x11 + 5 + rel) == base + t.main);
-    (after_call(t5.s, pc(z, 0x16), wrap(z.at + 0x11 + 5 + rel)),
-        t5.tr + seq![p(z.at, 0x11), vt0(), Leak::Wr(wrap(t5.s.gpr[4] - 8), 8)], t5.m + 1)
+    x_call(t5, 0x15, rel, 5);
+    assert(wrap(z.at + 0x15 + 5 + rel) == base + t.main);
+    (after_call(t5.s, pc(z, 0x1a), wrap(z.at + 0x15 + 5 + rel)),
+        t5.tr + seq![p(z.at, 0x15), vt0(), Leak::Wr(wrap(t5.s.gpr[4] - 8), 8)], t5.m + 1)
+}
+
+/// The records are zero and writable in the kernel's state, and stay so when only the stack slot changes.
+#[verifier::spinoff_prover]
+proof fn lemma_recs(img: Image, t: Boot, base: u64, s: MState, u: MState)
+    requires
+        handed(img, base, s), small(t), exists|k: int| 0 <= k < img.segs@.len() && #[trigger] recs_in(img.segs@[k], t.recs), u.wr == s.wr,
+        u.mem.dom() == s.mem.dom(), forall|a: u64| !(s.gpr[4] - 8 <= a < s.gpr[4]) ==> #[trigger] u.mem[a] == s.mem[a],
+    ensures
+        (base + t.recs) % 8 == 0,
+        recs_zero(u, base + t.recs),
+{
+    hide(on_pages);
+    let k = choose|k: int| 0 <= k < img.segs@.len() && #[trigger] recs_in(img.segs@[k], t.recs);
+    let g = img.segs@[k];
+    assert forall|a: u64| base + t.recs <= a < base + t.recs + RECS() implies #[trigger] zero_at(u, a) by {
+        assert(seg_hit(g, base, a as int));
+        lemma_pages(g, base, a as int);
+        assert(on_pages(img.segs@[k], base, a as int));
+        assert(s.wr.contains(a));
+        assert(!(s.gpr[4] - 8 <= a < s.gpr[4]));
+        assert(s.mem[a] == file_byte(g, base, a as int));
+        assert(file_byte(g, base, a as int) == 0);
+        assert(u.mem[a] == s.mem[a]);
+    }
+}
+
+/// The run of `_start` from `s`, as `z` sees it.
+#[verifier::spinoff_prover]
+proof fn lemma_go(img: Image, t: Boot, bs: Seq<u8>, base: u64, s: MState, z: Fix) -> (r: (MState, Seq<Leak>, nat))
+    requires
+        handed(img, base, s), boot_img(img, t), s.rip == base + t.start, start_code(t, bs), holds(img, t.start, bs), z.at == base + t.start,
+        z.bs == head_of(bs), z.ctx.code == code_of(img, base), z.sp == s.gpr[4], z.ret == boot_ret(t, base),
+    ensures
+        goes(z, s, r.0, r.1, r.2), r.0.rip == base + t.main, r.0.wr == s.wr, state_ok(r.0), r.0.df == s.df, r.0.gpr[4] == s.gpr[4] - 8,
+        r.0.mem == put_bytes(s.mem, (s.gpr[4] - 8) as u64, 8, boot_ret(t, base) as nat), r.0.gpr[7] == base + t.recs,
+        r.0.gpr[6] == (if r.0.doitm is On { 1u64 } else { 0 }), r.0.mem.dom() == s.mem.dom(),
+        forall|a: u64| !(s.gpr[4] - 8 <= a < s.gpr[4]) ==> #[trigger] r.0.mem[a] == s.mem[a],
+{
+    hide(start_code);
+    hide(holds);
+    hide(code_in);
+    hide(on_pages);
+    hide(put_bytes);
+    lemma_boot_code(img, t, bs, base, s, z);
+    assert(z.bs.len() == 0x24) by { reveal(start_code); }
+    let sp = (s.gpr[4] - 8) as u64;
+    assert forall|k: int| 0 <= k < 8 implies s.mem.dom().contains(#[trigger] wrap(sp + k)) && s.wr.contains(wrap(sp + k)) by {
+        assert(wrap(sp + k) == sp + k);
+        assert(s.wr.contains((sp + k) as u64));
+    }
+    lemma_put_frame(s.mem, sp, 8, boot_ret(t, base) as nat);
+    lemma_steps(z, t, bs, base, s)
+}
+
+/// The state `_start` ends in, as a run of its own.
+#[verifier::spinoff_prover]
+proof fn lemma_booted(img: Image, t: Boot, base: u64, s: MState, z: Fix) -> (r: (MState, Seq<Leak>, nat))
+    requires handed(img, base, s), boot_img(img, t), s.rip == base + t.start, z.at == base + t.start,
+        exists|bs: Seq<u8>| #[trigger] start_code(t, bs) && holds(img, t.start, bs) && z.bs == head_of(bs), z.ctx.code == code_of(img, base),
+        z.sp == s.gpr[4], z.ret == boot_ret(t, base),
+    ensures goes(z, s, r.0, r.1, r.2), booted(img, t, base, s, r.0),
+{
+    hide(start_code);
+    hide(holds);
+    hide(loaded);
+    hide(put_bytes);
+    hide(handed);
+    hide(img_ok);
+    hide(pages_ok);
+    hide(low);
+    hide(recs_in);
+    hide(recs_zero);
+    hide(state_ok);
+    hide(done);
+    let bs = choose|bs: Seq<u8>| #[trigger] start_code(t, bs) && holds(img, t.start, bs) && z.bs == head_of(bs);
+    assert(s.gpr[4] >= 8 && !s.df) by { reveal(handed); }
+    let (u, tr, m) = lemma_go(img, t, bs, base, s, z);
+    lemma_loaded(img, base, s, u);
+    lemma_recs(img, t, base, s, u);
+    (u, tr, m)
 }
 
 /// **`_start`**, whole.
@@ -259,22 +354,18 @@ pub proof fn lemma_boot(img: Image, t: Boot, base: u64, fs: u64, e: Env, s: MSta
 {
     hide(start_code);
     hide(holds);
-    hide(code_in);
-    hide(loaded);
-    hide(put_bytes);
+    hide(booted);
+    hide(handed);
+    hide(img_ok);
+    hide(pages_ok);
+    hide(low);
+    hide(recs_in);
+    hide(done);
     let bs = choose|bs: Seq<u8>| #[trigger] start_code(t, bs) && holds(img, t.start, bs);
     let zb = boot_fix(img, t, base, fs, e, s);
+    assert(base + t.start <= u64::MAX) by { reveal(handed); }
     let z = Fix { at: (base + t.start) as u64, bs: head_of(bs), ..zb };
-    lemma_boot_code(img, t, bs, base, s, z);
-    assert(z.bs.len() == 0x20) by { reveal(start_code); }
-    let sp = (s.gpr[4] - 8) as u64;
-    assert forall|k: int| 0 <= k < 8 implies s.mem.dom().contains(#[trigger] wrap(sp + k)) && s.wr.contains(wrap(sp + k)) by {
-        assert(wrap(sp + k) == sp + k);
-        assert(s.wr.contains((sp + k) as u64));
-    }
-    let (u, tr, m) = lemma_steps(z, t, bs, base, s);
-    lemma_put_frame(s.mem, sp, 8, boot_ret(t, base) as nat);
-    lemma_loaded(img, base, s, u);
+    let (u, tr, m) = lemma_booted(img, t, base, s, z);
     assert(goes(zb, s, u, tr, m)) by { reveal(goes); }
 }
 

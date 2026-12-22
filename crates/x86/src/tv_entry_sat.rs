@@ -231,6 +231,7 @@ proof fn lemma_witness_excl(w: World, b: Body, lay: Layout, ps: Seq<Par>, rk: RK
 }
 
 /// `n` zeros of `z` bytes at `rsp + 8` are what a shared slice or array may point to.
+#[verifier::spinoff_prover]
 proof fn lemma_witness_pointee(w: World, b: Body, lay: Layout, s: MState, ps: Seq<Par>, rk: RK, e: Ty, z: u8, n: nat)
     requires
         ret_is(w.m, b, rk), ps.len() <= 6, b.arg_count == ps.len(), par_is_all(w.m, b, ps), elem_is(w.m, e, z),
