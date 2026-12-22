@@ -1,8 +1,8 @@
 # The allowed_qs_*_err roots: proposed rfc-quantity lines
 
-Status: a proposal for the coordinator's review. `tools/rfc-quantity-allow.txt` and `ALLOW_DIGEST` are unchanged, so
-`scripts/rfc-quantity.sh` fails on this branch until the reviewed lines are written: "no `root` line" for the five
-predicates below, and one line per read nothing vouches for yet.
+Status: the lines ruled on at c45192b8 are in `tools/rfc-quantity-allow.txt`. Proving `qt-complete-unreachable` made eight
+of them stale, so `scripts/rfc-quantity.sh` fails on this branch until the integrator applies "Changed since" below. The
+branch itself edits neither the list nor `ALLOW_DIGEST`.
 
 quictls's refusal predicates were `v_*_refusal`, names the acceptance and rfc-quantity gates do not read. They are now
 `allowed_qs_{superseded,key_changes,tp,apply,feed}_err`. They are the view copies of the
@@ -12,9 +12,10 @@ the lines below are those vouches re-read against today's text: `s.level` and `t
 
 ## How to apply
 
-1. Append the `root`, `pin`, `call` and `name` lines below (tab-separated) to `tools/rfc-quantity-allow.txt`.
-2. Set `ALLOW_DIGEST` from `python3 -I tools/rfc_quantity.py --print-digest allowlist`. With exactly these lines added to
-   the list as it is here: `86cd2de7e0f6f3596f1e2a8ce24087c84632ba991acf22ce55a91edc2d5b4109`.
+1. In `tools/rfc-quantity-allow.txt`, delete every line whose second field is one of the six old roots (the five below and
+   `quictls::allowed_qs_complete_err`), and append the `root`, `pin`, `call` and `name` lines below (tab-separated).
+2. Set `ALLOW_DIGEST` from `python3 -I tools/rfc_quantity.py --print-digest allowlist`: `0629b94941854c467f9c0e4a1ad9b219b697cebcc4eb02f0a1b6ad8f0422e2ee` with
+   the list at fd90d5af edited so.
 3. A `root` digest covers the text of every fn the predicate reaches or pins, comments included. If a merge changed any of
    it, re-review and recompute with `--print-digest ROOT`.
 
