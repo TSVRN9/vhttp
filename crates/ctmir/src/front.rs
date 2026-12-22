@@ -254,13 +254,59 @@ fn run_pipe(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>, c: Cmd) -> (o: Outcome)
     }
 }
 
-/// **ct-front's decisions**: `fs` holds the bytes of the files `reads(args)` names, in order.
-pub fn run(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
+/// `e9=`: `fs` is `manifest, dumps..`.
+fn run_e9(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
+    requires cmd_of(views(args@)) == Cmd::E9, fs@.len() == reads_spec(views(args@)).len(),
+    ensures run_ok(views(args@), views(fs@), o),
+{
+    let ghost f = views(fs@);
+    let (man, ds) = cut_at(fs, 1);
+    proof { assert(man@[0]@ == views(man@)[0]); assert(man@[0]@ == f[0]); }
+    match e9_pipeline(&ds, man[0].as_slice()) {
+        Ok((r, all)) => {
+            let ghost rv = r@;
+            let o = report(args, r, if all { 0 } else { 3 });
+            proof { assert(wrote(views(args@), o, rv)); }
+            o
+        },
+        Err(e) => failed(e.as_slice()),
+    }
+}
+
+/// `taint=`: `fs` is `taint file, manifests.., dumps..`.
+fn run_taint(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
+    requires cmd_of(views(args@)) == Cmd::Taint, fs@.len() == reads_spec(views(args@)).len(),
     ensures run_ok(views(args@), views(fs@), o),
 {
     let ghost a = views(args@);
     let ghost f = views(fs@);
-    let ghost n = f.len() as int;
+    let l = sub(args[0].as_slice(), 6, args[0].len());
+    let names = split_exec(l.as_slice(), 44u8);
+    let k = names.len();
+    proof { assert(a[0] == args@[0]@); assert(views(names@).len() == names@.len()); }
+    if k < 1 { return failed(b"taint= needs a taint file"); }
+    let (t, ds) = cut_at(fs, k);
+    let (tf, ms) = cut_at(t, 1);
+    proof {
+        assert(tf@[0]@ == views(tf@)[0]);
+        assert(tf@[0]@ == f[0]);
+        assert(views(ms@) =~= cut(f, 1, k as int));
+    }
+    match taint_pipeline(&ds, tf[0].as_slice(), &ms) {
+        Ok((r, ok)) => {
+            let ghost rv = r@;
+            let o = report(args, r, if ok { 0 } else { 3 });
+            proof { assert(wrote(a, o, rv)); }
+            o
+        },
+        Err(e) => failed(e.as_slice()),
+    }
+}
+
+/// **ct-front's decisions**: `fs` holds the bytes of the files `reads(args)` names, in order.
+pub fn run(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
+    ensures run_ok(views(args@), views(fs@), o),
+{
     let c = cmd(args);
     if matches!(c, Cmd::Usage) {
         return failed(b"usage: ct-front <check | cost | costrel | selftest=<vectors>> <dump.json> <out-file> <manifest>... | e9=<manifest> <dump.json> <out-file> <dump.json>... | taint=<taint-file>,<manifest>,... <dump.json> <out-file> <dump.json>... | claim <repo root> <CT_OUT>");
@@ -269,42 +315,8 @@ pub fn run(args: &Vec<Vec<u8>>, fs: Vec<Vec<u8>>) -> (o: Outcome)
     proof { assert(views(want@).len() == want@.len()); }
     if fs.len() != want.len() { return failed(b"not every file was read"); }
     match c {
-        Cmd::E9 => {
-            let (man, ds) = cut_at(fs, 1);
-            proof { assert(man@[0]@ == views(man@)[0]); assert(man@[0]@ == f[0]); }
-            match e9_pipeline(&ds, man[0].as_slice()) {
-                Ok((r, all)) => {
-                    let ghost rv = r@;
-                    let o = report(args, r, if all { 0 } else { 3 });
-                    proof { assert(wrote(a, o, rv)); }
-                    o
-                },
-                Err(e) => failed(e.as_slice()),
-            }
-        },
-        Cmd::Taint => {
-            let l = sub(args[0].as_slice(), 6, args[0].len());
-            let names = split_exec(l.as_slice(), 44u8);
-            let k = names.len();
-            proof { assert(a[0] == args@[0]@); assert(views(names@).len() == names@.len()); }
-            if k < 1 { return failed(b"taint= needs a taint file"); }
-            let (t, ds) = cut_at(fs, k);
-            let (tf, ms) = cut_at(t, 1);
-            proof {
-                assert(tf@[0]@ == views(tf@)[0]);
-                assert(tf@[0]@ == f[0]);
-                assert(views(ms@) =~= cut(f, 1, k as int));
-            }
-            match taint_pipeline(&ds, tf[0].as_slice(), &ms) {
-                Ok((r, ok)) => {
-                    let ghost rv = r@;
-                    let o = report(args, r, if ok { 0 } else { 3 });
-                    proof { assert(wrote(a, o, rv)); }
-                    o
-                },
-                Err(e) => failed(e.as_slice()),
-            }
-        },
+        Cmd::E9 => run_e9(args, fs),
+        Cmd::Taint => run_taint(args, fs),
         Cmd::Claim => crate::claim::run_claim_cmd(&args[2], fs),
         _ => run_pipe(args, fs, c),
     }
