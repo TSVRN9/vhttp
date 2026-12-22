@@ -12,6 +12,12 @@ use crate::sem_eff::*;
 use crate::sem_eff_ev::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_ty::*;
+#[cfg(verus_keep_ghost)]
+use crate::leak_rv::*;
+#[cfg(verus_keep_ghost)]
+use crate::leak_rval::*;
+#[cfg(verus_keep_ghost)]
+use crate::sem::{const_usize, core_bin};
 #[allow(unused_imports)]
 use ctcore::syntax::IntTy as CTy;
 use vstd::prelude::*;
@@ -97,6 +103,124 @@ pub open spec fn aplace(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>, p: Place)
     if p.local < ls.len() && p.local < b.locals@.len() {
         aprojs(c, m, b, ls, Ap { d: at0(ls[p.local as int]), ty: b.locals@[p.local as int].ty, var: None, wide: false }, p.projection@, p.projection@.len())
     } else { None }
+}
+
+// ------------------------------------------------------------------ operands
+
+/// Constants are the program's: public, and what they point to is in the world.
+pub open spec fn aop(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>, x: Operand) -> Option<Cs> {
+    match x {
+        Operand::Copy(p) => match aplace(c, m, b, ls, p) { Some(a) => rd(c, m, a.d, a.ty), None => None },
+        Operand::Move(p) => match aplace(c, m, b, ls, p) { Some(a) => rd(c, m, a.d, a.ty), None => None },
+        Operand::Constant(o) => match szal(m, o.const_.ty) { Some((n, _)) => tc(m, o.const_.ty, fill(Cell::W, n), tfuel(m)), None => None },
+        Operand::RuntimeChecks(_) => Some(fill(Cell::N, 1)),
+        _ => None,
+    }
+}
+
+pub open spec fn aops(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>, xs: Seq<Operand>) -> Option<Seq<Cs>> {
+    if forall|i: int| 0 <= i < xs.len() ==> aop(c, m, b, ls, #[trigger] xs[i]) is Some { Some(Seq::new(xs.len(), |i: int| aop(c, m, b, ls, xs[i])->Some_0)) } else { None }
+}
+
+// ------------------------------------------------------------------ rvalues
+
+/// A number of `n` bytes, public or not.
+pub open spec fn num(n: nat, p: bool) -> Cs { fill(if p { Cell::N } else { Cell::S }, n) }
+
+/// Type `t` is a scalar of `n` bytes.
+pub open spec fn num_len(m: MirCrate, t: Ty, n: nat) -> bool { prim(m, t) matches Some(it) && n == pbytes(it) }
+
+/// The cells of a place's address.
+pub open spec fn apw(a: Ap) -> Cs { if a.wide { pw(a.d) + fill(Cell::W, 8) } else { pw(a.d) } }
+
+pub open spec fn abin(c: Cert, m: MirCrate, op: BinOp, l: Cs, r: Cs, dt: Ty, n: nat) -> Option<Cs> {
+    if op is Offset {
+        match (aptr(l), pointee(m, dt)) {
+            (Some(d), Some(q)) => match szal(m, q) {
+                Some((z, _)) => if n != 8 || !nos(r) { None } else if alnn(l) { Some(l) } else { Some(pw(pstep(reg_of(c, d.reg as nat), d, z, None))) },
+                None => None,
+            },
+            _ => None,
+        }
+    } else if !(if op is Cmp { n == 1 } else { num_len(m, dt, n) }) { None }
+    else if nos(l) && nos(r) { Some(num(n, true)) } else if is_div(op) || is_shift(op) && !nos(r) { None } else { Some(num(n, false)) }
+}
+
+pub open spec fn aun(m: MirCrate, op: UnOp, l: Cs, dt: Ty, n: nat) -> Option<Cs> {
+    if op is PtrMetadata { if !nos(l) { None } else if l.len() == 16 && n == 8 && pubw(csub(l, 8, 8)) { Some(csub(l, 8, 8)) } else if l.len() == 8 && n == 0 { Some(seq![]) } else { None } }
+    else if num_len(m, dt, n) { Some(num(n, nos(l))) } else { None }
+}
+
+pub open spec fn acast(m: MirCrate, ck: CastKind, l: Cs, to: Ty, n: nat) -> Option<Cs> {
+    match ck {
+        CastKind::IntToInt => if num_len(m, to, n) { Some(num(n, nos(l))) } else { None },
+        CastKind::PtrToPtr => if !nos(l) { None } else if l.len() == n { Some(l) } else if l.len() == 16 && n == 8 && aptr(csub(l, 0, 8)) is Some { Some(csub(l, 0, 8)) } else { None },
+        CastKind::PointerExposeAddress => if nos(l) && num_len(m, to, n) { Some(num(n, true)) } else { None },
+        CastKind::Transmute => tc(m, to, l, tfuel(m)),
+        CastKind::Subtype | CastKind::FnPtrToPtr => if nos(l) { Some(l) } else { None },
+        CastKind::PointerCoercion(pc) => match pc {
+            PointerCoercion::MutToConstPointer | PointerCoercion::ArrayToPointer | PointerCoercion::UnsafeFnPointer => if nos(l) { Some(l) } else { None },
+            PointerCoercion::ReifyFnPointer(_) | PointerCoercion::ClosureFnPointer(_) => if nos(l) { Some(fill(Cell::W, 8)) } else { None },
+            PointerCoercion::Unsize => if aptr(l) is Some { Some(l + fill(Cell::W, 8)) } else { None },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The first `j` of `ks` at offsets `os`, joined, on `n` bytes that hold nothing.
+pub open spec fn abuild(os: Seq<Option<nat>>, ks: Seq<Cs>, n: nat, j: nat) -> Option<Cs>
+    decreases j,
+{
+    if j == 0 { Some(fill(Cell::N, n)) } else if j > ks.len() || j > os.len() { None } else {
+        match (abuild(os, ks, n, (j - 1) as nat), os[j - 1]) {
+            (Some(a), Some(o)) => if o + ks[j - 1].len() <= n { Some(cput(a, o, ks[j - 1])) } else { None },
+            _ => None,
+        }
+    }
+}
+
+pub open spec fn aagg(m: MirCrate, ak: AggregateKind, ks: Seq<Cs>, dt: Ty, n: nat) -> Option<Cs> {
+    if ak is RawPtr { if ks.len() == 2 && aptr(ks[0]) is Some && ks[1].len() <= 8 && pubw(ks[1]) { Some(ks[0] + ks[1]) } else { None } }
+    else if !tag_in(m, dt, n) { None }
+    else { match agg_at(m, ak, ks.len(), dt) { Some(os) => mended(abuild(os, ks, n, ks.len())), None => None } }
+}
+
+pub open spec fn arep(l: Cs, n: nat) -> Option<Cs> {
+    if l.len() == 0 { if n == 0 { Some(l) } else { None } } else if n % l.len() == 0 { Some(Seq::new(n, |i: int| l[i % l.len() as int])) } else { None }
+}
+
+/// The variant of what is at `d` is public.
+pub open spec fn atag(c: Cert, m: MirCrate, d: Pd, t: Ty) -> bool {
+    szal(m, t) matches Some((n, _)) ==> forall|s: int| #[trigger] pin(d, s) && roomy(reg_of(c, d.reg as nat), s, n) ==> tag_nos(m, t, cut(reg_of(c, d.reg as nat), s, n))
+}
+
+/// What `rv` gives a place of `n` bytes, before its length is checked.
+pub open spec fn arv(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>, rv: Rvalue, dt: Ty, n: nat) -> Option<Cs> {
+    match rv {
+        Rvalue::Use(x, _) => aop(c, m, b, ls, x),
+        Rvalue::BinaryOp(op, x, y) => match (aop(c, m, b, ls, x), aop(c, m, b, ls, y)) { (Some(l), Some(r)) => abin(c, m, op, l, r, dt, n), _ => None },
+        Rvalue::CheckedBinaryOp(_, x, y) => match (aop(c, m, b, ls, x), aop(c, m, b, ls, y)) { (Some(l), Some(r)) => Some(num(n, nos(l) && nos(r))), _ => None },
+        Rvalue::UnaryOp(op, x) => match aop(c, m, b, ls, x) { Some(l) => aun(m, op, l, dt, n), None => None },
+        Rvalue::Cast(ck, x, to) => match aop(c, m, b, ls, x) { Some(l) => acast(m, ck, l, to, n), None => None },
+        Rvalue::Aggregate(ak, xs) => match aops(c, m, b, ls, xs@) { Some(ks) => aagg(m, ak, ks, dt, n), None => None },
+        Rvalue::Repeat(x, _) => match aop(c, m, b, ls, x) { Some(l) => arep(l, n), None => None },
+        Rvalue::Ref(_, _, p) => match aplace(c, m, b, ls, p) { Some(a) => Some(apw(a)), None => None },
+        Rvalue::Reborrow(_, _, p) => match aplace(c, m, b, ls, p) { Some(a) => Some(apw(a)), None => None },
+        Rvalue::AddressOf(_, p) => match aplace(c, m, b, ls, p) { Some(a) => Some(apw(a)), None => None },
+        Rvalue::Len(p) => if aplace(c, m, b, ls, p) is Some && num_len(m, dt, n) { Some(num(n, true)) } else { None },
+        Rvalue::Discriminant(p) => match aplace(c, m, b, ls, p) { Some(a) => if atag(c, m, a.d, a.ty) && num_len(m, dt, n) { Some(num(n, true)) } else { None }, None => None },
+        Rvalue::CopyForDeref(p) => match aplace(c, m, b, ls, p) { Some(a) => rd(c, m, a.d, a.ty), None => None },
+        _ => None,
+    }
+}
+
+/// **The cells of `rv`** for a place of type `dt`.
+pub open spec fn arval(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>, rv: Rvalue, dt: Ty) -> Option<Cs> {
+    match szal(m, dt) {
+        Some((n, _)) => match arv(c, m, b, ls, rv, dt, n) { Some(k) => if k.len() == n { Some(k) } else { None }, None => None },
+        None => None,
+    }
 }
 
 } // verus!

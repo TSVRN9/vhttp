@@ -275,7 +275,7 @@ pub open spec fn rlen(m: MirCrate, pl: Pl, dt: Ty) -> Result<Seq<AB>, Er> { matc
 
 // ------------------------------------------------------------------ what `rval` is at each rvalue
 
-proof fn lemma_open_use(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, x: Operand, j: crate::json::Json, dt: Ty)
+pub proof fn lemma_open_use(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, x: Operand, j: crate::json::Json, dt: Ty)
     ensures
         rval(m, e, b, a, fr, Rvalue::Use(x, j), dt) == (if let Operand::RuntimeChecks(q) = x { if q matches crate::json::Json::Str(s) && s@ == b"UbChecks"@ { Ok::<Seq<AB>, Er>(enc(0, 1, None)) } else { Err(Er::Unsup) } } else { same(oper(m, e, b, a, fr, x), dt) }),
 {
@@ -297,7 +297,7 @@ pub proof fn lemma_open_bin(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, op: 
     hide(norm); hide(szal);
 }
 
-proof fn lemma_open_chk(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, op: BinOp, x: Operand, y: Operand, dt: Ty)
+pub proof fn lemma_open_chk(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, op: BinOp, x: Operand, y: Operand, dt: Ty)
     ensures
         rval(m, e, b, a, fr, Rvalue::CheckedBinaryOp(op, x, y), dt) == (match (oper(m, e, b, a, fr, x), oper(m, e, b, a, fr, y)) {
             (Ok(u), Ok(w)) => rchecked(m, op, u, w, dt),
@@ -310,7 +310,7 @@ proof fn lemma_open_chk(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, op: BinO
     hide(norm); hide(szal);
 }
 
-proof fn lemma_open_un(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, op: UnOp, x: Operand, dt: Ty)
+pub proof fn lemma_open_un(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, op: UnOp, x: Operand, dt: Ty)
     requires
         !e.strict,
     ensures
@@ -321,7 +321,7 @@ proof fn lemma_open_un(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, op: UnOp,
     hide(norm); hide(szal);
 }
 
-proof fn lemma_open_cast(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, ck: CastKind, x: Operand, to: Ty, dt: Ty)
+pub proof fn lemma_open_cast(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, ck: CastKind, x: Operand, to: Ty, dt: Ty)
     ensures
         rval(m, e, b, a, fr, Rvalue::Cast(ck, x, to), dt) == (if to != dt { Err(Er::Unsup) } else {match oper(m, e, b, a, fr, x) { Ok(v) => rcast(m, e, ck, v, to), Err(r) => Err(r) }}),
 {
@@ -330,7 +330,7 @@ proof fn lemma_open_cast(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, ck: Cas
     hide(norm); hide(szal);
 }
 
-proof fn lemma_open_rep(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, x: Operand, n: TyConst, dt: Ty)
+pub proof fn lemma_open_rep(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, x: Operand, n: TyConst, dt: Ty)
     ensures
         rval(m, e, b, a, fr, Rvalue::Repeat(x, n), dt) == (match oper(m, e, b, a, fr, x) { Ok(v) => rrep(m, v, n, dt), Err(r) => Err(r) }),
 {
@@ -339,7 +339,7 @@ proof fn lemma_open_rep(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, x: Opera
     hide(norm); hide(szal);
 }
 
-proof fn lemma_open_agg(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, ak: AggregateKind, ops: Vec<Operand>, dt: Ty)
+pub proof fn lemma_open_agg(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, ak: AggregateKind, ops: Vec<Operand>, dt: Ty)
     ensures
         rval(m, e, b, a, fr, Rvalue::Aggregate(ak, ops), dt) == (match opers(m, e, b, a, fr, ops@, ops@.len()) { Ok(vs) => ragg(m, ak, vs, dt), Err(r) => Err(r) }),
 {
@@ -348,7 +348,7 @@ proof fn lemma_open_agg(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, ak: Aggr
     hide(norm); hide(szal);
 }
 
-proof fn lemma_open_ref(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, j: crate::json::Json, bk: BorrowKind, p: Place, dt: Ty)
+pub proof fn lemma_open_ref(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, j: crate::json::Json, bk: BorrowKind, p: Place, dt: Ty)
     ensures
         rval(m, e, b, a, fr, Rvalue::Ref(j, bk, p), dt) == (match place(m, e, b, a, fr, p) { Ok(pl) => match bk { BorrowKind::Shared => rref(m, e, a, pl, true, dt), BorrowKind::Mut { .. } => rref(m, e, a, pl, false, dt), _ => Err(Er::Unsup) }, Err(r) => Err(r) }),
 {
@@ -357,7 +357,7 @@ proof fn lemma_open_ref(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, j: crate
     hide(norm); hide(szal);
 }
 
-proof fn lemma_open_reborrow(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, t: Ty, mu: Mutability, p: Place, dt: Ty)
+pub proof fn lemma_open_reborrow(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, t: Ty, mu: Mutability, p: Place, dt: Ty)
     ensures
         rval(m, e, b, a, fr, Rvalue::Reborrow(t, mu, p), dt) == (match place(m, e, b, a, fr, p) { Ok(pl) => rref(m, e, a, pl, false, dt), Err(r) => Err(r) }),
 {
@@ -366,7 +366,7 @@ proof fn lemma_open_reborrow(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, t: 
     hide(norm); hide(szal);
 }
 
-proof fn lemma_open_addr(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, j: crate::json::Json, p: Place, dt: Ty)
+pub proof fn lemma_open_addr(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, j: crate::json::Json, p: Place, dt: Ty)
     ensures
         rval(m, e, b, a, fr, Rvalue::AddressOf(j, p), dt) == (match place(m, e, b, a, fr, p) { Ok(pl) => raddr(m, pl, dt), Err(r) => Err(r) }),
 {
@@ -375,7 +375,7 @@ proof fn lemma_open_addr(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, j: crat
     hide(norm); hide(szal);
 }
 
-proof fn lemma_open_len(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, p: Place, dt: Ty)
+pub proof fn lemma_open_len(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, p: Place, dt: Ty)
     ensures
         rval(m, e, b, a, fr, Rvalue::Len(p), dt) == (match place(m, e, b, a, fr, p) { Ok(pl) => rlen(m, pl, dt), Err(r) => Err(r) }),
 {
@@ -384,7 +384,7 @@ proof fn lemma_open_len(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, p: Place
     hide(norm); hide(szal);
 }
 
-proof fn lemma_open_discr(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, p: Place, dt: Ty)
+pub proof fn lemma_open_discr(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, p: Place, dt: Ty)
     ensures
         rval(m, e, b, a, fr, Rvalue::Discriminant(p), dt) == (match place(m, e, b, a, fr, p) { Ok(pl) => rdiscr(m, e, a, pl, dt), Err(r) => Err(r) }),
 {
@@ -393,7 +393,7 @@ proof fn lemma_open_discr(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, p: Pla
     hide(norm); hide(szal);
 }
 
-proof fn lemma_open_deref(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, p: Place, dt: Ty)
+pub proof fn lemma_open_deref(m: MirCrate, e: EEnv, b: Body, a: Mem, fr: EFr, p: Place, dt: Ty)
     ensures
         rval(m, e, b, a, fr, Rvalue::CopyForDeref(p), dt) == (match place(m, e, b, a, fr, p) { Ok(pl) => same(get(m, e, a, pl), dt), Err(r) => Err(r) }),
 {

@@ -274,11 +274,14 @@ pub open spec fn wr(c: Cert, d: Pd, v: Cs) -> bool {
 /// The region of each object of a run.
 pub type Rm = Seq<nat>;
 
-/// `p` goes where `d` says, as long as it is in its object.
+/// What a word holds.
+pub spec const AW: nat = 0x1_0000_0000_0000_0000;
+
+/// `p` goes where `d` says, as long as it is in its object, and is an address that a word holds.
 pub open spec fn ptok(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV) -> bool {
     p.prov matches Some(Prov::Obj { id, .. }) ==> {
         let o = mem.objs[id as int];
-        &&& id < rm.len() && rm[id as int] == d.reg
+        &&& id < rm.len() && rm[id as int] == d.reg && p.addr < AW
         &&& o.addr <= p.addr <= o.addr + o.size ==> pin(d, pos(reg_of(c, d.reg as nat), p.addr - o.addr))
     }
 }
@@ -305,8 +308,8 @@ pub open spec fn raw(c: Cert, rm: Rm, mem: Mem, l: Cs, bs: Seq<AB>) -> bool {
 /// **Bytes `bs` have cells `l`.**
 pub open spec fn vok(c: Cert, rm: Rm, mem: Mem, l: Cs, bs: Seq<AB>) -> bool { wf(l) && raw(c, rm, mem, l, bs) }
 
-/// Object `o` is in region `r`.
-pub open spec fn ook(c: Cert, rm: Rm, mem: Mem, r: Reg, o: Obj) -> bool { (!r.rep ==> o.size == r.cells@.len()) && raw(c, rm, mem, cut(r, 0, o.size), o.bytes) }
+/// Object `o` is in region `r`, below the end of the address space.
+pub open spec fn ook(c: Cert, rm: Rm, mem: Mem, r: Reg, o: Obj) -> bool { o.addr + o.size < AW && (!r.rep ==> o.size == r.cells@.len()) && raw(c, rm, mem, cut(r, 0, o.size), o.bytes) }
 
 /// **Memory is as the certificate says**, when object `k` is in region `rm[k]`.
 pub open spec fn mok(c: Cert, rm: Rm, mem: Mem) -> bool {

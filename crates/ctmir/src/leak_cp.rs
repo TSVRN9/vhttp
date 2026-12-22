@@ -311,6 +311,7 @@ pub proof fn lemma_shift_step(c: Cert, rm: Rm, mem: Mem, d: Pd, p: PV, s: nat, k
 pub proof fn lemma_wd(c: Cert, rm: Rm, mem: Mem, p: PV)
     requires
         regs_ok(c),
+        p.addr < AW,
         p.prov matches Some(Prov::Obj { id, .. }) ==> id < rm.len() && rm[id as int] == 0,
     ensures
         ptok(c, rm, mem, wd(), p),
@@ -332,6 +333,7 @@ pub proof fn lemma_wpub(c: Cert, rm: Rm, mem: Mem, p: PV, n: nat)
         at_pub(labs(c, rm, mem), mem, p, n),
 {
     if target(mem, p, n) is Some {
+        assert(ook(c, rm, mem, reg_of(c, rm[p.prov->Some_0->Obj_id as int]), mem.objs[p.prov->Some_0->Obj_id as int]));
         lemma_wd(c, rm, mem, p);
         lemma_at(c, rm, mem, wd(), p, n);
         let (id, off) = target(mem, p, n)->Some_0;
@@ -354,6 +356,8 @@ pub proof fn lemma_aptr(c: Cert, rm: Rm, mem: Mem, l: Cs, bs: Seq<AB>)
 {
     assert(pd_ok(c, wd()));
     if let Some(p) = dec_pv(bs) {
+        lemma_dec(bs);
+        lemma_cap();
         assert(bs.subrange(0, 8) =~= bs);
         if pubw(l) {
             if p.prov is Some { lemma_shared(bs, 0); assert(bok(rm, l[0], bs[0])); }
@@ -394,6 +398,7 @@ pub proof fn lemma_base(c: Cert, rm: Rm, mem: Mem, b: Body, fr: EFr, ls: Seq<usi
 {
     let k = fr.locs[x as int];
     assert(rm[k as int] == ls[x as int]);
+    assert(ook(c, rm, mem, reg_of(c, rm[k as int]), mem.objs[k as int]));
     let r = reg_of(c, ls[x as int] as nat);
     assert(reg_ok(c, c.regs@[ls[x as int] as int]));
     if r.rep { lemma_small_mod(0, r.cells@.len()); }
@@ -652,7 +657,8 @@ proof fn lemma_afld(c: Cert, rm: Rm, m: MirCrate, mem: Mem, pl: Pl, a: Ap, i: na
         if unsz_lay(fl) {
             assert(q.p.prov == p.prov);
             assert(wptr(rm, q.p));
-            lemma_wd(c, rm, mem, q.p);
+            if q.p != p && p.prov is Some && p.prov->Some_0 is Obj { assert(ook(c, rm, mem, reg_of(c, rm[p.prov->Some_0->Obj_id as int]), mem.objs[p.prov->Some_0->Obj_id as int])); }
+            if q.p.prov is Some && q.p.prov->Some_0 is Obj { lemma_wd(c, rm, mem, q.p); }
         } else {
             assert(round(o, 1) == o);
             lemma_shift_add(c, rm, mem, a.d, p, o);
@@ -750,6 +756,56 @@ pub proof fn lemma_aplace(c: Cert, rm: Rm, m: MirCrate, e: EEnv, b: Body, mem: M
 {
     lemma_base(c, rm, mem, b, fr, ls, p.local as nat);
     lemma_aprojs(c, rm, m, e, b, mem, fr, ls, loc_pl(b, mem, fr, p.local as nat)->Ok_0, Ap { d: at0(ls[p.local as int]), ty: b.locals@[p.local as int].ty, var: None, wide: false }, p.projection@, p.projection@.len());
+}
+
+/// Computed places are in their regions, whatever the run.
+pub proof fn lemma_aproj_ok(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>, a: Ap, pe: ProjectionElem)
+    requires
+        regs_ok(c),
+        pd_ok(c, a.d),
+    ensures
+        aproj(c, m, b, ls, a, pe) matches Some(q) ==> pd_ok(c, q.d),
+{
+    let r = reg_of(c, a.d.reg as nat);
+    lemma_pd(c, a.d);
+    assert forall|x: nat| pd_ok(c, #[trigger] padd(r, a.d, x)) by { lemma_padd_ok(r, a.d, x); lemma_pd(c, padd(r, a.d, x)); }
+    assert forall|s: nat, n: Option<nat>| pd_ok(c, #[trigger] pstep(r, a.d, s, n)) by { lemma_pstep_ok(r, a.d, s, n); lemma_pd(c, pstep(r, a.d, s, n)); }
+    assert(pd_ok(c, wd()));
+    if pe is Deref {
+        if let Some(l) = rd(c, m, a.d, a.ty) {
+            lemma_rd_pds(c, m, a.d, a.ty);
+            if aptrs(l) is Some { if l.len() == 16 { assert(csub(l, 0, 8)[0] == l[0]); } assert(l[0] == l[0]); }
+        }
+    }
+}
+
+pub proof fn lemma_aplace_ok(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>, p: Place)
+    requires
+        regs_ok(c),
+        forall|x: int| 0 <= x < ls.len() ==> (#[trigger] ls[x]) < c.regs@.len(),
+    ensures
+        aplace(c, m, b, ls, p) matches Some(a) ==> pd_ok(c, a.d),
+{
+    if p.local < ls.len() && p.local < b.locals@.len() {
+        let a = Ap { d: at0(ls[p.local as int]), ty: b.locals@[p.local as int].ty, var: None, wide: false };
+        assert(reg_ok(c, c.regs@[a.d.reg as int]));
+        lemma_aprojs_ok(c, m, b, ls, a, p.projection@, p.projection@.len());
+    }
+}
+
+proof fn lemma_aprojs_ok(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>, a: Ap, ps: Seq<ProjectionElem>, n: nat)
+    requires
+        regs_ok(c),
+        pd_ok(c, a.d),
+    ensures
+        aprojs(c, m, b, ls, a, ps, n) matches Some(q) ==> pd_ok(c, q.d),
+    decreases n,
+{
+    hide(aproj);
+    if 0 < n <= ps.len() {
+        lemma_aprojs_ok(c, m, b, ls, a, ps, (n - 1) as nat);
+        if let Some(q) = aprojs(c, m, b, ls, a, ps, (n - 1) as nat) { lemma_aproj_ok(c, m, b, ls, q, ps[n - 1]); }
+    }
 }
 
 } // verus!
