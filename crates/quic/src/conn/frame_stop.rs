@@ -148,7 +148,7 @@ pub open spec fn retire_stop(l: LocalCids, dcid: Seq<u8>, seq: u64) -> Option<u6
 /// Retire Prior To (§5.1.2). One already below it, or a repeat, is not recorded again.
 pub open spec fn new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: u64, cid: Seq<u8>, token: Seq<u8>, p2: PeerCids) -> bool {
     let (m, m2) = (p.received_cids(), p2.received_cids());
-    &&& p2.wf()
+    &&& p2.wf() && p2.holds_all()
     &&& p.entries().len() <= limit ==> p2.entries().len() <= limit
     &&& p2.zero_len_spec() == p.zero_len_spec()
     &&& p2.largest_rpt_spec() == if rpt > p.largest_rpt_spec() { rpt } else { p.largest_rpt_spec() }
@@ -163,7 +163,7 @@ pub open spec fn new_cid_moves(p: PeerCids, limit: u64, seq: u64, rpt: u64, cid:
 
 /// Which of the client's connection IDs are in use may change, nothing it gave does.
 pub open spec fn peer_uses(p: PeerCids, p2: PeerCids) -> bool {
-    p2.wf() && peer_ids_same(p, p2)
+    p2.wf() && p2.holds_all() && peer_ids_same(p, p2)
 }
 
 /// Our connection IDs retired and issued; none sent.

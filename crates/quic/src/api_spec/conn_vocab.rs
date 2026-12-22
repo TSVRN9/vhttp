@@ -616,7 +616,7 @@ impl SpecConn {
     /// from those the peer has not acknowledged (§17.1).
     #[verifier::opaque]
     pub open spec fn v_no_pn(&self, k: PacketKind) -> bool {
-        self.v_sent(k).next_pn_spec() >= PN_MAX || !crate::pn::pn_len_ok(self.v_sent(k).next_pn_spec(), self.v_sent(k).largest_acked_spec(), 4)
+        self.v_sent(k).next_pn_spec() >= pn_end(k) || !crate::pn::pn_len_ok(self.v_sent(k).next_pn_spec(), self.v_sent(k).largest_acked_spec(), 4)
     }
 
     /// The clock `now()` reads.

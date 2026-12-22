@@ -433,7 +433,7 @@ impl Connection {
     /// from those the peer has not acknowledged (§17.1).
     #[verifier::opaque]
     pub open spec fn no_pn(&self, k: PacketKind) -> bool {
-        self.sent(k).next_pn_spec() >= PN_MAX || !crate::pn::pn_len_ok(self.sent(k).next_pn_spec(), self.sent(k).largest_acked_spec(), 4)
+        self.sent(k).next_pn_spec() >= pn_end(k) || !crate::pn::pn_len_ok(self.sent(k).next_pn_spec(), self.sent(k).largest_acked_spec(), 4)
     }
 
     /// Some space in use can number no packet more.
@@ -2004,6 +2004,7 @@ impl Connection {
             ctxs_done(c.ctx_i, c.live_i, c.ctx_h, c.live_h, c.tls_left@),
             c.local_cids.wf(),
             c.peer_cids.wf(),
+            c.peer_cids.holds_all(),
             local_tp_ok(c.local_tp@),
             server_tp_wf(c.local_tp@),
             c.peer_tp matches Some(t) ==> peer_tp_wf(t@),

@@ -491,19 +491,18 @@ pub proof fn lemma_polled_same(s0: Streams, s1: Streams, p: Seq<SpecFrame>)
     assert(p.skip(p.len() as int) =~= Seq::<SpecFrame>::empty());
 }
 
-/// The first frames polled.
+/// More frames polled.
 pub proof fn lemma_polled_from(s0: Streams, s1: Streams, p0: Seq<SpecFrame>, p1: Seq<SpecFrame>, fs: Seq<SpecFrame>)
     requires
-        p0.len() == 0,
         credits_sent(s0, s1, fs),
         own_seen_made(fs, s1),
-        p1 =~= fs,
+        p1 =~= p0 + fs,
     ensures
         polled_credits(s0, s1, p0, p1),
 {
     reveal(polled_credits);
-    assert(p1.take(0) =~= p0);
-    assert(p1.skip(0) =~= fs);
+    assert(p1.take(p0.len() as int) =~= p0);
+    assert(p1.skip(p0.len() as int) =~= fs);
 }
 
 pub proof fn lemma_polled_trans(s0: Streams, s1: Streams, s2: Streams, p0: Seq<SpecFrame>, p1: Seq<SpecFrame>, p2: Seq<SpecFrame>)

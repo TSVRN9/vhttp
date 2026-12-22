@@ -117,6 +117,7 @@ pub open spec fn tok_view(t: Option<[u8; 16]>) -> Option<Seq<u8>> {
 #[verifier::opaque]
 pub open spec fn peer_tied(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: PeerCids) -> bool {
     &&& q.wf()
+    &&& q.holds_all()
     &&& q.entries().len() <= limit
     &&& q.zero_len_spec() == (cs.len() == 0)
     &&& q.largest_rpt_spec() == told_prior(g)
@@ -348,8 +349,8 @@ pub proof fn lemma_peer_other(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: Pee
 /// Two records of the same connection IDs have as many entries.
 pub proof fn lemma_entries_len(q: PeerCids, q2: PeerCids)
     requires
-        q.wf(),
-        q2.wf(),
+        q.wf() && q.holds_all(),
+        q2.wf() && q2.holds_all(),
         peer_ids_same(q, q2),
     ensures
         q2.entries().len() == q.entries().len(),
@@ -379,6 +380,7 @@ pub proof fn lemma_peer_kept(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: Peer
         peer_tied(cs, limit, g, q),
         peer_ids_same(q, q2),
         q2.wf(),
+        q2.holds_all(),
     ensures
         peer_tied(cs, limit, g, q2),
 {
@@ -390,6 +392,7 @@ pub proof fn lemma_peer_kept(cs: Seq<u8>, limit: u64, g: Seq<SpecFrame>, q: Peer
 pub proof fn lemma_peer_new(cs: Seq<u8>, limit: u64, q: PeerCids)
     requires
         q.wf(),
+        q.holds_all(),
         q.entries().len() <= limit,
         q.zero_len_spec() == (cs.len() == 0),
         q.largest_rpt_spec() == 0,

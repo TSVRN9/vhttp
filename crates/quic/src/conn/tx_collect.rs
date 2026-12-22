@@ -1036,14 +1036,14 @@ impl Connection {
         proof {
             let fresh = frames_view(fs@).skip(out0.len() as int);
             assert(fresh =~= frames_view(fs@.skip(out0.len() as int)));
-            Connection::lemma_sent_polled(*old(self), *self, fresh);
-        }
-        proof {
             if old(self).streams is Some {
                 lemma_polled_made(self.streams->0, frames_view(fs@.skip(out0.len() as int)));
                 lemma_polled_from(s0, self.streams->0, old(self).polled@, self.polled@, frames_view(fs@.skip(out0.len() as int)));
             }
             Connection::lemma_ev_tx(*old(self), *self);
+            Connection::lemma_sent_polled(*old(self), *self, fresh);
+        }
+        proof {
             if old(self).streams is Some {
                 lemma_polled_no_id(s0, out0, fs@);
                 lemma_polled_ids(frames_view(out0), frames_view(fs@));
