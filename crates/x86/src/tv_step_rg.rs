@@ -27,7 +27,7 @@ use crate::tv_step_cc::*;
 use crate::tv_step_ctl::eff_at;
 use crate::tv_step_mov::sym_sext;
 use crate::tv_step_opnd::*;
-use crate::tv_step_wr::log_off;
+use crate::tv_log::log_read;
 use crate::tv_sym::*;
 use crate::tv_term::*;
 use vstd::prelude::*;
@@ -593,7 +593,6 @@ pub fn sym_rg_read(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS
         }
         return Some((t, ad));
     }
-    if m.log.len() > 0 { return None; }
     proof { lemma_facts_ext(a1, a2, fs@); lemma_ext(a1, a2); }
     if !in_rgs(a, gs, fs, ad, n) {
         proof { lemma_ext_trans(a0, a1, a2); }
@@ -602,11 +601,9 @@ pub fn sym_rg_read(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS
     proof {
         lemma_ext(a0, a1);
         lemma_lmem_ext(a0, a1, rho0(), m.log@);
+        lemma_lmem_ext(a1, a2, rho0(), m.log@);
     }
-    if !log_off(a, gs, fs, &m.log, ad, n) {
-        return None;
-    }
-    let t = load(a, n, ad);
+    let t = log_read(a, gs, fs, &m.log, ad, n)?;
     proof {
         lemma_ext_trans(a0, a1, a2);
         lemma_ext_trans(a0, a2, *a);
@@ -625,9 +622,8 @@ pub fn sym_rg_read(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS
             assert(off_own(lay, s, v, n));
             lemma_off_read(a0.ns@, q, lay, s0, m.log@, s, v, n);
             lemma_lmem_ext(a0, a1, q, m.log@);
-            assert(le_bytes(lmem(a1.ns@, q, m.log@), v, n as nat) == le_bytes(q.mem, v, n as nat));
-            lemma_le_word(q.mem, v, n);
-            assert(val(a.ns@, q, t) == le_bytes(q.mem, v, n as nat));
+            assert(lmem(a2.ns@, q, m.log@) == lmem(a1.ns@, q, m.log@)) by { lemma_lmem_ext(a1, a2, q, m.log@); }
+            assert(le_bytes(lmem(a2.ns@, q, m.log@), v, n as nat) == val(a.ns@, q, t));
             assert(val(a.ns@, q, ad) == v);
             assert(n as nat == width_bytes(w));
             assert(mapped(s, v, n as nat)) by { reveal(off_own); }

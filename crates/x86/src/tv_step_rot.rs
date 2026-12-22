@@ -330,6 +330,53 @@ proof fn lemma_rot_exec(fs: u64, op: Shift, w: Width, dst: Opnd, count: Count, s
     hide(shift_val);
 }
 
+/// One state's rotate, from the written term.
+#[verifier::spinoff_prover]
+proof fn lemma_rot_state(gs: Seq<Rg>, fs: Seq<Fact>, a0: Arena, m0: MS, a1: Arena, a2: Arena, a: Arena, m: MS, stk: u64, op: Shift, w: Width, dst: Opnd, count: Count,
+    l: u64, x: usize, v: usize, t: u64, left: bool, fl: SFl, rd: Option<usize>, ev: Seq<SL>, q: Rho, lay: Layout, s0: MState, s: MState)
+    requires
+        ext(a0, a1), ext(a1, a2), ext(a0, a2), ms_in(a0.ns@, stk, m0), a1.has(x), ad_in(a1.ns@, rd), op == rop(left), !(count is Cl), !(w is W16),
+        shift_count(w, count_val(next_of(s, l), count)) == t, fl == (SFl { cf: None, zf: m0.fl.zf, sf: m0.fl.sf, of: None, lt: None }),
+        q.gs == gs, facts_ok(a0.ns@, q, fs), pre(a0.ns@, q, lay, s0, m0, stk, s),
+        finished(gs, fs, a0.ns@, m0, a2.ns@, a.ns@, m, stk, Instr::Sh { op, w, dst, count }, l, dst, w, v, fl, rd, None, None, ev, q, lay, s0, s),
+        forall|cnt: nat, cf: bool| val(a1.ns@, q, x) < wmod(w) && shift_count(w, cnt) == t ==> #[trigger] shift_val(op, w, val(a1.ns@, q, x), cnt, cf) == val(a2.ns@, q, v),
+        read_opnd(next_of(s, l), dst, w, next_of(s, l).rip) == Some((val(a1.ns@, q, x), rd_ev(a1.ns@, q, rd, wn(w)))), val(a1.ns@, q, x) < wmod(w),
+    ensures eff_at(a.ns@, m, Instr::Sh { op, w, dst, count }, l as nat, Go::On, None, ev, q, lay, s0, s),
+{
+    hide(op_val);
+    hide(mrel);
+    hide(facts_ok);
+    hide(read_opnd);
+    hide(write_opnd);
+    hide(shift_val);
+    hide(flags_shift);
+    hide(exec_instr);
+    hide(doit);
+    hide(sl_vals);
+    hide(rd_ev);
+    hide(eff_at);
+    lemma_ext(a1, a2);
+    let s1 = next_of(s, l);
+    let p = val(a1.ns@, q, x);
+    let rl = rd_ev(a2.ns@, q, rd, wn(w));
+    assert(rl == rd_ev(a1.ns@, q, rd, wn(w))) by {
+        reveal(rd_ev);
+        if let Some(ad) = rd { assert(a1.has(ad)); }
+    }
+    assert(read_opnd(s1, dst, w, s1.rip) == Some((p, rl)) && p < wmod(w));
+    let cnt = count_val(s1, count);
+    assert(shift_count(w, cnt) == t);
+    let z = shift_val(op, w, p, cnt, s1.flags.cf == Some(true));
+    assert(val(a2.ns@, q, v) == z);
+    let (s2, wl) = write_opnd(s1, dst, w, z, s1.rip)->Some_0;
+    let f = flags_shift(op, w, p, cnt, s1.flags);
+    lemma_rot_exec(lay.fs, op, w, dst, count, s1, p, rl, z, s2, wl);
+    assert(fl_ok(a0.ns@, q, m0.fl, s.flags)) by { reveal(mrel); }
+    lemma_fl_ext(a0, a2, q, m0.fl, s.flags);
+    assert(fl_ok(a2.ns@, q, fl, f));
+    assert(rl + rd_ev(a2.ns@, q, None, wn(w)) + wl =~= rl + wl) by { reveal(rd_ev); }
+}
+
 /// ROL and ROR: CF and OF become unknown, ZF and SF stay.
 #[verifier::spinoff_prover]
 pub fn sym_rot(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, op: Shift, w: Width, dst: Opnd, count: Count, l: u64)
@@ -364,32 +411,17 @@ pub fn sym_rot(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS
     let ghost a2 = *a;
     proof { lemma_ext(a1, a2); lemma_ext_trans(a0, a1, a2); }
     let fl = SFl { cf: None, zf: m.fl.zf, sf: m.fl.sf, of: None, lt: None };
-    let ev = finish(a, stk, m, dst, w, v, fl, rd, None, l, Ghost(a0), Ghost(i), Ghost(None))?;
+    let ev = finish(a, stk, gs, fs, m, dst, w, v, fl, rd, None, l, Ghost(a0), Ghost(i), Ghost(None))?;
     proof {
         assert forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == gs@ && facts_ok(a0.ns@, q, fs@)
             && #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s) implies eff_at(a.ns@, *m, i, l as nat, Go::On, None, ev@, q, lay, s0, s) by {
-            assert(finished(a0.ns@, m0, a2.ns@, a.ns@, *m, stk, i, l, dst, w, v, fl, rd, None, None, ev@, q, lay, s0, s));
+            assert(finished(gs@, fs@, a0.ns@, m0, a2.ns@, a.ns@, *m, stk, i, l, dst, w, v, fl, rd, None, None, ev@, q, lay, s0, s));
             let s1 = next_of(s, l);
             lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
             assert(rel(a0.ns@, q, lay, s0, m0, stk, s1));
-            let p = val(a1.ns@, q, x);
-            let rl = rd_ev(a2.ns@, q, rd, wn(w));
-            assert(rl == rd_ev(a1.ns@, q, rd, wn(w))) by {
-                reveal(rd_ev);
-                if let Some(ad) = rd { assert(a1.has(ad)); }
-            }
-            assert(read_opnd(s1, dst, w, s1.rip) == Some((p, rl)) && p < wmod(w));
-            let cnt = count_val(s1, count);
-            assert(shift_count(w, cnt) == t && op == rop(left));
-            let z = shift_val(op, w, p, cnt, s1.flags.cf == Some(true));
-            assert(val(a2.ns@, q, v) == z);
-            let (s2, wl) = write_opnd(s1, dst, w, z, s1.rip)->Some_0;
-            let f = flags_shift(op, w, p, cnt, s1.flags);
-            lemma_rot_exec(lay.fs, op, w, dst, count, s1, p, rl, z, s2, wl);
-            assert(fl_ok(a0.ns@, q, m0.fl, s.flags)) by { reveal(mrel); }
-            lemma_fl_ext(a0, a2, q, m0.fl, s.flags);
-            assert(fl_ok(a2.ns@, q, fl, f));
-            assert(rl + rd_ev(a2.ns@, q, None, wn(w)) + wl =~= rl + wl) by { reveal(rd_ev); }
+            assert(read_opnd(s1, dst, w, s1.rip) == Some((val(a1.ns@, q, x), rd_ev(a1.ns@, q, rd, wn(w)))));
+            assert(shift_count(w, count_val(s1, count)) == t && op == rop(left));
+            lemma_rot_state(gs@, fs@, a0, m0, a1, a2, *a, *m, stk, op, w, dst, count, l, x, v, t, left, fl, rd, ev@, q, lay, s0, s);
         }
     }
     Some((None, ev))

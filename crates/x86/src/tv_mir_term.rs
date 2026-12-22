@@ -258,10 +258,9 @@ fn e_drop(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &Arena, f: &SF, t:
 
 // ---- entry ----
 
-/// The entry frame of `i` on `args`, none of whose parameters is `&mut`.
-pub open spec fn entry_of(m: MirCrate, i: nat, a0: Arena, args: Seq<SV>, a1: Arena, f: SF) -> bool {
-    forall|q: Rho, sl: Seq<Val>| sl.len() == args.len() && (forall|k: int| 0 <= k < sl.len() ==> sl[k] is Unit) ==>
-        sframe(a1.ns@, q, f) == #[trigger] mir_entry(m, i, svals(a0.ns@, q, args), sl)
+/// The entry frame of `i` on `args`, the slots of its `&mut` parameters holding `sls`.
+pub open spec fn entry_of(m: MirCrate, i: nat, a: Arena, args: Seq<SV>, sls: Seq<SV>, f: SF) -> bool {
+    forall|q: Rho| #[trigger] sframe(a.ns@, q, f) == mir_entry(m, i, svals(a.ns@, q, args), svals(a.ns@, q, sls))
 }
 
 /// No parameter of `b` is `&mut`.
@@ -287,33 +286,35 @@ fn x_no_mut(m: &MirCrate, tb: &Tabs, b: &Body) -> (r: bool)
     true
 }
 
-/// The entry frame; the arena is not touched.
-pub fn e_entry(m: &MirCrate, tb: &Tabs, i: usize, a: &Arena, args: &Vec<SV>) -> (r: Option<(SF, usize)>)
-    requires tabs_ok(*m, *tb), a.wf(), svs_in(a.ns@, args@),
-    ensures r matches Some((f, _)) ==> sf_in(a.ns@, f) && entry_of(*m, i as nat, *a, args@, *a, f)
+/// The entry frame: a `&mut` parameter is the location of its slot.
+pub fn e_entry(m: &MirCrate, tb: &Tabs, i: usize, a: &Arena, args: &Vec<SV>, sls: Vec<SV>) -> (r: Option<SF>)
+    requires tabs_ok(*m, *tb), a.wf(), svs_in(a.ns@, args@), svs_in(a.ns@, sls@),
+    ensures r matches Some(f) ==> sf_in(a.ns@, f) && f.slots@ == sls@ && entry_of(*m, i as nat, *a, args@, sls@, f)
         && inst_body(*m, i as nat) is Some && args@.len() == inst_body(*m, i as nat)->Some_0.arg_count,
 {
     let b = match t_inst_body(m, tb, i) { Some(b) => b, None => return None };
     let n = b.locals.len();
-    if args.len() != b.arg_count || b.arg_count >= n || !x_no_mut(m, tb, b) { return None; }
+    if args.len() != b.arg_count || b.arg_count >= n { return None; }
     let mut locals: Vec<SV> = Vec::new();
     let mut k: usize = 0;
     while k < n
         invariant
             tabs_ok(*m, *tb), n == b.locals@.len(), args@.len() == b.arg_count, b.arg_count < n, k <= n, locals@.len() == k,
-            svs_in(a.ns@, args@), svs_in(a.ns@, locals@), no_mut(*m, *b),
+            svs_in(a.ns@, args@), svs_in(a.ns@, locals@),
             forall|q: Rho, j: int| 0 <= j < k ==> #[trigger] sval(a.ns@, q, locals@[j]) == entry_local(*m, *b, svals(a.ns@, q, args@), j),
         decreases n - k,
     {
         let ghost l0 = locals@;
         let v = if 1 <= k && k <= b.arg_count {
-            proof { assert(sv_in(a.ns@, args@[k - 1])); }
-            sv_clone(&args[k - 1])
+            if t_is_mut_ref(m, tb, b.locals[k].ty) { slot_loc(k - 1) } else {
+                proof { assert(sv_in(a.ns@, args@[k - 1])); }
+                sv_clone(&args[k - 1])
+            }
         } else {
             match e_ul_val(m, tb, b.locals[k].ty) { Ok(c) => SV::C(c), Err(_) => return None }
         };
         proof {
-            if 1 <= k <= b.arg_count {
+            if 1 <= k <= b.arg_count && !is_mut_ref(*m, b.locals@[k as int].ty) {
                 assert(sv_same(args@[k - 1], v));
                 assert(sv_in(a.ns@, args@[k - 1]));
             }
@@ -328,47 +329,51 @@ pub fn e_entry(m: &MirCrate, tb: &Tabs, i: usize, a: &Arena, args: &Vec<SV>) -> 
                 if j < k {
                     assert(locals@[j] == l0[j]);
                     assert(sval(a.ns@, q, l0[j]) == entry_local(*m, *b, svals(a.ns@, q, args@), j));
-                } else if 1 <= k <= b.arg_count {
+                } else if 1 <= k <= b.arg_count && !is_mut_ref(*m, b.locals@[k as int].ty) {
                     assert(sv_same(args@[k - 1], v));
-                    assert(!is_mut_ref(*m, b.locals@[k as int].ty));
                 }
             }
         }
         k += 1;
     }
-    let mut slots: Vec<SV> = Vec::new();
-    let mut j: usize = 0;
-    while j < args.len()
-        invariant
-            j <= args@.len(), slots@.len() == j, svs_in(a.ns@, slots@),
-            forall|q: Rho, x: int| 0 <= x < j ==> #[trigger] sval(a.ns@, q, slots@[x]) is Unit,
-        decreases args.len() - j,
-    {
-        let ghost s0 = slots@;
-        slots.push(SV::C(CVal::Unit));
-        proof {
-            assert forall|x: int| 0 <= x < slots@.len() implies sv_in(a.ns@, #[trigger] slots@[x]) by {
-                if x < j { assert(slots@[x] == s0[x]); assert(sv_in(a.ns@, s0[x])); }
-            }
-            assert forall|q: Rho, x: int| 0 <= x < j + 1 implies #[trigger] sval(a.ns@, q, slots@[x]) is Unit by {
-                if x < j { assert(slots@[x] == s0[x]); } else { lemma_cv(CVal::Unit); }
-            }
+    let f = SF { locals, slots: sls };
+    proof {
+        assert forall|q: Rho| #[trigger] sframe(a.ns@, q, f) == mir_entry(*m, i as nat, svals(a.ns@, q, args@), svals(a.ns@, q, sls@)) by {
+            assert(sframe(a.ns@, q, f).locals =~= mir_entry(*m, i as nat, svals(a.ns@, q, args@), svals(a.ns@, q, sls@)).locals);
         }
+    }
+    Some(f)
+}
+
+/// The location of slot `j`.
+fn slot_loc(j: usize) -> (r: SV)
+    ensures
+        forall|ns: Seq<Node>, q: Rho| #[trigger] sval(ns, q, r) == Val::Mut(ctcore::sem::Loc { root: ctcore::sem::Root::Slot(j as nat), path: seq![] }),
+        forall|ns: Seq<Node>| #[trigger] sv_in(ns, r),
+{
+    let l = ctmir::interp_val::CLoc { root: ctmir::interp_val::CRoot::Slot(j), path: Vec::new() };
+    proof { lemma_cv(CVal::Mut(l)); assert(ctmir::interp_val::pes(l.path@) =~= Seq::empty()); }
+    SV::C(CVal::Mut(l))
+}
+
+/// The slots of a call without `&mut` parameters.
+pub fn units(n: usize) -> (r: Vec<SV>)
+    ensures r@.len() == n, forall|ns: Seq<Node>| #[trigger] svs_in(ns, r@), forall|ns: Seq<Node>, q: Rho| #[trigger] svals(ns, q, r@) == Seq::new(n as nat, |k: int| Val::Unit),
+{
+    let mut r: Vec<SV> = Vec::new();
+    let mut j: usize = 0;
+    while j < n
+        invariant j <= n, r@.len() == j, forall|x: int| 0 <= x < j ==> #[trigger] r@[x] == SV::C(CVal::Unit),
+        decreases n - j,
+    {
+        r.push(SV::C(CVal::Unit));
         j += 1;
     }
-    let f = SF { locals, slots };
     proof {
-        assert forall|q: Rho, sl: Seq<Val>| sl.len() == args@.len() && (forall|x: int| 0 <= x < sl.len() ==> sl[x] is Unit) implies
-            sframe(a.ns@, q, f) == #[trigger] mir_entry(*m, i as nat, svals(a.ns@, q, args@), sl) by {
-            let e = mir_entry(*m, i as nat, svals(a.ns@, q, args@), sl);
-            assert(sframe(a.ns@, q, f).locals =~= e.locals);
-            assert forall|x: int| 0 <= x < sl.len() implies sframe(a.ns@, q, f).slots[x] == sl[x] by {
-                assert(sval(a.ns@, q, f.slots@[x]) is Unit);
-            }
-            assert(sframe(a.ns@, q, f).slots =~= e.slots);
-        }
+        lemma_cv(CVal::Unit);
+        assert forall|ns: Seq<Node>, q: Rho| #[trigger] svals(ns, q, r@) == Seq::new(n as nat, |k: int| Val::Unit) by { assert(svals(ns, q, r@) =~= Seq::new(n as nat, |k: int| Val::Unit)); }
     }
-    Some((f, b.arg_count))
+    r
 }
 
 // ---- calls ----
@@ -501,7 +506,9 @@ fn e_body(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &Arena, f: &SF, t:
     hide(sevs);
     let marked = !matches!(x_key_mark(&m.insts[j]), ctcore::syntax::Mark::Plain);
     if marked { return None; }
-    let (cf, _) = match e_entry(m, tb, j, a, &vs) { Some(x) => x, None => return None };
+    let us = units(vs.len());
+    let ghost u = us@;
+    let cf = match e_entry(m, tb, j, a, &vs, us) { Some(x) => x, None => return None };
     let cb = match t_inst_body(m, tb, j) { Some(b) => b, None => return None };
     if cb.arg_count >= cb.locals.len() || !x_no_mut(m, tb, cb) { return None; }
     let st = ST::Call { j, cf, to };
@@ -514,7 +521,7 @@ fn e_body(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &Arena, f: &SF, t:
             assert(eval_ops(*m, sframe(a0.ns@, q, *f), args@, args@.len()) matches Some((w, e, k))
                 ==> e == Seq::<Event>::empty() && w == svals(a.ns@, q, vs@));
             assert forall|sl: Seq<Val>| sl.len() == svals(a.ns@, q, vs@).len() && (forall|k: int| 0 <= k < sl.len() ==> sl[k] is Unit)
-                implies sframe(a.ns@, q, cf) == #[trigger] mir_entry(*m, j as nat, svals(a.ns@, q, vs@), sl) by {}
+                implies sframe(a.ns@, q, cf) == #[trigger] mir_entry(*m, j as nat, svals(a.ns@, q, vs@), sl) by { assert(sl =~= svals(a.ns@, q, u)); }
             lemma_sevs_ext(a0, *a, q, es@);
             lemma_body_term(*m, *pol, *b, *t, *func, args@, *dest, to, j, *gargs, svals(a.ns@, q, vs@), cf, a0.ns@, a.ns@, *f, es@, q, fuel);
         }
