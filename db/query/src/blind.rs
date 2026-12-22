@@ -239,6 +239,94 @@ proof fn lemma_blind_sel(q: SSelect, args: SArgs, a: SDb, b: SDb)
     }
 }
 
+proof fn lemma_blind_parts(ps: Seq<SArm>, args: SArgs, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+    ensures
+        bind_parts(ps, args, a) == bind_parts(ps, args, b),
+    decreases args.subs, 2 + ps.len(),
+{
+    hide(bind_sel);
+    if ps.len() > 0 {
+        lemma_parts_last(ps, args, a);
+        lemma_parts_last(ps, args, b);
+        lemma_blind_sel(ps[0].q, args, a, b);
+        lemma_blind_sel(ps.last().q, args, a, b);
+        if ps.len() > 1 {
+            lemma_blind_parts(ps.drop_last(), args, a, b);
+        }
+    }
+}
+
+proof fn lemma_blind_comp(c: SComp, args: SArgs, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+    ensures
+        bind_comp(c, args, a) == bind_comp(c, args, b),
+    decreases args.subs, 4 + c.arms.len(),
+{
+    hide(bind_sel);
+    hide(bind_parts);
+    hide(bind_comp);
+    hide(bind_ending);
+    hide(parts);
+    hide(comp_rows);
+    hide(comp_cost);
+    hide(comp_reads);
+    hide(parts_reads);
+    if c.arms.len() == 0 {
+        lemma_one_comp(c, None, args, a);
+        lemma_one_comp(c, None, args, b);
+        lemma_blind_sel(c.q, args, a, b);
+    } else {
+        lemma_union_bind(c, args, a);
+        lemma_union_bind(c, args, b);
+        assert(parts(c).len() == c.arms.len() + 1) by {
+            reveal(parts);
+        }
+        lemma_blind_parts(parts(c), args, a, b);
+    }
+}
+
+proof fn lemma_blind_united(ps: Seq<SArm>, args: SArgs, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+    ensures
+        united(ps, args, a) == united(ps, args, b),
+    decreases args.subs, 4nat, ps.len(),
+{
+    hide(select_rows);
+    if ps.len() > 0 {
+        lemma_united_last(ps, args, a);
+        lemma_united_last(ps, args, b);
+        lemma_blind_united(ps.drop_last(), args, a, b);
+        lemma_blind_select(ps.last().q, None, args, a, b);
+    }
+}
+
+proof fn lemma_blind_comp_rows(c: SComp, u: Option<Use>, args: SArgs, a: SDb, b: SDb)
+    requires
+        alike(a, b),
+    ensures
+        comp_rows(c, u, args, a) == comp_rows(c, u, args, b),
+    decreases args.subs, 5nat, 0nat,
+{
+    hide(select_rows);
+    hide(bind_comp);
+    hide(united);
+    hide(comp_rows);
+    if c.arms.len() == 0 {
+        lemma_one_comp(c, u, args, a);
+        lemma_one_comp(c, u, args, b);
+        lemma_blind_select(c.q, u, args, a, b);
+    } else {
+        lemma_union(c, u, args, a);
+        lemma_union(c, u, args, b);
+        lemma_blind_comp(c, args, a, b);
+        lemma_blind_united(parts(c), args, a, b);
+    }
+}
+
 proof fn lemma_blind_hidden(subs: Seq<SSub>, params: Seq<SVal>, outer: Seq<SLevel>, n: nat, a: SDb, b: SDb)
     requires
         alike(a, b),
@@ -248,7 +336,7 @@ proof fn lemma_blind_hidden(subs: Seq<SSub>, params: Seq<SVal>, outer: Seq<SLeve
 {
     hide(hidden_cols);
     hide(hidden_col);
-    hide(bind_sel);
+    hide(bind_comp);
     if subs.len() > 0 {
         lemma_hidden_last(subs, params, outer, n, a);
         lemma_hidden_last(subs, params, outer, n, b);
@@ -258,7 +346,7 @@ proof fn lemma_blind_hidden(subs: Seq<SSub>, params: Seq<SVal>, outer: Seq<SLeve
         }
         lemma_blind_hidden(subs.drop_last(), params, outer, n, a, b);
         if let SSub::Each { of, q, subs: own } = subs.last() {
-            lemma_blind_sel(q, SArgs { params, subs: own, outer }, a, b);
+            lemma_blind_comp(q, SArgs { params, subs: own, outer }, a, b);
         }
     } else {
         reveal(hidden_cols);
@@ -323,11 +411,11 @@ proof fn lemma_blind_vals(subs: Seq<SSub>, params: Seq<SVal>, outer: Seq<SLevel>
 {
     hide(sub_vals);
     hide(one_val);
-    hide(select_cost);
+    hide(comp_cost);
     hide(val_cost);
     hide(vals_cost);
     hide(sub_val);
-    hide(select_rows);
+    hide(comp_rows);
     if subs.len() > 0 {
         lemma_vals_last(subs, params, outer, a);
         lemma_vals_last(subs, params, outer, b);
@@ -335,7 +423,7 @@ proof fn lemma_blind_vals(subs: Seq<SSub>, params: Seq<SVal>, outer: Seq<SLevel>
         lemma_sub_val(subs.last(), params, outer, b);
         lemma_blind_vals(subs.drop_last(), params, outer, a, b);
         if let SSub::Each { of, q, subs: own } = subs.last() {
-            lemma_blind_select(q, Some(of), SArgs { params, subs: own, outer }, a, b);
+            lemma_blind_comp_rows(q, Some(of), SArgs { params, subs: own, outer }, a, b);
         }
     } else {
         reveal(sub_vals);
@@ -349,13 +437,13 @@ proof fn lemma_blind_sub(s: SSubQ, params: Seq<SVal>, a: SDb, b: SDb)
         known_sub(s, params, a) == known_sub(s, params, b),
     decreases s,
 {
-    hide(bind_sel);
-    hide(select_rows);
+    hide(bind_comp);
+    hide(comp_rows);
     hide(first_vals);
     lemma_blind_subs(s.subs, params, a, b);
     if let Ok(own) = known_subs(s.subs, params, a) {
-        lemma_blind_sel(s.q, top_args(params, own), a, b);
-        lemma_blind_select(s.q, Some(s.of), top_args(params, own), a, b);
+        lemma_blind_comp(s.q, top_args(params, own), a, b);
+        lemma_blind_comp_rows(s.q, Some(s.of), top_args(params, own), a, b);
     }
 }
 
@@ -392,17 +480,17 @@ pub proof fn lemma_indexes_do_not_show(q: SStmt, params: Seq<SVal>, a: SDb, b: S
     }
 }
 
-proof fn lemma_blind_plan_select(s: SSchema, t: SSchema, name: Name, cols: Seq<Name>, q: SSelect, args: SArgs, a: SDb, b: SDb)
+proof fn lemma_blind_plan_select(s: SSchema, t: SSchema, name: Name, cols: Seq<Name>, q: SComp, args: SArgs, a: SDb, b: SDb)
     requires
         alike(a, b),
         s.cols == t.cols,
     ensures
         plan_select(s, name, cols, q, args, a) == plan_select(t, name, cols, q, args, b),
 {
-    hide(select_rows);
-    hide(bind_sel);
-    lemma_blind_sel(q, args, a, b);
-    lemma_blind_select(q, None, args, a, b);
+    hide(comp_rows);
+    hide(bind_comp);
+    lemma_blind_comp(q, args, a, b);
+    lemma_blind_comp_rows(q, None, args, a, b);
 }
 
 proof fn lemma_blind_unique_cols(a: SSchema, b: SSchema, cs: Seq<usize>)
@@ -543,7 +631,7 @@ proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
 {
     hide(sem_one);
     hide(bind_cond);
-    hide(select_rows);
+    hide(comp_rows);
     hide(make_schema);
     hide(plan_insert);
     hide(plan_select);
@@ -594,7 +682,7 @@ proof fn lemma_blind_one(q: SStmt, args: SArgs, a: SDb, b: SDb)
         SStmt::Select(s) => {
             lemma_sem_select(s, args, a);
             lemma_sem_select(s, args, b);
-            lemma_blind_select(s, None, args, a, b);
+            lemma_blind_comp_rows(s, None, args, a, b);
         },
         SStmt::Update { table, sets, wher } => {
             lemma_sem_update(table, sets, wher, args, a);

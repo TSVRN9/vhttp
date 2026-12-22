@@ -8,10 +8,10 @@ verus! {
 /// Keywords and punctuation.
 #[derive(PartialEq, Eq, Structural, Clone, Copy)]
 pub enum K {
-    Alter, AddColumn, Column,
+    All, Alter, AddColumn, Column,
     And, As, Asc, Begin, Between, Boolean, By, Case, Commit, Count, Create, Cross, Default, Delete, Desc, Distinct, Drop, Else, End, Exists, False, From, Group, Having,
     In, Index, Inner, Insert, Integer, Into, Is, Join, Key, Left, Like, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Outer, Primary, Rollback,
-    Select, Set, Sum, Table, Text, Then, True, Unique, Update, Values, When, Where,
+    Select, Set, Sum, Table, Text, Then, True, Union, Unique, Update, Values, When, Where,
     LParen, RParen, Comma, Dot, Semi, Star, Plus, Minus, Slash, Percent, Eq, Ne, Lt, Le, Gt, Ge,
 }
 
@@ -324,17 +324,43 @@ pub struct SSelect {
     pub limit: Option<SLimitC>,
 }
 
+/// `q UNION [ALL]`, before another SELECT.
+pub struct Arm {
+    pub q: Select,
+    pub all: bool,
+}
+
+/// One SELECT, or several joined by UNION: `arms` and then `q`. Then `order` and `limit` are of the whole, and `q` has none.
+pub struct Comp {
+    pub arms: Vec<Arm>,
+    pub q: Select,
+    pub order: Vec<OrderItem>,
+    pub limit: Option<LimitC>,
+}
+
+pub ghost struct SArm {
+    pub q: SSelect,
+    pub all: bool,
+}
+
+pub ghost struct SComp {
+    pub arms: Seq<SArm>,
+    pub q: SSelect,
+    pub order: Seq<SOrderItem>,
+    pub limit: Option<SLimitC>,
+}
+
 /// `(SELECT ..)` in an expression.
 pub struct SubQ {
     pub of: Use,
-    pub q: Select,
+    pub q: Comp,
     /// Those in it.
     pub subs: Vec<SubQ>,
 }
 
 pub ghost struct SSubQ {
     pub of: Use,
-    pub q: SSelect,
+    pub q: SComp,
     pub subs: Seq<SSubQ>,
 }
 
@@ -371,10 +397,10 @@ pub enum Stmt {
     /// `word`: whether COLUMN is written.
     AddColumn { table: Vec<u8>, word: bool, col: ColDef },
     Insert { table: Vec<u8>, cols: Vec<Vec<u8>>, rows: Vec<Vec<PExpr>> },
-    InsertSelect { table: Vec<u8>, cols: Vec<Vec<u8>>, q: Select },
+    InsertSelect { table: Vec<u8>, cols: Vec<Vec<u8>>, q: Comp },
     /// `src` is one of the two before.
     Upsert { src: Box<Stmt>, on: OnConflict },
-    Select(Select),
+    Select(Comp),
     Update { table: Vec<u8>, sets: Vec<SetItem>, wher: Option<PExpr> },
     Delete { table: Vec<u8>, wher: Option<PExpr> },
     Begin,
@@ -392,9 +418,9 @@ pub enum SStmt {
     DropIndex { name: Name, table: Name },
     AddColumn { table: Name, word: bool, col: SColDef },
     Insert { table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>> },
-    InsertSelect { table: Name, cols: Seq<Name>, q: SSelect },
+    InsertSelect { table: Name, cols: Seq<Name>, q: SComp },
     Upsert { src: Box<SStmt>, on: SOn },
-    Select(SSelect),
+    Select(SComp),
     Update { table: Name, sets: Seq<SSetItem>, wher: Option<SExpr> },
     Delete { table: Name, wher: Option<SExpr> },
     Begin,
@@ -544,6 +570,30 @@ impl View for Select {
             wher: oev(self.wher),
             group: self.group@.map_values(|x: ColRef| x@),
             having: oev(self.having),
+            order: self.order@.map_values(|x: OrderItem| x@),
+            limit: match self.limit {
+                Some(t) => Some(t@),
+                None => None,
+            },
+        }
+    }
+}
+
+impl View for Arm {
+    type V = SArm;
+
+    open spec fn view(&self) -> SArm {
+        SArm { q: self.q@, all: self.all }
+    }
+}
+
+impl View for Comp {
+    type V = SComp;
+
+    open spec fn view(&self) -> SComp {
+        SComp {
+            arms: self.arms@.map_values(|x: Arm| x@),
+            q: self.q@,
             order: self.order@.map_values(|x: OrderItem| x@),
             limit: match self.limit {
                 Some(t) => Some(t@),

@@ -8,8 +8,8 @@ What `db/query` still needs before an ordinary application can use it, in the or
 | 1 | subqueries as values, in IN and in EXISTS | done |
 | 2 | correlated subqueries: a subquery that does not bind alone waits, and the query around it runs it once per row, into a hidden column | done but for IN, ON, GROUP BY rows, UPDATE, DELETE |
 | 3 | `INSERT .. SELECT`; `ON CONFLICT DO NOTHING` and `DO UPDATE` | done |
-| 4 | `UNION`, `UNION ALL` | next |
-| 5 | `SUM(DISTINCT)`, exact `AVG` | |
+| 4 | `UNION`, `UNION ALL` | done, but for correlated subqueries inside its SELECTs |
+| 5 | `SUM(DISTINCT)`, exact `AVG` | next |
 | 6 | `RIGHT` and `FULL JOIN` | |
 | 7 | `ALTER TABLE .. RENAME`, `DROP COLUMN` | |
 | 8 | `CHECK`, foreign keys: the schema's format gets a version for them | |

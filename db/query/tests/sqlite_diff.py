@@ -71,6 +71,8 @@ def per_row():
 
 
 def many(depth, text=False):
+    if not text and rnd.random() < 0.15:
+        return f"({union(False, True)})"
     f, ints, texts = source(depth)
     while text and not texts:
         f, ints, texts = source(depth)
@@ -155,9 +157,36 @@ def value():
     return rnd.choice(["NULL"] + [str(i) for i in range(-2, 7)])
 
 
+def union(texts=True, few=False):
+    """SELECTs joined by UNION and UNION ALL, of an INT and perhaps a TEXT column."""
+    parts = []
+    for _ in range(2 if few else rnd.randrange(2, 5)):
+        f, ints, txt = source(1)
+        k = rnd.randrange(6)
+        c = [rnd.choice(["c", "c", f"'{text()}'"]) if txt else rnd.choice(["NULL", f"'{text()}'"])] if texts else []
+        if k == 0:
+            e, f = ["COUNT(*)"] + [f"MAX({x})" for x in c], f
+        elif k == 1:
+            e, f = ["NULL"] + c, f
+        elif k == 2:
+            e, f = [num(["1", "2"], 1)] + ([f"'{text()}'"] if texts else []), ""
+        else:
+            e = [num(ints, 1)] + c
+        parts.append("SELECT " + rnd.choice(["", "", "", "DISTINCT "]) + ", ".join(e) + (" " + f if f else ""))
+    return parts[0] + "".join(rnd.choice([" UNION ", " UNION ", " UNION ALL "]) + p for p in parts[1:])
+
+
 def select():
     if rnd.random() < 0.12:
         return per_row()
+    if rnd.random() < 0.12:
+        two = rnd.random() < 0.7
+        u = union(two)
+        if rnd.random() < 0.3:
+            return u, False
+        d = [i + rnd.choice(["", " ASC", " DESC"]) for i in (["1", "2"] if two else ["1"])]
+        u += " ORDER BY " + ", ".join(rnd.sample(d, len(d)))
+        return u + (f" LIMIT {rnd.randrange(6)}" + rnd.choice(["", f" OFFSET {rnd.randrange(4)}"]) if rnd.random() < 0.5 else ""), True
     k = rnd.randrange(8)
     lim = f" LIMIT {rnd.randrange(5)}" + (f" OFFSET {rnd.randrange(4)}" if rnd.random() < 0.5 else "")
     if k == 0:  # ordered by the whole key, so that the order is fixed
@@ -241,6 +270,8 @@ def change():
         n = [c for c in COLS[s] if c != "c"]
         e = [num(n, 1), num(n, 1), "'" + text() + "'" if s == "u" else "c"]
         w = where(n, [] if s == "u" else ["c"])
+        if rnd.random() < 0.2:
+            return f"INSERT INTO t (a, c) {union(True, True)} ORDER BY 1, 2 LIMIT {rnd.randrange(1, 4)}"
         if rnd.random() < 0.5:
             return f"INSERT INTO t (c, a, b) SELECT {e[2]}, {e[0]}, {e[1]} FROM {s}{w}"
         g = rnd.random() < 0.3

@@ -182,15 +182,15 @@ pub open spec fn insert_cost(sc: SSchema, n: nat) -> Cost {
 }
 
 /// The query of INSERT .. SELECT; one that does not fit is only bound.
-pub open spec fn source_cost(sc: SSchema, name: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb) -> Cost {
+pub open spec fn source_cost(sc: SSchema, name: Name, cols: Seq<Name>, q: SComp, args: SArgs, db: SDb) -> Cost {
     match check_source(sc, name, cols, q, args, db) {
-        Err(_) => after(bind_reads(q, args.subs), free_of_charge()),
-        Ok(_) => select_cost(q, None, args, db),
+        Err(_) => after(comp_reads(q, args.subs), free_of_charge()),
+        Ok(_) => comp_cost(q, None, args, db),
     }
 }
 
 /// INSERT .. SELECT: the query, and then its rows are put in, which stay in memory until then.
-pub open spec fn insert_select_cost(sc: SSchema, name: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb) -> Cost {
+pub open spec fn insert_select_cost(sc: SSchema, name: Name, cols: Seq<Name>, q: SComp, args: SArgs, db: SDb) -> Cost {
     let c = source_cost(sc, name, cols, q, args, db);
     match plan_select(sc, name, cols, q, args, db) {
         Err(_) => c,
@@ -390,7 +390,7 @@ pub open spec fn cost_one(s: SStmt, args: SArgs, db: SDb) -> Cost {
         ),
         SStmt::InsertSelect { table, cols, q } => on_table(db, table, |t: STable| insert_select_cost(t.schema, table, cols, q, args, db)),
         SStmt::Upsert { src, on } => on_table(db, into_table(*src), |t: STable| upsert_cost(*src, on, args, db)),
-        SStmt::Select(q) => select_cost(q, None, args, db),
+        SStmt::Select(q) => comp_cost(q, None, args, db),
         SStmt::Update { table, sets, wher } => on_table(
             db,
             table,
@@ -473,7 +473,7 @@ pub proof fn lemma_cost_insert(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr
     reveal(cost_one);
 }
 
-pub proof fn lemma_cost_insert_select(table: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb)
+pub proof fn lemma_cost_insert_select(table: Name, cols: Seq<Name>, q: SComp, args: SArgs, db: SDb)
     ensures
         cost_one(SStmt::InsertSelect { table, cols, q }, args, db) == after(
             1,
@@ -481,7 +481,7 @@ pub proof fn lemma_cost_insert_select(table: Name, cols: Seq<Name>, q: SSelect, 
         ),
 {
     hide(insert_select_cost);
-    hide(select_cost);
+    hide(comp_cost);
     reveal(cost_one);
 }
 
@@ -493,15 +493,15 @@ pub proof fn lemma_cost_upsert(src: SStmt, on: SOn, args: SArgs, db: SDb)
         ),
 {
     hide(upsert_cost);
-    hide(select_cost);
+    hide(comp_cost);
     reveal(cost_one);
 }
 
-pub proof fn lemma_cost_select(q: SSelect, args: SArgs, db: SDb)
+pub proof fn lemma_cost_select(q: SComp, args: SArgs, db: SDb)
     ensures
-        cost_one(SStmt::Select(q), args, db) == select_cost(q, None, args, db),
+        cost_one(SStmt::Select(q), args, db) == comp_cost(q, None, args, db),
 {
-    hide(select_cost);
+    hide(comp_cost);
     reveal(cost_one);
 }
 

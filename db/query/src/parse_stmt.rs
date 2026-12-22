@@ -1377,9 +1377,10 @@ pub open spec fn cl(t: STok) -> int {
         Tok::K(K::Having) => 5,
         Tok::K(K::Order) => 6,
         Tok::K(K::Limit) => 7,
-        // of ON CONFLICT
-        Tok::K(K::On) => 8,
-        Tok::K(K::Semi) => 9,
+        // of UNION and ON CONFLICT
+        Tok::K(K::Union) => 8,
+        Tok::K(K::On) => 9,
+        Tok::K(K::Semi) => 10,
         _ => 0,
     }
 }
@@ -1915,10 +1916,237 @@ pub open spec fn p_values(table: Name, cols: Seq<Name>, s: Seq<STok>) -> Option<
     }
 }
 
+// ---- UNION ----
+
+/// The SELECTs from `s` on, `arms` being those before.
+pub open spec fn p_comp(arms: Seq<SArm>, s: Seq<STok>) -> Option<(SComp, Seq<STok>)>
+    decreases s.len(),
+{
+    match p_select(s) {
+        None => None,
+        Some((q, r)) => if starts(r, K::Union) && r.len() <= s.len() {
+            if bare(q) {
+                let all = starts(r.skip(1), K::All);
+                p_comp(arms.push(SArm { q, all }), r.skip(if all { 2 } else { 1 }))
+            } else {
+                None
+            }
+        } else if arms.len() == 0 {
+            Some((SComp { arms, q, order: Seq::empty(), limit: None }, r))
+        } else {
+            Some((SComp { arms, q: SSelect { order: Seq::empty(), limit: None, ..q }, order: q.order, limit: q.limit }, r))
+        },
+    }
+}
+
+spec fn arms_ok(arms: Seq<SArm>) -> bool {
+    forall|i: int| 0 <= i < arms.len() ==> wf_select((#[trigger] arms[i]).q) && bare(arms[i].q)
+}
+
+proof fn lemma_y_cat_push<V>(s: Seq<V>, x: V, f: spec_fn(V) -> Seq<STok>)
+    ensures
+        y_cat(s.push(x), f) == y_cat(s, f) + f(x),
+    decreases s.len(),
+{
+    let t = s.push(x);
+    if s.len() == 0 {
+        assert(t.skip(1) =~= Seq::empty());
+        reveal_with_fuel(y_cat, 2);
+        assert(f(x) + Seq::<STok>::empty() =~= Seq::<STok>::empty() + f(x));
+    } else {
+        assert(t[0] == s[0]);
+        assert(t.skip(1) =~= s.skip(1).push(x));
+        lemma_y_cat_push(s.skip(1), x, f);
+        lemma_assoc(f(s[0]), y_cat(s.skip(1), f), f(x));
+    }
+}
+
+/// The text before `r` with one arm more.
+proof fn lemma_arm_text(arms: Seq<SArm>, a: SArm, z: Seq<STok>)
+    ensures
+        y_cat(arms.push(a), |a: SArm| y_arm(a)) + z == y_cat(arms, |a: SArm| y_arm(a)) + (y_select(a.q) + (seq![Tok::K(K::Union)] + if a.all {
+            seq![Tok::K(K::All)] + z
+        } else {
+            z
+        })),
+{
+    hide(y_select);
+    let f = |a: SArm| y_arm(a);
+    let u: Seq<STok> = if a.all {
+        seq![Tok::K(K::Union), Tok::K(K::All)]
+    } else {
+        k(K::Union)
+    };
+    lemma_y_cat_push(arms, a, f);
+    lemma_assoc(y_cat(arms, f), y_arm(a), z);
+    lemma_assoc(y_select(a.q), u, z);
+    if a.all {
+        assert(u + z =~= seq![Tok::K(K::Union)] + (seq![Tok::K(K::All)] + z));
+    }
+}
+
+proof fn lemma_comp_sound(arms: Seq<SArm>, s: Seq<STok>)
+    requires
+        arms_ok(arms),
+    ensures
+        p_comp(arms, s) matches Some((c, r)) ==> wf_comp(c) && y_cat(arms, |a: SArm| y_arm(a)) + s == y_comp(c) + r,
+    decreases s.len(),
+{
+    hide(p_select);
+    hide(y_select);
+    hide(wf_select);
+    let f = |a: SArm| y_arm(a);
+    lemma_select_sound(s);
+    if let Some((q, r)) = p_select(s) {
+        if starts(r, K::Union) && r.len() <= s.len() {
+            if bare(q) {
+                let all = starts(r.skip(1), K::All);
+                let a = SArm { q, all };
+                let z = r.skip(if all { 2 } else { 1 });
+                assert(r =~= seq![Tok::K(K::Union)] + if all { seq![Tok::K(K::All)] + z } else { z });
+                lemma_arm_text(arms, a, z);
+                lemma_comp_sound(arms.push(a), z);
+            }
+        } else {
+            let (c, _) = p_comp(arms, s)->0;
+            if arms.len() > 0 {
+                assert(last_text(c) == q);
+            }
+            lemma_assoc(y_cat(arms, f), y_select(q), r);
+        }
+    }
+}
+
+proof fn lemma_whole_sound(s: Seq<STok>)
+    ensures
+        p_comp(Seq::empty(), s) matches Some((c, r)) ==> wf_comp(c) && s == y_comp(c) + r,
+{
+    let e = y_cat(Seq::<SArm>::empty(), |a: SArm| y_arm(a));
+    lemma_comp_sound(Seq::empty(), s);
+    assert(e + s =~= s);
+}
+
+/// `c` from its `i`-th arm on.
+proof fn lemma_comp_from(c: SComp, i: int, z: Seq<STok>)
+    requires
+        wf_comp(c),
+        0 <= i <= c.arms.len(),
+        fol(z, 9),
+    ensures
+        p_comp(c.arms.take(i), y_cat(c.arms.skip(i), |a: SArm| y_arm(a)) + (y_select(last_text(c)) + z)) == Some((c, z)),
+        starts(y_cat(c.arms.skip(i), |a: SArm| y_arm(a)) + (y_select(last_text(c)) + z), K::Select),
+    decreases c.arms.len() - i,
+{
+    hide(p_select);
+    hide(y_select);
+    hide(wf_select);
+    let f = |a: SArm| y_arm(a);
+    let e = y_select(last_text(c)) + z;
+    let rest = c.arms.skip(i);
+    if i == c.arms.len() {
+        assert(rest =~= Seq::empty());
+        assert(c.arms.take(i) =~= c.arms);
+        assert(y_cat(rest, f) + e =~= e);
+        lemma_select_complete(last_text(c), z);
+        assert(c.q.order =~= Seq::empty() || c.arms.len() == 0);
+    } else {
+        let a = c.arms[i];
+        let w = y_cat(c.arms.skip(i + 1), f) + e;
+        assert(rest.skip(1) =~= c.arms.skip(i + 1));
+        assert(c.arms.take(i).push(a) =~= c.arms.take(i + 1));
+        lemma_comp_from(c, i + 1, z);
+        // the text of the arm, and then `w`
+        assert(Seq::<SArm>::empty().push(a) =~= seq![a]);
+        lemma_arm_text(Seq::empty(), a, w);
+        let u = seq![Tok::K(K::Union)] + if a.all { seq![Tok::K(K::All)] + w } else { w };
+        lemma_y_cat_push(Seq::empty(), a, f);
+        assert(y_cat(Seq::<SArm>::empty(), f) + y_arm(a) =~= y_arm(a));
+        assert(y_cat(Seq::<SArm>::empty(), f) + (y_select(a.q) + u) =~= y_select(a.q) + u);
+        lemma_assoc(y_arm(a), y_cat(c.arms.skip(i + 1), f), e);
+        assert(y_cat(rest, f) + e == y_select(a.q) + u);
+        lemma_select_complete(a.q, u);
+        assert(u.skip(1) =~= if a.all { seq![Tok::K(K::All)] + w } else { w });
+        assert(u.skip(if a.all { 2 } else { 1 }) =~= w);
+        assert(starts(w, K::Select));
+        assert(!a.all ==> u.skip(1)[0] == w[0]);
+    }
+}
+
+proof fn lemma_comp_complete(c: SComp, z: Seq<STok>)
+    requires
+        wf_comp(c),
+        fol(z, 9),
+    ensures
+        p_comp(Seq::empty(), y_comp(c) + z) == Some((c, z)),
+        starts(y_comp(c) + z, K::Select),
+{
+    hide(y_select);
+    hide(wf_select);
+    let f = |a: SArm| y_arm(a);
+    lemma_comp_from(c, 0, z);
+    assert(c.arms.take(0) =~= Seq::empty());
+    assert(c.arms.skip(0) =~= c.arms);
+    lemma_assoc(y_cat(c.arms, f), y_select(last_text(c)), z);
+}
+
+fn parse_comp(t: &Vec<Token>, i: usize) -> (r: Option<(Comp, usize)>)
+    requires
+        i <= t@.len(),
+    ensures
+        match r {
+            Some((v, j)) => i <= j <= t@.len() && p_comp(Seq::empty(), rest(t@, i as int)) == Some((v@, rest(t@, j as int))),
+            None => p_comp(Seq::empty(), rest(t@, i as int)) is None,
+        },
+{
+    hide(p_select);
+    let mut arms: Vec<Arm> = Vec::new();
+    let mut j = i;
+    let ghost want = p_comp(Seq::empty(), rest(t@, i as int));
+    let ghost f = |x: Arm| x@;
+    assert(arms@.map_values(f) =~= Seq::empty());
+    loop
+        invariant
+            i <= j <= t@.len(),
+            f == |x: Arm| x@,
+            want == p_comp(Seq::empty(), rest(t@, i as int)),
+            want == p_comp(arms@.map_values(f), rest(t@, j as int)),
+        decreases t@.len() - j,
+    {
+        let ghost s = rest(t@, j as int);
+        let (q, e) = match parse_select(t, j) {
+            None => return None,
+            Some(x) => x,
+        };
+        let ghost r = rest(t@, e as int);
+        let ghost was = arms@.map_values(f);
+        if !at(t, e, K::Union) {
+            let none: Vec<OrderItem> = Vec::new();
+            assert(none@.map_values(|x: OrderItem| x@) =~= Seq::empty());
+            let c = if arms.len() == 0 {
+                Comp { arms, q, order: none, limit: None }
+            } else {
+                let Select { distinct, items, from, joins, wher, group, having, order, limit } = q;
+                Comp { arms, q: Select { distinct, items, from, joins, wher, group, having, order: none, limit: None }, order, limit }
+            };
+            return Some((c, e));
+        }
+        if q.order.len() > 0 || q.limit.is_some() {
+            return None;
+        }
+        let all = at(t, e + 1, K::All);
+        assert(r.skip(1) =~= rest(t@, e + 1));
+        let a = Arm { q, all };
+        arms.push(a);
+        assert(arms@.map_values(f) =~= was.push(a@));
+        assert(all ==> r.skip(2) =~= rest(t@, e + 2));
+        j = if all { e + 2 } else { e + 1 };
+    }
+}
+
 /// From VALUES or SELECT on.
 pub open spec fn p_source(table: Name, cols: Seq<Name>, s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
     if starts(s, K::Select) {
-        match p_select(s) {
+        match p_comp(Seq::empty(), s) {
             Some((q, r)) => Some((SStmt::InsertSelect { table, cols, q }, r)),
             None => None,
         }
@@ -2034,7 +2262,7 @@ pub open spec fn p_stmt(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
             },
             Tok::K(K::Alter) => p_alter(s),
             Tok::K(K::Insert) => p_upsert(s),
-            Tok::K(K::Select) => match p_select(s) {
+            Tok::K(K::Select) => match p_comp(Seq::empty(), s) {
                 Some((q, r)) => Some((SStmt::Select(q), r)),
                 None => None,
             },
@@ -2174,10 +2402,10 @@ proof fn lemma_insert_text(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, 
     }
 }
 
-proof fn lemma_insert_select_text(table: Name, cols: Seq<Name>, q: SSelect, z: Seq<STok>)
+proof fn lemma_insert_select_text(table: Name, cols: Seq<Name>, q: SComp, z: Seq<STok>)
     ensures
         ({
-            let v = y_select(q) + z;
+            let v = y_comp(q) + z;
             y_stmt(SStmt::InsertSelect { table, cols, q }) + z == seq![Tok::K(K::Insert), Tok::K(K::Into), Tok::Id(table)] + if cols.len()
                 == 0 {
                 v
@@ -2186,10 +2414,10 @@ proof fn lemma_insert_select_text(table: Name, cols: Seq<Name>, q: SSelect, z: S
             }
         }),
 {
-    hide(y_select);
+    hide(y_comp);
     hide(y_names);
     let h: Seq<STok> = seq![Tok::K(K::Insert), Tok::K(K::Into), Tok::Id(table)];
-    let v = y_select(q);
+    let v = y_comp(q);
     let cs = if cols.len() == 0 {
         Seq::empty()
     } else {
@@ -2207,7 +2435,7 @@ spec fn source_text(table: Name, cols: Seq<Name>, s: Seq<STok>, q: SStmt, r: Seq
     &&& wf_stmt(q)
     &&& match q {
         SStmt::Insert { table: t, cols: c, rows } => t == table && c == cols && s == k(K::Values) + y_list(rows, |r: Seq<SExpr>| y_tuple(r)) + r,
-        SStmt::InsertSelect { table: t, cols: c, q } => t == table && c == cols && s == y_select(q) + r,
+        SStmt::InsertSelect { table: t, cols: c, q } => t == table && c == cols && s == y_comp(q) + r,
         _ => false,
     }
 }
@@ -2217,11 +2445,11 @@ proof fn lemma_source_sound(table: Name, cols: Seq<Name>, s: Seq<STok>)
         p_source(table, cols, s) matches Some((q, r)) ==> source_text(table, cols, s, q, r),
 {
     hide(p_values);
-    hide(p_select);
-    hide(y_select);
-    hide(wf_select);
+    hide(p_comp);
+    hide(y_comp);
+    hide(wf_comp);
     lemma_values_sound(table, cols, s);
-    lemma_select_sound(s);
+    lemma_whole_sound(s);
 }
 
 /// The text of the whole INSERT, from that of its source.
@@ -2237,7 +2465,7 @@ proof fn lemma_source_text(table: Name, cols: Seq<Name>, s: Seq<STok>, q: SStmt,
         },
 {
     hide(y_stmt);
-    hide(y_select);
+    hide(y_comp);
     hide(wf_stmt);
     match q {
         SStmt::Insert { table: _, cols: _, rows } => lemma_insert_text(table, cols, rows, r),
@@ -2247,23 +2475,23 @@ proof fn lemma_source_text(table: Name, cols: Seq<Name>, s: Seq<STok>, q: SStmt,
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_insert_select_complete(table: Name, cols: Seq<Name>, q: SSelect, z: Seq<STok>)
+proof fn lemma_insert_select_complete(table: Name, cols: Seq<Name>, q: SComp, z: Seq<STok>)
     requires
         wf_stmt(SStmt::InsertSelect { table, cols, q }),
-        fol(z, 8),
+        fol(z, 9),
     ensures
         p_insert(y_stmt(SStmt::InsertSelect { table, cols, q }) + z) == Some((SStmt::InsertSelect { table, cols, q }, z)),
 {
     hide(p_paren);
-    hide(p_select);
+    hide(p_comp);
     hide(p_values);
     hide(y_stmt);
-    hide(y_select);
-    hide(wf_select);
+    hide(y_comp);
+    hide(wf_comp);
     let s = y_stmt(SStmt::InsertSelect { table, cols, q }) + z;
-    let v = y_select(q) + z;
+    let v = y_comp(q) + z;
     lemma_insert_select_text(table, cols, q, z);
-    lemma_select_complete(q, z);
+    lemma_comp_complete(q, z);
     assert(s.skip(1)[0] == s[1]);
     if cols.len() == 0 {
         assert(s.skip(3) =~= v);
@@ -2304,7 +2532,7 @@ proof fn lemma_insert_sound(s: Seq<STok>)
 proof fn lemma_insert_complete(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, z: Seq<STok>)
     requires
         wf_stmt(SStmt::Insert { table, cols, rows }),
-        fol(z, 8),
+        fol(z, 9),
     ensures
         p_insert(y_stmt(SStmt::Insert { table, cols, rows }) + z) == Some((SStmt::Insert { table, cols, rows }, z)),
 {
@@ -2354,7 +2582,7 @@ proof fn lemma_do_sound(cols: Seq<Name>, s: Seq<STok>)
 proof fn lemma_do_complete(on: SOn, z: Seq<STok>)
     requires
         wf_on(on),
-        fol(z, 9),
+        fol(z, 10),
     ensures
         p_do(on.cols, seq![Tok::Id(w_do())] + y_act(on.act) + z) == Some((on, z)),
 {
@@ -2432,7 +2660,7 @@ proof fn lemma_on_sound(s: Seq<STok>)
 proof fn lemma_on_complete(on: SOn, z: Seq<STok>)
     requires
         wf_on(on),
-        fol(z, 9),
+        fol(z, 10),
     ensures
         p_on(y_on(on) + z) == Some((on, z)),
         starts(y_on(on) + z, K::On),
@@ -2480,14 +2708,14 @@ proof fn lemma_insert_kind(s: Seq<STok>)
         p_insert(s) matches Some((q, r)) ==> q is Insert || q is InsertSelect,
 {
     hide(p_paren);
-    hide(p_select);
+    hide(p_comp);
     hide(p_list);
 }
 
 proof fn lemma_upsert_complete(src: SStmt, on: SOn, z: Seq<STok>)
     requires
         wf_stmt(SStmt::Upsert { src: Box::new(src), on }),
-        fol(z, 9),
+        fol(z, 10),
     ensures
         p_upsert(y_stmt(SStmt::Upsert { src: Box::new(src), on }) + z) == Some((SStmt::Upsert { src: Box::new(src), on }, z)),
 {
@@ -2513,7 +2741,7 @@ proof fn lemma_plain_insert_complete(src: SStmt, r: Seq<STok>)
     requires
         wf_stmt(src),
         src is Insert || src is InsertSelect,
-        fol(r, 8),
+        fol(r, 9),
     ensures
         p_insert(y_stmt(src) + r) == Some((src, r)),
 {
@@ -2572,7 +2800,7 @@ proof fn lemma_update_text(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr>
 proof fn lemma_update_complete(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, z: Seq<STok>)
     requires
         wf_stmt(SStmt::Update { table, sets, wher }),
-        fol(z, 8),
+        fol(z, 9),
     ensures
         p_update(y_stmt(SStmt::Update { table, sets, wher }) + z) == Some((SStmt::Update { table, sets, wher }, z)),
 {
@@ -2593,9 +2821,9 @@ proof fn lemma_stmt_sound(s: Seq<STok>)
     hide(p_create);
     hide(p_upsert);
     hide(p_update);
-    hide(p_select);
-    hide(y_select);
-    hide(wf_select);
+    hide(p_comp);
+    hide(y_comp);
+    hide(wf_comp);
     if let Some((q, r)) = p_stmt(s) {
         match s[0] {
             Tok::K(K::Create) => if starts(s.skip(1), K::Index) || starts(s.skip(1), K::Unique) {
@@ -2606,7 +2834,7 @@ proof fn lemma_stmt_sound(s: Seq<STok>)
             Tok::K(K::Alter) => lemma_alter_sound(s),
             Tok::K(K::Insert) => lemma_upsert_sound(s),
             Tok::K(K::Update) => lemma_update_sound(s),
-            Tok::K(K::Select) => lemma_select_sound(s),
+            Tok::K(K::Select) => lemma_whole_sound(s),
             Tok::K(K::Drop) => {
                 assert(s.skip(1)[0] == s[1]);
                 if starts(s.skip(1), K::Index) {
@@ -2704,7 +2932,7 @@ proof fn lemma_coldef_first(c: SColDef)
 
 proof fn lemma_alter_complete(table: Name, word: bool, col: SColDef, z: Seq<STok>)
     requires
-        fol(z, 8),
+        fol(z, 9),
     ensures
         p_alter(y_stmt(SStmt::AddColumn { table, word, col }) + z) == Some((SStmt::AddColumn { table, word, col }, z)),
 {
@@ -2742,7 +2970,7 @@ proof fn lemma_drop_complete(name: Name, z: Seq<STok>)
 proof fn lemma_delete_complete(table: Name, wher: Option<SExpr>, z: Seq<STok>)
     requires
         wf_opt(wher),
-        fol(z, 8),
+        fol(z, 9),
     ensures
         p_delete(y_stmt(SStmt::Delete { table, wher }) + z) == Some((SStmt::Delete { table, wher }, z)),
 {
@@ -2756,7 +2984,7 @@ proof fn lemma_delete_complete(table: Name, wher: Option<SExpr>, z: Seq<STok>)
 proof fn lemma_stmt_complete(q: SStmt, z: Seq<STok>)
     requires
         wf_stmt(q),
-        fol(z, 9),
+        fol(z, 10),
     ensures
         p_stmt(y_stmt(q) + z) == Some((q, z)),
 {
@@ -2765,13 +2993,13 @@ proof fn lemma_stmt_complete(q: SStmt, z: Seq<STok>)
     hide(p_create);
     hide(p_insert);
     hide(p_update);
-    hide(p_select);
+    hide(p_comp);
     hide(p_delete);
     hide(p_drop);
     hide(p_create_index);
     hide(p_drop_index);
-    hide(wf_select);
-    hide(y_select);
+    hide(wf_comp);
+    hide(y_comp);
     let s = y_stmt(q) + z;
     match q {
         SStmt::Create { name, cols, cons } => {
@@ -2800,7 +3028,7 @@ proof fn lemma_stmt_complete(q: SStmt, z: Seq<STok>)
             lemma_upsert_complete(*src, on, z);
         },
         SStmt::Select(x) => {
-            lemma_select_complete(x, z);
+            lemma_comp_complete(x, z);
         },
         SStmt::Update { table, sets, wher } => {
             lemma_update_complete(table, sets, wher, z);
@@ -2964,7 +3192,7 @@ fn parse_source(table: Vec<u8>, cols: Vec<Vec<u8>>, t: &Vec<Token>, i: usize) ->
         },
 {
     if at(t, i, K::Select) {
-        match parse_select(t, i) {
+        match parse_comp(t, i) {
             Some((q, j)) => Some((Stmt::InsertSelect { table, cols, q }, j)),
             None => None,
         }
@@ -3207,7 +3435,7 @@ fn parse_stmt(t: &Vec<Token>) -> (r: Option<(Stmt, usize)>)
             },
             K::Alter => parse_alter(t, 0),
             K::Insert => parse_upsert(t, 0),
-            K::Select => match parse_select(t, 0) {
+            K::Select => match parse_comp(t, 0) {
                 Some((q, j)) => Some((Stmt::Select(q), j)),
                 None => None,
             },
@@ -3320,11 +3548,17 @@ pub open spec fn say_subs(bodies: Seq<SBody>, subs: Seq<SSubQ>) -> bool {
     subs.len() == bodies.len() && forall|i: int| 0 <= i < bodies.len() ==> says_sub(#[trigger] bodies[i], subs[i])
 }
 
+/// `s` is the text of the SELECT, or UNION, `c`.
+#[verifier::opaque]
+pub open spec fn says_select(s: Seq<STok>, c: SComp) -> bool {
+    says(s, SStmt::Select(c))
+}
+
 pub open spec fn says_sub(b: SBody, s: SSubQ) -> bool
     decreases b,
 {
     &&& s.of == b.of
-    &&& says(b.toks, SStmt::Select(s.q))
+    &&& says_select(b.toks, s.q)
     &&& s.subs.len() == b.subs.len()
     &&& forall|i: int| 0 <= i < b.subs.len() ==> says_sub(#[trigger] b.subs[i], s.subs[i])
 }
@@ -3338,6 +3572,7 @@ proof fn lemma_one_sub(b: SBody, p: SSubQ, q: SSubQ)
     decreases b,
 {
     hide(says);
+    reveal(says_select);
     lemma_unambiguous(b.toks, SStmt::Select(p.q), SStmt::Select(q.q));
     assert forall|i: int| 0 <= i < b.subs.len() implies p.subs[i] == q.subs[i] by {
         assert(says_sub(b.subs[i], p.subs[i]));
@@ -3382,6 +3617,7 @@ fn parse_sub(b: &Body) -> (r: Option<SubQ>)
 {
     hide(says);
     proof {
+        reveal(says_select);
         lemma_body(*b);
     }
     match parse_tokens(&b.toks) {

@@ -23,6 +23,7 @@ use crate::stage::*;
 use crate::store::*;
 #[cfg(verus_only)]
 use crate::sub::*;
+use crate::united::*;
 use crate::val::*;
 use crate::values::*;
 use vstd::prelude::*;
@@ -165,8 +166,8 @@ fn hidden_col_exec<M: OrderedMap>(m: &mut Meter<M>, s: &Sub, params: &Vec<Value>
 {
     hide(stores);
     hide(db_wf);
-    hide(bind_sel);
-    hide(bind_reads);
+    hide(bind_comp);
+    hide(comp_reads);
     hide(hidden_col);
     hide(own_reads);
     hide(outerv);
@@ -182,16 +183,17 @@ fn hidden_col_exec<M: OrderedMap>(m: &mut Meter<M>, s: &Sub, params: &Vec<Value>
             }
             let args = Args { params, subs, outer: Some(o) };
             assert(args@ == SArgs { params: vals(params@), subs: subsv(subs@), outer: outerv(Some(o)) });
-            let b = match bind_sel_exec(m, q, args, Ghost(db)) {
-                Ok(x) => x.b,
+            let x = match bind_comp_exec(m, q, args, Ghost(db)) {
+                Ok(x) => x,
                 Err(e) => return Err(e),
             };
+            let tys = x.tys_exec();
             if matches!(of, Use::Exists) {
                 Ok(Some((at, Some(Ty::Bool))))
-            } else if b.tys.len() != 1 {
+            } else if tys.len() != 1 {
                 Err(DbErr::Sql(SqlErr::WrongCount))
             } else {
-                Ok(Some((at, b.tys[0])))
+                Ok(Some((at, tys[0])))
             }
         },
     }
@@ -491,7 +493,7 @@ fn before_exec<'a>(b: Beginning<'a>, n: usize, Ghost(q): Ghost<SQuery>) -> (r: (
 
 /// `sub::after_widen`. The rows `src` go.
 #[verifier::spinoff_prover]
-fn widened_exec<M: OrderedMap>(m: &mut Meter<M>, src: Pile<Row>, first: &Stage, end: Ending, Ghost(q): Ghost<SQuery>) -> (r: Result<Pile<Row>, SqlErr>)
+pub fn widened_exec<M: OrderedMap>(m: &mut Meter<M>, src: Pile<Row>, first: &Stage, end: Ending, Ghost(q): Ghost<SQuery>) -> (r: Result<Pile<Row>, SqlErr>)
     requires
         first@ == first_stage(q),
         end.of(q),
@@ -987,8 +989,8 @@ fn val_exec<M: OrderedMap>(m: &mut Meter<M>, s: &Sub, params: &Vec<Value>, o: &O
 {
     hide(stores);
     hide(db_wf);
-    hide(select_rows);
-    hide(select_cost);
+    hide(comp_rows);
+    hide(comp_cost);
     hide(outerv);
     hide(one_val);
     hide(sub_val);
@@ -1005,7 +1007,7 @@ fn val_exec<M: OrderedMap>(m: &mut Meter<M>, s: &Sub, params: &Vec<Value>, o: &O
             }
             let args = Args { params, subs, outer: Some(o) };
             assert(args@ == SArgs { params: vals(params@), subs: subsv(subs@), outer: outerv(Some(o)) });
-            let g = match rows_exec(m, q, Some(*of), args, Ghost(db)) {
+            let g = match comp_rows_exec(m, q, Some(*of), args, Ghost(db)) {
                 Ok(x) => x,
                 Err(e) => return Err(e),
             };
@@ -1144,28 +1146,28 @@ fn ready_exec<'a, M: OrderedMap>(m: &mut Meter<M>, s: &'a SubQ, own: Vec<Sub<'a>
 {
     hide(stores);
     hide(db_wf);
-    hide(bind_sel);
-    hide(bind_reads);
+    hide(bind_comp);
+    hide(comp_reads);
     hide(each_rows);
     hide(each_cost);
     hide(run_query);
     hide(query_cost);
-    hide(select_rows);
-    hide(select_cost);
+    hide(comp_rows);
+    hide(comp_cost);
     hide(vals_held);
     hide(sub_held);
     let ghost w0 = m.work();
-    let ghost n = bind_reads(s.q@, subsv(own@));
+    let ghost n = comp_reads(s.q@, subsv(own@));
     proof {
         lemma_subq(*s);
     }
     let args = Args { params, subs: &own, outer: None };
     assert(args@ == top_args(vals(params@), subsv(own@)));
     proof {
-        lemma_select_rows(s.q@, Some(s.of), args@, db);
+        lemma_comp(s.q@, Some(s.of), args@, db);
     }
-    let g = match bind_sel_exec(m, &s.q, args, Ghost(db)) {
-        Ok(x) => bound_exec(m, x, Some(s.of), args, Ghost(s.q@), Ghost(w0), Ghost(db)),
+    let g = match bind_comp_exec(m, &s.q, args, Ghost(db)) {
+        Ok(x) => bound_comp_exec(m, x, &s.q, Some(s.of), args, Ghost(w0), Ghost(db)),
         Err(DbErr::Sql(SqlErr::NoSuchColumn)) => {
             let v = Sub::Each { of: s.of, q: &s.q, subs: own };
             proof {

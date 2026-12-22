@@ -1342,6 +1342,93 @@ impl<'a> View for Query<'a> {
     }
 }
 
+fn no_name() -> (r: Vec<u8>)
+    ensures
+        r@ == Seq::<u8>::empty(),
+{
+    let r: Vec<u8> = Vec::new();
+    assert(r@ =~= Seq::empty());
+    r
+}
+
+/// `sem::bind_ending`
+#[verifier::spinoff_prover]
+pub fn bind_ending_exec<'a>(order: &Vec<OrderItem>, limit: &Option<LimitC>, tys: Vec<OTy>, cols: Vec<Vec<u8>>, args: Args<'a>) -> (r: Result<Query<'a>, SqlErr>)
+    ensures
+        match r {
+            Ok(b) => bind_ending(orderv(order@), limitv(*limit), tys@, names(cols@), args@) == Ok::<SQuery, SqlErr>(b@) && b.desc@.len()
+                <= b.out@.len(),
+            Err(e) => bind_ending(orderv(order@), limitv(*limit), tys@, names(cols@), args@) == Err::<SQuery, SqlErr>(e),
+        },
+{
+    hide(bind_order);
+    let ghost want = result_scope(tys@, names(cols@));
+    let mut scope: Vec<ScopeCol> = Vec::with_capacity(tys.len());
+    let mut i = 0;
+    assert(scopev(scope@) =~= want.take(0));
+    while i < tys.len()
+        invariant
+            i <= tys@.len(),
+            want == result_scope(tys@, names(cols@)),
+            scopev(scope@) == want.take(i as int),
+        decreases tys@.len() - i,
+    {
+        let name = if i < cols.len() {
+            copy_bytes(cols[i].as_slice())
+        } else {
+            no_name()
+        };
+        assert(name@ =~= if i < names(cols@).len() { names(cols@)[i as int] } else { Seq::empty() });
+        let ty = match tys[i] {
+            Some(t) => t,
+            None => Ty::Int,
+        };
+        let c = ScopeCol { table: no_name(), name, ty, not_null: false, default: Val::Null };
+        assert(c.table@ =~= Seq::empty());
+        assert(c@ == want[i as int]);
+        let ghost was = scope@;
+        scope.push(c);
+        assert(scopev(scope@) =~= scopev(was).push(c@));
+        assert(want.take(i + 1) =~= want.take(i as int).push(want[i as int]));
+        i += 1;
+    }
+    assert(want.take(i as int) =~= want);
+    let cx = Env { scope: &scope, args, group: None, cols: None };
+    assert(cx@ == Cx { scope: want, args: args@, group: None, cols: Seq::empty() });
+    let none: Vec<Item> = Vec::new();
+    assert(itemsv(none@) =~= Seq::empty());
+    let mut aggs: Vec<Agg> = Vec::new();
+    assert(aggsv(aggs@) =~= Seq::empty());
+    let mut l = OutList { es: Vec::new(), tys: Vec::new(), names: Vec::new() };
+    assert(rvs(l.es@) =~= Seq::empty());
+    assert(names(l.names@) =~= Seq::empty());
+    assert(l.tys@ =~= Seq::empty());
+    bind_order_exec(order, &none, &cx, &mut l, &mut aggs)?;
+    star_exec(&scope, &mut l, Ghost(aggs@));
+    let win = bind_limit_exec(limit, args)?;
+    let desc = desc_exec(order);
+    let (tables, steps): (Vec<Vec<u8>>, Vec<Step>) = (Vec::new(), Vec::new());
+    assert(names(tables@) =~= Seq::empty());
+    assert(stepsv(steps@) =~= Seq::empty());
+    Ok(
+        Query {
+            tables,
+            base: 0,
+            on: RExpr::Lit(Val::Bool(true)),
+            steps,
+            pred: RExpr::Lit(Val::Bool(true)),
+            group: None,
+            having: RExpr::Lit(Val::Bool(true)),
+            out: l.es,
+            desc,
+            tys,
+            names: cols,
+            distinct: false,
+            win,
+        },
+    )
+}
+
 fn same_val(a: &Value, b: &Value) -> (r: bool)
     ensures
         r == (a@ == b@),

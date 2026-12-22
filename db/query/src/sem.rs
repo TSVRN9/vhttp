@@ -864,7 +864,7 @@ pub ghost enum SSub {
     /// It was run: the number of its columns, the type of the first, and the values of that, in order.
     Known { width: nat, ty: OTy, vals: Seq<SVal> },
     /// It names a column of a query around it, so it is run for each row of that; its own subqueries.
-    Each { of: Use, q: SSelect, subs: Seq<SSub> },
+    Each { of: Use, q: SComp, subs: Seq<SSub> },
 }
 
 /// A row of a query around this one, and what its columns are called.
@@ -1593,6 +1593,82 @@ pub open spec fn is_grouped(q: SSelect) -> bool {
     ||| exists|i: int| 0 <= i < q.order.len() && has_agg((#[trigger] q.order[i]).e)
 }
 
+/// The type of a column of a UNION, from two of its SELECTs: that of NULL alone fits any.
+pub open spec fn both_ty(a: OTy, b: OTy) -> OTy {
+    if a is None {
+        b
+    } else {
+        a
+    }
+}
+
+pub open spec fn same_tys(a: Seq<OTy>, b: Seq<OTy>) -> bool {
+    forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]) is None || b[i] is None || a[i] == b[i]
+}
+
+/// The rows of a UNION as a table to ORDER BY: its columns are called as in the first SELECT.
+pub open spec fn result_scope(tys: Seq<OTy>, names: Seq<Name>) -> Scope {
+    Seq::new(
+        tys.len(),
+        |i: int|
+            SScopeCol {
+                table: Seq::empty(),
+                col: SCol {
+                    name: if i < names.len() {
+                        names[i]
+                    } else {
+                        Seq::empty()
+                    },
+                    ty: match tys[i] {
+                        Some(t) => t,
+                        // only NULLs
+                        None => Ty::Int,
+                    },
+                    not_null: false,
+                    default: Val::Null,
+                },
+            },
+    )
+}
+
+/// ORDER BY and LIMIT of a UNION, as a query over its rows.
+pub open spec fn bind_ending(order: Seq<SOrderItem>, limit: Option<SLimitC>, tys: Seq<OTy>, names: Seq<Name>, args: SArgs) -> Res<SQuery> {
+    let sc = result_scope(tys, names);
+    let cx = Cx { scope: sc, args, group: None, cols: Seq::empty() };
+    match bind_order(order, Seq::empty(), cx, SOutList { es: Seq::empty(), tys: Seq::empty(), names: Seq::empty(), aggs: Seq::empty() }) {
+        Err(e) => Err(e),
+        Ok(l) => match bind_limit(limit, args) {
+            Err(e) => Err(e),
+            Ok(win) => Ok(
+                SQuery {
+                    tables: Seq::empty(),
+                    base: 0,
+                    on: always(),
+                    steps: Seq::empty(),
+                    pred: always(),
+                    group: None,
+                    having: always(),
+                    out: star_items(sc, l).es,
+                    desc: desc_of(order),
+                    tys,
+                    names,
+                    distinct: false,
+                    win,
+                },
+            ),
+        },
+    }
+}
+
+/// Two parts of a UNION: without ALL no two rows of the result are equal, and it comes sorted. `w` is the number of its columns.
+pub open spec fn union_with(a: Seq<SRow>, b: Seq<SRow>, all: bool, w: nat) -> Acc {
+    if all || w == 0 {
+        Ok(a + b)
+    } else {
+        group_rows(a + b, w as int, Seq::empty())
+    }
+}
+
 /// The expressions computed for a result row: first the ORDER BY keys, then the select list.
 pub ghost struct SOutList {
     pub es: Seq<SRExpr>,
@@ -2206,12 +2282,12 @@ pub open spec fn fit_all(tys: Seq<OTy>, cols: Seq<usize>, tc: Seq<SCol>) -> bool
 }
 
 /// INSERT .. SELECT: whether the query fits is known before it runs.
-pub open spec fn check_source(sc: SSchema, name: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb) -> Res<Seq<usize>> {
+pub open spec fn check_source(sc: SSchema, name: Name, cols: Seq<Name>, q: SComp, args: SArgs, db: SDb) -> Res<Seq<usize>> {
     match target_cols(sc, name, cols) {
         Err(e) => Err(e),
-        Ok(cs) => match bind_sel(q, args, db) {
+        Ok(cs) => match bind_comp(q, args, db) {
             Err(e) => Err(e),
-            Ok((_, b)) => if b.tys.len() != cs.len() {
+            Ok(b) => if b.tys.len() != cs.len() {
                 Err(SqlErr::WrongCount)
             } else if !fit_all(b.tys, cs, sc.cols) {
                 Err(SqlErr::WrongType)
@@ -2223,10 +2299,10 @@ pub open spec fn check_source(sc: SSchema, name: Name, cols: Seq<Name>, q: SSele
 }
 
 /// The rows to insert, all of them known before any is inserted.
-pub open spec fn plan_select(sc: SSchema, name: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb) -> Res<Seq<SRow>> {
+pub open spec fn plan_select(sc: SSchema, name: Name, cols: Seq<Name>, q: SComp, args: SArgs, db: SDb) -> Res<Seq<SRow>> {
     match check_source(sc, name, cols, q, args, db) {
         Err(e) => Err(e),
-        Ok(cs) => match select_rows(q, None, args, db) {
+        Ok(cs) => match comp_rows(q, None, args, db) {
             Err(e) => Err(e),
             Ok((_, rs)) => Ok(rs.map_values(|r: SRow| filled(cs, r, sc.cols))),
         },
@@ -2626,7 +2702,7 @@ pub open spec fn insert_sem(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>,
     }
 }
 
-pub open spec fn insert_select_sem(table: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb) -> Res<(SDb, nat)> {
+pub open spec fn insert_select_sem(table: Name, cols: Seq<Name>, q: SComp, args: SArgs, db: SDb) -> Res<(SDb, nat)> {
     if !db.dom().contains(table) {
         Err(SqlErr::NoSuchTable)
     } else {
@@ -2801,8 +2877,8 @@ pub open spec fn upsert_sem(src: SStmt, on: SOn, args: SArgs, db: SDb) -> Res<(S
 }
 
 /// SELECT: the names of the columns, and the rows.
-pub open spec fn select_sem(q: SSelect, args: SArgs, db: SDb) -> Res<(Seq<Name>, Seq<SRow>)> {
-    match select_rows(q, None, args, db) {
+pub open spec fn select_sem(q: SComp, args: SArgs, db: SDb) -> Res<(Seq<Name>, Seq<SRow>)> {
+    match comp_rows(q, None, args, db) {
         Err(e) => Err(e),
         Ok((b, rs)) => Ok((b.names, rs)),
     }

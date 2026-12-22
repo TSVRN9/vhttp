@@ -23,6 +23,7 @@ use crate::map::*;
 use crate::meter::*;
 use crate::pile::*;
 use crate::nest::*;
+use crate::united::*;
 #[cfg(verus_only)]
 use crate::reach::*;
 use crate::parse_stmt::*;
@@ -596,7 +597,7 @@ fn exec_insert<M: OrderedMap>(
 /// The one table of an UPDATE or DELETE.
 /// `sem::plan_select`
 #[verifier::spinoff_prover]
-pub fn source_exec<M: OrderedMap>(m: &mut Meter<M>, sc: &Schema, table: &Vec<u8>, cols: &Vec<Vec<u8>>, q: &Select, args: Args, Ghost(db): Ghost<SDb>) -> (r:
+pub fn source_exec<M: OrderedMap>(m: &mut Meter<M>, sc: &Schema, table: &Vec<u8>, cols: &Vec<Vec<u8>>, q: &Comp, args: Args, Ghost(db): Ghost<SDb>) -> (r:
     Result<Pile<Row>, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
@@ -622,32 +623,32 @@ pub fn source_exec<M: OrderedMap>(m: &mut Meter<M>, sc: &Schema, table: &Vec<u8>
 {
     hide(db_wf);
     hide(stores);
-    hide(bind_sel);
-    hide(bind_reads);
-    hide(select_rows);
-    hide(select_cost);
+    hide(bind_comp);
+    hide(comp_reads);
+    hide(comp_rows);
+    hide(comp_cost);
     hide(target_cols);
     hide(filled);
     hide(fit_all);
     let ghost w0 = m.work();
     proof {
-        lemma_select_rows(q@, None, args@, db);
+        lemma_comp(q@, None, args@, db);
     }
     let cs = match target_exec(sc, table, cols) {
         Ok(x) => x,
         Err(e) => return Err(DbErr::Sql(e)),
     };
-    let x = match bind_sel_exec(m, q, args, Ghost(db)) {
+    let x = match bind_comp_exec(m, q, args, Ghost(db)) {
         Ok(x) => x,
         Err(e) => return Err(e),
     };
-    if x.b.tys.len() != cs.len() {
+    if x.tys_exec().len() != cs.len() {
         return Err(DbErr::Sql(SqlErr::WrongCount));
     }
-    if !fit_all_exec(&x.b.tys, &cs, &sc.cols) {
+    if !fit_all_exec(x.tys_exec(), &cs, &sc.cols) {
         return Err(DbErr::Sql(SqlErr::WrongType));
     }
-    let given = match bound_exec(m, x, None, args, Ghost(q@), Ghost(w0), Ghost(db)) {
+    let given = match bound_comp_exec(m, x, q, None, args, Ghost(w0), Ghost(db)) {
         Ok(x) => x,
         Err(e) => return Err(e),
     };
@@ -657,7 +658,7 @@ pub fn source_exec<M: OrderedMap>(m: &mut Meter<M>, sc: &Schema, table: &Vec<u8>
 }
 
 #[verifier::spinoff_prover]
-fn exec_insert_select<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, cols: &Vec<Vec<u8>>, q: &Select, args: Args, Ghost(db): Ghost<SDb>) -> (r:
+fn exec_insert_select<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, cols: &Vec<Vec<u8>>, q: &Comp, args: Args, Ghost(db): Ghost<SDb>) -> (r:
     Result<Out, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
@@ -1276,7 +1277,7 @@ pub proof fn lemma_query_tabs(tabs: Seq<Tab>, more: Seq<Vec<Tab>>, f: SFrom, q: 
 }
 
 #[verifier::spinoff_prover]
-fn exec_select<M: OrderedMap>(m: &mut Meter<M>, q: &Select, args: Args, Ghost(db): Ghost<SDb>) -> (r: Result<Out, DbErr<M::Error>>)
+fn exec_select<M: OrderedMap>(m: &mut Meter<M>, q: &Comp, args: Args, Ghost(db): Ghost<SDb>) -> (r: Result<Out, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
     ensures
@@ -1287,13 +1288,13 @@ fn exec_select<M: OrderedMap>(m: &mut Meter<M>, q: &Select, args: Args, Ghost(db
     hide(db_wf);
     hide(stores);
     hide(sem_one);
-    hide(select_rows);
-    hide(select_cost);
+    hide(comp_rows);
+    hide(comp_cost);
     proof {
         lemma_cost_select(q@, args@, db);
         lemma_sem_select(q@, args@, db);
     }
-    match rows_exec(m, q, None, args, Ghost(db)) {
+    match comp_rows_exec(m, q, None, args, Ghost(db)) {
         Ok(x) => Ok(Out::Rows(x.cols, x.rows.hand_over())),
         Err(e) => Err(e),
     }
@@ -1382,16 +1383,16 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
     }
 }
 
-pub proof fn lemma_plan_select_width(sc: SSchema, name: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb)
+pub proof fn lemma_plan_select_width(sc: SSchema, name: Name, cols: Seq<Name>, q: SComp, args: SArgs, db: SDb)
     ensures
         plan_select(sc, name, cols, q, args, db) matches Ok(new) ==> forall|i: int|
             0 <= i < new.len() ==> (#[trigger] new[i]).len() == sc.cols.len(),
 {
     hide(check_source);
-    hide(select_rows);
+    hide(comp_rows);
 }
 
-proof fn lemma_insert_select_wf(table: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb)
+proof fn lemma_insert_select_wf(table: Name, cols: Seq<Name>, q: SComp, args: SArgs, db: SDb)
     requires
         db_wf(db),
     ensures
