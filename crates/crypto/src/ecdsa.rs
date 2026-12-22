@@ -189,6 +189,8 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
             work = work + 1 + w1;
             lemma_rfc6979_step(x@, h1@, i as nat);
             assert(t@.subrange(0, 32) =~= t@);
+            // no return shows this retry: the TRUSTED.md row's probability bound is the reason
+            crate::ct::row_only(scalar_valid(t@));
         }
         // ct: declassify k in [1, n - 1] (the RFC 6979 §3.2 step h.3 retry, probability ~2^-32)
         if crate::ct::declassify(scalar_in_range(&t)) {
@@ -196,6 +198,8 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
             let (s, Ghost(w3)) = ecdsa_s_exec(&limbs_from_be(&x, 0), &reduce_n(&h1, 0), &limbs_from_be(&t, 0), &r);
             proof {
                 work = work + w2 + w3;
+                crate::ct::row_only(if v4(r) == 0 { 1u64 } else { 0u64 });
+                crate::ct::row_only(if v4(s) == 0 { 1u64 } else { 0u64 });
             }
             // ct: declassify the r = 0 / s = 0 outcomes (the RFC 6979 retry is visible through the loop count; r = 0 or s = 0 has negligible probability)
             if crate::ct::declassify(is_zero4(&r)) == 0
@@ -203,9 +207,8 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
             {
                 proof {
                     lemma_least_suitable_choose(x@, h1@, i as nat);
+                    crate::ct::outcome(ok, spec_ecdsa_p256_sha256_sign(d@, msg@) is Some);
                 }
-                // the declassified bit is a function of the return: `is Some`
-                assert(ok == (spec_ecdsa_p256_sha256_sign(d@, msg@) is Some));
                 // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
                 let valid = crate::ct::declassify(ok);
                 let (sig, Ghost(w4)) = cat64(&limbs_to_be(&r), &limbs_to_be(&s));

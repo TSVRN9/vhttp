@@ -1923,6 +1923,9 @@ sed -i '$d' "$tmp/dg/TRUSTED.md"
 printf 'declassify crypto::a::f bb1\n' >> "$tmp/dg/report.txt"
 expect_fail "declassify-gate: a site listed twice" "2 report sites but 1 TRUSTED.md ct-declassify rows" dg
 fresh declassify; rm -rf "$tmp/dg"; mv "$tmp/declassify" "$tmp/dg"
+printf 'declassify crypto::a::f bb3\nsite crypto::a::f bb3 crates/crypto/src/a.rs:4\n' >> "$tmp/dg/report.txt"
+expect_fail "declassify-gate: a second call in a fn with a row, itself without one (an outcome proof does not replace the row)" "crypto::a::f bb3 has no TRUSTED.md ct-declassify row" dg
+fresh declassify; rm -rf "$tmp/dg"; mv "$tmp/declassify" "$tmp/dg"
 printf 'declassify crypto::a::f#1 crates/crypto/src/a.rs:2\n' >> "$tmp/dg/report.txt"
 expect_fail "declassify-gate: a site keyed by file:line" "is not \`declassify <path> bb<k>\`" dg
 fresh declassify; rm -rf "$tmp/dg"; mv "$tmp/declassify" "$tmp/dg"

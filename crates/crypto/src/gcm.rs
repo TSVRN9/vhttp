@@ -925,11 +925,13 @@ proof fn bv_ctacc(acc: u8, a: u8, b: u8) by (bit_vector)
 }
 
 /// SP 800-38D §7.2 step 8: whether the 16 bytes of `ct` at `n` differ from the tag `t`, all 16 compared, no early
-/// exit. The one tag compare of every GCM open in this crate.
+/// exit. The one tag compare of every GCM open in this crate. It releases the verdict, so the caller proves first that
+/// the verdict is its own outcome (`ct::outcome`).
 #[ct::secret(t, ct)] #[ct::public(n)]
 pub(crate) fn tag_ne(t: &[u8; 16], ct: &[u8], n: usize) -> (r: (bool, Ghost<nat>))
     requires
         n + 16 <= ct@.len(),
+        crate::ct::released(ct@.subrange(n as int, n + 16) != t@),
     ensures
         r.0 == (ct@.subrange(n as int, n + 16) != t@),
         r.1@ == 16,
@@ -1052,9 +1054,10 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: O
     let (t, _) = gcm_tag_exec(&rk, Ghost(key@), nonce, aad, c);
     assert(t@ == gcm_tag(key@, nonce@, aad@, ct@.subrange(0, ct.len() - 16)));
     // SP 800-38D §7.2 step 8: compare T with T'.
+    proof {
+        crate::ct::outcome(ct@.subrange(n as int, n + 16) != t@, spec_gcm_open(key@, nonce@, aad@, ct@) is None);
+    }
     let (ne, _) = tag_ne(&t, ct, n);
-    // the declassified bit is a function of the return: `is None`
-    assert(ne == (spec_gcm_open(key@, nonce@, aad@, ct@) is None));
     if ne {
         return None;
     }

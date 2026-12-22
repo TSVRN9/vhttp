@@ -464,13 +464,14 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
         assert(t@ == gcm_tag(key@, nonce@, w@.take(s as int), ct.subrange(0, ct.len() - 16)));
     }
     // SP 800-38D §7.2 step 8
+    proof {
+        crate::ct::outcome(w@.subrange(e as int, e + 16) != t@, spec_gcm_open(key@, nonce@, w@.take(s as int), ct) is None);
+    }
     let (ne, Ghost(wn)) = tag_ne(&t, w, e);
     let ghost wt = wr + w0 + w1 + w2 + w3 + ws + wn;
     proof {
         lemma_open_work_tag(w@.len() as int, lo as int, n as int, wr, w0, w1, w2, w3, ws, wn);
     }
-    // the declassified bit is a function of the return: `is None`
-    assert(ne == (spec_gcm_open(key@, nonce@, w@.take(s as int), ct) is None));
     if ne {
         return (None, Ghost(wt));
     }
