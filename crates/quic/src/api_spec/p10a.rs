@@ -6,7 +6,7 @@
 //!   Retry (RFC 9000 §8.1.2) or refused, by `admission_spec`; the Retry packet and token are `rfc_retry_packet` and
 //!   `retry_token` (ruling CONN-IF2-R7).
 //! - aud-s6, sc-cf-path-evict: the victim a full path table may evict (`evict_ok`).
-//! - sc-cf-validated-history: `fall_back`'s target is the most recent usable validated path (`fallback_target`).
+//! - RFC 9000 §9.3.2: `fall_back`'s target is the most recent usable validated path (`fallback_target`).
 //! - aud-s4, sc-cf-poll-termination: the decreasing measure is `PollMeasureApi`'s (api/p10a.rs).
 //!
 #![allow(unused_imports)]
@@ -194,8 +194,8 @@ pub open spec fn usable(ps: Paths, q: PathId) -> bool {
 //# To protect the connection from failing due to such a spurious
 //# migration, an endpoint MUST revert to using the last validated peer
 //# address when validation of a new peer address fails.
-/// sc-cf-validated-history: `fall_back`'s target, the most recent usable path of the validation history `hist`
-/// (oldest first; bounded by MAX_PATHS once paths evict).
+/// `fall_back`'s target, the most recent usable path of the validation history `hist`
+/// (oldest first; `Paths::hist_spec`, at most MAX_PATHS).
 pub open spec fn fallback_target(hist: Seq<PathId>, ps: Paths) -> Option<PathId>
     decreases hist.len(),
 {
@@ -205,6 +205,19 @@ pub open spec fn fallback_target(hist: Seq<PathId>, ps: Paths) -> Option<PathId>
         Some(hist.last())
     } else {
         fallback_target(hist.drop_last(), ps)
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+//# If an endpoint has no state about the last validated peer address, it
+//# MUST close the connection silently by discarding all connection
+//# state.
+/// The only states in which a failed validation may close the connection instead of reverting: no path is usable, or
+/// `fallback_target` has no connection ID and no active peer CID (`e`) is unused, so nothing may be sent to it (§9.5).
+pub open spec fn no_fallback(ps: Paths, e: Seq<crate::cid::PeerEntry>) -> bool {
+    match fallback_target(ps.hist_spec(), ps) {
+        Some(v) => ps.path(v).dcid is None && forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3,
+        None => forall|q: PathId| #[trigger] ps.has(q) ==> !crate::path::usable(ps.path(q)),
     }
 }
 

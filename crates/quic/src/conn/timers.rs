@@ -710,6 +710,16 @@ impl Connection {
         }
     }
 
+    /// A deadline that ends the connection has passed at `t`: the idle timeout (§10.1), the handshake's (`hs_dl`) while
+    /// it is not complete, or the closing or draining period's end (§10.2).
+    pub open(super) spec fn deadline_passed(&self, t: u64) -> bool {
+        match self.lc.phase_spec() {
+            Phase::Open => (self.idle_term() is Some && t >= self.idle_term()->0) || (!self.complete && t >= self.hs_dl),
+            Phase::Closing | Phase::Draining => self.lc.deadline_spec() is Some && t >= self.lc.deadline_spec()->0,
+            Phase::Closed => false,
+        }
+    }
+
     /// What `on_timeout(now, ..)` guarantees of `self`, from `o`.
     pub open(super) spec fn timed_out(&self, o: Connection, now: u64) -> bool {
         // P15 (§9.3.2, §14.2), in every phase: the active path's challenge expired, so the active path
@@ -725,6 +735,14 @@ impl Connection {
         // §10.2.
         &&& (o.lc.phase_spec() is Closing || o.lc.phase_spec() is Draining) && o.lc.deadline_spec() is Some
             && now >= o.lc.deadline_spec()->0 ==> self.lc.phase_spec() is Closed
+        // §9.3.2: the active path moves only when its validation failed, to the most recent usable path.
+        &&& self.paths.active_spec() != o.paths.active_spec() ==> expired(o.paths.path(o.paths.active_spec()), self.now, o.pto_spec())
+            && crate::api_spec::p10a::fallback_target(self.paths.hist_spec(), self.paths) == Some(self.paths.active_spec())
+        // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
+        // revert to.
+        &&& self.lc.phase_spec() is Closed && !(o.lc.phase_spec() is Closed) ==> o.deadline_passed(self.now) || (
+            expired(o.paths.path(o.paths.active_spec()), self.now, o.pto_spec())
+            && crate::api_spec::p10a::no_fallback(self.paths, self.peer_cids.entries()))
     }
 
     #[verifier::spinoff_prover]
@@ -950,7 +968,7 @@ impl Connection {
             final(self).frames_kept(*old(self)),
             *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
-            expired(old(self).paths.path(old(self).paths.active_spec()), now, pto0) ==> active_failed,
+            active_failed == expired(old(self).paths.path(old(self).paths.active_spec()), now, pto0),
             forall|q: PathId|
                 #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> now < expiry(
                     final(self).paths.path(q),
@@ -970,12 +988,13 @@ impl Connection {
                 self.paths.active_spec() == a,
                 a == s.paths.active_spec(),
                 !active_failed ==> self.paths.path(a) == s.paths.path(a),
+                active_failed ==> expired(s.paths.path(a), now, pto0),
             ensures
                 self.wf(),
                 self.frames_kept(s),
                 *self == (Connection { paths: self.paths, ..s }),
                 self.paths.active_spec() == a,
-                expired(s.paths.path(a), now, pto0) ==> active_failed,
+                active_failed == expired(s.paths.path(a), now, pto0),
                 forall|q: PathId|
                     #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> now < expiry(
                         self.paths.path(q),
@@ -1040,6 +1059,19 @@ impl Connection {
         self.lemma_wf_of_weak();
     }
 
+    /// What reverting after a failed validation did, read off the state it left: a new active path is the most recent
+    /// usable one, and the connection closed only when `no_fallback`.
+    pub(super) open(super) spec fn reverted(o: Connection, c: Connection) -> bool {
+        &&& c.paths.active_spec() != o.paths.active_spec() ==> crate::api_spec::p10a::fallback_target(
+            c.paths.hist_spec(),
+            c.paths,
+        ) == Some(c.paths.active_spec())
+        &&& c.lc.phase_spec() is Closed && !(o.lc.phase_spec() is Closed) ==> crate::api_spec::p10a::no_fallback(
+            c.paths,
+            c.peer_cids.entries(),
+        )
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
     //# To protect the connection from failing due to such a spurious
     //# migration, an endpoint MUST revert to using the last validated peer
@@ -1051,10 +1083,8 @@ impl Connection {
     //# state.
     // Both in every phase but Closed (`on_timeout`); `next_timeout` wakes for them in Closing and
     // Draining too.
-    // Only two validated paths are remembered, so after 0→1→2 with both 1 and 2 failing the connection closes although 0
-    // might still work (liveness only): carryover sc-cf-validated-history.
-    /// The active path is no longer usable: back to the last validated one, which `Paths::wf` makes
-    /// usable. It takes an unused CID if it has lost its own, so `wf_dcids` holds; with none left,
+    /// The active path is no longer usable: back to the most recently validated path that is
+    /// (`fallback_target` over the whole history: after 0→1→2 with 2 and then 1 failing, path 0). It takes an unused CID if it has lost its own, so `wf_dcids` holds; with none left,
     /// or no such path, the connection closes silently.
     #[verifier::spinoff_prover]
     pub(super) fn fall_back(&mut self)
@@ -1070,6 +1100,15 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).frames_kept(*old(self)),
             final(self).lc == old(self).lc || final(self).lc.phase_spec() is Closed,
+            match crate::api_spec::p10a::fallback_target(old(self).paths.hist_spec(), old(self).paths) {
+                // The MUST: back to `v`; closed only when `v` has no connection ID and none is unused.
+                Some(v) => (final(self).paths.active_spec() == v && final(self).lc == old(self).lc) || (
+                final(self).lc.phase_spec() is Closed && old(self).paths.path(v).dcid is None && forall|i: int|
+                    0 <= i < old(self).peer_cids.entries().len() ==> (#[trigger] old(self).peer_cids.entries()[i]).3),
+                None => final(self).lc.phase_spec() is Closed && forall|q: PathId| #[trigger] old(self).paths.has(q)
+                    ==> !usable(old(self).paths.path(q)),
+            },
+            Connection::reverted(*old(self), *final(self)),
             usable(final(self).paths.path(final(self).paths.active_spec())) || final(self).lc.phase_spec() is Closed,
             final(self).clocks_kept(*old(self)),
             forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
@@ -1079,6 +1118,7 @@ impl Connection {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
+            self.paths.lemma_fallback();
         }
         let v = match self.paths.last_validated() {
             Some(v) => v,
@@ -1141,6 +1181,10 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).frames_kept(*old(self)),
             final(self).lc == old(self).lc || final(self).lc.phase_spec() is Closed,
+            (final(self).paths.active_spec() == v && final(self).lc == old(self).lc) || (
+            final(self).lc.phase_spec() is Closed && old(self).paths.path(v).dcid is None && forall|i: int|
+                0 <= i < old(self).peer_cids.entries().len() ==> (#[trigger] old(self).peer_cids.entries()[i]).3),
+            Connection::reverted(*old(self), *final(self)),
             usable(final(self).paths.path(final(self).paths.active_spec())) || final(self).lc.phase_spec() is Closed,
             final(self).clocks_kept(*old(self)),
             forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
@@ -1159,8 +1203,12 @@ impl Connection {
             }
             let ghost s0 = *self;
             if !self.fresh_dcid(v) {
-                proof { assert(*self == s0); }
+                proof {
+                    assert(*self == s0);
+                    s0.paths.lemma_fallback();
+                }
                 self.close_bury();
+                proof { reveal(Connection::moved_phase); }
                 return;
             }
             proof {
@@ -1170,6 +1218,7 @@ impl Connection {
         let ghost s1 = *self;
         self.paths.set_active(v);
         proof {
+            self.paths.lemma_fallback();
             self.lemma_active_set(s1, v);
         }
     }
@@ -1192,6 +1241,8 @@ impl Connection {
             final(self).clocks_kept(*old(self)),
             final(self).crypto_same(*old(self)),
             final(self).lc == old(self).lc || final(self).lc.phase_spec() is Closed,
+            // It closes at a deadline only.
+            final(self).lc.phase_spec() is Closed && !(old(self).lc.phase_spec() is Closed) ==> old(self).deadline_passed(t),
             final(self).lc.phase_spec() is Open ==> later(final(self).idle_term(), t) && later(final(self).hs_term(), t),
             old(self).lc.phase_spec() is Open && !old(self).complete && t >= old(self).hs_dl ==> final(self).lc.phase_spec() is Closed,
             !(final(self).lc.phase_spec() is Open) ==> final(self).lc.phase_spec() is Closed || later(final(self).lc.deadline_spec(), t),
@@ -1247,6 +1298,10 @@ impl Connection {
             final(self).clocks_kept(*old(self)),
             final(self).crypto_same(*old(self)),
             final(self).lc == old(self).lc || final(self).lc.phase_spec() is Closed,
+            Connection::reverted(*old(self), *final(self)),
+            // Only the active path's failed validation moves it or closes.
+            final(self).paths.active_spec() != old(self).paths.active_spec() || final(self).lc != old(self).lc
+                ==> expired(old(self).paths.path(old(self).paths.active_spec()), t, pto0),
             expired(old(self).paths.path(old(self).paths.active_spec()), t, pto0) ==> usable(
                 final(self).paths.path(final(self).paths.active_spec()),
             ) || final(self).lc.phase_spec() is Closed,
