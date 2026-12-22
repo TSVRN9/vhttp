@@ -1,7 +1,7 @@
 //! The write-ahead log: records, buffered by `append` and made durable together by `sync`. A record is stored as its length
 //! and its bytes; the records of a log are the concatenation of its pages.
 #[allow(unused_imports)]
-use crate::crc::{lemma_le32_inj, le32, push_le32, read_le32};
+use crate::crc::*;
 #[allow(unused_imports)]
 use crate::disk::*;
 #[allow(unused_imports)]
@@ -258,11 +258,51 @@ pub struct Wal<D: Disk> {
     buffered: Ghost<Records>,
 }
 
+/// `d` is the encoding of some records.
+pub open spec fn decodable(d: Seq<u8>) -> bool {
+    exists|rs: Records| #[trigger] stores_bytes(d, rs)
+}
+
+pub open spec fn stores_bytes(d: Seq<u8>, rs: Records) -> bool {
+    fit(rs) && encode(rs) == d
+}
+
+/// The front of an encoding is a whole record, and what follows it an encoding.
+proof fn lemma_decode_step(d: Seq<u8>, n: u32)
+    requires
+        decodable(d),
+        d.len() > 0,
+        d.len() >= 4 ==> d.take(4) == le32(n),
+    ensures
+        d.len() >= 4 + n,
+        decodable(d.skip(4 + n as int)),
+{
+    let rs = choose|rs: Records| #[trigger] stores_bytes(d, rs);
+    assert(rs.len() > 0);
+    lemma_front(rs, n);
+    assert(stores_bytes(d.skip(4 + n as int), rs.skip(1)));
+}
+
+/// One more record read.
+proof fn lemma_decode_push(d: Seq<u8>, at: int, n: u32, rs: Records)
+    requires
+        0 <= at,
+        at + 4 + n <= d.len(),
+        stores_bytes(d.take(at), rs),
+        d.subrange(at, at + 4) == le32(n),
+    ensures
+        stores_bytes(d.take(at + 4 + n), rs.push(d.subrange(at + 4, at + 4 + n))),
+{
+    let x = d.subrange(at + 4, at + 4 + n);
+    assert(rs.push(x).drop_last() =~= rs);
+    assert(d.take(at + 4 + n) =~= d.take(at) + (d.subrange(at, at + 4) + x));
+}
+
 /// The records in `d`; `None` if it is not an encoding.
 fn decode(d: &[u8]) -> (r: Option<Vec<Vec<u8>>>)
     ensures
-        r matches Some(v) ==> fit(v@.map_values(|x: Vec<u8>| x@)) && encode(v@.map_values(|x: Vec<u8>| x@)) == d@,
-        r is None ==> forall|rs: Records| fit(rs) ==> #[trigger] encode(rs) != d@,
+        r matches Some(v) ==> stores_bytes(d@, v@.map_values(|x: Vec<u8>| x@)),
+        r is None ==> !decodable(d@),
 {
     let mut out: Vec<Vec<u8>> = Vec::new();
     let mut at: usize = 0;
@@ -273,21 +313,15 @@ fn decode(d: &[u8]) -> (r: Option<Vec<Vec<u8>>>)
         invariant
             at <= d@.len(),
             rs =~= out@.map_values(|x: Vec<u8>| x@),
-            fit(rs),
-            encode(rs) == d@.take(at as int),
-            forall|b: Records| fit(b) && #[trigger] encode(b) == d@ ==> exists|t: Records| fit(t) && encode(t) == d@.skip(at as int),
+            stores_bytes(d@.take(at as int), rs),
+            decodable(d@) ==> decodable(d@.skip(at as int)),
         decreases d@.len() - at,
     {
         let ghost rest = d@.skip(at as int);
         if d.len() - at < 4 {
             proof {
-                assert forall|b: Records| fit(b) implies #[trigger] encode(b) != d@ by {
-                    if encode(b) == d@ {
-                        let t = choose|t: Records| fit(t) && encode(t) == rest;
-                        if t.len() > 0 {
-                            lemma_encode_front(t);
-                        }
-                    }
+                if decodable(d@) {
+                    lemma_decode_step(rest, 0);
                 }
             }
             return None;
@@ -295,45 +329,24 @@ fn decode(d: &[u8]) -> (r: Option<Vec<Vec<u8>>>)
         let n32 = read_le32(d, at);
         let n = n32 as usize;
         assert(rest.take(4) =~= d@.subrange(at as int, at + 4));
-        if d.len() - at - 4 < n {
-            proof {
-                assert forall|b: Records| fit(b) implies #[trigger] encode(b) != d@ by {
-                    if encode(b) == d@ {
-                        let t = choose|t: Records| fit(t) && encode(t) == rest;
-                        if t.len() > 0 {
-                            lemma_front(t, n32);
-                        }
-                    }
-                }
+        proof {
+            if decodable(d@) {
+                lemma_decode_step(rest, n32);
+                assert(rest.skip(4 + n32 as int) =~= d@.skip(at + 4 + n32));
             }
+        }
+        if d.len() - at - 4 < n {
             return None;
         }
         let mut x: Vec<u8> = Vec::with_capacity(n);
         push_range(&mut x, d, at + 4, at + 4 + n);
-        let ghost xv = x@;
-        let ghost at0 = at as int;
+        proof {
+            lemma_decode_push(d@, at as int, n32, rs);
+            assert(x@ =~= d@.subrange(at + 4, at + 4 + n));
+            rs = rs.push(x@);
+        }
         out.push(x);
         at = at + 4 + n;
-        proof {
-            let rs0 = rs;
-            rs = rs.push(xv);
-            assert(rs.drop_last() =~= rs0);
-            assert(xv =~= d@.subrange(at0 + 4, at as int));
-            assert(d@.take(at as int) =~= d@.take(at0) + frame(xv)) by {
-                assert(d@.subrange(at0, at0 + 4) == le32(n32));
-                assert forall|i: int| 0 <= i < 4 implies d@[at0 + i] == le32(n32)[i] by {
-                    assert(d@.subrange(at0, at0 + 4)[i] == d@[at0 + i]);
-                }
-            }
-            assert forall|b: Records| fit(b) && #[trigger] encode(b) == d@ implies exists|t: Records|
-                fit(t) && encode(t) == d@.skip(at as int) by {
-                let t = choose|t: Records| fit(t) && encode(t) == rest;
-                assert(t.len() > 0);
-                lemma_front(t, n32);
-                assert(rest.skip(4 + n as int) =~= d@.skip(at as int));
-                assert(fit(t.skip(1)));
-            }
-        }
     }
     assert(d@.take(at as int) =~= d@);
     Some(out)
@@ -513,7 +526,7 @@ impl<D: Disk> Wal<D> {
                         proof {
                             if wal_good(d0.media.cur) {
                                 let rs = choose|rs: Records| stores(log@, rs);
-                                assert(encode(rs) == d@);
+                                assert(stores_bytes(d@, rs));
                             }
                         }
                         Err((WalError::Corrupt, log.close()))

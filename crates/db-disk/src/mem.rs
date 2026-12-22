@@ -7,7 +7,9 @@ verus! {
 
 pub struct MemDisk {
     blocks: Vec<Vec<u8>>,
+    #[allow(dead_code)]
     media: Ghost<Media>,
+    #[allow(dead_code)]
     trace: Ghost<Seq<Media>>,
 }
 
@@ -58,8 +60,8 @@ impl Disk for MemDisk {
         proof {
             use_type_invariant(self);
         }
-        let n = self.blocks.len();
-        assert(b < n);
+        let _n = self.blocks.len();
+        assert(b < _n);
         let r = self.blocks[b as usize].clone();
         assert(r@ =~= self.media@.cur[b as int]);
         assert(near_at(self.media@.cur[b as int], r@, 0));
@@ -80,11 +82,11 @@ impl Disk for MemDisk {
         v.extend_from_slice(data);
         assert(v@ =~= data@);
         let ghost m = t.media@.write(b as int, data@);
-        let MemDisk { mut blocks, media: _, trace } = t;
-        let n = blocks.len();
-        assert(b < n);
+        let mut blocks = t.blocks;
+        let _n = blocks.len();
+        assert(b < _n);
         blocks.set(b as usize, v);
-        *self = MemDisk { blocks, media: Ghost(m), trace: Ghost(trace@.push(m)) };
+        *self = MemDisk { blocks, media: Ghost(m), trace: Ghost(t.trace@.push(m)) };
         Ok(())
     }
 
@@ -99,8 +101,8 @@ impl Disk for MemDisk {
             use_type_invariant(&t);
         }
         let ghost m = t.media@.flushed();
-        let MemDisk { blocks, media: _, trace } = t;
-        *self = MemDisk { blocks, media: Ghost(m), trace: Ghost(trace@.push(m)) };
+        let blocks = t.blocks;
+        *self = MemDisk { blocks, media: Ghost(m), trace: Ghost(t.trace@.push(m)) };
         Ok(())
     }
 }

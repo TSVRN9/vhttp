@@ -1,6 +1,6 @@
 //! Checksummed pages. A page read back is the page that was written, or an error.
 #[allow(unused_imports)]
-use crate::crc::{is_sealed, lemma_burst, lemma_seal_is_sealed, seal, Crc};
+use crate::crc::*;
 #[allow(unused_imports)]
 use crate::disk::*;
 use vstd::prelude::*;

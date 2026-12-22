@@ -7,7 +7,7 @@
 //! are right: the log before the append or after it. The flag is kept in three copies at least 4 bytes apart, so one
 //! damaged read cannot turn a whole flag around.
 #[allow(unused_imports)]
-use crate::crc::{is_sealed, le32, lemma_burst, lemma_le32_inj, lemma_seal_is_sealed, push_le32, read_le32, seal, Crc};
+use crate::crc::*;
 #[allow(unused_imports)]
 use crate::disk::*;
 use vstd::prelude::*;
@@ -476,31 +476,31 @@ fn set_flag(x: &mut Vec<u8>, keep: usize, next: bool)
 }
 
 /// What a read of block `x` tells: the payload and a way to read its flag, `None` if damaged.
-fn parse(crc: &Crc, got: &[u8], x: Ghost<Seq<u8>>) -> (r: Option<(Vec<u8>, bool)>)
+fn parse(crc: &Crc, got: &[u8], Ghost(x): Ghost<Seq<u8>>) -> (r: Option<(Vec<u8>, bool)>)
     requires
         crc.inv(),
-        x@.len() == BLOCK,
-        near(x@, got@),
+        x.len() == BLOCK,
+        near(x, got@),
     ensures
         r matches Some((p, next)) ==> {
             &&& p@.len() <= DATA
-            &&& valid(x@) ==> has_page(x@, p@)
-            &&& next ==> !unset(x@)
-            &&& !next ==> !set(x@)
+            &&& valid(x) ==> has_page(x, p@)
+            &&& next ==> !unset(x)
+            &&& !next ==> !set(x)
         },
-        r is None ==> got@ != x@ || !valid(x@),
+        r is None ==> got@ != x || !valid(x),
 {
-    let ghost k = choose|k: int| #[trigger] near_at(x@, got@, k);
+    let ghost k = choose|k: int| #[trigger] near_at(x, got@, k);
     let sealed = crc.check(got, BODY);
     let ghost g = got@.take(BODY as int);
-    let ghost y = x@.take(BODY as int);
+    let ghost y = x.take(BODY as int);
     proof {
-        if valid(x@) {
-            let q = choose|q: Seq<u8>| has_page(x@, q);
+        if valid(x) {
+            let q = choose|q: Seq<u8>| has_page(x, q);
             lemma_body(q);
             if sealed {
                 assert forall|i: int| 0 <= i < y.len() && !(k <= i < k + 4) implies #[trigger] g[i] == y[i] by {
-                    assert(got@[i] == x@[i]);
+                    assert(got@[i] == x[i]);
                 }
                 lemma_burst(y, g, k);
             }
@@ -511,8 +511,8 @@ fn parse(crc: &Crc, got: &[u8], x: Ghost<Seq<u8>>) -> (r: Option<(Vec<u8>, bool)
     }
     let n = read_le32(got, 0) as usize;
     proof {
-        if valid(x@) {
-            let q = choose|q: Seq<u8>| has_page(x@, q);
+        if valid(x) {
+            let q = choose|q: Seq<u8>| has_page(x, q);
             assert(got@.subrange(0, 4) =~= g.subrange(0, 4));
             lemma_body(q);
             lemma_le32_inj(n as u32, q.len() as u32);
@@ -538,9 +538,9 @@ fn parse(crc: &Crc, got: &[u8], x: Ghost<Seq<u8>>) -> (r: Option<(Vec<u8>, bool)
     let (a, b, c) = (got[4084] == 1, got[4088] == 1, got[4092] == 1);
     let next = (a && b) || (a && c) || (b && c);
     proof {
-        assert(!(k <= 4084 < k + 4) ==> got@[4084] == x@[4084]);
-        assert(!(k <= 4088 < k + 4) ==> got@[4088] == x@[4088]);
-        assert(!(k <= 4092 < k + 4) ==> got@[4092] == x@[4092]);
+        assert(!(k <= 4084 < k + 4) ==> got@[4084] == x[4084]);
+        assert(!(k <= 4088 < k + 4) ==> got@[4088] == x[4088]);
+        assert(!(k <= 4092 < k + 4) ==> got@[4092] == x[4092]);
     }
     Some((p, next))
 }
@@ -705,7 +705,7 @@ proof fn lemma_scanned_last(base: Image, pages: Seq<Seq<u8>>, pages1: Seq<Seq<u8
 }
 
 /// Recovery's step at block `i`: reads it, decides its flag and writes it back whole.
-fn visit<D: Disk>(dev: &mut D, crc: &Crc, head: &Vec<u8>, i: u64, m0: Ghost<Media>) -> (r: Result<
+fn visit<D: Disk>(dev: &mut D, crc: &Crc, head: &Vec<u8>, i: u64, Ghost(m0): Ghost<Media>) -> (r: Result<
     (Vec<u8>, bool, Vec<u8>),
     LogError,
 >)
@@ -714,11 +714,11 @@ fn visit<D: Disk>(dev: &mut D, crc: &Crc, head: &Vec<u8>, i: u64, m0: Ghost<Medi
         head@ == magic(),
         old(dev)@.ready(),
         i < old(dev)@.blocks(),
-        old(dev)@.blocks() == m0@.cur.len(),
-        good(m0@.cur) ==> scanning(old(dev)@.media, m0@.cur, i as int) && (forall|j: int|
-            0 <= j < i ==> !unset(#[trigger] m0@.cur[j])),
+        old(dev)@.blocks() == m0.cur.len(),
+        good(m0.cur) ==> scanning(old(dev)@.media, m0.cur, i as int) && (forall|j: int|
+            0 <= j < i ==> !unset(#[trigger] m0.cur[j])),
     ensures
-        good(m0@.cur) ==> steps(old(dev)@, final(dev)@, reopens(m0@)),
+        good(m0.cur) ==> steps(old(dev)@, final(dev)@, reopens(m0)),
         r matches Ok((p, next, x)) ==> {
             &&& p@.len() <= DATA
             &&& i == 0 ==> p@ == magic()
@@ -727,19 +727,19 @@ fn visit<D: Disk>(dev: &mut D, crc: &Crc, head: &Vec<u8>, i: u64, m0: Ghost<Medi
             &&& final(dev)@.blocks() == old(dev)@.blocks()
             &&& final(dev)@.faulty == old(dev)@.faulty
             &&& final(dev)@.media == old(dev)@.media.write(i as int, x@)
-            &&& good(m0@.cur) ==> {
-                &&& scanning(final(dev)@.media, m0@.cur, i + 1)
-                &&& has_page(m0@.cur[i as int], p@)
-                &&& next ==> !unset(m0@.cur[i as int])
-                &&& !next ==> !set(m0@.cur[i as int])
+            &&& good(m0.cur) ==> {
+                &&& scanning(final(dev)@.media, m0.cur, i + 1)
+                &&& has_page(m0.cur[i as int], p@)
+                &&& next ==> !unset(m0.cur[i as int])
+                &&& !next ==> !set(m0.cur[i as int])
             }
         },
         r matches Err(LogError::Io) ==> old(dev)@.faulty,
-        r matches Err(LogError::Corrupt) ==> old(dev)@.faulty || !good(m0@.cur),
+        r matches Err(LogError::Corrupt) ==> old(dev)@.faulty || !good(m0.cur),
 {
     let ghost d1 = dev@;
-    let ghost base = m0@.cur;
-    let ghost q = reopens(m0@);
+    let ghost base = m0.cur;
+    let ghost q = reopens(m0);
     let ghost x = dev@.media.cur[i as int];
     proof {
         lemma_steps_refl(d1, q);

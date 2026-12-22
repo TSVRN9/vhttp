@@ -220,6 +220,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "db-disk-file"
+version = "0.1.0"
+dependencies = [
+ "db-disk",
+]
+
+[[package]]
 name = "der"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

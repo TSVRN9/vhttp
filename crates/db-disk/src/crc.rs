@@ -464,11 +464,13 @@ pub fn push_le32(d: &mut Vec<u8>, w: u32)
         final(d)@ == old(d)@ + le32(w),
 {
     let ghost d0 = d@;
-    #[allow(clippy::cast_possible_truncation)]
-    d.push(#[verifier::truncate] (w as u8));
-    d.push(#[verifier::truncate] ((w >> 8) as u8));
-    d.push(#[verifier::truncate] ((w >> 16) as u8));
-    d.push(#[verifier::truncate] ((w >> 24) as u8));
+    assert((w & 0xff) as u8 == w as u8 && ((w >> 8) & 0xff) as u8 == (w >> 8) as u8 && ((w >> 16) & 0xff) as u8 == (w >> 16) as u8)
+        by (bit_vector);
+    assert(w & 0xff < 256 && (w >> 8) & 0xff < 256 && (w >> 16) & 0xff < 256 && w >> 24 < 256) by (bit_vector);
+    d.push((w & 0xff) as u8);
+    d.push(((w >> 8) & 0xff) as u8);
+    d.push(((w >> 16) & 0xff) as u8);
+    d.push((w >> 24) as u8);
     assert(d@ =~= d0 + le32(w));
 }
 
