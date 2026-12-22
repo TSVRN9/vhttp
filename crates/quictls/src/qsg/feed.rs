@@ -198,22 +198,22 @@ pub open spec fn feed_tls_post(
     // Acceptance (P7): a stop only for a TLS alert `allowed_tls_err` allows, closed with its report code, or for a
     // refusal of its events' application.
     &&& !ok ==> v.h3s.conn.v_phase_spec() is Closing && (v.h3s.conn.v_close_spec() matches Some((false, code, why))
-        && why == Seq::<u8>::empty() && v_feed_refusal(v0, v.tls.hs, v0.tls.cfg, v0.tls.tp, l, data, rt, code))
+        && why == Seq::<u8>::empty() && allowed_qs_feed_err(v0, v.tls.hs, v0.tls.cfg, v0.tls.tp, l, data, rt, code))
     // Rule 6: every TLS failure closes so (RFC 9001 §4.8, RFC 8446 §6.2).
     &&& spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rt).1 matches Err(e) ==> !ok
         && v.h3s.conn.v_close_spec() == Some((false, v_report_code(e), Seq::<u8>::empty()))
 }
 
-/// `v_feed_refusal`'s TLS branch: TLS's own alert.
+/// `allowed_qs_feed_err`'s TLS branch: TLS's own alert.
 pub proof fn lemma_feed_refusal_err(w: SpecQuicServer, h: SpecServerHs, l: Level, data: Seq<u8>, rand: Seq<u8>, e: u64)
     requires
         spec_on_crypto(w.tls.cfg, w.tls.tp, w.tls.hs, l, data, rand).1 == Err::<Seq<SpecTlsEvent>, u64>(e),
     ensures
-        v_feed_refusal(w, h, w.tls.cfg, w.tls.tp, l, data, rand, v_report_code(e)),
+        allowed_qs_feed_err(w, h, w.tls.cfg, w.tls.tp, l, data, rand, v_report_code(e)),
 {
 }
 
-/// `v_feed_refusal`'s events branch: a refusal of the batch on the state after TLS's step.
+/// `allowed_qs_feed_err`'s events branch: a refusal of the batch on the state after TLS's step.
 pub proof fn lemma_feed_refusal_ok(
     w: SpecQuicServer,
     v1: SpecQuicServer,
@@ -227,12 +227,12 @@ pub proof fn lemma_feed_refusal_ok(
         spec_on_crypto(w.tls.cfg, w.tls.tp, w.tls.hs, l, data, rand).1 == Ok::<Seq<SpecTlsEvent>, u64>(dv),
         v1 == (SpecQuicServer { tls: v1.tls, log: v1.log, ..w }),
         v1.tls == (SpecTls { hs: spec_on_crypto(w.tls.cfg, w.tls.tp, w.tls.hs, l, data, rand).0, ..w.tls }),
-        v_apply_refusal(v1, dv, code),
+        allowed_qs_apply_err(v1, dv, code),
     ensures
-        v_feed_refusal(w, v1.tls.hs, w.tls.cfg, w.tls.tp, l, data, rand, code),
+        allowed_qs_feed_err(w, v1.tls.hs, w.tls.cfg, w.tls.tp, l, data, rand, code),
 {
     let s2 = SpecQuicServer { tls: SpecTls { hs: v1.tls.hs, ..w.tls }, ..w };
-    assert(v_apply_refusal(s2, dv, code) == v_apply_refusal(v1, dv, code));
+    assert(allowed_qs_apply_err(s2, dv, code) == allowed_qs_apply_err(v1, dv, code));
 }
 
 /// `feed`'s charge: the read, TLS's step and its events, and the read buffer's free.

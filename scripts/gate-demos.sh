@@ -510,6 +510,28 @@ shape_fail "stop shape, clause on success (r ==>)" 'pub fn stop_pol(n: u64, c: C
 {
     n <= 10
 }' stop_pol
+# the same stop read through the connection's view (quictls's glue), without and with the clause
+shape_fail "stop shape through the view (v_phase_spec), no clause" 'pub fn stop_view_phase(n: u64, c: Conn) -> (r: bool)
+    ensures
+        !r ==> c.view().v_phase_spec() == 1,
+{
+    n <= 10
+}' stop_view_phase
+shape_fail "stop shape through the view (v_close_spec), no clause" 'pub fn stop_view_close(n: u64, c: Conn) -> (r: bool)
+    ensures
+        !r ==> c.view().v_close_spec() == 1,
+{
+    n <= 10
+}' stop_view_close
+afresh
+addfn 'pub fn stop_view_ok(n: u64, c: Conn) -> (r: bool)
+    ensures
+        !r ==> c.view().v_phase_spec() == 1,
+        !r ==> allowed_demo_err(n, 7),
+{
+    n <= 10
+}'
+expect_pass "acceptance: a stop through the view with the clause" acc
 shape_fail "code shape without the clause" 'pub fn code_bare(n: u64) -> (r: Option<u64>)
     ensures
         r is Some ==> n > 10,

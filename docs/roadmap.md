@@ -108,7 +108,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-cryptotr | tr-52-58, tr-67, tr-70: outcome declassifies proved the return; SHA-256 constants and P256_P derived | merged | 8 | `bf55e200` |
 | cl-textgate | the conflict-marker, escape and pin gates decided by a verified crate (`textgate`); no derived Debug on a type holding a key or reset token (cat-C17) | merged | 8 | `d5f05977` |
 | cl-accept-h3 | cat-C5 and cat-C7, h3 parts: every h3 error site carries an `allowed_*err` clause, and each violation RFC 9114/9204 says MUST close closes with its code | merged | 8 | `920d2964` |
-| cl-accept-quictls | cat-C5 and cat-C6, quictls parts: every refusal predicate has a proved non-vacuity witness and a mutant; pump_backlog's contract names its steps, so each close carries its step's code | merged | 8 | `66be3105` |
+| cl-accept-quictls | cat-C5 and cat-C6, quictls parts: every refusal predicate has a proved non-vacuity witness and a mutant; pump_backlog's contract names its steps, so each close carries its step's code | merged | 8 | `66be3105`, `8642692a` (the refusal predicates are `allowed_qs_*_err`, read by the acceptance and rfc-quantity gates) |
 | cl-digestkey | aud-F16 part: ct-binary keys imported anonymous constants by content (section, size, bytes, relocations) in place of LLVM's module-hash suffix | merged | 8 | `ae036546` |
 | cl-shellcheck | every gate runs under `#!/bin/bash --posix` and passes the pinned ShellCheck (0.11.0), both in lint-scripts.sh | merged | 8 | `6e66281c` |
 

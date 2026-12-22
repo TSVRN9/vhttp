@@ -1,6 +1,6 @@
 //! TLS's events applied in order (legacy `apply_b`'s loop), one event per method, each carrying `apply_inv` from the
 //! state `s` the batch started from to its next index, or stopping with `apply_stop`: closed for a refusal
-//! `v_apply_refusal` names on `s`.
+//! `allowed_qs_apply_err` names on `s`.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 #[allow(unused_imports)]
@@ -79,7 +79,7 @@ pub open spec fn events_ok(s: SpecQuicServer, dv: Seq<SpecTlsEvent>) -> bool {
             ==> k == j
 }
 
-/// The connection facts `v_apply_refusal` reads, carried from `s`: the client's Source Connection ID and the peer's
+/// The connection facts `allowed_qs_apply_err` reads, carried from `s`: the client's Source Connection ID and the peer's
 /// parameters, while 1-RTT is not complete.
 pub open spec fn ids_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& c.v_client_scid_spec() == o.v_client_scid_spec()
@@ -129,7 +129,7 @@ pub open spec fn apply_stop(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTl
     &&& v_fed_kept(c, s.h3s.conn)
     &&& c.v_out_log() == s.h3s.conn.v_out_log()
     &&& c.v_phase_spec() is Closing
-    &&& c.v_close_spec() matches Some((false, code, why)) && why == Seq::<u8>::empty() && v_apply_refusal(s, dv, code)
+    &&& c.v_close_spec() matches Some((false, code, why)) && why == Seq::<u8>::empty() && allowed_qs_apply_err(s, dv, code)
 }
 
 /// `apply`'s charge for `n` events carrying `sb` bytes to send: the pre-checks and each event.
@@ -346,9 +346,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             if !ok {
                 lemma_unfold_v_client_scid_spec(c0);
                 lemma_unfold_v_client_scid_spec(s.h3s.conn);
-                assert(v_tp_refusal(c0, tp@) == v_tp_refusal(s.h3s.conn, tp@));
-                assert(0 <= i < dv.len() && dv[i] is PeerParams && v_tp_refusal(s.h3s.conn, dv[i]->PeerParams_0));
-                assert(v_apply_refusal(s, dv, TRANSPORT_PARAMETER_ERROR));
+                assert(allowed_qs_tp_err(c0, tp@) == allowed_qs_tp_err(s.h3s.conn, tp@));
+                assert(0 <= i < dv.len() && dv[i] is PeerParams && allowed_qs_tp_err(s.h3s.conn, dv[i]->PeerParams_0));
+                assert(allowed_qs_apply_err(s, dv, TRANSPORT_PARAMETER_ERROR));
             }
             reveal(apply_inv);
         }
@@ -398,10 +398,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 // Not complete and lacking the parameters: no `PeerParams` came before, so the facts are `s`'s.
                 assert(no_pp_before(dv, i));
                 assert(ids_kept(c0, s.h3s.conn));
-                assert(v_complete_refusal(s.h3s.conn));
+                assert(allowed_qs_complete_err(s.h3s.conn));
                 assert(0 <= i < dv.len() && dv[i] is Complete && (forall|j: int| 0 <= j < i ==> !(dv[j] is PeerParams))
-                    && v_complete_refusal(s.h3s.conn));
-                assert(v_apply_refusal(s, dv, INTERNAL_ERROR));
+                    && allowed_qs_complete_err(s.h3s.conn));
+                assert(allowed_qs_apply_err(s, dv, INTERNAL_ERROR));
             }
             reveal(apply_inv);
         }
@@ -484,9 +484,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             ok == (final(self).view().h3s.conn.v_phase_spec() is Open),
-            // Acceptance (the 9c lift): a stop only for a refusal `v_apply_refusal` names, with its code.
+            // Acceptance (the 9c lift): a stop only for a refusal `allowed_qs_apply_err` names, with its code.
             !ok ==> final(self).view().h3s.conn.v_phase_spec() is Closing && (final(self).view().h3s.conn.v_close_spec()
-                matches Some((false, code, why)) && why == Seq::<u8>::empty() && v_apply_refusal(
+                matches Some((false, code, why)) && why == Seq::<u8>::empty() && allowed_qs_apply_err(
                 old(self).view(),
                 tls_events(ev@),
                 code,
@@ -502,7 +502,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         if !self.key_changes(ev, now, Tracked(b)) {
             proof {
                 let c = self.view().h3s.conn;
-                assert(v_apply_refusal(s0, dv, PROTOCOL_VIOLATION));
+                assert(allowed_qs_apply_err(s0, dv, PROTOCOL_VIOLATION));
             }
             return false;
         }
@@ -553,7 +553,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 proof {
                     reveal(apply_inv);
                     let code = self.view().h3s.conn.v_close_spec().unwrap().1;
-                    assert(v_apply_refusal(s1, dv, code) == v_apply_refusal(s0, dv, code));
+                    assert(allowed_qs_apply_err(s1, dv, code) == allowed_qs_apply_err(s0, dv, code));
                     assert(s1.h3s == s0.h3s);
                 }
                 return false;

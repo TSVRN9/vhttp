@@ -201,11 +201,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             !ok ==> !(final(self).view().h3s.conn.v_phase_spec() is Open),
             // Acceptance (rule 5) and its converse (rule 6: RFC 9001 §4.1.3's MUST).
             !ok && old(self).view().h3s.conn.v_phase_spec() is Open ==> {
-                &&& v_key_changes_refusal(old(self).view(), tls_events(ev@))
+                &&& allowed_qs_key_changes_err(old(self).view(), tls_events(ev@))
                 &&& final(self).view().h3s.conn.v_phase_spec() is Closing
                 &&& final(self).view().h3s.conn.v_close_spec() == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty()))
             },
-            old(self).view().h3s.conn.v_phase_spec() is Open && v_key_changes_refusal(old(self).view(), tls_events(ev@))
+            old(self).view().h3s.conn.v_phase_spec() is Open && allowed_qs_key_changes_err(old(self).view(), tls_events(ev@))
                 ==> !ok,
             old(b).n() - final(b).n() <= 2 * k_h3s() + k_bytes(0),
     {

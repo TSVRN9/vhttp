@@ -247,13 +247,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 && final(self).view().h3s.conn.v_streams_known_spec(),
             // Acceptance (rule 5) and its converse (rule 6, RFC 9000 §7.3, §7.4: MUST close).
             !ok && old(self).view().h3s.conn.v_phase_spec() is Open ==> {
-                &&& v_tp_refusal(old(self).view().h3s.conn, tp@)
+                &&& allowed_qs_tp_err(old(self).view().h3s.conn, tp@)
                 &&& final(self).view().h3s.conn.v_phase_spec() is Closing
                 &&& final(self).view().h3s.conn.v_close_spec() == Some(
                     (false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()),
                 )
             },
-            old(self).view().h3s.conn.v_phase_spec() is Open && v_tp_refusal(old(self).view().h3s.conn, tp@) ==> !ok,
+            old(self).view().h3s.conn.v_phase_spec() is Open && allowed_qs_tp_err(old(self).view().h3s.conn, tp@) ==> !ok,
             old(b).n() - final(b).n() <= 2 * k_bytes(0) + x_tp_parse(0xffff),
     {
         let ghost v0 = self.view();
@@ -449,9 +449,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ok ==> final(self).view().level is OneRtt && final(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             !ok ==> final(self).view().level == old(self).view().level,
             ok == (final(self).view().h3s.conn.v_phase_spec() is Open),
-            // Acceptance (rule 5): a stop only for `v_complete_refusal`, with INTERNAL_ERROR.
+            // Acceptance (rule 5): a stop only for `allowed_qs_complete_err`, with INTERNAL_ERROR.
             !ok && old(self).view().h3s.conn.v_phase_spec() is Open ==> {
-                &&& v_complete_refusal(old(self).view().h3s.conn)
+                &&& allowed_qs_complete_err(old(self).view().h3s.conn)
                 &&& final(self).view().h3s.conn.v_phase_spec() is Closing
                 &&& final(self).view().h3s.conn.v_close_spec() == Some((false, INTERNAL_ERROR, Seq::<u8>::empty()))
             },
