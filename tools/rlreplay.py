@@ -22,7 +22,11 @@ SEED = b'(set-option :smt.random_seed 0)'
 STATS, VERSION, CHECK = '(get-info :all-statistics)', '(get-info :version)', '(check-sat)'
 SHAPE = [STATS, STATS, VERSION, CHECK, STATS]
 ANSWER = re.compile(r'\((?::[a-z][a-z0-9_-]*\s+[0-9.]+\s*)+\)|\(:version "[^"]*"\)|unsat')
+SPACE = re.compile(r'\s*')
 COUNT = re.compile(r':rlimit-count\s+(\d+)')
+
+# below Verus's priority, and the first the kernel kills if memory runs out
+FIRST = 'echo 1000 > /proc/self/oom_score_adj; exec nice "$0" -smt2 -in'
 
 
 class Refuse(Exception):
@@ -33,8 +37,7 @@ def answers(text, what):
     """Z3's answers, as [int rlimit-count | '(:version ..)' | 'unsat']; anything else in the text refuses."""
     out, i = [], 0
     while True:
-        while i < len(text) and text[i].isspace():
-            i += 1
+        i = SPACE.match(text, i).end()
         if i == len(text):
             return out
         m = ANSWER.match(text, i)
@@ -51,20 +54,20 @@ def answers(text, what):
 
 def split(raw, what):
     """a transcript's (query bytes, answer text)"""
-    q, r, want, i = [], [], 'QUERY', 0
+    q, r, i = [], [], 0
     end = b'\n;;;<<<\n'
-    while raw[i:].strip():
-        head = b';;;>>> ' + want.encode() + b'\n'
-        if raw[i:i + 1] == b'\n':
+    while True:
+        while raw[i:i + 1] == b'\n':
             i += 1
-            continue
+        if i == len(raw):
+            break
+        out, head = (q, b';;;>>> QUERY\n') if len(q) == len(r) else (r, b';;;>>> RESPONSE\n')
         j = raw.find(end, i)
         if not raw.startswith(head, i) or j < 0:
             raise Refuse('%s: not alternating queries and answers' % what)
-        (q if want == 'QUERY' else r).append(raw[i + len(head):j])
-        want = 'RESPONSE' if want == 'QUERY' else 'QUERY'
+        out.append(raw[i + len(head):j])
         i = j + len(end)
-    if want != 'QUERY' or not q:
+    if len(q) != len(r) or not q:
         raise Refuse('%s: a query without an answer' % what)
     return b'\n'.join(q) + b'\n', b'\n'.join(r).decode()
 
@@ -126,7 +129,7 @@ def run(z3, raw, seed, what):
             raise Refuse('%s: not exactly one seed line' % what)
         ls[ls.index(SEED)] = SEED.replace(b' 0)', b' %d)' % seed)
         query = b'\n'.join(ls)
-        p = subprocess.run(['nice', z3, '-smt2', '-in'], input=query, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        p = subprocess.run(['sh', '-c', FIRST, z3], input=query, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if p.returncode != 0:
             raise Refuse('%s: Z3 exited %d' % (what, p.returncode))
         return deltas(answers(p.stdout.decode(), what), what)
@@ -205,6 +208,7 @@ def main():
     ap.add_argument('--jobs', type=int, default=len(os.sched_getaffinity(0)))
     a = ap.parse_args()
     seeds = range(1, a.seeds)
+    early = concurrent.futures.ThreadPoolExecutor(max(1, a.jobs // 2))
     ex = concurrent.futures.ThreadPoolExecutor(a.jobs)
     sent = {}  # (file, seed) -> future
     size, ppid = {}, os.getppid()
@@ -212,8 +216,8 @@ def main():
     def path(b):
         return '%s/%s.smt_transcript' % (a.logs, b)
 
-    def send(b, s):
-        sent[b, s] = ex.submit(replay, a.z3, path(b), s, 'seed %d: %s' % (s, b))
+    def send(b, s, to=ex):
+        sent[b, s] = to.submit(replay, a.z3, path(b), s, 'seed %d: %s' % (s, b))
 
     try:
         # while Verus runs: a file that has not grown for 8 polls is probably finished (the end re-reads it either way)
@@ -228,8 +232,9 @@ def main():
                     size[b] = (n, size[b][1] + 1)
                     if size[b][1] >= 8:
                         for s in seeds:
-                            send(b, s)
+                            send(b, s, early)
             time.sleep(0.5)
+        early.shutdown(wait=False, cancel_futures=True)
         if open(a.done).read().strip() != '0':
             raise Refuse('seed 0: Verus failed')
         obj = results(a.out + '/seed-0.json')
@@ -263,7 +268,7 @@ def main():
         for b in sorted(named, key=lambda b: -os.path.getsize(path(b))):
             for s in seeds:
                 f = sent.get((b, s))
-                if f is None or f.done() and f.result()[0] != digest[b]:
+                if f is None or f.cancelled() or f.done() and f.result()[0] != digest[b]:
                     send(b, s)
         ds, bad = {}, set()
         todo = {sent[b, s]: (b, s) for b in named for s in seeds}
