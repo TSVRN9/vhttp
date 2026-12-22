@@ -12,7 +12,9 @@ set -o pipefail
 #                                 ct-check's report, so it is NOT REACHED when ct-check fails), the end prints each gate as passed,
 #                                 FAILED or NOT REACHED (scripts/quick-lib.sh), and a failed or unreached gate makes the exit non-zero.
 #   quick.sh CRATE[/MOD[/FN]]..   Verus only, on each target: a whole crate, one module (--verify-only-module, e.g. quic/frags)
-#                                 or one fn in it (--verify-function, e.g. quic/conn/Connection::accept).
+#                                 or one fn in it (--verify-function, e.g. quic/conn/Connection::accept). A module or fn
+#                                 run also passes --no-lifetime (no borrow check of proof code; the whole-crate run does it).
+#   Verus loads the whole crate per run, so check a module in one run, not fn by fn.
 root=$(cd "$(dirname "$0")/.." && pwd)
 tools=$root/tools
 verus_ver=$(sed -n 's/^version //p' "$tools/verus-pin.txt")
@@ -41,8 +43,14 @@ verus() {
     esac
     # shellcheck disable=SC2086 # $a is a word list
     vf=$("$root/scripts/verus-features.sh" "$1") || { echo "quick: verus-features.sh $1 failed" >&2; return 1; }
+    nl= pre=${LD_PRELOAD:-}
+    if [ $# -gt 1 ]; then
+        nl=--no-lifetime
+        # tcmalloc: about 10-20% less CPU on a loading-dominated run
+        [ ! -e /usr/lib64/libtcmalloc_minimal.so.4 ] || pre=/usr/lib64/libtcmalloc_minimal.so.4
+    fi
     # shellcheck disable=SC2086
-    (cd "crates/$1" && cargo verus focus $vf -- --rlimit 4 --no-cheating $a --output-json --time-expanded) > "$b.json" 2> "$b.log" || { cat "$b.log" >&2; return 1; }
+    (cd "crates/$1" && LD_PRELOAD=$pre cargo verus focus $vf -- --rlimit 4 --no-cheating $nl $a --output-json --time-expanded) > "$b.json" 2> "$b.log" || { cat "$b.log" >&2; return 1; }
     if [ $# -eq 1 ]; then
         case $1 in quic|quictls|byteq|shell|loader) lim="--max 8000000" ;; *) lim= ;; esac
         # shellcheck disable=SC2086
