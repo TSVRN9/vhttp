@@ -433,6 +433,7 @@ proof fn lemma_body_call(m: MirCrate, pol: CallPolicy, b: Body, func: Operand, a
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_body_term(m: MirCrate, pol: Policy, b: Body, t: TerminatorKind, func: Operand, args: Seq<Operand>, dest: Place, to: usize,
     j: usize, gargs: GenericArgs, vs: Seq<Val>, cf: SF, n0: Seq<Node>, n1: Seq<Node>, f: SF, es: Seq<SE>, q: Rho, fuel: nat)
     requires
@@ -448,11 +449,33 @@ proof fn lemma_body_term(m: MirCrate, pol: Policy, b: Body, t: TerminatorKind, f
     ensures term_at(m, pol, b, t, ST::Call { j, cf, to }, n0, f, es, n1, f, es, q, fuel),
 {
     hide(sframe);
-    let fr = sframe(n0, q, f);
-    lemma_body_call(m, cpol(pol), b, func, args, dest, to as nat, fr, fuel, j as nat, gargs, vs, sframe(n1, q, cf));
-    assert forall|x: Seq<Event>, y: Seq<Event>| #[trigger] (sevs(n1, q, es) + x + y) == sevs(n0, q, es) + (x + y) by {
-        assert(sevs(n1, q, es) + x + y =~= sevs(n0, q, es) + (x + y));
+    hide(sevs);
+    hide(mir_entry);
+    hide(eval_ops);
+    hide(inst_body);
+    hide(call_step);
+    hide(mir_run);
+    hide(is_leaf);
+    hide(no_mut);
+    let (fr, cp, c) = (sframe(n0, q, f), cpol(pol), sframe(n1, q, cf));
+    lemma_body_call(m, cp, b, func, args, dest, to as nat, fr, fuel, j as nat, gargs, vs, c);
+    lemma_step_call(m, cp, b, t, func, args, dest, to, fr, fuel);
+    if let Step::Jump(k, f2, e, _) = call_step(m, cp, b, func, args, dest, to as nat, fr, fuel) {
+        let (g, e1) = (mir_run(m, cp, j as nat, c, (fuel - 1) as nat)->Done_0, mir_run(m, cp, j as nat, c, (fuel - 1) as nat)->Done_1);
+        let e2 = eval_place(fr, dest)->Some_0.1;
+        assert(sevs(n1, q, es) + e1 + e2 =~= sevs(n0, q, es) + (e1 + e2));
     }
+}
+
+proof fn lemma_step_call(m: MirCrate, cp: CallPolicy, b: Body, t: TerminatorKind, func: Operand, args: Seq<Operand>, dest: Place, to: usize, fr: Frame, fuel: nat)
+    requires t matches TerminatorKind::Call { func: g, args: x, destination: d, target: Some(k), .. } && g == func && x@ == args && d == dest && k == to,
+    ensures step_term(m, cp, b, t, fr, fuel) == call_step(m, cp, b, func, args, dest, to as nat, fr, fuel),
+{
+    hide(switch_step);
+    hide(assert_step);
+    hide(eval_ops);
+    hide(inst_body);
+    hide(is_leaf);
 }
 
 fn e_body(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &Arena, f: &SF, t: &TerminatorKind, es: &Vec<SE>, func: &Operand,
