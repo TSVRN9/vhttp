@@ -1154,7 +1154,7 @@ pub proof fn lemma_order_row(a: SRow, b: SRow, d: Seq<bool>)
 }
 
 /// Two rising sequences of the same elements are one.
-proof fn lemma_same_rising(a: Seq<SRow>, b: Seq<SRow>)
+pub proof fn lemma_same_rising(a: Seq<SRow>, b: Seq<SRow>)
     requires
         rising(a),
         rising(b),

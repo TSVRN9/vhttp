@@ -5,6 +5,7 @@ use crate::codec::*;
 use crate::cursor::*;
 #[cfg(verus_only)]
 use crate::cost::*;
+use crate::gather::*;
 use crate::ixscan::*;
 #[cfg(verus_only)]
 use crate::layout::*;
@@ -19,7 +20,10 @@ use crate::sem::*;
 use crate::sort::*;
 use crate::stage::*;
 use crate::store::*;
+#[cfg(verus_only)]
+use crate::uniq::rows_in;
 use crate::val::*;
+use crate::ways::*;
 #[cfg(verus_only)]
 use core::cmp::Ordering;
 use vstd::prelude::*;
@@ -152,7 +156,7 @@ proof fn lemma_no_rows(q: SStage, acc: Acc, w: SRow, rs: Seq<SRow>, ts: Seq<Seq<
 }
 
 /// The rows from the `i`-th on, by the primary key: none is below the bounds, so those inside are all up to the first past them.
-spec fn from_there(p: SPath, sc: SSchema, rs: Seq<SRow>, i: int) -> bool {
+pub open spec fn from_there(p: SPath, sc: SSchema, rs: Seq<SRow>, i: int) -> bool {
     &&& 0 <= i <= rs.len()
     &&& p.ix is None
     &&& forall|j: int| i <= j < rs.len() ==> row_cmp(p.lo, key_of(sc, #[trigger] rs[j])) != Ordering::Greater
@@ -160,7 +164,7 @@ spec fn from_there(p: SPath, sc: SSchema, rs: Seq<SRow>, i: int) -> bool {
 }
 
 /// The rows from `lo` on give all there is.
-proof fn lemma_scan_from(db: SDb, n: Name, p: SPath) -> (i: int)
+pub proof fn lemma_scan_from(db: SDb, n: Name, p: SPath) -> (i: int)
     requires
         db_wf(db),
         db.dom().contains(n),
@@ -184,7 +188,7 @@ proof fn lemma_scan_from(db: SDb, n: Name, p: SPath) -> (i: int)
 }
 
 /// The `i`-th row is past the bounds: nothing is left. Or it is not: it is the next one.
-proof fn lemma_there(p: SPath, sc: SSchema, rs: Seq<SRow>, i: int)
+pub proof fn lemma_there(p: SPath, sc: SSchema, rs: Seq<SRow>, i: int)
     requires
         from_there(p, sc, rs, i),
     ensures
@@ -382,7 +386,6 @@ fn scan_table<M: OrderedMap>(
     decreases tabs@.len() - d, 1nat,
 {
     hide(schema_wf);
-    hide(path_sound);
     hide(inside);
     hide(rows_cost);
     hide(steps);
@@ -396,21 +399,109 @@ fn scan_table<M: OrderedMap>(
         lemma_ready_wf(*m, db, t.name@);
         lemma_tables(tabs@, db, d as int);
     }
-    let p = choose_path(&q.pred, row, &t.schema);
+    let ghost sc = ts[0].schema;
+    let ghost rs = ts[0].rows;
+    let ghost ps = plan(q@.pred, w, sc);
     proof {
         assert(table_wf(ts[0]));
         lemma_table_cost(q@, s.acc(), w, ts);
-        lemma_wanted_steps(q@, s.acc(), w, ts[0], p@, ts[0].rows, rows_of(ts));
-        reveal(path_sound);
     }
-    match p.ix {
-        None => scan_pk(m, q, s, tabs, d, row, &p, Ghost(db), Ghost(ts)),
-        Some(j) => scan_ix(m, q, s, tabs, d, row, &p, j, Ghost(db), Ghost(ts)),
+    let p = choose_plan(&q.pred, row, &t.schema);
+    proof {
+        lemma_any_steps(q@, s.acc(), w, ts[0], rs, rows_of(ts));
+    }
+    match p {
+        Plan::One(p) => {
+            proof {
+                lemma_any_one(p@, sc, rs);
+            }
+            match p.ix {
+                None => scan_pk(m, q, s, tabs, d, row, &p, Ghost(db), Ghost(ts)),
+                Some(j) => {
+                    let ghost b0 = m.work();
+                    let ghost want = wanted(p@, sc, rs);
+                    proof {
+                        lemma_reached(p@, sc, rs);
+                    }
+                    let ks = match read_index(m, &t.head, &t.schema, &p, j, Ghost(t.name@), Ghost(db)) {
+                        Ok(x) => x,
+                        Err(e) => return Err(e),
+                    };
+                    let ghost b1 = m.work();
+                    proof {
+                        lemma_wanted_rows(ps, sc, rs);
+                        lemma_scan_free(q@, s.acc(), w, want, ts);
+                        lemma_keys_done(b0, b1, keys_cost(ps, sc, rs), rows_cost(q@, s.acc(), w, want, ts), want.len(), s.rows@.len());
+                    }
+                    scan_keys(m, q, s, tabs, d, row, ks, Ghost(want), Ghost(db), Ghost(ts))
+                },
+            }
+        },
+        Plan::Many(c) => {
+            let ghost b0 = m.work();
+            let ghost want = wanted_any(ps, sc, rs);
+            let ks = match read_ways(m, &t.head, &t.schema, c, &q.pred, row, Ghost(t.name@), Ghost(db)) {
+                Ok(x) => x,
+                Err(e) => return Err(e),
+            };
+            let ghost b1 = m.work();
+            proof {
+                lemma_wanted_rows(ps, sc, rs);
+                lemma_scan_free(q@, s.acc(), w, want, ts);
+                lemma_keys_done(b0, b1, keys_cost(ps, sc, rs), rows_cost(q@, s.acc(), w, want, ts), want.len(), s.rows@.len());
+            }
+            scan_keys(m, q, s, tabs, d, row, ks, Ghost(want), Ghost(db), Ghost(ts))
+        },
     }
 }
 
+proof fn lemma_in_at(a: Seq<SRow>, rs: Seq<SRow>, l: int) -> (i: int)
+    requires
+        rows_in(a, rs),
+        0 <= l < a.len(),
+    ensures
+        0 <= i < rs.len(),
+        rs[i] == a[l],
+{
+    assert(rs.contains(a[l]));
+    choose|i: int| 0 <= i < rs.len() && rs[i] == a[l]
+}
+
+/// The rows wanted are rows of the table.
+proof fn lemma_wanted_rows(ps: Seq<SPath>, sc: SSchema, rs: Seq<SRow>)
+    ensures
+        rows_in(wanted_any(ps, sc, rs), rs),
+{
+    assert forall|l: int| 0 <= l < wanted_any(ps, sc, rs).len() implies rs.contains(#[trigger] wanted_any(ps, sc, rs)[l]) by {
+        let i = lemma_any_from(ps, sc, rs, l);
+        assert(rs[i] == wanted_any(ps, sc, rs)[l]);
+    }
+}
+
+/// The bill of a scan by keys: `k` keys were found for `c`, and stay in memory while their rows, which cost `all`, are read.
+proof fn lemma_keys_done(b0: Work, b1: Work, c: Cost, all: Cost, k: nat, n0: nat)
+    requires
+        k <= c.peak,
+        c.writes == 0,
+        all.writes == 0,
+        spent(b0, b1, Cost { peak: (c.peak - k) as nat, ..c }, k, true),
+    ensures
+        b1.held >= k,
+        forall|b: Work, n: nat, ok: bool| #[trigger]
+            scanned(Work { held: (b1.held - k) as nat, ..b1 }, b, Cost { peak: k + 1 + all.peak, ..all }, n0, n, 0, ok) ==> scanned(
+                b0,
+                b,
+                Cost { reads: c.reads + all.reads, cmps: c.cmps + all.cmps, peak: c.peak + 1 + all.peak, ..all },
+                n0,
+                n,
+                0,
+                ok,
+            ),
+{
+}
+
 /// Whether a row's primary key is past the upper bounds.
-fn past_key(hi: &Vec<Value>, sc: &Schema, x: &Row) -> (r: bool)
+pub fn past_key(hi: &Vec<Value>, sc: &Schema, x: &Row) -> (r: bool)
     requires
         schema_wf(sc@),
         x@.len() == sc@.cols.len(),
@@ -524,12 +615,7 @@ fn scan_pk<M: OrderedMap>(
         scanned(
             old(m).work(),
             final(m).work(),
-            table_cost(
-                false,
-                reached(p@, ts[0].schema, ts[0].rows),
-                wanted(p@, ts[0].schema, ts[0].rows).len(),
-                rows_cost(q@, old(s).acc(), vals(old(row)@), wanted(p@, ts[0].schema, ts[0].rows), ts),
-            ),
+            by_pk_cost(rows_cost(q@, old(s).acc(), vals(old(row)@), wanted(p@, ts[0].schema, ts[0].rows), ts)),
             old(s).rows@.len(),
             final(s).rows@.len(),
             0,
@@ -587,7 +673,7 @@ fn scan_pk<M: OrderedMap>(
     let ghost more = Cost { peak: 1, ..free_of_charge() };
     let ghost mut i = lemma_scan_from(db, n, p@);
     let ghost view0 = m.view();
-    let ghost bill = table_cost(false, reached(p@, ts[0].schema, ts[0].rows), wanted(p@, ts[0].schema, ts[0].rows).len(), rows_cost(q@, acc0, w, wanted(p@, ts[0].schema, ts[0].rows), ts));
+    let ghost bill = by_pk_cost(rows_cost(q@, acc0, w, wanted(p@, ts[0].schema, ts[0].rows), ts));
     let ghost row0 = row@;
     proof {
         lemma_scan_free(q@, acc0, w, sel, ts);
@@ -630,12 +716,7 @@ fn scan_pk<M: OrderedMap>(
             all.writes == 0,
             b0 == old(m).work(),
             n0 == old(s).rows@.len(),
-            bill == table_cost(
-                false,
-                reached(p@, ts[0].schema, ts[0].rows),
-                wanted(p@, ts[0].schema, ts[0].rows).len(),
-                rows_cost(q@, old(s).acc(), vals(old(row)@), wanted(p@, ts[0].schema, ts[0].rows), ts),
-            ),
+            bill == by_pk_cost(rows_cost(q@, old(s).acc(), vals(old(row)@), wanted(p@, ts[0].schema, ts[0].rows), ts)),
             bill == (Cost { reads: 1 + all.reads, cmps: more.cmps + all.cmps, peak: more.peak + all.peak, writes: 0 }),
         ensures
             ready(*m, db),
@@ -718,64 +799,17 @@ fn scan_pk<M: OrderedMap>(
     Ok(())
 }
 
-/// The entries of an index are read, `far` of them, and `k` keys kept.
-proof fn lemma_index_read(b0: Work, b: Work, far: nat, k: nat, all: Cost, n0: nat)
-    requires
-        k <= far,
-        all.writes == 0,
-    ensures
-        spent(b0, b, entries_cost(far, k), k, true) ==> b0.peak <= b.peak <= most(b0.peak, b0.held + far) && on_way(
-            Work { peak: b.peak, ..b0 },
-            Work { held: b.held + 1, peak: most(b.peak, b.held + 1), ..b },
-            Cost { reads: far + 1, cmps: sort_cost(k), peak: k + 1, writes: 0 },
-            all,
-            all,
-            n0,
-            n0,
-        ),
-        forall|b: Work| #[trigger]
-            spent(b0, b, entries_cost(far, k), k, false) ==> scanned(
-                b0,
-                b,
-                Cost { reads: far + 1 + all.reads, cmps: sort_cost(k) + all.cmps, peak: far + 1 + all.peak, writes: 0 },
-                n0,
-                n0,
-                0,
-                false,
-            ),
-{
-}
-
-proof fn lemma_index_done(b0: Work, b1: Work, far: nat, more: Cost, all: Cost, n0: nat)
-    requires
-        b1 == (Work { peak: b1.peak, ..b0 }),
-        b0.peak <= b1.peak <= most(b0.peak, b0.held + far),
-        more.peak <= far + 1,
-    ensures
-        forall|b: Work, n: nat, ok: bool| #[trigger]
-            scanned(
-                b1,
-                b,
-                Cost { reads: more.reads + all.reads, cmps: more.cmps + all.cmps, peak: more.peak + all.peak, writes: 0 },
-                n0,
-                n,
-                0,
-                ok,
-            ) ==> scanned(b0, b, Cost { reads: more.reads + all.reads, cmps: more.cmps + all.cmps, peak: far + 1 + all.peak, writes: 0 }, n0, n, 0, ok),
-{
-}
-
-/// `scan_table` by the `j`-th index.
+/// The rows with the keys `ks`, which are those of `sel`, and all that comes with them.
 #[verifier::spinoff_prover]
-fn scan_ix<M: OrderedMap>(
+fn scan_keys<M: OrderedMap>(
     m: &mut Meter<M>,
     q: &Stage,
     s: &mut Sink,
     tabs: &Vec<Tab>,
     d: usize,
     row: &mut Row,
-    p: &Path,
-    j: usize,
+    ks: Pile<Row>,
+    Ghost(sel): Ghost<Seq<SRow>>,
     Ghost(db): Ghost<SDb>,
     Ghost(ts): Ghost<Seq<STable>>,
 ) -> (r: Result<(), M::Error>)
@@ -785,32 +819,32 @@ fn scan_ix<M: OrderedMap>(
         d < tabs@.len() <= usize::MAX,
         wide(old(s).rows@, q.out@.len()),
         ts == tab_tables(tabs@, db).skip(d as int),
-        p.ix == Some(j),
-        j < ts[0].schema.idx.len(),
-        p.hi@.len() <= ts[0].schema.idx[j as int].cols.len(),
+        rows(ks@) == keys_of(ts[0].schema, sel),
+        rows_in(sel, ts[0].rows),
+        old(m).work().held >= sel.len(),
     ensures
         final(m).base() == old(m).base(),
-        scanned(
-            old(m).work(),
-            final(m).work(),
-            table_cost(
-                true,
-                reached(p@, ts[0].schema, ts[0].rows),
-                wanted(p@, ts[0].schema, ts[0].rows).len(),
-                rows_cost(q@, old(s).acc(), vals(old(row)@), wanted(p@, ts[0].schema, ts[0].rows), ts),
-            ),
-            old(s).rows@.len(),
-            final(s).rows@.len(),
-            0,
-            r is Ok,
-        ),
+        ({
+            let b0 = old(m).work();
+            let all = rows_cost(q@, old(s).acc(), vals(old(row)@), sel, ts);
+            &&& all.writes == 0
+            &&& scanned(
+                Work { held: (b0.held - sel.len()) as nat, ..b0 },
+                final(m).work(),
+                Cost { peak: sel.len() + 1 + all.peak, ..all },
+                old(s).rows@.len(),
+                final(s).rows@.len(),
+                0,
+                r is Ok,
+            )
+        }),
         match r {
             Ok(_) => {
                 &&& ready(*final(m), db)
                 &&& final(m).view() == old(m).view()
                 &&& final(row)@ == old(row)@
                 &&& wide(final(s).rows@, q.out@.len())
-                &&& final(s).acc() == steps(q@, old(s).acc(), cross_rows(vals(old(row)@), wanted(p@, ts[0].schema, ts[0].rows), rows_of(ts)))
+                &&& final(s).acc() == steps(q@, old(s).acc(), cross_rows(vals(old(row)@), sel, rows_of(ts)))
             },
             Err(_) => broken(*final(m)),
         },
@@ -824,12 +858,10 @@ fn scan_ix<M: OrderedMap>(
     hide(cross);
     hide(scan_cost);
     hide(rows_cost);
-    hide(wanted);
     hide(on_way);
-    hide(sort_cost);
+    hide(rows_in);
     let ghost w = vals(row@);
     let ghost acc0 = s.acc();
-    let ghost b0 = m.work();
     let ghost n0 = s.rows@.len();
     let t = &tabs[d];
     let ghost n = t.name@;
@@ -837,7 +869,6 @@ fn scan_ix<M: OrderedMap>(
     let ghost sc = db[n].schema;
     let ghost rt = rows_of(ts);
     let ghost view0 = m.view();
-    let ghost bill = table_cost(true, reached(p@, ts[0].schema, ts[0].rows), wanted(p@, ts[0].schema, ts[0].rows).len(), rows_cost(q@, acc0, w, wanted(p@, ts[0].schema, ts[0].rows), ts));
     let ghost row0 = row@;
     proof {
         assert(tab_ok(tabs@[d as int], db));
@@ -845,27 +876,15 @@ fn scan_ix<M: OrderedMap>(
         lemma_tables(tabs@, db, d + 1);
         lemma_ready_wf(*m, db, n);
     }
-    let ghost sel = wanted(p@, sc, rs);
     let ghost want = steps(q@, acc0, cross_rows(w, sel, rt));
     let ghost all = rows_cost(q@, acc0, w, sel, ts);
-    let ghost far = reached(p@, sc, rs);
-    let ghost more = Cost { reads: far + 1, cmps: sort_cost(sel.len()), peak: sel.len() + 1, writes: 0 };
+    let ghost more = Cost { peak: sel.len() + 1, ..free_of_charge() };
+    let ghost b1 = Work { held: (m.work().held - sel.len()) as nat, ..m.work() };
     proof {
         lemma_scan_free(q@, acc0, w, sel, ts);
-        lemma_reached(p@, sc, rs);
-    }
-    proof {
-        lemma_index_read(b0, b0, far, sel.len(), all, n0);
-    }
-    let ks = match read_index(m, &t.head, &t.schema, p, j, Ghost(n), Ghost(db)) {
-        Ok(x) => x,
-        Err(e) => return Err(e),
-    };
-    proof {
         assert(rows(ks@).len() == ks@.len());
-        lemma_index_read(b0, m.work(), far, sel.len(), all, n0);
+        assert(keys_of(sc, sel).len() == sel.len());
     }
-    let ghost b1 = Work { peak: m.work().peak, ..b0 };
     let at_hand = m.take(Ghost(1));  // for the row that is read
     proof {
         lemma_way_ends(b1, m.work(), more, all, n0, n0);
@@ -892,27 +911,17 @@ fn scan_ix<M: OrderedMap>(
             row@ == row0,
             w == vals(row0),
             wide(s.rows@, q.out@.len()),
-            sel == wanted(p@, sc, rs),
+            rows_in(sel, rs),
             rows(ks@) == keys_of(sc, sel),
             ks@.len() == sel.len(),
             l <= ks@.len(),
             steps(q@, s.acc(), cross_rows(w, sel.skip(l as int), rt)) == want,
             on_way(b1, m.work(), more, rows_cost(q@, s.acc(), w, sel.skip(l as int), ts), all, n0, s.rows@.len()),
-            far == reached(p@, sc, rs),
-            more == (Cost { reads: far + 1, cmps: sort_cost(sel.len()), peak: sel.len() + 1, writes: 0 }),
+            more == (Cost { peak: sel.len() + 1, ..free_of_charge() }),
             all.writes == 0,
-            b0 == old(m).work(),
+            all == rows_cost(q@, old(s).acc(), vals(old(row)@), sel, ts),
+            b1 == (Work { held: (old(m).work().held - sel.len()) as nat, ..old(m).work() }),
             n0 == old(s).rows@.len(),
-            b1 == (Work { peak: b1.peak, ..b0 }),
-            b0.peak <= b1.peak <= most(b0.peak, b0.held + far),
-            sel.len() <= far,
-            bill == table_cost(
-                true,
-                reached(p@, ts[0].schema, ts[0].rows),
-                wanted(p@, ts[0].schema, ts[0].rows).len(),
-                rows_cost(q@, old(s).acc(), vals(old(row)@), wanted(p@, ts[0].schema, ts[0].rows), ts),
-            ),
-            bill == (Cost { reads: more.reads + all.reads, cmps: more.cmps + all.cmps, peak: far + 1 + all.peak, writes: 0 }),
         ensures
             full(q@, s.acc()) || l == ks@.len(),
         decreases ks@.len() - l,
@@ -923,7 +932,7 @@ fn scan_ix<M: OrderedMap>(
         let ghost a = s.acc();
         let ghost n1 = s.rows@.len();
         let ghost b = m.work();
-        let ghost i = lemma_wanted_from(p@, sc, rs, l as int);
+        let ghost i = lemma_in_at(sel, rs, l as int);
         proof {
             lemma_scan_step(q@, a, w, sel, l as int, rt);
             lemma_row_cost(q@, a, w, sel, l as int, ts);
@@ -956,7 +965,6 @@ fn scan_ix<M: OrderedMap>(
             lemma_no_rows(q@, s.acc(), w, sel_l, rt);
         }
         lemma_way_ends(b1, m.work(), more, all, n0, s.rows@.len());
-        lemma_index_done(b0, b1, far, more, all, n0);
     }
     m.give(ks.free());
     m.give(at_hand);

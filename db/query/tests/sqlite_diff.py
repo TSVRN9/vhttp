@@ -125,7 +125,22 @@ def pattern():
     return "".join(rnd.choice(["%", "_", "a", "b", "B", "\u00e9"]) for _ in range(rnd.randrange(4)))
 
 
+def choices(cols):
+    """What `ways.rs` makes several paths of: equalities joined by OR, lists of values, and what else narrows a scan."""
+    def one():
+        c, d = rnd.choice(cols), rnd.choice(cols)
+        return rnd.choice([
+            f"{c} = {value()}", f"{c} = {value()}", f"{value()} = {c}", f"{c} = {d}", f"{c} IS NULL", f"{c} > {value()}",
+            f"{c} IN ({', '.join(value() for _ in range(rnd.randrange(1, 5)))})", f"{c} IN {many(0)}",
+            f"{c} IN (SELECT a FROM t WHERE 1 = 0)", f"({c} = {value()} AND {d} = {value()})",
+        ])
+    also = rnd.choice(["", "", f" AND {rnd.choice(cols)} {rnd.choice(['=', '<', '>='])} {value()}"])
+    return f"({' OR '.join(one() for _ in range(rnd.randrange(1, 4)))}){also}"
+
+
 def cond(cols, texts, depth=3):
+    if depth == 3 and rnd.random() < 0.2:
+        return choices(cols)
     if depth > 0 and rnd.random() < 0.12:
         no = rnd.choice(["", "NOT "])
         if rnd.random() < 0.3:

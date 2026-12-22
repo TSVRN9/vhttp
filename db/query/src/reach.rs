@@ -22,6 +22,8 @@ use crate::stage::*;
 #[cfg(verus_only)]
 use crate::val::*;
 #[cfg(verus_only)]
+use crate::ways::*;
+#[cfg(verus_only)]
 use core::cmp::Ordering;
 use vstd::prelude::*;
 
@@ -196,9 +198,8 @@ pub open spec fn scan_cost(q: SStage, acc: Acc, w: SRow, ts: Seq<STable>) -> Cos
         free_of_charge()
     } else {
         let sc = ts[0].schema;
-        let p = plan(q.pred, w, sc);
-        let rs = wanted(p, sc, ts[0].rows);
-        table_cost(p.ix is Some, reached(p, sc, ts[0].rows), rs.len(), rows_cost(q, acc, w, rs, ts))
+        let ps = plan(q.pred, w, sc);
+        plan_cost(ps, sc, ts[0].rows, rows_cost(q, acc, w, wanted_any(ps, sc, ts[0].rows), ts))
     }
 }
 
@@ -213,19 +214,35 @@ pub proof fn lemma_table_cost(q: SStage, acc: Acc, w: SRow, ts: Seq<STable>)
         ts.len() > 0,
     ensures
         scan_cost(q, acc, w, ts) == ({
-            let p = plan(q.pred, w, ts[0].schema);
-            let rs = wanted(p, ts[0].schema, ts[0].rows);
-            table_cost(p.ix is Some, reached(p, ts[0].schema, ts[0].rows), rs.len(), rows_cost(q, acc, w, rs, ts))
+            let ps = plan(q.pred, w, ts[0].schema);
+            plan_cost(ps, ts[0].schema, ts[0].rows, rows_cost(q, acc, w, wanted_any(ps, ts[0].schema, ts[0].rows), ts))
         }),
 {
 }
 
-/// The cost of a table given that of its rows, `n` of them; by an index `e` entries are read to find them.
-pub open spec fn table_cost(by_index: bool, e: nat, n: nat, c: Cost) -> Cost {
-    if by_index {
-        Cost { reads: e + 1 + c.reads, cmps: sort_cost(n) + c.cmps, peak: e + 1 + c.peak, ..c }
+/// What it costs to find the primary keys of the rows that the paths `ps` lead to. By one index `e` entries are read, and the `n` keys
+/// wanted are sorted.
+pub open spec fn keys_cost(ps: Seq<SPath>, sc: SSchema, rs: Seq<SRow>) -> Cost {
+    if ps.len() == 1 {
+        let e = reached(ps[0], sc, rs);
+        Cost { reads: e + 1, writes: 0, cmps: sort_cost(wanted(ps[0], sc, rs).len()), peak: e }
     } else {
-        Cost { reads: 1 + c.reads, peak: 1 + c.peak, ..c }
+        ways_cost(ps, sc, rs)
+    }
+}
+
+/// The rows are read on the way, one more is asked for, and one is at hand.
+pub open spec fn by_pk_cost(c: Cost) -> Cost {
+    Cost { reads: 1 + c.reads, peak: 1 + c.peak, ..c }
+}
+
+/// The cost of a table given that of its rows, `c`. By the primary key they are read on the way.
+pub open spec fn plan_cost(ps: Seq<SPath>, sc: SSchema, rs: Seq<SRow>, c: Cost) -> Cost {
+    if ps.len() == 1 && ps[0].ix is None {
+        by_pk_cost(c)
+    } else {
+        let k = keys_cost(ps, sc, rs);
+        Cost { reads: k.reads + c.reads, cmps: k.cmps + c.cmps, peak: k.peak + 1 + c.peak, ..c }
     }
 }
 
@@ -287,7 +304,6 @@ pub proof fn lemma_outside(pred: SRExpr, w: SRow, sc: SSchema, p: SPath, r: SRow
     requires
         schema_wf(sc),
         row_ok(sc, r),
-        p == plan(pred, w, sc),
         path_sound(p, pred, w, sc),
         !inside(p, sc, r),
     ensures
@@ -307,40 +323,6 @@ pub proof fn lemma_outside(pred: SRExpr, w: SRow, sc: SSchema, p: SPath, r: SRow
         lemma_out_of_bounds(pred, w, sc, cs, false, p.lo, r, k);
     } else {
         lemma_out_of_bounds(pred, w, sc, cs, true, p.hi, r, k);
-    }
-}
-
-/// So the rows inside give all there is.
-pub proof fn lemma_wanted_steps(q: SStage, acc: Acc, w: SRow, t: STable, p: SPath, rs: Seq<SRow>, ts: Seq<Seq<SRow>>)
-    requires
-        schema_wf(t.schema),
-        forall|i: int| 0 <= i < rs.len() ==> row_ok(t.schema, #[trigger] rs[i]),
-        p == plan(q.pred, w, t.schema),
-        path_sound(p, q.pred, w, t.schema),
-        ts.len() > 0,
-    ensures
-        steps(q, acc, cross_rows(w, rs, ts)) == steps(q, acc, cross_rows(w, wanted(p, t.schema, rs), ts)),
-    decreases rs.len(),
-{
-    let sc = t.schema;
-    if rs.len() > 0 {
-        let one = cross(w + rs[0], ts.skip(1));
-        let rest = rs.skip(1);
-        assert forall|i: int| 0 <= i < rest.len() implies row_ok(sc, #[trigger] rest[i]) by {
-            assert(rest[i] == rs[i + 1]);
-        }
-        lemma_steps_add(q, acc, one, cross_rows(w, rest, ts));
-        lemma_wanted_steps(q, steps(q, acc, one), w, t, p, rest, ts);
-        assert(row_ok(sc, rs[0]));
-        if inside(p, sc, rs[0]) {
-            let s = wanted(p, sc, rs);
-            assert(s[0] == rs[0]);
-            assert(s.skip(1) =~= wanted(p, sc, rest));
-            lemma_steps_add(q, acc, one, cross_rows(w, wanted(p, sc, rest), ts));
-        } else {
-            lemma_outside(q.pred, w, sc, p, rs[0]);
-            lemma_cross_killed(q, acc, w + rs[0], ts.skip(1));
-        }
     }
 }
 
@@ -448,45 +430,68 @@ pub proof fn lemma_wanted_skip(p: SPath, sc: SSchema, rs: Seq<SRow>, i: int)
 
 // ---- in round numbers ----
 
-/// Whatever the plan is, nested loops that scan every table whole are the worst: `n1 + n1 * n2 + n1 * n2 * n3 ...`, twice.
-pub open spec fn nested(ts: Seq<STable>) -> nat
+/// Whatever the plan is, nested loops that scan every table whole are the worst: `n1 + n1 * n2 + n1 * n2 * n3 ...`, twice. With a condition
+/// that gives `k` paths (`most_ways`) it is `k + 1` times: each may lead to the same rows.
+pub open spec fn nested(k: nat, ts: Seq<STable>) -> nat
     decreases ts.len(),
 {
     if ts.len() == 0 {
         0
     } else {
-        2 * ts[0].rows.len() + 1 + ts[0].rows.len() * nested(ts.skip(1))
+        k * ts[0].rows.len() + k + ts[0].rows.len() + ts[0].rows.len() * nested(k, ts.skip(1))
     }
 }
 
-/// And of each table at most its primary keys are in memory, never a product.
-pub open spec fn table_sizes(ts: Seq<STable>) -> nat
+/// And of each table at most its primary keys are in memory, once for each path, never a product.
+pub open spec fn table_sizes(k: nat, ts: Seq<STable>) -> nat
     decreases ts.len(),
 {
     if ts.len() == 0 {
         0
     } else {
-        ts[0].rows.len() + 1 + table_sizes(ts.skip(1))
+        k * ts[0].rows.len() + 2 + table_sizes(k, ts.skip(1))
+    }
+}
+
+proof fn lemma_far_most(ps: Seq<SPath>, sc: SSchema, rs: Seq<SRow>)
+    ensures
+        ways_far(ps, sc, rs) <= ps.len() * rs.len(),
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        lemma_far_most(ps.drop_last(), sc, rs);
+        lemma_reached(ps.last(), sc, rs);
+        assert((ps.len() - 1) * rs.len() + rs.len() == ps.len() * rs.len()) by (nonlinear_arith);
     }
 }
 
 pub proof fn lemma_scan_most(q: SStage, acc: Acc, w: SRow, ts: Seq<STable>)
     ensures
-        scan_cost(q, acc, w, ts).reads <= nested(ts),
-        scan_cost(q, acc, w, ts).peak <= table_sizes(ts),
+        scan_cost(q, acc, w, ts).reads <= nested(most_ways(q.pred), ts),
+        scan_cost(q, acc, w, ts).peak <= table_sizes(most_ways(q.pred), ts),
         scan_cost(q, acc, w, ts).writes == 0,
     decreases ts.len(), 1nat, 0nat,
 {
     if ts.len() > 0 {
-        let sc = ts[0].schema;
-        let p = plan(q.pred, w, sc);
-        let rs = wanted(p, sc, ts[0].rows);
-        lemma_wanted_len(p, sc, ts[0].rows);
-        lemma_reached(p, sc, ts[0].rows);
-        lemma_rows_most(q, acc, w, rs, ts);
-        assert(rs.len() * nested(ts.skip(1)) <= ts[0].rows.len() * nested(ts.skip(1))) by (nonlinear_arith)
+        let k = most_ways(q.pred);
+        let (sc, rs) = (ts[0].schema, ts[0].rows);
+        let ps = plan(q.pred, w, sc);
+        let want = wanted_any(ps, sc, rs);
+        lemma_most_ways(q.pred, w, sc);
+        lemma_any_len(ps, sc, rs);
+        lemma_far_most(ps, sc, rs);
+        lemma_rows_most(q, acc, w, want, ts);
+        if ps.len() == 1 {
+            lemma_reached(ps[0], sc, rs);
+        }
+        assert(want.len() * nested(k, ts.skip(1)) <= rs.len() * nested(k, ts.skip(1))) by (nonlinear_arith)
             requires
-                rs.len() <= ts[0].rows.len(),
+                want.len() <= rs.len(),
+        ;
+        assert(ps.len() * rs.len() <= k * rs.len() && rs.len() <= k * rs.len()) by (nonlinear_arith)
+            requires
+                ps.len() <= k,
+                1 <= k,
         ;
     }
 }
@@ -495,17 +500,18 @@ proof fn lemma_rows_most(q: SStage, acc: Acc, w: SRow, rs: Seq<SRow>, ts: Seq<ST
     requires
         ts.len() > 0,
     ensures
-        rows_cost(q, acc, w, rs, ts).reads <= rs.len() + rs.len() * nested(ts.skip(1)),
-        rows_cost(q, acc, w, rs, ts).peak <= table_sizes(ts.skip(1)),
+        rows_cost(q, acc, w, rs, ts).reads <= rs.len() + rs.len() * nested(most_ways(q.pred), ts.skip(1)),
+        rows_cost(q, acc, w, rs, ts).peak <= table_sizes(most_ways(q.pred), ts.skip(1)),
         rows_cost(q, acc, w, rs, ts).writes == 0,
     decreases ts.len(), 0nat, rs.len(),
 {
+    let k = most_ways(q.pred);
     if rs.len() > 0 && !full(q, acc) {
         lemma_scan_most(q, acc, w + rs[0], ts.skip(1));
         lemma_rows_most(q, steps(q, acc, cross(w + rs[0], rows_of(ts.skip(1)))), w, rs.skip(1), ts);
-        assert((rs.len() - 1) * nested(ts.skip(1)) + nested(ts.skip(1)) == rs.len() * nested(ts.skip(1))) by (nonlinear_arith);
+        assert((rs.len() - 1) * nested(k, ts.skip(1)) + nested(k, ts.skip(1)) == rs.len() * nested(k, ts.skip(1))) by (nonlinear_arith);
     }
-    assert(rs.len() * nested(ts.skip(1)) >= 0) by (nonlinear_arith);
+    assert(rs.len() * nested(k, ts.skip(1)) >= 0) by (nonlinear_arith);
 }
 
 proof fn lemma_fixed_two(lo: SRow, hi: SRow, k: SRow, l: SRow)

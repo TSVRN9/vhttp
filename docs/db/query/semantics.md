@@ -90,9 +90,16 @@ map only.
   bitmap scan. So rows come in primary-key order whatever they are found by, which the meaning fixes (for LIMIT, and for which error
   is first). The cost: LIMIT stops the fetching but not the reading of the range, and the keys of the range are held in memory.
   All columns of the condition being in the index does not save the fetch.
-- **Choice** (`plan::choose_path`). For each table, given the rows of those before it: the index or primary key with the most leading
+- **Choice** (`plan::choose_path`, `ways::choose_plan`). For each table, given the rows of those before it: the index or primary key with the most leading
   columns fixed to one value, then one with a range on the next column; the primary key on a tie. There are no statistics and no join
   reordering. The choice is proved to be harmless, not to be good.
+- **IN and OR** (`ways.rs`, `gather.rs`). A conjunct that is `c IN (..)`, a list or a subquery, or an OR has choices. If each of them, together
+  with the rest of the condition, gives a path that fixes a column and is better than the one path without it, the table is read by all of
+  them: the primary keys that they lead to are put together, sorted, taken once each, and the rows fetched in that order (PostgreSQL's
+  bitmap OR). The first such conjunct is taken, and none if the primary key is fixed whole anyway. A side of an OR that is an AND is
+  no choice: one that fails can hide an error that the OR must report. `c = NULL` and an empty list lead nowhere and read nothing. The choices are
+  judged and then read one at a time, so a long list takes no memory for its paths. `ways::lemma_outside_ways`: a row that no
+  path leads to makes the condition false.
 - An inner table of a join is found the same way for each outer row, so an index on the join column gives an index nested loop.
   SELECT, UPDATE and DELETE use the same scan.
 - **Long entries** (`slots.rs`). The map takes keys of 511 bytes at most, and an indexed text can be longer. SQLite keeps the first bytes of
@@ -138,12 +145,12 @@ nothing, and none is read but the one that ends the range. Sorting, grouping, an
   otherwise the three values of SQL (`sem::among`).
 - **Cost** (`sub::knowns_cost`, `sub::each_cost`): of those that stand alone the sum, and the values are held, sorted, so that IN looks one up by
   halving; of the others the sum over the rows they are run for, each time with the schemas read again. EXISTS ends its query after a row, a value
-  after two (`sub::limited`). A condition with IN does not choose an index: `WHERE id IN (SELECT ..)` reads the table.
+  after two (`sub::limited`). `WHERE id IN (SELECT ..)` then reads one row for each value.
 
 ## Cost
 
 `cost::cost(statement, params, db)` is a bound on the work, in the `ensures` of `exec::execute_on` (`paid`). It is not a formula of the
-table's size: `reach::scan_cost` follows the plan, so it counts the rows inside the bounds that the plan gets (`plan::plan`), for the outer
+table's size: `reach::scan_cost` follows the plan, so it counts the rows inside the bounds that the plan gets (`ways::plan`), for the outer
 rows there are, up to the LIMIT. Four numbers:
 
 - **reads**: calls of `get` and `seek`, and steps of a `Cursor`; each gives one entry at most and makes one search at most. A cursor reads ahead, so
@@ -177,6 +184,7 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
 | .. DO UPDATE, for each row in the way | `2 + 11k + 2s` | `8(1 + k)` | the scans' | 3, and the scan's and 2 |
 | scan of a table by the primary key, `w` rows in range | `w + 1` | | | 1 |
 | the same by an index, `e` entries in range | `e + 1 + w` | | `w lg(w)` | `e + 1` |
+| the same by `p` paths (IN, OR), which give `s` keys of `w` rows and read `e` entries for them | `e + p + w` | | those of each path, and `s (lg(s) + 1)` | `e + 2` |
 | each SELECT of a UNION, `a` rows before it and `r` of its own | as a SELECT, and 1 for each table again | | its own, and without ALL `(a + r)(lg(a + r) + 1)` | its own and `a + r`; without ALL at least `2(a + r)` |
 | ORDER BY and LIMIT of a UNION of `r` rows | | | `r lg(r)` | `3r` |
 | `(SELECT ..)` in a statement, `v` values | as a SELECT | | and `v lg(v)` | and `v`, until the statement ends |
@@ -199,7 +207,7 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
   merge join.
 - **From the first LEFT, RIGHT or FULL JOIN on** (`join.rs`) each step reads its table by one such scan for each row before it, by an index if ON allows one, and
   the rows so far and those the step makes are both in memory (`cost::steps_cost`); without one no product is ever held.
-  `cost::lemma_mates_most`: a step over `n` rows and a table of `m` reads at most `n (2m + 1)`.
+  `cost::lemma_mates_most`: a step over `n` rows and a table of `m` reads at most `n (2m + 1)`, and with an ON of `p` choices `n (pm + p + m)`.
   A RIGHT or FULL JOIN that joined `k` rows then reads the table once more, whole, compares `k (1 + lg m)` times, and holds `3 m` rows and marks more
   (`cost::alone_cost`).
 - **A sort** is a merge sort, at most `n lg(n)` comparisons (`sort::sort_cost`), of the `h` rows that are left. GROUP BY sorts them, then

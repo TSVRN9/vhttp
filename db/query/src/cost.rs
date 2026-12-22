@@ -11,6 +11,8 @@ use crate::meter::*;
 #[cfg(verus_only)]
 use crate::reach::*;
 #[cfg(verus_only)]
+use crate::ways::*;
+#[cfg(verus_only)]
 use crate::sem::*;
 #[cfg(verus_only)]
 use crate::sub::*;
@@ -877,10 +879,11 @@ pub proof fn lemma_after(b0: Work, b1: Work, b2: Work, n: nat, c: Cost, kept: na
 {
 }
 
-/// A SELECT costs at most this whatever the plan is: nested loops over whole tables, and one sort of what they give.
+/// A SELECT costs at most this whatever the plan is: nested loops over whole tables, once for each path that its condition gives, and one
+/// sort of what they give.
 pub proof fn lemma_query_most(q: SQuery, db: SDb)
     ensures
-        q.steps.len() == 0 ==> query_cost(q, db).reads <= nested(tables_of(q.tables, db)),
+        q.steps.len() == 0 ==> query_cost(q, db).reads <= nested(most_ways(first_stage(q).pred), tables_of(q.tables, db)),
         query_cost(q, db).writes == 0,
 {
     let ts = tables_of(q.tables, db);
@@ -894,22 +897,26 @@ pub proof fn lemma_query_most(q: SQuery, db: SDb)
 /// And a step at most this: its table read whole for each row before it.
 pub proof fn lemma_mates_most(ws: Seq<SRow>, s: SStep, db: SDb)
     ensures
-        mates_cost(ws, s, db).reads <= ws.len() * (2 * db[s.table].rows.len() + 1),
-        mates_cost(ws, s, db).peak <= db[s.table].rows.len() + 1,
+        ({
+            let (k, n) = (most_ways(step_stage(s).pred), db[s.table].rows.len());
+            &&& mates_cost(ws, s, db).reads <= ws.len() * (k * n + k + n)
+            &&& mates_cost(ws, s, db).peak <= k * n + 2
+        }),
         mates_cost(ws, s, db).writes == 0,
     decreases ws.len(),
 {
-    let n = 2 * db[s.table].rows.len() + 1;
+    let k = most_ways(step_stage(s).pred);
+    let n = k * db[s.table].rows.len() + k + db[s.table].rows.len();
     if ws.len() > 0 {
         let ts = seq![db[s.table]];
         lemma_mates_most(ws.drop_last(), s, db);
         lemma_scan_most(step_stage(s), Ok(Seq::empty()), ws.last(), ts);
         assert(ts.skip(1).len() == 0);
-        assert(nested(ts) == n) by {
-            assert(nested(ts.skip(1)) == 0);
+        assert(nested(k, ts) == n) by {
+            assert(nested(k, ts.skip(1)) == 0);
             assert(ts[0].rows.len() * 0 == 0);
         }
-        assert(table_sizes(ts.skip(1)) == 0);
+        assert(table_sizes(k, ts.skip(1)) == 0);
         assert(ws.len() * n == (ws.len() - 1) * n + n) by (nonlinear_arith);
     }
 }
