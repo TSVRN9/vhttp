@@ -46,7 +46,8 @@ pub open spec fn drew(h: Seq<Ev>, i: int) -> bool {
 /// just after a pool was drawn.
 pub open spec fn heard(h: Seq<Ev>, i: int) -> bool {
     match h[i] {
-        Ev::Recv { now, bytes, .. } => bytes.len() <= MAX_RECV && now == clock_after(h.take(i)) && drew(h, i - 1),
+        Ev::Recv { now, bytes, .. } => bytes.len() <= MAX_RECV && now == clock_after(h.take(i)) && drew(h, i - 1)
+            && clock_read(h.take(i)),
         Ev::Clock { read, now, .. } => now == if read > clock_after(h.take(i)) { read } else { clock_after(h.take(i)) },
         Ev::Rand { .. } => true,
         Ev::DfRequested { .. } => true,
@@ -54,10 +55,16 @@ pub open spec fn heard(h: Seq<Ev>, i: int) -> bool {
     }
 }
 
+/// No client brings a valid token of ours: the server sent no Retry.
+pub open spec fn tokenless(cfg: SpecConfig, e: Ev) -> bool {
+    e matches Ev::Recv { now, from, bytes } ==> super::frames::untokened(cfg, bytes, from, now)
+}
+
 /// `h` is a boot and then only what the server heard: it never sent a byte.
 pub open spec fn mute(h: Seq<Ev>, cfg: SpecConfig) -> bool {
     &&& h.len() >= 1 && h[0] == (Ev::Start { cfg })
     &&& forall|i: int| 1 <= i < h.len() ==> #[trigger] heard(h, i)
+    &&& forall|i: int| 0 <= i < h.len() ==> #[trigger] tokenless(cfg, h[i])
 }
 
 /// No datagram of `h` asks for Version Negotiation under table `t`.
@@ -103,6 +110,7 @@ proof fn lemma_idle_step(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq<Spe
         h.len() > 0,
         explained(idle(h, cfg, t), run, units),
         heard(h.push(e), h.len() as int),
+        tokenless(cfg, e),
         e matches Ev::Recv { bytes, .. } ==> !(route_spec(t, bytes) is VersionNegotiation),
     ensures
         explained(idle(h.push(e), cfg, t), r.0, r.1),
@@ -119,7 +127,10 @@ proof fn lemma_idle_step(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable, run: Seq<Spe
             assert(drew(h, h.len() - 1));
             lemma_as_drawn(h);
             let rnd = crate::io::rand_of(h.last()->Rand_bytes);
-            super::frames::lemma_refusal_needs_no_reason(bytes, now, rnd, cfg.params);
+            if route_spec(t, bytes) is NewInitial {
+                super::frames::lemma_no_load(v, bytes, from, now);
+                super::frames::lemma_refused_unasked(v, bytes, from, now, rnd);
+            }
             lemma_unit_preserves_datagram(v, run, units, bytes, from, now, rnd, new);
             (run.push(new), units.push(Unit::Datagram { d: bytes, from, now, rnd }))
         },
@@ -159,6 +170,10 @@ pub proof fn lemma_mute_run(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable) -> (r: (S
             assert(heard(h, i));
             assert(g.take(i) =~= h.take(i));
         }
+        assert forall|i: int| 0 <= i < g.len() implies #[trigger] tokenless(cfg, g[i]) by {
+            assert(tokenless(cfg, h[i]));
+        }
+        assert(tokenless(cfg, h[h.len() - 1]));
         assert forall|i: int| 0 <= i < g.len() implies (#[trigger] g[i] matches Ev::Recv { bytes, .. } ==> !(route_spec(
             t,
             bytes,
@@ -193,6 +208,7 @@ pub proof fn lemma_silent_turn(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq
         pool.len() == crate::io::RAND_POOL,
         d.len() <= MAX_RECV,
         !(route_spec(route_empty(), d) is VersionNegotiation),
+        super::frames::untokened(cfg, d, from, if read > clock_after(h) { read } else { clock_after(h) }),
     ensures
         ({
             let now = if read > clock_after(h) { read } else { clock_after(h) };
@@ -226,6 +242,13 @@ pub proof fn lemma_silent_turn(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq
             assert(hb.drop_last() =~= ha);
             assert(clock_after(ha) == now);
             assert(h1[n + 1] == e2);
+            assert(hb[n] is Clock);
+        }
+    }
+    assert forall|i: int| 0 <= i < h1.len() implies #[trigger] tokenless(cfg, h1[i]) by {
+        if i < n {
+            assert(tokenless(cfg, h[i]));
+            assert(h1[i] == h[i]);
         }
     }
     assert forall|i: int| 0 <= i < h1.len() implies (#[trigger] h1[i] matches Ev::Recv { bytes, .. } ==> !(route_spec(
@@ -265,10 +288,15 @@ pub open spec fn later_clock(t: u64, g: Seq<Ev>) -> u64
 /// What a server in view `v` that has stopped hears: clock reads, random pools, and datagrams for a new connection.
 pub open spec fn unheard(v: SpecServer, g: Seq<Ev>, i: int) -> bool {
     match g[i] {
-        Ev::Recv { now, bytes, .. } => bytes.len() <= MAX_RECV && route_spec(v.route, bytes) is NewInitial && now == later_clock(
+        Ev::Recv { now, from, bytes } => bytes.len() <= MAX_RECV && route_spec(v.route, bytes) is NewInitial && now == later_clock(
             v.last_now,
             g.take(i),
-        ) && drew(g, i - 1),
+        ) && drew(g, i - 1) && clock_read(v.hist + g.take(i)) && super::frames::untokened(v.cfg, bytes, from, now) && !(initial_adm(
+            v,
+            bytes,
+            from,
+            now,
+        ) is Retry),
         Ev::Clock { read, now, .. } => now == if read > later_clock(v.last_now, g.take(i)) {
             read
         } else {
@@ -318,7 +346,8 @@ pub proof fn lemma_stop_dead(v: SpecServer, run: Seq<SpecServer>, units: Seq<Uni
                 assert(g[g.len() - 2] == a.hist.last());
                 lemma_as_drawn(a.hist);
                 let rnd = crate::io::rand_of(a.hist.last()->Rand_bytes);
-                super::frames::lemma_refusal_needs_no_reason(bytes, now, rnd, v.cfg.params);
+                assert(handshakes(a) =~= handshakes(v));
+                super::frames::lemma_refused_unasked(a, bytes, from, now, rnd);
                 lemma_unit_preserves_datagram(a, run1, units1, bytes, from, now, rnd, b);
                 Unit::Datagram { d: bytes, from, now, rnd }
             },

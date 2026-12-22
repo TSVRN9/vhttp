@@ -162,12 +162,12 @@ pub open spec fn carried(h: Seq<Ev>, a: Seq<Act>, id: u64, o: nat) -> bool {
 /// quiet as before it, all but the timer, which backs off. What was sent and not lost is owed no more than before.
 pub proof fn lemma_probe_not_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind, id: u64, o: nat)
     requires
-        !owes_stream(h, a, l, id, o),
+        !owes_stream(h, cfg, a, l, id, o),
         carried(h, a, id, o),
     ensures
         pto_count(a.push(Act::Pto { k })) == pto_count(a) + 1,
         frames_out(h, a.push(Act::Pto { k })) == frames_out(h, a),
-        !owes_stream(h, a.push(Act::Pto { k }), l, id, o),
+        !owes_stream(h, cfg, a.push(Act::Pto { k }), l, id, o),
 {
     let b = a.push(Act::Pto { k });
     assert(b.drop_last() =~= a);
@@ -191,11 +191,11 @@ pub proof fn lemma_probe_not_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<A
 /// MM-5: the control stream and its SETTINGS are never owed (RFC 9114 §6.2.1: "Each side MUST initiate a single control
 /// stream at the beginning of the connection and send its SETTINGS frame as the first frame on this stream"): a server
 /// that never opens it owes nothing on it.
-pub proof fn lemma_settings_not_owed(h: Seq<Ev>, a: Seq<Act>, l: Life)
+pub proof fn lemma_settings_not_owed(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, l: Life)
     requires
         !l.out.contains_key(3),
     ensures
-        forall|o: nat| !#[trigger] owes_stream(h, a, l, 3, o),
+        forall|o: nat| !#[trigger] owes_stream(h, cfg, a, l, 3, o),
 {
 }
 
@@ -259,14 +259,14 @@ pub proof fn lemma_draw_reused(h: Seq<Ev>, at: int, later: int, p: SpecOutPacket
 /// MM-12: the stateless reset token in our transport parameters may be anything, the same for every client: `tp_ok` leaves
 /// it out and `fresh_ok` asks only for NEW_CONNECTION_ID's. A client that knows its own token could then reset every
 /// other connection (RFC 9000 §10.3: "a 16-byte value that is hard to guess").
-pub proof fn lemma_any_reset_token(cfg: SpecConfig, l: Life, scid: Seq<u8>, tp: Seq<u8>, token: Option<Seq<u8>>)
+pub proof fn lemma_any_reset_token(h: Seq<Ev>, cfg: SpecConfig, l: Life, scid: Seq<u8>, tp: Seq<u8>, token: Option<Seq<u8>>)
     requires
-        tp_ok(cfg, l, scid),
+        tp_ok(h, cfg, l, scid),
         rfc_transport_params(tp, false) == Ok::<SpecTp, _>(
             SpecTp { stateless_reset_token: token, ..rfc_transport_params(l.tp, false)->Ok_0 },
         ),
     ensures
-        tp_ok(cfg, Life { tp, ..l }, scid),
+        tp_ok(h, cfg, Life { tp, ..l }, scid),
 {
 }
 
@@ -349,11 +349,11 @@ pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
     if a.len() > 0 && !(a.last() is Gone) && n.0 % 2 == 0 && h3_read(a, n.0) == (0nat, false) {
         lemma_idle_act(h, cfg, l, a, n.0);
     }
-    if at.2 >= 0 && !owes_stream(h, a, l, n.0, at.2 as nat) && carried(h, a, n.0, at.2 as nat) {
+    if at.2 >= 0 && !owes_stream(h, cfg, a, l, n.0, at.2 as nat) && carried(h, a, n.0, at.2 as nat) {
         lemma_probe_not_owed(h, cfg, l, a, p.kind, n.0, at.2 as nat);
     }
     if !l.out.contains_key(3) {
-        lemma_settings_not_owed(h, a, l);
+        lemma_settings_not_owed(h, cfg, a, l);
     }
     if must_close(h, cfg, l, a) && closed_by_us(h, a) is None && end_at(h, cfg, l, a) == Some(n.1 as int) {
         lemma_silent_violation(h, cfg, l, a, n.1 as int, n.1);
@@ -375,13 +375,21 @@ pub proof fn lemma_account_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
         lemma_window_grows_unused(h, cfg, l, a, p.kind, p.pn);
     }
     lemma_free_measurements(h);
+    if a.len() > 0 && !(a.last() is Gone) && persistent_loss(h, cfg, l, a, ev_peer(h[at.0]), at.1, at.2) {
+        crate::critic::acts::lemma_persist_again(h, cfg, l, a, ev_peer(h[at.0]), at.1, at.2);
+    }
+    if a.len() > 0 && !(a.last() is Gone) && (l.acts[at.1] matches Act::Opened { at: b, off, gen, seen, p: q } && seen <= a.len()
+        && opened_ok(h, cfg, l, a.push(Act::Tick { at: at.0 }), b, off, gen, seen, q)) {
+        let x = l.acts[at.1];
+        crate::critic::acts::lemma_opened_early(h, cfg, l, a, at.0, x->Opened_at, x->Opened_off, x->Opened_gen, x->Opened_seen, x->Opened_p);
+    }
     if fresh_ok(h, at.1, p) && at.1 <= at.0 {
         lemma_draw_reused(h, at.1, at.0, p);
     }
-    if tp_ok(cfg, l, r.0) && rfc_transport_params(r.1, false) == Ok::<SpecTp, _>(
+    if tp_ok(h, cfg, l, r.0) && rfc_transport_params(r.1, false) == Ok::<SpecTp, _>(
         SpecTp { stateless_reset_token: Some(r.0), ..rfc_transport_params(l.tp, false)->Ok_0 },
     ) {
-        lemma_any_reset_token(cfg, l, r.0, r.1, Some(r.0));
+        lemma_any_reset_token(h, cfg, l, r.0, r.1, Some(r.0));
     }
     if a.len() > 0 && end_at(h, cfg, l, a) is None && (idle_at(h, cfg, l, a) matches Some(t) ==> time_of(h, a) < t) {
         lemma_handshake_deadline_forbidden(h, cfg, l, a);

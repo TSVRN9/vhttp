@@ -13,6 +13,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::p10a::tp_for;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::units::*;
@@ -369,6 +371,7 @@ pub proof fn lemma_unit_preserves_dropped(
         explained(v, run, units),
         unit_ok(v, Unit::Dropped { d, from, now, pool }, new),
         now == v.last_now,
+        clock_read(v.hist),
         pool_drawn(v.hist, pool),
     ensures
         explained(new, run.push(new), units.push(Unit::Dropped { d, from, now, pool })),
@@ -379,7 +382,7 @@ pub proof fn lemma_unit_preserves_dropped(
     lemma_explained_push(v, run, units, Unit::Dropped { d, from, now, pool }, new);
 }
 
-/// The datagram unit's history: its `Recv`, then at most one `Sent` (a Version Negotiation answer).
+/// The datagram unit's history: its `Recv`, then at most one `Sent` (a Version Negotiation answer or a Retry).
 pub open spec fn dispatch_hist(h0: Seq<Ev>, e: Ev, h1: Seq<Ev>) -> bool {
     &&& h1.len() == h0.len() + 1 || (h1.len() == h0.len() + 2 && h1.last() is Sent)
     &&& h1.take(h0.len() + 1int) == h0.push(e)
@@ -456,6 +459,7 @@ pub proof fn lemma_unit_preserves_datagram(
         dispatch_ok(v, d, from, now, rnd, new),
         admitted_ok(v, new),
         now == v.last_now,
+        clock_read(v.hist),
         rnd_drawn(v.hist, rnd),
     ensures
         explained(new, run.push(new), units.push(Unit::Datagram { d, from, now, rnd })),
@@ -480,6 +484,7 @@ pub proof fn lemma_unit_preserves_timer(
         explained(v, run, units),
         unit_ok(v, Unit::Timer { now, rnd }, new),
         now == v.last_now,
+        clock_read(v.hist),
         rnd_drawn(v.hist, rnd),
     ensures
         explained(new, run.push(new), units.push(Unit::Timer { now, rnd })),
@@ -510,6 +515,7 @@ pub proof fn lemma_unit_preserves_pump(
         explained(v, run, units),
         unit_ok(v, Unit::Pump { now, rnd }, new),
         now == v.last_now,
+        clock_read(v.hist),
         rnd_drawn(v.hist, rnd),
     ensures
         explained(new, run.push(new), units.push(Unit::Pump { now, rnd })),
@@ -609,6 +615,7 @@ proof fn lemma_send_step(
         sends_chain(old, slot, now, new, chain, paths),
         old.slots.dom().len() <= MAX_CONNS,
         now == old.last_now,
+        clock_read(old.hist),
         0 <= i,
         i < new.hist.len() - old.hist.len(),
     ensures
@@ -675,6 +682,7 @@ proof fn lemma_send_last(
         sends_chain(old, slot, now, new, chain, paths),
         admitted_ok(old, new),
         now == old.last_now,
+        clock_read(old.hist),
     ensures
         step_ok(
             send_view(old, slot, new, chain, new.hist.len() - old.hist.len()),
@@ -724,6 +732,7 @@ proof fn lemma_sends_prefix(
         sends_chain(v, slot, now, new, chain, paths),
         v.slots.dom().len() <= MAX_CONNS,
         now == v.last_now,
+        clock_read(v.hist),
         0 <= i <= new.hist.len() - v.hist.len(),
     ensures
         explained(send_view(v, slot, new, chain, i), r.0, r.1),
@@ -759,6 +768,7 @@ pub proof fn lemma_unit_preserves_transmit(
         admitted_ok(v, new),
         v.slots.dom().len() <= MAX_CONNS,
         now == v.last_now,
+        clock_read(v.hist),
     ensures
         explained(new, r.0, r.1),
         all_sent(new.hist, v.hist.len() as int, new.hist.len() as int),
@@ -800,25 +810,15 @@ pub proof fn lemma_units_frame(old: SpecServer, u: Unit, new: SpecServer) -> (sl
                     None
                 },
                 SpecRoute::NewInitial => {
-                    if exists|c: ConnId, ev: Seq<AppEvent>| new.slots.contains_key(c) && !old.slots.contains_key(c)
-                        && #[trigger] accepted_ok(d, 0, now, rnd, old.cfg.params, Some(new.slots[c].q), ev)
-                        && new.slots[c].addrs == Map::empty().insert(0, from) && new.slots[c].started == now
-                        && units_frame(old, new, Some(c)) && new.hist == old.hist.push(
-                        Ev::Recv { now, from, bytes: d },
-                    ) {
-                        let (c, ev) = choose|c: ConnId, ev: Seq<AppEvent>|
-                            new.slots.contains_key(c) && !old.slots.contains_key(c) && #[trigger] accepted_ok(
-                                d,
-                                0,
-                                now,
-                                rnd,
+                    if accepted(old, d, from, now, rnd, new) {
+                        let (c, tp, ev) = choose|c: ConnId, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
+                            new.slots.contains_key(c) && !old.slots.contains_key(c) && tp_for(
+                                tp,
                                 old.cfg.params,
-                                Some(new.slots[c].q),
-                                ev,
-                            ) && new.slots[c].addrs == Map::empty().insert(0, from) && new.slots[c].started == now
-                                && units_frame(old, new, Some(c)) && new.hist == old.hist.push(
-                                Ev::Recv { now, from, bytes: d },
-                            );
+                                token_od(old, d, from, now),
+                            ) && #[trigger] accepted_ok(d, 0, now, rnd, tp, Some(new.slots[c].q), ev)
+                                && new.slots[c].addrs == Map::empty().insert(0, from) && new.slots[c].started == now
+                                && units_frame(old, new, Some(c));
                         Some(c)
                     } else {
                         None

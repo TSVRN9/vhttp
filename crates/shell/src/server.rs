@@ -17,7 +17,7 @@ use crate::io::{Io, RAND_POOL};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use loader::load::config_of;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::master::{cost_ok, mem_bounded};
+use crate::master::{cost_ok, mem_bounded, one_clock};
 #[allow(unused_imports)]
 use crate::master::Res;
 #[cfg(verus_keep_ghost)]
@@ -104,7 +104,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     }
 
     /// Builds the server from the operator's bytes and the result of the adapter's DF request (§5.5 item 4), then draws
-    /// a random pool whose first 16 bytes key the route table's reset-token index (design §9.4, fill QR-2). The
+    /// a random pool whose first 16 bytes key the route table's reset-token index (design §9.4, fill QR-2) and whose next
+    /// 32 are the Retry token key (`initial_ok`). The
     /// history records both: `[Start { cfg }, DfRequested { ok: df }, Rand { bytes }]`, a history `server_ok` holds of.
     #[allow(unused_variables)]  // `df` is recorded in the ghost history only
     pub fn boot<I: Io>(
@@ -118,10 +119,12 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r matches Some(s) ==> {
                 &&& exists|p: Seq<u8>|
                     s.hist() == seq![Ev::Start { cfg: s.cfg_spec() }, Ev::DfRequested { ok: df }, Ev::Rand { bytes: p }]
+                        && s.cfg_spec().retry_key == p.subrange(16, 48)
                 &&& server_ok(s.hist(), s.cfg_spec())
                 &&& s.mem_len() <= MEM_TOTAL()
                 &&& s.last_used() == 0
-                // F and G of the master statement (`crate::master`)
+                // T, F and G of the master statement (`crate::master`)
+                &&& one_clock(s.hist())
                 &&& mem_bounded(s.res())
                 &&& cost_ok(s.hist(), s.res())
                 &&& timers_armed(s.view())
@@ -139,11 +142,13 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             pool[8], pool[9], pool[10], pool[11], pool[12], pool[13], pool[14], pool[15],
         ];
         let ghost pool0 = pool@;
-        let booted = U::boot(args, files, &key, cfg);
-        // the pool and the route key's copy are done with (tr-43)
+        let mut rkey = retry_key_of(&pool);
+        let booted = U::boot(args, files, &key, rkey, cfg);
+        // the pool and the copies of the route and Retry keys are done with (tr-43)
         wipe579(&mut pool);
         wipe16(&mut key);
-        assert(pool@ == zeroed(579) && key@ == zeroed(16));
+        wipe32(&mut rkey);
+        assert(pool@ == zeroed(579) && key@ == zeroed(16) && rkey@ == zeroed(32));
         match booted {
             None => None,
             Some(u) => {
@@ -164,6 +169,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     assert(seq![s0, s1].push(s2) =~= run0);
                     assert(seq![Unit::Observe { e }].push(Unit::Observe { e: e2 }) =~= units0);
                     lemma_explained_server_ok(s2, run0, units0);
+                    lemma_one_clock(s2, run0, units0);
                     assert(s2.hist =~= seq![Ev::Start { cfg: s0.cfg }, e, e2]);
                     lemma_cost_boot(s2.hist, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty() });
                     lemma_mem_bounded(s2, u.mem_len(), u.tables_mem(), Seq::empty());
@@ -200,7 +206,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.mem_len() <= MEM_TOTAL(),
             r.last_used() <= x_turn(turn_in(s.hist(), r.hist()), turn_out(s.hist(), r.hist()), s.size()),
             r.last_used() <= X_TURN(),
-            // F and G of the master statement (`crate::master`), for every turn so far
+            // T, F and G of the master statement (`crate::master`), for every turn so far
+            one_clock(r.hist()),
             mem_bounded(r.res()),
             cost_ok(r.hist(), r.res()),
             // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
@@ -230,6 +237,9 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             units,
         );
         let ghost v2 = u.view();
+        assert(clock_read(v2.hist)) by {
+            assert(v2.hist[v0.hist.len() as int] is Clock);
+        }
         let ghost p0 = pool@;
         let (touched, held, Ghost(run3), Ghost(units3), Ghost(din)) = one_unit(
             &mut u,
@@ -251,6 +261,11 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             u.lemma_wf();
             lemma_x_turn_max(din, (MAX_POLLS * MAX_DATAGRAM) as nat, v0.size);
             lemma_units_fit_turn(din, (MAX_POLLS * MAX_DATAGRAM) as nat, v0.size, v3.size);
+            assert(clock_read(v3.hist)) by {
+                assert(v3.hist.take(v3.hist.len() as int) =~= v3.hist);
+                lemma_turn_prefix(v0.hist, v2.hist, v3.hist, v3.hist, din, e1, e2);
+                assert(v3.hist[v0.hist.len() as int] is Clock);
+            }
         }
         let (Ghost(run4), Ghost(units4), Ghost(tout)) = transmit_touched(
             &mut u,
@@ -271,6 +286,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             u.lemma_wf();
             lemma_turn_preserves(v0, v2, v3, v4, run4, units4, din, tout, e1, e2, b3, b.n());
             lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
+            lemma_one_clock(v4, run4, units4);
             lemma_x_turn_size(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size);
             let r0 = Res { conns: Seq::empty(), mem: 0, steps: steps@ };
             lemma_cost_turn(v0.hist, v4.hist, v0.last_now, r0, Res { steps: steps@.push(used), ..r0 }, used);
@@ -286,6 +302,26 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         Server { u, cfg, last_now: now, used: Ghost(used), steps: Ghost(steps@.push(used)), run: Ghost(run4), units: Ghost(units4), rx, held }
     }
 
+}
+
+/// The Retry token key: bytes 16 to 47 of the pool drawn at boot.
+fn retry_key_of(pool: &[u8; RAND_POOL]) -> (k: [u8; 32])
+    ensures
+        k@ == pool@.subrange(16, 48),
+{
+    let mut k = [0u8; 32];
+    let mut i: usize = 0;
+    while i < 32
+        invariant
+            i <= 32,
+            forall|j: int| 0 <= j < i ==> k@[j] == pool@[16 + j],
+        decreases 32 - i,
+    {
+        k[i] = pool[16 + i];
+        i += 1;
+    }
+    assert(k@ =~= pool@.subrange(16, 48));
+    k
 }
 
 /// `turn_events_ok` extends the history.
@@ -446,6 +482,7 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         held matches Some((len, _)) ==> len <= MAX_RECV,
         explained(old(u).view(), run@, units@),
         now == old(u).view().last_now,
+        clock_read(old(u).view().hist),
         pool_drawn(old(u).view().hist, old(pool)@),
         old(b).n() == X_TURN(),
     ensures
@@ -571,6 +608,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         old(u).wf(),
         explained(old(u).view(), run@, units@),
         now == old(u).view().last_now,
+        clock_read(old(u).view().hist),
         touched matches Some(c) ==> old(u).view().slots.contains_key(c),
         old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(u).view().size),
     ensures

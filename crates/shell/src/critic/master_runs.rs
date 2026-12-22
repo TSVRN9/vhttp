@@ -38,7 +38,7 @@ pub proof fn lemma_master_good_vn(cfg: SpecConfig, read: u64, pool: Seq<u8>, fro
         assert(h[at + 1] is Sent);
         assert(!opens_conn(h, ls, at));
     }
-    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, ls, at) by {
+    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) by {
         assert(at == 4);
         assert(h[at - 1] is Recv);
     }
@@ -69,7 +69,11 @@ pub proof fn lemma_master_unprompted_send_rejects(h: Seq<Ev>, cfg: SpecConfig, l
         !accounts(h, cfg, ls),
 {
     if accounts(h, cfg, ls) {
-        assert(sent_for(h, ls, i));
+        assert(sent_for(h, cfg, ls, i));
+        if retry_ok(h, cfg, ls, i) {
+            assert(h[i - 1] is Recv);
+            assert(client_before(h, i));
+        }
         let (j, n) = choose|j: int, n: int| #![trigger ls[j].acts[n]]
             0 <= j < ls.len() && 0 <= n < ls[j].acts.len() && takes(ls[j].acts[n], i);
         lemma_life_begins(h, cfg, ls[j], n, i);

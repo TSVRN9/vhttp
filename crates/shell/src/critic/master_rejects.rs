@@ -253,7 +253,7 @@ pub proof fn lemma_sleeps_on_request_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
         !ending(h, cfg, l, a),
         head_on(h, a, id) is Some,
         !stream_stopped(h, a, id),
-        !answered(h, l, a, id),
+        !answered(h, cfg, l, a, id),
     ensures
         !asleep_ok(h, cfg, l, a, until),
 {

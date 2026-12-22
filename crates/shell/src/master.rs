@@ -13,9 +13,9 @@ use vstd::prelude::*;
 #[allow(unused_imports)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use h3::api_spec::h3_refused::{rfc_h3_abort, rfc_h3_close, RfcH3Trace};
+use crate::handler::spec_answer;
 #[cfg(verus_keep_ghost)]
-use h3::conn::lit_head_method;
+use h3::api_spec::h3_refused::{rfc_h3_abort, rfc_h3_close, RfcH3Trace};
 #[cfg(verus_keep_ghost)]
 use h3::conn::spec_control::{ctrl_preamble, goaway_frames, nonincreasing};
 #[cfg(verus_keep_ghost)]
@@ -40,6 +40,10 @@ use quic::api::recovery::{cc_init, cc_on_acked, cc_on_lost, loss_delay_spec, rtt
 use quic::api::recovery::{BURST, MIN_CWND};
 #[allow(unused_imports)]
 use quic::api_spec::conn_api::{SpecPathCc, SpecPathRtt, SpecRecord};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p10a::{initial_of, retry_stamp, retry_token, retry_ttl_us, rfc_retry_packet, token_check};
+#[allow(unused_imports)]
+use quic::api_spec::p10a::Token;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::{conf_limit, integ_limit, kp_bit};
 #[allow(unused_imports)]
@@ -505,14 +509,31 @@ pub open spec fn tls_ok(h: Seq<Ev>, a: Seq<Act>, lv: Level, data: Seq<u8>, r: in
     &&& data == b.subrange(n as int, (n + data.len()) as int)
 }
 
-/// The parameters TLS sends are the configuration's, with this connection's IDs (RFC 9000 §7.3).
-pub open spec fn tp_ok(cfg: SpecConfig, l: Life, scid: Seq<u8>) -> bool {
+/// What the token in the client Initial `h[at]` is to us (RFC 9000 §8.1.2).
+pub open spec fn token_in(h: Seq<Ev>, cfg: SpecConfig, at: int) -> Token<Seq<u8>> {
+    match initial_of(ev_data(h[at])) {
+        Some((_, _, tok)) => token_check(cfg.retry_key, tok, ev_peer(h[at]).b@, ev_now(h[at])),
+        None => Token::NotOurs,
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
+//# The values provided by a peer for these transport parameters MUST
+//# match the values that an endpoint used in the Destination and Source
+//# Connection ID fields of Initial packets that it sent (and received,
+//# for servers).
+/// The parameters TLS sends are the configuration's, with this connection's IDs (RFC 9000 §7.3): after a Retry, the ID
+/// the client chose first (its token carries it) and the ID the Retry gave it.
+pub open spec fn tp_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, scid: Seq<u8>) -> bool {
     rfc_transport_params(l.tp, false) matches Ok(t) && {
-        &&& t.original_destination_connection_id == Some(l.odcid)
+        &&& match token_in(h, cfg, born(l)) {
+            Token::Valid(o) => t.original_destination_connection_id == Some(o) && t.retry_source_connection_id == Some(l.odcid),
+            _ => t.original_destination_connection_id == Some(l.odcid) && t.retry_source_connection_id is None,
+        }
         &&& t.initial_source_connection_id == Some(scid)
-        &&& t.retry_source_connection_id is None
         &&& t == SpecTp {
             original_destination_connection_id: t.original_destination_connection_id,
+            retry_source_connection_id: t.retry_source_connection_id,
             initial_source_connection_id: t.initial_source_connection_id,
             stateless_reset_token: t.stateless_reset_token,
             ..cfg.params@
@@ -1113,25 +1134,13 @@ pub open spec fn read_ok(h: Seq<Ev>, a: Seq<Act>, id: u64, n: nat, fin: bool) ->
     &&& fin ==> ended_at(frames_in(h, a), id, n)
 }
 
-/// The response's content and its type.
-pub open spec fn ok_response(m: Seq<u8>) -> SpecResponse {
-    SpecResponse {
-        status: 200,
-        headers: seq![(crate::handler::CT_NAME@, crate::handler::CT_VALUE@)],
-        //= https://www.rfc-editor.org/rfc/rfc9110#section-9.3.2
-        //# The HEAD method is identical to GET except that the server MUST NOT
-        //# send content in the response.
-        body: if m == lit_head_method() { Seq::empty() } else { crate::handler::RESPONSE_BODY@ },
-    }
-}
-
-/// The response to a request: the resource every target names here, 501 for the CONNECT this server does not
-/// implement (RFC 9110 §9.1), 421 for a scheme it does not serve (§15.5.20).
-pub open spec fn reply(q: SpecRequestHead) -> SpecResponse {
+/// The response to a request: 501 for the CONNECT this server does not implement (RFC 9110 §9.1), 421 for a scheme it
+/// does not serve or an authority its certificate does not name (§15.5.20), else the handler's (`static_response`).
+pub open spec fn reply(cfg: SpecConfig, q: SpecRequestHead) -> SpecResponse {
     match q {
         SpecRequestHead::Connect { .. } => empty_response(501),
         SpecRequestHead::Request(r) => if http_scheme(r.scheme) {
-            ok_response(r.method)
+            spec_answer(cert_names(cfg), r)
         } else {
             empty_response(421)
         },
@@ -1153,9 +1162,9 @@ pub open spec fn head_on(h: Seq<Ev>, a: Seq<Act>, id: u64) -> Option<SpecRequest
 
 /// A: what stream `id` may hold. A request stream holds the one response its request has; stream 3 is our control stream; we
 /// open no other.
-pub open spec fn answered(h: Seq<Ev>, l: Life, a: Seq<Act>, id: u64) -> bool {
+pub open spec fn answered(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, id: u64) -> bool {
     l.out.contains_key(id) && if id % 4 == 0 {
-        head_on(h, a, id) matches Some(q) && response_wire(l.out[id], reply(q))
+        head_on(h, a, id) matches Some(q) && response_wire(l.out[id], reply(cfg, q))
     } else {
         id == 3 && exists|gs: Seq<u64>| #[trigger] nonincreasing(gs) && l.out[3] == ctrl_preamble() + goaway_frames(gs)
     }
@@ -1471,7 +1480,7 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
         SpecFrame::Crypto { offset, data } => is_piece(data, tls_messages(ev, level_of(k)), offset),
         // A, within the client's limits
         SpecFrame::Stream { stream_id, offset, data, fin } => {
-            &&& answered(h, l, a, stream_id)
+            &&& answered(h, cfg, l, a, stream_id)
             &&& is_piece(data, l.out[stream_id], offset)
             &&& fin ==> stream_id % 4 == 0 && offset + data.len() == l.out[stream_id].len()
             &&& stream_id % 4 == 3 ==> stream_id / 4 < max_streams(g, false, their_tp(ev).initial_max_streams_uni)
@@ -1490,7 +1499,7 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
                 0 <= i < g.len() && (#[trigger] g[i]).f == (SpecFrame::StopSending { stream_id, error_code })
         },
         SpecFrame::StopSending { stream_id, error_code } => stream_id % 4 == 0 && h3_read(a, stream_id).0 > 0 && (
-        error_code == h3::codes::H3_NO_ERROR && answered(h, l, a, stream_id) || rfc_h3_abort(
+        error_code == h3::codes::H3_NO_ERROR && answered(h, cfg, l, a, stream_id) || rfc_h3_abort(
             h3_seen(h, l, a),
             stream_id,
             h3_read(a, stream_id).1,
@@ -1577,7 +1586,7 @@ pub open spec fn packet_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
     &&& forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == p.kind ==> pkts(h, a)[i].pn < p.pn
     &&& forall|i: int| 0 <= i < j ==> (#[trigger] ps[i]).kind != p.kind && ps[i].dcid == p.dcid
     &&& theirs(frames_in(h, a), a, p.dcid)
-    &&& p.kind is OneRtt || tp_ok(cfg, l, p.scid)
+    &&& p.kind is OneRtt || tp_ok(h, cfg, l, p.scid)
     &&& forall|i: int| 0 <= i < p.frames.len() ==> frame_ok(
         h,
         cfg,
@@ -1765,8 +1774,8 @@ pub open spec fn carried_by(h: Seq<Ev>, a: Seq<Act>, carries: spec_fn(Fr) -> boo
 }
 
 /// Byte `o` of stream `id` (or its end) is owed: never sent, or sent only in packets that were lost.
-pub open spec fn owes_stream(h: Seq<Ev>, a: Seq<Act>, l: Life, id: u64, o: nat) -> bool {
-    &&& answered(h, l, a, id) && !stream_stopped(h, a, id)
+pub open spec fn owes_stream(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, l: Life, id: u64, o: nat) -> bool {
+    &&& answered(h, cfg, l, a, id) && !stream_stopped(h, a, id)
     &&& if id == 3 { o < ctrl_preamble().len() } else { o <= l.out[id].len() }
     &&& !carried_by(
         h,
@@ -1970,11 +1979,11 @@ pub open spec fn asleep_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
         &&& forall|to: Addr, i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) ==> exists|n: int| 0 <= n < a.len()
             && (#[trigger] a[n]) == (Act::Persist { to }) && n > i
         // every request that is here has its response, unless RFC 9114 has the stream aborted
-        &&& forall|id: u64| (#[trigger] head_on(h, a, id)) is Some && !stream_stopped(h, a, id) ==> answered(h, l, a, id)
+        &&& forall|id: u64| (#[trigger] head_on(h, a, id)) is Some && !stream_stopped(h, a, id) ==> answered(h, cfg, l, a, id)
         // and nothing that may go is kept
         &&& may_go(h, cfg, l, a) ==> {
-            &&& forall|id: u64, o: nat| #![trigger owes_stream(h, a, l, id, o)]
-                hs_complete(h, cfg, l, a) && has_credit(h, cfg, l, a, id, o) ==> !owes_stream(h, a, l, id, o)
+            &&& forall|id: u64, o: nat| #![trigger owes_stream(h, cfg, a, l, id, o)]
+                hs_complete(h, cfg, l, a) && has_credit(h, cfg, l, a, id, o) ==> !owes_stream(h, cfg, a, l, id, o)
             &&& forall|k: PacketKind, o: nat| !#[trigger] owes_crypto(h, cfg, l, a, k, o)
             &&& !owes_done(h, cfg, l, a)
             &&& forall|x: Seq<u8>| times_in(frames_out(h, a), SpecFrame::PathResponse(x)) >= #[trigger] times_in(g, SpecFrame::PathChallenge(x))
@@ -2160,6 +2169,11 @@ pub open spec fn clock_ok(h: Seq<Ev>, at: int) -> bool {
     }
 }
 
+/// T: every event of the history keeps to the one clock.
+pub open spec fn one_clock(h: Seq<Ev>) -> bool {
+    forall|at: int| 0 <= at < h.len() ==> #[trigger] clock_ok(h, at)
+}
+
 /// The two connections never give TLS the same random draw.
 pub open spec fn rand_apart(x: Life, y: Life) -> bool {
     forall|i: int, j: int| #![trigger x.acts[i], y.acts[j]]
@@ -2169,8 +2183,28 @@ pub open spec fn rand_apart(x: Life, y: Life) -> bool {
         } ==> p != q))
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-17.2.5.1
+//# This value MUST NOT be equal to the Destination
+//# Connection ID field of the packet sent by the client.
+/// The datagram `h[at]` is the Retry (RFC 9000 §8.1.2, §17.2.5) to the client Initial `h[at - 1]`, which names no
+/// connection of ours and carries no token of ours: back to the address it came from, a new random connection ID, a
+/// token only that address can use, and no more bytes than came (§8.1).
+pub open spec fn retry_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
+    let d = ev_data(h[at - 1]);
+    let from = ev_peer(h[at - 1]);
+    let e = (retry_stamp(ev_now(h[at])) + retry_ttl_us()) as u64;
+    &&& at > 0 && h[at - 1] is Recv && ev_peer(h[at]) == from && ev_data(h[at]).len() <= d.len()
+    &&& d.len() >= MIN_INITIAL_DATAGRAM && token_in(h, cfg, at - 1) is NotOurs
+    &&& initial_of(d) matches Some((dcid, scid, _)) && {
+        &&& forall|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) < at ==> !ours(h, ls[j], ls[j].acts, dcid)
+        &&& exists|c: Seq<u8>| #[trigger] was_drawn(h, at, c) && c.len() == quic::cid::LOCAL_CID_LEN && c != dcid && ev_data(h[at])
+            == rfc_retry_packet(scid, c, retry_token(cfg.retry_key, e, from.b@, dcid), dcid)
+    }
+}
+
 /// Every datagram received was taken up: by the connection it names, by a new one if it opens one and the server has
-/// room (`MAX_CONNS`, `RETRY_THRESHOLD`; RFC 9000 §5.2.2 lets a server refuse).
+/// room (`MAX_CONNS`, `RETRY_THRESHOLD`; RFC 9000 §5.2.2 lets a server refuse) and it does not carry a token of ours that
+/// expired or was another address's (§8.1.2), or by a Retry.
 pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     let from = ev_peer(h[at]);
     ||| exists|r: int| tick_of(h, at) < r < at && #[trigger] unlucky(h, ls, r)
@@ -2186,20 +2220,22 @@ pub open spec fn received_ok(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int
         //# Section 17.2.1.
         &&& names_none(h, ls, at) ==> (rfc_version_negotiation(ev_data(h[at])) matches Some(v) ==> at + 1 < h.len() && (h[at
             + 1] matches Ev::Sent { to, bytes, .. } && to == from && bytes == v))
-        &&& opens_conn(h, ls, at) ==> (exists|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) == at) || alive(h, ls, at).len()
+        &&& opens_conn(h, ls, at) ==> (exists|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) == at) || (at + 1 < h.len()
+            && h[at + 1] is Sent && retry_ok(h, cfg, ls, at + 1)) || token_in(h, cfg, at) is Stale || alive(h, ls, at).len()
             >= quic::route::MAX_CONNS || alive(h, ls, at).filter(
             |j: int| !(until_tick(ls[j], tick_of(h, at)) matches Some(a) && hs_complete(h, cfg, ls[j], a)),
         ).len() >= RETRY_THRESHOLD
     }
 }
 
-/// Every datagram sent is some connection's, or answers a datagram of an unknown version (RFC 9000 §6.1). The rest of the
-/// answers a server may give without a connection, Retry and Stateless Reset, are never sent.
-pub open spec fn sent_for(h: Seq<Ev>, ls: Seq<Life>, at: int) -> bool {
+/// Every datagram sent is some connection's, or answers a datagram of an unknown version (RFC 9000 §6.1), or is a Retry.
+/// A Stateless Reset, the third answer a server may give without a connection, is never sent.
+pub open spec fn sent_for(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int) -> bool {
     ||| exists|j: int, i: int| #![trigger ls[j].acts[i]] 0 <= j < ls.len() && 0 <= i < ls[j].acts.len() && takes(ls[j].acts[i], at)
     ||| at > 0 && h[at - 1] is Recv && ev_peer(h[at - 1]) == ev_peer(h[at]) && rfc_version_negotiation(ev_data(h[at - 1])) == Some(
         ev_data(h[at]),
     )
+    ||| retry_ok(h, cfg, ls, at)
 }
 
 /// The connections `ls` account for the whole history, and nothing in it is counted twice.
@@ -2211,11 +2247,11 @@ pub open spec fn accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
             ls[j].acts[i],
             at,
         ) && takes(ls[k].acts[m], at) ==> j == k
-    &&& forall|at: int| 0 <= at < h.len() ==> #[trigger] clock_ok(h, at)
+    &&& one_clock(h)
     &&& forall|j: int, k: int| 0 <= j < k < ls.len() ==> rand_apart(#[trigger] ls[j], #[trigger] ls[k])
     &&& forall|j: int, m: int| 0 <= j < ls.len() && 0 <= m && m + stall_turns() < clocks(h).len() ==> #[trigger] moves(h, cfg, ls, j, m)
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at)
-    &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> sent_for(h, ls, at)
+    &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent ==> sent_for(h, cfg, ls, at)
 }
 
 // =====================================================================================================================

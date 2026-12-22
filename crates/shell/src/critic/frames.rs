@@ -7,6 +7,10 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::p10a::{initial_of, token_check};
+#[allow(unused_imports)]
+use quic::api_spec::p10a::Token;
+#[cfg(verus_keep_ghost)]
 use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
 use quic::route::{ConnId, MAX_CONNS};
@@ -27,18 +31,47 @@ pub proof fn lemma_refusal_needs_no_reason(d: Seq<u8>, now: u64, r: SpecRand, tp
     reveal(accepted_ok);
 }
 
-/// MC-4, in the datagram unit: every client Initial may be refused in silence, on a server with no connection and no
+/// Datagram `d` brings no valid token of ours: a client's first Initial, or one whose token is stale.
+pub open spec fn untokened(cfg: SpecConfig, d: Seq<u8>, from: Addr, now: u64) -> bool {
+    !(token_check(cfg.retry_key, initial_of(d)->Some_0.2, from.b@, now) is Valid)
+}
+
+/// MC-4, wherever no Retry is owed: the silent refusal is `dispatch_ok`.
+pub proof fn lemma_refused_unasked(s: SpecServer, d: Seq<u8>, from: Addr, now: u64, r: SpecRand)
+    requires
+        route_spec(s.route, d) is NewInitial,
+        untokened(s.cfg, d, from, now),
+        !(initial_adm(s, d, from, now) is Retry),
+    ensures
+        dispatch_ok(s, d, from, now, r, SpecServer { hist: s.hist.push(Ev::Recv { now, from, bytes: d }), ..s }),
+{
+    lemma_refusal_needs_no_reason(d, now, r, s.cfg.params);
+}
+
+/// With no connection there is no load, so no Retry is owed.
+pub proof fn lemma_no_load(s: SpecServer, d: Seq<u8>, from: Addr, now: u64)
+    requires
+        s.slots == Map::<ConnId, SpecSlot>::empty(),
+    ensures
+        !(initial_adm(s, d, from, now) is Retry),
+{
+    assert(handshakes(s) =~= Set::<ConnId>::empty());
+}
+
+/// MC-4, in the datagram unit: every client's first Initial may be refused in silence, on a server with no connection and no
 /// load (`allowed_refuse_err` false), by the main branch of `dispatch_ok` and not by `Unit::Dropped`.
 pub proof fn lemma_every_initial_refused(s: SpecServer, d: Seq<u8>, from: Addr, now: u64, r: SpecRand)
     requires
         route_spec(s.route, d) is NewInitial,
         s.slots == Map::<ConnId, SpecSlot>::empty(),
+        untokened(s.cfg, d, from, now),
     ensures
         !allowed_refuse_err(s),
         dispatch_ok(s, d, from, now, r, SpecServer { hist: s.hist.push(Ev::Recv { now, from, bytes: d }), ..s }),
 {
     lemma_allowed_refuse_err_rejects(s);
-    lemma_refusal_needs_no_reason(d, now, r, s.cfg.params);
+    lemma_no_load(s, d, from, now);
+    lemma_refused_unasked(s, d, from, now, r);
 }
 
 /// `s` with slot `c`'s memory, the size and slot `c`'s timer replaced.

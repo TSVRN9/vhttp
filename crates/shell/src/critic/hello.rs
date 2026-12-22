@@ -49,6 +49,7 @@ pub open spec fn a_packet(ch: Seq<u8>) -> SpecOutPacket {
 }
 
 /// The datagram: that packet under the client's Initial keys (RFC 9001 §5.2).
+#[verifier::opaque]
 pub open spec fn a_datagram(ch: Seq<u8>) -> Seq<u8> {
     rfc_protect(a_packet(ch), rfc_initial_keys(a_dcid()).rx)
 }
@@ -92,6 +93,7 @@ pub proof fn lemma_a_opens(ch: Seq<u8>, keys: Seq<Option<SpecKeyPair>>, largest:
         a_datagram(ch).len() == 1200,
         rfc_unprotect(a_datagram(ch), keys, largest) == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((Some(a_plain(ch)), 1200)),
 {
+    reveal(a_datagram);
     let p = a_packet(ch);
     lemma_a_len(ch);
     quic::protect::lemma_rfc_protect_len(p, rfc_initial_keys(a_dcid()).rx);
@@ -120,23 +122,47 @@ pub open spec fn hello_life(l: Life, p: SpecPlain) -> bool {
     &&& l.acts[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p })
 }
 
-/// What `opened_ok` asks of the bytes, for a first Initial.
-proof fn lemma_first_opens(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ch: Seq<u8>)
+/// `d` opens to `p` with the client's Initial keys for `odcid`, whatever other keys there are.
+#[verifier::opaque]
+pub open spec fn opens_to(d: Seq<u8>, odcid: Seq<u8>, p: SpecPlain, n: nat) -> bool {
+    forall|ks: Seq<Option<SpecKeyPair>>, lg: Seq<Option<u64>>|
+        ks.len() == 3 && lg.len() == 3 && ks[0] == Some(rfc_initial_keys(odcid)) && lg[0] is None ==> #[trigger] rfc_unprotect(d, ks, lg)
+            == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((Some(p), n))
+}
+
+proof fn lemma_a_opens_to(ch: Seq<u8>)
     requires
         ch.len() == 241,
-        l.odcid == a_dcid(),
     ensures
-        unprotected(h, cfg, l, a, a_datagram(ch), 0, PacketKind::Initial, 0, None) == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>(
-            (Some(a_plain(ch)), 1200),
-        ),
+        opens_to(a_datagram(ch), a_dcid(), a_plain(ch), 1200),
 {
-    let d = a_datagram(ch);
-    let keys = Seq::new(
-        3,
-        |i: int| if i == quic::conn::space_idx(PacketKind::Initial) { keys_of(h, cfg, l, a, PacketKind::Initial, 0) } else { None },
-    );
-    lemma_a_opens(ch, keys, Seq::new(3, |i: int| None::<u64>));
+    reveal(opens_to);
+    assert forall|ks: Seq<Option<SpecKeyPair>>, lg: Seq<Option<u64>>|
+        ks.len() == 3 && lg.len() == 3 && ks[0] == Some(rfc_initial_keys(a_dcid())) && lg[0] is None implies #[trigger] rfc_unprotect(
+        a_datagram(ch),
+        ks,
+        lg,
+    ) == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((Some(a_plain(ch)), 1200)) by {
+        lemma_a_opens(ch, ks, lg);
+    }
+}
+
+/// What `opened_ok` asks of the bytes, for a first Initial.
+proof fn lemma_first_opens(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, d: Seq<u8>, p: SpecPlain, n: nat)
+    requires
+        opens_to(d, l.odcid, p, n),
+        keys_of(h, cfg, l, a, PacketKind::Initial, 0) == Some(rfc_initial_keys(l.odcid)),
+    ensures
+        unprotected(h, cfg, l, a, d, 0, PacketKind::Initial, 0, None) == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((Some(p), n)),
+{
+    reveal(opens_to);
     assert(d.skip(0) =~= d);
+}
+
+proof fn lemma_first_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    ensures
+        keys_of(h, cfg, l, a, PacketKind::Initial, 0) == Some(rfc_initial_keys(l.odcid)),
+{
 }
 
 proof fn lemma_first_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>)
@@ -212,7 +238,7 @@ proof fn lemma_hello_ticks(h: Seq<Ev>, cfg: SpecConfig, read: u64, from: Addr, d
         hello(h, cfg, read, from, d),
     ensures
         tick_of(h, 3) == 1,
-        forall|at: int| 0 <= at < h.len() ==> #[trigger] clock_ok(h, at),
+        one_clock(h),
         clocks(h).len() == 1,
 {
     reveal_with_fuel(tick_of, 4);
@@ -244,9 +270,8 @@ proof fn lemma_hello_untold(l: Life, p: SpecPlain)
 /// A datagram that began the one connection there is was taken up.
 proof fn lemma_received_by_birth(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
-        ls.len() == 1,
-        born(ls[0]) == at,
-        until_tick(ls[0], tick_of(h, at)) is None,
+        exists|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) == at,
+        forall|j: int| 0 <= j < ls.len() ==> until_tick(#[trigger] ls[j], tick_of(h, at)) is None,
         !names_none(h, ls, at),
     ensures
         received_ok(h, cfg, ls, at),
@@ -274,44 +299,64 @@ proof fn lemma_alone(ls: Seq<Life>)
 }
 
 /// The clauses over the whole history, from those over its one connection.
-proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, read: u64, from: Addr, d: Seq<u8>)
+proof fn lemma_hello_events(h: Seq<Ev>, cfg: SpecConfig, read: u64, from: Addr, d: Seq<u8>)
     requires
         hello(h, cfg, read, from, d),
-        life_ok(h, cfg, l),
-        forall|at: int| 0 <= at < h.len() ==> #[trigger] clock_ok(h, at),
-        clocks(h).len() == 1,
-        received_ok(h, cfg, seq![l], 3),
     ensures
-        accounts(h, cfg, seq![l]),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> at == 3,
+        forall|at: int| 0 <= at < h.len() ==> !(#[trigger] h[at] is Sent),
+        h.len() > 0 && h[0] == (Ev::Start { cfg }),
 {
-    let ls = seq![l];
-    lemma_alone(ls);
-    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies received_ok(h, cfg, ls, at) by {
-        assert(at == 3);
-    }
-    assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, ls, at) by {
+    assert forall|at: int| 0 <= at < h.len() implies !(#[trigger] h[at] is Sent) && (h[at] is Recv ==> at == 3) by {
         assert(at == 0 || at == 1 || at == 2 || at == 3);
     }
 }
 
-proof fn lemma_hello_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, read: u64, from: Addr, ch: Seq<u8>)
+proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>)
     requires
-        ch.len() == 241,
-        a.len() == 0,
-        l.odcid == a_dcid(),
-        hello(h, cfg, read, from, a_datagram(ch)),
+        ls.len() == 1 && ls[0] == l,
+        life_ok(h, cfg, l),
+        one_clock(h),
+        clocks(h).len() == 1,
+        received_ok(h, cfg, ls, 3),
+        h.len() > 0 && h[0] == (Ev::Start { cfg }),
+        forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> at == 3,
+        forall|at: int| 0 <= at < h.len() ==> !(#[trigger] h[at] is Sent),
     ensures
-        act_ok(h, cfg, l, a, Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p: a_plain(ch) }),
+        accounts(h, cfg, ls),
 {
-    let d = a_datagram(ch);
-    let p = a_plain(ch);
-    lemma_a_len(ch);
-    quic::protect::lemma_rfc_protect_len(a_packet(ch), rfc_initial_keys(a_dcid()).rx);
-    lemma_first_opens(h, cfg, l, a, ch);
+    lemma_alone(ls);
+}
+
+proof fn lemma_hello_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>, n: nat)
+    requires
+        hello(h, cfg, read, from, d),
+        d.len() >= 1200,
+        a.len() == 0,
+        p.kind is Initial,
+        p.dcid == l.odcid,
+        l.odcid.len() >= 8,
+        opens_to(d, l.odcid, p, n),
+    ensures
+        act_ok(h, cfg, l, a, Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
+{
+    lemma_first_keys(h, cfg, l, a);
+    lemma_first_opens(h, cfg, l, a, d, p, n);
     assert(a.take(0) =~= a);
     lemma_first_fresh(h, cfg, l, a, p);
     lemma_first_taken(h, cfg, l, a, p, read, from, d);
-    lemma_first_act(h, cfg, l, a, p, read, from, d, 1200);
+    lemma_first_act(h, cfg, l, a, p, read, from, d, n);
+}
+
+proof fn lemma_a_size(ch: Seq<u8>)
+    requires
+        ch.len() == 241,
+    ensures
+        a_datagram(ch).len() == 1200,
+{
+    reveal(a_datagram);
+    lemma_a_len(ch);
+    quic::protect::lemma_rfc_protect_len(a_packet(ch), rfc_initial_keys(a_dcid()).rx);
 }
 
 proof fn lemma_a_header(ch: Seq<u8>)
@@ -320,68 +365,120 @@ proof fn lemma_a_header(ch: Seq<u8>)
     ensures
         !(rfc_header(a_datagram(ch), LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { .. })),
 {
-    let keys = seq![Some(rfc_initial_keys(a_dcid())), None::<SpecKeyPair>, None::<SpecKeyPair>];
-    let lg = seq![None::<u64>, None::<u64>, None::<u64>];
+    let keys = Seq::new(3, |i: int| if i == 0 { Some(rfc_initial_keys(a_dcid())) } else { None::<SpecKeyPair> });
+    let lg = Seq::new(3, |i: int| None::<u64>);
     lemma_a_opens(ch, keys, lg);
     lemma_opened_header(a_datagram(ch), keys, lg, a_plain(ch), 1200);
 }
 
-/// The master's account accepts a server that received Appendix A.2's packet, with the connection it begins.
-pub proof fn lemma_good_hello(h: Seq<Ev>, cfg: SpecConfig, l: Life, read: u64, from: Addr, ch: Seq<u8>)
+proof fn lemma_hello_receives(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>)
     requires
-        ch.len() == 241,
-        hello(h, cfg, read, from, a_datagram(ch)),
-        hello_life(l, a_plain(ch)),
+        hello(h, cfg, read, from, d),
+        hello_life(l, p),
+        ls.len() == 1 && ls[0] == l,
+        !names_none(h, ls, 3),
     ensures
-        accounts(h, cfg, seq![l]),
+        received_ok(h, cfg, ls, 3),
 {
-    let d = a_datagram(ch);
-    lemma_hello_act(h, cfg, l, l.acts.take(0), read, from, ch);
-    lemma_hello_life(h, cfg, l, a_plain(ch), read, from, d);
-    lemma_hello_ticks(h, cfg, read, from, d);
-    lemma_hello_untold(l, a_plain(ch));
-    lemma_a_header(ch);
-    lemma_no_name(h, seq![l], 3);
-    lemma_received_by_birth(h, cfg, seq![l], 3);
-    lemma_hello_accounts(h, cfg, l, read, from, d);
+    lemma_hello_untold(l, p);
+    lemma_received_by_birth(h, cfg, ls, 3);
 }
 
-/// The same with the history written out, so that the premises are seen to be met.
+/// The master's account accepts a server that received a first Initial that opens, with the connection it begins.
+proof fn lemma_good_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>)
+    requires
+        hello(h, cfg, read, from, d),
+        hello_life(l, p),
+        ls.len() == 1 && ls[0] == l,
+        act_ok(h, cfg, l, l.acts.take(0), l.acts[0]),
+        !names_none(h, ls, 3),
+    ensures
+        accounts(h, cfg, ls),
+{
+    lemma_hello_life(h, cfg, l, p, read, from, d);
+    lemma_hello_ticks(h, cfg, read, from, d);
+    lemma_hello_receives(h, cfg, l, ls, p, read, from, d);
+    lemma_hello_events(h, cfg, read, from, d);
+    lemma_hello_accounts(h, cfg, l, ls);
+}
+
+/// The same from the bytes alone.
+proof fn lemma_good_opening(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>, n: nat)
+    requires
+        hello(h, cfg, read, from, d),
+        hello_life(l, p),
+        ls.len() == 1 && ls[0] == l,
+        d.len() >= 1200,
+        p.kind is Initial,
+        p.dcid.len() >= 8,
+        opens_to(d, p.dcid, p, n),
+        !(rfc_header(d, LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { .. })),
+    ensures
+        accounts(h, cfg, ls),
+{
+    lemma_hello_act(h, cfg, l, l.acts.take(0), p, read, from, d, n);
+    lemma_no_name(h, ls, 3);
+    lemma_good_first(h, cfg, l, ls, p, read, from, d);
+}
+
+/// The history and its one connection, written out.
+pub open spec fn a_run(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>) -> Seq<Ev> {
+    Seq::empty().push(Ev::Start { cfg }).push(Ev::Clock { read, now: read, slept: None }).push(Ev::Rand { bytes: pool }).push(
+        Ev::Recv { now: read, from, bytes: d },
+    )
+}
+
+pub open spec fn a_life(p: SpecPlain) -> Life {
+    Life {
+        odcid: p.dcid,
+        tp: Seq::empty(),
+        out: Map::empty(),
+        acts: Seq::empty().push(Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
+    }
+}
+
+proof fn lemma_a_run(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, p: SpecPlain)
+    ensures
+        hello(a_run(cfg, read, pool, from, d), cfg, read, from, d),
+        hello_life(a_life(p), p),
+{
+}
+
+proof fn lemma_a_facts(ch: Seq<u8>)
+    ensures
+        a_plain(ch).kind is Initial,
+        a_plain(ch).dcid == a_dcid(),
+        a_dcid().len() == 8,
+{
+}
+
+/// The master's account accepts a server that boots and receives the client Initial of RFC 9001 Appendix A.2, with the
+/// connection it begins.
 pub proof fn lemma_good_first_packet(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, ch: Seq<u8>)
     requires
         ch.len() == 241,
     ensures
-        accounts(
-            seq![
-                Ev::Start { cfg },
-                Ev::Clock { read, now: read, slept: None },
-                Ev::Rand { bytes: pool },
-                Ev::Recv { now: read, from, bytes: a_datagram(ch) },
-            ],
-            cfg,
-            seq![
-                Life {
-                    odcid: a_dcid(),
-                    tp: Seq::empty(),
-                    out: Map::empty(),
-                    acts: seq![Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p: a_plain(ch) }],
-                },
-            ],
-        ),
+        accounts(a_run(cfg, read, pool, from, a_datagram(ch)), cfg, Seq::empty().push(a_life(a_plain(ch)))),
 {
-    let h = seq![
-        Ev::Start { cfg },
-        Ev::Clock { read, now: read, slept: None },
-        Ev::Rand { bytes: pool },
-        Ev::Recv { now: read, from, bytes: a_datagram(ch) },
-    ];
-    let l = Life {
-        odcid: a_dcid(),
-        tp: Seq::empty(),
-        out: Map::empty(),
-        acts: seq![Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p: a_plain(ch) }],
-    };
-    lemma_good_hello(h, cfg, l, read, from, ch);
+    lemma_a_facts(ch);
+    lemma_a_size(ch);
+    lemma_a_opens_to(ch);
+    lemma_a_header(ch);
+    lemma_good_run(cfg, read, pool, from, a_datagram(ch), a_plain(ch), 1200);
+}
+
+proof fn lemma_good_run(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, p: SpecPlain, n: nat)
+    requires
+        d.len() >= 1200,
+        p.kind is Initial,
+        p.dcid.len() >= 8,
+        opens_to(d, p.dcid, p, n),
+        !(rfc_header(d, LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { .. })),
+    ensures
+        accounts(a_run(cfg, read, pool, from, d), cfg, Seq::empty().push(a_life(p))),
+{
+    lemma_a_run(cfg, read, pool, from, d, p);
+    lemma_good_opening(a_run(cfg, read, pool, from, d), cfg, a_life(p), Seq::empty().push(a_life(p)), p, read, from, d, n);
 }
 
 } // verus!

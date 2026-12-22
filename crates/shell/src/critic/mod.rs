@@ -4,6 +4,7 @@
 use vstd::prelude::*;
 
 pub mod account;
+pub mod acts;
 pub mod conns;
 pub mod cost;
 pub mod frames;
@@ -16,6 +17,8 @@ pub mod random;
 pub mod runs;
 pub mod silent;
 
+#[cfg(verus_keep_ghost)]
+use loader::load::names::covers;
 #[cfg(verus_keep_ghost)]
 use crate::compose::explained;
 #[cfg(verus_keep_ghost)]
@@ -91,7 +94,12 @@ pub proof fn lemma_open_findings(
     lemma_open_conn_findings(y.0, y.1, x.2, y.2, y.3, y.4, now, y.5, y.6, y.7, y.8);
     if silent::mute(h, cfg) && silent::no_vn(h, route_empty()) {
         silent::lemma_silent_deaf(h, cfg);
-        if d.len() <= MAX_RECV && g.len() > 0 && silent::drew(g, 0) && !(route_spec(route_empty(), d) is VersionNegotiation) {
+        if d.len() <= MAX_RECV && g.len() > 0 && silent::drew(g, 0) && !(route_spec(route_empty(), d) is VersionNegotiation) && frames::untokened(
+            cfg,
+            d,
+            from,
+            if now > silent::clock_after(h) { now } else { silent::clock_after(h) },
+        ) {
             silent::lemma_silent_turn(h, cfg, now, g[0]->Rand_bytes, d, from);
         }
     }
@@ -103,7 +111,7 @@ pub proof fn lemma_open_findings(
         runs::lemma_good_vn(cfg, now, d, from, true);
     }
     master_runs::lemma_master_good_vn(cfg, now, d, from, true);
-    if route_spec(v.route, d) is NewInitial && v.slots == Map::<ConnId, SpecSlot>::empty() {
+    if route_spec(v.route, d) is NewInitial && v.slots == Map::<ConnId, SpecSlot>::empty() && frames::untokened(v.cfg, d, from, now) {
         frames::lemma_every_initial_refused(v, d, from, now, rnd);
     }
     if frames::timed(v, c, now, rnd, t) {
@@ -143,7 +151,8 @@ proof fn lemma_open_slot_findings(
         http::lemma_pump_swaps_queue(s.slots[c].q.h3s, new.h3s, Seq::empty(), ev, Seq::empty(), new.h3s.held);
     }
     if conns::open_slot(s, c) {
-        if respond_step(s.slots[c].q, id, a.2, true, new, ev, a.1) && h3s_next_req(s.slots[c].q.h3s, id) && a.1 is Ok {
+        if respond_step(s.slots[c].q, id, a.2, true, new, ev, a.1) && h3s_next_req(s.slots[c].q.h3s, id) && a.1 is Ok && s.slots[c].q.h3s.held.contains_key(id)
+            && covers(cert_names(s.cfg), s.slots[c].q.h3s.held[id].authority) {
             http::lemma_any_response_answers(s, c, id, a.2, true, new, ev, a.1);
         }
         let q = s.slots[c].q;

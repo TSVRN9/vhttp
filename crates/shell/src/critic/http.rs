@@ -3,6 +3,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use loader::load::names::covers;
+#[cfg(verus_keep_ghost)]
 use super::conns::{open_slot, swapped};
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
@@ -77,8 +79,8 @@ pub proof fn lemma_pump_swaps_queue(
     reveal(h3s_step_pump);
 }
 
-/// MC-10: any response the connection can send answers the next request, whatever that request asked: the statement names
-/// neither the handler nor the request.
+/// MC-10: any response the connection can send answers the next request, whatever that request asked, unless its authority is
+/// not one the certificate names (`authority_judged`: 421): else the statement names neither the handler nor the request.
 pub proof fn lemma_any_response_answers(
     s: SpecServer,
     c: ConnId,
@@ -94,6 +96,8 @@ pub proof fn lemma_any_response_answers(
         respond_step(s.slots[c].q, id, resp, fin, q, ev, r),
         h3s_next_req(s.slots[c].q.h3s, id),
         r != Err::<(), SendError>(SendError::Busy),
+        s.slots[c].q.h3s.held.contains_key(id),
+        covers(cert_names(s.cfg), s.slots[c].q.h3s.held[id].authority),
     ensures
         unit_ok(s, Unit::Slot { c }, swapped(s, c, q)),
 {
@@ -102,6 +106,7 @@ pub proof fn lemma_any_response_answers(
     assert(shell_answered(s.slots[c].q, t.slots[c].q));
     assert(shell_sent(s.slots[c].q, t.slots[c].q));
     assert(units_frame(s, t, Some(c)));
+    assert(authority_judged(cert_names(s.cfg), s.slots[c].q, t.slots[c].q));
 }
 
 } // verus!
