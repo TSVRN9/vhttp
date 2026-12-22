@@ -1027,10 +1027,8 @@ impl Connection {
     //# state.
     // Both in every phase but Closed (`on_timeout`); `next_timeout` wakes for them in Closing and
     // Draining too.
-    // Only two validated paths are remembered, so after 0→1→2 with both 1 and 2 failing the connection closes although 0
-    // might still work (liveness only): carryover sc-cf-validated-history.
-    /// The active path is no longer usable: back to the last validated one, which `Paths::wf` makes
-    /// usable. It takes an unused CID if it has lost its own, so `wf_dcids` holds; with none left,
+    /// The active path is no longer usable: back to the most recently validated path that is
+    /// (`fallback_target` over the whole history: after 0→1→2 with 2 and then 1 failing, path 0). It takes an unused CID if it has lost its own, so `wf_dcids` holds; with none left,
     /// or no such path, the connection closes silently.
     #[verifier::spinoff_prover]
     pub(super) fn fall_back(&mut self)
@@ -1046,6 +1044,11 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).frames_kept(*old(self)),
             final(self).lc == old(self).lc || final(self).lc.phase_spec() is Closed,
+            match crate::api_spec::p10a::fallback_target(old(self).paths.hist_spec(), old(self).paths) {
+                Some(v) => final(self).paths.active_spec() == v || final(self).lc.phase_spec() is Closed,
+                None => final(self).lc.phase_spec() is Closed && forall|q: PathId| #[trigger] old(self).paths.has(q)
+                    ==> !usable(old(self).paths.path(q)),
+            },
             usable(final(self).paths.path(final(self).paths.active_spec())) || final(self).lc.phase_spec() is Closed,
             final(self).clocks_kept(*old(self)),
             forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
@@ -1055,6 +1058,7 @@ impl Connection {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
+            self.paths.lemma_fallback();
         }
         let v = match self.paths.last_validated() {
             Some(v) => v,
@@ -1117,6 +1121,7 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).frames_kept(*old(self)),
             final(self).lc == old(self).lc || final(self).lc.phase_spec() is Closed,
+            final(self).paths.active_spec() == v || final(self).lc.phase_spec() is Closed,
             usable(final(self).paths.path(final(self).paths.active_spec())) || final(self).lc.phase_spec() is Closed,
             final(self).clocks_kept(*old(self)),
             forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,

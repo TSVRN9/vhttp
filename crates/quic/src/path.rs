@@ -268,12 +268,80 @@ proof fn lemma_tcount_update(s: Seq<Path>, i: int, p: Path)
 pub struct Paths {
     paths: Vec<Path>,
     active: PathId,
-    /// The most recently validated usable path, and the one before it (§9.3.2 fallback).
-    last_validated: Option<PathId>,
-    prev_validated: Option<PathId>,
+    /// The first `nh` entries: every validated usable path, each once, the most recently validated last (§9.3.2
+    /// fallback).
+    hist: [PathId; MAX_PATHS],
+    nh: usize,
 }
 
-/// `b` differs from `a` at most on path `id`, `last_validated` and `prev_validated`.
+/// The validation history `h` without `id` (each path is in it at most once).
+pub open spec fn hist_drop(h: Seq<PathId>, id: PathId) -> Seq<PathId> {
+    if h.contains(id) {
+        h.remove(h.index_of(id))
+    } else {
+        h
+    }
+}
+
+/// The validation history `h` once `id` is validated: `id` is its newest entry.
+pub open spec fn hist_note(h: Seq<PathId>, id: PathId) -> Seq<PathId> {
+    hist_drop(h, id).push(id)
+}
+
+/// `hist_drop` leaves `h`'s other entries, each once.
+proof fn lemma_hist_drop(h: Seq<PathId>, id: PathId)
+    requires
+        h.no_duplicates(),
+    ensures
+        hist_drop(h, id).no_duplicates(),
+        !hist_drop(h, id).contains(id),
+        hist_drop(h, id).len() <= h.len(),
+        forall|q: PathId| #[trigger] hist_drop(h, id).contains(q) <==> h.contains(q) && q != id,
+{
+    let d = hist_drop(h, id);
+    if h.contains(id) {
+        let n = h.index_of(id);
+        assert(0 <= n < h.len() && h[n] == id);
+        assert forall|k: int| 0 <= k < d.len() implies #[trigger] d[k] == h[if k < n { k } else { k + 1 }] && d[k] != id by {}
+        assert forall|q: PathId| h.contains(q) && q != id implies #[trigger] d.contains(q) by {
+            let k = choose|k: int| 0 <= k < h.len() && h[k] == q;
+            assert(d[if k < n { k } else { k - 1 }] == q);
+        }
+    }
+}
+
+/// `hist_note`'s two newest entries.
+proof fn lemma_hist_note(h: Seq<PathId>, id: PathId)
+    requires
+        h.no_duplicates(),
+    ensures
+        hist_note(h, id).no_duplicates(),
+        hist_note(h, id).last() == id,
+        hist_note(h, id).len() >= 2 <==> (h.len() >= 1 && h.last() != id) || h.len() >= 2,
+        h.len() >= 1 && h.last() != id ==> hist_note(h, id)[hist_note(h, id).len() - 2] == h.last(),
+        h.len() >= 2 && h.last() == id ==> hist_note(h, id)[hist_note(h, id).len() - 2] == h[h.len() - 2],
+{
+    lemma_hist_drop(h, id);
+    if h.contains(id) {
+        assert(h[h.index_of(id)] == id);
+    }
+}
+
+/// Entries without repetition, all in `ids`, are no more than `ids` has.
+proof fn lemma_distinct_len(h: Seq<PathId>, ids: Seq<PathId>)
+    requires
+        h.no_duplicates(),
+        forall|q: PathId| #[trigger] h.contains(q) ==> ids.contains(q),
+    ensures
+        h.len() <= ids.len(),
+{
+    h.unique_seq_to_set();
+    ids.lemma_cardinality_of_set();
+    assert(h.to_set().subset_of(ids.to_set()));
+    vstd::set_lib::lemma_len_subset(h.to_set(), ids.to_set());
+}
+
+/// `b` differs from `a` at most on path `id` and the validation history.
 pub open spec fn kept(a: Paths, b: Paths, id: PathId) -> bool {
     &&& b.ids() == a.ids()
     &&& b.active_spec() == a.active_spec()
@@ -365,19 +433,30 @@ impl Paths {
         self.active
     }
 
-    pub closed spec fn last_validated_spec(&self) -> Option<PathId> {
-        self.last_validated
+    /// The validation history: every validated usable path, the most recently validated last (RFC 9000 §9.3.2).
+    pub closed spec fn hist_spec(&self) -> Seq<PathId> {
+        if self.nh <= MAX_PATHS {
+            self.hist@.take(self.nh as int)
+        } else {
+            Seq::empty()
+        }
     }
 
-    pub closed spec fn prev_validated_spec(&self) -> Option<PathId> {
-        self.prev_validated
+    /// The newest entry of the validation history.
+    pub open spec fn last_validated_spec(&self) -> Option<PathId> {
+        if self.hist_spec().len() > 0 {
+            Some(self.hist_spec().last())
+        } else {
+            None
+        }
     }
 
-    /// `o` names path `id` or one of `self`'s two remembered validated paths.
-    spec fn drawn(&self, id: PathId, o: Option<PathId>) -> bool {
-        match o {
-            Some(p) => p == id || self.last_validated == Some(p) || self.prev_validated == Some(p),
-            None => true,
+    /// The entry before it.
+    pub open spec fn prev_validated_spec(&self) -> Option<PathId> {
+        if self.hist_spec().len() > 1 {
+            Some(self.hist_spec()[self.hist_spec().len() - 2])
+        } else {
+            None
         }
     }
 
@@ -393,9 +472,9 @@ impl Paths {
                 == #[trigger] self.paths@[j].id ==> i == j
         &&& forall|i: int| 0 <= i < self.paths@.len() ==> path_wf(#[trigger] self.paths@[i])
         &&& self.has(self.active)
-        &&& self.last_validated matches Some(p) ==> self.has(p) && usable(self.path(p))
-        &&& self.prev_validated matches Some(p) ==> self.has(p) && usable(self.path(p))
-            && self.last_validated != Some(p)
+        &&& self.nh <= MAX_PATHS
+        &&& self.hist_spec().no_duplicates()
+        &&& forall|p: PathId| #[trigger] self.hist_spec().contains(p) <==> self.has(p) && usable(self.path(p))
     }
 
     proof fn lemma_index(&self, i: int)
@@ -437,6 +516,26 @@ impl Paths {
         i
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+    //# To protect the connection from failing due to such a spurious
+    //# migration, an endpoint MUST revert to using the last validated peer
+    //# address when validation of a new peer address fails.
+    /// The most recent usable path of the whole history is its newest entry, and there is none only when no path is
+    /// usable.
+    pub proof fn lemma_fallback(&self)
+        requires
+            self.wf(),
+        ensures
+            crate::api_spec::p10a::fallback_target(self.hist_spec(), *self) == self.last_validated_spec(),
+            self.last_validated_spec() is None ==> forall|q: PathId| #[trigger] self.has(q) ==> !usable(self.path(q)),
+    {
+        self.lemma_wf();
+        reveal_with_fuel(crate::api_spec::p10a::fallback_target, 1);
+        assert forall|q: PathId| self.last_validated_spec() is None && #[trigger] self.has(q) implies !usable(self.path(q)) by {
+            assert(!self.hist_spec().contains(q));
+        }
+    }
+
     /// The invariant, as the rest of the crate sees it.
     pub proof fn lemma_wf(&self)
         requires
@@ -447,6 +546,10 @@ impl Paths {
             self.last_validated_spec() matches Some(p) ==> self.has(p) && usable(self.path(p)),
             self.prev_validated_spec() matches Some(p) ==> self.has(p) && usable(self.path(p))
                 && self.last_validated_spec() != Some(p),
+            // §9.3.2: the history is complete: each path in it is usable, and every usable path is in it, once.
+            self.hist_spec().len() <= MAX_PATHS,
+            self.hist_spec().no_duplicates(),
+            forall|p: PathId| #[trigger] self.hist_spec().contains(p) <==> self.has(p) && usable(self.path(p)),
             forall|q: PathId| #[trigger] self.has(q) ==> path_ok(self.path(q)),
             forall|q: PathId| #[trigger] self.has(q) ==> self.path(q).id == q,
             forall|q: PathId|
@@ -455,6 +558,13 @@ impl Paths {
                     self.path(q).challenges_rcvd,
                 ),
     {
+        let h = self.hist_spec();
+        if h.len() > 0 {
+            assert(h.contains(h[h.len() - 1]));
+        }
+        if h.len() > 1 {
+            assert(h.contains(h[h.len() - 2]));
+        }
         assert forall|q: PathId| #[trigger] self.has(q) implies path_ok(self.path(q))
             && self.path(q).id == q && is_subseq(
             self.path(q).responses_taken,
@@ -481,14 +591,12 @@ impl Paths {
             b.paths@[i].id == a.paths@[i].id,
             path_wf(b.paths@[i]),
             b.active == a.active,
-            (b.last_validated == a.last_validated && b.prev_validated == a.prev_validated && (
-            usable(a.paths@[i]@) ==> usable(b.paths@[i]@))) || ({
-                &&& a.drawn(a.paths@[i].id, b.last_validated)
-                &&& a.drawn(a.paths@[i].id, b.prev_validated)
-                &&& b.last_validated == Some(a.paths@[i].id) || b.prev_validated == Some(
-                    a.paths@[i].id,
-                ) ==> usable(b.paths@[i]@)
-                &&& b.prev_validated is Some ==> b.last_validated != b.prev_validated
+            b.nh <= MAX_PATHS,
+            ({
+                let id = a.paths@[i].id;
+                ||| b.hist_spec() == a.hist_spec() && usable(a.paths@[i]@) == usable(b.paths@[i]@)
+                ||| b.hist_spec() == hist_note(a.hist_spec(), id) && usable(b.paths@[i]@)
+                ||| b.hist_spec() == hist_drop(a.hist_spec(), id) && !usable(b.paths@[i]@)
             }),
         ensures
             b.wf(),
@@ -512,71 +620,126 @@ impl Paths {
                 assert(b.paths@[k] == a.paths@[k]);
             }
         }
-        if let Some(p) = b.last_validated {
+        let (ha, hb) = (a.hist_spec(), b.hist_spec());
+        lemma_hist_drop(ha, id);
+        lemma_hist_note(ha, id);
+        assert forall|p: PathId| #[trigger] hb.contains(p) <==> b.has(p) && usable(b.path(p)) by {
+            assert(ha.contains(p) <==> a.has(p) && usable(a.path(p)));
+            assert(hist_drop(ha, id).contains(p) <==> ha.contains(p) && p != id);
             if p != id {
                 assert(b.path(p) == a.path(p));
-            }
-        }
-        if let Some(p) = b.prev_validated {
-            if p != id {
-                assert(b.path(p) == a.path(p));
+                if hb == hist_note(ha, id) {
+                    let d = hist_drop(ha, id);
+                    if d.contains(p) {
+                        let k = choose|k: int| 0 <= k < d.len() && d[k] == p;
+                        assert(hb[k] == p);
+                    }
+                    if hb.contains(p) {
+                        let k = choose|k: int| 0 <= k < hb.len() && hb[k] == p;
+                        assert(d[k] == p);
+                    }
+                }
+            } else if hb == hist_note(ha, id) {
+                assert(hb[hb.len() - 1] == id);
             }
         }
     }
 
-    /// Path `id` was just validated: it becomes `last_validated`, and the one before it (if
-    /// another path) `prev_validated`.
+    /// Path `id` is being validated: it becomes the validation history's newest entry. O(MAX_PATHS).
     fn note_validated(&mut self, id: PathId)
+        requires
+            old(self).wf(),
+            old(self).has(id),
         ensures
             final(self).paths == old(self).paths,
             final(self).active == old(self).active,
-            final(self).last_validated == Some(id),
-            final(self).prev_validated == if old(self).last_validated == Some(id) {
-                old(self).prev_validated
+            final(self).nh <= MAX_PATHS,
+            final(self).hist_spec() == hist_note(old(self).hist_spec(), id),
+            final(self).last_validated_spec() == Some(id),
+            final(self).prev_validated_spec() == if old(self).last_validated_spec() == Some(id) {
+                old(self).prev_validated_spec()
             } else {
-                old(self).last_validated
+                old(self).last_validated_spec()
             },
     {
-        let same = match self.last_validated {
-            Some(p) => p == id,
-            None => false,
-        };
-        if !same {
-            self.prev_validated = self.last_validated;
+        let ghost h = self.hist_spec();
+        self.forget_validated(id);
+        proof {
+            lemma_hist_drop(h, id);
+            lemma_hist_note(h, id);
+            let d = self.hist_spec();
+            let e = d.push(id);
+            assert forall|q: PathId| #[trigger] e.contains(q) implies self.ids().contains(q) by {
+                if q != id {
+                    let k = choose|k: int| 0 <= k < e.len() && e[k] == q;
+                    assert(d[k] == q);
+                    assert(d.contains(q));
+                    assert(h.contains(q));
+                    assert(old(self).has(q));
+                }
+            }
+            lemma_distinct_len(e, self.ids());
         }
-        self.last_validated = Some(id);
+        let n = self.nh;
+        self.hist[n] = id;
+        self.nh = n + 1;
+        proof {
+            assert(self.hist_spec() =~= hist_note(h, id));
+        }
     }
 
-    /// Path `id`'s MTU probe failed: it leaves the remembered validated paths.
+    /// Path `id` is no longer usable (its MTU probe failed): it leaves the validation history. O(MAX_PATHS).
     fn forget_validated(&mut self, id: PathId)
+        requires
+            old(self).nh <= MAX_PATHS,
+            old(self).hist_spec().no_duplicates(),
         ensures
             final(self).paths == old(self).paths,
             final(self).active == old(self).active,
-            final(self).last_validated == if old(self).last_validated == Some(id) {
-                old(self).prev_validated
-            } else {
-                old(self).last_validated
-            },
-            final(self).prev_validated == if old(self).last_validated == Some(id)
-                || old(self).prev_validated == Some(id) {
-                None
-            } else {
-                old(self).prev_validated
-            },
+            final(self).nh <= MAX_PATHS,
+            final(self).hist_spec() == hist_drop(old(self).hist_spec(), id),
     {
-        let last = match self.last_validated {
-            Some(p) => p == id,
-            None => false,
-        };
-        let prev = match self.prev_validated {
-            Some(p) => p == id,
-            None => false,
-        };
-        if last {
-            self.last_validated = self.prev_validated;
-            self.prev_validated = None;
-        } else if prev {
-            self.prev_validated = None;
+        let ghost h = self.hist_spec();
+        let n = self.nh;
+        let mut i: usize = 0;
+        while i < n && self.hist[i] != id
+            invariant
+                *self == *old(self),
+                n == self.nh <= MAX_PATHS,
+                h == self.hist_spec(),
+                i <= n,
+                forall|k: int| 0 <= k < i ==> #[trigger] h[k] != id,
+            decreases n - i,
+        {
+            i += 1;
+        }
+        if i == n {
+            return;
+        }
+        let ghost at = i as int;
+        proof {
+            assert(h[at] == id);
+            assert(h.index_of(id) == at);
+        }
+        while i + 1 < n
+            invariant
+                self.paths == old(self).paths,
+                self.active == old(self).active,
+                n == self.nh <= MAX_PATHS,
+                h.len() == n,
+                0 <= at <= i < n,
+                forall|k: int| 0 <= k < at ==> #[trigger] self.hist@[k] == h[k],
+                forall|k: int| at <= k < i ==> #[trigger] self.hist@[k] == h[k + 1],
+                forall|k: int| i <= k < n ==> #[trigger] self.hist@[k] == h[k],
+            decreases n - i,
+        {
+            let x = self.hist[i + 1];
+            self.hist[i] = x;
+            i += 1;
+        }
+        self.nh = n - 1;
+        proof {
+            assert(self.hist_spec() =~= h.remove(at));
         }
     }
 
@@ -654,12 +817,14 @@ impl Paths {
             r.ids() == seq![first],
             r.active_spec() == first,
             r.last_validated_spec() is None,
+            r.hist_spec() == Seq::<PathId>::empty(),
             r.path(first) == fresh_path(first),
     {
         let mut paths = Vec::new();
         paths.push(Paths::fresh(first));
-        let r = Paths { paths, active: first, last_validated: None, prev_validated: None };
+        let r = Paths { paths, active: first, hist: [0; MAX_PATHS], nh: 0 };
         proof {
+            assert(r.hist_spec().len() == 0);
             assert(r.ids() =~= seq![first]);
             r.lemma_index(0);
         }
@@ -711,6 +876,7 @@ impl Paths {
                 &&& final(self).ids() == old(self).ids().push(id)
                 &&& final(self).active_spec() == old(self).active_spec()
                 &&& final(self).last_validated_spec() == old(self).last_validated_spec()
+                &&& final(self).hist_spec() == old(self).hist_spec()
                 &&& final(self).path(id) == fresh_path(id)
                 &&& forall|q: PathId| q != id ==> #[trigger] final(self).path(q) == old(self).path(
                     q,
@@ -748,13 +914,17 @@ impl Paths {
             }
             let j = a.lemma_has(a.active);
             self.lemma_index(j);
-            if let Some(p) = self.last_validated {
-                let j = a.lemma_has(p);
-                self.lemma_index(j);
-            }
-            if let Some(p) = self.prev_validated {
-                let j = a.lemma_has(p);
-                self.lemma_index(j);
+            assert(self.hist_spec() == a.hist_spec());
+            assert forall|p: PathId| #[trigger] self.hist_spec().contains(p) <==> self.has(p) && usable(self.path(p)) by {
+                assert(a.hist_spec().contains(p) <==> a.has(p) && usable(a.path(p)));
+                if p == id {
+                    assert(self.path(p) == fresh_path(id));
+                } else if a.has(p) {
+                    let j = a.lemma_has(p);
+                    self.lemma_index(j);
+                } else {
+                    assert(!self.has(p));
+                }
             }
             assert forall|k: int| 0 <= k < self.paths@.len() implies path_wf(
                 #[trigger] self.paths@[k],
@@ -794,6 +964,7 @@ impl Paths {
             final(self).wf(),
             kept(*old(self), *final(self), id),
             final(self).last_validated_spec() == old(self).last_validated_spec(),
+            final(self).hist_spec() == old(self).hist_spec(),
             final(self).path(id) == (SpecPath {
                 amp_trace: old(self).path(id).amp_trace.push(AmpEv::Recv(n as nat)),
                 budget: final(self).path(id).budget,
@@ -837,6 +1008,7 @@ impl Paths {
             final(self).wf(),
             kept(*old(self), *final(self), id),
             final(self).last_validated_spec() == old(self).last_validated_spec(),
+            final(self).hist_spec() == old(self).hist_spec(),
             final(self).path(id) == (SpecPath {
                 amp_trace: old(self).path(id).amp_trace.push(AmpEv::Sent(n as nat)),
                 budget: final(self).path(id).budget,
@@ -878,6 +1050,7 @@ impl Paths {
             } else {
                 old(self).last_validated_spec()
             },
+            final(self).hist_spec() == hist_note(old(self).hist_spec(), id),
             final(self).path(id) == (SpecPath {
                 state: PathState::Validated,
                 amp_trace: old(self).path(id).amp_trace.push(AmpEv::Validated),
@@ -892,11 +1065,11 @@ impl Paths {
         proof {
             assert(path_wf(self.paths@[i as int]));
         }
+        self.note_validated(id);
         self.paths[i].amp.validate();
         self.paths[i].state = PathState::Validated;
         self.paths[i].mtu_ok = true;
         self.paths[i].mtu_failed = false;
-        self.note_validated(id);
         proof {
             let t = a.paths@[i as int].amp.trace();
             assert(t.push(AmpEv::Validated).drop_last() =~= t);
@@ -917,6 +1090,7 @@ impl Paths {
             final(self).wf(),
             kept(*old(self), *final(self), id),
             final(self).last_validated_spec() == old(self).last_validated_spec(),
+            final(self).hist_spec() == old(self).hist_spec(),
             final(self).path(id) == (SpecPath {
                 responses: if old(self).path(id).responses.len() < MAX_RESPONSES {
                     old(self).path(id).responses.push(data)
@@ -971,6 +1145,7 @@ impl Paths {
             r matches Some(x) ==> {
                 &&& kept(*old(self), *final(self), id)
                 &&& final(self).last_validated_spec() == old(self).last_validated_spec()
+                &&& final(self).hist_spec() == old(self).hist_spec()
                 &&& final(self).path(id) == (SpecPath {
                     responses: old(self).path(id).responses.drop_first(),
                     responses_taken: old(self).path(id).responses_taken.push(x),
@@ -1014,6 +1189,7 @@ impl Paths {
             final(self).wf(),
             kept(*old(self), *final(self), id),
             final(self).last_validated_spec() == old(self).last_validated_spec(),
+            final(self).hist_spec() == old(self).hist_spec(),
             final(self).path(id) == (SpecPath {
                 challenge: Some(
                     (data, now, false),
@@ -1062,6 +1238,7 @@ impl Paths {
                 &&& r == Some(d)
                 &&& kept(*old(self), *final(self), id)
                 &&& final(self).last_validated_spec() == old(self).last_validated_spec()
+                &&& final(self).hist_spec() == old(self).hist_spec()
                 &&& final(self).path(id) == (SpecPath {
                     owed: false,
                     challenge: Some((d, now, padded)),
@@ -1115,6 +1292,7 @@ impl Paths {
                 } else {
                     old(self).last_validated_spec()
                 }
+                &&& final(self).hist_spec() == hist_note(old(self).hist_spec(), q)
                 &&& final(self).path(q) == (SpecPath {
                     state: PathState::Validated,
                     amp_trace: old(self).path(q).amp_trace.push(AmpEv::Validated),
@@ -1150,12 +1328,12 @@ impl Paths {
                             assert(d =~= data);
                             assert(answers(a.paths@[i as int]@, data));
                         }
+                        self.note_validated(id);
                         self.paths[i].amp.validate();
                         self.paths[i].state = PathState::Validated;
                         self.paths[i].challenge = None;
                         self.paths[i].mtu_ok = self.paths[i].mtu_ok || padded;
                         self.paths[i].mtu_failed = false;
-                        self.note_validated(id);
                         proof {
                             let t = a.paths@[i as int].amp.trace();
                             assert(t.push(AmpEv::Validated).drop_last() =~= t);
@@ -1228,12 +1406,10 @@ impl Paths {
             } else {
                 old(self).last_validated_spec()
             },
-            final(self).prev_validated_spec() == if mtu_fail(old(self).path(q)) && (old(
-                self,
-            ).last_validated_spec() == Some(q) || old(self).prev_validated_spec() == Some(q)) {
-                None
+            final(self).hist_spec() == if mtu_fail(old(self).path(q)) {
+                hist_drop(old(self).hist_spec(), q)
             } else {
-                old(self).prev_validated_spec()
+                old(self).hist_spec()
             },
             final(self).path(q) == (SpecPath {
                 challenge: None,
@@ -1304,8 +1480,8 @@ impl Paths {
     /// Abandon at most one expired validation (§8.2.4: 3·PTO after the challenge started):
     /// the lowest entry whose sent challenge has expired. Its challenge is cleared and it is
     /// Unvalidated again, unless it was Validated. A Validated path without a confirmed MTU
-    /// failed its MTU probe: it is marked `mtu_failed` and leaves the two remembered
-    /// validated paths, so `last_validated` names a usable fallback (§9.3.2) or None.
+    /// failed its MTU probe: it is marked `mtu_failed` and leaves the validation history, so
+    /// `last_validated` names the most recently validated path still usable (§9.3.2), or None when there is none.
     pub fn on_timeout(&mut self, now: u64, pto_us: u64) -> (failed: Option<PathId>)
         requires
             old(self).wf(),
@@ -1328,12 +1504,10 @@ impl Paths {
                 } else {
                     old(self).last_validated_spec()
                 }
-                &&& final(self).prev_validated_spec() == if mtu_fail(old(self).path(q)) && (old(
-                    self,
-                ).last_validated_spec() == Some(q) || old(self).prev_validated_spec() == Some(q)) {
-                    None
+                &&& final(self).hist_spec() == if mtu_fail(old(self).path(q)) {
+                    hist_drop(old(self).hist_spec(), q)
                 } else {
-                    old(self).prev_validated_spec()
+                    old(self).hist_spec()
                 }
                 &&& final(self).path(q) == (SpecPath {
                     challenge: None,
@@ -1481,6 +1655,7 @@ impl Paths {
             final(self).ids() == old(self).ids(),
             final(self).timed_count() == old(self).timed_count(),
             final(self).last_validated_spec() == old(self).last_validated_spec(),
+            final(self).hist_spec() == old(self).hist_spec(),
             forall|q: PathId| #[trigger] final(self).path(q) == old(self).path(q),
     {
         self.active = id;
@@ -1490,7 +1665,11 @@ impl Paths {
         ensures
             r == self.last_validated_spec(),
     {
-        self.last_validated
+        if self.nh == 0 || self.nh > MAX_PATHS {
+            None
+        } else {
+            Some(self.hist[self.nh - 1])
+        }
     }
 
     pub fn state(&self, id: PathId) -> (r: PathState)
@@ -1528,6 +1707,7 @@ impl Paths {
             final(self).wf(),
             kept(*old(self), *final(self), id),
             final(self).last_validated_spec() == old(self).last_validated_spec(),
+            final(self).hist_spec() == old(self).hist_spec(),
             final(self).path(id) == (SpecPath { dcid: opt_slice_view(d), ..old(self).path(id) }),
     {
         let i = self.find(id);
@@ -1568,6 +1748,7 @@ impl Paths {
             final(self).wf(),
             kept(*old(self), *final(self), id),
             final(self).last_validated_spec() == old(self).last_validated_spec(),
+            final(self).hist_spec() == old(self).hist_spec(),
             final(self).path(id) == (SpecPath { peer_used: Some(d@), ..old(self).path(id) }),
     {
         let i = self.find(id);

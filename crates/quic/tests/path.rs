@@ -159,6 +159,45 @@ fn expired_challenge_mtu_ok_path() {
     assert_eq!(p.last_validated(), Some(0));
 }
 
+/// Validates path `id` (its MTU not confirmed) and fails its MTU probe if `fail`.
+fn validate(p: &mut Paths, id: u64, fail: bool) {
+    p.start_challenge(id, D(id as u8 + 20), 0);
+    p.take_challenge(id, false, 0);
+    assert_eq!(p.on_response(D(id as u8 + 20)), Some(id));
+    if fail {
+        fail_mtu(p, id);
+    }
+}
+
+fn fail_mtu(p: &mut Paths, id: u64) {
+    p.start_challenge(id, D(id as u8 + 40), 0);
+    p.take_challenge(id, true, 0);
+    assert_eq!(p.on_timeout(3, 1), Some(id));
+}
+
+/// sc-cf-validated-history: after 0→1→2→3, failing 3, 2 and 1 in turn falls back to 2, 1 and 0 (RFC 9000 §9.3.2).
+#[test]
+fn whole_history_remembered() {
+    let mut p = Paths::new(0);
+    p.set_validated(0);
+    for id in 1..4 {
+        assert!(p.insert(id));
+        validate(&mut p, id, false);
+        assert_eq!(p.last_validated(), Some(id));
+    }
+    for id in [3, 2, 1] {
+        fail_mtu(&mut p, id);
+        assert_eq!(p.last_validated(), Some(id - 1));
+    }
+    // Validated again, a path is the newest once; the others keep their order.
+    validate(&mut p, 2, false);
+    validate(&mut p, 1, false);
+    validate(&mut p, 2, true);
+    assert_eq!(p.last_validated(), Some(1));
+    fail_mtu(&mut p, 1);
+    assert_eq!(p.last_validated(), Some(0));
+}
+
 #[test]
 fn response_room_counts() {
     let mut p = Paths::new(0);
