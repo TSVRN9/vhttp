@@ -354,6 +354,7 @@ none quic::conn::rec_room::<impl quic::conn::Connection>::free_room_b Unsupporte
 none quic::conn::rec_room::<impl quic::conn::Connection>::free_step_b Unsupported
 none quic::conn::rec_room::rs_evict Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::after_frames_b Unsupported
+none quic::conn::rx::<impl quic::conn::Connection>::burst_reset_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_arrived_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_counted_b Unsupported
 none quic::conn::rx::<impl quic::conn::Connection>::on_counted_one_b Unsupported
@@ -373,6 +374,7 @@ none quic::conn::timers::<impl quic::conn::Connection>::on_timeout_b Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::on_timeout_body_b Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::ptos_rs_b Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::rs_timeout_b Unsupported
+none quic::conn::timers::<impl quic::conn::Connection>::timeout_fired_b Unsupported
 none quic::conn::timers::<impl quic::conn::Connection>::timeout_open_b Unsupported
 none quic::conn::timers::rs_loss_pass Unsupported
 none quic::conn::timers::rs_timeout_r Unsupported
@@ -529,6 +531,7 @@ none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::
 none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::send_room Unsupported
 none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::set_app_limited Unsupported
 none quic::recovery::api_impl::<impl quic::api::recovery::RecoveryApi for quic::recovery::state::Recovery>::set_loss_time Unsupported
+none quic::recovery::spaces::RecSpaces::burst_reset_b Unsupported
 none quic::recovery::spaces::RecSpaces::discard_b Unsupported
 none quic::recovery::spaces::RecSpaces::evict_b Unsupported
 none quic::recovery::spaces::RecSpaces::loss_time_b Unsupported
