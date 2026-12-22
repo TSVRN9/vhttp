@@ -62,7 +62,7 @@ Read, not yet lemmas:
 
 ## Findings against `master::master` (statement at 2bc0a9be; `turn` ensures its clauses T1, F and G)
 
-Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `acts.rs`, `rtt.rs`, `timers.rs`, `drops.rs`):
+Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `acts.rs`, `rtt.rs`, `timers.rs`, `drops.rs`, `outgoing.rs`):
 
 | id | What the statement allows | Lemma | RFC |
 |----|---------------------------|-------|-----|
@@ -75,6 +75,12 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-48 | Too strict: a life begun by a refused packet has no `Opened`, so `longest_ptos` is 0: its closing period is due as it begins (`due_at`), while `gone_ok` keeps the state three PTOs. The server may neither sleep nor drop it. | `acts::lemma_refused_birth_wakes` | 9000 §10.2 |
 | MM-50 | Too strict: only a packet of the client's opens a new burst allowance, however long the server waited: no sender that paces fits, nor ours, which opens one when its loss detection timer was due (`rs_timeout_b`). | `timers::lemma_burst_never_over` | 9002 §7.7 |
 | MM-51 | A datagram whose first packet names one connection may begin another with a later packet of another ID, and both count its bytes: six times may go to an address not validated (new in 2bc0a9be: before, a connection began at offset 0). | `drops::lemma_counted_twice` | 9000 §8.1, §12.2 |
+| MM-52 | A packet may follow a 1-RTT packet in one datagram: the client takes it for the end of the 1-RTT packet and opens neither, while the account has both sent, so what they carried is never owed. | `outgoing::lemma_after_short` | 9000 §12.2 |
+| MM-53 | The size of a packet number is free: too few bytes and the client reads another number and opens nothing. | `outgoing::lemma_short_number` | 9000 §17.1 |
+| MM-54 | An ACK may report any ECN counts; the history has no marks. | `outgoing::lemma_ecn_invented` | 9000 §13.4.1 |
+| MM-55 | MAX_STREAM_DATA for a stream the client has not opened: it must close. | `outgoing::lemma_credit_unopened` | 9000 §19.10 |
+| MM-56 | A second RESET_STREAM may give another error code. | `outgoing::lemma_reset_changes` | 9000 §13.3 |
+| MM-57 | STREAM_DATA_BLOCKED for our control stream where the client allows us none: it must close. | `outgoing::lemma_blocked_past_limit` | 9000 §4.6 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
 `received_ok` cannot oblige the server to take it.
