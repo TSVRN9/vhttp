@@ -177,6 +177,7 @@ pub proof fn lemma_core_tls(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, da
         qsg_new_data_ok(v1.log, v1.tls),
         v1 == (SpecQuicServer { tls: v1.tls, log: v1.log, ..v0 }),
         super::out::qsg_out_ok(v0.h3s.conn, v1.tls.wire),
+        super::out::qsg_tp_ok(v0.h3s.conn, v1.tls),
         spec_rank(v1.tls.hs.phase) <= spec_rank(v0.tls.hs.phase),
         tls::send_bound::send_pot(v1.tls.hs.phase) <= v0.h3s.conn.v_tls_left_spec(),
     ensures
@@ -508,6 +509,7 @@ proof fn lemma_called_batch(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, da
     reveal(qsg_known_ok);
     lemma_new_data_push(v0.log, t0, v1.tls, TlsCall::Fed { level: l, current: v0.level });
     super::out::lemma_out_called(v0.h3s.conn, t0, l, data, rand);
+    super::out::lemma_tp_called(v0.h3s.conn, t0, l, data, rand);
     lemma_core_tls(v0, v1, l, data, rand);
     lemma_call_secrets(t0, l, data, rand);
 }
@@ -575,6 +577,7 @@ proof fn lemma_called(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, data: Se
         reveal(qsg_known_ok);
         lemma_next_rx(t0, l, data, rand);
         super::out::lemma_out_called(v0.h3s.conn, t0, l, data, rand);
+        super::out::lemma_tp_called(v0.h3s.conn, t0, l, data, rand);
         lemma_call_secrets(t0, l, data, rand);
     }
 }

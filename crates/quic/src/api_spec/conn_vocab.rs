@@ -296,12 +296,14 @@ impl SpecConn {
     pub closed spec fn v_crypto_kept_g(&self, o: SpecConn, g: nat) -> bool {
         &&& self.v_crypto_kept_bg(o, None, g)
         &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
+        &&& self.v_tp_same(o)
     }
 
     /// `crypto_kept` past a write (`crypto_write`): all of it but the bytes TLS may still write, which a write spends.
     pub closed spec fn v_crypto_kept_sent(&self, o: SpecConn) -> bool {
         &&& self.v_crypto_recv_kept(o, None, 0)
         &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
+        &&& self.v_tp_same(o)
     }
 
     /// Level `k`'s positions held plus its slot's nodes.
@@ -366,6 +368,7 @@ impl SpecConn {
         &&& self.crypto.tls_left == o.crypto.tls_left
         &&& self.tls_out == o.tls_out
         &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
+        &&& self.v_tp_same(o)
         &&& self.live.live_i == o.live.live_i
         &&& self.live.live_h == o.live.live_h
         &&& self.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
@@ -493,11 +496,11 @@ impl SpecConn {
         self.hs.hs_dl
     }
 
-    /// The client's Source Connection ID, whether the peer's parameters are known and whether the stream table exists
+    /// The client's Source Connection ID, both sides' transport parameters and whether the stream table exists
     /// are as in `o`.
     pub closed spec fn v_hs_known_same(&self, o: SpecConn) -> bool {
         &&& self.hs.ids == o.hs.ids
-        &&& self.hs.peer_tp == o.hs.peer_tp
+        &&& self.v_tp_same(o)
         &&& self.streams.streams is Some <==> o.streams.streams is Some
     }
 
@@ -1068,6 +1071,21 @@ impl SpecConn {
                 self.cids.peer_cids.entries(),
                 t@,
             )
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-8.2
+    //# The quic_transport_parameters extension is carried in the ClientHello
+    //# and the EncryptedExtensions messages during the handshake.
+    /// The peer's transport parameters are `o`'s or, taken now, `tp`; ours are `o`'s.
+    pub closed spec fn v_tp_by(&self, o: SpecConn, tp: crate::tp::SpecTp) -> bool {
+        &&& self.hs.local_tp == o.hs.local_tp
+        &&& self.hs.peer_tp matches Some(t) ==> o.hs.peer_tp == Some(t) || t@ == tp
+    }
+
+    /// The transport parameters, ours and the peer's, are `o`'s.
+    pub closed spec fn v_tp_same(&self, o: SpecConn) -> bool {
+        &&& self.hs.local_tp == o.hs.local_tp
+        &&& self.hs.peer_tp == o.hs.peer_tp
     }
 
     pub closed spec fn v_updates_spec(&self) -> Seq<CidUpdate> {

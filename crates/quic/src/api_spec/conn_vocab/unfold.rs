@@ -337,6 +337,7 @@ pub proof fn lemma_unfold_v_crypto_kept_g(this: SpecConn, o: SpecConn, g: nat)
         this.v_crypto_kept_g(o, g) == ({
             &&& this.v_crypto_kept_bg(o, None, g)
             &&& this.hs.peer_tp is Some ==> o.hs.peer_tp is Some
+            &&& this.v_tp_same(o)
         }),
 {
 }
@@ -348,6 +349,7 @@ pub proof fn lemma_unfold_v_crypto_kept_sent(this: SpecConn, o: SpecConn)
         this.v_crypto_kept_sent(o) == ({
             &&& this.v_crypto_recv_kept(o, None, 0)
             &&& this.hs.peer_tp is Some ==> o.hs.peer_tp is Some
+            &&& this.v_tp_same(o)
         }),
 {
 }
@@ -423,6 +425,7 @@ pub proof fn lemma_unfold_v_crypto_same(this: SpecConn, o: SpecConn)
             &&& this.crypto.tls_left == o.crypto.tls_left
             &&& this.tls_out == o.tls_out
             &&& this.hs.peer_tp is Some ==> o.hs.peer_tp is Some
+            &&& this.v_tp_same(o)
             &&& this.live.live_i == o.live.live_i
             &&& this.live.live_h == o.live.live_h
             &&& this.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
@@ -638,7 +641,7 @@ pub proof fn lemma_unfold_v_hs_known_same(this: SpecConn, o: SpecConn)
     ensures
         this.v_hs_known_same(o) == ({
             &&& this.hs.ids == o.hs.ids
-            &&& this.hs.peer_tp == o.hs.peer_tp
+            &&& this.v_tp_same(o)
             &&& this.streams.streams is Some <==> o.streams.streams is Some
         }),
 {
@@ -1411,6 +1414,28 @@ pub proof fn lemma_unfold_v_tokens_in_sync(this: SpecConn)
                     this.cids.peer_cids.entries(),
                     t@,
                 )
+        }),
+{
+}
+
+/// `v_tp_by`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_tp_by(this: SpecConn, o: SpecConn, tp: crate::tp::SpecTp)
+    ensures
+        this.v_tp_by(o, tp) == ({
+            &&& this.hs.local_tp == o.hs.local_tp
+            &&& this.hs.peer_tp matches Some(t) ==> o.hs.peer_tp == Some(t) || t@ == tp
+        }),
+{
+}
+
+/// `v_tp_same`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_tp_same(this: SpecConn, o: SpecConn)
+    ensures
+        this.v_tp_same(o) == ({
+            &&& this.hs.local_tp == o.hs.local_tp
+            &&& this.hs.peer_tp == o.hs.peer_tp
         }),
 {
 }

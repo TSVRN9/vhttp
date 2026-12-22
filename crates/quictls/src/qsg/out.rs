@@ -15,6 +15,8 @@ use quic::payload::PacketKind;
 use tls::api_spec::{tls_next, SpecTls};
 use tls::flight::{Level, SpecTlsEvent};
 use tls::rfc8446::*;
+use tls::rfc8446_run::{lemma_next_params, params_all};
+use quic::tp::{rfc_transport_params, SpecTp};
 use tls::server::spec_rank;
 
 verus! {
@@ -51,6 +53,12 @@ pub open spec fn qsg_out_ok(c: SpecConn, w: SpecHsWire) -> bool {
 pub open spec fn qsg_out_open(c: SpecConn, t: SpecTls) -> bool {
     &&& c.v_tls_out() == out_of(t.wire)
     &&& spec_rank(t.hs.phase) > 1 ==> t.wire.hs is None && hs_quiet(c)
+}
+
+/// `v_tls_tp` over its parts.
+#[verifier::opaque]
+pub open spec fn qsg_tp_ok(c: SpecConn, t: SpecTls) -> bool {
+    tp_told(c, t)
 }
 
 /// `dv` has a `Send`.
@@ -122,12 +130,15 @@ pub proof fn lemma_out_wf(v: SpecQuicServer)
     requires
         conn_inv(v.h3s.conn),
         qsg_out_ok(v.h3s.conn, v.tls.wire),
+        qsg_tp_ok(v.h3s.conn, v.tls),
         v.h3s.conn.v_phase_spec() is Open ==> qsg_out_open(v.h3s.conn, v.tls),
     ensures
         v_tls_sent(v),
+        tp_told(v.h3s.conn, v.tls),
         v.h3s.conn.v_phase_spec() is Open ==> v.h3s.conn.v_tls_out() == out_of(v.tls.wire),
 {
     let c = v.h3s.conn;
+    reveal(qsg_tp_ok);
     reveal(qsg_out_ok);
     reveal(qsg_out_open);
     lemma_unfold_v_tls_out(c);
@@ -135,15 +146,49 @@ pub proof fn lemma_out_wf(v: SpecQuicServer)
     lemma_log_prefix(c.out_log, c.tls_out, out_of(v.tls.wire));
 }
 
-/// `qsg_out_ok` over a step that leaves what TLS wrote.
-pub proof fn lemma_out_kept(c: SpecConn, o: SpecConn, w: SpecHsWire)
+/// `qsg_out_ok` and `qsg_tp_ok` over a step that leaves what TLS wrote and the transport parameters.
+pub proof fn lemma_out_kept(c: SpecConn, o: SpecConn, t: SpecTls)
     requires
-        qsg_out_ok(o, w),
+        qsg_out_ok(o, t.wire),
+        qsg_tp_ok(o, t),
         c.v_tls_out() == o.v_tls_out(),
+        c.hs.local_tp == o.hs.local_tp,
+        c.hs.peer_tp == o.hs.peer_tp,
     ensures
-        qsg_out_ok(c, w),
+        qsg_out_ok(c, t.wire),
+        qsg_tp_ok(c, t),
 {
     reveal(qsg_out_ok);
+    reveal(qsg_tp_ok);
+}
+
+/// `qsg_tp_ok` past the client's parameters `p`, parsed from the bytes `b` on TLS's record.
+pub proof fn lemma_tp_taken(c: SpecConn, o: SpecConn, t: SpecTls, b: Seq<u8>, p: SpecTp)
+    requires
+        qsg_tp_ok(o, t),
+        c.v_tp_by(o, p),
+        t.wire.peer_tp == Some(b),
+        rfc_transport_params(b, true) == Ok::<SpecTp, u64>(p),
+    ensures
+        qsg_tp_ok(c, t),
+{
+    lemma_unfold_v_tp_by(c, o, p);
+    reveal(qsg_tp_ok);
+}
+
+/// TLS called on `data`: ours stay, and the client's, once on the record, stay there.
+pub proof fn lemma_tp_called(c: SpecConn, t0: SpecTls, l: Level, data: Seq<u8>, rand: Seq<u8>)
+    requires
+        qsg_tp_ok(c, t0),
+        rfc8446_server(t0.cfg, t0.tp, tls_next(t0, l, data, rand).wire),
+    ensures
+        qsg_tp_ok(c, tls_next(t0, l, data, rand)),
+        !(t0.wire.out is Alert) ==> (tls::server::spec_on_crypto(t0.cfg, t0.tp, t0.hs, l, data, rand).1 matches Ok(dv)
+            ==> params_all(tls_next(t0, l, data, rand).wire, dv)),
+{
+    reveal(rfc8446_server);
+    reveal(qsg_tp_ok);
+    lemma_next_params(t0, l, data, rand);
 }
 
 /// `qsg_out_open` over a step that leaves what TLS wrote and, before the flight, processes no Handshake packet.
@@ -220,21 +265,6 @@ pub proof fn lemma_batch_out_other(c: SpecConn, b: SpecConn, o: SpecConn, dv: Se
     reveal(batch_out);
     assert(dv.take(i + 1).drop_last() =~= dv.take(i));
     assert(dv.take(i + 1).last() == dv[i]);
-}
-
-/// Partway through the batch, what the connection was given begins TLS's record.
-pub proof fn lemma_batch_out_ok(c: SpecConn, o: SpecConn, t: SpecTls, dv: Seq<SpecTlsEvent>, i: int)
-    requires
-        0 <= i <= dv.len(),
-        events_out(o, t, dv),
-        batch_out(c, o, dv, i),
-    ensures
-        qsg_out_ok(c, t.wire),
-{
-    reveal(events_out);
-    reveal(batch_out);
-    reveal(qsg_out_ok);
-    lemma_sent_prefix(o.v_tls_out(), dv, i);
 }
 
 /// The whole batch applied.

@@ -182,6 +182,7 @@ pub open spec fn events_ok(s: SpecQuicServer, dv: Seq<SpecTlsEvent>) -> bool {
         0 <= k < dv.len() && #[trigger] dv[k] is PeerParams
     // The secrets given are those on TLS's record, each level's once.
     &&& tls::rfc8446_run::secrets_all(s.tls.wire, dv)
+    &&& tls::rfc8446_run::params_all(s.tls.wire, dv)
     // The bytes it sends are what the connection lacks of TLS's record, at live levels (out.rs).
     &&& s.h3s.conn.v_phase_spec() is Open ==> events_out(s.h3s.conn, s.tls, dv)
     // A level TLS leaves with this batch gives its keys in it, so `key_changes` sees what is left there.
@@ -308,6 +309,23 @@ pub open spec fn apply_inv(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTls
         && c.v_streams_known_spec()
 }
 
+/// `apply_inv` before the first event.
+proof fn lemma_apply_begin(s: SpecQuicServer, dv: Seq<SpecTlsEvent>)
+    requires
+        qsg_batch_ok(s),
+        s.h3s.conn.v_phase_spec() is Open,
+        (v_spec_key_events(dv).0 || v_spec_key_events(dv).1) ==> s.h3s.conn.v_crypto_end_spec(PacketKind::Initial)
+            <= s.h3s.conn.v_crypto_base_spec(PacketKind::Initial) && s.h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= s.fed_i,
+    ensures
+        apply_inv(s, s, dv, 0),
+{
+    lemma_kept_refl(s.h3s.conn);
+    lemma_unfold_v_client_scid_spec(s.h3s.conn);
+    reveal(apply_inv);
+    lemma_sent_none(s.h3s.conn, dv);
+    lemma_batch_out_none(s.h3s.conn, dv);
+}
+
 /// The batch from `s` stopped: closed for a refusal it names.
 pub open spec fn apply_stop(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTlsEvent>) -> bool {
     let c = v.h3s.conn;
@@ -426,6 +444,7 @@ pub proof fn lemma_hs_known_ids(c: SpecConn, o: SpecConn)
     ensures
         ids_kept(c, o),
 {
+    lemma_unfold_v_tp_same(c, o);
     lemma_unfold_v_hs_known_same(c, o);
     lemma_unfold_v_client_scid_spec(c);
     lemma_unfold_v_client_scid_spec(o);
@@ -582,6 +601,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }
             assert(no_pp_before(dv, i));
             assert(dv[i] is PeerParams);
+            reveal(tls::rfc8446_run::params_all);
             assert(tp@.len() <= 0xffff);
             assert(!c0.v_peer_tp_known_spec());
             // Open and not known: not complete (`conn_inv`), so the identities are `s`'s.
@@ -774,18 +794,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         let ghost s1 = self.view();
         proof {
-            lemma_kept_refl(s1.h3s.conn);
             if v_spec_key_events(dv).0 || v_spec_key_events(dv).1 {
                 lemma_consumed_initial(s0);
             }
             assert(readers_empty(s0.tls.hs)) by {
                 assert(!allowed_qs_key_changes_err(s0, dv));
             }
-            lemma_unfold_v_client_scid_spec(s1.h3s.conn);
-            reveal(apply_inv);
-            lemma_sent_none(s1.h3s.conn, dv);
-            lemma_batch_out_none(s1.h3s.conn, dv);
-            assert(apply_inv(s1, s1, dv, 0));
+            lemma_apply_begin(s1, dv);
             lemma_send_le(dv, 0);
         }
         let mut i: usize = 0;

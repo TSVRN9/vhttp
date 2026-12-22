@@ -247,7 +247,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).view().h3s.conn.v_phase_spec() is Open && old(self).view().h3s.conn.v_live(level_kind(l)),
             super::out::out_prefix(
                 old(self).view().h3s.conn.v_tls_out().wrote(level_kind(l), data@),
-                super::out::out_of(old(self).view().tls.wire),
+                out_of(old(self).view().tls.wire),
             ),
             // The connection has room for these bytes and what TLS may still send.
             data@.len() + tls::send_bound::send_pot(old(self).view().tls.hs.phase)
@@ -324,6 +324,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             !old(self).view().h3s.conn.v_peer_tp_known_spec(),
             old(self).view().tls.hs.phase is WaitFinished,
             old(self).tls.got matches Some(r) && super::tls_tp::tp_parsed(r, tp),
+            old(self).view().tls.wire.peer_tp == Some(tp),
             old(b).n() >= 2 * k_bytes(0),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.
@@ -388,6 +389,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     let c = self.view().h3s.conn;
                     lemma_fed_kept_base(c, c0);
                     lemma_base_elim(c, c0);
+                    super::out::lemma_tp_taken(c, c0, v0.tls, tp, t@);
                     lemma_batch_kept_base(v0, self.view());
                 }
                 matches!(ph, Phase::Open)

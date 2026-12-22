@@ -603,6 +603,7 @@ pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: Tran
         && new.v_streams_known_spec()
     &&& !(old.v_phase_spec() is Open) ==> new.v_phase_spec() == old.v_phase_spec()
         && new.v_close_spec() == old.v_close_spec()
+    &&& new.v_tp_by(old, tp@)
     &&& new.v_crypto_kept_base(old)
     &&& new.v_crypto_end_spec(PacketKind::Initial) == old.v_crypto_end_spec(PacketKind::Initial)
     &&& v_drained_kept(new, old)

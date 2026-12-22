@@ -290,6 +290,60 @@ pub proof fn lemma_next_secrets(v: SpecTls, level: Level, data: Seq<u8>, rand: S
     }
 }
 
+/// The client's transport parameters `evs` gives are those on the record `w`.
+#[verifier::opaque]
+pub open spec fn params_all(w: SpecHsWire, evs: Seq<SpecTlsEvent>) -> bool {
+    forall|k: int| 0 <= k < evs.len() ==> ((#[trigger] evs[k]) matches SpecTlsEvent::PeerParams(p) ==> w.peer_tp == Some(p))
+}
+
+/// The parameters given before stay, and those `evs` gives stand on the record, unless it is `bad`.
+proof fn lemma_events_params(w: SpecHsWire, evs: Seq<SpecTlsEvent>)
+    ensures
+        ({
+            let w2 = wire_events(w, evs);
+            !w2.bad ==> {
+                &&& !w.bad
+                &&& w.peer_tp is Some ==> w2.peer_tp == w.peer_tp
+                &&& params_all(w2, evs)
+            }
+        }),
+    decreases evs.len(),
+{
+    reveal(params_all);
+    if evs.len() > 0 {
+        let p = evs.drop_last();
+        lemma_events_params(w, p);
+        let w2 = wire_events(w, evs);
+        if !w2.bad {
+            assert forall|k: int| 0 <= k < evs.len() implies ((#[trigger] evs[k]) matches SpecTlsEvent::PeerParams(q) ==> w2.peer_tp
+                == Some(q)) by {
+                if k < p.len() {
+                    assert(p[k] == evs[k]);
+                }
+            }
+        }
+    }
+}
+
+/// One call: the client's transport parameters it gives are those on the record, and those given before stay.
+pub proof fn lemma_next_params(v: SpecTls, level: Level, data: Seq<u8>, rand: Seq<u8>)
+    requires
+        !tls_next(v, level, data, rand).wire.bad,
+    ensures
+        ({
+            let w = tls_next(v, level, data, rand).wire;
+            &&& v.wire.peer_tp is Some ==> w.peer_tp == v.wire.peer_tp
+            &&& !(v.wire.out is Alert) ==> (spec_on_crypto(v.cfg, v.tp, v.hs, level, data, rand).1 matches Ok(evs)
+                ==> params_all(w, evs))
+        }),
+{
+    if let Ok(evs) = spec_on_crypto(v.cfg, v.tp, v.hs, level, data, rand).1 {
+        if !(v.wire.out is Alert) {
+            lemma_events_params(wire_rx(v.wire, level, data, rand), evs);
+        }
+    }
+}
+
 proof fn lemma_run_inv(v: SpecTls, fs: Seq<SpecTlsFeed>)
     requires
         tls_start(v, v.cfg, v.tp),

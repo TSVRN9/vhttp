@@ -381,6 +381,7 @@ impl Connection {
                 ==> final(self).peer_tp_known_spec() && final(self).streams_known_spec(),
             !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec()
                 && final(self).close_spec() == old(self).close_spec(),
+            final(self).tp_by(*old(self), tp@),
             final(self).crypto_kept_base(*old(self)),
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
             drained_kept(*final(self), *old(self)),

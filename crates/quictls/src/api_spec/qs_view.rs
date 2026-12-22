@@ -31,6 +31,8 @@ use tls::flight::Level;
 use tls::rfc8446::rfc_levels_read;
 use tls::rfc8446::SpecHsWire;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::tp::{rfc_transport_params, SpecTp};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::crypto_log::log_crypto;
 use quic::api_spec::crypto_log::SpecTlsOut;
 
@@ -218,6 +220,16 @@ pub open spec fn v_tls_going(v: SpecQuicServer) -> bool {
 /// The bytes on TLS's record as sent, per level.
 pub open spec fn out_of(w: SpecHsWire) -> SpecTlsOut {
     SpecTlsOut { i: w.tx_i, h: w.tx_h }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-8.2
+//# The quic_transport_parameters extension is carried in the ClientHello
+//# and the EncryptedExtensions messages during the handshake.
+/// RFC 9000 §18 reads the connection's own transport parameters in the bytes TLS sends, and the client's, those the
+/// connection goes by, in the bytes of the ClientHello's extension on TLS's record.
+pub open spec fn tp_told(c: SpecConn, t: SpecTls) -> bool {
+    &&& rfc_transport_params(t.tp, false) == Ok::<SpecTp, u64>(c.hs.local_tp@)
+    &&& c.hs.peer_tp matches Some(p) ==> t.wire.peer_tp matches Some(b) && rfc_transport_params(b, true) == Ok::<SpecTp, u64>(p@)
 }
 
 /// Every CRYPTO frame of every datagram the connection ever sent, first copy or retransmission, carries at its offset

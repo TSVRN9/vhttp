@@ -158,6 +158,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             tls::rfc8446::rfc8446_server(self.view().tls.cfg, self.view().tls.tp, self.view().tls.wire),
             v_tls_fed(self.view()),
             v_tls_sent(self.view()),
+            // Both sides' transport parameters are those of the handshake (RFC 9001 §8.2).
+            tp_told(self.view().v_conn_spec(), self.view().tls),
             self.view().v_conn_spec().v_phase_spec() is Open ==> v_tls_going(self.view()),
     {
         self.s.lemma_wf();

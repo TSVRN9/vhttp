@@ -5,6 +5,7 @@ secrets, the random draw and the outcome. `QuicServerApi::lemma_wf` ensures it o
 
 - `v_tls_fed`: the bytes received on the record are the CRYPTO bytes that arrived, per level, from the first on;
 - `v_tls_sent`: every CRYPTO frame ever sent carries the record's sent bytes, at its own level and offset;
+- `tp_told`: the connection's own transport parameters are what TLS sends, and the client's, those it goes by, are what the record's bytes say;
 - `v_tls_going`, while the connection is open: no alert, every ended level read to its end, all sent bytes taken by QUIC.
 
 So "the statement" below speaks of the bytes on the connection, not of a state machine. This file lists every sentence of RFC 8446
@@ -89,6 +90,6 @@ Sentences that bind a specification, a middlebox, a registry, an exporter or an 
 | 4.9.1 | Initial keys go with the first Handshake packet processed, and nothing is sent at Initial after | quic: `initial_ended`, `sent_live`; the keys: `sync_keys` |
 | 4.9.2 | Handshake keys go when the handshake is confirmed, for a server when it is complete | quic: `live_h` ends in `on_handshake_complete`; the keys: `sync_keys` |
 | 8.1 | ALPN; without h3, 0x0178 | `rfc_quic_h3_server_alpn_abort`; `rfc_ee_content` |
-| 8.2 | our transport parameters are sent; without the client's, 0x016d | `rfc_ee_content`; `rfc_quic_ch_no_transport_params_abort` |
+| 8.2 | our transport parameters are sent; without the client's, 0x016d | `rfc_ee_content`, `tp_told`; `rfc_quic_ch_no_transport_params_abort` |
 | 8.2 | the extension outside QUIC | this TLS runs under QUIC only |
 | 8.4 | (SHOULD) a non-empty legacy_session_id: PROTOCOL_VIOLATION | `rfc_quic_server_session_id_abort` |

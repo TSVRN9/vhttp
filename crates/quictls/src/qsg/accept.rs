@@ -63,6 +63,8 @@ use quic::pipeline::rx_keys;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::crypto_log::SpecTlsOut;
 #[cfg(verus_keep_ghost)]
+use quic::tp::{rfc_transport_params, SpecTp};
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::open_kinds::lemma_open_datagram_kinds;
 #[cfg(verus_keep_ghost)]
 use quic::protect::rfc_open_datagram;
@@ -173,6 +175,7 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
         v.h3s.conn.v_tls_left_spec() >= quic::send_stream::CRYPTO_SEND_CAP,
         v.tls.hs.phase is Start,
         v.tls.wire == tls::rfc8446::wire_start(),
+        rfc_transport_params(v.tls.tp, false) == Ok::<SpecTp, u64>(v.h3s.conn.hs.local_tp@),
         v.h3s.conn.v_tls_out() == SpecTlsOut::none(),
         v.h3s.conn.v_phase_spec() is Open ==> hs_quiet(v.h3s.conn),
         v.h3s.conn.v_phase_spec() is Open ==> v.h3s.conn.v_crypto_base_spec(PacketKind::OneRtt) == 0,
@@ -194,6 +197,8 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
     reveal(super::rx::qsg_rx_ok);
     reveal(super::out::qsg_out_ok);
     reveal(super::out::qsg_out_open);
+    reveal(super::out::qsg_tp_ok);
+    lemma_unfold_v_peer_tp_known_spec(v.h3s.conn);
 }
 
 /// `accept`'s charge past the connection: its parameters' getter and encoding, TLS's start, TLS's first step and

@@ -673,6 +673,7 @@ impl Connection {
     pub closed spec fn crypto_kept_g(&self, o: Connection, g: nat) -> bool {
         &&& self.crypto_kept_bg(o, None, g)
         &&& self.peer_tp is Some ==> o.peer_tp is Some
+        &&& self.tp_same(o)
     }
 
     /// Ruling FLOOR-R3: while open, every level has room for `g` more CRYPTO positions within `MAX_CRYPTO_HELD`
@@ -749,6 +750,21 @@ impl Connection {
         &&& self.tls_out() == o.tls_out()
     }
 
+    /// The transport parameters, ours and the peer's, are `o`'s.
+    pub closed spec fn tp_same(&self, o: Connection) -> bool {
+        &&& self.local_tp == o.local_tp
+        &&& self.peer_tp == o.peer_tp
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-8.2
+    //# The quic_transport_parameters extension is carried in the ClientHello
+    //# and the EncryptedExtensions messages during the handshake.
+    /// The peer's transport parameters are `o`'s or, taken now, `tp`; ours are `o`'s.
+    pub closed spec fn tp_by(&self, o: Connection, tp: crate::tp::SpecTp) -> bool {
+        &&& self.local_tp == o.local_tp
+        &&& self.peer_tp matches Some(t) ==> o.peer_tp == Some(t) || t@ == tp
+    }
+
     /// The CRYPTO bytes TLS may still write.
     pub closed spec fn tls_left_spec(&self) -> nat {
         self.tls_left@
@@ -767,6 +783,7 @@ impl Connection {
     pub closed spec fn crypto_kept_sent(&self, o: Connection) -> bool {
         &&& self.crypto_recv_kept(o, None, 0)
         &&& self.peer_tp is Some ==> o.peer_tp is Some
+        &&& self.tp_same(o)
     }
 
     /// `crypto_kept_bg` of the receive side, the phase and the live spaces.
@@ -812,6 +829,7 @@ impl Connection {
         &&& self.tls_left == o.tls_left
         &&& self.tls_out == o.tls_out
         &&& self.peer_tp is Some ==> o.peer_tp is Some
+        &&& self.tp_same(o)
         &&& self.live_i == o.live_i
         &&& self.live_h == o.live_h
         &&& self.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open
@@ -1091,11 +1109,11 @@ impl Connection {
         self.streams is Some
     }
 
-    /// The client's Source Connection ID, whether the peer's parameters are known and whether the stream table exists
+    /// The client's Source Connection ID, both sides' transport parameters and whether the stream table exists
     /// are as in `o`.
     pub closed spec fn hs_known_same(&self, o: Connection) -> bool {
         &&& self.ids == o.ids
-        &&& self.peer_tp == o.peer_tp
+        &&& self.tp_same(o)
         &&& self.streams is Some <==> o.streams is Some
     }
 
@@ -2393,6 +2411,7 @@ impl Connection {
             && new.streams_known_spec()
         &&& !(old.phase_spec() is Open) ==> new.phase_spec() == old.phase_spec()
             && new.close_spec() == old.close_spec()
+        &&& new.tp_by(old, tp@)
         &&& new.crypto_kept_base(old)
         &&& new.crypto_end_spec(PacketKind::Initial) == old.crypto_end_spec(PacketKind::Initial)
         &&& drained_kept(new, old)

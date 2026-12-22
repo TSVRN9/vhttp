@@ -37,6 +37,7 @@ no alert, no unread byte and the whole flight). `theorem_run_rfc8446` states cla
 | 5 | the ghost record beside `ServerHandshake`; `tls_step`, `lemma_wf`; `QuicServerApi::lemma_wf` re-exports it | done (`recorded.rs`) |
 | 6 | quictls: received bytes are the CRYPTO streams' prefixes; no open connection has bytes TLS left unread; the packet keys are the record's secrets (`qs_slots_ok`) | done (`qsg/rx.rs`, `qsg/kp.rs`) |
 | 6b | the bytes TLS sent are those QUIC sends: no `Send` is dropped while the connection is open, and every CRYPTO frame carries them | done (`qsg/out.rs`; quic: `spaces_kept`, `open_kinds.rs`) |
+| 6c | the transport parameters QUIC uses are those of the handshake, both sides' | done (`tp_told`; `qsg_tp_ok`) |
 | 7 | every server MUST of RFC 8446, and of RFC 9001 §4 and §8 for TLS: follows from the statement, or why it does not bind | done (`docs/rfc8446-server.md`) |
 
 ## Decisions

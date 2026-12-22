@@ -82,6 +82,9 @@ pub proof fn lemma_kept_g_then(c2: SpecConn, c1: SpecConn, c0: SpecConn, g: nat)
     ensures
         c2.v_crypto_kept_g(c0, g),
 {
+    lemma_unfold_v_tp_same(c2, c0);
+    lemma_unfold_v_tp_same(c2, c1);
+    lemma_unfold_v_tp_same(c1, c0);
     lemma_unfold_v_crypto_kept(c2, c1);
     lemma_unfold_v_crypto_kept_g(c2, c1, 0);
     lemma_unfold_v_crypto_kept_bg(c2, c1, None, 0);
@@ -99,6 +102,7 @@ pub proof fn lemma_kept_g_refl(c: SpecConn, g: nat)
     ensures
         c.v_crypto_kept_g(c, g),
 {
+    lemma_unfold_v_tp_same(c, c);
     lemma_unfold_v_crypto_kept_g(c, c, g);
     lemma_unfold_v_crypto_kept_bg(c, c, None, g);
     lemma_unfold_v_crypto_recv_kept(c, c, None, g);
@@ -238,7 +242,10 @@ pub proof fn lemma_kept_g_elim(c: SpecConn, o: SpecConn, g: nat)
         c.v_crypto_backlog() <= o.v_crypto_backlog() + g,
         c.v_tls_left_spec() >= o.v_tls_left_spec(),
         c.v_tls_out() == o.v_tls_out(),
+        c.hs.local_tp == o.hs.local_tp,
+        c.hs.peer_tp == o.hs.peer_tp,
 {
+    lemma_unfold_v_tp_same(c, o);
     lemma_unfold_v_tls_out(c);
     lemma_unfold_v_tls_out(o);
     lemma_unfold_v_crypto_kept_g(c, o, g);
@@ -318,7 +325,7 @@ pub proof fn lemma_core_kept_g(v0: SpecQuicServer, v1: SpecQuicServer, g: nat)
     reveal(qsg_phase_ok);
     reveal(qsg_send_ok);
     reveal(qsg_known_ok);
-    super::out::lemma_out_kept(c, o, v0.tls.wire);
+    super::out::lemma_out_kept(c, o, v0.tls);
     if c.v_phase_spec() is Open {
         super::out::lemma_open_kept(c, o, v0.tls);
     }
