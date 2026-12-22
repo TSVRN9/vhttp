@@ -12,7 +12,7 @@ impl Connection {
     /// frames after the packet's overhead, and an Initial can be padded to 1200 bytes (§14.1).
     pub open(super) spec fn probe_fits(&self, k: PacketKind) -> bool {
         &&& self.live(k)
-        &&& self.sent(k).next_pn_spec() < PN_MAX
+        &&& self.sent(k).next_pn_spec() < pn_end(k)
         &&& !self.paths.mtu_failed_spec(self.paths.active_spec())
         &&& self.room_spec(k, self.left_for_ack() as nat) matches Some(r) && r >= 1
         &&& k is Initial ==> self.left_for_ack() >= MIN_INITIAL_DATAGRAM
@@ -23,6 +23,9 @@ impl Connection {
         self.rs_view() matches Some(v) && v.probes_owed[crate::api::recovery::sp(k)] > 0
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
+    //# When a PTO timer expires, a sender MUST send at least one ack-
+    //# eliciting packet in the packet number space as a probe.
     /// QC6CUT5-R1: a `poll_transmit` that sends nothing leaves no owed probe that fits (RFC 9002 §6.2.4: "When a PTO
     /// timer expires, a sender MUST send at least one ack-eliciting packet in the packet number space as a probe").
     pub open(super) spec fn probes_out(&self) -> bool {
@@ -42,6 +45,21 @@ impl Connection {
             + crate::streams::POLL_MIN
     }
 
+    /// HANDSHAKE_DONE's state.
+    pub open(super) spec fn done_state(&self) -> HsDone {
+        self.hs_done
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+    //# The server MUST send a HANDSHAKE_DONE
+    //# frame as soon as the handshake is complete.
+    /// No owed HANDSHAKE_DONE and no owed stream frame (`Streams::tx_clear`): what a `poll_transmit` that sends nothing
+    /// leaves when a 1-RTT packet fits (`streams_out`).
+    pub open(super) spec fn owed_clear(&self) -> bool {
+        &&& !(self.hs_done is Pending)
+        &&& self.streams matches Some(s) ==> s.tx_clear()
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
     //# From any state that is one of "Ready", "Send", or "Data Sent", an
     //# application can signal that it wishes to abandon transmission of
@@ -49,12 +67,13 @@ impl Connection {
     //# frame from its peer.  In either case, the endpoint sends a
     //# RESET_STREAM frame, which causes the stream to enter the "Reset Sent"
     //# state.
-    /// ruling POLLC-R1: a `poll_transmit` that sends nothing leaves no owed stream frame that fits: no MAX_DATA,
+    /// ruling POLLC-R1: a `poll_transmit` that sends nothing leaves no owed HANDSHAKE_DONE (RFC 9001
+    /// §4.1.2, RFC 9000 §13.3) and no owed stream frame that fits: no MAX_DATA,
     /// MAX_STREAMS, RESET_STREAM, STOP_SENDING or MAX_STREAM_DATA pending, no lost STREAM range or lone FIN, and no new
     /// STREAM bytes within their stream's credit while the connection's is at least `FLOOR` (`Streams::tx_clear`; RFC
     /// 9000 §3.1, §3.5, §4, §13.3).
     pub open(super) spec fn streams_out(&self) -> bool {
-        self.lc.phase_spec() is Open && self.stream_fits() ==> (self.streams matches Some(s) ==> s.tx_clear())
+        self.lc.phase_spec() is Open && self.stream_fits() ==> self.owed_clear()
     }
 
     /// `tx_kept` keeps `stream_fits`.
@@ -162,6 +181,7 @@ impl Connection {
             ack_ok(frames_view(r.0@), self.recv(k)),
             no_stream(frames_view(r.0@)),
             frame_pieces(frames_view(r.0@)) == Multiset::<PieceKey>::empty(),
+            crypto_of(frames_view(r.0@), k, self.tls_out@),
             r.0@.len() == r.2 + (if probe { 1int } else { 0int }),
             !probe && self.recv(k).has_new_spec() && self.recv(k).full_ack_fits(now, self.local_tp.ack_delay_exponent, room as int)
                 ==> r.2 == 1,
@@ -232,11 +252,14 @@ impl Connection {
                 && room >= 1 && (k is Initial ==> can_pad) ==> r.0@.len() > r.1,
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
+            crypto_of(frames_view(r.0@), k, old(self).tls_out@),
             // ruling POLLC-R1: a 1-RTT packet that may elicit, with room for the ACK, a PING and `POLL_MIN` bytes,
             // and no ack-eliciting frame, had a stream poll that found nothing owed.
             k is OneRtt && old(self).room_after(k, m as nat) && room >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN && r.0@.len()
-                == r.1 ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
+                == r.1 ==> final(self).owed_clear(),
     {
+        // Passed from `ping_start` and `collect_others_b` unopened (rlimit).
+        hide(crypto_of);
         proof {
             reveal(Connection::tx_frame);
             // N8: an owed probe's space is live (`rec_inv`), so `rec_room_ok`'s generation conjunct holds.

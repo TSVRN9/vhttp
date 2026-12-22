@@ -6,39 +6,46 @@ verus! {
 
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
-/// A discarded space's CRYPTO send context was retired at its discard: terminal, its sets moved to its slot.
+/// A discarded space's CRYPTO send context was retired at its discard: terminal, its sets moved to its slot. A live one
+/// was never reset and has no FIN (CRYPTO has neither, RFC 9000 §19.6), so it takes every write that fits.
 /// Opaque: `wf` carries it as one atom; `lemma_ctx_done` states it.
 #[verifier::opaque]
 pub open spec fn ctx_done(c: SendStream, live: bool) -> bool {
-    !live ==> (c.state() is ResetRecvd || c.state() is DataRecvd) && c.ranges_held() == 0
+    &&& !live ==> (c.state() is ResetRecvd || c.state() is DataRecvd) && c.ranges_held() == 0
+    &&& live ==> c.reset_spec() is None && !c.fin_written_spec()
 }
 
 /// Both contexts' `ctx_done`, unfolded.
 pub(super) proof fn lemma_ctx_both(c: Connection)
     ensures
-        ctxs_done(c.ctx_i, c.live_i, c.ctx_h, c.live_h) == (ctx_done(c.ctx_i, c.live_i) && ctx_done(c.ctx_h, c.live_h)
+        ctxs_done(c.ctx_i, c.live_i, c.ctx_h, c.live_h, c.tls_left@) == (ctx_done(c.ctx_i, c.live_i) && ctx_done(c.ctx_h, c.live_h)
             && c.ctx_i.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP
-            && c.ctx_h.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP),
-        ctx_done(c.ctx_i, c.live_i) == (!c.live_i ==> (c.ctx_i.state() is ResetRecvd || c.ctx_i.state() is DataRecvd)
-            && c.ctx_i.ranges_held() == 0),
-        ctx_done(c.ctx_h, c.live_h) == (!c.live_h ==> (c.ctx_h.state() is ResetRecvd || c.ctx_h.state() is DataRecvd)
-            && c.ctx_h.ranges_held() == 0),
+            && c.ctx_h.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP
+            && c.ctx_i.all_written().len() + c.ctx_h.all_written().len() + c.tls_left@
+                <= crate::send_stream::CRYPTO_SEND_CAP),
+        ctx_done(c.ctx_i, c.live_i) == ((!c.live_i ==> (c.ctx_i.state() is ResetRecvd || c.ctx_i.state() is DataRecvd)
+            && c.ctx_i.ranges_held() == 0) && (c.live_i ==> c.ctx_i.reset_spec() is None && !c.ctx_i.fin_written_spec())),
+        ctx_done(c.ctx_h, c.live_h) == ((!c.live_h ==> (c.ctx_h.state() is ResetRecvd || c.ctx_h.state() is DataRecvd)
+            && c.ctx_h.ranges_held() == 0) && (c.live_h ==> c.ctx_h.reset_spec() is None && !c.ctx_h.fin_written_spec())),
 {
     reveal(ctx_done);
     reveal(ctxs_done);
 }
 
-/// Both contexts' `ctx_done`, and both queues' capacity at `CRYPTO_SEND_CAP` (every `SendStream` op keeps
-/// `cap_spec`), one atom in `wf`.
+/// Both contexts' `ctx_done`, both queues' capacity at `CRYPTO_SEND_CAP` (every `SendStream` op keeps `cap_spec`), and
+/// the bytes ever written to both, with the `left` TLS may still write, within one queue's
+/// capacity; one atom in `wf`.
 #[verifier::opaque]
-pub open spec fn ctxs_done(ci: SendStream, li: bool, ch: SendStream, lh: bool) -> bool {
+pub open spec fn ctxs_done(ci: SendStream, li: bool, ch: SendStream, lh: bool, left: nat) -> bool {
     &&& ctx_done(ci, li) && ctx_done(ch, lh)
     &&& ci.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP && ch.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP
+    &&& ci.all_written().len() + ch.all_written().len() + left <= crate::send_stream::CRYPTO_SEND_CAP
 }
 
 pub proof fn lemma_ctx_done(c: SendStream, live: bool)
     ensures
-        ctx_done(c, live) == (!live ==> (c.state() is ResetRecvd || c.state() is DataRecvd) && c.ranges_held() == 0),
+        ctx_done(c, live) == ((!live ==> (c.state() is ResetRecvd || c.state() is DataRecvd) && c.ranges_held() == 0) && (live
+            ==> c.reset_spec() is None && !c.fin_written_spec())),
 {
     reveal(ctx_done);
 }
@@ -648,10 +655,10 @@ pub open spec fn c_disc() -> nat {
     c_disc_one() + c_one_rtt_retire()
 }
 
-/// One packet of space `k`'s frames: its stream poll (1-RTT) or its CRYPTO chunk.
+/// One packet of space `k`'s frames: its CID frames and its stream poll (1-RTT) or its CRYPTO chunk.
 pub open spec fn c_tx_fr(k: PacketKind) -> nat {
     if k is OneRtt {
-        c_tx_stream()
+        c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream()
     } else {
         c_tx_crypto()
     }
@@ -772,7 +779,7 @@ pub proof fn lemma_tx_fits()
     crate::api::cost::lemma_rec_cost_values();
     lemma_tx_com();
     assert(c_free() <= 0x40_0000) by (compute);
-    assert(c_tx_stream() + 2 * c_tx_crypto() + 3 * 0x1000 + 0x40_0000 <= 0x4_0000 * 1200 + 0x4_0000) by (compute);
+    assert(c_tx_new_cid() + c_tx_retire_cid() + c_tx_stream() + 2 * c_tx_crypto() + 3 * 0x1000 + 0x40_0000 <= 0x4_0000 * 1200 + 0x4_0000) by (compute);
 }
 
 } // verus!
