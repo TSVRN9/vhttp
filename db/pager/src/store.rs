@@ -1781,6 +1781,7 @@ proof fn lemma_moved_at(m: Maps, m1: Maps, f0: PagesView, f1: PagesView, n: int,
     ensures
         moved_at(through(m, f0, n), through(m1, f1, n), through(m, f1, n), bs, p),
 {
+    hide(top);
     lemma_inside(f0.pages.len() as int, n);
     let w = spare(m, n, over);
     let b = page_block(p);

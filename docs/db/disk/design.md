@@ -159,7 +159,7 @@ After a failed write or flush the device is dead and every later call fails, sin
 - Block of the page file: 4092 bytes, CRC-32C (little endian) of the block's number (8 bytes, not stored) and those. The last 4 of the 4092 are the version.
 - Table: 508 versions, 508 last words of pages, or 1020 versions of tables; 4 bytes each, little endian. Then two or six bytes of nothing, and its own version.
 - Log block: payload length (4), payload (up to 4076) and zeros, CRC-32C (4) of the block's number in its log (from block 2 on with the generation), not stored, and all this, flag (12: all 1 or all 0). Block 0's payload is
-  `vdblog03`.
+  `vdblog04`.
 - Record: length (4), bytes. A batch starts on a fresh block; a record may cross blocks inside its batch.
 
 ## Sizes and costs

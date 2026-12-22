@@ -11,7 +11,7 @@ Judged as someone choosing a database would. In this order; each line is true wh
 | online backup, also from many threads beside readers and writers; compaction of a closed file (`kvdb/backup.md`) | *done*; how many pages a copy takes is measured, not bounded |
 | opening bounded by the log, not by the file: 11 ms for 20000 rows, was 81 (`disk/design.md`, `Sql::open`) | *done* |
 | an online check in steps, damage named by page and kind, a version number for the user (local branch `eng-recovery`) | in work |
-| log records that hold what changed in a page, not all of it: a commit of one row writes 24 KiB, SQLite 9 | not begun |
+| log records that hold what changed in a page, not all of it (`pager/interface.md`): a commit of one row writes 15 KiB, was 28; SQLite 9 | *done* |
 | the log is emptied during a flush, outside the lock (`kvdb/threads.md`) | *done* |
 | one flush a commit without a new premise (below) | designed; a second format, since it gives up noticing a lost last write |
 | what a reader of `README.md` could believe that `dbkv::db::theorem` does not say | last |

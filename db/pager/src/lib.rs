@@ -11,6 +11,7 @@ pub mod grow;
 pub mod kv;
 pub mod pager;
 pub mod place;
+pub mod patch;
 pub mod redo;
 pub mod reopen;
 pub mod store;

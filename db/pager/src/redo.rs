@@ -1,5 +1,8 @@
-//! What the log's records mean: each is a list of entries, a page number and the page's new contents, and the pages of the
-//! database are those of the page file with every entry of every record done over in order.
+//! What the log's records mean: each is a list of entries, a page number and the page's new contents or what makes them of those the log has
+//! for it already (`patch`), and the pages of the database are those of the page file with every entry of every record done over in order.
+//! What is done over never comes from the page file: a page is whole in the log the first time after a checkpoint, since a crash
+//! in the next one can leave it torn in the file.
+use crate::patch::*;
 use db_disk::crc::*;
 #[allow(unused_imports)]
 use db_disk::page::PAGE;
@@ -12,8 +15,11 @@ verus! {
 /// The database's pages; `None`: nothing valid was ever stored there.
 pub type Pgs = Seq<Option<Seq<u8>>>;
 
-/// Bytes of an entry: the page number, low word first, and the page.
-pub const ENTRY: usize = 4100;
+/// Bytes before what an entry says: the page number, low word first, and the length of what follows.
+pub const HEAD: usize = 12;
+
+/// Bytes of an entry with a whole page, the most one has.
+pub const ENTRY: usize = 4104;
 
 pub open spec fn word(b: Seq<u8>) -> u32 {
     choose|w: u32| le32(w) == b
@@ -28,26 +34,45 @@ pub open spec fn ent_id(e: Seq<u8>) -> u64 {
     num(word(e.subrange(0, 4)), word(e.subrange(4, 8)))
 }
 
-pub open spec fn ent_page(e: Seq<u8>) -> Seq<u8> {
-    e.subrange(8, ENTRY as int)
+/// Bytes of the first entry.
+pub open spec fn ent_len(e: Seq<u8>) -> int {
+    HEAD + word(e.subrange(8, 12)) as int
 }
 
-/// What record `r` leaves on page `b`, if it says; the last entry for `b` wins. Bytes that make no whole entry mean
-/// nothing.
-pub open spec fn rec_top(r: Seq<u8>, b: int) -> Option<Seq<u8>>
+/// The first entry of `r` is all there.
+pub open spec fn starts(r: Seq<u8>) -> bool {
+    r.len() >= HEAD && r.len() >= ent_len(r)
+}
+
+/// The page that `x` leaves where `was` was: `x` itself if it is one, else what it makes of `was`. With nothing there, or if it makes no page,
+/// it changes nothing.
+pub open spec fn becomes(was: Option<Seq<u8>>, x: Seq<u8>) -> Option<Seq<u8>> {
+    if x.len() == PAGE {
+        Some(x)
+    } else if was is Some && patched(was->0, x).len() == PAGE {
+        Some(patched(was->0, x))
+    } else {
+        was
+    }
+}
+
+/// What the first entry of `r` leaves on page `b` where `was` was.
+pub open spec fn ent_on(r: Seq<u8>, b: int, was: Option<Seq<u8>>) -> Option<Seq<u8>> {
+    if ent_id(r) == b {
+        becomes(was, r.subrange(HEAD as int, ent_len(r)))
+    } else {
+        was
+    }
+}
+
+/// What record `r` leaves on page `b` where `was` was, entry by entry. Bytes that make no whole entry mean nothing.
+pub open spec fn rec_on(r: Seq<u8>, b: int, was: Option<Seq<u8>>) -> Option<Seq<u8>>
     decreases r.len(),
 {
-    if r.len() < ENTRY {
-        None
+    if starts(r) {
+        rec_on(r.skip(ent_len(r)), b, ent_on(r, b, was))
     } else {
-        match rec_top(r.skip(ENTRY as int), b) {
-            Some(d) => Some(d),
-            None => if ent_id(r) == b {
-                Some(ent_page(r))
-            } else {
-                None
-            },
-        }
+        was
     }
 }
 
@@ -58,10 +83,48 @@ pub open spec fn top(rs: Records, b: int) -> Option<Seq<u8>>
     if rs.len() == 0 {
         None
     } else {
-        match rec_top(rs.last(), b) {
-            Some(d) => Some(d),
-            None => top(rs.drop_last(), b),
-        }
+        rec_on(rs.last(), b, top(rs.drop_last(), b))
+    }
+}
+
+/// `r` has whole entries only.
+pub open spec fn ents(r: Seq<u8>) -> bool
+    decreases r.len(),
+{
+    r.len() == 0 || starts(r) && ents(r.skip(ent_len(r)))
+}
+
+/// What is there stays, or another page comes in its place.
+pub proof fn lemma_rec_some(r: Seq<u8>, b: int, was: Option<Seq<u8>>)
+    ensures
+        was is Some ==> rec_on(r, b, was) is Some,
+    decreases r.len(),
+{
+    if starts(r) {
+        lemma_rec_some(r.skip(ent_len(r)), b, ent_on(r, b, was));
+    }
+}
+
+/// One record after the other in one.
+proof fn lemma_rec_more(r: Seq<u8>, e: Seq<u8>, b: int, was: Option<Seq<u8>>)
+    requires
+        ents(r),
+    ensures
+        rec_on(r + e, b, was) == rec_on(e, b, rec_on(r, b, was)),
+        ents(e) ==> ents(r + e),
+    decreases r.len(),
+{
+    let x = r + e;
+    if r.len() == 0 {
+        assert(x =~= e);
+    } else {
+        let n = ent_len(r);
+        assert(x.subrange(0, 4) =~= r.subrange(0, 4));
+        assert(x.subrange(4, 8) =~= r.subrange(4, 8));
+        assert(x.subrange(8, 12) =~= r.subrange(8, 12));
+        assert(x.subrange(HEAD as int, n) =~= r.subrange(HEAD as int, n));
+        assert(x.skip(n) =~= r.skip(n) + e);
+        lemma_rec_more(r.skip(n), e, b, ent_on(r, b, was));
     }
 }
 
@@ -171,67 +234,39 @@ pub proof fn lemma_word(w: u32)
     lemma_le32_inj(v, w);
 }
 
-pub open spec fn entry(id: u64, d: Seq<u8>) -> Seq<u8> {
-    le32((id % 0x1_0000_0000) as u32) + le32((id / 0x1_0000_0000) as u32) + d
+pub open spec fn entry(id: u64, x: Seq<u8>) -> Seq<u8> {
+    le32((id % 0x1_0000_0000) as u32) + le32((id / 0x1_0000_0000) as u32) + le32(x.len() as u32) + x
 }
 
-pub proof fn lemma_entry(id: u64, d: Seq<u8>)
+pub proof fn lemma_entry(id: u64, x: Seq<u8>)
     requires
-        d.len() == PAGE,
+        x.len() <= PAGE,
     ensures
-        entry(id, d).len() == ENTRY,
-        ent_id(entry(id, d)) == id,
-        ent_page(entry(id, d)) == d,
+        entry(id, x).len() == HEAD + x.len(),
+        ents(entry(id, x)),
+        forall|b: int, was: Option<Seq<u8>>| #[trigger] rec_on(entry(id, x), b, was) == if b == id {
+            becomes(was, x)
+        } else {
+            was
+        },
 {
-    let e = entry(id, d);
+    let e = entry(id, x);
     let (lo, hi) = ((id % 0x1_0000_0000) as u32, (id / 0x1_0000_0000) as u32);
     assert(e.subrange(0, 4) =~= le32(lo));
     assert(e.subrange(4, 8) =~= le32(hi));
-    assert(ent_page(e) =~= d);
+    assert(e.subrange(8, 12) =~= le32(x.len() as u32));
     lemma_word(lo);
     lemma_word(hi);
-}
-
-/// An entry added to a record overrides what came before.
-pub proof fn lemma_rec_push(r: Seq<u8>, id: u64, d: Seq<u8>, b: int)
-    requires
-        r.len() % ENTRY as nat == 0,
-        d.len() == PAGE,
-    ensures
-        rec_top(r + entry(id, d), b) == if b == id {
-            Some(d)
-        } else {
-            rec_top(r, b)
-        },
-    decreases r.len(),
-{
-    lemma_entry(id, d);
-    let x = r + entry(id, d);
-    if r.len() < ENTRY {
-        assert(r.len() == 0) by (nonlinear_arith)
-            requires
-                r.len() % 4100 == 0,
-                r.len() < 4100,
-        ;
-        assert(x =~= entry(id, d));
-        assert(x.skip(ENTRY as int).len() == 0);
-        reveal_with_fuel(rec_top, 2);
-    } else {
-        assert(x.skip(ENTRY as int) =~= r.skip(ENTRY as int) + entry(id, d));
-        assert((r.len() - 4100) % 4100 == 0) by (nonlinear_arith)
-            requires
-                r.len() % 4100 == 0,
-        ;
-        lemma_rec_push(r.skip(ENTRY as int), id, d, b);
-        assert(x.subrange(0, 4) =~= r.subrange(0, 4));
-        assert(x.subrange(4, 8) =~= r.subrange(4, 8));
-        assert(ent_page(x) =~= ent_page(r));
-    }
+    lemma_word(x.len() as u32);
+    assert(e.subrange(HEAD as int, ent_len(e)) =~= x);
+    assert(e.skip(ent_len(e)).len() == 0);
+    reveal_with_fuel(rec_on, 2);
+    reveal_with_fuel(ents, 2);
 }
 
 pub proof fn lemma_top_push(rs: Records, r: Seq<u8>, b: int)
     ensures
-        top(rs.push(r), b) == or(rec_top(r, b), top(rs, b)),
+        top(rs.push(r), b) == rec_on(r, b, top(rs, b)),
 {
     assert(rs.push(r).drop_last() =~= rs);
 }
@@ -252,41 +287,64 @@ pub proof fn lemma_redo_covered(s: Pgs, t: Pgs, rs: Records)
     assert(redo(t, rs) =~= redo(s, rs));
 }
 
-/// Appends the entry for page `id`.
-pub fn push_entry(r: &mut Vec<u8>, id: u64, d: &Vec<u8>)
+/// Appends the entry for page `id` that says `x`.
+fn push_entry(r: &mut Vec<u8>, id: u64, x: &Vec<u8>)
     requires
-        old(r)@.len() % ENTRY as nat == 0,
-        d@.len() == PAGE,
+        ents(old(r)@),
+        x@.len() <= PAGE,
     ensures
-        final(r)@ == old(r)@ + entry(id, d@),
-        final(r)@.len() == old(r)@.len() + ENTRY,
-        final(r)@.len() % ENTRY as nat == 0,
-        forall|b: int| #[trigger] rec_top(final(r)@, b) == if b == id {
-            Some(d@)
+        ents(final(r)@),
+        final(r)@.len() == old(r)@.len() + HEAD + x@.len(),
+        forall|b: int, was: Option<Seq<u8>>| #[trigger] rec_on(final(r)@, b, was) == if b == id {
+            becomes(rec_on(old(r)@, b, was), x@)
         } else {
-            rec_top(old(r)@, b)
+            rec_on(old(r)@, b, was)
         },
 {
     let ghost r0 = r@;
     push_le32(r, (id % 0x1_0000_0000) as u32);
     push_le32(r, (id / 0x1_0000_0000) as u32);
-    let ghost r1 = r@;
-    r.extend_from_slice(d.as_slice());
+    push_le32(r, x.len() as u32);
+    r.extend_from_slice(x.as_slice());
     proof {
-        assert(r@ =~= r0 + entry(id, d@));
-        lemma_entry(id, d@);
-        assert((r0.len() + 4100) % 4100 == 0) by (nonlinear_arith)
-            requires
-                r0.len() % 4100 == 0,
-        ;
-        assert forall|b: int| #[trigger] rec_top(r@, b) == if b == id {
-            Some(d@)
+        let e = entry(id, x@);
+        assert(r@ =~= r0 + e);
+        lemma_entry(id, x@);
+        assert forall|b: int, was: Option<Seq<u8>>| #[trigger] rec_on(r@, b, was) == if b == id {
+            becomes(rec_on(r0, b, was), x@)
         } else {
-            rec_top(r0, b)
+            rec_on(r0, b, was)
         } by {
-            lemma_rec_push(r0, id, d@, b);
+            lemma_rec_more(r0, e, b, was);
+        }
+        lemma_rec_more(r0, e, 0, None);
+    }
+}
+
+/// Appends an entry that leaves `d` on page `id`, where the log has `was`: what changed, if that is shorter.
+pub fn push_page(r: &mut Vec<u8>, id: u64, d: &Vec<u8>, was: Option<&Vec<u8>>)
+    requires
+        ents(old(r)@),
+        d@.len() == PAGE,
+        was matches Some(w) ==> w@.len() == PAGE,
+    ensures
+        ents(final(r)@),
+        old(r)@.len() <= final(r)@.len() <= old(r)@.len() + ENTRY,
+        was is None ==> final(r)@.len() == old(r)@.len() + ENTRY,
+        forall|b: int, x: Option<Seq<u8>>| b != id ==> #[trigger] rec_on(final(r)@, b, x) == rec_on(old(r)@, b, x),
+        forall|x: Option<Seq<u8>>| (was matches Some(w) ==> rec_on(old(r)@, id as int, x) == Some(w@)) ==> #[trigger] rec_on(
+            final(r)@,
+            id as int,
+            x,
+        ) == Some(d@),
+{
+    if let Some(w) = was {
+        if let Some(p) = diff(w, d) {
+            push_entry(r, id, &p);
+            return;
         }
     }
+    push_entry(r, id, d);
 }
 
 } // verus!

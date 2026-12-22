@@ -3,6 +3,8 @@
 use crate::cache::*;
 use crate::duo::*;
 use crate::fmt::copy;
+#[allow(unused_imports)]
+use crate::patch::apply;
 use crate::redo::*;
 use crate::store::*;
 use crate::table::*;
@@ -95,6 +97,33 @@ pub open spec fn last_write(ws: Seq<(u64, Vec<u8>)>, b: int) -> Option<Seq<u8>>
     } else {
         last_write(ws.drop_last(), b)
     }
+}
+
+/// No page twice.
+pub open spec fn once(ws: Seq<(u64, Vec<u8>)>) -> bool {
+    forall|i: int, j: int| 0 <= i < j < ws.len() ==> (#[trigger] ws[i]).0 != (#[trigger] ws[j]).0
+}
+
+/// How many of `ws` are not in `m`.
+spec fn news(ws: Seq<(u64, Vec<u8>)>, m: Map<u64, Seq<u8>>) -> nat
+    decreases ws.len(),
+{
+    if ws.len() == 0 {
+        0
+    } else {
+        news(ws.drop_last(), m) + if m.contains_key(ws.last().0) {
+            0nat
+        } else {
+            1
+        }
+    }
+}
+
+/// `rec`, done over where `m` is what the log leaves, writes `ws`.
+spec fn records(rec: Seq<u8>, ws: Seq<(u64, Vec<u8>)>, m: Map<u64, Seq<u8>>) -> bool {
+    &&& rec.len() <= ws.len() * ENTRY
+    &&& news(ws, m) * ENTRY <= rec.len()
+    &&& forall|b: int| #[trigger] rec_on(rec, b, at(m, b)) == or(last_write(ws, b), at(m, b))
 }
 
 /// `ws` written in order.
@@ -431,7 +460,7 @@ impl<D: Disk> Vol<D> {
         let (h, c) = (self.held() as int, self.cap() as int);
         assert(h <= c) by (nonlinear_arith)
             requires
-                h * 4100 <= 4076 * c + 4044,
+                h * 4104 <= 4076 * c + 4044,
                 0 <= c,
         ;
     }
@@ -683,6 +712,11 @@ impl<D: Disk> Vol<D> {
                 &&& dev@.faulty || !file_sure(dev@.media) || dev@.blocks() > usize::MAX
             },
     {
+        hide(redo);
+        hide(top);
+        hide(covers);
+        hide(Vol::ready);
+        hide(Vol::came_from);
         let blocks = dev.blocks();
         let ghost d0 = dev@;
         let ghost m0 = d0.media;
@@ -718,7 +752,7 @@ impl<D: Disk> Vol<D> {
         let ghost st = store;
         let v = Vol { store: Some(store), left: Ghost(arbitrary()), n: count, over, cap, cache: Cache::new(PAGES, Ghost(c)) };
         proof {
-            assert(v.recs() =~= st.synced());
+            v.lemma_new();
             if !d0.faulty || file_sure(m0) {
                 v.lemma_opened_from(m0);
             }
@@ -727,6 +761,35 @@ impl<D: Disk> Vol<D> {
             }
         }
         Ok(v)
+    }
+
+    /// A volume on a store whose every batch is durable.
+    proof fn lemma_new(&self)
+        requires
+            self.store is Some,
+            self.st().inv(),
+            !self.st().dead(),
+            self.st().buffered().len() == 0,
+            covers(self.st().file(), self.st().synced()),
+            self.n == self.st().count() < usize::MAX,
+            self.cap == self.st().cap(),
+            self.cap >= 2,
+            self.over.inv(),
+            paged(self.over@, self.st().count()),
+            forall|b: int| 0 <= b < self.st().count() ==> #[trigger] at(self.over@, b) == top(self.st().synced(), b),
+            self.over@.len() * ENTRY <= encode(self.st().synced()).len(),
+            self.cache.clean() == (Clean { pages: redo(self.st().file().pages, self.st().synced()), faulty: self.st().faulty() }),
+        ensures
+            self.inv(),
+            !self.dead(),
+            self.idle(),
+            self.lent() is None,
+            self.faulty() == self.st().faulty(),
+            self.recs() == self.st().synced(),
+            self.dev() == self.st().dev(),
+            self.cap() == self.st().cap(),
+    {
+        assert(self.recs() =~= self.st().synced());
     }
 
     /// What the store says of the pages it found, said of the volume.
@@ -940,14 +1003,14 @@ impl<D: Disk> Vol<D> {
                 2 <= c <= 1_000_000,
                 n == (c * DATA - 4) / ENTRY as int,
                 DATA == 4076,
-                ENTRY == 4100,
+                ENTRY == 4104,
         ;
         assert(n <= MAX_BATCH) by (nonlinear_arith)
             requires
                 2 <= c <= 1_000_000,
                 n == (c * DATA - 4) / ENTRY as int,
                 DATA == 4076,
-                ENTRY == 4100,
+                ENTRY == 4104,
                 MAX_BATCH == 1_000_000,
         ;
         n as usize
@@ -1042,6 +1105,7 @@ impl<D: Disk> Vol<D> {
                     stored_to(self.pgs(), b0 as int),
                     fills(s, self.pgs()),
                     self.read_as(ws@, b as int),
+                    once(ws@),
                     forall|c: int| 0 <= c < b ==> (#[trigger] self.pgs()[c] matches Some(d) && d.len() == PAGE) || last_write(ws@, c) is Some,
                 decreases n - b,
             {
@@ -1165,6 +1229,7 @@ impl<D: Disk> Vol<D> {
             old(self).inv(),
             !old(self).dead(),
             old(self).idle(),
+            once(ws@),
             forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).0 < old(self).pgs().len() && ws@[j].1@.len() == PAGE,
             old(self).lent() is None,
         ensures
@@ -1228,6 +1293,7 @@ impl<D: Disk> Vol<D> {
         requires
             old(self).inv(),
             !old(self).dead(),
+            once(ws@),
             forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).0 < old(self).pgs().len() && ws@[j].1@.len() == PAGE,
             old(self).lent() is None,
         ensures
@@ -1250,7 +1316,7 @@ impl<D: Disk> Vol<D> {
                 &&& final(self).pgs() == put_all(old(self).pgs(), ws@)
                 &&& flushed ==> final(self).safe() == old(self).pgs()
                 &&& flushed ==> !stays(ws@.len(), old(self).queue(), old(self).free())
-                &&& final(self).queue() == queued(ws@.len(), if flushed { 0 } else { old(self).queue() })
+                &&& final(self).queue() <= queued(ws@.len(), if flushed { 0 } else { old(self).queue() })
                 &&& final(self).free() == if flushed { final(self).cap() as int } else { old(self).free() }
                 &&& !flushed ==> final(self).safe() == old(self).safe() && final(self).dev() == old(self).dev()
             },
@@ -1277,8 +1343,16 @@ impl<D: Disk> Vol<D> {
         if n > MAX_BATCH || (4 + n as u64 * ENTRY as u64 + DATA as u64 - 1) / DATA as u64 > self.cap {
             return Err(DbError::TooBig);
         }
-        let rec = record(&ws);
+        let ghost count = self.st().count();
+        proof {
+            self.st().lemma_file();
+        }
+        let rec = record(&ws, &self.over, Ghost(count));
         let r = self.here_mut().append(rec.as_slice());
+        proof {
+            let q = encode(old(self).st().buffered()).len() + 4;
+            lemma_chunks_more((q + rec@.len()) as nat, (q + n * ENTRY) as nat);
+        }
         if r.is_ok() {
             proof {
                 assert(self.st().buffered() == old(self).st().buffered().push(rec@));
@@ -1306,6 +1380,12 @@ impl<D: Disk> Vol<D> {
             assert(encode(Seq::<Seq<u8>>::empty()).len() == 0);
             assert(self.st().buffered() =~= Seq::empty());
             o.lemma_idle();
+            self.st().lemma_file();
+        }
+        // the log is empty: what changed says nothing now
+        let rec = record(&ws, &self.over, Ghost(count));
+        proof {
+            lemma_chunks_more(4 + rec@.len(), (4 + n * ENTRY) as nat);
         }
         let r = self.here_mut().append(rec.as_slice());
         assert(r is Ok);
@@ -1372,8 +1452,7 @@ impl<D: Disk> Vol<D> {
             old(self).cap == o.cap,
             old(self).n == o.n,
             old(self).cache == o.cache,
-            rec.len() == ws@.len() * ENTRY,
-            forall|b: int| #[trigger] rec_top(rec, b) == last_write(ws@, b),
+            records(rec, ws@, o.over@),
             forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).0 < o.pgs().len() && ws@[j].1@.len() == PAGE,
             old(self).lent() is None,
         ensures
@@ -1381,7 +1460,7 @@ impl<D: Disk> Vol<D> {
             final(self).inv(),
             !final(self).dead(),
             final(self).dev() == o.dev(),
-            final(self).queue() == queued(ws@.len(), o.queue()),
+            final(self).queue() <= queued(ws@.len(), o.queue()),
             final(self).free() == old(self).st().room(),
             final(self).cap == o.cap,
             final(self).safe() == o.safe(),
@@ -1393,10 +1472,12 @@ impl<D: Disk> Vol<D> {
         let ghost rs = o.recs();
         proof {
             assert(self.recs() =~= rs.push(rec));
-            assert forall|b: int| #[trigger] top(rs.push(rec), b) == or(last_write(ws@, b), top(rs, b)) by {
-                lemma_top_push(rs, rec, b);
-            }
             self.st().lemma_file();
+            assert forall|b: int| 0 <= b < o.st().count() implies #[trigger] top(rs.push(rec), b) == or(last_write(ws@, b), top(rs, b)) by {
+                lemma_top_push(rs, rec, b);
+                assert(at(o.over@, b) == top(rs, b));
+                assert(rec_on(rec, b, at(o.over@, b)) == or(last_write(ws@, b), at(o.over@, b)));
+            }
             assert(self.pgs() =~= put_all(o.pgs(), ws@));
             lemma_forget(o.pgs(), ws@, self.faulty());
             assert(rs.push(rec).drop_last() =~= rs);
@@ -1406,7 +1487,7 @@ impl<D: Disk> Vol<D> {
         let ghost count = self.st().count();
         keep(&mut self.over, ws, Ghost(count));
         proof {
-            assert(encode(self.recs()).len() == encode(rs).len() + 4 + k * ENTRY);
+            assert(encode(self.recs()).len() == encode(rs).len() + 4 + rec.len());
             let b = o.st().buffered();
             assert(b.push(rec).drop_last() =~= b);
             assert(encode(b.push(rec)).len() == encode(b).len() + 4 + rec.len());
@@ -1661,6 +1742,7 @@ proof fn lemma_top_more(a: Records, b: Records, x: int)
     } else {
         lemma_top_more(a, b.drop_last(), x);
         lemma_top_push(a + b.drop_last(), b.last(), x);
+        lemma_rec_some(b.last(), x, top(a + b.drop_last(), x));
         assert((a + b.drop_last()).push(b.last()) =~= a + b);
     }
 }
@@ -1711,37 +1793,62 @@ proof fn lemma_either(h0: History<Pgs>, h1: History<Pgs>, s: Pgs, a: Pgs, b: Pgs
 {
 }
 
-/// The log's record of a batch.
-fn record(ws: &Vec<(u64, Vec<u8>)>) -> (rec: Vec<u8>)
+/// The log's record of a batch, where the log has `over` already.
+fn record(ws: &Vec<(u64, Vec<u8>)>, over: &Pages, Ghost(n): Ghost<nat>) -> (rec: Vec<u8>)
     requires
         ws@.len() <= MAX_BATCH,
+        once(ws@),
         forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).1@.len() == PAGE,
+        over.inv(),
+        paged(over@, n),
     ensures
-        rec@.len() == ws@.len() * ENTRY,
-        forall|b: int| #[trigger] rec_top(rec@, b) == last_write(ws@, b),
+        records(rec@, ws@, over@),
 {
-    let n = ws.len();
-    let mut rec: Vec<u8> = Vec::with_capacity(n * ENTRY);
+    let ghost m = over@;
+    let mut rec: Vec<u8> = Vec::new();
     let mut i: usize = 0;
-    while i < n
+    while i < ws.len()
         invariant
-            i <= n == ws@.len(),
-            n <= MAX_BATCH,
-            rec@.len() == i * ENTRY,
+            i <= ws@.len() <= MAX_BATCH,
+            once(ws@),
             forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).1@.len() == PAGE,
-            forall|b: int| #[trigger] rec_top(rec@, b) == last_write(ws@.take(i as int), b),
-        decreases n - i,
+            over.inv(),
+            paged(over@, n),
+            m == over@,
+            ents(rec@),
+            records(rec@, ws@.take(i as int), m),
+        decreases ws@.len() - i,
     {
+        let ghost (r0, w0) = (rec@, ws@.take(i as int));
+        let id = ws[i].0;
+        let was = match over.get(id) {
+            Some(d) => Some(d.bytes()),
+            None => None,
+        };
         proof {
-            assert(ws@.take(i + 1).drop_last() =~= ws@.take(i as int));
-            assert(ws@.take(i + 1).last() == ws@[i as int]);
-            assert((i * 4100) % 4100 == 0) by (nonlinear_arith);
+            let w1 = ws@.take(i + 1);
+            assert(w1.drop_last() =~= w0);
+            assert(w1.last() == ws@[i as int]);
+            if last_write(w0, id as int) is Some {
+                lemma_last_write(w0, id as int);
+            }
+            assert(rec_on(r0, id as int, at(m, id as int)) == at(m, id as int));
         }
-        push_entry(&mut rec, ws[i].0, &ws[i].1);
+        push_page(&mut rec, id, &ws[i].1, was);
+        proof {
+            let w1 = ws@.take(i + 1);
+            assert forall|b: int| #[trigger] rec_on(rec@, b, at(m, b)) == or(last_write(w1, b), at(m, b)) by {
+                assert(rec_on(r0, b, at(m, b)) == or(last_write(w0, b), at(m, b)));
+            }
+            assert(m.contains_key(id) ==> was is Some);
+            assert(news(w1, m) == news(w0, m) + if m.contains_key(id) { 0nat } else { 1 });
+            assert(rec@.len() <= w1.len() * ENTRY);
+            assert(news(w1, m) * ENTRY <= rec@.len());
+        }
         i += 1;
     }
     proof {
-        assert(ws@.take(n as int) =~= ws@);
+        assert(ws@.take(i as int) =~= ws@);
     }
     rec
 }
@@ -1842,7 +1949,7 @@ pub proof fn lemma_append_calls(n: nat, m: nat, queue: nat, free: int, cap: nat)
     assert(n * ENTRY <= m * ENTRY) by (nonlinear_arith)
         requires
             n <= m,
-            ENTRY == 4100,
+            ENTRY == 4104,
     ;
     lemma_chunks_more(queued(n, queue), queued(m, queue));
 }
@@ -1872,7 +1979,7 @@ pub proof fn lemma_takes(n: nat, m: nat)
         requires
             n <= m,
             DATA == 4076,
-            ENTRY == 4100,
+            ENTRY == 4104,
     ;
 }
 
@@ -1917,6 +2024,36 @@ proof fn lemma_room(t: Pages, n: nat)
     lemma_fewer(t@, n);
 }
 
+/// The new page that an entry which says `x` puts where `was` is; `None` if it changes nothing.
+fn becoming(was: Option<&Arc<Vec<u8>>>, x: &[u8]) -> (r: Option<Vec<u8>>)
+    ensures
+        r matches Some(d) ==> d@.len() == PAGE && (was is Some || x@.len() == PAGE),
+        ({
+            let w = match was {
+                Some(d) => Some(d@),
+                None => None,
+            };
+            becomes(w, x@) == match r {
+                Some(d) => Some(d@),
+                None => w,
+            }
+        }),
+{
+    if x.len() == PAGE {
+        let mut d: Vec<u8> = Vec::with_capacity(PAGE);
+        d.extend_from_slice(x);
+        assert(d@ =~= x@);
+        return Some(d);
+    }
+    if let Some(w) = was {
+        let d = apply(w.bytes(), x);
+        if d.len() == PAGE {
+            return Some(d);
+        }
+    }
+    None
+}
+
 /// Does the records over, in order; an entry for a page not among the `n` of the volume is passed over.
 fn replay(n: usize, recs: Vec<Vec<u8>>) -> (r: Pages)
     requires
@@ -1947,51 +2084,59 @@ fn replay(n: usize, recs: Vec<Vec<u8>>) -> (r: Pages)
         proof {
             assert(r@.skip(0) =~= r@);
         }
-        while r.len() - j >= ENTRY
+        while r.len() - j >= HEAD
             invariant
                 j <= r@.len(),
                 n < usize::MAX,
                 over.inv(),
                 paged(over@, n as nat),
-                forall|b: int| 0 <= b < n ==> or(#[trigger] rec_top(r@.skip(j as int), b), at(over@, b)) == or(rec_top(r@, b), top(was, b)),
+                forall|b: int| 0 <= b < n ==> #[trigger] rec_on(r@.skip(j as int), b, at(over@, b)) == rec_on(r@, b, top(was, b)),
                 over@.len() * ENTRY <= encode(was).len() + j,
+            ensures
+                !starts(r@.skip(j as int)),
             decreases r@.len() - j,
         {
             let ghost e = r@.skip(j as int);
-            let (lo, hi) = (read_le32(r.as_slice(), j), read_le32(r.as_slice(), j + 4));
+            let (lo, hi, l) = (read_le32(r.as_slice(), j), read_le32(r.as_slice(), j + 4), read_le32(r.as_slice(), j + 8));
             proof {
                 lemma_word(lo);
                 lemma_word(hi);
+                lemma_word(l);
                 assert(e.subrange(0, 4) =~= r@.subrange(j as int, j + 4));
                 assert(e.subrange(4, 8) =~= r@.subrange(j + 4, j + 8));
-                assert(e.skip(ENTRY as int) =~= r@.skip(j + ENTRY));
+                assert(e.subrange(8, 12) =~= r@.subrange(j + 8, j + 12));
                 lemma_room(over, n as nat);
+            }
+            if r.len() - j - HEAD < l as usize {
+                break;
+            }
+            let next = j + HEAD + l as usize;
+            proof {
+                assert(e.skip(ent_len(e)) =~= r@.skip(next as int));
+                assert(e.subrange(HEAD as int, ent_len(e)) =~= r@.subrange(j + HEAD, next as int));
             }
             let id = lo as u64 + 0x1_0000_0000 * hi as u64;
             let ghost o = over@;
             if id < n as u64 {
-                let mut d: Vec<u8> = Vec::with_capacity(PAGE);
-                d.extend_from_slice(vstd::slice::slice_subrange(r.as_slice(), j + 8, j + ENTRY));
-                proof {
-                    assert(d@ =~= ent_page(e));
+                let x = vstd::slice::slice_subrange(r.as_slice(), j + HEAD, next);
+                let d = becoming(over.get(id), x);
+                if let Some(d) = d {
+                    over.set(id, Arc::new(d));
                 }
-                over.set(id, Arc::new(d));
             }
-            j += ENTRY;
             proof {
-                assert forall|b: int| 0 <= b < n implies or(#[trigger] rec_top(r@.skip(j as int), b), at(over@, b)) == or(
-                    rec_top(r@, b),
-                    top(was, b),
-                ) by {
-                    assert(or(rec_top(e, b), at(o, b)) == or(rec_top(r@, b), top(was, b)));
+                assert forall|b: int| 0 <= b < n implies #[trigger] rec_on(r@.skip(next as int), b, at(over@, b)) == rec_on(r@, b, top(was, b)) by {
+                    assert(rec_on(e, b, at(o, b)) == rec_on(r@, b, top(was, b)));
+                    assert(at(over@, b) == ent_on(e, b, at(o, b)));
                 }
             }
+            j = next;
         }
         proof {
             assert(rs.take(i + 1).drop_last() =~= was);
             assert(rs.take(i + 1).last() == r@);
             assert forall|b: int| 0 <= b < n implies #[trigger] at(over@, b) == top(rs.take(i + 1), b) by {
-                assert(rec_top(r@.skip(j as int), b) is None);
+                assert(rec_on(r@.skip(j as int), b, at(over@, b)) == at(over@, b));
             }
         }
         i += 1;
@@ -2013,7 +2158,7 @@ fn keep(over: &mut Pages, ws: Vec<(u64, Vec<u8>)>, Ghost(n): Ghost<nat>)
         final(over).inv(),
         paged(final(over)@, n),
         forall|b: int| 0 <= b < n ==> #[trigger] at(final(over)@, b) == or(last_write(ws@, b), at(old(over)@, b)),
-        final(over)@.len() <= old(over)@.len() + ws@.len(),
+        final(over)@.len() <= old(over)@.len() + news(ws@, old(over)@),
 {
     let ghost w0 = ws@;
     let mut ws = ws;
@@ -2025,7 +2170,7 @@ fn keep(over: &mut Pages, ws: Vec<(u64, Vec<u8>)>, Ghost(n): Ghost<nat>)
             n < usize::MAX,
             over.inv(),
             paged(over@, n),
-            over@.len() <= old(over)@.len() + i,
+            over@.len() <= old(over)@.len() + news(w0.take(i as int), old(over)@),
             forall|j: int| i <= j < m ==> #[trigger] ws@[j] == w0[j],
             forall|j: int| 0 <= j < m ==> (#[trigger] w0[j]).0 < n && w0[j].1@.len() == PAGE,
             forall|b: int| 0 <= b < n ==> #[trigger] at(over@, b) == or(last_write(w0.take(i as int), b), at(old(over)@, b)),
@@ -2038,6 +2183,10 @@ fn keep(over: &mut Pages, ws: Vec<(u64, Vec<u8>)>, Ghost(n): Ghost<nat>)
             assert(w0.take(i + 1).drop_last() =~= w0.take(i as int));
             assert(w0.take(i + 1).last() == w0[i as int]);
             lemma_room(*over, n);
+            if old(over)@.contains_key(x.0) {
+                assert(at(over@, x.0 as int) == or(last_write(w0.take(i as int), x.0 as int), at(old(over)@, x.0 as int)));
+                assert(over@.insert(x.0, x.1@).dom() =~= over@.dom());
+            }
         }
         let ghost (o, k, y) = (over@, x.0, x.1@);
         over.set(x.0, Arc::new(x.1));
