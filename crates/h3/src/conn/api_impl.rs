@@ -313,9 +313,7 @@ impl H3Api for H3Conn {
             lemma_view_acc(*self);
         }
         // The output buffer, made at its final length (ruling R8).
-        tick(Tracked(b), 1);
-        tick(Tracked(b), MAX_OUTS as u64);
-        let mut out: CapVec<Output> = CapVec::new(MAX_OUTS);
+        let mut out: CapVec<Output> = CapVec::with_slots_b(MAX_OUTS, Tracked(b));
         let ghost o0 = out;
         self.on_stream_data_b(stream_id, data, fin, &mut out, Tracked(b));
         proof {
@@ -339,9 +337,7 @@ impl H3Api for H3Conn {
             lemma_in_cost(*self, stream_id, 0);
         }
         // The output buffer, made at its final length (ruling R8).
-        tick(Tracked(b), 1);
-        tick(Tracked(b), MAX_OUTS as u64);
-        let mut out: CapVec<Output> = CapVec::new(MAX_OUTS);
+        let mut out: CapVec<Output> = CapVec::with_slots_b(MAX_OUTS, Tracked(b));
         let ghost o0 = out;
         self.on_stream_reset_b(stream_id, code, &mut out, Tracked(b));
         proof {
@@ -363,9 +359,7 @@ impl H3Api for H3Conn {
             lemma_in_cost(*self, stream_id, 0);
         }
         // The output buffer, made at its final length (ruling R8).
-        tick(Tracked(b), 1);
-        tick(Tracked(b), MAX_OUTS as u64);
-        let mut out: CapVec<Output> = CapVec::new(MAX_OUTS);
+        let mut out: CapVec<Output> = CapVec::with_slots_b(MAX_OUTS, Tracked(b));
         let ghost o0 = out;
         self.on_stop_sending_b(stream_id, code, &mut out, Tracked(b));
         proof {

@@ -33,5 +33,5 @@ dropped h3::request::headers_frame_b std::ptr::drop_glue::<std::vec::Vec<h3::qpa
 # The event list, emptied by `pop` with a tick an event: `cap + 1`. An event's own buffers: a tick each, by its kind.
 dropped shell::units_g::events::drop_events std::ptr::drop_glue::<quic::CapVec<quic::h3s_event::AppEvent>>
 dropped shell::units_g::events::drop_event std::ptr::drop_glue::<h3::conn::Output>
-# The handshake's event list of `EV_CAP` slots, dropped at an error: `EV_CAP + 2` at the entry.
+# The handshake's event list of `EV_CAP` slots, dropped at an error: a tick at the entry.
 dropped tls::hs_exec::ServerHandshake::on_crypto_cv_b std::ptr::drop_glue::<byteq::capvec::CapVec<tls::flight::TlsEvent>>

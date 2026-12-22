@@ -83,7 +83,7 @@ impl<T: Elem> Chunks<T> {
             r.wf(),
             r@ == Seq::<T>::empty(),
     {
-        let r = Chunks { outer: CapVec::new(0), len: 0 };
+        let r = Chunks { outer: CapVec::empty(), len: 0 };
         assert(r@ =~= Seq::<T>::empty());
         r
     }
@@ -180,7 +180,7 @@ impl<T: Elem> Chunks<T> {
     }
 
     /// Puts `x` at `i` in place and hands back what was there (cost 3: the chunk out of `outer` and back, swapped
-    /// with an allocation-free `CapVec::new(0)`, and the swap inside it).
+    /// with an allocation-free `CapVec::empty()`, and the swap inside it).
     pub fn replace_w(&mut self, i: usize, x: T) -> (r: (T, Ghost<nat>))
         requires
             old(self).wf(),
@@ -196,7 +196,7 @@ impl<T: Elem> Chunks<T> {
             self.lemma_at(i as int);
         }
         let j = i / CHUNK;
-        let mut c = self.outer.replace(j, CapVec::new(0));
+        let mut c = self.outer.replace(j, CapVec::empty());
         let y = c.replace(i % CHUNK, x);
         let ghost c1 = c;
         let _ = self.outer.replace(j, c);
@@ -283,7 +283,7 @@ impl<T: Elem> Chunks<T> {
             }
             if self.len == 0 {
                 assert(self.outer@.len() == 0);
-                self.outer = CapVec::new(0);
+                self.outer = CapVec::empty();
                 proof {
                     // the old `outer`'s free and its slots
                     work = work + (1 + MAX_CHUNKS) as nat;
@@ -476,11 +476,10 @@ impl<T: Elem> Chunks<T> {
         }
         if self.len % CHUNK == 0 {
             if self.len == 0 {
-                tick(Tracked(bud), (1 + MAX_CHUNKS) as u64);
-                self.outer = CapVec::new(MAX_CHUNKS);
+                self.outer = CapVec::with_slots_b(MAX_CHUNKS, Tracked(bud));
             }
-            tick(Tracked(bud), (3 + CHUNK) as u64);
-            let mut c = CapVec::new(CHUNK);
+            tick(Tracked(bud), 2);
+            let mut c = CapVec::with_slots_b(CHUNK, Tracked(bud));
             c.push(x);
             self.outer.push(c);
             self.len = self.len + 1;
@@ -520,7 +519,7 @@ impl<T: Elem> Chunks<T> {
         }
         tick(Tracked(bud), 3);
         let j = i / CHUNK;
-        let mut c = self.outer.replace(j, CapVec::new(0));
+        let mut c = self.outer.replace(j, CapVec::empty());
         let y = c.replace(i % CHUNK, x);
         let ghost c1 = c;
         let _ = self.outer.replace(j, c);
@@ -595,7 +594,7 @@ impl<T: Elem> Chunks<T> {
                 assert(self.outer@.len() == 0);
                 // the old `outer`'s free and its slots
                 tick(Tracked(bud), (1 + MAX_CHUNKS) as u64);
-                self.outer = CapVec::new(0);
+                self.outer = CapVec::empty();
             }
         } else {
             tick(Tracked(bud), 1);

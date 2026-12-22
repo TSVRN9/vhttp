@@ -454,14 +454,17 @@ fn precondition(req: &SecRequest, Tracked(b): Tracked<&mut Budget>) -> (r: u16)
     }
 }
 
-/// `status` with one header line and the body, at most `RESP_MAX`.
-fn reply(status: u16, name: &[u8], value: &[u8], body: Vec<u8>) -> (r: Response)
+/// `status` with one header line and the body, at most `RESP_MAX`: the line's bytes and three allocations.
+fn reply(status: u16, name: &[u8], value: &[u8], body: Vec<u8>, Tracked(b): Tracked<&mut Budget>) -> (r: Response)
     requires
         name@.len() + value@.len() + body@.len() <= 128,
+        old(b).n() >= name@.len() + value@.len() + 3,
     ensures
+        old(b).n() - final(b).n() == name@.len() + value@.len() + 3,
         r@ == (SpecResponse { status, headers: seq![(name@, value@)], body: body@ }),
         resp_size(r) <= RESP_MAX,
 {
+    tick(Tracked(b), (name.len() + value.len()) as u64 + 3);
     let mut headers = Vec::new();
     headers.push(FieldLine { name: slice_to_vec(name), value: slice_to_vec(value) });
     let r = Response { status, headers, body };
@@ -615,14 +618,19 @@ impl Handler for StaticHandler {
             return reply_bare(501);
         }
         if !method_served(req, Tracked(b)) {
-            return reply(405, ALLOW_NAME.as_slice(), ALLOW_VALUE.as_slice(), Vec::new());
+            return reply(405, ALLOW_NAME.as_slice(), ALLOW_VALUE.as_slice(), Vec::new(), Tracked(b));
         }
         let status = precondition(req, Tracked(b));
         if status != 200 {
             return reply_bare(status);
         }
-        let body = if req.is_head_method() { Vec::new() } else { slice_to_vec(RESPONSE_BODY.as_slice()) };
-        reply(200, CT_NAME.as_slice(), CT_VALUE.as_slice(), body)
+        let body = if req.is_head_method() {
+            Vec::new()
+        } else {
+            tick(Tracked(b), 37);
+            slice_to_vec(RESPONSE_BODY.as_slice())
+        };
+        reply(200, CT_NAME.as_slice(), CT_VALUE.as_slice(), body, Tracked(b))
     }
 }
 

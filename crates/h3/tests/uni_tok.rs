@@ -29,7 +29,7 @@ fn fresh() -> SeenUni {
 }
 
 fn run_with(bytes: &[u8], fin: bool, seen: &mut SeenUni) -> (Result<(), u64>, Vec<UniTokEvent>) {
-    let mut s = UniTok::new();
+    let mut s = UniTok::new(Tracked::assume_new());
     let mut ev = CapVec::new(bytes.len() / 2 + 1);
     let r = s.on_data_b(bytes, fin, seen, &mut ev, Tracked::assume_new());
     (r, drain(ev))
@@ -97,7 +97,7 @@ fn control_rejects_from_header_alone() {
 #[test]
 fn stream_types() {
     assert_eq!(run(&[0x01], false).0, Err(H3_STREAM_CREATION_ERROR));
-    let mut s = UniTok::new();
+    let mut s = UniTok::new(Tracked::assume_new());
     let mut ev = evs();
     let mut seen = fresh();
     assert_eq!(s.on_data_b(&[0x21, 0xff, 0xff], false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
@@ -109,7 +109,7 @@ fn stream_types() {
     assert_eq!(run_with(&[0x02], false, &mut seen).0, Err(H3_STREAM_CREATION_ERROR));
     assert_eq!(run(&[0x02, 0x3f, 0xbd, 0x01], false).0, Err(QPACK_ENCODER_STREAM_ERROR));
     assert_eq!(run(&[0x02, 0x21], false).0, Err(QPACK_ENCODER_STREAM_ERROR));
-    let mut s = UniTok::new();
+    let mut s = UniTok::new(Tracked::assume_new());
     let mut seen = fresh();
     assert_eq!(s.on_data_b(&[0x03], false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
     assert!(seen.decoder);
@@ -129,7 +129,7 @@ fn chunking() {
     ];
     let want = vec![ps(Some(1)), UniTokEvent::PeerGoaway(8)];
     assert_eq!(run(&stream, false), (Ok(()), want));
-    let mut s = UniTok::new();
+    let mut s = UniTok::new(Tracked::assume_new());
     let mut ev = evs();
     let mut seen = fresh();
     for b in stream.iter() {
@@ -137,7 +137,7 @@ fn chunking() {
     }
     assert_eq!(items(&ev), run(&stream, false).1.iter().collect::<Vec<_>>());
     // Encoder stream split mid-instruction (0x3f 0xe1 0x1f is capacity 4000 > 0).
-    let mut s = UniTok::new();
+    let mut s = UniTok::new(Tracked::assume_new());
     let mut seen = fresh();
     assert_eq!(s.on_data_b(&[0x02, 0x20, 0x3f], false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
     assert_eq!(s.on_data_b(&[0xe1], false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
@@ -153,7 +153,7 @@ fn large_unknown_frame_skipped() {
     let want = || vec![ps(None), UniTokEvent::PeerGoaway(8)];
     assert_eq!(run(&stream, false), (Ok(()), want()));
     for size in [1000, 1, 7] {
-        let mut s = UniTok::new();
+        let mut s = UniTok::new(Tracked::assume_new());
         let mut ev = evs();
         let mut seen = fresh();
         for c in stream.chunks(size) {
@@ -169,7 +169,7 @@ fn large_unknown_frame_skipped() {
 fn qpack_instruction_split_frees() {
     // A decoder-stream Stream Cancellation (0x7F, then continuation bytes) cut across calls: the queue holds the
     // incomplete instruction only, and holds nothing once it completes.
-    let mut s = UniTok::new();
+    let mut s = UniTok::new(Tracked::assume_new());
     let mut seen = fresh();
     let mut ev = evs();
     assert_eq!(s.on_data_b(&[0x03, 0x7F], false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
@@ -178,7 +178,7 @@ fn qpack_instruction_split_frees() {
     assert_eq!(s.on_data_b(&[0x05], false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
     // Nothing is held once the instruction completes (the queue keeps its fixed buffer, made at `new`).
     // The longest incomplete instruction: 0x7F and 10 continuation bytes, one per call, 11 held; an 11th is too large.
-    let mut s = UniTok::new();
+    let mut s = UniTok::new(Tracked::assume_new());
     let mut seen = fresh();
     assert_eq!(s.on_data_b(&[0x03, 0x7F], false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
     for _i in 0..10 {

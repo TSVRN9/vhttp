@@ -29,3 +29,33 @@ counted tls::flight::is_hrr_random_at
 # The adapter's one system call (crates/os), whose datagram the tick of the call that made it covers; `shell::io::Io` is the
 # IO boundary, with no contract to charge.
 counted <os::OsIo as shell::io::Io>::send
+#
+# What the standard library bottoms out in, a step each in the cost model (TRUSTED.md, `Cost model`): the allocator's calls
+# that write no memory (`__rust_alloc_zeroed` and `__rust_realloc` write the buffer, so they have no line), and the
+# compiler's intrinsics on one value of a type fixed by the code. `copy` and `write_bytes` take a length: no line.
+counted alloc::alloc::__rust_alloc
+counted alloc::alloc::__rust_dealloc
+counted alloc::alloc::__rust_no_alloc_shim_is_unstable_v2
+counted std::intrinsics::align_of_val
+counted std::intrinsics::arith_offset
+counted std::intrinsics::assert_inhabited
+counted std::intrinsics::cold_path
+counted std::intrinsics::ctpop
+counted std::intrinsics::ptr_offset_from_unsigned
+counted std::intrinsics::raw_eq
+counted std::intrinsics::saturating_add
+counted std::intrinsics::size_of_val
+counted std::intrinsics::typed_swap_nonoverlapping
+#
+# Library work a tick beside it pays, in the fn named first (`counted <fn> <library fn>`): a fill or a copy, by a tick of its
+# own length in the same fn.
+counted byteq::capvec::CapVec::with_slots_b std::vec::from_elem
+counted byteq::queue::ByteQueue::new_b std::vec::from_elem
+counted h3::frame::parse_settings_b std::vec::from_elem
+counted tls::ch_parser::ext::XExt::new std::vec::from_elem
+counted shell::handler::reply vstd::slice::slice_to_vec
+counted <shell::handler::StaticHandler as shell::handler::Handler>::respond vstd::slice::slice_to_vec
+# The first push of an empty `Vec`: one allocation, nothing moved.
+counted shell::handler::reply std::vec::Vec::push
+# One value of a size its type fixes: a node or an entry moved to the heap.
+counted std::boxed::Box::new

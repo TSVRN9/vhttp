@@ -1,7 +1,9 @@
-//! No free of many things goes unpaid (RCA 2026-12-22-flat-ticks): a budgeted body runs no drop glue that loops over
-//! elements or recurses, by a `Drop`, through a library fn it calls or through a fn without the Budget, unless a policy
-//! line `dropped <fn> <glue>` names the pair, where the drop is, with its reason. The glue of a value without elements frees a number of
-//! blocks its type fixes. The rule reads the bodies' graphs alone; `paid_loops` answers for the calls.
+//! No library work goes unpaid (RCA 2026-12-22-flat-ticks): `paid_loops` answers for the workspace's own fns, this for
+//! what they run of the standard library, and for the drops. A budgeted body runs no library fn or drop glue that loops,
+//! recurses, copies a run of elements or calls what the dump has no body of, itself or through a fn without the Budget,
+//! unless the policy names the pair (`dropped <fn> <glue>`, `counted <fn> <library fn>`), the fn alone (`dropped <fn>`, for
+//! its drops only: its contract says that what it drops is empty) or the library fn (`counted <library fn>`: a fixed number of steps), each with
+//! its reason. A call that does not return ends the run and is not followed. The rule reads the bodies' graphs alone.
 #[allow(unused_imports)]
 use crate::budget_cover::*;
 use crate::json::bytes_eq;
@@ -30,7 +32,8 @@ pub open spec fn runs(m: MirCrate, b: Body, x: int) -> Option<int> {
             },
             None => None,
         },
-        _ => callee(m, b, x),
+        TerminatorKind::Call { target, .. } => if target is Some { callee(m, b, x) } else { None },
+        _ => None,
     }
 }
 
@@ -39,7 +42,7 @@ pub open spec fn lost(m: MirCrate, b: Body, x: int) -> bool {
     match b.blocks@[x].terminator.kind {
         TerminatorKind::Drop { place, .. } => runs(m, b, x) is None
             && !(place_ty(m, b, place) matches Some(t) && drop_row(m, t) matches Some(d) && d.empty),
-        TerminatorKind::Call { .. } => runs(m, b, x) is None,
+        TerminatorKind::Call { target, .. } => target is Some && runs(m, b, x) is None,
         _ => false,
     }
 }
@@ -47,18 +50,29 @@ pub open spec fn lost(m: MirCrate, b: Body, x: int) -> bool {
 /// A run of `b` may come to block `x` (a panic aborts the run, so the blocks of an unwinding are not its own).
 pub open spec fn reached(b: Body, x: int) -> bool { exists|p: Seq<int>| #[trigger] path(b, p) && p[0] == 0 && p.last() == x }
 
-/// Instance `j` answers for its own drops: it takes the Budget, or its line in the policy says what it does.
-pub open spec fn stops(m: MirCrate, pol: Policy, j: int) -> bool { !lib_crate(m.insts@[j].krate@) && answered(m, pol, j) }
+/// Block `x` of `b` copies a run of elements in one statement.
+pub open spec fn bulk(b: Body, x: int) -> bool {
+    exists|q: int| 0 <= q < b.blocks@[x].statements@.len()
+        && !((#[trigger] b.blocks@[x].statements@[q]).kind matches StatementKind::Intrinsic(k) ==> k is Assume)
+}
+
+/// Instance `j` answers for its own steps: it takes the Budget, or its line in the policy says what it does.
+pub open spec fn stops(m: MirCrate, pol: Policy, j: int) -> bool {
+    has(pol.counted@, m.insts@[j].key@) || !lib_crate(m.insts@[j].krate@) && answered(m, pol, j)
+}
+
+/// Drop glue or a library fn.
+pub open spec fn is_std(m: MirCrate, j: int) -> bool { is_glue(m, j) || lib_crate(m.insts@[j].krate@) }
 
 /// The policy line for instance `i` running instance `j`: `i`'s path, then the glue's name (its type) or the fn's path.
 pub open spec fn drop_line(m: MirCrate, i: int, j: int) -> Seq<u8> {
     m.insts@[i].key@ + b" "@ + if is_glue(m, j) { m.insts@[j].name@ } else { m.insts@[j].key@ }
 }
 
-/// A `dropped` line answers for instance `i` running instance `j`: it names the pair, or `i` alone (a fn whose contract
-/// says that what it drops is empty).
+/// A line answers for instance `i` running instance `j`: it names the pair, or `i` alone when `j` is drop glue (a
+/// fn whose contract says that what it drops is empty: that says nothing of a library fn it calls).
 pub open spec fn named(m: MirCrate, pol: Policy, i: int, j: int) -> bool {
-    has(pol.dropped@, drop_line(m, i, j)) || has(pol.dropped@, m.insts@[i].key@)
+    has(pol.dropped@, drop_line(m, i, j)) || has(pol.counted@, drop_line(m, i, j)) || (is_glue(m, j) && has(pol.dropped@, m.insts@[i].key@))
 }
 
 /// Instance `i`, that does not answer for its own drops, runs instance `j`, and no line names the pair.
@@ -73,22 +87,22 @@ pub open spec fn way(m: MirCrate, pol: Policy, p: Seq<int>) -> bool {
     &&& forall|k: int| 0 <= k < p.len() - 1 ==> link(m, pol, #[trigger] p[k], p[k + 1])
 }
 
-/// Instance `i` runs no element loop itself: glue has no loop and names all it runs, a library fn names all it drops (its
-/// own steps are its caller's), and any other fn answers for itself or makes a fixed number of steps.
+/// Instance `i` makes a fixed number of steps itself: of the library, a body the dump has, without a loop or a bulk copy,
+/// that names all it runs; any other fn answers for itself or is `fixed_n`.
 pub open spec fn calm(m: MirCrate, pol: Policy, i: int) -> bool {
     if stops(m, pol, i) { true }
-    else if is_glue(m, i) {
-        m.insts@[i].body matches Some(b) && (forall|p: Seq<int>| !#[trigger] cycle(b, p))
-            && forall|x: int| 0 <= x < b.blocks@.len() && reached(b, x) ==> !#[trigger] lost(m, b, x)
-    } else if lib_crate(m.insts@[i].krate@) {
-        m.insts@[i].body matches Some(b) ==> forall|x: int| 0 <= x < b.blocks@.len() && reached(b, x) && (#[trigger] b.blocks@[x]).terminator.kind is Drop ==> !lost(m, b, x)
+    else if is_std(m, i) {
+        &&& m.insts@[i].kind is Item || m.insts@[i].kind is Shim
+        &&& m.insts@[i].body matches Some(b) && (forall|p: Seq<int>| !#[trigger] cycle(b, p))
+            && forall|x: int| 0 <= x < b.blocks@.len() && reached(b, x) ==> !#[trigger] lost(m, b, x) && !bulk(b, x)
     } else { exists|n: nat| #[trigger] fixed_n(m, pol, i, n) }
 }
 
-/// Running instance `j` frees a number of blocks its type fixes: no glue it reaches loops, or comes round to itself.
+/// Running instance `j` makes a number of steps its code fixes: no library fn it reaches loops, copies in bulk or comes
+/// round to itself.
 pub open spec fn light(m: MirCrate, pol: Policy, j: int) -> bool {
     forall|p: Seq<int>| #[trigger] way(m, pol, p) && p[0] == j ==> calm(m, pol, p.last())
-        && !(is_glue(m, p.last()) && exists|k: int| 0 <= k < p.len() - 1 && #[trigger] p[k] == p.last())
+        && !(is_std(m, p.last()) && exists|k: int| 0 <= k < p.len() - 1 && #[trigger] p[k] == p.last())
 }
 
 pub open spec fn block_frees(m: MirCrate, pol: Policy, i: int, b: Body, x: int) -> bool {
@@ -144,17 +158,17 @@ fn line(m: &MirCrate, i: usize, j: usize) -> (r: Vec<u8>)
     r
 }
 
-/// Some line of the policy may name instance `i` (`false`: none looked like it; a shortcut, no claim).
-fn may_name(m: &MirCrate, pol: &Policy, i: usize) -> bool
+/// Some line of `v` may name instance `i` first (`false`: none looks like it; a shortcut, no claim).
+fn may_name(m: &MirCrate, v: &Vec<Vec<u8>>, i: usize) -> bool
     requires i < m.insts@.len(),
 {
     let k = &m.insts[i].key;
     let mut q: usize = 0;
-    while q < pol.dropped.len()
+    while q < v.len()
         invariant i < m.insts@.len(),
-        decreases pol.dropped.len() - q,
+        decreases v.len() - q,
     {
-        let d = &pol.dropped[q];
+        let d = &v[q];
         if d.len() > k.len() && d[k.len()] == 32u8 {
             let mut z: usize = 0;
             while z < k.len() && d[z] == k[z]
@@ -183,9 +197,11 @@ fn block_run(m: &MirCrate, b: &Body, x: usize) -> (c: (bool, Option<usize>))
                 None => (true, None),
             }
         },
-        TerminatorKind::Call { func, .. } => match crate::look::x_callee_of(m, func) {
-            Some((j, _)) => (false, Some(j)),
-            None => (true, None),
+        TerminatorKind::Call { func, target, .. } => if target.is_none() { (false, None) } else {
+            match crate::look::x_callee_of(m, func) {
+                Some((j, _)) => (false, Some(j)),
+                None => (true, None),
+            }
         },
         _ => (false, None),
     }
@@ -221,7 +237,7 @@ fn body_runs(m: &MirCrate, pol: &Policy, i: usize, b: &Body) -> (c: Runs)
 {
     hide(runs); hide(lost); hide(reached); hide(named);
     let alone = has_exec(&pol.dropped, m.insts[i].key.as_slice());
-    let may = alone || may_name(m, pol, i);
+    let may = alone || may_name(m, &pol.dropped, i) || may_name(m, &pol.counted, i);
     let s = entered(b);
     let all = !closed_x(b, &s);
     let mut c: Runs = Vec::new();
@@ -237,7 +253,7 @@ fn body_runs(m: &MirCrate, pol: &Policy, i: usize, b: &Body) -> (c: Runs)
             if let Some(j) = v.1 {
                 if j < m.insts.len() {
                     let l = line(m, i, j);
-                    if alone || has_exec(&pol.dropped, l.as_slice()) { v.1 = None; proof { reveal(named); } }
+                    if (alone && bytes_eq(m.insts[j].key.as_slice(), b"std::ptr::drop_glue")) || has_exec(&pol.dropped, l.as_slice()) || has_exec(&pol.counted, l.as_slice()) { v.1 = None; proof { reveal(named); } }
                 }
             }
         }
@@ -327,59 +343,83 @@ fn run_table(m: &MirCrate, pol: &Policy) -> (t: Vec<Runs>)
     t
 }
 
-/// No block of `b`, or none that drops, is lost.
-#[allow(unused_variables)] // `m` is the proof's
-fn none_lost(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(i): Ghost<int>, b: &Body, c: &Runs, drops_only: bool) -> (r: bool)
-    requires runs_ok(*m, pol, i, *b, c@),
-    ensures r ==> forall|x: int| 0 <= x < b.blocks@.len() && reached(*b, x) && (!drops_only || (#[trigger] b.blocks@[x]).terminator.kind is Drop) ==> !lost(*m, *b, x),
+fn bulk_x(b: &Body, x: usize) -> (r: bool)
+    requires x < b.blocks@.len(),
+    ensures r == bulk(*b, x as int),
 {
+    let v = &b.blocks[x].statements;
+    let mut q: usize = 0;
+    while q < v.len()
+        invariant v@ == b.blocks@[x as int].statements@, forall|z: int| 0 <= z < q ==> ((#[trigger] v@[z]).kind matches StatementKind::Intrinsic(k) ==> k is Assume),
+        decreases v.len() - q,
+    {
+        if let StatementKind::Intrinsic(k) = &v[q].kind { if !matches!(k, NonDivergingIntrinsic::Assume(_)) { return true; } }
+        q += 1;
+    }
+    false
+}
+
+/// No block of `b` is lost, or copies in bulk.
+#[allow(unused_variables)] // `m` is the proof's
+fn all_plain(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(i): Ghost<int>, b: &Body, c: &Runs) -> (r: bool)
+    requires runs_ok(*m, pol, i, *b, c@),
+    ensures r ==> forall|x: int| 0 <= x < b.blocks@.len() && reached(*b, x) ==> !#[trigger] lost(*m, *b, x) && !bulk(*b, x),
+{
+    hide(bulk); hide(reached); hide(lost); hide(runs); hide(named);
     let mut x: usize = 0;
     while x < c.len()
         invariant x <= c@.len(), runs_ok(*m, pol, i, *b, c@),
-            forall|q: int| 0 <= q < x && reached(*b, q) && (!drops_only || (#[trigger] b.blocks@[q]).terminator.kind is Drop) ==> !lost(*m, *b, q),
+            forall|q: int| 0 <= q < x && reached(*b, q) ==> !#[trigger] lost(*m, *b, q) && !bulk(*b, q),
         decreases c.len() - x,
     {
         proof { assert(run_at(*m, pol, i, *b, x as int, c@[x as int])); }
-        if c[x].0 && (!drops_only || matches!(b.blocks[x].terminator.kind, TerminatorKind::Drop { .. })) { return false; }
+        let bk = bulk_x(b, x);
+        if c[x].0 || bk { return false; }
+        proof {
+            assert forall|q: int| 0 <= q < x + 1 && reached(*b, q) implies !#[trigger] lost(*m, *b, q) && !bulk(*b, q) by {
+                if q == x { assert(c@[q].0 == lost(*m, *b, q)); }
+            }
+        }
         x += 1;
     }
     true
 }
 
-/// Whether instance `i` stops, whether it is glue, whether it is calm.
-#[allow(unused_variables)] // `pol` is the proof's
+/// Whether instance `i` stops, whether it is the library's, whether it is calm.
 fn kind(m: &MirCrate, pol: &Policy, i: usize, a: bool, f: bool, c: &Runs) -> (r: (bool, bool, bool))
     requires i < m.insts@.len(), rrow_ok(*m, *pol, i as int, *c), a ==> answered(*m, *pol, i as int), f ==> exists|n: nat| #[trigger] fixed_n(*m, *pol, i as int, n),
-    ensures r.0 ==> stops(*m, *pol, i as int), r.1 == is_glue(*m, i as int), r.2 ==> calm(*m, *pol, i as int),
+    ensures r.0 ==> stops(*m, *pol, i as int), r.1 == is_std(*m, i as int), r.2 ==> calm(*m, *pol, i as int),
 {
-    let g = bytes_eq(m.insts[i].key.as_slice(), b"std::ptr::drop_glue");
     let lib = crate::budget_cover::is_lib(&m.insts[i].krate);
-    if a && !lib { return (true, g, true); }
-    let k = match &m.insts[i].body {
-        Some(b) => if g { loopless(b) && none_lost(m, Ghost(*pol), Ghost(i as int), b, c, false) } else if lib { none_lost(m, Ghost(*pol), Ghost(i as int), b, c, true) } else { f },
-        None => !g && lib,
-    };
+    let g = bytes_eq(m.insts[i].key.as_slice(), b"std::ptr::drop_glue") || lib;
+    if (a && !lib) || has_exec(&pol.counted, m.insts[i].key.as_slice()) { return (true, g, true); }
+    let k = if g {
+        matches!(m.insts[i].kind, InstanceKind::Item | InstanceKind::Shim) && match &m.insts[i].body {
+            Some(b) => loopless(b) && all_plain(m, Ghost(*pol), Ghost(i as int), b, c),
+            None => false,
+        }
+    } else { f };
     (false, g, k)
 }
 
 // ------------------------------------------------------------------ the certificate: found unproved, then checked
 
-/// `v[i] > 0`: instance `i` is light; what it runs is no higher, and lower when it is glue.
+/// `v[i] > 0`: instance `i` is light; what it runs is no higher, and lower when it is the library's.
 spec fn cert(m: MirCrate, pol: Policy, v: Seq<usize>) -> bool {
     v.len() == m.insts@.len() && forall|i: int| 0 <= i < v.len() && #[trigger] v[i] > 0 ==> cert_at(m, pol, v, i)
 }
 
 spec fn cert_at(m: MirCrate, pol: Policy, v: Seq<usize>, i: int) -> bool {
-    calm(m, pol, i) && forall|j: int| #[trigger] link(m, pol, i, j) ==> 0 < v[j] <= v[i] && (is_glue(m, i) ==> v[j] < v[i])
+    calm(m, pol, i) && forall|j: int| #[trigger] link(m, pol, i, j) ==> 0 < v[j] <= v[i] && (is_std(m, i) ==> v[j] < v[i])
 }
 
 proof fn lemma_way(m: MirCrate, pol: Policy, v: Seq<usize>, p: Seq<int>)
     requires cert(m, pol, v), way(m, pol, p), v[p[0]] > 0,
     ensures
-        0 <= p.last() < v.len(), 0 < v[p.last()] <= v[p[0]], p.len() > 1 && is_glue(m, p[0]) ==> v[p.last()] < v[p[0]],
+        0 <= p.last() < v.len(), 0 < v[p.last()] <= v[p[0]], p.len() > 1 && is_std(m, p[0]) ==> v[p.last()] < v[p[0]],
     decreases p.len(),
 {
-    hide(calm); hide(is_glue);
+    hide(calm); hide(is_std);
     if p.len() > 1 {
         let q = p.subrange(1, p.len() as int);
         assert(p[0int] == p[0] && link(m, pol, p[0int], p[0int + 1]));
@@ -394,12 +434,12 @@ proof fn lemma_light(m: MirCrate, pol: Policy, v: Seq<usize>, j: int)
     requires cert(m, pol, v), 0 <= j < v.len(), v[j] > 0,
     ensures light(m, pol, j),
 {
-    hide(calm); hide(is_glue); hide(link);
+    hide(calm); hide(is_std); hide(link);
     assert forall|p: Seq<int>| #[trigger] way(m, pol, p) && p[0] == j implies calm(m, pol, p.last())
-        && !(is_glue(m, p.last()) && exists|k: int| 0 <= k < p.len() - 1 && #[trigger] p[k] == p.last()) by {
+        && !(is_std(m, p.last()) && exists|k: int| 0 <= k < p.len() - 1 && #[trigger] p[k] == p.last()) by {
         lemma_way(m, pol, v, p);
         assert(cert_at(m, pol, v, p.last()));
-        if is_glue(m, p.last()) && exists|k: int| 0 <= k < p.len() - 1 && #[trigger] p[k] == p.last() {
+        if is_std(m, p.last()) && exists|k: int| 0 <= k < p.len() - 1 && #[trigger] p[k] == p.last() {
             let k = choose|k: int| 0 <= k < p.len() - 1 && #[trigger] p[k] == p.last();
             let q = p.subrange(k, p.len() as int);
             assert(link(m, pol, p[k], p[k + 1]));
@@ -428,7 +468,7 @@ fn below(c: &Runs, v: &Vec<usize>, top: usize, g: bool) -> (r: bool)
     true
 }
 
-/// The level `c` asks for (0: it runs something not light), at most 64 glues deep.
+/// The level `c` asks for (0: it runs something not light), at most 64 library fns deep.
 fn level(c: &Runs, v: &Vec<usize>, g: bool) -> usize {
     let mut top: usize = if g { 0 } else { 1 };
     let mut x: usize = 0;
@@ -485,7 +525,7 @@ spec fn kinds_ok(m: MirCrate, pol: Policy, k: Seq<(bool, bool, bool)>) -> bool {
 }
 
 spec fn kind_ok(m: MirCrate, pol: Policy, i: int, r: (bool, bool, bool)) -> bool {
-    (r.0 ==> stops(m, pol, i)) && r.1 == is_glue(m, i) && (r.2 ==> calm(m, pol, i))
+    (r.0 ==> stops(m, pol, i)) && r.1 == is_std(m, i) && (r.2 ==> calm(m, pol, i))
 }
 
 #[allow(unused_variables)] // `m` is the proof's
@@ -493,7 +533,7 @@ fn check(m: &MirCrate, Ghost(pol): Ghost<Policy>, t: &Vec<Runs>, k: &Vec<(bool, 
     requires rtable_ok(*m, pol, t@), kinds_ok(*m, pol, k@), v@.len() == k@.len(),
     ensures r ==> cert(*m, pol, v@),
 {
-    hide(calm); hide(is_glue); hide(stops); hide(runs);
+    hide(calm); hide(is_std); hide(stops); hide(runs);
     let mut i: usize = 0;
     while i < v.len()
         invariant i <= v@.len(), v@.len() == k@.len(), rtable_ok(*m, pol, t@), kinds_ok(*m, pol, k@),
@@ -505,7 +545,7 @@ fn check(m: &MirCrate, Ghost(pol): Ghost<Policy>, t: &Vec<Runs>, k: &Vec<(bool, 
             if !k[i].2 { return false; }
             if !k[i].0 && !below(&t[i], v, v[i], k[i].1) { return false; }
             proof {
-                assert forall|j: int| #[trigger] link(*m, pol, i as int, j) implies 0 < v@[j] <= v@[i as int] && (is_glue(*m, i as int) ==> v@[j] < v@[i as int]) by {
+                assert forall|j: int| #[trigger] link(*m, pol, i as int, j) implies 0 < v@[j] <= v@[i as int] && (is_std(*m, i as int) ==> v@[j] < v@[i as int]) by {
                     let b = m.insts@[i as int].body->Some_0;
                     let x = choose|x: int| 0 <= x < b.blocks@.len() && reached(b, x) && #[trigger] runs(*m, b, x) == Some(j);
                     assert(run_at(*m, pol, i as int, b, x, t@[i as int]@[x]));
@@ -555,7 +595,7 @@ fn body_unfreed(m: &MirCrate, pol: &Policy, c: &Runs, t: &Vec<Runs>, k: &Vec<(bo
     requires i < m.insts@.len(), runs_ok(*m, *pol, i as int, *b, c@), kinds_ok(*m, *pol, k@), cert(*m, *pol, v@),
     ensures final(out)@.len() >= old(out)@.len(), final(out)@.len() == 0 ==> body_frees(*m, *pol, i as int, *b),
 {
-    hide(light); hide(stops); hide(cert_at); hide(calm); hide(is_glue);
+    hide(light); hide(stops); hide(cert_at); hide(calm); hide(is_std);
     let ghost n0 = out@.len();
     let mut x: usize = 0;
     while x < c.len()

@@ -1,5 +1,6 @@
 //! Exec mirror of the field layer (`ChS`): legacy_version and random, session id, cipher suites, compression, and the
 //! extension block, byte by byte. Bounded fields are real; payloads (pre, raw, sid, comp, cs list) are ghost.
+use byteq::budget::Budget;
 use super::env::*;
 use super::ext::*;
 use super::kept::*;
@@ -195,14 +196,17 @@ impl XChS {
         }
     }
 
-    pub fn new(keeps: bool) -> (r: XChS)
+    pub fn new(keeps: bool, Tracked(b): Tracked<&mut Budget>) -> (r: XChS)
+        requires
+            old(b).n() >= 1025,
         ensures
+            old(b).n() - final(b).n() == 1025,
             r.wf(), r@ == ch_init(None), r.keeps == keeps, r.ph == 0, forall|d: Seq<u16>| r.xl.tab_ok(d),
     {
         let r = XChS {
             ch1: Ghost(None), keeps, ph: 0, pre_n: 0, pre: Ghost(Seq::empty()), pre0: 0, ver: 0, v: XVc::new(), rn: 0, first: 0,
             raw: Ghost(Seq::empty()), cs: XU16::new(), cscont: Ghost(Seq::empty()), sid: Ghost(Seq::empty()), sid_n: 0,
-            comp: Ghost(Seq::empty()), comp_ok: false, xv: XVc::new(), xl: XExt::new(), xw: XRw::new(), bad: false, csm: XLSum::new(),
+            comp: Ghost(Seq::empty()), comp_ok: false, xv: XVc::new(), xl: XExt::new(Tracked(b)), xw: XRw::new(), bad: false, csm: XLSum::new(),
             rnd: XCm::new(), sidc: XCm::new(),
         };
         r

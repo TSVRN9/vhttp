@@ -596,17 +596,13 @@ impl H3Conn {
                 *b
             },
             None => {
-                // `UniTok::new`'s two token queues (ruling R8).
-                tick(Tracked(bud), 100);
-                UniEntry { id, stream: UniTok::new() }
+                UniEntry { id, stream: UniTok::new(Tracked(bud)) }
             },
         };
         let ghost e_old = e;
         // The event buffer: at most one event per 2 bytes and one more; its allocation and slots (ruling R8).
         let cap = data.len() / 2 + 1;
-        tick(Tracked(bud), 1);
-        tick(Tracked(bud), cap as u64);
-        let mut evs: CapVec<UniTokEvent> = CapVec::new(cap);
+        let mut evs: CapVec<UniTokEvent> = CapVec::with_slots_b(cap, Tracked(bud));
         let ghost ev0 = evs;
         proof {
             assert(n0 - bud.n() <= (c_take() * (h + 1)) + 100 + 1 + cap);

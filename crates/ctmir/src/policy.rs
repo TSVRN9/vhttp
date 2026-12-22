@@ -46,7 +46,8 @@ pub struct Policy {
     pub translate_crates: Vec<Vec<u8>>,
     pub declassify: Vec<Vec<u8>>,
     pub ghost_unit: Vec<Vec<u8>>,
-    /// `counted <path>`: a fn that takes no Budget and may loop, whose callers tick the steps it makes (`paid_loops`).
+    /// `counted <path>`: a fn that takes no Budget and may loop, whose callers tick the steps it makes (`paid_loops`), or a
+    /// library fn of a fixed number of steps; `counted <path> <library path>`: the first ticks the second's (`paid_drops`).
     pub counted: Vec<Vec<u8>>,
     /// `dropped <path> <glue>`: a fn and the glue (or the library fn) it runs that may free many things, though there it frees
     /// few, or its frees are ticked (`paid_drops`).
@@ -718,21 +719,21 @@ pub fn parse_manifests(ms: &Vec<Vec<u8>>) -> (r: Result<Policy, Vec<u8>>)
 {
     let (es, at) = ents_exec(ms);
     let ghost ev = es@.map_values(|e: Vec<Vec<u8>>| views(e@));
+    let roots = lines_of(&es, &at, b"root")?;
     let cost_roots = lines_of(&es, &at, b"cost-root")?;
     let counted = lines_of(&es, &at, b"counted")?;
     let dropped = lines_of(&es, &at, b"dropped")?;
     let mut pol = Policy {
-        roots: Vec::new(), cost_roots, labels: Vec::new(), internal_crates: Vec::new(),
+        roots, cost_roots, labels: Vec::new(), internal_crates: Vec::new(),
         translate_crates: Vec::new(), declassify: Vec::new(), ghost_unit: Vec::new(), counted, dropped,
     };
     let mut k: usize = 0;
     while k < es.len()
         invariant
-            k <= es@.len(), at@.len() == es@.len(), ev == es@.map_values(|e: Vec<Vec<u8>>| views(e@)), pol.cost_roots == cost_roots,
+            k <= es@.len(), at@.len() == es@.len(), ev == es@.map_values(|e: Vec<Vec<u8>>| views(e@)), pol.roots == roots, pol.cost_roots == cost_roots,
             pol.counted == counted, pol.dropped == dropped,
             forall|i: int| 0 <= i < es@.len() ==> (#[trigger] es@[i])@.len() > 0,
             ({ let p = ev.subrange(0, k as int);
-               &&& views(pol.roots@) == paths_of(p, b"root"@)
                &&& pol.labels@.map_values(|l: (Vec<u8>, Vec<Vec<u8>>, Vec<Vec<u8>>)| label_view(l)) == labels_of(p)
                &&& views(pol.internal_crates@) == paths_of(p, b"internal-crate"@)
                &&& views(pol.translate_crates@) == paths_of(p, b"translate-crate"@)
@@ -766,13 +767,7 @@ pub fn parse_manifests(ms: &Vec<Vec<u8>>) -> (r: Result<Policy, Vec<u8>>)
         let rest = rest_exec(e);
         let path = join_exec(&rest, b" ");
         proof { assert(path@ == path_of(views(e@))); }
-        if kr {
-            if rest.len() == 0 { return Err(err_line(mi, n, b"malformed root line", line)); }
-            if has_bytes(&pol.roots, &path) { return Err(err_line(mi, n, b"duplicate root", line)); }
-            let ghost o = pol.roots@;
-            pol.roots.push(path);
-            proof { lemma_views_push(o, pol.roots@.last()); assert(pol.roots@ == o.push(pol.roots@.last())); }
-        } else if kl {
+        if kl {
             let l = match label_exec(&rest) { Some(l) => l, None => return Err(err_line(mi, n, b"malformed label line", line)) };
             proof { assert(views(rest@) == ev[k as int].drop_first()); }
             let mut i: usize = 0;
@@ -814,7 +809,7 @@ pub fn parse_manifests(ms: &Vec<Vec<u8>>) -> (r: Result<Policy, Vec<u8>>)
             let ghost o = pol.ghost_unit@;
             pol.ghost_unit.push(path);
             proof { lemma_views_push(o, pol.ghost_unit@.last()); assert(pol.ghost_unit@ == o.push(pol.ghost_unit@.last())); }
-        } else if kc || kn || kf {
+        } else if kr || kc || kn || kf {
             // read by `lines_of`
         } else if kind_is(e, b"intr") {
             return Err(err_line(mi, n, b"intr lines are obsolete (the std model is ctmir::sem's): use declassify and ghost lines", line));

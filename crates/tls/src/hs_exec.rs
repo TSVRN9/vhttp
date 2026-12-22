@@ -357,7 +357,7 @@ proof fn lemma_msg_room(spent: int, i: int, n: int, done: nat)
     crate::api::lemma_tls_cost_values();
     assert(C_STEP == 16);
     let x = x_step() + 0x100;
-    assert(x == 0x695_4784);
+    assert(x <= 0x6A2_0000);
     assert(done * x <= x) by (nonlinear_arith)
         requires
             done <= 1,
@@ -605,7 +605,7 @@ fn no_events() -> (r: CapVec<TlsEvent>)
         r.wf(),
         r@ == Seq::<TlsEvent>::empty(),
 {
-    CapVec::new(0)
+    CapVec::empty()
 }
 
 impl<'a> ServerHandshake<'a> {
@@ -1339,11 +1339,9 @@ impl<'a> ServerHandshake<'a> {
         tp.push_slice_b(local_tp.as_slice(), Tracked(b));
         let tp = tp.into_vec();
         assert(tp@ =~= local_tp@);
-        // each parser's buffers, zero-filled at creation (`mem_len` bytes plus one), then the small machines
-        tick(Tracked(b), 0x1_8001);
-        let p1 = ChParser::new(true);
-        tick(Tracked(b), 0x1_8001);
-        let p2 = ChParser::new(false);
+        // each parser ticks its buffers; then the small machines
+        let p1 = ChParser::new(true, Tracked(b));
+        let p2 = ChParser::new(false, Tracked(b));
         tick(Tracked(b), 0x200);
         let r = ServerHandshake {
             cfg,
@@ -2317,9 +2315,9 @@ impl<'a> ServerHandshake<'a> {
             crate::api::lemma_tls_cost_values();
             theorem_reader_bound(cfg, tp, s0, level, data@, rand@);
         }
-        // The list's `EV_CAP` slots and free, and the empty list an error returns (`no_events`).
-        tick(Tracked(b), (EV_CAP + 2) as u64);
-        let mut evs: CapVec<TlsEvent> = CapVec::new(EV_CAP);
+        // The list's free, here where an error drops it; then its `EV_CAP` slots.
+        tick(Tracked(b), 1);
+        let mut evs: CapVec<TlsEvent> = CapVec::with_slots_b(EV_CAP, Tracked(b));
         if let SpecPhase::Failed = self.phase {
             return (Err(self.err), evs);
         }
