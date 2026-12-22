@@ -415,7 +415,17 @@ pub fn parse_alpn(d: &[u8]) -> (r: Option<Vec<Vec<u8>>>)
     }
 }
 
+/// `b`'s host_names, of which `hs` are read up to `pos`.
+#[verifier::opaque]
+spec fn sn_from(b: Seq<u8>, pos: int, hs: Seq<Seq<u8>>) -> Option<Seq<Seq<u8>>> {
+    match rfc_sn_list(b.skip(pos)) {
+        None => None,
+        Some(t) => Some(hs + t),
+    }
+}
+
 /// The first host_name and whether there is another.
+#[verifier::spinoff_prover]
 fn parse_sn_list(b: &[u8]) -> (r: Option<(Option<Vec<u8>>, bool)>)
     ensures
         match r {
@@ -424,12 +434,15 @@ fn parse_sn_list(b: &[u8]) -> (r: Option<(Option<Vec<u8>>, bool)>)
                 > 1),
         },
 {
+    hide(rfc_sn_list);
+    hide(rfc_vec);
     let mut first: Option<Vec<u8>> = None;
     let mut twice = false;
     let mut pos: usize = 0;
     let ghost mut hs: Seq<Seq<u8>> = seq![];
-    assert(b@.skip(0) =~= b@);
-    proof {
+    assert(rfc_sn_list(b@) == sn_from(b@, 0, hs)) by {
+        reveal(sn_from);
+        assert(b@.skip(0) =~= b@);
         if let Some(t) = rfc_sn_list(b@) {
             assert(hs + t =~= t);
         }
@@ -439,37 +452,52 @@ fn parse_sn_list(b: &[u8]) -> (r: Option<(Option<Vec<u8>>, bool)>)
             pos <= b@.len(),
             first.deep_view() == sn_first(hs),
             twice == (hs.len() > 1),
-            rfc_sn_list(b@) == match rfc_sn_list(b@.skip(pos as int)) {
-                None => None,
-                Some(t) => Some(hs + t),
-            },
+            rfc_sn_list(b@) == sn_from(b@, pos as int, hs),
         decreases b@.len() - pos,
     {
-        let ghost t = b@.skip(pos as int);
         let is_host = b[pos] == 0;
-        assert(t.skip(1) =~= b@.skip(pos + 1));
+        let ghost w = rfc_vec(b@.skip(pos + 1), if is_host { 1nat } else { 0nat }, 0xffff);
+        // one ServerName of `rfc_sn_list`
+        assert(match w {
+            None => sn_from(b@, pos as int, hs) is None,
+            Some((x, rest)) => forall|e: int|
+                0 <= e <= b@.len() && rest == #[trigger] b@.skip(e) ==> sn_from(b@, pos as int, hs) == sn_from(
+                    b@,
+                    e,
+                    if is_host { hs.push(x) } else { hs },
+                ),
+        }) by {
+            reveal(sn_from);
+            reveal_with_fuel(rfc_sn_list, 1);
+            assert(b@.skip(pos as int).skip(1) =~= b@.skip(pos + 1));
+            if let Some((x, rest)) = w {
+                if let Some(u) = rfc_sn_list(rest) {
+                    assert(hs + (seq![x] + u) =~= hs.push(x) + u);
+                }
+            }
+        }
         let (s, e) = match read_vec(b, pos + 1, if is_host { 1 } else { 0 }, 0xffff) {
             Some(se) => se,
             None => return None,
         };
         if is_host {
-            let ghost x = b@.subrange(s as int, e as int);
             if first.is_some() {
                 twice = true;
             } else {
                 first = Some(slice_to_vec(slice_subrange(b, s, e)));
             }
             proof {
-                if let Some(u) = rfc_sn_list(b@.skip(e as int)) {
-                    assert(hs + (seq![x] + u) =~= hs.push(x) + u);
-                }
-                hs = hs.push(x);
+                hs = hs.push(b@.subrange(s as int, e as int));
             }
         }
         pos = e;
     }
-    assert(b@.skip(pos as int) =~= seq![]);
-    assert(hs + seq![] =~= hs);
+    assert(sn_from(b@, pos as int, hs) == Some(hs)) by {
+        reveal(sn_from);
+        reveal_with_fuel(rfc_sn_list, 1);
+        assert(b@.skip(pos as int) =~= seq![]);
+        assert(hs + seq![] =~= hs);
+    }
     Some((first, twice))
 }
 
