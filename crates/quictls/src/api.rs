@@ -114,7 +114,6 @@ pub open spec fn qs_reset_step(
 pub open spec fn qs_retire_step(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     &&& qs_ensures_retire_closed(old, new)
     &&& qs_h3s_only(old, new)
-    &&& h3s_conn_only(old.h3s, new.h3s)
     // N7 (COORD-R3): the paths kept.
     &&& quic::api_spec::conn_paths::conn_paths_kept(old.v_conn_spec(), new.v_conn_spec())
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
