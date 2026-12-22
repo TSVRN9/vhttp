@@ -612,6 +612,17 @@ impl<D: Disk> Vol<D> {
         self.st().lemma_dev();
     }
 
+    pub proof fn lemma_count(&self)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            roomy(self.dev().blocks() as int, self.cap() as int, self.pgs().len() as int),
+    {
+        self.st().lemma_dev();
+        self.st().lemma_count();
+    }
+
     /// The device, given back.
     pub fn into_dev(self) -> (r: D)
         requires

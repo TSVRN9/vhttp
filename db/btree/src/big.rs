@@ -922,6 +922,17 @@ impl BigTree {
         BigTree { t: self.t.save(), m: Ghost(self.m@), foot: Ghost(self.foot@), cs: Ghost(self.cs@) }
     }
 
+    /// `space::lemma_space` of this tree.
+    pub proof fn lemma_space(&self, p: Pages, s: Seq<(Bytes, Bytes)>)
+        requires
+            self.inv(p),
+            is_scan(s, self@, Seq::empty(), None),
+        ensures
+            crate::space::WORTH * self.foot@.len() <= crate::space::mass(s) + crate::space::WORTH,
+    {
+        crate::space::lemma_space(p, self.root(), self@, self.foot@, s);
+    }
+
     pub fn get<S: PageStore>(&self, store: &mut S, key: &[u8]) -> (r: Result<Option<Vec<u8>>, S::Err>)
         requires
             old(store).wf(),

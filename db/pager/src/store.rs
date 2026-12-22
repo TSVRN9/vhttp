@@ -423,6 +423,12 @@ pub open spec fn recs_of(rs: Seq<Vec<u8>>) -> Records {
 
 // --- the store ---
 
+/// Of `blocks` blocks with a log of `log`, `pages` are for pages: all but twice the log, one in 127 for tables, and at most 30; or as many as
+/// a file can have, 2 TiB.
+pub open spec fn roomy(blocks: int, log: int, pages: int) -> bool {
+    blocks <= pages + pages / 127 + 2 * log + log / 600 + 30 || pages == MOST
+}
+
 pub struct Store<D: Disk> {
     duo: Duo<D>,
     tree: Tree,
@@ -467,6 +473,20 @@ impl<D: Disk> Store<D> {
     /// Blocks of the log for batches when there are none.
     pub closed spec fn cap(&self) -> int {
         cap_of(self.duo.n() as int)
+    }
+
+    /// The pages are all of the device but the log, twice, and the tables.
+    pub proof fn lemma_count(&self)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            roomy(self.dev().blocks() as int, self.cap(), self.count() as int),
+    {
+        hide(rests);
+        hide(journal_good);
+        hide(journal_reads);
+        self.duo.lemma_quiet();
     }
 
     /// Those not in use.

@@ -129,6 +129,48 @@ pub open spec fn in_use(m: Meta, fl: Seq<u64>) -> int {
     m.hwm - 1 - fl.len()
 }
 
+/// They are as many as there are.
+proof fn lemma_in_use(w: Pgs, m: Meta, fl: Seq<u64>, foot: Set<u64>)
+    requires
+        free_ok(w, m, fl),
+        forall|x: u64| #[trigger] used(m, fl, x) <==> foot.contains(x),
+    ensures
+        in_use(m, fl) == foot.len(),
+{
+    let all = vstd::set_lib::set_int_range(1, m.hwm as int);
+    vstd::set_lib::lemma_int_range(1, m.hwm as int);
+    let ids = fl.map_values(|x: u64| x as int);
+    assert(ids.no_duplicates());
+    ids.unique_seq_to_set();
+    let (f, g) = (ids.to_set(), foot.map(|x: u64| x as int));
+    assert forall|x: int| #[trigger] f.contains(x) implies all.contains(x) by {
+        let i = choose|i: int| 0 <= i < ids.len() && ids[i] == x;
+        assert(free_at(w, m, fl, i));
+    }
+    vstd::set_lib::lemma_set_disjoint_lens(f, all.difference(f));
+    assert(f + all.difference(f) =~= all);
+    assert forall|x: int| #[trigger] g.contains(x) <==> all.difference(f).contains(x) by {
+        if g.contains(x) {
+            let y = choose|y: u64| foot.contains(y) && y as int == x;
+            assert(used(m, fl, y));
+            if f.contains(x) {
+                let i = choose|i: int| 0 <= i < ids.len() && ids[i] == x;
+                assert(fl.contains(y));
+            }
+        }
+        if all.difference(f).contains(x) {
+            let y = x as u64;
+            if fl.contains(y) {
+                let i = choose|i: int| 0 <= i < fl.len() && fl[i] == y;
+                assert(ids[i] == x);
+            }
+            assert(used(m, fl, y));
+        }
+    }
+    assert(g =~= all.difference(f));
+    vstd::set_lib::lemma_map_size(foot, g, |x: u64| x as int);
+}
+
 /// A committed state: `alloc_ok`, with page 0 saying so.
 pub open spec fn formed(s: Pgs, m: Meta, fl: Seq<u64>) -> bool {
     s.len() > 0 && s[0] == Some(meta(m)) && alloc_ok(s, m, fl)
@@ -571,6 +613,29 @@ impl<D: Disk> Pager<D> {
             durable(self.hist(), self.safe()),
     {
         self.vol.lemma_durable();
+    }
+
+    /// Pages the file has, but for page 0.
+    pub closed spec fn total(&self) -> int {
+        self.vol.pgs().len() - 1
+    }
+
+    /// When nothing is under way, the pages that are not spare are those in use.
+    pub proof fn lemma_total(&self, foot: Set<u64>)
+        requires
+            self.inv(),
+            !self.dead(),
+            self.clean(),
+            forall|x: u64| #[trigger] used(self.meta(), self.free_list(), x) <==> foot.contains(x),
+        ensures
+            self.total() == self.room().spare + foot.len(),
+            roomy(self.dev().blocks() as int, self.log_blocks() as int, self.total() + 1),
+    {
+        self.vol.lemma_count();
+        assert forall|x: u64| #[trigger] used(self.m, self.fl@, x) <==> foot.contains(x) by {
+            assert(used(self.meta(), self.free_list(), x) <==> foot.contains(x));
+        }
+        lemma_in_use(self.pgs(), self.m0, self.fl0@, foot);
     }
 
     /// When nothing is under way, the committed pages are the ones in use now.

@@ -26,6 +26,8 @@ use dbtree::chain::pages_for;
 use dbtree::store::PageStore;
 #[cfg(verus_only)]
 use dbtree::check::yes;
+#[allow(unused_imports)]
+use dbtree::space::{mass, WORTH};
 #[cfg(verus_only)]
 use dbtree::tree::{same, step, Pages};
 #[cfg(verus_only)]
@@ -328,6 +330,26 @@ impl<D: Disk> TreeKv<D> {
     {
         self.p.lemma_held();
         self.p.lemma_pending();
+    }
+
+    /// Pages the file has for the map.
+    pub closed spec fn total(&self) -> int {
+        self.p.total()
+    }
+
+    /// No page is lost, and none is half empty for long: of the pages of the file, which are all but the log, twice, and the tables (`roomy`), those that are not
+    /// spare are at most one for each `WORTH` bytes of the entries `s` of the map, and one.
+    pub proof fn lemma_space(&self, s: Seq<(Bytes, Bytes)>)
+        requires
+            self.wf(),
+            !self.dead(),
+            is_scan(s, self.view(), Seq::empty(), None),
+        ensures
+            WORTH * (self.total() - self.room().spare) <= mass(s) + WORTH,
+            roomy(self.dev().blocks() as int, self.log_blocks() as int, self.total() + 1),
+    {
+        self.p.lemma_total(self.t.foot@);
+        self.t.lemma_space(self.p.live(), s);
     }
 
     pub proof fn lemma_hist(&self)
