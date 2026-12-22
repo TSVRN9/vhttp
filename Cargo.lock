@@ -63,6 +63,7 @@ name = "byteq"
 version = "0.1.0"
 dependencies = [
  "byteq",
+ "nostd",
  "vstd",
 ]
 
@@ -135,6 +136,7 @@ dependencies = [
  "byteq",
  "hkdf",
  "hmac",
+ "nostd",
  "p256",
  "primeorder",
  "rsa",
@@ -327,6 +329,7 @@ version = "0.1.0"
 dependencies = [
  "byteq",
  "h3",
+ "nostd",
  "vest_lib",
  "vstd",
  "wire",
@@ -404,9 +407,14 @@ name = "loader"
 version = "0.1.0"
 dependencies = [
  "crypto",
+ "nostd",
  "tls",
  "vstd",
 ]
+
+[[package]]
+name = "nostd"
+version = "0.1.0"
 
 [[package]]
 name = "num-traits"
@@ -429,6 +437,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "loader",
+ "rt",
  "shell",
 ]
 
@@ -497,6 +506,7 @@ dependencies = [
  "byteq",
  "crypto",
  "h3",
+ "nostd",
  "quic",
  "vest_lib",
  "vstd",
@@ -510,6 +520,7 @@ dependencies = [
  "byteq",
  "crypto",
  "h3",
+ "nostd",
  "quic",
  "quictls",
  "ring",
@@ -571,6 +582,13 @@ dependencies = [
  "sha2",
  "signature",
  "zeroize",
+]
+
+[[package]]
+name = "rt"
+version = "0.1.0"
+dependencies = [
+ "heap",
 ]
 
 [[package]]
@@ -679,6 +697,7 @@ dependencies = [
  "crypto",
  "h3",
  "loader",
+ "nostd",
  "quic",
  "quictls",
  "ring",
@@ -748,6 +767,7 @@ version = "0.1.0"
 dependencies = [
  "byteq",
  "crypto",
+ "nostd",
  "ring",
  "rustls",
  "tls",
@@ -940,6 +960,7 @@ name = "wire"
 version = "0.1.0"
 dependencies = [
  "byteq",
+ "nostd",
  "vest_lib",
  "vstd",
 ]

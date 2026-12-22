@@ -4,9 +4,17 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-vstd = "=0.0.0-2026-10-04-0306"
-tls = { path = "../tls" }
-crypto = { path = "../crypto" }
+vstd = { version = "=0.0.0-2026-10-04-0306", default-features = false, features = ["alloc"] }
+tls = { path = "../tls", default-features = false }
+crypto = { path = "../crypto", default-features = false }
+# feature `nostd`: this package in the place of std (docs/x86/runtime.md)
+std = { path = "../nostd", package = "nostd", optional = true }
+
+[features]
+# `std` is the build with std; the static executable turns it off and `nostd` on (docs/x86/runtime.md)
+default = ["std"]
+std = ["vstd/std", "tls/std", "crypto/std"]
+nostd = ["dep:std", "tls/nostd", "crypto/nostd"]
 
 [package.metadata.verus]
 verify = true
