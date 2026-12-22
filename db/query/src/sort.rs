@@ -588,6 +588,7 @@ fn merge_pop(c: &mut Tally, a: &mut Pile<Row>, b: &mut Pile<Row>, desc: &Vec<boo
         wide(final(b)@, w),
         x@.len() == w,
         old(c).n() <= final(c).n() <= old(c).n() + 1,
+        old(a)@.len() == 0 || old(b)@.len() == 0 ==> final(c).n() == old(c).n(),
         final(p).n() == old(p).n() + 1,
 {
     let ghost (a0, b0) = (a@, b@);
@@ -624,17 +625,74 @@ proof fn lemma_push_rev(m: Seq<SRow>, o: Seq<Row>, x: Row)
     assert(m.push(vals(x@)) + rows(o).reverse() =~= m + rows(o.push(x)).reverse());
 }
 
+/// If nothing of `b` comes before the last of `a`, both are in order one behind the other.
+proof fn lemma_merge_join(a: Seq<SRow>, b: Seq<SRow>, d: Seq<bool>)
+    requires
+        a.len() > 0,
+        b.len() > 0 ==> order_cmp(a.last(), b[0], d) != Ordering::Greater,
+        ordered(b, d),
+    ensures
+        merge(a, b, d) == a + b,
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        let t = b.drop_last();
+        if t.len() > 0 {
+            assert(order_cmp(b[0], b[b.len() - 1], d) != Ordering::Greater);
+            lemma_order_trans(a.last(), b[0], b.last(), d);
+            assert(t[0] == b[0]);
+        }
+        lemma_merge_join(a, t, d);
+        assert((a + t).push(b.last()) =~= a + b);
+    }
+}
+
+/// Without a key all rows are equal, and stay where they are.
+proof fn lemma_sort_no_key(s: Seq<SRow>, d: Seq<bool>)
+    requires
+        d.len() == 0,
+    ensures
+        sort(s, d) == s,
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_sort_no_key(s.drop_last(), d);
+        let t = s.drop_last();
+        if t.len() == 0 {
+            assert(s =~= seq![s.last()]);
+        } else {
+            assert(order_cmp(t.last(), s.last(), d) == Ordering::Equal);
+        }
+        assert(t.push(s.last()) =~= s);
+    }
+}
+
+/// One comparison if the two are in order one behind the other.
 fn merge_exec(c: &mut Tally, mut a: Pile<Row>, mut b: Pile<Row>, desc: &Vec<bool>, Ghost(w): Ghost<nat>) -> (r: Pile<Row>)
     requires
         wide(a@, w),
         wide(b@, w),
         desc@.len() <= w,
+        ordered(rows(b@), desc@),
     ensures
         rows(r@) == merge(rows(a@), rows(b@), desc@),
         r@.len() == a@.len() + b@.len(),
         wide(r@, w),
         old(c).n() <= final(c).n() <= old(c).n() + a@.len() + b@.len(),
 {
+    if a.len() > 0 && b.len() > 0 && !matches!(c.order_cmp(a.at(a.len() - 1), b.at(0), desc), Ordering::Greater) {
+        proof {
+            lemma_rows_last(a@);
+            assert(rows(b@)[0] == vals(b@[0]@));
+            lemma_merge_join(rows(a@), rows(b@), desc@);
+            assert(rows(a@ + b@) =~= rows(a@) + rows(b@));
+        }
+        a.append(b);
+        return a;
+    }
+    let ghost n0 = c.n();
     let ghost want = merge(rows(a@), rows(b@), desc@);
     let ghost total = a@.len() + b@.len();
     let mut out: Pile<Row> = Pile::new();
@@ -648,7 +706,10 @@ fn merge_exec(c: &mut Tally, mut a: Pile<Row>, mut b: Pile<Row>, desc: &Vec<bool
             wide(out@, w),
             desc@.len() <= w,
             a@.len() + b@.len() + out@.len() == total,
-            old(c).n() <= c.n() <= old(c).n() + out@.len(),
+            old(c).n() <= n0 <= old(c).n() + 1,
+            total == 0 ==> n0 == old(c).n(),
+            n0 <= c.n() <= n0 + out@.len(),
+            a@.len() + b@.len() == 0 && total > 0 ==> c.n() < n0 + out@.len(),
             want == merge(rows(a@), rows(b@), desc@) + rows(out@).reverse(),
         decreases a@.len() + b@.len(),
     {
@@ -721,6 +782,7 @@ fn sort_last(c: &mut Tally, v: &mut Pile<Row>, n: usize, desc: &Vec<bool>, Ghost
         lemma_split(v0, v1, len, n as int, h as int);
         assert(v@ == v1.take(len - n));
         lemma_sort_add(rows(sa), rows(sb), desc@);
+        lemma_sort(rows(sb), desc@);
         lemma_sort_halves(n as nat);
     }
     merge_exec(c, a, b, desc, Ghost(w))
@@ -737,6 +799,12 @@ pub fn sort_exec(c: &mut Tally, mut v: Pile<Row>, desc: &Vec<bool>, Ghost(w): Gh
         wide(r@, w),
         old(c).n() <= final(c).n() <= old(c).n() + sort_cost(v@.len()),
 {
+    if desc.len() == 0 {
+        proof {
+            lemma_sort_no_key(rows(v@), desc@);
+        }
+        return v;
+    }
     let n = v.len();
     assert(v@.skip(0) =~= v@);
     sort_last(c, &mut v, n, desc, Ghost(w))
