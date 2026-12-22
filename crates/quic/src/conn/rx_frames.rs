@@ -50,6 +50,8 @@ impl Connection {
             f@ is NewConnectionId || f@ is RetireConnectionId,
             dcid@.len() <= MAX_CID_LEN,
         ensures
+            // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
+            final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -177,6 +179,8 @@ impl Connection {
             // FLOOR-R3: the room `on_datagram_b` requires.
             old(self).crx_spec(k).held_spec() + data@.len() <= crate::crypto_stream::MAX_CRYPTO_HELD,
         ensures
+            // C8: a close carries the error returned (docs/design/rfcq-verus.md).
+            final(self).close_carried(r),
             Connection::n9_kept(*old(self), *final(self)),
             final(self).paths == old(self).paths,
             final(self).wf(),
@@ -268,12 +272,20 @@ impl Connection {
             is_stream_layer_frame(f@),
             old(bud).n() >= c_srx(f@),
         ensures
+            // C8: a close carries the error returned (docs/design/rfcq-verus.md).
+            final(self).close_carried(r),
             Connection::n9_kept(*old(self), *final(self)),
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             r matches Err(c) ==> c <= VARINT_MAX,
             r is Err ==> !(final(self).phase_spec() is Open) && final(self).streams is None,
+            // RFC 9000 §4.1, §4.5: a STREAM or RESET_STREAM frame breaks the final size or a limit we sent iff the
+            // connection fails with that error, and its close carries the code.
+            old(self).streams->0.fc_judged(f@) ==> stream_fc_post(old(self).streams->0, f@, r),
+            r matches Err(c) ==> final(self).phase_spec() is Closing && final(self).close_spec() == Some(
+                (false, c, Seq::<u8>::empty()),
+            ),
             // The frame's stream work (`Streams::on_frame`, 9b2 Task 10d items 4 and 5).
             old(bud).n() - final(bud).n() <= c_srx(f@),
             Connection::rs_kept(*old(self), *final(self)),
@@ -292,6 +304,11 @@ impl Connection {
             None => Ok(()),
         };
         proof {
+            if s0.fc_judged(f@) {
+                s0.theorem_stream_fc(f@);
+            }
+        }
+        proof {
             // H34F-R15: the queue still matches the streams (`Streams::on_frame_b` is a `peer_step`, Err or not).
             Connection::lemma_ev_plain(*old(self), *self);
         }
@@ -300,6 +317,9 @@ impl Connection {
                 lemma_frame_err(s0, f@, r);
             }
             let none: Vec<u8> = Vec::new();
+            proof {
+                assert(none@.take(0) =~= Seq::<u8>::empty());
+            }
             self.lc.enter_closing(now, pto, false, c, none.as_slice());
             self.bury_streams();
             proof {

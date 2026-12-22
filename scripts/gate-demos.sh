@@ -4,7 +4,7 @@ set -o pipefail
 # gate-demos.sh: each cheap gate gets a canned bad input (a temp copy of a fixture in
 # tools/gate-demos/ with one change applied) and must exit non-zero with its message; every fixture
 # first passes unchanged, so a demo cannot fail for the wrong reason. Covers lint-scripts,
-# check-quotes, the citation gate, the RFC-quantity gate (its git demos in throwaway repos), acceptance (many bad changes, including real-git runs), escape-gate (three), the cost-charge gate, crypto_cost's realloc count (a debug build of a workspace copy), the rlimit gate, the seed gate (tools/rlseeds.py) and the mutant registry (scripts/mutants.sh; its run demos call Verus
+# check-quotes, the unannotated-MUST gate, the citation gate, the RFC-quantity gate (its git demos in throwaway repos), acceptance (many bad changes, including real-git runs), escape-gate (three), the cost-charge gate, crypto_cost's realloc count (a debug build of a workspace copy), the rlimit gate, the seed gate (tools/rlseeds.py) and the mutant registry (scripts/mutants.sh; its run demos call Verus
 # on the fixture crate), --no-cheating after an unflagged build (quick.sh, rlimit-seeds.sh, rlimit-gate.sh, mutants.sh), the declassify and deps gates, ct-check's report reader (ct-report.sh), ct-binary (against its real build), the test gate, the carryover gate, the conflict-marker gate and the requirements status gate (throwaway repos). Takes a few seconds, plus about a minute the first time vstd builds in target/mutants-demo (and a debug build in
 # target/realloc-demo).
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -243,6 +243,31 @@ expect_fail "check-quotes: quote without a recognised citation" "not preceded by
 fresh quotes
 sed -i '/^\/\//d' "$tmp/quotes/crates/demo/src/lib.rs"
 expect_fail "check-quotes: no citations" "0 citations" "$root/scripts/check-quotes.sh" "$tmp/quotes/crates"
+
+# the unannotated-MUST gate (tools/duvet_open.py, run by duvet.sh): a report of three MUSTs, the second quoted in part and listed.
+dvf=$tmp/dv/crates/d/src/lib.rs
+dvfresh() {
+    rm -rf "$tmp/dv"; mkdir -p "$tmp/dv/.duvet" "$tmp/dv/crates/d/src"
+    printf '[[specification]]\nsource = "https://x/rfc/rfc1"\n' > "$tmp/dv/.duvet/config.toml"
+    printf '//= https://x/rfc/rfc1#section-1\n//= type=exception\n//= reason=Client-only.\n//# C MUST.\n' > "$dvf"
+    printf 'rfc1#section-1\t2\n' > "$tmp/dv/open"; cp "$tmp/dv/open" "$tmp/dv/old"
+    sp='"type": "SPEC", "level": "MUST", "target_path": "https://x/rfc/rfc1", "target_section": "section-1"'
+    printf '{"annotations": [{%s, "line": 9, "comment": "C MUST."}, {%s, "line": 1, "comment": "A MUST."}, {%s, "line": 5, "comment": "B MUST."}],\n"statuses": {"0": {"spec": 7}, "1": {"spec": 7},\n"2": {"spec": 7, "incomplete": 3}}}\n' "$sp" "$sp" "$sp" > "$tmp/dv/r.json"
+}
+dvcap=1; dvold='{}'
+dv() { sed "s|^MAX_OPEN = .*|MAX_OPEN = $dvcap|; s|^OLD_STYLE = .*|OLD_STYLE = $dvold|" "$root/tools/duvet_open.py" > "$tmp/duvet_open.py" && python3 -I "$tmp/duvet_open.py" check "$tmp/dv" "$tmp/dv/r.json" "$tmp/dv/open" "$tmp/dv/old"; }
+dvfresh; expect_pass "duvet-open" dv
+: > "$tmp/dv/open"; expect_fail "duvet-open: a MUST quoted in part and not listed" "unannotated MUST rfc1#section-1 2: B MUST." dv
+dvfresh; sed -i 's/"0": {"spec": 7}/"0": {"spec": 7, "incomplete": 7}/' "$tmp/dv/r.json"; expect_fail "duvet-open: an unannotated MUST" "unannotated MUST rfc1#section-1 3: C MUST." dv
+dvfresh; sed -i 's/, "incomplete": 3//' "$tmp/dv/r.json"; expect_fail "duvet-open: a listed MUST that is annotated" "stale: rfc1#section-1 2 is annotated" dv
+dvfresh; printf 'rfc1#section-9\t1\n' >> "$tmp/dv/open"; expect_fail "duvet-open: a listed MUST that does not exist" "stale: rfc1#section-9 1 is no MUST" dv
+dvfresh; : > "$tmp/dv/old"; expect_fail "duvet-open: a line the old list lacks" "the list only shrinks: rfc1#section-1 2 is new" dv
+dvfresh; dvcap=0; expect_fail "duvet-open: more than the cap" "1 open MUSTs, the cap is 0" dv; dvcap=1
+dvfresh; printf '[[specification]]\nsource = "https://x/rfc/rfc2"\n' >> "$tmp/dv/.duvet/config.toml"; expect_fail "duvet-open: a specification with no MUST in the report" "no MUST of https://x/rfc/rfc2" dv
+dvfresh; sed -i '/reason=/d' "$dvf"; expect_fail "duvet-open: an exception without a reason" "an exception is its URL line" dv
+dvfresh; echo '// vacuous: never enabled' >> "$dvf"; expect_fail "duvet-open: the old exception style" "(write \`//= type=exception\`" dv
+dvfresh; dvold="{'crates/d/src/lib.rs': 1}"; expect_fail "duvet-open: a pinned old-style line that is gone" "0 \`// vacuous:\` lines, OLD_STYLE says 1" dv; dvold='{}'
+dvfresh; sed -i 's/type=exception/type=todo/' "$dvf"; expect_fail "duvet-open: a todo is no annotation" "only type=exception" dv
 
 # acceptance (through acceptance.sh, so the cross-count runs too). The fixture's one error fn carries
 # its clause; each demo applies one bad change to a fresh copy.
@@ -2229,7 +2254,12 @@ expect_fail "carryovers: fn: matches a whole name only" 'no `fn good` in a track
 corepo co1; sed -i 's/doc:TRUSTED.md/doc:untracked.md/' "$tmp/co1/$cot"; : > "$tmp/co1/untracked.md"
 expect_fail "carryovers: a closed row whose doc: is not tracked" "evidence doc:untracked.md is not a tracked path" co co1
 corepo co1; sed -i 's/doc:TRUSTED.md/commit:deadbeef/' "$tmp/co1/$cot"
-expect_fail "carryovers: a closed row whose commit: does not exist" "evidence commit:deadbeef is not a commit" co co1
+expect_fail "carryovers: a closed row whose commit: does not exist" "evidence commit:deadbeef is not a commit in HEAD's history" co co1
+corepo co1; gitc co1 checkout -qb side; gitc co1 commit -q --allow-empty -m side
+side=$(git -C "$tmp/co1" rev-parse --short=12 HEAD); gitc co1 checkout -q main; sed -i "s/doc:TRUSTED.md/commit:$side/" "$tmp/co1/$cot"
+expect_fail "carryovers: a closed row whose commit: is on another branch only" "evidence commit:$side is not a commit in HEAD's history" co co1
+corepo co1; sed -i "s/doc:TRUSTED.md/commit:$(git -C "$tmp/co1" rev-parse --short=12 HEAD)/" "$tmp/co1/$cot"
+expect_pass "carryovers: a closed row whose commit: is in HEAD's history" co co1
 corepo co1; sed -i 's/^a\t2\t/a\t9\t/' "$tmp/co1/$cot"
 expect_fail "carryovers: an owner not in the roadmap" "owner 9 is not a phase of docs/roadmap.md" co co1
 corepo co1; sed -i 's/| 2 | second | in progress |/| 2 | second | merged |/' "$tmp/co1/docs/roadmap.md"

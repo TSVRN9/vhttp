@@ -24,12 +24,6 @@ proof fn lemma_nv_push(v: Seq<usize>, x: usize)
     assert(nv(v.push(x)) =~= nv(v) + seq![x as nat]);
 }
 
-proof fn lemma_nv_add(a: Seq<usize>, b: Seq<usize>)
-    ensures nv(a + b) == nv(a) + nv(b),
-{
-    assert(nv(a + b) =~= nv(a) + nv(b));
-}
-
 // ------------------------------------------------------------------ locals of MIR terms
 
 pub fn x_idx_locals(ps: &Vec<ProjectionElem>, out: &mut Vec<usize>)

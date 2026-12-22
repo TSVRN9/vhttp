@@ -1,0 +1,15 @@
+diff --git a/crates/tls/src/rfc_scope.rs b/crates/tls/src/rfc_scope.rs
+index 6fad550..8f5835c 100644
+--- a/crates/tls/src/rfc_scope.rs
++++ b/crates/tls/src/rfc_scope.rs
+@@ -337,8 +337,8 @@ pub open spec fn rfc_sha1_scheme(s: u16) -> bool {
+ pub open spec fn rfc_server_chain_sendable(c: SpecCertChain, x: Seq<SpecExt>) -> bool {
+     &&& rfc_ch_sig_algs(x).contains(key_scheme(c.key))
+     &&& forall|k: int|
+-        0 <= k < c.chain_schemes.len() && rfc_sha1_scheme(#[trigger] c.chain_schemes[k])
+-            ==> rfc_ch_cert_sig_algs(x).contains(c.chain_schemes[k])
++        0 <= k < c.chain_schemes.len()
++            ==> rfc_ch_cert_sig_algs(x).contains(#[trigger] c.chain_schemes[k])
+ }
+ 
+ /// handshake_failure (§4.1.1) for the certificate only when none of the server's chains may be sent.

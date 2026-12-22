@@ -1623,7 +1623,7 @@ pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<Loaded, LoadErr>
             >(SpecLoad { chains: l.cfg@, listen: l.listen }) && l.cfg@ == config_of(
                 argv@.map_values(|v: Vec<u8>| v@),
                 files@.map_values(|v: Vec<u8>| v@),
-            )->Some_0.chains && l.cfg.wf(),
+            )->Some_0.chains && l.cfg.wf() && l.cfg@.len() == 1,
             Err(e) => allowed_load_err(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
         },
         r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
@@ -1681,7 +1681,7 @@ fn load_back(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: 
             >(SpecLoad { chains: l.cfg@, listen: l.listen }) && l.cfg@ == config_of(
                 argv@.map_values(|v: Vec<u8>| v@),
                 files@.map_values(|v: Vec<u8>| v@),
-            )->Some_0.chains && l.cfg.wf(),
+            )->Some_0.chains && l.cfg.wf() && l.cfg@.len() == 1,
             Err(e) => allowed_load_err(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
         },
         r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
@@ -1756,7 +1756,7 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
             >(SpecLoad { chains: l.cfg@, listen: l.listen }) && l.cfg@ == config_of(
                 argv@.map_values(|v: Vec<u8>| v@),
                 files@.map_values(|v: Vec<u8>| v@),
-            )->Some_0.chains && l.cfg.wf(),
+            )->Some_0.chains && l.cfg.wf() && l.cfg@.len() == 1,
             Err(e) => allowed_load_err(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
         },
         r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
@@ -1808,6 +1808,7 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
         Some(cfg) => {
             proof {
                 assert(cfg@ =~= seq![ccv]);
+                lemma_config_wf(sa, sf);
             }
             (Ok(Loaded { cfg, listen }), Ghost(work))
         },

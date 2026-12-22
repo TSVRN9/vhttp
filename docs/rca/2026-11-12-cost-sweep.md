@@ -176,3 +176,26 @@ in the frame and stays O(frame) in the call that completes it until 9b5's increm
 | N4 | huffman.rs:756 (now :881) to `cat-C15-stream-parse`; limits.rs:19 corrected (Task 13: the stale comment deleted, the doc comment under it states the decoded budget); h3_server.rs:649 open, `cat-C15-9b4`; static_table.rs:361 no change | static_table.rs:361 is a constant scan over 99 entries on the encode side, not an input path |
 | N5 | closed by 9b3 (8755ee5, 11faf1e) | `parse_frame_header` reads a prefix of at most 16 bytes: request.rs's `min(16, len)` lemma and uni.rs's control preamble; costs `c_fhdr() == 17` from `parse_frame_header_w` (3468ebf) |
 | N6 | open, `cat-C15-teardown` (9b4) | removing an entry frees its trailer lines in the removing call; charged as the `removed_fields` term of `on_stream_data`, `on_stream_reset` and `on_stop_sending` (85ffc05), excluded from the O(d + log n) bound; the API is 9b4's |
+
+## Status of the server rows S1-S9 (cl-shellcost, 2026-12-22)
+
+`crates/server` was deleted at the shell cutover, so none of §E's lines exists; each row is judged at the code that
+does its work now (`crates/shell`, and `quic::h3s_held` for the owed list). The cutover had removed every shift and every
+growth; the shell's own table work was still off the turn's budget, its O(1) only a comment. It is now ticked, with
+exact ensures (`== 1` per slot or ring operation), so a deleted tick or a second operation fails Verus. It fits the
+slack between a connection call's stated cost and its share (`units_g::costs::SHELL_OPS`, `lemma_q_le`): no share, no
+`Units` ensures and no `x_*` definition grew. One unit is one move of a table entry, whatever its fixed size.
+
+| row | status | evidence |
+|---|---|---|
+| S1 | closed | no owed list: the glue holds each request head in a search tree of at most `H3_MAX_PEER_STREAMS` entries (`h3s_held::held_first`, `held_remove`), each at most `c_held_op()` units, a removed head's drop included; one request is answered per unit (`RESP_PER_UNIT`) |
+| S2 | closed | `h3s_held::held_put`, at most `c_held_op()`; the tree's nodes never move, so nothing regrows |
+| S3 | closed by cl-shellcost | the table is `UnitsG.slots`, `MAX_CONNS` entries for life; a removal empties one entry (`take_slot`, `set_slot`, one unit each, exact) and pushes its number on the free ring (`IdRing::push`, one unit, exact); no other entry moves |
+| S4 | closed by cl-shellcost | an accept pops the free ring (`IdRing::pop`, one unit, exact) and fills one entry; the table is reserved whole at boot (`Vec::with_capacity(MAX_CONNS)`), so not even boot's pushes move it |
+| S5 | closed by cl-shellcost | a slot's addresses are a `[Option<Addr>; MAX_PATHS]`; the scan `path_for` ticks `ADDR_CMP` per path, at most `PATH_SCAN` = 80 |
+| S6 | closed | no outbox and no clone: `transmit_polls` sends each datagram through `Io::send` before it asks for the next, at most `MAX_POLLS` calls, its cost in its ensures (`x_q(MAX_DATAGRAM)` per call) |
+| S7 | no drain left; the drop is open, `cat-C15-semantic-cost` | the unit drops the event list a connection call returns; `QuicServerApi` bounds neither its length nor the frees, which no ghost cost counts anywhere yet |
+| S8 | no change | the loader runs at boot only, on the operator's files |
+| S9 | no change | one `Box<[u8; MAX_RECV]>` made at boot, moved by pointer each turn |
+
+§F's comment server/src/lib.rs:200 went with the crate.

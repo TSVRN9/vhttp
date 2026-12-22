@@ -1918,8 +1918,13 @@ pub fn serialize_server_params_c(p: &TransportParams, out: &mut CapVec<u8>, Trac
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + spec_server_tp_bytes(p@),
+        // What is written parses back to `p`.
+        rfc_transport_params(spec_server_tp_bytes(p@), false) == Ok::<SpecTp, u64>(p@),
         old(bud).n() - final(bud).n() <= x_tp_ser(),
 {
+    proof {
+        theorem_server_tp_roundtrip(p@);
+    }
     let ghost s = p@;
     let ghost ei = spec_tp_entry(TP_INITIAL_SOURCE_CONNECTION_ID, s.initial_source_connection_id.unwrap());
     let ghost ek = spec_tp_entry(TP_STATELESS_RESET_TOKEN, s.stateless_reset_token.unwrap());

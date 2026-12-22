@@ -19,9 +19,9 @@ use quic::route::MAX_CONNS;
 #[cfg(verus_keep_ghost)]
 use super::tail_view::*;
 #[cfg(verus_keep_ghost)]
-use crate::wake::{lemma_retire_later, lemma_shell_woken, woken};
+use crate::wake::{lemma_retire_later, lemma_shell_woken, ready, woken};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::conn_api::next_timeout_ok;
+use quictls::api_spec::qs_kp::qs_next_timeout_kp;
 #[cfg(verus_keep_ghost)]
 use crate::handler::{c_resp, resp_size, RESP_MAX};
 use crate::handler::{Handler, StaticHandler};
@@ -50,6 +50,11 @@ use quic::api::route::route_step_apply;
 use quictls::api_spec::qs_step::respond_step;
 #[cfg(verus_keep_ghost)]
 use quictls::api::qs_poll_cids_step;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::unfold::{
+    lemma_unfold_v_hs_dl_spec, lemma_unfold_v_hs_term, lemma_unfold_v_live, lemma_unfold_v_phase_spec,
+    lemma_unfold_v_timers_cover,
+};
 
 verus! {
 
@@ -147,6 +152,26 @@ pub fn apply_all<R: RouteApi>(
     }
 }
 
+/// `send_response` with a request due (no earlier output waiting) is not refused `Busy`.
+proof fn lemma_due_not_busy(
+    a: SpecQuicServer,
+    id: u64,
+    resp: h3::message::SpecResponse,
+    fin: bool,
+    b: SpecQuicServer,
+    ev: Seq<quic::h3s_event::AppEvent>,
+    r: Result<(), quic::h3_server_api::SendError>,
+)
+    requires
+        respond_step(a, id, resp, fin, b, ev, r),
+        quic::h3_server_api::h3s_req_due(a.h3s),
+    ensures
+        r != Err::<(), quic::h3_server_api::SendError>(quic::h3_server_api::SendError::Busy),
+{
+    reveal(respond_step);
+    reveal(quic::api_spec::h3s_compose::h3s_step_send_response);
+}
+
 /// A field section's size is never negative.
 proof fn lemma_fields_nonneg(f: Seq<(Seq<u8>, Seq<u8>)>)
     ensures
@@ -186,7 +211,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         S::qs_paths(final(q).view()).subset_of(S::qs_paths(old(q).view())),
         tail_post::<S>(old(route).view(), c, final(q).view(), final(route).view()),
         // the timers `on_timeout` left later stay so.
-        forall|t: u64| t < u64::MAX && #[trigger] woken(old(q).view(), t) ==> final(q).view().v_conn_spec().v_timers_later(t),
+        forall|t: u64| t < u64::MAX && #[trigger] woken(old(q).view(), t) ==> ready(final(q).view(), t),
         old(b).n() - final(b).n() <= x_tail(),
 {
     let ghost b0 = b.n();
@@ -231,7 +256,8 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     }
     // C34 (ruling COORD-R6): the glue holds every request head until it is answered; one per unit (`RESP_PER_UNIT`),
     // and while more are due the slot stays on the backlog ring (`has_backlog`), so the next backlog unit answers the
-    // next one (quiche's `poll`, h3's `accept`: the application takes requests one at a time).
+    // next one (quiche's `poll`, h3's `accept`: the application takes requests one at a time). `next_request` gives the
+    // least held stream ID, and none while earlier output waits for send room (`shell_answered`).
     let req = q.next_request(Tracked(b));
     let ghost b2 = b.n();
     match req {
@@ -247,6 +273,8 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
             proof {
                 assert(respond_step(a, stream_id, resp@, true, q.view(), ev2@, res));
                 lemma_shell_woken(a, q.view());
+                lemma_due_not_busy(a, stream_id, resp@, true, q.view(), ev2@, res);
+                assert(shell_answered(a, q.view()));
                 assert(shell_sent(a, q.view()));
                 lemma_sent_routes::<S>(a, q.view());
                 lemma_tail_post_sent::<S>(t0, c, a, q.view(), route.view());
@@ -311,6 +339,22 @@ pub proof fn lemma_sent_routes<'a, S: QsNeeds<'a>>(a: SpecQuicServer, z: SpecQui
 
 verus! {
 
+/// `next_timeout` is no later than the deadline of an unfinished handshake (`v_timers_cover`).
+proof fn lemma_hs_term(c: quic::api_spec::conn_view::SpecConn, r: Option<u64>)
+    requires
+        c.v_timers_cover(r),
+        c.v_phase_spec() is Open,
+        !c.v_live(PacketKind::OneRtt),
+    ensures
+        r matches Some(t) && t <= c.v_hs_dl_spec(),
+{
+    lemma_unfold_v_timers_cover(c, r);
+    lemma_unfold_v_hs_term(c);
+    lemma_unfold_v_hs_dl_spec(c);
+    lemma_unfold_v_phase_spec(c);
+    lemma_unfold_v_live(c, PacketKind::OneRtt);
+}
+
 /// After the shell's calls on slot `c`: the handshake flag and count (T6, N2), the timer from the connection's next
 /// timeout, and the slot queued on the backlog ring while it has backlog or is Closed (teardown's hook, `units_inv`).
 pub fn settle<'a, S: QsNeeds<'a>>(
@@ -342,11 +386,14 @@ pub fn settle<'a, S: QsNeeds<'a>>(
         forall|s: u32|
             s != c && #[trigger] old(timers).view().contains_key(s) ==> final(timers).view()[s] == old(timers).view()[s],
         // the slot's timer is its connection's next timeout.
-        next_timeout_ok(final(g).q.view().v_conn_spec(), idx_of(final(timers).view(), c)),
+        qs_next_timeout_kp(final(g).q.view(), idx_of(final(timers).view(), c)),
         final(backlog).wf(),
         final(backlog).cap() == old(backlog).cap(),
         final(backlog).items() == old(backlog).items() || final(backlog).items() == old(backlog).items().push(c),
         final(g).q.view().v_conn_spec().v_phase_spec() is Closed ==> final(backlog).items().contains(c),
+        // the timer set by the handshake's deadline
+        quictls::api::hs_open(final(g).q.view()) ==> final(timers).view().contains_key(c)
+            && final(timers).view()[c] <= final(g).q.view().v_conn_spec().v_hs_dl_spec(),
         old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm(),
 {
     proof {
@@ -363,14 +410,20 @@ pub fn settle<'a, S: QsNeeds<'a>>(
     if g.hshake {
         *hs = *hs + 1;
     }
-    match g.q.next_timeout(Tracked(b)) {
+    let nt = g.q.next_timeout(Tracked(b));
+    proof {
+        if quictls::api::hs_open(g.q.view()) {
+            lemma_hs_term(g.q.view().v_conn_spec(), nt);
+        }
+    }
+    match nt {
         Some(t) => timers.set(c, t, Tracked(b)),
         None => timers.remove(c, Tracked(b)),
     }
     let closed = g.q.is_closed(Tracked(b));
     let held = g.q.has_backlog(Tracked(b));
     if closed || held {
-        backlog.push(c);
+        backlog.push(c, Tracked(b));
         proof {
             if !backlog.items().contains(c) {
                 assert(backlog.items().last() == c);

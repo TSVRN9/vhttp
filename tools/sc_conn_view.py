@@ -31,7 +31,7 @@ DOMAIN = {
     'now': 'now',  # top-level
     'hs_path': 'hs', 'ids': 'hs', 'local_tp': 'hs', 'peer_tp': 'hs', 'hs_done': 'hs',
     'paths': 'paths', 'chal_used': 'paths', 'spin': 'paths',
-    'lc': 'lc', 'idle': 'lc',
+    'lc': 'lc', 'idle': 'lc', 'hs_dl': 'hs',
     'recv_i': 'spaces', 'recv_h': 'spaces', 'recv_1': 'spaces',
     'sent_i': 'spaces', 'sent_h': 'spaces', 'sent_1': 'spaces',
     'live_i': 'live', 'live_h': 'live', 'complete': 'live',

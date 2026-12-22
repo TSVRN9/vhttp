@@ -201,60 +201,6 @@ pub proof fn lemma_hdr_done(q: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, t: Se
     assert(t.skip(0) =~= t);
 }
 
-/// `split2` moves past `c` when the state's stream on `c` followed by anything is the new state's on the rest.
-pub proof fn lemma_split_step(
-    all: Seq<u8>,
-    acc: Seq<SpecReqEvent>,
-    m: SMode,
-    q: Seq<u8>,
-    ph: Phase,
-    tok: Seq<u8>,
-    c: Seq<u8>,
-    acc1: Seq<SpecReqEvent>,
-    m1: SMode,
-    q1: Seq<u8>,
-    ph1: Phase,
-    tok1: Seq<u8>,
-)
-    requires
-        split2(all, acc, m, q, ph, tok),
-        forall|t: Seq<u8>, f: bool| #[trigger]
-            rest2(m, q, ph, acc, tok + (c + t), f) == rest2(m1, q1, ph1, acc1, tok1 + t, f),
-    ensures
-        split2(all + c, acc1, m1, q1, ph1, tok1),
-{
-    assert forall|t: Seq<u8>, f: bool| #[trigger]
-        rfc_request_stream((all + c) + t, f) == rest2(m1, q1, ph1, acc1, tok1 + t, f) by {
-        assert(all + (c + t) =~= (all + c) + t);
-        assert(rfc_request_stream(all + (c + t), f) == rest2(m, q, ph, acc, tok + (c + t), f));
-        assert(rest2(m, q, ph, acc, tok + (c + t), f) == rest2(m1, q1, ph1, acc1, tok1 + t, f));
-    }
-}
-
-/// `split2` with an error decided on `c`: every continuation reports it.
-pub proof fn lemma_split_err(
-    all: Seq<u8>,
-    acc: Seq<SpecReqEvent>,
-    m: SMode,
-    q: Seq<u8>,
-    ph: Phase,
-    tok: Seq<u8>,
-    c: Seq<u8>,
-    acc1: Seq<SpecReqEvent>,
-    e: ReqError,
-)
-    requires
-        split2(all, acc, m, q, ph, tok),
-        forall|t: Seq<u8>, f: bool| #[trigger] rest2(m, q, ph, acc, tok + (c + t), f) == (acc1, Some(e)),
-    ensures
-        forall|t: Seq<u8>, f: bool| #[trigger] rfc_request_stream((all + c) + t, f) == (acc1, Some(e)),
-{
-    assert forall|t: Seq<u8>, f: bool| #[trigger] rfc_request_stream((all + c) + t, f) == (acc1, Some(e)) by {
-        assert(all + (c + t) =~= (all + c) + t);
-        assert(rest2(m, q, ph, acc, tok + (c + t), f) == (acc1, Some(e)));
-    }
-}
-
 
 // =============================================================================
 // Acceptance clauses (rule 5): each is the error the RFC 9114 transcription reports (§4.1 frame sequence, §4.1.2

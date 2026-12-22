@@ -612,7 +612,7 @@ fn stream(id: u64, off: u64, d: &[u8], fin: bool) -> Frame {
 }
 
 fn check_response(w: &[u8]) {
-    let FrameHeader::Complete { ty: 1, len, hdr_len } = parse_frame_header(w) else { panic!("no HEADERS") };
+    let FrameHeader::Complete { ty: 1, len, hdr_len } = parse_frame_header(w).0 else { panic!("no HEADERS") };
     let end = hdr_len + len as usize;
     let fields = decode_field_section(&w[hdr_len..end]).0.unwrap();
     assert_eq!(fields.len(), 2);

@@ -291,7 +291,7 @@ proof fn lemma_jeqf(s: Seq<(Vec<u8>, Json)>, t: Seq<(Vec<u8>, Json)>)
 }
 
 /// `jeq` objects: the same size, keys and `jeq` fields.
-proof fn lemma_obj(a: Json, b: Json)
+pub proof fn lemma_obj(a: Json, b: Json)
     requires jeq(a, b), a is Obj,
     ensures b is Obj, members(a).len() == members(b).len(),
         forall|i: int| 0 <= i < members(a).len() ==> #[trigger] key(a, i) == key(b, i) && jeq(fld(a, i), fld(b, i)),
@@ -300,7 +300,7 @@ proof fn lemma_obj(a: Json, b: Json)
 }
 
 /// `jeq` arrays: the same length and `jeq` items.
-proof fn lemma_arr(a: Json, b: Json)
+pub proof fn lemma_arr(a: Json, b: Json)
     requires jeq(a, b), a is Arr,
     ensures b is Arr, items(a).len() == items(b).len(), forall|i: int| 0 <= i < items(a).len() ==> jeq(#[trigger] items(a)[i], items(b)[i]),
 {
@@ -308,7 +308,7 @@ proof fn lemma_arr(a: Json, b: Json)
 }
 
 /// `jeq` enum encodings: the same tag, unit-ness and (for a payload) `jeq` payloads.
-proof fn lemma_enum(a: Json, b: Json)
+pub proof fn lemma_enum(a: Json, b: Json)
     requires jeq(a, b), is_enum(a),
     ensures is_enum(b), tag(a) == tag(b), unit(a) == unit(b), !unit(a) ==> jeq(fld(a, 0), fld(b, 0)),
 {
