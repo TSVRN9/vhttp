@@ -197,6 +197,24 @@ pub trait KeyPhaseApi: Sized {
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
+    /// The failed-authentication count (saturating), for the receive walk's RFC 9001 §6.6 stop across all keys
+    /// (`rx_over`; ruling P4D-PIPE-R1).
+    fn failed(&self) -> (r: u64)
+        requires
+            self.wf(),
+        ensures
+            r == crate::key_phase::sat_u64(self.view().failed),
+    ;
+
+    /// The packets protected with the current keys, for the seal's RFC 9001 §6.6 check of a whole datagram
+    /// (`rfc_protect_datagram_kp`'s `k.sent + count_1rtt(..) < conf_limit()`; ruling P4D-PIPE2-R1).
+    fn sent(&self) -> (r: u64)
+        requires
+            self.wf(),
+        ensures
+            r as nat == self.view().sent,
+    ;
+
     /// The key state's deadline, for `next_timeout`.
         fn deadline(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>)
         requires
@@ -225,7 +243,6 @@ pub open spec fn opt_kp_wf(k: Option<KeyPhase>) -> bool {
 pub trait ConnKpApi: crate::api::conn::ConnApi {
     /// The 1-RTT space's largest acknowledged packet number (RFC 9001 §6.1's "received an acknowledgment for a packet
     /// that was sent protected with keys from the current key phase").
-    // SC-STUB: bind-4d
     fn largest_acked_1rtt(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>)
         requires
             self.wf(),
@@ -236,7 +253,6 @@ pub trait ConnKpApi: crate::api::conn::ConnApi {
     ;
 
     /// The PTO period (§6.5's three PTO for the previous keys).
-    // SC-STUB: bind-4d
     fn pto(&self, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
         requires
             self.wf(),

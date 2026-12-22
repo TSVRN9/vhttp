@@ -319,4 +319,21 @@ impl ConnApi for Connection {
     }
 }
 
+/// P4D-PIPE: the key phase's reads (`ConnKpApi`); here because `ConnApi::view` is closed in this module.
+impl crate::api::p4d::ConnKpApi for Connection {
+    fn largest_acked_1rtt(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {
+        proof {
+            lemma_bridge_sent();
+        }
+        self.rs.largest_acked_core(PacketKind::OneRtt)
+    }
+
+    fn pto(&self, Tracked(b): Tracked<&mut Budget>) -> (r: u64) {
+        proof {
+            lemma_bridge_pto_spec();
+        }
+        Connection::pto(self)
+    }
+}
+
 } // verus!

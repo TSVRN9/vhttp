@@ -213,7 +213,7 @@ pub fn protect_c(p: &OutPacket, k: &PacketKeys, out: &mut CapVec<u8>, Tracked(bu
 }
 
 /// Pass 1 of `protect_datagram_b` (twin of `scan`), a unit per packet.
-fn scan_b(d: &OutDatagram, keys: &[Option<KeyPair>; 3], Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, bool))
+pub(crate) fn scan_b(d: &OutDatagram, keys: &[Option<KeyPair>; 3], Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, bool))
     requires
         old(bud).n() >= d@.packets.len(),
     ensures
@@ -313,7 +313,7 @@ pub fn protect_datagram_w(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mu
 }
 
 /// One step of `protect_kept_c`'s loop: the prefix through packet `i` and its length.
-proof fn lemma_kept_step(ps: Seq<SpecOutPacket>, kd: Seq<Option<SpecKeyPair>>, i: int)
+pub(crate) proof fn lemma_kept_step(ps: Seq<SpecOutPacket>, kd: Seq<Option<SpecKeyPair>>, i: int)
     requires
         0 <= i < ps.len(),
         forall|j: int| 0 <= j < ps.len() ==> protect_ok(#[trigger] ps[j]),
