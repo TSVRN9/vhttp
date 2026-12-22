@@ -108,10 +108,7 @@ t=300
 cg=3000
 
 front $t check "$CT_OUT/fixtures/mir-ct_fixtures.json" "$CT_OUT/fixtures/report-ct_fixtures.txt" "$fx/manifest.txt"
-got=$CT_OUT/fixtures/verdicts.txt
-verdicts "$CT_OUT/fixtures/report-ct_fixtures.txt" > "$got"
-no_missing "$fx/manifest.txt" "$got"
-diff -u "$fx/expected.txt" "$got" || fail "fixtures: verdicts differ from expected.txt"
+fixture_stage fixtures "$fx/manifest.txt" "$CT_OUT/fixtures/report-ct_fixtures.txt" "$fx/expected.txt" "$CT_OUT/fixtures/verdicts.txt"
 n=$(wc -l < "$fx/expected.txt" | tr -d ' ')
 echo "ct-check: fixtures $n/$n"
 
@@ -266,10 +263,7 @@ hang $cg "$front_bin" claim "$root" "$CT_OUT" || fail "the shipped build's claim
 # The fixtures' step bounds.
 r=$CT_OUT/fixtures/cost-ct_fixtures.txt
 front $t cost "$CT_OUT/fixtures/mir-ct_fixtures.json" "$r" "$fx/manifest.txt" "$fx/cost-manifest.txt"
-cost_no_missing "$fx/cost-manifest.txt" "$r"
-got=$CT_OUT/fixtures/cost-verdicts.txt
-cost_verdicts "$r" > "$got"
-diff -u "$fx/expected-cost.txt" "$got" || fail "cost fixtures: verdicts differ from expected-cost.txt"
+cost_stage "cost fixtures" "$fx/cost-manifest.txt" "$r" "$fx/expected-cost.txt" "$CT_OUT/fixtures/cost-verdicts.txt"
 n=$(wc -l < "$fx/expected-cost.txt" | tr -d ' ')
 echo "ct-check: cost fixtures $n/$n"
 
@@ -288,10 +282,7 @@ diff -u "$fx/expected-cost-rel.txt" "$got" || fail "costrel fixtures: lines diff
 n=$(wc -l < "$fx/expected-cost-rel.txt" | tr -d ' ')
 r=$CT_OUT/rel/report-ct_rel.txt
 front $t check "$CT_OUT/rel/mir-ct_rel.json" "$r" "$rx/manifest-ct.txt"
-got=$CT_OUT/rel/verdicts.txt
-verdicts "$r" > "$got"
-no_missing "$rx/manifest-ct.txt" "$got"
-diff -u "$fx/expected-rel-ct.txt" "$got" || fail "rel CT fixture: verdicts differ from expected-rel-ct.txt"
+fixture_stage "rel CT fixture" "$rx/manifest-ct.txt" "$r" "$fx/expected-rel-ct.txt" "$CT_OUT/rel/verdicts.txt"
 echo "ct-check: costrel fixtures $n/$n, rel CT fixture $(wc -l < "$fx/expected-rel-ct.txt" | tr -d ' ')"
 # The wrong-marker fixtures (review R2, R3), each a byteq stub in its own workspace: rel-bad's `budget::tick` has
 # another signature (refused), rel-nested's `::budget::tick` is nested in a fn (no marker). Each whole report against
@@ -369,12 +360,7 @@ got=$CT_OUT/semconf/selftest-semconf.txt
 # activation, is a `fail`); the whole run takes well under a second (a 60 s CPU hang guard), and its steps
 # are budgeted.
 front 60 "selftest=$sc/vectors.txt" "$CT_OUT/semconf/mir-semconf.json" "$got" "$sc/manifest.txt"
-grep_hits -v '^pass ' "$got" >&2 && fail "semconf: vectors failed (above)"
-budget semconf "$ct/step-budget.txt" "$got"
-v=$(grep -c '^semconf::' "$sc/vectors.txt")
-p=$(grep -c '^pass ' "$got" || true)
-[ "$p" -eq "$v" ] || fail "semconf: $p of $v vectors passed"
-echo "ct-check: semconf $p/$v"
+semconf_stage "$sc/vectors.txt" "$ct/step-budget.txt" "$got"
 
 # The evaluator's and the selftest's own tests (tiny.json fixtures; not part of verify.sh's proofs),
 # then eval_probe over the crypto dump: sha256 and p256_public_key on mir_eval must take the step
