@@ -213,6 +213,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "db-txn"
+version = "0.1.0"
+dependencies = [
+ "dbspec",
+ "vstd",
+]
+
+[[package]]
 name = "dbos"
 version = "0.1.0"
 dependencies = [
