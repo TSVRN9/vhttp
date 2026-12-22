@@ -554,3 +554,19 @@ pub fn t_format() -> u64 {
     let t = std::format!("{:>6}|{:<4}|{:#x}|{:08b}|{}|{:?}", id(42), "ab", 255, 5, 'c', Some(Dir::E));
     s.bytes().chain(t.bytes()).fold(29, |h, b| mix(h, b as u64))
 }
+
+/// An integer read from the bytes of a pointer: its address (`EEnv::num`).
+pub fn p_int_of_ptr() -> u64 {
+    let x = id(7u64);
+    let p = id(&x as *const u64);
+    let a = unsafe { *(core::ptr::addr_of!(p) as *const usize) };
+    (a == p.addr()) as u64
+}
+
+/// The two halves of two pointers, read as one.
+pub fn p_half_ptrs() -> u64 {
+    let (x, y) = (id([1u64, 2]), id(3u64));
+    let ps = id([x.as_ptr(), &y as *const u64]);
+    let q = unsafe { core::ptr::read_unaligned((core::ptr::addr_of!(ps) as *const u8).add(id(4)) as *const *const u64) };
+    (q.addr() == (ps[0].addr() >> 32 | ps[1].addr() << 32)) as u64
+}

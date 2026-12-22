@@ -7,7 +7,7 @@ use std::vec::Vec;
 use core::mem::{transmute, MaybeUninit};
 use core::ptr::addr_of;
 
-/// The programs, the kind of undefined behaviour, and in which mode it is that: in each, only under `strict`, or only under `whole`.
+/// The programs, the kind of undefined behaviour, and in which mode it is that: in each, or only under `strict`.
 pub const BAD: &[(&str, &str, &str)] = &[
     ("b_use_after_free", "Pointer", "ub"),
     ("b_dangling_stack", "Pointer", "ub"),
@@ -49,8 +49,6 @@ pub const BAD: &[(&str, &str, &str)] = &[
     ("b_follow_short", "Pointer", "strict"),
     ("b_dead_mut_arg", "Inactive", "strict"),
     ("b_short_mut_arg", "Pointer", "strict"),
-    ("b_int_of_ptr", "Invalid", "whole"),
-    ("b_half_ptrs", "Invalid", "whole"),
 ];
 
 pub fn b_use_after_free() -> u64 {
@@ -292,20 +290,4 @@ pub fn b_short_mut_arg() -> u64 {
     let mut x = id(5u32);
     let r: &mut [u32; 2] = unsafe { transmute(&raw mut x) };
     unused(r)
-}
-
-/// Defined in Rust, as the address; not under `EEnv::whole`.
-pub fn b_int_of_ptr() -> u64 {
-    let x = id(7u64);
-    let p = id(&x as *const u64);
-    let a = unsafe { *(addr_of!(p) as *const usize) };
-    (a == p.addr()) as u64
-}
-
-/// The two halves of two pointers, read as one.
-pub fn b_half_ptrs() -> u64 {
-    let (x, y) = (id([1u64, 2]), id(3u64));
-    let ps = id([x.as_ptr(), &y as *const u64]);
-    let q = unsafe { core::ptr::read_unaligned((addr_of!(ps) as *const u8).add(id(4)) as *const *const u64) };
-    (q.addr() != 0) as u64
 }

@@ -84,7 +84,7 @@ pub open spec fn int_arg<A: Num>(m: MirCrate, i: nat, a: A) -> Seq<EV> { seq![EV
 pub open spec fn at0(m: MirCrate, e: EEnv) -> At { At { mem: glob_mem(m, e), io: seq![] } }
 
 proof fn lemma_mem0(m: MirCrate, e: EEnv)
-    requires glob_ok(m, e),
+    requires glob_ok(m, e), e.num is None,
     ensures mem_ok(m, e, glob_mem(m, e)), spread(glob_mem(m, e)),
 {
     let g = glob_mem(m, e);
@@ -118,7 +118,7 @@ pub proof fn lemma_arg<A: Num>(m: MirCrate, k: Both, i: nat, e: EEnv, a: A, slot
 pub proof fn thm_int1<A: Num, R: Num, F: FnOnce(A) -> R>(m: MirCrate, pol: CallPolicy, k: Both, i: nat, f: F, e: EEnv, a: A, slot: Val, fuel: nat, x: u128)
     requires
         meets(m, i, f, true), both(m, pol, k, i), int1::<A, R>(m, i), call_requires(f, (a,)),
-        e.strict && gives(e) && glob_ok(m, e) && globs_read(m, e) && ample(m, e, i, int_arg(m, i, a), at0(m, e)),
+        e.strict && e.num is None && gives(e) && glob_ok(m, e) && globs_read(m, e) && ample(m, e, i, int_arg(m, i, a), at0(m, e)),
         mir_run(m, pol, i, mir_entry(m, i, seq![Val::Int(a.num())], seq![slot]), fuel) matches Out::Done(fr, _, _) && fr.slots.len() == 1 && fr.locals.len() > 0 && fr.locals[0] == Val::Int(x),
     ensures exists|r: R| #[trigger] call_ensures(f, (a,), r) && r.num() == x,
 {

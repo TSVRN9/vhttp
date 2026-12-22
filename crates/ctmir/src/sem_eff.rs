@@ -237,9 +237,10 @@ pub type Place3 = spec_fn(Seq<BShape>, nat, nat) -> Option<nat>;
 /// `compare_bytes` returns, as 32 bits, of which the language fixes only the sign (`cmp_res`).
 /// `strict` adds the checks `Uk::Alias` and `Uk::Inactive`, and one of `Uk::Pointer`: it only turns outcomes into undefined ones
 /// (`sem_eff_agree`), and `eff_run`'s claims are about runs without it.
-/// `whole` makes a typed read from memory undefined that strips a byte of its provenance (`sem_eff_ev::stripped`): an integer read from the bytes of a pointer, or a
-/// pointer from the bytes of two. Rust defines it, as the address. LLVM does not keep to that, and in the executable the address is another one, so `x86::whole` makes
-/// its claim with this flag.
+/// `num`: what the bytes of a pointer are as numbers. A typed read may strip bytes of their provenance (`sem_eff_ev::stripped`): an integer read from the
+/// bytes of a pointer, or a pointer from the bytes of two. `None`: it gives the bytes of the address, as Rust has it. `Some(f)`: it gives `f(mem, p)`, byte
+/// for byte, for the read at `p` in the memory `mem`. In the executable the address is another number, so `x86::whole` leaves this to the placement,
+/// as it does the addresses.
 pub struct EEnv {
     pub io: spec_fn(Io, IoCall) -> IoRet,
     pub map: spec_fn(Seq<(nat, nat)>, nat) -> nat,
@@ -249,7 +250,7 @@ pub struct EEnv {
     pub func: spec_fn(InstanceDef) -> nat,
     pub cmp: spec_fn(Seq<u8>, Seq<u8>) -> nat,
     pub strict: bool,
-    pub whole: bool,
+    pub num: Option<spec_fn(Mem, PV) -> Seq<u8>>,
 }
 
 // ------------------------------------------------------------------ configurations

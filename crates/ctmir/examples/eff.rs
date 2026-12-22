@@ -1,8 +1,8 @@
 //! `eff DUMP LIST`: every program of `LIST` run through the verified twin of `sem_eff` on its MIR in `DUMP`, for
 //! `scripts/eff-check.sh`. A line of `LIST` is `ok FN DIGEST` (the value, in each mode), `ub FN KIND` (the kind of
-//! undefined behaviour, in each mode), `strict FN KIND` or `whole FN KIND` (that kind in this mode, a value in the others) or
+//! undefined behaviour, in each mode), `strict FN KIND` (that kind under `strict`, a value in the others) or
 //! `gap FN unsup` or `gap FN KIND` (what the semantics gives a program with a value, in each mode). The modes are the flags of `EEnv`: `plain`, `strict`,
-//! `whole`. Exits 1 unless all agree. `eff DUMP FN MODE` runs one and says where it stopped.
+//! `num`. Exits 1 unless all agree. `eff DUMP FN MODE` runs one and says where it stopped.
 use ctmir::json::parse;
 use ctmir::mir::*;
 use ctmir::schema::decode;
@@ -29,10 +29,10 @@ fn globs(m: &MirCrate) -> Vec<u64> {
     }).collect()
 }
 
-const MODES: [&str; 3] = ["plain", "strict", "whole"];
+const MODES: [&str; 3] = ["plain", "strict", "num"];
 
 fn env(m: &MirCrate, mode: &str) -> XEnv {
-    XEnv { globs: globs(m), base: 0x7000_0000_0000, lim: 1 << 32, script: Vec::<XRet>::new(), strict: mode == "strict", whole: mode == "whole" }
+    XEnv { globs: globs(m), base: 0x7000_0000_0000, lim: 1 << 32, script: Vec::<XRet>::new(), strict: mode == "strict", num: mode == "num" }
 }
 
 fn uk(k: &Uk) -> &'static str {
@@ -89,7 +89,7 @@ fn main() {
         let w: Vec<&str> = l.split(' ').collect();
         let want = match w[..] {
             ["ok", _, v] => v.to_string(),
-            ["ub" | "strict" | "whole" | "gap", _, k] if k != "unsup" => format!("ub {k}"),
+            ["ub" | "strict" | "gap", _, k] if k != "unsup" => format!("ub {k}"),
             ["gap", _, "unsup"] => "unsup".to_string(),
             _ => panic!("{l}"),
         };
