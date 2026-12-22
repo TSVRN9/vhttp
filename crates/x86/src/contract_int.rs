@@ -21,7 +21,7 @@ use vstd::prelude::*;
 verus! {
 
 /// The machine returns after `n` steps, making no system call, and `rax` is a result `f` may give on `a`.
-pub open spec fn rax_ok<A: Num, R: Num, F: FnOnce(A) -> R>(w: World, f: F, env: Env, lay: Layout, s: MState, a: A, n: nat) -> bool {
+pub open spec fn rax_ok<A: Num, R: Num, F>(w: World, f: F, env: Env, lay: Layout, s: MState, a: A, n: nat) -> bool where F: FnOnce(A) -> R {
     let o = run_at(w, env, lay, s, n);
     o.calls.len() == 0 && (o.end matches End::Returned(s2) && exists|r: R| #[trigger] call_ensures(f, (a,), r) && r.num() == s2.gpr[0] as u128)
 }
@@ -69,7 +69,7 @@ proof fn lemma_rax<R: Num>(w: World, i: nat, lay: Layout, fr: ctcore::sem::Frame
 }
 
 /// `rax_ok` of every call that `f` allows and that MIR completes.
-pub open spec fn word_kept<A: Num, R: Num, F: FnOnce(A) -> R>(w: World, r: Row, f: F) -> bool {
+pub open spec fn word_kept<A: Num, R: Num, F>(w: World, r: Row, f: F) -> bool where F: FnOnce(A) -> R {
     forall|env: Env, lay: Layout, s: MState, a: A, slot: Val, fuel: nat|
         #[trigger] entry(w, r, env, lay, seq![Val::Int(a.num())], seq![slot], s) && call_requires(f, (a,))
             && #[trigger] mir_run(w.m, w.cp, r.inst as nat, mir_entry(w.m, r.inst as nat, seq![Val::Int(a.num())], seq![slot]), fuel) is Done

@@ -17,6 +17,9 @@ of `x86::eff`. `sem` and its theorems are unchanged.
 | `sem_eff_ok.rs` | the subset: which bodies have a meaning for every construct (`fn_ok`, `closed`) | no |
 | `sem_eff_okp.rs`, `sem_eff_okr.rs`, `sem_eff_oks.rs` | proof that no run of a closed set ends in `Unsup` (`thm_prog_ok`) | no |
 | `sem_eff_okx.rs` | the checker of the subset, with reasons, verified against `sem_eff_ok` | no |
+| `sem_eff_room.rs`, `sem_eff_noenv.rs`, `sem_eff_keep.rs` | proof that a run without recursion never lacks an address (`thm_room`) | no |
+| `sem_eff_ready.rs`, `sem_eff_plain.rs`, `sem_eff_lay.rs` | the check of a function that a contract is carried through (`source.md` §2) | no |
+| `sem_eff_search.rs` | the search for the checkers' witness, plain Rust | no |
 | `sem_eff_x*.rs` | the executable twin, proved equal to the semantics where it answers | no |
 
 ## 1. Choices
