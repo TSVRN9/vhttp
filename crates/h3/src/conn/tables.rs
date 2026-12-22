@@ -379,11 +379,11 @@ pub(super) open spec fn tables_ok(
     &&& counts_ok(reqs, unis)
 }
 
-/// Ruling G1: at most `H3_MAX_PEER_STREAMS` streams of each type are tracked (the transport's stream credit; the
+/// Ruling G1: at most `H3_MAX_PEER_STREAMS` request and `H3_MAX_PEER_UNI` uni streams are tracked (the transport's stream credit; the
 /// entry points require it of a stream the connection does not track yet).
 pub(super) open spec fn counts_ok(reqs: Tree<Box<ReqEntry>>, unis: Tree<Box<UniEntry>>) -> bool {
     &&& seq(reqs).len() <= H3_MAX_PEER_STREAMS
-    &&& seq(unis).len() <= H3_MAX_PEER_STREAMS
+    &&& seq(unis).len() <= H3_MAX_PEER_UNI
 }
 
 /// `tables_ok`'s parts.

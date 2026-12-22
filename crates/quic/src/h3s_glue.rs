@@ -226,6 +226,20 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         lemma_h3s_mem_parts();
         lemma_held_max(self.held);
     }
+
+    pub proof fn lemma_mem_early(&self)
+        requires
+            self.wf(),
+            !self.view().conn.v_peer_tp_known_spec(),
+        ensures
+            self.mem_len() + crate::streams::STREAMS_MEM_CAP <= mem_h3s(),
+    {
+        self.lemma_wf();
+        self.conn.lemma_mem_early();
+        self.h3.lemma_wf();
+        lemma_h3s_mem_parts();
+        lemma_held_max(self.held);
+    }
 }
 
 /// C34: a held-head operation and two connection getters fit one glue call.

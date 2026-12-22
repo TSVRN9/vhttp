@@ -252,11 +252,12 @@ impl Connection {
             c1.ctx_h.reset_spec() == c0.ctx_h.reset_spec() && c1.ctx_h.fin_written_spec() == c0.ctx_h.fin_written_spec(),
             c1.dead matches Some(d) ==> d.wf(),
             c1.dead is Some ==> c0.dead is Some,
+            Connection::dead_kept(c0, c1),
         ensures
             c1.wf(),
             c1.settled(),
     {
-        reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts);
+        reveal(parts::wf_ev); reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts);
         lemma_ctx_both(c0);
         lemma_ctx_both(c1);
         assert(c0.wf_pieces());
@@ -1378,7 +1379,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_ev); reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost c0 = *self;
         proof {
             self.dead->0.lemma_measure();
@@ -1414,7 +1415,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_ev); reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             assert(C_DSTEP == c_dstep()) by (compute_only);
             assert(crate::avl::c_pop() * 127 + 2 + c_dstep() <= B_PUMP);

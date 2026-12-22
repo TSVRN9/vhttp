@@ -136,6 +136,7 @@ impl TpParser {
         &&& !self.dup ==> self.ids@ == self.unk@
         &&& self.ids@.len() <= self.unk@.len()
         &&& self.n@ <= 0xffff
+        &&& tp_cids_ok(self.t@)
         &&& 2 * self.unk@.len() + (if self.ph == 0 { 0int } else { 1 }) + self.rem <= self.n@
     }
 
@@ -145,9 +146,12 @@ impl TpParser {
         &&& tp_same(self.st(), tp_run(tp_init(self.n@), self.fed@, true))
     }
 
-    /// The bytes held in proportion to the value: the unknown IDs. The rest is the struct and three CIDs, a constant.
+    /// The heap bytes held, a term per field that owns any (no `..`): the unknown IDs and the parameters read so far.
     pub closed spec fn mem_len(&self) -> nat {
-        self.ids.mem_len()
+        let TpParser {
+            tok: _, tn: _, ph: _, id: _, len: _, rem: _, val: _, vn: _, t, seen: _, ids, dup: _, err: _, unk: _, n: _, fed: _,
+        } = *self;
+        ids.mem_len() + t.mem_len()
     }
 
     /// What callers may use of `wf`.
@@ -156,8 +160,9 @@ impl TpParser {
             self.wf(),
         ensures
             self.fed().len() <= self.total() <= 0xffff,
-            self.mem_len() <= mem_ids(),
+            self.mem_len() <= mem_ids() + tp_mem_max(),
     {
+        self.t.lemma_mem();
         self.ids.lemma_mem();
     }
 
@@ -234,6 +239,9 @@ impl TpParser {
         let ghost s0 = old(self).st();
         let v = slice_subrange(self.val.as_slice(), 0, self.vn);
         assert(v@ =~= s0.val);
+        proof {
+            lemma_apply_cids(self.id, v@, true, t@, self.seen);
+        }
         let (ap, _) = tp_apply(self.id, v, true, t, self.seen);
         match ap {
             None => {
@@ -421,6 +429,7 @@ impl TpParser {
             // RFC 9000 §7.4, §18, §18.2, §20.1: a client's parameters are refused only as the RFC lets a server refuse them
             r is Err ==> r == Err::<TransportParams, u64>(TRANSPORT_PARAMETER_ERROR),
             r is Err ==> allowed_tp_err(self.fed()),
+            r matches Ok(t) ==> tp_cids_ok(t@),
             old(bud).n() - final(bud).n() <= c_tp_end(),
     {
         // the ID set's free, and on a failure the parameters'
