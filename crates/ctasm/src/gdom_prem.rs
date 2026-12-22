@@ -471,13 +471,19 @@ pub open spec fn andm(i: Instr) -> Option<(Gpr, nat)> {
 /// AND-EFF (NUMC): a register that reads as one constant, an unsigned number's point window.
 pub open spec fn kpt(v: AbsVal) -> bool { v.kind is Num && 0 <= v.range.lo && v.range.lo == v.range.hi && v.range.hi < two64() }
 
+/// A negative immediate's 64-bit value (SDM AND: sign-extended).
+pub open spec fn neg64(k: i64) -> u64 { (k as int + two64()) as u64 }
+
 /// AND-EFF: `and y, d` (64-bit registers) with one operand a constant `m` (`kpt` in `a`): `(d, x, m)`, `x` the other.
+/// AND-IMM: also `and $k, d` for `k < 0` (a rounding mask, `and $-8`; `rem_r1` has the low masks).
 pub open spec fn andk(i: Instr, a: AbsSt) -> Option<(Gpr, Gpr, u64)> {
     match i {
         Instr::Alu { op: Alu::And, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Reg(y) } =>
             if kpt(a.gpr[gi(y)]) { Some((d, d, a.gpr[gi(y)].range.lo as u64)) }
             else if kpt(a.gpr[gi(d)]) { Some((d, y, a.gpr[gi(d)].range.lo as u64)) }
             else { None },
+        Instr::Alu { op: Alu::And, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Imm(k) } =>
+            if k < 0 { Some((d, d, neg64(k))) } else { None },
         _ => None,
     }
 }

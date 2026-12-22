@@ -139,6 +139,47 @@ proof fn lemma_and_step(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, 
     lemma_and_val(i, s1_alu_mov(s, n), t, d, y);
 }
 
+/// What `and $k, d` (64-bit, `k < 0`) writes.
+#[verifier::spinoff_prover]
+proof fn lemma_and_val_imm(i: Instr, u: MState, t: MState, d: Gpr, k: i64)
+    requires i == (Instr::Alu { op: Alu::And, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Imm(k) }), k < 0, u.gpr.len() == 16,
+        crate::sem_alu::alu_exec(i, u) matches Some((t2, _)) && t2 == t,
+    ensures t.gpr[gi(d)] == u.gpr[gi(d)] & neg64(k),
+{
+    hide(crate::sem_alu::alu_flags);
+    lemma_gpr_of(d);
+    lemma2_to64();
+    let a1 = u.gpr[gi(d)];
+    lemma_small_mod(a1 as nat, 0x1_0000_0000_0000_0000nat);
+    lemma_small_mod(neg64(k) as nat, 0x1_0000_0000_0000_0000nat);
+    vstd::arithmetic::div_mod::lemma_mod_add_multiples_vanish(k as int, 0x1_0000_0000_0000_0000int);
+    lemma_small_mod((a1 & neg64(k)) as nat, 0x1_0000_0000_0000_0000nat);
+}
+
+/// What a step of `and $k, d` (64-bit, `k < 0`) writes.
+#[verifier::spinoff_prover]
+proof fn lemma_and_step_imm(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: nat, t: MState, d: Gpr, k: i64)
+    requires at_pc(e, f, pc, s), crate::judge::insn_at(e.img, pc) == Some((i, n)), s.gpr.len() == 16, k < 0,
+        i == (Instr::Alu { op: Alu::And, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Imm(k) }),
+        crate::sem::step(crate::theorem::ctx_of(e.img, e.seed, f.b), s) matches crate::sem::StepOut::Next(t1, _) && t1 == t,
+    ensures t.gpr[gi(d)] == s.gpr[gi(d)] & neg64(k),
+{
+    hide(crate::sem::step);
+    hide(at_pc);
+    hide(crate::sem::exec_mov);
+    hide(crate::sem::exec_ctl);
+    hide(crate::sem::exec_shift);
+    hide(crate::sem::exec_arith);
+    hide(crate::sem::exec_flag);
+    hide(crate::sem::exec_sse);
+    hide(crate::sem::exec_str);
+    hide(crate::sem_alu::alu_exec);
+    hide(neg64);
+    assert(alu_cls(i));
+    lemma_exec_alu(e, f, pc, s, i, n, t);
+    lemma_and_val_imm(i, s1_alu_mov(s, n), t, d, k);
+}
+
 /// The values an AND-EFF step reads and writes: `Post(d)` is `Pre(x) & m`, both registers' own values.
 #[verifier::spinoff_prover]
 proof fn lemma_and_regs(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int,
@@ -155,6 +196,14 @@ proof fn lemma_and_regs(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
     hide(rep);
     let b = succ[j].1;
     crate::gdom_eff::lemma_ctx_parts(e, f, pc, a, s, i, n, succ, t, j);
+    if let Instr::Alu { src: Opnd::Imm(k), .. } = i {
+        lemma_and_step_imm(e, f, pc, s, i, n, t, d, k);
+        lemma_gpr_of(d);
+        assert(val_ok(f, a.gpr[gi(x)], s.gpr[gi(x)]));
+        crate::sound_rel_ref::lemma_val_g(e, f, a, s, x);
+        lemma_uv_rep(f, b.gpr[gi(d)], t.gpr[gi(d)]);
+        return;
+    }
     let y = i->Alu_src->Reg_0;
     lemma_and_step(e, f, pc, s, i, n, t, d, y);
     lemma_gpr_of(d);

@@ -2083,14 +2083,10 @@ fn forms(x: &GF, cg: &Vec<(Var, Var, i128)>, cj: &Vec<(Var, Var, i128)>, c: &Abs
     fs
 }
 
-/// Adds to `out` the facts of `x` (classes `cx`), over the join's names, that the other side (facts `y`, its rows and
-/// windows `ry`, classes `cy`) entails.
-fn join_facts(x: &GRel, cx: &Vec<(Var, Var, i128)>, y: &GRel, ry: &Vec<Row>, cy: &Vec<(Var, Var, i128)>, cj: &Vec<(Var, Var, i128)>,
-    c: &AbsState, b: &AbsState, j: &AbsState, wj: &Vec<Row>, cap: usize, out: &mut GRel, fuel: &mut u64)
+/// The facts of `x` (classes `cx`) over the join's names, those of a view pair aside (`zone_join`'s).
+fn join_cands(x: &GRel, cx: &Vec<(Var, Var, i128)>, cj: &Vec<(Var, Var, i128)>, c: &AbsState, b: &AbsState, j: &AbsState, wj: &Vec<Row>) -> Vec<GF>
     requires c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
 {
-    // each fact's names, then those the other side entails: what the kept ones give (`loose`) last, and before that
-    // the sums against a window's end (`fact_rank`'s 3), so the cap drops what is found again
     let mut cand: Vec<GF> = Vec::new();
     let mut k = 0;
     while k < x.fs.len()
@@ -2114,31 +2110,45 @@ fn join_facts(x: &GRel, cx: &Vec<(Var, Var, i128)>, y: &GRel, ry: &Vec<Row>, cy:
         }
         k += 1;
     }
-    let mut pass: usize = 0;
-    while pass < 3
-        decreases 3 - pass,
+    cand
+}
+
+/// A fact's turn at a join, so the cap drops what is found again: 0 a bound, 1 a unit pair, 2 the rest, 3 a sum against
+/// a window's end (`fact_rank`'s 3); one the kept facts give (`loose`) waits for turn 4.
+const TURNS: usize = 5;
+
+fn turn(f: &GF) -> usize {
+    if f.ts.len() <= 1 { 0 } else if f.c <= -0x1_0000_0000 { 3 } else if f.ts.len() == 2 && unit(f.ts[0].1) && unit(f.ts[1].1) { 1 } else { 2 }
+}
+
+fn unit(a: i128) -> bool { a == 1 || a == -1 }
+
+/// Adds to `out`, while below `cap`, the facts of `cand` whose turn is `now` and that the other side (facts `y`, its
+/// rows and windows `ry`, classes `cy`) entails; returns the ones left for later turns.
+fn join_facts(cand: Vec<GF>, now: usize, y: &GRel, ry: &Vec<Row>, cy: &Vec<(Var, Var, i128)>, wj: &Vec<Row>, cap: usize, out: &mut GRel,
+    fuel: &mut u64) -> Vec<GF>
+{
+    let mut late: Vec<GF> = Vec::new();
+    let mut k = 0;
+    while k < cand.len() && out.fs.len() < cap
+        invariant k <= cand.len(),
+        decreases cand.len() - k,
     {
-        let mut late: Vec<GF> = Vec::new();
-        let mut k = 0;
-        while k < cand.len() && out.fs.len() < cap
-            invariant k <= cand.len(),
-            decreases cand.len() - k,
-        {
-            let f = &cand[k];
-            if !has_fact(&out.fs, &f.ts, f.c) {
-                if (pass == 0 && f.ts.len() > 1 && f.c <= -0x1_0000_0000) || (pass < 2 && loose(wj, &out.fs, &post_of(&f.ts), f.c)) {
-                    late.push(clone_gf(f));
-                } else {
-                    // INF-5: a fact the other side holds as strongly needs no search
-                    let held = has_fact(&y.fs, &f.ts, f.c) || by_class(ry, cy, f);
-                    if held || ent(ry, f, fuel) { out.fs.push(clone_gf(f)); }
-                }
+        let f = &cand[k];
+        if now + 1 < TURNS && turn(f) > now {
+            late.push(clone_gf(f));
+        } else if !has_fact(&out.fs, &f.ts, f.c) {
+            if now + 1 < TURNS && loose(wj, &out.fs, &post_of(&f.ts), f.c) {
+                late.push(clone_gf(f));
+            } else {
+                // INF-5: a fact the other side holds as strongly needs no search
+                let held = has_fact(&y.fs, &f.ts, f.c) || by_class(ry, cy, f);
+                if held || ent(ry, f, fuel) { out.fs.push(clone_gf(f)); }
             }
-            k += 1;
         }
-        cand = late;
-        pass += 1;
+        k += 1;
     }
+    late
 }
 
 /// The facts of `g` (an entry `c`'s, about to be `j`) kept at a join with `f` (a successor `b`'s), and the reverse.
@@ -2172,13 +2182,25 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
         k += 1;
     }
     let cap = if out.fs.len() < usize::MAX - FCAP { out.fs.len() + FCAP } else { FCAP };
-    join_facts(g, &cg, f, &rb, &cf, &cj, c, b, j, &wj, if widen { usize::MAX } else { cap }, &mut out, fuel);
-    end_links(&rb, &cf, c, b, j, cap, &mut out);
-    if !widen {
-        end_links(&rc, &cg, b, c, j, cap, &mut out);
-        len_links(&rc, c, &rb, b, j, cap, &mut out, fuel);
-        point_links(&rc, c, &rb, b, j, cap, &mut out, fuel);
-        join_facts(f, &cf, g, &rc, &cg, &cj, c, b, j, &wj, cap, &mut out, fuel);
+    let mut xg = join_cands(g, &cg, &cj, c, b, j, &wj);
+    let mut xf = if widen { Vec::new() } else { join_cands(f, &cf, &cj, c, b, j, &wj) };
+    let gcap = if widen { usize::MAX } else { cap };
+    let mut now: usize = 0;
+    while now < TURNS
+        invariant c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
+        decreases TURNS - now,
+    {
+        xg = join_facts(xg, now, f, &rb, &cf, &wj, gcap, &mut out, fuel);
+        xf = join_facts(xf, now, g, &rc, &cg, &wj, cap, &mut out, fuel);
+        if now == 0 {
+            end_links(&rb, &cf, c, b, j, cap, &mut out);
+            if !widen {
+                end_links(&rc, &cg, b, c, j, cap, &mut out);
+                len_links(&rc, c, &rb, b, j, cap, &mut out, fuel);
+                point_links(&rc, c, &rb, b, j, cap, &mut out, fuel);
+            }
+        }
+        now += 1;
     }
     let mut k = 0;
     while k < g.cs.len()

@@ -255,6 +255,8 @@ fn andk_x(i: Instr, a: &AbsState) -> (r: Option<(Gpr, Gpr, u64)>)
             if kpt_x(a.gpr[gx(y)]) { Some((d, d, a.gpr[gx(y)].range.lo as u64)) }
             else if kpt_x(a.gpr[gx(d)]) { Some((d, y, a.gpr[gx(d)].range.lo as u64)) }
             else { None },
+        Instr::Alu { op: Alu::And, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Imm(k) } =>
+            if k < 0 { Some((d, d, (k as i128 + 0x1_0000_0000_0000_0000) as u64)) } else { None },
         _ => None,
     }
 }
