@@ -311,7 +311,7 @@ pub proof fn lemma_answered_step(ans: spec_fn(SpecRequest) -> SpecResponse, old:
         forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
             pump_step(old, now, r, new, ev, p) ==> answered(ans, new.h3s),
         forall|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
-            qs_ensures_on_reset_candidate(old, new, tail, now, Seq::empty(), ev) ==> answered(ans, new.h3s),
+            qs_reset_step(old, tail, now, new, ev) ==> answered(ans, new.h3s),
         forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger]
             transmit_step(old, now, new, p, o) ==> answered(ans, new.h3s),
         forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> answered(ans, new.h3s),
@@ -337,6 +337,10 @@ pub proof fn lemma_answered_step(ans: spec_fn(SpecRequest) -> SpecResponse, old:
     assert forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
         pump_step(old, now, r, new, ev, p) implies h3s_quiet(o, n) by {
         reveal(pump_step);
+    }
+    assert forall|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
+        qs_reset_step(old, tail, now, new, ev) implies h3s_quiet(o, n) by {
+        reveal(qs_reset_step);
     }
     assert forall|now: u64, p: Option<PathId>, x: Seq<u8>| #[trigger]
         transmit_step(old, now, new, p, x) implies h3s_quiet(o, n) by {

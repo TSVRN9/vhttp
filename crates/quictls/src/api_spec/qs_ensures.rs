@@ -397,10 +397,7 @@ pub open spec fn qs_ensures_tls_step(old: SpecQuicServer, new: SpecQuicServer, n
     // QSG-G7: any other stop is one feed's refusal (`qs_ensures_feed` with `ok` false carries its code and acceptance):
     // the feed from `old`, or the Handshake feed after an Initial feed from `old` that went on.
     &&& old.v_conn_spec().v_phase_spec() is Open && !(new.v_conn_spec().v_phase_spec() is Open) && !(!(old.v_level_spec() is Initial) && old.v_conn_spec().v_crypto_end_spec(PacketKind::Initial) > old.init_end)
-        ==> exists|m: SpecQuicServer, n: SpecQuicServer, l: Level, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(m, n, l, now, r,
-        old.v_conn_spec().v_live(PacketKind::OneRtt), max, false, w, wb) && m.v_conn_spec().v_phase_spec() is Open && n.h3s == new.h3s
-        && n.tls == new.tls && (m == old || l is Handshake && exists|wi: SpecQuicServer, bi: Seq<u8>| #[trigger] qs_ensures_feed(old, m,
-        Level::Initial, now, r, false, max, true, wi, bi))
+        ==> feed_refused(old, new, now, r, max, old.v_conn_spec().v_live(PacketKind::OneRtt))
     // S4 (tls_stop.rs): what TLS refuses closes with its code; a step at the Initial level then feeds Handshake's.
     &&& old.v_conn_spec().v_phase_spec() is Open ==> stopped(new.v_conn_spec(), tls_stop(old, max, r.tls))
     &&& old.v_conn_spec().v_phase_spec() is Open && !old.v_conn_spec().v_live(PacketKind::OneRtt) && old.level is Initial
@@ -487,6 +484,14 @@ pub open spec fn qs_ensures_feed(old: SpecQuicServer, new: SpecQuicServer, l: Le
     &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), qs_rand_cids(r))
     // The TLS glue moves the connection alone: h3, its queue and its history are as they were.
     &&& h3s_conn_only(old.h3s, new.h3s)
+}
+
+/// The step's stop is one feed's refusal: the feed from `old`, or the Handshake feed after an Initial feed from `old`
+/// that went on.
+pub open spec fn feed_refused(old: SpecQuicServer, new: SpecQuicServer, now: u64, r: SpecRand, max: nat, was: bool) -> bool {
+    exists|m: SpecQuicServer, n: SpecQuicServer, l: Level, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(m, n, l, now, r,
+        was, max, false, w, wb) && m.v_conn_spec().v_phase_spec() is Open && n.h3s == new.h3s && n.tls == new.tls && (m == old
+        || l is Handshake && initial_fed(old, m, now, r, max))
 }
 
 /// `m` is `old` after a feed of the Initial level that went on.
