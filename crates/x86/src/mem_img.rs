@@ -215,7 +215,7 @@ pub open spec fn state0(img: Image, sym: u64) -> MState {
             rel_byte(img.rels@, 0, a as int, file_byte(img.segs@[hit_at(img, a)], 0, a as int), img.rels@.len())
         } else { 0u8 }),
         wr: Set::<u64>::from_finite_type(|a: u64| hit(img, a) ==> stays_w(img, 0, img.segs@[hit_at(img, a)], a as int)),
-        df: false,
+        df: false, doitm: Doitm::Nop,
     }
 }
 
@@ -278,7 +278,7 @@ proof fn witness_returned(e: Env, sp: u64)
     let bs = cpy_code();
     let mem = Map::<u64, u8>::new(all, |a: u64| if 0x1000 <= a < 0x1000 + bs.len() { bs[a - 0x1000] } else { 0u8 });
     let s = MState { rip: 0x1040, gpr: Seq::new(16, |i: int| sp), xmm: Seq::new(16, |i: int| 0u128),
-        flags: Flags { cf: None, pf: None, af: None, zf: None, sf: None, of: None }, mem, wr: Set::empty(), df: false };
+        flags: Flags { cf: None, pf: None, af: None, zf: None, sf: None, of: None }, mem, wr: Set::empty(), df: false, doitm: Doitm::Nop };
     let z = Fix { ctx: Ctx { fs: 0, code: all }, e, ret: le_bytes(mem, sp, 8) as u64, rsp0: sp, at: 0x1000, bs };
     cpy_dec(0x40);
     assert(bs.len() == 136) by { reveal(cpy_code); }

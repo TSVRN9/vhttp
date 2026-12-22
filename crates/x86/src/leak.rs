@@ -54,7 +54,7 @@ pub open spec fn doit(i: Instr) -> bool {
         Instr::RepMovs { w } => !(w is W8 || w is W16), // REP_MOVSB, REP_MOVSD, REP_MOVSW (no REP_MOVSQ)
         Instr::RepStos { .. } => false, // leaves the table (Intel document 370550-001 §3.1.3)
         Instr::Xchg { .. } | Instr::Call { .. } | Instr::Jmp { .. } | Instr::Jcc { .. } | Instr::Ret | Instr::Ud2
-            | Instr::Nop | Instr::Syscall | Instr::Cld | Instr::Std => false,
+            | Instr::Nop | Instr::Setdoitm | Instr::Rddoitm { .. } | Instr::Syscall | Instr::Cld | Instr::Std => false,
         Instr::Scan { .. } | Instr::Conv { .. } | Instr::Cwd { .. } | Instr::Atomic { .. } => false, // BSF, BSR, XADD are off the table; the others are not yet read against it
     }
 }

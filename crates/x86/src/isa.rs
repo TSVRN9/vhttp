@@ -114,6 +114,9 @@ pub enum Instr {
     Syscall,
     /// 90, 0F 1F /0 and their prefixed multi-byte forms, PAUSE (F3 90), ENDBR64 (F3 0F 1E FA).
     Nop,
+    /// F3 0F 1E FC and F3 0F 1E F0-F7: the constant-time mode's instructions (Intel document 370550-001 §7.1, §7.2).
+    Setdoitm,
+    Rddoitm { dst: Gpr },
     Sse { op: Sse, ps: PsKind, dst: Opnd, src: Opnd, imm: u8 },
     /// F3 A4/A5/AA/AB with REX.W: `rep movs`/`rep stos` of element width `w`.
     RepMovs { w: Width },

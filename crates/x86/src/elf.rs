@@ -455,7 +455,7 @@ pub fn witness_elf_loaded() -> (img: Image)
             rel_byte(img.rels@, base, a as int, file_byte(g, base, a as int), 1)
         });
         let s = MState { rip: 0, gpr: Seq::empty(), xmm: Seq::empty(),
-            flags: Flags { cf: None, pf: None, af: None, zf: None, sf: None, of: None }, mem, wr, df: false };
+            flags: Flags { cf: None, pf: None, af: None, zf: None, sf: None, of: None }, mem, wr, df: false, doitm: crate::state::Doitm::Nop };
         assert(img.segs@.len() == 3 && img.rels@.len() == 1);
         assert forall|k: int, a: u64| 0 <= k < img.segs@.len() && #[trigger] seg_hit(img.segs@[k], base, a as int) implies {
             let g = img.segs@[k];

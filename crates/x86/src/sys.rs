@@ -340,11 +340,13 @@ pub open spec fn io_abs(s: MState, s2: MState) -> Option<(IoCall, IoRet)> {
     }
 }
 
-/// The registers across a system call: only rax, rcx and r11 change (SDM Vol. 2, SYSCALL; psABI §A.2.1).
+/// The registers across a system call: only rax, rcx and r11 change (SDM Vol. 2, SYSCALL; psABI §A.2.1). The
+/// constant-time mode is the thread's too (Intel document 370550-001 §3.1.9: the kernel switches it with the thread).
 pub open spec fn sys_ret(s: MState, s2: MState) -> bool {
     &&& s2.rip == s.rip
     &&& s2.xmm == s.xmm
     &&& s2.df == s.df
+    &&& s2.doitm == s.doitm
     &&& forall|j: int| 0 <= j < 16 && j != 0 && j != 1 && j != 11 ==> #[trigger] s2.gpr[j] == s.gpr[j]
 }
 

@@ -6,7 +6,7 @@ use core::arch::asm;
 use x86::grp_arith::exec_arith_x;
 use x86::grp_shift::exec_shift_x;
 use x86::isa::*;
-use x86::state::Flags;
+use x86::state::{Flags, Doitm};
 use x86::xstate::XState;
 
 const EDGES: [u64; 17] = [
@@ -82,7 +82,7 @@ fn model(i: Instr, r: Regs) -> Option<XState> {
     (gpr[0], gpr[1], gpr[2]) = (r.a, r.c, r.d);
     let b = |k: u8| Some(r.f >> k & 1 == 1);
     let flags = Flags { cf: b(0), pf: b(1), af: b(2), zf: b(3), sf: b(4), of: b(5) };
-    let mut s = XState { rip: 0, gpr, xmm: [0; 16], flags, df: false, base: 0, mem: Vec::new(), wlo: 0, whi: 0 };
+    let mut s = XState { rip: 0, gpr, xmm: [0; 16], flags, df: false, doitm: Doitm::Nop, base: 0, mem: Vec::new(), wlo: 0, whi: 0 };
     let ok = match i {
         Instr::Sh { .. } | Instr::Shd { .. } => exec_shift_x(0, &i, &mut s),
         _ => exec_arith_x(0, &i, &mut s),

@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use x86::decode::decode;
 use x86::isa::*;
-use x86::state::Flags;
+use x86::state::{Flags, Doitm};
 use x86::step::step_x;
 use x86::xops::{Ops, XOps};
 use x86::xstate::XState;
@@ -443,6 +443,8 @@ fn key(i: &Instr) -> String {
         Instr::Ud2 => "ud2".into(),
         Instr::Syscall => "syscall".into(),
         Instr::Nop => "nop".into(),
+        Instr::Setdoitm => "setdoitm".into(),
+        Instr::Rddoitm { .. } => "rddoitm".into(),
         Instr::Sse { op, ps, .. } => if op == Sse::PsImm { format!("psimm.{}", ps_name(ps)) } else { sse_name(op) },
         Instr::RepMovs { .. } => "repmovs".into(),
         Instr::RepStos { .. } => "repstos".into(),
@@ -472,7 +474,7 @@ fn all_keys() -> BTreeSet<String> {
         I::Shd { left: true, w, dst: r, src: Gpr::Rax, count: Count::Cl }, I::Shd { left: false, w, dst: r, src: Gpr::Rax, count: Count::Cl },
         I::Imul { w, dst: Gpr::Rax, src: r, imm: None }, I::Xchg { w, a: r, b: Gpr::Rax }, I::Push { src: r }, I::Pop { dst: r },
         I::Call { t: Target::Direct(0) }, I::Call { t: Target::Ind(r) }, I::Jmp { t: Target::Direct(0) }, I::Jmp { t: Target::Ind(r) },
-        I::Ret, I::Ud2, I::Syscall, I::Nop, I::RepMovs { w }, I::RepStos { w }, I::Cld, I::Std,
+        I::Ret, I::Ud2, I::Syscall, I::Nop, I::Setdoitm, I::Rddoitm { dst: Gpr::Rax }, I::RepMovs { w }, I::RepStos { w }, I::Cld, I::Std,
     ];
     for op in [Alu::Add, Alu::Or, Alu::Adc, Alu::Sbb, Alu::And, Alu::Sub, Alu::Xor, Alu::Cmp, Alu::Test] {
         v.push(I::Alu { op, w, dst: r, src: r });
@@ -814,6 +816,7 @@ impl Harness {
         s.xmm = xmm;
         s.flags = flags;
         s.df = df;
+        s.doitm = cpu_mode();
         s.mem[..PAGE].copy_from_slice(&self.rw);
         s.mem[PAGE..].copy_from_slice(&self.ro);
         let ok = step_x(self.fs, &code[..len], s);
@@ -888,6 +891,9 @@ impl Harness {
                 }
             }
         }
+        if s.doitm != cpu_mode() {
+            diff += " doitm;";
+        }
         if s.df != (out.rflags & 0x400 != 0) {
             diff += " df;";
         }
@@ -934,6 +940,13 @@ impl Harness {
     }
 }
 
+/// The constant-time mode here: RDDOITM leaves its operand alone where the mode's instructions are not enabled.
+fn cpu_mode() -> Doitm {
+    let mut r = 2u64;
+    unsafe { asm!(".byte 0xf3, 0x48, 0x0f, 0x1e, 0xf0", inout("rax") r, options(nomem, nostack)) };
+    [Doitm::Off, Doitm::On, Doitm::Nop][r as usize]
+}
+
 #[test]
 fn step_x_matches_the_cpu() {
     let start = std::time::Instant::now();
@@ -942,7 +955,7 @@ fn step_x_matches_the_cpu() {
     let encs = enumerate(&mut rng);
     eprintln!("enumerated: {} encodings in {:?}", encs.len(), start.elapsed());
     let flags = Flags { cf: None, pf: None, af: None, zf: None, sf: None, of: None };
-    let model = XState { rip: AT, gpr: [0; 16], xmm: [0; 16], flags, df: false, base: WIN, mem: vec![0; WLEN], wlo: 0, whi: PAGE };
+    let model = XState { rip: AT, gpr: [0; 16], xmm: [0; 16], flags, df: false, doitm: Doitm::Nop, base: WIN, mem: vec![0; WLEN], wlo: 0, whi: PAGE };
     let pool: Vec<u8> = (0..1 << 16).map(|_| rng.next() as u8).collect();
     let mut h = Harness { rng, ro, rw: vec![0; PAGE], pool, fs: fs_base(), model, tally: Tally::default() };
 
