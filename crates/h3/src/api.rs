@@ -433,6 +433,7 @@ pub open spec fn h3_fresh(v: SpecH3) -> bool {
     &&& forall|id: u64| !v.v_req_known(id) && !v.v_uni_known(id)
 }
 
+/// Each call's output list ensures its slots (`cap()`), so the caller can charge the list's drop (`cap() + 1`, ruling 13).
 pub trait H3Api: Sized {
     spec fn view(&self) -> SpecH3;
 
@@ -499,6 +500,7 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.wf(),
+            r.cap() == 1,
             h3_step_start(old(self).view(), final(self).view(), Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
             h3_writes_le(outs_view(r@), h3_ctrl_write_max()),
@@ -515,6 +517,7 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.wf(),
+            r.cap() == 2,
             h3_step_shutdown(old(self).view(), final(self).view(), Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
             h3_writes_le(outs_view(r@), h3_ctrl_write_max()),
@@ -535,6 +538,7 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.wf(),
+            r.cap() == MAX_OUTS,
             r@.len() <= MAX_OUTS,
             h3_step_on_stream_data(old(self).view(), final(self).view(), stream_id, data@, fin, Seq::empty(), r@),
             // C7: a violation the RFC says MUST close closes, with its code.
@@ -558,6 +562,7 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.wf(),
+            r.cap() == MAX_OUTS,
             r@.len() <= MAX_OUTS,
             h3_step_on_stream_reset(old(self).view(), final(self).view(), stream_id, code, Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
@@ -575,6 +580,7 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.wf(),
+            r.cap() == MAX_OUTS,
             r@.len() <= MAX_OUTS,
             h3_step_on_stop_sending(old(self).view(), final(self).view(), stream_id, code, Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
@@ -622,6 +628,7 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.1.wf(),
+            r.1.cap() == 1,
             h3_step_send_response(old(self).view(), final(self).view(), stream_id, resp@, fin, Seq::empty(), r.1@, r.0),
             r.0 is Err ==> allowed_h3_response_err(old(self).view(), stream_id, resp@, fin),
             h3_close_codes_ok(outs_view(r.1@)),
@@ -643,6 +650,7 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.1.wf(),
+            r.1.cap() == 1,
             h3_step_send_body(old(self).view(), final(self).view(), stream_id, data@, fin, Seq::empty(), r.1@, r.0),
             r.0 is Err ==> allowed_h3_body_err(old(self).view(), stream_id, data@),
             h3_close_codes_ok(outs_view(r.1@)),
