@@ -917,31 +917,62 @@ impl<S: VersionedStore> TxnDb<S> {
         proof {
             self.lemma_seen(i as int);
         }
-        let ghost x = self.txns@[i as int];
         let ghost s = self.snapshot(t as nat);
-        let ghost a = act_of(x);
-        let ghost c = calls(self.m@.h, t as nat);
         let rows = match self.store.scan(lo, hi, self.txns[i].snap) {
             Ok(v) => v,
             Err(e) => return Err(e),
         };
-        let out = merge(rows, &self.txns[i].writes, lo, hi, Ghost(s));
+        let out = merge_scan(rows, &self.txns[i].writes, lo, hi, Ghost(s));
+        let top = match hi {
+            Some(h) => Some(copy(h)),
+            None => None,
+        };
+        self.note(i, t, copy(lo), top, Ghost(pairs_view(out@)));
+        Ok(out)
+    }
+
+    /// `t`, the `i`-th, has read `[lo, hi)` and found `rows`.
+    fn note(&mut self, i: usize, t: u64, lo: Vec<u8>, hi: Option<Vec<u8>>, Ghost(rows): Ghost<Seq<(Bytes, Bytes)>>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+            old(self).active(t as nat),
+            i < old(self).txns@.len(),
+            old(self).txns@[i as int].id == t,
+            is_scan(rows, old(self).seen(t as nat), lo@, val_view(hi)),
+        ensures
+            final(self).inv(),
+            !final(self).dead(),
+            frame(old(self), final(self)),
+            final(self).hist() == old(self).hist(),
+            final(self).waiting() == old(self).waiting(),
+            final(self).state() == old(self).state(),
+            same_room(old(self), final(self)),
+            final(self).newest(t as nat) == old(self).newest(t as nat),
+            final(self).saved(t as nat) == old(self).saved(t as nat),
+            final(self).active(t as nat),
+            final(self).seen(t as nat) == old(self).seen(t as nat),
+            final(self).history() == old(self).history().push(
+                Event::Call { t: t as nat, ev: TxEv::Scan(lo@, val_view(hi), rows) },
+            ),
+    {
+        proof {
+            assert(self.txn_ok(self.txns@[i as int]));
+            self.lemma_seen(i as int);
+        }
+        let ghost x = self.txns@[i as int];
+        let ghost s = self.snapshot(t as nat);
+        let ghost a = act_of(x);
+        let ghost c = calls(self.m@.h, t as nat);
+        let ghost ev = TxEv::Scan(lo@, val_view(hi), rows);
+        let ghost (l, h) = (lo@, val_view(hi));
         let mut x = self.txns.remove(i);
-        x.reads.add(
-            KeyRange {
-                lo: copy(lo),
-                hi: match hi {
-                    Some(h) => Some(copy(h)),
-                    None => None,
-                },
-            },
-        );
+        x.reads.add(KeyRange { lo, hi });
         self.txns.insert(i, x);
-        let ghost ev = TxEv::Scan(lo@, opt_view(hi), pairs_view(out@));
         let ghost b = act_of(self.txns@[i as int]);
         self.m = Ghost(self.m@.call(t as nat, ev, b));
         proof {
-            lemma_foot_scan(c, s, a, b, lo@, opt_view(hi), pairs_view(out@));
+            lemma_foot_scan(c, s, a, b, l, h, rows);
             assert(traced(c, a)) by {
                 assert(old(self).txn_ok(old(self).txns@[i as int]));
             }
@@ -949,7 +980,60 @@ impl<S: VersionedStore> TxnDb<S> {
             Self::lemma_called(old(self), self, i as int, ev, b);
             lemma_calls_push(s, c, ev);
         }
-        Ok(out)
+    }
+
+    /// The entries from `from` up to `to` as `t` sees them, at most `most`, and where to read on: at least one if there is one,
+    /// and none after a long value, so that at most one is loaded. It observes `[from, next)`, or `[from, to)` at the end.
+    /// Nothing is kept between two calls, so `t` may write in between.
+    pub fn chunk(&mut self, t: u64, from: &[u8], to: Option<&[u8]>, most: usize) -> (r: Result<Chunk, DbError>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+            old(self).active(t as nat),
+            most > 0,
+        ensures
+            final(self).inv(),
+            !final(self).dead(),
+            frame(old(self), final(self)),
+            final(self).hist() == old(self).hist(),
+            final(self).waiting() == old(self).waiting(),
+            final(self).state() == old(self).state(),
+            same_room(old(self), final(self)),
+            final(self).newest(t as nat) == old(self).newest(t as nat),
+            final(self).saved(t as nat) == old(self).saved(t as nat),
+            final(self).active(t as nat),
+            final(self).seen(t as nat) == old(self).seen(t as nat),
+            r matches Ok(c) ==> {
+                &&& is_scan(pairs_view(c.rows@), old(self).seen(t as nat), from@, ends(c.next, opt_view(to)))
+                &&& goes_on(c.next, from@, opt_view(to))
+                &&& c.next is Some ==> c.rows@.len() > 0
+                &&& c.rows@.len() <= most
+                &&& final(self).history() == old(self).history().push(
+                    Event::Call { t: t as nat, ev: TxEv::Scan(from@, ends(c.next, opt_view(to)), pairs_view(c.rows@)) },
+                )
+            },
+            r is Err ==> final(self).history() == old(self).history() && old(self).faulty(),
+    {
+        let i = self.index(t);
+        proof {
+            self.lemma_seen(i as int);
+        }
+        let x = &self.txns[i];
+        let c = match read_over(&self.store, x.snap, &x.writes, from, to, most) {
+            Ok(c) => c,
+            Err(e) => return Err(e),
+        };
+        let c = match with_values(&self.store, x.snap, &x.writes, c, Ghost(from@), Ghost(opt_view(to))) {
+            Ok(c) => c,
+            Err(e) => return Err(e),
+        };
+        let hi = match (&c.next, to) {
+            (Some(n), _) => Some(copy(n)),
+            (None, Some(t)) => Some(copy(t)),
+            (None, None) => None,
+        };
+        self.note(i, t, copy(from), hi, Ghost(pairs_view(c.rows@)));
+        Ok(c)
     }
 
     /// The first entry at or after `from` as `t` sees it. It observes the keys up to that entry, not beyond.
@@ -982,38 +1066,41 @@ impl<S: VersionedStore> TxnDb<S> {
         proof {
             self.lemma_seen(i as int);
         }
-        let ghost x = self.txns@[i as int];
-        let ghost s = self.snapshot(t as nat);
-        let ghost a = act_of(x);
-        let ghost c = calls(self.m@.h, t as nat);
-        let out = match seek_over(&self.store, self.txns[i].snap, &self.txns[i].writes, from) {
-            Ok(v) => v,
+        let ghost m = self.seen(t as nat);
+        let x = &self.txns[i];
+        let c = match read_over(&self.store, x.snap, &x.writes, from, None, 1) {
+            Ok(c) => c,
             Err(e) => return Err(e),
+        };
+        let mut c = match with_values(&self.store, x.snap, &x.writes, c, Ghost(from@), Ghost(None)) {
+            Ok(c) => c,
+            Err(e) => return Err(e),
+        };
+        let ghost v = pairs_view(c.rows@);
+        proof {
+            broadcast use group_key;
+
+            lemma_first(v, m, from@, from@, val_view(c.next));
+        }
+        let out = if c.rows.len() > 0 {
+            let e = c.rows.remove(0);
+            assert(v[0] == (e.0@, e.1@));
+            Some(e)
+        } else {
+            None
         };
         let hi = match &out {
             Some(e) => Some(succ_of(&e.0)),
             None => None,
         };
-        let ghost ev = seek_event(from@, pair_view(out));
-        let ghost h = val_view(hi);
-        let mut y = self.txns.remove(i);
-        y.reads.add(KeyRange { lo: copy(from), hi });
-        self.txns.insert(i, y);
-        let ghost b = act_of(self.txns@[i as int]);
-        self.m = Ghost(self.m@.call(t as nat, ev, b));
         proof {
-            lemma_seek_scan(pair_view(out), over(s, a.writes), from@);
-            if let TxEv::Scan(lo, top, rows) = ev {
-                assert(top == h);
-                lemma_foot_scan(c, s, a, b, lo, top, rows);
-            }
-            assert(traced(c, a)) by {
-                assert(old(self).txn_ok(old(self).txns@[i as int]));
-            }
-            lemma_traced(c, a, b, ev);
-            Self::lemma_called(old(self), self, i as int, ev, b);
-            lemma_calls_push(s, c, ev);
+            lemma_seek_scan(pair_view(out), m, from@);
         }
+        let ghost rows = match pair_view(out) {
+            Some(e) => seq![e],
+            None => Seq::empty(),
+        };
+        self.note(i, t, copy(from), hi, Ghost(rows));
         Ok(out)
     }
 

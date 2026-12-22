@@ -14,7 +14,9 @@ use vstd::prelude::*;
 verus! {
 
 pub ghost struct Work {
-    /// Calls of `get` and `seek`: each reads one entry, or finds that there is none.
+    /// Calls of `get` and `seek`, and steps of a `Cursor`: each is one search of the map at most, and gives one entry or none. A
+    /// step that makes no search, as the entry was read ahead, counts the same (`asked`). What is read ahead is
+    /// `cursor::LARGEST` entries at most, whatever the data, so `held` does not count it.
     pub reads: nat,
     /// Calls of `put` and `delete`.
     pub writes: nat,
@@ -141,6 +143,15 @@ impl<'a, M: OrderedMap> Meter<'a, M> {
         self.w = Ghost(Work { held: (w.held - n) as nat, ..w });
     }
 
+    /// An entry was asked for that is at hand.
+    pub fn asked(&mut self)
+        ensures
+            same_map(*old(self), *final(self)),
+            final(self).work() == (Work { reads: old(self).work().reads + 1, ..old(self).work() }),
+    {
+        self.w = Ghost(Work { reads: self.w@.reads + 1, ..self.w@ });
+    }
+
     /// `n` comparisons were made.
     pub fn compared(&mut self, Ghost(n): Ghost<nat>)
         ensures
@@ -198,6 +209,14 @@ impl<'a, M: OrderedMap> OrderedMap for Meter<'a, M> {
     {
         self.w = Ghost(Work { reads: self.w@.reads + 1, ..self.w@ });
         self.m.seek(from)
+    }
+
+    fn chunk(&mut self, from: &[u8], to: Option<&[u8]>, most: usize) -> (r: Result<Rows, M::Error>)
+        ensures
+            final(self).work() == (Work { reads: old(self).work().reads + 1, ..old(self).work() }),
+    {
+        self.w = Ghost(Work { reads: self.w@.reads + 1, ..self.w@ });
+        self.m.chunk(from, to, most)
     }
 
     fn put(&mut self, key: &[u8], val: &[u8]) -> (r: Result<(), M::Error>)

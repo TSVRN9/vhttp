@@ -57,17 +57,7 @@ pub fn copy(a: &[u8]) -> (r: Vec<u8>)
         r@ == a@,
 {
     let mut r: Vec<u8> = Vec::with_capacity(a.len());
-    let mut i: usize = 0;
-    while i < a.len()
-        invariant
-            i <= a.len(),
-            r@ == a@.take(i as int),
-        decreases a.len() - i,
-    {
-        r.push(a[i]);
-        i += 1;
-        assert(r@ =~= a@.take(i as int));
-    }
+    r.extend_from_slice(a);
     assert(r@ =~= a@);
     r
 }

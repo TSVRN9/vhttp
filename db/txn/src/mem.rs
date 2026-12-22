@@ -6,6 +6,8 @@ use crate::model::*;
 use crate::range::*;
 use dbspec::bytes::*;
 use dbspec::seams::*;
+#[cfg(verus_only)]
+use dbspec::serial::lookup;
 use vstd::prelude::*;
 
 verus! {
@@ -83,64 +85,31 @@ impl Kv for MemKv {
         proof {
             assert(is_scan(pairs_view(none@), Map::<Bytes, Bytes>::empty(), lo@, opt_view(hi)));
         }
-        Ok(merge(none, &self.rows, lo, hi, Ghost(Map::empty())))
+        Ok(merge_scan(none, &self.rows, lo, hi, Ghost(Map::empty())))
     }
 
-    fn seek(&self, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>) {
-        broadcast use crate::key::group_key;
-
-        let ghost e = self.rows.ents@;
-        let n = self.rows.ents.len();
-        let mut j = self.rows.lower(from);
-        proof {
-            lemma_set_of(e);
-        }
-        while j < n
-            invariant
-                self.rows.inv(),
-                e == self.rows.ents@,
-                n == e.len(),
-                j <= n,
-                forall|i: int| 0 <= i < j ==> lex_lt(#[trigger] e[i].0@, from@) || e[i].1 is None,
-                forall|i: int| j <= i < n ==> lex_le(from@, #[trigger] e[i].0@),
-            decreases n - j,
-        {
-            if let Some(v) = &self.rows.ents.at(j).1 {
-                proof {
-                    broadcast use crate::key::group_key;
-
-                    lemma_set_of(e);
-                    let m = self.view();
-                    let k = e[j as int].0@;
-                    assert forall|x: Bytes| #[trigger] m.contains_key(x) && lex_le(from@, x) implies lex_le(k, x) by {
-                        let i = choose|i: int| 0 <= i < e.len() && #[trigger] e[i].0@ == x;
-                        assert(i > j ==> lex_lt(e[j as int].0@, e[i].0@));
-                    }
-                    assert(m.contains_pair(k, v@));
-                }
-                return Ok(Some((crate::key::copy(&self.rows.ents.at(j).0), crate::key::copy(v))));
-            }
-            j += 1;
-        }
-        proof {
-            lemma_set_of(e);
-            let m = self.view();
-            assert forall|x: Bytes| #[trigger] m.contains_key(x) implies !lex_le(from@, x) by {
-                let i = choose|i: int| 0 <= i < e.len() && #[trigger] e[i].0@ == x;
-                assert(lex_lt(e[i].0@, from@));
-            }
-        }
-        Ok(None)
+    closed spec fn deep(&self) -> nat {
+        0
     }
 
-    fn chunk(&self, from: &[u8]) -> (r: Result<Chunk, DbError>) {
-        Ok(Chunk { rows: self.scan(from, None)?, next: None })
+    closed spec fn edge(&self, k: Bytes) -> bool {
+        false
     }
 
-    fn append(&mut self, ws: &Vec<WriteV>) -> (r: Result<bool, DbError>) {
+    fn chunk(&self, from: &[u8], to: Option<&[u8]>, most: usize) -> (r: Result<Outline, DbError>) {
+        let none: Vec<(Vec<u8>, Slot)> = Vec::new();
+        let ghost e = Map::<Bytes, Bytes>::empty();
+        assert(is_rows(none@, e, from@, opt_view(to)));
+        let mut rows = merge(none, &self.rows, from, to, Ghost(e));
+        let next = cut(&mut rows, None, most, from, to, Ghost(over(e, self.rows@)));
+        Ok(Outline { rows, next, pages: Ghost(0) })
+    }
+
+    fn append(&mut self, ws: &Vec<WriteV>) -> (r: Result<Appended, DbError>) {
         let ghost s = self.view();
         let ghost all = writes_view(ws@);
         let mut i = 0;
+        let mut olds: Vec<Option<Vec<u8>>> = Vec::with_capacity(ws.len());
         while i < ws.len()
             invariant
                 i <= ws@.len(),
@@ -149,6 +118,8 @@ impl Kv for MemKv {
                 self.h@ == old(self).h@,
                 self.s@ == old(self).s@,
                 over(Map::empty(), self.rows@) == apply(s, all.take(i as int)),
+                olds@.len() == i,
+                forall|j: int| 0 <= j < i ==> was(#[trigger] olds@[j]) == lookup(apply(s, all.take(j)), all[j].0),
             decreases ws@.len() - i,
         {
             let ghost w = write_view(ws@[i as int]);
@@ -157,13 +128,21 @@ impl Kv for MemKv {
                 assert(all.take(i + 1).drop_last() =~= all.take(i as int));
                 assert(all.take(i + 1).last() == w);
             }
+            let old = match self.rows.find(&ws[i].0) {
+                Some(e) => copy_opt(&e.1),
+                None => None,
+            };
+            proof {
+                lemma_over(Map::empty(), self.rows@, w.0);
+            }
+            olds.push(old);
             self.rows.put(crate::key::copy(&ws[i].0), copy_opt(&ws[i].1));
             i += 1;
         }
         proof {
             assert(all.take(i as int) =~= all);
         }
-        Ok(false)
+        Ok(Appended { flushed: false, olds })
     }
 
     fn sync(&mut self) -> (r: Result<(), DbError>) {

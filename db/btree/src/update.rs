@@ -3,6 +3,7 @@
 //! same way. A node that needs no change is not written.
 use crate::node::*;
 use crate::order::*;
+use crate::page::*;
 use crate::store::*;
 use crate::tree::*;
 use dbspec::bytes::*;
@@ -1757,11 +1758,11 @@ pub fn update<S: PageStore>(store: &mut S, id: u64, key: &[u8], val: Option<Vec<
         lemma_wf(x.t, x.h, x.lo, x.hi, false);
     }
     let page = store.read(id)?;
-    let (leaf, c) = decode(&page, Ghost(x.t.leaf), Ghost(c0));
-    if leaf {
-        return update_leaf(store, id, c, key, val, Ghost(x));
+    let c = Node::new(page, Ghost(x.t.leaf), Ghost(c0));
+    if c.leaf {
+        return update_leaf(store, id, c.cells(), key, val, Ghost(x));
     }
-    let n = c.find(key);
+    let (n, at, _) = c.find(key);
     proof {
         assert(c0[0].k == x.lo);
         if n == 0 {
@@ -1777,9 +1778,8 @@ pub fn update<S: PageStore>(store: &mut S, id: u64, key: &[u8], val: Option<Vec<
     let ghost y = kid_job(x, i as int);
     proof {
         lemma_kid_job(x, i as int);
-        assert(c0[i as int] == c.v@[i as int]@);
     }
-    let kid = ptr_get(&c.v[i].v, Ghost(kids0[i as int].id));
+    let kid = c.kid(at, Ghost(i as int), Ghost(kids0[i as int].id));
     let up = match update(store, kid, key, val, Ghost(y)) {
         Err(e) => {
             proof {
@@ -1806,10 +1806,10 @@ pub fn update<S: PageStore>(store: &mut S, id: u64, key: &[u8], val: Option<Vec<
             Ok(up)
         },
         Out::One(Some(cc)) => {
-            kid_under(store, id, c, i, prev, kleaf, cc, Ghost(x), Ghost(kup))
+            kid_under(store, id, c.cells(), i, prev, kleaf, cc, Ghost(x), Ghost(kup))
         },
         Out::Two { k, id: id2, m: _ } => {
-            kid_cut(store, id, c, i, prev, k, id2, Ghost(x), Ghost(kup))
+            kid_cut(store, id, c.cells(), i, prev, k, id2, Ghost(x), Ghost(kup))
         },
     }
 }

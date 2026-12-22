@@ -1,5 +1,7 @@
 //! The seams: the traits by which one layer sees the layer below, so each is proved against a trait and composed later.
 //! `Kv` (offered by the B-tree on the pager to the transaction layer) and `KvTxn` (one open transaction). Crash safety crosses a seam as a `History`: for every moment, what a crash then recovers to.
+#[cfg(verus_only)]
+use crate::serial::lookup;
 use vstd::prelude::*;
 
 #[allow(unused_imports)]
@@ -64,19 +66,178 @@ pub open spec fn pairs_view(s: Seq<(Vec<u8>, Vec<u8>)>) -> Seq<(Bytes, Bytes)> {
     s.map_values(|p: (Vec<u8>, Vec<u8>)| (p.0@, p.1@))
 }
 
-/// The entries from some key on, as many as came at once, and the key where the next ones begin.
+/// The value of an entry in a list, or a stand-in for it.
+pub trait Shown: Sized {
+    /// It may stand for `v`.
+    spec fn shows(&self, v: Bytes) -> bool;
+
+    fn of(v: Vec<u8>) -> (r: Self)
+        ensures
+            r.shows(v@),
+    ;
+}
+
+impl Shown for Vec<u8> {
+    open spec fn shows(&self, v: Bytes) -> bool {
+        self@ == v
+    }
+
+    fn of(v: Vec<u8>) -> (r: Self) {
+        v
+    }
+}
+
+/// A value that lies with its key, or the word that it is long and lies elsewhere: `get` reads it. So a walk over keys pays for
+/// no value that nobody asked for.
+pub enum Slot {
+    Here(Vec<u8>),
+    Long,
+}
+
+impl Shown for Slot {
+    open spec fn shows(&self, v: Bytes) -> bool {
+        self matches Slot::Here(b) ==> b@ == v
+    }
+
+    fn of(v: Vec<u8>) -> (r: Self) {
+        Slot::Here(v)
+    }
+}
+
+/// The entries of `m` at the keys listed.
+pub open spec fn filled<V>(rows: Seq<(Vec<u8>, V)>, m: KvMap) -> Seq<(Bytes, Bytes)> {
+    rows.map_values(|r: (Vec<u8>, V)| (r.0@, m[r.0@]))
+}
+
+/// `rows` lists, in key order and each once, exactly the entries of `m` in the range; `is_scan` where values may be left out.
+pub open spec fn is_rows<V: Shown>(rows: Seq<(Vec<u8>, V)>, m: KvMap, lo: Bytes, hi: Option<Bytes>) -> bool {
+    &&& is_scan(filled(rows, m), m, lo, hi)
+    &&& forall|i: int| 0 <= i < rows.len() ==> (#[trigger] rows[i]).1.shows(m[rows[i].0@])
+}
+
+/// With all values there it is `is_scan`.
+pub proof fn lemma_rows_scan(rows: Seq<(Vec<u8>, Vec<u8>)>, m: KvMap, lo: Bytes, hi: Option<Bytes>)
+    ensures
+        is_rows(rows, m, lo, hi) <==> is_scan(pairs_view(rows), m, lo, hi),
+{
+    let (s, t) = (filled(rows, m), pairs_view(rows));
+    if is_rows(rows, m, lo, hi) {
+        assert forall|i: int| 0 <= i < rows.len() implies s[i] == t[i] by {
+            assert(rows[i].1.shows(m[rows[i].0@]));
+        }
+        assert(s =~= t);
+    }
+    if is_scan(t, m, lo, hi) {
+        assert forall|i: int| 0 <= i < rows.len() implies s[i] == t[i] && (#[trigger] rows[i]).1.shows(m[rows[i].0@]) by {
+            assert(m.contains_pair(t[i].0, t[i].1));
+        }
+        assert(s =~= t);
+    }
+}
+
+/// Where a list ends that goes on at `next`, in a read up to `to`.
+pub open spec fn ends(next: Option<Vec<u8>>, to: Option<Bytes>) -> Option<Bytes> {
+    match next {
+        Some(n) => Some(n@),
+        None => to,
+    }
+}
+
+/// `next` is where a read of `[from, to)` goes on: after `from`, and before the end.
+pub open spec fn goes_on(next: Option<Vec<u8>>, from: Bytes, to: Option<Bytes>) -> bool {
+    next matches Some(n) ==> lex_lt(from, n@) && (to matches Some(t) ==> lex_lt(n@, t))
+}
+
+/// Entries from some key on, as many as came at once, and the key to go on from; `None` when these are the last.
 pub struct Chunk {
     pub rows: Vec<(Vec<u8>, Vec<u8>)>,
     pub next: Option<Vec<u8>>,
 }
 
-impl Chunk {
-    pub open spec fn end(&self) -> Option<Bytes> {
-        match self.next {
-            Some(n) => Some(n@),
-            None => None,
-        }
+/// The same without the long values, and how many pages were read for it.
+pub struct Outline {
+    pub rows: Vec<(Vec<u8>, Slot)>,
+    pub next: Option<Vec<u8>>,
+    pub pages: Ghost<nat>,
+}
+
+/// More bytes than the entries `s` take where they are listed.
+pub open spec fn heft(s: Seq<(Bytes, Bytes)>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        heft(s.drop_last()) + s.last().0.len() + s.last().1.len() + 21
     }
+}
+
+/// The least `heft` of a page of entries.
+pub const FILL: usize = 1022;
+
+/// The rows up to the `n`-th are those before its key.
+pub proof fn lemma_rows_cut<V: Shown>(rows: Seq<(Vec<u8>, V)>, m: KvMap, lo: Bytes, hi: Option<Bytes>, n: int)
+    requires
+        is_rows(rows, m, lo, hi),
+        0 < n < rows.len(),
+    ensures
+        is_rows(rows.take(n), m, lo, Some(rows[n].0@)),
+        in_range(rows[n].0@, lo, hi),
+        lex_lt(lo, rows[n].0@),
+{
+    let s = filled(rows, m);
+    let t = filled(rows.take(n), m);
+    let k = rows[n].0@;
+    assert(t =~= s.take(n));
+    assert(s[n].0 == k);
+    assert(in_range(s[n].0, lo, hi) && in_range(s[0].0, lo, hi));
+    assert(lex_lt(s[0].0, s[n].0));
+    if lo != s[0].0 {
+        lemma_lex_trans(lo, s[0].0, k);
+    }
+    assert forall|i: int, j: int| #![trigger t[i], t[j]] 0 <= i < j < t.len() implies lex_lt(t[i].0, t[j].0) by {
+        assert(t[i] == s[i] && t[j] == s[j]);
+    }
+    assert forall|i: int| 0 <= i < t.len() implies in_range((#[trigger] t[i]).0, lo, Some(k)) && m.contains_pair(t[i].0, t[i].1) by {
+        assert(t[i] == s[i]);
+        assert(lex_lt(s[i].0, s[n].0));
+    }
+    assert forall|x: Bytes| #[trigger] m.contains_key(x) && in_range(x, lo, Some(k)) implies exists|i: int|
+        0 <= i < t.len() && (#[trigger] t[i]).0 == x by {
+        if let Some(h) = hi {
+            lemma_lex_trans(x, k, h);
+        }
+        let i = choose|i: int| 0 <= i < s.len() && (#[trigger] s[i]).0 == x;
+        lemma_lex_irrefl(x);
+        if i > n {
+            assert(lex_lt(s[n].0, s[i].0));
+            lemma_lex_trans(x, k, x);
+        }
+        assert(t[i].0 == x);
+    }
+    assert forall|i: int| 0 <= i < n implies (#[trigger] rows.take(n)[i]).1.shows(m[rows.take(n)[i].0@]) by {
+        assert(rows.take(n)[i] == rows[i]);
+    }
+}
+
+/// What `Kv::append` returns.
+pub struct Appended {
+    pub flushed: bool,
+    /// What each write replaced. Whoever keeps old versions need not look first for what the writes find anyway.
+    pub olds: Vec<Option<Vec<u8>>>,
+}
+
+pub open spec fn was(o: Option<Vec<u8>>) -> Option<Bytes> {
+    match o {
+        Some(v) => Some(v@),
+        None => None,
+    }
+}
+
+/// `olds[i]` is what the key of `ws[i]` held just before that write.
+pub open spec fn replaced(olds: Seq<Option<Vec<u8>>>, m: KvMap, ws: Seq<Write>) -> bool {
+    &&& olds.len() == ws.len()
+    &&& forall|i: int| 0 <= i < olds.len() ==> was(#[trigger] olds[i]) == lookup(apply(m, ws.take(i)), ws[i].0)
 }
 
 /// An ordered map on disk whose one mutation is an atomic batch. Batches are visible at once and become durable together, with
@@ -127,32 +288,38 @@ pub trait Kv: Sized {
             r is Err ==> self.faulty(),
     ;
 
-    /// The first entry at or after `from`.
-    fn seek(&self, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>)
-        requires
-            self.wf(),
-            !self.dead(),
-        ensures
-            r matches Ok(o) ==> is_seek(pair_view(o), self.view(), from@),
-            r is Err ==> self.faulty(),
-    ;
+    /// The most pages that a `chunk` reads: two paths from the root to a leaf.
+    spec fn deep(&self) -> nat;
 
-    /// The entries at and after `from`, those that one descent finds: at least one if there is one.
-    fn chunk(&self, from: &[u8]) -> (r: Result<Chunk, DbError>)
+    /// A page of entries begins at `k`.
+    spec fn edge(&self, k: Bytes) -> bool;
+
+    /// The entries from `from` up to `to`, at most `most`, those that one search finds: at least one if there is one. It reads
+    /// `deep` pages at most, and unless it was `most` that ended it, it goes on at an `edge`; from one edge to the next are
+    /// `FILL` bytes of entries at least. So a walk of `n` entries of `w` bytes takes at most `2 + 2 * n / most + w / FILL` calls
+    /// (`walk::lemma_walk`). No page is read for a long value.
+    fn chunk(&self, from: &[u8], to: Option<&[u8]>, most: usize) -> (r: Result<Outline, DbError>)
         requires
             self.wf(),
             !self.dead(),
+            most > 0,
         ensures
             r matches Ok(c) ==> {
-                &&& is_scan(pairs_view(c.rows@), self.view(), from@, c.end())
-                &&& c.end() matches Some(n) ==> lex_lt(from@, n) && c.rows@.len() > 0
+                &&& is_rows(c.rows@, self.view(), from@, ends(c.next, opt_view(to)))
+                &&& goes_on(c.next, from@, opt_view(to))
+                &&& c.next is Some ==> c.rows@.len() > 0
+                &&& c.rows@.len() <= most
+                &&& c.pages@ <= self.deep()
+                &&& c.next is Some && c.rows@.len() < most ==> self.edge(c.next->0@) && (self.edge(from@) ==> heft(
+                    filled(c.rows@, self.view()),
+                ) >= FILL)
             },
             r is Err ==> self.faulty(),
     ;
 
-    /// All of `ws` or none of it. An `Err` that is not `Io` changed nothing. `Ok(flushed)`: a crash returns to where it did
-    /// before; but if there was no room to remember one more batch, all the batches before this one were made durable.
-    fn append(&mut self, ws: &Vec<WriteV>) -> (r: Result<bool, DbError>)
+    /// All of `ws` or none of it. An `Err` that is not `Io` changed nothing. After `Ok` a crash returns to where it did before;
+    /// but if there was no room to remember one more batch, all the batches before this one were made durable (`flushed`).
+    fn append(&mut self, ws: &Vec<WriteV>) -> (r: Result<Appended, DbError>)
         requires
             old(self).wf(),
             !old(self).dead(),
@@ -162,11 +329,12 @@ pub trait Kv: Sized {
             r is Err ==> old(self).faulty() || !old(self).fits(writes_view(ws@)),
             r matches Err(DbError::Io) ==> old(self).faulty(),
             atomic(old(self).hist(), final(self).hist(), old(self).synced(), old(self).view()),
-            r matches Ok(flushed) ==> {
+            r matches Ok(a) ==> {
                 &&& !final(self).dead()
                 &&& final(self).view() == apply(old(self).view(), writes_view(ws@))
-                &&& flushed ==> final(self).synced() == old(self).view()
-                &&& !flushed ==> final(self).synced() == old(self).synced() && final(self).hist() == old(self).hist()
+                &&& replaced(a.olds@, old(self).view(), writes_view(ws@))
+                &&& a.flushed ==> final(self).synced() == old(self).view()
+                &&& !a.flushed ==> final(self).synced() == old(self).synced() && final(self).hist() == old(self).hist()
             },
             r matches Err(e) ==> {
                 ||| e is Io && final(self).dead()

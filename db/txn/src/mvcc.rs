@@ -7,7 +7,6 @@ use crate::merge::*;
 use crate::model::*;
 use crate::range::*;
 use crate::runs::*;
-use crate::seek::*;
 use crate::store::*;
 use dbspec::bytes::*;
 use dbspec::seams::*;
@@ -90,158 +89,7 @@ proof fn lemma_undo(s: KvMap, e: Seq<WriteV>, u: Seq<WriteV>)
     lemma_map_ext(t, s);
 }
 
-/// The keys of the undo records from `i` on.
-spec fn undo_keys(u: Seq<Batch>, i: int) -> Set<Bytes>
-    decreases u.len() - i,
-{
-    if i < 0 || i >= u.len() {
-        Set::empty()
-    } else {
-        u[i]@.dom().union(undo_keys(u, i + 1))
-    }
-}
-
-proof fn lemma_undo_keys(u: Seq<Batch>, i: int, k: Bytes)
-    requires
-        0 <= i,
-    ensures
-        undo_keys(u, i).contains(k) <==> exists|j: int| i <= j < u.len() && (#[trigger] u[j])@.dom().contains(k),
-    decreases u.len() - i,
-{
-    if i < u.len() {
-        lemma_undo_keys(u, i + 1, k);
-        if exists|j: int| i <= j < u.len() && (#[trigger] u[j])@.dom().contains(k) {
-            let j = choose|j: int| i <= j < u.len() && (#[trigger] u[j])@.dom().contains(k);
-            assert(j == i || i + 1 <= j);
-        }
-    }
-}
-
-/// The keys of `d` at or after `cur`: what a seek still has to look at.
-spec fn ahead(d: Set<Bytes>, cur: Bytes) -> Set<Bytes> {
-    d.filter(|k: Bytes| lex_le(cur, k))
-}
-
-/// Passing `k` leaves fewer.
-proof fn lemma_ahead(d: Set<Bytes>, cur: Bytes, k: Bytes)
-    requires
-        d.contains(k),
-        lex_le(cur, k),
-    ensures
-        ahead(d, succ(k)).len() < ahead(d, cur).len(),
-{
-    broadcast use group_key;
-
-    let (a, b) = (ahead(d, cur), ahead(d, succ(k)));
-    lemma_succ(k, k);
-    assert forall|x: Bytes| b.contains(x) implies #[trigger] a.remove(k).contains(x) by {}
-    vstd::set_lib::lemma_len_subset(b, a.remove(k));
-}
-
 impl<K: Kv> Mvcc<K> {
-    /// A key no undo record from `i` on mentions reads the same at version `base + i` as now.
-    proof fn lemma_no_undo(&self, i: int, k: Bytes)
-        requires
-            self.ok(),
-            !self.v@.dead,
-            0 <= i <= self.undo@.len(),
-            !undo_keys(self.undo@, i).contains(k),
-        ensures
-            lookup(self.v@.at(self.v@.base + i), k) == lookup(self.kv.view(), k),
-        decreases self.undo@.len() - i,
-    {
-        if i < self.undo@.len() {
-            self.lemma_no_undo(i + 1, k);
-            assert(self.undoes(i));
-            lemma_over(self.v@.at(self.v@.base + i + 1), self.undo@[i]@, k);
-        }
-    }
-
-    /// The least key at or after `cur` of `a` and of the undo records from `i0` on.
-    fn candidate(&self, i0: usize, cur: &[u8], a: &Option<(Vec<u8>, Vec<u8>)>) -> (c: Option<Vec<u8>>)
-        requires
-            self.ok(),
-            i0 <= self.undo@.len(),
-            at_least(pair_view(*a), cur@),
-        ensures
-            c matches Some(k) ==> {
-                &&& lex_le(cur@, k@)
-                &&& at_least(pair_view(*a), k@)
-                &&& (a is Some && (a->0).0@ == k@) || undo_keys(self.undo@, i0 as int).contains(k@)
-                &&& forall|x: Bytes| #[trigger] undo_keys(self.undo@, i0 as int).contains(x) && lex_le(cur@, x) ==> lex_le(k@, x)
-            },
-            c is None ==> a is None && forall|x: Bytes| #[trigger]
-                undo_keys(self.undo@, i0 as int).contains(x) ==> !lex_le(cur@, x),
-    {
-        broadcast use group_key;
-
-        let n = self.undo.len();
-        let mut c: Option<Vec<u8>> = match a {
-            Some(e) => Some(copy(&e.0)),
-            None => None,
-        };
-        let mut i = i0;
-        while i < n
-            invariant
-                self.ok(),
-                n == self.undo@.len(),
-                i0 <= i <= n,
-                at_least(pair_view(*a), cur@),
-                c matches Some(k) ==> {
-                    &&& lex_le(cur@, k@)
-                    &&& at_least(pair_view(*a), k@)
-                    &&& (a is Some && (a->0).0@ == k@) || exists|j: int| i0 <= j < i && (#[trigger] self.undo@[j])@.dom().contains(k@)
-                    &&& forall|j: int, x: Bytes|
-                        i0 <= j < i && #[trigger] self.undo@[j]@.dom().contains(x) && lex_le(cur@, x) ==> lex_le(k@, x)
-                },
-                c is None ==> a is None && forall|j: int, x: Bytes|
-                    i0 <= j < i && #[trigger] self.undo@[j]@.dom().contains(x) ==> !lex_le(cur@, x),
-            decreases n - i,
-        {
-            broadcast use group_key;
-
-            assert(self.undoes(i as int));
-            let b = &self.undo[i];
-            let j = b.lower(cur);
-            let ghost e = b.ents@;
-            proof {
-                lemma_set_of(e);
-                assert forall|x: Bytes| #[trigger] b@.dom().contains(x) && lex_le(cur@, x) implies j < e.len() && lex_le(
-                    e[j as int].0@,
-                    x,
-                ) by {
-                    let y = choose|y: int| 0 <= y < e.len() && #[trigger] e[y].0@ == x;
-                    assert(y > j ==> lex_lt(e[j as int].0@, e[y].0@));
-                }
-            }
-            if j < b.ents.len() {
-                let better = match &c {
-                    Some(k) => matches!(cmp(&b.ents.at(j).0, k), Ord3::Less),
-                    None => true,
-                };
-                if better {
-                    c = Some(copy(&b.ents.at(j).0));
-                    assert(self.undo@[i as int]@.dom().contains(e[j as int].0@));
-                } else {
-                    proof {
-                        lemma_lex_total(e[j as int].0@, c->0@);
-                    }
-                }
-            }
-            i += 1;
-        }
-        proof {
-            assert forall|x: Bytes| #[trigger] undo_keys(self.undo@, i0 as int).contains(x) implies exists|j: int|
-                i0 <= j < n && (#[trigger] self.undo@[j])@.dom().contains(x) by {
-                lemma_undo_keys(self.undo@, i0 as int, x);
-            }
-            if c is Some {
-                lemma_undo_keys(self.undo@, i0 as int, c->0@);
-            }
-        }
-        c
-    }
-
     spec fn undoes(&self, i: int) -> bool {
         let v = self.v@;
         &&& self.undo@[i].inv()
@@ -313,49 +161,80 @@ impl<K: Kv> Mvcc<K> {
         }
         Mvcc { kv, base: 0, undo: Vec::new(), dead: false, dur: 0, v: Ghost(v) }
     }
+}
 
-    /// What the keys of `w` hold now.
-    fn before(&self, w: &Batch) -> (r: Result<Batch, DbError>)
-        requires
-            self.ok(),
-            !self.dead,
-            w.inv(),
-        ensures
-            r is Err ==> self.kv.faulty(),
-            r matches Ok(u) ==> u.ents.wf() && u.ents@.len() == w.ents@.len() && forall|i: int|
-                0 <= i < w.ents@.len() ==> (#[trigger] u.ents@[i]).0@ == w.ents@[i].0@ && val_view(u.ents@[i].1) == lookup(
-                    self.kv.view(),
-                    w.ents@[i].0@,
-                ),
+/// The keys of `ws`, each with what it held before.
+fn undo_of(ws: Vec<WriteV>, olds: Vec<Option<Vec<u8>>>) -> (u: Batch)
+    requires
+        olds@.len() == ws@.len(),
+    ensures
+        u.ents.wf(),
+        u.ents@.len() == ws@.len(),
+        forall|i: int| 0 <= i < ws@.len() ==> (#[trigger] u.ents@[i]).0 == ws@[i].0 && u.ents@[i].1 == olds@[i],
+{
+    let ghost (w0, o0) = (ws@, olds@);
+    let n = ws.len();
+    let mut ws = reversed(ws);
+    let mut olds = reversed(olds);
+    let mut ents: Runs<WriteV> = Runs::new();
+    let mut j: usize = 0;
+    while ws.len() > 0
+        invariant
+            ents.wf(),
+            ents@.len() == j,
+            j + ws@.len() == w0.len(),
+            olds@.len() == ws@.len(),
+            o0.len() == w0.len(),
+            w0.len() == n,
+            forall|i: int| 0 <= i < ws@.len() ==> #[trigger] ws@[i] == w0[w0.len() - 1 - i],
+            forall|i: int| 0 <= i < olds@.len() ==> #[trigger] olds@[i] == o0[w0.len() - 1 - i],
+            forall|i: int| 0 <= i < j ==> (#[trigger] ents@[i]).0 == w0[i].0 && ents@[i].1 == o0[i],
+        decreases ws@.len(),
     {
-        let n = w.ents.len();
-        let mut ents: Runs<WriteV> = Runs::new();
-        let mut j = 0;
-        while j < n
-            invariant
-                self.ok(),
-                !self.dead,
-                n == w.ents@.len(),
-                j <= n,
-                w.inv(),
-                ents.wf(),
-                ents@.len() == j,
-                forall|i: int|
-                    0 <= i < j ==> (#[trigger] ents@[i]).0@ == w.ents@[i].0@ && val_view(ents@[i].1) == lookup(
-                        self.kv.view(),
-                        w.ents@[i].0@,
-                    ),
-            decreases n - j,
-        {
-            match self.kv.get(&w.ents.at(j).0) {
-                Ok(o) => {
-                    ents.insert(j, (copy(&w.ents.at(j).0), o));
-                },
-                Err(e) => return Err(e),
-            }
+        if let (Some(w), Some(o)) = (ws.pop(), olds.pop()) {
+            ents.insert(j, (w.0, o));
             j += 1;
         }
-        Ok(Batch { ents })
+    }
+    Batch { ents }
+}
+
+/// The keys of a sorted batch differ, so what a write replaced is what was there before the batch.
+proof fn lemma_olds(s: KvMap, e: Seq<WriteV>, olds: Seq<Option<Vec<u8>>>, u: Seq<WriteV>)
+    requires
+        sorted(e),
+        replaced(olds, s, writes_view(e)),
+        u.len() == e.len(),
+        forall|i: int| 0 <= i < e.len() ==> (#[trigger] u[i]).0 == e[i].0 && u[i].1 == olds[i],
+    ensures
+        forall|i: int| 0 <= i < e.len() ==> (#[trigger] u[i]).0@ == e[i].0@ && val_view(u[i].1) == lookup(s, e[i].0@),
+{
+    let ws = writes_view(e);
+    assert forall|i: int| 0 <= i < e.len() implies (#[trigger] u[i]).0@ == e[i].0@ && val_view(u[i].1) == lookup(s, e[i].0@) by {
+        assert(was(olds[i]) == lookup(apply(s, ws.take(i)), ws[i].0));
+        assert forall|j: int| 0 <= j < i implies (#[trigger] ws.take(i)[j]).0 != e[i].0@ by {
+            assert(lex_lt(e[j].0@, e[i].0@));
+            lemma_lex_irrefl(e[i].0@);
+        }
+        lemma_apart(s, ws.take(i), e[i].0@);
+    }
+}
+
+/// Writes of other keys leave `k` alone.
+proof fn lemma_apart(s: KvMap, ws: Seq<Write>, k: Bytes)
+    requires
+        forall|j: int| 0 <= j < ws.len() ==> (#[trigger] ws[j]).0 != k,
+    ensures
+        lookup(apply(s, ws), k) == lookup(s, k),
+    decreases ws.len(),
+{
+    if ws.len() > 0 {
+        let t = ws.drop_last();
+        assert forall|j: int| 0 <= j < t.len() implies (#[trigger] t[j]).0 != k by {
+            assert(t[j] == ws[j]);
+        }
+        lemma_apart(s, t, k);
+        assert(ws[ws.len() - 1].0 != k);
     }
 }
 
@@ -511,108 +390,29 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
             proof {
                 assert(self.undoes(i as int));
             }
-            rows = merge(rows, &self.undo[i], lo, hi, Ghost(v.at(v.base + i + 1)));
+            rows = merge_scan(rows, &self.undo[i], lo, hi, Ghost(v.at(v.base + i + 1)));
         }
         Ok(rows)
     }
 
-    fn seek(&self, from: &[u8], ver: u64) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>) {
-        let ghost m = self.v@.at(ver as int);
-        let len = self.undo.len();
-        assert(ver - self.base <= len);
-        let i0 = (ver - self.base) as usize;
-        let ghost d = undo_keys(self.undo@, i0 as int);
-        let mut cur = copy(from);
-        let mut a = match self.kv.seek(from) {
-            Ok(a) => a,
-            Err(e) => return Err(e),
-        };
-        if i0 == len {
-            // nothing is newer than `ver`
-            return Ok(a);
-        }
-        loop
-            invariant
-                self.ok(),
-                !self.dead,
-                self.v@.holds(ver as int),
-                i0 == ver - self.v@.base,
-                m == self.v@.at(ver as int),
-                d == undo_keys(self.undo@, i0 as int),
-                skipped(m, from@, cur@),
-                is_seek(pair_view(a), self.kv.view(), cur@),
-            decreases ahead(d, cur@).len(),
-        {
-            broadcast use group_key;
-
-            let c = self.candidate(i0, &cur, &a);
-            proof {
-                assert forall|x: Bytes| #[trigger] m.contains_key(x) implies self.kv.view().contains_key(x) || d.contains(x) by {
-                    if !d.contains(x) {
-                        self.lemma_no_undo(i0 as int, x);
-                        assert(lookup(m, x) == lookup(self.kv.view(), x));
-                    }
-                }
-            }
-            let k = match c {
-                None => return Ok(None),
-                Some(k) => k,
-            };
-            match self.get(&k, ver) {
-                Err(e) => return Err(e),
-                Ok(Some(v)) => {
-                    assert(m.contains_pair(k@, v@));
-                    return Ok(Some((k, v)));
-                },
-                Ok(None) => {},
-            }
-            // `k` is newer than `ver`
-            let next = succ_of(&k);
-            proof {
-                assert(!m.contains_key(k@));
-                if !d.contains(k@) {
-                    self.lemma_no_undo(i0 as int, k@);
-                    assert(self.kv.view().contains_key(k@));
-                }
-                lemma_skip(m, from@, cur@, k@);
-                lemma_ahead(d, cur@, k@);
-                lemma_succ(k@, k@);
-            }
-            let same = match &a {
-                Some(e) => matches!(cmp(&e.0, &k), Ord3::Same),
-                None => false,
-            };
-            if same {
-                a = match self.kv.seek(&next) {
-                    Ok(a) => a,
-                    Err(e) => return Err(e),
-                };
-            } else {
-                proof {
-                    if let Some(x) = pair_view(a) {
-                        lemma_succ(x.0, k@);
-                        lemma_lex_total(x.0, next@);
-                    }
-                    lemma_seek_on(pair_view(a), self.kv.view(), cur@, next@);
-                }
-            }
-            cur = next;
-        }
+    closed spec fn deep(&self) -> nat {
+        self.kv.deep()
     }
 
     closed spec fn left(&self, from: Bytes) -> nat {
         from_on(self.kv.view(), from).len()
     }
 
-    fn chunk(&self, from: &[u8], ver: u64) -> (r: Result<Chunk, DbError>) {
+    fn chunk(&self, from: &[u8], to: Option<&[u8]>, most: usize, ver: u64) -> (r: Result<Outline, DbError>) {
         let ghost v = self.v@;
-        let c = self.kv.chunk(from)?;
+        let c = self.kv.chunk(from, to, most)?;
         let next = c.next;
         let mut rows = c.rows;
+        let ghost e = ends(next, opt_view(to));
         proof {
             if let Some(n) = val_view(next) {
-                assert(rows@[0].0@ == pairs_view(rows@)[0].0);
-                lemma_from_on(self.kv.view(), from@, rows@[0].0@, n);
+                let k = filled(rows@, self.kv.view())[0].0;
+                lemma_from_on(self.kv.view(), from@, k, n);
             }
         }
         let i0 = (ver - self.base) as usize;
@@ -622,7 +422,9 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
                 self.ok(),
                 v == self.v@,
                 i0 <= i <= self.undo@.len(),
-                is_scan(pairs_view(rows@), v.at(v.base + i), from@, val_view(next)),
+                e == ends(next, opt_view(to)),
+                is_rows(rows@, v.at(v.base + i), from@, e),
+                i == self.undo@.len() && next is Some ==> rows@.len() > 0,
             decreases i,
         {
             i -= 1;
@@ -631,11 +433,11 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
             }
             let hi = match &next {
                 Some(n) => Some(n.as_slice()),
-                None => None,
+                None => to,
             };
             rows = merge(rows, &self.undo[i], from, hi, Ghost(v.at(v.base + i + 1)));
         }
-        Ok(Chunk { rows, next })
+        Ok(Outline { rows, next, pages: c.pages })
     }
 
     fn touched(&self, r: &KeyRange, since: u64) -> (b: bool) {
@@ -688,31 +490,11 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
             assert(dead.at(v.latest() as int) == s);
             assert(dead.at(v.durable as int) == s0);
         }
-        let u = match self.before(&w) {
-            Ok(u) => u,
-            Err(e) => {
-                if matches!(e, DbError::Io) {
-                    // the first failure of the device ends the use of it, a read too
-                    self.dead = true;
-                    self.v = Ghost(dead);
-                    proof {
-                        lemma_still_settled(self.kv.hist(), self.kv.hist(), v, dead);
-                        assert forall|i: int| 0 <= i < self.undo@.len() implies #[trigger] self.undoes(i) by {
-                            assert(old(self).undoes(i));
-                            assert(dead.at(v.base + i + 1) == v.at(v.base + i + 1));
-                            assert(dead.at(v.base + i) == v.at(v.base + i));
-                        }
-                    }
-                }
-                return Err(e);
-            },
-        };
         let ghost t = over(s, w@);
         let ghost next = v.appended(w@);
         proof {
             lemma_last_writes(w.ents@);
             lemma_apply_last(s, writes_view(w.ents@));
-            lemma_undo(s, w.ents@, u.ents@);
             lemma_at_appended(v, w@);
             assert(next.at(v.latest() as int + 1) == t);
             assert(v.holds(v.latest() as int) && v.holds(v.durable as int));
@@ -720,8 +502,14 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
         }
         let ws = w.ents.into_vec();
         match self.kv.append(&ws) {
-            Ok(flushed) => {
-                if flushed {
+            Ok(a) => {
+                let ghost olds = a.olds@;
+                let u = undo_of(ws, a.olds);
+                proof {
+                    lemma_olds(s, w.ents@, olds, u.ents@);
+                    lemma_undo(s, w.ents@, u.ents@);
+                }
+                if a.flushed {
                     self.dur = self.base + self.undo.len() as u64;
                 }
                 let ghost next = StoreView { durable: self.dur as nat, ..next };

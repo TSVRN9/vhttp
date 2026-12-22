@@ -7,6 +7,7 @@ pub mod chain;
 pub mod check;
 pub mod mem;
 pub mod node;
+pub mod page;
 pub mod order;
 pub mod store;
 pub mod tree;

@@ -3,6 +3,7 @@
 use crate::ast::*;
 #[cfg(verus_only)]
 use crate::codec::*;
+use crate::cursor::*;
 #[cfg(verus_only)]
 use crate::change::at_table;
 use crate::entries::*;
@@ -880,7 +881,7 @@ pub fn uniq_rows_exec<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, x: &Index, 
     let ghost view0 = m.view();
     let ghost b0 = m.work();
     let ghost mut i: int = 0;
-    let mut from = copy_bytes(hd.as_slice());
+    let mut cur = Cursor::new(copy_bytes(hd.as_slice()), cap_exec(hd.as_slice()));
     let mut out: Vec<Row> = Vec::new();
     proof {
         crate::scan::lemma_scan_all(db, n);
@@ -890,6 +891,7 @@ pub fn uniq_rows_exec<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, x: &Index, 
     loop
         invariant_except_break
             m.work().reads == b0.reads + i,
+            scan_at(db, n, cur.at(), i),
         invariant
             b0 == old(m).work(),
             m.work().writes == b0.writes,
@@ -905,7 +907,8 @@ pub fn uniq_rows_exec<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, x: &Index, 
             rs == db[n].rows,
             0 <= i <= rs.len(),
             out@.len() <= i,
-            scan_at(db, n, from@, i),
+            cur.good(view0),
+            cur.to() == cap(hd@),
             wide(out@, x@.cols.len()),
             rows(out@) == full_cols(x@, rs.take(i)),
         ensures
@@ -913,12 +916,11 @@ pub fn uniq_rows_exec<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, x: &Index, 
             m.work().reads == b0.reads + rs.len() + 1,
         decreases rs.len() - i,
     {
-        match next_row(m, hd, &from, Ghost(n), Ghost(i), Ghost(db)) {
+        match next_row(m, hd, &mut cur, Ghost(n), Ghost(i), Ghost(db)) {
             Err(e) => return Err(e),
             Ok(None) => break,
-            Ok(Some((k, r))) => {
+            Ok(Some((_, r))) => {
                 proof {
-                    lemma_scan_next(db, n, i);
                     assert(rs.take(i + 1).drop_last() =~= rs.take(i));
                     assert(rs.take(i + 1).last() == rs[i]);
                 }
@@ -929,11 +931,7 @@ pub fn uniq_rows_exec<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, x: &Index, 
                     assert(rows(out@) =~= o.push(ix_cols(x@, rs[i])));
                     m.hold(Ghost(1));
                 }
-                from = k;
-                let ghost k0 = from@;
-                from.push(0);
                 proof {
-                    assert(from@ =~= k0 + seq![0u8]);
                     i = i + 1;
                 }
             },
