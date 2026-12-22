@@ -40,7 +40,7 @@ pub open spec fn reopens(n: Media, ok: spec_fn(KvMap) -> bool) -> bool {
 }
 
 /// A new, empty database on a device nobody looks at yet: a crash before this returns can leave anything. Of the device's
-/// blocks one is a header, `log` are the log and the rest are pages.
+/// blocks one is a header, two logs for batches of `log - 1` blocks follow (`dbpager::duo::parts_for`), and the rest are pages and their tables.
 pub fn create<D: Disk>(dev: D, log: u64) -> (r: Result<Db<D>, DbError>)
     requires
         dev@.ready(),

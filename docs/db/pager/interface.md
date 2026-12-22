@@ -6,9 +6,9 @@ Everything below is implemented and proved; the contracts are in the source.
 
 | call | what |
 |---|---|
-| `create(dev, log)` | an empty map on a fresh device, `log` blocks of which, at least 5, are the log; a crash before it returns can leave anything |
+| `create(dev, log)` | an empty map on a fresh device, with a log that holds batches of `log - 1` blocks, 5 <= `log` <= 1,000,000 (`vol::blocks_for(log, pages)`: how large the device must be); a crash before it returns can leave anything |
 | `open(dev)` | no precondition. A database, or an error with the device (`NotOpened`); see below. Reads every page in use |
-| `open_known(dev)` | needs `!recovers_to(m).contains(None)` for the device's present state `m`; returns one of the maps in `recovers_to(m)`; an error only if the device failed, with the device, in no state worse than `m` since. Reads the header, the log and page 0 |
+| `open_known(dev)` | needs `!recovers_to(m).contains(None)` for the device's present state `m`; returns one of the maps in `recovers_to(m)`; an error only if the device failed, with the device, in no state worse than `m` since. Reads the header, the log, the tables and page 0, and writes the log and the tables anew |
 | `get`, `scan`, `seek` | `Kv`'s; `Err(Read)` or `Err(Corrupt)` when a page cannot be read, with nothing changed |
 | `append(batch)` | all or nothing, visible at once. A crash returns to `synced()` as before; only when the log has no room for the batch are those before it made durable first (`Ok(true)`). `Err(Io)`: the handle is dead; other errors changed nothing: `TooBig` (a key over 511 bytes, a value over 2^30, or a batch the log cannot hold: each page it changes takes 4100 bytes there, and a value of `n` bytes changes `n / 4084` of them), `Full` (no free page), `Read`, `Corrupt` |
 | `sync()` | makes every batch durable at once: a crash inside it returns to `synced()` or `view()`. Costs nothing when nothing waits. `Err(Io)`: the handle is dead |
@@ -38,13 +38,18 @@ Alternatives not taken: a flag "closed properly" to skip the check (trusts the f
 
 ## Below
 
-`db_disk::wal::Wal` and `db_disk::page::PageStore` on parts of the device, `dbtree::big::BigTree` on this crate's `Pager`.
+`db_disk::journal::Journal` and `db_disk::page::PageStore` on parts of the device, `dbtree::big::BigTree` on this crate's `Pager`.
 
 ## Inside
 
 | module | what |
 |---|---|
 | `duo` | the file: block 0 a header, then the log, then the pages. The only code that touches the device. Each call says what a crash inside it leaves of the three |
+| `tree` | which version of each page counts: the tables, where they are, and why an old block is refused (`disk/design.md`, "Old blocks and lost writes") |
+| `update` | the tables in memory; what a checkpoint and `open` write of them |
+| `store` | `duo` with its root and tables: numbered pages, a log of batches, what recovery makes of a device (`rec`), checkpoints |
+| `reopen` | why a crash while a file is opened is harmless |
+| `place` | what recovery makes of a file with a block that is old, or in the wrong place |
 | `redo` | the log record: pages by number; what replaying records does |
 | `check` | page 0 and the free list of a file of unknown content |
 | `vol` | atomic batches of whole pages: each is one log record, a sync writes those that wait; the page file is written only at a checkpoint, from the log |
@@ -54,8 +59,9 @@ Alternatives not taken: a flag "closed properly" to skip the check (trusts the f
 | `pager` | one transaction's write buffer, page allocator, commit, rollback; the tree's `PageStore`. `Reader`: the same, read only |
 | `kv` | the tree on it; `is_db`: the pages are a database and none is lost |
 
-Block 0 is a sealed page: `vdbfile2`, the log's length in blocks (8 bytes, little endian), zeros. It is written once, last thing in `create`; `open`
-writes the same bytes back. Page numbers count from the first block after the log.
+Block 0 is a sealed page: `vdbfile3`, the length of both logs together in blocks (8 bytes, little endian), zeros. It is written once, last thing in `create`; `open`
+writes the same bytes back. Then the logs, then groups of 512 blocks: 4 for tables, 508 pages. The first record of a log, the root: its generation (4), the
+device's size in blocks (8), the first table (4092).
 
 Pages from the high-water mark on mean nothing: `redo::trim` leaves them out of what a crash can leave.
 
@@ -65,12 +71,12 @@ page (0: none), zeros. Log record: for each page, its number (8) and contents (4
 ## Memory
 
 - **Writes and flushes** are counted in the `ensures` of `append` and `sync` (`Room::append_calls`, `sync_calls`; `disk::calls`). An `append` makes none
-  while the log has room for it. A `sync` makes one for each 4076 bytes that wait, and three to end them; each batch waits as 4 bytes and 4100 for
-  each page it changes and the root's. When the log is full, `append` does that `sync` and then a checkpoint: at most one write for each block of
-  the log, and three. `Room::appended` and `Room::synced` say what is free after each, so the sum over many calls can be taken.
+  while the log has room for it. A `sync` makes one for each 4076 bytes that wait, and four to end them; each batch waits as 4 bytes and 4100 for
+  each page it changes and the root's. When the log is full, `append` does that `sync` and then a checkpoint: at most three writes for each page in
+  the log (the page and two tables), 11, and one for each 1360 blocks of the log (`store::checkpoint_calls`). The size of the file is not in it. `Room::appended` and `Room::synced` say what is free after each, so the sum over many calls can be taken.
 - **What the log holds and what a transaction changed** are hash tables on the page number (`table`), not one entry per page of the file. A page in the
   log's table took 4100 bytes in the log, so there are at most as many as the log has blocks (`Vol::lemma_held`, `TreeKv::lemma_held`). Batches that wait
-  for a `sync` count: they fit in the log too. Opening costs what the log holds, `open_known` nothing per page of the file.
+  for a `sync` count: they fit in the log too. Opening costs what the log holds; `open_known` nothing per page of the file but for one table in memory for each 2 GB, and 2048 of the others in a cache like the next.
 - **The cache** (`cache`) keeps 2048 pages read from the file, 8 MiB, the least recently used of a set of 8 going first. It is right about the *committed*
   pages (`Clean`), so a checkpoint, which moves pages from the log to the file, changes nothing in it, and a commit takes out the pages it wrote.
   `get` has `&self`, so the cache needs a cell: `vstd`'s `RwLock`, because `InvCell` is not `Sync` and `dbkv::shared` lends the database to
@@ -81,9 +87,9 @@ page (0: none), zeros. Log record: for each page, its number (8) and contents (4
 `create` allocates the whole file; its size is a limit until somebody raises it. `db_disk_file::FileDisk::grow(path, blocks)` does, on a closed file: zeros
 at the end, then a sync. Nothing in the database has to know: the pages are the file's last part and those from the high-water mark on are
 unused, so `open` takes the new length and allocates from it. `grow::lemma_grown`: whatever the added blocks hold, the longer device recovers to
-nothing the shorter one could not. `lives::theorem_lives` allows it between any two lives (`grows_to`). So a crash in the middle of `grow`
+nothing the shorter one could not. The root has the size the device had: `open` refuses a shorter one, and writes a root with the new size. `lives::theorem_lives` allows it between any two lives (`grows_to`). So a crash in the middle of `grow`
 is harmless, and it can be called again.
 
 Not taken: a sparse file (`TRUSTED.md` has "fully allocated", and a drive without space would then fail in a checkpoint, killing the database, not
-refuse a commit with `Full`), and a size in the header (one more thing to change atomically). Growing an open database would need `Disk` to change size, a new
+refuse a commit with `Full`). Growing an open database would need `Disk` to change size, a new
 premise.

@@ -15,7 +15,7 @@ allows for this.
 read of one finds any mix of what each byte may be (`shows`), the next read another; only a write ends it. A half-programmed flash
 page behaves so. The consequences:
 
-- The log writes back each block recovery relied on, then flushes. So does `duo` with the header.
+- `open` writes the log that was found into the other half and flushes, before anything else relies on it. `duo` writes the header back.
 - A crash image of the log can mix what several earlier crashes left, so recovery is not stated as "the image refines one image" but by
   outcomes: whatever is recovered now, a crash image of the first state would have given too (`wal_could`, `log::could`).
 - A page in flight is always still in the log. It is never read from the page file before the checkpoint has written it again, so no
@@ -63,10 +63,9 @@ flushed. **No assumption about checksums is needed; the price is two flushes per
 assumption in it: an owner decision, not made here.
 
 The flag is three copies at offsets 4084, 4088 and 4092, read by majority. Torn, it may be read either way, and both are right:
-the batch was not acknowledged. Damage to a read reaches one copy at most. Recovery writes back every block it accepts with
-whole flags and flushes, so its answer is final; that makes recovery cost one write of the log.
+the batch was not acknowledged. Damage to a read reaches one copy at most. The mirror (below, "Old blocks and lost writes") is three copies too.
 
-Emptying the log is the same write in reverse on block 0. The log does not wrap around, as in SQLite: reset it at a checkpoint.
+Emptying a log is the same write in reverse on block 0. A log does not wrap around, as in SQLite: a checkpoint goes over to the other one.
 
 ## What checksums are for
 
@@ -151,12 +150,11 @@ After a failed write or flush the device is dead and every later call fails, sin
 
 - Block of the page file: 4092 bytes, CRC-32C (little endian) of the block's number (8 bytes, not stored) and those. The last 4 of the 4092 are the version.
 - Table: 508 versions, 508 last words of pages, or 1020 versions of tables; 4 bytes each, little endian. Then two or six bytes of nothing, and its own version.
-- Log block: payload length (4), payload (up to 4076) and zeros, CRC-32C (4) of the block's number in the log and all this, flag (12: all 1 or all 0). Block 0's payload is
+- Log block: payload length (4), payload (up to 4076) and zeros, CRC-32C (4) of the block's number in its log (from block 2 on with the generation), not stored, and all this, flag (12: all 1 or all 0). Block 0's payload is
   `vdblog03`.
 - Record: length (4), bytes. A batch starts on a fresh block; a record may cross blocks inside its batch.
 
 ## Sizes and costs
 
-A batch takes `ceil(bytes / 4076)` blocks, rewrites one more, and flushes twice. Recovery holds the log in memory three times (its
-pages, their bytes in one string, the records), and writes all of it back and flushes, after a clean shutdown too: `reset`
-before closing makes the next open cheap.
+A batch takes `ceil(bytes / 4076)` blocks, rewrites one more and a mirror, and flushes twice. Recovery holds the log in memory three times (its
+pages, their bytes in one string, the records), and writes all of it twice, after a clean shutdown too. So a log is at most 1,000,000 blocks.

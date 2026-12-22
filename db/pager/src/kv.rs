@@ -580,8 +580,8 @@ impl<D: Disk> TreeKv<D> {
         Ok(k)
     }
 
-    /// `open` for a device that is known to hold a database after any crash, which the caller has proved: it reads the header, the log and
-    /// page 0 and nothing else. `dbkv::db::theorem` and the lemmas after it give the precondition.
+    /// `open` for a device that is known to hold a database after any crash, which the caller has proved: it reads the header, the log, the
+    /// tables and page 0 and nothing else, and writes the log and the tables anew. `dbkv::db::theorem` and the lemmas after it give the precondition.
     pub fn open_known(dev: D) -> (r: Result<Self, NotOpened<D>>)
         requires
             dev@.ready(),

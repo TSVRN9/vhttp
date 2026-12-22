@@ -7,7 +7,7 @@
   under a temporary name, then `FileDisk::publish` the file. Where the file has its name, there is a database.
 - `db::open(dev)`: the database a crash or an orderly end left; of any other bytes an error, or the database they happen to be
   (`../pager/interface.md`, "Opening any file"). No precondition. Reads every page in use, and writes back what came from the page file.
-- `db::open_known(dev)`: the same for a caller that has proved the device holds a database; reads the header, the log and page 0.
+- `db::open_known(dev)`: the same for a caller that has proved the device holds a database; reads the header, the log, the tables (0.8 % of the file) and page 0.
 - On `Err`, either gives the device back (`NotOpened { why, dev }`): close it and open afresh. A crash after it is no worse than the one before.
 - `db::theorem(&db)`: the claim, between calls, about `device(&db)`: whatever a crash makes of it can be opened, to a state the history explains.
   `lemma_power_in_call`, `lemma_power_in_commit`: inside one. `lemma_reopened`: from any of them to `open_known`'s precondition, and what
