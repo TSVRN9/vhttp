@@ -767,7 +767,7 @@ proof fn lemma_born_kept(v: Vw, v2: Vw, s: MState, a: nat, al: nat, o: Obj)
 }
 
 /// `StorageLive` in MIR, where `e` places the next object in local `n`'s own stretch.
-proof fn lemma_live(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, n: nat, a: nat, z: nat, al: nat)
+pub proof fn lemma_live(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, n: nat, a: nat, z: nat, al: nat)
     requires
         n < fr.locs.len(), n < b.locals@.len(), szal(m, b.locals@[n as int].ty) == Some((z, al)),
         forall|sh: Seq<BShape>| sh.len() == mem.objs.len() ==> #[trigger] (e.stack)(sh, z, al) == Some(a),

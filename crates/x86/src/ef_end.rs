@@ -4,7 +4,9 @@ use crate::ef_branch::*;
 use crate::ef_callee::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_go::*;
-use crate::ef_rv::bytes_of;
+use crate::ef_rv::{bytes_of, int_of};
+#[cfg(verus_keep_ghost)]
+use crate::ef_rv::num_ok;
 use crate::ef_seg::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_sim::*;
@@ -18,14 +20,16 @@ use crate::tv_cut::lemma_facts_ext;
 use crate::tv_mem::Wr;
 use crate::tv_term::*;
 #[cfg(verus_keep_ghost)]
-use ctmir::mir::{Body, Operand, TerminatorKind};
+use ctmir::mir::{Body, NonDivergingIntrinsic, Operand, StatementKind, TerminatorKind};
 use ctmir::mir::SwitchTargets;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff::*;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_ev::oper;
 #[cfg(verus_keep_ghost)]
-use ctmir::sem_eff_run::{at, term};
+use ctmir::sem_eff_run::{at, stmt, term};
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff_ty::int_val;
 use vstd::prelude::*;
 
 verus! {
@@ -426,6 +430,114 @@ pub proof fn thm_end_none(w: Side, bd: Body, k: TerminatorKind, n: Seq<Node>, fs
         assert(leaves(w, bd, k, n, seq![], k is Abort, b, p, p.ch, ctmir::sem_eff_run::stop(p.c, r)));
     }
     reveal(term_goes);
+}
+
+// ---- statements that write nothing ----
+
+/// A statement that does nothing leaves the state as it is.
+pub proof fn thm_st_idle(w: Side, bd: Body, k: StatementKind, n: Seq<Node>, fs: Seq<Fact>, st: SSt)
+    requires ctmir::sem_eff_jump::idle(k),
+    ensures stmt_goes(w, bd, k, n, fs, st, n, fs, st),
+{
+    hide(mir_ok);
+    hide(stmt);
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n, st, b, v, p) && facts_ok(n, b.q, fs) implies exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
+        #[trigger] comes(w, did(w, bd, p, k), n, fs, st, b, p, ch1, v1, o) by {
+        lemma_ch_refl(p.ch);
+        lemma_same_at(n, st, b, v, p);
+        assert forall|e: EEnv| #[trigger] under(w, e, p.ch) implies did(w, bd, p, k)(e) == Ok::<(Mem, EFr), Er>((p.c.mem, p.c.stk.last())) by { ctmir::sem_eff_jump::lemma_idle(w.m, e, bd, p.c.mem, p.c.stk.last(), k); }
+        assert(comes(w, did(w, bd, p, k), n, fs, st, b, p, p.ch, v, Ok((p.c.mem, p.c.stk.last()))));
+    }
+    reveal(stmt_goes);
+}
+
+/// The point as it is, with other choices maybe.
+proof fn lemma_same_at(n: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires mir_ok(n, st, b, v, p),
+    ensures forall|ch: Ch| #[trigger] amid(p, ch, p.c.mem, p.c.stk.last()) == (Pt { ch, ..p }),
+{
+    hide(st_ok);
+    assert(p.c.stk.update(p.c.stk.len() - 1, p.c.stk.last()) =~= p.c.stk);
+}
+
+/// `Assume` of an operand `sv`: the fact that its number is 1.
+pub fn st_assume(a: &mut Arena, fs: &Vec<Fact>, st: &SSt, sv: &SV) -> (o: Option<Vec<Fact>>)
+    requires old(a).wf(), facts_in(old(a).ns@, fs@), st_in(old(a).ns@, *st), cks_in(old(a).ns@, sv.cs@),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        o matches Some(gs) ==> facts_in(final(a).ns@, gs@) && forall|w: Side, bd: Body, d: Operand, n0: Seq<Node>, f0: Seq<Fact>| #[trigger] oper_goes(w, bd, d, n0, f0, *st, old(a).ns@, fs@, *sv) ==>
+            stmt_goes(w, bd, StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(d)), n0, f0, *st, final(a).ns@, gs@, *st),
+{
+    let ghost a0 = *a;
+    let t = match int_of(a, &sv.cs) { Some(t) => t, None => return None };
+    let mut gs = crate::tv_seg::facts_clone(fs);
+    gs.push(Fact { t, v: 1 });
+    proof {
+        lemma_facts_ext(a0, *a, fs@);
+        assert(gs@ =~= fs@.push(Fact { t, v: 1 }));
+        assert(int_is(a0.ns@, a.ns@, *sv, t));
+        assert forall|w: Side, bd: Body, d: Operand, n0: Seq<Node>, f0: Seq<Fact>| #[trigger] oper_goes(w, bd, d, n0, f0, *st, a0.ns@, fs@, *sv) implies
+            stmt_goes(w, bd, StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(d)), n0, f0, *st, a.ns@, gs@, *st) by { thm_st_assume(w, bd, d, n0, f0, *st, a0, fs@, *sv, *a, t); }
+    }
+    Some(gs)
+}
+
+/// `t` is the integer that the bytes of `sv` hold.
+pub open spec fn int_is(n1: Seq<Node>, n2: Seq<Node>, sv: SV, t: usize) -> bool { forall|v: Vw, q: Rho, bs: Seq<AB>| #[trigger] cks_ok(v, n1, q, sv.cs@, bs) ==> num_ok(int_val(bs), val(n2, q, t)) }
+
+/// **`Assume`.**
+pub proof fn thm_st_assume(w: Side, bd: Body, d: Operand, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, a1: Arena, f1: Seq<Fact>, sv: SV, a2: Arena, t: usize)
+    requires ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), oper_goes(w, bd, d, n0, f0, st, a1.ns@, f1, sv), int_is(a1.ns@, a2.ns@, sv, t),
+    ensures stmt_goes(w, bd, StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(d)), n0, f0, st, a2.ns@, f1.push(Fact { t, v: 1 }), st),
+{
+    hide(mir_ok);
+    hide(stmt);
+    hide(cks_ok);
+    let (k, f2) = (StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(d)), f1.push(Fact { t, v: 1 }));
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) implies exists|ch1: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
+        #[trigger] comes(w, did(w, bd, p, k), a2.ns@, f2, st, b, p, ch1, v1, o) by {
+        reveal(oper_goes);
+        let (ch1, r) = choose|ch1: Ch, o: Result<EV, Er>| #[trigger] oper_at(w, bd, d, a1.ns@, f1, st, sv, b, v, p, ch1, o);
+        lemma_same_at(n0, st, b, v, p);
+        lemma_assume_at(w, bd, d, st, a1, f1, sv, a2, t, b, v, p, ch1, r);
+    }
+    reveal(stmt_goes);
+}
+
+proof fn lemma_fact_more(n: Seq<Node>, q: Rho, fs: Seq<Fact>, f: Fact)
+    requires facts_ok(n, q, fs), val(n, q, f.t) == f.v,
+    ensures facts_ok(n, q, fs.push(f)),
+{
+    let g = fs.push(f);
+    assert forall|i: int| 0 <= i < g.len() implies val(n, q, (#[trigger] g[i]).t) == g[i].v by { if i < fs.len() { assert(g[i] == fs[i]); } }
+}
+
+proof fn lemma_assume_at(w: Side, bd: Body, d: Operand, st: SSt, a1: Arena, f1: Seq<Fact>, sv: SV, a2: Arena, t: usize, b: Bk, v: Vw, p: Pt, ch1: Ch, r: Result<EV, Er>)
+    requires
+        ext(a1, a2), facts_in(a1.ns@, f1), st_in(a1.ns@, st), oper_at(w, bd, d, a1.ns@, f1, st, sv, b, v, p, ch1, r), int_is(a1.ns@, a2.ns@, sv, t),
+        forall|ch: Ch| #[trigger] amid(p, ch, p.c.mem, p.c.stk.last()) == (Pt { ch, ..p }),
+    ensures exists|c: Ch, v1: Vw, o: Result<(Mem, EFr), Er>|
+        #[trigger] comes(w, did(w, bd, p, StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(d))), a2.ns@, f1.push(Fact { t, v: 1 }), st, b, p, c, v1, o),
+{
+    hide(mir_ok);
+    hide(stmt);
+    hide(cks_ok);
+    hide(int_val);
+    let (k, f2) = (StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(d)), f1.push(Fact { t, v: 1 }));
+    let fr = p.c.stk.last();
+    let o = match r { Ok(x) => if int_val(x.bs) == Ok::<u128, Er>(1) { Ok::<(Mem, EFr), Er>((p.c.mem, fr)) } else { Err(Er::Ub(Uk::Unreachable)) }, Err(x) => Err(x) };
+    assert forall|e: EEnv| #[trigger] under(w, e, ch1) implies did(w, bd, p, k)(e) == o by { ctmir::sem_eff_jump::lemma_assume(w.m, e, bd, p.c.mem, fr, d); }
+    if o is Ok {
+        let x = r->Ok_0;
+        assert(cks_ok(v, a1.ns@, b.q, sv.cs@, x.bs));
+        assert(num_ok(int_val(x.bs), val(a2.ns@, b.q, t)));
+        lemma_mir_ext(a1, a2, st, b, v, Pt { ch: ch1, ..p });
+        lemma_facts_ext(a1, a2, f1);
+        assert(facts_ok(a2.ns@, b.q, f1));
+        lemma_fact_more(a2.ns@, b.q, f1, Fact { t, v: 1 });
+        assert(amid(p, ch1, p.c.mem, fr) == (Pt { ch: ch1, ..p }));
+    }
+    assert(comes(w, did(w, bd, p, k), a2.ns@, f2, st, b, p, ch1, v, o));
 }
 
 } // verus!
