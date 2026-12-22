@@ -526,27 +526,6 @@ pub open spec fn sat_open_base(w: SatOpen, p: SatOpenParts) -> bool {
     &&& sat_open_lcs(w)
 }
 
-/// The events of the witness's STREAM frame are within `EV_CAP`: what its polls are charged by.
-pub proof fn lemma_sat_ev1_cap(s0: Streams, s1: Streams, ev0: Seq<StreamEvent>, ev1: Seq<StreamEvent>)
-    requires
-        s0.wf(),
-        forall|x: u64| #[trigger] s0.rx_trace(x) == Seq::<SpecRecvIn>::empty(),
-        forall|x: u64| !#[trigger] s0.send_reset(x),
-        ev0.len() == 0,
-        peer_step(s0, s1, ev_pushed(ev0, ev1)),
-        s1.wf(),
-    ensures
-        ev1.len() <= EV_CAP,
-{
-    let e = Seq::<SpecStreamEvent>::empty();
-    lemma_ev_match_fresh(s0);
-    assert(event_views(ev0) =~= e);
-    assert(e + ev_pushed(ev0, ev1) =~= event_views(ev1));
-    lemma_ev_match_peer(s0, s1, e, ev_pushed(ev0, ev1));
-    lemma_ev_bound(s1, event_views(ev1));
-    lemma_ev_cap();
-}
-
 /// H34F-R15: the witness's two event queues match the streams' pending events (`ev_match`), so each is within `EV_CAP`
 /// (split from `sat_ConnApi_open` for the rlimit).
 pub proof fn lemma_sat_ev_caps(

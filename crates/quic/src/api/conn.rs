@@ -1114,7 +1114,16 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams, Tracked
     proof {
         assert(ev0 =~= Seq::<StreamEvent>::empty());
         lemma_sat_open_frame(s0, s1, f@, ev0, ev@, fr);
-        lemma_sat_ev1_cap(s0, s1, ev0, ev@);
+        // The frame's events are within `EV_CAP`: what their polls are charged by.
+        assert(ev@.len() <= crate::streams::EV_CAP) by {
+            let e = Seq::<crate::recv_stream::SpecStreamEvent>::empty();
+            crate::streams::lemma_ev_match_fresh(s0);
+            assert(crate::recv_stream::event_views(ev0) =~= e);
+            assert(e + ev_pushed(ev0, ev@) =~= crate::recv_stream::event_views(ev@));
+            crate::streams::lemma_ev_match_peer(s0, s1, e, ev_pushed(ev0, ev@));
+            crate::streams::lemma_ev_bound(s1, crate::recv_stream::event_views(ev@));
+            crate::streams::lemma_ev_cap();
+        }
         assert(ev@.len() * crate::streams::c_polled() <= crate::streams::EV_CAP as nat * crate::streams::c_polled()) by (nonlinear_arith)
             requires
                 ev@.len() <= crate::streams::EV_CAP,
