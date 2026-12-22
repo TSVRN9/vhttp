@@ -1,8 +1,7 @@
 //! Which shipped functions the segment checker accepts without cuts, and what stops the others.
 //! `TV_DUMPS=<mir-a.json,mir-b.json> TV_OS=<binary> TV_SYMS=<lines "addr size demangled::name", from nm -S --demangle>
 //! cargo test --release -p x86 --test tv_survey -- --nocapture`; skipped when unset. It asserts nothing.
-use ctcore::syntax::IntTy;
-use ctmir::eval_tab::{t_inst_body, t_int_ty, t_is_zst, t_layout, t_rigid, tabs, Tabs};
+use ctmir::eval_tab::{t_inst_body, t_int_ty, t_layout, t_rigid, tabs, Tabs};
 use ctmir::json::parse;
 use ctmir::mir::*;
 use ctmir::policy::parse_manifests;
@@ -14,11 +13,12 @@ use x86::isa::Instr;
 use x86::tv_cut::Cut;
 use x86::tv_mir::sym_entry;
 use x86::tv_mt::{mt, Mx};
-use x86::tv_mx::{Cx, RK};
+use x86::tv_entry::entry_of;
+use x86::tv_mx::Cx;
 use x86::tv_seg::segment;
 use x86::tv_step::sym_step;
 use x86::tv_sym::{MS, SFl, SV};
-use x86::tv_term::{low, Arena, Node};
+use x86::tv_term::{intern, Arena, Fact, Node};
 
 fn arena() -> Arena { Arena { ns: (0..20).map(Node::Var).collect() } }
 
@@ -28,8 +28,11 @@ fn ms(pc: u64) -> MS {
     MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: vec![], pc }
 }
 
+/// The checker recurses along paths, so a large function needs more stack than a test thread has.
 #[test]
-fn survey() {
+fn survey() { std::thread::Builder::new().stack_size(4 << 30).spawn(all).unwrap().join().unwrap() }
+
+fn all() {
     let (Ok(ds), Ok(os), Ok(sy)) = (std::env::var("TV_DUMPS"), std::env::var("TV_OS"), std::env::var("TV_SYMS")) else { return };
     let img = read_elf(&std::fs::read(os).unwrap()).expect("elf");
     let mut syms: BTreeMap<String, (u64, u64)> = BTreeMap::new();
@@ -50,25 +53,13 @@ fn survey() {
             let name = String::from_utf8_lossy(&inst.name).into_owned();
             let Some(&(at, size)) = syms.get(&name) else { continue };
             let Some(b) = t_inst_body(&m, &tb, i) else { continue };
-            let mut a = arena();
-            let (mut args, mut ok) = (vec![], b.arg_count <= 6);
-            for k in 0..b.arg_count.min(6) {
-                let reg = [7, 6, 2, 1, 8, 9][k];
-                match t_int_ty(&m, &tb, b.locals[k + 1].ty).map(bytes) {
-                    Some(n) if n <= 8 => args.push(SV::Int(low(&mut a, n, 4 + reg))),
-                    _ => ok = false,
-                }
-            }
-            let rk = match t_int_ty(&m, &tb, b.locals[0].ty).map(bytes) {
-                Some(n) if n <= 8 => RK { n, max: u64::MAX >> (64 - 8 * n as u32), slots: b.arg_count },
-                None if t_is_zst(&m, &tb, b.locals[0].ty) => RK { n: 0, max: 0, slots: b.arg_count },
-                _ => { ok = false; RK { n: 0, max: 0, slots: 0 } },
-            };
-            if !ok {
+            let Some(en) = entry_of(&m, &tb, i) else {
                 let tys: Vec<String> = (0..=b.arg_count).map(|k| ty(&m, &tb, b.locals[k].ty)).collect();
                 println!("signature: {name} ({size:#x} bytes) {} -> {}", tys[1..].join(", "), tys[0]);
-            }
-            if !ok { *tally.entry("signature".into()).or_default() += 1; continue; }
+                *tally.entry("signature".into()).or_default() += 1;
+                continue;
+            };
+            let mut a = en.a;
             let g = img.segs.iter().find(|g| g.x && g.vaddr <= at && at < g.vaddr + g.data.len() as u64).unwrap();
             let o = (at - g.vaddr) as usize;
             let code = g.data[o..(o + size as usize + 15).min(g.data.len())].to_vec();
@@ -76,19 +67,22 @@ fn survey() {
             while p < size as usize {
                 let Some((ins, l)) = dis(&code[p..], at + p as u64) else { bad.push("undecoded".to_string()); break };
                 let mut a2 = arena();
-                if sym_step(&mut a2, 256, &vec![], &vec![], &mut ms(at + p as u64), &ins, l as u64).is_none() {
+                if sym_step(&mut a2, 256, &en.gs, &vec![], &mut ms(at + p as u64), &ins, l as u64).is_none() {
                     bad.push(kind(&ins).to_string());
                 }
                 p += l;
             }
             let mk = |a: &mut Arena, args: Vec<SV>| sym_entry(&m, &tb, i, a, args);
             let mx = Mx { m: &m, tb: &tb, pol: &pol };
-            let Some(f) = mk(&mut a, args) else { *tally.entry("entry frame".into()).or_default() += 1; continue };
+            let Some(f) = mk(&mut a, en.args) else { *tally.entry("entry frame".into()).or_default() += 1; continue };
             let mut a3 = Arena { ns: a.ns.clone() };
             let f3 = x86::tv_mt::sf_clone(&f);
-            let mir = mt(&mx, b, &vec![], &mut a3, &mut vec![], f3, 0, true, 400).is_some();
-            let c = Cut { a, m: ms(at), f, bb: 0, facts: vec![], src: vec![], fl: (0..20).map(|k| k < 4).collect() };
-            let cx = Cx { code, sym: at, stk: 256, rk, gs: vec![] };
+            let copy = || en.facts.iter().map(|x| Fact { t: x.t, v: x.v }).collect::<Vec<_>>();
+            let mir = mt(&mx, b, &vec![], &mut a3, &mut copy(), f3, 0, true, 400).is_some();
+            let mut m0 = ms(at);
+            m0.g = (0..16).map(|k| intern(&mut a, Node::Var(if k == 4 { 3 } else { 4 + k }))).collect();
+            let c = Cut { a, m: m0, f, bb: 0, facts: copy(), src: vec![], fl: (0..20).map(|k| k < 4).collect() };
+            let cx = Cx { code, sym: at, stk: 256, rk: en.rk, gs: en.gs };
             let got = segment(&mx, b, &cx, &vec![c], 0).is_some();
             let s = if got { "accepted" } else if !mir { "MIR side" } else if !bad.is_empty() { "an instruction" } else { "both sides run, no match" };
             bad.sort();
@@ -113,10 +107,6 @@ fn ty(m: &MirCrate, tb: &Tabs, t: Ty) -> String {
         _ => if t_int_ty(m, tb, t).is_some() { "int".into() } else { "other".into() },
     };
     if k.contains("int") && !k.contains("Adt") && !k.contains('(') || t_layout(m, tb, t).is_some() || k.starts_with('&') || k.starts_with('[') || k == "()" { k } else { k + "?" }
-}
-
-fn bytes(t: IntTy) -> u8 {
-    match t { IntTy::U8 | IntTy::I8 | IntTy::Bool => 1, IntTy::U16 | IntTy::I16 => 2, IntTy::U32 | IntTy::I32 => 4, IntTy::U128 | IntTy::I128 => 16, _ => 8 }
 }
 
 fn kind(i: &Instr) -> &'static str {

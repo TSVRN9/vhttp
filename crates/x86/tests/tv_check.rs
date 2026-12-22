@@ -238,3 +238,21 @@ fn load_be64_as_shipped() {
     same.sort();
     assert_eq!(passed, same);
 }
+
+/// The row of `load_be64` in the shipped executable without its libc imports: the entry, its regions and a witness call are the checker's own.
+#[test]
+fn load_be64_row() {
+    use x86::elf::{read_elf, RelKind};
+    use x86::refine::Row;
+    use x86::tv::{check_cert, Cert};
+    let (Ok(d), Ok(os)) = (std::env::var("TV_MIR_CRYPTO"), std::env::var("TV_OS")) else { return };
+    let x = load_from(&d);
+    let mut img = read_elf(&std::fs::read(os).unwrap()).expect("elf");
+    img.rels.retain(|r| r.kind == RelKind::Relative);
+    let inst = x.m.insts.iter().position(|x| x.name == b"crypto::mont::load_be64").expect("load_be64");
+    let has = |n: &[u8], p: &[u8]| n.windows(p.len()).any(|w| w == p);
+    let sym = img.syms.iter().find(|s| has(&s.name, b"4mont9load_be64")).expect("symbol").value;
+    let go = |stk: u64| check_cert(&img, &x.m, &x.tb, &x.pol, &Row { inst, sym, stk, eff: false }, Cert { cuts: vec![], len: 0x141 }).map(|g| g.0);
+    assert_eq!(go(8), Some(true));
+    assert_eq!(go(0), None, "it pushes one word");
+}
