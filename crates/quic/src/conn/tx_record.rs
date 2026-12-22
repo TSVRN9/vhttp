@@ -527,7 +527,7 @@ impl Connection {
     #[verifier::opaque]
     spec fn rec_mid(o: Connection, c: Connection, s: Seq<SpecOutPacket>, i: int) -> bool {
         let (v0, v1) = (o.rs.view(), c.rs.view());
-        let q = o.paths.active_spec();
+        let q = path_slot(o.paths.active_spec());
         &&& forall|j: int| i <= j < s.len() ==> {
             &&& c.rs.store((#[trigger] s[j]).kind) == o.rs.store(s[j].kind)
             &&& pend_of(c.pend@, s[j].kind) == pend_of(o.pend@, s[j].kind)
@@ -598,7 +598,7 @@ impl Connection {
         // N8: a discarded space records nothing.
         &&& v.space_gen[sp(p.kind)] == 0
         &&& v.records_total < MAX_RECORDS
-        &&& !pd && v.probes_owed[sp(p.kind)] > 0 || out_packet_len(p) <= send_room_spec(v, q)
+        &&& !pd && v.probes_owed[sp(p.kind)] > 0 || out_packet_len(p) <= send_room_spec(v, path_slot(q))
     }
 
     /// Packet `i` recorded.
@@ -611,11 +611,11 @@ impl Connection {
             elic(s[i]),
             n.pend@ == pend_with(c.pend@, s[i].kind, Multiset::empty()),
             rec_pushed(c.rs, n.rs, s[i].kind, s[i]),
-            c.rs.view().cc.contains_key(o.paths.active_spec()),
-            c.rs.view().cc[o.paths.active_spec()].bytes_in_flight <= MAX_RECORDS * MAX_DATAGRAM,
+            c.rs.view().cc.contains_key(path_slot(o.paths.active_spec())),
+            c.rs.view().cc[path_slot(o.paths.active_spec())].bytes_in_flight <= MAX_RECORDS * MAX_DATAGRAM,
             c.rs.view().records_total < MAX_RECORDS,
             rec_left(n.rs.view()) < rec_left(c.rs.view()),
-            rec_step_sent(c.rs.view(), n.rs.view(), s[i].kind, s[i].pn, t, o.paths.active_spec(), out_packet_len(s[i]) as u64,
+            rec_step_sent(c.rs.view(), n.rs.view(), s[i].kind, s[i].pn, t, path_slot(o.paths.active_spec()), out_packet_len(s[i]) as u64,
                 true, c.rs.view().probes_owed[sp(s[i].kind)] > 0),
         ensures
             Connection::rec_mid(o, n, s, i + 1),
@@ -704,7 +704,7 @@ impl Connection {
     /// packet of its space (§6.2.4).
     pub(super) open(super) spec fn flight_counted(o: Connection, c: Connection, s: Seq<SpecOutPacket>) -> bool {
         let (v0, v1) = (o.rs.view(), c.rs.view());
-        let q = o.paths.active_spec();
+        let q = path_slot(o.paths.active_spec());
         &&& recorded(c.rs, s, s.len() as int)
         // Each record took its share of the burst limit or an owed probe.
         &&& rec_left(v1) + n_elic(s) <= rec_left(v0)
@@ -727,15 +727,15 @@ impl Connection {
         &&& c.rs.store(PacketKind::OneRtt).ents().len() == o.rs.store(PacketKind::OneRtt).ents().len() + 1
         &&& e.0 == d.packets[0].pn
         &&& e.1.size == out_datagram_len(d)
-        &&& e.1.path == d.path
+        &&& e.1.path == path_slot(d.path)
         &&& e.1.path_datagram
         &&& v1.cc == v0.cc.insert(
-            d.path,
-            SpecPathCc { bytes_in_flight: (v0.cc[d.path].bytes_in_flight + n) as u64, ..v0.cc[d.path] },
+            path_slot(d.path),
+            SpecPathCc { bytes_in_flight: (v0.cc[path_slot(d.path)].bytes_in_flight + n) as u64, ..v0.cc[path_slot(d.path)] },
         )
         &&& v1.burst_sent == crate::recovery::sat_add(v0.burst_sent, n)
         &&& v1.probes_owed == v0.probes_owed
-        &&& out_datagram_len(d) <= send_room_spec(v0, d.path)
+        &&& out_datagram_len(d) <= send_room_spec(v0, path_slot(d.path))
     }
 
     /// The pass is done: nothing is pending, and the datagram is counted.
@@ -764,7 +764,7 @@ impl Connection {
             assert(v1.probes_owed[sp(k)] == v0.probes_owed[sp(k)] || probe_in(s, s.len() as int, k));
         }
         assert forall|i: int| 0 <= i < s.len() && in_flight(#[trigger] s[i]) && !o.probe_owed_spec(s[i].kind) implies packets_len(s)
-            <= send_room_spec(o.rs.view(), o.paths.active_spec()) by {
+            <= send_room_spec(o.rs.view(), path_slot(o.paths.active_spec())) by {
             assert(o.unrec_at(s, i));
             if !elic(s[i]) {
                 lemma_lone_ack(s[i]);
@@ -852,13 +852,15 @@ impl Connection {
         ensures
             self.paths.has(self.paths.active_spec()),
             self.rs.view().probes_owed.len() == 3,
-            self.rs.view().cc.contains_key(self.paths.active_spec()),
-            self.rs.view().cc[self.paths.active_spec()].bytes_in_flight <= MAX_RECORDS * MAX_DATAGRAM,
+            self.rs.view().cc.contains_key(path_slot(self.paths.active_spec())),
+            self.rs.view().cc[path_slot(self.paths.active_spec())].bytes_in_flight <= MAX_RECORDS * MAX_DATAGRAM,
     {
         reveal(parts::wf_pn);
         reveal(parts::wf_parts);
         self.paths.lemma_wf();
         self.rs.lemma_wf();
+        crate::api_spec::evict::lemma_slots(self.paths.ids());
+        assert(self.paths.ids().contains(self.paths.active_spec()));
     }
 
     /// The datagram is final: its ack-eliciting packets are recorded, each with its length (RFC 9002 A.5).

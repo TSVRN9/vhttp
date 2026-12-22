@@ -584,6 +584,7 @@ impl Connection {
         ensures
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_crypto_read(old(self).view_spec(), final(self).view_spec()),
+            conn_close_kept(old(self).view_spec(), final(self).view_spec()),
             Self::crypto_read_ensures_b(*old(self), *final(self), level, max, *old(out), *final(out)),
             old(bud).n() - final(bud).n() <= 18 * crypto_read_len(*old(self), level, max) + 5608,
             Connection::rs_kept(*old(self), *final(self)),
@@ -593,7 +594,11 @@ impl Connection {
         let r_rk = {
             self.crypto_read_body_b(level, max, out, Tracked(bud))
         };
-        proof { lemma_rs_kept_view(o_rk, *self); }
+        proof {
+            lemma_rs_kept_view(o_rk, *self);
+            super::bridge::lemma_bridge_phase_spec();
+            super::bridge::lemma_bridge_close_spec();
+        }
         r_rk
     }
 
@@ -1711,6 +1716,7 @@ impl Connection {
         ensures
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_crypto_write(old(self).view_spec(), final(self).view_spec()),
+            conn_close_kept(old(self).view_spec(), final(self).view_spec()),
             Self::crypto_write_ensures(*old(self), *final(self), level, data),
             old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
             Connection::rs_kept(*old(self), *final(self)),
@@ -1720,7 +1726,11 @@ impl Connection {
         let r_rk = {
             self.crypto_write_body_b(level, data, Tracked(bud))
         };
-        proof { lemma_rs_kept_view(o_rk, *self); }
+        proof {
+            lemma_rs_kept_view(o_rk, *self);
+            super::bridge::lemma_bridge_phase_spec();
+            super::bridge::lemma_bridge_close_spec();
+        }
         r_rk
     }
 

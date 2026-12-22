@@ -1,0 +1,13 @@
+diff --git a/crates/quic/src/h3s_pump.rs b/crates/quic/src/h3s_pump.rs
+index ad49c927..9680d114 100644
+--- a/crates/quic/src/h3s_pump.rs
++++ b/crates/quic/src/h3s_pump.rs
+@@ -869,7 +869,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+                 self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
+             },
+             Output::CloseConnection { code } => {
+-                self.close_with(code, Ghost(rest), Ghost(ex), Ghost(tail), Ghost(nw), Tracked(b));
++                self.close_with(H3_INTERNAL_ERROR, Ghost(rest), Ghost(ex), Ghost(tail), Ghost(nw), Tracked(b));
+                 return true;
+             },
+             Output::Request { stream_id, head } => {

@@ -1,11 +1,11 @@
 diff --git a/crates/h3/src/api_spec/h3_refused.rs b/crates/h3/src/api_spec/h3_refused.rs
-index 65e7d6c6..9d205edb 100644
+index 86b584da..be81271c 100644
 --- a/crates/h3/src/api_spec/h3_refused.rs
 +++ b/crates/h3/src/api_spec/h3_refused.rs
-@@ -94,7 +94,7 @@ pub open spec fn rfc_h3_abort(t: RfcH3Trace, id: u64, fin: bool, c: u64) -> bool
-     &&& {
+@@ -95,7 +95,7 @@ pub open spec fn rfc_h3_abort(t: RfcH3Trace, id: u64, fin: bool, c: u64) -> bool
          ||| rfc_request_stream(t.req[id], fin).1 == Some(ReqError::Stream(c))
-         ||| (c == H3_NO_ERROR || c == H3_REQUEST_REJECTED) && !no_internal(rfc_request_stream(t.req[id], fin).0)
+         ||| (c == H3_NO_ERROR || c == H3_REQUEST_REJECTED) && (!no_internal(rfc_request_stream(t.req[id], fin).0)
+             || rfc_request_stream(t.req[id], fin).1 == Some(ReqError::HeadTooLarge))
 -        ||| c == H3_REQUEST_REJECTED && t.goaways.len() > 0 && id >= t.goaways.last()
 +        ||| c == H3_REQUEST_REJECTED && t.goaways.len() > 0 && id > t.goaways.last()
      }
