@@ -248,10 +248,11 @@ pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<E
 
 /// Clause E6 over the calls `l` of a server with history `h`: a run `server_ok` holds of, and its turns since boot
 /// (`fair::run_fair`), which go from view to view of that run (`woven`), each a stretch of `h` (`run_in`). Every wait of `l` is
-/// that of the turn it was made in (`asks_of`, `placed`): only with an empty backlog and no timer due, never past a connection's
-/// timer (`fair::sleep_ok`). A turn with a timer due moves a due one past its clock (`wake::woke_ok`). Among the turns with
-/// none due, a connection waits in the backlog no longer than its place there says (`backlog_served`, but for a turn that drew
-/// no fresh connection IDs), and of any two one takes a datagram or asks the socket and gets none (`socket_asked`).
+/// that of the turn it was made in (`asks_of`, `placed`): one that could block, only with an empty backlog and no timer due;
+/// none past a connection's timer (`fair::sleep_ok`). A turn with a timer due moves a due one past its clock, but for a turn
+/// that drew no fresh connection IDs, sent `MAX_POLLS` datagrams or read the clock's last value (`wake::woke_ok`). Among the
+/// turns with none due, a connection waits in the backlog no longer than its place there says (`backlog_served`, but for a turn
+/// that drew no fresh connection IDs), and of any two one takes a datagram or asks the socket and gets none (`socket_asked`).
 /// Open: turns with a timer due are not counted, so a timer due on every turn puts both off for ever. A turn's label is tied
 /// to the views it goes between, not to each of the run's units between them, so units with no event can be read in or out.
 /// That no wait is made with a datagram held is `Server::turn`'s ensures alone.
