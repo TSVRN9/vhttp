@@ -298,9 +298,17 @@ As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
   completes (`sat_row`), so that no claim is vacuous.
 - **Leakage** (`tv_leak`). The trees, read as a program over the public words and the MIR trace, are the row's `LeakFn`. If a
   leaked term is not a function of those, the row still refines but has no leakage function.
-- **Table** (`tv.rs`). `cert_ok` says that a row's claim at MIR fuel `n + 1` follows from every row's claim at `n`;
-  `lemma_table_sound` closes the circle by induction on the fuel. The rows' own machine CALLs are refused so far, so nothing
-  uses the other rows' claims yet.
+- **Rows by each other** (`tv_run`). A row's head, its `Sig`, is made for all rows before any is checked: instance, address, stack bound, cuts, the
+  regions, the result. `claim` says of row `k` at MIR fuel `n`: from every state at its cut 0 (`ent`) whose MIR call completes, the machine returns
+  with the result (`at_ret`) and leaks what the trees of the rows say (`leaks_as`). `Cx` gives the explorer the heads, and `rows_ok` the claims
+  for all calls of less weight. The run is stated without its end (`gos`: whatever return address and `rsp` above), so a callee's run is a piece of its caller's.
+- **MIR runs that stop at a call** (`tv_kont`, `tv_mt`). A MIR path ends at a return, a cut, or a call that is a machine CALL too (`ML::Call`, with the
+  callers that wait, `KF`); `todo` says what the MIR run still does from there, `resume` goes on after the callee's return. Weights
+  (`pw`, three to the fuel) make a call and what follows it smaller than the run they are part of. A call gives values that no term names:
+  the path goes on under a valuation with more variables (`tv_same::same`), and `Rho::cs` keeps the call's events and leaks.
+- **Table** (`tv.rs`). `row_step`: in every table that begins with the rows so far, row `k`'s claim at fuel `n` follows from all rows' at less;
+  `lemma_all` closes the circle by induction on the fuel, and `lemma_refines` turns the claims into `fn_refines`. A row may use the leaks of
+  the rows before it only: a call to itself or a later one costs it its leakage function, not its claim.
 - **The producer** is not written. It runs LLVM's debug locations, register liveness and search to guess the cuts; nothing it says is trusted.
 - **Taming LLVM.** Vectorised loops are the hardest case to relate. Spike: build with `-C no-vectorize-loops
   -C no-vectorize-slp` and, separately, at `opt-level=1`; measure throughput and how many functions each leaves simple.

@@ -8,7 +8,8 @@ use crate::state::{le_bytes, wrap};
 use crate::tv_mem::Rg;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
-use ctcore::sem::Val;
+use crate::state::Leak;
+use ctcore::sem::{Event, Val};
 use vstd::prelude::*;
 
 verus! {
@@ -24,10 +25,10 @@ pub enum Node { Var(usize), Const(u64), Bin(Op, usize, usize), Low(u8, usize), L
 pub struct Arena { pub ns: Vec<Node> }
 
 /// A valuation: the variables, the memory at the last cut, the MIR values no term describes (`tv_sym::SV::Free`), and the regions of the
-/// call's reference parameters, the same at every cut.
-pub struct Rho { pub vars: Seq<u64>, pub mem: Map<u64, u8>, pub vals: Seq<Val>, pub gs: Seq<Rg> }
+/// call's reference parameters, the same at every cut. `cs[v]`: the events and the leaks of the call to another row whose first variable is `v`.
+pub struct Rho { pub vars: Seq<u64>, pub mem: Map<u64, u8>, pub vals: Seq<Val>, pub gs: Seq<Rg>, pub cs: Map<usize, (Seq<Event>, Seq<Leak>)> }
 
-pub open spec fn rho0() -> Rho { Rho { vars: seq![], mem: Map::empty(), vals: seq![], gs: seq![] } }
+pub open spec fn rho0() -> Rho { Rho { vars: seq![], mem: Map::empty(), vals: seq![], gs: seq![], cs: Map::empty() } }
 
 pub open spec fn s64(x: u64) -> int { if x >= 0x8000_0000_0000_0000 { x - 0x1_0000_0000_0000_0000 } else { x as int } }
 
@@ -366,29 +367,46 @@ pub fn r_swap(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     Some(Rw::B(op, y, x))
 }
 
+/// What `r_const` rests on, for any left operand.
+#[verifier::spinoff_prover]
+proof fn lemma_const_right(op: Op, u: u64, c: u64)
+    ensures
+        (op is Add || op is Or || op is Xor || op is Shr) && c == 0 ==> op_val(op, u, c) == u,
+        op is Sub ==> op_val(op, u, c) == op_val(Op::Add, u, (0u64).wrapping_sub(c)),
+        op is And && c == 0 || op is Mul && c == 0 || op is Lt && c == 0 ==> op_val(op, u, c) == 0,
+        op is And && c == u64::MAX || op is Mul && c == 1 ==> op_val(op, u, c) == u,
+        op is Shl ==> op_val(op, u, c) == op_val(Op::Mul, u, pow2((c % 64) as nat) as u64),
+        op is Lt && c == 1 ==> op_val(op, u, c) == op_val(Op::Eq, u, 0),
+{
+    match op {
+        Op::Or | Op::Xor | Op::And => {
+            assert(u & 0 == 0 && u | 0 == u && u ^ 0 == u && u & 0xffff_ffff_ffff_ffff == u) by (bit_vector);
+        },
+        Op::Shl => { crate::tv_bits::lemma_pow2_u64((c % 64) as nat); },
+        Op::Mul => { assert(u * 1 == u && u * 0 == 0) by (nonlinear_arith); },
+        Op::Shr => { vstd::arithmetic::power2::lemma2_to64(); if c == 0 { assert(u as nat / 1 == u); } },
+        _ => {},
+    }
+}
+
 /// A constant on the right that does nothing, decides the result, or has a normal form of its own.
+#[verifier::spinoff_prover]
 pub fn r_const(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     requires opnds_in(*a, x, y),
     ensures rw_right(*a, op, x, y, r),
 {
+    hide(op_val);
     let c = match as_const(a, y) { Some(c) => c, None => return None };
     proof {
-        assert(forall|u: u64| u & 0 == 0 && u | 0 == u && u ^ 0 == u && u & 0xffff_ffff_ffff_ffff == u) by (bit_vector);
-        vstd::arithmetic::power2::lemma2_to64();
         lemma_node_const(*a, y, c);
-        assert forall|u: u64| #[trigger] op_val(Op::Sub, u, c) == op_val(Op::Add, u, (0u64).wrapping_sub(c)) by {}
-        assert forall|u: u64| #[trigger] op_val(Op::Shl, u, c) == op_val(Op::Mul, u, pow2((c % 64) as nat) as u64) by {
-            crate::tv_bits::lemma_pow2_u64((c % 64) as nat);
-        }
-        assert forall|u: u64| #[trigger] op_val(Op::Mul, u, 1) == u && op_val(Op::Mul, u, 0) == 0 by {
-            assert(u * 1 == u && u * 0 == 0) by (nonlinear_arith);
-        }
-        assert(op is Shr && c == 0 ==> forall|u: u64| #[trigger] op_val(Op::Shr, u, c) == u) by {
-            assert(pow2(0) == 1);
-            assert forall|u: u64| op is Shr && c == 0 implies #[trigger] op_val(Op::Shr, u, c) == u by {
-                assert(u as nat / 1 == u);
-            }
-        }
+        assert forall|u: u64| #[trigger] op_val(op, u, c) == op_val(op, u, c) && ({
+            &&& (op is Add || op is Or || op is Xor || op is Shr) && c == 0 ==> op_val(op, u, c) == u
+            &&& op is Sub ==> op_val(op, u, c) == op_val(Op::Add, u, (0u64).wrapping_sub(c))
+            &&& op is And && c == 0 || op is Mul && c == 0 || op is Lt && c == 0 ==> op_val(op, u, c) == 0
+            &&& op is And && c == u64::MAX || op is Mul && c == 1 ==> op_val(op, u, c) == u
+            &&& op is Shl ==> op_val(op, u, c) == op_val(Op::Mul, u, pow2((c % 64) as nat) as u64)
+            &&& op is Lt && c == 1 ==> op_val(op, u, c) == op_val(Op::Eq, u, 0)
+        }) by { lemma_const_right(op, u, c); }
     }
     match op {
         Op::Add | Op::Or | Op::Xor => if c == 0 { Some(Rw::Is(x)) } else { None },

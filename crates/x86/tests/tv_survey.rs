@@ -16,7 +16,7 @@ use x86::tv_cut::Cut;
 use x86::tv_mir::sym_entry;
 use x86::tv_mt::{mt, Mx};
 use x86::tv_entry::entry_of;
-use x86::tv_mx::Cx;
+use x86::tv_run::{no_gh, Cx};
 use x86::tv_seg::segment;
 use x86::tv_step::{sym_step, Go};
 use x86::tv_sym::{Rg, MS, SFl};
@@ -141,24 +141,27 @@ fn one(img: &x86::elf::Image, m: &MirCrate, tb: &Tabs, pol: &ctmir::policy::Poli
         return (1, "signature".into(), format!("{more} {} -> {}", tys[1..].join(", "), tys[0]));
     };
     let mut a = en.a;
-    let mx = Mx { m, tb, pol };
+    let (rows, stops, none) = (vec![], vec![0], (vec![], vec![]));
+    let mx = Mx { m, tb, pol, rows: &rows };
+    let no = x86::tv_shape::Ends { res: None, muts: vec![] };
+    let mk = |code: Vec<u8>, rk, en, gs| Cx { code, sym: at, stk: 256, rk, en, gs, x: &mx, bi: i, b, stops: &stops, sigs: &none.0, pbs: &none.1, gh: no_gh() };
     let Some(f) = sym_entry(m, tb, i, &mut a, en.args) else { return (2, "entry frame".into(), more) };
     let copy = || en.facts.iter().map(|x| Fact { t: x.t, v: x.v }).collect::<Vec<_>>();
     let mut a3 = Arena { ns: a.ns.clone() };
     let f3 = x86::tv_mt::sf_clone(&f);
-    let mir = mt(&mx, b, &vec![], &mut a3, &mut copy(), f3, 0, true, 400).is_some();
+    let mir = mt(&mx, i, b, &vec![], &mut a3, &mut copy(), f3, 0, true, 400).is_some();
     let mut m0 = ms(at);
     m0.g = (0..16).map(|k| intern(&mut a, Node::Var(if k == 4 { 3 } else { 4 + k }))).collect();
     let c = Cut { a, m: m0, f, bb: 0, facts: copy(), src: vec![], fl: (0..20).map(|k| k < 4).collect() };
     if std::env::var("TV_TRACE").ok().and_then(|n| u64::from_str_radix(&n, 16).ok()) == Some(at) {
         let mut at_ = Arena { ns: c.a.ns.clone() };
-        let cx = Cx { code: code.clone(), sym: at, stk: 256, rk: en.rk, en: x86::tv_shape::Ends { res: None, muts: vec![] }, gs: gs.to_vec() };
-        if let Some(t) = mt(&mx, b, &vec![], &mut at_, &mut copy(), x86::tv_mt::sf_clone(&c.f), 0, true, 400) {
+        let cx = mk(code.clone(), en.rk, &no, gs.to_vec());
+        if let Some(t) = mt(&mx, i, b, &vec![], &mut at_, &mut copy(), x86::tv_mt::sf_clone(&c.f), 0, true, 400) {
             leaves(&mut at_, &t, &mut copy(), &mut |a, fs, g| trace(a, fs, &cx, x86::tv_mx::ms_clone(&c.m, at), g));
         }
     }
-    let cx = Cx { code, sym: at, stk: 256, rk: en.rk, en: en.ends, gs: en.gs };
-    if segment(&mx, b, &cx, &vec![c], 0).is_some() { return (9, "accepted".into(), more) }
+    let cx = mk(code, en.rk, &en.ends, en.gs);
+    if segment(&cx, &vec![c], 0).is_some() { return (9, "accepted".into(), more) }
     if loops(b) { return (3, "loop, needs the producer's cuts".into(), more) }
     if !mir { return (3, "MIR side".into(), more) }
     if !bad.is_empty() { return (4, "an instruction".into(), more) }
@@ -178,8 +181,8 @@ fn leaves(a: &mut Arena, t: &x86::tv_mt::MT, fs: &mut Vec<Fact>, f: &mut dyn FnM
                 fs.truncate(n);
             }
         },
-        MT::Dead => {},
-        MT::Ret(g) | MT::At(_, g) => f(a, fs, g),
+        MT::End(x86::tv_mt::ML::Ret(g) | x86::tv_mt::ML::At(_, g)) => f(a, fs, g),
+        MT::End(_) => {},
     }
 }
 

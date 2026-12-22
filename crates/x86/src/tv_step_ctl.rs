@@ -291,7 +291,7 @@ proof fn lemma_ret_slot(q: Rho, lay: Layout, s0: MState, s: MState)
 }
 
 /// Adding the pattern of -8 takes eight off.
-proof fn lemma_minus8(x: u64)
+pub proof fn lemma_minus8(x: u64)
     ensures op_val(Op::Add, x, 0xffff_ffff_ffff_fff8) == wrap(x - 8),
 {
     let m = 0x1_0000_0000_0000_0000int;

@@ -37,7 +37,7 @@ pub open spec fn at_cut(c: Cut, q: Rho, lay: Layout, s0: MState, fr: Frame, s: M
 
 /// The valuation at a cut entered from `q` with the variables' terms `ids` and the frame `g`.
 pub open spec fn enter_q(ns: Seq<Node>, q: Rho, ids: Seq<usize>, g: SF) -> Rho {
-    Rho { vars: next_vars(ns, q, ids), mem: q.mem, vals: svals(ns, q, g.locals@), gs: q.gs }
+    Rho { vars: next_vars(ns, q, ids), mem: q.mem, vals: svals(ns, q, g.locals@), gs: q.gs, cs: q.cs }
 }
 
 pub open spec fn ids_in(ns: Seq<Node>, ids: Seq<usize>) -> bool { forall|k: int| 0 <= k < ids.len() ==> #[trigger] ids[k] < ns.len() }
