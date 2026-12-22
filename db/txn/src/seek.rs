@@ -226,7 +226,7 @@ pub fn seek_over<S: VersionedStore>(s: &S, ver: u64, w: &Batch, from: &[u8]) -> 
 
         let ghost k = e[j as int].0@;
         let side = match &a {
-            Some(x) => cmp(&w.ents[j].0, &x.0),
+            Some(x) => cmp(&w.ents.at(j).0, &x.0),
             None => Ord3::Less,
         };
         proof {
@@ -246,10 +246,10 @@ pub fn seek_over<S: VersionedStore>(s: &S, ver: u64, w: &Batch, from: &[u8]) -> 
                 }
             }
         }
-        if let Some(v) = &w.ents[j].1 {
-            return Ok(Some((copy(&w.ents[j].0), copy(v))));
+        if let Some(v) = &w.ents.at(j).1 {
+            return Ok(Some((copy(&w.ents.at(j).0), copy(v))));
         }
-        let next = succ_of(&w.ents[j].0);
+        let next = succ_of(&w.ents.at(j).0);
         proof {
             assert(!m.contains_key(k));
             lemma_skip(m, from@, cur@, k);

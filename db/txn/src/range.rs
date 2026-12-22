@@ -1,6 +1,7 @@
 //! Executable key intervals, and the set of keys a transaction has observed.
 use crate::batch::*;
 use crate::key::*;
+use crate::runs::*;
 use dbspec::bytes::*;
 use vstd::prelude::*;
 
@@ -107,7 +108,7 @@ fn no_higher(a: &Option<Vec<u8>>, b: &Option<Vec<u8>>) -> (r: bool)
 
 /// The observed keys, as intervals. Its size is that of what was observed, however often: ranges that touch are one.
 pub struct ReadSet {
-    pub spans: Vec<KeyRange>,
+    pub spans: Runs<KeyRange>,
 }
 
 impl ReadSet {
@@ -120,7 +121,8 @@ impl ReadSet {
     }
 
     pub open spec fn inv(&self) -> bool {
-        spread(self.spans@)
+        &&& self.spans.wf()
+        &&& spread(self.spans@)
     }
 
     pub fn new() -> (r: ReadSet)
@@ -128,7 +130,7 @@ impl ReadSet {
             r.inv(),
             r.view() == ISet::<Bytes>::empty(),
     {
-        let r = ReadSet { spans: Vec::new() };
+        let r = ReadSet { spans: Runs::new() };
         proof {
             assert(r.view() =~= ISet::<Bytes>::empty());
         }
@@ -149,7 +151,7 @@ impl ReadSet {
         let s = &self.spans;
         let n = s.len();
         // observing in key order is the common case
-        if n == 0 || is_below(&s[n - 1].hi, k) {
+        if n == 0 || is_below(&s.at(n - 1).hi, k) {
             proof {
                 assert forall|i: int| 0 <= i < n implies ends_below(val_view((#[trigger] s@[i]).hi), k@) by {
                     if i < n - 1 {
@@ -163,6 +165,7 @@ impl ReadSet {
         let mut hi = n - 1;
         while lo < hi
             invariant
+                s.wf(),
                 spread(s@),
                 s@ == self.spans@,
                 lo <= hi < n == s@.len(),
@@ -173,7 +176,7 @@ impl ReadSet {
             broadcast use group_key;
 
             let mid = lo + (hi - lo) / 2;
-            if is_below(&s[mid].hi, k) {
+            if is_below(&s.at(mid).hi, k) {
                 assert forall|i: int| 0 <= i < mid + 1 implies ends_below(val_view((#[trigger] s@[i]).hi), k@) by {
                     if i < mid {
                         lemma_ends(s@, i, mid as int);
@@ -210,7 +213,7 @@ impl ReadSet {
         }
         let i = self.first(&r.lo);
         let n = self.spans.len();
-        if i < n && !matches!(cmp(&r.lo, &self.spans[i].lo), Ord3::Less) && no_higher(&r.hi, &self.spans[i].hi) {
+        if i < n && !matches!(cmp(&r.lo, &self.spans.at(i).lo), Ord3::Less) && no_higher(&r.hi, &self.spans.at(i).hi) {
             proof {
                 lemma_inside(s0[i as int], r0);
             }
@@ -218,9 +221,10 @@ impl ReadSet {
         }
         // spans `i .. j` touch `r`: all become one
         let mut j = i;
-        while j < n && !is_below(&r.hi, &self.spans[j].lo)
+        while j < n && !is_below(&r.hi, &self.spans.at(j).lo)
             invariant
                 i <= j <= n == self.spans@.len(),
+                self.spans.wf(),
                 self.spans@ == s0,
                 forall|x: int| i <= x < j ==> !ends_below(val_view(r.hi), (#[trigger] s0[x]).lo@),
             ensures
@@ -232,18 +236,26 @@ impl ReadSet {
         let mut lo = r.lo;
         let mut hi = r.hi;
         if i < j {
-            if matches!(cmp(&self.spans[i].lo, &lo), Ord3::Less) {
-                lo = copy(&self.spans[i].lo);
+            if matches!(cmp(&self.spans.at(i).lo, &lo), Ord3::Less) {
+                lo = copy(&self.spans.at(i).lo);
             }
-            if !no_higher(&self.spans[j - 1].hi, &hi) {
-                hi = copy_opt(&self.spans[j - 1].hi);
+            if !no_higher(&self.spans.at(j - 1).hi, &hi) {
+                hi = copy_opt(&self.spans.at(j - 1).hi);
             }
         }
         let m = KeyRange { lo, hi };
-        let mut tail = self.spans.split_off(j);
-        let _mid = self.spans.split_off(i);
-        self.spans.push(m);
-        self.spans.append(&mut tail);
+        self.spans.insert(j, m);
+        let mut x = j;
+        while x > i
+            invariant
+                i <= x <= j <= s0.len(),
+                self.spans.wf(),
+                self.spans@ =~= s0.take(x as int).push(m) + s0.skip(j as int),
+            decreases x,
+        {
+            x -= 1;
+            self.spans.remove(x);
+        }
         proof {
             broadcast use group_key;
 

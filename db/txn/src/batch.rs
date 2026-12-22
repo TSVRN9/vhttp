@@ -1,7 +1,8 @@
-//! A write set as a vector sorted by key: what a transaction buffers and what one commit hands to the store.
+//! A write set as a list sorted by key: what a transaction buffers and what one commit hands to the store.
 use crate::key::*;
 use crate::model::*;
 use crate::range::*;
+use crate::runs::*;
 use dbspec::bytes::*;
 use dbspec::seams::*;
 use vstd::prelude::*;
@@ -9,7 +10,7 @@ use vstd::prelude::*;
 verus! {
 
 pub struct Batch {
-    pub ents: Vec<WriteV>,
+    pub ents: Runs<WriteV>,
 }
 
 pub open spec fn val_view(o: Option<Vec<u8>>) -> Option<Bytes> {
@@ -95,7 +96,8 @@ impl View for Batch {
 
 impl Batch {
     pub open spec fn inv(&self) -> bool {
-        sorted(self.ents@)
+        &&& self.ents.wf()
+        &&& sorted(self.ents@)
     }
 
     pub fn new() -> (r: Batch)
@@ -103,7 +105,7 @@ impl Batch {
             r.inv(),
             r@ == Map::<Bytes, Option<Bytes>>::empty(),
     {
-        Batch { ents: Vec::new() }
+        Batch { ents: Runs::new() }
     }
 
     pub fn is_empty(&self) -> (b: bool)
@@ -134,7 +136,7 @@ impl Batch {
 
         let n = self.ents.len();
         // appending in key order is the common case
-        if n == 0 || matches!(cmp(&self.ents[n - 1].0, k), Ord3::Less) {
+        if n == 0 || matches!(cmp(&self.ents.at(n - 1).0, k), Ord3::Less) {
             return n;
         }
         let mut lo = 0usize;
@@ -150,7 +152,7 @@ impl Batch {
             broadcast use group_key;
 
             let mid = lo + (hi - lo) / 2;
-            match cmp(&self.ents[mid].0, k) {
+            match cmp(&self.ents.at(mid).0, k) {
                 Ord3::Less => {
                     assert forall|i: int| 0 <= i < mid + 1 implies lex_lt(#[trigger] self.ents@[i].0@, k@) by {
                         assert(i < mid ==> lex_lt(self.ents@[i].0@, self.ents@[mid as int].0@));
@@ -185,8 +187,8 @@ impl Batch {
         proof {
             lemma_set_of(self.ents@);
         }
-        if n < self.ents.len() && matches!(cmp(&self.ents[n].0, k), Ord3::Same) {
-            Some(&self.ents[n])
+        if n < self.ents.len() && matches!(cmp(&self.ents.at(n).0, k), Ord3::Same) {
+            Some(self.ents.at(n))
         } else {
             proof {
                 if self@.dom().contains(k@) {
@@ -211,7 +213,7 @@ impl Batch {
         proof {
             lemma_set_of(self.ents@);
         }
-        if n < self.ents.len() && r.below(&self.ents[n].0) {
+        if n < self.ents.len() && r.below(&self.ents.at(n).0) {
             proof {
                 assert(self@.dom().contains(self.ents@[n as int].0@));
                 assert(r.has(self.ents@[n as int].0@));
@@ -242,7 +244,7 @@ impl Batch {
         let ghost s0 = self.ents@;
         let ghost k = key@;
         let ghost v = val_view(val);
-        if n < self.ents.len() && matches!(cmp(&self.ents[n].0, &key), Ord3::Same) {
+        if n < self.ents.len() && matches!(cmp(&self.ents.at(n).0, &key), Ord3::Same) {
             self.ents.set(n, (key, val));
             proof {
                 let s1 = self.ents@;

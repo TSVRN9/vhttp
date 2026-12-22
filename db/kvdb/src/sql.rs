@@ -1,4 +1,6 @@
 //! An open transaction as `db_query::map::OrderedMap`, the map SQL runs on.
+use dbtree::big::MAX_VALUE;
+use dbtree::node::MAX_KEY;
 use db_query::map::*;
 #[cfg(verus_only)]
 use db_query::val::bytes_cmp;
@@ -260,6 +262,11 @@ impl<'a, S: VersionedStore> OrderedMap for SqlMap<'a, S> {
     }
 
     fn put(&mut self, key: &[u8], val: &[u8]) -> (r: Result<(), DbError>) {
+        // the statement is refused, not the COMMIT after it
+        if key.len() > MAX_KEY || val.len() > MAX_VALUE {
+            self.failed = Ghost(true);
+            return Err(DbError::TooBig);
+        }
         self.db.write(self.t, copy(key), Some(copy(val)));
         proof {
             lemma_rest(old(self).db, self.db, self.t as nat);

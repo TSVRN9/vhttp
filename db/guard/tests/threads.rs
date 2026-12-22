@@ -136,6 +136,28 @@ fn a_panic_closes_it_for_everyone() {
     .unwrap();
 }
 
+/// A panic of the device in a thread that unwinds already does not poison a mutex.
+#[test]
+fn a_panic_within_a_panic_closes_it_too() {
+    struct Late(Option<db_guard::Txn<Dev>>);
+    impl Drop for Late {
+        fn drop(&mut self) {
+            let t = self.0.take().unwrap();
+            assert!(catch_unwind(AssertUnwindSafe(|| t.commit())).is_err());
+        }
+    }
+    let (db, bad) = fresh();
+    let mut t = db.begin().unwrap();
+    t.put(b"k", b"v").unwrap();
+    bad.store(true, SeqCst);
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let _late = Late(Some(t));
+        panic!("not the device");
+    }));
+    assert!(r.is_err() && db.is_closed());
+    assert_eq!(db.begin().err(), Some(Error::Closed));
+}
+
 #[test]
 fn a_file() {
     let dir = std::env::temp_dir().join(format!("db-guard-{}", std::process::id()));
