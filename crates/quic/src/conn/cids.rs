@@ -1320,6 +1320,67 @@ impl Connection {
         }
     }
 
+    /// The connection moves to the path `v`, which it may send on (split from `rewrite_active` for the rlimit).
+    #[verifier::spinoff_prover]
+    fn go_home(&mut self, v: PathId)
+        requires
+            old(self).wf_rest(),
+            old(self).dcids_weak(),
+            old(self).is_home(v),
+            old(self).paths.has(v),
+        ensures
+            final(self).peer_cids == old(self).peer_cids,
+            final(self).lc == old(self).lc,
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).wf_rest(),
+            final(self).dcids_weak(),
+            final(self).frames_kept(*old(self)),
+            final(self).paths.active_spec() == v,
+            final(self).not_stale(v),
+            final(self).paths.ids() == old(self).paths.ids(),
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let ghost s1 = *self;
+        self.paths.set_active(v);
+        proof {
+            self.lemma_active_set_rest(s1, v);
+            self.lemma_active_pairs(s1);
+        }
+    }
+
+    /// The connection ID in use, `cur`, is that of no unused entry (split from `rewrite_active` for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_cur_marked(&self, cur: Seq<u8>)
+        requires
+            self.peer_cids.wf(),
+            exists|i: int|
+                0 <= i < self.peer_cids.entries().len() && (#[trigger] self.peer_cids.entries()[i]).0
+                    == self.peer_cids.current_spec() && self.peer_cids.entries()[i].3 && cur == self.peer_cids.entries()[i].1@,
+        ensures
+            cur.len() <= MAX_CID_LEN,
+            peer_has_cid(self.peer_cids.entries(), cur),
+            forall|i: int|
+                0 <= i < self.peer_cids.entries().len() && !(#[trigger] self.peer_cids.entries()[i]).3
+                    ==> self.peer_cids.entries()[i].1@ != cur,
+    {
+        self.peer_cids.lemma_wf();
+        let e = self.peer_cids.entries();
+        let w = choose|w: int|
+            0 <= w < e.len() && (#[trigger] e[w]).0 == self.peer_cids.current_spec() && e[w].3 && cur == e[w].1@;
+        assert forall|i: int| 0 <= i < e.len() && !(#[trigger] e[i]).3 implies e[i].1@ != cur by {
+            if i < w {
+                assert(e[i].1@ != e[w].1@);
+            } else if w < i {
+                assert(e[w].1@ != e[i].1@);
+            }
+        }
+    }
+
     /// The active path holds a retired CID: it takes `current()`, unless another path holds that
     /// under another peer CID; then it takes an unused CID. With none left, neither §5.1.2 nor §9.5
     /// can be met by sending on it (only the peer's exact-repeat NEW_CONNECTION_ID with a raised Retire
@@ -1366,7 +1427,7 @@ impl Connection {
             Connection::rx_quiet(*old(self), *final(self)),
             Connection::crx_kept(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof { assert(self.peer_cids.wf() && self.paths.wf()) by { reveal(parts::wf_parts); } }
         proof {
             lemma_marks_refl(self.peer_cids);
             self.paths.lemma_wf();
@@ -1378,20 +1439,7 @@ impl Connection {
             return a;
         }
         let ghost s0 = *self;
-        proof {
-            let e = self.peer_cids.entries();
-            let w = choose|w: int|
-                0 <= w < e.len() && (#[trigger] e[w]).0 == self.peer_cids.current_spec() && e[w].3
-                    && cur@ == e[w].1@;
-            assert(cur@.len() <= MAX_CID_LEN);
-            assert forall|i: int| 0 <= i < e.len() && !(#[trigger] e[i]).3 implies e[i].1@ != cur@ by {
-                if i < w {
-                    assert(e[i].1@ != e[w].1@);
-                } else if w < i {
-                    assert(e[w].1@ != e[i].1@);
-                }
-            }
-        }
+        proof { self.lemma_cur_marked(cur@); }
         if !taken {
             proof {
                 assert(peer_has_cid(self.peer_cids.entries(), cur@));
@@ -1410,12 +1458,7 @@ impl Connection {
             return a;
         }
         if let Some(v) = self.other_home(a, Tracked(bud)) {
-            let ghost s1 = *self;
-            self.paths.set_active(v);
-            proof {
-                self.lemma_active_set_rest(s1, v);
-                self.lemma_active_pairs(s1);
-            }
+            self.go_home(v);
             return v;
         }
         proof {
