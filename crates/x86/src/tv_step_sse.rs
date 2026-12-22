@@ -102,30 +102,41 @@ fn x_val(a: &mut Arena, op: Sse, d: Xm, p: (usize, usize)) -> (r: Option<(usize,
     Some(z)
 }
 
-proof fn lemma_sse_move(fs: u64, op: Sse, ps: PsKind, x: u8, src: Opnd, imm: u8, s: MState, v: u128, lk: Seq<Leak>)
-    requires x_move(op), x < 16, sse_src128(s, src, x_al(op)) == Some((v, lk)),
-    ensures exec_sse(fs, Instr::Sse { op, ps, dst: Opnd::Xmm(x), src, imm }, s) == Some((set_xmm(s, x, v), lk)),
+/// `exec_sse` of a move into a register.
+#[verifier::spinoff_prover]
+proof fn lemma_exec_mv(fs: u64, op: Sse, ps: PsKind, x: u8, src: Opnd, imm: u8, s: MState, v: u128, lk: Seq<Leak>)
+    requires x_move(op), !x_logic(op), x < 16, sse_src128(s, src, x_al(op)) == Some((v, lk)),
+    ensures exec_instr(fs, Instr::Sse { op, ps, dst: Opnd::Xmm(x), src, imm }, s) == Some((set_xmm(s, x, x_res(op, s.xmm[x as int], v)), lk)),
 {
-    assert(mov128(s, Opnd::Xmm(x), src, x_al(op)) == Some((set_xmm(s, x, v), lk)));
+    hide(sse_src128);
+    reveal(exec_instr);
 }
 
-proof fn lemma_sse_logic(fs: u64, op: Sse, ps: PsKind, x: u8, src: Opnd, imm: u8, s: MState, v: u128, lk: Seq<Leak>)
-    requires x_logic(op), x < 16, sse_src128(s, src, true) == Some((v, lk)),
-    ensures exec_sse(fs, Instr::Sse { op, ps, dst: Opnd::Xmm(x), src, imm }, s) == Some((set_xmm(s, x, x_res(op, s.xmm[x as int], v)), lk)),
+/// `exec_sse` of a logic operation into a register.
+#[verifier::spinoff_prover]
+proof fn lemma_exec_lg(fs: u64, op: Sse, ps: PsKind, x: u8, src: Opnd, imm: u8, s: MState, v: u128, lk: Seq<Leak>)
+    requires x_logic(op), x < 16, sse_src128(s, src, x_al(op)) == Some((v, lk)),
+    ensures exec_instr(fs, Instr::Sse { op, ps, dst: Opnd::Xmm(x), src, imm }, s) == Some((set_xmm(s, x, x_res(op, s.xmm[x as int], v)), lk)),
 {
-    assert(sse_val(op, s.xmm[x as int], v, imm) == Some(x_res(op, s.xmm[x as int], v)));
+    hide(sse_src128);
+    reveal(exec_instr);
 }
 
-/// `exec_sse` of a move or logic operation into a register.
+/// `exec_sse` of either.
 proof fn lemma_exec_x(fs: u64, op: Sse, ps: PsKind, x: u8, src: Opnd, imm: u8, s: MState, v: u128, lk: Seq<Leak>)
     requires x_move(op) || x_logic(op), x < 16, sse_src128(s, src, x_al(op)) == Some((v, lk)),
     ensures exec_instr(fs, Instr::Sse { op, ps, dst: Opnd::Xmm(x), src, imm }, s) == Some((set_xmm(s, x, x_res(op, s.xmm[x as int], v)), lk)),
 {
-    hide(exec_sse);
-    if x_move(op) { lemma_sse_move(fs, op, ps, x, src, imm, s, v, lk); } else { lemma_sse_logic(fs, op, ps, x, src, imm, s, v, lk); }
-    assert(exec_instr(fs, Instr::Sse { op, ps, dst: Opnd::Xmm(x), src, imm }, s) == exec_sse(fs, Instr::Sse { op, ps, dst: Opnd::Xmm(x), src, imm }, s)) by {
-        reveal(exec_instr);
-    }
+    if x_logic(op) { lemma_exec_lg(fs, op, ps, x, src, imm, s, v, lk); } else { lemma_exec_mv(fs, op, ps, x, src, imm, s, v, lk); }
+}
+
+/// The address the next instruction's operands count from.
+proof fn lemma_next_rip(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, stk: u64, s: MState, l: u64)
+    requires pre(ns, q, lay, s0, m, stk, s), m.pc + l <= u64::MAX,
+    ensures wrap(s.rip + l) == wrap(lay.base + (m.pc + l) as u64),
+{
+    reveal(mrel);
+    lemma_add_wrap_l(lay.base + m.pc, l as int);
 }
 
 /// A move or logic operation into register `x`.
@@ -175,7 +186,7 @@ fn sym_into(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, o
             let s1 = next_of(s, l);
             lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
             assert(rel(a0.ns@, q, lay, s0, m0, stk, s1) && rel(a1.ns@, q, lay, s0, m0, stk, s1) && rel(a2.ns@, q, lay, s0, m0, stk, s1));
-            assert(s1.rip == wrap(lay.base + (m0.pc + l) as u64)) by { reveal(mrel); lemma_add_wrap_l(lay.base + m0.pc, l as int); }
+            lemma_next_rip(a0.ns@, q, lay, s0, m0, stk, s, l);
             let d = s1.xmm[x as int];
             let lk = match ad { Some(t) => seq![Leak::Rd(val(a.ns@, q, t), 16)], None => Seq::<Leak>::empty() };
             let v = if zero { d } else { wval(a1.ns@, q, p) };
@@ -237,9 +248,9 @@ fn sym_out(a: &mut Arena, stk: u64, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Ghost<
     Some(ev)
 }
 
-/// The step of `sym_gin`: the operand's value `v`, zero-extended.
+/// MOVD or MOVQ into an XMM register, from what its source reads.
 #[verifier::spinoff_prover]
-proof fn lemma_gin_exec(fs: u64, q8: bool, ps: PsKind, x: u8, src: Opnd, imm: u8, s: MState, v: u64, lk: Seq<Leak>)
+proof fn lemma_gin(fs: u64, q8: bool, ps: PsKind, x: u8, src: Opnd, imm: u8, s: MState, v: u64, lk: Seq<Leak>)
     requires x < 16, src is Reg || src is Mem, read_opnd(s, src, if q8 { Width::W8 } else { Width::W4 }, s.rip) == Some((v, lk)),
     ensures exec_instr(fs, Instr::Sse { op: if q8 { Sse::Movq } else { Sse::Movd }, ps, dst: Opnd::Xmm(x), src, imm }, s) == Some((set_xmm(s, x, v as u128), lk)),
 {
@@ -288,7 +299,7 @@ fn sym_gin(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, q8
                 if let Some(ad) = rd { assert(a1.has(ad)); lemma_ext_val(a1, *a, q, ad); }
             }
             assert(sl_vals(a.ns@, q, ev@) =~= rd_ev(a1.ns@, q, rd, wn(w)));
-            lemma_gin_exec(lay.fs, q8, ps, x, src, imm, s1, v, rd_ev(a1.ns@, q, rd, wn(w)));
+            lemma_gin(lay.fs, q8, ps, x, src, imm, s1, v, rd_ev(a1.ns@, q, rd, wn(w)));
             lemma_on(a.ns@, m1, *m, stk, m0.pc, l, i, None, ev@, q, lay, s0, s, s3);
         }
     }

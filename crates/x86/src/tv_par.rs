@@ -10,11 +10,17 @@ use crate::state::{le_bytes, wrap};
 #[cfg(verus_keep_ghost)]
 use crate::tv_entry_sig::{lemma_rd_mem, lemma_rd_shift, lemma_reg_le};
 use crate::tv_layout::*;
+use crate::tv_mir_agg::arr_of;
 use crate::tv_mode::RM;
 #[cfg(verus_keep_ghost)]
 use crate::tv_mode::{mode_of, rm_ok};
+#[cfg(verus_keep_ghost)]
+use crate::tv_same::rv;
 use crate::tv_sym::*;
 use crate::tv_term::*;
+use crate::tv_wrote::word_x;
+#[cfg(verus_keep_ghost)]
+use crate::tv_wrote::part_are;
 #[cfg(verus_keep_ghost)]
 use ctcore::sem::Val;
 use ctmir::interp_val::CVal;
@@ -26,18 +32,20 @@ use vstd::prelude::*;
 
 verus! {
 
-/// Where the bytes are: in one or two registers, whose values are terms (`abi_pass::reg_rd`), or in memory from a term on.
+/// Where the bytes are: in one or two registers, whose values are terms (`abi_pass::reg_rd`), in memory from a term on, or, `z` of them,
+/// in the variables from `v` on, eight in each (`tv_wrote`).
 #[derive(Clone, Copy)]
-pub enum Wd { Reg { p0: usize, n0: usize, off1: usize, p1: usize }, Mem { p: usize } }
+pub enum Wd { Reg { p0: usize, n0: usize, off1: usize, p1: usize }, Mem { p: usize }, Vars { v: usize, z: usize } }
 
 pub open spec fn wd_in(ns: Seq<Node>, w: Wd) -> bool {
-    match w { Wd::Reg { p0, n0, off1, p1 } => p0 < ns.len() && p1 < ns.len() && n0 <= off1 <= 8, Wd::Mem { p } => p < ns.len() }
+    match w { Wd::Reg { p0, n0, off1, p1 } => p0 < ns.len() && p1 < ns.len() && n0 <= off1 <= 8, Wd::Mem { p } => p < ns.len(), Wd::Vars { v, z } => v <= usize::MAX - 0x1000 && z <= 0x1000 }
 }
 
 pub open spec fn wd_rd(ns: Seq<Node>, q: Rho, w: Wd) -> spec_fn(int) -> u8 {
     match w {
         Wd::Reg { p0, n0, off1, p1 } => reg_rd(n0 as nat, val(ns, q, p0), off1 as nat, val(ns, q, p1)),
         Wd::Mem { p } => mem_rd(q.mem, val(ns, q, p) as int),
+        Wd::Vars { v, .. } => |i: int| byte_of(rv(q, (v + i / 8) as usize), i % 8),
     }
 }
 
@@ -47,7 +55,7 @@ proof fn lemma_wd_ext(a: Arena, b: Arena, w: Wd)
 {
     lemma_ext(a, b);
     assert forall|q: Rho| #[trigger] wd_rd(b.ns@, q, w) == wd_rd(a.ns@, q, w) by {
-        match w { Wd::Reg { p0, p1, .. } => { lemma_ext_val(a, b, q, p0); lemma_ext_val(a, b, q, p1); }, Wd::Mem { p } => lemma_ext_val(a, b, q, p) }
+        match w { Wd::Reg { p0, p1, .. } => { lemma_ext_val(a, b, q, p0); lemma_ext_val(a, b, q, p1); }, Wd::Mem { p } => lemma_ext_val(a, b, q, p), Wd::Vars { .. } => {} }
     }
 }
 
@@ -154,7 +162,26 @@ fn x_int(a: &mut Arena, w: Wd, o: usize, n: u8) -> (r: Option<usize>)
             }
             Some(r)
         },
+        Wd::Vars { v, z } => x_var_int(a, w, v, z, o, n),
     }
+}
+
+/// The term of the `n` bytes at `o` of the variables.
+fn x_var_int(a: &mut Arena, w: Wd, v: usize, z: usize, o: usize, n: u8) -> (r: Option<usize>)
+    requires old(a).wf(), wd_in(old(a).ns@, w), w == (Wd::Vars { v, z }), n_ok(n),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some(t) ==> t < final(a).ns@.len() && forall|q: Rho| #[trigger] val(final(a).ns@, q, t) == rd_le(wd_rd(old(a).ns@, q, w), o as int, n as nat),
+{
+    if o > z || n as usize > z - o || o % 8 + n as usize > 8 { return None; }
+    let ghost a0 = *a;
+    let t = word_x(a, v, o, n);
+    proof {
+        assert forall|q: Rho| #[trigger] val(a.ns@, q, t) == rd_le(wd_rd(a0.ns@, q, w), o as int, n as nat) by {
+            assert(part_are(q, v as int, wd_rd(a0.ns@, q, w), o as int, n));
+        }
+    }
+    Some(t)
 }
 
 /// `v` is the term of every value the bytes hold by `s` at `o`.
@@ -443,6 +470,51 @@ proof fn lemma_arr_at(mem: Map<u64, u8>, base: u64, o: int, d: int, b: u8)
     assert(wrap(wrap(base + o) + d) == wrap(base + (o + d)));
 }
 
+/// An array of ints in the variables: a term for each.
+#[verifier::spinoff_prover]
+fn x_arr_vars(a: &mut Arena, s: &Sh, n: usize, z: usize, e: &Sh, w: Wd, o: usize) -> (r: Option<SV>)
+    requires old(a).wf(), wd_in(old(a).ns@, w), *s matches Sh::Arr { n: n1, z: z1, e: e1 } && n1 == n && z1 == z && *e1 == *e,
+    ensures r matches Some(v) ==> final(a).wf() && ext(*old(a), *final(a)) && sv_is(final(a).ns@, *s, w, o as int, v),
+{
+    let ghost a0 = *a;
+    let b = match e { Sh::Int(b, _) => *b, _ => return None };
+    if z > 8 || o > 0x1000 || n > 0x1000 { return None; }
+    let mut ts: Vec<usize> = Vec::new();
+    let mut i: usize = 0;
+    proof { lemma_ext_same(a0); }
+    while i < n
+        invariant
+            i <= n <= 0x1000, z <= 8, o <= 0x1000, a.wf(), ext(a0, *a), wd_in(a0.ns@, w), ts@.len() == i,
+            forall|j: int| 0 <= j < i ==> a.has(#[trigger] ts@[j]) && forall|q: Rho| #[trigger] val(a.ns@, q, ts@[j]) == rd_le(wd_rd(a0.ns@, q, w), o + j * z, b as nat),
+        decreases n - i,
+    {
+        let ghost a1 = *a;
+        proof { lemma_wd_ext(a0, a1, w); assert(i * z <= 0x1000 * 8) by (nonlinear_arith) requires i <= 0x1000, z <= 8; }
+        let t = match x_int(a, w, o + i * z, b) { Some(t) => t, None => return None };
+        proof {
+            lemma_ext_trans(a0, a1, *a);
+            assert forall|j: int| 0 <= j < i implies a.has(#[trigger] ts@[j]) && forall|q: Rho| #[trigger] val(a.ns@, q, ts@[j]) == rd_le(wd_rd(a0.ns@, q, w), o + j * z, b as nat) by {
+                assert forall|q: Rho| #[trigger] val(a.ns@, q, ts@[j]) == rd_le(wd_rd(a0.ns@, q, w), o + j * z, b as nat) by { lemma_ext_val(a1, *a, q, ts@[j]); }
+            }
+        }
+        ts.push(t);
+        i += 1;
+    }
+    let ghost a2 = *a;
+    let v = arr_of(a, &ts);
+    proof {
+        lemma_ext_trans(a0, a2, *a);
+        lemma_wd_ext(a0, *a, w);
+        assert forall|q: Rho, x: Val| #[trigger] holds(*s, x, wd_rd(a.ns@, q, w), o as int) implies x == sval(a.ns@, q, v) by {
+            let xs = x->Arr_0;
+            let ys = sval(a.ns@, q, v)->Arr_0;
+            assert forall|i: int| 0 <= i < xs.len() implies xs[i] == #[trigger] ys[i] by { assert(holds(*e, xs[i], wd_rd(a.ns@, q, w), o + i * z)); assert(val(a2.ns@, q, ts@[i]) == rd_le(wd_rd(a0.ns@, q, w), o + i * z, b as nat)); }
+            assert(xs =~= ys);
+        }
+    }
+    Some(v)
+}
+
 /// An array of whole ints in memory.
 #[verifier::spinoff_prover]
 fn x_arr(a: &mut Arena, s: &Sh, n: usize, z: usize, e: &Sh, w: Wd, o: usize) -> (r: Option<SV>)
@@ -452,7 +524,7 @@ fn x_arr(a: &mut Arena, s: &Sh, n: usize, z: usize, e: &Sh, w: Wd, o: usize) -> 
     hide(holds);
     hide(op_val);
     let ghost a0 = *a;
-    let p = match w { Wd::Mem { p } => p, _ => return None };
+    let p = match w { Wd::Mem { p } => p, Wd::Vars { .. } => return x_arr_vars(a, s, n, z, e, w, o), _ => return None };
     let b = match e { Sh::Int(b, _) => *b, _ => return None };
     if b as usize != z || !(b == 1 || b == 2 || b == 4 || b == 8) || o > 0xffff_ffff { return None; }
     let u = if o == 0 { p } else { bin_c(a, Op::Add, p, o as u64, 8) };

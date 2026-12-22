@@ -554,6 +554,49 @@ proof fn lemma_index_step(fr: Frame, p: Place, n: nat, vs: Seq<Val>, i: nat, evs
     }
 }
 
+/// The array of `SV::Arr`: its length and its elements.
+proof fn lemma_arr_vs(ns: Seq<Node>, q: Rho, p: usize, n: usize, w: u8, i: u64) -> (vs: Seq<Val>)
+    ensures sval(ns, q, SV::Arr { p, n, w }) == Val::Arr(vs), vs.len() == val(ns, q, n), i < vs.len() ==> vs[i as int] == elem(q, val(ns, q, p), w, i as int),
+{
+    sval(ns, q, SV::Arr { p, n, w })->Arr_0
+}
+
+/// The index term `t` of the last step of `p`, and its event, are what MIR has there; `len` is the array's length.
+#[verifier::spinoff_prover]
+proof fn lemma_index_at(a0: Arena, a1: Arena, a2: Arena, q: Rho, f: SF, p: Place, n: nat, len: u64, t: usize, ev: Option<SE>)
+    requires
+        ext(a0, a1), ext(a1, a2), sf_in(a0.ns@, f), t < a1.ns@.len(), p.projection@.len() == n + 1,
+        match p.projection@[n as int] {
+            ProjectionElem::Index(x) => x < f.locals@.len() && f.locals@[x as int] == SV::Int(t) && ev == Some(SE { k: EK::Idx, a: t, b: t }),
+            ProjectionElem::ConstantIndex { offset, min_length, from_end } => ev == None::<SE> && val(a1.ns@, q, t) == if from_end { wrap(len - offset) } else { offset },
+            _ => false,
+        },
+    ensures
+        match p.projection@[n as int] {
+            ProjectionElem::Index(x) => root_val(sframe(a0.ns@, q, f), Root::Local(x as nat)) == Some(Val::Int(val(a1.ns@, q, t) as u128))
+                && opt_ev(a2.ns@, q, ev) == seq![ctcore::sem::Event::Idx(val(a1.ns@, q, t) as u128)],
+            ProjectionElem::ConstantIndex { offset, min_length, from_end } => opt_ev(a2.ns@, q, ev) == Seq::<ctcore::sem::Event>::empty()
+                && ((if from_end { 1 <= offset <= len } else { offset < len }) ==> val(a1.ns@, q, t) == if from_end { len - offset } else { offset as int }),
+            _ => false,
+        },
+{
+    let vt = val(a1.ns@, q, t);
+    match p.projection@[n as int] {
+        ProjectionElem::Index(x) => {
+            assert(sv_in(a0.ns@, f.locals@[x as int]));
+            lemma_local(a0.ns@, q, f, x as int);
+            assert(vt == val(a0.ns@, q, t)) by { lemma_ext_val(a0, a1, q, t); }
+            assert(val(a2.ns@, q, t) == vt) by { lemma_ext_val(a1, a2, q, t); }
+            assert(opt_ev(a2.ns@, q, ev) =~= seq![ctcore::sem::Event::Idx(vt as u128)]);
+        },
+        ProjectionElem::ConstantIndex { offset, min_length, from_end } => {
+            assert(opt_ev(a2.ns@, q, ev) =~= Seq::<ctcore::sem::Event>::empty());
+            if from_end && 1 <= offset <= len { assert(wrap(len - offset) == len - offset); }
+        },
+        _ => {},
+    }
+}
+
 /// `e_index`'s result under one valuation: `a0` the arena it was given, `a1` with the index, `a2` with the element.
 #[verifier::spinoff_prover]
 proof fn lemma_index_q(a0: Arena, a1: Arena, a2: Arena, q: Rho, f: SF, p: Place, n: nat, ap: usize, an: usize, w: u8, t: usize, ev: Option<SE>,
@@ -581,27 +624,10 @@ proof fn lemma_index_q(a0: Arena, a1: Arena, a2: Arena, q: Rho, f: SF, p: Place,
     hide(sframe);
     hide(root_val);
     hide(elem);
-    let fr = sframe(a0.ns@, q, f);
-    let (vp, vn, vt) = (val(a0.ns@, q, ap), val(a0.ns@, q, an), val(a1.ns@, q, t));
-    let vs = sval(a0.ns@, q, SV::Arr { p: ap, n: an, w })->Arr_0;
-    assert(sval(a0.ns@, q, SV::Arr { p: ap, n: an, w }) == Val::Arr(vs));
-    assert(vs.len() == vn);
-    assert(vt < vn ==> vs[vt as int] == elem(q, vp, w, vt as int));
-    match p.projection@[n as int] {
-        ProjectionElem::Index(x) => {
-            assert(sv_in(a0.ns@, f.locals@[x as int]));
-            lemma_local(a0.ns@, q, f, x as int);
-            assert(vt == val(a0.ns@, q, t)) by { lemma_ext_val(a0, a1, q, t); }
-            assert(val(a2.ns@, q, t) == vt) by { lemma_ext_val(a1, a2, q, t); }
-            assert(opt_ev(a2.ns@, q, ev) =~= seq![ctcore::sem::Event::Idx(vt as u128)]);
-        },
-        ProjectionElem::ConstantIndex { offset, min_length, from_end } => {
-            assert(opt_ev(a2.ns@, q, ev) =~= Seq::<ctcore::sem::Event>::empty());
-            if from_end && 1 <= offset <= vn { assert(wrap(vn - offset) == vn - offset); }
-        },
-        _ => {},
-    }
-    lemma_index_step(fr, p, n, vs, vt as nat, opt_ev(a2.ns@, q, ev));
+    let vt = val(a1.ns@, q, t);
+    let vs = lemma_arr_vs(a0.ns@, q, ap, an, w, vt);
+    lemma_index_at(a0, a1, a2, q, f, p, n, val(a0.ns@, q, an), t, ev);
+    lemma_index_step(sframe(a0.ns@, q, f), p, n, vs, vt as nat, opt_ev(a2.ns@, q, ev));
 }
 
 /// A read of `(..)[i]`, `i` a local or a constant index: the element, and `Idx(i)` for a local one. The prefix must be

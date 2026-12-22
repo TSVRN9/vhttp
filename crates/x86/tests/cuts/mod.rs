@@ -328,7 +328,7 @@ fn cut_clone(c: &Cut) -> Cut {
 }
 
 /// The function to print every try of.
-fn loud() -> Option<u64> { std::env::var("TV_TRACE").ok().and_then(|n| u64::from_str_radix(&n, 16).ok()) }
+fn loud() -> Option<u64> { std::env::var("TV_ONLY").ok().and_then(|n| u64::from_str_radix(&n, 16).ok()) }
 
 /// The cuts for `pairs`, `cut0` first, or how far they came and why no further.
 fn settle(cx: &Cx, cut0: &Cut, pairs: &[Pair]) -> Result<Vec<Cut>, (usize, String)> {

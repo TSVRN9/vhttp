@@ -235,7 +235,7 @@ pub proof fn lemma_vals_add(ns: Seq<Node>, q: Rho, x: Seq<SL>, y: Seq<SL>)
 
 pub open spec fn ms_view(m: MS, m2: MS) -> bool { m2.g@ == m.g@ && m2.fl == m.fl && m2.stk@ == m.stk@ && m2.log@ == m.log@ && m2.x@ == m.x@ }
 
-proof fn lemma_view(ns: Seq<Node>, stk: u64, m: MS, m2: MS)
+pub proof fn lemma_view(ns: Seq<Node>, stk: u64, m: MS, m2: MS)
     requires ms_view(m, m2),
     ensures
         ms_in(ns, stk, m) ==> ms_in(ns, stk, m2),

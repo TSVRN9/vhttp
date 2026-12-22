@@ -1005,6 +1005,26 @@ proof fn lemma_dec(img: Image, ctx: Ctx, c: Cert, p: Pt, s: MState) -> (r: (Inst
     dec(bs, p.at)->Some_0
 }
 
+/// `lemma_fwd` for an instruction that stays in the function and is no jump.
+#[verifier::spinoff_prover]
+proof fn lemma_fwd_in(img: Image, c: Cert, ctx: Ctx, e: Env, p: Pt, i: Instr, l: nat, x: Cf, y: Cf, ms: Seq<bool>, low: int)
+    requires
+        ready(img, c, ctx.fs, p, i, l, x, y.s, ms, low), !(i is Syscall || i is Jmp || i is Jcc || i is Call || i is Ret || i is Ud2),
+        y == moved(c.recs@, i, l, x, y.s, y.k),
+    ensures inv(img, c, y, ms, low),
+{
+    hide(exec_instr);
+    hide(pt_ok);
+    match i {
+        Instr::Push { .. } | Instr::Pop { .. } | Instr::Alu { dst: Opnd::Reg(Gpr::Rsp), .. } => {
+            if plain(i) && !writes(i, 4) {
+                lemma_case_plain(img, c, ctx.fs, p, i, l, x, y.s, ms, low, y.k);
+            } else { lemma_case_rsp(img, c, ctx.fs, p, i, l, x, y.s, ms, low, y.k); }
+        },
+        _ => { lemma_case_plain(img, c, ctx.fs, p, i, l, x, y.s, ms, low, y.k); },
+    }
+}
+
 /// **One step keeps the invariant.**
 #[verifier::spinoff_prover]
 proof fn lemma_fwd(img: Image, c: Cert, ctx: Ctx, e: Env, x: Cf, y: Cf, ms: Seq<bool>, low: int) -> (ns: Seq<bool>)
@@ -1026,17 +1046,11 @@ proof fn lemma_fwd(img: Image, c: Cert, ctx: Ctx, e: Env, x: Cf, y: Cf, ms: Seq<
     assert(x.fr.len() > 0) by { reveal(frs_ok); }
     match i {
         Instr::Syscall => { lemma_case_sys(img, c, p, l, x, y.s, ms, low, y.k); ms },
-        Instr::Push { .. } | Instr::Pop { .. } | Instr::Alu { dst: Opnd::Reg(Gpr::Rsp), .. } => {
-            if plain(i) && !writes(i, 4) {
-                lemma_case_plain(img, c, ctx.fs, p, i, l, x, y.s, ms, low, y.k);
-            } else { lemma_case_rsp(img, c, ctx.fs, p, i, l, x, y.s, ms, low, y.k); }
-            ms
-        },
         Instr::Jmp { .. } | Instr::Jcc { .. } => { lemma_case_jump(img, c, ctx.fs, p, i, l, x, y.s, ms, low, y.k); ms },
         Instr::Call { .. } => lemma_case_call(img, c, ctx.fs, p, i, l, x, y.s, ms, low, y.k),
         Instr::Ret => lemma_case_ret(img, c, ctx.fs, p, i, l, x, y.s, ms, low, y.k),
         Instr::Ud2 => { assert(false) by { reveal(exec_instr); } ms },
-        _ => { lemma_case_plain(img, c, ctx.fs, p, i, l, x, y.s, ms, low, y.k); ms },
+        _ => { lemma_fwd_in(img, c, ctx, e, p, i, l, x, y, ms, low); ms },
     }
 }
 

@@ -177,8 +177,6 @@ proof fn lemma_step2(z: Fix, s: MState, j: Instr, l: nat, s2: MState, ev: Seq<Le
     requires dec(window(z.ctx, s), s.rip) == Some((j, l)), !(j is Syscall), step(z.ctx, s) == Some((s2, ev)), s.gpr[4] != wrap(z.rsp0 + 8),
     ensures goes(z, s, s2, ev, 1),
 {
-    hide(dec);
-    hide(step);
     reveal(goes);
     assert forall|k: nat, n: nat| #[trigger] run(z.ctx, z.e, s, z.ret, z.rsp0, k, n + 1) == {
         let r = run(z.ctx, z.e, s2, z.ret, z.rsp0, k, n);
@@ -807,10 +805,6 @@ proof fn lemma_after(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, a2: Arena, f0
         ext(a0, a2), pt_in(a2.ns@, PT::Lk(ls, w)),
         mx_right(cx, cuts, a0.ns@, f0, m0, l, a2.ns@, PT::Lk(ls, w)),
 {
-    hide(good);
-    hide(gos);
-    hide(left_l);
-    hide(ml_in);
     lemma_ext_trans(a0, a1, a2);
     lemma_sls_ext(a1, a2, ls@);
     lemma_facts_ext(a0, a1, f0);
