@@ -424,16 +424,87 @@ pub open spec fn largest_received_offset(ins: Seq<(nat, Seq<u8>)>) -> nat
     }
 }
 
+/// The STREAM frames received among the inputs `t`, each its offset and data (§19.8), in order.
+pub open spec fn stream_frames(t: Seq<SpecRecvIn>) -> Seq<(nat, Seq<u8>)>
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        Seq::empty()
+    } else {
+        match t.last() {
+            SpecRecvIn::Data { off, data, .. } => stream_frames(t.drop_last()).push((off, data)),
+            _ => stream_frames(t.drop_last()),
+        }
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.5
+//# The final
+//# size is the sum of the Offset and Length fields of a STREAM frame
+//# with a FIN flag, noting that these fields might be implicit.
+//# Alternatively, the Final Size field of a RESET_STREAM frame carries
+//# this value.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.5
+//# Once a final size for a stream is known, it cannot change.
+/// The final size the inputs `t` established: the first one received, the offset plus length of a
+/// STREAM frame with a FIN, or a RESET_STREAM frame's Final Size. `None`: not known yet.
+pub open spec fn rfc_final_size(t: Seq<SpecRecvIn>) -> Option<nat>
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        None
+    } else if rfc_final_size(t.drop_last()) is Some {
+        rfc_final_size(t.drop_last())
+    } else {
+        match t.last() {
+            SpecRecvIn::Data { off, data, fin } => if fin {
+                Some(off + data.len())
+            } else {
+                None
+            },
+            SpecRecvIn::Reset { final_size, .. } => Some(final_size),
+            _ => None,
+        }
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
+//# A receiver sets initial limits for all streams through transport
+//# parameters during the handshake (Section 7.4).
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
+//# A receiver can advertise a larger limit for a stream by
+//# sending a MAX_STREAM_DATA frame with the corresponding stream ID.
+/// The largest maximum stream data we sent for the stream (§19.10): its initial limit `window`
+/// (§18.2), or the largest MAX_STREAM_DATA value among the inputs `t`.
+pub open spec fn limit_sent(window: u64, t: Seq<SpecRecvIn>) -> nat
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        window as nat
+    } else {
+        let p = limit_sent(window, t.drop_last());
+        match t.last() {
+            SpecRecvIn::Credit { limit } => if limit > p {
+                limit
+            } else {
+                p
+            },
+            _ => p,
+        }
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-4.5
 //# The final size is the amount of flow control credit that is consumed
 //# by a stream.
 /// The flow control credit the stream has consumed: its final size once known, else the
 /// largest received offset of the frames received (§19.10).
 #[verifier::opaque]
-pub open spec fn credit_before(s: SpecRecv) -> nat {
-    match s.final_size {
-        Some(f) => f,
-        None => largest_received_offset(s.ins),
+pub open spec fn credit_before(t: Seq<SpecRecvIn>) -> nat {
+    if rfc_final_size(t) is Some {
+        rfc_final_size(t)->0
+    } else {
+        largest_received_offset(stream_frames(t))
     }
 }
 
@@ -441,15 +512,15 @@ pub open spec fn credit_before(s: SpecRecv) -> nat {
 /// received: its final size once known (the frame's own with a FIN), else the largest received
 /// offset with the frame's.
 #[verifier::opaque]
-pub open spec fn credit_after(s: SpecRecv, end: nat, fin: bool) -> nat {
+pub open spec fn credit_after(t: Seq<SpecRecvIn>, end: nat, fin: bool) -> nat {
     if fin {
         end
-    } else if s.final_size is Some {
-        s.final_size->0
-    } else if end > largest_received_offset(s.ins) {
+    } else if rfc_final_size(t) is Some {
+        rfc_final_size(t)->0
+    } else if end > largest_received_offset(stream_frames(t)) {
         end
     } else {
-        largest_received_offset(s.ins)
+        largest_received_offset(stream_frames(t))
     }
 }
 
@@ -461,27 +532,35 @@ pub open spec fn credit_after(s: SpecRecv, end: nat, fin: bool) -> nat {
 //# stream data that was already received, or (3) an endpoint received
 //# a STREAM frame or a RESET_STREAM frame containing a different
 //# final size to the one already established.
-/// A STREAM frame ending at `end` that is a final-size error, before it is received in `s`:
+/// A STREAM frame ending at `end` that is a final-size error, received after the inputs `t`:
 /// data past the known final size, a final size below the largest received offset, or a
-/// final size different from the known one.
+/// final size different from the known one. A RESET_STREAM frame is one with `fin` and its Final
+/// Size as `end`.
 #[verifier::opaque]
-pub open spec fn final_size_trigger(s: SpecRecv, end: nat, fin: bool) -> bool {
-    ||| s.final_size is Some && end > s.final_size->0
-    ||| fin && end < largest_received_offset(s.ins)
-    ||| fin && s.final_size is Some && end != s.final_size->0
+pub open spec fn final_size_trigger(t: Seq<SpecRecvIn>, end: nat, fin: bool) -> bool {
+    ||| rfc_final_size(t) is Some && end > rfc_final_size(t)->0
+    ||| fin && end < largest_received_offset(stream_frames(t))
+    ||| fin && rfc_final_size(t) is Some && end != rfc_final_size(t)->0
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
 //# A receiver MUST close the connection with an error of type
 //# FLOW_CONTROL_ERROR if the sender violates the advertised connection
 //# or stream data limits; see Section 11 for details on error handling.
-/// A STREAM frame ending at `end` that violates a limit we advertised: the stream's (`s.limit`,
+/// A STREAM frame ending at `end` that violates a limit we advertised: the stream's (`limit_sent`,
 /// the largest maximum stream data sent, §19.10) or the connection's, of which `conn_room`
 /// bytes of credit are left for this stream to consume past what it has (`credit_before`).
+/// A RESET_STREAM frame is one with `fin` and its Final Size as `end`.
 #[verifier::opaque]
-pub open spec fn flow_trigger(s: SpecRecv, end: nat, fin: bool, conn_room: nat) -> bool {
-    ||| end > s.limit
-    ||| credit_after(s, end, fin) > credit_before(s) + conn_room
+pub open spec fn flow_trigger(
+    window: u64,
+    t: Seq<SpecRecvIn>,
+    end: nat,
+    fin: bool,
+    conn_room: nat,
+) -> bool {
+    ||| end > limit_sent(window, t)
+    ||| credit_after(t, end, fin) > credit_before(t) + conn_room
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-11
@@ -494,15 +573,51 @@ pub open spec fn flow_trigger(s: SpecRecv, end: nat, fin: bool, conn_room: nat) 
 /// violation (§4.1's MUST). With both triggers either code applies (§11).
 #[verifier::opaque]
 pub open spec fn recv_allowed_err(
-    s: SpecRecv,
+    window: u64,
+    t: Seq<SpecRecvIn>,
     off: nat,
     len: nat,
     fin: bool,
     conn_room: nat,
     c: u64,
 ) -> bool {
-    ||| c == FINAL_SIZE_ERROR && final_size_trigger(s, off + len, fin)
-    ||| c == FLOW_CONTROL_ERROR && flow_trigger(s, off + len, fin, conn_room)
+    ||| c == FINAL_SIZE_ERROR && final_size_trigger(t, off + len, fin)
+    ||| c == FLOW_CONTROL_ERROR && flow_trigger(window, t, off + len, fin, conn_room)
+}
+
+/// The model's `final_size` and `limit` are the RFC's (§4.5, §4.1), read off the inputs, and what
+/// it counts toward connection credit is the credit the stream consumed.
+pub proof fn lemma_recv_anchor(id: u64, window: u64, t: Seq<SpecRecvIn>)
+    requires
+        rfc_recv(id, window, t).err is None,
+    ensures
+        rfc_recv(id, window, t).final_size == rfc_final_size(t),
+        rfc_recv(id, window, t).limit == limit_sent(window, t),
+        rfc_final_size(t) is None ==> rfc_recv(id, window, t).high == largest_received_offset(
+            stream_frames(t),
+        ),
+        rfc_final_size(t) matches Some(f) ==> largest_received_offset(stream_frames(t)) <= f,
+        counted(rfc_recv(id, window, t)) == credit_before(t),
+    decreases t.len(),
+{
+    reveal(credit_before);
+    if t.len() > 0 {
+        let p = t.drop_last();
+        let i = t.last();
+        assert(p.push(i) =~= t);
+        lemma_recv_push(id, window, p, i);
+        lemma_recv_inv(id, window, p);
+        lemma_recv_anchor(id, window, p);
+        match i {
+            SpecRecvIn::Data { off, data, .. } => {
+                assert(stream_frames(p).push((off, data)).drop_last() =~= stream_frames(p));
+            },
+            SpecRecvIn::Deliver { max } => {
+                lemma_deliver_fields(id, rfc_recv(id, window, p), max);
+            },
+            _ => {},
+        }
+    }
 }
 
 /// The model's STREAM errors are the RFC's, both ways: every error `recv_data` (or the
@@ -510,32 +625,35 @@ pub open spec fn recv_allowed_err(
 /// final-size trigger as FINAL_SIZE_ERROR. A model stricter than the RFC fails the first two.
 pub proof fn lemma_recv_err_rfc(
     id: u64,
-    s: SpecRecv,
+    window: u64,
+    t: Seq<SpecRecvIn>,
     off: nat,
     data: Seq<u8>,
     fin: bool,
     conn_room: nat,
 )
     requires
-        recv_inv(id, s),
-        s.err is None,
+        rfc_recv(id, window, t).err is None,
     ensures
         ({
+            let s = rfc_recv(id, window, t);
             let s2 = recv_data(id, s, off, data, fin);
             let end = off + data.len();
-            &&& s2.err matches Some(c) ==> recv_allowed_err(s, off, data.len(), fin, conn_room, c)
+            &&& s2.err matches Some(c) ==> recv_allowed_err(window, t, off, data.len(), fin, conn_room, c)
             &&& (s2.err is None && counted(s2) - counted(s) > conn_room) ==> recv_allowed_err(
-                s,
+                window,
+                t,
                 off,
                 data.len(),
                 fin,
                 conn_room,
                 FLOW_CONTROL_ERROR,
             )
-            &&& final_size_trigger(s, end, fin) ==> s2.err == Some(FINAL_SIZE_ERROR)
-            &&& (flow_trigger(s, end, fin, conn_room) && !final_size_trigger(s, end, fin)) ==> (
+            &&& final_size_trigger(t, end, fin) ==> s2.err == Some(FINAL_SIZE_ERROR)
+            &&& (flow_trigger(window, t, end, fin, conn_room) && !final_size_trigger(t, end, fin)) ==> (
             s2.err == Some(FLOW_CONTROL_ERROR) || (s2.err is None && counted(s2) - counted(s)
                 > conn_room))
+            &&& s2.err is None ==> counted(s2) == credit_after(t, end, fin)
         }),
 {
     reveal(credit_before);
@@ -543,26 +661,70 @@ pub proof fn lemma_recv_err_rfc(
     reveal(final_size_trigger);
     reveal(flow_trigger);
     reveal(recv_allowed_err);
+    lemma_recv_inv(id, window, t);
+    lemma_recv_anchor(id, window, t);
+    let s = rfc_recv(id, window, t);
     let end = off + data.len();
-    assert(counted(s) == credit_before(s));
-    assert(data_final_bad(s, end, fin) <==> final_size_trigger(s, end, fin));
+    assert(data_final_bad(s, end, fin) <==> final_size_trigger(t, end, fin));
     if !data_final_bad(s, end, fin) && end <= s.limit {
         if terminal(s.state) {
-            assert(credit_after(s, end, fin) == counted(s));
+            assert(credit_after(t, end, fin) == counted(s));
         } else {
-            assert(counted(recv_data(id, s, off, data, fin)) == credit_after(s, end, fin));
+            assert(counted(recv_data(id, s, off, data, fin)) == credit_after(t, end, fin));
         }
     }
+}
+
+/// The model's RESET_STREAM errors are the RFC's, both ways, as `lemma_recv_err_rfc`: the frame is
+/// checked as an empty STREAM frame with a FIN at its Final Size (§4.5, §20.1).
+pub proof fn lemma_reset_err_rfc(
+    id: u64,
+    window: u64,
+    t: Seq<SpecRecvIn>,
+    code: u64,
+    fs: nat,
+    conn_room: nat,
+)
+    requires
+        rfc_recv(id, window, t).err is None,
+    ensures
+        ({
+            let s = rfc_recv(id, window, t);
+            let s2 = recv_reset(id, s, code, fs);
+            &&& s2.err matches Some(c) ==> recv_allowed_err(window, t, fs, 0, true, conn_room, c)
+            &&& (s2.err is None && counted(s2) - counted(s) > conn_room) ==> recv_allowed_err(
+                window,
+                t,
+                fs,
+                0,
+                true,
+                conn_room,
+                FLOW_CONTROL_ERROR,
+            )
+            &&& final_size_trigger(t, fs, true) ==> s2.err == Some(FINAL_SIZE_ERROR)
+            &&& (flow_trigger(window, t, fs, true, conn_room) && !final_size_trigger(t, fs, true)) ==> (
+            s2.err == Some(FLOW_CONTROL_ERROR) || (s2.err is None && counted(s2) - counted(s)
+                > conn_room))
+            &&& s2.err is None ==> counted(s2) == credit_after(t, fs, true)
+        }),
+{
+    reveal(credit_before);
+    reveal(credit_after);
+    reveal(final_size_trigger);
+    reveal(flow_trigger);
+    reveal(recv_allowed_err);
+    lemma_recv_inv(id, window, t);
+    lemma_recv_anchor(id, window, t);
 }
 
 /// `recv_allowed_err` is not vacuous: 10 bytes inside a 100-byte window with room raise
 /// nothing, and an unrelated code is never allowed.
 proof fn lemma_recv_allowed_err_rejects()
     ensures
-        !recv_allowed_err(recv_init(100), 0, 10, false, 1000, FLOW_CONTROL_ERROR),
-        !recv_allowed_err(recv_init(100), 0, 10, true, 1000, FINAL_SIZE_ERROR),
-        !recv_allowed_err(recv_init(100), 0, 200, false, 1000, PROTOCOL_VIOLATION),
-        recv_allowed_err(recv_init(100), 0, 200, false, 1000, FLOW_CONTROL_ERROR),
+        !recv_allowed_err(100, Seq::empty(), 0, 10, false, 1000, FLOW_CONTROL_ERROR),
+        !recv_allowed_err(100, Seq::empty(), 0, 10, true, 1000, FINAL_SIZE_ERROR),
+        !recv_allowed_err(100, Seq::empty(), 0, 200, false, 1000, PROTOCOL_VIOLATION),
+        recv_allowed_err(100, Seq::empty(), 0, 200, false, 1000, FLOW_CONTROL_ERROR),
 {
     reveal(credit_before);
     reveal(credit_after);
@@ -2051,18 +2213,19 @@ impl RecvStream {
                 old(self).pending_stop_spec()
             },
             r.0 matches Err(c) ==> recv_allowed_err(
-                old(self).rfc(),
+                old(self).window_spec(),
+                old(self).trace(),
                 off as nat,
                 data@.len(),
                 fin,
                 conn_room as nat,
                 c,
             ),
-            final_size_trigger(old(self).rfc(), off as nat + data@.len(), fin) ==> r.0 == Err::<u64, u64>(
+            final_size_trigger(old(self).trace(), off as nat + data@.len(), fin) ==> r.0 == Err::<u64, u64>(
                 FINAL_SIZE_ERROR,
             ),
-            (flow_trigger(old(self).rfc(), off as nat + data@.len(), fin, conn_room as nat)
-                && !final_size_trigger(old(self).rfc(), off as nat + data@.len(), fin)) ==> r.0 == Err::<
+            (flow_trigger(old(self).window_spec(), old(self).trace(), off as nat + data@.len(), fin, conn_room as nat)
+                && !final_size_trigger(old(self).trace(), off as nat + data@.len(), fin)) ==> r.0 == Err::<
                 u64,
                 u64,
             >(FLOW_CONTROL_ERROR),
@@ -2112,18 +2275,19 @@ impl RecvStream {
                 >((counted(s2) - counted(s1)) as u64)
             }),
             r matches Err(c) ==> recv_allowed_err(
-                self.rfc(),
+                self.window_spec(),
+                self.trace(),
                 off as nat,
                 data@.len(),
                 fin,
                 conn_room as nat,
                 c,
             ),
-            final_size_trigger(self.rfc(), off as nat + data@.len(), fin) ==> r == Err::<u64, u64>(
+            final_size_trigger(self.trace(), off as nat + data@.len(), fin) ==> r == Err::<u64, u64>(
                 FINAL_SIZE_ERROR,
             ),
-            (flow_trigger(self.rfc(), off as nat + data@.len(), fin, conn_room as nat)
-                && !final_size_trigger(self.rfc(), off as nat + data@.len(), fin)) ==> r == Err::<
+            (flow_trigger(self.window_spec(), self.trace(), off as nat + data@.len(), fin, conn_room as nat)
+                && !final_size_trigger(self.trace(), off as nat + data@.len(), fin)) ==> r == Err::<
                 u64,
                 u64,
             >(FLOW_CONTROL_ERROR),
@@ -2131,7 +2295,15 @@ impl RecvStream {
         proof {
             self.credit.lemma_wf();
             self.lemma_wf();
-            lemma_recv_err_rfc(self.id, self.rfc(), off as nat, data@, fin, conn_room as nat);
+            lemma_recv_err_rfc(
+                self.id_spec(),
+                self.window_spec(),
+                self.trace(),
+                off as nat,
+                data@,
+                fin,
+                conn_room as nat,
+            );
         }
         let end = off + data.len() as u64;
         let bad = match self.final_size {
@@ -2425,6 +2597,23 @@ impl RecvStream {
             } else {
                 old(self).pending_stop_spec()
             },
+            // The errors are RFC 9000's, both ways: a RESET_STREAM is judged as a FIN at its Final Size.
+            r.0 matches Err(c) ==> recv_allowed_err(
+                old(self).window_spec(),
+                old(self).trace(),
+                final_size as nat,
+                0,
+                true,
+                conn_room as nat,
+                c,
+            ),
+            final_size_trigger(old(self).trace(), final_size as nat, true) ==> r.0 == Err::<u64, u64>(
+                FINAL_SIZE_ERROR,
+            ),
+            (flow_trigger(old(self).window_spec(), old(self).trace(), final_size as nat, true, conn_room as nat)
+                && !final_size_trigger(old(self).trace(), final_size as nat, true)) ==> r.0 == Err::<u64, u64>(
+                FLOW_CONTROL_ERROR,
+            ),
             // Reset: nothing stays buffered; ignored in "Data Recvd", whose bytes are still delivered.
             r.0 is Ok && !(old(self).rfc().state is DataRecvd) ==> final(self).buffered_len_spec() == 0,
             r.1@ <= c_rfree(),
@@ -2439,6 +2628,15 @@ impl RecvStream {
                 final_size: final_size as nat,
             });
             self.credit.lemma_wf();
+            self.lemma_wf();
+            lemma_reset_err_rfc(
+                self.id_spec(),
+                self.window_spec(),
+                self.trace(),
+                code,
+                final_size as nat,
+                conn_room as nat,
+            );
         }
         let changed = match self.final_size {
             Some(f) => f != final_size,
@@ -2534,18 +2732,19 @@ impl RecvStream {
                 old(self).pending_stop_spec()
             },
             r matches Err(c) ==> recv_allowed_err(
-                old(self).rfc(),
+                old(self).window_spec(),
+                old(self).trace(),
                 off as nat,
                 data@.len(),
                 fin,
                 conn_room as nat,
                 c,
             ),
-            final_size_trigger(old(self).rfc(), off as nat + data@.len(), fin) ==> r == Err::<u64, u64>(
+            final_size_trigger(old(self).trace(), off as nat + data@.len(), fin) ==> r == Err::<u64, u64>(
                 FINAL_SIZE_ERROR,
             ),
-            (flow_trigger(old(self).rfc(), off as nat + data@.len(), fin, conn_room as nat)
-                && !final_size_trigger(old(self).rfc(), off as nat + data@.len(), fin)) ==> r == Err::<
+            (flow_trigger(old(self).window_spec(), old(self).trace(), off as nat + data@.len(), fin, conn_room as nat)
+                && !final_size_trigger(old(self).trace(), off as nat + data@.len(), fin)) ==> r == Err::<
                 u64,
                 u64,
             >(FLOW_CONTROL_ERROR),
@@ -2792,6 +2991,23 @@ impl RecvStream {
             } else {
                 old(self).pending_stop_spec()
             },
+            // The errors are RFC 9000's, both ways: a RESET_STREAM is judged as a FIN at its Final Size.
+            r matches Err(c) ==> recv_allowed_err(
+                old(self).window_spec(),
+                old(self).trace(),
+                final_size as nat,
+                0,
+                true,
+                conn_room as nat,
+                c,
+            ),
+            final_size_trigger(old(self).trace(), final_size as nat, true) ==> r == Err::<u64, u64>(
+                FINAL_SIZE_ERROR,
+            ),
+            (flow_trigger(old(self).window_spec(), old(self).trace(), final_size as nat, true, conn_room as nat)
+                && !final_size_trigger(old(self).trace(), final_size as nat, true)) ==> r == Err::<u64, u64>(
+                FLOW_CONTROL_ERROR,
+            ),
             // Reset: nothing stays buffered; ignored in "Data Recvd", whose bytes are still delivered.
             r is Ok && !(old(self).rfc().state is DataRecvd) ==> final(self).buffered_len_spec() == 0,
             old(bud).n() - final(bud).n() <= c_rfree(),
@@ -2806,6 +3022,15 @@ impl RecvStream {
                 final_size: final_size as nat,
             });
             self.credit.lemma_wf();
+            self.lemma_wf();
+            lemma_reset_err_rfc(
+                self.id_spec(),
+                self.window_spec(),
+                self.trace(),
+                code,
+                final_size as nat,
+                conn_room as nat,
+            );
         }
         let changed = match self.final_size {
             Some(f) => f != final_size,

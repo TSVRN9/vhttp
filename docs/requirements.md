@@ -182,10 +182,10 @@ Total keyword count: 44 across 22 sections.
 | 3.2 | Receiving stream states | 1 | yes | 3 | Opening stream N implicitly creates all lower-numbered streams of that type. ✅ 3c: crates/quic/src/streams/mod.rs | proved:Streams::on_frame,Streams::open_to |
 | 3.3 | Permitted frame types | 2 | yes | 3 | No frames from terminal states; no STREAM/STREAM_DATA_BLOCKED after RESET_STREAM. ✅ 3c: crates/quic/src/send_stream.rs | proved:SendStream::poll_data,SendStream::retransmit |
 | 3.5 | Solicited state transitions | 1 | yes | 3 | STOP_SENDING in Ready/Send must trigger RESET_STREAM. ✅ 3c: crates/quic/src/streams/mod.rs | proved:Streams::on_frame,SendStream::on_stop_sending |
-| 4.1 | Data flow control | 3 | yes | 3 | Do not exceed limits; FLOW_CONTROL_ERROR on violation; ignore non-increasing MAX_DATA/MAX_STREAM_DATA. 3c: crates/quic/src/streams/mod.rs (non-increasing limits ignored in crates/quic/src/flow.rs) | proved:Streams::on_frame,SendCredit::on_max; open:9b; open:9c |
+| 4.1 | Data flow control | 3 | yes | 3 | Do not exceed limits; FLOW_CONTROL_ERROR on violation; ignore non-increasing MAX_DATA/MAX_STREAM_DATA. 3c: crates/quic/src/streams/mod.rs (non-increasing limits ignored in crates/quic/src/flow.rs) | proved:Streams::on_frame,Streams::theorem_stream_fc,SendCredit::on_max; open:9b; open:9c |
 | 4.2 | Increasing flow control limits | 1 | yes | 3 | Do not wait for *_BLOCKED before raising credit. ✅ 3c: crates/quic/src/streams/mod.rs | proved:Streams::poll_credits,Streams::poll_max_data |
 | 4.4 | Handling stream cancellation | 1 | yes | 3 | Keep flow control state until terminal. ✅ 3c: crates/quic/src/streams/mod.rs | proved:Streams::gc |
-| 4.5 | Stream final size | 2 | yes | 3 | Account final size in connection flow control; no data at/after final size. 3c: crates/quic/src/streams/mod.rs | proved:Streams::on_frame,SendStream::send_new; open:9b; open:9c |
+| 4.5 | Stream final size | 2 | yes | 3 | Account final size in connection flow control; no data at/after final size. 3c: crates/quic/src/streams/mod.rs | proved:Streams::on_frame,Streams::theorem_stream_fc,SendStream::send_new; open:9b; open:9c |
 | 4.6 | Controlling concurrency | 5 | yes | 3 | Stream limit > 2^60 is an error; STREAM_LIMIT_ERROR; ignore non-increasing MAX_STREAMS. 3c: crates/quic/src/stream_id.rs | proved:StreamIds::on_peer_stream,StreamIds::on_max_streams,parse_transport_params; open:9b; open:9c |
 | 5.1 | Connection ID | 3 | yes | 3 | CIDs must not be correlatable by observers; no zero-length-CID port sharing (we issue non-zero CIDs). zero-length port-sharing MUST: exception: LOCAL_CID_LEN = 8. ✅ 3d: crates/quic/src/cid.rs | proved:LocalCids::issue |
 | 5.1 (req) | Same CID not issued twice on a connection | 1 | yes | 3 | "the same connection ID MUST NOT be issued more than once on the same connection". ✅ 3d: crates/quic/src/cid.rs | proved:LocalCids::issue |
@@ -333,8 +333,8 @@ Total keyword count: 44 across 22 sections.
 | 19.7 (req) | Client empty-token error; clients MUST NOT send NEW_TOKEN | 2 | no | N/A (client-only) |  | n/a |
 | 19.7 (req) | Server treats receipt of NEW_TOKEN as PROTOCOL_VIOLATION | 1 | yes | 3 | 3b: crates/quic/src/frame.rs | proved:parse_frame; open:9b; open:9c |
 | 19.8 | STREAM frames | 2 | yes | 3 | STREAM_STATE_ERROR; offset/length limit. 3c: crates/quic/src/streams/mod.rs | proved:Streams::on_frame,parse_frame; open:9b; open:9c |
-| 19.9 | MAX_DATA frames | 2 | yes | 3 | FLOW_CONTROL_ERROR on excess. 3c: crates/quic/src/streams/mod.rs | proved:Streams::on_frame,SendCredit::on_max; open:9b; open:9c |
-| 19.10 | MAX_STREAM_DATA frames | 4 | yes | 3 | 3c: crates/quic/src/streams/mod.rs | proved:Streams::on_frame,SendStream::on_max_stream_data; open:9b; open:9c |
+| 19.9 | MAX_DATA frames | 2 | yes | 3 | FLOW_CONTROL_ERROR on excess. 3c: crates/quic/src/streams/mod.rs | proved:Streams::on_frame,Streams::theorem_stream_fc,SendCredit::on_max; open:9b; open:9c |
+| 19.10 | MAX_STREAM_DATA frames | 4 | yes | 3 | 3c: crates/quic/src/streams/mod.rs | proved:Streams::on_frame,Streams::theorem_stream_fc,SendStream::on_max_stream_data; open:9b; open:9c |
 | 19.11 | MAX_STREAMS frames | 4 | yes | 3 | 3c: crates/quic/src/stream_id.rs | proved:StreamIds::on_max_streams,parse_frame; open:9b; open:9c |
 | 19.13 | STREAM_DATA_BLOCKED frames | 1 | yes | 3 | 3c: crates/quic/src/streams/mod.rs | proved:Streams::on_frame; open:9b; open:9c |
 | 19.14 | STREAMS_BLOCKED frames | 1 | yes | 3 | 3b: crates/quic/src/frame.rs | proved:parse_frame; open:9b; open:9c |
