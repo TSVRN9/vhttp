@@ -553,10 +553,19 @@ pub open spec fn rem_and(i: Instr, a: AbsSt, b: AbsSt) -> (Seq<LF<EV>>, Seq<LC<E
 /// A value whose representative is its 64-bit value mod 2^64: a number or a length (`rel::rep`).
 pub open spec fn mrep(v: AbsVal) -> bool { v.kind is Num || v.kind matches Kind::Ptr(Region::Len(_)) }
 
-/// The 64-bit affine value mod 2^64, all of its variables numbers or lengths.
+/// The affine value's pointer bases cancel mod 2^64 (ADD-MOD): all of its variables numbers or lengths (`mrep`); or a
+/// pointer moved by one (`src + (len - k)`, whose sum the windows cannot keep under 2^64); or two pointers' difference.
+pub open spec fn wbal(vd: AbsVal, x: Aff, vy: AbsVal, vz: AbsVal) -> bool {
+    ||| mrep(vd) && mrep(vy) && mrep(vz)
+    ||| vd.kind is Ptr && !mrep(vd) && vy.kind == vd.kind && x.sy == 1 && (x.sz == 0 || mrep(vz))
+    ||| vd.kind is Ptr && !mrep(vd) && vz.kind == vd.kind && x.sz == 1 && (x.sy == 0 || mrep(vy))
+    ||| mrep(vd) && vy.kind is Ptr && !mrep(vy) && vz.kind == vy.kind && x.sy + x.sz == 0
+}
+
+/// The 64-bit affine value mod 2^64, its pointer bases cancelling.
 pub open spec fn wrap_cong(i: Instr, a: AbsSt, b: AbsSt) -> Seq<LC<EV>> {
     match (wd(i), aff(i)) {
-        (Some(d), Some(x)) => if mrep(b.gpr[gi(d)]) && mrep(a.gpr[gi(x.y)]) && mrep(a.gpr[gi(x.z)]) {
+        (Some(d), Some(x)) => if wbal(b.gpr[gi(d)], x, a.gpr[gi(x.y)], a.gpr[gi(x.z)]) {
             let f = aff_eq(d, x);
             seq![LC { ts: f.ts, t: 64, r: -f.c }]
         } else {
@@ -605,7 +614,7 @@ pub open spec fn p_rem(i: Instr, a: AbsSt, b: AbsSt) -> Prem {
 /// Edge `j`'s premises: successor `b` of `i` (length `n`) at `pc` from `a` with the entry's facts `ga`.
 pub open spec fn gprem(e: Env, i: Instr, pc: u64, n: nat, a: AbsSt, ga: GRelS, j: int, b: AbsSt) -> Prem {
     pcat(p_pre(ga), pcat(p_frame(e, i, pc, n, a, b), pcat(p_xfer(e, i, pc, n, a, b), pcat(p_edge(i, pc, n, a, j, b),
-        pcat(p_bound(a, b), p_rem(i, a, b))))))
+        pcat(crate::gdom_bor::p_bor(i, pc, n, a, ga, j), pcat(p_bound(a, b), p_rem(i, a, b)))))))
 }
 
 } // verus!

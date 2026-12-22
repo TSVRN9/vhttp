@@ -172,7 +172,7 @@ pub struct Narrow { pub r: crate::isa::Gpr, pub lo: i128, pub hi: i128, pub fl: 
 
 /// Successor `j`'s witness: dead, or covered by entry `k` with one witness per fact and congruence of `k`'s. `js`
 /// add J's premises (`jprem`) before j2's; `ws` narrow the successor's windows for the window order.
-pub enum EdgeWit { Dead { w: FWit, js: Vec<Snap> }, To { k: u64, j2: Option<J2>, js: Vec<Snap>, ws: Vec<Narrow>, fw: Vec<FWit>, cw: Vec<CWit> } }
+pub enum EdgeWit { Dead { w: FWit, js: Vec<Snap>, j2: Option<J2> }, To { k: u64, j2: Option<J2>, js: Vec<Snap>, ws: Vec<Narrow>, fw: Vec<FWit>, cw: Vec<CWit> } }
 
 /// The certificate's gdom part of one entry: its facts and one witness per successor of its instruction.
 pub struct GEnt { pub rel: GRel, pub wit: Vec<EdgeWit> }

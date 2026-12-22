@@ -625,7 +625,7 @@ proof fn lemma_car_len_jcc(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, c: Co
 }
 
 /// A carry fact's flags in a state `a` describes.
-proof fn lemma_car_desc(e: Env, f: Frame, a: AbsSt, s: MState)
+pub proof fn lemma_car_desc(e: Env, f: Frame, a: AbsSt, s: MState)
     requires desc(e, f, a, s), a.cmp is Some, a.cmp->Some_0 is Car,
     ensures ({
         let c = a.cmp->Some_0;
@@ -741,7 +741,7 @@ proof fn lemma_len_base(e: Env, f: Frame, a: AbsSt, s: MState, k: u64)
 
 /// Under a window less than 2^64 wide, the representative of a value it describes is the value (a number's) or the
 /// offset (a pointer's, `Len`'s plus its base) the window holds.
-proof fn lemma_rep_win(f: Frame, v: AbsVal, x: u64)
+pub proof fn lemma_rep_win(f: Frame, v: AbsVal, x: u64)
     requires val_ok(f, v, x), narrow(v),
     ensures
         v.kind is Num && v.range.lo >= 0 ==> rep(f, v, x) == x as int && v.range.lo <= x as int <= v.range.hi

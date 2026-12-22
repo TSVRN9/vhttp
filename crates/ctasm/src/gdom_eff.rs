@@ -501,27 +501,54 @@ proof fn lemma_rem_facts(x: int, y: int, m: int)
     lemma_mod_multiples_basic(-k, m);
 }
 
-/// A number's or a length's representative is its value mod 2^64.
+/// The base a representative leaves out: a region's, none for a number or a length.
+pub open spec fn wb(f: Frame, v: AbsVal) -> int { match v.kind { Kind::Ptr(r) => if r is Len { 0 } else { base(f, r) }, _ => 0 } }
+
+/// `wbal`'s bases cancel.
+proof fn lemma_wbal(f: Frame, vd: AbsVal, x: Aff, vy: AbsVal, vz: AbsVal)
+    requires wbal(vd, x, vy, vz),
+    ensures x.sy * wb(f, vy) + x.sz * wb(f, vz) == wb(f, vd),
+{
+    let (by, bz) = (wb(f, vy), wb(f, vz));
+    let (sy, sz) = (x.sy as int, x.sz as int);
+    assert(sy == 0 || by == 0 ==> sy * by == 0) by (nonlinear_arith);
+    assert(sz == 0 || bz == 0 ==> sz * bz == 0) by (nonlinear_arith);
+    assert(sy == 1 ==> sy * by == by) by (nonlinear_arith);
+    assert(sz == 1 ==> sz * bz == bz) by (nonlinear_arith);
+    assert(sy + sz == 0 && by == bz ==> sy * by + sz * bz == 0) by (nonlinear_arith);
+}
+
+/// A number's, a length's or a pointer's representative is its value less the base mod 2^64.
 proof fn lemma_num_rep(f: Frame, v: AbsVal, x: u64)
-    requires mrep(v),
-    ensures (rep(f, v, x) - x as int) % 0x1_0000_0000_0000_0000 == 0,
+    requires v.kind is Num || v.kind is Ptr,
+    ensures (rep(f, v, x) + wb(f, v) - x as int) % 0x1_0000_0000_0000_0000 == 0,
 {
     let m = 0x1_0000_0000_0000_0000int;
     let bs = if let Kind::Ptr(r) = v.kind { base(f, r) } else { 0 };
     let z = x as int - bs - v.range.lo;
     lemma_fundamental_div_mod(z, m);
     let k = z / m;
-    let r = rep(f, v, x);
+    let r = rep(f, v, x) + wb(f, v);
     assert(r == bs + v.range.lo + z % m);
     assert(r - x as int == (-k) * m) by (nonlinear_arith) requires z == m * k + z % m, r == bs + v.range.lo + z % m, z == x as int - bs - v.range.lo;
     lemma_mod_multiples_basic(-k, m);
+}
+
+/// `lemma_num_rep`'s multiple of 2^64.
+pub proof fn lemma_rep_k(f: Frame, v: AbsVal, x: u64) -> (k: int)
+    requires v.kind is Num || v.kind is Ptr,
+    ensures rep(f, v, x) + wb(f, v) - x as int == 0x1_0000_0000_0000_0000 * k,
+{
+    lemma_num_rep(f, v, x);
+    lemma_fundamental_div_mod(rep(f, v, x) + wb(f, v) - x as int, 0x1_0000_0000_0000_0000);
+    (rep(f, v, x) + wb(f, v) - x as int) / 0x1_0000_0000_0000_0000
 }
 
 /// `wrap_cong`'s congruence: the 64-bit affine value mod 2^64.
 #[verifier::spinoff_prover]
 proof fn lemma_wrap_at(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, t: MState, d: Gpr, x: Aff)
     requires
-        mrep(b.gpr[gi(d)]), mrep(a.gpr[gi(x.y)]), mrep(a.gpr[gi(x.z)]),
+        wbal(b.gpr[gi(d)], x, a.gpr[gi(x.y)], a.gpr[gi(x.z)]),
         t.gpr[gi(d)] == wrap(x.sy * s.gpr[gi(x.y)] + x.sz * s.gpr[gi(x.z)] + x.c),
     ensures gcong(nu2(e, f, a, s, b, t), LC { ts: aff_eq(d, x).ts, t: 64, r: -aff_eq(d, x).c }),
 {
@@ -532,18 +559,23 @@ proof fn lemma_wrap_at(e: Env, f: Frame, a: AbsSt, s: MState, b: AbsSt, t: MStat
     lemma2_to64();
     let (td, sy, sz) = (t.gpr[gi(d)] as int, s.gpr[gi(x.y)] as int, s.gpr[gi(x.z)] as int);
     let (vd, vy, vz) = (nn(pd), nn(py), nn(pz));
-    lemma_num_rep(f, b.gpr[gi(d)], t.gpr[gi(d)]);
-    lemma_num_rep(f, a.gpr[gi(x.y)], s.gpr[gi(x.y)]);
-    lemma_num_rep(f, a.gpr[gi(x.z)], s.gpr[gi(x.z)]);
+    let (ad, ay, az) = (b.gpr[gi(d)], a.gpr[gi(x.y)], a.gpr[gi(x.z)]);
+    let (bd, by, bz) = (wb(f, ad), wb(f, ay), wb(f, az));
+    lemma_wbal(f, ad, x, ay, az);
+    let kd = lemma_rep_k(f, ad, t.gpr[gi(d)]);
+    let ky = if x.sy != 0 { lemma_rep_k(f, ay, s.gpr[gi(x.y)]) } else { 0 };
+    let kz = if x.sz != 0 { lemma_rep_k(f, az, s.gpr[gi(x.z)]) } else { 0 };
     let w = x.sy * sy + x.sz * sz + x.c;
     lemma_fundamental_div_mod(w, m);
-    lemma_fundamental_div_mod(vd - td, m);
-    lemma_fundamental_div_mod(vy - sy, m);
-    lemma_fundamental_div_mod(vz - sz, m);
-    let (kd, ky, kz, kw) = ((vd - td) / m, (vy - sy) / m, (vz - sz) / m, w / m);
+    let kw = w / m;
     let g = vd - x.sy * vy - x.sz * vz - x.c;
+    assert(x.sy * vy == x.sy * sy - x.sy * by + m * (x.sy * ky)) by (nonlinear_arith)
+        requires x.sy == 0 || vy + by - sy == m * ky;
+    assert(x.sz * vz == x.sz * sz - x.sz * bz + m * (x.sz * kz)) by (nonlinear_arith)
+        requires x.sz == 0 || vz + bz - sz == m * kz;
     assert(g == m * (kd - kw - x.sy * ky - x.sz * kz)) by (nonlinear_arith)
-        requires vd - td == m * kd, vy - sy == m * ky, vz - sz == m * kz, td == w - m * kw, w == x.sy * sy + x.sz * sz + x.c,
+        requires vd + bd - td == m * kd, td == w - m * kw, w == x.sy * sy + x.sz * sz + x.c, x.sy * by + x.sz * bz == bd,
+            x.sy * vy == x.sy * sy - x.sy * by + m * (x.sy * ky), x.sz * vz == x.sz * sz - x.sz * bz + m * (x.sz * kz),
             g == vd - x.sy * vy - x.sz * vz - x.c;
     lemma_mod_multiples_basic(kd - kw - x.sy * ky - x.sz * kz, m);
     assert(1 * vd + -(x.sy as int) * vy + -(x.sz as int) * vz - x.c == g) by (nonlinear_arith)
@@ -713,7 +745,7 @@ proof fn lemma_r3(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: n
 {
     let b = succ[j].1;
     if let (Some(d), Some(x)) = (wd(i), aff(i)) {
-        if mrep(b.gpr[gi(d)]) && mrep(a.gpr[gi(x.y)]) && mrep(a.gpr[gi(x.z)]) {
+        if wbal(b.gpr[gi(d)], x, a.gpr[gi(x.y)], a.gpr[gi(x.z)]) {
             lemma_ctx_parts(e, f, pc, a, s, i, n, succ, t, j);
             assert(alu_cls(i));
             lemma_step_alu(e, f, pc, s, i, n, t);

@@ -107,7 +107,7 @@ pub open spec fn gedge_ok(e: Env, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, k: int
     let (pc, a, b) = (at[k].0, at[k].1@, succ[j].1);
     let p = gprem(e, i, pc, n, a, g[k].rel@, j, b);
     match g[k].wit@[j] {
-        EdgeWit::Dead { w, js } => farkas_dead(jprem(p, js@), w),
+        EdgeWit::Dead { w, js, j2 } => farkas_dead(j2_prem(jprem(p, js@), ne_lin(i, pc, n, a, j, b), j2), w),
         EdgeWit::To { k: k2, j2, js, ws, fw, cw } => {
             let q = j2_prem(jprem(p, js@), ne_lin(i, pc, n, a, j, b), j2);
             &&& (k2 as int) < at.len() && at[k2 as int].0 == succ[j].0
@@ -396,7 +396,12 @@ fn gedge_x(img: &Image, seed: &Seed, cert: &Cert, k: usize, i: Instr, pc: u64, n
     if j >= cert.g[k].wit.len() { return false; }
     let p = match gprem_x(img, seed, cert.depth, i, pc, n, a, &cert.g[k].rel, j, b) { Some(p) => p, None => { return false; } };
     match &cert.g[k].wit[j] {
-        EdgeWit::Dead { w, js } => match jprem_x(p, js) { Some(q) => dead_x(&q, w), None => false },
+        EdgeWit::Dead { w, js, j2 } => {
+            let p = match jprem_x(p, js) { Some(q) => q, None => { return false; } };
+            if j2.is_none() { return dead_x(&p, w); }
+            let d = match ne_lin_x(i, pc, n, a, j, b) { Some(d) => d, None => { return false; } };
+            match j2_prem_x(p, &d, j2) { Some(q) => dead_x(&q, w), None => false }
+        },
         EdgeWit::To { k: k2, j2, js, ws, fw, cw } => {
             let k2 = *k2;
             if k2 >= cert.at.len() as u64 || cert.at[k2 as usize].0 != succ[j].0 { return false; }
