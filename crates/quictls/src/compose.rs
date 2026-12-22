@@ -254,6 +254,9 @@ pub proof fn lemma_pump_composes(
         // N9 (SCT-R10): the backlog step issued from the draws only.
         quic::conn::conn_cids_by(old.v_conn_spec(), m.v_conn_spec(), crate::api_spec::qs_view::qs_rand_cids(r)),
         h3s_held_ok(new.h3s),
+        // the steps before `settle` on an open connection, `m` their last state
+        old.v_conn_spec().v_phase_spec() is Open ==> exists|v1: SpecQuicServer, v2: SpecQuicServer| #[trigger]
+            pump_mid(old, now, r, new, ev, v1, v2, m),
     ensures
         pump_step(old, now, r, new, ev, prog),
 {

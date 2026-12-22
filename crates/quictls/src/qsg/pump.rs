@@ -455,6 +455,8 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         step_post(va, v1),
         crypto_post(v1, v2),
         refeed_post2(v2, v3, refed),
+        pump_feed(v1, v2, now, r),
+        pump_refeed(v2, v3, now, r),
         qs_ensures_settle(v3, v4, Seq::empty(), ev),
         conn_cids_by(v0.h3s.conn, v3.h3s.conn, qs_rand_cids(r)),
         ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
@@ -480,6 +482,9 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     super::paths::lemma_pump_paths(v0, va, v1, v2, v3, v4, drained, refed, ev);
     crate::cids::lemma_settle_cids(v3, v4, Seq::empty(), ev);
     lemma_cids_by_trans(v0.h3s.conn, v3.h3s.conn, v4.h3s.conn, qs_rand_cids(r));
+    if v0.h3s.conn.v_phase_spec() is Open {
+        assert(pump_mid(v0, now, r, v4, ev, v1, v2, v3));
+    }
 }
 
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C, T, H, S> {
@@ -603,6 +608,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                 ..old(self).view()
             }),
             crypto_post(old(self).view(), final(self).view()),
+            // Acceptance (rule 5): a stop is the feed's, with its code.
+            pump_feed(old(self).view(), final(self).view(), now, qs_rand(*r)),
             v_crypto_held_ok(final(self).view().h3s.conn),
             v_loads_ok(final(self).view().h3s.conn),
             h3_load_ok(final(self).view().h3s.h3),
@@ -610,6 +617,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             old(b).n() - final(b).n() <= x_pump_crypto(),
     {
         reveal(crypto_post);
+        reveal(pump_feed);
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
         proof {
@@ -663,8 +671,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             proof {
                 lemma_feed_cost_le(l, B_PUMP as nat);
             }
-            let _ = self.feed(l, now, r, was, B_PUMP as usize, Tracked(b));
+            let _res = self.feed(l, now, r, was, B_PUMP as usize, Tracked(b));
             proof {
+                assert(qs_ensures_feed(v0, self.view(), l, now, qs_rand(*r), was, B_PUMP as nat, _res.0, _res.1@.0, _res.1@.1));
                 reveal(qs_ensures_feed);
                 self.s.lemma_wf();
                 lemma_ev_fed(self.view().h3s.conn, c0);
@@ -700,6 +709,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(final(self).view().h3s.conn),
             v_loads_ok(final(self).view().h3s.conn),
             refeed_post2(old(self).view(), final(self).view(), refed),
+            // Acceptance (rule 5): a stop is the pipeline's or the 1-RTT feed's, with its code.
+            pump_refeed(old(self).view(), final(self).view(), now, qs_rand(*r)),
             ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + MAX_UDP_PAYLOAD,
             old(b).n() - final(b).n() <= x_pump_refeed(),
     {
@@ -708,6 +719,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             self.s.lemma_wf();
             lemma_cost_floor(self.s.mem_len(), 0, 0);
             reveal(refeed_post2);
+            reveal(pump_refeed);
         }
         let live = self.s.is_live(PacketKind::OneRtt, Tracked(b));
         if was || !live {
@@ -738,6 +750,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                     super::paths::lemma_refeed_paths(v1, vf, v@, p, now, qs_rand(*r), v@.len() as nat, s2b);
                     super::receive::lemma_refeed_post_cids(v1, vf, v@, p, now, qs_rand(*r), v@.len() as nat, s2b);
                     reveal(refeed_post);
+                    assert(pump_refed(v0, vf, now, qs_rand(*r), v@, p, s2b));
                     super::paths::lemma_qs_paths_refeed(v0, vf, p);
                     self.s.lemma_wf();
                 }

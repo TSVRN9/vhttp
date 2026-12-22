@@ -15,6 +15,8 @@ use quic::api_spec::conn_vocab::*;
 use quic::api_spec::h3s_compose::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::pipe_step::accept_datagram_step;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::conn_step::conn_step_backlog_step;
 use quic::datagram::{PathId, SpecOutDatagram};
 use quic::h3_server_api::SendError;
 #[cfg(verus_keep_ghost)]
@@ -211,8 +213,46 @@ pub open spec fn timeout_step(
     &&& h3s_held_ok(new.h3s)
 }
 
-/// `pump_backlog(now, r) -> (ev, progress)`: today's ensures (D13's progress and measure). The composition of the
-/// CRYPTO feed, the refeed of the stash and `backlog_step` is the fill QT-*'s.
+/// `pump_backlog`'s CRYPTO feed: nothing, or one level's `feed` of at most `B_PUMP` bytes (`qs_ensures_feed`, whose
+/// acceptance clause pins the code of a stop).
+#[verifier::opaque]
+pub open spec fn pump_feed(v1: SpecQuicServer, v2: SpecQuicServer, now: u64, r: SpecRand) -> bool {
+    v2 == v1 || exists|l: Level, ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+        qs_ensures_feed(v1, v2, l, now, r, v1.v_conn_spec().v_live(PacketKind::OneRtt), quic::conn::B_PUMP as nat, ok, w, wb)
+}
+
+/// `pump_backlog`'s refeed of the stashed datagram `d` from `p` (as `receive_mid`'s refeed): the pipeline under the
+/// keys held, then the 1-RTT feed.
+pub open spec fn pump_refed(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: SpecRand, d: Seq<u8>, p: PathId,
+    s2b: SpecQuicServer) -> bool {
+    &&& v2.stash == Some((d, p))
+    &&& h3s_step_refeed(v2.h3s, v2.keys, d, p, now, r.refeed, s2b.h3s)
+    &&& s2b == (SpecQuicServer { h3s: s2b.h3s, stash: None, ..v2 })
+    &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
+        qs_ensures_feed(s2b, v3, Level::OneRtt, now, r, true, d.len(), ok, w, wb)
+}
+
+/// `pump_backlog`'s refeed step: the stash kept or dropped, or its datagram refed.
+#[verifier::opaque]
+pub open spec fn pump_refeed(v2: SpecQuicServer, v3: SpecQuicServer, now: u64, r: SpecRand) -> bool {
+    v3 == (SpecQuicServer { stash: v3.stash, ..v2 }) || exists|d: Seq<u8>, p: PathId, s2b: SpecQuicServer| #[trigger]
+        pump_refed(v2, v3, now, r, d, p, s2b)
+}
+
+/// `pump_backlog`'s intermediate states on an open connection: `v1` after `backlog_step` and the key sync, `v2` after
+/// the CRYPTO feed, `v3` after the refeed; then `settle`.
+pub open spec fn pump_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer) -> bool {
+    &&& conn_step_backlog_step(old.h3s.conn, v1.h3s.conn)
+    &&& v1.h3s.h3 == old.h3s.h3
+    &&& v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, ..old })
+    &&& pump_feed(v1, v2, now, r)
+    &&& pump_refeed(v2, v3, now, r)
+    &&& qs_ensures_settle(v3, new, Seq::empty(), ev)
+}
+
+/// `pump_backlog(now, r) -> (ev, progress)`: today's ensures (D13's progress and measure), and on an open connection the
+/// composition above, so a close carries the code its step's relation pins.
 #[verifier::opaque]
 pub open spec fn pump_step(
     old: SpecQuicServer,
@@ -227,6 +267,9 @@ pub open spec fn pump_step(
     &&& ev.len() <= qs_ev_cap()
     // N7 (COORD-R3b): no path the connection has not received on (the stash's refeed may admit the stash's).
     &&& qs_paths(new).subset_of(qs_paths(old))
+    // Acceptance (rule 5): on an open connection, every close is one of these steps', with its code.
+    &&& old.v_conn_spec().v_phase_spec() is Open ==> exists|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer|
+        #[trigger] pump_mid(old, now, r, new, ev, v1, v2, v3)
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
 }
