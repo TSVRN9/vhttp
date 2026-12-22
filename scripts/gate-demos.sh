@@ -1379,7 +1379,7 @@ vstub() {  # vstub <dir> <extra line of the last gate's stub>
     done
     printf '%s\n' "$2" >> "$tmp/$1/scripts/interop.sh"
     for g in "$tmp/$1"/scripts/gen_*.py; do : > "$g"; done
-    for g in sc_conn_view sc_rel tls_twin citations doclint; do : > "$tmp/$1/tools/$g.py"; done
+    for g in sc_conn_view sc_rel citations doclint; do : > "$tmp/$1/tools/$g.py"; done
     printf 'target/\n' > "$tmp/$1/.gitignore"; git -C "$tmp/$1" add -A; gitc "$1" commit -qm stubs
 }
 vlast() { env VERIFY_DIRTY="$2" "$tmp/$1/scripts/verify.sh" 2>&1; }
@@ -3119,26 +3119,15 @@ expect_fail "sc_rel: a write-length bound only in a comment" "H3Api::on_stream_d
 srfresh; printf 'verus! {\npub open spec fn rejected_id() -> bool { true }\n}\n' > "$tmp/sr/crates/h3/src/conn/zz.rs"
 expect_fail "sc_rel: a second spec fn of a copied name" "more than one spec fn rejected_id" sr
 
-# The other generators' --check modes (docs/rca/2026-12-09-generated-check-unwired.md): tls's budget-less twins, the QPACK
-# tables and their summaries, the P-256 group constants. Each tree passes; a hand edit of a generated block fails, and so
-# does a master edited without regenerating its twin, and a twin block whose master is gone.
+# The other generators' --check modes (docs/rca/2026-12-09-generated-check-unwired.md): the QPACK tables and their summaries,
+# the P-256 group constants. Each tree passes; a hand edit of a generated block fails.
 gnfresh() {
-    rm -rf "${tmp:?}/gn"; mkdir -p "$tmp/gn/tools" "$tmp/gn/scripts" "$tmp/gn/crates/tls" "$tmp/gn/crates/h3" "$tmp/gn/crates/crypto/src"
-    cp "$root/tools/tls_twin.py" "$tmp/gn/tools/"
+    rm -rf "${tmp:?}/gn"; mkdir -p "$tmp/gn/scripts" "$tmp/gn/crates/h3" "$tmp/gn/crates/crypto/src"
     cp "$root/scripts/gen_tables.py" "$root/scripts/gen_static_sum.py" "$root/scripts/static_sum.rs.in" \
         "$root/scripts/gen_p256_group.py" "$root/scripts/p256_pratt.json" "$tmp/gn/scripts/"
-    cp -r "$root/crates/tls/src" "$tmp/gn/crates/tls/"; cp -r "$root/crates/h3/src" "$root/crates/h3/rfc" "$tmp/gn/crates/h3/"
+    cp -r "$root/crates/h3/src" "$root/crates/h3/rfc" "$tmp/gn/crates/h3/"
     cp -r "$root/crates/crypto/src/p256_group" "$tmp/gn/crates/crypto/src/"
 }
-tw() { python3 -I "$tmp/gn/tools/tls_twin.py" --check; }
-gnfresh
-expect_pass "tls_twin: the tree's twins" tw
-awk '/^\/\/ ---- twin begin/{t=1} t && /^pub fn ser_ee\(/{print; print "    // hand edit"; next} {print}' "$tmp/gn/crates/tls/src/flight_s.rs" > "$tmp/gn/x" && mv "$tmp/gn/x" "$tmp/gn/crates/tls/src/flight_s.rs"
-expect_fail "tls_twin: a hand-edited twin" "the twin block is not what the master generates" tw
-gnfresh; sed -i 's/^\(pub fn ser_ee_b(.*\)$/\1\n    \/\/ master edited, twin not regenerated/' "$tmp/gn/crates/tls/src/flight_s.rs"
-expect_fail "tls_twin: a master edited without regenerating" "the twin block is not what the master generates" tw
-gnfresh; sed -i '/^\/\/ ---- twin-master begin/d' "$tmp/gn/crates/tls/src/flight_s.rs"
-expect_fail "tls_twin: a twin block with no master" "no master block" tw
 gt() { python3 -I "$tmp/gn/scripts/gen_tables.py" --check; }
 gs() { python3 -I "$tmp/gn/scripts/gen_static_sum.py" --check; }
 gnfresh
