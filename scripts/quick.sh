@@ -116,7 +116,6 @@ step stub-gate "$root/scripts/stub-gate.sh" "$root"  # lists SC-STUB markers off
 step acceptance "$root/scripts/acceptance.sh"
 step conn-view python3 -I "$tools/sc_conn_view.py" --check "$root/crates/quic/src/conn" "$root/crates/quic/src/api_spec"
 step sc-rel python3 -I "$tools/sc_rel.py" --check
-step tls-twin python3 -I "$tools/tls_twin.py" --check
 step gen-tables python3 -I "$root/scripts/gen_tables.py" --check
 step gen-static-sum python3 -I "$root/scripts/gen_static_sum.py" --check
 step gen-p256 python3 -I "$root/scripts/gen_p256_group.py" --check

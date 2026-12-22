@@ -12,3 +12,4 @@ tools/x86_inventory.py	the disassembly reader of scripts/x86-inventory.sh, not a
 scripts/conflict-markers.sh	the old name of one of scripts/textgate.sh's checks; runs that gate, which quick.sh and verify.sh run by its own name
 scripts/escape-gate.sh	the old name of one of scripts/textgate.sh's checks; runs that gate, which quick.sh and verify.sh run by its own name
 scripts/cloud-setup.sh	installs what a fresh cloud machine lacks (history, gawk, ShellCheck); prepush.sh runs it, not a gate
+tools/tls_twin.py	unused: wrote tls's budget-less twins, which are gone (quictls holds a budget everywhere); kept only until somebody deletes it
