@@ -48,7 +48,7 @@ use quictls::api::hs_open;
 use quictls::api_spec::qs_view::SpecQuicServer;
 
 #[cfg(verus_keep_ghost)]
-use crate::wire::{came, got_of, sent_of};
+use crate::wire::sent_of;
 
 verus! {
 
@@ -281,11 +281,10 @@ pub trait Units<'a>: Sized + private::Sealed {
             old(b).n() >= x_datagram(d@.len() as nat, old(self).size()),
         ensures
             final(io).origin() == old(io).origin(),
-            final(io).got() == old(io).got(),
-            old(io).sent() == sent_of(old(self).view().hist) ==> final(io).sent() == sent_of(
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(old(self).view().hist) ==> final(io).seen().sent == sent_of(
                 final(self).view().hist,
             ),
-            got_of(final(self).view().hist) == got_of(old(self).view().hist).push(came(from, d@)),
             final(self).wf(),
             drawn_pool(final(rnd)@, old(rnd)@),
             dispatch_ok(old(self).view(), d@, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
@@ -355,8 +354,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(self).size()),
         ensures
             final(io).origin() == old(io).origin(),
-            final(io).got() == old(io).got(),
-            old(io).sent() == sent_of(old(self).view().hist) ==> final(io).sent() == sent_of(
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(old(self).view().hist) ==> final(io).seen().sent == sent_of(
                 final(self).view().hist,
             ),
             final(self).wf(),

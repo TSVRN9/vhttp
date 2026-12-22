@@ -217,9 +217,9 @@ impl Began {
 /// **The whole life of a process that served** (`program`'s exit code 0), over every system call `l` it made: it read its
 /// arguments, read the two files they name and made the socket (`started`), the loader took those bytes as a
 /// configuration (`config_of`), and every later call is a turn's (`turn_call`): it opens, configures and binds nothing.
-/// The datagrams `recvmsg` gave and `sendmsg` took are, in order, those of a history the server theorem holds of
-/// (`server_ok`, for a server with that configuration's certificates); at most one datagram, the last, came too late to be
-/// in it.
+/// The datagrams `recvmsg` gave and `sendmsg` took, the times `clock_gettime` read and the bytes `getrandom` drew are
+/// (`seen_by`), each in order, those of a history the server theorem holds of (`server_ok`, for a server with that
+/// configuration's certificates); at most one datagram, the last, came too late to be in it.
 pub open spec fn served(l: Seq<Call>) -> bool {
     exists|b: Began, sock: i32, sig: i32, h: Seq<Ev>, cfg: SpecConfig, w: Seq<Came>| #[trigger]
         served_by(l, b, sock, sig, h, cfg, w)
@@ -230,19 +230,18 @@ pub open spec fn served_by(l: Seq<Call>, b: Began, sock: i32, sig: i32, h: Seq<E
     &&& turned(b.log(), l, sock)
     &&& config_of(b.argv, b.files) matches Some(c) && cfg.chains == c.chains
     &&& server_ok(h, cfg)
-    &&& tallies(sends(l), gets(l), h, w) && w.len() <= 1
+    &&& tallies(seen_by(l), h, w) && w.len() <= 1
 }
 
-/// Start-up moves no datagram.
+/// Start-up moves no datagram, reads no clock and draws nothing.
 proof fn lemma_begun_quiet(b: Began, sock: i32, sig: i32)
     requires
         b.ok(sock, sig),
     ensures
-        sends(b.log()) == Seq::<Went>::empty(),
-        gets(b.log()) == Seq::<Came>::empty(),
+        seen_by(b.log()) == Seen::none(),
 {
     let l = b.log();
-    assert forall|i: int| 0 <= i < l.len() implies !((#[trigger] l[i]) is Send) && !(l[i] is Recv) by {
+    assert forall|i: int| 0 <= i < l.len() implies #[trigger] still(l[i]) by {
         if i > 0 {
             assert(l[i] == b.calls[i - 1]);
         }
@@ -956,12 +955,8 @@ impl<S: Sys> Io for Host<S> {
         self.t.began()
     }
 
-    open spec fn sent(&self) -> Seq<Went> {
-        sends(self.t.log())
-    }
-
-    open spec fn got(&self) -> Seq<Came> {
-        gets(self.t.log())
+    open spec fn seen(&self) -> Seen {
+        seen_by(self.t.log())
     }
 
     fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> (r: Option<(usize, Addr)>)
@@ -1002,6 +997,12 @@ impl<S: Sys> Io for Host<S> {
         proof {
             lemma_turned_push(l0, l1, self.t.sock(), self.t.log().last());
             assert(waited(l0, self.t.log(), want));
+            if want is Some {
+                let r = l1.last()->Clock_r;
+                assert(l1 == l0.push(clock_call(r)));
+                lemma_reads_wait(l0, r, self.t.log().last());
+            }
+            assert(seen_by(self.t.log()) == seen_by(l0));
         }
         if w.0 <= 0 {
             return None;
@@ -1110,6 +1111,8 @@ impl<S: Sys> Io for Host<S> {
                 sends(self.t.log()) == sends(l0) && gets(self.t.log()) == gets(l0),
                 joined(got).len() >= at,
                 at < RAND_POOL ==> joined(got).len() == at,
+                joined(got).len() == got.len() * RAND_CHUNK,
+                got.len() > 0 ==> (got.len() - 1) * RAND_CHUNK < RAND_POOL,
                 out@.take(at as int) == joined(got).take(at as int),
             decreases RAND_POOL - at,
         {
@@ -1154,6 +1157,11 @@ impl<S: Sys> Io for Host<S> {
             // `out` holds them now (tr-43)
             wipe256(&mut b);
             assert(b@ == zeroed(256));
+        }
+        proof {
+            assert(got.len() == DRAWS);
+            lemma_pools_drawn(l0, got);
+            assert(out@ =~= out@.take(RAND_POOL as int));
         }
     }
 

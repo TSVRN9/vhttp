@@ -236,8 +236,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(self).v@.size),
         ensures
             final(io).origin() == old(io).origin(),
-            final(io).got() == old(io).got(),
-            old(io).sent() == sent_of(old(self).v@.hist) ==> final(io).sent() == sent_of(
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
                 final(self).v@.hist,
             ),
             final(self).inv(),
@@ -334,8 +334,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(b).n() >= MAX_POLLS as nat * x_unit(n),
         ensures
             final(io).origin() == old(io).origin(),
-            final(io).got() == old(io).got(),
-            old(io).sent() == sent_of(h0) ==> final(io).sent() == sent_of(
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(h0) ==> final(io).seen().sent == sent_of(
                 r.3@,
             ),
             final(g).q.wf(),
@@ -371,8 +371,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         while !done
             invariant
                 io.origin() == old(io).origin(),
-                io.got() == old(io).got(),
-                old(io).sent() == sent_of(h0) ==> io.sent() == sent_of(h),
+                io.seen().only_sent(old(io).seen()),
+                old(io).seen().sent == sent_of(h0) ==> io.seen().sent == sent_of(h),
                 g.q.wf(),
                 g.addrs == old(g).addrs,
                 g.hshake == old(g).hshake,

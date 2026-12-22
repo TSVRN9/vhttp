@@ -246,11 +246,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(b).n() >= x_datagram(d@.len() as nat, old(self).v@.size),
         ensures
             final(io).origin() == old(io).origin(),
-            final(io).got() == old(io).got(),
-            old(io).sent() == sent_of(old(self).v@.hist) ==> final(io).sent() == sent_of(
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
                 final(self).v@.hist,
             ),
-            got_of(final(self).v@.hist) == got_of(old(self).v@.hist).push(came(from, d@)),
             final(self).inv(),
             drawn_pool(final(rnd)@, old(rnd)@),
             dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
@@ -272,7 +271,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_route_size(self.route.view());
             assert(recv.take(v0.hist.len() as int) =~= v0.hist);
             lemma_sent_push(v0.hist, Ev::Recv { now, from, bytes: d@ });
-            lemma_got_push(v0.hist, Ev::Recv { now, from, bytes: d@ });
         }
         let rt = self.route.lookup(d, Tracked(b));
         match rt {
@@ -294,7 +292,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 let ghost h = recv.push(Ev::Sent { now, to: from, bytes: v@, ok });
                 proof {
                     lemma_sent_push(recv, Ev::Sent { now, to: from, bytes: v@, ok });
-                    lemma_got_push(recv, Ev::Sent { now, to: from, bytes: v@, ok });
                     assert(h.take(v0.hist.len() as int) =~= v0.hist);
                     assert(h.take(recv.len() as int) =~= recv);
                 }
@@ -551,11 +548,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(b).n() >= x_adm(d@.len() as nat) + x_open(d@.len() as nat),
         ensures
             final(io).origin() == old(io).origin(),
-            final(io).got() == old(io).got(),
-            old(io).sent() == sent_of(old(self).v@.hist) ==> final(io).sent() == sent_of(
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
                 final(self).v@.hist,
             ),
-            got_of(final(self).v@.hist) == got_of(old(self).v@.hist).push(came(from, d@)),
             final(self).inv(),
             drawn_pool(final(rnd)@, old(rnd)@),
             dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
@@ -571,7 +567,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_drawn_refl(rnd@);
             lemma_od_fresh(d@, self.v@.route);
             lemma_sent_push(self.v@.hist, Ev::Recv { now, from, bytes: d@ });
-            lemma_got_push(self.v@.hist, Ev::Recv { now, from, bytes: d@ });
             quic::api::cost::lemma_conn_cost_values();
         }
         if self.stop {
@@ -655,11 +650,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(b).n() >= x_draw() + quic::api::cost::x_conn(256) + 0x100,
         ensures
             final(io).origin() == old(io).origin(),
-            final(io).got() == old(io).got(),
-            old(io).sent() == sent_of(old(self).v@.hist) ==> final(io).sent() == sent_of(
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
                 final(self).v@.hist,
             ),
-            got_of(final(self).v@.hist) == got_of(old(self).v@.hist).push(came(from, d)),
             final(self).inv(),
             drawn_pool(final(rnd)@, old(rnd)@),
             dispatch_ok(old(self).v@, d, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
@@ -677,7 +671,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             assert(recv.take(v0.hist.len() as int) =~= v0.hist);
             lemma_sent_push(v0.hist, Ev::Recv { now, from, bytes: d });
-            lemma_got_push(v0.hist, Ev::Recv { now, from, bytes: d });
             self.route.lemma_wf();
             lemma_od_fresh(d, v0.route);
         }
@@ -716,7 +709,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost h = recv.push(Ev::Sent { now, to: from, bytes: pkt@, ok });
         proof {
             lemma_sent_push(recv, Ev::Sent { now, to: from, bytes: pkt@, ok });
-            lemma_got_push(recv, Ev::Sent { now, to: from, bytes: pkt@, ok });
             assert(h.take(v0.hist.len() as int) =~= v0.hist);
             assert(h.take(recv.len() as int) =~= recv);
         }
