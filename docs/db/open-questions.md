@@ -17,8 +17,12 @@ without the owner, so it is silent about them until then. `phase-db-onefile` wor
    succeeded, an old copy of a sector. Most is noticed, nothing is proved about it, and one kind ends the log early with no error
    (`reviews/disk.md`). `TRUSTED.md` now says that such damage is not promised to be noticed. *Accept, or ask for detection (a checksum of the
    log's length elsewhere, page numbers in the page checksum)?*
-5. **`POSIX_FADV_DONTNEED` drops clean pages** when `FileDisk::open` asks (`reviews/disk.md`, D4). `open` no longer takes it on trust: it
-   compares what the kernel has with what `O_DIRECT` reads from the drive, and refuses the file if they differ. *Left:* that `O_DIRECT` reads the
-   drive. *Name it under "The adapter"?*
+5. **What the adapter does beyond its contract's words.** `open` no longer trusts that `POSIX_FADV_DONTNEED` drops clean pages: it compares each block
+   it reads with what `O_DIRECT` reads. *Left:* that `O_DIRECT` reads the drive, and that `FileDisk::grow` leaves the old blocks alone. *Name them under
+   "The adapter"?*
 6. **What an error and an end mean** (`reviews/kvdb.md`, K7). A failed write changes nothing but its block; a process that ends, or a handle dropped
    after `Io`, leaves the device as a crash would; memory that runs out ends the process. The adapter does so; `TRUSTED.md` does not say it. *Accept?*
+7. **Two pieces of code that run and are not on the list.** `vstd`'s lock (`std`'s atomics and `vstd`'s cells, trusted inside Verus' library) is under every
+   database since the page cache, not only under threads; and `db-guard`, plain Rust, passes on what `commit` answers: no proof rests on it, but its caller
+   does. *Name both?*
+8. **One flush a commit** needs the premise that a torn record fails its checksum, which SQLite takes and `TRUSTED.md` refuses (`bench.md`). Not used. *Take it?*

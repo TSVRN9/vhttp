@@ -1,13 +1,20 @@
 //! A SQL database: connections that run statements, with BEGIN, COMMIT and ROLLBACK, on `db::Db`. `Sql::theorem` is the claim
-//! over the whole stack; `Sql::run` says what each statement does. No call has a precondition but `create` and `open`.
+//! over the whole stack; `Sql::run` says what each statement does. Only `create` and `open` ask for more than `inv()`.
 //!
 //! * A statement outside a transaction is one by itself, on disk before the call returns.
 //! * A statement answered with an error of SQL changes nothing, and an open transaction goes on. When the store fails in a
 //!   statement, the transaction is rolled back, and until ROLLBACK or COMMIT every statement of that connection is refused, so
 //!   that none runs outside the transaction it was meant for.
-//! * Any two transactions that write conflict if they overlap, on whatever tables: one that wrote commits only if no other has since it began (`Conflict` otherwise). The layer below would let
-//!   more pass, those whose reads are still right. That the writes then still make a database is a fact about the executor
-//!   (which reads what it relies on) that its contract does not state.
+//! * Any two transactions that write conflict if they overlap, on whatever tables: one that wrote commits only if no other has
+//!   since it began (`Conflict` otherwise). The layer below would let more pass, those whose reads are still right. That the
+//!   writes then still make a database is a fact about the executor (which reads what it relies on) that its contract does not
+//!   state. A statement that failed and undid itself counts as a write.
+//! * `connect` never fails and a connection is never given back: a client that leaves inside a transaction should send ROLLBACK, or
+//!   old versions stay in memory. One thread at a time; `shared` and `db-guard` are for keys and values only.
+//! * `run` needs `inv()`, which every call keeps: a caller in plain Rust has it unless a device panicked inside a call and the panic was
+//!   caught. Then the `Sql` must not be used again.
+//! * The log has the transactions of BEGIN and COMMIT and the statements that ran alone; what a statement answered is also in `run`'s own
+//!   clause (`answered`). Each `open` begins a new log.
 #[cfg(verus_only)]
 use crate::db::*;
 use crate::db::{create, open, Db};

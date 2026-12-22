@@ -24,14 +24,15 @@ device is then dead), or that what is read after a crash is durable (recovery fl
 
 That it does what the contract says with `pread`, `pwrite` and `fdatasync` on a fully allocated file. After an I/O error
 Linux may keep pages in its cache that never reached the drive, and later call them clean; the file must then not be opened again
-before those pages are dropped (a reboot, or `POSIX_FADV_DONTNEED`), or assumption 1 fails for them.
+before those pages are dropped, or assumption 1 fails for them. On Linux `open` sees to that: it has the kernel drop them, and compares
+each block, when it is first read, with what `O_DIRECT` reads from the drive. Elsewhere it takes a reboot.
 
 ## The argument about time
 
 `DiskState::trace` records each state the device enters, and each operation's ensures speaks of all of them (`steps`). That
 ensures holds when the operation returns, and is used for a run cut short by a crash. This is sound because every run cut short
-is the beginning of one that returns: Verus proves that the code neither loops forever nor panics, and a device call that never
-returns leaves the device in a state the contract also allows for one that failed.
+is the beginning of one that returns: Verus proves that the code neither loops forever nor panics, but for the wait in `vstd`'s
+lock (`dbkv::shared`, `dbpager::cache`), during which no device call is made, and a device call that never returns leaves the device in a state the contract also allows for one that failed.
 
 ## The process
 
