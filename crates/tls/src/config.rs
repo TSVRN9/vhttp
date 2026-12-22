@@ -711,7 +711,7 @@ pub fn build_config(chains: Vec<CertChain>) -> (r: (Option<ServerConfig>, Ghost<
     let c = ServerConfig { chains, tab, cm, sm, kb, cert_msgs };
     proof {
         if ch.len() == 1 && ch[0].small() {
-            c.lemma_mem();
+            c.lemma_cfg_mem();
         }
     }
     (Some(c), Ghost(work + w3 + w4 + w5 + w6))
@@ -943,7 +943,7 @@ pub const CHAIN_BYTES: usize = 176;
 /// The most octets a part of a loaded RSA key takes (`n` is at most 4096 bits, and no part is longer than `n`).
 pub const RSA_PART: usize = 512;
 
-/// The most a loaded configuration holds: one chain (`ServerConfig::mem_len`, `lemma_mem`).
+/// The most a loaded configuration holds: one chain (`ServerConfig::mem_len`, `lemma_cfg_mem`).
 pub const CFG_MEM: usize = 0x10_0000;
 
 impl SigningKey {
@@ -1017,7 +1017,7 @@ impl ServerConfig {
     }
 
     /// One chain of `small` parts takes at most `CFG_MEM`.
-    proof fn lemma_mem(&self)
+    proof fn lemma_cfg_mem(&self)
         requires
             self.wf(),
             self.chains@.len() == 1,
