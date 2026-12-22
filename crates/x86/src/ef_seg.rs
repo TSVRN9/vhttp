@@ -11,7 +11,9 @@ use crate::ef_state::*;
 use crate::ef_val::*;
 #[cfg(verus_keep_ghost)]
 use crate::eff_abi::{extent, frozen, seen, within};
-use crate::eff_abi::Known;
+use crate::eff_abi::{Known, Lie};
+#[cfg(verus_keep_ghost)]
+use crate::ef_mem::private;
 #[cfg(verus_keep_ghost)]
 use crate::mem_run::goes;
 use crate::mem_run::Fix;
@@ -24,13 +26,13 @@ use crate::tv_glue::Gl;
 #[cfg(verus_keep_ghost)]
 use crate::tv_glue::{lemma_view, ms_view, put, steps};
 #[cfg(verus_keep_ghost)]
-use crate::tv_mem::{lemma_lmem_ext, log_in, wr_in};
+use crate::tv_mem::{lemma_lmem_ext, lmem};
 use crate::tv_step::Go;
 #[cfg(verus_keep_ghost)]
 use crate::tv_step::stepped;
 use crate::tv_sym::*;
 use crate::tv_term::*;
-use ctmir::sem_eff::{Cfg, EFr, EOut, Er, Io, St};
+use ctmir::sem_eff::{Cfg, EFr, EOut, Er, Io, Mem, Obj, Pl, St};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff_run::step;
 use vstd::prelude::*;
@@ -38,16 +40,41 @@ use vstd::prelude::*;
 verus! {
 
 /// What stays the same through a piece: the machine's activation (its code `z`, its frame `lay`, the state `s0` it was entered in), the valuation, the number of the
-/// next system call, MIR's activations below, the exchanges, the image's constants, and how many objects MIR began with.
-pub struct Bk { pub z: Fix, pub lay: Layout, pub q: Rho, pub s0: MState, pub k: nat, pub low: Seq<EFr>, pub io: Io, pub kn: Known, pub f: nat }
+/// next system call, MIR's activations below, the exchanges, the image's constants, and how many objects MIR began with. `mem0`, `l0`: MIR's memory at the cut and
+/// where the machine had it; `rest`: the private objects of the activations below. The machine's activation was called when there were `since` objects; `lent`: the bytes of the
+/// result area that it was given, where it may have objects that others see only if `sees`; `back`: where its result goes, and to which block MIR returns.
+pub struct Bk {
+    pub z: Fix, pub lay: Layout, pub q: Rho, pub s0: MState, pub k: nat, pub low: Seq<EFr>, pub io: Io, pub kn: Known, pub f: nat, pub mem0: Mem, pub l0: Lie, pub rest: ISet<nat>,
+    pub since: nat, pub lent: ISet<u64>, pub sees: bool, pub back: (Option<Pl>, Option<nat>),
+}
 
 pub open spec fn cx_of(b: Bk, v: Vw) -> Cx { Cx { v, s0: b.s0, low: b.low, io: b.io } }
 
-/// The run may read the bytes of every seen object, and write those of one that may be written.
-pub open spec fn reach(v: Vw, may: ISet<(u64, bool)>) -> bool {
-    &&& forall|k: nat, x: u64| #[trigger] seen(v.mem, v.l, k) && #[trigger] within(((v.l.at)(k)->Some_0 as int, v.mem.objs[k as int].size as int), x as int)
-        ==> may.contains((x, false)) && (v.mem.objs[k as int].wr ==> may.contains((x, true)))
-    &&& forall|k: nat, a: nat, x: u64| frozen(v.mem, k) && #[trigger] v.kn.copy.contains((k, a)) && #[trigger] within((a as int, v.mem.objs[k as int].size as int), x as int) ==> may.contains((x, false))
+/// Byte `x` is one of the seen object `k`.
+pub open spec fn on_obj(mem: Mem, l: Lie, k: nat, x: u64) -> bool { seen(mem, l, k) && within(((l.at)(k)->Some_0 as int, mem.objs[k as int].size as int), x as int) }
+
+/// Byte `x` is one of a copy of the read-only global `k`.
+pub open spec fn on_copy(kn: Known, mem: Mem, k: nat, a: nat, x: u64) -> bool { frozen(mem, k) && kn.copy.contains((k, a)) && within((a as int, mem.objs[k as int].size as int), x as int) }
+
+/// The run may read the bytes of every seen object, and write those of one that may be written. One that lies in the area lent for the result is this activation's own.
+pub open spec fn reach(b: Bk, v: Vw) -> bool {
+    &&& forall|k: nat, x: u64| #[trigger] on_obj(v.mem, v.l, k, x) ==> b.q.may.contains((x, false)) && (v.mem.objs[k as int].wr ==> b.q.may.contains((x, true))) && (b.lent.contains(x) ==> k >= b.since && b.sees)
+    &&& forall|k: nat, a: nat, x: u64| #[trigger] on_copy(v.kn, v.mem, k, a, x) ==> b.q.may.contains((x, false))
+}
+
+/// Object `u` is what is left of `o`: only its bytes and its life may have changed, and if it lives and the machine had a place for it, that is still its place.
+pub open spec fn same_place(o: Obj, a: Option<nat>, u: Obj, c: Option<nat>) -> bool {
+    u.addr == o.addr && u.size == o.size && u.align == o.align && u.kind == o.kind && u.wr == o.wr && (u.live ==> o.live && (a is Some ==> c == a))
+}
+
+/// What the piece leaves to the activations below: every object of the cut is where it was, and theirs that are private are as they were. Objects that become seen, and
+/// the private ones of this activation, are its own.
+pub open spec fn calm(b: Bk, v: Vw) -> bool {
+    &&& b.mem0.objs.len() <= v.mem.objs.len() && v.l.heap == b.l0.heap
+    &&& forall|k: nat| k < b.mem0.objs.len() ==> same_place(#[trigger] b.mem0.objs[k as int], (b.l0.at)(k), v.mem.objs[k as int], (v.l.at)(k))
+    &&& forall|k: nat| #[trigger] b.rest.contains(k) ==> k < b.mem0.objs.len() && v.mem.objs[k as int] == b.mem0.objs[k as int] && private(v.mem, v.l, k) && !v.ob.contains(k)
+    &&& b.since <= b.mem0.objs.len() && forall|i: int| 0 <= i < v.ob.len() ==> #[trigger] v.ob[i] >= b.since
+    &&& forall|k: nat| #[trigger] seen(v.mem, v.l, k) ==> (k >= b.since && v.mem.objs[k as int].wr) || seen(b.mem0, b.l0, k)
 }
 
 /// The choices are those made for the objects and mappings that there are, and the objects lie where the counting puts them.
@@ -58,15 +85,23 @@ pub open spec fn mac_ok(w: Side, g: Gl, ns: Seq<Node>, m: MS, b: Bk, p: Pt) -> b
     same_run(w.z, b.z) && put(g, b.q, b.z, b.lay, b.s0) && msim(ns, b.q, b.lay, b.s0, m, p.s) && p.k == b.k
 }
 
-/// MIR is in the state `st`.
-pub open spec fn mir_ok(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt) -> bool {
-    st_ok(cx_of(b, v), ns, b.q, st, p.c) && v.kn == b.kn && reach(v, b.q.may) && settled(b.f, v, p.ch, p.c)
+/// MIR's writes to seen objects were to bytes that the machine has, and to none of the allocator's own.
+pub open spec fn kept(ns: Seq<Node>, st: SSt, b: Bk) -> bool {
+    &&& lmem(ns, b.q, st.log@).dom() == b.s0.mem.dom()
+    &&& b.l0.heap ==> forall|x: u64| #[trigger] crate::alloc_rep::own(b.s0, b.kn.recs, x as int) ==> lmem(ns, b.q, st.log@)[x] == b.s0.mem[x]
 }
 
-/// **From every pair that `facts`, `m` and `st` describe, the runs come to a related pair or to a common end.**
+/// MIR is in the state `st`.
+pub open spec fn mir_ok(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt) -> bool {
+    kept(ns, st, b) && st_ok(cx_of(b, v), ns, b.q, st, p.c) && v.kn == b.kn && calm(b, v) && reach(b, v) && settled(b.f, v, p.ch, p.c)
+        && b.low.len() < p.c.stk.len() && (p.c.stk[b.low.len() as int].dest, p.c.stk[b.low.len() as int].next) == b.back
+}
+
+/// **From every pair that `facts`, `m` and `st` describe, in a piece of which `hy` holds, the runs come to a related pair or to a common end.** `hy` is what is known of
+/// how the piece began; no step changes it.
 #[verifier::opaque]
-pub open spec fn seg(w: Side, inv: spec_fn(Pt) -> bool, g: Gl, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, go: Went) -> bool {
-    forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, ns, m, b, p) && #[trigger] mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, facts) ==> goal(w, inv, p, go)
+pub open spec fn seg(w: Side, inv: spec_fn(Pt) -> bool, hy: spec_fn(Bk) -> bool, g: Gl, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, go: Went) -> bool {
+    forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, ns, m, b, p) && #[trigger] mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, facts) && hy(b) ==> goal(w, inv, p, go)
 }
 
 // ---- a larger arena ----
@@ -75,7 +110,7 @@ pub open spec fn seg(w: Side, inv: spec_fn(Pt) -> bool, g: Gl, ns: Seq<Node>, fa
 #[verifier::spinoff_prover]
 pub proof fn lemma_st_ext(a: Arena, b: Arena, x: crate::ef_state::Cx, q: Rho, st: SSt, c: Cfg)
     requires ext(a, b), st_in(a.ns@, st),
-    ensures st_in(b.ns@, st), st_ok(x, b.ns@, q, st, c) == st_ok(x, a.ns@, q, st, c),
+    ensures st_in(b.ns@, st), st_ok(x, b.ns@, q, st, c) == st_ok(x, a.ns@, q, st, c), lmem(b.ns@, q, st.log@) == lmem(a.ns@, q, st.log@),
 {
     lemma_lmem_ext(a, b, q, st.log@);
     assert forall|i: int| 0 <= i < st.frs@.len() implies fr_in(b.ns@, #[trigger] st.frs@[i]) by { lemma_fr_ext(a, b, x.v, q, st.frs@[i], arbitrary()); }
@@ -154,7 +189,7 @@ proof fn lemma_mir_ext(a0: Arena, a1: Arena, st: SSt, b: Bk, v: Vw, p: Pt)
 /// **A step of the machine.** `m2` with `f2`, or `m3` with `f3`, is where the run goes on after it (both the same if it does not branch).
 #[verifier::spinoff_prover]
 pub proof fn thm_seg_mach(
-    w: Side, inv: spec_fn(Pt) -> bool, g: Gl, a0: Arena, a1: Arena, f0: Seq<Fact>, m0: MS, st: SSt, m1: MS, go: Go, ls: Seq<SL>, m2: MS, f2: Seq<Fact>, m3: MS, f3: Seq<Fact>, h: Went,
+    w: Side, inv: spec_fn(Pt) -> bool, hy: spec_fn(Bk) -> bool, g: Gl, a0: Arena, a1: Arena, f0: Seq<Fact>, m0: MS, st: SSt, m1: MS, go: Go, ls: Seq<SL>, m2: MS, f2: Seq<Fact>, m3: MS, f3: Seq<Fact>, h: Went,
 )
     requires
         ext(a0, a1), facts_in(a0.ns@, f0), st_in(a0.ns@, st), steps(g, f0, a0.ns@, m0, a1.ns@, m1, go, ls), !(go is Ret), ms_view(m1, m2), ms_view(m1, m3),
@@ -162,14 +197,14 @@ pub proof fn thm_seg_mach(
         go matches Go::Br { c, t, f } ==> forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, f0) && val(a1.ns@, q, c) <= 1 ==>
             (m2.pc == (if val(a1.ns@, q, c) == 1 { t } else { f }) && facts_ok(a1.ns@, q, f2))
             || (m3.pc == (if val(a1.ns@, q, c) == 1 { t } else { f }) && facts_ok(a1.ns@, q, f3)),
-        seg(w, inv, g, a1.ns@, f2, m2, st, Went { mach: true, ..h }), seg(w, inv, g, a1.ns@, f3, m3, st, Went { mach: true, ..h }),
-    ensures seg(w, inv, g, a0.ns@, f0, m0, st, h),
+        seg(w, inv, hy, g, a1.ns@, f2, m2, st, Went { mach: true, ..h }), seg(w, inv, hy, g, a1.ns@, f3, m3, st, Went { mach: true, ..h }),
+    ensures seg(w, inv, hy, g, a0.ns@, f0, m0, st, h),
 {
     lemma_facts_ext(a0, a1, f0);
     lemma_view(a1.ns@, g.stk, m1, m2);
     lemma_view(a1.ns@, g.stk, m1, m3);
     reveal(seg);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, a0.ns@, m0, b, p) && #[trigger] mir_ok(a0.ns@, st, b, v, p) && facts_ok(a0.ns@, b.q, f0) implies goal(w, inv, p, h) by {
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, a0.ns@, m0, b, p) && #[trigger] mir_ok(a0.ns@, st, b, v, p) && facts_ok(a0.ns@, b.q, f0) && hy(b) implies goal(w, inv, p, h) by {
         reveal(steps);
         let s2 = choose|s2: MState| #[trigger] stepped(a1.ns@, b.q, b.lay, b.s0, m1, go, s2) && goes(b.z, p.s, s2, sl_vals(a1.ns@, b.q, ls), 1);
         let p2 = Pt { s: s2, ..p };
@@ -222,20 +257,20 @@ pub open spec fn dead_end(w: Side, g: Gl, ns: Seq<Node>, facts: Seq<Fact>, m: MS
 
 /// Every way of MIR leads on.
 #[verifier::opaque]
-pub open spec fn segs(w: Side, inv: spec_fn(Pt) -> bool, g: Gl, ns: Seq<Node>, ws: Seq<Mw>, m: MS, h: Went) -> bool {
-    forall|j: int| 0 <= j < ws.len() ==> #[trigger] seg_way(w, inv, g, ns, ws, j, m, h)
+pub open spec fn segs(w: Side, inv: spec_fn(Pt) -> bool, hy: spec_fn(Bk) -> bool, g: Gl, ns: Seq<Node>, ws: Seq<Mw>, m: MS, h: Went) -> bool {
+    forall|j: int| 0 <= j < ws.len() ==> #[trigger] seg_way(w, inv, hy, g, ns, ws, j, m, h)
 }
 
-pub open spec fn seg_way(w: Side, inv: spec_fn(Pt) -> bool, g: Gl, ns: Seq<Node>, ws: Seq<Mw>, j: int, m: MS, h: Went) -> bool {
-    seg(w, inv, g, ns, ws[j].facts@, m, ws[j].st, Went { mir: true, ..h })
+pub open spec fn seg_way(w: Side, inv: spec_fn(Pt) -> bool, hy: spec_fn(Bk) -> bool, g: Gl, ns: Seq<Node>, ws: Seq<Mw>, j: int, m: MS, h: Went) -> bool {
+    seg(w, inv, hy, g, ns, ws[j].facts@, m, ws[j].st, Went { mir: true, ..h })
 }
 
 /// Along one of the ways.
 #[verifier::spinoff_prover]
-proof fn lemma_took(w: Side, inv: spec_fn(Pt) -> bool, g: Gl, ns: Seq<Node>, y: Mw, m: MS, h: Went, b: Bk, p: Pt, ch1: Ch, c1: Cfg, v1: Vw)
+proof fn lemma_took(w: Side, inv: spec_fn(Pt) -> bool, hy: spec_fn(Bk) -> bool, g: Gl, ns: Seq<Node>, y: Mw, m: MS, h: Went, b: Bk, p: Pt, ch1: Ch, c1: Cfg, v1: Vw)
     requires
-        took(w, ns, y, b, p, ch1, c1, v1), mac_ok(w, g, ns, m, b, p), p.c.io == b.io, ch_le(p.ch, ch1), step(w.m, spot(w.fx, ch1), p.c) == St::Go(c1),
-        seg(w, inv, g, ns, y.facts@, m, y.st, Went { mir: true, ..h }),
+        hy(b), took(w, ns, y, b, p, ch1, c1, v1), mac_ok(w, g, ns, m, b, p), p.c.io == b.io, ch_le(p.ch, ch1), step(w.m, spot(w.fx, ch1), p.c) == St::Go(c1),
+        seg(w, inv, hy, g, ns, y.facts@, m, y.st, Went { mir: true, ..h }),
     ensures goal(w, inv, p, h),
 {
     let p1 = Pt { ch: ch1, c: c1, ..p };
@@ -247,17 +282,17 @@ proof fn lemma_took(w: Side, inv: spec_fn(Pt) -> bool, g: Gl, ns: Seq<Node>, y: 
 
 /// The step at the choices `ch1`.
 #[verifier::spinoff_prover]
-proof fn lemma_mir_at(w: Side, inv: spec_fn(Pt) -> bool, g: Gl, ns: Seq<Node>, ws: Seq<Mw>, die: bool, m: MS, h: Went, b: Bk, p: Pt, ch1: Ch)
+proof fn lemma_mir_at(w: Side, inv: spec_fn(Pt) -> bool, hy: spec_fn(Bk) -> bool, g: Gl, ns: Seq<Node>, ws: Seq<Mw>, die: bool, m: MS, h: Went, b: Bk, p: Pt, ch1: Ch)
     requires
-        ch_le(p.ch, ch1), mir_end(w, ns, ws, die, b, p, ch1), mac_ok(w, g, ns, m, b, p), p.c.io == b.io, die ==> dies(w, p.s, p.k),
-        segs(w, inv, g, ns, ws, m, h),
+        hy(b), ch_le(p.ch, ch1), mir_end(w, ns, ws, die, b, p, ch1), mac_ok(w, g, ns, m, b, p), p.c.io == b.io, die ==> dies(w, p.s, p.k),
+        segs(w, inv, hy, g, ns, ws, m, h),
     ensures goal(w, inv, p, h),
 {
     match step(w.m, spot(w.fx, ch1), p.c) {
         St::Go(c1) => {
             let (j, v1) = choose|j: int, v1: Vw| #[trigger] took_at(w, ns, ws, j, b, p, ch1, c1, v1);
-            assert(seg_way(w, inv, g, ns, ws, j, m, h)) by { reveal(segs); }
-            lemma_took(w, inv, g, ns, ws[j], m, h, b, p, ch1, c1, v1);
+            assert(seg_way(w, inv, hy, g, ns, ws, j, m, h)) by { reveal(segs); }
+            lemma_took(w, inv, hy, g, ns, ws[j], m, h, b, p, ch1, c1, v1);
         },
         St::Halt(EOut::Stop(r, x)) => { lemma_mir_stop(w, inv, p, ch1, r, h); },
         _ => {},
@@ -266,21 +301,21 @@ proof fn lemma_mir_at(w: Side, inv: spec_fn(Pt) -> bool, g: Gl, ns: Seq<Node>, w
 
 /// **A step of MIR.**
 #[verifier::spinoff_prover]
-pub proof fn thm_seg_mir(w: Side, inv: spec_fn(Pt) -> bool, g: Gl, a0: Arena, a1: Arena, f0: Seq<Fact>, m: MS, st: SSt, ws: Seq<Mw>, die: bool, h: Went)
+pub proof fn thm_seg_mir(w: Side, inv: spec_fn(Pt) -> bool, hy: spec_fn(Bk) -> bool, g: Gl, a0: Arena, a1: Arena, f0: Seq<Fact>, m: MS, st: SSt, ws: Seq<Mw>, die: bool, h: Went)
     requires
         ext(a0, a1), ms_in(a0.ns@, g.stk, m), mir_goes(w, a0.ns@, f0, st, a1.ns@, ws, die), die ==> dead_end(w, g, a0.ns@, f0, m),
-        segs(w, inv, g, a1.ns@, ws, m, h),
-    ensures seg(w, inv, g, a0.ns@, f0, m, st, h),
+        segs(w, inv, hy, g, a1.ns@, ws, m, h),
+    ensures seg(w, inv, hy, g, a0.ns@, f0, m, st, h),
 {
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, a0.ns@, m, b, p) && #[trigger] mir_ok(a0.ns@, st, b, v, p) && facts_ok(a0.ns@, b.q, f0) implies goal(w, inv, p, h) by {
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, a0.ns@, m, b, p) && #[trigger] mir_ok(a0.ns@, st, b, v, p) && facts_ok(a0.ns@, b.q, f0) && hy(b) implies goal(w, inv, p, h) by {
         assert(exists|ch1: Ch| ch_le(p.ch, ch1) && #[trigger] mir_end(w, a1.ns@, ws, die, b, p, ch1)) by { reveal(mir_goes); }
         let ch1 = choose|ch1: Ch| ch_le(p.ch, ch1) && #[trigger] mir_end(w, a1.ns@, ws, die, b, p, ch1);
         if die { assert(dies(w, p.s, p.k)) by { reveal(dead_end); } }
         lemma_mac_ext(w, g, a0, a1, m, b, p);
         lemma_io(a0.ns@, st, b, v, p);
-        lemma_mir_at(w, inv, g, a1.ns@, ws, die, m, h, b, p, ch1);
+        lemma_mir_at(w, inv, hy, g, a1.ns@, ws, die, m, h, b, p, ch1);
     }
-    assert(seg(w, inv, g, a0.ns@, f0, m, st, h)) by { reveal(seg); }
+    assert(seg(w, inv, hy, g, a0.ns@, f0, m, st, h)) by { reveal(seg); }
 }
 
 proof fn lemma_io(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
@@ -292,34 +327,34 @@ proof fn lemma_io(ns: Seq<Node>, st: SSt, b: Bk, v: Vw, p: Pt)
 // ---- facts ----
 
 /// No pair satisfies facts that contradict each other.
-pub proof fn lemma_seg_none(w: Side, inv: spec_fn(Pt) -> bool, g: Gl, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, h: Went)
+pub proof fn lemma_seg_none(w: Side, inv: spec_fn(Pt) -> bool, hy: spec_fn(Bk) -> bool, g: Gl, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt, h: Went)
     requires forall|q: Rho| !#[trigger] facts_ok(ns, q, facts),
-    ensures seg(w, inv, g, ns, facts, m, st, h),
+    ensures seg(w, inv, hy, g, ns, facts, m, st, h),
 {
     reveal(seg);
 }
 
 /// **A case split**: under each valuation one of the two sets of facts holds.
-pub proof fn lemma_seg_split(w: Side, inv: spec_fn(Pt) -> bool, g: Gl, a0: Arena, a1: Arena, f0: Seq<Fact>, m: MS, st: SSt, f1: Seq<Fact>, f2: Seq<Fact>, h: Went)
+pub proof fn lemma_seg_split(w: Side, inv: spec_fn(Pt) -> bool, hy: spec_fn(Bk) -> bool, g: Gl, a0: Arena, a1: Arena, f0: Seq<Fact>, m: MS, st: SSt, f1: Seq<Fact>, f2: Seq<Fact>, h: Went)
     requires
         ext(a0, a1), ms_in(a0.ns@, g.stk, m), st_in(a0.ns@, st), forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, f0) ==> facts_ok(a1.ns@, q, f1) || facts_ok(a1.ns@, q, f2),
-        seg(w, inv, g, a1.ns@, f1, m, st, h), seg(w, inv, g, a1.ns@, f2, m, st, h),
-    ensures seg(w, inv, g, a0.ns@, f0, m, st, h),
+        seg(w, inv, hy, g, a1.ns@, f1, m, st, h), seg(w, inv, hy, g, a1.ns@, f2, m, st, h),
+    ensures seg(w, inv, hy, g, a0.ns@, f0, m, st, h),
 {
     reveal(seg);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, a0.ns@, m, b, p) && #[trigger] mir_ok(a0.ns@, st, b, v, p) && facts_ok(a0.ns@, b.q, f0) implies goal(w, inv, p, h) by {
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, a0.ns@, m, b, p) && #[trigger] mir_ok(a0.ns@, st, b, v, p) && facts_ok(a0.ns@, b.q, f0) && hy(b) implies goal(w, inv, p, h) by {
         lemma_mir_ext(a0, a1, st, b, v, p);
         lemma_mac_ext(w, g, a0, a1, m, b, p);
     }
 }
 
 /// **The end of a piece**: every pair that the node describes is a related one.
-pub proof fn lemma_seg_arrive(w: Side, inv: spec_fn(Pt) -> bool, g: Gl, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt)
-    requires forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, ns, m, b, p) && #[trigger] mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, facts) ==> inv(p),
-    ensures seg(w, inv, g, ns, facts, m, st, Went { mir: true, mach: true }),
+pub proof fn lemma_seg_arrive(w: Side, inv: spec_fn(Pt) -> bool, hy: spec_fn(Bk) -> bool, g: Gl, ns: Seq<Node>, facts: Seq<Fact>, m: MS, st: SSt)
+    requires forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, ns, m, b, p) && #[trigger] mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, facts) && hy(b) ==> inv(p),
+    ensures seg(w, inv, hy, g, ns, facts, m, st, Went { mir: true, mach: true }),
 {
     reveal(seg);
-    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, ns, m, b, p) && #[trigger] mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, facts) implies goal(w, inv, p, Went { mir: true, mach: true }) by {
+    assert forall|b: Bk, v: Vw, p: Pt| #[trigger] mac_ok(w, g, ns, m, b, p) && #[trigger] mir_ok(ns, st, b, v, p) && facts_ok(ns, b.q, facts) && hy(b) implies goal(w, inv, p, Went { mir: true, mach: true }) by {
         lemma_arrive(w, inv, p);
     }
 }
