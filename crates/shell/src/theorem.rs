@@ -943,6 +943,21 @@ proof fn lemma_log2_mono(a: nat, b: nat)
     }
 }
 
+/// `x_turn` at the largest size.
+pub proof fn lemma_x_turn_size(d_in: nat, d_out: nat, n: nat)
+    requires
+        n <= n_max(),
+    ensures
+        x_turn(d_in, d_out, n) <= x_turn(d_in, d_out, n_max()),
+{
+    lemma_log2_mono(n, n_max());
+    let b = c_turn_level();
+    assert(b * (log2(n) + 1) <= b * (log2(n_max()) + 1)) by (nonlinear_arith)
+        requires
+            log2(n) <= log2(n_max()),
+    ;
+}
+
 pub proof fn lemma_x_turn_max(d_in: nat, d_out: nat, n: nat)
     requires
         d_in <= MAX_RECV,
