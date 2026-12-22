@@ -16,7 +16,7 @@ fail() { echo "eff-check: $*" >&2; exit 1; }
 driver=$(ct_driver "$T/driver") || exit 1
 cargo build --release --locked -q -p ctmir --example eff --target-dir "$T/front" || fail "runner build failed"
 fix=$root/tools/ct-fixtures/eff
-cargo build --release --locked -q --manifest-path "$fix/Cargo.toml" --target-dir "$T/native" || fail "native build failed"
+RUSTFLAGS=-Awarnings cargo build --release --locked -q --manifest-path "$fix/Cargo.toml" --target-dir "$T/native" || fail "native build failed"
 rm -rf "${T:?}/out"
 mkdir -p "$T/out"
 "$T/native/release/eff" > "$T/out/list.txt" || fail "native run failed"
