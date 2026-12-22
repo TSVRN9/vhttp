@@ -45,6 +45,22 @@ proof fn lemma_sem_rows(q: SStmt, params: Seq<SVal>, db: SDb)
     ensures
         sem(q, params, db) matches Ok(w) ==> w.1 is Rows ==> w.0 == db,
 {
+    hide(sem_one);
+    hide(subs_sem);
+    match q {
+        SStmt::With { subs, main } => {
+            if let Ok(v) = subs_sem(subs, params, db) {
+                lemma_one_rows(*main, SArgs { params, subs: v }, db);
+            }
+        },
+        _ => lemma_one_rows(q, no_subs(params), db),
+    }
+}
+
+proof fn lemma_one_rows(q: SStmt, args: SArgs, db: SDb)
+    ensures
+        sem_one(q, args, db) matches Ok(w) ==> w.1 is Rows ==> w.0 == db,
+{
     hide(create_sem);
     hide(drop_sem);
     hide(create_index_sem);
