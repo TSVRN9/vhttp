@@ -14,6 +14,8 @@ set -o pipefail
 #   quick.sh CRATE[/MOD[/FN]]..   Verus only, on each target: a whole crate, one module (--verify-only-module, e.g. quic/frags)
 #                                 or one fn in it (--verify-function, e.g. quic/conn/Connection::accept). A module or fn
 #                                 run also passes --no-lifetime (no borrow check of proof code; the whole-crate run does it).
+#   Every Verus run goes through tools/incr/incr.sh: a check whose text already passed is answered from the cache (INCR=0: not). Seed 0 is
+#   Z3's own default; named, it makes the text the one scripts/rlimit-seeds.sh sends, so what passed here is not asked again there.
 #   Verus loads the whole crate per run, so check a module in one run, not fn by fn.
 root=$(cd "$(dirname "$0")/.." && pwd)
 tools=$root/tools
@@ -57,7 +59,8 @@ verus_run() {
         [ ! -e /usr/lib64/libtcmalloc_minimal.so.4 ] || pre=/usr/lib64/libtcmalloc_minimal.so.4
     fi
     # shellcheck disable=SC2086 # $vf, $nl and $a are word lists
-    (cd "crates/$1" && LD_PRELOAD=$pre cargo verus focus $vf -- --rlimit 4 --no-cheating $nl $a --output-json --time-expanded) > "$b.json" 2> "$b.log" || { cat "$b.log" >&2; return 1; }
+    (cd "crates/$1" && LD_PRELOAD=$pre "$tools/incr/incr.sh" cargo verus focus $vf -- --rlimit 4 --no-cheating --smt-option smt.random_seed=0 $nl $a --output-json --time-expanded) > "$b.json" 2> "$b.log" || { cat "$b.log" >&2; return 1; }
+    sed -n 's/^incr: /quick: /p' "$b.log"
     if [ $# -eq 1 ]; then
         case $1 in quic|quictls|byteq|shell|loader|textgate) lim="--max 8000000" ;; *) lim= ;; esac
         # shellcheck disable=SC2086 # $lim is an option and its value, or empty
