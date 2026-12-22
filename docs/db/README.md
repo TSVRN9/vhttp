@@ -94,7 +94,8 @@ fn main() -> Result<(), String> {
 - **Connections** are numbers. Each has at most one transaction open. A `session::Sql` is for one thread.
 - **A statement outside BEGIN and COMMIT** is a transaction by itself, on the drive when `run` returns.
 - **An error of SQL** changes nothing, and an open transaction goes on. An error of the store ends the transaction.
-- **A conflict** is met by running the transaction again, as `pay` does. A transaction that wrote nothing never has one.
+- **A conflict** is met by running the transaction again, as `pay` does; with threads, `Session::transact(|t| ..)` does it: BEGIN, your function, COMMIT; again from the start if others were faster or the file was made longer; rolled back if the function returns an `Err` or
+  panics; and an error that ended the transaction cannot be taken for success. The function should do nothing outside of the database that must not happen twice. `Db::transact` is the same for keys and values. A transaction that wrote nothing never has one.
 - **What a transaction keeps.** It holds its statements and a copy of their answers in memory until it ends, 64 MiB at most; `Sql::set_limit` sets another
   limit. A transaction that only read may go on reading past the limit and then keeps nothing. One that has written, or writes after that, gets
   `Fail::Limit` and is rolled back. A limit of 0 is for a transaction that only reads. Send ROLLBACK or COMMIT when done.

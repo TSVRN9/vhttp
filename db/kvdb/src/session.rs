@@ -2148,7 +2148,7 @@ impl core::fmt::Display for Fail {
             Fail::Store(DbError::Io) => write!(f, "the device failed; open the database again to see what was kept"),
             Fail::Store(DbError::Busy) => write!(f, "the device is out for a flush; run it again"),
             Fail::Store(e) => write!(f, "the store: {e:?}; the transaction is rolled back"),
-            Fail::RolledBack => write!(f, "the transaction was rolled back by an earlier error; ROLLBACK ends it"),
+            Fail::RolledBack => write!(f, "the transaction was rolled back, by an earlier error or since the database was opened again; ROLLBACK ends it"),
             Fail::Closed => write!(f, "the database or the snapshot is closed"),
             Fail::NoConn => write!(f, "no such connection"),
         }

@@ -265,7 +265,7 @@ pub struct Cache {
 impl Cache {
     #[verifier::type_invariant]
     spec fn wf(&self) -> bool {
-        // none only inside `forget`
+        // none only inside `forget` and after `clear`
         &&& self.parts@.len() == SHARDS || self.parts@.len() == 0
         &&& forall|s: int| 0 <= s < self.parts@.len() ==> (#[trigger] self.parts@[s]).pred() == (Part { s, c: self.c@ })
     }
@@ -311,6 +311,25 @@ impl Cache {
             let new = Shard::new(n, Ghost(self.parts@[s as int].pred()));
             let (_, h) = self.parts[s].acquire_write();
             h.release_write(new);
+        }
+    }
+
+    /// Gives all its memory back and keeps nothing from now on. `vstd`'s lock does not drop what it holds, so a cache that is only dropped keeps its pages for as long as the program runs.
+    pub fn clear(&mut self)
+        ensures
+            final(self).clean() == old(self).clean(),
+    {
+        proof {
+            use_type_invariant(&*self);
+        }
+        let mut parts: Vec<RwLock<Shard, Part>> = Vec::new();
+        std::mem::swap(&mut self.parts, &mut parts);
+        while parts.len() > 0
+            decreases parts@.len(),
+        {
+            if let Some(l) = parts.pop() {
+                let _ = l.into_inner();
+            }
         }
     }
 
@@ -405,3 +424,10 @@ impl Cache {
 }
 
 } // verus!
+
+/// Plain Rust, since Verus lets no destructor take a lock. It calls one function that asks for nothing.
+impl Drop for Cache {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}

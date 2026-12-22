@@ -3,7 +3,6 @@ use db_guard::file::{Growth, Session, Size, SqlFile};
 use db_query::exec::Out;
 use db_query::val::Val;
 use dbkv::session::Fail;
-use dbspec::seams::DbError;
 use std::path::Path;
 use std::thread;
 
@@ -17,42 +16,22 @@ fn number(o: &Out) -> i64 {
     }
 }
 
-/// One attempt, whole or not at all.
-fn try_to_pay(s: &mut Session, from: i64, to: i64, n: i64) -> Result<bool, Fail> {
-    s.run(b"BEGIN", &vec![])?;
-    let has = number(&s.run(b"SELECT balance FROM account WHERE id = $1", &vec![Val::Int(from)])?);
-    if has < n {
-        s.run(b"ROLLBACK", &vec![])?;
-        return Ok(false);
-    }
-    s.run(b"UPDATE account SET balance = balance - $1 WHERE id = $2", &vec![Val::Int(n), Val::Int(from)])?;
-    s.run(b"UPDATE account SET balance = balance + $1 WHERE id = $2", &vec![Val::Int(n), Val::Int(to)])?;
-    // when this has returned `Ok`, it is on the drive
-    s.run(b"COMMIT", &vec![])?;
-    Ok(true)
-}
-
+/// Whole or not at all, and on the drive when it returns `Ok`. If somebody else changes what it has read, it runs again.
 fn pay(s: &mut Session, from: i64, to: i64, n: i64) -> Result<bool, Fail> {
-    loop {
-        match try_to_pay(s, from, to, n) {
-            // somebody else changed what this one had read, or the file was made longer: nothing of it happened
-            Err(Fail::Store(DbError::Conflict | DbError::Full)) => {}
-            Err(Fail::RolledBack) => {
-                // nothing is open any more if it was the COMMIT that said so
-                let _ = s.run(b"ROLLBACK", &vec![]);
-            }
-            r => return r,
+    s.transact(|t| {
+        let has = number(&t.run(b"SELECT balance FROM account WHERE id = $1", &vec![Val::Int(from)])?);
+        if has < n {
+            return Ok(false);
         }
-    }
+        t.run(b"UPDATE account SET balance = balance - $1 WHERE id = $2", &vec![Val::Int(n), Val::Int(from)])?;
+        t.run(b"UPDATE account SET balance = balance + $1 WHERE id = $2", &vec![Val::Int(n), Val::Int(to)])?;
+        Ok(true)
+    })
 }
 
 pub fn run(path: &Path) -> Result<(), String> {
-    let why = |e: Fail| match e {
-        Fail::Store(e) => format!("{e:?}"),
-        Fail::Closed => "closed".into(),
-        _ => "a mistake in the SQL".into(),
-    };
-    let db = SqlFile::open_or_create(path, Size::default(), Growth::default()).map_err(|e| format!("{e:?}"))?;
+    let why = |e: Fail| e.to_string();
+    let db = SqlFile::open_or_create(path, Size::default(), Growth::default()).map_err(|e| e.to_string())?;
     let mut s = db.session().map_err(why)?;
     s.run(b"CREATE TABLE account (id INT PRIMARY KEY, balance INT NOT NULL)", &vec![]).map_err(why)?;
     for id in 0..10 {

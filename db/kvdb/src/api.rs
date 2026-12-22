@@ -1094,3 +1094,21 @@ impl<D: Disk> Database<D> {
 }
 
 } // verus!
+
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Error::Closed => write!(f, "the database is closed: its device failed earlier, or a call panicked"),
+            Error::NoTxn => write!(f, "the transaction has ended"),
+            Error::Conflict => write!(f, "another transaction changed what this one read; run it again"),
+            Error::TooBig => write!(f, "the key or the value is too long, or the transaction does not fit the log"),
+            Error::Full => write!(f, "there is no room for more pages"),
+            Error::Read(w) => write!(f, "the device does not give what is stored: {w:?}"),
+            Error::Corrupt(w) => write!(f, "damaged: {w:?}"),
+            Error::Io => write!(f, "the device failed; open the database again to see what was kept"),
+            Error::Busy => write!(f, "the device is out for a flush; ask again"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
