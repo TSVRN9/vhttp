@@ -1,6 +1,7 @@
 use ctmir::json::parse;
 use ctmir::lower::{FnInfo, Reject};
 use ctmir::lower_fn::lower;
+use ctmir::lower_term::bind;
 use ctmir::mir::*;
 use ctmir::policy::Policy;
 use ctmir::schema::decode;
@@ -147,6 +148,60 @@ fn ambiguous_across_roots() {
         Err(es) => match &es[..] { [Reject::Root { msg, .. }] => assert!(s(msg).contains("ambiguous key")), _ => panic!() },
         Ok(_) => panic!("accepted"),
     }
+}
+
+/// tiny with `tiny::tiny` renamed `std::vec::Vec::len`: `tiny::call` calls its body (at `usize`, which the std model has
+/// no row for), then the `u8` row of the same def under the same key.
+fn row_and_body() -> MirCrate {
+    let mut m = dec(TINY);
+    m.insts[2].key = v("std::vec::Vec::len");
+    m.items.retain(|it| it.inst != Some(0));
+    m.calls[0].args = GenericArgs(vec![GenericArgKind::Type(1)]);
+    m.tys.push(TyRow { id: 20, kind: TyKind::RigidTy(RigidTy::FnDef(0, GenericArgs(vec![GenericArgKind::Type(2)]))) });
+    let mut row = dec(TINY).calls.remove(0);
+    row.fn_ty = 20;
+    row.args = GenericArgs(vec![GenericArgKind::Type(2)]);
+    m.calls.push(row);
+    let b = body_of(&mut m, "tiny::call");
+    let mut second = dec(TINY);
+    let mut blk = body_of(&mut second, "tiny::call").blocks.remove(0);
+    if let TerminatorKind::Call { func: Operand::Constant(k), args, .. } = &mut blk.terminator.kind {
+        k.const_.ty = 20;
+        args.truncate(1);
+    } else { panic!() }
+    let next = b.blocks.len();
+    if let TerminatorKind::Call { target, .. } = &mut b.blocks[0].terminator.kind { *target = Some(next); } else { panic!() }
+    b.blocks.push(blk);
+    m
+}
+
+/// A std row and a translated instance of one generic def share a key no policy line names: each call is its own. A line
+/// that names the key, or two defs under it, is still refused.
+#[test]
+fn row_beside_body() {
+    let m = row_and_body();
+    let t = text(&m, &pol0(), "tiny::call");
+    assert!(t.contains("fn std::vec::Vec::len\n") && t.contains("VecLen"), "{t}");
+    let mut named = pol0();
+    named.labels.push((v("std::vec::Vec::len"), vec![], vec![]));
+    assert!(ambiguous(&lower(&m, &named, b"tiny::call", &mut Vec::new())), "a label names the key");
+    // a second instance under the key, of another def
+    let mut m = row_and_body();
+    let mut other = dec(TINY).insts.remove(2);
+    (other.id, other.key, other.def) = (3, v("std::vec::Vec::len"), m.insts[0].def);
+    m.insts.push(other);
+    m.calls[0].resolved = Some(3);
+    assert!(ambiguous(&lower(&m, &pol0(), b"tiny::call", &mut Vec::new())), "two defs");
+}
+
+/// A named bind refuses every other meaning of its key, not only the first one bound: `f` at two instances, then a root
+/// that is the first of them.
+#[test]
+fn named_after_two_instances() {
+    let mut keys = Vec::new();
+    assert!(bind(&mut keys, b"f", 7, Some(1), false) && bind(&mut keys, b"f", 7, Some(2), false) && bind(&mut keys, b"f", 7, None, false));
+    assert!(!bind(&mut keys, b"f", 7, Some(1), true));
+    assert!(bind(&mut keys, b"f", 7, Some(2), false) && !bind(&mut keys, b"f", 8, Some(3), false));
 }
 
 /// The shipped (Erase-mode) build's dumps carry Verus spec/proof items with no instance whose names hold `::<`
