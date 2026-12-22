@@ -11,7 +11,7 @@ trusted, and what is open. Kept true: a row changes in the commit that changes t
 | The premise that joins Verus to MIR, as one predicate | `ctmir::contract::meets` |
 | From that premise to `sem`'s runs, and to the machine code of a row | `ctmir::contract_sem`, `x86::contract` |
 | std's functions that vstd gives a contract: the contract against their body in the dump | 46 functions; tested (§3), not proved |
-| Rows with effects: entry, exit and claim on `sem_eff::Mem`, with `Box`, `Vec` and raw pointers; environments and frames of a call | stated in `x86::eff_abi`; `eff_whole`, `sem_eff_same` and `sem_eff_nest` proved. No row yet |
+| Functions with effects, on `sem_eff::Mem`, with `Box`, `Vec` and raw pointers | one simulation of the whole program (`calls.md` §2.1): its theorem and its start are proved, the checker of its pieces is not written |
 
 ## 1. The premise
 

@@ -422,13 +422,9 @@ pub fn eq_under(a: &mut Arena, facts: &Vec<Fact>, x: usize, y: usize) -> (r: boo
         }
     }
     if u == v { return true; }
-    let cu = crate::tv_canon::canon(a, u);
-    let ghost a3 = *a;
-    proof { lemma_ext_trans(a0, a2, a3); lemma_ext(a2, a3); }
-    let cv = crate::tv_canon::canon(a, v);
+    let (cu, cv) = crate::tv_canon::canon(a, u, v);
     proof {
-        lemma_ext_trans(a0, a3, *a);
-        lemma_ext(a3, *a);
+        lemma_ext_trans(a0, a2, *a);
         if cu == cv {
             assert forall|q: Rho| #[trigger] facts_ok(a0.ns@, q, facts@) implies val(a0.ns@, q, x) == val(a0.ns@, q, y) by {
                 assert(facts_ok(a1.ns@, q, facts@));
@@ -436,10 +432,8 @@ pub fn eq_under(a: &mut Arena, facts: &Vec<Fact>, x: usize, y: usize) -> (r: boo
                 assert(val(a2.ns@, q, u) == val(a1.ns@, q, u));
                 assert(val(a1.ns@, q, y) == val(a0.ns@, q, y));
                 assert(val(a2.ns@, q, v) == val(a1.ns@, q, y));
-                assert(val(a3.ns@, q, cu) == val(a2.ns@, q, u));
-                assert(val(a3.ns@, q, v) == val(a2.ns@, q, v));
-                assert(val(a.ns@, q, cu) == val(a3.ns@, q, cu));
-                assert(val(a.ns@, q, cv) == val(a3.ns@, q, v));
+                assert(val(a.ns@, q, cu) == val(a2.ns@, q, u));
+                assert(val(a.ns@, q, cv) == val(a2.ns@, q, v));
             }
         }
     }
