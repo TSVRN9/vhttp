@@ -1542,32 +1542,80 @@ impl<D: Disk> Store<D> {
                 return Err((Refused::Damaged(Damage { place: Place::Unsaid, kind: Harm::Wrong }), duo.into_dev()));
             },
         };
+        let ghost x = Moved { o, o1, was, mr, a0, a, r1, n, rs1, sure };
+        proof {
+            assert(copied(x, d0, duo, tree)) by {
+                reveal(copied);
+            }
+        }
+        Self::rename(duo, recs, tree, g2, blocks, Ghost(d0), Ghost(x))
+    }
+
+    /// The second half of `retable`: a root that names the new tables.
+    fn rename(duo: Duo<D>, recs: Vec<Vec<u8>>, tree: Tree, g2: u32, blocks: u64, Ghost(d0): Ghost<DiskState>, Ghost(x): Ghost<Moved<D>>) -> (r: Result<
+        (Self, Vec<Vec<u8>>),
+        (Refused, D),
+    >)
+        requires
+            copied(x, d0, duo, tree),
+            recs_of(recs@) == x.rs1,
+            g2 == next(x.o1.log().gen()),
+            blocks == x.o1.dev().blocks(),
+        ensures
+            r matches Ok((d, bs)) ==> {
+                &&& d.inv()
+                &&& !d.dead()
+                &&& d.synced() == recs_of(bs@)
+                &&& d.buffered().len() == 0
+                &&& d.faulty() == d0.faulty
+                &&& covers(d.file(), d.synced())
+                &&& steps(d0, d.dev(), any())
+                &&& d.duo.n() == x.o1.n()
+                &&& calls(x.o1.dev(), d.dev()) <= rooted_calls(x.o1.n() as int, x.o1.count() as int) - log_calls(x.o1.n() as int)
+                &&& file_sure(d0.media) || !d0.faulty ==> forall|t: Pgs| #[trigger]
+                    picks(d.file(), t) ==> after_crash(d0.media, Some(trim(redo(t, d.synced()))))
+                &&& file_sure(d0.media) ==> steps(d0, d.dev(), tame(d0.media))
+            },
+            r matches Err((e, d)) ==> {
+                &&& steps(d0, d@, any())
+                &&& calls(x.o1.dev(), d@) <= rooted_calls(x.o1.n() as int, x.o1.count() as int) - log_calls(x.o1.n() as int)
+                &&& file_sure(d0.media) ==> steps(d0, d@, tame(d0.media))
+                &&& fair(e, d0)
+                &&& d0.faulty || !file_sure(d0.media)
+            },
+    {
+        hide(journal_good);
+        hide(journal_reads);
+        hide(tame);
+        hide(found);
+        hide(picks);
+        hide(rests);
+        hide(widened);
+        hide(reopening);
+        hide(begun);
+        hide(turned);
+        hide(after_crash);
+        hide(covers);
+        hide(rooted_calls);
+        hide(log_calls);
+        let ghost o2 = duo;
+        let mut duo = duo;
+        let mut recs = recs;
+        proof {
+            lemma_copied(x, d0, duo, tree);
+        }
         let root = root_exec(g2, blocks, &tree.top);
         recs.set(0, root);
         let ghost rs2 = recs_of(recs@);
-        let ghost b = tree.maps();
         proof {
-            o2.lemma_quiet();
-            assert(rs2.skip(1) =~= rs1.skip(1));
+            assert(rs2.skip(1) =~= x.rs1.skip(1));
             assert(rs2[0] == root@);
-            lemma_root_bytes(rs1);
-            lemma_root_bytes(rs2);
-            lemma_rests_flushed(b, o2.file(), n as int);
-            lemma_root_pages(rs2, o2.dev().blocks(), k, o2.file());
-            if sure {
-                lemma_same_tables(o, o1, a0, a, r1, n0);
-            }
-        }
-        proof {
-            lemma_log_calls(k as int, encode(rs2).len());
+            lemma_new_root(x, d0, o2, tree, rs2);
         }
         let r = duo.turn(&recs);
         let ghost o3 = duo;
         proof {
-            lemma_steps_trans(d0, o2.dev(), o3.dev(), any());
-            if sure {
-                lemma_last_steps(o, m0, o2, rs1, a0, rs2, b, d0, o3.dev());
-            }
+            lemma_renamed(x, d0, o2, tree, rs2, o3);
         }
         if r.is_err() {
             return Err((Refused::Io, duo.into_dev()));
@@ -1577,13 +1625,7 @@ impl<D: Disk> Store<D> {
         proof {
             o3.lemma_quiet();
             assert(recs_of(recs@) =~= rs2.skip(1));
-            lemma_rests(b, o2.file(), o3.file(), n as int, |b: int| false);
-            lemma_flushed_covers(b, o2.file(), n as int, rs2.skip(1));
-            lemma_settled_through(b, o2.file(), o3.file(), n as int);
-            if sure || !d0.faulty {
-                lemma_same_gives(o1.file(), o2.file(), was.maps(), n0);
-                lemma_all_came(o, o1, m0, a, r1, sure, a0, b, o3.file(), n as int, was, rs1);
-            }
+            lemma_tables_moved(x, d0, o2, tree, o3);
         }
         Ok((d, recs))
     }
@@ -1932,7 +1974,189 @@ proof fn lemma_turn_image(k: u64, new: Records, rs: Records, m1: Maps, m: Maps, 
     lemma_each(img, k, ok);
 }
 
-/// The file seen through the tables stays, but that more may be settled.
+/// What `Store::retable` started from and wrote: the device `o` as it was found, `o1` with the log emptied, the tables `was` as the device gave them (`mr`), `a0` as they should be, and
+/// `a` with the blocks `r1` as they were read when they were written anew.
+ghost struct Moved<D: Disk> {
+    o: Duo<D>,
+    o1: Duo<D>,
+    was: Tree,
+    mr: Pgs,
+    a0: Maps,
+    a: Maps,
+    r1: Pgs,
+    n: u64,
+    rs1: Records,
+    sure: bool,
+}
+
+/// The tables `tree` are on the device `duo`, but the root still names the old ones.
+#[verifier::opaque]
+spec fn copied<D: Disk>(x: Moved<D>, d0: DiskState, duo: Duo<D>, tree: Tree) -> bool {
+    let Moved { o, o1, was, mr, a0, a, r1, n, rs1, sure } = x;
+    let n0 = was.n as int;
+    &&& sure == file_sure(d0.media)
+    &&& begun(o, d0.media, sure || !d0.faulty)
+    &&& o.faulty() == d0.faulty
+    &&& sure ==> rooted(o.log()@.synced, a0, o.file().pages, o.n() as int, d0.media.may.len() as int)
+    &&& retakes(o, o1, rs1, was, mr)
+    &&& n == page_count(o.count() as int)
+    &&& was.n <= n
+    &&& encode(rs1).len() <= DATA * (cap_of(o.n() as int) + 2)
+    &&& steps(d0, duo.dev(), any())
+    &&& sure ==> steps(d0, duo.dev(), tame(d0.media))
+    &&& !duo.dead()
+    &&& along(o1, duo, o1.dev(), writing(o, rs1, a0, sure))
+    &&& calls(o1.dev(), duo.dev()) <= low_count(n0) + mid_count(n as int) + 1
+    &&& tree.n == n
+    &&& tree.maps().held(duo.file().pages, n as int)
+    &&& tree.cache.clean() == clean_lows(tree.lows@, o1.faulty())
+    &&& forall|y: int| 0 <= y < duo.count() && duo.file().pages[y] is Some ==> #[trigger] duo.file().settled[y]
+    &&& but(o1.file(), duo.file(), spare(was.maps(), n0, Map::empty()))
+    &&& as_read(o1.file(), r1, o1.faulty())
+    &&& a.top == was.top@
+    &&& a.mids == was.maps().mids
+    &&& a.held(r1, n0)
+    &&& widened(a, tree.maps(), n0, n as int)
+}
+
+/// `rs` are the log's records with a root that names the new tables.
+spec fn new_root<D: Disk>(x: Moved<D>, tree: Tree, rs: Records) -> bool {
+    &&& rs.len() > 0
+    &&& rs.skip(1) == x.rs1.skip(1)
+    &&& rs[0].len() == ROOT
+    &&& num4(rs[0].take(4)) == next(x.o1.log().gen())
+    &&& root_size(rs[0]) == x.o1.dev().blocks()
+    &&& root_top(rs[0]) == tree.top@
+}
+
+proof fn lemma_copied<D: Disk>(x: Moved<D>, d0: DiskState, duo: Duo<D>, tree: Tree)
+    requires
+        copied(x, d0, duo, tree),
+    ensures
+        x.rs1.len() > 0,
+        tree.top@.len() == PAGE,
+{
+    reveal(copied);
+}
+
+proof fn lemma_new_root<D: Disk>(x: Moved<D>, d0: DiskState, duo: Duo<D>, tree: Tree, rs: Records)
+    requires
+        copied(x, d0, duo, tree),
+        new_root(x, tree, rs),
+    ensures
+        duo.inv(),
+        !duo.dead(),
+        duo.faulty() == d0.faulty,
+        duo.n() == x.o.n(),
+        x.o1.n() == x.o.n(),
+        duo.count() == x.o.count(),
+        duo.dev().blocks() == x.o1.dev().blocks(),
+        duo.log().settled(),
+        duo.log().sure(),
+        duo.log().gen() == x.o1.log().gen(),
+        encode(rs).len() <= DATA * (cap_of(duo.n() as int) + 2),
+        rests(tree.maps(), duo.file(), x.n as int),
+        root_pages(rs[0], x.o.n() as int) == x.n,
+        tree.n == x.n == page_count(x.o.count() as int),
+{
+    hide(journal_good);
+    hide(journal_reads);
+    hide(rests);
+    hide(widened);
+    hide(begun);
+    hide(tame);
+    reveal(copied);
+    x.o1.lemma_quiet();
+    duo.lemma_quiet();
+    lemma_root_bytes(x.rs1);
+    lemma_root_bytes(rs);
+    lemma_rests_flushed(tree.maps(), duo.file(), x.n as int);
+    lemma_root_pages(rs, duo.dev().blocks(), x.o.n(), duo.file());
+}
+
+/// What the device went through until the log had the new root, or had not.
+proof fn lemma_renamed<D: Disk>(x: Moved<D>, d0: DiskState, duo: Duo<D>, tree: Tree, rs: Records, o3: Duo<D>)
+    requires
+        copied(x, d0, duo, tree),
+        new_root(x, tree, rs),
+        calls(duo.dev(), o3.dev()) <= chunks_len(encode(rs).len()) + duo.n() / 2 / 1361 + 8,
+        steps(duo.dev(), o3.dev(), any()),
+        steps(duo.dev(), o3.dev(), turned(duo.n(), duo.dev().media, rs)),
+    ensures
+        steps(d0, o3.dev(), any()),
+        calls(x.o1.dev(), o3.dev()) <= rooted_calls(x.o1.n() as int, x.o1.count() as int) - log_calls(x.o1.n() as int),
+        file_sure(d0.media) ==> steps(d0, o3.dev(), tame(d0.media)),
+{
+    hide(journal_good);
+    hide(journal_reads);
+    hide(rests);
+    hide(widened);
+    hide(begun);
+    hide(tame);
+    hide(reopening);
+    hide(turned);
+    hide(rooted_calls);
+    hide(log_calls);
+    lemma_new_root(x, d0, duo, tree, rs);
+    reveal(copied);
+    let Moved { o, o1, was, mr, a0, a, r1, n, rs1, sure } = x;
+    duo.lemma_quiet();
+    lemma_begun(o, d0.media, sure || !d0.faulty);
+    lemma_log_calls(o.n() as int, encode(rs).len());
+    lemma_rooted_calls(o.n() as int, o1.count() as int, was.n as int);
+    lemma_steps_trans(d0, duo.dev(), o3.dev(), any());
+    if sure {
+        lemma_same_tables(o, o1, a0, a, r1, was.n as int);
+        lemma_last_steps(o, d0.media, duo, rs1, a0, rs, tree.maps(), d0, o3.dev());
+    }
+}
+
+/// The new tables are at rest, and show what a crash at the start would have left.
+proof fn lemma_tables_moved<D: Disk>(x: Moved<D>, d0: DiskState, duo: Duo<D>, tree: Tree, o3: Duo<D>)
+    requires
+        copied(x, d0, duo, tree),
+        rests(tree.maps(), duo.file(), x.n as int),
+        o3.inv(),
+        !o3.dead(),
+        o3.count() == duo.count(),
+        o3.file().pages == duo.file().pages,
+        o3.file().gives == duo.file().gives,
+        forall|p: int| 0 <= p < duo.count() && duo.file().settled[p] ==> #[trigger] o3.file().settled[p],
+    ensures
+        rests(tree.maps(), o3.file(), x.n as int),
+        tree.maps().held(o3.file().pages, x.n as int),
+        tree.cache.clean() == clean_lows(tree.lows@, d0.faulty),
+        covers(through(tree.maps(), o3.file(), x.n as int), x.rs1.skip(1)),
+        file_sure(d0.media) || !d0.faulty ==> forall|t: Pgs| #[trigger] picks(through(tree.maps(), o3.file(), x.n as int), t) ==> after_crash(
+            d0.media,
+            Some(trim(redo(t, x.rs1.skip(1)))),
+        ),
+{
+    hide(journal_good);
+    hide(journal_reads);
+    hide(rests);
+    hide(picks);
+    hide(begun);
+    hide(tame);
+    hide(covers);
+    hide(after_crash);
+    reveal(copied);
+    let Moved { o, o1, was, mr, a0, a, r1, n, rs1, sure } = x;
+    let b = tree.maps();
+    duo.lemma_quiet();
+    o3.lemma_quiet();
+    o1.lemma_quiet();
+    lemma_turned(b, duo.file(), o3.file(), n as int, rs1.skip(1));
+    if sure || !d0.faulty {
+        lemma_begun(o, d0.media, true);
+        if sure {
+            lemma_same_tables(o, o1, a0, a, r1, was.n as int);
+        }
+        lemma_same_gives(o1.file(), duo.file(), was.maps(), was.n as int);
+        lemma_all_came(o, o1, d0.media, a, r1, sure, a0, b, o3.file(), n as int, was, rs1);
+    }
+}
+
 /// Every page found was settled, and still is.
 proof fn lemma_kept_covers(m: Maps, f1: PagesView, f2: PagesView, n: int, bs: Records)
     requires
@@ -1950,6 +2174,27 @@ proof fn lemma_kept_covers(m: Maps, f1: PagesView, f2: PagesView, n: int, bs: Re
     lemma_settled_through(m, f1, f2, n);
 }
 
+/// Tables at rest are so after the log took a new root.
+proof fn lemma_turned(m: Maps, f1: PagesView, f2: PagesView, n: int, bs: Records)
+    requires
+        rests(m, f1, n),
+        0 <= n <= page_count(f1.pages.len() as int),
+        lens(f1, f1.pages.len()),
+        lens(f2, f1.pages.len()),
+        f2.pages == f1.pages,
+        f2.gives == f1.gives,
+        forall|y: int| 0 <= y < f1.pages.len() && f1.pages[y] is Some ==> #[trigger] f1.settled[y],
+        forall|p: int| 0 <= p < f1.pages.len() && f1.settled[p] ==> #[trigger] f2.settled[p],
+    ensures
+        rests(m, f2, n),
+        covers(through(m, f2, n), bs),
+{
+    lemma_rests(m, f1, f2, n, |b: int| false);
+    lemma_flushed_covers(m, f1, n, bs);
+    lemma_settled_through(m, f1, f2, n);
+}
+
+/// The file seen through the tables stays, but that more may be settled.
 proof fn lemma_settled_through(m: Maps, f1: PagesView, f2: PagesView, n: int)
     requires
         0 <= n <= page_count(f1.pages.len() as int),
