@@ -197,7 +197,7 @@ pub open spec fn spot(fx: Fx, ch: Ch) -> EEnv {
 
 pub proof fn lemma_spot(w: Side, c: Cfg, ch: Ch, e: EEnv, io: EIo)
     requires follows(w.fx, e, ch, io),
-    ensures up_s(step(w.m, e, c), step(w.m, spot(w.fx, ch), c)),
+    ensures up_s(e, spot(w.fx, ch), c.io, step(w.m, e, c), step(w.m, spot(w.fx, ch), c)),
 {
     assert(up(e, spot(w.fx, ch), ch.ob.len())) by { reveal(up); }
     thm_blank(w.m, e, spot(w.fx, ch), ch.ob.len(), c);
@@ -229,7 +229,7 @@ pub proof fn lemma_mir_stop(w: Side, inv: spec_fn(Pt) -> bool, p: Pt, ch1: Ch, r
     lemma_over(w, inv, p, ch1, EOut::Stop(r, p.c.io), p.s, h, g);
 }
 
-proof fn lemma_adv_one(m: MirCrate, e: EEnv, c: Cfg)
+pub proof fn lemma_adv_one(m: MirCrate, e: EEnv, c: Cfg)
     ensures adv(m, e, c, 1) == step(m, e, c),
 {
     reveal_with_fuel(adv, 2);

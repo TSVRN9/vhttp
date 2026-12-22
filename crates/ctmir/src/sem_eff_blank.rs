@@ -45,9 +45,18 @@ pub open spec fn no_answer() -> IoRet { IoRet { ret: u64::MAX, got: seq![0u8] } 
 /// `a` is `c`, unless `c` asked for more.
 pub open spec fn upr<T>(a: Result<T, Er>, c: Result<T, Er>) -> bool { a == c || c == Err::<T, Er>(Er::Env) }
 
-pub open spec fn up_l(a: LRes, c: LRes) -> bool { a == c || c == LRes::Err(Er::Env) || c is Exit }
+/// Both end the process with the same call after `io`, each with its own answer.
+pub open spec fn exits(e: EEnv, u: EEnv, io: Io, x: Io, y: Io) -> bool {
+    exists|q: IoCall| x == io.push((q, (e.io)(io, q))) && y == io.push((q, #[trigger] (u.io)(io, q)))
+}
 
-pub open spec fn up_s(a: St, c: St) -> bool { a == c || (c matches St::Halt(o) && (o is Exit || (o matches EOut::Stop(r, _) && r is Env))) }
+pub open spec fn up_l(e: EEnv, u: EEnv, io: Io, a: LRes, c: LRes) -> bool {
+    match (a, c) { (LRes::Exit(x), LRes::Exit(y)) => exits(e, u, io, x, y), _ => a == c || c == LRes::Err(Er::Env) }
+}
+
+pub open spec fn up_s(e: EEnv, u: EEnv, io: Io, a: St, c: St) -> bool {
+    match (a, c) { (St::Halt(EOut::Exit(x)), St::Halt(EOut::Exit(y))) => exits(e, u, io, x, y), _ => a == c || (c matches St::Halt(EOut::Stop(r, _)) && r is Env) }
+}
 
 // ------------------------------------------------------------------ memory and places
 
@@ -331,7 +340,7 @@ proof fn lemma_cmp(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, p: EV, q: EV, n: EV)
 
 proof fn lemma_heap(e: EEnv, u: EEnv, mem: Mem, io: Io, l: Leaf, vs: Seq<EV>, k0: nat)
     requires up(e, u, k0),
-    ensures up_l(heap_leaf(e, mem, io, l, vs), heap_leaf(alt(e, u), mem, io, l, vs)),
+    ensures up_l(e, u, io, heap_leaf(e, mem, io, l, vs), heap_leaf(alt(e, u), mem, io, l, vs)),
 {
     hide(ptr_arg); hide(num_arg); hide(new_obj); hide(block_of); hide(kill); hide(heap_alloc);
     assert forall|p: PV, n: nat, al: nat| upr(#[trigger] block_of(e, mem, p, n, al), block_of(alt(e, u), mem, p, n, al)) by { reveal(block_of); }
@@ -340,7 +349,7 @@ proof fn lemma_heap(e: EEnv, u: EEnv, mem: Mem, io: Io, l: Leaf, vs: Seq<EV>, k0
 
 proof fn lemma_ptr_leaf(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, io: Io, l: Leaf, t: Ty, p: PV, vs: Seq<EV>, rt: Ty, k0: nat)
     requires up(e, u, k0),
-    ensures up_l(ptr_leaf(m, e, mem, io, l, t, p, vs, rt), ptr_leaf(m, alt(e, u), mem, io, l, t, p, vs, rt)),
+    ensures up_l(e, u, io, ptr_leaf(m, e, mem, io, l, t, p, vs, rt), ptr_leaf(m, alt(e, u), mem, io, l, t, p, vs, rt)),
 {
     hide(get); hide(set); hide(load); hide(store); hide(swap); hide(copy_mem); hide(cxchg); hide(ptr_arg); hide(num_arg); hide(int_val); hide(raw_eq); hide(ptr_dist); hide(arith_offset);
     lemma_get(m, e, u, mem, at_ty(p, t), k0);
@@ -360,7 +369,7 @@ proof fn lemma_total0(ns: Seq<nat>, z: nat)
 
 proof fn lemma_sys(e: EEnv, u: EEnv, mem: Mem, io: Io, vs: Seq<EV>, k0: nat)
     requires up(e, u, k0),
-    ensures up_l(sys_leaf(e, mem, io, vs), sys_leaf(alt(e, u), mem, io, vs)),
+    ensures up_l(e, u, io, sys_leaf(e, mem, io, vs), sys_leaf(alt(e, u), mem, io, vs)),
 {
     hide(scall); hide(named); hide(write_outs); hide(num_arg); hide(is_err);
     reveal(up);
@@ -370,7 +379,7 @@ proof fn lemma_sys(e: EEnv, u: EEnv, mem: Mem, io: Io, vs: Seq<EV>, k0: nat)
 
 proof fn lemma_leaf(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, io: Io, l: Leaf, g: Option<GenericArgs>, vs: Seq<EV>, rt: Ty, k0: nat)
     requires up(e, u, k0),
-    ensures up_l(leaf(m, e, mem, io, l, g, vs, rt), leaf(m, alt(e, u), mem, io, l, g, vs, rt)),
+    ensures up_l(e, u, io, leaf(m, e, mem, io, l, g, vs, rt), leaf(m, alt(e, u), mem, io, l, g, vs, rt)),
 {
     hide(ptr_leaf); hide(heap_leaf); hide(sys_leaf); hide(cmp_mem); hide(int_leaf); hide(dsz); hide(inhabited); hide(norm); hide(ty_arg_in); hide(split_ptr); hide(num_arg); hide(int_val);
     if l is Syscall { lemma_sys(e, u, mem, io, vs, k0); }
@@ -400,7 +409,7 @@ proof fn lemma_enter(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, j: nat, b: Body, v
 
 proof fn lemma_call(m: MirCrate, e: EEnv, u: EEnv, c: Cfg, mem: Mem, f: EFr, t: Tgt, dest: Option<Pl>, next: Option<nat>, k0: nat)
     requires up(e, u, k0),
-    ensures up_s(call(m, e, c, mem, f, t, dest, next), call(m, alt(e, u), c, mem, f, t, dest, next)),
+    ensures up_s(e, u, c.io, call(m, e, c, mem, f, t, dest, next), call(m, alt(e, u), c, mem, f, t, dest, next)),
 {
     hide(leaf); hide(leaf_of); hide(panics); hide(enter); hide(set);
     if t.j < m.insts@.len() {
@@ -413,7 +422,7 @@ proof fn lemma_call(m: MirCrate, e: EEnv, u: EEnv, c: Cfg, mem: Mem, f: EFr, t: 
 
 proof fn lemma_ret(m: MirCrate, e: EEnv, u: EEnv, c: Cfg, b: Body, mem: Mem, f: EFr, k0: nat)
     requires up(e, u, k0),
-    ensures up_s(ret(m, e, c, b, mem, f), ret(m, alt(e, u), c, b, mem, f)),
+    ensures up_s(e, u, c.io, ret(m, e, c, b, mem, f), ret(m, alt(e, u), c, b, mem, f)),
 {
     hide(get); hide(set); hide(muts_ok); hide(kill_all);
     if let Ok(p0) = loc_pl(b, mem, f, 0) {
@@ -432,15 +441,15 @@ proof fn lemma_target(m: MirCrate, e: EEnv, u: EEnv, mem: Mem, func: EV, vs: Seq
 
 proof fn lemma_drop(m: MirCrate, e: EEnv, u: EEnv, c: Cfg, mem: Mem, f: EFr, pl: Pl, k: nat, k0: nat)
     requires up(e, u, k0),
-    ensures up_s(drop(m, e, c, mem, f, pl, k), drop(m, alt(e, u), c, mem, f, pl, k)),
+    ensures up_s(e, u, c.io, drop(m, e, c, mem, f, pl, k), drop(m, alt(e, u), c, mem, f, pl, k)),
 {
     hide(call); hide(vt_word); hide(crate::sem::drop_row); hide(crate::sem::inst_idx); hide(enc_pv);
-    assert forall|t: Tgt| up_s(#[trigger] call(m, e, c, mem, f, t, None, Some(k)), call(m, alt(e, u), c, mem, f, t, None, Some(k))) by { lemma_call(m, e, u, c, mem, f, t, None, Some(k), k0); }
+    assert forall|t: Tgt| up_s(e, u, c.io, #[trigger] call(m, e, c, mem, f, t, None, Some(k)), call(m, alt(e, u), c, mem, f, t, None, Some(k))) by { lemma_call(m, e, u, c, mem, f, t, None, Some(k), k0); }
 }
 
 proof fn lemma_term(m: MirCrate, e: EEnv, u: EEnv, c: Cfg, b: Body, mem: Mem, f: EFr, t: TerminatorKind, k0: nat)
     requires up(e, u, k0),
-    ensures up_s(term(m, e, c, b, mem, f, t), term(m, alt(e, u), c, b, mem, f, t)),
+    ensures up_s(e, u, c.io, term(m, e, c, b, mem, f, t), term(m, alt(e, u), c, b, mem, f, t)),
 {
     hide(oper); hide(opers); hide(place); hide(ret); hide(drop); hide(call); hide(target_of); hide(int_val); hide(pick);
     match t {
@@ -463,7 +472,7 @@ proof fn lemma_term(m: MirCrate, e: EEnv, u: EEnv, c: Cfg, b: Body, mem: Mem, f:
 
 proof fn lemma_step(m: MirCrate, e: EEnv, u: EEnv, c: Cfg, k0: nat)
     requires up(e, u, k0),
-    ensures up_s(step(m, e, c), step(m, alt(e, u), c)),
+    ensures up_s(e, u, c.io, step(m, e, c), step(m, alt(e, u), c)),
 {
     hide(stmts); hide(term);
     if c.stk.len() > 0 && c.stk.last().inst < m.insts@.len() {
@@ -478,10 +487,10 @@ proof fn lemma_step(m: MirCrate, e: EEnv, u: EEnv, c: Cfg, k0: nat)
     }
 }
 
-/// **A step under `e` is the step under `u`**, if that finds an address for every object it makes and makes no system call.
+/// **A step under `e` is the step under `u`**, if that finds an address for every object it makes and makes no system call that returns.
 pub proof fn thm_blank(m: MirCrate, e: EEnv, u: EEnv, n: nat, c: Cfg)
     requires up(e, u, n), u.strict == e.strict, u.glob == e.glob, u.func == e.func, u.cmp == e.cmp,
-    ensures up_s(step(m, e, c), step(m, u, c)),
+    ensures up_s(e, u, c.io, step(m, e, c), step(m, u, c)),
 {
     assert(alt(e, u) == u);
     lemma_step(m, e, u, c, n);

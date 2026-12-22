@@ -69,6 +69,7 @@ so that every source theorem carries over without being stated again.
 | One simulation for everything below `rt_start` that allocates, makes system calls or never returns | the theorem is proved: `ef_sim::theorem_main` gives `main_refines`, and `ef_begin` its first pair, from a relation closed under finite pieces of both runs, and `check_start` hands it on. The checker of pieces is stages E2 to E7 of `calls.md` §2.1. There is no claim per function with effects: it would need a call rule, joined environments and an account of functions that never return |
 | Every function `main` reaches, as a row or as pieces | open. The census (design §8) is the measure: 14 of 851 are accepted. 651 stop at a signature, for which entry and exit of heap owners and `&mut` structs are the line above |
 | The producer of cuts and certificates, and the gate that runs `check_table` on the file | open (`cl-x86-land`) |
+| The system calls of the server's branch | open. On `phase-cl-stage` the shell runs over a trait `shell::sys::Sys` with `sigaction`, `rt_sigprocmask`, `signalfd4`, `ppoll`, `recvmsg` and `sendmsg` (an answer leaves from the address it was sent to). `rt::{io,start,sockaddr}` go there, and `x86::sys`, `sem_eff_sys` and `rt_call` need rows for these calls. `recvmsg` and `sendmsg` pass a `msghdr` with pointers inside, which no row has: their exchange has to follow the pointers |
 | From the server's theorem to `keeps(m, i, p)` | open, and stated here only. `rt_start` does not return, so `ctmir::contract::meets` says nothing of it: `ensures` is never reached. What Verus does show of an endless program is that each call's `requires` holds when it is made. So `p` has to stand in the `requires` of the one wrapper that makes system calls (`rt::sys::Wrap::sys6`, whose token `Kern` already holds the log of exchanges), and the premise of `source.md` §1 needs a second clause: in every run, each call of a function with a contract is made with its `requires` true, for some ghost arguments. `shell::io::Io` has no `requires`, on purpose; giving it one, `p` of the history with the datagram added, is a change to the server's crates and the coordinator's to order |
 
 **The static build becomes the shipped one before the rows are complete.** It removes std, libc and the loader from what runs, whatever the state of the
@@ -109,6 +110,8 @@ Each stops the landing. 1 to 6 take minutes; 7 and 8 most of an hour.
 1. `scripts/clean-tree.sh`, `conflict-markers.sh`, `lint-scripts.sh`, `gates-wired.sh`, `gate-demos.sh`, `deps-gate.sh`.
 2. `scripts/escape-gate.sh`, `proof-callers.sh`, `acceptance.sh`. `scripts/stub-gate.sh`: the x86 crates hold
    no stub; the four it still lists are in `crates/quic/src/api/p10a.rs`, and `verify.sh` fails on them until the server's branch fills them.
+   `scripts/rfc-quantity.sh` fails, and needs a ruling: `acceptance.sh` asks an error clause of the form `allowed_*err` of `rt::io` and `rt::sys`, and
+   `rfc-quantity.sh` asks an RFC section for what such a clause reads, here a Linux error number, which has none.
 3. `cargo build --release --workspace`, then `scripts/static-build.sh`.
 4. `X86_STATIC=<os-static> cargo test --release -p x86 -p rt -p heap -p ctmir`: the proved checks on the file, the stack bound, the model against this CPU.
 5. `scripts/static-interop.sh <os-static> <os>`.
