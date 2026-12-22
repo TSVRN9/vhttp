@@ -847,7 +847,8 @@ impl<D: Disk> Txn<D> {
                 t: self.id(),
             })),
             Error::Conflict => h.last() == (Event::Abort { t: self.id() }) && overtaken(h.drop_last(), self.id()),
-            _ => h.last() == (Event::Abort { t: self.id() }),
+            Error::Full | Error::TooBig => h.last() == (Event::Abort { t: self.id() }),
+            _ => self.names().faulty && h.last() == (Event::Abort { t: self.id() }),
         }
     }
 

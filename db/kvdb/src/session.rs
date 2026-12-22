@@ -97,6 +97,8 @@ struct Conn {
     /// The most that `said` may weigh, and what is left of that.
     limit: usize,
     room: usize,
+    /// Whether the open transaction made a statement that can write.
+    wrote: bool,
 }
 
 /// The limit of a new connection: 64 MiB.
@@ -104,9 +106,9 @@ pub const LIMIT: usize = 0x400_0000;
 
 fn idle(state: State, limit: usize) -> (r: Conn)
     ensures
-        r == (Conn { state, script: Ghost(Seq::empty()), at: Ghost(0), said: None, limit, room: limit }),
+        r == (Conn { state, script: Ghost(Seq::empty()), at: Ghost(0), said: None, limit, room: limit, wrote: false }),
 {
-    Conn { state, script: Ghost(Seq::empty()), at: Ghost(0), said: None, limit, room: limit }
+    Conn { state, script: Ghost(Seq::empty()), at: Ghost(0), said: None, limit, room: limit, wrote: false }
 }
 
 /// The answer that a meaning is.
@@ -147,6 +149,7 @@ spec fn conn_ok<D: Disk>(db: &Db<D>, l: Log, x: Conn) -> bool {
         &&& x.at@ <= l.done.len()
         &&& run_all(l.first, l.done.take(x.at@ as int)) == Some(rel(a))
         &&& run(rel(a), x.script@) == Some(rel(b))
+        &&& x.wrote == did_write(x.script@)
         &&& x.said matches Some(l) ==> is_script(l@, x.script@) && x.room + weight(x.script@) == x.limit
     }
 }
@@ -164,6 +167,7 @@ proof fn lemma_new_conn<D: Disk>(db: &Db<D>, l: Log, x: Conn)
         is_rel(db.state()),
         x.script@ == Seq::<Said>::empty(),
         x.at@ == l.done.len(),
+        !x.wrote,
         x.said matches Some(l) ==> l@.len() == 0 && x.room == x.limit,
         x.state matches State::Open(t) && db.active(t as nat) && db.snapshot(t as nat) == db.state() && db.seen(t as nat)
             == db.state(),
@@ -302,13 +306,17 @@ impl<D: Disk> Sql<D> {
     }
 
     /// Why the store failed in a call from `a` to `b`, if it did not say `Conflict`: 2^64 transactions were opened; a key or a value
-    /// was too long; the device may fail, which is never what `Full` means; or a transaction that ended in this call wrote more than
-    /// there was room for.
+    /// was too long; a transaction that ended in this call wrote more than there was room for; or the device may fail, which is what
+    /// every other error means, and what `Full` never does. After `Io` the database is dead.
     pub open spec fn because(a: &Self, b: &Self, e: DbError) -> bool {
-        ||| e is TooBig
-        ||| e is Full && forall|t: nat| t < u64::MAX ==> #[trigger] born(a.db().history(), t)
-        ||| !(e is Full) && a.db().faulty()
-        ||| exists|t: nat, ws: Seq<Write>| #[trigger] Self::refused(a, b, t, ws, e)
+        match e {
+            DbError::Full => {
+                ||| forall|t: nat| t < u64::MAX ==> #[trigger] born(a.db().history(), t)
+                ||| exists|t: nat, ws: Seq<Write>| #[trigger] Self::refused(a, b, t, ws, e)
+            },
+            DbError::TooBig => true,
+            _ => a.db().faulty() && (e is Io ==> b.dead()),
+        }
     }
 
     /// `ws` is what `t` wrote, each key once, and the store has no room for it; if it said `Full`, no pages (`TxnDb::crowds`).
@@ -523,6 +531,7 @@ impl<D: Disk> Sql<D> {
                 Conn { state: State::Open(t), at: Ghost(a.log@.done.len()), said, ..b.conns@[c] },
             ),
             b.conns@[c].script@ == Seq::<Said>::empty(),
+            !b.conns@[c].wrote,
             b.conns@[c].limit == a.conns@[c].limit,
             b.conns@[c].room == b.conns@[c].limit,
             b.log == a.log,
@@ -703,6 +712,7 @@ impl<D: Disk> Sql<D> {
                 &&& z.said is Some == x.said is Some
                 &&& z.said matches Some(l) ==> is_script(l@, z.script@)
                 &&& z.room == room
+                &&& z.wrote == (x.wrote || can_write(y))
             }),
     {
         let ghost x = self.conns@[c as int];
@@ -710,6 +720,7 @@ impl<D: Disk> Sql<D> {
         self.conns.set_and_swap(c, &mut z);
         z.script = Ghost(x.script@.push(y));
         z.room = room;
+        z.wrote = z.wrote || matches!(out, Ok(Out::Done | Out::Count(_)));
         if let Some(l) = z.said.take() {
             let mut l = l;
             let out = match out {
@@ -789,6 +800,7 @@ impl<D: Disk> Sql<D> {
         let ghost y = Said { sql: sql@, params: vals(params@), out: want };
         proof {
             lemma_weight(x.script@, y);
+            lemma_wrote(x.script@, y);
         }
         let e = match r {
             Ok(o) => {
@@ -851,7 +863,11 @@ impl<D: Disk> Sql<D> {
                         &&& not || b.db.dead() && wrote
                         &&& e is Io ==> a.db.faulty()
                         &&& !(e is Conflict)
-                        &&& !(e is Full) && a.db.faulty() || exists|ws: Seq<Write>| #[trigger] Self::refused(&a, &b, t as nat, ws, e)
+                        &&& if e is Full || e is TooBig {
+                            exists|ws: Seq<Write>| #[trigger] Self::refused(&a, &b, t as nat, ws, e)
+                        } else {
+                            a.db.faulty() && (e is Io ==> b.dead())
+                        }
                     },
                 }
             }),
@@ -884,7 +900,7 @@ impl<D: Disk> Sql<D> {
         match r {
             Err(e) => {
                 proof {
-                    if e is Full || !a.db.faulty() {
+                    if e is Full || e is TooBig {
                         let ws = a.db.buffer(t as nat);
                         a.db.lemma_buffer(t as nat);
                         lemma_push(a.db.history(), Event::Abort { t: t as nat }, t as nat);
@@ -915,7 +931,7 @@ impl<D: Disk> Sql<D> {
                     }
                 }
                 proof {
-                    if e is Full || !a.db.faulty() {
+                    if e is Full || e is TooBig {
                         let ws = a.db.buffer(t as nat);
                         assert(Self::refused(&a, &m, t as nat, ws, e));
                         assert(Self::refused(&a, self, t as nat, ws, e));
@@ -1096,15 +1112,23 @@ impl<D: Disk> Sql<D> {
                     Err(e) => {
                         &&& not(x.at@) || not(a.log@.done.len()) || b.db.dead() && wrote
                         &&& e is Io ==> a.db.faulty()
-                        &&& e is Conflict ==> run(a.tables(), x.script@) is None
+                        &&& e is Conflict ==> run(a.tables(), x.script@) is None && did_write(x.script@)
                         &&& !(e is Conflict) ==> Self::because(&a, &b, e)
                     },
                 }
             }),
+            !did_write(old(self).conns@[c as int].script@) ==> final(self).toll == old(self).toll,
     {
         let ghost a = *self;
         proof {
             assert(conn_ok(&self.db, self.log@, self.conns@[c as int]));
+        }
+        if !self.conns[c].wrote {
+            proof {
+                lemma_only_read(rel(self.db.snapshot(t as nat)), self.conns@[c as int].script@);
+            }
+            self.give_up(c, t, State::Idle);
+            return Ok(());
         }
         if self.db.is_reader(t) || self.db.is_newest(t) {
             return self.finish(c, t);
@@ -1118,7 +1142,7 @@ impl<D: Disk> Sql<D> {
         let r = self.finish(c, u);
         proof {
             assert(forall|s: KvMap| #[trigger] m.left(s) == a.left(s));
-            if r is Err && (r->Err_0 is Full || !a.db.faulty()) {
+            if r is Err && (r->Err_0 is Full || r->Err_0 is TooBig) {
                 Self::lemma_because(&a, &m, self, u as nat, r->Err_0);
             }
         }
@@ -1165,7 +1189,7 @@ impl<D: Disk> Sql<D> {
                     Err(e) => {
                         proof {
                             assert(forall|s: KvMap| #[trigger] b.left(s) == a.left(s));
-                            if e is Full || !a.db.faulty() {
+                            if e is Full || e is TooBig {
                                 Self::lemma_because(&a, &b, self, t as nat, e);
                             }
                         }
@@ -1242,8 +1266,8 @@ impl<D: Disk> Sql<D> {
                     },
                     Err(Fail::Store(x)) => {
                         &&& not(at) || not(a.log().done.len()) || b.dead() && wrote
-                        // the one reason for a conflict: now the client would be told something else
-                        &&& x is Conflict ==> run(a.tables(), script) is None
+                        // the one reason for a conflict: it wrote, and now the client would be told something else
+                        &&& x is Conflict ==> run(a.tables(), script) is None && did_write(script)
                         &&& !(x is Conflict) ==> Self::because(a, b, x)
                         &&& x is Io ==> a.db().faulty()
                     },
@@ -1292,7 +1316,11 @@ impl<D: Disk> Sql<D> {
         match (a.mode(c), word(sql)) {
             (Mode::Idle, Word::Begin) | (Mode::Open { .. }, Word::Rollback) | (Mode::Failed, _) => b.toll() == a.toll(),
             (Mode::Idle, _) => within(a.toll(), b.toll(), 1, costs(sql, params, a.tables())),
-            (Mode::Open { script, .. }, Word::Commit) => within(a.toll(), b.toll(), script.len(), run_cost(a.tables(), script)),
+            (Mode::Open { script, .. }, Word::Commit) => if did_write(script) {
+                within(a.toll(), b.toll(), script.len(), run_cost(a.tables(), script))
+            } else {
+                b.toll() == a.toll()
+            },
             (Mode::Open { sees, .. }, _) => within(a.toll(), b.toll(), 1, costs(sql, params, sees)),
         }
     }

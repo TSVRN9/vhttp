@@ -1816,7 +1816,7 @@ impl<S: VersionedStore> TxnDb<S> {
                 &&& !(e is Io) ==> final(self).hist() == old(self).hist() && final(self).waiting() == old(self).waiting() && same_room(old(self), final(self))
                 &&& e is Conflict ==> overtaken(old(self).history(), t as nat) && !old(self).newest(t as nat)
                 &&& e is Io ==> old(self).faulty()
-                &&& !(e is Conflict) ==> old(self).faulty() || !old(self).has_room(t as nat)
+                &&& !(e is Conflict || e is Full || e is TooBig) ==> old(self).faulty()
                 &&& e is Full ==> old(self).crowded(t as nat)
                 &&& e is Full || e is TooBig ==> !old(self).has_room(t as nat)
                 &&& final(self).history() == old(self).history().push(
@@ -2075,7 +2075,7 @@ impl<S: VersionedStore> TxnDb<S> {
                 &&& e is Io <==> final(self).dead()
                 &&& e is Conflict ==> overtaken(old(self).history(), t as nat)
                 &&& e is Io ==> old(self).faulty()
-                &&& !(e is Conflict) ==> old(self).faulty() || !old(self).has_room(t as nat)
+                &&& !(e is Conflict || e is Full || e is TooBig) ==> old(self).faulty()
                 &&& e is Full ==> old(self).crowded(t as nat)
                 &&& e is Full || e is TooBig ==> !old(self).has_room(t as nat)
                 &&& e is Io ==> {

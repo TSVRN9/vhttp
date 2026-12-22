@@ -250,21 +250,20 @@ pub open spec fn sizes_ok(ws: Seq<Write>) -> bool {
     forall|i: int| 0 <= i < ws.len() && (#[trigger] ws[i]).1 is Some ==> fits(ws[i].0, ws[i].1->0)
 }
 
-/// Why the store below the tree failed: `Full` when no page is left and never else, so that nobody makes a file longer for a
-/// device that fails.
+/// Why the store below the tree failed: `Full` exactly when no page is left, so nobody makes a file longer that has pages. (If the
+/// device fails while no page is left, this says `Full` too; the longer file will show the rest.)
 fn cause<D: Disk>(p: &Pager<D>, e: DbError) -> (r: DbError)
     requires
         p.wf(),
     ensures
-        r is Full ==> p.full(),
+        r is Full <==> p.full(),
         !(r is TooBig),
 {
+    if p.is_full() {
+        return DbError::Full;
+    }
     match e {
-        DbError::Full | DbError::TooBig => if p.is_full() {
-            DbError::Full
-        } else {
-            DbError::Read
-        },
+        DbError::Full | DbError::TooBig => DbError::Read,
         e => e,
     }
 }
@@ -356,8 +355,13 @@ impl<D: Disk> TreeKv<D> {
                 ||| final(self).p.full()
                 ||| w.1 is Some && !fits(w.0@, w.1->0@)
             },
-            r matches Err(DbError::Full) ==> final(self).p.full(),
-            r matches Err(DbError::TooBig) ==> w.1 is Some && !fits(w.0@, w.1->0@),
+            r matches Err(e) ==> if e is Full {
+                final(self).p.full()
+            } else if e is TooBig {
+                w.1 is Some && !fits(w.0@, w.1->0@)
+            } else {
+                old(self).p.faulty()
+            },
     {
         let ghost o = *self;
         let r = match &w.1 {

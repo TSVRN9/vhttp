@@ -332,11 +332,15 @@ pub trait Kv: Sized {
         ensures
             final(self).wf(),
             final(self).faulty() == old(self).faulty(),
-            r is Err ==> old(self).faulty() || !old(self).fits(writes_view(ws@)),
-            r matches Err(DbError::Io) ==> old(self).faulty(),
-            // these two are never said of a device that failed
-            r matches Err(DbError::Full) ==> old(self).spare() <= Self::needs(old(self).view(), writes_view(ws@)),
-            (r matches Err(e) && (e is Full || e is TooBig)) ==> !old(self).fits(writes_view(ws@)),
+            // `Full` and `TooBig` are true whatever the device does, and every other error is the device's
+            r matches Err(e) ==> {
+                &&& e is Full ==> old(self).spare() <= Self::needs(old(self).view(), writes_view(ws@))
+                &&& if e is Full || e is TooBig {
+                    !old(self).fits(writes_view(ws@))
+                } else {
+                    old(self).faulty()
+                }
+            },
             atomic(old(self).hist(), final(self).hist(), old(self).synced(), old(self).view()),
             r matches Ok(a) ==> {
                 &&& !final(self).dead()

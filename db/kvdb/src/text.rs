@@ -29,6 +29,13 @@ pub proof fn lemma_means(sql: Seq<u8>, params: Seq<SVal>, db: SDb)
 {
 }
 
+/// A statement that answers with rows changes nothing.
+pub proof fn lemma_rows_only(sql: Seq<u8>, params: Seq<SVal>, db: SDb)
+    ensures
+        means(sql, params, db) matches Ok(w) ==> w.1 is Rows ==> w.0 == db,
+{
+}
+
 /// The most that running the text `sql` on the database `db` costs (`db_query::cost`).
 pub closed spec fn costs(sql: Seq<u8>, params: Seq<SVal>, db: SDb) -> Cost {
     cost_text(sql, params, db)

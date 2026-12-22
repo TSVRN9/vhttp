@@ -52,6 +52,51 @@ pub open spec fn run(db: SDb, s: Script) -> Option<SDb>
     }
 }
 
+/// Some statement of `s` was one that can write, and was not refused: any but a SELECT.
+pub open spec fn did_write(s: Script) -> bool {
+    exists|i: int| 0 <= i < s.len() && can_write(#[trigger] s[i])
+}
+
+pub open spec fn can_write(x: Said) -> bool {
+    x.out matches Ok(o) && !(o is Rows)
+}
+
+pub proof fn lemma_wrote(s: Script, x: Said)
+    ensures
+        did_write(s.push(x)) == (did_write(s) || can_write(x)),
+{
+    let r = s.push(x);
+    if did_write(s) {
+        let i = choose|i: int| 0 <= i < s.len() && can_write(#[trigger] s[i]);
+        assert(can_write(r[i]));
+    }
+    if can_write(x) {
+        assert(can_write(r[s.len() as int]));
+    }
+    if did_write(r) {
+        let i = choose|i: int| 0 <= i < r.len() && can_write(#[trigger] r[i]);
+        assert(i < s.len() ==> can_write(s[i]));
+    }
+}
+
+/// Who only read leaves the database as it was.
+pub proof fn lemma_only_read(db: SDb, s: Script)
+    requires
+        run(db, s) is Some,
+        !did_write(s),
+    ensures
+        run(db, s) == Some(db),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let x = s.last();
+        assert(s.drop_last().push(x) =~= s);
+        lemma_wrote(s.drop_last(), x);
+        lemma_only_read(db, s.drop_last());
+        lemma_rows_only(x.sql, x.params, db);
+    }
+}
+
 /// What the statements that ran have cost, over the life of the database handle: how many there were, and what they asked of the
 /// store below (`db_query::meter`). A count only grows where a statement is run (`stmt::statement`).
 pub ghost struct Toll {

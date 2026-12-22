@@ -259,14 +259,18 @@ pub trait VersionedStore: Sized {
                 durable: final(self).view().durable,
                 ..old(self).view().appended(w@)
             }),
-            r is Err ==> old(self).faulty() || !old(self).fits(writes_view(w.ents@)),
-            r matches Err(DbError::Io) ==> old(self).faulty(),
-            // these two are never said of a device that failed
-            r matches Err(DbError::Full) ==> old(self).spare() <= Self::needs(
-                old(self).view().at(old(self).view().latest() as int),
-                writes_view(w.ents@),
-            ),
-            (r matches Err(e) && (e is Full || e is TooBig)) ==> !old(self).fits(writes_view(w.ents@)),
+            // `Full` and `TooBig` are true whatever the device does, and every other error is the device's
+            r matches Err(e) ==> {
+                &&& e is Full ==> old(self).spare() <= Self::needs(
+                    old(self).view().at(old(self).view().latest() as int),
+                    writes_view(w.ents@),
+                )
+                &&& if e is Full || e is TooBig {
+                    !old(self).fits(writes_view(w.ents@))
+                } else {
+                    old(self).faulty()
+                }
+            },
             r matches Err(e) ==> {
                 ||| e is Io && final(self).view() == (StoreView { dead: true, doubt: Some(w@), ..old(self).view() })
                 ||| !(e is Io) && final(self).view() == old(self).view() && final(self).hist() == old(self).hist()
