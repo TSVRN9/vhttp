@@ -77,6 +77,20 @@ impl ByteQueue {
     {
     }
 
+    /// A queue of no capacity: no allocation and nothing to pay.
+    pub fn empty() -> (r: ByteQueue)
+        ensures
+            r.wf(),
+            r@ == Seq::<u8>::empty(),
+            r.cap() == 0,
+            r.requested() == 0,
+            r.front_clean(),
+    {
+        let r = ByteQueue { buf: Vec::new(), c: 0, pos: 0, n: 0 };
+        assert(r@ =~= Seq::<u8>::empty());
+        r
+    }
+
     /// An empty queue of capacity `c`: `vec![0; 2c]`, one allocation and `2c` zero-filled bytes (cost `2c + 1`, ruling
     /// R8, charged at the caller, which makes it once at the size a proved bound gives).
     pub fn new(c: usize) -> (r: ByteQueue)
@@ -90,6 +104,39 @@ impl ByteQueue {
             r.front_clean(),
     {
         let buf: Vec<u8> = vec![0u8; 2 * c];
+        proof {
+            assert forall|t: int| 0 <= t < 2 * c implies #[trigger] buf@[t] == 0u8 by {
+                assert(cloned(0u8, buf@[t]));
+            }
+        }
+        let r = ByteQueue { buf, c, pos: 0, n: 0 };
+        assert(r@ =~= Seq::<u8>::empty());
+        r
+    }
+
+    /// `new` on the budget: the allocation and its `2c` zero-filled bytes, ticked where they are written (as
+    /// `CapVec::with_slots_b`: a tick beside a call of `new` leaves the fill unpaid in ctmir's `cost_rel_mir`).
+    pub fn with_slots_b(c: usize, Tracked(b): Tracked<&mut Budget>) -> (r: ByteQueue)
+        requires
+            c <= MAX_QUEUE,
+            old(b).n() >= 2 * c + 1,
+        ensures
+            r.wf(),
+            r@ == Seq::<u8>::empty(),
+            r.cap() == c,
+            r.requested() == 2 * c,
+            r.front_clean(),
+            old(b).n() - final(b).n() == 2 * c + 1,
+    {
+        let m = 2 * c;
+        tick(Tracked(b), 1);
+        if m == 0 {
+            let r = ByteQueue { buf: Vec::new(), c, pos: 0, n: 0 };
+            assert(r@ =~= Seq::<u8>::empty());
+            return r;
+        }
+        tick(Tracked(b), m as u64);
+        let buf: Vec<u8> = vec![0u8; m];
         proof {
             assert forall|t: int| 0 <= t < 2 * c implies #[trigger] buf@[t] == 0u8 by {
                 assert(cloned(0u8, buf@[t]));
@@ -320,7 +367,6 @@ impl ByteQueue {
 
     /// The bytes by move (9b5 D4; free): nothing consumed from the front, so they are the buffer's first `len` slots,
     /// and `truncate` cuts the rest (no reallocation, no copy). The `Vec` keeps its capacity, `2·cap`.
-    /// Not `into_vec`: tools/cost_charge.py matches cost fns by name, and `CapVec::into_vec` returns no cost.
     pub fn into_bytes(self) -> (r: (Vec<u8>, Ghost<nat>))
         requires
             self.wf(),

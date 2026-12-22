@@ -236,7 +236,7 @@ impl DeadStreams {
                 }
                 keep = true;
             }
-            e.send = Some(p);
+            byteq::drops::refill(&mut e.send, Some(p));
         }
         let ghost ne = e;
         let ghost b2 = bud.n();
@@ -250,6 +250,7 @@ impl DeadStreams {
         }
         if keep {
             self.entries.em_swap_dead(k, Ghost(n), &mut e, Tracked(bud));
+            e.gone();
             proof {
                 lemma_reap_kept(o, *self, n as int, ne);
             }
@@ -261,11 +262,12 @@ impl DeadStreams {
                 assert(b0 - b1 <= c_swap_d() && b1 - b2 <= c_sfree());
                 assert(c_swap_d() == 11 && c_rm_root() == 341 && c_sfree() == 2 && c_dstep() == 4 * NP_MAX + 5);
             }
-            tick(Tracked(bud), (4 * NP_MAX + 3) as u64);
+            e.free(Tracked(bud));
             proof {
                 assert(bud.n() >= c_rm_root());
             }
-            let _ = self.entries.em_remove_root(Tracked(bud));
+            let blank = self.entries.em_remove_root(Tracked(bud));
+            blank.gone();
             proof {
                 lemma_reap_dropped(o, *self, n as int);
             }

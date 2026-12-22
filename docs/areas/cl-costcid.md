@@ -20,8 +20,9 @@ Two halves, both verified:
 Buffers have no drop glue: they leave through a ticked `free`, `clear`, `pop` or `feed`, or `gone` when empty, and their
 `Drop` calls `budget::unpaid`, which `cost_ctl` refuses. So a free nothing paid is refused too.
 
-Not wired into the gates yet. On 2026-12-22 the check still refused about 55 fns of quic, shell and loader, the drop glue of
-the boxed trees, of `Vec<Path>`, `SmallQ` and the slot table, and `cost_ctl` could not type a `Box`'s fields.
+Wired into `scripts/ct-check.sh` on 2026-12-22 with `tools/ct-driver/cost-rows.txt`: nothing is refused, over the 4,086 bodies
+that `Server::turn`, `part` and `stop` reach. The debt is the rows file's five `open` rows and the statement
+`copy_nonoverlapping`: a copy or fill inside std whose length no tick is checked against (79 fns call one).
 
 ## Decisions
 
@@ -44,12 +45,12 @@ the boxed trees, of `Vec<Path>`, `SmallQ` and the slot table, and `cost_ctl` cou
 2. Done: `byteq::avl::slab`, the AVL tree on reserved cells (its links are indices, its ownership ghost tokens).
 3. Done: the ghost-cost twins deleted; tls, crypto, quictls, h3 and quic's buffers on the paid drop; quic's stream map on the
    slab; the turn's constants two orders lower (costmaster, finding MC-7).
-   Next: the other trees (sent records, frags, ranges, the route table, h3's tables) paid or on the slab.
-4. `ring`'s pages on a reserved pool.
-5. The fns `cost_ctl` still refuses, then its rows file and its gate.
+   Every free paid (costmaster): `byteq::drops`, `CapVec::items`, `only`.
+4. Done: `cost_ctl` refuses nothing; its rows file, its stage in ct-check with a control; `tools/cost_charge.py` deleted.
+5. Next: the copies and fills of a length go through `bulk` fns of byteq that tick it, and the `open` rows go.
+   Then `ring`'s pages and the boxed trees on reserved memory.
 6. The sites the sweep still lists: Q17, Q18, `PendQ::find` and `bytes`, Q11, Q12, Q16, Q19, Q21-Q27, `datagram_len`; the
    ConnApi methods that take a Budget and drop it.
-7. With nothing refused: delete `tools/cost_charge.py`, `scripts/cost-charge.sh` and their TRUSTED.md row.
 
 Not here: the close path is cl-closes', path eviction cl-evictwire's, the datagram decoders' cost and h3's output list
 cl-outsdrop's, `vn_part` and the analyser's rows cl-costtls's. `phase-cl-costsem` is merged here.

@@ -10,8 +10,12 @@ mod crates/byteq/src/lib.rs pub avl ;
 mod crates/byteq/src/lib.rs pub budget ;
 mod crates/byteq/src/lib.rs pub capvec ;
 mod crates/byteq/src/lib.rs pub chunks ;
+mod crates/byteq/src/lib.rs pub list ;
+mod crates/byteq/src/lib.rs pub drops ;
 mod crates/byteq/src/lib.rs pub queue ;
 mod crates/byteq/src/lib.rs pub wipe ;
+attr crates/byteq/src/list.rs # [ cfg ( feature = "test-support" ) ]
+mod crates/byteq/src/list.rs test_support {
 attr crates/byteq/src/queue.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/crypto/src/bignum.rs # [ cfg ( test ) ]
 mod crates/crypto/src/bignum.rs tests {
@@ -162,7 +166,17 @@ mod crates/ctmir/src/lib.rs pub guard ;
 mod crates/ctmir/src/lib.rs pub guard_x ;
 mod crates/ctmir/src/lib.rs pub fmain ;
 mod crates/ctmir/src/lib.rs pub budget_cover ;
+mod crates/ctmir/src/lib.rs pub cost_ctl ;
+mod crates/ctmir/src/lib.rs pub paid_drops ;
 mod crates/ctmir/src/lib.rs pub paid_loops ;
+mod crates/ctmir/src/lib.rs pub swap ;
+mod crates/ctmir/src/lib.rs pub unbox ;
+mod crates/ctmir/src/lib.rs pub boxes ;
+mod crates/ctmir/src/lib.rs pub names ;
+mod crates/ctmir/src/lib.rs pub entry ;
+mod crates/ctmir/src/lib.rs pub fwd ;
+mod crates/ctmir/src/lib.rs pub fwd_x ;
+mod crates/ctmir/src/lib.rs pub fwd_run ;
 macro crates/ctmir/src/schema.rs macro_rules
 mod crates/h3/src/api_spec/mod.rs pub h3_codes ;
 mod crates/h3/src/api_spec/mod.rs pub h3_glue ;
@@ -353,7 +367,7 @@ mod crates/quic/src/conn/mod.rs rx_ev ;
 attr crates/quic/src/conn/mod.rs # [ cfg ( feature = "test-support" ) ]
 mod crates/quic/src/conn/mod.rs test_support ;
 attr crates/quic/src/crypto_stream.rs # [ cfg ( feature = "test-support" ) ]
-attr crates/quic/src/datagram.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+attr crates/quic/src/datagram.rs # [ cfg_attr ( feature = "test-support" , derive ( Clone , Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/datagram.rs struct PlainPacket
 attr crates/quic/src/datagram.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/datagram.rs struct OutPacket
@@ -376,6 +390,8 @@ attr crates/quic/src/header.rs # [ cfg_attr ( feature = "test-support" , derive 
 debug crates/quic/src/header.rs enum LongType
 attr crates/quic/src/header.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/header.rs enum Header
+attr crates/quic/src/inline.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
+debug crates/quic/src/inline.rs struct Cid
 attr crates/quic/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
 mod crates/quic/src/lib.rs pub ack ;
 mod crates/quic/src/lib.rs pub codec_c ;
@@ -394,6 +410,7 @@ mod crates/quic/src/lib.rs pub crypto_count ;
 mod crates/quic/src/lib.rs pub crypto_stream ;
 mod crates/quic/src/lib.rs crx ;
 mod crates/quic/src/lib.rs pub datagram ;
+mod crates/quic/src/lib.rs pub flen ;
 mod crates/quic/src/lib.rs pub flow ;
 mod crates/quic/src/lib.rs pub frags ;
 mod crates/quic/src/lib.rs pub frame ;
@@ -419,6 +436,7 @@ mod crates/quic/src/lib.rs pub handshake ;
 mod crates/quic/src/lib.rs pub header ;
 mod crates/quic/src/lib.rs pub hp ;
 mod crates/quic/src/lib.rs pub idq ;
+mod crates/quic/src/lib.rs pub inline ;
 mod crates/quic/src/lib.rs pub smallq ;
 mod crates/quic/src/lib.rs pub lifecycle ;
 mod crates/quic/src/lib.rs pub mem ;
@@ -569,6 +587,7 @@ attr crates/shell/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature
 mod crates/shell/src/lib.rs pub backlog ;
 mod crates/shell/src/lib.rs pub compose ;
 mod crates/shell/src/lib.rs pub cost ;
+mod crates/shell/src/lib.rs pub entry ;
 mod crates/shell/src/lib.rs pub handler ;
 mod crates/shell/src/lib.rs pub host ;
 mod crates/shell/src/lib.rs pub io ;
@@ -585,6 +604,7 @@ mod crates/shell/src/lib.rs pub units ;
 mod crates/shell/src/lib.rs pub units_g ;
 mod crates/shell/src/lib.rs pub wake ;
 mod crates/shell/src/lib.rs pub wire ;
+mod crates/shell/src/lib.rs pub work ;
 mod crates/shell/src/units.rs pub(..) private {
 mod crates/shell/src/units_g/mod.rs pub needs ;
 mod crates/shell/src/units_g/mod.rs pub qsg_needs ;

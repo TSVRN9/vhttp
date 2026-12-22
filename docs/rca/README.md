@@ -106,4 +106,6 @@ Trust boundary (accepted): the run file is plain text that git alone can produce
 - `2026-12-22-burst-never-reset.md`: nothing called `RecoveryApi::burst_reset`, so the 12,000-byte burst limit bounded a connection's life; the composed steps now state the reset and the gate's liveness is an invariant, and `scripts/exec-callers.sh` lists every exec trait method nothing calls (C9).
 - `2026-12-22-evidence-off-history.md`: four carryover rows were closed on a commit of an unmerged local branch; carryovers.py now requires `commit:` evidence to be an ancestor of HEAD (C3).
 - `2026-12-22-llvm-suffix-digests.md`: ct-binary listed imported anonymous constants under LLVM's `.llvm.<module hash>` suffix, which moves with any line of crypto's source; the `I` lines now hold the constant's content (C13).
+- `2026-12-22-box-two-names.md`: a box rustc copied was two values in the MIR model, so a secret written through one name was missed
+  through the other; a body that writes through a box now copies nothing that may hold one (`sem::names_ok`).
 - `2026-12-22-shellcheck.md`: the gates asked `/bin/sh` for `pipefail`, a `for x in $(cmd)` hid cmd's failure in two gates, and a check passed when it could read no script; one shell (`#!/bin/bash --posix`) and ShellCheck, both in lint-scripts.sh (C4).

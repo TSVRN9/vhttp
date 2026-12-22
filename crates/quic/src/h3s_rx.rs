@@ -338,6 +338,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
             }
             self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
+        } else {
+            proof {
+                lemma_conn_cost_values();
+            }
+            rx.free(Tracked(b));
         }
     }
 

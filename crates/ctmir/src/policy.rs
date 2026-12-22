@@ -46,7 +46,8 @@ pub struct Policy {
     pub translate_crates: Vec<Vec<u8>>,
     pub declassify: Vec<Vec<u8>>,
     pub ghost_unit: Vec<Vec<u8>>,
-    /// `counted <path>`: a fn that takes no Budget and may loop, whose callers tick the steps it makes (`paid_loops`).
+    /// `counted <path>`: a fn that takes no Budget and may loop, whose callers tick the steps it makes (`paid_loops`), or a
+    /// library fn of a fixed number of steps; `counted <path> <library path>`: the first ticks the second's (`paid_drops`).
     pub counted: Vec<Vec<u8>>,
 }
 
@@ -666,6 +667,46 @@ pub fn ents_exec(ms: &Vec<Vec<u8>>) -> (r: (Vec<Vec<Vec<u8>>>, Vec<(usize, usize
     (out, at)
 }
 
+/// The paths of the `kind` lines, in order; `Err` at an empty or a repeated one.
+fn lines_of(es: &Vec<Vec<Vec<u8>>>, at: &Vec<(usize, usize, Vec<u8>)>, kind: &[u8]) -> (r: Result<Vec<Vec<u8>>, Vec<u8>>)
+    requires at@.len() == es@.len(), forall|i: int| 0 <= i < es@.len() ==> (#[trigger] es@[i])@.len() > 0,
+    ensures r matches Ok(v) ==> views(v@) == paths_of(es@.map_values(|e: Vec<Vec<u8>>| views(e@)), kind@),
+{
+    let ghost ev = es@.map_values(|e: Vec<Vec<u8>>| views(e@));
+    let mut v: Vec<Vec<u8>> = Vec::new();
+    let mut k: usize = 0;
+    proof { assert(views(v@) =~= paths_of(ev.subrange(0, 0), kind@)); }
+    while k < es.len()
+        invariant
+            k <= es@.len(), at@.len() == es@.len(), ev == es@.map_values(|e: Vec<Vec<u8>>| views(e@)),
+            forall|i: int| 0 <= i < es@.len() ==> (#[trigger] es@[i])@.len() > 0,
+            views(v@) == paths_of(ev.subrange(0, k as int), kind@),
+        decreases es.len() - k,
+    {
+        let e = &es[k];
+        proof {
+            assert(ev.subrange(0, k + 1).drop_last() =~= ev.subrange(0, k as int));
+            assert(ev.subrange(0, k + 1).last() == views(e@));
+            assert(views(e@)[0] == e@[0]@);
+        }
+        let ghost o = v@;
+        if kind_is(e, kind) {
+            let rest = rest_exec(e);
+            let path = join_exec(&rest, b" ");
+            proof { assert(path@ == path_of(views(e@))); }
+            if rest.len() == 0 { return Err(err_line(at[k].0, at[k].1, b"malformed line", &at[k].2)); }
+            if has_bytes(&v, &path) { return Err(err_line(at[k].0, at[k].1, b"duplicate line", &at[k].2)); }
+            v.push(path);
+            proof { lemma_views_push(o, v@.last()); assert(v@ == o.push(v@.last())); assert(views(v@) =~= views(o) + seq![path_of(views(e@))]); }
+        } else {
+            proof { assert(views(v@) =~= views(o) + Seq::<Seq<u8>>::empty()); }
+        }
+        k += 1;
+    }
+    proof { assert(ev.subrange(0, es@.len() as int) =~= ev); }
+    Ok(v)
+}
+
 /// **The manifest parser**: manifests `ms`, in order, as one `Policy`. `Err` names the manifest
 /// (1-based, in `ms`'s order), the line and what is wrong.
 #[verifier::spinoff_prover]
@@ -674,24 +715,25 @@ pub fn parse_manifests(ms: &Vec<Vec<u8>>) -> (r: Result<Policy, Vec<u8>>)
 {
     let (es, at) = ents_exec(ms);
     let ghost ev = es@.map_values(|e: Vec<Vec<u8>>| views(e@));
+    let roots = lines_of(&es, &at, b"root")?;
+    let cost_roots = lines_of(&es, &at, b"cost-root")?;
+    let counted = lines_of(&es, &at, b"counted")?;
     let mut pol = Policy {
-        roots: Vec::new(), cost_roots: Vec::new(), labels: Vec::new(), internal_crates: Vec::new(),
-        translate_crates: Vec::new(), declassify: Vec::new(), ghost_unit: Vec::new(), counted: Vec::new(),
+        roots, cost_roots, labels: Vec::new(), internal_crates: Vec::new(),
+        translate_crates: Vec::new(), declassify: Vec::new(), ghost_unit: Vec::new(), counted,
     };
     let mut k: usize = 0;
     while k < es.len()
         invariant
-            k <= es@.len(), at@.len() == es@.len(), ev == es@.map_values(|e: Vec<Vec<u8>>| views(e@)),
+            k <= es@.len(), at@.len() == es@.len(), ev == es@.map_values(|e: Vec<Vec<u8>>| views(e@)), pol.roots == roots, pol.cost_roots == cost_roots,
+            pol.counted == counted,
             forall|i: int| 0 <= i < es@.len() ==> (#[trigger] es@[i])@.len() > 0,
             ({ let p = ev.subrange(0, k as int);
-               &&& views(pol.roots@) == paths_of(p, b"root"@)
-               &&& views(pol.cost_roots@) == paths_of(p, b"cost-root"@)
                &&& pol.labels@.map_values(|l: (Vec<u8>, Vec<Vec<u8>>, Vec<Vec<u8>>)| label_view(l)) == labels_of(p)
                &&& views(pol.internal_crates@) == paths_of(p, b"internal-crate"@)
                &&& views(pol.translate_crates@) == paths_of(p, b"translate-crate"@)
                &&& views(pol.declassify@) == paths_of(p, b"declassify"@)
                &&& views(pol.ghost_unit@) == paths_of(p, b"ghost"@)
-               &&& views(pol.counted@) == paths_of(p, b"counted"@)
                &&& forall|q: int| 0 <= q < pol.ghost_unit@.len() ==> ghost_shape(#[trigger] pol.ghost_unit@[q]@)
                &&& forall|q: int| 0 <= q < pol.declassify@.len() ==> declassify_shape(#[trigger] pol.declassify@[q]@)
                &&& forall|q: int| 0 <= q < k && (#[trigger] ev[q])[0] == b"label"@ ==> label_spec(ev[q].drop_first()) is Some }),
@@ -719,19 +761,7 @@ pub fn parse_manifests(ms: &Vec<Vec<u8>>) -> (r: Result<Policy, Vec<u8>>)
         let rest = rest_exec(e);
         let path = join_exec(&rest, b" ");
         proof { assert(path@ == path_of(views(e@))); }
-        if kr {
-            if rest.len() == 0 { return Err(err_line(mi, n, b"malformed root line", line)); }
-            if has_bytes(&pol.roots, &path) { return Err(err_line(mi, n, b"duplicate root", line)); }
-            let ghost o = pol.roots@;
-            pol.roots.push(path);
-            proof { lemma_views_push(o, pol.roots@.last()); assert(pol.roots@ == o.push(pol.roots@.last())); }
-        } else if kc {
-            if rest.len() == 0 { return Err(err_line(mi, n, b"malformed cost-root line", line)); }
-            if has_bytes(&pol.cost_roots, &path) { return Err(err_line(mi, n, b"duplicate cost-root", line)); }
-            let ghost o = pol.cost_roots@;
-            pol.cost_roots.push(path);
-            proof { lemma_views_push(o, pol.cost_roots@.last()); assert(pol.cost_roots@ == o.push(pol.cost_roots@.last())); }
-        } else if kl {
+        if kl {
             let l = match label_exec(&rest) { Some(l) => l, None => return Err(err_line(mi, n, b"malformed label line", line)) };
             proof { assert(views(rest@) == ev[k as int].drop_first()); }
             let mut i: usize = 0;
@@ -773,12 +803,8 @@ pub fn parse_manifests(ms: &Vec<Vec<u8>>) -> (r: Result<Policy, Vec<u8>>)
             let ghost o = pol.ghost_unit@;
             pol.ghost_unit.push(path);
             proof { lemma_views_push(o, pol.ghost_unit@.last()); assert(pol.ghost_unit@ == o.push(pol.ghost_unit@.last())); }
-        } else if kn {
-            if rest.len() == 0 { return Err(err_line(mi, n, b"malformed counted line", line)); }
-            if has_bytes(&pol.counted, &path) { return Err(err_line(mi, n, b"duplicate counted path", line)); }
-            let ghost o = pol.counted@;
-            pol.counted.push(path);
-            proof { lemma_views_push(o, pol.counted@.last()); assert(pol.counted@ == o.push(pol.counted@.last())); }
+        } else if kr || kc || kn {
+            // read by `lines_of`
         } else if kind_is(e, b"intr") {
             return Err(err_line(mi, n, b"intr lines are obsolete (the std model is ctmir::sem's): use declassify and ghost lines", line));
         } else {

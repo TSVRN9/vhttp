@@ -9,7 +9,8 @@ pub enum BinOp { Add, Sub, Mul, Div, Rem, BitXor, BitAnd, BitOr, Shl, Shr, Eq, N
 pub enum UnOp { Not, Neg }
 pub enum Proj { Deref, Field(usize), Index(usize /* local */), ConstIndex(u64), Downcast(usize) }
 pub struct Place { pub local: usize, pub proj: Vec<Proj> }
-pub enum ConstVal { Int(u128), Unit, Arr(Vec<ConstVal>), Shr(Box<ConstVal>) }   // promoteds, const arrays
+/// Promoteds, const arrays, and const tuples with what they hold (`Adt`'s first field is the variant).
+pub enum ConstVal { Int(u128), Unit, Arr(Vec<ConstVal>), Shr(Box<ConstVal>), Tup(Vec<ConstVal>), Adt(usize, Vec<ConstVal>) }
 pub enum Operand { Copy(Place), Const(IntTy, u128), Lit(ConstVal) }
 pub enum AggKind { Tuple, Array, Adt(usize /* variant */) }
 pub enum Rvalue {
@@ -20,7 +21,7 @@ pub enum Rvalue {
 pub enum Stmt { Assign(Place, Rvalue), SetDiscr(Place, usize) }
 pub enum Intrinsic {   // closed by 8a Task 2 Step 0 (callee census); adding one is a SPEC-CHANGE
     Declassify, GhostUnit, VecNew, VecWithCapacity, VecFromElem, VecTruncate, VecPush, VecExtendFromSlice, VecAsSlice,
-    ArrayAsSlice, VecLen, VecSet, VecIndex, SliceSubrange, SliceToVec, Wrapping(BinOp, IntTy),
+    ArrayAsSlice, VecLen, VecSet, VecIndex, SliceSubrange, SliceToVec, Wrapping(BinOp, IntTy), BoxNew, BoxDrop,
 }
 pub enum Callee { Fn(usize), Intr(Intrinsic) }
 pub enum Term {

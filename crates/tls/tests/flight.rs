@@ -1,16 +1,17 @@
 mod common;
 
-use byteq::capvec::CapVec;
 use common::*;
 use crypto::p256::p256_public_key;
 use crypto::sha256::sha256;
 use ring::signature::{
     RsaPublicKeyComponents, UnparsedPublicKey, ECDSA_P256_SHA256_ASN1, RSA_PSS_2048_8192_SHA256,
 };
+use byteq::capvec::CapVec;
 use tls::client_hello::*;
+use tls::codes::{HT_FINISHED, HT_MESSAGE_HASH};
 use tls::config::*;
 use tls::flight::*;
-use tls::flight_s::build_flight_s_b;
+use tls::flight_s::*;
 use tls::schedule::*;
 use tls::server_msgs::*;
 use tls::transcript::Sha256Stream;
@@ -38,7 +39,8 @@ fn ch2() -> ClientHello {
 
 /// message_hash(R5_CH1) || R5_HRR || R5_CH2, the raw RFC 8448 §5 bytes.
 fn t0() -> Vec<u8> {
-    [message_hash(R5_CH1, Tracked::assume_new()).as_slice(), R5_HRR, R5_CH2].concat()
+    let mh = ser_36_b(HT_MESSAGE_HASH, &h(&[R5_CH1]), Tracked::assume_new());
+    [mh.as_slice(), R5_HRR, R5_CH2].concat()
 }
 
 fn rand() -> [u8; 96] {
@@ -46,13 +48,12 @@ fn rand() -> [u8; 96] {
     [&R5_SH[6..38], &d[..], &[0x33u8; 32][..]].concat().try_into().unwrap()
 }
 
+/// `build_flight_s_b` as `ServerHandshake` calls it, on a transcript stream holding `t0()`; a refused flight adds no event.
 fn run(cfg: &ServerConfig, ch: &ClientHello, scheme: u16, rand: &[u8; 96]) -> Flight {
+    let peer = &ch.key_shares.as_ref().unwrap()[0].key_exchange;
     let mut hash = Sha256Stream::new();
     hash.absorb_b(&t0(), Tracked::assume_new());
     let mut evs = CapVec::new(5);
-    let share = &ch.key_shares.as_ref().unwrap()[0].key_exchange;
-    // the parser hands a share that is not 65 bytes on as the empty string (`peer_ok`)
-    let peer: &[u8] = if share.len() == 65 { share } else { &[] };
     let r = build_flight_s_b(
         cfg,
         &[1, 0],
@@ -67,9 +68,8 @@ fn run(cfg: &ServerConfig, ch: &ClientHello, scheme: u16, rand: &[u8; 96]) -> Fl
         &mut evs,
         Tracked::assume_new(),
     );
-    let mut v: Vec<TlsEvent> = std::iter::from_fn(|| evs.pop()).collect();
-    v.reverse();
-    r.map(|vd| (v, vd))
+    assert_eq!(evs.len(), if r.is_ok() { 5 } else { 0 });
+    r.map(|vd| ((0..5).map(|i| evs.replace(i, TlsEvent::Complete)).collect(), vd))
 }
 
 fn send_data(e: &TlsEvent, want: Level) -> Vec<u8> {
@@ -89,8 +89,7 @@ fn check_flight(evs: &[TlsEvent], vd: &[u8; 32], cert: &[u8]) -> (Vec<u8>, Vec<u
     let s_hs = s32("3403e781e2af7b6508da28574f6e95a1abf162de83a97927c37672a4a0cef8a1");
     assert_eq!(evs[2], TlsEvent::Secrets { level: Level::Handshake, client: c_hs, server: s_hs });
     let data = send_data(&evs[3], Level::Handshake);
-    let mut ee = Vec::new();
-    serialize_encrypted_extensions(&[1, 0], &mut ee);
+    let ee = ser_ee_b(&[1, 0], Tracked::assume_new()).into_vec();
     let mut ct = Vec::new();
     serialize_certificate(&vec![cert.to_vec()], &mut ct);
     let n = ee.len() + ct.len();
@@ -100,9 +99,8 @@ fn check_flight(evs: &[TlsEvent], vd: &[u8; 32], cert: &[u8]) -> (Vec<u8>, Vec<u
     let fin = &data[data.len() - 36..];
     let t0 = t0();
     let th_cv = h(&[&t0, R5_SH, &ee, &ct, &cv]);
-    let mut want_fin = Vec::new();
-    serialize_finished(&verify_data(&s_hs, &th_cv, Tracked::assume_new()), &mut want_fin);
-    assert_eq!(fin, &want_fin[..]);
+    let want_fin = ser_36_b(HT_FINISHED, &verify_data(&s_hs, &th_cv, Tracked::assume_new()), Tracked::assume_new());
+    assert_eq!(fin, want_fin.as_slice());
     let th4 = h(&[&t0, R5_SH, &data]);
     let hs = s32("ce022e5e6e81e50736d773f2d3adfce8220d049bf510f0dbfac927ef4243b148");
     let (c_ap, s_ap) = app_secrets(&master_secret(&hs, Tracked::assume_new()), &th4, Tracked::assume_new());

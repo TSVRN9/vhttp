@@ -4,6 +4,7 @@
 use super::*;
 use crate::api_spec::h3_view::SpecH3;
 use byteq::budget::{tick, Budget};
+use byteq::drops::refill;
 
 verus! {
 
@@ -101,7 +102,7 @@ impl H3Conn {
         let t = self.reqs.take();
         let (lo, got, hi) = req_take_w_b(t, id, Tracked(bud));
         let j = tbl_join_b(lo, hi, Ghost(id), Ghost(0), Ghost(h), Tracked(bud));
-        self.reqs = j;
+        refill(&mut self.reqs, j);
         self.rstate = Ghost(self.rstate@.remove(id));
         proof {
             lemma_req_del(m0, c0.rhist@, c0.rhist@, c0.rstate@, id);
@@ -155,7 +156,7 @@ impl H3Conn {
         let t = self.unis.take();
         let (lo, got, hi) = uni_take_w_b(t, id, Tracked(bud));
         let j = tbl_join_b(lo, hi, Ghost(id), Ghost(2), Ghost(h), Tracked(bud));
-        self.unis = j;
+        refill(&mut self.unis, j);
         self.uset = Ghost(self.uset@.remove(id));
         proof {
             assert(self.uset@.subset_of(c0.uset@));
@@ -212,8 +213,11 @@ impl H3Conn {
         proof {
             lemma_load_ok(self);
         }
-        // Both trees are empty (`lemma_load_ok`), so dropping the struct frees nothing past it.
+        // Both trees are empty (`lemma_load_ok`), so nothing is freed past the struct.
         tick(Tracked(bud), 1);
+        let H3Conn { reqs, unis, .. } = self;
+        byteq::drops::spent(reqs);
+        byteq::drops::spent(unis);
     }
 }
 

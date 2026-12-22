@@ -343,6 +343,10 @@ impl KeyPhase {
                 kp_pn(pkt@, o as nat, self.v().cur.rx.hp, largest),
             ),
             open_view(r.0) == rfc_open(pkt@, PacketKind::OneRtt, o as nat, sel_keys(self.v(), r.1), largest),
+            r.0 is Some ==> match (r.0->0).1 {
+                Err(c) => allowed_open_err(pkt@, PacketKind::OneRtt, o as nat, sel_keys(self.v(), r.1), largest, c),
+                Ok(_) => true,
+            },
             // the rest frees the frames (`free_opened`)
             old(b).n() - final(b).n() + crate::protect::opened_frames(r.0) + 1 <= c_open_pkt(pkt.len() as nat),
     {

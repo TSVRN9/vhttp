@@ -13,6 +13,7 @@ use byteq::budget::{tick, Budget};
 use crate::cid_evict::EvictedCids;
 use crate::codes::*;
 use crate::frame::*;
+use crate::inline::Cid;
 use crate::smallq::SmallQ;
 
 verus! {
@@ -203,15 +204,6 @@ pub struct LocalCids {
 }
 
 impl LocalCids {
-    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
-    pub closed spec fn drop_work(&self) -> nat {
-        let LocalCids { active: _active, ever: _ever, next_seq: _, max_sent: _, pending } = *self;
-        // `active`: `Copy` elements.
-        1
-        // `ever`: `Copy` elements.
-        + 1
-        + pending.drop_work()
-    }
 
     /// T7: the heap bytes held, a term per buffer (no `..`): the two lists, and the ring at its capacity.
     pub closed spec fn heap_bytes(&self) -> nat {
@@ -228,14 +220,6 @@ impl LocalCids {
     {
     }
 
-    pub proof fn lemma_drop_work(&self)
-        requires
-            self.wf(),
-        ensures
-            self.drop_work() == ISSUE_CAP_LIFETIME + 4,
-    {
-        self.pending.lemma_drop_work();
-    }
 
     pub closed spec fn wf(&self) -> bool {
         &&& self.ever@.len() <= ISSUE_CAP_LIFETIME
@@ -1026,13 +1010,7 @@ proof fn lemma_distinct_below(s: Seq<u64>, n: u64, a: Seq<LocalEntry>)
 
 /// One of the peer's active CIDs: (sequence number, CID, stateless reset token, used by us).
 /// Seq 0 (the peer's handshake Source Connection ID) has no token.
-pub type PeerEntry = (u64, Vec<u8>, Option<[u8; 16]>, bool);
-
-/// What dropping an entry frees past its slot: the CID's buffer.
-pub open spec fn peer_entry_drop(e: PeerEntry) -> nat {
-    let (_seq, _cid, _token, _used) = e;
-    1
-}
+pub type PeerEntry = (u64, Cid, Option<[u8; 16]>, bool);
 
 pub open spec fn tok_is(o: Option<[u8; 16]>, t: Seq<u8>) -> bool {
     o matches Some(x) && x@ == t
@@ -1277,40 +1255,6 @@ pub proof fn lemma_allowed_new_cid_err_rejects(s: PeerCids, seq: u64, rpt: u64, 
 }
 
 impl PeerCids {
-    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
-    pub closed spec fn drop_work(&self) -> nat {
-        let PeerCids {
-            zero_len: _,
-            active,
-            current: _,
-            largest_rpt: _,
-            retire_pending,
-            retire_unacked: _retire_unacked,
-            received: _,
-            acked: _,
-            ev,
-        } = *self;
-        active.drop_work() + crate::mem::sum_of(active@, |e: PeerEntry| peer_entry_drop(e))
-        + retire_pending.drop_work() + ev.drop_work()
-        // `retire_unacked`: `Copy` elements.
-        + 1
-    }
-
-    pub proof fn lemma_drop_work(&self)
-        requires
-            self.wf(),
-        ensures
-            self.drop_work() <= 4 * PEER_CID_CAP + 4 + crate::cid_evict::EVICT_RETIRE_CAP + 4,
-    {
-        reveal(rings_of);
-        self.lemma_wf();
-        self.active.lemma_drop_work();
-        self.retire_pending.lemma_drop_work();
-        assert(self.ev.wf()) by { reveal(ev_ok); }
-        self.ev.lemma_drop_work();
-        crate::mem::lemma_sum_of_le(self.active@, |e: PeerEntry| peer_entry_drop(e), 1);
-    }
-
     /// The two rings are well formed, at their fixed capacities.
     closed spec fn rings_ok(&self) -> bool {
         rings_of(self.active, self.retire_pending)
@@ -1551,7 +1495,7 @@ impl PeerCids {
     {
         proof { reveal(rings_of); reveal(ev_ok); }
         let mut active: SmallQ<PeerEntry> = SmallQ::new(PEER_CID_CAP as usize, Tracked(b));
-        active.push((0u64, slice_to_vec(scid0), None, true));
+        active.push((0u64, Cid::of(scid0), None, true));
         let r = PeerCids {
             zero_len: scid0.len() == 0,
             active,
@@ -1745,7 +1689,7 @@ impl PeerCids {
             proof { reveal(rings_of); }
             pos = pos + 1;
         }
-        let x: PeerEntry = (seq, slice_to_vec(cid), Some(token), false);
+        let x: PeerEntry = (seq, Cid::of(cid), Some(token), false);
         let ghost xv = x;
         self.active.insert(pos, x, Tracked(bud));
         self.received = Ghost(self.received@.insert(seq, (cid@, Some(token))));
@@ -1835,7 +1779,7 @@ impl PeerCids {
             if self.active.get(i).0 == self.current {
                 if !self.active.get(i).3 {
                     // `wf_parts` alone does not say `current` is used; mark it.
-                    let e = self.active.replace(i, (0u64, Vec::new(), None, false));
+                    let e = *self.active.get(i);
                     self.active.set(i, (e.0, e.1, e.2, true));
                     proof {
                         let e1 = self.active@;
@@ -1861,7 +1805,7 @@ impl PeerCids {
             i = i + 1;
         }
         tick(Tracked(bud), 1);
-        let e = self.active.replace(0, (0u64, Vec::new(), None, false));
+        let e = *self.active.get(0);
         let s = e.0;
         self.active.set(0, (e.0, e.1, e.2, true));
         self.current = s;
@@ -3129,7 +3073,7 @@ impl PeerCids {
             tick(Tracked(bud), 1);
             proof { reveal(rings_of); }
             if !self.active.get(i).3 {
-                let e = self.active.replace(i, (0u64, Vec::new(), None, false));
+                let e = *self.active.get(i);
                 let c = slice_to_vec(e.1.as_slice());
                 self.active.set(i, (e.0, e.1, e.2, true));
                 proof {
@@ -3730,9 +3674,9 @@ pub fn sat_peer_cids(cid: &[u8; 1], Tracked(b): Tracked<&mut Budget>) -> (r: Pee
     let c0 = [0u8; 1];
     let c2 = [2u8; 1];
     let mut active: SmallQ<PeerEntry> = SmallQ::new(PEER_CID_CAP as usize, Tracked(b));
-    active.push((0u64, slice_to_vec(c0.as_slice()), None, true));
-    active.push((1u64, slice_to_vec(cid.as_slice()), Some([1u8; 16]), true));
-    active.push((2u64, slice_to_vec(c2.as_slice()), Some([2u8; 16]), false));
+    active.push((0u64, Cid::of(c0.as_slice()), None, true));
+    active.push((1u64, Cid::of(cid.as_slice()), Some([1u8; 16]), true));
+    active.push((2u64, Cid::of(c2.as_slice()), Some([2u8; 16]), false));
     let ghost e = active@;
     let r = PeerCids {
         zero_len: false,
@@ -4229,13 +4173,6 @@ pub(crate) fn eq_bytes(a: &[u8], b: &[u8]) -> (r: bool)
         }
     }
     r
-}
-
-pub(crate) proof fn lemma_or_xor(acc: u8, x: u8, y: u8)
-    ensures
-        ((acc | (x ^ y)) == 0) <==> (acc == 0 && x == y),
-{
-    assert(((acc | (x ^ y)) == 0) <==> (acc == 0 && x == y)) by (bit_vector);
 }
 
 /// RFC 9000 §10.3.1: whether `tail` is one of the live tokens: entry `i` is `toks[16i..16i + 16]`, live

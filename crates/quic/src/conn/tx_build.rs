@@ -1168,11 +1168,11 @@ impl Connection {
                 && budget == old(self).left_for_ack() && old(self).stream_fits() ==> final(self).owed_clear(),
             final(self).phase_spec() is Open && final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).tx_kept(*old(self)),
             final(self).phase_spec() is Open ==> final(d)@.packets.len() >= old(d)@.packets.len(),
+            out_datagram_len(final(d)@) <= budget,
             final(self).phase_spec() is Open ==> {
                 &&& final(self).built_ok(o, final(d)@.packets)
                 &&& final(d)@.packets.len() <= old(d)@.packets.len() + 1
                 &&& out_datagram_sized(final(d)@)
-                &&& out_datagram_len(final(d)@) <= budget
                 &&& *final(pad) == has_eliciting_initial(final(d)@.packets)
                 &&& *final(pad) ==> can_pad
                 &&& init_first(final(d)@.packets)
@@ -1471,11 +1471,11 @@ impl Connection {
                 && budget == old(self).left_for_ack() && old(self).stream_fits() ==> final(self).owed_clear(),
             final(self).phase_spec() is Open && final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).tx_kept(*old(self)),
             final(self).phase_spec() is Open ==> final(d)@.packets.len() >= old(d)@.packets.len(),
+            out_datagram_len(final(d)@) <= budget,
             final(self).phase_spec() is Open ==> {
                 &&& final(self).built_ok(o, final(d)@.packets)
                 &&& final(d)@.packets.len() <= old(d)@.packets.len() + 1
                 &&& out_datagram_sized(final(d)@)
-                &&& out_datagram_len(final(d)@) <= budget
                 &&& *final(pad) == has_eliciting_initial(final(d)@.packets)
                 &&& *final(pad) ==> can_pad
                 &&& init_first(final(d)@.packets)
@@ -1562,10 +1562,10 @@ impl Connection {
             !(final(self).phase_spec() is Open) ==> final(self).polled@.len() == 0,
             final(d)@.path == old(d)@.path,
             final(self).tx_timers(*old(self), now),
+            out_datagram_len(final(d)@) <= budget,
             final(self).phase_spec() is Open ==> {
                 &&& final(self).built_ok(o, final(d)@.packets)
                 &&& out_datagram_sized(final(d)@)
-                &&& out_datagram_len(final(d)@) <= budget
                 &&& *final(pad) == has_eliciting_initial(final(d)@.packets)
                 &&& *final(pad) ==> can_pad
                 &&& init_first(final(d)@.packets)
@@ -1676,6 +1676,110 @@ impl Connection {
         }
     }
 
+    /// `data_datagram_b` once the packets of `d` are built, on `s00`: padded, recorded and logged.
+    #[verifier::spinoff_prover]
+    fn send_built(&mut self, q: PathId, d: &mut OutDatagram, budget: usize, pad: bool, now: u64, Ghost(o): Ghost<Connection>, Ghost(s00): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            now == s00.now,
+            o.wf(),
+            s00.wf(),
+            s00.settled(),
+            s00.phase_spec() is Open,
+            s00.tx_kept(o),
+            Connection::tx_frame(s00, *old(self)),
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).unrec(old(d)@.packets),
+            0 < old(d)@.packets.len() <= 3,
+            old(self).rs_view() == s00.rs_view(),
+            old(self).paths == s00.paths,
+            old(self).out_log() == s00.out_log(),
+            old(self).tx_timers(s00, now),
+            Connection::streams_tx(s00, *old(self)),
+            old(self).built_ok(o, old(d)@.packets),
+            out_datagram_sized(old(d)@),
+            out_datagram_len(old(d)@) <= budget,
+            budget <= MAX_DATAGRAM,
+            budget == s00.left_for_ack(),
+            old(d)@.path == q,
+            q == s00.paths.active_spec(),
+            !s00.paths.path(q).mtu_failed,
+            pad == has_eliciting_initial(old(d)@.packets),
+            pad ==> budget >= MIN_INITIAL_DATAGRAM,
+            init_first(old(d)@.packets),
+            n_elic(old(d)@.packets) == 0 ==> old(self).acks_due() < s00.acks_due(),
+            polled_placed(old(self).polled@, old(d)@),
+            old(bud).n() >= 3 * c_tx_com() + 2 * c_tx_dlen(),
+        ensures
+            Connection::tx_frame(s00, *final(self)),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == s00.out_log().push(final(d)@),
+            transmit_ok(o, *final(self), final(d)@),
+            polled_placed(final(self).polled(), final(d)@),
+            initial_padded(final(d)@),
+            same_dcid(final(d)@),
+            !o.mtu_failed_at(final(d)@.path),
+            final(self).path_rules(o, final(d)@),
+            Connection::flight_counted(s00, *final(self), final(d)@.packets),
+            final(self).poll_left() < s00.poll_left(),
+            final(self).tx_timers(s00, now),
+            old(bud).n() - final(bud).n() <= 3 * c_tx_com() + 2 * c_tx_dlen(),
+            Connection::streams_tx(s00, *final(self)),
+    {
+        proof { reveal(parts::wf_parts); }
+        let ghost b0 = *self;
+        proof {
+            self.paths.lemma_wf();
+            Connection::lemma_tx_levels(s00, b0);
+        }
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-14.1
+        //# Similarly, a server MUST expand the payload of all UDP
+        //# datagrams carrying ack-eliciting Initial packets to at least the
+        //# smallest allowed maximum datagram size of 1200 bytes.
+        //
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-14.1
+        //= type=exception
+        //= reason=client-only
+        //# A client MUST expand the payload of all UDP datagrams carrying
+        //# Initial packets to at least the smallest allowed maximum datagram
+        //# size of 1200 bytes by adding PADDING frames to the Initial packet or
+        //# by coalescing the Initial packet; see Section 12.2.
+        if pad {
+            self.pad_built(d, Ghost(o), Tracked(bud));
+        }
+        self.record_built_b(d, now, Tracked(bud));
+        proof {
+            self.lemma_built_recorded(b0, o, d@.packets, now);
+            self.lemma_built_fresh(o, d@.packets);
+            assert(self.paths == o.paths);
+            Connection::lemma_tx_frame_trans(s00, b0, *self);
+            Connection::lemma_stx_trans(s00, b0, *self);
+            self.lemma_tx_trans(b0, s00, now);
+        }
+        let ghost c = *self;
+        proof {
+            self.lemma_built_no_response(o, d@);
+            self.lemma_built_crypto(o, d@);
+            self.lemma_built_held(o, d@);
+        }
+        self.commit_datagram(q, d, Tracked(bud));
+        proof {
+            Connection::lemma_tx_frame_trans(s00, c, *self);
+            Connection::lemma_stx_cut(c, *self);
+            Connection::lemma_stx_trans(s00, c, *self);
+            self.lemma_only_logged(c);
+            Connection::lemma_tx_levels(c, *self);
+            Connection::lemma_tx_levels(s00, *self);
+            self.lemma_built_sent(c, o, d@);
+            Connection::lemma_left_kept(s00, b0);
+            Connection::lemma_left_kept(b0, c);
+            Connection::lemma_left_kept(c, *self);
+            assert(self.tx_timers(c, now));
+            self.lemma_tx_trans(c, s00, now);
+        }
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn data_datagram_b(&mut self, now: u64, Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
@@ -1687,7 +1791,7 @@ impl Connection {
             old(self).polled@.len() == 0,
             old(self).tx_kept(o),
             forall|k: PacketKind| #[trigger] old(self).live(k) ==> old(self).sent(k).next_pn_spec() < pn_end(k),
-            old(bud).n() >= c_tx_pkts() + 2 * c_tx_dlen(),
+            old(bud).n() >= c_tx_pkts() + 3 * c_tx_dlen(),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
@@ -1714,7 +1818,7 @@ impl Connection {
             r is None && !old(self).room_short() ==> final(self).probes_out(),
             // ruling POLLC-R1: every owed stream frame that fits went out.
             r is None ==> final(self).streams_out(),
-            old(bud).n() - final(bud).n() <= c_tx_pkts() + 2 * c_tx_dlen(),
+            old(bud).n() - final(bud).n() <= c_tx_pkts() + 3 * c_tx_dlen(),
             Connection::streams_tx(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
@@ -1776,6 +1880,7 @@ impl Connection {
                 Connection::lemma_stx_trans(*old(self), b0, *self);
                 self.lemma_tx_trans(b0, s00, now);
             }
+            d.free(Tracked(bud));
             return None;
         }
         if d.packets.len() == 0 {
@@ -1790,53 +1895,11 @@ impl Connection {
                 }
                 self.lemma_stream_fits_kept(s00);
             }
+            let OutDatagram { packets, .. } = d;
+            packets.gone();
             return None;
         }
-        //= https://www.rfc-editor.org/rfc/rfc9000#section-14.1
-        //# Similarly, a server MUST expand the payload of all UDP
-        //# datagrams carrying ack-eliciting Initial packets to at least the
-        //# smallest allowed maximum datagram size of 1200 bytes.
-        //
-        //= https://www.rfc-editor.org/rfc/rfc9000#section-14.1
-        //= type=exception
-        //= reason=client-only
-        //# A client MUST expand the payload of all UDP datagrams carrying
-        //# Initial packets to at least the smallest allowed maximum datagram
-        //# size of 1200 bytes by adding PADDING frames to the Initial packet or
-        //# by coalescing the Initial packet; see Section 12.2.
-        if pad {
-            self.pad_built(&mut d, Ghost(o), Tracked(bud));
-        }
-        self.record_built_b(&d, now, Tracked(bud));
-        proof {
-            self.lemma_built_recorded(b0, o, d@.packets, now);
-            self.lemma_built_fresh(o, d@.packets);
-            assert(self.paths == o.paths);
-            Connection::lemma_tx_frame_trans(s00, b0, *self);
-            Connection::lemma_stx_trans(*old(self), b0, *self);
-            self.lemma_tx_trans(b0, s00, now);
-        }
-        let ghost c = *self;
-        proof {
-            self.lemma_built_no_response(o, d@);
-            self.lemma_built_crypto(o, d@);
-            self.lemma_built_held(o, d@);
-        }
-        self.commit_datagram(q, &d, Tracked(bud));
-        proof {
-            Connection::lemma_tx_frame_trans(s00, c, *self);
-            Connection::lemma_stx_cut(c, *self);
-            Connection::lemma_stx_trans(*old(self), c, *self);
-            self.lemma_only_logged(c);
-            Connection::lemma_tx_levels(c, *self);
-            Connection::lemma_tx_levels(s00, *self);
-            self.lemma_built_sent(c, o, d@);
-            Connection::lemma_left_kept(s00, b0);
-            Connection::lemma_left_kept(b0, c);
-            Connection::lemma_left_kept(c, *self);
-            assert(self.tx_timers(c, now));
-            self.lemma_tx_trans(c, s00, now);
-        }
+        self.send_built(q, &mut d, budget, pad, now, Ghost(o), Ghost(s00), Tracked(bud));
         Some(d)
     }
 

@@ -5,10 +5,11 @@ use common::*;
 use crypto::p256::p256_ecdh;
 use crypto::sha256::sha256;
 use tls::config::*;
+use tls::codes::{HT_FINISHED, HT_MESSAGE_HASH};
 use tls::flight::*;
+use tls::flight_s::ser_36_b;
 use tls::schedule::*;
 use tls::server::*;
-use tls::server_msgs::*;
 
 type Exts = Vec<(u16, Vec<u8>)>;
 
@@ -88,9 +89,7 @@ fn fin_for(evs: &[TlsEvent], t0: &[u8]) -> Vec<u8> {
         other => panic!("not Secrets(Handshake): {other:?}"),
     };
     let th = sha256(&[t0, &send(&evs[1]), &send(&evs[3])].concat(), Tracked::assume_new());
-    let mut m = Vec::new();
-    serialize_finished(&verify_data(&client, &th, Tracked::assume_new()), &mut m);
-    m
+    ser_36_b(HT_FINISHED, &verify_data(&client, &th, Tracked::assume_new()), Tracked::assume_new()).into_vec()
 }
 
 /// A handshake after `direct_ch`'s flight, with the client Finished to send.
@@ -162,7 +161,8 @@ fn hrr_then_ch2() {
     let (r, ev) = feed(&mut hs, Level::Initial, &ch2);
     assert_eq!(r, Ok(()));
     check_flight(&ev);
-    let t0 = [message_hash(&hrr_ch(), Tracked::assume_new()).as_slice(), &hex(HRR), &ch2].concat();
+    let mh = ser_36_b(HT_MESSAGE_HASH, &sha256(&hrr_ch(), Tracked::assume_new()), Tracked::assume_new());
+    let t0 = [mh.as_slice(), &hex(HRR), &ch2].concat();
     let z = p256_ecdh(&R[32..64], P256_SHARE, Tracked::assume_new()).0.unwrap();
     let want = handshake_secrets(&z, &sha256(&[&t0[..], &send(&ev[1])].concat(), Tracked::assume_new()), Tracked::assume_new());
     assert_eq!(

@@ -202,6 +202,41 @@ shipped() {
         cargo --config "$root/.cargo/shipped.toml" "$@"
 }
 
+# ct_front <driver dir> <target dir> <out>: builds tools/ct-front once, under the dumper, so that <out>/ct-front (a copy: a later
+# plain build of it reuses the target dir) is the binary whose MIR is <out>/mir-ct_front-bin.json. <out> is emptied first. The
+# crate keeps its inline calls (-Zinline-mir=no), as every dumped crate does, and is cleaned first: CT_* are no cargo inputs.
+ct_front() {
+    [ $# -eq 3 ] || fail "ct_front: usage: ct_front DRIVER_DIR TARGET_DIR OUT"
+    cf_m=${root:?}/tools/ct-front/Cargo.toml
+    cf_path=$(PATH=$1:$PATH command -v ct-driver) || fail "ct_front: no ct-driver in $1"
+    [ "$cf_path" = "$1/ct-driver" ] || fail "ct_front: ct-driver resolves to $cf_path, not $1/ct-driver"
+    rm -rf "${3:?}"
+    cargo clean --release -q -p ct-front --manifest-path "$cf_m" --target-dir "$2" || fail "ct_front: cargo clean failed"
+    PATH=$1:$PATH RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER=ct-driver CT_CRATES=ct_front CT_OUT=$3 \
+        cargo rustc --release --locked -q --manifest-path "$cf_m" --target-dir "$2" -- -Zinline-mir=no || fail "ct-front build failed"
+    [ -f "$3/mir-ct_front-bin.json" ] || fail "ct_front: no $3/mir-ct_front-bin.json"
+    cp "$2/release/ct-front" "$3/ct-front"
+}
+
+# forward_stage <ct-front> <reviewed file> <report> <dump>..: what the bodies of the adapters' <dump>s do is what the reviewed file
+# says (ct-front fwd=, ctmir::fwd); prints the difference if not, and fails too when a body is one the model does not read. A
+# fn with no body in any of the dumps fails, so a missing dump of a crate's bodies cannot pass.
+forward_stage() {
+    [ $# -ge 4 ] || fail "forward_stage: usage: forward_stage CT_FRONT REVIEWED REPORT DUMP.."
+    fw_bin=$1 fw_pin=$2 fw_r=$3 fw_d=$4
+    shift 4
+    rm -f "$fw_r" "$fw_r.want"
+    fw_rc=0
+    hang 60 "$fw_bin" "fwd=$fw_pin" "$fw_d" "$fw_r" "$@" || fw_rc=$?
+    if [ "$fw_rc" -eq 3 ] && [ -f "$fw_r" ]; then
+        sed '/^#/d' "$fw_pin" > "$fw_r.want"
+        diff -u "$fw_r.want" "$fw_r" >&2 || true
+        fail "forward: the adapters do not do what ${fw_pin##*/} says (above)"
+    fi
+    [ "$fw_rc" -eq 0 ] && [ -s "$fw_r" ] || fail "forward: ct-front fwd= failed (exit $fw_rc, or hit its CPU hang guard)"
+    echo "ct-check: forward $(grep -c '^fn ' "$fw_r") adapter fns as reviewed"
+}
+
 # vrun <driver dir> <out> <target dir> <packages> <cargo args> <dir>..: the Verus-configuration record that E9's feature
 # check reads (ctmir::e9_feat, carryover fd6-feature-cfg). Verus's own compile cannot be recorded in place (cargo-verus
 # makes `verus` cargo's RUSTC_WRAPPER, and it refuses a workspace wrapper), so in each <dir> this runs the cargo command

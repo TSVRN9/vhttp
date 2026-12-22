@@ -228,7 +228,7 @@ pub open spec fn nstmt_ok(m: MirCrate, b: Body, s: Statement) -> bool { stmt_ok(
 pub open spec fn nterm_ok(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKind) -> bool {
     match t {
         TerminatorKind::Drop { place, .. } => place_ok(m, b, place, true) && (place_ty(m, b, place) matches Some(ty) && drop_row(m, ty) matches Some(d)
-            && (d.empty || vec_int(m, ty) || (glue_of(m, d.glue) matches Some((_, gb)) && gb.arg_count == 1 && is_mut_ref(m, gb.locals@[1].ty)))),
+            && (d.empty || vec_flat(m, ty) || (glue_of(m, d.glue) matches Some((_, gb)) && gb.arg_count == 1 && is_mut_ref(m, gb.locals@[1].ty)))),
         TerminatorKind::Call { func, args, destination, target: Some(_), .. } => call_ok(m, pol, b, func, args@, destination)
             || (callee_of(m, func) matches Some((j, g)) && ops_ok(m, b, args@) && place_ok(m, b, destination, true) && j < m.insts@.len()
                 && !is_leaf(m, pol, m.insts@[j as int].key@, g) && (inst_body(m, j) matches Some(cb) && args@.len() == cb.arg_count
@@ -379,7 +379,7 @@ pub open spec fn ndrop(rel: Rel, m: MirCrate, pol: Policy, b: Body, place: Place
 {
     match (place_ty(m, b, place), eval_place(fr, place)) {
         (Some(t), Some((PRes::At(l), e))) => if place_ub(fr, place) || place_dead(fr, place) { None } else { match drop_row(m, t) {
-            Some(d) => if d.empty || vec_int(m, t) { Some((Some(tb), fr, e)) } else {
+            Some(d) => if d.empty || vec_flat(m, t) { Some((Some(tb), fr, e)) } else {
                 match glue_of(m, d.glue) {
                     Some((j, gb)) => match nbody(rel, m, pol, j, gb, seq![Val::Mut(l)], fr, fuel) { Some((_, f2, e2)) => Some((Some(tb), f2, e + e2)), None => None },
                     None => None,

@@ -238,6 +238,14 @@ fn write_vectors() {
     data_vectors(&mut o);
     mut_vectors(&mut o);
     drop_vectors(&mut o);
+    // last, so that they draw no random value an earlier fn drew
+    o.f2("muts::swap_ints", muts::swap_ints);
+    o.f2("muts::swap_box", muts::swap_box);
+    for a in [0u8, 0x5a, 0xff] {
+        for i in [0usize, 1, 2, usize::MAX] {
+            o.line("muts::vec_reads", &[a.show(), i.show()], || vec![muts::vec_reads(a, i).show()]);
+        }
+    }
     let file = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("../semconf-vectors.txt");
     std::fs::write(&file, &o.text).unwrap();
 }
@@ -293,6 +301,7 @@ fn data_vectors(o: &mut Out) {
     o.line("data::adt_const_whole", &[], || vec![adt_const_whole().show()]);
     o.f1("data::niche", niche);
     o.f1("data::niche_bool", niche_bool);
+    o.f1("data::tag128", tag128);
     let mut ins: Vec<Code> = u64::edges().into_iter().flat_map(|v| [Code::Conn(v), Code::Stream(v)]).collect();
     ins.extend((0..RANDOM).map(|_| if o.rng.next() & 1 == 0 { Code::Conn(o.rng.next()) } else { Code::Stream(o.rng.next()) }));
     for c in ins {
@@ -392,4 +401,14 @@ fn drop_vectors(o: &mut Out) {
         let s = format!("[{}]", x.iter().map(|e| Bytes(e.to_vec()).show()).collect::<Vec<_>>().join(","));
         o.line("regress::nested_elem_len", &[s], || vec![regress::nested_elem_len(&x).show()]);
     }
+    use boxes::*;
+    o.f2("boxes::read", read);
+    o.f2("boxes::write", write);
+    o.f2("boxes::take", take);
+    o.f2("boxes::index", index);
+    o.f2("boxes::nested", nested);
+    o.f2("boxes::lend", lend);
+    o.f2("boxes::replace", replace);
+    o.f2("boxes::list", list);
+    o.f2("boxes::unlink", unlink);
 }

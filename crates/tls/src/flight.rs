@@ -1,30 +1,35 @@
 //! The server flight (RFC 8446 §2, §4.1.3, §4.3.1, §4.4.2, §4.4.3, §4.4.4): ServerHello at the
 //! Initial level, then EncryptedExtensions, Certificate, CertificateVerify and Finished at the
-//! Handshake level, with the handshake and 1-RTT traffic secrets as events.
+//! Handshake level, with the handshake and 1-RTT traffic secrets as events. Its spec, the events and the lemmas of its
+//! cases; `flight_s::build_flight_s_b` builds it.
 //!
 //! There is no 0-RTT level: 0-RTT is never accepted (RFC 9114 §7.2.4.2).
 use byteq::budget::{tick, Budget};
-use byteq::capvec::CapVec;
 use byteq::wipe::*;
+#[allow(unused_imports)] // spec-only under plain cargo
 use crate::client_hello::*;
 use crate::codes::*;
+#[allow(unused_imports)] // spec-only under plain cargo
 use crate::config::*;
 #[allow(unused_imports)] // spec-only under plain cargo
 use crate::ext::*;
-#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
-use crate::flight_s::allowed_flight_err;
 #[allow(unused_imports)]
 use crate::handshake::*;
 #[allow(unused_imports)]
 use crate::hkdf_label::*;
 #[allow(unused_imports)]
 use crate::pl::*;
+#[allow(unused_imports)] // spec-only under plain cargo
 use crate::schedule::*;
+#[allow(unused_imports)] // spec-only under plain cargo
 use crate::server_msgs::*;
+#[allow(unused_imports)] // spec-only under plain cargo
 use crate::sign::*;
 #[allow(unused_imports)]
 use crypto::hmac::*;
+#[allow(unused_imports)] // spec-only under plain cargo
 use crypto::p256::*;
+#[allow(unused_imports)] // spec-only under plain cargo
 use crypto::sha256::*;
 use vstd::prelude::*;
 
@@ -279,7 +284,7 @@ proof fn lemma_body_random(random: Seq<u8>, sid: Seq<u8>, exts: Seq<u8>)
 }
 
 // =============================================================================
-// Lengths (the MAX_INPUT_LEN bound on every transcript hash)
+// Lengths
 // =============================================================================
 
 pub(crate) proof fn lemma_sig_len(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>, sig: Seq<u8>)
@@ -292,10 +297,9 @@ pub(crate) proof fn lemma_sig_len(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8
     lemma_cv_sig_len(key, th, salt);
 }
 
-// The signature's length bound and the two schemes build_flight_s_b signs with are not reserved (split out for the rlimit).
 // =============================================================================
-// spec_flight's cases (build_flight_s_b's proof, split out of its body for C11 PROOF-BUDGET FRAGILITY; build_flight_s_b sees
-// spec_flight only through these, it being opaque)
+// spec_flight's cases (the proof of flight_s::build_flight_s_b, split out of its body for C11 PROOF-BUDGET FRAGILITY; the
+// builder sees spec_flight only through these, it being opaque)
 // =============================================================================
 
 /// The key-exchange errors.
@@ -381,7 +385,7 @@ pub(crate) proof fn lemma_flight_sig_err(
     reveal(spec_flight);
 }
 
-/// The flight, from the values build_flight_s_b computes (each stated as its callee's ensures states it).
+/// The flight, from the values `build_flight_s_b` computes (each stated as its callee's ensures states it).
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_flight_ok(
     cfg: Seq<SpecCertChain>,
@@ -519,7 +523,7 @@ pub open spec fn rfc_dh_zero_abort(group: u16, z: Seq<u8>) -> bool {
 //# Appendix D.4), the HelloRetryRequest message uses the same structure
 //# as the ServerHello, but with Random set to the special value of the
 //# SHA-256 of "HelloRetryRequest":
-/// The key-exchange and ServerHello failures `flight_kx` may report, each with the alert RFC 8446 gives it: a drawn
+/// The key-exchange and ServerHello failures `flight_kx_b` may report, each with the alert RFC 8446 gives it: a drawn
 /// ServerHello `random` equal to the HelloRetryRequest's special value (§4.1.3: the ServerHello would read as a
 /// HelloRetryRequest) is internal_error (§6.2, an error unrelated to the peer), as is our own
 /// ephemeral scalar `d` out of range; the

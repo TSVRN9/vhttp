@@ -172,7 +172,7 @@ fn term_kinds(p: &Program, ls: &Vec<FnLab>, b: &Body, l: &Vec<bool>, t: &Term, o
             let want = match k {
                 Intrinsic::VecNew => 0,
                 Intrinsic::Declassify | Intrinsic::VecWithCapacity | Intrinsic::VecAsSlice | Intrinsic::ArrayAsSlice
-                | Intrinsic::VecLen | Intrinsic::SliceToVec => 1,
+                | Intrinsic::VecLen | Intrinsic::SliceToVec | Intrinsic::BoxNew | Intrinsic::BoxDrop => 1,
                 Intrinsic::VecFromElem | Intrinsic::VecTruncate | Intrinsic::VecPush | Intrinsic::VecExtendFromSlice | Intrinsic::VecIndex
                 | Intrinsic::Wrapping(_, _) => 2,
                 Intrinsic::VecSet | Intrinsic::SliceSubrange => 3,

@@ -12,7 +12,6 @@ tools/x86_inventory.py	the disassembly reader of scripts/x86-inventory.sh, not a
 scripts/conflict-markers.sh	the old name of one of scripts/textgate.sh's checks; runs that gate, which quick.sh and verify.sh run by its own name
 scripts/escape-gate.sh	the old name of one of scripts/textgate.sh's checks; runs that gate, which quick.sh and verify.sh run by its own name
 scripts/cloud-setup.sh	installs what a fresh cloud machine lacks (history, gawk, ShellCheck); prepush.sh runs it, not a gate
-tools/tls_twin.py	generated the budget-less twins of crates/tls, which are gone (every caller passes a Budget); nothing is left for it to check
 scripts/shell-calls.sh	retired on 2026-12-22, run by nothing: the verified text gate decides it (textgate::adapter); to be deleted
 tools/shell_calls.py	retired with scripts/shell-calls.sh; to be deleted
 scripts/ready.sh	a branch's few-minute check before a Ready line, run by hand in a session; not a gate of record

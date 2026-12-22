@@ -950,23 +950,22 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost mut path = seq![self.pend.view()];
         let ghost sv = outs_view(s);
         let ghost a0 = app@;
-        let mut outs = outs;
         let n = outs.len();
+        let mut outs = outs.items();
         let mut k: usize = 0;
         let mut closed = false;
         proof {
             lemma_pump_kept_refl(self.conn.view());
             lemma_ans_refl(self.conn.view(), self.es@);
             assert(x_apply() == 0x2_0200);
+            assert(s.skip(0) =~= s);
         }
         while k < n
             invariant
                 n == s.len(),
                 sv == outs_view(s),
                 k <= n,
-                outs.wf(),
-                outs@.len() == s.len(),
-                forall|m: int| k <= m < s.len() ==> #[trigger] outs@[m] == s[m],
+                outs@ == s.skip(k as int),
                 h3_close_codes_ok(outs_view(s)),
                 self.wf_at(rest, ex),
                 ans_kept(old(self).conn.view(), old(self).es@, self.conn.view(), self.es@),
@@ -1004,7 +1003,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 old(b).n() >= n * 0x2_0200,
             decreases n - k,
         {
-            let o = outs.replace(k, Output::CloseConnection { code: 0 });
+            let o = outs.next();
+            proof {
+                assert(s.skip(k as int).skip(1) =~= s.skip(k as int + 1));
+            }
             let ghost a1 = app@;
             let ghost c0 = self.conn.view();
             let ghost es0 = self.es@;
@@ -1050,6 +1052,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             assert(pq_path(old(self).pend.view(), self.pend.view(), path));
         }
+        outs.gone();
         closed
     }
 }
@@ -1880,22 +1883,22 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost a0 = app@;
         let ghost n0 = b.n();
         let m = evs.len();
-        let mut evs = evs;
+        let ghost es = evs@;
+        let mut evs = evs.items();
         let mut k: usize = 0;
         proof {
             lemma_pump_kept_refl(self.conn.view());
             lemma_talked_refl(self.emitted@, self.heard@);
             assert(rest.take(0) =~= Seq::<SpecStreamEvent>::empty());
-            assert(event_views(evs@) == rest);
+            assert(es.skip(0) =~= es);
             assert(rest.skip(0) =~= rest);
         }
         while k < m
             invariant
                 m == rest.len(),
                 k <= m,
-                evs.wf(),
-                evs@.len() == m,
-                forall|j: int| k <= j < m ==> #[trigger] evs@[j]@ == rest[j],
+                evs@ == es.skip(k as int),
+                event_views(es) == rest,
                 self.wf_at(rest.skip(k as int), None),
                 self.ans_at(rest.skip(k as int)),
                 h3s_talked(old(self).emitted@, old(self).heard@, self.emitted@, self.heard@),
@@ -1926,7 +1929,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             let ghost em_k = self.emitted@;
             let ghost hd_k = self.heard@;
             let ghost bk = b.n();
-            let e = evs.replace(k, StreamEvent::Reset { id: 0, code: 0 });
+            let e = evs.next();
+            proof {
+                assert(es.skip(k as int).skip(1) =~= es.skip(k as int + 1));
+            }
             let (id_t, term, stop) = match &e {
                 StreamEvent::Data { id, fin, .. } => (*id, *fin, false),
                 StreamEvent::Reset { id, .. } => (*id, true, false),
@@ -2006,6 +2012,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             assert(rest.take(m as int) =~= rest);
             assert(rest.skip(m as int) =~= Seq::<SpecStreamEvent>::empty());
         }
+        evs.gone();
     }
 }
 

@@ -1037,7 +1037,7 @@ proof fn lemma_leaves(m: MirCrate, b: Body, f0: Seq<Fact>, f1: Seq<Fact>, rv: Rv
 }
 
 proof fn lemma_other_g(m: MirCrate, b: Body, f0: Seq<Fact>, s: Statement)
-    requires !(s.kind is Assign), !(s.kind is SetDiscriminant),
+    requires !(s.kind is Assign), !(s.kind is SetDiscriminant), !(s.kind is Intrinsic),
     ensures stmt_g(m, b, f0, f0, s),
 {
     hide(fr_ok);
@@ -1071,7 +1071,7 @@ fn x_stmt(m: &MirCrate, tb: &Tabs, b: &Body, fs: Vec<Fact>, s: &Statement) -> (r
             if let Some(g) = f { f1.push(g); }
             Some(f1)
         },
-        StatementKind::SetDiscriminant { .. } => None,
+        StatementKind::SetDiscriminant { .. } | StatementKind::Intrinsic(_) => None,
         _ => { proof { lemma_other_g(*m, *b, fs@, *s); } Some(fs) },
     }
 }
@@ -1373,7 +1373,7 @@ proof fn lemma_plain(m: MirCrate, pol: CallPolicy, b: Body, fs: Seq<Fact>, t: Te
     hide(fr_ok);
     hide(holds);
     hide(unit_like);
-    hide(vec_int);
+    hide(vec_flat);
     hide(body_call);
     assert forall|fr: Frame, ini: Set<nat>| #![trigger fr_ok(m, b, fr, ini), term_t(m, pol, b, ini, t)]
         fr_ok(m, b, fr, ini) && term_t(m, pol, b, ini, t) && term_ok(m, pol, b, t) && holds(m, fs, fr) implies term_at(m, pol, b, t, es, fr) by {

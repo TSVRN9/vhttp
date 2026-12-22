@@ -390,6 +390,8 @@ pub open spec fn const_val(c: ConstVal) -> Val
         ConstVal::Unit => Val::Unit,
         ConstVal::Arr(cs) => Val::Arr(Seq::new(cs@.len(), |i: int| if 0 <= i < cs@.len() { const_val(cs@[i]) } else { Val::Unit })),
         ConstVal::Shr(b) => Val::Shr(Box::new(const_val(*b))),
+        ConstVal::Tup(cs) => Val::Tup(Seq::new(cs@.len(), |i: int| if 0 <= i < cs@.len() { const_val(cs@[i]) } else { Val::Unit })),
+        ConstVal::Adt(k, cs) => Val::Adt(k as nat, Seq::new(cs@.len(), |i: int| if 0 <= i < cs@.len() { const_val(cs@[i]) } else { Val::Unit })),
     }
 }
 
@@ -596,7 +598,17 @@ pub open spec fn intr_eff(k: Intrinsic, fr: Frame, vs: Seq<Val>) -> Option<(Fram
         Intrinsic::SliceSubrange => eff_subrange(fr, vs),
         Intrinsic::SliceToVec => eff_to_vec(fr, vs),
         Intrinsic::Wrapping(op, ty) => eff_wrapping(op, ty, fr, vs),
+        Intrinsic::BoxNew => eff_box_new(fr, vs),
+        Intrinsic::BoxDrop => eff_ghost_unit(fr, vs),
     }
+}
+
+/// A `Box` is its contents by value, as a one-field `Adt`: no heap, no event (its size is its type's).
+pub closed spec fn eff_box_new(fr: Frame, vs: Seq<Val>) -> Option<(Frame, Val, Seq<Event>)> { Some((fr, Val::Adt(0, seq![nth(vs, 0)]), seq![])) }
+
+pub proof fn lemma_eff_box_new(fr: Frame, vs: Seq<Val>)
+    ensures eff_box_new(fr, vs) == Some((fr, Val::Adt(0, seq![nth(vs, 0)]), seq![])),
+{
 }
 
 pub closed spec fn eff_declassify(fr: Frame, vs: Seq<Val>) -> Option<(Frame, Val, Seq<Event>)> { Some((fr, nth(vs, 0), seq![Event::Declass(nth(vs, 0))])) }
@@ -762,6 +774,10 @@ pub open spec fn intr_cost(k: Intrinsic, fr: Frame, args: Seq<Operand>) -> nat {
         Intrinsic::SliceToVec => cost_to_vec(fr, vs),
         Intrinsic::VecFromElem => cost_from_elem(fr, vs),
         Intrinsic::VecTruncate => cost_truncate(fr, vs),
+        // the measured release paths of `Box::new` and `<Box<T> as Drop>::drop`, by `cost_from_elem`'s method; a
+        // zero-sized `T` allocates nothing and is over-counted
+        Intrinsic::BoxNew => 42,
+        Intrinsic::BoxDrop => 23,
         _ => 0,
     }
 }

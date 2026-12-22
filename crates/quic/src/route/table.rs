@@ -603,7 +603,7 @@ impl RouteTable {
         core::mem::swap(&mut self.cidx, &mut ci);
         let ghost ci0 = ci;
         let ci2 = ins3_b(ci, x, y, z, c, Tracked(bud));
-        self.cidx = ci2;
+        byteq::drops::refill(&mut self.cidx, ci2);
         let mut ct: Tree<ConnEntry> = None;
         core::mem::swap(&mut self.conns, &mut ct);
         let ghost ct0 = ct;
@@ -629,7 +629,7 @@ impl RouteTable {
         let e2 = ConnEntry { cids: set2, n: n0 + 1 };
         let ghost e2g = e2;
         let ct2 = m_put_b(lo, c, e2, hi, Tracked(bud));
-        self.conns = ct2;
+        byteq::drops::refill(&mut self.conns, ct2);
         if !admitted {
             self.nconns = self.nconns + 1;
         }
@@ -684,7 +684,7 @@ impl RouteTable {
         core::mem::swap(&mut self.cidx, &mut ci);
         let ghost ci0 = ci;
         let (ci2, _r) = rem3_b(ci, x, y, z, Tracked(bud));
-        self.cidx = ci2;
+        byteq::drops::refill(&mut self.cidx, ci2);
         let mut ct: Tree<ConnEntry> = None;
         core::mem::swap(&mut self.conns, &mut ct);
         let ghost ct0 = ct;
@@ -700,6 +700,8 @@ impl RouteTable {
                 proof {
                     assert(false);
                 }
+                byteq::drops::spent(lo);
+                byteq::drops::spent(hi);
                 return false;
             },
         };
@@ -713,7 +715,7 @@ impl RouteTable {
         let e2 = ConnEntry { cids: set2, n: e.n - 1 };
         let ghost e2g = e2;
         let ct2 = m_put_b(lo, c, e2, hi, Tracked(bud));
-        self.conns = ct2;
+        byteq::drops::refill(&mut self.conns, ct2);
         let ghost v2 = SpecTable { cids: v.cids.remove(i), ..v };
         self.v = Ghost(v2);
         proof {
@@ -760,7 +762,7 @@ impl RouteTable {
         core::mem::swap(&mut self.tidx, &mut ti);
         let ghost ti0 = ti;
         let ti2 = ins3_b(ti, h, a, b, c, Tracked(bud));
-        self.tidx = ti2;
+        byteq::drops::refill(&mut self.tidx, ti2);
         let mut tb: T3<[u8; 16]> = None;
         core::mem::swap(&mut self.tbc, &mut tb);
         let ghost tb0 = tb;
@@ -768,7 +770,7 @@ impl RouteTable {
             lemma_tbc_get(tb0, self.key@, v.tokens, c, t@);
         }
         let tb2 = ins3_b(tb, c, a, b, *t, Tracked(bud));
-        self.tbc = tb2;
+        byteq::drops::refill(&mut self.tbc, tb2);
         self.ntoks = self.ntoks + 1;
         let ghost v2 = SpecTable { tokens: v.tokens.push((t@, c)), ..v };
         self.v = Ghost(v2);
@@ -808,7 +810,7 @@ impl RouteTable {
         core::mem::swap(&mut self.tidx, &mut ti);
         let ghost ti0 = ti;
         let (ti2, _r) = rem3_b(ti, h, a, b, Tracked(bud));
-        self.tidx = ti2;
+        byteq::drops::refill(&mut self.tidx, ti2);
         let mut tb: T3<[u8; 16]> = None;
         core::mem::swap(&mut self.tbc, &mut tb);
         let ghost tb0 = tb;
@@ -816,7 +818,7 @@ impl RouteTable {
             lemma_tbc_get(tb0, self.key@, v.tokens, c, t@);
         }
         let (tb2, _s) = rem3_b(tb, c, a, b, Tracked(bud));
-        self.tbc = tb2;
+        byteq::drops::refill(&mut self.tbc, tb2);
         self.ntoks = self.ntoks - 1;
         let ghost v2 = SpecTable { tokens: v.tokens.remove(i), ..v };
         self.v = Ghost(v2);
@@ -1015,6 +1017,7 @@ fn drain_toks(
         lemma_ok2_none(inner);
         lemma_drop_zero(s, c);
     }
+    byteq::drops::spent(inner);
     (ti, n)
 }
 
@@ -1100,6 +1103,7 @@ fn drain_cids(
         assert(seq(set) =~= Seq::<(u64, T2<Ghost<Seq<u8>>>)>::empty());
         lemma_drop_zero(s, c);
     }
+    byteq::drops::spent(set);
     ci
 }
 
@@ -1268,14 +1272,14 @@ impl RouteApi for RouteTable {
             lemma_tbc_get(tb0, self.key@, v.tokens, id, Seq::empty());
         }
         let (tb2, inner) = take3_b(tb, id, Tracked(b));
-        self.tbc = tb2;
+        byteq::drops::refill(&mut self.tbc, tb2);
         proof {
             lemma_tbc_take(tb0, tb2, inner, self.key@, v.tokens, id);
         }
         let mut ti: T3<ConnId> = None;
         core::mem::swap(&mut self.tidx, &mut ti);
         let (ti2, k) = drain_toks(ti, inner, &self.key, Ghost(id), Ghost(v.tokens), Tracked(b));
-        self.tidx = ti2;
+        byteq::drops::refill(&mut self.tidx, ti2);
         proof {
             lemma_count_drop(v.tokens, id, id);
         }
@@ -1296,7 +1300,7 @@ impl RouteApi for RouteTable {
                 let mut ci: T3<ConnId> = None;
                 core::mem::swap(&mut self.cidx, &mut ci);
                 let ci2 = drain_cids(ci, e.cids, Ghost(id), Ghost(v.cids), Tracked(b));
-                self.cidx = ci2;
+                byteq::drops::refill(&mut self.cidx, ci2);
                 self.nconns = self.nconns - 1;
             },
             None => {
@@ -1307,7 +1311,7 @@ impl RouteApi for RouteTable {
             },
         }
         let ct2 = m_join_b(lo, hi, Ghost(id), Tracked(b));
-        self.conns = ct2;
+        byteq::drops::refill(&mut self.conns, ct2);
         let ghost v2 = SpecTable {
             cids: drop_conn(v.cids, id),
             tokens: drop_conn(v.tokens, id),
