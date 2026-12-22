@@ -1,6 +1,6 @@
 //! Online backup and compaction of files: `dbkv::copy`, which is proved, and around it what is not: how large the new file is, and when it
 //! gets its name. docs/db/kvdb/backup.md.
-use crate::files::{at, content, log_like, draft, must_be_free, Draft, Size};
+use crate::files::{at, content, log_like, draft, opened, must_be_free, Draft, Size};
 use crate::shell::refused;
 use db_disk::disk::{Disk, BLOCK};
 use db_disk_file::FileDisk;
@@ -224,7 +224,7 @@ fn run<S: Source>(src: &mut S, like: &Path, to: &Path, log: Option<u64>) -> Resu
 pub fn backup<S: Source>(src: &mut S, like: &Path, to: &Path) -> Result<(), String> {
     must_be_free(to)?;
     let (draft, _db) = run(src, like, to, None)?;
-    draft.publish().map_err(|e| at(to, e))
+    draft.publish().map_err(|e| opened(to, e.into()))
 }
 
 /// Makes the file of a database that nobody has open as small as its entries allow, with a little room: a copy takes its place. Returns
@@ -243,7 +243,7 @@ fn remake(path: &Path, log: Option<u64>) -> Result<(u64, u64), String> {
     // not the link but the file is replaced
     let path = &std::fs::canonicalize(path).map_err(|e| at(path, e))?;
     log_like(path)?;
-    let disk = FileDisk::open(path).map_err(|e| at(path, e))?;
+    let disk = db_guard::file::disk(path).map_err(|e| opened(path, e))?;
     let old = disk.blocks() * BLOCK as u64;
     let mut src = Database::open(disk).map_err(|e| at(path, refused(&e.why)))?;
     let (draft, db) = run(&mut src, path, path, log)?;

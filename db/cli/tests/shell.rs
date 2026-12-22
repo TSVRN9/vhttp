@@ -125,7 +125,7 @@ fn files_that_are_not_ours() {
     assert_eq!(std::fs::read(&notes).unwrap(), [7; 8192]);
     assert_eq!(d.sh(&["no/such/dir/d", "SELECT 1"], "").2, 2);
     // what an interrupted creation left does not stop the next
-    std::fs::write(d.0.join("d-new"), "").unwrap();
+    std::fs::write(d.0.join("d-unfinished"), "").unwrap();
     assert_eq!(d.sh(&["d", "SELECT 1"], "").0, "1\n");
     assert_eq!(std::fs::read_dir(&d.0).unwrap().count(), 2);
 }

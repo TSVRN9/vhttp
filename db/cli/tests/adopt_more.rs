@@ -104,7 +104,7 @@ fn a_file_with_a_hole() {
     drop(h);
     use std::os::unix::fs::MetadataExt;
     let before = std::fs::metadata(&f).unwrap();
-    let (new, t) = (d.0.join("d-new"), Instant::now());
+    let (new, t) = (d.0.join("d-unfinished"), Instant::now());
     let over = std::sync::atomic::AtomicBool::new(false);
     let (r, most) = std::thread::scope(|s| {
         let w = s.spawn(|| {

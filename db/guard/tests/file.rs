@@ -138,12 +138,12 @@ fn refusals() {
     drop(dbkv::api::Database::create(db_disk_file::FileDisk::create(&kv, 400).unwrap(), 64).ok().unwrap());
     assert!(matches!(SqlFile::open(&kv, SLOW), Err(NotOpened::Pairs)));
     // what a creation that was cut short left is no hindrance
-    std::fs::write(dir.at("b.db-new"), b"half").unwrap();
+    std::fs::write(dir.at("b.db-unfinished"), b"half").unwrap();
     assert!(SqlFile::create(&dir.at("b.db"), SMALL, SLOW).is_ok());
-    assert!(!dir.at("b.db-new").exists());
+    assert!(!dir.at("b.db-unfinished").exists());
 }
 
-/// The name goes to another file while the database is open. That one is left alone, and the database is whole where it is.
+/// The name goes to another file while the database is open. That one is left alone, and the database goes on, and grows, where it is.
 #[test]
 fn another_file_has_the_name() {
     let dir = Dir::new("moved");
@@ -155,12 +155,14 @@ fn another_file_has_the_name() {
     drop(SqlFile::create(&p, SMALL, SLOW).unwrap());
     let was = std::fs::read(&p).unwrap();
     let mut n = 0;
-    while put(&mut s, n).is_ok() {
+    while db.turn() < 3 {
+        assert!(put(&mut s, n).is_ok());
         n += 1;
-        assert!(n < 1000);
     }
-    assert!(matches!(db.again(db.turn()), Err(NotOpened::Moved)));
+    assert!(db.again(db.turn()).is_ok());
     assert!(std::fs::read(&p).unwrap() == was);
+    assert!(matches!(SqlFile::open(&q, SLOW), Err(NotOpened::InUse)));
+    drop((s, db));
     let db = SqlFile::open(&q, SLOW).unwrap();
     assert_eq!(count(&mut db.session().ok().unwrap()), n);
 }

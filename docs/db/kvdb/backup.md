@@ -40,7 +40,7 @@ or, to do something between the steps, `Txn::copier`, `Txn::copy_step` until it 
 
 ## What is not
 
-- **A half-made copy looks whole.** It is a valid database, and nothing in it says that entries are missing. Only the name tells: `db_cli` writes `FILE-new` and gives it
+- **A half-made copy looks whole.** It is a valid database, and nothing in it says that entries are missing. Only the name tells: `db_cli` writes `FILE-unfinished` and gives it
   the name `FILE` after `finish`. Who uses `dbkv::copy` directly has to do the same.
 - **A copy cannot be taken up again** after a crash or once the snapshot ended. Begin a new one.
 - **The snapshot is a transaction or connection of the source.** The contract speaks of a copy only if nobody else uses that number.
@@ -58,8 +58,8 @@ or, to do something between the steps, `Txn::copier`, `Txn::copy_step` until it 
 ## Compaction
 
 A file never gets shorter by itself: pages freed are used again. `compact(path)` opens the file, which locks it, and fails if it is in use. It makes the whole copy as
-`path-new`, renames it over `path` and flushes the directory, and only then lets go of the old file. So a crash at any point leaves one of two whole databases with the same
-contents under the name; `path-new` may be left over, and the next `compact` or backup to that name removes it. Whoever opened the old file by its name at
+`path-unfinished`, renames it over `path` and flushes the directory, and only then lets go of the old file. So a crash at any point leaves one of two whole databases with the same
+contents under the name; `path-unfinished` may be left over, and the next `compact` or backup to that name uses it up. So no file of anybody's should have such a name. Whoever opened the old file by its name at
 the wrong moment finds it locked, or then no longer under its name, and is refused. If the copy is not smaller the file stays. It needs room on the drive for both.
 
 The new file has room for an eighth more and a MiB; `FileDisk::grow` adds more.

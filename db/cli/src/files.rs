@@ -26,7 +26,6 @@ pub(crate) fn opened(p: &Path, e: NotOpened) -> String {
         NotOpened::Size => at(p, "no database has a log or as many pages as that"),
         NotOpened::Refused(e) => at(p, refused(&e)),
         NotOpened::Pairs => at(p, "made for keys and values, not for tables; if it holds tables nevertheless, --adopt opens it"),
-        NotOpened::Moved => at(p, "another file has this name now"),
         NotOpened::Stuck => at(p, "a call that panicked has the file"),
     }
 }
@@ -45,7 +44,7 @@ pub fn create_with<T>(path: &Path, size: Size, format: impl FnOnce(Dev, u64) -> 
     let (draft, disk) = draft(path, size)?;
     let (dev, t) = Counted::new(disk, parts(size.log));
     let db = format(dev, size.log)?;
-    draft.publish().map_err(|e| at(path, e))?;
+    draft.publish().map_err(|e| opened(path, e.into()))?;
     Ok((db, t))
 }
 
@@ -73,7 +72,7 @@ pub(crate) fn log_like(path: &Path) -> Result<u64, String> {
 /// The device of an existing database.
 pub fn device(path: &Path) -> Result<(Dev, Tallies), String> {
     let log = log_of(path)?;
-    let disk = FileDisk::open(path).map_err(|e| opened(path, e.into()))?;
+    let disk = file::disk(path).map_err(|e| opened(path, e))?;
     Ok(Counted::new(disk, log.min(u64::MAX - 1)))
 }
 
@@ -102,5 +101,5 @@ pub fn open_or_create(path: &Path, size: Size, check: bool) -> Result<(FileSql, 
 pub fn grow(path: &Path, blocks: u64) -> Result<(), String> {
     log_of(path)?;
     let len = std::fs::metadata(path).map_err(|e| at(path, e))?.len();
-    FileDisk::grow(path, len / BLOCK as u64 + blocks).map_err(|e| at(path, e))
+    FileDisk::grow(path, len / BLOCK as u64 + blocks).map_err(|e| opened(path, e.into()))
 }

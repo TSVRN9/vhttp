@@ -4,7 +4,7 @@
 The SQL is that of `query/semantics.md`; statements end with a semicolon.
 
 - `dbsh FILE 'SQL; SQL' ..` runs texts; without them it reads standard input, with a prompt at a terminal. The database is made if it
-  is not there, under the name `FILE-new` until it is whole.
+  is not there, under the name `FILE-unfinished` until it is whole.
 - `--log-mib N`, `--pages-mib N`: sizes of a new database (4 and 64), written out in full. The log's bounds one
   transaction, about 250 changed pages a MiB, and only `.compact N` changes it, to N MiB. `--grow-mib N` adds room for pages when a commit has said `Full`.
 - `--mode list|quote|table`: `list` is the `sqlite3` shell's default (`|` between values, NULL as nothing), `quote` writes SQL literals, `table`

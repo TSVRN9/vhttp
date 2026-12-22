@@ -8,7 +8,7 @@ use dbkv::session::many::{self, Departed, Gate, Many, Refused};
 use dbkv::session::{self, Fail};
 use dbkv::stmt::{read, Kind};
 use dbspec::seams::{Damage, DbError};
-use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
 use std::thread::{self, ThreadId};
 
@@ -352,6 +352,8 @@ struct House<D: Disk> {
     now: RwLock<Now<D>>,
     /// `Now::turn`, to look at without the lock.
     turn: AtomicU64,
+    /// What `set_cache` said last; 0: nothing.
+    cache: AtomicUsize,
 }
 
 struct Now<D: Disk> {
@@ -402,7 +404,7 @@ impl<D: Disk> Clone for Sql<D> {
 
 impl<D: Disk> Sql<D> {
     pub fn new(sql: session::Sql<D>) -> Self {
-        Sql(Arc::new(House { now: RwLock::new(Now { db: Some(Inner::new(sql)), turn: 0, short: false }), turn: AtomicU64::new(0) }))
+        Sql(Arc::new(House { now: RwLock::new(Now { db: Some(Inner::new(sql)), turn: 0, short: false }), turn: AtomicU64::new(0), cache: AtomicUsize::new(0) }))
     }
 
     /// Closes the database, and goes on with the one that `open` opens: after `Io`, or to make its file longer after `Full`. The clones and the sessions stay good, and their calls wait meanwhile. A transaction
@@ -435,7 +437,12 @@ impl<D: Disk> Sql<D> {
         now.db = None;
         now.turn += 1;
         self.0.turn.store(now.turn, SeqCst);
-        now.db = Some(Inner::new(open().map_err(Reopen::Open)?));
+        let db = Inner::new(open().map_err(Reopen::Open)?);
+        match self.0.cache.load(SeqCst) {
+            0 => {}
+            n => db.call(|db| db.set_cache(n)),
+        }
+        now.db = Some(db);
         Ok(if now.short { Reopened::Short } else { Reopened::Whole })
     }
 
@@ -543,8 +550,10 @@ impl<D: Disk> Sql<D> {
         }
     }
 
-    /// Keeps about `pages` pages of 4 KiB in memory from now on, until `reopen`.
+    /// Keeps about `pages` pages of 4 KiB in memory from now on, also after `reopen`.
     pub fn set_cache(&self, pages: usize) {
+        let pages = pages.max(1);
+        self.0.cache.store(pages, SeqCst);
         if let Ok((me, _)) = self.0.now() {
             me.call(|db| db.set_cache(pages));
         }
@@ -585,7 +594,7 @@ impl<D: Disk> Session<D> {
             // it may have been told to lead, and could not depart
             self.of.resign();
             // `Io`: whether it is there is seen when the database is open again. `Closed`: nothing was done
-            if self.firm || matches!(r, Err(Fail::Closed | Fail::Store(DbError::Io))) {
+            if self.firm || firm && matches!((read(sql).0, &r), (Kind::Rollback, Ok(_))) || matches!(r, Err(Fail::Closed | Fail::Store(DbError::Io))) {
                 return r;
             }
             self.of.settle()?;
@@ -605,13 +614,14 @@ impl<D: Disk> Session<D> {
         let f = |of: &Inner<D>, it: &mut many::Session<D, Way>| {
             // it would keep in memory what each of these changes
             of.renew(None);
-            let r = it.run_lazy(sql, params).0;
+            let (r, late) = it.run_lazy(sql, params);
             let mut s = of.door.state();
             s.lazy += 1;
-            (r, Some(s.landed))
+            // if nothing is late, all it was told of so far is on the drive
+            (r, Some(late.then_some(s.landed)))
         };
         let (r, owes) = self.ask(sql, f, |r| (r, None), |r| &r.0)?;
-        self.owes = owes.or(self.owes);
+        self.owes = owes.unwrap_or(self.owes);
         self.firm = false;
         r
     }
