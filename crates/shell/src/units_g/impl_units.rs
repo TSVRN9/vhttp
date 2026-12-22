@@ -17,6 +17,8 @@ use super::routes::*;
 #[cfg(verus_keep_ghost)]
 use super::tail_view::*;
 use crate::backlog::IdRing;
+#[cfg(verus_keep_ghost)]
+use crate::fair::*;
 use crate::handler::StaticHandler;
 #[cfg(verus_keep_ghost)]
 use crate::compose::slot_tail;
@@ -319,6 +321,7 @@ pub open spec fn unit_end(old: SpecServer, r: UnitOut, new: SpecServer) -> bool 
     &&& tail_ok(r, new)
     &&& units_frame(old, new, Some(r.1@))
     &&& unit_frame(old, new, r.0)
+    &&& ring_moved(old.backlog, new.backlog, served(r.0, r.1@, old.backlog, new.backlog))
 }
 
 /// Whether the backlog unit drops connection `q` (N3). N8: a drained connection is droppable, so it does.
@@ -406,6 +409,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_end(a.v@, r, final(self).view_spec()),
             r.1@ == c as u64,
             !pumped ==> r.0 == Some(c as u64),
+            r.0 matches Some(x) ==> x == c as u64,
+            pumped ==> ring_popped(a.v@.backlog, final(self).v@.backlog, c as u64),
             pumped && r.0 is Some ==> final(self).v@.slots.contains_key(c as u64) && !drained(
                 final(self).v@.slots[c as u64].q,
             ),
@@ -641,6 +646,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_end(a.v@, r, final(self).view_spec()),
             r.1@ == c as u64,
             !pumped ==> r.0 == Some(c as u64),
+            pumped ==> ring_popped(a.v@.backlog, final(self).v@.backlog, c as u64),
             r.0 == (if kept { Some(c as u64) } else { None }),
             kept ==> final(self).v@.slots.contains_key(c as u64) && final(self).v@.slots[c as u64].q == qs.last(),
             final(self).v@.hist == base0.hist,
@@ -758,6 +764,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             units_frame(a.v@, tail_views(base, c as u64, qs, ts, !kept, td)[0], Some(c as u64)),
             self.v@.slots.contains_key(c as u64) == kept,
             self.v@.size <= a.v@.size + 1,
+            pumped ==> ring_popped(a.v@.backlog, self.v@.backlog, c as u64),
+            !pumped ==> self.v@.backlog == a.v@.backlog || self.v@.backlog == a.v@.backlog.push(c as u64),
     {
         let cc = c as u64;
         let v0 = a.v@;
@@ -768,6 +776,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         assert(base.slots.dom() =~= base0.slots.dom());
         lemma_timers_at(a.timers.view(), v0.timers, self.timers.view(), cc);
         lemma_ring(v0.backlog, a.backlog.items(), self.backlog.items(), c as u32, pumped, base.slots);
+        lemma_ring_popped(a.backlog.items(), self.backlog.items(), c as u32, pumped);
+        assert(w.backlog == base.backlog);
         lemma_theorem_mem_values();
         assert(base_ok(v0, base, cc));
         if !kept {
@@ -878,6 +888,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).inv(),
             unit_ok(old(self).v@, Unit::Timer { now, rnd: rand_of(rnd@) }, r.2@[0]),
             now < u64::MAX ==> timer_ran(old(self).v@, now, r.0, final(self).v@),
+            ring_moved(old(self).v@.backlog, final(self).v@.backlog, served(r.0, r.1@, old(self).v@.backlog, final(self).v@.backlog)),
             tail_ok(r, final(self).v@),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
@@ -959,6 +970,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         ensures
             final(self).inv(),
             unit_ok(old(self).v@, Unit::Pump { now, rnd: rand_of(rnd@) }, r.2@[0]),
+            r.1@ == old(self).v@.backlog[0],
+            r.0 matches Some(c) ==> c == r.1@,
+            ring_popped(old(self).v@.backlog, final(self).v@.backlog, r.1@),
             tail_ok(r, final(self).v@),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),

@@ -78,10 +78,19 @@ impl OsIo {
 
 impl Io for OsIo {
     fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> Option<(usize, Addr)> {
-        // a zero timeout is an error for std, so the wait is at least 1 µs
-        let limit = wait_until.map(|t| Duration::from_micros(t.saturating_sub(self.clock()).max(1)));
-        self.sock.set_read_timeout(limit).ok()?;
-        let (n, from) = self.sock.recv_from(buf).ok()?;
+        let limit = wait_until.map(|t| t.saturating_sub(self.clock()));
+        // a deadline already passed asks without waiting: std refuses a zero timeout, and Linux rounds the shortest one
+        // up to a scheduler tick (milliseconds)
+        let got = if limit == Some(0) {
+            self.sock.set_nonblocking(true).ok()?;
+            let got = self.sock.recv_from(buf);
+            self.sock.set_nonblocking(false).ok()?;
+            got
+        } else {
+            self.sock.set_read_timeout(limit.map(Duration::from_micros)).ok()?;
+            self.sock.recv_from(buf)
+        };
+        let (n, from) = got.ok()?;
         Some((n, addr_of(from)))
     }
 
