@@ -773,10 +773,10 @@ impl SpecConn {
         }
     }
 
-    /// Some stream has bytes or the FIN left to deliver (D13).
+    /// Some stream has bytes or the FIN left to deliver (D13), and the handshake is complete (no stream data comes before).
     pub closed spec fn v_stream_backlog(&self) -> bool {
         match self.streams.streams {
-            Some(s) => s.stream_backlog_spec(),
+            Some(s) => self.live.complete && s.stream_backlog_spec(),
             None => false,
         }
     }

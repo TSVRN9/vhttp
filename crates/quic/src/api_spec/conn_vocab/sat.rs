@@ -660,6 +660,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.live.complete && z.lc.lc.phase_spec() is Open ==> z.streams.streams is Some,
         z.streams.events.len() <= EV_CAP,
         crate::streams::ev_bytes(z.streams.events) <= crate::streams::EV_DATA_CAP as nat,
+        !z.live.complete ==> z.streams.events.len() == 0,
         z.cids.cid_updates.len() <= crate::conn::CID_UPDATES_CAP,
         // QS-G (QSG-G1).
         z.live.complete ==> !z.live.live_i && !z.live.live_h,
@@ -684,6 +685,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
     crate::conn::lemma_cids_inv_empty(z);
     lemma_sat_crypto(z);
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_sent(z, PacketKind::OneRtt);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_live(z, PacketKind::OneRtt);
     if let Some(s) = z.streams.streams {
         s.lemma_removed_released();
         // QS-G (G10): the streams' measure is within `rx_cap` (as `Connection::lemma_rx_measure`).

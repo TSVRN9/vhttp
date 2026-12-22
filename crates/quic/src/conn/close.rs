@@ -73,7 +73,7 @@ impl Connection {
             assert(event_views(self.events@) =~= Seq::<SpecStreamEvent>::empty());
             assert(crate::streams::sev_bytes(Seq::<SpecStreamEvent>::empty()) == 0);
             assert(crate::streams::ev_bytes(self.events@) == 0);
-            assert(parts::wf_ev(self.streams, self.events@, self.peer_tp is None));
+            assert(parts::wf_ev(self.streams, self.events@, self.peer_tp is None, self.complete));
         }
     }
 

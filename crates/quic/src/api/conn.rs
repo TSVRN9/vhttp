@@ -101,6 +101,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& conn_peer_inv(v)
     // H34F-R15 (rule 7): the event queue's proved bound (`EV_CAP`, reserved once at `accept`).
     &&& v.streams.events.len() <= crate::streams::EV_CAP
+    // RFC 9000 §12.4, RFC 9001 §5.7: no stream event before the handshake is complete.
+    &&& !v.v_live(PacketKind::OneRtt) ==> v.streams.events.len() == 0
     // UNITS-C N4: the queued payloads' bytes (what h3 is fed besides one unit an event) are within `EV_DATA_CAP`.
     &&& crate::streams::ev_bytes(v.streams.events) <= crate::streams::EV_DATA_CAP as nat
     // UNITS-C N5: the CID updates held between polls are within their reservation.

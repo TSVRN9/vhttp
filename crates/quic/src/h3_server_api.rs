@@ -207,9 +207,51 @@ pub open spec fn h3s_out_view(r: Option<OutDatagram>) -> Option<SpecOutDatagram>
     }
 }
 
-/// The events the connection holds for h3 (fed at the next `pump`), as a load.
+/// The events the connection holds for h3, as a load.
 pub open spec fn h3s_pending_events(v: SpecH3Server) -> nat {
     h3s_events_load(event_views(v.conn.v_events_spec()))
+}
+
+/// The events a `pump` may still hand to h3, as a load: all that is held, unless the connection closed before h3 started
+/// (those are never handed on; the connection's drop frees them). 0 between the calls of the layer above: a pump ends each
+/// call that can add an event, and leaves none due (`lemma_pump_rests`).
+pub open spec fn h3s_due(v: SpecH3Server) -> nat {
+    if v.started || v.conn.v_phase_spec() is Open {
+        h3s_pending_events(v)
+    } else {
+        0
+    }
+}
+
+/// A step that adds at most `g` of load, starts no h3 and reopens no connection adds at most `g` to what is due.
+pub proof fn lemma_due_step(v0: SpecH3Server, v1: SpecH3Server, g: nat)
+    requires
+        h3s_pending_events(v1) <= h3s_pending_events(v0) + g,
+        v1.started ==> v0.started,
+        v1.conn.v_phase_spec() is Open ==> v0.conn.v_phase_spec() is Open,
+    ensures
+        h3s_due(v1) <= h3s_due(v0) + g,
+{
+}
+
+/// A pump leaves nothing due: h3 took every event, or the connection is not open, or its handshake is not complete and
+/// it holds none (`conn_inv`).
+pub proof fn lemma_pump_rests(v0: SpecH3Server, v1: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
+    requires
+        h3s_step_pump(v0, v1, a0, a1),
+        h3s_start_ok(v0, v1),
+        conn_inv(v1.conn),
+    ensures
+        h3s_due(v1) == 0,
+{
+    reveal(h3s_step_pump);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(v1.conn);
+    if h3s_due(v1) != 0 {
+        assert(v1.conn.v_events_spec().len() == 0);
+    }
+    if v1.conn.v_events_spec().len() == 0 {
+        assert(event_views(v1.conn.v_events_spec()) =~= Seq::empty());
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
@@ -254,6 +296,9 @@ pub open spec fn h3s_start_ok(old: SpecH3Server, new: SpecH3Server) -> bool {
         == old.conn.v_close_spec()) || (old.conn.v_phase_spec() is Open && (h3s_peer_uni(old.conn) matches Some(l)
         && allowed_h3s_start_err(l, H3_GENERAL_PROTOCOL_ERROR)) && new.conn.v_phase_spec() is Closing
         && new.conn.v_close_spec() == Some((true, H3_GENERAL_PROTOCOL_ERROR, Seq::<u8>::empty()))))
+    // So no connection stays open with its handshake complete and h3 unstarted.
+    &&& old.conn.v_live(PacketKind::OneRtt) && old.conn.v_phase_spec() is Open && new.conn.v_phase_spec() is Open
+        ==> new.started
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
@@ -545,7 +590,7 @@ pub trait H3ServerApi: Sized {
     fn pump(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<AppEvent>)
         requires
             old(self).wf(),
-            old(b).n() >= x_h3s_pump(h3s_pending_events(old(self).view()), old(self).mem_len()),
+            old(b).n() >= x_h3s_pump(h3s_due(old(self).view()), old(self).mem_len()),
         ensures
             final(self).wf(),
             r.wf(),
@@ -556,7 +601,7 @@ pub trait H3ServerApi: Sized {
             pq_call(old(self).view().pending, final(self).view().pending),
             // Ruling H34F6-R2: h3 starts when it can, and only the start gate closes before it starts.
             h3s_start_ok(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_h3s_pump(h3s_pending_events(old(self).view()), old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_h3s_pump(h3s_due(old(self).view()), old(self).mem_len()),
     ;
 
     /// `Connection::poll_transmit`: the next datagram, unprotected (`QuicServerApi` protects it under its keys).
@@ -577,7 +622,7 @@ pub trait H3ServerApi: Sized {
         requires
             old(self).wf(),
             old(b).n() >= x_h3s_call(old(self).mem_len()) + x_h3s_pump(
-                h3s_pending_events(old(self).view()),
+                h3s_due(old(self).view()),
                 old(self).mem_len(),
             ),
         ensures
@@ -593,9 +638,9 @@ pub trait H3ServerApi: Sized {
                 #[trigger] conn_step_on_timeout(old(self).view().conn, m.conn, now, rand@) && h3s_conn_only(
                     old(self).view(),
                     m,
-                ) && h3s_start_ok(m, final(self).view()),
+                ) && h3s_start_ok(m, final(self).view()) && h3s_step_pump(m, final(self).view(), Seq::empty(), r@),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()) + x_h3s_pump(
-                h3s_pending_events(old(self).view()),
+                h3s_due(old(self).view()),
                 old(self).mem_len(),
             ),
     ;
@@ -615,6 +660,8 @@ pub trait H3ServerApi: Sized {
             ),
         ensures
             final(self).wf(),
+            // The application's calls hand h3 no stream event and add none.
+            final(self).view().conn.v_events_spec() == old(self).view().conn.v_events_spec(),
             r.1.wf(),
             r.1.cap() == 0,
             h3s_step_send_response(old(self).view(), final(self).view(), id, resp@, fin, Seq::empty(), r.1@, r.0),
@@ -641,6 +688,8 @@ pub trait H3ServerApi: Sized {
                 + x_h3s_pump(0, old(self).mem_len()),
         ensures
             final(self).wf(),
+            // The application's calls hand h3 no stream event and add none.
+            final(self).view().conn.v_events_spec() == old(self).view().conn.v_events_spec(),
             r.1.wf(),
             r.1.cap() == 0,
             h3s_step_send_body(old(self).view(), final(self).view(), id, data@, fin, Seq::empty(), r.1@, r.0),

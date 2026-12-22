@@ -863,7 +863,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).inv(),
             timer_due(old(self).v@, now),
             fresh_pool(rnd@, old(self).v@.route, None),
-            old(b).n() >= x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + x_finish(),
+            old(b).n() >= x_q(0) + 2 * x_tm() + x_finish(),
         ensures
             final(self).inv(),
             unit_ok(old(self).v@, Unit::Timer { now, rnd: rand_of(rnd@) }, r.2@[0]),
@@ -871,7 +871,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             tail_ok(r, final(self).v@),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
-            old(b).n() - final(b).n() <= x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + x_finish(),
+            old(b).n() - final(b).n() <= x_q(0) + 2 * x_tm() + x_finish(),
     {
         let ghost v0 = self.v@;
         let ghost a = *self;
@@ -894,7 +894,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_unit_covers(0, v0.size);
             g.q.lemma_wf();
             g.q.lemma_wf();
-            lemma_q_le(quictls::api::qs_events(q0), QS_EVENTS_CAP as nat, g.q.mem_len());
+            lemma_q_le(0, 0, g.q.mem_len());
         }
         let ev = g.q.on_timeout(now, &draw, Tracked(b));
         // the call's randomness is done with (tr-43)
@@ -944,7 +944,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).inv(),
             old(self).v@.backlog.len() > 0,
             fresh_pool(rnd@, old(self).v@.route, None),
-            old(b).n() >= x_q(3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat) + 2 * x_tm()
+            old(b).n() >= x_q(3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat) + 2 * x_tm()
                 + x_finish(),
         ensures
             final(self).inv(),
@@ -952,7 +952,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             tail_ok(r, final(self).v@),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
-            old(b).n() - final(b).n() <= x_q(3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat)
+            old(b).n() - final(b).n() <= x_q(3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat)
                 + 2 * x_tm() + x_finish(),
     {
         let ghost v0 = self.v@;
@@ -989,8 +989,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             g.q.lemma_wf();
             g.q.lemma_wf();
             lemma_q_le(
-                3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + quictls::api::qs_events(q0),
-                3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat,
+                3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat,
+                3 * quic::conn::B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat,
                 g.q.mem_len(),
             );
         }

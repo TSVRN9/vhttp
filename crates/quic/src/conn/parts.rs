@@ -111,12 +111,14 @@ pub(crate) open spec fn wf_streams(
 /// `EV_CAP` of them (`lemma_ev_bound`); the bound carries once the streams close. No event before the peer's transport
 /// parameters (no streams yet).
 #[verifier::opaque]
-pub(crate) open spec fn wf_ev(streams: Option<Streams>, events: Seq<StreamEvent>, no_peer_tp: bool) -> bool {
+pub(crate) open spec fn wf_ev(streams: Option<Streams>, events: Seq<StreamEvent>, no_peer_tp: bool, complete: bool) -> bool {
     &&& events.len() <= EV_CAP
     // T7 (CONN-MEM): the payloads' bytes, within the window while matched (`lemma_ev_bytes_match`), carried past close.
     &&& ev_bytes(events) <= EV_DATA_CAP as nat
     &&& streams matches Some(s) ==> ev_match(s, event_views(events))
     &&& no_peer_tp ==> events.len() == 0 && streams is None
+    // RFC 9000 §12.4, RFC 9001 §5.7: stream frames come in 1-RTT packets only, read once the handshake is complete.
+    &&& !complete ==> events.len() == 0
 }
 
 /// §8.1, per path: the budget's `Sent` entries are exactly the logged datagrams, and PATH_RESPONSE datagrams, sent or

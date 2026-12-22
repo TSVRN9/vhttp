@@ -177,7 +177,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.cfg_spec() == s.cfg_spec(),
             turn_events_ok(s.hist(), r.hist(), s.now_spec()),
             r.mem_len() <= MEM_TOTAL(),
-            r.last_used() <= x_turn(turn_in(s.hist(), r.hist()), turn_out(s.hist(), r.hist()), s.size()),
+            r.last_used() <= x_turn(turn_in(s.hist(), r.hist()), turn_sent(s.hist(), r.hist()), s.size()),
             r.last_used() <= X_TURN(),
             // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
             // timer due moves a due one past the turn's clock.
@@ -216,10 +216,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         let ghost b3 = b.n();
         proof {
             u.lemma_wf();
-            lemma_x_turn_max(din, (MAX_POLLS * MAX_DATAGRAM) as nat, v0.size);
-            lemma_units_fit_turn(din, (MAX_POLLS * MAX_DATAGRAM) as nat, v0.size, v3.size);
+            lemma_x_turn_max(din, MAX_POLLS as nat, v0.size);
+            lemma_units_fit_turn(din, MAX_POLLS as nat, v0.size, v3.size);
         }
-        let (Ghost(run4), Ghost(units4), Ghost(tout)) = transmit_touched(
+        let (Ghost(run4), Ghost(units4), Ghost(ks)) = transmit_touched(
             &mut u,
             touched,
             now,
@@ -236,7 +236,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         };
         proof {
             u.lemma_wf();
-            lemma_turn_preserves(v0, v2, v3, v4, run4, units4, din, tout, e1, e2, b3, b.n());
+            lemma_turn_preserves(v0, v2, v3, v4, run4, units4, din, ks, e1, e2, b3, b.n());
             lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
             if now < u64::MAX && timer_due(v0, now) {
                 let c = choose|c: ConnId| #[trigger] v0.timers.contains_key(c) && v0.timers[c] <= now;
@@ -426,8 +426,8 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
     let ghost n0 = v2.size;
     proof {
         u.lemma_wf();
-        lemma_x_turn_max(0, (MAX_POLLS * MAX_DATAGRAM) as nat, n0);
-        lemma_units_fit_turn(0, (MAX_POLLS * MAX_DATAGRAM) as nat, n0, n0);
+        lemma_x_turn_max(0, MAX_POLLS as nat, n0);
+        lemma_units_fit_turn(0, MAX_POLLS as nat, n0, n0);
     }
     let dl = u.deadline();
     if let Some(t) = dl {
@@ -484,8 +484,8 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         Some((len, from)) => {
             let d = slice_subrange(array_as_slice(rx), 0, len);
             proof {
-                lemma_x_turn_max(d@.len() as nat, (MAX_POLLS * MAX_DATAGRAM) as nat, n0);
-                lemma_units_fit_turn(d@.len() as nat, (MAX_POLLS * MAX_DATAGRAM) as nat, n0, n0);
+                lemma_x_turn_max(d@.len() as nat, MAX_POLLS as nat, n0);
+                lemma_units_fit_turn(d@.len() as nat, MAX_POLLS as nat, n0, n0);
             }
             let ghost p0 = pool@;
             let (t, Ghost(tc), Ghost(vs)) = u.on_datagram(d, from, now, pool, io, Tracked(b));
@@ -528,7 +528,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         old(u).wf(),
         explained(old(u).view(), run@, units@),
         touched matches Some(c) ==> old(u).view().slots.contains_key(c),
-        old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(u).view().size),
+        old(b).n() >= x_transmit(MAX_POLLS as nat, old(u).view().size),
     ensures
         final(u).wf(),
         explained(final(u).view(), r.0@, r.1@),
@@ -537,7 +537,7 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
         final(u).view().hist.len() >= old(u).view().hist.len(),
         final(u).view().hist.take(old(u).view().hist.len() as int) == old(u).view().hist,
         all_sent(final(u).view().hist, old(u).view().hist.len() as int, final(u).view().hist.len() as int),
-        r.2@ == sent_bytes(
+        r.2@ == sent_dgrams(
             final(u).view().hist.subrange(old(u).view().hist.len() as int, final(u).view().hist.len() as int),
         ),
         touched matches Some(c) ==> sent_later(old(u).view(), c, now, final(u).view()),

@@ -131,6 +131,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             code <= 0x3fff_ffff_ffff_ffff,
             old(b).n() >= k_bytes(0),
         ensures
+            // Only `pump` starts h3, so what is due to it (`h3s_due`) moves by the events alone.
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
@@ -174,6 +176,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             !(l is OneRtt),
             old(b).n() >= k_bytes(data@.len() as nat),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
@@ -228,6 +231,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.got matches Some(r) && super::tls_tp::tp_parsed(r, tp),
             old(b).n() >= 2 * k_bytes(0),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
@@ -428,6 +432,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             tp_known(old(self).view().h3s.conn),
             old(b).n() >= k_bytes(2) + 2 * k_h3s(),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
             conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),

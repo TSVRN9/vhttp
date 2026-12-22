@@ -562,10 +562,10 @@ impl Connection {
         }
     }
 
-    /// Some stream has bytes or the FIN left to deliver (D13).
+    /// Some stream has bytes or the FIN left to deliver (D13), and the handshake is complete (no stream data comes before).
     pub closed spec fn stream_backlog(&self) -> bool {
         match self.streams {
-            Some(s) => s.stream_backlog_spec(),
+            Some(s) => self.complete && s.stream_backlog_spec(),
             None => false,
         }
     }
@@ -608,7 +608,7 @@ impl Connection {
     {
         proof { reveal(parts::wf_streams); }
         match &self.streams {
-            Some(s) => s.stream_backlog(),
+            Some(s) => self.complete && s.stream_backlog(),
             None => false,
         }
     }
@@ -1120,7 +1120,7 @@ impl Connection {
     }
 
     closed spec fn wf_ev(&self) -> bool {
-        parts::wf_ev(self.streams, self.events@, self.peer_tp is None)
+        parts::wf_ev(self.streams, self.events@, self.peer_tp is None, self.complete)
     }
 
     closed spec fn wf_cidq(&self) -> bool {

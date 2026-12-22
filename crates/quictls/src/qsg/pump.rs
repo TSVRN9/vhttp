@@ -29,7 +29,7 @@ use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
 #[cfg(verus_keep_ghost)]
-use crate::api::{qs_events, qs_rand, x_qs_bytes, x_qs_pump};
+use crate::api::{qs_rand, x_qs_bytes, x_qs_pump};
 use crate::glue::{Rand, MAX_FEED};
 #[cfg(verus_keep_ghost)]
 use crate::glue::{level_kind, level_rank};
@@ -324,24 +324,24 @@ pub open spec fn x_pump_refeed() -> nat {
     2 * k_h3s() + 1 + x_refeed(MAX_UDP_PAYLOAD as nat, MAX_UDP_PAYLOAD as nat) + x_aead()
 }
 
-/// `pump_run`'s charge on `e` events held: its parts, and `settle`'s pump on those plus what `backlog_step`
+/// `pump_run`'s charge: its parts, and `settle`'s pump on what `backlog_step`
 /// (`B_PUMP + 1`) and the refeed (a UDP payload) queued.
-pub open spec fn x_pump_run(e: nat) -> nat {
+pub open spec fn x_pump_run() -> nat {
     x_pump_drain() + x_pump_step() + x_pump_crypto() + x_pump_refeed() + x_settle(
-        e + B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat,
+        B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat,
     )
 }
 
-/// `pump_backlog`'s ledger (ruling QSG-R2): the parts above, and `settle`'s pump on the
-/// events held before plus what `backlog_step` (`B_PUMP + 1`) and the refeed (a UDP payload) queued.
-pub proof fn lemma_ledger_pump(e: nat, n: nat)
+/// `pump_backlog`'s ledger (ruling QSG-R2): the parts above, and `settle`'s pump on
+/// what `backlog_step` (`B_PUMP + 1`) and the refeed (a UDP payload) queued.
+pub proof fn lemma_ledger_pump(n: nat)
     ensures
         x_pump_drain() + x_pump_step() + x_pump_crypto() + x_pump_refeed() + x_settle(
-            e + B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat,
-        ) <= x_qs_bytes(3 * B_PUMP as nat + MAX_UDP_PAYLOAD as nat + e, n),
+            B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat,
+        ) <= x_qs_pump(n),
 {
     lemma_ledger_flight();
-    lemma_cost_floor(0, 3 * B_PUMP as nat + MAX_UDP_PAYLOAD as nat + e, n);
+    lemma_cost_floor(0, 3 * B_PUMP as nat + MAX_UDP_PAYLOAD as nat, n);
     tls::api::lemma_tls_cost_values();
     assert(EV_CAP == 6);
     assert(u_ev() == 0x30_0000 + 3 * k_h3s() + 0x2000);
@@ -351,7 +351,7 @@ pub proof fn lemma_ledger_pump(e: nat, n: nat)
     assert(x_feed(Level::OneRtt, MAX_UDP_PAYLOAD as nat) == 0x1a2a2554 + 0x100800 * 65535);
     assert(x_aead() <= 0x300_0000);
     assert(k_rx(MAX_UDP_PAYLOAD as nat) <= 0x20_0000_0000);
-    let l = e + B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat;
+    let l = B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat;
     assert((l + 1) * k_h3s() == 0x81a000 * l + 0x81a000);
     assert(x_settle(l) == 0x203ab6000 + 0x91a000 * l);
 }
@@ -656,6 +656,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             old(b).n() >= x_pump_drain(),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
@@ -693,6 +694,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v_crypto_held_ok(old(self).view().h3s.conn),
             old(b).n() >= x_pump_step(),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): no CID issued, none polled.
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
@@ -759,6 +761,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v_crypto_held_ok(old(self).view().h3s.conn),
             old(b).n() >= x_pump_crypto(),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
             conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
@@ -873,6 +876,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_pre(old(self).view()),
             old(b).n() >= x_pump_refeed(),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             // N9 (SCT-R10): the CIDs issued are the draws' only, none polled.
             conn_cids_by(old(self).view().h3s.conn, final(self).view().h3s.conn, qs_rand_cids(qs_rand(*r))),
             final(self).s.wf(),
@@ -960,6 +964,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).wf(),
             old(b).n() >= x_pump_drain() + x_pump_step() + x_pump_crypto(),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
@@ -1010,13 +1015,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     ))
         requires
             old(self).wf(),
-            old(b).n() >= x_pump_run(qs_events(old(self).view())),
+            old(b).n() >= x_pump_run(),
         ensures
             final(self).wf(),
             res.0.wf(),
             res.0.cap() <= qs_ev_cap(),
             pump_step(old(self).view(), now, qs_rand(*r), final(self).view(), res.0@, res.1@),
-            old(b).n() - final(b).n() <= x_pump_run(qs_events(old(self).view())),
+            old(b).n() - final(b).n() <= x_pump_run(),
     {
         hide(qs_ensures_settle);
         let ghost v0 = self.view();
@@ -1025,7 +1030,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let refed = self.pump_refeed(was, now, r, Tracked(b));
         let ghost v3 = self.view();
         proof {
-            lemma_settle_mono(qs_events(v3), qs_events(v0) + B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat);
+            lemma_ev_due(v0.h3s, v3.h3s, B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat);
+            lemma_settle_mono(quic::h3_server_api::h3s_due(v3.h3s), B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat);
             lemma_cids_by_trans(v0.h3s.conn, v2.h3s.conn, v3.h3s.conn, qs_rand_cids(qs_rand(*r)));
         }
         let ev = self.settle(Tracked(b));
@@ -1045,17 +1051,17 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     ))
         requires
             old(self).wf(),
-            old(b).n() >= x_qs_pump(old(self).view(), old(self).mem_len()),
+            old(b).n() >= x_qs_pump(old(self).mem_len()),
         ensures
             final(self).wf(),
             res.0.wf(),
             res.0.cap() <= qs_ev_cap(),
             pump_step(old(self).view(), now, qs_rand(*r), final(self).view(), res.0@, res.1@),
-            old(b).n() - final(b).n() <= x_qs_pump(old(self).view(), old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_qs_pump(old(self).mem_len()),
     {
         hide(qsg_inv);
         proof {
-            lemma_ledger_pump(qs_events(self.view()), self.mem_len());
+            lemma_ledger_pump(self.mem_len());
         }
         self.pump_run(now, r, Tracked(b))
     }

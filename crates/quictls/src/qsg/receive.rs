@@ -54,7 +54,7 @@ use quic::h3s_event::AppEvent;
 use quic::lifecycle::Phase;
 use super::settle::*;
 #[cfg(verus_keep_ghost)]
-use crate::api::{qs_events, x_qs_bytes};
+use crate::api::x_qs_bytes;
 use quic::payload::PacketKind;
 use tls::flight::Level;
 
@@ -170,6 +170,7 @@ pub open spec fn rx_post(
     &&& v.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(v.h3s.conn)
     &&& v_loads_ok(v.h3s.conn)
     &&& ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + 2 * d.len()
+    &&& v.h3s.conn.v_phase_spec() is Open ==> v0.h3s.conn.v_phase_spec() is Open
 }
 
 /// `receive_tls`'s charge: the completion getter twice, the pipeline, TLS's step and the refeed.
@@ -217,15 +218,15 @@ pub proof fn lemma_rx_pipe(v0: SpecQuicServer, s1: SpecQuicServer, d: Seq<u8>, p
 }
 
 /// `receive`'s ledger (ruling QSG-R2): the pipeline, TLS's step and the refeed (`x_rx`, at most `m <= d` bytes per
-/// feed), the stash, and `settle`'s pump on the events held before plus what the pipeline's two passes queued.
-pub proof fn lemma_ledger_receive(d: nat, m: nat, e: nat, n: nat)
+/// feed), the stash, and `settle`'s pump on what the pipeline's two passes queued.
+pub proof fn lemma_ledger_receive(d: nat, m: nat, n: nat)
     requires
         m <= d,
     ensures
-        x_rx(d, m) + x_aead() + x_stash(d) + x_settle(e + 2 * d) <= x_qs_bytes(d + e, n),
+        x_rx(d, m) + x_aead() + x_stash(d) + x_settle(2 * d) <= x_qs_bytes(d, n),
 {
     lemma_ledger_flight();
-    lemma_cost_floor(0, d + e, n);
+    lemma_cost_floor(0, d, n);
     tls::api::lemma_tls_cost_values();
     assert(tls::hs_exec::EV_CAP == 6);
     assert(tls::api::c_tls_byte() * (m + 1) == 0x200 * m + 0x200);
@@ -238,7 +239,7 @@ pub proof fn lemma_ledger_receive(d: nat, m: nat, e: nat, n: nat)
     assert(k_rx(d) == k_bytes(d) + 0x4_0000 * d + 1 + 13608);
     assert(x_rx(d, m) <= 0x10c3db4b58 + 0x280000 * d + 0x301800 * m + 0x10_0000);
     assert(x_aead() <= 0x300_0000);
-    let l = e + 2 * d;
+    let l = 2 * d;
     assert((l + 1) * k_h3s() == 0x81a000 * l + 0x81a000);
     assert(x_settle(l) == 0x203ab6000 + 0x91a000 * l);
 }
@@ -434,6 +435,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v_loads_ok(old(self).view().h3s.conn),
             old(b).n() >= x_refeed(d@.len() as nat, max as nat),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
@@ -494,6 +496,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).wf(),
             old(b).n() >= k_rx(d@.len() as nat),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             final(self).s.wf(),
             opt_kp_wf(final(self).kp),
             kp_ok(final(self).view()),
@@ -565,6 +568,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v_loads_ok(old(self).view().h3s.conn),
             old(b).n() >= k_h3s() + x_refeed(d@.len() as nat, max as nat),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
@@ -606,6 +610,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).wf(),
             old(b).n() >= k_rx(d@.len() as nat) + x_tls_step(feed_max(d@)),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             final(self).s.wf(),
             final(self).tls.wf(),
             final(self).stash == old(self).stash,
@@ -644,6 +649,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).wf(),
             old(b).n() >= x_rx(d@.len() as nat, feed_max(d@)),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             opt_kp_wf(final(self).kp),
             kp_ok(final(self).view()),
             final(self).s.wf(),
@@ -734,17 +740,17 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         CapVec<AppEvent>)
         requires
             old(self).wf(),
-            old(b).n() >= x_qs_bytes(d@.len() + qs_events(old(self).view()), old(self).mem_len()),
+            old(b).n() >= x_qs_bytes(d@.len() as nat, old(self).mem_len()),
         ensures
             final(self).wf(),
             ev.wf(),
             ev.cap() <= qs_ev_cap(),
             receive_step(old(self).view(), d@, path, now, qs_rand(*r), final(self).view(), ev@),
-            old(b).n() - final(b).n() <= x_qs_bytes(d@.len() + qs_events(old(self).view()), old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_qs_bytes(d@.len() as nat, old(self).mem_len()),
     {
         let ghost v0 = self.view();
         proof {
-            lemma_ledger_receive(d@.len() as nat, feed_max(d@), qs_events(v0), self.mem_len());
+            lemma_ledger_receive(d@.len() as nat, feed_max(d@), self.mem_len());
         }
         let Ghost(mid) = self.receive_tls(d, path, now, r, Tracked(b));
         let ghost v3 = self.view();
@@ -757,8 +763,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v4 = self.view();
         proof {
             assert(qsg_stash_ok(v4.stash));
-            assert(qs_events(v4) <= qs_events(v0) + 2 * d@.len());
-            lemma_settle_mono(qs_events(v4), qs_events(v0) + 2 * d@.len());
+            lemma_ev_fed(v3c.h3s.conn, v3.h3s.conn);
+            lemma_ev_due(v0.h3s, v4.h3s, 2 * d@.len());
+            lemma_settle_mono(quic::h3_server_api::h3s_due(v4.h3s), 2 * d@.len());
         }
         proof {
             lemma_kp_same(v3c, v4);

@@ -69,6 +69,7 @@ pub proof fn lemma_conn_inv(c: Connection)
     reveal(parts::wf_parts);
     c.lemma_conn_peer_inv();
     c.lemma_ev_len();
+    c.lemma_ev_complete();
     c.lemma_ev_bytes();
     lemma_bridge_updates_spec();
     c.lemma_cid_upd_len();

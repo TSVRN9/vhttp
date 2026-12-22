@@ -453,8 +453,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             lemma_kp_step_pre(s1, s2);
             lemma_ev_fed(s2.h3s.conn, c);
-            assert(qs_events(s2) <= d@.len());
-            lemma_settle_mono(qs_events(s2), d@.len() as nat);
+            lemma_settle_mono(quic::h3_server_api::h3s_due(s2.h3s), d@.len() as nat);
         }
         let ev = q.settle(Tracked(b));
         proof {

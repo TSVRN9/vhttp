@@ -1880,6 +1880,7 @@ impl Connection {
             c.streams == o.streams,
             c.events == o.events,
             c.peer_tp == o.peer_tp,
+            c.complete == o.complete,
             c.cid_updates == o.cid_updates,
             c.tokens_registered == o.tokens_registered,
             c.live_i == o.live_i,

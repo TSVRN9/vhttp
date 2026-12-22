@@ -56,7 +56,7 @@ use quic::datagram::out_datagram_len;
 use quic::aead::KeyPair;
 use quic::h3_server_api::SendError;
 #[cfg(verus_keep_ghost)]
-use quic::h3_server_api::{h3s_next_req, h3s_req_due};
+use quic::h3_server_api::{h3s_next_req, h3s_req_due, h3s_start_ok, lemma_due_step, lemma_pump_rests};
 use quic::h3s_event::AppEvent;
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
@@ -79,6 +79,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.wf(),
             old(self).stash matches Some((v, _)) ==> v.wf(),
             qsg_conn_ok(v0),
+            qsg_rest(old(self).view()),
             old(self).view() == (SpecQuicServer { h3s: old(self).view().h3s, kp: old(self).view().kp, ..v0 }),
             old(self).view().h3s.conn.v_crypto_kept(v0.h3s.conn),
             tp_kept(old(self).view().h3s.conn, v0.h3s.conn),
@@ -224,6 +225,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash matches Some((v, _)) ==> v.wf(),
             opt_kp_wf(final(self).kp),
             qsg_conn_ok(final(self).view()),
+            qsg_rest(final(self).view()),
             kp_pre(final(self).view()),
             tx_pre(old(self).view(), final(self).view(), now),
             old(b).n() - final(b).n() <= x_pre(),
@@ -238,6 +240,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
             super::pump::lemma_held_fed(self.view().h3s.conn, v1.h3s.conn);
+            super::pipe::lemma_ev_fed(self.view().h3s.conn, v1.h3s.conn);
+            super::pipe::lemma_ev_due(v1.h3s, self.view().h3s, 0);
             reveal(tx_pre);
         }
     }
@@ -252,6 +256,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).stash matches Some((v, _)) ==> v.wf(),
             opt_kp_wf(old(self).kp),
             qsg_conn_ok(old(self).view()),
+            qsg_rest(old(self).view()),
             kp_pre(old(self).view()),
             old(b).n() >= x_seal(),
         ensures
@@ -271,6 +276,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost dv = quic::h3_server_api::h3s_out_view(dg);
         proof {
             lemma_transmit_facts(m.h3s, mm.h3s, now, dv);
+            lemma_unfold_v_events_spec(mm.h3s.conn);
+            lemma_unfold_v_events_spec(m.h3s.conn);
+            lemma_rest_kept(m, mm);
             self.s.lemma_wf();
         }
         let (r, out) = match dg {
@@ -363,22 +371,27 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     >)
         requires
             old(self).wf(),
-            old(b).n() >= x_qs_bytes(qs_events(old(self).view()), old(self).mem_len()),
+            old(b).n() >= x_qs_bytes(0, old(self).mem_len()),
         ensures
             final(self).wf(),
             ev.wf(),
             ev.cap() <= qs_ev_cap(),
             timeout_step(old(self).view(), now, rand@, final(self).view(), ev@),
-            old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()), old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_qs_bytes(0, old(self).mem_len()),
     {
         let ghost v0 = self.view();
         proof {
             self.s.lemma_wf();
-            lemma_ledger_timeout(qs_events(v0), self.s.mem_len(), self.mem_len());
+            lemma_ledger_timeout(self.s.mem_len(), self.mem_len());
         }
         let ev = self.s.on_timeout(now, rand, Tracked(b));
         proof {
+            self.s.lemma_wf();
             lemma_timeout_kept(v0.h3s, self.view().h3s, now, rand@, Seq::empty(), ev@);
+            let m = choose|m: SpecH3Server|
+                #[trigger] conn_step_on_timeout(v0.h3s.conn, m.conn, now, rand@) && h3s_conn_only(v0.h3s, m)
+                    && h3s_start_ok(m, self.view().h3s) && h3s_step_pump(m, self.view().h3s, Seq::empty(), ev@);
+            lemma_pump_rests(m, self.view().h3s, Seq::empty(), ev@);
         }
         self.settle_keys(Ghost(v0), Tracked(b));
         let ghost v1 = self.view();
@@ -432,6 +445,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let res = self.s.send_response(id, resp, fin, Tracked(b));
         proof {
             lemma_respond_kept(v0.h3s, self.view().h3s, id, resp@, fin, Seq::empty(), res.1@, res.0);
+            lemma_rest_kept(v0, self.view());
         }
         self.settle_keys(Ghost(v0), Tracked(b));
         proof {
@@ -465,6 +479,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let res = self.s.send_body(id, data, fin, Tracked(b));
         proof {
             lemma_body_kept(v0.h3s, self.view().h3s, id, data@, fin, Seq::empty(), res.1@, res.0);
+            lemma_rest_kept(v0, self.view());
         }
         self.settle_keys(Ghost(v0), Tracked(b));
         proof {
@@ -502,6 +517,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_keeps_later_live_drained(self.view().h3s.conn, v0.h3s.conn);
             lemma_kept_elim(self.view().h3s.conn, v0.h3s.conn);
             lemma_tp_kept_same(self.view().h3s.conn, v0.h3s.conn);
+            lemma_unfold_v_events_spec(self.view().h3s.conn);
+            lemma_unfold_v_events_spec(v0.h3s.conn);
+            lemma_rest_kept(v0, self.view());
         }
         self.settle_keys(Ghost(v0), Tracked(b));
         proof {
@@ -516,32 +534,34 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     >)
         requires
             old(self).wf(),
-            old(b).n() >= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
+            old(b).n() >= x_qs_bytes(B_PUMP as nat, old(self).mem_len()),
         ensures
             final(self).wf(),
             ev.wf(),
             ev.cap() <= qs_ev_cap(),
             qs_ensures_on_reset_candidate(old(self).view(), final(self).view(), tail@, now, Seq::empty(), ev@),
             qs_reset_step(old(self).view(), tail@, now, final(self).view(), ev@),
-            old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_qs_bytes(B_PUMP as nat, old(self).mem_len()),
     {
         let ghost v0 = self.view();
         proof {
             self.s.lemma_wf();
-            lemma_ledger_reset(qs_events(v0), self.s.mem_len(), self.mem_len());
+            lemma_ledger_reset(self.s.mem_len(), self.mem_len());
         }
         self.s.on_reset_candidate(tail, now, Tracked(b));
         let ghost m = self.view().h3s;
         proof {
             lemma_unfold_v_events_spec(m.conn);
             lemma_unfold_v_events_spec(v0.h3s.conn);
-            assert(h3s_pending_events(m) == h3s_pending_events(v0.h3s));
+            lemma_due_step(v0.h3s, m, 0);
             self.s.lemma_wf();
-            lemma_pump_le(qs_events(v0), self.s.mem_len());
+            lemma_pump_le(0, self.s.mem_len());
         }
         let ev = self.s.pump(Tracked(b));
         proof {
+            self.s.lemma_wf();
             lemma_pump_kept(m, self.view().h3s, Seq::empty(), ev@);
+            lemma_pump_rests(m, self.view().h3s, Seq::empty(), ev@);
             lemma_tp_kept_of(m.conn, v0.h3s.conn);
             lemma_crypto_kept_trans(self.view().h3s.conn, m.conn, v0.h3s.conn);
             assert(v_drained_kept(self.view().h3s.conn, v0.h3s.conn));
@@ -752,6 +772,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(c2.v_rx_measure() <= v0.h3s.conn.v_rx_measure());
             assert(c2.v_phase_spec() == v0.h3s.conn.v_phase_spec());
             assert(self.s.view().h3 == v0.h3s.h3);
+            lemma_unfold_v_events_spec(c2);
+            lemma_unfold_v_events_spec(v0.h3s.conn);
+            if v0.h3s.conn.v_phase_spec() is Closed {
+                assert(quic::recv_stream::event_views(c2.v_events_spec()) =~= Seq::empty());
+            } else {
+                lemma_rest_kept(v0, self.view());
+            }
         }
         self.settle_keys(Ghost(v0), Tracked(b));
         proof {

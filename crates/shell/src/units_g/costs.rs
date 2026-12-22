@@ -4,7 +4,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::needs::{POLL_OUT_CAP, QS_EVENTS_CAP, UPDATES_CAP};
+use super::needs::{POLL_OUT_CAP, UPDATES_CAP};
 #[cfg(verus_keep_ghost)]
 use crate::cost::ROUTE_N;
 #[cfg(verus_keep_ghost)]
@@ -159,32 +159,31 @@ pub proof fn lemma_rt_mono(n: nat)
     ;
 }
 
-/// Each unit's share covers its calls: a datagram unit (the main call on the datagram and the held events, the
-/// fixed calls), a timer or backlog unit, and one poll of a transmit.
+/// Each unit's share covers its calls: a datagram unit (the main call on the datagram, the fixed calls),
+/// a timer or backlog unit, one datagram sent, and a transmit unit's last call and bookkeeping.
 pub proof fn lemma_unit_covers(d: nat, n: nat)
     ensures
-        x_q(d + QS_EVENTS_CAP as nat + B_PUMP as nat) + quictls::api::mem_qs() + x_dgram_fixed() <= x_datagram(d, n),
-        x_q(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat) + 2 * x_tm() + super::draw::x_draw()
+        x_q(d + B_PUMP as nat) + quictls::api::mem_qs() + x_dgram_fixed() <= x_datagram(d, n),
+        x_q(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat) + 2 * x_tm() + super::draw::x_draw()
             + x_finish() <= x_pump(n),
-        x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + super::draw::x_draw() + x_finish() <= x_timer(n),
-        x_q(MAX_DATAGRAM as nat) <= x_unit(n),
-        5 * x_q(0) + 2 * x_tm() <= x_unit(n),
+        x_q(0) + 2 * x_tm() + super::draw::x_draw() + x_finish() <= x_timer(n),
+        x_q(MAX_DATAGRAM as nat) <= c_turn_dgram(),
+        x_q(MAX_DATAGRAM as nat) + 5 * x_q(0) + 2 * x_tm() <= x_unit(n),
 {
     lemma_envelope_values();
     lemma_turn_values();
     quictls::api::lemma_qs_cost_values();
     let a = quictls::api::c_qs_byte();
     let u = quictls::api::c_qs_unit() + 0x1_0000 * 25;
-    assert(x_unit(n) >= 0x4000_0000_0000);
-    assert(B_PUMP == 4096 && quic::aead::MAX_UDP_PAYLOAD == 65535 && QS_EVENTS_CAP == 0x10_0264 && MAX_DATAGRAM == 1200);
-    assert(x_q(d + QS_EVENTS_CAP as nat + B_PUMP as nat) == a * (d + 1053285) + u);
-    assert(a * (d + 1053285) <= c_turn_byte() * (d + 1) + a * 1053284) by (nonlinear_arith)
+    assert(x_unit(n) >= 0x400_0000_0000);
+    assert(B_PUMP == 4096 && quic::aead::MAX_UDP_PAYLOAD == 65535 && MAX_DATAGRAM == 1200);
+    assert(x_q(d + B_PUMP as nat) == a * (d + 4097) + u);
+    assert(a * (d + 4097) <= c_turn_byte() * (d + 1) + a * 4096) by (nonlinear_arith)
         requires
             a == 0x200_0000,
             c_turn_byte() == 0x800_0000,
     ;
-    assert(x_q(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat + QS_EVENTS_CAP as nat) == a * 1127012 + u);
-    assert(x_q(QS_EVENTS_CAP as nat) == a * 1049189 + u);
+    assert(x_q(3 * B_PUMP as nat + quic::aead::MAX_UDP_PAYLOAD as nat) == a * 77824 + u);
     assert(x_q(MAX_DATAGRAM as nat) == a * 1201 + u);
 }
 

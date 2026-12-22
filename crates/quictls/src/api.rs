@@ -201,23 +201,13 @@ pub open spec fn x_qs_bytes(d: nat, n: nat) -> nat {
     c_qs_byte() * (d + 1) + x_qs_call(n)
 }
 
-/// The stream events the connection holds for h3 (fed at this call's `pump`).
-pub open spec fn qs_events(v: SpecQuicServer) -> nat {
-    h3s_pending_events(v.h3s)
-}
-
-/// N4's bound: one unit per queued stream event (`EV_CAP`) and their payload bytes (`EV_DATA_CAP`).
-pub open spec fn qs_events_cap() -> nat {
-    quic::streams::EV_CAP as nat + quic::streams::EV_DATA_CAP as nat
-}
-
 pub open spec fn x_qs_accept(d: nat) -> nat {
     x_qs_bytes(d, 0) + mem_qs()
 }
 
 /// `pump_backlog`: `B_PUMP` teardown nodes, `B_PUMP` CRYPTO bytes to TLS, the stash refed, h3 fed, `B_PUMP` flushed.
-pub open spec fn x_qs_pump(v: SpecQuicServer, n: nat) -> nat {
-    x_qs_bytes(3 * B_PUMP as nat + MAX_UDP_PAYLOAD as nat + qs_events(v), n)
+pub open spec fn x_qs_pump(n: nat) -> nat {
+    x_qs_bytes(3 * B_PUMP as nat + MAX_UDP_PAYLOAD as nat, n)
 }
 
 pub open spec fn x_qs_respond(r: SpecResponse, n: nat) -> nat {
@@ -243,8 +233,9 @@ pub trait QuicServerApi<'a>: Sized {
         ensures
             qs_inv(self.view()),
             self.mem_len() <= mem_qs(),
-            // UNITS-C N4 and N5: what the connection holds for h3 and for the route table is bounded.
-            qs_events(self.view()) <= qs_events_cap(),
+            // UNITS-C N4: no stream event waits for h3 between two calls, so no call pays for one it was not given.
+            quic::h3_server_api::h3s_due(self.view().h3s) == 0,
+            // UNITS-C N5: what the connection holds for the route table is bounded.
             self.view().v_conn_spec().v_updates_spec().len() <= quic::conn::CID_UPDATES_CAP as nat,
             // N8: the connection's own invariant (`ConnApi::lemma_wf`), which `lemma_drained_droppable` reads; it holds
             // RFC 9000 §9.5 over every datagram sent (`quic::api_spec::cid_hist::cid_reuse_ok`).
@@ -287,13 +278,13 @@ pub trait QuicServerApi<'a>: Sized {
         CapVec<AppEvent>)
         requires
             old(self).wf(),
-            old(b).n() >= x_qs_bytes(d@.len() + qs_events(old(self).view()), old(self).mem_len()),
+            old(b).n() >= x_qs_bytes(d@.len() as nat, old(self).mem_len()),
         ensures
             final(self).wf(),
             ev.wf(),
             ev.cap() <= qs_ev_cap(),
             receive_step(old(self).view(), d@, path, now, qs_rand(*r), final(self).view(), ev@),
-            old(b).n() - final(b).n() <= x_qs_bytes(d@.len() + qs_events(old(self).view()), old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_qs_bytes(d@.len() as nat, old(self).mem_len()),
     ;
 
     /// The next datagram, protected under the keys held: its path and bytes, by move.
@@ -313,13 +304,13 @@ pub trait QuicServerApi<'a>: Sized {
     >)
         requires
             old(self).wf(),
-            old(b).n() >= x_qs_bytes(qs_events(old(self).view()), old(self).mem_len()),
+            old(b).n() >= x_qs_bytes(0, old(self).mem_len()),
         ensures
             final(self).wf(),
             ev.wf(),
             ev.cap() <= qs_ev_cap(),
             timeout_step(old(self).view(), now, rand@, final(self).view(), ev@),
-            old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()), old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_qs_bytes(0, old(self).mem_len()),
     ;
 
     /// One bounded step of backlog (D13): its events and its progress `(delivered, freed, streamed)`.
@@ -329,13 +320,13 @@ pub trait QuicServerApi<'a>: Sized {
     ))
         requires
             old(self).wf(),
-            old(b).n() >= x_qs_pump(old(self).view(), old(self).mem_len()),
+            old(b).n() >= x_qs_pump(old(self).mem_len()),
         ensures
             final(self).wf(),
             res.0.wf(),
             res.0.cap() <= qs_ev_cap(),
             pump_step(old(self).view(), now, qs_rand(*r), final(self).view(), res.0@, res.1@),
-            old(b).n() - final(b).n() <= x_qs_pump(old(self).view(), old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_qs_pump(old(self).mem_len()),
     ;
 
     /// The response head and its first body piece (`H3ServerApi::send_response`); `fin` ends it.
@@ -396,14 +387,14 @@ pub trait QuicServerApi<'a>: Sized {
     >)
         requires
             old(self).wf(),
-            old(b).n() >= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
+            old(b).n() >= x_qs_bytes(B_PUMP as nat, old(self).mem_len()),
         ensures
             final(self).wf(),
             ev.wf(),
             ev.cap() <= qs_ev_cap(),
             qs_ensures_on_reset_candidate(old(self).view(), final(self).view(), tail@, now, Seq::empty(), ev@),
             qs_reset_step(old(self).view(), tail@, now, final(self).view(), ev@),
-            old(b).n() - final(b).n() <= x_qs_bytes(qs_events(old(self).view()) + B_PUMP as nat, old(self).mem_len()),
+            old(b).n() - final(b).n() <= x_qs_bytes(B_PUMP as nat, old(self).mem_len()),
     ;
 
     /// 9b4 D9: a Closed connection's live structures to its teardown slots, in O(1).

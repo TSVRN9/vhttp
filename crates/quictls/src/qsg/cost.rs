@@ -119,12 +119,13 @@ pub proof fn lemma_ledger_transmit(ns: nat, n: nat)
 }
 
 /// `on_timeout`: `H3ServerApi::on_timeout` (its call and pump), and the sync.
-pub proof fn lemma_ledger_timeout(e: nat, ns: nat, n: nat)
+pub proof fn lemma_ledger_timeout(ns: nat, n: nat)
     requires
         ns <= mem_h3s(),
     ensures
-        x_h3s_call(ns) + x_h3s_pump(e, ns) + 4 * k_h3s() + quic::api::cost::x_conn(0) <= x_qs_bytes(e, n),
+        x_h3s_call(ns) + x_h3s_pump(0, ns) + 4 * k_h3s() + quic::api::cost::x_conn(0) <= x_qs_bytes(0, n),
 {
+    let e = 0nat;
     lemma_cost_floor(ns, e, n);
     lemma_pump_le(e, ns);
     let p = x_h3s_pump(e, ns);
@@ -143,13 +144,14 @@ pub proof fn lemma_ledger_timeout(e: nat, ns: nat, n: nat)
     ;
 }
 
-/// `on_reset_candidate`: `H3ServerApi::on_reset_candidate`, `pump` on the same events, and the sync.
-pub proof fn lemma_ledger_reset(e: nat, ns: nat, n: nat)
+/// `on_reset_candidate`: `H3ServerApi::on_reset_candidate`, `pump` with none held, and the sync.
+pub proof fn lemma_ledger_reset(ns: nat, n: nat)
     requires
         ns <= mem_h3s(),
     ensures
-        x_h3s_call(ns) + pump_cap(e) + 4 * k_h3s() <= x_qs_bytes(e + B_PUMP as nat, n),
+        x_h3s_call(ns) + pump_cap(0) + 4 * k_h3s() <= x_qs_bytes(B_PUMP as nat, n),
 {
+    let e = 0nat;
     lemma_cost_floor(ns, e, n);
     lemma_qs_cost_values();
     let c = x_h3s_call(ns);

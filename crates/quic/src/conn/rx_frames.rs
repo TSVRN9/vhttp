@@ -404,6 +404,8 @@ impl Connection {
             old(self).wf(),
             old(self).phase_spec() is Open,
             old(self).streams is Some,
+            // RFC 9000 §12.4: a stream frame came in a 1-RTT packet.
+            old(self).complete,
             frame_wf(f@),
             is_stream_layer_frame(f@),
             old(bud).n() >= c_srx(f@),

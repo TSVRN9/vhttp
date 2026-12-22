@@ -299,6 +299,18 @@ pub proof fn lemma_loads_g(c: SpecConn, o: SpecConn, g: nat)
     }
 }
 
+/// What is due to h3 grows by at most the load a step adds (`lemma_due_step` over `ev_load`).
+pub proof fn lemma_ev_due(v0: quic::api_spec::h3s_view::SpecH3Server, v1: quic::api_spec::h3s_view::SpecH3Server, g: nat)
+    requires
+        ev_load(v1.conn) <= ev_load(v0.conn) + g,
+        v1.started ==> v0.started,
+        v1.conn.v_phase_spec() is Open ==> v0.conn.v_phase_spec() is Open,
+    ensures
+        quic::h3_server_api::h3s_due(v1) <= quic::h3_server_api::h3s_due(v0) + g,
+{
+    quic::h3_server_api::lemma_due_step(v0, v1, g);
+}
+
 /// The glue's TLS steps keep the events' load (`v_fed_kept`).
 pub proof fn lemma_ev_fed(c: SpecConn, o: SpecConn)
     requires

@@ -151,9 +151,29 @@ pub open spec fn qsg_conn_ok(v: SpecQuicServer) -> bool {
     &&& v_crypto_held_ok(v.h3s.conn)
 }
 
+/// Between two calls no stream event waits for h3 (`h3s_due`): a call that can add one ends in a pump. So a call's cost is
+/// its own datagram's, never an earlier one's.
+pub open spec fn qsg_rest(v: SpecQuicServer) -> bool {
+    quic::h3_server_api::h3s_due(v.h3s) == 0
+}
+
+/// A step that adds no event, starts no h3 and reopens no connection keeps the rest.
+pub proof fn lemma_rest_kept(v0: SpecQuicServer, v1: SpecQuicServer)
+    requires
+        qsg_rest(v0),
+        v1.h3s.conn.v_events_spec() == v0.h3s.conn.v_events_spec(),
+        v1.h3s.started ==> v0.h3s.started,
+        v1.h3s.conn.v_phase_spec() is Open ==> v0.h3s.conn.v_phase_spec() is Open,
+    ensures
+        qsg_rest(v1),
+{
+    quic::h3_server_api::lemma_due_step(v0.h3s, v1.h3s, 0);
+}
+
 /// The glue's invariant over its view.
 pub open spec fn qsg_inv(v: SpecQuicServer) -> bool {
     &&& qsg_conn_ok(v)
+    &&& qsg_rest(v)
     &&& qsg_keys_ok(v)
     &&& crate::api_spec::qs_kp::qs_kp_inv(v)
 }

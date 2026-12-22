@@ -182,13 +182,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             d@.len() <= MAX_RECV,
             p < MAX_PATHS && (g.addrs@[p as int] == Some(from) || g.addrs@[p as int] is None),
             fresh_pool(rnd@, a.v@.route, None),
-            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_finish(),
+            old(b).n() >= x_q(d@.len() + quic::conn::B_PUMP as nat) + x_finish(),
         ensures
             final(self).inv(),
             dispatch_ok(a.v@, d@, from, now, rand_of(rnd@), r.2@[0]),
             admitted_ok(a.v@, r.2@[0]),
             unit_end(a.v@, r, final(self).v@),
-            old(b).n() - final(b).n() + SHELL_OPS <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_finish(),
+            old(b).n() - final(b).n() + SHELL_OPS <= x_q(d@.len() + quic::conn::B_PUMP as nat) + x_finish(),
     {
         let ghost v0 = a.v@;
         let ghost cc = c as u64;
@@ -205,8 +205,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             g.q.lemma_wf();
             g.q.lemma_wf();
             lemma_q_le(
-                d@.len() + quictls::api::qs_events(q0),
-                d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat,
+                d@.len(),
+                d@.len() + quic::conn::B_PUMP as nat,
                 g.q.mem_len(),
             );
         }
@@ -299,7 +299,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).slots@[c as int] is Some,
             route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Existing(c as u64),
             d@.len() <= MAX_RECV,
-            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_draw() + x_finish(),
+            old(b).n() >= x_q(d@.len() + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_draw() + x_finish(),
         ensures
             final(self).inv(),
             drawn_pool(final(rnd)@, old(rnd)@),
@@ -310,7 +310,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
-            old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat)
+            old(b).n() - final(b).n() <= x_q(d@.len() + quic::conn::B_PUMP as nat)
                 + x_draw() + x_finish(),
     {
         let ghost a = *self;
@@ -379,7 +379,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).inv(),
             route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::NewInitial,
             d@.len() <= MAX_RECV,
-            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_draw() + x_finish(),
+            old(b).n() >= x_q(d@.len() + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_draw() + x_finish(),
         ensures
             final(self).inv(),
             drawn_pool(final(rnd)@, old(rnd)@),
@@ -390,7 +390,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
-            old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat)
+            old(b).n() - final(b).n() <= x_q(d@.len() + quic::conn::B_PUMP as nat)
                 + quictls::api::mem_qs() + x_draw() + x_finish(),
     {
         let ghost a = *self;
@@ -464,7 +464,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         let rr = pool_rand(rnd);
         proof {
-            lemma_q_le(d@.len() as nat, d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat, 0);
+            lemma_q_le(d@.len() as nat, d@.len() + quic::conn::B_PUMP as nat, 0);
         }
         let (qo, ev) = S::accept(self.cfg, d, 0, now, &rr, &self.tp, Tracked(b));
         match qo {
@@ -561,13 +561,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).slots@[c as int] is Some,
             route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::Reset(c as u64),
             d@.len() <= MAX_RECV,
-            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_finish(),
+            old(b).n() >= x_q(d@.len() + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_finish(),
         ensures
             final(self).inv(),
             forall|rnd: SpecRand| dispatch_ok(old(self).v@, d@, from, now, rnd, r.2@[0]),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
-            old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat)
+            old(b).n() - final(b).n() <= x_q(d@.len() + quic::conn::B_PUMP as nat)
                 + x_finish(),
     {
         let ghost a = *self;
@@ -596,8 +596,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             g.q.lemma_wf();
             g.q.lemma_wf();
             lemma_q_le(
-                quictls::api::qs_events(q0) + quic::conn::B_PUMP as nat,
-                d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat,
+                quic::conn::B_PUMP as nat,
+                d@.len() + quic::conn::B_PUMP as nat,
                 g.q.mem_len(),
             );
         }

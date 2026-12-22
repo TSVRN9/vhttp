@@ -1088,14 +1088,23 @@ impl Connection {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
         // No streams: nothing is delivered or reaped, so nothing is ticked.
-        match &mut self.streams {
-            Some(s) => s.deliver_some_b(B_PUMP, &mut self.events, Tracked(bud)),
-            None => {},
+        // Nor before the handshake is complete: no stream has data then.
+        if self.complete {
+            match &mut self.streams {
+                Some(s) => s.deliver_some_b(B_PUMP, &mut self.events, Tracked(bud)),
+                None => {},
+            }
         }
         proof {
+            if !o.complete {
+                assert(ev_pushed(o.events@, o.events@) =~= Seq::<crate::recv_stream::SpecStreamEvent>::empty());
+                if let Some(s) = o.streams {
+                    crate::streams::lemma_peer_step_refl(s, ev_pushed(o.events@, o.events@));
+                }
+            }
             Connection::lemma_streams_conn(o, *self);
             Connection::lemma_ev_plain(o, *self);
-            if o.streams is None {
+            if o.streams is None || !o.complete {
                 crate::streams::lemma_ev_load_none(o.events@);
             }
         }
@@ -1654,7 +1663,7 @@ impl Connection {
             reveal(crate::crx::crx_ok);
         }
         self.complete = true;
-        proof { reveal(parts::wf_solo); reveal(parts::wf_pn); }
+        proof { reveal(parts::wf_solo); reveal(parts::wf_pn); reveal(parts::wf_ev); }
         self.hs_done = HsDone::Pending;
         self.spin = rand[128] & 1 == 1;
         self.issue_cids(rand);

@@ -702,6 +702,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             kp_ok(old(self).view()),
             old(b).n() >= k_bytes(0) + 3 * k_h3s(),
         ensures
+            final(self).view().h3s.started == old(self).view().h3s.started,
             cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
             final(self).s.wf(),
             *final(self) == (QuicServerG { s: final(self).s, ..*old(self) }),
