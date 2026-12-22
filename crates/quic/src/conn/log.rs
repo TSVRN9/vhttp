@@ -2,6 +2,8 @@
 
 use super::*;
 #[cfg(verus_keep_ghost)]
+use crate::rfc_conn::log_frames;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::grants::{end_on, lemma_high_cat, lemma_high_le, rfc_high};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::sent_log::{reset_of, resets_ok, unblocked};
@@ -221,28 +223,6 @@ pub proof fn lemma_within_push(st: Option<Streams>, s: Seq<SpecOutPacket>, p: Sp
     }
 }
 
-/// The frames of the packets `s`, in order.
-pub open spec fn pkts_frames(s: Seq<SpecOutPacket>) -> Seq<SpecFrame>
-    decreases s.len(),
-{
-    if s.len() == 0 {
-        Seq::empty()
-    } else {
-        pkts_frames(s.drop_last()) + s.last().frames
-    }
-}
-
-/// Every frame sent, in order.
-pub open spec fn log_frames(log: Seq<SpecOutDatagram>) -> Seq<SpecFrame>
-    decreases log.len(),
-{
-    if log.len() == 0 {
-        Seq::empty()
-    } else {
-        log_frames(log.drop_last()) + pkts_frames(log.last().packets)
-    }
-}
-
 /// The bytes sent on stream `id`, as `st` counts them.
 pub open spec fn sent_on(st: Option<Streams>, id: u64) -> nat {
     match st {
@@ -257,7 +237,7 @@ pub proof fn lemma_within_high(st: Option<Streams>, s: Seq<SpecOutPacket>, id: u
         within_limits(st, s),
         st matches Some(x) ==> x.wf(),
     ensures
-        rfc_high(pkts_frames(s), id) <= sent_on(st, id),
+        rfc_high(packets_frames(s), id) <= sent_on(st, id),
     decreases s.len(),
 {
     if s.len() > 0 {
@@ -278,7 +258,7 @@ pub proof fn lemma_within_high(st: Option<Streams>, s: Seq<SpecOutPacket>, id: u
             }
         }
         lemma_high_le(fs, id, sent_on(st, id));
-        lemma_high_cat(pkts_frames(q), fs, id);
+        lemma_high_cat(packets_frames(q), fs, id);
     }
 }
 
@@ -296,13 +276,13 @@ pub proof fn lemma_pkts_has(s: Seq<SpecOutPacket>, m: int, n: int) -> (i: int)
         0 <= m < s.len(),
         0 <= n < s[m].frames.len(),
     ensures
-        0 <= i < pkts_frames(s).len(),
-        pkts_frames(s)[i] == s[m].frames[n],
+        0 <= i < packets_frames(s).len(),
+        packets_frames(s)[i] == s[m].frames[n],
     decreases s.len(),
 {
     let q = s.drop_last();
     if m == s.len() - 1 {
-        pkts_frames(q).len() + n
+        packets_frames(q).len() + n
     } else {
         assert(q[m] == s[m]);
         lemma_pkts_has(q, m, n)
@@ -314,7 +294,7 @@ pub proof fn lemma_pkts_within(st: Option<Streams>, s: Seq<SpecOutPacket>)
     requires
         within_limits(st, s),
     ensures
-        frames_within(st, pkts_frames(s)),
+        frames_within(st, packets_frames(s)),
     decreases s.len(),
 {
     reveal(frames_within);
@@ -368,7 +348,7 @@ pub(super) proof fn lemma_sent_push(
 {
     assert(unblocked(log_frames(log.push(d)))) by {
         reveal(parts::wf_sent);
-        let (a, b) = (log_frames(log), pkts_frames(d.packets));
+        let (a, b) = (log_frames(log), packets_frames(d.packets));
         assert(log.push(d).drop_last() =~= log);
         lemma_pkts_within(st, d.packets);
         reveal(frames_within);
@@ -386,7 +366,7 @@ pub(super) proof fn lemma_sent_push(
     reveal(parts::wf_sent);
     reveal(parts::wf_ends);
     reveal(resets_of);
-    let (a, b) = (log_frames(log), pkts_frames(d.packets));
+    let (a, b) = (log_frames(log), packets_frames(d.packets));
     let fs = log_frames(log.push(d));
     assert(log.push(d).drop_last() =~= log);
     assert(fs == a + b);
@@ -399,6 +379,7 @@ pub(super) proof fn lemma_sent_push(
             let i = choose|i: int| 0 <= i < owe.len() && (#[trigger] owe[i] matches SpecFrame::Stream { stream_id, offset, data, .. } && stream_id
                 == j && m <= offset + data.len());
             let q = choose|q: int| 0 <= q < polled.len() && polled[q] == owe[i];
+            lemma_polled_in(polled, d);
             assert(frame_in_datagram(d, polled[q]));
             let (x, y) = choose|x: int, y: int|
                 0 <= x < d.packets.len() && 0 <= y < d.packets[x].frames.len() && #[trigger] d.packets[x].frames[y] == polled[q];

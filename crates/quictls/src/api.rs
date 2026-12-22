@@ -696,6 +696,41 @@ proof fn sat_qs_rx_kp(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: Path
     o.2
 }
 
+/// A feed of a level with nothing unread moves nothing.
+proof fn sat_qs_feed_none(s: SpecQuicServer, l: Level, now: u64, r: SpecRand, max: nat)
+    requires
+        v_crypto_drained(s.v_conn_spec(), crate::glue::level_kind(l)),
+        v_crypto_held_ok(s.v_conn_spec()),
+    ensures
+        crate::api_spec::tls_stop::feed_len(s, l, max) == 0,
+        qs_ensures_feed(s, s, l, now, r, false, max, true, s, Seq::empty()),
+{
+    let c = s.v_conn_spec();
+    crate::qsg::inv::lemma_kept_refl(c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_read_same(c, c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_hs_known_same(c, c);
+    assert(v_crypto_read_bytes(c, crate::glue::level_kind(l), 0) =~= Seq::<u8>::empty());
+}
+
+/// `tls_step` with nothing to feed moves nothing.
+proof fn sat_qs_tls_none(s: SpecQuicServer, now: u64, r: SpecRand, max: nat)
+    requires
+        v_crypto_held_ok(s.h3s.conn),
+        v_loads_ok(s.h3s.conn),
+        h3s_conn_refl(s.h3s.conn),
+        s.level is Initial,
+        !(s.h3s.conn.v_live(PacketKind::OneRtt) && s.h3s.conn.v_phase_spec() is Open),
+        s.h3s.conn.v_phase_spec() is Open ==> v_crypto_drained(s.h3s.conn, PacketKind::Initial) && v_crypto_drained(s.h3s.conn, PacketKind::Handshake),
+    ensures
+        crate::api_spec::qs_ensures::qs_ensures_tls_step(s, s, now, r, max),
+{
+    if s.h3s.conn.v_phase_spec() is Open {
+        sat_qs_feed_none(s, Level::Initial, now, r, max);
+        sat_qs_feed_none(s, Level::Handshake, now, r, max);
+        assert(crate::api_spec::qs_ensures::initial_fed(s, s, now, r, max));
+    }
+}
+
 /// `receive`, wherever the pipeline's relation is met under no key and the datagram does not complete the handshake.
 #[verifier::spinoff_prover]
 pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, path: PathId, now: u64, r: SpecRand) -> (res: (
@@ -712,6 +747,8 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
         h3s_conn_refl(c1),
         d.len() <= integ_limit(),
+        // TLS is handed every unread byte (S4, `feed_stop`), so a step at which nothing moves has none
+        c1.v_phase_spec() is Open ==> v_crypto_drained(c1, PacketKind::Initial) && v_crypto_drained(c1, PacketKind::Handshake),
     ensures
         qs_inv(res.0) && qs_inv(res.1),
         receive_step(res.0, d, path, now, r, res.1, Seq::empty()),
@@ -726,6 +763,7 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
     let new = SpecQuicServer { stash: stash_after(s1, d, path), ..s1 };
     assert(SpecQuicServer { stash: new.stash, ..s1 } == new);
     assert(qs_aead_close(s1, s1, now));
+    sat_qs_tls_none(s1, now, r, feed_max(d));
     assert(receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1));
     reveal(receive_step);
     (old, new)
@@ -875,6 +913,9 @@ pub proof fn sat_QuicServerApi(
 {
     sat_qs_inv(c, t);
     sat_qs_accept(d, path, now, rnd, tp);
+    assert(!(cr.v_phase_spec() is Open)) by {
+        reveal(pipe_receive_step);
+    }
     let _ = sat_qs_receive(c, cr, t, d, path, now, rnd);
     let _ = sat_qs_transmit(c, cp, t, now);
     let _ = sat_qs_on_timeout(c, ct, t, now, rnd.conn);

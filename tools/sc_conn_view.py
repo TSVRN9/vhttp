@@ -40,7 +40,7 @@ DOMAIN = {
     'streams': 'streams', 'dead': 'streams', 'events': 'streams',
     'local_cids': 'cids', 'peer_cids': 'cids', 'cid_updates': 'cids', 'tokens_registered': 'cids',
     'issued_g': 'cids', 'add_mark': 'cids', 'od_add': 'cids', 'routed_g': 'cids', 'dirty_g': 'cids',
-    'out_log': None, 'polled': None, 'tls_out': None,
+    'out_log': None, 'rx_log': None, 'polled': None, 'tls_out': None,
 }
 # View fields that are no Connection field (QC-6b): each space's sent packet numbers are the recovery's store's
 # (`Connection::sent`), so the view packs them from `rs` and a body's `pns_of(<c>.rs.store(k))` reads them back.
@@ -62,15 +62,15 @@ FRAME_WRITES = {
     'close': {'dead', 'lc', 'now', 'streams'},
     'crypto_read': {'crx_1', 'crx_h', 'crx_i', 'lc'},
     'crypto_write': {'ctx_h', 'ctx_i', 'lc', 'tls_left', 'tls_out'},
-    'discard_closed': {'cid_updates', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'events', 'ids', 'lc', 'live_h', 'live_i', 'local_cids', 'recv_1', 'recv_h', 'recv_i', 'sent_h', 'sent_i'},
+    'discard_closed': {'cid_updates', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'events', 'lc', 'live_h', 'live_i', 'local_cids', 'recv_1', 'recv_h', 'recv_i', 'sent_h', 'sent_i'},
     'free_teardown': {'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead'},
-    'on_datagram': {'chal_used', 'cid_updates', 'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'events', 'idle', 'ids', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'recv_1', 'recv_h', 'recv_i', 'sent_1', 'sent_h', 'sent_i', 'spin', 'streams'},
-    'on_handshake_complete': {'chal_used', 'cid_updates', 'complete', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'hs_done', 'ids', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'peer_tp', 'recv_h', 'recv_i', 'sent_h', 'sent_i', 'spin', 'streams'},
-    'on_peer_params': {'dead', 'ids', 'lc', 'now', 'peer_tp', 'streams'},
-    'on_reset_candidate': {'dead', 'lc', 'now', 'peer_cids', 'streams'},
+    'on_datagram': {'chal_used', 'cid_updates', 'crx_1', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'events', 'idle', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'recv_1', 'recv_h', 'recv_i', 'rx_log', 'sent_1', 'sent_h', 'sent_i', 'spin', 'streams'},
+    'on_handshake_complete': {'chal_used', 'cid_updates', 'complete', 'crx_h', 'crx_i', 'ctx_h', 'ctx_i', 'dead', 'hs_done', 'issued_g', 'lc', 'live_h', 'live_i', 'local_cids', 'now', 'peer_tp', 'recv_h', 'recv_i', 'sent_h', 'sent_i', 'spin', 'streams'},
+    'on_peer_params': {'dead', 'lc', 'now', 'peer_tp', 'streams'},
+    'on_reset_candidate': {'dead', 'lc', 'now', 'streams'},
     'on_timeout': {'cid_updates', 'ctx_h', 'ctx_i', 'dead', 'issued_g', 'lc', 'local_cids', 'now', 'paths', 'peer_cids', 'pend', 'sent_1', 'sent_h', 'sent_i', 'streams'},
     'on_tls_alert': {'dead', 'lc', 'now', 'streams'},
-    'poll_cid_updates': {'add_mark', 'cid_updates', 'dirty_g', 'od_add', 'peer_cids', 'routed_g', 'tokens_registered'},
+    'poll_cid_updates': {'add_mark', 'cid_updates', 'dirty_g', 'od_add', 'routed_g', 'tokens_registered'},
     'poll_stream_events': {'events', 'streams'},
     'poll_transmit': {'ctx_h', 'ctx_i', 'dead', 'hs_done', 'idle', 'lc', 'local_cids', 'now', 'out_log', 'paths', 'peer_cids', 'pend', 'polled', 'recv_1', 'recv_h', 'recv_i', 'sent_1', 'sent_h', 'sent_i', 'streams'},
     'stream_release': {'streams'},
@@ -81,7 +81,7 @@ FRAME_WRITES = {
 # Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
 FIELDS_ALL = set()
 OPAQUE = set()  # vocabulary accessors marked #[verifier::opaque]: their unfold and bridge reveal them
-VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'polled', 'tls_out', 'issued_g', 'add_mark', 'od_add', 'routed_g', 'dirty_g', 'tls_left'}  # Vec / Ghost: the view holds `@`
+VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'rx_log', 'polled', 'tls_out', 'issued_g', 'add_mark', 'od_add', 'routed_g', 'dirty_g', 'tls_left'}  # Vec / Ghost: the view holds `@`
 # Arguments taken by their views: a packet as `SpecPlain` (its frames as `Seq<SpecFrame>`), as the relations get them.
 VIEW_ARGS = {
     'gate_spec': [('p: &PlainPacket', 'p: SpecPlain'), ('p.scid@', 'p.scid'), ('p.dcid@', 'p.dcid'),
@@ -180,7 +180,7 @@ def rewrite(name, method, text):
                 ln = ln.replace(e.replace('self.', r + '.'), '%s.%s.%s' % (r, DOMAIN[f], f))
         for r in recv:
             for m in re.finditer(r'\b%s\.(\w+)\b(?!\s*\()' % re.escape(r), ln.split('//')[0]):
-                if m.group(1) in FIELDS_ALL and m.group(1) not in DOMAIN and m.group(1) != 'pend':
+                if m.group(1) in FIELDS_ALL and m.group(1) not in DOMAIN and m.group(1) not in ('pend', 'owe', 'done_g'):
                     sys.exit('sc_conn_view: %s reads Connection.%s, which has no SpecConn domain (add it to DOMAIN and '
                              'SpecConn, or to VIRTUAL)' % (name, m.group(1)))
         for r in recv:
@@ -246,32 +246,32 @@ DROP = [re.compile(x) for x in (r'^new\.wf\(\)$', r'^new\.settled\(\)$', r'^new_
 # parameters. The op's pub fn ensures each over the views (as it does its frame) and `lemma_step_<op>` requires it so.
 # on_datagram, poll_transmit and on_timeout carry theirs separately (QC-6a2/6a3).
 STREAMS_STEP = {
-    'stream_write': ['conn_peer_step_by(old, new, write_fin(id, data.len(), fin, r), None)', 'conn_limits_kept(old, new)'],
-    'stream_reset': ['conn_peer_step_by(old, new, None, Some(id))', 'conn_limits_kept(old, new)',
+    'stream_write': ['conn_peer_step_by(old, new, write_fin(id, data.len(), fin, r), None)', 'conn_judges_kept(old, new)'],
+    'stream_reset': ['conn_peer_step_by(old, new, None, Some(id))', 'conn_judges_kept(old, new)',
                      'conn_reset_queued(old, new, id, code)'],
 }
 # CONN-IF: on_tls_alert and on_reset_candidate close (the Some to None arm) or keep the streams; on_handshake_complete
 # keeps them or closes them (its close paths).
 for _op in ('stream_stop_sending', 'close', 'on_peer_params', 'backlog_step', 'on_tls_alert', 'on_reset_candidate', 'on_handshake_complete'):
-    STREAMS_STEP[_op] = ['conn_peer_step(old, new)', 'conn_limits_kept(old, new)']
+    STREAMS_STEP[_op] = ['conn_peer_step(old, new)', 'conn_judges_kept(old, new)']
 # CONN-IF (H34-R1): stream_release's step: only `id`'s release, its removal and the slot's credit (conn/stream_count.rs).
 # Ruling RSF-R1: the application's stop pends STOP_SENDING with its code (`conn_stop_queued`, conn/stream_count.rs), as
 # stream_reset pends RESET_STREAM (`conn_reset_queued`).
 STREAMS_STEP['stream_stop_sending'] = STREAMS_STEP['stream_stop_sending'] + ['conn_stop_queued(old, new, id, code)',
                                                                        'conn_stop_kept(old, new, id)']
-STREAMS_STEP['stream_release'] = ['conn_release_step(old, new, id)', 'conn_limits_kept(old, new)']
+STREAMS_STEP['stream_release'] = ['conn_release_step(old, new, id)', 'conn_judges_kept(old, new)']
 # Ruling H34F-R3 (SAT-OPEN): the receive, timer and transmit paths step the streams too (G1 across them for H3ServerG).
 # on_datagram also keeps the peer limits; poll_transmit does not (its MAX_STREAMS commits raise them), nor on_timeout.
 # Ruling H34F-R14: on_datagram's appended events weigh at most the packets' load (a STREAM frame delivers at most its
 # own length, `Deliver { max: data.len() }`; buffered bytes beyond wait for backlog_step's `deliver_some`).
 STREAMS_STEP['on_datagram'] = ['conn_peer_step(old, new)', 'conn_limits_kept(old, new)',
                                'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= plains_load(packets)']
-STREAMS_STEP['on_timeout'] = ['conn_peer_step(old, new)']
+STREAMS_STEP['on_timeout'] = ['conn_peer_step(old, new)', 'conn_judges_kept(old, new)']
 # QS-G (G9): backlog_step's delivery queues at most one `Data` event of at most `B_PUMP` bytes (`deliver_some_b`), so
 # its events weigh at most `B_PUMP + 1` (QuicServerG::pump_backlog's cost).
 STREAMS_STEP['backlog_step'] = STREAMS_STEP['backlog_step'] + [
     'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1']
-STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)']
+STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)', 'conn_credits_sent(old, new)']
 # Ruling H34F-R15: poll_stream_events hands the events over and its streams take a `poll_steps` over them (each
 # taken event returns its bytes' credit and lets its stream deliver again), so its frame no longer keeps the streams.
 STREAMS_STEP['poll_stream_events'] = ['conn_poll_step(old, new)']
@@ -305,7 +305,14 @@ PATHS_STEP = {
 }
 # Phase 9b P4 (rule 6): a datagram sent while Closing carries the recorded close (api_spec/p9c.rs), which the CRYPTO ops
 # keep (conn/stream_count.rs; the other ops' `conn_no_revival` or frame says so).
+# `on_datagram`: why a datagram closes the connection, that an error handed over with it does (conn/rfcq.rs),
+# each frame judged in the state the frames before it left (conn/frame_stop.rs), and the packets logged (rfc_conn.rs).
 CLOSE_STEP = {
+    'on_datagram': ['crate::conn::conn_close_refused(old, new, packets, crate::conn::error_code_v(error))',
+                    'crate::conn::conn_error_ends(new, path, datagram_len, packets, error)',
+                    'crate::conn::conn_frames_judged(old, new, path, datagram_len, packets, crate::conn::error_code_v(error))',
+                    'crate::rfc_conn::conn_rx_logged(old, new, path, datagram_len, now, packets, crate::conn::error_code_v(error))',
+                    'crate::rfc_conn::conn_frames_lawful(old, new, crate::conn::error_code_v(error))'],
     'poll_transmit': ['close_tx_ok(old, r)'],
     'crypto_read': ['conn_close_kept(old, new)'],
     'crypto_write': ['conn_close_kept(old, new)'],

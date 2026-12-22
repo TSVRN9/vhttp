@@ -353,53 +353,69 @@ pub proof fn lemma_issues_body(old: SpecQuicServer, id: u64, data: Seq<u8>, fin:
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
-/// The pipeline's part of `accept`: the connection `c0` it created holds one CID, the draw's first, and the client's
-/// original DCID; the datagram that opened it issued from `rand` only.
-#[verifier::spinoff_prover]
-proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams,
-    k: Seq<Option<SpecKeyPair>>, c: SpecConn) -> (c0: SpecConn)
-    requires
-        accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
-    ensures
-        initial_od(d) is Some,
-        c0.cids.issued_g == seq![rand.subrange(0, 8)],
-        c0.cids.add_mark == 0,
-        c0.cids.od_add == seq![initial_od(d)->Some_0],
-        c0.cids.routed_g == Set::<Seq<u8>>::empty(),
-        c0.cids.dirty_g == 0,
-        c0.hs.hs_dl == hs_deadline(now),
-        conn_issued_by(c0, c, rand_cids(rand)),
-        conn_close_kept(c0, c),
-{
-    hide(quic::protect::rfc_open_datagram);
-    reveal(accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
-    lemma_unfold_v_hs_dl_spec(c0);
-    c0
+/// The connection `accept` creates for `d`, before the datagram is processed: its CID state and handshake deadline.
+spec fn accept_first(d: Seq<u8>, now: u64, r: SpecRand, c0: SpecConn) -> bool {
+    &&& exists|p: quic::datagram::SpecPlain| initial_od(d) == Some(p.dcid) && #[trigger] quic::conn::conn_accept_cids(p, r.conn, c0)
+    &&& c0.hs.hs_dl == hs_deadline(now)
 }
 
-/// The glue's part of `accept`: past the pipeline's connection `c`, TLS's step and `settle` issue from the draws only.
+/// The datagram's step (`ConnApi::accept`, then `on_datagram`) issues from the connection's draw.
 #[verifier::spinoff_prover]
-proof fn lemma_accept_glue(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, new: SpecQuicServer,
-    ev: Seq<AppEvent>) -> (res: (Seq<Option<SpecKeyPair>>, SpecConn))
+proof fn lemma_accept_dgram(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams,
+    k: Seq<Option<SpecKeyPair>>, c: SpecConn)
+    requires
+        accept_datagram_step(d, path, now, r.conn, tp, k, Some(c)),
+    ensures
+        exists|c0: SpecConn| accept_first(d, now, r, c0) && #[trigger] conn_issued_by(c0, c, qs_rand_cids(r)) && conn_close_kept(c0, c),
+{
+    reveal(accept_datagram_step);
+    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, r.conn, tp, k, c0, c);
+    lemma_unfold_v_hs_dl_spec(c0);
+    lemma_rand_cids_in(r);
+    assert(conn_issued_by(c0, c, rand_cids(r.conn)));
+    assert(conn_issued_by(c0, c, qs_rand_cids(r)));
+    assert(accept_first(d, now, r, c0));
+}
+
+/// `accept`'s steps: the datagram's, then TLS's and `settle`, which issue from its draws only.
+#[verifier::spinoff_prover]
+proof fn lemma_accept_tail(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, new: SpecQuicServer,
+    ev: Seq<AppEvent>, k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer)
+    requires
+        crate::api_spec::qs_kp::accept_mid_kp(d, path, now, r, tp, new, ev, k, c, s1, s2),
+    ensures
+        accept_datagram_step(d, path, now, r.conn, tp, k, Some(c)),
+        conn_cids_by(c, s2.h3s.conn, qs_rand_cids(r)),
+        conn_cids_by(s2.h3s.conn, new.h3s.conn, qs_rand_cids(r)),
+{
+    reveal(crate::api_spec::qs_kp::accept_mid_kp);
+    lemma_settle_cids(s2, new, Seq::empty(), ev);
+}
+
+/// `accept` issues from its draws only, from `accept_first`'s state on.
+#[verifier::spinoff_prover]
+proof fn lemma_accept_first(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, new: SpecQuicServer,
+    ev: Seq<AppEvent>)
     requires
         accepted_ok(d, path, now, r, tp, Some(new), ev),
     ensures
-        accept_datagram_step(d, path, now, r.conn, tp, res.0, Some(res.1)),
-        conn_cids_by(res.1, new.h3s.conn, qs_rand_cids(r)),
+        exists|c0: SpecConn| accept_first(d, now, r, c0) && #[trigger] conn_issued_by(c0, new.h3s.conn, qs_rand_cids(r)),
 {
-    hide(crate::api_spec::qs_ensures::qs_ensures_settle);
-    reveal(accepted_ok);
     let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] crate::api_spec::qs_kp::accept_mid_kp(d, path, now, r, tp, new, ev, k, c, s1, s2);
-    reveal(crate::api_spec::qs_kp::accept_mid_kp);
-    lemma_settle_cids(s2, new, Seq::empty(), ev);
-    lemma_cids_by_trans(c, s2.h3s.conn, new.h3s.conn, qs_rand_cids(r));
-    (k, c)
+    assert(crate::api_spec::qs_kp::accept_mid_kp(d, path, now, r, tp, new, ev, k, c, s1, s2)) by {
+        reveal(accepted_ok);
+    }
+    lemma_accept_tail(d, path, now, r, tp, new, ev, k, c, s1, s2);
+    lemma_accept_dgram(d, path, now, r, tp, k, c);
+    let ks = qs_rand_cids(r);
+    let c0 = choose|c0: SpecConn| accept_first(d, now, r, c0) && #[trigger] conn_issued_by(c0, c, ks) && conn_close_kept(c0, c);
+    lemma_cids_by_trans(c0, c, s2.h3s.conn, ks);
+    lemma_cids_by_trans(c0, s2.h3s.conn, new.h3s.conn, ks);
+    assert(accept_first(d, now, r, c0) && conn_issued_by(c0, new.h3s.conn, ks));
 }
 
 /// `accept`'s connection: the client's original DCID's `Add` unpolled, the issued CIDs distinct and the draws' only.
-#[verifier::spinoff_prover]
 pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams,
     new: SpecQuicServer, ev: Seq<AppEvent>)
     requires
@@ -417,16 +433,13 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         qs_routed(new) == Set::<Seq<u8>>::empty() && qs_clean(new),
         new.h3s.conn.hs.hs_dl == hs_deadline(now),
 {
-    let (k, c) = lemma_accept_glue(d, path, now, r, tp, new, ev);
-    let c0 = lemma_accept_pipe(d, path, now, r.conn, tp, k, c);
+    lemma_accept_first(d, path, now, r, tp, new, ev);
     let ks = qs_rand_cids(r);
+    let c0 = choose|c0: SpecConn| accept_first(d, now, r, c0) && #[trigger] conn_issued_by(c0, new.h3s.conn, ks);
     lemma_rand_cids_in(r);
-    lemma_cids_by_mono(c0, c, rand_cids(r.conn), ks);
-    lemma_cids_by_trans(c0, c, new.h3s.conn, ks);
     let cn = new.h3s.conn;
     lemma_unfold_v_updates_spec(cn);
     let g = cn.cids.issued_g;
-    assert(v_cids_inv(cn));
     assert(g[0] == r.conn.subrange(0, 8));
     assert(ks[0] == rand_cids(r.conn)[0]);
     assert forall|a: int| 0 <= a < g.len() implies ks.contains(#[trigger] g[a]) by {

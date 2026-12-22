@@ -22,7 +22,7 @@ use crate::api_spec::conn_vocab::trans::*;
 use crate::api_spec::conn_vocab::unfold::{lemma_unfold_v_close_spec, lemma_unfold_v_events_spec, lemma_unfold_v_phase_spec};
 use crate::api_spec::h3s_compose::*;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::h3s_ensures::*;
+use crate::api_spec::{h3s_closes::*, h3s_ensures::*};
 use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::h3s_view::h3s_pending_bytes;
@@ -181,9 +181,9 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
         final(g).wf(),
         pump_kept(final(g).conn.view(), old(g).conn.view()),
         final(g).conn.view().v_events_spec() == old(g).conn.view().v_events_spec(),
-        final(g).started ==> old(g).conn.view().v_live(PacketKind::OneRtt)
-            && old(g).conn.view().v_phase_spec() is Open && final(g).h3.view().v_ctrl_bytes()
-            == ctrl_preamble(),
+        final(g).started ==> old(g).conn.view().v_live(PacketKind::OneRtt) && old(g).conn.view().v_phase_spec() is Open
+            && final(g).h3.view().v_ctrl_bytes() == ctrl_preamble() && exists|o: Seq<Output>| #[trigger]
+            h3_step_start(old(g).h3.view(), final(g).h3.view(), Seq::empty(), o),
         !final(g).started ==> final(g).h3.view() == old(g).h3.view(),
         // Ruling H34F6-R2, both ways: the close only when the peer's limit is short, the start whenever it is not.
         closed ==> !final(g).started && old(g).conn.view().v_phase_spec() is Open && (h3s_peer_uni(old(g).conn.view())
@@ -391,6 +391,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             assert(c1.streams.events == c0.streams.events);
         }
         let mut app: CapVec<AppEvent>;
+        let ghost mut cp = c1;
         if self.started {
             let evs = self.conn.poll_stream_events(Tracked(b));
             let ghost c2 = self.conn.view();
@@ -407,6 +408,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 assert(evs@.len() <= EV_CAP);
             }
             self.es = Ghost(h3s_es_next(c1, c2, self.es@));
+            proof {
+                cp = c2;
+            }
             let m = evs.len();
             // `CapVec::new`'s slot writes (ruling R8).
             tick(Tracked(b), (7 * m + 1) as u64);
@@ -450,7 +454,6 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_unfold_v_events_spec(c3);
             lemma_unfold_v_events_spec(c0);
             let v4 = self.view();
-            reveal(h3s_step_pump);
             assert(v4.reset_ids == v0.reset_ids);
             assert((v4.v_conn_spec().rs is Some) == (v0.v_conn_spec().rs is Some));
             assert(v4.v_conn_spec().v_out_log() == v0.v_conn_spec().v_out_log());
@@ -483,6 +486,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 }
             }
             assert(h3s_start_ok(v0, v4));
+            lemma_pump_closes(v0, v4, h1, ev0, cp, c3);
+            assert(h3s_step_pump(v0, v4, Seq::empty(), app@)) by {
+                reveal(h3s_step_pump);
+            }
         }
         app
     }

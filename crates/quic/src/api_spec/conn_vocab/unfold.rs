@@ -774,6 +774,17 @@ pub proof fn lemma_unfold_v_mtu_failed_at(this: SpecConn, q: PathId)
 {
 }
 
+/// `v_no_pn`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_no_pn(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_no_pn(k) == ({
+            this.v_sent(k).next_pn_spec() >= PN_MAX || !crate::pn::pn_len_ok(this.v_sent(k).next_pn_spec(), this.v_sent(k).largest_acked_spec(), 4)
+        }),
+{
+    reveal(SpecConn::v_no_pn);
+}
+
 /// `v_now_spec`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_now_spec(this: SpecConn)
@@ -901,6 +912,26 @@ pub proof fn lemma_unfold_v_phase_spec(this: SpecConn)
     ensures
         this.v_phase_spec() == ({
             this.lc.lc.phase_spec()
+        }),
+{
+}
+
+/// `v_pn_out`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_pn_out(this: SpecConn)
+    ensures
+        this.v_pn_out() == ({
+            exists|k: PacketKind| #[trigger] this.v_live(k) && this.v_no_pn(k)
+        }),
+{
+}
+
+/// `v_pns_same`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_pns_same(this: SpecConn, o: SpecConn)
+    ensures
+        this.v_pns_same(o) == ({
+            forall|k: PacketKind| #[trigger] this.v_sent(k).next_pn_spec() == o.v_sent(k).next_pn_spec()
         }),
 {
 }
@@ -1176,6 +1207,20 @@ pub proof fn lemma_unfold_v_rx_rec_req(this: SpecConn, old: SpecConn, path: Path
                 validated: |q: PathId|
                     q != old.hs.hs_path && old.v_has_path(q) && !(old.paths.paths.state_spec(q) is Validated)
                         && this.paths.paths.state_spec(q) is Validated,
+            }
+        }),
+{
+}
+
+/// `v_send_ends`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_send_ends(this: SpecConn, o: SpecConn, sent: bool)
+    ensures
+        this.v_send_ends(o, sent) == ({
+            if this.v_phase_spec() is Open {
+                sent || this.v_pns_same(o)
+            } else {
+                !sent && this.v_phase_spec() is Closed && o.v_pn_out()
             }
         }),
 {
@@ -1542,6 +1587,7 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
                 0 <= i < d.packets.len() ==> o.v_sent((#[trigger] d.packets[i]).kind).next_pn_spec()
                     <= d.packets[i].pn
             &&& forall|k: PacketKind| #[trigger] pns_ok(packets_pns(d.packets, k), c.v_sent(k).next_pn_spec())
+            &&& forall|k: PacketKind| pns_built(#[trigger] packets_pns(d.packets, k), o.v_sent(k).next_pn_spec(), c.v_sent(k).next_pn_spec())
             &&& forall|i: int, j: int|
                 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> (
                 #[trigger] d.packets[i].frames[j] matches SpecFrame::Ack(a) ==> forall|pn: u64|

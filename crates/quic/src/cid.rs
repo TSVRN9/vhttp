@@ -206,12 +206,105 @@ pub struct LocalCids {
     max_sent: u64,
     /// Sequence numbers whose NEW_CONNECTION_ID frame is owed, each still active.
     pending: SmallQ<u64>,
+    /// The (sequence number, CID) of each NEW_CONNECTION_ID frame sent, in order.
+    sent: Ghost<Seq<(u64, Seq<u8>)>>,
+}
+
+/// `LocalCids::wf`'s part on the frames sent: the highest sequence number is one of theirs, each active CID up to it
+/// was sent, and those above it are owed in order.
+#[verifier::opaque]
+pub open spec fn local_sent_ok(active: Seq<LocalEntry>, pending: Seq<u64>, max_sent: u64, sent: Seq<(u64, Seq<u8>)>) -> bool {
+    &&& max_sent == 0 || exists|i: int| 0 <= i < sent.len() && (#[trigger] sent[i]).0 == max_sent
+    &&& forall|i: int| 0 <= i < sent.len() ==> (#[trigger] sent[i]).0 <= max_sent
+    &&& forall|i: int| 0 <= i < active.len() ==> {
+        let e = #[trigger] active[i];
+        if e.0 > max_sent { pending.contains(e.0) } else { e.0 == 0 || sent.contains((e.0, e.1@)) }
+    }
+    &&& forall|i: int, j: int| 0 <= i < j < pending.len() && #[trigger] pending[j] > max_sent ==> #[trigger] pending[i] < pending[j]
+}
+
+/// `x` is before `y` in `s`.
+spec fn pair_of(s: Seq<u64>, x: u64, y: u64) -> bool {
+    exists|i: int, j: int| 0 <= i < j < s.len() && #[trigger] s[i] == x && #[trigger] s[j] == y
+}
+
+/// `t` keeps the order of `s`.
+spec fn order_kept(s: Seq<u64>, t: Seq<u64>) -> bool {
+    forall|x: int, y: int| 0 <= x < y < t.len() ==> pair_of(s, #[trigger] t[x], #[trigger] t[y])
+}
+
+/// An active CID is retired, and its frame owed no longer.
+proof fn lemma_sent_retired(a0: Seq<LocalEntry>, p0: Seq<u64>, p: Seq<u64>, m: u64, t: Seq<(u64, Seq<u8>)>, i: int)
+    requires
+        0 <= i < a0.len(),
+        local_sent_ok(a0, p0, m, t),
+        order_kept(p0, p),
+        forall|j: int| 0 <= j < a0.len() && j != i ==> (#[trigger] a0[j]).0 != a0[i].0,
+        forall|x: u64| #[trigger] p.contains(x) <==> p0.contains(x) && x != a0[i].0,
+    ensures
+        local_sent_ok(a0.remove(i), p, m, t),
+{
+    reveal(local_sent_ok);
+    let a = a0.remove(i);
+    assert forall|j: int| 0 <= j < a.len() implies {
+        let e = #[trigger] a[j];
+        if e.0 > m { p.contains(e.0) } else { e.0 == 0 || t.contains((e.0, e.1@)) }
+    } by {
+        let jo = if j < i { j } else { j + 1 };
+        assert(a[j] == a0[jo]);
+        assert(a0[jo].0 > m ==> p0.contains(a0[jo].0));
+    }
+    assert forall|x: int, y: int| 0 <= x < y < p.len() && #[trigger] p[y] > m implies #[trigger] p[x] < p[y] by {
+        assert(pair_of(p0, p[x], p[y]));
+        let (xo, yo) = choose|xo: int, yo: int| 0 <= xo < yo < p0.len() && #[trigger] p0[xo] == p[x] && #[trigger] p0[yo] == p[y];
+        assert(p0[xo] < p0[yo]);
+    }
+}
+
+/// The first frame owed is sent.
+proof fn lemma_sent_next(a: Seq<LocalEntry>, p0: Seq<u64>, m0: u64, t0: Seq<(u64, Seq<u8>)>, c: Seq<u8>)
+    requires
+        p0.len() > 0,
+        local_sent_ok(a, p0, m0, t0),
+        forall|i: int| 0 <= i < a.len() && (#[trigger] a[i]).0 == p0[0] ==> a[i].1@ == c,
+    ensures
+        local_sent_ok(a, p0.drop_first(), if p0[0] > m0 { p0[0] } else { m0 }, t0.push((p0[0], c))),
+{
+    reveal(local_sent_ok);
+    let (s, p) = (p0[0], p0.drop_first());
+    let (t, m) = (t0.push((s, c)), if s > m0 { s } else { m0 });
+    assert(t[t0.len() as int].0 == s);
+    if m != 0 && m == m0 {
+        let w = choose|w: int| 0 <= w < t0.len() && (#[trigger] t0[w]).0 == m0;
+        assert(t[w].0 == m);
+    }
+    assert forall|i: int| 0 <= i < a.len() implies {
+        let e = #[trigger] a[i];
+        if e.0 > m { p.contains(e.0) } else { e.0 == 0 || t.contains((e.0, e.1@)) }
+    } by {
+        let e = a[i];
+        if e.0 > m0 {
+            let w = choose|w: int| 0 <= w < p0.len() && p0[w] == e.0;
+            if w > 0 {
+                assert(p0[0] < p0[w]);
+                assert(p[w - 1] == e.0);
+            } else {
+                assert(t[t0.len() as int] == (e.0, e.1@));
+            }
+        } else if e.0 != 0 {
+            let w = choose|w: int| 0 <= w < t0.len() && t0[w] == (e.0, e.1@);
+            assert(t[w] == (e.0, e.1@));
+        }
+    }
+    assert forall|i: int, j: int| 0 <= i < j < p.len() && #[trigger] p[j] > m implies #[trigger] p[i] < p[j] by {
+        assert(p0[i + 1] < p0[j + 1]);
+    }
 }
 
 impl LocalCids {
     /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
     pub closed spec fn drop_work(&self) -> nat {
-        let LocalCids { active: _active, ever: _ever, next_seq: _, max_sent: _, pending } = *self;
+        let LocalCids { active: _active, ever: _ever, next_seq: _, max_sent: _, pending, sent: _ } = *self;
         // `active`: `Copy` elements.
         1
         // `ever`: `Copy` elements.
@@ -221,7 +314,7 @@ impl LocalCids {
 
     /// T7: the heap bytes held, a term per buffer (no `..`): the two lists, and the ring at its capacity.
     pub closed spec fn heap_bytes(&self) -> nat {
-        let LocalCids { active, ever, next_seq: _, max_sent: _, pending } = *self;
+        let LocalCids { active, ever, next_seq: _, max_sent: _, pending, sent: _ } = *self;
         (LOCAL_ENTRY_BYTES as nat) * active@.len() + (EVER_ENTRY_BYTES as nat) * ever@.len() + (
         crate::mem::U64_SLOT_BYTES as nat) * pending.cap_spec()
     }
@@ -263,6 +356,12 @@ impl LocalCids {
         &&& self.pending@.no_duplicates()
         &&& forall|i: int|
             0 <= i < self.pending@.len() ==> local_has_seq(self.active@, #[trigger] self.pending@[i])
+        &&& local_sent_ok(self.active@, self.pending@, self.max_sent, self.sent@)
+    }
+
+    /// The (sequence number, CID) of each NEW_CONNECTION_ID frame sent, in order.
+    pub closed spec fn sent_spec(&self) -> Seq<(u64, Seq<u8>)> {
+        self.sent@
     }
 
     /// Active CIDs (issued, not retired), ascending sequence number.
@@ -323,6 +422,7 @@ impl LocalCids {
                     #[trigger] self.pending_spec()[i],
                 ),
             self.pending_spec().len() <= ISSUE_CAP_LIFETIME,
+            local_sent_ok(self.active_spec(), self.pending_spec(), self.max_sent_spec(), self.sent_spec()),
     {
         assert forall|i: int, j: int| 0 <= i < j < self.issued().len() implies #[trigger] self.issued()[i]
             != #[trigger] self.issued()[j] by {
@@ -339,14 +439,16 @@ impl LocalCids {
             r.next_seq_spec() == 1,
             r.max_sent_spec() == 0,
             r.pending_spec().len() == 0,
+            r.sent_spec().len() == 0,
     {
         let mut active = Vec::new();
         active.push((0u64, cid0, token0));
         let mut ever = Vec::new();
         ever.push((cid0, token0));
-        let r = LocalCids { active, ever, next_seq: 1, max_sent: 0, pending: SmallQ::new(ISSUE_CAP_LIFETIME + 1) };
+        let r = LocalCids { active, ever, next_seq: 1, max_sent: 0, pending: SmallQ::new(ISSUE_CAP_LIFETIME + 1), sent: Ghost(Seq::empty()) };
         assert(r.active@ =~= seq![(0u64, cid0, token0)]);
         assert(r.issued() =~= seq![cid0@]);
+        proof { reveal(local_sent_ok); }
         r
     }
 
@@ -495,6 +597,7 @@ impl LocalCids {
             },
             r ==> final(self).active_spec().len() <= peer_limit,
             !r ==> *final(self) == *old(self),
+            final(self).sent_spec() == old(self).sent_spec(),
     {
         let n = self.active.len();
         if n as u64 >= peer_limit || n as u64 >= ISSUE_CAP_ACTIVE || self.ever.len()
@@ -566,6 +669,20 @@ impl LocalCids {
                 }
             }
             assert(self.active@.drop_last() =~= a0);
+            assert(local_sent_ok(self.active@, self.pending@, self.max_sent, self.sent@)) by {
+                reveal(local_sent_ok);
+                assert forall|i: int| 0 <= i < self.active@.len() && (#[trigger] self.active@[i]).0 > self.max_sent implies self.pending@.contains(self.active@[i].0) by {
+                    if i < a0.len() {
+                        let w = choose|w: int| 0 <= w < p0.len() && p0[w] == a0[i].0;
+                        assert(self.pending@[w] == a0[i].0);
+                    } else {
+                        assert(self.pending@[p0.len() as int] == seq);
+                    }
+                }
+                assert forall|i: int, j: int| 0 <= i < j < self.pending@.len() && #[trigger] self.pending@[j] > self.max_sent implies #[trigger] self.pending@[i] < self.pending@[j] by {
+                    assert(local_has_seq(a0, p0[i]));
+                }
+            }
             assert(self.issued() =~= old(self).issued().push(rand@.subrange(0, 8)));
         }
         true
@@ -643,6 +760,11 @@ impl LocalCids {
             final(self).active_spec() == old(self).active_spec(),
             final(self).ever_spec() == old(self).ever_spec(),
             final(self).next_seq_spec() == old(self).next_seq_spec(),
+            final(self).sent_spec() == if old(self).pending_spec().len() > 0 {
+                old(self).sent_spec().push((old(self).pending_spec()[0], old(self).issued()[old(self).pending_spec()[0] as int]))
+            } else {
+                old(self).sent_spec()
+            },
     {
         if self.pending.len() == 0 {
             return;
@@ -664,8 +786,13 @@ impl LocalCids {
                 assert(p0[i + 1] != p0[j + 1]);
             }
         }
+        let ghost (t0, m0) = (self.sent@, self.max_sent);
         if s > self.max_sent {
             self.max_sent = s;
+        }
+        self.sent = Ghost(t0.push((s, self.ever@[s as int].0@)));
+        proof {
+            lemma_sent_next(self.active@, p0, m0, t0, self.ever@[s as int].0@);
         }
     }
 
@@ -691,6 +818,7 @@ impl LocalCids {
             final(self).ever_spec() == old(self).ever_spec(),
             final(self).next_seq_spec() == old(self).next_seq_spec(),
             final(self).max_sent_spec() == old(self).max_sent_spec(),
+            final(self).sent_spec() == old(self).sent_spec(),
     {
         if seq == 0 {
             return;
@@ -708,6 +836,21 @@ impl LocalCids {
         tick(Tracked(bud), 1);
         self.pending.push(seq);
         proof {
+            assert(local_sent_ok(self.active@, self.pending@, self.max_sent, self.sent@)) by {
+                reveal(local_sent_ok);
+                // Owed no longer, so it was sent.
+                assert(seq <= self.max_sent) by {
+                    let w = choose|w: int| 0 <= w < self.active@.len() && (#[trigger] self.active@[w]).0 == seq;
+                    assert(self.active@[w].0 > self.max_sent ==> p0.contains(seq));
+                }
+                assert forall|i: int| 0 <= i < self.active@.len() && (#[trigger] self.active@[i]).0 > self.max_sent implies self.pending@.contains(self.active@[i].0) by {
+                    let w = choose|w: int| 0 <= w < p0.len() && p0[w] == self.active@[i].0;
+                    assert(self.pending@[w] == self.active@[i].0);
+                }
+                assert forall|i: int, j: int| 0 <= i < j < self.pending@.len() && #[trigger] self.pending@[j] > self.max_sent implies #[trigger] self.pending@[i] < self.pending@[j] by {
+                    assert(p0[i] < p0[j]);
+                }
+            }
             assert forall|i: int| 0 <= i < self.pending@.len() implies local_has_seq(
                 self.active@,
                 #[trigger] self.pending@[i],
@@ -779,6 +922,7 @@ impl LocalCids {
             final(self).ever_spec() == old(self).ever_spec(),
             final(self).next_seq_spec() == old(self).next_seq_spec(),
             final(self).max_sent_spec() == old(self).max_sent_spec(),
+            final(self).sent_spec() == old(self).sent_spec(),
     {
         if seq > self.max_sent {
             return Err(PROTOCOL_VIOLATION);
@@ -832,6 +976,7 @@ impl LocalCids {
         }
         self.unpend(seq, Tracked(bud));
         proof {
+            lemma_sent_retired(a0, p0, self.pending@, self.max_sent, self.sent@, i as int);
             assert forall|j: int| 0 <= j < self.active@.len() implies {
                 &&& (#[trigger] self.active@[j]).0 < self.next_seq
                 &&& self.ever@[self.active@[j].0 as int] == (self.active@[j].1, self.active@[j].2)
@@ -864,6 +1009,8 @@ impl LocalCids {
             final(self).ever@ == old(self).ever@,
             final(self).next_seq == old(self).next_seq,
             final(self).max_sent == old(self).max_sent,
+            final(self).sent == old(self).sent,
+            order_kept(old(self).pending@, final(self).pending@),
             final(self).pending@.no_duplicates(),
             forall|x: u64| #[trigger]
                 final(self).pending@.contains(x) <==> old(self).pending@.contains(x) && x != seq,
@@ -878,6 +1025,11 @@ impl LocalCids {
             Some(k) => {
                 let _ = self.pending.remove(k, Tracked(bud));
                 proof {
+                    assert forall|x: int, y: int| 0 <= x < y < self.pending@.len() implies pair_of(p0, #[trigger] self.pending@[x], #[trigger] self.pending@[y]) by {
+                        let xo = if x < k { x } else { x + 1 };
+                        let yo = if y < k { y } else { y + 1 };
+                        assert(p0[xo] == self.pending@[x] && p0[yo] == self.pending@[y]);
+                    }
                     assert forall|x: u64| #[trigger]
                         self.pending@.contains(x) <==> p0.contains(x) && x != seq by {
                         if self.pending@.contains(x) {
@@ -913,6 +1065,9 @@ impl LocalCids {
             },
             None => {
                 proof {
+                    assert forall|x: int, y: int| 0 <= x < y < self.pending@.len() implies pair_of(p0, #[trigger] self.pending@[x], #[trigger] self.pending@[y]) by {
+                        assert(p0[x] == self.pending@[x] && p0[y] == self.pending@[y]);
+                    }
                     assert forall|i: int|
                         0 <= i < self.pending@.len() implies local_has_seq(
                         self.active@,
@@ -1345,6 +1500,8 @@ impl PeerCids {
         &&& ev_ok(e, self.ev, self.largest_rpt)
         &&& forall|s: u64| s < self.largest_rpt ==> #[trigger] self.retired(s)
         &&& forall|s: u64| #[trigger] self.acked@.contains(s) ==> s < self.largest_rpt
+        &&& self.acked@.finite()
+        &&& self.retire_pending@.len() + self.retire_unacked@.len() + self.acked@.len() <= self.largest_rpt
     }
 
     pub closed spec fn wf(&self) -> bool {
@@ -1516,6 +1673,10 @@ impl PeerCids {
             self.evict_pending_spec().len() + self.evict_unacked_spec().len() <= crate::cid_evict::EVICT_RETIRE_CAP,
             forall|s: u64| s < self.largest_rpt_spec() ==> #[trigger] self.retired(s),
             entries_recv(self.entries(), self.received_cids()),
+            forall|i: int| 0 <= i < self.entries().len() ==> self.received_cids().dom().contains((#[trigger] self.entries()[i]).0)
+                && self.received_cids()[self.entries()[i].0] == (self.entries()[i].1@, self.entries()[i].2),
+            forall|s: u64| #[trigger] self.received_cids().dom().contains(s) && s >= self.largest_rpt_spec() ==> peer_has_seq(self.entries(), s),
+            self.backlog() <= self.largest_rpt_spec(),
             forall|s: u64, c: Seq<u8>, t: Seq<u8>|
                 #[trigger] peer_same(self.entries(), s, c, t) ==> !peer_clash(
                     self.entries(),
@@ -1973,6 +2134,12 @@ impl PeerCids {
             forall|e: u64| #[trigger] allowed_new_cid_err(*old(self), seq, rpt, cid@, token@, local_limit, e)
                 ==> r == Err::<(), u64>(e),
             r is Ok ==> entries_survive(old(self).entries(), final(self).entries()),
+            final(self).zero_len_spec() == old(self).zero_len_spec(),
+            r is Ok ==> final(self).received_cids() == if peer_has_seq(old(self).entries(), seq) || seq < old(self).largest_rpt_spec() {
+                old(self).received_cids()
+            } else {
+                old(self).received_cids().insert(seq, (cid@, Some(token)))
+            },
             // §9.5.
             r is Ok ==> cids_step(old(self).entries(), old(self).received_cids(), final(self).entries(), final(self).received_cids()),
             (r == Err::<(), u64>(PROTOCOL_VIOLATION)) <==> (old(self).zero_len_spec()
@@ -2131,6 +2298,9 @@ impl PeerCids {
             old(bud).n() - final(bud).n() <= c_pc_prefix() + 3 * c_pc_walk() + 1,
             final(self).wf(),
             entries_survive(old(self).entries(), final(self).entries()),
+            final(self).zero_len_spec() == old(self).zero_len_spec(),
+            final(self).received_cids() == old(self).received_cids().insert(seq, (cid@, Some(token))),
+            !peer_has_seq(old(self).entries(), seq),
             cids_step(old(self).entries(), old(self).received_cids(), final(self).entries(), final(self).received_cids()),
             final(self).entries().len() <= local_limit,
             final(self).backlog() <= 2 * PEER_CID_CAP,
@@ -2618,6 +2788,7 @@ impl PeerCids {
                 )
             },
             final(self).entries() == old(self).entries(),
+            final(self).zero_len_spec() == old(self).zero_len_spec(),
             final(self).received_cids() == old(self).received_cids(),
             final(self).current_spec() == old(self).current_spec(),
             final(self).largest_rpt_spec() == old(self).largest_rpt_spec(),
@@ -2703,6 +2874,7 @@ impl PeerCids {
                         == old(self).retire_unacked_spec().remove(i)
             },
             final(self).entries() == old(self).entries(),
+            final(self).zero_len_spec() == old(self).zero_len_spec(),
             final(self).received_cids() == old(self).received_cids(),
             final(self).current_spec() == old(self).current_spec(),
             final(self).largest_rpt_spec() == old(self).largest_rpt_spec(),
@@ -2789,6 +2961,7 @@ impl PeerCids {
             },
             final(self).retire_pending_spec() == old(self).retire_pending_spec(),
             final(self).entries() == old(self).entries(),
+            final(self).zero_len_spec() == old(self).zero_len_spec(),
             final(self).received_cids() == old(self).received_cids(),
             final(self).current_spec() == old(self).current_spec(),
             final(self).largest_rpt_spec() == old(self).largest_rpt_spec(),
@@ -2848,6 +3021,8 @@ impl PeerCids {
             peer_shape(self.active@, self.largest_rpt),
             self.largest_rpt <= VARINT_MAX,
             rp0.len() + ru0.len() <= 2 * PEER_CID_CAP,
+            self.acked@.finite(),
+            rp0.len() + ru0.len() + self.acked@.len() <= self.largest_rpt,
             self.retire_pending@.len() + self.retire_unacked@.len() == rp0.len() + ru0.len(),
             forall|i: int| 0 <= i < rp0.len() ==> #[trigger] rp0[i] < self.largest_rpt,
             forall|i: int| 0 <= i < ru0.len() ==> #[trigger] ru0[i] < self.largest_rpt,
@@ -3093,6 +3268,7 @@ impl PeerCids {
                     ),
                 ),
             r matches Some(c) ==> peer_has_cid(final(self).entries(), c@),
+            final(self).zero_len_spec() == old(self).zero_len_spec(),
             final(self).received_cids() == old(self).received_cids(),
             final(self).current_spec() == old(self).current_spec(),
             final(self).largest_rpt_spec() == old(self).largest_rpt_spec(),

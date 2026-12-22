@@ -17,7 +17,7 @@ use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_cry
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{ack_tells, acked_done, acked_largest, acks_left, acks_told, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, carries_path_frame, covers, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_in_datagram, frames_within, has_eliciting_initial, initial_padded, later, mtu_failed_frames, no_stream_data, one_if, only_acks, only_close, packets_pns, path_expanded, pn_end, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered, within_limits};
+use crate::conn::{ack_tells, acked_done, acked_largest, acks_left, acks_told, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, carries_path_frame, covers, done_kept, done_moved, done_polled, done_rec, done_rec_to, done_report, done_sent, frame_in_datagram, frames_within, has_eliciting_initial, in_tail, initial_padded, later, mtu_failed_frames, no_stream_data, one_if, only_acks, only_close, packets_pns, path_expanded, plain_frames, pn_end, pns_built, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered, within_limits};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -142,6 +142,7 @@ pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.routed_g == old.cids.routed_g
     &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
 }
@@ -176,7 +177,7 @@ pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& frame_backlog_step(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
-    &&& conn_limits_kept(old, new)
+    &&& conn_judges_kept(old, new)
     &&& h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1
     &&& conn_credit_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
@@ -194,6 +195,7 @@ pub open spec fn frame_close(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams.events == old.streams.events
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
 }
@@ -223,7 +225,7 @@ pub open spec fn conn_step_close(
     &&& frame_close(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
-    &&& conn_limits_kept(old, new)
+    &&& conn_judges_kept(old, new)
     &&& conn_credit_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
@@ -243,6 +245,7 @@ pub open spec fn frame_crypto_read(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams == old.streams
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
 }
@@ -304,6 +307,7 @@ pub open spec fn frame_crypto_write(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams == old.streams
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
 }
 
@@ -346,11 +350,7 @@ pub open spec fn conn_step_crypto_write(old: SpecConn, new: SpecConn, level: Pac
 /// `discard_closed` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
 pub open spec fn frame_discard_closed(old: SpecConn, new: SpecConn) -> bool {
     &&& new.now == old.now
-    &&& new.hs.hs_path == old.hs.hs_path
-    &&& new.hs.local_tp == old.hs.local_tp
-    &&& new.hs.peer_tp == old.hs.peer_tp
-    &&& new.hs.hs_done == old.hs.hs_done
-    &&& new.hs.hs_dl == old.hs.hs_dl
+    &&& new.hs == old.hs
     &&& new.paths == old.paths
     &&& new.lc.idle == old.lc.idle
     &&& new.spaces.sent_1 == old.spaces.sent_1
@@ -367,6 +367,7 @@ pub open spec fn frame_discard_closed(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.routed_g == old.cids.routed_g
     &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
 }
@@ -412,6 +413,7 @@ pub open spec fn frame_free_teardown(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams.events == old.streams.events
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
 }
@@ -444,11 +446,7 @@ pub open spec fn conn_step_free_teardown(old: SpecConn, new: SpecConn) -> bool {
 
 /// `on_datagram` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
 pub open spec fn frame_on_datagram(old: SpecConn, new: SpecConn) -> bool {
-    &&& new.hs.hs_path == old.hs.hs_path
-    &&& new.hs.local_tp == old.hs.local_tp
-    &&& new.hs.peer_tp == old.hs.peer_tp
-    &&& new.hs.hs_done == old.hs.hs_done
-    &&& new.hs.hs_dl == old.hs.hs_dl
+    &&& new.hs == old.hs
     &&& new.live.complete == old.live.complete
     &&& new.crypto.tls_left == old.crypto.tls_left
     &&& new.cids.tokens_registered == old.cids.tokens_registered
@@ -505,6 +503,12 @@ pub open spec fn conn_step_on_datagram(
     &&& dgram_fx(old, new, path, datagram_len, packets)
     &&& conn_chals_by(old, new, rand_chals(rand))
     &&& conn_spin_by(old, new, rand_spin(rand))
+    // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
+    &&& crate::conn::conn_close_refused(old, new, packets, crate::conn::error_code_v(error))
+    &&& crate::conn::conn_error_ends(new, path, datagram_len, packets, error)
+    &&& crate::conn::conn_frames_judged(old, new, path, datagram_len, packets, crate::conn::error_code_v(error))
+    &&& crate::rfc_conn::conn_rx_logged(old, new, path, datagram_len, now, packets, crate::conn::error_code_v(error))
+    &&& crate::rfc_conn::conn_frames_lawful(old, new, crate::conn::error_code_v(error))
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
 }
@@ -512,6 +516,7 @@ pub open spec fn conn_step_on_datagram(
 /// `on_handshake_complete` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
 pub open spec fn frame_on_handshake_complete(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.hs_path == old.hs.hs_path
+    &&& new.hs.ids == old.hs.ids
     &&& new.hs.local_tp == old.hs.local_tp
     &&& new.hs.hs_dl == old.hs.hs_dl
     &&& new.paths.paths == old.paths.paths
@@ -528,6 +533,7 @@ pub open spec fn frame_on_handshake_complete(old: SpecConn, new: SpecConn) -> bo
     &&& new.cids.routed_g == old.cids.routed_g
     &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
 }
@@ -561,7 +567,7 @@ pub open spec fn conn_step_on_handshake_complete(
     &&& frame_on_handshake_complete(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
-    &&& conn_limits_kept(old, new)
+    &&& conn_judges_kept(old, new)
     &&& conn_credit_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
@@ -575,6 +581,7 @@ pub open spec fn conn_step_on_handshake_complete(
 /// `on_peer_params` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
 pub open spec fn frame_on_peer_params(old: SpecConn, new: SpecConn) -> bool {
     &&& new.hs.hs_path == old.hs.hs_path
+    &&& new.hs.ids == old.hs.ids
     &&& new.hs.local_tp == old.hs.local_tp
     &&& new.hs.hs_done == old.hs.hs_done
     &&& new.hs.hs_dl == old.hs.hs_dl
@@ -586,6 +593,7 @@ pub open spec fn frame_on_peer_params(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams.events == old.streams.events
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
 }
@@ -617,7 +625,7 @@ pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: Tran
     &&& frame_on_peer_params(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
-    &&& conn_limits_kept(old, new)
+    &&& conn_judges_kept(old, new)
     &&& conn_credit_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
@@ -632,15 +640,9 @@ pub open spec fn frame_on_reset_candidate(old: SpecConn, new: SpecConn) -> bool 
     &&& new.live == old.live
     &&& new.crypto == old.crypto
     &&& new.streams.events == old.streams.events
-    &&& new.cids.local_cids == old.cids.local_cids
-    &&& new.cids.cid_updates == old.cids.cid_updates
-    &&& new.cids.tokens_registered == old.cids.tokens_registered
-    &&& new.cids.issued_g == old.cids.issued_g
-    &&& new.cids.add_mark == old.cids.add_mark
-    &&& new.cids.od_add == old.cids.od_add
-    &&& new.cids.routed_g == old.cids.routed_g
-    &&& new.cids.dirty_g == old.cids.dirty_g
+    &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
 }
@@ -659,7 +661,7 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
     &&& frame_on_reset_candidate(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
-    &&& conn_limits_kept(old, new)
+    &&& conn_judges_kept(old, new)
     &&& conn_credit_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
@@ -686,6 +688,7 @@ pub open spec fn frame_on_timeout(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.routed_g == old.cids.routed_g
     &&& new.cids.dirty_g == old.cids.dirty_g
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
 }
@@ -705,6 +708,7 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& frame_on_timeout(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
+    &&& conn_judges_kept(old, new)
     &&& conn_credit_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
@@ -727,6 +731,7 @@ pub open spec fn frame_on_tls_alert(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams.events == old.streams.events
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
 }
@@ -745,7 +750,7 @@ pub open spec fn conn_step_on_tls_alert(old: SpecConn, new: SpecConn, alert: u8,
     &&& frame_on_tls_alert(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
-    &&& conn_limits_kept(old, new)
+    &&& conn_judges_kept(old, new)
     &&& conn_credit_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
@@ -762,8 +767,10 @@ pub open spec fn frame_poll_cid_updates(old: SpecConn, new: SpecConn) -> bool {
     &&& new.crypto == old.crypto
     &&& new.streams == old.streams
     &&& new.cids.local_cids == old.cids.local_cids
+    &&& new.cids.peer_cids == old.cids.peer_cids
     &&& new.cids.issued_g == old.cids.issued_g
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
 }
@@ -819,6 +826,7 @@ pub open spec fn frame_poll_stream_events(old: SpecConn, new: SpecConn) -> bool 
     &&& new.streams.dead == old.streams.dead
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
 }
@@ -865,6 +873,7 @@ pub open spec fn frame_poll_transmit(old: SpecConn, new: SpecConn) -> bool {
     &&& new.cids.od_add == old.cids.od_add
     &&& new.cids.routed_g == old.cids.routed_g
     &&& new.cids.dirty_g == old.cids.dirty_g
+    &&& new.rx_log == old.rx_log
     &&& new.tls_out == old.tls_out
 }
 
@@ -898,6 +907,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& r matches Some(d) ==> path_expanded(d, old.v_budget_at(d.path))
     // P14.
     &&& r matches Some(d) ==> new.v_dcid_unshared(d)
+    // MC-18: a connection with nothing to send stays open, but for want of a packet number.
+    &&& old.v_phase_spec() is Open ==> new.v_send_ends(old, r is Some)
     // §12.3; below 1-RTT the end is the AEAD's confidentiality limit (RFC 9001 §6.6, `pn_end`).
     &&& old.v_phase_spec() is Open ==> forall|k: PacketKind|
         #[trigger] old.v_live(k) && old.v_sent(k).next_pn_spec() == pn_end(k) ==> r is None
@@ -932,6 +943,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& frame_poll_transmit(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
+    &&& conn_credits_sent(old, new)
     &&& conn_credit_kept(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_kept(old, new)
@@ -954,6 +966,7 @@ pub open spec fn frame_stream_release(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams.events == old.streams.events
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
 }
@@ -968,7 +981,7 @@ pub open spec fn conn_step_stream_release(old: SpecConn, new: SpecConn, id: u64)
     &&& frame_stream_release(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_release_step(old, new, id)
-    &&& conn_limits_kept(old, new)
+    &&& conn_judges_kept(old, new)
     &&& conn_credit_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
@@ -987,6 +1000,7 @@ pub open spec fn frame_stream_reset(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams.events == old.streams.events
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
 }
@@ -1001,7 +1015,7 @@ pub open spec fn conn_step_stream_reset(old: SpecConn, new: SpecConn, id: u64, c
     &&& frame_stream_reset(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step_by(old, new, None, Some(id))
-    &&& conn_limits_kept(old, new)
+    &&& conn_judges_kept(old, new)
     &&& conn_reset_queued(old, new, id, code)
     &&& conn_credit_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
@@ -1021,6 +1035,7 @@ pub open spec fn frame_stream_stop_sending(old: SpecConn, new: SpecConn) -> bool
     &&& new.streams.events == old.streams.events
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
 }
@@ -1035,7 +1050,7 @@ pub open spec fn conn_step_stream_stop_sending(old: SpecConn, new: SpecConn, id:
     &&& frame_stream_stop_sending(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
-    &&& conn_limits_kept(old, new)
+    &&& conn_judges_kept(old, new)
     &&& conn_stop_queued(old, new, id, code)
     &&& conn_stop_kept(old, new, id)
     &&& conn_credit_kept(old, new)
@@ -1056,6 +1071,7 @@ pub open spec fn frame_stream_write(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams.events == old.streams.events
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
     &&& new.tls_out == old.tls_out
 }
@@ -1081,7 +1097,7 @@ pub open spec fn conn_step_stream_write(
     &&& frame_stream_write(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step_by(old, new, write_fin(id, data.len(), fin, r), None)
-    &&& conn_limits_kept(old, new)
+    &&& conn_judges_kept(old, new)
     &&& conn_credit_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)

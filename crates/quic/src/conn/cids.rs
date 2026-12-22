@@ -329,6 +329,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); reveal(Connection::moved_dcid); }
         let ghost s0 = *self;
@@ -393,6 +394,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(Connection::moved_dcid); }
         let ghost s0 = *self;
@@ -522,6 +524,7 @@ impl Connection {
             // §19.15: only marks of use change (api_spec/frame_fx.rs).
             marks_only(old(self).peer_cids, final(self).peer_cids),
             old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
+            Connection::ids_kept(*old(self), *final(self)),
             final(self).paths.hist_spec() == old(self).paths.hist_spec(),
             Connection::n9_kept(*old(self), *final(self)),
             Connection::moved_dcid(*old(self), *final(self)),
@@ -553,6 +556,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(Connection::moved_dcid); }
         proof { reveal(parts::wf_parts); }
@@ -608,6 +612,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); lemma_marks_refl(self.peer_cids); }
         if self.paths.dcid(q).is_some() {
@@ -661,6 +666,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); lemma_marks_refl(self.peer_cids); }
         proof { self.paths.lemma_wf(); }
@@ -683,6 +689,7 @@ impl Connection {
                 n <= c_path_walk(),
                 old(bud).n() >= c_owed(),
                 old(bud).n() - bud.n() <= i * (1 + crate::cid::c_pc_walk()),
+                Connection::crx_kept(*old(self), *self),
             decreases n - i,
         {
             proof { lemma_walk_step(i as nat, c_path_walk(), 1 + crate::cid::c_pc_walk()); }
@@ -776,6 +783,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); reveal(Connection::moved_dcid); }
         proof { self.paths.lemma_wf(); }
@@ -814,6 +822,7 @@ impl Connection {
                 n <= c_path_walk(),
                 old(bud).n() >= c_path_walk(),
                 old(bud).n() - bud.n() == i,
+                Connection::crx_kept(*old(self), *self),
             decreases n - i,
         {
             tick(Tracked(bud), 1);
@@ -880,6 +889,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         let ghost s0 = *self;
         let x = if path == self.paths.active() {
@@ -975,6 +985,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -1094,6 +1105,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_rw_active(),
             // C8: a close here is silent (`close_silently`), so it sends no code.
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+            final(self).close_spec() == old(self).close_spec(),
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
@@ -1113,6 +1125,7 @@ impl Connection {
             Connection::streams_cut(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -1213,6 +1226,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); lemma_marks_refl(self.peer_cids); }
         if !self.is_stale(q, Tracked(bud)) {
@@ -1248,6 +1262,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_rw_stale(),
             // C8: a close here is silent (`close_silently`), so it sends no code.
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
+            final(self).close_spec() == old(self).close_spec(),
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -1256,6 +1271,7 @@ impl Connection {
             Connection::streams_cut(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         proof {
@@ -1275,6 +1291,7 @@ impl Connection {
             invariant
                 marks_only(old(self).peer_cids, self.peer_cids),
                 self.phase_spec() is Closing ==> self.lc == old(self).lc,
+                self.close_spec() == old(self).close_spec(),
                 Connection::n9_kept(*old(self), *self),
                 Connection::rs_kept(*old(self), *self),
                 self.amp_grew(*old(self)),
@@ -1292,6 +1309,7 @@ impl Connection {
                 n <= c_path_walk(),
                 b1 >= c_path_walk() * (1 + c_rw_path()),
                 b1 - bud.n() <= i * (1 + c_rw_path()),
+                Connection::crx_kept(*old(self), *self),
             decreases n - i,
         {
             proof { lemma_walk_step(i as nat, c_path_walk(), 1 + c_rw_path()); }
@@ -1360,6 +1378,9 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             f@ is PathChallenge ==> Connection::rx_quiet(*old(self), *final(self)),
+            // T4: the verdict (none), and what moved (frame_stop.rs).
+            f@ is PathChallenge && old(self).phase_spec() is Open ==> forall|k: PacketKind, d: Seq<u8>| #[trigger] Connection::frame_judged(
+                *old(self), *final(self), k, d, f@, Ok(())),
     {
         proof { reveal(parts::wf_parts); Connection::lemma_n9_trans(*self, *self, *self, rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)); }
         match f {
@@ -1371,6 +1392,9 @@ impl Connection {
                     self.lemma_dcids_same(s0, path);
                     reveal(frame_fx);
                     assert(s0.paths.path(path).responses.push(*d).drop_last() =~= s0.paths.path(path).responses);
+                    reveal(Connection::frame_judged);
+                    reveal(frame_stop);
+                    reveal(frame_moves);
                 }
             },
             Frame::PathResponse(d) => {
@@ -1418,6 +1442,7 @@ impl Connection {
             old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_fixed(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         let ghost s0 = *self;
         let (v, res) = self.on_path_response_v(data);
@@ -1472,6 +1497,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_fixed(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let was = self.validated_paths();
@@ -1556,9 +1582,12 @@ impl Connection {
             // At most one path validated (QC6-LIFT: one event per frame).
             forall|q1: PathId, q2: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q1)
                 && #[trigger] Connection::newly_validated(*old(self), *final(self), q2) ==> q1 == q2,
+            // T4: no packet number is sent (frame_stop.rs).
+            forall|k: PacketKind| #[trigger] final(self).rs.store(k).next_pn_spec() == old(self).rs.store(k).next_pn_spec(),
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
             // QC6-LIFT (CONN-ACK).
             Connection::rx_fixed(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         let ghost s0 = *self;
         let v = self.on_path_response(data, now, rand);
@@ -1671,6 +1700,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         if self.chal_used == 4 {
@@ -1716,6 +1746,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         if let Some(c) = self.next_challenge(rand) {
@@ -1768,6 +1799,7 @@ impl Connection {
             // §8.2.1: the active path in use, validated at a smaller size, is being probed at 1200 bytes.
             path == old(self).paths.active_spec() && old(self).paths.mtu_due(path) && old(self).chal_used < 4
                 ==> final(self).paths.path(path).owed,
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { lemma_marks_refl(self.peer_cids); }
         if path == self.paths.active() {
@@ -1819,6 +1851,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         // The peer is sending from here: probe again, at most one a 3·PTO (§14.2 allows it).
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
@@ -1936,6 +1969,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         // §9.5: no fresh CID for a second destination.
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
@@ -1983,6 +2017,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         // `rx_quiet` passes through as an atom (rlimit): `lemma_rx_quiet_trans` composes it.
         hide(Connection::rx_quiet);
@@ -2140,7 +2175,7 @@ impl Connection {
             c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f)))),
             c.peer_cids.wf(),
             c.peer_cids.entries() == o.peer_cids.entries(),
-            c.peer_cids.received_cids() == o.peer_cids.received_cids(),
+            Connection::ids_kept(o, c),
         ensures
             c.wf(),
             c.rx_measure() <= o.rx_measure(),
@@ -2165,7 +2200,7 @@ impl Connection {
             c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f)))),
             c.peer_cids.wf(),
             c.peer_cids.entries() == o.peer_cids.entries(),
-            c.peer_cids.received_cids() == o.peer_cids.received_cids(),
+            Connection::ids_kept(o, c),
             c.local_cids.wf(),
             c.local_cids.active_spec() == o.local_cids.active_spec(),
             c.local_cids.ever_spec() == o.local_cids.ever_spec(),
@@ -2289,6 +2324,7 @@ impl Connection {
     #[verifier::opaque]
     pub(super) open(super) spec fn rec_kept(o: Connection, c: Connection) -> bool {
         &&& done_kept(o.hs_done, c.hs_done)
+        &&& Connection::ids_kept(o, c)
         &&& c == (Connection {
             streams: c.streams,
             ctx_i: c.ctx_i,

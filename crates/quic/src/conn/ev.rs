@@ -2,6 +2,8 @@
 //! each op that moves the streams or the queue. One lemma per streams relation, each from `ev_moved`.
 use super::*;
 #[cfg(verus_keep_ghost)]
+use crate::rfc_conn::log_frames;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::grants::{lemma_high_all, lemma_high_cat, rfc_high};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::sent_log::{acks_known, pns_once, resets_exact, resets_ok, sent_within};
@@ -125,18 +127,6 @@ impl Connection {
         }
     }
 
-    /// `wf_sent` once more frames are polled that carry no stream data.
-    pub(super) proof fn lemma_sent_told(o: Connection, c: Connection)
-        requires
-            o.wf_ev(),
-            c == (Connection { polled: c.polled, hs_done: c.hs_done, ..o }),
-            forall|x: SpecFrame| #[trigger] o.polled@.contains(x) ==> c.polled@.contains(x),
-        ensures
-            c.wf_ev(),
-    {
-        reveal(parts::wf_sent);
-    }
-
     /// `conn_inv`'s facts of the log: `wf_pn`, `wf_ends` and `wf_sent`, with `Streams::lemma_send_limits`.
     pub(super) proof fn lemma_sent_log(&self)
         requires
@@ -190,7 +180,7 @@ impl Connection {
             c.peer_tp == o.peer_tp,
             c.out_log@ == o.out_log@.push(d),
             within_limits(o.streams, d.packets),
-            o.owe@.len() == 0 || polled_placed(o.polled@, d),
+            o.owe@.len() == 0 || o.placed(d),
             c.owe@.len() == 0,
         ensures
             parts::wf_ends(c.streams, c.out_log@, c.peer_tp is None),
@@ -207,7 +197,7 @@ impl Connection {
             assert forall|id: u64| #[trigger] rfc_high(log_frames(c.out_log@), id) <= sent_on(c.streams, id) by {
                 assert(rfc_high(log_frames(o.out_log@), id) <= sent_on(o.streams, id));
                 lemma_within_high(o.streams, d.packets, id);
-                lemma_high_cat(log_frames(o.out_log@), pkts_frames(d.packets), id);
+                lemma_high_cat(log_frames(o.out_log@), packets_frames(d.packets), id);
             }
         }
     }

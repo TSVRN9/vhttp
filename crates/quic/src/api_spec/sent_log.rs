@@ -11,7 +11,9 @@ use crate::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
 use super::grants::*;
 #[cfg(verus_keep_ghost)]
-use crate::conn::{log_frames, log_pns};
+use crate::conn::log_pns;
+#[cfg(verus_keep_ghost)]
+use crate::rfc_conn::log_frames;
 use crate::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use crate::streams::{is_blocked, tx_init};

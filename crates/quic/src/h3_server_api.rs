@@ -1158,6 +1158,7 @@ pub proof fn sat_h3s_pump(c: SpecConn) -> (r: SpecH3Server)
 {
     reveal(h3s_step_pump);
     reveal(conn_rec_kept);
+    reveal(crate::api_spec::h3s_closes::h3s_pump_closes);
     sat_h3s_fresh(c);
     h3s_around(c)
 }

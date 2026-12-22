@@ -27,7 +27,7 @@ use quic::h3s_event::AppEvent;
 #[allow(unused_imports)]
 use quic::route::{ConnId, SpecRoute, MAX_CONNS};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate;
+use quictls::api::qs_reset_step;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api_spec::qs_step::{accepted_ok, pump_step, receive_step, respond_step, send_body_step, timeout_step, transmit_step};
 #[cfg(verus_keep_ghost)]
@@ -278,6 +278,7 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     lemma_run_push_t2(run, new);
     lemma_run_push_req(run, u, new);
     lemma_run_push_hs(run, units, u, new);
+    crate::closes::lemma_closes(new.hist, cfg, run.push(new), units.push(u));
 }
 
 /// `explained` after one step.
@@ -418,12 +419,11 @@ pub proof fn lemma_dispatch_moves(old: SpecServer, d: Seq<u8>, from: Addr, now: 
         SpecRoute::Reset(c) => {
             if old.slots.contains_key(c) {
                 let ev = choose|ev: Seq<AppEvent>|
-                    #[trigger] qs_ensures_on_reset_candidate(
+                    #[trigger] qs_reset_step(
                         old.slots[c].q,
-                        new.slots[c].q,
                         d.subrange(d.len() - 16, d.len() as int),
                         now,
-                        Seq::empty(),
+                        new.slots[c].q,
                         ev,
                     );
                 assert(conn_moved(old.slots[c].q, new.slots[c].q));

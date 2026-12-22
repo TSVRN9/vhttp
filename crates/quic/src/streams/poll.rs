@@ -483,7 +483,7 @@ impl Streams {
                 let ghost s1 = *self;
                 self.conn_recv.commit();
                 proof {
-                    assert forall|j: u64| #[trigger] self.rx_spec(j).limit == s1.rx_spec(j).limit by {
+                    assert forall|j: u64| #[trigger] self.rx_spec(j) == s1.rx_spec(j) by {
                         assert(self.rx_trace(j) == s1.rx_trace(j) && self.rx_window(j) == s1.rx_window(j));
                     }
                     lemma_credit_tx_push(s0, s1, *self, pre.len() as int, old(out)@, f);
@@ -629,8 +629,13 @@ impl Streams {
                 let ghost s1 = *self;
                 self.ids.commit_max_streams(bidi);
                 proof {
-                    assert forall|j: u64| #[trigger] self.rx_spec(j).limit == s1.rx_spec(j).limit by {
+                    assert forall|j: u64| #[trigger] self.rx_spec(j) == s1.rx_spec(j) by {
                         assert(self.rx_trace(j) == s1.rx_trace(j) && self.rx_window(j) == s1.rx_window(j));
+                    }
+                    s1.ids.lemma_wf();
+                    self.ids.lemma_wf();
+                    assert forall|b: bool| b != bidi implies #[trigger] self.peer_limit(b) == s1.peer_limit(b) by {
+                        assert(b == !bidi);
                     }
                     lemma_credit_tx_push(s0, s1, *self, pre.len() as int, old(out)@, f);
                     lemma_max_streams_kept(s0, s1, *self, bidi, pre.len() as int, out@);

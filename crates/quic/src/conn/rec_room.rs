@@ -172,6 +172,7 @@ impl Connection {
         &&& Connection::pns_kept(c, o)
         &&& done_kept(o.hs_done, c.hs_done)
         &&& done_moved(o.rs_view(), o.hs_done, c.hs_done)
+        &&& Connection::ids_kept(o, c)
         &&& c == (Connection {
             streams: c.streams,
             ctx_i: c.ctx_i,
@@ -399,10 +400,10 @@ impl Connection {
             Connection::streams_quiet(o, m),
             rs_freed(o.rs, m.rs),
             Connection::poll_transmit_ensures(m, n, now, r),
-            Connection::streams_tx(m, n),
+            Connection::streams_send(m, n),
         ensures
             Connection::poll_transmit_ensures(o, n, now, r),
-            Connection::streams_tx(o, n),
+            Connection::streams_send(o, n),
     {
         Connection::lemma_rec_pump_frame(o, m);
         Connection::lemma_crypto_kept_trans(o, m, n);
@@ -434,6 +435,16 @@ impl Connection {
                 assert(m.sent(k) == o.sent(k));
             }
         }
+        if o.phase_spec() is Open {
+            assert(n.send_ends(o, r is Some)) by {
+                assert(n.send_ends(m, r is Some));
+                if m.pn_out() {
+                    reveal(Connection::no_pn);
+                    let k = choose|k: PacketKind| #[trigger] m.live(k) && m.no_pn(k);
+                    assert(m.sent(k) == o.sent(k) && o.live(k) && o.no_pn(k));
+                }
+            }
+        }
         assert(now < u64::MAX && o.timers_later(now) ==> n.timers_later(now));
         assert(n.crypto_kept(o));
         assert(drained_kept(n, o));
@@ -446,9 +457,12 @@ impl Connection {
             } else {
                 lemma_peer_quiet(s0, s1);
             }
+            lemma_polled_same(s0, s1, Seq::empty());
         }
-        assert(Connection::streams_tx(o, m));
-        Connection::lemma_stx_trans(o, m, n);
+        let o1 = Connection { polled: Ghost(Seq::empty()), ..o };
+        let m1 = Connection { polled: Ghost(Seq::empty()), ..m };
+        assert(Connection::streams_tx(o1, m1));
+        Connection::lemma_stx_trans(o1, m1, n);
     }
 }
 

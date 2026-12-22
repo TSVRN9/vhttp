@@ -105,7 +105,8 @@ impl Connection {
         // N7 (COORD-R3): a send moves no path in or out.
         &&& c.paths.ids() == o.paths.ids()
         &&& c.paths.retired_spec() == o.paths.retired_spec()
-        &&& Connection::n9_kept(o, c)
+        &&& c.rx_log == o.rx_log
+        &&& Connection::n9_tx(o, c)
         // A send owes nothing new (conn/poll_term.rs).
         &&& Connection::left_kept(o, c)
         &&& Connection::done_tx(o, c)
@@ -125,11 +126,11 @@ impl Connection {
         reveal(Connection::tx_frame);
     }
 
-    /// Within a send: an owed HANDSHAKE_DONE counts as sent only with its frame in `polled`, which the datagram carries
-    /// (`polled_placed`), and nothing else moves the state; `polled` keeps one it has.
+    /// Within a send: an owed HANDSHAKE_DONE counts as sent only with its frame placed (`done_g`), which the datagram
+    /// carries (`placed`), and nothing else moves the state; one placed stays so.
     pub open(super) spec fn done_tx(o: Connection, c: Connection) -> bool {
-        &&& c.hs_done == o.hs_done || (o.hs_done is Pending && c.hs_done is Sent && c.polled@.contains(SpecFrame::HandshakeDone))
-        &&& o.polled@.contains(SpecFrame::HandshakeDone) ==> c.polled@.contains(SpecFrame::HandshakeDone)
+        &&& c.hs_done == o.hs_done || (o.hs_done is Pending && c.hs_done is Sent && c.done_g@)
+        &&& o.done_g@ ==> c.done_g@
     }
 
     pub(super) proof fn lemma_tx_frame_refl(a: Connection)
@@ -167,6 +168,7 @@ impl Connection {
     #[verifier::opaque]
     pub(super) open(super) spec fn dgram_frame(o: Connection, c: Connection) -> bool {
         &&& c.hs_path == o.hs_path
+        &&& c.ids == o.ids
         &&& c.local_tp == o.local_tp
         &&& c.peer_tp == o.peer_tp
         &&& c.complete == o.complete
@@ -176,6 +178,7 @@ impl Connection {
         &&& c.tokens_registered == o.tokens_registered
         &&& c.out_log == o.out_log
         &&& c.polled == o.polled
+        &&& c.done_g == o.done_g
         &&& c.owe == o.owe
         &&& c.tls_out == o.tls_out
         // N9: a datagram polls nothing.

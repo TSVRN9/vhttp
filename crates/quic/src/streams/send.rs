@@ -616,6 +616,7 @@ impl Streams {
                 &&& final(self).rx_uni == old(self).rx_uni
                 &&& qs4_rx_kept(*old(self), *final(self))
                 &&& grants_still(*old(self), *final(self))
+                &&& local_uni_grew(*old(self), *final(self))
                 // QS-4b: the FIN written is recorded.
                 &&& final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ }
                 &&& final(self).released == old(self).released
@@ -711,6 +712,7 @@ impl Streams {
             final(self).rx_conn == old(self).rx_conn,
             qs4_rx_kept(*old(self), *final(self)),
             grants_still(*old(self), *final(self)),
+            local_uni_grew(*old(self), *final(self)),
             // QS-4b: the FIN written is recorded.
             final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ },
             final(self).released == old(self).released,
@@ -746,10 +748,10 @@ impl Streams {
             return Err(());
         }
         // `lemma_push_local`'s premise on the peer's streams, while the context is small.
-        assert forall|b: bool| {
-            &&& #[trigger] self.ids.peer_opened_spec(b) == s0.ids.peer_opened_spec(b)
-            &&& self.ids.peer_credit_spec(b) == s0.ids.peer_credit_spec(b)
-        } by {}
+        let ghost ids1 = self.ids;
+        proof {
+            assert(peer_side_kept(s0.ids, ids1));
+        }
         let mut p = SendStream::new(self.tx_uni);
         proof {
             lemma_sum_buf_nonneg(s0.entries@);
@@ -768,6 +770,7 @@ impl Streams {
         }
         proof {
             lemma_wt(0, 0, 0, 0);
+            assert(self.ids == ids1);
             lemma_push_local(s0, *self, r as int, e);
             lemma_backlog_ins(s0, *self, r as int, e);
             lemma_ins_idx(s0.entries@, r as int, e);

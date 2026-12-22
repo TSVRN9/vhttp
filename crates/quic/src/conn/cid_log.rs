@@ -236,24 +236,24 @@ pub open spec fn conn_accept_cids(first: SpecPlain, rand: Seq<u8>, c: SpecConn) 
     &&& c.cids.dirty_g == 0
 }
 
-/// No N9 state: nothing issued, polled or waiting (the satisfiability witnesses').
-pub open spec fn n9_empty(v: SpecConn) -> bool {
-    &&& v.cids.issued_g.len() == 0
-    &&& v.cids.add_mark == 0
+/// The handshake connection ID alone issued, and its `Add` polled (the satisfiability witnesses').
+pub open spec fn n9_polled(v: SpecConn) -> bool {
+    &&& v.cids.issued_g.len() == 1
+    &&& v.cids.add_mark == 1
     &&& v.cids.od_add.len() == 0
     &&& v.cids.routed_g == Set::<Seq<u8>>::empty()
     &&& v.cids.dirty_g > 0
 }
 
-/// N9's invariant on a view holding no update and no N9 state.
-pub proof fn lemma_cids_inv_empty(v: SpecConn)
+/// N9's invariant on such a view with no update waiting.
+pub proof fn lemma_cids_inv_polled(v: SpecConn)
     requires
         v.cids.cid_updates.len() == 0,
-        n9_empty(v),
+        n9_polled(v),
     ensures
         v_cids_inv(v),
 {
-    assert(v.cids.od_add + v.cids.issued_g.subrange(0, 0) =~= Seq::<Seq<u8>>::empty());
+    assert(v.cids.od_add + v.cids.issued_g.subrange(1, 1) =~= Seq::<Seq<u8>>::empty());
     assert(adds_of(v.cids.cid_updates) =~= Seq::<Seq<u8>>::empty());
 }
 
@@ -341,6 +341,12 @@ pub proof fn lemma_cids_by_log(a: SpecConn, b: SpecConn, ks: Seq<Seq<u8>>)
 }
 
 impl Connection {
+    /// `conn_ids_kept` of the connection.
+    pub(super) open(super) spec fn ids_kept(o: Connection, c: Connection) -> bool {
+        &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
+        &&& peer_ids_same(o.peer_cids, c.peer_cids)
+    }
+
     /// N9: the CIDs issued, in order.
     pub open(super) spec fn issued_g_spec(&self) -> Seq<Seq<u8>> {
         self.issued_g@
@@ -358,6 +364,18 @@ impl Connection {
 
     /// N9's ghost fields kept: no CID issued, none polled; and the handshake deadline.
     pub(super) open(super) spec fn n9_kept(o: Connection, c: Connection) -> bool {
+        &&& Connection::n9_tx(o, c)
+        &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
+    }
+
+    /// `n9_kept` of a send, which may send a NEW_CONNECTION_ID.
+    pub(super) open(super) spec fn n9_tx(o: Connection, c: Connection) -> bool {
+        &&& Connection::n9_marks(o, c)
+        &&& peer_ids_same(o.peer_cids, c.peer_cids)
+    }
+
+    /// N9's ghost fields alone.
+    pub(super) open(super) spec fn n9_marks(o: Connection, c: Connection) -> bool {
         &&& c.issued_g == o.issued_g
         &&& c.add_mark == o.add_mark
         &&& c.od_add == o.od_add
@@ -379,6 +397,7 @@ impl Connection {
         &&& c.routed_g == o.routed_g
         &&& c.dirty_g == o.dirty_g
         &&& c.hs_dl == o.hs_dl
+        &&& c.local_cids.sent_spec() == o.local_cids.sent_spec()
     }
 
     /// `n9_from` composes (either step may be `n9_kept`).
@@ -414,6 +433,35 @@ impl Connection {
     {
         c0.lemma_cids_inv();
         c1.lemma_cids_inv();
+    }
+
+    /// `conn_ids_kept` from the fields.
+    pub(super) proof fn lemma_ids_fields(c0: Connection, c1: Connection, ks: Seq<Seq<u8>>, cs: Seq<Seq<u8>>, sp: bool)
+        requires
+            c0.wf(),
+            c1.wf(),
+            Connection::n9_from(c0, c1, ks, cs, sp),
+            peer_ids_same(c0.peer_cids, c1.peer_cids),
+        ensures
+            conn_ids_kept(c0.view_spec(), c1.view_spec()),
+    {
+        c0.lemma_rx_ok();
+    }
+
+    /// `wf` of both records of connection IDs and of the CRYPTO streams, over the view.
+    pub proof fn lemma_rx_ok(&self)
+        requires
+            self.wf(),
+        ensures
+            conn_cids_ok(self.view_spec()),
+            conn_crx_ok(self.view_spec()),
+            // Completion discarded both handshake levels (RFC 9001 §4.9).
+            self.view_spec().live.complete ==> !self.view_spec().live.live_i && !self.view_spec().live.live_h,
+    {
+        reveal(crate::crx::crx_ok);
+        reveal(parts::wf_parts);
+        reveal(parts::wf_cidq);
+        self.local_cids.lemma_wf();
     }
 
     /// `wf` gives N9's view invariant.

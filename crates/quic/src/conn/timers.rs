@@ -1417,6 +1417,7 @@ impl Connection {
             final(self).clocks_kept(*old(self)),
             forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
             Connection::rs_kept(*old(self), *final(self)),
+            Connection::ids_kept(*old(self), *final(self)),
     {
         proof { reveal(Connection::moved_paths); reveal(Connection::moved_dcid); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -1497,6 +1498,7 @@ impl Connection {
             final(self).clocks_kept(*old(self)),
             forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
             Connection::rs_kept(*old(self), *final(self)),
+            Connection::ids_kept(*old(self), *final(self)),
     {
         // `fresh_dcid`'s `peer_used_kept` is never read here; unopened, its quantifier stays out.
         hide(Connection::peer_used_kept);
@@ -2176,6 +2178,7 @@ impl Connection {
             crate::api_spec::conn_step::frame_on_timeout(old(self).view_spec(), final(self).view_spec()),
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_credit_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): no path added or removed (a failed one is kept, §8.2.4).
             conn_paths_kept(old(self).view_spec(), final(self).view_spec()),
             // N9: the CIDs issued are `rand`'s.
@@ -2184,13 +2187,14 @@ impl Connection {
             conn_chals_by(old(self).view_spec(), final(self).view_spec(), rand_chals(rand@)),
             // §17.4: the spin bit is kept or drawn.
             conn_spin_by(old(self).view_spec(), final(self).view_spec(), rand_spin(rand@)),
+            conn_ids_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
             self.on_timeout_body_b(now, rand, Tracked(bud));
             proof { Connection::lemma_conn_opened(o_rk, *self); reveal(Connection::moved_timeout); }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)); Connection::lemma_ids_fields(o_rk, *self, rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)); }
         r_rk
     }
 
@@ -2255,6 +2259,7 @@ impl Connection {
             pto_ran(old(self).rs.view(), final(self).rs.view(), final(self).ld_env(), t),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
+            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
     {
         proof { reveal(Connection::moved_paths); }
         let ghost s5 = *self;
@@ -2424,6 +2429,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
+            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
     {
         hide(Connection::timed_out);
         hide(Connection::burst_timed);
@@ -2475,6 +2481,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
+            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
     {
         let ghost o = *self;
         if now > self.now {
@@ -2530,6 +2537,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
+            peer_ids_same(old(self).peer_cids, final(self).peer_cids),
     {
         let t = if now > self.now { now } else { self.now };
         if matches!(self.lc.phase(), Phase::Open) && !self.timers_due(t) {

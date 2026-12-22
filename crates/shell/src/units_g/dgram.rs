@@ -995,12 +995,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
             let s1 = r.2@[0];
-            assert(quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(
+            assert(quictls::api::qs_reset_step(
                 s0.q,
-                s1.slots[cc].q,
                 d@.subrange(d@.len() - 16, d@.len() as int),
                 now,
-                Seq::empty(),
+                s1.slots[cc].q,
                 ev@,
             ));
             assert(s1.slots.dom() =~= v0.slots.dom());

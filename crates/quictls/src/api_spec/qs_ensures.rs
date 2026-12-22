@@ -6,6 +6,8 @@
 use vstd::prelude::*;
 
 use super::qs_view::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use super::tls_stop::{feed_exact, feed_stop, stopped, tls_stop};
 use crate::glue::TlsCall;
 #[allow(unused_imports)]
 use crate::glue::MAX_FEED;
@@ -355,6 +357,8 @@ pub open spec fn qs_ensures_tls_step(old: SpecQuicServer, new: SpecQuicServer, n
     &&& tls_params_kept(old, new)
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
     &&& v_fed_kept(new.v_conn_spec(), old.v_conn_spec())
+    // Only the connection of the h3-over-QUIC glue moves: h3's state is the one the caller had.
+    &&& h3s_conn_only(old.h3s, new.h3s)
     &&& v_loads_ok(new.v_conn_spec())
     // No 1-RTT key survives a handshake that failed before completion (RFC 8446 §6).
     &&& new.tls.hs.phase is Failed && !(old.tls.hs.phase is Failed) && !old.v_conn_spec().v_live(PacketKind::OneRtt) ==> new.v_keys_spec()[2] is None
@@ -380,6 +384,11 @@ pub open spec fn qs_ensures_tls_step(old: SpecQuicServer, new: SpecQuicServer, n
         old.v_conn_spec().v_live(PacketKind::OneRtt), max, false, w, wb) && m.v_conn_spec().v_phase_spec() is Open && n.h3s == new.h3s
         && n.tls == new.tls && (m == old || l is Handshake && exists|wi: SpecQuicServer, bi: Seq<u8>| #[trigger] qs_ensures_feed(old, m,
         Level::Initial, now, r, false, max, true, wi, bi))
+    // S4 (tls_stop.rs): what TLS refuses closes with its code; a step at the Initial level then feeds Handshake's.
+    &&& old.v_conn_spec().v_phase_spec() is Open ==> stopped(new.v_conn_spec(), tls_stop(old, max, r.tls))
+    &&& old.v_conn_spec().v_phase_spec() is Open && !old.v_conn_spec().v_live(PacketKind::OneRtt) && old.level is Initial
+        && tls_stop(old, max, r.tls) is None ==> exists|m: SpecQuicServer| #[trigger] initial_fed(old, m, now, r, max) && (
+        !(m.level is OneRtt) ==> stopped(new.v_conn_spec(), feed_stop(m, Level::Handshake, max, r.tls)))
     // N9 (SCT-R10): the CIDs issued are the draws' only, none polled (quic::conn::cid_log).
     &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), qs_rand_cids(r))
 }
@@ -424,6 +433,8 @@ pub open spec fn qs_ensures_feed(old: SpecQuicServer, new: SpecQuicServer, l: Le
     &&& was ==> new.keys[2] == old.keys[2]
     &&& !ok ==> !(new.v_conn_spec().v_phase_spec() is Open)
     &&& v_fed_kept(new.v_conn_spec(), old.v_conn_spec())
+    // Only the connection of the h3-over-QUIC glue moves: h3's state is the one the caller had.
+    &&& h3s_conn_only(old.h3s, new.h3s)
     // A level whose unread bytes fit `max` is drained; else `max` of them went.
     &&& new.v_conn_spec().v_phase_spec() is Open && old.v_conn_spec().v_crypto_contiguous_spec(level_kind(l))
             <= old.v_conn_spec().v_crypto_base_spec(level_kind(l)) + max
@@ -451,8 +462,15 @@ pub open spec fn qs_ensures_feed(old: SpecQuicServer, new: SpecQuicServer, l: Le
     &&& w.v_fed_spec(l) == old.v_fed_spec(l) + (if l is OneRtt { 0 } else { wb.len() })
     // QSG-G2: the bytes read are the level's received stream from its read offset on (`conn_step_crypto_read`).
     &&& wb == v_crypto_read_bytes(old.v_conn_spec(), level_kind(l), wb.len())
+    // S4 (tls_stop.rs): the exact close, a function of the state and the bytes received, and TLS's state after it.
+    &&& feed_exact(old, new, l, max, r.tls, ok)
     // N9 (SCT-R10): the CIDs issued are the draws' only, none polled (quic::conn::cid_log).
     &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), qs_rand_cids(r))
+}
+
+/// `m` is `old` after a feed of the Initial level that went on.
+pub open spec fn initial_fed(old: SpecQuicServer, m: SpecQuicServer, now: u64, r: SpecRand, max: nat) -> bool {
+    exists|w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(old, m, Level::Initial, now, r, false, max, true, w, wb)
 }
 
 /// `QuicServer::settle`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the

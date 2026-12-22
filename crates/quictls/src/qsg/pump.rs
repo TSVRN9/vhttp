@@ -407,6 +407,7 @@ pub open spec fn drain_post(v0: SpecQuicServer, va: SpecQuicServer, drained: boo
 pub open spec fn step_post(va: SpecQuicServer, v1: SpecQuicServer) -> bool {
     &&& conn_step_backlog_step(va.h3s.conn, v1.h3s.conn)
     &&& v1.h3s.h3 == va.h3s.h3
+    &&& h3s_conn_only(va.h3s, v1.h3s)
     &&& v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, kp: v1.kp, sec: v1.sec, ..va })
 }
 

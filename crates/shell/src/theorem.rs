@@ -14,7 +14,9 @@ use quic::api::conn::conn_droppable;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api::{qs_poll_cids_step, qs_retire_step};
+use quictls::api::{qs_poll_cids_step, qs_reset_step, qs_retire_step};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::closes::{closes_ok, lemma_closes};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api::route::{route_step_apply, route_step_remove_conn};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -337,12 +339,11 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
         SpecRoute::Reset(c) => new.hist == recv && if old.slots.contains_key(c) {
             new.slots.contains_key(c) && units_frame(old, new, Some(c)) && new.slots[c].addrs == old.slots[c].addrs
                 && new.slots[c].started == old.slots[c].started && exists|ev: Seq<AppEvent>| #[trigger]
-                quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(
+                qs_reset_step(
                 old.slots[c].q,
-                new.slots[c].q,
                 d.subrange(d.len() - 16, d.len() as int),
                 now,
-                Seq::empty(),
+                new.slots[c].q,
                 ev,
             ) && h3s_held_ok(new.slots[c].q.h3s) && hs_dl_kept(old.slots[c].q, new.slots[c].q)
         } else {
@@ -653,7 +654,7 @@ pub open spec fn conn_moved(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     ||| exists|id: u64, data: Seq<u8>, fin: bool, ev: Seq<AppEvent>, r: Result<usize, SendError>| #[trigger]
         send_body_step(a, id, data, fin, b, ev, r)
     ||| exists|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
-        quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(a, b, tail, now, Seq::empty(), ev)
+        qs_reset_step(a, tail, now, b, ev)
         && h3s_held_ok(b.h3s) && hs_dl_kept(a, b)
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
     ||| qs_retire_step(a, b)
@@ -694,6 +695,7 @@ pub open spec fn server_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     &&& admission_ok(run, units)  // T6
     &&& requests_ok(run)  // C34
     &&& handshakes_ok(run, units)  // the handshake deadline
+    &&& closes_ok(run, units)  // T4, what is sent after a close (closes.rs)
 }
 
 /// C34 (ruling COORD-R6), per view: every request a connection's h3 lets the application answer is held for it
@@ -778,6 +780,7 @@ pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
     reveal(handshakes_ok);
     assert(hs_slots(s0));
     assert(run_ok(seq![Ev::Start { cfg }], cfg, run, units));
+    lemma_closes(seq![Ev::Start { cfg }], cfg, run, units);
     assert(server_ok_run(seq![Ev::Start { cfg }], cfg, run, units));
 }
 
@@ -822,6 +825,7 @@ pub proof fn lemma_boot_run(cfg: SpecConfig, s0: SpecServer)
     reveal(handshakes_ok);
     assert(hs_slots(s0));
     assert(run_ok(s0.hist, cfg, seq![s0], Seq::<Unit>::empty()));
+    lemma_closes(s0.hist, cfg, seq![s0], Seq::<Unit>::empty());
 }
 
 /// `handshakes_ok` after one step, from the step's own clauses.
@@ -953,6 +957,7 @@ pub proof fn lemma_run_observe(
         }
     }
     lemma_handshakes_push(run, units, Unit::Observe { e }, new);
+    lemma_closes(new.hist, cfg, run2, units2);
 }
 
 /// `server_ok` holds after boot's history and one observation (the DF request's result, a clock read).

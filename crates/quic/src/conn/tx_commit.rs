@@ -28,6 +28,7 @@ impl Connection {
             final(self).sent(k).next_pn_spec() == old(self).sent(k).next_pn_spec() + 1,
             final(self).tx_fixed(*old(self)),
             final(self).pend == old(self).pend,
+            final(self).local_cids == old(self).local_cids,
             rs_pend_of(final(self).rs) == rs_pend_of(old(self).rs),
             // QC6-CUT5: `rs` took the same number; its records are all below it.
             final(self).rs_view() == old(self).rs_view(),
@@ -163,8 +164,9 @@ impl Connection {
         &&& self.live_i == o.live_i
         &&& self.live_h == o.live_h
         &&& self.streams == o.streams
-        &&& self.polled == o.polled
+        &&& self.polled == o.polled && self.done_g == o.done_g
         &&& self.owe == o.owe
+        &&& self.local_cids == o.local_cids
     }
 
     /// `sends_kept_but`, and every `sent`.
@@ -288,7 +290,7 @@ impl Connection {
             // §4.1: the stream data in it is counted by the streams.
             within_limits(old(self).streams, d@.packets),
             // It carries every stream frame polled and not yet logged.
-            old(self).owe@.len() == 0 || polled_placed(old(self).polled@, d@),
+            old(self).owe@.len() == 0 || old(self).placed(d@),
             out_datagram_sized(d@),
             out_datagram_len(d@) <= old(self).paths.budget_spec(q),
             out_datagram_len(d@) <= MAX_DATAGRAM,
@@ -396,7 +398,8 @@ impl Connection {
         &&& self.recv_i == o.recv_i
         &&& self.recv_h == o.recv_h
         &&& self.recv_1 == o.recv_1
-        &&& self.polled == o.polled
+        &&& self.polled == o.polled && self.done_g == o.done_g
+        &&& self.local_cids == o.local_cids
         &&& self.complete == o.complete
         &&& self.ids == o.ids
         &&& self.spin == o.spin
@@ -593,6 +596,47 @@ impl Connection {
             lemma_told_same(o.recv(k), k, Seq::empty());
         }
         lemma_long_within(self.streams, Seq::empty());
+    }
+
+    /// Space `k` of `self`, which has built the packets `s` since `o` but none of `k`, is as short of numbers as `o`'s.
+    pub(super) proof fn lemma_no_pn_kept(&self, c: Connection, o: Connection, s: Seq<SpecOutPacket>, s0: Seq<SpecOutPacket>, k: PacketKind)
+        requires
+            self.built_ok(o, s),
+            c.built_ok(o, s0),
+            self.sent(k).next_pn_spec() == c.sent(k).next_pn_spec(),
+            self.no_pn(k),
+        ensures
+            c.no_pn(k),
+    {
+        reveal(Connection::no_pn);
+        assert(self.sent(k).largest_acked_spec() == o.sent(k).largest_acked_spec());
+        assert(c.sent(k).largest_acked_spec() == o.sent(k).largest_acked_spec());
+    }
+
+    /// As many packet numbers are left as in `o`, from which `self` differs by nothing sent.
+    pub(super) proof fn lemma_pn_out_kept(&self, o: Connection)
+        requires
+            self.tx_kept(o),
+            self.pn_out(),
+        ensures
+            o.pn_out(),
+    {
+        reveal(Connection::no_pn);
+        self.lemma_tx_kept(o);
+        let k = choose|k: PacketKind| #[trigger] self.live(k) && self.no_pn(k);
+        assert(o.live(k) && o.no_pn(k));
+    }
+
+    /// The spaces took no number for no packet.
+    pub(super) proof fn lemma_built_none_pns(&self, o: Connection)
+        requires
+            self.built_ok(o, Seq::empty()),
+        ensures
+            self.pns_same(o),
+    {
+        assert forall|k: PacketKind| #[trigger] self.sent(k).next_pn_spec() == o.sent(k).next_pn_spec() by {
+            assert(packets_pns(Seq::empty(), k).len() == 0);
+        }
     }
 
     /// A space that sent nothing changed nothing `built_ok` reads.
@@ -1378,7 +1422,7 @@ impl Connection {
         &&& p.frames.len() <= MAX_REC_FRAMES
         &&& if eliciting { o.room_after(k, n) } else { lone_ack(p) }
         &&& !eliciting ==> c.acks_due() < o.acks_due()
-        &&& polled_in_packet(c.polled@, p)
+        &&& c.in_out(p.frames, 0)
         &&& k is Initial && eliciting ==> can_pad
         &&& k is Initial && eliciting ==> length_field(p) >= 64
         &&& eliciting == exists|i: int|
@@ -1417,7 +1461,7 @@ impl Connection {
             old(self).wf(),
             old(self).phase_spec() is Open,
             old(self).live(k),
-            old(self).polled@.len() == 0,
+            old(self).clean(),
             old(self).sent(k).next_pn_spec() < pn_end(k),
             room <= MAX_DATAGRAM,
             // `room_for`'s reservation within a datagram: the packet fits `MAX_DATAGRAM` (its record's size, §14).
@@ -1433,11 +1477,13 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).paths == old(self).paths,
             r is None ==> final(self).pend@ == old(self).pend@ && final(self).rs == old(self).rs,
-            r is None ==> final(self).polled@.len() == 0,
+            r is None ==> final(self).clean(),
             r is None && final(self).phase_spec() is Open ==> final(self).tx_kept(*old(self)),
+            !(final(self).phase_spec() is Open) ==> final(self).phase_spec() is Closed && r is None && old(self).no_pn(k),
             r is None ==> final(self).now == old(self).now,
             final(self).tx_timers(*old(self), now),
-            !(k is OneRtt) ==> final(self).polled == old(self).polled,
+            !(k is OneRtt) ==> final(self).polled == old(self).polled && final(self).done_g == old(self).done_g,
+            ids_added(k, old(self).local_cids.sent_spec(), match r { Some((p, _, _)) => Some(p@), None => None }, final(self).local_cids.sent_spec()),
             r is None && final(self).phase_spec() is Open && old(self).recv(k).has_new_spec() && old(self).recv(k).full_ack_fits(
                 now,
                 old(self).local_tp.ack_delay_exponent,
@@ -1458,6 +1504,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
     {
+        proof { reveal(ids_added); }
         proof { reveal(Connection::tx_frame); }
         let ghost s0 = *self;
         let (mut p, eliciting, ack_only) = match self.collect_frames_b(k, room, can_pad, n, now, Tracked(bud)) {

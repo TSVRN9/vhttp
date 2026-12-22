@@ -223,6 +223,7 @@ pub open spec fn pump_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
     v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer) -> bool {
     &&& conn_step_backlog_step(old.h3s.conn, v1.h3s.conn)
     &&& v1.h3s.h3 == old.h3s.h3
+    &&& h3s_conn_only(old.h3s, v1.h3s)
     &&& v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, kp: v1.kp, sec: v1.sec, ..old })
     &&& qs_kp_glue(old, v1)
     &&& pump_feed(v1, v2, now, r)

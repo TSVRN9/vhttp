@@ -326,7 +326,7 @@ pub fn refeed_one_rtt_b(
         // (`open_for_b`, AEAD-COST). Excluded: its packets' and frames' builders (Q22-Q25, 9b4).
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat),
         d.len() > MAX_UDP_PAYLOAD ==> old(bud).n() - final(bud).n() <= 0,
-        Connection::rs_kept(*old(c), *final(c)),
+        Connection::rs_left(*old(c), *final(c)),
 {
     hide(rfc_open_datagram);
     proof {

@@ -258,7 +258,7 @@ impl Connection {
             Self::close_ensures(*old(self), *final(self), code, app, reason, now),
             // QS-4b (G1): the streams close with no event (RFC 9000 §10; `conn_peer_step`'s `Some` to `None` arm).
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
-            conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             conn_credit_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
@@ -636,6 +636,7 @@ impl Connection {
             old(self).live(k) ==> crate::api::recovery::rec_step_discard(
                 old(self).rs_view()->0, final(self).rs_view()->0, k, old(self).rs.store(k).ents().len()),
             Connection::pns_kept(*final(self), *old(self)),
+            k is Initial ==> final(self).crx_h == old(self).crx_h,
             !old(self).live(k) ==> *final(self) == *old(self),
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); reveal(parts::wf_cidq); reveal(Connection::moved_discard); }

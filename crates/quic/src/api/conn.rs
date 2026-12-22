@@ -146,6 +146,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.
     &&& v.v_burst_live()
+    // RFC 9000 §4, §13.1: the next frame is judged by the packets received and sent (rfc_conn.rs).
+    &&& crate::rfc_conn::conn_tied(v)
 }
 
 /// D13's backlog at the connection: a stream with bytes or its FIN left to deliver while open, a non-empty teardown
@@ -189,6 +191,7 @@ pub open spec fn frame_crypto_drop(old: SpecConn, new: SpecConn) -> bool {
     &&& new.streams == old.streams
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
+    &&& new.rx_log == old.rx_log
     &&& new.polled == old.polled
 }
 
@@ -320,6 +323,8 @@ pub trait ConnApi: Sized {
             },
             // N9 (SCT-R10, conn/cid_log.rs).
             r matches Some(c) ==> crate::conn::conn_accept_cids(first@, rand@, c.view()),
+            // Open: its first datagram's packets are processed like any other's.
+            r matches Some(c) ==> c.view().v_phase_spec() is Open,
             old(b).n() - final(b).n() <= x_conn(datagram_len as nat),
     ;
 
@@ -932,13 +937,14 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
             peer_cids,
             cid_updates: Seq::empty(),
             tokens_registered: Seq::empty(),
-            issued_g: Seq::empty(),
-            add_mark: 0,
+            issued_g: local_cids.issued(),
+            add_mark: 1,
             od_add: Seq::empty(),
             routed_g: Set::empty(),
             dirty_g: 1,
         },
         out_log: Seq::empty(),
+        rx_log: Seq::empty(),
         polled: Seq::empty(),
         tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(),
         rs: None,
@@ -1114,6 +1120,9 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
     // The streams `on_peer_params` installs, then the trace's stream ops.
     let mut s = Streams::new(tp, tp_peer);
     let ghost s0 = s;
+    proof {
+        crate::rfc_close::lemma_tied_new(tp@, s0);
+    }
     let mut data: Vec<u8> = Vec::new();
     data.push(7u8);
     proof {
@@ -1234,7 +1243,7 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<SatOpen
         max_ack_delay: 25,
         disable_active_migration: true,
         active_connection_id_limit: 2,
-        initial_source_connection_id: Some(slice_to_vec(&[0u8; 8])),
+        initial_source_connection_id: Some(slice_to_vec(&dcid)),
         retry_source_connection_id: Some(slice_to_vec(&dcid)),
     };
     let tp_peer = TransportParams {
@@ -1286,13 +1295,14 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<SatOpen
             peer_cids,
             cid_updates: Seq::empty(),
             tokens_registered: Seq::empty(),
-            issued_g: Seq::empty(),
-            add_mark: 0,
+            issued_g: local_cids.issued(),
+            add_mark: 1,
             od_add: Seq::empty(),
             routed_g: Set::empty(),
             dirty_g: 1,
         },
         out_log: Seq::empty(),
+        rx_log: Seq::empty(),
         polled: Seq::empty(),
         tls_out: crate::api_spec::crypto_log::SpecTlsOut::none(),
         rs: Some(rec_init(0)),
@@ -1309,11 +1319,20 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<SatOpen
         ..zq
     };
     let ghost zy = SpecConn { rs: Some(sat_v1()), ..zo };
+    let ghost pkt = SpecPlain {
+        kind: PacketKind::OneRtt,
+        dcid: Seq::new(8, |_i: int| 0u8),
+        scid: Seq::empty(),
+        token: Seq::empty(),
+        pn: 0,
+        frames: seq![sat_frame()],
+    };
     let ghost zs = SpecConn {
         paths: SpecPaths { paths, ..zy.paths },
         streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },
         spaces: SpecSpaces { recv_1: recv_1b, ..zy.spaces },
         rs: Some(sat_v1b()),
+        rx_log: zy.rx_log.push(crate::api_spec::conn_view::RxPkt { path: 0, now: 0, sent: zy.out_log.len(), p: pkt }),
         ..zy
     };
     let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, rs: Some(sat_v2()), ..zs };
@@ -1328,24 +1347,21 @@ pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<SatOpen
     let ghost zu = SpecConn { streams: SpecStreams { streams: Some(s6), ..zt.streams }, ..zt };
     let ghost zc = SpecConn { lc: SpecLifecycle { lc: lcl, ..zu.lc }, ..zu };
     let ghost za = SpecConn { lc: SpecLifecycle { lc: la, ..zu.lc }, ..zu };
-    let ghost pkt = SpecPlain {
-        kind: PacketKind::OneRtt,
-        dcid: local_cids.active_spec()[0].1@,
-        scid: Seq::empty(),
-        token: Seq::empty(),
-        pn: 0,
-        frames: seq![sat_frame()],
-    };
     let ghost w = SatOpen { zp, zq, zo, zy, zx, zs, zr, ze, zb, zw, zt, zu, zc, za, tp, tp_peer, pkt };
     proof {
         crx_i.lemma_wf();
         crx_h.lemma_wf();
         crx_1.lemma_wf();
         crate::api::recovery::sat_RecoveryApi();
+        assert(local_cids.active_spec()[0].1@ =~= pkt.dcid);
         assert(reason@.take(0) =~= Seq::<u8>::empty());
         assert(Seq::<crate::amp::AmpEv>::empty().push(crate::amp::AmpEv::Recv(1200)) =~= seq![
             crate::amp::AmpEv::Recv(1200),
         ]);
+        assert(crate::rfc_conn::conn_cids_fresh(zp)) by {
+            assert(tp@.initial_source_connection_id->0 =~= local_cids.issued()[0]);
+        }
+        assert(crate::rfc_conn::levels_fresh(crate::conn::rxq_of(zp)));
         assert(sat_open_zp(w));
         assert(sat_open_views(w, p));
         assert(sat_open_streams(w, p));

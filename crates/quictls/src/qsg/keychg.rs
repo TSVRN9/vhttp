@@ -4,6 +4,8 @@
 use vstd::prelude::*;
 #[allow(unused_imports)]
 use crate::api_spec::qs_kp::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_compose::h3s_conn_only;
 #[allow(unused_imports)]
 use quic::api::p4d::H3sKpApi;
 #[cfg(verus_keep_ghost)]
@@ -200,6 +202,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ),
             final(self).view().h3s.conn.v_crypto_kept(old(self).view().h3s.conn),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             !ok ==> !(final(self).view().h3s.conn.v_phase_spec() is Open),
             // Acceptance (rule 5) and its converse (rule 6: RFC 9001 §4.1.3's MUST).

@@ -136,6 +136,7 @@ pub open spec fn accept_mid(
     &&& conn_step_accept(p, d.len() as usize, path, now, rand, local_tp, Some(c0))
     // N9 (SCT-R10): the accepted connection's CID state (`ConnApi::accept`).
     &&& crate::conn::conn_accept_cids(p, rand, c0)
+    &&& c0.v_phase_spec() is Open
     &&& conn_step_on_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand)
 }
 

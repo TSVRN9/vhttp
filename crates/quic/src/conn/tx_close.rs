@@ -18,10 +18,9 @@ impl Connection {
                 self.sent(k).largest_acked_spec(),
                 n as nat,
             ),
+            r is None ==> self.no_pn(k),
     {
-        proof { reveal(parts::wf_parts); }
-        proof {
-        }
+        proof { reveal(parts::wf_parts); reveal(Connection::no_pn); }
         if self.sent_next_pn(k) >= pn_end_of(k) {
             return None;
         }
@@ -274,7 +273,7 @@ impl Connection {
             final(self).wf(),
             final(self).settled(),
             final(self).built_ok(o, s),
-            final(self).polled == old(self).polled,
+            final(self).polled == old(self).polled && final(self).done_g == old(self).done_g,
             final(self).tx_fixed(*old(self)),
             Connection::streams_cut(*old(self), *final(self)),
             // COORD-CT121: numbers taken, no record made.
@@ -302,7 +301,7 @@ impl Connection {
                 self.settled(),
                 j <= spaces@.len(),
                 self.built_ok(o, s.take(j as int)),
-                self.polled == c0.polled,
+                self.polled == c0.polled && self.done_g == c0.done_g,
                 self.tx_fixed(c0),
                 forall|i: int| j <= i < s.len() ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() == c0.sent(spaces@[i]).next_pn_spec(),
                 forall|k: PacketKind| #[trigger] self.rs.store(k).ents() == c0.rs.store(k).ents(),
@@ -372,13 +371,13 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Closing,
-            old(self).polled@.len() == 0,
+            old(self).clean(),
             old(self).tx_kept(o),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
-            final(self).polled@.len() == 0,
+            final(self).clean(),
             final(self).out_log() == match r {
                 Some(d) => old(self).out_log().push(d@),
                 None => old(self).out_log(),
@@ -471,7 +470,7 @@ impl Connection {
             o.wf(),
             old(self).wf(),
             old(self).settled(),
-            old(self).polled@.len() == 0,
+            old(self).clean(),
             old(self).tx_kept(o),
             old(self).spaces_ok(spaces@),
             q == old(self).paths.active_spec(),
@@ -489,7 +488,7 @@ impl Connection {
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
-            final(self).polled@.len() == 0,
+            final(self).clean(),
             final(self).out_log() == old(self).out_log().push(d@),
             transmit_ok(o, *final(self), d@),
             only_close(d@),

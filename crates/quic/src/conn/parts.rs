@@ -6,6 +6,8 @@ use vstd::prelude::*;
 
 use super::*;
 #[cfg(verus_keep_ghost)]
+use crate::rfc_conn::log_frames;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::grants::rfc_high;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::sent_log::{acks_sound, resets_ok, unblocked};
