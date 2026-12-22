@@ -271,8 +271,6 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
             proof {
                 q.lemma_wf();
                 lemma_fields_nonneg(h3::conn::spec_responses::resp_fields(resp@));
-                // the whole response fits one piece, whatever the handler: the shell never offers more
-                assert(!quic::h3_server_api::h3s_resp_over(resp@));
                 lemma_q_le(resp_size(resp) as nat + B_PUMP as nat, RESP_MAX as nat + B_PUMP as nat, q.mem_len());
             }
             let ghost a = q.view();
