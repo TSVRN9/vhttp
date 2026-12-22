@@ -198,9 +198,9 @@ impl Disk for FileDisk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use db_disk::journal::Journal;
     use db_disk::page::{PageStore, PAGE};
     use db_disk::part::Part;
-    use db_disk::wal::Wal;
 
     fn tmp(name: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!("db-disk-file-{}-{name}", std::process::id()));
@@ -209,11 +209,12 @@ mod tests {
     }
 
     #[test]
-    fn wal_survives_reopen() {
+    fn journal_survives_reopen() {
         let p = tmp("wal");
-        let part = Part { lo: 2, n: 13 };
-        let mut f = FileDisk::create(&p, 16).unwrap();
-        let mut w = Wal::create(part, &mut f).unwrap();
+        let part = Part { lo: 2, n: 26 };
+        let mut f = FileDisk::create(&p, 29).unwrap();
+        let mut w = Journal::create(part, &mut f).unwrap();
+        w.turn(&mut f, &vec![vec![1, 0, 0, 0]]).unwrap();
         w.append(b"one").unwrap();
         w.append(&[7; 9000]).unwrap();
         w.sync(&mut f).unwrap();
@@ -221,8 +222,8 @@ mod tests {
         assert!(FileDisk::open(&p).is_err(), "locked");
         drop(f);
         let mut f = FileDisk::open(&p).unwrap();
-        let (_, recs) = Wal::open(part, &mut f).unwrap();
-        assert_eq!(recs, vec![b"one".to_vec(), vec![7; 9000]]);
+        let (_, recs) = Journal::open(part, &mut f).unwrap();
+        assert_eq!(recs, vec![vec![1, 0, 0, 0], b"one".to_vec(), vec![7; 9000]]);
         drop(f);
         std::fs::remove_file(&p).unwrap();
     }
