@@ -1100,14 +1100,14 @@ impl<D: Disk> PageStore for Pager<D> {
             }
         } else {
             let id = self.m.hwm;
-            if id >= self.vol.len() as u64 {
-                return Err(DbError::Full);
-            }
             proof {
                 if fl.len() > 0 {
                     assert(free_at(o.now(), o.m, fl, fl.len() - 1));
                 }
                 assert(fl =~= Seq::empty());
+            }
+            if id >= self.vol.len() as u64 {
+                return Err(DbError::Full);
             }
             self.m.hwm = id + 1;
             self.put(id, z);

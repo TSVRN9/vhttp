@@ -7,6 +7,8 @@ use crate::fmt::{le64, lemma_le64_inj, zeros};
 use crate::redo::Pgs;
 use db_disk::crc::*;
 use db_disk::disk::*;
+#[cfg(verus_only)]
+use db_disk::log::{chunks_len, DATA};
 use db_disk::page::*;
 use db_disk::part::*;
 #[allow(unused_imports)]
@@ -445,6 +447,8 @@ impl<D: Disk> Duo<D> {
             self.file().pages.len() == self.count(),
             self.file().settled.len() == self.count(),
             !self.dead() ==> {
+                &&& 0 <= self.log().room() < self.n()
+                &&& encode(self.log()@.synced).len() <= (self.n() - 1 - self.log().room()) * DATA
                 &&& self.dev().media.some_image()
                 &&& forall|img: Image| #[trigger]
                     self.dev().media.crash_image(img) ==> both(self.n(), self.log()@.synced, self.log()@.synced, self.file(), -1)(img)
@@ -454,6 +458,7 @@ impl<D: Disk> Duo<D> {
             let d = self.dev@;
             self.file.lemma_quiet(d);
             self.log.lemma_quiet(d);
+            self.log.lemma_used(d);
             lemma_cur_image(d.media);
             assert forall|img: Image| #[trigger] d.media.crash_image(img) implies both(
                 self.n(),
@@ -721,6 +726,7 @@ impl<D: Disk> Duo<D> {
             final(self).log().room() == old(self).log().room(),
             final(self).log()@.synced == old(self).log()@.synced,
             r is Ok ==> final(self).log()@.buffered == old(self).log()@.buffered.push(rec@),
+            r is Ok ==> chunks_len(encode(final(self).log()@.buffered).len()) <= old(self).log().room(),
             r is Err ==> final(self).log()@.buffered == old(self).log()@.buffered,
             r matches Err(e) ==> e is Full && !old(self).log().fits(rec@.len()),
     {
@@ -739,10 +745,14 @@ impl<D: Disk> Duo<D> {
             final(self).faulty() == old(self).faulty(),
             r is Err ==> old(self).faulty(),
             final(self).dead() == (r is Err),
+            calls(old(self).dev(), final(self).dev()) <= chunks_len(encode(old(self).log()@.buffered).len()) + 3,
             final(self).n() == old(self).n(),
             final(self).count() == old(self).count(),
             r is Ok ==> final(self).log()@.synced == old(self).log()@.synced + old(self).log()@.buffered,
             r is Ok ==> final(self).log()@.buffered.len() == 0,
+            r is Ok && old(self).log()@.buffered.len() > 0 ==> final(self).log().room() == old(self).log().room() - chunks_len(
+                encode(old(self).log()@.buffered).len(),
+            ),
             r is Ok ==> final(self).file().pages == old(self).file().pages,
             r is Ok ==> forall|p: int| 0 <= p < old(self).count() && old(self).file().settled[p] ==> #[trigger] final(self).file().settled[p],
             steps(
@@ -774,6 +784,7 @@ impl<D: Disk> Duo<D> {
             final(self).faulty() == old(self).faulty(),
             r is Err ==> old(self).faulty(),
             final(self).dead() == (r is Err),
+            calls(old(self).dev(), final(self).dev()) <= 2,
             final(self).n() == old(self).n(),
             final(self).count() == old(self).count(),
             final(self).log()@.buffered == old(self).log()@.buffered,
@@ -806,6 +817,7 @@ impl<D: Disk> Duo<D> {
             final(self).faulty() == old(self).faulty(),
             r is Err ==> old(self).faulty(),
             final(self).dead() == (r is Err),
+            calls(old(self).dev(), final(self).dev()) == 1,
             final(self).n() == old(self).n(),
             final(self).count() == old(self).count(),
             final(self).log() == old(self).log(),
@@ -834,6 +846,7 @@ impl<D: Disk> Duo<D> {
             final(self).faulty() == old(self).faulty(),
             r is Err ==> old(self).faulty(),
             final(self).dead() == (r is Err),
+            calls(old(self).dev(), final(self).dev()) == 1,
             final(self).n() == old(self).n(),
             final(self).count() == old(self).count(),
             final(self).log() == old(self).log(),

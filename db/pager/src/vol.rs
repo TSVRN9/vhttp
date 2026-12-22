@@ -275,6 +275,11 @@ impl<D: Disk> Vol<D> {
         self.cap as nat
     }
 
+    /// Blocks of the log not in use.
+    pub closed spec fn free(&self) -> int {
+        self.duo.log().room()
+    }
+
     /// The committed pages.
     pub closed spec fn pgs(&self) -> Pgs {
         redo(self.duo.file().pages, self.duo.log()@.synced)
@@ -497,6 +502,28 @@ impl<D: Disk> Vol<D> {
         }
     }
 
+    /// The log covers no more pages than it has blocks.
+    proof fn lemma_held(&self)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            many(covered(self.duo.log()@.synced), self.over@.len()) <= self.cap,
+    {
+        let rs = self.duo.log()@.synced;
+        let k = many(covered(rs), self.over@.len());
+        self.duo.lemma_quiet();
+        lemma_covered_len(rs, self.over@.len());
+        assert(k <= self.cap) by (nonlinear_arith)
+            requires
+                k * ENTRY <= (self.cap - self.free()) * DATA,
+                0 <= self.free(),
+                0 <= self.cap,
+                ENTRY == 4100,
+                DATA == 4076,
+        ;
+    }
+
     /// Copies the log's pages into the file, then empties the log.
     fn checkpoint(&mut self) -> (r: Result<(), DbError>)
         requires
@@ -510,6 +537,7 @@ impl<D: Disk> Vol<D> {
             final(self).cap == old(self).cap,
             final(self).faulty() == old(self).faulty(),
             r is Err ==> old(self).faulty(),
+            calls(old(self).dev(), final(self).dev()) <= old(self).cap() + 3,
             r is Ok ==> !final(self).dead() && final(self).pgs() == old(self).pgs() && final(self).duo.log().room()
                 == final(self).cap,
             r matches Err(e) ==> e is Io && final(self).dead(),
@@ -518,12 +546,15 @@ impl<D: Disk> Vol<D> {
         let ghost rs = self.duo.log()@.synced;
         proof {
             lemma_steps_refl(self.dev(), any());
+            self.lemma_held();
         }
         let n = self.over.len();
         let mut p: usize = 0;
         while p < n
             invariant
                 p <= n == self.over@.len(),
+                calls(old(self).dev(), self.dev()) <= many(covered(rs), p as nat) <= self.cap,
+                many(covered(rs), n as nat) <= self.cap,
                 self.inv(),
                 !self.dead(),
                 self.pgs() == s,
@@ -540,6 +571,7 @@ impl<D: Disk> Vol<D> {
             proof {
                 self.duo.lemma_quiet();
                 assert(opt(self.over@[p as int]) == top(rs, p as int));
+                lemma_many_le(covered(rs), (p + 1) as nat, n as nat);
             }
             if let Some(d) = &self.over[p] {
                 let d = copy(d);
@@ -564,6 +596,44 @@ lemma_steps_trans(old(self).dev(), o.dev(), self.dev(), any());
                 }
             }
             p += 1;
+        }
+        let ghost o = *self;
+        proof {
+            o.duo.lemma_quiet();
+            assert(o.duo.file().pages =~= s);
+        }
+        let r = self.empty();
+        proof {
+            lemma_atomic(old(self).hist(), o.hist(), self.hist(), s);
+            lemma_steps_trans(old(self).dev(), o.dev(), self.dev(), any());
+        }
+        r
+    }
+
+    /// Empties the log, once the file holds what it says.
+    fn empty(&mut self) -> (r: Result<(), DbError>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+            old(self).duo.file().pages =~= old(self).pgs(),
+        ensures
+            final(self).inv(),
+            atomic(old(self).hist(), final(self).hist(), old(self).pgs(), old(self).pgs()),
+            steps(old(self).dev(), final(self).dev(), any()),
+            final(self).pgs().len() == old(self).pgs().len(),
+            final(self).cap == old(self).cap,
+            final(self).faulty() == old(self).faulty(),
+            r is Err ==> old(self).faulty(),
+            calls(old(self).dev(), final(self).dev()) <= 3,
+            r is Ok ==> !final(self).dead() && final(self).pgs() == old(self).pgs() && final(self).duo.log().room()
+                == final(self).cap,
+            r matches Err(e) ==> e is Io && final(self).dead(),
+    {
+        let ghost s = self.pgs();
+        let ghost rs = self.duo.log()@.synced;
+        let n = self.over.len();
+        proof {
+            lemma_steps_refl(self.dev(), any());
         }
         let ghost o = *self;
         proof {
@@ -764,6 +834,63 @@ lemma_steps_trans(old(self).dev(), o.dev(), self.dev(), any());
         Ok(())
     }
 
+    /// Buffers the record of a batch of `n` pages, after a checkpoint if the log has no room for it.
+    fn stage(&mut self, rec: &Vec<u8>, n: Ghost<nat>) -> (r: Result<(), DbError>)
+        requires
+            old(self).inv(),
+            !old(self).dead(),
+            n@ <= MAX_BATCH,
+            rec@.len() == n@ * ENTRY,
+            batch_blocks(n@) <= old(self).cap(),
+        ensures
+            final(self).duo.inv(),
+            final(self).over@.len() == final(self).duo.count() <= u64::MAX,
+            final(self).cap + 1 == final(self).duo.n(),
+            final(self).cap == old(self).cap,
+            final(self).pgs().len() == old(self).pgs().len(),
+            atomic(old(self).hist(), final(self).hist(), old(self).pgs(), old(self).pgs()),
+            steps(old(self).dev(), final(self).dev(), any()),
+            final(self).faulty() == old(self).faulty(),
+            calls(old(self).dev(), final(self).dev()) <= if batch_blocks(n@) <= old(self).free() { 0 } else { old(self).cap() + 3 },
+            r is Ok ==> {
+                &&& !final(self).dead()
+                &&& final(self).pgs() == old(self).pgs()
+                &&& final(self).staged(rec@)
+                &&& final(self).free() == left_free(n@, old(self).free(), old(self).cap()) + batch_blocks(n@)
+            },
+            r matches Err(e) ==> e is Io && final(self).inv() && final(self).dead() && old(self).faulty(),
+    {
+        proof {
+            lemma_steps_refl(self.dev(), any());
+            self.duo.lemma_quiet();
+            lemma_encode_one(rec@);
+            assert(self.duo.log()@.buffered.push(rec@) =~= seq![rec@]);
+            assert(encode(Seq::<Seq<u8>>::empty()).len() == 0);
+        }
+        let ghost h = self.hist();
+        if self.duo.append(rec.as_slice()).is_err() {
+            proof {
+                assert(self.duo.log()@.buffered == old(self).duo.log()@.buffered);
+                assert(self.inv() && !self.dead() && self.pgs() == old(self).pgs());
+            }
+            self.checkpoint()?;
+            proof {
+                assert(self.duo.log()@.buffered.push(rec@) =~= seq![rec@]);
+            }
+            let _r = self.duo.append(rec.as_slice());
+        }
+        Ok(())
+    }
+
+    /// `ready`, with `rec` buffered.
+    closed spec fn staged(&self, rec: Seq<u8>) -> bool {
+        let rs = self.duo.log()@.synced;
+        &&& self.duo.log()@.buffered == seq![rec]
+        &&& covers(self.duo.file(), rs)
+        &&& forall|b: int| 0 <= b < self.over@.len() ==> opt(#[trigger] self.over@[b]) == top(rs, b)
+        &&& forall|b: int| 0 <= b < self.over@.len() ==> (#[trigger] self.over@[b] matches Some(d) ==> d@.len() == PAGE)
+    }
+
     /// Writes all of `ws` or none of it, also across a crash. A batch larger than the log is refused.
     pub fn commit(&mut self, ws: Vec<(u64, Vec<u8>)>) -> (r: Result<(), DbError>)
         requires
@@ -777,6 +904,8 @@ lemma_steps_trans(old(self).dev(), o.dev(), self.dev(), any());
             steps(old(self).dev(), final(self).dev(), any()),
             final(self).faulty() == old(self).faulty(),
             final(self).cap() == old(self).cap(),
+            calls(old(self).dev(), final(self).dev()) <= batch_calls(ws@.len(), old(self).free(), old(self).cap()),
+            r is Ok ==> final(self).free() == left_free(ws@.len(), old(self).free(), old(self).cap()),
             r is Ok ==> !final(self).dead() && final(self).pgs() == put_all(old(self).pgs(), ws@),
             r matches Err(e) ==> {
                 ||| e is Io && final(self).dead() && old(self).faulty()
@@ -793,36 +922,53 @@ lemma_steps_trans(old(self).dev(), o.dev(), self.dev(), any());
             return Err(DbError::TooBig);
         }
         let rec = record(&ws);
-        let mut r = self.duo.append(rec.as_slice());
-        if r.is_err() {
-            proof {
-                assert(self.duo.log()@.buffered == old(self).duo.log()@.buffered);
-                assert(self.inv() && !self.dead() && self.pgs() == s);
-            }
-            self.checkpoint()?;
-            r = self.duo.append(rec.as_slice());
-            proof {
-                assert(encode(Seq::<Seq<u8>>::empty()).len() == 0);
-            }
+        self.stage(&rec, Ghost(ws@.len()))?;
+        let ghost o = *self;
+        let r = self.land(ws, Ghost(rec@));
+        proof {
+            lemma_atomic(old(self).hist(), o.hist(), self.hist(), s);
+            lemma_steps_trans(old(self).dev(), o.dev(), self.dev(), any());
         }
+        r
+    }
+
+    /// Makes the staged batch durable.
+    fn land(&mut self, ws: Vec<(u64, Vec<u8>)>, rec: Ghost<Seq<u8>>) -> (r: Result<(), DbError>)
+        requires
+            old(self).duo.inv(),
+            old(self).over@.len() == old(self).duo.count() <= u64::MAX,
+            old(self).cap + 1 == old(self).duo.n(),
+            !old(self).dead(),
+            old(self).staged(rec@),
+            forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).0 < old(self).pgs().len() && ws@[j].1@.len() == PAGE,
+            forall|b: int| #[trigger] rec_top(rec@, b) == last_write(ws@, b),
+        ensures
+            final(self).inv(),
+            final(self).pgs().len() == old(self).pgs().len(),
+            atomic(old(self).hist(), final(self).hist(), old(self).pgs(), put_all(old(self).pgs(), ws@)),
+            steps(old(self).dev(), final(self).dev(), any()),
+            final(self).faulty() == old(self).faulty(),
+            final(self).cap() == old(self).cap(),
+            calls(old(self).dev(), final(self).dev()) <= chunks_len(4 + rec@.len()) + 3,
+            r is Ok ==> final(self).free() == old(self).free() - chunks_len(4 + rec@.len()),
+            r is Ok ==> !final(self).dead() && final(self).pgs() == put_all(old(self).pgs(), ws@),
+            r matches Err(e) ==> e is Io && final(self).dead() && old(self).faulty(),
+    {
+        let ghost s = self.pgs();
+        let ghost t = put_all(s, ws@);
+        let ghost rec = rec@;
         let ghost o = *self;
         proof {
             let rs = o.duo.log()@.synced;
-            assert(o.duo.log()@.buffered =~= seq![rec@]);
-            assert(rs + o.duo.log()@.buffered =~= rs.push(rec@));
-            assert forall|b: int| #[trigger] top(rs.push(rec@), b) == or(last_write(ws@, b), top(rs, b)) by {
-                lemma_top_push(rs, rec@, b);
-            }
+            lemma_encode_one(rec);
             o.duo.lemma_quiet();
-            assert(redo(o.duo.file().pages, rs.push(rec@)) =~= t);
+            lemma_batch(o.duo.file(), rs, rec, ws@);
         }
         let r = self.duo.sync();
         proof {
             let rs = o.duo.log()@.synced;
             self.duo.lemma_quiet();
-            lemma_step(o.dev(), self.dev(), o.duo.n(), rs, rs.push(rec@), o.duo.file(), -1);
-            lemma_atomic(old(self).hist(), o.hist(), self.hist(), s);
-lemma_steps_trans(old(self).dev(), o.dev(), self.dev(), any());
+            lemma_step(o.dev(), self.dev(), o.duo.n(), rs, rs.push(rec), o.duo.file(), -1);
         }
         if r.is_err() {
             return Err(DbError::Io);
@@ -830,6 +976,25 @@ lemma_steps_trans(old(self).dev(), o.dev(), self.dev(), any());
         keep(&mut self.over, ws);
         Ok(())
     }
+}
+
+/// A log with the record of a batch as well makes the pages with the batch written.
+proof fn lemma_batch(v: PagesView, rs: Records, rec: Seq<u8>, ws: Seq<(u64, Vec<u8>)>)
+    requires
+        covers(v, rs),
+        forall|b: int| #[trigger] rec_top(rec, b) == last_write(ws, b),
+    ensures
+        rs + seq![rec] == rs.push(rec),
+        covers(v, rs.push(rec)),
+        forall|b: int| #[trigger] top(rs.push(rec), b) == or(last_write(ws, b), top(rs, b)),
+        redo(v.pages, rs.push(rec)) == put_all(redo(v.pages, rs), ws),
+{
+    assert(rs + seq![rec] =~= rs.push(rec));
+    assert forall|b: int| #[trigger] top(rs.push(rec), b) == or(last_write(ws, b), top(rs, b)) by {
+        lemma_top_push(rs, rec, b);
+        assert(rec_top(rec, b) == last_write(ws, b));
+    }
+    assert(redo(v.pages, rs.push(rec)) =~= put_all(redo(v.pages, rs), ws));
 }
 
 /// The first `n` pages hold something.
@@ -863,6 +1028,22 @@ proof fn lemma_last_write(ws: Seq<(u64, Vec<u8>)>, b: int)
             == last_write(ws, b)->0;
         assert(ws[j].0 == b);
     }
+}
+
+/// Blocks of the log a batch of `n` pages takes: a little more than one for each.
+pub open spec fn batch_blocks(n: nat) -> nat {
+    ((4 + n * ENTRY + DATA - 1) / DATA as int) as nat
+}
+
+/// The most writes and flushes that a commit of `n` pages makes, when `free` of the log's `cap` blocks are free: the
+/// batch and three to end it; and if there is no room for it, a checkpoint before, which writes each page in the log once.
+pub open spec fn batch_calls(n: nat, free: int, cap: nat) -> nat {
+    batch_blocks(n) + 3 + if batch_blocks(n) <= free { 0 } else { cap + 3 }
+}
+
+/// What is free of the log after it. So a checkpoint comes once in as many commits as fill the log.
+pub open spec fn left_free(n: nat, free: int, cap: nat) -> int {
+    (if batch_blocks(n) <= free { free } else { cap as int }) - batch_blocks(n)
 }
 
 /// An empty log of `cap` blocks has room for a batch of `n` pages.

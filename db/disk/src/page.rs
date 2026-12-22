@@ -199,6 +199,7 @@ impl PageStore {
         ensures
             self.inv(final(dev)@),
             final(dev)@.dead == (r is Err),
+            calls(old(dev)@, final(dev)@) == 1,
             r is Ok ==> self.on(final(dev)@).pages == self.on(old(dev)@).pages.update(p as int, Some(d@)),
             r is Ok ==> forall|c: int| 0 <= c < self.part().n && c != p && self.on(old(dev)@).settled[c]
                 ==> #[trigger] self.on(final(dev)@).settled[c],
@@ -245,6 +246,7 @@ impl PageStore {
         ensures
             self.inv(final(dev)@),
             final(dev)@.dead == (r is Err),
+            calls(old(dev)@, final(dev)@) == 1,
             r is Ok ==> self.on(final(dev)@).pages == self.on(old(dev)@).pages && forall|c: int|
                 0 <= c < self.part().n ==> #[trigger] self.on(final(dev)@).settled[c],
             r is Err ==> old(dev)@.faulty,

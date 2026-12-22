@@ -3,6 +3,8 @@
 use db_disk::crc::*;
 #[allow(unused_imports)]
 use db_disk::page::PAGE;
+#[cfg(verus_only)]
+use db_disk::wal::encode;
 #[allow(unused_imports)]
 use db_disk::wal::Records;
 use vstd::prelude::*;
@@ -164,6 +166,108 @@ pub proof fn lemma_redo_covered(s: Pgs, t: Pgs, rs: Records)
         }
     }
     assert(redo(t, rs) =~= redo(s, rs));
+}
+
+// --- how many pages the records cover ---
+
+/// How many numbers below `n` satisfy `f`.
+pub open spec fn many(f: spec_fn(int) -> bool, n: nat) -> nat
+    decreases n,
+{
+    if n == 0 {
+        0
+    } else {
+        many(f, (n - 1) as nat) + if f(n - 1) { 1nat } else { 0 }
+    }
+}
+
+pub proof fn lemma_many_le(f: spec_fn(int) -> bool, n: nat, m: nat)
+    requires
+        n <= m,
+    ensures
+        many(f, n) <= many(f, m),
+    decreases m,
+{
+    if n < m {
+        lemma_many_le(f, n, (m - 1) as nat);
+    }
+}
+
+proof fn lemma_many_or(h: spec_fn(int) -> bool, f: spec_fn(int) -> bool, g: spec_fn(int) -> bool, n: nat)
+    requires
+        forall|b: int| 0 <= b < n && #[trigger] h(b) ==> f(b) || g(b),
+    ensures
+        many(h, n) <= many(f, n) + many(g, n),
+    decreases n,
+{
+    if n > 0 {
+        lemma_many_or(h, f, g, (n - 1) as nat);
+    }
+}
+
+proof fn lemma_many_one(f: spec_fn(int) -> bool, k: int, n: nat)
+    requires
+        forall|b: int| #[trigger] f(b) ==> b == k,
+    ensures
+        many(f, n) <= if k < n { 1nat } else { 0 },
+    decreases n,
+{
+    if n > 0 {
+        lemma_many_one(f, k, (n - 1) as nat);
+    }
+}
+
+/// The pages record `r` covers.
+spec fn in_rec(r: Seq<u8>) -> spec_fn(int) -> bool {
+    |b: int| rec_top(r, b) is Some
+}
+
+/// The pages the records cover.
+pub open spec fn covered(rs: Records) -> spec_fn(int) -> bool {
+    |b: int| top(rs, b) is Some
+}
+
+proof fn lemma_in_rec(r: Seq<u8>, n: nat)
+    ensures
+        many(in_rec(r), n) * ENTRY <= r.len(),
+    decreases r.len(),
+{
+    if r.len() < ENTRY {
+        lemma_many_none(in_rec(r), n);
+    } else {
+        let t = r.skip(ENTRY as int);
+        lemma_in_rec(t, n);
+        let one = |b: int| ent_id(r) == b;
+        lemma_many_one(one, ent_id(r) as int, n);
+        lemma_many_or(in_rec(r), in_rec(t), one, n);
+    }
+}
+
+proof fn lemma_many_none(f: spec_fn(int) -> bool, n: nat)
+    requires
+        forall|b: int| !#[trigger] f(b),
+    ensures
+        many(f, n) == 0,
+    decreases n,
+{
+    if n > 0 {
+        lemma_many_none(f, (n - 1) as nat);
+    }
+}
+
+/// Each page covered takes an entry in the log.
+pub proof fn lemma_covered_len(rs: Records, n: nat)
+    ensures
+        many(covered(rs), n) * ENTRY <= encode(rs).len(),
+    decreases rs.len(),
+{
+    if rs.len() == 0 {
+        lemma_many_none(covered(rs), n);
+    } else {
+        lemma_covered_len(rs.drop_last(), n);
+        lemma_in_rec(rs.last(), n);
+        lemma_many_or(covered(rs), covered(rs.drop_last()), in_rec(rs.last()), n);
+    }
 }
 
 /// Appends the entry for page `id`.

@@ -933,6 +933,17 @@ impl Log {
         self.part().n - 1 - self@.len()
     }
 
+    /// No page is longer than a block can hold.
+    pub proof fn lemma_short(&self, d: DiskState)
+        requires
+            self.inv(d),
+            !d.dead,
+        ensures
+            forall|i: int| 0 <= i < self@.len() ==> (#[trigger] self@[i]).len() <= DATA,
+            0 <= self.room(),
+    {
+    }
+
     /// Between operations a crash changes nothing.
     pub proof fn lemma_quiet(&self, d: DiskState)
         requires
@@ -1170,6 +1181,7 @@ impl Log {
             final(self).inv(final(dev)@),
             final(self).part() == old(self).part(),
             final(dev)@.dead == (r is Err),
+            calls(old(dev)@, final(dev)@) <= chunks(data@).len() + 3,
             r is Ok ==> final(self)@ == old(self)@ + chunks(data@),
             r is Err ==> old(dev)@.faulty,
             old(self).part().steps(old(dev)@, final(dev)@, |img: Image| yields(img, old(self)@, old(self)@ + chunks(data@))),
@@ -1208,6 +1220,8 @@ impl Log {
                 clean(part.on(dev@), a),
                 part.on(dev@).cur[a.len() as int] == part.on(d0).cur[a.len() as int],
                 part.steps(d0, dev@, q),
+                calls(d0, dev@) == done.len(),
+                done.len() <= chunks(data@).len(),
                 off <= data@.len(),
                 at == a.len() + done.len(),
                 more ==> done + chunks(data@.skip(off as int)) == chunks(data@),
@@ -1350,6 +1364,7 @@ impl Log {
             final(self).inv(final(dev)@),
             final(self).part() == old(self).part(),
             final(dev)@.dead == (r is Err),
+            calls(old(dev)@, final(dev)@) <= 2,
             r is Ok ==> final(self)@ == Seq::<Seq<u8>>::empty(),
             r is Err ==> old(dev)@.faulty,
             old(self).part().steps(old(dev)@, final(dev)@, |img: Image| yields(img, Seq::empty(), old(self)@)),

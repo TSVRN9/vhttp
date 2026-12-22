@@ -107,6 +107,32 @@ proof fn lemma_flat_add(a: Seq<Seq<u8>>, b: Seq<Seq<u8>>)
     }
 }
 
+/// What one record takes.
+pub proof fn lemma_encode_one(r: Seq<u8>)
+    ensures
+        encode(seq![r]).len() == 4 + r.len(),
+{
+    assert(seq![r].drop_last() =~= Seq::empty());
+    reveal_with_fuel(encode, 2);
+}
+
+proof fn lemma_flat_len(ps: Seq<Seq<u8>>)
+    requires
+        forall|i: int| 0 <= i < ps.len() ==> (#[trigger] ps[i]).len() <= DATA,
+    ensures
+        flat(ps).len() <= ps.len() * DATA,
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        let p = ps.drop_last();
+        assert forall|i: int| 0 <= i < p.len() implies (#[trigger] p[i]).len() <= DATA by {
+            assert(p[i] == ps[i]);
+        }
+        lemma_flat_len(p);
+        assert(ps[ps.len() - 1].len() <= DATA);
+    }
+}
+
 proof fn lemma_flat_one(p: Seq<u8>)
     ensures
         flat(seq![p]) == p,
@@ -476,6 +502,19 @@ impl Wal {
         self.log.lemma_calm(a, b);
     }
 
+    /// The synced records fill no more than the blocks used.
+    pub proof fn lemma_used(&self, d: DiskState)
+        requires
+            self.inv(d),
+            !d.dead,
+        ensures
+            0 <= self.room() < self.part().n,
+            encode(self@.synced).len() <= (self.part().n - 1 - self.room()) * DATA,
+    {
+        self.log.lemma_short(d);
+        lemma_flat_len(self.log@);
+    }
+
     /// A record of `n` bytes can be appended.
     pub open spec fn fits(&self, n: nat) -> bool {
         &&& n <= u32::MAX
@@ -602,6 +641,7 @@ impl Wal {
             final(self).room() == old(self).room(),
             final(self)@.synced == old(self)@.synced,
             r is Ok ==> final(self)@.buffered == old(self)@.buffered.push(rec@),
+            r is Ok ==> chunks_len(encode(final(self)@.buffered).len()) <= old(self).room(),
             r is Err ==> final(self)@.buffered == old(self)@.buffered,
             r matches Err(e) ==> e is Full && !old(self).fits(rec@.len()),
     {
@@ -636,6 +676,7 @@ impl Wal {
             final(self).inv(final(dev)@),
             final(self).part() == old(self).part(),
             final(dev)@.dead == (r is Err),
+            calls(old(dev)@, final(dev)@) <= chunks_len(encode(old(self)@.buffered).len()) + 3,
             r is Ok ==> final(self)@.synced == old(self)@.synced + old(self)@.buffered && final(self)@.buffered.len() == 0,
             r is Ok && old(self)@.buffered.len() > 0 ==> final(self).room() == old(self).room() - chunks_len(
                 encode(old(self)@.buffered).len(),
@@ -700,6 +741,7 @@ impl Wal {
             final(self).inv(final(dev)@),
             final(self).part() == old(self).part(),
             final(dev)@.dead == (r is Err),
+            calls(old(dev)@, final(dev)@) <= 2,
             final(self)@.buffered == old(self)@.buffered,
             r is Ok ==> final(self)@.synced.len() == 0 && final(self).room() == old(self).part().n - 1,
             r is Err ==> old(dev)@.faulty,

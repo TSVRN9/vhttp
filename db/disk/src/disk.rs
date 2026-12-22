@@ -127,6 +127,11 @@ pub open spec fn steps(pre: DiskState, post: DiskState, p: spec_fn(Image) -> boo
         pre.trace.len() <= t < post.trace.len() && #[trigger] post.trace[t].crash_image(img) ==> #[trigger] p(img)
 }
 
+/// Writes and flushes between `a` and `b`.
+pub open spec fn calls(a: DiskState, b: DiskState) -> int {
+    b.trace.len() - a.trace.len()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct IoError;
 
