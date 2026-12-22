@@ -231,6 +231,22 @@ pub open spec fn stmts_to(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, ss: 
     forall|i: int| 0 <= i < n ==> (stmts(m, e, b, mem, fr, ss, i as nat) matches Ok((m1, f1)) ==> stmt_to(m, e, ls[i], b, m1, f1, (#[trigger] ss[i]).kind, ls[i + 1]))
 }
 
+/// The rules of the first `n` statements and of one more.
+pub proof fn lemma_sto_push(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, ss: Seq<Statement>, l: Seq<Lm>, x: Lm, j: nat)
+    requires
+        stmts_to(m, e, b, mem, fr, ss, l, j),
+        l.len() == j + 1,
+        j < ss.len(),
+        stmts(m, e, b, mem, fr, ss, j) matches Ok((a, g)) ==> stmt_to(m, e, l[j as int], b, a, g, ss[j as int].kind, x),
+    ensures
+        stmts_to(m, e, b, mem, fr, ss, l.push(x), j + 1),
+{
+    let out = l.push(x);
+    assert forall|i: int| 0 <= i < j + 1 implies (stmts(m, e, b, mem, fr, ss, i as nat) matches Ok((a, g)) ==> stmt_to(m, e, out[i], b, a, g, (#[trigger] ss[i]).kind, out[i + 1])) by {
+        if i < j { assert(out[i] == l[i] && out[i + 1] == l[i + 1]); }
+    }
+}
+
 /// **The first `n` statements in two runs.**
 pub proof fn lemma_stmts(m: MirCrate, e: EEnv, f: EEnv, b: Body, a: Mem, c: Mem, fr: EFr, ss: Seq<Statement>, ls: Seq<Lm>, n: nat)
     requires

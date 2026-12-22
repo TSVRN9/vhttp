@@ -24,14 +24,17 @@ verus! {
 
 /// Where a pointer may go: in an object of region `reg`, at an offset `x` (modulo the region's length if it repeats) with
 /// `lo <= x < hi` and `x == lo` modulo `st`.
+#[derive(Clone, Copy)]
 pub struct Pd { pub reg: usize, pub lo: usize, pub hi: usize, pub st: usize }
 
 #[allow(inconsistent_fields)]
+#[derive(Clone, Copy)]
 pub enum Cell { N, W, S, P(Pd, u8), K(u8) }
 
 pub struct Reg { pub rep: bool, pub cells: Vec<Cell> }
 
 /// A block's end: the instance it calls, if it calls or drops, and the region of the block a `Leaf::Alloc` or `Realloc` makes.
+#[derive(Clone, Copy)]
 pub struct Site { pub q: usize, pub reg: usize }
 
 /// A fn at one labelling of its locals: `insts[j]`, their regions, its blocks' ends. `hot`: a fn whose reads are secret is on the stack.

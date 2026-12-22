@@ -451,22 +451,6 @@ proof fn lemma_aft_refl(c: Cert, rm: Rm, m: MirCrate, e: EEnv, a: Mem, fr: EFr, 
     assert(rm.is_prefix_of(rm)) by { assert(rm.subrange(0, rm.len() as int) =~= rm); }
 }
 
-/// The rules of the first `n` statements and of one more.
-proof fn lemma_sto_push(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, ss: Seq<Statement>, l: Seq<Lm>, x: Lm, j: nat)
-    requires
-        stmts_to(m, e, b, mem, fr, ss, l, j),
-        l.len() == j + 1,
-        j < ss.len(),
-        stmts(m, e, b, mem, fr, ss, j) matches Ok((a, g)) ==> stmt_to(m, e, l[j as int], b, a, g, ss[j as int].kind, x),
-    ensures
-        stmts_to(m, e, b, mem, fr, ss, l.push(x), j + 1),
-{
-    let out = l.push(x);
-    assert forall|i: int| 0 <= i < j + 1 implies (stmts(m, e, b, mem, fr, ss, i as nat) matches Ok((a, g)) ==> stmt_to(m, e, out[i], b, a, g, (#[trigger] ss[i]).kind, out[i + 1])) by {
-        if i < j { assert(out[i] == l[i] && out[i + 1] == l[i + 1]); }
-    }
-}
-
 proof fn lemma_stmts1(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, ss: Seq<Statement>, j: nat)
     ensures
         stmts(m, e, b, mem, fr, ss, 0) == Ok::<(Mem, EFr), Er>((mem, fr)),
