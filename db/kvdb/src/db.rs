@@ -13,6 +13,8 @@ use db_txn::mvcc::Mvcc;
 use db_txn::store::VersionedStore;
 use dbpager::kv::*;
 #[cfg(verus_only)]
+use dbpager::pager::too_small;
+#[cfg(verus_only)]
 use dbpager::vol::cramped;
 use dbpager::vol::NotOpened;
 #[allow(unused_imports)]
@@ -53,6 +55,7 @@ pub fn create<D: Disk>(dev: D, log: u64) -> (r: Result<Db<D>, DbError>)
             &&& d.state() == d.init()
             &&& steps(dev@, device(&d), any())
         },
+        r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
 {
     let kv = TreeKv::create(dev, log)?;
     Ok(TxnDb::start(Mvcc::open(kv)))

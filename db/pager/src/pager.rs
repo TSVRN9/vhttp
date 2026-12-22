@@ -205,6 +205,11 @@ pub proof fn lemma_used_map(w: Pgs, m: Meta, fl: Seq<u64>)
 
 // --- the pager ---
 
+/// No database fits on `blocks` blocks of which `log` are the log.
+pub open spec fn too_small(blocks: nat, log: u64) -> bool {
+    log < 5 || blocks < log + 5 || blocks > usize::MAX
+}
+
 pub struct Pager<D: Disk> {
     vol: Vol<D>,
     /// This transaction's pages, by number, and the list of those numbers.
@@ -413,6 +418,8 @@ impl<D: Disk> Pager<D> {
             final(self).live() == old(self).live(),
             final(self).faulty() == old(self).faulty(),
             final(self).room() == old(self).room(),
+            final(self).ghost_writes() == old(self).ghost_writes(),
+            final(self).pending() == old(self).pending(),
             final(self).dev() == old(self).dev(),
             final(self).meta().root == root,
     {
@@ -654,7 +661,13 @@ impl<D: Disk> Pager<D> {
                 &&& !p.dead()
                 &&& p.live() == Map::<u64, Seq<u8>>::empty()
                 &&& steps(dev@, p.dev(), any())
+                &&& p.clean()
+                &&& p.faulty() == dev@.faulty
+                &&& p.room().spare == dev@.blocks() - 2 - log
+                &&& p.room().log == log - 1
+                &&& log >= 5
             },
+            r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
         let ghost d0 = dev@;
         let mut vol = Vol::create(dev, log)?;
@@ -670,6 +683,9 @@ impl<D: Disk> Pager<D> {
         }
         let ghost w = ws@;
         let ghost d1 = vol.dev();
+        proof {
+            assert(takes(vol.cap(), 1));
+        }
         vol.commit(ws)?;
         let p = Pager {
             vol,

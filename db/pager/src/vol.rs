@@ -330,11 +330,14 @@ impl<D: Disk> Vol<D> {
                 &&& !v.dead()
                 &&& v.faulty() == dev@.faulty
                 &&& v.pgs().len() == dev@.blocks() - 1 - log
+                &&& v.cap() == log - 1 >= 4
                 &&& steps(dev@, v.dev(), any())
             },
+            r is Err ==> dev@.faulty || log < 5 || log >= dev@.blocks() || dev@.blocks() > usize::MAX,
     {
         let n = dev.blocks();
-        if log == 0 || log >= n || n > usize::MAX as u64 {
+        // the first commit of all, of up to three pages, must fit
+        if log < 5 || log >= n || n > usize::MAX as u64 {
             return Err(DbError::Full);
         }
         let duo = match Duo::create(dev, log) {

@@ -359,15 +359,28 @@ impl<D: Disk> TreeKv<D> {
         requires
             dev@.ready(),
         ensures
-            r matches Ok(k) ==> k.wf() && !k.dead() && k.view() == KvMap::empty() && steps(dev@, k.dev(), any()),
+            r matches Ok(k) ==> k.wf() && !k.dead() && k.view() == KvMap::empty() && steps(dev@, k.dev(), any()) && k.faulty() == dev@.faulty,
+            r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
         let ghost d0 = dev@;
         let mut p = Pager::create(dev, log)?;
         let ghost p0 = p;
-        let t = BigTree::create(&mut p)?;
+        proof {
+            p.lemma_pending();
+        }
+        let t = BigTree::create(&mut p);
+        proof {
+            p.lemma_pending();
+        }
+        let t = t?;
         let ghost p1 = p;
         p.set_root(t.t.root);
         let ghost p2 = p;
+        proof {
+            p.lemma_pending();
+            assert(takes(p.room().log, 3));
+            lemma_takes(p.pending() + 1, 3);
+        }
         p.commit()?;
         proof {
             lemma_steps_trans(d0, p2.dev(), p.dev(), any());

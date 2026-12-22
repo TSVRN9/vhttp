@@ -13,7 +13,7 @@ use db_disk::disk::{steps, Media};
 #[cfg(verus_only)]
 use db_disk::part::*;
 #[cfg(verus_only)]
-use db_txn::db::{crash_safe, crash_safe_commit, frame, seek_event};
+use db_txn::db::{born, crash_safe, crash_safe_commit, frame, seek_event};
 #[allow(unused_imports)]
 use db_txn::history::*;
 #[cfg(verus_only)]
@@ -23,6 +23,8 @@ use db_txn::key::copy;
 use dbpager::kv::{harmless, recovers_to};
 #[cfg(verus_only)]
 use dbpager::vol::cramped;
+#[cfg(verus_only)]
+use dbpager::pager::too_small;
 use dbpager::vol::NotOpened;
 #[allow(unused_imports)]
 use dbspec::bytes::*;
@@ -144,6 +146,8 @@ pub open spec fn committed_lazy<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat, r: Result
         &&& b.state() == a.state()
         &&& e is Io <==> b.dead()
         &&& e is Conflict ==> overtaken(a.history(), t)
+        &&& e is Io ==> a.faulty()
+        &&& !(e is Conflict) ==> a.faulty() || !a.has_room(t)
         &&& b.history() == a.history().push(
             if e is Io {
                 Event::InDoubt { t }
@@ -169,6 +173,8 @@ pub open spec fn committed_now<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat, r: Result<
         &&& !(e is Closed || e is NoTxn)
         &&& e is Io <==> b.dead()
         &&& e is Conflict ==> overtaken(a.history(), t)
+        &&& e is Io ==> a.faulty()
+        &&& !(e is Conflict) ==> a.faulty() || !a.has_room(t)
         &&& e is Io ==> {
             ||| b.state() == a.state() && b.history() == a.history().push(Event::InDoubt { t })
             ||| b.history() == h && took_effect(c, a.snapshot(t), a.state(), b.state())
@@ -284,6 +290,7 @@ impl<D: Disk> Database<D> {
                 &&& d.db().state() == d.db().init()
                 &&& steps(dev@, device(&d.db()), any())
             },
+            r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
         match crate::db::create(dev, log) {
             Ok(d) => Ok(Self::of(Box::new(d))),
@@ -404,6 +411,8 @@ impl<D: Disk> Database<D> {
                     &&& b.seen(t as nat) == a.state()
                 }
                 &&& r matches Err(e) ==> e is Full && b.history() == a.history()
+                // there are no more numbers
+                &&& r is Err ==> forall|t: nat| t < u64::MAX ==> #[trigger] born(a.history(), t)
             },
     {
         let mut d = self.enter()?;
@@ -427,7 +436,7 @@ impl<D: Disk> Database<D> {
                     &&& val_view(o) == lookup(a.seen(t as nat), k@)
                     &&& b.history() == a.history().push(Event::Call { t: t as nat, ev: TxEv::Get(k@, val_view(o)) })
                 }
-                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && b.history() == a.history()
+                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && b.history() == a.history() && a.faulty()
             },
     {
         let mut d = self.enter_txn(t)?;
@@ -454,7 +463,7 @@ impl<D: Disk> Database<D> {
                         Event::Call { t: t as nat, ev: TxEv::Scan(lo@, opt_view(hi), pairs_view(s@)) },
                     )
                 }
-                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && b.history() == a.history()
+                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && b.history() == a.history() && a.faulty()
             },
     {
         let mut d = self.enter_txn(t)?;
@@ -479,7 +488,7 @@ impl<D: Disk> Database<D> {
                     &&& is_seek(pair_view(o), a.seen(t as nat), from@)
                     &&& b.history() == a.history().push(Event::Call { t: t as nat, ev: seek_event(from@, pair_view(o)) })
                 }
-                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && b.history() == a.history()
+                &&& r matches Err(e) ==> (e is Read || e is Corrupt) && b.history() == a.history() && a.faulty()
             },
     {
         let mut d = self.enter_txn(t)?;
@@ -585,6 +594,7 @@ impl<D: Disk> Database<D> {
     /// Returns `Ok` when every commit so far will survive any crash.
     pub fn sync(&mut self) -> (r: Result<(), Error>)
         ensures
+            old(self).refusal() is None && r is Err ==> old(self).db().faulty(),
             old(self).refusal() matches Some(e) ==> r == Err::<(), Error>(e) && *final(self) == *old(self),
             old(self).refusal() is None ==> {
                 let (a, b) = (old(self).db(), final(self).db());
