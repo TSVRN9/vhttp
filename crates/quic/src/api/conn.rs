@@ -998,6 +998,7 @@ pub struct SatOpen {
 /// there): the steps before completion run Open and incomplete, the steps after it Open with the 1-RTT space live, the
 /// closes reach Closing, stream 0 is an open peer stream not yet released before `stream_release` and released after,
 /// and the recovery has a backlog for `backlog_step`.
+#[verifier::opaque]
 pub open spec fn conn_sat_open_evidence(w: SatOpen) -> bool {
     &&& w.zp.v_phase_spec() is Open && !w.zp.v_live(PacketKind::OneRtt) && !w.zp.v_peer_tp_known_spec()
     &&& w.zq.v_phase_spec() is Open && !w.zq.v_live(PacketKind::OneRtt) && w.zq.v_peer_tp_known_spec()
@@ -1016,6 +1017,7 @@ pub open spec fn conn_sat_open_evidence(w: SatOpen) -> bool {
 }
 
 /// Every view of the trace meets `conn_inv` (each op's ensures has `wf`).
+#[verifier::opaque]
 pub open spec fn conn_sat_open_inv(w: SatOpen) -> bool {
     &&& conn_inv(w.zp)
     &&& conn_inv(w.zq)
@@ -1035,6 +1037,7 @@ pub open spec fn conn_sat_open_inv(w: SatOpen) -> bool {
 
 /// The trace's steps, each under its op's requires: the ops that change an Open connection, on their Ok paths and
 /// their closes.
+#[verifier::opaque]
 pub open spec fn conn_sat_open_trace(w: SatOpen) -> bool {
     &&& plain_wf(sat_first(w.zp.v_odcid_spec()))
     &&& conn_step_accept(sat_first(w.zp.v_odcid_spec()), 1200, 0, 0, sat_rand(), w.tp, Some(w.zp))
@@ -1056,6 +1059,7 @@ pub open spec fn conn_sat_open_trace(w: SatOpen) -> bool {
 }
 
 /// The ops whose witness at an Open, complete connection `z` leaves it as it is, under their requires.
+#[verifier::opaque]
 pub open spec fn conn_sat_open_at(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& conn_step_on_datagram(z, z, 1, 0, Seq::empty(), None, 0, sat_rand())
     &&& next_timeout_ok(z, None)
