@@ -105,6 +105,7 @@ h3::lemma_req_buf_cap_tied	parked 2026-12-08: uncalled when the gate came (carry
 h3::lemma_send_open_kept	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 h3::lemma_split_err	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 h3::sat_H3Api	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+h3::sat_h3_must	non-vacuity witness of the C7 violation predicates (cat-C7, h3): checks what the specs mean, no caller by design
 h3::theorem_ctrl_preamble	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 h3::theorem_goaway_roundtrip	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 h3::theorem_headers_fold	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)

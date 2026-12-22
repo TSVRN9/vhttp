@@ -51,7 +51,7 @@ pub open spec fn req_err_code(e: ReqError) -> u64 {
     }
 }
 
-proof fn lemma_lines_code(b: Seq<u8>, left: u64)
+pub proof fn lemma_lines_code(b: Seq<u8>, left: u64)
     ensures
         rfc_field_lines_bounded(b, left) matches Err(BoundedError::Qpack(c)) ==> c == QPACK_DECOMPRESSION_FAILED,
     decreases b.len(),

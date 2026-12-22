@@ -8,6 +8,8 @@
 //! type does not exist before 9b5 Stage B.
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::api_spec::h3_must::h3_must_close;
 use crate::api_spec::h3_step::*;
 use crate::api_spec::h3_view::SpecH3;
 #[allow(unused_imports)]
@@ -496,6 +498,8 @@ pub trait H3Api: Sized {
             r.wf(),
             r@.len() <= MAX_OUTS,
             h3_step_on_stream_data(old(self).view(), final(self).view(), stream_id, data@, fin, Seq::empty(), r@),
+            // C7: a violation the RFC says MUST close closes, with its code.
+            h3_must_close(old(self).view(), final(self).view(), stream_id, data@, fin, outs_view(r@)),
             h3_close_codes_ok(outs_view(r@)),
             h3_writes_le(outs_view(r@), h3_answer_write_max()),
             h3_writes_new(old(self).view(), final(self).view(), outs_view(r@)),
@@ -637,6 +641,7 @@ pub proof fn sat_H3Api(stream_id: u64, data: Seq<u8>, fin: bool, code: u64, resp
         h3_step_start(r.1, r.1, Seq::empty(), Seq::empty()),
         h3_step_shutdown(r.1, r.1, Seq::empty(), Seq::empty()),
         h3_step_on_stream_data(r.1, r.1, stream_id, data, fin, Seq::empty(), Seq::empty()),
+        h3_must_close(r.1, r.1, stream_id, data, fin, outs_view(Seq::empty())),
         h3_step_on_stream_reset(r.1, r.1, stream_id, code, Seq::empty(), Seq::empty()),
         h3_step_on_stop_sending(r.1, r.1, stream_id, code, Seq::empty(), Seq::empty()),
         h3_step_send_response(r.1, r.1, stream_id, resp, fin, Seq::empty(), Seq::empty(), Err(())),
@@ -654,6 +659,7 @@ pub proof fn sat_H3Api(stream_id: u64, data: Seq<u8>, fin: bool, code: u64, resp
         h3_kept(r.1, r.1, stream_id, false),
         h3_fed_kept(r.1, r.1, stream_id, fin),
 {
+    reveal(h3_must_close);
     let c = h3_closed_view();
     let f = SpecH3 { closed: false, ..c };
     assert(outs_view(Seq::<Output>::empty()) =~= Seq::<SpecOutput>::empty());
