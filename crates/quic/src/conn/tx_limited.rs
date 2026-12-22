@@ -78,6 +78,10 @@ impl Connection {
             Connection::tx_ended(o, n),
     {
         Connection::lemma_ended_same(m, n);
+        assert(forall|k: PacketKind| #[trigger] n.live(k) == m.live(k));
+        assert(forall|k: PacketKind| #[trigger] n.sent(k) == m.sent(k));
+        assert(forall|k: PacketKind| #[trigger] n.recv(k) == m.recv(k));
+        Connection::lemma_pn_out_same(m, n);
         let (v, w) = (m.rs.view(), n.rs.view());
         let q = path_slot(m.paths.active_spec());
         assert(forall|k: PacketKind| #[trigger] rec_flight(w, k) == rec_flight(v, k));
