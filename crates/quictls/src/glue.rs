@@ -5,6 +5,8 @@ use vstd::prelude::*;
 
 #[allow(unused_imports)]
 use quic::conn::RAND_LEN;
+#[allow(unused_imports)]
+use quic::datagram::SpecPlain;
 use quic::payload::PacketKind;
 use tls::codes::TLS_RAND_LEN;
 use tls::flight::{Level, SpecTlsEvent};
@@ -48,6 +50,13 @@ pub enum TlsCall {
     KeyChange { lower: Level, unread: nat },
     /// TLS's traffic secrets of `level`: its packet keys were installed from them.
     Installed { level: Level, client: Seq<u8>, server: Seq<u8> },
+    /// The connection began: the client's Destination Connection ID, which its Initial keys come from.
+    Born { odcid: Seq<u8> },
+    /// The packet `p` at `off` of the datagram `d` was opened with key generation `gen` and processed; `d` was taken up when
+    /// the log had `seen` entries.
+    Got { d: Seq<u8>, off: nat, gen: nat, seen: nat, p: SpecPlain },
+    /// That packet, `p` its header and number, closed the connection with `code`.
+    Bad { d: Seq<u8>, off: nat, gen: nat, seen: nat, code: u64, p: SpecPlain },
 }
 
 /// The most CRYPTO bytes one `feed` hands TLS: at least a UDP payload, so a datagram's own bytes always fit.
