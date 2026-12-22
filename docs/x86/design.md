@@ -239,8 +239,12 @@ allocations, and the owner has rejected a premise on allocator history (CTP6-R3)
 - **The observable** is the sequence of exchanges with the kernel: call number, scalar arguments and bytes sent; result and
   bytes received (`sys::io_abs`). Calls that only manage memory are left out.
 - **The claim** (`same_io`), for any environment that answers as the kernel did: with its objects at some placement, the MIR run makes every exchange the
-  machine makes and the machine makes every one of the MIR run's. It needs no return, so it covers a server that loops for ever.
-- **Not claimed**: leakage, and anything after undefined behaviour.
+  machine makes and the machine makes every one of the MIR run's. It needs no return, so it covers a server that loops for ever. After a panic of the MIR run
+  the machine may only write to stderr and exit with 101 (`dying`).
+- **The placement is chosen for the proof**, after the machine's run. What it may not do is excuse the machine. An earlier version let it: a function at
+  address 0 made the MIR run undefined before its first exchange, and a made-up failed allocation ended it in a panic, after which everything was allowed.
+  `honest` and `dying` close the two.
+- **Not claimed**: leakage, what a panic writes, and anything after undefined behaviour unless `defined` holds (`theorem_exact`).
 
 A row for a single function with effects needs an entry and an exit relation between `sem_eff::Mem` and the machine's memory. `Val` holds no raw pointer, `Box` or
 `Vec`, so `abi`'s will not do. An earlier statement on `Val`s (`eff_refines`) was removed: its two relations were never filled, and it could not speak of `rt_start`.
