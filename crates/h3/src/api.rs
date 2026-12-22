@@ -550,6 +550,22 @@ pub trait H3Api: Sized {
             //= https://www.rfc-editor.org/rfc/rfc9114#section-9
             //# Implementations MUST discard data or abort reading on unidirectional streams that
             //# have unknown or unsupported types.
+            //= https://www.rfc-editor.org/rfc/rfc9110#section-5.3
+            //# A server MUST NOT apply a request to the target resource until it receives the
+            //# entire request header section, since later header field lines might include
+            //# conditionals, authentication credentials, or deliberately misleading duplicate
+            //# header fields that could impact request processing.
+            //= https://www.rfc-editor.org/rfc/rfc9110#section-5.5
+            //# Field values containing CR, LF, or NUL characters are invalid and dangerous, due to
+            //# the varying ways that implementations might parse and interpret those characters; a
+            //# recipient of CR, LF, or NUL within a field value MUST either reject the message or
+            //# replace each of those characters with SP before further processing or forwarding of
+            //# that message.
+            //= https://www.rfc-editor.org/rfc/rfc9110#section-8.6
+            //# Since there is no predefined limit to the length of content, a recipient MUST
+            //# anticipate potentially large decimal numerals and prevent parsing errors due to
+            //# integer conversion overflows or precision loss due to integer conversion (Section
+            //# 17.5).
             h3_step_on_stream_data(old(self).view(), final(self).view(), stream_id, data@, fin, Seq::empty(), r@),
             // C7: a violation the RFC says MUST close closes, with its code.
             h3_must_close(old(self).view(), final(self).view(), stream_id, data@, fin, outs_view(r@)),
@@ -639,6 +655,9 @@ pub trait H3Api: Sized {
             //# Transfer-Encoding header field MUST NOT be used.
             //= https://www.rfc-editor.org/rfc/rfc9114#section-4.2
             //# Characters in field names MUST be converted to lowercase prior to their encoding.
+            //= https://www.rfc-editor.org/rfc/rfc9110#section-8.6
+            //# A server MUST NOT send a Content-Length header field in any response with a status
+            //# code of 1xx (Informational) or 204 (No Content).
             h3_step_send_response(old(self).view(), final(self).view(), stream_id, resp@, fin, Seq::empty(), r.1@, r.0),
             r.0 is Err ==> allowed_h3_response_err(old(self).view(), stream_id, resp@, fin),
             h3_close_codes_ok(outs_view(r.1@)),
