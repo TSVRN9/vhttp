@@ -1,27 +1,20 @@
-//! ct-front (TRUSTED, I/O only): the verified `ctmir::front` says which files a call reads (`reads`) and what its outcome
-//! is (`run`: the files to write, the text to print, the exit code). This reads, writes, prints and exits as they say.
-//! The usage is `ctmir::front`'s.
-use std::ffi::OsString;
+//! ct-front (TRUSTED, forwarding only): `ctmir::fmain::Os` over std, each method one std operation, and the exit. What is read,
+//! written and printed, in what order, and the exit code are the verified `ctmir::fmain::main_x`'s; the usage is
+//! `ctmir::front`'s.
+use std::ffi::OsStr;
 use std::io::Write;
-use std::os::unix::ffi::OsStringExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
-fn or_die<T>(path: &[u8], r: std::io::Result<T>) -> T {
-    r.unwrap_or_else(|e| {
-        eprintln!("ct-front: {}: {e}", String::from_utf8_lossy(path));
-        std::process::exit(1)
-    })
+struct Std;
+
+fn why<T>(r: std::io::Result<T>) -> Result<T, Vec<u8>> { r.map_err(|e| e.to_string().into_bytes()) }
+
+impl ctmir::fmain::Os for Std {
+    fn args(&mut self) -> Vec<Vec<u8>> { std::env::args_os().skip(1).map(OsStringExt::into_vec).collect() }
+    fn read(&mut self, p: &Vec<u8>) -> Result<Vec<u8>, Vec<u8>> { why(std::fs::read(OsStr::from_bytes(p))) }
+    fn write(&mut self, p: &Vec<u8>, b: &Vec<u8>) -> Result<(), Vec<u8>> { why(std::fs::write(OsStr::from_bytes(p), b)) }
+    fn out(&mut self, b: &Vec<u8>) -> Result<(), Vec<u8>> { why(std::io::stdout().write_all(b).and_then(|()| std::io::stdout().flush())) }
+    fn err(&mut self, b: &Vec<u8>) -> Result<(), Vec<u8>> { why(std::io::stderr().write_all(b)) }
 }
 
-fn os(path: &[u8]) -> OsString { OsString::from_vec(path.to_vec()) }
-
-fn main() {
-    let args: Vec<Vec<u8>> = std::env::args_os().skip(1).map(OsString::into_vec).collect();
-    let files = ctmir::front::reads(&args).iter().map(|p| or_die(p, std::fs::read(os(p)))).collect();
-    let o = ctmir::front::run(&args, files);
-    for (p, b) in &o.writes {
-        or_die(p, std::fs::write(os(p), b));
-    }
-    or_die(b"stdout", std::io::stdout().write_all(&o.out));
-    or_die(b"stderr", std::io::stderr().write_all(&o.err));
-    std::process::exit(i32::from(o.code))
-}
+fn main() { std::process::exit(i32::from(ctmir::fmain::main_x(Std).0)) }
