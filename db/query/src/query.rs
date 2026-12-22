@@ -108,7 +108,7 @@ fn finish_exec(c: &mut Tally, rs: Pile<Row>, desc: &Vec<bool>, win: &Window, Gho
     out
 }
 
-fn tail_exec(r: &Row, k: usize) -> (x: Row)
+pub fn tail_exec(r: &Row, k: usize) -> (x: Row)
     requires
         k <= r@.len(),
     ensures
@@ -658,7 +658,7 @@ pub fn run_query_exec<M: OrderedMap>(m: &mut Meter<M>, q: Query, tabs: &Vec<Tab>
 
 // ---- UPDATE and DELETE ----
 
-proof fn lemma_eval_own(out: Seq<SRExpr>, r: SRow, k: nat)
+pub proof fn lemma_eval_own(out: Seq<SRExpr>, r: SRow, k: nat)
     requires
         k <= r.len(),
         k <= usize::MAX,
@@ -686,7 +686,7 @@ proof fn lemma_eval_own(out: Seq<SRExpr>, r: SRow, k: nat)
     }
 }
 
-proof fn lemma_steps_last(q: SStage, acc: Acc, s: Seq<SRow>)
+pub proof fn lemma_steps_last(q: SStage, acc: Acc, s: Seq<SRow>)
     requires
         s.len() > 0,
     ensures

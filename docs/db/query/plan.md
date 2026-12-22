@@ -10,13 +10,14 @@ What `db/query` still needs before an ordinary application can use it, in the or
 | 3 | `INSERT .. SELECT`; `ON CONFLICT DO NOTHING` and `DO UPDATE` | done |
 | 4 | `UNION`, `UNION ALL` | done, but for correlated subqueries inside its SELECTs |
 | 5 | `SUM(DISTINCT)`, `AVG` | done |
-| 6 | `RIGHT` and `FULL JOIN` | next |
-| 7 | `ALTER TABLE .. RENAME`, `DROP COLUMN` | |
+| 6 | `RIGHT` and `FULL JOIN` | done |
+| 7 | `ALTER TABLE .. RENAME`, `DROP COLUMN` | next |
 | 8 | `CHECK`, foreign keys: the schema's format gets a version for them | |
 | 9 | the planner: IN by an index, the order of joins, a range on the primary key; the choice changes no answer (`blind.rs`) and no cost bound | |
 | 10 | prepared statements: bound once and run with many parameters | |
 | 11 | errors that name the table, the column and the place in the text | |
 | 12 | `EXPLAIN` | |
+| 13 | `JOIN .. USING`, `INTERSECT`, `EXCEPT`, IN on two columns | |
 
 Waits for `phase-db-cursor`: a read counts the deleted entries it passes over, and the stretches of keys that a scan searches are bounded for a
 whole statement. Neither is stated today.

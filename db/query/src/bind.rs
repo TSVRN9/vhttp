@@ -798,13 +798,14 @@ pub struct Step<'a> {
     pub to: usize,
     pub on: XExpr<'a>,
     pub left: bool,
+    pub right: bool,
 }
 
 impl<'a> View for Step<'a> {
     type V = SStep;
 
     open spec fn view(&self) -> SStep {
-        SStep { table: self.table@, width: self.width, to: self.to, on: rv(self.on), left: self.left }
+        SStep { table: self.table@, width: self.width, to: self.to, on: rv(self.on), left: self.left, right: self.right }
     }
 }
 
@@ -870,15 +871,15 @@ fn has_name(ns: &Vec<Vec<u8>>, n: &Vec<u8>) -> (r: bool)
 
 /// `sem::add_table`, the table being there with the schema `sc`.
 #[verifier::spinoff_prover]
-pub fn add_table_exec<'a>(f: From<'a>, t: &TableRef, on: &Option<PExpr>, left: bool, args: Args<'a>, sc: &Schema, Ghost(db): Ghost<SDb>) -> (r:
+pub fn add_table_exec<'a>(f: From<'a>, t: &TableRef, on: &Option<PExpr>, kind: JoinKind, args: Args<'a>, sc: &Schema, Ghost(db): Ghost<SDb>) -> (r:
     Result<From<'a>, SqlErr>)
     requires
         db.dom().contains(t.table@),
         db[t.table@].schema == sc@,
     ensures
         match r {
-            Ok(g) => add_table(f@, t@, oev(*on), left, args@, db) == Ok::<SFrom, SqlErr>(g@) && added(f, g, t.table@, left),
-            Err(e) => add_table(f@, t@, oev(*on), left, args@, db) == Err::<SFrom, SqlErr>(e),
+            Ok(g) => add_table(f@, t@, oev(*on), kind, args@, db) == Ok::<SFrom, SqlErr>(g@) && added(f, g, t.table@, kind),
+            Err(e) => add_table(f@, t@, oev(*on), kind, args@, db) == Err::<SFrom, SqlErr>(e),
         },
 {
     hide(bind_cond);
@@ -901,9 +902,11 @@ pub fn add_table_exec<'a>(f: From<'a>, t: &TableRef, on: &Option<PExpr>, left: b
     known.push(copy_bytes(n.as_slice()));
     assert(names(known@) =~= names(k0).push(n@));
     let to = scope.len();
-    if left || steps.len() > 0 {
+    let left = matches!(kind, JoinKind::Left | JoinKind::LeftOuter | JoinKind::Full | JoinKind::FullOuter);
+    let right = matches!(kind, JoinKind::Right | JoinKind::RightOuter | JoinKind::Full | JoinKind::FullOuter);
+    if left || right || steps.len() > 0 {
         let ghost s0 = steps@;
-        steps.push(Step { table: copy_bytes(t.table.as_slice()), width: sc.cols.len(), to, on: b, left });
+        steps.push(Step { table: copy_bytes(t.table.as_slice()), width: sc.cols.len(), to, on: b, left, right });
         assert(steps@.drop_last() =~= s0);
         assert(stepsv(steps@) =~= stepsv(s0).push(steps@.last()@));
         assert(scopev(scope@).len() == to);
@@ -925,8 +928,8 @@ pub fn add_table_exec<'a>(f: From<'a>, t: &TableRef, on: &Option<PExpr>, left: b
 }
 
 /// Where `add_table` puts the table `n`.
-pub open spec fn added(f: From, g: From, n: Name, left: bool) -> bool {
-    if left || f.steps@.len() > 0 {
+pub open spec fn added(f: From, g: From, n: Name, kind: JoinKind) -> bool {
+    if is_left(kind) || is_right(kind) || f.steps@.len() > 0 {
         &&& g@.tables == f@.tables
         &&& g.steps@.len() == f.steps@.len() + 1
         &&& g.steps@.drop_last() == f.steps@
@@ -1564,7 +1567,7 @@ fn steps_with<'a>(steps: Vec<Step<'a>>, w: &XExpr<'a>) -> (r: Vec<Step<'a>>)
         assert(s == all[i as int]);
         assert(steps@ =~= all.skip(i + 1));
         out.push(
-            if s.left {
+            if s.left || s.right {
                 s
             } else {
                 let e = early_exec(w, s.to);
@@ -1577,20 +1580,42 @@ fn steps_with<'a>(steps: Vec<Step<'a>>, w: &XExpr<'a>) -> (r: Vec<Step<'a>>)
     out
 }
 
+/// `sem::early_where`
+fn early_where_exec<'a>(steps: &Vec<Step<'a>>, w: &XExpr<'a>) -> (r: XExpr<'a>)
+    ensures
+        rv(r) == early_where(stepsv(steps@), rv(*w)),
+{
+    let mut i = 0;
+    while i < steps.len()
+        invariant
+            i <= steps@.len(),
+            forall|j: int| 0 <= j < i ==> !(#[trigger] stepsv(steps@)[j]).right,
+        decreases steps@.len() - i,
+    {
+        assert(stepsv(steps@)[i as int] == steps@[i as int]@);
+        if steps[i].right {
+            return RExpr::Lit(Val::Bool(true));
+        }
+        i += 1;
+    }
+    crate::dml::copy_expr(w)
+}
+
 /// The parts of a query that come from FROM and WHERE: `on`, `steps` and `pred`.
 fn split_where<'a>(on: XExpr<'a>, base: usize, steps: Vec<Step<'a>>, w: XExpr<'a>) -> (r: (XExpr<'a>, Vec<Step<'a>>, XExpr<'a>))
     ensures
-        rv(r.0) == RExpr::Bin(BinOp::And, Box::new(rv(on)), Box::new(early(rv(w), base))),
-        stepsv(r.1@) == stepsv(steps@).map_values(|s: SStep| step_with(s, rv(w))),
+        rv(r.0) == RExpr::Bin(BinOp::And, Box::new(rv(on)), Box::new(early(early_where(stepsv(steps@), rv(w)), base))),
+        stepsv(r.1@) == stepsv(steps@).map_values(|s: SStep| step_with(s, early_where(stepsv(steps@), rv(w)))),
         rv(r.2) == if steps@.len() == 0 {
             RExpr::Bin(BinOp::And, Box::new(rv(on)), Box::new(rv(w)))
         } else {
             rv(w)
         },
 {
-    let first = RExpr::Bin(BinOp::And, Box::new(crate::dml::copy_expr(&on)), Box::new(early_exec(&w, base)));
+    let soon = early_where_exec(&steps, &w);
+    let first = RExpr::Bin(BinOp::And, Box::new(crate::dml::copy_expr(&on)), Box::new(early_exec(&soon, base)));
     let none = steps.len() == 0;
-    let steps = steps_with(steps, &w);
+    let steps = steps_with(steps, &soon);
     let pred = if none {
         RExpr::Bin(BinOp::And, Box::new(on), Box::new(w))
     } else {

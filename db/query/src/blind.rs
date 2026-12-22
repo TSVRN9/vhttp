@@ -99,13 +99,13 @@ spec fn all_known(tables: Seq<Name>, steps: Seq<SStep>, a: SDb) -> bool {
     &&& forall|i: int| 0 <= i < steps.len() ==> a.dom().contains((#[trigger] steps[i]).table)
 }
 
-proof fn lemma_blind_table(f: SFrom, t: STableRef, on: Option<SExpr>, left: bool, args: SArgs, a: SDb, b: SDb)
+proof fn lemma_blind_table(f: SFrom, t: STableRef, on: Option<SExpr>, kind: JoinKind, args: SArgs, a: SDb, b: SDb)
     requires
         alike(a, b),
         all_known(f.tables, f.steps, a),
     ensures
-        add_table(f, t, on, left, args, a) == add_table(f, t, on, left, args, b),
-        add_table(f, t, on, left, args, a) matches Ok(g) ==> all_known(g.tables, g.steps, a),
+        add_table(f, t, on, kind, args, a) == add_table(f, t, on, kind, args, b),
+        add_table(f, t, on, kind, args, a) matches Ok(g) ==> all_known(g.tables, g.steps, a),
 {
     hide(bind_cond);
     assert(a.dom().contains(t.table) <==> b.dom().contains(t.table));
@@ -122,8 +122,8 @@ proof fn lemma_blind_joins(f: SFrom, js: Seq<SJoinItem>, args: SArgs, a: SDb, b:
 {
     hide(add_table);
     if js.len() > 0 {
-        lemma_blind_table(f, js[0].t, js[0].on, is_left(js[0].kind), args, a, b);
-        if let Ok(g) = add_table(f, js[0].t, js[0].on, is_left(js[0].kind), args, a) {
+        lemma_blind_table(f, js[0].t, js[0].on, js[0].kind, args, a, b);
+        if let Ok(g) = add_table(f, js[0].t, js[0].on, js[0].kind, args, a) {
             lemma_blind_joins(g, js.skip(1), args, a, b);
         }
     }
@@ -139,8 +139,8 @@ proof fn lemma_blind_from(q: SSelect, args: SArgs, a: SDb, b: SDb)
     hide(add_table);
     hide(add_joins);
     if let Some(t) = q.from {
-        lemma_blind_table(from0(), t, None, false, args, a, b);
-        if let Ok(f) = add_table(from0(), t, None, false, args, a) {
+        lemma_blind_table(from0(), t, None, JoinKind::Comma, args, a, b);
+        if let Ok(f) = add_table(from0(), t, None, JoinKind::Comma, args, a) {
             lemma_blind_joins(f, q.joins, args, a, b);
         }
     }
@@ -187,13 +187,14 @@ proof fn lemma_blind_steps(ws: Seq<SRow>, steps: Seq<SStep>, a: SDb, b: SDb)
     decreases steps.len(),
 {
     hide(join_rows);
+    hide(alone);
     if steps.len() > 0 {
         lemma_blind_rows(ws, steps[0], a, b);
         assert(a.dom().contains(steps[0].table));
         assert forall|i: int| 0 <= i < steps.skip(1).len() implies a.dom().contains((#[trigger] steps.skip(1)[i]).table) by {
             assert(steps.skip(1)[i] == steps[i + 1]);
         }
-        if let Ok(r) = join_rows(ws, steps[0], a) {
+        if let Ok(r) = join_step(ws, steps[0], a) {
             lemma_blind_steps(r, steps.skip(1), a, b);
         }
     }

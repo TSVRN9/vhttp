@@ -168,9 +168,9 @@ pub proof fn lemma_sem_txn(args: SArgs, db: SDb)
     hide(with_rows);
 }
 
-pub proof fn lemma_no_table(f: SFrom, t: STableRef, on: Option<SExpr>, left: bool, args: SArgs, db: SDb)
+pub proof fn lemma_no_table(f: SFrom, t: STableRef, on: Option<SExpr>, kind: JoinKind, args: SArgs, db: SDb)
     ensures
-        !db.dom().contains(t.table) ==> add_table(f, t, on, left, args, db) == Err::<SFrom, SqlErr>(SqlErr::NoSuchTable),
+        !db.dom().contains(t.table) ==> add_table(f, t, on, kind, args, db) == Err::<SFrom, SqlErr>(SqlErr::NoSuchTable),
 {
     hide(bind_cond);
 }

@@ -95,6 +95,10 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Key)
     } else if w == b"left"@ {
         Some(K::Left)
+    } else if w == b"right"@ {
+        Some(K::Right)
+    } else if w == b"full"@ {
+        Some(K::Full)
     } else if w == b"like"@ {
         Some(K::Like)
     } else if w == b"limit"@ {
@@ -461,6 +465,10 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Key)
     } else if same(s, b"left") {
         Some(K::Left)
+    } else if same(s, b"right") {
+        Some(K::Right)
+    } else if same(s, b"full") {
+        Some(K::Full)
     } else if same(s, b"like") {
         Some(K::Like)
     } else if same(s, b"limit") {

@@ -26,6 +26,7 @@ pub mod lex;
 pub mod map;
 pub mod meter;
 pub mod nest;
+pub mod outer;
 pub mod parse_expr;
 pub mod parse_stmt;
 pub mod pile;

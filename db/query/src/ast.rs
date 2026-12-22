@@ -10,7 +10,7 @@ verus! {
 pub enum K {
     All, Alter, AddColumn, Column,
     And, As, Asc, Avg, Begin, Between, Boolean, By, Case, Commit, Count, Create, Cross, Default, Delete, Desc, Distinct, Drop, Else, End, Exists, False, From, Group, Having,
-    In, Index, Inner, Insert, Integer, Into, Is, Join, Key, Left, Like, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Outer, Primary, Rollback,
+    Full, In, Index, Inner, Insert, Integer, Into, Is, Join, Key, Left, Like, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Outer, Primary, Right, Rollback,
     Select, Set, Sum, Table, Text, Then, True, Union, Unique, Update, Values, When, Where,
     LParen, RParen, Comma, Dot, Semi, Star, Plus, Minus, Slash, Percent, Eq, Ne, Lt, Le, Gt, Ge,
 }
@@ -254,6 +254,14 @@ pub enum JoinKind {
     Left,
     /// `LEFT OUTER JOIN`
     LeftOuter,
+    /// `RIGHT JOIN`
+    Right,
+    /// `RIGHT OUTER JOIN`
+    RightOuter,
+    /// `FULL JOIN`
+    Full,
+    /// `FULL OUTER JOIN`
+    FullOuter,
 }
 
 pub struct JoinItem {

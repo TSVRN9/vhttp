@@ -1,4 +1,4 @@
-//! The tables from the first LEFT JOIN on (`sem::join_steps`): each is joined to all the rows of those before it, which are in
+//! The tables from the first LEFT, RIGHT or FULL JOIN on (`sem::join_steps`): each is joined to all the rows of those before it, which are in
 //! memory, by one scan (`scan::scan`) for each of these rows.
 use crate::bind::*;
 use crate::eval::*;
@@ -51,7 +51,7 @@ pub fn own_stage<'a>(pred: &XExpr<'a>, n: usize) -> (r: Stage<'a>)
 }
 
 /// `w` followed by `n` NULLs.
-fn padded(w: Row, n: usize) -> (r: Row)
+pub fn padded(w: Row, n: usize) -> (r: Row)
     ensures
         vals(r@) == vals(w@) + nulls(n as nat),
 {
@@ -230,7 +230,7 @@ fn join_rows_exec<M: OrderedMap>(m: &mut Meter<M>, ws: Pile<Row>, s: &Step, tab:
     ensures
         final(m).base() == old(m).base(),
         ({
-            let c = step_cost(rows(ws@), s@, db);
+            let c = partners_cost(rows(ws@), s@, db);
             match r {
                 Ok(Ok(v)) => swapped(old(m).work(), final(m).work(), c, ws@.len(), v@.len()),
                 Ok(Err(_)) => swapped(old(m).work(), final(m).work(), c, ws@.len(), 0),
@@ -329,6 +329,56 @@ fn tail_row(r: &Row) -> (x: Row)
     x
 }
 
+/// `sem::join_step`. The rows `ws` go.
+#[verifier::spinoff_prover]
+fn join_step_exec<M: OrderedMap>(m: &mut Meter<M>, ws: Pile<Row>, s: &Step, tab: &Vec<Tab>, Ghost(db): Ghost<SDb>) -> (r: Result<
+    Result<Pile<Row>, SqlErr>,
+    M::Error,
+>)
+    requires
+        ready(*old(m), db),
+        tabs_ok(tab@, db),
+        tab@.len() == 1,
+        tab@[0].name@ == s.table@,
+        old(m).work().held >= ws@.len(),
+    ensures
+        final(m).base() == old(m).base(),
+        ({
+            let c = step_cost(rows(ws@), s@, db);
+            match r {
+                Ok(Ok(v)) => swapped(old(m).work(), final(m).work(), c, ws@.len(), v@.len()),
+                Ok(Err(_)) => swapped(old(m).work(), final(m).work(), c, ws@.len(), 0),
+                Err(_) => spent(old(m).work(), final(m).work(), c, 0, false),
+            }
+        }),
+        match r {
+            Ok(x) => ready(*final(m), db) && final(m).view() == old(m).view() && match x {
+                Ok(v) => join_step(rows(ws@), s@, db) == Ok::<Seq<SRow>, SqlErr>(rows(v@)),
+                Err(e) => join_step(rows(ws@), s@, db) == Err::<Seq<SRow>, SqlErr>(e),
+            },
+            Err(_) => broken(*final(m)),
+        },
+{
+    hide(stores);
+    hide(db_wf);
+    hide(join_rows);
+    hide(partners_cost);
+    hide(alone_cost);
+    hide(alone);
+    hide(tabs_ok);
+    match join_rows_exec(m, ws, s, tab, Ghost(db))? {
+        Err(e) => Ok(Err(e)),
+        Ok(a) => {
+            assert(rows(a@).len() == a@.len());
+            if s.right {
+                Ok(Ok(crate::outer::alone_exec(m, a, s, tab, Ghost(db))?))
+            } else {
+                Ok(Ok(a))
+            }
+        },
+    }
+}
+
 /// `sem::join_steps` from the `j`-th step on.
 #[verifier::spinoff_prover]
 pub fn join_steps_exec<M: OrderedMap>(m: &mut Meter<M>, ws: Pile<Row>, steps: &Vec<Step>, more: &Vec<Vec<Tab>>, j: usize, Ghost(db): Ghost<
@@ -360,7 +410,7 @@ pub fn join_steps_exec<M: OrderedMap>(m: &mut Meter<M>, ws: Pile<Row>, steps: &V
 {
     hide(stores);
     hide(db_wf);
-    hide(join_rows);
+    hide(join_step);
     hide(step_cost);
     hide(tabs_ok);
     let ghost ss = stepsv(steps@).skip(j as int);
@@ -375,7 +425,7 @@ pub fn join_steps_exec<M: OrderedMap>(m: &mut Meter<M>, ws: Pile<Row>, steps: &V
             assert(tabs_ok(more@[j as int]@, db));
             assert(more@[j as int]@[0].name@ == stepsv(steps@)[j as int].table);
         }
-        match join_rows_exec(m, ws, &steps[j], &more[j], Ghost(db))? {
+        match join_step_exec(m, ws, &steps[j], &more[j], Ghost(db))? {
             Err(e) => Ok(Err(e)),
             Ok(v) => join_steps_exec(m, v, steps, more, j + 1, Ghost(db)),
         }
