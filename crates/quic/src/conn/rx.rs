@@ -2122,6 +2122,11 @@ impl Connection {
         Connection::lemma_one_got(o, s, m, c, path, len, first, p, x, r, e, cx, i);
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
+    //# Errors that result in the connection being unusable, such as an
+    //# obvious violation of protocol semantics or corruption of state that
+    //# affects an entire connection, MUST be signaled using a
+    //# CONNECTION_CLOSE frame (Section 19.19).
     /// `on_taken_b` once the path is held (split from it for the rlimit): the packet's frames, and a close for one in error.
     #[verifier::spinoff_prover]
     pub(super) fn on_admitted_b(
