@@ -21,7 +21,9 @@ def scan(f):
     byid = {t['id']: t for t in d['tys']}
     cu = {c['id']: c.get('usize') for c in d['consts']}
     adts = {a['ty']: a for a in d['adts']}
-    def rig(i): return byid.get(i, {}).get('kind', {}).get('RigidTy')
+    def rig(i):  # a 'Gap' row (an id with no type) has a word for its kind
+        k = byid.get(i, {}).get('kind')
+        return k.get('RigidTy') if isinstance(k, dict) else None
     def alen(c):
         if 'id' in c and c['id'] in cu and cu[c['id']] is not None: return cu[c['id']]
         v = c.get('kind', {}).get('Value') if isinstance(c.get('kind'), dict) else None
