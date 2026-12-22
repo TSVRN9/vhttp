@@ -293,6 +293,7 @@ fn data_vectors(o: &mut Out) {
     o.line("data::adt_const_whole", &[], || vec![adt_const_whole().show()]);
     o.f1("data::niche", niche);
     o.f1("data::niche_bool", niche_bool);
+    o.f1("data::tag128", tag128);
     let mut ins: Vec<Code> = u64::edges().into_iter().flat_map(|v| [Code::Conn(v), Code::Stream(v)]).collect();
     ins.extend((0..RANDOM).map(|_| if o.rng.next() & 1 == 0 { Code::Conn(o.rng.next()) } else { Code::Stream(o.rng.next()) }));
     for c in ins {

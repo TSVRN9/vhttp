@@ -5,7 +5,7 @@ set -o pipefail
 # tools/ct-fixtures/semfuzz/gen.py writes a crate of random safe Rust in the model's
 # subset and its inputs; the native release run gives each vector's result or panic, and ct-front's verified selftest runs the
 # same vectors on ctmir::sem over the crate's dump. Fails unless every vector of a fn the translator takes passes, and it takes
-# at least 3 of 4 (it refuses rustc's tuple constants, some niche constants and [T; 0]-like locals). A sanity check of the
+# at least 9 of 10 (it refuses [T; 0]-like locals). A sanity check of the
 # model (P-MIR), run by ct-check.sh: nothing rests on it, and a pass proves nothing. The seeds run side by side. FNS (default
 # 150) and INPUTS (12) set a run's size, CT_TARGET_DIR as in ct-check.sh. Each seed's crate stays under $CT_TARGET_DIR/semfuzz/<seed>.
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -35,7 +35,7 @@ one() {
         && { head -20 "$d/bad.txt" >&2; fail "seed $1: $(wc -l < "$d/bad.txt") vectors differ (above; $d)"; }
     v=$(wc -l < "$d/vectors.txt") n=$(wc -l < "$d/report.txt") p=$(grep -c '^pass ' "$d/report.txt") || fail "seed $1: no vector passed"
     [ "$v" -eq "$n" ] || fail "seed $1: $n of $v vectors ran"
-    [ "$((4 * p))" -ge "$((3 * v))" ] || fail "seed $1: only $p of $v vectors are in the subset (3 of 4 wanted)"
+    [ "$((10 * p))" -ge "$((9 * v))" ] || fail "seed $1: only $p of $v vectors are in the subset (9 of 10 wanted)"
     echo "sem-fuzz: seed $1: $p vectors equal native ($(grep -c ' panic$' "$d/report.txt") panics), $((v - p)) refused by the translator"
 }
 pids=

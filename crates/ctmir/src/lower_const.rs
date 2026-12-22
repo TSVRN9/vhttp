@@ -275,21 +275,41 @@ proof fn lemma_direct(row: Adt, t: nat, tbits: nat, k: nat)
     broadcast use lemma_find_spec;
 }
 
-/// `tag_variant(row, enc, t, tbits)`; 128-bit tags are rejected.
+/// `x mod 2^bits`; `md` is `tag_mod(bits)`, `None` at 128 bits, where it is `x`.
+fn x_low(x: u128, md: Option<u128>, Ghost(bits): Ghost<nat>) -> (r: u128)
+    requires md matches Some(d) ==> d as int == pow2(bits) && d > 0, md is None ==> bits == 128,
+    ensures r as int == x as int % pow2(bits) as int,
+{
+    match md {
+        Some(d) => x % d,
+        None => { proof { lemma_pow2_128(); vstd::arithmetic::div_mod::lemma_small_mod(x as nat, pow2(128)); } x },
+    }
+}
+
+proof fn lemma_pow2_128()
+    ensures pow2(128) == u128::MAX as int + 1,
+{
+    lemma2_to64();
+    vstd::arithmetic::power2::lemma_pow2_adds(64, 64);
+    assert(0x1_0000_0000_0000_0000int * 0x1_0000_0000_0000_0000int == u128::MAX as int + 1) by (compute);
+}
+
+/// `tag_variant(row, enc, t, tbits)`.
 pub fn x_tag_variant(row: &Adt, enc: &TagEncoding, t: u128, tbits: usize) -> (r: Option<usize>)
     ensures r matches Some(k) ==> tag_variant(*row, *enc, t as nat, tbits as nat) == Some(k as nat),
 {
-    let md = match tag_mod(tbits) { Some(md) => md, None => return None };
+    let md = tag_mod(tbits);
+    if md.is_none() && tbits != 128 { return None; }
     match enc {
         TagEncoding::Direct => {
             let mut k: usize = 0;
             while k < row.variants.len()
-                invariant k <= row.variants@.len(), md as int == pow2(tbits as nat), md > 0, *enc == TagEncoding::Direct,
+                invariant k <= row.variants@.len(), md matches Some(d) ==> d as int == pow2(tbits as nat) && d > 0, md is None ==> tbits == 128, *enc == TagEncoding::Direct,
                     forall|i: int| 0 <= i < k ==> !direct_hit(#[trigger] row.variants@[i], t as nat, tbits as nat),
                 decreases row.variants.len() - k,
             {
                 if let Some(d) = row.variants[k].discr {
-                    if d % md == t {
+                    if x_low(d, md, Ghost(tbits as nat)) == t {
                         proof { lemma_direct(*row, t as nat, tbits as nat, k as nat); }
                         return Some(k);
                     }
@@ -299,10 +319,10 @@ pub fn x_tag_variant(row: &Adt, enc: &TagEncoding, t: u128, tbits: usize) -> (r:
             None
         },
         TagEncoding::Niche { untagged_variant, niche_variants, niche_start } => {
-            if t >= md { return None; }
-            let ns = *niche_start % md;
-            let rel = if t >= ns { t - ns } else { t + (md - ns) };
-            proof { lemma_niche_rel(t as int, *niche_start as int, md as int); }
+            if let Some(d) = md { if t >= d { return None; } }
+            let ns = x_low(*niche_start, md, Ghost(tbits as nat));
+            proof { lemma_pow2_128(); lemma_niche_rel(t as int, *niche_start as int, pow2(tbits as nat) as int); }
+            let rel = if t >= ns { t - ns } else { match md { Some(d) => t + (d - ns), None => u128::MAX - (ns - t) + 1 } };
             let (lo, hi) = (niche_variants.start, niche_variants.end);
             if lo <= hi && rel <= (hi - lo) as u128 { Some(lo + rel as usize) } else { Some(*untagged_variant) }
         },

@@ -179,6 +179,19 @@ pub mod data {
         }
     }
 
+    /// Constants with a 128-bit tag, as itself (`Option<i128>`) and as a niche (`Option<Option<i128>>`).
+    pub fn tag128(x: u8) -> Option<Option<i128>> {
+        const S: [Option<Option<i128>>; 3] = [None, Some(None), Some(Some(-5))];
+        match x {
+            0 => S[0],
+            1 => S[1],
+            2 => S[2],
+            3 => Some(Some(i128::MIN)),
+            4..=99 => Some(None),
+            _ => None,
+        }
+    }
+
     pub fn code_val(c: &Code) -> u64 {
         match c {
             Code::Conn(v) => *v,

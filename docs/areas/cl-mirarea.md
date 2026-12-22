@@ -7,9 +7,8 @@ cl-taintsem's, the cost relation's payments are cl-costtls's.)
 ## Where it stands (2026-12-22)
 
 - Bounded roots have no undefined behaviour and always end (`guard::theorem_guarded`, `theorem_ends`).
-- The model never differed from native on generated fns (`scripts/sem-fuzz.sh`, a sanity check), but on seeds 3 and 6 the
-  translator took fewer than the 3 of 4 vectors the script wants, so the fuzz is not offered yet. Tuple constants, the main
-  refusal there, are read since; to be measured again.
+- The model equals native on generated fns (`scripts/sem-fuzz.sh`, a sanity check): seeds 1 to 10 agree on every vector the
+  translator takes, 95% or more of each.
 - `Box`, `!` locals and `assume` are in the model; semconf runs box code natively and in the model with equal results.
 - 157 of the 770 budgeted fns of `expected-budget.txt` have a proved MIR cost (86 of 767 before `Box`). With `core`, `alloc` and
   `vstd` bodies translated it is 186. ct-check does not translate them yet: it would show 7 fns whose work no tick pays, more than
@@ -32,11 +31,11 @@ docs/rca/2026-12-22-box-two-names.md).
 
 ## Order
 
-1. UB guards on bounded roots; the fuzz.
+1. Done: UB guards on bounded roots; the fuzz.
 2. std bodies translated; a std row and an instance at other generic arguments told apart; tuple constants.
 3. `Box`, with recursive types (`byteq::avl::Node`).
 4. A verified report naming every shipped fn as inside the model or outside it with every reason, pinned, only shrinking.
-5. The std rows' semantics (cth-std-rows, cth-cframe): fewer rows, each checked against its body where the model can read it.
+5. The std rows' semantics (cth-std-rows): fewer rows, each checked against its body where the model can read it.
 6. Done: the forwarder check (`ctmir::fwd`): every fn of `crates/os` and `tools/ct-front` makes exactly the calls, with the
    arguments and the result, that `tools/ct-driver/expected-forward.txt` lists. It prints a body's whole behaviour and compares
    the text with that file, instead of holding a table of expected traces in Verus: one thing to read, and no fn can be left out.
