@@ -748,7 +748,7 @@ Secret labels are from `ct::secret`. Jump classes: **len** public length or boun
 | `aes128_gcm_open#1` | 16-byte compare mask, once | Yes |
 | `p256_public_key#1`, `p256_ecdh#1`, `p256_ecdsa_sign#1`, `#2` | `d == 0` and `d >= n` separately | No, finer than one bit: **F1** |
 | `p256_ecdh#2`, `p256_ecdsa_sign#3`, `#4` | `q.inf`; `r == 0`; `s == 0` | Yes |
-| `fe_from_be#1`, `sec1_decode_exec#1` | Peer coordinate range; on-curve limbs with early exit, finer than one bit but all public | Yes (peer is public) |
+| `fe_from_be`, `sec1_decode_exec` (no declassify since the checker labels a fn per call context: plain branches on public data) | Peer coordinate range; on-curve limbs with early exit, finer than one bit but all public | Yes (peer is public) |
 
 ### Outside crates/crypto, spot-checked
 
