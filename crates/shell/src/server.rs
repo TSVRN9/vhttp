@@ -278,8 +278,6 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             timers_armed(r.view()),
             // `crate::requests`: no request is owed an answer once the backlog is empty, and only then the next turn waits
             rested(r.view()),
-            // `crate::requests`: the next turn sleeps only if no request is owed an answer
-            rested(r.view()),
             r.now_spec() < u64::MAX && timer_due(s.view(), r.now_spec()) ==> woke_ok(s.view(), r.view()),
             // a turn waits only with no timer due and nothing backlogged, and no later than the earliest timer
             r.hist()[s.hist().len() as int] matches Ev::Clock { slept, .. } && slept_ok(s.view(), slept),

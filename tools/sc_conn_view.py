@@ -246,14 +246,18 @@ DROP = [re.compile(x) for x in (r'^new\.wf\(\)$', r'^new\.settled\(\)$', r'^new_
 # parameters. The op's pub fn ensures each over the views (as it does its frame) and `lemma_step_<op>` requires it so.
 # on_datagram, poll_transmit and on_timeout carry theirs separately (QC-6a2/6a3).
 STREAMS_STEP = {
-    'stream_write': ['conn_peer_step_by(old, new, write_fin(id, data.len(), fin, r), None)', 'conn_limits_kept(old, new)'],
-    'stream_reset': ['conn_peer_step_by(old, new, None, Some(id))', 'conn_limits_kept(old, new)',
+    'stream_write': ['conn_peer_step_by(old, new, write_fin(id, data.len(), fin, r), None)',
+                     'conn_hist_step(old, new, ISet::empty(), write_of(id, data, r))',
+                     'write_open(old.streams.streams, id, data.len(), fin, r)', 'conn_limits_kept(old, new)'],
+    'stream_reset': ['conn_peer_step_by(old, new, None, Some(id))', 'conn_hist_step(old, new, ISet::empty(), None)', 'conn_limits_kept(old, new)',
                      'conn_reset_queued(old, new, id, code)'],
 }
+# Master clause A: `conn_hist_step` is each op's step on the received and written stream bytes (streams/hist.rs); the
+# relations `conn_release_step` and `conn_poll_step` hold it already (`release_step`, `poll_steps`).
 # CONN-IF: on_tls_alert and on_reset_candidate close (the Some to None arm) or keep the streams; on_handshake_complete
 # keeps them or closes them (its close paths).
 for _op in ('stream_stop_sending', 'close', 'on_peer_params', 'backlog_step', 'on_tls_alert', 'on_reset_candidate', 'on_handshake_complete'):
-    STREAMS_STEP[_op] = ['conn_peer_step(old, new)', 'conn_limits_kept(old, new)']
+    STREAMS_STEP[_op] = ['conn_peer_step(old, new)', 'conn_hist_step(old, new, ISet::empty(), None)', 'conn_limits_kept(old, new)']
 # CONN-IF (H34-R1): stream_release's step: only `id`'s release, its removal and the slot's credit (conn/stream_count.rs).
 # Ruling RSF-R1: the application's stop pends STOP_SENDING with its code (`conn_stop_queued`, conn/stream_count.rs), as
 # stream_reset pends RESET_STREAM (`conn_reset_queued`).
@@ -264,14 +268,14 @@ STREAMS_STEP['stream_release'] = ['conn_release_step(old, new, id)', 'conn_limit
 # on_datagram also keeps the peer limits; poll_transmit does not (its MAX_STREAMS commits raise them), nor on_timeout.
 # Ruling H34F-R14: on_datagram's appended events weigh at most the packets' load (a STREAM frame delivers at most its
 # own length, `Deliver { max: data.len() }`; buffered bytes beyond wait for backlog_step's `deliver_some`).
-STREAMS_STEP['on_datagram'] = ['conn_peer_step(old, new)', 'conn_limits_kept(old, new)',
+STREAMS_STEP['on_datagram'] = ['conn_peer_step(old, new)', 'conn_hist_step(old, new, packets_frames(packets), None)', 'conn_limits_kept(old, new)',
                                'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= plains_load(packets)']
-STREAMS_STEP['on_timeout'] = ['conn_peer_step(old, new)']
+STREAMS_STEP['on_timeout'] = ['conn_peer_step(old, new)', 'conn_hist_step(old, new, ISet::empty(), None)']
 # QS-G (G9): backlog_step's delivery queues at most one `Data` event of at most `B_PUMP` bytes (`deliver_some_b`), so
 # its events weigh at most `B_PUMP + 1` (QuicServerG::pump_backlog's cost).
 STREAMS_STEP['backlog_step'] = STREAMS_STEP['backlog_step'] + [
     'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1']
-STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)']
+STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)', 'conn_hist_step(old, new, ISet::empty(), None)']
 # Ruling H34F-R15: poll_stream_events hands the events over and its streams take a `poll_steps` over them (each
 # taken event returns its bytes' credit and lets its stream deliver again), so its frame no longer keeps the streams.
 STREAMS_STEP['poll_stream_events'] = ['conn_poll_step(old, new)']

@@ -322,6 +322,7 @@ impl Connection {
             Self::on_peer_params_ensures(*old(self), *final(self), tp, now),
             // QS-4b (G1): the streams start fresh, close, or stay (`conn_peer_step`), with no event.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
@@ -424,6 +425,7 @@ impl Connection {
             Self::on_tls_alert_ensures(*old(self), *final(self), alert, now),
             // CONN-IF (G1): the streams close with no event (RFC 9000 §10; `conn_peer_step`'s `Some` to `None` arm).
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
@@ -624,6 +626,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_bstep(),
             // QS-4b (G1): the head stream's delivery is a step (`conn_peer_step`), the peer limits kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
             // QS-G (G9): the events queued weigh at most the pump's budget plus one (one `Data` event of at most
             // `B_PUMP` bytes, `Streams::deliver_some_b`).
@@ -695,6 +698,7 @@ impl Connection {
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             // CONN-IF (G1): the streams kept, or closed with no event (`conn_peer_step`'s `Some` to `None` arm).
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
             // N9: the CIDs issued are `rand`'s.
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),

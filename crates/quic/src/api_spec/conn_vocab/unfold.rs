@@ -528,6 +528,7 @@ pub proof fn lemma_unfold_v_dgram_took(this: SpecConn, o: SpecConn, path: PathId
     ensures
         this.v_dgram_took(o, path, ps, took) == ({
             &&& paths_took(o.paths.paths, this.paths.paths, o.hs.hs_path, path, taken_frames(ps, took))
+            &&& streams_took(o.streams.streams, this.streams.streams, taken_frames(ps, took))
             &&& forall|k: PacketKind, pn: u64| #[trigger] this.v_recv(k).received_pns().contains(pn) <==> o.v_recv(k).received_pns().contains(pn)
                 || took_pn(ps, took, k, pn)
             &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !o.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)
@@ -1574,6 +1575,8 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
                     is HandshakeDone ==> c.v_live(PacketKind::OneRtt)
             &&& forall|i: int| 0 <= i < d.packets.len() ==> o.v_live((#[trigger] d.packets[i]).kind)
             &&& dgram_crypto(d, c.v_tls_out())
+            &&& forall|i: int, j: int|
+                0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(o.v_streams_view(), #[trigger] d.packets[i].frames[j])
         }),
 {
 }

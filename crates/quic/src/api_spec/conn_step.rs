@@ -173,6 +173,7 @@ pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& frame_backlog_step(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
+    &&& conn_hist_step(old, new, ISet::empty(), None)
     &&& conn_limits_kept(old, new)
     &&& h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
@@ -219,6 +220,7 @@ pub open spec fn conn_step_close(
     &&& frame_close(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
+    &&& conn_hist_step(old, new, ISet::empty(), None)
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
@@ -494,6 +496,7 @@ pub open spec fn conn_step_on_datagram(
     &&& frame_on_datagram(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
+    &&& conn_hist_step(old, new, packets_frames(packets), None)
     &&& conn_limits_kept(old, new)
     &&& h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= plains_load(packets)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
@@ -558,6 +561,7 @@ pub open spec fn conn_step_on_handshake_complete(
     &&& frame_on_handshake_complete(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
+    &&& conn_hist_step(old, new, ISet::empty(), None)
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
@@ -610,6 +614,7 @@ pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: Tran
     &&& frame_on_peer_params(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
+    &&& conn_hist_step(old, new, ISet::empty(), None)
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
@@ -651,6 +656,7 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
     &&& frame_on_reset_candidate(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
+    &&& conn_hist_step(old, new, ISet::empty(), None)
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
@@ -696,6 +702,7 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& frame_on_timeout(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
+    &&& conn_hist_step(old, new, ISet::empty(), None)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
@@ -733,6 +740,7 @@ pub open spec fn conn_step_on_tls_alert(old: SpecConn, new: SpecConn, alert: u8,
     &&& frame_on_tls_alert(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
+    &&& conn_hist_step(old, new, ISet::empty(), None)
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
@@ -917,6 +925,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& frame_poll_transmit(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
+    &&& conn_hist_step(old, new, ISet::empty(), None)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_kept(old, new)
     &&& conn_sent_held(old, r)
@@ -983,6 +992,7 @@ pub open spec fn conn_step_stream_reset(old: SpecConn, new: SpecConn, id: u64, c
     &&& frame_stream_reset(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step_by(old, new, None, Some(id))
+    &&& conn_hist_step(old, new, ISet::empty(), None)
     &&& conn_limits_kept(old, new)
     &&& conn_reset_queued(old, new, id, code)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
@@ -1016,6 +1026,7 @@ pub open spec fn conn_step_stream_stop_sending(old: SpecConn, new: SpecConn, id:
     &&& frame_stream_stop_sending(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
+    &&& conn_hist_step(old, new, ISet::empty(), None)
     &&& conn_limits_kept(old, new)
     &&& conn_stop_queued(old, new, id, code)
     &&& conn_stop_kept(old, new, id)
@@ -1061,6 +1072,8 @@ pub open spec fn conn_step_stream_write(
     &&& frame_stream_write(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step_by(old, new, write_fin(id, data.len(), fin, r), None)
+    &&& conn_hist_step(old, new, ISet::empty(), write_of(id, data, r))
+    &&& write_open(old.streams.streams, id, data.len(), fin, r)
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)

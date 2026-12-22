@@ -199,6 +199,7 @@ quic::lemma_sat_teardown
 quic::lemma_sat_timers
 quic::lemma_sat_tls
 quic::lemma_sat_took
+quic::lemma_sat_took_one
 quic::lemma_slot_next
 quic::lemma_step_free_teardown
 quic::lemma_step_on_tls_alert

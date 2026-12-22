@@ -449,6 +449,7 @@ impl Connection {
         &&& forall|j: int| 0 <= j < p.frames.len() && #[trigger] p.frames[j] is HandshakeDone ==> self.complete
         &&& self.live(p.kind)
         &&& crypto_of(p.frames, p.kind, self.tls_out@)
+        &&& frames_written(self.streams, p.frames)
     }
 
     /// `self` is `o` with the packets `s` built, not yet sent.
@@ -461,6 +462,7 @@ impl Connection {
         &&& self.live_h == o.live_h
         &&& self.tls_out == o.tls_out
         &&& self.out_log@ == o.out_log@
+        &&& writes_kept(o.streams, self.streams)
         &&& forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == o.sent(j).largest_acked_spec()
         &&& forall|j: PacketKind| #[trigger] self.recv(j).seen() == o.recv(j).seen()
         &&& forall|j: PacketKind| o.sent(j).next_pn_spec() <= #[trigger] self.sent(j).next_pn_spec()
@@ -548,6 +550,8 @@ impl Connection {
             no_path_frames(p.frames),
             crypto_of(p.frames, p.kind, c.tls_out@),
             self.tls_out == c.tls_out,
+            frames_written(c.streams, p.frames),
+            writes_kept(c.streams, self.streams),
             self.paths == c.paths,
             self.ids == c.ids,
             self.lc == c.lc,
@@ -588,6 +592,7 @@ impl Connection {
                 _ => {},
             }
         }
+        lemma_written_kept(o.streams, c.streams, p.frames);
         assert(o.packet_built(p));
         assert forall|i: int| 0 <= i < s2.len() implies o.packet_built(#[trigger] s2[i]) by {
             if i < s.len() {
@@ -775,6 +780,12 @@ impl Connection {
         assert forall|i: int, j: int|
             0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
                 is HandshakeDone implies self.live(PacketKind::OneRtt) by {
+            assert(o.packet_built(d.packets[i]));
+        }
+        assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() implies frame_written(
+            o.streams,
+            #[trigger] d.packets[i].frames[j],
+        ) by {
             assert(o.packet_built(d.packets[i]));
         }
         assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets.len() implies #[trigger] d.packets[i].dcid

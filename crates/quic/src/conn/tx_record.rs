@@ -452,6 +452,7 @@ impl Connection {
     {
         Connection::lemma_tx_levels(c, *self);
         Connection::lemma_pns_sent(*self, c);
+        Connection::lemma_stx_writes(c, *self);
         assert forall|j: PacketKind| #[trigger] self.recv(j).seen() == o.recv(j).seen() by {
             assert(c.recv(j).seen() == o.recv(j).seen());
             match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
@@ -791,7 +792,6 @@ impl Connection {
     /// What recording leaves of `o`.
     pub(super) open(super) spec fn pass_kept(o: Connection, c: Connection, now: u64) -> bool {
         &&& Connection::tx_frame(o, c)
-        &&& c.hs_done == o.hs_done
         &&& c.sends_kept(o)
         &&& c.recv_i == o.recv_i
         &&& c.recv_h == o.recv_h

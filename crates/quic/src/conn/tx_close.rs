@@ -270,7 +270,6 @@ impl Connection {
             forall|i: int| 0 <= i < s.len() ==> old(self).close_built(#[trigger] s[i], spaces@[i]),
             forall|i: int| 0 <= i < s.len() ==> old(self).sent(#[trigger] spaces@[i]).next_pn_spec() < pn_end(spaces@[i]),
         ensures
-            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -291,7 +290,6 @@ impl Connection {
         while j < spaces.len()
             invariant
                 Connection::tx_frame(*old(self), *self),
-                self.hs_done == old(self).hs_done,
                 Connection::streams_cut(c0, *self),
                 c0 == *old(self),
                 o.wf(),
@@ -368,7 +366,6 @@ impl Connection {
             old(self).polled@.len() == 0,
             old(self).tx_kept(o),
         ensures
-            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -488,7 +485,6 @@ impl Connection {
             old(self).lc.phase_spec() is Closing,
             old(self).lc.may_send_spec(n),
         ensures
-            final(self).hs_done == old(self).hs_done,
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),

@@ -41,6 +41,27 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
     &&& forall|i: int| 0 <= i < d.packets.len() ==> o.live((#[trigger] d.packets[i]).kind)
     // RFC 9001 §4, §4.9: CRYPTO data at the level TLS wrote it.
     &&& dgram_crypto(d, c.tls_out())
+    // Master clause A: every STREAM frame carries what the application wrote there (RFC 9000 §2.2).
+    &&& forall|i: int, j: int|
+        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(o.streams_view(), #[trigger] d.packets[i].frames[j])
+}
+
+/// `transmit_ok`'s last conjunct, from the state after a step that wrote nothing.
+pub(super) proof fn lemma_datagram_written(o: Option<Streams>, m: Option<Streams>, d: SpecOutDatagram)
+    requires
+        writes_kept(o, m),
+        forall|i: int, j: int|
+            0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(m, #[trigger] d.packets[i].frames[j]),
+    ensures
+        forall|i: int, j: int|
+            0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(o, #[trigger] d.packets[i].frames[j]),
+{
+    assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() implies frame_written(
+        o,
+        #[trigger] d.packets[i].frames[j],
+    ) by {
+        lemma_written_kept(o, m, d.packets[i].frames);
+    }
 }
 
 /// A packet of `s` is in its space's packet number list.

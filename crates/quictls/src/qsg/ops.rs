@@ -57,7 +57,7 @@ use quic::datagram::out_datagram_len;
 use quic::aead::KeyPair;
 use quic::h3_server_api::SendError;
 #[cfg(verus_keep_ghost)]
-use quic::h3_server_api::{h3s_next_req, h3s_req_due};
+use quic::h3_server_api::{h3s_held_ok, h3s_next_req, h3s_req_due};
 use quic::h3s_event::AppEvent;
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
@@ -331,6 +331,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost m = self.view();
         let (r, out) = self.seal(now, Tracked(b));
         proof {
+            self.s.lemma_wf();
+            assert(h3s_held_ok(self.view().h3s));
             lemma_transmit_composes(v0, now, m, self.view(), r, out@);
         }
         (r, out)
@@ -571,6 +573,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.settle_keys(Ghost(v0), Tracked(b));
         proof {
             assert(qs_ensures_poll_cid_updates(v0, self.view(), Seq::empty(), out@));
+            self.s.lemma_wf();
         }
         out
     }
@@ -844,6 +847,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             assert(qs_ensures_retire_closed(v0, self.view()));
             assert(self.view().h3s.conn.paths == v0.h3s.conn.paths);
+            self.s.lemma_wf();
+            assert(h3s_conn_only(v0.h3s, self.view().h3s));
         }
     }
 

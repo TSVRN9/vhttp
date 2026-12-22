@@ -20,6 +20,10 @@ use crate::h3s_g1::*;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_pend::*;
 #[cfg(verus_keep_ghost)]
+use crate::h3s_tx::*;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_rxall::*;
+#[cfg(verus_keep_ghost)]
 use crate::h3s_queue::*;
 #[cfg(verus_keep_ghost)]
 use crate::recv_stream::{event_views, ends_stream, recv_events_ok};
@@ -50,7 +54,7 @@ pub open spec fn h3s_owed(
 
 /// While h3 is open, every stream owed its release but `ex` has it.
 #[verifier::opaque]
-pub open spec fn h3s_rel_all(
+pub open spec fn h3s_own_all(
     c: SpecConn,
     h: SpecH3,
     es: Option<Streams>,
@@ -61,14 +65,27 @@ pub open spec fn h3s_rel_all(
     !h.v_closed() ==> forall|x: u64| #[trigger] h3s_owed(c, h, es, p, bt, x) && ex != Some(x) ==> es->0.is_released(x)
 }
 
-/// Nothing drained: nothing owed (`accept`).
-pub proof fn lemma_ra_none(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, bt: Seq<SpecStreamEvent>, ex: Option<u64>)
-    requires
-        forall|x: u64| !#[trigger] h3s_drained(c, es, x),
+/// The glue's receive side: every stream owed its release has it, and h3 read the streams' bytes in order
+/// (`h3s_rx_all`, master clause A).
+pub open spec fn h3s_rel_all(
+    c: SpecConn,
+    h: SpecH3,
+    es: Option<Streams>,
+    p: Seq<SpecPending>,
+    bt: Seq<SpecStreamEvent>,
+    ex: Option<u64>,
+) -> bool {
+    &&& h3s_own_all(c, h, es, p, bt, ex)
+    &&& h3s_rx_all(c, h, es, bt, ex)
+}
+
+/// No streams yet: nothing owed, nothing read (`accept`).
+proof fn lemma_ra_none(c: SpecConn, h: SpecH3, p: Seq<SpecPending>)
     ensures
-        h3s_rel_all(c, h, es, p, bt, ex),
+        h3s_rel_all(c, h, None, p, Seq::empty(), None),
 {
-    reveal(h3s_rel_all);
+    reveal(h3s_own_all);
+    lemma_rx_none(c, h, Seq::empty(), None);
 }
 
 /// An exemption only weakens it.
@@ -76,32 +93,53 @@ pub proof fn lemma_ra_ex(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<Spe
     requires
         h3s_rel_all(c, h, es, p, bt, None),
     ensures
-        h3s_rel_all(c, h, es, p, bt, Some(id)),
+        h3s_own_all(c, h, es, p, bt, Some(id)),
+        // Of the batch's first event, only once h3 took it (`lemma_rx_data`).
+        h.v_closed() || bt.len() == 0 || rx_event_id(bt[0]) != Some(id) ==> h3s_rel_all(c, h, es, p, bt, Some(id)),
+        forall|em: Emitted| h3s_tx_all(c, h, es, p, em, bt, None) ==> #[trigger] h3s_tx_all(c, h, es, p, em, bt, Some(id)),
 {
-    reveal(h3s_rel_all);
+    assert forall|em: Emitted| h3s_tx_all(c, h, es, p, em, bt, None) implies #[trigger] h3s_tx_all(c, h, es, p, em, bt, Some(id)) by {
+        lemma_tx_ex(c, h, es, p, em, bt, id);
+    }
+    reveal(h3s_own_all);
+    if h.v_closed() {
+        lemma_rx_closed(c, h, es, bt, Some(id));
+    } else if bt.len() == 0 || rx_event_id(bt[0]) != Some(id) {
+        lemma_rx_ex(c, h, es, bt, id);
+    }
 }
 
 /// The exempt stream is not owed, or released: no exemption.
 pub proof fn lemma_ra_unex(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, bt: Seq<SpecStreamEvent>, id: u64)
     requires
-        h3s_rel_all(c, h, es, p, bt, Some(id)),
+        h3s_own_all(c, h, es, p, bt, Some(id)),
+        h3s_rx_all(c, h, es, bt, None) || (h3s_rx_all(c, h, es, bt, Some(id)) && (bt.len() == 0 || rx_event_id(bt[0]) != Some(id))),
         !h.v_closed() && h3s_owed(c, h, es, p, bt, id) ==> es->0.is_released(id),
     ensures
         h3s_rel_all(c, h, es, p, bt, None),
+        tx_unex_ok(c, h, es, bt, id) ==> forall|em: Emitted| h3s_tx_all(c, h, es, p, em, bt, Some(id)) ==> #[trigger] h3s_tx_all(c, h, es, p, em, bt, None),
 {
-    reveal(h3s_rel_all);
+    if tx_unex_ok(c, h, es, bt, id) {
+        assert forall|em: Emitted| h3s_tx_all(c, h, es, p, em, bt, Some(id)) implies #[trigger] h3s_tx_all(c, h, es, p, em, bt, None) by {
+            lemma_tx_unex(c, h, es, p, em, bt, id);
+        }
+    }
+    if !h3s_rx_all(c, h, es, bt, None) {
+        lemma_rx_ex(c, h, es, bt, id);
+    }
+    reveal(h3s_own_all);
 }
 
 /// h3 let go only of streams still queued, or the exempt one.
 pub proof fn lemma_ra_h3(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, bt: Seq<SpecStreamEvent>, ex: Option<u64>)
     requires
-        h3s_rel_all(c, h0, es, p, bt, ex),
+        h3s_own_all(c, h0, es, p, bt, ex),
         h0.v_closed() ==> h1.v_closed(),
         forall|x: u64| #[trigger] h3s_tracks(h0, x) && !h3s_tracks(h1, x) && !h1.v_closed() ==> pq_has(p, x) || ex == Some(x),
     ensures
-        h3s_rel_all(c, h1, es, p, bt, ex),
+        h3s_own_all(c, h1, es, p, bt, ex),
 {
-    reveal(h3s_rel_all);
+    reveal(h3s_own_all);
     if !h1.v_closed() {
         assert forall|x: u64| #[trigger] h3s_owed(c, h1, es, p, bt, x) && ex != Some(x) implies es->0.is_released(x) by {
             if h3s_tracks(h0, x) {
@@ -119,7 +157,7 @@ pub proof fn lemma_ra_pend(c: SpecConn, h: SpecH3, es: Option<Streams>, p0: Seq<
     ensures
         h3s_rel_all(c, h, es, p1, bt, ex),
 {
-    reveal(h3s_rel_all);
+    reveal(h3s_own_all);
     if !h.v_closed() {
         assert forall|x: u64| #[trigger] h3s_owed(c, h, es, p1, bt, x) && ex != Some(x) implies es->0.is_released(x) by {
             if pq_has(p0, x) {
@@ -137,7 +175,8 @@ pub proof fn lemma_ra_same(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Str
     ensures
         h3s_rel_all(c1, h, es, p, bt, ex),
 {
-    reveal(h3s_rel_all);
+    lemma_rx_same(c0, c1, h, es, bt, ex);
+    reveal(h3s_own_all);
     if !h.v_closed() {
         assert forall|x: u64| #[trigger] h3s_owed(c1, h, es, p, bt, x) && ex != Some(x) implies es->0.is_released(x) by {
             assert(h3s_owed(c0, h, es, p, bt, x));
@@ -202,7 +241,8 @@ pub proof fn lemma_ra_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Str
     ensures
         h3s_rel_all(c1, h, h3s_es_next(c0, c1, es), p, bt, ex),
 {
-    reveal(h3s_rel_all);
+    lemma_rx_step(c0, c1, h, es, bt, ex);
+    reveal(h3s_own_all);
     let es1 = h3s_es_next(c0, c1, es);
     if !h.v_closed() {
         assert forall|x: u64| #[trigger] h3s_owed(c1, h, es1, p, bt, x) && ex != Some(x) implies es1->0.is_released(x) by {
@@ -223,7 +263,8 @@ pub proof fn lemma_ra_poll(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Str
     ensures
         h3s_rel_all(c1, h, h3s_es_next(c0, c1, es), p, event_views(c0.streams.events), None),
 {
-    reveal(h3s_rel_all);
+    lemma_rx_poll(c0, c1, h, es);
+    reveal(h3s_own_all);
     let es1 = h3s_es_next(c0, c1, es);
     let v0 = event_views(c0.streams.events);
     if !h.v_closed() {
@@ -245,9 +286,15 @@ pub proof fn lemma_ra_skip(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<S
         rx_event_id(rk[0]) is Some ==> rx_event_id(rk[0]) == ex,
         h3s_rel_all(c, h, es, p, rk, ex),
     ensures
-        h3s_rel_all(c, h, es, p, rk.skip(1), ex),
+        h3s_own_all(c, h, es, p, rk.skip(1), ex),
+        h3s_rx_all(c, h, es, rk.skip(1), None),
+        forall|em: Emitted| h3s_tx_all(c, h, es, p, em, rk, ex) ==> #[trigger] h3s_tx_all(c, h, es, p, em, rk.skip(1), ex),
 {
-    reveal(h3s_rel_all);
+    assert forall|em: Emitted| h3s_tx_all(c, h, es, p, em, rk, ex) implies #[trigger] h3s_tx_all(c, h, es, p, em, rk.skip(1), ex) by {
+        lemma_tx_skip(c, h, es, p, em, rk, ex);
+    }
+    lemma_rx_skip(c, h, es, rk, ex);
+    reveal(h3s_own_all);
     if !h.v_closed() {
         assert forall|x: u64| #[trigger] h3s_owed(c, h, es, p, rk.skip(1), x) && ex != Some(x) implies es->0.is_released(x) by {
             lemma_rx_of_skip(rk, x);
@@ -294,12 +341,23 @@ pub proof fn lemma_ra_release(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<
         c1.streams.events == c0.streams.events,
         h3s_link(c0, es),
         conn_peer_inv(c1),
-        h3s_rel_all(c0, h, es, p, bt, Some(id)),
+        h3s_own_all(c0, h, es, p, bt, Some(id)),
+        h3s_rx_all(c0, h, es, bt, None) || (h3s_rx_all(c0, h, es, bt, Some(id)) && (bt.len() == 0 || rx_event_id(bt[0]) != Some(id))),
         c0.streams.streams is Some && (id % 4 == 0 || id % 4 == 2) ==> es->0.rx_ended(id),
     ensures
         h3s_rel_all(c1, h, h3s_es_next(c0, c1, es), p, bt, None),
+        (id % 4 == 0 ==> h3s_drained(c0, es, id) && rx_of(bt, id).len() == 0) ==> forall|em: Emitted| h3s_tx_all(c0, h, es, p, em, bt, Some(id)) ==> #[trigger] h3s_tx_all(c1, h, h3s_es_next(c0, c1, es), p, em, bt, None),
 {
-    reveal(h3s_rel_all);
+    if (id % 4 == 0 ==> h3s_drained(c0, es, id) && rx_of(bt, id).len() == 0) {
+        assert forall|em: Emitted| h3s_tx_all(c0, h, es, p, em, bt, Some(id)) implies #[trigger] h3s_tx_all(c1, h, h3s_es_next(c0, c1, es), p, em, bt, None) by {
+            lemma_tx_release(c0, c1, h, es, p, em, bt, id);
+        }
+    }
+    if !h3s_rx_all(c0, h, es, bt, None) {
+        lemma_rx_ex(c0, h, es, bt, id);
+    }
+    lemma_rx_release(c0, c1, h, es, bt, id);
+    reveal(h3s_own_all);
     let es1 = h3s_es_next(c0, c1, es);
     if !h.v_closed() {
         assert forall|x: u64| #[trigger] h3s_owed(c1, h, es1, p, bt, x) && None::<u64> != Some(x) implies es1->0.is_released(x) by {
@@ -332,18 +390,18 @@ pub proof fn lemma_ra_accept(c0: SpecConn, c1: SpecConn, h: SpecH3, p: Seq<SpecP
         h3s_rel_all(c1, h, h3s_es_next(c0, c1, None), p, Seq::empty(), None),
 {
     lemma_es_step(c0, c1, h, None);
-    lemma_ra_none(c0, h, None, p, Seq::empty(), None);
+    lemma_ra_none(c0, h, p);
     lemma_ra_step(c0, c1, h, None, p, Seq::empty(), None);
 }
 
 /// h3 moved only stream `id` (`v_frame`): the others it tracks, it still tracks.
 pub proof fn lemma_ra_frame(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, bt: Seq<SpecStreamEvent>, id: u64)
     requires
-        h3s_rel_all(c, h0, es, p, bt, Some(id)),
+        h3s_own_all(c, h0, es, p, bt, Some(id)),
         v_frame(h0, h1, Some(id)),
         h0.v_closed() ==> h1.v_closed(),
     ensures
-        h3s_rel_all(c, h1, es, p, bt, Some(id)),
+        h3s_own_all(c, h1, es, p, bt, Some(id)),
 {
     assert forall|x: u64| #[trigger] h3s_tracks(h0, x) && !h3s_tracks(h1, x) && !h1.v_closed() implies pq_has(p, x) || Some(id) == Some(x) by {
         if x != id {
@@ -439,25 +497,33 @@ pub proof fn lemma_ra_push(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<S
 /// The exempt stream is queued: no exemption.
 pub proof fn lemma_ra_queued(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, bt: Seq<SpecStreamEvent>, id: u64)
     requires
-        h3s_rel_all(c, h, es, p, bt, Some(id)),
+        h3s_own_all(c, h, es, p, bt, Some(id)),
+        h3s_rx_all(c, h, es, bt, None) || (h3s_rx_all(c, h, es, bt, Some(id)) && (bt.len() == 0 || rx_event_id(bt[0]) != Some(id))),
         pq_has(p, id),
     ensures
         h3s_rel_all(c, h, es, p, bt, None),
+        tx_unex_ok(c, h, es, bt, id) ==> forall|em: Emitted| h3s_tx_all(c, h, es, p, em, bt, Some(id)) ==> #[trigger] h3s_tx_all(c, h, es, p, em, bt, None),
 {
+    if tx_unex_ok(c, h, es, bt, id) {
+        assert forall|em: Emitted| h3s_tx_all(c, h, es, p, em, bt, Some(id)) implies #[trigger] h3s_tx_all(c, h, es, p, em, bt, None) by {
+            lemma_tx_unex(c, h, es, p, em, bt, id);
+        }
+    }
     lemma_ra_unex(c, h, es, p, bt, id);
 }
 
 /// h3 moved only stream `id`, and if it tracked `id` it still does: as before the step, no exemption.
 pub proof fn lemma_ra_keep_id(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, bt: Seq<SpecStreamEvent>, id: u64)
     requires
-        h3s_rel_all(c, h0, es, p, bt, None),
-        h3s_rel_all(c, h1, es, p, bt, Some(id)),
+        h3s_own_all(c, h0, es, p, bt, None),
+        h3s_own_all(c, h1, es, p, bt, Some(id)),
+        h3s_rx_all(c, h1, es, bt, None) || (h3s_rx_all(c, h1, es, bt, Some(id)) && (bt.len() == 0 || rx_event_id(bt[0]) != Some(id))),
         h0.v_closed() ==> h1.v_closed(),
         !h1.v_closed() && (id % 4 == 0 || id % 4 == 2) ==> (h3s_tracks(h0, id) ==> h3s_tracks(h1, id)),
     ensures
         h3s_rel_all(c, h1, es, p, bt, None),
 {
-    reveal(h3s_rel_all);
+    reveal(h3s_own_all);
     if !h1.v_closed() && h3s_owed(c, h1, es, p, bt, id) {
         assert(h3s_owed(c, h0, es, p, bt, id));
     }

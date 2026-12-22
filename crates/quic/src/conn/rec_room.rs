@@ -390,6 +390,31 @@ impl Connection {
         }
     }
 
+    /// A quiet step is a send's step.
+    proof fn lemma_quiet_stx(o: Connection, m: Connection)
+        requires
+            o.wf(),
+            m.events == o.events,
+            m.phase_spec() == o.phase_spec(),
+            m.close_spec() == o.close_spec(),
+            Connection::streams_quiet(o, m),
+            Connection::ended(o, m),
+        ensures
+            Connection::streams_tx(o, m),
+    {
+        reveal(parts::wf_streams);
+        assert(o.wf_streams());
+        if let Some(s0) = o.streams {
+            let s1 = m.streams->0;
+            if s1 == s0 {
+                lemma_peer_step_refl(s0, Seq::<SpecStreamEvent>::empty());
+                lemma_hist_same(s0, s0, ISet::empty());
+            } else {
+                lemma_peer_quiet(s0, s1);
+            }
+        }
+    }
+
     /// `poll_transmit`'s postcondition, from the state after its free rounds back to its argument: a free round moves
     /// nothing the transmit relation reads but `rs`, the streams (quietly) and the pump's report targets.
     pub(super) proof fn lemma_freed_tx(o: Connection, m: Connection, n: Connection, now: u64, r: Option<OutDatagram>)
@@ -411,9 +436,12 @@ impl Connection {
         Connection::lemma_freed_timers(o, m);
         Connection::lemma_pns_sent(m, o);
         lemma_rec_left_same(o.rs.view(), m.rs.view());
+        Connection::lemma_quiet_stx(o, m);
+        Connection::lemma_stx_writes(o, m);
         assert(m.poll_left() == o.poll_left());
         assert forall|k: PacketKind| #[trigger] m.sent(k) == o.sent(k) && m.live(k) == o.live(k) by {}
         if let Some(d) = r {
+            lemma_datagram_written(o.streams, m.streams, d@);
             assert(transmit_ok(o, n, d@));
             assert(n.responses_echoed(o, d@));
             assert(o.challenges_recorded(d@));
@@ -432,17 +460,6 @@ impl Connection {
         assert(now < u64::MAX && o.timers_later(now) ==> n.timers_later(now));
         assert(n.crypto_kept(o));
         assert(drained_kept(n, o));
-        reveal(parts::wf_streams);
-        assert(o.wf_streams());
-        if let Some(s0) = o.streams {
-            let s1 = m.streams->0;
-            if s1 == s0 {
-                lemma_peer_step_refl(s0, Seq::<SpecStreamEvent>::empty());
-            } else {
-                lemma_peer_quiet(s0, s1);
-            }
-        }
-        assert(Connection::streams_tx(o, m));
         Connection::lemma_stx_trans(o, m, n);
     }
 }

@@ -1057,6 +1057,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx(),
             Connection::streams_tx(*old(self), *final(self)),
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             // The frame (G2).
             crate::api_spec::conn_step::frame_poll_transmit(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): the paths kept, and a datagram only on one of them.
@@ -1242,6 +1243,7 @@ impl Connection {
             budget <= MAX_DATAGRAM,
             // What `build_space_packet_b` gave.
             Connection::packet_added(c, *self, k, room as nat, can_pad, n_elic(d0.packets), v, eliciting),
+            writes_kept(c.streams, self.streams),
             self.out_log() == c.out_log(),
             // The datagram and the flag after the push.
             d.packets == d0.packets.push(v),
@@ -1500,6 +1502,7 @@ impl Connection {
         Self::push_built(k, p, eliciting, d, pad, n);
         proof {
             Connection::lemma_tx_levels(*old(self), *self);
+            Connection::lemma_stx_writes(*old(self), *self);
             self.lemma_added(*old(self), o, d0, v, d@, k, left, room, can_pad, budget, *old(pad), *pad, eliciting);
         }
     }
@@ -1802,6 +1805,7 @@ impl Connection {
             self.lemma_built_no_response(o, d@);
             self.lemma_built_crypto(o, d@);
             self.lemma_built_held(o, d@);
+            self.paths.lemma_wf();
         }
         self.commit_datagram(q, &d);
         proof {
