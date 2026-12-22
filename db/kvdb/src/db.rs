@@ -48,10 +48,45 @@ pub fn create<D: Disk>(dev: D, log: u64) -> (r: Result<Db<D>, DbError>)
     Ok(TxnDb::open(Mvcc::open(kv)))
 }
 
-/// Opens the database that a crash, or an orderly end, left on the device. What it requires follows from `reopens`,
-/// which `theorem` and the lemmas after it give; `lemma_reopened` puts the two together. A crash while this runs, or after
-/// it failed, leaves a device that is no worse; on failure the device comes back.
+/// Opens whatever the device holds, and refuses what is not a whole database (`TreeKv::open`). Of a device whose every
+/// crash outcome is a database (`reopens`, which `theorem` and the lemmas after it give; `lemma_reopened` puts the two
+/// together), it returns one of the outcomes; a crash while it runs, or after it failed, leaves a device that is no worse. Of
+/// any other bytes, on a device that does not fail, it returns what a crash there could give, or an error. On failure the
+/// device comes back. Reads every page in use.
 pub fn open<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
+    requires
+        dev@.ready(),
+    ensures
+        r matches Ok(d) ==> {
+            let s = recovers_to(dev@.media);
+            &&& d.inv()
+            &&& !d.dead()
+            &&& d.history() == Seq::<Event>::empty()
+            &&& d.state() == d.init()
+            &&& !dev@.faulty || !s.contains(None) ==> s.contains(Some(d.init()))
+            &&& !s.contains(None) ==> none_worse(dev@, device(&d))
+        },
+        r matches Err(e) ==> {
+            &&& !recovers_to(dev@.media).contains(None) ==> none_worse(dev@, e.dev@)
+            &&& dev@.faulty || recovers_to(dev@.media).contains(None) || dev@.blocks() > usize::MAX
+        },
+{
+    let kv = match TreeKv::open(dev) {
+        Ok(kv) => kv,
+        Err(e) => return Err(e),
+    };
+    let ghost k = kv;
+    let d = TxnDb::open(Mvcc::open(kv));
+    proof {
+        if !recovers_to(dev@.media).contains(None) {
+            lemma_opened(dev@, &k, &d);
+        }
+    }
+    Ok(d)
+}
+
+/// `open` without the look at every page, for a caller that has proved what the device holds.
+pub fn open_known<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
     requires
         dev@.ready(),
         !recovers_to(dev@.media).contains(None),
@@ -66,7 +101,7 @@ pub fn open<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
         },
         r matches Err(e) ==> none_worse(dev@, e.dev@),
 {
-    let kv = match TreeKv::open(dev) {
+    let kv = match TreeKv::open_known(dev) {
         Ok(kv) => kv,
         Err(e) => return Err(e),
     };
@@ -104,7 +139,7 @@ proof fn lemma_opened<D: Disk>(a: DiskState, k: &TreeKv<D>, d: &Db<D>)
     }
 }
 
-/// A device that reopens to the states `ok` meets `open`'s precondition, and it returns one of those states.
+/// Of a device that reopens to the states `ok`, `open` returns one of those states; and it meets `open_known`'s precondition.
 pub proof fn lemma_reopened(n: Media, ok: spec_fn(KvMap) -> bool)
     requires
         reopens(n, ok),

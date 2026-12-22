@@ -46,7 +46,8 @@ trusted: each is implemented by verified code.
 
 ## Files this database did not write
 
-`open` requires that every crash image of the device it is given recovers. That is proved of the device of a database on which
-`create` or `open` returned, however often it was used, crashed and opened since (`dbkv::lives`), as long as nothing else wrote to it. It does
-not hold of the device of a `create` that did not return, nor of any other file: there `open` may return `Err`,
-panic or answer wrongly, but cannot touch memory unsafely.
+Nothing is trusted: `open` has no precondition, and what it returns is a whole database or an error (`db/pager/interface.md`). It cannot tell
+that a file's *contents* are what somebody once stored: a CRC is no signature, so whoever can write the file can write another
+valid database into it. `open_known` skips the check and requires a proof of what the device holds: that every crash image of it recovers,
+which is proved of the device of a database on which `create` or `open` returned, however often it was used, crashed and opened since
+(`dbkv::lives`). Plain Rust should call `open`.

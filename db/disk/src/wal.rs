@@ -541,7 +541,7 @@ impl Wal {
                 &&& w@.buffered.len() == 0
                 &&& 0 <= w.room() < part.n
                 &&& wal_good(part.on(old(dev)@).cur) ==> recovers_with(part.on(old(dev)@).cur, w@.synced, w.room())
-                &&& wal_good(part.on(old(dev)@).cur) ==> recovers(part.on(old(dev)@).cur, w@.synced)
+                &&& wal_good(part.on(old(dev)@).cur) || !old(dev)@.faulty ==> recovers(part.on(old(dev)@).cur, w@.synced)
             },
             r matches Err(e) ==> {
                 &&& !(e is Full)
@@ -570,7 +570,7 @@ impl Wal {
                             assert(stores(log@, rs));
                             log.lemma_quiet(dev@);
                             part.lemma_wf(d0);
-                            if wal_good(m0.cur) {
+                            if wal_good(m0.cur) || !d0.faulty {
                                 assert(holds(m0.cur, log@));
                             }
                         }

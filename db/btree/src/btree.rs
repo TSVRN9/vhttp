@@ -14,7 +14,8 @@ verus! {
 pub enum Error<E> {
     /// Key over `MAX_KEY` bytes, or key and value over `MAX_ENTRY`. Nothing happened.
     TooBig,
-    /// The store failed. The handle is as before, and valid again once the store's pages are (roll the batch back).
+    /// The store failed. The handle is as before the call, and valid again once the store's pages are. A store that can only
+    /// go back to the start of a batch needs the handle of that moment too: `BTree::save`.
     Store(E),
 }
 
@@ -132,7 +133,89 @@ pub open spec fn sib_ok(p: Pages, t: Tree, h: nat, top: Option<Bytes>, hi: Optio
             &&& hiv(e) matches Some(x) ==> lex_lt(hi->0, x)
             &&& hiv(e) is None ==> top is None
             &&& top matches Some(z) ==> lex_lt(hi->0, z) && lex_le(hiv(e)->0, z)
+            &&& forall|k: Bytes| #[trigger] starts(nt, k) ==> starts(t, k)
+            &&& hiv(e) == top || hiv(e) is Some && starts(t, hiv(e)->0)
         },
+    }
+}
+
+/// A leaf other than the first starts at `k`.
+pub open spec fn starts(t: Tree, k: Bytes) -> bool
+    decreases t,
+{
+    !t.leaf && ((exists|i: int| 0 <= i < t.cells.len() && #[trigger] t.cells[i].k == k) || exists|i: int|
+        0 <= i < t.kids.len() && starts(#[trigger] t.kids[i], k))
+}
+
+/// In the tree at `root`, a leaf starts at `k`: where a `scan` that found all of a leaf goes on.
+pub open spec fn leaf_at(p: Pages, root: u64, m: KvMap, foot: Set<u64>, k: Bytes) -> bool {
+    exists|t: Tree, h: nat| #[trigger] rooted(t, h, p, root, m, foot) && starts(t, k)
+}
+
+/// Bytes the entries take in a leaf.
+pub open spec fn bulk(s: Seq<(Bytes, Bytes)>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        bulk(s.drop_last()) + 4 + s.last().0.len() + s.last().1.len()
+    }
+}
+
+proof fn lemma_starts_range(t: Tree, h: nat, lo: Bytes, hi: Option<Bytes>, full: bool, k: Bytes)
+    requires
+        wf(t, h, lo, hi, full),
+        starts(t, k),
+    ensures
+        in_range(k, lo, hi),
+    decreases h,
+{
+    broadcast use order;
+
+    lemma_wf(t, h, lo, hi, full);
+    let c = t.cells;
+    if exists|i: int| 0 <= i < c.len() && #[trigger] c[i].k == k {
+        let i = choose|i: int| 0 <= i < c.len() && #[trigger] c[i].k == k;
+        assert(in_range(c[i].k, lo, hi));
+    } else {
+        let i = choose|i: int| 0 <= i < t.kids.len() && starts(#[trigger] t.kids[i], k);
+        assert(kid_ok(c, t.kids, i, (h - 1) as nat, hi));
+        lemma_starts_range(t.kids[i], (h - 1) as nat, c[i].k, end(c, i, hi), true, k);
+        assert(in_range(c[i].k, lo, hi));
+        if i + 1 < c.len() {
+            assert(in_range(c[i + 1].k, lo, hi));
+        }
+    }
+}
+
+/// If a leaf starts at `k`, child `i`, in whose range `k` is, starts there or has a leaf that does.
+proof fn lemma_starts_down(u: Tree, h: nat, lo: Bytes, hi: Option<Bytes>, full: bool, i: int, k: Bytes)
+    requires
+        wf(u, h, lo, hi, full),
+        starts(u, k),
+        0 <= i < u.cells.len(),
+        in_range(k, u.cells[i].k, end(u.cells, i, hi)),
+    ensures
+        u.cells[i].k == k || starts(u.kids[i], k),
+{
+    broadcast use order;
+
+    lemma_wf(u, h, lo, hi, full);
+    let c = u.cells;
+    let j;
+    if exists|j: int| 0 <= j < c.len() && #[trigger] c[j].k == k {
+        j = choose|j: int| 0 <= j < c.len() && #[trigger] c[j].k == k;
+    } else {
+        j = choose|j: int| 0 <= j < u.kids.len() && starts(#[trigger] u.kids[j], k);
+        assert(kid_ok(c, u.kids, j, (h - 1) as nat, hi));
+        lemma_starts_range(u.kids[j], (h - 1) as nat, c[j].k, end(c, j, hi), true, k);
+    }
+    if j < i {
+        assert(j + 1 == i || lex_lt(c[j + 1].k, c[i].k));
+        assert(lex_lt(c[j].k, c[i].k));
+    } else if i < j {
+        assert(i + 1 == j || lex_lt(c[i + 1].k, c[j].k));
     }
 }
 
@@ -210,9 +293,12 @@ fn descend<S: PageStore>(store: &mut S, id: u64, key: &[u8], top: Option<Vec<u8>
             &&& in_range(key@, d.lo@, hiv(d.hi))
             &&& agree(t, d.leaf@, d.lo@, hiv(d.hi))
             &&& sib_ok(old(store).pages(), t, h, hiv(top), hiv(d.hi), d.sib, d.nt@, d.nh@)
-            &&& lo == key@ ==> d.lo@ == key@
-            &&& full ==> d.cells@.len() > 0
+            &&& lo == key@ || starts(t, key@) ==> d.lo@ == key@
+            &&& full || d.sib is Some ==> size(d.cells@) >= MIN_FILL
+            &&& size(d.cells@) <= CAP
+            &&& hiv(d.hi) == hiv(top) || d.hi is Some && starts(t, d.hi->0@)
         },
+        r is Err ==> S::faulty(old(store).base()),
 {
     let ghost p = store.pages();
     let ghost r0 = store.reads();
@@ -240,8 +326,10 @@ fn descend<S: PageStore>(store: &mut S, id: u64, key: &[u8], top: Option<Vec<u8>
             in_range(key@, l, hiv(hi)),
             agree(t, u, l, hiv(hi)),
             sib_ok(p, t, h, top0, hiv(hi), sib, nt, nh),
-            lo == key@ ==> l == key@,
-            full ==> f,
+            lo == key@ || starts(t, key@) ==> l == key@ || starts(u, key@),
+            forall|k: Bytes| #[trigger] starts(u, k) ==> starts(t, k),
+            hiv(hi) == top0 || hi is Some && starts(t, hi->0@),
+            full || sib is Some ==> f,
             r0 == old(store).reads(),
             p == old(store).pages(),
             top0 == hiv(top),
@@ -253,9 +341,6 @@ fn descend<S: PageStore>(store: &mut S, id: u64, key: &[u8], top: Option<Vec<u8>
         let page = store.read(cur)?;
         let (leaf, mut c) = decode(&page, Ghost(u.leaf), Ghost(u.cells));
         if leaf {
-            proof {
-                assert(size(Seq::<CellV>::empty()) == 0);
-            }
             return Ok(Down { cells: c, hi, sib, lo: Ghost(l), leaf: Ghost(u), nt: Ghost(nt), nh: Ghost(nh) });
         }
         let n = c.find(key);
@@ -277,6 +362,19 @@ fn descend<S: PageStore>(store: &mut S, id: u64, key: &[u8], top: Option<Vec<u8>
                 assert(lex_lt(c0[0].k, c0[i as int].k));
                 lemma_lex_trans(l, c0[i as int].k, l);
                 lemma_lex_irrefl(l);
+            }
+            if starts(u, key@) {
+                if i + 1 < c0.len() {
+                    assert(lex_lt(key@, c0[i + 1].k));
+                }
+                lemma_starts_down(u, g, l, hi0, f, i as int, key@);
+            }
+            assert forall|x: int| 0 <= x < c0.len() implies starts(t, #[trigger] c0[x].k) by {
+                assert(u.cells[x].k == c0[x].k);
+                assert(starts(u, c0[x].k));
+            }
+            assert forall|x: int, k: Bytes| 0 <= x < u.kids.len() && #[trigger] starts(u.kids[x], k) implies starts(t, k) by {
+                assert(starts(u, k));
             }
             if i + 1 < c0.len() {
                 lemma_down(t, u, g, l, hi0, f, i + 1);
@@ -332,6 +430,9 @@ fn take_range(c: &Cells, from: &[u8], to: Option<&[u8]>) -> (r: Vec<(Vec<u8>, Ve
         sorted(c@),
     ensures
         taken(pairs_view(r@), c@, from@, opt_view(to)),
+        bulk(pairs_view(r@)) <= size(c@),
+        (forall|m: int| 0 <= m < c@.len() ==> in_range((#[trigger] c@[m]).k, from@, opt_view(to))) ==> bulk(pairs_view(r@))
+            == size(c@),
 {
     let (a, _) = locate(c, from);
     let b = match to {
@@ -348,10 +449,14 @@ fn take_range(c: &Cells, from: &[u8], to: Option<&[u8]>) -> (r: Vec<(Vec<u8>, Ve
             c@.len() == c.v@.len(),
             r@.len() == i - a,
             forall|m: int| 0 <= m < r@.len() ==> #[trigger] pairs_view(r@)[m] == (c@[a + m].k, c@[a + m].v),
+            i <= b ==> size(c@.take(a as int)) + bulk(pairs_view(r@)) == size(c@.take(i as int)),
         decreases b - i,
     {
         let ghost r0 = r@;
         assert(c@[i as int] == c.v@[i as int]@);
+        proof {
+            lemma_size_take(c@, i as int);
+        }
         r.push((copy(c.v[i].k.as_slice()), copy(c.v[i].v.as_slice())));
         i += 1;
         assert forall|m: int| 0 <= m < r@.len() implies #[trigger] pairs_view(r@)[m] == (c@[a + m].k, c@[a + m].v) by {
@@ -360,11 +465,42 @@ fn take_range(c: &Cells, from: &[u8], to: Option<&[u8]>) -> (r: Vec<(Vec<u8>, Ve
                 assert(r@[m] == r0[m]);
             }
         }
+        assert(pairs_view(r@).drop_last() =~= pairs_view(r0));
     }
     proof {
+        lemma_size_add(c@.take(i as int), c@.skip(i as int));
+        assert(c@ =~= c@.take(i as int) + c@.skip(i as int));
+        if forall|m: int| 0 <= m < c@.len() ==> in_range((#[trigger] c@[m]).k, from@, opt_view(to)) {
+            lemma_whole(c@, a as int, b as int, from@, opt_view(to));
+            assert(c@.take(0) =~= Seq::empty());
+            assert(c@.take(c@.len() as int) =~= c@);
+        }
         lemma_taken(pairs_view(r@), c@, a as int, b as int, from@, opt_view(to));
     }
     r
+}
+
+/// Places found in a leaf that lies in the range whole.
+proof fn lemma_whole(c: Seq<CellV>, a: int, b: int, from: Bytes, to: Option<Bytes>)
+    requires
+        0 <= a <= c.len(),
+        0 <= b <= c.len(),
+        forall|m: int| 0 <= m < c.len() ==> in_range((#[trigger] c[m]).k, from, to),
+        forall|m: int| 0 <= m < a ==> lex_lt((#[trigger] c[m]).k, from),
+        to matches Some(t) ==> forall|m: int| b <= m < c.len() ==> lex_le(t, (#[trigger] c[m]).k),
+        to is None ==> b == c.len(),
+    ensures
+        a == 0,
+        b == c.len(),
+{
+    broadcast use lt_asym;
+
+    if a > 0 {
+        assert(in_range(c[0].k, from, to));
+    }
+    if b < c.len() {
+        assert(in_range(c[b].k, from, to));
+    }
 }
 
 proof fn lemma_taken(s: Seq<(Bytes, Bytes)>, c: Seq<CellV>, a: int, b: int, from: Bytes, to: Option<Bytes>)
@@ -505,7 +641,7 @@ fn rest(d: Down, u: &[u8], Ghost(from): Ghost<Bytes>, to: Option<&[u8]>, Ghost(t
     requires
         d.leaf@.leaf,
         d.cells@ == d.leaf@.cells,
-        d.cells@.len() > 0,
+        MIN_FILL <= size(d.cells@) <= CAP,
         cells_ok(true, d.cells@, u@, hiv(d.hi)),
         d.lo@ == u@,
         in_range(u@, u@, hiv(d.hi)),
@@ -519,7 +655,10 @@ fn rest(d: Down, u: &[u8], Ghost(from): Ghost<Bytes>, to: Option<&[u8]>, Ghost(t
             &&& b.entries@.len() > 0
             &&& lex_lt(from, n@)
             &&& opt_view(to) matches Some(t) ==> lex_lt(n@, t)
+            &&& Some(n@) == hiv(d.hi)
+            &&& bulk(pairs_view(b.entries@)) >= MIN_FILL
         },
+        bulk(pairs_view(b.entries@)) <= CAP,
 {
     if more(&d.hi, to) {
         let entries = take_range(&d.cells, u, as_opt(&d.hi));
@@ -527,7 +666,7 @@ fn rest(d: Down, u: &[u8], Ghost(from): Ghost<Bytes>, to: Option<&[u8]>, Ghost(t
             lemma_scan(pairs_view(entries@), t, d.leaf@, m, u@, hiv(d.hi), u@, hiv(d.hi));
             lemma_scan_from(pairs_view(entries@), m, from, u@, hiv(d.hi));
             lemma_lex_trans(from, u@, d.hi->0@);
-            assert(in_range(d.cells@[0].k, u@, hiv(d.hi)));
+            assert(bulk(Seq::<(Bytes, Bytes)>::empty()) == 0);
         }
         Batch { entries, next: d.hi }
     } else {
@@ -1101,6 +1240,16 @@ impl BTree {
         BTree { root, m: Ghost(m), foot: Ghost(foot) }
     }
 
+    /// A copy, taken when a batch begins. If the batch is dropped later (a call failed, or the commit was refused), its pages are
+    /// those of the start again, and so this handle is valid while the current one, which has seen the batch's earlier
+    /// calls, is not. At run time the two are equal: the root never moves.
+    pub fn save(&self) -> (b: BTree)
+        ensures
+            b == *self,
+    {
+        BTree { root: self.root, m: Ghost(self.m@), foot: Ghost(self.foot@) }
+    }
+
     pub fn get<S: PageStore>(&self, store: &mut S, key: &[u8]) -> (r: Result<Option<Vec<u8>>, S::Err>)
         requires
             old(store).wf(),
@@ -1112,6 +1261,7 @@ impl BTree {
             final(store).reads() <= old(store).reads() + lg(self@.len()) + 1,
             final(store).writes() == old(store).writes(),
             r matches Ok(v) ==> hiv(v) == lookup(self@, key@),
+            r is Err ==> S::faulty(old(store).base()),
     {
         let ghost (t, h) = choose|t: Tree, h: nat| #[trigger] rooted(t, h, store.pages(), self.root, self.m@, self.foot@);
         proof {
@@ -1145,7 +1295,9 @@ impl BTree {
         }
     }
 
-    /// The first entries of `[from, to)`: at most one leaf of them, at least one unless there is none.
+    /// The first entries of `[from, to)`, at most a page of them. Where a batch with a `next` starts at a leaf's start, as every
+    /// one after the first of a scan does, it has all of that leaf, at least `MIN_FILL` bytes: a scan of `b` bytes of
+    /// entries takes at most `b / MIN_FILL + 2` batches.
     pub fn scan<S: PageStore>(&self, store: &mut S, from: &[u8], to: Option<&[u8]>) -> (r: Result<Batch, S::Err>)
         requires
             old(store).wf(),
@@ -1162,14 +1314,23 @@ impl BTree {
                     &&& b.entries@.len() > 0
                     &&& lex_lt(from@, n@)
                     &&& opt_view(to) matches Some(t) ==> lex_lt(n@, t)
+                    &&& leaf_at(old(store).pages(), self.root, self.m@, self.foot@, n@)
+                    &&& leaf_at(old(store).pages(), self.root, self.m@, self.foot@, from@) ==> bulk(pairs_view(b.entries@)) >= MIN_FILL
                 }
+                &&& bulk(pairs_view(b.entries@)) <= CAP
             },
+            r is Err ==> S::faulty(old(store).base()),
     {
         let ghost p = store.pages();
         let ghost (t, h) = choose|t: Tree, h: nat| #[trigger] rooted(t, h, p, self.root, self.m@, self.foot@);
         proof {
             lemma_height(t, h, p, self.root, self.m@, self.foot@);
             lemma_empty_least(from@);
+            assert(bulk(Seq::<(Bytes, Bytes)>::empty()) == 0);
+            if leaf_at(p, self.root, self.m@, self.foot@, from@) {
+                let (t1, h1) = choose|t1: Tree, h1: nat| #[trigger] rooted(t1, h1, p, self.root, self.m@, self.foot@) && starts(t1, from@);
+                lemma_same_tree(t, t1, h, h1, Seq::empty(), Seq::empty(), None, None, false, p);
+            }
         }
         let d = descend(store, self.root, from, None, Ghost(t), Ghost(h), Ghost(Seq::empty()), Ghost(false))?;
         if !more(&d.hi, to) {
@@ -1182,6 +1343,8 @@ impl BTree {
         let entries = take_range(&d.cells, from, as_opt(&d.hi));
         proof {
             lemma_scan(pairs_view(entries@), t, d.leaf@, self@, d.lo@, hiv(d.hi), from@, hiv(d.hi));
+            assert(leaf_at(p, self.root, self.m@, self.foot@, d.hi->0@));
+            assert(pairs_view(entries@).len() == entries@.len());
         }
         if entries.len() > 0 {
             return Ok(Batch { entries, next: d.hi });
@@ -1375,8 +1538,10 @@ impl BTree {
         self.modify(store, key, None)
     }
 
-    /// Frees an empty tree's one page. A tree with entries is emptied first, by `scan` and `delete`, each a bounded call.
-    pub fn destroy<S: PageStore>(self, store: &mut S) -> (r: Result<(), S::Err>)
+    /// Frees an empty tree's one page; the handle is then of no use. A tree with entries is emptied first, by `scan` and
+    /// `delete`, each a bounded call; in one batch that writes every page of the tree, so a caller whose batches are bounded
+    /// (the pager's log) spreads it over several.
+    pub fn destroy<S: PageStore>(&self, store: &mut S) -> (r: Result<(), S::Err>)
         requires
             old(store).wf(),
             self.inv(old(store).pages()),

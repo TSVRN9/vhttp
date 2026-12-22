@@ -37,6 +37,26 @@ pub fn push_le64(d: &mut Vec<u8>, x: u64)
     assert(d@ =~= old(d)@ + le64(x));
 }
 
+/// The number in any 8 bytes.
+pub fn get_le64(d: &Vec<u8>, i: usize) -> (r: u64)
+    requires
+        i + 8 <= d@.len(),
+    ensures
+        le64(r) == d@.subrange(i as int, i + 8),
+{
+    let n = d.len();
+    assert(i + 8 <= n);
+    let (lo, hi) = (read_le32(d.as_slice(), i), read_le32(d.as_slice(), i + 4));
+    let r = lo as u64 + 0x1_0000_0000 * hi as u64;
+    assert(r % 0x1_0000_0000 == lo && r / 0x1_0000_0000 == hi) by (nonlinear_arith)
+        requires
+            r == lo as int + 0x1_0000_0000 * hi as int,
+            0 <= lo < 0x1_0000_0000,
+    ;
+    assert(le64(r) =~= d@.subrange(i as int, i + 8));
+    r
+}
+
 pub fn read_le64(d: &Vec<u8>, i: usize, Ghost(x): Ghost<u64>) -> (r: u64)
     requires
         i + 8 <= d@.len(),
@@ -44,19 +64,11 @@ pub fn read_le64(d: &Vec<u8>, i: usize, Ghost(x): Ghost<u64>) -> (r: u64)
     ensures
         r == x,
 {
-    let _n = d.len();
-    assert(i + 8 <= _n);
-    let (lo, hi) = (read_le32(d.as_slice(), i), read_le32(d.as_slice(), i + 4));
+    let r = get_le64(d, i);
     proof {
-        let s = d@.subrange(i as int, i + 8);
-        assert(s.subrange(0, 4) =~= d@.subrange(i as int, i + 4));
-        assert(s.subrange(4, 8) =~= d@.subrange(i + 4, i + 8));
-        assert(s.subrange(0, 4) =~= le32((x % 0x1_0000_0000) as u32));
-        assert(s.subrange(4, 8) =~= le32((x / 0x1_0000_0000) as u32));
-        lemma_le32_inj(lo, (x % 0x1_0000_0000) as u32);
-        lemma_le32_inj(hi, (x / 0x1_0000_0000) as u32);
+        lemma_le64_inj(r, x);
     }
-    lo as u64 + 0x1_0000_0000 * hi as u64
+    r
 }
 
 pub fn fill(d: &mut Vec<u8>)

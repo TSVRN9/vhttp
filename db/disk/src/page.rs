@@ -75,6 +75,7 @@ fn check_page(crc: &Crc, d: Vec<u8>, Ghost(x): Ghost<Seq<u8>>) -> (r: Option<Vec
     ensures
         r matches Some(p) ==> p@.len() == PAGE && (page_of(x) matches Some(y) ==> p@ == y),
         r is None ==> d@ != x || page_of(x) is None,
+        r is Some ==> d@ != x || page_of(x) is Some,
 {
     let mut d = d;
     assert(d@.take(BLOCK as int) =~= d@);
@@ -169,6 +170,7 @@ impl PageStore {
             p < self.part().n,
         ensures
             r matches Ok(d) ==> d@.len() == PAGE && (self.on(dev@).pages[p as int] matches Some(x) ==> d@ == x),
+            r is Ok ==> dev@.faulty || self.on(dev@).pages[p as int] is Some,
             r matches Err(PageError::Io) ==> dev@.faulty,
             r matches Err(PageError::Corrupt) ==> dev@.faulty || self.on(dev@).pages[p as int] is None,
     {

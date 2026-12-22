@@ -9,6 +9,8 @@ use dbspec::seams::*;
 use dbtree::store::PageStore;
 #[allow(unused_imports)]
 use dbtree::tree::Pages;
+#[cfg(verus_only)]
+use dbtree::check::yes;
 use vstd::prelude::*;
 
 verus! {
@@ -66,7 +68,7 @@ pub proof fn lemma_meta_inj(m: Meta, n: Meta)
     lemma_le64_inj(m.root, n.root);
 }
 
-fn link_of(next: u64) -> (d: Vec<u8>)
+pub fn link_of(next: u64) -> (d: Vec<u8>)
     ensures
         d@ == link(next),
 {
@@ -77,7 +79,7 @@ fn link_of(next: u64) -> (d: Vec<u8>)
     d
 }
 
-fn meta_of(m: &Meta) -> (d: Vec<u8>)
+pub fn meta_of(m: &Meta) -> (d: Vec<u8>)
     ensures
         d@ == meta(*m),
 {
@@ -240,6 +242,11 @@ impl<D: Disk> Pager<D> {
         self.vol.dead()
     }
 
+    /// The device may fail. The same over a store's whole life.
+    pub closed spec fn faulty(&self) -> bool {
+        self.vol.faulty()
+    }
+
     pub closed spec fn now(&self) -> Pgs {
         working(self.vol.pgs(), self.dirty@)
     }
@@ -374,6 +381,7 @@ impl<D: Disk> Pager<D> {
             final(self).pgs() == old(self).pgs(),
             final(self).hist() == old(self).hist(),
             final(self).live() == old(self).live(),
+            final(self).faulty() == old(self).faulty(),
             final(self).meta().root == root,
     {
         self.m.root = root;
@@ -400,6 +408,7 @@ impl<D: Disk> Pager<D> {
         ensures
             r matches Ok(d) ==> d@.len() == PAGE && (self.now()[id as int] matches Some(x) ==> d@ == x),
             r matches Err(e) ==> e is Read || e is Corrupt,
+            self.now()[id as int] is Some && r is Err ==> self.faulty(),
     {
         let _n = self.dirty.len();
         assert(id < _n);
@@ -460,6 +469,7 @@ impl<D: Disk> Pager<D> {
             final(self).pgs() == old(self).pgs(),
             final(self).hist() == old(self).hist(),
             final(self).ghost_writes() == old(self).ghost_writes(),
+            final(self).faulty() == old(self).faulty(),
     {
         let ghost v = self.vol;
         while self.ids.len() > 0
@@ -506,6 +516,7 @@ impl<D: Disk> Pager<D> {
             !old(self).dead(),
         ensures
             final(self).inv(),
+            final(self).faulty() == old(self).faulty(),
             atomic(old(self).hist(), final(self).hist(), old(self).pgs(), old(self).target()),
             r is Ok ==> {
                 &&& !final(self).dead()
@@ -515,7 +526,7 @@ impl<D: Disk> Pager<D> {
                 &&& final(self).live() == old(self).live()
             },
             r matches Err(e) ==> {
-                ||| e is Io && final(self).dead()
+                ||| e is Io && final(self).dead() && old(self).faulty()
                 ||| {
                     &&& !(e is Io) && !final(self).dead()
                     &&& final(self).clean()
@@ -594,6 +605,42 @@ impl<D: Disk> Pager<D> {
         }
     }
 
+    /// With no transaction under way on a volume in the committed state `m`, `fl`.
+    fn fresh(vol: Vol<D>, m: Meta, Ghost(fl): Ghost<Seq<u64>>) -> (p: Self)
+        requires
+            vol.inv(),
+            !vol.dead(),
+            formed(vol.pgs(), m, fl),
+        ensures
+            p.inv(),
+            !p.dead(),
+            p.clean(),
+            p.meta() == m,
+            p.free_list() == fl,
+            p.now() == vol.pgs(),
+            p.pgs() == vol.pgs(),
+            p.dev() == vol.dev(),
+            p.faulty() == vol.faulty(),
+    {
+        let n = vol.len();
+        let p = Pager {
+            vol,
+            dirty: nones(n),
+            ids: Vec::new(),
+            m,
+            m0: m,
+            fl: Ghost(fl),
+            fl0: Ghost(fl),
+            r: Ghost(0),
+            w: Ghost(0),
+            w0: Ghost(0),
+        };
+        proof {
+            lemma_none_listed(p.dirty@, p.ids@);
+        }
+        p
+    }
+
     /// A new store with no page in use and a log of `log` blocks. Nothing is promised about a crash before it returns.
     pub fn create(dev: D, log: u64) -> (r: Result<Self, DbError>)
         requires
@@ -618,21 +665,9 @@ impl<D: Disk> Pager<D> {
         }
         let ghost w = ws@;
         vol.commit(ws)?;
-        let p = Pager {
-            vol,
-            dirty: nones(n),
-            ids: Vec::new(),
-            m,
-            m0: m,
-            fl: Ghost(Seq::empty()),
-            fl0: Ghost(Seq::empty()),
-            r: Ghost(0),
-            w: Ghost(0),
-            w0: Ghost(0),
-        };
+        let p = Self::fresh(vol, m, Ghost(Seq::empty()));
         proof {
             assert(w.last().0 == 0);
-            lemma_none_listed(p.dirty@, p.ids@);
             lemma_used_map(p.now(), m, Seq::empty());
             assert(p.live() =~= Map::<u64, Seq<u8>>::empty());
         }
@@ -654,6 +689,9 @@ impl<D: Disk> Pager<D> {
             },
             r matches Err(e) ==> opened(dev@, e.dev@),
     {
+        proof {
+            lemma_readable(dev@.media);
+        }
         let vol = Vol::open(dev)?;
         let n = vol.len();
         let ghost s = vol.pgs();
@@ -671,23 +709,71 @@ impl<D: Disk> Pager<D> {
             hwm: read_le64(&d, 8, Ghost(m.hwm)),
             root: read_le64(&d, 16, Ghost(m.root)),
         };
-        let p = Pager {
-            vol,
-            dirty: nones(n),
-            ids: Vec::new(),
-            m: m1,
-            m0: m1,
-            fl: Ghost(fl),
-            fl0: Ghost(fl),
-            r: Ghost(0),
-            w: Ghost(0),
-            w0: Ghost(0),
-        };
-        proof {
-            lemma_none_listed(p.dirty@, p.ids@);
-        }
+        let p = Self::fresh(vol, m1, Ghost(fl));
         Ok(p)
     }
+
+    /// Opens a store of any bytes, and says which pages are in use. What it takes for the committed state it has written
+    /// itself, all of it, so later reads cannot find another. What the pages in use hold is for the caller to check.
+    pub fn open_checked(dev: D) -> (r: Result<(Self, Vec<bool>), NotOpened<D>>)
+        requires
+            dev@.ready(),
+        ensures
+            r matches Ok((p, av)) ==> {
+                &&& p.inv()
+                &&& !p.dead()
+                &&& p.clean()
+                &&& p.faulty() == dev@.faulty
+                &&& av@.len() <= p.pgs().len()
+                &&& forall|x: u64| #[trigger] yes(av@, x) <==> used(p.meta(), p.free_list(), x)
+                &&& !p.faulty() ==> after_crash(dev@.media, Some(p.pgs()))
+                &&& all_formed(dev@.media) ==> after_crash(dev@.media, Some(p.pgs())) && opened(dev@, p.dev())
+            },
+            r matches Err(e) ==> {
+                &&& all_formed(dev@.media) ==> opened(dev@, e.dev@)
+                &&& dev@.faulty || !all_formed(dev@.media) || dev@.blocks() > usize::MAX
+            },
+    {
+        let ghost d0 = dev@;
+        proof {
+            if all_formed(d0.media) {
+                lemma_readable(d0.media);
+            }
+        }
+        let mut vol = Vol::open(dev)?;
+        let ghost v = vol;
+        let ghost s = vol.pgs();
+        proof {
+            assert(all_formed(d0.media) ==> after_crash(d0.media, Some(s)) && is_formed(s));
+            v.lemma_dev();
+        }
+        let r = crate::check::allocator(&mut vol);
+        proof {
+            vol.lemma_dev();
+            if all_formed(d0.media) {
+                lemma_opened_on(d0, v.dev(), vol.dev(), s);
+            }
+        }
+        let (m, fl, av) = match r {
+            Ok(x) => x,
+            Err(err) => return Err(NotOpened { err, dev: vol.close() }),
+        };
+        let p = Self::fresh(vol, m, fl);
+        Ok((p, av))
+    }
+
+    /// Gives the device back.
+    pub fn close(self) -> (r: D)
+        ensures
+            r@ == self.dev(),
+    {
+        self.vol.close()
+    }
+}
+
+/// Every state a crash at `m` can leave is a committed one, all but what its pages in use hold.
+pub open spec fn all_formed(m: Media) -> bool {
+    forall|r: Option<Pgs>| #[trigger] after_crash(m, r) ==> r is Some && is_formed(r->0)
 }
 
 pub open spec fn is_formed(s: Pgs) -> bool {
@@ -823,11 +909,16 @@ proof fn lemma_freed(w: Pgs, m: Meta, fl: Seq<u64>, id: u64)
 impl<D: Disk> PageStore for Pager<D> {
     type Err = DbError;
 
-    /// The committed pages, the past, the root and the count of page changes when the transaction began.
-    type Base = (Pgs, History<Pgs>, u64, nat);
+    /// The committed pages, the past, the root, the count of page changes when the transaction began, and whether the device
+    /// may fail.
+    type Base = (Pgs, History<Pgs>, u64, nat, bool);
 
-    open spec fn base(&self) -> (Pgs, History<Pgs>, u64, nat) {
-        (self.pgs(), self.hist(), self.meta().root, self.writes_before())
+    open spec fn base(&self) -> (Pgs, History<Pgs>, u64, nat, bool) {
+        (self.pgs(), self.hist(), self.meta().root, self.writes_before(), self.faulty())
+    }
+
+    open spec fn faulty(b: (Pgs, History<Pgs>, u64, nat, bool)) -> bool {
+        b.4
     }
 
     open spec fn wf(&self) -> bool {
@@ -967,6 +1058,7 @@ impl<'a, D: Disk> Reader<'a, D> {
             r.wf(),
             r.pages() == p.live(),
             r.reads() == 0,
+            r.base() == p.faulty(),
     {
         Reader { p, r: Ghost(0), w: Ghost(0) }
     }
@@ -975,10 +1067,15 @@ impl<'a, D: Disk> Reader<'a, D> {
 impl<'a, D: Disk> PageStore for Reader<'a, D> {
     type Err = DbError;
 
-    type Base = ();
+    /// Whether the device may fail.
+    type Base = bool;
 
-    open spec fn base(&self) -> () {
-        ()
+    closed spec fn base(&self) -> bool {
+        self.p.faulty()
+    }
+
+    open spec fn faulty(b: bool) -> bool {
+        b
     }
 
     closed spec fn wf(&self) -> bool {

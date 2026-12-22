@@ -26,9 +26,9 @@ pub open spec fn head(n: u64) -> Seq<u8> {
     magic() + le64(n) + zeros((PAGE - 16) as nat)
 }
 
-/// `img` is laid out with a log of `n` blocks.
+/// `img` is laid out with a log of `n` blocks. A shorter log than this has no room for a page.
 pub open spec fn laid(img: Image, n: u64) -> bool {
-    &&& 1 <= n
+    &&& 3 <= n
     &&& 1 + n <= img.len()
     &&& page_of(img[0]) == Some(head(n))
 }
@@ -87,7 +87,7 @@ fn head_of(n: u64) -> (d: Vec<u8>)
 fn put_head<D: Disk>(dev: &mut D, n: u64) -> (r: Result<(), IoError>)
     requires
         old(dev)@.ready(),
-        1 <= n < old(dev)@.blocks(),
+        3 <= n < old(dev)@.blocks(),
     ensures
         final(dev)@.dead == (r is Err),
         r is Err ==> old(dev)@.faulty,
@@ -188,6 +188,7 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
             &&& b.trace.last() == b.media
             &&& headed(b.media, n)
             &&& 1 + n <= a.blocks()
+            &&& !a.faulty ==> laid(a.media.cur, n)
             &&& forall|x: int| 0 <= x < a.blocks() ==> #[trigger] b.media.solid(x)
             &&& forall|x: int| 1 <= x < a.blocks() ==> #[trigger] b.media.cur[x] == a.media.cur[x]
             &&& forall|m: u64| #[trigger]
@@ -249,7 +250,7 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
             lemma_le64_inj(m, n);
         }
     }
-    if n == 0 || n >= blocks {
+    if n < 3 || n >= blocks {
         return Err(WalError::Corrupt);
     }
     // written back: the read may have mended what the medium has lost
@@ -408,6 +409,11 @@ impl<D: Disk> Duo<D> {
         self.dev().dead
     }
 
+    /// The device may fail. The same over its whole life.
+    pub open spec fn faulty(&self) -> bool {
+        self.dev().faulty
+    }
+
     /// Pages in the file.
     pub closed spec fn count(&self) -> nat {
         self.file.part().n as nat
@@ -540,7 +546,7 @@ impl<D: Disk> Duo<D> {
     pub fn create(dev: D, n: u64) -> (r: Result<Self, WalError>)
         requires
             dev@.ready(),
-            1 <= n < dev@.blocks(),
+            3 <= n < dev@.blocks(),
         ensures
             r matches Ok(d) ==> {
                 &&& d.inv()
@@ -550,8 +556,10 @@ impl<D: Disk> Duo<D> {
                 &&& d.log()@.buffered.len() == 0
                 &&& d.log().room() == n - 1
                 &&& d.count() == dev@.blocks() - 1 - n
+                &&& d.faulty() == dev@.faulty
                 &&& forall|p: int| 0 <= p < d.count() ==> #[trigger] d.file().settled[p]
             },
+            r is Err ==> dev@.faulty,
     {
         let mut dev = dev;
         let blocks = dev.blocks();
@@ -591,6 +599,8 @@ impl<D: Disk> Duo<D> {
                 &&& d.log()@.synced == recs@.map_values(|x: Vec<u8>| x@)
                 &&& d.log()@.buffered.len() == 0
                 &&& d.count() == dev@.blocks() - 1 - d.n()
+                &&& d.faulty() == dev@.faulty
+                &&& !dev@.faulty ==> laid(dev@.media.cur, d.n()) && recovers(log_of(d.n(), dev@.media.cur), d.log()@.synced)
                 &&& d.file().pages == pages_of(file_of(d.n(), dev@.media.cur))
                 &&& forall|p: int| 0 <= p < d.count() ==> #[trigger] d.file().settled[p]
                 &&& forall|n: u64| #[trigger]
@@ -678,7 +688,8 @@ impl<D: Disk> Duo<D> {
             p < self.count(),
         ensures
             r matches Ok(d) ==> d@.len() == PAGE && (self.file().pages[p as int] matches Some(x) ==> d@ == x),
-            r is Err ==> self.dev().faulty || self.file().pages[p as int] is None,
+            r is Err ==> self.faulty() || self.file().pages[p as int] is None,
+            r is Ok ==> self.faulty() || self.file().pages[p as int] is Some,
     {
         self.file.read(&self.dev, p)
     }
@@ -699,6 +710,7 @@ impl<D: Disk> Duo<D> {
             r is Ok ==> final(self).log()@.buffered == old(self).log()@.buffered.push(rec@),
             r is Err ==> final(self).log()@.buffered == old(self).log()@.buffered,
             r matches Err(e) ==> e is Full && !old(self).log().fits(rec@.len()),
+            final(self).dev() == old(self).dev(),
     {
         let ghost d = self.dev@;
         assert(self.log.inv(d) && !d.dead);
@@ -713,6 +725,8 @@ impl<D: Disk> Duo<D> {
         ensures
             final(self).inv(),
             final(self).dead() == (r is Err),
+            final(self).faulty() == old(self).faulty(),
+            r is Err ==> old(self).faulty(),
             final(self).n() == old(self).n(),
             final(self).count() == old(self).count(),
             r is Ok ==> final(self).log()@.synced == old(self).log()@.synced + old(self).log()@.buffered,
@@ -746,6 +760,8 @@ impl<D: Disk> Duo<D> {
         ensures
             final(self).inv(),
             final(self).dead() == (r is Err),
+            final(self).faulty() == old(self).faulty(),
+            r is Err ==> old(self).faulty(),
             final(self).n() == old(self).n(),
             final(self).count() == old(self).count(),
             final(self).log()@.buffered == old(self).log()@.buffered,
@@ -776,6 +792,8 @@ impl<D: Disk> Duo<D> {
         ensures
             final(self).inv(),
             final(self).dead() == (r is Err),
+            final(self).faulty() == old(self).faulty(),
+            r is Err ==> old(self).faulty(),
             final(self).n() == old(self).n(),
             final(self).count() == old(self).count(),
             final(self).log() == old(self).log(),
@@ -802,6 +820,8 @@ impl<D: Disk> Duo<D> {
         ensures
             final(self).inv(),
             final(self).dead() == (r is Err),
+            final(self).faulty() == old(self).faulty(),
+            r is Err ==> old(self).faulty(),
             final(self).n() == old(self).n(),
             final(self).count() == old(self).count(),
             final(self).log() == old(self).log(),

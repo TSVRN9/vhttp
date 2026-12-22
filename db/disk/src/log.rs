@@ -519,7 +519,7 @@ fn parse(crc: &Crc, got: &[u8], Ghost(x): Ghost<Seq<u8>>) -> (r: Option<(Vec<u8>
     ensures
         r matches Some((p, next)) ==> {
             &&& p@.len() <= DATA
-            &&& valid(x) ==> has_page(x, p@)
+            &&& valid(x) || got@ == x ==> has_page(x, p@)
             &&& next ==> !unset(x)
             &&& !next ==> !set(x)
         },
@@ -556,6 +556,42 @@ fn parse(crc: &Crc, got: &[u8], Ghost(x): Ghost<Seq<u8>>) -> (r: Option<(Vec<u8>
     }
     if n > DATA {
         return None;
+    }
+    let mut j = 4 + n;
+    while j < BODY - 4
+        invariant
+            4 + n <= j <= BODY - 4,
+            got@.len() == BLOCK,
+            n <= DATA,
+            forall|m: int| 4 + n <= m < j ==> got@[m] == 0,
+            y == x.take(BODY as int),
+            g == got@.take(BODY as int),
+            valid(x) ==> g == y && exists|q: Seq<u8>| q.len() == n && has_page(x, q),
+        decreases BODY - j,
+    {
+        if got[j] != 0 {
+            proof {
+                if valid(x) {
+                    let q = choose|q: Seq<u8>| q.len() == n && has_page(x, q);
+                    assert(body(q)[j as int] == 0);
+                    assert(g[j as int] == got@[j as int]);
+                }
+            }
+            return None;
+        }
+        j += 1;
+    }
+    proof {
+        let q = got@.subrange(4, 4 + n as int);
+        let d = le32(n as u32) + q + Seq::new((DATA - n) as nat, |i: int| 0u8);
+        assert(got@.subrange(0, 4) =~= g.subrange(0, 4));
+        assert forall|m: int| 0 <= m < 4080 implies g[m] == d[m] by {
+            if m < 4 {
+                assert(got@.subrange(0, 4)[m] == g[m]);
+            }
+        }
+        assert(g.take(BODY - 4) =~= d);
+        assert(g == body(q));
     }
     let mut p: Vec<u8> = Vec::with_capacity(n);
     let mut i = 0;
@@ -762,6 +798,10 @@ fn visit<D: Disk>(part: Part, dev: &mut D, crc: &Crc, head: &Vec<u8>, i: u64, Gh
             &&& part.ready(final(dev)@)
             &&& final(dev)@.faulty == old(dev)@.faulty
             &&& part.on(final(dev)@) == part.on(old(dev)@).write(i as int, x@)
+            &&& !old(dev)@.faulty ==> {
+                let was = part.on(old(dev)@).cur[i as int];
+                has_page(was, p@) && (next ==> !unset(was)) && (!next ==> !set(was))
+            }
             &&& good(m0.cur) ==> {
                 &&& scanning(part.on(final(dev)@), m0.cur, i + 1)
                 &&& has_page(m0.cur[i as int], p@)
@@ -949,7 +989,7 @@ impl Log {
                 &&& !final(dev)@.dead
                 &&& l.part() == part
                 &&& l@ == ps@.map_values(|v: Vec<u8>| v@)
-                &&& good(part.on(old(dev)@).cur) ==> holds(part.on(old(dev)@).cur, l@)
+                &&& good(part.on(old(dev)@).cur) || !old(dev)@.faulty ==> holds(part.on(old(dev)@).cur, l@)
             },
             r matches Err(LogError::Io) ==> old(dev)@.faulty,
             r matches Err(LogError::Corrupt) ==> old(dev)@.faulty || !good(part.on(old(dev)@).cur),
@@ -997,6 +1037,8 @@ impl Log {
                 good(base) ==> part.steps(d0, dev@, q),
                 q == reopens(m0),
                 good(base) ==> scanning(part.on(dev@), base, i as int) && scanned(base, pages, i as int),
+                !d0.faulty ==> scanned(base, pages, i as int),
+                forall|j: int| i <= j < base.len() ==> #[trigger] part.on(dev@).cur[j] == base[j],
                 pages.len() == (if i == 0 { 0 } else { i - 1 }),
                 pages == out@.map_values(|v: Vec<u8>| v@),
                 i <= blocks,
@@ -1053,6 +1095,8 @@ impl Log {
                         }
                         part.lemma_steps_one(d2, dev@, q);
                         part.lemma_steps_trans(d0, d2, dev@, q);
+                    }
+                    if good(base) || !d0.faulty {
                         lemma_scanned_last(base, pages0, pages, i as int, pv);
                     }
                 }
@@ -1064,7 +1108,7 @@ impl Log {
             proof {
                 part.lemma_wf(d1);
                 lemma_rewritten_next(part.on(d1), pages0, pages, i as int, pv);
-                if good(base) {
+                if good(base) || !d0.faulty {
                     lemma_scanned_next(base, pages0, pages, i as int, pv);
                 }
             }

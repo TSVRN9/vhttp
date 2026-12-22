@@ -150,6 +150,8 @@ top of this file; write every specification before its body; no escape hatch; rl
 ### open-any-file
 
 - **Crate:** `db/pager` (`src/check.rs`, `kv.rs`), `db/kvdb` (`open`).
+- **Done** on `phase-db-open`: `dbkv::db::open` and `TreeKv::open` have no precondition; the ones that need it are `open_known`. See
+  `pager/interface.md`, "Opening any file". What was asked:
 - **Deliverable:** `TreeKv::open_checked`: no precondition but `ready()`; walks the tree and the free list and returns `Err(Corrupt)` when
   the pages are not a database.
 - **Proofs:** `Ok(k)` implies `has_db` of the recovered pages, hence `wf`; on a device this database wrote, `Err` only if a read failed.

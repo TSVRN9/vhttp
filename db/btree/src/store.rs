@@ -1,5 +1,9 @@
-//! What the tree needs of the layer below: pages of `PAGE` bytes by id, inside one atomic batch. The implementer (the
-//! pager, or `mem::MemStore`) proves these contracts; nothing here is trusted.
+//! What the tree needs of the layer below: pages of `PAGE` bytes by id. The implementer (the pager, or `mem::MemStore`)
+//! proves these contracts; nothing here is trusted.
+//!
+//! Nothing here speaks of a crash, so no theorem of this crate does either: an implementer that writes each page through to
+//! a device meets every clause and can lose the whole map. All writes between two commits must reach the device
+//! atomically, and that is the implementer's theorem (`dbpager::vol::Vol::commit`, lifted by `btree::lemma_unique`).
 use vstd::prelude::*;
 
 verus! {
@@ -17,6 +21,9 @@ pub trait PageStore: Sized {
 
     /// What no call here touches, for the implementer to choose: the pager's committed state and its past.
     spec fn base(&self) -> Self::Base;
+
+    /// The devices below may fail. A read that fails means they did.
+    spec fn faulty(b: Self::Base) -> bool;
 
     /// The allocated pages and what a read of each returns now.
     spec fn pages(&self) -> Map<u64, Seq<u8>>;
@@ -38,6 +45,7 @@ pub trait PageStore: Sized {
             final(self).reads() == old(self).reads() + 1,
             final(self).writes() == old(self).writes(),
             r matches Ok(b) ==> b@ == old(self).pages()[id],
+            r is Err ==> Self::faulty(old(self).base()),
     ;
 
     /// On an error the page `id` may hold anything, every other page is as it was.
@@ -55,7 +63,8 @@ pub trait PageStore: Sized {
             r is Err ==> final(self).pages().remove(id) == old(self).pages().remove(id),
     ;
 
-    /// A page not allocated before, its content unspecified.
+    /// A page not allocated before, a whole one, its bytes unspecified. It may read a page to find it (the pager's free list),
+    /// which `reads()` does not count. An error can also mean that there is no page left.
     fn alloc(&mut self) -> (r: Result<u64, Self::Err>)
         requires
             old(self).wf(),
@@ -68,6 +77,7 @@ pub trait PageStore: Sized {
                 &&& !old(self).pages().dom().contains(id)
                 &&& final(self).pages().dom().contains(id)
                 &&& final(self).pages() == old(self).pages().insert(id, final(self).pages()[id])
+                &&& final(self).pages()[id].len() == PAGE
             },
             r is Err ==> final(self).pages() == old(self).pages(),
     ;
