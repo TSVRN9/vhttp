@@ -397,16 +397,16 @@ pub proof fn lemma_scan_none(cfg: Seq<SpecCertChain>, ch: SpecClientHello, pass:
 //# TLS 1.3 servers MUST NOT offer a SHA-1 signed certificate unless
 //# no valid certificate chain can be produced without it (see
 //# Section 4.4.2.2).
-/// Chain `i` may answer `ch`, said of the chains and not of the search: its key signs with an offered scheme; it is
+/// Chain `i` may answer the client, said of the chains and not of the search: its key signs with an offered scheme; it is
 /// signed only with offered schemes if some usable chain is; any SHA-1 in it was offered; and it has SHA-1 only where
 /// every usable chain without SHA-1 would break the first rule (it uses a scheme not offered, and chain `i` does not).
-pub open spec fn rfc_chain_choice(cfg: Seq<SpecCertChain>, ch: SpecClientHello, i: int) -> bool {
-    let off = cert_offered(ch);
+/// `sig`: the client's signature_algorithms; `off`: its schemes for certificates.
+pub open spec fn rfc_chain_choice(cfg: Seq<SpecCertChain>, sig: Seq<u16>, off: Seq<u16>, i: int) -> bool {
     &&& 0 <= i < cfg.len()
-    &&& key_usable(ch, cfg[i])
+    &&& sig.contains(key_scheme(cfg[i].key))
     &&& sha1_ok(cfg[i], off)
     &&& forall|j: int|
-        0 <= j < cfg.len() && key_usable(ch, #[trigger] cfg[j]) ==> {
+        0 <= j < cfg.len() && sig.contains(key_scheme((#[trigger] cfg[j]).key)) ==> {
             &&& chain_fits(cfg[j], off) ==> chain_fits(cfg[i], off)
             &&& no_sha1(cfg[j]) && !no_sha1(cfg[i]) ==> chain_fits(cfg[i], off) && !chain_fits(cfg[j], off)
         }
@@ -416,12 +416,11 @@ pub open spec fn rfc_chain_choice(cfg: Seq<SpecCertChain>, ch: SpecClientHello, 
 pub proof fn theorem_select_chain(cfg: Seq<SpecCertChain>, ch: SpecClientHello)
     ensures
         match rfc_select_chain(cfg, ch) {
-            Some(i) => rfc_chain_choice(cfg, ch, i as int),
+            Some(i) => rfc_chain_choice(cfg, ch.sig_algs, cert_offered(ch), i as int),
             None => forall|j: int|
                 0 <= j < cfg.len() ==> !(key_usable(ch, #[trigger] cfg[j]) && sha1_ok(cfg[j], cert_offered(ch))),
         },
 {
-    hide(key_usable);
     hide(cert_offered);
     let off = cert_offered(ch);
     lemma_scan_chain(cfg, ch, 0, 0);

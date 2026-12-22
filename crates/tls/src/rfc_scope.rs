@@ -589,7 +589,7 @@ pub open spec fn rfc_server_abort(
 // Every error of the handshake's spec is in scope
 // =============================================================================
 
-proof fn lemma_ch_fields_scope(body: Seq<u8>, e: u64)
+pub proof fn lemma_ch_fields_scope(body: Seq<u8>, e: u64)
     requires
         rfc_client_hello(body) == Err::<SpecClientHello, u64>(e),
     ensures
@@ -600,7 +600,7 @@ proof fn lemma_ch_fields_scope(body: Seq<u8>, e: u64)
 }
 
 /// An accepted ClientHello's typed fields are its wire fields.
-proof fn lemma_ch_wire(body: Seq<u8>, ch: SpecClientHello)
+pub proof fn lemma_ch_wire(body: Seq<u8>, ch: SpecClientHello)
     requires
         rfc_client_hello(body) == Ok::<SpecClientHello, u64>(ch),
     ensures
@@ -617,7 +617,7 @@ proof fn lemma_ch_wire(body: Seq<u8>, ch: SpecClientHello)
     hide(rfc_ch_fields);
 }
 
-proof fn lemma_negotiate_scope(body: Seq<u8>, ch: SpecClientHello, cfg: Seq<SpecCertChain>, h: bool, e: u64)
+pub proof fn lemma_negotiate_scope(body: Seq<u8>, ch: SpecClientHello, cfg: Seq<SpecCertChain>, h: bool, e: u64)
     requires
         rfc_client_hello(body) == Ok::<SpecClientHello, u64>(ch),
         rfc_negotiate(ch, cfg, h) == Err::<Choice, u64>(e),
@@ -641,7 +641,7 @@ proof fn lemma_negotiate_scope(body: Seq<u8>, ch: SpecClientHello, cfg: Seq<Spec
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_flight_scope(
+pub proof fn lemma_flight_scope(
     cfg: Seq<SpecCertChain>,
     tp: Seq<u8>,
     t0: Seq<u8>,
@@ -676,7 +676,7 @@ proof fn lemma_flight_scope(
 }
 
 /// `ch2_kept` is §4.1.2's exception list applied as a filter.
-proof fn lemma_kept_is_fixed(x: Seq<SpecExt>)
+pub proof fn lemma_kept_is_fixed(x: Seq<SpecExt>)
     ensures
         ch2_kept(x) == rfc_ch2_fixed_exts(x),
     decreases x.len(),
