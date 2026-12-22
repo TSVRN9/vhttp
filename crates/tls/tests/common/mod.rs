@@ -542,7 +542,7 @@ pub fn on_crypto_vec(
     rand: &[u8; tls::codes::TLS_RAND_LEN],
     ev: &mut Vec<tls::flight::TlsEvent>,
 ) -> Result<(), u64> {
-    let (r, mut evs) = hs.on_crypto_cv(level, data, rand);
+    let (r, mut evs) = hs.on_crypto_cv_b(level, data, rand, vstd::prelude::Tracked::assume_new());
     for i in 0..evs.len() {
         ev.push(evs.replace(i, tls::flight::TlsEvent::Complete));
     }
