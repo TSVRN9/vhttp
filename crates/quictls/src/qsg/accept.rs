@@ -121,6 +121,17 @@ pub proof fn lemma_accept_pipe(
     lemma_kept_g_elim(c, c0, d.len());
 }
 
+/// An accepted datagram fits a UDP payload.
+proof fn lemma_accept_len(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, keys: Seq<Option<SpecKeyPair>>,
+    c: SpecConn)
+    requires
+        accept_datagram_step(d, path, now, rand, tp, keys, Some(c)),
+    ensures
+        d.len() <= MAX_UDP_PAYLOAD,
+{
+    lemma_accept_pipe(d, path, now, rand, tp, keys, c);
+}
+
 /// A fresh connection (no backlog, no event) holds and loads no CRYPTO byte and no event byte.
 #[verifier::spinoff_prover]
 pub proof fn lemma_fresh_zero(c0: SpecConn)
@@ -259,6 +270,17 @@ pub proof fn lemma_refused_ok(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, t
     reveal(accepted_ok);
 }
 
+/// The same, from the connection's refusal.
+proof fn lemma_refused_step(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams)
+    requires
+        accept_datagram_step(d, path, now, r.conn, tp, accept_keys(d), None),
+    ensures
+        accepted_ok(d, path, now, r, tp, None, Seq::<AppEvent>::empty()),
+{
+    reveal(accept_datagram_step);
+    lemma_refused_ok(d, path, now, r, tp);
+}
+
 /// An accepted connection's outcome, from its witness.
 pub proof fn lemma_accepted_ok(
     d: Seq<u8>,
@@ -326,61 +348,137 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(b).n() - final(b).n() <= x_qs_accept(d@.len() as nat),
     {
         hide(quic::api_spec::p4d_pipe::accept_failed);
+        hide(quic::header::rfc_long_header);
         proof {
-            lemma_cost_floor(0, d@.len() as nat, 0);
-            lemma_qs_cost_values();
             lemma_ledger_accept_refused(d@.len() as nat);
         }
-        let (dcid, Ghost(w)) = initial_dcid(d);
-        // the header's parse, `c_header(d)`
-        if d.len() > 0 {
-            tick(Tracked(b), 24);
-            tick(Tracked(b), d.len() as u64);
-        }
-        assert(w <= d.len() + 24);
-        let dcid = match dcid {
+        let dcid = match Self::accept_dcid(d, Ghost(*tp), Tracked(b)) {
             Some(x) => x,
             None => {
                 proof {
-                    reveal(allowed_accept_err);
                     lemma_refused_ok(d@, path, now, qs_rand(*r), *tp);
                 }
-                tick(Tracked(b), 1);
                 return (None, CapVec::new(0));
             },
         };
-        if dcid.len() > MAX_CID_LEN {
-            // `rfc_long_header` has no longer one
-            assert(false);
-            tick(Tracked(b), 1);
-            return (None, CapVec::new(0));
-        }
+        let (s, mut keys, failed) = match Self::accept_conn(d, dcid.as_slice(), path, now, r, tp, Tracked(b)) {
+            Some(x) => x,
+            None => return (None, CapVec::new(0)),
+        };
+        let (q, ev) = Self::accept_tls(cfg, s, &mut keys, failed, d, now, r, Ghost(path), Ghost(*tp), Tracked(b));
+        (Some(q), ev)
+    }
+
+    /// The connection for the client Initial `d` whose Destination Connection ID is `dcid`, and its key slots.
+    #[verifier::spinoff_prover]
+    fn accept_conn(
+        d: &[u8],
+        dcid: &[u8],
+        path: PathId,
+        now: u64,
+        r: &Rand,
+        tp: &TransportParams,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (res: Option<(S, [Option<KeyPair>; 3], u64)>)
+        requires
+            quic::header::rfc_long_header(d@) matches Some(
+                quic::header::SpecHeader::Long { ty: quic::header::LongType::Initial, dcid: y, .. },
+            ) && y == dcid@,
+            dcid@.len() <= MAX_CID_LEN,
+            old(b).n() + d@.len() + 24 >= x_qs_accept(d@.len() as nat),
+        ensures
+            match res {
+                Some((s, keys, failed)) => {
+                    &&& s.wf()
+                    &&& quic::h3_server_api::h3s_fresh(s.view())
+                    &&& keys.deep_view() == accept_keys(d@)
+                    &&& keys.deep_view().len() == 3 && keys.deep_view()[0] is Some && keys.deep_view()[1] is None
+                        && keys.deep_view()[2] is None
+                    &&& accept_datagram_step(d@, path, now, r.conn@, *tp, keys.deep_view(), Some(s.view().conn))
+                    &&& failed as nat == accept_failed(d@, keys.deep_view())
+                    &&& final(b).n() >= x_accept_run(d@.len() as nat)
+                    &&& old(b).n() - final(b).n() + x_accept_run(d@.len() as nat) + d@.len() + 24 <= x_qs_accept(d@.len() as nat)
+                },
+                None => {
+                    &&& accepted_ok(d@, path, now, qs_rand(*r), *tp, None, Seq::<AppEvent>::empty())
+                    &&& old(b).n() - final(b).n() + d@.len() + 24 <= x_qs_accept(d@.len() as nat)
+                },
+            },
+    {
+        hide(quic::api_spec::p4d_pipe::accept_failed);
+        hide(quic::header::rfc_long_header);
+        hide(crate::keys::rfc_initial_keys);
+        hide(x_qs_accept);
+        hide(x_h3s_accept);
+        hide(x_accept_run);
+        hide(quic::protect::x_open_datagram);
         proof {
             lemma_ledger_accept_refused(d@.len() as nat);
         }
-        let mut keys = Self::initial_slots(dcid.as_slice(), Tracked(b));
+        let mut keys = Self::initial_slots(dcid, Tracked(b));
         let ghost k = keys.deep_view();
-        proof { lemma_accept_keys(d@, dcid@, k); }
-        let (s, failed) = match S::accept_kp(d, path, now, &r.conn, tp, &keys, Tracked(b)) {
-            Some(x) => x,
+        proof {
+            lemma_accept_keys(d@, dcid@, k);
+        }
+        match S::accept_kp(d, path, now, &r.conn, tp, &keys, Tracked(b)) {
+            Some((s, failed)) => {
+                proof {
+                    lemma_accept_len(d@, path, now, r.conn@, *tp, k, s.view().conn);
+                    lemma_ledger_accept(d@.len() as nat);
+                }
+                Some((s, keys, failed))
+            },
             None => {
                 forget_pair(&mut keys[0]);
                 proof {
-                    lemma_ledger_accept_refused(d@.len() as nat);
-                    reveal(accept_datagram_step);
-                    lemma_refused_ok(d@, path, now, qs_rand(*r), *tp);
+                    lemma_refused_step(d@, path, now, qs_rand(*r), *tp);
                 }
                 tick(Tracked(b), 1);
-                return (None, CapVec::new(0));
+                None
             },
-        };
+        }
+    }
+
+    /// `accept` past the connection `s`: TLS runs (`start_tls`), and the caller's copy of the Initial keys is forgotten.
+    #[verifier::spinoff_prover]
+    fn accept_tls(
+        cfg: &'a ServerConfig,
+        s: S,
+        keys: &mut [Option<KeyPair>; 3],
+        failed: u64,
+        d: &[u8],
+        now: u64,
+        r: &Rand,
+        Ghost(path): Ghost<PathId>,
+        Ghost(tp): Ghost<TransportParams>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (res: (Self, CapVec<AppEvent>))
+        requires
+            cfg.wf(),
+            s.wf(),
+            quic::h3_server_api::h3s_fresh(s.view()),
+            old(keys).deep_view() == accept_keys(d@),
+            old(keys).deep_view().len() == 3 && old(keys).deep_view()[0] is Some && old(keys).deep_view()[1] is None
+                && old(keys).deep_view()[2] is None,
+            accept_datagram_step(d@, path, now, r.conn@, tp, old(keys).deep_view(), Some(s.view().conn)),
+            failed as nat == accept_failed(d@, old(keys).deep_view()),
+            old(b).n() >= x_accept_run(d@.len() as nat),
+        ensures
+            res.1.wf(),
+            res.1.cap() <= qs_ev_cap(),
+            res.0.wf(),
+            res.0.view().tls.cfg == cfg@,
+            accepted_ok(d@, path, now, qs_rand(*r), tp, Some(res.0.view()), res.1@),
+            old(b).n() - final(b).n() <= x_accept_run(d@.len() as nat),
+    {
+        hide(quic::api_spec::p4d_pipe::accept_failed);
+        let ghost k = keys.deep_view();
         let ghost c = s.view().conn;
         proof {
-            lemma_accept_pipe(d@, path, now, r.conn@, *tp, k, c);
+            lemma_accept_pipe(d@, path, now, r.conn@, tp, k, c);
             lemma_accept_failed_le(d@, k);
-            lemma_ledger_accept(d@.len() as nat);
         }
-        let (q, ev, gs) = Self::start_tls(cfg, s, keys, failed, d, now, r, Ghost(path), Ghost(*tp), Ghost(c),
+        let (q, ev, gs) = Self::start_tls(cfg, s, *keys, failed, d, now, r, Ghost(path), Ghost(tp), Ghost(c),
             Tracked(b));
         // the connection holds its own copy
         forget_pair(&mut keys[0]);
@@ -388,9 +486,46 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost s2 = gs@.1;
         proof {
             q.s.lemma_wf();
-            lemma_accepted_ok(d@, path, now, qs_rand(*r), *tp, q.view(), ev@, k, c, s1, s2);
+            lemma_accepted_ok(d@, path, now, qs_rand(*r), tp, q.view(), ev@, k, c, s1, s2);
         }
-        (Some(q), ev)
+        (q, ev)
+    }
+
+    /// The Destination Connection ID of the client Initial `d`; `None` when `d` starts with no Initial header.
+    #[verifier::spinoff_prover]
+    fn accept_dcid(d: &[u8], Ghost(tp): Ghost<TransportParams>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
+        requires
+            old(b).n() >= d@.len() + 25,
+        ensures
+            match r {
+                Some(x) => (quic::header::rfc_long_header(d@) matches Some(
+                    quic::header::SpecHeader::Long { ty: quic::header::LongType::Initial, dcid: y, .. },
+                ) && y == x@) && x@.len() <= MAX_CID_LEN,
+                None => allowed_accept_err(d@, tp, accept_keys(d@)),
+            },
+            old(b).n() - final(b).n() <= d@.len() + 24 + (if r is None { 1nat } else { 0 }),
+    {
+        let (dcid, Ghost(w)) = initial_dcid(d);
+        // the header's parse, `c_header(d)`
+        if d.len() > 0 {
+            tick(Tracked(b), 24);
+            tick(Tracked(b), d.len() as u64);
+        }
+        assert(w <= d.len() + 24);
+        match dcid {
+            Some(x) => {
+                // `rfc_long_header` has no longer one
+                assert(x@.len() <= MAX_CID_LEN);
+                Some(x)
+            },
+            None => {
+                proof {
+                    reveal(allowed_accept_err);
+                }
+                tick(Tracked(b), 1);
+                None
+            },
+        }
     }
 
     /// The key slots of a fresh connection: the Initial keys of `dcid` (`initial_keys_b`), none at the other levels.
