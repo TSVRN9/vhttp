@@ -48,6 +48,8 @@ use quic::api_spec::p9c::closed_with;
 use quic::codes::AEAD_LIMIT_REACHED;
 use quic::key_phase::KeyPhase;
 use quic::lifecycle::Phase;
+#[cfg(verus_keep_ghost)]
+use quic::{cid::LOCAL_CID_LEN, header::{rfc_header, SpecHeader}};
 use quic::payload::PacketKind;
 
 verus! {
@@ -410,7 +412,7 @@ proof fn lemma_moved_step(
 {
 }
 
-/// One packet at its header's end: the key phase moves as `kp_moved`, the failed count by at most one.
+/// `lemma_unprotect_moved` on one packet, its header read.
 #[verifier::spinoff_prover]
 proof fn lemma_unprotect_at_moved(
     b: Seq<u8>,
@@ -418,7 +420,7 @@ proof fn lemma_unprotect_at_moved(
     dcid: Seq<u8>,
     scid: Seq<u8>,
     token: Seq<u8>,
-    o: nat,
+    pn_offset: nat,
     keys: Seq<Option<SpecKeyPair>>,
     a: Option<SpecKeyPhase>,
     kp: Option<SpecKeyPhase>,
@@ -431,8 +433,8 @@ proof fn lemma_unprotect_at_moved(
     requires
         kp_moved(a, kp, nn),
     ensures
-        kp_moved(a, rfc_unprotect_at_kp(b, kind, dcid, scid, token, o, keys, kp, f, largest, nn, now, pto).1, nn),
-        rfc_unprotect_at_kp(b, kind, dcid, scid, token, o, keys, kp, f, largest, nn, now, pto).2 <= f + 1,
+        kp_moved(a, rfc_unprotect_at_kp(b, kind, dcid, scid, token, pn_offset, keys, kp, f, largest, nn, now, pto).1, nn),
+        rfc_unprotect_at_kp(b, kind, dcid, scid, token, pn_offset, keys, kp, f, largest, nn, now, pto).2 <= f + 1,
 {
     hide(quic::protect::rfc_open);
     hide(rfc_open_1rtt);
@@ -469,19 +471,25 @@ proof fn lemma_unprotect_moved(
     hide(quic::header::rfc_header);
     hide(rfc_unprotect_at_kp);
     hide(kp_moved);
-    match quic::header::rfc_header(b, quic::cid::LOCAL_CID_LEN as nat) {
-        Some(quic::header::SpecHeader::Long { ty, dcid, scid, token, pn_offset, packet_end }) => {
-            let k = if ty is Initial { quic::payload::PacketKind::Initial } else { quic::payload::PacketKind::Handshake };
-            lemma_unprotect_at_moved(b.take(packet_end as int), k, dcid, scid, token, pn_offset, keys, a, kp, f, largest, nn, now, pto);
+    match rfc_header(b, LOCAL_CID_LEN as nat) {
+        Some(SpecHeader::Long { ty, dcid, scid, token, pn_offset, packet_end }) => {
+            let k = if ty is Initial {
+                PacketKind::Initial
+            } else {
+                PacketKind::Handshake
+            };
+            let c = b.take(packet_end as int);
+            lemma_unprotect_at_moved(c, k, dcid, scid, token, pn_offset, keys, a, kp, f, largest, nn, now, pto);
         },
-        Some(quic::header::SpecHeader::Short { dcid, pn_offset }) => {
-            lemma_unprotect_at_moved(b, PacketKind::OneRtt, dcid, Seq::empty(), Seq::empty(), pn_offset, keys, a, kp, f, largest, nn,
-                now, pto);
+        Some(SpecHeader::Short { dcid, pn_offset }) => {
+            let (k, e) = (PacketKind::OneRtt, Seq::empty());
+            lemma_unprotect_at_moved(b, k, dcid, e, e, pn_offset, keys, a, kp, f, largest, nn, now, pto);
         },
         _ => {},
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_walk_moved(
     d: Seq<u8>,
     off: nat,
@@ -520,6 +528,7 @@ proof fn lemma_walk_moved(
 }
 
 /// The datagram's walk: the key phase moves at most one phase, the failed count by at most its bytes.
+#[verifier::spinoff_prover]
 pub proof fn lemma_rx_moved(
     d: Seq<u8>,
     keys: Seq<Option<SpecKeyPair>>,

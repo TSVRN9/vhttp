@@ -22,6 +22,7 @@ use quic::api::p4d::H3sKpApi;
 #[cfg(verus_keep_ghost)]
 use quic::api::p4d::opt_kp_wf;
 #[allow(unused_imports)]
+use quic::aead::SpecKeyPair;
 use super::kp::*;
 #[cfg(verus_keep_ghost)]
 use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
@@ -159,6 +160,93 @@ pub open spec fn written_by(c: SpecConn, o: SpecConn, k: PacketKind, data: Seq<u
         o.v_crypto_written_spec(k)
     }
     &&& forall|j: PacketKind| j != k ==> #[trigger] c.v_crypto_written_spec(j) == o.v_crypto_written_spec(j)
+}
+
+/// The packet keys of the secrets `client` and `server`.
+pub(super) open spec fn pair_of(client: Seq<u8>, server: Seq<u8>) -> SpecKeyPair {
+    SpecKeyPair { rx: crate::keys::rfc_packet_keys(client), tx: crate::keys::rfc_packet_keys(server) }
+}
+
+/// `v` is `v0` with the keys of level `l`'s secrets in their slot, and at 1-RTT the key phase that starts from them, unless one is
+/// held.
+pub(super) open spec fn placed(v0: SpecQuicServer, v: SpecQuicServer, l: Level, client: Seq<u8>, server: Seq<u8>) -> bool {
+    let k = pair_of(client, server);
+    &&& v.keys.len() == 3
+    &&& v.keys[0] == v0.keys[0]
+    &&& v.keys[1] == if l is Handshake { Some(k) } else { v0.keys[1] }
+    &&& if l is OneRtt && v0.kp is None {
+        &&& v.keys[2] == Some(k)
+        &&& v.sec == Some(sec_next((client, server)))
+        &&& v.kp == Some(kp_at_install(k, sec_next((client, server))))
+    } else {
+        v.keys[2] == v0.keys[2] && v.kp == v0.kp && v.sec == v0.sec
+    }
+}
+
+/// The keys held stay the log's as `Installed` joins it.
+#[verifier::spinoff_prover]
+proof fn lemma_installed_held(v0: SpecQuicServer, v: SpecQuicServer, l: Level, client: Seq<u8>, server: Seq<u8>)
+    requires
+        !installed(v0.log, l),
+        !(l is Initial),
+        v0.v_conn_spec().v_phase_spec() is Open,
+        secrets_of_flight(v0.tls.cfg, v0.tls.tp, l, client, server),
+        v.log == v0.log.push(TlsCall::Installed { level: l, client, server }),
+        v.tls == v0.tls,
+        v.h3s == v0.h3s,
+        placed(v0, v, l, client, server),
+        kp_held(v0),
+        l is OneRtt ==> v0.kp is None,
+    ensures
+        kp_held(v),
+        l is OneRtt ==> one_rtt_from(v.log, v.keys[2]->Some_0, v.sec->Some_0),
+{
+    hide(crate::keys::rfc_packet_keys);
+    let e = TlsCall::Installed { level: l, client, server };
+    assert(entry_keys(e) == pair_of(client, server));
+    lemma_install(v0.log, v0.keys, l, client, server, v.keys, v0.tls.cfg, v0.tls.tp);
+    lemma_ext_push(v0.log, e);
+    if l is OneRtt {
+        crate::api_spec::qs_gen::lemma_gen_install(v.log, v.keys[2]->Some_0, v.sec->Some_0);
+        assert(hp_same(pair_of(client, server), keys_of_sec(v.sec->Some_0, pair_of(client, server)))) by {
+            reveal(keys_of_sec);
+        }
+    } else if v0.kp is Some {
+        crate::api_spec::qs_gen::lemma_gen_ext(v0.log, v.log, v0.kp, v0.sec);
+    }
+}
+
+/// `Installed` joins the log with its keys placed: a step of the key phase.
+#[verifier::spinoff_prover]
+proof fn lemma_installed_step(v0: SpecQuicServer, v: SpecQuicServer, l: Level, client: Seq<u8>, server: Seq<u8>)
+    requires
+        !installed(v0.log, l),
+        !(l is Initial),
+        v0.v_conn_spec().v_phase_spec() is Open,
+        secrets_of_flight(v0.tls.cfg, v0.tls.tp, l, client, server),
+        v.log == v0.log.push(TlsCall::Installed { level: l, client, server }),
+        v.tls == v0.tls,
+        v.h3s == v0.h3s,
+        v.failed_lh == v0.failed_lh,
+        placed(v0, v, l, client, server),
+    ensures
+        kp_step(v0, v),
+{
+    hide(crate::keys::rfc_packet_keys);
+    hide(kp_held);
+    hide(link_ok);
+    if kp_ok(v0) {
+        let e = TlsCall::Installed { level: l, client, server };
+        // No key phase before the install (`kp_ok`).
+        if l is OneRtt {
+            lemma_no_phase(v0);
+        }
+        lemma_installed_held(v0, v, l, client, server);
+        lemma_frames_refl(v0.h3s.conn);
+        lemma_no_rx_push(v0.log, e);
+        lemma_ext_push(v0.log, e);
+        lemma_link_tls(v0, v, e);
+    }
 }
 
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
@@ -404,6 +492,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             !(l is OneRtt) ==> final(self).view().keys[2] == old(self).view().keys[2],
             old(b).n() - final(b).n() <= k_h3s() + 2 * x_packet_keys() + x_kp_keys(),
     {
+        hide(crate::keys::rfc_packet_keys);
         let ghost v0 = self.view();
         proof {
             self.s.lemma_wf();
@@ -416,60 +505,110 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_new_data_push(v0.log, v0.tls, v0.tls, TlsCall::Installed { level: l, client: client@, server: server@ });
             reveal(fresh_ok);
         }
-        match l {
-            Level::Initial => self.keys[0] = Some(kp),
-            Level::Handshake => {
-                self.to_handshake(Tracked(b));
-                self.keys[1] = Some(kp);
-            },
-            // The key phase is installed with the 1-RTT keys, which stay the installed pair (RFC 9001 §6).
-            Level::OneRtt => if self.kp.is_none() {
-                let (mut sn, mut next) = derive_next(client, server, &kp, Tracked(b));
-                self.keys[2] = Some(kp);
-                self.sec = Some(sn);
-                self.kp = Some(<KeyPhase as KeyPhaseApi>::new(kp, next));
-                proof {
-                    assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
-                }
-                wipe32(&mut sn.0);
-                wipe32(&mut sn.1);
-                next.wipe();
-                assert(sn.0@ == zeroed(32) && sn.1@ == zeroed(32) && next@.rx.key == zeroed(16));
-            },
-        }
+        self.place_keys(l, &kp, client, server, Tracked(b));
         // the slots hold the keys now
         kp.wipe();
         assert(kp@.rx.key == zeroed(16) && kp@.tx.key == zeroed(16));
         proof {
-            assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
-            assert(v0.keys[2] == old(self).keys@[2].deep_view());
-            assert(self.keys.deep_view()[1] == self.keys@[1].deep_view());
-            assert(v0.keys[1] == old(self).keys@[1].deep_view());
-            let v = self.view();
+            lemma_installed_step(v0, self.view(), l, client@, server@);
             let e = TlsCall::Installed { level: l, client: client@, server: server@ };
-            lemma_log_installed(v0.log, l, client@, server@);
-            reveal(fresh_ok);
             let kg = v0.keys.update(if l is OneRtt { 2 } else { 1 }, Some(entry_keys(e)));
             lemma_install(v0.log, v0.keys, l, client@, server@, kg, v0.tls.cfg, v0.tls.tp);
-            // No key phase before the install (`kp_ok`).
-            if l is OneRtt {
-                lemma_no_phase(v0);
-            }
-            lemma_frames_refl(v0.h3s.conn);
-            lemma_no_rx_push(v0.log, e);
-            if kp_ok(v0) {
-                lemma_link_tls(v0, v, e);
-                lemma_held_forget(v.log, kg, v.keys, v0.tls.cfg, v0.tls.tp);
-                if l is OneRtt && v0.kp is None {
-                    assert(v.kp == Some(kp_at_install(v.keys[2]->Some_0, v.sec->Some_0)));
-                    crate::api_spec::qs_gen::lemma_gen_install(v.log, v.keys[2]->Some_0, v.sec->Some_0);
-                } else if v0.kp is Some {
-                    crate::api_spec::qs_gen::lemma_gen_ext(v0.log, v.log, v0.kp, v0.sec);
-                }
-                assert(v.failed_lh == v0.failed_lh);
-                assert(v.h3s == v0.h3s);
-                assert(kp_ok(v));
-            }
+        }
+    }
+
+    /// Level `l`'s keys into their slot.
+    #[verifier::spinoff_prover]
+    fn place_keys(&mut self, l: Level, kp: &KeyPair, client: &[u8; 32], server: &[u8; 32], Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).s.wf(),
+            qsg_batch_ok(old(self).view()),
+            !(l is Initial),
+            kp@ == pair_of(client@, server@),
+            l is Handshake && old(self).view().level is Initial ==> old(self).view().h3s.conn.v_crypto_end_spec(
+                PacketKind::Initial,
+            ) <= old(self).view().h3s.conn.v_crypto_base_spec(PacketKind::Initial)
+                && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= old(self).view().fed_i,
+            old(b).n() >= k_h3s() + x_kp_keys(),
+        ensures
+            final(self).s == old(self).s,
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
+            final(self).view() == (SpecQuicServer {
+                keys: final(self).view().keys, kp: final(self).view().kp, sec: final(self).view().sec,
+                level: final(self).view().level,
+                init_end: final(self).view().init_end,
+                init_rx: final(self).view().init_rx,
+                ..old(self).view()
+            }),
+            qsg_batch_ok(final(self).view()),
+            placed(old(self).view(), final(self).view(), l, client@, server@),
+            final(self).view().level == if l is Handshake { l } else { old(self).view().level },
+            old(b).n() - final(b).n() <= k_h3s() + x_kp_keys(),
+    {
+        hide(crate::keys::rfc_packet_keys);
+        let ghost v0 = self.view();
+        match l {
+            Level::Initial => {},
+            Level::Handshake => {
+                self.to_handshake(Tracked(b));
+                self.keys[1] = Some(*kp);
+            },
+            // The key phase is installed with the 1-RTT keys, which stay the installed pair (RFC 9001 §6).
+            Level::OneRtt => self.install_1rtt(kp, client, server, Tracked(b)),
+        }
+        proof {
+            assert(v0.keys[0] == old(self).keys@[0].deep_view());
+            assert(v0.keys[1] == old(self).keys@[1].deep_view());
+            assert(v0.keys[2] == old(self).keys@[2].deep_view());
+            assert(self.view().keys[0] == self.keys@[0].deep_view());
+            assert(self.view().keys[1] == self.keys@[1].deep_view());
+            assert(self.view().keys[2] == self.keys@[2].deep_view());
+        }
+    }
+
+    /// The 1-RTT keys `kp` of TLS's secrets, with the key phase and the secrets of its first update, unless a key phase is held.
+    #[verifier::spinoff_prover]
+    fn install_1rtt(&mut self, kp: &KeyPair, client: &[u8; 32], server: &[u8; 32], Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(b).n() >= x_kp_keys(),
+        ensures
+            final(self).s == old(self).s,
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
+            final(self).view() == (SpecQuicServer {
+                keys: final(self).view().keys,
+                kp: final(self).view().kp,
+                sec: final(self).view().sec,
+                ..old(self).view()
+            }),
+            old(self).view().kp is Some ==> final(self).view() == old(self).view(),
+            old(self).view().kp is None ==> {
+                let v = final(self).view();
+                &&& v.keys =~= old(self).view().keys.update(2, Some(kp@))
+                &&& v.sec == Some(sec_next((client@, server@)))
+                &&& v.kp == Some(kp_at_install(kp@, sec_next((client@, server@))))
+            },
+            old(b).n() - final(b).n() <= x_kp_keys(),
+    {
+        if self.kp.is_some() {
+            return;
+        }
+        let ghost v0 = self.view();
+        let (mut sn, mut next) = derive_next(client, server, kp, Tracked(b));
+        self.keys[2] = Some(*kp);
+        self.sec = Some(sn);
+        self.kp = Some(<KeyPhase as KeyPhaseApi>::new(*kp, next));
+        wipe32(&mut sn.0);
+        wipe32(&mut sn.1);
+        next.wipe();
+        proof {
+            assert(sn.0@ == zeroed(32) && sn.1@ == zeroed(32) && next@.rx.key == zeroed(16));
+            let v = self.view();
+            assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
+            assert(v.keys =~= v0.keys.update(2, Some(kp@)));
         }
     }
 

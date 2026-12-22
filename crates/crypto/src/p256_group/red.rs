@@ -1371,6 +1371,7 @@ pub(crate) open spec fn hinv(c: Seq<int>, ys: Seq<int>, s: u8) -> int {
 }
 
 /// sum_sig chi(sig, s) chi(sig, t) == 8 [s == t].
+#[verifier::spinoff_prover]
 proof fn lemma_hinv(c: Seq<int>, ys: Seq<int>, s: u8)
     requires
         s < 8,

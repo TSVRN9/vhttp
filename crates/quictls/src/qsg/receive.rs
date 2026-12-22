@@ -17,7 +17,9 @@ use super::kp::*;
 #[cfg(verus_keep_ghost)]
 use byteq::wipe::zeroed;
 #[cfg(verus_keep_ghost)]
-use quic::conn::{conn_cids_by, lemma_cids_by_trans};
+use quic::aead::SpecKeyPair;
+#[cfg(verus_keep_ghost)]
+use quic::conn::{conn_cids_by, conn_rec_kept, lemma_cids_by_trans};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_view::qs_rand_cids;
 
@@ -339,7 +341,6 @@ pub proof fn lemma_rx_post(
         rx_post(v0, v, d, path, now, r, s1, s2, s2b),
 {
     hide(qsg_core_ok);
-    hide(quic::api::conn::conn_inv);
     reveal(rx_post);
     reveal(rx_step_post);
     reveal(refeed_maybe);
