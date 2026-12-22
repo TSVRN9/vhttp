@@ -6,7 +6,11 @@
 use vstd::prelude::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_acts::*;
 use crate::api_spec::qs_held::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_link::*;
 use crate::api_spec::qs_kp::*;
 #[allow(unused_imports)]
 use quic::api_spec::p4d::*;
@@ -444,7 +448,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 lemma_no_phase(v0);
             }
             lemma_frames_refl(v0.h3s.conn);
+            lemma_no_rx_push(v0.log, e);
             if kp_ok(v0) {
+                lemma_link_tls(v0, v, e);
                 lemma_held_forget(v.log, kg, v.keys, v0.tls.cfg, v0.tls.tp);
                 if l is OneRtt && v0.kp is None {
                     assert(v.kp == Some(kp_at_install(v.keys[2]->Some_0, v.sec->Some_0)));

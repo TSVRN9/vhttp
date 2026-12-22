@@ -28,7 +28,7 @@ use quic::conn::space_idx;
 use quic::datagram::SpecPlain;
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
-use quic::reassembly::rfc_received;
+use quic::reassembly::{rfc_carries, rfc_received};
 use tls::flight::Level;
 use tls::server::*;
 
@@ -48,6 +48,72 @@ pub open spec fn link_ok(v: SpecQuicServer) -> bool {
     &&& acts_ok(v.tls.cfg, v.tls.tp, v.log)
     &&& v.keys[0] matches Some(k) ==> k == rfc_initial_keys(odcid_of(v.log))
     &&& taken_same(v.h3s.conn, v.log)
+}
+
+/// Nothing arrived, and the connection did not reopen: the log is still the connection's.
+pub proof fn lemma_taken_kept(c: SpecConn, o: SpecConn, log: Seq<TlsCall>)
+    requires
+        taken_same(o, log),
+        c.v_frames_same(o),
+        c.v_pns_same(o),
+        c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+    ensures
+        taken_same(c, log),
+{
+    reveal(taken_same);
+    unfold::lemma_unfold_v_pns_same(c, o);
+    unfold::lemma_unfold_v_frames_same(c, o);
+    unfold::lemma_unfold_v_phase_spec(c);
+    if c.v_phase_spec() is Open {
+        assert forall|k: PacketKind| #[trigger] c.v_crypto_frames(k) == o.v_crypto_frames(k) by {
+            unfold::lemma_unfold_v_crypto_frames(c, k);
+            unfold::lemma_unfold_v_crypto_frames(o, k);
+            unfold::lemma_unfold_v_crx_spec(c, k);
+            unfold::lemma_unfold_v_crx_spec(o, k);
+        }
+        assert forall|k: PacketKind| (#[trigger] c.v_recv(k)).received_pns() == o.v_recv(k).received_pns() by {
+            unfold::lemma_unfold_v_recv(c, k);
+            unfold::lemma_unfold_v_recv(o, k);
+        }
+    }
+}
+
+/// An entry of TLS's takes no packet.
+pub proof fn lemma_link_tls(o: SpecQuicServer, n: SpecQuicServer, e: TlsCall)
+    requires
+        link_ok(o),
+        is_tls(e),
+        may_follow(o.tls.cfg, o.tls.tp, o.log, e),
+        n.log == o.log.push(e),
+        n.tls.cfg == o.tls.cfg,
+        n.tls.tp == o.tls.tp,
+        n.h3s.conn == o.h3s.conn,
+        n.keys[0] == o.keys[0] || n.keys[0] is None,
+    ensures
+        link_ok(n),
+{
+    hide(may_follow);
+    lemma_acts_push(o.tls.cfg, o.tls.tp, o.log, e);
+    lemma_got_push(o.log, e);
+    reveal(taken_same);
+}
+
+/// The bytes read at `l` for TLS are the next of the client's, as the packets taken carried them.
+pub proof fn lemma_fed_next(v: SpecQuicServer, l: Level, data: Seq<u8>, m: int)
+    requires
+        link_ok(v),
+        v.h3s.conn.v_phase_spec() is Open,
+        told_upto(v, l, data, m),
+        !(l is OneRtt),
+    ensures
+        next_ok(v.log, l, data),
+{
+    reveal(taken_same);
+    reveal(arrived_ok);
+    reveal(next_ok);
+    let k = level_kind(l);
+    assert(rfc_received(v.h3s.conn.v_crypto_frames(k)) == rfc_received(got_crypto(v.log, k)));
+    assert(rfc_carries(v.h3s.conn.v_crypto_frames(k), read_of(v.log, l) + data));
 }
 
 /// The keys `ks` the pipeline opens with are those held; the 1-RTT ones only once the handshake completed.

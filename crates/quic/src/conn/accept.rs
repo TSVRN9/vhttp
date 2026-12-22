@@ -68,6 +68,8 @@ impl Connection {
             r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.sent(k)).next_pn_spec() == 0,
             r matches Some(c) ==> forall|k: PacketKind| #[trigger] c.crypto_written_spec(k) == Seq::<u8>::empty(),
             r matches Some(c) ==> forall|k: PacketKind| #[trigger] c.crypto_frames(k) == Seq::<(nat, Seq<u8>)>::empty(),
+            r matches Some(c) ==> c.phase_spec() is Open,
+            r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.recv(k)).received_pns() == Set::<u64>::empty() && c.recv(k).largest_spec() is None,
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_amp); reveal(parts::wf_pn); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(parts::wf_epoch); }
         if datagram_len < MIN_INITIAL_DATAGRAM || !is_local_tp_ok(local_tp) {

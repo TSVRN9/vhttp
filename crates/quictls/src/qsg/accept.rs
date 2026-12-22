@@ -6,7 +6,10 @@ use vstd::prelude::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::qs_held::*;
+use crate::api_spec::qs_acts::*;
 use crate::api_spec::qs_kp::*;
+use crate::api_spec::qs_taken::*;
+use super::logrx::*;
 #[allow(unused_imports)]
 use quic::api::p4d::{H3sKpApi};
 #[cfg(verus_keep_ghost)]
@@ -318,20 +321,21 @@ pub open spec fn conn_fresh(c: SpecConn, n: nat) -> bool {
 
 /// `first_step` from `fresh_server`'s and `tls_step`'s ensures, and what `settle` may cost after it.
 proof fn lemma_first_step(c: SpecConn, k: Seq<Option<SpecKeyPair>>, failed: nat, s1: SpecQuicServer, s2: SpecQuicServer,
-    now: u64, r: SpecRand, n: nat)
+    now: u64, r: SpecRand, d: Seq<u8>)
     requires
-        conn_fresh(c, n),
+        conn_fresh(c, d.len()),
+        born_logged(s1, d),
         accept_fresh(s1, c),
         s1.keys == k && k.len() == 3,
         s1.kp is None && s1.sec is None && s1.failed_lh == failed,
-        qs_ensures_tls_step(s1, s2, now, r, n),
+        qs_ensures_tls_step(s1, s2, now, r, d.len()),
         s2.stash == s1.stash,
         kp_pre(s1),
         kp_step(s1, s2),
     ensures
-        first_step(c, k, failed, s1, s2, now, r, n),
+        first_step(c, k, failed, s1, s2, now, r, d),
         kp_pre(s2),
-        qs_events(s2) <= n,
+        qs_events(s2) <= d.len(),
 {
     reveal(conn_fresh);
     reveal(first_step);
@@ -369,14 +373,81 @@ proof fn lemma_conn_fresh(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp:
     reveal(conn_from);
 }
 
+/// What `accept` was given.
+pub ghost struct Accepting {
+    pub d: Seq<u8>,
+    pub path: PathId,
+    pub now: u64,
+    pub rand: Seq<u8>,
+    pub tp: TransportParams,
+}
+
+/// The glue around the accepted connection, `s0` but for its log, and that log.
+#[verifier::spinoff_prover]
+proof fn lemma_fresh_server(s0: SpecQuicServer, c: SpecConn, n: nat, failed: nat, x: Accepting) -> (log: Seq<TlsCall>)
+    requires
+        s0.h3s.conn == c,
+        s0.level is Initial && s0.init_end == 0 && s0.fed_i == 0 && s0.fed_h == 0,
+        s0.stash is None && s0.kp is None && s0.sec is None,
+        s0.log == Seq::<TlsCall>::empty(),
+        s0.keys.len() == 3 && s0.keys[1] is None && s0.keys[2] is None,
+        s0.tls.hs == tls::whole::hs_start(),
+        conn_fresh(c, n),
+        conn_from(x.d, x.path, x.now, x.rand, x.tp, s0.keys, c, failed),
+        conn_inv(c),
+        n <= MAX_UDP_PAYLOAD,
+        failed <= n,
+        s0.failed_lh == failed,
+        x.d.len() <= MAX_UDP_PAYLOAD,
+    ensures
+        ({
+            let q = SpecQuicServer { log, ..s0 };
+            &&& accept_fresh(q, c)
+            &&& qsg_core_ok(q)
+            &&& kp_pre(q)
+            &&& born_logged(q, x.d)
+        }),
+        held_ok_plus(c, n),
+        v_loads_ok(c),
+{
+    reveal(conn_fresh);
+    lemma_fresh_core(s0);
+    lemma_held_start(s0.keys, s0.tls.cfg, s0.tls.tp);
+    reveal(conn_from);
+    let log = lemma_accept_log(s0, x.d, x.path, x.now, x.rand, x.tp);
+    let e = TlsCall::Born { odcid: crate::cids::initial_od(x.d)->Some_0 };
+    let m = SpecQuicServer { log: seq![e], ..s0 };
+    let q = SpecQuicServer { log, ..s0 };
+    assert(s0.log.push(e) =~= m.log);
+    assert(kp_held(s0)) by {
+        reveal(crate::api_spec::qs_gen::gen_ok);
+    }
+    lemma_quiet_one(s0, m, e);
+    assert(rx_ext(m.log, log, x.d)) by {
+        reveal(born_logged);
+    }
+    lemma_quiet(m, q, x.d);
+    assert forall|i: int| 0 <= i < log.len() implies !is_tls(#[trigger] log[i]) by {
+        reveal(rx_ext);
+        reveal(crate::api_spec::qs_held::log_ext);
+        if i >= 1 {
+            assert(rx_from(log[i], x.d));
+        } else {
+            assert(log[0] == m.log[0]);
+        }
+    }
+    log
+}
+
 /// The glue before TLS's first step, `s1`, and after it, `s2`.
 #[verifier::opaque]
 pub open spec fn first_step(c: SpecConn, k: Seq<Option<SpecKeyPair>>, failed: nat, s1: SpecQuicServer, s2: SpecQuicServer,
-    now: u64, r: SpecRand, n: nat) -> bool {
+    now: u64, r: SpecRand, d: Seq<u8>) -> bool {
     &&& accept_fresh(s1, c)
     &&& s1.keys == k
     &&& s1.kp is None && s1.sec is None && s1.failed_lh == failed
-    &&& qs_ensures_tls_step(s1, s2, now, r, n)
+    &&& born_logged(s1, d)
+    &&& qs_ensures_tls_step(s1, s2, now, r, d.len())
     &&& s2.stash == s1.stash
     &&& kp_ok(s1)
     &&& kp_step(s1, s2)
@@ -387,7 +458,7 @@ proof fn lemma_started(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: Tran
     ev: Seq<AppEvent>, k: Seq<Option<SpecKeyPair>>, c: SpecConn, failed: nat, s1: SpecQuicServer, s2: SpecQuicServer)
     requires
         conn_from(d, path, now, r.conn, tp, k, c, failed),
-        first_step(c, k, failed, s1, s2, now, r, d.len()),
+        first_step(c, k, failed, s1, s2, now, r, d),
         qs_ensures_settle(s2, q, Seq::empty(), ev),
         kp_ok(s2),
         kp_step(s2, q),
@@ -538,8 +609,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     }
 
     /// The glue around the accepted connection `s`: TLS started on its parameters, nothing fed.
+    #[verifier::spinoff_prover]
     fn fresh_server(cfg: &'a ServerConfig, s: S, keys: [Option<KeyPair>; 3], failed: u64, Ghost(n): Ghost<nat>,
-        Ghost(c): Ghost<SpecConn>, Tracked(b): Tracked<&mut Budget>) -> (q: Self)
+        Ghost(c): Ghost<SpecConn>, Ghost(x): Ghost<Accepting>, Tracked(b): Tracked<&mut Budget>) -> (q: Self)
         requires
             cfg.wf(),
             s.wf(),
@@ -548,6 +620,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             n <= MAX_UDP_PAYLOAD,
             failed <= n,
             conn_fresh(c, n),
+            conn_from(x.d, x.path, x.now, x.rand, x.tp, keys.deep_view(), c, failed as nat),
+            x.d.len() <= MAX_UDP_PAYLOAD,
             old(b).n() >= x_fresh(),
         ensures
             q.s.wf(),
@@ -560,14 +634,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             q.view().kp is None && q.view().sec is None && q.view().failed_lh == failed,
             qsg_core_ok(q.view()),
             kp_pre(q.view()),
+            born_logged(q.view(), x.d),
             conn_inv(c),
             held_ok_plus(c, n),
             v_loads_ok(c),
             old(b).n() - final(b).n() <= x_fresh(),
     {
-        proof {
-            reveal(conn_fresh);
-        }
         proof {
             s.lemma_wf();
             lemma_cost_floor(s.mem_len(), 0, 0);
@@ -581,7 +653,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_tls_new_mono(tpb@.len() as nat, MAX_SERVER_TP_LEN as nat);
         }
         let tls = tls_tp::TlsTp::new(T::new(cfg, tpb.into_vec(), Tracked(b)));
-        let q = QuicServerG {
+        let mut q = QuicServerG {
             s,
             tls,
             keys,
@@ -597,22 +669,15 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             failed_lh: failed,
             _p: PhantomData,
         };
-        let ghost s1 = q.view();
-        proof {
-            lemma_fresh_core(s1);
-            assert(accept_fresh(s1, c));
-            assert(s1.keys.len() == 3);
-            assert(held_ok_plus(c, n));
-            assert(v_loads_ok(c));
-            lemma_held_start(s1.keys, s1.tls.cfg, s1.tls.tp);
-            assert(kp_pre(s1));
-        }
+        let ghost s0 = q.view();
+        let ghost log = lemma_fresh_server(s0, c, n, failed as nat, x);
+        q.log = Ghost(log);
         q
     }
 
     /// The glue around `s`, past TLS's first step.
     fn first_tls(cfg: &'a ServerConfig, s: S, keys: [Option<KeyPair>; 3], failed: u64, d: &[u8], now: u64, r: &Rand,
-        Tracked(b): Tracked<&mut Budget>) -> (res: (Self, Ghost<SpecQuicServer>))
+        Ghost(x): Ghost<Accepting>, Tracked(b): Tracked<&mut Budget>) -> (res: (Self, Ghost<SpecQuicServer>))
         requires
             cfg.wf(),
             s.wf(),
@@ -620,6 +685,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             d@.len() <= MAX_UDP_PAYLOAD,
             failed <= d@.len(),
             conn_fresh(s.view().conn, d@.len()),
+            x.d == d@,
+            conn_from(x.d, x.path, x.now, x.rand, x.tp, keys.deep_view(), s.view().conn, failed as nat),
             old(b).n() >= x_fresh() + x_tls_step(d@.len() as nat),
         ensures
             res.0.s.wf(),
@@ -633,16 +700,16 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             res.0.view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(res.0.view().h3s.conn),
             v_loads_ok(res.0.view().h3s.conn),
             qs_events(res.0.view()) <= d@.len(),
-            first_step(s.view().conn, keys.deep_view(), failed as nat, res.1@, res.0.view(), now, qs_rand(*r), d@.len()),
+            first_step(s.view().conn, keys.deep_view(), failed as nat, res.1@, res.0.view(), now, qs_rand(*r), d@),
             old(b).n() - final(b).n() <= x_fresh() + x_tls_step(d@.len() as nat),
     {
         let ghost c = s.view().conn;
         let ghost k = keys.deep_view();
-        let mut q = Self::fresh_server(cfg, s, keys, failed, Ghost(d@.len() as nat), Ghost(c), Tracked(b));
+        let mut q = Self::fresh_server(cfg, s, keys, failed, Ghost(d@.len() as nat), Ghost(c), Ghost(x), Tracked(b));
         let ghost s1 = q.view();
         q.tls_step(now, r, d.len(), Tracked(b));
         proof {
-            lemma_first_step(c, k, failed as nat, s1, q.view(), now, qs_rand(*r), d@.len());
+            lemma_first_step(c, k, failed as nat, s1, q.view(), now, qs_rand(*r), d@);
         }
         (q, Ghost(s1))
     }
@@ -679,7 +746,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         let ghost c = s.view().conn;
         let ghost k = keys.deep_view();
-        let (mut q, s1) = Self::first_tls(cfg, s, keys, failed, d, now, r, Tracked(b));
+        let (mut q, s1) = Self::first_tls(cfg, s, keys, failed, d, now, r,
+            Ghost(Accepting { d: d@, path, now, rand: r.conn@, tp }), Tracked(b));
         let ghost s2 = q.view();
         proof {
             lemma_settle_mono(qs_events(s2), d@.len() as nat);

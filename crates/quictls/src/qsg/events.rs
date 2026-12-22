@@ -298,7 +298,13 @@ pub proof fn lemma_frames_same_trans(c: SpecConn, b: SpecConn, a: SpecConn)
         b.v_frames_same(a),
     ensures
         c.v_frames_same(a),
+        (c.v_phase_spec() is Open ==> b.v_phase_spec() is Open) && c.v_pns_same(b) && b.v_pns_same(a) ==> c.v_pns_same(a),
 {
+    lemma_unfold_v_pns_same(c, b);
+    lemma_unfold_v_pns_same(b, a);
+    lemma_unfold_v_pns_same(c, a);
+    lemma_unfold_v_phase_spec(c);
+    lemma_unfold_v_phase_spec(b);
     lemma_unfold_v_frames_same(c, b);
     lemma_unfold_v_frames_same(b, a);
     lemma_unfold_v_frames_same(c, a);
@@ -410,6 +416,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             let c0 = v0.h3s.conn;
             self.s.lemma_wf();
             lemma_sent_elim(c, c0);
+            super::kp::lemma_kp_same(v0, self.view());
+            super::kp::lemma_kp_step_trans(s, v0, self.view());
             lemma_fed_kept_trans(c, c0, s.h3s.conn);
             lemma_hs_known_ids(c, c0);
             lemma_sent_send(c, c0, s.h3s.conn, dv, i, l, data@);
@@ -525,6 +533,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             let c = self.view().h3s.conn;
             self.s.lemma_wf();
             lemma_base_elim(c, c0);
+            super::kp::lemma_kp_same(v0, self.view());
+            super::kp::lemma_kp_step_trans(s, v0, self.view());
             lemma_fed_kept_trans(c, c0, s.h3s.conn);
             lemma_batch_installs(s.log, v0.log, self.view().log, dv, i);
             lemma_done_before(dv, i);
@@ -593,6 +603,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             let c = self.view().h3s.conn;
             self.s.lemma_wf();
             lemma_kept_elim(c, c0);
+            super::kp::lemma_kp_same(v0, self.view());
+            super::kp::lemma_kp_step_trans(s, v0, self.view());
             assert(answers(v0.log)[answers(v0.log).len() - dv.len() + i] == dv[i]);
             lemma_upto_kept(v0, self.view(), answers(v0.log).len() - dv.len() + i);
             lemma_told_other(self.view(), answers(v0.log).len() - dv.len() + i);

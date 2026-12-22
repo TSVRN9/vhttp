@@ -29,10 +29,12 @@ use quic::api_spec::opened::*;
 use quic::api_spec::p4d::*;
 use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::pipe_step::{largest3, pipe_mid};
+use quic::api_spec::pipe_step::{largest3, largest_ok, pipe_mid};
+use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
 use quic::conn::{carries_also, lemma_received_cat, packet_refused, taken_crypto, took_pn};
 use quic::datagram::{PathId, SpecPlain};
+use quic::tp::TransportParams;
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use quic::pipeline::rx_keys;
@@ -42,37 +44,10 @@ use tls::flight::Level;
 
 verus! {
 
-/// `b` is `a` and then packets of `d`, taken or refused.
-#[verifier::opaque]
-pub open spec fn rx_ext(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>) -> bool {
-    &&& log_ext(a, b)
-    &&& forall|i: int| a.len() <= i < b.len() ==> rx_from(#[trigger] b[i], d)
-}
-
-/// Entry `e` is a packet of `d`, taken or refused.
-pub open spec fn rx_from(e: TlsCall, d: Seq<u8>) -> bool {
-    ||| got_from(e, d)
-    ||| e matches TlsCall::Bad { d: x, .. } && x == d
-}
-
-/// Entry `e` is why a connection that had sent `sent` closed with `code`: a packet's frames, or the packet itself.
-pub open spec fn closes_for(sent: Seq<quic::datagram::SpecOutDatagram>, e: TlsCall, code: u64) -> bool {
-    ||| e matches TlsCall::Got { p, .. } && packet_refused(sent, p, code)
-    ||| e matches TlsCall::Bad { code: x, .. } && x == code
-}
-
-/// The log over the datagram `d`, from `o` to `n`: entries of `d` only, and if the datagram closed the connection, the reason.
-#[verifier::opaque]
-pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> bool {
-    &&& rx_ext(o.log, n.log, d)
-    &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app
-        && reason_in(o.h3s.conn.v_out_log(), o.log, n.log, c))
-}
-
 /// One entry of a packet keeps what the glue knows.
-proof fn lemma_quiet_one(o: SpecQuicServer, n: SpecQuicServer, e: TlsCall)
+pub proof fn lemma_quiet_one(o: SpecQuicServer, n: SpecQuicServer, e: TlsCall)
     requires
-        e is Got || e is Bad,
+        e is Got || e is Bad || e is Born,
         n == (SpecQuicServer { log: o.log.push(e), ..o }),
     ensures
         qsg_core_ok(o) ==> qsg_core_ok(n),
@@ -226,11 +201,6 @@ proof fn lemma_taken_step(c0: SpecConn, c1: SpecConn, a: Seq<TlsCall>, b: Seq<Tl
     }
 }
 
-/// `sent` and the log's new entries give the reason a connection closed.
-pub open spec fn reason_in(sent: Seq<quic::datagram::SpecOutDatagram>, a: Seq<TlsCall>, b: Seq<TlsCall>, code: u64) -> bool {
-    exists|i: int| a.len() <= i < b.len() && closes_for(sent, #[trigger] b[i], code)
-}
-
 /// A packet marked is an entry of the run.
 proof fn lemma_run_has(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, d: Seq<u8>, ps: Seq<SpecPlain>, took: Seq<bool>, i: int)
     requires
@@ -348,6 +318,291 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
     } else {
         g
     }
+}
+
+/// The state the pipeline opens a datagram in, open: `lemma_takes`' premises.
+proof fn lemma_rx_ready(v: SpecQuicServer)
+    requires
+        kp_ok(v),
+        qsg_core_ok(v),
+        conn_inv(v.h3s.conn),
+        v.h3s.conn.v_phase_spec() is Open,
+        v.keys.len() == 3,
+    ensures
+        rx_ready(v),
+{
+    reveal(rx_ready);
+    reveal(qsg_done_ok);
+}
+
+/// `on_datagram` on packets the walk opened under `ks`: the log of the connection `c1` it leaves.
+#[verifier::spinoff_prover]
+proof fn lemma_dgram_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
+    c1: SpecConn, path: PathId, len: usize, now: u64, rand: Seq<u8>) -> (b: Seq<TlsCall>)
+    requires
+        kp_ok(v),
+        qsg_core_ok(v),
+        conn_inv(v.h3s.conn),
+        v.keys.len() == 3,
+        keys_from(v, ks),
+        walk_ok(d, ks, v.kp, largest3(v.h3s.conn), ps, e),
+        conn_step_on_datagram(v.h3s.conn, c1, path, len, ps, e, now, rand),
+    ensures
+        logs(v, c1, b, d),
+{
+    hide(conn_step_on_datagram);
+    hide(qsg_core_ok);
+    hide(kp_held);
+    if v.h3s.conn.v_phase_spec() is Open {
+        lemma_rx_ready(v);
+        let b = lemma_rx_log(v, ks, d, ps, e, c1, path, len, now, rand);
+        reveal(logs);
+        b
+    } else {
+        assert(!(c1.v_phase_spec() is Open)) by {
+            reveal(conn_step_on_datagram);
+            let g = quic::crypto_count::plains_crypto(ps);
+            lemma_unfold_v_crypto_kept_g(c1, v.h3s.conn, g);
+            lemma_kept_told(c1, v.h3s.conn, None, g);
+        }
+        lemma_logs_none(v, c1, d);
+        v.log
+    }
+}
+
+/// `b` is the log of `v` after the datagram `d` left its connection at `c`.
+#[verifier::opaque]
+pub open spec fn logs(v: SpecQuicServer, c: SpecConn, b: Seq<TlsCall>, d: Seq<u8>) -> bool {
+    &&& acts_ok(v.tls.cfg, v.tls.tp, b)
+    &&& odcid_of(b) == odcid_of(v.log)
+    &&& rx_ext(v.log, b, d)
+    &&& taken_same(c, b)
+    &&& v.h3s.conn.v_phase_spec() is Open && c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app
+        && reason_in(v.h3s.conn.v_out_log(), v.log, b, x))
+}
+
+/// Nothing processed.
+proof fn lemma_logs_none(v: SpecQuicServer, c: SpecConn, d: Seq<u8>)
+    requires
+        link_ok(v),
+        c == v.h3s.conn || !(c.v_phase_spec() is Open),
+        c == v.h3s.conn || !(v.h3s.conn.v_phase_spec() is Open),
+    ensures
+        logs(v, c, v.log, d),
+{
+    reveal(logs);
+    reveal(taken_same);
+    lemma_gots_refl(v.log, d);
+    lemma_gots_rx(v.log, v.log, d);
+}
+
+/// The reset tail processes nothing.
+proof fn lemma_logs_reset(v: SpecQuicServer, c1: SpecConn, c2: SpecConn, b: Seq<TlsCall>, d: Seq<u8>, t: Seq<u8>, now: u64)
+    requires
+        logs(v, c1, b, d),
+        conn_step_on_reset_candidate(c1, c2, t, now),
+    ensures
+        logs(v, c2, b, d),
+{
+    reveal(logs);
+    lemma_kept_elim(c2, c1);
+    lemma_taken_kept(c2, c1, b);
+}
+
+/// `keys_from` of what `receive` opens with, and `refeed`.
+proof fn lemma_keys_from(v: SpecQuicServer)
+    requires
+        v.keys.len() == 3,
+    ensures
+        keys_from(v, rx_keys(v.keys, v.h3s.conn.v_live(PacketKind::OneRtt))),
+        keys_from(v, rx_keys(seq![None, None, v.keys[2]], v.h3s.conn.v_live(PacketKind::OneRtt))),
+{
+}
+
+/// The log after `receive`'s pipeline.
+#[verifier::spinoff_prover]
+pub proof fn lemma_receive_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecQuicServer)
+    -> (b: Seq<TlsCall>)
+    requires
+        kp_ok(v),
+        qsg_core_ok(v),
+        conn_inv(v.h3s.conn),
+        v.keys.len() == 3,
+        h3s_step_receive_kp(v.h3s, v.keys, v.kp, v.failed_lh, nn, d, path, now, rand, m.h3s, m.kp, m.failed_lh),
+    ensures
+        logs(v, m.h3s.conn, b, d),
+{
+    hide(rfc_open_datagram_kp);
+    hide(conn_step_on_datagram);
+    hide(conn_step_on_reset_candidate);
+    hide(qsg_core_ok);
+    hide(kp_held);
+    reveal(h3s_step_receive_kp);
+    let (c0, c2) = (v.h3s.conn, m.h3s.conn);
+    let ks = rx_keys(v.keys, c0.v_live(PacketKind::OneRtt));
+    let rx = rx_of_kp(c0, v.keys, v.kp, v.failed_lh, nn, d, now).0;
+    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, rand, c1, c2);
+    lemma_keys_from(v);
+    lemma_walk_opened(d, ks, v.kp, v.failed_lh, largest3(c0), nn, now, c0.v_pto_spec());
+    let b = lemma_dgram_log(v, ks, d, rx.packets, rx.error, c1, path, d.len() as usize, now, rand);
+    if let Some(t) = rx.reset_tail {
+        lemma_logs_reset(v, c1, c2, b, d, t, now);
+    }
+    b
+}
+
+/// The log after the refeed's.
+#[verifier::spinoff_prover]
+pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecQuicServer)
+    -> (b: Seq<TlsCall>)
+    requires
+        kp_ok(v),
+        qsg_core_ok(v),
+        conn_inv(v.h3s.conn),
+        v.keys.len() == 3,
+        h3s_step_refeed_kp(v.h3s, v.keys, v.kp, v.failed_lh, nn, d, path, now, rand, m.h3s, m.kp, m.failed_lh),
+    ensures
+        logs(v, m.h3s.conn, b, d),
+{
+    hide(rfc_open_datagram_kp);
+    hide(conn_step_on_datagram);
+    hide(qsg_core_ok);
+    hide(kp_held);
+    reveal(h3s_step_refeed_kp);
+    let (c0, n) = (v.h3s.conn, m.h3s.conn);
+    let k1 = seq![None, None, v.keys[2]];
+    let ks = rx_keys(k1, c0.v_live(PacketKind::OneRtt));
+    if n == c0 {
+        lemma_logs_none(v, n, d);
+        v.log
+    } else {
+        let rx = rx_of_kp(c0, k1, v.kp, v.failed_lh, nn, d, now).0;
+        lemma_keys_from(v);
+        lemma_walk_opened(d, ks, v.kp, v.failed_lh, largest3(c0), nn, now, c0.v_pto_spec());
+        lemma_dgram_log(v, ks, d, rx.packets, rx.error, n, path, 0, now, rand)
+    }
+}
+
+/// The pipeline's step from `v` to `m`, its log then `b`: what the glue carries on from, `n`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_logged(v: SpecQuicServer, m: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
+    requires
+        logs(v, m.h3s.conn, n.log, d),
+        link_ok(v),
+        m.log == v.log,
+        m.tls == v.tls,
+        m.keys == v.keys,
+        n == (SpecQuicServer { log: n.log, ..m }),
+        qsg_core_ok(m),
+        kp_held(m),
+    ensures
+        qsg_core_ok(n),
+        kp_ok(n),
+        rx_logged(v, n, d),
+{
+    reveal(logs);
+    reveal(rx_logged);
+    lemma_quiet(m, n, d);
+}
+
+/// The server around the connection `c0` just accepted, before its datagram's packets.
+pub open spec fn born(n: SpecQuicServer, c0: SpecConn, od: Seq<u8>) -> SpecQuicServer {
+    SpecQuicServer {
+        h3s: SpecH3Server { conn: c0, ..n.h3s },
+        log: seq![TlsCall::Born { odcid: od }],
+        ..n
+    }
+}
+
+/// It is ready for the datagram.
+proof fn lemma_born_ready(v: SpecQuicServer, n: SpecQuicServer, c0: SpecConn, od: Seq<u8>, first: SpecPlain, len: usize, path: PathId,
+    now: u64, rand: Seq<u8>, tp: TransportParams)
+    requires
+        v == born(n, c0, od),
+        conn_step_accept(first, len, path, now, rand, tp, Some(c0)),
+        n.keys.len() == 3 && n.keys[1] is None && n.keys[2] is None,
+        n.keys[0] == Some(crate::keys::rfc_initial_keys(od)),
+        n.kp is None && n.sec is None,
+        n.tls.hs == tls::whole::hs_start(),
+    ensures
+        rx_ready(v),
+        largest3(c0) == seq![None::<u64>, None, None],
+{
+    hide(crate::keys::rfc_initial_keys);
+    let e = TlsCall::Born { odcid: od };
+    let none = Seq::<TlsCall>::empty();
+    let o = SpecQuicServer { log: none, ..v };
+    assert(none.push(e) =~= v.log);
+    lemma_held_start(v.keys, v.tls.cfg, v.tls.tp);
+    lemma_other_kept(none, e, v.keys, v.tls.cfg, v.tls.tp);
+    crate::api_spec::qs_tls::lemma_ran_start(v.tls);
+    lemma_told_logged(none, e, v.tls);
+    lemma_acts_born(v.tls.cfg, v.tls.tp, od);
+    assert(gen_ok(v.log, v.kp, v.sec)) by {
+        reveal(gen_ok);
+    }
+    assert(taken_same(c0, v.log)) by {
+        reveal(taken_same);
+        reveal(was_got);
+        assert forall|k: PacketKind| #[trigger] c0.v_crypto_frames(k) == got_crypto(v.log, k) by {
+            reveal_with_fuel(got_crypto, 2);
+            assert(got_crypto(v.log, k) =~= Seq::empty());
+        }
+    }
+    assert(largest_ok(c0)) by {
+        reveal(largest_ok);
+    }
+    assert(largest3(c0) =~= seq![None::<u64>, None, None]);
+    reveal(rx_ready);
+}
+
+/// The log of the connection `c` the client's datagram `d` opened: `n` is the glue around it but for its log.
+#[verifier::spinoff_prover]
+pub proof fn lemma_accept_log(n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams) -> (b: Seq<TlsCall>)
+    requires
+        crate::api_spec::qs_step::accept_keys_ok(d, n.keys),
+        quic::api_spec::pipe_step::accept_datagram_step(d, path, now, rand, tp, n.keys, Some(n.h3s.conn)),
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        n.keys.len() == 3 && n.keys[1] is None && n.keys[2] is None,
+        n.kp is None && n.sec is None,
+        n.tls.hs == tls::whole::hs_start(),
+    ensures
+        link_ok(SpecQuicServer { log: b, ..n }),
+        born_logged(SpecQuicServer { log: b, ..n }, d),
+{
+    hide(crate::keys::rfc_initial_keys);
+    hide(conn_step_on_datagram);
+    hide(conn_step_accept);
+    hide(quic::protect::rfc_open_datagram);
+    hide(rfc_open_datagram_kp);
+    hide(quic::header::rfc_long_header);
+    hide(quic::conn::conn_accept_cids);
+    let c = n.h3s.conn;
+    reveal(quic::api_spec::pipe_step::accept_datagram_step);
+    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, n.keys, c0, c);
+    let ks = rx_keys(n.keys, false);
+    let none3 = seq![None::<u64>, None, None];
+    let rx = quic::protect::rfc_open_datagram(d, ks, none3);
+    let p = if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 };
+    let od = crate::cids::initial_od(d)->Some_0;
+    let v = born(n, c0, od);
+    assert(n.keys[0] == Some(crate::keys::rfc_initial_keys(od))) by {
+        reveal(crate::api_spec::qs_step::accept_keys_ok);
+    }
+    lemma_born_ready(v, n, c0, od, p, d.len() as usize, path, now, rand, tp);
+    let nn = n.keys[0]->Some_0;
+    assert(d.len() <= quic::api_spec::p4d::integ_limit());
+    lemma_open_datagram_kp_none(d, ks, 0, none3, nn, 0, 0);
+    lemma_walk_opened(d, ks, None, 0, none3, nn, 0, 0);
+    assert(link_ok(v) && c0.v_phase_spec() is Open) by {
+        reveal(rx_ready);
+    }
+    let b = lemma_rx_log(v, ks, d, rx.packets, rx.error, c, path, d.len() as usize, now, rand);
+    assert(c0.v_out_log() == Seq::<quic::datagram::SpecOutDatagram>::empty()) by {
+        reveal(conn_step_accept);
+    }
+    reveal(born_logged);
+    b
 }
 
 } // verus!

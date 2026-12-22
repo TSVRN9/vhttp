@@ -149,6 +149,7 @@ impl Connection {
             old(self).reset_matches(tail@) ==> !(final(self).phase_spec() is Open),
             !old(self).reset_matches(tail@) ==> final(self).phase_spec() == old(self).phase_spec(),
             final(self).close_spec() == old(self).close_spec(),
+            final(self).phase_spec() is Closing ==> old(self).phase_spec() is Closing,
             forall|q: PathId| #[trigger] final(self).amp_trace(q) == old(self).amp_trace(q),
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),

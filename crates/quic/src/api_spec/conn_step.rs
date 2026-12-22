@@ -114,6 +114,9 @@ pub open spec fn conn_step_accept(
     &&& r matches Some(c) ==> c.v_tls_left_spec() == crate::send_stream::CRYPTO_SEND_CAP
     &&& r matches Some(c) ==> forall|k: PacketKind| #[trigger] c.v_crypto_written_spec(k) == Seq::<u8>::empty()
     &&& r matches Some(c) ==> forall|k: PacketKind| #[trigger] c.v_crypto_frames(k) == Seq::<(nat, Seq<u8>)>::empty()
+    // Open, and nothing processed yet (RFC 9000 §12.3).
+    &&& r matches Some(c) ==> c.v_phase_spec() is Open
+    &&& r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.v_recv(k)).received_pns() == Set::<u64>::empty() && c.v_recv(k).largest_spec() is None
     // The handshake's deadline, set here once (every other op's frame keeps it).
     &&& r matches Some(c) ==> c.v_hs_dl_spec() == crate::api_spec::p10a::hs_deadline(now) && !c.v_live(PacketKind::OneRtt)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
@@ -640,6 +643,8 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
     &&& old.v_reset_matches(tail) && old.v_phase_spec() is Open ==> new.v_phase_spec() is Draining
     &&& old.v_reset_matches(tail) ==> !(new.v_phase_spec() is Open)
     &&& !old.v_reset_matches(tail) ==> new.v_phase_spec() == old.v_phase_spec()
+    &&& new.v_close_spec() == old.v_close_spec()
+    &&& new.v_phase_spec() is Closing ==> old.v_phase_spec() is Closing
     &&& forall|q: PathId| #[trigger] new.v_amp_trace(q) == old.v_amp_trace(q)
     &&& new.v_crypto_kept(old)
     &&& v_drained_kept(new, old)

@@ -3,7 +3,11 @@
 use vstd::prelude::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_acts::*;
 use crate::api_spec::qs_held::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_link::*;
 use crate::api_spec::qs_kp::*;
 #[allow(unused_imports)]
 use quic::api::p4d::H3sKpApi;
@@ -234,6 +238,7 @@ proof fn lemma_called_state(v0: SpecQuicServer, v: SpecQuicServer, l: Level, dat
     requires
         qsg_calls_ok(v0),
         told_upto(v0, l, data, answers(v0.log).len() as int),
+        v0.h3s.conn.v_phase_spec() is Open,
         level_rank(l) >= level_rank(v0.level),
         data.len() > 0,
         v == (SpecQuicServer {
@@ -254,6 +259,9 @@ proof fn lemma_called_state(v0: SpecQuicServer, v: SpecQuicServer, l: Level, dat
     lemma_other_kept(v0.log, e, v0.keys, t0.cfg, t0.tp);
     lemma_secrets_new(v0.log.push(e), t0, l, data, rand);
     lemma_core_tls(v0, v);
+    if kp_ok(v0) && !(l is OneRtt) {
+        lemma_fed_next(v0, l, data, answers(v0.log).len() as int);
+    }
     lemma_kp_logged(v0, v, e);
 }
 
@@ -291,6 +299,7 @@ proof fn lemma_called(v0: SpecQuicServer, v: SpecQuicServer, l: Level, data: Seq
     requires
         qsg_calls_ok(v0),
         told_upto(v0, l, data, answers(v0.log).len() as int),
+        v0.h3s.conn.v_phase_spec() is Open,
         level_rank(l) >= level_rank(v0.level),
         data.len() > 0,
         v == (SpecQuicServer {
@@ -628,6 +637,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             data.wf(),
             qsg_calls_ok(old(self).view()),
             told_upto(old(self).view(), l, data@, answers(old(self).view().log).len() as int),
+            old(self).view().h3s.conn.v_phase_spec() is Open,
             level_rank(l) >= level_rank(old(self).view().level),
             0 < data@.len() <= MAX_FEED,
             old(b).n() >= x_tls_tp(data@.len() as nat),
@@ -717,12 +727,16 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(self.keys.deep_view()[1] == self.keys@[1].deep_view());
             assert(v0.keys[1] == old(self).keys@[1].deep_view());
             lemma_ext_refl(v0.log);
+            lemma_no_rx_refl(v0.log);
             if kp_ok(v0) {
                 lemma_held_forget(v0.log, v0.keys, self.view().keys, v0.tls.cfg, v0.tls.tp);
             }
         }
         self.shut(rc, now, Tracked(b));
         proof {
+            if kp_ok(v0) {
+                lemma_taken_kept(self.view().h3s.conn, v0.h3s.conn, v0.log);
+            }
             lemma_upto_kept(v0, self.view(), answers(v0.log).len() as int);
         }
     }

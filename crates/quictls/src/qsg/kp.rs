@@ -7,6 +7,8 @@ use vstd::prelude::*;
 use super::cost::*;
 use super::inv::*;
 use super::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_acts::*;
 use crate::api_spec::qs_gen::*;
 #[allow(unused_imports)]
 use crate::api_spec::qs_held::*;
@@ -88,7 +90,9 @@ pub open spec fn kp_step(o: SpecQuicServer, n: SpecQuicServer) -> bool {
         &&& o.kp is Some ==> (n.kp == o.kp && n.sec == o.sec && n.keys[2] == o.keys[2]) || (n.kp is None && !(
         n.v_conn_spec().v_phase_spec() is Open))
         &&& log_ext(o.log, n.log)
+        &&& no_rx(o.log, n.log)
         &&& n.h3s.conn.v_frames_same(o.h3s.conn)
+        &&& n.h3s.conn.v_pns_same(o.h3s.conn)
         &&& n.keys[0] == o.keys[0] || n.keys[0] is None
         &&& o.kp is None ==> n.kp is None || n.kp == Some(kp_at_install(n.keys[2]->Some_0, n.sec->Some_0))
             && !installed(o.log, Level::OneRtt) && one_rtt_from(n.log, n.keys[2]->Some_0, n.sec->Some_0)
@@ -109,12 +113,15 @@ pub proof fn lemma_kp_same(o: SpecQuicServer, n: SpecQuicServer)
         n.keys[1] == o.keys[1] || n.keys[1] is None,
         n.keys[0] == o.keys[0] || n.keys[0] is None,
         n.h3s.conn.v_frames_same(o.h3s.conn),
+        n.h3s.conn.v_pns_same(o.h3s.conn),
         !(o.v_conn_spec().v_phase_spec() is Open) ==> !(n.v_conn_spec().v_phase_spec() is Open),
     ensures
         kp_step(o, n),
 {
     lemma_ext_refl(o.log);
+    lemma_no_rx_refl(o.log);
     if kp_ok(o) {
+        lemma_taken_kept(n.h3s.conn, o.h3s.conn, o.log);
         lemma_held_forget(o.log, o.keys, n.keys, o.tls.cfg, o.tls.tp);
     }
 }
@@ -122,14 +129,20 @@ pub proof fn lemma_kp_same(o: SpecQuicServer, n: SpecQuicServer)
 /// An entry of the log that installs nothing, and nothing else of the glue but TLS's handshake.
 pub proof fn lemma_kp_logged(o: SpecQuicServer, n: SpecQuicServer, e: TlsCall)
     requires
-        !(e is Installed),
+        e is Fed || e is KeyChange,
+        kp_ok(o) ==> may_follow(o.tls.cfg, o.tls.tp, o.log, e),
         n == (SpecQuicServer { log: o.log.push(e), tls: n.tls, ..o }),
         n.tls.cfg == o.tls.cfg,
         n.tls.tp == o.tls.tp,
     ensures
         kp_step(o, n),
 {
+    hide(may_follow);
     lemma_other_kept(o.log, e, o.keys, o.tls.cfg, o.tls.tp);
+    lemma_no_rx_push(o.log, e);
+    if kp_ok(o) {
+        lemma_link_tls(o, n, e);
+    }
     if gen_ok(o.log, o.kp, o.sec) {
         lemma_gen_ext(o.log, n.log, o.kp, o.sec);
     }
@@ -146,6 +159,7 @@ pub proof fn lemma_kp_step_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQu
     if kp_ok(a) {
         super::events::lemma_frames_same_trans(c.h3s.conn, b.h3s.conn, a.h3s.conn);
         lemma_ext_trans(a.log, b.log, c.log);
+        lemma_no_rx_trans(a.log, b.log, c.log);
         if installed(a.log, Level::OneRtt) {
             lemma_ext_installed(a.log, b.log, Level::OneRtt);
         }
@@ -158,8 +172,10 @@ pub proof fn lemma_kp_step_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQu
 pub proof fn lemma_frames_refl(c: quic::api_spec::conn_view::SpecConn)
     ensures
         c.v_frames_same(c),
+        c.v_pns_same(c),
 {
     quic::api_spec::conn_vocab::unfold::lemma_unfold_v_frames_same(c, c);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_pns_same(c, c);
 }
 
 /// Without an install, no 1-RTT key phase.
@@ -323,7 +339,7 @@ pub proof fn lemma_refeed_nn(
 pub proof fn lemma_receive_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId,
     now: u64, rand: Seq<u8>)
     requires
-        kp_ok(s0),
+        kp_held(s0),
         s1.kp matches Some(k) ==> kp_inv(k),
         s0.kp is Some ==> nn == qs_nn(s0),
         h3s_step_receive_kp(s0.h3s, s0.keys, s0.kp, s0.failed_lh, nn, d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
@@ -333,7 +349,7 @@ pub proof fn lemma_receive_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKe
         s1.tls == s0.tls,
         !(s0.v_conn_spec().v_phase_spec() is Open) ==> !(s1.v_conn_spec().v_phase_spec() is Open),
     ensures
-        kp_ok(s1),
+        kp_held(s1),
 {
     reveal(h3s_step_receive_kp);
     lemma_rx_moved(d, rx_keys(s0.keys, s0.h3s.conn.v_live(PacketKind::OneRtt)), s0.kp, s0.failed_lh,
@@ -345,7 +361,7 @@ pub proof fn lemma_receive_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKe
 pub proof fn lemma_refeed_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId,
     now: u64, rand: Seq<u8>)
     requires
-        kp_ok(s0),
+        kp_held(s0),
         s1.kp matches Some(k) ==> kp_inv(k),
         s0.kp is Some ==> nn == qs_nn(s0),
         h3s_step_refeed_kp(s0.h3s, s0.keys, s0.kp, s0.failed_lh, nn, d, path, now, rand, s1.h3s, s1.kp, s1.failed_lh),
@@ -355,7 +371,7 @@ pub proof fn lemma_refeed_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKey
         s1.tls == s0.tls,
         !(s0.v_conn_spec().v_phase_spec() is Open) ==> !(s1.v_conn_spec().v_phase_spec() is Open),
     ensures
-        kp_ok(s1),
+        kp_held(s1),
 {
     reveal(h3s_step_refeed_kp);
     let k1 = seq![None, None, s0.keys[2]];
@@ -499,7 +515,7 @@ pub proof fn lemma_keys_hp(s: (Seq<u8>, Seq<u8>), a: SpecKeyPair, b: SpecKeyPair
 /// A step of the key phase keeps `kp_ok`.
 pub proof fn lemma_moved_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyPair)
     requires
-        kp_ok(s0),
+        kp_held(s0),
         kp_shifted(s0.kp, s1.kp, nn),
         s0.kp is Some ==> nn == qs_nn(s0),
         s1.kp matches Some(k) ==> kp_inv(k),
@@ -509,7 +525,7 @@ pub proof fn lemma_moved_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyP
         s1.tls == s0.tls,
         !(s0.v_conn_spec().v_phase_spec() is Open) ==> !(s1.v_conn_spec().v_phase_spec() is Open),
     ensures
-        kp_ok(s1),
+        kp_held(s1),
 {
     if s0.kp is Some {
         let (a, b, sec) = (s0.kp->Some_0, s1.kp->Some_0, s0.sec->Some_0);

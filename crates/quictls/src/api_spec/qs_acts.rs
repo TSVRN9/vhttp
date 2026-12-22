@@ -171,7 +171,8 @@ pub open spec fn may_follow(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall
         TlsCall::Born { .. } => a.len() == 0,
         TlsCall::Got { d, off, gen, seen, p } => got_ok(cfg, tp, a, d, off, gen, seen, p),
         TlsCall::Bad { d, off, gen, seen, code, p } => bad_ok(cfg, tp, a, d, off, gen, seen, code, p),
-        TlsCall::Fed { level, data, .. } => next_ok(a, level, data),
+        // At 1-RTT TLS refuses any byte (RFC 9001 §8.3), whatever it is.
+        TlsCall::Fed { level, data, .. } => level is OneRtt || next_ok(a, level, data),
         _ => true,
     }
 }
@@ -181,6 +182,52 @@ pub open spec fn may_follow(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall
 pub open spec fn acts_ok(cfg: Seq<SpecCertChain>, tp: Seq<u8>, log: Seq<TlsCall>) -> bool {
     &&& log.len() > 0 && log[0] is Born
     &&& forall|i: int| 0 <= i < log.len() ==> may_follow(cfg, tp, log.take(i), #[trigger] log[i])
+}
+
+/// The entries of `b` after `a` are TLS's: none is a packet's.
+#[verifier::opaque]
+pub open spec fn no_rx(a: Seq<TlsCall>, b: Seq<TlsCall>) -> bool {
+    &&& log_ext(a, b)
+    &&& forall|i: int| a.len() <= i < b.len() ==> is_tls(#[trigger] b[i])
+}
+
+pub open spec fn is_tls(e: TlsCall) -> bool {
+    e is Fed || e is KeyChange || e is Installed
+}
+
+pub proof fn lemma_no_rx_refl(a: Seq<TlsCall>)
+    ensures
+        no_rx(a, a),
+{
+    reveal(no_rx);
+    lemma_ext_refl(a);
+}
+
+pub proof fn lemma_no_rx_push(a: Seq<TlsCall>, e: TlsCall)
+    requires
+        is_tls(e),
+    ensures
+        no_rx(a, a.push(e)),
+{
+    reveal(no_rx);
+    lemma_ext_push(a, e);
+}
+
+pub proof fn lemma_no_rx_trans(a: Seq<TlsCall>, b: Seq<TlsCall>, c: Seq<TlsCall>)
+    requires
+        no_rx(a, b),
+        no_rx(b, c),
+    ensures
+        no_rx(a, c),
+{
+    reveal(no_rx);
+    lemma_ext_trans(a, b, c);
+    assert forall|i: int| a.len() <= i < c.len() implies is_tls(#[trigger] c[i]) by {
+        if i < b.len() {
+            reveal(log_ext);
+            assert(c[i] == b[i]);
+        }
+    }
 }
 
 pub proof fn lemma_acts_born(cfg: Seq<SpecCertChain>, tp: Seq<u8>, odcid: Seq<u8>)

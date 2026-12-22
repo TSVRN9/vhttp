@@ -284,6 +284,7 @@ proof fn lemma_kept_frames(c: SpecConn, o: SpecConn)
         v_fed_kept(c, o),
     ensures
         c.v_frames_same(o),
+        c.v_pns_same(o),
         !(o.v_phase_spec() is Open) ==> !(c.v_phase_spec() is Open),
 {
 }
@@ -298,6 +299,7 @@ pub proof fn lemma_levels_refl(va: SpecQuicServer, was: bool)
 {
     reveal(levels_post);
     lemma_kept_refl(va.h3s.conn);
+    lemma_kp_refl(va);
     lemma_ext_refl(va.log);
     lemma_frames_refl(va.h3s.conn);
 }

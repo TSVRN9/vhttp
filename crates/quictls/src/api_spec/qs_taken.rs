@@ -7,9 +7,11 @@ use super::qs_acts::*;
 use super::qs_gen::*;
 use super::qs_held::*;
 use super::qs_tls::*;
+use super::qs_view::*;
+use quic::api_spec::conn_vocab::*;
 use crate::glue::*;
 #[cfg(verus_keep_ghost)]
-use quic::conn::{crypto_of, taken_crypto, took_pn};
+use quic::conn::{crypto_of, packet_refused, taken_crypto, took_pn};
 use quic::aead::SpecKeyPair;
 use quic::datagram::SpecPlain;
 use quic::payload::PacketKind;
@@ -146,12 +148,16 @@ pub proof fn lemma_got_later(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCal
     ensures
         may_follow(cfg, tp, b, got_entry(cfg, tp, a, d, p)),
 {
+    hide(removed);
     reveal(takes);
     reveal(got_ok);
     let (off, gen) = choose|off: nat, gen: nat| #[trigger] got_ok(cfg, tp, a, d, off, gen, a.len(), p);
     let key = choose|key: SpecKeyPair| #[trigger] may_take(cfg, tp, a, d, off, gen, a.len(), p, key) && (removed(a, d, off, a.len(), p.kind,
         key) matches Ok((Some(q), _)) && q == p);
     lemma_take_later(cfg, tp, a, b, d, off, gen, p, key);
+    assert(removed(b, d, off, a.len(), p.kind, key) == removed(a, d, off, a.len(), p.kind, key)) by {
+        reveal(removed);
+    }
 }
 
 pub proof fn lemma_bad_later(cfg: Seq<SpecCertChain>, tp: Seq<u8>, a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>, code: u64, p: SpecPlain)
@@ -280,6 +286,48 @@ proof fn lemma_gots_push(a: Seq<TlsCall>, c: Seq<TlsCall>, d: Seq<u8>, e: TlsCal
             assert(b[i] == c[i]);
         }
     }
+}
+
+/// `b` is `a` and then packets of `d`, taken or refused.
+#[verifier::opaque]
+pub open spec fn rx_ext(a: Seq<TlsCall>, b: Seq<TlsCall>, d: Seq<u8>) -> bool {
+    &&& log_ext(a, b)
+    &&& forall|i: int| a.len() <= i < b.len() ==> rx_from(#[trigger] b[i], d)
+}
+
+/// Entry `e` is a packet of `d`, taken or refused.
+pub open spec fn rx_from(e: TlsCall, d: Seq<u8>) -> bool {
+    ||| got_from(e, d)
+    ||| e matches TlsCall::Bad { d: x, .. } && x == d
+}
+
+/// Entry `e` is why a connection that had sent `sent` closed with `code`: a packet's frames, or the packet itself.
+pub open spec fn closes_for(sent: Seq<quic::datagram::SpecOutDatagram>, e: TlsCall, code: u64) -> bool {
+    ||| e matches TlsCall::Got { p, .. } && packet_refused(sent, p, code)
+    ||| e matches TlsCall::Bad { code: x, .. } && x == code
+}
+
+/// The log over the datagram `d`, from `o` to `n`: entries of `d` only, and if the datagram closed the connection, the reason.
+#[verifier::opaque]
+pub open spec fn rx_logged(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>) -> bool {
+    &&& rx_ext(o.log, n.log, d)
+    &&& o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing ==> (n.h3s.conn.v_close_spec() matches Some((app, c, _)) && !app
+        && reason_in(o.h3s.conn.v_out_log(), o.log, n.log, c))
+}
+
+/// `sent` and the log's new entries give the reason a connection closed.
+pub open spec fn reason_in(sent: Seq<quic::datagram::SpecOutDatagram>, a: Seq<TlsCall>, b: Seq<TlsCall>, code: u64) -> bool {
+    exists|i: int| a.len() <= i < b.len() && closes_for(sent, #[trigger] b[i], code)
+}
+
+/// The log of the connection the client's datagram `d` opened, before TLS's first step: its first Destination Connection
+/// ID, then `d`'s packets; and why it closed, if it did.
+#[verifier::opaque]
+pub open spec fn born_logged(n: SpecQuicServer, d: Seq<u8>) -> bool {
+    let a = seq![TlsCall::Born { odcid: crate::cids::initial_od(d)->Some_0 }];
+    let c = n.h3s.conn;
+    &&& rx_ext(a, n.log, d)
+    &&& c.v_phase_spec() is Closing ==> (c.v_close_spec() matches Some((app, x, _)) && !app && reason_in(Seq::empty(), a, n.log, x))
 }
 
 } // verus!

@@ -1671,6 +1671,8 @@ pub(super) proof fn lemma_step_accept(first: &PlainPacket, datagram_len: usize, 
     lemma_bridge_tls_left_spec();
     lemma_bridge_crypto_written_spec();
     lemma_bridge_crypto_frames();
+    lemma_bridge_phase_spec();
+    lemma_bridge_recv();
     lemma_bridge_hs_dl_spec();
     lemma_bridge_live();
 }
@@ -1934,6 +1936,7 @@ pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connecti
     lemma_bridge_out_log();
     lemma_bridge_reset_matches();
     lemma_bridge_phase_spec();
+    lemma_bridge_close_spec();
     lemma_bridge_amp_trace();
     lemma_bridge_crypto_kept();
     lemma_bridge_drained_kept();

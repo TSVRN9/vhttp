@@ -460,13 +460,13 @@ proof fn lemma_sat_unwritten(z: SpecConn)
     }
 }
 
-/// `accept`'s relation: a client Initial with `z`'s DCID accepted into `z`.
+/// `accept`'s relation: a datagram too short for a client Initial, refused.
 proof fn lemma_sat_accept(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: TransportParams)
     requires
         sat_base(z, zc, tp, tp_peer),
     ensures
         plain_wf(sat_first(z.v_odcid_spec())),
-        conn_step_accept(sat_first(z.v_odcid_spec()), 1200, 0, 0, sat_rand(), tp, Some(z)),
+        conn_step_accept(sat_first(z.v_odcid_spec()), 0, 0, 0, sat_rand(), tp, None),
 {
     lemma_sat_only_path0(z);
     lemma_sat_crypto(z);
@@ -548,6 +548,8 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& sat_tops(z)
     &&& z.live == SpecLive { live_i: true, live_h: false, complete: false }
     &&& z.spaces.recv_h.received_pns() == Set::<u64>::empty()
+    &&& z.spaces.recv_i.received_pns() == Set::<u64>::empty()
+    &&& z.spaces.recv_1.received_pns() == Set::<u64>::empty()
     &&& z.streams == SpecStreams { streams: None, dead: None, events: Seq::empty() }
     &&& z.cids.cid_updates.len() == 0
     &&& crate::conn::n9_empty(z)
@@ -1222,6 +1224,10 @@ proof fn lemma_sat_open_hs(w: SatOpen, p: SatOpenParts)
     lemma_sat_crypto(w.zp);
     lemma_sat_unwritten(w.zp);
     lemma_sat_crypto(w.zq);
+    super::unfold::lemma_unfold_v_phase_spec(w.zp);
+    assert forall|k: PacketKind| (#[trigger] w.zp.v_recv(k)).received_pns() == Set::<u64>::empty() && w.zp.v_recv(k).largest_spec() is None by {
+        super::unfold::lemma_unfold_v_recv(w.zp, k);
+    }
     let (zp, zq) = (w.zp, w.zq);
     assert(zp.v_client_scid_spec() =~= Seq::<u8>::empty());
     assert(zp.v_out_log() =~= Seq::<crate::datagram::SpecOutDatagram>::empty());

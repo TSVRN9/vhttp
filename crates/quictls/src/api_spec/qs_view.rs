@@ -167,6 +167,7 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& c.v_crypto_backlog() <= o.v_crypto_backlog()
     // No CRYPTO frame arrives in the glue's own steps (RFC 9000 §19.6): only the pipeline's.
     &&& c.v_frames_same(o)
+    &&& c.v_pns_same(o)
     // Recovery's weight does not rise (QSG-R10: `pump_backlog`'s measure, D13).
     &&& v_rec_measure(c) <= v_rec_measure(o)
     // The TLS glue's steps queue no stream event: `receive`'s pump is bounded by what the pipeline queued (QSG-R8).

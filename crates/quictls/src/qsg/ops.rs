@@ -7,6 +7,8 @@ use vstd::prelude::*;
 use crate::api_spec::qs_gen::*;
 #[allow(unused_imports)]
 use crate::api_spec::qs_kp::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_link::*;
 #[allow(unused_imports)]
 use quic::api::p4d::{H3sKpApi, KeyPhaseApi};
 #[cfg(verus_keep_ghost)]
@@ -71,6 +73,15 @@ use quic::codes::MAX_CID_LEN;
 use h3::message::SpecResponse;
 
 verus! {
+
+/// `conn_inv`'s packet numbers.
+proof fn lemma_inv_pn(c: quic::api_spec::conn_view::SpecConn)
+    requires
+        quic::api::conn::conn_inv(c),
+    ensures
+        quic::api_spec::p4d_pipe::pn_inv(c),
+{
+}
 
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// After an `H3ServerApi` call that kept the CRYPTO state: the glue's invariant back, the key slots synced.
@@ -328,12 +339,14 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         hide(qsg_inv);
         hide(x_seal);
         hide(x_pre);
+        hide(quic::api::conn::conn_inv);
         let ghost v0 = self.view();
         self.pre_transmit(now, Tracked(b));
         let ghost m = self.view();
         let (r, out) = self.seal(now, Tracked(b));
         proof {
             self.s.lemma_wf();
+            lemma_inv_pn(self.view().h3s.conn);
             lemma_transmit_composes(v0, now, m, self.view(), r, out@);
         }
         (r, out)

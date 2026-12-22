@@ -2090,6 +2090,9 @@ impl Connection {
         &&& r matches Some(c) ==> c.tls_left_spec() == crate::send_stream::CRYPTO_SEND_CAP
         &&& r matches Some(c) ==> forall|k: PacketKind| #[trigger] c.crypto_written_spec(k) == Seq::<u8>::empty()
         &&& r matches Some(c) ==> forall|k: PacketKind| #[trigger] c.crypto_frames(k) == Seq::<(nat, Seq<u8>)>::empty()
+        // Open, and nothing processed yet (RFC 9000 §12.3).
+        &&& r matches Some(c) ==> c.phase_spec() is Open
+        &&& r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.recv(k)).received_pns() == Set::<u64>::empty() && c.recv(k).largest_spec() is None
         // The handshake's deadline, set here once (every other op's frame keeps it).
         &&& r matches Some(c) ==> c.hs_dl_spec() == crate::api_spec::p10a::hs_deadline(now) && !c.live(PacketKind::OneRtt)
     }
@@ -2522,6 +2525,8 @@ impl Connection {
         &&& old.reset_matches(tail@) && old.phase_spec() is Open ==> new.phase_spec() is Draining
         &&& old.reset_matches(tail@) ==> !(new.phase_spec() is Open)
         &&& !old.reset_matches(tail@) ==> new.phase_spec() == old.phase_spec()
+        &&& new.close_spec() == old.close_spec()
+        &&& new.phase_spec() is Closing ==> old.phase_spec() is Closing
         &&& forall|q: PathId| #[trigger] new.amp_trace(q) == old.amp_trace(q)
         &&& new.crypto_kept(old)
         &&& drained_kept(new, old)

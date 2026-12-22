@@ -9,7 +9,10 @@
 use vstd::prelude::*;
 
 use super::qs_ensures::*;
+use super::qs_acts::*;
 use super::qs_gen::*;
+use super::qs_link::*;
+use super::qs_taken::*;
 use super::qs_held::*;
 use super::qs_step::*;
 use super::qs_view::*;
@@ -116,6 +119,8 @@ pub open spec fn qs_kp_inv(v: SpecQuicServer) -> bool {
     &&& held_ok(v.log, v.keys, v.tls.cfg, v.tls.tp)
     // and are the secrets' after the key updates so far (RFC 9001 §6.1)
     &&& gen_ok(v.log, v.kp, v.sec)
+    // the log's packets were taken as the RFC says, and are those the connection processed
+    &&& link_ok(v)
     // an open connection keeps the 1-RTT keys it was given
     &&& v.h3s.conn.v_phase_spec() is Open && v.kp is None ==> !installed(v.log, Level::OneRtt)
 }
@@ -125,8 +130,11 @@ pub open spec fn qs_kp_inv(v: SpecQuicServer) -> bool {
 pub open spec fn qs_kp_glue(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     &&& new.failed_lh == old.failed_lh
     &&& log_ext(old.log, new.log)
+    // No packet is entered in the log.
+    &&& no_rx(old.log, new.log)
     // Nothing opened, so no CRYPTO frame arrived.
     &&& new.h3s.conn.v_frames_same(old.h3s.conn)
+    &&& new.h3s.conn.v_pns_same(old.h3s.conn)
     // The Initial keys are accept's (RFC 9001 §5.2), until they are discarded.
     &&& new.keys[0] == old.keys[0] || new.keys[0] is None
     &&& if old.kp is Some {
@@ -348,7 +356,9 @@ pub open spec fn receive_mid_kp(
         s1.failed_lh,
     )
     &&& s1.sec == sec_after(old.kp, s1.kp, old.sec)
-    &&& s1 == (SpecQuicServer { h3s: s1.h3s, kp: s1.kp, sec: s1.sec, failed_lh: s1.failed_lh, ..old })
+    &&& s1 == (SpecQuicServer { h3s: s1.h3s, kp: s1.kp, sec: s1.sec, failed_lh: s1.failed_lh, log: s1.log, ..old })
+    // each packet it processed is entered in the log
+    &&& rx_logged(old, s1, d)
     // TLS's step on the CRYPTO bytes the datagram added; it keeps the stash
     &&& qs_ensures_tls_step(s1, s2, now, r, feed_max(d))
     &&& s2.stash == s1.stash
@@ -371,7 +381,8 @@ pub open spec fn receive_mid_kp(
             s2b.failed_lh,
         )
         &&& s2b.sec == sec_after(s2.kp, s2b.kp, s2.sec)
-        &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, ..s2 })
+        &&& s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, log: s2b.log, ..s2 })
+        &&& rx_logged(s2, s2b, d)
         &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(
             s2b,
             s3,
@@ -439,9 +450,11 @@ pub open spec fn pump_refeed_kp(
             kp: s2b.kp,
             sec: s2b.sec,
             failed_lh: s2b.failed_lh,
+            log: s2b.log,
             stash: None,
             ..s2
         })
+        &&& rx_logged(s2, s2b, stash->Some_0.0)
         &&& qs_kp_glue(s2b, s3)
         &&& qs_aead_close(s3, s3c, now)
     } else {
@@ -488,6 +501,8 @@ pub open spec fn accept_mid_kp(
 ) -> bool {
     &&& super::qs_step::accept_mid(d, path, now, r, tp, q, ev, k, c, s1, s2)
     &&& s1.kp is None && s1.sec is None && s1.failed_lh == accept_failed(d, k)
+    // the datagram's packets are entered in the log
+    &&& born_logged(s1, d)
     &&& qs_kp_glue(s1, s2)
     &&& qs_kp_glue(s2, q)
 }

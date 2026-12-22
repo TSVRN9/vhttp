@@ -796,7 +796,8 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& conn_inv(zc)
     // accept: a client Initial accepted into `z`.
     &&& plain_wf(sat_first(z.v_odcid_spec()))
-    &&& conn_step_accept(sat_first(z.v_odcid_spec()), 1200, 0, 0, sat_rand(), tp, Some(z))
+    // `z` is Closed: it is no connection just accepted (`conn_sat_open_trace` has one), so `accept`'s refusal here.
+    &&& conn_step_accept(sat_first(z.v_odcid_spec()), 0, 0, 0, sat_rand(), tp, None)
     // on_datagram: no packet on a path the connection does not have.
     &&& conn_step_on_datagram(z, z, 1, 0, Seq::empty(), None, 0, sat_rand())
     &&& conn_step_poll_transmit(z, z, 0, None)

@@ -749,4 +749,22 @@ pub proof fn lemma_told_start(v: SpecQuicServer)
     reveal(installs_told);
 }
 
+/// TLS just started, run by the empty log.
+pub proof fn lemma_ran_start(t: SpecTls)
+    requires
+        t.hs == hs_start(),
+    ensures
+        ran_ok(Seq::empty(), t),
+{
+    hide(hs_ran);
+    let e = Seq::<SpecTlsEvent>::empty();
+    let log = Seq::<TlsCall>::empty();
+    assert(answers(log) =~= e && e.take(0) =~= e);
+    assert(tls_fold(t.cfg, t.tp, log) == (hs_start(), e, None::<u64>));
+    lemma_hs_whole_none(t.cfg, t.tp, Seq::empty());
+    reveal(ran_ok);
+    assert(log.take(0) =~= log);
+    assert(ran_by(log, t, TlsRun { n: 0, s: hs_start(), rand: Seq::empty() }));
+}
+
 } // verus!
