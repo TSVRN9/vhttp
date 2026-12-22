@@ -1,4 +1,4 @@
-//! The link between the runs of the secret-reach theorem and `sem`'s: where `sem::mir_run` and `taint_nr::nrun` in the
+//! The link between the runs of the secret-reach theorem and `sem`'s: where `sem::mir_run` and `taint_nr::nrun`
 //! with no release (`taint_nr::bare`) both complete, they emit the same events and end in frames that hold the same
 //! (`linked`). `sem` copies the pointee of each `&mut` argument into a slot of the callee and writes it back when the callee
 //! returns; `nrun` keeps one memory. The callee's slot `j` stands for the place the argument points to (`sg[j]`), and the

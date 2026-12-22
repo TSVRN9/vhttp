@@ -1,5 +1,6 @@
 //! The secret-reach check's theorem over `sem` (carryover sc-ct-taint-sem): a program with a label
-//! certificate (`cert_ok`) shows one trace in any two runs that differ only in secrets, up to a release that differs.
+//! certificate (`cert_ok`) shows one trace in any two runs that complete and whose entry frames differ only in secrets, up to a
+//! release that differs. What is secret is what the certificate says: `cert_ok` names no source and no entry point.
 //! `taint_ni` is the statement; `taint_ind::theorem_ni` proves it.
 //!
 //! **The runs** are `taint_nr::nrun`'s: `sem`'s, with one memory for all frames, so that a `&mut` in a struct is followed;

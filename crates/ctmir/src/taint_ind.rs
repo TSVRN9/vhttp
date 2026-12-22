@@ -996,8 +996,8 @@ proof fn lemma_run(m: MirCrate, pol: Policy, rel: Rel, ct: Cert, c: int, g: Sg, 
     if let Some(b) = inst_body(m, li.f as nat) { lemma_block(m, pol, rel, ct, li, b, 0, g, f1, f2, u, v); }
 }
 
-/// **The theorem holds**: a program with a label certificate shows, in any two runs that agree on what is no secret, one trace,
-/// or traces that first differ at two different releases.
+/// **The theorem holds**: a program with a label certificate shows, in any two runs that complete and agree at entry on what is
+/// no secret, one trace, or traces that first differ at two different releases.
 pub proof fn theorem_ni(m: MirCrate, pol: Policy, rel: Rel, ct: Cert)
     ensures taint_ni(m, pol, rel, ct),
 {

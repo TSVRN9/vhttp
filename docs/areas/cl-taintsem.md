@@ -26,17 +26,35 @@ shapes and accept bits). It finds the PEM label compare, the RSA modulus's bit l
 `KeyPhase::select`, and std's byte copies, which it has no rule for. With the key file alone, no std fn, drop glue or `tls::config` fn is left of
 the 28 `exclude` lines.
 
+## The second decision (2026-12-22): the theorem moves to `sem_eff`
+
+The label theorem is proved over `sem`'s runs (`taint_ind::theorem_ni`, `taint_er::theorem_leak`). A review of it found what it cannot
+say: `main` never returns, reads its secrets by system calls and runs raw pointers, and `sem` gives such a run no meaning.
+`ctmir::sem_eff` (phase-x86-mir) does: a step relation over bytes, objects and system calls, trusted already, under which each of the
+14,348 fns the static server reaches has a meaning. Over it the theorem needs no link lemma, no `run_sol` and no `entry_apart`,
+and speaks of every prefix of a run:
+
+> Two runs of `rt_start` whose environments differ only in what the secret calls deliver make the same system calls with the same
+> bytes, and take the same steps, up to the first released value that differs, or until one of them is undefined.
+
+- **Labels are per byte of an object**, fixed for its life: a number equal in both runs, a secret number, a byte of a pointer
+  to a place with given labels, or a byte of the *public world* (equal, and pointers in it stay in it). Everything out of reach of a
+  secret is the public world, which needs no shape: 592 of the 5,752 fns reached touch a secret.
+- **No aliasing premise.** A pointer that is moved by an unknown amount may go anywhere in its object, so an object holds one kind of
+  element, or no secret beside what is sliced. So a secret array is not stored inline beside public fields that are sliced, and an enum's
+  variants do not lay a secret over a number that is read. This is a rule on the source, checked; the alternative, pointers that
+  carry a range (Stacked Borrows), would add an assumption about std that nothing proves.
+- **A release is a scalar** returned by a named fn (`crypto::ct::declassify*`), so no memory changes its label.
+
+Measured with a prototype (not a gate) on the static dump, key file and ECDHE secret as sources: two sinks are left, the Finished check's accept bit and
+`flight_kx_b`'s; three enums (`TlsEvent`, two `Result`s) and four structs (`HsSecrets`, `KeyPair`, `ServerHandshake`, `QuicServerG`) mix secrets with public data.
+
 ## Order
 
-1. **Done.** Labels (`taint_lb.rs`), the typing rules (`taint_ni.rs`), and the theorem over `taint_nr::nrun`
-   (`taint_ind::theorem_ni`, `taint_er::theorem_leak`): a certified labelling is noninterferent.
-2. The verified exec checker of a certificate, and the search for one.
-3. One whole-program dump for the check: a body missing outside a fixed list of panics, intrinsics and OS calls fails.
-4. Sources where the bytes enter (`Io::random` split by what is sent in clear, the key file) and releases by proof: the
+1. **Done.** The label theorem over `sem`: the rules, and the proof method (one labelling per fn instance, control never on a secret).
+2. A search for the byte labels over the static dump, to settle the rules on the real program; the source changes it asks for.
+3. The rules and the theorem over `sem_eff`, rule by rule.
+4. The verified exec check of a certificate, with the entry's labels, the sources and the releases fixed by its statement.
+5. Sources where the bytes enter (`Io::random` split by what is sent in clear, the key file) and releases by proof: the
    released value is the RFC's function of what was opened or sealed (COORD-CT174; bind-retry's token key as a source).
-5. ct-check runs it in place of the taint tables; `taint.txt`, its ratchet and `taint*.rs`'s tables go.
-6. The runs outside the subset (raw pointers, `Box`, closures: row sc-ct-taint-sem point (a)): the semantics grows until
-   every block the server reaches is covered; until then the check counts the blocks that are not, and the count only falls.
-7. The link from the observed runs to `sem::mir_run` (points (b), (c), (f)).
-
-The first design's `taint_nr` (runs with one memory) and `taint_lp`/`taint_lk` (their link to `mir_run`) stay.
+6. ct-check runs it in place of the taint tables; `taint.txt`, its ratchet, `taint*.rs`'s tables and the theorem over `sem` go.

@@ -13,7 +13,7 @@
 //!
 //! **`None`**: beside a run `mir_run` would not complete, one that executes a block outside the subset (`nblock_ok`: `sem`'s,
 //! any fn signature, and a transmute of an integer; so no raw pointer, union, `Box`, other transmute, `copy_nonoverlapping`
-//! or closure with captures), meets UB (`ctmir::ub`), enters a fn with two arguments whose `&mut`s lead to the same memory
+//! or closure with captures) or calls a fn without a body or without a return target, does not return, panics, meets UB (`ctmir::ub`), enters a fn with two arguments whose `&mut`s lead to the same memory
 //! (`entry_apart`), or uses a `&mut` into a variant of an enum that has since become another (`dead`), which Rust's borrow
 //! rules forbid. No premise on the types of values.
 #[cfg(verus_keep_ghost)]
