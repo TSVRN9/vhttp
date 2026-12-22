@@ -24,6 +24,7 @@ verus! {
 // ---- the instructions only `bcmp` has ----
 
 /// XOR eax, eax.
+#[verifier::spinoff_prover]
 proof fn h_zero(z: Fix, s: MState, o: int, l: nat) -> (s2: MState)
     requires at_op(z, s, o, Instr::Alu { op: Alu::Xor, w: Width::W4, dst: rg(Gpr::Rax), src: rg(Gpr::Rax) }, l),
     ensures
@@ -41,6 +42,7 @@ proof fn h_zero(z: Fix, s: MState, o: int, l: nat) -> (s2: MState)
 }
 
 /// MOV r64, [q].
+#[verifier::spinoff_prover]
 proof fn h_ld8(z: Fix, s: MState, o: int, l: nat, r: Gpr, q: Gpr) -> (s2: MState)
     requires
         at_op(z, s, o, Instr::Mov { w: Width::W8, dst: rg(r), src: md(q) }, l), r != Gpr::Rsp, mapped(s, gv(s, q), 8),
@@ -63,6 +65,7 @@ proof fn h_ld8(z: Fix, s: MState, o: int, l: nat, r: Gpr, q: Gpr) -> (s2: MState
 }
 
 /// MOVZX r32, byte [q].
+#[verifier::spinoff_prover]
 proof fn h_ldb(z: Fix, s: MState, o: int, l: nat, r: Gpr, q: Gpr) -> (s2: MState)
     requires
         at_op(z, s, o, Instr::Movx { signed: false, w: Width::W4, src_w: Width::W1, dst: r, src: md(q) }, l), r != Gpr::Rsp,
@@ -85,6 +88,7 @@ proof fn h_ldb(z: Fix, s: MState, o: int, l: nat, r: Gpr, q: Gpr) -> (s2: MState
 }
 
 /// XOR r64, [q].
+#[verifier::spinoff_prover]
 proof fn h_xorm(z: Fix, s: MState, o: int, l: nat, r: Gpr, q: Gpr) -> (s2: MState)
     requires at_op(z, s, o, alu(Alu::Xor, rg(r), md(q)), l), r != Gpr::Rsp, mapped(s, gv(s, q), 8),
     ensures
@@ -108,6 +112,7 @@ proof fn h_xorm(z: Fix, s: MState, o: int, l: nat, r: Gpr, q: Gpr) -> (s2: MStat
 }
 
 /// SETNE al.
+#[verifier::spinoff_prover]
 proof fn h_setne(z: Fix, s: MState, o: int, l: nat, b: bool) -> (s2: MState)
     requires at_op(z, s, o, Instr::Setcc { c: Cond::Ne, dst: rg(Gpr::Rax) }, l), cond(Cond::Ne, s.flags) == Some(b),
     ensures

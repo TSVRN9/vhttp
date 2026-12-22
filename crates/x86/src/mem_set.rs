@@ -42,6 +42,7 @@ pub open spec fn at_op(z: Fix, s: MState, o: int, i: Instr, l: nat) -> bool {
 }
 
 /// ADD, SUB, OR and XOR of 64 bits into a register.
+#[verifier::spinoff_prover]
 pub proof fn h_bin(z: Fix, s: MState, o: int, l: nat, op: Alu, r: Gpr, src: Opnd) -> (s2: MState)
     requires
         at_op(z, s, o, alu(op, rg(r), src), l), src is Reg || (src matches Opnd::Imm(k) && 0 <= k),
@@ -65,6 +66,7 @@ pub proof fn h_bin(z: Fix, s: MState, o: int, l: nat, op: Alu, r: Gpr, src: Opnd
 }
 
 /// CMP r64 with a register or immediate: B is "below".
+#[verifier::spinoff_prover]
 pub proof fn h_cmp(z: Fix, s: MState, o: int, l: nat, r: Gpr, src: Opnd) -> (s2: MState)
     requires at_op(z, s, o, alu(Alu::Cmp, rg(r), src), l), src is Reg || (src matches Opnd::Imm(k) && 0 <= k),
     ensures
@@ -90,6 +92,7 @@ pub proof fn h_cmp(z: Fix, s: MState, o: int, l: nat, r: Gpr, src: Opnd) -> (s2:
 }
 
 /// TEST r, r.
+#[verifier::spinoff_prover]
 pub proof fn h_test(z: Fix, s: MState, o: int, l: nat, r: Gpr) -> (s2: MState)
     requires at_op(z, s, o, alu(Alu::Test, rg(r), rg(r)), l),
     ensures
@@ -116,6 +119,7 @@ pub proof fn h_test(z: Fix, s: MState, o: int, l: nat, r: Gpr) -> (s2: MState)
 }
 
 /// A conditional jump from `o` to `tgt`, `t` its relative target as decoded.
+#[verifier::spinoff_prover]
 pub proof fn h_jcc(z: Fix, s: MState, o: int, l: nat, c: Cond, t: u64, tgt: int, b: bool) -> (s2: MState)
     requires
         at_op(z, s, o, Instr::Jcc { c, t }, l), cond(c, s.flags) == Some(b),
@@ -140,6 +144,7 @@ pub proof fn h_jcc(z: Fix, s: MState, o: int, l: nat, c: Cond, t: u64, tgt: int,
 }
 
 /// JMP from `o` to `tgt`.
+#[verifier::spinoff_prover]
 pub proof fn h_jmp(z: Fix, s: MState, o: int, l: nat, t: u64, tgt: int) -> (s2: MState)
     requires
         at_op(z, s, o, Instr::Jmp { t: Target::Direct(t) }, l),
@@ -163,6 +168,7 @@ pub proof fn h_jmp(z: Fix, s: MState, o: int, l: nat, t: u64, tgt: int) -> (s2: 
 }
 
 /// The final RET: it reads the return address at `rsp`.
+#[verifier::spinoff_prover]
 pub proof fn h_ret(z: Fix, s: MState, o: int) -> (s2: MState)
     requires at_op(z, s, o, Instr::Ret, 1), mapped(s, s.gpr[4], 8),
     ensures
@@ -345,6 +351,7 @@ pub open spec fn loop_ok(z: Fix, s: MState, x: nat) -> bool {
 }
 
 /// A store of `w` bytes of `x` at rdi.
+#[verifier::spinoff_prover]
 proof fn h_st(z: Fix, s: MState, o: int, w: Width, x: nat) -> (s2: MState)
     requires
         at_op(z, s, o, Instr::Mov { w, dst: md(Gpr::Rdi), src: rg(Gpr::Rsi) }, 3), w is W1 || w is W8,
@@ -645,6 +652,7 @@ proof fn f_imul(fs: u64, s: MState, r: Gpr, q: Gpr, l: nat) -> (f: Flags)
 }
 
 /// MOV r64 from a register or immediate.
+#[verifier::spinoff_prover]
 pub proof fn h_mov(z: Fix, s: MState, o: int, l: nat, r: Gpr, src: Opnd) -> (s2: MState)
     requires
         at_op(z, s, o, Instr::Mov { w: Width::W8, dst: rg(r), src }, l), src is Reg || (src matches Opnd::Imm(k) && 0 <= k),
@@ -664,6 +672,7 @@ pub proof fn h_mov(z: Fix, s: MState, o: int, l: nat, r: Gpr, src: Opnd) -> (s2:
 }
 
 /// MOVZX r32, r8.
+#[verifier::spinoff_prover]
 pub proof fn h_zxb(z: Fix, s: MState, o: int, l: nat, i: Instr, r: Gpr, q: Gpr) -> (s2: MState)
     requires
         at_op(z, s, o, i, l), r != Gpr::Rsp,
@@ -683,6 +692,7 @@ pub proof fn h_zxb(z: Fix, s: MState, o: int, l: nat, i: Instr, r: Gpr, q: Gpr) 
 }
 
 /// IMUL r64, r64 as a step of the routine.
+#[verifier::spinoff_prover]
 proof fn h_imul(z: Fix, s: MState, o: int, l: nat, r: Gpr, q: Gpr) -> (s2: MState)
     requires
         at_op(z, s, o, Instr::Imul { w: Width::W8, dst: r, src: rg(q), imm: None }, l), r != Gpr::Rsp,
