@@ -665,26 +665,38 @@ fn magic_exec() -> (r: Vec<u8>)
     r
 }
 
+/// Bytes `b` at the end, up to `n` bytes in all.
+fn grow(x: &mut Vec<u8>, n: usize, b: u8)
+    requires
+        old(x)@.len() <= n,
+    ensures
+        final(x)@ == old(x)@ + Seq::new((n - old(x)@.len()) as nat, |i: int| b),
+{
+    let ghost h = x@;
+    x.resize(n, b);
+    proof {
+        let z = h + Seq::new((n - h.len()) as nat, |i: int| b);
+        assert(x@.len() == n);
+        assert forall|i: int| 0 <= i < n implies x@[i] == z[i] by {
+            if i < h.len() {
+                assert(x@.take(h.len() as int)[i] == h[i]);
+            } else {
+                assert(cloned::<u8>(b, x@[i]));
+            }
+        }
+        assert(x@ =~= z);
+    }
+}
+
 /// Zeros at the end, up to `n` bytes in all.
-pub(crate) fn pad(x: &mut Vec<u8>, n: usize)
+fn pad(x: &mut Vec<u8>, n: usize)
     requires
         old(x)@.len() <= n,
     ensures
         final(x)@ == old(x)@ + Seq::new((n - old(x)@.len()) as nat, |i: int| 0u8),
 {
-    let ghost h = x@;
-    x.resize(n, 0u8);
-    proof {
-        assert(x@.len() == n);
-        assert forall|i: int| 0 <= i < n implies x@[i] == (h + Seq::new((n - h.len()) as nat, |i: int| 0u8))[i] by {
-            if i < h.len() {
-                assert(x@.take(h.len() as int)[i] == h[i]);
-            } else {
-                assert(cloned::<u8>(0u8, x@[i]));
-            }
-        }
-        assert(x@ =~= h + Seq::new((n - h.len()) as nat, |i: int| 0u8));
-    }
+    grow(x, n, 0);
+    assert(x@ =~= old(x)@ + Seq::new((n - old(x)@.len()) as nat, |i: int| 0u8));
 }
 
 /// The block holding bytes `from .. to` of `d`.
@@ -1418,17 +1430,16 @@ fn make_mirror(j: usize) -> (x: Vec<u8>)
         x@.len() == BLOCK,
 {
     let mut x: Vec<u8> = Vec::with_capacity(BLOCK);
-    while x.len() < BLOCK
-        invariant
-            x@.len() <= BLOCK,
-            x@ == mirror_block(j as int).take(x@.len() as int),
-        decreases BLOCK - x@.len(),
-    {
-        let c = x.len();
-        x.push(if c < 4080 && c % FLAGS <= j { 1 } else { 0 });
-        assert(x@ =~= mirror_block(j as int).take(c + 1));
-    }
-    assert(x@ =~= mirror_block(j as int));
+    let ghost m = mirror_block(j as int);
+    grow(&mut x, j + 1, 1);
+    pad(&mut x, 1360);
+    assert(x@ =~= m.take(1360));
+    grow(&mut x, 1360 + j + 1, 1);
+    pad(&mut x, 2720);
+    assert(x@ =~= m.take(2720));
+    grow(&mut x, 2720 + j + 1, 1);
+    pad(&mut x, BLOCK);
+    assert(x@ =~= m);
     x
 }
 
@@ -1437,15 +1448,8 @@ fn zeros() -> (x: Vec<u8>)
         x@ == Seq::new(BLOCK as nat, |k: int| 0u8),
 {
     let mut x: Vec<u8> = Vec::with_capacity(BLOCK);
-    while x.len() < BLOCK
-        invariant
-            x@.len() <= BLOCK,
-            x@ == Seq::new(x@.len(), |k: int| 0u8),
-        decreases BLOCK - x@.len(),
-    {
-        x.push(0);
-        assert(x@ =~= Seq::new(x@.len(), |k: int| 0u8));
-    }
+    pad(&mut x, BLOCK);
+    assert(x@ =~= Seq::new(BLOCK as nat, |k: int| 0u8));
     x
 }
 

@@ -1,4 +1,4 @@
-//! CRC-32C (Castagnoli, reflected; iSCSI's), table driven, and what it is good for: `lemma_burst`, two sealed strings
+//! CRC-32C (Castagnoli, reflected; iSCSI's), eight bytes at a time by eight tables (Intel's "slicing by 8"), and what it is good for: `lemma_burst`, two sealed strings
 //! of one length that differ only within 4 consecutive bytes are equal. That is a theorem about the code, not an
 //! assumption that checksums do not collide.
 use vstd::prelude::*;
@@ -458,36 +458,202 @@ proof fn lemma_run_add(s: u32, a: Seq<u8>, b: Seq<u8>)
     }
 }
 
+// --- eight bytes at a time ---
+
+/// `n` byte steps with no input.
+pub open spec fn turns(n: nat, x: u32) -> u32
+    decreases n,
+{
+    if n == 0 {
+        x
+    } else {
+        eight(turns((n - 1) as nat, x))
+    }
+}
+
+proof fn lemma_bit_xor(a: u32, b: u32)
+    ensures
+        bit(a ^ b) == bit(a) ^ bit(b),
+{
+    assert((if (a ^ b) & 1 == 1 { ((a ^ b) >> 1) ^ 0x82F63B78u32 } else { (a ^ b) >> 1 }) == (if a & 1 == 1 {
+        (a >> 1) ^ 0x82F63B78u32
+    } else {
+        a >> 1
+    }) ^ (if b & 1 == 1 { (b >> 1) ^ 0x82F63B78u32 } else { b >> 1 })) by (bit_vector);
+}
+
+proof fn lemma_eight_xor(a: u32, b: u32)
+    ensures
+        eight(a ^ b) == eight(a) ^ eight(b),
+{
+    let a1 = bit(a); let a2 = bit(a1); let a3 = bit(a2); let a4 = bit(a3); let a5 = bit(a4); let a6 = bit(a5); let a7 = bit(a6);
+    let b1 = bit(b); let b2 = bit(b1); let b3 = bit(b2); let b4 = bit(b3); let b5 = bit(b4); let b6 = bit(b5); let b7 = bit(b6);
+    lemma_bit_xor(a, b);
+    lemma_bit_xor(a1, b1);
+    lemma_bit_xor(a2, b2);
+    lemma_bit_xor(a3, b3);
+    lemma_bit_xor(a4, b4);
+    lemma_bit_xor(a5, b5);
+    lemma_bit_xor(a6, b6);
+    lemma_bit_xor(a7, b7);
+}
+
+proof fn lemma_turns_xor(n: nat, a: u32, b: u32)
+    ensures
+        turns(n, a ^ b) == turns(n, a) ^ turns(n, b),
+    decreases n,
+{
+    if n > 0 {
+        lemma_turns_xor((n - 1) as nat, a, b);
+        lemma_eight_xor(turns((n - 1) as nat, a), turns((n - 1) as nat, b));
+    }
+}
+
+proof fn lemma_turns_add(n: nat, m: nat, x: u32)
+    ensures
+        turns(n + m, x) == turns(n, turns(m, x)),
+    decreases n,
+{
+    if n > 0 {
+        lemma_turns_add((n - 1) as nat, m, x);
+        assert(turns(n + m, x) == eight(turns((n - 1) as nat + m, x)));
+    }
+}
+
+/// A step only moves down what is above the low byte.
+proof fn lemma_turns_down(n: nat, y: u32)
+    requires
+        y < 0x100_0000,
+    ensures
+        turns(n + 1, y << 8) == turns(n, y),
+{
+    assert((y << 8) & 0xff == 0 && (y << 8) >> 8 == y && 0u32 ^ (y << 8) == y << 8 && 0u32 ^ y == y) by (bit_vector)
+        requires
+            y < 0x100_0000,
+    ;
+    assert(bit(0) == 0) by {
+        assert(0u32 & 1 == 0 && 0u32 >> 1 == 0) by (bit_vector);
+    }
+    lemma_eight_high(0, y << 8);
+    lemma_turns_add(n, 1, y << 8);
+    reveal_with_fuel(turns, 2);
+}
+
+/// What `n + 4` steps make of a word, from what they make of each byte.
+proof fn lemma_slice(n: nat, x: u32)
+    ensures
+        turns(n + 4, x) == turns(n + 4, x & 0xff) ^ turns(n + 3, (x >> 8) & 0xff) ^ turns(n + 2, (x >> 16) & 0xff) ^ turns(n + 1, x >> 24),
+{
+    let (a, b, c, d) = (x & 0xff, (x >> 8) & 0xff, (x >> 16) & 0xff, x >> 24);
+    let (b1, c1, d1) = (b << 8, (c << 8) << 8, ((d << 8) << 8) << 8);
+    assert(x == a ^ b1 ^ c1 ^ d1 && b < 256 && c < 256 && d < 256 && c << 8 < 0x100_0000 && d << 8 < 0x100_0000 && (d << 8) << 8 < 0x100_0000)
+        by (bit_vector)
+        requires
+            a == x & 0xff,
+            b == (x >> 8) & 0xff,
+            c == (x >> 16) & 0xff,
+            d == x >> 24,
+            b1 == b << 8,
+            c1 == (c << 8) << 8,
+            d1 == ((d << 8) << 8) << 8,
+    ;
+    lemma_turns_xor(n + 4, a ^ b1 ^ c1, d1);
+    lemma_turns_xor(n + 4, a ^ b1, c1);
+    lemma_turns_xor(n + 4, a, b1);
+    lemma_turns_down(n + 3, b);
+    lemma_turns_down(n + 3, c << 8);
+    lemma_turns_down(n + 2, c);
+    lemma_turns_down(n + 3, (d << 8) << 8);
+    lemma_turns_down(n + 2, d << 8);
+    lemma_turns_down(n + 1, d);
+}
+
+/// Eight bytes of input.
+proof fn lemma_eight_bytes(s: u32, a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, g: u8, h: u8)
+    ensures
+        step4(step4(s, a, b, c, d), e, f, g, h) == turns(8, s ^ word(a, b, c, d)) ^ turns(4, word(e, f, g, h)),
+{
+    let x = s ^ word(a, b, c, d);
+    let y = word(e, f, g, h);
+    reveal_with_fuel(turns, 5);
+    lemma_step4(s, a, b, c, d);
+    lemma_step4(step4(s, a, b, c, d), e, f, g, h);
+    lemma_turns_xor(4, turns(4, x), y);
+    lemma_turns_add(4, 4, x);
+}
+
 // --- code ---
 
-/// The table of byte steps.
+/// Eight tables of 256: in table `k`, what `k + 1` steps make of each byte.
 pub struct Crc {
     table: Vec<u32>,
 }
 
 impl Crc {
     pub closed spec fn inv(&self) -> bool {
-        &&& self.table@.len() == 256
-        &&& forall|i: int| 0 <= i < 256 ==> #[trigger] self.table@[i] == eight(i as u32)
+        &&& self.table@.len() == 2048
+        &&& forall|k: int, i: int| 0 <= k < 8 && 0 <= i < 256 ==> self.at(k, i) == turns((k + 1) as nat, i as u32)
+    }
+
+    spec fn at(&self, k: int, i: int) -> u32 {
+        self.table@[k * 256 + i]
     }
 
     pub fn new() -> (r: Crc)
         ensures
             r.inv(),
     {
-        let mut table: Vec<u32> = Vec::with_capacity(256);
-        let mut i: u32 = 0;
-        while i < 256
+        let mut table: Vec<u32> = Vec::with_capacity(2048);
+        let mut n: u32 = 0;
+        while n < 2048
             invariant
-                i <= 256,
-                table@.len() == i,
-                forall|j: int| 0 <= j < i ==> #[trigger] table@[j] == eight(j as u32),
-            decreases 256 - i,
+                n <= 2048,
+                table@.len() == n,
+                forall|j: int| 0 <= j < n ==> #[trigger] table@[j] == turns((j / 256 + 1) as nat, (j % 256) as u32),
+            decreases 2048 - n,
         {
-            table.push(eight_exec(i));
-            i += 1;
+            let x = if n < 256 {
+                n
+            } else {
+                table[(n - 256) as usize]
+            };
+            proof {
+                reveal_with_fuel(turns, 2);
+                if n >= 256 {
+                    assert((n - 256) / 256 + 1 == n as int / 256 && (n - 256) % 256 == n as int % 256);
+                }
+            }
+            table.push(eight_exec(x));
+            n += 1;
         }
-        Crc { table }
+        let r = Crc { table };
+        assert forall|k: int, i: int| 0 <= k < 8 && 0 <= i < 256 implies r.at(k, i) == turns((k + 1) as nat, i as u32) by {
+            let j = k * 256 + i;
+            assert(j / 256 == k && j % 256 == i);
+            assert(table@[j] == turns((j / 256 + 1) as nat, (j % 256) as u32));
+        }
+        r
+    }
+
+    /// `k + 4` steps of a word.
+    fn slice(&self, k: usize, x: u32) -> (r: u32)
+        requires
+            self.inv(),
+            k == 0 || k == 4,
+        ensures
+            r == turns((k + 4) as nat, x),
+    {
+        proof {
+            lemma_slice(k as nat, x);
+            assert(x & 0xff < 256 && (x >> 8) & 0xff < 256 && (x >> 16) & 0xff < 256 && x >> 24 < 256) by (bit_vector);
+            assert(self.at(k + 3, (x & 0xff) as int) == turns((k + 4) as nat, x & 0xff));
+            assert(self.at(k + 2, ((x >> 8) & 0xff) as int) == turns((k + 3) as nat, (x >> 8) & 0xff));
+            assert(self.at(k + 1, ((x >> 16) & 0xff) as int) == turns((k + 2) as nat, (x >> 16) & 0xff));
+            assert(self.at(k as int, (x >> 24) as int) == turns((k + 1) as nat, x >> 24));
+        }
+        let t = &self.table;
+        t[(k + 3) * 256 + (x & 0xff) as usize] ^ t[(k + 2) * 256 + ((x >> 8) & 0xff) as usize] ^ t[(k + 1) * 256 + ((x >> 16) & 0xff) as usize]
+            ^ t[k * 256 + (x >> 24) as usize]
     }
 
     fn step(&self, s: u32, b: u8) -> (r: u32)
@@ -506,6 +672,8 @@ impl Crc {
                     hi == x & 0xffff_ff00,
             ;
             lemma_eight_high(lo, hi);
+            reveal_with_fuel(turns, 2);
+            assert(self.at(0, lo as int) == eight(lo));
         }
         self.table[(x & 0xff) as usize] ^ (x >> 8)
     }
@@ -521,6 +689,23 @@ impl Crc {
         let mut s: u32 = s0;
         let mut i: usize = 0;
         assert(d@.take(0).len() == 0);
+        while n - i >= 8
+            invariant
+                self.inv(),
+                i <= n <= d@.len(),
+                s == run(s0, d@.take(i as int)),
+            decreases n - i,
+        {
+            proof {
+                lemma_run_take4(s0, d@, i as int);
+                lemma_run_take4(s0, d@, i + 4);
+                lemma_eight_bytes(s, d@[i as int], d@[i + 1], d@[i + 2], d@[i + 3], d@[i + 4], d@[i + 5], d@[i + 6], d@[i + 7]);
+            }
+            let x = s ^ ((d[i] as u32) ^ ((d[i + 1] as u32) << 8) ^ ((d[i + 2] as u32) << 16) ^ ((d[i + 3] as u32) << 24));
+            let y = (d[i + 4] as u32) ^ ((d[i + 5] as u32) << 8) ^ ((d[i + 6] as u32) << 16) ^ ((d[i + 7] as u32) << 24);
+            s = self.slice(4, x) ^ self.slice(0, y);
+            i += 8;
+        }
         while i < n
             invariant
                 self.inv(),
