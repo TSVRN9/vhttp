@@ -297,10 +297,11 @@ fn streams_send() {
     });
 }
 
-/// n open streams with a one-byte request each, then answered one by one: the table's own work per stream.
+/// n open streams with a one-byte request each, then answered one by one: the table's own work per stream. At most
+/// `MAX_LOCAL_STREAMS` (100) can be open.
 #[test]
 fn streams_many() {
-    linear("streams_many", 64, |n, w| {
+    linear("streams_many", 25, |n, w| {
         let mut s = Streams::new(&open_tp(n as u64), &open_tp(n as u64), Tracked::assume_new());
         let mut got = Vec::new();
         for i in 0..n as u64 {
