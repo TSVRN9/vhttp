@@ -1,16 +1,16 @@
-//! The database's files: `X` holds the pages and `X-log` the log (docs/db/disk/interface.md, "Files").
-use crate::count::{Counted, Tally};
+//! A database's file (docs/db/disk/interface.md, "Files"): made under a temporary name, opened, made longer.
+use crate::count::{Counted, Tallies};
 use db_disk::disk::BLOCK;
 use db_disk_file::FileDisk;
 use dbkv::session::Sql;
 use std::fs::{File, TryLockError};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 pub type Dev = Counted<FileDisk>;
-pub type FileSql = Sql<Dev, Dev>;
+pub type FileSql = Sql<Dev>;
 
-/// Sizes in blocks of 4096 bytes. They are fixed when the database is made: the log bounds one transaction, the pages all data.
+/// Sizes in blocks of 4096 bytes. The log's is fixed for ever and bounds one transaction; the pages' can be raised by `grow`.
 #[derive(Clone, Copy, Debug)]
 pub struct Size {
     pub log: u64,
@@ -18,99 +18,99 @@ pub struct Size {
 }
 
 impl Default for Size {
-    /// 4 MiB, as SQLite's log before a checkpoint, and 256 MiB.
+    /// 4 MiB, as SQLite's log before a checkpoint, and 64 MiB.
     fn default() -> Self {
-        Size { log: 1024, pages: 65536 }
+        Size { log: 1024, pages: 16384 }
     }
 }
 
-/// What the devices were asked, by file.
-#[derive(Clone)]
-pub struct Tallies {
-    pub log: Tally,
-    pub pages: Tally,
+fn at(p: &Path, e: impl std::fmt::Display) -> String {
+    format!("{}: {e}", p.display())
 }
 
-pub fn log_name(p: &Path) -> PathBuf {
-    with(p, "-log")
-}
-
-fn with(p: &Path, suffix: &str) -> PathBuf {
+/// The new file's name until it is whole.
+fn new_name(p: &Path) -> PathBuf {
     let mut s = p.as_os_str().to_owned();
-    s.push(suffix);
+    s.push("-new");
     s.into()
 }
 
 /// Removes what a creation that a crash cut short left under a temporary name; refuses while one is under way.
 fn clear(p: &Path) -> Result<(), String> {
-    let say = |e: std::io::Error| format!("{}: {e}", p.display());
     match File::open(p) {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(say(e)),
+        Err(e) => Err(at(p, e)),
         Ok(f) => match f.try_lock() {
-            Err(TryLockError::WouldBlock) => Err(format!("{}: another process is creating it", p.display())),
-            Err(TryLockError::Error(e)) => Err(say(e)),
-            Ok(()) => std::fs::remove_file(p).map_err(say),
+            Err(TryLockError::WouldBlock) => Err(at(p, "another process is creating it")),
+            Err(TryLockError::Error(e)) => Err(at(p, e)),
+            Ok(()) => std::fs::remove_file(p).map_err(|e| at(p, e)),
         },
     }
 }
 
-fn over(log: FileDisk, pages: FileDisk) -> (Dev, Dev, Tallies) {
-    let ((l, log), (p, pages)) = (Counted::new(log), Counted::new(pages));
-    (l, p, Tallies { log, pages })
-}
-
-/// A new database. It has its name only once it is whole and on the drive.
-pub fn create(path: &Path, size: Size) -> Result<(FileSql, Tallies), String> {
-    let log = log_name(path);
-    let (path_new, log_new) = (with(path, "-new"), with(&log, "-new"));
-    for p in [path, &log] {
-        if p.symlink_metadata().is_ok() {
-            return Err(format!("{}: exists", p.display()));
-        }
+/// A new file of `size` that `format` makes a database. It has its name only once it is whole and on the drive.
+pub fn create_with<T>(path: &Path, size: Size, format: impl FnOnce(Dev, u64) -> Result<T, String>) -> Result<(T, Tallies), String> {
+    if path.symlink_metadata().is_ok() {
+        return Err(at(path, "exists"));
     }
-    clear(&path_new)?;
-    clear(&log_new)?;
-    let make = |p: &Path, n| FileDisk::create(p, n).map_err(|e| format!("{}: {e}", p.display()));
-    let (l, p, t) = over(make(&log_new, size.log)?, make(&path_new, size.pages)?);
-    let db = Sql::create(l, p).map_err(|e| {
-        format!("cannot format {} blocks of log and {} of pages of {BLOCK} bytes: {e:?}", size.log, size.pages)
-    });
-    let db = db.inspect_err(|_| {
-        let _ = (std::fs::remove_file(&path_new), std::fs::remove_file(&log_new));
+    let new = new_name(path);
+    clear(&new)?;
+    let disk = FileDisk::create(&new, 1 + size.log + size.pages).map_err(|e| at(&new, e))?;
+    let (dev, t) = Counted::new(disk, size.log);
+    let db = format(dev, size.log).inspect_err(|_| {
+        let _ = std::fs::remove_file(&new);
     })?;
-    // the log last: where it has its name, there is a database
-    FileDisk::publish(&path_new, path).map_err(|e| format!("{}: {e}", path.display()))?;
-    FileDisk::publish(&log_new, &log).map_err(|e| format!("{}: {e}", log.display()))?;
+    FileDisk::publish(&new, path).map_err(|e| at(path, e))?;
     Ok((db, t))
 }
 
-/// The database a crash or an orderly end left. The files must be this database's (docs/db/TRUSTED.md).
-pub fn open(path: &Path) -> Result<(FileSql, Tallies), String> {
-    let log = log_name(path);
-    let get = |p: &Path| {
-        FileDisk::open(p).map_err(|e| match e.kind() {
-            ErrorKind::WouldBlock => format!("{}: in use by another process", p.display()),
-            _ => format!("{}: {e}", p.display()),
-        })
-    };
-    let pages = get(path)?;
-    let (l, p, t) = over(get(&log)?, pages);
-    match Sql::open(l, p) {
-        Ok(db) => Ok((db, t)),
-        Err(e) => Err(format!("{}: cannot be opened: {:?}", path.display(), e.err)),
+pub fn create(path: &Path, size: Size) -> Result<(FileSql, Tallies), String> {
+    create_with(path, size, |dev, log| {
+        Sql::create(dev, log).map_err(|e| format!("cannot format {log} blocks of log and {} of pages: {e:?}", size.pages))
+    })
+}
+
+/// The length of the log that the file's first block names. A file that does not begin as a database does is refused here, before
+/// anything can write to it.
+fn log_of(path: &Path) -> Result<u64, String> {
+    let mut b = [0; 16];
+    match File::open(path).and_then(|mut f| f.read_exact(&mut b)) {
+        Err(e) if e.kind() != ErrorKind::UnexpectedEof => Err(at(path, e)),
+        Ok(()) if b.starts_with(b"vdbfile1") => Ok(u64::from_le_bytes(b[8..].try_into().unwrap_or_default())),
+        _ => Err(at(path, "not a database")),
     }
 }
 
-/// The database, made if neither file is there. A page file without its log is refused, not removed: it is a creation that a crash
-/// cut short, or somebody's file.
-pub fn open_or_create(path: &Path, size: Size) -> Result<(FileSql, Tallies), String> {
-    match (path.exists(), log_name(path).exists()) {
-        (false, false) => create(path, size),
-        (true, false) => Err(format!(
-            "{}: has no log beside it: not a database, or one whose creation was cut short; remove it to begin again",
-            path.display()
-        )),
-        _ => open(path),
+/// The device of an existing database.
+pub fn device(path: &Path) -> Result<(Dev, Tallies), String> {
+    let log = log_of(path)?;
+    let disk = FileDisk::open(path).map_err(|e| match e.kind() {
+        ErrorKind::WouldBlock => at(path, "in use by another process"),
+        _ => at(path, e),
+    })?;
+    Ok(Counted::new(disk, log.min(u64::MAX - 1)))
+}
+
+/// The database a crash or an orderly end left. It must have been made by `create`, for tables: `Sql::open` relies on it.
+pub fn open(path: &Path) -> Result<(FileSql, Tallies), String> {
+    let (dev, t) = device(path)?;
+    match Sql::open(dev) {
+        Ok(db) => Ok((db, t)),
+        Err(e) => Err(at(path, format!("cannot be opened: {:?}", e.err))),
     }
+}
+
+pub fn open_or_create(path: &Path, size: Size) -> Result<(FileSql, Tallies), String> {
+    if path.exists() {
+        open(path)
+    } else {
+        create(path, size)
+    }
+}
+
+/// Adds `blocks` to a closed database's pages.
+pub fn grow(path: &Path, blocks: u64) -> Result<(), String> {
+    log_of(path)?;
+    let len = std::fs::metadata(path).map_err(|e| at(path, e))?.len();
+    FileDisk::grow(path, len / BLOCK as u64 + blocks).map_err(|e| at(path, e))
 }

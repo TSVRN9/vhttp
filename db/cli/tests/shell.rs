@@ -54,6 +54,21 @@ fn a_database_that_stays() {
 }
 
 #[test]
+fn a_full_file_can_grow() {
+    let d = Dir::new("grow");
+    d.sh(&["d", "CREATE TABLE t (a INT PRIMARY KEY, b TEXT)"], "");
+    // 1 MiB of pages holds less than 2000 rows of 900 bytes
+    let row = |i: u32| format!("INSERT INTO t VALUES ({i}, '{}');\n", "x".repeat(900));
+    let (_, err, rc) = d.sh(&["--bail", "d"], &(0..2000).map(row).collect::<String>());
+    assert!(rc == 1 && err.contains("Full"), "{err}");
+    let kept: u32 = d.sh(&["d", "SELECT COUNT(*) FROM t"], "").0.trim().parse().unwrap();
+    assert!(kept > 500);
+    let r = d.sh(&["--grow-mib", "1", "d"], &(kept + 1..kept + 50).map(row).collect::<String>());
+    assert_eq!((r.1, r.2), (String::new(), 0));
+    assert_eq!(d.sh(&["d", "SELECT COUNT(*) FROM t"], "").0, format!("{}\n", kept + 49));
+}
+
+#[test]
 fn files_that_are_not_ours() {
     let d = Dir::new("not-ours");
     let notes = d.0.join("notes");
@@ -61,10 +76,13 @@ fn files_that_are_not_ours() {
     let (_, err, rc) = d.sh(&["notes", "SELECT 1"], "");
     assert!(rc == 2 && !err.is_empty(), "{err}");
     assert_eq!(std::fs::read(&notes).unwrap(), b"text");
+    // whole blocks, but no database: nothing is written there either
+    std::fs::write(&notes, [7; 8192]).unwrap();
+    assert_eq!(d.sh(&["notes", "SELECT 1"], "").2, 2);
+    assert_eq!(std::fs::read(&notes).unwrap(), [7; 8192]);
     assert_eq!(d.sh(&["no/such/dir/d", "SELECT 1"], "").2, 2);
     // what an interrupted creation left does not stop the next
     std::fs::write(d.0.join("d-new"), "").unwrap();
-    std::fs::write(d.0.join("d-log-new"), "x").unwrap();
     assert_eq!(d.sh(&["d", "SELECT 1"], "").0, "1\n");
-    assert_eq!(std::fs::read_dir(&d.0).unwrap().count(), 3);
+    assert_eq!(std::fs::read_dir(&d.0).unwrap().count(), 2);
 }

@@ -1,7 +1,7 @@
 //! `dbsh FILE [SQL..]`: SQL on a database file. docs/db/cli.md.
 #![forbid(unsafe_code)]
-use db_cli::count::Io;
-use db_cli::files::{open, open_or_create, Dev, Size, Tallies};
+use db_cli::count::{Io, Tallies};
+use db_cli::files::{grow, open, open_or_create, Dev, Size};
 use db_cli::shell::{first, is_blank, show, why, Mode, Shell};
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
@@ -13,7 +13,8 @@ Runs each SQL text, or statements from standard input. Makes the database if it 
   --mode list|quote|table  how rows are written (table at a terminal, else list)
   --bail                   stop at the first error
   --stats                  after each statement: time and what the devices were asked
-  --log-mib N, --pages-mib N  sizes of a new database, fixed for ever (4, 256)";
+  --log-mib N, --pages-mib N  sizes of a new database (4, 64)
+  --grow-mib N             first make an existing database's file longer by this";
 
 const HELP: &str = "Statements end with a semicolon. Commands, a line each:
   .conn N        use connection N, each with a transaction of its own
@@ -25,7 +26,7 @@ const HELP: &str = "Statements end with a semicolon. Commands, a line each:
 struct App {
     path: PathBuf,
     /// `None` when the last `.open` failed.
-    sh: Option<(Shell<Dev, Dev>, Tallies)>,
+    sh: Option<(Shell<Dev>, Tallies)>,
     mode: Mode,
     stats: bool,
     failed: bool,
@@ -63,8 +64,8 @@ impl App {
             Err(e) => self.error(&why(&e)),
         }
         if self.stats {
-            let d = |n, i: Io| format!("{n}: {} reads, {} writes, {} flushes", i.reads, i.writes, i.flushes);
-            eprintln!("{:.3} ms; {}; {}", took.as_secs_f64() * 1e3, d("log", l), d("pages", p));
+            let d = |n, i: Io| format!("{n}: {} reads, {} writes", i.reads, i.writes);
+            eprintln!("{:.3} ms; {}; {}; {} flushes", took.as_secs_f64() * 1e3, d("log", l), d("pages", p), l.flushes);
         }
         Ok(())
     }
@@ -146,6 +147,7 @@ fn main() -> ExitCode {
     };
     let mut args = std::env::args_os().skip(1).peekable();
     let (mut size, mut mode, mut bail, mut stats) = (Size::default(), None, false, false);
+    let mut longer = 0;
     while let Some(a) = args.next_if(|a| a.as_encoded_bytes().starts_with(b"--")) {
         let a = a.to_string_lossy().into_owned();
         let mib = |v: Option<std::ffi::OsString>| {
@@ -163,9 +165,10 @@ fn main() -> ExitCode {
                 Some(m) => mode = Some(m),
                 None => return usage("--mode list|quote|table"),
             },
-            "--log-mib" | "--pages-mib" => match mib(args.next()) {
+            "--log-mib" | "--pages-mib" | "--grow-mib" => match mib(args.next()) {
                 Some(n) if a == "--log-mib" => size.log = n,
-                Some(n) => size.pages = n,
+                Some(n) if a == "--pages-mib" => size.pages = n,
+                Some(n) => longer = n,
                 None => return usage(&format!("{a} needs a number of MiB")),
             },
             _ => return usage(&format!("no option {a}")),
@@ -173,7 +176,8 @@ fn main() -> ExitCode {
     }
     let Some(path) = args.next() else { return usage("no file named") };
     let path = PathBuf::from(path);
-    let sh = match open_or_create(&path, size) {
+    let ready = if longer > 0 { grow(&path, longer) } else { Ok(()) };
+    let sh = match ready.and_then(|()| open_or_create(&path, size)) {
         Ok((db, t)) => Some((Shell::new(db), t)),
         Err(e) => {
             eprintln!("dbsh: {e}");

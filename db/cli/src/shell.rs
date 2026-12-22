@@ -57,7 +57,7 @@ pub fn why(f: &Fail) -> String {
         Fail::Store(DbError::Conflict) => "Conflict: another transaction wrote since this one began; it is rolled back, run it again".into(),
         Fail::Store(DbError::Io) => "Io: the device failed; .open the database again to see what was kept".into(),
         Fail::Store(DbError::TooBig) => "TooBig: a row, a key or the transaction is too large; it is rolled back".into(),
-        Fail::Store(DbError::Full) => "Full: no room for more pages; the transaction is rolled back".into(),
+        Fail::Store(DbError::Full) => "Full: no room for more pages; the transaction is rolled back; dbsh --grow-mib makes the file longer".into(),
         Fail::Store(DbError::Read) => "Read: a page could not be read; the transaction is rolled back".into(),
         Fail::Store(DbError::Corrupt) => "Corrupt: a page is damaged; the transaction is rolled back".into(),
         Fail::RolledBack => "RolledBack: the transaction was rolled back by an earlier error; ROLLBACK ends it".into(),
@@ -168,14 +168,14 @@ pub fn show(out: &mut impl Write, mode: Mode, r: &Out) -> io::Result<()> {
 }
 
 /// Connections of one database, by the numbers its user gives them.
-pub struct Shell<L: Disk, P: Disk> {
-    pub db: Sql<L, P>,
+pub struct Shell<D: Disk> {
+    pub db: Sql<D>,
     conns: Vec<(u64, usize)>,
     now: usize,
 }
 
-impl<L: Disk, P: Disk> Shell<L, P> {
-    pub fn new(mut db: Sql<L, P>) -> Self {
+impl<D: Disk> Shell<D> {
+    pub fn new(mut db: Sql<D>) -> Self {
         let now = db.connect();
         Shell { db, conns: vec![(0, now)], now }
     }

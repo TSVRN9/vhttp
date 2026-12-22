@@ -1,15 +1,13 @@
 //! `db-bench DIR [ROWS]`: this database against SQLite at `synchronous=FULL`, on files in DIR; prints the tables of docs/db/bench.md.
 //! Every operation is counted (reads, writes, flushes, bytes) as well as timed: times are this machine's, counts are the code's.
-use db_cli::count::Io;
-use db_cli::files::{self, FileSql, Size, Tallies};
+use db_cli::count::{Io, Tallies};
+use db_cli::files::{self, FileSql, Size};
 use db_cli::shell::Shell;
 use db_cli::sqlite::{self, Got, Sqlite};
 use db_query::exec::Out;
 use dbkv::api::Database;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-
-type Dev = files::Dev;
 
 /// Something that runs SQL and says how many rows it touched.
 trait Engine {
@@ -18,7 +16,7 @@ trait Engine {
     fn io(&self) -> (Io, Io);
 }
 
-struct Ours(Shell<Dev, Dev>, Tallies);
+struct Ours(Shell<files::Dev>, Tallies);
 
 impl Ours {
     fn over((db, t): (FileSql, Tallies)) -> Ours {
@@ -201,11 +199,9 @@ fn keys(dir: &Path, n: u64) {
     let val = |i: u64| format!("{i:09}{}", &PAD[..90]).into_bytes();
     let mut rng = Rng(7);
     let size = Size::default();
-    let (l, p) = (dir.join("kv-log"), dir.join("kv"));
-    let mk = |p: &Path, n| db_cli::count::Counted::new(db_disk_file::FileDisk::create(p, n).unwrap());
-    let ((l, lt), (p, pt)) = (mk(&l, size.log), mk(&p, size.pages));
-    let mut db = Database::create(l, p).unwrap();
-    let io = |_: &Database<_, _>| (lt.get(), pt.get());
+    let make = |d, log| Database::create(d, log).map_err(|e| format!("{e:?}"));
+    let (mut db, tally) = files::create_with(&dir.join("kv"), size, make).unwrap();
+    let io = |_: &Database<_>| (tally.log.get(), tally.pages.get());
     for ids in (0..n).collect::<Vec<_>>().chunks(1000) {
         let t = db.begin().unwrap();
         ids.iter().for_each(|&i| db.put(t, &key(i), PAD.as_bytes()).unwrap());
@@ -250,49 +246,60 @@ fn keys(dir: &Path, n: u64) {
         d.commit(t).unwrap()
     });
     c.row("put and commit", "ours");
+    let c = time(&mut db, io, 50, |d, i| {
+        for j in 0..100 {
+            let t = d.begin().unwrap();
+            d.put(t, &key(rng.below(n)), &val(100 * i + j)).unwrap();
+            d.commit_lazy(t).unwrap();
+        }
+        d.sync().unwrap()
+    });
+    c.row("100 lazy commits, one sync", "ours");
     let c = time(&mut put, |_| sqlite::io(), 5000, |p, i| {
         p.run(&[&key(rng.below(n)), &val(i)]).unwrap();
     });
     c.row("put and commit", "SQLite, WAL");
 }
 
-/// Opening, by how full the log is and how large the file.
+/// Opening after a crash, by how many rows there are and how many commits are in the log.
 fn opening(dir: &Path) {
-    println!("\n### Opening\n\n| engine | page file | commits in the log | ms | reads |\n|---|---|---|---|---|");
-    for (mib, commits) in [(16, 0), (16, 100), (16, 240), (256, 0), (256, 240), (1024, 0)] {
-        let p = dir.join(format!("open{mib}-{commits}"));
-        let mut e = Ours::over(files::create(&p, Size { pages: mib * 256, ..Size::default() }).unwrap());
-        e.sql("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT NOT NULL)");
-        (0..commits).for_each(|i| assert_eq!(e.sql(&format!("INSERT INTO t VALUES ({i}, '{PAD}')")), 1));
-        drop(e);
+    println!("\n### Opening after a crash, to the first answer\n\n| engine | rows | commits since | ms | reads | writes | flushes |\n|---|---|---|---|---|---|---|");
+    const TABLE: &str = "CREATE TABLE t (id INTEGER PRIMARY KEY, k INT NOT NULL, v TEXT NOT NULL)";
+    let fill = |e: &mut dyn Engine, rows, commits| {
+        e.sql(TABLE);
+        load(e, "t", rows);
+        (0..commits).for_each(|i| assert_eq!(e.sql(&format!("INSERT INTO t VALUES ({}, 0, '{PAD}')", rows + i)), 1));
+    };
+    let show = |who, rows, commits, start: Instant, (l, p): (Io, Io)| {
+        let (ms, io) = (start.elapsed().as_secs_f64() * 1e3, l.plus(p));
+        println!("| {who} | {rows} | {commits} | {ms:.2} | {} | {} | {} |", io.reads, io.writes, io.flushes);
+    };
+    for (rows, commits) in [(0, 0), (0, 200), (2000, 0), (20000, 0), (20000, 200)] {
+        // both files are copied while open: closing SQLite's would empty the log
+        let p = dir.join(format!("open{rows}-{commits}"));
+        let mut e = Ours::over(files::create(&p, Size::default()).unwrap());
+        fill(&mut e, rows, commits);
+        let q = p.with_extension("copy");
+        std::fs::copy(&p, &q).unwrap();
         let start = Instant::now();
-        let mut e = Ours::over(files::open(&p).unwrap());
-        assert_eq!(e.sql("SELECT id FROM t WHERE id = 0"), commits.min(1));
-        let (l, f) = e.io();
-        println!("| ours | {mib} MiB | {commits} | {:.2} | {} |", start.elapsed().as_secs_f64() * 1e3, l.reads + f.reads);
-        drop(e);
-        for f in [files::log_name(&p), p] {
-            std::fs::remove_file(f).unwrap();
-        }
-    }
-    for commits in [0, 240, 900] {
-        let p = dir.join(format!("open-lite{commits}"));
+        let mut e = Ours::over(files::open(&q).unwrap());
+        assert_eq!(e.sql("SELECT id FROM t WHERE id = 0"), (rows + commits).min(1));
+        show("ours", rows, commits, start, e.io());
+
+        let p = dir.join(format!("lite{rows}-{commits}"));
         let mut s = Sqlite::open(p.to_str().unwrap());
-        for q in ["PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT NOT NULL)"] {
-            s.sql(q);
-        }
-        (0..commits).for_each(|i| assert_eq!(s.sql(&format!("INSERT INTO t VALUES ({i}, '{PAD}')")), 1));
-        // closing would empty the log: open a copy, as a crash leaves it
-        let q = dir.join(format!("open-lite{commits}-copy"));
+        s.sql("PRAGMA journal_mode=WAL");
+        s.sql("PRAGMA synchronous=FULL");
+        fill(&mut s, rows, commits);
+        let q = p.with_extension("copy");
         let wal = |p: &Path| PathBuf::from(format!("{}-wal", p.display()));
         std::fs::copy(&p, &q).unwrap();
         std::fs::copy(wal(&p), wal(&q)).unwrap();
         let ((l, f), start) = (sqlite::io(), Instant::now());
         let mut s = Sqlite::open(q.to_str().unwrap());
-        assert_eq!(s.sql("SELECT id FROM t WHERE id = 0"), commits.min(1));
-        let took = start.elapsed().as_secs_f64() * 1e3;
+        assert_eq!(s.sql("SELECT id FROM t WHERE id = 0"), (rows + commits).min(1));
         let (l1, f1) = sqlite::io();
-        println!("| SQLite, WAL | grows | {commits} | {took:.2} | {} |", l1.since(l).reads + f1.since(f).reads);
+        show("SQLite, WAL", rows, commits, start, (l1.since(l), f1.since(f)));
     }
 }
 

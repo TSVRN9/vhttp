@@ -46,21 +46,32 @@ impl Io {
 
 pub type Tally = Rc<Cell<Io>>;
 
+/// The calls on the log and on the pages of one device. A flush is one of the device, and is counted with the log's.
+#[derive(Clone, Default)]
+pub struct Tallies {
+    pub log: Tally,
+    pub pages: Tally,
+}
+
 pub struct Counted<D> {
     dev: D,
-    tally: Tally,
+    /// The first block of the pages.
+    split: u64,
+    tallies: Tallies,
 }
 
 impl<D> Counted<D> {
-    pub fn new(dev: D) -> (Self, Tally) {
-        let tally = Tally::default();
-        (Counted { dev, tally: tally.clone() }, tally)
+    /// `log`: how many blocks the log has; it begins at block 1 (docs/db/pager/interface.md).
+    pub fn new(dev: D, log: u64) -> (Self, Tallies) {
+        let tallies = Tallies::default();
+        (Counted { dev, split: 1 + log, tallies: tallies.clone() }, tallies)
     }
 
-    fn add<R>(&self, start: Instant, r: R, f: impl Fn(&mut Io, u64)) -> R {
-        let mut io = self.tally.get();
+    fn add<R>(&self, b: u64, start: Instant, r: R, f: impl Fn(&mut Io, u64)) -> R {
+        let t = if b < self.split { &self.tallies.log } else { &self.tallies.pages };
+        let mut io = t.get();
         f(&mut io, start.elapsed().as_nanos() as u64);
-        self.tally.set(io);
+        t.set(io);
         r
     }
 }
@@ -73,7 +84,7 @@ impl<D: Disk> Disk for Counted<D> {
     fn read(&self, b: u64) -> Result<Vec<u8>, IoError> {
         let t = Instant::now();
         let r = self.dev.read(b);
-        self.add(t, r, |io, ns| {
+        self.add(b, t, r, |io, ns| {
             io.reads += 1;
             io.read_bytes += BLOCK as u64;
             io.read_ns += ns;
@@ -83,7 +94,7 @@ impl<D: Disk> Disk for Counted<D> {
     fn write(&mut self, b: u64, data: &[u8]) -> Result<(), IoError> {
         let t = Instant::now();
         let r = self.dev.write(b, data);
-        self.add(t, r, |io, ns| {
+        self.add(b, t, r, |io, ns| {
             io.writes += 1;
             io.write_bytes += BLOCK as u64;
             io.write_ns += ns;
@@ -93,7 +104,7 @@ impl<D: Disk> Disk for Counted<D> {
     fn flush(&mut self) -> Result<(), IoError> {
         let t = Instant::now();
         let r = self.dev.flush();
-        self.add(t, r, |io, ns| {
+        self.add(0, t, r, |io, ns| {
             io.flushes += 1;
             io.flush_ns += ns;
         })
