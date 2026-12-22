@@ -54,7 +54,7 @@ pub open spec fn kept_s(z: nat, a: Mem, s: St) -> bool { match s { St::Go(c) => 
 
 // ------------------------------------------------------------------ the ways memory changes
 
-proof fn lemma_refl(z: nat, a: Mem)
+pub proof fn lemma_refl(z: nat, a: Mem)
     ensures kept(z, a, a),
 {
     reveal(kept);
@@ -166,7 +166,7 @@ proof fn lemma_store(z: nat, strict: bool, mem: Mem, p: PV, bs: Seq<AB>, al: nat
     if let Some((id, off)) = target(mem, p, bs.len()) { if mem.objs[id as int].wr { lemma_put(z, mem, id, off, bs); } }
 }
 
-proof fn lemma_set(z: nat, m: MirCrate, e: EEnv, mem: Mem, pl: Pl, bs: Seq<AB>)
+pub proof fn lemma_set(z: nat, m: MirCrate, e: EEnv, mem: Mem, pl: Pl, bs: Seq<AB>)
     ensures kept_r(z, mem, set(m, e, mem, pl, bs)),
 {
     if let Some((n, al)) = szal(m, pl.ty) { lemma_store(z, e.strict, mem, pl.p, bs, al); }
@@ -325,7 +325,7 @@ proof fn lemma_assign(z: nat, m: MirCrate, e: EEnv, b: Body, mem: Mem, f: EFr, p
     if let Ok(pl) = place(m, e, b, mem, f, p) { if let Ok(bs) = rval(m, e, b, mem, f, rv, pl.ty) { lemma_set(z, m, e, mem, pl, bs); } }
 }
 
-proof fn lemma_stmt(z: nat, m: MirCrate, e: EEnv, b: Body, mem: Mem, f: EFr, s: StatementKind)
+pub proof fn lemma_stmt(z: nat, m: MirCrate, e: EEnv, b: Body, mem: Mem, f: EFr, s: StatementKind)
     requires own_locs(z, f.locs), z <= mem.objs.len(),
     ensures kept_2(z, mem, stmt(m, e, b, mem, f, s)), stmt(m, e, b, mem, f, s) matches Ok((_, g)) ==> own_locs(z, g.locs),
 {
