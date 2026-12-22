@@ -111,7 +111,10 @@ proof fn lemma_msgs(ee: Seq<u8>, cert: Seq<u8>, cv: Seq<u8>, fin: Seq<u8>)
 /// The record after the five events of a flight.
 proof fn lemma_flight_events(w: SpecHsWire, p: Seq<u8>, sh: Seq<u8>, hs: (Seq<u8>, Seq<u8>), t: Seq<u8>, ap: (Seq<u8>, Seq<u8>))
     requires
-        w.tx_h.len() == 0,
+        rfc_no_flight(w),
+        w.out is Open,
+        sh.len() > 0,
+        t.len() > 0,
     ensures
         wire_events(
             w,
@@ -122,7 +125,7 @@ proof fn lemma_flight_events(w: SpecHsWire, p: Seq<u8>, sh: Seq<u8>, hs: (Seq<u8
                 SpecTlsEvent::Send { level: Level::Handshake, data: t },
                 SpecTlsEvent::Secrets { level: Level::OneRtt, client: ap.0, server: ap.1 },
             ],
-        ) == (SpecHsWire { peer_tp: Some(p), tx_i: w.tx_i + sh, hs: Some(hs), tx_h: t, ap: Some(ap), ..w }),
+        ) == (SpecHsWire { peer_tp: Some(p), tx_i: w.tx_i + sh, hs: Some(hs), end_i: w.rx_i.len(), tx_h: t, ap: Some(ap), ..w }),
 {
     let e0 = SpecTlsEvent::PeerParams(p);
     let e1 = SpecTlsEvent::Send { level: Level::Initial, data: sh };
@@ -574,6 +577,14 @@ proof fn lemma_chain_facts(cfg: Seq<SpecCertChain>, tp: Seq<u8>, f: SpecChFields
     hide(chain_wf);
 }
 
+/// A ServerHello and a Finished are never empty.
+proof fn lemma_msg_nonempty(random: Seq<u8>, sid: Seq<u8>, pk: Seq<u8>, vd: Seq<u8>)
+    ensures
+        spec_server_hello_bytes(random, sid, SECP256R1, pk).len() > 0,
+        spec_finished_bytes(vd).len() > 0,
+{
+}
+
 /// The record after `spec_flight`'s events: the bytes sent and the secrets, named as `lemma_flight_built` asks.
 #[verifier::spinoff_prover]
 proof fn lemma_flight_wire(
@@ -588,7 +599,8 @@ proof fn lemma_flight_wire(
 )
     requires
         spec_flight(cfg, tp, t0, ch, chain, key_scheme(cfg[chain as int].key), share, rand) is Ok,
-        w0.tx_h.len() == 0,
+        rfc_no_flight(w0),
+        w0.out is Open,
     ensures
         ({
             let c = cfg[chain as int];
@@ -622,6 +634,7 @@ proof fn lemma_flight_wire(
                 hs: Some(s),
                 ap: Some(rfc_ap_secrets(hs, t1 + tx)),
                 peer_tp: Some(ch.transport_params),
+                end_i: w0.rx_i.len(),
                 ..w0
             })
         }),
@@ -662,6 +675,12 @@ proof fn lemma_flight_wire(
     let fin = spec_finished_bytes(spec_verify_data(s.1, t1 + ee + cert + cv));
     lemma_cat_t(t1, ee, cert, cv, fin);
     let tx = ee + cert + cv + fin;
+    lemma_msg_nonempty(
+        rand.subrange(0, 32),
+        ch.legacy_session_id,
+        spec_p256_public_key(d)->Some_0,
+        spec_verify_data(s.1, t1 + ee + cert + cv),
+    );
     lemma_flight_events(w0, ch.transport_params, sh, s, tx, rfc_ap_secrets(hs, t1 + tx));
 }
 
@@ -683,7 +702,8 @@ proof fn lemma_flight_rfc(
         spec_flight(cfg, tp, t0, ch, chain, scheme, share, rand) is Ok,
         send_cfg_ok(cfg, tp),
         rand.len() == TLS_RAND_LEN,
-        w0.tx_h.len() == 0,
+        rfc_no_flight(w0),
+        w0.out is Open,
         w0.draw == rand,
         rfc_flight_chain(cfg, f, chain as int),
         scheme == key_scheme(cfg[chain as int].key),
@@ -707,7 +727,7 @@ proof fn lemma_flight_rfc(
                 t0,
                 f,
                 fl.client_vd,
-            ) && w == (SpecHsWire { tx_i: w.tx_i, tx_h: w.tx_h, hs: w.hs, ap: w.ap, peer_tp: w.peer_tp, ..w0 })
+            ) && w == (SpecHsWire { tx_i: w.tx_i, tx_h: w.tx_h, hs: w.hs, ap: w.ap, peer_tp: w.peer_tp, end_i: w0.rx_i.len(), ..w0 })
         }),
 {
     hide(send_cfg_ok);
@@ -755,6 +775,128 @@ proof fn lemma_flight_rfc(
     )->Some_0;
     lemma_flight_shown(cfg, chain as int, tp, t0, f, peer, sig, w);
     assert(w0.tx_i + sh == w.tx_i);
+}
+
+/// Our key does not sign: over the transcript of the flight RFC 8446 asks for.
+#[verifier::spinoff_prover]
+proof fn lemma_unsigned(c: SpecCertChain, tp: Seq<u8>, t0: Seq<u8>, f: SpecChFields, w: SpecHsWire)
+    requires
+        tp.len() <= 1024,
+        chain_wf(c),
+        w.draw.len() == TLS_RAND_LEN,
+        w.draw.subrange(0, 32) != HRR_RANDOM@,
+        spec_p256_public_key(w.draw.subrange(32, 64)) is Some,
+        spec_find(rfc_ch_exts(f), EXT_QUIC_TRANSPORT_PARAMETERS) is Some,
+        spec_find(rfc_ch_exts(f), EXT_SUPPORTED_VERSIONS) is Some,
+        spec_find(rfc_ch_exts(f), EXT_KEY_SHARE) is Some,
+        spec_find(rfc_ch_exts(f), EXT_ALPN) is Some,
+        f.legacy_session_id.len() <= 32,
+        f.cipher_suites.contains(TLS_AES_128_GCM_SHA256),
+        spec_cv_signature(
+            c.key,
+            spec_sha256(
+                t0 + spec_server_hello_bytes(
+                    w.draw.subrange(0, 32),
+                    f.legacy_session_id,
+                    SECP256R1,
+                    spec_p256_public_key(w.draw.subrange(32, 64))->Some_0,
+                ) + spec_encrypted_extensions_bytes(tp) + spec_certificate_bytes(c.der),
+            ),
+            w.draw.subrange(64, 96),
+        ) is None,
+    ensures
+        rfc_flight_unsigned(c, tp, w, t0, f),
+{
+    hide(spec_find);
+    hide(spec_sha256);
+    hide(spec_p256_public_key);
+    hide(spec_cv_signature);
+    hide(spec_server_hello_bytes);
+    hide(spec_cert_entries_bytes);
+    hide(spec_vec_bytes);
+    hide(spec_ext_bytes);
+    hide(rfc_server_hello_msg);
+    hide(rfc_ee_content);
+    hide(rfc_cert_content);
+    hide(rfc_hs_msg);
+    hide(rfc_ch_exts);
+    hide(spec_hs_bytes);
+    let d = w.draw.subrange(32, 64);
+    let pk = spec_p256_public_key(d)->Some_0;
+    let sh = spec_server_hello_bytes(w.draw.subrange(0, 32), f.legacy_session_id, SECP256R1, pk);
+    let ee = spec_encrypted_extensions_bytes(tp);
+    let cert = spec_certificate_bytes(c.der);
+    let none = Seq::<u8>::empty();
+    crate::flight_s::lemma_pk_len(d);
+    lemma_sh_msg(w.draw.subrange(0, 32), pk, f);
+    lemma_ee_msg(tp, f);
+    lemma_cert_msg(c);
+    lemma_body_lens(tp, c.der, 0, none, none, none);
+    let m = our_msgs(c, tp, none, none);
+    lemma_hs_msg_parse(HT_ENCRYPTED_EXTENSIONS, m.ee, none);
+    lemma_hs_msg_parse(HT_CERTIFICATE, m.cert, none);
+    assert(ee + none =~= ee);
+    assert(cert + none =~= cert);
+    assert(rfc_flight_begun(c, tp, w, f, sh, ee, cert));
+}
+
+/// `spec_flight` fails only for a reason RFC 8446 gives, with its alert.
+#[verifier::spinoff_prover]
+proof fn lemma_flight_refused(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    t0: Seq<u8>,
+    ch: SpecClientHello,
+    chain: nat,
+    scheme: u16,
+    share: nat,
+    f: SpecChFields,
+    w: SpecHsWire,
+    e: u64,
+)
+    requires
+        spec_flight(cfg, tp, t0, ch, chain, scheme, share, w.draw) == Err::<SpecFlight, u64>(e),
+        send_cfg_ok(cfg, tp),
+        w.draw.len() == TLS_RAND_LEN,
+        rfc_flight_chain(cfg, f, chain as int),
+        ch.key_shares matches Some(ks) && rfc_p256_offer(f, ks[share as int].key_exchange),
+        ch.legacy_session_id == f.legacy_session_id,
+        spec_find(rfc_ch_exts(f), EXT_QUIC_TRANSPORT_PARAMETERS) is Some,
+        spec_find(rfc_ch_exts(f), EXT_SUPPORTED_VERSIONS) is Some,
+        spec_find(rfc_ch_exts(f), EXT_KEY_SHARE) is Some,
+        spec_find(rfc_ch_exts(f), EXT_ALPN) is Some,
+        f.legacy_session_id.len() <= 32,
+        f.cipher_suites.contains(TLS_AES_128_GCM_SHA256),
+    ensures
+        rfc_flight_refused(cfg, tp, w, t0, f, e),
+{
+    hide(send_cfg_ok);
+    hide(rfc_ch_exts);
+    hide(spec_find);
+    hide(spec_sha256);
+    hide(spec_p256_public_key);
+    hide(spec_p256_ecdh);
+    hide(spec_cv_signature);
+    hide(spec_server_hello_bytes);
+    hide(spec_encrypted_extensions_bytes);
+    hide(spec_certificate_bytes);
+    hide(spec_certificate_verify_bytes);
+    hide(spec_finished_bytes);
+    hide(chain_wf);
+    hide(rfc_flight_chain);
+    hide(rfc_ch_sig_algs);
+    hide(rfc_p256_offer);
+    hide(rfc_flight_unsigned);
+    reveal(spec_flight);
+    reveal(rfc_flight_refused);
+    lemma_chain_facts(cfg, tp, f, chain as int);
+    let c = cfg[chain as int];
+    let peer = ch.key_shares.unwrap()[share as int].key_exchange;
+    let d = w.draw.subrange(32, 64);
+    if w.draw.subrange(0, 32) != HRR_RANDOM@ && spec_p256_public_key(d) is Some && spec_p256_ecdh(d, peer) is Some {
+        lemma_unsigned(c, tp, t0, f, w);
+    }
+    assert(rfc_flight_chain(cfg, f, chain as int) && rfc_p256_offer(f, peer));
 }
 
 proof fn lemma_body_lens(tp: Seq<u8>, der: Seq<Seq<u8>>, scheme: u16, sig: Seq<u8>, base: Seq<u8>, t: Seq<u8>)
@@ -821,7 +963,9 @@ pub open spec fn wire_retried(cfg: Seq<SpecCertChain>, s: SpecServerHs, w: SpecH
 #[verifier::opaque]
 pub open spec fn wire_answered(cfg: Seq<SpecCertChain>, tp: Seq<u8>, w: SpecHsWire, vd: Seq<u8>, used: nat) -> bool {
     &&& w.tx_h.len() > 0
-    &&& used <= w.rx_i.len()
+    &&& used <= w.end_i <= w.rx_i.len()
+    &&& !w.bad
+    &&& w.tx_1.len() == 0
     &&& rfc_next_message(w.rx_i, HT_CLIENT_HELLO) matches Ok(Some(n)) && {
         let m1 = w.rx_i.take(n as int);
         let f1 = rfc_ch_fields(m1.skip(4))->Some_0;
@@ -852,14 +996,17 @@ pub open spec fn wire_answered(cfg: Seq<SpecCertChain>, tp: Seq<u8>, w: SpecHsWi
     }
 }
 
-/// The client's Finished has come, and is `vd`.
-pub open spec fn wire_finished(rx: Seq<u8>, vd: Seq<u8>) -> bool {
-    rfc_next_message(rx, HT_FINISHED) matches Ok(Some(n)) && rx.subrange(4, n as int) == vd && vd.len() == 32
+/// The client's Finished is in the first `end` bytes received at Handshake, and is `vd`.
+pub open spec fn wire_finished(rx: Seq<u8>, vd: Seq<u8>, end: nat) -> bool {
+    rfc_next_message(rx, HT_FINISHED) matches Ok(Some(n)) && rx.subrange(4, n as int) == vd && vd.len() == 32 && n <= end
+        <= rx.len()
 }
 
 /// The machine's state against the wire, between two messages of one call.
 pub open spec fn wire_mid(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, w: SpecHsWire) -> bool {
     &&& w.rx_1.len() == 0
+    &&& w.tx_1.len() == 0
+    &&& !w.bad
     &&& match s.phase {
         SpecPhase::Start => {
             &&& w.out is Open
@@ -879,12 +1026,16 @@ pub open spec fn wire_mid(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs,
         SpecPhase::WaitFinished => {
             &&& w.out is Open
             &&& w.rx_h == s.handshake
+            &&& w.end_i == w.rx_i.len()
+            &&& w.ap is Some
             &&& exists|used: nat| #[trigger] wire_answered(cfg, tp, w, s.client_vd, used)
         },
         SpecPhase::Complete => {
             &&& w.out is Done
+            &&& w.end_i == w.rx_i.len()
+            &&& w.end_h == w.rx_h.len()
             &&& exists|vd: Seq<u8>, used: nat| #[trigger]
-                wire_answered(cfg, tp, w, vd, used) && wire_finished(w.rx_h, vd)
+                wire_answered(cfg, tp, w, vd, used) && wire_finished(w.rx_h, vd, w.end_h)
         },
         SpecPhase::Failed => false,
     }
@@ -912,6 +1063,8 @@ pub open spec fn wire_ended(w: SpecHsWire, wa: SpecHsWire, e: u64) -> bool {
     &&& wa.rx_h == w.rx_h
     &&& wa.rx_1 == w.rx_1
     &&& wa.draw == w.draw
+    &&& wa.tx_1 == w.tx_1
+    &&& wa.bad == w.bad
     &&& wa.out == SpecHsOut::Alert(e)
     &&& rfc_no_flight(wa)
     &&& wa.tx_i == w.tx_i || wa.tx_i.len() == 0
@@ -925,6 +1078,9 @@ pub open spec fn same_sent(w: SpecHsWire, v: SpecHsWire) -> bool {
     &&& v.ap == w.ap
     &&& v.peer_tp == w.peer_tp
     &&& v.draw == w.draw
+    &&& v.end_i == w.end_i
+    &&& v.tx_1 == w.tx_1
+    &&& v.bad == w.bad
 }
 
 /// `rfc_flight` reads of the record only what `same_sent` keeps.
@@ -1055,7 +1211,7 @@ proof fn lemma_answered_more(
 proof fn lemma_answered_first(cfg: Seq<SpecCertChain>, tp: Seq<u8>, w: SpecHsWire, vd: Seq<u8>, used: nat)
     requires
         wire_answered(cfg, tp, w, vd, used),
-        rfc_client_finished(w, vd, w.rx_i.len() > used),
+        rfc_client_finished(w, vd),
         !rfc_needs_retry(rfc_ch_fields(w.rx_i.take(rfc_next_message(w.rx_i, HT_CLIENT_HELLO)->Ok_0->Some_0 as int).skip(4))->Some_0),
     ensures
         rfc8446_server(cfg, tp, w),
@@ -1079,7 +1235,7 @@ proof fn lemma_answered_first(cfg: Seq<SpecCertChain>, tp: Seq<u8>, w: SpecHsWir
 proof fn lemma_answered_second(cfg: Seq<SpecCertChain>, tp: Seq<u8>, w: SpecHsWire, vd: Seq<u8>, used: nat)
     requires
         wire_answered(cfg, tp, w, vd, used),
-        rfc_client_finished(w, vd, w.rx_i.len() > used),
+        rfc_client_finished(w, vd),
         rfc_needs_retry(rfc_ch_fields(w.rx_i.take(rfc_next_message(w.rx_i, HT_CLIENT_HELLO)->Ok_0->Some_0 as int).skip(4))->Some_0),
     ensures
         rfc8446_server(cfg, tp, w),
@@ -1102,7 +1258,7 @@ proof fn lemma_answered_second(cfg: Seq<SpecCertChain>, tp: Seq<u8>, w: SpecHsWi
 proof fn lemma_answered_rfc(cfg: Seq<SpecCertChain>, tp: Seq<u8>, w: SpecHsWire, vd: Seq<u8>, used: nat)
     requires
         wire_answered(cfg, tp, w, vd, used),
-        rfc_client_finished(w, vd, w.rx_i.len() > used),
+        rfc_client_finished(w, vd),
     ensures
         rfc8446_server(cfg, tp, w),
 {
@@ -1132,10 +1288,13 @@ proof fn lemma_first_refused(
     requires
         s.phase is Start,
         send_cfg_ok(cfg, tp),
+        w.draw.len() == TLS_RAND_LEN,
         rfc_next_message(w.rx_i, HT_CLIENT_HELLO) == Ok::<Option<nat>, u64>(Some(n)),
         spec_step(cfg, tp, s, w.rx_i.take(n as int), w.draw) == Err::<(SpecServerHs, Seq<SpecTlsEvent>), u64>(e),
         wire_ended(w, wa, e),
         w.tx_i.len() == 0,
+        w.tx_1.len() == 0,
+        !w.bad,
     ensures
         rfc8446_server(cfg, tp, wa),
 {
@@ -1144,13 +1303,12 @@ proof fn lemma_first_refused(
     hide(rfc_hello_refused);
     hide(rfc_needs_retry);
     hide(rfc_ch_fields);
-    hide(rfc_server_flight_abort);
+    hide(spec_find);
     hide(rfc_flight_chain);
     hide(rfc_p256_offer);
     hide(spec_hello_retry_request_bytes);
     hide(spec_message_hash);
     reveal(rfc8446_server);
-    reveal(rfc_flight_refused);
     let m = w.rx_i.take(n as int);
     let b = m.skip(4);
     lemma_hello_exact(cfg, b, false);
@@ -1159,7 +1317,20 @@ proof fn lemma_first_refused(
             lemma_shares_len(b, ch);
             lemma_choice_exact(cfg, b, ch, false);
             if let Choice::Proceed { chain, scheme, share } = c {
-                lemma_flight_scope(cfg, tp, m, ch, chain as nat, scheme, share as nat, w.draw, e);
+                lemma_asked(b, ch, cfg, false);
+                lemma_hello_tp(b, ch);
+                lemma_flight_refused(
+                    cfg,
+                    tp,
+                    m,
+                    ch,
+                    chain as nat,
+                    scheme,
+                    share as nat,
+                    rfc_ch_fields(b)->Some_0,
+                    wa,
+                    e,
+                );
             }
         }
     }
@@ -1189,6 +1360,8 @@ proof fn lemma_first_retry(
         w.tx_i.len() == 0,
         w.rx_h.len() == 0,
         w.rx_1.len() == 0,
+        w.tx_1.len() == 0,
+        !w.bad,
     ensures
         wire_mid(cfg, tp, s2, wire_events(w, evs)),
         wire_events(w, evs) == (SpecHsWire { tx_i: wire_events(w, evs).tx_i, ..w }),
@@ -1241,6 +1414,8 @@ proof fn lemma_first_flight(
         w.tx_i.len() == 0,
         w.rx_h.len() == 0,
         w.rx_1.len() == 0,
+        w.tx_1.len() == 0,
+        !w.bad,
     ensures
         wire_mid(cfg, tp, s2, wire_events(w, evs)),
 {
@@ -1290,6 +1465,7 @@ proof fn lemma_sent_nonempty(
         rfc_flight_sent(cfg, tp, w, hello, t0, f, vd),
     ensures
         w.tx_h.len() > 0,
+        w.ap is Some,
 {
     reveal(rfc_flight_sent);
 }
@@ -1301,6 +1477,8 @@ proof fn lemma_retried_intro(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServer
         wire_retried(cfg, s, w, n),
         send_cfg_ok(cfg, tp),
         v.rx_i == w.rx_i,
+        v.tx_1.len() == 0,
+        !v.bad,
         ({
             let m1 = w.rx_i.take(n as int);
             rfc_after_retry(cfg, tp, v, m1, rfc_ch_fields(m1.skip(4))->Some_0, s.initial)
@@ -1327,13 +1505,21 @@ proof fn lemma_retried_intro(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServer
 }
 
 /// Why a second ClientHello `m2` whose step ends in `e` is refused, as `rfc_after_retry` asks it.
-pub open spec fn second_refusal(cfg: Seq<SpecCertChain>, b1: Seq<u8>, b2: Seq<u8>, w: SpecHsWire, e: u64) -> bool {
+pub open spec fn second_refusal(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    t0: Seq<u8>,
+    b1: Seq<u8>,
+    b2: Seq<u8>,
+    w: SpecHsWire,
+    e: u64,
+) -> bool {
     let f1 = rfc_ch_fields(b1)->Some_0;
     let changed = rfc_ch_fields(b2) matches Some(f2) && rfc_second_hello_changed(f1, f2);
     if changed || exists|e2: u64| rfc_hello_refused(cfg, b2, true, e2) {
         rfc_hello_refused(cfg, b2, true, e) || (changed && e == ALERT_ILLEGAL_PARAMETER)
     } else {
-        rfc_ch_fields(b2) is Some && rfc_flight_refused(cfg, w, rfc_ch_fields(b2)->Some_0, e)
+        rfc_ch_fields(b2) is Some && rfc_flight_refused(cfg, tp, w, t0, rfc_ch_fields(b2)->Some_0, e)
     }
 }
 
@@ -1351,25 +1537,25 @@ proof fn lemma_second_why(
     requires
         s1.phase is HrrSent,
         send_cfg_ok(cfg, tp),
+        w.draw.len() == TLS_RAND_LEN,
         rfc_client_hello(b1) is Ok,
         s1.ch1 == Some(rfc_client_hello(b1)->Ok_0),
         s1.ch1_exts == spec_ch_exts(b1),
         spec_step(cfg, tp, s1, m2, w.draw) == Err::<(SpecServerHs, Seq<SpecTlsEvent>), u64>(e),
     ensures
-        second_refusal(cfg, b1, m2.skip(4), w, e),
+        second_refusal(cfg, tp, s1.transcript + m2, b1, m2.skip(4), w, e),
 {
     hide(rfc_client_hello);
     hide(rfc_negotiate);
     hide(rfc_hello_refused);
     hide(rfc_ch_fields);
-    hide(rfc_server_flight_abort);
+    hide(spec_find);
     hide(rfc_flight_chain);
     hide(rfc_p256_offer);
     hide(rfc_second_hello_changed);
     hide(spec_hello_retry_request_bytes);
     hide(spec_ch2_same);
     hide(spec_ch_exts);
-    reveal(rfc_flight_refused);
     let c1 = rfc_client_hello(b1)->Ok_0;
     let b2 = m2.skip(4);
     lemma_hello_exact(cfg, b2, true);
@@ -1381,7 +1567,20 @@ proof fn lemma_second_why(
             lemma_choice_exact(cfg, b2, ch, true);
             if let Choice::Proceed { chain, scheme, share } = c {
                 if spec_ch2_same(c1, spec_ch_exts(b1), ch, spec_ch_exts(b2)) {
-                    lemma_flight_scope(cfg, tp, s1.transcript + m2, ch, chain as nat, scheme, share as nat, w.draw, e);
+                    lemma_asked(b2, ch, cfg, true);
+                    lemma_hello_tp(b2, ch);
+                    lemma_flight_refused(
+                        cfg,
+                        tp,
+                        s1.transcript + m2,
+                        ch,
+                        chain as nat,
+                        scheme,
+                        share as nat,
+                        rfc_ch_fields(b2)->Some_0,
+                        w,
+                        e,
+                    );
                 }
             }
         }
@@ -1403,6 +1602,9 @@ proof fn lemma_second_refused(
     requires
         s.phase is HrrSent,
         send_cfg_ok(cfg, tp),
+        w.draw.len() == TLS_RAND_LEN,
+        w.tx_1.len() == 0,
+        !w.bad,
         wire_retried(cfg, s, w, n1),
         s1 == (SpecServerHs { initial: s1.initial, ..s }),
         match rfc_next_message(s.initial, HT_CLIENT_HELLO) {
@@ -1464,6 +1666,8 @@ proof fn lemma_second_flight(
         rfc_no_flight(w),
         w.rx_h.len() == 0,
         w.rx_1.len() == 0,
+        w.tx_1.len() == 0,
+        !w.bad,
     ensures
         s2.phase is WaitFinished,
         wire_mid(cfg, tp, s2, wire_events(w, evs)),
@@ -1615,7 +1819,7 @@ pub proof fn lemma_wire_rfc(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerH
         },
         SpecPhase::Complete => {
             let (vd, used) = choose|vd: Seq<u8>, used: nat| #[trigger]
-                wire_answered(cfg, tp, w, vd, used) && wire_finished(w.rx_h, vd);
+                wire_answered(cfg, tp, w, vd, used) && wire_finished(w.rx_h, vd, w.end_h);
             lemma_answered_rfc(cfg, tp, w, vd, used);
         },
         SpecPhase::Failed => {},
@@ -1630,6 +1834,8 @@ proof fn lemma_retried_rfc(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs
         send_cfg_ok(cfg, tp),
         rfc_next_message(s.initial, HT_CLIENT_HELLO) == Ok::<Option<nat>, u64>(None),
         v.rx_i == w.rx_i,
+        v.tx_1.len() == 0,
+        !v.bad,
         v.tx_i == w.tx_i,
         rfc_no_flight(v),
         rfc_awaits_hello(v),
@@ -1694,7 +1900,7 @@ proof fn lemma_stray(
                 (s.client_vd, choose|used: nat| #[trigger] wire_answered(cfg, tp, w, s.client_vd, used))
             } else {
                 choose|vd: Seq<u8>, used: nat| #[trigger]
-                    wire_answered(cfg, tp, w, vd, used) && wire_finished(w.rx_h, vd)
+                    wire_answered(cfg, tp, w, vd, used) && wire_finished(w.rx_h, vd, w.end_h)
             };
             assert(w.tx_h.len() > 0 && used <= w.rx_i.len()) by {
                 reveal(wire_answered);
@@ -1936,7 +2142,7 @@ proof fn lemma_rx_mid(
         },
         SpecPhase::Complete => {
             let (vd, used) = choose|vd: Seq<u8>, used: nat| #[trigger]
-                wire_answered(cfg, tp, w, vd, used) && wire_finished(w.rx_h, vd);
+                wire_answered(cfg, tp, w, vd, used) && wire_finished(w.rx_h, vd, w.end_h);
             assert(w.tx_h.len() > 0) by {
                 reveal(wire_answered);
             }

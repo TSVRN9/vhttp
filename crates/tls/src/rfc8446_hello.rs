@@ -91,6 +91,9 @@ pub proof fn lemma_hello_exact(cfg: Seq<SpecCertChain>, body: Seq<u8>, h: bool)
             match rfc_negotiate(ch, cfg, h) {
                 Err(e) => {
                     lemma_negotiate_scope(body, ch, cfg, h, e);
+                    assert forall|d: u64| !rfc_server_ch_fields_abort(rfc_ch_fields(body)->Some_0, d) by {
+                        lemma_fields_accepted(body, d);
+                    }
                 },
                 Ok(_) => {
                     assert forall|e: u64| !rfc_hello_refused(cfg, body, h, e) by {

@@ -224,9 +224,10 @@ pub open spec fn rfc_tls13_cert_server_missing_ext_abort(x: Seq<SpecExt>) -> boo
 //# quic_transport_parameters extension MUST close the connection with an
 //# error of type 0x016d (equivalent to a fatal TLS missing_extension
 //# alert, see Section 4.8).
-/// TLS over QUIC only.
+/// TLS over QUIC only, and only a TLS 1.3 ClientHello: another has no QUIC to speak of (RFC 9001 §4.2), and RFC 8446
+/// §D.2's protocol_version is its alert.
 pub open spec fn rfc_quic_ch_no_transport_params_abort(x: Seq<SpecExt>) -> bool {
-    spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) is None
+    rfc_tls13_offered(x) && spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) is None
 }
 
 //= https://www.rfc-editor.org/rfc/rfc8446#section-6

@@ -57,9 +57,10 @@ pub struct SpecHsWire {
     pub rx_i: Seq<u8>,
     pub rx_h: Seq<u8>,
     pub rx_1: Seq<u8>,
-    /// The CRYPTO bytes sent: Initial, Handshake. (`wire_event` has nowhere to put a 1-RTT send: none exists.)
+    /// The CRYPTO bytes sent: Initial, Handshake, 1-RTT.
     pub tx_i: Seq<u8>,
     pub tx_h: Seq<u8>,
+    pub tx_1: Seq<u8>,
     /// The traffic secrets given to QUIC, (client, server): handshake, application.
     pub hs: Option<(Seq<u8>, Seq<u8>)>,
     pub ap: Option<(Seq<u8>, Seq<u8>)>,
@@ -68,6 +69,12 @@ pub struct SpecHsWire {
     /// The random bytes drawn for the flight (the last call's until there is one): [0..32] the ServerHello random,
     /// [32..64] the ephemeral private key, [64..96] the signature's salt.
     pub draw: Seq<u8>,
+    /// How much had been received at Initial when the handshake secrets were given to QUIC, and at Handshake when the
+    /// handshake completed: what came later came to a level that had ended.
+    pub end_i: nat,
+    pub end_h: nat,
+    /// Something was given to QUIC twice or out of order (`wire_event`), which the fields above would not show.
+    pub bad: bool,
     pub out: SpecHsOut,
 }
 
@@ -78,27 +85,52 @@ pub open spec fn wire_start() -> SpecHsWire {
         rx_1: seq![],
         tx_i: seq![],
         tx_h: seq![],
+        tx_1: seq![],
         hs: None,
         ap: None,
         peer_tp: None,
         draw: seq![],
+        end_i: 0,
+        end_h: 0,
+        bad: false,
         out: SpecHsOut::Open,
     }
 }
 
+/// One thing given to QUIC. In order (`bad` else): the ServerHello, the handshake secrets, the rest of the flight, the
+/// application secrets, completion; the secrets of a level and the client's parameters once.
 pub open spec fn wire_event(w: SpecHsWire, e: SpecTlsEvent) -> SpecHsWire {
     match e {
-        SpecTlsEvent::Send { level: Level::Initial, data } => SpecHsWire { tx_i: w.tx_i + data, ..w },
-        SpecTlsEvent::Send { level: Level::Handshake, data } => SpecHsWire { tx_h: w.tx_h + data, ..w },
-        // A 1-RTT send would break the statement: no alert ends an accepted handshake.
-        SpecTlsEvent::Send { level: Level::OneRtt, .. } => SpecHsWire { out: SpecHsOut::Alert(0), ..w },
-        SpecTlsEvent::Secrets { level: Level::Handshake, client, server } => SpecHsWire {
-            hs: Some((client, server)),
+        SpecTlsEvent::Send { level: Level::Initial, data } => SpecHsWire {
+            tx_i: w.tx_i + data,
+            bad: w.bad || w.hs is Some,
             ..w
         },
-        SpecTlsEvent::Secrets { client, server, .. } => SpecHsWire { ap: Some((client, server)), ..w },
-        SpecTlsEvent::PeerParams(p) => SpecHsWire { peer_tp: Some(p), ..w },
-        SpecTlsEvent::Complete => SpecHsWire { out: SpecHsOut::Done, ..w },
+        SpecTlsEvent::Send { level: Level::Handshake, data } => SpecHsWire {
+            tx_h: w.tx_h + data,
+            bad: w.bad || w.hs is None || w.ap is Some,
+            ..w
+        },
+        SpecTlsEvent::Send { level: Level::OneRtt, data } => SpecHsWire { tx_1: w.tx_1 + data, ..w },
+        SpecTlsEvent::Secrets { level: Level::Initial, .. } => SpecHsWire { bad: true, ..w },
+        SpecTlsEvent::Secrets { level: Level::Handshake, client, server } => SpecHsWire {
+            hs: Some((client, server)),
+            end_i: w.rx_i.len(),
+            bad: w.bad || w.hs is Some || w.tx_i.len() == 0,
+            ..w
+        },
+        SpecTlsEvent::Secrets { level: Level::OneRtt, client, server } => SpecHsWire {
+            ap: Some((client, server)),
+            bad: w.bad || w.ap is Some || w.tx_h.len() == 0,
+            ..w
+        },
+        SpecTlsEvent::PeerParams(p) => SpecHsWire { peer_tp: Some(p), bad: w.bad || w.peer_tp is Some, ..w },
+        SpecTlsEvent::Complete => SpecHsWire {
+            out: SpecHsOut::Done,
+            end_h: w.rx_h.len(),
+            bad: w.bad || !(w.out is Open) || w.ap is None,
+            ..w
+        },
     }
 }
 
@@ -144,11 +176,16 @@ pub open spec fn wire_step(
 // The ClientHellos: what is refused, and what a HelloRetryRequest answers
 // =============================================================================
 
-/// An alert some rule gives this ClientHello body (`after_hrr`: it answers our HelloRetryRequest).
+/// An alert some rule gives this ClientHello body (`after_hrr`: it answers our HelloRetryRequest). Nothing is negotiated
+/// from a ClientHello its own rules refuse, so theirs is the alert: protocol_version for a client without TLS 1.3
+/// (RFC 8446 §D.2), missing_extension (§9.2), decode_error (§6).
 pub open spec fn rfc_hello_refused(cfg: Seq<SpecCertChain>, body: Seq<u8>, after_hrr: bool, e: u64) -> bool {
     match rfc_ch_fields(body) {
         None => e == ALERT_DECODE_ERROR,
-        Some(f) => rfc_server_ch_fields_abort(f, e) || rfc_server_negotiate_abort(cfg, f, after_hrr, e),
+        Some(f) => {
+            ||| rfc_server_ch_fields_abort(f, e)
+            ||| (forall|d: u64| !rfc_server_ch_fields_abort(f, d)) && rfc_server_negotiate_abort(cfg, f, after_hrr, e)
+        },
     }
 }
 
@@ -340,6 +377,7 @@ pub open spec fn rfc_flight(
     let key = w.draw.subrange(32, 64);
     let t1 = t0 + hello;
     let t4 = t1 + w.tx_h;
+    &&& w.draw.len() == TLS_RAND_LEN
     &&& spec_p256_public_key(key) matches Some(pk) && rfc_server_hello_msg(hello, f, w.draw.subrange(0, 32), pk)
     &&& spec_p256_ecdh(key, peer) matches Some(z) && {
         let s = spec_handshake_secret(z);
@@ -385,18 +423,58 @@ pub open spec fn rfc_flight_sent(
         )
 }
 
-/// The alert when no flight can answer an acceptable ClientHello: the client's share is no point of the curve
-/// (illegal_parameter), or our own draw or key failed (internal_error).
+/// `hello`, `ee` and `cert` are whole messages that a flight with chain `c` would begin with.
+pub open spec fn rfc_flight_begun(
+    c: SpecCertChain,
+    tp: Seq<u8>,
+    w: SpecHsWire,
+    f: SpecChFields,
+    hello: Seq<u8>,
+    ee: Seq<u8>,
+    cert: Seq<u8>,
+) -> bool {
+    &&& spec_p256_public_key(w.draw.subrange(32, 64)) matches Some(pk) && rfc_server_hello_msg(
+        hello,
+        f,
+        w.draw.subrange(0, 32),
+        pk,
+    )
+    &&& rfc_hs_msg(ee, HT_ENCRYPTED_EXTENSIONS) matches Some((b, rest)) && rest.len() == 0 && rfc_ee_content(b, f, tp)
+    &&& rfc_hs_msg(cert, HT_CERTIFICATE) matches Some((b, rest)) && rest.len() == 0 && rfc_cert_content(b, c)
+}
+
+/// Our key does not sign the CertificateVerify of the flight that would answer `f`, over that very transcript.
+pub open spec fn rfc_flight_unsigned(
+    c: SpecCertChain,
+    tp: Seq<u8>,
+    w: SpecHsWire,
+    t0: Seq<u8>,
+    f: SpecChFields,
+) -> bool {
+    exists|hello: Seq<u8>, ee: Seq<u8>, cert: Seq<u8>| #[trigger]
+        rfc_flight_begun(c, tp, w, f, hello, ee, cert) && spec_cv_signature(
+            c.key,
+            spec_sha256(t0 + hello + ee + cert),
+            w.draw.subrange(64, 96),
+        ) is None
+}
+
+/// The alert when no flight can answer an acceptable ClientHello `f` (`t0`: the transcript up to it): the client's share
+/// is no point of the curve (illegal_parameter), or our own draw or key failed (internal_error).
 #[verifier::opaque]
-pub open spec fn rfc_flight_refused(cfg: Seq<SpecCertChain>, w: SpecHsWire, f: SpecChFields, e: u64) -> bool {
-    exists|i: int, peer: Seq<u8>| #[trigger]
-        rfc_flight_chain(cfg, f, i) && #[trigger] rfc_p256_offer(f, peer) && rfc_server_flight_abort(
-            cfg[i].key,
-            SECP256R1,
-            peer,
-            w.draw,
-            e,
-        )
+pub open spec fn rfc_flight_refused(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    w: SpecHsWire,
+    t0: Seq<u8>,
+    f: SpecChFields,
+    e: u64,
+) -> bool {
+    w.draw.len() == TLS_RAND_LEN && exists|i: int, peer: Seq<u8>| #[trigger]
+        rfc_flight_chain(cfg, f, i) && #[trigger] rfc_p256_offer(f, peer) && {
+            ||| flight_kx_allowed_err(SECP256R1, w.draw.subrange(0, 32), w.draw.subrange(32, 64), peer, e)
+            ||| e == ALERT_INTERNAL_ERROR && rfc_flight_unsigned(cfg[i], tp, w, t0, f)
+        }
 }
 
 // =============================================================================
@@ -417,28 +495,33 @@ pub open spec fn rfc_awaits_hello(w: SpecHsWire) -> bool {
     }
 }
 
-/// No more is awaited where the bytes `late` came, nor at 1-RTT: the outcome is `out`, or unexpected_message for them. A
-/// 1-RTT byte always ends the handshake. `late` alone may be unread: the bytes after a level's last message, in the call
-/// that brought it, stay in the reader, and QUIC closes the connection on them when the keys change (RFC 9001 §4.1.3).
-pub open spec fn rfc_nothing_awaited(w: SpecHsWire, late: bool, out: SpecHsOut) -> bool {
-    ||| w.out == out && w.rx_1.len() == 0
-    ||| w.out == SpecHsOut::Alert(ALERT_UNEXPECTED_MESSAGE) && (late || w.rx_1.len() > 0)
+/// Nothing is awaited but, before the client's Finished, more of it: the outcome is `out`, or unexpected_message once a
+/// byte came to a level that awaits none (`stray`).
+pub open spec fn rfc_nothing_else(w: SpecHsWire, stray: bool, out: SpecHsOut) -> bool {
+    w.out == if stray {
+        SpecHsOut::Alert(ALERT_UNEXPECTED_MESSAGE)
+    } else {
+        out
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.4
 //# Recipients of Finished messages MUST verify that the contents are
 //# correct and if incorrect MUST terminate the connection with a
 //# "decrypt_error" alert.
-/// After the flight: the client's Finished is awaited at Handshake, and must be `vd`. `late`: bytes came at Initial after
-/// the ClientHello the flight answers.
-pub open spec fn rfc_client_finished(w: SpecHsWire, vd: Seq<u8>, late: bool) -> bool {
+/// After the flight: the client's Finished is awaited at Handshake, and must be `vd`. A byte that comes to Initial after
+/// the call that ended it, to Handshake after the call that completed the handshake, or to 1-RTT at all is refused. The
+/// bytes after a level's last message in the call that brought it are not TLS's to refuse: QUIC closes the
+/// connection on them when the keys change (RFC 9001 §4.1.3, PROTOCOL_VIOLATION).
+pub open spec fn rfc_client_finished(w: SpecHsWire, vd: Seq<u8>) -> bool {
+    let stray = w.rx_i.len() > w.end_i || w.rx_1.len() > 0;
     match rfc_next_message(w.rx_h, HT_FINISHED) {
         Err(e) => w.out == SpecHsOut::Alert(e),
-        Ok(None) => rfc_nothing_awaited(w, late, SpecHsOut::Open),
+        Ok(None) => rfc_nothing_else(w, stray, SpecHsOut::Open),
         Ok(Some(n)) => {
             let body = w.rx_h.subrange(4, n as int);
             if body == vd && body.len() == 32 {
-                rfc_nothing_awaited(w, late || w.rx_h.len() > n, SpecHsOut::Done)
+                n <= w.end_h <= w.rx_h.len() && rfc_nothing_else(w, stray || w.rx_h.len() > w.end_h, SpecHsOut::Done)
             } else {
                 w.out matches SpecHsOut::Alert(e) && rfc_sha256_client_finished_abort(body, vd, e)
             }
@@ -447,11 +530,17 @@ pub open spec fn rfc_client_finished(w: SpecHsWire, vd: Seq<u8>, late: bool) -> 
 }
 
 /// No flight can answer the acceptable ClientHello `f`: nothing of one is sent, only the alert.
-pub open spec fn rfc_unanswerable(cfg: Seq<SpecCertChain>, w: SpecHsWire, f: SpecChFields) -> bool {
-    rfc_no_flight(w) && (w.out matches SpecHsOut::Alert(e) && rfc_flight_refused(cfg, w, f, e))
+pub open spec fn rfc_unanswerable(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    w: SpecHsWire,
+    t0: Seq<u8>,
+    f: SpecChFields,
+) -> bool {
+    rfc_no_flight(w) && (w.out matches SpecHsOut::Alert(e) && rfc_flight_refused(cfg, tp, w, t0, f, e))
 }
 
-/// The flight answers `f`, and then the client's Finished is awaited.
+/// The flight answers `f`, the last of the `used` bytes read at Initial, and then the client's Finished is awaited.
 pub open spec fn rfc_answered(
     cfg: Seq<SpecCertChain>,
     tp: Seq<u8>,
@@ -459,9 +548,10 @@ pub open spec fn rfc_answered(
     hello: Seq<u8>,
     t0: Seq<u8>,
     f: SpecChFields,
-    late: bool,
+    used: nat,
 ) -> bool {
-    exists|vd: Seq<u8>| #[trigger] rfc_flight_sent(cfg, tp, w, hello, t0, f, vd) && rfc_client_finished(w, vd, late)
+    &&& used <= w.end_i <= w.rx_i.len()
+    &&& exists|vd: Seq<u8>| #[trigger] rfc_flight_sent(cfg, tp, w, hello, t0, f, vd) && rfc_client_finished(w, vd)
 }
 
 /// After the HelloRetryRequest that answered ClientHello1 `m1` (fields `f1`); `rest` is what came at Initial after it.
@@ -487,7 +577,14 @@ pub open spec fn rfc_after_retry(
                     == ALERT_ILLEGAL_PARAMETER))
             } else {
                 let f2 = rfc_ch_fields(m2.skip(4))->Some_0;
-                ||| none && rfc_unanswerable(cfg, w, f2)
+                ||| exists|retry: Seq<u8>| #[trigger]
+                    rfc_hello_retry(retry, f1) && (w.tx_i.len() == 0 || w.tx_i == retry) && rfc_unanswerable(
+                        cfg,
+                        tp,
+                        w,
+                        spec_message_hash(m1) + retry + m2,
+                        f2,
+                    )
                 ||| exists|retry: Seq<u8>, hello: Seq<u8>| #[trigger]
                     (retry + hello) == w.tx_i && rfc_hello_retry(retry, f1) && rfc_answered(
                         cfg,
@@ -496,7 +593,7 @@ pub open spec fn rfc_after_retry(
                         hello,
                         spec_message_hash(m1) + retry + m2,
                         f2,
-                        rest.len() > n,
+                        m1.len() + n,
                     )
             }
         },
@@ -510,7 +607,11 @@ pub open spec fn rfc_after_retry(
 #[verifier::opaque]
 pub open spec fn rfc8446_server(cfg: Seq<SpecCertChain>, tp: Seq<u8>, w: SpecHsWire) -> bool {
     let quiet = rfc_no_flight(w) && w.tx_i.len() == 0;
-    match rfc_next_message(w.rx_i, HT_CLIENT_HELLO) {
+    // Nothing twice or out of order; and no TLS message at 1-RTT: no KeyUpdate (RFC 9001 §6), no NewSessionTicket, no
+    // post-handshake CertificateRequest (RFC 9001 §4.4).
+    &&& !w.bad
+    &&& w.tx_1.len() == 0
+    &&& match rfc_next_message(w.rx_i, HT_CLIENT_HELLO) {
         Err(e) => quiet && w.out == SpecHsOut::Alert(e),
         Ok(None) => quiet && rfc_awaits_hello(w),
         Ok(Some(n)) => {
@@ -523,8 +624,8 @@ pub open spec fn rfc8446_server(cfg: Seq<SpecCertChain>, tp: Seq<u8>, w: SpecHsW
                 if rfc_needs_retry(f1) {
                     rfc_after_retry(cfg, tp, w, m1, f1, rest)
                 } else {
-                    ||| quiet && rfc_unanswerable(cfg, w, f1)
-                    ||| rfc_answered(cfg, tp, w, w.tx_i, m1, f1, rest.len() > 0)
+                    ||| quiet && rfc_unanswerable(cfg, tp, w, m1, f1)
+                    ||| rfc_answered(cfg, tp, w, w.tx_i, m1, f1, n)
                 }
             }
         },
