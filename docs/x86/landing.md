@@ -48,7 +48,7 @@ so that every source theorem carries over without being stated again.
 | The stack bound | done, under `fair` (`runtime.md` §7): the rows discharge it |
 | Every instruction form of our crates is one the checker takes | done but for CALL, UD2 and indirect jumps (design §8.3) |
 | `sem_eff` gives `mmap` a row, without an exchange | done: `sem_eff_sys::map_leaf`; the answers are a choice of `Places`, checked against `sys::mmap_ok` |
-| Entry and exit of the functions below `rt_start` that allocate or make system calls, on `sem_eff::Mem` | open: `abi.rs` speaks of `Val`s, which hold no raw pointer |
+| Entry and exit of the functions below `rt_start` that allocate or make system calls, on `sem_eff::Mem` | stated (`eff_abi`, design §7.4); the row of `rt_start` gives `main_refines` (`eff_whole`). `tv` does not check such rows yet |
 | Rows for all functions `main` reaches | open. The survey's count of accepted functions (`tasks.md`) is the measure, and it is small: most stop at a signature or for want of a MIR body |
 | The producer of cuts and certificates, and the gate that runs `check_table` on the file | open (`cl-x86-land`) |
 | `main`'s own row | open (`cl-x86-live`) |

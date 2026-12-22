@@ -609,6 +609,17 @@ proof fn lemma_run(b0: Upto, m: MirCrate, e: EEnv, d: EEnv, c: Cfg, n: nat)
     }
 }
 
+/// The globals at the start are the same.
+pub proof fn lemma_glob_same(m: MirCrate, e: EEnv, d: EEnv)
+    requires fixed(e, d),
+    ensures glob_mem(m, e) == glob_mem(m, d),
+{
+    assert forall|k: nat| #[trigger] glob_obj(m, e, k) == glob_obj(m, d, k) by {
+        if let GlobalAlloc::Memory(a) = m.allocs@[k as int].alloc { lemma_abytes(m, e, d, a); }
+    }
+    assert(glob_mem(m, e).objs =~= glob_mem(m, d).objs);
+}
+
 /// **A call that returned asked only below its last memory**: it is the same run in any environment that answers so far as this one.
 pub proof fn thm_same(m: MirCrate, e: EEnv, d: EEnv, i: nat, vs: Seq<EV>, mem: Mem, io: Io, n: nat)
     requires eff_run(m, e, i, vs, mem, io, n) matches EOut::Ret(_, m1, _) && agree(reach(m1), e, d),
