@@ -128,6 +128,9 @@ pub open spec fn h3s_ensures_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<
     &&& new.v_conn_spec().cids == old.v_conn_spec().cids
     // The handshake deadline stays accept's.
     &&& new.v_conn_spec().hs.hs_dl == old.v_conn_spec().hs.hs_dl
+    // The peer's transport parameters stay, and the stream table goes only when the connection leaves Open.
+    &&& new.v_conn_spec().hs.peer_tp == old.v_conn_spec().hs.peer_tp
+    &&& conn_no_revival(old.v_conn_spec(), new.v_conn_spec())
 }
 
 /// `H3Server::on_datagram`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`
@@ -172,6 +175,9 @@ pub open spec fn h3s_ensures_send_response(old: SpecH3Server, new: SpecH3Server,
     &&& new.v_conn_spec().cids == old.v_conn_spec().cids
     // The handshake deadline stays accept's.
     &&& new.v_conn_spec().hs.hs_dl == old.v_conn_spec().hs.hs_dl
+    // The peer's transport parameters stay, and the stream table goes only when the connection leaves Open.
+    &&& new.v_conn_spec().hs.peer_tp == old.v_conn_spec().hs.peer_tp
+    &&& conn_no_revival(old.v_conn_spec(), new.v_conn_spec())
 }
 
 /// `H3Server::shutdown`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`
