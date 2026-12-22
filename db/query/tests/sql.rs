@@ -1,0 +1,144 @@
+//! Runs statements on a `RefMap` in plain Rust: the results are proved, so this shows that the crate can be used from outside
+//! Verus, and what the semantics says in cases worth seeing written out.
+use db_query::change::DbErr;
+use db_query::exec::{Out, Session};
+use db_query::refmap::RefMap;
+use db_query::sem::SqlErr;
+use db_query::val::{Val, Value};
+
+struct Db(Session<RefMap>);
+
+impl Db {
+    fn new(setup: &[&str]) -> Db {
+        let mut db = Db(Session::empty(RefMap::new()));
+        for s in setup {
+            db.run(s, vec![]).unwrap_or_else(|e| panic!("{s}: {e}"));
+        }
+        db
+    }
+
+    fn run(&mut self, sql: &str, params: Vec<Value>) -> Result<String, String> {
+        match self.0.run(sql.as_bytes(), &params) {
+            Ok(Out::Done) => Ok("done".into()),
+            Ok(Out::Count(n)) => Ok(n.to_string()),
+            Ok(Out::Rows(_, rows)) => Ok(rows.iter().map(|r| r.iter().map(show).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join(";")),
+            Err(DbErr::Sql(e)) => Err(err(e).into()),
+            Err(DbErr::Store(())) => Err("store".into()),
+        }
+    }
+
+    fn rows(&mut self, sql: &str) -> String {
+        self.run(sql, vec![]).unwrap_or_else(|e| panic!("{sql}: {e}"))
+    }
+
+    fn err(&mut self, sql: &str) -> String {
+        self.run(sql, vec![]).expect_err(sql)
+    }
+}
+
+fn show(v: &Value) -> String {
+    match v {
+        Val::Null => "null".into(),
+        Val::Bool(b) => b.to_string(),
+        Val::Int(i) => i.to_string(),
+        Val::Text(t) => String::from_utf8_lossy(t).into_owned(),
+    }
+}
+
+fn err(e: SqlErr) -> &'static str {
+    match e {
+        SqlErr::Syntax => "syntax",
+        SqlErr::Unique => "unique",
+        SqlErr::NotNull => "not null",
+        SqlErr::WrongType => "type",
+        SqlErr::NoSuchParam => "param",
+        SqlErr::NoSuchTable => "table",
+        SqlErr::NotGrouped => "not grouped",
+        SqlErr::OutOfRange => "range",
+        SqlErr::DivisionByZero => "zero",
+        SqlErr::PrimaryKey => "primary key",
+        SqlErr::TxnControl => "txn",
+        _ => "other",
+    }
+}
+
+const T: &[&str] = &["CREATE TABLE t (id INT PRIMARY KEY, n INT)", "INSERT INTO t VALUES (2, 20), (1, 10), (3, NULL)"];
+
+#[test]
+fn a_failed_statement_changes_nothing() {
+    let mut db = Db::new(T);
+    assert_eq!(db.err("INSERT INTO t VALUES (7, 0), (8, 0), (1, 0)"), "unique");
+    assert_eq!(db.err("INSERT INTO t VALUES (7, 0), (NULL, 0)"), "not null");
+    assert_eq!(db.err("UPDATE t SET id = 5"), "unique");
+    assert_eq!(db.err("UPDATE t SET n = 1 / (id - 2)"), "zero");
+    assert_eq!(db.rows("SELECT * FROM t"), "1,10;2,20;3,null");
+}
+
+#[test]
+fn keys_may_move_within_an_update() {
+    let mut db = Db::new(T);
+    assert_eq!(db.rows("UPDATE t SET id = id + 1"), "3");
+    assert_eq!(db.rows("UPDATE t SET id = 6 - id"), "3");
+    assert_eq!(db.rows("SELECT id, n FROM t"), "2,null;3,20;4,10");
+}
+
+#[test]
+fn a_false_conjunct_hides_an_error_whatever_the_order() {
+    let mut db = Db::new(T);
+    assert_eq!(db.rows("SELECT id FROM t WHERE 1 / (id - 2) < 5 AND id > 2"), "3");
+    assert_eq!(db.rows("SELECT id FROM t WHERE id > 2 AND 1 / (id - 2) < 5"), "3");
+    assert_eq!(db.err("SELECT id FROM t WHERE 1 / (id - 2) < 5"), "zero");
+}
+
+#[test]
+fn parameters() {
+    let mut db = Db::new(T);
+    let sql = "SELECT id FROM t WHERE id >= $1 LIMIT $2";
+    assert_eq!(db.run(sql, vec![Val::Int(2), Val::Int(1)]), Ok("2".into()));
+    assert_eq!(db.run(sql, vec![Val::Int(2)]), Err("param".into()));
+    assert_eq!(db.run(sql, vec![Val::Text(b"x".to_vec()), Val::Int(1)]), Err("type".into()));
+    assert_eq!(db.run(sql, vec![Val::Int(2), Val::Int(-1)]), Err("range".into()));
+}
+
+#[test]
+fn text_keys_keep_their_order_and_zero_bytes() {
+    let mut db = Db::new(&["CREATE TABLE s (k TEXT, i INT, PRIMARY KEY (k, i))"]);
+    for (k, i) in [("b", 1), ("a\0", 0), ("a", 2), ("a", -1), ("", 9), ("a\0b", 0)] {
+        db.run("INSERT INTO s VALUES ($1, $2)", vec![Val::Text(k.as_bytes().to_vec()), Val::Int(i)]).unwrap();
+    }
+    assert_eq!(db.rows("SELECT i, k FROM s"), "9,;-1,a;2,a;0,a\0;0,a\0b;1,b");
+    assert_eq!(db.rows("SELECT i FROM s WHERE k = 'a' AND i > 0"), "2");
+    assert_eq!(db.rows("SELECT i FROM s WHERE 'a' < k"), "0;0;1");
+}
+
+#[test]
+fn groups_and_joins() {
+    let mut db = Db::new(T);
+    db.rows("CREATE TABLE e (a INT, b INT, PRIMARY KEY (a, b))");
+    db.rows("INSERT INTO e VALUES (1, 2), (1, 3), (2, 3)");
+    assert_eq!(db.rows("SELECT x.id, y.id FROM t x JOIN e ON a = x.id JOIN t y ON b = y.id"), "1,2;1,3;2,3");
+    assert_eq!(db.rows("SELECT a, COUNT(*) AS c FROM e GROUP BY a ORDER BY c"), "2,1;1,2");
+    assert_eq!(db.rows("SELECT COUNT(*), SUM(n), MIN(n) FROM t WHERE id > 5"), "0,null,null");
+    assert_eq!(db.err("SELECT a, b FROM e GROUP BY a"), "not grouped");
+}
+
+#[test]
+fn what_is_refused() {
+    let mut db = Db::new(T);
+    assert_eq!(db.err("CREATE TABLE x (a INT)"), "primary key");
+    assert_eq!(db.err("SELECT * FROM t; SELECT * FROM t"), "syntax");
+    assert_eq!(db.err("SELECT id FROM t WHERE id = 'a'"), "type");
+    assert_eq!(db.err("SELECT 9223372036854775807 + 1"), "range");
+    assert_eq!(db.err("BEGIN"), "txn");
+    db.rows("DROP TABLE t");
+    assert_eq!(db.err("SELECT * FROM t"), "table");
+}
+
+#[test]
+fn deep_nesting_is_a_syntax_error_and_not_a_crash() {
+    let mut db = Db::new(&[]);
+    let nest = |n: usize| format!("SELECT {}1{}", "(".repeat(n), ")".repeat(n));
+    assert_eq!(db.rows(&nest(50)), "1");
+    assert_eq!(db.err(&nest(100_000)), "syntax");
+    assert_eq!(db.err(&format!("SELECT {}1", "NOT ".repeat(100_000))), "syntax");
+}

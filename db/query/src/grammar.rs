@@ -1,6 +1,7 @@
 //! The grammar: `y_*` gives the tokens of a tree and `wf_*` says which trees are in the language, so a token sequence `s`
 //! means the statement `t` when `wf_stmt(t) && s == y_stmt(t)`. `parse` is proved to find the only such tree, or that there
 //! is none. Lexical rules are in `lex`.
+#[cfg(verus_only)]
 use crate::ast::*;
 use vstd::prelude::*;
 

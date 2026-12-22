@@ -53,6 +53,7 @@ pub open spec fn ext_expr(t: STok) -> bool {
     tok_op(t) is Some || t == Tok::<Name>::K(K::Is) || t == Tok::<Name>::K(K::Dot)
 }
 
+#[allow(dead_code)]
 ghost enum Wrap {
     Paren,
     Not,
@@ -121,6 +122,7 @@ spec fn atom(s: Seq<STok>) -> Option<(SExpr, Seq<STok>)> {
 
 /// What the one recursive function `p_x` does: a whole expression, its start, or going on after an expression. (One
 /// function, because Verus unfolds a mutually recursive one only when all of them are revealed.)
+#[allow(dead_code)]
 ghost enum Part {
     /// An expression whose loose operators have precedence `min` or more.
     Full(int),

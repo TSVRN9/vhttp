@@ -1,10 +1,16 @@
 //! How a database lies in the ordered map: `stores(m, db)`. One entry for each table, its schema; one for each row, under the
 //! table's name and the row's primary key. Keys are order-preserving, so a table's rows lie together, in primary-key order.
+#[cfg(verus_only)]
 use crate::ast::*;
+#[cfg(verus_only)]
 use crate::codec::*;
+#[cfg(verus_only)]
 use crate::map::*;
+#[cfg(verus_only)]
 use crate::sem::*;
+#[cfg(verus_only)]
 use crate::val::*;
+#[cfg(verus_only)]
 use core::cmp::Ordering;
 use vstd::prelude::*;
 
