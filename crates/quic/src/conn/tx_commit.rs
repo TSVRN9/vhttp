@@ -187,6 +187,8 @@ impl Connection {
             o.recv_i.received_pns().subset_of(self.recv_i.received_pns()),
             o.recv_h.received_pns().subset_of(self.recv_h.received_pns()),
             o.recv_1.received_pns().subset_of(self.recv_1.received_pns()),
+            self.rx_open@ || !o.rx_open@ && self.rx_log@ == o.rx_log@ && self.recv_i.received_pns() == o.recv_i.received_pns()
+                && self.recv_h.received_pns() == o.recv_h.received_pns() && self.recv_1.received_pns() == o.recv_1.received_pns(),
             self.out_log@ == o.out_log@ || self.out_log@.len() > 0 && self.out_log@ == o.out_log@.push(self.out_log@.last())
                 && self.acks_ok(self.out_log@.last()),
         ensures

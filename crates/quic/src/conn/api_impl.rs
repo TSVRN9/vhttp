@@ -25,7 +25,7 @@ impl ConnApi for Connection {
     }
 
     closed spec fn wf(&self) -> bool {
-        Connection::wf(self) && self.settled() && self.burst_live() && conn_tied(self.view_spec())
+        Connection::wf(self) && self.settled() && !self.rx_open@ && self.burst_live() && conn_tied(self.view_spec())
     }
 
     closed spec fn mem_len(&self) -> nat {
@@ -98,6 +98,7 @@ impl ConnApi for Connection {
             lemma_step_poll_transmit(o, *self, now, r);
             self.lemma_conn_peer_inv();
             self.lemma_rx_ok();
+            self.lemma_sent_log();
             if r is Some {
                 lemma_sent_tied(o.view_spec(), self.view_spec(), (r->0)@);
             } else {

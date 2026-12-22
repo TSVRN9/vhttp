@@ -136,7 +136,7 @@ impl Connection {
 
     /// `rs_left`, and no packet logged as processed: every op but `on_datagram`, whose log is written last.
     pub open(super) spec fn rs_kept(o: Connection, c: Connection) -> bool {
-        Connection::rs_left(o, c) && c.rx_log == o.rx_log
+        Connection::rs_left(o, c) && c.rx_log == o.rx_log && c.rx_open == o.rx_open
     }
 
     /// The burst gate is live on an Open connection (RFC 9002 §7.7, `burst_ok`): while the limit leaves no room for a

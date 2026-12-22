@@ -40,6 +40,7 @@ pub proof fn lemma_conn_inv(c: Connection)
     requires
         c.wf(),
         c.settled(),
+        !c.rx_open@,
         c.burst_live(),
         crate::rfc_conn::conn_tied(c.view_spec()),
     ensures

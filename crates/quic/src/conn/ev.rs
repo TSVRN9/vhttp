@@ -136,6 +136,7 @@ impl Connection {
             sent_within(self.view_spec()),
             resets_exact(self.view_spec()),
             acks_known(self.view_spec()),
+            !self.rx_open@ ==> crate::rfc_acks::conn_got_in(self.view_spec()),
     {
         reveal(acks_known);
         super::bridge::lemma_bridge_recv();

@@ -1033,7 +1033,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK): only the space's receive state and the idle timer move; `pn` joins the space's
             // received history (CACK-R1).
-            *final(self) == (Connection { recv_i: final(self).recv_i, recv_h: final(self).recv_h, recv_1: final(self).recv_1, idle: final(self).idle, ..*old(self) }),
+            *final(self) == (Connection { recv_i: final(self).recv_i, recv_h: final(self).recv_h, recv_1: final(self).recv_1, idle: final(self).idle, rx_open: Ghost(true), ..*old(self) }),
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == if j == k {
                 old(self).recv(k).received_pns().insert(pn)
             } else {
@@ -1049,6 +1049,7 @@ impl Connection {
             PacketKind::Handshake => self.recv_h.on_packet_b(pn, eliciting, now, Tracked(bud)),
             PacketKind::OneRtt => self.recv_1.on_packet_b(pn, eliciting, now, Tracked(bud)),
         }
+        self.rx_open = Ghost(true);
         proof { self.lemma_acks_grew(*old(self)); }
         self.idle.on_packet_processed(now);
     }
@@ -1071,10 +1072,12 @@ impl Connection {
             old(self).wf(),
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
+            !old(self).rx_open@,
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_dgram(crate::protect::plains_view(packets@)) + c_open(),
         ensures
+            !final(self).rx_open@,
             // What the datagram did (api_spec/frame_fx.rs).
             dgram_fx(old(self).view_spec(), final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@)),
             Self::on_datagram_ensures_b(*old(self), *final(self), path, datagram_len, packets, error, now, rand),
@@ -1115,7 +1118,9 @@ impl Connection {
             let ghost m = *self;
             let ghost l = crate::rfc_conn::lemma_rx_logged(o_rk.view_spec(), m.view_spec(), path, datagram_len, now, pv, error_code(error));
             self.rx_log = Ghost(l);
+            self.rx_open = Ghost(false);
             proof {
+                Connection::lemma_logged_acks(o_rk, m, *self);
                 Connection::lemma_relogged(o_rk, m, *self, path);
                 Connection::lemma_conn_rx(*old(self), *self);
             }
@@ -1130,10 +1135,28 @@ impl Connection {
         r_rk
     }
 
+    /// Once the datagram's packets are logged, the received histories are of logged packets again.
+    proof fn lemma_logged_acks(o: Connection, m: Connection, c: Connection)
+        requires
+            o.wf(),
+            !o.rx_open@,
+            m.wf(),
+            c == (Connection { rx_log: c.rx_log, rx_open: Ghost(false), ..m }),
+            crate::rfc_acks::conn_got_in(o.view_spec()) ==> crate::rfc_acks::conn_got_in(c.view_spec()),
+        ensures
+            c.wf(),
+    {
+        super::bridge::lemma_bridge_recv();
+        reveal(parts::wf_acks);
+        reveal(Connection::recv);
+        assert(o.wf_acks());
+        assert(c.wf_acks());
+    }
+
     /// The log is read by nothing the datagram's clauses are about.
     proof fn lemma_relogged(o: Connection, m: Connection, c: Connection, path: PathId)
         requires
-            c == (Connection { rx_log: c.rx_log, ..m }),
+            c == (Connection { rx_log: c.rx_log, rx_open: c.rx_open, ..m }),
         ensures
             m.pns_same(o) ==> c.pns_same(o),
             c.rx_rec_req(o, path) == m.rx_rec_req(o, path),
@@ -1606,6 +1629,7 @@ impl Connection {
                 }
                 Connection::lemma_dgram_frame_keys(s1, b4);
                 Connection::lemma_dupto_add(s1, b4, *self, evs, e2, cx, dn);
+                Connection::lemma_got_no(b4, *self, e2, cx);
                 evs = evs + e2;
                 Connection::lemma_dgram_frame_trans(s1, b4, *self);
                 Connection::lemma_rx_cut(b4, *self);
@@ -1936,6 +1960,7 @@ impl Connection {
                 self.close_internal(c);
                 proof {
                     Connection::lemma_counted_closed(*old(self), b3, *self, e_add + e1, path, g, cx, i);
+                    Connection::lemma_got_one(*old(self), *self, e_add + e1, cx, i);
                     Connection::lemma_one_taken(*old(self), b2, b3, *self, path, datagram_len, first@, p0, r, None);
                 }
                 return None;
@@ -1944,6 +1969,7 @@ impl Connection {
             // CONNECTION_CLOSE, or a closed connection.
             proof {
                 let res = if self.phase_spec() is Open { Some(known) } else { None };
+                Connection::lemma_got_one(*old(self), *self, e_add + e1, cx, i);
                 Connection::lemma_one_taken(*old(self), b2, *self, *self, path, datagram_len, first@, p0, r, res);
             }
             if !matches!(self.lc.phase(), Phase::Open) {

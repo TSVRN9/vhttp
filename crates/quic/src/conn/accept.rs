@@ -67,7 +67,7 @@ impl Connection {
             // QC-6a1 (T24C-R1): the recovery, fresh (RFC 9002 §6.1, A.4).
             r matches Some(c) ==> c.rs_view() == Some(crate::api::recovery::rec_init(crate::api_spec::evict::path_slot(path))),
             r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.sent(k)).next_pn_spec() == 0,
-            r matches Some(c) ==> c.rx_log@.len() == 0,
+            r matches Some(c) ==> c.rx_log@.len() == 0 && !c.rx_open@,
             // Each side has given its handshake connection ID and no other (RFC 9000 §5.1.1).
             r matches Some(c) ==> crate::rfc_conn::conn_cids_fresh(c.view_spec()),
             r matches Some(c) ==> crate::rfc_conn::levels_fresh(rxq_of(c.view_spec())),
@@ -149,6 +149,7 @@ impl Connection {
             chal_used: 0,
             out_log: Ghost(Seq::empty()),
             rx_log: Ghost(Seq::empty()),
+            rx_open: Ghost(false),
             polled: Ghost(Seq::empty()),
             done_g: Ghost(false),
             owe: Ghost(Seq::empty()),

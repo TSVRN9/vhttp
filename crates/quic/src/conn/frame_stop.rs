@@ -353,11 +353,23 @@ pub open spec fn packet_taken(v: SpecConn, path: PathId, len: usize, first: Seq<
     p.dcid == first && v.v_gate_spec(path, len, p)
 }
 
+/// No packet number joined those received (`RecvPns::received_pns`, §13.2.3), from `v` to `v2`.
+pub open spec fn got_none(v: SpecConn, v2: SpecConn) -> bool {
+    forall|k: PacketKind, n: u64| #[trigger] v2.v_recv(k).received_pns().contains(n) ==> v.v_recv(k).received_pns().contains(n)
+}
+
+/// At most the number of the packet `p` did.
+pub open spec fn got_at_most(v: SpecConn, v2: SpecConn, p: SpecPlain) -> bool {
+    forall|k: PacketKind, n: u64| #[trigger] v2.v_recv(k).received_pns().contains(n) ==> v.v_recv(k).received_pns().contains(n)
+        || k == p.kind && n == p.pn
+}
+
 /// `p` was dropped, or its frames ran, none breaking a rule or ending the connection; `v2` is the state after it.
 #[verifier::opaque]
 pub open spec fn packet_runs(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain, v2: SpecConn) -> bool {
     if packet_taken(v, path, len, first, p) {
         exists|m: RxQ| #[trigger] frames_run(rxq_of(v), p.kind, p.dcid, p.frames, m) && packet_settles(p.kind, m, rxq_of(v2))
+            && got_at_most(v, v2, p)
     } else {
         v2 == v
     }
@@ -368,6 +380,7 @@ pub open spec fn packet_runs(v: SpecConn, path: PathId, len: usize, first: Seq<u
 #[verifier::opaque]
 pub open spec fn packet_stops(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain, v2: SpecConn) -> bool {
     &&& packet_taken(v, path, len, first, p)
+    &&& if v2.v_phase_spec() is Open { got_none(v, v2) } else { got_at_most(v, v2, p) }
     &&& match v2.v_phase_spec() {
         Phase::Closing => v2.v_close_spec() matches Some((app, c, why)) && !app && why == Seq::<u8>::empty()
             && frames_end(rxq_of(v), p.kind, p.dcid, p.frames, Some(c)),
@@ -391,6 +404,7 @@ pub open spec fn packets_run(v: SpecConn, path: PathId, len: usize, first: Seq<u
 /// `v0` is `old` with the datagram counted (§8.1): it takes and judges as `old` does.
 pub open spec fn conn_counted(old: SpecConn, path: PathId, len: usize, v0: SpecConn) -> bool {
     &&& rxq_of(v0) == rxq_of(old)
+    &&& got_none(old, v0)
     &&& v0.v_phase_spec() is Open
     &&& v0.v_has_path(path) == old.v_has_path(path)
     &&& forall|p: SpecPlain| #[trigger] v0.v_gate_spec(path, len, p) == old.v_gate_spec(path, len, p)
@@ -410,7 +424,7 @@ pub open spec fn packets_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<Sp
     &&& if n < ps.len() {
         packet_stops(v, path, len, ps[0].dcid, ps[n], new)
     } else {
-        if new.v_phase_spec() is Open { rxq_of(new) == rxq_of(v) } else { ended_by(new, err) }
+        got_none(v, new) && if new.v_phase_spec() is Open { rxq_of(new) == rxq_of(v) } else { ended_by(new, err) }
     }
 }
 
@@ -426,6 +440,7 @@ pub open spec fn packets_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<Sp
 pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, err: Option<u64>) -> bool {
     &&& old.v_phase_spec() is Open && ps.len() > 0 ==> exists|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0)
         && #[trigger] packets_from(v0, path, len, ps, n, v, new, err)
+    &&& ps.len() == 0 || !(old.v_phase_spec() is Open) ==> got_none(old, new)
     &&& new.v_phase_spec() is Open && ps.len() == 0 ==> rxq_of(new) == rxq_of(old)
     &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) && ps.len() == 0 ==> ended_by(new, err)
 }
@@ -455,6 +470,7 @@ pub proof fn lemma_packets_next(v: SpecConn, path: PathId, len: usize, first: Se
 pub proof fn lemma_frames_judged(old: SpecConn, new: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, v0: SpecConn, n: int, v: SpecConn, err: Option<u64>)
     requires
         ps.len() > 0,
+        old.v_phase_spec() is Open,
         conn_counted(old, path, len, v0),
         packets_from(v0, path, len, ps, n, v, new, err),
     ensures
@@ -467,6 +483,7 @@ pub proof fn lemma_frames_judged(old: SpecConn, new: SpecConn, path: PathId, len
 pub proof fn lemma_judged_empty(old: SpecConn, new: SpecConn, path: PathId, len: usize, err: Option<u64>)
     requires
         if new.v_phase_spec() is Open { rxq_of(new) == rxq_of(old) } else { old.v_phase_spec() is Open ==> ended_by(new, err) },
+        got_none(old, new),
     ensures
         conn_frames_judged(old, new, path, len, Seq::empty(), err),
 {
@@ -482,6 +499,7 @@ pub proof fn lemma_judged_one(old: SpecConn, new: SpecConn, path: PathId, len: u
         old.v_gate_spec(path, len, p),
         p.frames.len() == 1,
         frame_runs(rxq_of(old), p.kind, p.dcid, p.frames[0], rxq_of(new)),
+        got_at_most(old, new, p),
     ensures
         conn_frames_judged(old, new, path, len, seq![p], None),
         conn_counted(old, path, len, old),
@@ -745,6 +763,8 @@ impl Connection {
             r matches Err(e) ==> c.phase_spec() is Closing ==> c.close_spec() == Some((false, e, Seq::<u8>::empty())),
             r is Ok ==> c == m,
             res is Some <==> r is Ok && m.phase_spec() is Open,
+            res is None ==> !(c.phase_spec() is Open),
+            Connection::got_one(o, c, p@),
         ensures
             Connection::one_judged(o, c, path, len, first, p@, res),
     {
@@ -755,8 +775,19 @@ impl Connection {
         super::bridge::lemma_bridge_gate_spec();
         super::bridge::lemma_bridge_phase_spec();
         super::bridge::lemma_bridge_close_spec();
+        super::bridge::lemma_bridge_recv();
         o.lemma_rxq();
         c.lemma_rxq();
+    }
+
+    /// `got_at_most` on the connection.
+    pub(super) open(super) spec fn got_one(o: Connection, c: Connection, p: SpecPlain) -> bool {
+        forall|k: PacketKind, n: u64| #[trigger] c.recv(k).received_pns().contains(n) ==> o.recv(k).received_pns().contains(n) || k == p.kind && n == p.pn
+    }
+
+    /// `got_none` on the connection.
+    pub(super) open(super) spec fn got_no(o: Connection, c: Connection) -> bool {
+        forall|k: PacketKind, n: u64| #[trigger] c.recv(k).received_pns().contains(n) ==> o.recv(k).received_pns().contains(n)
     }
 
     /// `on_counted_pkts_b`'s clause: every packet ran, or one stopped the datagram.
@@ -808,11 +839,13 @@ impl Connection {
             ps.len() > 0,
             Connection::pkts_judged(o, m, path, len, ps[0].dcid, ps, r),
             r is None ==> c == m,
+            r is Some ==> Connection::got_no(m, c),
             r is Some ==> m.phase_spec() is Open && (if c.phase_spec() is Open { c.rxq() == m.rxq() } else { Connection::err_ended(c, err) }),
         ensures
             conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, err),
     {
         reveal(Connection::pkts_judged);
+        super::bridge::lemma_bridge_recv();
         super::bridge::lemma_bridge_phase_spec();
         super::bridge::lemma_bridge_close_spec();
         let f = ps[0].dcid;
@@ -833,10 +866,12 @@ impl Connection {
     pub(super) proof fn lemma_dgram_empty(o: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, err: Option<u64>)
         requires
             ps.len() == 0,
+            Connection::got_no(o, c),
             if c.phase_spec() is Open { c.rxq() == o.rxq() } else { Connection::err_ended(c, err) },
         ensures
             conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, err),
     {
+        super::bridge::lemma_bridge_recv();
         super::bridge::lemma_bridge_phase_spec();
         super::bridge::lemma_bridge_close_spec();
         o.lemma_rxq();
@@ -864,6 +899,7 @@ impl Connection {
     pub(super) proof fn lemma_judged_counted(o: Connection, s: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, err: Option<u64>)
         requires
             s.rxq() == o.rxq(),
+            Connection::got_no(o, s),
             s.phase_spec() == o.phase_spec(),
             s.paths.has(path) == o.paths.has(path),
             forall|h: SpecPlain| #[trigger] s.view_spec().v_gate_spec(path, len, h) == o.view_spec().v_gate_spec(path, len, h),
@@ -872,6 +908,7 @@ impl Connection {
             conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, err),
     {
         reveal(conn_frames_judged);
+        super::bridge::lemma_bridge_recv();
         super::bridge::lemma_bridge_phase_spec();
         super::bridge::lemma_bridge_has_path();
         o.lemma_rxq();

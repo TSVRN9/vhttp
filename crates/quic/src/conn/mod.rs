@@ -360,6 +360,8 @@ pub struct Connection {
     /// Every packet processed (`SpecConn::rx_log`), written by `on_datagram_b` only.
     #[allow(dead_code)]
     rx_log: Ghost<Seq<RxPkt>>,
+    /// A packet was recorded that `rx_log` does not have yet: within `on_datagram_b` only.
+    rx_open: Ghost<bool>,
     /// The frames the latest `poll_transmit` took from `Streams::poll_frames` (P8).
     #[allow(dead_code)]
     polled: Ghost<Seq<SpecFrame>>,
@@ -1225,7 +1227,7 @@ impl Connection {
     }
 
     closed spec fn wf_acks(&self) -> bool {
-        parts::wf_acks(self.out_log@, self.recv_i.received_pns(), self.recv_h.received_pns(), self.recv_1.received_pns())
+        parts::wf_acks(self.out_log@, self.rx_log@, self.rx_open@, self.recv_i.received_pns(), self.recv_h.received_pns(), self.recv_1.received_pns())
     }
 
     closed spec fn wf_amp(&self) -> bool {

@@ -76,6 +76,7 @@ pub mod recv_order;
 pub mod recv_stream;
 pub mod rfc_cids;
 pub mod rfc_close;
+pub mod rfc_acks;
 pub mod rfc_conn;
 pub mod rfc_crypto;
 pub mod ring;

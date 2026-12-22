@@ -832,6 +832,49 @@ impl Connection {
         assert(e + Seq::<RxRecEv>::empty() =~= e);
     }
 
+    /// A packet's work records at most the packet.
+    pub(super) proof fn lemma_got_one(a: Connection, b: Connection, evs: Seq<RxRecEv>, cx: RxCx, i: int)
+        requires
+            Connection::rx_one_work(a, b, evs, cx, i),
+        ensures
+            Connection::got_one(a, b, cx.packets[i]),
+    {
+        reveal(Connection::rx_one_work);
+        reveal(Connection::rx_work);
+        let req = b.rx_rec_req(a, cx.path);
+        assert forall|k: PacketKind, n: u64| #[trigger] b.recv(k).received_pns().contains(n) implies a.recv(k).received_pns().contains(n)
+            || k == cx.packets[i].kind && n == cx.packets[i].pn by {
+            if !a.recv(k).received_pns().contains(n) {
+                assert((req.recorded)((k, n)));
+                let j = choose|j: int| 0 <= j < cx.packets.len() && #[trigger] cx.packets[j].kind == k && cx.packets[j].pn == n
+                    && evs.contains(RxRecEv::Burst(j as nat));
+                let x = choose|x: int| 0 <= x < evs.len() && evs[x] == RxRecEv::Burst(j as nat);
+                assert(rx_ev_pos(cx.packets, evs[x]).0 == j);
+            }
+        }
+    }
+
+    /// The path's admission records none.
+    pub(super) proof fn lemma_got_no(a: Connection, b: Connection, evs: Seq<RxRecEv>, cx: RxCx)
+        requires
+            Connection::rx_add_work(a, b, evs, cx),
+        ensures
+            Connection::got_no(a, b),
+    {
+        reveal(Connection::rx_add_work);
+        reveal(Connection::rx_work);
+        let req = b.rx_rec_req(a, cx.path);
+        assert forall|k: PacketKind, n: u64| #[trigger] b.recv(k).received_pns().contains(n) implies a.recv(k).received_pns().contains(n) by {
+            if !a.recv(k).received_pns().contains(n) {
+                assert((req.recorded)((k, n)));
+                let j = choose|j: int| 0 <= j < cx.packets.len() && #[trigger] cx.packets[j].kind == k && cx.packets[j].pn == n
+                    && evs.contains(RxRecEv::Burst(j as nat));
+                let x = choose|x: int| 0 <= x < evs.len() && evs[x] == RxRecEv::Burst(j as nat);
+                assert(evs[x] == RxRecEv::AddPath(cx.path));
+            }
+        }
+    }
+
     // ---- The datagram's packets (`on_counted_b`).
 
     /// The packets before `n`: every event at one of them; none while the path is unknown.

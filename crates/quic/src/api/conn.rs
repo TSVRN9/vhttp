@@ -136,6 +136,7 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::sent_log::sent_within(v)
     &&& crate::api_spec::sent_log::resets_exact(v)
     &&& crate::api_spec::sent_log::acks_known(v)
+    &&& crate::rfc_acks::conn_got_in(v)
     // RFC 9001 §4, §4.9: over every datagram ever sent, TLS's bytes only at the level TLS wrote them.
     &&& crate::api_spec::crypto_log::log_crypto(v.out_log, v.tls_out)
     // RFC 9001 §5.3, §6.6: over every datagram ever sent, each key below 1-RTT within the AEAD's confidentiality limit.
