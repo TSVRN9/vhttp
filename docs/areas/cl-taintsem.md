@@ -44,6 +44,9 @@ and speaks of every prefix of a run:
   element, or no secret beside what is sliced. So a secret array is not stored inline beside public fields that are sliced, and an enum's
   variants do not lay a secret over a number that is read. This is a rule on the source, checked; the alternative, pointers that
   carry a range (Stacked Borrows), would add an assumption about std that nothing proves.
+- **Two halves.** What evaluation does to the bytes of two runs needs three classes of byte and nothing about where pointers go: a number that
+  is equal, a number that may differ, a byte that is equal and may be a pointer's. Where a pointer goes concerns one run, as pointers are
+  equal in both. So each rule has a lemma on two runs over the classes, and one on a single run over the labels.
 - **A release is a scalar** returned by a named fn (`crypto::ct::declassify*`), so no memory changes its label.
 
 Measured with a prototype (not a gate) on the static dump, key file and ECDHE secret as sources: two sinks are left, the Finished check's accept bit and
