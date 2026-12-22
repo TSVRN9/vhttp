@@ -97,6 +97,26 @@ pub open spec fn reads_as(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, ad: usize, 
             ==> mapped(s, val(n0, q, ad), n as nat) && le_bytes(s.mem, val(n0, q, ad), n as nat) == val(n1, q, t)
 }
 
+/// The word `v` of the image at offset `c`, which is where `ad` is, and `t` its value.
+#[verifier::spinoff_prover]
+proof fn lemma_sym_rom(gs: Seq<Rg>, fs: Seq<Fact>, a0: Arena, a1: Arena, a2: Arena, ad: usize, u: usize, c: u64, v: u64, rel: bool, n: u8, t: usize)
+    requires
+        n_ok(n), exists|k: int| 0 <= k < gs.len() && (#[trigger] gs[k]).len == (RLen::Rom { at: c, v, rel }) && gs[k].w == n,
+        forall|q: Rho| facts_ok(a0.ns@, q, fs) ==> #[trigger] val(a1.ns@, q, u) == val(a0.ns@, q, ad),
+        forall|q: Rho| q.vars.len() >= V_CUT ==> #[trigger] val(a1.ns@, q, u) == wrap(q.vars[0] + c),
+        forall|q: Rho| q.vars.len() >= V_CUT ==> #[trigger] val(a2.ns@, q, t) == (if rel { wrap(q.vars[0] + v) } else { (v as nat % bmod(n)) as u64 }),
+    ensures reads_as(gs, fs, a0.ns@, ad, n, a2.ns@, t),
+{
+    let k = choose|k: int| 0 <= k < gs.len() && (#[trigger] gs[k]).len == (RLen::Rom { at: c, v, rel }) && gs[k].w == n;
+    assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #![trigger pin(q, lay, s0), mem_rel(lay, s0, s)]
+        pin(q, lay, s0) && q.gs == gs && facts_ok(a0.ns@, q, fs) && mem_rel(lay, s0, s) && same_off(q.gs, lay, s0, s.mem)
+        implies mapped(s, val(a0.ns@, q, ad), n as nat) && le_bytes(s.mem, val(a0.ns@, q, ad), n as nat) == val(a2.ns@, q, t) by {
+        lemma_rom_read(gs, lay, s0, s, k, c, v, rel);
+        assert(val(a1.ns@, q, u) == val(a0.ns@, q, ad));
+        assert(val(a2.ns@, q, t) == val(a2.ns@, q, t));
+    }
+}
+
 /// A read of `n` bytes at `ad`, if they are a word of the image.
 #[verifier::spinoff_prover]
 pub fn sym_rom(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, ad: usize, n: u8) -> (r: Option<usize>)
@@ -120,16 +140,10 @@ pub fn sym_rom(a: &mut Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, ad: usize, n: u8) ->
     } else if n == 8 { konst(a, v) } else { konst(a, v % (mask_of(n) + 1)) };
     proof {
         lemma_ext_trans(a0, a1, *a);
-        let k = choose|k: int| 0 <= k < gs@.len() && (#[trigger] gs@[k]).len == (RLen::Rom { at: c, v, rel }) && gs@[k].w == n;
-        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| #![trigger pin(q, lay, s0), mem_rel(lay, s0, s)]
-            pin(q, lay, s0) && q.gs == gs@ && facts_ok(a0.ns@, q, fs@) && mem_rel(lay, s0, s) && same_off(q.gs, lay, s0, s.mem)
-            implies mapped(s, val(a0.ns@, q, ad), n as nat) && le_bytes(s.mem, val(a0.ns@, q, ad), n as nat) == val(a.ns@, q, t) by {
-            lemma_rom_read(gs@, lay, s0, s, k, c, v, rel);
-            assert(val(a1.ns@, q, u) == val(a0.ns@, q, ad));
-            assert(q.vars[0] == lay.base);
-            assert(val(a1.ns@, q, u) == wrap(q.vars[0] + c));
-            if rel { reveal(op_val); }
+        assert forall|q: Rho| q.vars.len() >= V_CUT implies #[trigger] val(a.ns@, q, t) == (if rel { wrap(q.vars[0] + v) } else { (v as nat % bmod(n)) as u64 }) by {
+            if rel { reveal(op_val); } else { assert(n == 8 ==> v as nat % bmod(n) == v) by { assert(bmod(8) == 0x1_0000_0000_0000_0000); } }
         }
+        lemma_sym_rom(gs@, fs@, a0, a1, *a, ad, u, c, v, rel, n, t);
     }
     Some(t)
 }
@@ -148,7 +162,7 @@ proof fn lemma_exec_jmpi(fs: u64, o: Opnd, s: MState, x: u64, rl: Seq<Leak>)
 
 /// `eff_at` under the regions and the facts, for a step whose operands leak, is the transfer contract.
 #[verifier::spinoff_prover]
-proof fn lemma_transfers_vt(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, m0: MS, n1: Seq<Node>, m1: MS, stk: u64, i: Instr, l: nat, v: Vec<usize>, ev: Seq<SL>, ls: Seq<SL>)
+pub proof fn lemma_transfers_vt(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, m0: MS, n1: Seq<Node>, m1: MS, stk: u64, i: Instr, l: nat, v: Vec<usize>, ev: Seq<SL>, ls: Seq<SL>)
     requires
         ls == seq![SL::Pc(m0.pc), SL::Vt(v)] + ev,
         forall|q: Rho, lay: Layout, s0: MState, s: MState| q.gs == gs && facts_ok(n0, q, fs) && #[trigger] pre(n0, q, lay, s0, m0, stk, s)
@@ -185,9 +199,6 @@ pub fn sym_jmpi(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
             &&& crate::tv_step::transfers(gs@, fs@, old(a).ns@, *old(m), final(a).ns@, *final(m), stk, Instr::Jmp { t: Target::Ind(o) }, l as nat, go, ls@)
         },
 {
-    hide(op_val);
-    hide(read_opnd);
-    hide(crate::tv_step::transfers);
     let ghost (a0, m0) = (*a, *m);
     let (t, ad) = if off_stack(a, stk, m, o) {
         match o {

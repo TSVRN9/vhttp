@@ -53,7 +53,6 @@ pub fn sym_jcc(a: &mut Arena, stk: u64, m: &mut MS, c: Cond, t: u64, l: u64) -> 
         r matches Some((go, vt, ev)) ==> kept(*old(a), *final(a), stk, *final(m), go, vt, ev@)
             && eff(old(a).ns@, *old(m), final(a).ns@, *final(m), stk, Instr::Jcc { c, t }, l as nat, go, vt, ev@),
 {
-    hide(op_val);
     let ghost a0 = *a;
     let ghost m0 = *m;
     let k = cond_term(a, m.fl, c)?;
@@ -291,7 +290,7 @@ proof fn lemma_ret_slot(q: Rho, lay: Layout, s0: MState, s: MState)
 }
 
 /// Adding the pattern of -8 takes eight off.
-proof fn lemma_minus8(x: u64)
+pub proof fn lemma_minus8(x: u64)
     ensures op_val(Op::Add, x, 0xffff_ffff_ffff_fff8) == wrap(x - 8),
 {
     let m = 0x1_0000_0000_0000_0000int;
@@ -445,7 +444,6 @@ pub fn sym_pop(a: &mut Arena, stk: u64, m: &mut MS, r: Gpr, l: u64) -> (res: Opt
         res matches Some((go, vt, ev)) ==> kept(*old(a), *final(a), stk, *final(m), go, vt, ev@)
             && eff(old(a).ns@, *old(m), final(a).ns@, *final(m), stk, Instr::Pop { dst: Opnd::Reg(r) }, l as nat, go, vt, ev@),
 {
-    hide(op_val);
     let ghost a0 = *a;
     let ghost m0 = *m;
     proof { assert(m.g@[4] < a.ns@.len()); }

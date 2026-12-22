@@ -378,17 +378,6 @@ pub fn sym_wr(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS,
             &&& transfers(gs@, fs@, old(a).ns@, *old(m), final(a).ns@, *final(m), stk, *i, l as nat, go, ls@)
         },
 {
-    hide(op_val);
-    hide(exec_instr);
-    hide(doit);
-    hide(eff_at);
-    hide(transfers);
-    hide(sls_in);
-    hide(mrel);
-    hide(read_opnd);
-    hide(write_opnd);
-    hide(sl_vals);
-    hide(rd_ev);
     let (w, mm, src) = match *i { Instr::Mov { w, dst: Opnd::Mem(mm), src } => (w, mm, src), _ => return None };
     if mm.rip || matches!(w, Width::W16) || !matches!(src, Opnd::Reg(_) | Opnd::RegH(_) | Opnd::Imm(_)) { return None; }
     let ghost a0 = *a;

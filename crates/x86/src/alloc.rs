@@ -137,14 +137,6 @@ proof fn lemma_alloc_returns(img: Image, sym: u64, f: AllocFn, e: Env, lay: Layo
     requires holds(img, sym, alloc_code_of(f)), asm_entry(img, sym, alloc_contract(f), e, lay, s),
     ensures exists|n: nat| n <= 25 && #[trigger] asm_returns(img, alloc_contract(f), e, lay, s, n),
 {
-    hide(alloc_code);
-    hide(free_code);
-    hide(run);
-    hide(holds);
-    hide(code_in);
-    hide(leak_alloc);
-    hide(leak_free);
-    hide(heap_ok);
     let z = Fix { ctx: ctx_of(img, lay), e, ret: lay.ret, rsp0: lay.rsp, sp: lay.rsp, at: s.rip, bs: alloc_code_of(f) };
     lemma_holds(img, sym, z, lay.base, s);
     let (m, r) = match f { AllocFn::Alloc => lemma_alloc(z, s), AllocFn::Free => lemma_free(z, s) };
@@ -178,11 +170,6 @@ proof fn lemma_alloc_row(img: Image, sym: u64, f: AllocFn)
     requires img_ok(img), low(img), holds(img, sym, alloc_code_of(f)),
     ensures asm_row(img, sym, alloc_contract(f)), prompt(img, sym, alloc_contract(f)),
 {
-    hide(holds);
-    hide(asm_entry);
-    hide(asm_returns);
-    hide(alloc_code_of);
-    hide(alloc_contract);
     let c = alloc_contract(f);
     lemma_alloc_entry(img, sym, f);
     assert forall|e: Env, lay: Layout, s: MState| #[trigger] asm_entry(img, sym, c, e, lay, s) implies
@@ -195,14 +182,6 @@ proof fn lemma_alloc_row(img: Image, sym: u64, f: AllocFn)
 pub fn check_alloc(img: &Image, t: &AllocTab) -> (r: bool)
     ensures r ==> alloc_ok(*img, *t),
 {
-    hide(asm_row);
-    hide(prompt);
-    hide(alloc_contract);
-    hide(img_ok);
-    hide(low);
-    hide(holds);
-    hide(alloc_code);
-    hide(free_code);
     let (a, f) = (alloc_code_x(), free_code_x());
     let ok = img_ok_x(img) && low_x(img) && holds_x(img, t.alloc, &a) && holds_x(img, t.free, &f);
     proof {

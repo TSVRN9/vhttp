@@ -114,8 +114,6 @@ pub proof fn lemma_code_answer(z: Fix, s: MState, s2: MState)
     requires code_in(z, s.mem, s.wr), sys_pre(s), sys_post(s, s2),
     ensures code_in(z, s2.mem, s2.wr),
 {
-    hide(sys_pre);
-    hide(sys_post);
     assert forall|o: int| 0 <= o < z.bs.len() implies {
         let a = #[trigger] pc(z, o);
         s2.mem.dom().contains(a) && z.ctx.code.contains(a) && !s2.wr.contains(a) && s2.mem[a] == z.bs[o]
@@ -285,13 +283,6 @@ proof fn lemma_sys6_returns(img: Image, sym: u64, e: Env, lay: Layout, s: MState
     requires holds(img, sym, sys6_code()), asm_entry(img, sym, sys6_contract(), e, lay, s),
     ensures asm_returns(img, sys6_contract(), e, lay, s, 9),
 {
-    hide(sys6_code);
-    hide(run);
-    hide(holds);
-    hide(code_in);
-    hide(sys6_call);
-    hide(sys6_post);
-    hide(sys_args);
     let z = Fix { ctx: ctx_of(img, lay), e, ret: lay.ret, rsp0: lay.rsp, sp: lay.rsp, at: s.rip, bs: sys6_code() };
     lemma_holds(img, sym, z, lay.base, s);
     let r = lemma_sys6(z, s, 0);
@@ -335,12 +326,6 @@ proof fn lemma_exit_ok(img: Image, sym: u64)
     requires holds(img, sym, exit_code()),
     ensures exit_ok(img, sym),
 {
-    hide(loaded);
-    hide(env_ok);
-    hide(run);
-    hide(holds);
-    hide(code_in);
-    hide(exit_code);
     assert forall|e: Env, lay: Layout, s: MState, n: nat|
         env_ok(e) && #[trigger] loaded(img, lay.base, s) && s.rip == wrap(lay.base + sym) && lay.rsp == s.gpr[4] && state_ok(s) && n >= 3 implies {
             let o = #[trigger] run(ctx_of(img, lay), e, s, lay.ret, lay.rsp, 0, n);
@@ -357,14 +342,6 @@ proof fn lemma_exit_ok(img: Image, sym: u64)
 pub fn check_sys(img: &Image, sys6: u64, exit: u64) -> (r: bool)
     ensures r ==> sys_ok(*img, sys6, exit),
 {
-    hide(asm_entry);
-    hide(asm_returns);
-    hide(sys6_contract);
-    hide(img_ok);
-    hide(holds);
-    hide(sys6_code);
-    hide(exit_code);
-    hide(exit_ok);
     let (a, b) = (sys6_code_x(), exit_code_x());
     let ok = img_ok_x(img) && holds_x(img, sys6, &a) && holds_x(img, exit, &b);
     proof {

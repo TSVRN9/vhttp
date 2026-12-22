@@ -8,7 +8,11 @@ use crate::mem_run::Fix;
 use crate::state::MState;
 use crate::tv_cut::*;
 use crate::tv_leak::*;
+#[cfg(verus_keep_ghost)]
+use crate::tv_mt::{ml_in, todo};
+use crate::tv_mt::{ML, MT};
 use crate::tv_mx::*;
+use crate::tv_run::*;
 use crate::tv_rom::mem_of;
 use crate::tv_step_opnd::{gix, FUEL};
 use crate::tv_step_ro::off_base;
@@ -317,82 +321,80 @@ fn with_eq(a: &Arena, fs: &mut Vec<Fact>, c: usize, t: usize, k: u64)
     }
 }
 
-pub proof fn lemma_weaker(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, a2: Arena, f0: Seq<Fact>, f1: Seq<Fact>, m: MS, g: SF, at: Option<usize>, w: XT)
+pub proof fn lemma_weaker(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, a2: Arena, f0: Seq<Fact>, f1: Seq<Fact>, m: MS, l: ML, w: PT)
     requires
-        ext(a0, a1), ext(a1, a2), facts_in(a0.ns@, f0), ms_in(a0.ns@, cx.stk, m), mx_right(cx, cuts, a1.ns@, f1, m, g, at, a2.ns@, w),
+        ext(a0, a1), ext(a1, a2), facts_in(a0.ns@, f0), ms_in(a0.ns@, cx.stk, m), ml_in(a0.ns@, l), mx_right(cx, cuts, a1.ns@, f1, m, l, a2.ns@, w),
         forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, f0) ==> facts_ok(a1.ns@, q, f1),
-    ensures mx_right(cx, cuts, a0.ns@, f0, m, g, at, a2.ns@, w),
+    ensures mx_right(cx, cuts, a0.ns@, f0, m, l, a2.ns@, w),
 {
-    lemma_facts_ext(a0, a1, f0);
-    assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState| #[trigger] fixed(cx, q, z, lay, s0) && facts_ok(a0.ns@, q, f0) && #[trigger] msim(a0.ns@, q, lay, s0, m, s)
-        implies lands(z, cx, cuts, a2.ns@, q, lay, s0, g, at, w, s) by {
-        assert(facts_ok(a1.ns@, q, f0));
-        lemma_mrel_ext(a0, a1, cx.stk, m, q, lay, s0, s);
-        assert(msim(a1.ns@, q, lay, s0, m, s));
+    assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState, r: Rem| #[trigger] at(cx, a0.ns@, f0, m, q, z, lay, s0, s) && #[trigger] left_l(cx, a0.ns@, q, l, r)
+        implies good(cx, cuts, a0.ns@, q, a2.ns@, z, lay, s0, s, r, w) by {
+        lemma_at_ext(cx, a0, a1, f0, m, q, z, lay, s0, s);
+        assert(at(cx, a1.ns@, f1, m, q, z, lay, s0, s));
+        lemma_left_l_ext(cx, a0, a1, q, l, r);
+        lemma_good_back(cx, cuts, a0, a1, q, a2.ns@, z, lay, s0, s, r, w);
     }
 }
 
 /// Two sides of `c`, both from `m`, are the split on it.
 #[verifier::spinoff_prover]
-proof fn lemma_either(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, a2: Arena, a3: Arena, f0: Seq<Fact>, f1: Seq<Fact>, f2: Seq<Fact>, m: MS, c: usize, g: SF, at: Option<usize>, x: Box<XT>, y: Box<XT>)
+proof fn lemma_either(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, a2: Arena, a3: Arena, f0: Seq<Fact>, f1: Seq<Fact>, f2: Seq<Fact>, m: MS, c: usize, l: ML, x: Box<PT>, y: Box<PT>)
     requires
-        ext(a0, a1), ext(a1, a2), ext(a2, a3), facts_in(a0.ns@, f0), sf_in(a0.ns@, g), ms_in(a0.ns@, cx.stk, m), a1.has(c),
+        ext(a0, a1), ext(a1, a2), ext(a2, a3), facts_in(a0.ns@, f0), ml_in(a0.ns@, l), ms_in(a0.ns@, cx.stk, m), a1.has(c),
         forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, f1) <== facts_ok(a1.ns@, q, f0) && val(a1.ns@, q, c) == 1,
         forall|q: Rho| #[trigger] facts_ok(a2.ns@, q, f2) <== facts_ok(a2.ns@, q, f0) && val(a2.ns@, q, c) == 0,
         forall|q: Rho| #[trigger] val(a1.ns@, q, c) <= 1,
-        mx_right(cx, cuts, a1.ns@, f1, m, g, at, a2.ns@, *x), xt_in(a2.ns@, *x),
-        mx_right(cx, cuts, a2.ns@, f2, m, g, at, a3.ns@, *y), xt_in(a3.ns@, *y),
+        mx_right(cx, cuts, a1.ns@, f1, m, l, a2.ns@, *x), pt_in(a2.ns@, *x),
+        mx_right(cx, cuts, a2.ns@, f2, m, l, a3.ns@, *y), pt_in(a3.ns@, *y),
     ensures
-        ext(a0, a3), xt_in(a3.ns@, XT::If(c, x, y)), mx_right(cx, cuts, a0.ns@, f0, m, g, at, a3.ns@, XT::If(c, x, y)),
+        ext(a0, a3), pt_in(a3.ns@, PT::If(c, x, y)), mx_right(cx, cuts, a0.ns@, f0, m, l, a3.ns@, PT::If(c, x, y)),
 {
     lemma_ext_trans(a0, a1, a2);
     lemma_ext_trans(a1, a2, a3);
     lemma_ext_trans(a0, a1, a3);
-    lemma_xt_ext(a2, a3, *x);
-    lemma_facts_ext(a0, a1, f0);
-    lemma_facts_ext(a0, a2, f0);
-    lemma_sframe_ext(a0, a2, g);
-    assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState| #[trigger] fixed(cx, q, z, lay, s0) && facts_ok(a0.ns@, q, f0) && #[trigger] msim(a0.ns@, q, lay, s0, m, s)
-        implies lands(z, cx, cuts, a3.ns@, q, lay, s0, g, at, XT::If(c, x, y), s) by {
+    lemma_pt_ext(a2, a3, cx.gh@.ps, *x);
+    assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState, r: Rem| #[trigger] at(cx, a0.ns@, f0, m, q, z, lay, s0, s) && #[trigger] left_l(cx, a0.ns@, q, l, r)
+        implies good(cx, cuts, a0.ns@, q, a3.ns@, z, lay, s0, s, r, PT::If(c, x, y)) by {
         lemma_ext_val(a1, a2, q, c);
-        lemma_ext_val(a1, a3, q, c);
-        assert(facts_ok(a1.ns@, q, f0) && facts_ok(a2.ns@, q, f0));
+        lemma_at_ext(cx, a0, a1, f0, m, q, z, lay, s0, s);
+        lemma_at_ext(cx, a0, a2, f0, m, q, z, lay, s0, s);
+        lemma_left_l_ext(cx, a0, a1, q, l, r);
+        lemma_left_l_ext(cx, a0, a2, q, l, r);
         if val(a1.ns@, q, c) == 1 {
-            lemma_mrel_ext(a0, a1, cx.stk, m, q, lay, s0, s);
-            assert(msim(a1.ns@, q, lay, s0, m, s));
-            lemma_lands_ext(a2, a3, z, cx, cuts, q, lay, s0, g, at, *x, s);
+            assert(at(cx, a1.ns@, f1, m, q, z, lay, s0, s));
+            lemma_good_ext(cx, cuts, a1.ns@, q, a2, a3, z, lay, s0, s, r, *x);
         } else {
-            lemma_mrel_ext(a0, a2, cx.stk, m, q, lay, s0, s);
-            assert(msim(a2.ns@, q, lay, s0, m, s));
+            assert(at(cx, a2.ns@, f2, m, q, z, lay, s0, s));
+            lemma_good_back(cx, cuts, a1, a2, q, a3.ns@, z, lay, s0, s, r, *y);
         }
-        lemma_lands_if(z, cx, cuts, a3.ns@, q, lay, s0, g, at, c, x, y, s);
+        lemma_good_if(cx, cuts, a1, q, a3, z, lay, s0, s, r, c, x, y);
+        lemma_good_back(cx, cuts, a0, a1, q, a3.ns@, z, lay, s0, s, r, PT::If(c, x, y));
     }
 }
 
 /// `mx` from `m` for each value of `ks` from the `j`th on that `t` may have.
 #[verifier::spinoff_prover]
-pub fn mx_cases(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m: &MS, g: &SF, at: Option<usize>, t: usize, ks: &Vec<u64>, j: usize, fuel: u64) -> (r: Option<XT>)
+pub fn mx_cases(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m: &MS, l: &ML, t: usize, ks: &Vec<u64>, j: usize, fuel: u64) -> (r: Option<PT>)
     requires
-        old(a).wf(), ms_in(old(a).ns@, cx.stk, *m), sf_in(old(a).ns@, *g), facts_in(old(a).ns@, old(facts)@), cuts_in(cuts@, cx.stk),
+        cx_ok(*cx), old(a).wf(), ms_in(old(a).ns@, cx.stk, *m), ml_in(old(a).ns@, *l), facts_in(old(a).ns@, old(facts)@), cuts_in(cuts@, cx.stk),
         old(a).has(t), j <= ks@.len(), left(old(a).ns@, old(facts)@, t, ks@, j as int),
     ensures
         r matches Some(w) ==> {
-            &&& final(a).wf() && ext(*old(a), *final(a)) && xt_in(final(a).ns@, w) && final(facts)@ == old(facts)@
-            &&& mx_right(*cx, cuts@, old(a).ns@, old(facts)@, *m, *g, at, final(a).ns@, w)
+            &&& final(a).wf() && ext(*old(a), *final(a)) && pt_in(final(a).ns@, w) && final(facts)@ == old(facts)@
+            &&& mx_right(*cx, cuts@, old(a).ns@, old(facts)@, *m, *l, final(a).ns@, w)
         },
-    decreases fuel, 1 + ks@.len() - j,
+    decreases fuel, 1 + ks@.len() - j, MT::End(ML::Dead),
 {
-    hide(mx_right);
     let ghost (a0, f0) = (*a, facts@);
     if j >= ks.len() {
         proof {
             lemma_ext(a0, a0);
-            assert(mx_right(*cx, cuts@, a0.ns@, f0, *m, *g, at, a0.ns@, XT::End)) by {
+            assert(mx_right(*cx, cuts@, a0.ns@, f0, *m, *l, a0.ns@, PT::End)) by {
                 reveal(mx_right);
                 assert forall|q: Rho| !facts_ok(a0.ns@, q, f0) by { if facts_ok(a0.ns@, q, f0) { assert(among(ks@, j as int, val(a0.ns@, q, t))); } }
             }
         }
-        return Some(XT::End);
+        return Some(PT::End);
     }
     let n0 = facts.len();
     let kt = konst(a, ks[j]);
@@ -403,27 +405,27 @@ pub fn mx_cases(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, 
         lemma_ext_trans(a0, ak, a1);
         lemma_facts_ext(a0, a1, f0);
         lemma_ms_ext(a0, a1, cx.stk, *m);
-        lemma_sframe_ext(a0, a1, *g);
+        lemma_left_l_ext(*cx, a0, a1, rho0(), *l, arbitrary());
         assert forall|q: Rho| #[trigger] val(a1.ns@, q, c) == b2u(val(a0.ns@, q, t) == ks@[j as int]) by { lemma_ext_val(a0, ak, q, t); }
         assert forall|q: Rho| #[trigger] val(a1.ns@, q, t) == val(a0.ns@, q, t) by { lemma_ext_val(a0, a1, q, t); }
     }
     with_eq(a, facts, c, t, ks[j]);
     let ghost f1 = facts@;
-    let x = match mx(cx, cuts, a, facts, ms_clone(m, m.pc), g, at, fuel) { Some(x) => x, None => return None };
+    let x = match mx(cx, cuts, a, facts, ms_clone(m, m.pc), l, fuel) { Some(x) => x, None => return None };
     let ghost a2 = *a;
     facts.truncate(n0);
-    proof { assert(facts@ =~= f0); lemma_ms_same(a1.ns@, *cx, cuts@, f1, *m, *g, at, a2.ns@, x); lemma_ext_trans(a0, a1, a2); }
+    proof { assert(facts@ =~= f0); lemma_ms_same(a1.ns@, *cx, cuts@, f1, *m, *l, a2.ns@, x); lemma_ext_trans(a0, a1, a2); }
     if j + 1 == ks.len() {
         proof {
             assert forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, f0) implies facts_ok(a1.ns@, q, f1) by {
                 assert(facts_ok(a0.ns@, q, f0)) by { assert forall|k: int| 0 <= k < f0.len() implies val(a0.ns@, q, (#[trigger] f0[k]).t) == f0[k].v by { lemma_ext_val(a0, a1, q, f0[k].t); } }
                 assert(among(ks@, j as int, val(a0.ns@, q, t)));
             }
-            lemma_weaker(*cx, cuts@, a0, a1, a2, f0, f1, *m, *g, at, x);
+            lemma_weaker(*cx, cuts@, a0, a1, a2, f0, f1, *m, *l, x);
         }
         return Some(x);
     }
-    proof { lemma_facts_ext(a0, a2, f0); lemma_ms_ext(a0, a2, cx.stk, *m); lemma_sframe_ext(a0, a2, *g); }
+    proof { lemma_facts_ext(a0, a2, f0); lemma_ms_ext(a0, a2, cx.stk, *m); lemma_left_l_ext(*cx, a0, a2, rho0(), *l, arbitrary()); }
     facts.push(Fact { t: c, v: 0 });
     let ghost f2 = facts@;
     proof {
@@ -445,29 +447,28 @@ pub fn mx_cases(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, 
             }
         }
     }
-    let y = match mx_cases(cx, cuts, a, facts, m, g, at, t, ks, j + 1, fuel) { Some(y) => y, None => return None };
+    let y = match mx_cases(cx, cuts, a, facts, m, l, t, ks, j + 1, fuel) { Some(y) => y, None => return None };
     facts.truncate(n0);
     let (bx, by_) = (Box::new(x), Box::new(y));
     proof {
         assert(facts@ =~= f0);
         assert forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, f1) <== facts_ok(a1.ns@, q, f0) && val(a1.ns@, q, c) == 1 by {}
-        lemma_either(*cx, cuts@, a0, a1, a2, *a, f0, f1, f2, *m, c, *g, at, bx, by_);
+        lemma_either(*cx, cuts@, a0, a1, a2, *a, f0, f1, f2, *m, c, *l, bx, by_);
     }
-    Some(XT::If(c, bx, by_))
+    Some(PT::If(c, bx, by_))
 }
 
 /// `ms_clone` at the same `pc` is the same state to `mx_right`.
-pub proof fn lemma_ms_same(n0: Seq<Node>, cx: Cx, cuts: Seq<Cut>, fs: Seq<Fact>, m: MS, g: SF, at: Option<usize>, n1: Seq<Node>, w: XT)
-    requires
-        exists|c: MS| #[trigger] mx_right(cx, cuts, n0, fs, c, g, at, n1, w) && same_ms(c, m), ms_in(n0, cx.stk, m),
-    ensures mx_right(cx, cuts, n0, fs, m, g, at, n1, w),
+pub proof fn lemma_ms_same(n0: Seq<Node>, cx: Cx, cuts: Seq<Cut>, fs: Seq<Fact>, m: MS, l: ML, n1: Seq<Node>, w: PT)
+    requires exists|c: MS| #[trigger] mx_right(cx, cuts, n0, fs, c, l, n1, w) && same_ms(c, m),
+    ensures mx_right(cx, cuts, n0, fs, m, l, n1, w),
 {
-    let c = choose|c: MS| #[trigger] mx_right(cx, cuts, n0, fs, c, g, at, n1, w) && same_ms(c, m);
+    let c = choose|c: MS| #[trigger] mx_right(cx, cuts, n0, fs, c, l, n1, w) && same_ms(c, m);
     lemma_ms_view(n0, cx.stk, m, c);
-    assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState| #[trigger] fixed(cx, q, z, lay, s0) && facts_ok(n0, q, fs) && #[trigger] msim(n0, q, lay, s0, m, s)
-        implies lands(z, cx, cuts, n1, q, lay, s0, g, at, w, s) by {
+    assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState, r: Rem| #[trigger] at(cx, n0, fs, m, q, z, lay, s0, s) && #[trigger] left_l(cx, n0, q, l, r)
+        implies good(cx, cuts, n0, q, n1, z, lay, s0, s, r, w) by {
         assert(mrel(n0, q, lay, s0, c, s) == mrel(n0, q, lay, s0, m, s));
-        assert(msim(n0, q, lay, s0, c, s));
+        assert(at(cx, n0, fs, c, q, z, lay, s0, s));
     }
 }
 

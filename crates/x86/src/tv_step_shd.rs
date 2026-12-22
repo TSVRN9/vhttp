@@ -45,16 +45,6 @@ pub fn sym_shd(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS
     ensures
         r matches Some((vt, ev)) ==> done_x(gs@, fs@, *old(a), *old(m), *final(a), *final(m), stk, Instr::Shd { left, w, dst, src, count }, l as nat, vt, ev@),
 {
-    hide(op_val);
-    hide(mrel);
-    hide(facts_ok);
-    hide(read_opnd);
-    hide(write_opnd);
-    hide(crate::grp_shift_val::shd_val);
-    hide(crate::grp_shift_val::flags_shd);
-    hide(crate::tv_dsh::dsh_val);
-    hide(sl_vals);
-    hide(rd_ev);
     if !matches!(w, Width::W8) { return None; }
     let t: u64 = match count { Count::Imm(k) => k as u64, _ => return None };
     if t == 0 || t >= 64 { return None; }
