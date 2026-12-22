@@ -15,6 +15,7 @@
 //!   caught. Then the `Sql` must not be used again.
 //! * The log has the transactions of BEGIN and COMMIT and the statements that ran alone; what a statement answered is also in `run`'s own
 //!   clause (`answered`). Each `open` begins a new log.
+use crate::again::*;
 #[cfg(verus_only)]
 use crate::db::*;
 use crate::db::{create, open, Db};
@@ -40,7 +41,7 @@ use db_query::sem::SqlErr;
 use db_query::sem::*;
 use db_query::val::*;
 #[cfg(verus_only)]
-use db_txn::db::{born, frame};
+use db_txn::db::{born, frame, same_room};
 #[allow(unused_imports)]
 use db_txn::history::*;
 #[cfg(verus_only)]
@@ -52,6 +53,8 @@ use dbpager::vol::NotOpened;
 #[allow(unused_imports)]
 use dbspec::bytes::*;
 use dbspec::seams::*;
+#[cfg(verus_only)]
+use dbspec::serial::after;
 use vstd::prelude::*;
 
 verus! {
@@ -86,6 +89,8 @@ struct Conn {
     script: Ghost<Script>,
     #[allow(dead_code)]
     at: Ghost<nat>,
+    /// The script as code, to run it again at the COMMIT if others have committed; `None` in a statement outside a transaction.
+    said: Option<Vec<Again>>,
 }
 
 /// A connection, as a client sees it.
@@ -116,6 +121,7 @@ spec fn conn_ok<D: Disk>(db: &Db<D>, l: Log, x: Conn) -> bool {
         &&& x.at@ <= l.done.len()
         &&& run_all(l.first, l.done.take(x.at@ as int)) == Some(rel(a))
         &&& run(rel(a), x.script@) == Some(rel(b))
+        &&& x.said matches Some(l) ==> is_script(l@, x.script@)
     }
 }
 
@@ -132,6 +138,7 @@ proof fn lemma_new_conn<D: Disk>(db: &Db<D>, l: Log, x: Conn)
         is_rel(db.state()),
         x.script@ == Seq::<Said>::empty(),
         x.at@ == l.done.len(),
+        x.said matches Some(l) ==> l@.len() == 0,
         x.state matches State::Open(t) && db.active(t as nat) && db.snapshot(t as nat) == db.state() && db.seen(t as nat)
             == db.state(),
     ensures
@@ -196,6 +203,12 @@ impl<D: Disk> Sql<D> {
     }
 
     pub closed spec fn inv(&self) -> bool {
+        &&& self.core()
+        &&& forall|i: int| 0 <= i < self.conns@.len() && (#[trigger] self.conns@[i]).state is Open ==> self.conns@[i].said is Some
+    }
+
+    /// `inv` but that a statement outside a transaction keeps no list of what it said.
+    spec fn core(&self) -> bool {
         &&& self.db.inv()
         &&& is_rel(self.db.state())
         &&& accounts(self.log@, rel(self.db.state()))
@@ -238,6 +251,40 @@ impl<D: Disk> Sql<D> {
         &&& grows(a.log(), b.log())
     }
 
+    /// Why the store failed in a call from `a` to `b`, if it did not say `Conflict`: the device may; a key or a value was too
+    /// long; 2^64 transactions were opened; or a transaction that ended in this call wrote more than there is room for.
+    pub open spec fn because(a: &Self, b: &Self, e: DbError) -> bool {
+        ||| a.db().faulty()
+        ||| e is TooBig
+        ||| e is Full && forall|t: nat| t < u64::MAX ==> #[trigger] born(a.db().history(), t)
+        ||| exists|t: nat, ws: Seq<Write>| #[trigger] Self::refused(a, b, t, ws)
+    }
+
+    /// `ws` is what `t` wrote, each key once, and the store has no room for it.
+    pub open spec fn refused(a: &Self, b: &Self, t: nat, ws: Seq<Write>) -> bool {
+        let c = calls(b.db().history(), t);
+        &&& !(status(a.db().history(), t) is Done)
+        &&& status(b.db().history(), t) is Done
+        &&& forall|i: int, j: int| 0 <= i < j < ws.len() ==> lex_lt((#[trigger] ws[i]).0, (#[trigger] ws[j]).0)
+        &&& forall|i: int| 0 <= i < ws.len() ==> wrote(c, (#[trigger] ws[i]).0)
+        &&& apply(a.db().state(), ws) == after(a.db().state(), c)
+        &&& !a.db().takes(ws)
+    }
+
+    /// The same reason, for a caller that did something quiet before.
+    proof fn lemma_because(a: &Self, m: &Self, b: &Self, t: nat)
+        requires
+            Self::quiet(a, m),
+            !(status(a.db.history(), t) is Done),
+            exists|ws: Seq<Write>| #[trigger] Self::refused(m, b, t, ws),
+        ensures
+            exists|t: nat, ws: Seq<Write>| #[trigger] Self::refused(a, b, t, ws),
+    {
+        let ws = choose|ws: Seq<Write>| #[trigger] Self::refused(m, b, t, ws);
+        assert(m.db.takes(ws) == a.db.takes(ws));
+        assert(Self::refused(a, b, t, ws));
+    }
+
     /// A crash at any moment of a call from `a` to `b` leaves the tables from before it, or from after it.
     pub open spec fn crash_safe(a: &Self, b: &Self) -> bool {
         let (g, h) = (a.db().hist(), b.db().hist());
@@ -270,14 +317,22 @@ impl<D: Disk> Sql<D> {
         &&& b.db.hist() == a.db.hist()
         &&& b.db.dead() == a.db.dead()
         &&& b.db.waiting() == a.db.waiting()
+        &&& b.db.faulty() == a.db.faulty()
+        &&& same_room(&a.db, &b.db)
         &&& b.maybe == a.maybe
         &&& b.torn == a.torn
+    }
+
+    /// The others, below `mode`.
+    spec fn aside(a: &Self, b: &Self, c: int) -> bool {
+        &&& b.conns@.len() == a.conns@.len()
+        &&& forall|i: int| 0 <= i < a.conns@.len() && i != c ==> #[trigger] b.conns@[i] == a.conns@[i]
     }
 
     /// The connections after a call on `c`.
     proof fn lemma_conns(a: &Self, b: &Self, c: int)
         requires
-            a.inv(),
+            a.core(),
             0 <= c < a.conns@.len(),
             b.conns@.len() == a.conns@.len(),
             forall|i: int| 0 <= i < a.conns@.len() && i != c ==> #[trigger] b.conns@[i] == a.conns@[i],
@@ -353,9 +408,32 @@ impl<D: Disk> Sql<D> {
 
     // ---- the steps ----
 
+    /// The connections when only a transaction of nobody came or went.
+    proof fn lemma_still(a: &Self, b: &Self)
+        requires
+            a.core(),
+            b.db.inv(),
+            Self::quiet(a, b),
+            b.conns == a.conns,
+            b.log == a.log,
+            forall|u: nat| #[trigger]
+                a.db.active(u) ==> b.db.active(u) && calls(b.db.history(), u) == calls(a.db.history(), u) && b.db.snapshot(u)
+                    == a.db.snapshot(u),
+        ensures
+            b.core(),
+    {
+        assert forall|i: int| 0 <= i < b.conns@.len() implies conn_ok(&b.db, b.log@, #[trigger] b.conns@[i]) by {
+            assert(conn_ok(&a.db, a.log@, a.conns@[i]));
+            if let State::Open(t) = a.conns@[i].state {
+                assert(a.db.active(t as nat));
+                assert(b.db.seen(t as nat) == a.db.seen(t as nat));
+            }
+        }
+    }
+
     proof fn lemma_not_started(a: &Self, b: &Self, c: int)
         requires
-            a.inv(),
+            a.core(),
             b.db.inv(),
             Self::quiet(a, b),
             frame(&a.db, &b.db),
@@ -365,7 +443,7 @@ impl<D: Disk> Sql<D> {
             b.conns == a.conns,
             b.log == a.log,
         ensures
-            b.inv(),
+            b.core(),
             Self::rest_kept(a, b, c),
             b.mode(c) is Idle,
     {
@@ -373,9 +451,9 @@ impl<D: Disk> Sql<D> {
         Self::lemma_conns(a, b, c);
     }
 
-    proof fn lemma_started(a: &Self, b: &Self, c: int, t: u64)
+    proof fn lemma_started(a: &Self, b: &Self, c: int, t: u64, said: Option<Vec<Again>>)
         requires
-            a.inv(),
+            a.core(),
             b.db.inv(),
             Self::quiet(a, b),
             frame(&a.db, &b.db),
@@ -388,11 +466,12 @@ impl<D: Disk> Sql<D> {
             a.conns@[c].state is Idle,
             b.conns@ == a.conns@.update(
                 c,
-                Conn { state: State::Open(t), script: Ghost(Seq::empty()), at: Ghost(a.log@.done.len()) },
+                Conn { state: State::Open(t), script: Ghost(Seq::empty()), at: Ghost(a.log@.done.len()), said },
             ),
             b.log == a.log,
+            said matches Some(l) ==> l@.len() == 0,
         ensures
-            b.inv(),
+            b.core(),
             Self::rest_kept(a, b, c),
             b.mode(c) == (Mode::Open { at: a.log@.done.len(), script: Seq::empty(), sees: a.tables() }),
     {
@@ -402,14 +481,14 @@ impl<D: Disk> Sql<D> {
     }
 
     /// Begins a transaction on connection `c`.
-    fn start(&mut self, c: usize) -> (r: Result<u64, DbError>)
+    fn start(&mut self, c: usize, keep: bool) -> (r: Result<u64, DbError>)
         requires
-            old(self).inv(),
+            old(self).core(),
             !old(self).db.dead(),
             c < old(self).conns@.len(),
             old(self).conns@[c as int].state is Idle,
         ensures
-            final(self).inv(),
+            final(self).core(),
             Self::quiet(old(self), final(self)),
             Self::rest_kept(old(self), final(self), c as int),
             final(self).log == old(self).log,
@@ -418,7 +497,11 @@ impl<D: Disk> Sql<D> {
                 script: Seq::empty(),
                 sees: old(self).tables(),
             }) && final(self).db.snapshot(t as nat) == final(self).db.state(),
-            r matches Err(e) ==> e is Full && final(self).mode(c as int) is Idle,
+            r matches Ok(t) ==> final(self).db.newest(t as nat) && status(old(self).db.history(), t as nat) is Unborn,
+            r is Ok && keep ==> final(self).conns@[c as int].said is Some,
+            Self::aside(old(self), final(self), c as int),
+            r matches Err(e) ==> e is Full && final(self).mode(c as int) is Idle && forall|t: nat|
+                t < u64::MAX ==> #[trigger] born(old(self).db.history(), t),
     {
         proof {
             self.lemma_inv(c as int);
@@ -432,12 +515,18 @@ impl<D: Disk> Sql<D> {
                 Err(e)
             },
             Ok(t) => {
+                let said = if keep {
+                    Some(Vec::new())
+                } else {
+                    None
+                };
+                let ghost l = said;
                 self.conns.set(
                     c,
-                    Conn { state: State::Open(t), script: Ghost(Seq::empty()), at: Ghost(self.log@.done.len()) },
+                    Conn { state: State::Open(t), script: Ghost(Seq::empty()), at: Ghost(self.log@.done.len()), said },
                 );
                 proof {
-                    Self::lemma_started(old(self), self, c as int, t);
+                    Self::lemma_started(old(self), self, c as int, t, l);
                 }
                 Ok(t)
             },
@@ -447,7 +536,7 @@ impl<D: Disk> Sql<D> {
     /// Takes connection `c` out of the transaction `t`, which has just ended without a change, and records what it said.
     fn close(&mut self, c: usize, t: u64, state: State, Ghost(a): Ghost<Self>)
         requires
-            a.inv(),
+            a.core(),
             c < a.conns@.len(),
             a.conns@[c as int].state == State::Open(t),
             old(self).conns == a.conns,
@@ -465,17 +554,18 @@ impl<D: Disk> Sql<D> {
                 ) && old(self).db.snapshot(u) == a.db.snapshot(u),
             !(state is Open),
         ensures
-            final(self).inv(),
+            final(self).core(),
             Self::rest_kept(&a, final(self), c as int),
             final(self).db == old(self).db,
             final(self).maybe == old(self).maybe,
             final(self).torn == old(self).torn,
             final(self).conns@[c as int].state == state,
+            Self::aside(&a, final(self), c as int),
             final(self).log@ == (Log { others: a.log@.others.push((a.conns@[c as int].at@, a.conns@[c as int].script@)), ..a.log@ }),
     {
         let ghost x = self.conns@[c as int];
         self.log = Ghost(Log { others: self.log@.others.push((x.at@, x.script@)), ..self.log@ });
-        self.conns.set(c, Conn { state, script: Ghost(Seq::empty()), at: Ghost(0) });
+        self.conns.set(c, Conn { state, script: Ghost(Seq::empty()), at: Ghost(0), said: None });
         proof {
             assert(conn_ok(&a.db, a.log@, a.conns@[c as int]));
             lemma_other(a.log@, rel(a.db.state()), x.at@, x.script@);
@@ -486,15 +576,16 @@ impl<D: Disk> Sql<D> {
     /// Rolls `t` back.
     fn give_up(&mut self, c: usize, t: u64, state: State)
         requires
-            old(self).inv(),
+            old(self).core(),
             c < old(self).conns@.len(),
             old(self).conns@[c as int].state == State::Open(t),
             !(state is Open),
         ensures
-            final(self).inv(),
+            final(self).core(),
             Self::quiet(old(self), final(self)),
             Self::rest_kept(old(self), final(self), c as int),
             final(self).conns@[c as int].state == state,
+            Self::aside(old(self), final(self), c as int),
             final(self).log@ == (Log {
                 others: old(self).log@.others.push((old(self).conns@[c as int].at@, old(self).conns@[c as int].script@)),
                 ..old(self).log@
@@ -510,16 +601,56 @@ impl<D: Disk> Sql<D> {
         self.close(c, t, state, Ghost(*old(self)));
     }
 
-    /// Runs a statement in `t`.
-    fn step(&mut self, c: usize, t: u64, q: &Option<Stmt>, params: &Vec<Value>, goes_on: bool, Ghost(sql): Ghost<Seq<u8>>) -> (r: Result<Out, Fail>)
+    /// Writes down what connection `c` has said and was answered.
+    fn note(&mut self, c: usize, q: Option<Stmt>, params: &Vec<Value>, out: Result<&Out, SqlErr>, Ghost(y): Ghost<Said>)
         requires
-            old(self).inv(),
+            c < old(self).conns@.len(),
+            old(self).conns@[c as int].said matches Some(l) ==> is_script(l@, old(self).conns@[c as int].script@),
+            reads_as(y.sql, q),
+            vals(params@) == y.params,
+            y.out == (match out {
+                Ok(o) => Ok::<SOut, SqlErr>(o@),
+                Err(e) => Err::<SOut, SqlErr>(e),
+            }),
+        ensures
+            *final(self) == (Sql { conns: final(self).conns, ..*old(self) }),
+            Self::aside(old(self), final(self), c as int),
+            ({
+                let (x, z) = (old(self).conns@[c as int], final(self).conns@[c as int]);
+                &&& z.state == x.state && z.at == x.at && z.script@ == x.script@.push(y)
+                &&& z.said is Some == x.said is Some
+                &&& z.said matches Some(l) ==> is_script(l@, z.script@)
+            }),
+    {
+        let ghost x = self.conns@[c as int];
+        let mut z = Conn { state: State::Idle, script: Ghost(Seq::empty()), at: Ghost(0), said: None };
+        self.conns.set_and_swap(c, &mut z);
+        z.script = Ghost(x.script@.push(y));
+        if let Some(l) = z.said.take() {
+            let mut l = l;
+            let out = match out {
+                Ok(o) => Ok(copy_out(o)),
+                Err(e) => Err(e),
+            };
+            l.push(Again { q, params: copy_row(params), out });
+            z.said = Some(l);
+        }
+        self.conns.set_and_swap(c, &mut z);
+    }
+
+    /// Runs a statement in `t`.
+    fn step(&mut self, c: usize, t: u64, q: Option<Stmt>, params: &Vec<Value>, goes_on: bool, Ghost(sql): Ghost<Seq<u8>>) -> (r: Result<Out, Fail>)
+        requires
+            old(self).core(),
             !old(self).db.dead(),
             c < old(self).conns@.len(),
             old(self).conns@[c as int].state == State::Open(t),
-            reads_as(sql, *q),
+            reads_as(sql, q),
         ensures
-            final(self).inv(),
+            final(self).core(),
+            Self::aside(old(self), final(self), c as int),
+            final(self).conns@[c as int].state is Open ==> final(self).conns@[c as int].said is Some == (old(self).conns@[c as int].said
+                is Some) && final(self).db.newest(t as nat) == old(self).db.newest(t as nat),
             Self::quiet(old(self), final(self)),
             Self::rest_kept(old(self), final(self), c as int),
             final(self).log@.done == old(self).log@.done,
@@ -544,7 +675,7 @@ impl<D: Disk> Sql<D> {
                         &&& final(self).db.snapshot(t as nat) == old(self).db.snapshot(t as nat)
                         &&& final(self).log == old(self).log
                     },
-                    Err(Fail::Store(_)) => y.state is Failed,
+                    Err(Fail::Store(e)) => y.state is Failed && !(e is Conflict) && (e is TooBig || old(self).db.faulty()),
                     _ => false,
                 }
             }),
@@ -555,7 +686,7 @@ impl<D: Disk> Sql<D> {
         proof {
             assert(conn_ok(&self.db, self.log@, x));
         }
-        let r = statement(&mut self.db, t, q, params, goes_on, Ghost(sql));
+        let r = statement(&mut self.db, t, &q, params, goes_on, Ghost(sql));
         proof {
             assert forall|u: nat| #[trigger] a.db.active(u) && u != t implies self.db.active(u) && calls(self.db.history(), u)
                 == calls(a.db.history(), u) && self.db.snapshot(u) == a.db.snapshot(u) by {
@@ -567,7 +698,7 @@ impl<D: Disk> Sql<D> {
         match r {
             Ok(o) => {
                 let ghost s1 = x.script@.push(Said { sql, params: vals(params@), out: Ok(o@) });
-                self.conns.set(c, Conn { state: State::Open(t), script: Ghost(s1), at: Ghost(x.at@) });
+                self.note(c, q, params, Ok(&o), Ghost(Said { sql, params: vals(params@), out: Ok(o@) }));
                 proof {
                     lemma_run_say(s0, x.script@, d, sql, vals(params@), Ok(o@), rel(self.db.seen(t as nat)));
                     Self::lemma_conns(&a, self, c as int);
@@ -576,7 +707,7 @@ impl<D: Disk> Sql<D> {
             },
             Err(DbErr::Sql(e)) => {
                 let ghost s1 = x.script@.push(Said { sql, params: vals(params@), out: Err(e) });
-                self.conns.set(c, Conn { state: State::Open(t), script: Ghost(s1), at: Ghost(x.at@) });
+                self.note(c, q, params, Err(e), Ghost(Said { sql, params: vals(params@), out: Err(e) }));
                 proof {
                     lemma_run_say(s0, x.script@, d, sql, vals(params@), Err(e), d);
                     Self::lemma_conns(&a, self, c as int);
@@ -595,27 +726,34 @@ impl<D: Disk> Sql<D> {
         }
     }
 
-    /// Commits `t`, on disk when this returns `Ok`.
-    fn commit(&mut self, c: usize, t: u64) -> (r: Result<(), DbError>)
+    /// Commits `t`, whose snapshot is the committed state or which only read; on disk when this returns `Ok`.
+    fn finish(&mut self, c: usize, t: u64) -> (r: Result<(), DbError>)
         requires
-            old(self).inv(),
+            old(self).core(),
             !old(self).db.dead(),
             c < old(self).conns@.len(),
             old(self).conns@[c as int].state == State::Open(t),
+            old(self).db.newest(t as nat) || old(self).db.reads_only(t as nat),
         ensures
-            final(self).inv(),
+            final(self).core(),
             Self::rest_kept(old(self), final(self), c as int),
+            Self::aside(old(self), final(self), c as int),
             Self::crash_safe(old(self), final(self)),
             final(self).conns@[c as int].state is Idle,
             ({
                 let (a, b) = (*old(self), *final(self));
                 let x = a.conns@[c as int];
                 let sees = rel(a.db.seen(t as nat));
-                let wrote = b.tables() == sees && b.log@ == (Log { done: a.log@.done.push(x.script@), ..a.log@ });
+                let wrote = a.db.newest(t as nat) && b.tables() == sees && b.log@ == (Log { done: a.log@.done.push(x.script@), ..a.log@ });
                 let not = b.tables() == a.tables() && b.log@ == (Log { others: a.log@.others.push((x.at@, x.script@)), ..a.log@ });
                 match r {
                     Ok(_) => !b.db.dead() && (wrote || not && sees == rel(a.db.snapshot(t as nat))),
-                    Err(e) => (not || b.db.dead() && wrote) && (e is Io ==> a.db.faulty()),
+                    Err(e) => {
+                        &&& not || b.db.dead() && wrote
+                        &&& e is Io ==> a.db.faulty()
+                        &&& !(e is Conflict)
+                        &&& a.db.faulty() || exists|ws: Seq<Write>| #[trigger] Self::refused(&a, &b, t as nat, ws)
+                    },
                 }
             }),
     {
@@ -627,9 +765,10 @@ impl<D: Disk> Sql<D> {
             lemma_synced(&self.db);
         }
         let reader = self.db.is_reader(t);
-        if !reader && !self.db.is_newest(t) {
-            self.give_up(c, t, State::Idle);
-            return Err(DbError::Conflict);
+        if !reader {
+            proof {
+                self.db.lemma_newest(t as nat);
+            }
         }
         let r = self.db.commit_lazy(t);
         proof {
@@ -645,6 +784,15 @@ impl<D: Disk> Sql<D> {
         let ghost seen = a.db.seen(t as nat);
         match r {
             Err(e) => {
+                proof {
+                    if !a.db.faulty() {
+                        let ws = a.db.buffer(t as nat);
+                        a.db.lemma_buffer(t as nat);
+                        lemma_push(a.db.history(), Event::Abort { t: t as nat }, t as nat);
+                        assert(Self::refused(&a, self, t as nat, ws));
+                    }
+                }
+                let ghost m = *self;
                 if let DbError::Io = e {
                     self.maybe = Ghost(Some(x.script@));
                     assert(run(self.tables(), x.script@) == Some(rel(seen)));
@@ -665,6 +813,13 @@ impl<D: Disk> Sql<D> {
                     a.left(r->0) || self.left(r->0)) by {
                         assert(b.db.hist()[k].contains(r));
                         assert(a.db.leaves(r->0) || r->0 == seen);
+                    }
+                }
+                proof {
+                    if !a.db.faulty() {
+                        let ws = a.db.buffer(t as nat);
+                        assert(Self::refused(&a, &m, t as nat, ws));
+                        assert(Self::refused(&a, self, t as nat, ws));
                     }
                 }
                 Err(e)
@@ -693,7 +848,7 @@ impl<D: Disk> Sql<D> {
                     lemma_done(a.log@, rel(a.db.state()), x.script@, rel(seen));
                 }
                 self.log = Ghost(Log { done: self.log@.done.push(x.script@), ..self.log@ });
-                self.conns.set(c, Conn { state: State::Idle, script: Ghost(Seq::empty()), at: Ghost(0) });
+                self.conns.set(c, Conn { state: State::Idle, script: Ghost(Seq::empty()), at: Ghost(0), said: None });
                 proof {
                     Self::lemma_conns(&a, self, c as int);
                 }
@@ -705,22 +860,178 @@ impl<D: Disk> Sql<D> {
         }
     }
 
-    /// A statement outside a transaction: one by itself.
-    fn alone(&mut self, c: usize, q: &Option<Stmt>, params: &Vec<Value>, Ghost(sql): Ghost<Seq<u8>>) -> (r: Result<Out, Fail>)
+    /// Others have committed since `t` began: runs its statements again in a new transaction, which is as `t` was if every
+    /// answer is the same. If one is not, `t` cannot come after the others, and is rolled back.
+    fn renew(&mut self, c: usize, t: u64) -> (r: Result<u64, DbError>)
         requires
-            old(self).inv(),
+            old(self).core(),
+            !old(self).db.dead(),
+            c < old(self).conns@.len(),
+            old(self).conns@[c as int].state == State::Open(t),
+            old(self).conns@[c as int].said is Some,
+        ensures
+            final(self).core(),
+            Self::quiet(old(self), final(self)),
+            Self::rest_kept(old(self), final(self), c as int),
+            Self::aside(old(self), final(self), c as int),
+            ({
+                let (a, b) = (*old(self), *final(self));
+                let (x, y) = (a.conns@[c as int], b.conns@[c as int]);
+                match r {
+                    Ok(u) => {
+                        &&& y.state == State::Open(u) && y.script == x.script && y.at@ == a.log@.done.len()
+                        &&& b.log == a.log
+                        &&& b.db.newest(u as nat)
+                        &&& run(a.tables(), x.script@) == Some(rel(b.db.seen(u as nat)))
+                        &&& status(a.db.history(), u as nat) is Unborn
+                    },
+                    Err(e) => {
+                        &&& y.state is Idle
+                        &&& b.log@ == (Log { others: a.log@.others.push((x.at@, x.script@)), ..a.log@ })
+                        &&& e is Conflict ==> run(a.tables(), x.script@) is None
+                        &&& !(e is Conflict) ==> Self::because(&a, &b, e)
+                        &&& e is Io ==> a.db.faulty()
+                    },
+                }
+            }),
+    {
+        let ghost a = *self;
+        let ghost x = self.conns@[c as int];
+        proof {
+            assert(conn_ok(&self.db, self.log@, x));
+        }
+        let u = match self.db.begin() {
+            Ok(u) => u,
+            Err(e) => {
+                proof {
+                    Self::lemma_flush(&a, self);
+                    Self::lemma_still(&a, self);
+                }
+                self.give_up(c, t, State::Idle);
+                return Err(e);
+            },
+        };
+        let ghost b = *self;
+        let r = match &self.conns[c].said {
+            Some(l) => again(&mut self.db, u, l, Ghost(x.script@)),
+            None => Ok(false),
+        };
+        let ghost m = *self;
+        proof {
+            Self::lemma_event(&a, &b, u as nat, Event::Begin { t: u as nat });
+            lemma_rest_same(&b.db, &m.db, u as nat, u as nat);
+            assert forall|v: nat| #[trigger] a.db.active(v) implies v != u && m.db.active(v) && calls(m.db.history(), v) == calls(
+                a.db.history(),
+                v,
+            ) && m.db.snapshot(v) == a.db.snapshot(v) by {
+                assert(b.db.active(v));
+                lemma_rest_same(&b.db, &m.db, u as nat, v);
+            }
+        }
+        let e = match r {
+            Ok(true) => {
+                self.db.abort(t);
+                let mut z = Conn { state: State::Idle, script: Ghost(Seq::empty()), at: Ghost(0), said: None };
+                self.conns.set_and_swap(c, &mut z);
+                z.state = State::Open(u);
+                z.at = Ghost(self.log@.done.len());
+                self.conns.set_and_swap(c, &mut z);
+                proof {
+                    Self::lemma_event(&m, self, t as nat, Event::Abort { t: t as nat });
+                    assert(m.db.active(u as nat));
+                    assert(self.log@.done.take(self.log@.done.len() as int) =~= self.log@.done);
+                    Self::lemma_conns(&a, self, c as int);
+                }
+                return Ok(u);
+            },
+            Ok(false) => DbError::Conflict,
+            Err(e) => e,
+        };
+        self.db.abort(u);
+        proof {
+            Self::lemma_event(&m, self, u as nat, Event::Abort { t: u as nat });
+            Self::lemma_still(&a, self);
+        }
+        self.give_up(c, t, State::Idle);
+        Err(e)
+    }
+
+    /// Commits `t`, on disk when this returns `Ok`.
+    fn commit(&mut self, c: usize, t: u64) -> (r: Result<(), DbError>)
+        requires
+            old(self).core(),
+            !old(self).db.dead(),
+            c < old(self).conns@.len(),
+            old(self).conns@[c as int].state == State::Open(t),
+            old(self).conns@[c as int].said is Some,
+        ensures
+            final(self).core(),
+            Self::rest_kept(old(self), final(self), c as int),
+            Self::aside(old(self), final(self), c as int),
+            Self::crash_safe(old(self), final(self)),
+            final(self).conns@[c as int].state is Idle,
+            ({
+                let (a, b) = (*old(self), *final(self));
+                let x = a.conns@[c as int];
+                let wrote = run(a.tables(), x.script@) == Some(b.tables()) && b.log@ == (Log { done: a.log@.done.push(x.script@), ..a.log@ });
+                let not = |n: nat| b.tables() == a.tables() && b.log@ == (Log { others: a.log@.others.push((n, x.script@)), ..a.log@ });
+                match r {
+                    Ok(_) => !b.db.dead() && {
+                        ||| wrote
+                        ||| not(x.at@) && rel(a.db.seen(t as nat)) == rel(a.db.snapshot(t as nat))
+                        ||| not(a.log@.done.len()) && run(a.tables(), x.script@) == Some(a.tables())
+                    },
+                    Err(e) => {
+                        &&& not(x.at@) || not(a.log@.done.len()) || b.db.dead() && wrote
+                        &&& e is Io ==> a.db.faulty()
+                        &&& e is Conflict ==> run(a.tables(), x.script@) is None
+                        &&& !(e is Conflict) ==> Self::because(&a, &b, e)
+                    },
+                }
+            }),
+    {
+        let ghost a = *self;
+        proof {
+            assert(conn_ok(&self.db, self.log@, self.conns@[c as int]));
+        }
+        if self.db.is_reader(t) || self.db.is_newest(t) {
+            return self.finish(c, t);
+        }
+        let u = self.renew(c, t)?;
+        let ghost m = *self;
+        proof {
+            assert(conn_ok(&self.db, self.log@, self.conns@[c as int]));
+            self.db.lemma_newest(u as nat);
+        }
+        let r = self.finish(c, u);
+        proof {
+            assert(forall|s: KvMap| #[trigger] m.left(s) == a.left(s));
+            if r is Err && !a.db.faulty() {
+                Self::lemma_because(&a, &m, self, u as nat);
+            }
+        }
+        r
+    }
+
+    /// A statement outside a transaction: one by itself.
+    fn alone(&mut self, c: usize, q: Option<Stmt>, params: &Vec<Value>, Ghost(sql): Ghost<Seq<u8>>) -> (r: Result<Out, Fail>)
+        requires
+            old(self).core(),
             !old(self).db.dead(),
             c < old(self).conns@.len(),
             old(self).conns@[c as int].state is Idle,
-            reads_as(sql, *q),
+            reads_as(sql, q),
             !(word(sql) is Begin),
         ensures
-            final(self).inv(),
+            final(self).core(),
             Self::rest_kept(old(self), final(self), c as int),
+            Self::aside(old(self), final(self), c as int),
+            final(self).conns@[c as int].state is Idle,
             Self::crash_safe(old(self), final(self)),
             Self::answered(old(self), final(self), c as int, sql, vals(params@), r),
     {
-        let t = match self.start(c) {
+        let ghost a = *self;
+        let t = match self.start(c, false) {
             Ok(t) => t,
             Err(e) => return Err(Fail::Store(e)),
         };
@@ -736,9 +1047,17 @@ impl<D: Disk> Sql<D> {
             },
             Ok(o) => {
                 let ghost b = *self;
-                match self.commit(c, t) {
+                match self.finish(c, t) {
                     Ok(()) => Ok(o),
-                    Err(e) => Err(Fail::Store(e)),
+                    Err(e) => {
+                        proof {
+                            assert(forall|s: KvMap| #[trigger] b.left(s) == a.left(s));
+                            if !a.db.faulty() {
+                                Self::lemma_because(&a, &b, self, t as nat);
+                            }
+                        }
+                        Err(Fail::Store(e))
+                    },
                 }
             },
         }
@@ -747,17 +1066,18 @@ impl<D: Disk> Sql<D> {
     /// The transaction of connection `c` is gone, and its client knows.
     fn reset(&mut self, c: usize)
         requires
-            old(self).inv(),
+            old(self).core(),
             c < old(self).conns@.len(),
             old(self).conns@[c as int].state is Failed,
         ensures
-            final(self).inv(),
+            final(self).core(),
             Self::quiet(old(self), final(self)),
             Self::rest_kept(old(self), final(self), c as int),
             final(self).log == old(self).log,
             final(self).conns@[c as int].state is Idle,
+            Self::aside(old(self), final(self), c as int),
     {
-        self.conns.set(c, Conn { state: State::Idle, script: Ghost(Seq::empty()), at: Ghost(0) });
+        self.conns.set(c, Conn { state: State::Idle, script: Ghost(Seq::empty()), at: Ghost(0), said: None });
         proof {
             Self::lemma_conns(old(self), self, c as int);
         }
@@ -773,8 +1093,8 @@ impl<D: Disk> Sql<D> {
                 &&& b.tables() == a.tables()
                 &&& match r {
                     Ok(o) => o is Done && b.mode(c) == (Mode::Open { at: a.log().done.len(), script: Seq::empty(), sees: a.tables() }),
-                    // 2^64 transactions were opened
-                    Err(e) => e == Fail::Store(DbError::Full) && b.mode(c) is Idle,
+                    Err(e) => e == Fail::Store(DbError::Full) && b.mode(c) is Idle && forall|t: nat|
+                        t < u64::MAX ==> #[trigger] born(a.db().history(), t),
                 }
             } else {
                 &&& b.mode(c) is Idle
@@ -783,21 +1103,36 @@ impl<D: Disk> Sql<D> {
                     Err(Fail::Sql(e)) => means(sql, params, a.tables()) == Err::<(SDb, SOut), SqlErr>(e) && b.tables()
                         == a.tables(),
                     // `Io` after the commit went through: the tables have it, and nothing more can be done until a reopen
-                    Err(Fail::Store(_)) => b.tables() == a.tables() || b.dead() && (means(sql, params, a.tables()) matches Ok(w)
-                        && b.tables() == w.0),
+                    Err(Fail::Store(e)) => {
+                        &&& b.tables() == a.tables() || b.dead() && (means(sql, params, a.tables()) matches Ok(w) && b.tables() == w.0)
+                        &&& !(e is Conflict)
+                        &&& Self::because(a, b, e)
+                    },
                     Err(_) => false,
                 }
             },
             Mode::Open { at, script, sees } => if word(sql) is Commit {
-                let wrote = b.tables() == sees && b.log() == (Log { done: a.log().done.push(script), ..a.log() });
-                let not = b.tables() == a.tables() && b.log() == (Log { others: a.log().others.push((at, script)), ..a.log() });
+                // the statements, one after the other on the tables as they are now, get the same answers and lead to `b`; if nothing
+                // was committed since the BEGIN, that is what the client saw
+                let wrote = run(a.tables(), script) == Some(b.tables()) && (at == a.log().done.len() ==> b.tables() == sees) && b.log()
+                    == (Log { done: a.log().done.push(script), ..a.log() });
+                let not = |n: nat| b.tables() == a.tables() && b.log() == (Log { others: a.log().others.push((n, script)), ..a.log() });
                 &&& b.mode(c) is Idle
                 &&& match r {
-                    // it wrote, or only read
-                    Ok(o) => o is Done && !b.dead() && (wrote || not && run_all(a.log().first, a.log().done.take(at as int)) == Some(
-                        sees,
-                    )),
-                    Err(e) => (e matches Fail::Store(x) && (x is Io ==> a.db().faulty())) && (not || b.dead() && wrote),
+                    // it wrote; or it only read; or, run now, it changes nothing
+                    Ok(o) => o is Done && !b.dead() && {
+                        ||| wrote
+                        ||| not(at) && run_all(a.log().first, a.log().done.take(at as int)) == Some(sees)
+                        ||| not(a.log().done.len()) && run(a.tables(), script) == Some(a.tables())
+                    },
+                    Err(Fail::Store(x)) => {
+                        &&& not(at) || not(a.log().done.len()) || b.dead() && wrote
+                        // the one reason for a conflict: now the client would be told something else
+                        &&& x is Conflict ==> run(a.tables(), script) is None
+                        &&& !(x is Conflict) ==> Self::because(a, b, x)
+                        &&& x is Io ==> a.db().faulty()
+                    },
+                    Err(_) => false,
                 }
             } else if word(sql) is Rollback {
                 b.tables() == a.tables() && b.mode(c) is Idle && (r matches Ok(o) && o is Done)
@@ -814,7 +1149,7 @@ impl<D: Disk> Sql<D> {
                         script: script.push(said(Err(e))),
                         sees,
                     }),
-                    Err(e) => e is Store && b.mode(c) is Failed,
+                    Err(e) => (e matches Fail::Store(x) && Self::because(a, b, x)) && b.mode(c) is Failed,
                 }
             },
             Mode::Failed => {
@@ -873,11 +1208,11 @@ impl<D: Disk> Sql<D> {
                 Err(Fail::RolledBack)
             },
             State::Idle => match k {
-                Kind::Begin => match self.start(c) {
+                Kind::Begin => match self.start(c, true) {
                     Ok(_) => Ok(Out::Done),
                     Err(e) => Err(Fail::Store(e)),
                 },
-                _ => self.alone(c, &q, params, Ghost(sql@)),
+                _ => self.alone(c, q, params, Ghost(sql@)),
             },
             State::Open(t) => match k {
                 Kind::Commit => match self.commit(c, t) {
@@ -888,7 +1223,7 @@ impl<D: Disk> Sql<D> {
                     self.give_up(c, t, State::Idle);
                     Ok(Out::Done)
                 },
-                _ => self.step(c, t, &q, params, true, Ghost(sql@)),
+                _ => self.step(c, t, q, params, true, Ghost(sql@)),
             },
         }
     }
@@ -896,7 +1231,7 @@ impl<D: Disk> Sql<D> {
     /// What `run` needs of the invariant.
     proof fn lemma_inv(&self, c: int)
         requires
-            self.inv(),
+            self.core(),
             0 <= c < self.conns@.len(),
         ensures
             self.db.inv(),
@@ -924,7 +1259,7 @@ impl<D: Disk> Sql<D> {
             final(self).torn() == old(self).torn(),
     {
         let c = self.conns.len();
-        self.conns.push(Conn { state: State::Idle, script: Ghost(Seq::empty()), at: Ghost(0) });
+        self.conns.push(Conn { state: State::Idle, script: Ghost(Seq::empty()), at: Ghost(0), said: None });
         proof {
             assert forall|i: int| 0 <= i < self.conns@.len() implies conn_ok(&self.db, self.log@, #[trigger] self.conns@[i]) by {
                 if i < c {
