@@ -2,8 +2,8 @@
 //! whose handler is `StaticHandler` (handler.rs). A handler of the user's own answers for the ones about its responses.
 //!
 //! When another handler ships, every exception that names `StaticHandler` must be looked at again, and so must those that rest
-//! on it without the name: "the handler", `RESPONSE_BODY`, Range, the modification date. Some hold only while a gap is open:
-//! carryover rows rfcgap-preconditions, rfcgap-method-semantics and rfcgap-date list the sections to replace when they close.
+//! on it without the name: "the handler", `RESPONSE_BODY`, Range, the modification date. Those on dates hold only while the
+//! server has no clock: carryover row httpgap-date-source lists the sections to replace when it gets one.
 
 // Another role.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-10.1.1
@@ -205,6 +205,12 @@
 //= type=exception
 //= reason=Client-only: it says which method a client may send with an authority-form or asterisk-form target; a server only receives them.
 //# These forms MUST NOT be used with other methods.
+//= https://www.rfc-editor.org/rfc/rfc9110#section-6.6.1
+//= type=exception
+//= reason=Vacuous: a clock here is one that gives UTC (section 5.6.7), and this server has none: its one time source, `Io::clock`, counts microseconds from the adapter's start and `Io` gives no date, so the rule for a server without a clock binds it instead (cited at `StaticHandler::respond`; carryover httpgap-date-source).
+//# An origin server with a clock (as defined in Section 5.6.7) MUST generate a Date header field in all 2xx
+//# (Successful), 3xx (Redirection), and 4xx (Client Error) responses, and MAY generate a Date header field in 1xx
+//# (Informational) and 5xx (Server Error) responses.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-6.6.1
 //= type=exception
 //= reason=Binds the recipient of a response: this endpoint is a server and receives none.
@@ -446,43 +452,43 @@
 //# The origin server MUST NOT wait for the content before sending the 100 (Continue) response.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-15.2.2
 //= type=exception
-//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, h3 itself 421 or 501.
+//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421 or 501.
 //# The server MUST generate an Upgrade header field in the response that indicates which protocol(s) will be in
 //# effect after this response.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-15.5.22
 //= type=exception
-//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, h3 itself 421 or 501.
+//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421 or 501.
 //# The server MUST send an Upgrade header field in a 426 response to indicate the required protocol(s) (Section
 //# 7.8).
 //= https://www.rfc-editor.org/rfc/rfc9110#section-7.8
 //= type=exception
-//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, h3 itself 421 or 501.
+//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421 or 501.
 //# A server that sends a 101 (Switching Protocols) response MUST send an Upgrade header field to indicate the
 //# new protocol(s) to which the connection is being switched; if multiple protocol layers are being switched,
 //# the sender MUST list the protocols in layer-ascending order.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-7.8
 //= type=exception
-//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, h3 itself 421 or 501.
+//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421 or 501.
 //# A server MUST NOT switch to a protocol that was not indicated by the client in the corresponding request's
 //# Upgrade header field.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-7.8
 //= type=exception
-//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, h3 itself 421 or 501.
+//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421 or 501.
 //# A server that sends a 426 (Upgrade Required) response MUST send an Upgrade header field to indicate the
 //# acceptable protocols, in order of descending preference.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-7.8
 //= type=exception
-//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, h3 itself 421 or 501.
+//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421 or 501.
 //# A server MUST NOT switch protocols unless the received message semantics can be honored by the new protocol;
 //# an OPTIONS request can be honored by any protocol.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-7.8
 //= type=exception
-//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, h3 itself 421 or 501.
+//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421 or 501.
 //# A sender of Upgrade MUST also send an "Upgrade" connection option in the Connection header field (Section
 //# 7.6.1) to inform intermediaries not to forward this field.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-7.8
 //= type=exception
-//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, h3 itself 421 or 501.
+//= reason=Vacuous: HTTP/3 has no Upgrade: `valid_response_f` refuses a status below 200 and `resp_header_ok` a response field `upgrade` or `connection`; `StaticHandler` answers 200, 304, 405, 412 or 501, the shell 421, h3 itself 421 or 501.
 //# If a server receives both an Upgrade and an Expect header field with the "100-continue" expectation (Section
 //# 10.1.1), the server MUST send a 100 (Continue) response before sending a 101 (Switching Protocols) response.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-10.1.4
@@ -502,145 +508,119 @@
 //# the content.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-10.1.5
 //= type=exception
-//= reason=Vacuous: a response carries at most `:status` and `content-type: text/plain` (`StaticHandler::respond`; h3's own 421 and 501 carry `:status` alone), so it has no product identifier.
+//= reason=Vacuous: a response carries at most `:status` and one of `content-type: text/plain` and `allow: GET, HEAD` (`static_response`; `spec_answer`'s 421 and h3's own 421 and 501 carry `:status` alone), so it has no product identifier.
 //# A sender SHOULD limit generated product identifiers to what is necessary to identify the product; a sender
 //# MUST NOT generate advertising or other nonessential information within the product identifier.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-11.2
 //= type=exception
-//= reason=Vacuous: a response carries at most `:status` and `content-type: text/plain` (`StaticHandler::respond`; h3's own 421 and 501 carry `:status` alone), so it has no authentication parameter.
+//= reason=Vacuous: a response carries at most `:status` and one of `content-type: text/plain` and `allow: GET, HEAD` (`static_response`; `spec_answer`'s 421 and h3's own 421 and 501 carry `:status` alone), so it has no authentication parameter.
 //# Authentication parameters are name/value pairs, where the name token is matched case-insensitively and each
 //# parameter name MUST only occur once per challenge.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-11.5
 //= type=exception
-//= reason=Vacuous: a response carries at most `:status` and `content-type: text/plain` (`StaticHandler::respond`; h3's own 421 and 501 carry `:status` alone), so it has no authentication parameter.
+//= reason=Vacuous: a response carries at most `:status` and one of `content-type: text/plain` and `allow: GET, HEAD` (`static_response`; `spec_answer`'s 421 and h3's own 421 and 501 carry `:status` alone), so it has no authentication parameter.
 //# For historical reasons, a sender MUST only generate the quoted-string syntax.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-12.4.2
 //= type=exception
-//= reason=Vacuous: a response carries at most `:status` and `content-type: text/plain` (`StaticHandler::respond`; h3's own 421 and 501 carry `:status` alone), so it has no qvalue.
+//= reason=Vacuous: a response carries at most `:status` and one of `content-type: text/plain` and `allow: GET, HEAD` (`static_response`; `spec_answer`'s 421 and h3's own 421 and 501 carry `:status` alone), so it has no qvalue.
 //# A sender of qvalue MUST NOT generate more than three digits after the decimal point.
-//= https://www.rfc-editor.org/rfc/rfc9110#section-5.6.1.1
-//= type=exception
-//= reason=Vacuous: a response carries at most `:status` and `content-type: text/plain` (`StaticHandler::respond`; h3's own 421 and 501 carry `:status` alone), so it has no list-based field.
-//# In any production that uses the list construct, a sender MUST NOT generate empty list elements.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-5.6.3
 //= type=exception
-//= reason=Vacuous: a response carries at most `:status` and `content-type: text/plain` (`StaticHandler::respond`; h3's own 421 and 501 carry `:status` alone), so it has no optional whitespace of any kind.
+//= reason=Vacuous: a response carries at most `:status` and one of `content-type: text/plain` and `allow: GET, HEAD` (`static_response`; `spec_answer`'s 421 and h3's own 421 and 501 carry `:status` alone), so it has no optional whitespace of any kind.
 //# A sender MUST NOT generate BWS in messages.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-5.6.7
 //= type=exception
-//= reason=Vacuous: a response carries at most `:status` and `content-type: text/plain` (`StaticHandler::respond`; h3's own 421 and 501 carry `:status` alone), so it has no timestamp.
+//= reason=Vacuous: a response carries at most `:status` and one of `content-type: text/plain` and `allow: GET, HEAD` (`static_response`; `spec_answer`'s 421 and h3's own 421 and 501 carry `:status` alone), so it has no timestamp.
 //# When a sender generates a field that contains one or more timestamps defined as HTTP-date, the sender MUST
 //# generate those timestamps in the IMF-fixdate format.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-5.6.7
 //= type=exception
-//= reason=Vacuous: a response carries at most `:status` and `content-type: text/plain` (`StaticHandler::respond`; h3's own 421 and 501 carry `:status` alone), so it has no timestamp.
+//= reason=Vacuous: a response carries at most `:status` and one of `content-type: text/plain` and `allow: GET, HEAD` (`static_response`; `spec_answer`'s 421 and h3's own 421 and 501 carry `:status` alone), so it has no timestamp.
 //# A sender MUST NOT generate additional whitespace in an HTTP-date beyond that specifically included as SP in
 //# the grammar.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-8.8.2.1
 //= type=exception
-//= reason=Vacuous: a response carries at most `:status` and `content-type: text/plain` (`StaticHandler::respond`; h3's own 421 and 501 carry `:status` alone), so it has no timestamp.
+//= reason=Vacuous: a response carries at most `:status` and one of `content-type: text/plain` and `allow: GET, HEAD` (`static_response`; `spec_answer`'s 421 and h3's own 421 and 501 carry `:status` alone), so it has no timestamp.
 //# An origin server with a clock (as defined in Section 5.6.7) MUST NOT generate a Last-Modified date that is
 //# later than the server's time of message origination (Date, Section 6.6.1).
 //= https://www.rfc-editor.org/rfc/rfc9110#section-8.8.2.1
 //= type=exception
-//= reason=Vacuous: a response carries at most `:status` and `content-type: text/plain` (`StaticHandler::respond`; h3's own 421 and 501 carry `:status` alone), so it has no timestamp.
+//= reason=Vacuous: a response carries at most `:status` and one of `content-type: text/plain` and `allow: GET, HEAD` (`static_response`; `spec_answer`'s 421 and h3's own 421 and 501 carry `:status` alone), so it has no timestamp.
 //# If the last modification time is derived from implementation-specific metadata that evaluates to some time
 //# in the future, according to the origin server's clock, then the origin server MUST replace that value with
 //# the message origination date.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-8.8.3
 //= type=exception
-//= reason=Vacuous: a response carries at most `:status` and `content-type: text/plain` (`StaticHandler::respond`; h3's own 421 and 501 carry `:status` alone), so it has no entity tag.
+//= reason=Vacuous: a response carries at most `:status` and one of `content-type: text/plain` and `allow: GET, HEAD` (`static_response`; `spec_answer`'s 421 and h3's own 421 and 501 carry `:status` alone), so it has no entity tag.
 //# If an origin server provides an entity tag for a representation and the generation of that entity tag does
 //# not satisfy all of the characteristics of a strong validator (Section 8.8.1), then the origin server MUST
 //# mark the entity tag as weak by prefixing its opaque value with "W/" (case-sensitive).
 //= https://www.rfc-editor.org/rfc/rfc9110#section-4.2.1
 //= type=exception
-//= reason=Vacuous: a response carries at most `:status` and `content-type: text/plain` (`StaticHandler::respond`; h3's own 421 and 501 carry `:status` alone), so it has no URI.
+//= reason=Vacuous: a response carries at most `:status` and one of `content-type: text/plain` and `allow: GET, HEAD` (`static_response`; `spec_answer`'s 421 and h3's own 421 and 501 carry `:status` alone), so it has no URI.
 //# A sender MUST NOT generate an "http" URI with an empty host identifier.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-4.2.2
 //= type=exception
-//= reason=Vacuous: a response carries at most `:status` and `content-type: text/plain` (`StaticHandler::respond`; h3's own 421 and 501 carry `:status` alone), so it has no URI.
+//= reason=Vacuous: a response carries at most `:status` and one of `content-type: text/plain` and `allow: GET, HEAD` (`static_response`; `spec_answer`'s 421 and h3's own 421 and 501 carry `:status` alone), so it has no URI.
 //# A sender MUST NOT generate an "https" URI with an empty host identifier.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-4.2.4
 //= type=exception
-//= reason=Vacuous: a response carries at most `:status` and `content-type: text/plain` (`StaticHandler::respond`; h3's own 421 and 501 carry `:status` alone), so it has no URI.
+//= reason=Vacuous: a response carries at most `:status` and one of `content-type: text/plain` and `allow: GET, HEAD` (`static_response`; `spec_answer`'s 421 and h3's own 421 and 501 carry `:status` alone), so it has no URI.
 //# A sender MUST NOT generate the userinfo subcomponent (and its "@" delimiter) when an "http" or "https" URI
 //# reference is generated within a message as a target URI or field value.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-11.6.1
 //= type=exception
-//= reason=Vacuous: the only statuses sent are `StaticHandler::respond`'s 200 and h3's own 421 and 501 (`req_outs`), so no 401 is sent.
+//= reason=Vacuous: the only statuses sent are `static_response`'s 200, 304, 405, 412 and 501, `spec_answer`'s 421 and h3's own 421 and 501 (`req_outs`), so no 401 is sent.
 //# A server generating a 401 (Unauthorized) response MUST send a WWW- Authenticate header field containing at
 //# least one challenge.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-15.5.2
 //= type=exception
-//= reason=Vacuous: the only statuses sent are `StaticHandler::respond`'s 200 and h3's own 421 and 501 (`req_outs`), so no 401 is sent.
+//= reason=Vacuous: the only statuses sent are `static_response`'s 200, 304, 405, 412 and 501, `spec_answer`'s 421 and h3's own 421 and 501 (`req_outs`), so no 401 is sent.
 //# The server generating a 401 response MUST send a WWW-Authenticate header field (Section 11.6.1) containing
 //# at least one challenge applicable to the target resource.
-//= https://www.rfc-editor.org/rfc/rfc9110#section-10.2.1
-//= type=exception
-//= reason=Vacuous: the only statuses sent are `StaticHandler::respond`'s 200 and h3's own 421 and 501 (`req_outs`), so no 405 is sent.
-//# An origin server MUST generate an Allow header field in a 405 (Method Not Allowed) response and MAY do so in
-//# any other response.
-//= https://www.rfc-editor.org/rfc/rfc9110#section-15.5.6
-//= type=exception
-//= reason=Vacuous: the only statuses sent are `StaticHandler::respond`'s 200 and h3's own 421 and 501 (`req_outs`), so no 405 is sent.
-//# The origin server MUST generate an Allow header field in a 405 response containing a list of the target
-//# resource's currently supported methods.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-12.5.3
 //= type=exception
-//= reason=Vacuous: the only statuses sent are `StaticHandler::respond`'s 200 and h3's own 421 and 501 (`req_outs`), so no 415 is sent.
+//= reason=Vacuous: the only statuses sent are `static_response`'s 200, 304, 405, 412 and 501, `spec_answer`'s 421 and h3's own 421 and 501 (`req_outs`), so no 415 is sent.
 //# In order to avoid confusion with issues related to media types, servers that fail a request with a 415
 //# status for reasons unrelated to content codings MUST NOT include the Accept- Encoding header field.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-15.3.7
 //= type=exception
-//= reason=Vacuous: the only statuses sent are `StaticHandler::respond`'s 200 and h3's own 421 and 501 (`req_outs`), so no 206 is sent.
+//= reason=Vacuous: the only statuses sent are `static_response`'s 200, 304, 405, 412 and 501, `spec_answer`'s 421 and h3's own 421 and 501 (`req_outs`), so no 206 is sent.
 //# A server that generates a 206 response MUST generate the following header fields, in addition to those
 //# required in the subsections below, if the field would have been sent in a 200 (OK) response to the same
 //# request: Date, Cache-Control, ETag, Expires, Content-Location, and Vary.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-15.3.7
 //= type=exception
-//= reason=Vacuous: the only statuses sent are `StaticHandler::respond`'s 200 and h3's own 421 and 501 (`req_outs`), so no 206 is sent.
+//= reason=Vacuous: the only statuses sent are `static_response`'s 200, 304, 405, 412 and 501, `spec_answer`'s 421 and h3's own 421 and 501 (`req_outs`), so no 206 is sent.
 //# Otherwise, a sender MUST generate all of the representation header fields that would have been sent in a 200
 //# (OK) response to the same request.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-15.3.7.1
 //= type=exception
-//= reason=Vacuous: the only statuses sent are `StaticHandler::respond`'s 200 and h3's own 421 and 501 (`req_outs`), so no 206 is sent.
+//= reason=Vacuous: the only statuses sent are `static_response`'s 200, 304, 405, 412 and 501, `spec_answer`'s 421 and h3's own 421 and 501 (`req_outs`), so no 206 is sent.
 //# If a single part is being transferred, the server generating the 206 response MUST generate a Content-Range
 //# header field, describing what range of the selected representation is enclosed, and a content consisting of
 //# the range.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-15.3.7.2
 //= type=exception
-//= reason=Vacuous: the only statuses sent are `StaticHandler::respond`'s 200 and h3's own 421 and 501 (`req_outs`), so no 206 is sent.
+//= reason=Vacuous: the only statuses sent are `static_response`'s 200, 304, 405, 412 and 501, `spec_answer`'s 421 and h3's own 421 and 501 (`req_outs`), so no 206 is sent.
 //# If multiple parts are being transferred, the server generating the 206 response MUST generate
 //# "multipart/byteranges" content, as defined in Section 14.6, and a Content-Type header field containing the
 //# "multipart/byteranges" media type and its required boundary parameter.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-15.3.7.2
 //= type=exception
-//= reason=Vacuous: the only statuses sent are `StaticHandler::respond`'s 200 and h3's own 421 and 501 (`req_outs`), so no 206 is sent.
+//= reason=Vacuous: the only statuses sent are `static_response`'s 200, 304, 405, 412 and 501, `spec_answer`'s 421 and h3's own 421 and 501 (`req_outs`), so no 206 is sent.
 //# To avoid confusion with single-part responses, a server MUST NOT generate a Content-Range header field in
 //# the HTTP header section of a multiple part response (this field will be sent in each part instead).
 //= https://www.rfc-editor.org/rfc/rfc9110#section-15.3.7.2
 //= type=exception
-//= reason=Vacuous: the only statuses sent are `StaticHandler::respond`'s 200 and h3's own 421 and 501 (`req_outs`), so no 206 is sent.
+//= reason=Vacuous: the only statuses sent are `static_response`'s 200, 304, 405, 412 and 501, `spec_answer`'s 421 and h3's own 421 and 501 (`req_outs`), so no 206 is sent.
 //# Within the header area of each body part in the multipart content, the server MUST generate a Content-Range
 //# header field corresponding to the range being enclosed in that body part.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-15.3.7.2
 //= type=exception
-//= reason=Vacuous: the only statuses sent are `StaticHandler::respond`'s 200 and h3's own 421 and 501 (`req_outs`), so no 206 is sent.
+//= reason=Vacuous: the only statuses sent are `static_response`'s 200, 304, 405, 412 and 501, `spec_answer`'s 421 and h3's own 421 and 501 (`req_outs`), so no 206 is sent.
 //# A server MUST NOT generate a multipart response to a request for a single range, since a client that does
 //# not request multiple parts might not support multipart responses.
-//= https://www.rfc-editor.org/rfc/rfc9110#section-15.4.5
-//= type=exception
-//= reason=Vacuous: the only statuses sent are `StaticHandler::respond`'s 200 and h3's own 421 and 501 (`req_outs`), so no 304 is sent.
-//# The server generating a 304 response MUST generate any of the following header fields that would have been
-//# sent in a 200 (OK) response to the same request:
-//= https://www.rfc-editor.org/rfc/rfc9110#section-8.6
-//= type=exception
-//= reason=Vacuous: the only statuses sent are `StaticHandler::respond`'s 200 and h3's own 421 and 501 (`req_outs`), so no 304 is sent.
-//# A server MAY send a Content-Length header field in a 304 (Not Modified) response to a conditional GET
-//# request (Section 15.4.5); a server MUST NOT send Content-Length in such a response unless its field value
-//# equals the decimal number of octets that would have been sent in the content of a 200 (OK) response to the
-//# same request.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-9.3.4
 //= type=exception
 //= reason=Vacuous: `StaticHandler` keeps no state, so it has no other resource it wishes a PUT applied to.
@@ -701,21 +681,21 @@
 //# implementation MUST exclude such whitespace prior to evaluating the field value.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-5.6.1.2
 //= type=exception
-//= reason=Vacuous: the server parses no list-based field and refuses none for its members: h3 reads content-length, host, cookie and TE (whose one value RFC 9114 section 4.2 fixes), the handler only the method.
+//= reason=Vacuous: the server parses no list-based field and refuses none for its members: h3 reads content-length, host, cookie and TE (whose one value RFC 9114 section 4.2 fixes), the handler the method, and If-Match and If-None-Match only to compare them with `*`.
 //# A recipient MUST parse and ignore a reasonable number of empty list elements: enough to handle common
 //# mistakes by senders that merge values, but not so much that they could be used as a denial-of- service
 //# mechanism.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-5.6.1.2
 //= type=exception
-//= reason=Vacuous: the server parses no list-based field and refuses none for its members: h3 reads content-length, host, cookie and TE (whose one value RFC 9114 section 4.2 fixes), the handler only the method.
+//= reason=Vacuous: the server parses no list-based field and refuses none for its members: h3 reads content-length, host, cookie and TE (whose one value RFC 9114 section 4.2 fixes), the handler the method, and If-Match and If-None-Match only to compare them with `*`.
 //# In other words, a recipient MUST accept lists that satisfy the following syntax:
 //= https://www.rfc-editor.org/rfc/rfc9110#section-5.6.3
 //= type=exception
-//= reason=Vacuous: the server parses no field whose grammar has bad whitespace: h3 reads content-length, host, cookie and TE, the handler only the method.
+//= reason=Vacuous: the server parses no field whose grammar has bad whitespace: h3 reads content-length, host, cookie and TE, the handler the method, and If-Match and If-None-Match only to compare them with `*`.
 //# A recipient MUST parse for such bad whitespace and remove it before interpreting the protocol element.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-5.6.4
 //= type=exception
-//= reason=Vacuous: the server parses no quoted-string: h3 reads content-length, host, cookie and TE, the handler only the method.
+//= reason=Vacuous: the server parses no quoted-string: h3 reads content-length, host, cookie and TE, the handler the method, and If-Match and If-None-Match only to compare them with `*`.
 //# Recipients that process the value of a quoted-string MUST handle a quoted-pair as if it were replaced by the
 //# octet following the backslash.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-5.6.7

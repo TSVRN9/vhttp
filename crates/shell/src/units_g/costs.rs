@@ -8,7 +8,7 @@ use super::needs::{POLL_OUT_CAP, QS_EVENTS_CAP, UPDATES_CAP};
 #[cfg(verus_keep_ghost)]
 use crate::cost::ROUTE_N;
 #[cfg(verus_keep_ghost)]
-use crate::handler::{c_resp, RESP_MAX};
+use crate::handler::{c_authority, c_resp, RESP_MAX};
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
@@ -63,7 +63,7 @@ pub open spec fn x_tm() -> nat {
 /// The tail's calls (`tail::tail`): the CID poll and its route operations, the request getter (C34) and
 /// `RESP_PER_UNIT` responses, the Closed check and the retire.
 pub open spec fn x_tail() -> nat {
-    RESP_PER_UNIT as nat * (c_resp() + x_q(RESP_MAX as nat + B_PUMP as nat)) + x_q(poll_bytes()) + POLL_OUT_CAP as nat
+    RESP_PER_UNIT as nat * (c_authority() + c_resp() + x_q(RESP_MAX as nat + B_PUMP as nat)) + x_q(poll_bytes()) + POLL_OUT_CAP as nat
         * x_rt() + 3 * x_q(0)
 }
 

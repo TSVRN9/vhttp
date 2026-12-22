@@ -245,7 +245,7 @@ pub open spec fn spec_addr(s: Seq<u8>) -> Option<Addr> {
 }
 
 /// `spec_find_octet` (the exec scan), and the work: one unit per octet read.
-fn find(b: &[u8], i: usize, e: usize, c: u8) -> (r: (Option<usize>, Ghost<nat>))
+pub fn find(b: &[u8], i: usize, e: usize, c: u8) -> (r: (Option<usize>, Ghost<nat>))
     requires
         e <= b@.len(),
     ensures
@@ -344,7 +344,7 @@ fn dec(b: &[u8], a: usize, e: usize, lo: usize, hi: usize) -> (r: (Option<u32>, 
 }
 
 /// `spec_oct`.
-fn oct(b: &[u8], a: usize, e: usize) -> (r: (Option<u8>, Ghost<nat>))
+pub fn oct(b: &[u8], a: usize, e: usize) -> (r: (Option<u8>, Ghost<nat>))
     requires
         a <= e <= b@.len(),
     ensures
@@ -559,7 +559,7 @@ fn groups(b: &[u8], s: usize, e: usize) -> (r: (Option<([u16; 8], usize)>, Ghost
 }
 
 /// `spec_v6`: the eight groups.
-fn v6(b: &[u8], a: usize, e: usize) -> (r: (Option<[u16; 8]>, Ghost<nat>))
+pub fn v6(b: &[u8], a: usize, e: usize) -> (r: (Option<[u16; 8]>, Ghost<nat>))
     requires
         a <= e <= b@.len(),
     ensures
