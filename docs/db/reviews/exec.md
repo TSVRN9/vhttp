@@ -7,7 +7,33 @@ an error of the map that did happen (`broken`: a failure cannot be made up). `bl
 change no answer, error or order. No wrong answer was found. What is weak is around it: one
 statement is quadratic, and limits that every user will meet are written nowhere.
 
-## Findings
+The session has ended: every open finding here now belongs to `phase-db-lead`.
+
+## The rule that one FALSE or NULL conjunct settles a row
+
+Sound, and no answer differs from SQLite's.
+
+- Proved in a scratch copy of `sem.rs`: if `holds(e, row)` is `Ok(true)`, `eval(e, row)` is TRUE; if both give an answer, it is the same. So the rule can only
+  turn an error into "the row is out", and never keeps a row that a stricter reading drops. That lemma belongs in `sem.rs`; nothing there says it.
+- Run: 8,400 random conditions of 1 to 4 conjuncts on 12 databases, half of them with indexes, with divisions, NULLs and joins (`ON` too), against SQLite in two ways. Each
+  conjunct computed by SQLite with a division that raises, put together by the rule: 0 differences, in 1,893 of them an error was hidden. The statement as it stands,
+  in SQLite: 0 differences where ours has an answer. In 3,496 ours is an error, as SQLite's `x / 0` is NULL.
+
+`tests/sqlite_diff.py` has no division, so it does not reach the rule. It should have this case.
+
+### X8. Low: the rule depends on how the condition is written, and is not PostgreSQL's
+
+Table `t(a, b)` with `(1, NULL), (2, 0)`:
+
+| condition | result |
+|---|---|
+| `b > 0 AND 1 / 0 = 1` | no rows |
+| `(b > 0 AND 1 / 0 = 1) OR FALSE` | `DivisionByZero` |
+| `NOT (NOT (b > 0 AND 1 / 0 = 1))` | `DivisionByZero` |
+
+`semantics.md` says so ("a NULL inside `OR` or `NOT` still meets the error"). But it gives "PostgreSQL's list of quals" as the source. From knowledge of PostgreSQL, not run: it stops at the first conjunct that
+is not true in an order the planner picks, so it may raise the error where we never do. Ours is a rule of our own, more lenient and fixed. Do: say that.
+Or make `NULL AND error` NULL in `logic_op`, so that the rule is the same everywhere and `holds` is no special case; `x AND y` is not true then whatever `y` is.
 
 ### X1. Closed: the branch did not build without Verus
 

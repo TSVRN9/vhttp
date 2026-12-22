@@ -31,7 +31,7 @@ closed, S4 asked of the owner, S5 corrected in words and closed by `phase-db-ope
 **What the lead must bring together**, in the order of what is lost if forgotten: `phase-db-onefile` at `19b3fe90` (it has the checked `open`, `NotOpened` and long values) under `api`, `shared` and
 `session`; `api::open` and `Sql::open` on the checked one; `api::fits` with the new limit; `faulty` in the trait `Kv`; the committed state in `past` (`api.md` A1).
 
-**First to fix**, over all reviews: `DROP TABLE` (X3, K12), writes at each `open` (O1), `lemma_power` (A1), limits met only at COMMIT (X4, X5, K9), conflicts between any two writers (Q1).
+**First to fix**, over all reviews: `DROP TABLE` (X3, K12), writes at each `open` (O1), `lemma_power` (A1), limits met only at COMMIT (X4, X5, K9), conflicts between any two writers (Q1), the hang in `db-guard` (A6: small, do it first).
 
 ## Findings
 

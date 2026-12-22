@@ -10,7 +10,33 @@ tests it well.
 **Long values** (`big.rs`, `chain.rs`): well stated. `holds` gives each page one owner, chains included, so nothing leaks; `get`, `first`, `put` and `delete` have
 bounds that count the value's pages. Each check walks a chain by its length, so a made-up file cannot make it run in circles.
 
+The session has ended: every open finding here now belongs to `phase-db-lead`.
+
 ## Findings
+
+### O10. Medium: what `Ok` and `Err` say on a real drive
+
+The result is tied to the bytes only under `!dev@.faulty || !recovers_to(m).contains(None)`. Who can meet it, who can check it:
+
+| device | bytes | `Ok` says | who knows to be here |
+|---|---|---|---|
+| never fails | any | the map is one a crash there could give | nobody: `faulty` is ghost, and every drive may return an error (premise 4) |
+| any | every crash outcome is a database | the same, and no crash meanwhile makes it worse | a verified caller, from `theorem`; for others, "this program wrote it and the disk kept its premises" |
+| may fail | some outcome is none | `d.inv()`, not dead, a new history | the rest: a foreign file, **and our own file with a bad block** |
+
+So on real drives the last row is what holds for "any file", and there `Ok` does not say that the map has anything to do with the device's bytes before. `Err` is
+no better: `dev@.faulty` alone excuses it, so on a real drive a refused healthy database breaks no statement (K1).
+
+What still holds in the last row is worth saying in `interface.md`: `theorem` needs `d.inv()` only, so from the return of `open` on, all
+its claims hold, and the device holds the map returned. `TRUSTED.md`'s "a whole database or an error" is true, in that sense.
+
+The code does better than its statement. Each log block of 8 databases (a header and 60), and the runs of 2 and 3, zeroed or with 4 bytes changed: 2,880 files, 1,350 refused,
+1,530 opened to the last state, none to another. A random block of the log or the pages with one bit, 4 bytes or everything changed: 10,240 files, the same. Only a whole old block in
+place of a new one (a drive that lied about a flush, against premise 1) gives other states: of 1,440 files 104 opened to an earlier state and 40 to one that never was.
+
+Do: two clauses without the condition, both by reading and not proved here. `Ok`: the map is that of some image whose every block is `near` one of a
+crash image; `lemma_burst` is made for it. `Err`: `Io` only after a read or write that failed, `Corrupt` only if a block read back is damaged or some outcome
+is no database; that needs a ghost record in `DiskState` of failures seen, in place of the constant `faulty`.
 
 ### O1. High (cost): each `open` writes every page in use, and flushes
 
