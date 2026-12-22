@@ -35,7 +35,7 @@ of `x86::eff`. `sem` and its theorems are unchanged.
 - **One step is one basic block** and the stack of frames is explicit, so a run that never returns is a sequence of configurations.
 - **`CallPolicy` has no part**: `sem` lets a policy or a std row stand for a body; here the body runs. Less is trusted.
 - Leaves are only what has no body: the compiler's intrinsics, `compare_bytes`, the allocator's four symbols and the runtime's two
-  wrappers of SYSCALL, `rt::sys::rt_sys6` (the number and six arguments, all `u64`, to the value of rax) and `rt::sys::rt_exit`
+  wrappers of SYSCALL, `os_static::glue::rt_sys6` (the number and six arguments, all `u64`, to the value of rax) and `os_static::glue::rt_exit`
   (one `exit_group`, and the run ends as `EOut::Exit`). libc's functions are not leaves.
 - `Move` is `Copy`: the bytes stay. The program has one thread, so an atomic operation is the plain one.
 - A panic ends the run: the shipped build aborts on one. Calls that panic are recognised by path (`panics`) and only where the call
@@ -120,8 +120,11 @@ This is a test, of the semantics against rustc and the CPU. It takes over two mi
   the machine is what the routine it calls returns.
 - **`Frame` and `Val` cannot carry a `Box`, a `Vec` or a raw pointer**, so `eff_run` is `Unsup` for a function that takes or returns one. `main`
   takes and returns nothing. For other rows, state entry and exit on `sem_eff::Mem` and `EV`, and use `sem_eff_run::eff_run`.
-- **The static executable enters at `rt_main(args, doitm)`**, which has arguments. `prog_run` passes none, so use `eff_run` with them.
-  `rt::alloc::init` and `rt::start` run before it: the initial memory is that of the dump's statics only if they leave those statics alone.
+- **The static executable enters Rust at `rt_start(recs, mode)`**, which has arguments. `prog_run` passes none, so use `eff_run` with a
+  memory that holds the allocator's records and a pointer to them. Before it only `_start` runs, so the dump's statics have their
+  initial values.
+- **A leaf is found by its path.** `os_static::glue::rt_sys6` and `rt_exit` are named in `sem_eff_leaf`, `sem_eff_xl` and `sem_eff_okx`. If they
+  move, `x86-mir.sh` reports their callers as outside; it does not give a wrong meaning.
 - `sys::io_got` gives the delivered prefix only. Code that reads a buffer past it has no MIR meaning.
 
 ## 8. The subset, and what is outside it
@@ -136,14 +139,14 @@ function called, dropped or pointed to must be in the list.
 - It does not exclude `Ub`, `Panic` or `Env`.
 - `sem_eff_okx` decides it for each function and gives every reason, not only the first. `Ok` of the checker implies the predicate.
 
-`scripts/x86-mir.sh` dumps the static executable and runs `tools/mir-subset`. It walks from `os::rt_main` and leaves out the calls of
+`scripts/x86-mir.sh` dumps the static executable and runs `tools/mir-subset`. It walks from `os_static::rt_start` and leaves out the calls of
 `panics` that do not return. The list for each function is in `target/x86-mir/subset.txt`. It is a measurement and not a gate. The walk is
 not verified, but the checker of its result (`x_runs_ok`) is.
 
-**Of the 14410 functions reached from `rt_main`, all 14410 are in the subset**, and `x_runs_ok` accepts the set: no run
-of `rt_main` in that dump ends in `Unsup`, for any arguments and memory that name only what the witness lists.
+**Of the 14348 functions reached from `rt_start`, all 14348 are in the subset**, and `x_runs_ok` accepts the set: no run
+of `rt_start` in that dump ends in `Unsup`, for any arguments and memory that name only what the witness lists.
 
-Before the leaves `rt_sys6`, `rt_exit` and `compare_bytes`, 11 of these were outside: 9, 1 and 1. The std build
+Before the leaves `rt_sys6`, `rt_exit` and `compare_bytes`, 11 of 14410 were outside: 9, 1 and 1 (counted on an earlier runtime). The std build
 (`scripts/x86-mir.sh std`, from `os::main`), counted before those leaves too, had 49 of 16306 outside, and its set is not closed.
 
 | Reason, std build | Functions | What it needs |

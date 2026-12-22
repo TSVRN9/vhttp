@@ -2,11 +2,11 @@
 set -eu
 set -o pipefail
 # x86-mir.sh [std] [dump]: the MIR of the whole server, `core` and `alloc` included, and how much of what `main` reaches
-# ctmir::sem_eff gives a meaning to (docs/x86/mir.md §8). Not a gate. Builds `os` with the shipped build's flags
+# ctmir::sem_eff gives a meaning to (docs/x86/mir.md §8). Not a gate. Builds the executable with the shipped build's flags
 # (.cargo/shipped.toml) and the standard library from the pinned toolchain's rust-src, as the shipped build differs from it:
-# every crate has -Zalways-encode-mir, so each body is in the metadata the dump of `os` reads, and panic is `abort`. The dump
-# (CT_LAYOUTS=all, tools/ct-driver/src/dump.rs) is target/x86-mir/wmir/mir-os-bin.json. With `dump`, stops there.
-# The executable is the static one without libc (.cargo/static.toml, docs/x86/runtime.md), from `rt_main`. With `std`, the
+# every crate has -Zalways-encode-mir, so each body is in the metadata the dump of its crate reads, and panic is `abort`. The dump
+# (CT_LAYOUTS=all, tools/ct-driver/src/dump.rs) is target/x86-mir/wmir/mir-os_static-bin.json. With `dump`, stops there.
+# The executable is the static one without libc (.cargo/static.toml, docs/x86/runtime.md), from `rt_start`. With `std`, the
 # std build's, from `main`, in target/x86-mir-std.
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" # rust-toolchain.toml pins the rustc that ct-driver links against
@@ -43,18 +43,19 @@ for k in [] if static else std:
     print('\n[profile.release.package.%s]\noverflow-checks = false\n%s' % (k, flags(['-Zinline-mir=no'])))
 PY
 
-opts='' feat=''
-[ $cfg = std ] || { opts='--config .cargo/static.toml'; feat='--no-default-features --features nostd'; }
-# The driver never overwrites a dump, and cargo does not know that a dump is missing: `os` is always built again.
+opts='' pkg=os crate=os
+[ $cfg = std ] || { opts='--config .cargo/static.toml'; crate=os_static; pkg='rt --bin os-static --no-default-features --features exe,nostd'; }
+# The driver never overwrites a dump, and cargo does not know that a dump is missing: its crate is always built again.
 rm -rf "$T/wmir"
-touch crates/os/src/lib.rs crates/os/src/main.rs
-PATH=$drv:$PATH RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER=ct-driver CT_LAYOUTS=all CT_CRATES=os CT_OUT=$T/wmir \
-    cargo --config "$T/whole.toml" $opts build --release --locked --target x86_64-unknown-linux-gnu -q -p os $feat --target-dir "$T/whole" \
+touch crates/os/src/main.rs crates/rt/src/main.rs
+PATH=$drv:$PATH RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER=ct-driver CT_LAYOUTS=all CT_CRATES=$crate CT_OUT=$T/wmir \
+    cargo --config "$T/whole.toml" $opts build --release --locked --target x86_64-unknown-linux-gnu -q -p $pkg --target-dir "$T/whole" \
     2> "$T/whole.log" || { cat "$T/whole.log" >&2; fail "the build with the standard library from source failed"; }
-[ -s "$T/wmir/mir-os-bin.json" ] || fail "no $T/wmir/mir-os-bin.json"
+d=$T/wmir/mir-$crate-bin.json
+[ -s "$d" ] || fail "no $d"
 [ $# -eq 0 ] || exit 0
 
 # The measurement (tools/mir-subset): prints how many functions are reached, how many are in the subset, and the reasons the
 # others are not, with counts; target/x86-mir/subset.txt has the reasons of each function.
 cargo build --release --locked -q --manifest-path "$root/tools/mir-subset/Cargo.toml" --target-dir "$T/subset" || fail "mir-subset build failed"
-"$T/subset/release/mir-subset" "$T/wmir/mir-os-bin.json" "$T/subset.txt" || fail "mir-subset failed"
+"$T/subset/release/mir-subset" "$d" "$T/subset.txt" || fail "mir-subset failed"

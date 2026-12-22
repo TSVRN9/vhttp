@@ -67,10 +67,10 @@ pub open spec fn intrinsic(p: Seq<u8>) -> Option<Leaf> {
 
 /// The wrapper of the SYSCALL instruction (`crates/rt`, proved on its bytes in `x86::rt_sys`): number and six arguments, all
 /// `u64`, to rax.
-pub open spec fn sys_key() -> Seq<u8> { b"rt::sys::rt_sys6"@ }
+pub open spec fn sys_key() -> Seq<u8> { b"os_static::glue::rt_sys6"@ }
 
 /// The wrapper of `exit_group`, which does not return.
-pub open spec fn exit_key() -> Seq<u8> { b"rt::sys::rt_exit"@ }
+pub open spec fn exit_key() -> Seq<u8> { b"os_static::glue::rt_exit"@ }
 
 /// The functions declared without a body, by key: the allocator's symbols, the PAUSE of `spin_loop`, and the two
 /// wrappers of the SYSCALL instruction.

@@ -227,8 +227,8 @@ fn main() {
         for t in new { w.nd[t] = r; }
     }
 
-    let mains: Vec<usize> = (0..m.insts.len()).filter(|&j| matches!(&text(&m.insts[j].name)[..], "os::main" | "os::rt_main")).collect();
-    let [main] = mains[..] else { die(&format!("{} functions are os::main or os::rt_main", mains.len())) };
+    let mains: Vec<usize> = (0..m.insts.len()).filter(|&j| matches!(&text(&m.insts[j].name)[..], "os::main" | "os_static::rt_start")).collect();
+    let [main] = mains[..] else { die(&format!("{} functions are os::main or os_static::rt_start", mains.len())) };
     let mut f = Found::default();
     f.call(main);
     let c = cx_of(&m, &tb, &w);

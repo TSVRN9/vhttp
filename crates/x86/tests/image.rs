@@ -28,7 +28,7 @@ fn image() -> Option<(Image, BTreeMap<String, u64>)> {
 }
 
 fn boot(s: &BTreeMap<String, u64>) -> Boot {
-    Boot { start: s["_start"], main: s["rt_start"] }
+    Boot { start: s["_start"], main: s["rt_start"], recs: s["rt_recs"] }
 }
 
 #[test]
@@ -50,14 +50,15 @@ fn the_checks_refuse_a_changed_image() {
         let k = img.segs.iter().position(|g| g.vaddr <= a && a - g.vaddr < g.data.len() as u64).unwrap();
         (k, (a - img.segs[k].vaddr) as usize)
     };
-    // the UD2 after exit_group, `_start`'s first byte, its SETDOITM, its XOR and the UD2 after its CALL
-    for (name, o) in [("rt_exit", 7), ("_start", 0), ("_start", 3), ("_start", 8), ("_start", 0x16)] {
+    // the UD2 after exit_group, `_start`'s LEA, the records' address, its SETDOITM, its XOR and the UD2 after its CALL
+    for (name, o) in [("rt_exit", 7), ("_start", 1), ("_start", 3), ("_start", 10), ("_start", 0xc), ("_start", 0x1b)] {
         let (k, i) = at(&img, s[name] + o);
         img.segs[k].data[i] ^= 1;
         assert!(!(check_sys(&img, s["rt_sys6"], s["rt_exit"]) && check_boot(&img, &boot(&s))), "{name}+{o:#x}");
         img.segs[k].data[i] ^= 1;
     }
     assert!(!check_boot(&img, &Boot { main: s["rt_exit"], ..boot(&s) }));
+    assert!(!check_boot(&img, &Boot { recs: s["rt_recs"] + 8, ..boot(&s) }));
     img.relro_hi += 4096;
     assert!(!check_boot(&img, &boot(&s)));
     img.relro_hi -= 4096;

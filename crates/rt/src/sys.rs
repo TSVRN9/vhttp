@@ -1,215 +1,442 @@
-//! The system calls the server makes, one function each, all through `rt_sys6`: `x86::sys` has a row for each number and
-//! argument shape used here, and no other call is made. A result in -4095..-1 is an error number.
+//! The system calls the server makes, over the boundary `Wrap`: its contracts are the ones `x86::rt_sys` proves on the image's
+//! bytes, as `x86::rt_call` reads them. Everything else is verified against them: what each call is given fits its row of
+//! `x86::sys`, and no other call is made.
+//!
+//! The process installs no signal handler, so the kernel restarts an interrupted call by itself; the one error it reports then,
+//! EINTR from a receipt with a time limit after SIGCONT, is a receipt of nothing.
+use crate::sockaddr::MAX;
+use liballoc::vec::Vec;
+use vstd::prelude::*;
+#[cfg(feature = "model")]
+pub use x86::{rt_call::{KernV, Val}, sys::{IoCall, IoRet}};
+#[cfg(all(feature = "model", verus_keep_ghost))]
+use x86::rt_call::*;
+#[cfg(all(feature = "model", verus_keep_ghost))]
+use x86::sys::*;
 
-extern "C" {
-    fn rt_sys6(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> i64;
-    fn rt_exit(code: u32) -> !;
+/// Where ghost code is erased, its types only have to exist.
+#[cfg(not(feature = "model"))]
+mod erased {
+    pub struct KernV;
+    pub struct Val;
+    pub struct IoCall;
+    pub struct IoRet;
+}
+#[cfg(not(feature = "model"))]
+pub use erased::*;
+
+verus! {
+
+/// An argument: a number, a slice the kernel reads, or one it may write.
+pub enum A<'a> { N(u64), R(&'a [u8]), W(&'a mut [u8]) }
+
+impl<'a> A<'a> {
+    pub open spec fn v(self) -> Val { match self { A::N(n) => Val::Num(n), A::R(b) => Val::In(b@), A::W(b) => Val::Out(b@) } }
+
+    #[verifier::prophetic]
+    pub open spec fn fin(self) -> Seq<u8> { match self { A::W(b) => final(b)@, _ => seq![] } }
 }
 
-/// The error number of a failed call.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Errno(pub u32);
+/// What a holder knows of the kernel: `x86::rt_call::kern_step` says how a call changes it. A new one knows nothing.
+pub tracked struct Kern<W> { ghost v: KernV, w: core::marker::PhantomData<W> }
 
-pub const EINTR: Errno = Errno(4);
+impl<W> Kern<W> {
+    pub closed spec fn view(self) -> KernV { self.v }
 
-fn res(r: i64) -> Result<u64, Errno> {
-    if (-4095..0).contains(&r) { Err(Errno(r.unsigned_abs() as u32)) } else { Ok(r as u64) }
+    pub proof fn new() -> (tracked k: Kern<W>)
+        ensures k@ == (KernV { own: Set::empty(), log: Seq::empty() }),
+    { Kern { v: KernV { own: Set::empty(), log: Seq::empty() }, w: core::marker::PhantomData } }
 }
 
-pub fn exit(code: u32) -> ! {
-    // SAFETY: takes no pointer and does not return.
-    unsafe { rt_exit(code) }
+pub open spec fn argv(nr: u64, a: Val, b: Val, c: Val, d: Val, e: Val, f: Val) -> Seq<Val> { seq![Val::Num(nr), a, b, c, d, e, f] }
+
+pub open spec fn outv(a: Seq<u8>, b: Seq<u8>, c: Seq<u8>, d: Seq<u8>, e: Seq<u8>, f: Seq<u8>) -> Seq<Seq<u8>> { seq![seq![], a, b, c, d, e, f] }
+
+/// **The boundary**: the two pieces of assembly this crate calls (rt.s), which the executable's `glue` implements in one line each.
+/// The contracts are the ones proved on the image's bytes, and that those bytes keep them is what a `tv` row for the call will
+/// show (docs/x86/runtime.md §6).
+pub trait Wrap: Sized {
+    /// One system call but `exit_group`: `rt_sys6` with the slices' addresses. `x86::rt_sys::sys6_contract`, entered as
+    /// `x86::rt_call::entered` says.
+    fn sys6(nr: u64, a: A<'_>, b: A<'_>, c: A<'_>, d: A<'_>, e: A<'_>, f: A<'_>, Tracked(k): Tracked<&mut Kern<Self>>) -> (r: u64)
+        requires sys6_may(argv(nr, a.v(), b.v(), c.v(), d.v(), e.v(), f.v())),
+        ensures
+            sys6_did(argv(nr, a.v(), b.v(), c.v(), d.v(), e.v(), f.v()), outv(a.fin(), b.fin(), c.fin(), d.fin(), e.fin(), f.fin()), r, old(k)@,
+                final(k)@);
+
+    /// `exit_group`: `rt_exit`, which does not return (`x86::rt_sys::exit_ok`).
+    fn exit(code: u32) -> !;
 }
 
-pub fn write(fd: u32, b: &[u8]) -> Result<usize, Errno> {
-    // SAFETY: the kernel reads `b`, which is live for the call.
-    res(unsafe { rt_sys6(1, fd as u64, b.as_ptr() as u64, b.len() as u64, 0, 0, 0) }).map(|n| n as usize)
+/// `sys6` without the machine's states: the arguments fit a row, and the answer is one the row allows.
+fn sys<W: Wrap>(nr: u64, a: A<'_>, b: A<'_>, c: A<'_>, d: A<'_>, e: A<'_>, f: A<'_>, Tracked(k): Tracked<&mut Kern<W>>) -> (r: u64)
+    requires fits(argv(nr, a.v(), b.v(), c.v(), d.v(), e.v(), f.v())),
+    ensures
+        came_back(argv(nr, a.v(), b.v(), c.v(), d.v(), e.v(), f.v()), outv(a.fin(), b.fin(), c.fin(), d.fin(), e.fin(), f.fin()), r, old(k)@,
+            final(k)@),
+{
+    let ghost k0 = k@;
+    let ghost v = argv(nr, a.v(), b.v(), c.v(), d.v(), e.v(), f.v());
+    let ghost o = outv(a.fin(), b.fin(), c.fin(), d.fin(), e.fin(), f.fin());
+    proof { lemma_may(v); }
+    let r = W::sys6(nr, a, b, c, d, e, f, Tracked(k));
+    proof { lemma_told(v, o, r, k0, k@); }
+    r
 }
 
-/// All of `b` to stderr; stops at an error other than EINTR.
-pub fn log(b: &[u8]) {
-    let mut b = b;
-    while !b.is_empty() {
-        match write(2, b) {
-            Ok(n) if n > 0 && n <= b.len() => b = &b[n..],
-            Err(EINTR) => {},
-            _ => return,
-        }
+/// The result, or the error number.
+fn res(r: u64) -> (x: Result<u64, u64>)
+    ensures x == if is_err(r) { Err::<u64, u64>((u64::MAX - r + 1) as u64) } else { Ok::<u64, u64>(r) },
+{
+    if r >= 0xffff_ffff_ffff_f001 { Err(u64::MAX - r + 1) } else { Ok(r) }
+}
+
+/// `nr` is a call whose exchange with the kernel is not told in detail.
+pub open spec fn one_more(k0: KernV, k1: KernV) -> bool { k1.own == k0.own && k1.log.len() == k0.log.len() + 1 }
+
+pub fn close<W: Wrap>(fd: u64, Tracked(k): Tracked<&mut Kern<W>>)
+    ensures one_more(old(k)@, final(k)@),
+{
+    let _ = sys::<W>(3, A::N(fd), A::N(0), A::N(0), A::N(0), A::N(0), A::N(0), Tracked(k));
+}
+
+pub open spec fn wrote(fd: u64, b: Seq<u8>, r: u64) -> (IoCall, IoRet) {
+    (IoCall { nr: SYS_WRITE, args: seq![int_of(fd), b.len() as u64], sent: b }, IoRet { ret: r, got: seq![] })
+}
+
+/// How much of `b` was written; 0 at an error.
+fn write<W: Wrap>(fd: u64, b: &[u8], Tracked(k): Tracked<&mut Kern<W>>) -> (r: usize)
+    ensures r <= b@.len(), final(k)@.own == old(k)@.own, exists|x: u64| final(k)@.log == old(k)@.log.push(#[trigger] wrote(fd, b@, x)),
+{
+    let ghost a = argv(1, Val::Num(fd), Val::In(b@), Val::Num(b@.len() as u64), Val::Num(0), Val::Num(0), Val::Num(0));
+    let r = sys::<W>(1, A::N(fd), A::R(b), A::N(b.len() as u64), A::N(0), A::N(0), A::N(0), Tracked(k));
+    assert(exch(a, outv(seq![], seq![], seq![], seq![], seq![], seq![]), r) == Some(wrote(fd, b@, r)));
+    match res(r) { Ok(n) => n as usize, Err(_) => 0 }
+}
+
+/// All of `b` to stderr; stops at an error.
+pub fn log<W: Wrap>(b: &[u8], Tracked(k): Tracked<&mut Kern<W>>)
+    ensures final(k)@.own == old(k)@.own,
+{
+    let mut at = 0;
+    while at < b.len()
+        invariant at <= b@.len(), k@.own == old(k)@.own,
+        decreases b@.len() - at,
+    {
+        let n = write::<W>(2, vstd::slice::slice_subrange(b, at, b.len()), Tracked(k));
+        if n == 0 { return; }
+        at += n;
     }
 }
 
 /// `what:n` in one line on stderr, without the allocator or `core::fmt`, then exit.
-pub fn die(what: &[u8], n: u64, code: u32) -> ! {
+pub fn die<W: Wrap>(what: &[u8], n: u64, code: u32) -> ! {
+    let tracked mut k = Kern::<W>::new();
     let mut d = [0u8; 20];
     let mut i = 20;
     let mut n = n;
-    loop {
+    while i > 0
+        invariant_except_break i == 20 || n > 0,
+        invariant 0 <= i <= 20,
+        ensures i < 20,
+        decreases i,
+    {
         i -= 1;
-        d[i] = b'0' + (n % 10) as u8;
+        d[i] = 48 + (n % 10) as u8;
         n /= 10;
-        if n == 0 || i == 0 { break; }
+        if n == 0 { break; }
     }
-    log(b"server stopped: ");
-    log(what);
-    log(b":");
-    log(&d[i..]);
-    log(b"\n");
-    exit(code)
+    let d: &[u8] = &d;
+    log::<W>(b"server stopped: ", Tracked(&mut k));
+    log::<W>(what, Tracked(&mut k));
+    log::<W>(b":", Tracked(&mut k));
+    log::<W>(vstd::slice::slice_subrange(d, i, 20), Tracked(&mut k));
+    log::<W>(b"\n", Tracked(&mut k));
+    W::exit(code)
 }
 
 /// A new private zeroed mapping of `len` bytes.
-pub fn mmap(len: u64) -> Result<u64, Errno> {
-    // SAFETY: without MAP_FIXED the kernel replaces no mapping.
-    res(unsafe { rt_sys6(9, 0, len, 3, 0x22, u64::MAX, 0) })
+pub fn mmap<W: Wrap>(len: u64, Tracked(k): Tracked<&mut Kern<W>>) -> (r: Result<u64, u64>)
+    ensures
+        final(k)@.log == old(k)@.log,
+        match r { Ok(p) => granted(old(k)@, final(k)@, p, len), Err(_) => final(k)@.own == old(k)@.own },
+{
+    let ghost a = argv(9, Val::Num(0), Val::Num(len), Val::Num(3), Val::Num(0x22), Val::Num(u64::MAX), Val::Num(0));
+    assert(num(a[2]) == len);
+    res(sys::<W>(9, A::N(0), A::N(len), A::N(3), A::N(0x22), A::N(u64::MAX), A::N(0), Tracked(k)))
+}
+
+/// The little-endian word at `at`.
+fn word(b: &[u8], at: usize) -> (r: u64)
+    requires at <= 8, at + 8 <= b@.len(),
+{
+    let mut r = 0u64;
+    let mut i = 8;
+    while i > 0
+        invariant i <= 8, at <= 8, at + 8 <= b@.len(),
+        decreases i,
+    {
+        i -= 1;
+        r = (r << 8) | b[at + i] as u64;
+    }
+    r
+}
+
+fn put_word(b: &mut [u8; 16], at: usize, v: u64)
+    requires at + 8 <= 16,
+{
+    let mut v = v;
+    let mut i = 0;
+    while i < 8
+        invariant i <= 8, at + 8 <= 16,
+        decreases 8 - i,
+    {
+        b[at + i] = (v & 0xff) as u8;
+        v = v >> 8;
+        i += 1;
+    }
 }
 
 /// `CLOCK_MONOTONIC` in µs.
-pub fn clock_us() -> u64 {
-    let mut t = [0u64; 2];
-    // SAFETY: the kernel writes a timespec, two 64-bit words, to `t`.
-    match res(unsafe { rt_sys6(228, 1, t.as_mut_ptr() as u64, 0, 0, 0, 0) }) {
-        Ok(_) => t[0].saturating_mul(1_000_000).saturating_add(t[1] / 1000),
-        Err(e) => die(b"clock_gettime", e.0 as u64, 1),
+pub fn clock_us<W: Wrap>(Tracked(k): Tracked<&mut Kern<W>>) -> (r: u64)
+    ensures one_more(old(k)@, final(k)@),
+{
+    let mut t = [0u8; 16];
+    match res(sys::<W>(228, A::N(1), A::W(&mut t), A::N(0), A::N(0), A::N(0), A::N(0), Tracked(k))) {
+        Ok(_) => word(&t, 0).saturating_mul(1_000_000).saturating_add(word(&t, 8) / 1000),
+        Err(e) => die::<W>(b"clock_gettime", e, 1),
     }
 }
 
-/// Fills `out` from the kernel's generator, waiting until it is seeded. There is no fallback: the process stops.
-pub fn random(out: &mut [u8]) {
+/// The bytes the generator gave in the exchanges `l`, one after the other.
+pub open spec fn drawn(l: Seq<(IoCall, IoRet)>) -> Seq<u8>
+    decreases l.len(),
+{
+    if l.len() == 0 { seq![] } else { drawn(l.drop_last()) + if l.last().0.nr == SYS_GETRANDOM { l.last().1.got } else { seq![] } }
+}
+
+pub open spec fn drew(n: u64, r: u64, g: Seq<u8>) -> (IoCall, IoRet) {
+    (IoCall { nr: SYS_GETRANDOM, args: seq![n, 0], sent: seq![] }, IoRet { ret: r, got: g })
+}
+
+/// One call for the generator's bytes, which start `out`: how many.
+fn draw<W: Wrap>(out: &mut [u8], Tracked(k): Tracked<&mut Kern<W>>) -> (r: usize)
+    ensures
+        0 < r <= old(out)@.len() == final(out)@.len(), final(k)@.own == old(k)@.own,
+        final(k)@.log == old(k)@.log.push(drew(old(out)@.len() as u64, r as u64, final(out)@.subrange(0, r as int))),
+{
+    let n = out.len() as u64;
+    let ghost a = argv(318, Val::Out(out@), Val::Num(n), Val::Num(0), Val::Num(0), Val::Num(0), Val::Num(0));
+    assert(a[1] is Out);
+    let r = sys::<W>(318, A::W(out), A::N(n), A::N(0), A::N(0), A::N(0), A::N(0), Tracked(k));
+    match res(r) {
+        Ok(0) => die::<W>(b"getrandom", 0, 1),
+        Ok(g) => {
+            assert(exch(a, outv(out@, seq![], seq![], seq![], seq![], seq![]), r) == Some(drew(n, r, out@.subrange(0, r as int))));
+            g as usize
+        },
+        Err(e) => die::<W>(b"getrandom", e, 1),
+    }
+}
+
+/// Fills `out` from the kernel's generator, waiting until it is seeded: **`out` is what the calls gave, in order, and
+/// nothing else**. There is no fallback: the process stops.
+pub fn random<W: Wrap>(out: &mut [u8], Tracked(k): Tracked<&mut Kern<W>>)
+    ensures
+        final(out)@.len() == old(out)@.len(), final(k)@.own == old(k)@.own,
+        exists|l: Seq<(IoCall, IoRet)>| final(k)@.log == old(k)@.log + l && final(out)@ == #[trigger] drawn(l),
+{
     let mut at = 0;
-    while at < out.len() {
-        let rest = &mut out[at..];
-        // SAFETY: the kernel writes at most `rest.len()` bytes to `rest`.
-        match res(unsafe { rt_sys6(318, rest.as_mut_ptr() as u64, rest.len() as u64, 0, 0, 0, 0) }) {
-            Ok(n) if n > 0 && n as usize <= rest.len() => at += n as usize,
-            Err(EINTR) => {},
-            Err(e) => die(b"getrandom", e.0 as u64, 1),
-            Ok(_) => die(b"getrandom", 0, 1),
+    let n = out.len();
+    let ghost mut l: Seq<(IoCall, IoRet)> = seq![];
+    assert(out@.subrange(0, 0) =~= drawn(l));
+    assert(k@.log =~= old(k)@.log + l);
+    while at < n
+        invariant
+            at <= n == out@.len() == old(out)@.len(), k@.own == old(k)@.own, k@.log == old(k)@.log + l, out@.subrange(0, at as int) == drawn(l),
+        decreases n - at,
+    {
+        let ghost b0 = out@;
+        let (done, rest) = out.split_at_mut(at);
+        let m = rest.len();
+        let g = draw::<W>(rest, Tracked(k));
+        proof {
+            let e = drew(m as u64, g as u64, out@.subrange(at as int, n as int).subrange(0, g as int));
+            let l0 = l;
+            l = l0.push(e);
+            assert(l.drop_last() =~= l0 && l.last() == e);
+            assert(out@.subrange(at as int, n as int) =~= final(rest)@);
+            assert(k@.log =~= old(k)@.log + l);
+            assert(out@.subrange(0, at + g) =~= b0.subrange(0, at as int) + e.1.got);
         }
+        at += g;
     }
+    assert(out@.subrange(0, n as int) =~= out@);
 }
 
-/// An open file descriptor, closed on drop.
-pub struct Fd(u32);
+/// More than any certificate file or command line holds.
+pub const FILE_MAX: usize = 0x100_0000;
 
-impl Drop for Fd {
-    fn drop(&mut self) {
-        // SAFETY: no memory is passed; the descriptor is this value's own.
-        let _ = unsafe { rt_sys6(3, self.0 as u64, 0, 0, 0, 0, 0) };
-    }
-}
-
-/// The contents of the regular file `path` names, `None` when it names none or a call fails.
-pub fn read_file(path: &[u8]) -> Option<liballoc::vec::Vec<u8>> {
-    let mut p = liballoc::vec::Vec::with_capacity(path.len() + 1);
-    p.extend_from_slice(path);
-    p.push(0);
-    if path.contains(&0) || p.len() > 4096 {
-        return None;
-    }
-    // AT_FDCWD, O_RDONLY | O_CLOEXEC. SAFETY: `p` is a NUL-terminated string.
-    let fd = Fd(res(unsafe { rt_sys6(257, -100i64 as u64, p.as_ptr() as u64, 0x8_0000, 0, 0, 0) }).ok()? as u32);
-    let mut st = [0u64; 18];
-    // SAFETY: the kernel writes a struct stat, 144 bytes, to `st`.
-    res(unsafe { rt_sys6(5, fd.0 as u64, st.as_mut_ptr() as u64, 0, 0, 0, 0) }).ok()?;
-    // st_mode at byte 24: S_IFREG
-    if st[3] as u32 & 0o170000 != 0o100000 {
-        return None;
-    }
-    let mut out = liballoc::vec::Vec::new();
+/// What `fd` still holds, `None` at an error or above `FILE_MAX`.
+fn read_all<W: Wrap>(fd: u64, Tracked(k): Tracked<&mut Kern<W>>) -> (r: Option<Vec<u8>>)
+    ensures final(k)@.own == old(k)@.own,
+{
+    let mut out: Vec<u8> = Vec::new();
     let mut buf = [0u8; 4096];
-    loop {
-        // SAFETY: the kernel writes at most `buf.len()` bytes to `buf`.
-        match res(unsafe { rt_sys6(0, fd.0 as u64, buf.as_mut_ptr() as u64, buf.len() as u64, 0, 0, 0) }) {
+    while out.len() <= FILE_MAX
+        invariant k@.own == old(k)@.own, out@.len() <= FILE_MAX + 4096,
+        decreases FILE_MAX + 4097 - out@.len(),
+    {
+        let ghost a = argv(0, Val::Num(fd), Val::Out(buf@), Val::Num(4096), Val::Num(0), Val::Num(0), Val::Num(0));
+        assert(a[2] is Out);
+        match res(sys::<W>(0, A::N(fd), A::W(&mut buf), A::N(4096), A::N(0), A::N(0), A::N(0), Tracked(k))) {
             Ok(0) => return Some(out),
-            Ok(n) if n as usize <= buf.len() => out.extend_from_slice(&buf[..n as usize]),
-            Err(EINTR) => {},
-            _ => return None,
+            Ok(n) => out.extend_from_slice(vstd::slice::slice_subrange(&buf, 0, n as usize)),
+            Err(_) => return None,
         }
     }
+    None
 }
 
-/// A UDP socket. An address is a struct sockaddr_in or sockaddr_in6 as bytes: 28 bytes hold either.
-pub struct Udp(Fd);
-
-impl Udp {
-    /// socket(2) with SOCK_DGRAM | SOCK_CLOEXEC, then bind(2). `sa` starts with the family, host order.
-    pub fn bind(sa: &[u8]) -> Result<Udp, Errno> {
-        let fam = sa[0] as u64;
-        // SAFETY: no memory is passed.
-        let fd = Fd(res(unsafe { rt_sys6(41, fam, 0x8_0002, 0, 0, 0, 0) })? as u32);
-        // SAFETY: the kernel reads `sa`.
-        res(unsafe { rt_sys6(49, fd.0 as u64, sa.as_ptr() as u64, sa.len() as u64, 0, 0, 0) })?;
-        Ok(Udp(fd))
+/// The contents of the regular file `path` names, `None` when it names none, a call fails or it is above `FILE_MAX`.
+pub fn read_file<W: Wrap>(path: &[u8], Tracked(k): Tracked<&mut Kern<W>>) -> (r: Option<Vec<u8>>)
+    ensures final(k)@.own == old(k)@.own,
+{
+    if path.len() >= 4096 { return None; }
+    let mut i = 0;
+    while i < path.len()
+        invariant i <= path@.len(), forall|j: int| 0 <= j < i ==> #[trigger] path@[j] != 0,
+        decreases path@.len() - i,
+    {
+        if path[i] == 0 { return None; }
+        i += 1;
     }
+    let mut p = vstd::slice::slice_to_vec(path);
+    p.push(0);
+    // AT_FDCWD, O_RDONLY | O_CLOEXEC
+    let fd = match res(sys::<W>(257, A::N(0xffff_ffff_ffff_ff9c), A::R(p.as_slice()), A::N(0x8_0000), A::N(0), A::N(0), A::N(0), Tracked(k))) {
+        Ok(fd) => fd,
+        Err(_) => return None,
+    };
+    let mut st = [0u8; 144];
+    let r = match res(sys::<W>(5, A::N(fd), A::W(&mut st), A::N(0), A::N(0), A::N(0), A::N(0), Tracked(k))) {
+        // st_mode, 32 bits at byte 24: S_IFREG
+        Ok(_) => if st[25] & 0xf0 == 0x80 { read_all::<W>(fd, Tracked(k)) } else { None },
+        Err(_) => None,
+    };
+    close::<W>(fd, Tracked(k));
+    r
+}
 
-    fn opt(&self, level: u32, name: u32, p: u64, n: u64) -> bool {
-        // SAFETY: the callers pass a live value of `n` bytes at `p`, which the kernel reads.
-        res(unsafe { rt_sys6(54, self.0 .0 as u64, level as u64, name as u64, p, n, 0) }).is_ok()
-    }
+// ---- a UDP socket, by its descriptor; an address is a struct sockaddr_in or sockaddr_in6 as bytes ----
 
-    pub fn set_int(&self, level: u32, name: u32, v: i32) -> bool { self.opt(level, name, &v as *const i32 as u64, 4) }
-
-    /// SO_RCVTIMEO; 0 waits without limit.
-    pub fn set_timeout(&self, us: u64) -> bool {
-        let tv = [us / 1_000_000, us % 1_000_000];
-        self.opt(1, 20, tv.as_ptr() as u64, 16)
-    }
-
-    /// One datagram: its length, and the sender's address and length in `sa`.
-    pub fn recv(&self, buf: &mut [u8], sa: &mut [u8; crate::sockaddr::MAX]) -> Result<(usize, usize), Errno> {
-        let mut n = crate::sockaddr::MAX as u32;
-        // SAFETY: the kernel writes at most `buf.len()` bytes to `buf`, at most `n` to `sa`, and `n`.
-        let r = res(unsafe {
-            rt_sys6(45, self.0 .0 as u64, buf.as_mut_ptr() as u64, buf.len() as u64, 0, sa.as_mut_ptr() as u64, &mut n as *mut u32 as u64)
-        })?;
-        Ok((r as usize, n as usize))
-    }
-
-    pub fn send(&self, d: &[u8], sa: &[u8]) -> Result<usize, Errno> {
-        // SAFETY: the kernel reads `d` and `sa`.
-        res(unsafe { rt_sys6(44, self.0 .0 as u64, d.as_ptr() as u64, d.len() as u64, 0x4000, sa.as_ptr() as u64, sa.len() as u64) })
-            .map(|n| n as usize)
+/// socket(2) with SOCK_DGRAM | SOCK_CLOEXEC, then bind(2). `sa` starts with the family, one byte.
+pub fn udp<W: Wrap>(sa: &[u8], Tracked(k): Tracked<&mut Kern<W>>) -> (r: Result<u64, u64>)
+    requires 0 < sa@.len() <= MAX,
+    ensures final(k)@.own == old(k)@.own,
+{
+    let fd = match res(sys::<W>(41, A::N(sa[0] as u64), A::N(0x8_0002), A::N(0), A::N(0), A::N(0), A::N(0), Tracked(k))) {
+        Ok(fd) => fd,
+        Err(e) => return Err(e),
+    };
+    match res(sys::<W>(49, A::N(fd), A::R(sa), A::N(sa.len() as u64), A::N(0), A::N(0), A::N(0), Tracked(k))) {
+        Ok(_) => Ok(fd),
+        Err(e) => {
+            close::<W>(fd, Tracked(k));
+            Err(e)
+        },
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+fn opt<W: Wrap>(fd: u64, level: u64, name: u64, v: &[u8], Tracked(k): Tracked<&mut Kern<W>>) -> (r: bool)
+    requires v@.len() <= 16,
+    ensures one_more(old(k)@, final(k)@),
+{
+    res(sys::<W>(54, A::N(fd), A::N(level), A::N(name), A::R(v), A::N(v.len() as u64), A::N(0), Tracked(k))).is_ok()
+}
 
-    #[test]
-    fn files() {
-        let me = concat!(env!("CARGO_MANIFEST_DIR"), "/src/sys.rs");
-        assert_eq!(read_file(me.as_bytes()).unwrap(), std::fs::read(me).unwrap());
-        assert!(read_file(b"/nonexistent").is_none() && read_file(b"/").is_none() && read_file(b"/etc\0x").is_none());
+/// An option whose value is a small C `int`.
+pub fn set_int<W: Wrap>(fd: u64, level: u64, name: u64, v: u8, Tracked(k): Tracked<&mut Kern<W>>) -> (r: bool)
+    ensures one_more(old(k)@, final(k)@),
+{
+    let b = [v, 0, 0, 0];
+    opt::<W>(fd, level, name, &b, Tracked(k))
+}
+
+/// SO_RCVTIMEO; 0 waits without limit.
+pub fn set_timeout<W: Wrap>(fd: u64, us: u64, Tracked(k): Tracked<&mut Kern<W>>) -> (r: bool)
+    ensures one_more(old(k)@, final(k)@),
+{
+    let mut tv = [0u8; 16];
+    put_word(&mut tv, 0, us / 1_000_000);
+    put_word(&mut tv, 8, us % 1_000_000);
+    opt::<W>(fd, 1, 20, &tv, Tracked(k))
+}
+
+/// A receipt on `fd` into `n` bytes that returned `r`: the datagram, the sender's address and its length.
+pub open spec fn received(fd: u64, n: u64, r: u64, d: Seq<u8>, len: Seq<u8>, sa: Seq<u8>) -> (IoCall, IoRet) {
+    (IoCall { nr: SYS_RECVFROM, args: seq![int_of(fd), n, 0, MAX as u64], sent: seq![] }, IoRet { ret: r, got: d + len + sa })
+}
+
+/// One call more, the receipt of `d` from `sa` with room for `room` bytes.
+pub open spec fn got_one(k0: KernV, k1: KernV, fd: u64, room: nat, d: Seq<u8>, sa: Seq<u8>) -> bool {
+    exists|len: Seq<u8>| k1.log == k0.log.push(#[trigger] received(fd, room as u64, d.len() as u64, d, len, sa))
+}
+
+/// One datagram: its length, and that of the sender's address in `sa`, cut to `MAX`.
+pub fn recv<W: Wrap>(fd: u64, buf: &mut [u8], sa: &mut [u8; MAX], Tracked(k): Tracked<&mut Kern<W>>) -> (r: Option<(usize, usize)>)
+    ensures
+        final(buf)@.len() == old(buf)@.len(), final(k)@.own == old(k)@.own,
+        r matches Some((n, m)) ==> n <= old(buf)@.len() && m <= MAX && got_one(old(k)@, final(k)@, fd, old(buf)@.len(), final(buf)@.subrange(0, n as int),
+            final(sa)@.subrange(0, m as int)),
+{
+    let mut l = [MAX as u8, 0, 0, 0];
+    let n = buf.len() as u64;
+    let ghost a = argv(45, Val::Num(fd), Val::Out(buf@), Val::Num(n), Val::Num(0), Val::Out(sa@), Val::Out(l@));
+    proof {
+        assert(a[2] is Out && a[5] is Out && a[6] is Out);
+        lemma_le4(l@);
     }
-
-    #[test]
-    fn random_and_clock() {
-        let (mut a, mut b) = ([0u8; 700], [0u8; 700]);
-        random(&mut a);
-        random(&mut b);
-        assert_ne!(a, b);
-        let t = clock_us();
-        assert!(t > 0 && clock_us() >= t);
-    }
-
-    #[test]
-    fn udp() {
-        use crate::sockaddr::{of_addr, to_addr, MAX};
-        let (any, n) = of_addr(&[4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 127, 0, 0, 1, 0, 0]);
-        let s = Udp::bind(&any[..n]).unwrap();
-        assert!(s.set_int(0, 10, 3) && s.set_timeout(1000));
-        let (mut buf, mut sa) = ([0u8; 64], [0u8; MAX]);
-        assert_eq!(s.recv(&mut buf, &mut sa), Err(Errno(11)));
-        let peer = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-        let port = peer.local_addr().unwrap().port().to_be_bytes();
-        let to = of_addr(&[4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 127, 0, 0, 1, port[0], port[1]]);
-        assert_eq!(s.send(b"ping", &to.0[..to.1]), Ok(4));
-        let (k, from) = peer.recv_from(&mut buf).unwrap();
-        assert_eq!(&buf[..k], b"ping");
-        peer.send_to(b"pong!", from).unwrap();
-        let (k, l) = s.recv(&mut buf, &mut sa).unwrap();
-        assert_eq!((&buf[..k], &to_addr(&sa[..l]).unwrap()[13..]), (&b"pong!"[..], &[127, 0, 0, 1, port[0], port[1]][..]));
-        assert!(Udp::bind(&[1; 16]).is_err());
+    let r = sys::<W>(45, A::N(fd), A::W(buf), A::N(n), A::N(0), A::W(sa), A::W(&mut l), Tracked(k));
+    proof { lemma_le4(l@); }
+    match res(r) {
+        Ok(r) => {
+            assert(r <= n);
+            let m = if l[1] == 0 && l[2] == 0 && l[3] == 0 && l[0] < MAX as u8 { l[0] as usize } else { MAX };
+            assert(k@.log == old(k)@.log.push(received(fd, n, r, buf@.subrange(0, r as int), l@, sa@.subrange(0, m as int))));
+            let r = r as usize;
+            assert(got_one(old(k)@, k@, fd, n as nat, buf@.subrange(0, r as int), sa@.subrange(0, m as int)));
+            Some((r, m))
+        },
+        Err(_) => None,
     }
 }
+
+proof fn lemma_le4(b: Seq<u8>)
+    requires b.len() == 4,
+    ensures le_of(b) == b[0] as nat + 0x100 * (b[1] as nat + 0x100 * (b[2] as nat + 0x100 * (b[3] as nat))),
+{
+    let (c, d, e) = (b.subrange(1, 4), b.subrange(2, 4), b.subrange(3, 4));
+    assert(c.subrange(1, 3) =~= d && d.subrange(1, 2) =~= e && e.subrange(1, 1).len() == 0);
+    assert(le_of(e.subrange(1, 1)) == 0);
+    assert(le_of(e) == b[3] as nat);
+    assert(le_of(d) == b[2] as nat + 0x100 * le_of(e));
+    assert(le_of(c) == b[1] as nat + 0x100 * le_of(d));
+}
+
+pub open spec fn sent(fd: u64, d: Seq<u8>, sa: Seq<u8>, r: u64) -> (IoCall, IoRet) {
+    (IoCall { nr: SYS_SENDTO, args: seq![int_of(fd), d.len() as u64, 0x4000, sa.len() as u64], sent: d + sa }, IoRet { ret: r, got: seq![] })
+}
+
+/// Sends `d` to `sa` (MSG_NOSIGNAL): the kernel's result.
+pub fn send<W: Wrap>(fd: u64, d: &[u8], sa: &[u8], Tracked(k): Tracked<&mut Kern<W>>) -> (r: u64)
+    requires sa@.len() <= MAX,
+    ensures final(k)@.own == old(k)@.own, final(k)@.log == old(k)@.log.push(sent(fd, d@, sa@, r)),
+{
+    let ghost a = argv(44, Val::Num(fd), Val::In(d@), Val::Num(d@.len() as u64), Val::Num(0x4000), Val::In(sa@), Val::Num(sa@.len() as u64));
+    let r = sys::<W>(44, A::N(fd), A::R(d), A::N(d.len() as u64), A::N(0x4000), A::R(sa), A::N(sa.len() as u64), Tracked(k));
+    assert(exch(a, outv(seq![], seq![], seq![], seq![], seq![], seq![]), r) == Some(sent(fd, d@, sa@, r)));
+    r
+}
+
+} // verus!

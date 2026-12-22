@@ -74,8 +74,8 @@ pub fn x_extern_leaf(k: &[u8]) -> (r: Option<Leaf>)
     else if bytes_eq(k, b"alloc::alloc::__rust_realloc") { Some(Leaf::Realloc) }
     else if bytes_eq(k, b"alloc::alloc::__rust_dealloc") { Some(Leaf::Dealloc) }
     else if bytes_eq(k, b"alloc::alloc::__rust_no_alloc_shim_is_unstable_v2") || bytes_eq(k, b"core::core_arch::x86::sse2::pause") { Some(Leaf::Nop) }
-    else if bytes_eq(k, b"rt::sys::rt_sys6") { Some(Leaf::Syscall) }
-    else if bytes_eq(k, b"rt::sys::rt_exit") { Some(Leaf::Exit) }
+    else if bytes_eq(k, b"os_static::glue::rt_sys6") { Some(Leaf::Syscall) }
+    else if bytes_eq(k, b"os_static::glue::rt_exit") { Some(Leaf::Exit) }
     else { None }
 }
 

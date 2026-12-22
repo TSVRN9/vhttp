@@ -3,11 +3,31 @@ name = "rt"
 version = "0.1.0"
 edition = "2021"
 
-# The runtime of the static executable (docs/x86/runtime.md): plain Rust and assembly, linked by the `os-static` binary only.
+# The runtime of the static executable, and that executable (docs/x86/runtime.md): the server without std and libc.
 [dependencies]
+vstd = { version = "=0.0.0-2026-10-04-0306", default-features = false, features = ["alloc"] }
 heap = { path = "../heap" }
+shell = { path = "../shell", default-features = false }
+loader = { path = "../loader", default-features = false }
+# only its specs: the contracts proved on the image's bytes
+x86 = { path = "../x86", optional = true }
 
 [features]
-# what only the executable may define: `_start`, the panic handler, the global allocator, memcpy and its like. Off beside std
-# (cargo test --workspace).
+# `model` is what Verus and `cargo test` see; the executable turns it off, since ghost code is erased there, and turns on
+# `nostd`, with the verified crates over `core` and `alloc`, and `exe`, what only one executable may define: `_start`, the
+# panic handler, the global allocator, memcpy and its like.
+default = ["model"]
+model = ["dep:x86", "shell/default", "loader/default"]
+nostd = ["shell/nostd", "loader/nostd"]
 exe = []
+
+[[bin]]
+name = "os-static"
+path = "src/main.rs"
+required-features = ["exe"]
+
+[package.metadata.verus]
+verify = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)', 'cfg(verus_keep_ghost)'] }
