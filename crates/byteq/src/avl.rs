@@ -2380,7 +2380,7 @@ pub fn free_b<V>(t: Tree<V>, Tracked(bud): Tracked<&mut Budget>)
     match t {
         None => {},
         Some(n) => {
-            let Node { key: _, val: _, h: _, left: l, right: r } = *n;
+            let Node { key: _, val: _v, h: _, left: l, right: r } = *n;
             proof {
                 assert(seq(t0).len() == seq(l).len() + 1 + seq(r).len());
             }
@@ -2399,23 +2399,38 @@ pub fn free_nodes_b<V>(t: Tree<V>, Tracked(bud): Tracked<&mut Budget>) -> (c: u6
     ensures
         c == seq(t).len(),
         old(bud).n() - final(bud).n() == seq(t).len(),
-    decreases t,
 {
-    let ghost t0 = t;
-    if let Some(n) = t {
-        tick(Tracked(bud), 1);
-        let Node { key: _, val: _, h: _, left: l, right: r } = *n;
-        proof {
-            assert(seq(t0).len() == seq(l).len() + 1 + seq(r).len());
-        }
-        let a = free_nodes_b(l, Tracked(bud));
-        let b = free_nodes_b(r, Tracked(bud));
-        a + 1 + b
-    } else {
-        0
+    match t {
+        Some(n) => free_node_b(n, Tracked(bud)),
+        None => 0,
     }
 }
 
+/// A node and what hangs from it: it ticks before it goes on, so the recursion pays for each call.
+fn free_node_b<V>(n: Box<Node<V>>, Tracked(bud): Tracked<&mut Budget>) -> (c: u64)
+    requires
+        old(bud).n() >= seq(Some(n)).len(),
+        seq(Some(n)).len() <= u64::MAX,
+    ensures
+        c == seq(Some(n)).len(),
+        old(bud).n() - final(bud).n() == seq(Some(n)).len(),
+    decreases n,
+{
+    let ghost t0: Tree<V> = Some(n);
+    tick(Tracked(bud), 1);
+    let Node { key: _, val: _v, h: _, left: l, right: r } = *n;
+    proof {
+        assert(seq(t0).len() == seq(l).len() + 1 + seq(r).len());
+    }
+    let mut c: u64 = 1;
+    if let Some(x) = l {
+        c = c + free_node_b(x, Tracked(bud));
+    }
+    if let Some(x) = r {
+        c = c + free_node_b(x, Tracked(bud));
+    }
+    c
+}
 
 /// `k` is a key of the entries `s`.
 pub open spec fn seq_has<V>(s: Seq<(u64, V)>, k: u64) -> bool {

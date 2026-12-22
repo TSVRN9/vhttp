@@ -40,8 +40,8 @@ The first version of the check stopped at a `Drop` and at a library fn, so the s
 **Catch**: `ctmir::paid_drops`, proved, beside `paid_loops`: `pipeline` accepts a dump only if `drops_paid` holds too. A
 budgeted fn runs, itself or through what it calls without the Budget, no drop glue and no library fn that loops, recurses,
 copies a run of elements or has no body in the dump, unless a line names the pair with its reason
-(`tools/ct-driver/dropped-budget.txt`, `counted-budget.txt`). A `dropped` line for a fn alone covers its drops and no library
-fn: the first draft let it cover both, and `CapVec::new`'s fill passed under it. In the source, a fill ticks itself
+(`tools/ct-driver/counted-budget.txt`, library fns only). Drop glue has no such line: the first draft had them, and one hid a
+leak (2026-12-22-owned-slots-leak.md). In the source, a fill ticks itself
 (`CapVec::with_slots_b`, `ByteQueue::with_slots_b`), and a slot known to be empty is written by `byteq::drops::refill`, whose requires
 says so.
 

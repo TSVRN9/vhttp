@@ -2271,6 +2271,30 @@ fn decode_field_line_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Opti
     }
 }
 
+/// Frees decoded lines: two buffers a line, and the list's.
+pub fn free_lines(v: Vec<FieldLine>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(bud).n() >= 2 * v@.len() + 1,
+    ensures
+        old(bud).n() - final(bud).n() == 2 * v@.len() + 1,
+{
+    let mut v = v;
+    let ghost n = v@.len();
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    while let Some(_l) = v.pop()
+        invariant
+            v@.len() <= n,
+            b0 >= 2 * n + 1,
+            b0 - bud.n() == 2 * (n - v@.len()) + 1,
+        ensures
+            v@.len() == 0,
+        decreases v@.len(),
+    {
+        tick(Tracked(bud), 2);
+    }
+}
+
 /// `decode_field_section` on the Budget API.
 pub fn decode_field_section_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<Vec<FieldLine>, u64>)
     requires

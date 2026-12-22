@@ -19,9 +19,9 @@
   a value; `gone` where the contract says it is empty. h3's trailers cross the API as `Trailers`, whose type invariant is what
   `free` requires, so no contract between h3 and the shell changed.
 - **Peers**: quiche, quinn and ngtcp2 free by Rust's drop glue or by hand; none has a buffer that refuses to.
-- **Catch**: `unpaid` loops, so the glue that reaches it never passes `paid_drops` by itself: only a `dropped` line can let it by. The
-  lines are being deleted with the drops they excused; when none is left the grammar for them goes too, and a drop that leaks
-  is then refused wherever it is. Carryover sc-budget-drops is open until then.
+- **Catch**: `unpaid` loops, so the glue that reaches it never passes `paid_drops`, and since this fix no policy line can excuse glue:
+  the `dropped` lines, their file and their grammar are gone. Fixture `ct_rel_flat::flat_owners`. The refusals still standing
+  in quic keep carryover sc-budget-drops open.
 - **Evidence**: `crates/h3/tests/section_free.rs` (a section gives back every byte, whole, refused or cut short) and shell respond_g's
   `requests_give_their_memory_back` (what `Server::turn` allocates less what it frees does not grow with requests). Both failed
   before; the second fails until quic's part is done.

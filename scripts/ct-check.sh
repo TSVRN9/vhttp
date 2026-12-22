@@ -296,12 +296,12 @@ echo "ct-check: costrel fixtures $n/$n, rel CT fixture $(wc -l < "$fx/expected-r
 # exactly expected-flat.txt's: the `flat_*` fns, and no `paid_*` one.
 dump relflat ct_rel_flat --manifest-path "$rx/Cargo.toml" -p ct_rel_flat
 u=$CT_OUT/relflat/flat
-if hang $t "$front_bin" costrel "$CT_OUT/relflat/mir-ct_rel_flat.json" "$u.txt" "$rx/manifest-flat.txt" 2> "$u.log"; then
+if hang $t "$front_bin" costrel "$CT_OUT/relflat/mir-ct_rel_flat.json" "$u.txt" "$rx/manifest-flat.txt" "$ct/counted-budget.txt" 2> "$u.log"; then
     fail "costrel: the flat-tick fixtures were accepted"
 fi
 grep -q '^ct-front: steps no tick pays' "$u.log" || fail "costrel: the flat-tick fixtures were refused for another reason: $(cat "$u.log")"
 grep -q '^drops that may free many things' "$u.log" || fail "costrel: the flat-tick fixtures' drops were accepted: $(cat "$u.log")"
-grep '^ct_rel_flat::' "$u.log" | LC_ALL=C sort -u > "$u-lines.txt" || true
+grep '^ct_rel_flat::\|^<\?byteq' "$u.log" | LC_ALL=C sort -u > "$u-lines.txt" || true
 diff -u "$fx/expected-flat.txt" "$u-lines.txt" || fail "flat-tick fixtures: the refusals differ from expected-flat.txt: $(cat "$u.log")"
 echo "ct-check: flat-tick fixtures refused $(wc -l < "$fx/expected-flat.txt" | tr -d ' ')"
 # The wrong-marker fixtures (review R2, R3), each a byteq stub in its own workspace: rel-bad's `budget::tick` has
