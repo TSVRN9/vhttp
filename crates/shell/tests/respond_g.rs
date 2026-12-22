@@ -4,11 +4,11 @@
 #[path = "../../quic/tests/common/mod.rs"]
 mod qc;
 use quic::ack::AckFrame;
-use quic::aead::{open_packet, KeyPair};
+use quic::aead::{open_packet, seal_packet, KeyPair};
 use quic::datagram::OutPacket;
 use quic::frame::{parse_frame_body, parse_frame_type, Frame};
 use quic::header::{parse_header, Header, LongType};
-use quic::hp::remove_hp;
+use quic::hp::{apply_hp, remove_hp};
 use quic::payload::PacketKind;
 use quic::pn::decode_pn;
 use quic::protect::protect;
@@ -550,6 +550,16 @@ impl Rig {
     /// Feeds `ds` from `from`, then turns until a turn reads nothing and sends nothing three times running; returns the
     /// server's datagrams.
     fn exchange(&mut self, from: Addr, ds: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+        self.exchange_all(from, ds).into_iter().map(|(d, _)| d).collect()
+    }
+
+    /// `exchange`, only what went to `from` (other connections' retransmissions left out).
+    fn answers(&mut self, from: Addr, ds: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+        let out = self.exchange_all(from.clone(), ds);
+        out.into_iter().filter(|(_, a)| a.b == from.b).map(|(d, _)| d).collect()
+    }
+
+    fn exchange_all(&mut self, from: Addr, ds: Vec<Vec<u8>>) -> Vec<(Vec<u8>, Addr)> {
         self.io.inq.extend(ds.into_iter().map(|d| (d, from.clone())));
         let mut quiet = 0;
         for _ in 0..100_000 {
@@ -559,7 +569,7 @@ impl Rig {
             if self.io.out.len() == n && had == 0 {
                 quiet += 1;
                 if quiet == 3 {
-                    return std::mem::take(&mut self.io.out).into_iter().map(|(d, _)| d).collect();
+                    return std::mem::take(&mut self.io.out);
                 }
             } else {
                 quiet = 0;
@@ -849,6 +859,93 @@ fn initial_1199_ignored() {
     let out = r.exchange(addr(1), vec![qc::A2.to_vec()]);
     assert_eq!(out.len(), 1);
     assert_a2_close(&out[0]);
+}
+
+/// `RETRY_HS`th handshake on: the server asks for a Retry (`quic::api_spec::p10a::retry_hs_at`).
+const RETRY_HS: u64 = 8;
+
+/// Fills the server with `RETRY_HS` handshakes that never go past their first flight.
+fn load(r: &mut Rig) {
+    for i in 0..RETRY_HS {
+        let mut c = Client::with_odcid([0x40 + i as u8; 8]);
+        assert!(!r.exchange(addr(100 + i as u16), c.datagrams(None)).is_empty());
+    }
+}
+
+/// The new SCID and the token of the one Retry packet in `out`, which answers an Initial from SCID `qc::C1`.
+fn retry_of(out: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>) {
+    assert_eq!(out.len(), 1);
+    let d = &out[0];
+    assert_eq!((d[0] & 0xf0, &d[1..5]), (0xf0, &[0, 0, 0, 1][..]));
+    let n = 6 + qc::C1.len();
+    assert_eq!((d[5] as usize, &d[6..n]), (qc::C1.len(), &qc::C1[..]));
+    let m = n + 1 + d[n] as usize;
+    (d[n + 1..m].to_vec(), d[m..d.len() - 16].to_vec())
+}
+
+/// A padded client Initial to `dcid` with `token`, carrying `ch`.
+fn token_initial(dcid: &[u8], token: &[u8], ch: &[u8], pn: u64) -> Vec<u8> {
+    let k = swapped(initial_keys(dcid)).tx;
+    let mut pt = Vec::new();
+    pt.extend_from_slice(&[0x06, 0x00, 0x40 | (ch.len() >> 8) as u8, ch.len() as u8]);
+    pt.extend_from_slice(ch);
+    let mut h = vec![0xc3, 0, 0, 0, 1, dcid.len() as u8];
+    h.extend_from_slice(dcid);
+    h.push(qc::C1.len() as u8);
+    h.extend_from_slice(&qc::C1);
+    h.extend_from_slice(&[0x40 | (token.len() >> 8) as u8, token.len() as u8]);
+    h.extend_from_slice(token);
+    let len = 1200 - h.len() - 2;
+    pt.resize(len - 4 - 16, 0);
+    h.extend_from_slice(&[0x40 | (len >> 8) as u8, len as u8]);
+    let o = h.len();
+    h.extend_from_slice(&(pn as u32).to_be_bytes());
+    let ct = seal_packet(&k, pn, &h, &pt);
+    h.extend_from_slice(&ct);
+    apply_hp(&mut h, 0, o, &k.hp);
+    h
+}
+
+/// Under load an Initial without a token gets a Retry and no connection; the token brings one from the same address
+/// only, and none once it has expired (RFC 9000 §8.1.2, §8.1.3).
+#[test]
+fn retry_under_load() {
+    let mut r = Rig::new();
+    load(&mut r);
+    let from = addr(9);
+    let mut c = Client::new();
+    let ch = c.take_ch();
+    let first = c.ch_dgram(&ch, 0, ch.len());
+    let out = r.answers(from.clone(), vec![first.clone()]);
+    let (scid, token) = retry_of(&out);
+    assert_ne!(scid, qc::S1.to_vec());
+    assert!(out[0].len() <= first.len());
+    // From another address: neither another Retry nor a connection (RFC 9000 §8.1.2).
+    let again = token_initial(&scid, &token, &ch, 1);
+    assert!(r.answers(addr(10), vec![again.clone()]).is_empty());
+    // A token that is not ours counts as none: a Retry.
+    let mut bad = token.clone();
+    bad[0] ^= 1;
+    retry_of(&r.answers(addr(11), vec![token_initial(&scid, &bad, &ch, 1)]));
+    // From its own address, a connection: the server's first flight opens with an Initial packet.
+    let out = r.answers(from, vec![again]);
+    assert_eq!(out[0][0] & 0xf0, 0xc0);
+}
+
+#[test]
+fn expired_retry_token_is_dropped() {
+    let mut r = Rig::new();
+    let from = addr(9);
+    load(&mut r);
+    let mut c = Client::new();
+    let ch = c.take_ch();
+    let first = c.ch_dgram(&ch, 0, ch.len());
+    let (scid, token) = retry_of(&r.answers(from.clone(), vec![first]));
+    r.io.now += 10_000_001;
+    r.exchange(addr(1), vec![]);
+    let d = token_initial(&scid, &token, &ch, 1);
+    let out = r.answers(from, vec![d]);
+    assert!(out.is_empty());
 }
 
 fn unknown_version(len: usize) -> Vec<u8> {

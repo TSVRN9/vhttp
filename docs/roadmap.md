@@ -141,6 +141,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-ubguards | ctmir refuses an unguarded read in a bounded root (`MirUnguarded`); all 25 bounded roots pass | merged | 8 | feda5da5 |
 | cl-closes | every datagram sent after a close carries that close, stated on ConnApi and up to QuicServerApi (`close_tx_ok`, `conn_close_kept`); 98 requirements rows lose open:9b | merged | 9b | e02563b8 |
 | cl-evictwire | an evicted path gives its connection ID back (retired, lost and acked like any other) and its slot is reused; aud-s6 and sc-cf-path-evict stay open | merged | 10a | 3213d6b7 |
+| cl-retrywire | `Retry` is sent and its token checked by the shell under load (address under the MAC, a stale token never answered with a second Retry); bind-retry stays open | merged | 10a | 59b80b83 |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.

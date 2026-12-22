@@ -203,3 +203,4 @@ CLS-M4	h3	conn::stream_data	H3Conn::on_stop_sending_b	-	postcondition not satisf
 CLS-M5	quic	h3s_pump	H3ServerG::apply_one	-	postcondition not satisfied.*CloseConnection \{ code \} ==> closed_with	aud-F7: h3's CloseConnection closes QUIC with H3_INTERNAL_ERROR, not h3's code (RFC 9114 §8)
 CLS-M6	quic	conn::rx	Connection::on_counted_open_b	-	postcondition not satisfied.*datagram_refused	aud-F7: a pipeline error closes with 0x1, not the error's code (RFC 9000 §11.1)
 CLS-M7	quic	conn::rx_frames	Connection::on_stream_frame_b	-	postcondition not satisfied.*r matches Err\(c\) ==> final\(self\)\.phase_spec\(\) is Closing	aud-F7: a STREAM frame's error closes with 0x1, not its code (RFC 9000 §11.1)
+RTW-M1	shell	units_g::dgram	gate	respond_g:retry_under_load	postcondition not satisfied.*initial_adm	cl-retrywire (RFC 9000 8.1.2): the no-connection path makes a connection for every Initial without asking AdmissionApi::decide, so load brings no Retry
