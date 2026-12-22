@@ -1060,7 +1060,10 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: O
     let (t, _) = gcm_tag_exec(&rk, Ghost(key@), nonce, aad, c);
     assert(t@ == gcm_tag(key@, nonce@, aad@, ct@.subrange(0, ct.len() - 16)));
     // SP 800-38D §7.2 step 8: compare T with T'.
-    if tag_ne(&t, ct, n).0 {
+    let (ne, _) = tag_ne(&t, ct, n);
+    // the declassified bit is a function of the return: `is None`
+    assert(ne == (spec_gcm_open(key@, nonce@, aad@, ct@) is None));
+    if ne {
         wipe176(&mut rk);
         assert(rk@ == zeroed(176));
         return None;

@@ -1,5 +1,5 @@
 # <run> <pass line>: the per-vector `pass <path> steps=<n>` (or `panic`) lines of each selftest run, pinned exactly.
-# scripts/ct-lib.sh steps_diff diffs a run report against its lines here; re-pin (reason in the commit) only after reviewing
+# `ct-front claim` (ctmir::claim, `steps_pinned`) compares each run's report with its lines here; re-pin (reason in the commit) only after reviewing
 # a change. See step-budget.txt.
 crypto pass crypto::aes::aes128_encrypt_block steps=545884
 crypto pass crypto::sha256::sha256 steps=9626
@@ -17,9 +17,9 @@ crypto pass crypto::gcm::gf128_mul_exec steps=2571
 crypto pass crypto::mont::limbs_from_be steps=229
 crypto pass crypto::ecdsa::serialize_ecdsa_der steps=735
 crypto pass crypto::p256::p256_public_key steps=150440600
-crypto pass crypto::p256::p256_ecdh steps=150444537
+crypto pass crypto::p256::p256_ecdh steps=150444871
 crypto pass crypto::p256::p256_public_key steps=572
-crypto pass crypto::ecdsa::p256_ecdsa_sign steps=151076998
+crypto pass crypto::ecdsa::p256_ecdsa_sign steps=151077332
 crypto pass crypto::hkdf::hkdf_extract steps=39759
 crypto pass crypto::hkdf::hkdf_expand steps=81422
 crypto pass crypto::gcm::aes128_gcm_open steps=1448558
@@ -29,7 +29,7 @@ crypto pass crypto::rsa::modulus_bits steps=296
 crypto pass crypto::rsa::rsa_pss_sign_inner steps=380182731
 wire pass wire::varint::exec_len steps=9
 wire pass wire::varint::exec_min_len steps=5
-wire pass wire::varint::parse_varint steps=51
+wire pass wire::varint::parse_varint steps=52
 h3 pass h3::frame::parse_exact_varint steps=45
 h3 pass h3::frame::parse_exact_varint steps=46
 h3 pass h3::frame::settings_ok steps=34

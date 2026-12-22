@@ -159,28 +159,28 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
     hide(rfc6979_k);
     hide(ecdsa_r);
     hide(ecdsa_s);
-    // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
-    if !crate::ct::declassify(scalar_in_range(d)) {
-        return (None, Ghost(0));
-    }
+    // An invalid key runs as the scalar x = 1 and is revealed only where the return shows it: at a found signature.
+    let ok = scalar_in_range(d);
+    let mut x = scalar_or_one(ok, d);
     let (h1, Ghost(wh)) = sha256_work(msg);
-    let ((mut kk, mut vv), Ghost(w0)) = rfc6979_init_exec(d, &h1);
+    let ((mut kk, mut vv), Ghost(w0)) = rfc6979_init_exec(&x, &h1);
     let mut i: u32 = 0;
     let ghost mut work: nat = wh + w0;
     proof {
-        assert(d@.subrange(0, 32) =~= d@);
+        assert(x@.subrange(0, 32) =~= x@);
         assert(h1@.subrange(0, 32) =~= h1@);
     }
     while i < ECDSA_SIGN_MAX_ATTEMPTS
         invariant
             i <= ECDSA_SIGN_MAX_ATTEMPTS,
-            d@.len() == 32,
-            scalar_valid(d@),
-            d@.subrange(0, 32) == d@,
+            scalar_valid(x@),
+            ok == scalar_valid(d@),
+            ok ==> x@ == d@,
+            x@.subrange(0, 32) == x@,
             h1@.subrange(0, 32) == h1@,
             h1@ == spec_sha256(msg@),
-            (kk@, vv@) == rfc6979_state(d@, h1@, i as nat),
-            forall|j: nat| j < i ==> !#[trigger] suitable(d@, h1@, j),
+            (kk@, vv@) == rfc6979_state(x@, h1@, i as nat),
+            forall|j: nat| j < i ==> !#[trigger] suitable(x@, h1@, j),
             work <= c_sha256(msg@.len()) + c_ecdsa_init() + i as nat * c_ecdsa_attempt(),
         decreases ECDSA_SIGN_MAX_ATTEMPTS - i,
     {
@@ -188,13 +188,13 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
         proof {
             lemma_cost_step(i as nat, c_ecdsa_attempt());
             work = work + 1 + w1;
-            lemma_rfc6979_step(d@, h1@, i as nat);
+            lemma_rfc6979_step(x@, h1@, i as nat);
             assert(t@.subrange(0, 32) =~= t@);
         }
         // ct: declassify k in [1, n - 1] (the RFC 6979 §3.2 step h.3 retry, probability ~2^-32)
         if crate::ct::declassify(scalar_in_range(&t)) {
             let (r, Ghost(w2)) = ecdsa_r_exec(&t);
-            let mut dl = limbs_from_be(d, 0);
+            let mut dl = limbs_from_be(&x, 0);
             let mut tl = limbs_from_be(&t, 0);
             let (s, Ghost(w3)) = ecdsa_s_exec(&dl, &reduce_n(&h1, 0), &tl, &r);
             wipe_u64x4(&mut dl);
@@ -208,8 +208,12 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
                 && crate::ct::declassify(is_zero4(&s)) == 0
             {
                 proof {
-                    lemma_least_suitable_choose(d@, h1@, i as nat);
+                    lemma_least_suitable_choose(x@, h1@, i as nat);
                 }
+                // the declassified bit is a function of the return: `is Some`
+                assert(ok == (spec_ecdsa_p256_sha256_sign(d@, msg@) is Some));
+                // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
+                let valid = crate::ct::declassify(ok);
                 let (sig, Ghost(w4)) = cat64(&limbs_to_be(&r), &limbs_to_be(&s));
                 assert(sig.deep_view() =~= sig@);
                 proof {
@@ -218,13 +222,17 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
                             i < ECDSA_SIGN_MAX_ATTEMPTS,
                     ;
                 }
-                // the nonce and the DRBG states around it are forgotten (tr-43)
+                // the key's copy, the nonce and the DRBG states around it are forgotten (tr-43)
+                wipe32(&mut x);
                 wipe32(&mut t);
                 wipe32(&mut k2);
                 wipe32(&mut v2);
                 wipe32(&mut kk);
                 wipe32(&mut vv);
-                assert(t@ == zeroed(32) && k2@ == zeroed(32) && v2@ == zeroed(32) && kk@ == zeroed(32) && vv@ == zeroed(32));
+                assert(x@ == zeroed(32) && t@ == zeroed(32) && k2@ == zeroed(32) && v2@ == zeroed(32) && kk@ == zeroed(32) && vv@ == zeroed(32));
+                if !valid {
+                    return (None, Ghost(work + w4));
+                }
                 return (Some(sig), Ghost(work + w4));
             }
         }
@@ -236,9 +244,10 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
         wipe32(&mut v2);
         assert(t@ == zeroed(32) && k2@ == zeroed(32) && v2@ == zeroed(32));
     }
+    wipe32(&mut x);
     wipe32(&mut kk);
     wipe32(&mut vv);
-    assert(kk@ == zeroed(32) && vv@ == zeroed(32));
+    assert(x@ == zeroed(32) && kk@ == zeroed(32) && vv@ == zeroed(32));
     (None, Ghost(work))
 }
 

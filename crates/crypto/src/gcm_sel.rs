@@ -473,6 +473,8 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
     proof {
         lemma_open_work_tag(w@.len() as int, lo as int, n as int, wr, w0, w1, w2, w3, ws, wn);
     }
+    // the declassified bit is a function of the return: `is None`
+    assert(ne == (spec_gcm_open(key@, nonce@, w@.take(s as int), ct) is None));
     if ne {
         wipe176(&mut rk);
         assert(rk@ == zeroed(176));
