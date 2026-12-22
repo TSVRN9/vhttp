@@ -121,7 +121,7 @@ pub fn mid_x(pc: u64, depth: u64, offs: &Vec<u64>, stk: u64) -> (r: Option<(Aren
     let ghost a2 = a;
     let stk = cells_x(&mut a, offs);
     g.set(4, sp);
-    let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc, log: Vec::new(), x: Vec::new() };
+    let m = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk, pc, log: Vec::new(), x: Vec::new(), hs: Vec::new() };
     proof {
         lemma_ext_trans(a0, a1, a2);
         lemma_ext_trans(a0, a2, a);
