@@ -348,6 +348,25 @@ pub proof fn lemma_issues_body(old: SpecQuicServer, id: u64, data: Seq<u8>, fin:
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
+/// The CIDs issued since `accept`, its own first one included, are the draws'.
+proof fn lemma_issued_drawn(c0: SpecConn, cn: SpecConn, ks: Seq<Seq<u8>>, rc: Seq<u8>)
+    requires
+        conn_issued_by(c0, cn, ks),
+        c0.cids.issued_g == seq![rc.subrange(0, 8)],
+        ks.len() > 0,
+        ks[0] == rc.subrange(0, 8),
+    ensures
+        forall|a: int| 0 <= a < cn.cids.issued_g.len() ==> ks.contains(#[trigger] cn.cids.issued_g[a]),
+{
+    let g = cn.cids.issued_g;
+    assert(g[0] == c0.cids.issued_g[0]);
+    assert forall|a: int| 0 <= a < g.len() implies ks.contains(#[trigger] g[a]) by {
+        if a == 0 {
+            assert(ks[0] == g[0]);
+        }
+    }
+}
+
 /// `accept`'s connection: the client's original DCID's `Add` unpolled, the issued CIDs distinct and the draws' only.
 #[verifier::spinoff_prover]
 pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams,
@@ -367,6 +386,7 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         qs_routed(new) == Set::<Seq<u8>>::empty() && qs_clean(new),
         new.h3s.conn.hs.hs_dl == hs_deadline(now),
 {
+    hide(crate::api_spec::qs_kp::qs_kp_glue);
     reveal(accepted_ok);
     let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] crate::api_spec::qs_kp::accept_mid_kp(d, path, now, r, tp, new, ev, k, c, s1, s2);
@@ -383,15 +403,9 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
     let cn = new.h3s.conn;
     lemma_unfold_v_updates_spec(cn);
     lemma_unfold_v_hs_dl_spec(c0);
-    let g = cn.cids.issued_g;
     assert(conn_issued_by(c0, cn, ks));
-    assert(g[0] == r.conn.subrange(0, 8));
     assert(ks[0] == rand_cids(r.conn)[0]);
-    assert forall|a: int| 0 <= a < g.len() implies ks.contains(#[trigger] g[a]) by {
-        if a == 0 {
-            assert(ks[0] == g[0]);
-        }
-    }
+    lemma_issued_drawn(c0, cn, ks, r.conn);
 }
 
 /// A log whose `Add`s are `od` then distinct CIDs of `ks`: N9's clause for `ks.push(od)`, and `od`'s `Add` in it.
