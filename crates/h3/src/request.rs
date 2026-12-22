@@ -326,9 +326,17 @@ pub open spec fn rfc_too_large(ph: Phase) -> ReqError {
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.2
 //# Malformed requests or responses that are
 //# detected MUST be treated as a stream error of type H3_MESSAGE_ERROR.
+//= https://www.rfc-editor.org/rfc/rfc9204#section-7.4
+//# If an implementation encounters a value larger than it is able to decode, this MUST be treated as a stream error
+//# of type QPACK_DECOMPRESSION_FAILED if on a request stream or a connection error of the appropriate type if on
+//# the encoder or decoder stream.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-8
+//# An endpoint MAY choose to treat a stream error as a connection error
+//# under certain circumstances, closing the entire connection in
+//# response to a condition on a single stream.
 /// A complete HEADERS payload in phase `ph`: the header section, then the trailer section.
-/// QPACK errors are connection errors (Phase 2a ruling); a decoded size over the budget is
-/// `rfc_too_large`.
+/// QPACK errors, the value too large of RFC 9204 §7.4 among them, are connection errors (Phase 2a ruling, as RFC 9114 §8
+/// permits); a decoded size over the budget is `rfc_too_large`.
 pub open spec fn rfc_headers(ph: Phase, p: Seq<u8>) -> Result<(SpecReqEvent, Phase), ReqError> {
     match rfc_decode_field_section_bounded(p, MAX_FIELD_SECTION_SIZE) {
         Err(BoundedError::Qpack(c)) => Err(ReqError::Connection(c)),

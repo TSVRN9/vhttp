@@ -604,10 +604,6 @@ pub open spec fn is_pseudo(n: Seq<u8>) -> bool {
     n.len() > 0 && n[0] == 58
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9114#section-4.3
-//# Endpoints MUST NOT
-//# generate pseudo-header fields other than those defined in this
-//# document.
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.3.1
 //# The following pseudo-header fields are defined for requests:
 /// The request pseudo-headers this server accepts.

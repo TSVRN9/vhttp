@@ -33,6 +33,14 @@ use crate::api::h3_body_too_long;
 
 verus! {
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-3.2
+//# After the QUIC connection is
+//# established, a SETTINGS frame MUST be sent by each endpoint as the
+//# initial frame of their respective HTTP control stream.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
+//# Each side MUST initiate a single control stream at the beginning of
+//# the connection and send its SETTINGS frame as the first frame on this
+//# stream.
 /// `H3Conn::start`'s postcondition over the view (text unchanged but for the arguments' views), less `wf` and the cost,
 /// which `H3Api` states apart. `frame` (stream-level) and `step` are its frame.
 pub open spec fn h3_step_start(old: SpecH3, new: SpecH3, o0: Seq<Output>, o1: Seq<Output>) -> bool {

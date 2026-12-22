@@ -85,6 +85,10 @@ pub open spec fn h3_written(o: Seq<SpecOutput>, y: u64) -> bool {
 
 //= https://www.rfc-editor.org/rfc/rfc9204#section-4.2
 //# Each endpoint MUST initiate, at most, one encoder stream and, at most, one decoder stream.
+//= https://www.rfc-editor.org/rfc/rfc9204#section-3.2.3
+//# When the maximum table capacity is zero, the encoder MUST NOT insert
+//# entries into the dynamic table and MUST NOT send any encoder
+//# instructions on the encoder stream.
 /// Every StreamWrite of `o` is on stream `id` (ruling H34F-R16: a peer-event call writes only the stream it was fed,
 /// `start` only our control stream).
 pub open spec fn h3_writes_only(o: Seq<SpecOutput>, id: u64) -> bool {
@@ -167,10 +171,6 @@ pub open spec fn h3_resp_too_long(r: SpecResponse) -> bool {
 //# A server
 //# sends zero or more interim HTTP responses on the same stream as the
 //# request, followed by a single final HTTP response, as detailed below.
-//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.2
-//# Intermediaries that process HTTP requests or responses (i.e., any
-//# intermediary not acting as a tunnel) MUST NOT forward a malformed
-//# request or response.
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.2.2
 //# An implementation that
 //# has received this parameter SHOULD NOT send an HTTP message header

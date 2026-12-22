@@ -680,10 +680,6 @@ pub fn copy_bytes(s: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
     (v.into_vec(), Ghost(c + s@.len() + 1))
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9204#section-7.4
-//# If an implementation encounters a value larger than it is able to
-//# decode, this MUST be treated as a stream error of type
-//# QPACK_DECOMPRESSION_FAILED if on a request stream
 /// Locates the string literal at the front of `b` without copying a raw (H=0) string:
 /// `(Huffman output, s, e)`, consuming `e` bytes. Only a Huffman string is allocated, and its
 /// output is bounded by the input.
@@ -1200,10 +1196,6 @@ pub open spec fn line_bounded_ok(b: Seq<u8>, left: u64, r: Result<(FieldLine, us
 //# When the decoder encounters an invalid static table index in a field
 //# line representation, it MUST treat this as a connection error of type
 //# QPACK_DECOMPRESSION_FAILED.
-//= https://www.rfc-editor.org/rfc/rfc9204#section-7.4
-//# If an implementation encounters a value larger than it is able to
-//# decode, this MUST be treated as a stream error of type
-//# QPACK_DECOMPRESSION_FAILED if on a request stream
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.2.2
 //# An HTTP/3 implementation MAY impose a limit on the maximum size of
 //# the message header it will accept on an individual HTTP message.
