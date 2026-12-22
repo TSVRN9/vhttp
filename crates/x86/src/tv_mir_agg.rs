@@ -38,7 +38,19 @@ pub open spec fn elem_is(ns: Seq<Node>, v: SV, t: usize, r: SV) -> bool {
     sv_in(ns, r) && forall|q: Rho| el(#[trigger] sval(ns, q, v), val(ns, q, t) as int, sval(ns, q, r))
 }
 
-fn as_const(a: &Arena, t: usize) -> (r: Option<u64>)
+proof fn lemma_elem_ext(a: Arena, b: Arena, v: SV, t: usize, r: SV)
+    requires ext(a, b), elem_is(a.ns@, v, t, r), sv_in(a.ns@, v), t < a.ns@.len(),
+    ensures elem_is(b.ns@, v, t, r),
+{
+    lemma_sval_ext(a, b, rho0(), r);
+    assert forall|q: Rho| true implies el(#[trigger] sval(b.ns@, q, v), val(b.ns@, q, t) as int, sval(b.ns@, q, r)) by {
+        lemma_sval_ext(a, b, q, v);
+        lemma_sval_ext(a, b, q, r);
+        lemma_ext_val(a, b, q, t);
+    }
+}
+
+pub fn as_const(a: &Arena, t: usize) -> (r: Option<u64>)
     requires a.wf(), a.has(t),
     ensures r matches Some(c) ==> forall|q: Rho| #[trigger] val(a.ns@, q, t) == c,
 {
@@ -207,7 +219,7 @@ fn zeros_sv(n: u64) -> (r: SV)
 }
 
 /// The array of the ints `ts`.
-fn arr_of(a: &mut Arena, ts: &Vec<usize>) -> (r: SV)
+pub fn arr_of(a: &mut Arena, ts: &Vec<usize>) -> (r: SV)
     requires old(a).wf(), forall|i: int| 0 <= i < ts@.len() ==> old(a).has(#[trigger] ts@[i]),
     ensures
         final(a).wf(), ext(*old(a), *final(a)), sv_in(final(a).ns@, r),

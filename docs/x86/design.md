@@ -210,7 +210,7 @@ a type it cannot place is refused. The Rust ABI is not stable, and it need not b
   conclusion, `exit_rel`. A row under a wrong mode is a true statement about calls that do not happen, and the code will
   normally not meet it, since it reads its arguments elsewhere.
 - **A caller cannot use such a row.** `tv` must prove `entry_rel` of the callee from the caller's machine state at each
-  CALL, by the same `pass_mode`. This is an obligation of `cert_ok`, which is not written yet. LLVM changes the convention
+  CALL, by the same `pass_mode`. `tv_callee::enter_row` checks it, register by register. LLVM changes the convention
   of some internal functions (it drops dead arguments, passes `&u64` by value); their rows then fail.
 - **No caller is checked for a root.** Exported roots called from C (`main`) follow the psABI itself.
 

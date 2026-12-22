@@ -795,6 +795,9 @@ pub fn rules(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     if r.is_some() { return r; }
     let r = crate::tv_rule_lin::r_lin(a, op, x, y);
     if r.is_some() { return r; }
+    // before `r_or`, which would take the bytes of one load for a sum
+    let r = r_bytes(a, op, x, y);
+    if r.is_some() { return r; }
     let r = crate::tv_rule_or::r_or(a, op, x, y);
     if r.is_some() { return r; }
     let r = crate::tv_rule_or::r_dist(a, op, x, y);
@@ -820,8 +823,6 @@ pub fn rules(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
     let r = r_bound(a, op, x, y);
     if r.is_some() { return r; }
     let r = r_le(a, op, x, y);
-    if r.is_some() { return r; }
-    let r = r_bytes(a, op, x, y);
     if r.is_some() { return r; }
     let r = crate::tv_rule_carry::r_carry(a, op, x, y);
     if r.is_some() { return r; }

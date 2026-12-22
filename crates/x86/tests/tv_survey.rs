@@ -26,6 +26,9 @@ use x86::tv_step::{sym_step, Go};
 use x86::tv_sym::{Rg, MS, SFl, SV};
 use x86::tv_term::{intern, Arena, Fact, Node, Op};
 
+/// A ghost argument, of which nothing is left in a plain build.
+fn proof_off<T>() -> vstd::prelude::Ghost<T> { vstd::prelude::Ghost::assume_new() }
+
 fn arena() -> Arena { Arena { ns: (0..20).map(Node::Var).collect() } }
 
 fn ms(pc: u64) -> MS {
@@ -76,6 +79,8 @@ fn all() {
         }
         let mut rs = Rows { rows: BTreeMap::new(), outs: outs0.clone(), stk: stk0.clone() };
         for w in &work { rs.rows.entry(w.3).or_insert((vec![], w.4)).0.push(w.0); }
+        // TV_ONLY: the addresses to look at, separated by commas; the others still give heads
+        if let Ok(x) = std::env::var("TV_ONLY") { let x: Vec<u64> = x.split(',').filter_map(|x| u64::from_str_radix(x, 16).ok()).collect(); work.retain(|w| x.contains(&w.3)); }
         let next = std::sync::atomic::AtomicUsize::new(0);
         let got = std::sync::Mutex::new(vec![]);
         std::thread::scope(|s| for _ in 0..3 {
@@ -283,7 +288,7 @@ thread_local! { static STEPS: std::cell::Cell<u32> = const { std::cell::Cell::ne
 fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut Vec<String>) {
     // a budget for the row, as paths can be many
     if why.len() >= 200 || STEPS.get() == 0 { return; }
-    let loud = std::env::var("TV_TRACE").ok().and_then(|n| u64::from_str_radix(&n, 16).ok()) == Some(cx.sym);
+    let loud = std::env::var("TV_ONLY").is_ok();
     let (code, at, gs): (&[u8], u64, &Vec<Rg>) = (&cx.code, cx.sym, &cx.gs);
     let with = |t: usize, v: u64| fs.iter().map(|x| Fact { t: x.t, v: x.v }).chain([Fact { t, v }]).collect::<Vec<_>>();
     let say = |a: &Arena, m: &MS, w: String| if loud { println!("  TRACE {:x} {w}; facts {}; regs {}", m.pc, fs.iter().map(|f| format!("{}={:x}", show(a, f.t, 5), f.v)).collect::<Vec<_>>().join(" "),
@@ -292,7 +297,23 @@ fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut V
         if let ML::Call(c) = l0 {
             if let Some(k) = x86::tv_call::callee(cx, c, m.pc) {
                 let s = x86::tv_callee::enter_row(cx, &cx.sigs[k], a, fs, &m, &c.cf);
-                why.push(if s.is_none() { "call: the callee's entry" } else { "after a call" }.into());
+                // past the call as `mx_call` goes, then every end of the MIR run's rest
+                if let Some(s) = s {
+                    say(a, &m, format!("same: enters {:#x}", m.pc));
+                    let v = x86::tv_call::fresh_var(a).unwrap();
+                    let sg = &cx.sigs[k];
+                    let after = x86::tv_wrote::put_all(a, &cx.gs, cx.stk, proof_off(), &m, &sg.gs, &s.ps, v + 16, proof_off())
+                        .and_then(|mw| x86::tv_res::area_x(&sg.rk, &sg.gs, &s.ps, v + 16, &mw.g, proof_off()).map(|p| (mw, p)));
+                    let Some((mw, (ar, r0))) = after else { why.push("call: what the callee wrote".into()); return say(a, &m, "what the callee wrote".into()) };
+                    let m2 = x86::tv_call::state_x(a, cx.stk, &mw, &s, v, r0);
+                    let Some(cg) = x86::tv_res::result(a, &sg.rk, m2.g[0], m2.g[2], ar) else { why.push("call: the result".into()); return say(a, &m, "the result".into()) };
+                    let mut fs2: Vec<Fact> = with(0, 0);
+                    fs2.pop();
+                    let Some(t) = x86::tv_mt::resume(cx.x, cx.bi, cx.b, cx.stops, &c.ks, a, &mut fs2, cg, 400) else { why.push("MIR side after a call".into()); return say(a, &m2, "the MIR run after the call".into()) };
+                    leaves(a, &t, &mut fs2, &mut |a, fs, g| if why.len() < 200 { trace(a, fs, cx, x86::tv_mx::ms_clone(&m2, m2.pc), g, why) });
+                    return;
+                }
+                why.push("call: the callee's entry".into());
                 return say(a, &m, format!("call: {}, {} args {}", s.is_some(), cx.sigs[k].stk, c.cf.locals.iter().map(|v| if let SV::Int(t) = v { show(a, *t, 6) } else { "?".into() }).collect::<Vec<_>>().join(" ")));
             }
         }
