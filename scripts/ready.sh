@@ -1,12 +1,13 @@
 #!/bin/bash --posix
 set -eu
 set -o pipefail
-# ready.sh [BASE]: what a session runs before a `Ready: <sha>` line: a few minutes, on the crates that HEAD's commits since BASE
+# ready.sh [-w] [BASE]: what a session runs before a `Ready: <sha>` line: a few minutes, on the crates that HEAD's commits since BASE
 # (default origin/phase-cl-stage) touch and the crates that depend on them. NOT a gate of record: it can miss what the
 # batch gate and scripts/verify.sh find, and no claim rests on it. Side by side, each with its time:
-#   verus-CRATE   the whole crate once, under Z3 seed 0, its texts that already passed answered from tools/incr's cache, judged by
-#                 rlseeds.py (every fn proved, within its ceiling or 8,000,000); then seeds 1..4 for the Z3 texts that
-#                 hold a fn of 4,000,000 or more (tools/incr/dear.py)
+#   verus-CRATE   the modules whose queries the change can alter, guessed from names (tools/incr/affected.py; the whole crate if
+#                 that is most of it, or with -w), under Z3 seed 0, what already passed answered from tools/incr's cache: every
+#                 fn proved, within its ceiling or 8,000,000. Then seeds 1..4 for the Z3 texts that hold a fn of 4,000,000 or
+#                 more (tools/incr/dear.py)
 #   tests, build  the tests of those crates, and their plain build (a crate can verify and still not compile without ghost code)
 #   the cheap gates
 # Not here: five seeds of every fn, ct-check, ct-binary, interop, gate-demos (scripts/prepush.sh runs five seeds; the batch, all).
@@ -17,7 +18,9 @@ root=$PWD
 PATH=$HOME/.local/bin:$PATH
 t0=$(date +%s)
 fail() { echo "ready: $*" >&2; exit 1; }
-[ $# -le 1 ] || fail "usage: ready.sh [BASE]"
+whole=
+[ "${1-}" != -w ] || { whole=-w; shift; }
+[ $# -le 1 ] || fail "usage: ready.sh [-w] [BASE]"
 base=${1:-origin/phase-cl-stage}
 scripts/cloud-setup.sh
 case $base in origin/*) git fetch -q origin "${base#origin/}" ;; esac
@@ -35,7 +38,10 @@ git diff --name-only --no-renames -z "$mb" HEAD > "$d/paths"
 cargo metadata --no-deps --locked --format-version 1 > "$d/meta.json"
 crates=$(python3 -I tools/quick.py scope "$d/meta.json" "$d/paths" | sed -n 1p)
 tdir=$(python3 -I -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])' < "$d/meta.json")
-echo "ready: $(git rev-parse --short HEAD) since $(git rev-parse --short "$mb"): crates [$crates]"
+echo "ready: $(git rev-parse --short HEAD) since $(git rev-parse --short "$mb"): tests of [$crates]; Verus on:"
+# shellcheck disable=SC2086 # $whole is an option or empty
+python3 -I tools/incr/affected.py $whole "$root" "$mb" > "$d/plan"
+cut -c1-150 "$d/plan" | sed 's/^/ready:   /'
 [ "$behind" -eq 0 ] || echo "ready: $behind commits behind $base: merge it before you offer this"
 
 # run NAME CMD..: CMD with its output in a file; its time and result on one line, the end of the output if it failed
@@ -58,9 +64,10 @@ key() {
         *) # the crate, the workspace crates it builds on, and what builds and judges the run
             deps=$(cargo tree --locked -q -p "${1#verus-}" -e normal,build --all-features --prefix none -f '{p}' |
                 sed -n 's|.*/\(crates/[a-z0-9_-]*\)).*|\1|p' | sort -u)
+            sed -n "s/^${1#verus-} //p" "$d/plan"
             # shellcheck disable=SC2086 # $deps is a word list
             git ls-tree HEAD -- $deps Cargo.toml Cargo.lock rust-toolchain.toml .cargo scripts/ready.sh \
-                scripts/verus-features.sh tools/verus-features.txt tools/verus-pin.txt tools/rlseeds.py tools/rlreplay.py tools/incr \
+                scripts/verus-features.sh tools/verus-features.txt tools/verus-pin.txt tools/rlreplay.py tools/incr \
                 tools/rlimit-ceilings.txt ;;
     esac; } | sha256sum | cut -c1-32
 }
@@ -96,9 +103,10 @@ EOF
 pkgs=
 for c in $crates; do pkgs="$pkgs -p $c"; done
 v() {
-    for c in $crates; do
-        [ "$c" = os ] || once "verus-$c" tools/incr/incr.sh tools/incr/ready-verus.sh "$c" "$tdir/verus-partial" "$d/paths"
-    done
+    while read -r c m; do
+        # shellcheck disable=SC2086 # $m is a word list
+        once "verus-$c" tools/incr/incr.sh tools/incr/ready-verus.sh "$tdir/verus-partial" "$d/paths" "$c" $m < /dev/null
+    done < "$d/plan"
 }
 t() {
     renice -n 5 "$BASHPID" > /dev/null
