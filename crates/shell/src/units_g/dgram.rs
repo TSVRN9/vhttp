@@ -171,6 +171,143 @@ proof fn lemma_open_pre<'a, S: QsNeeds<'a>>(
     lemma_pre_new::<S>(v0, cc, q, rand_ranges(rand_of(p)).push(od0));
 }
 
+/// What `open_conn` leaves to `open_new`: `z` is `a` without free slot `cc`, and connection `q` took client Initial `d`.
+#[verifier::opaque]
+spec fn open_pre<'a, S: QsNeeds<'a>, R: RouteApi>(
+    a: UnitsG<'a, S, R>,
+    z: UnitsG<'a, S, R>,
+    cc: ConnId,
+    q: SpecQuicServer,
+    d: Seq<u8>,
+    from: Addr,
+    now: u64,
+    p: Seq<u8>,
+    tp: TransportParams,
+    ev: Seq<AppEvent>,
+) -> bool {
+    &&& a.inv()
+    &&& z == (UnitsG { free: z.free, ..a })
+    &&& a.hs < RETRY_THRESHOLD
+    &&& cc < MAX_CONNS
+    &&& !a.v@.slots.contains_key(cc)
+    &&& z.free.wf()
+    &&& z.free.cap() == MAX_CONNS
+    &&& z.free.items().len() + 1 + a.v@.slots.dom().len() == MAX_CONNS
+    &&& forall|x: ConnId| x < MAX_CONNS ==> (#[trigger] z.free.items().contains(x as u32) <==> !(a.v@.slots.contains_key(x) || x == cc))
+    &&& accepted_ok(d, 0, now, rand_of(p), tp, Some(q), ev)
+    &&& p.len() == RAND_POOL
+    &&& fresh_pool(p, a.v@.route, initial_od(d))
+    &&& route_spec(a.v@.route, d) == quic::route::SpecRoute::NewInitial
+    &&& initial_od(d) is Some
+    &&& initial_adm(a.v@, d, from, now) is New
+    &&& tp_for(tp, a.tp, token_od(a.v@, d, from, now))
+}
+
+/// `v0` with the new connection `q` in slot `cc`, and its datagram in the history.
+#[verifier::opaque]
+spec fn opened_base(v0: SpecServer, cc: ConnId, q: SpecQuicServer, mem: nat, d: Seq<u8>, from: Addr, now: u64) -> SpecServer {
+    SpecServer {
+        slots: v0.slots.insert(cc, SpecSlot { q, mem, addrs: Map::empty().insert(0, from), started: now }),
+        hist: v0.hist.push(Ev::Recv { now, from, bytes: d }),
+        size: v0.size + 1,
+        ..v0
+    }
+}
+
+/// A slot for new connection `q`: its path 0 is the client's address.
+fn new_slot<'a, S: QsNeeds<'a>>(q: S, from: Addr) -> (g: SlotG<S>)
+    ensures
+        g.q == q,
+        !g.hshake,
+        addrs_ok(g.addrs, Map::empty().insert(0, from)),
+{
+    let mut addrs: [Option<Addr>; MAX_PATHS] = [None; MAX_PATHS];
+    addrs[0] = Some(from);
+    SlotG { q, addrs, hshake: false }
+}
+
+/// `open_new`'s state before `finish`: `z` is `a` without its free slot `cc`, and `base0` is `a`'s view with the new slot.
+#[verifier::spinoff_prover]
+proof fn lemma_open_holed<'a, S: QsNeeds<'a>, R: RouteApi>(
+    a: UnitsG<'a, S, R>,
+    z: UnitsG<'a, S, R>,
+    cc: ConnId,
+    g: SlotG<S>,
+    base0: SpecServer,
+    d: Seq<u8>,
+    from: Addr,
+    now: u64,
+    p: Seq<u8>,
+    tp: TransportParams,
+    ev: Seq<AppEvent>,
+)
+    requires
+        open_pre(a, z, cc, g.q.view(), d, from, now, p, tp, ev),
+        g.q.wf(),
+        !g.hshake,
+        addrs_ok(g.addrs, Map::empty().insert(0, from)),
+        base0 == opened_base(a.v@, cc, g.q.view(), g.q.mem_len(), d, from, now),
+    ensures
+        holed(a, z, cc, g, false, base0),
+        base0.slots.dom().len() <= MAX_CONNS,
+        tail_pre::<S>(a.v@.route, cc, g.q.view(), rand_ranges(rand_of(p)).push(initial_od(d)->Some_0)),
+{
+    reveal(opened_base);
+    reveal(open_pre);
+    let v0 = a.v@;
+    S::lemma_paths(g.q.view(), g.q.view(), 0);
+    quictls::api::lemma_hs_dl(g.q.view(), g.q.view());
+    lemma_open_pre::<S>(v0, cc, g.q.view(), d, now, p, tp, ev);
+    assert(base0.hist.take(v0.hist.len() as int) =~= v0.hist);
+    assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
+    assert(!handshakes(v0).contains(cc));
+    assert(z.slots@ =~= a.slots@.update(cc as int, None));
+}
+
+/// `open_new`'s first state `s1`, just after the new connection's first step, is what `dispatch_ok` asks for `d`.
+#[verifier::spinoff_prover]
+proof fn lemma_open_ok<'a, S: QsNeeds<'a>, R: RouteApi>(
+    a: UnitsG<'a, S, R>,
+    z: UnitsG<'a, S, R>,
+    base0: SpecServer,
+    q: SpecQuicServer,
+    mem: nat,
+    d: Seq<u8>,
+    from: Addr,
+    now: u64,
+    p: Seq<u8>,
+    tp: TransportParams,
+    ev: Seq<AppEvent>,
+    cc: ConnId,
+    s1: SpecServer,
+)
+    requires
+        open_pre(a, z, cc, q, d, from, now, p, tp, ev),
+        base0 == opened_base(a.v@, cc, q, mem, d, from, now),
+        base0.slots.dom().len() <= MAX_CONNS,
+        s1.slots[cc].q == q,
+        s1.route == base0.route,
+        s1.slots.dom() == base0.slots.dom(),
+        s1.slots[cc].addrs == base0.slots[cc].addrs,
+        s1.slots[cc].started == base0.slots[cc].started,
+        s1.hist == base0.hist,
+        units_frame(a.v@, s1, Some(cc)),
+    ensures
+        dispatch_ok(a.v@, d, from, now, rand_of(p), s1),
+        admitted_ok(a.v@, s1),
+{
+    reveal(opened_base);
+    reveal(open_pre);
+    let v0 = a.v@;
+    assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
+    assert(base0.slots.dom().contains(cc));
+    assert(accepted(v0, d, from, now, rand_of(p), s1));
+    assert forall|c: ConnId| #[trigger] s1.slots.contains_key(c) && !v0.slots.contains_key(c) implies handshakes(v0).len()
+        < RETRY_THRESHOLD by {
+        assert(base0.slots.dom().contains(c));
+    }
+}
+
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// `Units::on_datagram`.
     pub fn datagram<I: Io>(
@@ -651,25 +788,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
         requires
-            a.inv(),
-            *old(self) == (UnitsG { free: old(self).free, ..a }),
+            open_pre(a, *old(self), c as u64, q.view(), d@, from, now, rnd, tpg, ev@),
             c < MAX_CONNS,
-            !a.v@.slots.contains_key(c as u64),
-            old(self).free.wf(),
-            old(self).free.cap() == MAX_CONNS,
-            old(self).free.items().len() + 1 + a.v@.slots.dom().len() == MAX_CONNS,
-            forall|x: ConnId| x < MAX_CONNS ==> (#[trigger] old(self).free.items().contains(x as u32) <==> !(a.v@.slots.contains_key(x) || x == c)),
             q.wf(),
-            q.view().tls.cfg == a.cfg@,
             ev.wf(),
             ev.cap() <= qs_ev_cap(),
-            accepted_ok(d@, 0, now, rand_of(rnd), tpg, Some(q.view()), ev@),
-            rnd.len() == RAND_POOL,
-            fresh_pool(rnd, a.v@.route, initial_od(d@)),
-            route_spec(a.v@.route, d@) == quic::route::SpecRoute::NewInitial,
-            initial_od(d@) is Some,
-            initial_adm(a.v@, d@, from, now) is New,
-            tp_for(tpg, a.tp, token_od(a.v@, d@, from, now)),
             old(b).n() >= x_finish(),
         ensures
             final(self).inv(),
@@ -678,61 +801,19 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_end(a.v@, r, final(self).v@),
             old(b).n() - final(b).n() <= x_finish(),
     {
-        // `accepted_ok` carries the connection's whole first step: `lemma_open_pre` alone reads it.
-        hide(accepted_ok);
         let ghost v0 = a.v@;
         let ghost cc = c as u64;
-        let ghost recv = v0.hist.push(Ev::Recv { now, from, bytes: d@ });
+        let g = new_slot(q, from);
+        let ghost base0 = opened_base(v0, cc, g.q.view(), g.q.mem_len(), d@, from, now);
+        let ghost z = *self;
+        let ghost ks = rand_ranges(rand_of(rnd)).push(initial_od(d@)->Some_0);
+        let ghost g0 = g;
         proof {
-            assert(recv.take(v0.hist.len() as int) =~= v0.hist);
-        }
-        let mut addrs: [Option<Addr>; MAX_PATHS] = [None; MAX_PATHS];
-        addrs[0] = Some(from);
-        let g = SlotG { q, addrs, hshake: false };
-        let ghost sl = SpecSlot { q: g.q.view(), mem: g.q.mem_len(), addrs: Map::empty().insert(0, from), started: now };
-        let ghost base0 = SpecServer { slots: v0.slots.insert(cc, sl), hist: recv, size: v0.size + 1, ..v0 };
-        proof {
-            S::lemma_paths(g.q.view(), g.q.view(), 0);
-            assert(accepted_ok(d@, 0, now, rand_of(rnd), tpg, Some(g.q.view()), ev@));
-            quictls::api::lemma_hs_dl(g.q.view(), g.q.view());
-            assert(addrs_ok(g.addrs, sl.addrs));
-            assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
-            assert(!handshakes(v0).contains(cc));
-        }
-        let ghost od0 = initial_od(d@)->Some_0;
-        let ghost ks = rand_ranges(rand_of(rnd)).push(od0);
-        proof {
-            lemma_open_pre::<S>(v0, cc, g.q.view(), d@, now, rnd, tpg, ev@);
-            assert(self.slots@ =~= a.slots@.update(c as int, None));
-        }
-        proof {
-            assert(a.inv() && c < MAX_CONNS);
-            assert(self.slots@ == a.slots@.update(c as int, None));
-            assert(self.cfg == a.cfg && self.tp == a.tp && self.names == a.names && self.adm == a.adm && self.route == a.route && self.timers == a.timers);
-            assert(self.v == a.v);
-            assert(self.backlog.wf() && self.backlog.cap() == MAX_CONNS && self.backlog.items() == a.backlog.items());
-            assert(self.free.wf() && self.free.cap() == MAX_CONNS);
-            assert(self.free.items().len() + base0.slots.dom().len() == MAX_CONNS);
-            assert(forall|d: ConnId| d < MAX_CONNS ==> (#[trigger] self.free.items().contains(d as u32) <==> !base0.slots.contains_key(d)));
-            assert(self.hs == a.hs);
-            assert(g.hshake == handshakes(a.v@).contains(cc));
-            assert(g.q.wf());
-            assert(addrs_ok(g.addrs, base0.slots[cc].addrs));
-            assert(S::qs_paths(g.q.view()).subset_of(base0.slots[cc].addrs.dom()));
-            assert(base0.cfg == a.v@.cfg && base0.last_now == a.v@.last_now);
-            assert(base0.slots.contains_key(cc) && base0.slots.dom() == a.v@.slots.dom().insert(cc));
-            assert(forall|d: ConnId| d != cc && #[trigger] a.v@.slots.contains_key(d) ==> base0.slots[d] == a.v@.slots[d]);
-            assert(base0.timers == a.v@.timers && base0.route == a.v@.route && base0.backlog == a.v@.backlog);
-            assert(base0.size == base0.slots.dom().len());
-            assert(base0.slots.dom().len() <= MAX_CONNS);
-            assert(base0.hist.len() >= a.v@.hist.len() && base0.hist.take(a.v@.hist.len() as int) == a.v@.hist);
+            lemma_open_holed(a, *self, cc, g, base0, d@, from, now, rnd, tpg, ev@);
         }
         let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
-            let s1 = r.2@[0];
-            assert(accepted_ok(d@, 0, now, rand_of(rnd), tpg, Some(s1.slots[cc].q), ev@));
-            assert(accepted(v0, d@, from, now, rand_of(rnd), s1));
-            assert(admitted_ok(v0, s1));
+            lemma_open_ok(a, z, base0, g0.q.view(), g0.q.mem_len(), d@, from, now, rnd, tpg, ev@, cc, r.2@[0]);
         }
         r
     }
@@ -775,7 +856,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_end(old(self).v@, r, final(self).v@),
             old(b).n() - final(b).n() <= x_open(d@.len() as nat),
     {
-        hide(accepted_ok);
         let ghost a = *self;
         let ghost v0 = self.v@;
         let ghost tpg = tp_or(tp, self.tp);
@@ -858,7 +938,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             Some(q) => {
                 proof {
                     assert(self.free.items() == a.free.items().drop_first());
-                    assert(*self == (UnitsG { free: self.free, ..a }));
+                    assert(open_pre(a, *self, c as u64, q.view(), d@, from, now, rnd@, tpg, ev@)) by {
+                        reveal(open_pre);
+                    }
                 }
                 self.open_new(c, q, ev, d, from, now, Ghost(rnd@), Ghost(tpg), Ghost(a), Tracked(b))
             },
