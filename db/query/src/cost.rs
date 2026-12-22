@@ -342,20 +342,24 @@ pub open spec fn subs_cost(subs: Seq<SSubQ>, params: Seq<SVal>, db: SDb) -> Cost
     }
 }
 
+/// Its subqueries, and then the rest, while their values are held.
+#[verifier::opaque]
+pub open spec fn cost_with(subs: Seq<SSubQ>, main: SStmt, params: Seq<SVal>, db: SDb) -> Cost {
+    let c = subs_cost(subs, params, db);
+    match subs_sem(subs, params, db) {
+        Err(_) => c,
+        Ok(v) => {
+            let d = cost_one(main, SArgs { params, subs: v }, db);
+            then(c, Cost { peak: vals_held(v) + d.peak, ..d })
+        },
+    }
+}
+
 /// The cost of a statement with the parameters `params` on the database `db`: its subqueries, and then the rest, while their
 /// values are held.
 pub open spec fn cost(s: SStmt, params: Seq<SVal>, db: SDb) -> Cost {
     match s {
-        SStmt::With { subs, main } => {
-            let c = subs_cost(subs, params, db);
-            match subs_sem(subs, params, db) {
-                Err(_) => c,
-                Ok(v) => {
-                    let d = cost_one(*main, SArgs { params, subs: v }, db);
-                    then(c, Cost { peak: vals_held(v) + d.peak, ..d })
-                },
-            }
-        },
+        SStmt::With { subs, main } => cost_with(subs, *main, params, db),
         _ => cost_one(s, no_subs(params), db),
     }
 }

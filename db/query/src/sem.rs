@@ -2628,13 +2628,18 @@ pub open spec fn subs_sem(subs: Seq<SSubQ>, params: Seq<SVal>, db: SDb) -> Res<S
     }
 }
 
+/// A statement with subqueries: they are run, and then it is.
+pub open spec fn sem_with(subs: Seq<SSubQ>, main: SStmt, params: Seq<SVal>, db: SDb) -> Res<(SDb, SOut)> {
+    match subs_sem(subs, params, db) {
+        Err(e) => Err(e),
+        Ok(v) => sem_one(main, SArgs { params, subs: v }, db),
+    }
+}
+
 /// The meaning of a statement with the parameters `params`, on the database `db`. All of it, subqueries too, sees `db` as it was.
 pub open spec fn sem(s: SStmt, params: Seq<SVal>, db: SDb) -> Res<(SDb, SOut)> {
     match s {
-        SStmt::With { subs, main } => match subs_sem(subs, params, db) {
-            Err(e) => Err(e),
-            Ok(v) => sem_one(*main, SArgs { params, subs: v }, db),
-        },
+        SStmt::With { subs, main } => sem_with(subs, *main, params, db),
         _ => sem_one(s, no_subs(params), db),
     }
 }

@@ -71,8 +71,6 @@ fn counted<M: OrderedMap>(m: &mut M, q: &Stmt, params: &Vec<Value>, Ghost(db): G
         ran(*old(m), *final(m), db, sem(q@, vals(params@), db), r),
         within(old(toll)@, final(toll)@, 1, cost(q@, vals(params@), db)),
 {
-    hide(sem);
-    hide(cost);
     let mut c = Meter::new(m);
     proof {
         c.lemma_map();

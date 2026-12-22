@@ -1771,6 +1771,7 @@ pub fn execute_on<M: OrderedMap>(m: &mut Meter<M>, q: &Stmt, params: &Vec<Value>
     hide(sem_one);
     hide(subs_sem);
     hide(subs_cost);
+    reveal(cost_with);
     match q {
         Stmt::With { subs, main } => {
             let ghost b0 = m.work();
