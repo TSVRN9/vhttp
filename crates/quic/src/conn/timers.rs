@@ -1881,6 +1881,16 @@ impl Connection {
     {
     }
 
+    /// `crypto_same` is the CRYPTO frame whole (rlimit: `on_timeout_body_b` hides both).
+    proof fn lemma_same_crypto(o: Connection, c: Connection)
+        requires
+            c.crypto_same(o),
+        ensures
+            c.crypto_kept(o),
+            drained_kept(c, o),
+    {
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn on_timeout_body_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -1910,6 +1920,8 @@ impl Connection {
         hide(Connection::timed_out);
         hide(Connection::reverted);
         hide(Connection::deadline_passed);
+        hide(Connection::crypto_kept);
+        hide(drained_kept);
         let ghost o = *self;
         if now > self.now {
             self.now = now;
@@ -1943,6 +1955,7 @@ impl Connection {
             }
             assert(self.timed_out(o, now)) by { Connection::lemma_timed_out(o, s1, s2, s5, *self, now); }
             Connection::lemma_timeout_frame(o, s1, s2, s5, *self);
+            Connection::lemma_same_crypto(o, *self);
         }
     }
 }
