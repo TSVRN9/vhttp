@@ -368,6 +368,8 @@ impl<D: Disk> TreeKv<D> {
             final(self).faulty() == o.faulty(),
             r is Err ==> o.faulty() || !takes(o.room().log, old(self).p.pending() + 1),
             r matches Err(DbError::Io) ==> o.faulty(),
+            calls(o.dev(), final(self).dev()) <= o.room().append_calls(old(self).p.pending()),
+            r matches Ok(flushed) ==> o.room().appended(final(self).room(), old(self).p.pending(), flushed),
             atomic(o.hist(), final(self).hist(), o.s@, o.t@),
             r matches Ok(flushed) ==> {
                 &&& !final(self).dead()
@@ -1092,7 +1094,11 @@ impl<D: Disk> Kv for TreeKv<D> {
         Ok(Chunk { rows: b.entries, next: b.next })
     }
 
-    fn append(&mut self, ws: &Vec<WriteV>) -> (r: Result<bool, DbError>) {
+    fn append(&mut self, ws: &Vec<WriteV>) -> (r: Result<bool, DbError>)
+        ensures
+            calls(old(self).dev(), final(self).dev()) <= old(self).room().append_calls(work(old(self).view(), writes_view(ws@))),
+            r matches Ok(flushed) ==> old(self).room().appended(final(self).room(), work(old(self).view(), writes_view(ws@)), flushed),
+    {
         let ghost o = *self;
         let ghost (all, m0) = (writes_view(ws@), self.t@);
         let ghost base = self.p.base();
@@ -1145,11 +1151,18 @@ impl<D: Disk> Kv for TreeKv<D> {
             assert(all.take(i as int) =~= all);
             self.p.lemma_pending();
             lemma_takes(self.p.pending() + 1, work(m0, all) + 1);
+            let r = o.room();
+            lemma_append_calls(self.p.pending() + 1, work(m0, all) + 1, r.queue, r.free, r.log);
+            lemma_append_calls(self.p.pending() + 1, work(m0, all) + 1, 0, r.free, r.log);
         }
         self.finish(old_t, Ghost(o))
     }
 
-    fn sync(&mut self) -> (r: Result<(), DbError>) {
+    fn sync(&mut self) -> (r: Result<(), DbError>)
+        ensures
+            calls(old(self).dev(), final(self).dev()) <= old(self).room().sync_calls(),
+            r is Ok ==> old(self).room().synced(final(self).room()),
+    {
         hide(trim);
         hide(map_of);
         let ghost o = *self;

@@ -364,6 +364,7 @@ impl Table {
         ensures
             forall|j: int| 0 <= j < ks@.len() ==> self@.contains_key(#[trigger] ks@[j]),
             forall|k: u64| #[trigger] self@.contains_key(k) ==> ks@.contains(k),
+            ks@.len() == self@.len(),
     {
         let ghost (rows, m) = (self.rows@, self.map@);
         let mut ks: Vec<u64> = Vec::with_capacity(self.len);
@@ -376,6 +377,8 @@ impl Table {
                 r <= rows.len(),
                 forall|j: int| 0 <= j < ks@.len() ==> m.contains_key(#[trigger] ks@[j]),
                 forall|k: u64| #[trigger] m.contains_key(k) && (k as int % rows.len() as int) < r ==> ks@.contains(k),
+                forall|j: int| 0 <= j < ks@.len() ==> ((#[trigger] ks@[j]) as int % rows.len() as int) < r,
+                ks@.no_duplicates(),
             decreases rows.len() - r,
         {
             let row = &self.rows[r];
@@ -393,9 +396,22 @@ impl Table {
                     forall|j: int| 0 <= j < ks0.len() ==> #[trigger] ks@[j] == ks0[j],
                     forall|j: int| 0 <= j < i ==> ks@[ks0.len() + j] == (#[trigger] row@[j]).0,
                     forall|j: int| 0 <= j < ks@.len() ==> m.contains_key(#[trigger] ks@[j]),
+                    forall|j: int| 0 <= j < ks0.len() ==> ((#[trigger] ks0[j]) as int % rows.len() as int) < r,
+                    forall|j: int| 0 <= j < ks@.len() ==> ((#[trigger] ks@[j]) as int % rows.len() as int) <= r,
+                    ks@.no_duplicates(),
                 decreases row@.len() - i,
             {
                 assert(cell(rows, r as int, i as int) == row@[i as int]);
+                proof {
+                    assert forall|j: int| 0 <= j < ks@.len() implies ks@[j] != row@[i as int].0 by {
+                        if j < ks0.len() {
+                            assert(ks@[j] == ks0[j]);
+                        } else {
+                            assert(cell(rows, r as int, j - ks0.len()).0 != cell(rows, r as int, i as int).0);
+                            assert(ks@[ks0.len() + (j - ks0.len())] == row@[j - ks0.len()].0);
+                        }
+                    }
+                }
                 ks.push(row[i].0);
                 i += 1;
             }
@@ -411,6 +427,14 @@ impl Table {
                 }
             }
             r += 1;
+        }
+        proof {
+            assert forall|k: u64| #[trigger] m.contains_key(k) implies ks@.contains(k) by {
+                assert(rows.len() > 0);
+                assert(k as int % rows.len() as int >= 0);
+            }
+            ks@.unique_seq_to_set();
+            assert(ks@.to_set() =~= m.dom());
         }
         ks
     }

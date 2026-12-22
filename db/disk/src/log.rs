@@ -160,6 +160,15 @@ pub open spec fn chunks_len(n: nat) -> nat {
     }
 }
 
+/// More bytes fill no fewer blocks.
+pub proof fn lemma_chunks_more(a: nat, b: nat)
+    requires
+        a <= b,
+    ensures
+        chunks_len(a) <= chunks_len(b),
+{
+}
+
 pub proof fn lemma_chunks_len(d: Seq<u8>)
     ensures
         chunks(d).len() == chunks_len(d.len()),
@@ -1509,6 +1518,7 @@ impl Log {
             final(self).inv(final(dev)@),
             final(self).part() == old(self).part(),
             final(dev)@.dead == (r is Err),
+            calls(old(dev)@, final(dev)@) <= chunks(data@).len() + 3,
             r is Ok ==> final(self)@ == old(self)@ + chunks(data@),
             r is Err ==> old(dev)@.faulty,
             old(self).part().steps(old(dev)@, final(dev)@, |img: Image| yields(img, old(self)@, old(self)@ + chunks(data@))),
@@ -1548,6 +1558,8 @@ impl Log {
                 clean(part.on(dev@), a),
                 part.on(dev@).cur[a.len() as int] == part.on(d0).cur[a.len() as int],
                 part.steps(d0, dev@, q),
+                calls(d0, dev@) == done.len(),
+                done.len() <= chunks(data@).len(),
                 off <= data@.len(),
                 at == a.len() + done.len(),
                 more ==> done + chunks(data@.skip(off as int)) == chunks(data@),
@@ -1688,6 +1700,7 @@ impl Log {
             final(self).inv(final(dev)@),
             final(self).part() == old(self).part(),
             final(dev)@.dead == (r is Err),
+            calls(old(dev)@, final(dev)@) <= 2,
             r is Ok ==> final(self)@ == Seq::<Seq<u8>>::empty(),
             r is Err ==> old(dev)@.faulty,
             old(self).part().steps(old(dev)@, final(dev)@, |img: Image| yields(img, Seq::empty(), old(self)@)),

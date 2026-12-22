@@ -673,6 +673,7 @@ impl Wal {
             final(self).room() == old(self).room(),
             final(self)@.synced == old(self)@.synced,
             r is Ok ==> final(self)@.buffered == old(self)@.buffered.push(rec@),
+            r is Ok ==> chunks_len(encode(final(self)@.buffered).len()) <= old(self).room(),
             r is Err ==> final(self)@.buffered == old(self)@.buffered,
             r matches Err(e) ==> e is Full && !old(self).fits(rec@.len()),
     {
@@ -707,6 +708,7 @@ impl Wal {
             final(self).inv(final(dev)@),
             final(self).part() == old(self).part(),
             final(dev)@.dead == (r is Err),
+            calls(old(dev)@, final(dev)@) <= chunks_len(encode(old(self)@.buffered).len()) + 3,
             r is Ok ==> final(self)@.synced == old(self)@.synced + old(self)@.buffered && final(self)@.buffered.len() == 0,
             r is Ok && old(self)@.buffered.len() > 0 ==> final(self).room() == old(self).room() - chunks_len(
                 encode(old(self)@.buffered).len(),
@@ -771,6 +773,7 @@ impl Wal {
             final(self).inv(final(dev)@),
             final(self).part() == old(self).part(),
             final(dev)@.dead == (r is Err),
+            calls(old(dev)@, final(dev)@) <= 2,
             final(self)@.buffered == old(self)@.buffered,
             r is Ok ==> final(self)@.synced.len() == 0 && final(self).room() == old(self).part().n - 1,
             r is Err ==> old(dev)@.faulty,

@@ -64,6 +64,10 @@ page (0: none), zeros. Log record: for each page, its number (8) and contents (4
 
 ## Memory
 
+- **Writes and flushes** are counted in the `ensures` of `append` and `sync` (`Room::append_calls`, `sync_calls`; `disk::calls`). An `append` makes none
+  while the log has room for it. A `sync` makes one for each 4076 bytes that wait, and three to end them; each batch waits as 4 bytes and 4100 for
+  each page it changes and the root's. When the log is full, `append` does that `sync` and then a checkpoint: at most one write for each block of
+  the log, and three. `Room::appended` and `Room::synced` say what is free after each, so the sum over many calls can be taken.
 - **What the log holds and what a transaction changed** are hash tables on the page number (`table`), not one entry per page of the file. A page in the
   log's table took 4100 bytes in the log, so there are at most as many as the log has blocks (`Vol::lemma_held`, `TreeKv::lemma_held`). Batches that wait
   for a `sync` count: they fit in the log too. Opening costs what the log holds, `open_known` nothing per page of the file.

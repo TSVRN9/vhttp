@@ -8,7 +8,7 @@ use db_disk::crc::read_le32;
 use db_disk::disk::*;
 #[allow(unused_imports)]
 #[cfg(verus_only)]
-use db_disk::log::chunks_len;
+use db_disk::log::{chunks_len, lemma_chunks_more};
 use db_disk::log::DATA;
 use db_disk::page::*;
 #[allow(unused_imports)]
@@ -317,6 +317,16 @@ impl<D: Disk> Vol<D> {
         self.cap as nat
     }
 
+    /// Blocks of the log not in use, those of the batches that wait for a `sync` among them.
+    pub closed spec fn free(&self) -> int {
+        self.duo.log().room()
+    }
+
+    /// Bytes of the log that wait for a `sync`.
+    pub closed spec fn queue(&self) -> nat {
+        encode(self.duo.log()@.buffered).len()
+    }
+
     /// The committed pages.
     pub closed spec fn pgs(&self) -> Pgs {
         redo(self.duo.file().pages, self.recs())
@@ -615,6 +625,8 @@ impl<D: Disk> Vol<D> {
         ensures
             final(self).inv(),
             steps(old(self).dev(), final(self).dev(), any()),
+            calls(old(self).dev(), final(self).dev()) <= old(self).cap(),
+            r is Ok ==> final(self).queue() == old(self).queue(),
             whole(old(self).pgs()) ==> atomic(old(self).hist(), final(self).hist(), trim(old(self).pgs()), trim(old(self).pgs())),
             final(self).pgs().len() == old(self).pgs().len(),
             final(self).cap == old(self).cap,
@@ -637,10 +649,12 @@ impl<D: Disk> Vol<D> {
             self.duo.lemma_quiet();
             lemma_steps_refl(self.dev(), any());
             assert(self.recs() =~= rs);
+            self.lemma_held();
         }
         while i < ks.len()
             invariant
-                i <= ks@.len(),
+                i <= ks@.len() <= self.cap(),
+                calls(old(self).dev(), self.dev()) <= i,
                 n == self.duo.count(),
                 n < usize::MAX,
                 paged(self.over@, n),
@@ -722,6 +736,8 @@ impl<D: Disk> Vol<D> {
         ensures
             final(self).inv(),
             steps(old(self).dev(), final(self).dev(), any()),
+            calls(old(self).dev(), final(self).dev()) <= old(self).cap() + 3,
+            r is Ok ==> final(self).queue() == 0 && final(self).free() == final(self).cap(),
             r is Ok ==> final(self).idle() && final(self).calm(old(self)),
             whole(old(self).pgs()) ==> atomic(old(self).hist(), final(self).hist(), trim(old(self).pgs()), trim(old(self).pgs())),
             final(self).pgs().len() == old(self).pgs().len(),
@@ -1089,6 +1105,7 @@ impl<D: Disk> Vol<D> {
                 trim(old(self).pgs()),
             ),
             steps(old(self).dev(), final(self).dev(), any()),
+            calls(old(self).dev(), final(self).dev()) <= append_calls(ws@.len(), old(self).queue(), old(self).free(), old(self).cap()),
             final(self).faulty() == old(self).faulty(),
             final(self).cap() == old(self).cap(),
             r matches Ok(flushed) ==> {
@@ -1096,6 +1113,9 @@ impl<D: Disk> Vol<D> {
                 &&& final(self).calm(old(self))
                 &&& final(self).pgs() == put_all(old(self).pgs(), ws@)
                 &&& flushed ==> final(self).safe() == old(self).pgs()
+                &&& flushed ==> !stays(ws@.len(), old(self).queue(), old(self).free())
+                &&& final(self).queue() == queued(ws@.len(), if flushed { 0 } else { old(self).queue() })
+                &&& final(self).free() == if flushed { final(self).cap() as int } else { old(self).free() }
                 &&& !flushed ==> final(self).safe() == old(self).safe() && final(self).dev() == old(self).dev()
             },
             r matches Err(e) ==> {
@@ -1154,6 +1174,8 @@ impl<D: Disk> Vol<D> {
             final(self).pgs().len() == old(self).pgs().len(),
             final(self).cap == old(self).cap,
             steps(old(self).dev(), final(self).dev(), any()),
+            calls(old(self).dev(), final(self).dev()) <= sync_calls(old(self).queue()) + old(self).cap() + 3,
+            r is Ok ==> final(self).queue() == 0 && final(self).free() == final(self).cap(),
             final(self).faulty() == old(self).faulty(),
             r is Ok ==> !final(self).dead() && final(self).idle() && final(self).pgs() == old(self).pgs() && final(self).duo.log().room()
                 == final(self).cap,
@@ -1194,6 +1216,8 @@ impl<D: Disk> Vol<D> {
             final(self).inv(),
             !final(self).dead(),
             final(self).dev() == o.dev(),
+            final(self).queue() == queued(ws@.len(), o.queue()),
+            final(self).free() == old(self).duo.log().room(),
             final(self).cap == o.cap,
             final(self).safe() == o.safe(),
             final(self).pgs() == put_all(o.pgs(), ws@),
@@ -1217,6 +1241,9 @@ impl<D: Disk> Vol<D> {
         keep(&mut self.over, ws, Ghost(self.duo.count()));
         proof {
             assert(encode(self.recs()).len() == encode(rs).len() + 4 + k * ENTRY);
+            let b = o.duo.log()@.buffered;
+            assert(b.push(rec).drop_last() =~= b);
+            assert(encode(b.push(rec)).len() == encode(b).len() + 4 + rec.len());
         }
     }
 
@@ -1236,6 +1263,8 @@ impl<D: Disk> Vol<D> {
             ),
             r is Ok ==> forall|b: int| 0 <= b < old(self).pgs().len() ==> #[trigger] final(self).gives(b) == old(self).gives(b),
             steps(old(self).dev(), final(self).dev(), any()),
+            calls(old(self).dev(), final(self).dev()) <= sync_calls(old(self).queue()),
+            r is Ok ==> final(self).queue() == 0 && final(self).free() == old(self).free() - sync_blocks(old(self).queue()),
             final(self).faulty() == old(self).faulty(),
             final(self).cap() == old(self).cap(),
             r is Ok ==> !final(self).dead() && final(self).idle() && final(self).pgs() == old(self).pgs(),
@@ -1244,6 +1273,7 @@ impl<D: Disk> Vol<D> {
     {
         proof {
             lemma_steps_refl(self.dev(), any());
+            lemma_no_records(self.duo.log()@.buffered);
         }
         if self.duo.idle() {
             return Ok(());
@@ -1404,6 +1434,68 @@ pub proof fn lemma_last_write(ws: Seq<(u64, Vec<u8>)>, b: int)
             == last_write(ws, b)->0;
         assert(ws[j].0 == b);
     }
+}
+
+/// Bytes that wait for a `sync` when a batch of `n` pages comes after `queue` of them.
+pub open spec fn queued(n: nat, queue: nat) -> nat {
+    (queue + 4 + n * ENTRY) as nat
+}
+
+/// A batch of `n` pages can wait too: the log has room for all that waits.
+pub open spec fn stays(n: nat, queue: nat, free: int) -> bool {
+    queued(n, queue) + DATA <= usize::MAX && chunks_len(queued(n, queue)) <= free
+}
+
+/// Blocks a `sync` fills when `queue` bytes wait.
+pub open spec fn sync_blocks(queue: nat) -> nat {
+    if queue == 0 {
+        0
+    } else {
+        chunks_len(queue)
+    }
+}
+
+/// The most writes and flushes a `sync` makes when `queue` bytes wait: their blocks and three to end them.
+pub open spec fn sync_calls(queue: nat) -> nat {
+    if queue == 0 {
+        0
+    } else {
+        sync_blocks(queue) + 3
+    }
+}
+
+/// The most writes and flushes an `append` of `n` pages makes when `free` of the log's `cap` blocks are not in use: none, but
+/// when the log is full a `sync` and a checkpoint, which writes each page in the log once.
+pub open spec fn append_calls(n: nat, queue: nat, free: int, cap: nat) -> nat {
+    if stays(n, queue, free) {
+        0
+    } else {
+        sync_calls(queue) + cap + 3
+    }
+}
+
+/// A smaller batch costs no more.
+pub proof fn lemma_append_calls(n: nat, m: nat, queue: nat, free: int, cap: nat)
+    requires
+        n <= m,
+    ensures
+        append_calls(n, queue, free, cap) <= append_calls(m, queue, free, cap),
+        queued(n, queue) <= queued(m, queue),
+{
+    assert(n * ENTRY <= m * ENTRY) by (nonlinear_arith)
+        requires
+            n <= m,
+            ENTRY == 4100,
+    ;
+    lemma_chunks_more(queued(n, queue), queued(m, queue));
+}
+
+/// No bytes, no records.
+proof fn lemma_no_records(rs: Records)
+    ensures
+        encode(rs).len() == 0 <==> rs.len() == 0,
+{
+    reveal_with_fuel(encode, 1);
 }
 
 /// An empty log of `cap` blocks has room for a batch of `n` pages.

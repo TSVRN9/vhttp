@@ -9,7 +9,7 @@ Each task is written out in `architecture.md` under its name; that section is wh
 
 | order | task | who | files | interface it fills |
 |---|---|---|---|---|
-| now | `costs` (reads done; device calls of a commit, the write buffers), integration | `phase-db-lead` | `db/spec`, `db/txn`, `db/pager`, `db/kvdb/src/{db,lives,example,session}.rs` | bounds in the `ensures` |
+| now | `costs` (reads, and the device calls of a commit, done; the write buffers), integration | `phase-db-lead` | `db/spec`, `db/txn`, `db/pager`, `db/kvdb/src/{db,lives,example,session}.rs` | bounds in the `ensures` |
 | now | `adversary` | `phase-db-adversary` | `docs/db/reviews/` | none |
 | next | `shell-and-bench` | | `db/cli` | the outside |
 | next | `page-table`, then `group-commit`; `block-loss-premise` | | `db/pager/src/*`, `db/disk/src/*` | contracts kept |

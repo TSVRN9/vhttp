@@ -292,9 +292,36 @@ pub ghost struct Room {
     pub spare: int,
     pub writes: nat,
     pub log: nat,
+    /// Of these, those not in use, and the bytes for them that wait for a `sync`.
+    pub free: int,
+    pub queue: nat,
 }
 
 impl Room {
+    /// The most writes and flushes a commit that changes `n` pages makes: those of the pages and the page that names the root.
+    pub open spec fn append_calls(self, n: nat) -> nat {
+        append_calls(n + 1, self.queue, self.free, self.log)
+    }
+
+    /// And the `sync` after it.
+    pub open spec fn sync_calls(self) -> nat {
+        sync_calls(self.queue)
+    }
+
+    /// `r` after a commit that changed at most `n` pages, which made the ones before it durable if `flushed`.
+    pub open spec fn appended(self, r: Room, n: nat, flushed: bool) -> bool {
+        &&& r.log == self.log
+        &&& r.queue <= queued(n + 1, if flushed { 0 } else { self.queue })
+        &&& r.free == if flushed { self.log as int } else { self.free }
+    }
+
+    /// `r` after a `sync`.
+    pub open spec fn synced(self, r: Room) -> bool {
+        &&& r.log == self.log
+        &&& r.queue == 0
+        &&& r.free == self.free - sync_blocks(self.queue)
+    }
+
     /// Enough for `n` page changes, the last of which finds a page still: neither the pages nor the log can run out.
     pub open spec fn takes(self, n: nat) -> bool {
         n < self.spare && takes(self.log, n + 1)
@@ -370,7 +397,7 @@ impl<D: Disk> Pager<D> {
     }
 
     pub closed spec fn room(&self) -> Room {
-        Room { spare: self.vol.pgs().len() - 1 - in_use(self.m0, self.fl0@), writes: self.w0@, log: self.vol.cap() }
+        Room { spare: self.vol.pgs().len() - 1 - in_use(self.m0, self.fl0@), writes: self.w0@, log: self.vol.cap(), free: self.vol.free(), queue: self.vol.queue() }
     }
 
     /// Pages this transaction has changed.
@@ -602,8 +629,10 @@ impl<D: Disk> Pager<D> {
             final(self).faulty() == old(self).faulty(),
             atomic(old(self).hist(), final(self).hist(), old(self).safe(), trim(old(self).pgs())),
             steps(old(self).dev(), final(self).dev(), any()),
+            calls(old(self).dev(), final(self).dev()) <= old(self).room().append_calls(old(self).pending()),
             r matches Ok(flushed) ==> {
                 &&& !final(self).dead()
+                &&& old(self).room().appended(final(self).room(), old(self).pending(), flushed)
                 &&& flushed ==> final(self).safe() == trim(old(self).pgs())
                 &&& !flushed ==> final(self).safe() == old(self).safe() && final(self).hist() == old(self).hist()
                 &&& final(self).clean()
@@ -646,6 +675,8 @@ impl<D: Disk> Pager<D> {
         proof {
             lemma_no_dirty(self.dirty@);
             lemma_takes(ws@.len(), o.pending() + 1);
+            lemma_append_calls(ws@.len(), o.pending() + 1, o.vol.queue(), o.vol.free(), o.vol.cap());
+            lemma_append_calls(ws@.len(), o.pending() + 1, 0, o.vol.free(), o.vol.cap());
         }
         match self.vol.append(ws) {
             Ok(flushed) => {
@@ -671,6 +702,8 @@ impl<D: Disk> Pager<D> {
             final(self).faulty() == old(self).faulty(),
             atomic(old(self).hist(), final(self).hist(), old(self).safe(), trim(old(self).pgs())),
             steps(old(self).dev(), final(self).dev(), any()),
+            calls(old(self).dev(), final(self).dev()) <= old(self).room().sync_calls(),
+            r is Ok ==> old(self).room().synced(final(self).room()),
             r is Ok ==> {
                 &&& !final(self).dead()
                 &&& final(self).clean() == old(self).clean()
@@ -712,7 +745,7 @@ impl<D: Disk> Pager<D> {
             p.safe() == trim(vol.pgs()),
             p.dev() == vol.dev(),
             p.faulty() == vol.faulty(),
-            p.room() == (Room { spare: vol.pgs().len() - 1 - in_use(m, fl), writes: 0, log: vol.cap() }),
+            p.room() == (Room { spare: vol.pgs().len() - 1 - in_use(m, fl), writes: 0, log: vol.cap(), free: vol.free(), queue: vol.queue() }),
     {
         let n = vol.len();
         let p = Pager {
@@ -1153,14 +1186,14 @@ impl<D: Disk> PageStore for Pager<D> {
             }
         } else {
             let id = self.m.hwm;
-            if id >= self.vol.len() as u64 {
-                return Err(DbError::Full);
-            }
             proof {
                 if fl.len() > 0 {
                     assert(free_at(o.now(), o.m, fl, fl.len() - 1));
                 }
                 assert(fl =~= Seq::empty());
+            }
+            if id >= self.vol.len() as u64 {
+                return Err(DbError::Full);
             }
             self.m.hwm = id + 1;
             self.put(id, z);
