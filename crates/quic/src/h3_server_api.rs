@@ -157,6 +157,15 @@ pub open spec fn h3s_req_due(v: SpecH3Server) -> bool {
     &&& v.held.dom().len() > 0
 }
 
+/// The order the application answers in: a request is due (so no earlier output waits: `send_response` won't be
+/// `Busy`), and `id` is the least held stream ID. While output waits no request is next, so none is answered past the
+/// one that waits; `send_response` refused `Busy` keeps every held head (`h3s_step_send_response`).
+pub open spec fn h3s_next_req(v: SpecH3Server, id: u64) -> bool {
+    &&& h3s_req_due(v)
+    &&& v.held.contains_key(id)
+    &&& forall|k: u64| #[trigger] v.held.contains_key(k) ==> id <= k
+}
+
 /// A response the glue cannot hold at once: its head (at most `fields_size + 2` bytes encoded) and first piece, with
 /// the frame headers, over `H3S_PIECE_CAP`.
 pub open spec fn h3s_resp_over(r: SpecResponse) -> bool {
@@ -825,6 +834,7 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
             (r is Some) == h3s_req_due(self.view()),
             r matches Some(p) ==> self.view().held.contains_key(p.0) && self.view().held[p.0] == p.1@ && p.1.wf(),
+            r matches Some(p) ==> h3s_next_req(self.view(), p.0),
     ;
 
     /// One bounded step of h3's teardown once the connection has left Open (ruling QSG-R3, rule 7's

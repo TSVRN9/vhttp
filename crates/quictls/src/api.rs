@@ -473,6 +473,7 @@ pub trait QuicServerApi<'a>: Sized {
             (r is Some) == h3s_req_due(self.view().h3s),
             r matches Some(p) ==> self.view().h3s.held.contains_key(p.0) && self.view().h3s.held[p.0] == p.1@
                 && p.1.wf(),
+            r matches Some(p) ==> h3s_next_req(self.view().h3s, p.0),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     ;
 }

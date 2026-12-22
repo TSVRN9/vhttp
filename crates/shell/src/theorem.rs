@@ -20,7 +20,7 @@ use quic::api::route::{route_step_apply, route_step_remove_conn};
 use quic::datagram::{PathId, MAX_DATAGRAM};
 use quic::h3_server_api::SendError;
 #[cfg(verus_keep_ghost)]
-use quic::h3_server_api::h3s_held_ok;
+use quic::h3_server_api::{h3s_held_ok, h3s_next_req};
 use quic::h3s_event::AppEvent;
 use quic::path::MAX_PATHS;
 use quic::payload::PacketKind;
@@ -377,10 +377,24 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
 pub open spec fn shell_moved(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
     ||| qs_retire_step(a, b)
-    ||| exists|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|
-        #[trigger] respond_step(a, id, resp, fin, b, ev, r)
+    ||| shell_answered(a, b)
     ||| exists|id: u64, data: Seq<u8>, fin: bool, ev: Seq<AppEvent>, r: Result<usize, SendError>| #[trigger]
         send_body_step(a, id, data, fin, b, ev, r)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+//# A server
+//# sends zero or more interim HTTP responses on the same stream as the
+//# request, followed by a single final HTTP response, as detailed below.
+/// A response the shell sends, and the order: the request answered is the next one (`h3s_next_req`: of those held, the
+/// least stream ID, taken only while no earlier output waits), and `send_response` is never refused `Busy`. So while
+/// output waits for send room the shell answers no request, whichever stream it is on: it stops at the first that
+/// would be `Busy` and leaves that one and every later one held (C34).
+pub open spec fn shell_answered(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    exists|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|
+        #[trigger] respond_step(a, id, resp, fin, b, ev, r) && h3s_next_req(a.h3s, id) && r != Err::<(), SendError>(
+            SendError::Busy,
+        )
 }
 
 /// A connection the shell may drop (teardown, rule 7): what `QuicServerApi::drop_empty` requires, nothing
@@ -423,8 +437,7 @@ pub open spec fn route_by_poll(a: SpecQuicServer, b: SpecQuicServer, c: ConnId, 
 /// The shell's calls on a connection other than the CID poll: a retire, a response, a body piece.
 pub open spec fn shell_sent(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     ||| qs_retire_step(a, b)
-    ||| exists|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|
-        #[trigger] respond_step(a, id, resp, fin, b, ev, r)
+    ||| shell_answered(a, b)
     ||| exists|id: u64, data: Seq<u8>, fin: bool, ev: Seq<AppEvent>, r: Result<usize, SendError>| #[trigger]
         send_body_step(a, id, data, fin, b, ev, r)
 }
@@ -510,8 +523,7 @@ pub open spec fn conn_moved(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     ||| exists|now: u64, r: Option<PathId>, out: Seq<u8>| #[trigger] transmit_step(a, now, b, r, out)
     ||| exists|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(a, now, rand, b, ev)
     ||| exists|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(a, now, r, b, ev, p)
-    ||| exists|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|
-        #[trigger] respond_step(a, id, resp, fin, b, ev, r)
+    ||| shell_answered(a, b)
     ||| exists|id: u64, data: Seq<u8>, fin: bool, ev: Seq<AppEvent>, r: Result<usize, SendError>| #[trigger]
         send_body_step(a, id, data, fin, b, ev, r)
     ||| exists|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]

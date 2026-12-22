@@ -626,6 +626,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(b).n() - final(b).n() <= c_held_op() + x_conn(0),
             (r is Some) == h3s_req_due(self.view()),
             r matches Some(p) ==> self.view().held.contains_key(p.0) && self.view().held[p.0] == p.1@ && p.1.wf(),
+            r matches Some(p) ==> h3s_next_req(self.view(), p.0),
     {
         proof {
             lemma_held_max(self.held);
