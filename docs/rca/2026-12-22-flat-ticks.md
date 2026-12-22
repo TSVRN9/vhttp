@@ -26,11 +26,29 @@
   by name (`expected-flat.txt`), beside the `paid_*` ones, which must not. Its first run over the shipped dumps named the
   known sites and the rest of the sweep's list.
 
+## Second half: drops and library work
+
+The first version of the check stopped at a `Drop` and at a library fn, so the same defect could sit there. It did:
+
+- `CapVec::new` zero-fills its slots. Its budgeted callers outside quic ticked the fill beside the call, by hand; nothing would
+  have refused one that did not. A free of a tree, of a list of buffers or of a stream's state was charged the same way.
+- quic's sweep found amounts below the work: `poll_stream_events` was charged 85,120 for up to 612 events at 8,326 (about
+  5.1 million); `stream_stop_sending` had no tick for its lookup and descents (5,589); the peek at a key phase unmasked the
+  header a second time (36,290 and the packet's length) unpaid; connection IDs were compared at 1 an entry; frame lengths
+  were measured by serializing the frame.
+
+**Catch**: `ctmir::paid_drops`, proved, beside `paid_loops`: `pipeline` accepts a dump only if `drops_paid` holds too. A
+budgeted fn runs, itself or through what it calls without the Budget, no drop glue and no library fn that loops, recurses,
+copies a run of elements or has no body in the dump, unless a line names the pair with its reason
+(`tools/ct-driver/dropped-budget.txt`, `counted-budget.txt`). A `dropped` line for a fn alone covers its drops and no library
+fn: the first draft let it cover both, and `CapVec::new`'s fill passed under it. In the source, a fill ticks itself
+(`CapVec::with_slots_b`, `ByteQueue::new_b`), and a slot known to be empty is written by `byteq::drops::refill`, whose requires
+says so.
+
 ## What it does not say
 
-- How much a tick pays: a round may tick 1 and copy a page. `cost_rel_mir` bounds that where it reaches.
-- A library fn's steps (`Vec::extend_from_slice`, `clone`) are its caller's to tick.
-- Drops: a `Drop` is not followed, so a value whose drop loops (a tree's nodes, a list of buffers) is charged by hand.
-  Unwinding is not followed either: nothing in the server unwinds.
-
-The three are carryover sc-budget-drops.
+- How much a tick pays: a round may tick 1 and copy a page, and a line that says "a tick beside it pays" is read by a person.
+  `cost_rel_mir` bounds that where it reaches. This is carryover sc-budget-unticked.
+- That a `Vec::push` stays within its buffer: vstd models no capacity (TRUSTED.md, `Cost model`), so a push is refused unless a
+  line says why it cannot move the vector. `CapVec` proves it by its `cap`.
+- Unwinding is not followed: a panic aborts.

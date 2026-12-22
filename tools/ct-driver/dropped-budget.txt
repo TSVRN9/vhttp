@@ -35,3 +35,5 @@ dropped shell::units_g::events::drop_events std::ptr::drop_glue::<quic::CapVec<q
 dropped shell::units_g::events::drop_event std::ptr::drop_glue::<h3::conn::Output>
 # The handshake's event list of `EV_CAP` slots, dropped at an error: a tick at the entry.
 dropped tls::hs_exec::ServerHandshake::on_crypto_cv_b std::ptr::drop_glue::<byteq::capvec::CapVec<tls::flight::TlsEvent>>
+# The error of a bind that failed, before the server runs: the program ends with it.
+dropped os::start::{closure#0} std::ptr::drop_glue::<std::io::Error>

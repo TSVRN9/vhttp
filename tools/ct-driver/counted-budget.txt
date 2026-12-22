@@ -29,6 +29,13 @@ counted tls::flight::is_hrr_random_at
 # The adapter's one system call (crates/os), whose datagram the tick of the call that made it covers; `shell::io::Io` is the
 # IO boundary, with no contract to charge.
 counted <os::OsIo as shell::io::Io>::send
+# The other system calls of the adapter, one each: the clock; one read of the random pool, whose fixed bytes `OBSERVE_OPS`
+# ticks in `observe`; a receive, which `WAIT_OPS` ticks in `wait` and whose bytes the OS writes.
+counted <os::OsIo as shell::io::Io>::clock
+counted <os::OsIo as shell::io::Io>::random
+counted <os::OsIo as shell::io::Io>::recv
+# The message of a bind that failed: made once, before the server runs, and the program ends with it.
+counted os::start::{closure#0} std::fmt::format
 #
 # What the standard library bottoms out in, a step each in the cost model (TRUSTED.md, `Cost model`): the allocator's calls
 # that write no memory (`__rust_alloc_zeroed` and `__rust_realloc` write the buffer, so they have no line), and the
@@ -49,14 +56,8 @@ counted std::intrinsics::typed_swap_nonoverlapping
 #
 # Library work a tick beside it pays, in the fn named first (`counted <fn> <library fn>`): a fill or a copy, by a tick of its
 # own length in the same fn.
-counted byteq::capvec::CapVec::with_slots_b std::vec::from_elem
-counted byteq::capvec::CapVec::into_vec_b std::vec::Vec::truncate
+counted byteq::capvec::filled std::vec::from_elem
+counted byteq::list::copied vstd::slice::slice_to_vec
 counted byteq::queue::ByteQueue::new_b std::vec::from_elem
-counted h3::frame::parse_settings_b std::vec::from_elem
-counted tls::ch_parser::ext::XExt::new std::vec::from_elem
-counted shell::handler::reply vstd::slice::slice_to_vec
-counted <shell::handler::StaticHandler as shell::handler::Handler>::respond vstd::slice::slice_to_vec
-# The first push of an empty `Vec`: one allocation, nothing moved.
-counted shell::handler::reply std::vec::Vec::push
 # One value of a size its type fixes: a node or an entry moved to the heap.
 counted std::boxed::Box::new
