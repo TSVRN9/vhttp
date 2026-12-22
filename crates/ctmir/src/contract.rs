@@ -219,7 +219,10 @@ impl Repr for bool {
 /// A type of no bytes.
 pub open spec fn empty_at(m: MirCrate, v: EV) -> bool { szal(m, v.ty) matches Some((n, _)) && n == 0 && v.bs.len() == 0 }
 
-impl Repr for () {
+/// Named, since `tools/rfc_quantity.py` reads an `impl` by its type's name.
+pub type Unit = ();
+
+impl Repr for Unit {
     open spec fn holds(self, m: MirCrate, s: At, v: EV) -> bool { empty_at(m, v) }
 
     open spec fn now(self, o: Self) -> bool { self == o }
@@ -312,7 +315,7 @@ impl<T: Repr> Repr for &mut T {
 
 // ------------------------------------------------------------------ argument lists
 
-impl Args for () {
+impl Args for Unit {
     open spec fn all_hold(self, m: MirCrate, s: At, vs: Seq<EV>) -> bool { vs.len() == 0 }
 
     open spec fn all_now(self, o: Self) -> bool { true }

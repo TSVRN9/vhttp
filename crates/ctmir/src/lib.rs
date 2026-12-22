@@ -80,6 +80,7 @@ pub mod sem_eff_ev;
 pub mod sem_eff_keep;
 pub mod sem_eff_lay;
 pub mod sem_eff_leaf;
+pub mod sem_eff_search;
 pub mod sem_eff_strict;
 pub mod sem_eff_sys;
 pub mod sem_eff_ready;

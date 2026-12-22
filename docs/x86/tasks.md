@@ -27,7 +27,7 @@ Done on `phase-x86-rt` (`docs/x86/runtime.md`): `rt` and `doit`. The static exec
 wrappers and `_start` are proved on their bytes; `crates/x86/tests/image.rs` runs `check_mem`, `check_alloc`, `check_sys` and `check_boot` on it.
 The std build is still the default.
 
-Done on `phase-x86-mir` (`docs/x86/mir.md`): `mir`. `eff_run` is filled, agreement with `sem` is proved, and all 14348 functions that `rt_start`
+Done on `phase-x86-mir` (`docs/x86/mir.md`): `mir`. `eff_run` is filled, agreement with `sem` is proved, and all 14351 functions that `rt_start`
 reaches in the static executable have a meaning.
 
 Done on `phase-x86-lead`: the stack bound (`stk`, `runtime.md` §7), the statement of the whole executable (`whole`, `landing.md` §1), the shipped flags.
@@ -104,7 +104,7 @@ benchmark against glibc's on 1,200-byte datagrams goes into the report.
 
 | Work | Files | Needs |
 |---|---|---|
-| CALL to another row, direct and through a GOT slot, with aggregate results, exclusive regions and `&mut` parameters: done. Left: `mem`'s routines, tail jumps (`calls.md` §3) | `tv_step_call.rs`, `tv_callee.rs`, `tv_call.rs`, `tv_back.rs`, `tv_wrote.rs`; `tv_run.rs`, `tv_kont.rs`, `tv_same.rs` | |
+| CALL to another row, direct and through a GOT slot, with aggregate results, exclusive regions and `&mut` parameters, and CALL to `memcpy`, `memmove`, `memset` with a constant length: done. Left: tail jumps (`calls.md` §4) | `tv_step_call.rs`, `tv_callee.rs`, `tv_call.rs`, `tv_back.rs`, `tv_wrote.rs`, `tv_memcall.rs`, `tv_words.rs`; `tv_run.rs`, `tv_kont.rs`, `tv_same.rs` | |
 | results and parameters that are tuples, structs, enums; the indirect result area: done (design §8.5) but for arguments past the sixth register | `tv_layout.rs`, `tv_exact.rs`, `tv_par.rs`, `tv_entry_at.rs`, `tv_ret.rs`, `tv_res.rs`, `tv_fork.rs` | |
 | `Box`, `Vec`, raw pointers, drops: rows over byte memory | `bytes.md` | `eff.rs` |
 | jump tables and constants of the image: done | `tv_rom.rs`, `tv_step_ro.rs`, `tv_case.rs`, `tv_lows.rs` | |

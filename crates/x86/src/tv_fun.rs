@@ -4,6 +4,9 @@ use crate::abi::Layout;
 #[cfg(verus_keep_ghost)]
 use crate::abi::{ctx_of, World};
 use crate::elf::Image;
+#[cfg(verus_keep_ghost)]
+use crate::mem::mem_in;
+use crate::mem::MemTab;
 use crate::mem_img::holds_x;
 #[cfg(verus_keep_ghost)]
 use crate::mem_img::{holds, lemma_holds, lemma_returned};
@@ -778,8 +781,8 @@ proof fn lemma_sig(img: Image, m: MirCrate, pol: Policy, r: Row, g: Sig, en: En)
 
 /// **The check of row `k`**: its trees, by the heads `sigs` of all rows, and whether the rows before have a leakage function (`pbs`).
 #[verifier::spinoff_prover]
-pub fn check_fn(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, sigs: &Vec<Sig>, k: usize, len: u64, pbs: &Vec<bool>, Ghost(ps0): Ghost<Seq<Prog>>) -> (o: Option<(bool, Ghost<Prog>)>)
-    requires tabs_ok(*m, *tb), k == pbs@.len() == ps0.len(), k < sigs@.len(), forall|j: int| 0 <= j < sigs@.len() ==> sig_in(#[trigger] sigs@[j]),
+pub fn check_fn(img: &Image, mt: &MemTab, m: &MirCrate, tb: &Tabs, pol: &Policy, sigs: &Vec<Sig>, k: usize, len: u64, pbs: &Vec<bool>, Ghost(ps0): Ghost<Seq<Prog>>) -> (o: Option<(bool, Ghost<Prog>)>)
+    requires tabs_ok(*m, *tb), mem_in(*img, *mt), k == pbs@.len() == ps0.len(), k < sigs@.len(), forall|j: int| 0 <= j < sigs@.len() ==> sig_in(#[trigger] sigs@[j]),
     ensures o matches Some((pb, p)) ==> row_step(*img, *m, *pol, sigs@, ps0, pbs@, k as nat, p@, pb) && p@.gs == sigs@[k as int].gs@,
 {
     let g = &sigs[k];
@@ -792,7 +795,7 @@ pub fn check_fn(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, sigs: &Vec<S
     let rows = insts(sigs);
     let stops = stops_of(&g.cuts);
     let x = Mx { m, tb, pol, rows: &rows };
-    let cx = Cx { code, sym: g.sym, stk: g.stk, rk: &g.rk, en: &g.ends, gs, x: &x, bi: g.inst, b, stops: &stops, sigs, pbs, gh: Ghost(CG { img: *img, ps: ps0 }) };
+    let cx = Cx { code, sym: g.sym, stk: g.stk, rk: &g.rk, en: &g.ends, gs, x: &x, bi: g.inst, b, stops: &stops, sigs, pbs, mt, gh: Ghost(CG { img: *img, ps: ps0 }) };
     let (pb, p) = match trees(&cx, &g.cuts, Ghost(g.gs@)) { Some(y) => y, None => return None };
     proof {
         assert(row_facts(cx, *g, p@, pb));

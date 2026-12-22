@@ -15,6 +15,8 @@ use crate::eff_abi::{Known, Lie};
 use crate::state::MState;
 #[cfg(verus_keep_ghost)]
 use crate::state::{mapped, wrap, writable};
+#[cfg(verus_keep_ghost)]
+use ctmir::sem_eff::prov_of;
 use ctmir::sem_eff::{Mem, Obj, Prov, AB, PV};
 #[cfg(verus_keep_ghost)]
 use heap::model::*;
@@ -102,13 +104,10 @@ pub open spec fn same_objs(mem: Mem, mem2: Mem) -> bool {
     &&& forall|j: nat| #[trigger] frozen(mem, j) ==> mem2.objs[j as int] == mem.objs[j as int]
 }
 
-/// The bytes `hit` of object `j` were written, the others not: on both sides, and no pointer is cut in two.
+/// The bytes `hit` of object `j` were written, the others not: on both sides. What is left of a pointer that was cut in two has no meaning.
 pub open spec fn obj_wrote(kn: Known, mem: Mem, l: Lie, mem2: Mem, s: MState, t: MState, j: nat, hit: spec_fn(nat, int) -> bool) -> bool {
     let (o, o2, a) = (mem.objs[j as int], mem2.objs[j as int], (l.at)(j)->Some_0 as int);
-    forall|i: int| 0 <= i < o.size ==> if #[trigger] hit(j, i) { byte_rep(kn, mem, l, o2.bytes, i, mem_rd(t.mem, a)) } else {
-        &&& o2.bytes[i] == o.bytes[i] && t.mem[wrap(a + i)] == s.mem[wrap(a + i)]
-        &&& o.bytes[i] matches AB::By(_, Some(_)) ==> forall|k: int| i - i % 8 <= k < i - i % 8 + 8 ==> !#[trigger] hit(j, k)
-    }
+    forall|i: int| 0 <= i < o.size ==> if #[trigger] hit(j, i) { byte_rep(kn, mem, l, o2.bytes, i, mem_rd(t.mem, a)) } else { o2.bytes[i] == o.bytes[i] && t.mem[wrap(a + i)] == s.mem[wrap(a + i)] }
 }
 
 /// The machine wrote what it may, `mem2` has it, and `hit` says which bytes of which object.
@@ -143,10 +142,20 @@ proof fn lemma_bytes_wrote(kn: Known, mem: Mem, l: Lie, mem2: Mem, s: MState, t:
     assert(bs2.len() == bs.len());
     assert forall|i: int| 0 <= i < bs2.len() implies #[trigger] byte_rep(kn, mem2, l, bs2, i, g) by {
         assert(byte_rep(kn, mem, l, bs, i, f));
-        if !hit(j, i) {
-            if bs[i] matches AB::By(_, Some(_)) {
-                let w = i - i % 8;
-                assert(word_at(bs, i) is Some);
+        if !hit(j, i) { assert(bs2[i] == bs[i] && g(i) == f(i)); }
+        if !hit(j, i) && (bs2[i] matches AB::By(_, Some(_))) && word_at(bs2, i) is Some {
+            let w = i - i % 8;
+            let u = bs2.subrange(w, w + 8);
+            assert(prov_of(u) is Some && u[0]->By_1 is Some);
+            if exists|k: int| w <= k < w + 8 && #[trigger] hit(j, k) {
+                let k = choose|k: int| w <= k < w + 8 && #[trigger] hit(j, k);
+                assert(k - k % 8 == w);
+                assert(bs2.subrange(w, w + 8)[k - w] == bs2[k]);
+                assert(bs2.subrange(w, w + 8)[i - w] == bs2[i]);
+                assert(byte_rep(kn, mem, l, bs2, k, g));
+                assert(bs2[k] is By && bs2[k]->By_1 is Some);
+                assert(word_at(bs2, k) == word_at(bs2, i));
+            } else {
                 assert forall|k: int| w <= k < w + 8 implies bs2[k] == bs[k] && #[trigger] f(k) == g(k) by { assert(!hit(j, k)); }
                 assert(bs2.subrange(w, w + 8) =~= bs.subrange(w, w + 8)) by {
                     assert forall|q: int| 0 <= q < 8 implies #[trigger] bs2.subrange(w, w + 8)[q] == bs.subrange(w, w + 8)[q] by { assert(!hit(j, w + q)); }

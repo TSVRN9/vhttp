@@ -2,6 +2,7 @@
 //! reached finds no std model or policy row that stands for a body, no reference to memory with an `UnsafeCell`, and the few casts `plain_rv` bounds.
 use crate::eval_tab::*;
 use crate::look::{x_is_leaf, x_vec_int};
+#[cfg(verus_keep_ghost)]
 use crate::lower::FnInfo;
 use crate::lower_fn::{lower_inst, reach};
 #[cfg(verus_keep_ghost)]

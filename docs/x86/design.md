@@ -338,6 +338,7 @@ As built for `fn_refines` rows. `eff` rows are refused.
   gives, its final ones are read out of the new bytes by the pointee's shape, and `after_call` writes them back as MIR does. The bounds
   of the shapes (a `bool` is 0 or 1) are facts from then on. Refused so far: a tail jump, `mem`'s routines, a system call, and a caller that leaves out
   a store because its callee overwrites the pointee unread (LLVM's `writeonly`): the callee's row holds from equal entry slots only.
+- A CALL of `memcpy`, `memmove` or `memset` with a constant length is one step of the machine that no MIR call matches (`tv_memcall`, `calls.md` §3).
 - **Table** (`tv.rs`). `row_step`: in every table that begins with the rows so far, row `k`'s claim at fuel `n` follows from all rows' at less;
   `lemma_all` closes the circle by induction on the fuel, and `lemma_refines` turns the claims into `fn_refines`. A row may use the leaks of
   the rows before it only: a call to itself or a later one costs it its leakage function, not its claim.
@@ -359,12 +360,12 @@ As built for `fn_refines` rows. `eff` rows are refused.
   (`sat_row`, `mem_img::img_ok`). Rows can be accepted once the build has no libc (D8, `cl-x86-rt`). The tests drop those relocations.
 - **Census** (`tests/tv_survey.rs`, 2026-12-22, every local's layout in the dump). *Std build*, 1,822 symbols: 14 accepted with all they call, 908 stop
   at the signature, 759 have no MIR body of that name in a dump (std, core, dependencies), 50 need cuts, 53 stop on the MIR side, the rest at a call, the return or an instruction. *Static executable*, 851 symbols, each with
-  its MIR instance from `image.txt`: 14 accepted with all they call, 651 stop at the signature, 85 on the MIR side, 51 need cuts, 11 are assembly or have
-  no body, the other 39 stop at a call, the return or an instruction. LLVM has inlined most small pure functions. By types, through references (`TV_OWNS=1`), 702 of the 840 with
-  a body have a `Box`, a `Vec` or another raw pointer in the signature and 84 more in a local only: those need `bytes.md`. 25 of the refused signatures have none.
+  its MIR instance from `image.txt`: 20 accepted with all they call, 645 stop at the signature, 85 on the MIR side, 49 are loops for which no cuts were
+  found, 11 are assembly or have no body, the other 41 stop at a call, the return, an instruction or the witness. LLVM has inlined most small pure functions. By types, through references (`TV_OWNS=1`), 702 of the 840 with
+  a body have a `Box`, a `Vec` or another raw pointer in the signature and 84 more in a local only: those need `bytes.md`. 25 of the 651 signatures refused before `&mut` was accepted by shape had none.
   They have a `&mut` (`sha256::compress`, `heap::setup::set_class`; accepted by shape since), arguments past the sixth register (`gcm::ghash_padded`, `rsakey::congruent`) or a
   `&str`; `abi.rs` states stack arguments already, so they are work on the checker alone. Most also loop or call a function without a row.
-- **Rows of the shipped file.** `check_table` accepts 12 of the 14 as one table on the static executable, with nothing left out of the file
+- **Rows of the shipped file.** `check_table` accepts 12 of the 20 as one table, the test's list on the static executable, with nothing left out of the file
   (`tests/tv_data.rs`, `table_of_the_static_executable`); 7 have a leakage function. The policy must let the translator into every crate of the
   dump (`translate-crate`), as the witness check goes through it; `cpol`, which the semantics reads, does not hold that list.
 - **CALL** to a function that has no row, unless only panicking paths reach it; a table read whose index may be one of more than 1024 values.

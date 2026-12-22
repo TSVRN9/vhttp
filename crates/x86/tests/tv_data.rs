@@ -41,8 +41,8 @@ fn flips(img: &mut Image, m: &MirCrate, tb: &Tabs, pol: &Policy, fs: &[(&str, &s
     }
     let (sym, size) = (tab[tab.len() - 1].sym, lens[tab.len() - 1] as usize);
     let check = |img: &Image| {
-        let cs = lens.iter().map(|n| Cert { cuts: vec![], len: n + 15 }).collect();
-        check_cert(img, m, tb, pol, &tab, cs, &vec![true; tab.len() - 1])
+        let cs: Vec<Cert> = lens.iter().map(|n| Cert { cuts: vec![], len: n + 15 }).collect();
+        check_cert(img, &MemTab { memcpy: u64::MAX, memmove: u64::MAX, memset: u64::MAX, bcmp: u64::MAX }, m, tb, pol, &tab, cs, &vec![true; tab.len() - 1])
     };
     assert!(check(img).is_some(), "{} is refused", fs[fs.len() - 1].0);
     let k = img.segs.iter().position(|g| g.x && g.vaddr <= sym && sym < g.vaddr + g.data.len() as u64).unwrap();

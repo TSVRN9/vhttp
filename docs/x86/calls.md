@@ -58,7 +58,7 @@ machine place, and its bytes are terms.
 functions of the image recurse; at a call the callee's bound and the frame fit in the caller's.
 
 **The relation on memory.** One direction only: a MIR byte `By(b, _)` of a public object is the machine's byte at the object's machine place; `Un` says nothing. So
-typed copies, padding and `MaybeUninit` need no cases. Live objects do not overlap, so what a load gives depends on the address, not on the
+typed copies, padding and `MaybeUninit` need no cases. Of what is left of a pointer that was overwritten in part it claims nothing, so a write need not show that it cuts none. Live objects do not overlap, so what a load gives depends on the address, not on the
 provenance; the provenance matters only for whether MIR goes on. Public bytes and arguments never carry the provenance of a private object, which is why
 code that follows an address it was given cannot reach one.
 
@@ -77,14 +77,30 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 |---|---|---|
 | E0 the start: from every entry `_start` makes the MIR body begins, with a place for each global and local (4096 bytes to choose from, so also the machine's address modulo 4096); `check_begin` runs on the dump | `ef_begin.rs` (`theorem_begin`) | proved; what is left to give is `stepped` |
 | E1 the simulation theorem: local steps give `main_refines` | `ef_run.rs`, `ef_sim.rs` (`theorem_main`) | proved |
-| E2 the relation on memory; load, store, new object, death of an object keep it | `ef_mem*.rs` | x86-mir |
-| E3 the MIR side: bytes as terms; places, operands, rvalues, statements | `ef_val.rs`, `ef_place.rs`, `ef_rv.rs`, .. | x86-tvtypes |
+| E2 the relation on memory; load, store, new object, death of an object keep it | `eff_abi.rs`, `ef_mem.rs`, `ef_wrote.rs` | proved: `thm_load`, `thm_store`, `thm_local`, `thm_see`, `thm_private`, `thm_frame`, `thm_kill_all`; E3 to E6 are to call them |
+| E3 the MIR side: bytes as terms; places, operands, rvalues, statements | `ef_val.rs`, `ef_place.rs`, `ef_rv.rs`, .. | x86-tvtypes; values are proved (`bytes.md`) |
 | E4 terminators: calls unfolded in place, returns, intrinsics, drops | `ef_term.rs` | x86-tvtypes |
 | E5 permission facts in the machine's steps | `tv_mem.rs`, `tv_step_rg.rs`, `tv_step_wr.rs` | x86-tvcall |
 | E6 a piece from cut to cut, both logs compared, calls and returns between machine frames | `ef_seg.rs` | x86-tvcall |
 | E7 leaves: the allocator, `sys6`, exit (`rt_call.rs`) | `ef_leaf.rs`, `ef_sys.rs`, `rt_mid.rs`, `rt_re.rs`, `ef_re.rs` | x86-tvdiv, with the cuts. Proved: a request granted, refused, a block given back (`thm_alloc`, `thm_refused`, `thm_free`); any writes to seen objects (`ef_wrote::thm_wrote`); every system call that returns (`ef_sys::thm_sys`, `thm_mmap`), if bytes sent are no part of a pointer and no buffer cuts one. `__rust_realloc` and `__rust_alloc_zeroed`, the image's code and MIR's step in one theorem each (`ef_re::thm_realloc_run`, `thm_zeroed_run`), if the frame is no part of the heap or of an object and the size asked for cuts no pointer of the block. Open: exit; the pieces of `ef_sim` made from these |
+| E8 after a panic: `check_dies` runs the panic code of the image on known, `rsp`-relative and unknown words, both sides of a branch it cannot decide; what it passes is `panics`: a piece that leads to such an entry shows `dies`. `rust_begin_unwind` first, whose pass ends the runs of the others | `ef_die_fx.rs`, `ef_die.rs` | proved; passes on the shipped file from 12 entries (`tests/image.rs`) |
 
-## 3. The order
+## 3. Calls of the byte routines
+
+LLVM writes `memcpy` and `memset` where MIR copies or fills, so the MIR path has no call there. `tv_memcall` takes one as a step of the machine alone, with any MIR leaf: from
+the routine's address (`Cx::mt`, which `check_mem` has compared with the image) to the return address in the slot at `rsp`. What it asks: both
+ranges where the caller may read or write them, by the check a callee's regions pass (`tv_area::place`); the length a constant under the facts. The run is `lemma_cpy`
+or `lemma_set`, its leaks a node `PT::Mem` of the row's leakage tree, whose addresses and length must be public as any leaked operand (not the
+byte `memset` stores).
+
+What it knows afterwards: the source is read as a list of words, the widest the state has, and written at the destination in the same words (`tv_words`), so a copy
+of a struct costs a term for 8 bytes. A byte that nothing is known of, such as padding or a `MaybeUninit`, becomes a variable of its own under the
+valuation at the return; it is refused only if the MIR result needs it. Overlap needs no case, for all is read before anything is written.
+
+Open: a length that is not constant (65 of the 212 calls of `memcpy`), which needs a write of symbolic length in the log; `bcmp`, which no shipped code calls; the tail jumps
+`jmp memcpy` and `jmp memset` (one of each).
+
+## 4. The order
 
 | Step | State |
 |---|---|
@@ -92,7 +108,7 @@ the memory relation, the MIR side over bytes, permission facts, the comparison o
 | Jump tables, constants of the image | done |
 | `&mut` parameters: entry, writes in MIR, stores and read-modify-write of regions, the return | done for shapes with fixed offsets; a store at an index only bounded is refused |
 | A caller of a row with `&mut` parameters | done (`tv_back`), for pointees of a size the shape gives; `&mut [T]` is refused |
-| `mem`'s routines at a constant length, as a step (`mem_step`'s rows) | open |
+| Calls of `memcpy`, `memmove`, `memset` | done (`tv_memcall`, `tv_words`) for a constant length up to 4096, and for `memset` a constant byte; no shipped function is accepted by it alone, since those that call them are refused before (89 of 111 at the signature) |
 | Tail jumps: a JMP to a row's address with the stack as at entry | open |
 | Eff rows, stages E1 to E7 above | begun |
 | The producer of cuts for loops, unverified | open |

@@ -48,7 +48,7 @@ pub proof fn h_bin(z: Fix, s: MState, o: int, l: nat, op: Alu, r: Gpr, src: Opnd
         at_op(z, s, o, alu(op, rg(r), src), l), src is Reg || (src matches Opnd::Imm(k) && 0 <= k),
         op is Add || op is Sub || op is Or || op is Xor, r != Gpr::Rsp,
     ensures
-        inside(z, s2), goes(z, s, s2, seq![lp(z.at, o)], 1),
+        inside(z, s2), goesa(z, s, s2, seq![lp(z.at, o)], 1),
         s2 == (MState { rip: pc(z, o + l), flags: s2.flags,
             gpr: s.gpr.update(gpr_index(r) as int, alu_val(op, Width::W8, gv(s, r), src_val(s, src), false)), ..s }),
 {
@@ -61,7 +61,7 @@ pub proof fn h_bin(z: Fix, s: MState, o: int, l: nat, op: Alu, r: Gpr, src: Opnd
     f_alu(z.ctx.fs, s, op, r, src, l);
     let v = alu_val(op, Width::W8, gv(s, r), src_val(s, src), false);
     let s2 = put_r(s, l, r, v, alu_flags(op, Width::W8, gv(s, r), src_val(s, src), false, v));
-    lemma_one(z, s, o, alu(op, rg(r), src), l, s2, pc1(s));
+    lemma_one_a(z, s, o, alu(op, rg(r), src), l, s2, pc1(s));
     s2
 }
 
@@ -70,7 +70,7 @@ pub proof fn h_bin(z: Fix, s: MState, o: int, l: nat, op: Alu, r: Gpr, src: Opnd
 pub proof fn h_cmp(z: Fix, s: MState, o: int, l: nat, r: Gpr, src: Opnd) -> (s2: MState)
     requires at_op(z, s, o, alu(Alu::Cmp, rg(r), src), l), src is Reg || (src matches Opnd::Imm(k) && 0 <= k),
     ensures
-        inside(z, s2), goes(z, s, s2, seq![lp(z.at, o)], 1),
+        inside(z, s2), goesa(z, s, s2, seq![lp(z.at, o)], 1),
         s2 == (MState { rip: pc(z, o + l), flags: s2.flags, ..s }),
         cond(Cond::B, s2.flags) == Some(gv(s, r) < src_val(s, src)),
 {
@@ -88,7 +88,7 @@ pub proof fn h_cmp(z: Fix, s: MState, o: int, l: nat, r: Gpr, src: Opnd) -> (s2:
     let f = alu_flags(Alu::Cmp, Width::W8, a, b, false, alu_val(Alu::Cmp, Width::W8, a, b, false));
     let s2 = put_r(s, l, r, a, f);
     assert(s2.gpr =~= s.gpr);
-    lemma_one(z, s, o, alu(Alu::Cmp, rg(r), src), l, s2, pc1(s));
+    lemma_one_a(z, s, o, alu(Alu::Cmp, rg(r), src), l, s2, pc1(s));
     s2
 }
 
@@ -97,7 +97,7 @@ pub proof fn h_cmp(z: Fix, s: MState, o: int, l: nat, r: Gpr, src: Opnd) -> (s2:
 pub proof fn h_test(z: Fix, s: MState, o: int, l: nat, r: Gpr) -> (s2: MState)
     requires at_op(z, s, o, alu(Alu::Test, rg(r), rg(r)), l),
     ensures
-        inside(z, s2), goes(z, s, s2, seq![lp(z.at, o)], 1),
+        inside(z, s2), goesa(z, s, s2, seq![lp(z.at, o)], 1),
         s2 == (MState { rip: pc(z, o + l), flags: s2.flags, ..s }),
         cond(Cond::E, s2.flags) == Some(gv(s, r) == 0),
         cond(Cond::Ne, s2.flags) == Some(gv(s, r) != 0),
@@ -115,7 +115,7 @@ pub proof fn h_test(z: Fix, s: MState, o: int, l: nat, r: Gpr) -> (s2: MState)
     let f = alu_flags(Alu::Test, Width::W8, a, a, false, alu_val(Alu::Test, Width::W8, a, a, false));
     let s2 = put_r(s, l, r, a, f);
     assert(s2.gpr =~= s.gpr);
-    lemma_one(z, s, o, alu(Alu::Test, rg(r), rg(r)), l, s2, pc1(s));
+    lemma_one_a(z, s, o, alu(Alu::Test, rg(r), rg(r)), l, s2, pc1(s));
     s2
 }
 
@@ -126,7 +126,7 @@ pub proof fn h_jcc(z: Fix, s: MState, o: int, l: nat, c: Cond, t: u64, tgt: int,
         at_op(z, s, o, Instr::Jcc { c, t }, l), cond(c, s.flags) == Some(b),
         o + l + t == tgt || o + l + t == tgt + 0x1_0000_0000_0000_0000, 0 <= tgt <= z.bs.len(),
     ensures
-        inside(z, s2), goes(z, s, s2, seq![lp(z.at, o), taken(b)], 1),
+        inside(z, s2), goesa(z, s, s2, seq![lp(z.at, o), taken(b)], 1),
         s2 == go_to(s, pc(z, if b { tgt } else { o + l })),
 {
     hide(dec0);
@@ -139,7 +139,7 @@ pub proof fn h_jcc(z: Fix, s: MState, o: int, l: nat, c: Cond, t: u64, tgt: int,
     f_jcc(z.ctx.fs, s, c, abs, l, b);
     let s2 = go_to(s, if b { abs } else { wrap(s.rip + l) });
     let ev = pc1(s) + seq![taken(b)];
-    lemma_one(z, s, o, Instr::Jcc { c, t }, l, s2, ev);
+    lemma_one_a(z, s, o, Instr::Jcc { c, t }, l, s2, ev);
     assert(ev =~= seq![lp(z.at, o), taken(b)]);
     s2
 }
@@ -151,7 +151,7 @@ pub proof fn h_jmp(z: Fix, s: MState, o: int, l: nat, t: u64, tgt: int) -> (s2: 
         at_op(z, s, o, Instr::Jmp { t: Target::Direct(t) }, l),
         o + l + t == tgt || o + l + t == tgt + 0x1_0000_0000_0000_0000, 0 <= tgt <= z.bs.len(),
     ensures
-        inside(z, s2), goes(z, s, s2, seq![lp(z.at, o), Leak::Vt(seq![])], 1),
+        inside(z, s2), goesa(z, s, s2, seq![lp(z.at, o), Leak::Vt(seq![])], 1),
         s2 == go_to(s, pc(z, tgt)),
 {
     hide(dec0);
@@ -163,7 +163,7 @@ pub proof fn h_jmp(z: Fix, s: MState, o: int, l: nat, t: u64, tgt: int) -> (s2: 
     f_jmp(z.ctx.fs, s, abs, l);
     let s2 = go_to(s, abs);
     let ev = pc1(s) + seq![Leak::Vt(seq![])];
-    lemma_one(z, s, o, Instr::Jmp { t: Target::Direct(t) }, l, s2, ev);
+    lemma_one_a(z, s, o, Instr::Jmp { t: Target::Direct(t) }, l, s2, ev);
     assert(ev =~= seq![lp(z.at, o), Leak::Vt(seq![])]);
     s2
 }
@@ -173,7 +173,7 @@ pub proof fn h_jmp(z: Fix, s: MState, o: int, l: nat, t: u64, tgt: int) -> (s2: 
 pub proof fn h_ret(z: Fix, s: MState, o: int) -> (s2: MState)
     requires at_op(z, s, o, Instr::Ret, 1), mapped(s, s.gpr[4], 8),
     ensures
-        goes(z, s, s2, seq![lp(z.at, o), Leak::Vt(seq![]), Leak::Rd(s.gpr[4], 8)], 1),
+        goesa(z, s, s2, seq![lp(z.at, o), Leak::Vt(seq![]), Leak::Rd(s.gpr[4], 8)], 1),
         s2 == after_ret(s),
 {
     hide(dec0);
@@ -184,36 +184,36 @@ pub proof fn h_ret(z: Fix, s: MState, o: int) -> (s2: MState)
     room(z, s);
     f_ret(z.ctx.fs, s, 1);
     let ev = pc1(s) + seq![Leak::Vt(seq![]), Leak::Rd(s.gpr[4], 8)];
-    lemma_one(z, s, o, Instr::Ret, 1, after_ret(s), ev);
+    lemma_one_a(z, s, o, Instr::Ret, 1, after_ret(s), ev);
     assert(ev =~= seq![lp(z.at, o), Leak::Vt(seq![]), Leak::Rd(s.gpr[4], 8)]);
     after_ret(s)
 }
 
 /// `goes`, one more step.
 pub proof fn then(z: Fix, a: MState, b: MState, c: MState, t: Seq<Leak>, m: nat, ev: Seq<Leak>)
-    requires goes(z, a, b, t, m), goes(z, b, c, ev, 1),
-    ensures goes(z, a, c, t + ev, m + 1),
+    requires goesa(z, a, b, t, m), goesa(z, b, c, ev, 1),
+    ensures goesa(z, a, c, t + ev, m + 1),
 {
-    lemma_goes_trans(z, a, b, c, t, m, ev, 1);
+    lemma_goesa_trans(z, a, b, c, t, m, ev, 1);
 }
 
 // ---- memory ----
 
 /// `[a + k, a + k + m)` of a writable or mapped range.
 pub proof fn lemma_sub_range(s: MState, a: u64, n: nat, k: nat, m: nat)
-    requires k + m <= n, a + n <= u64::MAX,
+    requires k + m <= n, a + n <= 0x1_0000_0000_0000_0000,
     ensures
-        writable(s, a, n) ==> writable(s, (a + k) as u64, m),
-        mapped(s, a, n) ==> mapped(s, (a + k) as u64, m),
+        writable(s, a, n) ==> writable(s, wrap(a + k), m),
+        mapped(s, a, n) ==> mapped(s, wrap(a + k), m),
 {
-    assert forall|j: int| 0 <= j < m implies #[trigger] wrap((a + k) as u64 + j) == wrap(a + (k + j)) by {}
+    assert forall|j: int| 0 <= j < m implies #[trigger] wrap(wrap(a + k) + j) == wrap(a + (k + j)) by {}
     if writable(s, a, n) {
-        assert forall|j: int| 0 <= j < m implies s.wr.contains(#[trigger] wrap((a + k) as u64 + j)) by {
+        assert forall|j: int| 0 <= j < m implies s.wr.contains(#[trigger] wrap(wrap(a + k) + j)) by {
             assert(s.wr.contains(wrap(a + (k + j))));
         }
     }
     if mapped(s, a, n) {
-        assert forall|j: int| 0 <= j < m implies s.mem.dom().contains(#[trigger] wrap((a + k) as u64 + j)) by {
+        assert forall|j: int| 0 <= j < m implies s.mem.dom().contains(#[trigger] wrap(wrap(a + k) + j)) by {
             assert(s.mem.dom().contains(wrap(a + (k + j))));
         }
     }
@@ -222,7 +222,7 @@ pub proof fn lemma_sub_range(s: MState, a: u64, n: nat, k: nat, m: nat)
 /// Writes inside a writable range keep the code in place.
 pub proof fn lemma_code_keep(z: Fix, s: MState, m2: Map<u64, u8>, a: u64, n: nat)
     requires
-        code_in(z, s.mem, s.wr), writable(s, a, n), a + n <= u64::MAX, m2.dom() == s.mem.dom(),
+        code_in(z, s.mem, s.wr), writable(s, a, n), a + n <= 0x1_0000_0000_0000_0000, m2.dom() == s.mem.dom(),
         forall|b: u64| #[trigger] s.mem.dom().contains(b) && !(a <= b < a + n) ==> m2[b] == s.mem[b],
     ensures code_in(z, m2, s.wr),
 {
@@ -264,11 +264,10 @@ pub open spec fn fill(x: nat, n: nat) -> nat
 
 /// Storing `fill(x, n)` writes `x` to each of the `n` bytes.
 pub proof fn lemma_put_fill(m: Map<u64, u8>, a: u64, n: nat, x: nat)
-    requires x < 0x100, a + n <= u64::MAX, forall|b: u64| a <= b < a + n ==> #[trigger] m.dom().contains(b),
+    requires x < 0x100, a + n <= 0x1_0000_0000_0000_0000, forall|b: u64| a <= b < a + n ==> #[trigger] m.dom().contains(b),
     ensures
         put_bytes(m, a, n, fill(x, n)).dom() == m.dom(),
-        forall|b: u64| #[trigger] m.dom().contains(b) ==>
-            put_bytes(m, a, n, fill(x, n))[b] == if a <= b < a + n { x as u8 } else { m[b] },
+        forall|b: u64| #[trigger] put_bytes(m, a, n, fill(x, n))[b] == if a <= b < a + n { x as u8 } else { m[b] },
     decreases n,
 {
     if n > 0 {
@@ -280,7 +279,7 @@ pub proof fn lemma_put_fill(m: Map<u64, u8>, a: u64, n: nat, x: nat)
         assert(m.dom().contains(a));
         assert(m1.dom() =~= m.dom());
         let a1 = wrap(a + 1);
-        assert(a1 == a + 1);
+        if n > 1 { assert(a1 == a + 1); }
         lemma_put_fill(m1, a1, (n - 1) as nat, x);
         assert(put_bytes(m, a, n, v) == put_bytes(m1, a1, (n - 1) as nat, r));
     }
@@ -309,7 +308,7 @@ pub open spec fn set8(at: u64, d: u64, n: u64) -> Seq<Leak>
         seq![lp(at, 0x15), lp(at, 0x19), taken(true)]
     } else {
         seq![lp(at, 0x15), lp(at, 0x19), taken(false), lp(at, 0x1b), Leak::Wr(d, 8), lp(at, 0x1e), lp(at, 0x22), lp(at, 0x26),
-            Leak::Vt(seq![])] + set8(at, (d + 8) as u64, (n - 8) as u64)
+            Leak::Vt(seq![])] + set8(at, wrap(d + 8), (n - 8) as u64)
     }
 }
 
@@ -321,13 +320,13 @@ pub open spec fn set1(at: u64, d: u64, n: u64) -> Seq<Leak>
         seq![lp(at, 0x28), lp(at, 0x2b), taken(true)]
     } else {
         seq![lp(at, 0x28), lp(at, 0x2b), taken(false), lp(at, 0x2d), Leak::Wr(d, 1), lp(at, 0x30), lp(at, 0x34), lp(at, 0x38),
-            Leak::Vt(seq![])] + set1(at, (d + 1) as u64, (n - 1) as u64)
+            Leak::Vt(seq![])] + set1(at, wrap(d + 1), (n - 1) as u64)
     }
 }
 
 /// `memset`'s whole trace: the addresses and the length, never the fill byte.
 pub open spec fn set_leak(at: u64, rsp: u64, d: u64, n: u64) -> Seq<Leak> {
-    seq![lp(at, 0x0), lp(at, 0x3), lp(at, 0x7), lp(at, 0x11)] + set8(at, d, n) + set1(at, (d + 8 * (n / 8)) as u64, n % 8)
+    seq![lp(at, 0x0), lp(at, 0x3), lp(at, 0x7), lp(at, 0x11)] + set8(at, d, n) + set1(at, wrap(d + 8 * (n / 8)), n % 8)
         + seq![lp(at, 0x3a), Leak::Vt(seq![]), Leak::Rd(rsp, 8)]
 }
 
@@ -339,7 +338,7 @@ pub open spec fn filled(s: MState, s2: MState, d: u64, n: nat, x: nat, rdi: u64,
     &&& s2.gpr == s.gpr.update(7, rdi).update(2, rdx)
     &&& s2.xmm == s.xmm && s2.wr == s.wr && s2.df == s.df
     &&& s2.mem.dom() == s.mem.dom()
-    &&& forall|b: u64| #[trigger] s.mem.dom().contains(b) ==> s2.mem[b] == if d <= b < d + n { x as u8 } else { s.mem[b] }
+    &&& forall|b: u64| #[trigger] s2.mem[b] == if d <= b < d + n { x as u8 } else { s.mem[b] }
 }
 
 /// What both loops ask: the range left is writable and mapped, and rsi holds the byte `x` in all of its bytes.
@@ -347,7 +346,7 @@ pub open spec fn loop_ok(z: Fix, s: MState, x: nat) -> bool {
     &&& inside(z, s)
     &&& z.bs == set_code()
     &&& x < 0x100 && s.gpr[6] == fill(x, 8)
-    &&& s.gpr[7] + s.gpr[2] <= u64::MAX
+    &&& s.gpr[7] + s.gpr[2] <= 0x1_0000_0000_0000_0000
     &&& writable(s, s.gpr[7], s.gpr[2] as nat) && mapped(s, s.gpr[7], s.gpr[2] as nat)
 }
 
@@ -356,14 +355,13 @@ pub open spec fn loop_ok(z: Fix, s: MState, x: nat) -> bool {
 proof fn h_st(z: Fix, s: MState, o: int, w: Width, x: nat) -> (s2: MState)
     requires
         at_op(z, s, o, Instr::Mov { w, dst: md(Gpr::Rdi), src: rg(Gpr::Rsi) }, 3), w is W1 || w is W8,
-        x < 0x100, s.gpr[6] == fill(x, 8), s.gpr[7] + width_bytes(w) <= u64::MAX,
+        x < 0x100, s.gpr[6] == fill(x, 8), s.gpr[7] + width_bytes(w) <= 0x1_0000_0000_0000_0000,
         writable(s, s.gpr[7], width_bytes(w)), mapped(s, s.gpr[7], width_bytes(w)),
     ensures
-        inside(z, s2), goes(z, s, s2, seq![lp(z.at, o), Leak::Wr(s.gpr[7], width_bytes(w))], 1),
+        inside(z, s2), goesa(z, s, s2, seq![lp(z.at, o), Leak::Wr(s.gpr[7], width_bytes(w))], 1),
         s2 == (MState { rip: pc(z, o + 3), mem: s2.mem, ..s }),
         s2.mem.dom() == s.mem.dom(),
-        forall|b: u64| #[trigger] s.mem.dom().contains(b) ==>
-            s2.mem[b] == if s.gpr[7] <= b < s.gpr[7] + width_bytes(w) { x as u8 } else { s.mem[b] },
+        forall|b: u64| #[trigger] s2.mem[b] == if s.gpr[7] <= b < s.gpr[7] + width_bytes(w) { x as u8 } else { s.mem[b] },
 {
     hide(dec0);
     hide(step_instr);
@@ -377,7 +375,7 @@ proof fn h_st(z: Fix, s: MState, o: int, w: Width, x: nat) -> (s2: MState)
     f_st(z.ctx.fs, s, w, Gpr::Rdi, Gpr::Rsi, 3);
     let s2 = put_m(s, 3, d, n, v);
     let ev = pc1(s) + seq![Leak::Wr(d, n)];
-    lemma_one(z, s, o, Instr::Mov { w, dst: md(Gpr::Rdi), src: rg(Gpr::Rsi) }, 3, s2, ev);
+    lemma_one_a(z, s, o, Instr::Mov { w, dst: md(Gpr::Rdi), src: rg(Gpr::Rsi) }, 3, s2, ev);
     assert forall|b: u64| d <= b < d + n implies #[trigger] s.mem.dom().contains(b) by {
         reveal(mapped);
         assert(wrap(d + (b - d)) == b);
@@ -393,7 +391,7 @@ proof fn set8_head(z: Fix, s: MState) -> (s2: MState)
     requires inside(z, s), z.bs == set_code(), s.rip == pc(z, 0x15),
     ensures
         inside(z, s2),
-        goes(z, s, s2, seq![lp(z.at, 0x15), lp(z.at, 0x19), taken(s.gpr[2] < 8)], 2),
+        goesa(z, s, s2, seq![lp(z.at, 0x15), lp(z.at, 0x19), taken(s.gpr[2] < 8)], 2),
         s2 == (MState { rip: pc(z, if s.gpr[2] < 8 { 0x28int } else { 0x1b }), flags: s2.flags, ..s }),
 {
     hide(dec0);
@@ -405,7 +403,7 @@ proof fn set8_head(z: Fix, s: MState) -> (s2: MState)
     set_dec(0x19);
     let s1 = h_cmp(z, s, 0x15, 4, Gpr::Rdx, Opnd::Imm(0x8));
     let s2 = h_jcc(z, s1, 0x19, 2, Cond::B, 0xd, 0x28, s.gpr[2] < 8);
-    lemma_goes_trans(z, s, s1, s2, seq![lp(z.at, 0x15)], 1, seq![lp(z.at, 0x19), taken(s.gpr[2] < 8)], 1);
+    lemma_goesa_trans(z, s, s1, s2, seq![lp(z.at, 0x15)], 1, seq![lp(z.at, 0x19), taken(s.gpr[2] < 8)], 1);
     assert(seq![lp(z.at, 0x15)] + seq![lp(z.at, 0x19), taken(s.gpr[2] < 8)] =~= seq![lp(z.at, 0x15), lp(z.at, 0x19), taken(s.gpr[2] < 8)]);
     s2
 }
@@ -415,9 +413,9 @@ proof fn set8_body(z: Fix, s: MState, x: nat) -> (s4: MState)
     requires loop_ok(z, s, x), s.rip == pc(z, 0x1b), s.gpr[2] >= 8,
     ensures
         loop_ok(z, s4, x), s4.rip == pc(z, 0x15),
-        goes(z, s, s4, seq![lp(z.at, 0x1b), Leak::Wr(s.gpr[7], 8), lp(z.at, 0x1e), lp(z.at, 0x22), lp(z.at, 0x26),
+        goesa(z, s, s4, seq![lp(z.at, 0x1b), Leak::Wr(s.gpr[7], 8), lp(z.at, 0x1e), lp(z.at, 0x22), lp(z.at, 0x26),
             Leak::Vt(seq![])], 4),
-        filled(s, s4, s.gpr[7], 8, x, (s.gpr[7] + 8) as u64, (s.gpr[2] - 8) as u64),
+        filled(s, s4, s.gpr[7], 8, x, wrap(s.gpr[7] + 8), (s.gpr[2] - 8) as u64),
 {
     hide(dec0);
     hide(code_in);
@@ -444,7 +442,7 @@ proof fn set8_body(z: Fix, s: MState, x: nat) -> (s4: MState)
     then(z, s, s3, s4, t1 + seq![lp(z.at, 0x1e)] + seq![lp(z.at, 0x22)], 3, seq![lp(z.at, 0x26), Leak::Vt(seq![])]);
     assert(t1 + seq![lp(z.at, 0x1e)] + seq![lp(z.at, 0x22)] + seq![lp(z.at, 0x26), Leak::Vt(seq![])]
         =~= seq![lp(z.at, 0x1b), Leak::Wr(d, 8), lp(z.at, 0x1e), lp(z.at, 0x22), lp(z.at, 0x26), Leak::Vt(seq![])]);
-    assert(s4.gpr =~= s.gpr.update(7, (d + 8) as u64).update(2, (n - 8) as u64));
+    assert(s4.gpr =~= s.gpr.update(7, wrap(d + 8)).update(2, (n - 8) as u64));
     lemma_sub_range(s, d, n as nat, 8, (n - 8) as nat);
     reveal(writable);
     reveal(mapped);
@@ -452,30 +450,46 @@ proof fn set8_body(z: Fix, s: MState, x: nat) -> (s4: MState)
     s4
 }
 
+/// What is left after one turn of the 8-byte loop.
+proof fn lemma_left8(d: u64, n: u64)
+    requires n >= 8, d + n <= 0x1_0000_0000_0000_0000,
+    ensures
+        (n - 8) as u64 == n - 8, (n - 8) % 8 == n % 8, 8 * ((n - 8) / 8) == 8 * (n / 8) - 8, 8 <= 8 * (n / 8) <= n,
+        wrap(wrap(d + 8) + 8 * ((n - 8) / 8)) == wrap(d + 8 * (n / 8)), (n - 8) / 8 > 0 ==> wrap(d + 8) == d + 8,
+{
+}
+
 /// The 8-byte loop: it fills `8 * (n / 8)` bytes and leaves at 0x28.
 proof fn loop8(z: Fix, s: MState, x: nat) -> (r: (nat, MState))
     requires loop_ok(z, s, x), s.rip == pc(z, 0x15),
     ensures
-        goes(z, s, r.1, set8(z.at, s.gpr[7], s.gpr[2]), r.0),
+        goesa(z, s, r.1, set8(z.at, s.gpr[7], s.gpr[2]), r.0),
         inside(z, r.1), r.1.rip == pc(z, 0x28),
-        filled(s, r.1, s.gpr[7], (8 * (s.gpr[2] / 8)) as nat, x, (s.gpr[7] + 8 * (s.gpr[2] / 8)) as u64, s.gpr[2] % 8),
+        filled(s, r.1, s.gpr[7], (8 * (s.gpr[2] / 8)) as nat, x, wrap(s.gpr[7] + 8 * (s.gpr[2] / 8)), s.gpr[2] % 8),
     decreases s.gpr[2],
 {
+    hide(code_in);
+    hide(set_code);
+    hide(writable);
+    hide(mapped);
+    hide(wrap);
     let (d, n) = (s.gpr[7], s.gpr[2]);
     let h = set8_head(z, s);
     let th = seq![lp(z.at, 0x15), lp(z.at, 0x19), taken(n < 8)];
     if n < 8 {
+        assert(wrap(d as int) == d) by { reveal(wrap); }
         assert(h.gpr =~= s.gpr.update(7, d).update(2, n));
         (2, h)
     } else {
         assert(writable(h, d, n as nat) && mapped(h, d, n as nat)) by { reveal(writable); reveal(mapped); }
         let b = set8_body(z, h, x);
         let tb = seq![lp(z.at, 0x1b), Leak::Wr(d, 8), lp(z.at, 0x1e), lp(z.at, 0x22), lp(z.at, 0x26), Leak::Vt(seq![])];
+        lemma_left8(d, n);
         let (m, e) = loop8(z, b, x);
-        lemma_goes_trans(z, s, h, b, th, 2, tb, 4);
-        lemma_goes_trans(z, s, b, e, th + tb, 6, set8(z.at, (d + 8) as u64, (n - 8) as u64), m);
-        assert(th + tb + set8(z.at, (d + 8) as u64, (n - 8) as u64) =~= set8(z.at, d, n));
-        assert(e.gpr =~= s.gpr.update(7, (d + 8 * (n / 8)) as u64).update(2, n % 8));
+        lemma_goesa_trans(z, s, h, b, th, 2, tb, 4);
+        lemma_goesa_trans(z, s, b, e, th + tb, 6, set8(z.at, wrap(d + 8), (n - 8) as u64), m);
+        assert(th + tb + set8(z.at, wrap(d + 8), (n - 8) as u64) =~= set8(z.at, d, n));
+        assert(e.gpr =~= s.gpr.update(7, wrap(d + 8 * (n / 8))).update(2, n % 8));
         ((6 + m) as nat, e)
     }
 }
@@ -485,7 +499,7 @@ proof fn set1_head(z: Fix, s: MState) -> (s2: MState)
     requires inside(z, s), z.bs == set_code(), s.rip == pc(z, 0x28),
     ensures
         inside(z, s2),
-        goes(z, s, s2, seq![lp(z.at, 0x28), lp(z.at, 0x2b), taken(s.gpr[2] == 0)], 2),
+        goesa(z, s, s2, seq![lp(z.at, 0x28), lp(z.at, 0x2b), taken(s.gpr[2] == 0)], 2),
         s2 == (MState { rip: pc(z, if s.gpr[2] == 0 { 0x3aint } else { 0x2d }), flags: s2.flags, ..s }),
 {
     hide(dec0);
@@ -497,7 +511,7 @@ proof fn set1_head(z: Fix, s: MState) -> (s2: MState)
     set_dec(0x2b);
     let s1 = h_test(z, s, 0x28, 3, Gpr::Rdx);
     let s2 = h_jcc(z, s1, 0x2b, 2, Cond::E, 0xd, 0x3a, s.gpr[2] == 0);
-    lemma_goes_trans(z, s, s1, s2, seq![lp(z.at, 0x28)], 1, seq![lp(z.at, 0x2b), taken(s.gpr[2] == 0)], 1);
+    lemma_goesa_trans(z, s, s1, s2, seq![lp(z.at, 0x28)], 1, seq![lp(z.at, 0x2b), taken(s.gpr[2] == 0)], 1);
     assert(seq![lp(z.at, 0x28)] + seq![lp(z.at, 0x2b), taken(s.gpr[2] == 0)] =~= seq![lp(z.at, 0x28), lp(z.at, 0x2b), taken(s.gpr[2] == 0)]);
     s2
 }
@@ -507,9 +521,9 @@ proof fn set1_body(z: Fix, s: MState, x: nat) -> (s4: MState)
     requires loop_ok(z, s, x), s.rip == pc(z, 0x2d), s.gpr[2] >= 1,
     ensures
         loop_ok(z, s4, x), s4.rip == pc(z, 0x28),
-        goes(z, s, s4, seq![lp(z.at, 0x2d), Leak::Wr(s.gpr[7], 1), lp(z.at, 0x30), lp(z.at, 0x34), lp(z.at, 0x38),
+        goesa(z, s, s4, seq![lp(z.at, 0x2d), Leak::Wr(s.gpr[7], 1), lp(z.at, 0x30), lp(z.at, 0x34), lp(z.at, 0x38),
             Leak::Vt(seq![])], 4),
-        filled(s, s4, s.gpr[7], 1, x, (s.gpr[7] + 1) as u64, (s.gpr[2] - 1) as u64),
+        filled(s, s4, s.gpr[7], 1, x, wrap(s.gpr[7] + 1), (s.gpr[2] - 1) as u64),
 {
     hide(dec0);
     hide(code_in);
@@ -536,7 +550,7 @@ proof fn set1_body(z: Fix, s: MState, x: nat) -> (s4: MState)
     then(z, s, s3, s4, t1 + seq![lp(z.at, 0x30)] + seq![lp(z.at, 0x34)], 3, seq![lp(z.at, 0x38), Leak::Vt(seq![])]);
     assert(t1 + seq![lp(z.at, 0x30)] + seq![lp(z.at, 0x34)] + seq![lp(z.at, 0x38), Leak::Vt(seq![])]
         =~= seq![lp(z.at, 0x2d), Leak::Wr(d, 1), lp(z.at, 0x30), lp(z.at, 0x34), lp(z.at, 0x38), Leak::Vt(seq![])]);
-    assert(s4.gpr =~= s.gpr.update(7, (d + 1) as u64).update(2, (n - 1) as u64));
+    assert(s4.gpr =~= s.gpr.update(7, wrap(d + 1)).update(2, (n - 1) as u64));
     lemma_sub_range(s, d, n as nat, 1, (n - 1) as nat);
     reveal(writable);
     reveal(mapped);
@@ -548,9 +562,9 @@ proof fn set1_body(z: Fix, s: MState, x: nat) -> (s4: MState)
 proof fn loop1(z: Fix, s: MState, x: nat) -> (r: (nat, MState))
     requires loop_ok(z, s, x), s.rip == pc(z, 0x28),
     ensures
-        goes(z, s, r.1, set1(z.at, s.gpr[7], s.gpr[2]), r.0),
+        goesa(z, s, r.1, set1(z.at, s.gpr[7], s.gpr[2]), r.0),
         inside(z, r.1), r.1.rip == pc(z, 0x3a),
-        filled(s, r.1, s.gpr[7], s.gpr[2] as nat, x, (s.gpr[7] + s.gpr[2]) as u64, 0),
+        filled(s, r.1, s.gpr[7], s.gpr[2] as nat, x, wrap(s.gpr[7] + s.gpr[2]), 0),
     decreases s.gpr[2],
 {
     hide(code_in);
@@ -568,10 +582,10 @@ proof fn loop1(z: Fix, s: MState, x: nat) -> (r: (nat, MState))
         let b = set1_body(z, h, x);
         let tb = seq![lp(z.at, 0x2d), Leak::Wr(d, 1), lp(z.at, 0x30), lp(z.at, 0x34), lp(z.at, 0x38), Leak::Vt(seq![])];
         let (m, e) = loop1(z, b, x);
-        lemma_goes_trans(z, s, h, b, th, 2, tb, 4);
-        lemma_goes_trans(z, s, b, e, th + tb, 6, set1(z.at, (d + 1) as u64, (n - 1) as u64), m);
-        assert(th + tb + set1(z.at, (d + 1) as u64, (n - 1) as u64) =~= set1(z.at, d, n));
-        assert(e.gpr =~= s.gpr.update(7, (d + n) as u64).update(2, 0));
+        lemma_goesa_trans(z, s, h, b, th, 2, tb, 4);
+        lemma_goesa_trans(z, s, b, e, th + tb, 6, set1(z.at, wrap(d + 1), (n - 1) as u64), m);
+        assert(th + tb + set1(z.at, wrap(d + 1), (n - 1) as u64) =~= set1(z.at, d, n));
+        assert(e.gpr =~= s.gpr.update(7, wrap(d + n)).update(2, 0));
         ((6 + m) as nat, e)
     }
 }
@@ -664,7 +678,7 @@ pub proof fn h_mov(z: Fix, s: MState, o: int, l: nat, r: Gpr, src: Opnd) -> (s2:
         at_op(z, s, o, Instr::Mov { w: Width::W8, dst: rg(r), src }, l), src is Reg || (src matches Opnd::Imm(k) && 0 <= k),
         r != Gpr::Rsp,
     ensures
-        inside(z, s2), goes(z, s, s2, seq![lp(z.at, o)], 1),
+        inside(z, s2), goesa(z, s, s2, seq![lp(z.at, o)], 1),
         s2 == (MState { rip: pc(z, o + l), gpr: s.gpr.update(gpr_index(r) as int, src_val(s, src)), ..s }),
 {
     hide(dec0);
@@ -673,7 +687,7 @@ pub proof fn h_mov(z: Fix, s: MState, o: int, l: nat, r: Gpr, src: Opnd) -> (s2:
     room(z, s);
     f_mov(z.ctx.fs, s, r, src, l);
     let s2 = put_r(s, l, r, src_val(s, src), s.flags);
-    lemma_one(z, s, o, Instr::Mov { w: Width::W8, dst: rg(r), src }, l, s2, pc1(s));
+    lemma_one_a(z, s, o, Instr::Mov { w: Width::W8, dst: rg(r), src }, l, s2, pc1(s));
     s2
 }
 
@@ -684,7 +698,7 @@ pub proof fn h_zxb(z: Fix, s: MState, o: int, l: nat, i: Instr, r: Gpr, q: Gpr) 
         at_op(z, s, o, i, l), r != Gpr::Rsp,
         i == (Instr::Movx { signed: false, w: Width::W4, src_w: Width::W1, dst: r, src: rg(q) }),
     ensures
-        inside(z, s2), goes(z, s, s2, seq![lp(z.at, o)], 1),
+        inside(z, s2), goesa(z, s, s2, seq![lp(z.at, o)], 1),
         s2 == (MState { rip: pc(z, o + l), gpr: s.gpr.update(gpr_index(r) as int, (gv(s, q) % 0x100) as u64), ..s }),
 {
     hide(dec0);
@@ -693,7 +707,7 @@ pub proof fn h_zxb(z: Fix, s: MState, o: int, l: nat, i: Instr, r: Gpr, q: Gpr) 
     room(z, s);
     f_zxb(z.ctx.fs, s, r, q, l);
     let s2 = put_r(s, l, r, (gv(s, q) % 0x100) as u64, s.flags);
-    lemma_one(z, s, o, i, l, s2, pc1(s));
+    lemma_one_a(z, s, o, i, l, s2, pc1(s));
     s2
 }
 
@@ -705,7 +719,7 @@ proof fn h_imul(z: Fix, s: MState, o: int, l: nat, r: Gpr, q: Gpr) -> (s2: MStat
         gv(s, r) < 0x8000_0000_0000_0000, gv(s, q) < 0x8000_0000_0000_0000,
         gv(s, r) * gv(s, q) < 0x1_0000_0000_0000_0000,
     ensures
-        inside(z, s2), goes(z, s, s2, seq![lp(z.at, o)], 1),
+        inside(z, s2), goesa(z, s, s2, seq![lp(z.at, o)], 1),
         s2 == (MState { rip: pc(z, o + l), flags: s2.flags,
             gpr: s.gpr.update(gpr_index(r) as int, (gv(s, r) * gv(s, q)) as u64), ..s }),
 {
@@ -715,7 +729,7 @@ proof fn h_imul(z: Fix, s: MState, o: int, l: nat, r: Gpr, q: Gpr) -> (s2: MStat
     room(z, s);
     let f = f_imul(z.ctx.fs, s, r, q, l);
     let s2 = put_r(s, l, r, (gv(s, r) * gv(s, q)) as u64, f);
-    lemma_one(z, s, o, Instr::Imul { w: Width::W8, dst: r, src: rg(q), imm: None }, l, s2, pc1(s));
+    lemma_one_a(z, s, o, Instr::Imul { w: Width::W8, dst: r, src: rg(q), imm: None }, l, s2, pc1(s));
     s2
 }
 
@@ -724,7 +738,7 @@ proof fn set_entry(z: Fix, s: MState) -> (s4: MState)
     requires inside(z, s), z.bs == set_code(), s.rip == z.at,
     ensures
         inside(z, s4), s4.rip == pc(z, 0x15),
-        goes(z, s, s4, seq![lp(z.at, 0x0), lp(z.at, 0x3), lp(z.at, 0x7), lp(z.at, 0x11)], 4),
+        goesa(z, s, s4, seq![lp(z.at, 0x0), lp(z.at, 0x3), lp(z.at, 0x7), lp(z.at, 0x11)], 4),
         s4 == (MState { rip: s4.rip, flags: s4.flags, gpr: s4.gpr, ..s }),
         s4.gpr == s.gpr.update(0, s.gpr[7]).update(6, fill((s.gpr[6] % 0x100) as nat, 8) as u64).update(1, 0x0101010101010101),
         fill((s.gpr[6] % 0x100) as nat, 8) <= u64::MAX,
@@ -759,10 +773,9 @@ proof fn set_entry(z: Fix, s: MState) -> (s4: MState)
 /// `memset`, from its entry to its return.
 pub proof fn lemma_set(z: Fix, s: MState) -> (r: (nat, MState))
     requires
-        inside(z, s), z.bs == set_code(), s.rip == z.at,
-        mem_pre(MemFn::Memset, s),
+        inside(z, s), z.bs == set_code(), s.rip == z.at, mem_pre(MemFn::Memset, s),
     ensures
-        goes(z, s, r.1, set_leak(z.at, s.gpr[4], s.gpr[7], s.gpr[2]), r.0),
+        goesa(z, s, r.1, set_leak(z.at, s.gpr[4], s.gpr[7], s.gpr[2]), r.0),
         state_ok(r.1),
         mem_post(MemFn::Memset, s, r.1),
 {
@@ -783,10 +796,7 @@ pub proof fn lemma_set(z: Fix, s: MState) -> (r: (nat, MState))
     assert(loop_ok(z, b, x)) by { reveal(writable); reveal(mapped); }
     let (m1, c) = loop1(z, b, x);
     // memory: [d, d + n) holds the byte
-    assert forall|w: u64| #[trigger] s.mem.dom().contains(w) implies c.mem[w] == if d <= w < d + n { x as u8 } else { s.mem[w] } by {
-        assert(a.mem.dom().contains(w));
-        assert(b.mem.dom().contains(w));
-    }
+    assert forall|w: u64| #[trigger] c.mem[w] == if d <= w < d + n { x as u8 } else { s.mem[w] } by { assert(b.mem[w] == if d <= w < d + k { x as u8 } else { a.mem[w] }); }
     // the return address is outside what was written
     assert forall|j: int| 0 <= j < 8 implies c.mem[#[trigger] wrap(sp + j)] == s.mem[wrap(sp + j)] by {
         assert(!within(wrap(sp + j) as int, d, n));
@@ -798,15 +808,15 @@ pub proof fn lemma_set(z: Fix, s: MState) -> (r: (nat, MState))
     let t = h_ret(z, c, 0x3a);
     let t0 = seq![lp(z.at, 0x0), lp(z.at, 0x3), lp(z.at, 0x7), lp(z.at, 0x11)];
     let t8 = set8(z.at, d, n);
-    let t1 = set1(z.at, (d + 8 * (n / 8)) as u64, n % 8);
+    let t1 = set1(z.at, wrap(d + 8 * (n / 8)), n % 8);
     let tr = seq![lp(z.at, 0x3a), Leak::Vt(seq![]), Leak::Rd(sp, 8)];
-    lemma_goes_trans(z, s, a, b, t0, 4, t8, m8);
-    lemma_goes_trans(z, s, b, c, t0 + t8, 4 + m8, t1, m1);
-    lemma_goes_trans(z, s, c, t, t0 + t8 + t1, 4 + m8 + m1, tr, 1);
+    lemma_goesa_trans(z, s, a, b, t0, 4, t8, m8);
+    lemma_goesa_trans(z, s, b, c, t0 + t8, 4 + m8, t1, m1);
+    lemma_goesa_trans(z, s, c, t, t0 + t8 + t1, 4 + m8 + m1, tr, 1);
     crate::xops::lemma_le_bound(s.mem, sp, 8);
     assert(vstd::arithmetic::power2::pow2(64) == 0x1_0000_0000_0000_0000) by { vstd::arithmetic::power2::lemma2_to64(); }
     assert(mem_post(MemFn::Memset, s, t)) by {
-        assert forall|w: u64| s.mem.dom().contains(w) implies #[trigger] t.mem[w] == mem_byte(MemFn::Memset, s, w) by {}
+        assert forall|w: u64| #[trigger] t.mem[w] == mem_byte(MemFn::Memset, s, w) by {}
     }
     ((4 + m8 + m1 + 1) as nat, t)
 }

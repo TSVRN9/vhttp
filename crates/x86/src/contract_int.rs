@@ -7,10 +7,11 @@ use crate::contract_row::lemma_row;
 use crate::refine::*;
 use crate::state::MState;
 use crate::step::{End, Env};
+use crate::refined_table::refined;
 use ctcore::sem::Val;
 use ctcore::syntax::IntTy as CTy;
 use ctmir::contract::meets;
-use ctmir::contract_int::{int1, int_arg, lemma_arg, thm_int1, Num};
+use ctmir::contract_int::{int1, int_fn, int_arg, lemma_arg, thm_int1, Num};
 use ctmir::contract_sem::Both;
 use ctmir::sem::{inst_body, mir_entry, mir_run, strip_pat, tfuel, Out};
 use ctmir::sem_eff_ok::Wit;
@@ -20,7 +21,7 @@ use vstd::prelude::*;
 verus! {
 
 /// The machine returns after `n` steps, making no system call, and `rax` is a result `f` may give on `a`.
-pub open spec fn rax_ok<A: Num, R: Num, F: FnOnce(A) -> R>(w: World, f: F, env: Env, lay: Layout, s: MState, a: A, n: nat) -> bool {
+pub open spec fn rax_ok<A: Num, R: Num, F>(w: World, f: F, env: Env, lay: Layout, s: MState, a: A, n: nat) -> bool where F: FnOnce(A) -> R {
     let o = run_at(w, env, lay, s, n);
     o.calls.len() == 0 && (o.end matches End::Returned(s2) && exists|r: R| #[trigger] call_ensures(f, (a,), r) && r.num() == s2.gpr[0] as u128)
 }
@@ -68,7 +69,7 @@ proof fn lemma_rax<R: Num>(w: World, i: nat, lay: Layout, fr: ctcore::sem::Frame
 }
 
 /// `rax_ok` of every call that `f` allows and that MIR completes.
-pub open spec fn word_kept<A: Num, R: Num, F: FnOnce(A) -> R>(w: World, r: Row, f: F) -> bool {
+pub open spec fn word_kept<A: Num, R: Num, F>(w: World, r: Row, f: F) -> bool where F: FnOnce(A) -> R {
     forall|env: Env, lay: Layout, s: MState, a: A, slot: Val, fuel: nat|
         #[trigger] entry(w, r, env, lay, seq![Val::Int(a.num())], seq![slot], s) && call_requires(f, (a,))
             && #[trigger] mir_run(w.m, w.cp, r.inst as nat, mir_entry(w.m, r.inst as nat, seq![Val::Int(a.num())], seq![slot]), fuel) is Done
@@ -100,6 +101,14 @@ proof fn lemma_word<A: Num, R: Num, F: FnOnce(A) -> R>(w: World, r: Row, g: Opti
 /// a result in `rax` that `f`'s `ensures` allows on `a`. The premise is `meets`; `can` and `int1` are checked (`ctmir::sem_eff_ready`).
 pub proof fn thm_word<A: Num, R: Num, F: FnOnce(A) -> R>(w: World, r: Row, g: Option<LeakFn>, rk: Seq<usize>, f: F)
     requires
+        fn_refines(w, r, g), can(w.m, w.cp, rk, r.inst as nat), int1::<A, R>(w.m, r.inst as nat), R::cty() == CTy::U64 || R::cty() == CTy::Usize,
+    ensures meets(w.m, r.inst as nat, f, true) ==> word_kept::<A, R, F>(w, r, f),
+{
+    if meets(w.m, r.inst as nat, f, true) { lemma_words::<A, R, F>(w, r, g, rk, f); }
+}
+
+proof fn lemma_words<A: Num, R: Num, F: FnOnce(A) -> R>(w: World, r: Row, g: Option<LeakFn>, rk: Seq<usize>, f: F)
+    requires
         fn_refines(w, r, g), meets(w.m, r.inst as nat, f, true), can(w.m, w.cp, rk, r.inst as nat), int1::<A, R>(w.m, r.inst as nat), R::cty() == CTy::U64 || R::cty() == CTy::Usize,
     ensures word_kept::<A, R, F>(w, r, f),
 {
@@ -110,6 +119,16 @@ pub proof fn thm_word<A: Num, R: Num, F: FnOnce(A) -> R>(w: World, r: Row, g: Op
         let n = lemma_word::<A, R, F>(w, r, g, rk, f, env, lay, s, a, slot, fuel);
         assert(rax_ok::<A, R, F>(w, f, env, lay, s, a, n));
     }
+}
+
+/// `thm_word` of a row of a table that was accepted (`refined_table::check_refined`).
+pub proof fn thm_word_row<A: Num, R: Num, F: FnOnce(A) -> R>(w: World, r: Row, rk: Seq<usize>, f: F)
+    requires refined(w, r), can(w.m, w.cp, rk, r.inst as nat), int_fn(w.m, r.inst as nat, A::cty(), R::cty()), R::cty() == CTy::U64 || R::cty() == CTy::Usize,
+    ensures meets(w.m, r.inst as nat, f, true) ==> word_kept::<A, R, F>(w, r, f),
+{
+    reveal(refined);
+    let g = choose|g: Option<LeakFn>| fn_refines(w, r, g);
+    thm_word::<A, R, F>(w, r, g, rk, f);
 }
 
 } // verus!

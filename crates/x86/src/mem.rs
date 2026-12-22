@@ -69,11 +69,11 @@ pub open spec fn mem_pre(f: MemFn, s: MState) -> bool {
     &&& state_ok(s)
     &&& !s.df
     &&& mapped(s, sp, 8)
-    &&& d + n <= u64::MAX
+    &&& d + n <= if f is Bcmp { u64::MAX as int } else { 0x1_0000_0000_0000_0000 }
     &&& if f is Bcmp { mapped(s, d, n as nat) } else {
         writable(s, d, n as nat) && mapped(s, d, n as nat) && forall|k: int| 0 <= k < 8 ==> !within(#[trigger] wrap(sp + k) as int, d, n)
     }
-    &&& f is Memset || (q + n <= u64::MAX && mapped(s, q, n as nat))
+    &&& f is Memset || (q + n <= (if f is Bcmp { u64::MAX as int } else { 0x1_0000_0000_0000_0000 }) && mapped(s, q, n as nat))
 }
 
 /// The byte at `a` afterwards.
@@ -91,7 +91,7 @@ pub open spec fn mem_post(f: MemFn, s: MState, s2: MState) -> bool {
     &&& sysv_ret(s, s2)
     &&& s2.wr == s.wr
     &&& s2.mem.dom() == s.mem.dom()
-    &&& forall|a: u64| s.mem.dom().contains(a) ==> #[trigger] s2.mem[a] == mem_byte(f, s, a)
+    &&& forall|a: u64| #[trigger] s2.mem[a] == mem_byte(f, s, a)
     &&& if f is Bcmp {
         s2.gpr[0] % 0x1_0000_0000 == 0 <==> forall|k: int| 0 <= k < n ==> #[trigger] s.mem[(d + k) as u64] == s.mem[(q + k) as u64]
     } else { s2.gpr[0] == d }
@@ -110,6 +110,10 @@ pub open spec fn mem_contract(f: MemFn) -> Contract {
 pub open spec fn mem_ok(img: Image, t: MemTab) -> bool {
     forall|f: MemFn| asm_row(img, #[trigger] mem_sym(t, f), mem_contract(f))
 }
+
+/// The image has each routine's bytes at its symbol.
+#[verifier::opaque]
+pub open spec fn mem_in(img: Image, t: MemTab) -> bool { forall|f: MemFn| holds(img, #[trigger] mem_sym(t, f), mem_code(f)) }
 
 /// The run half of `asm_row`: where the image holds `mem_code(f)` at `sym`, `f` meets its contract from every entry.
 #[verifier::spinoff_prover]
@@ -135,7 +139,7 @@ pub proof fn lemma_mem_returns(img: Image, sym: u64, f: MemFn, e: Env, lay: Layo
         MemFn::Bcmp => lemma_cmp(z, s),
     };
     let tr = mem_leak(f, s.rip, s.gpr[4], s.gpr[7], s.gpr[6], s.gpr[2]);
-    assert(goes(z, s, r, tr, m));
+    lemma_goesa_goes(z, s, r, tr, m);
     lemma_returned(z, s, r, tr, m);
     assert(asm_returns(img, mem_contract(f), e, lay, s, m));
 }
@@ -174,13 +178,14 @@ proof fn lemma_mem_row(img: Image, sym: u64, f: MemFn)
 
 /// The image can be loaded and holds `mem_code(f)` at each of the four symbols.
 pub fn check_mem(img: &Image, t: &MemTab) -> (r: bool)
-    ensures r ==> mem_ok(*img, *t),
+    ensures r ==> mem_ok(*img, *t) && mem_in(*img, *t),
 {
     let (cpy, set, cmp) = (cpy_code_x(), set_code_x(), cmp_code_x());
     let ok = img_ok_x(img) && holds_x(img, t.memcpy, &cpy) && holds_x(img, t.memmove, &cpy)
         && holds_x(img, t.memset, &set) && holds_x(img, t.bcmp, &cmp);
     proof {
         if ok {
+            assert(mem_in(*img, *t)) by { reveal(mem_in); }
             assert forall|f: MemFn| asm_row(*img, #[trigger] mem_sym(*t, f), mem_contract(f)) by {
                 lemma_mem_row(*img, mem_sym(*t, f), f);
             }
