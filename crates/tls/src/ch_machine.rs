@@ -3046,6 +3046,8 @@ proof fn lemma_vec_at(q: Seq<u8>, a: nat, c: nat, floor: nat, ceiling: nat)
     ensures rfc_vec(q.skip(a as int), floor, ceiling)
         == Some((rfc_vec_exact(q.subrange(a as int, c as int), floor, ceiling)->Some_0, q.skip(c as int))),
 {
+    hide(rfc_vec);
+    hide(rfc_vec_exact);
     lemma_vec_split(q.subrange(a as int, c as int), q.skip(c as int), floor, ceiling);
     assert(q.subrange(a as int, c as int) + q.skip(c as int) =~= q.skip(a as int));
 }
@@ -3631,6 +3633,19 @@ pub proof fn lemma_ok_fields(body: Seq<u8>)
         &&& spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) == Some(c.transport_params)
     }),
 {
+    hide(rfc_server_name);
+    hide(rfc_groups);
+    hide(rfc_sig_schemes);
+    hide(rfc_alpn);
+    hide(rfc_offered_psks_ok);
+    hide(rfc_early_data_ok);
+    hide(rfc_versions);
+    hide(rfc_cookie_ok);
+    hide(rfc_psk_modes);
+    hide(rfc_key_shares);
+    hide(rfc_ch_fields);
+    hide(spec_find);
+    hide(rfc_ch_ext_check);
 }
 
 pub open spec fn ok_exts(body: Seq<u8>) -> Seq<SpecExt> {
@@ -3672,6 +3687,8 @@ proof fn lemma_ok_l16(body: Seq<u8>, t: u16)
         ch_l16(rfc_client_hello(body)->Ok_0, t)
             == (match spec_find(ok_exts(body), t) { Some(d) => rfc_u16_vec(d, 2, l16_ce(t)), None => None }),
 {
+    hide(rfc_client_hello);
+    hide(rfc_u16_vec);
     lemma_ok_fields(body);
 }
 
@@ -3682,6 +3699,8 @@ proof fn lemma_ok_al(body: Seq<u8>)
         rfc_client_hello(body)->Ok_0.alpn
             == (match spec_find(ok_exts(body), EXT_ALPN) { Some(d) => rfc_alpn(d), None => None }),
 {
+    hide(rfc_client_hello);
+    hide(rfc_alpn);
     lemma_ok_fields(body);
 }
 
@@ -3692,6 +3711,8 @@ proof fn lemma_ok_ks(body: Seq<u8>)
         rfc_client_hello(body)->Ok_0.key_shares
             == (match spec_find(ok_exts(body), EXT_KEY_SHARE) { Some(d) => rfc_key_shares(d), None => None }),
 {
+    hide(rfc_client_hello);
+    hide(rfc_key_shares);
     lemma_ok_fields(body);
 }
 
@@ -3703,6 +3724,8 @@ proof fn lemma_ok_sn_tp(body: Seq<u8>)
             == (match spec_find(ok_exts(body), EXT_SERVER_NAME) { Some(d) => rfc_server_name(d)->Some_0, None => None }),
         spec_find(ok_exts(body), EXT_QUIC_TRANSPORT_PARAMETERS) == Some(rfc_client_hello(body)->Ok_0.transport_params),
 {
+    hide(rfc_client_hello);
+    hide(rfc_server_name);
     lemma_ok_fields(body);
 }
 
@@ -3831,6 +3854,8 @@ proof fn lemma_mask_aes(cfg: CfgTable, ch1: Option<ChKeptView>, body: Seq<u8>)
     requires rfc_client_hello(body) is Ok,
     ensures ch_aes(ch_at(cfg, ch1, body)) == rfc_client_hello(body)->Ok_0.cipher_suites.contains(TLS_AES_128_GCM_SHA256),
 {
+    hide(rfc_client_hello);
+    hide(ch_run);
     lemma_ok_head(body);
     lemma_ch_ok_head(cfg, ch1, body);
     lemma_lsum_hc(cs_lp(ch1), ch_at(cfg, ch1, body).cs.list);
@@ -3845,6 +3870,8 @@ proof fn lemma_mask_h3_ks(cfg: CfgTable, ch1: Option<ChKeptView>, body: Seq<u8>)
         &&& ch.key_shares matches Some(ks) ==> ch_ks_cnt(s) == ks.len() && ch_ks_sec(s) == scan_share(ks, 0)
     }),
 {
+    hide(rfc_client_hello);
+    hide(ch_run);
     lemma_ok_al(body);
     lemma_ok_ks(body);
     lemma_ch_ok_bodies(cfg, ch1, body);
@@ -3868,6 +3895,8 @@ proof fn lemma_mask_l16(cfg: CfgTable, ch1: Option<ChKeptView>, body: Seq<u8>, t
         })
     }),
 {
+    hide(rfc_client_hello);
+    hide(ch_run);
     lemma_ok_l16(body, t);
     lemma_ch_ok_bodies(cfg, ch1, body);
     lemma_sum_l16(ChEnv { cfg, k: ch1 }, ok_exts(body), t);
@@ -3898,6 +3927,8 @@ proof fn lemma_mask_sig(cfg: CfgTable, ch1: Option<ChKeptView>, body: Seq<u8>)
             == (ch.sig_algs_cert matches Some(c) && c.contains(cfg.d[i as int]))
     }),
 {
+    hide(rfc_client_hello);
+    hide(ch_run);
     lemma_bit0();
     lemma_mask_l16(cfg, ch1, body, EXT_SIGNATURE_ALGORITHMS);
     lemma_mask_l16(cfg, ch1, body, EXT_SIGNATURE_ALGORITHMS_CERT);
@@ -3924,6 +3955,8 @@ pub proof fn theorem_ch_masks_any(cfg: CfgTable, ch1: Option<ChKeptView>, body: 
         &&& ch.key_shares matches Some(ks) ==> ch_ks_cnt(s) == ks.len() && ch_ks_sec(s) == scan_share(ks, 0)
     }),
 {
+    hide(rfc_client_hello);
+    hide(ch_run);
     lemma_mask_aes(cfg, ch1, body);
     lemma_mask_h3_ks(cfg, ch1, body);
     lemma_mask_l16(cfg, ch1, body, EXT_SUPPORTED_GROUPS);
@@ -3981,6 +4014,8 @@ proof fn lemma_ch2_head(cfg: CfgTable, k: ChKeptView, body: Seq<u8>)
         &&& cm_ne(k.cipher_suites, s.csm.cm) == (k.cipher_suites != c.cipher_suites)
     }),
 {
+    hide(rfc_client_hello);
+    hide(ch_run);
     let s = ch_at(cfg, Some(k), body);
     lemma_ok_head(body);
     lemma_ch_ok_head(cfg, Some(k), body);
@@ -4064,6 +4099,9 @@ pub proof fn theorem_ch_kept(cfg: CfgTable, b1: Seq<u8>)
     requires rfc_client_hello(b1) is Ok,
     ensures ch_kept(ch_run(cfg, ch_init(None), b1)) == kept_of(rfc_client_hello(b1)->Ok_0, ok_exts(b1)),
 {
+    hide(rfc_client_hello);
+    hide(ch_run);
+    hide(ch_result);
     theorem_ch(cfg, b1);
     lemma_ch_ok_raw(cfg, None, b1);
 }
@@ -4097,6 +4135,9 @@ pub proof fn theorem_ch2(cfg: CfgTable, b1: Seq<u8>, body: Seq<u8>)
     ensures rfc_client_hello(body) is Ok ==> (cmp_flag(ch_run(cfg, ch_init(Some(ch_kept(ch_run(cfg, ch_init(None), b1)))), body))
         == !spec_ch2_same(rfc_client_hello(b1)->Ok_0, ok_exts(b1), rfc_client_hello(body)->Ok_0, ok_exts(body))),
 {
+    hide(rfc_client_hello);
+    hide(ch_run);
+    hide(ch_result);
     theorem_ch_kept(cfg, b1);
     let k = kept_of(rfc_client_hello(b1)->Ok_0, ok_exts(b1));
     if rfc_client_hello(body) is Ok {

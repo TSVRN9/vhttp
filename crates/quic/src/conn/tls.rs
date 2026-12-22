@@ -818,6 +818,8 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
+        hide(crate::reassembly::rfc_received);
+        hide(crate::reassembly::rfc_contiguous);
         let ghost o_rk = *self;
         let r_rk = {
             proof { reveal(parts::wf_parts); }
@@ -892,6 +894,8 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
     {
         // The bound needs only `lemma_wf`; unfolded, these make a missing fact an rlimit failure.
+        hide(crate::reassembly::rfc_received);
+        hide(crate::reassembly::rfc_contiguous);
         if !matches!(self.lc.phase(), Phase::Open) {
             proof {
                 reveal(Connection::read_same);

@@ -1261,6 +1261,9 @@ proof fn lemma_rest_allowed(m: Mode, ph: Phase, acc: Seq<SpecReqEvent>, b: Seq<u
             (forall|t: Seq<u8>, f: bool| (#[trigger] rest(m, ph, acc, b + t, f)).1 == Some(e))
                 ==> #[trigger] allowed_rest_err(smode(m), Seq::empty(), ph, acc, b, e),
 {
+    hide(rfc_req);
+    hide(rfc_skip);
+    hide(rfc_data);
     assert forall|e: ReqError|
         (forall|t: Seq<u8>, f: bool| (#[trigger] rest(m, ph, acc, b + t, f)).1 == Some(e)) implies #[trigger] allowed_rest_err(
         smode(m),
@@ -2800,6 +2803,14 @@ impl RequestStream {
             r matches Err(e) ==> allowed_req_err(final(self).all(), fin, e),
             old(bud).n() - final(bud).n() <= c_req() * (data@.len() + 16) + c_frame() * old(self).buffered(),
     {
+        hide(rfc_req);
+        hide(rfc_skip);
+        hide(rfc_data);
+        hide(rfc_headers);
+        hide(ready);
+        hide(push_all);
+        hide(ev_lines);
+        hide(nbody);
         let ghost all0 = self.all@;
         let ghost ev0 = events@;
         let ghost base = ev0.len();

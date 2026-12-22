@@ -229,6 +229,8 @@ pub proof fn lemma_rfc_protect_len(p: SpecOutPacket, k: SpecKeys)
     ensures
         rfc_protect(p, k).len() == out_packet_len(p),
 {
+    hide(spec_aes128_encrypt);
+    hide(spec_gcm_seal);
     let h = spec_header_bytes(p);
     lemma_header_len(p);
     lemma_gcm_open_seal(k.key, rfc_nonce(k.iv, p.pn), h, spec_plaintext(p));
@@ -558,6 +560,9 @@ pub fn protect_datagram(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut 
         kept_eliciting_initial(d@.packets, keys.deep_view()) && final(out)@.len() > old(out)@.len()
             ==> final(out)@.len() == old(out)@.len() + out_datagram_len(d@),
 {
+    hide(rfc_protect);
+    hide(has_eliciting_initial);
+    hide(all_keyed);
     let ghost kd = keys.deep_view();
     let ghost ps = d@.packets;
     let ghost start = out@;
@@ -1150,6 +1155,8 @@ proof fn lemma_protected_shape(p: SpecOutPacket, k: SpecKeys)
             &&& (w[0] & 0x80u8 != 0x80u8 ==> rfc_protect(p, k)[0] & 0xe0u8 == w[0] & 0xe0u8)
         }),
 {
+    hide(spec_aes128_encrypt);
+    hide(spec_gcm_seal);
     let h = spec_header_bytes(p);
     let o = (h.len() - p.pn_len) as nat;
     let pt = spec_plaintext(p);
@@ -1191,6 +1198,11 @@ proof fn lemma_protected_prefix(p: SpecOutPacket, k: SpecKeys, rest: Seq<u8>)
                 == plaintext_len(p) + AEAD_TAG_LEN
         }),
 {
+    hide(spec_aes128_encrypt);
+    hide(spec_gcm_seal);
+    hide(rfc_protect);
+    hide(rfc_hp_apply);
+    hide(spec_header_bytes);
     let h = spec_header_bytes(p);
     let o = (h.len() - p.pn_len) as nat;
     let pt = spec_plaintext(p);
@@ -1221,6 +1233,12 @@ proof fn lemma_protected_long(p: SpecOutPacket, k: SpecKeys, rest: Seq<u8>)
             },
         ),
 {
+    hide(spec_aes128_encrypt);
+    hide(spec_gcm_seal);
+    hide(rfc_header);
+    hide(rfc_long_header);
+    hide(rfc_protect);
+    hide(rfc_hp_apply);
     let h = spec_header_bytes(p);
     let n = p.pn_len;
     let o = (h.len() - n) as nat;
@@ -1256,6 +1274,11 @@ proof fn lemma_protected_short(p: SpecOutPacket, k: SpecKeys)
             },
         ),
 {
+    hide(spec_aes128_encrypt);
+    hide(spec_gcm_seal);
+    hide(rfc_header);
+    hide(rfc_protect);
+    hide(rfc_hp_apply);
     let h = spec_header_bytes(p);
     let n = p.pn_len;
     let o = (h.len() - n) as nat;

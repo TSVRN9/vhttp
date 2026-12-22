@@ -446,6 +446,9 @@ proof fn lemma_ack_split(a: SpecAck)
     ensures
         spec_ack_bytes(a) == ack_head(spec_ack_type(a), a) + (spec_pairs_bytes(a.ranges) + spec_ecn_bytes(a.ecn)),
 {
+    hide(spec_varint);
+    hide(spec_pairs_bytes);
+    hide(spec_ecn_bytes);
     lemma_assoc6(
         spec_varint(spec_ack_type(a)),
         spec_varint(a.largest),

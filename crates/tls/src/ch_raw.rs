@@ -148,6 +148,13 @@ proof fn lemma_rw_entry(e2: Ec, r2: Seq<u8>)
     requires ec_inv(e2, r2, 2), ec_done(e2, 2),
     ensures spec_ext_bytes(e2.hv.n as u16, ec_content(e2, r2, 2)) == r2,
 {
+    hide(ec_inv);
+    hide(ec_done);
+    hide(ec_content);
+    hide(rfc_vec);
+    hide(spec_vec_bytes);
+    hide(spec_be_bytes);
+    hide(be);
     lemma_rw_entry_vec(e2, r2);
     lemma_rw_ext_bytes(r2, ec_content(e2, r2, 2));
 }

@@ -833,6 +833,10 @@ fn protect_some_kp(
         final(out)@.len() <= old(out)@.len() + out_datagram_len(d@),
         old(bud).n() - final(bud).n() <= x_protect_datagram(d@) + c_protect_pkt() * d@.packets.len(),
 {
+    hide(protect_keyed_kp);
+    hide(has_eliciting_initial);
+    hide(all_keyed);
+    hide(count_1rtt);
     let ghost kd = keys.deep_view();
     let (all, elic) = scan_b(d, keys, Tracked(bud));
     let c = count_1rtt_b(d, Tracked(bud));

@@ -1370,6 +1370,12 @@ impl SectionDec {
             r.1 == rfc_content_length(self.sec@.push(spec_static_entry(i as nat)->Some_0)),
             r.0.class == name_class(spec_static_entry(i as nat)->Some_0.0),
     {
+        hide(spec_static_entry);
+        hide(line_sum_ok);
+        hide(lookup);
+        hide(find_name);
+        hide(rfc_content_length);
+        hide(va_ok);
         let (_n, v) = static_entry(i as u64).unwrap();
         let ghost x = spec_static_entry(i as nat)->Some_0;
         let ss = static_sum(i);
@@ -2376,6 +2382,8 @@ impl SectionDec {
                 self@ == #[trigger] sec_run(sec_init(), p) ==> rfc_decode_field_section(p) == Err::<Fields, u64>(c),
             old(b).n() - final(b).n() <= c_section_drop(),
     {
+        hide(rfc_decode_field_section);
+        hide(rfc_decode_field_section_bounded);
         proof {
             assert forall|p: Seq<u8>| self@ == #[trigger] sec_run(sec_init(), p) implies sec_result(self@)
                 == rfc_decode_field_section_bounded(p, MAX_FIELD_SECTION_SIZE) && (sec_result(self@) matches Ok(f)

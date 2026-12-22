@@ -261,6 +261,11 @@ proof fn lemma_step_ch1(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, m
                 && s.ch1->Some_0.transport_params == rfc_client_hello(m.skip(4))->Ok_0.transport_params
         },
 {
+    hide(rfc_client_hello);
+    hide(crate::negotiate::rfc_negotiate);
+    hide(spec_message_hash);
+    hide(spec_hello_retry_request_bytes);
+    hide(spec_ch_exts);
 }
 
 /// The drain from a state after ClientHello1: nothing more is held.

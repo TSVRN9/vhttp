@@ -483,6 +483,9 @@ proof fn lemma_done_ok(
                 f,
             ),
 {
+    hide(rfc_headers);
+    hide(rfc_req);
+    hide(rfc_request_stream);
     assert forall|t: Seq<u8>, f: bool| #[trigger]
         rfc_request_stream(all0 + data + t, f) == rest2(SMode::Frames, Seq::empty(), ph2, a2, tk + (data.skip(j) + t), f) by {
         assert(tk + (data.skip(j) + t) =~= data.skip(j) + t);
@@ -501,6 +504,9 @@ proof fn lemma_done_err(all0: Seq<u8>, data: Seq<u8>, j: int, a: Seq<SpecReqEven
     ensures
         forall|f: bool| #[trigger] rfc_request_stream(all0 + data, f) == (a, Some(e)),
 {
+    hide(rfc_headers);
+    hide(rfc_req);
+    hide(rfc_request_stream);
     assert forall|f: bool| #[trigger] rfc_request_stream(all0 + data, f) == (a, Some(e)) by {
         assert(all0 + data + Seq::<u8>::empty() =~= all0 + data);
         assert(rfc_request_stream(all0 + data + Seq::<u8>::empty(), f) == (a, Some(e)));
@@ -538,6 +544,10 @@ impl<H: HeadDec> ReqStream<H> {
             r matches Err(e) ==> allowed_req_err(all0 + data@, true, e) && allowed_req_err(all0 + data@, false, e),
             old(bud).n() - final(bud).n() <= c_done(old(self).ph),
     {
+        hide(rfc_headers);
+        hide(rfc_req);
+        hide(rfc_request_stream);
+        hide(push_all);
         reveal(at);
         let ghost a = push_all(acc0, out.events());
         let ghost q = self.q();
@@ -637,6 +647,8 @@ proof fn lemma_compose_tok(
         forall|t: Seq<u8>, f: bool| #[trigger]
             rfc_request_stream(all0 + data + t, f) == rest2(m1, Seq::empty(), ph, a, t1 + (data.skip(j + 1) + t), f),
 {
+    hide(rest2);
+    hide(rfc_request_stream);
     assert forall|t: Seq<u8>, f: bool| #[trigger]
         rfc_request_stream(all0 + data + t, f) == rest2(m1, Seq::empty(), ph, a, t1 + (data.skip(j + 1) + t), f) by {
         let u = data.skip(j + 1) + t;
@@ -665,6 +677,8 @@ proof fn lemma_compose_tok_err(
     ensures
         forall|f: bool| #[trigger] rfc_request_stream(all0 + data, f) == (a, Some(e)),
 {
+    hide(rest2);
+    hide(rfc_request_stream);
     assert forall|f: bool| #[trigger] rfc_request_stream(all0 + data, f) == (a, Some(e)) by {
         let u = data.skip(j + 1);
         assert(data.skip(j) + Seq::<u8>::empty() =~= seq![data[j]] + u);
@@ -702,6 +716,8 @@ proof fn lemma_compose_pay(
         forall|t: Seq<u8>, f: bool| #[trigger]
             rfc_request_stream(all0 + data + t, f) == rest2(m1, q1, ph1, a1, t1 + (data.skip(j + k) + t), f),
 {
+    hide(rest2);
+    hide(rfc_request_stream);
     assert forall|t: Seq<u8>, f: bool| #[trigger]
         rfc_request_stream(all0 + data + t, f) == rest2(m1, q1, ph1, a1, t1 + (data.skip(j + k) + t), f) by {
         assert(t0 + (data.skip(j) + t) =~= data.skip(j) + t);
@@ -732,6 +748,8 @@ proof fn lemma_compose_pay_err(
     ensures
         forall|f: bool| #[trigger] rfc_request_stream(all0 + data, f) == (a1, Some(e)),
 {
+    hide(rest2);
+    hide(rfc_request_stream);
     assert forall|f: bool| #[trigger] rfc_request_stream(all0 + data, f) == (a1, Some(e)) by {
         let t = Seq::<u8>::empty();
         assert(all0 + data + t =~= all0 + data);
@@ -756,6 +774,8 @@ proof fn lemma_hdr_step(data: Seq<u8>, j: int, k: int, n: u64, q: Seq<u8>, ph: P
                 f,
             ),
 {
+    hide(rfc_headers);
+    hide(rfc_req);
     assert forall|t: Seq<u8>, f: bool| #[trigger]
         rest2(SMode::Headers(n), q, ph, a, data.skip(j) + t, f) == rest2(
             SMode::Headers((n - k) as u64),
@@ -802,6 +822,8 @@ proof fn lemma_start(all0: Seq<u8>, data: Seq<u8>, acc0: Seq<SpecReqEvent>, m: S
         forall|t: Seq<u8>, f: bool| #[trigger]
             rfc_request_stream(all0 + data + t, f) == rest2(m, q, ph, acc0, tk + (data.skip(0) + t), f),
 {
+    hide(rest2);
+    hide(rfc_request_stream);
     assert forall|t: Seq<u8>, f: bool| #[trigger]
         rfc_request_stream(all0 + data + t, f) == rest2(m, q, ph, acc0, tk + (data.skip(0) + t), f) by {
         assert(all0 + data + t =~= all0 + (data + t));
@@ -818,6 +840,8 @@ proof fn lemma_finish(all0: Seq<u8>, data: Seq<u8>, a: Seq<SpecReqEvent>, m: SMo
     ensures
         split2(all0 + data, a, m, q, ph, tk),
 {
+    hide(rest2);
+    hide(rfc_request_stream);
     assert forall|t: Seq<u8>, f: bool| #[trigger]
         rfc_request_stream((all0 + data) + t, f) == rest2(m, q, ph, a, tk + t, f) by {
         assert(data.skip(data.len() as int) + t =~= t);
@@ -1084,6 +1108,10 @@ impl<H: HeadDec> ReqStream<H> {
             r matches Err(e) ==> allowed_req_err(all0 + data@, true, e) && allowed_req_err(all0 + data@, false, e),
             old(self).ph is Trailers ==> final(self).ph is Trailers,
     {
+        hide(rfc_headers);
+        hide(rfc_req);
+        hide(rfc_request_stream);
+        hide(push_all);
         reveal(at);
         let ghost a = push_all(acc0, out.events());
         let ghost t0 = tokv(self.tok, self.tlen);
@@ -1307,6 +1335,9 @@ impl<H: HeadDec> ReqStream<H> {
             (old(self).in_trailers() || r.0.trailers is Some) ==> final(self).in_trailers(),
             old(bud).n() - final(bud).n() <= c_rq_byte() * data@.len() + c_rq_call(),
     {
+        hide(rfc_headers);
+        hide(rfc_req);
+        hide(rfc_request_stream);
         let ghost acc0 = self.acc@;
         let ghost all0 = self.all@;
         let ghost b0 = bud.n();

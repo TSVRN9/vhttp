@@ -451,6 +451,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             feed_stop_ok(old(self).view(), final(self).view(), now, qs_rand(*r), max as nat, true),
             old(b).n() - final(b).n() <= x_feeds(max as nat),
     {
+        hide(qs_ensures_feed);
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
         let (ok, Ghost(wx)) = self.feed(Level::OneRtt, now, r, true, max, Tracked(b));

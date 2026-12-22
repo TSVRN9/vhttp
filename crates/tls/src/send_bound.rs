@@ -62,6 +62,10 @@ proof fn lemma_step_send(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, 
         spec_step(cfg, tp, s, m, rand) matches Ok((s2, evs)) ==> tls_send_bytes(evs) + send_pot(s2.phase)
             <= send_pot(s.phase),
 {
+    hide(rfc_client_hello);
+    hide(rfc_negotiate);
+    hide(spec_message_hash);
+    hide(spec_hello_retry_request_bytes);
     lemma_send_max();
     if let Ok((s2, evs)) = spec_step(cfg, tp, s, m, rand) {
         let ch = rfc_client_hello(m.skip(4))->Ok_0;

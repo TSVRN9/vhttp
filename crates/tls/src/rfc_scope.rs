@@ -638,6 +638,13 @@ proof fn lemma_negotiate_scope(body: Seq<u8>, ch: SpecClientHello, cfg: Seq<Spec
     ensures
         rfc_ch_fields(body) matches Some(f) && rfc_server_negotiate_abort(cfg, f, h, e),
 {
+    hide(rfc_client_hello);
+    hide(rfc_ch_fields);
+    hide(rfc_ch_groups);
+    hide(rfc_ch_shares);
+    hide(rfc_ch_sig_algs);
+    hide(rfc_ch_cert_sig_algs);
+    hide(rfc_quic_h3_server_alpn_abort);
     lemma_ch_wire(body, ch);
     let x = rfc_ch_exts(rfc_ch_fields(body)->Some_0);
     if rfc_select_chain(cfg, ch) is None {
@@ -670,6 +677,15 @@ proof fn lemma_flight_scope(
             e,
         ),
 {
+    hide(spec_sha256);
+    hide(spec_p256_public_key);
+    hide(spec_p256_ecdh);
+    hide(spec_encrypted_extensions_bytes);
+    hide(spec_certificate_bytes);
+    hide(spec_certificate_verify_bytes);
+    hide(spec_finished_bytes);
+    hide(spec_cv_signature);
+    hide(spec_server_hello_bytes);
     reveal(spec_flight);
 }
 
@@ -700,6 +716,17 @@ proof fn lemma_step_scope(
     ensures
         rfc_server_msg_abort(cfg, s, m, rand, e),
 {
+    hide(rfc_client_hello);
+    hide(rfc_ch_fields);
+    hide(rfc_negotiate);
+    hide(spec_message_hash);
+    hide(spec_hello_retry_request_bytes);
+    hide(rfc_server_ch_fields_abort);
+    hide(rfc_server_negotiate_abort);
+    hide(rfc_server_flight_abort);
+    hide(rfc_ch2_fixed_exts);
+    hide(ch2_kept);
+    hide(rfc_ch_shares);
     let body = m.skip(4);
     let h = s.phase is HrrSent;
     if !(s.phase is WaitFinished) {
@@ -812,6 +839,9 @@ pub proof fn theorem_tls_err_in_scope(
             e,
         ),
 {
+    hide(spec_step);
+    hide(spec_drain);
+    hide(rfc_server_bytes_abort);
     reveal(rfc_server_abort);
     if let Err(e) = spec_on_crypto(cfg, tp, s, level, data, rand).1 {
         if !(s.phase is Failed) && !rfc_quic_server_level_abort(s.phase, level, data) {
@@ -1084,6 +1114,14 @@ proof fn lemma_witness_ch_rejects(c: SpecCertChain, h: bool)
     ensures
         rfc_client_hello(witness_ch()) matches Ok(ch) && rfc_negotiate(ch, seq![c], h) is Ok,
 {
+    hide(rfc_client_hello);
+    hide(rfc_ch_fields);
+    hide(rfc_negotiate);
+    hide(rfc_server_ch_fields_abort);
+    hide(rfc_server_negotiate_abort);
+    hide(witness_ch);
+    hide(witness_exts);
+    hide(witness_fields);
     let ck = seq![0u8, 1, 9];
     assert(rfc_cookie_ok(seq![0u8, 1, 9])) by (compute);
     lemma_witness_parse();
@@ -1136,6 +1174,9 @@ proof fn lemma_witness_parse()
     ensures
         rfc_ch_fields(witness_ch()) == Some(witness_fields(witness_exts(sv13(), ks_p256()))),
 {
+    hide(rfc_ch_fields);
+    hide(witness_ch_alpn);
+    hide(witness_exts_alpn);
     lemma_witness_parse_alpn(H3_ALPN[0], H3_ALPN[1]);
 }
 
@@ -1170,6 +1211,10 @@ proof fn lemma_rfc_server_flight_abort_rejects(key: SpecSigningKey, peer: Seq<u8
         rfc_server_flight_abort(key, SECP256R1, peer, rand, e) == (spec_p256_ecdh(rand.subrange(32, 64), peer) is None
             && e == ALERT_ILLEGAL_PARAMETER),
 {
+    hide(spec_p256_public_key);
+    hide(spec_p256_ecdh);
+    hide(spec_cv_signature);
+    hide(flight_kx_allowed_err);
     lemma_secp256r1_kx(rand.subrange(0, 32), rand.subrange(32, 64), peer, e);
 }
 
@@ -1182,6 +1227,8 @@ proof fn lemma_secp256r1_kx(random: Seq<u8>, d: Seq<u8>, peer: Seq<u8>, e: u64)
         flight_kx_allowed_err(SECP256R1, random, d, peer, e) == (spec_p256_ecdh(d, peer) is None && e
             == ALERT_ILLEGAL_PARAMETER),
 {
+    hide(spec_p256_public_key);
+    hide(spec_p256_ecdh);
 }
 
 /// The Finished and framing rules: the expected verify_data allows no alert, another 32 bytes decrypt_error alone,

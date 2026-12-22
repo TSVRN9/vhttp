@@ -322,6 +322,8 @@ impl Connection {
     {
         // `kept`'s quantifier meets every path term of `wf`: it is opened only for the two `ids`
         // facts below, in `lemma_kept_steps` and in `lemma_path_timers`. The DCID and frame facts are the lemmas'.
+        hide(kept);
+        hide(path_frames_ok);
         proof { reveal(Connection::tx_frame); }
         let ghost s0 = *self;
         proof {
@@ -1152,6 +1154,7 @@ impl Connection {
             Connection::streams_tx(*old(self), *final(self)),
     {
         // The streams' relation passes through unopened (rlimit).
+        hide(Connection::streams_tx);
         proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_parts); }
         let ghost s = d@.packets;

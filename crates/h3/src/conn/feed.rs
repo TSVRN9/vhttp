@@ -1067,6 +1067,13 @@ pub(super) fn deliver_b(
         final(out)@.len() <= old(out)@.len() + 3,
         old(bud).n() - final(bud).n() <= c_dlv(),
 {
+    hide(req_outs);
+    hide(err_outs);
+    hide(dlv_inv);
+    hide(req_only);
+    hide(no_close);
+    hide(has_request);
+    hide(head_req);
     let ghost o0 = out@;
     let ghost tr0 = tr_view(e.trailers);
     let ghost ev = ro.events();
@@ -1256,6 +1263,13 @@ pub(super) fn feed_req_b(
         req_entry_ok(*final(e)),
         old(bud).n() - final(bud).n() <= c_fr(data@.len() as nat),
 {
+    hide(request::rfc_req);
+    hide(request::rfc_request_stream);
+    hide(req_outs);
+    hide(err_outs);
+    hide(has_request);
+    hide(head_req);
+    hide(req_only);
     let ghost id = e.id;
     let ghost o0 = out@;
     let ghost oc0 = *out;
@@ -1334,6 +1348,12 @@ fn fed_tail_b(
         req_entry_ok(*final(e)),
         old(bud).n() - final(bud).n() <= 2,
 {
+    hide(request::rfc_req);
+    hide(request::rfc_request_stream);
+    hide(req_outs);
+    hide(err_outs);
+    hide(has_request);
+    hide(head_req);
     let ghost o2 = out@;
     let closing = push_err(e.id, res, e.send_open, fin, Ghost(cx), out);
     // `push_err`'s outputs, at most 2.

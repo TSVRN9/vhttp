@@ -368,6 +368,10 @@ proof fn lemma_unprotect_moved(
         kp_moved(a, rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).1, nn),
         rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).2 <= f + 1,
 {
+    hide(quic::header::rfc_long_header);
+    hide(quic::header::rfc_header);
+    hide(rfc_unprotect_at_kp);
+    hide(kp_moved);
     match rfc_header(b, LOCAL_CID_LEN as nat) {
         Some(SpecHeader::Long { ty, dcid, scid, token, pn_offset, packet_end }) => {
             let k = if ty is Initial {
@@ -410,6 +414,8 @@ proof fn lemma_walk_moved(
         }),
     decreases d.len() - off,
 {
+    hide(rfc_unprotect_kp);
+    hide(kp_moved);
     if off < d.len() && !rx_over(kp, f) {
         let b = d.skip(off as int);
         let u = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto);
@@ -438,6 +444,8 @@ pub proof fn lemma_rx_moved(
         kp_moved(kp, rfc_open_datagram_kp(d, keys, kp, f, largest, nn, now, pto).1, nn),
         rfc_open_datagram_kp(d, keys, kp, f, largest, nn, now, pto).2 <= f + d.len(),
 {
+    hide(open_from_kp);
+    hide(rfc_unprotect_kp);
     assert(kp_moved(kp, kp, nn));
     lemma_walk_moved(d, 0, keys, kp, kp, f, largest, nn, now, pto);
 }

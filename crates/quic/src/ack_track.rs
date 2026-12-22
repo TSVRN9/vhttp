@@ -757,6 +757,12 @@ impl RecvPns {
             self.full_ack_fits(now, ack_delay_exponent, max_len as int) == (r matches Some(a) && a.ranges@.len()
                 + 1 == self.range_count()),
     {
+        hide(ranges_wf);
+        hide(spec_ack_bytes);
+        hide(rfc_ack_ranges_valid);
+        hide(ack_encodable);
+        hide(ack_contains);
+        hide(RecvPns::wf);
         proof {
             self.lemma_build_facts();
             lemma_ranges_wf_ok(self.ranges@, self.floor, self.seen@);
@@ -1012,6 +1018,8 @@ fn insert_pn(v: &mut Vec<(u64, u64)>, pn: u64, Ghost(m): Ghost<u64>, Tracked(bud
         old(bud).n() - final(bud).n() <= c_rp_add(),
         insert_post(old(v)@, final(v)@, pn, m),
 {
+    hide(insert_pre);
+    hide(insert_post);
     let ghost r = v@;
     let n = v.len();
     let mut i: usize = 0;
@@ -1376,6 +1384,7 @@ proof fn lemma_extend_up(r: Seq<(u64, u64)>, i: int, pn: u64, m: u64)
     ensures
         insert_post(r, r.update(i, (r[i].0, pn)), pn, m),
 {
+    hide(insert_post);
     let x = (r[i].0, pn);
     lemma_eq_update(r, i, x);
     if i + 1 < r.len() {
@@ -1398,6 +1407,9 @@ proof fn lemma_new_range(r: Seq<(u64, u64)>, i: int, pn: u64, m: u64)
     ensures
         insert_post(r, r.insert(i, (pn, pn)), pn, m),
 {
+    hide(insert_post);
+    hide(ranges_ok);
+    hide(lo_ge);
     let x = (pn, pn);
     lemma_eq_insert(r, i, x);
     assert(ranges_ok(r) && lo_ge(r, m));

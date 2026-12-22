@@ -675,6 +675,10 @@ proof fn sat_qs_rx_kp(h0: SpecH3Server, h1: SpecH3Server, d: Seq<u8>, path: Path
         f <= d.len(),
 {
     // The walks and the pipeline stay atoms: the lemmas state what this uses of them (rlimit under other seeds).
+    hide(quic::api_spec::p4d_pipe::rfc_open_datagram_kp);
+    hide(quic::protect::rfc_open_datagram);
+    hide(quic::api_spec::p4d_pipe::pipe_receive_rx);
+    hide(crate::qsg::kp::kp_moved);
     let keys = seq![None::<SpecKeyPair>, None, None];
     let c0 = h0.conn;
     let o = rx_of_kp(c0, keys, None, 0, nn, d, now);

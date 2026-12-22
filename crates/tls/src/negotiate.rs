@@ -959,6 +959,9 @@ pub fn negotiate_ch(
         r == rfc_negotiate(ch, cfg@, after_hrr),
         r matches Err(e) ==> allowed_negotiate_err(ch, cfg@, after_hrr, e),
 {
+    hide(rfc_select_chain);
+    hide(scan_share);
+    hide(cert_offered);
     if !aes {
         return Err(ALERT_HANDSHAKE_FAILURE);
     }
@@ -1124,6 +1127,9 @@ pub fn negotiate_ch_b(
         r matches Err(e) ==> allowed_negotiate_err(ch, cfg@, after_hrr, e),
         old(b).n() - final(b).n() <= 3 * MAX_CHAINS,
 {
+    hide(rfc_select_chain);
+    hide(scan_share);
+    hide(cert_offered);
     if !aes {
         return Err(ALERT_HANDSHAKE_FAILURE);
     }

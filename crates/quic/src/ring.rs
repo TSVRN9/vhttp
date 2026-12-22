@@ -1559,6 +1559,9 @@ impl Ring {
             final(out)@ == old(out)@ + run(old(self).view(), a as nat, (b - a) as nat),
             r@ <= 3 * (b - a) + 8,
     {
+        hide(Ring::view);
+        hide(from);
+        hide(run);
         let ghost mut work: nat = 0;
         let s = self.slot(a);
         let q = a / PAGE;
@@ -2383,6 +2386,9 @@ impl Ring {
             final(out)@ == old(out)@ + run(old(self).view(), a as nat, (b - a) as nat),
             old(bud).n() - final(bud).n() <= 3 * (b - a) + 8,
     {
+        hide(Ring::view);
+        hide(from);
+        hide(run);
         let s = self.slot(a);
         let q = a / PAGE;
         let ghost j0 = self.rel(a as nat);
@@ -2489,6 +2495,11 @@ impl Ring {
             final(self).view() == from(old(self).view(), old(self).base_spec() + r@.len()),
             old(bud).n() - final(bud).n() <= c_rd() * (max + max as nat / (PAGE as nat) + 2),
     {
+        hide(Ring::inv);
+        hide(Ring::view);
+        hide(Ring::mem_ok);
+        hide(from);
+        hide(run);
         let ghost b0 = bud.n();
         let ghost b00 = bud.n();
         proof {

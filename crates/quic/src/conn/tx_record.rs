@@ -620,6 +620,8 @@ impl Connection {
         ensures
             Connection::rec_mid(o, n, s, i + 1),
     {
+        hide(out_packet_sized);
+        hide(out_packet_len);
         reveal(Connection::unrec);
         reveal(Connection::rec_mid);
         lemma_n_elic_step(s, i);

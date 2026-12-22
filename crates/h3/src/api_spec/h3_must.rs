@@ -481,6 +481,9 @@ proof fn lemma_ctrl_must(st: CtrlState, fs: Seq<SpecFrame>, r: Seq<u8>, fin: boo
     ensures
         ctrl_must(fs, r) matches Some(c) ==> rfc_control(r, st, fin).1 == Some(c),
 {
+    hide(rfc_frame_header);
+    hide(rfc_varint_decode);
+    hide(rfc_settings_pairs);
     if let Some((h, ty, len)) = rfc_frame_header(r) {
         let p = r.subrange(h as int, h + len);
         if ty == FRAME_GOAWAY && rfc_exact_varint(p) is Some && goaway_below(fs, rfc_exact_varint(p)->0) {
@@ -510,6 +513,9 @@ proof fn lemma_ctrl_step(st: CtrlState, fs: Seq<SpecFrame>, r: Seq<u8>, fin: boo
             &&& rfc_control(r, st, fin).1 == rfc_control(r.skip(h + len), st2, fin).1
         }),
 {
+    hide(rfc_frame_header);
+    hide(rfc_varint_decode);
+    hide(rfc_settings_pairs);
     let (h, ty, len) = rfc_frame_header(r)->0;
     let p = r.subrange(h as int, h + len);
     assert(rfc_control_header_error(st, ty, len) is None);
@@ -562,6 +568,9 @@ proof fn lemma_ctrl_at(b: Seq<u8>, k: nat, fin: bool) -> (st: CtrlState)
         rfc_control(b, ctrl_init(), fin).1 == rfc_control(ctrl_at(b, k).unwrap().1, st, fin).1,
     decreases k,
 {
+    hide(rfc_control);
+    hide(rfc_frame_payload);
+    hide(rfc_frame_header);
     if k == 0 {
         ctrl_init()
     } else {
@@ -651,6 +660,9 @@ proof fn lemma_uni_breaks(b: Seq<u8>, fin: bool, seen: SeenUni, c: u64)
     ensures
         rfc_uni_stream(b, fin, seen).1 == Some(c),
 {
+    hide(rfc_control);
+    hide(rfc_varint_decode);
+    hide(ctrl_must);
     let (n, ty) = rfc_varint_decode(b)->0;
     let t = b.skip(n as int);
     if !(ty == STREAM_PUSH || rfc_duplicate(seen, ty)) {
@@ -729,6 +741,8 @@ proof fn lemma_req_at(b: Seq<u8>, k: nat, fin: bool) -> (acc: Seq<SpecReqEvent>)
         rfc_request_stream(b, fin) == rfc_req(req_at(b, k).unwrap().1, req_at(b, k).unwrap().0, acc, fin),
     decreases k,
 {
+    hide(rfc_frame_header);
+    hide(rfc_headers);
     if k == 0 {
         Seq::empty()
     } else {
@@ -814,6 +828,11 @@ pub proof fn lemma_must_on_stream_data(old: SpecH3, new: SpecH3, id: u64, data: 
     ensures
         h3_must_close(old, new, id, data, fin, outs_view(o1)),
 {
+    hide(rfc_uni_stream);
+    hide(rfc_request_stream);
+    hide(uni_breaks);
+    hide(req_breaks);
+    hide(req_outs);
     reveal(h3_must_close);
     lemma_added_empty(o1);
     let o = outs_view(o1);

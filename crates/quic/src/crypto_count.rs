@@ -198,6 +198,10 @@ pub(crate) proof fn lemma_open_crypto(pkt: Seq<u8>, kind: PacketKind, o: nat, k:
     ensures
         rfc_open(pkt, kind, o, k, largest) matches Some((_, Ok(fs))) ==> frames_crypto(fs) <= pkt.len(),
 {
+    hide(spec_aes128_encrypt);
+    hide(rfc_payload);
+    hide(rfc_decode_pn);
+    hide(gctr);
     let u = rfc_hp_remove(pkt, o, rfc_hp_mask(k.hp, rfc_sample(pkt, o)));
     assert(u.len() == pkt.len());
     let b0 = u[0];
@@ -487,6 +491,10 @@ pub(crate) proof fn lemma_open_load(pkt: Seq<u8>, kind: PacketKind, o: nat, k: S
     ensures
         rfc_open(pkt, kind, o, k, largest) matches Some((_, Ok(fs))) ==> 1 + frames_load(fs) <= pkt.len(),
 {
+    hide(spec_aes128_encrypt);
+    hide(rfc_payload);
+    hide(rfc_decode_pn);
+    hide(gctr);
     let u = rfc_hp_remove(pkt, o, rfc_hp_mask(k.hp, rfc_sample(pkt, o)));
     assert(u.len() == pkt.len());
     let b0 = u[0];

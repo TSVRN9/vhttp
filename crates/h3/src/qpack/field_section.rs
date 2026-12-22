@@ -1108,6 +1108,9 @@ fn decode_lines(lines: &[u8]) -> (r: (Option<Vec<FieldLine>>, Ghost<nat>))
         },
         r.1@ <= c_lines() * (lines@.len() + 1),
 {
+    hide(rfc_field_lines);
+    hide(rfc_field_line);
+    hide(lines_inv);
     proof {
         lemma_lines_start(lines@, 0);
         assert(fields_view(Seq::<FieldLine>::empty()) =~= Seq::empty());
@@ -1234,6 +1237,8 @@ proof fn lemma_line_allowed_err_rejects()
         line_allowed_err(seq![0xD1u8], 41, BoundedError::OverBudget),
         line_allowed_err(seq![0x80u8], 1000, BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED)),
 {
+    hide(spec_static_entry);
+    hide(rfc_prefix_int);
     lemma2_to64();
     lemma_entry_17();
     assert(0xffu8 >> 2u8 == 63u8) by (bit_vector);
@@ -1828,6 +1833,8 @@ fn encode_exact_line(f: &FieldLine, i: u64, out: &mut Vec<u8>)
             (f@, (final(out)@.len() - old(out)@.len()) as nat),
         ),
 {
+    hide(rfc_field_line);
+    hide(spec_prefix_int_bytes);
     let ghost o = out@;
     proof {
         lemma_enc_flags();
@@ -1853,6 +1860,8 @@ fn encode_name_line(f: &FieldLine, i: u64, out: &mut Vec<u8>)
             (f@, (final(out)@.len() - old(out)@.len()) as nat),
         ),
 {
+    hide(rfc_field_line);
+    hide(spec_prefix_int_bytes);
     let ghost o = out@;
     proof {
         lemma_enc_flags();
@@ -1879,6 +1888,8 @@ fn encode_literal_line(f: &FieldLine, out: &mut Vec<u8>)
             (f@, (final(out)@.len() - old(out)@.len()) as nat),
         ),
 {
+    hide(rfc_field_line);
+    hide(spec_prefix_int_bytes);
     let ghost o = out@;
     proof {
         lemma_enc_flags();
@@ -2325,6 +2336,9 @@ fn decode_lines_b(lines: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Optio
         },
         old(bud).n() - final(bud).n() <= c_lines() * (lines@.len() + 1),
 {
+    hide(rfc_field_lines);
+    hide(rfc_field_line);
+    hide(lines_inv);
     proof {
         lemma_lines_start(lines@, 0);
         assert(fields_view(Seq::<FieldLine>::empty()) =~= Seq::empty());
@@ -2550,6 +2564,9 @@ fn decode_lines_bounded_b(lines: &[u8], budget: u64, Tracked(bud): Tracked<&mut 
             (rfc_section_start(p) matches Some(c) && p.skip(c as int) == lines@) ==> #[trigger] allowed_section_err(p, e),
         old(bud).n() - final(bud).n() <= c_lines() * (lines@.len() + 1),
 {
+    hide(rfc_field_lines_bounded);
+    hide(rfc_field_line);
+    hide(lines_bounded_inv);
     proof {
         lemma_lines_start(lines@, budget);
         assert(fields_view(Seq::<FieldLine>::empty()) =~= Seq::empty());
@@ -2848,6 +2865,8 @@ pub fn put_line_c(name: &[u8], value: &[u8], out: &mut CapVec<u8>, Tracked(bud):
         ),
         old(bud).n() - final(bud).n() <= c_put_line(name@.len(), value@.len()),
 {
+    hide(rfc_field_line);
+    hide(spec_prefix_int_bytes);
     let ghost o = out@;
     proof {
         lemma_enc_flags();
