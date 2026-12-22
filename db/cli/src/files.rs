@@ -4,9 +4,11 @@ use crate::shell::refused;
 use db_disk::disk::BLOCK;
 use db_disk_file::FileDisk;
 use dbkv::session::Sql;
+use dbpager::duo::{made_for, Content};
 use dbpager::refused::{glance, Refused};
 use dbpager::tree::MOST;
 use dbpager::vol::{blocks_for, parts, MAX_LOG};
+use dbspec::seams::Harm;
 use std::fs::{File, Permissions, TryLockError};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -126,15 +128,28 @@ pub fn create(path: &Path, size: Size) -> Result<(FileSql, Tallies), String> {
 /// The blocks of both logs, which the file's first block names. A file that does not begin as a database does is refused here, before
 /// anything can write to it.
 fn log_of(path: &Path) -> Result<u64, String> {
-    let mut b = [0; 16];
+    head_of(path).map(|(log, _)| log)
+}
+
+/// That, and what the file was made for.
+fn head_of(path: &Path) -> Result<(u64, Content), String> {
+    let mut b = [0; 17];
     match File::open(path).and_then(|mut f| f.read_exact(&mut b)) {
         Err(e) if e.kind() != ErrorKind::UnexpectedEof => Err(at(path, e)),
         Ok(()) => match glance(&b) {
-            None => Ok(u64::from_le_bytes(b[8..].try_into().unwrap_or_default())),
+            None => match Content::of(b[16]) {
+                Some(c) => Ok((u64::from_le_bytes(b[8..16].try_into().unwrap_or_default()), c)),
+                None => Err(at(path, refused(&Refused::Header(Harm::Wrong)))),
+            },
             Some(e) => Err(at(path, refused(&e))),
         },
         _ => Err(at(path, refused(&Refused::NotOurs))),
     }
+}
+
+/// What the database `path` was made for.
+pub(crate) fn content(path: &Path) -> Result<Content, String> {
+    head_of(path).map(|(_, c)| c)
 }
 
 /// The size that a new file needs for a log like that of the database `path`.
@@ -160,9 +175,12 @@ pub fn device(path: &Path) -> Result<(Dev, Tallies), String> {
 }
 
 /// The database a crash or an orderly end left. It must have been made by `create`, for tables: `Sql::open` relies on it. `check` reads
-/// every page in use first.
+/// every page in use first. A file made for keys and values is refused, as far as block 0 can tell.
 pub fn open(path: &Path, check: bool) -> Result<(FileSql, Tallies), String> {
     let (dev, t) = device(path)?;
+    if made_for(&dev) == Some(Content::Pairs) {
+        return Err(at(path, "made for keys and values, not for tables; if it holds tables nevertheless, --adopt opens it"));
+    }
     match if check { Sql::open_checked(dev) } else { Sql::open(dev) } {
         Ok(db) => Ok((db, t)),
         Err(e) => Err(at(path, refused(&e.why))),

@@ -62,7 +62,7 @@ Alternatives not taken: a flag "closed properly" to skip the check (trusts the f
 | `pager` | one transaction's write buffer, page allocator, commit, rollback; the tree's `PageStore`. `Reader`: the same, read only |
 | `kv` | the tree on it; `is_db`: the pages are a database and none is lost |
 
-Block 0 is a sealed page: `vdbfile4`, the name of the format of the whole file (a change anywhere in it, the log included, changes the name), the length of both logs together in blocks (8 bytes, little endian), zeros. It is written once, last thing in `create`; `open`
+Block 0 is a sealed page: `vdbfile5`, the name of the format of the whole file (a change anywhere in it, the log included, changes the name), the length of both logs together in blocks (8 bytes, little endian), what the file was made for (1 byte: `k`, keys and values, or `t`, tables), zeros. It is written once, last thing in `create`; `open`
 writes the same bytes back. Then the logs, then groups of 512 blocks: 4 for tables, 508 pages. The first record of a log, the root: its generation (4), the
 device's size in blocks (8), the first table (4092).
 
@@ -117,6 +117,12 @@ reason (`full_page_writes`). `redo::top` says what records leave on a page and d
 
 **An open that checks every page** (`TreeKv::open`, `Database::open`, `Sql::open_checked`) makes at most `vol::checked_calls` writes and flushes: those of `open_known`, and for each full batch of the pages in use one log written,
 flushed and emptied. That grows with the file; `open_calls` does not but for the tables. Reads are not counted: the premise has no trace of them.
+
+**What a file was made for** (`duo::Content`) is what `create` was told: `Sql::create` says tables, `api::Database::create` keys and values, and a copy says what its source says, except that `db_guard::Db` copies always say keys and values.
+`duo::made_for` reads it from a device that is not open yet, in one read and no write; its contract is that block 0 could be read so, or the device may fail. No open asks it, no other contract speaks of it and no proof rests on it: it
+does not say what is in the file now, and `Sql::open` keeps its precondition. `db_cli::files::open` asks first, so `dbsh` refuses a file for keys and values; `--adopt` is the way around. An open that refused by itself would have needed a
+weaker contract: now one's own sound file always opens. The byte is in block 0, since there it is read before the log is, and since a key of the map would be seen by every user of the map. It never changes, not by `adopt` either: to write
+block 0 again risks the whole file.
 
 **No user version** (SQLite's `PRAGMA user_version` and `application_id`). A number in page 0 would be transactional, but then the state of `Kv`, `VersionedStore`, `TxnDb` and the history is no longer a map, and each of
 their contracts changes for it. In block 0 it would be outside the log, and a torn write of that block loses the database. As a reserved key the relation of SQL to the map would have to know it. A table of one row does

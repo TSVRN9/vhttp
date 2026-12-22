@@ -288,7 +288,8 @@ fn replay<S: Source, D: Disk>(src: &mut S, to: &mut Sql<D>) -> Result<(), Replay
 }
 
 /// Opens a file that anybody made, if it is whole and holds tables and nothing else, exactly as this database would have stored them. It reads all pages, and needs
-/// room for a second file beside it while it runs. Afterwards `files::open` will do, as long as only this program changes the file.
+/// room for a second file beside it while it runs. Afterwards `files::open` will do, as long as only this program changes the file
+/// and it was made for tables: what block 0 says stays, so one made for keys and values is adopted each time, or copied (`.backup`), which makes one for tables.
 pub fn adopt(path: &Path) -> Result<(FileSql, Tallies), String> {
     let log = log_like(path)?;
     let (dev, t) = device(path)?;

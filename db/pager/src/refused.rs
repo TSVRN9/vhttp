@@ -32,7 +32,7 @@ pub enum Refused {
 }
 
 /// The last byte of the name of the format this program reads and writes.
-pub const FORMAT: u8 = 0x34;
+pub const FORMAT: u8 = 0x35;
 
 /// The first bytes of block 0 in every format.
 pub open spec fn named(b: Seq<u8>) -> bool {

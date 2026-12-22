@@ -141,8 +141,8 @@ That the wrapper waits long enough is argued in `Inner::settle` and tested, not 
 - **A log step holds what a device state recovers to, not the state**: a call's contract (`TxnDb`, `Kv`) keeps `hist()`, not `past()`.
   A `Past` ties the two again for its own moment (`moments()`). For the lead: no contract says that `db::past` after a call begins with
   `db::past` before it, only that what those states recover to is kept. Nothing proved is wrong, but a reader may expect the stronger.
-- **`db-guard`, plain Rust, for what Verus cannot write.** Its `Drop` may take no lock (`no_unwind`, `opens_invariants none`). The crate calls only
-  functions without preconditions and nothing proved rests on it: a mistake there leaves a transaction open or a thread waiting. It aborts
+- **`db-guard`, plain Rust, for what Verus cannot write.** Its `Drop` may take no lock (`no_unwind`, `opens_invariants none`). Nothing proved rests on it. The functions it calls
+  have no preconditions, but for those of who hands over a database (`Many::new`: one that `Sql` made) or a device for a copy (`Disk::ready`, true of every device nobody has lent out): a mistake there leaves a transaction open or a thread waiting. It aborts
   a dropped transaction, closes the database with its last clone (`vstd`'s lock leaks what it holds, open files and their locks included; the test
   on files found this), lets waiters sleep in a `std::sync::RwLock` in front of the lock, and turns a panic into `Closed` for everyone, or `Io` for whoever waits for a commit or `sync`: it may be on the drive.
 - **One call at a time but for reads and flushes.** A lock for each part of the database would let writers run side by side too, but `put` and `delete` take microseconds, and the order of the commits, which the

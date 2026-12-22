@@ -14,7 +14,7 @@ What is left, and who has it:
 | attacks on the whole | `reviews/`, by `phase-db-adversary2`; answers in `reviews/answers.md` |
 | what only the owner can decide | `open-questions.md` |
 
-The tasks of before, by name, are written out in `architecture.md`; all that were listed here are done. The format of a file is named in `dbpager::refused::FORMAT` (`vdbfile4`); older files are refused.
+The tasks of before, by name, are written out in `architecture.md`; all that were listed here are done. The format of a file is named in `dbpager::refused::FORMAT` (`vdbfile5`); older files are refused.
 
 For whoever builds on it:
 

@@ -11,7 +11,7 @@ Judged as someone choosing a database would. In this order; each line is true wh
 | online backup, also from many threads beside readers and writers; compaction of a closed file (`kvdb/backup.md`) | *done* |
 | space: no page is ever lost, and `Full` only when all pages but what the transaction may need hold 490 bytes each (`dbkv::db::lemma_space`, `dbtree::space`) | *done*; that need is a worst case, far above what is taken |
 | opening bounded by the log, not by the file: 11 ms for 20000 rows, was 81 (`disk/design.md`, `Sql::open`) | *done* |
-| an online check in steps, damage named by page and kind, a version number for the user (local branch `eng-recovery`) | in work |
+| an online check in steps (`Sql::check`), damage named by page and kind; block 0 says whether a file holds tables or keys and values (`pager/interface.md`) | *done*; no version number for the user, which a table of their own does better |
 | log records that hold what changed in a page, not all of it (`pager/interface.md`): a commit of one row writes 15 KiB, was 28; SQLite 9 | *done* |
 | the log is emptied during a flush, outside the lock (`kvdb/threads.md`) | *done* |
 | one flush a commit without a new premise (below) | designed; a second format, since it gives up noticing a lost last write |

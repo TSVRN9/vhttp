@@ -27,7 +27,9 @@ Decisions:
 - **It decides nothing about SQL.** It finds where a statement ends, by the lexer's rules for quotes and comments, and hands the text to
   `Sql::run`.
 - **A file that does not begin as a database does is refused before `Sql::open` sees it.** `open` takes any bytes but may write to them
-  (`pager/interface.md`, "Opening any file"), and the name may be of somebody's notes. A key-value database made with `dbkv::api` begins
-  the same, and is not told apart without `--adopt`: `Sql::open` has the precondition that the file holds tables.
+  (`pager/interface.md`, "Opening any file"), and the name may be of somebody's notes. What is in a database is
+  not looked at without `--adopt`: `Sql::open` has the precondition that the file holds tables.
 - **`Shell` is generic in the devices**, so the stress run drives the same code on devices that lose power.
+- **A file made for keys and values is refused**, by a byte in block 0 that says who made it (`dbpager::duo::made_for`), not what it holds. `--adopt` takes it if it holds tables; the byte stays, so that is needed each time. `.backup`
+  from there makes a file for tables.
 - `.schema` prints the statements that make the tables and indexes. No statement reads the catalogue, so it reads the entries of a snapshot (`db_cli::adopt::schemas`).
