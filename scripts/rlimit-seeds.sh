@@ -8,9 +8,13 @@ set -o pipefail
 # under any seed (every seed is still read first), or if every seed gave identical runs. A proof that verifies only
 # under seed 0 depends on the solver's path, which unrelated edits (a vstd declaration order, a new requires) move.
 # Verus itself runs under seed 0; seeds 1..N-1 replay the SMT text that run sent, each through the same Z3 with only the
-# seed line changed (tools/rlreplay.py says when that is exact; about two thirds of a quic run's CPU is
-# Verus making that text again). A seed under which any check is not `unsat`, or any seed if seed 0's run failed or its
+# seed line changed (tools/rlreplay.py says when that is exact; about half of a quic run's CPU is Verus making that text
+# again). A seed under which any check is not `unsat`, or any seed if seed 0's run failed or its
 # logs do not reproduce its own rows, gets its own Verus run, so a failure is always Verus's and its numbers are too.
+# Memory: one replay per core, half as many while Verus runs. quic's peak (2026-12-22, anonymous memory of Verus, its Z3s,
+# the replaying Z3s and rlreplay.py together) was 4.9 GB on 4 cores and 5.7 GB as on 8 (7 Verus threads, 8 replays): Verus
+# 5.0 GB, a Z3 at most 0.15 GB. If memory still runs out, the kernel kills a replaying Z3 first (rlreplay.py raises its
+# oom_score_adj), which costs that seed a Verus run, not the gate.
 # Logs go to target/rlimit-seeds/CRATE/seed-<i>.json (RS_OUT overrides target/rlimit-seeds).
 root=$(cd "$(dirname "$0")/.." && pwd)
 tools=$root/tools

@@ -1,6 +1,6 @@
 # rlreplay.py --logs DIR --out DIR --done FILE --z3 PATH --seeds N [--jobs J]: the seed gate's shared front end
 # (scripts/rlimit-seeds.sh, C11 PROOF-BUDGET FRAGILITY). Two seeds' Verus runs send Z3 the same bytes but for the one line
-# `(set-option :smt.random_seed <i>)`, and about two thirds of a run's CPU is Verus making those bytes. So Verus runs once,
+# `(set-option :smt.random_seed <i>)`, and about half of a quic run's CPU is Verus making those bytes. So Verus runs once,
 # under seed 0, with `--log smt --log smt-transcript` into DIR (one file pair per Z3 process), and this tool gives the same
 # bytes, with only that line changed, to the same Z3 under seeds 1..N-1. It starts on files that stopped growing while Verus
 # still runs; when FILE appears (seed 0's exit status) every file is read again and one that changed is replayed again.
