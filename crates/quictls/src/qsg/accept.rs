@@ -256,6 +256,15 @@ pub proof fn lemma_accepted_ok(
     reveal(accepted_ok);
 }
 
+/// The accepting datagram's failures are at most its bytes.
+pub proof fn lemma_accept_failed_le(d: Seq<u8>, k: Seq<Option<SpecKeyPair>>)
+    ensures
+        accept_failed(d, k) <= d.len(),
+{
+    hide(rfc_open_datagram_kp);
+    lemma_rx_moved(d, rx_keys(k, false), None, 0, seq![None, None, None], k[0]->Some_0, 0, 0);
+}
+
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// The connection for the client Initial `d` (`QuicServerApi::accept`; RFC 9000 §7.2, §14.1).
     #[verifier::spinoff_prover]
@@ -287,7 +296,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             },
             old(b).n() - final(b).n() <= x_qs_accept(d@.len() as nat),
     {
-        hide(accept_mid_kp);
         hide(quic::api_spec::p4d_pipe::accept_failed);
         proof {
             lemma_refused_ok(d@, path, now, qs_rand(*r), *tp);
@@ -324,7 +332,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost c = s.view().conn;
         proof {
             lemma_accept_pipe(d@, path, now, r.conn@, *tp, k, c);
-            lemma_rx_moved(d@, rx_keys(k, false), None, 0, seq![None, None, None], k[0]->Some_0, 0, 0);
+            lemma_accept_failed_le(d@, k);
             lemma_ledger_accept(d@.len() as nat);
         }
         let (q, ev, gs) = Self::start_tls(cfg, s, keys, failed, d, now, r, Ghost(path), Ghost(*tp), Ghost(c),
@@ -447,6 +455,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_kp_step_glue(s1, s2);
             lemma_kp_step_glue(s2, q.view());
             assert(crate::api_spec::qs_step::accept_mid(d@, path, now, qs_rand(*r), tp, q.view(), ev@, k, c, s1, s2));
+            reveal(accept_mid_kp);
             assert(accept_mid_kp(d@, path, now, qs_rand(*r), tp, q.view(), ev@, k, c, s1, s2));
         }
         (q, ev, Ghost((s1, s2)))

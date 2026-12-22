@@ -384,6 +384,7 @@ pub open spec fn receive_mid_kp(
 
 /// `accept_mid` with the key phase: the accepting datagram's failures counted (`accept_failed`), no key phase until
 /// TLS installs the 1-RTT keys.
+#[verifier::opaque]
 pub open spec fn accept_mid_kp(
     d: Seq<u8>,
     path: PathId,
