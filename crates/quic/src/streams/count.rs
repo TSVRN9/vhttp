@@ -672,10 +672,10 @@ pub proof fn lemma_weight_none(e: Seq<SpecStreamEvent>)
     ;
 }
 
-/// Every event is at least one of load.
+/// A list's load: one unit an event and its payload bytes (N4).
 pub proof fn lemma_load_covers_len(e: Seq<SpecStreamEvent>)
     ensures
-        e.len() <= h3s_events_load(e),
+        h3s_events_load(e) == e.len() + crate::streams::sev_bytes(e),
     decreases e.len(),
 {
     if e.len() > 0 {

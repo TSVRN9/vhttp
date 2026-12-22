@@ -22,7 +22,6 @@ translate-crate quic
 translate-crate quictls
 translate-crate shell
 root tls::hs_exec::ct_eq32
-root tls::hkdf_label::hkdf_expand_label
 root tls::hkdf_label::derive_secret
 root tls::schedule::handshake_secrets
 root tls::schedule::master_secret

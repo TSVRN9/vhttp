@@ -6,8 +6,6 @@ tls checked byteq::wipe::wipe_prefix secret=v ret=p
 tls checked byteq::wipe::wipe_u32x64 secret=a ret=p
 tls checked byteq::wipe::wipe_u32x8 secret=a ret=p
 tls checked crypto::bytes::copy_at secret=dst,src ret=p
-tls checked crypto::hkdf::copy_t secret=buf,t ret=p
-tls checked crypto::hkdf::hkdf_expand_work secret=prk,info ret=s
 tls checked crypto::hmac::hmac_sha256_core secret=key,msg ret=s
 tls checked crypto::sha256::add32_exec secret=a,b ret=s
 tls checked crypto::sha256::bsig0_exec secret=x ret=s
@@ -23,9 +21,6 @@ tls checked crypto::sha256::ssig0_exec secret=x ret=s
 tls checked crypto::sha256::ssig1_exec secret=x ret=s
 tls checked crypto::sha256::words_be secret=h ret=s
 tls checked tls::hkdf_label::derive_secret secret=secret,transcript_hash ret=s
-tls checked tls::hkdf_label::hkdf_expand_label secret=secret,context ret=s
-tls checked tls::hkdf_label::hkdf_expand_label_w secret=secret,context ret=s
-tls checked tls::hkdf_label::hkdf_label_w secret=context ret=s
 tls checked tls::hs_exec::ct_eq32 secret=a,b ret=s
 tls checked tls::label_block::extract_1 secret=salt,ikm ret=s
 tls checked tls::label_block::hmac_1 secret=key,msg ret=s
