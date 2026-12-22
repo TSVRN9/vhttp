@@ -540,14 +540,14 @@ impl Connection {
                 assert(self.paths.ids()[i] == q);
             }
             assert forall|i: int| 0 <= i < log.len() implies (#[trigger] log[i]).path != path by {
-                assert(s0.paths.index_spec(log[i].path) is Some);
+                assert(s0.paths.ever(log[i].path));
             }
             lemma_log_sends_absent(log, path);
             assert(self.paths.has(path)) by {
                 assert(self.paths.ids()[s0.paths.ids().len() as int] == path);
             }
             assert(self.wf_amp()) by {
-                assert forall|q: PathId| #[trigger] self.paths.has(q) implies amp_ok(
+                assert forall|q: PathId| #[trigger] self.paths.ever(q) implies amp_ok(
                     self.paths.amp_trace(q),
                 ) && sent_entries(self.paths.amp_trace(q)) == log_sends(log, q)
                     && crate::api_spec::p6::resp_ok(log, self.paths.path(q), q) by {
@@ -558,16 +558,13 @@ impl Connection {
                         assert(self.paths.amp_trace(q) == Seq::<AmpEv>::empty());
                         assert(log_sends(log, q) =~= sent_entries(self.paths.amp_trace(q)));
                     } else {
-                        assert(s0.paths.has(q));
+                        assert(s0.paths.ever(q));
                     }
                 }
             }
             assert(self.wf_log_paths()) by {
-                assert forall|i: int| 0 <= i < log.len() implies #[trigger] self.paths.index_spec(
-                    log[i].path,
-                ) is Some by {
-                    assert(s0.paths.index_spec(log[i].path) is Some);
-                    assert(self.paths.has(log[i].path));
+                assert forall|i: int| 0 <= i < log.len() implies #[trigger] self.paths.ever(log[i].path) by {
+                    assert(s0.paths.ever(log[i].path));
                 }
                 assert forall|i: int| 0 <= i < log.len() implies super::hist::dgram_held(self.paths, #[trigger] log[i]) by {
                     assert(super::hist::dgram_held(s0.paths, log[i]));
@@ -632,6 +629,7 @@ impl Connection {
             assert(crate::api_spec::p6::resp_ok(s0.out_log@, s0.paths.path(path), path)) by {
                 reveal(parts::wf_amp);
                 assert(s0.wf_amp());
+                assert(s0.paths.ever(path));
             }
             crate::api_spec::p6::lemma_resp_recv(s0.out_log@, s0.paths.path(path), self.paths.path(path), path, n as nat);
             self.lemma_path_event(s0, path, AmpEv::Recv(n as nat));
@@ -731,22 +729,20 @@ impl Connection {
         }
         self.paths.lemma_wf();
         assert(self.wf_amp()) by {
-            assert forall|q: PathId| #[trigger] self.paths.has(q) implies amp_ok(
+            assert forall|q: PathId| #[trigger] self.paths.ever(q) implies amp_ok(
                 self.paths.amp_trace(q),
             ) && sent_entries(self.paths.amp_trace(q)) == log_sends(self.out_log@, q)
                 && crate::api_spec::p6::resp_ok(self.out_log@, self.paths.path(q), q) by {
                 assert(path_ok(self.paths.path(q)));
-                assert(o.paths.has(q));
+                assert(o.paths.ever(q));
                 if q == id {
                     crate::api_spec::p6::lemma_resp_edit(o.out_log@, o.paths.path(id), self.paths.path(id), id);
                 }
             }
         }
         assert(self.wf_log_paths()) by {
-            assert forall|i: int| 0 <= i < self.out_log@.len() implies #[trigger] self.paths.index_spec(
-                self.out_log@[i].path,
-            ) is Some by {
-                assert(o.paths.index_spec(self.out_log@[i].path) is Some);
+            assert forall|i: int| 0 <= i < self.out_log@.len() implies #[trigger] self.paths.ever(self.out_log@[i].path) by {
+                assert(o.paths.ever(self.out_log@[i].path));
             }
             assert forall|i: int| 0 <= i < self.out_log@.len() implies super::hist::dgram_held(self.paths, #[trigger] self.out_log@[i]) by {
                 super::hist::lemma_dgram_kept(o.paths, self.paths, id, self.out_log@[i]);

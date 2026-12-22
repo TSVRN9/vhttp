@@ -342,7 +342,7 @@ impl Connection {
         proof {
             assert(frames_view(fs@) =~= path_frames_of(s0.paths.path(q)));
             lemma_kept_steps(s0.paths, p1, self.paths, q);
-            assert(self.paths.ids() == s0.paths.ids()) by {
+            assert(self.paths.ids() == s0.paths.ids() && self.paths.retired_spec() == s0.paths.retired_spec()) by {
                 reveal(kept);
             }
             self.lemma_path_edit(s0, q);

@@ -1818,6 +1818,7 @@ impl Connection {
             self.paths.wf(),
             self.paths.active_spec() == path,
             self.paths.ids() == o.paths.ids(),
+            self.paths.retired_spec() == o.paths.retired_spec(),
             forall|q: PathId| #[trigger] self.paths.path(q) == o.paths.path(q),
             self.out_log@ == o.out_log@,
             self.peer_cids == o.peer_cids,
@@ -1847,15 +1848,13 @@ impl Connection {
         if self.rs == o.rs {
             Connection::lemma_epoch_kept(o, *self);
         }
-        assert forall|q: PathId| #[trigger] self.paths.has(q) implies amp_ok(self.paths.amp_trace(q))
+        assert forall|q: PathId| #[trigger] self.paths.ever(q) implies amp_ok(self.paths.amp_trace(q))
             && sent_entries(self.paths.amp_trace(q)) == log_sends(self.out_log@, q)
             && crate::api_spec::p6::resp_ok(self.out_log@, self.paths.path(q), q) by {
-            assert(o.paths.has(q));
+            assert(o.paths.ever(q));
         }
-        assert forall|i: int| 0 <= i < self.out_log@.len() implies #[trigger] self.paths.index_spec(
-            self.out_log@[i].path,
-        ) is Some by {
-            assert(o.paths.index_spec(self.out_log@[i].path) is Some);
+        assert forall|i: int| 0 <= i < self.out_log@.len() implies #[trigger] self.paths.ever(self.out_log@[i].path) by {
+            assert(o.paths.ever(self.out_log@[i].path));
         }
         assert forall|q: PathId| #[trigger] self.paths.has(q) implies (self.paths.path(q).dcid matches Some(c)
             ==> used_cid(self.peer_cids.entries(), c)) by {
