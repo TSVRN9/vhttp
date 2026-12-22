@@ -192,6 +192,7 @@ quic::lemma_sat_open_close
 quic::lemma_sat_open_dgram
 quic::lemma_sat_open_frame
 quic::lemma_sat_open_hs
+quic::lemma_sat_open_inv
 quic::lemma_sat_open_inv1
 quic::lemma_sat_open_inv_a
 quic::lemma_sat_open_inv_b

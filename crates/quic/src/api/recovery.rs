@@ -140,7 +140,8 @@ pub open spec fn cc_init(epoch: u32) -> SpecPathCc {
         recovery_start: None,
         bytes_in_flight: 0,
         ca_acked: 0,
-        app_limited: false,
+        // Nothing is in flight: the window is underutilized (§7.8) until a poll finds it full (`rec_limited`).
+        app_limited: true,
         epoch,
     }
 }
@@ -158,6 +159,7 @@ pub open spec fn rec_init(first: PathId) -> SpecRecovery {
         burst_sent: 0,
         ack_only_last: seq![None, None, None],
         mark_next: seq![false, false, false],
+        acked_at: seq![0, 0, 0],
         space_bytes: seq![Map::empty(), Map::empty(), Map::empty()],
         space_count: seq![0, 0, 0],
         space_gen: seq![0, 0, 0],
@@ -194,6 +196,7 @@ pub open spec fn rec_inv(v: SpecRecovery) -> bool {
     &&& v.probes_owed.len() == 3
     &&& v.ack_only_last.len() == 3
     &&& v.mark_next.len() == 3
+    &&& v.acked_at.len() == 3
     &&& v.space_bytes.len() == 3
     &&& v.space_count.len() == 3
     &&& v.space_gen.len() == 3
@@ -606,7 +609,9 @@ pub open spec fn cc_on_acked(c: SpecPathCc, r: SpecRecord) -> SpecPathCc {
 //# Upon detecting losses, a sender MUST take appropriate congestion
 //# control action.
 /// D8 `on_lost`, at `now`: the record leaves flight; a loss sent after the recovery period began (or with none) that
-/// is not a path datagram (OD6) and is of the slot's epoch enters recovery: `ssthresh = cwnd / 2`, `cwnd` reduced at
+/// is not a path datagram (OD6: RFC 9000 §9.4 "A sender can make exceptions for probe packets so that their loss
+/// detection is independent and does not unduly cause the congestion controller to reduce its sending rate") and is of the
+/// slot's epoch enters recovery: `ssthresh = cwnd / 2`, `cwnd` reduced at
 /// once (the §7.3.2 MAY) to `max(ssthresh, kMinimumWindow)`.
 pub open spec fn cc_on_lost(c: SpecPathCc, r: SpecRecord, now: u64) -> SpecPathCc {
     let bif = sub0(c.bytes_in_flight, r.size);
@@ -640,6 +645,32 @@ pub open spec fn pc_eligible(r: SpecRecord, q: PathId, c: SpecPathCc, rt: SpecPa
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
+//# persistent congestion SHOULD consider packets sent across packet
+//# number spaces.
+/// The latest time an ACK newly acknowledged a packet of a space other than `k`. Every packet of theirs acknowledged by then
+/// was sent by then, so none lies between two packets sent after it. O(1), and it may leave persistent congestion undeclared:
+/// a run that began before that ACK came counts only from it (at most about one round trip of the run).
+pub open spec fn pc_floor(v: SpecRecovery, k: PacketKind) -> u64 {
+    match k {
+        PacketKind::Initial => max64(v.acked_at[1], v.acked_at[2]),
+        PacketKind::Handshake => max64(v.acked_at[0], v.acked_at[2]),
+        PacketKind::OneRtt => max64(v.acked_at[0], v.acked_at[1]),
+    }
+}
+
+/// The time after which a packet is a candidate: the path's first sample's, and `floor`.
+pub open spec fn pc_since(first: Option<u64>, floor: u64) -> Option<u64> {
+    match first {
+        Some(f) => Some(max64(f, floor)),
+        None => None,
+    }
+}
+
+pub open spec fn pc_rtt(rt: SpecPathRtt, floor: u64) -> SpecPathRtt {
+    SpecPathRtt { first_sample_time: pc_since(rt.first_sample_time, floor), ..rt }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
 //# A sender establishes persistent congestion after the receipt of an
 //# acknowledgment if two packets that are ack-eliciting are declared
 //# lost, and:
@@ -658,8 +689,8 @@ pub open spec fn pc_declared(recs: Seq<SpecRecord>, q: PathId, c: SpecPathCc, rt
 //# [RFC5681].
 /// D8: a lost batch's persistent congestion, per path once the batch is processed: `cwnd = kMinimumWindow`, no
 /// recovery period, and (§5.2's SHOULD) `min_rtt` reset to the latest sample.
-pub open spec fn pc_apply(v: SpecRecovery, recs: Seq<SpecRecord>, mad: u64) -> SpecRecovery {
-    let hit = |q: PathId| pc_declared(recs, q, v.cc[q], v.rtt[q], pc_duration(v.rtt[q], mad));
+pub open spec fn pc_apply(v: SpecRecovery, recs: Seq<SpecRecord>, floor: u64, mad: u64) -> SpecRecovery {
+    let hit = |q: PathId| pc_declared(recs, q, v.cc[q], pc_rtt(v.rtt[q], floor), pc_duration(v.rtt[q], mad));
     SpecRecovery {
         cc: Map::new(
             v.cc.dom(),
@@ -846,7 +877,7 @@ pub open spec fn rec_step_push(
 ) -> bool {
     new == SpecRecovery {
         backlog: old.backlog.push(
-            SpecRecBatch { lost, space: sp(k) as nat, gen: old.space_gen[sp(k)], records: recs, next: 0 },
+            SpecRecBatch { lost, space: sp(k) as nat, gen: old.space_gen[sp(k)], records: recs, next: 0, floor: pc_floor(old, k) },
         ),
         ..old
     }
@@ -916,7 +947,7 @@ pub open spec fn rec_step_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, n
         if b.next + 1 >= b.records.len() {
             let done = SpecRecovery { backlog: old.backlog.skip(1), ..mid };
             new == if live && b.lost {
-                pc_apply(done, b.records, mad)
+                pc_apply(done, b.records, b.floor, mad)
             } else {
                 done
             }
@@ -951,9 +982,10 @@ pub open spec fn rec_step_sample(
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
 //# The PTO backoff factor is reset when an acknowledgment is received,
 //# except in the following case.
-/// §6.2.1 at a server: an acknowledgment of a new packet resets the backoff.
-pub open spec fn rec_step_newly(old: SpecRecovery, new: SpecRecovery) -> bool {
-    new == SpecRecovery { pto_count: 0, ..old }
+/// §6.2.1 at a server: an acknowledgment of a new packet of space `k`, received at `now`, resets the backoff. Its time is
+/// kept for the other spaces' persistent congestion (`pc_floor`).
+pub open spec fn rec_step_newly(old: SpecRecovery, new: SpecRecovery, k: PacketKind, now: u64) -> bool {
+    new == SpecRecovery { pto_count: 0, acked_at: old.acked_at.update(sp(k), max64(old.acked_at[sp(k)], now)), ..old }
 }
 
 /// D5: space `k`'s ACK-only slot cleared.
@@ -982,6 +1014,25 @@ pub open spec fn rec_step_drop_probe(old: SpecRecovery, new: SpecRecovery, k: Pa
 /// OD3: a new burst allowance.
 pub open spec fn rec_step_burst_reset(old: SpecRecovery, new: SpecRecovery) -> bool {
     new == SpecRecovery { burst_sent: 0, ..old }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
+//# When bytes in flight is smaller than the congestion window and
+//# sending is not pacing limited, the congestion window is
+//# underutilized.
+//
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
+//# A sender SHOULD NOT consider itself application limited if it
+//# would have fully utilized the congestion window without pacing delay.
+/// Path `q`'s window is underutilized: a full datagram more fits it (less room than that is a window in use, since a packet
+/// may not be split to fill it), and the burst limit, this sender's pacing (§7.7), does not hold the datagram back.
+pub open spec fn under_used(v: SpecRecovery, q: PathId) -> bool {
+    v.cc[q].bytes_in_flight + MAX_DATAGRAM <= v.cc[q].cwnd && !burst_spent(v)
+}
+
+/// Path `q`'s mark is right, both ways.
+pub open spec fn rec_limited(v: SpecRecovery, q: PathId) -> bool {
+    v.cc[q].app_limited == under_used(v, q)
 }
 
 /// D8: path `q`'s application-limited flag.
@@ -1217,13 +1268,13 @@ pub trait RecoveryApi: Sized {
     ;
 
     /// An ACK frame newly acknowledged a packet (the server's case: the backoff always resets).
-    fn on_ack_newly(&mut self, Tracked(b): Tracked<&mut Budget>)
+    fn on_ack_newly(&mut self, k: PacketKind, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(b).n() >= x_rec(0),
         ensures
             final(self).wf(),
-            rec_step_newly(old(self).view(), final(self).view()),
+            rec_step_newly(old(self).view(), final(self).view(), k, now),
             old(b).n() - final(b).n() <= x_rec(0),
     ;
 
@@ -1452,7 +1503,7 @@ pub open spec fn sat_v1() -> SpecRecovery {
 }
 
 pub open spec fn sat_batch() -> SpecRecBatch {
-    SpecRecBatch { lost: false, space: 0, gen: 0, records: seq![sat_rec()], next: 0 }
+    SpecRecBatch { lost: false, space: 0, gen: 0, records: seq![sat_rec()], next: 0, floor: 0 }
 }
 
 pub open spec fn sat_v2() -> SpecRecovery {

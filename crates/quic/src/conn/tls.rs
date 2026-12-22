@@ -771,13 +771,8 @@ impl Connection {
         proof {
             Connection::lemma_pns_trans(s0, s1, s2);
             assert(self.rs == s2.rs);
-            assert forall|k: PacketKind| #[trigger] self.rs.store(k).next_pn_spec() == s0.rs.store(k).next_pn_spec()
-                && self.rs.store(k).largest_acked_spec() == s0.rs.store(k).largest_acked_spec() by {
-                assert(s2.rs.store(k) == self.rs.store(k));
-                assert(s2.rs.store(k).next_pn_spec() == s0.rs.store(k).next_pn_spec());
-            }
-            assert(s0 == *old(self));
-            assert(Connection::pns_kept(*self, s0));
+            assert(Connection::pns_kept(*self, s2));
+            Connection::lemma_pns_trans(s0, s2, *self);
             Connection::lemma_one_rtt_retired(s2, *self);
             Connection::lemma_crypto_kept_trans(s0, s1, s2);
             Connection::lemma_crypto_kept_trans(s0, s2, *self);
@@ -1066,10 +1061,16 @@ impl Connection {
         // N8: a Closed connection's 1-RTT records move to the teardown (`retire_rs_one_rtt_b`).
         self.retire_rs_one_rtt_b(Tracked(bud));
         proof {
+            Connection::lemma_pns_trans(c0, c1, c2);
+            Connection::lemma_pns_trans(c0, c2, c3);
+            Connection::lemma_pns_trans(c0, c3, *self);
             Connection::lemma_rec_pump_frame(c2, *self);
             Connection::lemma_crypto_kept_trans(c0, c2, *self);
             Connection::lemma_rec_same(c0, c2);
             Connection::lemma_delivered_quiet(c0, c1, *self);
+            assert(Connection::pns_kept(c2, c0));
+            Connection::lemma_pns_trans(c0, c2, c3);
+            Connection::lemma_pns_trans(c0, c3, *self);
             // The step's progress: the pump frees a record when it has work, else leaves the recovery as it was, so
             // the 1-RTT records left are still there for the move, which lowers the weight.
             c0.lemma_rec_parts();

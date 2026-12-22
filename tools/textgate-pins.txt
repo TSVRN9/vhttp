@@ -334,6 +334,7 @@ mod crates/quic/src/conn/mod.rs rec_view ;
 mod crates/quic/src/conn/mod.rs rec_pump ;
 mod crates/quic/src/conn/mod.rs rec_room ;
 mod crates/quic/src/conn/mod.rs tx_probe ;
+mod crates/quic/src/conn/mod.rs tx_limited ;
 mod crates/quic/src/conn/mod.rs poll_term ;
 mod crates/quic/src/conn/mod.rs rec_ack ;
 mod crates/quic/src/conn/mod.rs ack_exact ;

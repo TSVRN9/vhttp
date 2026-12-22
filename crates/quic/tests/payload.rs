@@ -128,3 +128,15 @@ fn permitted_table() {
         assert_eq!(is_frame_permitted(ty, PacketKind::OneRtt), ty <= 0x1e, "{ty:#x}");
     }
 }
+
+/// Lists around `FEW_FRAMES`, where the frames move to a larger buffer, keep their order; a payload of 1-byte frames
+/// fills the whole of it.
+#[test]
+fn many_frames_keep_their_order() {
+    for n in [1usize, 15, 16, 17, 18, 32, 63] {
+        let b: Vec<u8> = (0..n).flat_map(|i| [0x10, i as u8]).collect();
+        let want: Vec<Frame> = (0..n).map(|i| Frame::MaxData(i as u64)).collect();
+        assert_eq!(parse_payload(&b, PacketKind::OneRtt).0, Ok(want));
+        assert_eq!(parse_payload(&vec![0x01; n], PacketKind::OneRtt).0, Ok((0..n).map(|_| Frame::Ping).collect()));
+    }
+}

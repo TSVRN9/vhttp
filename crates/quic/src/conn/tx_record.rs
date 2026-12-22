@@ -339,6 +339,31 @@ impl Connection {
         }
     }
 
+    /// `lemma_unrec_push`'s spaces without a packet: they hold no piece (split for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_unrec_push_pend(&self, o: Connection, s: Seq<SpecOutPacket>, p: SpecOutPacket, k: PacketKind)
+        requires
+            o.unrec(s),
+            p.kind == k,
+            pend_kept_but(o.pend@, self.pend@, k),
+        ensures
+            forall|j: PacketKind| (forall|i: int| 0 <= i < s.push(p).len() ==> (#[trigger] s.push(p)[i]).kind != j)
+                ==> #[trigger] pend_of(self.pend@, j) == Multiset::<PieceKey>::empty(),
+    {
+        reveal(Connection::unrec);
+        let t = s.push(p);
+        assert forall|j: PacketKind| (forall|i: int| 0 <= i < t.len() ==> (#[trigger] t[i]).kind != j) implies #[trigger] pend_of(
+            self.pend@,
+            j,
+        ) == Multiset::<PieceKey>::empty() by {
+            assert(t[s.len() as int].kind != j);
+            assert forall|i: int| 0 <= i < s.len() implies (#[trigger] s[i]).kind != j by {
+                assert(t[i] == s[i]);
+            }
+            assert(pend_of(self.pend@, j) == pend_of(o.pend@, j));
+        }
+    }
+
     /// Packet `p` of space `k` joined, numbered by `rs_pn`.
     #[verifier::spinoff_prover]
     pub(super) proof fn lemma_unrec_push(&self, o: Connection, s: Seq<SpecOutPacket>, p: SpecOutPacket, k: PacketKind)
@@ -382,16 +407,7 @@ impl Connection {
                 assert(t.take(i) =~= s);
             }
         }
-        assert forall|j: PacketKind| (forall|i: int| 0 <= i < t.len() ==> (#[trigger] t[i]).kind != j) implies #[trigger] pend_of(
-            self.pend@,
-            j,
-        ) == Multiset::<PieceKey>::empty() by {
-            assert(t[s.len() as int].kind != j);
-            assert forall|i: int| 0 <= i < s.len() implies (#[trigger] s[i]).kind != j by {
-                assert(t[i] == s[i]);
-            }
-            assert(pend_of(self.pend@, j) == pend_of(o.pend@, j));
-        }
+        self.lemma_unrec_push_pend(o, s, p, k);
     }
 
     /// `add_built_b`'s packet `v` joined `s`: `lemma_unrec_push` with its number above every logged one.

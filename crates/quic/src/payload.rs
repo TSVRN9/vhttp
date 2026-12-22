@@ -486,10 +486,121 @@ pub fn is_ack_eliciting(frames: &[Frame]) -> (r: bool)
     false
 }
 
+/// The frames a packet's list has room for before `parse_payload` makes one for the whole payload.
+pub const FEW_FRAMES: usize = 16;
+
+/// `more_room`'s cost: two lists made (a unit a slot and one more each), four operations a frame, and the two old lists'
+/// slots and frees.
+pub open spec fn c_more_room(n: nat, c: nat) -> nat {
+    c + 7 * n + 4
+}
+
+/// `v`'s frames, which fill it, in a list of `c` slots, in order: two moves each.
+fn more_room(v: CapVec<Frame>, c: usize) -> (r: (CapVec<Frame>, Ghost<nat>))
+    requires
+        v.wf(),
+        v@.len() == v.cap() <= c,
+    ensures
+        r.0.wf(),
+        r.0@ == v@,
+        r.0.cap() == c,
+        r.1@ == c_more_room(v@.len(), c as nat),
+{
+    let mut v = v;
+    let ghost s = v@;
+    let n = v.len();
+    let mut rev: CapVec<Frame> = CapVec::new(n);
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            v.wf(),
+            rev.wf(),
+            rev.cap() == n,
+            i <= n == s.len(),
+            v@ == s.take(n - i),
+            rev@.len() == i,
+            forall|j: int| 0 <= j < i ==> #[trigger] rev@[j] == s[n - 1 - j],
+        decreases n - i,
+    {
+        if let Some(f) = v.pop() {
+            rev.push(f);
+        }
+        proof {
+            assert(s.take(n - i).drop_last() =~= s.take(n - i - 1));
+        }
+        i += 1;
+    }
+    let mut r: CapVec<Frame> = CapVec::new(c);
+    let mut k: usize = 0;
+    while k < n
+        invariant
+            rev.wf(),
+            r.wf(),
+            r.cap() == c,
+            k <= n <= c,
+            n == s.len(),
+            rev@.len() == n - k,
+            forall|j: int| 0 <= j < n - k ==> #[trigger] rev@[j] == s[n - 1 - j],
+            r@ == s.take(k as int),
+        decreases n - k,
+    {
+        if let Some(f) = rev.pop() {
+            r.push(f);
+        }
+        proof {
+            assert(s.take(k + 1) =~= s.take(k as int).push(s[k as int]));
+        }
+        k += 1;
+    }
+    proof {
+        assert(r@ =~= s);
+    }
+    (r, Ghost(c_more_room(s.len(), c as nat)))
+}
+
 /// `parse_payload`'s cost on `n` bytes, linear: the frame list's slots three times (made, cut to length or dropped), and
 /// per frame, which takes a byte at least, its type, its fields, its push and the free of its buffer.
 pub open spec fn c_payload(n: nat) -> nat {
     120 * n + 100
+}
+
+/// A frame joins the list before it.
+proof fn lemma_prepend_push(a: Seq<SpecFrame>, f: SpecFrame, r: Result<Seq<SpecFrame>, u64>)
+    ensures
+        prepend(a, prepend(seq![f], r)) == prepend(a.push(f), r),
+{
+    if let Ok(fs) = r {
+        assert(a + (seq![f] + fs) =~= a.push(f) + fs);
+    }
+}
+
+/// Adds `f` to `v`, a list of `room` slots, moved first to one of `c` slots if it is full. The move's cost, if any.
+fn push_frame(v: CapVec<Frame>, room: usize, f: Frame, c: usize) -> (r: (CapVec<Frame>, usize, Ghost<nat>))
+    requires
+        v.wf(),
+        v.cap() == room,
+        v@.len() <= room,
+        v@.len() < c,
+        room == c || room == FEW_FRAMES < c,
+    ensures
+        r.0.wf(),
+        r.0@ == v@.push(f),
+        r.0.cap() == r.1,
+        r.0@.len() <= r.1,
+        r.1 == c || r.1 == room,
+        r.2@ == if r.1 == room { 0 } else { c_more_room(FEW_FRAMES as nat, c as nat) },
+{
+    let ghost s = v@;
+    if v.len() < room {
+        let mut v = v;
+        v.push(f);
+        assert(v@ =~= s.push(f));
+        return (v, room, Ghost(0));
+    }
+    let (mut o, Ghost(w)) = more_room(v, c);
+    o.push(f);
+    assert(o@ =~= s.push(f));
+    (o, c, Ghost(w))
 }
 
 /// A packet payload of kind `k` as a server receives it: its frames, PADDING dropped.
@@ -516,8 +627,10 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: (Result<Vec<Frame>, u64>, G
     if b.len() == 0 {
         return (Err(PROTOCOL_VIOLATION), Ghost(0));
     }
-    // An exact buffer (no growth): every frame takes at least one byte.
-    let mut out: CapVec<Frame> = CapVec::new(b.len());
+    // Room for the frames of an ordinary packet; `more_room` moves them once if there are more. Every frame takes at
+    // least one byte, so `b.len()` slots always do.
+    let mut room: usize = if b.len() < FEW_FRAMES { b.len() } else { FEW_FRAMES };
+    let mut out: CapVec<Frame> = CapVec::new(room);
     let mut p: usize = 0;
     let ghost mut work: nat = b@.len() + 1;
     proof {
@@ -529,9 +642,12 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: (Result<Vec<Frame>, u64>, G
         invariant
             p <= b.len(),
             out.wf(),
-            out.cap() == b.len(),
+            out.cap() == room,
+            room == b.len() || room == FEW_FRAMES < b.len(),
             out@.len() <= p,
-            work <= b@.len() + 1 + 102 * p,
+            out@.len() <= room,
+            // the list's one move, if the frames passed `FEW_FRAMES`
+            work <= b@.len() + 1 + 102 * p + (if room > FEW_FRAMES { c_more_room(FEW_FRAMES as nat, b@.len()) } else { 0 }),
             rfc_frames(b@, 0, k) == prepend(frames_view(out@), rfc_frames(b@, p as int, k)),
             rfc_payload(b@, k) matches Ok(fs) ==> frames_received(fs, k),
             rfc_payload(b@, k) matches Err(e) ==> e == FRAME_ENCODING_ERROR || e
@@ -574,12 +690,15 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: (Result<Vec<Frame>, u64>, G
         };
         let ghost fv = f@;
         let ghost acc = frames_view(out@);
-        let ghost o0 = out@;
         match f {
             Frame::Padding => {},
             _ => {
-                out.push(f);
-                assert(out@ =~= o0.push(f));
+                let (o2, room2, Ghost(wm)) = push_frame(out, room, f, b.len());
+                out = o2;
+                room = room2;
+                proof {
+                    work = work + wm;
+                }
             },
         }
         proof {
@@ -588,13 +707,9 @@ pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: (Result<Vec<Frame>, u64>, G
         }
         p = p + n + m;
         proof {
-            if let Ok(fs) = rfc_frames(b@, p as int, k) {
-                if fv is Padding {
-                    assert(frames_view(out@) =~= acc);
-                } else {
-                    assert(frames_view(out@) =~= acc.push(fv));
-                    assert(acc + (seq![fv] + fs) =~= acc.push(fv) + fs);
-                }
+            if !(fv is Padding) {
+                assert(frames_view(out@) =~= acc.push(fv));
+                lemma_prepend_push(acc, fv, rfc_frames(b@, p as int, k));
             }
         }
     }
