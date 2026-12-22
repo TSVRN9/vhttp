@@ -326,7 +326,7 @@ done
 # one must be added to expected-budget.txt, whose lines are both the roots and their pinned verdicts: `cost-rel <path>`
 # (its ticks pay its steps, `cost_rel_mir`: an unticked loop or a budget-less callee's work makes it `none .. Unpaid*`),
 # or `none <path> <kind>`: `Unresolved` and `Unsupported` are bodies the MIR model does not cover (sc-budget-roots), and
-# `Unpaid*` work no tick pays. The unpaid lines are capped at three, today's count: tick the work, never raise the cap.
+# `Unpaid*` work no tick pays. The unpaid lines are capped at two, today's count: tick the work, never raise the cap.
 xb=$ct/expected-budget.txt
 b=$CT_OUT/budget
 rm -rf "${b:?}"
@@ -345,7 +345,7 @@ for p in $pids; do wait "$p" || bad=1; done
 cat "$b/byteq.txt" "$b/wire.txt" "$b/h3.txt" "$b/quic.txt" "$b/quictls.txt" "$b/tls.txt" "$b/shell.txt" | sed -E 's/^(cost-rel .*) k1=[0-9]+ k0=[0-9]+$/\1/; s/^(none .*) (Unsupported|Unresolved) .*$/\1 \2/' | LC_ALL=C sort > "$b/verdicts.txt"
 diff -u "$xb" "$b/verdicts.txt" || fail "budget: verdicts differ from expected-budget.txt (a cost-rel line that became Unpaid has work no tick pays: tick it)"
 nu=$(grep -c ' Unpaid[A-Za-z]*$' "$xb" || true)
-[ "$nu" -le 3 ] || fail "budget: $nu unpaid fns, at most 3 allowed"
+[ "$nu" -le 2 ] || fail "budget: $nu unpaid fns, at most 2 allowed"
 echo "ct-check: budget $(grep -c '^cost-rel ' "$xb")/$(wc -l < "$xb" | tr -d ' ') budgeted fns paid by their ticks ($nu unpaid)"
 
 # The secret-reach check's fixtures (tools/ct-fixtures/taint; the shipped dumps' own run is one of claim's): the passing input

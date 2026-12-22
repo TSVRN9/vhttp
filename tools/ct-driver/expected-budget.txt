@@ -75,6 +75,9 @@ cost-rel quictls::keys::packet_keys_b
 cost-rel quictls::qsg::kp::derive_next
 cost-rel tls::flight_s::c_vec_b
 cost-rel tls::flight_s::concat4_b
+cost-rel tls::flight_s::flight_end_b
+cost-rel tls::flight_s::flight_mid_b
+cost-rel tls::flight_s::flight_tail_b
 cost-rel tls::flight_s::ser_36_b
 cost-rel tls::flight_s::ser_cv_b
 cost-rel tls::flight_s::ser_ee_b
@@ -82,6 +85,8 @@ cost-rel tls::flight_s::ser_hrr_b
 cost-rel tls::flight_s::ser_server_hello_b
 cost-rel tls::flight_s::snap_b
 cost-rel tls::hs_exec::hrr_msgs_b
+cost-rel tls::negotiate::scan_m_b
+cost-rel tls::negotiate::select_chain_m_b
 cost-rel tls::transcript::Sha256Stream::absorb_b
 cost-rel tls::transcript::Sha256Stream::push_block_b
 cost-rel tls::transcript::Sha256Stream::push_byte_b
@@ -812,13 +817,10 @@ none shell::units_g::events::drop_event Unresolved
 none shell::units_g::events::drop_events Unsupported
 none shell::units_g::impl_units::path_for Unresolved
 none tls::flight_s::build_flight_s_b Unresolved
-none tls::flight_s::flight_end_b Unresolved
 none tls::flight_s::flight_events_b Unresolved
 none tls::flight_s::flight_kx_b Unresolved
-none tls::flight_s::flight_mid_b Unresolved
 none tls::flight_s::flight_rest_b Unresolved
 none tls::flight_s::flight_sig_b Unresolved
-none tls::flight_s::flight_tail_b UnpaidCycle
 none tls::hs_exec::ServerHandshake::ch1_done_b Unresolved
 none tls::hs_exec::ServerHandshake::ch1_nego_b Unresolved
 none tls::hs_exec::ServerHandshake::ch2_done_b Unresolved
@@ -837,5 +839,3 @@ none tls::hs_exec::ServerHandshake::proceed_b Unsupported
 none tls::hs_exec::ServerHandshake::proceed_ch_b Unsupported
 none tls::hs_exec::ServerHandshake::step_msg_b Unsupported
 none tls::negotiate::negotiate_ch_b Unresolved
-none tls::negotiate::scan_m_b Unsupported
-none tls::negotiate::select_chain_m_b Unsupported
