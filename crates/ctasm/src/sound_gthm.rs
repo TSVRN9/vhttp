@@ -21,7 +21,7 @@ use crate::rel::{holds, lin, nu, rel_ok, Fact, Var};
 #[cfg(verus_keep_ghost)]
 use crate::seed::{entry_ok, pub_eq, rsp, wrap, Seed};
 #[cfg(verus_keep_ghost)]
-use crate::sem::{run_root, step, Leak, MState, StepOut};
+use crate::sem::{run_root, step, Ctx, Leak, MState, StepOut};
 #[cfg(verus_keep_ghost)]
 use crate::sound::*;
 #[cfg(verus_keep_ghost)]
@@ -235,6 +235,37 @@ pub proof fn lemma_run2g_two(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<
     }
 }
 
+/// The runs of `m` steps after a step pair observe alike, unless the pair parted at a declassify or both returned.
+pub open spec fn next_obs(c: Ctx, f: Frame, o1: StepOut, o2: StepOut, m: nat) -> bool {
+    match (o1, o2) {
+        (StepOut::Next(t1, l1), StepOut::Next(t2, l2)) => parts_at_declass(l1, l2) || (returned(f, t1) && returned(f, t2))
+            || same_obs(run_root(c, t1, f.ret, f.rsp0, m), run_root(c, t2, f.ret, f.rsp0, m)),
+        _ => true,
+    }
+}
+
+/// `lemma_run2g`'s run side: an unreturned pair whose steps are in `two_shape` and whose rests observe alike does too.
+#[verifier::spinoff_prover]
+proof fn lemma_run2g_obs(c: Ctx, f: Frame, s1: MState, s2: MState, n: nat)
+    requires
+        n > 0, !returned(f, s1), !returned(f, s2),
+        two_shape(step(c, s1), step(c, s2)), next_obs(c, f, step(c, s1), step(c, s2), (n - 1) as nat),
+    ensures same_obs(run_root(c, s1, f.ret, f.rsp0, n), run_root(c, s2, f.ret, f.rsp0, n)),
+{
+    hide(step);
+    if let (StepOut::Next(t1, l1), StepOut::Next(t2, l2)) = (step(c, s1), step(c, s2)) {
+        let r1 = run_root(c, t1, f.ret, f.rsp0, (n - 1) as nat);
+        let r2 = run_root(c, t2, f.ret, f.rsp0, (n - 1) as nat);
+        if parts_at_declass(l1, l2) {
+            lemma_parts_ext(l1, l2, r1.trace, r2.trace);
+        } else if returned(f, t1) && returned(f, t2) {
+            assert(r1.trace == Seq::<Leak>::empty() && r2.trace == Seq::<Leak>::empty());
+        } else {
+            lemma_obs_prefix(l1, r1, r2);
+        }
+    }
+}
+
 /// Two runs from a related pair at an entry, its facts holding in both, never fault and observe alike.
 #[verifier::spinoff_prover]
 pub proof fn lemma_run2g(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEnt>, k: int, s1: MState, s2: MState, n: nat)
@@ -253,24 +284,14 @@ pub proof fn lemma_run2g(e: Env, f: Frame, at: Seq<(u64, AbsState)>, g: Seq<GEnt
     lemma_run2g_two(e, f, at, g, k, s1, s2);
     lemma_run1g(e, f, at, g, k, s1, n);
     lemma_run1g(e, f, at, g, k, s2, n);
-    if returned(f, s1) || n == 0 {
-    } else {
-        match (step(c, s1), step(c, s2)) {
-            (StepOut::Next(t1, l1), StepOut::Next(t2, l2)) => {
-                let r1 = run_root(c, t1, f.ret, f.rsp0, (n - 1) as nat);
-                let r2 = run_root(c, t2, f.ret, f.rsp0, (n - 1) as nat);
-                if parts_at_declass(l1, l2) {
-                    lemma_parts_ext(l1, l2, r1.trace, r2.trace);
-                } else if returned(f, t1) && returned(f, t2) {
-                    assert(r1.trace == Seq::<Leak>::empty() && r2.trace == Seq::<Leak>::empty());
-                } else {
-                    let k2 = lemma_run2g_to(e, f, at, g, k, s1, s2, t1, l1, t2, l2);
-                    lemma_run2g(e, f, at, g, k2, t1, t2, (n - 1) as nat);
-                    lemma_obs_prefix(l1, r1, r2);
-                }
-            },
-            _ => {},
+    if !returned(f, s1) && n > 0 {
+        if let (StepOut::Next(t1, l1), StepOut::Next(t2, l2)) = (step(c, s1), step(c, s2)) {
+            if !parts_at_declass(l1, l2) && !(returned(f, t1) && returned(f, t2)) {
+                let k2 = lemma_run2g_to(e, f, at, g, k, s1, s2, t1, l1, t2, l2);
+                lemma_run2g(e, f, at, g, k2, t1, t2, (n - 1) as nat);
+            }
         }
+        lemma_run2g_obs(c, f, s1, s2, n);
     }
 }
 
