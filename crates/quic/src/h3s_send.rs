@@ -618,7 +618,15 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     fn queue_app(&mut self, o: Output, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf_at(Seq::empty(), Some(o->StreamWrite_stream_id)),
-            old(self).ans_at(Seq::empty()),
+            // With the write counted, the streams' invariant holds.
+            ans_ok(
+                old(self).conn.view(),
+                old(self).h3.view(),
+                old(self).es@,
+                Seq::empty(),
+                emitted_after(old(self).emitted@, seq![o@]),
+                old(self).heard@,
+            ),
             h3s_held_at(old(self).h3.view(), held_view(old(self).held), None),
             old(self).pend.view().len() == 0,
             o is StreamWrite,
@@ -634,7 +642,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).h3 == old(self).h3,
             final(self).es == old(self).es,
             final(self).started == old(self).started,
-            final(self).emitted == old(self).emitted,
+            final(self).emitted@ == emitted_after(old(self).emitted@, seq![o@]),
             final(self).heard == old(self).heard,
             final(self).goaways == old(self).goaways,
             old(b).n() - final(b).n() <= S_STEP - S_LIST,
@@ -649,7 +657,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 }
                 let ghost e0 = self.emitted@;
                 self.pend.push_new(PEntry { id: stream_id, data, off: 0, fin });
-                self.emitted = Ghost(|j: u64| e0(j) + writes_on(seq![o@], j));
+                self.emitted = Ghost(emitted_after(e0, seq![o@]));
                 proof {
                     assert forall|j: u64| #[trigger] self.emitted@(j) == grown(e0, stream_id, data@)(j) by {
                         lemma_writes_one(seq![o@], j);
@@ -850,8 +858,6 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(b).n() - final(b).n() <= x_flush() + S_STEP - S_LIST,
     {
         let ghost p0 = self.pend.view();
-        let ghost e0 = self.emitted@;
-        self.emitted = Ghost(emitted_after(e0, a));
         self.queue_app(o, Tracked(b));
         let ghost m = self.pend.view();
         let att = self.flush(Tracked(b));
@@ -1360,8 +1366,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         assert(outs.cap() + 1 == 3);
         tick(Tracked(b), 3);
         self.goaways = self.goaways + 1;
-        self.emitted = Ghost(emitted_after(e0, outs_view(outs@)));
         let ghost oa = outs_view(outs@);
+        self.emitted = Ghost(emitted_after(e0, oa));
         proof {
             if oa.len() == 0 {
                 assert forall|j: u64| #[trigger] self.emitted@(j) == e0(j) by {
@@ -1369,11 +1375,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 }
                 lemma_ledger_same(e0, self.emitted@, self.written@, self.dropped@, p0);
             }
-        }
-        proof {
-            lemma_ans_other_ids(c0, h0, h1, self.es@, Seq::empty(), e0, self.heard@, outs_view(outs@), 3);
-        }
-        proof {
+            lemma_ans_other_ids(c0, h0, h1, self.es@, Seq::empty(), e0, self.heard@, oa, 3);
             lemma_shut_h3(v0, self.view(), outs@);
         }
         let ghost vm = self.view();

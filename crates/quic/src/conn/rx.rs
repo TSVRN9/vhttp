@@ -2544,8 +2544,10 @@ impl Connection {
             }
             assert(Connection::rx_frame_work(*old(self), *self, evs, cx, i, j, r is Ok));
             if f@ is PathChallenge {
+                Connection::lemma_parts_facts(*old(self));
                 lemma_took_challenge(old(self).paths, self.paths, old(self).hs_path, path, f@->PathChallenge_0);
             } else if !(f@ is Ack) && !(f@ is PathResponse) && !(f@ is ConnectionClose) {
+                Connection::lemma_parts_facts(*old(self));
                 Connection::lemma_quiet_took(*old(self), *self, path, f@);
             }
         }

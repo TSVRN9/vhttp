@@ -792,6 +792,8 @@ pub proof fn lemma_unit_preserves_part(
     requires
         explained(v, run, units),
         unit_ok(v, Unit::Part { c, end, now }, new),
+        now == v.last_now,
+        clock_read(v.hist),
     ensures
         explained(new, run.push(new), units.push(Unit::Part { c, end, now })),
         told_kept(v, new),
@@ -1072,8 +1074,9 @@ pub proof fn lemma_units_frame(old: SpecServer, u: Unit, new: SpecServer) -> (sl
     requires
         unit_ok(old, u, new),
     ensures
-        // the request to stop is the one thing outside the slots that a unit moves, and only by recording it
-        u is Observe || units_frame(SpecServer { stop: new.stop, ..old }, new, slot),
+        // the clock and the request to stop are the things outside the slots that a unit moves, and only by recording them
+        units_frame(SpecServer { stop: new.stop, last_now: new.last_now, ..old }, new, slot),
+        u is Observe || units_frame(old, new, slot),
         new.stop == (old.stop || u == Unit::Observe { e: Ev::Stop }),
         forall|c: ConnId|
             slot != Some(c) && #[trigger] old.slots.contains_key(c) ==> new.slots.contains_key(c) && new.slots[c]

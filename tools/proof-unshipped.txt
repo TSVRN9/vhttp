@@ -198,9 +198,11 @@ quic::lemma_sat_rx_quiet
 quic::lemma_sat_teardown
 quic::lemma_sat_timers
 quic::lemma_sat_tls
+quic::lemma_sat_took
 quic::lemma_slot_next
 quic::lemma_step_free_teardown
 quic::lemma_step_on_tls_alert
+quic::lemma_taken_none
 quic::lemma_v_pto_pos
 quic::lemma_victim
 quic::path::Paths::lemma_budget_open

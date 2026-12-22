@@ -2122,7 +2122,7 @@ impl Connection {
             o.wf(),
             o.settled(),
             o.phase_spec() is Open,
-            exists|k: PacketKind| #[trigger] o.live(k) && o.sent(k).next_pn_spec() >= pn_end(k),
+            exists|k: PacketKind| #[trigger] o.tx_live(k) && o.sent(k).next_pn_spec() >= pn_end(k),
             *old(self) == (Connection { now: old(self).now, polled: Ghost(Seq::empty()), ..o }),
             o.now_spec() <= old(self).now_spec(),
         ensures
@@ -2147,8 +2147,8 @@ impl Connection {
         self.bury_streams();
         proof {
             Connection::lemma_streams_conn(cs, *self);
-            let k = choose|k: PacketKind| #[trigger] o.live(k) && o.sent(k).next_pn_spec() >= pn_end(k);
-            assert(self.live(k) && self.sent(k) == o.sent(k));
+            let k = choose|k: PacketKind| #[trigger] o.tx_live(k) && o.sent(k).next_pn_spec() >= pn_end(k);
+            assert(self.tx_live(k) && self.sent(k) == o.sent(k));
             self.lemma_spent_ground(k);
             Connection::lemma_stx_cut(o, *self);
             Connection::lemma_probes_out_shut(*self);
@@ -2265,6 +2265,10 @@ impl Connection {
         //# packets.
         // Checked for every space a packet may go in before anything is polled.
         if !self.pns_left() {
+            proof {
+                let k = choose|k: PacketKind| #[trigger] self.tx_live(k) && self.sent(k).next_pn_spec() >= pn_end(k);
+                assert(o.tx_live(k) && o.sent(k) == self.sent(k));
+            }
             self.poll_exhausted(Ghost(o));
             return None;
         }

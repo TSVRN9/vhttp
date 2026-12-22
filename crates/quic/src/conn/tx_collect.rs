@@ -1149,6 +1149,45 @@ impl Connection {
         }
     }
 
+    /// `collect_frames_b`'s silent close (split from it for the rlimit): four bytes no longer tell space `k`'s next packet
+    /// number from those the peer has not acknowledged (RFC 9000 §17.1).
+    #[verifier::spinoff_prover]
+    fn close_spent(&mut self, k: PacketKind)
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).tx_live(k),
+            old(self).pn_spent(k),
+            old(self).polled@.len() == 0,
+        ensures
+            Connection::tx_frame(*old(self), *final(self)),
+            final(self).wf(),
+            final(self).phase_spec() is Closed,
+            final(self).out_log() == old(self).out_log(),
+            final(self).rs == old(self).rs,
+            final(self).paths == old(self).paths,
+            final(self).crypto_same(*old(self)),
+            final(self).now == old(self).now,
+            final(self).polled == old(self).polled,
+            final(self).pend == old(self).pend,
+            Connection::streams_tx(*old(self), *final(self)),
+    {
+        self.lc.close_silently();
+        let ghost cs = *self;
+        self.bury_streams();
+        proof {
+            reveal(Connection::tx_frame);
+            Connection::lemma_parts_facts(*old(self));
+            Connection::lemma_streams_facts(*old(self));
+            Connection::lemma_streams_conn(cs, *self);
+            Connection::close_preserves_wf_parts(*old(self), *self);
+            Connection::close_preserves_wf_streams(*old(self), *self);
+            assert(self.tx_live(k) && self.sent(k) == old(self).sent(k));
+            self.lemma_spent_ground(k);
+            Connection::lemma_stx_cut(*old(self), *self);
+        }
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn collect_frames_b(
         &mut self,
@@ -1228,16 +1267,7 @@ impl Connection {
         let pn_len = match pn_encode_len(self.sent_next_pn(k), self.sent_largest_acked(k)) {
             Some(n) => n,
             None => {
-                self.lc.close_silently();
-                let ghost cs = *self;
-                self.bury_streams();
-                proof {
-                    Connection::lemma_streams_conn(cs, *self);
-                    Connection::close_preserves_wf_parts(*old(self), *self);
-                    Connection::close_preserves_wf_streams(*old(self), *self);
-                    self.lemma_spent_ground(k);
-                    Connection::lemma_stx_cut(*old(self), *self);
-                }
+                self.close_spent(k);
                 return None;
             },
         };

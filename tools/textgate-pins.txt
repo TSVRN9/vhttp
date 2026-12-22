@@ -588,6 +588,15 @@ mod crates/shell/src/lib.rs pub units ;
 mod crates/shell/src/lib.rs pub units_g ;
 mod crates/shell/src/lib.rs pub wake ;
 mod crates/shell/src/lib.rs pub wire ;
+mod crates/shell/src/master.rs pub acts ;
+mod crates/shell/src/master.rs pub errors ;
+mod crates/shell/src/master.rs pub handshake ;
+mod crates/shell/src/master.rs pub http ;
+mod crates/shell/src/master.rs pub limits ;
+mod crates/shell/src/master.rs pub opened ;
+mod crates/shell/src/master.rs pub progress ;
+mod crates/shell/src/master.rs pub recovery ;
+mod crates/shell/src/master.rs pub sent ;
 mod crates/shell/src/units.rs pub(..) private {
 mod crates/shell/src/units_g/mod.rs pub needs ;
 mod crates/shell/src/units_g/mod.rs pub qsg_needs ;

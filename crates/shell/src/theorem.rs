@@ -717,6 +717,7 @@ pub open spec fn unit_tied(old: SpecServer, u: Unit) -> bool {
         Unit::Timer { now, rnd } => now == old.last_now && clock_read(old.hist) && rnd_drawn(old.hist, rnd),
         Unit::Pump { now, rnd } => now == old.last_now && clock_read(old.hist) && rnd_drawn(old.hist, rnd),
         Unit::Transmit { now, .. } => now == old.last_now && clock_read(old.hist),
+        Unit::Part { now, .. } => now == old.last_now && clock_read(old.hist),
         Unit::Dropped { now, pool, .. } => now == old.last_now && clock_read(old.hist) && pool_drawn(old.hist, pool),
         Unit::Deferred { pool } => pool_drawn(old.hist, pool),
         Unit::Observe { .. } => true,

@@ -1083,7 +1083,7 @@ impl Connection {
     /// send under.
     #[verifier::opaque]
     pub(super) open(super) spec fn grounded(&self) -> bool {
-        self.stranded() || exists|k: PacketKind| #[trigger] self.live(k) && self.pn_spent(k)
+        self.stranded() || exists|k: PacketKind| #[trigger] self.tx_live(k) && self.pn_spent(k)
     }
 
     /// An op that may close silently (every one but `on_timeout`, whose grounds are its deadlines) leaves a Closed
@@ -1101,13 +1101,13 @@ impl Connection {
 
     pub(super) proof fn lemma_spent_ground(&self, k: PacketKind)
         requires
-            self.live(k),
+            self.tx_live(k),
             self.pn_spent(k),
         ensures
             self.grounded(),
     {
         reveal(Connection::grounded);
-        assert(self.live(k) && self.pn_spent(k));
+        assert(self.tx_live(k) && self.pn_spent(k));
     }
 
     /// An op that keeps the phase, and what the grounds read, ends nothing.
@@ -1120,6 +1120,7 @@ impl Connection {
             c.live_i == o.live_i,
             c.live_h == o.live_h,
             c.complete == o.complete,
+            o.tx_open() ==> c.tx_open(),
         ensures
             Connection::ended(o, c),
     {
@@ -1128,8 +1129,9 @@ impl Connection {
         Connection::lemma_pns_sent(c, o);
         assert(forall|q: PathId| #[trigger] c.is_home(q) == o.is_home(q));
         if o.grounded() && !o.stranded() {
-            let k = choose|k: PacketKind| #[trigger] o.live(k) && o.pn_spent(k);
-            assert(c.live(k) && c.pn_spent(k));
+            let k = choose|k: PacketKind| #[trigger] o.tx_live(k) && o.pn_spent(k);
+            assert(c.live(k) == o.live(k));
+            assert(c.tx_live(k) && c.pn_spent(k));
         }
     }
 

@@ -82,6 +82,7 @@ impl Connection {
             old(self).tx_open() ==> final(self).tx_open(),
             final(self).half_step(*old(self)),
             old(self).phase_spec() is Open && old(self).flight_sent() ==> final(self).tx_open(),
+            !(old(self).phase_spec() is Open) ==> *final(self) == *old(self),
     {
         let ghost o = *self;
         proof { reveal(parts::wf_parts); }
