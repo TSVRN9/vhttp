@@ -161,15 +161,18 @@ pub open spec fn prov_st(m: MirCrate, w: Wit, a: Allocation, p: (usize, AllocId)
 /// What is known of an evaluated place (`Pl`): its type, whether it has metadata, the variant chosen.
 pub struct SP { pub ty: Ty, pub meta: bool, pub var: Option<nat> }
 
-pub open spec fn len_st(m: MirCrate, q: SP) -> bool { elem(m, q.ty) is Some && (q.meta || arr_len(m, q.ty) is Some) }
+/// Without metadata, a place is of a sized type (`thin_ok`).
+pub open spec fn thin_st(m: MirCrate, q: SP) -> bool { q.meta || szal(m, q.ty) is Some }
+
+pub open spec fn len_st(m: MirCrate, q: SP) -> bool { thin_st(m, q) && elem(m, q.ty) is Some && (q.meta || arr_len(m, q.ty) is Some) }
 
 /// The offset `fld_pl` reads for field `i`.
 pub open spec fn fld_off(m: MirCrate, l: LayoutShape, q: SP, i: nat) -> Option<nat> {
     match q.var {
         Some(k) => match var_offs(l, k) { Some(os) => off_at(os, i), None => None },
         None => match l.fields {
-            FieldsShape::Union(_) => Some(0nat),
-            FieldsShape::Arbitrary { .. } => if is_enum(m, q.ty) { None } else { match var_offs(l, 0) { Some(os) => off_at(os, i), None => None } },
+            FieldsShape::Union(_) => if is_union(m, q.ty) { Some(0nat) } else { None },
+            FieldsShape::Arbitrary { .. } => if !one_var(m, q.ty) || !(l.variants is Single) { None } else { match var_offs(l, 0) { Some(os) => off_at(os, i), None => None } },
             _ => None,
         },
     }
@@ -181,7 +184,7 @@ pub open spec fn fld_st(m: MirCrate, q: SP, i: nat, ft: Ty) -> Option<SP> {
         (Some(l), Some(fl)) => {
             let out = SP { ty: ft, meta: q.meta && unsz_lay(fl), var: None };
             if q.var matches Some(k) && absent(l, k) { Some(out) }
-            else if fld_off(m, l, q, i) is None { None }
+            else if fld_off(m, l, q, i) is None || !thin_st(m, q) { None }
             else if !(fld_tys(m, q.ty, match q.var { Some(k) => k, None => 0 }) matches Some(ts) && i < ts.len() && ts[i as int] == ft) { None }
             else if unsz_lay(fl) && !(q.meta && dsz_st(m, ft, true, tfuel(m))) { None }
             else { Some(out) }
@@ -202,7 +205,7 @@ pub open spec fn proj_st(m: MirCrate, w: Wit, b: Body, q: SP, pe: ProjectionElem
         } else { None },
         ProjectionElem::ConstantIndex { .. } => if len_st(m, q) { Some(SP { ty: elem(m, q.ty)->Some_0.0, meta: false, var: None }) } else { None },
         ProjectionElem::Subslice { .. } => if q.meta && elem(m, q.ty) is Some { Some(q) } else { None },
-        ProjectionElem::Downcast(k) => if is_enum(m, q.ty) && act_st(m, q.ty) && szal(m, q.ty) is Some { Some(SP { ty: q.ty, meta: q.meta, var: Some(k as nat) }) } else { None },
+        ProjectionElem::Downcast(k) => if q.var is None && is_enum(m, q.ty) && act_st(m, q.ty) && szal(m, q.ty) is Some { Some(SP { ty: q.ty, meta: q.meta, var: Some(k as nat) }) } else { None },
         _ => None,
     }
 }
@@ -280,7 +283,7 @@ pub open spec fn un_st(m: MirCrate, op: UnOp, x: Ty, dt: Ty) -> bool {
     match op {
         UnOp::Not => prim(m, x) matches Some(it) && isp(m, dt, it),
         UnOp::Neg => prim(m, x) matches Some(it) && isp(m, dt, it) && ctcore::sem::signed(it),
-        UnOp::PtrMetadata => pointee(m, x) is Some && ((sz(m, x) == Some(16nat) && sz(m, dt) == Some(8nat)) || (sz(m, x) == Some(8nat) && sz(m, dt) == Some(0nat))),
+        UnOp::PtrMetadata => (pointee(m, x) matches Some(p) && (has_len(m, p) ==> sz(m, x) == Some(16nat) && prim(m, dt) == Some(CTy::Usize))) && ((sz(m, x) == Some(16nat) && sz(m, dt) == Some(8nat)) || (sz(m, x) == Some(8nat) && sz(m, dt) == Some(0nat))),
         UnOp::Unknown(_) => false,
     }
 }

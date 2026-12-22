@@ -467,10 +467,18 @@ pub struct XP { pub ty: Ty, pub meta: bool, pub var: Option<usize> }
 
 pub open spec fn sp(q: XP) -> SP { SP { ty: q.ty, meta: q.meta, var: onat(q.var) } }
 
+pub fn x_thin(cx: &Cx, q: &XP) -> (r: bool)
+    requires cx_ok(*cx),
+    ensures r == thin_st(*cx.m, sp(*q)),
+{
+    q.meta || x_szal(cx, q.ty).is_some()
+}
+
 pub fn x_len_st(cx: &Cx, q: &XP) -> (r: Option<Ty>)
     requires cx_ok(*cx),
     ensures r matches Some(e) ==> len_st(*cx.m, sp(*q)) && elem(*cx.m, q.ty)->Some_0.0 == e,
 {
+    if !x_thin(cx, q) { return None; }
     match x_elem(cx, q.ty) { Some((e, _)) => if q.meta || x_arr_len(cx, q.ty).is_some() { Some(e) } else { None }, None => None }
 }
 
@@ -481,6 +489,18 @@ pub fn x_is_enum(cx: &Cx, t: Ty) -> (r: bool)
     matches!(t_rigid(cx.m, cx.tb, t), Some(RigidTy::Adt(_, _))) && match t_adt_row(cx.m, cx.tb, t) { Some(a) => matches!(a.kind, AdtKind::Enum), None => false }
 }
 
+/// `Some(true)`: a union; `Some(false)`: a type whose fields are reached without a variant.
+pub fn x_plain(cx: &Cx, t: Ty) -> (r: Option<bool>)
+    requires cx_ok(*cx),
+    ensures (r == Some(true)) == is_union(*cx.m, t), (r == Some(false)) == one_var(*cx.m, t),
+{
+    match t_rigid(cx.m, cx.tb, t) {
+        Some(RigidTy::Adt(_, _)) => match t_adt_row(cx.m, cx.tb, t) { Some(a) => match a.kind { AdtKind::Union => Some(true), AdtKind::Struct => Some(false), _ => None }, None => None },
+        Some(_) => Some(false),
+        None => None,
+    }
+}
+
 pub fn x_fld_off(cx: &Cx, l: &LayoutShape, q: &XP, i: usize) -> (r: bool)
     requires cx_ok(*cx),
     ensures r == (fld_off(*cx.m, *l, sp(*q), i as nat) is Some),
@@ -488,8 +508,8 @@ pub fn x_fld_off(cx: &Cx, l: &LayoutShape, q: &XP, i: usize) -> (r: bool)
     match q.var {
         Some(k) => match x_var_offs(l, k) { Some(os) => x_off_at(os, i).is_some(), None => false },
         None => match &l.fields {
-            FieldsShape::Union(_) => true,
-            FieldsShape::Arbitrary { .. } => !x_is_enum(cx, q.ty) && match x_var_offs(l, 0) { Some(os) => x_off_at(os, i).is_some(), None => false },
+            FieldsShape::Union(_) => matches!(x_plain(cx, q.ty), Some(true)),
+            FieldsShape::Arbitrary { .. } => matches!(x_plain(cx, q.ty), Some(false)) && matches!(l.variants, VariantsShape::Single { .. }) && match x_var_offs(l, 0) { Some(os) => x_off_at(os, i).is_some(), None => false },
             _ => false,
         },
     }
@@ -504,7 +524,7 @@ pub fn x_fld_st(cx: &Cx, q: &XP, i: usize, ft: Ty) -> (r: Result<XP, Why>)
             let u = x_unsz(fl);
             let out = XP { ty: ft, meta: q.meta && u, var: None };
             if let Some(k) = q.var { if x_absent(l, k) { return Ok(out); } }
-            if !x_fld_off(cx, l, q, i) { return Err(Why::Field(q.ty)); }
+            if !x_fld_off(cx, l, q, i) || !x_thin(cx, q) { return Err(Why::Field(q.ty)); }
             match x_fld_tys(cx, q.ty, match q.var { Some(k) => k, None => 0 }) { Some(ts) => if i >= ts.len() || ts[i] != ft { return Err(Why::Field(q.ty)); }, None => { return Err(Why::Field(q.ty)); } }
             if u && !(q.meta && x_dsz(cx, ft, true, cx.tf)) { return Err(Why::Tail(q.ty)); }
             Ok(out)
@@ -528,7 +548,7 @@ pub fn x_proj(cx: &Cx, b: &Body, q: &XP, pe: &ProjectionElem) -> (r: Result<XP, 
         } else { Err(Why::Index(q.ty)) },
         ProjectionElem::ConstantIndex { .. } => match x_len_st(cx, q) { Some(e) => Ok(XP { ty: e, meta: false, var: None }), None => Err(Why::Index(q.ty)) },
         ProjectionElem::Subslice { .. } => if q.meta && x_elem(cx, q.ty).is_some() { Ok(*q) } else { Err(Why::Subslice(q.ty)) },
-        ProjectionElem::Downcast(k) => if x_is_enum(cx, q.ty) && x_act_st(cx, q.ty) && x_szal(cx, q.ty).is_some() { Ok(XP { ty: q.ty, meta: q.meta, var: Some(*k) }) } else { Err(Why::Downcast(q.ty)) },
+        ProjectionElem::Downcast(k) => if q.var.is_none() && x_is_enum(cx, q.ty) && x_act_st(cx, q.ty) && x_szal(cx, q.ty).is_some() { Ok(XP { ty: q.ty, meta: q.meta, var: Some(*k) }) } else { Err(Why::Downcast(q.ty)) },
         _ => Err(Why::Proj),
     }
 }
@@ -636,7 +656,10 @@ pub fn x_un(cx: &Cx, op: &UnOp, x: Ty, dt: Ty) -> (r: bool)
     match op {
         UnOp::Not => match x_prim(cx, x) { Some(it) => x_isp(cx, dt, &it), None => false },
         UnOp::Neg => match x_prim(cx, x) { Some(it) => x_isp(cx, dt, &it) && matches!(it, CTy::I8 | CTy::I16 | CTy::I32 | CTy::I64 | CTy::I128 | CTy::Isize), None => false },
-        UnOp::PtrMetadata => x_pointee(cx, x).is_some() && ((x_is(cx, x, 16) && x_is(cx, dt, 8)) || (x_is(cx, x, 8) && x_is(cx, dt, 0))),
+        UnOp::PtrMetadata => (match x_pointee(cx, x) {
+            Some(p) => !matches!(t_rigid(cx.m, cx.tb, p), Some(RigidTy::Slice(_) | RigidTy::Str)) || (x_is(cx, x, 16) && matches!(x_prim(cx, dt), Some(CTy::Usize))),
+            None => false,
+        }) && ((x_is(cx, x, 16) && x_is(cx, dt, 8)) || (x_is(cx, x, 8) && x_is(cx, dt, 0))),
         UnOp::Unknown(_) => false,
     }
 }

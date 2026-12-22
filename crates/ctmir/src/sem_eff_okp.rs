@@ -160,49 +160,69 @@ pub proof fn lemma_norm_ptr(m: MirCrate, w: Wit, t: Ty, bs: Seq<AB>)
 pub proof fn lemma_norm(m: MirCrate, w: Wit, t: Ty, bs: Seq<AB>, fuel: nat)
     requires nd_ok(m, w), 0 < rank(w, t) <= fuel, sz(m, t) == Some(bs.len()), cl(m, w, bs),
     ensures ng(m, w, bs, norm(m, t, bs, fuel)), norm(m, t, bs, fuel) matches Ok(x) ==> nf(m, t, x),
-    decreases fuel, 0nat, 0nat,
+    decreases fuel, 2nat, 0nat,
 {
     let f = (fuel - 1) as nat;
     let n = bs.len();
     let r = rigid(m, t)->Some_0;
     let l = layout(m, t)->Some_0;
+    let z = norm(m, t, bs, fuel);
     assert(norm_st(m, w, t));
-    match prim(m, t) {
-        Some(it) => { if let Some(v) = dec(bs) { lemma_cl_enc(m, w, v, n, None); } },
-        None => match r {
-            RigidTy::Ref(_, _, _) | RigidTy::RawPtr(_, _) => { lemma_norm_ptr(m, w, t, bs); },
-            RigidTy::FnPtr(_) => { lemma_dec_pv(m, w, bs); if let Some(p) = dec_pv(bs) { lemma_cl_ptr(m, w, p, None); } },
-            RigidTy::Pat(base, _) => { lemma_norm(m, w, base, bs, f); },
-            RigidTy::Array(_, _) => {
-                let (e, z) = elem(m, t)->Some_0;
-                let c = arr_len(m, t)->Some_0;
-                if c > 0 { lemma_norm_elems(m, w, e, z, bs, f, c, c); }
-            },
-            RigidTy::Tuple(_) | RigidTy::Closure(_, _) => {
-                let ts = fld_tys(m, t, 0)->Some_0;
-                lemma_norm_flds(m, w, ts, offs_of(l.fields)->Some_0, bs, f, ts.len());
-            },
-            RigidTy::Adt(_, _) => {
-                let row = adt_row(m, t)->Some_0;
-                if !(row.kind is Union) {
-                    lemma_active(m, t, bs);
-                    if let Ok(k) = active(m, t, bs) {
-                        assert(var_st(m, w, t, l, k, n, rank(w, t)));
-                        let (ts, os) = (fld_tys(m, t, k)->Some_0, var_offs(l, k)->Some_0);
-                        lemma_norm_flds(m, w, ts, os, bs, f, ts.len());
-                        if let Ok(x) = norm_flds(m, ts, os, bs, f, ts.len()) { lemma_set_tag(m, w, t, k, x); }
-                    }
-                }
-            },
-            _ => {},
-        },
+    if let Some(it) = prim(m, t) {
+        assert(n == pbytes(it) && n <= 16);
+        if let Some(v) = dec(bs) { lemma_cl_enc(m, w, v, n, None); }
+        assert(ng(m, w, bs, z));
+    } else if r is Ref || r is RawPtr {
+        lemma_norm_ptr(m, w, t, bs);
+    } else if r is FnPtr {
+        lemma_dec_pv(m, w, bs);
+        if let Some(p) = dec_pv(bs) { lemma_cl_ptr(m, w, p, None); }
+        assert(ng(m, w, bs, z));
+    } else if let RigidTy::Pat(base, _) = r {
+        lemma_norm(m, w, base, bs, f);
+        assert(ng(m, w, bs, z));
+    } else if r is Array {
+        let (e, k) = elem(m, t)->Some_0;
+        let c = arr_len(m, t)->Some_0;
+        if c > 0 { lemma_norm_elems(m, w, e, k, bs, f, c, c); }
+        assert(z == norm_elems(m, e, k, bs, f, c));
+        assert(ng(m, w, bs, z));
+    } else if r is Tuple || r is Closure {
+        let ts = fld_tys(m, t, 0)->Some_0;
+        lemma_norm_flds(m, w, ts, offs_of(l.fields)->Some_0, bs, f, ts.len());
+        assert(ng(m, w, bs, z));
+    } else if r is Adt {
+        lemma_norm_adt(m, w, t, bs, fuel);
+    } else {
+        assert(ng(m, w, bs, z));
+    }
+}
+
+proof fn lemma_norm_adt(m: MirCrate, w: Wit, t: Ty, bs: Seq<AB>, fuel: nat)
+    requires nd_ok(m, w), 0 < rank(w, t) <= fuel, sz(m, t) == Some(bs.len()), cl(m, w, bs), rigid(m, t)->Some_0 is Adt,
+    ensures ng(m, w, bs, norm(m, t, bs, fuel)),
+    decreases fuel, 1nat, 0nat,
+{
+    let f = (fuel - 1) as nat;
+    let n = bs.len();
+    let l = layout(m, t)->Some_0;
+    assert(norm_st(m, w, t));
+    let row = adt_row(m, t)->Some_0;
+    if !(row.kind is Union) {
+        lemma_active(m, t, bs);
+        if let Ok(k) = active(m, t, bs) {
+            assert(var_st(m, w, t, l, k, n, rank(w, t)));
+            let (ts, os) = (fld_tys(m, t, k)->Some_0, var_offs(l, k)->Some_0);
+            lemma_norm_flds(m, w, ts, os, bs, f, ts.len());
+            if let Ok(x) = norm_flds(m, ts, os, bs, f, ts.len()) { lemma_set_tag(m, w, t, k, x); }
+        }
     }
 }
 
 proof fn lemma_norm_flds(m: MirCrate, w: Wit, ts: Seq<Ty>, os: Seq<MachineSize>, bs: Seq<AB>, fuel: nat, n: nat)
     requires nd_ok(m, w), fits(m, ts, os, bs.len()), below(w, ts, fuel + 1), n <= ts.len(), cl(m, w, bs),
     ensures ng(m, w, bs, norm_flds(m, ts, os, bs, fuel, n)),
-    decreases fuel, 1nat, n,
+    decreases fuel, 3nat, n,
 {
     if n > 0 {
         lemma_norm_flds(m, w, ts, os, bs, fuel, (n - 1) as nat);
@@ -219,7 +239,7 @@ proof fn lemma_norm_flds(m: MirCrate, w: Wit, ts: Seq<Ty>, os: Seq<MachineSize>,
 proof fn lemma_norm_elems(m: MirCrate, w: Wit, e: Ty, z: nat, bs: Seq<AB>, fuel: nat, n: nat, c: nat)
     requires nd_ok(m, w), sz(m, e) == Some(z), 0 < rank(w, e) <= fuel, n <= c, c * z <= bs.len(), cl(m, w, bs),
     ensures ng(m, w, bs, norm_elems(m, e, z, bs, fuel, n)),
-    decreases fuel, 1nat, n,
+    decreases fuel, 3nat, n,
 {
     if n > 0 {
         lemma_norm_elems(m, w, e, z, bs, fuel, (n - 1) as nat, c);

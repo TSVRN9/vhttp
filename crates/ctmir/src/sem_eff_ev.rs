@@ -183,6 +183,14 @@ pub open spec fn dsz(m: MirCrate, mem: Mem, t: Ty, meta: Option<PV>, fuel: nat) 
 
 pub open spec fn is_enum(m: MirCrate, t: Ty) -> bool { rigid(m, t) is Some && rigid(m, t)->Some_0 is Adt && (adt_row(m, t) matches Some(a) && a.kind is Enum) }
 
+pub open spec fn is_union(m: MirCrate, t: Ty) -> bool { rigid(m, t) is Some && rigid(m, t)->Some_0 is Adt && adt_row(m, t) is Some && adt_row(m, t)->Some_0.kind is Union }
+
+/// A type whose fields are reached without a variant: a tuple, a closure or a struct.
+pub open spec fn one_var(m: MirCrate, t: Ty) -> bool { rigid(m, t) is Some && (rigid(m, t)->Some_0 is Adt ==> adt_row(m, t) is Some && adt_row(m, t)->Some_0.kind is Struct) }
+
+/// A place without metadata is of a sized type.
+pub open spec fn thin_ok(m: MirCrate, pl: Pl) -> bool { pl.meta is None ==> szal(m, pl.ty) is Some }
+
 /// The layout has no room for variant `k`: another is its only inhabited one, or none is. No value is of that variant
 /// (Reference, "Behavior considered undefined": an invalid value, such as one of an uninhabited type).
 pub open spec fn absent(l: LayoutShape, k: nat) -> bool { match l.variants { VariantsShape::Single { index } => index != k, VariantsShape::Empty => true, _ => false } }
@@ -195,14 +203,14 @@ pub open spec fn fld_pl(m: MirCrate, mem: Mem, pl: Pl, i: nat, ft: Ty) -> Result
             let off = match pl.var {
                 Some(k) => match var_offs(l, k) { Some(os) => off_at(os, i), None => None },
                 None => match l.fields {
-                    FieldsShape::Union(_) => Some(0nat),
+                    FieldsShape::Union(_) => if is_union(m, pl.ty) { Some(0nat) } else { None },
                     // an enum's fields are reached through a variant
-                    FieldsShape::Arbitrary { .. } => if is_enum(m, pl.ty) { None } else { match var_offs(l, 0) { Some(os) => off_at(os, i), None => None } },
+                    FieldsShape::Arbitrary { .. } => if !one_var(m, pl.ty) || !(l.variants is Single) { None } else { match var_offs(l, 0) { Some(os) => off_at(os, i), None => None } },
                     _ => None,
                 },
             };
             match (off, layout(m, ft)) {
-                (Some(o), Some(fl)) => if !fld_is(m, pl, i, ft) { Err(Er::Unsup) } else { match if unsz_lay(fl) { dsz(m, mem, ft, pl.meta, tfuel(m)) } else { Ok((0, 1)) } {
+                (Some(o), Some(fl)) => if !fld_is(m, pl, i, ft) || !thin_ok(m, pl) { Err(Er::Unsup) } else { match if unsz_lay(fl) { dsz(m, mem, ft, pl.meta, tfuel(m)) } else { Ok((0, 1)) } {
                     Ok((_, al)) => match shift(mem, match pl.var { Some(k) => guard(mem, pl.p, pl.ty, k), None => pl.p }, round(o, al) as int) {
                         Ok(p) => Ok(Pl { p, meta: if unsz_lay(fl) { pl.meta } else { None }, ty: ft, var: None }),
                         Err(r) => Err(r),
@@ -229,7 +237,7 @@ pub open spec fn pl_len(m: MirCrate, pl: Pl) -> Result<nat, Er> {
 
 pub open spec fn elem_pl(m: MirCrate, mem: Mem, pl: Pl, i: nat) -> Result<Pl, Er> {
     match (elem(m, pl.ty), pl_len(m, pl)) {
-        (Some((e, z)), Ok(n)) => if i < n {
+        (Some((e, z)), Ok(n)) => if !thin_ok(m, pl) { Err(Er::Unsup) } else if i < n {
             match shift(mem, pl.p, (i * z) as int) { Ok(p) => Ok(Pl { p, meta: None, ty: e, var: None }), Err(r) => Err(r) }
         } else { Err(Er::Ub(Uk::Index)) },
         (_, Err(r)) => Err(r),
@@ -247,13 +255,21 @@ pub open spec fn pl_active(m: MirCrate, e: EEnv, mem: Mem, pl: Pl) -> Result<nat
     }
 }
 
+/// The value of type `q` that `p` points to lies in a live object (checked under `strict` when a pointer is followed).
+pub open spec fn covers(m: MirCrate, mem: Mem, q: Ty, p: PV, meta: Option<PV>) -> bool {
+    dsz(m, mem, q, meta, tfuel(m)) matches Ok((n, _)) && (n > 0 ==> target(mem, p, n) is Some)
+}
+
 /// One projection. Pointer arithmetic is in bounds (`shift`); `Index` past the end is undefined, as rustc's check before
 /// it has failed.
 pub open spec fn proj(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, pl: Pl, pe: ProjectionElem) -> Result<Pl, Er> {
     match pe {
         ProjectionElem::Deref => match pointee(m, pl.ty) {
             Some(q) => match get(m, e, mem, pl) {
-                Ok(v) => match split_ptr(v.bs) { Ok((p, meta)) => Ok(Pl { p, meta, ty: q, var: None }), Err(r) => Err(r) },
+                Ok(v) => match split_ptr(v.bs) {
+                    Ok((p, meta)) => if e.strict && !covers(m, mem, q, p, meta) { Err(Er::Ub(Uk::Pointer)) } else { Ok(Pl { p, meta, ty: q, var: None }) },
+                    Err(r) => Err(r),
+                },
                 Err(r) => Err(r),
             },
             None => Err(Er::Unsup),
@@ -286,7 +302,7 @@ pub open spec fn proj(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, pl: Pl, 
         },
         ProjectionElem::Downcast(k) => {
             let q = Pl { var: Some(k as nat), ..pl };
-            if !is_enum(m, pl.ty) { Err(Er::Unsup) } else if e.strict {
+            if !is_enum(m, pl.ty) || pl.var is Some { Err(Er::Unsup) } else if e.strict {
                 match pl_active(m, e, mem, pl) { Ok(j) => if j == k { Ok(q) } else { Err(Er::Ub(Uk::Inactive)) }, Err(r) => Err(r) }
             } else { Ok(q) }
         },
@@ -299,7 +315,13 @@ pub open spec fn projs(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, base: P
     decreases n,
 {
     if n == 0 { Ok(base) } else if n > ps.len() { Err(Er::Unsup) } else {
-        match projs(m, e, b, mem, fr, base, ps, (n - 1) as nat) { Ok(pl) => proj(m, e, b, mem, fr, pl, ps[n - 1]), Err(r) => Err(r) }
+        match projs(m, e, b, mem, fr, base, ps, (n - 1) as nat) {
+            Ok(pl) => match proj(m, e, b, mem, fr, pl, ps[n - 1]) {
+                Ok(q) => if e.strict && !gd_ok(m, mem, q.p) { Err(Er::Ub(Uk::Inactive)) } else { Ok(q) },
+                Err(r) => Err(r),
+            },
+            Err(r) => Err(r),
+        }
     }
 }
 
@@ -436,6 +458,9 @@ pub open spec fn pair_of(m: MirCrate, dt: Ty, t: Ty) -> bool {
     rigid(m, dt) matches Some(RigidTy::Tuple(ts)) && ts@.len() == 2 && ts@[0] == t && prim(m, ts@[1]) == Some(CTy::Bool)
 }
 
+/// A slice or `str`: its metadata is a length.
+pub open spec fn has_len(m: MirCrate, t: Ty) -> bool { rigid(m, t) is Some && (rigid(m, t)->Some_0 is Slice || rigid(m, t)->Some_0 is Str) }
+
 pub open spec fn runary(m: MirCrate, op: UnOp, x: EV, dt: Ty) -> Result<Seq<AB>, Er> {
     match op {
         UnOp::Not => match (prim(m, x.ty), int_val(x.bs)) {
@@ -449,7 +474,8 @@ pub open spec fn runary(m: MirCrate, op: UnOp, x: EV, dt: Ty) -> Result<Seq<AB>,
             _ => Err(Er::Unsup),
         },
         // the metadata: a length, a vtable, or `()` of a thin pointer
-        UnOp::PtrMetadata => if pointee(m, x.ty) is None { Err(Er::Unsup) } else if x.bs.len() == 16 { Ok(part(x.bs, 8, 8)) }
+        UnOp::PtrMetadata => if pointee(m, x.ty) is None { Err(Er::Unsup) } else if has_len(m, pointee(m, x.ty)->Some_0) && !(x.bs.len() == 16 && prim(m, dt) == Some(CTy::Usize)) { Err(Er::Unsup) }
+            else if x.bs.len() == 16 { Ok(part(x.bs, 8, 8)) }
             else if x.bs.len() == 8 { Ok(seq![]) } else { Err(Er::Unsup) },
         UnOp::Unknown(_) => Err(Er::Unsup),
     }
@@ -651,7 +677,10 @@ pub open spec fn rval(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, rv: Rval
             (Err(r), _) => Err(r),
             (_, Err(r)) => Err(r),
         },
-        Rvalue::UnaryOp(op, x) => match oper(m, e, b, mem, fr, x) { Ok(v) => runary(m, op, v, dt), Err(r) => Err(r) },
+        Rvalue::UnaryOp(op, x) => match oper(m, e, b, mem, fr, x) {
+            Ok(v) => if e.strict && op is PtrMetadata && (split_ptr(v.bs) matches Ok((p, _)) && !gd_ok(m, mem, p)) { Err(Er::Ub(Uk::Inactive)) } else { runary(m, op, v, dt) },
+            Err(r) => Err(r),
+        },
         Rvalue::Cast(ck, x, to) => if to != dt { Err(Er::Unsup) } else { match oper(m, e, b, mem, fr, x) { Ok(v) => rcast(m, e, ck, v, to), Err(r) => Err(r) } },
         Rvalue::Aggregate(ak, ops) => match opers(m, e, b, mem, fr, ops@, ops@.len()) { Ok(vs) => ragg(m, ak, vs, dt), Err(r) => Err(r) },
         Rvalue::Repeat(x, k) => match (oper(m, e, b, mem, fr, x), arr_len(m, dt), elem(m, dt), szal(m, dt)) {
