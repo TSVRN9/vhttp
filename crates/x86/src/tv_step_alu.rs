@@ -235,6 +235,8 @@ proof fn lemma_alu(a: Arena, m1: MS, m: MS, stk: u64, l: u64, op: Alu, w: Width,
     ensures eff_at(a.ns@, m, Instr::Alu { op, w, dst, src }, l as nat, Go::On, None, ev, q, lay, s0, s),
 {
     hide(mrel);
+    hide(exec_instr);
+    hide(doit);
     hide(read_opnd);
     hide(write_opnd);
     hide(alu_val);
@@ -249,6 +251,8 @@ proof fn lemma_alu(a: Arena, m1: MS, m: MS, stk: u64, l: u64, op: Alu, w: Width,
     assert(exec_alu(lay.fs, Instr::Alu { op, w, dst, src }, s1) == Some((s3, rl + rl2 + wl))) by {
         assert(rl + rl2 + Seq::<Leak>::empty() =~= rl + rl2);
     }
+    crate::mem_run::lemma_disp(lay.fs, Instr::Alu { op, w, dst, src }, s1);
+    assert(doit(Instr::Alu { op, w, dst, src })) by { reveal(doit); }
     lemma_next(lay.base, (m.pc - l) as u64, l as nat);
 }
 

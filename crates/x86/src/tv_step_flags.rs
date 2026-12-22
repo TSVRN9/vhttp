@@ -137,6 +137,7 @@ proof fn lemma_msb(w: Width, r: u64)
 }
 
 /// The sign bit of `u & v`, with `u` and `v` XORs of `w`-wide values.
+#[verifier::spinoff_prover]
 proof fn lemma_sign2(w: Width, x: u64, y: u64, z: u64, t: u64)
     requires !(w is W16), x < wmod(w), y < wmod(w), z < wmod(w), t < wmod(w),
     ensures
@@ -145,7 +146,10 @@ proof fn lemma_sign2(w: Width, x: u64, y: u64, z: u64, t: u64)
 {
     lemma_pows();
     let v = (x ^ y) & (z ^ t);
-    assert(x as nat % wmod(w) == x && y as nat % wmod(w) == y && z as nat % wmod(w) == z && t as nat % wmod(w) == t);
+    vstd::arithmetic::div_mod::lemma_small_mod(x as nat, wmod(w));
+    vstd::arithmetic::div_mod::lemma_small_mod(y as nat, wmod(w));
+    vstd::arithmetic::div_mod::lemma_small_mod(z as nat, wmod(w));
+    vstd::arithmetic::div_mod::lemma_small_mod(t as nat, wmod(w));
     match w {
         Width::W1 => {
             assert(x < 0x100 && y < 0x100 && z < 0x100 && t < 0x100 ==> ((x ^ y) & (z ^ t)) / 0x80
