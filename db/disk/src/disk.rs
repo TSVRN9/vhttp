@@ -104,13 +104,18 @@ impl DiskState {
     }
 }
 
-/// Going from `pre` to `post` on one device, a crash after any step leaves an image that satisfies `p`. This is how every
-/// operation of this crate states what a crash in the middle of it does.
+/// Going from `pre` to `post` on one device, a crash after any step leaves an image that satisfies `p`, and `post` is the
+/// state after the last step. This is how every operation of this crate states what a crash in the middle of it does.
 pub open spec fn steps(pre: DiskState, post: DiskState, p: spec_fn(Image) -> bool) -> bool {
     &&& post.blocks() == pre.blocks()
     &&& post.faulty == pre.faulty
     &&& pre.trace.len() <= post.trace.len()
     &&& post.trace.take(pre.trace.len() as int) == pre.trace
+    &&& post.media == (if post.trace.len() == pre.trace.len() {
+        pre.media
+    } else {
+        post.trace.last()
+    })
     &&& forall|t: int, img: Image|
         pre.trace.len() <= t < post.trace.len() && #[trigger] post.trace[t].crash_image(img) ==> #[trigger] p(img)
 }

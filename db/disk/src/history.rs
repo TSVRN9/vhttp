@@ -1,6 +1,6 @@
 //! The crash-safety theorem over a whole run. `run` drives a log through any operations; whenever a crash comes, and
-//! however many more come during recovery, `recover` yields a prefix of the records appended that includes every record
-//! acknowledged as durable.
+//! however many more come during recovery, `recover` yields exactly the records acknowledged as durable; during a `Sync`,
+//! those or all records appended; during a `Reset`, those or none.
 #[allow(unused_imports)]
 use crate::disk::*;
 use crate::wal::*;
@@ -42,15 +42,16 @@ pub open spec fn after(h: Hist, ops: Seq<Op>, k: nat) -> Hist
     }
 }
 
-/// `r` is a prefix of the records appended that includes every one acknowledged.
-pub open spec fn durable_prefix(h: Hist, r: Records) -> bool {
-    h.acked <= r.len() <= h.appended.len() && r == h.appended.take(r.len() as int)
-}
-
-/// What recovery may yield when the crash comes after history `h`, during `op` if there is one. Only a reset under way may
-/// have dropped the acknowledged records, and then all of them.
+/// What recovery may yield when the crash comes after history `h`, during `op` if there is one: the records acknowledged, no
+/// more and no less. Only a sync under way may have added the others, and then all of them; only a reset under way may have
+/// dropped them, and then all.
 pub open spec fn legal(h: Hist, op: Option<Op>) -> spec_fn(Records) -> bool {
-    |r: Records| durable_prefix(h, r) || (op == Some(Op::Reset) && r.len() == 0)
+    |r: Records|
+        {
+            ||| r == h.appended.take(h.acked as int)
+            ||| op == Some(Op::Sync) && r == h.appended
+            ||| op == Some(Op::Reset) && r.len() == 0
+        }
 }
 
 /// After a crash at this moment recovery succeeds and yields what `l` allows, whatever the crash leaves.
@@ -97,6 +98,11 @@ fn exec_op<D: Disk>(w: &mut Wal<D>, op: &Op) -> (r: Result<(), WalError>)
         final(w).disk().faulty == old(w).disk().faulty,
         old(w).disk().trace.len() <= final(w).disk().trace.len(),
         final(w).disk().trace.take(old(w).disk().trace.len() as int) == old(w).disk().trace,
+        final(w).disk().media == (if final(w).disk().trace.len() == old(w).disk().trace.len() {
+            old(w).disk().media
+        } else {
+            final(w).disk().trace.last()
+        }),
         promises_all(
             final(w).disk().trace,
             old(w).disk().trace.len() as int,
@@ -111,7 +117,6 @@ fn exec_op<D: Disk>(w: &mut Wal<D>, op: &Op) -> (r: Result<(), WalError>)
     let ghost a = v.synced;
     let ghost b = v.synced + v.buffered;
     assert(h.appended.take(a.len() as int) =~= a);
-    assert(h.appended.take(b.len() as int) =~= b);
     match op {
         Op::Append(rec) => {
             let r = w.append(rec.as_slice());
@@ -154,10 +159,20 @@ fn exec_op<D: Disk>(w: &mut Wal<D>, op: &Op) -> (r: Result<(), WalError>)
     }
 }
 
+/// The state of a device that was `d` when its trace had `t` entries, `t` counted on the later `trace`.
+pub open spec fn before(d: DiskState, trace: Seq<Media>, t: int) -> Media {
+    if t == d.trace.len() {
+        d.media
+    } else {
+        trace[t - 1]
+    }
+}
+
 /// Runs `ops` in order, up to the first that fails, and returns how many succeeded. `starts[k]` is the length of the trace
 /// when operation `k` began, so the states `starts[k] .. starts[k + 1]` are those a crash during operation `k` finds; the
-/// theorem says what recovery yields from each. A record too long for the log fails without touching the device.
-pub fn run<D: Disk>(w: &mut Wal<D>, ops: &Vec<Op>) -> (r: (usize, Ghost<Seq<nat>>))
+/// theorem says what recovery yields from each. `at[k]` is the state operation `k` began in, the last one before those: from
+/// there recovery yields exactly what was acknowledged by then, so a crash between two operations is covered too. A record too long for the log fails without touching the device.
+pub fn run<D: Disk>(w: &mut Wal<D>, ops: &Vec<Op>) -> (r: (usize, Ghost<Seq<nat>>, Ghost<Seq<Media>>))
     requires
         old(w).inv(),
         !old(w).disk().dead,
@@ -184,10 +199,23 @@ pub fn run<D: Disk>(w: &mut Wal<D>, ops: &Vec<Op>) -> (r: (usize, Ghost<Seq<nat>
                     legal(after(hist_of(old(w)@), ops@, k as nat), Some(ops@[k])),
                 )
         }),
+        ({
+            let (n, starts, at, trace) = (r.0 as int, r.1@, r.2@, final(w).disk().trace);
+            &&& at.len() == n + 1
+            &&& forall|k: int|
+                0 <= k <= n ==> #[trigger] at[k] == before(old(w).disk(), trace, starts[k] as int) && promises(
+                    at[k],
+                    legal(after(hist_of(old(w)@), ops@, k as nat), None),
+                )
+        }),
 {
     let ghost h0 = hist_of(w@);
     let ghost mut starts: Seq<nat> = seq![w.disk().trace.len()];
+    let ghost mut at: Seq<Media> = seq![w.disk().media];
     let mut n: usize = 0;
+    proof {
+        lemma_idle(w);
+    }
     while n < ops.len()
         invariant
             w.inv(),
@@ -199,6 +227,15 @@ pub fn run<D: Disk>(w: &mut Wal<D>, ops: &Vec<Op>) -> (r: (usize, Ghost<Seq<nat>
             starts.len() == n + 1,
             starts[0] == old(w).disk().trace.len(),
             starts[n as int] == w.disk().trace.len(),
+            at.len() == n + 1,
+            at[n as int] == w.disk().media,
+            w.disk().media == before(old(w).disk(), w.disk().trace, w.disk().trace.len() as int),
+            forall|k: int| 0 <= k <= n ==> old(w).disk().trace.len() <= #[trigger] starts[k],
+            forall|k: int|
+                0 <= k <= n ==> #[trigger] at[k] == before(old(w).disk(), w.disk().trace, starts[k] as int) && promises(
+                    at[k],
+                    legal(after(h0, ops@, k as nat), None),
+                ),
             forall|k: int| 0 <= k < n ==> #[trigger] starts[k] <= starts[k + 1],
             forall|k: int| 0 <= k <= n ==> #[trigger] starts[k] <= w.disk().trace.len(),
             forall|k: int|
@@ -212,10 +249,18 @@ pub fn run<D: Disk>(w: &mut Wal<D>, ops: &Vec<Op>) -> (r: (usize, Ghost<Seq<nat>
     {
         let ghost t0 = w.disk().trace;
         let ghost s0 = starts;
+        let ghost m0 = at;
         let r = exec_op(w, &ops[n]);
         proof {
             let t1 = w.disk().trace;
             starts = starts.push(t1.len());
+            assert forall|k: int| 0 <= k <= n implies #[trigger] m0[k] == before(old(w).disk(), t1, starts[k] as int) by {
+                assert(starts[k] == s0[k]);
+                assert(m0[k] == before(old(w).disk(), t0, s0[k] as int));
+                if s0[k] > old(w).disk().trace.len() {
+                    assert(t1.take(t0.len() as int)[s0[k] - 1] == t1[s0[k] - 1]);
+                }
+            }
             assert forall|k: int| 0 <= k <= n implies #[trigger] promises_all(
                 t1,
                 starts[k] as int,
@@ -239,7 +284,11 @@ pub fn run<D: Disk>(w: &mut Wal<D>, ops: &Vec<Op>) -> (r: (usize, Ghost<Seq<nat>
                     lemma_idle(w);
                 }
             }
-            return (n, Ghost(starts));
+            return (n, Ghost(starts), Ghost(at));
+        }
+        proof {
+            lemma_idle(w);
+            at = at.push(w.disk().media);
         }
         n += 1;
     }
@@ -253,7 +302,7 @@ pub fn run<D: Disk>(w: &mut Wal<D>, ops: &Vec<Op>) -> (r: (usize, Ghost<Seq<nat>
             legal(after(h0, ops@, k as nat), Some(ops@[k])),
         ) by {}
     }
-    (n, Ghost(starts))
+    (n, Ghost(starts), Ghost(at))
 }
 
 /// Between operations.

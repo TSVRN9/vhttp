@@ -10,8 +10,10 @@ A history is the list of what clients asked and were answered: `Begin`, `Call` (
 - `strictly_serializable(h, s0, s1)`: some order of exactly the committed transactions, run one by one from `s0`, gives every
   answer in `h` and ends in `s1`; a transaction that had committed before another began comes first; and every other
   transaction, open or aborted, also saw one state of that order (opacity).
-- `crash_consistent(h, s0, s1)`: `s1` is what some of the transactions, whole, in such an order, lead to; every synced one is
-  among them, and with each one all that had committed before it began; an uncommitted one only if in doubt.
+- `crash_consistent(h, s0, now, s1)`: a crash may leave `s1`. The serial order that explains every answer and ends in the
+  committed state `now` has a prefix, holding every synced transaction, that leads to `s1`; or `s1` is `now` with a commit in
+  doubt on top. `lemma_crash_exact`: all commits synced and none in doubt, then `s1 == now`. `lemma_crash_serial`: what is
+  left is a serial run of whole transactions, closed under "had committed when it began".
 
 ## Below: `store::VersionedStore`, and `mvcc::Mvcc<K: dbspec::seams::Kv>` which implements it
 
@@ -39,7 +41,8 @@ All calls need `inv()`, all but `abort` need `!dead()`, and those on `t` need `a
 Any other error from a commit left no trace of `t`, which has ended. A failed read ends nothing.
 
 `TxnDb::theorem(&self)`: `strictly_serializable(history(), init(), state())`, and every state a crash now recovers is
-`crash_consistent` with the history. `crash_safe` in the ensures of a mutating call covers a crash inside it.
+`crash_consistent` with the history. `hist()` is by definition `store().hist()`, and `Mvcc`'s is `kv().hist()`; `store()`, `kv()`
+and `Mvcc::lemma_kv` let the layer above carry the claim down to the devices. `crash_safe` in the ensures of a mutating call covers a crash inside it.
 
 ## Notes for the other layers
 
