@@ -233,7 +233,7 @@ allocations, and the owner has rejected a premise on allocator history (CTP6-R3)
 `exit_rel` says that no byte outside the frame and the `&mut` arguments changes. `eff_refines` is the statement for these:
 
 - **The MIR side** is `eff_run`: `mir_run` with a heap (`ctmir::sem_heap`'s blocks) and a `MirEnv`, which answers each exchange
-  given those before it. `ctmir` does not have it yet: task `cl-x86-mir`.
+  given those before it. It is `ctmir::sem_eff` (`mir.md`).
 - **The observable** is the sequence of exchanges with the kernel: call number, scalar arguments and bytes sent; result and
   bytes received (`sys::io_abs`). Calls that only manage memory are left out.
 - **The heap** is related, not equal: every live MIR block has its bytes in the machine state (`eff_entry`, `eff_exit`). The
