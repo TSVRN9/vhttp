@@ -37,12 +37,12 @@ ctcore::sanity_vec_index_idx	spec sanity witness: checks what a spec means, no c
 ctcore::sanity_vec_set_events	spec sanity witness: checks what a spec means, no caller by design
 ctcore::sanity_with_capacity_alloc	spec sanity witness: checks what a spec means, no caller by design
 ctcore::sanity_wrapping_events	spec sanity witness: checks what a spec means, no caller by design
-ctmir::lemma_flow_kflow	theorem about two specs: every fn the unrefined flow test (flow_ok) passes, kflow_ok passes; only statement of it, and no exec checks flow_ok
 ctmir::lemma_heap_fresh	heap model theorem tools/ct-driver/taint.txt and taint_org rest on (sc-ct-taint-fresh): what a returned pointer and the stored bytes come from; no code runs heap_step
 ctmir::lemma_heap_ok	heap model theorem: live blocks stay disjoint under an allocator that keeps its contract (apol_ok); only statement of it, no code runs heap_step
 ctmir::lemma_heap_shape	heap model theorem taint_heap::hsites_ok rests on: outcome, address and shape depend only on the shape and the hshape arguments; no code runs heap_step
 ctmir::lemma_kwrite_pun	theorem about a rule: a pun write marks every kind table (docs/rca/2026-12-08-taint-pun-write.md); only statement of it
 ctmir::lemma_may_be_exact	theorem about a rule: item_may_be admits nothing beyond may_key, the converse of lemma_may_be_complete (docs/rca/2026-12-07-ct-generic-item-ambiguity.md)
+ctmir::theorem_leak_sem	the noninterference theorem of row sc-ct-taint-sem: two runs of ctmir::sem of a certified labelling show the same up to a release; its caller is the certificate check, still to be written
 h3::lemma_h3_drain_live	QSG-R3 liveness theorem (at most 2*H3_MAX_PEER_STREAMS drain steps): a statement for review; pump_backlog's measure proof uses lemma_h3_drain_count per step
 h3::lemma_send_open_kept	the only statement that a send keeps every open entry's stream quiet (h3_quiet_open; its siblings lemma_open_kept_data/stop/reset are called by quic's h3s_pend.rs): the glue sends only on an empty queue, so it holds no entry to carry across one
 h3::sat_H3Api	a spec witness (design §7.3): H3Api's ensures met on a closed view for every input; a statement for review, nothing composes with it
