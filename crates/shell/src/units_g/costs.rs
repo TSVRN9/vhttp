@@ -81,7 +81,7 @@ pub open spec fn x_dgram_fixed() -> nat {
 /// A client Initial's admission, for `d` datagram bytes and the 19 of its address: its token checked, at `now` and, when
 /// invalid, without its expiry; then a Retry packet, its buffer's slot writes (at most 125) and its CID's copy.
 pub open spec fn x_adm(d: nat) -> nat {
-    2 * quic::api::cost::x_conn(d + 19) + quic::api::cost::x_conn(256) + 0x100
+    quic::api::cost::x_conn(d + 19) + quic::api::cost::x_conn(256) + 0x100
 }
 
 /// The values the envelope is built from.
@@ -188,7 +188,7 @@ pub proof fn lemma_unit_covers(d: nat, n: nat)
     assert(B_PUMP == 4096 && quic::aead::MAX_UDP_PAYLOAD == 65535 && QS_EVENTS_CAP == 0x10_0264 && MAX_DATAGRAM == 1200);
     assert(x_q(d + QS_EVENTS_CAP as nat + B_PUMP as nat) == a * (d + 1053285) + u);
     quic::api::cost::lemma_conn_cost_values();
-    assert(x_adm(d) == 0x8_0000 * d + 0x8_0000 * 19 + 0x4_0000 * 259 + 0x100);
+    assert(x_adm(d) == 0x4_0000 * d + 0x4_0000 * 19 + 0x4_0000 * 258 + 0x100);
     assert(a * (d + 1053285) + 0x8_0000 * d <= c_turn_byte() * (d + 1) + a * 1053284) by (nonlinear_arith)
         requires
             a == 0x200_0000,

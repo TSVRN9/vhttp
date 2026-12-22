@@ -920,9 +920,13 @@ fn retry_under_load() {
     let (scid, token) = retry_of(&out);
     assert_ne!(scid, qc::S1.to_vec());
     assert!(out[0].len() <= first.len());
-    // From another address the token is none: another Retry, no connection.
+    // From another address: neither another Retry nor a connection (RFC 9000 §8.1.2).
     let again = token_initial(&scid, &token, &ch, 1);
-    retry_of(&r.answers(addr(10), vec![again.clone()]));
+    assert!(r.answers(addr(10), vec![again.clone()]).is_empty());
+    // A token that is not ours counts as none: a Retry.
+    let mut bad = token.clone();
+    bad[0] ^= 1;
+    retry_of(&r.answers(addr(11), vec![token_initial(&scid, &bad, &ch, 1)]));
     // From its own address, a connection: the server's first flight opens with an Initial packet.
     let out = r.answers(from, vec![again]);
     assert_eq!(out[0][0] & 0xf0, 0xc0);

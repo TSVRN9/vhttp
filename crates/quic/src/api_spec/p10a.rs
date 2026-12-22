@@ -66,8 +66,8 @@ pub enum Admission {
     New,
     /// A Retry packet (RFC 9000 §8.1.2), no state kept.
     Retry,
-    /// Nothing: the table is full (the datagram is dropped and counted; RFC 9000 §5.2.2 lets a server drop what it
-    /// cannot serve).
+    /// Nothing: the table is full, or the token is `Token::Stale` (the datagram is dropped and counted; RFC 9000 §5.2.2
+    /// lets a server drop what it cannot serve).
     Refuse,
 }
 
@@ -81,13 +81,18 @@ pub open spec fn retry_hs_at() -> nat {
 //# Upon receiving the client's Initial packet, the server can request
 //# address validation by sending a Retry packet (Section 17.2.5)
 //# containing a token.
-/// bind-maxconns, cat-C10: `live` slots in use out of `cap`, `hs` of them mid-handshake; `token_ok` the
-/// Initial carries a valid Retry token for its address. A validated Initial (valid token) is never answered with a
-/// Retry (RFC 9000 §8.1.2 allows one Retry per connection attempt).
-pub open spec fn admission_spec(hs: nat, live: nat, cap: nat, token_ok: bool) -> Admission {
-    if live >= cap {
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.2
+//# In response to processing an Initial packet containing a token that
+//# was provided in a Retry packet, a server cannot send another Retry
+//# packet; it can only refuse the connection or permit it to proceed.
+/// bind-maxconns, cat-C10: `live` slots in use out of `cap`, `hs` of them mid-handshake; `t` what the Initial's token is
+/// (`token_check`). Only an Initial without a token of ours gets a Retry; one of ours that is no longer good, or came
+/// from another address, is refused.
+pub open spec fn admission_spec(hs: nat, live: nat, cap: nat, t: Token<Seq<u8>>) -> Admission {
+    if live >= cap || t is Stale {
         Admission::Refuse
-    } else if !token_ok && hs >= retry_hs_at() {
+    } else if t is NotOurs && hs >= retry_hs_at() {
         Admission::Retry
     } else {
         Admission::New
@@ -103,7 +108,7 @@ pub open spec fn retry_nonce() -> Seq<u8> {
     seq![0x46u8, 0x15, 0x99, 0xd3, 0x5d, 0x63, 0x2b, 0xf2, 0x23, 0x98, 0x25, 0xbb]
 }
 
-/// A connection ID with its length byte.
+/// A connection ID, or a client address, with its length byte.
 pub open spec fn lv(c: Seq<u8>) -> Seq<u8> {
     seq![c.len() as u8] + c
 }
@@ -115,9 +120,9 @@ pub open spec fn retry_head(dcid: Seq<u8>, scid: Seq<u8>, token: Seq<u8>) -> Seq
 }
 
 /// `rfc_retry_packet`'s length: 5 bytes, two connection IDs with their length bytes, the token (expiry 8, the original
-/// DCID with its length byte, HMAC 32) and the 16-byte tag; at most 124.
-pub open spec fn retry_packet_len(dcid: Seq<u8>, scid: Seq<u8>, odcid: Seq<u8>) -> nat {
-    64 + dcid.len() + scid.len() + odcid.len()
+/// DCID and the address with their length bytes, HMAC 32) and the 16-byte tag; at most 157.
+pub open spec fn retry_packet_len(dcid: Seq<u8>, scid: Seq<u8>, odcid: Seq<u8>, addr: Seq<u8>) -> nat {
+    65 + dcid.len() + scid.len() + odcid.len() + addr.len()
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.8
@@ -145,28 +150,60 @@ pub open spec fn pow256(n: nat) -> int
     }
 }
 
-/// What a Retry token's MAC covers: the token's own bytes before the MAC, then the client's address bytes. It determines
-/// all three (`admission::lemma_mac_input_inj`): the DCID carries its length and the address is the rest, of any length.
+/// What a Retry token's MAC covers, and the token's own bytes before it: the expiry, the original DCID and the client's
+/// address. It determines all three (`admission::lemma_mac_input_inj`): the last two carry their lengths.
 pub open spec fn retry_mac_input(expiry: u64, addr: Seq<u8>, odcid: Seq<u8>) -> Seq<u8> {
-    be64(expiry) + lv(odcid) + addr
+    be64(expiry) + lv(odcid) + lv(addr)
 }
 
 /// The Retry token (ruling CONN-IF2-R7, the server's own format; RFC 9000 §8.1.4 leaves it to the server): its expiry,
-/// the original DCID with its length, then HMAC-SHA256 under the server's token key over those bytes and the client's
-/// address (`retry_mac_input`), so a token validates only the address it was sent to (RFC 9000 §8.1.2, §8.1.4). It does not bind the Retry's Source Connection ID (quinn's does): `token_valid` accepts it on an Initial
-/// with any DCID. A connection accepted then sends that DCID as retry_source_connection_id (`conn_accept_tp`), and
-/// comparing it with the Retry's is the client's check (RFC 9000 §7.3).
+/// the original DCID and the client's address with their lengths, then HMAC-SHA256 under the server's token key over
+/// those bytes, so a token validates only the address it was sent to (RFC 9000 §8.1.2, §8.1.4), and one that comes from
+/// another address is still known as ours. It does not bind the Retry's Source Connection ID (quinn's does):
+/// `token_check` accepts it on an Initial with any DCID. A connection accepted then sends that DCID as
+/// retry_source_connection_id (`conn_accept_tp`), and comparing it with the Retry's is the client's check (RFC 9000
+/// §7.3).
 pub open spec fn retry_token(key: Seq<u8>, expiry: u64, addr: Seq<u8>, odcid: Seq<u8>) -> Seq<u8> {
-    be64(expiry) + lv(odcid) + crypto::hmac::spec_hmac_sha256(key, retry_mac_input(expiry, addr, odcid))
+    let m = retry_mac_input(expiry, addr, odcid);
+    m + crypto::hmac::spec_hmac_sha256(key, m)
 }
 
-/// A token's validity at `now` for `addr`: the original DCID it carries if it is one of ours, unexpired.
-pub open spec fn token_valid(key: Seq<u8>, tok: Seq<u8>, addr: Seq<u8>, now: u64) -> Option<Seq<u8>> {
-    if exists|e: u64, o: Seq<u8>| o.len() <= 20 && now < e && tok == retry_token(key, e, addr, o) {
-        let (e, o) = choose|e: u64, o: Seq<u8>| o.len() <= 20 && now < e && tok == retry_token(key, e, addr, o);
-        Some(o)
+/// What a client Initial's token is to the server, `D` the original DCID a valid one carries.
+pub enum Token<D> {
+    /// No token, or none of ours: it counts as none (RFC 9000 §8.1.3). A token we sent before a restart is one of these:
+    /// its key is gone, so nothing tells it from any other bytes.
+    NotOurs,
+    /// Ours, for this address, unexpired.
+    Valid(D),
+    /// Ours, but expired or sent to another address: the client had its Retry (RFC 9000 §8.1.2).
+    Stale,
+}
+
+/// `tok` is the token a Retry to `addr` for the original DCID `o` carries, expiring at `e`.
+pub open spec fn is_token(key: Seq<u8>, tok: Seq<u8>, e: u64, addr: Seq<u8>, o: Seq<u8>) -> bool {
+    o.len() <= 20 && addr.len() <= 32 && tok == retry_token(key, e, addr, o)
+}
+
+/// What token `tok` from `addr` is at `now`.
+pub open spec fn token_check(key: Seq<u8>, tok: Seq<u8>, addr: Seq<u8>, now: u64) -> Token<Seq<u8>> {
+    if exists|e: u64, a: Seq<u8>, o: Seq<u8>| #[trigger] is_token(key, tok, e, a, o) {
+        let (e, a, o) = choose|e: u64, a: Seq<u8>, o: Seq<u8>| #[trigger] is_token(key, tok, e, a, o);
+        if now < e && a == addr {
+            Token::Valid(o)
+        } else {
+            Token::Stale
+        }
     } else {
-        None
+        Token::NotOurs
+    }
+}
+
+/// An exec check's result as `token_check`'s.
+pub open spec fn token_view(t: Token<Vec<u8>>) -> Token<Seq<u8>> {
+    match t {
+        Token::NotOurs => Token::NotOurs,
+        Token::Valid(o) => Token::Valid(o@),
+        Token::Stale => Token::Stale,
     }
 }
 
@@ -267,10 +304,11 @@ pub open spec fn no_fallback(ps: Paths, e: Seq<crate::cid::PeerEntry>) -> bool {
 /// at `cap` everything is refused.
 pub proof fn lemma_admission_spec_rejects()
     ensures
-        admission_spec(8, 10, 102, false) is Retry,
-        admission_spec(8, 10, 102, true) is New,
-        admission_spec(0, 102, 102, true) is Refuse,
-        admission_spec(7, 10, 102, false) is New,
+        admission_spec(8, 10, 102, Token::NotOurs) is Retry,
+        admission_spec(8, 10, 102, Token::Valid(Seq::empty())) is New,
+        admission_spec(8, 10, 102, Token::Stale) is Refuse,
+        admission_spec(0, 102, 102, Token::Valid(Seq::empty())) is Refuse,
+        admission_spec(7, 10, 102, Token::NotOurs) is New,
 {
 }
 

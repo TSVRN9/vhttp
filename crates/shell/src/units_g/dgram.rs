@@ -24,13 +24,11 @@ use super::routes::*;
 use super::tail_view::lemma_slot_hs;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
-#[cfg(verus_keep_ghost)]
-use quic::admission::lemma_no_token;
 use quic::admission::{initial_parts, retry_params, InitialParts};
 use quic::api::p10a::AdmissionApi;
-use quic::api_spec::p10a::Admission;
+use quic::api_spec::p10a::{Admission, Token};
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::p10a::{initial_of, tp_for};
+use quic::api_spec::p10a::{initial_of, token_view, tp_for};
 use quic::api::route::RouteApi;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::route_spec;
@@ -394,12 +392,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
     }
 
-    /// The token check and the admission for client Initial `d` (`initial_adm`), with the Destination Connection ID a
-    /// valid token names (`token_od`); `None` for a token of ours that has expired (`token_expired`).
+    /// The token check and the admission for client Initial `d` (`initial_adm`, `token_of`).
     #[verifier::spinoff_prover]
-    fn gate(&self, p: &InitialParts, Ghost(d): Ghost<Seq<u8>>, from: &Addr, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<
-        (Admission, Option<Vec<u8>>),
-    >)
+    fn gate(&self, p: &InitialParts, Ghost(d): Ghost<Seq<u8>>, from: &Addr, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: (
+        Admission,
+        Token<Vec<u8>>,
+    ))
         requires
             self.inv(),
             d.len() <= MAX_RECV,
@@ -407,16 +405,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             initial_of(d) == Some((p.dcid@, p.scid@, p.token@)),
             old(b).n() >= x_adm(d.len()),
         ensures
-            r is None ==> token_expired(self.v@, d, *from, now),
-            r matches Some((a, od)) ==> {
-                &&& a == initial_adm(self.v@, d, *from, now)
-                &&& !token_expired(self.v@, d, *from, now)
-                &&& token_od(self.v@, d, *from, now) == (match od {
-                    Some(o) => Some(o@),
-                    None => None,
-                })
-            },
-            old(b).n() - final(b).n() <= 2 * quic::api::cost::x_conn(d.len() + 19),
+            r.0 == initial_adm(self.v@, d, *from, now),
+            token_view(r.1) == token_of(self.v@, d, *from, now),
+            old(b).n() - final(b).n() <= quic::api::cost::x_conn(d.len() + 19),
     {
         let ghost v0 = self.v@;
         proof {
@@ -428,21 +419,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(live == v0.slots.dom().len());
             assert(addr@ == from.b@);
         }
-        let (a, od) = self.adm.decide(self.hs as u64, live as u64, MAX_CONNS as u64, tok, addr, now, Tracked(b));
-        if od.is_none() && tok.len() > 0 {
-            // The same check without the expiry: a token of ours that has run out.
-            let (_, stale) = self.adm.decide(self.hs as u64, live as u64, MAX_CONNS as u64, tok, addr, 0, Tracked(b));
-            if stale.is_some() {
-                return None;
-            }
-        } else {
-            proof {
-                if od is None {
-                    lemma_no_token(v0.cfg.retry_key, tok@, from.b@, 0);
-                }
-            }
-        }
-        Some((a, od))
+        self.adm.decide(self.hs as u64, live as u64, MAX_CONNS as u64, tok, addr, now, Tracked(b))
     }
 
     /// A client Initial that matches no connection: its token checked and the admission decided (`initial_adm`,
@@ -488,10 +465,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 return self.no_slot(Ghost(self.v@.hist));
             },
         };
-        let (a, od) = match self.gate(&p, Ghost(d@), &from, now, Tracked(b)) {
-            Some(x) => x,
-            None => return self.nothing(Ghost(d@), from, now, Ghost(rand_of(rnd@))),
-        };
+        let (a, t) = self.gate(&p, Ghost(d@), &from, now, Tracked(b));
         match a {
             Admission::Refuse => self.nothing(Ghost(d@), from, now, Ghost(rand_of(rnd@))),
             Admission::Retry => self.retry(&p, Ghost(d@), from, now, rnd, io, Tracked(b)),
@@ -499,18 +473,18 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 if self.hs >= RETRY_THRESHOLD {
                     return self.nothing(Ghost(d@), from, now, Ghost(rand_of(rnd@)));
                 }
-                match od {
-                    None => self.open(d, p.dcid, from, now, rnd, None, Tracked(b)),
-                    Some(o) => {
+                match t {
+                    Token::Valid(o) => {
                         let tp = retry_params(&self.tp, o);
                         self.open(d, p.dcid, from, now, rnd, Some(tp), Tracked(b))
                     },
+                    _ => self.open(d, p.dcid, from, now, rnd, None, Tracked(b)),
                 }
             },
         }
     }
 
-    /// Client Initial `d` answered with nothing: refused (`accept_refused`), or its token ran out (`token_expired`).
+    /// Client Initial `d` answered with nothing: refused by its admission (`initial_ok`), or under `allowed_refuse_err`.
     #[verifier::spinoff_prover]
     fn nothing(&mut self, Ghost(d): Ghost<Seq<u8>>, from: Addr, now: u64, Ghost(rnd): Ghost<SpecRand>) -> (r: UnitOut)
         requires
@@ -518,7 +492,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             route_spec(old(self).v@.route, d) == quic::route::SpecRoute::NewInitial,
             ({
                 let a = initial_adm(old(self).v@, d, from, now);
-                token_expired(old(self).v@, d, from, now) || a is Refuse || a is New && old(self).hs >= RETRY_THRESHOLD
+                a is Refuse || a is New && old(self).hs >= RETRY_THRESHOLD
             }),
         ensures
             final(self).inv(),
@@ -555,7 +529,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             initial_of(d) == Some((p.dcid@, p.scid@, p.token@)),
             p.dcid@.len() <= 20 && p.scid@.len() <= 20,
             initial_adm(old(self).v@, d, from, now) is Retry,
-            !token_expired(old(self).v@, d, from, now),
             old(b).n() >= x_draw() + quic::api::cost::x_conn(256) + 0x100,
         ensures
             final(self).inv(),
@@ -593,7 +566,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(scid@ =~= retry_scid(rs));
             assert(scid@ =~= cand(rnd@, 0));
         }
-        let n = 72 + p.scid.len() + p.dcid.len();
+        let n = 65 + p.scid.len() + 8 + p.dcid.len() + 19;
         tick(Tracked(b), (n + 1) as u64);
         let mut out: CapVec<u8> = CapVec::new(n);
         // the last time whose expiry a u64 holds (`retry_stamp`)
@@ -639,7 +612,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::NewInitial,
             initial_od(d@) == Some(dcid@),
             initial_adm(old(self).v@, d@, from, now) is New,
-            !token_expired(old(self).v@, d@, from, now),
             old(self).hs < RETRY_THRESHOLD,
             tp_for(
                 tp_or(tp, old(self).tp),

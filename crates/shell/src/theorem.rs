@@ -19,10 +19,10 @@ use quictls::api::{qs_poll_cids_step, qs_retire_step};
 use quic::api::route::{route_step_apply, route_step_remove_conn};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p10a::{
-    admission_spec, hs_deadline, initial_of, retry_stamp, retry_token, retry_ttl_us, rfc_retry_packet, token_valid, tp_for,
+    admission_spec, hs_deadline, initial_of, retry_stamp, retry_token, retry_ttl_us, rfc_retry_packet, token_check, tp_for,
 };
 #[allow(unused_imports)]
-use quic::api_spec::p10a::Admission;
+use quic::api_spec::p10a::{Admission, Token};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api::{hs_dl_kept, hs_open};
 #[allow(unused_imports)]
@@ -205,9 +205,17 @@ pub open spec fn delivered(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, n
     &&& units_frame(old, new, Some(c))
 }
 
-/// The Retry token of client Initial `d` from `from`, checked at time `t` (`token_valid`): the original DCID it carries.
+/// What the token of client Initial `d` from `from` is at time `t` (`token_check`).
+pub open spec fn token_of(s: SpecServer, d: Seq<u8>, from: Addr, t: u64) -> Token<Seq<u8>> {
+    token_check(s.cfg.retry_key, initial_of(d)->Some_0.2, from.b@, t)
+}
+
+/// The original DCID a valid token carries (`token_of`).
 pub open spec fn token_od(s: SpecServer, d: Seq<u8>, from: Addr, t: u64) -> Option<Seq<u8>> {
-    token_valid(s.cfg.retry_key, initial_of(d)->Some_0.2, from.b@, t)
+    match token_of(s, d, from, t) {
+        Token::Valid(o) => Some(o),
+        _ => None,
+    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.3
@@ -215,15 +223,9 @@ pub open spec fn token_od(s: SpecServer, d: Seq<u8>, from: Addr, t: u64) -> Opti
 //# token, it MUST attempt to validate the token, unless it has already
 //# completed address validation.
 /// What `AdmissionApi::decide` answers for client Initial `d` (`admission_spec`): on the handshakes in progress, the
-/// slots in use, and whether its token is ours, for `from`, and unexpired. Any other token counts as none (§8.1.3).
+/// slots in use, and what its token is (`token_of`). A token that is not ours counts as none (§8.1.3).
 pub open spec fn initial_adm(s: SpecServer, d: Seq<u8>, from: Addr, now: u64) -> Admission {
-    admission_spec(handshakes(s).len(), s.slots.dom().len(), MAX_CONNS as nat, token_od(s, d, from, now) is Some)
-}
-
-/// `d` carries a token of a Retry we sent to `from` that has expired (it is valid but for its expiry). The client takes
-/// no second Retry (RFC 9000 §8.1.2, §17.2.5.2) and fails a handshake that does not name the first (§7.3).
-pub open spec fn token_expired(s: SpecServer, d: Seq<u8>, from: Addr, now: u64) -> bool {
-    token_od(s, d, from, now) is None && token_od(s, d, from, 0) is Some
+    admission_spec(handshakes(s).len(), s.slots.dom().len(), MAX_CONNS as nat, token_of(s, d, from, now))
 }
 
 /// The Source Connection ID of a Retry sent with random input `rnd`: its first CID range (`cand(pool, 0)`).
@@ -278,23 +280,27 @@ pub open spec fn accept_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u6
         tp_for(tp, old.cfg.params, token_od(old, d, from, now)) && #[trigger] accepted_ok(d, 0, now, rnd, tp, None, ev)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.2
+//# In response to processing an Initial packet containing a token that
+//# was provided in a Retry packet, a server cannot send another Retry
+//# packet; it can only refuse the connection or permit it to proceed.
 /// `dispatch_ok`'s clause for a client Initial that matches no connection, decided by `initial_adm` before any
-/// connection is made: refused with nothing sent (the table full), answered with a Retry, or a new slot (or refused,
-/// under `allowed_refuse_err` or by the connection). An expired token of ours is dropped: the server may not answer it
-/// with another Retry (RFC 9000 §8.1.2: "it can only refuse the connection or permit it to proceed").
+/// connection is made: refused with nothing sent (the table full, or a token of ours that has expired or was sent to
+/// another address), answered with a Retry, or a new slot (or refused, under `allowed_refuse_err` or by the connection).
 pub open spec fn initial_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
     let quiet = units_frame(old, new, None) && new.slots == old.slots && new.hist == old.hist.push(
         Ev::Recv { now, from, bytes: d },
     );
-    if token_expired(old, d, from, now) {
-        quiet
-    } else {
-        match initial_adm(old, d, from, now) {
-            Admission::Refuse => quiet && allowed_refuse_err(old),
-            Admission::Retry => retry_sent(old, d, from, now, rnd, new),
-            Admission::New => accepted(old, d, from, now, rnd, new) || (quiet && (allowed_refuse_err(old)
-                || accept_refused(old, d, from, now, rnd))),
-        }
+    match initial_adm(old, d, from, now) {
+        Admission::Refuse => quiet && (allowed_refuse_err(old) || token_of(old, d, from, now) is Stale),
+        Admission::Retry => retry_sent(old, d, from, now, rnd, new),
+        Admission::New => accepted(old, d, from, now, rnd, new) || (quiet && (allowed_refuse_err(old) || accept_refused(
+            old,
+            d,
+            from,
+            now,
+            rnd,
+        ))),
     }
 }
 
