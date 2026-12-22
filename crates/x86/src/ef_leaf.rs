@@ -132,7 +132,7 @@ proof fn lemma_block_tight(s: MState, hp: u64, b: int, a: u64, x: int)
 }
 
 /// The bytes of a seen object are not the allocator's to write.
-proof fn lemma_seen_tight(kn: Known, mem: Mem, l: Lie, s: MState, k: nat, x: int)
+pub proof fn lemma_seen_tight(kn: Known, mem: Mem, l: Lie, s: MState, k: nat, x: int)
     requires mem_rep(kn, mem, l, s), l.heap, seen(mem, l, k), within(extent(mem, l, k), x),
     ensures !loose(s, kn.recs, x),
 {
@@ -149,7 +149,7 @@ proof fn lemma_seen_tight(kn: Known, mem: Mem, l: Lie, s: MState, k: nat, x: int
 }
 
 /// An object's bytes lie in its extent.
-proof fn lemma_extent(kn: Known, mem: Mem, l: Lie, s: MState, k: nat)
+pub proof fn lemma_extent(kn: Known, mem: Mem, l: Lie, s: MState, k: nat)
     requires mem_rep(kn, mem, l, s), seen(mem, l, k),
     ensures extent(mem, l, k).0 == (l.at)(k)->Some_0, mem.objs[k as int].size <= extent(mem, l, k).1,
 {

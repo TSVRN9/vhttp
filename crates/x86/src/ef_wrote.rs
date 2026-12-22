@@ -6,7 +6,7 @@ use crate::abi_val::mem_rd;
 #[cfg(verus_keep_ghost)]
 use crate::alloc_heap::lemma_word_same;
 #[cfg(verus_keep_ghost)]
-use crate::alloc_rep::{class_v, cls_apart, cls_rep, heap_ok, in_stk, own, own_same, rec_w, rw_range, stk_len, view, word};
+use crate::alloc_rep::{class_v, cls_apart, cls_rep, heap_ok, in_stk, own, rec_w, rw_range, stk_len, view, word};
 #[cfg(verus_keep_ghost)]
 use crate::ef_leaf::*;
 #[cfg(verus_keep_ghost)]
@@ -24,8 +24,14 @@ verus! {
 
 // ---- the allocator does not notice ----
 
+/// `t` has the allocator's bytes of `s`, and maps and may write what `s` does.
+pub open spec fn own_kept(s: MState, t: MState, hp: u64) -> bool {
+    &&& s.mem.dom().subset_of(t.mem.dom()) && s.wr.subset_of(t.wr)
+    &&& forall|a: u64| #[trigger] own(s, hp, a as int) ==> t.mem[a] == s.mem[a]
+}
+
 proof fn lemma_rec_same(s: MState, t: MState, hp: u64, b: int, j: int)
-    requires own_same(s, t, hp), hp + 4096 <= u64::MAX, 0 <= b < 64, 0 <= j < 8,
+    requires own_kept(s, t, hp), hp + 4096 <= u64::MAX, 0 <= b < 64, 0 <= j < 8,
     ensures rec_w(t, hp, b, j) == rec_w(s, hp, b, j),
 {
     let c = hp + 64 * b + 8 * j;
@@ -34,7 +40,7 @@ proof fn lemma_rec_same(s: MState, t: MState, hp: u64, b: int, j: int)
 }
 
 proof fn lemma_class_same(s: MState, t: MState, hp: u64, b: int)
-    requires own_same(s, t, hp), hp + 4096 <= u64::MAX, 0 <= b < 64, cls_rep(s, hp, b),
+    requires own_kept(s, t, hp), hp + 4096 <= u64::MAX, 0 <= b < 64, cls_rep(s, hp, b),
     ensures class_v(t, hp, b) == class_v(s, hp, b), cls_rep(t, hp, b), forall|a: int| #[trigger] in_stk(t, hp, b, a) == in_stk(s, hp, b, a),
 {
     assert forall|j: int| 0 <= j < 8 implies #[trigger] rec_w(t, hp, b, j) == rec_w(s, hp, b, j) by { lemma_rec_same(s, t, hp, b, j); }
@@ -53,7 +59,7 @@ proof fn lemma_class_same(s: MState, t: MState, hp: u64, b: int)
 
 /// Where the allocator's bytes are as they were, so is its heap.
 pub proof fn lemma_own_same(s: MState, t: MState, hp: u64)
-    requires heap_ok(s, hp), own_same(s, t, hp),
+    requires heap_ok(s, hp), own_kept(s, t, hp),
     ensures heap_ok(t, hp), view(t, hp) == view(s, hp), forall|a: int| #[trigger] own(t, hp, a) == own(s, hp, a), forall|a: int| #[trigger] loose(t, hp, a) == loose(s, hp, a),
 {
     hide(class_v);
@@ -75,7 +81,7 @@ pub proof fn lemma_own_same(s: MState, t: MState, hp: u64)
 }
 
 proof fn lemma_apart_same(s: MState, t: MState, hp: u64, b: int, d: int)
-    requires own_same(s, t, hp), hp + 4096 <= u64::MAX, 0 <= b < 64, 0 <= d < 64, cls_apart(s, hp, b, d),
+    requires own_kept(s, t, hp), hp + 4096 <= u64::MAX, 0 <= b < 64, 0 <= d < 64, cls_apart(s, hp, b, d),
     ensures cls_apart(t, hp, b, d),
 {
     hide(rec_w);
@@ -207,7 +213,7 @@ pub proof fn thm_wrote(kn: Known, mem: Mem, l: Lie, mem2: Mem, s: MState, t: MSt
     lemma_ptrs_same(kn, mem, l, mem2);
     if l.heap {
         assert(heap_ok(s, hp));
-        assert(own_same(s, t, hp)) by { assert forall|a: u64| #[trigger] own(s, hp, a as int) implies t.mem[a] == s.mem[a] by { lemma_own_there(s, hp, a); } }
+        assert(own_kept(s, t, hp)) by { assert forall|a: u64| #[trigger] own(s, hp, a as int) implies t.mem[a] == s.mem[a] by { lemma_own_there(s, hp, a); } }
         lemma_own_same(s, t, hp);
     }
     assert forall|j: nat| #[trigger] seen(mem2, l, j) == seen(mem, l, j) by { if j < mem.objs.len() { assert(mem2.objs[j as int] == Obj { bytes: mem2.objs[j as int].bytes, ..mem.objs[j as int] }); } }
@@ -230,7 +236,7 @@ pub proof fn thm_wrote(kn: Known, mem: Mem, l: Lie, mem2: Mem, s: MState, t: MSt
 }
 
 /// The allocator's bytes are mapped.
-proof fn lemma_own_there(s: MState, hp: u64, x: u64)
+pub proof fn lemma_own_there(s: MState, hp: u64, x: u64)
     requires heap_ok(s, hp), own(s, hp, x as int),
     ensures s.mem.dom().contains(x), s.wr.contains(x),
 {

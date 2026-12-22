@@ -68,8 +68,10 @@ pub mod contract_row;
 #[cfg(verus_keep_ghost)]
 pub mod contract_int;
 pub mod ef_leaf;
+pub mod ef_out;
 pub mod ef_run;
 pub mod ef_sim;
+pub mod ef_sys;
 pub mod ef_wrote;
 pub mod eff;
 pub mod eff_abi;
