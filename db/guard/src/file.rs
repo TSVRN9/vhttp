@@ -2,10 +2,13 @@
 //! Plain Rust around `crate::sql`; docs/db/kvdb/threads.md, "In a file".
 use crate::sql::{self, Reopen, Reopened, Sql};
 pub use db_disk::either::Flushes;
+use db_disk::disk::{Disk, BLOCK};
 use db_disk_file::{FileDisk, Held, Lock};
 use db_query::exec::Out;
 use db_query::val::Value;
-use dbkv::session::{self, Fail};
+use dbkv::api::Error;
+use dbkv::copy::Stop;
+use dbkv::session::{self, copy::SqlSnap, Fail};
 use dbpager::duo::{made_for, Content};
 use dbpager::refused::{glance, Refused};
 use dbpager::tree::MOST;
@@ -14,8 +17,8 @@ use dbspec::seams::{DbError, Harm};
 use std::fs::{File, Permissions};
 use std::io::{self, ErrorKind, Read};
 use std::ops::Deref;
-use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Why there is no database.
@@ -35,6 +38,22 @@ pub enum NotOpened {
     /// A call that panicked has the device until the process ends.
     Stuck,
 }
+
+impl std::fmt::Display for NotOpened {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NotOpened::File(e) => write!(f, "the file: {e}"),
+            NotOpened::InUse => write!(f, "the database is in use, or being made"),
+            NotOpened::Exists => write!(f, "there is a file already"),
+            NotOpened::Size => write!(f, "no database has a log or as many pages as this"),
+            NotOpened::Refused(e) => write!(f, "no database of this format, or a damaged one: {e:?}"),
+            NotOpened::Pairs => write!(f, "the database holds keys and values, not tables"),
+            NotOpened::Stuck => write!(f, "a call that panicked has the device until the process ends"),
+        }
+    }
+}
+
+impl std::error::Error for NotOpened {}
 
 impl From<io::Error> for NotOpened {
     fn from(e: io::Error) -> Self {
@@ -131,18 +150,120 @@ impl Default for Growth {
     }
 }
 
-struct Home {
-    file: Held,
-    growth: Growth,
+/// How many pages entries take in a new database: a guess, so who relies on it must be ready for `Full`.
+#[derive(Clone, Copy, Default)]
+pub struct Need {
+    cells: u64,
+    long: u64,
+}
+
+impl Need {
+    pub fn add(&mut self, rows: &[(Vec<u8>, Vec<u8>)]) {
+        for (k, v) in rows {
+            let long = k.len() + v.len() >= 1018;
+            self.cells += (k.len() + if long { 17 } else { v.len() + 5 }) as u64;
+            self.long += if long { (v.len() as u64).div_ceil(4084) } else { 0 };
+        }
+    }
+
+    /// Entries stored in order leave their pages at least two thirds full, as a rule. Then an eighth and a MiB of room for what comes.
+    pub fn pages(&self) -> u64 {
+        let n = self.cells / 2700 + self.long;
+        n + n / 8 + 256
+    }
+}
+
+/// Entries a step of a copy: a commit of the copy, a MiB at most if no value is long.
+pub const STEP: usize = 1000;
+
+struct Place {
+    file: Arc<Held>,
     /// Blocks of both logs.
     logs: u64,
+    /// The file that was to take the place of `file`, if it is not known which of the two has the name.
+    new: Option<(Arc<Held>, u64)>,
+}
+
+struct Home {
+    /// Its name when it was opened, without links.
+    path: PathBuf,
+    place: Mutex<Place>,
+    growth: Growth,
     /// Taken by who makes the file longer: when that last failed.
     failed: Mutex<Option<Instant>>,
 }
 
 impl Home {
+    fn place(&self) -> MutexGuard<'_, Place> {
+        self.place.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn open(&self) -> Result<session::Sql<FileDisk>, NotOpened> {
-        open(self.file.open()?)
+        let mut at = self.place();
+        if let Some((new, logs)) = &at.new {
+            // while this fails neither may be used: a commit into the one without the name would be lost
+            let (new, logs) = (new.settle(&self.path)?.then(|| new.clone()), *logs);
+            if let Some(file) = new {
+                (at.file, at.logs) = (file, logs);
+            }
+            at.new = None;
+        }
+        open(at.file.open()?)
+    }
+
+    /// A copy with nothing in it that is not needed, in the place of the file, which nobody has open; the length before and after. `None`: the file is as short as it gets.
+    /// The copy is the database to go on with: that it holds the same tables is proved (`SqlSnap::finish`).
+    fn remake(&self, log: Option<u64>) -> Result<(Option<session::Sql<FileDisk>>, (u64, u64)), NotOpened> {
+        let at = self.place();
+        let (file, was) = (at.file.clone(), log_like(at.logs).ok_or(NotOpened::Size)?);
+        drop(at);
+        let disk = file.open()?;
+        let (before, lock) = (disk.blocks(), disk.lock()?);
+        // nobody may read the copy who may not read the original
+        let may = std::fs::metadata(&self.path)?.permissions();
+        let mut src = open(disk)?;
+        let c = src.connect();
+        let snap = SqlSnap::begin(&mut src, c).map_err(|_| broken())?;
+        let mut need = Need::default();
+        let mut from = Some(vec![]);
+        while let Some(k) = from {
+            let rows = snap.rows(&mut src, &k, STEP).map_err(|_| broken())?;
+            need.add(&rows.rows);
+            from = rows.next;
+        }
+        let mut size = Size { log: log.unwrap_or(was), pages: need.pages() };
+        loop {
+            if log.is_none() && blocks_for(size.log, size.pages) >= before {
+                return Ok((None, (before, before)));
+            }
+            let (draft, disk) = Draft::new(&self.path, size)?;
+            draft.allow(may.clone())?;
+            let new = Arc::new(disk.hold(draft.0.temporary())?);
+            let mut copy = snap.copier(disk, size.log).map_err(|_| NotOpened::Size)?;
+            let done = loop {
+                match snap.step(&mut src, &mut copy, STEP) {
+                    Ok(false) => {},
+                    Ok(true) => break true,
+                    Err(Stop::Dest(Error::Full)) => break false,
+                    Err(_) => return Err(broken()),
+                }
+            };
+            if !done {
+                size.pages += size.pages / 2;
+                continue;
+            }
+            let db = snap.finish(copy).map_err(|_| broken())?;
+            let (after, logs) = (new.blocks()?, parts(size.log));
+            let r = draft.replace(&lock);
+            let mut at = self.place();
+            if let Err(e) = r {
+                // it is `open` that finds out which file it is
+                at.new = Some((new, logs));
+                return Err(e.into());
+            }
+            (at.file, at.logs) = (new, logs);
+            return Ok((Some(db), (before, after)));
+        }
     }
 
     /// Makes the file longer, which the open database does not notice. `false`: it is as long as it may be, or the drive has no room, or had none a moment ago.
@@ -150,17 +271,25 @@ impl Home {
         if failed.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
             return false;
         }
-        let Ok(now) = self.file.blocks() else { return false };
+        let (file, logs) = {
+            let at = self.place();
+            (at.file.clone(), at.logs)
+        };
+        let Ok(now) = file.blocks() else { return false };
         // more than `MOST` pages are of no use
-        let end = self.growth.most.min(self.logs.saturating_add(MOST));
+        let end = self.growth.most.min(logs.saturating_add(MOST));
         let to = now.saturating_add((now / 4).max(self.growth.step).max(1)).min(end);
         if to <= now {
             return false;
         }
-        let ok = self.file.grow(to).is_ok();
+        let ok = file.grow(to).is_ok();
         *failed = (!ok).then(Instant::now);
         ok
     }
+}
+
+fn broken() -> NotOpened {
+    NotOpened::File(io::Error::other("a device failed, of the file or of its copy"))
 }
 
 fn open(disk: FileDisk) -> Result<session::Sql<FileDisk>, NotOpened> {
@@ -205,7 +334,7 @@ impl SqlFile {
             _ => NotOpened::Size,
         })?;
         draft.publish()?;
-        Ok(Self::of(db, file, growth, parts(size.log)))
+        Self::of(path, db, file, growth, parts(size.log))
     }
 
     /// What a crash or an orderly end left. The file must have been made here or by `dbkv::session::Sql::create`: if it says so and lies, answers mean nothing.
@@ -214,7 +343,7 @@ impl SqlFile {
         let (logs, _) = head(path)?;
         let disk = FileDisk::open(path)?;
         let file = disk.hold(path)?;
-        Ok(Self::of(open(disk)?, file, growth, logs))
+        Self::of(path, open(disk)?, file, growth, logs)
     }
 
     pub fn open_or_create(path: &Path, size: Size, growth: Growth) -> Result<Self, NotOpened> {
@@ -233,9 +362,43 @@ impl SqlFile {
         }
     }
 
-    fn of(db: session::Sql<FileDisk>, file: Held, growth: Growth, logs: u64) -> Self {
-        let home = Home { file, growth, logs, failed: Mutex::new(None) };
-        SqlFile { db: Sql::new(db), home: Arc::new(home) }
+    fn of(path: &Path, db: session::Sql<FileDisk>, file: Held, growth: Growth, logs: u64) -> Result<Self, NotOpened> {
+        let place = Mutex::new(Place { file: Arc::new(file), logs, new: None });
+        let home = Home { path: path.canonicalize()?, place, growth, failed: Mutex::new(None) };
+        Ok(SqlFile { db: Sql::new(db), home: Arc::new(home) })
+    }
+
+    /// Makes the file as short as its entries allow, with a little room, while the program goes on using it: a copy takes its place. Its length before and after, in bytes; the same twice if it was as short.
+    ///
+    /// Calls of others wait until it is done, some 10 us an entry, and as when the file is made longer, what is open ends: transactions (`RolledBack`) and every `Reader` (`Closed`). It takes room on the drive for both files.
+    /// If it fails the database goes on, in the old file or in the new one, which hold the same; unless opening that fails: then all calls say `Closed`, and `again` tries once more.
+    /// It refuses if the file no longer has the name that it was opened by.
+    pub fn compact(&self) -> Result<(u64, u64), NotOpened> {
+        self.remake(None)
+    }
+
+    /// `compact`, with a log of `log` blocks from now on, whatever that makes of the file's length: for a transaction that was `TooBig`, since each page that one changes takes a block of the log.
+    pub fn compact_with(&self, log: u64) -> Result<(u64, u64), NotOpened> {
+        self.remake(Some(log))
+    }
+
+    fn remake(&self, log: Option<u64>) -> Result<(u64, u64), NotOpened> {
+        // the file must not be made longer meanwhile
+        let _still = self.home.failed.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut said = Err(NotOpened::Stuck);
+        let r = self.db.reopen_as(None, || {
+            let (db, lengths) = match self.home.remake(log) {
+                Ok((db, (a, b))) => (db, Ok((a * BLOCK as u64, b * BLOCK as u64))),
+                Err(e) => (None, Err(e)),
+            };
+            said = lengths;
+            db.map_or_else(|| self.home.open(), Ok)
+        });
+        match r {
+            Ok(_) => said,
+            Err(Reopen::Stuck) => Err(NotOpened::Stuck),
+            Err(Reopen::Open(e)) => Err(e),
+        }
     }
 
     /// A connection; its `run` makes the file longer when it is full.

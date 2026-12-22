@@ -109,6 +109,7 @@ impl<D: Disk> RwLockPredicate<Core<D>> for Id {
 }
 
 /// Why a reader has no answer.
+#[derive(Debug)]
 pub enum Refused {
     /// The statement's own error.
     Sql(SqlErr),

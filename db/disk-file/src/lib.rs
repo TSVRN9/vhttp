@@ -61,6 +61,11 @@ impl Held {
         r
     }
 
+    /// After a `Draft::replace` that failed: whether this, the file of that draft, has the name `path` now, and then for good. Until this said so nothing may be written to it, and until it said no nothing to the old one.
+    pub fn settle(&self, path: &Path) -> io::Result<bool> {
+        names::settle(&Os, &self.longer, path)
+    }
+
     /// Blocks in the file.
     pub fn blocks(&self) -> io::Result<u64> {
         Ok(self.longer.metadata()?.len() / BLOCK as u64)

@@ -75,6 +75,7 @@ use vstd::prelude::*;
 verus! {
 
 /// Why a statement has no answer.
+#[derive(Debug)]
 pub enum Fail {
     /// The statement's own error, as `sem` says.
     Sql(SqlErr),
@@ -2137,3 +2138,18 @@ impl<D: Disk> Sql<D> {
 }
 
 } // verus!
+
+impl core::fmt::Display for Fail {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Fail::Sql(e) => write!(f, "the statement: {e:?}"),
+            Fail::Limit => write!(f, "the transaction would keep more than its limit; it is rolled back"),
+            Fail::Store(e) => write!(f, "the store: {e:?}; the transaction is rolled back"),
+            Fail::RolledBack => write!(f, "the transaction was rolled back by an earlier error; ROLLBACK ends it"),
+            Fail::Closed => write!(f, "the database or the snapshot is closed"),
+            Fail::NoConn => write!(f, "no such connection"),
+        }
+    }
+}
+
+impl std::error::Error for Fail {}

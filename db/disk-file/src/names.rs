@@ -104,6 +104,15 @@ pub fn replace<F: Fs>(fs: &F, from: &Path, to: &Path) -> io::Result<()> {
     fs.sync_dir(to)
 }
 
+/// After a `replace` that failed: whether `h`, the new file, has the name `p`, and then for good. An `Err` leaves that open.
+pub fn settle<F: Fs>(fs: &F, h: &F::H, p: &Path) -> io::Result<bool> {
+    if !has_name(fs, h, p)? {
+        return Ok(false);
+    }
+    fs.sync_dir(p)?;
+    Ok(true)
+}
+
 /// A file being made: under a temporary name until `publish` or `replace`, and gone if neither comes. `F` is `Copy`: it is a way to the system, not a state.
 pub struct Draft<F: Fs + Copy> {
     fs: F,

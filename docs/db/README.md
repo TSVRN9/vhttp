@@ -100,7 +100,7 @@ fn main() -> Result<(), String> {
   `Fail::Limit` and is rolled back. A limit of 0 is for a transaction that only reads. Send ROLLBACK or COMMIT when done.
 - **A longer file.** After `Full` delete something, or: drop the database, `FileDisk::grow(&path, blocks)`, open again. `db_guard::file::SqlFile` does it by itself.
 - **The short way, with threads:** `db_guard::file::SqlFile::open_or_create(path, size, growth)`. It makes the file whole or not at all, refuses one that is in use, damaged or something else, and makes it longer when it is full, up to a limit; a statement
-  outside of BEGIN and COMMIT is then run again and nobody notices, open transactions are rolled back and can be run again, and a `reader` says `Closed` and is taken anew. `again(turn)` opens it after `Io`. All else is as in the next points.
+  outside of BEGIN and COMMIT is then run again and nobody notices, open transactions are rolled back and can be run again, and a `reader` says `Closed` and is taken anew. `again(turn)` opens it after `Io`. `compact` makes the file as short as its contents allow, and `compact_with(log)` gives it a longer log after `TooBig`; both while the program goes on, whose calls wait meanwhile. All else is as in the next points.
 - **A backup while the database is in use:** `dbkv::copy` (keys and values) and `dbkv::session::copy` (SQL) copy a snapshot in steps, with other
   transactions between them, and `backup` of `db_guard::Db` and `db_guard::sql::Sql` beside other threads; `db_cli::backup` does it for files, and `compact` puts a small copy in the place of a file. The copy is proved to be the snapshot, what
   is around it is tested: `kvdb/backup.md`.
@@ -134,12 +134,12 @@ Proved for the code that runs, by Verus, from the premises below:
   rows in the same order, or the same error. The indexes and the plan show in no answer.
 - **Errors mean what they say.** `Conflict`: the transaction wrote, and one of its answers would now be another. `Full`: there were no more free pages than the
   transaction may need, or 2^64 transactions were made. `TooBig`: a statement, which is one of
-  the transaction's, would make an entry (a row, a schema, a key of an index) longer than the store takes, or the whole transaction does not fit the log, of which it needs a block of 4 KiB for each page it changes or frees: `db_cli::backup::compact_with` (`.compact N` in the shell) makes the file anew with a longer one. `Limit`: it has written
+  the transaction's, would make an entry (a row, a schema, a key of an index) longer than the store takes, or the whole transaction does not fit the log, of which it needs a block of 4 KiB for each page it changes or frees: `db_cli::backup::compact_with` (`.compact N` in the shell) and `SqlFile::compact_with` make the file anew with a longer one. `Limit`: it has written
   and would keep more than the limit. `Io`, `Read` and `Corrupt`: only if the device may fail; the last two name the page or table.
 - **Space comes back.** What was deleted or replaced leaves pages at worst thinly filled, never lost, however long the database has been in use: of the file's pages (all
   blocks but the header, the log, twice, and four in 512 for tables) at most one is in use for each 490 bytes of what is stored now, and one more. Stored are entries, keys and values in their encoded
   form, a row and each of its index entries for itself, 5 bytes more counted for each (`Sql::lemma_space`, `dbkv::db::lemma_space`). A page holds 4088 bytes, so this is the
-  worst case; usually it is more than half full. The file itself gets shorter only by `compact`.
+  worst case; usually it is more than half full. The file itself gets shorter only by `compact`, of a file nobody has open, or in use by `SqlFile::compact`.
 - **`Full` is said early to a large transaction.** Before a COMMIT there must be as many free pages as it could change at worst, about 5 for each level of the tree and entry written.
   In practice one of 200 rows filled a file as far as single rows did, but no contract says so. A full database can be emptied by DELETE (tested).
 - **Known work.** How many entries a statement reads and writes and how many rows it compares is bounded by a formula of its text and the data (`dbkv::text::costs`).

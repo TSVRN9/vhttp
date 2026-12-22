@@ -4,14 +4,14 @@ use crate::files::{at, content, log_like, draft, opened, must_be_free, Draft, Si
 use crate::shell::refused;
 use db_disk::disk::{Disk, BLOCK};
 use db_disk_file::FileDisk;
+use db_guard::file::Need;
 use dbkv::api::{Database, Error};
 use dbkv::copy::{Copier, Snap, Stop};
 use dbkv::session::{copy::SqlSnap, Sql};
 use dbpager::duo::Content;
 use std::path::Path;
 
-/// Entries a step: a commit of the copy, a MiB at most if no value is long.
-pub const STEP: usize = 1000;
+pub use db_guard::file::STEP;
 
 /// Entries, and where to read on.
 pub type Rows = (Vec<(Vec<u8>, Vec<u8>)>, Option<Vec<u8>>);
@@ -102,29 +102,6 @@ impl<D: Disk> Source for db_guard::Db<D> {
 
     fn end(&mut self, s: Self::Snap) -> Result<(), Error> {
         s.commit()
-    }
-}
-
-/// How many pages entries take in a new database: a guess, which `Backup` corrects when it was too low.
-#[derive(Clone, Copy, Default)]
-struct Need {
-    cells: u64,
-    long: u64,
-}
-
-impl Need {
-    fn add(&mut self, rows: &[(Vec<u8>, Vec<u8>)]) {
-        for (k, v) in rows {
-            let long = k.len() + v.len() >= 1018;
-            self.cells += (k.len() + if long { 17 } else { v.len() + 5 }) as u64;
-            self.long += if long { (v.len() as u64).div_ceil(4084) } else { 0 };
-        }
-    }
-
-    /// Entries stored in order leave their pages at least two thirds full, as a rule. Then an eighth and a MiB of room for what comes.
-    fn pages(&self) -> u64 {
-        let n = self.cells / 2700 + self.long;
-        n + n / 8 + 256
     }
 }
 

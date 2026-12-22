@@ -14,7 +14,7 @@ use vstd::prelude::*;
 
 verus! {
 
-#[derive(PartialEq, Eq, Structural, Clone, Copy)]
+#[derive(PartialEq, Eq, Structural, Clone, Copy, Debug)]
 pub enum SqlErr {
     /// Not a statement of the grammar, or a call of a function that there is not.
     Syntax,

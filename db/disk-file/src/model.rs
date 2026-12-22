@@ -141,6 +141,8 @@ enum Prog {
     Open(u8),
     /// `db_cli::backup::compact`.
     Compact,
+    /// `SqlFile::compact` of an open database, and a commit into the file that it goes on with.
+    InUse(u8),
 }
 
 fn run(p: Prog, fs: &Script) -> io::Result<()> {
@@ -171,6 +173,19 @@ fn run(p: Prog, fs: &Script) -> io::Result<()> {
             let (draft, new) = Draft::new(fs, db, 1)?;
             fs.call(Op::Write(new.0, b))?;
             draft.replace(&h)
+        },
+        Prog::InUse(n) => {
+            let h = names::open(&fs, db)?;
+            names::tidy(&fs, &h, db)?;
+            let Res::Bits(b) = fs.call(Op::Read(h.0))? else { panic!() };
+            let (draft, new) = Draft::new(fs, db, 1)?;
+            fs.call(Op::Write(new.0, b))?;
+            if draft.replace(&h).is_ok() {
+                return commit(&new, n);
+            }
+            // `SqlFile::again` asks once more
+            let at = names::settle(&fs, &new, db).or_else(|_| names::settle(&fs, &new, db))?;
+            commit(if at { &new } else { &h }, n)
         },
     }
 }
@@ -563,6 +578,13 @@ use Prog::*;
 #[test]
 fn one_and_two_processes_and_an_error() {
     all(&[&[Create(0)], &[Open(0)], &[Compact], &[Create(0), Create(1)], &[Create(0), Open(1)], &[Create(0), Compact], &[Open(0), Compact], &[Compact, Compact]], 1, false);
+    all(&[&[InUse(0), Create(1)], &[InUse(0), Open(1)], &[InUse(0), Compact], &[InUse(0), InUse(1)]], 1, false);
+}
+
+/// The rename, the flush after it and the first question may each fail.
+#[test]
+fn a_compaction_in_use_and_errors() {
+    all(&[&[InUse(0)]], 4, false);
 }
 
 /// Not with `Compact`: between its last look and the rename it can take the name from a database that was put there just then (`Draft::replace`).
@@ -582,5 +604,5 @@ fn three_and_somebody_who_deletes() {
 #[test]
 #[ignore]
 fn three_processes() {
-    all(&[&[Create(0), Open(1), Compact], &[Create(0), Create(1), Open(2)], &[Create(0), Create(1), Create(2)], &[Open(0), Compact, Compact]], 0, false);
+    all(&[&[Create(0), Open(1), Compact], &[Create(0), Create(1), Open(2)], &[Create(0), Create(1), Create(2)], &[Open(0), Compact, Compact], &[InUse(0), Open(1), Compact], &[InUse(0), Create(1), Open(2)]], 0, false);
 }

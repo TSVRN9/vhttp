@@ -43,6 +43,7 @@ use vstd::prelude::*;
 verus! {
 
 /// The result of a statement.
+#[derive(Debug)]
 pub enum Out {
     /// CREATE and DROP.
     Done,

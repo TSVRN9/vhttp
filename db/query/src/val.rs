@@ -5,6 +5,7 @@ use vstd::prelude::*;
 
 verus! {
 
+#[derive(Debug)]
 pub enum Val<T> {
     Null,
     Bool(bool),
