@@ -184,6 +184,9 @@ pub proof fn lemma_mach_step(w: Side, inv: spec_fn(Pt) -> bool, p: Pt, s1: MStat
 
 // ---- a step of MIR ----
 
+/// What a pointer's bytes are as numbers (`EEnv::num`).
+pub type Nums = spec_fn(Mem, PV) -> Seq<u8>;
+
 /// The environment that says where the objects of `ch` lie and which numbers it settled, and nothing more: a step of MIR may be looked at under it alone.
 pub open spec fn spot(fx: Fx, ch: Ch) -> EEnv {
     EEnv {

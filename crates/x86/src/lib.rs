@@ -77,6 +77,7 @@ pub mod ef_exit;
 pub mod ef_go;
 pub mod ef_seg;
 pub mod ef_leaf;
+pub mod ef_load;
 pub mod ef_mem;
 pub mod ef_out;
 pub mod ef_place;
