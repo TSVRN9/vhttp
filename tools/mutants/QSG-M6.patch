@@ -8,6 +8,6 @@ index 74b035f2..2fb4ca23 100644
          let ghost v0 = self.view();
 -        if !was {
 +        if was || !was {
-             self.keys[2] = None;
+             forget_pair(&mut self.keys[2]);
              self.kp = None;
-             self.sec = None;
+             forget_sec(&mut self.sec);

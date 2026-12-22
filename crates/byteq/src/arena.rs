@@ -397,7 +397,7 @@ impl Arena {
                 b0 == old(bud).n(),
                 b0 >= arena_cost(l0, l0 + s@.len()),
                 b0 - bud.n() == arena_cost(l0, (l0 + i) as nat),
-            decreases s@.len() - i,
+            decreases bud.n(),
         {
             proof {
                 lemma_arena_cost_add(l0, (l0 + i) as nat, (l0 + i + 1) as nat);

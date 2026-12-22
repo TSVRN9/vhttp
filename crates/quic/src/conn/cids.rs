@@ -1165,7 +1165,7 @@ impl Connection {
         f: &Frame,
         now: u64,
         rand: &[u8; RAND_LEN],
-    ) -> (r: Result<(), u64>)
+    )
         requires
             old(self).wf(),
             old(self).paths.has(path),
@@ -1181,7 +1181,6 @@ impl Connection {
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
-            r matches Err(c) ==> c <= VARINT_MAX,
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -1208,7 +1207,6 @@ impl Connection {
             },
             _ => {},
         }
-        Ok(())
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
