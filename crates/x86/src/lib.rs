@@ -92,6 +92,7 @@ pub mod ef_piece_sys;
 pub mod ef_realloc;
 pub mod ef_room;
 pub mod ef_run;
+pub mod ef_rv;
 pub mod ef_sim;
 pub mod ef_state;
 pub mod ef_sys;
