@@ -138,9 +138,9 @@ pub open spec fn ctx(m: MirCrate, e: EEnv, mem: Mem, b: Body, f: EFr, am: AMap, 
     frel(m, e, mem, b, f, am, fr, lo) && lay_ok(m) && const_mem(m) && e.strict
 }
 
-/// `x` holds `v`.
+/// `x` holds `v`, and is a pointer if its type is a reference.
 pub open spec fn holds(m: MirCrate, mem: Mem, am: AMap, v: Val, x: EV) -> bool {
-    rep(m, mem, am, v, x.ty, x.bs, yes(x.bs.len())) && (szal(m, x.ty) matches Some((n, _)) && n == x.bs.len())
+    (rigid(m, x.ty) is Some && rigid(m, x.ty)->Some_0 is Ref ==> split_ptr(x.bs) is Ok) && rep(m, mem, am, v, x.ty, x.bs, yes(x.bs.len())) && (szal(m, x.ty) matches Some((n, _)) && n == x.bs.len())
 }
 
 pub proof fn lemma_const(m: MirCrate, e: EEnv, mem: Mem, am: AMap, c: ConstOperand)
@@ -155,6 +155,7 @@ pub proof fn lemma_const(m: MirCrate, e: EEnv, mem: Mem, am: AMap, c: ConstOpera
             lemma_vdec(m, e, mem, am, a, bs, t, 0, dfuel(m));
             lemma_part_all(bs);
             lemma_norm_rep(m, mem, am, const_val(m, c)->Some_0.0, t, bs, tfuel(m));
+            if rigid(m, t) is Some && rigid(m, t)->Some_0 is Ref { lemma_norm_ref(m, t, bs, tfuel(m)); }
         },
         _ => { lemma_ul(m, mem, am, t, seq![], yes(0)); },
     }
@@ -174,6 +175,7 @@ pub proof fn lemma_read_place(m: MirCrate, e: EEnv, mem: Mem, b: Body, f: EFr, a
     lemma_get(m, e, mem, b, f, am, fr, lo, eval_place(fr, p)->Some_0.0, pl);
     let (n, al) = szal(m, pl.ty)->Some_0;
     lemma_norm_len(m, pl.ty, load(true, mem, pl.p, n, al)->Ok_0, tfuel(m));
+    if rigid(m, pl.ty) is Some && rigid(m, pl.ty)->Some_0 is Ref { lemma_norm_ref(m, pl.ty, load(true, mem, pl.p, n, al)->Ok_0, tfuel(m)); }
 }
 
 /// **An operand.**
