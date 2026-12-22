@@ -1944,8 +1944,9 @@ expect_fail "declassify-gate: report without sites" "no declassify site in" dg
 expect_fail "declassify-gate: no arguments" "usage: declassify-gate.sh" "$root/scripts/declassify-gate.sh"
 
 # deps gate (scripts/deps-gate.sh ROOT META): a fake root with crates crypto and wire and a canned `cargo metadata`; dependencies of
-# each kind added, removed, doubled or under another target, bad allow-lists, empty and missing metadata, a failing cargo.
-dpr=$tmp/dp/root; dpm=$tmp/dp/meta.json
+# each kind added, removed, doubled or under another target, bad allow-lists, empty and missing metadata, a failing cargo; then
+# Cargo.lock against the pins: a version bump, another source or checksum, a package added, removed or without a source.
+dpr=$tmp/dp/root; dpm=$tmp/dp/meta.json; dpi=registry+https://github.com/rust-lang/crates.io-index
 dpg() { "$root/scripts/deps-gate.sh" "$dpr" "$dpm"; }
 mkdir -p "$dpr/crates/crypto" "$dpr/crates/wire" "$dpr/tools"
 : > "$dpr/crates/crypto/Cargo.toml"; : > "$dpr/crates/wire/Cargo.toml"
@@ -1970,8 +1971,20 @@ print(json.dumps({'packages': list(pk.values()), 'workspace_members': ['crypto',
 PY
 }
 # dpallow LINE ..: the good allow-list plus LINEs.
-dpallow() { printf '%s\n' 'crypto: vstd' 'crypto dev: aes' 'wire: vest_lib vstd' 'wire build: cc' "$@" > "$dpr/tools/deps-allow.txt"; }
-dpallow; dpmeta
+dpallow() {
+    printf '%s\n' 'crypto: vstd@0.1.0' 'crypto dev: aes@0.9.3' 'wire: vest_lib@0.2.2 vstd@0.1.0' 'wire build: cc@1.6.0' \
+        "pin aes 0.9.3 $dpi a1" "pin cc 1.6.0 $dpi c1" "pin inout 0.2.5 $dpi i1" "pin vest_lib 0.2.2 $dpi e1" "pin vstd 0.1.0 $dpi f1" "$@" > "$dpr/tools/deps-allow.txt"
+}
+# dplock: a Cargo.lock that matches the good allow-list; inout is transitive only.
+dplock() {
+    printf 'version = 4\n' > "$dpr/Cargo.lock"
+    for p in crypto wire; do printf '\n[[package]]\nname = "%s"\nversion = "0.1.0"\n' "$p" >> "$dpr/Cargo.lock"; done
+    for p in "aes 0.9.3 a1" "cc 1.6.0 c1" "inout 0.2.5 i1" "vest_lib 0.2.2 e1" "vstd 0.1.0 f1"; do
+        set -- $p
+        printf '\n[[package]]\nname = "%s"\nversion = "%s"\nsource = "%s"\nchecksum = "%s"\n' "$1" "$2" "$dpi" "$3" >> "$dpr/Cargo.lock"
+    done
+}
+dpallow; dpmeta; dplock
 expect_pass "deps-gate" dpg
 dpmeta "crypto normal vstd-extra 0.1.0"
 expect_fail "deps-gate: crypto with a second dep" "crate crypto: normal deps" dpg
@@ -2007,6 +2020,34 @@ expect_fail "deps-gate: two dev lines for a crate" "crate crypto has several dev
 dpallow 'crypto test: aes'
 expect_fail "deps-gate: a line of no known form" "cannot read the line" dpg
 dpallow
+# a coordinated bump: manifest, metadata and lock agree on the new version, and only the allow-list has the old one.
+dpmeta "-wire normal vest_lib 0.2.2" "wire normal vest_lib 0.2.3"; sed -i 's/"0.2.2"/"0.2.3"/' "$dpr/Cargo.lock"
+expect_fail "deps-gate: a coordinated version bump of a direct dep" "crate wire: normal deps 'vest_lib@0.2.3 vstd@0.1.0' differ" dpg
+dpmeta "-crypto dev aes 0.9.3" "crypto dev aes 0.9.4"; dplock; sed -i 's/"0.9.3"/"0.9.4"/' "$dpr/Cargo.lock"
+expect_fail "deps-gate: a coordinated version bump of a dev-dependency" "crate crypto: dev deps 'aes@0.9.4' differ" dpg
+dpmeta; dplock; sed -i 's/"0.2.5"/"0.2.6"/' "$dpr/Cargo.lock"
+expect_fail "deps-gate: a version bump of a transitive dep" "pins inout 0.2.5 from $dpi, which is not in Cargo.lock" dpg
+dplock; sed -i 's/"i1"/"i2"/' "$dpr/Cargo.lock"
+expect_fail "deps-gate: another checksum" "inout 0.2.5: checksum i2 in Cargo.lock differs from the pinned i1" dpg
+dplock; sed -i '/^checksum = "i1"/d' "$dpr/Cargo.lock"
+expect_fail "deps-gate: a checksum removed" "inout 0.2.5: checksum - in Cargo.lock differs" dpg
+dplock; sed -i '/^name = "inout"/,/^checksum/s|^source.*|source = "git+https://example.com/inout#0"|' "$dpr/Cargo.lock"
+expect_fail "deps-gate: another source" "inout 0.2.5 from git+https://example.com/inout#0, which tools/deps-allow.txt does not pin" dpg
+dplock; sed -i '/^name = "inout"/,/^checksum/{/^source/d;/^checksum/d}' "$dpr/Cargo.lock"
+expect_fail "deps-gate: a path package outside crates/" "inout 0.2.5 without a source" dpg
+dplock; printf '\n[[package]]\nname = "sneaky"\nversion = "1.0.0"\nsource = "%s"\nchecksum = "s1"\n' "$dpi" >> "$dpr/Cargo.lock"
+expect_fail "deps-gate: a locked package without a pin" "Cargo.lock has sneaky 1.0.0" dpg
+dplock; dpallow "pin gone 1.0.0 $dpi g1"
+expect_fail "deps-gate: a pin for a package not locked" "pins gone 1.0.0" dpg
+dpallow "pin inout 0.2.5 $dpi i2"
+expect_fail "deps-gate: a package pinned twice" "pins inout 0.2.5 twice" dpg
+dpallow "pin inout 0.2.5 $dpi"
+expect_fail "deps-gate: a pin without a checksum" "cannot read the line" dpg
+dpallow; sed -i 's|"source": "registry[^"]*"|"source": null|' "$dpm"
+expect_fail "deps-gate: cargo resolves a package from another source" "from None, which tools/deps-allow.txt does not pin" dpg
+dpmeta; rm "$dpr/Cargo.lock"
+expect_fail "deps-gate: no Cargo.lock" "cannot read the packages of" dpg
+dplock
 mkdir "$dpr/crates/extra"; : > "$dpr/crates/extra/Cargo.toml"
 expect_fail "deps-gate: a crate outside the workspace" "are not the crates under crates/" dpg
 rm -r "$dpr/crates/extra"
