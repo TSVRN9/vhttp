@@ -334,4 +334,166 @@ proof fn lemma_foot(p: Pages, root: u64, m: KvMap, foot: Set<u64>, s: Seq<(Bytes
     vstd::set_lib::lemma_len_subset(foot, l.to_set());
 }
 
+// --- with the long values ---
+
+/// The pages of the values of `s`.
+spec fn links(s: Seq<(Bytes, Bytes)>, cs: Map<Bytes, Seq<u64>>) -> Seq<u64>
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        Seq::empty()
+    } else {
+        links(s.drop_last(), cs) + cs[s.last().0]
+    }
+}
+
+/// What the tree holds for `s`.
+spec fn inner(s: Seq<(Bytes, Bytes)>, tm: KvMap) -> Seq<(Bytes, Bytes)> {
+    Seq::new(s.len(), |i: int| (s[i].0, tm[s[i].0]))
+}
+
+/// One entry pays for its own pages and for its part of the tree.
+proof fn lemma_entry_pays(p: Pages, k: Bytes, v: Bytes, e: Bytes, ids: Seq<u64>)
+    requires
+        entry(p, e, v, ids),
+        k.len() <= MAX_KEY,
+    ensures
+        WORTH * 511 * ids.len() + WORTH * (4 + k.len() + e.len()) <= 511 * (5 + k.len() + v.len()),
+{
+    if e[0] == 0 {
+        assert(e.len() == v.len() + 1);
+        assert(ids.len() == 0);
+    } else {
+        let (n, c) = (v.len(), ids.len());
+        lemma_stub_len(n, ids[0]);
+        assert(c == pages_for(n));
+        assert((c - 1) * 4084 < n) by (nonlinear_arith)
+            requires
+                c == (n + 4083) / 4084,
+        ;
+        assert(e.len() == 17 && n >= 507);
+        assert(490 * 511 * c + 490 * 21 <= 511 * (5 + n)) by (nonlinear_arith)
+            requires
+                (c - 1) * 4084 < n,
+                n >= 507,
+        ;
+        assert(WORTH * 511 * c == 490 * 511 * c);
+    }
+}
+
+proof fn lemma_stub_len(n: nat, at: u64)
+    ensures
+        stub(n, at).len() == 17,
+{
+    lemma_le_len(n, 8);
+    lemma_le_len(at as nat, 8);
+}
+
+proof fn lemma_pays(p: Pages, s: Seq<(Bytes, Bytes)>, q: Parts, m: KvMap)
+    requires
+        owns(p, q.tf, q.tm, m, q.cs),
+        forall|i: int| 0 <= i < s.len() ==> m.contains_pair((#[trigger] s[i]).0, s[i].1) && s[i].0.len() <= MAX_KEY,
+    ensures
+        WORTH * 511 * links(s, q.cs).len() + WORTH * bulk(inner(s, q.tm)) <= 511 * mass(s),
+        forall|i: int, x: u64| 0 <= i < s.len() && #[trigger] q.cs[s[i].0].contains(x) ==> links(s, q.cs).contains(x),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let (r, l) = (s.drop_last(), s.last());
+        assert forall|i: int| 0 <= i < r.len() implies m.contains_pair((#[trigger] r[i]).0, r[i].1) && r[i].0.len() <= MAX_KEY by {
+            assert(r[i] == s[i]);
+        }
+        lemma_pays(p, r, q, m);
+        assert(s[s.len() - 1] == l);
+        assert(m.contains_key(l.0));
+        lemma_entry_pays(p, l.0, l.1, q.tm[l.0], q.cs[l.0]);
+        assert(inner(s, q.tm).drop_last() =~= inner(r, q.tm));
+        let (a, b) = (links(r, q.cs), q.cs[l.0]);
+        assert forall|i: int, x: u64| 0 <= i < s.len() && #[trigger] q.cs[s[i].0].contains(x) implies (a + b).contains(x) by {
+            if i < r.len() {
+                assert(q.cs[r[i].0].contains(x));
+                let j = choose|j: int| 0 <= j < a.len() && a[j] == x;
+                assert((a + b)[j] == x);
+            } else {
+                let j = choose|j: int| 0 <= j < b.len() && b[j] == x;
+                assert((a + b)[a.len() + j] == x);
+            }
+        }
+    }
+}
+
+/// The pages `foot` that hold `m`, whose entries are `s`: at most one for each `WORTH` bytes, and one.
+pub proof fn lemma_space(p: Pages, root: u64, m: KvMap, foot: Set<u64>, s: Seq<(Bytes, Bytes)>)
+    requires
+        holds(p, root, m, foot),
+        is_scan(s, m, Seq::empty(), None),
+    ensures
+        WORTH * foot.len() <= mass(s) + WORTH,
+{
+    let q = choose|q: Parts| #[trigger] built(p, root, m, foot, q);
+    let t = inner(s, q.tm);
+    assert forall|i: int| 0 <= i < s.len() implies m.contains_pair((#[trigger] s[i]).0, s[i].1) && q.tm.contains_pair(s[i].0, t[i].1) by {
+        assert(m.contains_key(s[i].0));
+    }
+    lemma_scan_of(s, t, m, q.tm, Seq::empty(), None);
+    lemma_foot(p, root, q.tm, q.tf, t);
+    lemma_keys_short(p, root, q.tm, q.tf);
+    lemma_pays(p, s, q, m);
+    let l = links(s, q.cs);
+    assert forall|x: u64| foot.contains(x) implies q.tf.union(l.to_set()).contains(x) by {
+        if !q.tf.contains(x) {
+            assert(chained(m, q.cs, x));
+            let k = choose|k: Bytes| m.contains_key(k) && #[trigger] q.cs[k].contains(x);
+            assert(in_range(k, Seq::empty(), None)) by {
+                lemma_empty_least(k);
+            }
+            let i = choose|i: int| 0 <= i < s.len() && (#[trigger] s[i]).0 == k;
+            assert(q.cs[s[i].0].contains(x));
+        }
+    }
+    l.lemma_cardinality_of_set();
+    vstd::set_lib::lemma_len_union(q.tf, l.to_set());
+    vstd::set_lib::lemma_len_subset(foot, q.tf.union(l.to_set()));
+    assert(WORTH * foot.len() <= mass(s) + WORTH) by (nonlinear_arith)
+        requires
+            foot.len() <= q.tf.len() + l.len(),
+            511 * q.tf.len() <= bulk(t) + 511,
+            WORTH * 511 * l.len() + WORTH * bulk(t) <= 511 * mass(s),
+            WORTH == 490,
+    ;
+}
+
+/// No key is longer than the tree takes.
+proof fn lemma_keys_short(p: Pages, root: u64, m: KvMap, foot: Set<u64>)
+    requires
+        crate::btree::holds(p, root, m, foot),
+    ensures
+        forall|k: Bytes| #[trigger] m.contains_key(k) ==> k.len() <= MAX_KEY,
+{
+    let (t, h) = choose|t: Tree, h: nat| #[trigger] rooted(t, h, p, root, m, foot);
+    assert forall|k: Bytes| #[trigger] m.contains_key(k) implies k.len() <= MAX_KEY by {
+        assert(m.contains_pair(k, m[k]));
+        lemma_key_short(t, h, Seq::empty(), None, false, k, m[k]);
+    }
+}
+
+proof fn lemma_key_short(t: Tree, h: nat, lo: Bytes, hi: Option<Bytes>, full: bool, k: Bytes, v: Bytes)
+    requires
+        wf(t, h, lo, hi, full),
+        has_kv(t, k, v),
+    ensures
+        k.len() <= MAX_KEY,
+    decreases h,
+{
+    lemma_wf(t, h, lo, hi, full);
+    if t.leaf {
+        let i = choose|i: int| 0 <= i < t.cells.len() && #[trigger] t.cells[i] == (CellV { k, v });
+        assert(cell_ok(true, t.cells[i]));
+    } else {
+        let i = choose|i: int| 0 <= i < t.kids.len() && has_kv(#[trigger] t.kids[i], k, v);
+        assert(kid_ok(t.cells, t.kids, i, (h - 1) as nat, hi));
+        lemma_key_short(t.kids[i], (h - 1) as nat, t.cells[i].k, end(t.cells, i, hi), true, k, v);
+    }
+}
+
 } // verus!

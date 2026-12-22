@@ -607,7 +607,7 @@ proof fn lemma_scan_start(s: Seq<(Bytes, Bytes)>, m: KvMap, lo: Bytes, hi: Optio
     }
 }
 
-proof fn lemma_scan_of(s: Seq<(Bytes, Bytes)>, t: Seq<(Bytes, Bytes)>, tm: KvMap, m: KvMap, lo: Bytes, hi: Option<Bytes>)
+pub proof fn lemma_scan_of(s: Seq<(Bytes, Bytes)>, t: Seq<(Bytes, Bytes)>, tm: KvMap, m: KvMap, lo: Bytes, hi: Option<Bytes>)
     requires
         is_scan(s, tm, lo, hi),
         t.len() == s.len(),
