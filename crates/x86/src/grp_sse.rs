@@ -2,6 +2,7 @@
 //! masks of `isa::Sse`. No row computes on floating-point values, and an aligned form at an unaligned address is
 //! `None` (#GP). AST: `Sse`.
 //! Source to move: phase ctasm's sem_sse, decode_sse; the last row of `isa::Sse` is new (18ce0032).
+use crate::grp_sse_dec::*;
 use crate::isa::*;
 #[allow(unused_imports)]
 use crate::prim::*;
@@ -13,17 +14,13 @@ use vstd::prelude::*;
 verus! {
 
 /// The instruction whose opcode byte is `bs[n]`, after the prefixes `p`, and its whole length; `None` outside the rows.
-// SC-STUB: cl-x86-sse
-pub open spec fn dec_sse(bs: Seq<u8>, p: Pfx, n: nat) -> Option<(Instr, nat)> {
-    None
-}
+pub open spec fn dec_sse(bs: Seq<u8>, p: Pfx, n: nat) -> Option<(Instr, nat)> { dec_sse_at(bs, p, n) }
 
-// SC-STUB: cl-x86-sse
 pub fn dec_sse_x(s: &[u8], p: Pfx, n: usize) -> (r: Option<(Instr, usize)>)
     requires n < s@.len(),
     ensures r matches Some((i, l)) ==> dec_sse(s@, p, n as nat) == Some((i, l as nat)) && n < l <= s@.len(),
 {
-    None
+    dec_sse_at_x(s, p, n)
 }
 
 /// The effect of `i` on `s`, whose `rip` is already the next instruction's address, and its `Rd`/`Wr` events in
