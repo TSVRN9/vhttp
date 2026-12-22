@@ -226,29 +226,6 @@ pub proof fn lemma_allowed_qs_tp_err_rejects(c: SpecConn)
     lemma_allowed_tp_err_rejects();
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-20.1
-//# INTERNAL_ERROR (0x01):  The endpoint encountered an internal error
-//# and cannot continue with the connection.
-/// `on_complete`'s refusal, `quic::conn::complete_close_ok`'s INTERNAL_ERROR branch (the glue passes ALPN `h3`, so
-/// its 0x0178 branch is never taken): TLS completed a connection that is not complete yet and lacks the client's
-/// transport parameters or the stream table they install. That is our own state, not the peer's input: TLS delivers
-/// `PeerParams` in the call that leaves its ClientHello phases, before any `Complete` (ruling QT2-R1).
-pub open spec fn allowed_qs_complete_err(c: SpecConn) -> bool {
-    &&& !c.v_live(PacketKind::OneRtt)  // rfc-quantity: c.v_live(PacketKind::OneRtt): whether the handshake is complete (RFC 9001 §4.1.1): the connection's `complete` flag
-    &&& !(c.v_peer_tp_known_spec()  // rfc-quantity: c.v_peer_tp_known_spec(): whether TLS delivered the client's transport parameters and they were accepted (RFC 9000 §7.4, RFC 9001 §8.2)
-        && c.v_streams_known_spec())  // rfc-quantity: c.v_streams_known_spec(): whether the stream table those parameters' limits configure exists (RFC 9000 §4.6, §7.4)
-}
-
-/// Non-vacuity witness (rule 5): a connection already complete, or holding the client's transport parameters and the
-/// stream table, is not refusable; one neither complete nor holding the parameters is.
-pub proof fn lemma_allowed_qs_complete_err_rejects(c: SpecConn)
-    ensures
-        c.v_live(PacketKind::OneRtt) ==> !allowed_qs_complete_err(c),
-        c.v_peer_tp_known_spec() && c.v_streams_known_spec() ==> !allowed_qs_complete_err(c),
-        !c.v_live(PacketKind::OneRtt) && !c.v_peer_tp_known_spec() ==> allowed_qs_complete_err(c),
-{
-}
-
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
 //# When TLS
 //# provides keys for a higher encryption level, if there is data from
@@ -259,30 +236,23 @@ pub proof fn lemma_allowed_qs_complete_err_rejects(c: SpecConn)
 //# invalid value as a connection error of type
 //# TRANSPORT_PARAMETER_ERROR.
 /// `apply`'s refusals with their codes (the 9c lift): TLS's batch `ev`, applied to `s`, may close only with
-/// PROTOCOL_VIOLATION for a key change over unconsumed data (`key_changes_allowed_err`), with TRANSPORT_PARAMETER_ERROR
-/// for the client's refusable transport parameters (`tp_allowed_err`, on the connection `s` had: the batch keeps its
-/// client Source Connection ID), or with INTERNAL_ERROR for a `Complete` no `PeerParams` precedes while `s` lacks
-/// the parameters (`complete_allowed_err`).
+/// PROTOCOL_VIOLATION for a key change over unconsumed data (`allowed_qs_key_changes_err`), or with
+/// TRANSPORT_PARAMETER_ERROR for the client's refusable transport parameters (`allowed_qs_tp_err`, on the connection `s`
+/// had: the batch keeps its client Source Connection ID). A `Complete` refuses nothing: TLS gives the parameters before
+/// it (`qsg::hello::lemma_hello_order`), and an open connection keeps them (`qsg_known_ok`).
 pub open spec fn allowed_qs_apply_err(s: SpecQuicServer, ev: Seq<SpecTlsEvent>, code: u64) -> bool {
     ||| code == PROTOCOL_VIOLATION && allowed_qs_key_changes_err(s, ev)
     ||| code == TRANSPORT_PARAMETER_ERROR && exists|i: int|
         0 <= i < ev.len() && ev[i] is PeerParams
             && allowed_qs_tp_err(s.v_conn_spec(), ev[i]->PeerParams_0)  // rfc-quantity: s.v_conn_spec(): the server's QUIC connection when TLS's batch arrived, whose client Source Connection ID allowed_qs_tp_err compares (RFC 9000 §7.3)
-    ||| code == INTERNAL_ERROR && exists|i: int|
-        0 <= i < ev.len() && ev[i] is Complete && (forall|j: int| 0 <= j < i ==> !(ev[j] is PeerParams))
-            && allowed_qs_complete_err(s.v_conn_spec())  // rfc-quantity: s.v_conn_spec(): the server's QUIC connection when TLS's batch arrived, whose completion and transport parameters allowed_qs_complete_err reads (RFC 9001 §4.1.1, RFC 9000 §7.4)
 }
 
 /// Non-vacuity witness (rule 5): an empty batch may not close at all, and no batch may close with a code other than the
-/// three.
+/// two.
 pub proof fn lemma_allowed_qs_apply_err_rejects(s: SpecQuicServer, ev: Seq<SpecTlsEvent>, code: u64)
     ensures
         !allowed_qs_apply_err(s, Seq::empty(), code),
-        code != PROTOCOL_VIOLATION && code != TRANSPORT_PARAMETER_ERROR && code != INTERNAL_ERROR ==> !allowed_qs_apply_err(
-            s,
-            ev,
-            code,
-        ),
+        code != PROTOCOL_VIOLATION && code != TRANSPORT_PARAMETER_ERROR ==> !allowed_qs_apply_err(s, ev, code),
 {
     lemma_allowed_qs_key_changes_err_rejects(s, ev);
 }

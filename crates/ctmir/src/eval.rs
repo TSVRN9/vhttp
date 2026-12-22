@@ -806,7 +806,7 @@ pub fn e_mir_entry(m: &MirCrate, tb: &Tabs, i: usize, args: Vec<CVal>, slots: Ve
 // ------------------------------------------------------------------ well-typed arguments
 
 /// `n < 2^bits(it)`.
-fn int_fits(it: &CTy, n: u128) -> (r: bool)
+pub fn int_fits(it: &CTy, n: u128) -> (r: bool)
     ensures r == ((n as int) < pow2(bits(*it))),
 {
     proof { lemma_md(*it); }

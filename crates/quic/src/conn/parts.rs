@@ -40,6 +40,10 @@ pub(crate) open spec fn wf_parts(
     &&& recv_i.wf() && recv_i.kind_spec() is Initial
     &&& recv_h.wf() && recv_h.kind_spec() is Handshake
     &&& recv_1.wf() && recv_1.kind_spec() is OneRtt
+    // A live space's receive state was never discarded, so a packet it accepts is new to its history (§12.3).
+    &&& live_i ==> recv_i.whole()
+    &&& live_h ==> recv_h.whole()
+    &&& !(lc.phase_spec() is Closed) ==> recv_1.whole()
     &&& crate::crx::crx_ok(crx_i, crx_h, crx_1, live_i, live_h, complete, lc.phase_spec() is Open)
     &&& ctx_i.wf()
     &&& ctx_h.wf()
@@ -135,6 +139,7 @@ pub(crate) open spec fn wf_pn(
     r: RecSpaces,
     live_i: bool,
     live_h: bool,
+    complete: bool,
     path_ids: Seq<PathId>,
 ) -> bool {
     &&& pns_ok(log_pns(out_log, PacketKind::Initial), r.store(PacketKind::Initial).next_pn_spec())
@@ -143,6 +148,10 @@ pub(crate) open spec fn wf_pn(
     &&& r.wf()
     &&& live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0
     &&& live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0
+    // Records are in flight in live spaces only (§6.4; 1-RTT once the handshake completes), so each has its timer.
+    &&& !live_i ==> r.store(PacketKind::Initial).ents().len() == 0
+    &&& !live_h ==> r.store(PacketKind::Handshake).ents().len() == 0
+    &&& !complete ==> r.store(PacketKind::OneRtt).ents().len() == 0
     // QC-6a2 (QC6A2-R4): every path has its slot (`path_slot`) in the recovery and no other has (the slots are added
     // as the paths are, `ensure_path`), so `add_path` has room whenever `Paths::insert` does.
     &&& (forall|s: PathId| #[trigger] slots(path_ids).contains(s) <==> r.view().cc.contains_key(s))

@@ -167,6 +167,26 @@ fn eval_panic() {
     assert!(matches!(run(&m, "tiny::tiny", tiny_args(abcd()), FUEL), Ev::Panic));
 }
 
+/// `tiny::call` with no return target: the callee runs, so it is `Stuck` when it returns or an operand is stuck, `Panic`
+/// when it panics; a callee whose body the dump does not hold panics, on operands that evaluate.
+#[test]
+fn eval_diverge() {
+    let go = |b: &[u8]| {
+        let m = dec(b);
+        let tb = tabs(&m).unwrap();
+        done(mir_eval(&m, &tb, &pol0(), inst(&m, "tiny::call"), &vec![abcd()], &vec![CVal::Unit], FUEL)).0
+    };
+    let div = edit(TINY, r#""destination":{"local":0,"projection":[]},"target":1,"#, r#""destination":{"local":0,"projection":[]},"target":null,"#);
+    let bodyless = |b: &[u8]| edit(b, r#""path":"::tiny","parent_kind":"Mod","kind":"Item""#, r#""path":"::tiny","parent_kind":"Mod","kind":"Intrinsic""#);
+    let bad_arg = |b: &[u8]| edit(b, r#""args":[{"Move":{"local":1,"projection":[]}}"#,
+        r#""args":[{"Move":{"local":1,"projection":["Deref",{"ConstantIndex":{"offset":9,"min_length":10,"from_end":false}}]}}"#);
+    assert_eq!(go(&div), "stuck");
+    assert_eq!(go(&edit(&div, r#""expected":true"#, r#""expected":false"#)), "panic");
+    assert_eq!(go(&bodyless(&div)), "panic");
+    assert_eq!(go(&bad_arg(&div)), "stuck");
+    assert_eq!(go(&bad_arg(&bodyless(&div))), "stuck");
+}
+
 /// The timing probe: `CT_DUMP_DIR` is a ct-check output dir; `CT_PROBE_EXTRA` optionally names a
 /// file of more crypto vectors (the RSA spike vector, `CT_PROBE_EXTRA_STEPS` its core step count).
 /// Each runs on `mir_eval`, and its steps must equal the deleted core interpreter's for the same

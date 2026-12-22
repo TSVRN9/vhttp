@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_largest, c_ack, c_dgfix, c_dgram, c_dsome, c_one_rtt_retire, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, recv_counted, removes_before_adds, responses_from, rx_ev_pos, rx_evs_in_order, rx_frame, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
+use crate::conn::{acked_largest, acks_left, c_ack, c_dgfix, c_dgram, c_dsome, c_one_rtt_retire, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_if, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -128,6 +128,36 @@ impl SpecConn {
     /// How many bytes path `q` may be sent.
     pub closed spec fn v_budget_at(&self, q: PathId) -> u64 {
         self.paths.paths.budget_spec(q)
+    }
+
+    /// The burst gate's wake-up (RFC 9002 §7.7): while the burst limit leaves an Open connection no room for a packet, a
+    /// record is in flight in a live space and `r` is armed no later than its deadline, where `on_timeout` opens a new
+    /// allowance. Two exceptions, each with its own event: the client's next bytes (§8.1 blocks every send), or a probe
+    /// owed, which the limit does not gate and the next `poll_transmit` sends.
+    pub open spec fn v_burst_armed(&self, r: Option<u64>) -> bool {
+        self.v_phase_spec() is Open && self.v_burst_live() && (self.rs matches Some(v) && crate::api::recovery::burst_spent(v))
+            ==> exists|k: PacketKind| #[trigger] self.v_live(k) && crate::api::recovery::rec_flight(self.rs->0, k)
+                && ((r is Some && r->0 <= self.v_rec_deadline(k)) || self.v_probe_owed_spec(k) || self.v_amp_blocked_spec())
+    }
+
+    /// The burst gate is live on an Open connection (RFC 9002 §7.7, `burst_ok`): while the limit leaves no room for a
+    /// packet, a record is in flight, so an ACK or a timer that opens a new allowance is still to come. A connection that
+    /// is not Open sends nothing the limit gates.
+    pub open spec fn v_burst_live(&self) -> bool {
+        self.v_phase_spec() is Open ==> crate::api::recovery::burst_ok_opt(self.rs)
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
+    //# Senders MUST either use pacing or limit such bursts.
+    /// The burst allowance after `on_timeout(now, ..)` left the connection Open, exactly: a new one iff a timer of `o` (any
+    /// but the ACKs', which `poll_transmit` serves) was due at the call's time, else as it was.
+    pub open spec fn v_burst_timed(&self, o: SpecConn, now: u64) -> bool {
+        let t = if now > o.v_now_spec() { now } else { o.v_now_spec() };
+        self.v_phase_spec() is Open ==> (self.rs matches Some(w) ==> w.burst_sent == if o.v_timers_later(t) {
+            o.rs->0.burst_sent
+        } else {
+            0
+        })
     }
 
     /// §8.2.1 at the send: every PATH_CHALLENGE in `d` carries the data `self` owed on `d`'s path,
@@ -545,6 +575,11 @@ impl SpecConn {
 
     pub closed spec fn v_phase_spec(&self) -> Phase {
         self.lc.lc.phase_spec()
+    }
+
+    /// The datagrams `poll_transmit` may still return before anything else happens to the connection.
+    pub closed spec fn v_poll_left(&self) -> nat {
+        rec_left(self.rs->0) + acks_left(self.spaces.recv_i, self.spaces.recv_h, self.spaces.recv_1) + one_if(self.lc.lc.close_left())
     }
 
     /// The frames the latest `poll_transmit` took from `Streams::poll_frames`: each counts as sent,

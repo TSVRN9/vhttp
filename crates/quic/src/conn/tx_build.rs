@@ -4,7 +4,7 @@ use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::api::recovery::{send_room_spec, sp, MAX_RECORDS};
 #[cfg(verus_keep_ghost)]
-use super::tx_record::{elic, rec_pushed};
+use super::tx_record::{elic, lemma_n_elic_same, rec_pushed};
 #[cfg(verus_keep_ghost)]
 use super::sizes::built_sizes;
 #[cfg(verus_keep_ghost)]
@@ -48,6 +48,7 @@ impl Connection {
             out_datagram_len(final(d)@) == MIN_INITIAL_DATAGRAM,
             polled_placed(self.polled@, final(d)@),
             has_eliciting_initial(final(d)@.packets) == has_eliciting_initial(old(d)@.packets),
+            n_elic(final(d)@.packets) == n_elic(old(d)@.packets),
     {
         let ghost s = d@.packets;
         let ghost placed = self.polled@;
@@ -67,6 +68,10 @@ impl Connection {
             }
             self.lemma_built_padded(o, s, s2, 0, x as nat);
             self.lemma_unrec_padded(s, s2, x as nat);
+            assert forall|j: int| 0 <= j < s.len() implies #[trigger] elic(s[j]) == elic(s2[j]) by {
+                assert(s2[j].frames == s[j].frames);
+            }
+            lemma_n_elic_same(s, s2);
             assert forall|m: int| 0 <= m < placed.len() implies frame_in_datagram(d@, #[trigger] placed[m]) by {
                 let (a, b) = choose|a: int, b: int|
                     0 <= a < s.len() && 0 <= b < s[a].frames.len() && #[trigger] s[a].frames[b] == placed[m];
@@ -564,6 +569,7 @@ impl Connection {
             c.out_log@ == self.out_log@,
             c.pend == self.pend,
             c.paths == self.paths,
+            c.complete,
             c.rs.view() == self.rs.view(),
             self.paths.has(d.path),
             forall|j: int| 0 <= j < w.frames.len() ==> #[trigger] w.frames[j] is PathResponse || w.frames[j] is PathChallenge,
@@ -647,6 +653,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
+            old(self).live(PacketKind::OneRtt),
             old(self).paths.has(d@.path),
             d@.packets.len() == 1,
             ({
@@ -674,6 +681,7 @@ impl Connection {
             final(self).polled == old(self).polled,
             final(self).out_log() == old(self).out_log().push(d@),
             Connection::path_counted(*old(self), *final(self), d@),
+            final(self).poll_left() < old(self).poll_left(),
             final(self).paths_charged(*old(self), d@.path),
             final(self).sent(PacketKind::OneRtt).next_pn_spec() == d@.packets[0].pn + 1,
             final(self).sent(PacketKind::OneRtt).largest_acked_spec() == old(self).sent(PacketKind::OneRtt).largest_acked_spec(),
@@ -709,6 +717,9 @@ impl Connection {
             self.lemma_only_logged(c1);
             assert(self.tx_timers(c1, now));
             self.lemma_tx_trans(c1, s0, now);
+            Connection::lemma_left_kept(s0, c);
+            Connection::lemma_left_kept(c, c1);
+            Connection::lemma_left_kept(c1, *self);
             Connection::lemma_tx_frame_trans(s0, c1, *self);
         }
     }
@@ -729,6 +740,7 @@ impl Connection {
             o.wf(),
             old(self).wf(),
             old(self).settled(),
+            old(self).live(PacketKind::OneRtt),
             old(self).polled@.len() == 0,
             old(self).tx_kept(o),
             old(self).paths.has(q),
@@ -760,6 +772,7 @@ impl Connection {
             final(self).path_rules(o, d@),
             only_path_frames(d@),
             Connection::path_counted(*old(self), *final(self), d@),
+            final(self).poll_left() < old(self).poll_left(),
             final(self).tx_timers(*old(self), now),
             // §8.2.3: only a sent challenge's real size can validate the MTU.
             o.paths.path(q).owed ==> final(self).paths.path(q).challenge is Some
@@ -827,9 +840,15 @@ impl Connection {
                 assert(s0.paths.has(q) && self.paths.has(q));
             }
         }
+        proof {
+            assert(self.complete == s0.complete) by {
+                reveal(Connection::tx_frame);
+            }
+        }
         self.send_path_packet(&d, now, Tracked(bud));
         proof {
             Connection::lemma_tx_frame_trans(s0, s1, *self);
+            assert(s1.poll_left() == s0.poll_left());
             self.lemma_tx_trans(s1, s0, now);
             self.lemma_path_sent(o, s0, s1, d@, w);
         }
@@ -876,6 +895,7 @@ impl Connection {
                 &&& final(self).path_rules(o, d@)
                 &&& only_path_frames(d@)
                 &&& Connection::path_counted(*old(self), *final(self), d@)
+                &&& final(self).poll_left() < old(self).poll_left()
                 &&& o.paths.path(d@.path).owed ==> final(self).paths.path(d@.path).challenge is Some
                     && final(self).paths.path(d@.path).challenge.unwrap().2 == (out_datagram_len(d@) == 1200)
             },
@@ -1084,6 +1104,9 @@ impl Connection {
             final(self).unrec(final(d)@.packets),
             kinds_to(final(d)@.packets, crate::api::recovery::sp(k) + 1),
             *final(n) == n_elic(final(d)@.packets),
+            // A packet that elicits nothing is an owed ACK.
+            *final(n) >= *old(n),
+            final(d)@.packets.len() > old(d)@.packets.len() && *final(n) == *old(n) ==> final(self).acks_due() < old(self).acks_due(),
             final(d)@.packets.len() <= old(d)@.packets.len() + 1,
             final(self).rs_view() == old(self).rs_view(),
             final(self).paths == old(self).paths,
@@ -1267,6 +1290,7 @@ impl Connection {
         requires
             c.wf(),
             c.live(k),
+            self.live_i == c.live_i && self.live_h == c.live_h && self.complete == c.complete,
             c.built_ok(o, d.packets),
             c.unrec(d.packets),
             n == n_elic(d.packets),
@@ -1396,6 +1420,9 @@ impl Connection {
             final(self).unrec(final(d)@.packets),
             kinds_to(final(d)@.packets, crate::api::recovery::sp(k) + 1),
             *final(n) == n_elic(final(d)@.packets),
+            // A packet that elicits nothing is an owed ACK.
+            *final(n) >= *old(n),
+            final(d)@.packets.len() > old(d)@.packets.len() && *final(n) == *old(n) ==> final(self).acks_due() < old(self).acks_due(),
             final(d)@.packets.len() <= old(d)@.packets.len() + 1,
             final(self).rs_view() == old(self).rs_view(),
             final(self).paths == old(self).paths,
@@ -1441,6 +1468,7 @@ impl Connection {
         hide(n_elic);
         hide(out_packet_sized);
         hide(packets_len);
+        proof { Connection::lemma_tx_frame_refl(*old(self)); }
         let ghost s = d@.packets;
         proof {
             if k is Initial && can_pad {
@@ -1455,6 +1483,9 @@ impl Connection {
             Some(x) => x,
             None => {
                 proof {
+                    assert(self.live_i == old(self).live_i && self.live_h == old(self).live_h && self.complete == old(self).complete) by {
+                        reveal(Connection::tx_frame);
+                    }
                     self.lemma_none_added(*old(self), o, d@, k, budget, left, room, can_pad, *n, now);
                 }
                 return;
@@ -1503,6 +1534,8 @@ impl Connection {
             // COORD-CT121: built, padded and recorded later (`record_built_b`).
             final(self).unrec(final(d)@.packets),
             final(d)@.packets.len() <= 3,
+            *final(n) == n_elic(final(d)@.packets),
+            final(self).phase_spec() is Open && final(d)@.packets.len() > 0 && *final(n) == 0 ==> final(self).acks_due() < old(self).acks_due(),
             final(self).rs_view() == old(self).rs_view(),
             final(self).paths == old(self).paths,
             final(self).out_log() == old(self).out_log(),
@@ -1528,7 +1561,13 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_cols(),
             Connection::streams_tx(*old(self), *final(self)),
     {
-        proof { reveal(Connection::tx_frame); }
+        // The steps' relations are composed unopened (rlimit).
+        hide(Connection::streams_tx);
+        hide(Connection::built_ok);
+        hide(polled_placed);
+        hide(n_elic);
+        hide(out_packet_sized);
+        hide(packets_len);
         let ghost s00 = *self;
         proof {
             self.lemma_tx_same(s00, now);
@@ -1536,7 +1575,8 @@ impl Connection {
             lemma_init_first_empty();
             assert(d@.packets =~= Seq::<SpecOutPacket>::empty());
             self.lemma_unrec_empty();
-            assert(out_datagram_len(d@) == 0);
+            assert(out_datagram_len(d@) == 0) by { reveal(packets_len); }
+            assert(n_elic(d@.packets) == 0) by { reveal(n_elic); }
             assert(self.live(PacketKind::Initial) ==> self.sent(PacketKind::Initial).next_pn_spec() < PN_MAX);
             assert(self.live(PacketKind::Handshake) ==> self.sent(PacketKind::Handshake).next_pn_spec() < PN_MAX);
             assert(self.live(PacketKind::OneRtt) ==> self.sent(PacketKind::OneRtt).next_pn_spec() < PN_MAX);
@@ -1549,9 +1589,18 @@ impl Connection {
             return;
         }
         let ghost s01 = *self;
+        proof {
+            Connection::lemma_left_kept(s00, s01);
+            Connection::lemma_tx_frame_live(s00, s01);
+        }
         let ghost l0 = d@.packets.len();
         self.add_space_packet_b(PacketKind::Handshake, budget, can_pad, now, d, pad, n, Ghost(o), Tracked(bud));
-        proof { Connection::lemma_stx_trans(s00, s01, *self); }
+        proof {
+            Connection::lemma_stx_trans(s00, s01, *self);
+            Connection::lemma_tx_frame_trans(s00, s01, *self);
+            Connection::lemma_left_kept(s01, *self);
+            Connection::lemma_tx_frame_live(s01, *self);
+        }
         if !matches!(self.lc.phase(), Phase::Open) {
             proof {
                 self.lemma_tx_trans(s01, s00, now);
@@ -1564,7 +1613,12 @@ impl Connection {
         let ghost s02 = *self;
         let ghost l1 = d@.packets.len();
         self.add_space_packet_b(PacketKind::OneRtt, budget, can_pad, now, d, pad, n, Ghost(o), Tracked(bud));
-        proof { Connection::lemma_stx_trans(s00, s02, *self); }
+        proof {
+            Connection::lemma_stx_trans(s00, s02, *self);
+            Connection::lemma_tx_frame_trans(s00, s02, *self);
+            Connection::lemma_left_kept(s02, *self);
+            Connection::lemma_tx_frame_live(s02, *self);
+        }
         if !matches!(self.lc.phase(), Phase::Open) {
             proof {
                 self.lemma_tx_trans(s02, s00, now);
@@ -1628,6 +1682,7 @@ impl Connection {
                 &&& final(self).path_rules(o, d@)
                 // COORD-CT121: no packet in flight unrecorded, and the padding counted (RFC 9002 §2, §7, §7.7).
                 &&& Connection::flight_counted(*old(self), *final(self), d@.packets)
+                &&& final(self).poll_left() < old(self).poll_left()
             },
             final(self).tx_timers(*old(self), now),
             r is None ==> final(self).acks_later(now),
@@ -1748,6 +1803,9 @@ impl Connection {
             Connection::lemma_stx_trans(*old(self), c, *self);
             self.lemma_only_logged(c);
             self.lemma_built_sent(c, o, d@);
+            Connection::lemma_left_kept(s00, b0);
+            Connection::lemma_left_kept(b0, c);
+            Connection::lemma_left_kept(c, *self);
             assert(self.tx_timers(c, now));
             self.lemma_tx_trans(c, s00, now);
         }
@@ -1789,9 +1847,11 @@ impl Connection {
             final(self).phase_spec() is Open ==> n0 <= final(self).now_spec(),
             r is None ==> final(self).acks_later(n0),
             // QC6CUT5-R1.
+            Connection::burst_kept(o, *final(self)),
             r is None && !o.room_short() ==> final(self).probes_out(),
             // ruling POLLC-R1: every owed stream frame that fits went out.
             r is None ==> final(self).streams_out(),
+            r is Some ==> final(self).poll_left() < old(self).poll_left(),
             r matches Some(d) ==> forall|i: int|
                 0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX,
             final(self).crypto_kept(o),
@@ -1813,6 +1873,7 @@ impl Connection {
                 Connection::lemma_stx_cut(s0, *self);
                 self.lemma_tx_trans(s0, o, now);
                 self.lemma_tx_crypto(o, now);
+                self.lemma_tx_burst(o, now);
                 if n0 < u64::MAX && o.timers_later(n0) {
                     self.lemma_tx_later(o, now, n0);
                 }
@@ -1826,6 +1887,7 @@ impl Connection {
                 self.lemma_tx_phase(s0, now);
                 self.lemma_tx_trans(s0, o, now);
                 self.lemma_tx_crypto(o, now);
+                self.lemma_tx_burst(o, now);
             }
             return None;
         }
@@ -1842,10 +1904,12 @@ impl Connection {
         let r = self.data_datagram_b(now, Ghost(o), Tracked(bud));
         proof {
             Connection::lemma_tx_frame_trans(s0, s1, *self);
+            Connection::lemma_left_kept(s0, s1);
             Connection::lemma_stx_cut(s0, s1);
             Connection::lemma_stx_trans(s0, s1, *self);
             self.lemma_tx_trans(s1, o, now);
             self.lemma_tx_crypto(o, now);
+            self.lemma_tx_burst(o, now);
             if n0 < u64::MAX && o.timers_later(n0) {
                 self.lemma_tx_later(o, now, n0);
             }
@@ -1951,9 +2015,12 @@ impl Connection {
             // §13.2.1: nothing more to send, so no ACK that could go is due.
             r is None ==> final(self).acks_later(now),
             // QC6CUT5-R1: every owed probe that fits went out (`free_room_b` kept a record slot).
+            Connection::burst_kept(*old(self), *final(self)),
             r is None && !old(self).room_short() ==> final(self).probes_out(),
             // ruling POLLC-R1: every owed stream frame that fits went out.
             r is None ==> final(self).streams_out(),
+            // Every datagram lowers `poll_left`.
+            r is Some ==> final(self).poll_left() < old(self).poll_left(),
             // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.
             r matches Some(d) ==> forall|i: int|
                 0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX,

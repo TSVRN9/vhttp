@@ -6,6 +6,17 @@ verus! {
 
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
+/// Deadline `d` is at or before `t`.
+fn due(d: Option<u64>, t: u64) -> (r: bool)
+    ensures
+        r == !later(d, t),
+{
+    match d {
+        Some(x) => x <= t,
+        None => false,
+    }
+}
+
 impl Connection {
     /// `on_timeout_body_b`'s frame from its steps': the stamp `o` to `s1`, `timeout_phase` to `s2`, `fail_paths` (or
     /// nothing) to `s5`, `timeout_open_b` (or nothing) to `c`.
@@ -47,7 +58,7 @@ impl Connection {
 
     /// Sending on the active path, the one a probe goes on, is blocked by §8.1 (RFC 9002 §6.2.2.1: no PTO then;
     /// `api_spec::p6::amp_blocked_active`).
-    pub(super) open(super) spec fn amp_blocked_spec(&self) -> bool {
+    pub open(super) spec fn amp_blocked_spec(&self) -> bool {
         !(self.paths.state_spec(self.paths.active_spec()) is Validated) && self.paths.budget_spec(self.paths.active_spec()) == 0
     }
 
@@ -238,6 +249,41 @@ impl Connection {
         forall|k: PacketKind| #[trigger] self.rec_due(k) ==> r is Some && r->0 <= self.rec_deadline(k)
     }
 
+    /// The burst gate's wake-up (RFC 9002 §7.7): while the burst limit leaves an Open connection no room for a packet, a
+    /// record is in flight in a live space and `r` is armed no later than its deadline, where `on_timeout` opens a new
+    /// allowance. Two exceptions, each with its own event: the client's next bytes (§8.1 blocks every send), or a probe
+    /// owed, which the limit does not gate and the next `poll_transmit` sends.
+    pub open spec fn burst_armed(&self, r: Option<u64>) -> bool {
+        self.phase_spec() is Open && self.burst_live() && (self.rs_view() matches Some(v) && crate::api::recovery::burst_spent(v))
+            ==> exists|k: PacketKind| #[trigger] self.live(k) && crate::api::recovery::rec_flight(self.rs_view()->0, k)
+                && ((r is Some && r->0 <= self.rec_deadline(k)) || self.probe_owed_spec(k) || self.amp_blocked_spec())
+    }
+
+    /// `rec_armed` gives `burst_armed`: records are in flight in live spaces only (`wf_pn`).
+    proof fn lemma_burst_armed(&self, r: Option<u64>)
+        requires
+            self.wf(),
+            self.rec_armed(r),
+        ensures
+            self.burst_armed(r),
+    {
+        reveal(parts::wf_pn);
+        reveal(crate::api::recovery::burst_ok);
+        let v = self.rs.view();
+        if self.phase_spec() is Open && self.burst_live() && crate::api::recovery::burst_spent(v) {
+            let k = choose|k: PacketKind| #[trigger] crate::api::recovery::rec_flight(v, k);
+            self.rs.lemma_flight_store(k);
+            assert(self.live(k)) by {
+                match k {
+                    PacketKind::Initial => {},
+                    PacketKind::Handshake => {},
+                    PacketKind::OneRtt => {},
+                }
+            }
+            assert(self.rec_due(k) || self.probe_owed_spec(k) || self.amp_blocked_spec());
+        }
+    }
+
     /// `r` is no later than every deadline `on_timeout` and `poll_transmit` act on, so a shell that
     /// sleeps until `r` misses none. A Closed connection has none: `lc.deadline` is stale there.
     pub open(super) spec fn timers_cover(&self, r: Option<u64>) -> bool {
@@ -329,6 +375,8 @@ impl Connection {
             &&& self.rs_tx_later(o, t)
             // QC6CUT6-R6: a send moves no RTT estimate or backoff, so not the PTO.
             &&& self.pto_spec() == o.pto_spec()
+            // RFC 9002 §7.7: a send that spends the burst allowance leaves a record in flight.
+            &&& Connection::burst_kept(o, *self)
             &&& forall|q: PathId|
                 #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> o.paths.has(q) && (self.paths.path(q).challenge
                     == o.paths.path(q).challenge && timed(o.paths.path(q)) || t <= self.paths.path(q).challenge.unwrap().1)
@@ -414,6 +462,8 @@ impl Connection {
         assert(v1.rtt == v0.rtt && v1.pto_count == v0.pto_count);
         lemma_pto_max_same(v0, v1, slots(o.paths.ids()), o.peer_mad_spec());
         o.rs.lemma_wf();
+        assert(crate::rec_link::store_link(v0, k, crate::sent_store::recs_view(o.rs.store(k).ents())));
+        crate::api::recovery::lemma_burst_sent(v0, v1, k, pn, t, q, size, true, probe);
         assert(lt_ok(o.rs));
         assert forall|j: PacketKind|
             #[trigger] self.rs_term(j) == o.rs_term(j) || self.rs_term(j) is None || now < self.rs_term(j)->0
@@ -465,6 +515,15 @@ impl Connection {
             self.tx_fixed(o),
         ensures
             self.tx_timers(o, t),
+    {
+        reveal(Connection::tx_timers);
+    }
+
+    pub(super) proof fn lemma_tx_burst(&self, o: Connection, t: u64)
+        requires
+            self.tx_timers(o, t),
+        ensures
+            Connection::burst_kept(o, *self),
     {
         reveal(Connection::tx_timers);
     }
@@ -521,6 +580,19 @@ impl Connection {
             },
             Phase::Closed => true,
         }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
+    //# Senders MUST either use pacing or limit such bursts.
+    /// The burst allowance after `on_timeout(now, ..)` left the connection Open, exactly: a new one iff a timer of `o` (any
+    /// but the ACKs', which `poll_transmit` serves) was due at the call's time, else as it was.
+    pub open spec fn burst_timed(&self, o: Connection, now: u64) -> bool {
+        let t = if now > o.now_spec() { now } else { o.now_spec() };
+        self.phase_spec() is Open ==> (self.rs_view() matches Some(w) ==> w.burst_sent == if o.timers_later(t) {
+            o.rs_view()->0.burst_sent
+        } else {
+            0
+        })
     }
 
     /// The clock `now()` reads.
@@ -906,6 +978,44 @@ impl Connection {
         m7
     }
 
+    /// A timer `on_timeout(t, ..)` acts on is due (every one but the ACKs', which `poll_transmit` serves). O(1): the
+    /// deadlines `open_timeout` reads.
+    #[verifier::spinoff_prover]
+    fn timers_due(&self, t: u64) -> (r: bool)
+        requires
+            self.wf(),
+            self.lc.phase_spec() is Open,
+        ensures
+            r == !self.timers_later(t),
+    {
+        proof { reveal(parts::wf_parts); }
+        let idle = due(self.idle_deadline(), t);
+        let hs = !self.complete && self.hs_dl <= t;
+        let i = due(self.rs_deadline_of(PacketKind::Initial), t);
+        let h = due(self.rs_deadline_of(PacketKind::Handshake), t);
+        let o = due(self.rs_deadline_of(PacketKind::OneRtt), t);
+        let pd = self.paths.deadline(self.pto());
+        proof {
+            if !i && !h && !o {
+                assert forall|k: PacketKind| later(#[trigger] self.rs_term(k), t) by {
+                    match k {
+                        PacketKind::Initial => {},
+                        PacketKind::Handshake => {},
+                        PacketKind::OneRtt => {},
+                    }
+                }
+            } else {
+                assert(!later(self.rs_term(PacketKind::Initial), t) || !later(self.rs_term(PacketKind::Handshake), t)
+                    || !later(self.rs_term(PacketKind::OneRtt), t));
+            }
+            if let Some(d) = pd {
+                let q = choose|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) && d == expiry(self.paths.path(q), self.pto_spec());
+                assert(self.paths.has(q) && timed(self.paths.path(q)));
+            }
+        }
+        idle || hs || i || h || o || due(pd, t)
+    }
+
     /// When to call `on_timeout` next. None once Closed, or if no timer runs.
     #[verifier::spinoff_prover]
     pub fn next_timeout(&self) -> (r: Option<u64>)
@@ -915,12 +1025,15 @@ impl Connection {
             self.timers_cover(r),
             forall|now: u64| #[trigger] self.timers_later(now) && self.acks_later(now) ==> later(r, now),
             self.rec_armed(r),
+            self.burst_armed(r),
     {
-        match self.lc.phase() {
+        let r = match self.lc.phase() {
             Phase::Closed => None,
             Phase::Closing | Phase::Draining => self.close_timeout(),
             Phase::Open => self.open_timeout(),
-        }
+        };
+        proof { self.lemma_burst_armed(r); }
+        r
     }
 
     /// The earliest deadline of a Closing or Draining connection: its own, or a validation's, which
@@ -1331,9 +1444,9 @@ impl Connection {
 
 }
 
-/// `on_timeout_b`'s bound: the timer's work on `rs`, a constant (rule 7).
+/// `on_timeout_b`'s bound: the new burst allowance and the timer's work on `rs`, a constant (rule 7).
 pub open spec fn c_timeout() -> nat {
-    c_rs_timeout()
+    crate::api::cost::x_rec(0) + c_rs_timeout()
 }
 
 /// QC6-CUT4: the timer's work on `rs` (RFC 9002 A.9): the path's loss delay, every space's loss pass and loss time, one
@@ -1434,6 +1547,7 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
         // QC6CUT6-R6: the PTO's inputs (RFC 9002 §6.2.1) are not the loss pass's.
         final(r).view().rtt == old(r).view().rtt,
         final(r).view().pto_count == old(r).view().pto_count,
+        final(r).view().burst_sent == old(r).view().burst_sent,
         old(bud).n() - final(bud).n() <= c_rs_loss(),
 {
     let ghost r00 = *r;
@@ -1565,6 +1679,7 @@ fn rs_timeout_r(
         // QC6CUT6-R6: a PTO only backs off (§6.2.1); the RTT estimates stay.
         final(r).view().rtt == old(r).view().rtt,
         old(r).view().pto_count <= final(r).view().pto_count,
+        final(r).view().burst_sent == old(r).view().burst_sent,
         old(bud).n() - final(bud).n() <= c_rs_timeout(),
 {
     proof {
@@ -1695,21 +1810,26 @@ impl Connection {
 
     /// RFC 9002 A.9 on `rs` at `t`: every space's loss pass, then one PTO for every space whose timer has still expired
     /// (`on_pto_fired_b` on the first, `others` for the rest: one backoff step, §6.2.1), whose probes are then owed. After
-    /// it every timer on `rs` is later than `t`.
+    /// it every timer on `rs` is later than `t`. A timer was due, so a new burst allowance opens first (RFC 9002 §7.7):
+    /// a loss pass may take the last record out of flight.
     #[verifier::spinoff_prover]
     pub(super) fn rs_timeout_b(&mut self, t: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).lc.phase_spec() is Open,
-            old(bud).n() >= c_rs_timeout(),
+            old(bud).n() >= c_timeout(),
         ensures
             final(self).wf(),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).pto_grown(*old(self)),
             forall|k: PacketKind| later(#[trigger] final(self).rs_term(k), t),
-            old(bud).n() - final(bud).n() <= c_rs_timeout(),
+            final(self).rs.view().burst_sent == 0,
+            old(bud).n() - final(bud).n() <= c_timeout(),
     {
+        proof { crate::api::cost::lemma_rec_cost_values(); }
+        let ghost cb = *self;
+        self.burst_reset_b(Tracked(bud));
         let ghost c0 = *self;
         proof {
             reveal(parts::wf_pn);
@@ -1737,7 +1857,9 @@ impl Connection {
         rs_timeout_r(&mut self.rs, t, li, lh, lo, blocked, slot_of(a), mad, Tracked(bud));
         proof {
             super::sizes::lemma_sizes_ok_sub(c0.out_log@, c0.rs, self.rs);
+            super::sizes::lemma_rs_sub_empty(c0.rs, self.rs);
             Connection::lemma_rs_conn(c0, *self);
+            crate::api::recovery::lemma_burst_open(self.rs.view());
             assert forall|k: PacketKind| later(#[trigger] self.rs_term(k), t) by {
                 self.lemma_rs_term_is(k);
                 match k {
@@ -1804,6 +1926,7 @@ impl Connection {
             final(self).now == old(self).now,
             old(bud).n() - final(bud).n() <= c_timeout(),
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs.view().burst_sent == 0,
     {
         self.rs_timeout_b(t, Tracked(bud));
     }
@@ -1835,6 +1958,7 @@ impl Connection {
             final(self).timers_later(t),
             old(bud).n() - final(bud).n() <= c_timeout(),
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs.view().burst_sent == 0,
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
@@ -1883,44 +2007,192 @@ impl Connection {
     {
     }
 
-    /// Step 0 of `on_timeout_body_b`: the clock set, never back.
-    fn timeout_stamp(&mut self, now: u64)
+    /// `burst_timed` of a timeout with a timer due: the allowance is new wherever the connection stays open.
+    proof fn lemma_fired_burst(o: Connection, c: Connection, now: u64)
+        requires
+            o.lc.phase_spec() is Open ==> !o.timers_later(if now > o.now_spec() { now } else { o.now_spec() }),
+            c.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open && c.rs.view().burst_sent == 0,
+        ensures
+            c.burst_timed(o, now),
+    {
+    }
+
+    /// `timeout_fired_b` but for an open connection's steps 3 and 6: the clock, the deadlines and the paths, which is the
+    /// whole timeout of a connection that is not Open after them. Returns the state after the deadlines (`s2`). Split for the
+    /// rlimit.
+    #[verifier::spinoff_prover]
+    fn timeout_ends(&mut self, now: u64) -> (r: (u64, Ghost<Connection>))
         requires
             old(self).wf(),
+            old(self).settled(),
         ensures
+            Connection::moved_timeout(*old(self), *final(self)),
+            Connection::streams_opened(*old(self), *final(self)),
+            final(self).streams == old(self).streams || final(self).streams is None,
             final(self).wf(),
-            Connection::moved_stamp(*old(self), *final(self)),
-            *final(self) == (Connection { now: final(self).now, ..*old(self) }),
-            final(self).now == if now > old(self).now { now } else { old(self).now },
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).timed_out(*old(self), now),
+            now <= final(self).now,
+            final(self).lc.phase_spec() is Open ==> old(self).lc.phase_spec() is Open,
+            !(final(self).lc.phase_spec() is Open) ==> final(self).timers_later(now),
+            final(self).crypto_same(*old(self)),
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).paths.ids() == old(self).paths.ids(),
+            Connection::n9_kept(*old(self), *final(self)),
+            // What `timeout_open_b` requires.
+            r.0 == r.1@.pto_spec(),
+            Connection::moved_paths(r.1@, *final(self)) || *final(self) == r.1@,
+            final(self).frames_kept(r.1@),
+            final(self).clocks_kept(r.1@),
+            r.1@.lc.phase_spec() is Open ==> later(r.1@.idle_term(), final(self).now) && later(r.1@.hs_term(), final(self).now),
+            final(self).lc == r.1@.lc || final(self).lc.phase_spec() is Closed,
+            final(self).lc.phase_spec() is Open ==> forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==>
+                final(self).now < expiry(final(self).paths.path(q), r.0),
     {
+        hide(Connection::timed_out);
+        hide(Connection::reverted);
+        hide(Connection::deadline_passed);
+        let ghost o = *self;
         if now > self.now {
             self.now = now;
         }
-        proof { reveal(Connection::moved_stamp); }
+        let ghost s1 = *self;
+        proof { assert(Connection::moved_stamp(o, s1)) by { reveal(Connection::moved_stamp); } }
+        let t = self.now;
+        let pto0 = self.pto();
+        self.timeout_phase(t);
+        let ghost s2 = *self;
+        // Steps 4 and 5, as `on_timeout_body`.
+        if !matches!(self.lc.phase(), Phase::Closed) {
+            self.fail_paths(t, pto0);
+        }
+        proof {
+            assert(self.timed_out(o, now)) by { Connection::lemma_timed_out(o, s1, s2, *self, *self, now); }
+            assert(Connection::moved_open(*self, *self)) by { reveal(Connection::moved_open); }
+            Connection::lemma_timeout_frame(o, s1, s2, *self, *self);
+            if !(self.lc.phase_spec() is Open) {
+                assert(self.pto_spec() == pto0);
+                self.lemma_timers_weaken(t, now);
+            }
+        }
+        (pto0, Ghost(s2))
     }
 
-    /// `pto_spec` reads the recovery, the path IDs and the peer's parameters alone.
-    proof fn lemma_pto_same(a: Connection, b: Connection)
+    /// An open connection's steps 3 and 6 keep what `timeout_ends` left (`timeout_fired_b`).
+    proof fn lemma_opened_after(o: Connection, s5: Connection, c: Connection, now: u64)
         requires
-            b.rs == a.rs,
-            b.paths.ids() == a.paths.ids(),
-            b.peer_tp == a.peer_tp,
+            Connection::moved_timeout(o, s5),
+            Connection::moved_open(s5, c),
+            Connection::streams_opened(o, s5),
+            s5.timed_out(o, now),
         ensures
-            b.pto_spec() == a.pto_spec(),
+            Connection::moved_timeout(o, c),
+            Connection::streams_opened(o, c),
+            c.streams == s5.streams,
+            c.timed_out(o, now),
     {
+        reveal(Connection::moved_timeout);
+        reveal(Connection::moved_open);
     }
 
-    /// `timers_later` of a connection that is not Open: its deadline and its paths' (split from `on_timeout_body_b` for
-    /// the rlimit).
-    proof fn lemma_timeout_quiet(&self, t: u64)
+    /// `on_timeout_body_b` when a timer is due: every step of the timeout.
+    #[verifier::spinoff_prover]
+    fn timeout_fired_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
-            !(self.lc.phase_spec() is Open),
-            self.lc.phase_spec() is Closed || later(self.lc.deadline_spec(), t),
-            self.lc.phase_spec() is Closed || forall|q: PathId|
-                #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> t < expiry(self.paths.path(q), self.pto_spec()),
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= c_timeout(),
+            // A timer is due (or the connection is ending).
+            old(self).lc.phase_spec() is Open ==> !old(self).timers_later(if now > old(self).now_spec() { now } else { old(self).now_spec() }),
         ensures
-            self.timers_later(t),
+            // The frame (G2).
+            Connection::moved_timeout(*old(self), *final(self)),
+            Connection::streams_opened(*old(self), *final(self)),
+            final(self).streams == old(self).streams || final(self).streams is None,
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).timed_out(*old(self), now),
+            final(self).timers_later(now),
+            now <= final(self).now_spec(),
+            final(self).crypto_kept(*old(self)),
+            drained_kept(*final(self), *old(self)),
+            final(self).burst_timed(*old(self), now),
+            // A constant (QC6-CUT5).
+            old(bud).n() - final(bud).n() <= c_timeout(),
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).paths.ids() == old(self).paths.ids(),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
+        hide(Connection::timed_out);
+        hide(Connection::burst_timed);
+        let ghost o = *self;
+        let (pto0, Ghost(s2)) = self.timeout_ends(now);
+        let ghost s5 = *self;
+        // Steps 3 and 6.
+        if matches!(self.lc.phase(), Phase::Open) {
+            let t = self.now;
+            self.timeout_open_b(t, rand, pto0, Ghost(s2), Tracked(bud));
+            proof {
+                Connection::lemma_rs_kept_trans(o, s5, *self);
+                Connection::lemma_opened_after(o, s5, *self, now);
+                self.lemma_timers_weaken(t, now);
+            }
+        }
+        proof {
+            Connection::lemma_fired_burst(o, *self, now);
+        }
+    }
+
+    /// `on_timeout_body_b` when nothing is due on an open connection: the clock and fresh CIDs, and no new allowance.
+    #[verifier::spinoff_prover]
+    fn timeout_quiet(&mut self, now: u64, rand: &[u8; RAND_LEN])
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(self).lc.phase_spec() is Open,
+            old(self).timers_later(if now > old(self).now_spec() { now } else { old(self).now_spec() }),
+        ensures
+            // The frame (G2).
+            Connection::moved_timeout(*old(self), *final(self)),
+            Connection::streams_opened(*old(self), *final(self)),
+            final(self).streams == old(self).streams || final(self).streams is None,
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).timed_out(*old(self), now),
+            final(self).timers_later(now),
+            now <= final(self).now_spec(),
+            final(self).crypto_kept(*old(self)),
+            drained_kept(*final(self), *old(self)),
+            final(self).burst_timed(*old(self), now),
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).paths.ids() == old(self).paths.ids(),
+            // N9: the CIDs issued are `rand`'s.
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+    {
+        let ghost o = *self;
+        if now > self.now {
+            self.now = now;
+        }
+        let ghost s1 = *self;
+        self.issue_cids(rand);
+        proof {
+            reveal(Connection::moved_cids);
+            reveal(Connection::moved_timeout);
+            Connection::lemma_rs_kept_trans(o, s1, *self);
+            assert(self.pto_spec() == o.pto_spec());
+            assert forall|k: PacketKind| #[trigger] self.rs_term(k) == o.rs_term(k) by {}
+            self.lemma_timers_weaken(self.now, now);
+            let a = o.paths.active_spec();
+            assert(!expired(o.paths.path(a), now, o.pto_spec())) by {
+                reveal(parts::wf_parts);
+                o.paths.lemma_wf();
+                assert(o.paths.has(a));
+            }
+        }
     }
 
     #[verifier::spinoff_prover]
@@ -1942,6 +2214,7 @@ impl Connection {
             now <= final(self).now_spec(),
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),
+            final(self).burst_timed(*old(self), now),
             // A constant (QC6-CUT5).
             old(bud).n() - final(bud).n() <= c_timeout(),
             Connection::rs_kept(*old(self), *final(self)),
@@ -1949,49 +2222,11 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
-        hide(Connection::timed_out);
-        hide(Connection::reverted);
-        hide(Connection::deadline_passed);
-        hide(Connection::wf);
-        hide(Connection::pto_spec);
-        hide(Connection::timers_later);
-        let ghost o = *self;
-        self.timeout_stamp(now);
-        let ghost s1 = *self;
-        let t = self.now;
-        let pto0 = self.pto();
-        self.timeout_phase(t);
-        let ghost s2 = *self;
-        proof {
-            Connection::lemma_pto_same(o, s1);
-            Connection::lemma_pto_same(s1, s2);
-        }
-        // Steps 4 and 5, as `on_timeout_body`.
-        if !matches!(self.lc.phase(), Phase::Closed) {
-            self.fail_paths(t, pto0);
-        }
-        let ghost s5 = *self;
-        // Steps 3 and 6.
-        if matches!(self.lc.phase(), Phase::Open) {
-            self.timeout_open_b(t, rand, pto0, Ghost(s2), Tracked(bud));
-            proof {
-                Connection::lemma_rs_kept_trans(o, s5, *self);
-            }
-        }
-        proof {
-            if !(self.lc.phase_spec() is Open) {
-                if !(self.lc.phase_spec() is Closed) {
-                    assert(s2.lc == self.lc);
-                    Connection::lemma_pto_same(s2, *self);
-                }
-                self.lemma_timeout_quiet(t);
-            }
-            self.lemma_timers_weaken(t, now);
-            if !(s5.lc.phase_spec() is Open) {
-                assert(Connection::moved_open(s5, *self)) by { reveal(Connection::moved_open); }
-            }
-            assert(self.timed_out(o, now)) by { Connection::lemma_timed_out(o, s1, s2, s5, *self, now); }
-            Connection::lemma_timeout_frame(o, s1, s2, s5, *self);
+        let t = if now > self.now { now } else { self.now };
+        if matches!(self.lc.phase(), Phase::Open) && !self.timers_due(t) {
+            self.timeout_quiet(now, rand);
+        } else {
+            self.timeout_fired_b(now, rand, Tracked(bud));
         }
     }
 }

@@ -14,7 +14,7 @@ use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_cry
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_largest, c_ack, c_dgfix, c_dgram, c_dsome, c_one_rtt_retire, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, recv_counted, removes_before_adds, responses_from, rx_ev_pos, rx_evs_in_order, rx_frame, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
+use crate::conn::{acked_largest, acks_left, c_ack, c_dgfix, c_dgram, c_dsome, c_one_rtt_retire, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_if, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -202,6 +202,8 @@ pub open spec fn conn_step_close(
     &&& new.v_events_spec() == old.v_events_spec()
     &&& new.v_keeps_later(old)
     &&& new.v_crypto_same(old)
+    // `poll_left` counts the close while the connection is open: a close between two polls adds no datagram.
+    &&& new.v_poll_left() <= old.v_poll_left()
     // The frame (design §9.10): every field the op never writes.
     &&& frame_close(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
@@ -443,6 +445,8 @@ pub open spec fn conn_step_on_datagram(
     // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
     &&& rx_rec_steps(old.rs, new.rs, path, packets, new.v_now_spec(),
         old.v_peer_mad_spec(), new.v_rx_rec_req(old, path))
+    // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
+    &&& rx_burst_step(old.rs, new.rs, new.v_rx_rec_req(old, path))
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_datagram(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
@@ -637,6 +641,7 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& now <= new.v_now_spec()
     &&& new.v_crypto_kept(old)
     &&& v_drained_kept(new, old)
+    &&& new.v_burst_timed(old, now)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_timeout(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
@@ -839,6 +844,10 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& r is None ==> new.v_probes_out()
     // ruling POLLC-R1 (RFC 9000 §3.1, §3.5, §4, §13.3): nothing more to send, so no owed stream frame fits.
     &&& r is None ==> new.v_streams_out()
+    // Every datagram lowers `poll_left`, so polling until None ends.
+    &&& r is Some ==> new.v_poll_left() < old.v_poll_left()
+    // RFC 9002 §7.7: a send that spends the burst allowance leaves a record in flight.
+    &&& old.v_burst_live() ==> new.v_burst_live()
     // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.
     &&& r matches Some(d) ==> forall|i: int|
         0 <= i < d.packets.len() ==> (#[trigger] d.packets[i]).pn < PN_MAX

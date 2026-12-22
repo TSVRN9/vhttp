@@ -1902,11 +1902,7 @@ fn step_data_b(
             Some(b) => b,
             None => {
                 // the allocation and its zero-fill (ruling R8), paid from `fill_credit`
-                tick(Tracked(bud), 1);
-                if r.len() + more > 0 {
-                    tick(Tracked(bud), (r.len() + more) as u64);
-                }
-                CapVec::new(r.len() + more)
+                CapVec::with_slots_b(r.len() + more, Tracked(bud))
             },
         };
         let Ghost(_wp) = b.push_slice_b(slice_subrange(r, 0, c), Tracked(bud));

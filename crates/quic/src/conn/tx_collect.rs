@@ -324,7 +324,9 @@ impl Connection {
             // ruling POLLC-R1: no frame placed, no room taken.
             final(fs)@.len() == old(fs)@.len() ==> *final(left) == *old(left),
     {
-        proof { reveal(Connection::tx_frame); }
+        // The steps' relations are composed unopened (rlimit).
+        hide(tx_frames);
+        hide(Connection::tx_kept);
         let ghost n0 = fs@.len();
         let ghost s0 = *self;
         let ghost v0 = frames_view(fs@);
@@ -351,6 +353,8 @@ impl Connection {
             assert(self.local_cids == s2.local_cids && self.hs_done == s2.hs_done);
             Connection::lemma_tx_kept_trans(s0, s1, s2);
             Connection::lemma_tx_kept_trans(s0, s2, *self);
+            Connection::lemma_tx_frame_trans(s0, s1, s2);
+            Connection::lemma_tx_frame_trans(s0, s2, *self);
         }
     }
 

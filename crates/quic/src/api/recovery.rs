@@ -396,6 +396,81 @@ pub open spec fn send_room_spec(v: SpecRecovery, q: PathId) -> u64 {
     }
 }
 
+/// Space `k` has a record in flight: counted, and not one of the backlog's unprocessed acknowledged or lost ones.
+pub open spec fn rec_flight(v: SpecRecovery, k: PacketKind) -> bool {
+    v.space_count[sp(k)] > bl_count(v, k)
+}
+
+/// The burst limit leaves no room for a packet of `MAX_DATAGRAM` bytes (`send_room_spec`'s last term).
+pub open spec fn burst_spent(v: SpecRecovery) -> bool {
+    v.burst_sent + MAX_DATAGRAM > BURST
+}
+
+/// The burst gate's liveness: while the limit blocks a packet, a record is in flight, so an ACK or the loss detection
+/// timer is still to come, and each opens a new allowance (docs/design/burst-allowance.md).
+#[verifier::opaque]
+pub open spec fn burst_ok(v: SpecRecovery) -> bool {
+    burst_spent(v) ==> exists|k: PacketKind| #[trigger] rec_flight(v, k)
+}
+
+/// From `old` to `new`, the burst gate's liveness is kept.
+pub open spec fn burst_kept(old: SpecRecovery, new: SpecRecovery) -> bool {
+    burst_ok(old) ==> burst_ok(new)
+}
+
+/// `burst_ok` of the connection view's recovery (`None`: no recovery, no gate).
+pub open spec fn burst_ok_opt(v: Option<SpecRecovery>) -> bool {
+    v matches Some(r) ==> burst_ok(r)
+}
+
+/// An allowance just opened leaves room.
+pub proof fn lemma_burst_open(v: SpecRecovery)
+    requires
+        v.burst_sent == 0,
+    ensures
+        burst_ok(v),
+{
+    reveal(burst_ok);
+}
+
+/// A step that sends nothing and takes no space's last record out of flight keeps the gate live.
+pub proof fn lemma_burst_flight(old: SpecRecovery, new: SpecRecovery)
+    requires
+        new.burst_sent <= old.burst_sent,
+        forall|k: PacketKind| #[trigger] rec_flight(old, k) ==> rec_flight(new, k),
+    ensures
+        burst_kept(old, new),
+{
+    reveal(burst_ok);
+}
+
+/// A packet in flight just sent is a record in flight; an ACK-only one is not counted.
+pub proof fn lemma_burst_sent(
+    old: SpecRecovery,
+    new: SpecRecovery,
+    k: PacketKind,
+    pn: u64,
+    time: u64,
+    q: PathId,
+    size: u64,
+    in_flight: bool,
+    probe: bool,
+)
+    requires
+        old.space_count.len() == 3,
+        bl_count(old, k) <= old.space_count[sp(k)],
+        rec_step_sent(old, new, k, pn, time, q, size, in_flight, probe),
+    ensures
+        burst_kept(old, new),
+{
+    reveal(burst_ok);
+    if in_flight {
+        assert(rec_flight(new, k));
+    } else {
+        lemma_burst_flight(old, new);
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
 //# When this occurs, the congestion window
 //# SHOULD NOT be increased in either slow start or congestion avoidance.
@@ -629,7 +704,8 @@ pub open spec fn rec_step_pto_fired(old: SpecRecovery, new: SpecRecovery, k: Pac
 /// D11: space `k`'s keys discarded: its bytes leave every path's flight at once with no congestion response, its
 /// records' count goes, its loss time, owed probe, ACK-only slot and mark are cleared, the backoff resets
 /// (Appendix B.9), its generation advances (its backlog entries are then freed unprocessed), and its store's `nodes`
-/// join the teardown. R7: `records_total` keeps counting the space's records until `pump_step` frees each (a stale
+/// join the teardown. A new burst allowance opens: the space's records are no longer in flight, so the limit they were
+/// sent under must not outlive them (`burst_ok`). R7: `records_total` keeps counting the space's records until `pump_step` frees each (a stale
 /// backlog record or a teardown node), so the backlog stays within `records_total`.
 pub open spec fn rec_step_discard(old: SpecRecovery, new: SpecRecovery, k: PacketKind, nodes: nat) -> bool {
     let i = sp(k);
@@ -653,6 +729,7 @@ pub open spec fn rec_step_discard(old: SpecRecovery, new: SpecRecovery, k: Packe
         space_count: old.space_count.update(i, 0),
         space_gen: old.space_gen.update(i, (old.space_gen[i] + 1) as u32),
         teardown: old.teardown + nodes,
+        burst_sent: 0,
         ..old
     }
 }
@@ -1524,6 +1601,7 @@ proof fn lemma_sat_rec_steps()
                 space_count: old.space_count.update(i, 0),
                 space_gen: old.space_gen.update(i, (old.space_gen[i] + 1) as u32),
                 teardown: old.teardown + 0,
+                burst_sent: 0,
                 ..old
             };
             rec_step_discard(old, w, k, 0) && rec_inv(w)
@@ -1566,6 +1644,7 @@ proof fn lemma_sat_rec_steps()
         space_count: old.space_count.update(0, 0),
         space_gen: old.space_gen.update(0, (old.space_gen[0] + 1) as u32),
         teardown: old.teardown + 0,
+        burst_sent: 0,
         ..old
     };
     assert(w4.cc.dom() =~= old.cc.dom());
