@@ -293,11 +293,14 @@ impl Connection {
         fs: &mut Vec<Frame>,
         Ghost(base): Ghost<int>,
         Ghost(room): Ghost<nat>,
+        Tracked(bud): Tracked<&mut Budget>,
     )
         requires
+            old(bud).n() >= c_tx_new_cid() + c_tx_retire_cid(),
             old(self).wf(),
             tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, base, *old(left) as nat, room),
         ensures
+            old(bud).n() - final(bud).n() <= c_tx_new_cid() + c_tx_retire_cid(),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
@@ -339,11 +342,11 @@ impl Connection {
         let ghost s1 = *self;
         let ghost v1 = frames_view(fs@);
         let ghost n1 = fs@.len();
-        self.new_cid_frames(left, fs, Ghost(base), Ghost(room));
+        self.new_cid_frames(left, fs, Ghost(base), Ghost(room), Tracked(bud));
         let ghost s2 = *self;
         let ghost v2 = frames_view(fs@);
         let ghost n2 = fs@.len();
-        self.retire_cid_frames(left, fs, Ghost(base), Ghost(room));
+        self.retire_cid_frames(left, fs, Ghost(base), Ghost(room), Tracked(bud));
         proof {
             // The three steps composed one fact at a time (split for the rlimit).
             assert(extends(v0, v1) && extends(v1, v2) && extends(v2, frames_view(fs@)));
@@ -412,11 +415,14 @@ impl Connection {
         fs: &mut Vec<Frame>,
         Ghost(base): Ghost<int>,
         Ghost(room): Ghost<nat>,
+        Tracked(bud): Tracked<&mut Budget>,
     )
         requires
+            old(bud).n() >= c_tx_new_cid(),
             old(self).wf(),
             tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, base, *old(left) as nat, room),
         ensures
+            old(bud).n() - final(bud).n() <= c_tx_new_cid(),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
@@ -439,7 +445,10 @@ impl Connection {
         let ghost s0 = *self;
         let ghost sf0 = frames_view(fs@);
         let ghost total = self.local_cids.pending_spec().len() + fs@.len();
+        proof { self.local_cids.lemma_wf(); }
         loop
+            invariant_except_break
+                old(bud).n() - bud.n() <= (fs@.len() - old(fs)@.len()) * (crate::cid::c_lc_find() + 2),
             invariant
                 Connection::tx_frame(*old(self), *self),
                 self.wf(),
@@ -455,10 +464,16 @@ impl Connection {
                 self.peer_cids == s0.peer_cids,
                 fs@.len() >= old(fs)@.len(),
                 fs@.len() == old(fs)@.len() ==> *left == *old(left),
+                total - old(fs)@.len() < (ISSUE_CAP_LIFETIME as nat + 1),
+                old(bud).n() >= c_tx_new_cid(),
+            ensures
+                old(bud).n() - bud.n() <= c_tx_new_cid(),
             decreases self.local_cids.pending_spec().len(),
         {
+            proof { lemma_walk_step((fs@.len() - old(fs)@.len()) as nat, (ISSUE_CAP_LIFETIME as nat + 1), (crate::cid::c_lc_find() + 2)); }
+            tick(Tracked(bud), 2);
             proof { reveal(parts::wf_parts); reveal(Connection::tx_frame); }
-            let f = match self.local_cids.pending_frame() {
+            let f = match self.local_cids.pending_frame(Tracked(bud)) {
                 Some(f) => f,
                 None => break,
             };
@@ -487,11 +502,14 @@ impl Connection {
         fs: &mut Vec<Frame>,
         Ghost(base): Ghost<int>,
         Ghost(room): Ghost<nat>,
+        Tracked(bud): Tracked<&mut Budget>,
     )
         requires
+            old(bud).n() >= c_tx_retire_cid(),
             old(self).wf(),
             tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, base, *old(left) as nat, room),
         ensures
+            old(bud).n() - final(bud).n() <= c_tx_retire_cid(),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
@@ -515,7 +533,10 @@ impl Connection {
         let ghost s0 = *self;
         let ghost sf0 = frames_view(fs@);
         let ghost total = self.peer_cids.retires_owed() + fs@.len();
+        proof { self.peer_cids.lemma_wf(); }
         loop
+            invariant_except_break
+                old(bud).n() - bud.n() <= (fs@.len() - old(fs)@.len()) * 2,
             invariant
                 Connection::tx_frame(*old(self), *self),
                 self.wf(),
@@ -531,8 +552,14 @@ impl Connection {
                 self.local_cids == s0.local_cids,
                 fs@.len() >= old(fs)@.len(),
                 fs@.len() == old(fs)@.len() ==> *left == *old(left),
+                total - old(fs)@.len() < (2 * PEER_CID_CAP as nat + crate::cid_evict::EVICT_RETIRE_CAP as nat + 1),
+                old(bud).n() >= c_tx_retire_cid(),
+            ensures
+                old(bud).n() - bud.n() <= c_tx_retire_cid(),
             decreases self.peer_cids.retires_owed(),
         {
+            proof { lemma_walk_step((fs@.len() - old(fs)@.len()) as nat, (2 * PEER_CID_CAP as nat + crate::cid_evict::EVICT_RETIRE_CAP as nat + 1), 2); }
+            tick(Tracked(bud), 2);
             proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
             let f = match self.peer_cids.pending_retire() {
                 Some(f) => f,
@@ -992,7 +1019,7 @@ impl Connection {
         let mut left = left;
         match k {
             PacketKind::OneRtt => {
-                self.control_frames(&mut left, fs, Ghost(base), Ghost(room));
+                self.control_frames(&mut left, fs, Ghost(base), Ghost(room), Tracked(bud));
                 let ghost mid = fs@;
                 let ghost c1 = *self;
                 proof {

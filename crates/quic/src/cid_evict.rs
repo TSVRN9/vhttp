@@ -110,15 +110,19 @@ impl EvictedCids {
         self.pending.len() + self.unacked.len() < EVICT_RETIRE_CAP && self.gone.len() < EVICT_GONE_CAP
     }
 
-    pub fn is_gone(&self, s: u64) -> (r: bool)
+    pub fn is_gone(&self, s: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
+            old(bud).n() >= EVICT_GONE_CAP as nat,
         ensures
+            old(bud).n() - final(bud).n() <= EVICT_GONE_CAP as nat,
             r == self.gone_spec(s),
     {
+        tick(Tracked(bud), EVICT_GONE_CAP as u64);
         let mut i: usize = 0;
         while i < self.gone.len()
             invariant
+                old(bud).n() - bud.n() <= EVICT_GONE_CAP as nat,
                 i <= self.gone@.len(),
                 forall|j: int| 0 <= j < i ==> !((#[trigger] self.gone@[j]).0 <= s < self.gone@[j].1),
             decreases self.gone@.len() - i,
@@ -208,10 +212,13 @@ impl EvictedCids {
     }
 
     /// The peer's Retire Prior To is now `rpt`, below which every sequence number is retired: the ranges below it go.
-    pub fn prune(&mut self, rpt: u64)
+    /// O(EVICT_GONE_CAP).
+    pub fn prune(&mut self, rpt: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            old(bud).n() >= c_retire(),
         ensures
+            old(bud).n() - final(bud).n() <= c_retire(),
             final(self).wf(),
             final(self).pending_spec() == old(self).pending_spec(),
             final(self).unacked_spec() == old(self).unacked_spec(),
@@ -219,6 +226,7 @@ impl EvictedCids {
             forall|x: u64| x >= rpt ==> #[trigger] final(self).gone_spec(x) == old(self).gone_spec(x),
     {
         let ghost g0 = self.gone@;
+        tick(Tracked(bud), EVICT_GONE_CAP as u64 + 3);
         let mut out: Vec<(u64, u64)> = Vec::with_capacity(EVICT_GONE_CAP);
         let mut i: usize = 0;
         while i < self.gone.len()
@@ -280,10 +288,12 @@ impl EvictedCids {
     }
 
     /// A packet carrying RETIRE_CONNECTION_ID(`s`) was lost (`again`: owe it again) or acknowledged.
-    pub fn settle(&mut self, s: u64, again: bool)
+    pub fn settle(&mut self, s: u64, again: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
+            old(bud).n() >= c_settle(),
         ensures
+            old(bud).n() - final(bud).n() <= c_settle(),
             final(self).wf(),
             !old(self).unacked_spec().contains(s) ==> *final(self) == *old(self),
             old(self).unacked_spec().contains(s) ==> {
@@ -294,8 +304,9 @@ impl EvictedCids {
             },
             forall|x: u64| #[trigger] final(self).gone_spec(x) == old(self).gone_spec(x),
     {
-        if let Some(i) = index_of_u64(&self.unacked, s) {
+        if let Some(i) = index_of_u64(&self.unacked, s, Tracked(bud)) {
             let ghost u0 = self.unacked@;
+            tick(Tracked(bud), EVICT_RETIRE_CAP as u64 + 1);
             self.unacked.remove(i);
             if again {
                 self.pending.push(s);
@@ -313,6 +324,11 @@ impl EvictedCids {
 /// `retire`'s bound: the ranges scanned and rebuilt, the new list made, the old one freed, and the ring's push.
 pub open spec fn c_retire() -> nat {
     EVICT_GONE_CAP as nat + 3
+}
+
+/// `EvictedCids::settle`'s bound: the sent list's scan and shift, and a push on the owed list.
+pub open spec fn c_settle() -> nat {
+    2 * EVICT_RETIRE_CAP as nat + 1
 }
 
 proof fn lemma_push(v: Seq<(u64, u64)>, r: (u64, u64))

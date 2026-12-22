@@ -101,6 +101,7 @@ pub(crate) use helpers::copy_tp;
 mod rx;
 mod rx_frames;
 mod cids;
+pub use cids::*;
 mod hist;
 mod close;
 pub use close::*;
@@ -2017,7 +2018,7 @@ impl Connection {
         // packet's gate and record (`c_record`: its new burst allowance, and a Handshake packet's discard), and once the
         // streams the datagram opens. The records an ACK acknowledges are reported by
         // `backlog_step`, one a call at `c_pump_rec`. Excluded, each a site of docs/rca/2026-11-12-cost-sweep.md owned by 9b4:
-        // the CID and path tables (Q13, Q14, Q17, Q18), the frame path's event
+        // the path tables (Q17, Q18), the reset tokens' walks (Q26, Q27), the frame path's event
         // pushes (Q21), a close (`close_internal`, `close_on_error`; Class B). TLS's step is quictls's (D14, 9b5). The packets'
         // and frames' buffers it frees are charged here (`c_pdrop`, `c_dgfix`); their builders are the opening's (Q22-Q25).
         &&& r@ <= c_dgram(crate::protect::plains_view(packets@))
@@ -2614,8 +2615,7 @@ impl Connection {
         &&& new.phase_spec() is Open ==> new.live(PacketKind::OneRtt)
         &&& new.live(PacketKind::OneRtt) ==> crypto_drained(new, PacketKind::Initial)
             && crypto_drained(new, PacketKind::Handshake)
-        // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
-        // `issue_cids` and a close (`close_internal`): the cost sweep's other sites (9b4).
+        // A close (`close_internal`) is not charged: one of the cost sweep's other sites (9b4).
     }
     /// `on_datagram_ensures` without its cost conjunct: the budgeted twin states the cost on the budget.
     pub open spec fn on_datagram_ensures_b(
@@ -2636,7 +2636,7 @@ impl Connection {
         // packet's gate and record (`c_record`: its new burst allowance, and a Handshake packet's discard), and once the
         // streams the datagram opens. The records an ACK acknowledges are reported by
         // `backlog_step`, one a call at `c_pump_rec`. Excluded, each a site of docs/rca/2026-11-12-cost-sweep.md owned by 9b4:
-        // the CID and path tables (Q13, Q14, Q17, Q18), the frame path's event
+        // the path tables (Q17, Q18), the reset tokens' walks (Q26, Q27), the frame path's event
         // pushes (Q21), a close (`close_internal`, `close_on_error`; Class B). TLS's step is quictls's (D14, 9b5). The packets'
         // and frames' buffers it frees are charged here (`c_pdrop`, `c_dgfix`); their builders are the opening's (Q22-Q25).
         // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.

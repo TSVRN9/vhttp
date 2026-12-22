@@ -12,7 +12,7 @@ use crate::api_spec::conn_step::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::unfold::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api_spec::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_mtu_failed_frames, v_only_close, v_same_dcid, v_transmit_ok};
+use crate::api_spec::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_same_dcid, v_transmit_ok};
 
 verus! {
 
@@ -973,17 +973,6 @@ pub(super) proof fn lemma_bridge_mtu_failed_at()
     }
 }
 
-/// `v_mtu_failed_frames` is `mtu_failed_frames` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_mtu_failed_frames()
-    ensures
-        forall|d: SpecOutDatagram| #![trigger v_mtu_failed_frames(d)] #![trigger super::tx_spec::mtu_failed_frames(d)] v_mtu_failed_frames(d) == super::tx_spec::mtu_failed_frames(d),
-{
-    assert forall|d: SpecOutDatagram| #![trigger v_mtu_failed_frames(d)] #![trigger super::tx_spec::mtu_failed_frames(d)] v_mtu_failed_frames(d) == super::tx_spec::mtu_failed_frames(d) by {
-        lemma_unfold_v_mtu_failed_frames(d);
-    }
-}
-
 /// `v_odcid_spec` is `odcid_spec` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_odcid_spec()
@@ -992,17 +981,6 @@ pub(super) proof fn lemma_bridge_odcid_spec()
 {
     assert forall|cn: Connection| #![trigger cn.view_spec().v_odcid_spec()] #![trigger cn.odcid_spec()] cn.view_spec().v_odcid_spec() == cn.odcid_spec() by {
         lemma_unfold_v_odcid_spec(cn.view_spec());
-    }
-}
-
-/// `v_only_close` is `only_close` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_only_close()
-    ensures
-        forall|d: SpecOutDatagram| #![trigger v_only_close(d)] #![trigger super::tx_spec::only_close(d)] v_only_close(d) == super::tx_spec::only_close(d),
-{
-    assert forall|d: SpecOutDatagram| #![trigger v_only_close(d)] #![trigger super::tx_spec::only_close(d)] v_only_close(d) == super::tx_spec::only_close(d) by {
-        lemma_unfold_v_only_close(d);
     }
 }
 
@@ -1739,11 +1717,9 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_transmit_ok();
     lemma_bridge_polled();
     lemma_bridge_phase_spec();
-    lemma_bridge_only_close();
     lemma_bridge_close_sent();
     lemma_bridge_same_dcid();
     lemma_bridge_mtu_failed_at();
-    lemma_bridge_mtu_failed_frames();
     lemma_bridge_responses_echoed();
     lemma_bridge_challenges_recorded();
     lemma_bridge_budget_at();

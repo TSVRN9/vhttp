@@ -1317,10 +1317,12 @@ impl Connection {
     /// (`fallback_target` over the whole history: after 0→1→2 with 2 and then 1 failing, path 0). It takes an unused CID if it has lost its own, so `wf_dcids` holds; with none left,
     /// or no such path, the connection closes silently.
     #[verifier::spinoff_prover]
-    pub(super) fn fall_back(&mut self)
+    pub(super) fn fall_back(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(bud).n() >= crate::cid::c_pc_walk(),
             old(self).wf(),
         ensures
+            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             // The frame (G2).
             Connection::moved_paths(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),
@@ -1362,7 +1364,7 @@ impl Connection {
                 return;
             },
         };
-        self.fall_back_to(v);
+        self.fall_back_to(v, Tracked(bud));
     }
 
     /// A silent close with the streams buried (split from `fall_back_to` and `timeout_phase` for the rlimit): no
@@ -1397,11 +1399,13 @@ impl Connection {
 
     /// `fall_back`'s second half (split from it for the rlimit): the validated path `v` becomes the active one.
     #[verifier::spinoff_prover]
-    pub(super) fn fall_back_to(&mut self, v: PathId)
+    pub(super) fn fall_back_to(&mut self, v: PathId, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(bud).n() >= crate::cid::c_pc_walk(),
             old(self).wf(),
             old(self).paths.last_validated_spec() == Some(v),
         ensures
+            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             // The frame (G2).
             Connection::moved_paths(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),
@@ -1432,7 +1436,7 @@ impl Connection {
                 self.lemma_weak_of_wf();
             }
             let ghost s0 = *self;
-            if !self.fresh_dcid(v) {
+            if !self.fresh_dcid(v, Tracked(bud)) {
                 proof {
                     assert(*self == s0);
                     s0.paths.lemma_fallback();
@@ -1513,10 +1517,12 @@ impl Connection {
 
     /// Steps 4 and 5.
     #[verifier::spinoff_prover]
-    pub(super) fn fail_paths(&mut self, t: u64, pto0: u64)
+    pub(super) fn fail_paths(&mut self, t: u64, pto0: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(bud).n() >= crate::cid::c_pc_walk(),
             old(self).wf(),
         ensures
+            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             Connection::n9_kept(*old(self), *final(self)),
             // The frame (G2).
             Connection::moved_paths(*old(self), *final(self)),
@@ -1551,7 +1557,7 @@ impl Connection {
         }
         let a = self.paths.active();
         if active_failed && (!matches!(self.paths.state(a), PathState::Validated) || self.paths.mtu_failed(a)) {
-            self.fall_back();
+            self.fall_back(Tracked(bud));
         }
         proof {
             assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies t < expiry(self.paths.path(q), pto0) by {
@@ -1563,8 +1569,14 @@ impl Connection {
 
 }
 
-/// `on_timeout_b`'s bound: the new burst allowance and the timer's work on `rs`, a constant (rule 7).
+/// `on_timeout_b`'s bound, a constant (rule 7): the timers on `rs` (`c_timeout_rs`), an unused CID for the path fallen
+/// back to (`fall_back_to`), and the CIDs issued.
 pub open spec fn c_timeout() -> nat {
+    c_timeout_rs() + crate::cid::c_pc_walk() + c_issue_cids()
+}
+
+/// `rs_timeout_b`'s bound: the new burst allowance and the timer's work on `rs`.
+pub open spec fn c_timeout_rs() -> nat {
     crate::api::cost::x_rec(0) + c_rs_timeout()
 }
 
@@ -1998,7 +2010,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).lc.phase_spec() is Open,
-            old(bud).n() >= c_timeout(),
+            old(bud).n() >= c_timeout_rs(),
         ensures
             final(self).wf(),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
@@ -2007,7 +2019,7 @@ impl Connection {
             forall|k: PacketKind| later(#[trigger] final(self).rs_term(k), t),
             pto_ran(old(self).rs.view(), final(self).rs.view(), final(self).ld_env(), t),
             final(self).rs.view().burst_sent == 0,
-            old(bud).n() - final(bud).n() <= c_timeout(),
+            old(bud).n() - final(bud).n() <= c_timeout_rs(),
     {
         proof { crate::api::cost::lemma_rec_cost_values(); }
         let ghost cb = *self;
@@ -2073,7 +2085,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).lc.phase_spec() is Open,
-            old(bud).n() >= c_timeout(),
+            old(bud).n() >= c_timeout_rs(),
         ensures
             // The frame (G2): on the budgeted chain only `rs` moves.
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
@@ -2089,7 +2101,7 @@ impl Connection {
             final(self).pto_grown(*old(self)),
             forall|k: PacketKind| later(#[trigger] final(self).rs_term(k), t),
             final(self).now == old(self).now,
-            old(bud).n() - final(bud).n() <= c_timeout(),
+            old(bud).n() - final(bud).n() <= c_timeout_rs(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rs.view().burst_sent == 0,
             pto_ran(old(self).rs.view(), final(self).rs.view(), final(self).ld_env(), t),
@@ -2104,7 +2116,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).lc.phase_spec() is Open,
-            old(bud).n() >= c_timeout(),
+            old(bud).n() >= c_timeout_rs() + c_issue_cids(),
             Connection::moved_paths(s2, *old(self)) || *old(self) == s2,
             old(self).frames_kept(s2),
             old(self).clocks_kept(s2),
@@ -2122,7 +2134,7 @@ impl Connection {
             final(self).frames_kept(*old(self)),
             final(self).crypto_same(*old(self)),
             final(self).timers_later(t),
-            old(bud).n() - final(bud).n() <= c_timeout(),
+            old(bud).n() - final(bud).n() <= c_timeout_rs() + c_issue_cids(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rs.view().burst_sent == 0,
             pto_ran(old(self).rs.view(), final(self).rs.view(), final(self).ld_env(), t),
@@ -2133,7 +2145,7 @@ impl Connection {
         let ghost s5 = *self;
         self.ptos_rs_b(t, Tracked(bud));
         let ghost s3 = *self;
-        self.issue_cids(rand);
+        self.issue_cids(rand, Tracked(bud));
         proof {
             reveal(Connection::moved_cids);
             reveal(Connection::moved_open);
@@ -2189,11 +2201,13 @@ impl Connection {
     /// whole timeout of a connection that is not Open after them. Returns the state after the deadlines (`s2`). Split for the
     /// rlimit.
     #[verifier::spinoff_prover]
-    fn timeout_ends(&mut self, now: u64) -> (r: (u64, Ghost<Connection>))
+    fn timeout_ends(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (u64, Ghost<Connection>))
         requires
+            old(bud).n() >= crate::cid::c_pc_walk(),
             old(self).wf(),
             old(self).settled(),
         ensures
+            old(bud).n() - final(bud).n() <= crate::cid::c_pc_walk(),
             Connection::moved_timeout(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),
             final(self).streams == old(self).streams || final(self).streams is None,
@@ -2234,7 +2248,7 @@ impl Connection {
         let ghost s2 = *self;
         // Steps 4 and 5, as `on_timeout_body`.
         if !matches!(self.lc.phase(), Phase::Closed) {
-            self.fail_paths(t, pto0);
+            self.fail_paths(t, pto0, Tracked(bud));
         }
         proof {
             assert(self.timed_out(o, now)) by { Connection::lemma_timed_out(o, s1, s2, *self, *self, now); }
@@ -2300,7 +2314,7 @@ impl Connection {
         hide(Connection::burst_timed);
         hide(pto_ran);
         let ghost o = *self;
-        let (pto0, Ghost(s2)) = self.timeout_ends(now);
+        let (pto0, Ghost(s2)) = self.timeout_ends(now, Tracked(bud));
         let ghost s5 = *self;
         // Steps 3 and 6.
         if matches!(self.lc.phase(), Phase::Open) {
@@ -2319,13 +2333,15 @@ impl Connection {
 
     /// `on_timeout_body_b` when nothing is due on an open connection: the clock and fresh CIDs, and no new allowance.
     #[verifier::spinoff_prover]
-    fn timeout_quiet(&mut self, now: u64, rand: &[u8; RAND_LEN])
+    fn timeout_quiet(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(bud).n() >= c_issue_cids(),
             old(self).wf(),
             old(self).settled(),
             old(self).lc.phase_spec() is Open,
             old(self).timers_later(if now > old(self).now_spec() { now } else { old(self).now_spec() }),
         ensures
+            old(bud).n() - final(bud).n() <= c_issue_cids(),
             // The frame (G2).
             Connection::moved_timeout(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),
@@ -2350,7 +2366,7 @@ impl Connection {
             self.now = now;
         }
         let ghost s1 = *self;
-        self.issue_cids(rand);
+        self.issue_cids(rand, Tracked(bud));
         proof {
             reveal(Connection::moved_cids);
             reveal(Connection::moved_timeout);
@@ -2402,7 +2418,7 @@ impl Connection {
     {
         let t = if now > self.now { now } else { self.now };
         if matches!(self.lc.phase(), Phase::Open) && !self.timers_due(t) {
-            self.timeout_quiet(now, rand);
+            self.timeout_quiet(now, rand, Tracked(bud));
         } else {
             self.timeout_fired_b(now, rand, Tracked(bud));
         }

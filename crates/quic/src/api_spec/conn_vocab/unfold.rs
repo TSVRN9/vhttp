@@ -1410,33 +1410,6 @@ pub proof fn lemma_unfold_v_drained_kept(c: SpecConn, o: SpecConn)
 {
 }
 
-/// `v_mtu_failed_frames`'s body.
-#[verifier::spinoff_prover]
-pub proof fn lemma_unfold_v_mtu_failed_frames(d: SpecOutDatagram)
-    ensures
-        v_mtu_failed_frames(d) == ({
-            forall|i: int, j: int|
-                0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> {
-                    &&& #[trigger] d.packets[i].frames[j] is PathChallenge || d.packets[i].frames[j] is PathResponse
-                        || d.packets[i].frames[j] is Padding || d.packets[i].frames[j] is ConnectionClose
-                    &&& d.packets[i].frames[j] is PathResponse ==> out_datagram_len(d) == 1200
-                }
-        }),
-{
-}
-
-/// `v_only_close`'s body.
-#[verifier::spinoff_prover]
-pub proof fn lemma_unfold_v_only_close(d: SpecOutDatagram)
-    ensures
-        v_only_close(d) == ({
-            forall|i: int, j: int|
-                0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> #[trigger] d.packets[i].frames[j]
-                    is ConnectionClose
-        }),
-{
-}
-
 /// `v_same_dcid`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_same_dcid(d: SpecOutDatagram)
