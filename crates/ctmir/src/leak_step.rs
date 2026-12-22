@@ -182,7 +182,7 @@ pub open spec fn back(m: MirCrate, e: EEnv, c: Cfg, b: Body, m1: Mem, fr: EFr, x
     }
 }
 
-proof fn lemma_open_ret(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, fr: EFr)
+pub proof fn lemma_open_ret(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, fr: EFr)
     requires
         !e.strict,
     ensures
@@ -260,7 +260,7 @@ pub open spec fn glue(m: MirCrate, e: EEnv, mem: Mem, pl: Pl) -> Result<Option<T
     }
 }
 
-proof fn lemma_open_drop(m: MirCrate, e: EEnv, c: Cfg, mem: Mem, fr: EFr, pl: Pl, k: nat)
+pub proof fn lemma_open_drop(m: MirCrate, e: EEnv, c: Cfg, mem: Mem, fr: EFr, pl: Pl, k: nat)
     ensures
         drop(m, e, c, mem, fr, pl, k) == match glue(m, e, mem, pl) { Ok(None) => at(c, mem, fr, k), Ok(Some(t)) => call(m, e, c, mem, fr, t, None, Some(k)), Err(r) => stop(c, r) },
 {
@@ -320,8 +320,8 @@ pub open spec fn callee_by(m: MirCrate, e: EEnv, lm: Lm, b: Body, mem: Mem, fr: 
     &&& oper_to(m, e, lm, b, mem, fr, func, kf)
     &&& opers_to(m, e, lm, b, mem, fr, args, ks)
     &&& place_pub(m, e, lm, b, mem, fr, dest)
-    &&& match (oper(m, e, b, mem, fr, func), opers(m, e, b, mem, fr, args, args.len())) {
-        (Ok(f), Ok(vs)) => target_to(m, lm, mem, f, vs, kf, ks, target_of(m, e, mem, f, vs), kt),
+    &&& match (oper(m, e, b, mem, fr, func), opers(m, e, b, mem, fr, args, args.len()), place(m, e, b, mem, fr, dest)) {
+        (Ok(f), Ok(vs), Ok(_)) => target_to(m, lm, mem, f, vs, kf, ks, target_of(m, e, mem, f, vs), kt),
         _ => true,
     }
 }
@@ -352,7 +352,7 @@ pub proof fn lemma_callee(m: MirCrate, e: EEnv, f: EEnv, lm: Lm, b: Body, a: Mem
     assert(ks.take(args.len() as int) =~= ks);
     lemma_place(m, e, f, lm, b, a, c, fr, dest);
     if let (Ok(u), Ok(v), Ok(us), Ok(vs)) = (oper(m, e, b, a, fr, func), oper(m, f, b, c, fr, func), opers(m, e, b, a, fr, args, args.len()), opers(m, f, b, c, fr, args, args.len())) {
-        lemma_target_of(m, e, f, lm, a, c, u, v, us, vs, kf, ks, kt);
+        if place(m, e, b, a, fr, dest) is Ok { lemma_target_of(m, e, f, lm, a, c, u, v, us, vs, kf, ks, kt); }
     }
 }
 
@@ -406,6 +406,20 @@ pub open spec fn term_to(dc: Set<nat>, se: Set<nat>, m: MirCrate, e: EEnv, lm: L
         TerminatorKind::Call { func, args, destination, target, .. } => tcall_to(se, m, e, lm, io, b, mem, fr, func, args@, destination, next_of(target), l2),
         _ => l2 == lm,
     }
+}
+
+/// `term` at a drop.
+pub proof fn lemma_open_dr(m: MirCrate, e: EEnv, cf: Cfg, b: Body, mem: Mem, fr: EFr, t: TerminatorKind)
+    ensures
+        t matches TerminatorKind::Drop { place: p, target, .. } ==> term(m, e, cf, b, mem, fr, t) == match place(m, e, b, mem, fr, p) { Ok(pl) => drop(m, e, cf, mem, fr, pl, target as nat), Err(r) => stop(cf, r) },
+{
+    hide(oper);
+    hide(opers);
+    hide(place);
+    hide(target_of);
+    hide(call);
+    hide(ret);
+    hide(drop);
 }
 
 pub proof fn lemma_open_tcall(m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, fr: EFr, t: TerminatorKind)

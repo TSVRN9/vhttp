@@ -93,6 +93,10 @@ use crate::sem_eff_okp::{cl, minv, pok};
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_okr::vgs;
 
+#[cfg(verus_keep_ghost)]
+use crate::sem_eff_ok::stmt_st;
+#[cfg(verus_keep_ghost)]
+use crate::sem_eff_okp::lg;
 verus! {
 
 /// **What the certificate says of every fn**, without the program's start.
@@ -197,6 +201,22 @@ pub proof fn lemma_llen(m: MirCrate, w: Wit, e: EEnv, mem: Mem, io: Io, l: Leaf,
         lenr(leaf(m, e, mem, io, l, ga, vs, rt), szal(m, rt)->Some_0.0),
 {
     crate::sem_eff_okr::lemma_leaf(m, w, e, mem, io, l, ga, vs, ts, rt);
+}
+
+/// The closed set's facts where the statements end.
+pub proof fn lemma_send_m(m: MirCrate, w: Wit, e: EEnv, b: Body, mem: Mem, fr: EFr, ss: Seq<Statement>)
+    requires
+        nd_ok(m, w),
+        minv(m, w, mem),
+        lg(m, b, mem, fr.locs),
+        sig_st(m, w, b),
+        forall|i: int| 0 <= i < ss.len() ==> stmt_st(m, w, b, (#[trigger] ss[i]).kind),
+        well(mem),
+    ensures
+        stmts(m, e, b, mem, fr, ss, ss.len()) matches Ok((m1, f1)) ==> minv(m, w, m1) && well(m1) && lg(m, b, m1, f1.locs),
+{
+    crate::sem_eff_oks::lemma_stmts(m, w, e, b, mem, fr, ss, ss.len());
+    crate::sem_eff_keep::thm_stmts_well(m, e, b, mem, fr, ss);
 }
 
 } // verus!

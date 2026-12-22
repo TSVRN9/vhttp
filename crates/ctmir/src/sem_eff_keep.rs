@@ -341,7 +341,7 @@ proof fn lemma_stmt(z: nat, m: MirCrate, e: EEnv, b: Body, mem: Mem, f: EFr, s: 
     }
 }
 
-proof fn lemma_stmts(z: nat, m: MirCrate, e: EEnv, b: Body, mem: Mem, f: EFr, ss: Seq<Statement>, n: nat)
+pub proof fn lemma_stmts(z: nat, m: MirCrate, e: EEnv, b: Body, mem: Mem, f: EFr, ss: Seq<Statement>, n: nat)
     requires own_locs(z, f.locs), z <= mem.objs.len(),
     ensures kept_2(z, mem, stmts(m, e, b, mem, f, ss, n)), stmts(m, e, b, mem, f, ss, n) matches Ok((m1, g)) ==> own_locs(z, g.locs) && z <= m1.objs.len(),
     decreases n,
@@ -507,7 +507,7 @@ proof fn lemma_term_go(z: nat, m: MirCrate, e: EEnv, c: Cfg, b: Body, mem: Mem, 
     lemma_at(z, c, f, mem);
 }
 
-proof fn lemma_step(z: nat, m: MirCrate, e: EEnv, c: Cfg)
+pub proof fn lemma_step(z: nat, m: MirCrate, e: EEnv, c: Cfg)
     requires frames_in(z, c.stk), z <= c.mem.objs.len(),
     ensures kept_s(z, c.mem, step(m, e, c)),
 {
@@ -566,6 +566,34 @@ pub proof fn thm_keep(m: MirCrate, e: EEnv, i: nat, vs: Seq<EV>, mem: Mem, io: I
         }
     }
     reveal(kept);
+}
+
+proof fn lemma_kept_well(z: nat, a: Mem, c: Mem)
+    requires kept(z, a, c),
+    ensures well(a) ==> well(c),
+{
+    reveal(kept);
+}
+
+/// Statements keep the memory well formed.
+pub proof fn thm_stmts_well(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, ss: Seq<Statement>)
+    ensures stmts(m, e, b, mem, fr, ss, ss.len()) matches Ok((m1, _)) ==> (well(mem) ==> well(m1)),
+{
+    assert(own_locs(0, fr.locs)) by { reveal(own_locs); }
+    lemma_stmts(0, m, e, b, mem, fr, ss, ss.len());
+    if let Ok((m1, _)) = stmts(m, e, b, mem, fr, ss, ss.len()) { lemma_kept_well(0, mem, m1); }
+}
+
+/// So does a step.
+pub proof fn thm_step_well(m: MirCrate, e: EEnv, c: Cfg)
+    ensures step(m, e, c) matches St::Go(d) ==> (well(c.mem) ==> well(d.mem)),
+{
+    assert(frames_in(0, c.stk)) by {
+        reveal(frames_in);
+        assert forall|i: int| 0 <= i < c.stk.len() implies own_locs(0, (#[trigger] c.stk[i]).locs) by { reveal(own_locs); }
+    }
+    lemma_step(0, m, e, c);
+    if let St::Go(d) = step(m, e, c) { lemma_kept_well(0, c.mem, d.mem); }
 }
 
 } // verus!

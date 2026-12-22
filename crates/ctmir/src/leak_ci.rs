@@ -100,7 +100,7 @@ pub open spec fn lnk(c: Cert, rm: Rm, m: MirCrate, dc: Set<nat>, mem: Mem, p: na
 }
 
 pub open spec fn stko(c: Cert, rm: Rm, m: MirCrate, dc: Set<nat>, mem: Mem, qs: Seq<nat>, stk: Seq<EFr>) -> bool {
-    &&& stk.len() > 0 && qs.len() == stk.len()
+    &&& stk.len() > 0 && qs.len() == stk.len() && stk[0].dest is None
     &&& forall|i: int| 0 <= i < stk.len() ==> fq(c, rm, #[trigger] qs[i], stk[i])
     &&& forall|i: int| 1 <= i < stk.len() ==> lnk(c, rm, m, dc, mem, qs[i - 1], #[trigger] qs[i], stk[i])
 }
