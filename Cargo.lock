@@ -63,6 +63,7 @@ name = "byteq"
 version = "0.1.0"
 dependencies = [
  "byteq",
+ "nostd",
  "vstd",
 ]
 
@@ -135,6 +136,7 @@ dependencies = [
  "byteq",
  "hkdf",
  "hmac",
+ "nostd",
  "p256",
  "primeorder",
  "rsa",
@@ -327,6 +329,7 @@ version = "0.1.0"
 dependencies = [
  "byteq",
  "h3",
+ "nostd",
  "vest_lib",
  "vstd",
  "wire",
@@ -337,6 +340,13 @@ name = "hashbrown"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
+
+[[package]]
+name = "heap"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
 
 [[package]]
 name = "hkdf"
@@ -397,9 +407,14 @@ name = "loader"
 version = "0.1.0"
 dependencies = [
  "crypto",
+ "nostd",
  "tls",
  "vstd",
 ]
+
+[[package]]
+name = "nostd"
+version = "0.1.0"
 
 [[package]]
 name = "num-traits"
@@ -422,6 +437,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "loader",
+ "rt",
  "shell",
 ]
 
@@ -490,6 +506,7 @@ dependencies = [
  "byteq",
  "crypto",
  "h3",
+ "nostd",
  "quic",
  "vest_lib",
  "vstd",
@@ -503,6 +520,7 @@ dependencies = [
  "byteq",
  "crypto",
  "h3",
+ "nostd",
  "quic",
  "quictls",
  "ring",
@@ -564,6 +582,13 @@ dependencies = [
  "sha2",
  "signature",
  "zeroize",
+]
+
+[[package]]
+name = "rt"
+version = "0.1.0"
+dependencies = [
+ "heap",
 ]
 
 [[package]]
@@ -672,6 +697,7 @@ dependencies = [
  "crypto",
  "h3",
  "loader",
+ "nostd",
  "quic",
  "quictls",
  "ring",
@@ -741,6 +767,7 @@ version = "0.1.0"
 dependencies = [
  "byteq",
  "crypto",
+ "nostd",
  "ring",
  "rustls",
  "tls",
@@ -933,6 +960,7 @@ name = "wire"
 version = "0.1.0"
 dependencies = [
  "byteq",
+ "nostd",
  "vest_lib",
  "vstd",
 ]
@@ -955,6 +983,7 @@ version = "0.1.0"
 dependencies = [
  "ctcore",
  "ctmir",
+ "heap",
  "vstd",
 ]
 

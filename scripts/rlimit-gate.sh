@@ -11,14 +11,15 @@ set -o pipefail
 # it); their assumes are counted in TRUSTED.md, so `--no-cheating` cannot apply to it, and no verdict row is read from it.
 # Cargo does not fingerprint verus args, so each crate is cleaned (in focus's verus-partial dir) before its rlimit-4 run
 # (otherwise a cached crate verifies nothing and prints no JSON). `os` is unverified adapter code (cargo
-# verus only type-checks it, no rows), so it is the crate named as ungated; rlimit-ceilings.sh fails if its src has proofs.
+# verus only type-checks it, no rows), and so are `rt` and `nostd` (docs/x86/runtime.md §1), so they are the crates named as
+# ungated; rlimit-ceilings.sh fails if their src has proofs.
 root=${1:-$(cd "$(dirname "$0")/.." && pwd)}
 tools=$(cd "$(dirname "$0")/../tools" && pwd)
 verus_ver=$(sed -n 's/^version //p' "$tools/verus-pin.txt")
 [ -n "$verus_ver" ] || { echo "rlimit-gate: no version line in tools/verus-pin.txt" >&2; exit 1; }
 VERUS_HOME="${VERUS_HOME:-$HOME/.local/opt/verus/$verus_ver/verus-x86-linux}"
 PATH="$VERUS_HOME:$PATH"
-ungated="os"
+ungated="os nostd rt"
 cap=8000000
 out=${RL_OUT:-$root/target/rlimit}
 mkdir -p "$out"
@@ -28,7 +29,7 @@ cd "$root"
 tdir=$(cargo metadata --no-deps --format-version 1 | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])') || fail "cargo metadata gave no target_directory"
 # Dependency order, so a crate is verified once (its dependencies are already built and cached); a crate dir missing from
 # this list, or a name here with no dir, fails.
-order="wire byteq crypto ctcore ctmir x86 h3 tls loader quic quictls shell os"
+order="wire byteq crypto ctcore ctmir heap x86 h3 tls loader quic quictls shell nostd rt os"
 have=$(for d in crates/*/; do [ -d "$d" ] && basename "$d"; done | LC_ALL=C sort | tr '\n' ' ')
 want=$(printf '%s\n' $order | LC_ALL=C sort | tr '\n' ' ')
 [ -n "$have" ] || fail "no crates under crates/"

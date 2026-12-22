@@ -88,7 +88,7 @@ pub open spec fn wit_gpr() -> Seq<u64> {
 
 pub open spec fn wit_state() -> MState {
     MState { rip: 0x100, gpr: wit_gpr(), xmm: Seq::new(16, |i: int| 0u128), flags: arbitrary(), mem: wit_mem(),
-        wr: Set::<u64>::range(0x8000, 0x8008), df: false }
+        wr: Set::<u64>::range(0x8000, 0x8008), df: false, doitm: Doitm::Nop }
 }
 
 pub open spec fn wit_lay() -> Layout {

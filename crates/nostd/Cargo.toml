@@ -1,0 +1,8 @@
+[package]
+name = "nostd"
+version = "0.1.0"
+edition = "2021"
+
+# `std` for the static executable (docs/x86/runtime.md §1): the verified crates take it under the name `std` with their
+# feature `nostd`, so their sources are the same in both builds.
+[dependencies]

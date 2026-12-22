@@ -2,6 +2,7 @@ byteq: vstd
 crypto: byteq vstd
 ctcore: vstd
 ctmir: ctcore vstd
+heap: vstd
 h3: byteq vest_lib vstd wire
 quic: byteq crypto h3 vest_lib vstd wire
 quictls: byteq crypto h3 quic tls vstd
@@ -10,4 +11,6 @@ wire: byteq vest_lib vstd
 loader: crypto tls vstd
 shell: byteq crypto h3 loader quic quictls tls vstd
 os: libc loader shell
-x86: ctcore ctmir vstd
+x86: ctcore ctmir heap vstd
+nostd:
+rt: heap

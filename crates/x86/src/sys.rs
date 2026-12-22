@@ -22,6 +22,7 @@ pub const SYS_WRITE: u64 = 1;
 pub const SYS_CLOSE: u64 = 3;
 pub const SYS_FSTAT: u64 = 5;
 pub const SYS_MMAP: u64 = 9;
+pub const SYS_MPROTECT: u64 = 10;
 pub const SYS_SOCKET: u64 = 41;
 pub const SYS_SENDTO: u64 = 44;
 pub const SYS_RECVFROM: u64 = 45;
@@ -102,6 +103,17 @@ pub open spec fn pre_mmap(s: MState) -> bool {
     &&& arg(s, 5) == 0
 }
 
+/// mprotect(2) `mprotect(addr, len, prot)`, one shape only: whole pages that do not wrap, `prot` PROT_READ (1, the whole
+/// register). Every mapped byte of them is writable, so none is code: the model has no way to say that code can no longer
+/// be executed.
+pub open spec fn pre_mprotect(s: MState) -> bool {
+    &&& arg(s, 0) % PAGE == 0
+    &&& arg(s, 1) > 0
+    &&& arg(s, 0) + page_up(arg(s, 1)) <= 0x1_0000_0000_0000_0000
+    &&& arg(s, 2) == 1
+    &&& forall|a: u64| #[trigger] in_range(arg(s, 0), page_up(arg(s, 1)), a) && s.mem.dom().contains(a) ==> s.wr.contains(a)
+}
+
 /// bind(2) `bind(sockfd, addr, addrlen)`: reads `addrlen` bytes of the address.
 pub open spec fn pre_bind(s: MState) -> bool { can_read(s, arg(s, 1), int_of(arg(s, 2)) as nat) }
 
@@ -160,6 +172,7 @@ pub open spec fn sys_pre(s: MState) -> bool {
         else if nr == SYS_CLOSE || nr == SYS_SOCKET || nr == SYS_EXIT_GROUP { true }
         else if nr == SYS_FSTAT { pre_fstat(s) }
         else if nr == SYS_MMAP { pre_mmap(s) }
+        else if nr == SYS_MPROTECT { pre_mprotect(s) }
         else if nr == SYS_BIND { pre_bind(s) }
         else if nr == SYS_SETSOCKOPT { pre_setsockopt(s) }
         else if nr == SYS_SENDTO { pre_sendto(s) }
@@ -229,6 +242,17 @@ pub open spec fn mmap_ok(s: MState, s2: MState) -> bool {
     &&& forall|a: u64| #[trigger] in_range(p, n, a) ==> s2.mem[a] == 0
 }
 
+/// mprotect(2) with PROT_READ: no byte changes. On success exactly the bytes of the pages stop being writable; on failure
+/// some of them may have ("the protections on some of the pages in the range may have been changed", POSIX mprotect).
+pub open spec fn mprotect_ok(s: MState, s2: MState) -> bool {
+    let (p, n) = (arg(s, 0), page_up(arg(s, 1)));
+    &&& s2.mem == s.mem
+    &&& is_err(s2.gpr[0]) || s2.gpr[0] == 0
+    &&& forall|a: u64| #[trigger] s2.wr.contains(a) ==> s.wr.contains(a)
+    &&& forall|a: u64| s.wr.contains(a) && !in_range(p, n, a) ==> #[trigger] s2.wr.contains(a)
+    &&& !is_err(s2.gpr[0]) ==> forall|a: u64| #[trigger] in_range(p, n, a) ==> !s2.wr.contains(a)
+}
+
 /// What it may have done when it comes back in `s2`: the memory it writes and nothing else (no byte
 /// of the stack below `rsp` either), the pages it maps, `rax`.
 ///
@@ -242,6 +266,8 @@ pub open spec fn sys_post(s: MState, s2: MState) -> bool {
     if nr == SYS_EXIT_GROUP { mem_frame(s, s2) }
     else if nr == SYS_MMAP {
         if is_err(r) { mem_frame(s, s2) } else { mmap_ok(s, s2) }
+    } else if nr == SYS_MPROTECT {
+        mprotect_ok(s, s2)
     } else if nr == SYS_READ || nr == SYS_WRITE || nr == SYS_CLOSE || nr == SYS_FSTAT || nr == SYS_SOCKET || nr == SYS_BIND
         || nr == SYS_SETSOCKOPT || nr == SYS_SENDTO || nr == SYS_RECVFROM || nr == SYS_OPENAT || nr == SYS_PPOLL
         || nr == SYS_CLOCK_GETTIME || nr == SYS_GETRANDOM {
@@ -257,7 +283,7 @@ pub open spec fn sys_post(s: MState, s2: MState) -> bool {
 pub open spec fn nargs(nr: u64) -> nat {
     if nr == SYS_CLOSE || nr == SYS_EXIT_GROUP { 1 }
     else if nr == SYS_FSTAT || nr == SYS_CLOCK_GETTIME { 2 }
-    else if nr == SYS_READ || nr == SYS_WRITE || nr == SYS_SOCKET || nr == SYS_BIND || nr == SYS_GETRANDOM { 3 }
+    else if nr == SYS_READ || nr == SYS_WRITE || nr == SYS_SOCKET || nr == SYS_BIND || nr == SYS_GETRANDOM || nr == SYS_MPROTECT { 3 }
     else if nr == SYS_OPENAT { 4 }
     else if nr == SYS_SETSOCKOPT || nr == SYS_PPOLL { 5 }
     else if nr == SYS_MMAP || nr == SYS_SENDTO || nr == SYS_RECVFROM { 6 }
@@ -331,20 +357,22 @@ pub open spec fn io_got(s: MState, s2: MState) -> Seq<u8> {
     else { seq![] }
 }
 
-/// The exchange of the call made in `s` that came back in `s2`; `None` for one that only manages memory (`mmap`).
+/// The exchange of the call made in `s` that came back in `s2`; `None` for one that only manages memory.
 pub open spec fn io_abs(s: MState, s2: MState) -> Option<(IoCall, IoRet)> {
-    if s.gpr[0] == SYS_MMAP {
+    if s.gpr[0] == SYS_MMAP || s.gpr[0] == SYS_MPROTECT {
         None
     } else {
         Some((IoCall { nr: s.gpr[0], args: io_args(s), sent: io_sent(s) }, IoRet { ret: s2.gpr[0], got: io_got(s, s2) }))
     }
 }
 
-/// The registers across a system call: only rax, rcx and r11 change (SDM Vol. 2, SYSCALL; psABI §A.2.1).
+/// The registers across a system call: only rax, rcx and r11 change (SDM Vol. 2, SYSCALL; psABI §A.2.1). The
+/// constant-time mode is the thread's too (Intel document 370550-001 §3.1.9: the kernel switches it with the thread).
 pub open spec fn sys_ret(s: MState, s2: MState) -> bool {
     &&& s2.rip == s.rip
     &&& s2.xmm == s.xmm
     &&& s2.df == s.df
+    &&& s2.doitm == s.doitm
     &&& forall|j: int| 0 <= j < 16 && j != 0 && j != 1 && j != 11 ==> #[trigger] s2.gpr[j] == s.gpr[j]
 }
 
@@ -383,13 +411,14 @@ pub proof fn lemma_env_sat()
 // ---- witnesses ----
 
 /// close(2) needs nothing but a whole state and leaks its number and descriptor; an mmap with MAP_FIXED (0x32) or
-/// PROT_EXEC (7) has no row, and neither has execve (59); a page's worth and one byte is two pages.
+/// PROT_EXEC (7) has no row, neither has mprotect to anything but PROT_READ, nor execve (59); a page's worth and one byte is two pages.
 proof fn witness_sys(s: MState)
     requires state_ok(s),
     ensures
         s.gpr[0] == 3 ==> sys_pre(s) && sys_args(s) == seq![3u64, s.gpr[7]],
         s.gpr[0] == 9 && s.gpr[10] == 0x32 ==> !sys_pre(s),
         s.gpr[0] == 9 && s.gpr[2] == 7 ==> !sys_pre(s),
+        s.gpr[0] == 10 && s.gpr[2] == 5 ==> !sys_pre(s),
         s.gpr[0] == 59 ==> !sys_pre(s),
         page_up(4097) == 8192,
 {

@@ -256,22 +256,66 @@ first four. `check_table` accepts nothing unless they pass, because any row may 
 
 ## 8. Translation validation (`tv`)
 
-- **Certificate.** Per function, a list of cuts: a MIR position (a call stack of blocks, more than one deep where LLVM
-  inlined), an address, and atoms "this MIR scalar is in this register, stack slot or pointee". Every loop has a cut.
-- **Producer**, untrusted: runs LLVM's debug locations, register liveness and search to guess the atoms.
-- **Checker**: `cert_ok` demands that from each cut, symbolic execution of the machine code and of the MIR reach related
-  cuts with equal path conditions, and derives the leakage function. Path steps are bounded by the code size.
-- **The checker sees every certificate**, since a row's leakage function contains its callees'.
-- **Calls and recursion.** A row may use the other rows' refinement, and `mem`'s contracts, for its calls. `lemma_table_sound` closes that circle
-  by one induction on MIR fuel over the whole table. `check_table` is proved from it and `theorem_carry_ct`.
-- **Equal terms.** The checker needs a normal form for bit-vector terms and a small set of proved rewrite rules for what
-  LLVM's peephole passes do (multiplication by a constant, `lea` arithmetic, division by a constant, flags from
-  subtraction). There is no SMT solver in the trusted base. A missing rule rejects a function; it never accepts one.
+As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
+
+- **Terms** (`tv_term`). Both sides are run over one arena of 64-bit terms: variables, constants, bit-vector operations,
+  truncation, and loads from the memory at entry. The first 20 variables are the load base, FS base, return address, `rsp`
+  and the 16 registers at entry. A valuation gives them values.
+- **Normal form.** A term is built by constructors that apply the rewrite rules (`tv_bits`, `tv_term`), each proved to keep
+  the value, so equal terms get the same index. There is no SMT solver in the trusted base. A missing rule rejects a
+  function; it never accepts one.
+- **States** (`tv_sym`). The MIR frame is a function of the valuation (`sframe`). The machine state is a relation (`msim`):
+  registers, flags, the stack slots written; memory off the call's own stack is that at entry. `Rg` describes the integers a
+  shared parameter points to, by entry registers only, so it holds at every point of the call (`rgs_ok`).
+- **Transfer contract** (`tv_step::transfers`). From every state the symbolic one describes, `step_instr` succeeds, leaks
+  exactly the leaks given as terms, and ends in a state the new symbolic one describes. It may use the regions and the path's
+  facts. One file per instruction group; `None` refuses and claims nothing.
+- **MIR side** (`tv_mir*`, `tv_mt`). A tree of paths with their events; calls to loop-free bodies are unfolded in place. A path
+  on which MIR panics is `Dead`: the machine code there is not looked at.
+- **Certificate** (`tv_fun::Cert`): the code length and a list of cuts. A cut (`tv_cut`) is a MIR block of the row's own body, an
+  address, the symbolic state of both sides over its own arena, facts, and where each of its own variables is read from when it
+  is entered. Cut 0 is the entry, built by the checker (`tv_entry`). Every loop needs a cut.
+- **Checker** (`tv_seg`, `tv_mx`). From each cut it runs the MIR first, then the machine at each leaf under that path's facts.
+  Both must reach the same cut, or both return with the result in place. It also shows that the row has an entry whose MIR run
+  completes (`sat_row`), so that no claim is vacuous.
+- **Leakage** (`tv_leak`). The trees, read as a program over the public words and the MIR trace, are the row's `LeakFn`. If a
+  leaked term is not a function of those, the row still refines but has no leakage function.
+- **Table** (`tv.rs`). `cert_ok` says that a row's claim at MIR fuel `n + 1` follows from every row's claim at `n`;
+  `lemma_table_sound` closes the circle by induction on the fuel. The rows' own machine CALLs are refused so far, so nothing
+  uses the other rows' claims yet.
+- **The producer** is not written. It runs LLVM's debug locations, register liveness and search to guess the cuts; nothing it says is trusted.
 - **Taming LLVM.** Vectorised loops are the hardest case to relate. Spike: build with `-C no-vectorize-loops
   -C no-vectorize-slp` and, separately, at `opt-level=1`; measure throughput and how many functions each leaves simple.
   The flags change the shipped build, so the choice needs the numbers.
 - **The gate** runs the checker on the executable that ships and names its hash. It must be complete: every address
   reachable from the entry point lies in an accepted row or a byte routine.
+
+### 8.1 What the checker refuses
+
+- **Every row of today's executable.** It imports from glibc, so `elf::loaded` holds of no state and no entry exists
+  (`sat_row`, `mem_img::img_ok`). Rows can be accepted once the build has no libc (D8, `cl-x86-rt`). The tests drop those relocations.
+- **Types with no layout row.** `tests/tv_survey.rs` looks at the functions of `wire`, `crypto`, `h3`, `quic`, `tls` and `os` that are symbols of
+  their own: 253 have a signature that is not integers only, and 210 of those have a type whose layout is in none of the dumps.
+- **CALL**, direct and through the GOT; jump tables; SSE; ADC, SBB, DIV; reads of the image's constants.
+- **MIR**: 128-bit integers, DIV and REM, `&mut` and by-value aggregates as parameters, results that are not one integer, writes through references.
+
+### 8.2 What the dump lacks
+
+`tools/ct-driver/src/dump.rs` starts its layout walk (`lay_work`) from the types of allocated constants. It needs, from every
+local of every body, and from there through fields as now:
+
+- **a layout row for each tuple, struct and enum**, the ones only behind a reference included. Of the 210 functions, 75 return such a tuple,
+  38 such a struct or enum, and 97 have only a parameter like that. The model derives the pass mode from the layout (`abi_pass`), so no other row is needed for it;
+- **rustc's own pass modes** (`FnAbi`: `PassMode` of each argument and of the result), as a cross-check. `abi_pass` derives them from the
+  psABI's rules, but the Rust ABI is unspecified and the derivation has nothing in the dump to be compared with.
+
+The three trial functions of `tasks.md`:
+
+| Function | Stops at |
+|---|---|
+| `crypto::bignum::select_n` | result tuple `([u64; n], Vec)` without a layout, returned indirectly; CALL to `ct_mask`, `memset`, `memcpy`; a vectorised loop |
+| `wire::varint::parse_varint` | result enum without a layout, returned indirectly; a jump table; a CALL on the panic paths only |
+| `crypto::p256::scalar_in_range` | eight CALLs of `mont::load_be64`; `sbb` chains. `load_be64` itself needs no layout and no CALL |
 
 ## 9. Translation validation or verified compilation
 

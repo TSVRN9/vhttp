@@ -1,0 +1,13 @@
+[package]
+name = "rt"
+version = "0.1.0"
+edition = "2021"
+
+# The runtime of the static executable (docs/x86/runtime.md): plain Rust and assembly, linked by the `os-static` binary only.
+[dependencies]
+heap = { path = "../heap" }
+
+[features]
+# what only the executable may define: `_start`, the panic handler, the global allocator, memcpy and its like. Off beside std
+# (cargo test --workspace).
+exe = []
