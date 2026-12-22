@@ -300,8 +300,9 @@ pub proof fn lemma_covers_len(names: Seq<Seq<u8>>, a: Seq<u8>)
     reveal(covers);
 }
 
-/// The octets the names of a chain within `tls::config::MAX_CERT_CHAIN` take, at most: 192 for each of the certificate's.
-pub const NAMES_MEM: usize = 24 + 192 * 0x1_0000;
+/// The octets the names of a chain within `tls::config::MAX_CERT_CHAIN` take, at most: 96 for each of the certificate's (a
+/// node of 12 a bit), in a buffer made at the nodes' number (`Trie::fit`).
+pub const NAMES_MEM: usize = 12 + 96 * 0x1_0000;
 
 /// The names of the server's certificate, as `covers` reads them.
 pub struct Names {
@@ -474,8 +475,8 @@ fn gnames(b: &[u8], g0: usize, g1: usize) -> (r: (Option<Names>, Ghost<nat>))
     ensures
         match r.0 {
             None => spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) is None,
-            Some(n) => n.wf() && spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) == Some(n@) && n.mem() <= 24 + 192
-                * b@.len(),
+            Some(n) => n.wf() && spec_gnames(b@, g0 as int, g1 as int, Seq::empty()) == Some(n@) && n.t.size() <= 1 + 8 * (
+            g1 - g0),
         },
         r.1@ <= 10 * (g1 - g0),
 {
@@ -628,9 +629,9 @@ pub fn names(b: &[u8]) -> (r: (Option<Names>, Ghost<nat>))
     ensures
         match r.0 {
             None => spec_names(b@).len() == 0,
-            Some(n) => n.wf() && n@ == spec_names(b@) && n@.len() > 0 && n.mem() <= 24 + 192 * b@.len(),
+            Some(n) => n.wf() && n@ == spec_names(b@) && n@.len() > 0 && n.mem() <= 12 + 96 * b@.len(),
         },
-        r.1@ <= 11 * b@.len(),
+        r.1@ <= 19 * b@.len() + 1,
 {
     proof {
         reveal(spec_names);
@@ -642,7 +643,8 @@ pub fn names(b: &[u8]) -> (r: (Option<Names>, Ghost<nat>))
     if n.t.is_empty() {
         (None, Ghost(w0 + w1))
     } else {
-        (Some(n), Ghost(w0 + w1))
+        let (t, Ghost(w2)) = n.t.fit();
+        (Some(Names { t }), Ghost(w0 + w1 + w2))
     }
 }
 

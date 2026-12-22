@@ -612,7 +612,7 @@ pub open spec fn cfg_cand(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> Seq<SpecCe
 /// `load`'s work on the operator's arguments and files: linear in their octets (each parser's linear constant, the
 /// copies and the key's wipes), the RSA key's checks at `c_key` of the key file's octets, and `build_config` of the chain it builds.
 pub open spec fn c_load(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> nat {
-    12 * args.len() + 4 * tot(args) + 4 + 43 * tot(files) + 30 + c_key(2 * tot(files)) + 866 * tot(files)
+    12 * args.len() + 4 * tot(args) + 4 + 43 * tot(files) + 30 + c_key(2 * tot(files)) + 874 * tot(files) + 1
         + c_build_config(cfg_cand(args, files))
 }
 
@@ -1645,7 +1645,7 @@ pub open spec fn c_pre(sa: Seq<Seq<u8>>, sf: Seq<Seq<u8>>, fc: nat, fk: nat) -> 
 proof fn lemma_c_load_end(sa: Seq<Seq<u8>>, sf: Seq<Seq<u8>>, fc: nat, fk: nat, n: nat, t: nat, wp: nat, w5: nat, w6: nat)
     requires
         wp <= c_pre(sa, sf, fc, fk),
-        w5 <= 710 * n + 156 * t,
+        w5 <= 710 * n + 164 * t + 1,
         w6 <= c_build_config(cfg_cand(sa, sf)),
         fc <= tot(sf),
         fk <= tot(sf),
@@ -1676,7 +1676,7 @@ proof fn lemma_c_load(
         w2 <= 24 * fc,
         w3 <= 17 * fk + 30,
         w4 <= c_key(2 * tot(sf)),
-        w5 <= 710 * n + 156 * t,
+        w5 <= 710 * n + 164 * t + 1,
         w6 <= c_build_config(cfg_cand(sa, sf)),
         fc <= tot(sf),
         fk <= tot(sf),
