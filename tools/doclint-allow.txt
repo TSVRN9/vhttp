@@ -4,8 +4,8 @@ TRUSTED.md	asn1/bmpstring.rs	vest_lib 0.2.2, a dependency
 TRUSTED.md	asn1/universalstring.rs	vest_lib 0.2.2, a dependency
 TRUSTED.md	asn1/utf8string.rs	vest_lib 0.2.2, a dependency
 TRUSTED.md	axiom_array_from_seq	vest_lib 0.2.2, a dependency
-TRUSTED.md	bb19	a MIR basic block
-TRUSTED.md	bb22	a MIR basic block
+TRUSTED.md	bb18	a MIR basic block
+TRUSTED.md	bb21	a MIR basic block
 TRUSTED.md	combinators/bytes/exec.rs	vest_lib 0.2.2, a dependency
 TRUSTED.md	combinators/bytes/spec.rs	vest_lib 0.2.2, a dependency
 TRUSTED.md	combinators/marker/exec.rs	vest_lib 0.2.2, a dependency

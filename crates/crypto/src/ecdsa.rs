@@ -142,6 +142,7 @@ pub open spec fn spec_ecdsa_p256_sha256_sign(d: Seq<u8>, msg: Seq<u8>) -> Option
 /// at most ECDSA_SIGN_MAX_ATTEMPTS attempts.
 #[inline(never)]
 #[ct::secret(d)] #[ct::public(msg)]
+#[verifier::spinoff_prover]
 pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat>))
     requires
         d@.len() == 32,
@@ -686,6 +687,7 @@ spec fn sc(l: [u64; 4]) -> int {
 }
 
 // The Montgomery constants for n, checked by Z3 on literals; n > 2^255 bounds reduce_n.
+#[verifier::spinoff_prover]
 proof fn lemma_mont_consts_n()
     ensures
         v4(N_LIMBS) == p256_n(),
@@ -875,6 +877,7 @@ proof fn lemma_ecdsa_r_lt_n(k: nat)
 // RFC 6979 §2.4 step 4: s = k^-1 (h + r d) mod n on plain values, with k^-1 = k^(n - 2) (D4).
 // The four inputs go into Montgomery form, and s comes back out.
 #[ct::secret(d, h, k, r)]
+#[verifier::spinoff_prover]
 fn ecdsa_s_exec(d: &[u64; 4], h: &[u64; 4], k: &[u64; 4], r: &[u64; 4]) -> (res: ([u64; 4], Ghost<nat>))
     requires
         v4(*d) < p256_n(),
@@ -888,8 +891,6 @@ fn ecdsa_s_exec(d: &[u64; 4], h: &[u64; 4], k: &[u64; 4], r: &[u64; 4]) -> (res:
     hide(ecdsa_r);
     hide(scalar_mult);
     hide(point_add);
-    hide(spec_hmac_sha256);
-    hide(spec_sha256);
     proof {
         lemma_mont_consts_n();
         lemma_exp_const_n();
@@ -1050,6 +1051,7 @@ proof fn lemma_rfc6979_step(x: Seq<u8>, h1: Seq<u8>, i: nat)
 }
 
 // I2OSP(x, 32) round-trips through OS2IP for x < p < 2^256 = 256^32.
+#[verifier::spinoff_prover]
 proof fn lemma_os2ip_i2osp_p(x: nat)
     requires
         x < p256_p(),

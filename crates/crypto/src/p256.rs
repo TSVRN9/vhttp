@@ -635,6 +635,7 @@ proof fn lemma_to_mont(x: [u64; 4], r: [u64; 4])
 // ct: public b, off (peer input only; never call on secret data)
 // `d` is read only by proof code, which a plain `cargo build` erases.
 #[allow(unused_variables)]
+#[verifier::spinoff_prover]
 pub(crate) fn fe_from_be(b: &[u8], off: usize) -> (r: Option<[u64; 4]>)
     requires
         off + 32 <= b@.len(),
