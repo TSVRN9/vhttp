@@ -575,6 +575,7 @@ mod crates/shell/src/units_g/mod.rs pub impl_units ;
 mod crates/shell/src/units_g/mod.rs pub dgram ;
 mod crates/shell/src/units_g/mod.rs pub transmit ;
 mod crates/shell/src/units_g/mod.rs pub state ;
+mod crates/textgate/src/lib.rs pub adapter ;
 mod crates/textgate/src/lib.rs pub bytes ;
 mod crates/textgate/src/lib.rs pub code ;
 mod crates/textgate/src/lib.rs pub gate ;

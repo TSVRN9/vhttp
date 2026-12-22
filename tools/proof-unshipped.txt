@@ -122,13 +122,11 @@ ctmir::tiny_types_ok
 ctmir::tiny_tys
 ctmir::tiny_xor
 h3::lemma_an_body
-h3::lemma_first_cookie_kept
 h3::lemma_lines_none
 h3::lemma_lines_step
 h3::lemma_p6_send_body
 h3::lemma_p6_shutdown
 h3::lemma_paid
-h3::lemma_rfc_one_cookie
 h3::lemma_send_step_body
 h3::lemma_shutdown_closed
 h3::lemma_shutdown_none
@@ -143,7 +141,6 @@ h3::lemma_view_shutdown
 h3::lemma_wlen_send_body
 h3::lemma_wlen_shutdown
 h3::lemma_writes_append
-h3::req_machine::lemma_headers_join
 quic::amp::AmpBudget::lemma_budget_open
 quic::lemma_cat4
 quic::lemma_cid_reuse_empty

@@ -792,7 +792,7 @@ impl Names {
             if !p {
                 return (false, Ghost(w0 + w1));
             }
-            let (g, Ghost(w2)) = v6(a, 1, j);
+            let (g, Ghost(w2)) = v6_at(a, 1, j);
             let Some(g) = g else { return (false, Ghost(w0 + w1 + w2)) };
             let k = v6_key(&g);
             let (r, Ghost(w3)) = self.t.has(k.as_slice());
