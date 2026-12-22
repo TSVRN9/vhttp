@@ -28,6 +28,7 @@ pub mod decode;
 pub mod sys;
 pub mod step;
 pub mod elf;
+pub mod elf_read;
 pub mod abi;
 pub mod asm;
 pub mod mem;
