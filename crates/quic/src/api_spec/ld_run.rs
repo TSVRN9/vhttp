@@ -855,8 +855,13 @@ pub open spec fn sat_ld2() -> LdRun {
     sat_ldi().then(LdAct::Discard { k: PacketKind::Handshake }, LdState { v: sat_d2(), ..sat_numbered() })
 }
 
+/// A packet processed opens a new burst allowance; the discard had opened one already, so nothing moves.
+pub open spec fn sat_ldb() -> LdRun {
+    sat_ld2().then(LdAct::Burst, LdState { v: sat_d2(), ..sat_numbered() })
+}
+
 pub open spec fn sat_ld3() -> LdRun {
-    sat_ld2().then(LdAct::Pump { mad: 25_000, now: 0 }, LdState { v: sat_d3(), ..sat_numbered() })
+    sat_ldb().then(LdAct::Pump { mad: 25_000, now: 0 }, LdState { v: sat_d3(), ..sat_numbered() })
 }
 
 /// A connection that closed before it sent anything: its Initial and then its Handshake keys gone (`gi`, `gh`: gone or not).
@@ -934,9 +939,12 @@ proof fn lemma_sat_fit()
 
 pub proof fn lemma_sat_ld()
     ensures
-        ld_ok(sat_ld0()) && ld_ok(sat_ld1()) && ld_ok(sat_ldi()) && ld_ok(sat_ld2()) && ld_ok(sat_ld3()),
-        sat_ld1().grew(sat_ld0()) && sat_ld2().grew(sat_ld1()) && sat_ld3().grew(sat_ld2()),
-        ld_dry(sat_ld0(), sat_ld1()) && ld_sent(sat_ld0(), sat_ld1(), 25_000) && ld_quiet(sat_ld1(), sat_ld2()) && ld_quiet(sat_ld2(), sat_ld3()),
+        ld_ok(sat_ld0()) && ld_ok(sat_ld1()) && ld_ok(sat_ldi()) && ld_ok(sat_ld2()) && ld_ok(sat_ldb()) && ld_ok(sat_ld3()),
+        sat_ld1().grew(sat_ld0()) && sat_ld2().grew(sat_ld1()) && sat_ldb().grew(sat_ld2()) && sat_ld3().grew(sat_ldb()),
+        ld_dry(sat_ld0(), sat_ld1()) && ld_sent(sat_ld0(), sat_ld1(), 25_000) && ld_quiet(sat_ld1(), sat_ld2())
+            && ld_quiet(sat_ld2(), sat_ldb()) && ld_quiet(sat_ldb(), sat_ld3()),
+        sat_ldb().last() == sat_ld2().last(),
+        crate::api::recovery::rec_step_burst_reset(sat_d2(), sat_d2()),
         sat_ld0().last() == ld_init(0),
         sat_ld1().last().v == sat_v1() && sat_ld2().last().v == sat_d2() && sat_ld3().last().v == sat_d3(),
         sat_ld1().last().next == sat_numbered().next && sat_ld2().last().next == sat_numbered().next
@@ -993,7 +1001,8 @@ pub proof fn lemma_sat_ld()
     lemma_kind_then(sat_ldi(), LdAct::Discard { k: h }, sat_ld2().last());
     assert(sat_v1().space_gen =~= seq![0u32, 0, 0]);
     assert(sat_d2().space_gen =~= seq![1u32, 1, 0]);
-    lemma_kind_then(sat_ld2(), LdAct::Pump { mad: 25_000, now: 0 }, sat_ld3().last());
+    lemma_kind_then(sat_ld2(), LdAct::Burst, sat_ld2().last());
+    lemma_kind_then(sat_ldb(), LdAct::Pump { mad: 25_000, now: 0 }, sat_ld3().last());
     let (si, s2) = (sat_ldi().last(), sat_ld2().last());
     assert(s1.fl.update(0, e) =~= n.fl);
     assert(rec_step_discard(sat_v1(), sat_d1(), k, 1));
@@ -1013,7 +1022,8 @@ pub proof fn lemma_sat_ld()
     lemma_grew_trans(sat_ld1(), sat_ldi(), sat_ld2());
     lemma_quiet_chain(sat_ld1(), sat_ldi(), sat_ld2());
     assert(rec_step_pump(sat_d2(), sat_d3(), 0, 0));
-    lemma_ld_then(sat_ld2(), LdAct::Pump { mad: 25_000, now: 0 }, sat_ld3().last());
+    lemma_ld_then(sat_ld2(), LdAct::Burst, s2);
+    lemma_ld_then(sat_ldb(), LdAct::Pump { mad: 25_000, now: 0 }, sat_ld3().last());
 }
 
 } // verus!

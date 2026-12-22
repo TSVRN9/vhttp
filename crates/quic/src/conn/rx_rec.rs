@@ -90,13 +90,13 @@ pub open spec fn rx_frames_len(packets: Seq<SpecPlain>, i: nat) -> int {
     if i < packets.len() { packets[i as int].frames.len() as int } else { 0 }
 }
 
-/// The position in the datagram an event comes from: `AddPath` before every frame, `Burst(i)` then `DiscardInitial(i)`
-/// after packet `i`'s frames (they run once the packet is recorded), an ACK or PATH_RESPONSE at its frame.
+/// The position in the datagram an event comes from: `AddPath` before every frame, `DiscardInitial(i)` then `Burst(i)`
+/// after packet `i`'s frames (the packet is recorded between them), an ACK or PATH_RESPONSE at its frame.
 pub open spec fn rx_ev_pos(packets: Seq<SpecPlain>, e: RxRecEv) -> (int, int) {
     match e {
         RxRecEv::AddPath(_) => (-1, 0),
-        RxRecEv::Burst(i) => (i as int, rx_frames_len(packets, i)),
-        RxRecEv::DiscardInitial(i) => (i as int, rx_frames_len(packets, i) + 1),
+        RxRecEv::DiscardInitial(i) => (i as int, rx_frames_len(packets, i)),
+        RxRecEv::Burst(i) => (i as int, rx_frames_len(packets, i) + 1),
         RxRecEv::Ack(i, j) | RxRecEv::Challenge(i, j) => (i as int, j as int),
         RxRecEv::Validated(_, i, j) => (i as int, j as int),
     }

@@ -8,6 +8,11 @@ use super::conn_step::*;
 use crate::conn::*;
 use super::conn_view::SpecConn;
 use super::h3s_ensures::*;
+#[allow(unused_imports)]
+use h3::api_spec::h3_view::SpecH3;
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use h3::api_spec::h3_vocab::v_frame;
 use super::h3s_view::SpecH3Server;
 use super::pipe_step::*;
 use crate::aead::SpecKeyPair;
@@ -33,6 +38,8 @@ use h3::codes::{FRAME_GOAWAY, H3_REQUEST_CANCELLED};
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use super::conn_paths::conn_paths_kept;
+#[cfg(verus_keep_ghost)]
+use super::conn_rx::conn_rx_run;
 verus! {
 
 /// Only the connection moved: h3, the pending queue, the write history and the reset-id set are as they were. Every
@@ -50,6 +57,17 @@ pub open spec fn h3s_step_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<App
     &&& new.reset_ids == old.reset_ids
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
+    // What h3 emitted, exactly.
+    &&& h3s_pump_emits(old, new)
+}
+
+/// An application call on stream `id`, for the rest of h3: every other stream's state and history kept, `id`'s history
+/// too, our control stream, and h3 neither closed nor reopened.
+pub open spec fn h3s_app_call(h0: SpecH3, h1: SpecH3, id: u64) -> bool {
+    &&& v_frame(h0, h1, Some(id))
+    &&& h1.v_req_hist(id) == h0.v_req_hist(id)
+    &&& h1.v_closed() == h0.v_closed()
+    &&& h1.v_ctrl_bytes() == h0.v_ctrl_bytes()
 }
 
 /// `on_datagram`: the connection's step on the packets, then `pump` from there.
@@ -144,6 +162,8 @@ pub open spec fn h3s_step_send_response(
     &&& new.conn.v_keeps_later(old.conn)
     // A GOAWAY sent stays sent.
     &&& h3s_h3_grew(old.h3, new.h3)
+    // The other requests stay as they were.
+    &&& h3s_app_call(old.h3, new.h3, id)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.1
@@ -232,13 +252,20 @@ pub open spec fn h3s_step_send_body(
     &&& new.v_conn_spec().hs.peer_tp == old.v_conn_spec().hs.peer_tp
     &&& conn_no_revival(old.v_conn_spec(), new.v_conn_spec())
     &&& crate::conn::conn_rx_ended(old.v_conn_spec(), new.v_conn_spec())
+    // Master clause A1: no frame received, and what was read of each stream is still read (api_spec/conn_rx.rs).
+    &&& conn_rx_run(old.v_conn_spec(), new.v_conn_spec(), Seq::empty())
     &&& new.reset_ids == old.reset_ids
+    // No send completes the handshake (RFC 9001 §4.1.2).
+    &&& new.conn.v_live(crate::payload::PacketKind::OneRtt) == old.conn.v_live(crate::payload::PacketKind::OneRtt)
     // Nothing reaches h3 from the peer.
     &&& new.heard == old.heard
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
     // A GOAWAY sent stays sent.
     &&& h3s_h3_grew(old.h3, new.h3)
+    // Every request waiting for the application still waits, and the other streams stay as they were.
+    &&& new.held == old.held
+    &&& h3s_app_call(old.h3, new.h3, id)
 }
 
 /// The GOAWAY frame naming request `id` (RFC 9114 §7.2.6).
@@ -261,6 +288,8 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
     &&& new.h3.v_closed() == old.h3.v_closed()
     &&& new.h3.v_highest_accepted() == old.h3.v_highest_accepted()
     &&& h3s_h3_grew(old.h3, new.h3)
+    // A GOAWAY touches no request.
+    &&& v_frame(old.h3, new.h3, None)
     &&& new.started ==> h3s_h3_told(new.h3)
     &&& old.started && !h3s_h3_told(old.h3) ==> {
         let id = goaway_id(old.h3.v_highest_accepted(), Seq::empty());
@@ -278,6 +307,8 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
     &&& new.conn.hs.peer_tp == old.conn.hs.peer_tp
     &&& conn_no_revival(old.conn, new.conn)
     &&& crate::conn::conn_rx_ended(old.conn, new.conn)
+    // Master clause A1: no frame received, and what was read of each stream is still read (api_spec/conn_rx.rs).
+    &&& conn_rx_run(old.conn, new.conn, Seq::empty())
     &&& conn_paths_kept(old.conn, new.conn)
 }
 

@@ -280,6 +280,7 @@ pub proof fn lemma_core_kept_g(v0: SpecQuicServer, v1: SpecQuicServer, g: nat)
     reveal(qsg_phase_ok);
     reveal(qsg_send_ok);
     reveal(qsg_known_ok);
+    reveal(qsg_done_ok);
     assert(qsg_init_ok(c, v0.level, v0.init_end, v0.fed_i, v0.init_rx));
     assert(qsg_fed_ok(c, v0.fed_i, v0.fed_h));
     assert(qsg_phase_ok(c, v0.tls));

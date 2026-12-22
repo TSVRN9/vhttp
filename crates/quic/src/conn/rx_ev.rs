@@ -56,10 +56,12 @@ impl Connection {
         &&& Connection::rx_no_validated(a, b)
     }
 
-    /// An rx op that is no recovery event (`rx_quiet`) and keeps the receive state and the paths (`frames_kept_g`).
+    /// An rx op that is no recovery event (`rx_hush`), adds nothing to a path's history and keeps the
+    /// receive state and the paths (`frames_kept_g`).
     pub(super) proof fn lemma_still_quiet(a: Connection, b: Connection, path: PathId, g: nat)
         requires
-            Connection::rx_quiet(a, b),
+            Connection::rx_hush(a, b),
+            crate::api_spec::path_heard::tr_same(a.paths, b.paths),
             b.frames_kept_g(a, g),
         ensures
             Connection::rx_still(a, b, path),
@@ -75,7 +77,7 @@ impl Connection {
     /// `lemma_still_quiet` where validations may start: what it owes, the paths' step aside.
     pub(super) proof fn lemma_calm_parts(a: Connection, b: Connection, path: PathId, g: nat)
         requires
-            Connection::rx_calm(a, b),
+            Connection::rx_hush(a, b),
             b.frames_kept_g(a, g),
         ensures
             b.rs == a.rs,
@@ -627,8 +629,8 @@ impl Connection {
 
     // ---- A packet's record (`after_frames_b`).
 
-    /// What follows packet `i`'s frames: its record (the only one, and new), the burst allowance it opens (RFC 9002 §7.7),
-    /// then at most the Initial discard, both at the packet's end.
+    /// What follows packet `i`'s frames: at most the Initial discard, then its record (the only one, and new) and the burst
+    /// allowance it opens (RFC 9002 §7.7), both at the packet's end.
     #[verifier::opaque]
     pub(super) open(super) spec fn rx_after_work(a: Connection, b: Connection, evs: Seq<RxRecEv>, cx: RxCx, i: int) -> bool {
         let req = b.rx_rec_req(a, cx.path);
@@ -645,29 +647,31 @@ impl Connection {
         &&& crate::api_spec::path_heard::paths_heard(a.paths, b.paths, evs, a.hs_path, cx, false)
     }
 
-    /// Packet `i`'s record, not one of the space's before, and its new allowance.
-    pub(super) proof fn lemma_after_record(a: Connection, b: Connection, cx: RxCx, i: int)
+    /// Packet `i`'s record, not one of the space's before, and its new allowance. `d` is `a` past the Initial discard that
+    /// goes with the first Handshake packet (`validate_hs_path_b`, RFC 9001 §4.9.1).
+    #[verifier::spinoff_prover]
+    pub(super) proof fn lemma_after_record(a: Connection, d: Connection, b: Connection, cx: RxCx, i: int)
         requires
             0 <= i < cx.packets.len(),
-            rec_step_burst_reset(a.rs_view()->0, b.rs_view()->0),
-            crate::api_spec::ld_heard::did_one(a.ld_run(), b.ld_run(), crate::api_spec::ld_run::LdAct::Burst),
+            d == a || Connection::hs_validated(a, d) && cx.packets[i].kind is Handshake,
+            d.paths.ids() == a.paths.ids(),
+            forall|q: PathId| q != a.hs_path ==> #[trigger] d.paths.state_spec(q) == a.paths.state_spec(q),
+            rec_step_burst_reset(d.rs_view()->0, b.rs_view()->0),
+            crate::api_spec::ld_heard::did_one(d.ld_run(), b.ld_run(), crate::api_spec::ld_run::LdAct::Burst),
             !a.recv(cx.packets[i].kind).received_pns().contains(cx.packets[i].pn),
             forall|j: PacketKind| #[trigger] b.recv(j).received_pns() == if j == cx.packets[i].kind {
                 a.recv(j).received_pns().insert(cx.packets[i].pn)
             } else {
                 a.recv(j).received_pns()
             },
-            b.paths == a.paths,
-            b.live(PacketKind::Initial) == a.live(PacketKind::Initial),
+            b.paths == d.paths,
+            b.live(PacketKind::Initial) == d.live(PacketKind::Initial),
         ensures
-            Connection::rx_after_work(a, b, seq![RxRecEv::Burst(i as nat)], cx, i),
+            exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(a, b, e, cx, i),
     {
         reveal(Connection::rx_after_work);
         let e = RxRecEv::Burst(i as nat);
-        lemma_sound_one(a.rec_st(), b.rec_st(), e, cx);
-        lemma_rx_ev_pos_one(cx.packets, seq![e]);
-        crate::api_spec::path_heard::lemma_heard_same(a.paths, b.paths, seq![e], a.hs_path, cx, false);
-        assert(seq![e][0] == e);
+        let g = RxRecEv::DiscardInitial(i as nat);
         let req = b.rx_rec_req(a, cx.path);
         assert forall|x: (PacketKind, u64)| #[trigger] (req.recorded)(x) <==> x == (cx.packets[i].kind, cx.packets[i].pn) by {
             assert(b.recv(x.0).received_pns() == if x.0 == cx.packets[i].kind {
@@ -676,6 +680,45 @@ impl Connection {
                 a.recv(x.0).received_pns()
             });
         }
+        assert(b.paths.has(cx.path) == a.paths.has(cx.path));
+        assert forall|q: PathId| !#[trigger] (req.validated)(q) by {
+            if (req.validated)(q) {
+                assert(d.paths.state_spec(q) == a.paths.state_spec(q));
+            }
+        }
+        lemma_sound_one(d.rec_st(), b.rec_st(), e, cx);
+        let es = if a.live(PacketKind::Initial) && !d.live(PacketKind::Initial) { seq![g, e] } else { seq![e] };
+        if a.live(PacketKind::Initial) && !d.live(PacketKind::Initial) {
+            assert(rx_rec_ev_ok(a.rec_st(), d.rec_st(), g, cx.path, cx.packets, cx.now, cx.tp));
+            lemma_sound_one(a.rec_st(), d.rec_st(), g, cx);
+            lemma_sound_cat(a.rec_st(), d.rec_st(), b.rec_st(), seq![g], seq![e], cx);
+            assert(seq![g] + seq![e] =~= es);
+            assert(es[0] == g && es[1] == e);
+        } else {
+            lemma_rx_ev_pos_one(cx.packets, es);
+            assert(es[0] == e);
+        }
+        assert(es.contains(e));
+        crate::api_spec::path_heard::lemma_tr_refl(a.paths);
+        crate::api_spec::path_heard::lemma_heard_same(a.paths, a.paths, es, a.hs_path, cx, false);
+        if d != a {
+            crate::api_spec::path_heard::lemma_heard_then(a.paths, a.paths, d.paths, a.hs_path, AmpEv::Validated, es, a.hs_path, cx, false);
+        }
+        assert(Connection::rx_after_work(a, b, es, cx, i));
+    }
+
+    /// The first Handshake packet from the peer (RFC 9000 §8.1, RFC 9001 §4.9.1): the handshake's path is validated and the
+    /// Initial space, if live, discarded.
+    pub(super) open(super) spec fn hs_validated(a: Connection, d: Connection) -> bool {
+        let k = PacketKind::Initial;
+        &&& !d.live(k)
+        &&& a.live(k) ==> rec_step_discard(a.rs_view()->0, d.rs_view()->0, k, a.rs.store(k).ents().len())
+            && crate::api_spec::ld_heard::did_one(a.ld_run(), d.ld_run(), crate::api_spec::ld_run::LdAct::Discard { k })
+        &&& !a.live(k) ==> d.rs == a.rs
+        &&& a.paths.has(a.hs_path) && d.paths.has(a.hs_path)
+        &&& d.paths.amp_trace(a.hs_path) == a.paths.amp_trace(a.hs_path).push(AmpEv::Validated)
+        &&& forall|q: PathId| #[trigger] d.paths.ever(q) == a.paths.ever(q)
+        &&& forall|q: PathId| q != a.hs_path ==> #[trigger] d.paths.path(q) == a.paths.path(q)
     }
 
     pub(super) proof fn lemma_after_still(a: Connection, b: Connection, c: Connection, e: Seq<RxRecEv>, cx: RxCx, i: int)
@@ -720,96 +763,6 @@ impl Connection {
         assert(e + Seq::<RxRecEv>::empty() =~= e);
         assert(r.new_path ==> r1.new_path);
         assert(r.discarded ==> r1.discarded);
-    }
-
-    /// RFC 9000 §8.1: the Handshake packet `i`, recorded, validated the handshake's path; `e2` holds no challenge.
-    proof fn lemma_after_heard(a: Paths, b: Paths, c: Paths, e1: Seq<RxRecEv>, e2: Seq<RxRecEv>, hs: PathId, cx: RxCx, i: int)
-        requires
-            crate::api_spec::path_heard::paths_heard(a, b, e1, hs, cx, false),
-            e1 == seq![RxRecEv::Burst(i as nat)],
-            forall|x: int| 0 <= x < e2.len() ==> !(#[trigger] e2[x] is Challenge),
-            0 <= i < cx.packets.len(),
-            cx.packets[i].kind is Handshake,
-            b.has(hs),
-            c.ever(hs),
-            c.amp_trace(hs) == b.amp_trace(hs).push(AmpEv::Validated),
-            forall|q: PathId| #[trigger] c.ever(q) == b.ever(q),
-            forall|q: PathId| q != hs ==> #[trigger] c.path(q) == b.path(q),
-        ensures
-            crate::api_spec::path_heard::paths_heard(a, c, e1 + e2, hs, cx, false),
-    {
-        // The packet's record is the cause: both steps are read with the whole of its work.
-        let e = e1 + e2;
-        assert(e[0] == RxRecEv::Burst(i as nat));
-        assert(e.contains(RxRecEv::Burst(i as nat)));
-        crate::api_spec::path_heard::lemma_heard_more(a, b, e1, e2, hs, cx, false);
-        crate::api_spec::path_heard::lemma_heard_then(a, b, c, hs, AmpEv::Validated, e, hs, cx, false);
-    }
-
-    /// RFC 9001 §4.9.1: the first Handshake packet's record discards the Initial space (`validate_hs_path_b`).
-    pub(super) proof fn lemma_after_discard(a: Connection, b: Connection, c: Connection, cx: RxCx, i: int)
-        requires
-            Connection::rx_after_work(a, b, seq![RxRecEv::Burst(i as nat)], cx, i),
-            0 <= i < cx.packets.len(),
-            cx.packets[i].kind is Handshake,
-            forall|j: PacketKind| #[trigger] c.recv(j).received_pns() == b.recv(j).received_pns(),
-            forall|q: PathId| q != b.hs_path ==> #[trigger] c.paths.state_spec(q) == b.paths.state_spec(q),
-            c.paths.ids() == b.paths.ids(),
-            !c.live(PacketKind::Initial),
-            b.live(PacketKind::Initial) ==> rec_step_discard(b.rs_view()->0, c.rs_view()->0, PacketKind::Initial,
-                b.rs.store(PacketKind::Initial).ents().len()),
-            b.live(PacketKind::Initial) ==> crate::api_spec::ld_heard::did_one(b.ld_run(), c.ld_run(), crate::api_spec::ld_run::LdAct::Discard { k: PacketKind::Initial }),
-            !b.live(PacketKind::Initial) ==> c.rs == b.rs,
-            b.hs_path == a.hs_path,
-            b.amp_grew(a),
-            b.paths.has(b.hs_path),
-            c.paths.amp_trace(b.hs_path) == b.paths.amp_trace(b.hs_path).push(AmpEv::Validated),
-            forall|q: PathId| #[trigger] c.paths.ever(q) == b.paths.ever(q),
-            forall|q: PathId| q != b.hs_path ==> #[trigger] c.paths.path(q) == b.paths.path(q),
-        ensures
-            exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(a, c, e, cx, i),
-    {
-        reveal(Connection::rx_after_work);
-        let e1 = seq![RxRecEv::Burst(i as nat)];
-        let d = RxRecEv::DiscardInitial(i as nat);
-        let (r1, r) = (b.rx_rec_req(a, cx.path), c.rx_rec_req(a, cx.path));
-        assert forall|x: (PacketKind, u64)| #[trigger] (r.recorded)(x) <==> (r1.recorded)(x) by {
-            assert(c.recv(x.0).received_pns() == b.recv(x.0).received_pns());
-        }
-        assert(!r.new_path) by {
-            if r.new_path {
-                assert(c.paths.has(cx.path) == b.paths.has(cx.path));
-                assert(r1.new_path);
-            }
-        }
-        assert forall|q: PathId| !#[trigger] (r.validated)(q) by {
-            if (r.validated)(q) {
-                assert(b.paths.has(q));
-                assert(q != b.hs_path);
-                assert(c.paths.state_spec(q) == b.paths.state_spec(q));
-                assert((r1.validated)(q));
-            }
-        }
-        let e2 = if b.live(PacketKind::Initial) { seq![d] } else { Seq::empty() };
-        Connection::lemma_after_heard(a.paths, b.paths, c.paths, e1, e2, a.hs_path, cx, i);
-        if b.live(PacketKind::Initial) {
-            let e = e1 + seq![d];
-            assert(rx_rec_ev_ok(b.rec_st(), c.rec_st(), d, cx.path, cx.packets, cx.now, cx.tp));
-            lemma_sound_one(b.rec_st(), c.rec_st(), d, cx);
-            lemma_sound_cat(a.rec_st(), b.rec_st(), c.rec_st(), e1, seq![d], cx);
-            assert(e[0] == RxRecEv::Burst(i as nat));
-            assert(e[1] == d);
-            assert(Connection::rx_after_work(a, c, e, cx, i));
-        } else {
-            if a.live(PacketKind::Initial) {
-                // The record owed no discard, so `a`'s Initial space was not live either.
-                assert(r1.discarded);
-                let x = choose|x: int| 0 <= x < e1.len() && e1[x] == d;
-                assert(false);
-            }
-            assert(e1 + e2 =~= e1);
-            assert(Connection::rx_after_work(a, c, e1, cx, i));
-        }
     }
 
     // ---- A packet (`on_packet_b`).

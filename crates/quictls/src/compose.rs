@@ -63,6 +63,7 @@ pub proof fn lemma_transmit_composes(
     requires
         tx_pre(old, m, now),
         qs_tx_kp(m, now, new, r, out),
+        h3s_held_ok(new.h3s),
     ensures
         transmit_step(old, now, new, r, out),
 {

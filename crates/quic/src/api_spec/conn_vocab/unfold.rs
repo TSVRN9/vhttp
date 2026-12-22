@@ -522,6 +522,23 @@ pub proof fn lemma_unfold_v_deadline_passed(this: SpecConn, t: u64)
 {
 }
 
+/// `v_dgram_took`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_dgram_took(this: SpecConn, o: SpecConn, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>)
+    ensures
+        this.v_dgram_took(o, path, ps, took) == ({
+            &&& paths_took(o.paths.paths, this.paths.paths, o.hs.hs_path, path, taken_frames(ps, took))
+            &&& streams_took(o.streams.streams, this.streams.streams, taken_frames(ps, took))
+            &&& forall|k: PacketKind, pn: u64| #[trigger] this.v_recv(k).received_pns().contains(pn) <==> o.v_recv(k).received_pns().contains(pn)
+                || took_pn(ps, took, k, pn)
+            &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !o.v_recv(ps[i].kind).received_pns().contains(ps[i].pn)
+            &&& forall|i: int, j: int| 0 <= i < j < took.len() && #[trigger] took[i] && #[trigger] took[j] ==> !(ps[i].kind == ps[j].kind
+                && ps[i].pn == ps[j].pn)
+        }),
+{
+    reveal(SpecConn::v_dgram_took);
+}
+
 /// `v_done_state`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_done_state(this: SpecConn)
@@ -1556,6 +1573,8 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
             &&& forall|i: int, j: int|
                 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
                     is HandshakeDone ==> c.v_live(PacketKind::OneRtt)
+            &&& forall|i: int, j: int|
+                0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(o.v_streams_view(), #[trigger] d.packets[i].frames[j])
             &&& forall|i: int| 0 <= i < d.packets.len() ==> o.v_live((#[trigger] d.packets[i]).kind)
             &&& dgram_crypto(d, c.v_tls_out())
         }),

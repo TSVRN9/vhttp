@@ -21,6 +21,12 @@ use crate::streams::{poll_steps, rx_same_but_take, release_step, ev_appended, ev
 use crate::recv_stream::{event_views, recv_events_ok, ends_stream};
 #[cfg(verus_keep_ghost)]
 use h3::api::h3_inv;
+#[cfg(verus_keep_ghost)]
+use crate::conn::conn_hist_step;
+#[cfg(verus_keep_ghost)]
+use crate::frame::SpecFrame;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_tx::{conn_tx_kept, lemma_tx_kept_of};
 use h3::api_spec::h3_view::SpecH3;
 #[cfg(verus_keep_ghost)]
 use h3::limits::{H3_MAX_PEER_STREAMS, H3_MAX_PEER_UNI};
@@ -324,7 +330,13 @@ pub proof fn lemma_rx_step_of(c0: SpecConn, c1: SpecConn)
         conn_peer_step(c0, c1),
     ensures
         h3s_rx_step(c0, c1),
+        // Master clause A: an op that writes nothing keeps the bytes written.
+        (exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None)) ==> conn_tx_kept(c0, c1),
 {
+    if exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None) {
+        let src = choose|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None);
+        lemma_tx_kept_of(c0, c1, src, None);
+    }
     reveal(peer_step);
     let n = ev_pushed(c0.streams.events, c1.streams.events);
     match (c0.streams.streams, c1.streams.streams) {
@@ -345,7 +357,12 @@ pub proof fn lemma_rx_step_of_by(c0: SpecConn, c1: SpecConn, fin: Option<u64>, r
         conn_peer_step_by(c0, c1, fin, rst),
     ensures
         h3s_rx_step(c0, c1),
+        fin is None && (exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None)) ==> conn_tx_kept(c0, c1),
 {
+    if fin is None && exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None) {
+        let src = choose|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None);
+        lemma_tx_kept_of(c0, c1, src, rst);
+    }
     reveal(peer_step_by);
     let n = ev_pushed(c0.streams.events, c1.streams.events);
     match (c0.streams.streams, c1.streams.streams) {

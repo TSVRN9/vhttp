@@ -71,6 +71,7 @@ proof fn lemma_closed_wf<C: ConnApi, H: H3Api>(g0: H3ServerG<C, H>, g1: H3Server
         g0.started,
         g1.h3.wf(),
         g1.h3.view().v_closed(),
+        !(g0.conn.view().v_phase_spec() is Open),
         g1 == (H3ServerG { h3: g1.h3, h3_closed: true, ..g0 }),
     ensures
         g1.wf(),
@@ -83,8 +84,10 @@ proof fn lemma_closed_wf<C: ConnApi, H: H3Api>(g0: H3ServerG<C, H>, g1: H3Server
     }
     assert(h3s_es_inv(c, h, es));
     assert(h3s_rel_all(c, h, es, p, Seq::empty(), None)) by {
-        reveal(h3s_rel_all);
+        reveal(h3s_own_all);
+        crate::h3s_rxall::lemma_rx_closed(c, h, es, Seq::empty(), None);
     }
+    crate::h3s_tx::lemma_tx_closed(c, g0.h3.view(), h, es, p, g1.emitted@);
     // C34: h3 closed, so `h3s_held_at` asks nothing.
     assert(h3s_held_at(h, held_view(g1.held), None)) by {
         reveal(h3s_held_at);
