@@ -151,6 +151,15 @@ pub open spec fn taken_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at:
     &&& ours(h, l, a, p.dcid)
     &&& !discarded(h, cfg, l, a.take(seen as int), p.kind)
     &&& !was_opened(a, p.kind, p.pn)
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-14.1
+    //# A server MUST discard an Initial packet that is carried in a UDP
+    //# datagram with a payload that is smaller than the smallest allowed
+    //# maximum datagram size of 1200 bytes.
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-7.2
+    //# if
+    //# subsequent Initial packets include a different Source Connection ID,
+    //# they MUST be discarded.
+    &&& p.kind is Initial ==> ev_data(h[at]).len() >= MIN_INITIAL_DATAGRAM && (a.len() > 0 ==> p.scid == first_scid(a))
     //= https://www.rfc-editor.org/rfc/rfc9001#section-6.4
     //# Packets with higher packet numbers MUST be protected with either the
     //# same or newer packet protection keys than packets with lower packet
@@ -177,12 +186,25 @@ pub open spec fn opened_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
         && q == p
 }
 
-pub open spec fn refused_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, code: u64) -> bool {
-    exists|p: SpecPlain| #[trigger] taken_ok(h, cfg, l, a, at, off, gen, seen, p)
-        && unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, largest_opened(a.take(seen as int), p.kind)) == Err::<
+pub open spec fn refused_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain,
+    code: u64) -> bool {
+    &&& taken_ok(h, cfg, l, a, at, off, gen, seen, p)
+    &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, largest_opened(a.take(seen as int), p.kind)) == Err::<
         (Option<SpecPlain>, nat),
         (u64, SpecPlain),
     >((code, p))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+//# The data required for detecting duplicates can be limited by
+//# maintaining a minimum packet number below which all packets are
+//# immediately dropped.
+/// Packet number `pn` of `k` lies below `MAX_ACK_RANGES` separate runs of opened ones, which `s` begins: a server need not
+/// remember whether it opened that one.
+pub open spec fn forgotten(a: Seq<Act>, k: PacketKind, pn: u64) -> bool {
+    exists|s: Seq<u64>| #[trigger] s.len() == quic::ack_track::MAX_ACK_RANGES && (forall|i: int, j: int|
+        0 <= i < j < s.len() ==> #[trigger] s[i] < #[trigger] s[j]) && forall|i: int|
+        0 <= i < s.len() ==> pn < #[trigger] s[i] && was_opened(a, k, s[i]) && !was_opened(a, k, (s[i] - 1) as u64)
 }
 
 } // verus!

@@ -27,6 +27,8 @@ use quic::tp::rfc_transport_params;
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use tls::server::spec_on_crypto;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::pow2;
 
 verus! {
 
@@ -139,9 +141,7 @@ pub open spec fn frame_broken(cfg: SpecConfig, no_id: bool, g: Seq<Fr>, s: Seq<F
         //= https://www.rfc-editor.org/rfc/rfc9000#section-19.15
         //# Receipt of the same frame multiple times MUST NOT be treated as a
         //# connection error.
-        SpecFrame::NewConnectionId { seq, cid, .. } => {
-            ||| c == PROTOCOL_VIOLATION && exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches
-                SpecFrame::NewConnectionId { seq: q, cid: d, .. } && (q == seq) != (d == cid))
+        SpecFrame::NewConnectionId { .. } => {
             //= https://www.rfc-editor.org/rfc/rfc9000#section-19.15
             //# An endpoint that is sending packets with a zero-length Destination
             //# Connection ID MUST treat receipt of a NEW_CONNECTION_ID frame as a
@@ -208,6 +208,7 @@ pub open spec fn broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, app: 
 pub open spec fn first_scid(a: Seq<Act>) -> Seq<u8> {
     match a[0] {
         Act::Opened { p, .. } => p.scid,
+        Act::Refused { p, .. } => p.scid,
         _ => Seq::empty(),
     }
 }
@@ -225,6 +226,32 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
         reset_token: t,
         ..
     } && !(seq == q && cid == d && reset_token == t) && (seq == q || cid == d || reset_token == t)))
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.2
+    //# An endpoint MUST
+    //# NOT forget a connection ID without retiring it, though it MAY choose
+    //# to treat having connection IDs in need of retirement that exceed this
+    //# limit as a connection error of type CONNECTION_ID_LIMIT_ERROR.
+    // "at least twice" our active_connection_id_limit
+    ||| !app && c == CONNECTION_ID_LIMIT_ERROR && seqs_issued(frames_in(h, a)).filter(
+        |q: u64| told_to_retire(frames_in(h, a), q) && !retire_acked(h, a, q),
+    ).len() > 2 * cfg.params@.active_connection_id_limit
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-19.15
+    //# If an endpoint receives a NEW_CONNECTION_ID frame that repeats a
+    //# previously issued connection ID with a different Stateless Reset
+    //# Token field value or a different Sequence Number field value, or if a
+    //# sequence number is used for different connection IDs, the endpoint
+    //# MAY treat that receipt as a connection error of type
+    //# PROTOCOL_VIOLATION.
+    ||| !app && c == PROTOCOL_VIOLATION && exists|i: int, j: int| #![trigger frames_in(h, a)[i], frames_in(h, a)[j]]
+        0 <= i < j < frames_in(h, a).len() && ids_clash(frames_in(h, a)[i].f, frames_in(h, a)[j].f)
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-19.16
+    //# The sequence number specified in a RETIRE_CONNECTION_ID frame MUST
+    //# NOT refer to the Destination Connection ID field of the packet in
+    //# which the frame is contained.  The peer MAY treat this as a
+    //# connection error of type PROTOCOL_VIOLATION.
+    ||| !app && c == PROTOCOL_VIOLATION && exists|i: int, j: int| #![trigger a[i]->Opened_p.frames[j]]
+        0 <= i < a.len() && a[i] is Opened && 0 <= j < a[i]->Opened_p.frames.len() && (a[i]->Opened_p.frames[j] matches
+            SpecFrame::RetireConnectionId(q) && our_id(h, a, q, a[i]->Opened_p.dcid))
     //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
     //# If an endpoint does not expand its buffer, it MUST close
     //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.
@@ -237,7 +264,7 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
     //# integrity limit for the selected AEAD, the endpoint MUST immediately
     //# close the connection with a connection error of type
     //# AEAD_LIMIT_REACHED and not process any more packets.
-    ||| !app && c == AEAD_LIMIT_REACHED && (h.len() > integ_limit() || {
+    ||| !app && c == AEAD_LIMIT_REACHED && (packets_got(h, cfg, l, turn_end(h, a)) > integ_limit() + packets_opened(a) || {
         //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
         //# It is RECOMMENDED that endpoints immediately close the
         //# connection with a connection error of type AEAD_LIMIT_REACHED before
@@ -269,6 +296,73 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
     //# the connection.
     // the operator asked the server to stop
     ||| app && c == h3::codes::H3_NO_ERROR && (last_tick(a) matches Some(t) && stopped(h, t))
+}
+
+/// The packets of `d` from its `n`-th on.
+pub open spec fn packets_from(d: Seq<u8>, n: nat) -> nat
+    decreases d.len() - n,
+{
+    if n >= d.len() || nth_off(d, n) >= d.len() {
+        0
+    } else {
+        1 + packets_from(d, n + 1)
+    }
+}
+
+/// The packets in the datagrams among the first `n` events that name the connection, and those of them that opened: the
+/// rest did not.
+pub open spec fn packets_got(h: Seq<Ev>, cfg: SpecConfig, l: Life, n: nat) -> nat
+    decreases n,
+{
+    if n == 0 || n > h.len() || n - 1 < born(l) {
+        0
+    } else {
+        packets_got(h, cfg, l, (n - 1) as nat) + match h[n - 1] {
+            Ev::Recv { bytes, .. } if n - 1 == born(l) || (dcid_of(bytes) matches Some(c) && names(h, cfg, l, n - 1, c)) => packets_from(bytes, 0),
+            _ => 0,
+        }
+    }
+}
+
+pub open spec fn packets_opened(a: Seq<Act>) -> nat
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        0
+    } else {
+        packets_opened(a.drop_last()) + if a.last() is Opened { 1nat } else { 0 }
+    }
+}
+
+/// Two NEW_CONNECTION_ID frames that share an ID or a sequence number and are not the same.
+pub open spec fn ids_clash(x: SpecFrame, y: SpecFrame) -> bool {
+    x matches SpecFrame::NewConnectionId { seq: m, cid: c, reset_token: s, .. } && (y matches SpecFrame::NewConnectionId {
+        seq: n,
+        cid: d,
+        reset_token: t,
+        ..
+    } && ((m == n) != (c == d) || c == d && s != t))
+}
+
+/// Our RETIRE_CONNECTION_ID for the client's ID number `q` was acknowledged.
+pub open spec fn retire_acked(h: Seq<Ev>, a: Seq<Act>, q: u64) -> bool {
+    exists|i: int| 0 <= i < frames_out(h, a).len() && (#[trigger] frames_out(h, a)[i]).f == SpecFrame::RetireConnectionId(q) && is_acked(
+        a,
+        frames_out(h, a)[i].k,
+        frames_out(h, a)[i].pn,
+    )
+}
+
+/// `c` is our connection ID number `q`: 0 is the one in our long headers.
+pub open spec fn our_id(h: Seq<Ev>, a: Seq<Act>, q: u64, c: Seq<u8>) -> bool {
+    ||| q == 0 && exists|i: int, j: int| #![trigger a[i]->Sent_ps[j]]
+        0 <= i < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() && !(a[i]->Sent_ps[j].kind is OneRtt)
+            && a[i]->Sent_ps[j].scid == c
+    ||| exists|i: int| 0 <= i < frames_out(h, a).len() && ((#[trigger] frames_out(h, a)[i]).f matches SpecFrame::NewConnectionId {
+        seq,
+        cid,
+        ..
+    } && seq == q && cid == c)
 }
 
 /// The operator asked the server to stop before `h[at]`.
@@ -395,6 +489,18 @@ pub open spec fn spent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> boo
     ||| !discarded(h, cfg, l, a, PacketKind::Initial) && sealed(a, PacketKind::Initial, 0) >= conf_limit()
     ||| !discarded(h, cfg, l, a, PacketKind::Handshake) && sealed(a, PacketKind::Handshake, 0) >= conf_limit()
     ||| count_of(pkts(h, a), PacketKind::OneRtt) >= PN_MAX
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-17.1
+    //# After an acknowledgment is received for a packet number space, the
+    //# sender MUST use a packet number size able to represent more than
+    //# twice as large a range as the difference between the largest
+    //# acknowledged packet number and the packet number being sent.
+    // no size (4 bytes at most) can: 2^31 packets went since the last one acknowledged
+    ||| exists|k: PacketKind| !#[trigger] discarded(h, cfg, l, a, k) && sent_since_ack(h, a, k) + 1 >= pow2(31)
+}
+
+/// The packets of `k` sent with a number past every acknowledged one.
+pub open spec fn sent_since_ack(h: Seq<Ev>, a: Seq<Act>, k: PacketKind) -> nat {
+    pkts(h, a).filter(|x: Pkt| x.k == k && forall|n: u64| #[trigger] is_acked(a, k, n) ==> n < x.pn).len()
 }
 
 /// Something received must end the connection.
