@@ -5670,7 +5670,7 @@ pub open spec fn polled_rule(s: Streams, f: SpecFrame) -> bool {
         SpecFrame::ResetStream { stream_id, error_code, .. } => s.reset_code(stream_id) == Some(
             error_code,
         ),
-        _ => is_stream_layer_frame(f),
+        _ => is_stream_layer_frame(f) && !is_blocked(f),
     }
 }
 
@@ -5771,8 +5771,14 @@ pub open spec fn tx_ok(s: Streams, f: SpecFrame) -> bool {
             Some(q) => final_size == q.sent_end_spec() && s.send_reset(stream_id),
             None => false,
         },
-        _ => true,
+        _ => !is_blocked(f),
     }
+}
+
+/// A frame that only reports a sender out of credit (§4.1, §19.12 to §19.14). This server sends none: a client learns nothing
+/// from one it must act on, and grants credit as it reads.
+pub open spec fn is_blocked(f: SpecFrame) -> bool {
+    f is DataBlocked || f is StreamDataBlocked || f is StreamsBlocked
 }
 
 /// `tx_ok` as carried through `poll_frames`: a RESET_STREAM by its part's reset.
@@ -5788,7 +5794,7 @@ spec fn tx_inv(s: Streams, f: SpecFrame) -> bool {
             Some(q) => q.reset_spec() == Some((error_code, final_size)),
             None => false,
         },
-        _ => true,
+        _ => !is_blocked(f),
     }
 }
 

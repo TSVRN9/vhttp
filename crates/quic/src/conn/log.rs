@@ -4,7 +4,7 @@ use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::grants::{end_on, lemma_high_cat, lemma_high_le, rfc_high};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::sent_log::{reset_of, resets_ok};
+use crate::api_spec::sent_log::{reset_of, resets_ok, unblocked};
 
 verus! {
 
@@ -152,9 +152,9 @@ pub proof fn lemma_told_padded(r0: RecvPns, r1: RecvPns, k: PacketKind, s: Seq<S
     }
 }
 
-/// No frame of `fs` carries stream data or a final size.
+/// No frame of `fs` carries stream data or a final size, or reports a limit reached.
 pub open spec fn no_stream_data(fs: Seq<SpecFrame>) -> bool {
-    forall|j: int| 0 <= j < fs.len() ==> !(#[trigger] fs[j] is Stream) && !(fs[j] is ResetStream)
+    forall|j: int| 0 <= j < fs.len() ==> !(#[trigger] fs[j] is Stream) && !(fs[j] is ResetStream) && !is_blocked(fs[j])
 }
 
 /// Every STREAM frame of `fs` ends within its stream's bytes sent, which are within the peer's limits in `st` (`tx_ok`;
@@ -195,7 +195,7 @@ pub proof fn lemma_long_within(st: Option<Streams>, s: Seq<SpecOutPacket>)
     reveal(within_limits);
     assert forall|i: int| 0 <= i < s.len() implies frames_within(st, (#[trigger] s[i]).frames) by {
         let fs = s[i].frames;
-        assert forall|j: int| 0 <= j < fs.len() implies !(#[trigger] fs[j] is Stream) && !(fs[j] is ResetStream) by {
+        assert forall|j: int| 0 <= j < fs.len() implies !(#[trigger] fs[j] is Stream) && !(fs[j] is ResetStream) && !is_blocked(fs[j]) by {
             assert(frame_permitted(spec_frame_type(fs[j]), s[i].kind));
             if let SpecFrame::Stream { offset, fin, .. } = fs[j] {
                 lemma_stream_type_bits(if offset > 0 { 4 } else { 0 }, if fin { 1 } else { 0 });
@@ -366,6 +366,23 @@ pub(super) proof fn lemma_sent_push(
     ensures
         parts::wf_sent(st, log.push(d), polled1, owe1, no_peer_tp),
 {
+    assert(unblocked(log_frames(log.push(d)))) by {
+        reveal(parts::wf_sent);
+        let (a, b) = (log_frames(log), pkts_frames(d.packets));
+        assert(log.push(d).drop_last() =~= log);
+        lemma_pkts_within(st, d.packets);
+        reveal(frames_within);
+        assert forall|i: int| 0 <= i < (a + b).len() implies !is_blocked(#[trigger] (a + b)[i]) by {
+            if i < a.len() {
+                assert((a + b)[i] == a[i]);
+            } else {
+                assert((a + b)[i] == b[i - a.len()]);
+                if let Some(s) = st {
+                    assert(tx_ok(s, b[i - a.len()]));
+                }
+            }
+        }
+    }
     reveal(parts::wf_sent);
     reveal(parts::wf_ends);
     reveal(resets_of);

@@ -574,7 +574,7 @@ pub(super) proof fn lemma_polled(s0: Streams, out0: Seq<Frame>, out1: Seq<Frame>
 /// `try_place`'s frame `g`, no stream data, joined `v0`, or nothing did.
 pub(super) proof fn lemma_no_data_push(v0: Seq<SpecFrame>, out: Seq<Frame>, g: SpecFrame)
     requires
-        !(g is Stream) && !(g is ResetStream),
+        !(g is Stream) && !(g is ResetStream) && !is_blocked(g),
         extends(v0, frames_view(out)),
         out.len() == v0.len() || (out.len() == v0.len() + 1 && out.last()@ == g),
     ensures
@@ -582,7 +582,7 @@ pub(super) proof fn lemma_no_data_push(v0: Seq<SpecFrame>, out: Seq<Frame>, g: S
 {
     let v1 = frames_view(out);
     if no_stream_data(v0) {
-        assert forall|j: int| 0 <= j < v1.len() implies !(#[trigger] v1[j] is Stream) && !(v1[j] is ResetStream) by {
+        assert forall|j: int| 0 <= j < v1.len() implies !(#[trigger] v1[j] is Stream) && !(v1[j] is ResetStream) && !is_blocked(v1[j]) by {
             if j < v0.len() {
                 assert(v1[j] == v0[j]);
             } else {

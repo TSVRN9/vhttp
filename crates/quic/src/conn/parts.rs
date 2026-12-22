@@ -8,7 +8,7 @@ use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::grants::rfc_high;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::sent_log::resets_ok;
+use crate::api_spec::sent_log::{resets_ok, unblocked};
 
 verus! {
 
@@ -148,7 +148,7 @@ pub(crate) open spec fn wf_ends(streams: Option<Streams>, out_log: Seq<SpecOutDa
 
 /// §4.5, §19.4: what a datagram sent says of a stream's end is exact. `owe` holds the frames polled that `out_log` does not
 /// yet carry: with them, the frames sent reach as far on each stream as it counts; every RESET_STREAM sent is of a stream
-/// reset; and `resets_ok`, of the log alone.
+/// reset; and `resets_ok` and `unblocked`, of the log alone.
 #[verifier::opaque]
 pub(crate) open spec fn wf_sent(
     streams: Option<Streams>,
@@ -162,6 +162,7 @@ pub(crate) open spec fn wf_sent(
     &&& streams matches Some(s) ==> forall|j: u64| #[trigger] sent_up_to(s, j) <= rfc_high(fs, j) || data_to(owe, j, sent_up_to(s, j))
     &&& streams is Some || no_peer_tp ==> resets_of(streams, fs)
     &&& resets_ok(fs)
+    &&& unblocked(fs)
 }
 
 /// §8.1, per path there ever was: the budget's `Sent` entries are exactly the logged datagrams, and PATH_RESPONSE datagrams, sent or

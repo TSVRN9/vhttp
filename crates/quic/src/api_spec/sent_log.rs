@@ -10,7 +10,7 @@ use super::grants::*;
 use crate::conn::{log_frames, log_pns};
 use crate::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
-use crate::streams::tx_init;
+use crate::streams::{is_blocked, tx_init};
 
 verus! {
 
@@ -49,7 +49,7 @@ pub open spec fn sent_within(v: SpecConn) -> bool {
 //# STREAM_DATA_BLOCKED frame for a stream in the "Reset Sent" state or
 //# any terminal state -- that is, after sending a RESET_STREAM frame.
 /// Of the frames `fs`, in the order sent: a RESET_STREAM's final size is exactly how far its stream was sent, and no STREAM
-/// frame follows its stream's RESET_STREAM (§3.3; this server sends no STREAM_DATA_BLOCKED).
+/// frame follows its stream's RESET_STREAM (§3.3; nor a STREAM_DATA_BLOCKED, `unblocked`).
 pub open spec fn resets_ok(fs: Seq<SpecFrame>) -> bool {
     &&& forall|i: int| 0 <= i < fs.len() ==> (#[trigger] fs[i] matches SpecFrame::ResetStream { stream_id, final_size, .. } ==> final_size
         == rfc_high(fs.take(i), stream_id))
@@ -61,10 +61,15 @@ pub open spec fn reset_of(f: SpecFrame, id: u64) -> bool {
     f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id
 }
 
-/// `resets_ok` of every frame ever sent, streams since removed included.
+/// `fs` holds no DATA_BLOCKED, STREAM_DATA_BLOCKED or STREAMS_BLOCKED frame.
+pub open spec fn unblocked(fs: Seq<SpecFrame>) -> bool {
+    forall|i: int| 0 <= i < fs.len() ==> !is_blocked(#[trigger] fs[i])
+}
+
+/// `resets_ok` of every frame ever sent, streams since removed included, and none of them reports a limit reached.
 #[verifier::opaque]
 pub open spec fn resets_exact(v: SpecConn) -> bool {
-    resets_ok(log_frames(v.out_log))
+    resets_ok(log_frames(v.out_log)) && unblocked(log_frames(v.out_log))
 }
 
 /// Nothing sent.
