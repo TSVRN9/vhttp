@@ -295,6 +295,7 @@ mod crates/quic/src/conn/mod.rs rfcq ;
 mod crates/quic/src/conn/mod.rs cid_log ;
 mod crates/quic/src/conn/mod.rs cid_route ;
 mod crates/quic/src/conn/mod.rs pieces ;
+mod crates/quic/src/conn/mod.rs half_rtt ;
 mod crates/quic/src/conn/mod.rs tx_spec ;
 mod crates/quic/src/conn/mod.rs tx_collect ;
 mod crates/quic/src/conn/mod.rs tx_commit ;
