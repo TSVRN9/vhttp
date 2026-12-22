@@ -1382,6 +1382,15 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
     }
 }
 
+proof fn lemma_plan_select_width(sc: SSchema, name: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb)
+    ensures
+        plan_select(sc, name, cols, q, args, db) matches Ok(new) ==> forall|i: int|
+            0 <= i < new.len() ==> (#[trigger] new[i]).len() == sc.cols.len(),
+{
+    hide(check_source);
+    hide(select_rows);
+}
+
 proof fn lemma_insert_select_wf(table: Name, cols: Seq<Name>, q: SSelect, args: SArgs, db: SDb)
     requires
         db_wf(db),
@@ -1398,9 +1407,7 @@ proof fn lemma_insert_select_wf(table: Name, cols: Seq<Name>, q: SSelect, args: 
         let t = db[table];
         if let Ok(new) = plan_select(t.schema, table, cols, q, args, db) {
             assert(t == tbl(t.schema, t.rows));
-            assert forall|i: int| 0 <= i < new.len() implies (#[trigger] new[i]).len() == t.schema.cols.len() by {
-                reveal(plan_select);
-            }
+            lemma_plan_select_width(t.schema, table, cols, q, args, db);
             lemma_insert_all_wf(t.schema, t.rows, new);
             if let Ok(rs) = insert_all(t.schema, t.rows, new) {
                 lemma_db_insert(db, table, tbl(t.schema, rs));
