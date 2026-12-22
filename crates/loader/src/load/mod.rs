@@ -2008,6 +2008,28 @@ fn key_drop(mut key: SigningKey) -> (w: Ghost<nat>)
     Ghost(wz)
 }
 
+/// The configuration of the one chain `load` read (split from `load_end` for the rlimit).
+fn build_one(cc: CertChain) -> (r: (Option<ServerConfig>, Ghost<nat>))
+    requires
+        key_wf(cc.key@),
+        cc.key.wf(),
+        cert_chain_ok(cc.der.deep_view()),
+        cc.small(),
+    ensures
+        r.0 is Some <==> chain_capped(cc.der.deep_view()) && n_schemes(seq![cc@]) <= MAX_SCHEMES,
+        r.0 matches Some(c) ==> c@ == seq![cc@] && c.wf() && c.mem_len() <= CFG_MEM,
+        r.1@ <= c_build_config(seq![cc@]),
+{
+    let ghost ccv = cc@;
+    let ghost cc0 = cc;
+    let v = vec![cc];
+    proof {
+        assert(v@[0] == cc0);
+        assert(v.deep_view() =~= seq![ccv]);
+    }
+    build_config(v)
+}
+
 /// `load`'s last part, from the checked key on: the chain's checks and the configuration. `wp` is the work spent.
 #[verifier::spinoff_prover]
 fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: Vec<Vec<u8>>, key: SigningKey, pk: PubKey, Ghost(kdv): Ghost<Seq<u8>>, Ghost(kcv): Ghost<Option<Seq<u8>>>, Ghost(wp): Ghost<nat>, Tracked(bu): Tracked<&mut Budget>) -> (r: (Result<Loaded, LoadErr>, Ghost<nat>))
@@ -2098,27 +2120,15 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
     }
     let cc = CertChain { der: chain, chain_schemes: cs, key };
     let ghost ccv = cc@;
-    let v = vec![cc];
-    proof {
-        assert(v@[0]@ == ccv);
-        assert(forall|i: int| 0 <= i < v@.len() ==> key_wf(#[trigger] v@[i].key@) && v@[i].key.wf());
-        assert(forall|i: int| 0 <= i < v@.len() ==> cert_chain_ok(#[trigger] v@[i].der.deep_view()));
-    }
-    let ghost vd = v.deep_view();
-    assert(v@.len() == 1 && v@[0].small());
-    let (bc, Ghost(w6)) = build_config(v);
+    let (bc, Ghost(w6)) = build_one(cc);
     proof {
         work = work + w6;
-        assert(vd =~= seq![ccv]);
         assert(cfg_cand(sa, sf) == seq![ccv]);
         lemma_c_load_end(sa, sf, fc, fk, cn, ct, wp, w5 + w7, w6);
     }
     match bc {
         None => (Err(LoadErr::ChainSize), Ghost(work)),
         Some(cfg) => {
-            proof {
-                assert(cfg@ =~= seq![ccv]);
-            }
             match nm {
                 None => (Err(LoadErr::CertName), Ghost(work)),
                 Some(names) => {
