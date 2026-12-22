@@ -1187,6 +1187,10 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             f@ is PathChallenge ==> Connection::rx_quiet(*old(self), *final(self)),
+            // §8.2.2, §19.17: the response is owed on the path the frame came on, with its data, once.
+            f@ matches SpecFrame::PathChallenge(y) ==> challenge_taken(old(self).paths.path(path), final(self).paths.path(path), y)
+                && kept(old(self).paths, final(self).paths, path),
+            f@ matches SpecFrame::PathResponse(y) ==> response_taken(old(self).paths, final(self).paths, y),
     {
         proof { reveal(parts::wf_parts); }
         match f {
@@ -1196,6 +1200,7 @@ impl Connection {
                 proof {
                     self.lemma_path_edit(s0, path);
                     self.lemma_dcids_same(s0, path);
+                    assert(s0.paths.path(path).challenges_rcvd.push(*d) == self.paths.path(path).challenges_rcvd);
                 }
             },
             Frame::PathResponse(d) => {
@@ -1227,6 +1232,8 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
+            response_data(old(self).paths, final(self).paths, data),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             // QC6CUT6-R7: `r` is the path this response newly validated, if any (§9.4's trigger).
@@ -1274,6 +1281,8 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
+            response_data(old(self).paths, final(self).paths, data),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) <==> r.1 == Some(q),
@@ -1355,6 +1364,8 @@ impl Connection {
             old(self).wf(),
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
+            // §8.2.2, §8.2.3: the path validated is one whose challenge had this data, whatever path the frame came on.
+            response_data(old(self).paths, final(self).paths, data),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),

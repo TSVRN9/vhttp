@@ -221,6 +221,8 @@ pub open spec fn h3s_step_send_body(
     &&& new.v_conn_spec().hs.peer_tp == old.v_conn_spec().hs.peer_tp
     &&& conn_no_revival(old.v_conn_spec(), new.v_conn_spec())
     &&& new.reset_ids == old.reset_ids
+    // No send completes the handshake (RFC 9001 §4.1.2).
+    &&& new.conn.v_live(crate::payload::PacketKind::OneRtt) == old.conn.v_live(crate::payload::PacketKind::OneRtt)
     // N7 (COORD-R3): the connection's paths kept.
     &&& conn_paths_kept(old.conn, new.conn)
 }

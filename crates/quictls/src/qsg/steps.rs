@@ -5,6 +5,8 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::inv::{lemma_tp_kept_of, tp_kept};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::trans::lemma_keeps_later_live_drained;
 use h3::message::SpecResponse;
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
@@ -73,6 +75,7 @@ pub proof fn lemma_respond_kept(
         kept(o, n),
 {
     reveal(h3s_step_send_response);
+    lemma_keeps_later_live_drained(n.conn, o.conn);
     lemma_tp_kept_of(n.conn, o.conn);
 }
 

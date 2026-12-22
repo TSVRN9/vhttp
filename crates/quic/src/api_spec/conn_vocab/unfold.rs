@@ -532,6 +532,16 @@ pub proof fn lemma_unfold_v_deadline_passed(this: SpecConn, t: u64)
 {
 }
 
+/// `v_done_step`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_done_step(this: SpecConn, o: SpecConn)
+    ensures
+        this.v_done_step(o) == ({
+            this.live.complete ==> (o.live.complete && this.hs.hs_done == o.hs.hs_done) || this.hs.hs_done is Pending
+        }),
+{
+}
+
 /// `v_events_spec`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_events_spec(this: SpecConn)

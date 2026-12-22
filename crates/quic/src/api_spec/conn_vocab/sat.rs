@@ -25,7 +25,7 @@ use crate::datagram::SpecPlain;
 use crate::frame::{spec_frame_type, SpecFrame};
 use crate::payload::frames_received;
 use crate::crypto_count::plains_crypto;
-use crate::conn::recv_counted;
+use crate::conn::{recv_counted, HsDone};
 use crate::path::SpecPath;
 use crate::recv_stream::{SpecRecvIn, SpecStreamEvent, StreamEvent, counted, event_views, lemma_recv_push, recv_init, rfc_recv};
 use crate::stream_id::{spec_stream_kind, StreamKind};
@@ -431,6 +431,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.spaces.recv_h.eliciting_since_ack() == 0
     &&& z.spaces.recv_1.eliciting_since_ack() == 0
     &&& z.live == SpecLive { live_i: true, live_h: false, complete: false }
+    &&& z.spaces.recv_h.received_pns() == Set::<u64>::empty()
     &&& z.streams == SpecStreams { streams: None, dead: None, events: Seq::empty() }
     &&& z.cids.cid_updates.len() == 0
     &&& crate::conn::n9_empty(z)
@@ -696,6 +697,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         // QS-G (QSG-G1).
         z.live.complete ==> !z.live.live_i && !z.live.live_h,
         z.live.complete && z.lc.lc.phase_spec() is Open ==> z.hs.peer_tp is Some,
+        z.live.live_i ==> z.spaces.recv_h.received_pns() == Set::<u64>::empty(),
         // QS-G (G10).
         z.streams.dead is None,
         sat_ctx(z.crypto.ctx_i),

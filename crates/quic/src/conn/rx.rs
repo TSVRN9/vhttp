@@ -879,6 +879,8 @@ impl Connection {
             old(self).settled(),
             !old(self).recv(k).is_duplicate_spec(pn),
             pn <= PN_MAX,
+            // RFC 9001 §4.9.1: a Handshake packet is recorded once the Initial space is discarded.
+            k is Handshake ==> !old(self).live(PacketKind::Initial),
         ensures
             final(self).wf(),
             final(self).settled(),
@@ -1698,6 +1700,8 @@ impl Connection {
             forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
             forall|q: PathId| q != old(self).hs_path ==> #[trigger] final(self).paths.state_spec(q) == old(self).paths.state_spec(q),
             !final(self).live(PacketKind::Initial),
+            final(self).recv_h == old(self).recv_h,
+            final(self).live_h == old(self).live_h,
             old(self).live(PacketKind::Initial) ==> crate::api::recovery::rec_step_discard(
                 old(self).rs_view()->0, final(self).rs_view()->0, PacketKind::Initial, old(self).rs.store(PacketKind::Initial).ents().len()),
             !old(self).live(PacketKind::Initial) ==> final(self).rs == old(self).rs,
@@ -1898,14 +1902,31 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
-        proof { reveal(parts::wf_parts); self.recv(k).lemma_wf(); crate::api::cost::lemma_rec_cost_values(); }
+        proof {
+            reveal(parts::wf_parts);
+            self.recv(k).lemma_wf();
+            crate::api::cost::lemma_rec_cost_values();
+            Connection::lemma_dgram_frame_refl(*self);
+            Connection::lemma_crypto_kept_g_refl(*self, 0);
+            self.lemma_grew_same(*self);
+        }
+        //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
+        //# Handshake packet and a server MUST discard Initial keys when it first
+        //# successfully processes a Handshake packet.
+        if matches!(k, PacketKind::Handshake) && (self.live_i || !matches!(self.paths.state(self.hs_path), PathState::Validated)) {
+            self.validate_hs_path_b(Tracked(bud));
+        }
+        let ghost s00 = *self;
         self.record_packet(k, pn, eliciting, now);
         let ghost s01 = *self;
         self.burst_reset_b(Tracked(bud));
         let ghost s1 = *self;
         proof {
             Connection::lemma_fixed_frame(s01, s1);
+            Connection::lemma_dgram_frame_trans(*old(self), s00, s01);
             Connection::lemma_dgram_frame_trans(*old(self), s01, s1);
+            Connection::lemma_dgram_frame_keys(*old(self), s1);
+            Connection::lemma_crypto_kept_g_trans(*old(self), s00, s01, 0, 0);
             Connection::lemma_crypto_kept_g_trans(*old(self), s01, s1, 0, 0);
             assert forall|j: PacketKind| #[trigger] s1.recv(j).received_pns() == if j == k {
                 old(self).recv(j).received_pns().insert(pn)
@@ -1913,10 +1934,13 @@ impl Connection {
                 old(self).recv(j).received_pns()
             } by {
                 assert(s1.recv(j) == s01.recv(j));
+                assert(s00.recv(j).received_pns() == old(self).recv(j).received_pns());
             }
-            Connection::lemma_after_record(*old(self), s1, cx, i);
-            s1.lemma_grew_same(*old(self));
+            Connection::lemma_after_record(*old(self), s00, s1, cx, i);
+            s1.lemma_grew_same(s00);
+            s1.lemma_grew_trans(s00, *old(self));
         }
+        let ghost ev = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), s1, e, cx, i);
         self.note_peer_used(path, dcid);
         let ghost s2 = *self;
         proof {
@@ -1925,32 +1949,21 @@ impl Connection {
             Connection::lemma_fixed_frame(s1, s2);
             Connection::lemma_dgram_frame_trans(*old(self), s1, s2);
             Connection::lemma_still_quiet(s1, s2, path, 0);
-            Connection::lemma_after_still(*old(self), s1, s2, seq![RxRecEv::Burst(i as nat)], cx, i);
+            Connection::lemma_after_still(*old(self), s1, s2, ev, cx, i);
         }
         match k {
-            PacketKind::Handshake => {
-                if !matches!(self.paths.state(self.hs_path), PathState::Validated) {
-                    self.validate_hs_path_b(Tracked(bud));
-                    proof {
-                        Connection::lemma_after_discard(*old(self), s2, *self, cx, i);
-                        Connection::lemma_dgram_frame_trans(*old(self), s2, *self);
-                        self.lemma_grew_trans(s2, *old(self));
-                        Connection::lemma_crypto_kept_g_trans(*old(self), s2, *self, 0, 0);
-                    }
-                }
-            },
             PacketKind::OneRtt => {
                 self.after_one_rtt(path, non_probing, pn, now, rand);
                 proof {
                     Connection::lemma_fixed_frame(s2, *self);
                     Connection::lemma_dgram_frame_trans(*old(self), s2, *self);
                     Connection::lemma_still_quiet(s2, *self, path, 0);
-                    Connection::lemma_after_still(*old(self), s2, *self, seq![RxRecEv::Burst(i as nat)], cx, i);
+                    Connection::lemma_after_still(*old(self), s2, *self, ev, cx, i);
                     self.lemma_grew_trans(s2, *old(self));
                     Connection::lemma_crypto_kept_g_trans(*old(self), s2, *self, 0, 0);
                 }
             },
-            PacketKind::Initial => {},
+            PacketKind::Initial | PacketKind::Handshake => {},
         }
     }
 
@@ -2152,6 +2165,11 @@ impl Connection {
             // QC6CUT6-R7, RFC 9000 §9.4: a PATH_RESPONSE that validates a path resets that path's slot on `rs`.
             f@ is PathResponse ==> forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
                 ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, q),
+            // §8.2.2, §19.17: a PATH_CHALLENGE's response is owed on the path it came on, with its data, once.
+            f@ matches SpecFrame::PathChallenge(y) ==> challenge_taken(old(self).paths.path(path), final(self).paths.path(path), y)
+                && kept(old(self).paths, final(self).paths, path),
+            // §8.2.2, §8.2.3: a PATH_RESPONSE validates the path whose challenge it answers, whatever path it came on.
+            f@ matches SpecFrame::PathResponse(y) ==> response_taken(old(self).paths, final(self).paths, y),
             // G2: the datagram's frame, and the clock.
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
@@ -2300,6 +2318,8 @@ impl Connection {
             // QC6CUT6-R7, RFC 9000 §9.4: a PATH_RESPONSE that validates a path resets that path's slot on `rs`.
             f@ is PathResponse ==> forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
                 ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, q),
+            // §8.2.2, §8.2.3: a PATH_RESPONSE validates the path whose challenge it answers, whatever path it came on.
+            f@ matches SpecFrame::PathResponse(y) ==> response_taken(old(self).paths, final(self).paths, y),
             // G2: the datagram's frame, and the clock.
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
@@ -2344,6 +2364,7 @@ impl Connection {
                     crate::api::cost::lemma_rec_cost_values();
                 }
                 self.on_path_response_rec_b(*d, now, rand, Tracked(bud));
+                proof { assert(response_data(old(self).paths, self.paths, *d)); }
                 proof {
                     Connection::lemma_fixed_frame(*old(self), *self);
                     Connection::lemma_base_frames(*old(self), *self, path, 0);
