@@ -28,6 +28,7 @@ use super::keys::x_sync;
 use super::*;
 use crate::api_spec::qs_ensures::*;
 use crate::api_spec::qs_step::*;
+use h3::codes::H3_NO_ERROR;
 #[cfg(verus_keep_ghost)]
 use crate::compose::*;
 use byteq::budget::{tick, Budget};
@@ -475,6 +476,69 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         res
     }
 
+    /// GOAWAY (RFC 9114 §5.2), through `H3ServerApi::shutdown`: a started h3's client is told that no further request is
+    /// accepted. Before h3 starts there is nothing to send it on.
+    #[verifier::spinoff_prover]
+    pub fn goaway(&mut self, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<AppEvent>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_qs_body(0, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            ev.wf(),
+            ev.cap() == 0,
+            qs_goaway_step(old(self).view(), final(self).view(), ev@),
+            old(self).view().h3s.started ==> qs_told(final(self).view()),
+            old(b).n() - final(b).n() <= x_qs_body(0, old(self).mem_len()),
+    {
+        let ghost v0 = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_ledger_body(0, self.s.mem_len(), self.mem_len());
+        }
+        let ev = self.s.shutdown(Tracked(b));
+        proof {
+            lemma_shutdown_kept(v0.h3s, self.view().h3s, Seq::empty(), ev@);
+        }
+        self.settle_keys(Ghost(v0), Tracked(b));
+        proof {
+            self.s.lemma_wf();
+        }
+        ev
+    }
+
+    /// The server's own end of the connection: CONNECTION_CLOSE with H3_NO_ERROR (RFC 9114 §5.2, §8.1).
+    #[verifier::spinoff_prover]
+    pub fn end(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_qs_body(0, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            qs_end_step(old(self).view(), final(self).view(), now),
+            old(b).n() - final(b).n() <= x_qs_body(0, old(self).mem_len()),
+    {
+        let ghost v0 = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_ledger_end(self.s.mem_len(), self.mem_len());
+        }
+        let e: [u8; 0] = [];
+        self.s.close(H3_NO_ERROR, true, &e, now, Tracked(b));
+        proof {
+            assert(e@ =~= Seq::<u8>::empty());
+            let c = self.view().h3s.conn;
+            lemma_keeps_later_crypto_kept(c, v0.h3s.conn);
+            lemma_keeps_later_live_drained(c, v0.h3s.conn);
+            lemma_kept_elim(c, v0.h3s.conn);
+            lemma_tp_kept_of(c, v0.h3s.conn);
+        }
+        self.settle_keys(Ghost(v0), Tracked(b));
+        proof {
+            self.s.lemma_wf();
+        }
+    }
+
     #[verifier::spinoff_prover]
     pub fn poll_cid_updates(&mut self, Tracked(b): Tracked<&mut Budget>) -> (out: CapVec<CidUpdate>)
         requires
@@ -542,6 +606,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         let ev = self.s.pump(Tracked(b));
         proof {
+            crate::told::lemma_told_conn(v0.h3s, m);
+            crate::told::lemma_told_pump(m, self.view().h3s, Seq::empty(), ev@);
+            crate::told::lemma_told_trans(v0.h3s, m, self.view().h3s);
             lemma_pump_kept(m, self.view().h3s, Seq::empty(), ev@);
             lemma_tp_kept_of(m.conn, v0.h3s.conn);
             lemma_crypto_kept_trans(self.view().h3s.conn, m.conn, v0.h3s.conn);
@@ -549,6 +616,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         self.settle_keys(Ghost(v0), Tracked(b));
         proof {
+            crate::told::lemma_told_of(v0, self.view());
+            crate::talked::lemma_quiet_pump(v0.h3s, m, self.view().h3s, ev@);
             assert(qs_ensures_on_reset_candidate(v0, self.view(), tail@, now, Seq::empty(), ev@));
             assert(conn_step_on_reset_candidate(v0.h3s.conn, m.conn, tail@, now) && h3s_conn_only(v0.h3s, m)
                 && h3s_step_pump(m, self.view().h3s, Seq::empty(), ev@));
@@ -621,6 +690,23 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             return false;
         }
         self.s.h3_droppable(Tracked(b))
+    }
+
+    /// Whether h3 has started, so that `goaway` can tell the client.
+    #[verifier::spinoff_prover]
+    pub fn h3_started(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            r == self.view().h3s.started,
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    {
+        proof {
+            self.s.lemma_wf();
+            lemma_ledger_getters(self.s.mem_len(), self.mem_len());
+        }
+        self.s.h3_started(Tracked(b))
     }
 
     /// N1: the connection's phase is Closed.

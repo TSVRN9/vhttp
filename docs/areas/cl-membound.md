@@ -24,7 +24,7 @@ Offered: 966ea00c. Three rows of docs/carryovers.tsv are closed by it (aud-F15, 
 | Part | Cap | Main terms |
 |---|---|---|
 | QUIC (`conn_mem_cap`) | 4,325,376 | stream map with the queued events 2,147,848; CRYPTO receive 3 x 385,023; recovery 655,360; CRYPTO send 2 x 156,608 |
-| h3 (`mem_h3`) | 4,194,304 | 100 request streams at 39,431; 8 peer uni streams at 20,816 |
+| h3 (`mem_h3`) | 4,194,304 | 100 request streams at 39,559; 8 peer uni streams at 20,816 |
 | held request heads (`held_max`) | 3,904,700 | 100 at 39,047 |
 | the glue's pending queue | 1,048,576 | responses not yet written to the transport |
 | TLS, the glues and rounding | 301,892 | the handshake's buffers 204,800; the stashed datagram 65,535 |

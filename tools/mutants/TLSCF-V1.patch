@@ -1,8 +1,8 @@
 diff --git a/crates/tls/src/server.rs b/crates/tls/src/server.rs
-index cb290ae..6e7b220 100644
+index 09261c2a..659eb39b 100644
 --- a/crates/tls/src/server.rs
 +++ b/crates/tls/src/server.rs
-@@ -184,7 +184,7 @@ pub open spec fn spec_ch2_same(c1: SpecClientHello, x1: Seq<SpecExt>, c2: SpecCl
+@@ -180,7 +180,7 @@ pub open spec fn spec_ch2_same(c1: SpecClientHello, x1: Seq<SpecExt>, c2: SpecCl
  /// The second ClientHello is refused only for a change §4.1.2's list does not allow, and only with illegal_parameter
  /// (RFC 8446 §6: semantically invalid).
  pub open spec fn ch2_allowed_err(c1: SpecClientHello, x1: Seq<SpecExt>, c2: SpecClientHello, x2: Seq<SpecExt>, e: u64) -> bool {

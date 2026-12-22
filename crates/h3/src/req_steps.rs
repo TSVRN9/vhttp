@@ -20,7 +20,7 @@ verus! {
 pub struct ReqOut {
     pub head: Option<SecRequest>,
     pub body: Option<CapVec<u8>>,
-    pub trailers: Option<Section>,
+    pub trailers: Option<SecTrailers>,
     pub end: bool,
 }
 
@@ -38,7 +38,7 @@ pub open spec fn body_ev(b: Option<CapVec<u8>>) -> Seq<SpecReqEvent> {
     }
 }
 
-pub open spec fn tr_ev(t: Option<Section>) -> Seq<SpecReqEvent> {
+pub open spec fn tr_ev(t: Option<SecTrailers>) -> Seq<SpecReqEvent> {
     match t {
         Some(s) => seq![SpecReqEvent::Trailers(s@)],
         None => Seq::empty(),

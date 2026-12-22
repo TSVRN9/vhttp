@@ -15,8 +15,8 @@ pub const MAX_SETTINGS_FRAME: u64 = 1024;
 /// (`initial_max_streams_uni`): a control stream plus the QPACK encoder and decoder streams.
 pub const MIN_PEER_UNI_STREAMS: u64 = 3;
 
-/// Advertised as SETTINGS_MAX_FIELD_SECTION_SIZE. A larger HEADERS payload is a stream error
-/// H3_EXCESSIVE_LOAD, decided from its frame header. It is also the decoded budget,
+/// Advertised as SETTINGS_MAX_FIELD_SECTION_SIZE. A larger header section is answered 431, a
+/// larger trailer section is a stream error H3_EXCESSIVE_LOAD, decided from its frame header. It is also the decoded budget,
 /// Σ(name + value + 32), enforced by `decode_field_section_bounded` (and the request stream's
 /// buffer bound, `h3::request::REQ_BUF_CAP`).
 pub const MAX_FIELD_SECTION_SIZE: u64 = 32768;

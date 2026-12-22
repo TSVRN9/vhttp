@@ -27,7 +27,7 @@ use tls::flight::Level;
 #[allow(unused_imports)]
 use crate::api_spec::qs_step::*;
 #[cfg(verus_keep_ghost)]
-use crate::api::{qs_poll_cids_step, qs_reset_step, qs_retire_step};
+use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::h3s_compose::{h3s_step_on_timeout, h3s_step_send_body, h3s_step_send_response,
     h3s_step_transmit};
@@ -346,7 +346,7 @@ pub proof fn lemma_paths_reset(old: SpecQuicServer, tail: Seq<u8>, now: u64, new
     lemma_qs_paths_same(old, new);
 }
 
-/// The shell's own calls (`poll_cid_updates`, `retire`, `send_response`, `send_body`): none moves.
+/// The shell's own calls (`poll_cid_updates`, `retire`, `send_response`, `send_body`, `goaway`, `end`): none moves.
 pub proof fn lemma_paths_shell(old: SpecQuicServer, new: SpecQuicServer, out: Seq<CidUpdate>, id: u64,
     resp: SpecResponse, data: Seq<u8>, fin: bool, ev: Seq<AppEvent>, rr: Result<(), SendError>,
     rb: Result<usize, SendError>)
@@ -355,6 +355,8 @@ pub proof fn lemma_paths_shell(old: SpecQuicServer, new: SpecQuicServer, out: Se
         qs_retire_step(old, new) ==> qs_paths(new) == qs_paths(old),
         respond_step(old, id, resp, fin, new, ev, rr) ==> qs_paths(new) == qs_paths(old),
         send_body_step(old, id, data, fin, new, ev, rb) ==> qs_paths(new) == qs_paths(old),
+        forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> qs_paths(new) == qs_paths(old),
+        forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> qs_paths(new) == qs_paths(old),
 {
     reveal(respond_step);
     reveal(send_body_step);
@@ -362,6 +364,12 @@ pub proof fn lemma_paths_shell(old: SpecQuicServer, new: SpecQuicServer, out: Se
     reveal(h3s_step_send_body);
     if qs_poll_cids_step(old, new, out) || qs_retire_step(old, new) || respond_step(old, id, resp, fin, new, ev, rr)
         || send_body_step(old, id, data, fin, new, ev, rb) {
+        lemma_qs_paths_same(old, new);
+    }
+    assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies qs_paths(new) == qs_paths(old) by {
+        lemma_qs_paths_same(old, new);
+    }
+    assert forall|t: u64| #[trigger] qs_end_step(old, new, t) implies qs_paths(new) == qs_paths(old) by {
         lemma_qs_paths_same(old, new);
     }
 }

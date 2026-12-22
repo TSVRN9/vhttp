@@ -12,7 +12,7 @@ list prints every open MUST with its text. Limit: an annotation is a claim; that
 what docs/requirements.md's Status and review check, not this gate."""
 import json, os, re, sys
 
-MAX_OPEN = 14
+MAX_OPEN = 11
 # `// vacuous:` lines in text a tools/rfc-quantity-allow.txt root digest covers: converting them needs that root re-reviewed.
 OLD_STYLE = {'crates/tls/src/ext.rs': 1, 'crates/tls/src/server.rs': 6}
 

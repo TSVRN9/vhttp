@@ -310,7 +310,8 @@ pub proof fn lemma_view_send_body(
 /// `send_body`'s refusal clause over `H3Conn` is `allowed_h3_body_err` over the view.
 pub proof fn lemma_view_body_err(c: H3Conn, id: u64, d: Seq<u8>)
     ensures
-        (c.closed() || !c.req_body_open(id) || (c.req_state(id)->0.is_head && d.len() > 0)
+        (c.closed() || !c.req_body_open(id) || ((c.req_state(id)->0.is_head
+            || c.req_state(id)->0.no_content) && d.len() > 0)
             || crate::api::h3_body_too_long(d)) ==> crate::api::allowed_h3_body_err(c.spec_h3(), id, d),
 {
     lemma_view_acc(c);
