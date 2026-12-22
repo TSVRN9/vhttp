@@ -20,7 +20,7 @@ use crate::rel::*;
 #[cfg(verus_keep_ghost)]
 use crate::rel_ops::*;
 #[cfg(verus_keep_ghost)]
-use crate::seed::read64;
+use crate::seed::{read64, user_top};
 #[cfg(verus_keep_ghost)]
 use crate::sem::{step, MState, StepOut};
 #[cfg(verus_keep_ghost)]
@@ -190,12 +190,44 @@ pub proof fn lemma_rep_num(f: Frame, x: AbsVal, y: AbsVal, v: u64)
     }
 }
 
-/// A value `x` describes has the same representative under any `y` it is `win_le` to.
-pub proof fn lemma_rep_eq(f: Frame, x: AbsVal, y: AbsVal, v: u64)
-    requires win_le(x, y), val_ok(f, x, v),
+/// LEN-NUM: both representatives are the unsigned value.
+proof fn lemma_len_num(f: Frame, x: AbsVal, y: AbsVal, v: u64)
+    requires len_num(x, y), val_ok(f, x, v), forall|r: Region| r is Len ==> 0 <= #[trigger] base(f, r) <= user_top(),
     ensures rep(f, x, v) == rep(f, y, v),
 {
     let m = two64();
+    let r = x.kind->Ptr_0;
+    let o = choose|o: int| #[trigger] ptr_off(f, r, o, v) && x.range.lo <= o <= x.range.hi && lt_ok(f, x.range.lt, o);
+    let p = base(f, r) + o;
+    lemma_small_mod(p as nat, m as nat);
+    assert(v as int == p);
+    assert(v as int - base(f, r) - x.range.lo == o - x.range.lo);
+    lemma_small_mod((o - x.range.lo) as nat, m as nat);
+    lemma_small_mod(v as nat, m as nat);
+}
+
+/// A view's length is at most `user_top`.
+proof fn lemma_len_base(e: Env, f: Frame, a: AbsSt, s: MState)
+    requires desc(e, f, a, s),
+    ensures forall|r: Region| r is Len ==> 0 <= #[trigger] base(f, r) <= user_top(),
+{
+    assert(frame_ok(e, f, s));
+    assert forall|r: Region| r is Len implies 0 <= #[trigger] base(f, r) <= user_top() by {
+        let k = r->Len_0;
+        if k < f.views.len() { assert(f.views[k as int].0 + f.views[k as int].1 <= 0x1_0000_0000_0000_0000int); }
+    }
+}
+
+/// A value `x` describes has the same representative under any `y` it is `win_le` to.
+pub proof fn lemma_rep_eq(f: Frame, x: AbsVal, y: AbsVal, v: u64)
+    requires win_le(x, y), val_ok(f, x, v), forall|r: Region| r is Len ==> 0 <= #[trigger] base(f, r) <= user_top(),
+    ensures rep(f, x, v) == rep(f, y, v),
+{
+    let m = two64();
+    if len_num(x, y) {
+        lemma_len_num(f, x, y, v);
+        return;
+    }
     match x.kind {
         Kind::Num => {
             lemma_rep_num(f, x, x, v);
@@ -224,6 +256,7 @@ pub proof fn lemma_val_eq(e: Env, f: Frame, a: AbsSt, a1: AbsSt, b: AbsSt, s: MS
     requires desc(e, f, a, s), compat(a.gpr, a.stk, b.gpr, b.stk, v), a1.gpr == a.gpr, a1.stk == a.stk,
     ensures val(e, f, a1, s, v) == val(e, f, b, s, v),
 {
+    lemma_len_base(e, f, a, s);
     match v {
         Var::G(r) => {
             let k = gpr_index(r) as int;

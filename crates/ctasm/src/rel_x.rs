@@ -69,11 +69,22 @@ fn below_x(h: i128, l: i128) -> (r: bool)
     if l > i128::MAX - 0x1_0000_0000_0000_0000i128 { true } else { h < l + 0x1_0000_0000_0000_0000i128 }
 }
 
+/// `len_num`.
+pub fn len_num_x(x: AbsVal, y: AbsVal) -> (r: bool)
+    ensures r == len_num(x, y),
+{
+    match (x.kind, y.kind) {
+        (Kind::Ptr(Region::Len(_)), Kind::Num) => 0 <= x.range.lo && x.range.hi < 0x8000_0000_0000_0000 && y.range.lo == 0
+            && y.range.hi < 0x1_0000_0000_0000_0000,
+        _ => false,
+    }
+}
+
 pub fn win_le_x(x: AbsVal, y: AbsVal) -> (r: bool)
     ensures r == win_le(x, y),
 {
     if !eq_kind(x.kind, y.kind) {
-        return false;
+        return len_num_x(x, y);
     }
     match x.kind {
         Kind::Num | Kind::Ptr(_) => y.range.lo <= x.range.lo && below_x(x.range.hi, y.range.lo) && below_x(y.range.hi, y.range.lo),

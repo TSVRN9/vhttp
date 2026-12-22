@@ -568,3 +568,32 @@ fn rep_end_spill() {
     assert!(accepts_g(&code, &sd));
     assert!(!accepts(&ctl, &sd));
 }
+
+/// SUB-NB (`infer_g::pair_snap`): `n = b - a` with no borrow and `b <= len`: the slice `[a..b]`'s last byte is in bounds
+/// as `n + a = b`, the only multiple of 2^64 left (J). Control: the byte after the last.
+#[test]
+fn sub_noborrow_slice() {
+    // mov %rcx,%rax; sub %rdx,%rax; jb 1f; cmp %rsi,%rcx; ja 1f; test %rax,%rax; je 1f; add %rdx,%rdi;
+    // movzbl -1(%rdi,%rax,1),%eax; 1: ret
+    let code = [0x48, 0x89, 0xc8, 0x48, 0x29, 0xd0, 0x72, 0x12, 0x48, 0x39, 0xf1, 0x77, 0x0d, 0x48, 0x85, 0xc0, 0x74, 0x08, 0x48, 0x01, 0xd7, 0x0f, 0xb6, 0x44, 0x07, 0xff, 0xc3];
+    let mut ctl = code;
+    ctl[25] = 0x00;
+    let sd = seed_p(bytes_at_rsi(), &[Gpr::Rcx, Gpr::Rdx]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts_g(&ctl, &sd));
+}
+
+/// LEN-NUM (`rel::len_num`): copy_run's loop, whose store is checked against the slice's length inside the loop while the
+/// loop ends at another count (`rdx`). The length register is a length on the way into the head and a number on the back
+/// edge (the check cuts it), and the head keeps `rsi = len` for the number. Control: the check's `jae` replaced by a nop.
+#[test]
+fn len_num_loop() {
+    // xor %ecx,%ecx; test %rdx,%rdx; je 2f; 1: cmp %rsi,%rcx; jae 2f; movzbl (%rdi,%rcx,1),%eax; inc %rcx; cmp %rcx,%rdx;
+    // jne 1b; 2: ret
+    let code = [0x31, 0xc9, 0x48, 0x85, 0xd2, 0x74, 0x11, 0x48, 0x39, 0xf1, 0x73, 0x0c, 0x0f, 0xb6, 0x04, 0x0f, 0x48, 0xff, 0xc1, 0x48, 0x39, 0xca, 0x75, 0xef, 0xc3];
+    let mut ctl = code;
+    (ctl[10], ctl[11]) = (0x66, 0x90);
+    let sd = seed_p(bytes_at_rsi(), &[Gpr::Rdx]);
+    assert!(accepts_g(&code, &sd));
+    assert!(!accepts(&ctl, &sd));
+}

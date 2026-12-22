@@ -749,6 +749,10 @@ a later cleanup may retire `lt` into N4. Retiring it now would re-prove every le
   window's end adds the largest offset to the largest count, which no run reaches together: memset's head moves the
   pointer by `k <= 7` and shortens the count by `k`. The rule only narrows a span already in bounds, and it keeps the
   slots right after a zeroed stack buffer (docs/rca/2026-12-22-ctasm-rep-end.md).
+- **LEN-NUM** (`rel::len_num`, in `win_le`): facts carry over from a value that is a view's length plus an offset in
+  `[0, 2^63)` to a number of window `[0, 2^64)`. A length is at most `user_top`, so both read the unsigned value. A loop
+  that compares a length register makes it a number on its back edge; without this rule the head dropped `r = len` for
+  it, and with it every bound by the length (docs/rca/2026-12-22-ctasm-len-num.md).
 - `infer` (untrusted):
   - thresholds: a widened bound jumps to the nearest constant that a `cmp $K` in the function compares with, and only
     then to the extreme (C3);
@@ -1090,6 +1094,11 @@ already carry callee-saved facts through the callee's body. It is added only if 
       shipped source, no longer does. The first is a relation between two callers' views that must survive every join
       between, which 64 ranked facts do not promise; it wants a fact kept per call path (or proved of the function), not
       one more rank.
+    - INF-9 (infer only). `cong0` also reads a congruence on the `!=` form's variables that two rows give together
+      (`cong_in`), and a target fact's repeated variable is summed before its witness is searched (`post_of`)
+      (docs/rca/2026-12-22-ctasm-cong-cancel.md). SUB-NB: `n = b - a` with no borrow becomes the equality `n + a = b`
+      (`pair_snap`, by J: `n + a <= 2^64 - 1` and `n + a ≡ b` leave one multiple of 2^64), so `&s[a..b]` keeps
+      `b <= s.len()` (docs/rca/2026-12-22-ctasm-sub-noborrow.md).
     - LOADER2 (infer only). A span fact FM's capped component misses (many length facts) is found by `chain`, a
       goal-directed search: at most three non-window unit rows, windows first, then rows that shorten the residue,
       then two-term rows (16 tries a step). `mirror` uses it after FM, also with each two- or three-term congruence its

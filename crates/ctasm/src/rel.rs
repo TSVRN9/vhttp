@@ -134,8 +134,17 @@ pub open spec fn rel_ok(e: Env, f: Frame, a: AbsSt, s: MState) -> bool {
 /// under `y`'s `lo + 2^64` (no re-normalisation). `y`'s window is itself under 2^64 wide, so a variable whose window
 /// is wider (NUM-W's R-W5: a join such as `[-1, 2^64 - 1]`) keeps no fact on either side.
 pub open spec fn win_le(x: AbsVal, y: AbsVal) -> bool {
-    x.kind == y.kind && ((x.kind is Num || x.kind is Ptr) ==> y.range.lo <= x.range.lo && x.range.hi < y.range.lo + two64()
+    ||| x.kind == y.kind && ((x.kind is Num || x.kind is Ptr) ==> y.range.lo <= x.range.lo && x.range.hi < y.range.lo + two64()
         && y.range.hi < y.range.lo + two64())
+    ||| len_num(x, y)
+}
+
+/// LEN-NUM: `x` is a view's length plus an offset in `[0, 2^63)` and `y` a number read in `[0, 2^64)`. A length is at
+/// most `user_top` (`frame_ok`), so both read the unsigned value: a loop that compares a length register makes it a
+/// number on one path into its head and leaves it a length on the other.
+pub open spec fn len_num(x: AbsVal, y: AbsVal) -> bool {
+    x.kind matches Kind::Ptr(r) && r is Len && y.kind is Num && 0 <= x.range.lo && x.range.hi < 0x8000_0000_0000_0000
+        && y.range.lo == 0 && y.range.hi < two64()
 }
 
 /// `v` means in the state with `(gb, sb)` what it means in the state with `(ga, sa)`.

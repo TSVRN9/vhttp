@@ -80,7 +80,8 @@ fn none() -> NumRel { NumRel { facts: Vec::new(), cong: Vec::new() } }
 
 fn gnone() -> GRel { GRel { fs: Vec::new(), cs: Vec::new() } }
 
-/// `ts` over `Post`, zero terms dropped.
+/// `ts` over `Post`, zero terms dropped and a variable named twice summed (`add %r9,%r9`'s no-wrap fact `r9 + r9 <= ..`:
+/// a row matches a target by one term a variable, so emission found no witness and cut the fact).
 fn post_of(ts: &Vec<(Var, i128)>) -> Vec<(EV, i128)> {
     let mut out: Vec<(EV, i128)> = Vec::new();
     let mut k = 0;
@@ -91,7 +92,7 @@ fn post_of(ts: &Vec<(Var, i128)>) -> Vec<(EV, i128)> {
         if ts[k].1 != 0 { out.push((EV::Post(ts[k].0), ts[k].1)); }
         k += 1;
     }
-    out
+    match ev_comb(&out, 1, &Vec::new(), 0) { Some(x) => x, None => out }
 }
 
 /// `ts` without its `Post` wrapper, divided by `g` (None if a term is `Pre`).
@@ -510,6 +511,46 @@ fn p2(t: u8) -> (r: i128)
     r
 }
 
+/// The rows of `crs` inside `d`'s variables, then those a row partly outside `d` gives with one wholly outside that
+/// cancels the rest: a projection leaves `r9 ≡ 0 (mod 2)` as `r9 ≡ 2s` and `2s ≡ 0 (mod 2)` when it uses the first to
+/// remove the old `r9` (key_cert_fill_into; docs/rca/2026-12-22-ctasm-cong-cancel.md).
+fn cong_in(crs: &Vec<CRow>, d: &Vec<(EV, i128)>) -> Vec<CRow> {
+    let mut out: Vec<CRow> = Vec::new();
+    let mut k = 0;
+    while k < crs.len()
+        invariant k <= crs.len(),
+        decreases crs.len() - k,
+    {
+        let x = &crs[k];
+        if x.ts.len() > 0 && inside(&x.ts, d) { out.push(clone_crow(x)); }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < crs.len() && out.len() < 64
+        invariant k <= crs.len(),
+        decreases crs.len() - k,
+    {
+        let x = &crs[k];
+        if meets(&x.ts, d) && !inside(&x.ts, d) {
+            let mut l = 0;
+            while l < crs.len() && out.len() < 64
+                invariant l <= crs.len(), k < crs.len(),
+                decreases crs.len() - l,
+            {
+                let y = &crs[l];
+                if y.ts.len() > 0 && y.ts.len() < x.ts.len() && !meets(&y.ts, d) && inside(&y.ts, &x.ts) {
+                    match crow_sub2(x, 1, y) { Some(c) => if c.ts.len() > 0 && inside(&c.ts, d) { out.push(c); }, None => {} }
+                    match crow_sub2(x, -1, y) { Some(c) => if c.ts.len() > 0 && inside(&c.ts, d) { out.push(c); }, None => {} }
+                    match crow_sub2(y, 1, x) { Some(c) => if c.ts.len() > 0 && inside(&c.ts, d) { out.push(c); }, None => {} }
+                }
+                l += 1;
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
 /// The finest congruence row giving `d ≡ 0 (mod 2^t)`: `(t, its witness)`; `t = 0` with no row always holds.
 fn cong0(crs: &Vec<CRow>, d: &Vec<(EV, i128)>, dc: i128) -> (u8, CWit) {
     let mut best: (u8, CWit) = (0, CWit { kc: Vec::new(), ke: Vec::new() });
@@ -524,6 +565,8 @@ fn cong0(crs: &Vec<CRow>, d: &Vec<(EV, i128)>, dc: i128) -> (u8, CWit) {
     // NUMB5: also the sum and the difference of two congruences inside `d`'s variables (`r8 = 2j` against `rsi = 2n`:
     // `rsi ≡ 0 (mod 2)` less `r8 ≡ 0 (mod 2)` makes `rsi != r8` a step of 2)
     if crs.len() > 256 { return best; }
+    let crs = &cong_in(crs, d);
+    if crs.len() > 512 { return best; }
     let mut k = 0;
     while k < crs.len()
         invariant k <= crs.len(),
@@ -1140,7 +1183,7 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
     // each row's rank once (INF-6), 3 for a row with no variable; `r0` the rows in their own order (rank 0)
     let mut rk: Vec<usize> = Vec::new();
     let mut r0: Vec<usize> = Vec::new();
-    // the links of two view lengths, first at every cap: no step can end one, and each is hard to find again
+    // the rows over view lengths alone, first at every cap: no step can end one, and each is hard to find again
     let mut rl: Vec<usize> = Vec::new();
     let mut k = 0;
     while k < e.rows.len()
@@ -1589,6 +1632,7 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
     }
     if !widen {
         let rc = cat_rows(&rows_of(g), &wins(c));
+        len_links(&rc, c, &rb, b, j, &mut out, fuel);
         point_links(&rc, c, &rb, b, j, &mut out, fuel);
         let mut k = 0;
         while k < f.fs.len() && out.fs.len() < FCAP
@@ -1643,6 +1687,65 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
         k += 1;
     }
     out
+}
+
+/// The equality `x = L(k) + o` (both facts), where both sides give it, of each `x` that is view `k`'s length plus `o` on
+/// one side of a join and a number on the other: the join's number window has forgotten it (LEN-NUM).
+fn len_links(rc: &Vec<Row>, c: &AbsState, rb: &Vec<Row>, b: &AbsState, j: &AbsState, out: &mut GRel, fuel: &mut u64) {
+    if c.gpr.len() != 16 || b.gpr.len() != 16 || j.gpr.len() != 16 { return; }
+    let mut xs: Vec<(Var, u64, i128)> = Vec::new();
+    let mut k = 0;
+    while k < 16
+        invariant k <= 16, c.gpr.len() == 16, b.gpr.len() == 16,
+        decreases 16 - k,
+    {
+        if let Some((l, o)) = half_len(c.gpr[k], b.gpr[k]) { xs.push((Var::G(crate::decode_core::gpr_of_x(k as u8)), l, o)); }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < c.stk.len()
+        invariant k <= c.stk.len(),
+        decreases c.stk.len() - k,
+    {
+        let (o, w) = c.stk[k];
+        if let Some(v) = crate::taint_ops::slot_at_x(&b.stk, o) {
+            if let Some((l, p)) = half_len(w, v) { xs.push((Var::S(o), l, p)); }
+        }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < xs.len() && out.fs.len() < FCAP
+        invariant k <= xs.len(), c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
+        decreases xs.len() - k,
+    {
+        let (x, l, o) = xs[k];
+        let mut up = true;
+        let mut n: u8 = 0;
+        while n < 2 && -LIM < o && o < LIM
+            invariant n <= 2, c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
+            decreases 2 - n,
+        {
+            let mut ts: Vec<(Var, i128)> = Vec::new();
+            ts.push((x, if up { 1 } else { -1 }));
+            ts.push((Var::L(l), if up { -1 } else { 1 }));
+            let g = GF { ts, c: if up { -o } else { o } };
+            if tgt_ok_x(c, j, &g.ts) && tgt_ok_x(b, j, &g.ts) && !has_fact(&out.fs, &g.ts, g.c) && ent(rb, &g, fuel) && ent(rc, &g, fuel) {
+                out.fs.push(g);
+            }
+            up = false;
+            n += 1;
+        }
+        k += 1;
+    }
+}
+
+/// The view and offset, where one of `x` and `y` is a view's length at one offset and the other a number.
+fn half_len(x: AbsVal, y: AbsVal) -> Option<(u64, i128)> {
+    match (x.kind, y.kind) {
+        (Kind::Ptr(Region::Len(k)), Kind::Num) => if x.range.lo == x.range.hi { Some((k, x.range.lo)) } else { None },
+        (Kind::Num, Kind::Ptr(Region::Len(k))) => if y.range.lo == y.range.hi { Some((k, y.range.lo)) } else { None },
+        _ => None,
+    }
 }
 
 /// The facts `x + d <= L(k)`, `d >= 0`, for each number `x` whose window is a point on both sides of a join, not the
@@ -1922,7 +2025,15 @@ fn snap_by2(rows: &Vec<Row>, ts: &Vec<(EV, i128)>, t: u8, r: i128, cw: CWit, poi
     let two = two && ts.len() == 1 && ts[0].1 == 1;
     let (hi, lh, eh) = match if two { ubound2(rows, ts[0].0, false, true) } else { bound_of(rows, ts, true) } { Some(x) => x, None => if sum { match sum_bound(rows, ts, true) { Some(x) => x, None => return None } } else { return None } };
     let (lo, ll, el) = match if two { ubound2(rows, ts[0].0, false, false) } else { bound_of(rows, ts, false) } { Some(x) => x, None => if sum { match sum_bound(rows, ts, false) { Some(x) => x, None => return None } } else { return None } };
-    if !(-LIM < hi && hi < LIM && -LIM < lo && lo < LIM) { return None; }
+    snap_ends(ts, t, r, cw, point, (hi, lh, eh), (lo, ll, el))
+}
+
+/// `snap_by2`'s snap, from the form's upper and lower bound with their witnesses.
+fn snap_ends(ts: &Vec<(EV, i128)>, t: u8, r: i128, cw: CWit, point: bool, up: (i128, Vec<(u64, i128)>, Vec<(u64, i128)>), dn: (i128, Vec<(u64, i128)>, Vec<(u64, i128)>)) -> Option<Snap> {
+    let (hi, lh, eh) = up;
+    let (lo, ll, el) = dn;
+    if t > 64 || !(-LIM < r && r < LIM) { return None; }
+    if !(-CLIM < hi && hi < CLIM && -CLIM < lo && lo < CLIM) { return None; }
     let m = p2(t);
     let dh = (hi - r) % m;
     let dh = if dh < 0 { dh + m } else { dh };
@@ -1933,6 +2044,82 @@ fn snap_by2(rows: &Vec<Row>, ts: &Vec<(EV, i128)>, t: u8, r: i128, cw: CWit, poi
     let fh = match fwit_of(&lh, &eh, 1) { Some(w) => w, None => return None };
     let fl = match fwit_of(&ll, &el, 1) { Some(w) => w, None => return None };
     Some(Snap { ts: clone_ts(ts), t, r, lo, hi, lo2, hi2, fl, fh, cw })
+}
+
+/// The least `h` a row of `rows` gives for `ts <= h`, as `(h, li, le)` (constants up to `CLIM`: a window's top is 2^64).
+fn row_top(rows: &Vec<Row>, ts: &Vec<(EV, i128)>) -> Option<(i128, Vec<(u64, i128)>, Vec<(u64, i128)>)> {
+    let mut b = rows.len();
+    let mut k = 0;
+    while k < rows.len()
+        invariant k <= rows.len(), b <= rows.len(),
+        decreases rows.len() - k,
+    {
+        if smc(rows[k].c) && scale_of(&rows[k].ts, ts) == 1 && (b >= rows.len() || rows[k].c > rows[b].c) { b = k; }
+        k += 1;
+    }
+    if b < rows.len() && -CLIM < rows[b].c && rows[b].c < CLIM { Some((-rows[b].c, clone_ix(&rows[b].li), clone_ix(&rows[b].le))) } else { None }
+}
+
+/// The least bound `ts <= h` on three terms as a row on two of them and one on the third (`true`), or as three rows.
+fn top3(rows: &Vec<Row>, ts: &Vec<(EV, i128)>) -> Option<(bool, i128, Vec<(u64, i128)>, Vec<(u64, i128)>)> {
+    if ts.len() != 3 { return None; }
+    let mut h: i128 = 0;
+    let mut li: Vec<(u64, i128)> = Vec::new();
+    let mut le: Vec<(u64, i128)> = Vec::new();
+    let mut all = true;
+    let mut best: Option<(bool, i128, Vec<(u64, i128)>, Vec<(u64, i128)>)> = None;
+    let mut k = 0;
+    while k < 3
+        invariant k <= 3, ts.len() == 3,
+        decreases 3 - k,
+    {
+        let mut x: Vec<(EV, i128)> = Vec::new();
+        x.push(ts[k]);
+        match row_top(rows, &x) {
+            Some((h1, l1, e1)) => if -CLIM < h1 && h1 < CLIM && -4 * CLIM < h && h < 4 * CLIM {
+                h = h + h1;
+                match (ix_comb(&li, 1, &l1, 1), ix_comb(&le, 1, &e1, 1)) { (Some(l), Some(e)) => { li = l; le = e; }, _ => { all = false; } }
+                let mut y: Vec<(EV, i128)> = Vec::new();
+                y.push(ts[(k + 1) % 3]);
+                y.push(ts[(k + 2) % 3]);
+                if let Some((h2, l2, e2)) = row_top(rows, &y) {
+                    if -CLIM < h2 && h2 < CLIM {
+                        let better = match &best { Some((_, z, _, _)) => h1 + h2 < *z, None => true };
+                        if better {
+                            match (ix_comb(&l1, 1, &l2, 1), ix_comb(&e1, 1, &e2, 1)) { (Some(l), Some(e)) => { best = Some((true, h1 + h2, l, e)); }, _ => {} }
+                        }
+                    }
+                }
+            } else { all = false; },
+            None => { all = false; },
+        }
+        k += 1;
+    }
+    let single = all && match &best { Some((_, z, _, _)) => h < *z, None => true };
+    if single { Some((false, h, li, le)) } else { best }
+}
+
+/// SUB-NB: the equality three unit terms make when `ts ≡ r (mod 2^64)` and a row on two of them leaves one multiple of
+/// 2^64: `n = b - a` with no borrow holds as `n + a <= 2^64 - 1` and `n + a ≡ b`, so `n + a = b` (`&oct[a..b]` in
+/// prime_listed; docs/rca/2026-12-22-ctasm-sub-noborrow.md). Only a snap to a point: others cost FM.
+fn pair_snap(rows: &Vec<Row>, ts: &Vec<(EV, i128)>, r: i128, cw: CWit) -> Option<Snap> {
+    if ts.len() != 3 { return None; }
+    let mut k = 0;
+    while k < ts.len()
+        invariant k <= ts.len(),
+        decreases ts.len() - k,
+    {
+        if ts[k].1 != 1 && ts[k].1 != -1 { return None; }
+        k += 1;
+    }
+    let ng = match ev_comb(ts, -1, ts, 0) { Some(x) => x, None => return None };
+    let (p1, hi, lh, eh) = match top3(rows, ts) { Some(x) => x, None => return None };
+    let (p2, lo, ll, el) = match top3(rows, &ng) { Some(x) => x, None => return None };
+    if (!p1 && !p2) || lo == i128::MIN { return None; }
+    match snap_ends(ts, 64, r, cw, false, (hi, lh, eh), (-lo, ll, el)) {
+        Some(j) => if j.lo2 == j.hi2 { Some(j) } else { None },
+        None => None,
+    }
 }
 
 /// J's snaps on an edge whose projected rows and congruence rows are `s`'s, successor `b`: each congruence over
@@ -1953,7 +2140,7 @@ fn jsnap(p: PremX, s: &mut Sys, b: &AbsState) -> (PremX, Vec<Snap>, Vec<Narrow>,
                 Some(cw) => match snap_by(&s.ri, &cr.ts, cr.t, cr.r, clone_cwit(&cw), false, cr.t == 64 && len_sum(&cr.ts, b)) {
                     Some(j) => js.push(j),
                     // NUMC: a register's residue snapped by a two-row bound (pkcs8's `r9 = r8 & ~3 >= r8 - 3`, `r8 >= 4`)
-                    None => if cr.t < 64 { match snap_by2(&s.ri, &cr.ts, cr.t, cr.r, cw, false, false, true) { Some(j) => js.push(j), None => {} } },
+                    None => match if cr.t < 64 { snap_by2(&s.ri, &cr.ts, cr.t, cr.r, cw, false, false, true) } else { pair_snap(&s.ri, &cr.ts, cr.r, cw) } { Some(j) => js.push(j), None => {} },
                 },
                 None => {},
             }
@@ -2194,7 +2381,9 @@ fn len_caps(j: &mut AbsState, g: &GRel, old: &AbsState, s: &AbsState) -> bool {
         decreases 16 - k,
     {
         let v = j.gpr[k];
-        if matches!(v.kind, Kind::Num) && 0 <= v.range.lo && v.range.hi == 0xffff_ffff_ffff_ffffi128 {
+        // a length on either side (its window is an offset) is covered by a full window only (`le_val`)
+        if matches!(v.kind, Kind::Num) && 0 <= v.range.lo && v.range.hi == 0xffff_ffff_ffff_ffffi128
+            && matches!(old.gpr[k].kind, Kind::Num) && matches!(s.gpr[k].kind, Kind::Num) {
             match ubound2(&rows, EV::Post(Var::G(crate::decode_core::gpr_of_x(k as u8))), true, true) {
                 Some((h, _, _)) => if v.range.lo <= h && h < v.range.hi && old.gpr[k].range.hi <= h && s.gpr[k].range.hi <= h {
                     j.gpr.set(k, AbsVal { range: Range { lo: v.range.lo, hi: h, lt: v.range.lt }, ..v });

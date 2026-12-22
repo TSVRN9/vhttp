@@ -750,11 +750,18 @@ proof fn lemma_p_rem_r1(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
 }
 
 /// `rem_r2`'s rows hold (split from `lemma_p_rem_at` for rlimit).
+#[verifier::spinoff_prover]
 proof fn lemma_p_rem_r2(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int)
     requires gctx(e, f, pc, a, s, i, n, succ, t, j),
     ensures forall|q: int| 0 <= q < rem_r2(i, a, succ[j].1).len() ==> gholds(nu2(e, f, a, s, succ[j].1, t), #[trigger] rem_r2(i, a, succ[j].1)[q]),
 {
     hide(gctx);
+    hide(gholds);
+    hide(nu2);
+    hide(uv);
+    hide(shr_t);
+    hide(wd);
+    hide(sc);
     let b = succ[j].1;
     if let (Some(k), Some(d)) = (shr_t(i), wd(i)) {
         if uv(a.gpr[gi(d)]) && uv(b.gpr[gi(d)]) { lemma_r2(e, f, pc, a, s, i, n, succ, t, j, d, k); }
