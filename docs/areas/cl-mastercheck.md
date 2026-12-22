@@ -81,6 +81,8 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-55 | MAX_STREAM_DATA for a stream the client has not opened: it must close. | `outgoing::lemma_credit_unopened` | 9000 §19.10 |
 | MM-56 | A second RESET_STREAM may give another error code. | `outgoing::lemma_reset_changes` | 9000 §13.3 |
 | MM-57 | STREAM_DATA_BLOCKED for our control stream where the client allows us none: it must close. | `outgoing::lemma_blocked_past_limit` | 9000 §4.6 |
+| MM-58 | A packet may retire the very ID it is sent to. | `outgoing::lemma_retires_its_own` | 9000 §19.16 |
+| MM-59 | A datagram that elicits nothing (padded ACKs) uses none of what a PTO allows past the window and the burst limit, so any number may go while an acknowledgement is owed. | `outgoing::lemma_probes_unspent` | 9002 §6.2.4, §7 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
 `received_ok` cannot oblige the server to take it.

@@ -3,6 +3,10 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::critic::alert::{frames_fine, lemma_packet_is};
+#[cfg(verus_keep_ghost)]
+use crate::critic::get::sends::{frame_fine, lemma_few_frames, sent_before};
+#[cfg(verus_keep_ghost)]
 use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
@@ -49,6 +53,27 @@ proof fn lemma_alone(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64
     reveal(alone);
 }
 
+/// A packet whose frames are allowed.
+proof fn lemma_framed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
+    requires
+        alone(h, cfg, l, a, to, ps[j], gens[j]),
+        forall|i: int| 0 <= i < j ==> (#[trigger] ps[i]).kind != ps[j].kind && ps[i].dcid == ps[j].dcid,
+        frames_fine(h, cfg, l, a, now, to, ps, j),
+    ensures
+        packet_fine(h, cfg, l, a, now, to, ps, gens, j),
+{
+    reveal(alone);
+    lemma_packet_is(h, cfg, l, a, now, to, ps, gens, j);
+    reveal(packet_fine);
+}
+
+proof fn lemma_ping_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr)
+    ensures
+        frame_fine(h, cfg, l, a, s, k, pn, to, SpecFrame::Ping),
+{
+    reveal(frame_fine);
+}
+
 /// A PING goes with any packets before it, of other kinds and to the same ID.
 proof fn lemma_ping(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>, j: int)
     requires
@@ -58,8 +83,9 @@ proof fn lemma_ping(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64,
     ensures
         packet_fine(h, cfg, l, a, now, to, ps, gens, j),
 {
-    reveal(alone);
-    reveal(packet_fine);
+    lemma_ping_ok(h, cfg, l, a, sent_before(h, a, now, to, ps, j, 0), ps[j].kind, ps[j].pn, to);
+    lemma_few_frames(h, cfg, l, a, now, to, ps, j);
+    lemma_framed(h, cfg, l, a, now, to, ps, gens, j);
 }
 
 /// What follows a packet does not matter to it.
@@ -207,6 +233,48 @@ pub proof fn lemma_blocked_past_limit(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
 {
 }
 
+proof fn lemma_retire_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: Seq<Fr>, k: PacketKind, pn: u64, to: Addr)
+    ensures
+        frame_fine(h, cfg, l, a, s, k, pn, to, SpecFrame::RetireConnectionId(0)),
+{
+    reveal(frame_fine);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.16
+//# The sequence number specified in a RETIRE_CONNECTION_ID frame MUST
+//# NOT refer to the Destination Connection ID field of the packet in
+//# which the frame is contained.
+/// MM-58: a packet to the client's first ID may retire that very ID.
+pub proof fn lemma_retires_its_own(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
+    requires
+        ps.len() == 1,
+        alone(h, cfg, l, a, to, ps[0], gens[0]),
+        ps[0].dcid == first_scid(a),
+        ps[0].frames.len() == 1 && ps[0].frames[0] == SpecFrame::RetireConnectionId(0),
+    ensures
+        packet_fine(h, cfg, l, a, now, to, ps, gens, 0),
+{
+    lemma_retire_ok(h, cfg, l, a, sent_before(h, a, now, to, ps, 0, 0), ps[0].kind, ps[0].pn, to);
+    lemma_few_frames(h, cfg, l, a, now, to, ps, 0);
+    lemma_framed(h, cfg, l, a, now, to, ps, gens, 0);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
+//# All probe packets sent on a PTO MUST be ack-eliciting.
+/// MM-59: what a PTO allows past the window and the burst limit is not used up by a datagram that elicits nothing, padded
+/// ACKs say, so any number of them may go past both.
+pub proof fn lemma_probes_unspent(h: Seq<Ev>, a: Seq<Act>, x: Act)
+    requires
+        probes(h, a) > 0,
+        x is Sent,
+        forall|i: int| 0 <= i < x->Sent_ps.len() ==> !eliciting((#[trigger] x->Sent_ps[i]).frames),
+    ensures
+        probes(h, a.push(x)) == probes(h, a),
+        burst(h, a.push(x)) == burst(h, a),
+{
+    assert(a.push(x).drop_last() =~= a);
+}
+
 /// The findings of this file, for `account::lemma_account_findings`: packets `p` and `q`, frame `x`.
 pub proof fn lemma_outgoing_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, p: SpecOutPacket, q: SpecOutPacket, g: nat, id: u64)
 {
@@ -241,6 +309,13 @@ pub proof fn lemma_outgoing_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Se
     }
     if l.out.contains_key(3) && max_streams(frames_in(h, a), false, their_tp(tls(h, cfg, l, a).1).initial_max_streams_uni) == 0 {
         lemma_blocked_past_limit(h, cfg, l, a, q.kind, q.pn, to);
+    }
+    if alone(h, cfg, l, a, to, q, g) && q.dcid == first_scid(a) && q.frames.len() == 1 && q.frames[0] == SpecFrame::RetireConnectionId(0) {
+        lemma_retires_its_own(h, cfg, l, a, now, to, e.push(q), n.push(g));
+    }
+    let x = Act::Sent { at: now as int, ps: e.push(q), gens: n.push(g) };
+    if probes(h, a) > 0 && !eliciting(q.frames) {
+        lemma_probes_unspent(h, a, x);
     }
 }
 

@@ -387,7 +387,7 @@ pub open spec fn sent_before(h: Seq<Ev>, a: Seq<Act>, now: u64, to: Addr, ps: Se
 }
 
 /// A packet of one or two frames.
-proof fn lemma_few_frames(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, j: int)
+pub proof fn lemma_few_frames(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now: u64, to: Addr, ps: Seq<SpecOutPacket>, j: int)
     requires
         1 <= ps[j].frames.len() <= 2,
         frame_fine(h, cfg, l, a, sent_before(h, a, now, to, ps, j, 0), ps[j].kind, ps[j].pn, to, ps[j].frames[0]),
