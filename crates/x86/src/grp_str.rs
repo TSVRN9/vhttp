@@ -318,13 +318,13 @@ pub fn exec_str_x(fs: u64, i: &Instr, s: &mut XState) -> (r: bool)
             }
             if movs {
                 copy_els_x(s, si, di, k, eb);
-                s.gpr.set(6, move_by(si, n, df));
+                s.gpr[6] = move_by(si, n, df);
             } else {
                 let v = trunc_x(*w, s.gpr[0]);
                 fill_els_x(s, di, k, eb, v);
             }
-            s.gpr.set(7, move_by(di, n, df));
-            s.gpr.set(1, 0);
+            s.gpr[7] = move_by(di, n, df);
+            s.gpr[1] = 0;
             proof {
                 if movs { assert(s@.gpr =~= s0.gpr.update(6, past(si, n as nat, df)).update(7, past(di, n as nat, df)).update(1, 0)); }
                 else { assert(s@.gpr =~= s0.gpr.update(7, past(di, n as nat, df)).update(1, 0)); }

@@ -175,7 +175,7 @@ impl XOps for Ops {
         {
             let ghost m0 = s@.mem;
             let ghost at = (a + i) as u64;
-            s.mem.set(off + i, (u % 0x100) as u8);
+            s.mem[off + i] = (u % 0x100) as u8;
             proof {
                 broadcast use vstd::set_lib::range_set_properties;
                 assert(m0.dom().contains(at));
@@ -220,7 +220,7 @@ impl XOps for Ops {
                 let i = Self::gpr_index_x(r);
                 let ghost s0 = s@;
                 let g = merge_gpr_x(s.gpr[i], w, v);
-                s.gpr.set(i, g);
+                s.gpr[i] = g;
                 assert(s@.gpr =~= s0.gpr.update(i as int, g));
                 true
             },
@@ -228,7 +228,7 @@ impl XOps for Ops {
                 let i = Self::gpr_index_x(r);
                 let ghost s0 = s@;
                 let g = merge_gprh_x(s.gpr[i], v);
-                s.gpr.set(i, g);
+                s.gpr[i] = g;
                 assert(s@.gpr =~= s0.gpr.update(i as int, g));
                 true
             } else { false },

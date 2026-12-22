@@ -396,7 +396,7 @@ fn set_rsp(s: &mut XState, v: u64)
     ensures final(s).wf(), final(s)@ == with_rsp_rip(old(s)@, v, old(s).rip),
 {
     let ghost s0 = s@;
-    s.gpr.set(4, v);
+    s.gpr[4] = v;
     assert(s@.gpr =~= s0.gpr.update(4, v));
 }
 
