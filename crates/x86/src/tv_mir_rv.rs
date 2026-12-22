@@ -305,12 +305,50 @@ proof fn lemma_in_range(op: BinOp, it: IntTy, w: u8, u: u64, v: u64)
 {
 }
 
+proof fn lemma_meta(m: MirCrate, b: Body, fr: Frame, x: Operand, vs: Seq<Val>)
+    requires eval_op(m, fr, x) matches Some((w, e, k)) ==> e == Seq::<Event>::empty() && w == Val::Shr(Box::new(Val::Arr(vs))),
+    ensures
+        eval_rv(m, b, fr, Rvalue::UnaryOp(mir::UnOp::PtrMetadata, x)) matches Some((w, evs, k))
+            ==> w == Val::Int(vs.len() as u128) && evs == Seq::<Event>::empty(),
+{
+}
+
+/// `PtrMetadata` of a slice reference: the length.
+fn e_meta(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv): Ghost<Rvalue>, x: &Operand)
+    -> (r: Option<(SV, Option<SE>)>)
+    requires tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *f), rv == Rvalue::UnaryOp(mir::UnOp::PtrMetadata, *x),
+    ensures rv_done(*m, *b, rv, *old(a), *f, *final(a), r),
+{
+    let ghost a0 = *a;
+    let v = match e_op(m, tb, a, f, x) { Some(v) => v, None => return None };
+    let n = match &v {
+        SV::Shr(bx) => match &**bx { SV::Arr { n, .. } => *n, _ => return None },
+        _ => return None,
+    };
+    proof {
+        assert(sv_in(a.ns@, *v->Shr_0));
+        assert(n < a.ns@.len());
+        assert forall|q: Rho| (#[trigger] eval_rv(*m, *b, sframe(a0.ns@, q, *f), rv)) is Some implies
+            (eval_rv(*m, *b, sframe(a0.ns@, q, *f), rv) matches Some((w, evs, k))
+                ==> (w == sval(a.ns@, q, SV::Int(n)) && evs == opt_ev(a.ns@, q, None))) by {
+            let fr = sframe(a0.ns@, q, *f);
+            let cur = sval(a.ns@, q, v);
+            assert(cur == Val::Shr(Box::new(sval(a.ns@, q, *v->Shr_0))));
+            lemma_meta(*m, *b, fr, *x, cur->Shr_0->Arr_0);
+        }
+    }
+    Some((SV::Int(n), None))
+}
+
 fn e_un(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv): Ghost<Rvalue>, op: &mir::UnOp, x: &Operand)
     -> (r: Option<(SV, Option<SE>)>)
     requires tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *f), rv == Rvalue::UnaryOp(*op, *x),
     ensures rv_done(*m, *b, rv, *old(a), *f, *final(a), r),
 {
     let ghost a0 = *a;
+    if let mir::UnOp::PtrMetadata = op {
+        return e_meta(m, tb, b, a, f, Ghost(rv), x);
+    }
     let neg = match op { mir::UnOp::Not => false, mir::UnOp::Neg => true, _ => return None };
     let o = match x_int_op(m, tb, b, a, f, x) { Some(v) => v, None => return None };
     let ghost a1 = *a;
@@ -478,7 +516,28 @@ fn e_discr(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv): 
     Some((r, None))
 }
 
-/// `Use`, `Ref` (shared) and `CopyForDeref`: the value read.
+/// `Use` of an element of a slice or array: the only read with an event.
+fn e_use_index(m: &MirCrate, b: &Body, a: &mut Arena, f: &SF, Ghost(rv): Ghost<Rvalue>, x: &Operand, p: &Place)
+    -> (r: Option<(SV, Option<SE>)>)
+    requires old(a).wf(), sf_in(old(a).ns@, *f), indexed(*p), *x == Operand::Copy(*p) || *x == Operand::Move(*p),
+        rv matches Rvalue::Use(y, _) && y == *x,
+    ensures rv_done(*m, *b, rv, *old(a), *f, *final(a), r),
+{
+    let ghost a0 = *a;
+    let (v, e) = match e_index(a, f, p) { Some(x) => x, None => return None };
+    proof {
+        assert forall|q: Rho| (#[trigger] eval_rv(*m, *b, sframe(a0.ns@, q, *f), rv)) is Some implies
+            (eval_rv(*m, *b, sframe(a0.ns@, q, *f), rv) matches Some((w, evs, n)) ==> (w == sval(a.ns@, q, v) && evs == opt_ev(a.ns@, q, e))) by {
+            let fr = sframe(a0.ns@, q, *f);
+            assert(eval_op(*m, fr, *x) is Some);
+            assert(read_place(fr, *p) is Some);
+            assert(eval_place(fr, *p) is Some);
+        }
+    }
+    Some((v, e))
+}
+
+/// `Use`, `Ref` (shared), `Len` and `CopyForDeref`: the value read.
 fn e_copy(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, rv: &Rvalue) -> (r: Option<(SV, Option<SE>)>)
     requires tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *f),
     ensures rv_done(*m, *b, *rv, *old(a), *f, *final(a), r),
@@ -486,6 +545,9 @@ fn e_copy(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, rv: &Rvalue)
     let ghost a0 = *a;
     match rv {
         Rvalue::Use(x, _) => {
+            if let Operand::Copy(p) | Operand::Move(p) = x {
+                if x_indexed(p) { return e_use_index(m, b, a, f, Ghost(*rv), x, p); }
+            }
             let v = match e_op(m, tb, a, f, x) { Some(v) => v, None => return None };
             proof {
                 assert forall|q: Rho| (#[trigger] eval_rv(*m, *b, sframe(a0.ns@, q, *f), *rv)) is Some implies (eval_rv(*m, *b, sframe(a0.ns@, q, *f), *rv) matches Some((w, evs, n)) ==> (w == sval(a.ns@, q, v) && evs == opt_ev(a.ns@, q, None))) by {
@@ -503,6 +565,16 @@ fn e_copy(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, rv: &Rvalue)
                 }
             }
             Some((r, None))
+        },
+        Rvalue::Len(p) => {
+            let v = match e_read(Ghost(a.ns@), f, p) { Some(v) => v, None => return None };
+            let n = match v { SV::Arr { n, .. } => n, _ => return None };
+            proof {
+                assert forall|q: Rho| (#[trigger] eval_rv(*m, *b, sframe(a0.ns@, q, *f), *rv)) is Some implies (eval_rv(*m, *b, sframe(a0.ns@, q, *f), *rv) matches Some((w, evs, k)) ==> (w == sval(a.ns@, q, SV::Int(n)) && evs == opt_ev(a.ns@, q, None))) by {
+                    assert(eval_place(sframe(a0.ns@, q, *f), *p) is Some);
+                }
+            }
+            Some((SV::Int(n), None))
         },
         Rvalue::CopyForDeref(p) => {
             let v = match e_read(Ghost(a.ns@), f, p) { Some(v) => v, None => return None };

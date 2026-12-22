@@ -22,6 +22,8 @@ use crate::tv_sym::*;
 use crate::tv_term::*;
 #[cfg(verus_keep_ghost)]
 use crate::xops::with_flags;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::pow2;
 use vstd::prelude::*;
 
 verus! {
@@ -65,15 +67,51 @@ fn sym_val(a: &mut Arena, op: Alu, w: Width, x: usize, y: usize) -> (r: usize)
     r
 }
 
-/// Reducing to 64 bits first does not change a residue.
+/// ADD's result, as the term computes it.
 #[verifier::spinoff_prover]
-proof fn lemma_red(k: int, w: Width)
-    requires !(w is W16),
-    ensures (k % (wmod(w) as int)) as u64 == wrap(k) as nat % wmod(w), 0 <= k % (wmod(w) as int) < wmod(w), 0 < wmod(w) <= 0x1_0000_0000_0000_0000,
+proof fn lemma_val_add(w: Width, x: u64, y: u64)
+    requires !(w is W16), x < wmod(w), y < wmod(w),
+    ensures ((x + y) % (wmod(w) as int)) as u64 == wrap(x + y) as nat % wmod(w), (x + y) % (wmod(w) as int) < wmod(w),
+        0 <= (x + y) % (wmod(w) as int),
 {
-    lemma_mod_narrow(k, w);
-    vstd::arithmetic::div_mod::lemma_mod_bound(k, wmod(w) as int);
-    if w is W8 { vstd::arithmetic::div_mod::lemma_small_mod(wrap(k) as nat, wmod(w)); }
+    hide(wmod);
+    hide(wrap);
+    let m = wmod(w) as int;
+    lemma_wmod(w, x as int);
+    lemma_mod_narrow(x + y, w);
+    vstd::arithmetic::div_mod::lemma_mod_bound(x + y, m);
+    if w is W8 {
+        lemma_w8(wrap(x + y));
+    }
+}
+
+/// SUB's.
+#[verifier::spinoff_prover]
+proof fn lemma_val_sub(w: Width, x: u64, y: u64)
+    requires !(w is W16), x < wmod(w), y < wmod(w),
+    ensures ((x - y) % (wmod(w) as int)) as u64 == wrap(x - y) as nat % wmod(w), (x - y) % (wmod(w) as int) < wmod(w),
+        0 <= (x - y) % (wmod(w) as int),
+{
+    hide(wmod);
+    hide(wrap);
+    let m = wmod(w) as int;
+    lemma_wmod(w, x as int);
+    lemma_mod_narrow(x - y, w);
+    vstd::arithmetic::div_mod::lemma_mod_bound(x - y, m);
+    if w is W8 {
+        lemma_w8(wrap(x - y));
+    }
+}
+
+/// The logic ops'.
+#[verifier::spinoff_prover]
+proof fn lemma_val_bits(w: Width, v: u64)
+    requires !(w is W16),
+    ensures (v as nat % wmod(w)) < wmod(w), (v as nat % wmod(w)) as u64 == v as nat % wmod(w),
+{
+    hide(wmod);
+    lemma_wmod(w, 0);
+    vstd::arithmetic::div_mod::lemma_mod_bound(v as int, wmod(w) as int);
 }
 
 #[verifier::spinoff_prover]
@@ -93,17 +131,28 @@ proof fn lemma_alu_val(op: Alu, w: Width, x: u64, y: u64)
         alu_val(op, w, x, y, false) < wmod(w),
 {
     hide(wmod);
-    lemma_red(x + y, w);
-    lemma_red(x - y, w);
-    let m = wmod(w);
-    vstd::arithmetic::div_mod::lemma_small_mod(x as nat, m);
-    vstd::arithmetic::div_mod::lemma_small_mod(y as nat, m);
-    vstd::arithmetic::div_mod::lemma_mod_bound((x & y) as int, m as int);
-    vstd::arithmetic::div_mod::lemma_mod_bound((x | y) as int, m as int);
-    vstd::arithmetic::div_mod::lemma_mod_bound((x ^ y) as int, m as int);
+    hide(wrap);
+    lemma_wmod(w, x as int);
+    lemma_wmod(w, y as int);
+    assert(x as nat % wmod(w) == x && y as nat % wmod(w) == y);
+    match op {
+        Alu::Add => { lemma_val_add(w, x, y); },
+        Alu::Sub | Alu::Cmp => { lemma_val_sub(w, x, y); },
+        Alu::And | Alu::Test => { lemma_val_bits(w, x & y); },
+        Alu::Or => { lemma_val_bits(w, x | y); },
+        _ => { lemma_val_bits(w, x ^ y); },
+    }
+}
+
+/// Every word is its own remainder at width 8.
+proof fn lemma_w8(x: u64)
+    ensures x as int % (wmod(Width::W8) as int) == x,
+{
+    vstd::arithmetic::div_mod::lemma_small_mod(x as nat, wmod(Width::W8));
 }
 
 /// What ADD and SUB compute, and that every result fits.
+#[verifier::spinoff_prover]
 proof fn lemma_alu_bound(op: Alu, w: Width, x: u64, y: u64)
     requires alu_ok(op), !(w is W16), x < wmod(w), y < wmod(w),
     ensures
@@ -112,11 +161,15 @@ proof fn lemma_alu_bound(op: Alu, w: Width, x: u64, y: u64)
         (op is Sub || op is Cmp) ==> alu_val(op, w, x, y, false) == (x - y) % (wmod(w) as int),
 {
     hide(wmod);
+    hide(wrap);
+    hide(op_val);
     lemma_alu_val(op, w, x, y);
-    lemma_red(x + y, w);
-    lemma_red(x - y, w);
-    vstd::arithmetic::div_mod::lemma_small_mod(x as nat, wmod(w));
-    vstd::arithmetic::div_mod::lemma_small_mod(y as nat, wmod(w));
+    lemma_wmod(w, x as int);
+    lemma_wmod(w, y as int);
+    assert(x as nat % wmod(w) == x && y as nat % wmod(w) == y);
+    let m = wmod(w) as int;
+    vstd::arithmetic::div_mod::lemma_mod_bound(x + y, m);
+    vstd::arithmetic::div_mod::lemma_mod_bound(x - y, m);
 }
 
 /// The flag terms of `op`.
@@ -187,9 +240,6 @@ proof fn lemma_alu(a: Arena, m1: MS, m: MS, stk: u64, l: u64, op: Alu, w: Width,
     hide(alu_val);
     hide(alu_flags);
     hide(sl_vals);
-    hide(exec_instr);
-    hide(doit);
-    crate::mem_run::lemma_disp(lay.fs, Instr::Alu { op, w, dst, src }, at_rip(s, wrap(s.rip + l)));
     let s1 = at_rip(s, wrap(s.rip + l));
     let r = alu_val(op, w, x, y, false);
     let f = alu_flags(op, w, x, y, false, r);

@@ -1,6 +1,12 @@
 //! Places and operands of `tv_mir`: reads and writes of a symbolic frame, as `ctmir::sem`'s `eval_place`, `store` and
-//! `eval_op` do them on the frame it means. Supported projections are `Field` and `Downcast`, and `Deref` of a `Shr` on
-//! reads; anything else is refused.
+//! `eval_op` do them on the frame it means. Supported projections are `Field` and `Downcast`, `Deref` of a `Shr` on
+//! reads, and a last index into a slice or array of ints read at entry; anything else is refused.
+#[cfg(verus_keep_ghost)]
+use crate::state::wrap;
+#[cfg(verus_keep_ghost)]
+use crate::tv_mir_rv::opt_in;
+#[cfg(verus_keep_ghost)]
+use crate::tv_mir_rv::opt_ev;
 use crate::tv_sym::*;
 use crate::tv_term::*;
 #[cfg(verus_keep_ghost)]
@@ -368,13 +374,13 @@ proof fn lemma_places_path(fr: Frame, local: nat, ps: Seq<ProjectionElem>, n: na
     }
 }
 
-/// The value of place `p`, if every projection is supported; reading it emits no event.
-pub fn e_read(Ghost(ns): Ghost<Seq<Node>>, f: &SF, p: &Place) -> (r: Option<SV>)
-    requires sf_in(ns, *f),
+/// The value of the first `n` projections of place `p`, if each is a field, a variant or a `&` deref; no event.
+fn e_read_to(Ghost(ns): Ghost<Seq<Node>>, f: &SF, p: &Place, n: usize) -> (r: Option<SV>)
+    requires sf_in(ns, *f), n <= p.projection@.len(),
     ensures
-        r matches Some(v) ==> sv_in(ns, v) && forall|q: Rho|
-            (#[trigger] eval_place(sframe(ns, q, *f), *p)) matches Some((pr, e)) ==> e == Seq::<ctcore::sem::Event>::empty()
-                && pres_val(sframe(ns, q, *f), pr) == Some(sval(ns, q, v)),
+        r matches Some(v) ==> sv_in(ns, v) && p.local < f.locals@.len() && forall|q: Rho|
+            (#[trigger] places(sframe(ns, q, *f), PRes::At(Loc { root: Root::Local(p.local as nat), path: seq![] }), p.projection@, n as nat))
+                matches Some((pr, e)) ==> e == Seq::<ctcore::sem::Event>::empty() && pres_val(sframe(ns, q, *f), pr) == Some(sval(ns, q, v)),
 {
     if p.local >= f.locals.len() { return None; }
     let ghost base = PRes::At(Loc { root: Root::Local(p.local as nat), path: seq![] });
@@ -386,11 +392,10 @@ pub fn e_read(Ghost(ns): Ghost<Seq<Node>>, f: &SF, p: &Place) -> (r: Option<SV>)
             reveal_with_fuel(read_at, 1);
         }
     }
-    let n = p.projection.len();
     let mut k: usize = 0;
     while k < n
         invariant
-            n == ps.len(), ps == p.projection@, k <= n, sf_in(ns, *f), sv_in(ns, cur),
+            n <= ps.len(), ps == p.projection@, k <= n, p.local < f.locals@.len(), sf_in(ns, *f), sv_in(ns, cur),
             base == (PRes::At(Loc { root: Root::Local(p.local as nat), path: seq![] })),
             forall|q: Rho| (#[trigger] places(sframe(ns, q, *f), base, ps, k as nat)) matches Some((pr, e)) ==>
                 e == Seq::<ctcore::sem::Event>::empty() && pres_val(sframe(ns, q, *f), pr) == Some(sval(ns, q, cur)),
@@ -431,6 +436,187 @@ pub fn e_read(Ghost(ns): Ghost<Seq<Node>>, f: &SF, p: &Place) -> (r: Option<SV>)
         k += 1;
     }
     Some(cur)
+}
+
+/// The value of place `p`, if every projection is supported; reading it emits no event.
+pub fn e_read(Ghost(ns): Ghost<Seq<Node>>, f: &SF, p: &Place) -> (r: Option<SV>)
+    requires sf_in(ns, *f),
+    ensures
+        r matches Some(v) ==> sv_in(ns, v) && forall|q: Rho|
+            (#[trigger] eval_place(sframe(ns, q, *f), *p)) matches Some((pr, e)) ==> e == Seq::<ctcore::sem::Event>::empty()
+                && pres_val(sframe(ns, q, *f), pr) == Some(sval(ns, q, v)),
+{
+    e_read_to(Ghost(ns), f, p, p.projection.len())
+}
+
+// ---- elements of a slice or array of ints ----
+
+/// The place ends in an index.
+pub open spec fn indexed(p: Place) -> bool {
+    p.projection@.len() > 0 && (p.projection@.last() is Index || p.projection@.last() is ConstantIndex)
+}
+
+pub fn x_indexed(p: &Place) -> (r: bool)
+    ensures r == indexed(*p),
+{
+    let n = p.projection.len();
+    n > 0 && match &p.projection[n - 1] {
+        ProjectionElem::Index(_) => true,
+        ProjectionElem::ConstantIndex { .. } => true,
+        _ => false,
+    }
+}
+
+/// The term of the element at index `t` of the ints of `w` bytes at `p`: `Load(w, p + t * w)`, as the machine builds it.
+fn e_elem(a: &mut Arena, p: usize, w: u8, t: usize) -> (r: usize)
+    requires old(a).wf(), old(a).has(p), old(a).has(t), n_ok(w),
+    ensures
+        grew(*old(a), *final(a), r),
+        forall|q: Rho| #[trigger] sval(final(a).ns@, q, SV::Int(r)) == elem(q, val(old(a).ns@, q, p), w, val(old(a).ns@, q, t) as int),
+{
+    let ghost a0 = *a;
+    let off = bin_c(a, Op::Mul, t, w as u64, 4);
+    let ghost a1 = *a;
+    proof { lemma_ext(a0, a1); }
+    let addr = bin(a, Op::Add, p, off, 4);
+    let ghost a2 = *a;
+    let r = crate::tv_term::load(a, w, addr);
+    proof {
+        lemma_ext(a1, a2);
+        lemma_ext(a2, *a);
+        lemma_ext_trans(a0, a1, a2);
+        lemma_ext_trans(a0, a2, *a);
+        assert forall|q: Rho| #[trigger] sval(a.ns@, q, SV::Int(r)) == elem(q, val(a0.ns@, q, p), w, val(a0.ns@, q, t) as int) by {
+            let (vp, vt) = (val(a0.ns@, q, p), val(a0.ns@, q, t));
+            lemma_ext_val(a0, a1, q, p);
+            assert(val(a1.ns@, q, off) == wrap(vt * w));
+            assert(val(a2.ns@, q, addr) == wrap(vp + wrap(vt * w)));
+            vstd::arithmetic::div_mod::lemma_add_mod_noop_right(vp as int, vt * w, 0x1_0000_0000_0000_0000);
+            assert(val(a2.ns@, q, addr) == wrap(vp + vt * w));
+        }
+    }
+    r
+}
+
+proof fn lemma_local(ns: Seq<Node>, q: Rho, f: SF, x: int)
+    requires 0 <= x < f.locals@.len(),
+    ensures root_val(sframe(ns, q, f), Root::Local(x as nat)) == Some(sval(ns, q, f.locals@[x])),
+{
+    reveal_with_fuel(read_at, 1);
+}
+
+/// The last step of a place: `Index` or `ConstantIndex` of the array `vs` gives element `i`, with the events `evs`.
+proof fn lemma_index_step(fr: Frame, p: Place, n: nat, vs: Seq<Val>, i: nat, evs: Seq<ctcore::sem::Event>)
+    requires
+        p.projection@.len() == n + 1,
+        places(fr, PRes::At(Loc { root: Root::Local(p.local as nat), path: seq![] }), p.projection@, n) matches Some((pr, e)) ==>
+            e == Seq::<ctcore::sem::Event>::empty() && pres_val(fr, pr) == Some(Val::Arr(vs)),
+        match p.projection@[n as int] {
+            ProjectionElem::Index(x) => root_val(fr, Root::Local(x as nat)) == Some(Val::Int(i as u128))
+                && i < 0x1_0000_0000_0000_0000 && evs == seq![ctcore::sem::Event::Idx(i as u128)],
+            ProjectionElem::ConstantIndex { offset, min_length, from_end } => evs == Seq::<ctcore::sem::Event>::empty()
+                && ((if from_end { 1 <= offset <= vs.len() } else { offset < vs.len() }) ==>
+                    i == if from_end { vs.len() - offset } else { offset as int }),
+            _ => false,
+        },
+    ensures
+        eval_place(fr, p) matches Some((pr, e)) ==> i < vs.len() && e == evs && pres_val(fr, pr) == Some(vs[i as int]),
+{
+    let base = PRes::At(Loc { root: Root::Local(p.local as nat), path: seq![] });
+    let ps = p.projection@;
+    match places(fr, base, ps, n) {
+        Some((pr, e)) => {
+            if i < vs.len() { lemma_extend(fr, pr, PE::Index(i), Val::Arr(vs)); }
+            assert(e + evs =~= evs);
+            assert(e + Seq::<ctcore::sem::Event>::empty() =~= Seq::<ctcore::sem::Event>::empty());
+        },
+        None => {},
+    }
+}
+
+/// `e_index`'s result under one valuation: `a0` the arena it was given, `a1` with the index, `a2` with the element.
+proof fn lemma_index_q(a0: Arena, a1: Arena, a2: Arena, q: Rho, f: SF, p: Place, n: nat, ap: usize, an: usize, w: u8, t: usize, ev: Option<SE>,
+    r: usize)
+    requires
+        ext(a0, a1), ext(a1, a2), sf_in(a0.ns@, f), ap < a0.ns@.len(), an < a0.ns@.len(), t < a1.ns@.len(), p.projection@.len() == n + 1,
+        places(sframe(a0.ns@, q, f), PRes::At(Loc { root: Root::Local(p.local as nat), path: seq![] }), p.projection@, n) matches Some((pr, e)) ==>
+            e == Seq::<ctcore::sem::Event>::empty()
+            && pres_val(sframe(a0.ns@, q, f), pr) == Some(sval(a0.ns@, q, SV::Arr { p: ap, n: an, w })),
+        match p.projection@[n as int] {
+            ProjectionElem::Index(x) => x < f.locals@.len() && f.locals@[x as int] == SV::Int(t) && ev == Some(SE { k: EK::Idx, a: t, b: t }),
+            ProjectionElem::ConstantIndex { offset, min_length, from_end } => ev == None::<SE>
+                && val(a1.ns@, q, t) == if from_end { wrap(val(a0.ns@, q, an) - offset) } else { offset },
+            _ => false,
+        },
+        sval(a2.ns@, q, SV::Int(r)) == elem(q, val(a0.ns@, q, ap), w, val(a1.ns@, q, t) as int),
+    ensures
+        eval_place(sframe(a0.ns@, q, f), p) matches Some((pr, e)) ==>
+            e == opt_ev(a2.ns@, q, ev) && pres_val(sframe(a0.ns@, q, f), pr) == Some(sval(a2.ns@, q, SV::Int(r))),
+{
+    let fr = sframe(a0.ns@, q, f);
+    let (vp, vn, vt) = (val(a0.ns@, q, ap), val(a0.ns@, q, an), val(a1.ns@, q, t));
+    let vs = sval(a0.ns@, q, SV::Arr { p: ap, n: an, w })->Arr_0;
+    assert(sval(a0.ns@, q, SV::Arr { p: ap, n: an, w }) == Val::Arr(vs));
+    assert(vs.len() == vn);
+    assert(vt < vn ==> vs[vt as int] == elem(q, vp, w, vt as int));
+    match p.projection@[n as int] {
+        ProjectionElem::Index(x) => {
+            assert(sv_in(a0.ns@, f.locals@[x as int]));
+            lemma_local(a0.ns@, q, f, x as int);
+            assert(vt == val(a0.ns@, q, t)) by { lemma_ext_val(a0, a1, q, t); }
+            assert(val(a2.ns@, q, t) == vt) by { lemma_ext_val(a1, a2, q, t); }
+            assert(opt_ev(a2.ns@, q, ev) =~= seq![ctcore::sem::Event::Idx(vt as u128)]);
+        },
+        _ => {
+            assert(opt_ev(a2.ns@, q, ev) =~= Seq::<ctcore::sem::Event>::empty());
+        },
+    }
+    lemma_index_step(fr, p, n, vs, vt as nat, opt_ev(a2.ns@, q, ev));
+}
+
+/// A read of `(..)[i]`, `i` a local or a constant index: the element, and `Idx(i)` for a local one. The prefix must be
+/// a slice or array of ints read from the memory at entry.
+pub fn e_index(a: &mut Arena, f: &SF, p: &Place) -> (r: Option<(SV, Option<SE>)>)
+    requires old(a).wf(), sf_in(old(a).ns@, *f), indexed(*p),
+    ensures
+        final(a).wf() && ext(*old(a), *final(a)),
+        r matches Some((v, ev)) ==> sv_in(final(a).ns@, v) && opt_in(final(a).ns@, ev) && forall|q: Rho|
+            (#[trigger] eval_place(sframe(old(a).ns@, q, *f), *p)) matches Some((pr, e)) ==>
+                e == opt_ev(final(a).ns@, q, ev) && pres_val(sframe(old(a).ns@, q, *f), pr) == Some(sval(final(a).ns@, q, v)),
+{
+    let ghost a0 = *a;
+    let n = p.projection.len() - 1;
+    let v = match e_read_to(Ghost(a.ns@), f, p, n) { Some(v) => v, None => return None };
+    let (ap, an, w) = match v { SV::Arr { p, n, w } => (p, n, w), _ => return None };
+    if !(w == 1 || w == 2 || w == 4 || w == 8) { return None; }
+    let (t, ev) = match &p.projection[n] {
+        ProjectionElem::Index(x) => {
+            if *x >= f.locals.len() { return None; }
+            proof { assert(sv_in(a.ns@, f.locals@[*x as int])); }
+            let t = match &f.locals[*x] { SV::Int(t) => *t, _ => return None };
+            (t, Some(SE { k: EK::Idx, a: t, b: t }))
+        },
+        ProjectionElem::ConstantIndex { offset, min_length: _, from_end } => {
+            let t = if *from_end { bin_c(a, Op::Sub, an, *offset, 4) } else { konst(a, *offset) };
+            (t, None)
+        },
+        _ => return None,
+    };
+    let ghost a1 = *a;
+    proof { assert(ext(a0, a1)); lemma_ext(a0, a1); }
+    let r = e_elem(a, ap, w, t);
+    proof {
+        lemma_ext(a1, *a);
+        lemma_ext_trans(a0, a1, *a);
+        assert(sv_in(a.ns@, SV::Int(r)));
+        assert(t < a1.ns@.len() && a1.ns@.len() <= a.ns@.len());
+        assert(opt_in(a.ns@, ev));
+        assert forall|q: Rho| true implies ((#[trigger] eval_place(sframe(a0.ns@, q, *f), *p)) matches Some((pr, e)) ==>
+            e == opt_ev(a.ns@, q, ev) && pres_val(sframe(a0.ns@, q, *f), pr) == Some(sval(a.ns@, q, SV::Int(r)))) by {
+            lemma_index_q(a0, a1, *a, q, *f, *p, n as nat, ap, an, w, t, ev, r);
+        }
+    }
+    Some((SV::Int(r), ev))
 }
 
 /// `old` with `w` written along `ps[k..]`.

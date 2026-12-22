@@ -24,6 +24,7 @@ fn dup(v: &SV) -> SV {
         SV::Adt(k, vs) => SV::Adt(*k, vs.iter().map(dup).collect()),
         SV::Shr(b) => SV::Shr(Box::new(dup(b))),
         SV::Free(k) => SV::Free(*k),
+        SV::Arr { p, n, w } => SV::Arr { p: *p, n: *n, w: *w },
     }
 }
 
@@ -159,4 +160,28 @@ fn varint_len_entry() {
     // with those relocations dropped a call is found
     img.rels.retain(|r| r.kind == RelKind::Relative);
     assert!(sat_row(&img, &m, &tb, &pol, &row));
+}
+
+/// `load_be64(b: &[u8], off)` with `b` read at variable 0, its length variable 1, `off` variable 2: the one path returns.
+/// `TV_MIR_CRYPTO=<mir-crypto.json>`.
+#[test]
+fn load_be64_paths() {
+    let Ok(path) = std::env::var("TV_MIR_CRYPTO") else { return };
+    let Ok(bytes) = std::fs::read(&path) else { return };
+    let man = std::env::var("TV_MIR_MANIFEST")
+        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/ct-driver/manifest.txt").into());
+    let pol = parse_manifests(&vec![std::fs::read(man).expect("manifest")]).ok().expect("policy");
+    let m = decode(parse(&bytes).expect("parse")).expect("decode");
+    let tb = tabs(&m).expect("tabs");
+    let i = m.insts.iter().position(|x| x.name == b"crypto::mont::load_be64").expect("load_be64");
+    let mut run = Run { m: &m, tb, pol, a: Arena { ns: Vec::new() }, steps: 0, blocks: 0, refused: vec![] };
+    let v: Vec<usize> = (0..3).map(|k| intern(&mut run.a, Node::Var(k))).collect();
+    let args = vec![SV::Shr(Box::new(SV::Arr { p: v[0], n: v[1], w: 1 })), SV::Int(v[2])];
+    let f = sym_entry(&m, &run.tb, i, &mut run.a, args).expect("sym_entry");
+    let rets = run.path(i, 0, f, 0);
+    println!("{} blocks walked, {} returning paths, {} terms", run.blocks, rets.len(), run.a.ns.len());
+    for r in &run.refused { println!("refused: {r}"); }
+    assert!(run.refused.is_empty() && rets.len() == 1);
+    let SV::Int(t) = rets[0].locals[0] else { panic!("not an int") };
+    println!("return term {t}: {}", show(&run.a, t, 40));
 }

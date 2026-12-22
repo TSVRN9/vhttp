@@ -6,6 +6,8 @@ use crate::tv_step_base::*;
 use crate::tv_step_opnd::*;
 use crate::tv_sym::*;
 use crate::tv_term::*;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::pow2;
 use vstd::prelude::*;
 
 verus! {
@@ -111,18 +113,26 @@ pub fn top_x(w: Width) -> (r: u64)
     match w { Width::W1 => 7, Width::W2 => 15, Width::W4 => 31, _ => 63 }
 }
 
-/// Shifting by the sign position reads the most significant bit.
+#[verifier::spinoff_prover]
 proof fn lemma_msb(w: Width, r: u64)
     requires !(w is W16), r < wmod(w),
     ensures op_val(Op::Shr, r, top(w)) == b2u(msb(w, r as nat)),
 {
     lemma_pows();
     assert(r as nat % wmod(w) == r);
-    match w {
-        Width::W1 => { assert(r / 0x80 == if r >= 0x80 { 1u64 } else { 0u64 }); },
-        Width::W2 => { assert(r / 0x8000 == if r >= 0x8000 { 1u64 } else { 0u64 }); },
-        Width::W4 => { assert(r / 0x8000_0000 == if r >= 0x8000_0000 { 1u64 } else { 0u64 }); },
-        _ => { assert(r / 0x8000_0000_0000_0000 == if r >= 0x8000_0000_0000_0000 { 1u64 } else { 0u64 }); },
+    let h: u64 = match w { Width::W1 => 0x80, Width::W2 => 0x8000, Width::W4 => 0x8000_0000, _ => 0x8000_0000_0000_0000 };
+    let t = top(w);
+    assert(t % 64 == t);
+    assert(pow2(t as nat) == h);
+    assert(op_val(Op::Shr, r, t) == (r as nat / pow2(t as nat)) as u64);
+    assert(msb(w, r as nat) == (r >= h));
+    assert(r / h == if r >= h { 1u64 } else { 0u64 }) by {
+        match w {
+            Width::W1 => { assert(r / 0x80 == if r >= 0x80 { 1u64 } else { 0u64 }); },
+            Width::W2 => { assert(r / 0x8000 == if r >= 0x8000 { 1u64 } else { 0u64 }); },
+            Width::W4 => { assert(r / 0x8000_0000 == if r >= 0x8000_0000 { 1u64 } else { 0u64 }); },
+            _ => { assert(r / 0x8000_0000_0000_0000 == if r >= 0x8000_0000_0000_0000 { 1u64 } else { 0u64 }); },
+        }
     }
 }
 
@@ -350,6 +360,16 @@ proof fn lemma_sub_of(x: int, y: int, r: int, h: int)
         (t < -h || t >= h) <==> ((x >= h) != (y >= h) && (x >= h) != (r >= h))
     }),
 {
+}
+
+/// A value below the modulus is its own remainder, for proofs that keep `wmod` opaque.
+pub proof fn lemma_wmod(w: Width, x: int)
+    requires !(w is W16),
+    ensures 0 < wmod(w) <= 0x1_0000_0000_0000_0000, 0 <= x < wmod(w) ==> x % (wmod(w) as int) == x,
+{
+    if 0 <= x < wmod(w) {
+        vstd::arithmetic::div_mod::lemma_small_mod(x as nat, wmod(w));
+    }
 }
 
 /// `k` modulo `2h`, for `k` within one modulus of the range.
