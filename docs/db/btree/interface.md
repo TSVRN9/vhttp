@@ -42,7 +42,7 @@ operations: the pager's `alloc` may read a page of its free list, and a written 
   bytes of cells takes at most `b / MIN_FILL + 2` batches (each batch's size is an `ensures`; the sum is by hand).
 * Recovery: `holds(pages, root, m, foot)` is the invariant as a predicate on pages, and `lemma_unique` says `m` and `foot` are
   determined by `pages` and `root`, so a recovery function can take them by `choose`.
-* `Kv::seek(from)` is `scan(from, None)`'s first entry.
+* `span` is `scan` before anything is copied: the leaf, and which of its cells are in the range. `BigTree::outline` and `Kv::chunk` read from it.
 * Frame: pages outside `foot` are untouched, new pages were not allocated before, no page leaks. `lemma_frame`: a tree whose
   pages did not change keeps `inv`, so several trees (tables, indexes) share a store when their `foot`s are disjoint.
 * Errors: on `Error::Store(e)` the handle is unchanged and only pages of `foot` (or fresh ones) may have changed. Roll the store
@@ -61,10 +61,10 @@ mean what they mean for `BTree`, and `foot` includes the pages of long values, s
 | call | result | calls of `read` | calls of `write`, `alloc`, `free` |
 |---|---|---|---|
 | `get(&self, store, key)` | `m[key]` | `lg(n) + 1 + pages_for(value)` | 0 |
-| `put(&mut self, store, key, &val)` | `m.insert(key, val)`; `TooBig` exactly when `!big::fits(key, val)` | `2 lg(n) + 2 + pages_for(old)` | `5 lg(n) + 6 + pages_for(old) + 2 pages_for(val)` |
-| `delete(&mut self, store, key)` | `m.remove(key)` | `2 lg(n) + 2 + pages_for(old)` | `5 lg(n) + 6 + pages_for(old)` |
+| `put(&mut self, store, key, &val)` | `m.insert(key, val)`, returns the old value; `TooBig` exactly when `!big::fits(key, val)` | `2 lg(n) + 2 + pages_for(old)` | `5 lg(n) + 6 + pages_for(old) + 2 pages_for(val)` |
+| `delete(&mut self, store, key)` | `m.remove(key)`, returns the old value | `2 lg(n) + 2 + pages_for(old)` | `5 lg(n) + 6 + pages_for(old)` |
 | `scan(&self, store, from, to)` | a batch, as `BTree::scan`'s, every value loaded | `2 lg(n) + 2` and the values' pages | 0 |
-| `first(&self, store, from)` | the first entry at `from` or later; loads that value only | `2 lg(n) + 2 + pages_for(value)` | 0 |
+| `outline(&self, store, from, to, most)` | the next entries of `[from, to)`, at most `most` and one leaf; a long value is only marked (`Slot::Long`), its pages not read | `2 lg(n) + 2` | 0 |
 | `create`, `open`, `save` | as `BTree`'s | | |
 | `check(store, root, avail)` | as `check::tree`, values included, each of their pages read once | not bounded in the contract | 0 |
 

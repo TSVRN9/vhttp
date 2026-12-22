@@ -91,7 +91,8 @@ nothing, and none is read but the one that ends the range. Sorting, grouping, an
 table's size: `reach::scan_cost` follows the plan, so it counts the rows inside the bounds that the plan gets (`plan::plan`), for the outer
 rows there are, up to the LIMIT. Four numbers:
 
-- **reads**: calls of `get` and `seek`; each gives one entry at most. **writes**: calls of `put` and `delete`.
+- **reads**: calls of `get` and `seek`, and steps of a `Cursor`; each gives one entry at most and makes one search at most. A cursor reads ahead, so
+  a scan makes far fewer searches than reads. **writes**: calls of `put` and `delete`.
 - **cmps**: comparisons of two rows (or keys) by sorting and grouping.
 - **peak**: rows and keys in memory at one time, beyond those of the statement itself and, for a SELECT, its result.
 

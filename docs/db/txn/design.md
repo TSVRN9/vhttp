@@ -66,8 +66,11 @@ its key, when versions are dropped too early, and when a read uses the wrong und
   version since its snapshot in memory, and its commit costs (disjoint ranges read) x (commits since) x log(writes).
 - Reads at an old snapshot: `get` looks in the undo record of every commit since, `seek` in each at every step, and `scan`
   merges each with the whole range. An index from key to versions would replace the list without changing a statement.
-- `append` reads the old value of every key it writes, whether a snapshot is open or not.
+- `append` makes no lookup of its own: the undo record is made of what `Kv::append` gives back. A long value that is replaced is therefore read, though
+  its pages have to be read to be freed anyway.
 - The read set keeps disjoint ranges in key order (`range::spread`), so it is as large as what was read, not as the number of
   calls; a read that adds a range in the middle moves the ranges after it.
 - `put` into a write set is a sorted-vector insert: linear in the transaction's size unless keys arrive in order.
-- `scan` returns the whole range at once; use `seek` for a cursor.
+- `scan` returns the whole range at once; `chunk` returns the next entries, at most so many, and where to go on.
+- The pages read are bounded for a call of `Kv::chunk` (`deep`), for a walk of them (`dbspec::walk::lemma_walk`) and for `seek::read_over`. The
+  contracts of `TxnDb` and `OrderedMap` do not carry pages, only calls.
