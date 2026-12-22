@@ -11,9 +11,9 @@ verus! {
 /// `None` is an image recovery rejects.
 pub type History<S> = Seq<ISet<Option<S>>>;
 
-/// A crash now returns `s`.
+/// A crash now returns `s`, whatever it leaves of the devices.
 pub open spec fn durable<S>(h: History<S>, s: S) -> bool {
-    h.len() > 0 && h.last() =~= iset![Some(s)]
+    h.len() > 0 && forall|r: Option<S>| #[trigger] h.last().contains(r) ==> r == Some(s)
 }
 
 /// From `h0` to `h1`, a crash at any moment returns `old` or `new`.

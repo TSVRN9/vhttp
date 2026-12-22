@@ -242,6 +242,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dbpager"
+version = "0.1.0"
+dependencies = [
+ "db-disk",
+ "dbspec",
+ "dbtree",
+ "vstd",
+]
+
+[[package]]
 name = "dbspec"
 version = "0.1.0"
 dependencies = [

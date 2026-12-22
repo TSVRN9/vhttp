@@ -73,6 +73,18 @@ impl Kv for MemKv {
         Ok(merge(none, &self.rows, lo, hi, Ghost(Map::empty())))
     }
 
+    fn seek(&self, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>) {
+        let mut s = self.scan(from, None)?;
+        proof {
+            lemma_scan_seek(pairs_view(s@), self.view(), from@);
+        }
+        if s.len() == 0 {
+            Ok(None)
+        } else {
+            Ok(Some(s.remove(0)))
+        }
+    }
+
     fn apply(&mut self, ws: &Vec<WriteV>) -> (r: Result<(), DbError>) {
         let ghost s = self.view();
         let ghost all = writes_view(ws@);

@@ -29,15 +29,7 @@ pub proof fn lemma_lift_durable<S, T>(h: History<S>, f: spec_fn(S) -> Option<T>,
     ensures
         durable(lift(h, f), t),
 {
-    let a = h.last();
-    assert(a.contains(Some(s)));
-    assert(lift(h, f).last() == lift_set(a, f));
-    assert forall|r: Option<T>| lift_set(a, f).contains(r) <==> r == Some(t) by {
-        if r == Some(t) {
-            assert(then(Some(s), f) == r);
-        }
-    }
-    assert(lift_set(a, f) =~= iset![Some(t)]);
+    assert(lift(h, f).last() == lift_set(h.last(), f));
 }
 
 pub proof fn lemma_lift_atomic<S, T>(h0: History<S>, h1: History<S>, f: spec_fn(S) -> Option<T>, s0: S, s1: S, t0: T, t1: T)

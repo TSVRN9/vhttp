@@ -9,6 +9,7 @@ use crate::range::*;
 use crate::store::*;
 use dbspec::bytes::*;
 use dbspec::seams::*;
+#[cfg(verus_only)]
 use dbspec::serial::lookup;
 use vstd::prelude::*;
 

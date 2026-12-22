@@ -6,6 +6,7 @@ use crate::tree::*;
 use crate::update::*;
 use dbspec::bytes::*;
 #[allow(unused_imports)]
+#[cfg(verus_only)]
 use dbspec::seams::{opt_view, pairs_view};
 use vstd::prelude::*;
 

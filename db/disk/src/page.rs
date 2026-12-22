@@ -101,6 +101,7 @@ impl<D: Disk> PageStore<D> {
         ensures
             r matches Ok(s) ==> {
                 &&& s.inv()
+                &&& !s.disk().dead
                 &&& s.disk().media.cur == dev@.media.cur
                 &&& s@.pages == pages_view(dev@.media).pages
                 &&& forall|p: int| 0 <= p < s@.settled.len() ==> #[trigger] s@.settled[p]
@@ -177,6 +178,7 @@ impl<D: Disk> PageStore<D> {
             d@.len() == PAGE,
         ensures
             final(self).inv(),
+            final(self).disk().dead == (r is Err),
             r is Ok ==> final(self)@.pages == old(self)@.pages.update(p as int, Some(d@)),
             r is Ok ==> forall|c: int| 0 <= c < old(self)@.pages.len() && c != p && old(self)@.settled[c]
                 ==> #[trigger] final(self)@.settled[c],
@@ -223,6 +225,7 @@ impl<D: Disk> PageStore<D> {
             old(self).inv(),
         ensures
             final(self).inv(),
+            final(self).disk().dead == (r is Err),
             r is Ok ==> final(self)@.pages == old(self)@.pages && forall|c: int|
                 0 <= c < old(self)@.pages.len() ==> #[trigger] final(self)@.settled[c],
             r is Err ==> old(self).disk().faulty,
