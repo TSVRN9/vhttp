@@ -148,6 +148,51 @@ spec fn parts(t: Seq<u8>, e: u64, a: Seq<u8>, o: Seq<u8>, h: Seq<u8>) -> bool {
     &&& t.skip(n + 1 + a.len()) == h
 }
 
+/// The concatenation has the parts.
+#[verifier::spinoff_prover]
+proof fn lemma_parts_of(e: u64, a: Seq<u8>, o: Seq<u8>, h: Seq<u8>)
+    requires
+        o.len() <= 20,
+        a.len() <= 32,
+        h.len() == 32,
+    ensures
+        parts(retry_mac_input(e, a, o) + h, e, a, o, h),
+{
+    let n = 9 + o.len() as int;
+    let u = retry_mac_input(e, a, o) + h;
+    assert(be64(e).len() == 8);
+    assert(u.take(8) =~= be64(e));
+    assert(u.subrange(9, n) =~= o);
+    assert(u.subrange(n + 1, n + 1 + a.len()) =~= a);
+    assert(u.skip(n + 1 + a.len()) =~= h);
+}
+
+/// Two strings with the same parts are the same.
+#[verifier::spinoff_prover]
+proof fn lemma_parts_same(t: Seq<u8>, u: Seq<u8>, e: u64, a: Seq<u8>, o: Seq<u8>, h: Seq<u8>)
+    requires
+        parts(t, e, a, o, h),
+        parts(u, e, a, o, h),
+    ensures
+        t == u,
+{
+    let n = 9 + o.len() as int;
+    assert forall|i: int| 0 <= i < t.len() implies t[i] == u[i] by {
+        if i < 8 {
+            assert(t.take(8)[i] == u.take(8)[i]);
+        } else if 9 <= i < n {
+            assert(t.subrange(9, n)[i - 9] == u.subrange(9, n)[i - 9]);
+        } else if n + 1 <= i < n + 1 + a.len() {
+            let k = n + 1;
+            assert(t.subrange(k, k + a.len())[i - k] == u.subrange(k, k + a.len())[i - k]);
+        } else if i >= n + 1 + a.len() {
+            let k = n + 1 + a.len();
+            assert(t.skip(k)[i - k] == u.skip(k)[i - k]);
+        }
+    }
+    assert(t =~= u);
+}
+
 /// `parts` and the concatenation are the same.
 proof fn lemma_parts(t: Seq<u8>, e: u64, a: Seq<u8>, o: Seq<u8>, h: Seq<u8>)
     requires
@@ -157,19 +202,10 @@ proof fn lemma_parts(t: Seq<u8>, e: u64, a: Seq<u8>, o: Seq<u8>, h: Seq<u8>)
     ensures
         parts(t, e, a, o, h) <==> t == retry_mac_input(e, a, o) + h,
 {
-    let n = 9 + o.len() as int;
     let u = retry_mac_input(e, a, o) + h;
-    assert(be64(e).len() == 8);
-    assert(u.take(8) =~= be64(e));
-    assert(u.subrange(9, n) =~= o);
-    assert(u.subrange(n + 1, n + 1 + a.len()) =~= a);
-    assert(u.skip(n + 1 + a.len()) =~= h);
-    assert(parts(u, e, a, o, h));
+    lemma_parts_of(e, a, o, h);
     if parts(t, e, a, o, h) {
-        assert(t =~= t.take(8) + (seq![t[8]] + t.subrange(9, n)) + (seq![t[n]] + t.subrange(n + 1, n + 1 + a.len())) + t.skip(
-            n + 1 + a.len(),
-        ));
-        assert(t =~= u);
+        lemma_parts_same(t, u, e, a, o, h);
     }
 }
 
