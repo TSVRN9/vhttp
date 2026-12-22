@@ -100,6 +100,7 @@ pub mod ef_state;
 pub mod ef_sys;
 pub mod ef_term;
 pub mod ef_val;
+pub mod ef_way;
 pub mod ef_wrote;
 pub mod eff;
 pub mod eff_abi;
