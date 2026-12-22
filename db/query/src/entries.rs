@@ -794,7 +794,23 @@ pub proof fn lemma_remove_idx(idx: Seq<SIndex>, i: int, n: nat)
     }
 }
 
+/// The entries of an index depend on the columns of the primary key, not on what other indexes there are.
+#[verifier::spinoff_prover]
+proof fn lemma_same_spots_of(n: Name, a: SSchema, b: SSchema, x: SIndex, rs: Seq<SRow>)
+    requires
+        a.pk == b.pk,
+    ensures
+        rows_spots(n, b, x, rs) == rows_spots(n, a, x, rs),
+{
+    assert(rows_spots(n, b, x, rs) =~= rows_spots(n, a, x, rs)) by {
+        assert forall|r: SRow| ix_spot(n, b, x, r) == #[trigger] ix_spot(n, a, x, r) by {
+            assert(ix_vals(b, x, r) == ix_vals(a, x, r));
+        }
+    }
+}
+
 /// DROP INDEX: the `i`-th index with its entries goes.
+#[verifier::spinoff_prover]
 pub proof fn lemma_unstore_index(m: Map<Bytes, Bytes>, db: SDb, n: Name, i: int)
     requires
         stores(m, db),
@@ -829,22 +845,8 @@ pub proof fn lemma_unstore_index(m: Map<Bytes, Bytes>, db: SDb, n: Name, i: int)
     lemma_rows_spots(n, sc, x, db[n].rows, db);
     assert(with_idx(d2, n, idx) =~= db);
     lemma_known_index(d2, db, n, x);
-    lemma_spots_same(n, d2[n].schema, sc, x, db[n].rows);
+    lemma_same_spots_of(n, sc, d2[n].schema, x, db[n].rows);
     lemma_entries_next(m1, known_spots(db), ks, false, d2);
-}
-
-/// What an index says of rows does not depend on the other indexes.
-proof fn lemma_spots_same(n: Name, a: SSchema, b: SSchema, x: SIndex, rs: Seq<SRow>)
-    requires
-        a.pk == b.pk,
-        a.cols == b.cols,
-    ensures
-        rows_spots(n, a, x, rs) == rows_spots(n, b, x, rs),
-{
-    assert forall|r: SRow| ix_spot(n, a, x, r) == #[trigger] ix_spot(n, b, x, r) by {
-        assert(ix_vals(a, x, r) == ix_vals(b, x, r));
-    }
-    assert(rows_spots(n, a, x, rs) =~= rows_spots(n, b, x, rs));
 }
 
 /// `db` and `m` determine each other.

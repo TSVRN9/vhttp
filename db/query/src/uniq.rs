@@ -233,17 +233,18 @@ proof fn lemma_short_back(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, r: 
     lemma_entry_has(db, n, x, r, i, z);
 }
 
-/// So the first key from them on starts with them if a row has them.
+/// So a row has them if and only if there is an entry that starts with them: `s` is a run of those, empty only if there is none.
 #[verifier::spinoff_prover]
-proof fn lemma_short_found(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, r: SRow, k: Bytes)
+proof fn lemma_short_run(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, r: SRow, s: Seq<(Vec<u8>, Vec<u8>)>, end: Option<Bytes>)
     requires
         stores(m, db),
         index_at(db, n, x),
         whole(x, r),
         enc_vals(ix_cols(x, r)).len() <= CUT,
-        is_least_from(m, ix_head(n, x.name) + enc_vals(ix_cols(x, r)), k),
+        is_run(s, m, ix_front(n, x, r), end),
+        end == cap(ix_front(n, x, r)) || (s.len() > 0 && end is Some && between(end->0, ix_front(n, x, r), cap(ix_front(n, x, r)))),
     ensures
-        clashes(x, db[n].rows, r) <==> exists|s: Bytes| k == #[trigger] (ix_head(n, x.name) + enc_vals(ix_cols(x, r)) + s),
+        clashes(x, db[n].rows, r) <==> s.len() > 0,
 {
     hide(stores);
     hide(whole);
@@ -252,46 +253,29 @@ proof fn lemma_short_found(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, r:
     hide(index_at);
     hide(known_spots);
     hide(clash);
+    hide(cap);
     let h = ix_head(n, x.name);
     let c = enc_vals(ix_cols(x, r));
-    if exists|s: Bytes| k == #[trigger] (h + c + s) {
-        let s = choose|s: Bytes| k == #[trigger] (h + c + s);
-        assert(k =~= h + (c + s));
-        lemma_short_back(m, db, n, x, r, s);
+    let p = h + c;
+    if s.len() > 0 {
+        let k = s[0].0@;
+        assert(between(k, p, end));
+        if let Some(t) = cap(p) {
+            if end != cap(p) {
+                lemma_bytes_trans(k, end->0, t);
+            }
+        }
+        lemma_cap(p, k);
+        let z = choose|z: Bytes| k == #[trigger] (p + z);
+        assert(k =~= h + (c + z));
+        lemma_short_back(m, db, n, x, r, z);
     }
     if clashes(x, db[n].rows, r) {
         let i = choose|i: int| 0 <= i < db[n].rows.len() && #[trigger] clash(x, db[n].rows[i], r);
         lemma_entry_in(m, db, n, x, i);
         let z = lemma_short_at(db, n, x, r, i);
-        lemma_prefix(h + c, Seq::empty(), z);
-        assert(h + c + Seq::<u8>::empty() =~= h + c);
-        lemma_between(h + c, Seq::empty(), z, k);
-    }
-}
-
-/// Nothing there.
-proof fn lemma_short_none(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, r: SRow)
-    requires
-        stores(m, db),
-        index_at(db, n, x),
-        whole(x, r),
-        enc_vals(ix_cols(x, r)).len() <= CUT,
-        forall|k: Bytes| #[trigger] m.dom().contains(k) ==> bytes_cmp(ix_head(n, x.name) + enc_vals(ix_cols(x, r)), k) == Ordering::Greater,
-    ensures
-        !clashes(x, db[n].rows, r),
-{
-    hide(stores);
-    hide(whole);
-    hide(ix_cols);
-    hide(clash);
-    let h = ix_head(n, x.name);
-    let c = enc_vals(ix_cols(x, r));
-    if clashes(x, db[n].rows, r) {
-        let i = choose|i: int| 0 <= i < db[n].rows.len() && #[trigger] clash(x, db[n].rows[i], r);
-        lemma_entry_in(m, db, n, x, i);
-        let z = lemma_short_at(db, n, x, r, i);
-        lemma_prefix(h + c, Seq::empty(), z);
-        assert(h + c + Seq::<u8>::empty() =~= h + c);
+        lemma_cap(p, p + z);
+        assert(m.dom().contains(p + z));
     }
 }
 
@@ -456,7 +440,55 @@ fn any_starts(ts: &Vec<Value>, w: &Vec<u8>) -> (r: bool)
     false
 }
 
-/// Whether the UNIQUE index `x` forbids `r`: one read.
+// ---- what the check searches ----
+
+/// What the keys of the entries begin with that have the columns of `r`.
+pub open spec fn ix_front(n: Name, x: SIndex, r: SRow) -> Bytes {
+    ix_head(n, x.name) + enc_vals(ix_cols(x, r))
+}
+
+/// The search for a row that clashes with `r` in `x`: one entry, of those that have all its columns, and of no others.
+pub open spec fn probe(n: Name, x: SIndex, r: SRow) -> Ask {
+    let p = ix_front(n, x, r);
+    Ask { from: p, to: cap(p), most: 1 }
+}
+
+/// `k` looks for a clash of one of the rows `rs` in one of the first `g` indexes.
+pub open spec fn is_probe(k: Ask, n: Name, sc: SSchema, g: int, rs: Seq<SRow>) -> bool {
+    exists|j: int, i: int| 0 <= j < g && 0 <= i < rs.len() && k == #[trigger] probe(n, sc.idx[j], rs[i])
+}
+
+/// From `a` to `b` the map was searched for clashes of the rows `rs` and for nothing else.
+pub open spec fn probed(a: Seq<Ask>, b: Seq<Ask>, n: Name, sc: SSchema, g: int, rs: Seq<SRow>) -> bool {
+    &&& a.len() <= b.len()
+    &&& forall|t: int| 0 <= t < a.len() ==> #[trigger] b[t] == a[t]
+    &&& forall|t: int| a.len() <= t < b.len() ==> is_probe(#[trigger] b[t], n, sc, g, rs)
+}
+
+pub proof fn lemma_probed_then(a: Seq<Ask>, b: Seq<Ask>, c: Seq<Ask>, n: Name, sc: SSchema, g: int, rs: Seq<SRow>, h: int, ss: Seq<SRow>)
+    requires
+        probed(a, b, n, sc, g, rs),
+        probed(b, c, n, sc, h, ss),
+        g <= h,
+        rows_in(rs, ss),
+    ensures
+        probed(a, c, n, sc, h, ss),
+{
+    assert forall|t: int| a.len() <= t < c.len() implies is_probe(#[trigger] c[t], n, sc, h, ss) by {
+        if t < b.len() {
+            assert(c[t] == b[t]);
+            let (j, i) = choose|j: int, i: int| 0 <= j < g && 0 <= i < rs.len() && b[t] == #[trigger] probe(n, sc.idx[j], rs[i]);
+            assert(ss.contains(rs[i]));
+            let i2 = choose|i2: int| 0 <= i2 < ss.len() && ss[i2] == rs[i];
+            assert(c[t] == probe(n, sc.idx[j], ss[i2]));
+        }
+    }
+    assert forall|t: int| 0 <= t < a.len() implies #[trigger] c[t] == a[t] by {
+        assert(b[t] == a[t]);
+    }
+}
+
+/// Whether the UNIQUE index `x` forbids `r`: one read, and one search at most, of the entries with the same columns.
 #[verifier::spinoff_prover]
 fn clashes_exec<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, x: &Index, r: &Row, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>) -> (b: Result<
     bool,
@@ -470,6 +502,7 @@ fn clashes_exec<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, x: &Index, r: &Ro
     ensures
         spent(old(m).work(), final(m).work(), Cost { reads: 1, ..free_of_charge() }, 0, b is Ok),
         final(m).base() == old(m).base(),
+        final(m).asks() == old(m).asks() || final(m).asks() == old(m).asks().push(probe(n, x@, vals(r@))),
         match b {
             Ok(b) => ready(*final(m), db) && final(m).view() == old(m).view() && b == clashes(x@, db[n].rows, vals(r@)),
             Err(_) => broken(*final(m)),
@@ -504,19 +537,18 @@ fn clashes_exec<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, x: &Index, r: &Ro
         assert(c@.skip(ih@.len() as int) =~= e);
     }
     if c.len() - ih.len() <= CUT {
-        match m.seek(c.as_slice()) {
+        let to = cap_exec(c.as_slice());
+        let hi = match &to {
+            Some(t) => Some(t.as_slice()),
+            None => None,
+        };
+        match m.chunk(c.as_slice(), hi, 1) {
             Err(e) => Err(e),
-            Ok(None) => {
+            Ok(got) => {
                 proof {
-                    lemma_short_none(m.view(), db, n, x@, w);
+                    lemma_short_run(m.view(), db, n, x@, w, got.rows@, got.end(cap(c@)));
                 }
-                Ok(false)
-            },
-            Ok(Some((k, _))) => {
-                proof {
-                    lemma_short_found(m.view(), db, n, x@, w, k@);
-                }
-                Ok(starts_with(&k, &c))
+                Ok(got.rows.len() > 0)
             },
         }
     } else {
@@ -560,6 +592,7 @@ pub fn taken_exec<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r:
     ensures
         spent(old(m).work(), final(m).work(), Cost { reads: 1 + sc@.idx.len(), ..free_of_charge() }, 0, b is Ok),
         final(m).base() == old(m).base(),
+        probed(old(m).asks(), final(m).asks(), n, sc@, sc@.idx.len() as int, seq![vals(r@)]),
         match b {
             Ok(b) => ready(*final(m), db) && final(m).view() == old(m).view() && b == taken(sc@, db[n].rows, vals(r@)),
             Err(_) => broken(*final(m)),
@@ -569,6 +602,7 @@ pub fn taken_exec<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r:
     hide(db_wf);
     hide(has_key);
     hide(clashes);
+    hide(probe);
     let ghost w = vals(r@);
     let ghost b0 = m.work();
     let ghost view0 = m.view();
@@ -584,6 +618,7 @@ pub fn taken_exec<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r:
             view0 == old(m).view(),
             m.view() == view0,
             m.base() == old(m).base(),
+            probed(old(m).asks(), m.asks(), n, sc@, i as int, seq![w]),
             ready(*m, db),
             at_table(db, n, sc@, hd@),
             r@.len() == sc@.cols.len(),
@@ -605,8 +640,17 @@ pub fn taken_exec<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r:
                 assert(sc@.idx[i as int].cols[k] < sc@.cols.len());
             }
         }
-        if clashes_exec(m, hd, x, r, Ghost(n), Ghost(db))? {
-            return Ok(true);
+        let ghost a = m.asks();
+        let c = clashes_exec(m, hd, x, r, Ghost(n), Ghost(db));
+        proof {
+            assert(seq![w][0] == w);
+            assert(m.asks().len() > a.len() ==> m.asks()[a.len() as int] == probe(n, sc@.idx[i as int], seq![w][0]));
+            lemma_probed_then(old(m).asks(), a, m.asks(), n, sc@, i as int, seq![w], i + 1, seq![w]);
+        }
+        match c {
+            Err(e) => return Err(e),
+            Ok(true) => return Ok(true),
+            Ok(false) => {},
         }
         i += 1;
     }

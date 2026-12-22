@@ -38,7 +38,7 @@ the database it stores, and `stores` carries over because it speaks of the view 
 
 One open transaction, seen as a `Map<Seq<u8>, Seq<u8>>` ordered lexicographically by byte (`val::bytes_cmp`: a proper
 prefix comes first). Operations: `get`, `chunk` (the next entries of a range, at most so many), `put`, `delete`, and `seek`
-(first entry at or after a key), used only to look for a clash in a short UNIQUE key. The exact contract is the trait in `map.rs`; the points an implementer must know:
+(first entry at or after a key), which nothing here calls any more: it has no end, so what it passes over has no bound. The exact contract is the trait in `map.rs`; the points an implementer must know:
 
 - `view` includes the transaction's own writes.
 - A failed operation is final: `failed()` holds afterwards, the view is unspecified, and the transaction must be aborted.
@@ -50,6 +50,7 @@ prefix comes first). Operations: `get`, `chunk` (the next entries of a range, at
   `next`. It goes on by key and the map keeps nothing for it, so a caller may write behind it (`lemma_written`; DROP TABLE
   does). `store::next_row` is `next` with the row decoded. Give the cursor its end (`cap_exec` of the prefix all keys share,
   the upper bounds included): it reads ahead, but never past `to`.
+- The check of a UNIQUE index is one `chunk` of one entry over exactly the keys that begin with the new row's columns.
 - A serializable implementation must count the whole range that a `chunk` answers for as read, gaps included, or phantoms
   appear. That is `[from, next)`, or `[from, to)` when there is no `next`.
 - The query layer owns the whole key space of the map it is given. An implementation that wants other data in the same

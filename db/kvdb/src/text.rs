@@ -45,28 +45,13 @@ proof fn lemma_sem_rows(q: SStmt, params: Seq<SVal>, db: SDb)
     ensures
         sem(q, params, db) matches Ok(w) ==> w.1 is Rows ==> w.0 == db,
 {
-    hide(make_schema);
-    hide(make_index);
-    hide(uniq_rows);
-    hide(plan_insert);
-    hide(insert_all);
-    hide(bind_select);
-    hide(run_query);
-    hide(bind_update);
-    hide(run_update);
-    hide(bind_cond);
-    hide(with_rows);
-    hide(with_idx);
-    hide(new_col);
-    hide(can_fill);
-    hide(more_cols);
-    match q {
-        SStmt::Select(_) => {},
-        SStmt::Insert { .. } => {},
-        SStmt::Update { .. } => {},
-        SStmt::Delete { .. } => {},
-        _ => {},
-    }
+    hide(create_sem);
+    hide(drop_sem);
+    hide(create_index_sem);
+    hide(drop_index_sem);
+    hide(insert_sem);
+    hide(select_sem);
+    hide(update_sem);
 }
 
 /// The most that running the text `sql` on the database `db` costs (`db_query::cost`).

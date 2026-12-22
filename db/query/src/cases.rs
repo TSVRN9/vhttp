@@ -33,7 +33,6 @@ pub proof fn lemma_sem_insert(n: Name, cols: Seq<Name>, rws: Seq<Seq<SExpr>>, pa
     hide(bind_update);
     hide(run_update);
     hide(bind_cond);
-    hide(run_delete);
     hide(collect);
     hide(with_rows);
 }
@@ -62,7 +61,6 @@ pub proof fn lemma_sem_update(n: Name, sets: Seq<SSetItem>, wher: Option<SExpr>,
     hide(run_query);
     hide(bind_update);
     hide(bind_cond);
-    hide(run_delete);
     hide(collect);
     hide(with_rows);
 }
@@ -91,6 +89,7 @@ pub proof fn lemma_sem_delete(n: Name, wher: Option<SExpr>, params: Seq<SVal>, d
     hide(bind_cond);
     hide(collect);
     hide(with_rows);
+    reveal(delete_sem);
 }
 
 pub proof fn lemma_sem_select(q: SSelect, params: Seq<SVal>, db: SDb)
@@ -111,7 +110,6 @@ pub proof fn lemma_sem_select(q: SSelect, params: Seq<SVal>, db: SDb)
     hide(bind_update);
     hide(run_update);
     hide(bind_cond);
-    hide(run_delete);
     hide(collect);
     hide(with_rows);
 }
@@ -130,7 +128,6 @@ pub proof fn lemma_sem_txn(params: Seq<SVal>, db: SDb)
     hide(bind_update);
     hide(run_update);
     hide(bind_cond);
-    hide(run_delete);
     hide(collect);
     hide(with_rows);
 }
@@ -176,7 +173,6 @@ pub proof fn lemma_sem_create(name: Name, cols: Seq<SColDef>, cons: Seq<STabCon>
     hide(bind_update);
     hide(run_update);
     hide(bind_cond);
-    hide(run_delete);
     hide(collect);
     hide(with_rows);
 }
@@ -197,7 +193,6 @@ pub proof fn lemma_sem_drop(name: Name, params: Seq<SVal>, db: SDb)
     hide(bind_update);
     hide(run_update);
     hide(bind_cond);
-    hide(run_delete);
     hide(collect);
     hide(with_rows);
 }
@@ -225,7 +220,6 @@ pub proof fn lemma_sem_create_index(name: Name, table: Name, cols: Seq<Name>, un
     hide(bind_update);
     hide(run_update);
     hide(bind_cond);
-    hide(run_delete);
     hide(collect);
     hide(with_rows);
     hide(make_index);
@@ -261,12 +255,12 @@ pub proof fn lemma_sem_alter(table: Name, word: bool, col: SColDef, params: Seq<
     hide(bind_update);
     hide(run_update);
     hide(bind_cond);
-    hide(run_delete);
     hide(collect);
     hide(with_rows);
     hide(new_col);
     hide(more_cols);
     hide(can_fill);
+    reveal(add_column_sem);
 }
 
 pub proof fn lemma_sem_drop_index(name: Name, table: Name, params: Seq<SVal>, db: SDb)
@@ -287,7 +281,6 @@ pub proof fn lemma_sem_drop_index(name: Name, table: Name, params: Seq<SVal>, db
     hide(bind_update);
     hide(run_update);
     hide(bind_cond);
-    hide(run_delete);
     hide(collect);
     hide(with_rows);
     hide(ix_pos);

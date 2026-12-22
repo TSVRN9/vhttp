@@ -4,9 +4,9 @@ use crate::ast::*;
 #[cfg(verus_only)]
 use crate::change::at_table;
 use crate::codec::*;
+use crate::cursor::*;
 #[cfg(verus_only)]
 use crate::cost::*;
-use crate::cursor::*;
 #[cfg(verus_only)]
 use crate::entries::*;
 #[cfg(verus_only)]
@@ -442,9 +442,6 @@ fn read_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, Ghost(sc): Ghost<SSc
             Err(e) => return Err(e),
             Ok(None) => break,
             Ok(Some((_, r))) => {
-                proof {
-                    lemma_scan_next(db, n, i);
-                }
                 out.push(r);
                 m.hold(Ghost(1));
             },

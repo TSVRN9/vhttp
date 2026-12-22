@@ -278,7 +278,7 @@ pub open spec fn cmp_holds(o: BinOp, c: Ordering) -> bool {
 }
 
 /// A byte that goes on with a character of UTF-8.
-pub open spec fn goes_on(b: u8) -> bool {
+pub open spec fn mid_char(b: u8) -> bool {
     0x80 <= b <= 0xbf
 }
 
@@ -286,7 +286,7 @@ pub open spec fn goes_on(b: u8) -> bool {
 pub open spec fn skip_rest(t: Seq<u8>) -> Seq<u8>
     decreases t.len(),
 {
-    if t.len() > 0 && goes_on(t[0]) {
+    if t.len() > 0 && mid_char(t[0]) {
         skip_rest(t.skip(1))
     } else {
         t
@@ -317,7 +317,7 @@ pub open spec fn chars(t: Seq<u8>) -> nat
     if t.len() == 0 {
         0
     } else {
-        chars(t.drop_last()) + if goes_on(t.last()) { 0nat } else { 1 }
+        chars(t.drop_last()) + if mid_char(t.last()) { 0nat } else { 1 }
     }
 }
 
@@ -2313,103 +2313,168 @@ pub open spec fn more_cols(t: STable, c: SCol) -> STable {
     STable { schema: SSchema { cols: t.schema.cols.push(c), ..t.schema }, rows: t.rows.map_values(|r: SRow| r.push(c.default)) }
 }
 
-/// The meaning of a statement. An error changes nothing.
+/// CREATE TABLE.
+pub open spec fn create_sem(name: Name, cols: Seq<SColDef>, cons: Seq<STabCon>, db: SDb) -> Res<SDb> {
+    if db.dom().contains(name) {
+        Err(SqlErr::TableExists)
+    } else if name.len() > MAX_NAME {
+        Err(SqlErr::TooMany)
+    } else {
+        match make_schema(cols, cons) {
+            Err(e) => Err(e),
+            Ok(schema) => Ok(db.insert(name, STable { schema, rows: Seq::empty() })),
+        }
+    }
+}
+
+/// DROP TABLE.
+pub open spec fn drop_sem(name: Name, db: SDb) -> Res<SDb> {
+    if !db.dom().contains(name) {
+        Err(SqlErr::NoSuchTable)
+    } else {
+        Ok(db.remove(name))
+    }
+}
+
+/// CREATE INDEX.
+pub open spec fn create_index_sem(name: Name, table: Name, cols: Seq<Name>, uniq: bool, db: SDb) -> Res<SDb> {
+    if !db.dom().contains(table) {
+        Err(SqlErr::NoSuchTable)
+    } else {
+        match make_index(db[table].schema, table, name, cols, uniq) {
+            Err(e) => Err(e),
+            Ok(x) => if !uniq_rows(x, db[table].rows) {
+                Err(SqlErr::Unique)
+            } else {
+                Ok(with_idx(db, table, db[table].schema.idx.push(x)))
+            },
+        }
+    }
+}
+
+/// DROP INDEX.
+pub open spec fn drop_index_sem(name: Name, table: Name, db: SDb) -> Res<SDb> {
+    if !db.dom().contains(table) {
+        Err(SqlErr::NoSuchTable)
+    } else {
+        let idx = db[table].schema.idx;
+        let i = ix_pos(idx, name);
+        if i >= idx.len() {
+            Err(SqlErr::NoSuchIndex)
+        } else {
+            Ok(with_idx(db, table, idx.remove(i)))
+        }
+    }
+}
+
+/// ALTER TABLE .. ADD COLUMN.
+#[verifier::opaque]
+pub open spec fn add_column_sem(table: Name, col: SColDef, db: SDb) -> Res<SDb> {
+    if !db.dom().contains(table) {
+        Err(SqlErr::NoSuchTable)
+    } else {
+        match new_col(db[table].schema.cols, col) {
+            Err(e) => Err(e),
+            Ok(c) => if can_fill(db[table], c) {
+                Ok(db.insert(table, more_cols(db[table], c)))
+            } else {
+                Err(SqlErr::NotNull)
+            },
+        }
+    }
+}
+
+/// INSERT, with the number of rows.
+pub open spec fn insert_sem(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, params: Seq<SVal>, db: SDb) -> Res<(SDb, nat)> {
+    if !db.dom().contains(table) {
+        Err(SqlErr::NoSuchTable)
+    } else {
+        match plan_insert(db[table], table, cols, rows, params) {
+            Err(e) => Err(e),
+            Ok(new) => match insert_all(db[table].schema, db[table].rows, new) {
+                Err(e) => Err(e),
+                Ok(rs) => Ok((with_rows(db, table, rs), new.len())),
+            },
+        }
+    }
+}
+
+/// SELECT: the names of the columns, and the rows.
+pub open spec fn select_sem(q: SSelect, params: Seq<SVal>, db: SDb) -> Res<(Seq<Name>, Seq<SRow>)> {
+    match bind_select(q, params, db) {
+        Err(e) => Err(e),
+        Ok(b) => match run_query(b, db) {
+            Err(e) => Err(e),
+            Ok(rs) => Ok((b.names, rs)),
+        },
+    }
+}
+
+/// UPDATE, with the number of rows.
+pub open spec fn update_sem(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, params: Seq<SVal>, db: SDb) -> Res<(SDb, nat)> {
+    if !db.dom().contains(table) {
+        Err(SqlErr::NoSuchTable)
+    } else {
+        match bind_update(db[table], table, sets, wher, params) {
+            Err(e) => Err(e),
+            Ok((pred, out)) => match run_update(db[table], pred, out) {
+                Err(e) => Err(e),
+                Ok((rs, n)) => Ok((with_rows(db, table, rs), n)),
+            },
+        }
+    }
+}
+
+/// DELETE, with the number of rows.
+#[verifier::opaque]
+pub open spec fn delete_sem(table: Name, wher: Option<SExpr>, params: Seq<SVal>, db: SDb) -> Res<(SDb, nat)> {
+    if !db.dom().contains(table) {
+        Err(SqlErr::NoSuchTable)
+    } else {
+        match bind_cond(
+            wher,
+            Cx { scope: scope_of(table, db[table].schema.cols), params, group: None },
+            Seq::empty(),
+        ) {
+            Err(e) => Err(e),
+            Ok(w) => match run_delete(db[table], w.e) {
+                Err(e) => Err(e),
+                Ok((rs, n)) => Ok((with_rows(db, table, rs), n)),
+            },
+        }
+    }
+}
+
+pub open spec fn out_done(r: Res<SDb>) -> Res<(SDb, SOut)> {
+    match r {
+        Err(e) => Err(e),
+        Ok(d) => Ok((d, SOut::Done)),
+    }
+}
+
+pub open spec fn out_count(r: Res<(SDb, nat)>) -> Res<(SDb, SOut)> {
+    match r {
+        Err(e) => Err(e),
+        Ok((d, n)) => Ok((d, SOut::Count(n))),
+    }
+}
+
+/// The meaning of a statement. An error changes nothing. `cases.rs` opens it one kind at a time. (Two kinds are opaque,
+/// so that a proof about statements in general is not led into them.)
 pub open spec fn sem(s: SStmt, params: Seq<SVal>, db: SDb) -> Res<(SDb, SOut)> {
     match s {
-        SStmt::Create { name, cols, cons } => if db.dom().contains(name) {
-            Err(SqlErr::TableExists)
-        } else if name.len() > MAX_NAME {
-            Err(SqlErr::TooMany)
-        } else {
-            match make_schema(cols, cons) {
-                Err(e) => Err(e),
-                Ok(schema) => Ok((db.insert(name, STable { schema, rows: Seq::empty() }), SOut::Done)),
-            }
-        },
-        SStmt::Drop { name } => if !db.dom().contains(name) {
-            Err(SqlErr::NoSuchTable)
-        } else {
-            Ok((db.remove(name), SOut::Done))
-        },
-        SStmt::CreateIndex { name, table, cols, uniq } => if !db.dom().contains(table) {
-            Err(SqlErr::NoSuchTable)
-        } else {
-            match make_index(db[table].schema, table, name, cols, uniq) {
-                Err(e) => Err(e),
-                Ok(x) => if !uniq_rows(x, db[table].rows) {
-                    Err(SqlErr::Unique)
-                } else {
-                    Ok((with_idx(db, table, db[table].schema.idx.push(x)), SOut::Done))
-                },
-            }
-        },
-        SStmt::DropIndex { name, table } => if !db.dom().contains(table) {
-            Err(SqlErr::NoSuchTable)
-        } else {
-            let idx = db[table].schema.idx;
-            let i = ix_pos(idx, name);
-            if i >= idx.len() {
-                Err(SqlErr::NoSuchIndex)
-            } else {
-                Ok((with_idx(db, table, idx.remove(i)), SOut::Done))
-            }
-        },
-        SStmt::AddColumn { table, word, col } => if !db.dom().contains(table) {
-            Err(SqlErr::NoSuchTable)
-        } else {
-            match new_col(db[table].schema.cols, col) {
-                Err(e) => Err(e),
-                Ok(c) => if can_fill(db[table], c) {
-                    Ok((db.insert(table, more_cols(db[table], c)), SOut::Done))
-                } else {
-                    Err(SqlErr::NotNull)
-                },
-            }
-        },
-        SStmt::Insert { table, cols, rows } => if !db.dom().contains(table) {
-            Err(SqlErr::NoSuchTable)
-        } else {
-            match plan_insert(db[table], table, cols, rows, params) {
-                Err(e) => Err(e),
-                Ok(new) => match insert_all(db[table].schema, db[table].rows, new) {
-                    Err(e) => Err(e),
-                    Ok(rs) => Ok((with_rows(db, table, rs), SOut::Count(new.len()))),
-                },
-            }
-        },
-        SStmt::Select(q) => match bind_select(q, params, db) {
+        SStmt::Create { name, cols, cons } => out_done(create_sem(name, cols, cons, db)),
+        SStmt::Drop { name } => out_done(drop_sem(name, db)),
+        SStmt::CreateIndex { name, table, cols, uniq } => out_done(create_index_sem(name, table, cols, uniq, db)),
+        SStmt::DropIndex { name, table } => out_done(drop_index_sem(name, table, db)),
+        SStmt::AddColumn { table, word: _, col } => out_done(add_column_sem(table, col, db)),
+        SStmt::Insert { table, cols, rows } => out_count(insert_sem(table, cols, rows, params, db)),
+        SStmt::Select(q) => match select_sem(q, params, db) {
             Err(e) => Err(e),
-            Ok(b) => match run_query(b, db) {
-                Err(e) => Err(e),
-                Ok(rs) => Ok((db, SOut::Rows(b.names, rs))),
-            },
+            Ok((names, rs)) => Ok((db, SOut::Rows(names, rs))),
         },
-        SStmt::Update { table, sets, wher } => if !db.dom().contains(table) {
-            Err(SqlErr::NoSuchTable)
-        } else {
-            match bind_update(db[table], table, sets, wher, params) {
-                Err(e) => Err(e),
-                Ok((pred, out)) => match run_update(db[table], pred, out) {
-                    Err(e) => Err(e),
-                    Ok((rs, n)) => Ok((with_rows(db, table, rs), SOut::Count(n))),
-                },
-            }
-        },
-        SStmt::Delete { table, wher } => if !db.dom().contains(table) {
-            Err(SqlErr::NoSuchTable)
-        } else {
-            match bind_cond(
-                wher,
-                Cx { scope: scope_of(table, db[table].schema.cols), params, group: None },
-                Seq::empty(),
-            ) {
-                Err(e) => Err(e),
-                Ok(w) => match run_delete(db[table], w.e) {
-                    Err(e) => Err(e),
-                    Ok((rs, n)) => Ok((with_rows(db, table, rs), SOut::Count(n))),
-                },
-            }
-        },
+        SStmt::Update { table, sets, wher } => out_count(update_sem(table, sets, wher, params, db)),
+        SStmt::Delete { table, wher } => out_count(delete_sem(table, wher, params, db)),
         SStmt::Begin | SStmt::Commit | SStmt::Rollback => Err(SqlErr::TxnControl),
     }
 }

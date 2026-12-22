@@ -413,6 +413,7 @@ fn put_one<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &Row, 
     ensures
         spent(old(m).work(), final(m).work(), row_cost(sc@), 0, x is Ok),
         final(m).base() == old(m).base(),
+        final(m).asks() == old(m).asks(),
         match x {
             Ok(_) => ready(*final(m), with_rows(db, n, insert_key(sc@, cur, vals(r@)))),
             Err(_) => broken(*final(m)),
@@ -436,6 +437,7 @@ fn del_one<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &Row, 
     ensures
         spent(old(m).work(), final(m).work(), row_cost(sc@), 0, x is Ok),
         final(m).base() == old(m).base(),
+        final(m).asks() == old(m).asks(),
         match x {
             Ok(_) => ready(*final(m), with_rows(db, n, cur)),
             Err(_) => broken(*final(m)),
@@ -483,6 +485,7 @@ pub fn del_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, hs: 
     ensures
         spent(old(m).work(), final(m).work(), move_cost(sc@, k as nat), 0, r is Ok),
         final(m).base() == old(m).base(),
+        final(m).asks() == old(m).asks(),
         match r {
             Ok(_) => ready(*final(m), with_rows(db, n, base)),
             Err(_) => broken(*final(m)),
@@ -513,6 +516,7 @@ pub fn del_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, hs: 
             fresh(sc@, base, w.take(i as int)),
             ready(*m, with_rows(db, n, grow(sc@, base, w.take(i as int)))),
             m.base() == old(m).base(),
+            m.asks() == old(m).asks(),
         decreases i,
     {
         i -= 1;
@@ -540,6 +544,7 @@ pub fn put_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, hs: 
     ensures
         spent(old(m).work(), final(m).work(), move_cost(sc@, hs@.len()), 0, r is Ok),
         final(m).base() == old(m).base(),
+        final(m).asks() == old(m).asks(),
         match r {
             Ok(_) => ready(*final(m), with_rows(db, n, grow(sc@, base, rows(hs@)))),
             Err(_) => broken(*final(m)),
@@ -568,6 +573,7 @@ pub fn put_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, hs: 
             fresh(sc@, base, w),
             ready(*m, with_rows(db, n, grow(sc@, base, w.take(i as int)))),
             m.base() == old(m).base(),
+            m.asks() == old(m).asks(),
         decreases hs@.len() - i,
     {
         proof {
@@ -597,6 +603,7 @@ fn insert_one<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &Ro
         spent(old(m).work(), final(m).work(), Cost { reads: 1 + 2 * sc@.idx.len(), ..row_cost(sc@) }, 0, !(x matches Err(DbErr::Store(_)))),
         x matches Err(DbErr::Sql(_)) ==> final(m).work().writes == old(m).work().writes,
         final(m).base() == old(m).base(),
+        probed(old(m).asks(), final(m).asks(), n, sc@, sc@.idx.len() as int, seq![vals(r@)]),
         match x {
             Ok(_) => {
                 &&& row_ok(sc@, vals(r@))
@@ -630,6 +637,26 @@ fn insert_one<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &Ro
     }
 }
 
+/// The searches for the `i`-th row are searches for the rows.
+proof fn lemma_probed_more(a: Seq<Ask>, b: Seq<Ask>, c: Seq<Ask>, n: Name, sc: SSchema, w: Seq<SRow>, i: int)
+    requires
+        0 <= i < w.len(),
+        probed(a, b, n, sc, sc.idx.len() as int, w),
+        probed(b, c, n, sc, sc.idx.len() as int, seq![w[i]]),
+    ensures
+        probed(a, c, n, sc, sc.idx.len() as int, w),
+{
+    let g = sc.idx.len() as int;
+    assert(seq![w[i]][0] == w[i]);
+    assert(forall|j: int| 0 <= j < 1 ==> w.contains(#[trigger] seq![w[i]][j]));
+    assert forall|t: int| b.len() <= t < c.len() implies is_probe(#[trigger] c[t], n, sc, g, w) by {
+        let (j, k) = choose|j: int, k: int| 0 <= j < g && 0 <= k < 1 && c[t] == #[trigger] probe(n, sc.idx[j], seq![w[i]][k]);
+        assert(c[t] == probe(n, sc.idx[j], w[i]));
+    }
+    assert(rows_in(w, w));
+    lemma_probed_then(a, b, c, n, sc, g, w, g, w);
+}
+
 /// `sem::insert_all`; after an error of the statement the table is as before.
 pub fn insert_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, new: &Vec<Row>, Ghost(n): Ghost<Name>, Ghost(db): Ghost<
     SDb,
@@ -642,6 +669,8 @@ pub fn insert_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, n
     ensures
         spent(old(m).work(), final(m).work(), insert_cost(sc@, new@.len()), 0, !(r matches Err(DbErr::Store(_)))),
         final(m).base() == old(m).base(),
+        // one search for each row and index, and never past the entries with the columns of that row
+        probed(old(m).asks(), final(m).asks(), n, sc@, sc@.idx.len() as int, rows(new@)),
         match r {
             Ok(_) => insert_all(sc@, base, rows(new@)) matches Ok(rs) && ready(*final(m), with_rows(db, n, rs)),
             Err(DbErr::Sql(e)) => insert_all(sc@, base, rows(new@)) == Err::<Seq<SRow>, SqlErr>(e) && ready(
@@ -655,7 +684,11 @@ pub fn insert_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, n
     hide(row_ok);
     hide(taken);
     hide(insert_key);
+    hide(probed);
     let ghost w = rows(new@);
+    assert(probed(m.asks(), m.asks(), n, sc@, sc@.idx.len() as int, w)) by {
+        reveal(probed);
+    }
     let mut i = 0;
     let ghost b0 = m.work();
     let ghost e = 1 + sc@.idx.len();
@@ -680,6 +713,7 @@ pub fn insert_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, n
             fresh(sc@, base, w.take(i as int)),
             ready(*m, with_rows(db, n, grow(sc@, base, w.take(i as int)))),
             m.base() == old(m).base(),
+            probed(old(m).asks(), m.asks(), n, sc@, sc@.idx.len() as int, w),
             insert_all(sc@, base, w) == insert_all(sc@, grow(sc@, base, w.take(i as int)), w.skip(i as int)),
         decreases new@.len() - i,
     {
@@ -692,7 +726,13 @@ pub fn insert_rows<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, n
             lemma_mul_step(i as nat, g);
             lemma_mul_up((i + 1) as nat, new@.len(), g);
         }
-        match insert_one(m, hd, sc, &new[i], Ghost(n), Ghost(db), Ghost(cur)) {
+        let ghost a = m.asks();
+        let x = insert_one(m, hd, sc, &new[i], Ghost(n), Ghost(db), Ghost(cur));
+        proof {
+            assert(w[i as int] == vals(new@[i as int]@));
+            lemma_probed_more(old(m).asks(), a, m.asks(), n, sc@, w, i as int);
+        }
+        match x {
             Ok(_) => {},
             Err(DbErr::Store(e)) => return Err(DbErr::Store(e)),
             Err(DbErr::Sql(e)) => {

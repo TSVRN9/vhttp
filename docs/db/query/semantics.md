@@ -84,8 +84,8 @@ map only.
 - The primary key itself is a key of the map, uncut: a row whose primary key does not fit is a failure of the map, not a SQL error.
 - **UNIQUE** (`uniq.rs`). `table_wf` says that no two rows of a table clash in a UNIQUE index, and every statement keeps it. INSERT and
   UPDATE refuse a row with `SqlErr::Unique` exactly if the primary key or a UNIQUE index has it already (`sem::taken`), which `uniq::taken_exec`
-  finds with one read of the map for each: the first entry from the new row's columns on, or, if they are too long for a key, the list under
-  their hash. CREATE UNIQUE INDEX on rows that clash is refused, and changes nothing; it sorts the rows' columns and compares neighbours.
+  finds with one read of the map for each: one entry of those that begin with the new row's columns, or, if they are too long for a key, the
+  list under their hash. CREATE UNIQUE INDEX on rows that clash is refused, and changes nothing; it sorts the rows' columns and compares neighbours.
 - Not there: indexes on expressions, partial and covering ones.
 
 ## Execution
@@ -103,6 +103,13 @@ rows there are, up to the LIMIT. Four numbers:
 
 - **reads**: calls of `get` and `seek`, and steps of a `Cursor`; each gives one entry at most and makes one search at most. A cursor reads ahead, so
   a scan makes far fewer searches than reads. **writes**: calls of `put` and `delete`.
+  A read is an entry that comes back, not what the map passes over to find it. A map may have to pass over every deleted entry of the
+  stretch that is searched, so a search made for each row must be of a narrow one. `Meter::asks` lists each stretch searched, with its end.
+  For what INSERT and UPDATE do for each new row the list is in the `ensures` (`uniq::probed`, of `change::insert_rows` and of
+  `exec::replace_rows`, which is all of an UPDATE after its scan): only `[p, cap(p))`, one entry, where `p` is an index's head and the columns
+  of one of the new rows. A search without an end, or up to the end of the index, does not verify. Before, the check had no end, and an UPDATE
+  that moves a UNIQUE column down passed over all the entries it had just deleted, for each row: 32 s for 8000 rows, now 0.4 s. For the
+  stretches of scans there is no such clause up to the statement; `Cursor` ends where the plan's bounds end.
 - **cmps**: comparisons of two rows (or keys) by sorting and grouping.
 - **peak**: rows and keys in memory at one time, beyond those of the statement itself and, for a SELECT, its result.
 

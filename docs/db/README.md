@@ -136,7 +136,7 @@ What else the owner may have to add to that list is in `open-questions.md`.
 - **An old block that comes back**, or a flush that a drive acknowledged and lost: not always noticed (`open-questions.md`, 4).
 - **`Sql::open` on a file that another program made** or that holds keys and values without tables: its pages are checked, its tables are not. Use it on files that
   `Sql::create` made.
-- **Time.** The bounds count entries, not pages or seconds. One case known to be slow is a check of UNIQUE that passes many entries deleted in the same transaction (U2). A
+- **Time.** The bounds count entries, not pages or seconds. A
   transaction can conflict again and again.
 - **Memory** besides what a transaction keeps for its COMMIT: the rows of one answer and of a sort are held in memory, and so is what was changed since the oldest open
   transaction began.

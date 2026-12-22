@@ -653,6 +653,7 @@ pub fn has_key_exec<M: OrderedMap>(m: &mut Meter<M>, key: &Vec<u8>, Ghost(n): Gh
     ensures
         final(m).work() == (Work { reads: old(m).work().reads + 1, ..old(m).work() }),
         final(m).base() == old(m).base(),
+        final(m).asks() == old(m).asks(),
         match r {
             Ok(b) => ready(*final(m), db) && final(m).view() == old(m).view() && b == has_key(db[n].schema, db[n].rows, k),
             Err(_) => broken(*final(m)),
@@ -729,6 +730,7 @@ pub fn put_row<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &R
     ensures
         spent(old(m).work(), final(m).work(), row_cost(sc@), 0, x is Ok),
         final(m).base() == old(m).base(),
+        final(m).asks() == old(m).asks(),
         match x {
             Ok(_) => ready(*final(m), with_rows(db, n, insert_key(sc@, db[n].rows, vals(r@)))),
             Err(_) => broken(*final(m)),
@@ -767,6 +769,7 @@ pub fn del_row<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &R
     ensures
         spent(old(m).work(), final(m).work(), row_cost(sc@), 0, x is Ok),
         final(m).base() == old(m).base(),
+        final(m).asks() == old(m).asks(),
         match x {
             Ok(_) => ready(*final(m), db),
             Err(_) => broken(*final(m)),

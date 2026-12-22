@@ -15,7 +15,8 @@ verus! {
 
 pub ghost struct Work {
     /// Calls of `get` and `seek`, and steps of a `Cursor`: each is one search of the map at most, and gives one entry or none. A
-    /// step that makes no search, as the entry was read ahead, counts the same (`asked`). What is read ahead is
+    /// step that makes no search, as the entry was read ahead, counts the same (`asked`). It is a count of entries that come
+    /// back, not of what the map passes over to find them: for that see `Ask`. What is read ahead is
     /// `cursor::LARGEST` entries at most, whatever the data, so `held` does not count it.
     pub reads: nat,
     /// Calls of `put` and `delete`.
@@ -35,6 +36,15 @@ pub ghost struct Cost {
     pub writes: nat,
     pub cmps: nat,
     pub peak: nat,
+}
+
+/// A stretch of the map that was searched: up to `most` entries of `[from, to)`, without an end when `to` is `None`. A map may
+/// have to pass over any number of deleted entries of the stretch before it finds one, and a transaction observes all of it; so
+/// where a search is made for each row, it must be said which.
+pub ghost struct Ask {
+    pub from: Bytes,
+    pub to: Option<Bytes>,
+    pub most: nat,
 }
 
 pub open spec fn free_of_charge() -> Cost {
@@ -73,6 +83,7 @@ pub ghost struct MeterBase<M: OrderedMap> {
 pub struct Meter<'a, M: OrderedMap> {
     m: &'a mut M,
     w: Ghost<Work>,
+    asks: Ghost<Seq<Ask>>,
 }
 
 impl<'a, M: OrderedMap> Meter<'a, M> {
@@ -82,6 +93,11 @@ impl<'a, M: OrderedMap> Meter<'a, M> {
 
     pub closed spec fn work(&self) -> Work {
         self.w@
+    }
+
+    /// Every search of a stretch so far (`seek`, `chunk`, and so each batch of a `Cursor`), in order.
+    pub closed spec fn asks(&self) -> Seq<Ask> {
+        self.asks@
     }
 
     pub fn new(m: &'a mut M) -> (r: Self)
@@ -97,7 +113,7 @@ impl<'a, M: OrderedMap> Meter<'a, M> {
             r.base().base == old(m).base(),
             r.base().end == *final(m),
     {
-        Meter { m, w: Ghost(Work { reads: 0, writes: 0, cmps: 0, held: 0, peak: 0 }) }
+        Meter { m, w: Ghost(Work { reads: 0, writes: 0, cmps: 0, held: 0, peak: 0 }), asks: Ghost(Seq::empty()) }
     }
 
     /// What is known of the map itself.
@@ -168,6 +184,7 @@ impl<'a, M: OrderedMap> Meter<'a, M> {
 pub open spec fn same_map<M: OrderedMap>(a: Meter<M>, b: Meter<M>) -> bool {
     &&& b.base() == a.base()
     &&& b.map() == a.map()
+    &&& b.asks() == a.asks()
     &&& b.view() == a.view()
     &&& b.inv() == a.inv()
     &&& b.failed() == a.failed()
@@ -198,6 +215,7 @@ impl<'a, M: OrderedMap> OrderedMap for Meter<'a, M> {
     fn get(&mut self, key: &[u8]) -> (r: Result<Option<Vec<u8>>, M::Error>)
         ensures
             final(self).work() == (Work { reads: old(self).work().reads + 1, ..old(self).work() }),
+            final(self).asks() == old(self).asks(),
     {
         self.w = Ghost(Work { reads: self.w@.reads + 1, ..self.w@ });
         self.m.get(key)
@@ -206,22 +224,27 @@ impl<'a, M: OrderedMap> OrderedMap for Meter<'a, M> {
     fn seek(&mut self, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, M::Error>)
         ensures
             final(self).work() == (Work { reads: old(self).work().reads + 1, ..old(self).work() }),
+            final(self).asks() == old(self).asks().push(Ask { from: from@, to: None, most: 1 }),
     {
         self.w = Ghost(Work { reads: self.w@.reads + 1, ..self.w@ });
+        self.asks = Ghost(self.asks@.push(Ask { from: from@, to: None, most: 1 }));
         self.m.seek(from)
     }
 
     fn chunk(&mut self, from: &[u8], to: Option<&[u8]>, most: usize) -> (r: Result<Rows, M::Error>)
         ensures
             final(self).work() == (Work { reads: old(self).work().reads + 1, ..old(self).work() }),
+            final(self).asks() == old(self).asks().push(Ask { from: from@, to: key_view(to), most: most as nat }),
     {
         self.w = Ghost(Work { reads: self.w@.reads + 1, ..self.w@ });
+        self.asks = Ghost(self.asks@.push(Ask { from: from@, to: key_view(to), most: most as nat }));
         self.m.chunk(from, to, most)
     }
 
     fn put(&mut self, key: &[u8], val: &[u8]) -> (r: Result<(), M::Error>)
         ensures
             final(self).work() == (Work { writes: old(self).work().writes + 1, ..old(self).work() }),
+            final(self).asks() == old(self).asks(),
     {
         self.w = Ghost(Work { writes: self.w@.writes + 1, ..self.w@ });
         self.m.put(key, val)
@@ -230,6 +253,7 @@ impl<'a, M: OrderedMap> OrderedMap for Meter<'a, M> {
     fn delete(&mut self, key: &[u8]) -> (r: Result<(), M::Error>)
         ensures
             final(self).work() == (Work { writes: old(self).work().writes + 1, ..old(self).work() }),
+            final(self).asks() == old(self).asks(),
     {
         self.w = Ghost(Work { writes: self.w@.writes + 1, ..self.w@ });
         self.m.delete(key)

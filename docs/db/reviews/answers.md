@@ -40,7 +40,7 @@ By `phase-db-lead2`.
 | finding | answer |
 |---|---|
 | U1 | *Proved.* `TooBig` of a statement: what `sem` makes of it has an entry whose key or value is too long for the store (`rel::too_long`); of a COMMIT: one of its statements, run again, has (`some_too_long`), or the writes do not fit (`refused`). `SqlMap` finds it at the end of the statement, so nothing was needed of the executor. Neither change of the review fits these clauses. An entry too long for a moment inside a statement is no longer refused |
-| U2 | *Open*, `phase-db-sql2`: `uniq::clashes_exec` asks without an upper end |
+| U2 | *Fixed and proved* (`phase-db-sql2`): the check of UNIQUE searches only the entries that begin with the new columns; `Meter::asks` lists what was searched, and the `ensures` of `insert_rows` and `replace_rows` have it (`probed`) |
 | U3 | *Proved.* `answered`: `Conflict` only if `did_write(script)`: a statement was answered `Done` or `Count` |
 | U4 | *Fixed and proved.* What is kept is bounded by `set_limit`, and a transaction that only read goes on past the limit and keeps nothing |
 | U5 | *Proved* for `TxnDb::chunk`: `deep()` pages for each search, one search if nothing is hidden. *Open:* `OrderedMap::chunk` does not say it, and the pages of `Outline` are still the store's own count |
