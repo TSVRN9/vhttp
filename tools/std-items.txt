@@ -6,6 +6,7 @@
 <std::iter::Map<_> as std::iter::Iterator>::collect	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 <std::iter::Skip<_> as std::iter::Iterator>::collect	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 <std::net::Ipv6Addr as std::convert::From<_>>::from	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
+<std::net::SocketAddr as std::convert::From<_>>::from	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 <std::option::Option<_> as std::ops::FromResidual<_>>::from_residual	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 <std::option::Option<_> as std::ops::Try>::branch	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 <std::result::Result<_> as std::ops::FromResidual<_>>::from_residual	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
@@ -31,10 +32,12 @@ core::panicking::panic	byteq crypto h3 loader quic quictls shell tls wire	diverg
 core::slice::<impl [std::ffi::OsString]>::iter	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 core::slice::<impl [u8]>::copy_from_slice	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 os::setsockopt	os	libc, foreign: declared in crates/os/src/lib.rs with its constants; sets one socket option from a c_int
-std::array::<impl [_; _]>::as_slice	crypto h3 quic shell tls	vstd: the same elements, no copy
+std::array::<impl [_; _]>::as_slice	crypto h3 loader quic shell tls	vstd: the same elements, no copy
 std::array::<impl std::ops::Index<std::ops::Range<usize>> for [_; _]>::index	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 std::array::<impl std::ops::IndexMut<std::ops::Range<usize>> for [_; _]>::index_mut	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 std::boxed::Box::new	byteq h3 quic shell	vstd assume_specification: a box holding the value
+std::boxed::Box::new_uninit	loader	vstd assume_specification: a box holding the value
+std::boxed::box_assume_init_into_vec_unsafe	loader	TODO
 std::convert::num::<impl std::convert::TryFrom<u128> for u64>::try_from	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 std::env::args_os	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 std::ffi::OsString::into_encoded_bytes	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
@@ -54,9 +57,7 @@ std::net::Ipv6Addr::to_ipv4_mapped	os	the OS adapter: no spec, crates/os is revi
 std::net::SocketAddr::is_ipv6	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 std::net::SocketAddr::port	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 std::net::SocketAddrV4::ip	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::net::SocketAddrV4::new	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 std::net::SocketAddrV6::ip	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
-std::net::SocketAddrV6::new	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 std::net::UdpSocket::bind	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 std::net::UdpSocket::recv_from	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
 std::net::UdpSocket::send_to	os	the OS adapter: no spec, crates/os is reviewed by hand (TRUSTED.md)
@@ -86,9 +87,11 @@ std::vec::Vec::len	byteq crypto h3 loader quic quictls shell tls	vstd assume_spe
 std::vec::Vec::new	byteq h3 loader os quic quictls shell tls	vstd assume_specification: the empty vector
 std::vec::Vec::pop	byteq quic	vstd assume_specification: the sequence operation of that name
 std::vec::Vec::push	byteq crypto loader quic shell tls wire	vstd assume_specification: the sequence operation of that name
+std::vec::Vec::remove	quic	TODO
 std::vec::Vec::truncate	byteq h3 quic	vstd assume_specification: the prefix of that length
 std::vec::Vec::with_capacity	byteq crypto loader quic shell	vstd assume_specification: the empty vector
 std::vec::from_elem	byteq crypto h3 loader quic shell tls	vstd assume_specification: n copies of a value; for bytes, one zeroed allocation
+vstd::array::array_as_slice	shell	vstd: the same elements, no copy
 vstd::pervasive::unreached	byteq quic	vstd external_body with `requires false`: never called
 vstd::prelude::Ghost::assume_new_fallback	byteq crypto h3 loader quic quictls shell tls wire	vstd: erased; a no-op returning a zero-sized value
 vstd::prelude::Tracked::assume_new_fallback	byteq h3 quic quictls shell tls wire	vstd: erased; a no-op returning a zero-sized value

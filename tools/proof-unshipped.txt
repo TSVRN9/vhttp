@@ -195,7 +195,10 @@ quic::lemma_sat_open_hs
 quic::lemma_sat_open_inv
 quic::lemma_sat_open_inv1
 quic::lemma_sat_open_inv_a
-quic::lemma_sat_open_inv_b
+quic::lemma_sat_open_inv_c
+quic::lemma_sat_open_inv_zb
+quic::lemma_sat_open_inv_ze
+quic::lemma_sat_open_inv_zw
 quic::lemma_sat_open_limits
 quic::lemma_sat_open_timers
 quic::lemma_sat_open_tx

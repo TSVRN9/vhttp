@@ -1213,7 +1213,7 @@ impl Paths {
         }
         self.retired = Ghost(self.retired@.insert(v, a.paths@[n]@));
         tick(Tracked(b), MAX_PATHS as u64 + 3);
-        let _ = self.paths.remove(i);
+        let _ = byteq::vecs::remove(&mut self.paths, i);
         proof {
             assert(self.paths@ == a.paths@.remove(n));
             assert(self.ids() =~= a.ids().remove(n));

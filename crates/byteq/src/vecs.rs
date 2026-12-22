@@ -1,7 +1,7 @@
 //! Our own bodies for std helpers that vstd gives an assumed spec only; what is still assumed is listed in
 //! tools/std-items.txt. Each fn ensures what vstd's
-//! `assume_specification` of the std fn it stands for says, or more. None returns a cost, as std's don't: each asserts its
-//! exact number of iterations (`work`; tools/cost_charge.py's PRIMS).
+//! `assume_specification` of the std fn it stands for says, or more. None returns a cost, as std's don't: each with a loop
+//! asserts its exact number of iterations (`work`; tools/cost_charge.py's PRIMS).
 use vstd::prelude::*;
 
 verus! {
@@ -22,40 +22,25 @@ pub fn sat_add(a: u64, b: u64) -> (r: u64)
     }
 }
 
-/// Appends the octets `s`.
+/// Appends the octets `s`, which may be secret. The one call to std's `extend_from_slice`: a loop of pushes took 17 times
+/// as long on a packet's worth.
+#[ct::secret(out, s)]
 pub fn extend(out: &mut Vec<u8>, s: &[u8])
     ensures
         final(out)@ == old(out)@ + s@,
 {
-    let ghost mut work: nat = 0;
-    let n = s.len();
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            work == i,
-            i <= n == s@.len(),
-            out@ =~= old(out)@ + s@.take(i as int),
-        decreases n - i,
-    {
-        proof {
-            work = work + 1;
-        }
-        out.push(s[i]);
-        i += 1;
-    }
-    assert(work == n);
-    assert(s@.take(n as int) =~= s@);
+    out.extend_from_slice(s);
+    assert(out@ =~= old(out)@ + s@);
 }
 
-/// A copy of the octets `s`, in an allocation of their length.
+/// A copy of the octets `s`. They may be secret, as in `extend`. The one call to vstd's `slice_to_vec` (std's `to_vec`):
+/// ctmir's step bounds hold of bodies that pass no `&mut`, so one built on `extend` would lose its callers theirs.
+#[ct::secret(s)]
 pub fn to_vec(s: &[u8]) -> (r: Vec<u8>)
     ensures
         r@ == s@,
 {
-    let mut r: Vec<u8> = Vec::with_capacity(s.len());
-    extend(&mut r, s);
-    assert(r@ =~= s@);
-    r
+    vstd::slice::slice_to_vec(s)
 }
 
 /// `s` as an array.

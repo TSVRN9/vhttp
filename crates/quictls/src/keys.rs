@@ -53,6 +53,17 @@ pub open spec fn rfc_initial_keys(dcid: Seq<u8>) -> SpecKeyPair {
     }
 }
 
+/// One block's budget: `label_1`, the copy out and the wipe fit it. Stated apart, for its division and product.
+proof fn lemma_one_block(ll: nat, len: nat)
+    requires
+        1 <= len <= 32,
+    ensures
+        c_label_1() + 32 <= c_expand_label(ll, 0, len),
+{
+    assert((len + 31) / 32 == 1);
+    assert(1nat * (3 * (10 + ll) + 1000) == 3 * (10 + ll) + 1000) by (nonlinear_arith);
+}
+
 #[ct::secret(secret)] #[ct::public(label)]
 fn expand_16(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
     requires
@@ -78,6 +89,7 @@ fn expand_16(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
     assert(r@ =~= v@.take(16));
     wipe32(&mut v);
     assert(v@ == zeroed(32));
+    proof { lemma_one_block(label@.len(), 16); }
     (r, Ghost(we + 16 + 32))
 }
 
@@ -106,6 +118,7 @@ fn expand_12(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 12], Ghost<nat>))
     assert(r@ =~= v@.take(12));
     wipe32(&mut v);
     assert(v@ == zeroed(32));
+    proof { lemma_one_block(label@.len(), 12); }
     (r, Ghost(we + 12 + 32))
 }
 

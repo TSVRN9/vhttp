@@ -230,8 +230,10 @@ impl Trie {
     {
         let ghost root = seq![Seq::<bool>::empty()];
         let ghost none = Seq::<Seq<u8>>::empty();
+        let mut nodes = Vec::with_capacity(1);
+        nodes.push(Node { k0: 0, k1: 0, end: false });
         let r = Trie {
-            nodes: vec![Node { k0: 0, k1: 0, end: false }],
+            nodes,
             empty: true,
             list: Ghost(none),
             paths: Ghost(root),

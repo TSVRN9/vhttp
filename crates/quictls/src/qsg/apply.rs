@@ -323,6 +323,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             !(l is OneRtt) ==> final(self).view().keys[2] == old(self).view().keys[2],
             old(b).n() - final(b).n() <= k_h3s() + 2 * x_packet_keys() + x_kp_keys(),
     {
+        // HKDF opened twice over `key_pair_b`: nothing here reads it
+        hide(crate::keys::rfc_packet_keys);
         let ghost v0 = self.view();
         proof {
             self.s.lemma_wf();

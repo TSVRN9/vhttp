@@ -2,7 +2,6 @@
 //! delivered to its connection on its path (a new one recorded, or dropped when every path holds another address,
 //! aud-s6), a client Initial by its admission (`initial_ok`: a new connection, a Retry sent, or nothing), a Version
 //! Negotiation answer sent, a reset candidate handed to its connection, or nothing.
-use vstd::array::array_as_slice;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
@@ -593,7 +592,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             }
             return r;
         }
-        let scid = slice_subrange(array_as_slice(rnd), 0, 8);
+        let scid = slice_subrange(rnd.as_slice(), 0, 8);
         let ghost rs = rand_of(rnd@);
         proof {
             assert(scid@ =~= retry_scid(rs));

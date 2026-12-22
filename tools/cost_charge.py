@@ -97,7 +97,7 @@ LITERAL_OK = {
 # std's: sc-budget-unticked). Their whiles are checked like any other, and after the last one the body asserts its exact total,
 # `assert(work == E)`, for the E named here. An entry with no such fn, or one that does not loop, fails.
 PRIMS = {('crates/byteq/src/vecs.rs', f): e for f, e in (
-    ('extend', 'n'), ('arr', 'N'), ('insert', 'n - i'), ('remove', 'old(v)@.len() - 1 - i'), ('append', '2 * n'), ('same8', '8'))}
+    ('arr', 'N'), ('insert', 'n - i'), ('remove', 'old(v)@.len() - 1 - i'), ('append', '2 * n'), ('same8', '8'))}
 # Calls that share a cost fn's name but are not it (file, fn, callee) -> the fn they are: (file, path) of a workspace exec
 # fn, which must exist and return no Ghost<nat> (fail-closed: if it ever returns a cost, its calls are cost calls and the
 # exemption fails), or ('std', path) for a std method. Matched by name only until 9b4 resolves callees by path/type

@@ -12,8 +12,10 @@ Linked besides our crates: `vstd` and `verus_builtin` (exec wrappers `slice_subr
 the erased ghost constructors). Gone: `vest_lib` (tr-28) and the `libc` crate (std still links libc.so.6).
 
 ## Decisions
-- `byteq::vecs` holds our bodies for std helpers whose vstd spec is only assumed; its ensures are vstd's or stronger. They copy
-  what a call was given, a byte at a time, so they cost no more than reading it again.
+- `byteq::vecs` holds our bodies for std helpers whose vstd spec is only assumed; its ensures are vstd's or stronger.
+- `Vec::extend_from_slice` has one caller, `byteq::vecs::extend`. A push loop in its place was tried: 985 ns against 58 ns for
+  1200 octets. Likewise `slice_to_vec` and `byteq::vecs::to_vec`: ctmir's step bounds hold of bodies that pass no `&mut`, so
+  any other body lost the bounds of five frame parsers.
 - `vec![x; n]` (`from_elem`) stays. A push loop in its place was tried: it filled a 32 KiB stream buffer in 48 us against 1 us
   (`alloc_zeroed` leaves fresh pages untouched), and `CapVec`'s one exact allocation then rests on `with_capacity`'s promise.
 - Also kept: `Vec::{new, with_capacity, push, pop, len, as_slice, truncate}` (`truncate` is O(1) in `CapVec::into_vec`; a pop loop
@@ -23,8 +25,8 @@ the erased ghost constructors). Gone: `vest_lib` (tr-28) and the `libc` crate (s
 
 ## Order
 1. h3, wire, quic off vest_lib: done.
-2. The cold helpers: append, insert, remove, extend_from_slice, copy_from_slice, saturating_add, `Vec::into_iter`, array
+2. The cold helpers: append, insert, remove, copy_from_slice, saturating_add, `Vec::into_iter`, array
    and `Option` `==`, `Vec::clone`; the `libc` crate.
-3. `slice_to_vec`, and the single-use `Option`, `Result` and `Deref` items.
+3. The single-use `Option`, `Result` and `Deref` items.
 4. The list and its gate.
 5. ctmir's std model rows no shipped body uses (carryover cth-std-rows; the area "the verified MIR analyser" owns those files).

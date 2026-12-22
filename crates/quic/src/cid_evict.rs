@@ -296,7 +296,7 @@ impl EvictedCids {
     {
         if let Some(i) = index_of_u64(&self.unacked, s) {
             let ghost u0 = self.unacked@;
-            self.unacked.remove(i);
+            let _ = byteq::vecs::remove(&mut self.unacked, i);
             if again {
                 self.pending.push(s);
             }

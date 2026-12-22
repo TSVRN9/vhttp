@@ -370,16 +370,23 @@ fn pseudo_packet(dcid: &[u8], scid: &[u8], odcid: &[u8], addr: &[u8], e: u64, m:
     let mut w: Vec<u8> = Vec::with_capacity(162);
     put_lv(odcid, &mut w);
     let first: [u8; 5] = [0xf0, 0, 0, 0, 1];
-    assert(first@ =~= seq![0xf0u8, 0x00, 0x00, 0x00, 0x01]);
+    let ghost f = seq![0xf0u8, 0x00, 0x00, 0x00, 0x01];
+    assert(first@ =~= f);
     put_slice(first.as_slice(), &mut w);
     put_lv(dcid, &mut w);
     put_lv(scid, &mut w);
+    let ghost head = f + lv(dcid@) + lv(scid@);
+    assert(w@ =~= lv(odcid@) + head);
+    let ghost w1 = w@;
     put_be64(e, &mut w);
     put_lv(odcid, &mut w);
     put_lv(addr, &mut w);
+    let ghost mi = retry_mac_input(e, addr@, odcid@);
+    assert(w@ =~= w1 + mi);
     put_slice(m.as_slice(), &mut w);
     assert(be64(e).len() == 8);
-    assert(w@ =~= lv(odcid@) + retry_head(dcid@, scid@, retry_mac_input(e, addr@, odcid@) + m@));
+    assert(w@ =~= w1 + (mi + m@));
+    assert(w@ =~= lv(odcid@) + (head + (mi + m@)));
     w
 }
 

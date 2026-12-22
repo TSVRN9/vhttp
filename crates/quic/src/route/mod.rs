@@ -1084,7 +1084,7 @@ impl CidTable {
                         if self.cids[i].1 != c {
                             return false;
                         }
-                        let _ = self.cids.remove(i);
+                        let _ = byteq::vecs::remove(&mut self.cids, i);
                         proof {
                             assert(self@.cids =~= s.cids.remove(i as int));
                             lemma_remove_first(s.cids, k@, i as int);
@@ -1118,7 +1118,7 @@ impl CidTable {
                         if self.tokens[i].1 != c {
                             return false;
                         }
-                        let _ = self.tokens.remove(i);
+                        let _ = byteq::vecs::remove(&mut self.tokens, i);
                         proof {
                             assert(self@.tokens =~= s.tokens.remove(i as int));
                             lemma_remove_first(s.tokens, t@, i as int);

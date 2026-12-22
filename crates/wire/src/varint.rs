@@ -634,33 +634,6 @@ pub proof fn lemma_serialize_parse<const MINIMAL: bool>(v: u64, rest: Seq<u8>)
     }
 }
 
-/// Parse-serialize round trip: the bytes the minimal parser consumed are the encoding of the value it
-/// returned, so each value has one accepted encoding (the parser is not malleable).
-pub proof fn lemma_parse_serialize(b: Seq<u8>)
-    ensures
-        QuicVarInt::<true>.spec_parse(b) matches Some((n, v)) ==> v <= VARINT_MAX && n
-            == QuicVarInt::<true>.byte_len(v) && b.subrange(0, n) == QuicVarInt::<true>.spec_serialize(v),
-{
-    reveal(QuicVarInt::spec_serialize);
-    if let Some((n, v)) = QuicVarInt::<true>.spec_parse(b) {
-        let b0 = b[0];
-        lemma_prefix_len(b0);
-        let r = b.subrange(1, n);
-        assert(b.subrange(0, n) =~= seq![b0] + r);
-        if b0 >> 6 == 0 {
-            assert(r =~= seq![]);
-            lemma_len1(b0);
-        } else if b0 >> 6 == 1 {
-            lemma_len2(b0, r);
-        } else if b0 >> 6 == 2 {
-            lemma_len4(b0, r);
-        } else {
-            lemma_len8(b0, r);
-        }
-        assert(b.subrange(0, n) =~= QuicVarInt::<true>.spec_serialize(v));
-    }
-}
-
 /// The serializer emits the minimal RFC encoding of `v`.
 pub proof fn theorem_serialize_matches_rfc(v: u64)
     requires
@@ -820,7 +793,27 @@ impl<const MINIMAL: bool> QuicVarInt<MINIMAL> {
     {
         proof {
             lemma_parse_bound::<MINIMAL>(b@);
-            lemma_parse_serialize(b@);
+            // A minimal parse is undone by the serializer: each value has one accepted encoding.
+            if MINIMAL {
+                if let Some((n, v)) = self.spec_parse(b@) {
+                    reveal(QuicVarInt::spec_serialize);
+                    let b0 = b@[0];
+                    lemma_prefix_len(b0);
+                    let r = b@.subrange(1, n);
+                    assert(b@.subrange(0, n) =~= seq![b0] + r);
+                    if b0 >> 6 == 0 {
+                        assert(r =~= seq![]);
+                        lemma_len1(b0);
+                    } else if b0 >> 6 == 1 {
+                        lemma_len2(b0, r);
+                    } else if b0 >> 6 == 2 {
+                        lemma_len4(b0, r);
+                    } else {
+                        lemma_len8(b0, r);
+                    }
+                    assert(b@.subrange(0, n) =~= QuicVarInt::<true>.spec_serialize(v));
+                }
+            }
         }
         match parse_varint_w(b).0 {
             None => Err(ParseError { kind: ParseErrorKind::UnexpectedEof }),

@@ -1122,8 +1122,8 @@ cfresh
 printf 'use vstd::prelude::*;\nuse crate::budget::Budget;\n\nverus! {\n\nfn spin_demo(n: u64, Tracked(b): Tracked<&mut Budget>) {\n    let mut i: u64 = 0;\n    while i < n\n        invariant\n            i <= n,\n        decreases n - i,\n    {\n        i = i + 1;\n    }\n}\n\n} // verus!\n' > "$ccb/spin_demo.rs"
 expect_pass "cost-charge: a byteq fn taking the Budget is skipped (Verus checks its cost equality)" cc
 cfresh
-sed -i 's/^    assert(work == n);$/    assert(work == work);/' "$ccb/vecs.rs"
-expect_fail "cost-charge: a std stand-in that does not assert its total" "extend returns no cost and does not end by asserting its total" cc
+sed -i 's/^    assert(work == N);$/    assert(work == work);/' "$ccb/vecs.rs"
+expect_fail "cost-charge: a std stand-in that does not assert its total" "arr returns no cost and does not end by asserting its total" cc
 cfresh
 # std-items gate (tools/std_items.py, run by ct-check.sh) on a canned dump: os::main calls std::x, turns std::p into a pointer
 # and calls an `extern` fn of its own.
