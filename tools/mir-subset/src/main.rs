@@ -288,5 +288,25 @@ fn main() {
         println!("mir-subset: the executable's {} symbols: {own} have a body in the set, {panic} one that only a panic reaches, {} none: {}", own + panic + none.len(), none.len(), none.join(" "));
         println!("mir-subset: {} functions of the set have no symbol: LLVM inlined them", f.fns.len() - seen.len());
     }
+    // what the program's own functions call in the standard library: Verus has a contract of each, and no proof of it
+    let std = |j: usize| matches!(&text(&m.insts[j].krate)[..], "core" | "alloc" | "std");
+    let mut calls = BTreeMap::<String, (usize, BTreeSet<String>)>::new();
+    for &j in f.fns.iter().filter(|&&j| !std(j)) {
+        let b = m.insts[j].body.as_ref().unwrap_or_else(|| die("a function of the set without a body"));
+        for k in (0..b.blocks.len()).filter(|&k| w.rs[j][k]) {
+            let TerminatorKind::Call { func, target, .. } = &b.blocks[k].terminator.kind else { continue };
+            let Some(r) = x_oper(&cx, b, func).ok().and_then(|t| ix_calls(&m, &tb, t)) else { continue };
+            let Some(i) = m.calls[r].resolved.and_then(|i| t_inst_idx(&m, &tb, i)) else { continue };
+            if !std(i) || x_panics(&m.insts[i]) && target.is_none() { continue }
+            let e = calls.entry(text(&m.calls[r].def_name)).or_default();
+            e.0 += 1;
+            e.1.insert(text(&m.insts[i].name));
+        }
+    }
+    println!("mir-subset: the program's own code calls {} functions of the standard library by name", calls.len());
+    let mut lib = String::new();
+    for (d, (n, is)) in &calls { writeln!(lib, "{n} {d}\n    {}", is.iter().cloned().collect::<Vec<_>>().join("\n    ")).unwrap(); }
+    let p = format!("{out}.std");
+    std::fs::write(&p, lib).unwrap_or_else(|e| die(&format!("{p}: {e}")));
     std::fs::write(out, list).unwrap_or_else(|e| die(&format!("{out}: {e}")));
 }

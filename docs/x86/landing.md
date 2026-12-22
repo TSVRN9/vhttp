@@ -9,15 +9,20 @@ What merging the x86 work into the server's branch changes, what it proves by th
 `rt_start` and the allocator's records, `m.insts[i]` the body of `rt_start`, `stk` its stack. It ensures `runs_as_mir(img, m, t, i, stk)`:
 
 > However the kernel starts the file (`started`) and whatever it answers to its system calls, `rt_start`'s MIR body, given the same answers, makes the
-> same exchanges with it: each prefix of the one is a prefix of the other, as long as the MIR run has a meaning.
+> same exchanges with it: each prefix of the one is a prefix of the other, up to a panic, and as long as the MIR run has a meaning.
 
-An exchange is a system call's number, its arguments, the bytes sent, the result and the bytes received (`eff::io_of`). So a statement proved of
-the source about what the server sends is a statement about the file.
+An exchange is a system call's number, its scalar arguments, the bytes sent, the result and the bytes received (`eff::io_of`); `mmap` is none.
+`theorem_exact` removes the last condition: if no run of the MIR body comes to undefined behaviour (`defined(m, i)`, which speaks of the MIR alone), the
+claim is `runs_exactly`. Then a statement proved of the source about what the server sends is a statement about the file.
 
 | Hypothesis | Meaning | Who shows it of the shipped file |
 |---|---|---|
 | `boot_ok(img, t)` | `_start` reaches `rt_start` in a loaded image, with the records zero | `whole::check_start`, proved, run by `tests/image.rs`: **holds** |
 | `main_refines(img, m, t, i, stk)` | the row of `rt_start`: from every entry `_start` can make, the exchanges of its MIR body | open, and the only one: no function that makes system calls has a row yet, and the server loops for ever (`cl-x86-live`) |
+| `defined(m, i)`, for `runs_exactly` only | the MIR of `rt_start` never comes to undefined behaviour | open: Verus shows it for the verified crates' source, not for the MIR of `core`, `alloc` and the glue |
+
+`check_start` also proves that the kernel can start the file so (`started` is satisfiable, for up to 16 MiB of stack), so the claim is about something.
+That `m` is the dump of the build and `m.insts[i]` its `os_static::rt_start` is for the gate to check that will run the rows (§2).
 
 The rest of the claim is in the definitions, to be read as part of it:
 
@@ -25,10 +30,13 @@ The rest of the claim is in the definitions, to be read as part of it:
   `stk` writable bytes below it, apart from the image. `sys::sys_post` is the premise on its answers.
 - `stk` is to be the bound of `stk` (`runtime.md` §7): 244,264 bytes for today's file. Linux gives 8 MiB unless `RLIMIT_STACK` says less.
 - **Where objects lie** is chosen after the machine's run (`same_io`: for every `me` that answers as the kernel did there is a `Places`), so a proof may
-  take the addresses the machine used. A choice that breaks the semantics' contract (`Er::Env`) does not count, and neither does `Er::Unsup`.
-- **After undefined behaviour the claim is empty.** Up to a panic the exchanges agree; what the panic handler then writes is not in the claim. Verus excludes both in
-  the verified crates. For the glue of `runtime.md` §6 and the bodies of `core` and `alloc`
-  nothing does but the semantics' own checks when it runs, so a statement about the server has to show that its MIR run does not end so.
+  take the addresses the machine used (constants the linker merged share one, and there the proof must take others). A `Places` also holds which
+  allocations fail, the answers to `mmap`, the addresses of functions and the number `compare_bytes` returns. A choice that breaks the semantics' contract
+  (`Er::Env`) does not count, nor one that puts a function at 0 or above 2^64 (`honest`), and neither does `Er::Unsup`.
+- **After a panic** the machine may only write to stderr and exit with 101 (`dying`), as the panic handler does. So a panic excuses no binary that goes on to
+  serve, and neither does an allocation the choice of `Places` lets fail. What is written to stderr then is not in the claim. A panic can happen: a failed
+  allocation is one (`source.md` §1).
+- **After undefined behaviour the claim is empty**, which is why `defined` is a hypothesis of its own.
 - **`step::run` is the CPU** (P-CPU), one thread, no signal handler.
 
 **What the theorem does not need**, and so is no part of this landing: rows for functions that only a panic reaches, the std build, position-independent
@@ -47,9 +55,9 @@ so that every source theorem carries over without being stated again.
 | No lanes in our crates | done (design §8.3) |
 | The stack bound | done, under `fair` (`runtime.md` §7): the rows discharge it |
 | Every instruction form of our crates is one the checker takes | done but for CALL, UD2 and indirect jumps (design §8.3) |
-| `sem_eff` gives `mmap` a row, without an exchange | open (asked of phase-x86-mir): the allocator's set-up is inside `rt_start`, and until then its first `mmap` is undefined behaviour of the MIR and the claim is empty after it |
-| Entry and exit of the functions below `rt_start` that allocate or make system calls, on `sem_eff::Mem` | open: `abi.rs` speaks of `Val`s, which hold no raw pointer |
-| Rows for all functions `main` reaches | open. The survey's count of accepted functions (`tasks.md`) is the measure, and it is small: most stop at a signature or for want of a MIR body |
+| `sem_eff` gives `mmap` a row, without an exchange | done: `sem_eff_sys::map_leaf`; the answers are a choice of `Places`, checked against `sys::mmap_ok` |
+| Entry and exit of the functions below `rt_start` that allocate or make system calls, on `sem_eff::Mem` | stated (`eff_abi`, design §7.4); the row of `rt_start` gives `main_refines` (`eff_whole`). `tv` does not check such rows yet |
+| Rows for all functions `main` reaches | open. The census (design §8) is the measure: 13 of 851 are accepted. 651 stop at a signature, for which entry and exit of heap owners and `&mut` structs are the line above |
 | The producer of cuts and certificates, and the gate that runs `check_table` on the file | open (`cl-x86-land`) |
 | `main`'s own row | open (`cl-x86-live`) |
 

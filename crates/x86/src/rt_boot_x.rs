@@ -275,7 +275,24 @@ pub open spec fn page_w(img: Image, a: u64) -> bool { exists|k: int| 0 <= k < im
 
 pub open spec fn wit_rsp() -> u64 { 0x8000_0000_0000 }
 
-pub open spec fn in_slot(a: u64) -> bool { wit_rsp() - 8 <= a < wit_rsp() }
+/// 16 MiB of stack.
+pub open spec fn STK_WIT() -> int { 0x100_0000 }
+
+pub open spec fn in_slot(a: u64) -> bool { wit_rsp() - STK_WIT() <= a < wit_rsp() }
+
+/// `a` is stack: mapped, writable and off the image.
+pub open spec fn stack_at(img: Image, s: MState, a: u64) -> bool {
+    s.mem.dom().contains(a) && s.wr.contains(a) && forall|k: int| 0 <= k < img.segs@.len() ==> !on_pages(#[trigger] img.segs@[k], 0, a as int)
+}
+
+/// The kernel can start the executable at `start` in the state `s`, with 16 MiB of stack, all above the image.
+pub open spec fn start_at(img: Image, start: u64, s: MState) -> bool {
+    &&& handed(img, 0, s) && s.rip == start && s.gpr[4] == wit_rsp()
+    &&& forall|a: u64| in_slot(a) ==> #[trigger] stack_at(img, s, a)
+    &&& forall|k: int| 0 <= k < img.segs@.len() ==> (#[trigger] img.segs@[k]).vaddr + img.segs@[k].memsz <= wit_rsp() - STK_WIT()
+}
+
+pub open spec fn start_sat(img: Image, start: u64) -> bool { exists|s: MState| #[trigger] start_at(img, start, s) }
 
 /// The image at 0 as in the file, every address mapped, the stack at 2^47.
 pub open spec fn state1(img: Image, start: u64) -> MState {
@@ -291,7 +308,7 @@ pub open spec fn state1(img: Image, start: u64) -> MState {
 #[verifier::spinoff_prover]
 proof fn lemma_handed_sat(img: Image, start: u64)
     requires img_ok(img), low(img), pages_ok(img),
-    ensures handed(img, 0, state1(img, start)), state1(img, start).rip == start,
+    ensures start_at(img, start, state1(img, start)),
 {
     hide(file_byte);
     hide(floor);
@@ -323,6 +340,7 @@ proof fn lemma_handed_sat(img: Image, start: u64)
             if k < h { assert(page_apart(img.segs@[k], img.segs@[h])); }
         }
     }
+    assert forall|a: u64| in_slot(a) implies #[trigger] stack_at(img, s, a) by {}
     assert forall|a: u64| s.gpr[4] - 8 <= a < s.gpr[4] implies s.mem.dom().contains(a) && #[trigger] s.wr.contains(a)
         && forall|k: int| 0 <= k < img.segs@.len() ==> !on_pages(#[trigger] img.segs@[k], 0, a as int) by {
         assert(in_slot(a));
@@ -334,7 +352,7 @@ proof fn lemma_handed_sat(img: Image, start: u64)
 
 proof fn lemma_boot_ok(img: Image, t: Boot)
     requires img_ok(img), low(img), pages_ok(img), boot_img(img, t),
-    ensures boot_ok(img, t),
+    ensures boot_ok(img, t), start_sat(img, t.start),
 {
     hide(state1);
     hide(img_ok);
@@ -349,13 +367,15 @@ proof fn lemma_boot_ok(img: Image, t: Boot)
     }
     lemma_handed_sat(img, t.start);
     let s1 = state1(img, t.start);
+    assert(start_at(img, t.start, s1));
     assert(handed(img, 0, s1) && s1.rip == 0 + t.start);
 }
 
 /// `img`'s start-up code does what `boot_ok` says.
 pub fn check_boot(img: &Image, t: &Boot) -> (r: bool)
-    ensures r ==> boot_ok(*img, *t),
+    ensures r ==> boot_ok(*img, *t) && start_sat(*img, t.start),
 {
+    hide(start_sat);
     hide(img_ok);
     hide(low);
     hide(holds);

@@ -1,4 +1,4 @@
-//! Values that depend on a term (`SV::Sel`: an enum argument, by its tag) in the MIR explorer (docs/x86/design.md §8.3): before a block
+//! Values that depend on a term (`SV::Sel`: an enum argument, by its tag) in the MIR explorer (docs/x86/design.md §8.5): before a block
 //! runs, the facts of the path settle the choices they decide, and a block that reads the discriminant of an unsettled one is run
 //! once for each side, under the fact of that side. `mt` is `tv_mt::mt_at` behind these two steps.
 use crate::tv_mir_val::{e_read, sv_clone};

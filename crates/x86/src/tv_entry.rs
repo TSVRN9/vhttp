@@ -542,7 +542,24 @@ proof fn lemma_int_rep(w: World, b: Body, lay: Layout, v: Val, slot: Val, j: nat
     lemma_reg_le(g, n, n as nat, 0);
 }
 
-/// What an entry of a signature `sig_is` accepts says of an integer argument.
+/// What an entry of a signature `sig_is` accepts says of argument `j`: its `arg_rep`, and where it is.
+#[verifier::spinoff_prover]
+proof fn lemma_entry_rep(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, ps: Seq<Par>, rk: RK, j: int, wj: u8)
+    requires sig_is(w.m, i, ps, rk), entry_rel(w, i, sym, lay, args, sl, s), 0 <= j < ps.len(), ps[j] == Par::Int(wj),
+    ensures
+        par_is(w.m, inst_body(w.m, i)->Some_0, j, ps[j]),
+        arg_places(w.m, inst_body(w.m, i)->Some_0, j as nat) == seq![ArgAt::Reg(arg_reg(regs(hid(rk), ps, j as nat)))],
+        arg_rep(w, inst_body(w.m, i)->Some_0, lay, args[j], sl[j], j as nat, s),
+{
+    hide(arg_rep);
+    hide(arg_places);
+    hide(regs);
+    let b = inst_body(w.m, i)->Some_0;
+    assert(par_is(w.m, b, j, ps[j]));
+    lemma_at(w.m, b, ps, rk, j as nat);
+}
+
+/// What it says of an integer argument.
 #[verifier::spinoff_prover]
 proof fn lemma_entry_int(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, ps: Seq<Par>, rk: RK, j: int, wj: u8)
     requires sig_is(w.m, i, ps, rk), entry_rel(w, i, sym, lay, args, sl, s), wt_args(w.m, i, args, sl), 0 <= j < ps.len(), ps[j] == Par::Int(wj),
@@ -554,8 +571,7 @@ proof fn lemma_entry_int(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>
 {
     let b = inst_body(w.m, i)->Some_0;
     let r = regs(hid(rk), ps, j as nat);
-    assert(par_is(w.m, b, j, ps[j]));
-    lemma_at(w.m, b, ps, rk, j as nat);
+    lemma_entry_rep(w, i, sym, lay, args, sl, s, ps, rk, j, wj);
     lemma_int_rep(w, b, lay, args[j], sl[j], j as nat, s, wj, r);
     assert(sl[j] is Unit) by { lemma_par(w.m, b, j, wj); }
     if wj == 1 { lemma_ext8(s.gpr[arg_reg(r)]); }

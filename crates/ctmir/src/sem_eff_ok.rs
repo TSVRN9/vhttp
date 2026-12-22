@@ -303,7 +303,7 @@ pub open spec fn cast_st(m: MirCrate, w: Wit, ck: CastKind, x: Ty, to: Ty) -> bo
         CastKind::PtrToPtr => pointee(m, x) is Some && pointee(m, to) is Some && psz(m, to) && (sz(m, x) == sz(m, to) || sz(m, x) == Some(16nat)),
         CastKind::FnPtrToPtr => sz(m, x) == Some(8nat) && sz(m, to) == Some(8nat),
         CastKind::PointerExposeAddress => sz(m, x) == Some(8nat) && (pointee(m, x) is Some || rigid(m, x) matches Some(RigidTy::FnPtr(_))) && (prim(m, to) matches Some(it) && isp(m, to, it)),
-        CastKind::PointerWithExposedProvenance => prim(m, x) == Some(CTy::Usize) && sz(m, to) == Some(8nat),
+        CastKind::PointerWithExposedProvenance => false,
         CastKind::Transmute => sz(m, x) is Some && sz(m, x) == sz(m, to) && rank(w, to) > 0,
         CastKind::Subtype => sz(m, x) is Some && sz(m, x) == sz(m, to),
         CastKind::PointerCoercion(pc) => match pc {

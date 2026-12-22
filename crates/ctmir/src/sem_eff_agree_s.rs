@@ -80,6 +80,18 @@ pub open spec fn keeps(m: MirCrate, mem: Mem, mem2: Mem, q: Rg, q2: Rg, w1: Ws, 
         && forall|i: int| q.off <= i < q.off + size0(m, q) ==> (#[trigger] w2(q2.id)[i] ==> w1(q.id)[i] && (c[i] is Un || c[i] == a[i]))
 }
 
+/// The same of one region.
+proof fn lemma_later1(m: MirCrate, mem: Mem, mem2: Mem, am: AMap, am2: AMap, v: Val, q: Rg, q2: Rg, w1: Ws, w2: Ws)
+    requires cellw(m, mem, am, v, q, w1), like(q, q2), grows(mem, mem2), am_grows(mem2, am, am2), am_ok(mem, am), sized_mem(mem), keeps(m, mem, mem2, q, q2, w1, w2),
+        w1(q.id).len() == mem.objs[q.id as int].bytes.len(), w2(q2.id).len() == mem2.objs[q2.id as int].bytes.len(),
+    ensures cellw(m, mem2, am2, v, q2, w2),
+{
+    let n = size0(m, q);
+    let (a, c) = (mem.objs[q.id as int].bytes, mem2.objs[q2.id as int].bytes);
+    assert(cov(part(a, q.off, n), wpart(w1(q.id), q.off, n), part(c, q.off, n), wpart(w2(q2.id), q.off, n)));
+    lemma_rep_mono(m, mem, am, mem2, am2, v, q.ty, part(a, q.off, n), wpart(w1(q.id), q.off, n), part(c, q.off, n), wpart(w2(q2.id), q.off, n));
+}
+
 /// **What is still known after some steps.**
 pub proof fn lemma_later(m: MirCrate, e: EEnv, mem: Mem, mem2: Mem, b: Body, f: EFr, f2: EFr, am: AMap, am2: AMap, fr: Frame, lo: nat, w1: Ws, w2: Ws)
     requires
@@ -91,11 +103,8 @@ pub proof fn lemma_later(m: MirCrate, e: EEnv, mem: Mem, mem2: Mem, b: Body, f: 
         let (q, q2) = (root_at(am, r)->Some_0, root_at(am2, r)->Some_0);
         assert(cellw(m, mem, am, root_val(fr, r)->Some_0, q, w1));
         assert(like(q, q2));
-        let n = size0(m, q);
-        let (a, c) = (mem.objs[q.id as int].bytes, mem2.objs[q2.id as int].bytes);
-        assert(w1(q.id).len() == a.len() && w2(q2.id).len() == c.len());
-        assert(cov(part(a, q.off, n), wpart(w1(q.id), q.off, n), part(c, q.off, n), wpart(w2(q2.id), q.off, n)));
-        lemma_rep_mono(m, mem, am, mem2, am2, root_val(fr, r)->Some_0, q.ty, part(a, q.off, n), wpart(w1(q.id), q.off, n), part(c, q.off, n), wpart(w2(q2.id), q.off, n));
+        assert(w1(q.id).len() == mem.objs[q.id as int].bytes.len() && w2(q2.id).len() == mem2.objs[q2.id as int].bytes.len());
+        lemma_later1(m, mem, mem2, am, am2, root_val(fr, r)->Some_0, q, q2, w1, w2);
     }
 }
 
@@ -314,7 +323,7 @@ pub proof fn lemma_live(m: MirCrate, e: EEnv, mem: Mem, b: Body, f: EFr, am: AMa
     let t = b.locals@[x as int].ty;
     let am2 = AMap { locals: am.locals.update(x as int, lrg(id, t)), slots: am.slots };
     lemma_kill(m, e, mem, b, f, am, fr, lo, x);
-    let mk = Mem { objs: m0.objs, log: mem.log };
+    let mk = Mem { objs: m0.objs, log: mem.log, maps: mem.maps };
     assert(mem2.objs.len() == id + 1 && mem2.log == mem.log);
     assert forall|k: int| 0 <= k < id implies #[trigger] mem2.objs[k] == m0.objs[k] by {}
     lemma_grows_push(m0, mem2);

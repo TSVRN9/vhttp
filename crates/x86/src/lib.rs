@@ -60,7 +60,16 @@ pub mod rt_boot;
 pub mod rt_boot_x;
 pub mod rt_more;
 pub mod rt_sys;
+#[cfg(verus_keep_ghost)]
+pub mod contract;
+#[cfg(verus_keep_ghost)]
+pub mod contract_row;
+#[cfg(verus_keep_ghost)]
+pub mod contract_int;
 pub mod eff;
+pub mod eff_abi;
+pub mod eff_place;
+pub mod eff_whole;
 pub mod tv;
 pub mod tv_bits;
 pub mod tv_case;

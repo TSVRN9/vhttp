@@ -62,6 +62,11 @@ the run without it, or stops as `Ub` or `Unsup`.
 precondition is `Ub(Sys)`. An answer the row forbids is `Env`. The part of a buffer past what was delivered becomes uninitialised, since
 `sys_post` lets the kernel change it.
 
+`mmap` is no exchange: what comes back is an address and says nothing of the world outside. The environment chooses it (`EEnv::map`) from the
+lengths asked so far and their results, refusals included. An address in an earlier area is `Env` (`map_ok`, as
+`sys::mmap_ok`). The area is no object: MIR only stores its address in the allocator's records, whose blocks are the heap's objects, and an access
+through the number is `Ub(Pointer)`. The twin gives up at an `mmap`, so no test covers this row.
+
 ## 4. What the driver adds under `CT_LAYOUTS=all`
 
 - a layout row for the type of each local and each constant, for each type argument of an intrinsic, and for what these hold: fields,
@@ -102,7 +107,7 @@ or is undefined or `Env`, never `Unsup`; or the `strict` checks stop the other r
 allocator, and a script of the kernel's answers. `Gave` means a number past the twin's machine types (an address past 2^64, an object past
 2^32 bytes, a niche in a 16-byte tag), or a path given to `openat` that is not one object's bytes.
 
-`scripts/eff-check.sh` runs `tools/ct-fixtures/eff` natively and through the twin, with and without `strict`: 85 programs, none differs.
+`scripts/eff-check.sh` runs `tools/ct-fixtures/eff` natively and through the twin, with and without `strict`: 91 programs, none differs.
 This is a test, of the semantics against rustc and the CPU. It takes over two minutes and is in no gate.
 
 - `good` and `real` (the server's hashes, AEAD, HPACK and ClientHello parsers): the digests are equal;
@@ -158,3 +163,27 @@ Before the leaves `rt_sys6`, `rt_exit` and `compare_bytes`, 11 of 14410 were out
   defined. The subset leaves such a global out.
 - A type that is called and also made a fn pointer keeps the instance of its call. They differ for `#[track_caller]` functions and virtual
   methods, where the pointer's is a shim.
+
+## 9. The symbols of the executable
+
+`scripts/static-build.sh dump` builds the static executable as it ships, and its dump in the same build: `target/static/mir/mir-os_static-bin.json`
+and `image.txt`, a line `<address> <size> <symbol> <insts id or ->` for each code symbol. The driver writes the symbol of each instance as rustc
+mangles it, so no name is matched by its demangled form. `-Zmerge-functions=disabled` keeps LLVM from giving one function another's code.
+
+Of 853 symbols, 818 have a body in the closed set of §8 and 23 have a body that only a panic reaches. 12 have none:
+
+- `_start`, `memcpy`, `memmove`, `memset`, `bcmp`, `rt_alloc`, `rt_free`, `rt_exit`, `rt_sys6`: our assembly, with proved contracts.
+- `__rust_no_alloc_shim_is_unstable_v2`, `__rust_alloc_error_handler`, `__rdl_alloc_error_handler`: rustc's allocator glue.
+
+The other 13587 functions of the closed set are inlined and have no symbol. `image.txt` is a table of names, not a proof: a wrong line makes `tv` refuse a
+row or compare the wrong bodies, and `fn_refines` then speaks of the instance that the row names.
+
+## 9. A run and what is around it
+
+For a caller of a function, whose claim is about that function's run alone:
+
+- `sem_eff_same::thm_same`: **a call that returned is the same run under any environment that agrees with its own on the shapes of memory below the last
+  one** (`agree`). Memory only grows, and a request for a block that is refused leaves a dead, empty object, so no question is asked twice. The places that
+  the claims about successive calls choose therefore join into one environment (`joined`, `lemma_joined`).
+- `sem_eff_nest::thm_nested`: a call above other frames runs as `eff_run` of the function, step for step until it returns. `thm_no_return`: a function whose
+  body has no return ends no run with `Ret`.

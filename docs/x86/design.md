@@ -239,11 +239,30 @@ allocations, and the owner has rejected a premise on allocator history (CTP6-R3)
 - **The observable** is the sequence of exchanges with the kernel: call number, scalar arguments and bytes sent; result and
   bytes received (`sys::io_abs`). Calls that only manage memory are left out.
 - **The claim** (`same_io`), for any environment that answers as the kernel did: with its objects at some placement, the MIR run makes every exchange the
-  machine makes and the machine makes every one of the MIR run's. It needs no return, so it covers a server that loops for ever.
-- **Not claimed**: leakage, and anything after undefined behaviour.
+  machine makes and the machine makes every one of the MIR run's. It needs no return, so it covers a server that loops for ever. After a panic of the MIR run
+  the machine may only write to stderr and exit with 101 (`dying`).
+- **The placement is chosen for the proof**, after the machine's run. What it may not do is excuse the machine. An earlier version let it: a function at
+  address 0 made the MIR run undefined before its first exchange, and a made-up failed allocation ended it in a panic, after which everything was allowed.
+  `honest` and `dying` close the two.
+- **Not claimed**: leakage, what a panic writes, and anything after undefined behaviour unless `defined` holds (`theorem_exact`).
 
-A row for a single function with effects needs an entry and an exit relation between `sem_eff::Mem` and the machine's memory. `Val` holds no raw pointer, `Box` or
-`Vec`, so `abi`'s will not do. An earlier statement on `Val`s (`eff_refines`) was removed: its two relations were never filled, and it could not speak of `rt_start`.
+**A row for a single function with effects** is `eff_abi::eff_refines`, on `sem_eff::Mem`; `Val` holds no raw pointer, `Box` or `Vec`, so `abi`'s relations do not do.
+`eff_whole::theorem_main` derives the claim about the program from the row of `rt_start`, so there is one kind of row. No row is proved yet.
+
+- **An object has a place in the machine that is not its MIR address** (`Lie::at`), or none. One number for both fails on ordinary code: rustc passes a moved
+  value by the address of the caller's variable and builds a result where the caller wants it, while MIR has both objects alive and apart; and a constant may
+  have several copies, or be merged with another. Addresses agree modulo 4096, for code that tests alignment.
+- **The callee sees the objects its arguments lead to.** Entry relates their bytes; exit relates those that live, keeps them where they were, and
+  lets the machine write only what `may` lists. The caller keeps its knowledge of the rest.
+- **The allocator** is part of the relation: a live heap object is a live block of `heap::model`, and bytes the allocator may write (`loose`) belong to no other object.
+- **MIR's address space is divided**: a heap block's MIR address is computed from its place in the allocator (`mir_at`), from `2^62` up; every other live object
+  ends at or below `top`, and a row says how many bytes above it its locals take (`hid`). So a new object always has room (`eff_place::thm_block_room`,
+  `lemma_local_room`). A bound on the bytes in use would not give that: the free ones may be in pieces.
+- **Environments join.** The claim says "for some places of the new objects". Each question a run asks its environment is new, because the shape of memory
+  grows, so the places of successive calls join into one environment (`sem_eff_same::thm_same`, `joined`).
+- **A call in a run is the callee's run alone** (`sem_eff_nest::thm_nested`), which is what a CALL rule needs.
+- **Refused, and a finding when it happens**: a pointer to an object the machine does not have, a part of a pointer copied by itself, an argument that LLVM
+  removed from the signature.
 
 The MIR semantics must also grow to what these functions use: raw pointers, `Rc`/`Box` graphs, trait objects, drop glue and
 the bodies of `core` and `alloc`. Functions of theirs that Verus gives a spec to would then be checked against their MIR, so
@@ -317,7 +336,7 @@ As built for `fn_refines` rows. `eff` rows are refused.
 - **Table** (`tv.rs`). `row_step`: in every table that begins with the rows so far, row `k`'s claim at fuel `n` follows from all rows' at less;
   `lemma_all` closes the circle by induction on the fuel, and `lemma_refines` turns the claims into `fn_refines`. A row may use the leaks of
   the rows before it only: a call to itself or a later one costs it its leakage function, not its claim.
-- **The producer** is not written. It runs LLVM's debug locations, register liveness and search to guess the cuts; nothing it says is trusted.
+- **The producer** (`tests/cuts`, on `phase-x86-tvdiv` and not merged here yet) proposes the cuts of loops; nothing it says is trusted. For the rest it is to run LLVM's debug locations, register liveness and search.
 - **Pairs.** A 128-bit integer of MIR is `SV::Wide(lo, hi)` (`tv_wide`, `tv_mir_wide`) and an XMM register is `Some((lo, hi))` or unknown
   (`MS::x`, `tv_xmm`): two 64-bit terms each, so there is no 128-bit term and no rule for one. 16 bytes of memory are two words.
 - **LLVM's vectorisers are to be off** in the shipped build (`-Cno-vectorize-loops -Cno-vectorize-slp`), and the checker refuses every lane
@@ -331,35 +350,36 @@ As built for `fn_refines` rows. `eff` rows are refused.
 
 ### 8.1 What the checker refuses
 
-- **Every row of today's executable.** It imports from glibc, so `elf::loaded` holds of no state and no entry exists
+- **Every row of the std build.** It imports from glibc, so `elf::loaded` holds of no state and no entry exists
   (`sat_row`, `mem_img::img_ok`). Rows can be accepted once the build has no libc (D8, `cl-x86-rt`). The tests drop those relocations.
-- **Census** (`tests/tv_survey.rs`, over the 1822 function symbols of the shipped `.text`, with every local's layout in the dump): 1047 have a
-  signature `tv_entry` does not take (525 of them `&mut` to a struct and no result, mostly drop glue), 759 have no MIR body of that name
-  in a dump (std, core, dependencies), 7 are accepted, 3 loop and need the producer's cuts, 3 stop at an instruction (CALL,
-  a 16-bit rotate, `|` where MIR adds), 2 on the MIR side, 1 (`loader::load::dershape::mask64`) reads bits of a `bool` argument the ABI model leaves open.
+- **Census** (`tests/tv_survey.rs`, 2026-12-22, every local's layout in the dump). *Std build*, 1,822 symbols: 14 accepted with all they call, 908 stop
+  at the signature, 759 have no MIR body of that name in a dump (std, core, dependencies), 50 need cuts, 53 stop on the MIR side, the rest at a call, the return or an instruction. *Static executable*, 851 symbols, each with
+  its MIR instance from `image.txt`: 14 accepted with all they call, 651 stop at the signature, 85 on the MIR side, 51 need cuts, 11 are assembly or have
+  no body, the other 39 stop at a call, the return or an instruction. LLVM has inlined most small pure functions. By types, through references (`TV_OWNS=1`), 702 of the 840 with
+  a body have a `Box`, a `Vec` or another raw pointer in the signature and 84 more in a local only: those need `bytes.md`. 25 of the refused signatures have none.
+  They stop at a `&mut` (`sha256::compress`, `heap::setup::set_class`), at arguments past the sixth register (`gcm::ghash_padded`, `rsakey::congruent`) or at a
+  `&str`; `abi.rs` states the first two already, so they are work on the checker alone. Most also loop or call a function without a row.
+- **Rows of the shipped file.** `check_table` accepts 12 of the 14 as one table on the static executable, with nothing left out of the file
+  (`tests/tv_data.rs`, `table_of_the_static_executable`); 7 have a leakage function. The policy must let the translator into every crate of the
+  dump (`translate-crate`), as the witness check goes through it; `cpol`, which the semantics reads, does not hold that list.
 - **CALL**, direct and through the GOT, unless only panicking paths reach it; a table read whose index may be one of more than 1024 values.
 - **Instructions**, by table (§8.4): IDIV, DIV of one byte, with a divisor that may be 0 or a high half not known to be 0, SHLD, SHRD, ROL and ROR by CL below 8 bytes, BSF, BSR, TZCNT, LOCK, REP, SSE lanes.
-- **MIR**: `/` and `%` of a signed type and of a `u128`, `i128`, results that are not one integer, writes through references. Parameters are integers, `bool`, and shared
-  references to slices and arrays of integers.
+- **MIR**: `/` and `%` of a signed type and of a `u128`, `i128`, and the types §8.5 refuses. Arguments past the sixth register.
 - Very large bodies need stack: the checker recurses along paths (`reset_scan`, 6 KB of code, overflows 2 MB).
 
 ### 8.2 What the dump lacks
 
-`tools/ct-driver/src/dump.rs` starts its layout walk (`lay_work`) from the types of allocated constants. It needs, from every
-local of every body, and from there through fields as now:
-
-- **a layout row for each tuple, struct and enum**, the ones only behind a reference included. Of the 210 functions, 75 return such a tuple,
-  38 such a struct or enum, and 97 have only a parameter like that. The model derives the pass mode from the layout (`abi_pass`), so no other row is needed for it;
-- **rustc's own pass modes** (`FnAbi`: `PassMode` of each argument and of the result), as a cross-check. `abi_pass` derives them from the
-  psABI's rules, but the Rust ABI is unspecified and the derivation has nothing in the dump to be compared with.
+With `CT_LAYOUTS=all`, `tools/ct-driver/src/dump.rs` writes the layout of every local's type and of all it holds. Still missing:
+**rustc's own pass modes** (`FnAbi`: `PassMode` of each argument and of the result), as a cross-check. `abi_pass` derives them from the
+psABI's rules, but the Rust ABI is unspecified and the derivation has nothing in the dump to be compared with.
 
 The three trial functions of `tasks.md`:
 
 | Function | Stops at |
 |---|---|
-| `crypto::bignum::select_n` | result tuple `([u64; n], Vec)` without a layout, returned indirectly; CALL to `ct_mask`, `memset`, `memcpy`; a vectorised loop |
-| `wire::varint::parse_varint` | result enum without a layout, returned indirectly; a jump table; a CALL on the panic paths only |
-| `crypto::p256::scalar_in_range` | eight CALLs of `mont::load_be64`; `sbb` chains. `load_be64` itself needs no layout and no CALL |
+| `crypto::bignum::select_n` | a loop: the producer's cuts; CALL to `memset`, `memcpy` |
+| `wire::varint::parse_varint` | its result, at the return |
+| `crypto::p256::scalar_in_range` | after a CALL of `mont::load_be64` |
 
 ### 8.3 LLVM's vectorisers: off
 
@@ -426,6 +446,34 @@ Flags not listed become unknown, and an instruction that reads an unknown one is
 - MIR's `u128`: `+ - * & | ^`, comparisons, checked `+` and `-`, `!`, casts, shifts by a constant or a word, constants, checked `*`.
 - The carry of `x + y` is `sum < x` whichever operand it is compared with (`tv_rule_carry`), and chains of ADD and of XOR have one order
   (`r_chain`), so LLVM's choice of operand does not show.
+
+### 8.5 Data by shape
+
+For `fn_refines` rows, parameters and results that are tuples, structs and enums, references to them, copies the caller made, and the result area.
+
+- **Layouts** come from rustc, in the dump (`CT_LAYOUTS=all`: every local's type and all it holds). Nothing is trusted beyond the dump: a wrong
+  layout is a wrong statement of the row, as a wrong MIR body is. A type without a layout row is refused.
+- **A shape** (`tv_layout::Sh`) is a type with its layout read off: ints, `()`, parts at offsets, variants by tag. `x_shape` is *right*: what
+  the shape accepts, `abi_val::repr` accepts. That is what a result needs. What it does not know is `No`, which accepts nothing.
+- **An exact shape** (`tv_exact`) has the other direction too: every representation is one it describes. That is what a parameter needs, whose
+  bytes must determine its value. `x_exact` checks it against type and layout again.
+- **Parameters** (`tv_par`, `tv_entry_at`). In registers, or as a region the call only reads: what a `&T` points to, or the caller's copy of
+  a by-value argument. A function that writes to its copy is refused. An enum becomes a choice on its tag (`SV::Sel`); `tv_fork` settles it
+  by the path's facts and runs a block that reads an unsettled discriminant once for each side, within the tree's work budget.
+- **Results** (`tv_ret`). In rax and rdx, or in the area behind the hidden pointer, whose address must be in rax at the return. The bytes are
+  compared along the shape of the MIR value: the tag's, then the active variant's fields. Padding and inactive bytes are not looked at.
+- **Results of calls** (`tv_res`). `()`, an aggregate in rax and rdx as fresh terms read by the callee's shape, or what the callee stored in the area
+  the caller gave it on its own stack (`tv_area`, `tv_wrote`).
+- **Refused**: `Box`, `Vec`, raw pointers, `&mut` to anything but ints and arrays of them, references inside aggregates, unions, niches
+  whose tag values do not tell the variants apart. `ctcore::sem::Val` has no heap, so the first three can have no `fn_refines` row: they need
+  rows on `sem_eff` (`bytes.md`).
+
+Two functions of the std build are refused because their machine code does not keep the row's statement, not for want of a rule:
+
+- `crypto::ecdsa::reduce_n` is internal to its crate and LLVM changed how it takes its arguments, so nothing holds at a psABI entry.
+- `loader::load::der::tlv` returns through the hidden area without leaving its address in rax, as its callers do not read rax.
+
+`tests/tv_data.rs` checks shipped functions of each kind with every bit of their code changed; each change that passes is listed with why it means the same.
 
 ## 9. Translation validation or verified compilation
 

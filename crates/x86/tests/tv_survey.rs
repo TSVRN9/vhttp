@@ -80,6 +80,11 @@ fn all() {
     for d in ds.split(',') {
         let Some(j) = parse(&std::fs::read(d).unwrap()) else { continue };
         let Some(m) = decode(j) else { println!("{d}: no decode"); continue };
+        // a dump of the whole program: the translator behind the witness check may go into every crate (`translate-crate`; `cpol` does not hold it)
+        let mut pol = parse_manifests(&vec![std::fs::read(man).unwrap()]).ok().expect("policy");
+        for x in &m.insts { if !pol.translate_crates.contains(&x.krate) { pol.translate_crates.push(x.krate.clone()); } }
+        // TV_COLD: what else would stop the functions that call `cold_path`, which `ctmir::sem` gives no meaning. Not a policy a row may have.
+        if std::env::var("TV_COLD").is_ok() { println!("TV_COLD: cold_path taken for a no-op, so no count below is of rows"); pol.ghost_unit.push(b"core::intrinsics::cold_path".to_vec()); }
         let Some(tb) = tabs(&m) else { println!("{d}: no tabs"); continue };
         let mut work: Vec<(usize, String, &Body, u64, u64)> = vec![];
         let mut by: BTreeMap<usize, Vec<(u64, u64)>> = BTreeMap::new();
@@ -97,7 +102,7 @@ fn all() {
         if let Ok(x) = std::env::var("TV_ONLY") { let x: Vec<u64> = x.split(',').filter_map(|x| u64::from_str_radix(x, 16).ok()).collect(); work.retain(|w| x.contains(&w.3)); }
         let next = std::sync::atomic::AtomicUsize::new(0);
         let got = std::sync::Mutex::new(vec![]);
-        std::thread::scope(|s| for _ in 0..jobs {
+        std::thread::scope(|s| for _ in 0..3 {
             std::thread::Builder::new().stack_size(4 << 30).spawn_scoped(s, || while let Some((i, name, b, at, size)) = work.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
                 let t0 = std::time::Instant::now();
                 let (rank, why, more) = one(&img, &m, &tb, &pol, &rs, *i, b, *at, *size);
@@ -173,7 +178,8 @@ fn loops(b: &Body) -> bool {
 fn owns(m: &MirCrate, tb: &Tabs, t: Ty, seen: &mut std::collections::BTreeSet<Ty>) -> bool {
     if !seen.insert(t) { return false; }
     match t_rigid(m, tb, t) {
-        Some(RigidTy::Ref(_, p, _)) => owns(m, tb, *p, seen),
+        // `Pat`: `NonNull` is a pattern type over a raw pointer
+        Some(RigidTy::Ref(_, p, _)) | Some(RigidTy::Pat(p, _)) => owns(m, tb, *p, seen),
         Some(RigidTy::Tuple(ts)) => ts.iter().any(|t| owns(m, tb, *t, seen)),
         Some(RigidTy::Slice(e)) | Some(RigidTy::Array(e, _)) => owns(m, tb, *e, seen),
         Some(RigidTy::Adt(_, _)) => match t_adt_row(m, tb, t) {
@@ -310,10 +316,18 @@ fn one(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, rs: &Rows, i: usize, 
     }
     let (mut a4, f4) = (Arena { ns: c.a.ns.clone() }, x86::tv_mt::sf_clone(&c.f));
     let c = vec![c];
-    if segment(&cx, &c, 0).is_some() { return (9, "accepted".into(), more) }
+    if segment(&cx, &c, 0).is_some() {
+        // the row also needs a call that MIR completes, with every body in this dump
+        if head(img, m, tb, pol, &Row { inst: i, sym: at, stk: rs.stk[&at], eff: false }, Cert { cuts: vec![], len: size + 15 }).is_none() { return (6, "no witness call".into(), more) }
+        return (9, "accepted".into(), more)
+    }
     if loops(b) {
         return match cuts::find(&cx, &c[0], size) {
-            Ok(v) => (9, "accepted".into(), format!("{more} {} cuts", v.len())),
+            Ok(v) => {
+                let n = v.len();
+                if head(img, m, tb, pol, &Row { inst: i, sym: at, stk: rs.stk[&at], eff: false }, Cert { cuts: v, len: size + 15 }).is_none() { return (6, "no witness call".into(), more) }
+                (9, "accepted".into(), format!("{more} {n} cuts"))
+            },
             Err(w) => {
                 let mut why = None;
                 let mut left = 3000;
@@ -330,6 +344,98 @@ fn one(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, rs: &Rows, i: usize, 
     }
     if !why.is_empty() { return (4, why.join(", "), more) }
     (5, "both sides run, no match".into(), more)
+}
+
+/// Every end of the MIR tree with the facts on the way.
+fn leaves(a: &mut Arena, t: &x86::tv_mt::MT, fs: &mut Vec<Fact>, f: &mut dyn FnMut(&mut Arena, &Vec<Fact>, &ML)) {
+    match t {
+        MT::Ev(_, t) => leaves(a, t, fs, f),
+        MT::If(c, t, e) => {
+            for (v, x) in [(1, t), (0, e)] {
+                let n = fs.len();
+                x86::tv_mx::add_fact(a, fs, *c, v);
+                leaves(a, x, fs, f);
+                fs.truncate(n);
+            }
+        },
+        MT::End(ML::Dead) => {},
+        MT::End(l) => f(a, fs, l),
+    }
+}
+
+thread_local! { static STEPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+
+/// Runs the machine under `fs` and prints where it stops.
+fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, l0: &ML, why: &mut Vec<String>) {
+    // a budget for the row, as paths can be many
+    if why.len() >= 200 || STEPS.get() == 0 { return; }
+    let loud = std::env::var("TV_ONLY").is_ok();
+    let (code, at, gs): (&[u8], u64, &Vec<Rg>) = (&cx.code, cx.sym, &cx.gs);
+    let with = |a: &Arena, t: usize, v: u64| { let mut l = fs.iter().map(|x| Fact { t: x.t, v: x.v }).collect::<Vec<_>>(); x86::tv_mx::add_fact(a, &mut l, t, v); l };
+    let say = |a: &Arena, m: &MS, w: String| if loud { println!("  TRACE {:x} {w}; facts {}; regs {}", m.pc, fs.iter().map(|f| format!("{}={:x}", show(a, f.t, 5), f.v)).collect::<Vec<_>>().join(" "),
+        m.g.iter().enumerate().map(|(k, t)| format!("{k}:{}", show(a, *t, 5))).collect::<Vec<_>>().join(" ")) };
+    for _ in 0..4000 {
+        if let ML::Call(c) = l0 {
+            if let Some(k) = x86::tv_call::callee(cx, c, m.pc) {
+                let s = x86::tv_callee::enter_row(cx, &cx.sigs[k], a, fs, &m, &c.cf);
+                // past the call as `mx_call` goes, then every end of the MIR run's rest
+                if let Some(s) = s {
+                    say(a, &m, format!("same: enters {:#x}", m.pc));
+                    let v = x86::tv_call::fresh_var(a).unwrap();
+                    let sg = &cx.sigs[k];
+                    let after = x86::tv_wrote::put_all(a, &cx.gs, cx.stk, proof_off(), &m, &sg.gs, &s.ps, v + 16, proof_off())
+                        .and_then(|mw| x86::tv_res::area_x(&sg.rk, &sg.gs, &s.ps, v + 16, &mw.g, proof_off()).map(|p| (mw, p)));
+                    let Some((mw, (ar, r0))) = after else { why.push("call: what the callee wrote".into()); return say(a, &m, "what the callee wrote".into()) };
+                    let m2 = x86::tv_call::state_x(a, cx.stk, &mw, &s, v, r0);
+                    let Some(cg) = x86::tv_res::result(a, &sg.rk, m2.g[0], m2.g[2], ar) else { why.push("call: the result".into()); return say(a, &m, "the result".into()) };
+                    let mut fs2: Vec<Fact> = fs.iter().map(|x| Fact { t: x.t, v: x.v }).collect();
+                    let Some(t) = x86::tv_mt::resume(cx.x, cx.bi, cx.b, cx.stops, &c.ks, a, &mut fs2, cg, 400) else { why.push("MIR side after a call".into()); return say(a, &m2, "the MIR run after the call".into()) };
+                    leaves(a, &t, &mut fs2, &mut |a, fs, g| if why.len() < 200 { trace(a, fs, cx, x86::tv_mx::ms_clone(&m2, m2.pc), g, why) });
+                    return;
+                }
+                why.push("call: the callee's entry".into());
+                return say(a, &m, format!("call: {}, {} args {}", s.is_some(), cx.sigs[k].stk, c.cf.locals.iter().map(|v| if let SV::Int(t) = v { show(a, *t, 6) } else { "?".into() }).collect::<Vec<_>>().join(" ")));
+            }
+        }
+        if let Some((t, ks)) = x86::tv_case::cases(cx, a, fs, &m) {
+            for k in ks { { let l = with(a, t, k); trace(a, &l, cx, x86::tv_mx::ms_clone(&m, m.pc), l0, why); } }
+            return;
+        }
+        let Some((i, l)) = m.pc.checked_sub(at).and_then(|o| dis(code.get(o as usize..)?, m.pc)) else { { let w = if matches!(l0, ML::Call(_)) { "a callee that is not the MIR run's" } else { "a callee without a row" }; why.push(w.into()); return say(a, &m, w.into()) } };
+        let pc = m.pc;
+        if STEPS.get() == 0 { why.push("too many paths".into()); return; }
+        STEPS.set(STEPS.get() - 1);
+        let before = x86::tv_mx::ms_clone(&m, pc);
+        match sym_step(a, cx.stk, gs, fs, &mut m, &i, l as u64) {
+            None => { m.pc = pc; why.push(kind(&i).to_string()); return say(a, &m, format!("refused {}", kind(&i))) },
+            Some((Go::Ret, _)) => {
+                let x = x86::tv_mx::simp(a, fs, m.g[0], 32);
+                let ML::Ret(g) = l0 else { why.push("returns before the MIR run".into()); return say(a, &m, "returns early".into()) };
+                if loud { for w in miss::miss(cx.rk, a, fs, &cx.gs, &m, &g.locals[0]) { println!("  MISS {w}"); } }
+                let w = match &g.locals[0] {
+                    x86::tv_sym::SV::Int(t) => { let lo = x86::tv_term::low(a, 8, x); let x = x86::tv_mx::simp(a, fs, lo, 32); let y = x86::tv_mx::simp(a, fs, *t, 32); if x == y { if loud { println!("  TRACE same"); } return; } let (x, y) = (x86::tv_canon::canon(a, x), x86::tv_canon::canon(a, y)); if x == y { return; } if loud { differ(a, x, y); } show(a, y, 6) },
+                    x86::tv_sym::SV::Adt(_, fs1) | x86::tv_sym::SV::Tup(fs1) => fs1.iter().filter_map(|v| if let x86::tv_sym::SV::Int(t) = v { Some(*t) } else { None }).map(|t| { let y = x86::tv_mx::simp(a, fs, t, 32); let xl = x86::tv_mx::simp(a, fs, x, 32); let xl = x86::tv_simp::low_in(a, fs, 1, xl); if loud { differ(a, xl, y); } show(a, y, 6) }).collect::<Vec<_>>().join(", "),
+                    _ => "no int".into(),
+                };
+                if let Some((t, ks)) = x86::tv_case::a_byte(a, fs) {
+                    for k in ks { { let l = with(a, t, k); trace(a, &l, cx, x86::tv_mx::ms_clone(&before, pc), l0, why); } }
+                    return;
+                }
+                why.push("return".into());
+                return say(a, &m, format!("ret with {} for {w}", show(a, x, 6)));
+            },
+            Some((Go::On, _)) => {},
+            Some((Go::Br { c, t, f }, _)) => match x86::tv_case::decide(a, fs, c) {
+                Some(v) => m.pc = if v == 1 { t } else { f },
+                None => {
+                    for (v, to) in [(1, t), (0, f)] {
+                        { let l = with(a, c, v); trace(a, &l, cx, x86::tv_mx::ms_clone(&m, to), l0, why); }
+                    }
+                    return;
+                },
+            },
+        }
+    }
 }
 
 /// Runs the MIR along every branch, without the facts, and says what is refused first. The frames at the returns.
