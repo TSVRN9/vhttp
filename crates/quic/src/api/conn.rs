@@ -25,7 +25,7 @@ use wire::varint::VARINT_MAX;
 use crate::conn::RAND_LEN;
 use crate::datagram::{OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPlain};
 #[cfg(verus_keep_ghost)]
-use crate::datagram::plain_wf;
+use crate::datagram::{err_wf, plain_wf};
 #[cfg(verus_keep_ghost)]
 use crate::conn::{conn_peer_inv, conn_rec_kept, v_rec_backlog};
 use crate::lifecycle::Phase;
@@ -318,7 +318,7 @@ pub trait ConnApi: Sized {
         requires
             old(self).wf(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
-            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
             old(b).n() >= x_conn_rx(plains_load(plains_view(packets@))),
             // FLOOR-R3: room for the packets' CRYPTO bytes, so a refusal is past RFC 9000 §7.5's floor.
             v_crypto_room(old(self).view(), crate::crypto_count::plains_crypto(plains_view(packets@))),

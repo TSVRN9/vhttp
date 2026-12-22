@@ -142,13 +142,17 @@ pub(super) fn earlier(a: Option<u64>, b: Option<u64>) -> (r: Option<u64>)
     }
 }
 
-/// Whether two optional byte strings are equal.
-pub(super) fn opt_eq(a: Option<&[u8]>, b: Option<&[u8]>) -> (r: bool)
+/// Whether two optional CIDs are equal.
+pub(super) fn opt_eq(a: Option<&[u8]>, b: Option<&[u8]>, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        a matches Some(x) ==> x@.len() <= MAX_CID_LEN,
+        old(bud).n() >= MAX_CID_LEN,
     ensures
         r == (opt_slice_view(a) == opt_slice_view(b)),
+        old(bud).n() - final(bud).n() <= MAX_CID_LEN,
 {
     match (a, b) {
-        (Some(x), Some(y)) => eq_bytes(x, y),
+        (Some(x), Some(y)) => eq_bytes(x, y, Tracked(bud)),
         (None, None) => true,
         _ => false,
     }
@@ -342,20 +346,37 @@ pub(super) fn copy_opt(o: &Option<Vec<u8>>) -> (r: Option<Vec<u8>>)
     }
 }
 
+/// `has_token`'s bound over the tokens of at most `PEER_CID_CAP` CIDs: each one's step and its 16 bytes.
+pub open spec fn c_has_token() -> nat {
+    PEER_CID_CAP as nat * 17
+}
+
+/// `push_removes` and `push_adds`: a lookup per token.
+pub open spec fn c_push_tokens() -> nat {
+    PEER_CID_CAP as nat * (1 + c_has_token())
+}
+
 #[verifier::spinoff_prover]
-pub(super) fn has_token(v: &Vec<[u8; 16]>, t: &[u8; 16]) -> (r: bool)
+pub(super) fn has_token(v: &Vec<[u8; 16]>, t: &[u8; 16], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        v@.len() <= PEER_CID_CAP,
+        old(bud).n() >= c_has_token(),
     ensures
         r == v@.contains(*t),
+        old(bud).n() - final(bud).n() <= c_has_token(),
 {
     let mut i: usize = 0;
     while i < v.len()
         invariant
-            i <= v@.len(),
+            i <= v@.len() <= PEER_CID_CAP,
+            old(bud).n() >= c_has_token(),
+            old(bud).n() - bud.n() <= i * 17,
             forall|j: int| 0 <= j < i ==> v@[j] != *t,
         decreases v@.len() - i,
     {
+        tick(Tracked(bud), 1);
         let x = v[i];
-        if eq_bytes(x.as_slice(), t.as_slice()) {
+        if eq_bytes(x.as_slice(), t.as_slice(), Tracked(bud)) {
             proof {
                 assert(x =~= *t);
                 assert(v@[i as int] == *t);
@@ -369,8 +390,13 @@ pub(super) fn has_token(v: &Vec<[u8; 16]>, t: &[u8; 16]) -> (r: bool)
 
 /// A `RemoveToken` for every token of `reg` that `used` lacks, and for no other.
 #[verifier::spinoff_prover]
-pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec<CidUpdate>)
+pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec<CidUpdate>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        reg@.len() <= PEER_CID_CAP,
+        used@.len() <= PEER_CID_CAP,
+        old(bud).n() >= c_push_tokens(),
     ensures
+        old(bud).n() - final(bud).n() <= c_push_tokens(),
         final(out)@.len() <= old(out)@.len() + reg@.len(),
         final(out)@.len() >= old(out)@.len(),
         forall|i: int| 0 <= i < old(out)@.len() ==> #[trigger] final(out)@[i] == old(out)@[i],
@@ -388,7 +414,10 @@ pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut 
     while i < reg.len()
         invariant
             out@.len() <= s0.len() + i,
-            i <= reg@.len(),
+            i <= reg@.len() <= PEER_CID_CAP,
+            used@.len() <= PEER_CID_CAP,
+            old(bud).n() >= c_push_tokens(),
+            old(bud).n() - bud.n() <= i * (1 + c_has_token()),
             out@.len() >= s0.len(),
             forall|k: int| 0 <= k < s0.len() ==> #[trigger] out@[k] == s0[k],
             forall|k: int|
@@ -401,11 +430,13 @@ pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut 
                     ),
         decreases reg@.len() - i,
     {
+        proof { lemma_walk_step(i as nat, PEER_CID_CAP as nat, 1 + c_has_token()); }
+        tick(Tracked(bud), 1);
         let t = reg[i];
         proof {
             assert(reg@[i as int] == t);
         }
-        if !has_token(used, &t) {
+        if !has_token(used, &t, Tracked(bud)) {
             let ghost o = out@;
             out.push(CidUpdate::RemoveToken(t));
             proof {
@@ -436,12 +467,18 @@ pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut 
         }
         i += 1;
     }
+    proof { lemma_walk_end(i as nat, PEER_CID_CAP as nat, 1 + c_has_token()); }
 }
 
 /// An `AddToken` for every token of `used` that `reg` lacks, and for no other.
 #[verifier::spinoff_prover]
-pub(super) fn push_adds(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec<CidUpdate>)
+pub(super) fn push_adds(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec<CidUpdate>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        reg@.len() <= PEER_CID_CAP,
+        used@.len() <= PEER_CID_CAP,
+        old(bud).n() >= c_push_tokens(),
     ensures
+        old(bud).n() - final(bud).n() <= c_push_tokens(),
         final(out)@.len() <= old(out)@.len() + used@.len(),
         final(out)@.len() >= old(out)@.len(),
         forall|i: int| 0 <= i < old(out)@.len() ==> #[trigger] final(out)@[i] == old(out)@[i],
@@ -459,7 +496,10 @@ pub(super) fn push_adds(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec
     while i < used.len()
         invariant
             out@.len() <= s0.len() + i,
-            i <= used@.len(),
+            i <= used@.len() <= PEER_CID_CAP,
+            reg@.len() <= PEER_CID_CAP,
+            old(bud).n() >= c_push_tokens(),
+            old(bud).n() - bud.n() <= i * (1 + c_has_token()),
             out@.len() >= s0.len(),
             forall|k: int| 0 <= k < s0.len() ==> #[trigger] out@[k] == s0[k],
             forall|k: int|
@@ -472,11 +512,13 @@ pub(super) fn push_adds(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec
                     ),
         decreases used@.len() - i,
     {
+        proof { lemma_walk_step(i as nat, PEER_CID_CAP as nat, 1 + c_has_token()); }
+        tick(Tracked(bud), 1);
         let t = used[i];
         proof {
             assert(used@[i as int] == t);
         }
-        if !has_token(reg, &t) {
+        if !has_token(reg, &t, Tracked(bud)) {
             let ghost o = out@;
             out.push(CidUpdate::AddToken(t));
             proof {
@@ -507,6 +549,7 @@ pub(super) fn push_adds(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec
         }
         i += 1;
     }
+    proof { lemma_walk_end(i as nat, PEER_CID_CAP as nat, 1 + c_has_token()); }
 }
 
 // ---- The ACK twins' budget arithmetic (FD-7 lane conn).

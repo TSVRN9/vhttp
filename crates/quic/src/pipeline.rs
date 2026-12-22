@@ -9,6 +9,8 @@ use vstd::prelude::*;
 
 use crate::aead::*;
 use crate::cid::{eq_bytes, LOCAL_CID_LEN};
+#[cfg(verus_keep_ghost)]  // read by specs only: erased in a plain build
+use crate::codes::MAX_CID_LEN;
 use crate::conn::*;
 #[allow(unused_imports)]
 use crate::crypto_count::*;
@@ -20,6 +22,9 @@ use crate::protect::*;
 use crate::route::CidUpdate;
 use crate::tp::TransportParams;
 use byteq::budget::Budget;
+use crate::h3s_rx::all_to_g;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::h3s_rx::c_all_to;
 #[allow(unused_imports)]
 use wire::varint::*;
 
@@ -67,7 +72,7 @@ fn open_for_b(c: &Connection, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(bud
             ],
         ),
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
         d@.len() > MAX_UDP_PAYLOAD ==> final(bud).n() == old(bud).n(),
 {
@@ -95,7 +100,7 @@ pub(crate) fn open_first_b(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(bud): 
     ensures
         rx@ == rfc_open_datagram(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]),
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && err_wf(h@),
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
 {
     hide(rfc_open_datagram);
@@ -122,29 +127,12 @@ pub fn initial_dcid(d: &[u8]) -> (r: Option<Vec<u8>>)
     }
 }
 
-/// Whether every packet of `rx`, and its error's header, has Destination Connection ID `dcid`.
-fn all_to(rx: &Rx, dcid: &[u8]) -> bool {
-    let mut i: usize = 0;
-    while i < rx.packets.len()
-        decreases rx.packets.len() - i,
-    {
-        if !eq_bytes(rx.packets[i].dcid.as_slice(), dcid) {
-            return false;
-        }
-        i += 1;
-    }
-    match &rx.error {
-        Some((_, h)) => eq_bytes(h.dcid.as_slice(), dcid),
-        None => true,
-    }
-}
-
 // ---- The budget forms (FD-7 lanes pipeline/quictls, L-PQ, T17-template): twins of the pipeline above, on conn's
 // `_b` twins. The old fns lost their last shipped caller (`crates/server`) at the shell cutover.
 
 /// `accept_datagram` on the budget. Its X is the old bound plus `Connection::accept_b`'s 2 (the two CRYPTO send
 /// contexts' queues, ruling L-QC-3), which the old bound excluded as the construction's, and its `x_rec_new()` (the
-/// budgeted chain's recovery, `RecSpaces::new_b`, QC-6a1).
+/// budgeted chain's recovery, `RecSpaces::new_b`, QC-6a1), and the first packet's DCID compared to the datagram's.
 #[verifier::spinoff_prover]
 pub fn accept_datagram_b(
     d: &[u8],
@@ -156,7 +144,7 @@ pub fn accept_datagram_b(
     Tracked(bud): Tracked<&mut Budget>,
 ) -> (r: Option<Connection>)
     requires
-        old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + 2 + crate::api::cost::x_rec_new(),
+        old(bud).n() >= x_open_datagram(d@.len()) + MAX_CID_LEN + c_pipe(d.len() as nat) + 2 + crate::api::cost::x_rec_new(),
     ensures
         r matches Some(c) ==> c.wf(),
         r matches Some(c) ==> c.settled(),
@@ -171,7 +159,7 @@ pub fn accept_datagram_b(
         // (`Connection::on_datagram_b`): `c_pipe(d)`, and the connection's two send queues and its recovery
         // (`Connection::accept_b`). Excluded: the opened packets' parse and collection (Q22-Q25) and the rest of the
         // construction (`Connection::accept`'s tables): the cost sweep's sites (docs/rca/2026-11-12-cost-sweep.md, 9b4).
-        old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + 2 + crate::api::cost::x_rec_new(),
+        old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + MAX_CID_LEN + c_pipe(d.len() as nat) + 2 + crate::api::cost::x_rec_new(),
 {
     hide(rfc_open_datagram);
     let dcid = match initial_dcid(d) {
@@ -191,7 +179,7 @@ pub fn accept_datagram_b(
             None => return None,
         }
     };
-    if !eq_bytes(p.dcid.as_slice(), dcid.as_slice()) {
+    if !eq_bytes(p.dcid.as_slice(), dcid.as_slice(), Tracked(bud)) {
         return None;
     }
     let mut c = match Connection::accept_b(p, d.len(), path, now, rand, local_tp, Tracked(bud)) {
@@ -235,7 +223,7 @@ pub fn receive_b(
         old(c).settled(),
         // FLOOR-R3: room for a datagram's CRYPTO bytes (`v_crypto_held_ok` gives it).
         old(c).crypto_room(MAX_UDP_PAYLOAD as nat),
-        old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat),
+        old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + c_reset(),
     ensures
         final(c).wf(),
         final(c).settled(),
@@ -251,7 +239,7 @@ pub fn receive_b(
         // The pipeline half (`Connection::on_datagram_b`, 9b2 Task 10d): `c_pipe(d)`, `c_unit() + 4` per byte of `d`
         // with the drops. The datagram's opening (`open_for_b`, AEAD-COST). Excluded: its packets' and frames' builders (Q22-Q25 of
         // docs/rca/2026-11-12-cost-sweep.md, 9b4).
-        old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat),
+        old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + c_reset(),
 {
     hide(rfc_open_datagram);
     let rx = open_for_b(c, d, keys, Tracked(bud));
@@ -286,7 +274,7 @@ pub fn receive_b(
         Connection::lemma_crypto_kept_refl(c1);
     }
     if let Some(tail) = rx.reset_tail {
-        c.on_reset_candidate(&tail, now);
+        c.on_reset_candidate(&tail, now, Tracked(bud));
     }
     proof {
         Connection::lemma_crypto_kept_g_zero(*c, c1);
@@ -315,7 +303,7 @@ pub fn refeed_one_rtt_b(
         old(c).settled(),
         // FLOOR-R3: room for a datagram's CRYPTO bytes (`v_crypto_held_ok` gives it).
         old(c).crypto_room(MAX_UDP_PAYLOAD as nat),
-        old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat),
+        old(bud).n() >= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + c_all_to(d@.len()),
     ensures
         final(c).wf(),
         final(c).settled(),
@@ -327,8 +315,8 @@ pub fn refeed_one_rtt_b(
         d.len() > MAX_UDP_PAYLOAD ==> final(c).crypto_kept(*old(c)),
         // The refeed's pipeline half (`Connection::on_datagram_b`, 9b2 Task 10d item 3): `c_pipe(d)`, `c_unit() + 4`
         // per byte of `d` with the drops, nothing past a UDP payload (no packet opens). The datagram's opening
-        // (`open_for_b`, AEAD-COST). Excluded: its packets' and frames' builders (Q22-Q25, 9b4).
-        old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat),
+        // (`open_for_b`, AEAD-COST). The packets' DCIDs compared to the first (`c_all_to`). Excluded: its packets' and frames' builders (Q22-Q25, 9b4).
+        old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + c_all_to(d@.len()),
         d.len() > MAX_UDP_PAYLOAD ==> old(bud).n() - final(bud).n() <= 0,
         Connection::rs_kept(*old(c), *final(c)),
 {
@@ -377,7 +365,11 @@ pub fn refeed_one_rtt_b(
         );
         lemma_pipe_le(plains_view(rx.packets@), d.len() as nat);
     }
-    if all_to(&rx, first.as_slice()) {
+    proof {
+        lemma_plains_load_len(plains_view(rx.packets@));
+        assert(plains_view(rx.packets@).len() == rx.packets@.len());
+    }
+    if all_to_g(&rx, first.as_slice(), Tracked(bud)) {
         let ghost c0 = *c;
         proof {
             Connection::lemma_crypto_kept_g_refl(*c, 0);

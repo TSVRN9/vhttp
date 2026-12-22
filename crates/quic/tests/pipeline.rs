@@ -220,7 +220,7 @@ fn one_rtt_gated_until_complete() {
     // Nor in the datagram that creates the connection.
     let c2 = accept_datagram(&[d.clone(), bad.clone()].concat(), 0, 0, &rnd(1), &ltp(), &K1).0.expect("accepted");
     assert_eq!(c2.phase(), Phase::Open);
-    c.on_peer_params(&ptp(), 10);
+    c.on_peer_params(&ptp(), 10, Tracked::assume_new());
     c.on_handshake_complete_b(b"h3", 10, &rnd(3), Tracked::assume_new());
     assert!(c.handshake_complete());
     receive(&mut c, &bad, 0, 10, &rnd(2), &K1);
@@ -292,7 +292,7 @@ fn hs_then_1rtt(dcid: &[u8]) -> Vec<u8> {
 /// Accepted with all keys and the peer's parameters; `d` received before completion.
 fn gated(d: &[u8]) -> Connection {
     let mut c = accept_datagram(&ini_c1(2, crypto(), 909), 0, 0, &rnd(1), &ltp(), &K2).0.expect("accepted");
-    c.on_peer_params(&ptp(), 10);
+    c.on_peer_params(&ptp(), 10, Tracked::assume_new());
     receive(&mut c, d, 0, 10, &rnd(2), &K2);
     assert_eq!(c.largest_pn(PacketKind::Handshake), Some(0));
     assert_eq!(c.largest_pn(PacketKind::OneRtt), None);

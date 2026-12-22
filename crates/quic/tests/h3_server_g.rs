@@ -107,7 +107,7 @@ fn conn() -> Connection {
 fn established_with(p: TransportParams) -> Connection {
     let mut c = conn();
     c.on_datagram_b(0, 1200, vec![hs(0, vec![Frame::Ping])], None, 10, &rnd(9), Tracked::assume_new());
-    c.on_peer_params(&p, 10);
+    c.on_peer_params(&p, 10, Tracked::assume_new());
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
     c
 }
@@ -623,7 +623,7 @@ fn shutdown_before_started_keeps_settings() {
     s.shutdown(&mut app);
     assert!(s.can_send());
     s.conn_mut().on_datagram_b(0, 1200, vec![hs(0, vec![Frame::Ping])], None, 10, &rnd(9), Tracked::assume_new());
-    s.conn_mut().on_peer_params(&ptp(), 10);
+    s.conn_mut().on_peer_params(&ptp(), 10, Tracked::assume_new());
     s.conn_mut().on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
     s.pump(&mut app);
     let want = stream(3, 0, &[0x00, 0x04, 0x07, 0x06, 0x80, 0x00, 0x80, 0x00, 0x21, 0x00], false);

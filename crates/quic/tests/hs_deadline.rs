@@ -65,7 +65,7 @@ fn completed_handshake_outlives_the_deadline() {
     let mut c = accepted(0);
     let hs = PlainPacket { kind: PacketKind::Handshake, dcid: L0.to_vec(), scid: C1.to_vec(), token: vec![], pn: 0, frames: vec![Frame::Ping] };
     c.on_datagram_b(0, 1200, vec![hs], None, 10, &rnd(9), Tracked::assume_new());
-    c.on_peer_params(&ptp(), 10);
+    c.on_peer_params(&ptp(), 10, Tracked::assume_new());
     c.on_handshake_complete_b(b"h3", 10, &rnd(2), Tracked::assume_new());
     assert!(run_to(&mut c, 20 * SEC).is_none());
     assert_eq!(c.phase(), Phase::Open);

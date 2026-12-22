@@ -313,9 +313,9 @@ impl Connection {
             old(self).phase_spec() is Open,
             known == old(self).paths.has(path),
             code <= VARINT_MAX,
-            plain_wf(h@),
+            err_wf(h@),
         ensures
-            // The gate; the header's own frames (`count_challenges`: the opening hands none) and the close are not charged.
+            // The gate; the close is not charged.
             old(bud).n() - final(bud).n() <= c_gate(),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
@@ -343,7 +343,9 @@ impl Connection {
             self.lemma_grew_same(*self);
         }
         let ghost mut e_add: Seq<RxRecEv> = Seq::empty();
-        if !(eq_bytes(h.dcid.as_slice(), first) && self.gate_packet(path, len, h, count_challenges(h.frames.as_slice()), Tracked(bud))) {
+        // The header has no frame (`err_wf`).
+        proof { assert(h@.frames.len() == h.frames@.len()); }
+        if !(eq_bytes(h.dcid.as_slice(), first, Tracked(bud)) && self.gate_packet(path, len, h, 0, Tracked(bud))) {
             return;
         }
         if !known {
@@ -863,9 +865,11 @@ impl Connection {
         requires
             self.wf(),
             challenges == count_ch(p.frames@),
-            old(bud).n() >= c_gate(),
+            p.dcid@.len() <= MAX_CID_LEN,
+            p.scid@.len() <= MAX_CID_LEN,
+            old(bud).n() >= c_gate() - MAX_CID_LEN,
         ensures
-            old(bud).n() - final(bud).n() <= c_gate(),
+            old(bud).n() - final(bud).n() <= c_gate() - MAX_CID_LEN,
             ok == self.gate_spec(path, len, p),
     {
         proof { reveal(parts::wf_parts); }
@@ -873,7 +877,7 @@ impl Connection {
         let duplicate = match p.kind {
             PacketKind::Initial => {
                 if len < MIN_INITIAL_DATAGRAM || !self.live_i || path != self.hs_path
-                    || !self.ids.initial_scid_ok(p.scid.as_slice()) || !(eq_bytes(dcid, self.ids.odcid())
+                    || !self.ids.initial_scid_ok(p.scid.as_slice(), Tracked(bud)) || !(eq_bytes(dcid, self.ids.odcid(), Tracked(bud))
                     || self.local_cids.is_active(dcid, Tracked(bud))) {
                     return false;
                 }
@@ -958,7 +962,7 @@ impl Connection {
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
-            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
             old(bud).n() >= c_dgram(crate::protect::plains_view(packets@)) + c_open(),
         ensures
             Self::on_datagram_ensures_b(*old(self), *final(self), path, datagram_len, packets, error, now, rand),
@@ -1014,7 +1018,7 @@ impl Connection {
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
-            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
             old(bud).n() >= c_dgram(crate::protect::plains_view(packets@)) + c_open(),
         ensures
             Connection::paths_within(*old(self), *final(self), path),
@@ -1096,7 +1100,7 @@ impl Connection {
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
-            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + c_gate() + old(self).open_debt() + c_open(),
         ensures
             Connection::paths_within(*old(self), *final(self), path),
@@ -1196,7 +1200,7 @@ impl Connection {
             known == old(self).paths.has(path),
             known ==> old(self).slack(path),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
-            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + c_gate() + old(self).open_debt() + c_open(),
         ensures
             Connection::paths_within(*old(self), *final(self), path),
@@ -1305,7 +1309,7 @@ impl Connection {
             known == old(self).paths.has(path),
             known ==> old(self).slack(path),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
-            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
             old(bud).n() >= c_plains(crate::protect::plains_view(packets@)) + c_gate() + old(self).open_debt() + c_open(),
         ensures
             Connection::paths_within(*old(self), *final(self), path),
@@ -1639,7 +1643,7 @@ impl Connection {
         let ghost mut e_add: Seq<RxRecEv> = Seq::empty();
         // §12.2: a packet with another DCID is ignored.
         tick(Tracked(bud), 1);
-        if eq_bytes(p.dcid.as_slice(), first) && {
+        if eq_bytes(p.dcid.as_slice(), first, Tracked(bud)) && {
             let (_, _, ch) = scan_frames_b(p.frames.as_slice(), Tracked(bud));
             self.gate_packet(path, datagram_len, &p, ch, Tracked(bud))
         } {

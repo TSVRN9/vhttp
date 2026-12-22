@@ -11,6 +11,11 @@ verus! {
 
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
+/// `on_peer_params`: the client's Source Connection ID compared (`check_peer_tp`).
+pub open spec fn c_peer_params() -> nat {
+    MAX_CID_LEN as nat
+}
+
 impl Connection {
 
     /// What `CryptoStream::read` on level `level` needs, from `crx_ok`.
@@ -307,13 +312,25 @@ impl Connection {
         }
     }
 
-    /// TLS delivered the client's transport parameters.
-    pub fn on_peer_params(&mut self, tp: &TransportParams, now: u64)
+    /// `wf`'s clause on the handshake's CIDs, without the rest of `wf_parts`.
+    proof fn lemma_ids_wf(c: Connection)
         requires
+            c.wf(),
+        ensures
+            c.ids.wf(),
+    {
+        reveal(parts::wf_parts);
+    }
+
+    /// TLS delivered the client's transport parameters.
+    pub fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(bud).n() >= c_peer_params(),
             old(self).wf(),
             old(self).settled(),
             peer_tp_wf(tp@),
         ensures
+            old(bud).n() - final(bud).n() <= c_peer_params(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
@@ -326,7 +343,7 @@ impl Connection {
         let ghost o_rk = *self;
         let r_rk = {
             let ghost o = *self;
-            self.on_peer_params_body(tp, now);
+            self.on_peer_params_body(tp, now, Tracked(bud));
             proof {
                 Connection::lemma_conn_opened(o, *self);
             }
@@ -351,12 +368,14 @@ impl Connection {
     //# parameter from the server as a connection error of type
     //# TRANSPORT_PARAMETER_ERROR.
     #[verifier::spinoff_prover]
-    pub(super) fn on_peer_params_body(&mut self, tp: &TransportParams, now: u64)
+    pub(super) fn on_peer_params_body(&mut self, tp: &TransportParams, now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(bud).n() >= c_peer_params(),
             old(self).wf(),
             old(self).settled(),
             peer_tp_wf(tp@),
         ensures
+            old(bud).n() - final(bud).n() <= c_peer_params(),
             Connection::rs_kept(*old(self), *final(self)),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, peer_tp: final(self).peer_tp, ..*old(self) }),
@@ -390,7 +409,8 @@ impl Connection {
         if !matches!(self.lc.phase(), Phase::Open) || self.peer_tp.is_some() {
             return;
         }
-        if let Err(c) = self.ids.check_peer_tp(tp) {
+        proof { Connection::lemma_ids_wf(*self); }
+        if let Err(c) = self.ids.check_peer_tp(tp, Tracked(bud)) {
             self.close_internal(c);
             return;
         }

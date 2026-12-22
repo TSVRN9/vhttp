@@ -744,7 +744,7 @@ fn cid_index(v: &Vec<(Vec<u8>, ConnId)>, k: &[u8]) -> (r: Option<usize>)
             forall|j: int| 0 <= j < i ==> (#[trigger] s[j]).0 != k@,
         decreases v@.len() - i,
     {
-        if eq_bytes(v[i].0.as_slice(), k) {
+        if key_eq(v[i].0.as_slice(), k) {
             proof {
                 lemma_find_scan(s, k@, i as int);
                 assert(s.skip(i as int)[0] == s[i as int]);
@@ -757,6 +757,31 @@ fn cid_index(v: &Vec<(Vec<u8>, ConnId)>, k: &[u8]) -> (r: Option<usize>)
         lemma_find_scan(s, k@, i as int);
     }
     None
+}
+
+/// `eq_bytes` without a budget: this table takes none (no shipped caller: `RouteTable` replaced it).
+fn key_eq(a: &[u8], b: &[u8]) -> (r: bool)
+    ensures
+        r == (a@ == b@),
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < a.len()
+        invariant
+            i <= a@.len(),
+            a@.len() == b@.len(),
+            forall|k: int| 0 <= k < i ==> a@[k] == b@[k],
+        decreases a@.len() - i,
+    {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    assert(a@ =~= b@);
+    true
 }
 
 /// The first index of token `k` (16 bytes) in the token list.

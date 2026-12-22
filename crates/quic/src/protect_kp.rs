@@ -119,7 +119,7 @@ fn open_1rtt_kp(
             &&& final(k).view() == kp_rx_next(old(k).view(), s, nn@, now, pto)
         }),
         r matches Ok((Some(p), _)) ==> plain_wf(p@),
-        r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        r matches Err((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
         old(b).n() - final(b).n() <= x_open_datagram(pkt.len() as nat),
 {
     let ghost v = k.view();
@@ -197,7 +197,7 @@ fn unprotect_at_kp(
         ),
         r matches Ok((_, n)) ==> n == pkt.len(),
         r matches Ok((Some(p), _)) ==> plain_wf(p@) && pkt.len() >= 21 && (p.kind == kind),
-        r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        r matches Err((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
         old(b).n() - final(b).n() <= c_open_byte() * pkt.len() + (if kind is OneRtt { 1nat } else { 0nat }),
 {
     hide(rfc_open);
@@ -287,7 +287,7 @@ fn unprotect_kp(
         r matches Ok((_, n)) ==> (b.len() > 0 ==> 0 < n <= b.len()),
         r matches Ok((_, n)) ==> (n < b.len() ==> *final(kp) == *old(kp)),
         r matches Ok((Some(p), n)) ==> plain_wf(p@) && (p.kind is OneRtt ==> n == b.len()) && n >= 21,
-        r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        r matches Err((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
         old(bud).n() - final(bud).n() <= c_open_byte() * b.len() + 1,
         r matches Err(e) ==> allowed_open_1rtt_err(
             e.0,
@@ -397,7 +397,7 @@ pub fn open_datagram_kp_b(
             pto,
         ),
         forall|i: int| 0 <= i < r.packets.len() ==> plain_wf(#[trigger] r.packets@[i]@),
-        r.error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        r.error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
         forall|i: int|
             0 <= i < r.packets.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i == r.packets.len() - 1,
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),

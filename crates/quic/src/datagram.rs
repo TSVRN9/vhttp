@@ -142,6 +142,11 @@ pub open spec fn plain_wf(p: SpecPlain) -> bool {
     &&& p.pn <= PN_MAX
 }
 
+/// The header of a packet whose opening failed: a packet `plain_wf` takes, with no frame.
+pub open spec fn err_wf(h: SpecPlain) -> bool {
+    plain_wf(h) && h.frames.len() == 0
+}
+
 // =============================================================================
 // Outgoing packets and their lengths
 // =============================================================================

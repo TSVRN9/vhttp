@@ -994,7 +994,7 @@ pub(crate) proof fn lemma_open_wf(pkt: Seq<u8>, kind: PacketKind, o: nat, k: Spe
 
 /// The facts `Connection` relies on (3d's `accept`, `on_datagram` and `close` require them):
 /// a drop or packet consumes 1 to `b.len()` bytes, and a 1-RTT packet all of them; every packet
-/// and error header is `plain_wf`; every error code fits a varint.
+/// is `plain_wf`, every error header `err_wf`; every error code fits a varint.
 pub proof fn lemma_unprotect_wf(
     b: Seq<u8>,
     keys: Seq<Option<SpecKeyPair>>,
@@ -1007,7 +1007,7 @@ pub proof fn lemma_unprotect_wf(
         rfc_unprotect(b, keys, largest) matches Ok((_, n)) ==> (b.len() > 0 ==> 0 < n <= b.len()),
         rfc_unprotect(b, keys, largest) matches Ok((Some(p), n)) ==> plain_wf(p)
             && (p.kind is OneRtt ==> n == b.len()),
-        rfc_unprotect(b, keys, largest) matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h),
+        rfc_unprotect(b, keys, largest) matches Err((c, h)) ==> c <= VARINT_MAX && err_wf(h),
         // A long header within a UDP payload: any packet or drop consumes exactly `packet_end`
         // (RFC 9000 §12.2), and 0-RTT is dropped whatever the keys (RFC 9001 §4.6.2).
         b.len() <= MAX_UDP_PAYLOAD ==> (rfc_header(b, LOCAL_CID_LEN as nat) matches Some(
@@ -1604,7 +1604,7 @@ pub fn unprotect(b: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>; 
             &&& unprotect_view(r) == rfc_unprotect(b@, keys.deep_view(), largest@)
             &&& (r matches Ok((_, n)) ==> (b.len() > 0 ==> 0 < n <= b.len()))
             &&& (r matches Ok((Some(p), n)) ==> plain_wf(p@) && (p.kind is OneRtt ==> n == b.len()) && n >= 21)
-            &&& (r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@))
+            &&& (r matches Err((c, h)) ==> c <= VARINT_MAX && err_wf(h@))
             &&& (b.len() <= MAX_UDP_PAYLOAD ==> (rfc_header(b@, LOCAL_CID_LEN as nat) matches Some(
                 SpecHeader::Long { ty, packet_end, .. },
             ) ==> (r matches Ok((_, n)) ==> n == packet_end) && (ty is ZeroRtt
@@ -1701,7 +1701,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
             let r = rw.0;
             &&& r@ == rfc_open_datagram(d@, keys.deep_view(), largest@)
             &&& (forall|i: int| 0 <= i < r.packets.len() ==> plain_wf(#[trigger] r.packets@[i]@))
-            &&& (r.error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@))
+            &&& (r.error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@))
             // 3d2 binding: a short header runs to the end of the datagram.
             &&& (forall|i: int|
                 0 <= i < r.packets.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i
@@ -1818,7 +1818,7 @@ pub fn open_datagram(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u6
     ensures
         r@ == rfc_open_datagram(d@, keys.deep_view(), largest@),
         forall|i: int| 0 <= i < r.packets.len() ==> plain_wf(#[trigger] r.packets@[i]@),
-        r.error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        r.error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
         // 3d2 binding: a short header runs to the end of the datagram.
         forall|i: int|
             0 <= i < r.packets.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i
@@ -1858,7 +1858,7 @@ pub fn open_datagram_b(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
         d@.len() > MAX_UDP_PAYLOAD ==> final(bud).n() == old(bud).n(),
         r@ == rfc_open_datagram(d@, keys.deep_view(), largest@),
         forall|i: int| 0 <= i < r.packets.len() ==> plain_wf(#[trigger] r.packets@[i]@),
-        r.error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        r.error matches Some((c, h)) ==> c <= VARINT_MAX && err_wf(h@),
         // 3d2 binding: a short header runs to the end of the datagram.
         forall|i: int|
             0 <= i < r.packets.len() && (#[trigger] r.packets@[i]).kind is OneRtt ==> i

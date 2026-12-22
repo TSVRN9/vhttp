@@ -2103,8 +2103,10 @@ impl Paths {
             self.has(id),
         ensures
             opt_slice_view(r) == self.path(id).dcid,
+            r matches Some(c) ==> c@.len() <= MAX_CID_LEN,
     {
         let i = self.find(id);
+        assert(path_wf(self.paths@[i as int]));
         match &self.paths[i].dcid {
             Some(v) => Some(v.as_slice()),
             None => None,
@@ -2145,8 +2147,10 @@ impl Paths {
             self.has(id),
         ensures
             opt_slice_view(r) == self.path(id).peer_used,
+            r matches Some(c) ==> c@.len() <= MAX_CID_LEN,
     {
         let i = self.find(id);
+        assert(path_wf(self.paths@[i as int]));
         match &self.paths[i].peer_used {
             Some(v) => Some(v.as_slice()),
             None => None,
