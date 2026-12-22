@@ -8,6 +8,8 @@ use crate::config::*;
 use byteq::budget::{tick, Budget};
 #[allow(unused_imports)]
 use crate::ch_machine::*;
+#[cfg(verus_keep_ghost)]
+use crate::ext::spec_find;
 #[allow(unused_imports)]
 use crate::bits::*;
 use vstd::prelude::*;
@@ -419,16 +421,30 @@ pub proof fn theorem_proceed_chain(ch: SpecClientHello, cfg: Seq<SpecCertChain>,
     lemma_scan_chain(cfg, ch, 2, 0);
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.2
+//# Implementations MUST NOT send extension responses if the remote
+//# endpoint did not send the corresponding extension requests, with the
+//# exception of the "cookie" extension in the HelloRetryRequest.
 /// Negotiation succeeds only on a ClientHello with a key_share extension (4a's §9.2
-/// supported_groups ⇔ key_share check). With ALPN `h3` (step 2) and quic_transport_parameters
-/// and supported_versions always present, every extension in our ServerHello,
-/// HelloRetryRequest and EncryptedExtensions answers one the client sent (§4.2).
+/// supported_groups ⇔ key_share check), an ALPN one offering `h3` (step 2), a quic_transport_parameters and a
+/// supported_versions one offering TLS 1.3: the four types our ServerHello (`spec_server_hello_bytes`),
+/// HelloRetryRequest (`spec_hello_retry_request_bytes`) and EncryptedExtensions (`spec_encrypted_extensions_bytes`)
+/// carry, so each answers one the client sent (§4.2). Our CertificateEntry extensions are empty.
 pub proof fn theorem_no_unsolicited(body: Seq<u8>, cfg: Seq<SpecCertChain>, h: bool)
     requires
         rfc_client_hello(body) is Ok,
         rfc_negotiate(rfc_client_hello(body)->Ok_0, cfg, h) is Ok,
     ensures
         rfc_client_hello(body)->Ok_0.key_shares is Some,
+        rfc_client_hello(body)->Ok_0.versions.contains(TLS13),
+        rfc_client_hello(body)->Ok_0.alpn matches Some(a) && a.contains(H3_ALPN@),
+        rfc_ch_fields(body) matches Some(f) && {
+            let x = rfc_ch_exts(f);
+            &&& spec_find(x, EXT_KEY_SHARE) is Some
+            &&& spec_find(x, EXT_SUPPORTED_VERSIONS) is Some
+            &&& spec_find(x, EXT_ALPN) is Some
+            &&& spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) is Some
+        },
 {
     let ch = rfc_client_hello(body)->Ok_0;
     assert(ch.groups is Some);
@@ -1073,6 +1089,18 @@ fn select_chain_m_b(
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.4
+//# Servers MUST ensure that they negotiate the same cipher suite when
+//# receiving a conformant updated ClientHello (if the server selects the
+//# cipher suite as the first step in the negotiation, then this will
+//# happen automatically).
+//= https://www.rfc-editor.org/rfc/rfc9001#section-5.3
+//# A cipher suite MUST NOT be negotiated unless a header protection
+//# scheme is defined for the cipher suite.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-5.3
+//# An endpoint MUST NOT reject a ClientHello that offers a cipher suite
+//# that it does not support, or it would be impossible to deploy a new
+//# cipher suite.
 /// `negotiate_ch` on the budget: `3 · MAX_CHAINS` units at most (9b5's `c·(MAX_CHAINS + 1)`).
 pub fn negotiate_ch_b(
     cfg: &ServerConfig,
