@@ -19,6 +19,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Asc)
     } else if w == b"begin"@ {
         Some(K::Begin)
+    } else if w == b"between"@ {
+        Some(K::Between)
     } else if w == b"bigint"@ {
         Some(K::Integer)
     } else if w == b"bool"@ {
@@ -27,6 +29,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Boolean)
     } else if w == b"by"@ {
         Some(K::By)
+    } else if w == b"case"@ {
+        Some(K::Case)
     } else if w == b"commit"@ {
         Some(K::Commit)
     } else if w == b"count"@ {
@@ -39,6 +43,10 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Desc)
     } else if w == b"drop"@ {
         Some(K::Drop)
+    } else if w == b"else"@ {
+        Some(K::Else)
+    } else if w == b"end"@ {
+        Some(K::End)
     } else if w == b"false"@ {
         Some(K::False)
     } else if w == b"from"@ {
@@ -47,6 +55,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Group)
     } else if w == b"having"@ {
         Some(K::Having)
+    } else if w == b"in"@ {
+        Some(K::In)
     } else if w == b"index"@ {
         Some(K::Index)
     } else if w == b"insert"@ {
@@ -63,6 +73,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Join)
     } else if w == b"key"@ {
         Some(K::Key)
+    } else if w == b"like"@ {
+        Some(K::Like)
     } else if w == b"limit"@ {
         Some(K::Limit)
     } else if w == b"max"@ {
@@ -95,6 +107,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Table)
     } else if w == b"text"@ {
         Some(K::Text)
+    } else if w == b"then"@ {
+        Some(K::Then)
     } else if w == b"true"@ {
         Some(K::True)
     } else if w == b"unique"@ {
@@ -103,6 +117,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Update)
     } else if w == b"values"@ {
         Some(K::Values)
+    } else if w == b"when"@ {
+        Some(K::When)
     } else if w == b"where"@ {
         Some(K::Where)
     } else {
@@ -343,6 +359,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Asc)
     } else if same(s, b"begin") {
         Some(K::Begin)
+    } else if same(s, b"between") {
+        Some(K::Between)
     } else if same(s, b"bigint") {
         Some(K::Integer)
     } else if same(s, b"bool") {
@@ -351,6 +369,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Boolean)
     } else if same(s, b"by") {
         Some(K::By)
+    } else if same(s, b"case") {
+        Some(K::Case)
     } else if same(s, b"commit") {
         Some(K::Commit)
     } else if same(s, b"count") {
@@ -363,6 +383,10 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Desc)
     } else if same(s, b"drop") {
         Some(K::Drop)
+    } else if same(s, b"else") {
+        Some(K::Else)
+    } else if same(s, b"end") {
+        Some(K::End)
     } else if same(s, b"false") {
         Some(K::False)
     } else if same(s, b"from") {
@@ -371,6 +395,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Group)
     } else if same(s, b"having") {
         Some(K::Having)
+    } else if same(s, b"in") {
+        Some(K::In)
     } else if same(s, b"index") {
         Some(K::Index)
     } else if same(s, b"insert") {
@@ -387,6 +413,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Join)
     } else if same(s, b"key") {
         Some(K::Key)
+    } else if same(s, b"like") {
+        Some(K::Like)
     } else if same(s, b"limit") {
         Some(K::Limit)
     } else if same(s, b"max") {
@@ -419,6 +447,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Table)
     } else if same(s, b"text") {
         Some(K::Text)
+    } else if same(s, b"then") {
+        Some(K::Then)
     } else if same(s, b"true") {
         Some(K::True)
     } else if same(s, b"unique") {
@@ -427,6 +457,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Update)
     } else if same(s, b"values") {
         Some(K::Values)
+    } else if same(s, b"when") {
+        Some(K::When)
     } else if same(s, b"where") {
         Some(K::Where)
     } else {

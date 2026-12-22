@@ -12,7 +12,8 @@ used by ORDER BY, MIN/MAX, GROUP BY and primary keys. Comparison operators in ex
 ## Statements
 
 `CREATE TABLE`, `DROP TABLE`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma or `JOIN .. ON`), `WHERE`,
-`GROUP BY`, `HAVING`, `COUNT/SUM/MIN/MAX`, `ORDER BY`, `LIMIT .. OFFSET`; parameters are `$1`, `$2`, ... The grammar is a printer
+`GROUP BY`, `HAVING`, `COUNT/SUM/MIN/MAX`, `ORDER BY`, `LIMIT .. OFFSET`; expressions have `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE`,
+`CASE` in both forms, `COALESCE`, `ABS`, `LENGTH`, `LOWER`, `UPPER`; parameters are `$1`, `$2`, ... The grammar is a printer
 (`y_*`: the tokens a tree stands for) with conditions (`wf_*`: precedence, nesting at most 200). `parse` finds the tree of a
 text or shows there is none, and no text has two (`lemma_unambiguous`).
 
@@ -24,6 +25,10 @@ text or shows there is none, and no text has two (`lemma_unambiguous`).
 | Errors, not NULL or wrap-around, for overflow and division by zero | PostgreSQL's rule; nothing is lost silently |
 | `FALSE AND error` is FALSE, `TRUE OR error` is TRUE, in either order | conjuncts can be reordered and used to narrow scans without changing a result; standard SQL leaves this open |
 | The conjuncts of a condition count one by one: a row is out as soon as one is FALSE or NULL, even if another fails (`holds`) | PostgreSQL's list of quals; without it a scan by an index on `n` for `n > 0` could not skip the rows whose `n` is NULL. A NULL inside `OR` or `NOT`, or in a SELECT list, still meets the error |
+| `x BETWEEN a AND b` is `x >= a AND x <= b`, `x IN (a, b)` is `x = a OR x = b`, `CASE x WHEN a` is `CASE WHEN x = a`, also in the result of binding | the standard's definitions; so BETWEEN bounds a scan of an index with nothing more to prove. IN does not: it reads the table, or what another conjunct leaves |
+| The operand `x` of these three cannot hold one of them (`SqlErr::TooMany`) | it is copied for each `a`, and copies of copies would let a short text ask for exponential work (`sem::repeats`) |
+| LIKE is case-sensitive, has no escape character, and `_` is one UTF-8 character | the standard, PostgreSQL's case rule; SQLite ignores case by default |
+| Functions are no keywords, an unknown one is `SqlErr::Syntax`; `LOWER` and `UPPER` change ASCII letters only | `length` can still name a column; no tables of Unicode to trust, as in SQLite |
 | Index names are the table's own, so `DROP INDEX` names the table | MySQL and SQL Server; no second name space, and a table's schema holds all about it |
 | Only `CREATE INDEX` and `DROP INDEX` look at the indexes, but for what is UNIQUE | `blind::lemma_indexes_do_not_show`: on databases with the same rows and the same UNIQUE columns, whatever other indexes they have, any other statement has the same result, errors and row order included |
 | Rows come in primary-key order, ORDER BY is stable, groups come in key order, the error reported is fixed | the meaning is a function, so "exactly what the semantics says" is an equality |
@@ -124,10 +129,10 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
 
 How it is counted: `meter::Meter` wraps the map and counts the calls in ghost state that only it can change, so no loop can forget one;
 `sort::Tally` does the same for comparisons. The rows in memory are declared (`hold`, `free`) where a vector of rows is made: that ledger is a
-convention of this crate, not forced by the types. Not counted: bytes, the pages below a call, evaluating expressions, and binding names,
+convention of this crate, not forced by the types. Not counted: bytes, the pages below a call, evaluating expressions (LIKE takes the length of the text times that of the pattern), and binding names,
 which is quadratic in the number of columns (at most 1000) and tables (at most 64) of a statement, never in rows.
 
 ## Not in it
 
-`DEFAULT`, `CHECK`, foreign keys, `ALTER`, subqueries, outer joins, `UNION`, `DISTINCT`, `IN`, `BETWEEN`, `LIKE`, `CASE`,
-functions, `AVG`, floating point, dates. Limits: 1000 columns, 64 tables in a FROM clause, 64 bytes in the name of a table or index.
+`DEFAULT`, `CHECK`, foreign keys, `ALTER`, subqueries, outer joins, `UNION`, `DISTINCT`, `AVG`,
+other functions, floating point, dates. Limits: an expression tree of height 200, so about as many items in one IN list, 1000 columns, 64 tables in a FROM clause, 64 bytes in the name of a table or index.

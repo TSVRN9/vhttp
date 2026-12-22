@@ -14,7 +14,7 @@ rnd = random.Random(seed)
 COLS = {"t": ["a", "b", "c"], "u": ["a", "d"], "v": ["a", "d", "c"]}  # c is TEXT, the rest INT
 
 
-TEXTS = ["", "a", "ab", "b", "c"]
+TEXTS = ["", "a", "ab", "b", "c", "A", "\u00e9a"]
 # entries longer than a key: they agree up to the cut (`slots::CUT`) or differ near it
 LONG = ["b" * n + t for n in (225, 232, 600) for t in ("", "a", "b", "c")]
 
@@ -24,7 +24,7 @@ def text():
 
 
 def num(cols, depth=2):
-    k = rnd.randrange(7 if depth else 3)
+    k = rnd.randrange(8 if depth else 3)
     if k == 0:
         return str(rnd.randrange(-3, 7))
     if k == 1 or k == 2:
@@ -33,11 +33,42 @@ def num(cols, depth=2):
         return "(" + num(cols, depth - 1) + ")"
     if k == 4:
         return "- " + num(cols, depth - 1)
+    if k == 5:
+        return few(cols, depth)
     return f"({num(cols, depth - 1)} {rnd.choice(['+', '-', '*'])} {num(cols, depth - 1)})"
 
 
+def few(cols, depth):
+    a, b, c = (num(cols, depth - 1) for _ in range(3))
+    return rnd.choice([
+        f"ABS({a})", f"COALESCE({a}, {b})", f"COALESCE({a}, {b}, {c})", f"LENGTH('{text()}')",
+        f"CASE WHEN {a} < {b} THEN {c} END", f"CASE WHEN {a} IS NULL THEN {b} WHEN {b} > 1 THEN {c} ELSE {a} END",
+        f"CASE {rnd.choice(cols)} WHEN 1 THEN {a} WHEN {b} THEN {c} ELSE 7 END",
+    ])
+
+
+def operand(cols):
+    """Of IN and BETWEEN: it cannot be a `CASE e WHEN` (`sem::repeats`)."""
+    while True:
+        e = num(cols, 1)
+        if "CASE" not in e:
+            return e
+
+
+def pattern():
+    return "".join(rnd.choice(["%", "_", "a", "b", "B", "\u00e9"]) for _ in range(rnd.randrange(4)))
+
+
 def cond(cols, texts, depth=3):
-    k = rnd.randrange(8 if depth else 4)
+    k = rnd.randrange(9 if depth else 4)
+    if k == 8:
+        no = rnd.choice(["", "NOT "])
+        if texts and rnd.random() < 0.5:
+            t = rnd.choice(texts)
+            return f"{rnd.choice([t, f'LOWER({t})', f'UPPER({t})'])} {no}LIKE '{pattern()}'"
+        if rnd.random() < 0.5:
+            return f"{operand(cols)} {no}BETWEEN {num(cols, 1)} AND {num(cols, 1)}"
+        return f"{operand(cols)} {no}IN ({', '.join(rnd.choice([value(), num(cols, 1)]) for _ in range(rnd.randrange(1, 4)))})"
     if k < 3:
         return f"{num(cols, 1)} {rnd.choice(['=', '<>', '!=', '<', '<=', '>', '>='])} {num(cols, 1)}"
     if k == 3:
@@ -119,6 +150,7 @@ ours = subprocess.run([shell], input="\n".join(s for s, _ in stmts) + "\n", capt
 ours = ours.stdout.splitlines()
 assert len(ours) == len(stmts), (len(ours), len(stmts))
 db = sqlite3.connect(":memory:", isolation_level=None)
+db.execute("PRAGMA case_sensitive_like = ON")
 SAME = {setup[2]: "CREATE TABLE v (a INT NOT NULL PRIMARY KEY, d INT, c TEXT); CREATE UNIQUE INDEX unique_1 ON v (d, c)"}
 
 

@@ -8,9 +8,9 @@ verus! {
 /// Keywords and punctuation.
 #[derive(PartialEq, Eq, Structural, Clone, Copy)]
 pub enum K {
-    And, As, Asc, Begin, Boolean, By, Commit, Count, Create, Delete, Desc, Drop, False, From, Group, Having, Index, Insert, Integer,
-    Into, Is, Join, Key, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Primary, Rollback, Select, Set, Sum, Table, Text,
-    True, Unique, Update, Values, Where,
+    And, As, Asc, Begin, Between, Boolean, By, Case, Commit, Count, Create, Delete, Desc, Drop, Else, End, False, From, Group, Having,
+    In, Index, Insert, Integer, Into, Is, Join, Key, Like, Limit, Max, Min, Not, Null, Offset, On, Or, Order, Primary, Rollback,
+    Select, Set, Sum, Table, Text, Then, True, Unique, Update, Values, When, Where,
     LParen, RParen, Comma, Dot, Semi, Star, Plus, Minus, Slash, Percent, Eq, Ne, Lt, Le, Gt, Ge,
 }
 
@@ -46,9 +46,11 @@ pub open spec fn toks(s: Seq<Token>) -> Seq<STok> {
     s.map_values(|t: Token| t@)
 }
 
+/// The last four only separate: the operands of IN and of a function, and the parts of CASE.
 #[derive(PartialEq, Eq, Structural, Clone, Copy)]
 pub enum BinOp {
-    Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, Rem,
+    Or, And, Eq, Ne, Lt, Le, Gt, Ge, Like, Add, Sub, Mul, Div, Rem,
+    Comma, Then, When, Else,
 }
 
 #[derive(PartialEq, Eq, Structural, Clone, Copy)]
@@ -71,6 +73,17 @@ pub enum Expr<T> {
     /// `e IS NULL`, or `e IS NOT NULL` when the flag is set.
     IsNull(Box<Expr<T>>, bool),
     Bin(BinOp, Box<Expr<T>>, Box<Expr<T>>),
+    /// `a NOT LIKE b`; without the NOT it is a `Bin`.
+    NotLike(Box<Expr<T>>, Box<Expr<T>>),
+    /// `e [NOT] IN (list)`; the list is `Bin(Comma, Bin(Comma, a, b), c)`.
+    In(Box<Expr<T>>, bool, Box<Expr<T>>),
+    /// `e [NOT] BETWEEN a AND b`
+    Between(Box<Expr<T>>, bool, Box<Expr<T>>, Box<Expr<T>>),
+    /// `CASE WHEN body END`, or `CASE body END` when the flag is set. `body` is all between, with THEN, WHEN and ELSE as operators:
+    /// `c THEN v WHEN d THEN w ELSE x`, after `e WHEN` in the second form.
+    Case(bool, Box<Expr<T>>),
+    /// `f(list)`
+    Call(T, Box<Expr<T>>),
     /// `COUNT(*)`
     CountStar,
     Agg(AggFn, Box<Expr<T>>),
@@ -102,6 +115,11 @@ pub open spec fn ev(e: PExpr) -> SExpr
         Expr::Neg(x) => Expr::Neg(Box::new(ev(*x))),
         Expr::IsNull(x, n) => Expr::IsNull(Box::new(ev(*x)), n),
         Expr::Bin(o, l, r) => Expr::Bin(o, Box::new(ev(*l)), Box::new(ev(*r))),
+        Expr::NotLike(l, r) => Expr::NotLike(Box::new(ev(*l)), Box::new(ev(*r))),
+        Expr::In(x, n, l) => Expr::In(Box::new(ev(*x)), n, Box::new(ev(*l))),
+        Expr::Between(x, n, a, b) => Expr::Between(Box::new(ev(*x)), n, Box::new(ev(*a)), Box::new(ev(*b))),
+        Expr::Case(s, x) => Expr::Case(s, Box::new(ev(*x))),
+        Expr::Call(f, x) => Expr::Call(f@, Box::new(ev(*x))),
         Expr::CountStar => Expr::CountStar,
         Expr::Agg(f, x) => Expr::Agg(f, Box::new(ev(*x))),
     }

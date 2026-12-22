@@ -121,8 +121,9 @@ pub open spec fn cols_below(e: SRExpr, n: int) -> bool
     match e {
         RExpr::Lit(_) => true,
         RExpr::Col(i) => i < n,
-        RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) => cols_below(*x, n),
-        RExpr::Bin(_, l, r) => cols_below(*l, n) && cols_below(*r, n),
+        RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) => cols_below(*x, n),
+        RExpr::Bin(_, l, r) | RExpr::Coalesce(l, r) => cols_below(*l, n) && cols_below(*r, n),
+        RExpr::If(c, l, r) => cols_below(*c, n) && cols_below(*l, n) && cols_below(*r, n),
     }
 }
 
@@ -134,8 +135,9 @@ fn cols_below_exec(e: &XExpr, n: usize) -> (r: bool)
     match e {
         RExpr::Lit(_) => true,
         RExpr::Col(i) => *i < n,
-        RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) => cols_below_exec(x, n),
-        RExpr::Bin(_, l, r) => cols_below_exec(l, n) && cols_below_exec(r, n),
+        RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) => cols_below_exec(x, n),
+        RExpr::Bin(_, l, r) | RExpr::Coalesce(l, r) => cols_below_exec(l, n) && cols_below_exec(r, n),
+        RExpr::If(c, l, r) => cols_below_exec(c, n) && cols_below_exec(l, n) && cols_below_exec(r, n),
     }
 }
 
@@ -152,10 +154,15 @@ proof fn lemma_eval_ext(e: SRExpr, row: SRow, full: SRow)
         RExpr::Col(i) => {
             assert(full.take(row.len() as int)[i as int] == row[i as int]);
         },
-        RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) => {
+        RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) => {
             lemma_eval_ext(*x, row, full);
         },
-        RExpr::Bin(_, l, r) => {
+        RExpr::If(c, l, r) => {
+            lemma_eval_ext(*c, row, full);
+            lemma_eval_ext(*l, row, full);
+            lemma_eval_ext(*r, row, full);
+        },
+        RExpr::Bin(_, l, r) | RExpr::Coalesce(l, r) => {
             lemma_eval_ext(*l, row, full);
             lemma_eval_ext(*r, row, full);
         },
@@ -231,7 +238,7 @@ pub open spec fn value_of(e: SRExpr, row: SRow, t: Ty) -> Option<SVal> {
 }
 
 pub open spec fn compares(o: BinOp) -> bool {
-    !(o is And) && !(o is Or) && !is_arith(o)
+    o is Eq || o is Ne || o is Lt || o is Le || o is Gt || o is Ge
 }
 
 /// The bound that `l o r` puts on column `c`.
@@ -419,7 +426,7 @@ pub open spec fn least() -> SVal {
 proof fn lemma_cmp_bounds(o: BinOp, l: SRExpr, r: SRExpr, row: SRow, c: usize, t: Ty, upper: bool, v: SVal, left: bool)
     requires
         ty_of(v) == Some(t),
-        !(o is And) && !(o is Or) && !is_arith(o),
+        compares(o),
         (if left { l } else { r }) == RExpr::<Seq<u8>>::Col(c),
         forall|full: SRow| #[trigger] ext(row, full) ==> eval(if left { r } else { l }, full) == Ok::<SVal, SqlErr>(v),
     ensures

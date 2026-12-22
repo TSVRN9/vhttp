@@ -30,6 +30,9 @@ pub fn copy_expr(e: &XExpr) -> (r: XExpr)
         RExpr::Neg(x) => RExpr::Neg(Box::new(copy_expr(x))),
         RExpr::IsNull(x) => RExpr::IsNull(Box::new(copy_expr(x))),
         RExpr::Bin(o, l, r) => RExpr::Bin(*o, Box::new(copy_expr(l)), Box::new(copy_expr(r))),
+        RExpr::If(c, a, b) => RExpr::If(Box::new(copy_expr(c)), Box::new(copy_expr(a)), Box::new(copy_expr(b))),
+        RExpr::Coalesce(a, b) => RExpr::Coalesce(Box::new(copy_expr(a)), Box::new(copy_expr(b))),
+        RExpr::Fun(f, x) => RExpr::Fun(*f, Box::new(copy_expr(x))),
     }
 }
 

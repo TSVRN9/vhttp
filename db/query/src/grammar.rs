@@ -30,15 +30,25 @@ pub open spec fn op_tok(o: BinOp) -> K {
         BinOp::Mul => K::Star,
         BinOp::Div => K::Slash,
         BinOp::Rem => K::Percent,
+        BinOp::Like => K::Like,
+        BinOp::Comma => K::Comma,
+        BinOp::Then => K::Then,
+        BinOp::When => K::When,
+        BinOp::Else => K::Else,
     }
 }
 
-/// Precedence, loosest first: OR, AND, NOT, comparison and IS, + -, * / %, unary minus.
+/// Precedence, loosest first: OR, AND, NOT, comparison (LIKE, IN, BETWEEN and IS as well), + -, * / %, unary minus. Below 1 are
+/// those that are no operators of an expression: the comma of a list, and THEN, WHEN and ELSE.
 pub open spec fn prec(o: BinOp) -> int {
     match o {
+        BinOp::Else => -3,
+        BinOp::When => -2,
+        BinOp::Then => -1,
+        BinOp::Comma => 0,
         BinOp::Or => 1,
         BinOp::And => 2,
-        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 4,
+        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Like => 4,
         BinOp::Add | BinOp::Sub => 5,
         BinOp::Mul | BinOp::Div | BinOp::Rem => 6,
     }
@@ -48,7 +58,7 @@ pub open spec fn level(e: SExpr) -> int {
     match e {
         Expr::Bin(o, _, _) => prec(o),
         Expr::Not(_) => 3,
-        Expr::IsNull(_, _) => 4,
+        Expr::IsNull(_, _) | Expr::NotLike(_, _) | Expr::In(_, _, _) | Expr::Between(_, _, _, _) => 4,
         Expr::Neg(_) => 7,
         _ => 8,
     }
@@ -70,6 +80,14 @@ pub open spec fn y_col(q: Option<Name>, c: Name) -> Seq<STok> {
     }
 }
 
+pub open spec fn y_not(n: bool) -> Seq<STok> {
+    if n {
+        k(K::Not)
+    } else {
+        Seq::empty()
+    }
+}
+
 pub open spec fn y_expr(e: SExpr) -> Seq<STok>
     decreases e,
 {
@@ -87,6 +105,11 @@ pub open spec fn y_expr(e: SExpr) -> Seq<STok>
             seq![Tok::K(K::Is), Tok::K(K::Null)]
         },
         Expr::Bin(o, l, r) => y_expr(*l) + k(op_tok(o)) + y_expr(*r),
+        Expr::NotLike(l, r) => y_expr(*l) + (seq![Tok::K(K::Not), Tok::K(K::Like)] + y_expr(*r)),
+        Expr::In(x, n, l) => y_expr(*x) + (y_not(n) + (seq![Tok::K(K::In), Tok::K(K::LParen)] + (y_expr(*l) + k(K::RParen)))),
+        Expr::Between(x, n, a, b) => y_expr(*x) + (y_not(n) + (k(K::Between) + (y_expr(*a) + (k(K::And) + y_expr(*b))))),
+        Expr::Case(s, x) => (if s { k(K::Case) } else { seq![Tok::K(K::Case), Tok::K(K::When)] }) + y_expr(*x) + k(K::End),
+        Expr::Call(f, x) => seq![Tok::Id(f), Tok::K(K::LParen)] + y_expr(*x) + k(K::RParen),
         Expr::CountStar => seq![Tok::K(K::Count), Tok::K(K::LParen), Tok::K(K::Star), Tok::K(K::RParen)],
         Expr::Agg(f, x) => seq![Tok::K(agg_tok(f)), Tok::K(K::LParen)] + y_expr(*x) + k(K::RParen),
     }
@@ -97,13 +120,26 @@ pub open spec fn prec_ok(e: SExpr) -> bool
     decreases e,
 {
     match e {
-        Expr::Paren(x) => prec_ok(*x),
+        Expr::Paren(x) => prec_ok(*x) && level(*x) >= 1,
         Expr::Not(x) => prec_ok(*x) && level(*x) >= 3,
         Expr::Neg(x) => prec_ok(*x) && level(*x) >= 7,
         Expr::IsNull(x, _) => prec_ok(*x) && level(*x) >= 4,
         Expr::Bin(o, l, r) => prec_ok(*l) && prec_ok(*r) && level(*l) >= prec(o) && level(*r) > prec(o),
-        Expr::Agg(_, x) => prec_ok(*x),
+        Expr::NotLike(l, r) => prec_ok(*l) && prec_ok(*r) && level(*l) >= 4 && level(*r) > 4,
+        Expr::In(x, _, l) => prec_ok(*x) && prec_ok(*l) && level(*x) >= 4 && level(*l) >= 0,
+        Expr::Between(x, _, a, b) => prec_ok(*x) && prec_ok(*a) && prec_ok(*b) && level(*x) >= 4 && level(*a) > 4 && level(*b) > 4,
+        Expr::Case(_, x) => prec_ok(*x),
+        Expr::Call(_, x) => prec_ok(*x) && level(*x) >= 0,
+        Expr::Agg(_, x) => prec_ok(*x) && level(*x) >= 1,
         _ => true,
+    }
+}
+
+pub open spec fn larger(a: nat, b: nat) -> nat {
+    if a >= b {
+        a
+    } else {
+        b
     }
 }
 
@@ -111,14 +147,16 @@ pub open spec fn height(e: SExpr) -> nat
     decreases e,
 {
     match e {
-        Expr::Paren(x) | Expr::Not(x) | Expr::Neg(x) | Expr::IsNull(x, _) | Expr::Agg(_, x) => height(*x) + 1,
-        Expr::Bin(_, l, r) => if height(*l) >= height(*r) { height(*l) + 1 } else { height(*r) + 1 },
+        Expr::Paren(x) | Expr::Not(x) | Expr::Neg(x) | Expr::IsNull(x, _) | Expr::Agg(_, x) | Expr::Case(_, x) | Expr::Call(_, x) =>
+            height(*x) + 1,
+        Expr::Bin(_, l, r) | Expr::NotLike(l, r) | Expr::In(l, _, r) => larger(height(*l), height(*r)) + 1,
+        Expr::Between(x, _, a, b) => larger(height(*x), larger(height(*a), height(*b))) + 1,
         _ => 1,
     }
 }
 
 pub open spec fn wf_expr(e: SExpr) -> bool {
-    prec_ok(e) && height(e) <= MAX_DEPTH
+    prec_ok(e) && level(e) >= 1 && height(e) <= MAX_DEPTH
 }
 
 /// A comma-separated list.

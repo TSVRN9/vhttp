@@ -932,6 +932,7 @@ pub open spec fn p_paren<T: Syn>(s: Seq<STok>) -> Option<(Seq<T::V>, Seq<STok>)>
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_paren_sound<T: ListSyn>(s: Seq<STok>, f: spec_fn(T::V) -> Seq<STok>)
     requires
         is_y::<T>(f),
@@ -1972,6 +1973,7 @@ proof fn lemma_delete_complete(table: Name, wher: Option<SExpr>, z: Seq<STok>)
     lemma_opt_complete::<PExpr>(K::Where, wher, z, |e: SExpr| y_expr(e));
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_stmt_complete(q: SStmt, z: Seq<STok>)
     requires
         wf_stmt(q),
@@ -1979,6 +1981,7 @@ proof fn lemma_stmt_complete(q: SStmt, z: Seq<STok>)
     ensures
         p_stmt(y_stmt(q) + z) == Some((q, z)),
 {
+    hide(wf_expr);
     hide(p_create);
     hide(p_insert);
     hide(p_update);

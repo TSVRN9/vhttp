@@ -281,3 +281,42 @@ fn unique_constraints() {
     assert_eq!(db.err("CREATE TABLE u (a INT, PRIMARY KEY (a), PRIMARY KEY (a))"), "primary key");
     assert_eq!(db.err("CREATE TABLE u (a INT PRIMARY KEY, UNIQUE (b))"), "column");
 }
+
+#[test]
+fn comparisons_that_are_no_operator() {
+    let mut db = Db::new(T);
+    assert_eq!(db.rows("SELECT id FROM t WHERE n BETWEEN 10 AND 15 OR id IN (3, 7)"), "1;3");
+    assert_eq!(db.rows("SELECT id FROM t WHERE n NOT BETWEEN 10 AND 15 AND id NOT IN (3, 7)"), "2");
+    // a NULL in the list: not TRUE for what is not in it
+    assert_eq!(db.rows("SELECT id FROM t WHERE id NOT IN (3, NULL)"), "");
+    assert_eq!(db.rows("SELECT id IN (3, NULL) FROM t"), "null;null;true");
+    assert_eq!(db.rows("SELECT 'a_%' LIKE 'a__', 'abc' LIKE 'A%', 'abc' LIKE '%c', '' LIKE '%', '' LIKE '_', NULL LIKE 'a'"), "true,false,true,true,false,null");
+    assert_eq!(db.rows("SELECT 'a' NOT LIKE 'b' AND 1 IN (1) AND 2 BETWEEN 1 AND 2 = TRUE"), "true");
+    assert_eq!(db.err("SELECT 1 IN ('a')"), "type");
+    assert_eq!(db.err("SELECT 1 LIKE '1'"), "type");
+    assert_eq!(db.err("SELECT 1 IN ()"), "syntax");
+    assert_eq!(db.err("SELECT 1 BETWEEN 2"), "syntax");
+    assert_eq!(db.err("SELECT 1 IN (1) IN (TRUE)"), "too many");
+    assert_eq!(db.err("SELECT 1, 2 THEN 3"), "syntax");
+}
+
+#[test]
+fn case_and_functions() {
+    let mut db = Db::new(T);
+    assert_eq!(db.rows("SELECT CASE WHEN n > 10 THEN 'big' WHEN n IS NULL THEN 'none' ELSE 'small' END FROM t"), "small;big;none");
+    assert_eq!(db.rows("SELECT CASE id WHEN 1 THEN 10 WHEN 2 THEN 20 END FROM t"), "10;20;null");
+    // only the arm that is taken counts
+    assert_eq!(db.rows("SELECT CASE WHEN id = 3 THEN 0 ELSE 6 / (id - 3) END FROM t"), "-3;-6;0");
+    assert_eq!(db.rows("SELECT COALESCE(n, id / 0) FROM t WHERE n > 0"), "10;20");
+    assert_eq!(db.rows("SELECT COALESCE(n, id, 1 / 0), ABS(0 - id) FROM t WHERE id = 3"), "3,3");
+    assert_eq!(db.rows("SELECT LENGTH('h\u{e9}'), LOWER('A\u{c9}'), UPPER('b')"), "2,a\u{c9},B");
+    assert_eq!(db.rows("SELECT SUM(CASE WHEN n > 10 THEN 1 ELSE 0 END), CASE WHEN COUNT(*) > 2 THEN MAX(id) END FROM t"), "1,3");
+    assert_eq!(db.err("SELECT ABS(-9223372036854775808)"), "range");
+    assert_eq!(db.err("SELECT CASE WHEN TRUE THEN 1 ELSE 'a' END"), "type");
+    assert_eq!(db.err("SELECT CASE WHEN 1 THEN 1 END"), "type");
+    assert_eq!(db.err("SELECT CASE 1 ELSE 2 END"), "syntax");
+    assert_eq!(db.err("SELECT nosuch(1)"), "syntax");
+    // a function's name can still be a column's
+    db.rows("CREATE TABLE u (length INT PRIMARY KEY)");
+    assert_eq!(db.rows("SELECT length FROM u"), "");
+}

@@ -1,6 +1,7 @@
 //! Evaluation of resolved expressions, proved equal to `sem::eval`.
 use crate::ast::*;
 use crate::sem::*;
+use crate::text::*;
 use crate::val::*;
 use core::cmp::Ordering;
 use vstd::prelude::*;
@@ -19,6 +20,9 @@ pub open spec fn rv(e: XExpr) -> SRExpr
         RExpr::Neg(x) => RExpr::Neg(Box::new(rv(*x))),
         RExpr::IsNull(x) => RExpr::IsNull(Box::new(rv(*x))),
         RExpr::Bin(o, l, r) => RExpr::Bin(o, Box::new(rv(*l)), Box::new(rv(*r))),
+        RExpr::If(c, a, b) => RExpr::If(Box::new(rv(*c)), Box::new(rv(*a)), Box::new(rv(*b))),
+        RExpr::Coalesce(a, b) => RExpr::Coalesce(Box::new(rv(*a)), Box::new(rv(*b))),
+        RExpr::Fun(f, x) => RExpr::Fun(f, Box::new(rv(*x))),
     }
 }
 
@@ -177,6 +181,11 @@ fn strict_op_exec(o: BinOp, a: &Value, b: &Value) -> (r: Result<Value, SqlErr>)
             (Val::Int(x), Val::Int(y)) => arith_exec(o, *x, *y),
             _ => Err(SqlErr::WrongType),
         }
+    } else if matches!(o, BinOp::Like) {
+        match (a, b) {
+            (Val::Text(t), Val::Text(p)) => Ok(Val::Bool(like_exec(t.as_slice(), p.as_slice()))),
+            _ => Err(SqlErr::WrongType),
+        }
     } else {
         let same = match (a, b) {
             (Val::Bool(_), Val::Bool(_)) => true,
@@ -189,6 +198,20 @@ fn strict_op_exec(o: BinOp, a: &Value, b: &Value) -> (r: Result<Value, SqlErr>)
         } else {
             Err(SqlErr::WrongType)
         }
+    }
+}
+
+fn fun_op_exec(f: Fun, a: Value) -> (r: Result<Value, SqlErr>)
+    ensures
+        resv(r) == fun_op(f, a@),
+{
+    match (f, a) {
+        (_, Val::Null) => Ok(Val::Null),
+        (Fun::Abs, Val::Int(i)) => in_i64_exec(abs_exec(i) as i128),
+        (Fun::Length, Val::Text(t)) => in_i64_exec(chars_exec(t.as_slice()) as i128),
+        (Fun::Lower, Val::Text(t)) => Ok(Val::Text(lower_exec(t.as_slice()))),
+        (Fun::Upper, Val::Text(t)) => Ok(Val::Text(upper_exec(t.as_slice()))),
+        _ => Err(SqlErr::WrongType),
     }
 }
 
@@ -273,6 +296,20 @@ pub fn eval_exec(e: &XExpr, row: &Vec<Value>) -> (r: Result<Value, SqlErr>)
         RExpr::IsNull(x) => match eval_exec(x, row) {
             Ok(Val::Null) => Ok(Val::Bool(true)),
             Ok(_) => Ok(Val::Bool(false)),
+            Err(e) => Err(e),
+        },
+        RExpr::If(c, a, b) => match eval_exec(c, row) {
+            Err(e) => Err(e),
+            Ok(Val::Bool(true)) => eval_exec(a, row),
+            Ok(Val::Bool(false)) | Ok(Val::Null) => eval_exec(b, row),
+            Ok(_) => Err(SqlErr::WrongType),
+        },
+        RExpr::Coalesce(a, b) => match eval_exec(a, row) {
+            Ok(Val::Null) => eval_exec(b, row),
+            r => r,
+        },
+        RExpr::Fun(f, x) => match eval_exec(x, row) {
+            Ok(v) => fun_op_exec(*f, v),
             Err(e) => Err(e),
         },
         RExpr::Bin(o, l, r) => match *o {

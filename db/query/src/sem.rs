@@ -14,7 +14,7 @@ verus! {
 
 #[derive(PartialEq, Eq, Structural, Clone, Copy)]
 pub enum SqlErr {
-    /// Not a statement of the grammar.
+    /// Not a statement of the grammar, or a call of a function that there is not.
     Syntax,
     NoSuchTable,
     TableExists,
@@ -26,7 +26,7 @@ pub enum SqlErr {
     /// A table needs exactly one PRIMARY KEY.
     PrimaryKey,
     /// More than `MAX_COLS` columns in a table or in a group's row, or `MAX_JOIN` tables in a FROM clause, or `MAX_NAME` bytes in the
-    /// name of a new table or index.
+    /// name of a new table or index. Also a comparison that repeats its left operand inside such an operand, see `repeats`.
     TooMany,
     WrongType,
     /// A VALUES row of the wrong length.
@@ -204,6 +204,17 @@ pub enum RExpr<T> {
     Neg(Box<RExpr<T>>),
     IsNull(Box<RExpr<T>>),
     Bin(BinOp, Box<RExpr<T>>, Box<RExpr<T>>),
+    /// The second if the first is true, else the third.
+    If(Box<RExpr<T>>, Box<RExpr<T>>, Box<RExpr<T>>),
+    /// The first if it is not NULL, else the second.
+    Coalesce(Box<RExpr<T>>, Box<RExpr<T>>),
+    Fun(Fun, Box<RExpr<T>>),
+}
+
+/// Functions of one argument: NULL for NULL.
+#[derive(PartialEq, Eq, Structural, Clone, Copy)]
+pub enum Fun {
+    Abs, Length, Lower, Upper,
 }
 
 pub type SRExpr = RExpr<Seq<u8>>;
@@ -263,6 +274,78 @@ pub open spec fn cmp_holds(o: BinOp, c: Ordering) -> bool {
     }
 }
 
+/// A byte that goes on with a character of UTF-8.
+pub open spec fn goes_on(b: u8) -> bool {
+    0x80 <= b <= 0xbf
+}
+
+/// `t` without the rest of a character, whose first byte is off already.
+pub open spec fn skip_rest(t: Seq<u8>) -> Seq<u8>
+    decreases t.len(),
+{
+    if t.len() > 0 && goes_on(t[0]) {
+        skip_rest(t.skip(1))
+    } else {
+        t
+    }
+}
+
+/// `t LIKE p`: in `p`, `%` is any text, `_` one character, and any other byte itself.
+pub open spec fn like(t: Seq<u8>, p: Seq<u8>) -> bool
+    decreases p.len(), t.len(),
+{
+    if p.len() == 0 {
+        t.len() == 0
+    } else if p[0] == 37 {
+        like(t, p.skip(1)) || (t.len() > 0 && like(t.skip(1), p))
+    } else if t.len() == 0 {
+        false
+    } else if p[0] == 95 {
+        like(skip_rest(t.skip(1)), p.skip(1))
+    } else {
+        t[0] == p[0] && like(t.skip(1), p.skip(1))
+    }
+}
+
+/// The number of characters of a text in UTF-8.
+pub open spec fn chars(t: Seq<u8>) -> nat
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        0
+    } else {
+        chars(t.drop_last()) + if goes_on(t.last()) { 0nat } else { 1 }
+    }
+}
+
+/// Only the letters of ASCII have a case.
+pub open spec fn lower(b: u8) -> u8 {
+    if 65 <= b <= 90 {
+        (b + 32) as u8
+    } else {
+        b
+    }
+}
+
+pub open spec fn upper(b: u8) -> u8 {
+    if 97 <= b <= 122 {
+        (b - 32) as u8
+    } else {
+        b
+    }
+}
+
+pub open spec fn fun_op(f: Fun, a: SVal) -> Res<SVal> {
+    match (f, a) {
+        (_, Val::Null) => Ok(Val::Null),
+        (Fun::Abs, Val::Int(i)) => in_i64(abs(i as int)),
+        (Fun::Length, Val::Text(t)) => in_i64(chars(t) as int),
+        (Fun::Lower, Val::Text(t)) => Ok(Val::Text(t.map_values(|b: u8| lower(b)))),
+        (Fun::Upper, Val::Text(t)) => Ok(Val::Text(t.map_values(|b: u8| upper(b)))),
+        _ => Err(SqlErr::WrongType),
+    }
+}
+
 /// Comparison and arithmetic. A NULL operand gives NULL.
 pub open spec fn strict_op(o: BinOp, a: SVal, b: SVal) -> Res<SVal> {
     if a is Null || b is Null {
@@ -270,6 +353,11 @@ pub open spec fn strict_op(o: BinOp, a: SVal, b: SVal) -> Res<SVal> {
     } else if is_arith(o) {
         match (a, b) {
             (Val::Int(x), Val::Int(y)) => arith(o, x as int, y as int),
+            _ => Err(SqlErr::WrongType),
+        }
+    } else if o is Like {
+        match (a, b) {
+            (Val::Text(t), Val::Text(p)) => Ok(Val::Bool(like(t, p))),
             _ => Err(SqlErr::WrongType),
         }
     } else if ty_of(a) == ty_of(b) {
@@ -354,6 +442,20 @@ pub open spec fn eval(e: SRExpr, row: SRow) -> Res<SVal>
             Err(e) => Err(e),
         },
         RExpr::Bin(o, l, r) => bin_op(o, eval(*l, row), eval(*r, row)),
+        RExpr::If(c, a, b) => match eval(*c, row) {
+            Err(e) => Err(e),
+            Ok(Val::Bool(true)) => eval(*a, row),
+            Ok(Val::Bool(false)) | Ok(Val::Null) => eval(*b, row),
+            Ok(_) => Err(SqlErr::WrongType),
+        },
+        RExpr::Coalesce(a, b) => match eval(*a, row) {
+            Ok(Val::Null) => eval(*b, row),
+            r => r,
+        },
+        RExpr::Fun(f, x) => match eval(*x, row) {
+            Ok(v) => fun_op(f, v),
+            Err(e) => Err(e),
+        },
     }
 }
 
@@ -753,10 +855,128 @@ pub open spec fn bin_ty(o: BinOp, a: OTy, b: OTy) -> Res<Ty> {
         } else {
             Err(SqlErr::WrongType)
         }
+    } else if o is Like {
+        if fits(a, Ty::Text) && fits(b, Ty::Text) {
+            Ok(Ty::Bool)
+        } else {
+            Err(SqlErr::WrongType)
+        }
+    } else if is_sep(o) {
+        Err(SqlErr::Syntax)
     } else if same_ty(a, b) {
         Ok(Ty::Bool)
     } else {
         Err(SqlErr::WrongType)
+    }
+}
+
+/// No operator: it stands where it separates something, or the text is no statement.
+pub open spec fn is_sep(o: BinOp) -> bool {
+    o is Comma || o is Then || o is When || o is Else
+}
+
+pub open spec fn b_bin(o: BinOp, a: Bound, b: Bound) -> Res<Bound> {
+    match bin_ty(o, a.ty, b.ty) {
+        Err(e) => Err(e),
+        Ok(t) => Ok(Bound { e: RExpr::Bin(o, Box::new(a.e), Box::new(b.e)), ty: Some(t), aggs: b.aggs }),
+    }
+}
+
+pub open spec fn b_not(not: bool, e: SRExpr) -> SRExpr {
+    if not {
+        RExpr::Not(Box::new(e))
+    } else {
+        e
+    }
+}
+
+/// Holds an IN, a BETWEEN or a `CASE e WHEN`. They compare one operand several times, and stand for an expression that has it as
+/// often. None can be in the operand of another, so that this expression does not get much longer than the text.
+pub open spec fn repeats(e: SExpr) -> bool
+    decreases e,
+{
+    match e {
+        Expr::In(_, _, _) | Expr::Between(_, _, _, _) => true,
+        Expr::Case(b, x) => b || repeats(*x),
+        Expr::Paren(x) | Expr::Not(x) | Expr::Neg(x) | Expr::IsNull(x, _) | Expr::Call(_, x) => repeats(*x),
+        Expr::Bin(_, l, r) | Expr::NotLike(l, r) => repeats(*l) || repeats(*r),
+        _ => false,
+    }
+}
+
+pub open spec fn fun_of(f: Name) -> Option<Fun> {
+    if f == b"abs"@ {
+        Some(Fun::Abs)
+    } else if f == b"length"@ {
+        Some(Fun::Length)
+    } else if f == b"lower"@ {
+        Some(Fun::Lower)
+    } else if f == b"upper"@ {
+        Some(Fun::Upper)
+    } else {
+        None
+    }
+}
+
+/// The type of the argument and that of the result.
+pub open spec fn fun_ty(f: Fun) -> (Ty, Ty) {
+    match f {
+        Fun::Abs => (Ty::Int, Ty::Int),
+        Fun::Length => (Ty::Text, Ty::Int),
+        _ => (Ty::Text, Ty::Text),
+    }
+}
+
+pub open spec fn b_fun(f: Fun, b: Bound) -> Res<Bound> {
+    if fits(b.ty, fun_ty(f).0) {
+        Ok(Bound { e: RExpr::Fun(f, Box::new(b.e)), ty: Some(fun_ty(f).1), aggs: b.aggs })
+    } else {
+        Err(SqlErr::WrongType)
+    }
+}
+
+/// The common type of two values, one of which is the result.
+pub open spec fn b_coalesce(a: Bound, b: Bound) -> Res<Bound> {
+    if same_ty(a.ty, b.ty) {
+        Ok(Bound { e: RExpr::Coalesce(Box::new(a.e), Box::new(b.e)), ty: if a.ty is None { b.ty } else { a.ty }, aggs: b.aggs })
+    } else {
+        Err(SqlErr::WrongType)
+    }
+}
+
+/// `c` if there is no `x`, else `x = c`.
+pub open spec fn b_when(x: Option<(SRExpr, OTy)>, c: Bound) -> Res<Bound> {
+    match x {
+        Some((e, ty)) => b_bin(BinOp::Eq, Bound { e, ty, aggs: c.aggs }, c),
+        None => if fits(c.ty, Ty::Bool) {
+            Ok(c)
+        } else {
+            Err(SqlErr::WrongType)
+        },
+    }
+}
+
+pub open spec fn b_if(c: SRExpr, v: Bound, els: Bound) -> Res<Bound> {
+    if same_ty(v.ty, els.ty) {
+        Ok(
+            Bound {
+                e: RExpr::If(Box::new(c), Box::new(v.e), Box::new(els.e)),
+                ty: if v.ty is None { els.ty } else { v.ty },
+                aggs: v.aggs,
+            },
+        )
+    } else {
+        Err(SqlErr::WrongType)
+    }
+}
+
+/// What stands between CASE and the first WHEN: the left end of the body.
+pub open spec fn case_of(b: SExpr) -> SExpr
+    decreases b,
+{
+    match b {
+        Expr::Bin(BinOp::When, l, _) => case_of(*l),
+        _ => b,
     }
 }
 
@@ -784,9 +1004,29 @@ pub open spec fn b_agg(cx: Cx, f: AggFn, arg: SRExpr, ty: OTy, aggs: Seq<SAgg>) 
     }
 }
 
+pub proof fn lemma_case_of(b: SExpr)
+    ensures
+        case_of(b) == b || is_smaller_than(case_of(b), b),
+    decreases b,
+{
+    if let Expr::Bin(BinOp::When, l, _) = b {
+        lemma_case_of(*l);
+    }
+}
+
+#[via_fn]
+proof fn bind_smaller(e: SExpr, cx: Cx, aggs: Seq<SAgg>) {
+    if let Expr::Case(_, b) = e {
+        lemma_case_of(*b);
+        if let Expr::Bin(BinOp::Else, l, _) = *b {
+            lemma_case_of(*l);
+        }
+    }
+}
+
 /// Binds `e`; `aggs` are the aggregates found before.
 pub open spec fn bind(e: SExpr, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound>
-    decreases e,
+    decreases e, 0int via bind_smaller
 {
     match e {
         Expr::Num(n) => if n <= i64::MAX {
@@ -846,11 +1086,93 @@ pub open spec fn bind(e: SExpr, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound>
             Err(e) => Err(e),
             Ok(a) => match bind(*r, cx, a.aggs) {
                 Err(e) => Err(e),
-                Ok(b) => match bin_ty(o, a.ty, b.ty) {
+                Ok(b) => b_bin(o, a, b),
+            },
+        },
+        Expr::NotLike(l, r) => match bind(*l, cx, aggs) {
+            Err(e) => Err(e),
+            Ok(a) => match bind(*r, cx, a.aggs) {
+                Err(e) => Err(e),
+                Ok(b) => match b_bin(BinOp::Like, a, b) {
                     Err(e) => Err(e),
-                    Ok(t) => Ok(Bound { e: RExpr::Bin(o, Box::new(a.e), Box::new(b.e)), ty: Some(t), aggs: b.aggs }),
+                    Ok(x) => Ok(Bound { e: b_not(true, x.e), ..x }),
                 },
             },
+        },
+        // x IN (a, b) is x = a OR x = b
+        Expr::In(x, not, l) => if repeats(*x) {
+            Err(SqlErr::TooMany)
+        } else {
+            match bind(*x, cx, aggs) {
+                Err(e) => Err(e),
+                Ok(a) => match bind_in(a.e, a.ty, *l, cx, a.aggs) {
+                    Err(e) => Err(e),
+                    Ok(b) => Ok(Bound { e: b_not(not, b.e), ..b }),
+                },
+            }
+        },
+        // x BETWEEN a AND b is x >= a AND x <= b
+        Expr::Between(x, not, l, r) => if repeats(*x) {
+            Err(SqlErr::TooMany)
+        } else {
+            match bind(*x, cx, aggs) {
+                Err(e) => Err(e),
+                Ok(x) => match bind(*l, cx, x.aggs) {
+                    Err(e) => Err(e),
+                    Ok(a) => match bind(*r, cx, a.aggs) {
+                        Err(e) => Err(e),
+                        Ok(b) => match (b_bin(BinOp::Ge, x, a), b_bin(BinOp::Le, x, b)) {
+                            (Err(e), _) => Err(e),
+                            (_, Err(e)) => Err(e),
+                            (Ok(p), Ok(q)) => Ok(
+                                Bound {
+                                    e: b_not(not, RExpr::Bin(BinOp::And, Box::new(p.e), Box::new(q.e))),
+                                    ty: Some(Ty::Bool),
+                                    aggs: b.aggs,
+                                },
+                            ),
+                        },
+                    },
+                },
+            }
+        },
+        // the parts are bound from the last to the first; without ELSE it is ELSE NULL
+        Expr::Case(of, b) => {
+            let els = match *b {
+                Expr::Bin(BinOp::Else, _, e) => bind(*e, cx, aggs),
+                _ => b_lit(Val::Null, aggs),
+            };
+            let arms = match *b {
+                Expr::Bin(BinOp::Else, l, _) => *l,
+                _ => *b,
+            };
+            match els {
+                Err(e) => Err(e),
+                Ok(els) => if of {
+                    let x = case_of(arms);
+                    if repeats(x) {
+                        Err(SqlErr::TooMany)
+                    } else {
+                        match bind(x, cx, els.aggs) {
+                            Err(e) => Err(e),
+                            Ok(x) => bind_case(arms, Some((x.e, x.ty)), cx, Bound { aggs: x.aggs, ..els }),
+                        }
+                    }
+                } else {
+                    bind_case(arms, None, cx, els)
+                },
+            }
+        },
+        Expr::Call(f, x) => if f == b"coalesce"@ {
+            bind_coalesce(*x, cx, aggs)
+        } else {
+            match fun_of(f) {
+                None => Err(SqlErr::Syntax),
+                Some(f) => match bind(*x, cx, aggs) {
+                    Err(e) => Err(e),
+                    Ok(b) => b_fun(f, b),
+                },
+            }
         },
         Expr::CountStar => b_agg(cx, AggFn::Count, RExpr::Lit(Val::Bool(true)), Some(Ty::Int), aggs),
         Expr::Agg(f, x) => match bind(*x, Cx { group: None, ..cx }, Seq::empty()) {
@@ -860,6 +1182,76 @@ pub open spec fn bind(e: SExpr, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound>
                 Ok(t) => b_agg(cx, f, b.e, t, aggs),
             },
         },
+    }
+}
+
+/// `x = a OR x = b ..` for the list `l`.
+pub open spec fn bind_in(x: SRExpr, ty: OTy, l: SExpr, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound>
+    decreases l, 1int,
+{
+    match l {
+        Expr::Bin(BinOp::Comma, s, last) => match bind_in(x, ty, *s, cx, aggs) {
+            Err(e) => Err(e),
+            Ok(a) => match bind(*last, cx, a.aggs) {
+                Err(e) => Err(e),
+                Ok(b) => match b_bin(BinOp::Eq, Bound { e: x, ty, aggs }, b) {
+                    Err(e) => Err(e),
+                    Ok(b) => b_bin(BinOp::Or, a, b),
+                },
+            },
+        },
+        _ => match bind(l, cx, aggs) {
+            Err(e) => Err(e),
+            Ok(b) => b_bin(BinOp::Eq, Bound { e: x, ty, aggs }, b),
+        },
+    }
+}
+
+pub open spec fn bind_coalesce(l: SExpr, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound>
+    decreases l, 1int,
+{
+    match l {
+        Expr::Bin(BinOp::Comma, s, last) => match bind_coalesce(*s, cx, aggs) {
+            Err(e) => Err(e),
+            Ok(a) => match bind(*last, cx, a.aggs) {
+                Err(e) => Err(e),
+                Ok(b) => b_coalesce(a, b),
+            },
+        },
+        _ => bind(l, cx, aggs),
+    }
+}
+
+/// The arms `c THEN v WHEN ..`, `els` if none of them is taken. `x` is what `CASE x` compares, and the arms begin after it.
+pub open spec fn bind_case(arms: SExpr, x: Option<(SRExpr, OTy)>, cx: Cx, els: Bound) -> Res<Bound>
+    decreases arms, 1int,
+{
+    let (before, arm) = match arms {
+        Expr::Bin(BinOp::When, l, r) => (Some(l), *r),
+        _ => (None, arms),
+    };
+    match arm {
+        Expr::Bin(BinOp::Then, c, v) => match bind(*v, cx, els.aggs) {
+            Err(e) => Err(e),
+            Ok(v) => match bind(*c, cx, v.aggs) {
+                Err(e) => Err(e),
+                Ok(c) => match b_when(x, c) {
+                    Err(e) => Err(e),
+                    Ok(c) => match b_if(c.e, Bound { aggs: c.aggs, ..v }, els) {
+                        Err(e) => Err(e),
+                        Ok(r) => match before {
+                            Some(l) => if x is Some && !(*l matches Expr::Bin(BinOp::When, _, _)) {
+                                Ok(r)
+                            } else {
+                                bind_case(*l, x, cx, r)
+                            },
+                            None => if x is Some { Err(SqlErr::Syntax) } else { Ok(r) },
+                        },
+                    },
+                },
+            },
+        },
+        _ => Err(SqlErr::Syntax),
     }
 }
 
@@ -892,8 +1284,9 @@ pub open spec fn has_agg(e: SExpr) -> bool
 {
     match e {
         Expr::CountStar | Expr::Agg(_, _) => true,
-        Expr::Paren(x) | Expr::Not(x) | Expr::Neg(x) | Expr::IsNull(x, _) => has_agg(*x),
-        Expr::Bin(_, l, r) => has_agg(*l) || has_agg(*r),
+        Expr::Paren(x) | Expr::Not(x) | Expr::Neg(x) | Expr::IsNull(x, _) | Expr::Case(_, x) | Expr::Call(_, x) => has_agg(*x),
+        Expr::Bin(_, l, r) | Expr::NotLike(l, r) | Expr::In(l, _, r) => has_agg(*l) || has_agg(*r),
+        Expr::Between(x, _, a, b) => has_agg(*x) || has_agg(*a) || has_agg(*b),
         _ => false,
     }
 }
