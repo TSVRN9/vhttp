@@ -916,6 +916,80 @@ cmp %rax,%rbp | je
 cmp $0x1,%rbp | je
 ```
 
+- **2026-12-22, cl-membound2 on phase-cl-membound2 (37d8f04a and the constant-loop HMAC), rustc 1.98.1, GNU objdump 2.47.20260726 (upstream binutils-2.47 built from source; the recorded `objdump` line is kept).** New: `sha256::{sha256_short, sha256_empty}`, `hmac::{hmac_sha256_short, hmac_sha256_32}`, the ghost `hkdf::lemma_expand_32`. Units 2 -> 2, 229 -> 235 fns, no structural rule failed, no `X` line changed. The larger `sha256` changed the partition: it moved to the second unit and `gcm` to the first, beside `aes`, so calls between them changed between in-unit and cross-unit and LLVM laid some callers out again.
+  - **Baseline.** The kept dump of the last record's build, whose crypto digest lines equal the tracked ones.
+  - **Compared per function with it: 53 byte-identical, 157 equal but for the `anon` hash and counter, 19 changed, 6 new, 0 gone.** The counters map one-to-one except in 40 comparisons, all of the message constant of 8-line ghost stubs, of which each unit now has its own copy. The two `I anon` lines are renamed with the same content digests.
+  - **Of the 19, 10 differ in a relocation's spelling or a jump target's label only:** `SpecPoint::arrow_Affine_0`, `aes128_encrypt_block`, `aes128_encrypt_block_work`, `pad_be`, `p256_ecdsa_sign`, `gcm_tag_exec`, `hkdf_expand_work`, `rsa_pss_sha256_sign`, `rsasp1`, `shift_sel`. `encrypt_rk` lost, and `sha256_cat` gained, the one instruction that returns the output's pointer (local, or global, now). `sha256` is a tail call.
+  - **Read whole, the rest and the new ones** (instructions/jcc/cmov/setcc, before and after):
+    - `hmac_sha256_core` (131/7/0/0 -> 127/7/0/0): the hashed key goes into its frame slot without a copy; the jumps are the key's length against 0x40, the pad counter against 0x40 and 0x1f, and the counter against the length. The four wipes are there.
+    - `aes128_gcm_open` (88/5/0/0 -> 93/5/0/0), `aes128_gcm_seal` (75/2/0/0 -> 80/2/0/0): the sealed length against 16, `tag_ne`'s verdict (its `ct-declassify:` row), the output's length and sign, allocation results. The added instructions keep the output pointer and save registers.
+    - `gctr_write` (195/22/4/0 -> 192/22/4/0): the nonce's length, the data's length, the block offset, the chunk's length and the copy counters; the `cmov`s take the minimum of such lengths. The tail copy uses 16-octet stores.
+    - `aes128_gcm_open_sel` (318/21/3/0 -> 333/22/3/0), `aes128_gcm_seal_sel` (594/46/0/0 -> 595/48/0/0): slice bounds of `lo + k`, the output's counter against `lo + k` and the lengths, capacities, allocation results, and in open `tag_ne`'s verdict once. The padding choice `d` and its four masks reach `xor`, `and`, `or`, `add` and shifts by constants only; the 3 `cmovb` select on the counter against a length. The tag's octets are only stored.
+    - `sha256_short` (new, 155/6/1/0): `has`, the copy counter against 0x40 and against `n`, `n` against 0x80; the `cmove` chooses between two bit lengths by `has`. Indexed operands are at the counter or at `n`. `has` and `n` are declared public. Ends with `wipe128` and `wipe_u32x8`.
+    - `hmac_sha256_short` (new, 85/3/0/0): the pad counter against 0x40 and 0x1f; four wipes. `hmac_sha256_32` (22/0/0/0) and `sha256_empty` (17/0/0/0): no jump.
+    - `sha256_work` (5/0/0/0): a tail call to `sha256_cat`; it was inlined into its callers in the build before.
+  - **`U` and `I` lines.** tls calls `hmac_sha256_32`, `hmac_sha256_short` and `sha256_empty`; `hkdf_extract` and `hmac_sha256` are called nowhere in its source any more. The `I` lines are the calls across the two units: `encrypt_rk`, `gcm_tag_exec`, `gctr_write`, `tag_ne`, `sha256_cat` and `sha256_short`, all crypto's own.
+  - Whole-dump md5 (recipe's command on the gate's units): `b118c6908c8b521d8e22e3d9d9df369c`.
+
+  **Clean**: no branch, cmov selector, variable-latency instruction or memory index on a secret outside the `ct-declassify:` rows. Timing: not re-run (step 4a).
+
+```text
+F crypto::aes::encrypt_rk insns=299 jcc=17
+F crypto::gcm::aes128_gcm_open insns=93 jcc=5
+F crypto::gcm::aes128_gcm_seal insns=80 jcc=2
+F crypto::gcm::gctr_write insns=192 jcc=22
+test %r9,%r9 | je
+sub %r14,%rdx | je
+cmp $0x11,%rcx | jb
+cmp %r15,%r14 | jb
+F crypto::gcm_sel::aes128_gcm_open_sel insns=333 jcc=22
+add %rbx,%rbp | jns
+test %rax,%rax | jne
+test %rbp,%rbp | jns
+xor %r13d,%r13d | je
+cmp %r13,%rbp | je
+cmp 0x28(%rsp),%r13 | jne
+F crypto::gcm_sel::aes128_gcm_seal_sel insns=595 jcc=48
+add 0x200(%rsp),%r12 | jns
+test %rax,%rax | jne
+cmp %rbx,%r13 | ja
+cmp %rax,%r12 | ja
+cmp %rbx,%rax | ja
+cmp 0x28(%rsp),%rax | ja
+cmp %rbx,%rax | ja
+cmp 0x28(%rsp),%rax | ja
+cmp %rbx,%rax | ja
+cmp 0x28(%rsp),%r12 | ja
+add $0x10,%r12 | jns
+cmp %r13,%rax | jae
+cmp 0x60(%rsp),%rax | jae
+cmp 0x58(%rsp),%rax | jae
+cmp 0x28(%rsp),%rcx | jae
+cmp 0x28(%rsp),%rcx | jae
+cmp 0x60(%rsp),%rax | jb
+cmp 0x28(%rsp),%rcx | jae
+cmp 0x58(%rsp),%rax | jb
+cmp 0x28(%rsp),%rcx | jae
+F crypto::hkdf::lemma_expand_32 insns=5 jcc=0
+F crypto::hmac::hmac_sha256_32 insns=22 jcc=0
+F crypto::hmac::hmac_sha256_core insns=127 jcc=7
+F crypto::hmac::hmac_sha256_short insns=85 jcc=3
+cmp $0x40,%rax | je
+cmp $0x1f,%rax | ja
+cmp $0x1f,%rax | jbe
+F crypto::sha256::sha256 insns=5 jcc=0
+F crypto::sha256::sha256_cat insns=246 jcc=9
+F crypto::sha256::sha256_empty insns=17 jcc=0
+F crypto::sha256::sha256_short insns=155 jcc=6
+test %edx,%edx | je
+cmp $0x40,%rcx | je
+cmp %r14,%rax | jb
+cmp %r14,%rcx | jae
+cmp %r14,%rcx | jae
+cmp $0x80,%r14 | jae
+F crypto::sha256::sha256_work insns=5 jcc=0
+```
+
 ## Method notes
 
 - Worktree at 8519022, plain build, `ar x`, `objdump -dr --no-show-raw-insn -C`, split per function. Nothing committed; fixes were built in a throwaway copy under the session scratchpad.
