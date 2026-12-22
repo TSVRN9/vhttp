@@ -132,16 +132,30 @@ belongs to a writable and to another segment, and that `_start`'s bytes are the 
 
 **Every function of the library `crates/rt` is verified**, under the same flags as the other crates (`--no-cheating`): it has no
 `external_body`, no `assume_specification` and no `unsafe` (`#![forbid(unsafe_code)]`). What it needs from outside is the trait `rt::sys::Wrap`, as the
-shell needs `Io`. The five items below are not verified. Each is one call.
+shell needs `Io`. The five items below have no Verus body of their own. Each is one call, and for four of them the call is now a theorem about the
+image's bytes: the function the compiler made is walked by `tv`'s own steps (`tv_glue::walk`) to the assembly's entry, where the proved contract takes over.
+`crates/x86/tests/glue.rs` runs the five checks on the static executable, and on it with bytes changed.
 
-| Item, in `crates/rt/src` | What is believed | What it rests on | What removes it |
-|---|---|---|---|
-| `glue.rs`: `Asm::sys6` | the call reaches `rt_sys6` with the number and each slice's address, as the psABI passes them | `sys6_contract`, proved on the image's bytes; `Wrap::sys6` states that very contract | a `tv` row for a call to an assembly symbol whose arguments are slices |
-| `glue.rs`: `Asm::exit` | the call reaches `rt_exit` | `exit_ok`: every run entered there ends at the UD2 | the same row, for a callee that does not return |
-| `glue.rs`: `Heap::alloc`, `Heap::dealloc` | the calls reach `rt_alloc` and `rt_free` with the records and the layout, and nobody else writes the records | `alloc_contract` and `lemma_ready` | the rows for `__rust_alloc` and `__rust_dealloc`, with the heap of `tv` as `alloc_contract`'s `view` |
-| `main.rs`: `rt_start` | the state `_start` calls it in gives `rt::start::main`'s requires: the records and that they are mapped | `boot_ok`, proved on the image's bytes | the row of `main` with `booted` as its entry state |
-| `main.rs`: the panic handler | it hands the place to `rt::sys::die`, which is verified and exits | `die` | the row for a call that does not return; none is needed if `tv` shows that no panic is reached |
+| Item, in `crates/rt/src` | Theorem of the image | What it says |
+|---|---|---|
+| `glue.rs`: `Asm::sys6` | `rt_glue6::calls6`, by `check_sys6` | from every entry with six references to arguments that may be passed (`sys6_may`), one system call is made, `sys6_did` holds, the run returns as the psABI has it, and no byte changes but the function's frame and the `Out` slices. The leaks are a function of the load base, `rsp`, the references, their tags and what the kernel is told |
+| `glue.rs`: `Asm::exit` | `rt_glue_end::gone`, by `check_gone` | the run makes one system call, `exit_group` with the argument, and gets no further |
+| `glue.rs`: `Heap::alloc`, `Heap::dealloc` | `rt_glue::tails_ok`, by `check_tails` | `__rust_alloc` and `__rust_dealloc` do what `alloc_contract` says on the records, with Rust's arguments |
+| `main.rs`: `rt_start` | `rt_boot_main::main_ok`, by `check_main` | from every state the kernel hands over, the run comes to `rt::start::main` with the records zero, mapped and writable, and the ABI's alignment |
+| `main.rs`: the panic handler | none | it hands the place to `rt::sys::die`, which is verified and exits. No row is needed once `tv` shows that no panic is reached |
 
+What still joins these rows to the Rust above them is the CALL rule of `tv`: a row that calls `Asm::sys6` has to show `passed`, that is, how rustc lays
+out the enum `A` and that the slices are off the callee's frame. `Wrap` stays a trait until then.
+
+- **Two hypotheses of `main_ok`** (`main_stack`): `rsp` is a multiple of 16 when the process starts (psABI §3.4.1), and the 24 bytes below it are stack and
+  not the records. `rt_boot::handed` says it of 8 bytes and does not say the alignment. `TRUSTED.md` was not changed: its P-OS row speaks of "a sufficient stack".
+- **The frame of `Asm::sys6`** (`frame_ok`): the 16 bytes from `rsp`, the return address and the seventh argument, are writable, and the next 8 are mapped.
+  They are the caller's frame, which every caller has.
+- **The kernel writes in the `Out` slices and nowhere else** (`rt_glue6::lemma_outs`), from `sys6_may` alone: the precondition holds in every state the wrapper is
+  entered in, so also in the one where nothing but those slices is writable.
+- `__rust_realloc` and `__rust_alloc_zeroed` are `GlobalAlloc`'s default bodies, compiled from `core`. They call the two above and `memcpy` or `memset`; their rows are the CALL rule's.
+- **Words of the image that are code addresses.** The compiler calls through constant words in `.got`. In an image for fixed addresses they have no relocation, and `tv_rom`
+  now reads such a word as "load base plus offset" when it lies in an executable segment (the base is 0). Before, every indirect call of the static image was refused.
 - **How the contract crosses.** `x86::rt_call` reads `sys6_contract` at the states in which the registers hold the caller's numbers and
   slices: `sys6_may` is its precondition in every such state, `sys6_did` its postcondition from one of them. `lemma_may` and
   `lemma_told` turn the two into statements about bytes. They are proved, not believed.
@@ -157,7 +171,7 @@ shell needs `Io`. The five items below are not verified. Each is one call.
 
 ## 7. What stays open
 
-- The rows of §6, and those of the verified Rust above them, as of any other function: `tv`.
+- The rows of the verified Rust above those of §6, as of any other function: `tv`.
 - The size of the stack: nothing yet shows that 8 MiB suffice (D8).
 - Making this build the default is the coordinator's decision (`cl-x86-land`). `scripts/ct-binary.sh` reads the std build until then.
 - **`docs/crypto-binary-digests.txt` has to be written again.** The features `std` and `nostd` of §1 moved crypto's crate hash, which

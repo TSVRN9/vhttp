@@ -31,16 +31,21 @@ pub open spec fn ro_byte(img: Image, a: int, d: u8) -> bool {
     }
 }
 
-/// What the image says of the word.
+/// No relocation touches the word, which is `v` in the file.
+pub open spec fn plain(img: Image, at: u64, w: u8, v: u64) -> bool {
+    last_rel(img.rels@, -1, at, w) && forall|j: int| 0 <= j < w ==> #[trigger] file_at(img, at + j) == byte_of(v as int, j)
+}
+
+/// The last relocation that touches the word makes it `base + v`.
+pub open spec fn moved(img: Image, at: u64, w: u8, v: u64) -> bool {
+    exists|i: int| 0 <= i < img.rels@.len() && #[trigger] last_rel(img.rels@, i, at, w) && img.rels@[i].off == at && v == wrap(img.rels@[i].addend as int)
+}
+
+/// What the image says of the word. An executable at fixed addresses has load base 0, so that a word of it is also `base` and that word.
 pub open spec fn rom_at(img: Image, at: u64, w: u8, v: u64, rel: bool) -> bool {
     &&& n_ok(w) && at + w <= u64::MAX
     &&& forall|j: int| 0 <= j < w ==> ro_byte(img, at + j, #[trigger] file_at(img, at + j))
-    &&& if rel {
-            w == 8 && exists|i: int| 0 <= i < img.rels@.len() && #[trigger] last_rel(img.rels@, i, at, w) && img.rels@[i].off == at
-                && v == wrap(img.rels@[i].addend as int)
-        } else {
-            last_rel(img.rels@, -1, at, w) && forall|j: int| 0 <= j < w ==> #[trigger] file_at(img, at + j) == byte_of(v as int, j)
-        }
+    &&& if rel { w == 8 && (moved(img, at, w, v) || img.fixed && plain(img, at, w, v)) } else { plain(img, at, w, v) }
 }
 
 /// The file's byte at `a`, of the first segment there.
@@ -117,10 +122,11 @@ pub proof fn lemma_rom(img: Image, at: u64, w: u8, v: u64, rel: bool, lay: Layou
 {
     hide(byte_of);
     let base = lay.base;
-    let i = if rel {
+    let reloc = rel && moved(img, at, w, v);
+    let i = if reloc {
         choose|i: int| 0 <= i < img.rels@.len() && #[trigger] last_rel(img.rels@, i, at, w) && img.rels@[i].off == at && v == wrap(img.rels@[i].addend as int)
     } else { -1 };
-    let x: int = if rel { (base + img.rels@[i].addend) % two64() } else { v as int };
+    let x: int = if reloc { (base + img.rels@[i].addend) % two64() } else { v as int };
     assert(0 <= x);
     assert forall|j: int| 0 <= j < w implies {
         let a = #[trigger] wrap(base + at + j);
@@ -141,7 +147,7 @@ pub proof fn lemma_rom(img: Image, at: u64, w: u8, v: u64, rel: bool, lay: Layou
         assert(file_byte(g, base, a as int) == d);
         lemma_rel_last(img.rels@, base, at, w, a as int, d, i, img.rels@.len());
         assert(s.mem[a] == rel_byte(img.rels@, base, a as int, d, img.rels@.len()));
-        if rel {
+        if reloc {
             let r = img.rels@[i];
             assert(img.rels@.len() > i);
             assert(a - (base + r.off) == j);
@@ -153,7 +159,10 @@ pub proof fn lemma_rom(img: Image, at: u64, w: u8, v: u64, rel: bool, lay: Layou
         assert(wrap(base + at + j) == wrap(wrap(base + at) + j));
     }
     lemma_le_of(s.mem, wrap(base + at), w as nat, x);
-    if rel {
+    if rel && !reloc {
+        assert(base == 0);
+        lemma_v_small(img, at, w, v);
+    } else if rel {
         assert(wrap(base + v) as int == x) by {
             let c = img.rels@[i].addend as int;
             assert(v == wrap(c));
@@ -279,6 +288,19 @@ fn last_x(img: &Image, at: u64, w: u8) -> (r: Option<usize>)
     None
 }
 
+/// Whether `a` is in an executable segment. A choice of `rom_x`, so nothing is said of it.
+fn in_code(img: &Image, a: u64) -> bool {
+    let mut k: usize = 0;
+    while k < img.segs.len()
+        decreases img.segs@.len() - k,
+    {
+        let g = &img.segs[k];
+        if g.x && g.vaddr <= a && a - g.vaddr < g.memsz { return true; }
+        k += 1;
+    }
+    false
+}
+
 /// The word, if the image fixes it.
 pub fn rom_x(img: &Image, at: u64, w: u8) -> (r: Option<Rg>)
     requires segs_apart(*img),
@@ -288,14 +310,16 @@ pub fn rom_x(img: &Image, at: u64, w: u8) -> (r: Option<Rg>)
     let v = match word_x(img, at, w) { Some(v) => v, None => return None };
     match last_x(img, at, w) {
         None => {
-            proof { assert(rom_at(*img, at, w, v, false)); assert(rom_rg(at, w, v, false).w == w); }
-            Some(Rg { arg: 0, p: 16, len: RLen::Rom { at, v, rel: false }, w, x: false })
+            // the address of code in an executable at fixed addresses: a branch through the word wants it as one
+            let rel = w == 8 && img.fixed && in_code(img, v);
+            proof { assert(plain(*img, at, w, v)); assert(rom_at(*img, at, w, v, rel)); assert(rom_rg(at, w, v, rel).w == w); }
+            Some(Rg { arg: 0, p: 16, len: RLen::Rom { at, v, rel }, w, x: false })
         },
         Some(i) => {
             let r = &img.rels[i];
             if w != 8 || r.off != at { return None; }
             let c = crate::tv_step_opnd::i2u(r.addend);
-            proof { assert(last_rel(img.rels@, i as int, at, w)); assert(rom_at(*img, at, w, c, true)); assert(rom_rg(at, w, c, true).w == w); }
+            proof { assert(last_rel(img.rels@, i as int, at, w)); assert(moved(*img, at, w, c)); assert(rom_at(*img, at, w, c, true)); assert(rom_rg(at, w, c, true).w == w); }
             Some(Rg { arg: 0, p: 16, len: RLen::Rom { at, v: c, rel: true }, w, x: false })
         },
     }

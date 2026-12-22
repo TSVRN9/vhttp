@@ -712,10 +712,13 @@ proof fn lemma_sw_known(m: MirCrate, pol: Policy, b: Body, d: usize, br: Seq<(u6
 
 // ---- grafting ----
 
+#[verifier::spinoff_prover]
 proof fn lemma_graft_ev(m: MirCrate, pol: Policy, cb: Body, k: KF, ns: Seq<Node>, facts: Seq<Fact>, e: SE, y: Box<MT>, n1: Seq<Node>, y1: Box<MT>)
     requires forall|q: Rho| #[trigger] sev(n1, q, e) == sev(ns, q, e), graft_right(m, pol, cb, k, ns, facts, *y, n1, *y1),
     ensures graft_right(m, pol, cb, k, ns, facts, MT::Ev(e, y), n1, MT::Ev(e, y1)),
 {
+    hide(run_block);
+    hide(pw);
     let b = inst_body(m, k.j as nat)->Some_0;
     let (t, t1) = (MT::Ev(e, y), MT::Ev(e, y1));
     assert forall|q: Rho, w: nat, h: Frame, r1: Seq<Event>, n: nat, fr: Frame, r2: Seq<Event>|
