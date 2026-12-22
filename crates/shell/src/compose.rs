@@ -245,6 +245,7 @@ proof fn lemma_started_kept(old: SpecServer, u: Unit, new: SpecServer, c: ConnId
     ensures
         new.slots[c].started == old.slots[c].started,
 {
+    reveal(sends_chain);
 }
 
 /// A slot a unit creates has the deadline of its accept time (`dispatch_ok`'s NewInitial).
@@ -715,6 +716,7 @@ proof fn lemma_sends_prefix(
         explained(send_view(v, slot, new, chain, i), r.0, r.1),
     decreases i,
 {
+    reveal(sends_chain);
     if i == 0 {
         let s0 = send_view(v, slot, new, chain, 0);
         assert(s0.slots =~= v.slots);
