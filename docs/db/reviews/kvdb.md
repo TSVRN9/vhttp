@@ -40,10 +40,22 @@ are closed there. What is left:
 - **R3.** A1, A6, O1, Q1, X3 and K12 stand, all without a change in the code they speak of.
 - `phase-db-onefile` at `30286a93` is not in it: F7.
 
+**Again at `0f66b573`** (full `db/verify.sh`, 5 seeds, passes): `api` passes the causes on, `create` has one (`too_small`), a commit's writes and flushes are counted in the pager, and a seek past a transaction's own deletes walks by leaves. R1 is closed for
+`api`: both mutants now fail a proof. K8 is closed down in the pager. F5 is closed. Left or new:
+
+- **R4. Medium: `FileDisk::open` reads the whole file twice**, once past the cache and once through it (`cache_is_true`). Run, one entry in the database: a file of 64 MB reads 128 MB, one of 1 GB reads 2 GB (1.2 s here, on a fast disk). It is the size given to `create`, not
+  what is used, so `open_known`, and the claim that `open` "reads every page in use", are beside the point for a program. What it buys is real: a premise of `TRUSTED.md` ("must not be opened again before those pages are dropped") becomes an error.
+  `TRUSTED.md` does not say so yet, nor that other systems than Linux still have the premise. Do: compare a block when it is first read, or only the header, the log and the pages in use; or read with `O_DIRECT` and compare nothing.
+- **R5. Medium: the walk reads values nobody asked for.** `chunk` loads all values of a leaf, long ones too. Run, 40 values of 1 MB in the page file: a `seek` reads 490 blocks; after the transaction deleted that one entry, the same `seek` reads **8,330**. With values
+  of 2^30 bytes that is a leaf full of them in memory, for one answer. Deleting such rows one at a time by `seek` does it each time. Do: a chunk of keys, and the value of the one entry that is returned.
+- **R6. Low: `DROP TABLE` is still quadratic**, by leaves now: 400, 800, 1600, 3200 rows in 0.05, 0.13, 0.47, 1.9 s (800 rows took 8 s). X3's cure, to go on from the deleted key, is still the right one, and avoids R5 there.
+- **R1, the rest.** `shared::begin` always `Err(Full)` verifies; `shared` and `session` have no causes but at `open`.
+- R2, R3 (but for X3 and K12, above) and F7 stand.
+
 **What the lead must bring together** (as seen at `06ac19e8`), in the order of what is lost if forgotten: `phase-db-onefile` at `19b3fe90` (it has the checked `open`, `NotOpened` and long values) under `api`, `shared` and
 `session`; `api::open` and `Sql::open` on the checked one; `api::fits` with the new limit; `faulty` in the trait `Kv`; the committed state in `past` (`api.md` A1).
 
-**First to fix**, over all reviews: `DROP TABLE` (X3, K12), writes at each `open` (O1), `lemma_power` (A1), limits met only at COMMIT (X4, X5, K9), conflicts between any two writers (Q1), commits lost at an orderly end (F6) and the hang in `db-guard` (A6): both small, do them first.
+**First to fix**, over all reviews: `DROP TABLE` (X3, K12), writes at each `open` (O1) and the file read twice before (R4), values read for nothing (R5), `lemma_power` (A1), limits met only at COMMIT (X4, X5, K9), conflicts between any two writers (Q1), commits lost at an orderly end (F6) and the hang in `db-guard` (A6): both small, do them first.
 
 ## Findings
 
