@@ -1,7 +1,7 @@
 //! The segment checker over a shipped function: `varint_len`'s bytes (vhttp's release binary at 0xd1500) against its MIR, and the
 //! same bytes with one constant, condition or register changed, each refused.
 //! `TV_MIR_DUMP=<mir-wire.json> cargo test -p x86 --test tv_check -- --nocapture`; skipped when unset.
-use ctmir::eval_tab::{t_inst_body, tabs, Tabs};
+use ctmir::eval_tab::{t_inst_body, t_int_ty, tabs, Tabs};
 use ctmir::json::parse;
 use ctmir::mir::*;
 use ctmir::policy::{parse_manifests, Policy};
@@ -9,11 +9,11 @@ use ctmir::schema::decode;
 use x86::tv_cut::Cut;
 use x86::tv_leak::{pt_pub_x, PT, XT};
 use x86::tv_mir::sym_entry;
-use x86::tv_mt::{mt, Mx};
+use x86::tv_mt::{mt, sf_clone, Mx, MT};
 use x86::tv_mx::{Cx, RK};
 use x86::tv_seg::segment;
-use x86::tv_sym::{MS, SFl, SV};
-use x86::tv_term::{Arena, Node};
+use x86::tv_sym::{MS, SFl, SF, SV};
+use x86::tv_term::{Arena, Fact, Node};
 
 const SYM: u64 = 0xd1500;
 const VARINT_LEN: [u8; 46] = [
@@ -86,5 +86,93 @@ fn varint_len_checks() {
         assert_ne!(c[o], v);
         c[o] = v;
         assert!(check(&x, i, &c).is_none(), "changed byte {o} is accepted");
+    }
+}
+
+/// `check_cert` on the shipped executable (`TV_OS`) without its libc imports: the row of `varint_len` is accepted with a leakage function; one with a wrong symbol,
+/// too little stack, the `eff` mark or no code is refused.
+#[test]
+fn varint_len_table() {
+    use x86::elf::{read_elf, RelKind};
+    use x86::refine::Row;
+    use x86::tv::{check_cert, Cert};
+    let (Some(x), Ok(os)) = (load(), std::env::var("TV_OS")) else { return };
+    let mut img = read_elf(&std::fs::read(os).unwrap()).expect("elf");
+    let inst = x.m.insts.iter().position(|x| x.name == b"wire::varint::varint_len").expect("varint_len");
+    let r = Row { inst, sym: SYM, stk: 0, eff: false };
+    // as linked it imports from glibc, so no state is `loaded` and no row can be accepted (`mem_img::img_ok`); task cl-x86-rt
+    if img.rels.iter().any(|r| r.kind != RelKind::Relative) {
+        assert!(check_cert(&img, &x.m, &x.tb, &x.pol, &r, Cert { cuts: vec![], len: 61 }).is_none());
+        img.rels.retain(|r| r.kind == RelKind::Relative);
+    }
+    let go = |r: Row, len: u64, cuts: Vec<Cut>| check_cert(&img, &x.m, &x.tb, &x.pol, &r, Cert { cuts, len }).map(|g| g.0);
+    assert_eq!(go(r, 61, vec![]), Some(true));
+    assert_eq!(go(Row { sym: SYM + 5, ..r }, 61, vec![]), None);
+    assert_eq!(go(Row { eff: true, ..r }, 61, vec![]), None);
+    assert_eq!(go(r, 46, vec![]), None);
+    // a cut that no segment can prove anything about spoils the certificate, reached or not
+    let mut c = cut0(&x, inst);
+    c.bb = 1;
+    assert_eq!(go(r, 61, vec![c]), None);
+}
+
+/// The frame of the first path that stops at a cut, and its last fact.
+fn stop(t: &MT, fact: Option<(usize, u64)>) -> Option<(&SF, usize, Option<(usize, u64)>)> {
+    match t {
+        MT::Ev(_, x) => stop(x, fact),
+        MT::If(c, x, y) => stop(x, Some((*c, 1))).or_else(|| stop(y, Some((*c, 0)))),
+        MT::At(bb, f) => Some((f, *bb, fact)),
+        _ => None,
+    }
+}
+
+/// The body `varint_len` calls, which the same bytes refine, in two segments (a cut is at a block of the row's own body, not of one unfolded
+/// in it): a cut where its second comparison begins, made from the symbolic runs of both sides up to there. With its
+/// address, a register or its fact changed it is refused.
+#[test]
+fn varint_len_cut() {
+    let Some(x) = load() else { return };
+    let outer = x.m.insts.iter().position(|x| x.name == b"wire::varint::varint_len").expect("varint_len");
+    let one_int = |i: usize| t_inst_body(&x.m, &x.tb, i).is_some_and(|b| b.arg_count == 1 && b.blocks.len() > 4
+        && t_int_ty(&x.m, &x.tb, b.locals[1].ty).is_some() && t_int_ty(&x.m, &x.tb, b.locals[0].ty).is_some());
+    let inst = (0..x.m.insts.len()).find(|&i| i != outer && one_int(i) && check(&x, i, &VARINT_LEN).is_some()).expect("callee");
+    println!("callee: {}", String::from_utf8_lossy(&x.m.insts[inst].name));
+    let b = t_inst_body(&x.m, &x.tb, inst).expect("body");
+    let mx = Mx { m: &x.m, tb: &x.tb, pol: &x.pol };
+    let mut code = VARINT_LEN.to_vec();
+    code.extend([0xcc; 15]);
+    let cx = Cx { code, sym: SYM, stk: 64, rk: RK { n: 8, max: u64::MAX, slots: 1 } };
+    let mk = |stop_bb: usize, change: u8| -> Option<Cut> {
+        let c0 = cut0(&x, inst);
+        let (mut a, mut m) = (c0.a, c0.m);
+        let t = mt(&mx, b, &vec![stop_bb], &mut a, &mut vec![], c0.f, 0, true, 400)?;
+        let (f, bb, (c, v)) = stop(&t, None).and_then(|(f, bb, x)| x.map(|x| (f, bb, x)))?;
+        for o in [0usize, 5, 9] {
+            let (i, l) = x86::decode::decode(&VARINT_LEN[o..], SYM + o as u64).unwrap();
+            m.pc = SYM + o as u64;
+            x86::tv_step::sym_step(&mut a, 64, &mut m, &i, l as u64)?;
+        }
+        m.pc = SYM + 11;
+        m.fl = SFl { cf: None, zf: None, sf: None, of: None, lt: None }; // a cut names no flags
+        let mut facts = vec![Fact { t: c, v }];
+        match change { 1 => m.pc += 5, 2 => m.g[7] = m.g[6], 3 => facts[0].v = 1 - v, _ => {} }
+        Some(Cut { a, m, f: sf_clone(f), bb, facts, src: vec![], fl: (0..20).map(|k| k < 4).collect() })
+    };
+    // both segments check, and the cut is used: the entry's tree has a `Goto`
+    fn goes(t: &PT) -> bool {
+        fn x(t: &XT) -> bool { match t { XT::Lk(_, w) => x(w), XT::If(_, a, b) => x(a) || x(b), XT::Goto(_, _) => true, XT::End => false } }
+        match t { PT::Ev(_, w) => goes(w), PT::If(_, a, b) => goes(a) || goes(b), PT::X(w) => x(w), PT::Dead => false }
+    }
+    let run = |bb: usize, change: u8| -> Option<bool> {
+        let cuts = vec![cut0(&x, inst), mk(bb, change)?];
+        let (_, t) = segment(&mx, b, &cx, &cuts, 0)?;
+        segment(&mx, b, &cx, &cuts, 1)?;
+        Some(goes(&t))
+    };
+    let good: Vec<usize> = (1..b.blocks.len()).filter(|&bb| run(bb, 0) == Some(true)).collect();
+    println!("cut accepted at MIR blocks {good:?}");
+    assert!(!good.is_empty());
+    for bb in good {
+        for ch in 1..4 { assert!(run(bb, ch).is_none(), "changed cut {ch} at bb{bb} is accepted"); }
     }
 }
