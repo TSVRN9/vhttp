@@ -13,7 +13,7 @@
 #[allow(unused_imports)]
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
-use crate::sem::{
+use crate::sem::{mut_free, 
     adt_row, callee_of, closed, const_usize, drop_row, glue_of, inst_body, is_leaf, is_mut_ref, layout, mir_entry, mir_run, op_ty, place_ty, rigid,
     strip_pat, tfuel, unit_like, vec_elem, vec_int,
 };
@@ -370,14 +370,23 @@ pub open spec fn ends(m: MirCrate, b: Body, fr: Frame, rs: Seq<Option<Rg>>, io: 
     }
 }
 
+/// The result and the slots `rs` have no locations of the frame that ends, as `sem`'s own callers require (`return_to`).
+pub open spec fn fr_free(fr: Frame, rs: Seq<Option<Rg>>) -> bool {
+    fr.locals.len() > 0 && mut_free(fr.locals[0]) && fr.slots.len() == rs.len() && forall|j: int| 0 <= j < rs.len() && (#[trigger] rs[j]) is Some ==> mut_free(fr.slots[j])
+}
+
+/// One run of `insts[i]` in both.
+pub open spec fn agrees_at(m: MirCrate, pol: CallPolicy, i: nat, e: EEnv, mem: Mem, vs: Seq<EV>, args: Seq<Val>, slots: Seq<Val>, rs: Seq<Option<Rg>>, io: Io, fuel: nat) -> bool {
+    e.strict && mem_ok(m, e, mem) && args_rep(m, mem, inst_body(m, i)->Some_0, vs, args, slots, rs) ==> match mir_run(m, pol, i, mir_entry(m, i, args, slots), fuel) {
+        Out::Done(fr, _, _) => fr_free(fr, rs) ==> exists|n: nat| ends(m, inst_body(m, i)->Some_0, fr, rs, io, #[trigger] eff_run(m, e, i, vs, mem, io, n)),
+        _ => true,
+    }
+}
+
 /// **Agreement** for `insts[i]`: whatever the arguments and the environment, if `sem` completes, `sem_eff` ends in some
 /// number of steps as `ends` says.
 pub open spec fn agrees(m: MirCrate, pol: CallPolicy, i: nat) -> bool {
-    forall|e: EEnv, mem: Mem, vs: Seq<EV>, args: Seq<Val>, slots: Seq<Val>, rs: Seq<Option<Rg>>, io: Io, fuel: nat|
-        #![trigger args_rep(m, mem, inst_body(m, i)->Some_0, vs, args, slots, rs), mir_run(m, pol, i, mir_entry(m, i, args, slots), fuel), eff_run(m, e, i, vs, mem, io, 0)]
-        e.strict && mem_ok(m, e, mem) && args_rep(m, mem, inst_body(m, i)->Some_0, vs, args, slots, rs) ==>
-            (mir_run(m, pol, i, mir_entry(m, i, args, slots), fuel) matches Out::Done(fr, _, _) ==>
-                exists|n: nat| ends(m, inst_body(m, i)->Some_0, fr, rs, io, #[trigger] eff_run(m, e, i, vs, mem, io, n)))
+    forall|e: EEnv, mem: Mem, vs: Seq<EV>, args: Seq<Val>, slots: Seq<Val>, rs: Seq<Option<Rg>>, io: Io, fuel: nat| #[trigger] agrees_at(m, pol, i, e, mem, vs, args, slots, rs, io, fuel)
 }
 
 } // verus!
