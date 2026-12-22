@@ -1060,6 +1060,10 @@ pub open spec fn v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutDatagram) -> 
 
 } // verus!
 
+/// Findings against the relations over the closed bodies above (`shell::critic` holds the server's).
+#[cfg(verus_keep_ghost)]
+pub mod critic;
+
 /// `ConnApi`'s satisfiability lemmas (api/conn.rs `sat_ConnApi`), which read the closed bodies above.
 #[cfg(verus_keep_ghost)]
 pub mod sat;

@@ -20,6 +20,18 @@ Verus lemma in `crates/shell/src/critic/`: a history the statement accepts and s
 | MC-5 | A timer or pump unit may give its connection any peer addresses (`addrs` is not framed): the next transmit goes to a host that never sent anything. | `frames::lemma_timer_readdresses` | 9000 §8, §9 | open |
 | MC-6 | Any unit but `Observe` may set `last_now` back, empty `backlog`, and set `mem`, `size` and the slot's timer: `units_frame` omits them. A clock can run 1000, then 5. | `frames::lemma_clock_runs_back`, `lemma_timer_unwinds` | - | open |
 | MC-7 | The cost bound is a constant of about 1.4e17 ticks (over 4 years at 1 ns); its `d` and `log n` terms are under 1/500 of it, so a turn quadratic in its bytes fits. And `n` is the number of slots (`view_ok`: `size == slots.len()`), not what the connections hold. | `cost::*` | - | open |
+| MC-12 | A slot's pump may forget every request of an open connection (`qs_retire_step` never asks that the connection is closed): a request arrives whole and is never answered. | `conns::lemma_requests_forgotten` | 9114 §4.1 | open |
+| MC-13 | The same step may replace a held request by any other: the server answers what no client asked. | `conns::lemma_request_forged` | 9114 §4.1 | open |
+| MC-14 | A stateless reset may leave the connection open, with any TLS state and keys. | `conns::lemma_reset_swaps_keys` | 9000 §10.3.1 | open |
+| MC-15 | A transmit unit may send nothing whatever is owed: `polled_out` is not in `unit_step`. | `conns::lemma_transmit_sends_nothing` | 9000 §13.2.1 | open |
+| MC-16 | A datagram may leave any TLS state and any Initial and Handshake keys. | `keys::lemma_receive_any_tls` | 9001 §5, 8446 §4 | open |
+| MC-17 | It may install any 1-RTT keys, made of no handshake, when none were held before `settle`. | `keys::lemma_receive_any_one_rtt_keys` | 9001 §5.1 | open |
+| MC-18 | `poll_transmit` with nothing to send may close the connection and tell nobody (`lc` is in no frame). | quic `conn_vocab::critic::lemma_poll_closes_silently` | 9000 §10 | open |
+| MC-19 | A datagram may set the next 1-RTT packet number to one already used, so a nonce is reused (`spaces` is in no frame). | `..::lemma_datagram_rewinds_numbers` | 9000 §12.3, 9001 §5.3 | open |
+| MC-20 | A datagram with one authentic packet may close an open connection, with any code. | `..::lemma_datagram_closes` | 9000 §10.2 | open |
+
+MC-12 to MC-15 are steps of `unit_ok`; MC-16 to MC-20 are steps of the relations it is made of, taken alone:
+`conn_inv` and the server's `inv` hold of the real server but are not in `server_ok`, so they do not help its reader.
 
 Read, not yet lemmas:
 
@@ -30,6 +42,16 @@ Read, not yet lemmas:
 - MC-10: the response in `shell_answered` is any response; `StaticHandler`'s ensures does not reach the statement.
 - MC-11: memory (`MEM_TOTAL`) and cost are `turn`'s ensures and not `server_ok`'s; `MEM_TOTAL` is
   102 * 25.4 MB + 16 MB, about 2.6 GB.
+- MC-21, HTTP: sent STREAM frames are not tied to `emitted` or `pending`; received STREAM bytes are tied to the events by
+  size only; an h3 error need not close, nor with the right code; no SETTINGS is ever owed (RFC 9114 §6.2.1);
+  `valid_response_f` allows upper-case names, a final 1xx and content in answer to HEAD (RFC 9114 §4.2, RFC 9110 §9.3.2).
+- MC-22, QUIC: `conn_inv` is not in `server_ok`, so nothing limits what is sent before validation or beyond the
+  peer's flow control (RFC 9000 §8.1, §4.1); authentic packets may be ignored; no loss is ever repaired (RFC 9002 §6.2).
+- MC-23, TLS: the certificate chains reach no connection's relation; a bad Finished need not close, and 1-RTT may turn
+  complete without one (RFC 8446 §4.4.4).
+- MC-24, outside the proof (`crates/os`): the IPv6 scope id is dropped, so a link-local client cannot be answered; the log
+  writes to stderr and blocks when the pipe is full; a failing `recv_from` returns `None` at once, so the loop may spin.
+- MC-25, load: 102 connections and no Retry, so 64 spoofed Initials (`RETRY_THRESHOLD`) refuse everyone else.
 
 ## Plan
 
