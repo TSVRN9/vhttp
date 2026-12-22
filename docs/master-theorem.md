@@ -173,3 +173,33 @@ A second review read the statement against the RFCs, for lawful servers it refus
 | R13 STREAM after RESET_STREAM | `frame_ok` (RFC 9000 §3.3) |
 | R14 Retire Prior To of an earlier frame | `their_seqs` takes every frame's |
 | R15 our IDs kept apart after they are retired | `ids_apart`, `opens_conn` and `names_none` look at IDs in use (`in_use`, `names`) |
+
+## Findings of cl-mastercheck still open (2026-12-22, against 3b41c653)
+
+Each is a lemma on phase-cl-mastercheck unless marked "read". The first group comes first: there the statement refuses what the
+server lawfully does, so `turn` cannot ensure it as written.
+
+| Finding | RFC | Change to the statement |
+|---|---|---|
+| MM-26 `pto_count` outlives discarded keys | 9002 6.2.2 | zero after the act that discards Initial or Handshake keys |
+| MM-27 a PTO by the old path's round trip | 9002 A.8 | `pto_at` takes the current path's estimate |
+| MM-31, MM-32 a later Initial in a small datagram, or with another source ID, must be opened | 9000 14.1, 7.2 | `opened_ok` asks for 1200 bytes and `first_scid`; `all_opened` asks for `opened_ok` |
+| MM-33 no ground for two closes the RFC allows | 9000 5.1.2, 19.16 | both go into `may_close` |
+| MM-35 a validated path keeps the old window and round trip | 9000 9.4 | `cc` and `rtt` start again there |
+| MM-36 the loss of a path probe halves the window | 9000 9.4 | `path_datagram` true for it, and no sample or persistent loss from it |
+| MM-39 every packet number is remembered | 9000 12.3 | a packet below 32 opened ranges is exempt |
+| MM-40 `three_ptos` is read as an exact moment | 9000 10.1, 10.2 | `due_at` takes the longest over the paths |
+| MM-23 a life begun by `Refused` can send no close | 9000 7.2 | no life begins so, or `Refused` carries the source ID |
+| MM-3, MM-30, MM-37, MM-38 idle refusals; GOAWAY 0 that serves nobody; ACKs nobody asked for; PADDING past the window | 9114 5.2, 9000 13.2.1, 9002 2 | too weak: tighten `moves` (outsdrop), `answered(3)`, `sent_allowed` |
+| MM-14, MM-20, MM-29 an act's turn; NEW_CONNECTION_ID's number; any GOAWAY | 9000 5.1.1, 9114 7.2.6 | too weak: tie `at` to its Tick, the number to the IDs issued, the GOAWAY to a stop |
+| MM-24, MM-25 a PTO before the handshake is complete, or beside a loss time | 9002 6.2.1 | `pto_at` carries both guards |
+| MM-28 bursts are not limited | 9002 7.7 | too weak: `sent_allowed` limits them |
+| MM-34 the integrity limit counts the whole server's history | 9001 6.6 | count this connection's packets that did not open |
+| MM-10, MM-15 (read), MM-17's rest (read) the measurements are free in `master` alone; a held datagram is in no event; one draw for several challenges to one address | 9000 8.2.1 | open |
+
+From cl-closes, for `broken` and `may_close`: a NEW_CONNECTION_ID that clashes with an earlier one (19.15) is a MAY, so it moves to
+`may_close`; the silent close when 4 bytes cannot encode the next packet number (17.1) needs a ground.
+
+Interfaces settled: `ls` is built in crates/shell/src/lives.rs, a relation over `server_ok_run`'s states (cl-live). Received packets
+come from one log in quic, `rx_log` (cl-closes, cl-duvetquic). `Res` gains `peak`, bounded by `TURN_MEM` (cl-membound); how many
+allocations it meters at first is the coordinator's to rule.
