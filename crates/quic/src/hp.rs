@@ -12,7 +12,7 @@
 use byteq::budget::{tick, Budget};
 use crypto::aes::*;
 use vstd::prelude::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use vstd::slice::slice_subrange;
 
 #[allow(unused_imports)]
 use crate::header::*;
@@ -349,9 +349,7 @@ pub fn remove_hp(pkt: &[u8], pn_offset: usize, hp: &[u8; 16], Tracked(bud): Trac
     proof {
         bv_pn_len(b0);
     }
-    let mut u = slice_to_vec(pkt);
-    tick(Tracked(bud), len as u64);
-    tick(Tracked(bud), 1);
+    let mut u = byteq::list::copied(pkt, Tracked(bud));
     xor_header(&mut u, 0, pn_offset, &m, b0, b0 & 3);
     let ghost n = (b0 & 3u8) as nat + 1;
     assert(pkt@.skip(0) =~= pkt@);

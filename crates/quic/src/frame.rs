@@ -1460,8 +1460,7 @@ fn parse_new_connection_id(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: 
     if RESET_TOKEN_LEN > b.len() - p3 {
         return None;
     }
-    let mut reset_token = [0u8; 16];
-    reset_token.copy_from_slice(slice_subrange(b, p3, p3 + RESET_TOKEN_LEN));
+    let reset_token = byteq::paid::sixteen(b, p3);
     Some((Frame::NewConnectionId { seq, retire_prior_to, cid, reset_token }, p3 + RESET_TOKEN_LEN))
 }
 
@@ -1475,8 +1474,7 @@ fn parse_path(ty: u64, b: &[u8]) -> (r: Option<(Frame, usize)>)
     if b.len() < 8 {
         return None;
     }
-    let mut d = [0u8; 8];
-    d.copy_from_slice(slice_subrange(b, 0, 8));
+    let d = byteq::paid::eight(b, 0);
     let f = if ty == FRAME_PATH_CHALLENGE {
         Frame::PathChallenge(d)
     } else {

@@ -2,8 +2,9 @@
 //! chunks under the peer's stream data limit (§4.1), retransmitted unchanged when lost (§2.2),
 //! and abandoned with RESET_STREAM (§3.3, §3.5).
 use vstd::prelude::*;
-use vstd::slice::{slice_subrange, slice_to_vec};
+use vstd::slice::slice_subrange;
 use byteq::budget::{tick, Budget};
+use byteq::list::copied;
 use byteq::queue::ByteQueue;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api::conn::allowed_stream_write_err;
@@ -2342,18 +2343,18 @@ impl SendStream {
             assert(s < e);
             lemma_piece_space(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), ab, s0.sent_end, end);
         }
-        let data = slice_to_vec(
+        let data = copied(
             slice_subrange(
                 self.buf.as_slice(),
                 (s - self.acked_base) as usize,
                 (end - self.acked_base) as usize,
             ),
+            Tracked(bud),
         );
         proof {
             assert(data@ =~= aw.subrange(s as int, end as int));
         }
-        tick(Tracked(bud), k);
-        self.resend_piece(k, Tracked(bud));
+        self.resend_piece(s, k, Tracked(bud));
         let fin = end == self.written && self.fin_written;
         if fin {
             self.fin_lost = false;
@@ -2364,18 +2365,17 @@ impl SendStream {
 
     /// `[s, s + k)` off the first lost range `[s, e)` goes in flight: `k` the whole range, or a cut leaving both parts
     /// at least `FLOOR` (split from `retransmit` for the rlimit).
-    fn resend_piece(&mut self, k: u64, Tracked(bud): Tracked<&mut Budget>)
+    fn resend_piece(&mut self, s: u64, k: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             !is_reset(old(self).state),
             old(self).lost@.len() > 0,
+            s == old(self).lost@[0].0,
             0 < k <= old(self).lost@[0].1 - old(self).lost@[0].0,
             k == old(self).lost@[0].1 - old(self).lost@[0].0 || (k >= FLOOR && old(self).lost@[0].1 - old(
                 self,
             ).lost@[0].0 - k >= FLOOR),
-            old(bud).n() >= c_rs() * (old(self).lost.ht() + 1) + c_rs() * (old(self).lost.ht() + 1) + c_rs() * (old(
-                self,
-            ).flight.ht() + 1),
+            old(bud).n() >= c_rs() * (old(self).lost.ht() + 1) + c_rs() * (old(self).flight.ht() + 1),
         ensures
             final(self).cap_spec() == old(self).cap_spec(),
             *final(self) == (SendStream { lost: final(self).lost, flight: final(self).flight, ..*old(self) }),
@@ -2384,9 +2384,7 @@ impl SendStream {
                 (old(self).lost@[0].0, (old(self).lost@[0].0 + k) as u64),
             ),
             !old(self).flight_spec().contains((old(self).lost@[0].0, (old(self).lost@[0].0 + k) as u64)),
-            old(bud).n() - final(bud).n() <= c_rs() * (old(self).lost.ht() + 1) + c_rs() * (old(self).lost.ht() + 1) + c_rs() * (old(
-                self,
-            ).flight.ht() + 1),
+            old(bud).n() - final(bud).n() <= c_rs() * (old(self).lost.ht() + 1) + c_rs() * (old(self).flight.ht() + 1),
     {
         let ghost s0 = *self;
         proof {
@@ -2394,11 +2392,6 @@ impl SendStream {
             self.flight.lemma_wf();
             self.acked.lemma_wf();
         }
-        let lf = self.lost.first_b(Tracked(bud));
-        let s = match lf {
-            Some(p) => p.0,
-            None => return,
-        };
         proof {
             lemma_piece_space(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), s0.acked_base, s0.sent_end, (s
                 + k) as u64);
@@ -2474,18 +2467,18 @@ impl SendStream {
         }
         let ghost aw = self.all_written@;
         let ghost old_state = self.state;
-        let data = slice_to_vec(
+        let data = copied(
             slice_subrange(
                 self.buf.as_slice(),
                 (off - self.acked_base) as usize,
                 (end - self.acked_base) as usize,
             ),
+            Tracked(bud),
         );
         proof {
             assert(data@ =~= aw.subrange(off as int, end as int));
         }
         if len > 0 {
-            tick(Tracked(bud), len);
             self.push_piece(end, short, Tracked(bud));
         }
         if fin {

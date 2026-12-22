@@ -1,5 +1,6 @@
 //! Phase 3d handshake connection IDs (RFC 9000 §7.2-7.3), our transport parameters, tokens
 //! (§8.1.3) and ALPN (§7).
+use vstd::prelude::Tracked;
 use quic::codes::TRANSPORT_PARAMETER_ERROR;
 use quic::handshake::*;
 use quic::payload::PacketKind;
@@ -26,7 +27,7 @@ fn ltp() -> TransportParams {
 }
 
 fn ids() -> HandshakeIds {
-    from_first(PacketKind::Initial, &S1, &C1, L).unwrap()
+    from_first(PacketKind::Initial, &S1, &C1, L, Tracked::assume_new()).unwrap()
 }
 
 #[test]
@@ -35,13 +36,13 @@ fn from_first_ids() {
     assert_eq!(h.odcid(), &S1[..]);
     assert_eq!(h.client_scid(), &C1[..]);
     assert_eq!(h.local_scid(), L);
-    assert_eq!(from_first(PacketKind::Initial, &S1[..7], &C1, L), None);
-    assert_eq!(from_first(PacketKind::Handshake, &S1, &C1, L), None);
-    assert_eq!(from_first(PacketKind::OneRtt, &S1, &C1, L), None);
-    assert_eq!(from_first(PacketKind::Initial, &[7; 21], &C1, L), None);
-    assert_eq!(from_first(PacketKind::Initial, &S1, &[7; 21], L), None);
-    assert!(from_first(PacketKind::Initial, &[7; 20], &[7; 20], L).is_some());
-    let h = from_first(PacketKind::Initial, &S1, &[], L).unwrap();
+    assert_eq!(from_first(PacketKind::Initial, &S1[..7], &C1, L, Tracked::assume_new()), None);
+    assert_eq!(from_first(PacketKind::Handshake, &S1, &C1, L, Tracked::assume_new()), None);
+    assert_eq!(from_first(PacketKind::OneRtt, &S1, &C1, L, Tracked::assume_new()), None);
+    assert_eq!(from_first(PacketKind::Initial, &[7; 21], &C1, L, Tracked::assume_new()), None);
+    assert_eq!(from_first(PacketKind::Initial, &S1, &[7; 21], L, Tracked::assume_new()), None);
+    assert!(from_first(PacketKind::Initial, &[7; 20], &[7; 20], L, Tracked::assume_new()).is_some());
+    let h = from_first(PacketKind::Initial, &S1, &[], L, Tracked::assume_new()).unwrap();
     assert_eq!(h.client_scid(), &[] as &[u8]);
 }
 
@@ -55,7 +56,7 @@ fn later_initial_scid() {
 
 #[test]
 fn fill_local_tp_sets_ids() {
-    let r = ids().fill_local_tp(&ltp(), [0x11; 16]);
+    let r = ids().fill_local_tp(&ltp(), [0x11; 16], Tracked::assume_new());
     assert_eq!(r.original_destination_connection_id, Some(S1.to_vec()));
     assert_eq!(r.initial_source_connection_id, Some(L.to_vec()));
     assert_eq!(r.stateless_reset_token, Some([0x11; 16]));
@@ -78,11 +79,11 @@ fn fill_local_tp_sets_ids() {
 fn fill_local_tp_after_retry() {
     let tp = TransportParams { original_destination_connection_id: Some(vec![0xd0; 18]), ..ltp() };
     assert!(is_local_tp_ok(&tp));
-    let r = ids().fill_local_tp(&tp, [0x11; 16]);
+    let r = ids().fill_local_tp(&tp, [0x11; 16], Tracked::assume_new());
     assert_eq!(r.original_destination_connection_id, Some(vec![0xd0; 18]));
     assert_eq!(r.retry_source_connection_id, Some(S1.to_vec()));
     assert_eq!(r.initial_source_connection_id, Some(L.to_vec()));
-    assert_eq!(ids().fill_local_tp(&ltp(), [0x11; 16]).retry_source_connection_id, None);
+    assert_eq!(ids().fill_local_tp(&ltp(), [0x11; 16], Tracked::assume_new()).retry_source_connection_id, None);
 }
 
 #[test]
@@ -125,7 +126,7 @@ fn peer_tp_check() {
     assert_eq!(h.check_peer_tp(&with(Some(vec![0xc2; 8]))), Err(TPE));
     assert_eq!(h.check_peer_tp(&with(Some(vec![]))), Err(TPE));
     // An empty client SCID needs an empty initial_source_connection_id (§7.3).
-    let e = from_first(PacketKind::Initial, &S1, &[], L).unwrap();
+    let e = from_first(PacketKind::Initial, &S1, &[], L, Tracked::assume_new()).unwrap();
     assert_eq!(e.check_peer_tp(&with(Some(vec![]))), Ok(()));
     assert_eq!(e.check_peer_tp(&with(None)), Err(TPE));
 }
@@ -134,11 +135,11 @@ fn peer_tp_check() {
 /// transport parameters carry initial_source_connection_id = 8394c8f03e515708.
 #[test]
 fn rfc9001_a2_iscid_mismatch() {
-    let h = from_first(PacketKind::Initial, &S1, &[], L).unwrap();
+    let h = from_first(PacketKind::Initial, &S1, &[], L, Tracked::assume_new()).unwrap();
     let b = hex("0408ffffffffffffffff 05048000ffff 07048000ffff 080110 010480007530 090110
                  0f088394c8f03e515708 06048000ffff");
     assert_eq!(b.len(), 50);
-    let tp = parse_transport_params(&b, true).0.unwrap();
+    let tp = parse_transport_params(&b, true, Tracked::assume_new()).0.unwrap();
     assert_eq!(tp.initial_source_connection_id, Some(S1.to_vec()));
     assert_eq!(h.check_peer_tp(&tp), Err(TPE));
 }

@@ -53,7 +53,7 @@ fn retires(p: &mut PeerCids) -> Vec<u64> {
             Frame::RetireConnectionId(s) => v.push(s),
             _ => panic!("not a RETIRE_CONNECTION_ID"),
         }
-        p.commit_retire();
+        p.commit_retire(Tracked::assume_new());
     }
     v
 }
@@ -265,9 +265,9 @@ fn seq_below_rpt() {
     assert_eq!(N(&mut p, 1, 0, &A, T(1)), Ok(()));
     assert!(!p.is_active(&A, Tracked::assume_new()));
     assert_eq!(N(&mut p, 1, 0, &A, T(1)), Ok(()));
-    p.commit_retire();
+    p.commit_retire(Tracked::assume_new());
     assert_eq!(p.pending_retire(), Some(Frame::RetireConnectionId(1)));
-    p.commit_retire();
+    p.commit_retire(Tracked::assume_new());
     assert_eq!(p.pending_retire(), None);
     assert_eq!(N(&mut p, 1, 0, &A, T(1)), Ok(()));
     assert_eq!(p.pending_retire(), None);
@@ -282,8 +282,8 @@ fn replay_of_retired_seq_with_full_backlog() {
     let mut p = peer();
     assert_eq!(N(&mut p, 1, 0, &A, T(1)), Ok(()));
     assert_eq!(N(&mut p, 2, 2, &B, T(2)), Ok(()));
-    p.commit_retire();
-    p.commit_retire();
+    p.commit_retire(Tracked::assume_new());
+    p.commit_retire(Tracked::assume_new());
     p.retire_acked(1, Tracked::assume_new());
     // Backlog: seq 0 unacked plus 3..=17 queued one by one = 16 = 2 * PEER_CID_CAP.
     for k in 3..=17u8 {
@@ -392,12 +392,12 @@ fn evicted_cid_stays_retired() {
     assert!(!p.is_active(&A, Tracked::assume_new()));
     assert!(!p.matches_reset(&T(1), Tracked::assume_new()));
     assert_eq!(p.pending_retire(), Some(Frame::RetireConnectionId(1)));
-    p.commit_retire();
+    p.commit_retire(Tracked::assume_new());
     assert_eq!(p.pending_retire(), None);
     // Lost, owed again, then acknowledged; a repeat of its NEW_CONNECTION_ID adds nothing.
     p.retire_lost(1, Tracked::assume_new());
     assert_eq!(p.pending_retire(), Some(Frame::RetireConnectionId(1)));
-    p.commit_retire();
+    p.commit_retire(Tracked::assume_new());
     p.retire_acked(1, Tracked::assume_new());
     p.retire_lost(1, Tracked::assume_new());
     assert_eq!(p.pending_retire(), None);
@@ -423,7 +423,7 @@ fn evictions_leave_the_peers_room() {
     // Eight owed: one more waits until the peer acknowledges one.
     assert_eq!(p.on_new_cid(10, 0, &[10; 8], T(10), 8, Tracked::assume_new()), Ok(()));
     assert!(!p.evict_cid(&[9; 8], Tracked::assume_new()));
-    p.commit_retire();
+    p.commit_retire(Tracked::assume_new());
     p.retire_acked(1, Tracked::assume_new());
     assert!(p.evict_cid(&[9; 8], Tracked::assume_new()));
     // Sixteen retirements by Retire Prior To fit, as without evictions; the seventeenth is the limit error.
@@ -445,7 +445,7 @@ fn evictions_never_run_out() {
         for q in [s, s - 1] {
             assert!(p.evict_cid(&c(q), Tracked::assume_new()), "{q}");
             assert_eq!(p.pending_retire(), Some(Frame::RetireConnectionId(q)));
-            p.commit_retire();
+            p.commit_retire(Tracked::assume_new());
             p.retire_acked(q, Tracked::assume_new());
         }
     }

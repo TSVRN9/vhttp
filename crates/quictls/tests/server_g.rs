@@ -190,7 +190,7 @@ fn a2_closes_0x178() {
 fn curl_scid() -> Vec<u8> {
     let (_, e) = tc::split_ch(tc::CURL_CH);
     let tp = &e.iter().find(|(t, _)| *t == 0x39).unwrap().1;
-    parse_transport_params(tp, true).0.unwrap().initial_source_connection_id.unwrap()
+    parse_transport_params(tp, true, Tracked::assume_new()).0.unwrap().initial_source_connection_id.unwrap()
 }
 
 /// CURL_CH's 192-byte CRYPTO frames (the last 188), by index.
