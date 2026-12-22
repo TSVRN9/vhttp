@@ -250,8 +250,7 @@ pub proof fn lemma_pump_rests(v0: SpecH3Server, v1: SpecH3Server, a0: Seq<AppEve
         assert(v1.conn.v_events_spec().len() == 0);
         let e = event_views(v1.conn.v_events_spec());
         assert(e.len() == 0);
-        assert(crate::streams::h3s_events_load(e) == 0);
-        assert(crate::streams::h3s_events_weight(e) == 0);
+        crate::streams::lemma_weight_none(e);
     }
     if v1.conn.v_events_spec().len() == 0 {
         assert(event_views(v1.conn.v_events_spec()) =~= Seq::empty());

@@ -658,6 +658,20 @@ pub proof fn lemma_events_weight(a: Seq<SpecStreamEvent>, b: Seq<SpecStreamEvent
     ;
 }
 
+/// No events, no weight.
+pub proof fn lemma_weight_none(e: Seq<SpecStreamEvent>)
+    requires
+        e.len() == 0,
+    ensures
+        h3s_events_weight(e) == 0,
+{
+    let k = (EV_WEIGHT - 1) as nat;
+    assert(k * e.len() == 0) by (nonlinear_arith)
+        requires
+            e.len() == 0,
+    ;
+}
+
 /// Every event is at least one of load.
 pub proof fn lemma_load_covers_len(e: Seq<SpecStreamEvent>)
     ensures
