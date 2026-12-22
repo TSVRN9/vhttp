@@ -6,10 +6,18 @@ Judged as someone choosing a database would. In this order; each line is true wh
 |---|---|
 | reads of many threads at once (`kvdb/threads.md`, "Reads side by side") | *done* |
 | reads while a commit flushes: the device is lent out of the database for the flush, the rest answers from memory; commits of many threads share flushes (`kvdb/threads.md`) | *done* |
-| online backup, compaction | in work (`eng-backup`) |
-| recovery bounded by the log, corruption named by block, an online check | in work (`eng-recovery`) |
+| commits and loads: whole ranges instead of single bytes, the checksum by eight bytes (`disk/src/crc.rs`); a load takes 10 us an entry, was 18 | *done* |
+| the page cache in 16 parts, as large as `set_cache` says | *done* |
+| online backup and compaction (`kvdb/backup.md`) | *done* for one thread; `db_guard::Db` next (local branch `eng-backup`) |
+| opening bounded by the log, not by the file: 11 ms for 20000 rows, was 81 (`disk/design.md`, `Sql::open`) | *done* |
+| an online check in steps, damage named by page and kind, a version number for the user (local branch `eng-recovery`) | in work |
+| log records that hold what changed in a page, not all of it: a commit of one row writes 24 KiB, SQLite 9 | not begun |
+| a checkpoint outside the lock: a commit that meets one waits for it, up to 100 ms seen | not begun |
 | one flush a commit without a new premise (below) | designed; a second format, since it gives up noticing a lost last write |
 | what a reader of `README.md` could believe that `dbkv::db::theorem` does not say | last |
+
+**State** (whoever picks this up): a commit with a line `Ready: <sha>` passed the gate on five seeds; what is after it may not have. After the merge of the lending of the device, `dbkv::copy` needs
+`lent() is None` in its contracts. Verify whole crates after a change to a trait of `dbspec::seams` or `db_txn::store`, not only the modules touched.
 
 ## One flush a commit, on the premises there are
 
