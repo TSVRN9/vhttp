@@ -1,7 +1,7 @@
 # RFC quantities checked by Verus (replaces tools/rfc_quantity.py)
 
-Carryovers `sc-rfcq-resolve` and `sc-rfcq-meaning`, class C8. Status: piloted on `allowed_ack_largest_err`; the script
-stays, unchanged, until the last root has moved.
+Carryovers `sc-rfcq-resolve` and `sc-rfcq-meaning`, class C8. Status: piloted on `allowed_ack_largest_err`, then
+h3's input roots and quictls's superseded root; the script stays, unchanged, until the last root has moved.
 
 ## The problem
 
@@ -57,6 +57,34 @@ RFC 9000 §13.1: an acknowledgment for a packet the endpoint did not send is a P
   half) fails its non-vacuity lemma; `RFCQ-M3` (the close uses another code) fails `on_counted_one_b`.
 
 The old predicate, its `ensures` and its lines in the allowlist are untouched.
+
+## h3 and quictls (cl-rfcqmean)
+
+Both rules live beside their API, not in `wire`: h3's needs QPACK and quictls's the CRYPTO kinds. Their argument is a
+struct of bytes or offsets, so they still cannot name the connection.
+
+- **h3, `api_spec::h3_refused`.** `RfcH3Trace` holds the request bytes, the unidirectional bytes and the GOAWAYs sent.
+  `rfc_h3_close` and `rfc_h3_abort` say when RFC 9114 permits a connection close or a stream abort over them. The
+  `ensures` of `H3Api::on_stream_data` has `h3_refused`, over every close and abort it returns, so no arm is pending. The
+  invariant is `h3_seen_ok`, in `H3Conn`'s `wf`: a stream type is marked seen exactly when one tracked stream's own bytes
+  open it. It covers the meaning of the line, section, header, request, rest, connect, uni and control roots.
+- **quictls, `api_spec::qs_refused`.** `rfc_crypto_late` is RFC 9001 §4.1.3 over the CRYPTO offsets received before and
+  after TLS left the level. `lemma_superseded_rfc` links `allowed_qs_superseded_err` to it (`init_end` is past every
+  offset received by then, `qsg_init_ok`), and `qs_ensures_tls_step` carries it to `QuicServerApi::receive`.
+- Mutants: `H3RF-M1`, `H3RF-M2`, `QSRF-M1`, `QSRF-M2`.
+
+Left in these crates:
+
+| Root | Why it is not tied |
+|---|---|
+| `allowed_qs_key_changes_err` | Needs "TLS's unread bytes are at most the bytes fed at that level" in `qsg_core_ok`, through `feed_tls`. Both are pinned under this root's digest, so the proof cannot land without a digest edit |
+| `allowed_qs_tp_err` | The client's connection ID must come from its first Initial, which no trace holds yet; it belongs with `on_peer_params` in quic |
+| `allowed_qs_aead_err` | Packets per key phase (table below) |
+| `allowed_qs_complete_err` | Carryover `qt-complete-unreachable` |
+| `allowed_qs_feed_err`, `allowed_qs_apply_err` | They compose the roots above |
+| `allowed_h3_response_err`, `allowed_h3_body_err`, `allowed_qs_send_err`, `allowed_qs_body_err` | Refusals of our own caller; whether they leave C8 is a decision (table below) |
+
+A tied root's lines stay in the allowlist: the script does not know of the proof, and fails on a read with no line.
 
 ## Moving the other roots
 
