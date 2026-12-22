@@ -1,7 +1,8 @@
 # Questions for the owner
 
-Used by the proofs, in the contract of `Disk` or in `Media::crashes_to`, and not said in the words of `TRUSTED.md`. They were there from
-the start (`reviews/spec.md`, S4); nothing new depends on them. Until they are answered, `TRUSTED.md` is silent about them.
+**Awaiting the owner.** Used by the proofs, in the contract of `Disk` or in `Media::crashes_to`, and not said in the words of
+`TRUSTED.md`. They were there from the start (`reviews/spec.md`, S4); nothing new depends on them. No premise is added to `TRUSTED.md`
+without the owner, so it is silent about them until then. `phase-db-onefile` works on needing 1, 2 and 4 less; what it removes goes from this list.
 
 1. **After a crash the contents are settled.** Two reads of a byte that was in flight at the crash agree. `Media::cur` is one
    value, `PageStore::open` flushes but does not rewrite, so the page file stands on this. A half-programmed flash page need not
@@ -16,4 +17,8 @@ the start (`reviews/spec.md`, S4); nothing new depends on them. Until they are a
    succeeded, an old copy of a sector. Most is noticed, nothing is proved about it, and one kind ends the log early with no error
    (`reviews/disk.md`). `TRUSTED.md` now says that such damage is not promised to be noticed. *Accept, or ask for detection (a checksum of the
    log's length elsewhere, page numbers in the page checksum)?*
-5. **`POSIX_FADV_DONTNEED` drops clean pages** when `FileDisk::open` asks (`reviews/disk.md`, D4). *Name it under "The adapter"?*
+5. **`POSIX_FADV_DONTNEED` drops clean pages** when `FileDisk::open` asks (`reviews/disk.md`, D4). `open` no longer takes it on trust: it
+   compares what the kernel has with what `O_DIRECT` reads from the drive, and refuses the file if they differ. *Left:* that `O_DIRECT` reads the
+   drive. *Name it under "The adapter"?*
+6. **What an error and an end mean** (`reviews/kvdb.md`, K7). A failed write changes nothing but its block; a process that ends, or a handle dropped
+   after `Io`, leaves the device as a crash would; memory that runs out ends the process. The adapter does so; `TRUSTED.md` does not say it. *Accept?*

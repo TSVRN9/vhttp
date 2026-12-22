@@ -1,5 +1,5 @@
-//! A `Kv` in memory. It shows that the seam this crate stands on can be met, and serves its tests. A "crash" recovers the
-//! last batch applied, so it is not a database: that is the disk and B-tree layers' work.
+//! A `Kv` in memory. It shows that the seam this crate stands on can be met, and serves its tests. A "crash" recovers what
+//! was last synced, so it is not a database: that is the disk and B-tree layers' work.
 use crate::batch::*;
 use crate::merge::*;
 use crate::model::*;
@@ -19,6 +19,7 @@ pub struct MemKv {
     /// The entries; a deleted key stays as a `None`.
     rows: Batch,
     h: Ghost<History<KvMap>>,
+    s: Ghost<KvMap>,
 }
 
 impl MemKv {
@@ -31,17 +32,21 @@ impl MemKv {
         proof {
             lemma_over_empty(Map::empty());
         }
-        MemKv { rows: Batch::new(), h: Ghost(Seq::empty().push(only(Map::empty()))) }
+        MemKv { rows: Batch::new(), h: Ghost(Seq::empty().push(only(Map::empty()))), s: Ghost(Map::empty()) }
     }
 }
 
 impl Kv for MemKv {
     closed spec fn wf(&self) -> bool {
-        self.rows.inv() && durable(self.h@, self.view())
+        self.rows.inv() && durable(self.h@, self.s@)
     }
 
     closed spec fn view(&self) -> KvMap {
         over(Map::empty(), self.rows@)
+    }
+
+    closed spec fn synced(&self) -> KvMap {
+        self.s@
     }
 
     closed spec fn hist(&self) -> History<KvMap> {
@@ -132,7 +137,7 @@ impl Kv for MemKv {
         Ok(Chunk { rows: self.scan(from, None)?, next: None })
     }
 
-    fn apply(&mut self, ws: &Vec<WriteV>) -> (r: Result<(), DbError>) {
+    fn append(&mut self, ws: &Vec<WriteV>) -> (r: Result<bool, DbError>) {
         let ghost s = self.view();
         let ghost all = writes_view(ws@);
         let mut i = 0;
@@ -142,6 +147,7 @@ impl Kv for MemKv {
                 all == writes_view(ws@),
                 self.rows.inv(),
                 self.h@ == old(self).h@,
+                self.s@ == old(self).s@,
                 over(Map::empty(), self.rows@) == apply(s, all.take(i as int)),
             decreases ws@.len() - i,
         {
@@ -157,7 +163,12 @@ impl Kv for MemKv {
         proof {
             assert(all.take(i as int) =~= all);
         }
+        Ok(false)
+    }
+
+    fn sync(&mut self) -> (r: Result<(), DbError>) {
         self.h = Ghost(self.h@.push(only(self.view())));
+        self.s = Ghost(self.view());
         assert(only(self.view()).contains(Some(self.view())));
         Ok(())
     }

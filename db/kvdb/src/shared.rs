@@ -12,7 +12,7 @@
 use crate::api::*;
 use crate::db::Db;
 #[cfg(verus_only)]
-use crate::db::{lemma_past, past};
+use crate::db::{device, lemma_past};
 use crate::past::*;
 use db_disk::disk::Disk;
 #[cfg(verus_only)]
@@ -175,18 +175,16 @@ proof fn witness<D: Disk>(tracked bk: &Books, n: Names, d: Db<D>) -> (tracked r:
         r.log() == bk.j,
         r.history() == d.history(),
         r.state() == d.state(),
-        r.moments() == past(&d),
+        r.moments() == device(&d).trace,
         r.live() == !d.dead(),
 {
     d.theorem();
     lemma_past(&d);
-    if !d.dead() {
-        d.lemma_store();
-        d.lemma_state();
-        d.store().lemma_kv();
-        d.store().kv().lemma_wf();
+    if !d.dead() && all_synced(d.history()) {
+        d.lemma_none_waits();
+        d.lemma_leaves();
     }
-    bk.past(n, d.history(), d.state(), past(&d), !d.dead())
+    bk.past(n, d.history(), d.state(), device(&d).trace, !d.dead())
 }
 
 /// Books what a call did, but for the handles.
@@ -227,7 +225,7 @@ proof fn booked<D: Disk>(tracked bk: &mut Books, n: Names, a: Db<D>, b: Db<D>, e
         r.log() == final(bk).j,
         r.history() == b.history(),
         r.state() == b.state(),
-        r.moments() == past(&b),
+        r.moments() == device(&b).trace,
         r.live() == !b.dead(),
 {
     book(bk, n, a, b, es);
@@ -261,7 +259,7 @@ proof fn booked_begin<D: Disk>(tracked bk: &mut Books, n: Names, a: Db<D>, b: Db
         r.1.log() == final(bk).j,
         r.1.history() == b.history(),
         r.1.state() == a.state(),
-        r.1.moments() == past(&b),
+        r.1.moments() == device(&b).trace,
 {
     let es = seq![Event::Begin { t }];
     assert(a.history() + es =~= a.history().push(es[0]));
@@ -459,7 +457,7 @@ impl<D: Disk> Shared<D> {
                 &&& s.start().log() == Seq::<Step>::empty()
                 &&& s.start().history() == db.db().history()
                 &&& s.start().state() == db.db().state()
-                &&& s.start().moments() == past(&db.db())
+                &&& s.start().moments() == device(&db.db()).trace
             },
     {
         if db.is_closed() {
@@ -525,7 +523,7 @@ impl<D: Disk> Shared<D> {
                 &&& p@.init() == d.db().init()
                 &&& p@.history() == d.db().history()
                 &&& p@.state() == d.db().state()
-                &&& p@.moments() == past(&d.db())
+                &&& p@.moments() == device(&d.db()).trace
             },
     {
         let (mut c, h) = self.lock.acquire_write();

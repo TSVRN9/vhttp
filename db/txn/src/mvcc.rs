@@ -1,5 +1,5 @@
-//! `VersionedStore` on `dbspec::seams::Kv`. The `Kv` holds the newest version and its atomic batch is the commit log, so
-//! every version is durable as soon as it exists. The older versions that open snapshots still read are kept in memory
+//! `VersionedStore` on `dbspec::seams::Kv`. The `Kv` holds the newest version and its atomic batch is the commit log, and a version
+//! is durable when the `Kv` has synced its batch (`dur`). The older versions that open snapshots still read are kept in memory
 //! as undo records, one per commit: what each key it wrote held before (as InnoDB does; a crash needs none of them).
 use crate::batch::*;
 use crate::key::*;
@@ -21,6 +21,8 @@ pub struct Mvcc<K: Kv> {
     /// `undo[i]` leads from version `base + i + 1` back to `base + i`.
     undo: Vec<Batch>,
     dead: bool,
+    /// The newest durable version, at most: exactly, while the store is in use.
+    dur: u64,
     v: Ghost<StoreView>,
 }
 
@@ -252,10 +254,10 @@ impl<K: Kv> Mvcc<K> {
         &&& v.ok()
         &&& v.base == self.base
         &&& v.dead == self.dead
-        &&& v.durable == v.latest()
+        &&& v.durable == self.dur
         &&& self.undo@.len() == v.writes.len()
         &&& settled(self.kv.hist(), v)
-        &&& !v.dead ==> !self.kv.dead() && v.at(v.latest() as int) == self.kv.view()
+        &&& !v.dead ==> !self.kv.dead() && v.at(v.latest() as int) == self.kv.view() && v.at(v.durable as int) == self.kv.synced()
         &&& forall|i: int| 0 <= i < self.undo@.len() ==> #[trigger] self.undoes(i)
     }
 
@@ -271,8 +273,11 @@ impl<K: Kv> Mvcc<K> {
         ensures
             self.kv().wf(),
             self.kv().hist() == self.hist(),
-            !self.view().dead ==> !self.kv().dead() && self.kv().view() == self.view().at(self.view().latest() as int),
-            self.view().durable == self.view().latest(),
+            !self.view().dead ==> {
+                &&& !self.kv().dead()
+                &&& self.kv().view() == self.view().at(self.view().latest() as int)
+                &&& self.kv().synced() == self.view().at(self.view().durable as int)
+            },
     {
     }
 
@@ -281,6 +286,7 @@ impl<K: Kv> Mvcc<K> {
         requires
             kv.wf(),
             !kv.dead(),
+            kv.synced() == kv.view(),
         ensures
             r.inv(),
             !r.view().dead,
@@ -304,7 +310,7 @@ impl<K: Kv> Mvcc<K> {
             assert(v.at(0) == kv.view());
             lemma_settled(kv.hist(), v);
         }
-        Mvcc { kv, base: 0, undo: Vec::new(), dead: false, v: Ghost(v) }
+        Mvcc { kv, base: 0, undo: Vec::new(), dead: false, dur: 0, v: Ghost(v) }
     }
 
     /// What the keys of `w` hold now.
@@ -348,20 +354,20 @@ impl<K: Kv> Mvcc<K> {
     }
 }
 
-/// A `Kv` between calls recovers its newest version.
+/// A `Kv` between calls recovers its newest durable version.
 proof fn lemma_settled(h: History<KvMap>, v: StoreView)
     requires
-        durable(h, v.at(v.latest() as int)),
-        v.durable == v.latest(),
+        durable(h, v.at(v.durable as int)),
+        v.durable <= v.latest(),
     ensures
         settled(h, v),
 {
     assert forall|r: Option<KvMap>| #[trigger] h.last().contains(r) implies r is Some && v.may_leave(r->0) by {
-        assert(iset![Some(v.at(v.latest() as int))].contains(r));
+        assert(iset![Some(v.at(v.durable as int))].contains(r));
     }
 }
 
-/// An atomic batch is covered by the versions before and after it.
+/// An atomic flush is covered by the versions before and after it.
 proof fn lemma_covered(h0: History<KvMap>, h1: History<KvMap>, a: StoreView, b: StoreView, s: KvMap, t: KvMap)
     requires
         atomic(h0, h1, s, t),
@@ -428,7 +434,7 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
     }
 
     fn durable(&self) -> (r: u64) {
-        self.base + self.undo.len() as u64
+        self.dur
     }
 
     fn is_dead(&self) -> (r: bool) {
@@ -638,16 +644,20 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
     fn append(&mut self, w: Batch) -> (r: Result<(), DbError>) {
         let ghost v = self.v@;
         let ghost s = self.kv.view();
+        let ghost s0 = self.kv.synced();
         let ghost dead = StoreView { dead: true, doubt: Some(w@), ..v };
         proof {
             self.kv.lemma_wf();
             assert(v.at(v.latest() as int) == s);
             assert(v.may_leave(s));
+            assert(v.at(v.durable as int) == s0);
+            assert(v.may_leave(s0));
             assert forall|x: KvMap| #[trigger] v.may_leave(x) implies dead.may_leave(x) by {
                 let u = choose|u: int| v.durable <= u <= v.latest() && x == #[trigger] v.at(u);
                 assert(dead.at(u) == v.at(u));
             }
             assert(dead.at(v.latest() as int) == s);
+            assert(dead.at(v.durable as int) == s0);
         }
         let u = match self.before(&w) {
             Ok(u) => u,
@@ -669,24 +679,29 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
             },
         };
         let ghost t = over(s, w@);
-        let ghost next = StoreView { durable: v.latest() + 1, ..v.appended(w@) };
+        let ghost next = v.appended(w@);
         proof {
             lemma_last_writes(w.ents@);
             lemma_apply_last(s, writes_view(w.ents@));
             lemma_undo(s, w.ents@, u.ents@);
             lemma_at_appended(v, w@);
-            assert forall|x: int| #[trigger] next.at(x) == v.appended(w@).at(x) by {}
             assert(next.at(v.latest() as int + 1) == t);
-            assert(next.may_leave(t));
+            assert(v.holds(v.latest() as int) && v.holds(v.durable as int));
+            assert(next.at(v.latest() as int) == s && next.at(v.durable as int) == s0);
         }
-        match self.kv.apply(&w.ents) {
-            Ok(()) => {
+        match self.kv.append(&w.ents) {
+            Ok(flushed) => {
+                if flushed {
+                    self.dur = self.base + self.undo.len() as u64;
+                }
+                let ghost next = StoreView { durable: self.dur as nat, ..next };
                 self.undo.push(u);
                 self.v = Ghost(next);
                 proof {
                     self.kv.lemma_wf();
+                    assert forall|x: int| #[trigger] next.at(x) == v.appended(w@).at(x) by {}
                     lemma_settled(self.kv.hist(), next);
-                    lemma_covered(old(self).kv.hist(), self.kv.hist(), v, next, s, t);
+                    lemma_covered(old(self).kv.hist(), self.kv.hist(), v, next, s0, s);
                     assert forall|i: int| 0 <= i < self.undo@.len() implies #[trigger] self.undoes(i) by {
                         if i < v.writes.len() {
                             assert(old(self).undoes(i));
@@ -706,8 +721,7 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
                     self.dead = true;
                     self.v = Ghost(dead);
                     proof {
-                        assert(dead.may_leave(t));
-                        lemma_covered(old(self).kv.hist(), self.kv.hist(), v, dead, s, t);
+                        lemma_covered(old(self).kv.hist(), self.kv.hist(), v, dead, s0, s);
                         lemma_still_settled(old(self).kv.hist(), self.kv.hist(), v, dead);
                         assert forall|i: int| 0 <= i < self.undo@.len() implies #[trigger] self.undoes(i) by {
                             assert(old(self).undoes(i));
@@ -727,9 +741,42 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
         }
     }
 
-    /// Nothing to do: `Kv::apply` returned only once its batch was durable.
     fn sync(&mut self) -> (r: Result<(), DbError>) {
-        Ok(())
+        let ghost v = self.v@;
+        let ghost (s0, s) = (self.kv.synced(), self.kv.view());
+        let r = self.kv.sync();
+        if r.is_ok() {
+            self.dur = self.base + self.undo.len() as u64;
+        } else {
+            self.dead = true;
+        }
+        let ghost n = StoreView { durable: self.dur as nat, dead: self.dead, ..v };
+        self.v = Ghost(n);
+        proof {
+            assert forall|x: int| #[trigger] n.at(x) == v.at(x) by {}
+            assert(v.may_leave(s0) && v.may_leave(s)) by {
+                assert(v.at(v.durable as int) == s0 && v.at(v.latest() as int) == s);
+            }
+            lemma_covered(old(self).kv.hist(), self.kv.hist(), v, n, s0, s);
+            if r is Ok {
+                self.kv.lemma_wf();
+                lemma_settled(self.kv.hist(), n);
+            } else {
+                assert forall|x: KvMap| #[trigger] v.may_leave(x) implies n.may_leave(x) by {
+                    let u = choose|u: int| v.durable <= u <= v.latest() && x == #[trigger] v.at(u);
+                    assert(n.at(u) == v.at(u));
+                }
+                lemma_still_settled(old(self).kv.hist(), self.kv.hist(), v, n);
+            }
+            assert forall|i: int| 0 <= i < self.undo@.len() implies #[trigger] self.undoes(i) by {
+                assert(old(self).undoes(i));
+                assert(n.at(v.base + i + 1) == v.at(v.base + i + 1) && n.at(v.base + i) == v.at(v.base + i));
+            }
+        }
+        match r {
+            Ok(()) => Ok(()),
+            Err(e) => Err(e),
+        }
     }
 
     fn forget(&mut self, ver: u64) {
@@ -753,6 +800,7 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
                 assert(f.writes[i] == v.writes[n + i]);
             }
             assert(f.at(f.latest() as int) == v.at(v.latest() as int));
+            assert(f.at(f.durable as int) == v.at(v.durable as int));
             assert forall|r: Option<KvMap>| #[trigger] self.kv.hist().last().contains(r) implies r is Some && f.may_leave(
                 r->0,
             ) by {

@@ -447,8 +447,6 @@ impl<D: Disk> Duo<D> {
             self.file().pages.len() == self.count(),
             self.file().settled.len() == self.count(),
             !self.dead() ==> {
-                &&& 0 <= self.log().room() < self.n()
-                &&& encode(self.log()@.synced).len() <= (self.n() - 1 - self.log().room()) * DATA
                 &&& self.dev().media.some_image()
                 &&& forall|img: Image| #[trigger]
                     self.dev().media.crash_image(img) ==> both(self.n(), self.log()@.synced, self.log()@.synced, self.file(), -1)(img)
@@ -458,7 +456,6 @@ impl<D: Disk> Duo<D> {
             let d = self.dev@;
             self.file.lemma_quiet(d);
             self.log.lemma_quiet(d);
-            self.log.lemma_used(d);
             lemma_cur_image(d.media);
             assert forall|img: Image| #[trigger] d.media.crash_image(img) implies both(
                 self.n(),
@@ -474,6 +471,21 @@ impl<D: Disk> Duo<D> {
                 assert(self.file.part().on(d).crash_image(file_of(self.n(), img)));
             }
         }
+    }
+
+    /// The records in the log fit in its blocks.
+    pub proof fn lemma_size(&self)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            encode(self.log()@.synced + self.log()@.buffered).len() == encode(self.log()@.synced).len() + encode(self.log()@.buffered).len(),
+            encode(self.log()@.synced + self.log()@.buffered).len() <= DATA * (self.n() - 1),
+            0 <= self.log().room() < self.n(),
+            encode(self.log()@.buffered).len() == 0 <==> self.log()@.buffered.len() == 0,
+            self.log()@.buffered.len() > 0 ==> chunks_len(encode(self.log()@.buffered).len()) <= self.log().room(),
+    {
+        self.log.lemma_size(self.dev@);
     }
 
     /// After a step of the log.
@@ -712,6 +724,17 @@ impl<D: Disk> Duo<D> {
         self.file.read(&self.dev, p)
     }
 
+    /// No record waits.
+    pub fn idle(&self) -> (r: bool)
+        requires
+            self.inv(),
+        ensures
+            r == (self.log()@.buffered.len() == 0),
+    {
+        assert(self.log.inv(self.dev@));
+        self.log.idle()
+    }
+
     /// Adds a record to the next batch. Nothing reaches the device.
     pub fn append(&mut self, rec: &[u8]) -> (r: Result<(), WalError>)
         requires
@@ -727,6 +750,7 @@ impl<D: Disk> Duo<D> {
             final(self).log()@.synced == old(self).log()@.synced,
             r is Ok ==> final(self).log()@.buffered == old(self).log()@.buffered.push(rec@),
             r is Ok ==> chunks_len(encode(final(self).log()@.buffered).len()) <= old(self).log().room(),
+            r is Ok ==> encode(final(self).log()@.buffered).len() + DATA <= usize::MAX,
             r is Err ==> final(self).log()@.buffered == old(self).log()@.buffered,
             r matches Err(e) ==> e is Full && !old(self).log().fits(rec@.len()),
     {

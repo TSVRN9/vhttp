@@ -69,6 +69,9 @@ To use the log under your own invariant, take the `steps` clause of the operatio
 `open` flushes, then has the kernel drop the file's cached pages, so a page whose write-back failed earlier is read from the drive,
 not from the cache. After a failed write or flush the device refuses every call, reads too.
 
+`FileDisk::grow(path, blocks)` makes a closed file longer, durably; the blocks it had are not touched. That it is so is trusted as the rest of the adapter is,
+and matters only to who calls it. A part of a block at the end, from a `grow` cut short, is ignored by `open`.
+
 `FileDisk::publish(from, to)` gives a finished file its name, atomically, and never replaces a file. To make a database:
 remove a leftover of the temporary name, create and format the file under it, publish it. On opening, a missing file means that
 creation did not finish.

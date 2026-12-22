@@ -257,12 +257,14 @@ pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>
     requires
         old(vol).inv(),
         !old(vol).dead(),
+        old(vol).idle(),
     ensures
         final(vol).inv(),
         final(vol).faulty() == old(vol).faulty(),
         steps(old(vol).dev(), final(vol).dev(), any()),
         r matches Ok((m, fl, av)) ==> {
             &&& !final(vol).dead()
+            &&& final(vol).idle()
             &&& formed(final(vol).pgs(), m, fl@)
             &&& av@.len() == m.hwm
             &&& forall|x: u64| #[trigger] yes(av@, x) <==> used(m, fl@, x)

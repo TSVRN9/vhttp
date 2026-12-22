@@ -41,7 +41,8 @@ Decisions:
 2. **Crash contract as a record that only grows** (`hist`, as in `dbspec`). A call cannot leave a moment out, so nothing about
    crashes is taken on trust here; the premise about disks is `docs/db/TRUSTED.md`'s, and this crate adds none.
 3. **Undo in memory** (InnoDB's scheme, without its undo log). The `Kv` holds only the newest version, so old versions cost
-   nothing on disk and nothing at recovery. They are dropped as soon as no open transaction reads them.
+   nothing on disk and nothing at recovery. They are dropped as soon as no open transaction reads them
+   and a `sync` (or a full log) has made a later version durable.
 4. **In doubt.** When the store dies in a commit, the client is told `Io` and the history says `InDoubt`: after a reopen the
    transaction is there whole or not at all. Claiming either would be false.
 5. **One caller at a time** (`&mut self`). Transactions interleave call by call. A program with threads puts the database

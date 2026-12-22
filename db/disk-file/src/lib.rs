@@ -118,15 +118,27 @@ impl FileDisk {
         sync_dir(from)
     }
 
-    /// An existing file, whose length must be whole blocks, at least one. What it holds is on the drive: the
-    /// file is read whole to see that the kernel's copy says the same, so it must be on a filesystem with `O_DIRECT`.
+    /// Makes the file `path`, which no `FileDisk` is open on, at least `blocks` blocks long, with zeros, durably. To a database this
+    /// only adds pages (`dbpager::grow`). After a crash, or a failure, some of the new blocks may be there: that is no harm, and
+    /// the call can be repeated.
+    pub fn grow(path: &Path, blocks: u64) -> io::Result<()> {
+        let d = Self::open(path)?;
+        let zeros = [0u8; BLOCK];
+        for b in d.blocks..blocks {
+            d.file.write_all_at(&zeros, b * BLOCK as u64)?;
+        }
+        d.file.sync_all()
+    }
+
+    /// An existing file of at least one block. A part of a block at its end, which a `grow` cut off by a crash can leave, is not
+    /// counted. What it holds is read from the drive.
     pub fn open(path: &Path) -> io::Result<FileDisk> {
         let file = OpenOptions::new().read(true).write(true).open(path)?;
         // the lock keeps a second process from writing the file (assumption 5), and `create` from still growing it
         file.try_lock().map_err(io::Error::from)?;
         let len = file.metadata()?.len();
-        if len == 0 || len % BLOCK as u64 != 0 {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "not whole blocks"));
+        if len < BLOCK as u64 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "not one block"));
         }
         file.sync_data()?;
         drop_cache(&file)?;
@@ -246,6 +258,26 @@ mod tests {
         let p = tmp("empty");
         std::fs::write(&p, b"").unwrap();
         assert!(FileDisk::open(&p).is_err());
+        std::fs::remove_file(&p).unwrap();
+    }
+
+    #[test]
+    fn grow_adds_blocks_and_goes_on_after_a_crash() {
+        let p = tmp("grow");
+        let mut d = FileDisk::create(&p, 2).unwrap();
+        d.write(1, &[3; BLOCK]).unwrap();
+        d.flush().unwrap();
+        assert!(FileDisk::grow(&p, 5).is_err(), "locked");
+        drop(d);
+        FileDisk::grow(&p, 5).unwrap();
+        FileDisk::grow(&p, 4).unwrap();
+        // as a crash in the middle of a grow could leave it
+        OpenOptions::new().write(true).open(&p).unwrap().set_len(6 * BLOCK as u64 + 100).unwrap();
+        let d = FileDisk::open(&p).unwrap();
+        assert_eq!((d.blocks(), d.read(1).unwrap(), d.read(5).unwrap()), (6, vec![3; BLOCK], vec![0; BLOCK]));
+        drop(d);
+        FileDisk::grow(&p, 8).unwrap();
+        assert_eq!(std::fs::metadata(&p).unwrap().len(), 8 * BLOCK as u64);
         std::fs::remove_file(&p).unwrap();
     }
 

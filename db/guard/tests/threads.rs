@@ -34,7 +34,8 @@ impl Disk for Dev {
 
 fn fresh() -> (Db<Dev>, Arc<AtomicBool>) {
     let bad = Arc::new(AtomicBool::new(false));
-    let Ok(db) = Database::create(Dev(vec![vec![0; BLOCK]; 121], bad.clone()), 60) else { panic!() };
+    let dev = |n| Dev(vec![vec![0; BLOCK]; n], bad.clone());
+    let Ok(db) = Database::create(dev(121), 60) else { panic!() };
     (Db::new(db).ok().unwrap(), bad)
 }
 

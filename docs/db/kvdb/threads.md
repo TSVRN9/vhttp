@@ -32,7 +32,7 @@ after a panic of a device under the lock (never released, so all others wait for
 
 - **`vstd::rwlock::RwLock`**, always taken for writing, since reads record what they read. It is verified; what it trusts, `std`'s atomics and
   `vstd`'s cell and ghost resources, is trusted code of `vstd`, so part of "Verus" in `TRUSTED.md`. A `std::sync::Mutex` would need a
-  specification of our own, an added premise. The price is that it spins; hence the gate in `db-guard`. For the same reason it asks for `Sync` devices.
+  specification of our own, an added premise. The price is that it spins; hence the gate in `db-guard`. For the same reason it asks for a `Sync` device.
 - **One log of events and device states**, ghost, in the order they happened (`past::Step`). Two logs would not say which commit came before
   which write, and `lemma_power` needs that.
 - **A log step holds what a device state recovers to, not the state**: a call's contract (`TxnDb`, `Kv`) keeps `hist()`, not `past()`.
@@ -42,7 +42,7 @@ after a panic of a device under the lock (never released, so all others wait for
   functions without preconditions and nothing proved rests on it: a mistake there leaves a transaction open or a thread waiting. It aborts
   a dropped transaction, closes the database with its last clone (`vstd`'s lock leaks what it holds, open files and their locks included; the test
   on files found this), lets waiters sleep in a `std::sync::Mutex` in front of the lock, and turns a panic into `Closed` for everyone.
-- **One call at a time**, a commit's flush included. Group commit (`commit_lazy` by many, one `sync`) is there in the interface; that the flush
-  runs outside the lock needs the task `group-commit`.
+- **One call at a time**, a commit's flush included. Group commit is `commit_lazy` by many and one `sync`; only the `sync`
+  flushes, but it holds the lock while it does.
 
 `db/guard/tests/threads.rs`: writers and readers on threads (no increment lost, a sum never torn, abort on drop), a panic, and real files.

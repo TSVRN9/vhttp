@@ -162,6 +162,48 @@ impl<S: VersionedStore> TxnDb<S> {
         self.m@.acts[t].writes == Map::<Bytes, Option<Bytes>>::empty()
     }
 
+    /// Commits that a crash can still take back, those that changed something: 0 after a `sync`.
+    pub closed spec fn waiting(&self) -> nat {
+        (self.store.view().latest() - self.store.view().durable) as nat
+    }
+
+    /// `waiting`, for whoever decides when to `sync`.
+    pub fn count_waiting(&self) -> (r: u64)
+        requires
+            self.inv(),
+        ensures
+            r == self.waiting(),
+    {
+        proof {
+            self.store.lemma_ok();
+        }
+        self.store.latest() - self.store.durable()
+    }
+
+    /// The history tells: nothing waits when every commit was followed by a `sync`.
+    pub proof fn lemma_none_waits(&self)
+        requires
+            self.inv(),
+            all_synced(self.history()),
+        ensures
+            self.waiting() == 0,
+    {
+        let m = self.m@;
+        self.store.lemma_ok();
+        if m.order.len() > 0 {
+            let t = m.order.last();
+            assert(m.order.contains(t));
+            assert(committed(m.h, t));
+            assert(synced(m.h, t));
+            assert(m.pos[t] <= m.dur);
+        }
+        assert(m.upto(m.order.len() as int) == m.last());
+        assert(m.last() <= m.dur) by {
+            reveal(Model::upto);
+        }
+        assert(self.v0@ + m.dur <= self.store.view().durable);
+    }
+
     /// A crash before the next call may leave `s`.
     pub closed spec fn leaves(&self, s: KvMap) -> bool {
         self.store.view().may_leave(s)
@@ -174,7 +216,7 @@ impl<S: VersionedStore> TxnDb<S> {
         ensures
             self.hist().len() > 0,
             forall|r: Option<KvMap>| #[trigger] self.hist().last().contains(r) ==> r is Some && self.leaves(r->0),
-            !self.dead() && self.store().view().durable == self.store().view().latest() ==> forall|s: KvMap| #[trigger]
+            !self.dead() && self.waiting() == 0 ==> forall|s: KvMap| #[trigger]
                 self.leaves(s) ==> s == self.state(),
     {
         self.store.lemma_ok();
@@ -399,6 +441,7 @@ impl<S: VersionedStore> TxnDb<S> {
             r.init() == store.view().at(store.view().latest() as int),
             r.state() == r.init(),
             r.hist() == store.hist(),
+            r.waiting() == 0,
             r.store().inv(),
     {
         let mut store = store;
@@ -424,6 +467,7 @@ impl<S: VersionedStore> TxnDb<S> {
             r.history() == Seq::<Event>::empty(),
             r.init() == store.view().at(store.view().latest() as int),
             r.state() == r.init(),
+            r.waiting() == 0,
             r.store() == store,
     {
         let v = store.latest();
@@ -553,6 +597,7 @@ impl<S: VersionedStore> TxnDb<S> {
             !final(self).dead(),
             frame(old(self), final(self)),
             final(self).hist() == old(self).hist(),
+            final(self).waiting() == old(self).waiting(),
             final(self).state() == old(self).state(),
             r matches Ok(t) ==> {
                 &&& status(old(self).history(), t as nat) is Unborn
@@ -728,6 +773,7 @@ impl<S: VersionedStore> TxnDb<S> {
             !final(self).dead(),
             frame(old(self), final(self)),
             final(self).hist() == old(self).hist(),
+            final(self).waiting() == old(self).waiting(),
             final(self).state() == old(self).state(),
             final(self).active(t as nat),
             final(self).seen(t as nat) == old(self).seen(t as nat),
@@ -793,6 +839,7 @@ impl<S: VersionedStore> TxnDb<S> {
             !final(self).dead(),
             frame(old(self), final(self)),
             final(self).hist() == old(self).hist(),
+            final(self).waiting() == old(self).waiting(),
             final(self).state() == old(self).state(),
             final(self).active(t as nat),
             final(self).seen(t as nat) == old(self).seen(t as nat),
@@ -854,6 +901,7 @@ impl<S: VersionedStore> TxnDb<S> {
             !final(self).dead(),
             frame(old(self), final(self)),
             final(self).hist() == old(self).hist(),
+            final(self).waiting() == old(self).waiting(),
             final(self).state() == old(self).state(),
             final(self).active(t as nat),
             final(self).seen(t as nat) == old(self).seen(t as nat),
@@ -915,6 +963,7 @@ impl<S: VersionedStore> TxnDb<S> {
             !final(self).dead(),
             frame(old(self), final(self)),
             final(self).hist() == old(self).hist(),
+            final(self).waiting() == old(self).waiting(),
             final(self).state() == old(self).state(),
             final(self).active(t as nat),
             final(self).seen(t as nat) == apply1(old(self).seen(t as nat), (k@, val_view(v))),
@@ -1216,6 +1265,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).who == old(self).who,
             final(self).store.hist() == old(self).store.hist(),
             final(self).faulty() == old(self).faulty(),
+            final(self).waiting() == old(self).waiting(),
             forall|s: KvMap| #[trigger] final(self).leaves(s) ==> old(self).leaves(s),
     {
         proof {
@@ -1270,6 +1320,7 @@ impl<S: VersionedStore> TxnDb<S> {
             final(self).dead() == old(self).dead(),
             frame(old(self), final(self)),
             final(self).hist() == old(self).hist(),
+            final(self).waiting() == old(self).waiting(),
             final(self).state() == old(self).state(),
             final(self).history() == old(self).history().push(Event::Abort { t: t as nat }),
             forall|s: KvMap| #[trigger] final(self).leaves(s) ==> old(self).leaves(s),
@@ -1402,7 +1453,8 @@ impl<S: VersionedStore> TxnDb<S> {
             crash_safe(old(self), final(self)),
             whole(old(self), final(self), t as nat),
             old(self).reads_only(t as nat) ==> r is Ok && final(self).state() == old(self).state() && final(self).hist()
-                == old(self).hist(),
+                == old(self).hist() && final(self).waiting() == old(self).waiting(),
+            r is Ok ==> final(self).waiting() <= old(self).waiting() + 1,
             r is Ok ==> {
                 let c = calls(old(self).history(), t as nat);
                 &&& !final(self).dead()
@@ -1418,7 +1470,7 @@ impl<S: VersionedStore> TxnDb<S> {
             r matches Err(e) ==> {
                 &&& final(self).state() == old(self).state()
                 &&& e is Io <==> final(self).dead()
-                &&& !(e is Io) ==> final(self).hist() == old(self).hist()
+                &&& !(e is Io) ==> final(self).hist() == old(self).hist() && final(self).waiting() == old(self).waiting()
                 &&& e is Conflict ==> overtaken(old(self).history(), t as nat)
                 &&& e is Io ==> old(self).faulty()
                 &&& !(e is Conflict) ==> old(self).faulty() || !old(self).has_room(t as nat)
@@ -1482,6 +1534,10 @@ impl<S: VersionedStore> TxnDb<S> {
                     Self::lemma_ended(old(self), self, i as int);
                     Self::lemma_commit_why(old(self), self, t as nat, w);
                     old(self).lemma_crash_safe(self);
+                    old(self).store.lemma_ok();
+                    self.store.lemma_ok();
+                    assert(self.store.view().writes == old(self).store.view().writes.push(w));
+                    assert(self.waiting() <= old(self).waiting() + 1);
                 }
                 self.collect();
                 Ok(())
@@ -1605,6 +1661,7 @@ impl<S: VersionedStore> TxnDb<S> {
             forall|s: KvMap| #[trigger] final(self).leaves(s) ==> old(self).leaves(s),
             r is Ok ==> forall|s: KvMap| #[trigger] final(self).leaves(s) ==> s == final(self).state(),
             r is Ok ==> !final(self).dead() && final(self).history() == old(self).history().push(Event::Sync),
+            r is Ok ==> final(self).waiting() == 0,
             r is Err ==> final(self).dead() && final(self).history() == old(self).history() && old(self).faulty(),
     {
         proof {
@@ -1655,7 +1712,7 @@ impl<S: VersionedStore> TxnDb<S> {
             crash_safe_commit(old(self), final(self), t as nat),
             whole(old(self), final(self), t as nat),
             old(self).reads_only(t as nat) ==> final(self).state() == old(self).state(),
-            r is Ok ==> forall|s: KvMap| #[trigger] final(self).leaves(s) ==> s == final(self).state(),
+            r is Ok ==> final(self).waiting() == 0 && forall|s: KvMap| #[trigger] final(self).leaves(s) ==> s == final(self).state(),
             r is Ok ==> {
                 let c = calls(old(self).history(), t as nat);
                 &&& !final(self).dead()

@@ -54,6 +54,7 @@ pub fn create<D: Disk>(dev: D, log: u64) -> (r: Result<Db<D>, DbError>)
             &&& d.init() == KvMap::empty()
             &&& d.state() == d.init()
             &&& steps(dev@, device(&d), any())
+            &&& d.waiting() == 0
         },
         r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
 {
@@ -76,6 +77,7 @@ pub fn open<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
             &&& !d.dead()
             &&& d.history() == Seq::<Event>::empty()
             &&& d.state() == d.init()
+            &&& d.waiting() == 0
             &&& !dev@.faulty || !recovers_to(m).contains(None) ==> recovers_to(m).contains(Some(d.init()))
             &&& steps(dev@, device(&d), any())
             &&& !recovers_to(m).contains(None) ==> harmless(dev@, device(&d))
@@ -107,6 +109,7 @@ pub fn open_known<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
             &&& d.history() == Seq::<Event>::empty()
             &&& recovers_to(dev@.media).contains(Some(d.init()))
             &&& d.state() == d.init()
+            &&& d.waiting() == 0
             &&& steps(dev@, device(&d), any())
             &&& harmless(dev@, device(&d))
         },
@@ -156,22 +159,23 @@ pub proof fn lemma_past<D: Disk>(d: &Db<D>)
     d.store().kv().lemma_dev();
 }
 
-/// No commit waits for a flush: what a crash leaves is the committed state, while no call has failed with `Io`.
+/// When no commit waits for a `sync`, as after `commit`, what a crash leaves is the committed state, while no call has failed
+/// with `Io`.
 pub proof fn lemma_synced<D: Disk>(d: &Db<D>)
     requires
         d.inv(),
         !d.dead(),
+        d.waiting() == 0,
     ensures
         forall|s: KvMap| #[trigger] d.leaves(s) ==> s == d.state(),
 {
-    d.lemma_store();
-    d.store().lemma_kv();
     d.lemma_leaves();
 }
 
 /// The claim, between any two calls: the committed transactions are strictly serializable, and if the machine stops now,
 /// or the process does, the device found afterwards can be opened, to a state that has every synced transaction, each
-/// transaction whole or not at all; to exactly the committed state, unless a call failed with `Io`.
+/// transaction whole or not at all; to exactly the committed state, unless a call failed with `Io` or a `commit_lazy` still waits
+/// for a `sync` (none does when `all_synced(d.history())`: `TxnDb::lemma_none_waits`).
 pub proof fn theorem<D: Disk>(d: &Db<D>)
     requires
         d.inv(),
@@ -182,7 +186,8 @@ pub proof fn theorem<D: Disk>(d: &Db<D>)
         past(d).last() == device(d).media,
         forall|n: Media| #[trigger]
             past(d).last().crashes_to(n) ==> reopens(n, |s: KvMap| crash_consistent(d.history(), d.init(), d.state(), s)),
-        !d.dead() ==> forall|n: Media| #[trigger] past(d).last().crashes_to(n) ==> reopens(n, |s: KvMap| s == d.state()),
+        !d.dead() && d.waiting() == 0 ==> forall|n: Media| #[trigger]
+            past(d).last().crashes_to(n) ==> reopens(n, |s: KvMap| s == d.state()),
 {
     d.theorem();
     lemma_past(d);
@@ -194,11 +199,8 @@ pub proof fn theorem<D: Disk>(d: &Db<D>)
     ) by {
         lemma_reopens(m, n, |s: KvMap| crash_consistent(d.history(), d.init(), d.state(), s));
     }
-    if !d.dead() {
-        d.lemma_store();
-        d.lemma_state();
-        d.store().lemma_kv();
-        d.store().kv().lemma_wf();
+    if !d.dead() && d.waiting() == 0 {
+        d.lemma_leaves();
         assert forall|n: Media| #[trigger] m.crashes_to(n) implies reopens(n, |s: KvMap| s == d.state()) by {
             lemma_reopens(m, n, |s: KvMap| s == d.state());
         }

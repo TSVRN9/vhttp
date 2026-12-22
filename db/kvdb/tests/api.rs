@@ -43,7 +43,8 @@ impl Disk for Dev {
 
 fn fresh() -> (Database<Dev>, Rc<Cell<Mood>>) {
     let mood = Rc::new(Cell::new(Mood::Fine));
-    let Ok(db) = Database::create(Dev(vec![vec![0; BLOCK]; 121], mood.clone()), 60) else { panic!() };
+    let dev = |n| Dev(vec![vec![0; BLOCK]; n], mood.clone());
+    let Ok(db) = Database::create(dev(121), 60) else { panic!() };
     (db, mood)
 }
 
@@ -55,8 +56,9 @@ fn calls_without_meaning_are_refused() {
     assert!(db.is_active(t) && !db.is_active(t + 1));
     db.put(t, b"k", b"v").unwrap();
     assert_eq!(db.put(t, &[1; 512], b""), Err(Error::TooBig));
-    assert_eq!(db.put(t, b"k", &vec![0; (1 << 30) + 1]), Err(Error::TooBig));
+    assert_eq!(db.put(t, b"k", &vec![2; (1 << 30) + 1]), Err(Error::TooBig));
     db.put(t, &[1; 511], &[2; 5000]).unwrap();
+    db.put(t, &[1; 511], &[2; 507]).unwrap();
     db.commit(t).unwrap();
     for r in [db.commit(t), db.commit_lazy(t), db.abort(t), db.put(t, b"k", b"w"), db.delete(t, b"k")] {
         assert_eq!(r, Err(Error::NoTxn));

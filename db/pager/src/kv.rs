@@ -209,6 +209,8 @@ pub open spec fn sizes_ok(ws: Seq<Write>) -> bool {
 pub struct TreeKv<D: Disk> {
     p: Pager<D>,
     t: BigTree,
+    /// What a crash returns to.
+    s: Ghost<KvMap>,
 }
 
 impl<D: Disk> TreeKv<D> {
@@ -240,6 +242,28 @@ impl<D: Disk> TreeKv<D> {
         self.p.lemma_dev();
     }
 
+    /// Pages in memory between two calls, besides the at most `SETS * WAYS` of the cache (`cache`).
+    pub closed spec fn held(&self) -> nat {
+        self.p.held()
+    }
+
+    /// Blocks the empty log has room for: `log - 1`, for a database created with `log`.
+    pub closed spec fn log_blocks(&self) -> nat {
+        self.p.log_blocks()
+    }
+
+    /// Memory does not grow with the file.
+    pub proof fn lemma_held(&self)
+        requires
+            self.wf(),
+            !self.dead(),
+        ensures
+            self.held() <= self.log_blocks(),
+    {
+        self.p.lemma_held();
+        self.p.lemma_pending();
+    }
+
     pub proof fn lemma_hist(&self)
         ensures
             self.hist() == self.dev().trace.map_values(|m: Media| recovers_to(m)),
@@ -257,6 +281,7 @@ impl<D: Disk> TreeKv<D> {
             final(self).p.wf(),
             final(self).p.base() == old(self).p.base(),
             final(self).p.ghost_writes() <= old(self).p.ghost_writes() + work1(old(self).t@, write_view(*w)),
+            final(self).s == old(self).s,
             r is Ok ==> final(self).seated() && final(self).t@ == apply1(old(self).t@, write_view(*w)),
             r is Err ==> {
                 ||| old(self).p.faulty()
@@ -285,7 +310,7 @@ impl<D: Disk> TreeKv<D> {
     }
 
     /// Commits the writes made since `o`, or goes back to it.
-    fn finish(&mut self, old_t: BigTree, Ghost(o): Ghost<Self>) -> (r: Result<(), DbError>)
+    fn finish(&mut self, old_t: BigTree, Ghost(o): Ghost<Self>) -> (r: Result<bool, DbError>)
         requires
             o.wf(),
             !o.dead(),
@@ -293,17 +318,25 @@ impl<D: Disk> TreeKv<D> {
             old(self).p.wf(),
             old(self).seated(),
             old(self).p.base() == o.p.base(),
+            old(self).s == o.s,
         ensures
             final(self).wf(),
             final(self).faulty() == o.faulty(),
             r is Err ==> o.faulty() || !takes(o.room().log, old(self).p.pending() + 1),
             r matches Err(DbError::Io) ==> o.faulty(),
+            steps(o.dev(), final(self).dev(), any()),
             calls(o.dev(), final(self).dev()) <= o.room().calls(old(self).p.pending()),
-            atomic(o.hist(), final(self).hist(), o.t@, old(self).t@),
-            r is Ok ==> !final(self).dead() && final(self).t@ == old(self).t@,
+            atomic(o.hist(), final(self).hist(), o.s@, o.t@),
+            r matches Ok(flushed) ==> {
+                &&& !final(self).dead()
+                &&& final(self).t@ == old(self).t@
+                &&& flushed ==> final(self).s@ == o.t@
+                &&& !flushed ==> final(self).s@ == o.s@ && final(self).hist() == o.hist() && final(self).dev() == o.dev()
+                &&& exists|k: nat| k <= old(self).p.pending() + 1 && final(self).room().used == #[trigger] o.room().used.add(k)
+            },
             r matches Err(e) ==> {
                 ||| e is Io && final(self).dead()
-                ||| !(e is Io) && !final(self).dead() && final(self).t@ == o.t@ && final(self).hist() == o.hist()
+                ||| !(e is Io) && !final(self).dead() && final(self).t@ == o.t@ && final(self).s@ == o.s@ && final(self).hist() == o.hist()
             },
     {
         let ghost before = *self;
@@ -315,10 +348,13 @@ impl<D: Disk> TreeKv<D> {
         }
         let r = self.p.commit();
         proof {
-            lemma_lift_atomic(o.p.hist(), self.p.hist(), map_of(), o.p.pgs(), before.p.target(), o.t@, before.t@);
+            lemma_lift_atomic(o.p.hist(), self.p.hist(), map_of(), o.p.safe(), o.p.pgs(), o.s@, o.t@);
         }
         match r {
-            Ok(_) => {
+            Ok(flushed) => {
+                if flushed {
+                    self.s = Ghost(o.t@);
+                }
                 proof {
                     let (p1, p) = (before.p, self.p);
                     lemma_used_map(p1.now(), p1.meta(), p1.free_list());
@@ -328,7 +364,7 @@ impl<D: Disk> TreeKv<D> {
                         assert(p1.live().contains_key(x) <==> used(p1.meta(), p1.free_list(), x));
                     }
                 }
-                Ok(())
+                Ok(flushed)
             },
             Err(DbError::Io) => Err(DbError::Io),
             Err(e) => {
@@ -360,7 +396,14 @@ impl<D: Disk> TreeKv<D> {
         requires
             dev@.ready(),
         ensures
-            r matches Ok(k) ==> k.wf() && !k.dead() && k.view() == KvMap::empty() && steps(dev@, k.dev(), any()) && k.faulty() == dev@.faulty,
+            r matches Ok(k) ==> {
+                &&& k.wf()
+                &&& !k.dead()
+                &&& k.view() == KvMap::empty()
+                &&& k.synced() == k.view()
+                &&& steps(dev@, k.dev(), any())
+                &&& k.faulty() == dev@.faulty
+            },
             r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
     {
         let ghost d0 = dev@;
@@ -383,8 +426,11 @@ impl<D: Disk> TreeKv<D> {
             lemma_takes(p.pending() + 1, 3);
         }
         p.commit()?;
+        let ghost p3 = p;
+        p.sync()?;
         proof {
-            lemma_steps_trans(d0, p2.dev(), p.dev(), any());
+            lemma_steps_trans(d0, p2.dev(), p3.dev(), any());
+            lemma_steps_trans(d0, p3.dev(), p.dev(), any());
             let none = Set::<u64>::empty();
             lemma_used_map(p0.now(), p0.meta(), p0.free_list());
             assert(step(p0.live(), p1.live(), dbtree::chain::nothing(), inset(t.foot@)));
@@ -398,14 +444,18 @@ impl<D: Disk> TreeKv<D> {
                 assert(p1.live().contains_key(x) <==> used(p1.meta(), p1.free_list(), x));
             }
         }
-        Ok(TreeKv { p, t })
+        let k = TreeKv { p, t, s: Ghost(t@) };
+        proof {
+            k.lemma_view();
+        }
+        Ok(k)
     }
 
     /// Opens whatever the device holds. A call that returns `Ok` found a whole database: page 0, the free list, every node
     /// of the tree, and no page unaccounted for. If every outcome of a crash at this device is a database, one of them
-    /// is returned and no crash meanwhile adds another. If not, the device holds bytes this code did not leave, and the
-    /// map returned is what a crash there could give (a `faulty` device, which may answer a read with different bytes
-    /// each time, aside); what was taken from the page file has been written back, so it stays that.
+    /// is returned, and no crash meanwhile, or after this failed, adds another. If not, the device holds bytes this code did
+    /// not leave, and the map returned is what a crash there could give (a `faulty` device, which may answer a read with
+    /// different bytes each time, aside); what was taken from the page file has been written back, so it stays that.
     /// Reads every page in use, and writes it if it is in the page file; `open_known` does not.
     pub fn open(dev: D) -> (r: Result<Self, NotOpened<D>>)
         requires
@@ -415,6 +465,7 @@ impl<D: Disk> TreeKv<D> {
                 let s = recovers_to(dev@.media);
                 &&& k.wf()
                 &&& !k.dead()
+                &&& k.synced() == k.view()
                 &&& k.faulty() == dev@.faulty
                 &&& !k.faulty() || !s.contains(None) ==> s.contains(Some(k.view()))
                 &&& steps(dev@, k.dev(), any())
@@ -464,9 +515,10 @@ impl<D: Disk> TreeKv<D> {
             Ok(None) => return Err(NotOpened { why: DbError::Corrupt, dev: p.into_dev() }),
             Err(why) => return Err(NotOpened { why, dev: p.into_dev() }),
         };
-        let k = TreeKv { p, t };
+        let k = TreeKv { p, t, s: Ghost(t@) };
         proof {
             k.lemma_opened(m0);
+            k.lemma_view();
         }
         Ok(k)
     }
@@ -481,6 +533,7 @@ impl<D: Disk> TreeKv<D> {
             r matches Ok(k) ==> {
                 &&& k.wf()
                 &&& !k.dead()
+                &&& k.synced() == k.view()
                 &&& k.faulty() == dev@.faulty
                 &&& recovers_to(dev@.media).contains(Some(k.view()))
                 &&& steps(dev@, k.dev(), any())
@@ -522,9 +575,10 @@ impl<D: Disk> TreeKv<D> {
             lemma_free_unique(s, a, fl, p.free_list());
         }
         let t = BigTree::open(p.root(), Ghost(p.live()), Ghost(m), Ghost(foot));
-        let k = TreeKv { p, t };
+        let k = TreeKv { p, t, s: Ghost(t@) };
         proof {
             k.lemma_opened(m0);
+            k.lemma_view();
         }
         Ok(k)
     }
@@ -649,63 +703,28 @@ impl<D: Disk> TreeKv<D> {
     }
 }
 
-proof fn lemma_heavy_add(x: Seq<(Bytes, Bytes)>, y: Seq<(Bytes, Bytes)>)
-    ensures
-        heavy(x + y) == heavy(x) + heavy(y),
-    decreases y.len(),
-{
-    if y.len() == 0 {
-        assert(x + y =~= x);
-    } else {
-        assert((x + y).drop_last() =~= x + y.drop_last());
-        lemma_heavy_add(x, y.drop_last());
-    }
-}
-
-/// Page reads of `k` descents in a tree of `n` entries, each to a leaf and perhaps on to the next.
-pub open spec fn descents(n: nat, k: nat) -> nat {
-    k * (2 * lg(n) + 2)
-}
-
-proof fn lemma_descents(n: nat, j: nat, k: nat)
+/// The map and the pages of its tree, if the pages are a database.
+proof fn lemma_the_tree<D: Disk>(p: &Pager<D>) -> (r: (KvMap, Set<u64>))
     requires
-        j <= k,
+        p.inv(),
+        !p.dead(),
+        p.clean(),
     ensures
-        descents(n, j) <= descents(n, k),
-        descents(n, 1) == 2 * lg(n) + 2,
+        map_of()(p.pgs()) is Some ==> {
+            &&& holds(p.live(), p.meta().root, r.0, r.1)
+            &&& forall|x: u64| #[trigger] used(p.meta(), p.free_list(), x) <==> r.1.contains(x)
+        },
 {
-    let d = 2 * lg(n) + 2;
-    assert(j * d <= k * d) by (nonlinear_arith)
-        requires
-            j <= k,
-            0 <= d,
-    ;
-}
-
-proof fn lemma_descents_step(n: nat, k: nat)
-    ensures
-        descents(n, k + 1) == descents(n, k) + 2 * lg(n) + 2,
-{
-    let d = 2 * lg(n) + 2;
-    assert((k + 1) * d == k * d + d) by (nonlinear_arith);
-}
-
-proof fn lemma_all_formed(m0: Media)
-    requires
-        !recovers_to(m0).contains(None),
-    ensures
-        all_formed(m0),
-{
-    assert forall|r: Option<Pgs>| #[trigger] after_crash(m0, r) implies r is Some && is_formed(r->0) by {
-        assert(outcomes(m0).contains(r));
-        if r is None || map_of()(r->0) is None {
-            assert(then(r, map_of()) == None::<KvMap>);
-            assert(recovers_to(m0).contains(None));
-        }
-        let m = choose|m: KvMap| #[trigger] has_db(r->0, m);
-        let (a, fl, foot) = choose|a: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(r->0, a, fl, foot, m);
-        assert(formed(r->0, a, fl));
+    let s = p.pgs();
+    let m = choose|m: KvMap| #[trigger] has_db(s, m);
+    let (b, fl, foot) = choose|b: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(s, b, fl, foot, m);
+    p.lemma_clean();
+    if map_of()(s) is Some {
+        assert(has_db(s, m));
+        lemma_meta_inj(b, p.meta());
+        lemma_free_unique(s, b, fl, p.free_list());
     }
+    (m, foot)
 }
 
 /// The tree in the pages in use, `av`, if it is a whole one and has all of them. `None`: the pages are no database.
@@ -779,28 +798,63 @@ fn find_tree<D: Disk>(p: &Pager<D>, av: Vec<bool>) -> (r: Result<Option<BigTree>
     Ok(Some(t))
 }
 
-/// The map and the pages of its tree, if the pages are a database.
-proof fn lemma_the_tree<D: Disk>(p: &Pager<D>) -> (r: (KvMap, Set<u64>))
-    requires
-        p.inv(),
-        !p.dead(),
-        p.clean(),
+proof fn lemma_heavy_add(x: Seq<(Bytes, Bytes)>, y: Seq<(Bytes, Bytes)>)
     ensures
-        map_of()(p.pgs()) is Some ==> {
-            &&& holds(p.live(), p.meta().root, r.0, r.1)
-            &&& forall|x: u64| #[trigger] used(p.meta(), p.free_list(), x) <==> r.1.contains(x)
-        },
+        heavy(x + y) == heavy(x) + heavy(y),
+    decreases y.len(),
 {
-    let s = p.pgs();
-    let m = choose|m: KvMap| #[trigger] has_db(s, m);
-    let (b, fl, foot) = choose|b: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(s, b, fl, foot, m);
-    p.lemma_clean();
-    if map_of()(s) is Some {
-        assert(has_db(s, m));
-        lemma_meta_inj(b, p.meta());
-        lemma_free_unique(s, b, fl, p.free_list());
+    if y.len() == 0 {
+        assert(x + y =~= x);
+    } else {
+        assert((x + y).drop_last() =~= x + y.drop_last());
+        lemma_heavy_add(x, y.drop_last());
     }
-    (m, foot)
+}
+
+/// Page reads of `k` descents in a tree of `n` entries, each to a leaf and perhaps on to the next.
+pub open spec fn descents(n: nat, k: nat) -> nat {
+    k * (2 * lg(n) + 2)
+}
+
+proof fn lemma_descents(n: nat, j: nat, k: nat)
+    requires
+        j <= k,
+    ensures
+        descents(n, j) <= descents(n, k),
+        descents(n, 1) == 2 * lg(n) + 2,
+{
+    let d = 2 * lg(n) + 2;
+    assert(j * d <= k * d) by (nonlinear_arith)
+        requires
+            j <= k,
+            0 <= d,
+    ;
+}
+
+proof fn lemma_descents_step(n: nat, k: nat)
+    ensures
+        descents(n, k + 1) == descents(n, k) + 2 * lg(n) + 2,
+{
+    let d = 2 * lg(n) + 2;
+    assert((k + 1) * d == k * d + d) by (nonlinear_arith);
+}
+
+proof fn lemma_all_formed(m0: Media)
+    requires
+        !recovers_to(m0).contains(None),
+    ensures
+        all_formed(m0),
+{
+    assert forall|r: Option<Pgs>| #[trigger] after_crash(m0, r) implies r is Some && is_formed(r->0) by {
+        assert(outcomes(m0).contains(r));
+        if r is None || map_of()(r->0) is None {
+            assert(then(r, map_of()) == None::<KvMap>);
+            assert(recovers_to(m0).contains(None));
+        }
+        let m = choose|m: KvMap| #[trigger] has_db(r->0, m);
+        let (a, fl, foot) = choose|a: Meta, fl: Seq<u64>, foot: Set<u64>| #[trigger] is_db(r->0, a, fl, foot, m);
+        assert(formed(r->0, a, fl));
+    }
 }
 
 /// A step of the tree that owns all pages in use leaves it owning all of them.
@@ -830,8 +884,10 @@ proof fn lemma_back<D: Disk>(o: &TreeKv<D>, n: &TreeKv<D>)
         !n.p.dead(),
         n.p.clean(),
         n.p.pgs() == o.p.pgs(),
+        n.p.safe() == o.p.safe(),
         n.p.hist() == o.p.hist(),
         n.t == o.t,
+        n.s == o.s,
     ensures
         n.wf(),
         !n.dead(),
@@ -924,11 +980,15 @@ proof fn lemma_scan_join(x: Seq<(Bytes, Bytes)>, y: Seq<(Bytes, Bytes)>, m: KvMa
 impl<D: Disk> Kv for TreeKv<D> {
     closed spec fn wf(&self) -> bool {
         &&& self.p.inv()
-        &&& !self.p.dead() ==> self.p.clean() && self.seated()
+        &&& !self.p.dead() ==> self.p.clean() && self.seated() && map_of()(self.p.safe()) == Some(self.s@)
     }
 
     closed spec fn view(&self) -> KvMap {
         self.t@
+    }
+
+    closed spec fn synced(&self) -> KvMap {
+        self.s@
     }
 
     closed spec fn hist(&self) -> History<KvMap> {
@@ -950,8 +1010,7 @@ impl<D: Disk> Kv for TreeKv<D> {
 
     proof fn lemma_wf(&self) {
         self.p.lemma_durable();
-        self.lemma_view();
-        lemma_lift_durable(self.p.hist(), map_of(), self.p.pgs(), self.t@);
+        lemma_lift_durable(self.p.hist(), map_of(), self.p.safe(), self.s@);
     }
 
     fn get(&self, k: &[u8]) -> (r: Result<Option<Vec<u8>>, DbError>)
@@ -981,9 +1040,14 @@ impl<D: Disk> Kv for TreeKv<D> {
         Ok(Chunk { rows: b.entries, next: b.next })
     }
 
-    fn apply(&mut self, ws: &Vec<WriteV>) -> (r: Result<(), DbError>)
+    /// No write or flush when the log has room for the batch; if not, those of a `sync` and of a checkpoint.
+    fn append(&mut self, ws: &Vec<WriteV>) -> (r: Result<bool, DbError>)
         ensures
+            steps(old(self).dev(), final(self).dev(), any()),
             calls(old(self).dev(), final(self).dev()) <= old(self).room().calls(work(old(self).view(), writes_view(ws@))),
+            r == Ok::<bool, DbError>(false) ==> final(self).dev() == old(self).dev(),
+            r is Ok ==> exists|k: nat|
+                k <= work(old(self).view(), writes_view(ws@)) + 1 && final(self).room().used == #[trigger] old(self).room().used.add(k),
     {
         let ghost o = *self;
         let ghost (all, m0) = (writes_view(ws@), self.t@);
@@ -1004,6 +1068,7 @@ impl<D: Disk> Kv for TreeKv<D> {
                 self.p.base() == base,
                 self.seated(),
                 self.t@ == apply(m0, all.take(i as int)),
+                self.s == o.s,
                 old_t == o.t,
                 o.wf(),
                 !o.dead(),
@@ -1027,6 +1092,7 @@ impl<D: Disk> Kv for TreeKv<D> {
                 self.t = old_t;
                 proof {
                     lemma_back(&o, self);
+                    lemma_steps_refl(o.dev(), any());
                 }
                 return Err(if matches!(e, DbError::Io) { DbError::Read } else { e });
             }
@@ -1036,8 +1102,27 @@ impl<D: Disk> Kv for TreeKv<D> {
             assert(all.take(i as int) =~= all);
             self.p.lemma_pending();
             lemma_takes(self.p.pending() + 1, work(m0, all) + 1);
+            lemma_add_calls(o.room().used, self.p.pending() + 1, work(m0, all) + 1);
+            lemma_steps_refl(o.dev(), any());
         }
         self.finish(old_t, Ghost(o))
+    }
+
+    /// As many writes as blocks wait, and three, whatever the number of batches.
+    fn sync(&mut self) -> (r: Result<(), DbError>)
+        ensures
+            steps(old(self).dev(), final(self).dev(), any()),
+            calls(old(self).dev(), final(self).dev()) <= old(self).room().used.sync_calls(),
+            r is Ok ==> final(self).room() == (Room { used: old(self).room().used.synced(), ..old(self).room() }),
+    {
+        let ghost o = *self;
+        let r = self.p.sync();
+        proof {
+            o.lemma_view();
+            lemma_lift_atomic(o.p.hist(), self.p.hist(), map_of(), o.p.safe(), o.p.pgs(), o.s@, o.t@);
+        }
+        self.s = Ghost(o.t@);
+        r
     }
 }
 

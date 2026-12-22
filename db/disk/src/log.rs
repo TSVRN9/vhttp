@@ -933,14 +933,14 @@ impl Log {
         self.part().n - 1 - self@.len()
     }
 
-    /// No page is longer than a block can hold.
-    pub proof fn lemma_short(&self, d: DiskState)
+    /// What the log holds is in blocks it has.
+    pub proof fn lemma_sizes(&self, d: DiskState)
         requires
             self.inv(d),
             !d.dead,
         ensures
+            self.room() >= 0,
             forall|i: int| 0 <= i < self@.len() ==> (#[trigger] self@[i]).len() <= DATA,
-            0 <= self.room(),
     {
     }
 
@@ -1186,6 +1186,7 @@ impl Log {
             r is Err ==> old(dev)@.faulty,
             old(self).part().steps(old(dev)@, final(dev)@, |img: Image| yields(img, old(self)@, old(self)@ + chunks(data@))),
     {
+        hide(Media::some_image);
         let part = self.part;
         let ghost d0 = dev@;
         let ghost a = self.pages@;

@@ -92,6 +92,23 @@ pub open spec fn wal_reopens(m: Media) -> spec_fn(Image) -> bool {
 
 // --- format lemmas ---
 
+proof fn lemma_flat_len(ps: Seq<Seq<u8>>)
+    requires
+        forall|i: int| 0 <= i < ps.len() ==> (#[trigger] ps[i]).len() <= DATA,
+    ensures
+        flat(ps).len() <= DATA * ps.len(),
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        let t = ps.drop_last();
+        assert forall|i: int| 0 <= i < t.len() implies (#[trigger] t[i]).len() <= DATA by {
+            assert(t[i] == ps[i]);
+        }
+        lemma_flat_len(t);
+        assert(ps[ps.len() - 1].len() <= DATA);
+    }
+}
+
 proof fn lemma_flat_add(a: Seq<Seq<u8>>, b: Seq<Seq<u8>>)
     ensures
         flat(a + b) == flat(a) + flat(b),
@@ -114,23 +131,6 @@ pub proof fn lemma_encode_one(r: Seq<u8>)
 {
     assert(seq![r].drop_last() =~= Seq::empty());
     reveal_with_fuel(encode, 2);
-}
-
-proof fn lemma_flat_len(ps: Seq<Seq<u8>>)
-    requires
-        forall|i: int| 0 <= i < ps.len() ==> (#[trigger] ps[i]).len() <= DATA,
-    ensures
-        flat(ps).len() <= ps.len() * DATA,
-    decreases ps.len(),
-{
-    if ps.len() > 0 {
-        let p = ps.drop_last();
-        assert forall|i: int| 0 <= i < p.len() implies (#[trigger] p[i]).len() <= DATA by {
-            assert(p[i] == ps[i]);
-        }
-        lemma_flat_len(p);
-        assert(ps[ps.len() - 1].len() <= DATA);
-    }
 }
 
 proof fn lemma_flat_one(p: Seq<u8>)
@@ -502,24 +502,40 @@ impl Wal {
         self.log.lemma_calm(a, b);
     }
 
-    /// The synced records fill no more than the blocks used.
-    pub proof fn lemma_used(&self, d: DiskState)
-        requires
-            self.inv(d),
-            !d.dead,
-        ensures
-            0 <= self.room() < self.part().n,
-            encode(self@.synced).len() <= (self.part().n - 1 - self.room()) * DATA,
-    {
-        self.log.lemma_short(d);
-        lemma_flat_len(self.log@);
-    }
-
     /// A record of `n` bytes can be appended.
     pub open spec fn fits(&self, n: nat) -> bool {
         &&& n <= u32::MAX
         &&& encode(self@.buffered).len() + 4 + n + DATA <= usize::MAX
         &&& chunks_len(encode(self@.buffered).len() + 4 + n) <= self.room()
+    }
+
+    /// All records, synced and buffered, fit in the blocks of the log.
+    pub proof fn lemma_size(&self, d: DiskState)
+        requires
+            self.inv(d),
+            !d.dead,
+        ensures
+            encode(self@.synced + self@.buffered).len() == encode(self@.synced).len() + encode(self@.buffered).len(),
+            encode(self@.synced + self@.buffered).len() <= DATA * (self.part().n - 1),
+            0 <= self.room() < self.part().n,
+            encode(self@.buffered).len() == 0 <==> self@.buffered.len() == 0,
+            self@.buffered.len() > 0 ==> chunks_len(encode(self@.buffered).len()) <= self.room(),
+    {
+        self.log.lemma_sizes(d);
+        if self.buffered@.len() > 0 {
+            lemma_encode_front(self.buffered@);
+        }
+        lemma_flat_len(self.log@);
+        lemma_encode_add(self.synced@, self.buffered@);
+        let (n, a, r) = (self.buf@.len() as int, self.log@.len() as int, self.room());
+        assert(r == self.part().n - 1 - a);
+        if n > 0 {
+            assert(n <= 4076 * r) by (nonlinear_arith)
+                requires
+                    (n + 4075) / 4076 <= r,
+            ;
+        }
+        assert(4076 * a + 4076 * r == 4076 * (a + r)) by (nonlinear_arith);
     }
 
     /// Between operations a crash loses the buffered records and nothing else.
@@ -631,6 +647,21 @@ impl Wal {
         }
     }
 
+    /// Whether every record is durable.
+    pub fn idle(&self) -> (r: bool)
+        requires
+            exists|d: DiskState| #[trigger] self.inv(d),
+        ensures
+            r == (self@.buffered.len() == 0),
+    {
+        proof {
+            if self.buffered@.len() > 0 {
+                lemma_encode_front(self.buffered@);
+            }
+        }
+        self.buf.len() == 0
+    }
+
     /// Adds a record to the next batch. Nothing reaches the device.
     pub fn append(&mut self, rec: &[u8]) -> (r: Result<(), WalError>)
         requires
@@ -642,6 +673,7 @@ impl Wal {
             final(self)@.synced == old(self)@.synced,
             r is Ok ==> final(self)@.buffered == old(self)@.buffered.push(rec@),
             r is Ok ==> chunks_len(encode(final(self)@.buffered).len()) <= old(self).room(),
+            r is Ok ==> encode(final(self)@.buffered).len() + DATA <= usize::MAX,
             r is Err ==> final(self)@.buffered == old(self)@.buffered,
             r matches Err(e) ==> e is Full && !old(self).fits(rec@.len()),
     {

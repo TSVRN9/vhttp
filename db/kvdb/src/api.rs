@@ -48,7 +48,7 @@ pub enum Error {
     NoTxn,
     /// A transaction that committed since this one began wrote a key this one read. It is gone; run it again.
     Conflict,
-    /// From `put`: the key is longer than `MAX_KEY` bytes, or key and value together than `MAX_ENTRY`. From a commit: the
+    /// From `put`: the key is longer than `MAX_KEY` bytes, or the value than `MAX_VALUE`. From a commit: the
     /// transaction does not fit in the log.
     TooBig,
     /// No room for more pages, or 2^64 transactions.
@@ -115,6 +115,7 @@ pub open spec fn quiet<D: Disk>(a: &Db<D>, b: &Db<D>) -> bool {
     &&& b.hist() == a.hist()
     &&& b.state() == a.state()
     &&& b.dead() == a.dead()
+    &&& b.waiting() == a.waiting()
 }
 
 /// `quiet`, and `t` goes on seeing what it saw.
@@ -183,7 +184,7 @@ pub open spec fn committed_now<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat, r: Result<
     }
 }
 
-/// The database on the log device `L` and the page device `P`.
+/// The database on the device `D`.
 pub struct Database<D: Disk> {
     /// `None`: a call panicked.
     db: Option<Box<Db<D>>>,
@@ -245,11 +246,12 @@ impl<D: Disk> Database<D> {
                     n,
                     |s: KvMap| crash_consistent(self.db().history(), self.db().init(), self.db().state(), s),
                 ),
-            !self.db().dead() ==> forall|n: Media| #[trigger]
+            !self.db().dead() && self.db().waiting() == 0 ==> forall|n: Media| #[trigger]
                 past(&self.db()).last().crashes_to(n) ==> reopens(n, |s: KvMap| s == self.db().state()),
     {
         use_type_invariant(self);
         crate::db::theorem(&self.db());
+        crate::db::lemma_past(&self.db());
     }
 
     pub(crate) fn of(db: Box<Db<D>>) -> (r: Self)
@@ -298,8 +300,8 @@ impl<D: Disk> Database<D> {
         }
     }
 
-    /// Opens whatever the device holds, or refuses it and gives the device back with the reason (`db::open`, which reads
-    /// every page in use).
+    /// Opens whatever the device holds, and refuses what is not a whole database (`db::open`). When it cannot, it gives the device
+    /// back with the reason.
     pub fn open(dev: D) -> (r: Result<Self, NotOpened<D>>)
         requires
             dev@.ready(),

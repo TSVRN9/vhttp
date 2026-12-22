@@ -92,12 +92,15 @@ impl Kv for Failing {
     fn chunk(&self, from: &[u8]) -> Result<Chunk, DbError> {
         self.0.chunk(from)
     }
-    fn apply(&mut self, ws: &Vec<WriteV>) -> Result<(), DbError> {
+    fn append(&mut self, ws: &Vec<WriteV>) -> Result<bool, DbError> {
         if self.1 == 0 {
             return Err((self.2)());
         }
         self.1 -= 1;
-        self.0.apply(ws)
+        self.0.append(ws)
+    }
+    fn sync(&mut self) -> Result<(), DbError> {
+        self.0.sync()
     }
 }
 

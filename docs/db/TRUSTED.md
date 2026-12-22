@@ -42,8 +42,9 @@ which the theorem covers.
 
 What a reader must check to know what was proved: `db_disk::disk` (the premise), `dbspec::bytes` (key order, scans, batches),
 `dbspec::seams::{History, possible, durable, atomic}`, `dbspec::serial` and `db_txn::history` (serializability), `dbkv::db` and
-`dbkv::lives` (the theorem over the device's own `trace`: between calls, inside one, and over many lives), `dbkv::script` and
-`dbkv::session` (what a SQL client may rely on), and the SQL semantics in `db-query`. The traits between layers are not
+`dbkv::lives` (the theorem over the device's own `trace`: between calls, inside one, and over many lives, with
+`dbpager::grow::grows_to` for a file made longer between two), `dbkv::session`, `script`, `text` and `rel` (what a SQL client may
+rely on), and the SQL semantics in `db-query`. The traits between layers are not
 trusted: each is implemented by verified code.
 
 ## Files this database did not write
@@ -51,5 +52,6 @@ trusted: each is implemented by verified code.
 Nothing is trusted: `open` has no precondition, and what it returns is a whole database or an error (`db/pager/interface.md`). It cannot tell
 that a file's *contents* are what somebody once stored: a CRC is no signature, so whoever can write the file can write another
 valid database into it. The same goes for a file of which `create` did not return: `open` refuses it or returns what
-it happens to hold. `open_known` skips the check and requires a proof of what the device holds; plain Rust should call `open`.
+it happens to hold. `open_known` skips the check and requires a proof of what the device holds, which `dbkv::lives` gives for a
+database on which `create` or `open` returned, however often it was used, crashed and opened since. Plain Rust should call `open`.
 `session::Sql::open` requires tables, not only keys and values (`is_rel`), which `Sql::theorem` gives for a database it wrote.
