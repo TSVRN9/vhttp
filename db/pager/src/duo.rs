@@ -743,6 +743,7 @@ impl<D: Disk> Duo<D> {
             1 + self.n() + self.count() == self.dev().blocks() <= u64::MAX,
             self.dev().media.may.len() == self.dev().blocks() || self.dead(),
             !self.dead() ==> self.dev().media.wf(),
+            !self.dead() ==> headed(self.dev().media, self.n()),
             !self.dead() && self.log().settled() ==> self.log()@.synced.len() > 0 && forall|img: Image| #[trigger]
                 self.dev().media.crash_image(img) ==> both(self.n(), self.log()@.synced, self.log()@.synced, self.file(), -1)(img),
     {
@@ -1111,6 +1112,17 @@ impl<D: Disk> Duo<D> {
     {
         assert(self.log.inv(self.dev@));
         self.log.free()
+    }
+
+    pub fn waiting(&self) -> (r: usize)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            r == encode(self.log()@.buffered).len(),
+    {
+        assert(self.log.inv(self.dev@));
+        self.log.waiting()
     }
 
     pub fn idle(&self) -> (r: bool)

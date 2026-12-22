@@ -15,7 +15,7 @@ use dbpager::kv::*;
 #[cfg(verus_only)]
 use dbpager::pager::too_small;
 #[cfg(verus_only)]
-use dbpager::store::{gave_up, open_calls, roomy};
+use dbpager::store::{gave_up, open_calls, sized};
 #[cfg(verus_only)]
 use dbtree::space::{mass, WORTH};
 use dbpager::vol::NotOpened;
@@ -58,6 +58,7 @@ pub fn create<D: Disk>(dev: D, log: u64) -> (r: Result<Db<D>, DbError>)
             &&& d.state() == d.init()
             &&& d.waiting() == 0
             &&& steps(dev@, device(&d), any())
+            &&& d.store().kv().log_blocks() == log - 1
         },
         r is Err ==> dev@.faulty || too_small(dev@.blocks(), log),
 {
@@ -219,16 +220,16 @@ pub proof fn theorem<D: Disk>(d: &Db<D>)
 }
 
 /// How much fits, whatever was written and deleted before. The file has `total` pages for the map: all of the device but the log, twice, and the
-/// tables (`roomy`). Of them at most one is in use for each 490 bytes of the entries `s` that are committed, 5 bytes more counted for each, and one.
-/// So when a commit of the writes `ws` is refused with `Full` (`TxnDb::crowds`) and the versions have not run out, that much is in the file:
-/// nothing that was deleted takes room.
+/// tables (`sized`, which reads it off the device's header; `create` says what the log is). Of them at most one is in use for each 490 bytes of the entries `s` that are committed, 5 bytes more counted for each, and one.
+/// So when a commit of the writes `ws` is refused with `Full` (`TxnDb::crowds`) and the versions have not run out, all pages but as many as `ws` may change at the
+/// most (`work`: some 5 for each level of the tree and write) are full to that degree.
 pub proof fn lemma_space<D: Disk>(d: &Db<D>, s: Seq<(Bytes, Bytes)>)
     requires
         d.inv(),
         !d.dead(),
         is_scan(s, d.state(), Seq::empty(), None),
     ensures
-        roomy(device(d).blocks() as int, d.store().kv().log_blocks() as int, d.store().kv().total() + 1),
+        sized(device(d), d.store().kv().log_blocks() as int, d.store().kv().total() + 1),
         WORTH * (d.store().kv().total() - d.spare()) <= mass(s) + WORTH,
         forall|ws: Seq<Write>| #[trigger]
             d.crowds(ws) && !d.worn() ==> WORTH * d.store().kv().total() <= mass(s) + WORTH * (work(d.state(), ws) + 1),

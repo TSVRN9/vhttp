@@ -36,7 +36,7 @@ use db_disk::disk::Disk;
 #[cfg(verus_only)]
 use db_disk::disk::{steps, Media};
 #[cfg(verus_only)]
-use dbpager::store::{gave_up, open_calls, roomy};
+use dbpager::store::{gave_up, open_calls, sized};
 #[cfg(verus_only)]
 use dbtree::space::{mass, WORTH};
 #[cfg(verus_only)]
@@ -335,7 +335,7 @@ impl<D: Disk> Sql<D> {
             !self.dead(),
             is_scan(s, self.db().state(), Seq::empty(), None),
         ensures
-            roomy(device(&self.db()).blocks() as int, self.db().store().kv().log_blocks() as int, self.db().store().kv().total() + 1),
+            sized(device(&self.db()), self.db().store().kv().log_blocks() as int, self.db().store().kv().total() + 1),
             WORTH * (self.db().store().kv().total() - self.db().spare()) <= mass(s) + WORTH,
             forall|ws: Seq<Write>| #[trigger] self.db().crowds(ws) && !self.db().worn() ==> WORTH * self.db().store().kv().total() <= mass(s)
                 + WORTH * (work(self.db().state(), ws) + 1),
@@ -1605,7 +1605,7 @@ impl<D: Disk> Sql<D> {
                 first: SDb::empty(),
                 done: Seq::empty(),
                 others: Seq::empty(),
-            }) && steps(dev@, device(&s.db()), any()),
+            }) && steps(dev@, device(&s.db()), any()) && s.db().store().kv().log_blocks() == log - 1,
     {
         let db = create(dev, log)?;
         proof {

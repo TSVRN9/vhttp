@@ -653,6 +653,12 @@ impl<D: Disk> Pager<D> {
         self.vol.lemma_durable();
     }
 
+    pub proof fn lemma_log(&self)
+        ensures
+            self.room().log == self.log_blocks(),
+    {
+    }
+
     /// Pages the file has, but for page 0.
     pub closed spec fn total(&self) -> int {
         self.vol.pgs().len() - 1
@@ -667,7 +673,7 @@ impl<D: Disk> Pager<D> {
             forall|x: u64| #[trigger] used(self.meta(), self.free_list(), x) <==> foot.contains(x),
         ensures
             self.total() == self.room().spare + foot.len(),
-            roomy(self.dev().blocks() as int, self.log_blocks() as int, self.total() + 1),
+            sized(self.dev(), self.log_blocks() as int, self.total() + 1),
     {
         self.vol.lemma_count();
         assert forall|x: u64| #[trigger] used(self.m, self.fl@, x) <==> foot.contains(x) by {

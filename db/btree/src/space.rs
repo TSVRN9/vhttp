@@ -1,5 +1,5 @@
-//! How many pages a map takes: at most one for each `WORTH` bytes of its entries, and one. So a page given back is given back for good, and a store
-//! that says it is full has that much in it.
+//! How many pages a map takes: at most one for each `WORTH` bytes of its entries, and one. So nothing that was
+//! deleted keeps a page.
 #[cfg(verus_only)]
 use crate::big::*;
 #[cfg(verus_only)]

@@ -423,10 +423,10 @@ pub open spec fn recs_of(rs: Seq<Vec<u8>>) -> Records {
 
 // --- the store ---
 
-/// Of `blocks` blocks with a log of `log`, `pages` are for pages: all but twice the log, one in 127 for tables, and at most 30; or as many as
-/// a file can have, 2 TiB.
-pub open spec fn roomy(blocks: int, log: int, pages: int) -> bool {
-    blocks <= pages + pages / 127 + 2 * log + log / 600 + 30 || pages == MOST
+/// The device `d` holds a file with room for `log` blocks of batches and with `pages` pages: its header, block 0, says how many blocks the two logs have, and all that is
+/// left is for pages, but for the tables, four blocks in 512 (`page_count`, at most 2 TiB).
+pub open spec fn sized(d: DiskState, log: int, pages: int) -> bool {
+    exists|n: u64| #[trigger] headed(d.media, n) && log == cap_of(n as int) && pages == page_count(d.blocks() - 1 - n)
 }
 
 pub struct Store<D: Disk> {
@@ -481,12 +481,13 @@ impl<D: Disk> Store<D> {
             self.inv(),
             !self.dead(),
         ensures
-            roomy(self.dev().blocks() as int, self.cap(), self.count() as int),
+            sized(self.dev(), self.cap(), self.count() as int),
     {
         hide(rests);
         hide(journal_good);
         hide(journal_reads);
         self.duo.lemma_quiet();
+        assert(headed(self.dev().media, self.duo.n()));
     }
 
     /// Those not in use.
@@ -723,6 +724,17 @@ impl<D: Disk> Store<D> {
             r is Err ==> self.faulty(),
     {
         self.tree.probe(&self.duo, p / LOW)
+    }
+
+    /// Bytes that wait for a `sync`.
+    pub fn waiting(&self) -> (r: usize)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            r == encode(self.buffered()).len(),
+    {
+        self.duo.waiting()
     }
 
     pub fn idle(&self) -> (r: bool)

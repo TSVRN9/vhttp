@@ -342,7 +342,16 @@ impl Cache {
         proof {
             use_type_invariant(self);
         }
-        let d = Arc::new(copy(d));
+        self.take(k, Arc::new(copy(d)));
+    }
+
+    pub fn take(&self, k: u64, d: Arc<Vec<u8>>)
+        requires
+            self.clean().ok(k, d@),
+    {
+        proof {
+            use_type_invariant(self);
+        }
         let s = (k % SHARDS as u64) as usize;
         if s >= self.parts.len() {
             return;

@@ -96,11 +96,11 @@ fn main() -> Result<(), String> {
 - **What a transaction keeps.** It holds its statements and a copy of their answers in memory until it ends, 64 MiB at most; `Sql::set_limit` sets another
   limit. A transaction that only read may go on reading past the limit and then keeps nothing. One that has written, or writes after that, gets
   `Fail::Limit` and is rolled back. A limit of 0 is for a transaction that only reads. Send ROLLBACK or COMMIT when done.
-- **A longer file.** After `Full`: drop the database, `FileDisk::grow(&path, blocks)`, open again.
+- **A longer file.** After `Full` delete something, or: drop the database, `FileDisk::grow(&path, blocks)`, open again.
 - **A backup while the database is in use:** `dbkv::copy` (keys and values) and `dbkv::session::copy` (SQL) copy a snapshot in steps, with other
   transactions between them, and `db_guard::Db::backup` beside other threads; `db_cli::backup` does it for files, and `compact` puts a small copy in the place of a file. The copy is proved to be the snapshot, what
   is around it is tested: `kvdb/backup.md`.
-- **Memory for pages:** 8 MiB, or what `set_cache(pages)` says.
+- **Memory for pages:** 8 MiB, or what `set_cache(pages)` says, and the pages that are in the log, at most as many as it has blocks.
 - **After `Io`** the database is dead. Open it again to see whether the last commit is in it: it is there whole or not at all.
 - **Keys and values without SQL:** `dbkv::api`. **From many threads:** `db_guard::Db`, keys and values only: reads run side by side, also while a commit
   flushes, and commits share flushes. It is a small wrapper in plain Rust, tested and not proved (`kvdb/threads.md`).
@@ -120,9 +120,12 @@ Proved for the code that runs, by Verus, from the premises below:
   transaction may need, or 2^64 transactions were made. `TooBig`: a statement, which is one of
   the transaction's, would make an entry (a row, a schema, a key of an index) longer than the store takes, or the whole transaction does not fit the log. `Limit`: it has written
   and would keep more than the limit. `Io`, `Read` and `Corrupt`: only if the device may fail.
-- **Space comes back.** What was deleted or replaced takes no room once the commit is done, however long the database has been in use: of the file's pages (all blocks but the
-  log, twice, and one in 127 for tables) at most one is in use for each 490 bytes of what is stored now, keys and index entries counted, 5 bytes more for each entry
-  (`Sql::lemma_space`, `dbkv::db::lemma_space`). This is the worst case; a page holds 4088 bytes and is usually more than half full. The file itself gets shorter only by `compact`.
+- **Space comes back.** What was deleted or replaced leaves pages at worst thinly filled, never lost, however long the database has been in use: of the file's pages (all
+  blocks but the header, the log, twice, and four in 512 for tables) at most one is in use for each 490 bytes of what is stored now, and one more. Stored are entries, keys and values in their encoded
+  form, a row and each of its index entries for itself, 5 bytes more counted for each (`Sql::lemma_space`, `dbkv::db::lemma_space`). A page holds 4088 bytes, so this is the
+  worst case; usually it is more than half full. The file itself gets shorter only by `compact`.
+- **`Full` is said early to a large transaction.** Before a COMMIT there must be as many free pages as it could change at worst, about 5 for each level of the tree and entry written.
+  In practice one of 200 rows filled a file as far as single rows did, but no contract says so. A full database can be emptied by DELETE (tested).
 - **Known work.** How many entries a statement reads and writes and how many rows it compares is bounded by a formula of its text and the data (`dbkv::text::costs`).
   A COMMIT runs each statement once more at most, only if the transaction wrote, and never a third time.
 - **No panic, no endless loop** (memory that runs out ends the process, which counts as a crash), and any file at all can be given to `dbkv::db::open` or `dbkv::api::open`: the answer is a whole database or an error.

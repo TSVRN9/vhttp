@@ -617,7 +617,7 @@ impl<D: Disk> Vol<D> {
             self.inv(),
             !self.dead(),
         ensures
-            roomy(self.dev().blocks() as int, self.cap() as int, self.pgs().len() as int),
+            sized(self.dev(), self.cap() as int, self.pgs().len() as int),
     {
         self.st().lemma_dev();
         self.st().lemma_count();
@@ -1064,6 +1064,20 @@ impl<D: Disk> Vol<D> {
         assert(at(self.over@, p as int) == top(self.recs(), p as int));
     }
 
+    /// The log's pages are what a read may give.
+    proof fn lemma_warm(&self)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            forall|k: u64| #[trigger] self.over@.contains_key(k) ==> self.cache.clean().ok(k, self.over@[k]),
+    {
+        self.st().lemma_file();
+        assert forall|k: u64| #[trigger] self.over@.contains_key(k) implies self.cache.clean().ok(k, self.over@[k]) by {
+            self.lemma_in_log(k);
+        }
+    }
+
     proof fn lemma_in_file(&self, p: u64)
         requires
             self.inv(),
@@ -1116,7 +1130,10 @@ impl<D: Disk> Vol<D> {
             None => vstd::pervasive::unreached(),
         };
         if r.is_ok() {
-            self.over = Table::new();
+            proof {
+                o.lemma_warm();
+            }
+            warm(&self.cache, &mut self.over);
         }
         proof {
             self.lemma_emptied(&o, r is Ok);
@@ -1754,7 +1771,9 @@ impl<D: Disk> Vol<D> {
             return None;
         }
         let ghost o = *self;
-        let over = if may && self.here().free() < self.cap / 4 {
+        // what is free once the batches that wait are written
+        let (free, wait) = (self.here().free(), (self.here().waiting() / DATA) as u64);
+        let over = if may && (free <= wait || free - wait <= self.cap / 4) {
             Some(self.over.share())
         } else {
             None
@@ -1838,7 +1857,10 @@ impl<D: Disk> Vol<D> {
         }
         self.store = Some(l.store);
         if l.moved && r.is_ok() {
-            self.over = Table::new();
+            proof {
+                o.lemma_warm();
+            }
+            warm(&self.cache, &mut self.over);
         }
         proof {
             if moved {
@@ -2219,8 +2241,35 @@ proof fn lemma_room(t: Pages, n: nat)
     lemma_fewer(t@, n);
 }
 
+/// The pages `over` go to the cache: they are as the file has them now.
+fn warm(cache: &Cache, over: &mut Pages)
+    requires
+        old(over).inv(),
+        forall|k: u64| #[trigger] old(over)@.contains_key(k) ==> cache.clean().ok(k, old(over)@[k]),
+    ensures
+        final(over).inv(),
+        final(over)@ == Map::<u64, Seq<u8>>::empty(),
+{
+    let ghost m = over@;
+    let mut ws = over.drain();
+    while ws.len() > 0
+        invariant
+            forall|k: u64| #[trigger] m.contains_key(k) ==> cache.clean().ok(k, m[k]),
+            forall|j: int| 0 <= j < ws@.len() ==> m.contains_key((#[trigger] ws@[j]).0) && m[ws@[j].0] == ws@[j].1@,
+        decreases ws@.len(),
+    {
+        let ghost w0 = ws@;
+        if let Some((k, d)) = ws.pop() {
+            assert(w0[w0.len() - 1] == (k, d));
+            cache.take(k, d);
+        }
+    }
+}
+
 /// The new page that an entry which says `x` puts where `was` is; `None` if it changes nothing.
 fn becoming(was: Option<&Arc<Vec<u8>>>, x: &[u8]) -> (r: Option<Vec<u8>>)
+    requires
+        was matches Some(d) ==> d@.len() == PAGE,
     ensures
         r matches Some(d) ==> d@.len() == PAGE && (was is Some || x@.len() == PAGE),
         ({
@@ -2241,10 +2290,7 @@ fn becoming(was: Option<&Arc<Vec<u8>>>, x: &[u8]) -> (r: Option<Vec<u8>>)
         return Some(d);
     }
     if let Some(w) = was {
-        let d = apply(w.bytes(), x);
-        if d.len() == PAGE {
-            return Some(d);
-        }
+        return apply(w.bytes(), x);
     }
     None
 }
