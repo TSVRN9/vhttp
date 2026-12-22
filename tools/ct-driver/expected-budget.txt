@@ -171,7 +171,7 @@ none <quic::path::Paths as quic::api::p10a::PathEvictApi>::evict_for_new Unsuppo
 none <quic::route::table::RouteTable as quic::api::route::RouteApi>::apply Unresolved
 none <quic::route::table::RouteTable as quic::api::route::RouteApi>::lookup UnpaidCycle
 none <quic::route::table::RouteTable as quic::api::route::RouteApi>::remove_conn Unresolved
-none <shell::handler::StaticHandler as shell::handler::Handler>::respond Unsupported
+none <shell::handler::StaticHandler as shell::handler::Handler>::respond Unresolved
 none <tls::hs_exec::ServerHandshake<'_> as tls::api::TlsApi<'_>>::new Unsupported
 none <tls::hs_exec::ServerHandshake<'_> as tls::api::TlsApi<'_>>::on_crypto Unsupported
 none byteq::arena::Arena::push_b Unsupported
@@ -435,9 +435,9 @@ none quic::conn::timers::<impl quic::conn::Connection>::ptos_rs_b Unresolved
 none quic::conn::timers::<impl quic::conn::Connection>::rs_timeout_b Unresolved
 none quic::conn::timers::<impl quic::conn::Connection>::timeout_fired_b Unresolved
 none quic::conn::timers::<impl quic::conn::Connection>::timeout_open_b Unresolved
-none quic::conn::timers::rs_loss_all Unsupported
+none quic::conn::timers::rs_loss_all Unresolved
 none quic::conn::timers::rs_loss_pass Unresolved
-none quic::conn::timers::rs_pto_pass Unsupported
+none quic::conn::timers::rs_pto_pass Unresolved
 none quic::conn::timers::rs_timeout_r Unresolved
 none quic::conn::tls::<impl quic::conn::Connection>::backlog_step_b Unresolved
 none quic::conn::tls::<impl quic::conn::Connection>::backlog_step_body_b Unresolved
