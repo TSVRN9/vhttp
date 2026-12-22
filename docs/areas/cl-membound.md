@@ -5,7 +5,7 @@ What is proved, what the number is made of, and the order in which to bring it d
 ## Proved today
 
 `mem_shipped` (`crates/shell/src/cost.rs`), ensured by `Server::boot` and by every `Server::turn`: at most 102
-connections, each at most 13,774,848 (13.14 MiB), and slots and tables together at most 1,416,241,152 (1.32 GiB). It
+connections, each at most 12,857,344 (12.26 MiB), and slots and tables together at most 1,322,655,744 (1.23 GiB). It
 follows from the containers' caps: `H3Conn::lemma_mem`, `Connection::lemma_mem`, `lemma_streams_mem_cap` and
 `lemma_h3s_mem_parts` sum them upwards.
 
@@ -25,8 +25,8 @@ Reviewed and approved: 966ea00c.
 | QUIC (`conn_mem_cap`) | 4,325,376 | stream map with the queued events 2,147,848; CRYPTO receive 3 x 385,023; recovery 655,360; CRYPTO send 2 x 156,608 |
 | h3 (`mem_h3`) | 4,194,304 | 100 request streams at 39,431; 8 peer uni streams at 20,816 |
 | held request heads (`held_max`) | 3,904,700 | 100 at 39,047 |
-| the glue's pending queue | 1,048,576 | responses not yet written to the transport |
-| TLS, the glues and rounding | 301,892 | the handshake's buffers 204,800; the stashed datagram 65,535 |
+| the glue's pending queue | 98,304 | one piece of a response, 69,632 (`H3S_PIECE_CAP`); 104 small answers at 256 |
+| TLS, the glues and rounding | 334,660 | the handshake's buffers 204,800; the stashed datagram 65,535 |
 
 ## Done
 
@@ -42,10 +42,11 @@ Reviewed and approved: 966ea00c.
 | The transport parameters' parser lives only while a ClientHello may come, when there are no streams, so it is counted in their share (`lemma_mem_early`). A handshake that failed inside a ClientHello kept the parser until the connection was dropped; it is now freed at the failure | 532,540 | 0 | no |
 | The certificate names' trie is copied once into a buffer of its exact size (`Trie::fit`) | 12,582,936 | 6,291,468 | no |
 | Caps set near their sums; h3's parts named by h3 (`h3_conn_parts`), not by buffers it no longer has | 22,806,528 a connection | 13,774,848 (with the row above) | no |
+| The glue's pending queue: one piece of a response is at most 69,632 bytes (a full `H3S_BODY_CHUNK` and 4 KiB), not 983,040. `send_response` refuses a longer first piece (`h3s_resp_over`); the shell is proved never to offer one, whatever the handler (`units_g::tail`) | 13,774,848 a connection | 12,857,344 | no: the shipped answers are at most 1,024 bytes |
 
 ## Back-pressure for headers: the obstacle
 
-Heads and trailers are 7.8 MB of the 13.8 MB: each of 100 streams may hold a head waiting for its answer and a trailer
+Heads and trailers are 7.8 MB of the 12.9 MB: each of 100 streams may hold a head waiting for its answer and a trailer
 section being decoded. The plan was to leave a field section undecoded, its flow-control credit withheld, until budget
 is free. It cannot be proved live as stated:
 
@@ -72,11 +73,6 @@ What does work, each a decision for the owner:
    most 9,999 bytes in a turn, 109,802 before `parse_payload` stopped reserving an 88-byte frame per payload byte. A
    payload of more than 16 frames still reserves that, up to 5.8 MB for a 65,535-byte datagram. Verus keeps no record of
    allocations, so a bound needs a ghost meter through the fns that allocate; its form is asked of cl-live.
-2. A stream never holds a delivered head and a head's decoder at once: proving it lowers the cap with the trailers kept.
-3. The glue's pending queue, 1,048,576. h3's own answers in it take at most 101 x 256 bytes; the rest is there for the
-   first piece of one application response, up to 983,040 (`H3S_PIECE_CAP`). A smaller piece is a design size, as ruled,
-   if `send_response` and `send_body` say exactly what they take, the shell is proved never to offer more, and every
-   response is still sent whole.
 
 ## Looked at and left
 
@@ -84,6 +80,8 @@ What does work, each a decision for the owner:
   a bitmap would take about 95,000, but only over a bounded span of offsets, and the store takes the 4096 bytes of RFC
   9000 section 7.5 at any offset (`lemma_crypto_floor`). A ring would refuse frames that are accepted today.
 
+- A stream's delivered head and its head's decoder are never there at once, but this saves nothing: the trailers use the
+  same decoder (`ReqStream::hd`, `head_bytes_max`) while the head waits for its answer, so a stream still takes both.
 - Dropping the trailers, which the shell discards unread: ruled out. `SpecOutput::RequestEnd` promises their content, and
   an application API will want them.
 

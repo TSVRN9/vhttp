@@ -209,7 +209,7 @@ pub proof fn lemma_h3s_cost_covers()
 /// recovery's.
 pub proof fn lemma_h3s_mem_parts()
     ensures
-        crate::api::cost::conn_mem_cap() + h3::api::mem_h3() + 0x10_0000 + crate::h3s_held::held_max()
+        crate::api::cost::conn_mem_cap() + h3::api::mem_h3() + crate::h3_server_api::H3S_PENDING_BYTES as nat + crate::h3s_held::held_max()
             + crate::h3s_glue::h3s_fixed() <= crate::h3_server_api::mem_h3s(),
         h3::conn::h3_conn_parts() <= h3::api::mem_h3(),
         crate::api::cost::rec_mem_cap() <= crate::api::cost::conn_mem_cap(),

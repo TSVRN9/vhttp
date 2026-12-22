@@ -165,7 +165,7 @@ pub proof fn lemma_qs_cost_covers()
     lemma_h3s_cost_values();
     tls::api::lemma_tls_cost_values();
     crate::api::lemma_qs_cost_values();
-    assert(h3::api::cost_log2(0xce_0000) == 23) by (compute);
+    assert(h3::api::cost_log2(0xc0_0000) == 23) by (compute);
 }
 
 /// T7: what the glue holds besides its connection and TLS: the parsed transport parameters (`TlsTp::lemma_wf`), its own
