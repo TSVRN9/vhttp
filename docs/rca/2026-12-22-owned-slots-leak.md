@@ -17,7 +17,7 @@
   With all of them the server kept over 2 KB for each request, for as long as it ran, and a client that opened and reset
   streams, or connections, could make it keep as much as it liked. Found before any merge to the stage.
 - **Escape**: Verus proves the ticks and the values, and says nothing of a drop: a `ManuallyDrop` that is never taken is legal. The
-  check that names such drops, `ctmir::paid_drops`, had a `dropped` line for each `discard`, written when the drop did free the
+  check that named such drops, `ctmir::paid_drops` (since replaced by `ctmir::cost_ctl`), had a `dropped` line for each `discard`, written when the drop did free the
   value ("a tick beside it pays"). The lines stayed true of the cost and hid that the drop had stopped freeing.
 - **Class**: a check's exception outlives its reason. The exception named a place, and what it excused changed under it.
 - **Fix**: an owner of a buffer of owned values takes it apart: `Arena::free`, `Chunks::free`, `CapVec::free` and `List::free`, a tick
@@ -27,9 +27,9 @@
   paper with one tick (`drop_work`) are gone. CIDs and owed PATH_RESPONSEs are held inline (`quic::inline`), so their owners
   have nothing to free. `CapVec::items` hands a batch out from its front and ends empty.
 - **Peers**: quiche, quinn and ngtcp2 free by Rust's drop glue or by hand; none has a buffer that refuses to.
-- **Catch**: `unpaid` loops, so the glue that reaches it never passes `paid_drops`, and since this fix no policy line can excuse glue:
-  the `dropped` lines, their file and their grammar are gone. Fixture `ct_rel_flat::flat_owners`. In the shipped
-  binary's dump no drop is refused any more; what carryover sc-budget-drops still holds is library copies and `List::push`.
+- **Catch**: `unpaid` loops, so `ctmir::cost_ctl` refuses the glue that reaches it, in every body of the server's turn, and no row
+  can excuse glue: the `dropped` lines, their file and their grammar are gone. Fixture `ct_rel_flat::flat_owners`. In the shipped
+  binary's dump no drop is refused any more; library copies are carryover cat-C15-semantic-cost.
 - **Evidence**: `crates/h3/tests/section_free.rs` (a section gives back every byte, whole, refused or cut short) and, over the
   whole server in shell respond_g (what `Server::turn` allocates less what it frees), `requests_give_their_memory_back`,
   `reset_streams_give_their_memory_back` and `connections_give_their_memory_back`. All failed at 59147aae and pass now.

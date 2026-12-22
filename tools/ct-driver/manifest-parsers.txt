@@ -16,7 +16,7 @@ ghost vest_lib::prelude::Ghost::assume_new_fallback
 translate-crate crypto
 translate-crate tls
 # h3, quic, quictls, shell: built with -Zalways-encode-mir too, so every body the server binary's budgeted fns reach is in its
-# dump (the budget runs of scripts/ct-check.sh, ctmir::paid_loops).
+# dump (the budget runs of scripts/ct-check.sh).
 translate-crate h3
 translate-crate loader
 translate-crate quic

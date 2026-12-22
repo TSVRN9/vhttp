@@ -1,5 +1,5 @@
 //! Where nothing is freed: an assignment or the end of a scope runs the drop glue of a type that may hold a tree or a
-//! list, on a value the contract says is empty. `ctmir::paid_drops` refuses such glue in a budgeted fn.
+//! list, on a value the contract says is empty. `ctmir::cost_ctl` refuses such glue where no tick pays it.
 use vstd::prelude::*;
 
 verus! {

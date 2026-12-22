@@ -482,25 +482,61 @@ pub(crate) fn protect_bytes(p: &OutPacket, k: &PacketKeys, Tracked(bud): Tracked
     (r, w)
 }
 
-/// No Initial's frame is ack-eliciting: `scan`'s second answer is `false`.
-proof fn lemma_none_eliciting(ps: Seq<SpecOutPacket>)
+/// `p` is an Initial that elicits an ACK.
+#[verifier::opaque]
+spec fn elicits(p: SpecOutPacket) -> bool {
+    p.kind is Initial && exists|f: int| 0 <= f < p.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p.frames[f]))
+}
+
+/// `elicits`: a unit a frame of an Initial.
+fn elicits_x(p: &OutPacket, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
     requires
-        forall|j: int, f: int|
-            0 <= j < ps.len() && ps[j].kind is Initial && 0 <= f < ps[j].frames.len() ==> !ack_eliciting(
-                spec_frame_type(#[trigger] ps[j].frames[f]),
-            ),
+        old(bud).n() >= p@.frames.len(),
     ensures
-        !has_eliciting_initial(ps),
+        old(bud).n() - final(bud).n() <= p@.frames.len(),
+        r == elicits(p@),
 {
+    let initial = match p.kind {
+        PacketKind::Initial => true,
+        _ => false,
+    };
+    let r = initial && is_ack_eliciting(&p.frames, Tracked(bud));
+    proof {
+        reveal(elicits);
+        if initial && !r {
+            assert forall|f: int| 0 <= f < p@.frames.len() implies !ack_eliciting(spec_frame_type(#[trigger] p@.frames[f])) by {
+                assert(p@.frames[f] == p.frames@[f]@);
+            }
+        }
+        if r {
+            let f = choose|f: int| 0 <= f < p.frames@.len() && ack_eliciting(spec_frame_type(#[trigger] p.frames@[f]@));
+            assert(ack_eliciting(spec_frame_type(p@.frames[f])));
+        }
+    }
+    r
+}
+
+/// `has_eliciting_initial`, a packet at a time.
+proof fn lemma_elicits(ps: Seq<SpecOutPacket>)
+    ensures
+        has_eliciting_initial(ps) == exists|j: int| 0 <= j < ps.len() && elicits(#[trigger] ps[j]),
+{
+    reveal(elicits);
     if has_eliciting_initial(ps) {
         let (a, b) = choose|a: int, b: int|
             0 <= a < ps.len() && ps[a].kind is Initial && 0 <= b < ps[a].frames.len()
                 && ack_eliciting(spec_frame_type(#[trigger] ps[a].frames[b]));
-        assert(!ack_eliciting(spec_frame_type(ps[a].frames[b])));
+        assert(elicits(ps[a]));
+    }
+    if exists|j: int| 0 <= j < ps.len() && elicits(#[trigger] ps[j]) {
+        let a = choose|j: int| 0 <= j < ps.len() && elicits(#[trigger] ps[j]);
+        let b = choose|f: int| 0 <= f < ps[a].frames.len() && ack_eliciting(spec_frame_type(#[trigger] ps[a].frames[f]));
+        assert(ack_eliciting(spec_frame_type(ps[a].frames[b])));
     }
 }
 
-/// Whether every packet has its key, and whether an Initial elicits an ACK: a unit per packet and per Initial's frame.
+/// Pass 1 of `protect_datagram`. Whether every packet has its key, and whether an Initial elicits an ACK: a unit per packet and per Initial's frame.
+#[verifier::spinoff_prover]
 pub(crate) fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3], Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, bool))
     requires
         old(bud).n() >= c_dgram_len(d@.packets),
@@ -509,6 +545,8 @@ pub(crate) fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3], Tracked(bud): T
         r.0 == all_keyed(d@.packets, keys.deep_view()),
         r.1 == has_eliciting_initial(d@.packets),
 {
+    hide(packets_len);
+    hide(frames_len);
     let ghost kd = keys.deep_view();
     let ghost ps = d@.packets;
     let mut all = true;
@@ -527,11 +565,7 @@ pub(crate) fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3], Tracked(bud): T
             kd == keys.deep_view(),
             all ==> forall|j: int| 0 <= j < i ==> (#[trigger] kd[space_idx(ps[j].kind)]) is Some,
             !all ==> !all_keyed(ps, kd),
-            elic ==> has_eliciting_initial(ps),
-            !elic ==> forall|j: int, f: int|
-                0 <= j < i && ps[j].kind is Initial && 0 <= f < ps[j].frames.len() ==> !ack_eliciting(
-                    spec_frame_type(#[trigger] ps[j].frames[f]),
-                ),
+            elic == exists|j: int| 0 <= j < i && elicits(#[trigger] ps[j]),
         decreases d.packets.len() - i,
     {
         proof {
@@ -546,37 +580,19 @@ pub(crate) fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3], Tracked(bud): T
             all = false;
             assert(kd[space_idx(ps[i as int].kind)] is None);
         }
-        let initial = match p.kind {
-            PacketKind::Initial => true,
-            _ => false,
-        };
-        if initial && is_ack_eliciting(&p.frames, Tracked(bud)) {
-            proof {
-                let f = choose|f: int|
-                    0 <= f < p.frames@.len() && ack_eliciting(
-                        spec_frame_type(#[trigger] p.frames@[f]@),
-                    );
-                assert(ps[i as int].frames[f] == p.frames@[f]@);
-                assert(ack_eliciting(spec_frame_type(ps[i as int].frames[f])));
-            }
-            elic = true;
-        } else {
-            proof {
-                assert forall|f: int|
-                    ps[i as int].kind is Initial && 0 <= f < ps[i as int].frames.len() implies !ack_eliciting(
-                    spec_frame_type(#[trigger] ps[i as int].frames[f]),
-                ) by {
-                    assert(ps[i as int].frames[f] == p.frames@[f]@);
-                }
+        let e = elicits_x(p, Tracked(bud));
+        proof {
+            if e || elic {
+                let j = if e { i as int } else { choose|j: int| 0 <= j < i && elicits(#[trigger] ps[j]) };
+                assert(elicits(ps[j]));
             }
         }
+        elic = elic || e;
         i += 1;
     }
     proof {
         assert(ps.take(ps.len() as int) =~= ps);
-        if !elic {
-            lemma_none_eliciting(ps);
-        }
+        lemma_elicits(ps);
     }
     (all, elic)
 }
@@ -1139,6 +1155,7 @@ proof fn lemma_header_long(b: Seq<u8>)
 
 /// The facts both header lemmas start from: the unprotected `w + rest` and the protected
 /// `prot + rest` agree on bytes 1 to `o`.
+#[verifier::spinoff_prover]
 proof fn lemma_protected_prefix(p: SpecOutPacket, k: SpecKeys, rest: Seq<u8>)
     requires
         protect_ok(p),
@@ -1175,6 +1192,7 @@ proof fn lemma_protected_prefix(p: SpecOutPacket, k: SpecKeys, rest: Seq<u8>)
 }
 
 /// A protected long header parses as the unprotected one does (3b's round trip).
+#[verifier::spinoff_prover]
 proof fn lemma_protected_long(p: SpecOutPacket, k: SpecKeys, rest: Seq<u8>)
     requires
         protect_ok(p),
@@ -1219,6 +1237,7 @@ proof fn lemma_protected_long(p: SpecOutPacket, k: SpecKeys, rest: Seq<u8>)
 }
 
 /// A protected short header parses as the unprotected one does (3b's round trip).
+#[verifier::spinoff_prover]
 proof fn lemma_protected_short(p: SpecOutPacket, k: SpecKeys)
     requires
         protect_ok(p),
@@ -1353,6 +1372,7 @@ proof fn lemma_header_pn(p: SpecOutPacket)
 }
 
 /// Removing protection with the same keys gives back the packet number and the frames.
+#[verifier::spinoff_prover]
 proof fn lemma_protected_open(p: SpecOutPacket, k: SpecKeys, largest: Option<u64>)
     requires
         protect_ok(p),
@@ -1407,6 +1427,7 @@ proof fn lemma_protected_open(p: SpecOutPacket, k: SpecKeys, largest: Option<u64
 /// one processed (`theorem_decode_pn_recovers`), no HANDSHAKE_DONE (a server rejects it), our
 /// connection ID length on a short header, which ends the datagram, and a datagram within
 /// `MAX_UDP_PAYLOAD`.
+#[verifier::spinoff_prover]
 pub proof fn theorem_unprotect_protect(
     p: SpecOutPacket,
     k: SpecKeyPair,
@@ -1478,6 +1499,7 @@ pub(crate) open spec fn opened_frames(r: Option<(u64, Result<List<Frame>, u64>)>
 }
 
 /// An opened packet's plaintext is shorter than the packet.
+#[verifier::spinoff_prover]
 proof fn lemma_opened_len(pkt: Seq<u8>, o: nat, k: SpecKeys, largest: Option<u64>)
     requires
         o + 20 <= pkt.len(),

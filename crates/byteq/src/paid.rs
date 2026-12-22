@@ -1,6 +1,6 @@
 //! What the standard library does in one call for many elements, paid: each fn here ticks the elements its one library call
-//! writes or moves, before the call. They are the lines `counted byteq::paid::..` of tools/ct-driver/counted-budget.txt: a
-//! budgeted fn that makes such a call itself is refused by `ctmir::paid_loops`.
+//! writes or moves, before the call. A budgeted fn makes such a call through one of these, since `ctmir::cost_ctl` counts a library copy of a
+//! length as one step (the `open` rows of tools/ct-driver/cost-rows.txt).
 use crate::budget::{tick, Budget};
 use vstd::prelude::*;
 

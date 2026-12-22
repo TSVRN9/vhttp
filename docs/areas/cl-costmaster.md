@@ -33,8 +33,8 @@ Constants only go down.
 The bound counts ticks, so it says nothing about work no tick pays. Three parts close that, all proved:
 
 1. Verus: a callee that costs takes the Budget, and a loop decreases it. A loop that spends nothing does not terminate.
-2. ctmir's `paid_loops`: in every body that takes the Budget, each cycle and each recursion ticks, and each callee that can loop
-   takes the Budget or is listed with its reason (`tools/ct-driver/counted-budget.txt`). It reads every budgeted body.
+2. ctmir's `cost_ctl` (cl-costcid's): over the shipped binary's MIR, from what the program calls on the server each turn,
+   steps <= 1000000 * ticks + K0. A loop, a recursion or a drop no tick pays is refused in every body reached.
 3. ctmir's `cost_rel_mir`: a budgeted fn's MIR steps are at most `k1 * ticks + k0`. `budget_cover` refuses a dump with a
    budgeted body that is no root, the binary's included. A `none` line in `tools/ct-driver/expected-budget.txt` or
    `expected-budget-inst.txt` is a fn this part does not reach; the top one is `Server::turn` in `os-bin`.
@@ -43,26 +43,25 @@ Units: one per byte or slot read, copied or wiped; one per flat buffer freed; on
 
 ## Uncharged
 
-Drops: none left. Every owner of values frees them on the Budget and `paid_drops` refuses no drop in the shipped binary's
-dump (docs/rca/2026-12-22-owned-slots-leak.md; shell respond_g's three `.._give_their_memory_back` tests).
-The loader's parsers count their rounds in a ghost value beside the Budget; only what they free, wipe or hand to TLS is ticked
-(next in the order).
-Library work with no tick, by `paid_loops` on that dump: none in tls, quictls and quic; 12 sites in crypto (copies and fills
-of a few bytes), cl-costcid's with the other std copies and fills of a length. tls's key schedule returns its work and its
-callers assert it.
+Drops: none left in the turn. Every owner of values frees them on the Budget, and `cost_ctl` refuses any other
+(docs/rca/2026-12-22-owned-slots-leak.md; shell respond_g's three `.._give_their_memory_back` tests).
+Start-up: the loader's parsers count their rounds in a ghost value beside the Budget, so `cost_ctl` cannot start at
+`Server::boot` yet (next in the order).
+Copies and fills of a length inside the standard library: the `open` rows of `tools/ct-driver/cost-rows.txt`
+(cat-C15-semantic-cost, cl-costcid's).
 
 ## Order
 
 0. The loader on the Budget, a unit a round, its ghost counts gone.
 1. The per-byte rate: weigh an event by its frame, not by each byte (at the 64 KiB cap the rate still admits 35 * d^2).
-2. `paid_loops`, `paid_drops` and `counted-budget.txt` deleted: cl-costcid's `cost_ctl`, over the whole program, says more.
+2. `Server::boot` a root of `cost_ctl`, once 0 is in.
 3. The `none` lines of tls and quictls: rewrite what needs no model (`Option::is_some`, tuple constants, `<[u8; 96]>::as_slice`);
    the rest is cl-mirarea's (std bodies, `Box`). quic, quictls, h3 and shell encoded, so the binary's dump holds every body.
 4. ct-check's comparison with the pins moved into `ctmir::claim` (sc-budget-unticked (4)).
 
 ## In progress (2026-12-22, not ready: no prepush yet)
 
-- cl-costcid wires `ctmir::cost_ctl` into ct-check (agreed); then point 2 of the order, and the merge of the stage.
-- To do before `Ready:`: the os-bin dump on the rules; `expected-budget*.txt`, `expected-steps.txt`, the selftest vectors;
-  `scripts/ct-check.sh` past `claim`; carryover `sc-budget-unticked`; a fresh reviewer; `scripts/prepush.sh`.
+- The loader (order item 0) in a worktree of its own.
+- To do before `Ready:`: `expected-budget*.txt`, `expected-steps.txt`, the selftest vectors;
+  `scripts/ct-check.sh` past `claim`; a fresh reviewer; `scripts/prepush.sh`.
 - Merges ahead: cl-mirarea (`Vec::set` at any type, `vstd::unreached`), then `translate-crate core`, `alloc` and `vstd`.
