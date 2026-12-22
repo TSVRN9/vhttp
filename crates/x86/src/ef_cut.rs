@@ -1,6 +1,8 @@
 //! **Arriving at a cut** (docs/x86/calls.md §2.4): a piece ends where the state that it came to is that of a cut, over the cut's variables. What the piece has done to memory is
 //! then the memory of the next one: the machine's writes are in it, and MIR's writes to seen objects must be the same ones (`logs`).
 use crate::abi::Layout;
+#[cfg(verus_keep_ghost)]
+use crate::abi::ctx_of;
 use crate::ef_act::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_leaf::{lemma_extent, lemma_seen_tight};
@@ -13,6 +15,9 @@ use crate::ef_val::*;
 #[cfg(verus_keep_ghost)]
 use crate::ef_wrote::{lemma_own_same, own_kept};
 use crate::eff_abi::{Known, Lie};
+use crate::elf::Image;
+#[cfg(verus_keep_ghost)]
+use crate::elf::loaded;
 #[cfg(verus_keep_ghost)]
 use crate::eff_abi::{cls, extent, is_block, mem_rep, seen, within};
 #[cfg(verus_keep_ghost)]
@@ -40,8 +45,8 @@ use vstd::prelude::*;
 
 verus! {
 
-/// What is the same for the whole run: the addresses fixed before it, the number of objects MIR begins with, and the lowest byte of the stack.
-pub struct We { pub kn: Known, pub f: nat, pub floor: u64 }
+/// What is the same for the whole run: the addresses fixed before it, the number of objects MIR begins with, the lowest byte of the stack, and the image.
+pub struct We { pub kn: Known, pub f: nat, pub floor: u64, pub img: Image }
 
 /// A place in the code of `funs[f]` where a piece begins, over an arena of its own whose variables past the entry's are `nv` in number. No term of it reads memory.
 pub struct Stop { pub f: usize, pub a: Arena, pub facts: Vec<Fact>, pub m: MS, pub st: SSt, pub nv: usize }
@@ -56,8 +61,8 @@ pub open spec fn may_has(b: Bk, hs: Seq<Hole>) -> bool {
     forall|x: u64| in_hole(hs, b.lay, x) || #[trigger] b.lent.contains(x) ==> b.q.may.contains((x, false)) && b.q.may.contains((x, true))
 }
 
-/// The stack: from its lowest byte to the return address of the function that runs, and the area lent to it above.
-pub open spec fn on_stack(we: We, b: Bk, x: u64) -> bool { we.floor <= x < b.lay.rsp + 8 || b.lent.contains(x) }
+/// The stack: from its lowest byte to the return address of the first function of the run, and the area lent to the one that runs.
+pub open spec fn on_stack(we: We, b: Bk, x: u64) -> bool { we.floor <= x < b.z.rsp0 + 8 || b.lent.contains(x) }
 
 /// The code of every function is in place, and nothing may write it.
 pub open spec fn texts(t: Tab, b: Bk) -> bool { forall|f: int| 0 <= f < t.funs.len() ==> #[trigger] text(t, b, f) }
@@ -83,7 +88,7 @@ pub open spec fn footing(t: Tab, we: We, f: nat, b: Bk) -> bool {
     let u = t.funs[f as int];
     &&& f < t.funs.len() && b.kn == we.kn && b.f == we.f && b.sees == u.sees
     &&& b.s0.mem == b.q.mem && b.lay.stk == u.g.stk && we.floor + u.need <= b.lay.rsp && fun_ok(u)
-    &&& texts(t, b) && deep(we, b)
+    &&& texts(t, b) && deep(we, b) && loaded(we.img, b.lay.base, b.s0) && b.z.ctx == ctx_of(we.img, b.lay) && b.lay.rsp <= b.z.rsp0 && b.z.rsp0 + 8 <= u64::MAX
     &&& forall|x: u64| we.floor <= x < b.lay.rsp ==> #[trigger] b.s0.wr.contains(x) && b.s0.mem.dom().contains(x)
     &&& forall|i: int, x: int| 0 <= i < b.low.len() && 0 <= x < b.low[i].locs.len() ==> #[trigger] b.low[i].locs[x] < b.since
     &&& may_has(b, u.hs@) && b.q.gs.len() == 0

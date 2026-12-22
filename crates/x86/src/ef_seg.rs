@@ -15,6 +15,8 @@ use crate::eff_abi::{Known, Lie};
 #[cfg(verus_keep_ghost)]
 use crate::ef_mem::private;
 #[cfg(verus_keep_ghost)]
+use crate::ef_past::all_past;
+#[cfg(verus_keep_ghost)]
 use crate::mem_run::goes;
 use crate::mem_run::Fix;
 #[cfg(verus_keep_ghost)]
@@ -95,9 +97,10 @@ pub open spec fn kept(ns: Seq<Node>, st: SSt, b: Bk) -> bool {
     &&& b.l0.heap ==> forall|x: u64| #[trigger] crate::alloc_rep::own(b.s0, b.kn.recs, x as int) ==> lmem(ns, b.q, st.log@)[x] == b.s0.mem[x]
 }
 
-/// The numbers settled for reads in the present memory (`Ch::nu`) are the machine's bytes: each is of a seen object, from the place read to the object's end.
+/// The numbers settled for reads in the present memory (`Ch::nu`) are the machine's bytes: each is of a seen object, from the place read to the object's end. The others were read
+/// in earlier memories, so after a step that changes the memory there are none for the new one (`ef_past::lemma_new`).
 pub open spec fn told(v: Vw, nu: Map<(Mem, PV), Seq<u8>>, mm: Map<u64, u8>) -> bool {
-    forall|p: PV| #[trigger] nu.contains_key((v.mem, p)) ==> (target(v.mem, p, 0) matches Some((id, d)) && seen(v.mem, v.l, id)
+    all_past(nu, v.mem) && forall|p: PV| #[trigger] nu.contains_key((v.mem, p)) ==> (target(v.mem, p, 0) matches Some((id, d)) && seen(v.mem, v.l, id)
         && nu[(v.mem, p)] == bytes_at(mm, (v.l.at)(id)->Some_0 + d, (v.mem.objs[id as int].size - d) as nat))
 }
 
