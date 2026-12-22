@@ -44,6 +44,7 @@ ctmir::lemma_kwrite_pun	theorem about a rule: a pun write marks every kind table
 ctmir::lemma_may_be_exact	theorem about a rule: item_may_be admits nothing beyond may_key, the converse of lemma_may_be_complete (docs/rca/2026-12-07-ct-generic-item-ambiguity.md)
 ctmir::theorem_leak_sem	the noninterference theorem of row sc-ct-taint-sem: two runs of ctmir::sem of a certified labelling show the same up to a release; its caller is the certificate check, still to be written
 h3::lemma_h3_drain_live	QSG-R3 liveness theorem (at most 2*H3_MAX_PEER_STREAMS drain steps): a statement for review; pump_backlog's measure proof uses lemma_h3_drain_count per step
+h3::lemma_request_error_stays	a statement for review, for the master theorem's clause D1 over the run: a request stream's error, once its bytes have it, is the same for any more bytes and with the FIN (RFC 9114 §4.1.2), so the reason to reset or close does not go away; its lift to the history will call it
 h3::lemma_send_open_kept	the only statement that a send keeps every open entry's stream quiet (h3_quiet_open; its siblings lemma_open_kept_data/stop/reset are called by quic's h3s_pend.rs): the glue sends only on an empty queue, so it holds no entry to carry across one
 h3::sat_H3Api	a spec witness (design §7.3): H3Api's ensures met on a closed view for every input; a statement for review, nothing composes with it
 h3::sat_h3_must	non-vacuity witness of the C7 violation predicates (cat-C7, h3): checks what the specs mean, no caller by design
