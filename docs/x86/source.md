@@ -19,25 +19,40 @@ Verus proves a function against its contract in its own logic; rustc compiles th
 trusted, and was a sentence of prose ("rustc and Verus are correct"). It is now a predicate, `contract::meets(m, i, f)`:
 
 > For every function `f` that Verus verifies and its instance `i` in the dump, if the functions `f` uses by a trusted contract meet theirs,
-> every run of `i`'s body from arguments that satisfy `f`'s `requires` avoids undefined behaviour and panics, and if it returns, `f`'s `ensures` holds.
+> `meets(m, i, f, false)`: every run of `i`'s body from a call that satisfies `requires` avoids undefined behaviour and panics, and if it
+> returns, `ensures` holds. If `i` and all it calls are in `sem`'s subset, also `meets(m, i, f, true)`.
+
+The two conditions in that sentence are not in the predicate. They say when it may be assumed.
 
 `f.requires` and `f.ensures` are Verus's own, not a copy: a changed contract changes the predicate. How a value of a Verus type lies in memory
 is the trait `Repr`, whose instances are part of the statement.
 
 **What the predicate leaves out, because Verus does not promise it.** Each would make the premise false.
 
-- *Memory.* vstd's contracts of `Vec` and `Box` say nothing of a failed allocation. So the environment never fails one, a run that finds no
+- *Memory exhausted.* vstd's contracts of `Vec` and `Box` say nothing of a failed allocation. So the environment never fails one, a run that finds no
   address is no counterexample, and neither is a panic that `alloc` raises for a capacity past `isize::MAX` (`no_memory`).
-- *Aliasing.* The bytes a `&mut` argument reaches meet those of no other argument (`Args::apart`) nor its own pointee, and a reference is one
-  that safe code can hold (`fresh`): not a `&` to bytes written since. Safe callers give no others.
+- *Aliasing.* The bytes a `&mut` argument reaches meet those of no other argument (`Args::apart`) nor its own pointee, a `&` is not to bytes
+  written since it was made (`fresh`), and no argument reaches a static that can be written (`off_statics`).
+- *Memory no program makes.* Live objects lie apart (`spread`), and the pointers of the call carry no made-up record of an enum (`bare`).
 - *Ghost values.* Memory does not determine what a `&mut Ghost<T>` or a `&mut` inside a `&mut` ends with. So `returned` says that there are
-  `final` values, borne out by memory, of which `ensures` holds; for integers and references to them that is one value.
-- *The gaps of our semantics.* A run that ends in `Unsup` claims nothing here. `sem_eff_ok::closed` excludes it.
+  `final` values, borne out by memory, of which `ensures` holds. For a `&mut` to integers that is one value.
+- *A returned `&mut`.* `final` of the argument is what memory has at the return. A caller that writes through the result learns nothing here of
+  what the argument ends with: that takes a claim about the caller's later writes.
+- *Statics that changed.* `call_ok` has the globals as the program starts with them, so after the first write to a static the predicate
+  is silent. The static executable has no global that can be written.
+- *The gaps of our semantics.* A run that ends in `Unsup` claims nothing here. `sem_eff_ok::closed` excludes it. A dump with a global that
+  points to a `TypeId` or a foreign static is left out (`globs_read`).
 - *Termination.* A run that has not ended claims nothing. Verus proves termination, but `shell::run` is exempt.
 - *Type invariants.* Verus assumes a `type_invariant` of its arguments and does not put it in `requires`: a `Repr` of such a type must have it.
 
-**The strict checks** (`EEnv::strict`, `mir.md` §2) are in the premise only for bodies of `sem`'s subset: there all code is safe Rust, and the
+**The strict checks** (`EEnv::strict`, `mir.md` §2) are assumed only for bodies of `sem`'s subset: there all code is safe Rust, and the
 borrow checker is what rules a breach out. For std's `unsafe` code only the tests speak (`scripts/eff-check.sh` runs all with them).
+
+`Repr` has instances for integers, `bool`, `()`, `Ghost`, references, slices, arrays, pairs and triples, `Option`, `Result`, `Box` and `Vec`
+(`contract.rs`, `contract_repr.rs`). A struct of the program needs one of its own; none has it yet.
+
+A reviewer who tried to refute an earlier form of the predicate found six calls that made it false, two of them with a proof. All are
+excluded now, each by a clause above.
 
 ## 2. What follows from it
 
@@ -47,7 +62,8 @@ borrow checker is what rules a breach out. For std's `unsafe` code only the test
 - `x86::contract::thm_contract`: with a row's `fn_refines`, the machine code returns that same result, making no system call.
 
 - `x86::contract_int::thm_word`: for a function from an integer to a `u64` or `usize`, called from the program's first memory, `rax` at the
-  return is a number that `ensures` allows. Nothing of the two MIR memories is left in the statement but the environment.
+  return is a number that `ensures` allows. Nothing of the two MIR memories is left in the statement but the environment. `both` and `ample`
+  stay hypotheses: no witness of either is proved for a shipped function.
 
 The first two take `same_call`: the values in `sem`, in `sem_eff`'s memory and in Verus are of one call. No row is instantiated yet.
 
@@ -60,5 +76,5 @@ A drop, and what these functions call themselves, are not in the count.
 
 vstd's contract of each is an `assume_specification`. Their bodies are in the dump and in `sem_eff`'s subset, so each contract is a
 statement of the form `meets`, to be proved and not trusted. None is proved yet. `tools/ct-fixtures/eff/src/contracts.rs` asserts them on small inputs, and
-`scripts/eff-check.sh` runs those assertions natively and in `sem_eff`, `strict` too. It leaves out `ptr::write`, `as_ptr`, `as_mut_ptr` and
-`Drop::drop`, whose contracts speak of permissions or say nothing, and `box_assume_init_into_vec_unsafe`, which `vec![a, b]` reaches.
+`scripts/eff-check.sh` runs those assertions natively and in `sem_eff`, `strict` too. It leaves out `ptr::write`,
+`as_ptr`, `as_mut_ptr` and `Drop::drop`, whose contracts speak of permissions or say nothing.

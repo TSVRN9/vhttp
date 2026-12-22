@@ -753,7 +753,7 @@ pub fn x_cast(cx: &Cx, ck: &CastKind, x: Ty, to: Ty) -> (r: Result<(), Why>)
         CastKind::PtrToPtr => (x_pointee(cx, x).is_some() && x_pointee(cx, to).is_some() && x_psz(cx, to) && (x_eqsz(cx, x, to) || x_is(cx, x, 16)), Why::PtrCast(x)),
         CastKind::FnPtrToPtr => (x_is(cx, x, 8) && x_is(cx, to, 8), Why::PtrCast(x)),
         CastKind::PointerExposeAddress => (x_is(cx, x, 8) && (x_pointee(cx, x).is_some() || matches!(t_rigid(cx.m, cx.tb, x), Some(RigidTy::FnPtr(_)))) && x_isp_any(cx, to), Why::PtrCast(x)),
-        CastKind::PointerWithExposedProvenance => (matches!(x_prim(cx, x), Some(CTy::Usize)) && x_is(cx, to, 8), Why::PtrCast(to)),
+        CastKind::PointerWithExposedProvenance => (false, Why::PtrCast(to)),
         CastKind::Transmute => (x_eqsz(cx, x, to) && x_rank(cx.w, to) > 0, Why::Transmute(to)),
         CastKind::Subtype => (x_eqsz(cx, x, to), Why::Cast(to)),
         CastKind::PointerCoercion(pc) => match pc {

@@ -1,11 +1,12 @@
 //! `contract_sem` for a function from one integer to an integer, from the start of the program's memory: nothing is left of the
-//! two memories in the statement. It also shows that the hypotheses of `thm_honours` can hold together.
+//! two memories in the statement. `same_call` is proved here, from the environment and the dump alone.
 use crate::contract::*;
 use crate::contract::typed;
 use crate::contract_sem::*;
 use crate::mir::*;
 use crate::sem::{inst_body, is_mut_ref, mir_entry, mir_run, mut_free, strip_pat, CallPolicy, Out};
 use crate::sem_eff::*;
+use crate::sem_heap::apart;
 use crate::sem_eff_agree::*;
 use crate::sem_eff_agree_b::{cap, lemma_enc};
 use crate::sem_eff_ev::*;
@@ -31,6 +32,9 @@ pub trait Num: Repr {
 
     proof fn num_now(self, o: Self)
         ensures self.now(o) ==> self == o;
+
+    proof fn num_foot(self, m: MirCrate, s: At, v: EV)
+        ensures self.foot(m, s, v) == no_foot();
 }
 
 macro_rules! num {
@@ -43,6 +47,8 @@ impl Num for $t {
     proof fn num_holds(self, m: MirCrate, s: At, v: EV) { reveal_with_fuel(cap, 17); }
 
     proof fn num_now(self, o: Self) {}
+
+    proof fn num_foot(self, m: MirCrate, s: At, v: EV) {}
 }
     } )* };
 }
@@ -57,6 +63,8 @@ impl Num for bool {
     proof fn num_holds(self, m: MirCrate, s: At, v: EV) { reveal_with_fuel(cap, 17); }
 
     proof fn num_now(self, o: Self) {}
+
+    proof fn num_foot(self, m: MirCrate, s: At, v: EV) {}
 }
 
 /// `insts[i]` takes one integer and returns one, of the types `A` and `R`.
@@ -72,22 +80,29 @@ pub open spec fn at0(m: MirCrate, e: EEnv) -> At { At { mem: glob_mem(m, e), io:
 
 proof fn lemma_mem0(m: MirCrate, e: EEnv)
     requires glob_ok(m, e),
-    ensures mem_ok(m, e, glob_mem(m, e)),
+    ensures mem_ok(m, e, glob_mem(m, e)), spread(glob_mem(m, e)),
 {
     let g = glob_mem(m, e);
     assert forall|k: int| 0 <= k < g.objs.len() implies (#[trigger] g.objs[k]).bytes.len() == g.objs[k].size && g.objs[k].addr + g.objs[k].size <= crate::sem_heap::HUSZ by {
         if g.objs[k].live { assert(room(Mem { objs: g.objs.update(k, Obj { live: false, ..g.objs[k] }), log: seq![] }, g.objs[k].addr, g.objs[k].size, g.objs[k].align)); }
+    }
+    assert forall|j: int, k: int| 0 <= j < k < g.objs.len() && (#[trigger] g.objs[j]).live && (#[trigger] g.objs[k]).live && g.objs[j].size > 0 && g.objs[k].size > 0
+        implies apart(g.objs[j].addr, g.objs[j].size, g.objs[k].addr, g.objs[k].size) by {
+        let r = Mem { objs: g.objs.update(k, Obj { live: false, ..g.objs[k] }), log: seq![] };
+        assert(room(r, g.objs[k].addr, g.objs[k].size, g.objs[k].align));
+        assert(r.objs[j] == g.objs[j]);
     }
 }
 
 proof fn lemma_arg<A: Num>(m: MirCrate, k: Both, i: nat, e: EEnv, a: A, slot: Val)
     requires inst_body(m, i) matches Some(b) && b.arg_count == 1 && b.locals@.len() > 1 && prim(m, b.locals@[1].ty) == Some(A::cty()),
     ensures
-        cls(m, k.w, int_arg(m, i, a)), typed(m, i, int_arg(m, i, a)), a.holds(m, at0(m, e), int_arg(m, i, a)[0]),
+        cls(m, k.w, int_arg(m, i, a)), no_gd(int_arg(m, i, a)[0].bs), a.foot(m, at0(m, e), int_arg(m, i, a)[0]) == no_foot(), typed(m, i, int_arg(m, i, a)), a.holds(m, at0(m, e), int_arg(m, i, a)[0]),
         args_rep(m, glob_mem(m, e), inst_body(m, i)->Some_0, int_arg(m, i, a), seq![Val::Int(a.num())], seq![slot], seq![None]),
 {
     let v = int_arg(m, i, a)[0];
     a.num_holds(m, at0(m, e), v);
+    a.num_foot(m, at0(m, e), v);
     lemma_enc(a.num() as nat, pbytes(A::cty()), None);
     assert(cl(m, k.w, v.bs));
     assert(!is_mut_ref(m, v.ty));
@@ -98,7 +113,7 @@ proof fn lemma_arg<A: Num>(m: MirCrate, k: Both, i: nat, e: EEnv, a: A, slot: Va
 pub proof fn thm_int1<A: Num, R: Num, F: FnOnce(A) -> R>(m: MirCrate, pol: CallPolicy, k: Both, i: nat, f: F, e: EEnv, a: A, slot: Val, fuel: nat, x: u128)
     requires
         meets(m, i, f, true), both(m, pol, k, i), int1::<A, R>(m, i), call_requires(f, (a,)),
-        e.strict && gives(e) && glob_ok(m, e) && ample(m, e, i, int_arg(m, i, a), at0(m, e)),
+        e.strict && gives(e) && glob_ok(m, e) && globs_read(m, e) && ample(m, e, i, int_arg(m, i, a), at0(m, e)),
         mir_run(m, pol, i, mir_entry(m, i, seq![Val::Int(a.num())], seq![slot]), fuel) matches Out::Done(fr, _, _) && fr.slots.len() == 1 && fr.locals.len() > 0 && fr.locals[0] == Val::Int(x),
     ensures exists|r: R| #[trigger] call_ensures(f, (a,), r) && r.num() == x,
 {

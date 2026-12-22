@@ -9,7 +9,7 @@ use crate::state::MState;
 use crate::step::{End, Env};
 use ctcore::sem::Val;
 use ctcore::syntax::IntTy as CTy;
-use ctmir::contract::{gives, meets};
+use ctmir::contract::{gives, globs_read, meets};
 use ctmir::contract_int::{at0, int1, int_arg, thm_int1, Num};
 use ctmir::contract_sem::{ample, both, Both};
 use ctmir::sem::{inst_body, mir_entry, mir_run, strip_pat, tfuel, Out};
@@ -76,7 +76,7 @@ pub proof fn thm_word<A: Num, R: Num, F: FnOnce(A) -> R>(
         fn_refines(w, r, g), entry(w, r, env, lay, seq![Val::Int(a.num())], seq![slot], s),
         meets(w.m, r.inst as nat, f, true), both(w.m, w.cp, k, r.inst as nat), int1::<A, R>(w.m, r.inst as nat), call_requires(f, (a,)),
         R::cty() == CTy::U64 || R::cty() == CTy::Usize,
-        e.strict && gives(e) && glob_ok(w.m, e) && ample(w.m, e, r.inst as nat, int_arg(w.m, r.inst as nat, a), at0(w.m, e)),
+        e.strict && gives(e) && glob_ok(w.m, e) && globs_read(w.m, e) && ample(w.m, e, r.inst as nat, int_arg(w.m, r.inst as nat, a), at0(w.m, e)),
         mir_run(w.m, w.cp, r.inst as nat, mir_entry(w.m, r.inst as nat, seq![Val::Int(a.num())], seq![slot]), fuel) is Done,
     ensures rax_ok::<A, R, F>(w, f, env, lay, s, a, n),
 {

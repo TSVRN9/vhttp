@@ -7,6 +7,7 @@
 use crate::mir::*;
 use crate::sem::{callee_of, inst_body, rigid, tfuel};
 use crate::sem_eff::*;
+use crate::sem_heap::apart;
 use crate::sem_eff_agree::mem_ok;
 use crate::sem_eff_ev::*;
 use crate::sem_eff_run::*;
@@ -58,21 +59,51 @@ pub trait Args: Sized + core::marker::Tuple {
 
     spec fn apart(self, m: MirCrate, s: At, vs: Seq<EV>) -> bool;
 
+    /// The memory the arguments reach.
+    spec fn reach(self, m: MirCrate, s: At, vs: Seq<EV>) -> Foot;
+
     #[verifier::prophetic]
     spec fn all_left(self, m: MirCrate, s: At, vs: Seq<EV>) -> bool;
 }
 
 // ------------------------------------------------------------------ the premise
 
-/// The environment never fails an allocation.
-pub open spec fn gives(e: EEnv) -> bool { forall|sh: Seq<crate::sem_heap::BShape>, n: nat, al: nat| (#[trigger] (e.heap)(sh, n, al)) is Some }
+/// The environment never fails an allocation, and the address of a function is a word that is not null.
+pub open spec fn gives(e: EEnv) -> bool {
+    &&& forall|sh: Seq<crate::sem_heap::BShape>, n: nat, al: nat| (#[trigger] (e.heap)(sh, n, al)) is Some
+    &&& forall|i: InstanceDef| 0 < (#[trigger] (e.func)(i)) <= u64::MAX
+}
 
-/// The next step of `c` is `alloc`'s panic for a capacity or a layout that is too large, or for no memory.
+/// Every global of the dump that is memory can be read: none points to a `TypeId` or to a static whose value the dump lacks.
+pub open spec fn globs_read(m: MirCrate, e: EEnv) -> bool { forall|k: int| 0 <= k < m.allocs@.len() && m.allocs@[k].alloc is Memory ==> (#[trigger] glob_mem(m, e).objs[k]).live }
+
+/// Live objects lie apart, as those that `new_obj` makes.
+pub open spec fn spread(mem: Mem) -> bool {
+    forall|j: int, k: int| 0 <= j < k < mem.objs.len() && (#[trigger] mem.objs[j]).live && (#[trigger] mem.objs[k]).live && mem.objs[j].size > 0 && mem.objs[k].size > 0
+        ==> apart(mem.objs[j].addr, mem.objs[j].size, mem.objs[k].addr, mem.objs[k].size)
+}
+
+pub open spec fn no_gd(bs: Seq<AB>) -> bool { forall|i: int| 0 <= i < bs.len() ==> ((#[trigger] bs[i]) matches AB::By(_, Some(Prov::Obj { gd, .. })) ==> gd.len() == 0) }
+
+/// No pointer in `vs`, or in memory past the globals, was projected through an enum. Which one was is book-keeping of the run
+/// (`Prov`), and a pointer with a made-up entry would be refused for it.
+pub open spec fn bare(m: MirCrate, mem: Mem, vs: Seq<EV>) -> bool {
+    &&& forall|j: int| 0 <= j < vs.len() ==> no_gd((#[trigger] vs[j]).bs)
+    &&& forall|k: int| m.allocs@.len() <= k < mem.objs.len() ==> no_gd((#[trigger] mem.objs[k]).bytes)
+}
+
+/// Nothing in `f` is in a global that can be written: safe code reaches such a static by its name, and has no `&` to its bytes.
+pub open spec fn off_statics(m: MirCrate, mem: Mem, f: Foot) -> bool {
+    forall|x: (nat, nat)| (#[trigger] f.ex.contains(x) || #[trigger] f.sh.contains(x)) && x.0 < m.allocs@.len() && x.0 < mem.objs.len() ==> !mem.objs[x.0 as int].wr
+}
+
+/// The next step of `c` is `alloc`'s panic for a capacity or a layout that is too large, or for no memory: a panic function of `alloc`, or
+/// `expect_failed` in an `Option::expect` that a function of `alloc` called (`VecDeque::reserve`).
 pub open spec fn gives_up(m: MirCrate, c: Cfg) -> bool {
     c.stk.len() > 0 && match inst_body(m, c.stk.last().inst) {
         Some(b) => c.stk.last().bb < b.blocks@.len() && match b.blocks@[c.stk.last().bb as int].terminator.kind {
             TerminatorKind::Call { func, .. } => match callee_of(m, func) {
-                Some((j, _)) => j < m.insts@.len() && m.insts@[j as int].krate@ == b"alloc"@ && panics(m.insts@[j as int]),
+                Some((j, _)) => j < m.insts@.len() && panics(m.insts@[j as int]) && (in_alloc(m, j) || expects(m, j) && c.stk.len() > 1 && in_alloc(m, c.stk[c.stk.len() - 2].inst)),
                 None => false,
             },
             _ => false,
@@ -80,6 +111,10 @@ pub open spec fn gives_up(m: MirCrate, c: Cfg) -> bool {
         None => false,
     }
 }
+
+pub open spec fn in_alloc(m: MirCrate, j: nat) -> bool { j < m.insts@.len() && m.insts@[j as int].krate@ == b"alloc"@ }
+
+pub open spec fn expects(m: MirCrate, j: nat) -> bool { m.insts@[j as int].name@ == b"core::option::expect_failed"@ || m.insts@[j as int].name@ == b"std::option::expect_failed"@ }
 
 /// The configuration whose step ends the run, if one of the next `n` does.
 pub open spec fn last_cfg(m: MirCrate, e: EEnv, c: Cfg, n: nat) -> Option<Cfg>
@@ -115,9 +150,11 @@ pub open spec fn typed(m: MirCrate, i: nat, vs: Seq<EV>) -> bool {
     inst_body(m, i) matches Some(b) && vs.len() == b.arg_count && vs.len() < b.locals@.len() && forall|j: int| 0 <= j < vs.len() ==> (#[trigger] vs[j]).ty == b.locals@[j + 1].ty
 }
 
-/// A call `f`'s contract speaks of: memory with the globals in it, arguments that hold `a`, apart, and satisfy `requires`.
+/// A call `f`'s contract speaks of: memory with the globals in it as the program starts with them, arguments that hold `a`, apart, and
+/// satisfy `requires`.
 pub open spec fn call_ok<A: Args, R: Repr, F: FnOnce<A, Output = R>>(m: MirCrate, i: nat, f: F, e: EEnv, a: A, vs: Seq<EV>, s: At) -> bool {
-    &&& typed(m, i, vs) && gives(e) && glob_ok(m, e) && mem_ok(m, e, s.mem)
+    &&& typed(m, i, vs) && gives(e) && glob_ok(m, e) && globs_read(m, e)
+    &&& mem_ok(m, e, s.mem) && spread(s.mem) && bare(m, s.mem, vs) && off_statics(m, s.mem, a.reach(m, s, vs))
     &&& a.all_hold(m, s, vs) && a.apart(m, s, vs)
     &&& call_requires(f, a)
 }
@@ -214,7 +251,7 @@ pub open spec fn thin(m: MirCrate, v: EV, mu: Mutability) -> Option<(Ty, PV)> {
     match (rigid(m, v.ty), dec_pv(v.bs)) { (Some(RigidTy::Ref(_, q, k)), Some(p)) => if k == mu && szal(m, q) is Some && v.bs == enc_pv(p) { Some((q, p)) } else { None }, _ => None }
 }
 
-/// `p` is a pointer that safe code can hold as a reference to `n` bytes: a `&mut` is not derived from a `&`, nothing wrote what a `&`
+/// `p` can be a reference to `n` bytes that safe code holds: a `&mut` is not derived from a `&`, nothing wrote what a `&`
 /// refers to since it was made, and the enums it was projected through hold the variants they did. Only `EEnv::strict` tells
 /// such a pointer from another.
 pub open spec fn fresh(m: MirCrate, mem: Mem, p: PV, n: nat, mu: Mutability) -> bool {
@@ -273,6 +310,8 @@ impl Args for () {
 
     open spec fn apart(self, m: MirCrate, s: At, vs: Seq<EV>) -> bool { true }
 
+    open spec fn reach(self, m: MirCrate, s: At, vs: Seq<EV>) -> Foot { no_foot() }
+
     open spec fn all_left(self, m: MirCrate, s: At, vs: Seq<EV>) -> bool { true }
 }
 
@@ -282,6 +321,8 @@ impl<A: Repr> Args for (A,) {
     open spec fn all_now(self, o: Self) -> bool { self.0.now(o.0) }
 
     open spec fn apart(self, m: MirCrate, s: At, vs: Seq<EV>) -> bool { true }
+
+    open spec fn reach(self, m: MirCrate, s: At, vs: Seq<EV>) -> Foot { self.0.foot(m, s, vs[0]) }
 
     #[verifier::prophetic]
     open spec fn all_left(self, m: MirCrate, s: At, vs: Seq<EV>) -> bool { self.0.left(m, s, vs[0]) }
@@ -293,6 +334,8 @@ impl<A: Repr, B: Repr> Args for (A, B) {
     open spec fn all_now(self, o: Self) -> bool { self.0.now(o.0) && self.1.now(o.1) }
 
     open spec fn apart(self, m: MirCrate, s: At, vs: Seq<EV>) -> bool { apart2(self.0.foot(m, s, vs[0]), self.1.foot(m, s, vs[1])) }
+
+    open spec fn reach(self, m: MirCrate, s: At, vs: Seq<EV>) -> Foot { join(self.0.foot(m, s, vs[0]), self.1.foot(m, s, vs[1])) }
 
     #[verifier::prophetic]
     open spec fn all_left(self, m: MirCrate, s: At, vs: Seq<EV>) -> bool { self.0.left(m, s, vs[0]) && self.1.left(m, s, vs[1]) }
