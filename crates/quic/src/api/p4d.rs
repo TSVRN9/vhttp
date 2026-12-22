@@ -197,6 +197,14 @@ pub trait KeyPhaseApi: Sized {
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
+    /// The current Key Phase bit, so the glue can tell a peer's rotation happened (to advance its secrets).
+    fn phase(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == self.view().phase,
+    ;
+
     /// The failed-authentication count (saturating), for the receive walk's RFC 9001 §6.6 stop across all keys
     /// (`rx_over`; ruling P4D-PIPE-R1).
     fn failed(&self) -> (r: u64)

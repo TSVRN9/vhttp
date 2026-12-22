@@ -1,0 +1,90 @@
+# RFC quantities checked by Verus (replaces tools/rfc_quantity.py)
+
+Carryovers `sc-rfcq-resolve` and `sc-rfcq-meaning`, class C8. Status: piloted on `allowed_ack_largest_err`; the script
+stays, unchanged, until the last root has moved.
+
+## The problem
+
+An `allowed_*err` predicate must state when the RFC permits an error, not when the code raises one. The script checks
+this by reading names in text, and that fails in two ways:
+
+- **Resolution.** It can follow the wrong body, or miss one, so an edit moves no digest (three known gaps,
+  docs/rca/2026-11-16-rfcq-resolver-gaps.md).
+- **Meaning.** At 2026-12-22 it holds 42 roots, 91 `name` and 58 `call` vouches and 40 inline `rfc-quantity` lines.
+  Each says in prose that a read is an RFC quantity, and nothing checks the prose. For example, `next_pn` is vouched as
+  "every number below it was sent or skipped"; that is a fact about the connection's invariant, not about the name.
+
+## The design
+
+State the refusal over the wire trace, in a crate that cannot name the connection, and make the entry point's `ensures`
+say that every close has such a reason. Four parts:
+
+1. **Quantities: `wire::rfcq`.** Each RFC quantity is a spec fn over `RfcTrace`, what this endpoint sent (and, as rules
+   need it, received). `wire` depends on no protocol crate, so a rule here that reads a counter, a mask or a view does not
+   compile. rustc resolves the names, so there is no walk, no digest and no allowlist.
+2. **Trace: `quic::conn::wire_trace`.** The only map from the connection to an `RfcTrace`. Its argument is the ghost log
+   `out_log`, which `ConnApi::on_datagram` keeps and `ConnApi::poll_transmit` extends by exactly the datagram it returns.
+3. **Link lemma, one per old predicate.** It takes the old predicate and the invariant behind its reads, and ensures the
+   RFC rule. This is the vouch's prose as a proof. A wrong read, or an invariant too weak for it, fails here.
+4. **Ladder and entry clause.** `frame_refused(log, kind, frame, code)` has one arm per frame type. `packet_refused` and
+   `datagram_refused` say that some frame has a reason (or that the packet pipeline reported the code). The `ensures` of
+   `ConnApi::on_datagram` has `conn_close_refused`: if the call closes an open connection, the code it closes with has a
+   reason. `frame_refused` takes no connection, so an arm cannot read its state either.
+
+| The script's gap | What closes it |
+|---|---|
+| A method resolved by name to the wrong body; `View`/`DeepView` bodies never hashed | The rule has no methods on our types to resolve, and Verus unfolds what the link lemma uses |
+| A vouch's meaning is prose | The link lemma, from the invariant |
+| What a caller passes as the predicate's arguments | The entry clause: the arguments are the logged datagrams and the received frames |
+| A root found by its name (a predicate named otherwise is not read) | The entry clause covers every close, whatever the predicate is called |
+
+## The pilot: `allowed_ack_largest_err`
+
+RFC 9000 §13.1: an acknowledgment for a packet the endpoint did not send is a PROTOCOL_VIOLATION.
+
+- Rule: `rfc_ack_refused(trace, space, largest, code)` is `code == 0x0a && !rfc_was_sent(trace, space, largest)`.
+- Link: `lemma_ack_largest_rfc`. From `parts::wf_pn` (every logged number is below the space's `next_pn`) and
+  `largest >= next_pn`, the trace holds no packet `largest` in that space.
+- Chain: `on_ack_frame_rs`, `on_frame_rec_b`, `on_frame_b`, `on_frames_b`, `on_packet_b`, `on_counted_one_b`,
+  `on_counted_pkts_b`, `on_counted_open_b`, `on_counted_b`, `on_arrived_b`, `on_datagram_body_b`, `on_datagram_b`,
+  `ConnApi::on_datagram`. The close code is tied to the error returned by `close_carried`, and the path and CID helpers now
+  ensure that they leave the lifecycle alone or close silently.
+- What the entry point now says: a datagram handed over with no pipeline error, whose frames are only PADDING, PING,
+  PATH_RESPONSE, CONNECTION_CLOSE, and ACKs whose Largest Acknowledged was sent, never moves an open connection to closing.
+- Mutants: `RFCQ-M1` (the old predicate off by one) fails the link lemma; `RFCQ-M2` (the RFC rule loses its "not sent"
+  half) fails its non-vacuity lemma; `RFCQ-M3` (the close uses another code) fails `on_counted_one_b`.
+
+The old predicate, its `ensures` and its lines in the allowlist are untouched.
+
+## Moving the other roots
+
+One root per commit: write the rule in `wire::rfcq`, prove the link, replace the arm's `true`.
+
+| Roots | What the trace needs |
+|---|---|
+| `recv_allowed_err`, `stream_check_allowed_err` | The STREAM and RESET_STREAM frames received; the MAX_DATA, MAX_STREAM_DATA and MAX_STREAMS sent, which `out_log` holds. This also decides the six lines of rfc-quantity-open.txt (carryover `cat-C8`): `final_size` and `limit` need new invariants, not only a lemma |
+| `crypto_allowed_err` | The CRYPTO frames received, per level |
+| `allowed_key_update_err`, `allowed_open_1rtt_err`, `allowed_aead_limit_err`, `allowed_qs_aead_err` | The packets received per key phase and those that failed to open; ACKs sent under each phase. Clause on the packet pipeline, which also gives `datagram_refused`'s `err` its reason |
+| tls, h3 request, uni and section roots, `allowed_tp_err`, loader roots | Nothing: they already take the input bytes. The rule is the RFC transcription they call; it moves only if it names state |
+| `allowed_stream_write_err`, `allowed_h3s_*`, `allowed_qs_send_err`, `allowed_qs_body_err`, `allowed_h3_*`, `allowed_refuse_err` | Not peer errors but refusals of our own caller. Decide per root whether an RFC rule applies; if not, it is an API contract and leaves C8 |
+
+A received-side trace is a ghost field on `Connection`, extended by the received packets in `on_datagram`, as `out_log` is
+by `poll_transmit`. The other calls that close on an error (`on_peer_params`, `on_tls_alert`, `on_handshake_complete`)
+get the same clause.
+
+**When the script goes.** When no arm of `frame_refused` is `true`, `err` has a reason, and each remaining root has moved
+or left C8. The commit that does this deletes the script, its allowlist and open file, `rfcq_shadow.py` and `vir.py`, and
+the two TRUSTED.md rows, and closes both carryovers.
+
+## What this does not give
+
+- **Not detection.** The clause says a close has a reason, not that every violation is closed. For this rule the RFC asks
+  for detection only "if it is able to detect the condition". Numbers that were skipped are not detected.
+- **Pending arms.** An arm that is `true` accepts any code for that frame type. It makes the gap visible in the spec and
+  proves nothing about it. Verus does not count these arms; until they are gone the script still guards those roots.
+- **The rule's own text.** `wire::rfcq` is a transcription, read against the RFC by a reviewer like every other one
+  (TRUSTED.md, premise (v)). It replaces 149 allowlist vouches with short definitions that sit under their RFC quotes.
+- **`wire_trace`'s faithfulness.** That the log is what went out rests on `poll_transmit`'s contract, and on the shell
+  sending what it returns.
+- **The dependency rule.** That `wire` depends on no protocol crate is a fact of its Cargo.toml. A dependency back on
+  `quic` would be a cycle, which cargo refuses. Nothing stops someone defining a bookkeeping-shaped type inside `wire`.

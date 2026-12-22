@@ -142,6 +142,26 @@ pub fn apply_all<R: RouteApi>(
     }
 }
 
+/// `send_response` with a request due (no earlier output waiting) is not refused `Busy`.
+proof fn lemma_due_not_busy(
+    a: SpecQuicServer,
+    id: u64,
+    resp: h3::message::SpecResponse,
+    fin: bool,
+    b: SpecQuicServer,
+    ev: Seq<quic::h3s_event::AppEvent>,
+    r: Result<(), quic::h3_server_api::SendError>,
+)
+    requires
+        respond_step(a, id, resp, fin, b, ev, r),
+        quic::h3_server_api::h3s_req_due(a.h3s),
+    ensures
+        r != Err::<(), quic::h3_server_api::SendError>(quic::h3_server_api::SendError::Busy),
+{
+    reveal(respond_step);
+    reveal(quic::api_spec::h3s_compose::h3s_step_send_response);
+}
+
 /// A field section's size is never negative.
 proof fn lemma_fields_nonneg(f: Seq<(Seq<u8>, Seq<u8>)>)
     ensures
@@ -223,7 +243,8 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
     }
     // C34 (ruling COORD-R6): the glue holds every request head until it is answered; one per unit (`RESP_PER_UNIT`),
     // and while more are due the slot stays on the backlog ring (`has_backlog`), so the next backlog unit answers the
-    // next one (quiche's `poll`, h3's `accept`: the application takes requests one at a time).
+    // next one (quiche's `poll`, h3's `accept`: the application takes requests one at a time). `next_request` gives the
+    // least held stream ID, and none while earlier output waits for send room (`shell_answered`).
     let req = q.next_request(Tracked(b));
     let ghost b2 = b.n();
     match req {
@@ -238,6 +259,8 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
             let (res, ev2) = q.send_response(stream_id, &resp, true, Tracked(b));
             proof {
                 assert(respond_step(a, stream_id, resp@, true, q.view(), ev2@, res));
+                lemma_due_not_busy(a, stream_id, resp@, true, q.view(), ev2@, res);
+                assert(shell_answered(a, q.view()));
                 assert(shell_sent(a, q.view()));
                 lemma_sent_routes::<S>(a, q.view());
                 lemma_tail_post_sent::<S>(t0, c, a, q.view(), route.view());

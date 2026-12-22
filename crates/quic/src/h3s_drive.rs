@@ -599,10 +599,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let r = self.pump_core(Tracked(b));
         proof {
             let v1 = self.view();
-            reveal(h3s_step_pump);
-            reveal(h3s_step_on_datagram);
             assert(h3s_conn_only(v0, vm));
-            assert(h3s_on_datagram_mid(v0, vm, v1, path, datagram_len, pv, ev, now, rand@, Seq::empty(), r@));
+            crate::h3_server_compose::lemma_h3s_composes_on_datagram(
+                v0, vm, v1, path, datagram_len, pv, ev, now, rand@, Seq::empty(), r@,
+            );
             assert(conn_step_on_datagram(v0.conn, vm.conn, path, datagram_len, pv, ev, now, rand@)
                 && h3s_conn_only(v0, vm) && h3s_start_ok(vm, v1));
         }
@@ -660,18 +660,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let r = self.pump_core(Tracked(b));
         proof {
             let v1 = self.view();
-            let c2 = v1.conn;
-            reveal(h3s_step_pump);
-            reveal(h3s_step_on_timeout);
             assert(h3s_conn_only(v0, vm));
+            crate::h3_server_compose::lemma_h3s_composes_on_timeout(v0, vm, v1, now, rand@, Seq::empty(), r@);
             assert(conn_step_on_timeout(v0.conn, vm.conn, now, rand@) && h3s_conn_only(v0, vm) && h3s_start_ok(vm, v1));
-            lemma_keeps_later_timers(c2, c1, now);
-            lemma_crypto_kept_trans(c2, c1, c0);
-            assert(v_drained_kept(c2, c0)) by {
-                assert forall|k: PacketKind| #[trigger] v_crypto_drained(c0, k) implies v_crypto_drained(c2, k) by {
-                    assert(v_crypto_drained(c1, k));
-                }
-            }
         }
         r
     }

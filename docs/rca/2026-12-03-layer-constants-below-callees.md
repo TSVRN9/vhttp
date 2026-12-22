@@ -27,7 +27,7 @@ obligations at every layer.
 - **Catch (proof obligations, README order 1).**
   - Cost, one lemma per layer: `quic::h3_server_compose::lemma_h3s_cost_covers` (glue ≥ connection + h3 at
     `H3S_CALLS`/`H3S_BYTES`), `quictls::compose::lemma_qs_cost_covers` (`QuicServerApi` ≥ glue + TLS at
-    `QS_CALLS`/`QS_BYTES`, the per-event pump charge included), `shell::cost::lemma_turn_cost` (each unit's share ≥ the
+    `QS_CALLS`/`QS_BYTES`, the per-event pump charge included), `shell::units_g::costs::lemma_unit_covers` (each unit's share ≥ the
     `QuicServerApi` and route calls of its envelope).
   - Memory: `quic::api::cost::lemma_conn_mem_parts`, `tls::api::lemma_mem_tls_readers`,
     `quic::h3_server_compose::lemma_h3s_mem_parts`, `quictls::compose::lemma_qs_mem_parts`, `shell::cost::lemma_mem_sum`.

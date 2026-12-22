@@ -88,30 +88,6 @@ proof fn lemma_run_push_run(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     }
 }
 
-proof fn lemma_run_push_t1(run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer)
-    requires
-        run.len() == units.len() + 1,
-        route_ok(run, units),
-        unit_ok(run.last(), u, new),
-    ensures
-        route_ok(run.push(new), units.push(u)),
-{
-    let run2 = run.push(new);
-    let units2 = units.push(u);
-    let n = units.len() as int;
-    reveal(route_ok);
-    assert forall|i: int| #![trigger units2[i]] 0 <= i < units2.len() implies (units2[i] matches Unit::Datagram {
-        d,
-        from,
-        now,
-        rnd,
-    } ==> dispatch_ok(run2[i], d, from, now, rnd, run2[i + 1])) by {
-        if i < n {
-            assert(run2[i] == run[i] && run2[i + 1] == run[i + 1] && units2[i] == units[i]);
-        }
-    }
-}
-
 proof fn lemma_run_push_t2(run: Seq<SpecServer>, new: SpecServer)
     requires
         run.len() > 0,
@@ -139,25 +115,6 @@ proof fn lemma_run_push_t2(run: Seq<SpecServer>, new: SpecServer)
     }
 }
 
-proof fn lemma_run_push_t6(run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer)
-    requires
-        run.len() == units.len() + 1,
-        admission_ok(run, units),
-        admitted_ok(run.last(), new),
-    ensures
-        admission_ok(run.push(new), units.push(u)),
-{
-    let run2 = run.push(new);
-    let units2 = units.push(u);
-    let n = units.len() as int;
-    reveal(admission_ok);
-    assert forall|i: int| 0 <= i < units2.len() implies #[trigger] admitted_ok(run2[i], run2[i + 1]) by {
-        if i < n {
-            assert(run2[i] == run[i] && run2[i + 1] == run[i + 1]);
-        }
-    }
-}
-
 /// C34: a connection moved by one of its relations keeps every answerable request held (each relation
 /// states it of its result, or moves only the connection: `transmit_step`, `qs_poll_cids_step`).
 proof fn lemma_moved_held(a: SpecQuicServer, b: SpecQuicServer)
@@ -174,6 +131,7 @@ proof fn lemma_moved_held(a: SpecQuicServer, b: SpecQuicServer)
     reveal(respond_step);
     reveal(send_body_step);
     reveal(quic::api_spec::h3s_compose::h3s_step_transmit);
+    reveal(quictls::api_spec::qs_kp::qs_tx_kp);
 }
 
 /// C34: a slot a unit creates is a connection `accept` returned (`dispatch_ok`'s NewInitial), which owes nothing yet.
@@ -231,9 +189,8 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
         server_ok_run(new.hist, cfg, run.push(new), units.push(u)),
 {
     lemma_run_push_run(cfg, run, units, u, new);
-    lemma_run_push_t1(run, units, u, new);
+    lemma_server_ok_t1_t6(new.hist, cfg, run.push(new), units.push(u));
     lemma_run_push_t2(run, new);
-    lemma_run_push_t6(run, units, u, new);
     lemma_run_push_req(run, u, new);
 }
 

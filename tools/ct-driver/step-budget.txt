@@ -6,7 +6,7 @@
 # `pass <path> panic` vectors add no steps; expected-steps.txt pins that they stay panics.
 crypto	836859167
 wire	65
-h3	8825
+h3	8816
 quic	13603693
 tls	605139
 quictls	492525

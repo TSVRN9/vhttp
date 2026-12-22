@@ -129,6 +129,7 @@ proof fn lemma_tx(a: SpecQuicServer, now: u64, z: SpecQuicServer, p: Option<Path
         p is None ==> out == Seq::<u8>::empty(),
 {
     reveal(transmit_step);
+    reveal(quictls::api_spec::qs_kp::qs_tx_kp);
     if p is Some {
         let l = z.v_conn_spec().v_out_log().last();
         assert(out.len() <= quic::datagram::out_datagram_len(l) <= MAX_DATAGRAM);

@@ -21,7 +21,10 @@ use crate::codes::MAX_CID_LEN;
 use crate::aead::KeyPair;
 use crate::cid::eq_bytes;
 use crate::datagram::PathId;
-use crate::pipeline::{initial_dcid, open_first_b};
+use crate::pipeline::initial_dcid;
+use crate::h3s_kp::open_accept;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::p4d_pipe::accept_failed;
 #[cfg(verus_keep_ghost)]
 use crate::pipeline::rx_keys;
 use crate::protect::*;
@@ -626,6 +629,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(b).n() - final(b).n() <= c_held_op() + x_conn(0),
             (r is Some) == h3s_req_due(self.view()),
             r matches Some(p) ==> self.view().held.contains_key(p.0) && self.view().held[p.0] == p.1@ && p.1.wf(),
+            r matches Some(p) ==> h3s_next_req(self.view(), p.0),
     {
         proof {
             lemma_held_max(self.held);
@@ -788,20 +792,26 @@ pub fn accept_conn<C: ConnApi>(
     tp: &TransportParams,
     keys: &[Option<KeyPair>; 3],
     Tracked(b): Tracked<&mut Budget>,
-) -> (r: Option<C>)
+) -> (r: Option<(C, u64)>)
     requires
         // the datagram's opening (AEAD-COST), the connection's construction and its first datagram
         old(b).n() >= x_open_datagram(d@.len()) + 2 * x_conn(d@.len() as nat),
     ensures
-        r matches Some(c) ==> c.wf() && accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), Some(c.view())),
+        r matches Some((c, n)) ==> c.wf() && accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), Some(c.view()))
+            && n as nat == accept_failed(d@, keys.deep_view()),
         old(b).n() - final(b).n() <= x_open_datagram(d@.len()) + 2 * x_conn(d@.len() as nat),
 {
     hide(rfc_open_datagram);
+    hide(accept_failed);
     let dcid = match initial_dcid(d) {
         Some(x) => x,
         None => return None,
     };
-    let rx = open_first_b(d, keys, Tracked(b));
+    // a longer datagram opens to nothing
+    if d.len() > crate::aead::MAX_UDP_PAYLOAD {
+        return None;
+    }
+    let (rx, failed) = open_accept(d, keys, Tracked(b));
     let p = if rx.packets.len() > 0 {
         &rx.packets[0]
     } else {
@@ -842,7 +852,7 @@ pub fn accept_conn<C: ConnApi>(
         assert(accept_mid(d@, path, now, rand@, *tp, keys.deep_view(), c0v, conn.view()));
         reveal(accept_datagram_step);
     }
-    Some(conn)
+    Some((conn, failed))
 }
 
 /// The accepted connection of `accept_mid` has no streams and no events (H34F-R8).
@@ -902,11 +912,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         tp: &TransportParams,
         keys: &[Option<KeyPair>; 3],
         Tracked(b): Tracked<&mut Budget>,
-    ) -> (r: Option<Self>)
+    ) -> (r: Option<(Self, u64)>)
         requires
             old(b).n() >= x_h3s_accept(d@.len() as nat),
         ensures
-            r matches Some(s) ==> s.wf() && h3s_fresh(s.view()) && accept_datagram_step(
+            r matches Some((s, n)) ==> n as nat == accept_failed(d@, keys.deep_view()) && s.wf() && h3s_fresh(s.view()) && accept_datagram_step(
                 d@,
                 path,
                 now,
@@ -928,7 +938,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     x_h3s_bytes(d@.len() as nat, 0) == 0x10_0000 * (d@.len() + 1) + x_h3s_call(0),
                     x_h3s_call(0) >= 0;
         }
-        let conn = match accept_conn::<C>(d, path, now, rand, tp, keys, Tracked(b)) {
+        let (conn, failed) = match accept_conn::<C>(d, path, now, rand, tp, keys, Tracked(b)) {
             Some(c) => c,
             None => return None,
         };
@@ -967,7 +977,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_fresh_sizes(s.h3.view(), s.pend.view());
             lemma_held_fresh(s.h3.view());
         }
-        Some(s)
+        Some((s, failed))
     }
 }
 
