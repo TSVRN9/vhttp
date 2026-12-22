@@ -40,6 +40,7 @@ tls checked tls::schedule::master_secret secret=hs ret=s
 tls checked tls::schedule::verify_data secret=base ret=s
 tls checked tls::schedule::zeros secret= ret=p
 tls checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
+quictls checked byteq::budget::tick secret= ret=p
 quictls checked byteq::wipe::take32 secret=v ret=s
 quictls checked byteq::wipe::wipe128 secret=a ret=p
 quictls checked byteq::wipe::wipe32 secret=a ret=p
@@ -47,7 +48,6 @@ quictls checked byteq::wipe::wipe64 secret=a ret=p
 quictls checked byteq::wipe::wipe_prefix secret=v ret=p
 quictls checked byteq::wipe::wipe_u32x64 secret=a ret=p
 quictls checked byteq::wipe::wipe_u32x8 secret=a ret=p
-quictls checked byteq::budget::tick secret= ret=p
 quictls checked crypto::bytes::copy_at secret=dst,src ret=p
 quictls checked crypto::hkdf::copy_t secret=buf,t ret=p
 quictls checked crypto::hkdf::hkdf_expand_work secret=prk,info ret=s
@@ -87,9 +87,9 @@ quictls checked tls::label_block::label_block secret= ret=s
 quictls checked tls::transcript::put_len secret=b ret=p
 quictls checked tls::transcript::words_be secret=h ret=s
 quictls checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
+quictls checked vstd::prelude::Tracked::assume_new_fallback secret= ret=p
 quic checked byteq::wipe::wipe16 secret=a ret=p
 quic checked byteq::wipe::wipe176 secret=a ret=p
-quictls checked vstd::prelude::Tracked::assume_new_fallback secret= ret=p
 quic checked crypto::aes::add_round_key_exec secret=s,rk ret=s
 quic checked crypto::aes::aes128_encrypt_block_work secret=key,block ret=s
 quic checked crypto::aes::encrypt_rk secret=rk,block ret=s

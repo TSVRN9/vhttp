@@ -1,6 +1,7 @@
 //! QUIC Initial secrets and packet keys (RFC 9001 §5.1, §5.2), for any destination connection ID.
 use tls::hkdf_label::*;
 use tls::label_block::*;
+use byteq::wipe::*;
 use crypto::hkdf::*;
 use quic::aead::*;
 use vstd::prelude::*;
@@ -60,7 +61,7 @@ fn expand_16(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
         r.0@ == spec_hkdf_expand_label(secret@, label@, seq![], 16),
         r.1@ <= c_expand_label(label@.len(), 0, 16) + 16,
 {
-    let (v, Ghost(we)) = label_1(secret, label, 16);
+    let (mut v, Ghost(we)) = label_1(secret, label, 16);
     assert(seq![] =~= Seq::<u8>::empty());
     let mut r = [0u8; 16];
     let mut i: usize = 0;
@@ -74,7 +75,9 @@ fn expand_16(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
         i += 1;
     }
     assert(r@ =~= v@.take(16));
-    (r, Ghost(we + 16))
+    wipe32(&mut v);
+    assert(v@ == zeroed(32));
+    (r, Ghost(we + 16 + 32))
 }
 
 #[ct::secret(secret)] #[ct::public(label)]
@@ -86,7 +89,7 @@ fn expand_12(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 12], Ghost<nat>))
         r.0@ == spec_hkdf_expand_label(secret@, label@, seq![], 12),
         r.1@ <= c_expand_label(label@.len(), 0, 12) + 12,
 {
-    let (v, Ghost(we)) = label_1(secret, label, 12);
+    let (mut v, Ghost(we)) = label_1(secret, label, 12);
     assert(seq![] =~= Seq::<u8>::empty());
     let mut r = [0u8; 12];
     let mut i: usize = 0;
@@ -100,7 +103,9 @@ fn expand_12(secret: &[u8; 32], label: &[u8]) -> (r: ([u8; 12], Ghost<nat>))
         i += 1;
     }
     assert(r@ =~= v@.take(12));
-    (r, Ghost(we + 12))
+    wipe32(&mut v);
+    assert(v@ == zeroed(32));
+    (r, Ghost(we + 12 + 32))
 }
 
 #[ct::secret(secret)]
@@ -250,7 +255,7 @@ pub fn next_secret(s: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (r: [u8;
 {
     hide(spec_hkdf_expand_label);
     hide(c_expand_label);
-    // four SHA-256 blocks and the pads (`c_label_1`)
+    // four SHA-256 blocks, the pads and the wipes (`c_label_1`)
     tick(Tracked(bud), 1300);
     let (r, Ghost(w)) = label_1(s, &LABEL_QUIC_KU, 32);
     assert(w <= 1300);

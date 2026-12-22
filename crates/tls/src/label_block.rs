@@ -15,6 +15,7 @@ use crypto::hkdf::*;
 #[allow(unused_imports)]
 use crypto::hmac::*;
 use crypto::sha256::*;
+use byteq::wipe::*;
 use vstd::prelude::*;
 
 verus! {
@@ -30,9 +31,9 @@ spec fn pad_block(m: Seq<u8>) -> Seq<u8> {
 }
 
 /// `label_1`'s work (one unit per octet made, at least the loops' iterations): the label block's 64, the pads' 64, four `sha256_block`, two
-/// `words_be` and the inner digest's 32 octets.
+/// `words_be`, the inner digest's 32 octets, and the wipes: the two pads, the two hash states, the inner digest and its block.
 pub open spec fn c_label_1() -> nat {
-    64 + 64 + 4 * c_compress() + 2 * 8 + 32
+    64 + 64 + 4 * c_compress() + 2 * 8 + 32 + (64 + 64 + 8 + 8 + 32 + 64)
 }
 
 /// SHA-256 of the block `p` and then at most 55 octets `m` is two compressions.
@@ -203,8 +204,8 @@ pub fn label_1(secret: &[u8; 32], label: &[u8], len: u8) -> (r: ([u8; 32], Ghost
     let mut h = SHA256_H0;
     sha256_block(&mut h, &ip);
     sha256_block(&mut h, &lb);
-    let d = words_be(&h);
-    let db = digest_block(&d);
+    let mut d = words_be(&h);
+    let mut db = digest_block(&d);
     let mut g = SHA256_H0;
     sha256_block(&mut g, &op);
     sha256_block(&mut g, &db);
@@ -215,6 +216,15 @@ pub fn label_1(secret: &[u8; 32], label: &[u8], len: u8) -> (r: ([u8; 32], Ghost
         assert(r@ == spec_hmac_sha256(secret@, m));
         lemma_label_1(secret@, label@, len as nat);
     }
+    // HMAC's pads, the hash states and the inner digest with its block are forgotten (tr-43); the label block is public.
+    wipe64(&mut ip);
+    wipe64(&mut op);
+    wipe_u32x8(&mut h);
+    wipe_u32x8(&mut g);
+    wipe32(&mut d);
+    wipe64(&mut db);
+    assert(ip@ == zeroed(64) && op@ == zeroed(64) && d@ == zeroed(32) && db@ == zeroed(64));
+    assert(forall|j: int| 0 <= j < 8 ==> h@[j] == 0 && g@[j] == 0);
     (r, Ghost(c_label_1()))
 }
 
