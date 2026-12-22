@@ -60,17 +60,17 @@ pub(super) proof fn lemma_pns_member(s: Seq<SpecOutPacket>, i: int)
     }
 }
 
-/// Every packet of a datagram `transmit_ok` accepts has a packet number below `PN_MAX`: P4
-/// puts it below its space's `next_pn`, which `wf_pn` bounds by `PN_MAX`.
+/// Every packet of a datagram `transmit_ok` accepts has a packet number below its space's `pn_cap`: P4
+/// puts it below its space's `next_pn`, which `wf_pn` bounds by it.
 pub(super) proof fn lemma_transmit_pn_max(o: Connection, c: Connection, d: SpecOutDatagram)
     requires
         c.wf(),
         transmit_ok(o, c, d),
     ensures
-        forall|i: int| 0 <= i < d.packets.len() ==> (#[trigger] d.packets[i]).pn < PN_MAX,
+        forall|i: int| 0 <= i < d.packets.len() ==> (#[trigger] d.packets[i]).pn < pn_cap(d.packets[i].kind),
 {
     reveal(parts::wf_parts);
-    assert forall|i: int| 0 <= i < d.packets.len() implies (#[trigger] d.packets[i]).pn < PN_MAX by {
+    assert forall|i: int| 0 <= i < d.packets.len() implies (#[trigger] d.packets[i]).pn < pn_cap(d.packets[i].kind) by {
         let k = d.packets[i].kind;
         lemma_pns_member(d.packets, i);
         reveal(parts::wf_pn);

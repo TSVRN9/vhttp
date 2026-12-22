@@ -145,6 +145,8 @@ pub(crate) open spec fn wf_pn(
     &&& pns_ok(log_pns(out_log, PacketKind::Initial), r.store(PacketKind::Initial).next_pn_spec())
     &&& pns_ok(log_pns(out_log, PacketKind::Handshake), r.store(PacketKind::Handshake).next_pn_spec())
     &&& pns_ok(log_pns(out_log, PacketKind::OneRtt), r.store(PacketKind::OneRtt).next_pn_spec())
+    // RFC 9001 §6.6: a space's packets, one a number, stay within its key's limit.
+    &&& forall|k: PacketKind| #[trigger] r.store(k).next_pn_spec() <= crate::api_spec::p4d::pn_cap(k)
     &&& r.wf()
     &&& live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0
     &&& live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0

@@ -835,7 +835,7 @@ pub proof fn lemma_unfold_v_probe_fits(this: SpecConn, k: PacketKind)
     ensures
         this.v_probe_fits(k) == ({
             &&& this.v_live(k)
-            &&& this.v_sent(k).next_pn_spec() < PN_MAX
+            &&& this.v_sent(k).next_pn_spec() < pn_cap(k)
             &&& !this.paths.paths.mtu_failed_spec(this.paths.paths.active_spec())
             &&& this.v_room_spec(k, this.v_left_for_ack() as nat) matches Some(r) && r >= 1
             &&& k is Initial ==> this.v_left_for_ack() >= MIN_INITIAL_DATAGRAM

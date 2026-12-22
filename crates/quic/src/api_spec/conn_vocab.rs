@@ -64,6 +64,8 @@ use crate::tp::*;
 use crate::amp::*;
 #[allow(unused_imports)]
 use wire::varint::*;
+#[allow(unused_imports)]
+use crate::api_spec::p4d::pn_cap;
 
 verus! {
 
@@ -615,7 +617,7 @@ impl SpecConn {
     /// frames after the packet's overhead, and an Initial can be padded to 1200 bytes (§14.1).
     pub closed spec fn v_probe_fits(&self, k: PacketKind) -> bool {
         &&& self.v_live(k)
-        &&& self.v_sent(k).next_pn_spec() < PN_MAX
+        &&& self.v_sent(k).next_pn_spec() < pn_cap(k)
         &&& !self.paths.paths.mtu_failed_spec(self.paths.paths.active_spec())
         &&& self.v_room_spec(k, self.v_left_for_ack() as nat) matches Some(r) && r >= 1
         &&& k is Initial ==> self.v_left_for_ack() >= MIN_INITIAL_DATAGRAM
