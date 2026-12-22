@@ -89,7 +89,7 @@ fn main() -> Result<(), String> {
 }
 ```
 
-- **Connections** are numbers. Each has at most one transaction open, and all of them are used by one thread.
+- **Connections** are numbers. Each has at most one transaction open. A `session::Sql` is for one thread.
 - **A statement outside BEGIN and COMMIT** is a transaction by itself, on the drive when `run` returns.
 - **An error of SQL** changes nothing, and an open transaction goes on. An error of the store ends the transaction.
 - **A conflict** is met by running the transaction again, as `pay` does. A transaction that wrote nothing never has one.
@@ -98,12 +98,14 @@ fn main() -> Result<(), String> {
   `Fail::Limit` and is rolled back. A limit of 0 is for a transaction that only reads. Send ROLLBACK or COMMIT when done.
 - **A longer file.** After `Full` delete something, or: drop the database, `FileDisk::grow(&path, blocks)`, open again.
 - **A backup while the database is in use:** `dbkv::copy` (keys and values) and `dbkv::session::copy` (SQL) copy a snapshot in steps, with other
-  transactions between them, and `db_guard::Db::backup` beside other threads; `db_cli::backup` does it for files, and `compact` puts a small copy in the place of a file. The copy is proved to be the snapshot, what
+  transactions between them, and `backup` of `db_guard::Db` and `db_guard::sql::Sql` beside other threads; `db_cli::backup` does it for files, and `compact` puts a small copy in the place of a file. The copy is proved to be the snapshot, what
   is around it is tested: `kvdb/backup.md`.
 - **Memory for pages:** 8 MiB, or what `set_cache(pages)` says, and the pages that are in the log, at most as many as it has blocks.
 - **After `Io`** the database is dead. Open it again to see whether the last commit is in it: it is there whole or not at all.
-- **Keys and values without SQL:** `dbkv::api`. **From many threads:** `db_guard::Db`, keys and values only: reads run side by side, also while a commit
-  flushes, and commits share flushes. It is a small wrapper in plain Rust, tested and not proved (`kvdb/threads.md`).
+- **SQL from many threads:** `db_guard::sql::Sql`. Each thread takes a `session`, whose `run` is the one above, or a `reader`: a snapshot for any number of statements that only read. Readers run side by
+  side and beside whoever writes, however long a SELECT takes; everybody waits while a COMMIT flushes. That the answers are right, and that all threads together are serializable, is proved
+  (`dbkv::session::many`); the wrapper that makes threads sleep and gives handles back is plain Rust and tested (`kvdb/threads.md`).
+- **Keys and values without SQL:** `dbkv::api`, and from many threads `db_guard::Db`: there reads run also while a commit flushes, and commits share flushes.
 - **By hand:** `cargo run --release -p db-cli --bin dbsh -- FILE` (`cli.md`). The SQL itself: `query/semantics.md`.
 
 ## What is guaranteed
@@ -150,8 +152,9 @@ What else the owner may have to add to that list is in `open-questions.md`.
   (`open-questions.md`, 4).
 - **That an open finds damage.** `Sql::open` takes the time the log needs, not the file, and looks at no page; a damaged one is `Read` or `Corrupt` when a statement reads it.
   `Sql::check` (`.check` in the shell) reads the pages of an open database and names the damaged ones. `Sql::open_checked` reads and rewrites every page first. `dbkv::api::Database::open` does so too, `open_own` does not.
-- **`Sql::open` on a file that another program made** or that holds keys and values without tables: nothing says that it holds tables. Use it on files that
-  `Sql::create` made.
+- **`Sql::open` on a file that another program made** or that holds keys and values without tables: it does not look, and what it then answers means nothing. Use it on files that
+  `Sql::create` made. For any other there is `db_cli::adopt::adopt` (`dbsh --adopt`): it makes the same tables anew in a second file, and `Sql::adopt` takes the first only if it holds the same
+  entries. What it takes is proved to hold tables; that it takes every file that does is tested.
 - **Time.** The bounds count entries, not pages or seconds. A
   transaction can conflict again and again.
 - **Memory** besides what a transaction keeps for its COMMIT: the rows of one answer and of a sort are held in memory, and so is what was changed since the oldest open

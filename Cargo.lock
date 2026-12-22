@@ -245,6 +245,7 @@ version = "0.1.0"
 dependencies = [
  "db-disk",
  "db-disk-file",
+ "db-query",
  "dbkv",
  "dbspec",
 ]

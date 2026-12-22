@@ -49,7 +49,7 @@ which the theorem covers.
 What a reader must check to know what was proved: `db_disk::disk` (the premise), `dbspec::bytes` (key order, scans, batches),
 `dbspec::seams::{History, possible, durable, atomic}`, `dbspec::serial` and `db_txn::history` (serializability), `dbkv::db` and
 `dbkv::lives` (the theorem over the device's own `trace`: between calls, inside one, and over many lives, with
-`dbpager::grow::grows_to` for a file made longer between two), `dbkv::session`, `script`, `text` and `rel`
+`dbpager::grow::grows_to` for a file made longer between two), `dbkv::sqllives` (the same for SQL), `dbkv::session` (with `session::many` and `session::told` for many threads), `script`, `text` and `rel`
 (what a SQL client may rely on), and the SQL semantics in `db-query`. The traits between layers are not
 trusted: each is implemented by verified code.
 
@@ -61,4 +61,4 @@ valid database into it. The same goes for a file of which `create` did not retur
 it happens to hold. `open_known` skips the check and requires a proof of what the device holds: that every crash image of it recovers,
 which is proved of the device of a database on which `create` or `open` returned, however often it was used, crashed and opened since
 (`dbkv::lives`). Plain Rust should call `open`.
-`session::Sql::open` requires tables, not only keys and values (`is_rel`), which `Sql::theorem` gives for a database it wrote.
+`session::Sql::open` requires tables, not only keys and values (`is_rel`), which `dbkv::sqllives::theorem_sql_opens` gives for a database it wrote. For a file of anybody's, `Sql::adopt` finds it out (`engine.md`).

@@ -37,6 +37,20 @@ impl SqlSnap {
         is_rel(self.m@)
     }
 
+    pub proof fn lemma_rel(tracked &self)
+        ensures
+            is_rel(self.snap()),
+    {
+        use_type_invariant(self);
+    }
+
+    pub(super) fn number(&self) -> (c: usize)
+        ensures
+            c == self.conn(),
+    {
+        self.c
+    }
+
     /// The connection.
     pub closed spec fn conn(&self) -> int {
         self.c as int
@@ -68,7 +82,9 @@ impl SqlSnap {
             final(src).log() == old(src).log(),
             final(src).db().hist() == old(src).db().hist(),
             r matches Ok(s) ==> s.of(final(src)) && s.conn() == c && s.snap() == old(src).db().state() && is_rel(s.snap()),
+            final(src).db().faulty() == old(src).db().faulty(),
             r is Err ==> unseen(old(src), final(src)),
+            r matches Err(e) ==> c < old(src).conns() && old(src).mode(c as int) is Idle ==> e is Closed || e == Fail::Store(DbError::Full),
     {
         if c >= src.conns.len() {
             return Err(Fail::NoConn);

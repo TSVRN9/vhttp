@@ -108,7 +108,7 @@ pub open spec fn is_copy<D: Disk>(d: &Db<D>, m: KvMap) -> bool {
     &&& forall|n: Media| #[trigger] past(d).last().crashes_to(n) ==> reopens(n, |s: KvMap| s == m)
 }
 
-proof fn lemma_todo(m: KvMap, a: Option<Bytes>, b: Option<Bytes>, k: Bytes)
+pub(crate) proof fn lemma_todo(m: KvMap, a: Option<Bytes>, b: Option<Bytes>, k: Bytes)
     requires
         m.contains_key(k),
         !before(k, a),
