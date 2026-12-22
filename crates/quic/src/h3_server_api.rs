@@ -1408,6 +1408,7 @@ pub proof fn sat_h3s_shutdown(c: SpecConn) -> (r: SpecH3Server)
         h3s_inv(r),
         h3s_step_shutdown(r, r, Seq::empty(), Seq::empty()),
 {
+    crate::api_spec::conn_rx::lemma_rx_run_refl(c);
     reveal(h3s_step_shutdown);
     lemma_keeps_later_refl(c);
     lemma_keeps_later_crypto_kept(c, c);

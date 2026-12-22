@@ -14,7 +14,7 @@ use quic::api::conn::conn_droppable;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_retire_step, qs_told};
+use quictls::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step, qs_told};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api::route::{route_step_apply, route_step_remove_conn};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -429,7 +429,9 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
                 now,
                 Seq::empty(),
                 ev,
-            ) && h3s_held_ok(new.slots[c].q.h3s) && hs_dl_kept(old.slots[c].q, new.slots[c].q)
+            ) && qs_reset_step(old.slots[c].q, d.subrange(d.len() - 16, d.len() as int), now, new.slots[c].q, ev) && h3s_held_ok(
+                new.slots[c].q.h3s,
+            ) && hs_dl_kept(old.slots[c].q, new.slots[c].q)
         } else {
             units_frame(old, new, None) && new.slots == old.slots
         },
@@ -829,6 +831,7 @@ pub open spec fn server_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     &&& admission_ok(run, units)  // T6
     &&& requests_ok(run)  // C34
     &&& answers_ok(run)  // every byte sent on a request stream
+    &&& crate::reads::reads_ok(run, units)  // every byte read of a stream
     &&& handshakes_ok(run, units)  // the handshake deadline
 }
 
@@ -1030,6 +1033,7 @@ pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
     assert(slots_held(s0));
     reveal(answers_ok);
     assert(slots_answered(s0));
+    crate::reads::lemma_reads_boot(s0);
     reveal(handshakes_ok);
     assert(hs_slots(s0));
     assert(run_ok(seq![Ev::Start { cfg }], cfg, run, units));
@@ -1076,6 +1080,7 @@ pub proof fn lemma_boot_run(cfg: SpecConfig, s0: SpecServer)
     assert(slots_held(s0));
     reveal(answers_ok);
     assert(slots_answered(s0));
+    crate::reads::lemma_reads_boot(s0);
     reveal(handshakes_ok);
     assert(hs_slots(s0));
     assert(run_ok(s0.hist, cfg, seq![s0], Seq::<Unit>::empty()));
@@ -1222,6 +1227,7 @@ pub proof fn lemma_run_observe(
         }
     }
     lemma_handshakes_push(run, units, Unit::Observe { e }, new);
+    crate::reads::lemma_run_push_reads(run, units, Unit::Observe { e }, new);
 }
 
 /// `server_ok` holds after boot's history and one observation (the DF request's result, a clock read).

@@ -13,7 +13,7 @@ use crate::api_spec::qs_step::*;
 #[allow(unused_imports)]
 use crate::api_spec::qs_view::*;
 #[cfg(verus_keep_ghost)]
-use crate::api::{qs_poll_cids_step, qs_reset_step, qs_retire_step};
+use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
 #[cfg(verus_keep_ghost)]
 use h3::message::SpecResponse;
 #[allow(unused_imports)]
@@ -203,16 +203,34 @@ proof fn lemma_reads_feed(o: SpecConn, n: SpecConn)
 {
 }
 
-/// `receive`: the datagram's frames, then its refeed's, once TLS completed on it.
+/// `t` is connection `a`'s pass of the datagram `d`: the packets `a`'s keys open, some of them processed.
+pub open spec fn took_first(a: SpecQuicServer, d: Seq<u8>, now: u64, t: Took) -> bool {
+    &&& t.took.len() == t.ps.len()
+    &&& t.ps == rx_of_kp(a.h3s.conn, a.keys, a.kp, a.failed_lh, qs_nn(a), d, now).0.packets
+}
+
+/// `t` is `v`'s second pass of the datagram `d`, under its 1-RTT keys (RFC 9001 §5.7), or none.
+pub open spec fn took_again(v: SpecQuicServer, d: Seq<u8>, now: u64, t: Took) -> bool {
+    &&& t.took.len() == t.ps.len()
+    &&& t == took_none() || t.ps == rx_of_kp(v.h3s.conn, seq![None, None, v.keys[2]], v.kp, v.failed_lh, qs_nn(v), d, now).0.packets
+}
+
+/// `t` is the accepting pass of the datagram `d`: the packets the client's Initial keys open.
+pub open spec fn took_open(d: Seq<u8>, t: Took) -> bool {
+    &&& t.took.len() == t.ps.len()
+    &&& t.ps == quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(accept_keys(d), false), seq![None, None, None]).packets
+}
+
+/// `receive`: the datagram's frames, then its refeed's (by the connection's state `v` then), once TLS completed on it.
 #[verifier::spinoff_prover]
 pub proof fn lemma_reads_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>)
-    -> (t: (Took, Took))
+    -> (t: (Took, SpecQuicServer, Took))
     requires
         receive_step(old, d, path, now, r, new, ev),
     ensures
-        t.0.ps == rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).0.packets,
-        t.0.took.len() == t.0.ps.len() && t.1.took.len() == t.1.ps.len(),
-        conn_rx_run(old.h3s.conn, new.h3s.conn, both_frames(t.0, t.1)),
+        took_first(old, d, now, t.0),
+        took_again(t.1, d, now, t.2),
+        conn_rx_run(old.h3s.conn, new.h3s.conn, both_frames(t.0, t.2)),
 {
     reveal(receive_step);
     let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
@@ -238,7 +256,7 @@ pub proof fn lemma_reads_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, 
     lemma_rx_run_quiet(s3.h3s.conn, s3c.h3s.conn, new.h3s.conn);
     lemma_then_quiet(c2, s3.h3s.conn, new.h3s.conn, t1.frames());
     lemma_rx_run_trans(c0, c2, new.h3s.conn, t0.frames(), t1.frames());
-    (t0, t1)
+    (t0, s2, t1)
 }
 
 /// `transmit`: none.
@@ -335,8 +353,7 @@ proof fn lemma_reads_pump_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: S
 
 /// `t` is the pass of the datagram `old` had stashed (RFC 9001 §5.7), under the 1-RTT keys of `v2`.
 pub open spec fn took_stash(old: SpecQuicServer, v2: SpecQuicServer, now: u64, t: Took) -> bool {
-    old.stash matches Some((d, _)) && t.ps == rx_of_kp(v2.h3s.conn, seq![None, None, v2.keys[2]], v2.kp, v2.failed_lh, qs_nn(v2), d,
-        now).0.packets
+    old.stash matches Some((d, _)) && took_again(v2, d, now, t)
 }
 
 /// `pump_backlog`: the stash's frames, once TLS completed in this pump (`v2`, the state it is refed in).
@@ -403,6 +420,17 @@ pub proof fn lemma_reads_shell(old: SpecQuicServer, new: SpecQuicServer, out: Se
     }
 }
 
+/// A stopping server's calls (`goaway`, `end`): none.
+pub proof fn lemma_reads_part(old: SpecQuicServer, new: SpecQuicServer, ev: Seq<AppEvent>, now: u64)
+    ensures
+        qs_goaway_step(old, new, ev) ==> conn_rx_run(old.h3s.conn, new.h3s.conn, Seq::empty()),
+        qs_end_step(old, new, now) ==> conn_rx_run(old.h3s.conn, new.h3s.conn, Seq::empty()),
+{
+    if qs_end_step(old, new, now) {
+        reveal(conn_rx_run);
+    }
+}
+
 /// The accepting datagram's frames, from the accepted connection, which has no stream.
 #[verifier::spinoff_prover]
 proof fn lemma_reads_first(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams, k: Seq<Option<SpecKeyPair>>, c: SpecConn)
@@ -411,8 +439,7 @@ proof fn lemma_reads_first(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
         accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
     ensures
         t.0.streams.streams is None,
-        t.1.ps == quic::protect::rfc_open_datagram(d, quic::pipeline::rx_keys(k, false), seq![None, None, None]).packets,
-        t.1.took.len() == t.1.ps.len(),
+        k == accept_keys(d) ==> took_open(d, t.1),
         conn_rx_run(t.0, c, t.1.frames()),
 {
     reveal(accept_datagram_step);
@@ -431,7 +458,7 @@ pub proof fn lemma_reads_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         accepted_ok(d, path, now, r, tp, Some(q), ev),
     ensures
         t.0.streams.streams is None,
-        t.1.took.len() == t.1.ps.len(),
+        took_open(d, t.1),
         conn_rx_run(t.0, q.h3s.conn, t.1.frames()),
 {
     reveal(accepted_ok);
@@ -458,7 +485,7 @@ pub proof fn lemma_took_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, 
     requires
         accepted_ok(d, path, now, r, tp, Some(q), ev),
     ensures
-        t.took.len() == t.ps.len(),
+        took_open(d, t),
         took_all(q, t.frames()),
 {
     reveal(took_all);
