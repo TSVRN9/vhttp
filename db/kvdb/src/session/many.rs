@@ -1088,33 +1088,27 @@ impl<D: Disk, G: Gate> Session<D, G> {
         self.run_as(sql, params, true, true)
     }
 
-    fn run_as(&mut self, sql: &[u8], params: &Vec<Value>, lazy: bool, off: bool) -> (r: ((Result<Out, Fail>, bool), Option<Departed<D, G>>))
+    fn run_in(&mut self, core: &mut Core<D>, sql: &[u8], params: &Vec<Value>, lazy: bool) -> (r: (Result<Out, Fail>, bool))
+        requires
+            old(self).id().inv(*old(core)),
         ensures
+            final(self).id().inv(*final(core)),
             final(self).id() == old(self).id(),
             final(self).conn() == old(self).conn(),
             final(self).told().follows(old(self).told()),
             ({
-                let r = r.0;
                 ||| (r.0 == Err::<Out, Fail>(Fail::Closed) || r.0 == Err::<Out, Fail>(Fail::Store(DbError::Busy))) && final(self).mode() == old(self).mode()
                 ||| exists|a: Sql<D>, b: Sql<D>| #[trigger] old(self).ran(final(self), a, b, sql@, vals(params@), r.0, lazy) && (!r.1 ==> final(self).grounded()) && (!lazy && r.0 is Ok && b.log().done
                     != a.log().done ==> final(self).told().all_safe())
             }),
-            !off ==> r.1 is None,
-            r.1 matches Some(Departed::Done(t)) ==> t@.id() == final(self).id() && t@.all_safe() && t@.follows(final(self).told()),
-            r.1 matches Some(Departed::Out(f)) ==> f.id() == final(self).id() && f.told().follows(final(self).told()),
     {
         proof {
             use_type_invariant(&*self);
             self.knows.borrow().told.theorem();
         }
-        if !self.of.gate.enter_alone(true) {
-            return ((Err(Fail::Closed), false), None);
-        }
         let ghost id = self.of.id();
         let ghost me = *self;
-        let (mut core, h) = self.of.lock.acquire_write();
-        self.of.tidy(&mut core);
-        let r = match core.sql.take() {
+        match core.sql.take() {
             None => (Err(Fail::Closed), false),
             Some(mut s) => if s.is_lent() {
                 core.sql = Some(s);
@@ -1161,15 +1155,43 @@ impl<D: Disk, G: Gate> Session<D, G> {
                 core.sql = Some(s);
                 (r, late)
             },
-        };
+        }
+    }
+
+    fn run_as(&mut self, sql: &[u8], params: &Vec<Value>, lazy: bool, off: bool) -> (r: ((Result<Out, Fail>, bool), Option<Departed<D, G>>))
+        ensures
+            final(self).id() == old(self).id(),
+            final(self).conn() == old(self).conn(),
+            final(self).told().follows(old(self).told()),
+            ({
+                let r = r.0;
+                ||| (r.0 == Err::<Out, Fail>(Fail::Closed) || r.0 == Err::<Out, Fail>(Fail::Store(DbError::Busy))) && final(self).mode() == old(self).mode()
+                ||| exists|a: Sql<D>, b: Sql<D>| #[trigger] old(self).ran(final(self), a, b, sql@, vals(params@), r.0, lazy) && (!r.1 ==> final(self).grounded()) && (!lazy && r.0 is Ok && b.log().done
+                    != a.log().done ==> final(self).told().all_safe())
+            }),
+            !off ==> r.1 is None,
+            r.1 matches Some(Departed::Done(t)) ==> t@.id() == final(self).id() && t@.all_safe() && t@.follows(final(self).told()),
+            r.1 matches Some(Departed::Out(f)) ==> f.id() == final(self).id() && f.told().follows(final(self).told()),
+    {
+        proof {
+            use_type_invariant(&*self);
+        }
+        // what the lock gives is borrowed from this one
+        let of = self.of.clone();
+        if !of.gate.enter_alone(true) {
+            return ((Err(Fail::Closed), false), None);
+        }
+        let (mut core, h) = of.lock.acquire_write();
+        of.tidy(&mut core);
+        let r = self.run_in(&mut core, sql, params, lazy);
         let mut gone = None;
-        if r.1 && off && self.of.gate.lead() {
-            if let Ok(d) = self.of.out(&mut core, Tracked(&self.knows.borrow().told)) {
+        if r.1 && off && of.gate.lead() {
+            if let Ok(d) = of.out(&mut core, Tracked(&self.knows.borrow().told)) {
                 gone = Some(d);
             }
         }
         h.release_write(core);
-        self.of.gate.leave_alone();
+        of.gate.leave_alone();
         (r, gone)
     }
 
