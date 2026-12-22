@@ -2207,7 +2207,12 @@ expect_fail "carryovers: fn: matches a whole name only" 'no `fn good` in a track
 corepo co1; sed -i 's/doc:TRUSTED.md/doc:untracked.md/' "$tmp/co1/$cot"; : > "$tmp/co1/untracked.md"
 expect_fail "carryovers: a closed row whose doc: is not tracked" "evidence doc:untracked.md is not a tracked path" co co1
 corepo co1; sed -i 's/doc:TRUSTED.md/commit:deadbeef/' "$tmp/co1/$cot"
-expect_fail "carryovers: a closed row whose commit: does not exist" "evidence commit:deadbeef is not a commit" co co1
+expect_fail "carryovers: a closed row whose commit: does not exist" "evidence commit:deadbeef is not a commit in HEAD's history" co co1
+corepo co1; gitc co1 checkout -qb side; gitc co1 commit -q --allow-empty -m side
+side=$(git -C "$tmp/co1" rev-parse --short=12 HEAD); gitc co1 checkout -q main; sed -i "s/doc:TRUSTED.md/commit:$side/" "$tmp/co1/$cot"
+expect_fail "carryovers: a closed row whose commit: is on another branch only" "evidence commit:$side is not a commit in HEAD's history" co co1
+corepo co1; sed -i "s/doc:TRUSTED.md/commit:$(git -C "$tmp/co1" rev-parse --short=12 HEAD)/" "$tmp/co1/$cot"
+expect_pass "carryovers: a closed row whose commit: is in HEAD's history" co co1
 corepo co1; sed -i 's/^a\t2\t/a\t9\t/' "$tmp/co1/$cot"
 expect_fail "carryovers: an owner not in the roadmap" "owner 9 is not a phase of docs/roadmap.md" co co1
 corepo co1; sed -i 's/| 2 | second | in progress |/| 2 | second | merged |/' "$tmp/co1/docs/roadmap.md"
