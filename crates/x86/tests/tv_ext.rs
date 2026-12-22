@@ -142,3 +142,28 @@ fn refused() {
     let (i, l) = decode(&[0x48, 0x11, 0xd1], RIP).unwrap();
     assert!(sym_step(&mut a, 0x100, &vec![], &vec![], &mut m, &i, l as u64).is_none());
 }
+
+/// With a word of the image given as `v` and as `base + v` the load base is 0 (`tv_base0`): MOVAPS from the image reads what MOVUPS does.
+#[test]
+fn movaps_from_an_image_at_fixed_addresses() {
+    let mut gs = rom();
+    let twin = Rg { arg: 0, p: 16, len: RLen::Rom { at: BASE, v: ROM[0], rel: true }, w: 8, x: false };
+    gs.push(twin);
+    let go = |c: &[u8], gs: &Vec<Rg>| {
+        let (i, l) = decode(c, RIP).unwrap();
+        let (mut a, mut m) = sym();
+        sym_step(&mut a, 0x100, gs, &vec![], &mut m, &i, l as u64).map(|_| m.x[1].map(|(lo, hi)| (ev(&a, &[], lo), ev(&a, &[], hi))))
+    };
+    let movaps = [0x0f, 0x28, 0x0d, 0xf9, 0xef, 0x01, 0];
+    assert_eq!(go(&movaps, &gs), Some(Some((ROM[0], ROM[1]))));
+    // another value under `base +`, or another word: nothing says the base
+    for (at, v) in [(BASE, ROM[0] + 1), (BASE + 8, ROM[0])] {
+        let mut g = rom();
+        g.push(Rg { len: RLen::Rom { at, v, rel: true }, ..twin });
+        assert!(go(&movaps, &g).is_none());
+    }
+    // 8 modulo 16
+    gs.push(Rg { len: RLen::Rom { at: BASE + 16, v: 5, rel: false }, ..twin });
+    assert!(go(&[0x0f, 0x10, 0x0d, 1, 0xf0, 1, 0], &gs).is_some());
+    assert!(go(&[0x0f, 0x28, 0x0d, 1, 0xf0, 1, 0], &gs).is_none());
+}

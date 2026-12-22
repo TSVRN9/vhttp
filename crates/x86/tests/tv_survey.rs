@@ -238,7 +238,7 @@ fn show(a: &Arena, t: usize, d: usize) -> String {
 fn en_n(cx: &Cx) -> u8 { match cx.rk.sh { x86::tv_layout::Sh::Int(n, _) => n, _ => 8 } }
 
 fn opn(o: Op) -> &'static str {
-    match o { Op::Add => "+", Op::Sub => "-", Op::Mul => "*", Op::Mulh => "*hi", Op::And => "&", Op::Or => "|", Op::Xor => "^", Op::Shl => "<<", Op::Shr => ">>", Op::Lt => "<", Op::Slt => "<s", Op::Eq => "==" }
+    match o { Op::Add => "+", Op::Sub => "-", Op::Mul => "*", Op::Mulh => "*hi", Op::Div => "/", Op::And => "&", Op::Or => "|", Op::Xor => "^", Op::Shl => "<<", Op::Shr => ">>", Op::Lt => "<", Op::Slt => "<s", Op::Eq => "==" }
 }
 
 /// A type's kind, `?` after one without a layout row.
