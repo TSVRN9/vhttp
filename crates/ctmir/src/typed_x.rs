@@ -459,7 +459,7 @@ fn x_call_t(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, ini: &Vec<bool>, fu
 
 fn x_drop_t(m: &MirCrate, tb: &Tabs, b: &Body, p: &Place) -> (r: bool)
     requires tabs_ok(*m, *tb),
-    ensures r ==> p.projection@.len() == 0 && (place_ty(*m, *b, *p) matches Some(ty) && drop_row(*m, ty) matches Some(d) && (d.empty || vec_int(*m, ty))),
+    ensures r ==> p.projection@.len() == 0 && (place_ty(*m, *b, *p) matches Some(ty) && drop_row(*m, ty) matches Some(d) && (d.empty || vec_flat(*m, ty))),
 {
     if p.projection.len() != 0 { return false; }
     let ty = match t_place_ty(m, tb, b, p) { Some(t) => t, None => return false };

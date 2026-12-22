@@ -346,11 +346,12 @@ pub fn x_box_elem(m: &MirCrate, t: Ty) -> (r: Option<Ty>)
     }
 }
 
-pub fn x_vec_int(m: &MirCrate, t: Ty) -> (r: bool)
-    ensures r == vec_int(*m, t),
+pub fn x_vec_flat(m: &MirCrate, t: Ty) -> (r: bool)
+    ensures r == vec_flat(*m, t),
 {
     match x_vec_elem(m, t) {
-        Some(e) => match x_int_ty(m, e) { Some(it) => !matches!(it, CTy::Bool), None => false },
+        Some(e) => (match x_int_ty(m, e) { Some(it) => !matches!(it, CTy::Bool), None => false })
+            || (match x_drop_row(m, e) { Some(d) => d.empty, None => false }),
         None => false,
     }
 }
@@ -549,21 +550,23 @@ pub fn x_std_model(m: &MirCrate, key: &[u8], g: &GenericArgs) -> (r: Option<StdF
         assert(pair == is_u64_pair(*m, garg0(*m, *g)));
     }
     let u8_or_pair = u8_ || pair;
-    if bytes_eq(key, b"std::vec::Vec::new") && u8_or_pair { Some(StdFn::VecNew) }
+    let any = e.is_some();
+    if bytes_eq(key, b"std::vec::Vec::new") && any { Some(StdFn::VecNew) }
     else if bytes_eq(key, b"std::vec::Vec::with_capacity") && u8_ { Some(StdFn::VecWithCapacity) }
     else if bytes_eq(key, b"std::vec::from_elem") && u8_ { Some(StdFn::VecFromElem) }
     else if bytes_eq(key, b"std::vec::Vec::truncate") && u8_ { Some(StdFn::VecTruncate) }
     else if bytes_eq(key, b"std::vec::Vec::push") && u8_or_pair { Some(StdFn::VecPush) }
     else if bytes_eq(key, b"std::vec::Vec::extend_from_slice") && u8_ { Some(StdFn::VecExtendFromSlice) }
-    else if bytes_eq(key, b"std::vec::Vec::as_slice") && u8_ { Some(StdFn::VecAsSlice) }
+    else if bytes_eq(key, b"std::vec::Vec::as_slice") && any { Some(StdFn::VecAsSlice) }
     else if bytes_eq(key, b"std::array::<impl [u8; 16]>::as_slice") || bytes_eq(key, b"std::array::<impl [u8; 32]>::as_slice")
         || bytes_eq(key, b"std::array::<impl [u8; 64]>::as_slice") || bytes_eq(key, b"std::array::<impl [u8; 128]>::as_slice")
         || bytes_eq(key, b"std::array::<impl [u8; 4]>::as_slice") || bytes_eq(key, b"std::array::<impl [u8; 5]>::as_slice")
         || bytes_eq(key, b"std::array::<impl [u8; 12]>::as_slice") { Some(StdFn::ArrayAsSlice) }
-    else if bytes_eq(key, b"std::vec::Vec::len") && u8_or_pair { Some(StdFn::VecLen) }
+    else if bytes_eq(key, b"std::vec::Vec::len") && any { Some(StdFn::VecLen) }
     else if bytes_eq(key, b"<std::vec::Vec<u8> as vstd::pervasive::VecAdditionalExecFns<u8>>::set")
         || bytes_eq(key, b"<std::vec::Vec<u8> as vest_lib::prelude::VecAdditionalExecFns<u8>>::set") { Some(StdFn::VecSet) }
-    else if bytes_eq(key, b"<std::vec::Vec<(u64, u64)> as std::ops::Index<usize>>::index") { Some(StdFn::VecIndex) }
+    else if x_vec_index_key(key) { Some(StdFn::VecIndex) }
+    else if x_vec_deref_key(key) { Some(StdFn::VecAsSlice) }
     else if bytes_eq(key, b"vstd::slice::slice_subrange") && u8_ { Some(StdFn::SliceSubrange) }
     else if bytes_eq(key, b"vstd::slice::slice_to_vec") && u8_ { Some(StdFn::SliceToVec) }
     else if bytes_eq(key, b"core::num::<impl u32>::wrapping_add") { Some(StdFn::Wrapping(COp::Add, CTy::U32)) }
@@ -572,6 +575,29 @@ pub fn x_std_model(m: &MirCrate, key: &[u8], g: &GenericArgs) -> (r: Option<StdF
     else if bytes_eq(key, b"std::boxed::Box::new") { Some(StdFn::BoxNew) }
     else if x_box_drop_key(key) { Some(StdFn::BoxDrop) }
     else { None }
+}
+
+fn x_key_around(key: &[u8], h: &[u8], t: &[u8]) -> (r: bool)
+    requires h@.len() + t@.len() <= usize::MAX,
+    ensures r == key_around(key@, h@, t@),
+{
+    let n = key.len();
+    n >= h.len() + t.len() && bytes_eq(vstd::slice::slice_subrange(key, 0, h.len()), h)
+        && bytes_eq(vstd::slice::slice_subrange(key, n - t.len(), n), t)
+}
+
+fn x_vec_index_key(key: &[u8]) -> (r: bool)
+    ensures r == vec_index_key(key@),
+{
+    proof { reveal(vec_index_key); }
+    x_key_around(key, b"<std::vec::Vec<", b"> as std::ops::Index<usize>>::index")
+}
+
+fn x_vec_deref_key(key: &[u8]) -> (r: bool)
+    ensures r == vec_deref_key(key@),
+{
+    proof { reveal(vec_deref_key); }
+    x_key_around(key, b"<std::vec::Vec<", b"> as std::ops::Deref>::deref")
 }
 
 pub fn x_box_drop_key(key: &[u8]) -> (r: bool)

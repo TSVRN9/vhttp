@@ -266,7 +266,7 @@ pub open spec fn term_t(m: MirCrate, pol: CallPolicy, b: Body, ini: Set<nat>, t:
         TerminatorKind::Assert { cond, .. } => op_t(m, b, ini, cond) matches Some(t) && int_ty(m, t) == Some(CTy::Bool),
         // a drop that runs no glue; the place may be uninitialized (a drop flag guards it)
         TerminatorKind::Drop { place, .. } => place.projection@.len() == 0 && (place_ty(m, b, place) matches Some(ty)
-            && drop_row(m, ty) matches Some(d) && (d.empty || vec_int(m, ty))),
+            && drop_row(m, ty) matches Some(d) && (d.empty || vec_flat(m, ty))),
         TerminatorKind::Call { func, args, destination, target, .. } =>
             if target is None { diverge_t(m, pol, b, ini, func, args@, destination) } else { call_t(m, pol, b, ini, func, args@, destination) },
         _ => true,

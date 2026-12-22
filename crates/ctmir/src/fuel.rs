@@ -109,7 +109,7 @@ proof fn lemma_drop_step_fuel(m: MirCrate, pol: CallPolicy, b: Body, place: Plac
     hide(place_ty);
     hide(eval_place);
     hide(drop_row);
-    hide(vec_int);
+    hide(vec_flat);
     hide(glue_of);
     if let (Some(t), Some((PRes::At(l), _))) = (place_ty(m, b, place), eval_place(fr, place)) {
         if let Some(d) = drop_row(m, t) {

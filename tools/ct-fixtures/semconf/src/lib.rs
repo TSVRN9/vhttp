@@ -206,6 +206,37 @@ pub mod data {
 
 /// `&mut` call write-back.
 pub mod muts {
+    /// `Vec`'s read-only fns at element types no other fn here has: index (past the end too), `Deref`, and an empty `Vec`.
+    pub fn vec_reads(a: u8, i: usize) -> (u8, usize, usize) {
+        let mut v: Vec<u8> = Vec::new();
+        v.push(a);
+        v.push(a ^ 0xff);
+        let s: &[u8] = &v;
+        let e: Vec<Pair> = Vec::new();
+        (v[i], s.len(), e.len() + e.as_slice().len())
+    }
+
+    /// `mem::swap` of ints, both ways seen.
+    pub fn swap_ints(a: u32, b: u32) -> (u32, u32) {
+        let (mut x, mut y) = (a, b);
+        std::mem::swap(&mut x, &mut y);
+        (x, y)
+    }
+
+    /// `mem::swap` of an owner into a place that is empty or not, through references a caller holds.
+    pub fn swap_box(a: u32, b: u32) -> (u32, u32) {
+        let mut p = (7u32, if a % 2 == 0 { None } else { Some(Box::new(a)) });
+        let mut q = Some(Box::new(b));
+        swap_in(&mut p.1, &mut q);
+        let x = match p.1 { Some(v) => *v, None => 1 };
+        let y = match q { Some(v) => *v, None => p.0 };
+        (x, y)
+    }
+
+    fn swap_in(p: &mut Option<Box<u32>>, q: &mut Option<Box<u32>>) {
+        std::mem::swap(p, q);
+    }
+
     use super::data::Pair;
 
     fn bump(x: &mut u32, d: u32) {

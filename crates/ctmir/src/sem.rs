@@ -154,9 +154,10 @@ pub open spec fn vec_elem(m: MirCrate, t: Ty) -> Option<Ty> {
     }
 }
 
-/// `Vec<E>` with integer `E`: its drop glue is a std-model leaf (decision 4).
-pub open spec fn vec_int(m: MirCrate, t: Ty) -> bool {
-    vec_elem(m, t) matches Some(e) && int_ty(m, e) matches Some(it) && !(it is Bool)
+/// `Vec<E>` whose elements need no drop, `E` an integer or its own `drops` row an empty shim: the glue frees the buffer
+/// and does nothing else, a std-model leaf (decision 4).
+pub open spec fn vec_flat(m: MirCrate, t: Ty) -> bool {
+    vec_elem(m, t) matches Some(e) && ((int_ty(m, e) matches Some(it) && !(it is Bool)) || (drop_row(m, e) matches Some(d) && d.empty))
 }
 
 /// `Box<T, Global>` of a sized `T`: its contents' type `T`.
@@ -992,7 +993,9 @@ pub open spec fn is_u64_pair(m: MirCrate, r: Option<RigidTy>) -> bool {
 /// - `Vec::new` std_specs/vec.rs:100, `with_capacity` vec.rs:115, `vec::from_elem` (`vec![x; n]`) vec.rs:388 (`n`
 ///   elements, each `cloned` from `elem`: for `u8`, equal), `truncate` vec.rs:300, `push` vec.rs:141,
 ///   `extend_from_slice` vec.rs:163, `as_slice` vec.rs:236, `len` vec.rs:93, `Index::index`
-///   vec.rs:184 (and `vec_index`, vec.rs:53, `requires i < len`);
+///   vec.rs:184 (and `vec_index`, vec.rs:53, `requires i < len`). `new`, `as_slice`, `len`, `index` and `Deref::deref` (the
+///   slice, as `as_slice`) are rows at any element type, as vstd's specs are: they read or make a `Vec` and touch no element.
+///   The others are rows at `u8` (`push` also at `(u64, u64)`): what they cost depends on the element's size;
 /// - `<[T; N]>::as_slice` array.rs:123 (u8 arrays of the lengths the checked crates slice: 4, 5, 12, 16, 32, 64, 128);
 /// - `VecAdditionalExecFns::set` pervasive.rs:390 (`requires i < len`), keyed by its vstd path, and by the vest_lib path
 ///   rustc prints for the same fn in a crate that also depends on vest_lib 0.2.2, whose prelude is `pub use
@@ -1015,24 +1018,38 @@ pub open spec fn box_drop_key(key: Seq<u8>) -> bool {
     key.len() >= h.len() + t.len() && key.take(h.len() as int) == h && key.skip(key.len() - t.len()) == t
 }
 
+/// `h`, a type, `t`.
+pub open spec fn key_around(key: Seq<u8>, h: Seq<u8>, t: Seq<u8>) -> bool {
+    key.len() >= h.len() + t.len() && key.take(h.len() as int) == h && key.skip(key.len() - t.len()) == t
+}
+
+/// `<std::vec::Vec<..> as std::ops::Index<usize>>::index`, at any element type.
+#[verifier::opaque]
+pub open spec fn vec_index_key(key: Seq<u8>) -> bool { key_around(key, b"<std::vec::Vec<"@, b"> as std::ops::Index<usize>>::index"@) }
+
+/// `<std::vec::Vec<..> as std::ops::Deref>::deref`, at any element type.
+#[verifier::opaque]
+pub open spec fn vec_deref_key(key: Seq<u8>) -> bool { key_around(key, b"<std::vec::Vec<"@, b"> as std::ops::Deref>::deref"@) }
+
 pub open spec fn std_model(m: MirCrate, key: Seq<u8>, gargs: GenericArgs) -> Option<StdFn> {
     let e = garg0(m, gargs);
     let u8_or_pair = is_u8(e) || is_u64_pair(m, e);
-    if key == b"std::vec::Vec::new"@ && u8_or_pair { Some(StdFn::VecNew) }
+    if key == b"std::vec::Vec::new"@ && e is Some { Some(StdFn::VecNew) }
     else if key == b"std::vec::Vec::with_capacity"@ && is_u8(e) { Some(StdFn::VecWithCapacity) }
     else if key == b"std::vec::from_elem"@ && is_u8(e) { Some(StdFn::VecFromElem) }
     else if key == b"std::vec::Vec::truncate"@ && is_u8(e) { Some(StdFn::VecTruncate) }
     else if key == b"std::vec::Vec::push"@ && u8_or_pair { Some(StdFn::VecPush) }
     else if key == b"std::vec::Vec::extend_from_slice"@ && is_u8(e) { Some(StdFn::VecExtendFromSlice) }
-    else if key == b"std::vec::Vec::as_slice"@ && is_u8(e) { Some(StdFn::VecAsSlice) }
+    else if key == b"std::vec::Vec::as_slice"@ && e is Some { Some(StdFn::VecAsSlice) }
     else if key == b"std::array::<impl [u8; 16]>::as_slice"@ || key == b"std::array::<impl [u8; 32]>::as_slice"@
         || key == b"std::array::<impl [u8; 64]>::as_slice"@ || key == b"std::array::<impl [u8; 128]>::as_slice"@
         || key == b"std::array::<impl [u8; 4]>::as_slice"@ || key == b"std::array::<impl [u8; 5]>::as_slice"@
         || key == b"std::array::<impl [u8; 12]>::as_slice"@ { Some(StdFn::ArrayAsSlice) }
-    else if key == b"std::vec::Vec::len"@ && u8_or_pair { Some(StdFn::VecLen) }
+    else if key == b"std::vec::Vec::len"@ && e is Some { Some(StdFn::VecLen) }
     else if key == b"<std::vec::Vec<u8> as vstd::pervasive::VecAdditionalExecFns<u8>>::set"@
         || key == b"<std::vec::Vec<u8> as vest_lib::prelude::VecAdditionalExecFns<u8>>::set"@ { Some(StdFn::VecSet) }
-    else if key == b"<std::vec::Vec<(u64, u64)> as std::ops::Index<usize>>::index"@ { Some(StdFn::VecIndex) }
+    else if vec_index_key(key) { Some(StdFn::VecIndex) }
+    else if vec_deref_key(key) { Some(StdFn::VecAsSlice) }
     else if key == b"vstd::slice::slice_subrange"@ && is_u8(e) { Some(StdFn::SliceSubrange) }
     else if key == b"vstd::slice::slice_to_vec"@ && is_u8(e) { Some(StdFn::SliceToVec) }
     else if key == b"core::num::<impl u32>::wrapping_add"@ { Some(StdFn::Wrapping(COp::Add, CTy::U32)) }
@@ -1450,14 +1467,14 @@ pub open spec fn diverge_step(m: MirCrate, pol: CallPolicy, b: Body, func: Opera
 }
 
 /// `Drop` (decision 4): `drop_in_place::<T>` through the `drops` row for the place's type. An empty
-/// shim and the `Vec<int>` leaf are no-ops costing 1; otherwise the glue body runs on `&mut place`
+/// shim and the `Vec` leaf (`vec_flat`) are no-ops costing 1; otherwise the glue body runs on `&mut place`
 /// (slot 0, written back), costing 2 plus its steps. Events: the place's, then the glue's.
 pub open spec fn drop_step(m: MirCrate, pol: CallPolicy, b: Body, place: Place, tb: nat, fr: Frame, fuel: nat) -> Step
     decreases fuel, 1nat,
 {
     match (place_ty(m, b, place), eval_place(fr, place)) {
         (Some(t), Some((PRes::At(l), e))) => match drop_row(m, t) {
-            Some(d) => if d.empty || vec_int(m, t) { Step::Jump(tb, fr, e, 1) } else {
+            Some(d) => if d.empty || vec_flat(m, t) { Step::Jump(tb, fr, e, 1) } else {
                 match glue_of(m, d.glue) {
                     Some((j, gb)) => match body_call(m, pol, j, gb, seq![Val::Mut(l)], fr, fuel) {
                         Ok((_, f2, e2, s2)) => Step::Jump(tb, f2, e + e2, 2 + s2),
@@ -1920,7 +1937,7 @@ pub open spec fn diverge_ok(m: MirCrate, pol: CallPolicy, b: Body, func: Operand
 
 pub open spec fn drop_ok(m: MirCrate, b: Body, place: Place) -> bool {
     place_ok(m, b, place, true) && (place_ty(m, b, place) matches Some(t) && drop_row(m, t) matches Some(d)
-        && (d.empty || vec_int(m, t) || (glue_of(m, d.glue) matches Some((_, gb)) && gb.arg_count == 1 && sig_ok(m, gb)
+        && (d.empty || vec_flat(m, t) || (glue_of(m, d.glue) matches Some((_, gb)) && gb.arg_count == 1 && sig_ok(m, gb)
             && is_mut_ref(m, gb.locals@[1].ty))))
 }
 
@@ -1965,7 +1982,7 @@ pub open spec fn callees_in(m: MirCrate, pol: CallPolicy, b: Body, t: Terminator
         },
         TerminatorKind::Drop { place, .. } => match place_ty(m, b, place) {
             Some(t) => match drop_row(m, t) {
-                Some(d) => d.empty || vec_int(m, t) || (glue_of(m, d.glue) matches Some((j, _)) && s.contains(j)),
+                Some(d) => d.empty || vec_flat(m, t) || (glue_of(m, d.glue) matches Some((j, _)) && s.contains(j)),
                 None => true,
             },
             None => true,
