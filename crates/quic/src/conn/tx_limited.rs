@@ -55,7 +55,7 @@ impl Connection {
     /// `n` is `m` but for the active path's mark.
     pub open(super) spec fn marked(m: Connection, n: Connection) -> bool {
         &&& n == (Connection { rs: n.rs, ..m })
-        &&& crate::api_spec::ld_run::ld_sent(m.rs.ld(), n.rs.ld())
+        &&& crate::api_spec::ld_run::ld_dry(m.rs.ld(), n.rs.ld())
         &&& crate::api_spec::ld_run::sents(n.rs.ld().steps) == crate::api_spec::ld_run::sents(m.rs.ld().steps)
         &&& forall|k: PacketKind| #[trigger] n.rs.store(k) == m.rs.store(k)
         &&& forall|k: PacketKind| #[trigger] n.rs.pieces(k) == m.rs.pieces(k)
@@ -77,10 +77,10 @@ impl Connection {
             n.settled(),
             Connection::marked(m, n),
             Connection::poll_transmit_ensures(o, m, now, None),
-            Connection::ended(o, m),
+            Connection::tx_ended(o, m),
         ensures
             Connection::poll_transmit_ensures(o, n, now, None),
-            Connection::ended(o, n),
+            Connection::tx_ended(o, n),
     {
         Connection::lemma_ended_same(m, n);
         let (v, w) = (m.rs.view(), n.rs.view());

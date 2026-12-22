@@ -85,9 +85,6 @@ proof fn lemma_sent_spent(r: LdRun, i: int, k: PacketKind, p: SpecRecord)
     lemma_at(r, i);
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
-//# A QUIC endpoint MUST NOT reuse a packet number within the same packet
-//# number space in one connection.
 /// Over the whole connection, packets in flight of one space go out under strictly increasing numbers.
 pub proof fn theorem_sent_once(r: LdRun, i: int, j: int, k: PacketKind, p: SpecRecord, q: SpecRecord)
     requires
@@ -443,9 +440,6 @@ pub open spec fn ptos(r: LdRun, m: int) -> nat
     if m <= 0 { 0 } else { ptos(r, m - 1) + if r.steps[m - 1].act is Pto { 1nat } else { 0 } }
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
-//# When a PTO timer expires, a sender MUST send at least one ack-
-//# eliciting packet in the packet number space as a probe.
 /// The window's exception is only a PTO's: over the whole connection a space sends no more probes, with those it still
 /// owes, than PTOs expired.
 pub proof fn theorem_probes_rfc9002_6_2_4(r: LdRun, m: int, k: PacketKind)

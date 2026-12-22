@@ -34,8 +34,8 @@ pub open spec fn timer_same(v: SpecRecovery, w: SpecRecovery) -> bool {
 /// time holds back every space's PTO, RFC 9002 §6.2.1, so clearing it would arm a PTO that may be due), and the burst gate
 /// live (the table is full, so an eviction leaves another record in flight).
 pub open spec fn rs_freed(a: RecSpaces, b: RecSpaces) -> bool {
-    &&& crate::api_spec::ld_run::ld_sent(a.ld(), b.ld())
     &&& crate::api_spec::ld_run::sents(b.ld().steps) == crate::api_spec::ld_run::sents(a.ld().steps)
+    &&& b.clock() == a.clock()
     &&& timer_same(a.view(), b.view())
     &&& b.view().burst_sent == a.view().burst_sent
     &&& burst_kept(a.view(), b.view())
@@ -175,7 +175,7 @@ impl Connection {
     /// What a free round leaves of the connection: `rs`, the pump's report's targets (`rec_kept`) and nothing else.
     pub open(super) spec fn freed_frame(o: Connection, c: Connection) -> bool {
         &&& Connection::pns_kept(c, o)
-        &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld())
+        &&& crate::api_spec::ld_run::ld_sent(o.rs.ld(), c.rs.ld(), o.peer_mad_spec())
         &&& done_kept(o.hs_done, c.hs_done)
         &&& done_moved(o.rs_view(), o.hs_done, c.hs_done)
         &&& c.local_cids.key_spec() == o.local_cids.key_spec()
@@ -206,6 +206,7 @@ impl Connection {
         ensures
             final(self).wf(),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
+            crate::api_spec::ld_run::ld_dry(old(self).rs.ld(), final(self).rs.ld()),
             rs_freed(old(self).rs, final(self).rs),
             final(self).rs.view().records_total == old(self).rs.view().records_total,
             rec_has_backlog(final(self).rs.view()),
@@ -265,6 +266,10 @@ impl Connection {
         self.pump_rec_b(Tracked(bud));
         proof {
             lemma_freed_trans(c0.rs, c1.rs, self.rs);
+            let act = crate::api_spec::ld_run::LdAct::Pump { mad: c1.peer_mad_spec(), now: c1.rs.ld().last().clock };
+            crate::api_spec::ld_run::lemma_kind_then(c1.rs.ld(), act, self.rs.ld().steps.last().to);
+            assert(crate::api_spec::ld_run::ld_sent(c1.rs.ld(), self.rs.ld(), c1.peer_mad_spec()));
+            assert(crate::api_spec::ld_run::ld_sent(c0.rs.ld(), c1.rs.ld(), c1.peer_mad_spec()));
             Connection::lemma_quiet_trans(c0, c1, *self);
         }
     }
@@ -486,6 +491,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         crate::recovery::spaces::epochs_kept(old(rs).view(), final(rs).view()),
         timers::lt_ok(*final(rs)),
         rs_freed(*old(rs), *final(rs)),
+        crate::api_spec::ld_run::ld_dry(old(rs).ld(), final(rs).ld()),
         final(rs).view().records_total == old(rs).view().records_total,
         rec_has_backlog(final(rs).view()),
         forall|k: PacketKind| #[trigger] final(rs).pieces(k) == old(rs).pieces(k),

@@ -5,6 +5,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::ended::{ends_ok, lemma_ends};
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
@@ -386,11 +388,12 @@ proof fn lemma_taken(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: S
 }
 
 /// The server's history has a run (`server_ok`) in which every datagram received was taken up, or has a stated reason that it was
-/// not (`taken`), and every one sent has its cause (`sent_in`).
+/// not (`taken`), every one sent has its cause (`sent_in`), and every connection that ended in silence its ground (`ends_ok`).
 pub open spec fn datagrams_ok(h: Seq<Ev>, cfg: SpecConfig) -> bool {
     exists|run: Seq<SpecServer>, units: Seq<Unit>| #[trigger] server_ok_run(h, cfg, run, units) && {
         &&& forall|i: int| 0 <= i < h.len() ==> #[trigger] taken(h, run, units, i)
         &&& forall|i: int| 0 <= i < h.len() ==> #[trigger] sent_in(h, run, units, i)
+        &&& ends_ok(run, units)
     }
 }
 
@@ -403,6 +406,7 @@ pub proof fn lemma_datagrams(h: Seq<Ev>, cfg: SpecConfig)
     reveal_server_ok(h, cfg);
     let (run, units) = choose|run: Seq<SpecServer>, units: Seq<Unit>| #[trigger] server_ok_run(h, cfg, run, units);
     lemma_taken(h, cfg, run, units);
+    lemma_ends(h, cfg, run, units);
 }
 
 } // verus!

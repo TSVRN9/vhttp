@@ -22,6 +22,7 @@ impl Connection {
             old(self).streams is Some ==> (final(self).dead matches Some(d) && d.wf()),
             final(self).dead_measure() <= old(self).dead_measure() + old(self).streams_measure() + max_entries() + 1,
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
             // H34F-R15: the queue's bound carries once the streams are gone.
             old(self).wf_ev() ==> final(self).wf_ev(),
     {
@@ -100,7 +101,7 @@ impl Connection {
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_left_spec() ==> final(self).rec_w() < old(self).rec_w(),
             !final(self).rec_left_spec(),
-            final(self).rs.ld() == old(self).rs.ld() || crate::api_spec::ld_heard::did_one(old(self).rs.ld(), final(self).rs.ld(),
+            final(self).rs.ld() == old(self).rs.ld() || old(self).phase_spec() is Closed && crate::api_spec::ld_heard::did_one(old(self).rs.ld(), final(self).rs.ld(),
                 crate::api_spec::ld_run::LdAct::Discard { k: PacketKind::OneRtt }),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::pns_kept(*final(self), *old(self)),
@@ -240,6 +241,7 @@ impl Connection {
             // QS-4b: the streams are gone (to `dead`).
             final(self).streams is None,
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
             // QC6-LIFT (CONN-ACK): the clock does not move.
             final(self).now == old(self).now,
     {
@@ -257,6 +259,8 @@ impl Connection {
         ensures
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rec_same(old(self).view_spec(), final(self).view_spec()),
+            conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_close(old(self).view_spec(), final(self).view_spec()),
             Self::close_ensures(*old(self), *final(self), code, app, reason, now),
@@ -272,7 +276,7 @@ impl Connection {
                 Connection::lemma_conn_opened(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
         r_rk
     }
 
@@ -302,6 +306,7 @@ impl Connection {
             final(self).crypto_same(*old(self)),
             final(self).streams is None,
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
             final(self).poll_left() <= old(self).poll_left(),
     {
         proof { reveal(parts::wf_parts); }
@@ -365,6 +370,7 @@ impl Connection {
             },
             crate::amp::amp_ok(final(self).lc.budget_trace()),
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).rs == old(self).rs,
     {
         if now > self.now {
             self.now = now;
@@ -694,6 +700,9 @@ impl Connection {
         }
         proof {
             super::timers::lemma_discard_tie(r0, self.rs, k);
+            r0.lemma_wf();
+            assert(r0.view().space_gen.len() == 3);
+            assert(self.rs.view().space_gen =~= r0.view().space_gen.update(crate::api::recovery::sp(k), 1));
             assert(rs_dropped(r0, self.rs, k));
             super::sizes::lemma_sizes_ok_drop(old(self).out_log@, r0, self.rs, k);
             Connection::lemma_epoch_kept(*old(self), *self);

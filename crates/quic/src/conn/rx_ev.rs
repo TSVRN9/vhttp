@@ -19,6 +19,7 @@ impl Connection {
     #[verifier::opaque]
     pub(super) open(super) spec fn rx_work(a: Connection, b: Connection, evs: Seq<RxRecEv>, cx: RxCx) -> bool {
         &&& Connection::rx_grew(a, b)
+        &&& a.paths.has(cx.path) ==> b.paths.has(cx.path)
         &&& rx_sound(a.rec_st(), b.rec_st(), evs, cx)
         &&& rx_evs_in_order(cx.packets, evs)
         &&& rx_rec_complete(evs, cx.path, cx.packets, b.rx_rec_req(a, cx.path))
@@ -29,11 +30,11 @@ impl Connection {
         forall|k: PacketKind, pn: u64| a.recv(k).received_pns().contains(pn) ==> #[trigger] b.recv(k).received_pns().contains(pn)
     }
 
-    /// No packet recorded, no path added, the Initial space not discarded, from `a` to `b`.
+    /// No packet recorded, no path added or removed, the Initial space not discarded, from `a` to `b`.
     #[verifier::opaque]
     pub(super) open(super) spec fn rx_owes_base(a: Connection, b: Connection, path: PathId) -> bool {
         &&& forall|k: PacketKind| #[trigger] b.recv(k).received_pns() == a.recv(k).received_pns()
-        &&& b.paths.has(path) ==> a.paths.has(path)
+        &&& b.paths.has(path) == a.paths.has(path)
         &&& a.live(PacketKind::Initial) ==> b.live(PacketKind::Initial)
     }
 
@@ -89,7 +90,7 @@ impl Connection {
             b.recv_h == a.recv_h,
             b.recv_1 == a.recv_1,
             b.live_i == a.live_i,
-            b.paths.has(path) ==> a.paths.has(path),
+            b.paths.has(path) == a.paths.has(path),
             forall|q: PathId| #[trigger] b.paths.state_spec(q) == a.paths.state_spec(q),
         ensures
             Connection::rx_owes_base(a, b, path),
@@ -111,7 +112,7 @@ impl Connection {
             b.recv_h == a.recv_h,
             b.recv_1 == a.recv_1,
             b.live_i == a.live_i,
-            b.paths.has(path) ==> a.paths.has(path),
+            b.paths.has(path) == a.paths.has(path),
             forall|q: PathId| #[trigger] b.paths.state_spec(q) == a.paths.state_spec(q),
         ensures
             Connection::rx_still(a, b, path),
@@ -167,7 +168,7 @@ impl Connection {
     pub(super) proof fn lemma_work_one(a: Connection, b: Connection, e: RxRecEv, cx: RxCx)
         requires
             rx_rec_ev_ok(a.rec_st(), b.rec_st(), e, cx.path, cx.packets, cx.now, cx.tp),
-            !(e is Burst) && !(e is DiscardInitial),
+            !(e is Burst) && !(e is DiscardInitial) && !(e is AddPath),
             Connection::rx_owes_base(a, b, cx.path),
             Connection::rx_no_validated(a, b),
         ensures
@@ -232,7 +233,7 @@ impl Connection {
             b.recv_h == a.recv_h,
             b.recv_1 == a.recv_1,
             b.live_i == a.live_i,
-            b.paths.has(cx.path) ==> a.paths.has(cx.path),
+            b.paths.has(cx.path) == a.paths.has(cx.path),
             forall|q: PathId| #[trigger] b.paths.state_spec(q) == a.paths.state_spec(q),
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_work(b, c, e, cx),
             b.amp_grew(a),
@@ -461,6 +462,7 @@ impl Connection {
         &&& forall|x: int| 0 <= x < evs.len() ==> #[trigger] evs[x] == RxRecEv::Burst(i as nat) || evs[x] == RxRecEv::DiscardInitial(i as nat)
         &&& evs.contains(RxRecEv::Burst(i as nat))
         &&& !req.new_path
+        &&& a.paths.has(cx.path) ==> b.paths.has(cx.path)
         &&& req.discarded ==> evs.contains(RxRecEv::DiscardInitial(i as nat))
         &&& forall|q: PathId| !#[trigger] (req.validated)(q)
         &&& forall|x: (PacketKind, u64)| #[trigger] (req.recorded)(x) <==> x == (cx.packets[i].kind, cx.packets[i].pn)

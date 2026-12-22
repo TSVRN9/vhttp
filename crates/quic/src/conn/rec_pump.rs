@@ -468,6 +468,7 @@ impl Connection {
                 ..*old(self)
             }),
             done_kept(old(self).hs_done, final(self).hs_done),
+            final(self).peer_cids.entries() == old(self).peer_cids.entries(),
             final(self).hs_done == done_report(old(self).hs_done, pump_report(old(self).rs.view())),
             final(self).local_cids.key_spec() == old(self).local_cids.key_spec(),
             final(self).local_cids.ever_spec() == old(self).local_cids.ever_spec(),

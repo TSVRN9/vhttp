@@ -277,6 +277,8 @@ pub open spec fn conn_accept_cids(first: SpecPlain, rand: Seq<u8>, c: SpecConn) 
     // Its reset tokens' static key is the caller's, and the transport parameter's token is made with it.
     &&& c.cids.local_cids.key_spec() == rand.subrange(8, 24)
     &&& c.hs.local_tp@.stateless_reset_token == Some(rfc_reset_token(rand.subrange(8, 24), rand.subrange(0, 8)))
+    // The witness is a connection that ended, so this too is apart from the step.
+    &&& c.v_phase_spec() is Open
 }
 
 /// No N9 state: nothing issued, polled or waiting (the satisfiability witnesses').
@@ -302,7 +304,8 @@ pub proof fn lemma_cids_inv_empty(v: SpecConn)
 }
 
 /// N9's fields as an op that issues nothing and polls nothing leaves them, and the handshake deadline, which no op
-/// moves, and the recorded close (carried here so the glue's relations bring them to the server's slots).
+/// moves, the recorded close and the ground of a silent one (carried here so the glue's relations bring them to the
+/// server's slots). Not `on_timeout`'s nor `poll_transmit`'s, whose grounds are others (`v_timed_out`, `conn_tx_ended`).
 pub open spec fn cids_kept(o: SpecConn, n: SpecConn) -> bool {
     &&& n.cids.cid_updates == o.cids.cid_updates
     &&& n.cids.issued_g == o.cids.issued_g
@@ -315,12 +318,40 @@ pub open spec fn cids_kept(o: SpecConn, n: SpecConn) -> bool {
     &&& n.cids.local_cids.key_spec() == o.cids.local_cids.key_spec()
     &&& n.cids.local_cids.ever_spec() == o.cids.local_cids.ever_spec()
     &&& super::conn_close_kept(o, n)
+    &&& super::conn_rx_ended(o, n)
 }
 
 /// N9's step for a run of connection calls with no poll among them: N9's fields kept, or the CIDs issued grown by
 /// `ks`'s only (`conn_issued_by`), and the recorded close kept. Transitive (`lemma_cids_by_trans`); the clause the glue's relations carry.
 pub open spec fn conn_cids_by(o: SpecConn, n: SpecConn, ks: Seq<Seq<u8>>) -> bool {
-    cids_kept(o, n) || conn_issued_by(o, n, ks) && super::conn_close_kept(o, n)
+    cids_kept(o, n) || conn_issued_by(o, n, ks) && super::conn_close_kept(o, n) && super::conn_rx_ended(o, n)
+}
+
+/// `conn_cids_by` less the ground of a silent close: what a call that `on_timeout` or `poll_transmit` may end keeps too.
+pub open spec fn conn_cids_ran(o: SpecConn, n: SpecConn, ks: Seq<Seq<u8>>) -> bool {
+    &&& super::conn_close_kept(o, n)
+    &&& conn_issued_by(o, n, ks) || {
+        &&& n.cids.cid_updates == o.cids.cid_updates
+        &&& n.cids.issued_g == o.cids.issued_g
+        &&& n.cids.add_mark == o.cids.add_mark
+        &&& n.cids.od_add == o.cids.od_add
+        &&& n.cids.routed_g == o.cids.routed_g
+        &&& n.cids.dirty_g == o.cids.dirty_g
+        &&& n.hs.hs_dl == o.hs.hs_dl
+    }
+}
+
+/// `conn_cids_ran` composes.
+pub proof fn lemma_cids_ran_trans(a: SpecConn, b: SpecConn, c: SpecConn, ks: Seq<Seq<u8>>)
+    requires
+        conn_cids_ran(a, b, ks),
+        conn_cids_ran(b, c, ks),
+    ensures
+        conn_cids_ran(a, c, ks),
+{
+    if conn_issued_by(a, b, ks) && conn_issued_by(b, c, ks) {
+        lemma_issued_trans(a.cids.issued_g, b.cids.issued_g, c.cids.issued_g, ks);
+    }
 }
 
 /// The consumer's form (the shell's `issues_from`): from a log without `Add`s, every `Add` left is one of `ks`, no two
@@ -360,7 +391,7 @@ pub proof fn lemma_cids_by_mono(a: SpecConn, b: SpecConn, ks: Seq<Seq<u8>>, ks2:
 /// What `conn_cids_by` gives the consumer, over the logs.
 pub proof fn lemma_cids_by_log(a: SpecConn, b: SpecConn, ks: Seq<Seq<u8>>)
     requires
-        conn_cids_by(a, b, ks),
+        conn_cids_ran(a, b, ks),
     ensures
         log_issues(a.cids.cid_updates, b.cids.cid_updates, ks),
 {

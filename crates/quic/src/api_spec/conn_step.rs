@@ -116,6 +116,7 @@ pub open spec fn conn_step_accept(
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_accept_paths(r, path)
     &&& conn_accept_tp(r, first.dcid, local_tp)
+    &&& conn_accept_ld(r, path)
 }
 
 /// `backlog_step` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -180,6 +181,7 @@ pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_step(old, new)
     &&& conn_ld_pumped(old, new)
+    &&& conn_rx_ended(old, new)
 }
 
 /// `close` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -225,6 +227,8 @@ pub open spec fn conn_step_close(
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rx_ended(old, new)
+    &&& conn_rec_same(old, new)
 }
 
 /// `crypto_read` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -284,6 +288,8 @@ pub open spec fn conn_step_crypto_read(
     &&& frame_crypto_read(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rx_ended(old, new)
+    &&& conn_rec_same(old, new)
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
     &&& conn_close_kept(old, new)
 }
@@ -337,6 +343,8 @@ pub open spec fn conn_step_crypto_write(old: SpecConn, new: SpecConn, level: Pac
     &&& frame_crypto_write(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rx_ended(old, new)
+    &&& conn_rec_same(old, new)
     // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
     &&& conn_close_kept(old, new)
 }
@@ -395,6 +403,8 @@ pub open spec fn conn_step_discard_closed(old: SpecConn, new: SpecConn) -> bool 
     &&& frame_discard_closed(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rx_ended(old, new)
+    &&& conn_ld_closed(old, new)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, Seq::empty())
 }
@@ -440,6 +450,8 @@ pub open spec fn conn_step_free_teardown(old: SpecConn, new: SpecConn) -> bool {
     &&& frame_free_teardown(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rx_ended(old, new)
+    &&& conn_rec_same(old, new)
 }
 
 /// `on_datagram` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -487,6 +499,7 @@ pub open spec fn conn_step_on_datagram(
     &&& (packets.len() == 0 && old.v_phase_spec() is Open ==> (error matches Some((_, h)) && old.v_gate_spec(path, datagram_len, h) && old.v_has_path(path) ==> new.v_phase_spec() is Closing))
     &&& packets.len() == 0 && old.v_phase_spec() is Open ==> (!(error matches Some((_, h))
         && old.v_gate_spec(path, datagram_len, h)) ==> new.v_phase_spec() is Open)
+    &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
     // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
     &&& rx_rec_steps(old.rs, new.rs, old.ld, new.ld, path, packets, new.v_now_spec(),
         old.v_peer_ack_tp_spec(), new.v_rx_rec_req(old, path))
@@ -500,6 +513,7 @@ pub open spec fn conn_step_on_datagram(
     &&& h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= plains_load(packets)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rx_ended(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_within(old, new, path)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
@@ -561,6 +575,8 @@ pub open spec fn conn_step_on_handshake_complete(
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rx_ended(old, new)
+    &&& conn_ld_completed(old, new)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
 }
@@ -613,6 +629,8 @@ pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: Tran
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rx_ended(old, new)
+    &&& conn_rec_same(old, new)
 }
 
 /// `on_reset_candidate` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -654,6 +672,8 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rx_ended(old, new)
+    &&& conn_rec_same(old, new)
 }
 
 /// `on_timeout` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -687,7 +707,7 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& new.v_out_log() == old.v_out_log()
     &&& new.v_timed_out(old, now)
     &&& new.v_timers_later(now)
-    &&& now <= new.v_now_spec()
+    &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
     &&& new.v_crypto_kept(old)
     &&& v_drained_kept(new, old)
     &&& new.v_burst_timed(old, now)
@@ -737,6 +757,8 @@ pub open spec fn conn_step_on_tls_alert(old: SpecConn, new: SpecConn, alert: u8,
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rx_ended(old, new)
+    &&& conn_rec_same(old, new)
 }
 
 /// `poll_cid_updates` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -787,6 +809,8 @@ pub open spec fn conn_step_poll_cid_updates(
     &&& frame_poll_cid_updates(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rx_ended(old, new)
+    &&& conn_rec_same(old, new)
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& new.cids.routed_g == route_fold(old.cids.routed_g, old.cids.cid_updates)
     &&& new.cids.dirty_g == old.cids.dirty_g + (if log_fresh(old.cids.routed_g, old.cids.cid_updates) { 0nat } else { 1nat })
@@ -829,6 +853,8 @@ pub open spec fn conn_step_poll_stream_events(
     &&& conn_poll_step(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rx_ended(old, new)
+    &&& conn_rec_same(old, new)
 }
 
 /// `poll_transmit` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -894,8 +920,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
             && new.v_phase_spec() is Closed
     // A send moves no timer to `now` or before.
     &&& now < u64::MAX && old.v_timers_later(now) ==> new.v_timers_later(now)
-    // An open connection's clock is at least `now` (its closing period and a key update start from it).
-    &&& new.v_phase_spec() is Open ==> now <= new.v_now_spec()
+    // The connection's clock: `now`, never back (its closing period and a key update start from it).
+    &&& new.v_now_spec() == crate::api_spec::ld_run::clamped(now, old.v_now_spec())
     // §13.2.1: nothing more to send, so no ACK that could go is due.
     &&& r is None ==> new.v_acks_later(now)
     // QC6CUT5-R1 (RFC 9002 §6.2.4): nothing more to send, so no owed probe fits.
@@ -920,6 +946,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& frame_poll_transmit(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
+    &&& conn_tx_ended(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_ld_sent(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
@@ -961,6 +988,8 @@ pub open spec fn conn_step_stream_release(old: SpecConn, new: SpecConn, id: u64)
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rx_ended(old, new)
+    &&& conn_rec_same(old, new)
 }
 
 /// `stream_reset` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -994,6 +1023,8 @@ pub open spec fn conn_step_stream_reset(old: SpecConn, new: SpecConn, id: u64, c
     &&& conn_reset_queued(old, new, id, code)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rx_ended(old, new)
+    &&& conn_rec_same(old, new)
 }
 
 /// `stream_stop_sending` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -1028,6 +1059,8 @@ pub open spec fn conn_step_stream_stop_sending(old: SpecConn, new: SpecConn, id:
     &&& conn_stop_kept(old, new, id)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rx_ended(old, new)
+    &&& conn_rec_same(old, new)
 }
 
 /// `stream_write` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -1071,6 +1104,8 @@ pub open spec fn conn_step_stream_write(
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    &&& conn_rx_ended(old, new)
+    &&& conn_rec_same(old, new)
 }
 
 } // verus!

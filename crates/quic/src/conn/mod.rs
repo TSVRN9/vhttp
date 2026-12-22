@@ -2095,6 +2095,7 @@ impl Connection {
         &&& (packets@.len() == 0 && old.phase_spec() is Open ==> (error matches Some((_, h)) && old.gate_spec(path, datagram_len, &h) && old.has_path(path) ==> new.phase_spec() is Closing))
         &&& packets@.len() == 0 && old.phase_spec() is Open ==> (!(error matches Some((_, h))
             && old.gate_spec(path, datagram_len, &h)) ==> new.phase_spec() is Open)
+        &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
         &&& rx_rec_steps(old.rs_view(), new.rs_view(), old.ld_run(), new.ld_run(), path, crate::protect::plains_view(packets@), new.now_spec(),
             old.peer_ack_tp_spec(), new.rx_rec_req(old, path))
@@ -2139,8 +2140,8 @@ impl Connection {
                 && new.phase_spec() is Closed
         // A send moves no timer to `now` or before.
         &&& now < u64::MAX && old.timers_later(now) ==> new.timers_later(now)
-        // An open connection's clock is at least `now` (its closing period and a key update start from it).
-        &&& new.phase_spec() is Open ==> now <= new.now_spec()
+        // The connection's clock: `now`, never back (its closing period and a key update start from it).
+        &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         // §13.2.1: nothing more to send, so no ACK that could go is due.
         &&& r is None ==> new.acks_later(now)
         // QC6CUT5-R1 (RFC 9002 §6.2.4): nothing more to send, so no owed probe fits.
@@ -2170,7 +2171,7 @@ impl Connection {
         &&& new.out_log() == old.out_log()
         &&& new.timed_out(old, now)
         &&& new.timers_later(now)
-        &&& now <= new.now_spec()
+        &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         &&& new.crypto_kept(old)
         &&& drained_kept(new, old)
         &&& new.burst_timed(old, now)
@@ -2742,6 +2743,7 @@ impl Connection {
         &&& (packets@.len() == 0 && old.phase_spec() is Open ==> (error matches Some((_, h)) && old.gate_spec(path, datagram_len, &h) && old.has_path(path) ==> new.phase_spec() is Closing))
         &&& packets@.len() == 0 && old.phase_spec() is Open ==> (!(error matches Some((_, h))
             && old.gate_spec(path, datagram_len, &h)) ==> new.phase_spec() is Open)
+        &&& new.now_spec() == crate::api_spec::ld_run::clamped(now, old.now_spec())
         // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
         &&& rx_rec_steps(old.rs_view(), new.rs_view(), old.ld_run(), new.ld_run(), path, crate::protect::plains_view(packets@), new.now_spec(),
             old.peer_ack_tp_spec(), new.rx_rec_req(old, path))

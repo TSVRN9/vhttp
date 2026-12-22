@@ -20,7 +20,7 @@ use crate::handshake::local_tp_ok;
 use crate::tp::{peer_tp_wf, server_tp_wf, TransportParams};
 use crate::amp::AmpEv;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::ld_run::{sat_d2, sat_d3, sat_ld0, sat_ld1, sat_ld2, sat_ld3, sents};
+use crate::api_spec::ld_run::{sat_gone, sat_ldg, sat_ldi, sat_d2, sat_d3, sat_ld0, sat_ld1, sat_ld2, sat_ld3, sents};
 use crate::api_spec::ld_sent;
 use crate::api::recovery::{rec_has_backlog, rec_init, rec_measure, sat_v1};
 use crate::conn::{conn_ld_pumped, conn_limits_kept, conn_peer_step, conn_peer_step_by, conn_release_step, conn_rec_step, streams_fresh, v_rec_backlog, v_rec_measure, write_fin, conn_peer_inv};
@@ -65,7 +65,7 @@ pub open spec fn sat_tp_retry(z: SpecConn) -> bool {
 }
 
 /// What `sat_ConnApi`'s constructors give of its view `z` (Closing, as `enter_closing` leaves a new `Lifecycle`) and
-/// of `zc` (`z`, Closed by `close_silently`).
+/// of `zc` (`z`, Closed by `close_silently`, its keys gone).
 pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: TransportParams) -> bool {
     &&& z.now == 0
     &&& z.hs.hs_dl == hs_deadline(0)
@@ -86,7 +86,11 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& sat_ctx(z.crypto.ctx_i)
     &&& sat_ctx(z.crypto.ctx_h)
     &&& z.spaces.recv_1.range_count() == 0
-    &&& !z.live.live_i && !z.live.live_h && !z.live.complete
+    &&& z.spaces.recv_h.received_pns() == Set::<u64>::empty()
+    &&& z.spaces.sent_i == (SpecPns { next_pn: 0, largest_acked: None })
+    &&& z.spaces.sent_h == (SpecPns { next_pn: 0, largest_acked: None })
+    &&& z.spaces.sent_1 == (SpecPns { next_pn: 0, largest_acked: None })
+    &&& z.live == SpecLive { live_i: true, live_h: true, complete: false }
     &&& z.streams.streams is None
     &&& z.streams.dead is None
     &&& z.streams.events.len() == 0
@@ -97,9 +101,16 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.cids.peer_cids.entries()[0].2 is None
     &&& z.out_log.len() == 0
     &&& z.polled.len() == 0
-    // CONN-IF: no budgeted-chain recovery (`conn_rec_step`, `conn_has_backlog`'s recovery term).
-    &&& z.rs is None
-    &&& zc == SpecConn { lc: SpecLifecycle { lc: zc.lc.lc, ..z.lc }, ..z }
+    // Loss recovery as `accept` starts it.
+    &&& z.rs == Some(rec_init(0))
+    &&& z.ld == sat_ld0()
+    &&& zc == SpecConn {
+        lc: SpecLifecycle { lc: zc.lc.lc, ..z.lc },
+        live: SpecLive { live_i: false, live_h: false, complete: false },
+        rs: Some(sat_gone(1, 1)),
+        ld: sat_ldg(),
+        ..z
+    }
     &&& zc.lc.lc.phase_spec() is Closed
     &&& server_tp_wf(tp@)
     &&& local_tp_ok(tp@)
@@ -194,6 +205,9 @@ proof fn lemma_sat_inv(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
     crate::api_spec::p6::lemma_resp_ratio_empty(zc);
     crate::api_spec::cid_hist::lemma_cid_reuse_empty(zc);
     reveal(crate::conn::conn_ld_ok);
+    reveal(crate::api::recovery::burst_ok);
+    crate::api_spec::ld_run::lemma_sat_ld();
+    crate::api_spec::ld_run::lemma_sat_ldg();
     lemma_sat_crypto(z);
     lemma_sat_crypto(zc);
     super::trans::lemma_v_pto_pos(z);
@@ -418,7 +432,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.spaces.recv_h.eliciting_since_ack() == 0
     &&& z.spaces.recv_1.eliciting_since_ack() == 0
     &&& z.spaces.recv_h.received_pns() == Set::<u64>::empty()
-    &&& z.live == SpecLive { live_i: true, live_h: false, complete: false }
+    &&& z.live == SpecLive { live_i: true, live_h: true, complete: false }
     &&& z.streams == SpecStreams { streams: None, dead: None, events: Seq::empty() }
     &&& z.cids.cid_updates.len() == 0
     &&& crate::conn::n9_empty(z)
@@ -718,7 +732,7 @@ proof fn lemma_sat_ping()
         crate::datagram::out_packet_len(sat_ping().packets[0]) == 1200,
         crate::datagram::out_packet_wf(sat_ping().packets[0], None),
         ld_sent::elic(sat_ping().packets[0]),
-        ld_sent::sent_more(sents(sat_ld0().steps), sents(sat_ld1().steps), sat_ping().packets, 0),
+        ld_sent::sent_more(sents(sat_ld0().steps), sents(sat_ld1().steps), sat_ping().packets, 0, 0),
 {
     let s = sat_ping().packets;
     let p = s[0];
@@ -736,8 +750,8 @@ proof fn lemma_sat_ping()
     assert(b =~= a.push(r));
     assert(s.take(0) =~= Seq::<crate::datagram::SpecOutPacket>::empty());
     assert(s.take(1) =~= s);
-    ld_sent::lemma_more_none(a, 0);
-    ld_sent::lemma_more_step(a, a, b, s, 0, 0);
+    ld_sent::lemma_more_none(a, 0, 0);
+    ld_sent::lemma_more_step(a, a, b, s, 0, 0, 0);
 }
 
 /// `conn_inv` of a view whose CRYPTO state is fresh and whose streams, if any, keep the limits of `tp`.
@@ -1214,6 +1228,8 @@ proof fn lemma_sat_open_hs(w: SatOpen, p: SatOpenParts)
     lemma_sat_refl(zq, s0);
     lemma_sat_refl(w.zy, s0);
     assert(sat_h2()[1] != sat_h3()[1]);
+    assert(crate::conn::ld_drops(sat_ld1(), sat_ldi(), PacketKind::Initial, true));
+    assert(crate::conn::ld_drops(sat_ldi(), sat_ld2(), PacketKind::Handshake, true));
 }
 
 /// The send of `sat_ping` before completion.
@@ -1254,12 +1270,14 @@ proof fn lemma_sat_send_step(o: SpecConn, n: SpecConn)
         n.v_out_log() == o.v_out_log().push(sat_ping()),
         n.polled.len() == 0,
         n.now == 0,
+        o.now == 0,
         n.paths == o.paths,
         o.paths.paths.has(0),
         !o.paths.paths.path(0).mtu_failed,
         o.lc.lc.phase_spec() is Open,
-        o.live == (SpecLive { live_i: true, live_h: false, complete: false }),
+        o.live == (SpecLive { live_i: true, live_h: true, complete: false }),
         o.spaces.sent_i.next_pn == 0,
+        o.spaces.sent_h.next_pn == 0,
     ensures
         conn_step_poll_transmit(o, n, 0, Some(sat_ping())),
 {

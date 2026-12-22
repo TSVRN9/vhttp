@@ -6,7 +6,7 @@ use super::tx_record::elic;
 #[cfg(verus_keep_ghost)]
 use crate::api::recovery::sp;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::ld_run::{numbered, sents, LdAct};
+use crate::api_spec::ld_run::{clamped, numbered, sents, LdAct};
 
 verus! {
 
@@ -29,7 +29,7 @@ impl Connection {
             final(self).tx_fixed(*old(self)),
             final(self).pend == old(self).pend,
             rs_pend_of(final(self).rs) == rs_pend_of(old(self).rs),
-            crate::api_spec::ld_run::ld_sent(old(self).rs.ld(), final(self).rs.ld()),
+            crate::api_spec::ld_run::ld_dry(old(self).rs.ld(), final(self).rs.ld()),
             forall|j: PacketKind| #[trigger] numbered(final(self).rs.ld().steps, j) == (numbered(old(self).rs.ld().steps, j) || sp(j) == sp(k)),
             // QC6-CUT5: `rs` took the same number; its records are all below it.
             final(self).rs_view() == old(self).rs_view(),
@@ -992,10 +992,12 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         old(bud).n() >= c_tx_com(),
     ensures
         final(rs).wf(),
-        crate::api_spec::ld_run::ld_sent(old(rs).ld(), final(rs).ld()),
+        crate::api_spec::ld_run::ld_dry(old(rs).ld(), final(rs).ld()),
         forall|j: PacketKind| sp(j) != sp(k) ==> #[trigger] numbered(final(rs).ld().steps, j) == numbered(old(rs).ld().steps, j),
         crate::recovery::spaces::epochs_kept(old(rs).view(), final(rs).view()),
-        t == if now > old(rs).clock() { now } else { old(rs).clock() },
+        t == clamped(now, old(rs).clock()),
+        final(rs).clock() == t,
+        final(rs).store(k).ents().last().1.time == t,
         crate::api::recovery::rec_step_sent(old(rs).view(), final(rs).view(), k, p@.pn, t, q, out_packet_len(p@) as u64, true,
             !pd && old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0),
         final(rs).store(k).ents().len() > 0,
@@ -1079,7 +1081,7 @@ impl Connection {
     proof fn lemma_commit_kept(c0: Connection, c1: Connection)
         requires
             c1 == (Connection { rs: c1.rs, pend: c1.pend, idle: c1.idle, ..c0 }),
-            crate::api_spec::ld_run::ld_sent(c0.rs.ld(), c1.rs.ld()),
+            crate::api_spec::ld_run::ld_dry(c0.rs.ld(), c1.rs.ld()),
             forall|j: PacketKind| #[trigger] c1.rs.store(j).next_pn_spec() == c0.rs.store(j).next_pn_spec(),
             forall|j: PacketKind| #[trigger] c1.rs.store(j).largest_acked_spec() == c0.rs.store(j).largest_acked_spec(),
             rec_left(c1.rs.view()) <= rec_left(c0.rs.view()),
@@ -1118,6 +1120,8 @@ impl Connection {
             rec_pushed(old(self).rs, final(self).rs, p@.kind, p@),
             final(self).rs.store(p@.kind).ents().last().1.path == path_slot(q),
             final(self).rs.store(p@.kind).ents().last().1.path_datagram == pd,
+            final(self).rs.store(p@.kind).ents().last().1.time == clamped(now, old(self).rs.clock()),
+            final(self).rs.clock() == clamped(now, old(self).rs.clock()),
             final(self).pend@ == pend_with(old(self).pend@, p@.kind, Multiset::empty()),
             final(self).sends_kept(*old(self)),
             final(self).peer_cids == old(self).peer_cids,

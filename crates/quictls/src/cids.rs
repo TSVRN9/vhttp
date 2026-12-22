@@ -37,9 +37,9 @@ use quic::api_spec::p4d::SpecKeyPhase;
 use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::conn::{
-    adds_of, cids_kept, conn_cids_by, conn_close_kept, conn_issued_by, lemma_adds_at, lemma_adds_exists, lemma_adds_in,
-    lemma_cids_by_log, lemma_cids_by_mono, lemma_cids_by_reset, lemma_cids_by_trans, lemma_poll_reset, lemma_reset_routed,
-    rand_cids, reset_inv, reset_kept, v_cids_inv,
+    adds_of, cids_kept, conn_cids_by, conn_cids_ran, conn_close_kept, conn_issued_by, conn_rx_ended, lemma_adds_at, lemma_adds_exists,
+    lemma_adds_in, lemma_cids_by_log, lemma_cids_by_mono, lemma_cids_by_reset, lemma_cids_by_trans, lemma_cids_ran_trans,
+    lemma_poll_reset, lemma_reset_routed, rand_cids, reset_inv, reset_kept, v_cids_inv,
 };
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::conn::{lemma_fold_tokens, log_fresh, route_fold, route_valid};
@@ -211,7 +211,7 @@ pub proof fn lemma_pipe_cids(
 /// `issues_from` of the logs, from `conn_cids_by`.
 pub proof fn lemma_issues_of(a: SpecQuicServer, b: SpecQuicServer, ks: Seq<Seq<u8>>, ks2: Seq<Seq<u8>>)
     requires
-        conn_cids_by(a.h3s.conn, b.h3s.conn, ks),
+        conn_cids_ran(a.h3s.conn, b.h3s.conn, ks),
         ks == ks2,
     ensures
         issues_from(qlog(a), qlog(b), ks2),
@@ -232,6 +232,7 @@ pub proof fn lemma_issues_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId,
     ensures
         issues_from(qlog(old), qlog(new), rand_ranges(r)),
         routed_kept(old, new),
+        conn_rx_ended(old.h3s.conn, new.h3s.conn),
 {
     reveal(receive_step);
     let ks = qs_rand_cids(r);
@@ -275,7 +276,7 @@ pub proof fn lemma_issues_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, 
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(old.h3s.conn, m.conn, now, rand)
         && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
     lemma_pump_cids(m, new.h3s, Seq::empty(), ev);
-    lemma_cids_by_trans(old.h3s.conn, m.conn, new.h3s.conn, rand_cids(rand));
+    lemma_cids_ran_trans(old.h3s.conn, m.conn, new.h3s.conn, rand_cids(rand));
     assert(rand_cids(rand) =~= part_ranges(rand));
     lemma_issues_of(old, new, rand_cids(rand), part_ranges(rand));
 }
@@ -287,12 +288,24 @@ pub proof fn lemma_issues_reset(old: SpecQuicServer, d: Seq<u8>, now: u64, new: 
     ensures
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
+        conn_rx_ended(old.h3s.conn, new.h3s.conn),
 {
     reveal(qs_reset_step);
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_reset_candidate(old.h3s.conn, m.conn, d, now)
         && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
     lemma_pump_cids(m, new.h3s, Seq::empty(), ev);
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
+}
+
+/// The reset's pump ends nothing silently that its own step did not (`qs_ensures_on_reset_candidate`).
+pub proof fn lemma_reset_ended(c: SpecConn, m: SpecH3Server, n: SpecH3Server, ev: Seq<AppEvent>)
+    requires
+        conn_rx_ended(c, m.conn),
+        h3s_step_pump(m, n, Seq::empty(), ev),
+    ensures
+        conn_rx_ended(c, n.conn),
+{
+    lemma_pump_cids(m, n, Seq::empty(), ev);
 }
 
 /// `transmit`: `poll_transmit` keeps the log.
@@ -315,7 +328,7 @@ pub proof fn lemma_issues_transmit(old: SpecQuicServer, now: u64, new: SpecQuicS
     assert(i.h3s == old.h3s);
     assert(cids_kept(old.h3s.conn, m.h3s.conn));
     assert(conn_cids_by(m.h3s.conn, new.h3s.conn, Seq::empty()));
-    lemma_cids_by_trans(old.h3s.conn, m.h3s.conn, new.h3s.conn, Seq::empty());
+    lemma_cids_ran_trans(old.h3s.conn, m.h3s.conn, new.h3s.conn, Seq::empty());
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
 
@@ -326,6 +339,7 @@ pub proof fn lemma_issues_retire(old: SpecQuicServer, new: SpecQuicServer)
     ensures
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
+        conn_rx_ended(old.h3s.conn, new.h3s.conn),
 {
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
@@ -338,6 +352,7 @@ pub proof fn lemma_issues_respond(old: SpecQuicServer, id: u64, resp: SpecRespon
     ensures
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
+        conn_rx_ended(old.h3s.conn, new.h3s.conn),
 {
     reveal(respond_step);
     reveal(h3s_step_send_response);
@@ -352,6 +367,7 @@ pub proof fn lemma_issues_body(old: SpecQuicServer, id: u64, data: Seq<u8>, fin:
     ensures
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
+        conn_rx_ended(old.h3s.conn, new.h3s.conn),
 {
     reveal(send_body_step);
     reveal(h3s_step_send_body);
@@ -365,6 +381,7 @@ pub proof fn lemma_issues_goaway(old: SpecQuicServer, new: SpecQuicServer, ev: S
     ensures
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
+        conn_rx_ended(old.h3s.conn, new.h3s.conn),
 {
     reveal(h3s_step_shutdown);
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
@@ -377,6 +394,7 @@ pub proof fn lemma_issues_end(old: SpecQuicServer, new: SpecQuicServer, now: u64
     ensures
         issues_from(qlog(old), qlog(new), Seq::empty()),
         routed_kept(old, new),
+        conn_rx_ended(old.h3s.conn, new.h3s.conn),
 {
     lemma_issues_of(old, new, Seq::empty(), Seq::empty());
 }
@@ -399,6 +417,8 @@ proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
         c0.cids.local_cids.key_spec() == rand.subrange(8, 24),
         conn_issued_by(c0, c, rand_cids(rand)),
         conn_close_kept(c0, c),
+        quic::conn::conn_rx_ended(c0, c),
+        c0.v_phase_spec() is Open,
 {
     hide(quic::protect::rfc_open_datagram);
     reveal(accept_datagram_step);
@@ -447,6 +467,7 @@ pub proof fn lemma_accept_state(d: Seq<u8>, path: PathId, now: u64, r: SpecRand,
         new.h3s.conn.hs.hs_dl == hs_deadline(now),
         qs_reset_key(new) == r.conn.subrange(8, 24),
         reset_inv(new.h3s.conn),
+        new.h3s.conn.v_phase_spec() is Closed ==> quic::conn::conn_stranded(new.h3s.conn),
 {
     let (k, c) = lemma_accept_glue(d, path, now, r, tp, new, ev);
     let c0 = lemma_accept_pipe(d, path, now, r.conn, tp, k, c);
