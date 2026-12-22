@@ -1,159 +1,190 @@
-//! MC-9 (docs/areas, mastercheck): the random bytes in the history mean nothing.
+//! What the statement promises of time and randomness in every history it accepts (docs/areas, mastercheck). Fixed by
+//! e8812ebe; before it, MC-2 (an invented first table), MC-3 (a datagram at any time), MC-6 (a clock that runs back) and
+//! MC-9 (pools that mean nothing) were each a lemma here or in `silent.rs`.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::theorem::*;
+use super::runs::{lemma_grows, lemma_run_prefix};
 #[cfg(verus_keep_ghost)]
-use quic::route::ConnId;
+use super::silent::clock_after;
+#[cfg(verus_keep_ghost)]
+use crate::theorem::*;
 
 verus! {
 
-/// `s` with event `i` of its history, if it has come, replaced by `e`.
-spec fn redrawn(s: SpecServer, i: int, e: Ev) -> SpecServer {
-    SpecServer {
-        hist: if i < s.hist.len() {
-            s.hist.update(i, e)
-        } else {
-            s.hist
-        },
-        ..s
+/// Event `i` of `h` is at the server's one clock, and a datagram comes just after a random pool.
+pub open spec fn on_time(h: Seq<Ev>, i: int) -> bool {
+    match h[i] {
+        Ev::Recv { now, .. } => now == clock_after(h.take(i)) && h[i - 1] is Rand,
+        Ev::Sent { now, .. } => now == clock_after(h.take(i)),
+        Ev::Clock { read, now, .. } => now == if read > clock_after(h.take(i)) { read } else { clock_after(h.take(i)) },
+        _ => true,
     }
 }
 
-/// `u` with the event it observed, when that is event `i`, replaced by `e`.
-spec fn redrawn_unit(s: SpecServer, u: Unit, i: int, e: Ev) -> Unit {
-    if u is Observe && s.hist.len() == i {
-        Unit::Observe { e }
-    } else {
-        u
-    }
+/// A view whose history is on time, and whose clock is its history's.
+pub open spec fn clocked(s: SpecServer) -> bool {
+    &&& s.hist.len() >= 1
+    &&& s.last_now == clock_after(s.hist)
+    &&& forall|i: int| 1 <= i < s.hist.len() ==> #[trigger] on_time(s.hist, i)
 }
 
-/// One unit's step stands whatever the pool drawn was.
-proof fn lemma_redrawn_step(s: SpecServer, u: Unit, t: SpecServer, i: int, p: Seq<u8>)
+/// Appending events of one time to a clocked view's history.
+proof fn lemma_append(h: Seq<Ev>, g: Seq<Ev>, now: u64)
     requires
-        unit_ok(s, u, t),
-        t.hist.take(s.hist.len() as int) == s.hist,
-        t.hist.len() >= s.hist.len(),
-        i >= 0,
-        i < t.hist.len() ==> t.hist[i] is Rand,
+        h.len() >= 1,
+        g.len() >= h.len(),
+        g.take(h.len() as int) == h,
+        now == clock_after(h),
+        forall|i: int| 1 <= i < h.len() ==> #[trigger] on_time(h, i),
+        forall|i: int| h.len() <= i < g.len() ==> (#[trigger] g[i] matches Ev::Recv { now: t, .. } && t == now && g[i - 1] is Rand)
+            || (g[i] matches Ev::Sent { now: t, .. } && t == now),
     ensures
-        ({
-            let e = Ev::Rand { bytes: p };
-            let (s2, t2) = (redrawn(s, i, e), redrawn(t, i, e));
-            &&& unit_ok(s2, redrawn_unit(s, u, i, e), t2)
-            &&& t2.hist.take(s2.hist.len() as int) == s2.hist
-        }),
+        clock_after(g) == now,
+        forall|i: int| 1 <= i < g.len() ==> #[trigger] on_time(g, i),
+    decreases g.len(),
 {
-    let e = Ev::Rand { bytes: p };
-    let (s2, t2) = (redrawn(s, i, e), redrawn(t, i, e));
-    let n = s.hist.len() as int;
-    assert(t2.hist.take(n) =~= s2.hist) by {
-        assert forall|j: int| 0 <= j < n implies t2.hist[j] == s2.hist[j] by {
-            assert(t.hist.take(n)[j] == t.hist[j]);
+    if g.len() == h.len() {
+        assert(g =~= h);
+    } else {
+        let f = g.drop_last();
+        let n = f.len() as int;
+        assert(f.take(h.len() as int) =~= h) by {
+            assert forall|i: int| 0 <= i < h.len() implies f[i] == h[i] by {
+                assert(g.take(h.len() as int)[i] == g[i]);
+            }
+        }
+        assert forall|i: int| h.len() <= i < f.len() implies (#[trigger] f[i] matches Ev::Recv { now: t, .. } && t == now && f[i - 1]
+            is Rand) || (f[i] matches Ev::Sent { now: t, .. } && t == now) by {
+            assert(f[i] == g[i] && f[i - 1] == g[i - 1]);
+        }
+        lemma_append(h, f, now);
+        assert(g[n] is Recv || g[n] is Sent);
+        assert forall|i: int| 1 <= i < g.len() implies #[trigger] on_time(g, i) by {
+            if i < n {
+                assert(on_time(f, i));
+                assert(f.take(i) =~= g.take(i));
+            } else {
+                assert(g.take(i) =~= f);
+            }
         }
     }
-    assert(admitted_ok(s2, t2)) by {
-        assert(handshakes(s2) =~= handshakes(s));
+}
+
+proof fn lemma_clocked_step(s: SpecServer, u: Unit, t: SpecServer)
+    requires
+        clocked(s),
+        unit_ok(s, u, t),
+        unit_tied(s, u),
+        t.hist.take(s.hist.len() as int) == s.hist,
+        t.hist.len() >= s.hist.len(),
+    ensures
+        clocked(t),
+{
+    let n = s.hist.len() as int;
+    assert forall|i: int| 0 <= i < n implies t.hist[i] == #[trigger] s.hist[i] by {
+        assert(t.hist.take(n)[i] == t.hist[i]);
     }
     match u {
         Unit::Datagram { d, from, now, rnd } => {
-            let r = s.hist.push(Ev::Recv { now, from, bytes: d });
-            let r2 = s2.hist.push(Ev::Recv { now, from, bytes: d });
+            assert(s.hist.last() is Rand);
             assert(t.hist.take(n + 1)[n] == t.hist[n]);
-            assert(t.hist[n] == r[n]);
-            assert(i != n);
-            if t.hist == r {
-                assert(t2.hist =~= r2);
-            }
-            assert(handshakes(s2) =~= handshakes(s));
-            assert(t2.hist.take(n + 1) =~= r2) by {
-                assert forall|j: int| 0 <= j < n + 1 implies t2.hist[j] == r2[j] by {
-                    assert(t.hist.take(n + 1)[j] == t.hist[j]);
-                }
-            }
-            assert(dispatch_ok(s2, d, from, now, rnd, t2));
+            assert(t.hist[n] == Ev::Recv { now, from, bytes: d });
+            lemma_append(s.hist, t.hist, now);
         },
         Unit::Dropped { d, from, now, pool } => {
-            assert(t2.hist =~= s2.hist.push(Ev::Recv { now, from, bytes: d }));
-        },
-        Unit::Observe { e: e0 } => {
-            assert(t2.hist =~= s2.hist.push(if n == i { e } else { e0 }));
+            lemma_append(s.hist, t.hist, now);
         },
         Unit::Transmit { slot, now } => {
             let (chain, paths) = choose|chain: Seq<quictls::api_spec::qs_view::SpecQuicServer>, paths: Seq<quic::datagram::PathId>|
                 #[trigger] sends_chain(s, slot, now, t, chain, paths);
-            assert forall|k: int| 0 <= k < t.hist.len() - n implies #[trigger] sent_at(t2.hist, n, s2.slots[slot], now, paths, chain, k) by {
-                assert(sent_at(t.hist, n, s.slots[slot], now, paths, chain, k));
+            assert forall|i: int| n <= i < t.hist.len() implies (#[trigger] t.hist[i] matches Ev::Sent { now: x, .. } && x == now) by {
+                assert(sent_at(t.hist, n, s.slots[slot], now, paths, chain, i - n));
             }
-            assert(sends_chain(s2, slot, now, t2, chain, paths));
+            lemma_append(s.hist, t.hist, now);
         },
-        _ => {},
+        Unit::Observe { e } => {
+            assert(t.hist.drop_last() =~= s.hist);
+            assert forall|i: int| 1 <= i < t.hist.len() implies #[trigger] on_time(t.hist, i) by {
+                if i < n {
+                    assert(on_time(s.hist, i));
+                    assert(s.hist.take(i) =~= t.hist.take(i));
+                } else {
+                    assert(t.hist.take(i) =~= s.hist);
+                }
+            }
+        },
+        _ => {
+            assert(t.hist == s.hist);
+        },
     }
 }
 
-/// MC-9: replace any random pool of an accepted history by any other, and it is accepted still, with every byte the
-/// server sent as it was. So nothing says the server's connection IDs, reset tokens, TLS random and ephemeral key come
-/// from the randomness it drew, or differ from one connection to the next (RFC 9000 §5.1, §10.3; RFC 8446 §C.1).
-pub proof fn lemma_random_is_unused(h: Seq<Ev>, cfg: SpecConfig, i: int, p: Seq<u8>)
+proof fn lemma_clocked_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
     requires
-        server_ok(h, cfg),
-        1 <= i < h.len(),
-        h[i] is Rand,
+        run_ok(h, cfg, run, units),
+        0 <= k < run.len(),
     ensures
-        server_ok(h.update(i, Ev::Rand { bytes: p }), cfg),
+        clocked(run[k]),
+    decreases k,
 {
-    reveal_server_ok(h, cfg);
-    let e = Ev::Rand { bytes: p };
-    let (run, units) = choose|run: Seq<SpecServer>, units: Seq<Unit>| #[trigger] server_ok_run(h, cfg, run, units);
-    let run2 = Seq::new(run.len(), |k: int| redrawn(run[k], i, e));
-    let units2 = Seq::new(units.len(), |k: int| redrawn_unit(run[k], units[k], i, e));
-    let h2 = h.update(i, e);
-    assert forall|k: int| 0 <= k < units2.len() implies unit_ok(run2[k], #[trigger] units2[k], run2[k + 1])
-        && run2[k + 1].hist.take(run2[k].hist.len() as int) == run2[k].hist by {
-        super::runs::lemma_run_prefix(h, cfg, run, units, k);
-        super::runs::lemma_run_prefix(h, cfg, run, units, k + 1);
-        assert(unit_ok(run[k], units[k], run[k + 1]));
-        super::runs::lemma_grows(run[k], units[k], run[k + 1]);
-        lemma_redrawn_step(run[k], units[k], run[k + 1], i, p);
-    }
-    assert(run_ok(h2, cfg, run2, units2)) by {
-        assert(run2.last() == redrawn(run.last(), i, e));
-        assert(run2[0] == run[0]);
-        assert forall|k: int| 0 <= k < units2.len() implies (#[trigger] run2[k + 1]).hist.take(run2[k].hist.len() as int)
-            == run2[k].hist by {
-            assert(unit_ok(run2[k], units2[k], run2[k + 1]));
+    if k == 0 {
+        assert(run[0].hist.drop_last() =~= Seq::<Ev>::empty());
+        assert(clock_after(run[0].hist) == 0) by {
+            reveal_with_fuel(clock_after, 2);
         }
+    } else {
+        lemma_clocked_run(h, cfg, run, units, k - 1);
+        assert(unit_ok(run[k - 1], units[k - 1], run[k]));
+        lemma_grows(run[k - 1], units[k - 1], run[k]);
+        lemma_clocked_step(run[k - 1], units[k - 1], run[k]);
     }
-    lemma_server_ok_t1_t6(h2, cfg, run2, units2);
-    assert forall|c: ConnId| #[trigger] conn_ok(run2, c) by {
-        assert(conn_ok(run, c));
-        reveal(conn_ok);
-        assert forall|k: int| 0 <= k < run2.len() - 1 && #[trigger] run2[k].slots.contains_key(c)
-            && run2[k + 1].slots.contains_key(c) implies conn_moved(run2[k].slots[c].q, run2[k + 1].slots[c].q) by {
-            assert(run[k].slots.contains_key(c) && run[k + 1].slots.contains_key(c));
-        }
+}
+
+/// Every history the statement accepts is on one clock that never runs back, and no datagram is taken without a pool
+/// drawn for it (MC-3, MC-6, MC-9): one that is not `on_time` anywhere is rejected.
+pub proof fn lemma_off_time_rejects(h: Seq<Ev>, cfg: SpecConfig, i: int)
+    requires
+        1 <= i < h.len(),
+        !on_time(h, i),
+    ensures
+        !server_ok(h, cfg),
+{
+    if server_ok(h, cfg) {
+        reveal_server_ok(h, cfg);
+        let (run, units) = choose|run: Seq<SpecServer>, units: Seq<Unit>| #[trigger] server_ok_run(h, cfg, run, units);
+        lemma_clocked_run(h, cfg, run, units, run.len() - 1);
+        lemma_run_prefix(h, cfg, run, units, run.len() - 1);
+        assert(run.last().hist == h);
     }
-    assert(requests_ok(run2)) by {
-        reveal(requests_ok);
-        assert forall|k: int| 0 <= k < run2.len() implies #[trigger] slots_held(run2[k]) by {
-            assert(slots_held(run[k]));
-        }
+}
+
+/// MC-3's and MC-6's history: the clock reads 1000, then a datagram comes at 5.
+pub proof fn lemma_free_time_rejects(cfg: SpecConfig, pool: Seq<u8>, from: Addr)
+    ensures
+        !server_ok(
+            seq![
+                Ev::Start { cfg },
+                Ev::Clock { read: 1000, now: 1000, slept: None },
+                Ev::Rand { bytes: pool },
+                Ev::Recv { now: 5, from, bytes: Seq::empty() },
+            ],
+            cfg,
+        ),
+{
+    let h = seq![
+        Ev::Start { cfg },
+        Ev::Clock { read: 1000, now: 1000, slept: None },
+        Ev::Rand { bytes: pool },
+        Ev::Recv { now: 5, from, bytes: Seq::empty() },
+    ];
+    assert(h.take(3).drop_last() =~= h.take(2));
+    assert(h.take(2).last() == h[1] && h.take(3).last() == h[2]);
+    assert(clock_after(h.take(3)) == 1000) by {
+        reveal_with_fuel(clock_after, 3);
     }
-    assert(handshakes_ok(run2, units2)) by {
-        reveal(handshakes_ok);
-        assert forall|k: int| 0 <= k < run2.len() implies #[trigger] hs_slots(run2[k]) by {
-            assert(hs_slots(run[k]));
-        }
-        assert forall|k: int| #![trigger units2[k]] 0 <= k < units2.len() implies (units2[k] matches Unit::Timer {
-            now,
-            rnd,
-        } ==> hs_ended(run2[k], now, rnd, run2[k + 1])) by {
-            assert(units[k] == units[k]);
-        }
-    }
-    assert(server_ok_run(h2, cfg, run2, units2));
-    reveal_server_ok(h2, cfg);
+    assert(!on_time(h, 3));
+    lemma_off_time_rejects(h, cfg, 3);
 }
 
 } // verus!

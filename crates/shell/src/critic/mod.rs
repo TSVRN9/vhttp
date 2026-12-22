@@ -78,7 +78,6 @@ pub proof fn lemma_open_findings(
     rnd: SpecRand,
     t: SpecServer,
     c: ConnId,
-    a: Map<PathId, Addr>,
     x: (u64, SpecRequest, PathId, SpecQuicServer, Seq<AppEvent>, SpecKeyPair, (Seq<u8>, Seq<u8>)),
     mids: (SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer),
     y: (SpecConn, SpecConn, usize, Seq<SpecPlain>, Option<(u64, SpecPlain)>, Seq<u8>, Lifecycle, SpecOutDatagram, (int, int)),
@@ -88,32 +87,25 @@ pub proof fn lemma_open_findings(
     account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, w.6, w.7);
     lemma_open_slot_findings(v, c, x.0, x.1, d, from, now, rnd, x.2, x.3, x.4, mids, x.5, x.6, z);
     lemma_open_conn_findings(y.0, y.1, x.2, y.2, y.3, y.4, now, y.5, y.6, y.7, y.8);
-    if silent::mute(h, cfg) {
-        silent::lemma_silent_mute(h, cfg);
-        if silent::no_vn(h, route_empty()) {
-            silent::lemma_silent_deaf(h, cfg);
-            if d.len() <= MAX_RECV && !(route_spec(route_empty(), d) is VersionNegotiation) {
-                silent::lemma_silent_turn(h, cfg, now, silent::zeros(), d, from);
-            }
+    if silent::mute(h, cfg) && silent::no_vn(h, route_empty()) {
+        silent::lemma_silent_deaf(h, cfg);
+        if d.len() <= MAX_RECV && g.len() > 0 && silent::drew(g, 0) && !(route_spec(route_empty(), d) is VersionNegotiation) {
+            silent::lemma_silent_turn(h, cfg, now, g[0]->Rand_bytes, d, from);
         }
     }
     if explained(v, run, units) && v.slots.dom().len() <= MAX_CONNS && forall|i: int|
         0 <= i < g.len() ==> #[trigger] silent::unheard(v, g, i) {
         let _ = silent::lemma_stop_dead(v, run, units, g);
     }
-    silent::lemma_time_is_free(cfg, from);
-    runs::lemma_good_vn(cfg, now, d, from, true);
-    master_runs::lemma_master_good_vn(cfg, now, d, from, true);
-    if server_ok(h, cfg) && h.len() > 1 && h.last() is Rand {
-        random::lemma_random_is_unused(h, cfg, h.len() - 1, d);
+    if d.len() == crate::io::RAND_POOL {
+        runs::lemma_good_vn(cfg, now, d, from, true);
     }
-    frames::lemma_clock_runs_back(cfg, from);
+    master_runs::lemma_master_good_vn(cfg, now, d, from, true);
     if route_spec(v.route, d) is NewInitial && v.slots == Map::<ConnId, SpecSlot>::empty() {
         frames::lemma_every_initial_refused(v, d, from, now, rnd);
     }
     if frames::timed(v, c, now, rnd, t) {
-        frames::lemma_timer_readdresses(v, c, now, rnd, t, a);
-        frames::lemma_timer_unwinds(v, c, now, rnd, t, 0, Seq::empty(), 0, 0, 0);
+        frames::lemma_timer_unwinds(v, c, now, rnd, t, 0, 0, 0);
     }
     cost::lemma_turn_bound_is_a_constant();
     if d.len() <= MAX_RECV && g.len() <= MAX_POLLS * MAX_DATAGRAM {

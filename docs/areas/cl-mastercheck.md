@@ -13,12 +13,12 @@ Verus lemma in `crates/shell/src/critic/`: a history the statement accepts and s
 
 | id | What the statement allows | Lemma | RFC | State |
 |----|---------------------------|-------|-----|-------|
-| MC-1 | A server that never answers. `Unit::Dropped` and `Unit::Deferred` take any `pool`, not the turn's `Rand`: all zeros is always starved, so any datagram for a connection or a new one may be dropped, from any state on. No unit is ever obliged to run (no timer, pump or transmit). | `silent::lemma_silent_deaf`, `lemma_stop_dead`, `lemma_silent_turn` | 9000 §13.2.1, 9114 §4.1 | open |
-| MC-2 | `run_ok` leaves the first view's `route`, `timers`, `backlog`, `last_now` free: with invented reset tokens not even Version Negotiation is owed. `booted` omits the table too. | `silent::lemma_silent_mute` | 9000 §6.1 | open |
-| MC-3 | A `Recv`'s `now` is unrelated to the clock. Timer and pump units' `now` is as free and leaves no trace in the history, so a deadline may be "reached" at any moment. | `silent::lemma_time_is_free` | 9000 §10.1 | open |
+| MC-1 | A server that never answers. A drop now needs a pool the turn drew (e8812ebe), but a refusal needs no reason (MC-4), so every client Initial may be refused, and no unit is ever obliged to run (no timer, pump or transmit): after any history the server may stop for good. | `silent::lemma_silent_deaf`, `lemma_stop_dead`, `lemma_silent_turn` | 9000 §13.2.1, 9114 §4.1 | open |
+| MC-2 | The first view was free: with invented reset tokens not even Version Negotiation was owed. | `runs::lemma_vn_unanswered_rejects` | 9000 §6.1 | fixed, e8812ebe |
+| MC-3 | A datagram's and a unit's time was unrelated to the clock. | `random::lemma_off_time_rejects`, `lemma_free_time_rejects` | 9000 §10.1 | fixed, e8812ebe |
 | MC-4 | Every client Initial may be refused, without load and without reason: `accepted_ok(.., None, ..)` holds of every datagram, so `allowed_refuse_err` beside it says nothing. | `frames::lemma_every_initial_refused` | 9000 §5.2.2 | open |
-| MC-5 | A timer or pump unit may give its connection any peer addresses (`addrs` is not framed): the next transmit goes to a host that never sent anything. | `frames::lemma_timer_readdresses` | 9000 §8, §9 | open |
-| MC-6 | Any unit but `Observe` may set `last_now` back, empty `backlog`, and set `mem`, `size` and the slot's timer: `units_frame` omits them. A clock can run 1000, then 5. | `frames::lemma_clock_runs_back`, `lemma_timer_unwinds` | - | open |
+| MC-5 | A timer or pump unit could give its connection any peer addresses. | `frames::lemma_readdress_rejects` | 9000 §8, §9 | fixed, e8812ebe |
+| MC-6 | A clock could run back and the backlog vanish: fixed, e8812ebe. Left: a unit may set its own slot's timer and memory, and `size`, to anything. | `random::lemma_off_time_rejects`; `frames::lemma_timer_unwinds` | - | partly open |
 | MC-7 | The cost bound is a constant of about 1.4e17 ticks (over 4 years at 1 ns); its `d` and `log n` terms are under 1/500 of it, so a turn quadratic in its bytes fits. And `n` is the number of slots (`view_ok`: `size == slots.len()`), not what the connections hold. | `cost::*` | - | open |
 | MC-12 | A slot's pump may forget every request of an open connection (`qs_retire_step` never asks that the connection is closed): a request arrives whole and is never answered. | `conns::lemma_requests_forgotten` | 9114 §4.1 | open |
 | MC-13 | The same step may replace a held request by any other: the server answers what no client asked. | `conns::lemma_request_forged` | 9114 §4.1 | open |
@@ -29,7 +29,7 @@ Verus lemma in `crates/shell/src/critic/`: a history the statement accepts and s
 | MC-18 | `poll_transmit` with nothing to send may close the connection and tell nobody (`lc` is in no frame). | quic `conn_vocab::critic::lemma_poll_closes_silently` | 9000 §10 | open |
 | MC-19 | A datagram may set the next 1-RTT packet number to one already used, so a nonce is reused (`spaces` is in no frame). | `..::lemma_datagram_rewinds_numbers` | 9000 §12.3, 9001 §5.3 | open |
 | MC-20 | A datagram with one authentic packet may close an open connection, with any code. | `..::lemma_datagram_closes` | 9000 §10.2 | open |
-| MC-9 | The randomness drawn means nothing: put any other pool in an accepted history and it is accepted still, every sent byte the same. | `random::lemma_random_is_unused` | 9000 §5.1, §10.3, 8446 C.1 | open |
+| MC-9 | The randomness drawn meant nothing. Now a datagram is taken only just after a pool is drawn, and its unit runs on that pool (`unit_tied`). | `random::lemma_off_time_rejects` | 9000 §5.1, §10.3, 8446 C.1 | fixed, e8812ebe |
 | MC-10 | Any response answers the next request, whatever it asked: neither the handler nor the request is named. | `http::lemma_any_response_answers` | 9110 §9.3.1 | open |
 | MC-27 | A body call that is not `Busy` may close h3 and forget every held request, other streams' too. | `http::lemma_body_forgets_requests` | 9114 §4.1 | open |
 | MC-28 | h3's pump may empty the queue of responses not yet written, or put other bytes in it. | `http::lemma_pump_swaps_queue` | 9114 §4.1 | open |
@@ -88,6 +88,7 @@ after a migration, new credit.
 | The server sends before it received anything | rejected | `lemma_unprompted_send_rejects` |
 | That answer with any other byte, or to any other address | rejected | `lemma_wrong_vn_rejects` |
 | A second answer to that datagram | rejected | `lemma_vn_twice_rejects` |
+| That datagram left without its answer | rejected | `lemma_vn_unanswered_rejects` |
 | Two starts in one history | rejected | `lemma_second_start_rejects` |
 
 The rejections are instances of `lemma_sent_before_a_client`: until a datagram that can open a connection comes, nothing

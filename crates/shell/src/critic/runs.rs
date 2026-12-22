@@ -26,8 +26,6 @@ use quic::cid::LOCAL_CID_LEN;
 use quic::route::{ConnId, SpecRoute};
 #[cfg(verus_keep_ghost)]
 use quic::stateless::{rfc_version_negotiation, spec_vn_bytes};
-#[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_view::SpecRand;
 
 verus! {
 
@@ -84,6 +82,8 @@ pub open spec fn vn_run(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, o
 
 /// The statement accepts it, from the table `boot` builds, and the turn's events are the ones `turn` promises.
 pub proof fn lemma_good_vn(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, ok: bool)
+    requires
+        pool.len() == crate::io::RAND_POOL,
     ensures
         server_ok(vn_run(cfg, read, pool, from, ok), cfg),
         turn_events_ok(vn_run(cfg, read, pool, from, ok).take(1), vn_run(cfg, read, pool, from, ok), 0),
@@ -102,7 +102,14 @@ pub proof fn lemma_good_vn(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr
     let (run, units) = lemma_mute_run(g, cfg, t);
     let v = idle(g, cfg, t);
     let new = SpecServer { hist: h, ..v };
-    let rnd = SpecRand { conn: Seq::empty(), refeed: Seq::empty(), complete: Seq::empty(), tls: Seq::empty() };
+    let rnd = crate::io::rand_of(pool);
+    assert(g.last() == h[2]);
+    super::silent::lemma_as_drawn(g);
+    assert(g.drop_last() =~= h.take(2));
+    assert(h.take(2).last() == h[1]);
+    assert(super::silent::clock_after(g) == read) by {
+        reveal_with_fuel(super::silent::clock_after, 3);
+    }
     lemma_probe();
     assert(v.slots.dom() =~= Set::<ConnId>::empty());
     assert(h.take(4) =~= g.push(Ev::Recv { now: read, from, bytes: probe() }));
@@ -138,8 +145,14 @@ pub open spec fn vn_answer(h: Seq<Ev>, i: int) -> bool {
 spec fn clean(h: Seq<Ev>, s: SpecServer) -> bool {
     let n = s.hist.len() as int;
     &&& 1 <= n <= h.len() && s.hist == h.take(n)
-    &&& no_client(h, n) ==> s.slots == Map::<ConnId, SpecSlot>::empty()
+    &&& no_client(h, n) ==> s.slots == Map::<ConnId, SpecSlot>::empty() && s.route == route_empty()
     &&& forall|i: int| 1 <= i < n && no_client(h, i) ==> !(#[trigger] h[i] is Start) && (h[i] is Sent ==> vn_answer(h, i))
+    &&& forall|i: int| 1 <= i < n && no_client(h, i) && asks_vn(#[trigger] h[i]) ==> i + 1 < n && vn_answer(h, i + 1)
+}
+
+/// A datagram that asks a server with no connection for Version Negotiation.
+pub open spec fn asks_vn(e: Ev) -> bool {
+    e matches Ev::Recv { bytes, .. } && route_spec(route_empty(), bytes) is VersionNegotiation
 }
 
 /// One unit keeps `clean`.
@@ -271,6 +284,40 @@ pub proof fn lemma_vn_twice_rejects(cfg: SpecConfig, read: u64, pool: Seq<u8>, f
     if server_ok(h, cfg) {
         lemma_sent_before_a_client(h, cfg, 5);
     }
+}
+
+/// Bad: `vn_run` without its answer, whatever else comes (MC-2, fixed by e8812ebe: before it, invented reset tokens in the
+/// first table excused the server; RFC 9000 §6.1).
+pub proof fn lemma_vn_unanswered_rejects(cfg: SpecConfig, read: u64, pool: Seq<u8>, from: Addr, e: Ev)
+    requires
+        !(e is Sent),
+    ensures
+        !server_ok(vn_run(cfg, read, pool, from, true).take(4), cfg),
+        !server_ok(vn_run(cfg, read, pool, from, true).take(4).push(e), cfg),
+{
+    let h = vn_run(cfg, read, pool, from, true).take(4);
+    lemma_probe();
+    if server_ok(h, cfg) {
+        lemma_vn_owed(h, cfg, 3);
+    }
+    if server_ok(h.push(e), cfg) {
+        lemma_vn_owed(h.push(e), cfg, 3);
+    }
+}
+
+/// Before a client comes, a datagram that asks for Version Negotiation gets it at once.
+proof fn lemma_vn_owed(h: Seq<Ev>, cfg: SpecConfig, i: int)
+    requires
+        server_ok(h, cfg),
+        1 <= i < h.len(),
+        no_client(h, i),
+        asks_vn(h[i]),
+    ensures
+        i + 1 < h.len() && vn_answer(h, i + 1),
+{
+    reveal_server_ok(h, cfg);
+    let (run, units) = choose|run: Seq<SpecServer>, units: Seq<Unit>| #[trigger] server_ok_run(h, cfg, run, units);
+    lemma_clean_run(h, cfg, run, units, units.len() as int);
 }
 
 /// Bad: a server that starts twice in one history.
