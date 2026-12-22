@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/rx_frames.rs b/crates/quic/src/conn/rx_frames.rs
-index 3a60323aa..9d9f39edb 100644
+index f87fe26c5..009801326 100644
 --- a/crates/quic/src/conn/rx_frames.rs
 +++ b/crates/quic/src/conn/rx_frames.rs
-@@ -696,7 +696,7 @@ impl Connection {
+@@ -765,7 +765,7 @@ impl Connection {
              proof {
                  assert(none@.take(0) =~= Seq::<u8>::empty());
              }

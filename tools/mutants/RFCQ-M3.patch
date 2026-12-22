@@ -1,13 +1,13 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index 9c7b05373..3acbb32d6 100644
+index 2584a8678..26a473964 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -1950,7 +1950,7 @@ impl Connection {
-             }
-             if let Err(c) = r {
-                 let ghost b3 = *self;
--                self.close_internal(c);
-+                self.close_internal(crate::codes::INTERNAL_ERROR);
-                 proof {
-                     Connection::lemma_counted_closed(*old(self), b3, *self, e_add + e1, path, g, cx, i);
-                     Connection::lemma_one_taken(*old(self), b2, b3, *self, path, datagram_len, first@, p0, r, None);
+@@ -2210,7 +2210,7 @@ impl Connection {
+         let r = self.on_packet_b(path, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
+         let ghost m = *self;
+         if let Err(c) = r {
+-            self.close_internal(c);
++            self.close_internal(crate::codes::INTERNAL_ERROR);
+             proof {
+                 Connection::lemma_admitted_ran(o, s, m, *self, path, datagram_len, first, p0, now, rand@, cx, i, e_add, r, None);
+                 Connection::lemma_admitted_judged(o, s, m, *self, path, datagram_len, first, p0, cx, i, e_add, r, None);
