@@ -1,8 +1,8 @@
 //! The alerts RFC 8446 lets this server send, each rule transcribed with the scope its text gives it (C20 RFC SCOPE,
 //! docs/rca/2026-11-23-rfc-quote-out-of-scope.md): the role, version, curve, cipher suite or transport a rule applies
-//! to is in its `rfc_*` model's name and definition. `allowed_tls_err` (api.rs) goes through `rfc_server_abort`, so a
-//! handshake check stricter than these rules fails `theorem_tls_err_in_scope`, even where `spec_on_crypto` and the
-//! code agree on it.
+//! to is in its `rfc_*` model's name and definition. Every alert `allowed_tls_err` (api.rs) allows is one `rfc_server_abort`
+//! allows (`theorem_tls_err_in_scope`, and `TlsApi::on_crypto`'s ensures), so a handshake check stricter than these
+//! rules fails the proof, even where `spec_on_crypto` and the code agree on it.
 //!
 //! The models do not read `rfc_client_hello`'s or `rfc_negotiate`'s errors, `rfc_ch_ext_check`, `spec_expected`,
 //! `spec_ch2_same` or `MAX_HS_BODY`: a check tightened there does not tighten the rule it is held to. They share the
@@ -566,7 +566,7 @@ proof fn lemma_bytes_abort_decreases(
 
 /// The alerts RFC 8446 (over QUIC: RFC 9001, RFC 9000 §7.5) allows this server for CRYPTO bytes `data` at `level`: a
 /// failed handshake repeats its own; else bytes at a level that awaits none, or what the buffered messages allow.
-/// Opaque: the callers of `allowed_tls_err` need no more than `theorem_tls_err_in_scope`.
+/// Opaque: `on_crypto`'s callers need no more than `theorem_tls_err_in_scope`.
 #[verifier::opaque]
 pub open spec fn rfc_server_abort(
     cfg: Seq<SpecCertChain>,
@@ -819,6 +819,16 @@ pub proof fn theorem_tls_err_in_scope(
     rand: Seq<u8>,
 )
     ensures
+        forall|e: u64| #[trigger]
+            crate::api::allowed_tls_err(cfg, tp, s, level, data, rand, e) ==> rfc_server_abort(
+                cfg,
+                tp,
+                s,
+                level,
+                data,
+                rand,
+                e,
+            ),
         spec_on_crypto(cfg, tp, s, level, data, rand).1 matches Err(e) ==> rfc_server_abort(
             cfg,
             tp,

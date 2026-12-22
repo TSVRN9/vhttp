@@ -145,9 +145,7 @@ pub open spec fn x_tls_on_crypto(d: nat) -> nat {
 //# makes it impossible to continue.
 /// The alerts `on_crypto` may fail with (rule 5, P7): the one RFC 8446 prescribes for this input, as
 /// `spec_on_crypto` transcribes the handshake (each alert cited at its site there; a failed handshake repeats its
-/// alert). Our own key failing to sign is internal_error there (`spec_flight`, exact for every key kind). And
-/// `rfc_server_abort` must allow it: the rule it applies, transcribed with its scope (role, version, curve, transport)
-/// in its model's name, covers this input (C20), so a `spec_on_crypto` stricter than the RFC fails the proof.
+/// alert). Our own key failing to sign is internal_error there (`spec_flight`, exact for every key kind).
 pub open spec fn allowed_tls_err(
     cfg: Seq<SpecCertChain>,
     tp: Seq<u8>,
@@ -157,8 +155,7 @@ pub open spec fn allowed_tls_err(
     rand: Seq<u8>,
     e: u64,
 ) -> bool {
-    &&& spec_on_crypto(cfg, tp, hs, level, data, rand).1 == Err::<Seq<SpecTlsEvent>, u64>(e)
-    &&& rfc_server_abort(cfg, tp, hs, level, data, rand, e)
+    ||| spec_on_crypto(cfg, tp, hs, level, data, rand).1 == Err::<Seq<SpecTlsEvent>, u64>(e)
 }
 
 /// `allowed_tls_err` is not vacuous: a failed handshake allows only its own alert, and no internal_error the spec does
@@ -172,7 +169,6 @@ proof fn lemma_allowed_tls_err_rejects(old: SpecTls, data: Seq<u8>, rand: Seq<u8
         !allowed_tls_err(old.cfg, old.tp, old.hs, Level::Handshake, data, rand, ALERT_ILLEGAL_PARAMETER),
         !allowed_tls_err(old.cfg, old.tp, old.hs, Level::Handshake, data, rand, ALERT_INTERNAL_ERROR),
 {
-    theorem_tls_err_in_scope(old.cfg, old.tp, old.hs, Level::Handshake, data, rand);
 }
 
 /// The view `new` starts from (`ServerHandshake::new`'s ensures): phase Start, both readers empty, the
@@ -247,6 +243,17 @@ pub trait TlsApi<'a>: Sized {
                 rand@,
                 e,
             ),
+            // C20: that alert is one an RFC rule, transcribed with its scope (role, version, curve, transport) in its
+            // model's name, allows for this input; `allowed_tls_err` alone follows `spec_on_crypto` wherever it goes.
+            r.0 matches Err(e) ==> rfc_server_abort(
+                old(self).view().cfg,
+                old(self).view().tp,
+                old(self).view().hs,
+                level,
+                data@,
+                rand@,
+                e,
+            ),
             old(b).n() - final(b).n() <= x_tls_on_crypto(data@.len() as nat),
             // Every flight, the one after a HelloRetryRequest included, answers a ClientHello, which arrives at
             // Initial; the client Finished (Handshake) and 1-RTT input send nothing.
@@ -295,6 +302,7 @@ pub proof fn sat_TlsApi(
         tls_start(r.0, cfg, tp),
         tls_step(old, level, data, rand, r.1, Seq::empty(), r.3, r.2),
         r.2 matches Err(e) ==> allowed_tls_err(old.cfg, old.tp, old.hs, level, data, rand, e),
+        r.2 matches Err(e) ==> rfc_server_abort(old.cfg, old.tp, old.hs, level, data, rand, e),
         r.3.len() <= EV_CAP,
         crate::send_bound::send_cfg_ok(old.cfg, old.tp) && rand.len() == TLS_RAND_LEN ==> tls_send_bytes(r.3) <= if level
             is Initial {
