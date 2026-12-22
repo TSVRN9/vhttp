@@ -2015,6 +2015,56 @@ printf '#!/bin/sh\n[ "${1-}" = --version ] && echo "GNU objdump fake" || true\n'
 expect_fail "ct-binary: objdump lists no function" "no function in the disassembly" env PATH="$tmp/cb/bin:$PATH" "$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt"
 printf '#!/bin/sh\nexit 1\n' > "$tmp/cb/bin/objdump"
 expect_fail "ct-binary: objdump fails" "objdump failed on" env PATH="$tmp/cb/bin:$PATH" "$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt"
+# ct-binary's imported anonymous constants (tools/ct_anon.py; docs/rca/2026-12-22-llvm-suffix-digests.md): an ar that edits the
+# units it extracts from crypto's rlib. `suffix` changes every `.llvm.<number>` in both units; `byte` one byte of the first
+# imported constant (a line number); `string` one byte of the string it points to; `gone` renames its definition.
+mkdir -p "$tmp/cb/arbin"
+ar_real=$(command -v ar) || die "ct-binary: no ar"
+cat > "$tmp/cb/arbin/edit.py" <<'PY'
+import glob, re, sys
+sys.path.insert(0, sys.argv[1])
+import ct_anon
+mode, files = sys.argv[2], sorted(glob.glob('crypto-*.rcgu.o'))
+units = [ct_anon.Unit(f) for f in files]
+if mode == 'suffix':
+    for u in units:
+        d, n = re.subn(rb'(\.llvm\.[0-9]+)([0-9])\0', lambda m: m[1] + b'%d' % ((int(m[2]) + 1) % 10) + b'\0', u.d)
+        assert n and len(d) == len(u.d)
+        open(u.path, 'wb').write(d)
+    sys.exit()
+name = sorted(s[0] for u in units for s in u.syms if ct_anon.ANON.fullmatch(s[0]) and not s[3])[0]
+u, sym = ct_anon.Units(units).find(name)
+d, (sec, value) = bytearray(u.d), sym[3:5]
+if mode == 'gone':
+    assert name.encode() in u.d
+    d = u.d.replace(name.encode() + b'\0', b'gone' + name[4:].encode() + b'\0')
+elif mode == 'byte':
+    d[u.sh[sec][4] + value + 16] ^= 1
+elif mode == 'string':
+    to = [u.syms[i >> 32] for o, i, a in u.rel[sec] if o == value][0]
+    d[u.sh[to[3]][4] + to[4] + 20] ^= 1
+else:
+    sys.exit('no mode ' + mode)
+assert d != u.d and len(d) == len(u.d)
+open(u.path, 'wb').write(d)
+PY
+printf '#!/bin/sh\nset -e\n"%s" "$@"\ncase "$1 $2" in "x "*/libcrypto-*.rlib) python3 -I "%s" "%s" "$CB_EDIT" ;; esac\n' "$ar_real" "$tmp/cb/arbin/edit.py" "$root/tools" > "$tmp/cb/arbin/ar"
+chmod +x "$tmp/cb/arbin/ar"
+cba() { env PATH="$tmp/cb/arbin:$PATH" CB_EDIT="$1" "$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt"; }
+cbd=$root/target/ct-binary/ct-binary
+"$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt" > /dev/null || die "ct-binary: the unedited build fails"
+grep '^anon\.' "$cbd/imports" > "$tmp/cb/anon" || die "ct-binary: crypto imports no anonymous constant: the cases below would test nothing"
+expect_pass "ct-binary: only the .llvm suffixes change" cba suffix
+{ grep '^anon\.' "$cbd/imports" || [ $? -eq 1 ]; } > "$tmp/cb/anon2"
+[ "$(wc -l < "$tmp/cb/anon")" -eq "$(wc -l < "$tmp/cb/anon2")" ] || die "ct-binary: the suffix edit lost an import"
+[ -z "$(LC_ALL=C comm -12 "$tmp/cb/anon" "$tmp/cb/anon2")" ] || die "ct-binary: the suffix edit left an import's name as it was"
+for e in byte string; do
+    expect_fail "ct-binary: an imported constant's content changes ($e)" "object code differs from $root/docs/crypto-binary-digests.txt" cba "$e"
+    d=$(diff "$root/docs/crypto-binary-digests.txt" "$cbd/digests" | sed -n 's/^[<>] \(I anon\.\)\{0,1\}.*/\1/p' | tr '\n' ' ') || true
+    [ "$d" = "I anon. I anon. " ] || die "ct-binary: the $e edit moved more than one I anon line, or another line: $d"
+done
+expect_fail "ct-binary: an imported constant is defined nowhere" "has no definition in crypto's units" cba gone
+
 # An objdump that lists nothing for byteq's unit (nm and objdump disagree on a cross-crate callee): the X line fails closed.
 od=$(command -v objdump) || die "ct-binary: no objdump"
 printf '#!/bin/sh\ncase "$*" in */dep/byteq/*) exit 0 ;; esac\nexec "%s" "$@"\n' "$od" > "$tmp/cb/bin/objdump"
