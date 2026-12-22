@@ -519,6 +519,53 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     lemma_pump_kp(v0, v2, v3, v4, was, now, r);
 }
 
+/// `pump_front`'s outcome from `v0` to `v2`: h3's drain to `va`, `backlog_step` to `v1`, one CRYPTO feed; the key phase
+/// and the CIDs composed over the three.
+#[verifier::opaque]
+pub open spec fn pump_front_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer,
+    drained: bool, was: bool, now: u64, r: SpecRand) -> bool {
+    &&& drain_post(v0, va, drained)
+    &&& step_post(va, v1)
+    &&& crypto_post(v1, v2)
+    &&& pump_feed(v1, v2, now, r)
+    &&& kp_step(va, v1)
+    &&& kp_step(v1, v2)
+    &&& kp_step(v0, v2)
+    &&& conn_cids_by(v0.h3s.conn, v2.h3s.conn, qs_rand_cids(r))
+    &&& h3_load_ok(v0.h3s.h3)
+    &&& h3_load_ok(v1.h3s.h3)
+    &&& h3_load_ok(v2.h3s.h3)
+    &&& kp_ok(v0)
+    &&& v1.h3s.conn.v_live(PacketKind::OneRtt) == was
+    &&& v2.stash == v0.stash
+}
+
+/// `lemma_pump_post` over `pump_front_post`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pump_front(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer,
+    v3: SpecQuicServer, v4: SpecQuicServer, drained: bool, refed: bool, was: bool, now: u64, r: SpecRand,
+    ev: Seq<AppEvent>)
+    requires
+        pump_front_post(v0, va, v1, v2, drained, was, now, r),
+        refeed_post2(v2, v3, refed),
+        pump_refeed(v2, v3, now, r),
+        conn_cids_by(v2.h3s.conn, v3.h3s.conn, qs_rand_cids(r)),
+        exists|s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+            pump_refeed_post(was, v2, now, r, s2b, s3, v3),
+        qs_ensures_settle(v3, v4, Seq::empty(), ev),
+        ev.len() <= quic::h3_server_api::h3s_pump_ev_cap(),
+        h3_load_ok(v4.h3s.h3),
+        quic::h3_server_api::h3s_held_ok(v4.h3s),
+        kp_ok(v3),
+        kp_step(v3, v4),
+    ensures
+        pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
+{
+    reveal(pump_front_post);
+    lemma_cids_by_trans(v0.h3s.conn, v2.h3s.conn, v3.h3s.conn, qs_rand_cids(r));
+    lemma_pump_post(v0, va, v1, v2, v3, v4, drained, refed, was, now, r, ev);
+}
+
 /// `pump_refeed`'s key phase from `v2` to `v3`: `pump_refeed_kp`, refed when `was` (1-RTT complete before the CRYPTO
 /// feed) was false.
 pub open spec fn pump_refeed_post(was: bool, v2: SpecQuicServer, now: u64, r: SpecRand, s2b: SpecQuicServer,
@@ -924,6 +971,47 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
     }
 
+    /// `pump_backlog` up to the refeed: h3's drain, the connection's `backlog_step`, one level's CRYPTO feed.
+    #[verifier::spinoff_prover]
+    fn pump_front(&mut self, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (res: (
+        bool,
+        Ghost<(bool, SpecQuicServer, SpecQuicServer)>,
+    ))
+        requires
+            old(self).wf(),
+            old(b).n() >= x_pump_drain() + x_pump_step() + x_pump_crypto(),
+        ensures
+            final(self).s.wf(),
+            final(self).tls.wf(),
+            final(self).stash matches Some((v, _)) ==> v.wf(),
+            qsg_core_ok(final(self).view()),
+            final(self).view().keys.len() == 3,
+            v_crypto_held_ok(final(self).view().h3s.conn),
+            v_loads_ok(final(self).view().h3s.conn),
+            opt_kp_wf(final(self).kp),
+            kp_pre(final(self).view()),
+            ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + B_PUMP as nat + 1,
+            pump_front_post(old(self).view(), res.1@.1, res.1@.2, final(self).view(), res.1@.0, res.0, now, qs_rand(*r)),
+            old(b).n() - final(b).n() <= x_pump_drain() + x_pump_step() + x_pump_crypto(),
+    {
+        let ghost v0 = self.view();
+        let drained = self.pump_drain(Tracked(b));
+        let ghost va = self.view();
+        let was = self.pump_step(Tracked(b));
+        let ghost v1 = self.view();
+        self.pump_crypto(now, r, was, Tracked(b));
+        proof {
+            let v2 = self.view();
+            lemma_cids_by_trans(v0.h3s.conn, v1.h3s.conn, v2.h3s.conn, qs_rand_cids(qs_rand(*r)));
+            lemma_kp_same(v0, va);
+            lemma_kp_step_trans(v0, va, v1);
+            lemma_kp_step_trans(v0, v1, v2);
+            lemma_kp_step_pre(v0, v2);
+            reveal(pump_front_post);
+        }
+        (was, Ghost((drained, va, v1)))
+    }
+
     /// One bounded step of backlog (D13, `QuicServerApi::pump_backlog`): h3's drain, the connection's
     /// `backlog_step`, one level's CRYPTO feed, the stash's refeed, then `settle`.
     #[verifier::spinoff_prover]
@@ -946,31 +1034,19 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             lemma_ledger_pump(qs_events(v0), self.mem_len());
         }
-        let drained = self.pump_drain(Tracked(b));
-        let ghost va = self.view();
-        let was = self.pump_step(Tracked(b));
-        let ghost v1 = self.view();
-        self.pump_crypto(now, r, was, Tracked(b));
+        let (was, Ghost(f)) = self.pump_front(now, r, Tracked(b));
         let ghost v2 = self.view();
         let refed = self.pump_refeed(was, now, r, Tracked(b));
         let ghost v3 = self.view();
         proof {
             lemma_settle_mono(qs_events(v3), qs_events(v0) + B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat);
         }
-        proof {
-            let ks = qs_rand_cids(qs_rand(*r));
-            lemma_cids_by_trans(v0.h3s.conn, v1.h3s.conn, v2.h3s.conn, ks);
-            lemma_cids_by_trans(v0.h3s.conn, v2.h3s.conn, v3.h3s.conn, ks);
-            lemma_kp_same(v0, va);
-            lemma_kp_step_trans(v0, va, v1);
-            lemma_kp_step_trans(v0, v1, v2);
-        }
         let ev = self.settle(Tracked(b));
         proof {
             self.s.lemma_wf();
-            lemma_pump_post(v0, va, v1, v2, v3, self.view(), drained, refed, was, now, qs_rand(*r), ev@);
+            lemma_pump_front(v0, f.1, f.2, v2, v3, self.view(), f.0, refed, was, now, qs_rand(*r), ev@);
         }
-        (ev, Ghost(pump_prog(va, v1, v2, drained)))
+        (ev, Ghost(pump_prog(f.1, f.2, v2, f.0)))
     }
 }
 
