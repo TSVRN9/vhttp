@@ -3210,7 +3210,7 @@ impl Frags {
         }
         let t = self.t.take();
         let (t2, hi) = merge_b(t, self.hi, _lo, off, data, s, e, Ghost(f), Tracked(bud));
-        self.t = t2;
+        byteq::drops::refill(&mut self.t, t2);
         self.held = nh;
         self.count = nc;
         self.hi = hi;

@@ -507,7 +507,8 @@ impl SentStore {
         }
         let mut t: Tree<SentRecord> = None;
         core::mem::swap(&mut self.t, &mut t);
-        self.t = join_b(t, pn, q, None, Tracked(bud));
+        let nt = join_b(t, pn, q, None, Tracked(bud));
+        byteq::drops::refill(&mut self.t, nt);
         self.mark_next = false;
         self.t_last = time;
         proof {
@@ -633,7 +634,8 @@ impl SentStore {
         if c.is_none() {
             self.mark_next = true;
         }
-        self.t = mark_join_b(a, c, Tracked(bud));
+        let nt = mark_join_b(a, c, Tracked(bud));
+        byteq::drops::refill(&mut self.t, nt);
         m
     }
 
@@ -691,7 +693,7 @@ impl SentStore {
             assert(s.subrange(0, n) =~= seq(lost));
             assert(s.subrange(n, s.len() as int) =~= seq(rest));
         }
-        self.t = rest;
+        byteq::drops::refill(&mut self.t, rest);
         lost
     }
 
@@ -737,7 +739,7 @@ impl SentStore {
             assert(s.subrange(0, 1) =~= seq(one));
             assert(s.subrange(1, s.len() as int) =~= seq(rest));
         }
-        self.t = rest;
+        byteq::drops::refill(&mut self.t, rest);
         one
     }
 
@@ -946,6 +948,7 @@ fn mark_join_b(a: Tree<SentRecord>, c: Tree<SentRecord>, Tracked(bud): Tracked<&
             assert(seq::<SentRecord>(None) =~= Seq::empty());
             assert(mark_first(c0) =~= seq::<SentRecord>(None));
         }
+        byteq::drops::spent(c);
         None
     };
     proof {

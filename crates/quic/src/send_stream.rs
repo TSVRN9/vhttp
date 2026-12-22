@@ -2713,7 +2713,12 @@ impl SendStream {
         core::mem::swap(&mut self.lost, &mut lost);
         core::mem::swap(&mut self.flight, &mut flight);
         // The slot is empty (`td_ok`: a part not reset holds none), so nothing is dropped here.
-        self.td = TdSets { acked, lost, flight };
+        let mut td = TdSets { acked, lost, flight };
+        core::mem::swap(&mut self.td, &mut td);
+        let TdSets { acked: a0, lost: l0, flight: f0 } = td;
+        a0.gone();
+        l0.gone();
+        f0.gone();
         self.td_w = if n == 0 {
             0
         } else {

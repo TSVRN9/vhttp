@@ -1034,6 +1034,7 @@ fn range_w(
         proof {
             assert(e0.subrange(i, j) =~= Seq::<(u64, SentRecord)>::empty());
         }
+        byteq::drops::spent(m);
     }
     proof {
         lemma_range_link(v, rec.v(), k, e0, i, j, clock);
@@ -1216,6 +1217,7 @@ fn lost_w(
             assert(em =~= Seq::<(u64, SentRecord)>::empty());
             assert(ec =~= e0);
         }
+        byteq::drops::spent(lost);
     }
 }
 

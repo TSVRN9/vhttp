@@ -114,7 +114,19 @@ impl Recovery {
         let i = Self::idx(k);
         let x = Batch { tree, space: i, gen: self.space_gen[i], lost, recs, next: Ghost(0) };
         let p = (self.head + self.len) % FIFO_CAP;
-        let _blank = self.fifo.replace(p, x);
+        proof {
+            // past the ring's end: `wf_r` holds the slot blank
+            assert(0 <= p < FIFO_CAP && (p - self.head + FIFO_CAP) % (FIFO_CAP as int) == self.len) by (nonlinear_arith)
+                requires
+                    p == (self.head + self.len) % (FIFO_CAP as int),
+                    0 <= self.head < FIFO_CAP,
+                    0 <= self.len < FIFO_CAP,
+                    FIFO_CAP == 1024,
+            ;
+            assert(blank_ok(self.fifo@[p as int]));
+        }
+        let blank = self.fifo.replace(p, x);
+        byteq::drops::spent(blank.tree);
         self.len = self.len + 1;
         if lost {
             proof {
@@ -376,11 +388,11 @@ impl Recovery {
         self.burst_sent = 0;
         let ghost nodes = seq(store).len();
         if i == 0 {
-            self.td0 = store;
+            byteq::drops::refill(&mut self.td0, store);
         } else if i == 1 {
-            self.td1 = store;
+            byteq::drops::refill(&mut self.td1, store);
         } else {
-            self.td2 = store;
+            byteq::drops::refill(&mut self.td2, store);
         }
         proof {
             Self::lemma_discard_done(old(self), self, k, nodes);

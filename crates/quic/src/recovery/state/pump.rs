@@ -64,11 +64,11 @@ impl Recovery {
             }
         }
         if which == 0 {
-            self.td0 = t2;
+            byteq::drops::refill(&mut self.td0, t2);
         } else if which == 1 {
-            self.td1 = t2;
+            byteq::drops::refill(&mut self.td1, t2);
         } else {
-            self.td2 = t2;
+            byteq::drops::refill(&mut self.td2, t2);
         }
         proof {
             lemma_tree_len(old(self).td0);
@@ -629,6 +629,7 @@ impl Recovery {
             proof {
                 lemma_tree_len(t2);
             }
+            byteq::drops::spent(t2);
             self.head = (h + 1) % FIFO_CAP;
             self.len = self.len - 1;
             if live && lost {
@@ -649,7 +650,8 @@ impl Recovery {
             proof {
                 Self::lemma_fb2(fb, fb2, _key, rec);
             }
-            self.fifo.set(h, fb2);
+            let blank = self.fifo.replace(h, fb2);
+            byteq::drops::spent(blank.tree);
             proof {
                 assert(self.fifo@ =~= old(self).fifo@.update(h as int, fb2));
                 Self::lemma_front_kept(old(self), self, mad, now, live, bv, r, s2, fb2);

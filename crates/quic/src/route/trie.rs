@@ -368,6 +368,7 @@ pub fn rem2_b<V>(t: T2<V>, a: u64, b: u64, Tracked(bud): Tracked<&mut Budget>) -
                         }
                     }
                 }
+                byteq::drops::spent(inner2);
                 (r, iv)
             } else {
                 let ghost w = inner2;
@@ -431,6 +432,7 @@ pub fn pop2_b<V>(t: T2<V>, Tracked(bud): Tracked<&mut Budget>) -> (r: (T2<V>, u6
                 }
             }
         }
+        byteq::drops::spent(irest);
         (rest, a, b, v)
     } else {
         let ghost w = irest;
@@ -831,6 +833,7 @@ pub fn rem3_b<V>(t: T3<V>, a: u64, b: u64, c: u64, Tracked(bud): Tracked<&mut Bu
                     assert forall|x: u64| #[trigger] c3at(r, x) + (if x == a && iv is Some { 1int } else { 0 })
                         == c3at(t0, x) by {}
                 }
+                byteq::drops::spent(inner2);
                 (r, iv)
             } else {
                 let ghost w = inner2;
@@ -900,6 +903,7 @@ pub fn pop3_b<V>(t: T3<V>, Tracked(bud): Tracked<&mut Budget>) -> (r: (T3<V>, u6
                 }
             }
         }
+        byteq::drops::spent(inner2);
         (rest, a, b, c, v)
     } else {
         let ghost w = inner2;

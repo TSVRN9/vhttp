@@ -640,6 +640,17 @@ proof fn lemma_add_view(
 
 // ---- The sets.
 
+proof fn lemma_none_of_empty(t: Tree<u64>)
+    requires
+        seq(t).len() == 0,
+    ensures
+        t is None,
+{
+    if let Some(n) = t {
+        assert(seq(t).len() == seq(n.left).len() + 1 + seq(n.right).len());
+    }
+}
+
 /// Merged ranges: sorted, disjoint, non-adjacent; key the start, value the end.
 pub struct RangeSet {
     t: Tree<u64>,
@@ -652,11 +663,39 @@ pub struct PieceSet {
     n: u64,
 }
 
+impl RangeSet {
+    /// The end of an empty set.
+    pub fn gone(self)
+        requires
+            self.wf(),
+            self@.len() == 0,
+    {
+        proof {
+            lemma_none_of_empty(self.t);
+        }
+        byteq::drops::spent(self.t);
+    }
+}
+
 impl View for RangeSet {
     type V = Seq<(u64, u64)>;
 
     closed spec fn view(&self) -> Seq<(u64, u64)> {
         seq(self.t)
+    }
+}
+
+impl PieceSet {
+    /// The end of an empty set.
+    pub fn gone(self)
+        requires
+            self.wf(),
+            self@.len() == 0,
+    {
+        proof {
+            lemma_none_of_empty(self.t);
+        }
+        byteq::drops::spent(self.t);
     }
 }
 
@@ -1603,7 +1642,7 @@ impl RangeSet {
             lemma_add_view(t0, seq(l), seq(r), sl, sr, seq(j), s, e, ns, ne);
         }
         let k = (if ns < s { 1u64 } else { 0 }) + (if ne > e { 1u64 } else { 0 });
-        self.t = j;
+        byteq::drops::refill(&mut self.t, j);
         self.n = self.n + 1 - k;
         (ns, ne)
     }
@@ -1674,7 +1713,7 @@ impl RangeSet {
             lemma_contains_remove(t0, n);
             lemma_drop_mid(seq(l), (s, e), seq(r2));
         }
-        self.t = j;
+        byteq::drops::refill(&mut self.t, j);
         self.n = self.n - 1;
     }
 
@@ -1718,7 +1757,7 @@ impl RangeSet {
             }
         }
         if k == e - s {
-            self.t = rest;
+            byteq::drops::refill(&mut self.t, rest);
             self.n = self.n - 1;
         } else {
             proof {
@@ -1735,7 +1774,7 @@ impl RangeSet {
                 lemma_covers_one(p);
                 assert(seq(j) =~= seq![p] + seq(rest));
             }
-            self.t = j;
+            byteq::drops::refill(&mut self.t, j);
         }
     }
 }
@@ -1847,7 +1886,7 @@ impl PieceSet {
                 }
             }
         }
-        self.t = j;
+        byteq::drops::refill(&mut self.t, j);
         self.n = self.n + 1;
     }
 
@@ -1923,7 +1962,7 @@ impl PieceSet {
                 lemma_contains_remove(t0, seq(l).len() as int);
                 lemma_drop_mid(seq(l), (s, e), seq(r2));
             }
-            self.t = j;
+            byteq::drops::refill(&mut self.t, j);
             self.n = self.n - 1;
             true
         } else {
@@ -1931,7 +1970,7 @@ impl PieceSet {
                 lemma_join2_order(l, r, s);
             }
             let j = join2_b(l, r, Tracked(bud));
-            self.t = j;
+            byteq::drops::refill(&mut self.t, j);
             false
         }
     }
