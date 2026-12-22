@@ -1,5 +1,7 @@
 //! Phase 3d path table (RFC 9000 §8.2, §19.17).
+use quic::api::p10a::PathEvictApi;
 use quic::path::*;
+use vstd::prelude::*;
 
 #[allow(non_snake_case)]
 fn D(x: u8) -> [u8; 8] {
@@ -235,6 +237,32 @@ fn path_cap() {
     assert!(!p.insert(4));
     assert_eq!(p.index(3), Some(3));
     assert_eq!(p.index(4), None);
+}
+
+fn evict(p: &mut Paths) -> Option<u64> {
+    p.evict_for_new(Tracked::assume_new())
+}
+
+/// sc-cf-path-evict: a full table gives up its oldest path that is neither active nor validated.
+#[test]
+fn evicts_oldest_unvalidated() {
+    let mut p = Paths::new(0);
+    p.set_validated(0);
+    for id in 1..4 {
+        assert!(p.insert(id));
+    }
+    p.set_active(1);
+    p.on_recv(2, 100);
+    assert_eq!(evict(&mut p), Some(2));
+    assert_eq!((p.len(), p.active(), p.index(2), p.index(3)), (3, 1, None, Some(2)));
+    assert_eq!(p.last_validated(), Some(0));
+    // The id again is a new path: nothing received, nothing to send.
+    assert!(p.insert(2));
+    assert_eq!(p.budget(2), 0);
+    assert_eq!(evict(&mut p), Some(3));
+    assert_eq!(evict(&mut p), Some(2));
+    assert_eq!(evict(&mut p), None);
+    assert_eq!(p.len(), 2);
 }
 
 #[test]

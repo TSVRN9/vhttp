@@ -3,8 +3,9 @@
 //!   the shell's poll loop ends without its cap;
 //! - `AdmissionApi` (bind-maxconns, bind-retry, cat-C10): admission and the Retry packet;
 //! - `PathEvictApi` (aud-s6, sc-cf-path-evict): eviction of the oldest evictable path for a new one.
-//! Each is O(d + 1) per call in the bytes it is given. Each method is an unfilled interface carrying the stub marker
-//! (rule 8): verify.sh fails main until 10a's fills implement the traits and remove the markers.
+//! Each is O(d + 1) per call in the bytes it is given. A method carrying the stub marker is an unfilled interface
+//! (rule 8): verify.sh fails main until 10a's fills implement the traits and remove the markers. `PathEvictApi` is
+//! filled (path.rs) but nothing calls it yet (carryover sc-cf-path-evict).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -144,7 +145,6 @@ pub trait PathEvictApi: Sized {
     /// Room for a new path in a full table: the first evictable path (`first_evictable`) removed, every other path
     /// and the active one unchanged; none when no path is evictable (the caller drops the new path's datagram and
     /// counts it). O(MAX_PATHS).
-    // SC-STUB: sc-cf-path-evict
     fn evict_for_new(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<PathId>)
         requires
             old(self).paths().wf(),
