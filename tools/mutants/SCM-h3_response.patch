@@ -1,8 +1,8 @@
 diff --git a/crates/h3/src/api.rs b/crates/h3/src/api.rs
-index c879a2c..092de10 100644
+index 18cbb480..88093474 100644
 --- a/crates/h3/src/api.rs
 +++ b/crates/h3/src/api.rs
-@@ -198,6 +198,7 @@ pub open spec fn allowed_h3_response_err(v: SpecH3, id: u64, r: SpecResponse, fi
+@@ -200,6 +200,7 @@ pub open spec fn allowed_h3_response_err(v: SpecH3, id: u64, r: SpecResponse, fi
          fields_size(resp_fields(r)),
      )
      ||| h3_resp_too_long(r)
