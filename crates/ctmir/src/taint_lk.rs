@@ -344,18 +344,29 @@ proof fn lemma_bin(m: MirCrate, b: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: 
     lemma_op(m, bs, sg, f, n, y);
 }
 
+/// Two integers hold no location.
+proof fn lemma_ren_pair(r: Ren, vs: Seq<Val>)
+    requires vs.len() == 2, vs[0] is Int, vs[1] is Int,
+    ensures ren(r, Val::Tup(vs)) == Val::Tup(vs),
+{
+    lemma_ren_agg(r, vs);
+    assert(rsq(r, vs) =~= vs);
+}
+
+proof fn lemma_checked1(r: Ren, m: MirCrate, b: Body, f: Frame, n: Frame, op: BinOp, x: Operand, y: Operand)
+    requires vrel(r, eval_op(m, f, x), eval_op(m, n, x)), vrel(r, eval_op(m, f, y), eval_op(m, n, y)),
+    ensures vrel(r, rv_checked(m, b, f, op, x, y), rv_checked(m, b, n, op, x, y)),
+{
+    if let Some((v, _, _)) = rv_checked(m, b, f, op, x, y) { lemma_ren_pair(r, v->Tup_0); }
+}
+
 proof fn lemma_checked(m: MirCrate, b: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame, op: BinOp, x: Operand, y: Operand)
     requires linked(bs, sg, f, n), op_in(f, x), op_in(f, y),
     ensures vrel(sub(sg, f), rv_checked(m, b, f, op, x, y), rv_checked(m, b, n, op, x, y)),
 {
     lemma_op(m, bs, sg, f, n, x);
     lemma_op(m, bs, sg, f, n, y);
-    if let Some((v, _, _)) = rv_checked(m, b, f, op, x, y) {
-        let vs = v->Tup_0;
-        assert(vs.len() == 2 && vs[0] is Int && vs[1] is Int);
-        assert forall|i: int| 0 <= i < vs.len() implies mut_free(#[trigger] vs[i]) by { assert(i == 0 || i == 1); }
-        lemma_ren_mf(sub(sg, f), v);
-    }
+    lemma_checked1(sub(sg, f), m, b, f, n, op, x, y);
 }
 
 proof fn lemma_cast(m: MirCrate, b: Body, bs: Seq<Val>, sg: Seq<Option<Loc>>, f: Frame, n: Frame, ck: CastKind, x: Operand, to: Ty)
