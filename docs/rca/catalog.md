@@ -303,7 +303,7 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
  STATUS: open
 
 **C17 SECRET HYGIENE** (derive(Debug)/Clone on key material).
- EXISTING NOW: the verified crate `textgate` (scripts/textgate.sh in quick.sh and verify.sh): in the src/ of crypto, tls, quic and quictls no attribute names `Debug` except `cfg_attr(feature = "test-support", ..)` (proved, `pins::derives_debug`), and tools/textgate-pins.txt lists each remaining `Debug` with the type it is for, so a new one fails until its pin line is reviewed. The types that hold a key, a traffic secret or a reset token (PacketKeys, KeyPair, TlsEvent, Frame, TransportParams) have a hand-written redacting `Debug` in test builds, or none (LocalCids, CidUpdate, CidTable).
+ EXISTING NOW: the verified crate `textgate` (scripts/textgate.sh in quick.sh and verify.sh): in the src/ of crypto, tls, quic and quictls no attribute names `Debug` except `cfg_attr(feature = "test-support", ..)` (proved, `pins::derives_debug`), and tools/textgate-pins.txt lists each remaining `Debug` with the type it is for, so a new one fails until its pin line is reviewed. The types that hold a key, a traffic secret or a reset token, a candidate one too (PacketKeys, KeyPair, TlsEvent, Frame, TransportParams, Rx) have a hand-written redacting `Debug` in test builds, or none (LocalCids, CidUpdate, CidTable).
  REMAINING GAP: whether a pinned type holds a secret is a reader's judgement on the pin's diff; `Clone` and zeroisation are not covered (TRUSTED.md's non-zeroisation row).
  STATUS: caught (Debug)
 

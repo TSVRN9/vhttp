@@ -411,8 +411,9 @@ debug crates/quic/src/path.rs enum PathState
 attr crates/quic/src/path.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/payload.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
 debug crates/quic/src/payload.rs enum PacketKind
-attr crates/quic/src/protect.rs # [ cfg_attr ( feature = "test-support" , derive ( Debug , PartialEq , Eq ) ) ]
-debug crates/quic/src/protect.rs struct Rx
+attr crates/quic/src/protect.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
+attr crates/quic/src/protect.rs # [ cfg ( feature = "test-support" ) ]
+debug crates/quic/src/protect.rs for Rx
 attr crates/quic/src/ranges.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/ranges.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/ranges.rs # [ cfg ( feature = "test-support" ) ]
