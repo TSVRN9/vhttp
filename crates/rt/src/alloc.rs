@@ -1,5 +1,5 @@
-//! The allocator's set-up: the 64 records of `heap::setup` over one reserved region per size class. `x86::rt_call::lemma_ready`
-//! takes `init`'s result to the heap from which the entry points' contracts start.
+//! The allocator's set-up: the 64 records of `heap::setup` over one reserved region per size class. What they hold
+//! is a heap from which the entry points' contracts start (`x86::rt_call::makes_heap`).
 use crate::sys::{die, mmap, Kern, Wrap};
 use heap::setup::{map_len_x, set_class};
 #[cfg(verus_keep_ghost)]
@@ -26,7 +26,7 @@ spec fn upto(w: Seq<u64>, rs: Seq<(u64, nat)>, k0: Set<u64>, k1: Set<u64>, n: in
 pub fn init<W: Wrap>(recs: *mut [u64; 512], Tracked(own): Tracked<&mut PointsTo<[u64; 512]>>, Tracked(k): Tracked<&mut Kern<W>>)
     requires old(own).ptr() == recs,
     ensures
-        final(own).ptr() == recs, final(own).is_init(), exists|rs: Seq<(u64, nat)>| set_up(final(own).value()@, rs, old(k)@.own, final(k)@.own),
+        final(own).ptr() == recs, final(own).is_init(), makes_heap(final(own).value()@, old(k)@.own, final(k)@.own),
         forall|x: u64| #[trigger] old(k)@.own.contains(x) ==> final(k)@.own.contains(x),
 {
     let mut w = [0u64; 512];
@@ -67,7 +67,7 @@ pub fn init<W: Wrap>(recs: *mut [u64; 512], Tracked(own): Tracked<&mut PointsTo<
         b += 1;
     }
     ptr_mut_write(recs, Tracked(own), w);
-    assert(set_up(own.value()@, rs, k0, k@.own));
+    proof { lemma_makes_heap(own.value()@, rs, k0, k@.own); }
 }
 
 /// One class more: its region is new, so it meets no earlier one.

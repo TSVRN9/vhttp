@@ -19,3 +19,4 @@ scripts/rfcq-shadow.sh	print-only	2	prints each crate's VIR-logging seconds; not
 crates/rt/src/sys.rs	protocol-timer	1	the raw adapter's SO_RCVTIMEO, the socket read timeout up to the deadline the verified shell passes
 tools/h3-load.py	print-only	2	the printed seconds and requests per second of a load run; its verdict compares responses
 crates/x86/src/sys.rs	protocol-timer	2	the spec of the clock_gettime system call (pre_clock_gettime and its row): it reads no clock
+crates/x86/tests/tv_survey.rs	measurement	2	a hand-run census (skipped unless TV_DUMPS is set) that prints which functions the checker takes seconds for; it asserts nothing

@@ -361,9 +361,6 @@ proof fn loop8(z: Fix, s: MState) -> (r: (nat, MState))
         kept(s, r.1), moved(s, r.1, 8 * (s.gpr[2] / 8)), accum(s, r.1, 8 * (s.gpr[2] / 8)),
     decreases s.gpr[2],
 {
-    hide(code_in);
-    hide(cmp_code);
-    hide(mapped);
     let (d, q, n) = (s.gpr[7], s.gpr[6], s.gpr[2]);
     let h = cmp8_head(z, s);
     let th = seq![lp(z.at, 0x2), lp(z.at, 0x6), taken(n < 8)];
@@ -676,14 +673,6 @@ pub proof fn lemma_cmp(z: Fix, s: MState) -> (r: (nat, MState))
     assert(vstd::arithmetic::power2::pow2(64) == 0x1_0000_0000_0000_0000) by { vstd::arithmetic::power2::lemma2_to64(); }
     lemma_cmp_post(s, b);
     ((m + 3 + 1) as nat, t)
-}
-
-/// Equal and unequal words, and the trace of an empty compare.
-proof fn witness_cmp() {
-    assert(0u64 | (0x1234u64 ^ 0x1234u64) == 0) by (compute_only);
-    assert(0u64 | (0x1234u64 ^ 0x1235u64) == 1) by (compute_only);
-    assert(cmp8(0x1000, 0x2000, 0x3000, 0) =~= seq![lp(0x1000, 0x2), lp(0x1000, 0x6), taken(true)]);
-    assert(cmp1(0x1000, 0x2000, 0x3000, 0) =~= seq![lp(0x1000, 0x1f), lp(0x1000, 0x22), taken(true)]);
 }
 
 } // verus!

@@ -105,6 +105,7 @@ pub open spec fn arg_rep(w: World, b: Body, lay: Layout, v: Val, slot: Val, j: n
         &&& lay.ptrs[j as int] == (if !(rigid(w.m, t) matches Some(RigidTy::Ref(_, _, _))) { seq![] }
             else if md == Mode::One(8) { seq![w0] } else { seq![w0, w1] })
         &&& md != Mode::Ignore ==> repr(w.m, t, v, value_rd(md, w0, w1), 0, s.mem, ok)
+        &&& extended(w.m, t, w0, w1)
     }
 }
 

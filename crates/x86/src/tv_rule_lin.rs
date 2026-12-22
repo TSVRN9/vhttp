@@ -1,0 +1,134 @@
+//! Sums of multiples of one term, which is how LEA and SUB multiply by a small constant: `c * z + d * z` and `c * z - d * z` are one multiple of
+//! `z`, and `x + (-c) * z` is `x - c * z`. 0 shifted is 0. And a mask of a truncation that keeps all it masks is the mask of the whole term.
+#[cfg(verus_keep_ghost)]
+use crate::state::wrap;
+use crate::tv_term::*;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::pow2;
+use vstd::prelude::*;
+
+verus! {
+
+/// `x` as `c * z`.
+fn multiple(a: &Arena, x: usize) -> (r: (usize, u64))
+    requires a.wf(), a.has(x),
+    ensures a.has(r.0), forall|q: Rho| #[trigger] val(a.ns@, q, x) == op_val(Op::Mul, val(a.ns@, q, r.0), r.1),
+{
+    proof {
+        assert(node_ok(a.ns@[x as int], x as int));
+        assert forall|q: Rho| #[trigger] val(a.ns@, q, x) == op_val(Op::Mul, val(a.ns@, q, x), 1) by {
+            vstd::arithmetic::div_mod::lemma_small_mod(val(a.ns@, q, x) as nat, 0x1_0000_0000_0000_0000);
+        }
+    }
+    if let Node::Bin(Op::Mul, z, w) = a.ns[x] {
+        if let Some(c) = as_const(a, w) {
+            proof {
+                lemma_node_bin(*a, x, Op::Mul, z, w);
+                lemma_node_const(*a, w, c);
+            }
+            return (z, c);
+        }
+    }
+    (x, 1)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_lin(z: u64, c: u64, d: u64, x: u64)
+    ensures
+        op_val(Op::Add, op_val(Op::Mul, z, c), op_val(Op::Mul, z, d)) == op_val(Op::Mul, z, wrap(c + d)),
+        op_val(Op::Sub, op_val(Op::Mul, z, c), op_val(Op::Mul, z, d)) == op_val(Op::Mul, z, wrap(c - d)),
+        op_val(Op::Add, x, op_val(Op::Mul, z, c)) == op_val(Op::Sub, x, op_val(Op::Mul, z, wrap(0 - c))),
+        op_val(Op::Add, op_val(Op::Mul, z, c), x) == op_val(Op::Sub, x, op_val(Op::Mul, z, wrap(0 - c))),
+{
+    let m = 0x1_0000_0000_0000_0000int;
+    vstd::arithmetic::div_mod::lemma_add_mod_noop(z * c, z * d, m);
+    vstd::arithmetic::div_mod::lemma_sub_mod_noop(z * c, z * d, m);
+    vstd::arithmetic::div_mod::lemma_mul_mod_noop_right(z as int, c + d, m);
+    vstd::arithmetic::div_mod::lemma_mul_mod_noop_right(z as int, c - d, m);
+    vstd::arithmetic::div_mod::lemma_mul_mod_noop_right(z as int, 0 - c, m);
+    assert(z * c + z * d == z * (c + d) && z * c - z * d == z * (c - d) && z * (0 - c) == -(z * c)) by (nonlinear_arith);
+    vstd::arithmetic::div_mod::lemma_add_mod_noop_right(x as int, z * c, m);
+    vstd::arithmetic::div_mod::lemma_sub_mod_noop_right(x as int, -(z * c), m);
+}
+
+#[verifier::spinoff_prover]
+pub fn r_lin(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    hide(op_val);
+    let add = match op { Op::Add => true, Op::Sub => false, _ => return None };
+    if as_const(a, x).is_some() || as_const(a, y).is_some() { return None; }
+    let (z, c) = multiple(a, x);
+    let (u, d) = multiple(a, y);
+    if z == u {
+        let e = if add { c.wrapping_add(d) } else { c.wrapping_sub(d) };
+        proof {
+            assert(e == if add { wrap(c + d) } else { wrap(c - d) });
+            assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Bc(Op::Mul, z, e)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { lemma_lin(val(a.ns@, q, z), c, d, 0); }
+        }
+        return Some(Rw::Bc(Op::Mul, z, e));
+    }
+    if !add { return None; }
+    if d >= 0x8000_0000_0000_0000 {
+        let e = 0u64.wrapping_sub(d);
+        proof {
+            assert(e == wrap(0 - d));
+            assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Ms(x, u, e)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { lemma_lin(val(a.ns@, q, u), d, 0, val(a.ns@, q, x)); }
+        }
+        return Some(Rw::Ms(x, u, e));
+    }
+    if c >= 0x8000_0000_0000_0000 {
+        let e = 0u64.wrapping_sub(c);
+        proof {
+            assert(e == wrap(0 - c));
+            assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Ms(y, z, e)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by { lemma_lin(val(a.ns@, q, z), c, 0, val(a.ns@, q, y)); }
+        }
+        return Some(Rw::Ms(y, z, e));
+    }
+    None
+}
+
+/// 0 shifted.
+pub fn r_zero(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    match op { Op::Shl | Op::Shr => {}, _ => return None }
+    if !matches!(as_const(a, x), Some(0)) { return None; }
+    proof {
+        lemma_node_const(*a, x, 0);
+        assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::C(0)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
+            let p = pow2((val(a.ns@, q, y) % 64) as nat);
+            vstd::arithmetic::power2::lemma_pow2_pos((val(a.ns@, q, y) % 64) as nat);
+            vstd::arithmetic::div_mod::lemma_div_of0(p as int);
+            assert(0 * p == 0) by (nonlinear_arith);
+        }
+    }
+    Some(Rw::C(0))
+}
+
+/// `Low(n, z) & c` for `c` within the `n` bytes.
+pub fn r_mask(a: &Arena, op: Op, x: usize, y: usize) -> (r: Option<Rw>)
+    requires opnds_in(*a, x, y),
+    ensures rw_right(*a, op, x, y, r),
+{
+    if !op_eq(op, Op::And) { return None; }
+    let c = match as_const(a, y) { Some(c) => c, None => return None };
+    proof { assert(node_ok(a.ns@[x as int], x as int)); }
+    let (n, z) = match a.ns[x] { Node::Low(n, z) => (n, z), _ => return None };
+    if c > mask_of(n) { return None; }
+    proof {
+        lemma_node_const(*a, y, c);
+        assert forall|q: Rho| #[trigger] rw_val(a.ns@, q, Rw::Bc(op, z, c)) == op_val(op, val(a.ns@, q, x), val(a.ns@, q, y)) by {
+            let v = val(a.ns@, q, z);
+            assert(c <= 0xff ==> (v % 0x100) & c == v & c) by (bit_vector);
+            assert(c <= 0xffff ==> (v % 0x1_0000) & c == v & c) by (bit_vector);
+            assert(c <= 0xffff_ffff ==> (v % 0x1_0000_0000) & c == v & c) by (bit_vector);
+            if bmod(n) == 0x1_0000_0000_0000_0000 { vstd::arithmetic::div_mod::lemma_small_mod(v as nat, bmod(n)); }
+        }
+    }
+    Some(Rw::Bc(op, z, c))
+}
+
+} // verus!

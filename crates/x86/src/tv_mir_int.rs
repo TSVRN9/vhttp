@@ -1,5 +1,5 @@
 //! Integer operations of `tv_mir` as terms: `ctcore::sem`'s `binop`, `unop` and `cast` at `bool` and the types of at
-//! most 64 bits, on operands that are the low bits of 64-bit terms. `Div` and `Rem` have no term op and are refused.
+//! most 64 bits, on operands that are the low bits of 64-bit terms. `Div` and `Rem` are `tv_mir_div`'s.
 use crate::tv_term::*;
 #[cfg(verus_keep_ghost)]
 use crate::state::wrap;
@@ -573,13 +573,14 @@ pub fn t_binop(a: &mut Arena, op: &BinOp, it: &IntTy, w: u8, x: usize, y: usize)
         BinOp::Shr => if w == 1 { None } else if sg { Some(t_sar(a, w, Ghost(*it), x, y)) } else {
             Some(t_shift(a, false, w, Ghost(*it), x, y))
         },
-        BinOp::Div | BinOp::Rem => None,
+        BinOp::Div => crate::tv_mir_div::t_div(a, false, sg, Ghost(*it), Ghost(w), x, y),
+        BinOp::Rem => crate::tv_mir_div::t_div(a, true, sg, Ghost(*it), Ghost(w), x, y),
         _ => t_cmp(a, op, w, sg, Ghost(*it), x, y),
     }
 }
 
 /// The overflow flag of a checked `+`, `-` or `*` on an unsigned type, from the narrowed operands and the narrowed
-/// result `r`; `*` at 64 bits has none.
+/// result `r`.
 pub fn t_overflow(a: &mut Arena, op: &BinOp, it: &IntTy, w: u8, x: usize, y: usize, r: usize) -> (f: Option<usize>)
     requires old(a).wf(), old(a).has(x), old(a).has(y), old(a).has(r), w_ok(w), bits(*it) == w, !signed(*it),
     ensures
@@ -625,7 +626,7 @@ pub fn t_overflow(a: &mut Arena, op: &BinOp, it: &IntTy, w: u8, x: usize, y: usi
             t
         },
         BinOp::Mul => if w == 64 {
-            return None;
+            return Some(crate::tv_mir_wide::t_mul_over(a, Ghost(*it), x, y));
         } else {
             let k = konst(a, m);
             let ghost a1 = *a;
@@ -740,6 +741,55 @@ pub open spec fn sflag_val(op: BinOp, w: u8, p: u64, s: u64, r: u64) -> u64 {
     }
 }
 
+/// The operands and the result of a signed operation: `i` and `j` their readings, `e` the exact result.
+#[verifier::spinoff_prover]
+proof fn lemma_sflag_parts(op: BinOp, it: IntTy, w: u8, u: u64, v: u64, p: u64, s: u64, r: u64, i: int, j: int, e: int)
+    requires
+        w_ok(w), w != 1, bits(it) == w, signed(it), op is Add || op is Sub,
+        p == u as nat % md(w), s == v as nat % md(w), binop(op, it, u as u128, v as u128) == r,
+        i == ival(it, u as u128), j == ival(it, v as u128), e == (if op is Add { i + j } else { i - j }),
+    ensures
+        sbit(w) == md(w) / 2, r == e % (md(w) as int), -sbit(w) <= i < sbit(w), -sbit(w) <= j < sbit(w), sext(w, p) == wrap(i), sext(w, s) == wrap(j),
+{
+    reveal(binop);
+    lemma_md(w);
+    lemma_ival_md(it, w, u as u128);
+    lemma_ival_md(it, w, v as u128);
+    lemma_order(it, w, u as u128, p, sbit(w));
+    lemma_order(it, w, v as u128, s, sbit(w));
+    lemma_trunc(it, w, e);
+}
+
+/// Below 64 bits: the exact result plus the sign bit is above the width's mask.
+#[verifier::spinoff_prover]
+proof fn lemma_sflag_narrow(op: BinOp, w: u8, i: int, j: int, e: int, t: u64)
+    requires
+        w == 8 || w == 16 || w == 32, op is Add || op is Sub, -sbit(w) <= i < sbit(w), -sbit(w) <= j < sbit(w),
+        e == (if op is Add { i + j } else { i - j }), t == (if op is Add { wrap(wrap(i) + wrap(j)) } else { wrap(wrap(i) - wrap(j)) }),
+    ensures (((md(w) - 1) as u64) < wrap(t + sbit(w))) == !(-(md(w) / 2) <= e < md(w) / 2),
+{
+    let h = sbit(w) as int;
+    lemma_wrap_sum(op, i, j);
+    assert(t == wrap(e));
+    assert(wrap(t + sbit(w)) == wrap(e + h)) by { lemma_wrap_sum(BinOp::Add, e, h); lemma_small(h); }
+    lemma_small(e + h);
+}
+
+/// At 64 bits: the wrapped result's signed value is on the wrong side of the first operand's.
+#[verifier::spinoff_prover]
+proof fn lemma_sflag_64(e: int, r: u64)
+    requires r == e % 0x1_0000_0000_0000_0000, -0x1_0000_0000_0000_0000 <= e < 0x1_0000_0000_0000_0000,
+    ensures
+        s64(r) == if e >= 0x8000_0000_0000_0000 { e - 0x1_0000_0000_0000_0000 } else if e < -0x8000_0000_0000_0000 { e + 0x1_0000_0000_0000_0000 } else { e },
+{
+    let m = 0x1_0000_0000_0000_0000int;
+    let h = 0x8000_0000_0000_0000int;
+    let c: int = if e >= h { e - m } else if e < -h { e + m } else { e };
+    lemma_mod_shift(e, c, m);
+    lemma_small(c);
+}
+
+#[verifier::spinoff_prover]
 pub proof fn lemma_sflag(op: BinOp, it: IntTy, w: u8, u: u64, v: u64, p: u64, s: u64, r: u64)
     requires
         w_ok(w), w != 1, bits(it) == w, signed(it), op is Add || op is Sub,
@@ -750,53 +800,20 @@ pub proof fn lemma_sflag(op: BinOp, it: IntTy, w: u8, u: u64, v: u64, p: u64, s:
         -(md(w) / 2) <= e < md(w) / 2
     })),
 {
-    reveal(binop);
-    lemma_md(w);
-    let m = md(w) as int;
-    let h = sbit(w) as int;
-    assert(sbit(w) == md(w) / 2);
+    hide(ival);
+    hide(sext);
+    hide(wrap);
     let (i, j) = (ival(it, u as u128), ival(it, v as u128));
     let e: int = if op is Add { i + j } else { i - j };
-    lemma_ival_md(it, w, u as u128);
-    lemma_ival_md(it, w, v as u128);
-    lemma_order(it, w, u as u128, p, sbit(w));
-    lemma_order(it, w, v as u128, s, sbit(w));
-    lemma_trunc(it, w, e);
-    assert(r == e % m);
-    assert(-h <= i < h && -h <= j < h);
-    let (x, y, z) = (sext(w, p), sext(w, s), sext(w, r));
-    lemma_pattern(i);
-    lemma_pattern(j);
+    lemma_sflag_parts(op, it, w, u, v, p, s, r, i, j, e);
     if w != 64 {
-        assert(x == wrap(i) && y == wrap(j));
-        lemma_pattern(i);
-        lemma_small(e);
-        let t: u64 = if op is Add { wrap(x + y) } else { wrap(x - y) };
-        lemma_wrap_sum(op, i, j);
-        assert(t == wrap(e));
-        lemma_pattern(e);
-        assert(wrap(t + sbit(w)) == wrap(e + h)) by { lemma_wrap_sum(BinOp::Add, e, h); lemma_small(h); }
-        lemma_small(e + h);
+        let t: u64 = if op is Add { wrap(wrap(i) + wrap(j)) } else { wrap(wrap(i) - wrap(j)) };
+        lemma_sflag_narrow(op, w, i, j, e, t);
     } else {
-        assert(x == wrap(i) && y == wrap(j));
-        // the wrapped result's sign extension is its own signed value
-        let rr = e % m;
-        let c: int = if e >= h { e - m } else if e < -h { e + m } else { e };
-        assert(-h <= c < h);
         lemma_order_bits(r);
-        assert(z == r);
-        assert(wrap(c) == r) by {
-            lemma_small(c);
-            if e >= h {
-                if e >= 0 { lemma_small(e); } 
-            }
-            lemma_mod_shift(e, c, m);
-        }
-        lemma_small(c);
-        assert(s64(z) == c);
-        lemma_small(i);
-        lemma_small(j);
-        assert(s64(x) == i && s64(y) == j);
+        lemma_sflag_64(e, r);
+        lemma_pattern(i);
+        lemma_pattern(j);
     }
 }
 
@@ -1050,17 +1067,21 @@ proof fn lemma_narrow(f: IntTy, wf: u8, wt: u8, a: u128, p: u64)
 {
     lemma_ival_md(f, wf, a);
     if signed(f) && ival(f, a) != p {
-        let mf = md(wf) as int;
         let mt = md(wt) as int;
         lemma_md(wf);
         lemma_md(wt);
-        assert(mf % mt == 0);
-        let k = mf / mt;
-        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(mf, mt);
-        assert(mt * k == mf);
+        let k = lemma_div_md(wf, wt);
         vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(-k, p as int, mt);
-        assert(mt * -k == -mf) by (nonlinear_arith) requires mt * k == mf;
+        assert(mt * -k == -(mt * k)) by (nonlinear_arith);
     }
+}
+
+/// A wider modulus is a multiple of a narrower one.
+pub proof fn lemma_div_md(wf: u8, wt: u8) -> (k: int)
+    requires w_ok(wf), w_ok(wt), wt <= wf,
+    ensures md(wt) * k == md(wf),
+{
+    md(wf) as int / md(wt) as int
 }
 
 } // verus!

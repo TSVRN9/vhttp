@@ -483,14 +483,4 @@ pub fn extend_x(h: Width, w: Width, x: u64) -> (r: u64)
     if t >= 0 { t as u64 } else { (m as i128 + t) as u64 }
 }
 
-// ---- witnesses ----
-
-/// Divisions by hand: `div` 100 by 7 is 14 rem 2; `idiv` -7 by 2 (AX = 0xfff9) is -3 rem -1; -128 by -1 is #DE.
-proof fn witness_div() {
-    assert(muldiv_val(MulDiv::Div, Width::W1, 7, 100, 0) == Some((14nat, 2nat, div_flags()))) by (compute_only);
-    assert(muldiv_val(MulDiv::Idiv, Width::W1, 2, 0xfff9, 0) == Some((0xfdnat, 0xffnat, div_flags()))) by (compute_only);
-    assert(muldiv_val(MulDiv::Idiv, Width::W1, 0xff, 0xff80, 0) is None) by (compute_only);
-    assert(muldiv_val(MulDiv::Div, Width::W4, 0, 1, 0) is None) by (compute_only);
-}
-
 } // verus!

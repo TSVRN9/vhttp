@@ -37,15 +37,19 @@ impl<'a> A<'a> {
     pub open spec fn fin(self) -> Seq<u8> { match self { A::W(b) => final(b)@, _ => seq![] } }
 }
 
-/// What a holder knows of the kernel: `x86::rt_call::kern_step` says how a call changes it. A new one knows nothing.
+/// What a holder knows of the kernel: `x86::rt_call::kern_step` says how a call changes it. A new one knows nothing, and there
+/// is an answer to every call made with it: what `Wrap` promises is not empty.
 pub tracked struct Kern<W> { ghost v: KernV, w: core::marker::PhantomData<W> }
 
 impl<W> Kern<W> {
     pub closed spec fn view(self) -> KernV { self.v }
 
     pub proof fn new() -> (tracked k: Kern<W>)
-        ensures k@ == (KernV { own: Set::empty(), log: Seq::empty() }),
-    { Kern { v: KernV { own: Set::empty(), log: Seq::empty() }, w: core::marker::PhantomData } }
+        ensures k@ == (KernV { own: Set::empty(), log: Seq::empty() }), x86::rt_call_wit::answers(k@),
+    {
+        x86::rt_call_wit::lemma_answers(KernV { own: Set::empty(), log: Seq::empty() });
+        Kern { v: KernV { own: Set::empty(), log: Seq::empty() }, w: core::marker::PhantomData }
+    }
 }
 
 pub open spec fn argv(nr: u64, a: Val, b: Val, c: Val, d: Val, e: Val, f: Val) -> Seq<Val> { seq![Val::Num(nr), a, b, c, d, e, f] }
@@ -129,7 +133,13 @@ pub fn log<W: Wrap>(b: &[u8], Tracked(k): Tracked<&mut Kern<W>>)
     }
 }
 
-/// `what:n` in one line on stderr, without the allocator or `core::fmt`, then exit.
+/// `b` to stderr in one call; what the kernel leaves over is lost. For `die`: no slicing, so nothing in it can panic, also as compiled.
+fn say<W: Wrap>(b: &[u8], Tracked(k): Tracked<&mut Kern<W>>) {
+    let _ = write::<W>(2, b, Tracked(k));
+}
+
+/// `what:n` in one line on stderr, without the allocator or `core::fmt`, then exit. The panic handler ends here, and the checked stack bound
+/// (`x86::stk`) refuses a panic inside a panic, so the machine code of this function must have no call that panics.
 pub fn die<W: Wrap>(what: &[u8], n: u64, code: u32) -> ! {
     let tracked mut k = Kern::<W>::new();
     let mut d = [0u8; 20];
@@ -146,12 +156,17 @@ pub fn die<W: Wrap>(what: &[u8], n: u64, code: u32) -> ! {
         n /= 10;
         if n == 0 { break; }
     }
-    let d: &[u8] = &d;
-    log::<W>(b"server stopped: ", Tracked(&mut k));
-    log::<W>(what, Tracked(&mut k));
-    log::<W>(b":", Tracked(&mut k));
-    log::<W>(vstd::slice::slice_subrange(d, i, 20), Tracked(&mut k));
-    log::<W>(b"\n", Tracked(&mut k));
+    say::<W>(b"server stopped: ", Tracked(&mut k));
+    say::<W>(what, Tracked(&mut k));
+    say::<W>(b":", Tracked(&mut k));
+    while i < 20
+        invariant i <= 20,
+        decreases 20 - i,
+    {
+        say::<W>(&[d[i]], Tracked(&mut k));
+        i += 1;
+    }
+    say::<W>(b"\n", Tracked(&mut k));
     W::exit(code)
 }
 
