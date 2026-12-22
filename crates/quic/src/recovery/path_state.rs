@@ -216,7 +216,7 @@ impl PathCc {
             recovery_start: None,
             bif: 0,
             ca_acked: 0,
-            app_limited: false,
+            app_limited: true,
             epoch,
         }
     }
@@ -372,7 +372,7 @@ impl PathCc {
         self.ssthresh = u64::MAX;
         self.recovery_start = None;
         self.ca_acked = 0;
-        self.app_limited = false;
+        self.app_limited = true;
         self.epoch = self.epoch + 1;
     }
 

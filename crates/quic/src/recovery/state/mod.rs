@@ -427,6 +427,29 @@ impl Recovery {
         self.len > 0 || self.td0.is_some() || self.td1.is_some() || self.td2.is_some()
     }
 
+    /// §7.8: whether path `q`'s window is underutilized.
+    pub fn under_used_b(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf_r(),
+            self.v().cc.contains_key(q),
+            old(b).n() >= x_rec(0),
+        ensures
+            r == under_used(self.v(), q),
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+        }
+        tick(Tracked(b), 1);
+        let i = self.find(q, Tracked(b));
+        proof {
+            self.lemma_slot(i as int);
+        }
+        let c = self.slots[i].cc.cwnd();
+        let bif = self.slots[i].cc.bif();
+        c >= bif && c - bif >= MAX_DATAGRAM as u64 && self.burst_sent <= BURST - MAX_DATAGRAM as u64
+    }
+
     pub fn window_room(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
         requires
             self.wf_r(),

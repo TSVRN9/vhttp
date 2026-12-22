@@ -2443,6 +2443,40 @@ impl RecSpaces {
         }
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
+    //# When this occurs, the congestion window
+    //# SHOULD NOT be increased in either slow start or congestion avoidance.
+    /// Path `q` marked application limited iff its window is underutilized (`cc_on_acked` then keeps the window). O(1).
+    pub fn mark_limited_b(&mut self, q: PathId, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).view().cc.contains_key(q),
+            old(bud).n() >= 2 * x_rec(0),
+        ensures
+            final(self).wf(),
+            epochs_kept(old(self).view(), final(self).view()),
+            final(self).clock() == old(self).clock(),
+            forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
+            forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
+            rec_step_app_limited(old(self).view(), final(self).view(), q, under_used(old(self).view(), q)),
+            rec_limited(final(self).view(), q),
+            old(bud).n() - final(bud).n() <= 2 * x_rec(0),
+    {
+        let ghost v = self.rec.v();
+        proof {
+            self.lemma_wf();
+        }
+        let limited = self.rec.under_used_b(q, Tracked(bud));
+        self.rec.set_app_limited(q, limited, Tracked(bud));
+        proof {
+            let w = self.rec.v();
+            assert(acct_kept(v, w));
+            lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock);
+            lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock);
+            lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock);
+        }
+    }
+
     /// A space's records in flight are the ones its store holds.
     pub proof fn lemma_flight_store(&self, k: PacketKind)
         requires

@@ -15,4 +15,3 @@ quic::RecoveryApi::drop_probe	not owed: an owed probe waits until it fits (`prob
 quic::RecoveryApi::on_discard	quic::conn discards through `RecSpaces::discard_b`, which meets the same `rec_step_discard`
 quic::RecoveryApi::probe_ok	a query: no step is owed (quic::conn states §6.2.2.1 as `pto_blocked_spec`)
 quic::RecoveryApi::pto_period	a query: no step is owed
-quic::RecoveryApi::set_app_limited	OWED by quic::conn: the window grows while underutilized (RFC 9002 §7.8; carryover owed-app-limited)

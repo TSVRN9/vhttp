@@ -140,7 +140,8 @@ pub open spec fn cc_init(epoch: u32) -> SpecPathCc {
         recovery_start: None,
         bytes_in_flight: 0,
         ca_acked: 0,
-        app_limited: false,
+        // Nothing is in flight: the window is underutilized (§7.8) until a poll finds it full (`rec_limited`).
+        app_limited: true,
         epoch,
     }
 }
@@ -1013,6 +1014,25 @@ pub open spec fn rec_step_drop_probe(old: SpecRecovery, new: SpecRecovery, k: Pa
 /// OD3: a new burst allowance.
 pub open spec fn rec_step_burst_reset(old: SpecRecovery, new: SpecRecovery) -> bool {
     new == SpecRecovery { burst_sent: 0, ..old }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
+//# When bytes in flight is smaller than the congestion window and
+//# sending is not pacing limited, the congestion window is
+//# underutilized.
+//
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
+//# A sender SHOULD NOT consider itself application limited if it
+//# would have fully utilized the congestion window without pacing delay.
+/// Path `q`'s window is underutilized: a full datagram more fits it (less room than that is a window in use, since a packet
+/// may not be split to fill it), and the burst limit, this sender's pacing (§7.7), does not hold the datagram back.
+pub open spec fn under_used(v: SpecRecovery, q: PathId) -> bool {
+    v.cc[q].bytes_in_flight + MAX_DATAGRAM <= v.cc[q].cwnd && !burst_spent(v)
+}
+
+/// Path `q`'s mark is right, both ways.
+pub open spec fn rec_limited(v: SpecRecovery, q: PathId) -> bool {
+    v.cc[q].app_limited == under_used(v, q)
 }
 
 /// D8: path `q`'s application-limited flag.

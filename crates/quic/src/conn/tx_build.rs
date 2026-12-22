@@ -1056,13 +1056,22 @@ impl Connection {
             // N7 (COORD-R3): the paths kept, and a datagram only on one of them.
             conn_paths_kept(old(self).view_spec(), final(self).view_spec()),
             conn_sent_held(old(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
+            // RFC 9002 §7.8: nothing more to send, so the window's use is known.
+            conn_limited(final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
     {
         // QC6CUT5-R4: a probe owed has its record slots before the datagram is built.
         self.free_room_b(Tracked(bud));
         let ghost m = *self;
         let r = self.poll_transmit_body_b(now, Tracked(bud));
+        let ghost n = *self;
+        if r.is_none() {
+            self.mark_limited_b(Tracked(bud));
+        }
         proof {
             reveal(Connection::tx_frame);
+            if r is None {
+                Connection::lemma_marked_tx(m, n, *self, now);
+            }
             Connection::lemma_freed_tx(*old(self), m, *self, now, r);
             Connection::lemma_conn_tx(*old(self), *self);
             Connection::lemma_close_tx_view(*old(self), m, r);
