@@ -52,6 +52,21 @@ proof fn lemma_same_req(old: SpecConn, m: SpecConn, n: SpecConn, path: PathId)
     assert(a.validated =~= b.validated);
 }
 
+/// Which packets a datagram's step processed does not read the send numbers.
+proof fn lemma_same_took(old: SpecConn, m: SpecConn, n: SpecConn, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>)
+    requires
+        m.v_dgram_took(old, path, ps, took),
+        m.spaces.recv_i == n.spaces.recv_i,
+        m.spaces.recv_h == n.spaces.recv_h,
+        m.spaces.recv_1 == n.spaces.recv_1,
+        m.paths == n.paths,
+    ensures
+        n.v_dgram_took(old, path, ps, took),
+{
+    reveal(SpecConn::v_dgram_took);
+    assert forall|k: PacketKind| m.v_recv(k) == n.v_recv(k) by {}
+}
+
 /// MC-19: any datagram may set the next 1-RTT packet number to any value, one already used among them (RFC 9000 §12.3:
 /// "A QUIC endpoint MUST NOT reuse a packet number within the same packet number space in one connection"; under RFC
 /// 9001 §5.3 that reuses the AEAD nonce): `spaces` is in no frame.
@@ -72,8 +87,14 @@ pub proof fn lemma_datagram_rewinds_numbers(
         conn_step_on_datagram(old, renumbered(new, sent_1), path, len, packets, error, now, rand),
         renumbered(new, sent_1).v_sent(PacketKind::OneRtt) == sent_1,
 {
-    lemma_same_req(old, new, renumbered(new, sent_1), path);
+    let c2 = renumbered(new, sent_1);
+    lemma_same_req(old, new, c2, path);
     reveal(crate::conn::conn_rec_kept);
+    if new.v_phase_spec() is Open {
+        let took = choose|took: Seq<bool>| took.len() == packets.len() && #[trigger] new.v_dgram_took(old, path, packets, took);
+        lemma_same_took(old, new, c2, path, packets, took);
+        assert(c2.v_dgram_took(old, path, packets, took));
+    }
 }
 
 /// MC-20: any datagram with a packet that authenticated may close an open connection, with any code or none.
@@ -265,6 +286,38 @@ proof fn lemma_alike_frames(old: SpecConn, new: SpecConn, c2: SpecConn, d: SpecO
     }
 }
 
+/// Nor does HANDSHAKE_DONE's clause.
+proof fn lemma_alike_done(old: SpecConn, new: SpecConn, c2: SpecConn, d: SpecOutDatagram, e: SpecOutDatagram)
+    requires
+        alike(d, e),
+        c2.hs == new.hs,
+        new.v_done_polled(old, d),
+    ensures
+        c2.v_done_polled(old, e),
+{
+    reveal(crate::conn::done_in);
+    let (ps, qs) = (d.packets, e.packets);
+    if crate::conn::done_in(ps) {
+        let i = choose|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt && crate::conn::has_done(ps[i].frames);
+        assert(packet_alike(ps[i], qs[i]));
+        lemma_alike_has_done(ps[i], qs[i]);
+    }
+}
+
+proof fn lemma_alike_has_done(p: SpecOutPacket, q: SpecOutPacket)
+    requires
+        packet_alike(p, q),
+        crate::conn::has_done(p.frames),
+    ensures
+        crate::conn::has_done(q.frames),
+{
+    reveal(crate::conn::has_done);
+    let (fs, gs) = (p.frames, q.frames);
+    let j = choose|j: int| 0 <= j < fs.len() && #[trigger] fs[j] is HandshakeDone;
+    assert(frame_alike(fs[j], gs[j]));
+    assert(gs[j] is HandshakeDone);
+}
+
 /// What `conn_step_poll_transmit` asks of the state after it does not read the log, nor the frames polled.
 proof fn lemma_retelling_state(old: SpecConn, new: SpecConn, now: u64, e: SpecOutDatagram, n: nat)
     ensures
@@ -339,6 +392,7 @@ pub proof fn lemma_poll_sends_other_bytes(
     hide(SpecConn::v_acks_later);
     hide(SpecConn::v_probes_out);
     hide(SpecConn::v_streams_out);
+    hide(SpecConn::v_done_polled);
     let d2 = retold_datagram(d, m, n, x);
     let c2 = retelling(new, d2);
     lemma_alike(d, m, n, x);
@@ -349,12 +403,25 @@ pub proof fn lemma_poll_sends_other_bytes(
     assert(c2.out_log =~= old.out_log.push(d2));
     lemma_alike_transmit(old, new, c2, d, d2);
     lemma_alike_frames(old, new, c2, d, d2);
+    lemma_alike_done(old, new, c2, d, d2);
     lemma_retelling_state(old, new, now, d2, out_datagram_len(d));
     assert forall|i: int| 0 <= i < d2.packets.len() implies (#[trigger] d2.packets[i]).pn < PN_MAX by {
         reveal(alike);
         assert(packet_alike(d.packets[i], d2.packets[i]));
         assert(d.packets[i].pn < PN_MAX);
     }
+}
+
+/// The CRYPTO frame of RFC 9001 Appendix A.2 takes 245 bytes, whatever its 241 bytes of data (for the shell's critic).
+pub proof fn lemma_a_crypto_len(ch: Seq<u8>)
+    requires
+        ch.len() == 241,
+    ensures
+        crate::frame::spec_frame_bytes(SpecFrame::Crypto { offset: 0, data: ch }).len() == 245,
+{
+    wire::varint::theorem_serialize_matches_rfc(6);
+    wire::varint::theorem_serialize_matches_rfc(0);
+    wire::varint::theorem_serialize_matches_rfc(241);
 }
 
 } // verus!
