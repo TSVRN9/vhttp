@@ -475,9 +475,12 @@ impl RetryKey {
         put_lv(odcid, &mut m);
         put_lv(addr, &mut m);
         assert(m@ =~= retry_mac_input(e, addr@, odcid@));
-        // the key's one read (bind-retry: where the secret-reach check can take it as a source)
-        let k = self.key.as_slice();
-        hmac_sha256_work(k, m.as_slice())
+        // the key's one read, into an object of its own: what is sliced holds nothing public (leak_xd::x_secrets)
+        let mut k = self.key;
+        let r = hmac_sha256_work(k.as_slice(), m.as_slice());
+        byteq::wipe::wipe32(&mut k);
+        assert(k@ == byteq::wipe::zeroed(32));
+        r
     }
 
     /// `token_check`: what `token` from `addr` is, by one MAC.
