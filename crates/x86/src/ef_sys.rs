@@ -313,6 +313,20 @@ proof fn lemma_bounds(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MSta
     assert(arg_ok(kn, mem, l, nr, a, c, 1) && arg_ok(kn, mem, l, nr, a, c, 2));
 }
 
+/// What was delivered to three buffers, the second of four bytes.
+#[verifier::spinoff_prover]
+proof fn lemma_three(d: MState, x: u64, y: u64, z: u64, r: nat, m: nat)
+    ensures gets(d, seq![x, y, z], seq![r, 4nat, m], bytes(d, x, r) + bytes(d, y, 4) + bytes(d, z, m)),
+{
+    let (ms, ns, g1, g2, g3) = (seq![x, y, z], seq![r, 4nat, m], bytes(d, x, r), bytes(d, y, 4), bytes(d, z, m));
+    let got = g1 + g2 + g3;
+    reveal_with_fuel(es::total, 4);
+    assert(es::total(ns, 0) == 0 && es::total(ns, 1) == r && es::total(ns, 2) == r + 4);
+    assert forall|k: int, i: int| 0 <= k < ns.len() && 0 <= i < ns[k] implies #[trigger] d.mem[wrap(#[trigger] ms[k] + i)] == got[es::total(ns, k as nat) + i] by {
+        if k == 0 { assert(got[i] == g1[i]); } else if k == 1 { assert(got[r + i] == g2[i]); } else { assert(got[r + 4 + i] == g3[i]); }
+    }
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_got_recv(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MState, d: MState) -> (ns: Seq<nat>)
     requires
@@ -340,11 +354,8 @@ proof fn lemma_got_recv(kn: Known, mem: Mem, l: Lie, nr: nat, a: Seq<nat>, c: MS
     assert(es::delivered(nr, sc.outs, q) == Some(ns));
     reveal_with_fuel(es::total, 4);
     assert(es::total(ns, 0) == 0 && es::total(ns, 1) == r && es::total(ns, 2) == r + 4 && es::total(ns, 3) == r + 4 + m);
-    assert(gets(d, outs_at(nr, c), ns, q.got)) by {
-        assert forall|k: int, i: int| 0 <= k < ns.len() && 0 <= i < ns[k] implies #[trigger] d.mem[wrap(#[trigger] outs_at(nr, c)[k] + i)] == q.got[es::total(ns, k as nat) + i] by {
-            if k == 0 { assert(q.got[i] == g1[i]); } else if k == 1 { assert(q.got[r + i] == g2[i]); } else { assert(q.got[r + 4 + i] == g3[i]); }
-        }
-    }
+    assert(outs_at(nr, c) =~= seq![arg(c, 1), arg(c, 5), arg(c, 4)]);
+    lemma_three(d, arg(c, 1), arg(c, 5), arg(c, 4), r as nat, m);
     ns
 }
 
