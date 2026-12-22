@@ -46,9 +46,6 @@ pub const K_P256: u64 = 0x2_4140;
 /// (RSA-4096, `c_rsa_sign_max()` 0x680_0000) plus `cv_content`'s 260: the sum of the parts, no allowance.
 pub const K_SIGN: u64 = 0x680_0104;
 
-/// One key-schedule step (an HKDF-Extract or Expand-Label, an HMAC: a few SHA-256 blocks).
-pub const K_KDF: u64 = 0x400;
-
 /// ServerHello with an empty legacy_session_id_echo and a 65-byte secp256r1 share.
 pub const SH_LEN: usize = 123;
 
