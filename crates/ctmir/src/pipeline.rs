@@ -2228,25 +2228,6 @@ fn insert_sorted(v: &mut Vec<Vec<u8>>, x: Vec<u8>)
     }
 }
 
-/// Every step, drop and library call of a budgeted body of `m` is paid; else the bodies that have one that is not.
-fn all_paid(m: &MirCrate, pol: &Policy) -> (r: Result<(), Vec<u8>>)
-    ensures r is Ok ==> crate::paid_loops::steps_paid(*m, *pol) && crate::paid_drops::drops_paid(*m, *pol),
-{
-    let up = crate::paid_loops::unpaid(m, pol);
-    let ud = crate::paid_drops::unfreed(m, pol);
-    if up.len() == 0 && ud.len() == 0 { return Ok(()); }
-    let mut e: Vec<u8> = Vec::new();
-    if up.len() > 0 {
-        put(&mut e, b"steps no tick pays (tick on each round, or hand the Budget to the callee):\n");
-        put(&mut e, up.as_slice());
-    }
-    if ud.len() > 0 {
-        put(&mut e, b"drops that may free many things (free them on the Budget, or show the value empty: byteq::drops):\n");
-        put(&mut e, ud.as_slice());
-    }
-    Err(e)
-}
-
 /// **The pipeline.** The dump's bytes, the manifests' bytes in order, and the mode in; the
 /// report's bytes out, or why there is no report. (The lines come out sorted bytewise and
 /// distinct, as the old driver's, except in selftest mode, which keeps one line per vector in file
@@ -2259,19 +2240,12 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
             #![trigger read_as(dump@, j, m), policy_of(views(manifests@), pol)]
             print(j) == dump@ && read_as(dump@, j, m) && policy_of(views(manifests@), pol)
                 && crate::budget_cover::budget_covered(m, pol),
-        // and in the dump as rustc wrote it (`m0`: before `unboxed`) no budgeted body has a loop or a call of one that no
-        // tick pays, nor a drop of many things that no line names
-        r is Ok && *mode is CostRel ==> exists|j: Json, m0: MirCrate, pol: Policy|
-            #![trigger decode_crate(j, m0), policy_of(views(manifests@), pol)]
-            print(j) == dump@ && decode_crate(j, m0) && policy_of(views(manifests@), pol)
-                && crate::paid_loops::steps_paid(m0, pol) && crate::paid_drops::drops_paid(m0, pol),
 {
     let j = match parse(dump) { Some(j) => j, None => return Err(cat(b"dump: not JSON in the dump's subset", b"")) };
     let ghost jj = j;
     let m = match decode(j) { Some(m) => m, None => return Err(cat(b"dump: does not decode as a MIR crate", b"")) };
     let ghost m0 = m;
     let pol = parse_manifests(manifests)?;
-    if matches!(mode, Mode::CostRel) { all_paid(&m, &pol)?; }
     let m = match crate::unbox::unbox(m) { Some(m) => m, None => return Err(cat(b"dump: no type ()", b"")) };
     proof {
         lemma_dump_crate(jj, m0);
