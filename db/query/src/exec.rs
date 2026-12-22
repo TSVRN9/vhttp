@@ -25,6 +25,7 @@ use crate::schema::*;
 use crate::sem::*;
 use crate::sort::*;
 use crate::store::*;
+use crate::uniq::*;
 use crate::val::*;
 use vstd::prelude::*;
 
@@ -136,15 +137,15 @@ proof fn lemma_no_more_than(s: Seq<usize>, n: nat)
     vstd::set_lib::lemma_len_subset(t.to_set(), vstd::set_lib::set_int_range(0, n as int));
 }
 
-pub proof fn lemma_make_schema(cols: Seq<SColDef>, pk: Seq<Name>)
+proof fn lemma_make_base(cols: Seq<SColDef>, pks: Seq<Seq<Name>>)
     ensures
-        make_schema(cols, pk) matches Ok(sc) ==> schema_wf(sc),
+        make_base(cols, pks) matches Ok(sc) ==> schema_wf(sc),
 {
-    if let Ok(sc) = make_schema(cols, pk) {
+    if let Ok(sc) = make_base(cols, pks) {
         let pc = plain_cols(cols);
         let scope = scope_of(Seq::empty(), pc);
-        let ns = if pk.len() > 0 {
-            pk
+        let ns = if pks.len() > 0 {
+            pks[0]
         } else {
             col_pks(cols)
         };
@@ -161,18 +162,52 @@ pub proof fn lemma_make_schema(cols: Seq<SColDef>, pk: Seq<Name>)
     }
 }
 
-/// A new index keeps the table's schema well formed.
-proof fn lemma_make_index(sc: SSchema, table: Name, name: Name, cols: Seq<Name>)
+proof fn lemma_add_uniqs(sc: SSchema, us: Seq<Seq<Name>>)
     requires
         schema_wf(sc),
     ensures
-        make_index(sc, table, name, cols) matches Ok(x) ==> idx_wf(sc.idx.push(x), sc.cols.len()),
+        add_uniqs(sc, us) matches Ok(s) ==> schema_wf(s),
+    decreases us.len(),
+{
+    hide(make_index);
+    hide(uniq_name);
+    if us.len() > 0 {
+        lemma_add_uniqs(sc, us.drop_last());
+        if let Ok(s) = add_uniqs(sc, us.drop_last()) {
+            lemma_make_index(s, Seq::empty(), uniq_name(us.len()), us.last(), true);
+        }
+    }
+}
+
+pub proof fn lemma_make_schema(cols: Seq<SColDef>, cons: Seq<STabCon>)
+    ensures
+        make_schema(cols, cons) matches Ok(sc) ==> schema_wf(sc),
+{
+    hide(make_base);
+    hide(add_uniqs);
+    hide(schema_wf);
+    lemma_make_base(cols, tab_pks(cons));
+    if let Ok(sc) = make_base(cols, tab_pks(cons)) {
+        lemma_add_uniqs(sc, col_uniqs(cols) + tab_uniqs(cons));
+    }
+}
+
+/// A new index keeps the table's schema well formed.
+proof fn lemma_make_index(sc: SSchema, table: Name, name: Name, cols: Seq<Name>, uniq: bool)
+    requires
+        schema_wf(sc),
+    ensures
+        make_index(sc, table, name, cols, uniq) matches Ok(x) ==> {
+            &&& x.uniq == uniq
+            &&& idx_wf(sc.idx.push(x), sc.cols.len())
+            &&& forall|k: int| 0 <= k < x.cols.len() ==> #[trigger] x.cols[k] < sc.cols.len()
+        },
 {
     let scope = scope_of(table, sc.cols);
     let n = sc.cols.len();
     lemma_bind_cols_ok(scope, cols);
     lemma_ix_pos(sc.idx, name);
-    if let Ok(x) = make_index(sc, table, name, cols) {
+    if let Ok(x) = make_index(sc, table, name, cols, uniq) {
         lemma_no_more_than(x.cols, n);
         let t = sc.idx.push(x);
         assert forall|i: int, j: int| 0 <= i < j < t.len() implies (#[trigger] t[i]).name != (#[trigger] t[j]).name by {
@@ -218,15 +253,15 @@ proof fn lemma_at_table<M: OrderedMap>(m: M, db: SDb, n: Name)
 }
 
 #[verifier::spinoff_prover]
-fn exec_create<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, cols: &Vec<ColDef>, pk: &Vec<Vec<u8>>, Ghost(params): Ghost<Seq<SVal>>, Ghost(
+fn exec_create<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, cols: &Vec<ColDef>, cons: &Vec<TabCon>, Ghost(params): Ghost<Seq<SVal>>, Ghost(
     db,
 ): Ghost<SDb>) -> (r: Result<Out, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
     ensures
         final(m).base() == old(m).base(),
-        ran(*old(m), *final(m), db, sem(SStmt::Create { name: name@, cols: defsv(cols@), pk: names(pk@) }, params, db), r),
-        paid(old(m).work(), final(m).work(), cost(SStmt::Create { name: name@, cols: defsv(cols@), pk: names(pk@) }, params, db), r),
+        ran(*old(m), *final(m), db, sem(SStmt::Create { name: name@, cols: defsv(cols@), cons: consv(cons@) }, params, db), r),
+        paid(old(m).work(), final(m).work(), cost(SStmt::Create { name: name@, cols: defsv(cols@), cons: consv(cons@) }, params, db), r),
 {
     hide(sem);
     hide(cost);
@@ -235,8 +270,8 @@ fn exec_create<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, cols: &Vec<ColDe
     hide(stores);
     hide(make_schema);
     proof {
-        lemma_cost_ddl(name@, name@, defsv(cols@), names(pk@), Seq::empty(), params, db);
-        lemma_sem_create(name@, defsv(cols@), names(pk@), params, db);
+        lemma_cost_ddl(name@, name@, defsv(cols@), consv(cons@), Seq::empty(), false, params, db);
+        lemma_sem_create(name@, defsv(cols@), consv(cons@), params, db);
     }
     match load_schema(m, name, Ghost(db)) {
         Err(e) => return Err(DbErr::Store(e)),
@@ -247,9 +282,9 @@ fn exec_create<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, cols: &Vec<ColDe
         return Err(DbErr::Sql(SqlErr::TooMany));
     }
     proof {
-        lemma_make_schema(defsv(cols@), names(pk@));
+        lemma_make_schema(defsv(cols@), consv(cons@));
     }
-    match make_schema_exec(cols, pk) {
+    match make_schema_exec(cols, cons) {
         Err(e) => Err(DbErr::Sql(e)),
         Ok(sc) => match create_table(m, name, &sc, Ghost(db)) {
             Err(e) => Err(DbErr::Store(e)),
@@ -326,6 +361,7 @@ fn need_schema<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, Ghost(db): Ghost
     }
 }
 
+#[verifier::spinoff_prover]
 fn exec_drop<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, Ghost(params): Ghost<Seq<SVal>>, Ghost(db): Ghost<SDb>) -> (r: Result<
     Out,
     DbErr<M::Error>,
@@ -342,7 +378,7 @@ fn exec_drop<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, Ghost(params): Gho
     hide(db_wf);
     hide(stores);
     proof {
-        lemma_cost_ddl(name@, name@, Seq::empty(), Seq::empty(), Seq::empty(), params, db);
+        lemma_cost_ddl(name@, name@, Seq::empty(), Seq::empty(), Seq::empty(), false, params, db);
         lemma_sem_drop(name@, params, db);
     }
     let sc = need_schema(m, name, Ghost(db))?;
@@ -352,11 +388,13 @@ fn exec_drop<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, Ghost(params): Gho
     }
 }
 
+#[verifier::spinoff_prover]
 fn exec_create_index<M: OrderedMap>(
     m: &mut Meter<M>,
     name: &Vec<u8>,
     table: &Vec<u8>,
     cols: &Vec<Vec<u8>>,
+    uniq: bool,
     Ghost(params): Ghost<Seq<SVal>>,
     Ghost(db): Ghost<SDb>,
 ) -> (r: Result<Out, DbErr<M::Error>>)
@@ -364,8 +402,8 @@ fn exec_create_index<M: OrderedMap>(
         ready(*old(m), db),
     ensures
         final(m).base() == old(m).base(),
-        ran(*old(m), *final(m), db, sem(SStmt::CreateIndex { name: name@, table: table@, cols: names(cols@) }, params, db), r),
-        paid(old(m).work(), final(m).work(), cost(SStmt::CreateIndex { name: name@, table: table@, cols: names(cols@) }, params, db), r),
+        ran(*old(m), *final(m), db, sem(SStmt::CreateIndex { name: name@, table: table@, cols: names(cols@), uniq }, params, db), r),
+        paid(old(m).work(), final(m).work(), cost(SStmt::CreateIndex { name: name@, table: table@, cols: names(cols@), uniq }, params, db), r),
 {
     hide(sem);
     hide(cost);
@@ -374,16 +412,29 @@ fn exec_create_index<M: OrderedMap>(
     hide(stores);
     hide(idx_wf);
     proof {
-        lemma_cost_ddl(name@, table@, Seq::empty(), Seq::empty(), names(cols@), params, db);
-        lemma_sem_create_index(name@, table@, names(cols@), params, db);
+        lemma_cost_ddl(name@, table@, Seq::empty(), Seq::empty(), names(cols@), uniq, params, db);
+        lemma_sem_create_index(name@, table@, names(cols@), uniq, params, db);
     }
     let sc = need_schema(m, table, Ghost(db))?;
-    match make_index_exec(&sc, table, name, cols) {
+    match make_index_exec(&sc, table, name, cols, uniq) {
         Err(e) => Err(DbErr::Sql(e)),
         Ok(x) => {
             proof {
                 assert(sc@.cols.len() == sc.cols@.len());
-                lemma_make_index(sc@, table@, name@, names(cols@));
+                lemma_make_index(sc@, table@, name@, names(cols@), uniq);
+                assert(sc@.idx.push(x@)[sc@.idx.len() as int] == x@);
+            }
+            if uniq {
+                let hd = head_exec(true, table);
+                match uniq_rows_exec(m, &hd, &x, Ghost(sc@), Ghost(table@), Ghost(db)) {
+                    Err(e) => return Err(DbErr::Store(e)),
+                    Ok(false) => return Err(DbErr::Sql(SqlErr::Unique)),
+                    Ok(true) => {},
+                }
+            } else {
+                assert(uniq_rows(x@, db[table@].rows)) by {
+                    reveal(uniq_rows);
+                }
             }
             match add_index(m, table, sc, x, Ghost(db)) {
                 Err(e) => Err(DbErr::Store(e)),
@@ -393,6 +444,7 @@ fn exec_create_index<M: OrderedMap>(
     }
 }
 
+#[verifier::spinoff_prover]
 fn exec_drop_index<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, table: &Vec<u8>, Ghost(params): Ghost<Seq<SVal>>, Ghost(db): Ghost<SDb>) -> (r:
     Result<Out, DbErr<M::Error>>)
     requires
@@ -405,8 +457,10 @@ fn exec_drop_index<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, table: &Vec<
     hide(sem);
     hide(cost);
     hide(stores);
+    hide(db_wf);
+    hide(schema_wf);
     proof {
-        lemma_cost_ddl(name@, table@, Seq::empty(), Seq::empty(), Seq::empty(), params, db);
+        lemma_cost_ddl(name@, table@, Seq::empty(), Seq::empty(), Seq::empty(), false, params, db);
         lemma_sem_drop_index(name@, table@, params, db);
     }
     let sc = need_schema(m, table, Ghost(db))?;
@@ -521,7 +575,7 @@ fn replace_rows<M: OrderedMap>(
             old(m).work(),
             final(m).work(),
             Cost {
-                reads: new@.len() + 2 * ((gone@.len() + new@.len()) * sc@.idx.len()),
+                reads: new@.len() + 2 * (gone@.len() * sc@.idx.len()) + 3 * (new@.len() * sc@.idx.len()),
                 writes: 2 * ((gone@.len() + new@.len()) * (1 + sc@.idx.len())),
                 ..free_of_charge()
             },
@@ -547,7 +601,6 @@ fn replace_rows<M: OrderedMap>(
     assert((gone@.len() + new@.len()) * e == gone@.len() * e + new@.len() * e) by (nonlinear_arith);
     assert(gone@.len() * e >= 0 && new@.len() * e >= 0) by (nonlinear_arith);
     let ghost g = sc@.idx.len();
-    assert((gone@.len() + new@.len()) * g == gone@.len() * g + new@.len() * g) by (nonlinear_arith);
     assert(gone@.len() * g >= 0 && new@.len() * g >= 0) by (nonlinear_arith);
     let ghost rs = db[n].rows;
     let ghost base = kept(pred, rs);
@@ -1064,11 +1117,11 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
     hide(collect);
     lemma_wf_at(db);
     match q {
-        SStmt::Create { name, cols, pk } => {
-            lemma_sem_create(name, cols, pk, params, db);
-            lemma_make_schema(cols, pk);
+        SStmt::Create { name, cols, cons } => {
+            lemma_sem_create(name, cols, cons, params, db);
+            lemma_make_schema(cols, cons);
             if name.len() > MAX_NAME {
-            } else if let Ok(schema) = make_schema(cols, pk) {
+            } else if let Ok(schema) = make_schema(cols, cons) {
                 let t = STable { schema, rows: Seq::empty() };
                 assert(table_wf(t)) by {
                     reveal(table_wf);
@@ -1079,17 +1132,23 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
         SStmt::Drop { name } => {
             lemma_sem_drop(name, params, db);
         },
-        SStmt::CreateIndex { name, table, cols } => {
-            lemma_sem_create_index(name, table, cols, params, db);
+        SStmt::CreateIndex { name, table, cols, uniq } => {
+            lemma_sem_create_index(name, table, cols, uniq, params, db);
             if db.dom().contains(table) {
                 let sc = db[table].schema;
                 assert(table_wf(db[table]));
                 assert(schema_wf(sc)) by {
                     reveal(table_wf);
                 }
-                lemma_make_index(sc, table, name, cols);
-                if let Ok(x) = make_index(sc, table, name, cols) {
-                    lemma_idx_table(db, table, sc.idx.push(x));
+                lemma_make_index(sc, table, name, cols, uniq);
+                if let Ok(x) = make_index(sc, table, name, cols, uniq) {
+                    if uniq_rows(x, db[table].rows) {
+                        assert(all_uniq(sc.idx, db[table].rows)) by {
+                            reveal(table_wf);
+                        }
+                        lemma_push_uniq(sc.idx, x, db[table].rows);
+                        lemma_idx_table(db, table, sc.idx.push(x));
+                    }
                 }
             }
         },
@@ -1108,6 +1167,10 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
                 }
                 if i < sc.idx.len() {
                     lemma_remove_idx(sc.idx, i, sc.cols.len());
+                    assert(all_uniq(sc.idx, db[table].rows)) by {
+                        reveal(table_wf);
+                    }
+                    lemma_remove_uniq(sc.idx, i, db[table].rows);
                     lemma_idx_table(db, table, sc.idx.remove(i));
                 }
             }
@@ -1168,6 +1231,7 @@ proof fn lemma_idx_table(db: SDb, n: Name, idx: Seq<SIndex>)
         db_wf(db),
         db.dom().contains(n),
         idx_wf(idx, db[n].schema.cols.len()),
+        all_uniq(idx, db[n].rows),
     ensures
         db_wf(with_idx(db, n, idx)),
 {
@@ -1233,9 +1297,9 @@ pub fn execute_on<M: OrderedMap>(m: &mut Meter<M>, q: &Stmt, params: &Vec<Value>
         lemma_cost_txn(vals(params@), db);
     }
     match q {
-        Stmt::Create { name, cols, pk } => exec_create(m, name, cols, pk, Ghost(vals(params@)), Ghost(db)),
+        Stmt::Create { name, cols, cons } => exec_create(m, name, cols, cons, Ghost(vals(params@)), Ghost(db)),
         Stmt::Drop { name } => exec_drop(m, name, Ghost(vals(params@)), Ghost(db)),
-        Stmt::CreateIndex { name, table, cols } => exec_create_index(m, name, table, cols, Ghost(vals(params@)), Ghost(db)),
+        Stmt::CreateIndex { name, table, cols, uniq } => exec_create_index(m, name, table, cols, *uniq, Ghost(vals(params@)), Ghost(db)),
         Stmt::DropIndex { name, table } => exec_drop_index(m, name, table, Ghost(vals(params@)), Ghost(db)),
         Stmt::Insert { table, cols, rows } => exec_insert(m, table, cols, rows, params, Ghost(db)),
         Stmt::Select(s) => exec_select(m, s, params, Ghost(db)),

@@ -50,6 +50,23 @@ pub open spec fn tab_tables(tabs: Seq<Tab>, db: SDb) -> Seq<STable> {
     tabs.map_values(|t: Tab| db[t.name@])
 }
 
+/// A scan from the head on gives the whole table.
+pub proof fn lemma_scan_all(db: SDb, n: Name)
+    requires
+        db_wf(db),
+        db.dom().contains(n),
+    ensures
+        scan_at(db, n, head(true, n), 0),
+{
+    let rs = db[n].rows;
+    let i = lemma_scan_start(db, n, Seq::empty(), rs.len() as int);
+    assert(enc_vals(Seq::<SVal>::empty()) =~= Seq::<u8>::empty());
+    assert(row_key(n, Seq::empty()) =~= head(true, n));
+    if i > 0 {
+        assert(row_cmp(Seq::empty(), key_of(db[n].schema, rs[0])) != Ordering::Greater);
+    }
+}
+
 /// Where a scan with lower bounds `lo` starts.
 pub proof fn lemma_scan_start(db: SDb, n: Name, lo: SRow, i: int) -> (r: int)
     requires

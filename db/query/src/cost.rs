@@ -15,6 +15,8 @@ use crate::sort::*;
 #[cfg(verus_only)]
 use crate::stage::*;
 #[cfg(verus_only)]
+use crate::uniq::*;
+#[cfg(verus_only)]
 use crate::val::*;
 use vstd::prelude::*;
 
@@ -72,9 +74,10 @@ pub open spec fn move_cost(sc: SSchema, n: nat) -> Cost {
     Cost { reads: n * sc.idx.len(), writes: n * (1 + sc.idx.len()), ..free_of_charge() }
 }
 
-/// `n` new rows: the key of each is looked up, and it is put in; those before a wrong one are taken out again.
+/// `n` new rows: the key of each is looked up, and its columns in each UNIQUE index, and it is put in; those before a wrong one are
+/// taken out again.
 pub open spec fn insert_cost(sc: SSchema, n: nat) -> Cost {
-    Cost { reads: n + 2 * (n * sc.idx.len()), writes: 2 * (n * (1 + sc.idx.len())), ..free_of_charge() }
+    Cost { reads: n + 3 * (n * sc.idx.len()), writes: 2 * (n * (1 + sc.idx.len())), ..free_of_charge() }
 }
 
 /// What UPDATE and DELETE read a table with: the new row, if any, and the old.
@@ -88,7 +91,7 @@ pub open spec fn update_cost(t: STable, pred: SRExpr, out: Seq<SRExpr>) -> Cost 
     let c = collect_cost(st, seq![t]);
     let n = given(st, seq![t]);
     let k = t.schema.idx.len();
-    Cost { reads: c.reads + n + 4 * (n * k), writes: 4 * (n * (1 + k)), peak: c.peak + 2 * kept_of(st, seq![t]), ..c }
+    Cost { reads: c.reads + n + 5 * (n * k), writes: 4 * (n * (1 + k)), peak: c.peak + 2 * kept_of(st, seq![t]), ..c }
 }
 
 pub open spec fn delete_cost(t: STable, pred: SRExpr) -> Cost {
@@ -96,6 +99,15 @@ pub open spec fn delete_cost(t: STable, pred: SRExpr) -> Cost {
     let c = collect_cost(st, seq![t]);
     let (n, k) = (given(st, seq![t]), t.schema.idx.len());
     Cost { reads: c.reads + n * k, writes: n * (1 + k), peak: c.peak + 2 * kept_of(st, seq![t]), ..c }
+}
+
+/// CREATE UNIQUE INDEX first reads the rows and sorts their columns, then does what CREATE INDEX does.
+pub open spec fn new_index_cost(t: STable, uniq: bool) -> Cost {
+    if uniq {
+        then(uniq_cost(t.rows.len()), index_cost(t))
+    } else {
+        index_cost(t)
+    }
 }
 
 /// CREATE INDEX and DROP INDEX read the table once and have its entries in memory.
@@ -129,9 +141,9 @@ pub open spec fn on_table(db: SDb, n: Name, c: spec_fn(STable) -> Cost) -> Cost 
 /// The cost of a statement on the database `db`.
 pub open spec fn cost(s: SStmt, params: Seq<SVal>, db: SDb) -> Cost {
     match s {
-        SStmt::Create { name, cols, pk } => Cost { reads: 1, writes: 1, cmps: 0, peak: 0 },
+        SStmt::Create { name, cols, cons } => Cost { reads: 1, writes: 1, cmps: 0, peak: 0 },
         SStmt::Drop { name } => on_table(db, name, |t: STable| drop_cost(t)),
-        SStmt::CreateIndex { name, table, cols } => on_table(db, table, |t: STable| index_cost(t)),
+        SStmt::CreateIndex { name, table, cols, uniq } => on_table(db, table, |t: STable| new_index_cost(t, uniq)),
         SStmt::DropIndex { name, table } => on_table(db, table, |t: STable| index_cost(t)),
         SStmt::Insert { table, cols, rows } => on_table(
             db,
@@ -169,13 +181,13 @@ pub open spec fn cost(s: SStmt, params: Seq<SVal>, db: SDb) -> Cost {
 
 // `cost`, one statement at a time, for proofs that need only the case at hand.
 
-pub proof fn lemma_cost_ddl(name: Name, table: Name, cols: Seq<SColDef>, pk: Seq<Name>, ics: Seq<Name>, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_cost_ddl(name: Name, table: Name, cols: Seq<SColDef>, cons: Seq<STabCon>, ics: Seq<Name>, uniq: bool, params: Seq<SVal>, db: SDb)
     ensures
-        cost(SStmt::Create { name, cols, pk }, params, db) == (Cost { reads: 1, writes: 1, cmps: 0, peak: 0 }),
+        cost(SStmt::Create { name, cols, cons }, params, db) == (Cost { reads: 1, writes: 1, cmps: 0, peak: 0 }),
         cost(SStmt::Drop { name }, params, db) == after(1, if db.dom().contains(name) { drop_cost(db[name]) } else { free_of_charge() }),
-        cost(SStmt::CreateIndex { name, table, cols: ics }, params, db) == after(
+        cost(SStmt::CreateIndex { name, table, cols: ics, uniq }, params, db) == after(
             1,
-            if db.dom().contains(table) { index_cost(db[table]) } else { free_of_charge() },
+            if db.dom().contains(table) { new_index_cost(db[table], uniq) } else { free_of_charge() },
         ),
         cost(SStmt::DropIndex { name, table }, params, db) == after(
             1,
@@ -259,7 +271,7 @@ pub proof fn lemma_update_bill(b0: Work, b1: Work, b2: Work, b3: Work, t: STable
             let st = pick_stage(pred, out, t.schema.cols.len());
             n == given(st, seq![t]) && spent(b1, b2, collect_cost(st, seq![t]), 2 * n, true) && kept_of(st, seq![t]) == n
         }),
-        spent(b2, b3, Cost { reads: n + 2 * ((n + n) * t.schema.idx.len()), writes: 2 * ((n + n) * (1 + t.schema.idx.len())), ..free_of_charge() }, 0, ok),
+        spent(b2, b3, Cost { reads: n + 5 * (n * t.schema.idx.len()), writes: 2 * ((n + n) * (1 + t.schema.idx.len())), ..free_of_charge() }, 0, ok),
     ensures
         ok ==> b3.held >= 2 * n && spent(b0, Work { held: (b3.held - 2 * n) as nat, ..b3 }, after(1, update_cost(t, pred, out)), 0, true),
         spent(b0, b3, after(1, update_cost(t, pred, out)), 0, false),
@@ -273,8 +285,6 @@ pub proof fn lemma_update_bill(b0: Work, b1: Work, b2: Work, b3: Work, t: STable
     }
     let e = 1 + t.schema.idx.len();
     assert(2 * ((n + n) * e) == 4 * (n * e)) by (nonlinear_arith);
-    let k = t.schema.idx.len();
-    assert(2 * ((n + n) * k) == 4 * (n * k)) by (nonlinear_arith);
 }
 
 pub proof fn lemma_delete_bill(b0: Work, b1: Work, b2: Work, b3: Work, t: STable, pred: SRExpr, n: nat, ok: bool)

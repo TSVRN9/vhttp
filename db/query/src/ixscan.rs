@@ -43,7 +43,7 @@ pub open spec fn ahead(db: SDb, n: Name, x: SIndex, from: Bytes, i: int) -> bool
 }
 
 /// What lies between two strings that start with `h` starts with `h`.
-proof fn lemma_between(h: Bytes, f: Bytes, g: Bytes, k: Bytes)
+pub proof fn lemma_between(h: Bytes, f: Bytes, g: Bytes, k: Bytes)
     requires
         bytes_cmp(h + f, k) != Ordering::Greater,
         bytes_cmp(k, h + g) != Ordering::Greater,
@@ -67,7 +67,7 @@ proof fn lemma_between(h: Bytes, f: Bytes, g: Bytes, k: Bytes)
 }
 
 /// The entry of a row is in the map, in the list `ts` under its key.
-proof fn lemma_entry_in(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, i: int)
+pub proof fn lemma_entry_in(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, i: int)
     requires
         stores(m, db),
         index_at(db, n, x),
@@ -86,7 +86,7 @@ proof fn lemma_entry_in(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, i: in
 }
 
 /// The list under a key of the index.
-proof fn lemma_slot(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, s: Bytes) -> (ts: Seq<Bytes>)
+pub proof fn lemma_slot(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, s: Bytes) -> (ts: Seq<Bytes>)
     requires
         stores(m, db),
         m.dom().contains(ix_head(n, x.name) + s),
@@ -101,7 +101,7 @@ proof fn lemma_slot(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, s: Bytes)
 }
 
 /// An entry under an index's head is that of a row, and says what the key and the tail say.
-proof fn lemma_entry_known(db: SDb, n: Name, x: SIndex, s: Bytes, t: Bytes) -> (i: int)
+pub proof fn lemma_entry_known(db: SDb, n: Name, x: SIndex, s: Bytes, t: Bytes) -> (i: int)
     requires
         db_wf(db),
         index_at(db, n, x),
@@ -994,7 +994,7 @@ pub open spec fn rising(ks: Seq<SRow>) -> bool {
     forall|i: int, j: int| 0 <= i < j < ks.len() ==> row_lt(#[trigger] ks[i], #[trigger] ks[j])
 }
 
-proof fn lemma_order_row(a: SRow, b: SRow, d: Seq<bool>)
+pub proof fn lemma_order_row(a: SRow, b: SRow, d: Seq<bool>)
     requires
         a.len() == d.len(),
         b.len() == d.len(),

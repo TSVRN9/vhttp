@@ -72,7 +72,7 @@ pub proof fn lemma_ix_tag(n: Name, sc: SSchema, x: SIndex, r: SRow)
 // ---- entries are told apart ----
 
 /// The first value of an encoding is read off its bytes.
-proof fn lemma_enc_split(a: SVal, s: Bytes, b: SVal, t: Bytes)
+pub proof fn lemma_enc_split(a: SVal, s: Bytes, b: SVal, t: Bytes)
     requires
         enc_val(a) + s == enc_val(b) + t,
     ensures
@@ -398,7 +398,7 @@ pub proof fn lemma_store_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
         stores(m, db),
         db.dom().contains(n),
         row_ok(db[n].schema, r),
-        !has_key(db[n].schema, db[n].rows, key_of(db[n].schema, r)),
+        !taken(db[n].schema, db[n].rows, r),
     ensures
         ({
             let sc = db[n].schema;
@@ -546,6 +546,7 @@ pub proof fn lemma_table_idx(db: SDb, n: Name, idx: Seq<SIndex>)
     requires
         table_wf(db[n]),
         idx_wf(idx, db[n].schema.cols.len()),
+        all_uniq(idx, db[n].rows),
     ensures
         table_wf(with_idx(db, n, idx)[n]),
 {
@@ -565,6 +566,7 @@ proof fn lemma_set_idx(m: Map<Bytes, Bytes>, db: SDb, n: Name, idx: Seq<SIndex>)
         stores_rows(m, db),
         db.dom().contains(n),
         idx_wf(idx, db[n].schema.cols.len()),
+        all_uniq(idx, db[n].rows),
     ensures
         ({
             let d2 = with_idx(db, n, idx);
@@ -680,6 +682,7 @@ pub proof fn lemma_store_index(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex
         stores(m, db),
         db.dom().contains(n),
         idx_wf(db[n].schema.idx.push(x), db[n].schema.cols.len()),
+        uniq_rows(x, db[n].rows),
     ensures
         ({
             let d2 = with_idx(db, n, db[n].schema.idx.push(x));
@@ -698,6 +701,7 @@ pub proof fn lemma_store_index(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex
     let v = enc_vals(schema_row(d2[n].schema));
     let ks = rows_spots(n, sc, x, db[n].rows);
     let m1 = m.insert(cat_key(n), v);
+    lemma_push_uniq(idx, x, db[n].rows);
     lemma_set_idx(part(m, 2), db, n, idx.push(x));
     lemma_tags(n, Seq::empty());
     lemma_part_change(m, cat_key(n), v);
@@ -706,6 +710,33 @@ pub proof fn lemma_store_index(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex
     assert(table_wf(db[n]));
     lemma_known_index(db, d2, n, x);
     lemma_entries_next(m1, known_spots(db), ks, true, d2);
+}
+
+pub proof fn lemma_push_uniq(idx: Seq<SIndex>, x: SIndex, rs: Seq<SRow>)
+    requires
+        all_uniq(idx, rs),
+        !x.uniq || uniq_rows(x, rs),
+    ensures
+        all_uniq(idx.push(x), rs),
+{
+    assert forall|k: int| 0 <= k < idx.push(x).len() implies uniq_rows(#[trigger] idx.push(x)[k], rs) by {
+        if k < idx.len() {
+            assert(idx.push(x)[k] == idx[k]);
+        }
+    }
+}
+
+pub proof fn lemma_remove_uniq(idx: Seq<SIndex>, i: int, rs: Seq<SRow>)
+    requires
+        all_uniq(idx, rs),
+        0 <= i < idx.len(),
+    ensures
+        all_uniq(idx.remove(i), rs),
+{
+    let t = idx.remove(i);
+    assert forall|k: int| 0 <= k < t.len() implies uniq_rows(#[trigger] t[k], rs) by {
+        assert(t[k] == idx[if k < i { k } else { k + 1 }]);
+    }
 }
 
 proof fn lemma_push_idx(idx: Seq<SIndex>, x: SIndex)
@@ -791,6 +822,7 @@ pub proof fn lemma_unstore_index(m: Map<Bytes, Bytes>, db: SDb, n: Name, i: int)
     let m1 = m.insert(cat_key(n), v);
     assert(table_wf(db[n]));
     lemma_remove_idx(idx, i, sc.cols.len());
+    lemma_remove_uniq(idx, i, db[n].rows);
     lemma_set_idx(part(m, 2), db, n, idx.remove(i));
     lemma_tags(n, Seq::empty());
     lemma_part_change(m, cat_key(n), v);
@@ -872,7 +904,7 @@ pub fn ix_head_exec(hd: &Vec<u8>, x: &Vec<u8>, Ghost(n): Ghost<Name>) -> (r: Vec
 }
 
 /// Appends the encoding of the columns `cs` of `r`.
-fn push_cols(out: &mut Vec<u8>, cs: &Vec<usize>, r: &Row)
+pub fn push_cols(out: &mut Vec<u8>, cs: &Vec<usize>, r: &Row)
     requires
         forall|i: int| 0 <= i < cs@.len() ==> #[trigger] cs@[i] < r@.len(),
     ensures
@@ -904,7 +936,7 @@ fn push_cols(out: &mut Vec<u8>, cs: &Vec<usize>, r: &Row)
     assert(w.take(i as int) =~= w);
 }
 
-fn any_null(r: &Row, cs: &Vec<usize>, Ghost(x): Ghost<SIndex>) -> (b: bool)
+pub fn any_null(r: &Row, cs: &Vec<usize>, Ghost(x): Ghost<SIndex>) -> (b: bool)
     requires
         x.cols == cs@,
         forall|i: int| 0 <= i < cs@.len() ==> #[trigger] cs@[i] < r@.len(),

@@ -155,14 +155,14 @@ pub proof fn lemma_no_table(f: SFrom, t: STableRef, on: Option<SExpr>, params: S
     hide(bind_cond);
 }
 
-pub proof fn lemma_sem_create(name: Name, cols: Seq<SColDef>, pk: Seq<Name>, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_sem_create(name: Name, cols: Seq<SColDef>, cons: Seq<STabCon>, params: Seq<SVal>, db: SDb)
     ensures
-        sem(SStmt::Create { name, cols, pk }, params, db) == if db.dom().contains(name) {
+        sem(SStmt::Create { name, cols, cons }, params, db) == if db.dom().contains(name) {
             Err(SqlErr::TableExists)
         } else if name.len() > MAX_NAME {
             Err(SqlErr::TooMany)
         } else {
-            match make_schema(cols, pk) {
+            match make_schema(cols, cons) {
                 Err(e) => Err(e),
                 Ok(schema) => Ok((db.insert(name, STable { schema, rows: Seq::empty() }), SOut::Done)),
             }
@@ -202,14 +202,18 @@ pub proof fn lemma_sem_drop(name: Name, params: Seq<SVal>, db: SDb)
     hide(with_rows);
 }
 
-pub proof fn lemma_sem_create_index(name: Name, table: Name, cols: Seq<Name>, params: Seq<SVal>, db: SDb)
+pub proof fn lemma_sem_create_index(name: Name, table: Name, cols: Seq<Name>, uniq: bool, params: Seq<SVal>, db: SDb)
     ensures
-        sem(SStmt::CreateIndex { name, table, cols }, params, db) == if !db.dom().contains(table) {
+        sem(SStmt::CreateIndex { name, table, cols, uniq }, params, db) == if !db.dom().contains(table) {
             Err(SqlErr::NoSuchTable)
         } else {
-            match make_index(db[table].schema, table, name, cols) {
+            match make_index(db[table].schema, table, name, cols, uniq) {
                 Err(e) => Err(e),
-                Ok(x) => Ok((with_idx(db, table, db[table].schema.idx.push(x)), SOut::Done)),
+                Ok(x) => if !uniq_rows(x, db[table].rows) {
+                    Err(SqlErr::Unique)
+                } else {
+                    Ok((with_idx(db, table, db[table].schema.idx.push(x)), SOut::Done))
+                },
             }
         },
 {
@@ -225,6 +229,7 @@ pub proof fn lemma_sem_create_index(name: Name, table: Name, cols: Seq<Name>, pa
     hide(collect);
     hide(with_rows);
     hide(make_index);
+    hide(uniq_rows);
     hide(with_idx);
 }
 

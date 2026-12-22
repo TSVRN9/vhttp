@@ -36,4 +36,5 @@ pub mod sort;
 pub mod stage;
 pub mod store;
 pub mod syn;
+pub mod uniq;
 pub mod val;

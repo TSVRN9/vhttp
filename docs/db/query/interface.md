@@ -16,8 +16,8 @@ All in `exec.rs`; `M: OrderedMap` is one open transaction.
 | `ready(m, db)` (`store.rs`) | `m.inv() && !m.failed() && stores(m.view(), db)` |
 | `layout::stores(view, db)` | the map holds exactly the database `db`; `lemma_stores_empty`: the empty map, the empty one |
 | `sem_text(sql, params, db)`, `sem::sem(stmt, params, db)` | the meaning: `Ok((db after, result))` or `Err(SqlErr)` |
-| `blind::lemma_indexes_do_not_show` | only CREATE INDEX and DROP INDEX can tell which indexes there are |
-| `lemma_sem_wf` | a statement keeps `db_wf`: rows fit their schema and keys are unique |
+| `blind::lemma_indexes_do_not_show` | only CREATE INDEX and DROP INDEX can tell which indexes there are, UNIQUE ones apart |
+| `lemma_sem_wf` | a statement keeps `db_wf`: rows fit their schema, and keys and what is UNIQUE are unique |
 
 The contract, `ran(m0, m1, db, meaning, result)`:
 

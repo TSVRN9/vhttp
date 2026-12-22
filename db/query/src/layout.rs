@@ -11,6 +11,8 @@ use crate::sem::*;
 #[cfg(verus_only)]
 use crate::slots::*;
 #[cfg(verus_only)]
+use crate::uniq::*;
+#[cfg(verus_only)]
 use crate::val::*;
 #[cfg(verus_only)]
 use core::cmp::Ordering;
@@ -130,15 +132,6 @@ pub open spec fn ix_vals(sc: SSchema, x: SIndex, r: SRow) -> SRow {
 
 pub open spec fn ix_key(n: Name, sc: SSchema, x: SIndex, r: SRow) -> Bytes {
     ix_head(n, x.name) + enc_vals(ix_vals(sc, x, r))
-}
-
-/// The indexed columns.
-pub open spec fn ix_cols(x: SIndex, r: SRow) -> SRow {
-    x.cols.map_values(|c: usize| r[c as int])
-}
-
-pub open spec fn has_null(v: SRow) -> bool {
-    exists|i: int| 0 <= i < v.len() && #[trigger] v[i] == Val::<Seq<u8>>::Null
 }
 
 /// What is hashed of an entry too long for a key. In a UNIQUE index the indexed columns only, so that a row with the same ones is
@@ -411,7 +404,7 @@ pub proof fn lemma_insert_ok(t: STable, r: SRow)
     requires
         table_wf(t),
         row_ok(t.schema, r),
-        !has_key(t.schema, t.rows, key_of(t.schema, r)),
+        !taken(t.schema, t.rows, r),
     ensures
         table_wf(STable { schema: t.schema, rows: insert_key(t.schema, t.rows, r) }),
 {
@@ -425,6 +418,7 @@ pub proof fn lemma_insert_ok(t: STable, r: SRow)
             assert(u[i] == s[i - 1]);
         }
     }
+    lemma_uniq_insert(t.schema, s, p, r);
 }
 
 #[verifier::spinoff_prover]
@@ -471,7 +465,7 @@ pub proof fn lemma_put_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
         stores_rows(m, db),
         db.dom().contains(n),
         row_ok(db[n].schema, r),
-        !has_key(db[n].schema, db[n].rows, key_of(db[n].schema, r)),
+        !taken(db[n].schema, db[n].rows, r),
     ensures
         stores_rows(
             m.insert(row_key(n, key_of(db[n].schema, r)), enc_vals(r)),

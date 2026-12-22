@@ -11,7 +11,7 @@ used by ORDER BY, MIN/MAX, GROUP BY and primary keys. Comparison operators in ex
 
 ## Statements
 
-`CREATE TABLE`, `DROP TABLE`, `CREATE INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma or `JOIN .. ON`), `WHERE`,
+`CREATE TABLE`, `DROP TABLE`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma or `JOIN .. ON`), `WHERE`,
 `GROUP BY`, `HAVING`, `COUNT/SUM/MIN/MAX`, `ORDER BY`, `LIMIT .. OFFSET`; parameters are `$1`, `$2`, ... The grammar is a printer
 (`y_*`: the tokens a tree stands for) with conditions (`wf_*`: precedence, nesting at most 200). `parse` finds the tree of a
 text or shows there is none, and no text has two (`lemma_unambiguous`).
@@ -25,9 +25,11 @@ text or shows there is none, and no text has two (`lemma_unambiguous`).
 | `FALSE AND error` is FALSE, `TRUE OR error` is TRUE, in either order | conjuncts can be reordered and used to narrow scans without changing a result; standard SQL leaves this open |
 | The conjuncts of a condition count one by one: a row is out as soon as one is FALSE or NULL, even if another fails (`holds`) | PostgreSQL's list of quals; without it a scan by an index on `n` for `n > 0` could not skip the rows whose `n` is NULL. A NULL inside `OR` or `NOT`, or in a SELECT list, still meets the error |
 | Index names are the table's own, so `DROP INDEX` names the table | MySQL and SQL Server; no second name space, and a table's schema holds all about it |
-| Only `CREATE INDEX` and `DROP INDEX` look at the indexes | `blind::lemma_indexes_do_not_show`: on databases that differ in their indexes only, any other statement has the same result, errors and row order included |
+| Only `CREATE INDEX` and `DROP INDEX` look at the indexes, but for what is UNIQUE | `blind::lemma_indexes_do_not_show`: on databases with the same rows and the same UNIQUE columns, whatever other indexes they have, any other statement has the same result, errors and row order included |
 | Rows come in primary-key order, ORDER BY is stable, groups come in key order, the error reported is fixed | the meaning is a function, so "exactly what the semantics says" is an equality |
 | Every table has a primary key, which is NOT NULL | the row's key in the map; there are no hidden row ids |
+| Rows that have a NULL in the columns of a UNIQUE index do not clash | the SQL standard, PostgreSQL, SQLite |
+| `UNIQUE` in CREATE TABLE is a UNIQUE index named `unique_1`, `unique_2`, ..: first those of columns, then those of the table | an index is what enforces it in every engine; so there is one mechanism, `DROP INDEX` lifts it, and the names are fixed by the statement |
 | Uniqueness is checked at the end of an UPDATE | the SQL standard; `SET id = id + 1` works (it fails in SQLite, depending on row order) |
 | Without ORDER BY, LIMIT stops the query early, so an error in a later row is not reported | what engines do; stated in the semantics, not left to the executor |
 | SUM fails only if the total does not fit | independent of row order |
@@ -70,7 +72,11 @@ map only.
 - That needs short names: a table's or an index's name has at most 64 bytes (`sem::MAX_NAME`, as in MySQL; PostgreSQL has 63), else
   `SqlErr::TooMany`. The limit is on CREATE; column names have none.
 - The primary key itself is a key of the map, uncut: a row whose primary key does not fit is a failure of the map, not a SQL error.
-- Not there: `UNIQUE` indexes, indexes on expressions, partial and covering ones.
+- **UNIQUE** (`uniq.rs`). `table_wf` says that no two rows of a table clash in a UNIQUE index, and every statement keeps it. INSERT and
+  UPDATE refuse a row with `SqlErr::Unique` exactly if the primary key or a UNIQUE index has it already (`sem::taken`), which `uniq::taken_exec`
+  finds with one read of the map for each: the first entry from the new row's columns on, or, if they are too long for a key, the list under
+  their hash. CREATE UNIQUE INDEX on rows that clash is refused, and changes nothing; it sorts the rows' columns and compares neighbours.
+- Not there: indexes on expressions, partial and covering ones.
 
 ## Execution
 
@@ -96,16 +102,17 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
 | CREATE TABLE | 1 | 1 | | |
 | DROP TABLE of `n` rows | `n(1 + k) + 2` | `n(1 + k) + 1` | | 1 |
 | CREATE INDEX, DROP INDEX | `2n + 2` | `n + 1` | | `n` |
-| INSERT of `r` rows | `1 + r + 2rk` | `2r(1 + k)` | | `r` |
+| CREATE UNIQUE INDEX | `3n + 3` | `n + 1` | `n lg(n) + n` | `n` |
+| INSERT of `r` rows | `1 + r + 3rk` | `2r(1 + k)` | | `r` |
 | scan of a table by the primary key, `w` rows in range | `w + 1` | | | 1 |
 | the same by an index, `e` entries in range | `e + 1 + w` | | `w lg(w)` | `e + 1` |
 | SELECT | 1 for each table, and the scans | | the scans' and the sorts' | the scans' and `2h`; `3h` if it groups |
-| UPDATE | `1 + scan + h + 4hk` | `4h(1 + k)` | the scan's | the scan's and `2h` |
+| UPDATE | `1 + scan + h + 5hk` | `4h(1 + k)` | the scan's | the scan's and `2h` |
 | DELETE | `1 + scan + hk` | `h(1 + k)` | the scan's | the scan's and `2h` |
 
 - **`e` is `w`** when the bounds take at most 232 bytes (`reach::lemma_reached`). Longer bounds are cut, and then the entries that agree with
   them up to the cut are read too.
-- The reads with a `k` are those of long entries, whose list is read before it is written; short ones need none.
+- The reads with a `k` are one for each UNIQUE index and those of long entries, whose list is read before it is written.
 - **A join** is nested loops: the scan of an inner table is paid once for each row that the tables before it give. With an index or
   primary key on the join column that is the matching rows and 1 more; without one it is the whole inner table each time, so two tables cost
   `n + n m`. That product is in the bound, not hidden: `cost::lemma_query_most` gives it as the most any plan reads. There is no hash or
@@ -122,5 +129,5 @@ which is quadratic in the number of columns (at most 1000) and tables (at most 6
 
 ## Not in it
 
-`UNIQUE`, `DEFAULT`, `CHECK`, foreign keys, `ALTER`, subqueries, outer joins, `UNION`, `DISTINCT`, `IN`, `BETWEEN`, `LIKE`, `CASE`,
+`DEFAULT`, `CHECK`, foreign keys, `ALTER`, subqueries, outer joins, `UNION`, `DISTINCT`, `IN`, `BETWEEN`, `LIKE`, `CASE`,
 functions, `AVG`, floating point, dates. Limits: 1000 columns, 64 tables in a FROM clause, 64 bytes in the name of a table or index.

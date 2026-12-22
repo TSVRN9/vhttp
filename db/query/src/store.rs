@@ -688,7 +688,7 @@ pub fn put_row<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &R
         db[n].schema == sc@,
         hd@ == head(true, n),
         row_ok(sc@, vals(r@)),
-        !has_key(sc@, db[n].rows, key_of(sc@, vals(r@))),
+        !taken(sc@, db[n].rows, vals(r@)),
     ensures
         spent(old(m).work(), final(m).work(), row_cost(sc@), 0, x is Ok),
         final(m).base() == old(m).base(),
@@ -698,7 +698,7 @@ pub fn put_row<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &R
         },
 {
     hide(row_ok);
-    hide(has_key);
+    hide(taken);
     proof {
         assert(table_wf(db[n]));
         assert(r@.len() == sc@.cols.len()) by {

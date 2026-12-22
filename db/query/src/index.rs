@@ -12,16 +12,12 @@ use crate::layout::*;
 use crate::map::*;
 use crate::meter::*;
 #[cfg(verus_only)]
-use crate::scan::lemma_scan_start;
+use crate::scan::lemma_scan_all;
 use crate::schema::*;
 use crate::sem::*;
 use crate::slots::*;
-#[cfg(verus_only)]
-use crate::sort::*;
 use crate::store::*;
 use crate::val::*;
-#[cfg(verus_only)]
-use core::cmp::Ordering;
 use vstd::prelude::*;
 
 verus! {
@@ -55,17 +51,7 @@ fn all_spots<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, x: &Ind
     let mut from = copy_bytes(hd.as_slice());
     let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     proof {
-        let i = lemma_scan_start(db, n, Seq::empty(), rs.len() as int);
-        assert(enc_vals(Seq::<SVal>::empty()) =~= Seq::<u8>::empty());
-        assert(row_key(n, Seq::empty()) =~= hd@);
-        assert(from@ == row_key(n, Seq::empty()));
-        if i > 0 {
-            assert(row_cmp(Seq::empty(), key_of(sc@, rs[0])) != Ordering::Greater);
-        }
-        assert(i == 0) by {
-            reveal(scan_at);
-        }
-        assert(scan_at(db, n, row_key(n, Seq::empty()), 0));
+        lemma_scan_all(db, n);
     }
     loop
         invariant_except_break
@@ -124,6 +110,7 @@ pub fn add_index<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema, x:
         ready(*old(m), db),
         at_table(db, name@, sc@, head(true, name@)),
         idx_wf(sc@.idx.push(x@), sc@.cols.len()),
+        uniq_rows(x@, db[name@].rows),
     ensures
         spent(old(m).work(), final(m).work(), index_cost(db[name@]), 0, r is Ok),
         final(m).base() == old(m).base(),
