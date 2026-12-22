@@ -407,28 +407,54 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 self.keys[1] = Some(kp);
             },
             // The key phase is installed with the 1-RTT keys, which stay the installed pair (RFC 9001 §6).
-            Level::OneRtt => if self.kp.is_none() {
-                self.keys[2] = Some(kp);
-                install_phase(client, server, &kp, &mut self.sec, &mut self.kp, Tracked(b));
-                proof {
-                    assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
-                }
-            },
+            Level::OneRtt => self.to_one_rtt(client, server, &kp, Tracked(b)),
         }
         // the slots hold the keys now
         wipe_pair(&mut kp, Tracked(b));
         assert(kp@.rx.key == zeroed(16) && kp@.tx.key == zeroed(16));
         proof {
-            assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
-            assert(v0.keys[2] == old(self).keys@[2].deep_view());
             let v = self.view();
-            if kp_ok(v0) {
-                if l is OneRtt && v0.kp is None {
-                    assert(v.kp == Some(kp_at_install(v.keys[2]->Some_0, v.sec->Some_0)));
-                }
-                assert(v.failed_lh == v0.failed_lh);
-                assert(v.h3s == v0.h3s);
-                assert(kp_ok(v));
+            if !(l is OneRtt) {
+                assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
+                assert(v0.keys[2] == old(self).keys@[2].deep_view());
+                lemma_kp_same(v0, v);
+            }
+        }
+    }
+
+    /// The 1-RTT keys `kp` of `client` and `server`, and the key phase with them, unless they are installed.
+    #[verifier::spinoff_prover]
+    fn to_one_rtt(&mut self, client: &[u8; 32], server: &[u8; 32], kp: &KeyPair, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).view().h3s.conn.v_phase_spec() is Open,
+            qsg_batch_ok(old(self).view()),
+            old(b).n() >= x_kp_derive() + SEC_LEN + PAIR_LEN,
+        ensures
+            kp_step(old(self).view(), final(self).view()),
+            final(self).s == old(self).s,
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
+            final(self).view() == (SpecQuicServer {
+                keys: final(self).view().keys, kp: final(self).view().kp, sec: final(self).view().sec,
+                ..old(self).view()
+            }),
+            qsg_batch_ok(final(self).view()),
+            old(b).n() - final(b).n() <= x_kp_derive() + SEC_LEN + PAIR_LEN,
+    {
+        hide(kp_step);
+        hide(kp_ok);
+        let ghost v0 = self.view();
+        if self.kp.is_none() {
+            self.keys[2] = Some(*kp);
+            install_phase(client, server, kp, &mut self.sec, &mut self.kp, Tracked(b));
+            proof {
+                assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
+                lemma_kp_installed(v0, self.view());
+            }
+        } else {
+            proof {
+                lemma_kp_same(v0, self.view());
             }
         }
     }

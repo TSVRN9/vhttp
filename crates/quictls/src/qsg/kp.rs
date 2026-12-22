@@ -12,7 +12,7 @@ use crate::api_spec::qs_view::*;
 use byteq::wipe::*;
 use crate::keys::{next_keys, next_secret};
 #[cfg(verus_keep_ghost)]
-use crate::keys::{x_next_secret, x_packet_keys};
+use crate::keys::{rfc_next_keys, rfc_packet_keys, x_next_secret, x_packet_keys};
 use byteq::budget::{tick, Budget};
 use quic::aead::{KeyPair, PacketKeys, SpecKeyPair};
 use quic::api::p4d::{H3sKpApi, KeyPhaseApi};
@@ -75,6 +75,27 @@ pub open spec fn kp_step(o: SpecQuicServer, n: SpecQuicServer) -> bool {
         n.v_conn_spec().v_phase_spec() is Open))
         &&& o.kp is None ==> n.kp is None || n.kp == Some(kp_at_install(n.keys[2]->Some_0, n.sec->Some_0))
         &&& o.kp is None && !(o.v_conn_spec().v_phase_spec() is Open) ==> n.kp is None
+    }
+}
+
+/// An open connection's first 1-RTT keys, the key phase installed with them.
+pub proof fn lemma_kp_installed(o: SpecQuicServer, n: SpecQuicServer)
+    requires
+        o.kp is None,
+        n.keys[2] is Some,
+        n.sec is Some,
+        n.kp == Some(kp_at_install(n.keys[2]->Some_0, n.sec->Some_0)),
+        n.failed_lh == o.failed_lh,
+        o.v_conn_spec().v_phase_spec() is Open,
+    ensures
+        kp_step(o, n),
+{
+    hide(rfc_packet_keys);
+    reveal(keys_of_sec);
+    let k = n.kp->Some_0;
+    if kp_ok(o) {
+        let (c, s) = (n.keys[2]->Some_0, n.sec->Some_0);
+        assert(k.next.rx == rfc_next_keys(s.0, c.rx.hp) && k.next.tx == rfc_next_keys(s.1, c.tx.hp));
     }
 }
 
