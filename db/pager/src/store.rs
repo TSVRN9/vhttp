@@ -1254,6 +1254,12 @@ impl<D: Disk> Store<D> {
         hide(steps);
         hide(after_crash);
         hide(covers);
+        hide(rooted_calls);
+        hide(open_calls);
+        hide(log_ok);
+        hide(redo);
+        hide(trim);
+        hide(encode);
         let ghost d0 = dev@;
         let (duo, recs) = Self::log_open(dev)?;
         let ghost (o, k) = (duo.dev(), duo.flushes());
