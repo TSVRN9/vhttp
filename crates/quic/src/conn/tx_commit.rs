@@ -1185,7 +1185,7 @@ impl Connection {
             // ruling POLLC-R1: a 1-RTT packet with room for the ACK, a PING and `POLL_MIN` bytes is built unless the
             // streams owe nothing.
             final(self).phase_spec() is Open && k is OneRtt && old(self).room_after(k, n as nat) && room >= FULL_ACK_LEN + 1
-                + crate::streams::POLL_MIN && r is None ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
+                + crate::streams::POLL_MIN && r is None ==> final(self).owed_clear(),
             r matches Some((p, eliciting, _)) ==> {
                 &&& old(self).packet_ok(p@, k, room as nat)
                 // The packet waits for its record: a slot, or a lone ACK that needs none.

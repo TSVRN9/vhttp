@@ -2135,6 +2135,9 @@ impl Connection {
         &&& r is None ==> new.probes_out()
         // ruling POLLC-R1 (RFC 9000 §3.1, §3.5, §4, §13.3): nothing more to send, so no owed stream frame fits.
         &&& r is None ==> new.streams_out()
+        // dq-handshake-done (RFC 9000 §13.3): an owed HANDSHAKE_DONE counts as sent only in the datagram.
+        &&& r matches Some(d) ==> done_sent(old.done_state(), new.done_state(), d@)
+        &&& r is None ==> done_kept(old.done_state(), new.done_state())
         // Every datagram lowers `poll_left`, so polling until None ends.
         &&& r is Some ==> new.poll_left() < old.poll_left()
         // RFC 9002 §7.7: a send that spends the burst allowance leaves a record in flight.
@@ -2232,6 +2235,8 @@ impl Connection {
         // The send side's teardown (D10 (e)): a CRYPTO send context's slot or a closed connection's streams.
         &&& old.crypto_td_total() == 0 && old.td_pending() ==> new.rx_measure() < old.rx_measure()
         &&& r@ <= B_PUMP + c_dsome()
+        // dq-handshake-done (RFC 9000 §13.3): the pump's reports owe a lost HANDSHAKE_DONE again until one is acknowledged.
+        &&& done_kept(old.done_state(), new.done_state())
     }
 
     /// `free_teardown`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2367,6 +2372,8 @@ impl Connection {
         &&& new.phase_spec() is Open ==> new.live(PacketKind::OneRtt)
         &&& new.live(PacketKind::OneRtt) ==> crypto_drained(new, PacketKind::Initial)
             && crypto_drained(new, PacketKind::Handshake)
+        // dq-handshake-done (RFC 9001 §4.1.2): the call that completes owes a HANDSHAKE_DONE; no other touches it.
+        &&& new.done_state() == if !old.live(PacketKind::OneRtt) && new.live(PacketKind::OneRtt) { HsDone::Pending } else { old.done_state() }
         // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
         // `issue_cids` and a close (`close_internal`): the cost sweep's other sites (9b4).
         &&& r@ <= (if !old.live(PacketKind::OneRtt) && new.live(PacketKind::OneRtt) {
@@ -2568,8 +2575,9 @@ impl Connection {
         &&& old.stream_backlog() ==> new.rx_measure() < old.rx_measure()
         // The send side's teardown (D10 (e)): a CRYPTO send context's slot or a closed connection's streams.
         &&& old.crypto_td_total() == 0 && old.td_pending() ==> new.rx_measure() < old.rx_measure()
+        // dq-handshake-done (RFC 9000 §13.3): the pump's reports owe a lost HANDSHAKE_DONE again until one is acknowledged.
+        &&& done_kept(old.done_state(), new.done_state())
     }
-
 
     /// `free_teardown_ensures` without its cost conjunct: the budgeted twin states the cost on the budget.
     pub open spec fn free_teardown_ensures_b(old: Connection, new: Connection) -> bool {
@@ -2661,6 +2669,8 @@ impl Connection {
         &&& new.phase_spec() is Open ==> new.live(PacketKind::OneRtt)
         &&& new.live(PacketKind::OneRtt) ==> crypto_drained(new, PacketKind::Initial)
             && crypto_drained(new, PacketKind::Handshake)
+        // dq-handshake-done (RFC 9001 §4.1.2): the call that completes owes a HANDSHAKE_DONE; no other touches it.
+        &&& new.done_state() == if !old.live(PacketKind::OneRtt) && new.live(PacketKind::OneRtt) { HsDone::Pending } else { old.done_state() }
         // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
         // `issue_cids` and a close (`close_internal`): the cost sweep's other sites (9b4).
     }

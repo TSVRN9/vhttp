@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_largest, acks_left, c_ack, c_dgfix, c_dgram, c_dsome, c_one_rtt_retire, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_if, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
+use crate::conn::{acked_largest, acks_left, c_ack, c_dgfix, c_dgram, c_dsome, c_one_rtt_retire, c_unit, carries_path_frame, covers, done_kept, done_sent, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_if, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -401,6 +401,11 @@ impl SpecConn {
         }
     }
 
+    /// HANDSHAKE_DONE's state.
+    pub closed spec fn v_done_state(&self) -> HsDone {
+        self.hs.hs_done
+    }
+
     pub closed spec fn v_events_spec(&self) -> Seq<StreamEvent> {
         self.streams.events
     }
@@ -594,6 +599,16 @@ impl SpecConn {
     /// Every datagram `poll_transmit` has returned, in order.
     pub closed spec fn v_out_log(&self) -> Seq<SpecOutDatagram> {
         self.out_log
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+    //# The server MUST send a HANDSHAKE_DONE
+    //# frame as soon as the handshake is complete.
+    /// No owed HANDSHAKE_DONE and no owed stream frame (`Streams::tx_clear`): what a `poll_transmit` that sends nothing
+    /// leaves when a 1-RTT packet fits (`streams_out`).
+    pub closed spec fn v_owed_clear(&self) -> bool {
+        &&& !(self.hs.hs_done is Pending)
+        &&& self.streams.streams matches Some(s) ==> s.tx_clear()
     }
 
     /// The path table is `o`'s.
@@ -867,12 +882,13 @@ impl SpecConn {
     //# frame from its peer.  In either case, the endpoint sends a
     //# RESET_STREAM frame, which causes the stream to enter the "Reset Sent"
     //# state.
-    /// ruling POLLC-R1: a `poll_transmit` that sends nothing leaves no owed stream frame that fits: no MAX_DATA,
+    /// ruling POLLC-R1: a `poll_transmit` that sends nothing leaves no owed HANDSHAKE_DONE (dq-handshake-done; RFC 9001
+    /// §4.1.2, RFC 9000 §13.3) and no owed stream frame that fits: no MAX_DATA,
     /// MAX_STREAMS, RESET_STREAM, STOP_SENDING or MAX_STREAM_DATA pending, no lost STREAM range or lone FIN, and no new
     /// STREAM bytes within their stream's credit while the connection's is at least `FLOOR` (`Streams::tx_clear`; RFC
     /// 9000 §3.1, §3.5, §4, §13.3).
     pub closed spec fn v_streams_out(&self) -> bool {
-        self.lc.lc.phase_spec() is Open && self.v_stream_fits() ==> (self.streams.streams matches Some(s) ==> s.tx_clear())
+        self.lc.lc.phase_spec() is Open && self.v_stream_fits() ==> self.v_owed_clear()
     }
 
     /// The connection's streams while Open (moved to `dead` by a close).
