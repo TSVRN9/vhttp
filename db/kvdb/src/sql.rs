@@ -74,6 +74,8 @@ pub ghost struct Rest {
     pub init: KvMap,
     pub state: KvMap,
     pub hist: History<KvMap>,
+    /// How much of `state` a crash can still take back.
+    pub waiting: nat,
     pub others: Seq<Event>,
     pub snaps: IMap<nat, KvMap>,
 }
@@ -90,6 +92,7 @@ pub open spec fn rest<S: VersionedStore>(db: &TxnDb<S>, t: nat) -> Rest {
         init: db.init(),
         state: db.state(),
         hist: db.hist(),
+        waiting: db.waiting(),
         others: others(db.history(), t),
         snaps: IMap::new(|u: nat| born(db.history(), u), |u: nat| db.snapshot(u)),
     }
@@ -122,6 +125,7 @@ pub proof fn lemma_rest_same<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: n
         b.init() == a.init(),
         b.state() == a.state(),
         b.hist() == a.hist(),
+        b.waiting() == a.waiting(),
         b.snapshot(u) == a.snapshot(u),
         u != t ==> b.active(u) && calls(b.history(), u) == calls(a.history(), u),
 {
@@ -140,6 +144,7 @@ proof fn lemma_rest<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: nat)
         a.active(t),
         frame(a, b),
         a.hist() == b.hist(),
+        a.waiting() == b.waiting(),
         a.state() == b.state(),
         b.history() == a.history() || exists|ev: TxEv| b.history() == a.history().push(Event::Call { t, ev }),
     ensures

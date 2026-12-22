@@ -35,8 +35,10 @@ use db_txn::history::*;
 #[cfg(verus_only)]
 use db_txn::serial::lemma_push;
 #[allow(unused_imports)]
-use dbpager::duo::*;
+use db_disk::disk::Media;
+#[allow(unused_imports)]
 use dbpager::kv::*;
+use dbpager::vol::NotOpened;
 #[allow(unused_imports)]
 use dbspec::bytes::*;
 use dbspec::seams::*;
@@ -84,17 +86,19 @@ pub ghost enum Mode {
     Failed,
 }
 
-pub struct Sql<L: Disk, P: Disk> {
-    db: Db<L, P>,
+pub struct Sql<D: Disk> {
+    db: Db<D>,
     conns: Vec<Conn>,
     #[allow(dead_code)]
     log: Ghost<Log>,
     #[allow(dead_code)]
     maybe: Ghost<Option<Script>>,
+    #[allow(dead_code)]
+    torn: Ghost<Option<SDb>>,
 }
 
 /// An open transaction is one of the log's.
-spec fn conn_ok<L: Disk, P: Disk>(db: &Db<L, P>, l: Log, x: Conn) -> bool {
+spec fn conn_ok<D: Disk>(db: &Db<D>, l: Log, x: Conn) -> bool {
     x.state matches State::Open(t) ==> {
         let (a, b) = (db.snapshot(t as nat), db.seen(t as nat));
         &&& db.active(t as nat)
@@ -112,7 +116,7 @@ spec fn apart(x: Conn, y: Conn) -> bool {
 
 
 /// A connection whose transaction has just begun.
-proof fn lemma_new_conn<L: Disk, P: Disk>(db: &Db<L, P>, l: Log, x: Conn)
+proof fn lemma_new_conn<D: Disk>(db: &Db<D>, l: Log, x: Conn)
     requires
         accounts(l, rel(db.state())),
         is_rel(db.state()),
@@ -128,9 +132,9 @@ proof fn lemma_new_conn<L: Disk, P: Disk>(db: &Db<L, P>, l: Log, x: Conn)
 
 
 
-impl<L: Disk, P: Disk> Sql<L, P> {
+impl<D: Disk> Sql<D> {
     /// The database below, for `db::theorem`.
-    pub closed spec fn db(&self) -> Db<L, P> {
+    pub closed spec fn db(&self) -> Db<D> {
         self.db
     }
 
@@ -146,6 +150,12 @@ impl<L: Disk, P: Disk> Sql<L, P> {
     /// The transaction whose commit was in doubt when the store died.
     pub closed spec fn maybe(&self) -> Option<Script> {
         self.maybe@
+    }
+
+    /// The device failed while it made the last transaction of the log durable, which its client was told as `Io`: these are
+    /// the tables without it.
+    pub closed spec fn torn(&self) -> Option<SDb> {
+        self.torn@
     }
 
     pub open spec fn dead(&self) -> bool {
@@ -165,9 +175,14 @@ impl<L: Disk, P: Disk> Sql<L, P> {
         }
     }
 
-    /// The contents `s` are a SQL database: the committed tables, or those with the transaction in doubt.
+    /// The contents `s` are a SQL database: the committed tables, or those with the transaction in doubt, or without the last if
+    /// that is the one in doubt.
     pub open spec fn left(&self, s: KvMap) -> bool {
-        is_rel(s) && (rel(s) == self.tables() || (self.maybe() matches Some(x) && run(self.tables(), x) == Some(rel(s))))
+        is_rel(s) && {
+            ||| rel(s) == self.tables()
+            ||| self.maybe() matches Some(x) && run(self.tables(), x) == Some(rel(s))
+            ||| self.torn() == Some(rel(s))
+        }
     }
 
     pub closed spec fn inv(&self) -> bool {
@@ -177,26 +192,29 @@ impl<L: Disk, P: Disk> Sql<L, P> {
         &&& forall|i: int| 0 <= i < self.conns@.len() ==> conn_ok(&self.db, self.log@, #[trigger] self.conns@[i])
         &&& forall|i: int, j: int| 0 <= i < j < self.conns@.len() ==> apart(#[trigger] self.conns@[i], #[trigger] self.conns@[j])
         &&& self.maybe@ is Some ==> self.db.dead()
+        &&& self.torn@ matches Some(d) ==> self.db.dead() && self.maybe@ is None && without_last(self.log@, d)
+        &&& !self.db.dead() ==> self.db.waiting() == 0
         &&& forall|r: Option<KvMap>| #[trigger] self.db.hist().last().contains(r) ==> r is Some && self.left(r->0)
     }
 
     /// The claim, between any two calls: the transactions, one at a time in the order of their commits, explain every answer
     /// that was given and lead to the committed tables; and if the machine stops now, what it finds afterwards can be
-    /// opened and is those tables, or, after a commit failed with `Io`, those or the ones with that transaction.
+    /// opened and is those tables, or, after a commit failed with `Io`, those with that transaction or the ones without it.
     pub proof fn theorem(&self)
         requires
             self.inv(),
         ensures
             accounts(self.log(), self.tables()),
             self.maybe() is Some ==> self.dead(),
-            past(&self.db()).len() > 0,
-            forall|n: Moment| #[trigger] crashes_to(past(&self.db()).last(), n) ==> reopens(n, |s: KvMap| self.left(s)),
+            self.torn() matches Some(d) ==> self.dead() && self.maybe() is None && without_last(self.log(), d),
+            device(&self.db()).trace.len() > 0,
+            forall|n: Media| #[trigger] device(&self.db()).trace.last().crashes_to(n) ==> reopens(n, |s: KvMap| self.left(s)),
     {
         self.db.theorem();
         lemma_past(&self.db);
-        let m = past(&self.db).last();
+        let m = device(&self.db).trace.last();
         assert(self.db.hist().last() == recovers_to(m));
-        assert forall|n: Moment| #[trigger] crashes_to(m, n) implies reopens(n, |s: KvMap| self.left(s)) by {
+        assert forall|n: Media| #[trigger] m.crashes_to(n) implies reopens(n, |s: KvMap| self.left(s)) by {
             lemma_reopens(m, n, |s: KvMap| self.left(s));
         }
     }
@@ -219,21 +237,21 @@ impl<L: Disk, P: Disk> Sql<L, P> {
             g.len() <= k < h.len() && #[trigger] h[k].contains(r) ==> r is Some && (a.left(r->0) || b.left(r->0))
     }
 
-    /// The same, of the devices.
-    pub proof fn lemma_power_in_call(a: &Self, b: &Self, k: int, n: Moment)
+    /// The same, of the device.
+    pub proof fn lemma_power_in_call(a: &Self, b: &Self, k: int, n: Media)
         requires
             a.inv(),
             b.inv(),
             Self::crash_safe(a, b),
-            past(&a.db()).len() <= k < past(&b.db()).len(),
-            crashes_to(past(&b.db())[k], n),
+            device(&a.db()).trace.len() <= k < device(&b.db()).trace.len(),
+            device(&b.db()).trace[k].crashes_to(n),
         ensures
             reopens(n, |s: KvMap| a.left(s) || b.left(s)),
     {
         lemma_past(&a.db);
         lemma_past(&b.db);
-        assert(b.db.hist()[k] == recovers_to(past(&b.db)[k]));
-        lemma_reopens(past(&b.db)[k], n, |s: KvMap| a.left(s) || b.left(s));
+        assert(b.db.hist()[k] == recovers_to(device(&b.db).trace[k]));
+        lemma_reopens(device(&b.db).trace[k], n, |s: KvMap| a.left(s) || b.left(s));
     }
 
     /// Nothing a crash could see.
@@ -241,7 +259,9 @@ impl<L: Disk, P: Disk> Sql<L, P> {
         &&& b.db.state() == a.db.state()
         &&& b.db.hist() == a.db.hist()
         &&& b.db.dead() == a.db.dead()
+        &&& b.db.waiting() == a.db.waiting()
         &&& b.maybe == a.maybe
+        &&& b.torn == a.torn
     }
 
     /// The connections after a call on `c`.
@@ -423,8 +443,10 @@ impl<L: Disk, P: Disk> Sql<L, P> {
             old(self).conns == a.conns,
             old(self).log == a.log,
             old(self).maybe@ is Some ==> old(self).db.dead(),
+            old(self).torn@ matches Some(d) ==> old(self).db.dead() && old(self).maybe@ is None && without_last(a.log@, d),
             old(self).db.inv(),
             old(self).db.state() == a.db.state(),
+            !old(self).db.dead() ==> old(self).db.waiting() == 0,
             forall|r: Option<KvMap>| #[trigger] old(self).db.hist().last().contains(r) ==> r is Some && old(self).left(r->0),
             forall|u: nat| #[trigger]
                 a.db.active(u) && u != t ==> old(self).db.active(u) && calls(old(self).db.history(), u) == calls(
@@ -437,6 +459,7 @@ impl<L: Disk, P: Disk> Sql<L, P> {
             Self::rest_kept(&a, final(self), c as int),
             final(self).db == old(self).db,
             final(self).maybe == old(self).maybe,
+            final(self).torn == old(self).torn,
             final(self).conns@[c as int].state == state,
             final(self).log@ == (Log { others: a.log@.others.push((a.conns@[c as int].at@, a.conns@[c as int].script@)), ..a.log@ }),
     {
@@ -637,9 +660,6 @@ impl<L: Disk, P: Disk> Sql<L, P> {
                 Err(e)
             },
             Ok(()) => {
-                proof {
-                    lemma_synced(&self.db);
-                }
                 let ghost b = *self;
                 let r = self.db.sync();
                 proof {
@@ -654,6 +674,11 @@ impl<L: Disk, P: Disk> Sql<L, P> {
                         }
                     }
                     self.db.lemma_leaves();
+                    if r is Ok {
+                        lemma_synced(&self.db);
+                    } else {
+                        self.torn@ = Some(rel(a.db.state()));
+                    }
                     Self::lemma_flush(&b, self);
                     lemma_done(a.log@, rel(a.db.state()), x.script@, rel(seen));
                 }
@@ -885,6 +910,7 @@ impl<L: Disk, P: Disk> Sql<L, P> {
             final(self).db() == old(self).db(),
             final(self).log() == old(self).log(),
             final(self).maybe() == old(self).maybe(),
+            final(self).torn() == old(self).torn(),
     {
         let c = self.conns.len();
         self.conns.push(Conn { state: State::Idle, script: Ghost(Seq::empty()), at: Ghost(0) });
@@ -906,11 +932,10 @@ impl<L: Disk, P: Disk> Sql<L, P> {
         c
     }
 
-    /// A new database without tables, on two devices nobody looks at yet.
-    pub fn create(log: L, file: P) -> (r: Result<Self, DbError>)
+    /// A new database without tables, on a device nobody looks at yet, `log` blocks of which are the log.
+    pub fn create(dev: D, log: u64) -> (r: Result<Self, DbError>)
         requires
-            log@.ready(),
-            file@.ready(),
+            dev@.ready(),
         ensures
             r matches Ok(s) ==> s.inv() && !s.dead() && s.conns() == 0 && s.tables() == SDb::empty() && s.log() == (Log {
                 first: SDb::empty(),
@@ -918,40 +943,38 @@ impl<L: Disk, P: Disk> Sql<L, P> {
                 others: Seq::empty(),
             }),
     {
-        let db = create(log, file)?;
+        let db = create(dev, log)?;
         proof {
             lemma_rel_empty();
         }
         Ok(Self::over(db))
     }
 
-    /// Opens the database that a crash, or an orderly end, left on the two devices. What it requires follows from `theorem`.
-    pub fn open(log: L, file: P) -> (r: Result<Self, NotOpened<L, P>>)
+    /// Opens the database that a crash, or an orderly end, left on the device. What it requires follows from `theorem`.
+    pub fn open(dev: D) -> (r: Result<Self, NotOpened<D>>)
         requires
-            log@.ready(),
-            file@.ready(),
-            reopens(Moment { log: log@.media, file: file@.media }, |s: KvMap| is_rel(s)),
+            dev@.ready(),
+            reopens(dev@.media, |s: KvMap| is_rel(s)),
         ensures
             r matches Ok(d) ==> {
-                let m = Moment { log: log@.media, file: file@.media };
+                let m = dev@.media;
                 &&& d.inv()
                 &&& !d.dead()
                 &&& d.conns() == 0
                 &&& d.log() == (Log { first: d.tables(), done: Seq::empty(), others: Seq::empty() })
                 &&& exists|s: KvMap| #[trigger] recovers_to(m).contains(Some(s)) && d.tables() == rel(s)
-                &&& forall|k: int| 0 <= k < past(&d.db()).len() ==> no_worse(m, #[trigger] past(&d.db())[k])
+                &&& none_worse(dev@, device(&d.db()))
             },
             r matches Err(e) ==> {
-                let m = Moment { log: log@.media, file: file@.media };
-                &&& e.past@ == open_past(log@, e.log@, file@, e.file@)
-                &&& forall|k: int| 0 <= k < e.past@.len() ==> no_worse(m, #[trigger] e.past@[k])
+                &&& none_worse(dev@, e.dev@)
+                &&& dev@.faulty || dev@.blocks() > usize::MAX
             },
     {
-        let ghost m = Moment { log: log@.media, file: file@.media };
+        let ghost m = dev@.media;
         proof {
             lemma_reopened(m, |s: KvMap| is_rel(s));
         }
-        match open(log, file) {
+        match open(dev) {
             Ok(db) => {
                 assert(recovers_to(m).contains(Some(db.init())));
                 Ok(Self::over(db))
@@ -961,10 +984,11 @@ impl<L: Disk, P: Disk> Sql<L, P> {
     }
 
     /// The SQL database on one that was just opened.
-    fn over(db: Db<L, P>) -> (r: Self)
+    fn over(db: Db<D>) -> (r: Self)
         requires
             db.inv(),
             !db.dead(),
+            db.waiting() == 0,
             is_rel(db.state()),
         ensures
             r.inv(),
@@ -981,6 +1005,7 @@ impl<L: Disk, P: Disk> Sql<L, P> {
             conns: Vec::new(),
             log: Ghost(Log { first: rel(db.state()), done: Seq::empty(), others: Seq::empty() }),
             maybe: Ghost(None),
+            torn: Ghost(None),
         }
     }
 }

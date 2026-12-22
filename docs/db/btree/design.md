@@ -11,6 +11,9 @@ crate is in `TRUSTED.md`. To trust it, read `store.rs` (what it asks for), `BTre
 | `tree` | the ghost tree: `wf`, `stored`, `has_kv`, `step`; splice, join, cut and height lemmas |
 | `update` | one put or delete: `emit`, `rebalance`, `update` |
 | `btree` | the public API, `holds`, `lemma_unique`, `lemma_frame` |
+| `check` | is there a tree in pages of unknown content? `node::parse` is its total decoder |
+| `chain` | one long value on pages of its own: write, read, free, check |
+| `big` | the map with long values: `BigTree` over `BTree` and `chain` |
 | `mem` | a store in memory, proved to meet the trait |
 
 ## Decisions
@@ -32,7 +35,19 @@ crate is in `TRUSTED.md`. To trust it, read `store.rs` (what it asks for), `BTre
    by index arithmetic alone.
 7. **Cost through the store.** `reads()` and `writes()` are ghost counters of the trait that every operation advances by one, so
    a bound on them cannot be met by forgetting to charge.
-8. **Errors.** The handle is unchanged on an error and the caller rolls the batch back; no undo in the tree.
+8. **Errors.** The handle is unchanged on an error and the caller rolls the batch back; no undo in the tree. The caller goes back to the
+   handle it `save`d at the start of the batch.
+9. **The check decodes, encodes again and compares**, so a page is accepted only if it is byte for byte what `encode` writes, and the format
+   is described once. It follows no pointer to a page already taken, so circles and shared pages end it; the depth limit keeps a
+   made-up file from exhausting the stack, and `lemma_depth` shows that no real tree is that deep.
+
+10. **Long values are a layer, not a case in the tree.** The tree stores a byte 0 and the value, or a byte 1, the length and the first page of a
+   chain (SQLite's overflow pages, but the whole value goes there: no prefix stays in the leaf, which keeps
+   leaves small and the format simple). No proof of the tree changed. A change writes the new value's pages, then the
+   tree, then frees the old value's pages, so at each point every page has one owner. Cost: one byte an entry, and 1017 bytes
+   where 1018 fit.
+11. **Chains are followed by length**, not up to a 0: the last page's link must be 0, but a reader never follows more pages than the length asks
+   for, so a made-up file cannot send it in circles.
 
 ## Bounds
 
@@ -45,8 +60,23 @@ the counters count page operations only.
 
 ## Limits and next steps
 
-* Entries over 1018 bytes return `TooBig`. Overflow pages, or splitting a value over keys in the layer above.
+* A value over 2^30 bytes returns `TooBig`. The limit is ours, about SQLite's default; the format has 8 bytes for the length.
+* A key over 511 bytes returns `TooBig`. Longer keys need the same treatment in both kinds of node, and a comparison then reads pages.
 * `decode` copies the whole page into vectors on each visit. Searching in the page's bytes needs a slot table in the format, and only
   `node.rs` changes.
 * `scan` goes forward only. A backward scan is the mirror image of `descend`'s neighbour.
 * A full-range read costs a descent per leaf; a cursor that keeps its path would cost one read per leaf.
+
+## The review (`../reviews/btree.md`), finding by finding
+
+| # | now |
+|---|---|
+| 1 handle after a dropped batch | `save`, taken when the batch begins; `dbpager::kv` uses it |
+| 2 entries over 1018 bytes | `db/pager` did not cover it. Values up to 2^30 bytes now (`big`); keys over 511 bytes and batches over the log are refused at commit as `TooBig`, and `dbkv::api` checks a `put` at once |
+| 3 no word about crashes | said in `store.rs` and the interface |
+| 4 `scan` may return one entry | a batch that began at a `next` holds a quarter of a page or more, and none more than a page, in the `ensures` |
+| 5 counts are of calls | the tables say so |
+| 6 a page between `alloc` and `write` | `alloc` ensures it has `PAGE` bytes |
+| 7 `destroy` | takes `&self`; the limit on dropping a large tree is stated |
+| 8 an error needs no cause | `faulty`: a failed `read`, `get` or `scan` implies it. Not for writes: the pager's read-only store refuses them, and `alloc` can find the file full |
+| 9 names after the merge | one trait and one `lemma_unique` are left. Not renamed: a cosmetic change to files several sessions edit |

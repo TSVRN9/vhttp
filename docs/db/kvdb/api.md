@@ -1,6 +1,6 @@
 # The checked API (`dbkv::api::Database`)
 
-`Db`'s methods have preconditions, which nobody checks for a caller that is not verified. `Database<L, P>` holds a `Db` under a type
+`Db`'s methods have preconditions, which nobody checks for a caller that is not verified. `Database<D>` holds a `Db` under a type
 invariant (`db.inv()`) and its methods have none: a call without meaning is refused with an `Error`, and the `ensures` say
 exactly when and that nothing changed. A verified caller loses nothing: everything else is `TxnDb`'s contract on `db()`.
 
@@ -8,16 +8,15 @@ exactly when and that nothing changed. A verified caller loses nothing: everythi
 |---|---|---|
 | `Closed` | every call | exactly when the device failed before, or a call panicked (`closed()`); nothing changed |
 | `NoTxn` | calls on `t` | exactly when the database is not closed and `t` is not open; nothing changed |
-| `TooBig` | `put` | exactly when `!fits(k, v)`: over 511 bytes of key or 1018 of both; nothing changed |
+| `TooBig` | `put` | exactly when `!fits(k, v)`: over 511 bytes of key or 2^30 of value; nothing changed |
 | `Read`, `Corrupt` | `get`, `scan`, `seek` | nothing changed; the transaction goes on |
 | `Full` | `begin` | nothing changed |
 | `Conflict` | commits | a transaction that committed since `t` began wrote a key `t` read (`history::overtaken`); `t` left no trace |
 | `Io` | `commit`, `commit_lazy`, `sync` | exactly when the database is closed from here on; `t` survives whole or not at all |
-| `Read`, `Corrupt`, `Full`, `TooBig` | commits | the store refused; `t` left no trace. *Which* of them it is, is not proved: `Kv::apply` does not say |
+| `Read`, `Corrupt`, `Full`, `TooBig` | commits | the store refused; `t` left no trace. *Which* of them it is, is not proved: `Kv::append` does not say |
 
-`abort` also works after the device failed. `create` and `open` keep `db::create`'s and `db::open`'s preconditions on the devices, so these
-two calls a plain program must get right itself (`TRUSTED.md`, "Files this database did not write"; task `open-any-file`). `open` gives
-the devices back on failure.
+`abort` also works after the device failed. `create` and `open` ask only that nobody else uses the device; `open` checks what it holds
+(`db::open`) and gives the device back on failure.
 `Database::theorem` is `db::theorem` without a precondition to check: any handle that is `whole()` has it.
 
 Decisions:

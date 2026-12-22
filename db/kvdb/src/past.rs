@@ -4,11 +4,12 @@
 //! by side: of two, one is the beginning of the other (`lemma_one`). So all answers all clients ever got stand in one
 //! history, and that one is strictly serializable (`theorem`); and what a crash leaves later keeps it (`lemma_power`).
 #[cfg(verus_only)]
-use crate::db::{crashes_to, reopens};
+use crate::db::reopens;
+#[allow(unused_imports)]
+use db_disk::disk::Media;
 #[allow(unused_imports)]
 use db_txn::history::*;
 #[allow(unused_imports)]
-use dbpager::duo::Moment;
 #[cfg(verus_only)]
 use dbpager::kv::{lemma_restart, recovers_to};
 #[allow(unused_imports)]
@@ -28,7 +29,7 @@ verus! {
 pub ghost enum Step {
     /// A client was answered.
     Said(Event),
-    /// The devices entered a state that recovers to one of these.
+    /// The device entered a state that recovers to one of these.
     Went(ISet<Option<KvMap>>),
 }
 
@@ -37,7 +38,7 @@ pub ghost struct Names {
     pub log: Loc,
     pub txns: Loc,
     pub init: KvMap,
-    /// The history when it was shared, and what the devices' states so far recover to.
+    /// The history when it was shared, and what the device's states so far recover to.
     pub before: Seq<Event>,
     pub hist: History<KvMap>,
 }
@@ -68,7 +69,7 @@ pub open spec fn went(j: Seq<Step>) -> History<KvMap>
     }
 }
 
-/// What the one call that runs can add to the history while it moves the devices.
+/// What the one call that runs can add to the history while it moves the device.
 pub open spec fn in_flight(es: Seq<Event>) -> bool {
     ||| es.len() == 0
     ||| es.len() == 1 && !(es[0] is Begin) && !(es[0] is Call)
@@ -173,10 +174,10 @@ pub open spec fn steps_of(j: Seq<Step>, m: Map<int, Step>) -> bool {
     &&& forall|i: int| 0 <= i < j.len() ==> #[trigger] m[i] == j[i]
 }
 
-/// A crash with no call running leaves what `h` allows, `now` being the committed state; if `live`, just `now`.
+/// A crash with no call running leaves what `h` allows, `now` being the committed state; if `live` and every commit was synced, just `now`.
 pub open spec fn rests(hist: History<KvMap>, h: Seq<Event>, init: KvMap, now: KvMap, live: bool) -> bool {
     &&& hist.len() > 0
-    &&& live ==> forall|r: Option<KvMap>| #[trigger] hist.last().contains(r) ==> r == Some(now)
+    &&& live && all_synced(h) ==> forall|r: Option<KvMap>| #[trigger] hist.last().contains(r) ==> r == Some(now)
     &&& forall|r: Option<KvMap>| #[trigger] hist.last().contains(r) ==> r is Some && crash_consistent(h, init, now, r->0)
 }
 
@@ -185,7 +186,7 @@ pub tracked struct Past {
     ghost names: Names,
     ghost log: Seq<Step>,
     ghost state: KvMap,
-    ghost moments: Seq<Moment>,
+    ghost moments: Seq<Media>,
     ghost live: bool,
     tracked held: GhostPersistentSubmap<int, Step>,
 }
@@ -198,7 +199,7 @@ impl Past {
         &&& sound(self.names, self.log)
         &&& well_formed(self.history())
         &&& strictly_serializable(self.history(), self.names.init, self.state)
-        &&& self.moments.map_values(|m: Moment| recovers_to(m)) == self.hist()
+        &&& self.moments.map_values(|m: Media| recovers_to(m)) == self.hist()
         &&& rests(self.hist(), self.history(), self.names.init, self.state, self.live)
     }
 
@@ -216,8 +217,8 @@ impl Past {
         self.state
     }
 
-    /// Every state the two devices had been in then, oldest first (`db::past`).
-    pub closed spec fn moments(self) -> Seq<Moment> {
+    /// Every state the device had been in then, oldest first (`db::past`).
+    pub closed spec fn moments(self) -> Seq<Media> {
         self.moments
     }
 
@@ -245,26 +246,27 @@ impl Past {
         &&& p.log().is_prefix_of(self.log())
     }
 
-    /// The claim: the history is strictly serializable, and if the machine had stopped then, the devices would have been
-    /// found to hold every synced transaction, each transaction whole or not at all; exactly the committed state, if `live`.
+    /// The claim: the history is strictly serializable, and if the machine had stopped then, the device would have been
+    /// found to hold every synced transaction, each transaction whole or not at all; exactly the committed state, if `live` and
+    /// every commit was synced, as when `history` ends in `Sync` (`lemma_all_synced`).
     pub proof fn theorem(tracked &self)
         ensures
             well_formed(self.history()),
             strictly_serializable(self.history(), self.init(), self.state()),
             self.moments().len() > 0,
-            forall|n: Moment| #[trigger]
-                crashes_to(self.moments().last(), n) ==> reopens(
+            forall|n: Media| #[trigger]
+                self.moments().last().crashes_to(n) ==> reopens(
                     n,
                     |s: KvMap| crash_consistent(self.history(), self.init(), self.state(), s),
                 ),
-            self.live() ==> forall|n: Moment| #[trigger]
-                crashes_to(self.moments().last(), n) ==> reopens(n, |s: KvMap| s == self.state()),
+            self.live() && all_synced(self.history()) ==> forall|n: Media| #[trigger]
+                self.moments().last().crashes_to(n) ==> reopens(n, |s: KvMap| s == self.state()),
     {
         use_type_invariant(self);
-        let f = |m: Moment| recovers_to(m);
+        let f = |m: Media| recovers_to(m);
         let ms = self.moments;
         assert(ms.map_values(f).len() == ms.len());
-        assert forall|n: Moment| #[trigger] crashes_to(ms.last(), n) implies reopens(
+        assert forall|n: Media| #[trigger] ms.last().crashes_to(n) implies reopens(
             n,
             |s: KvMap| crash_consistent(self.history(), self.init(), self.state(), s),
         ) by {
@@ -279,8 +281,8 @@ impl Past {
                 assert(self.hist().last().contains(r));
             }
         }
-        if self.live {
-            assert forall|n: Moment| #[trigger] crashes_to(ms.last(), n) implies reopens(n, |s: KvMap| s == self.state()) by {
+        if self.live && all_synced(self.history()) {
+            assert forall|n: Media| #[trigger] ms.last().crashes_to(n) implies reopens(n, |s: KvMap| s == self.state()) by {
                 lemma_restart(ms.last(), n);
                 assert forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) implies r is Some && r->0 == self.state() by {
                     assert(ms.map_values(f).last() == recovers_to(ms.last()));
@@ -325,20 +327,20 @@ impl Past {
         lemma_synced(p.history(), self.history());
     }
 
-    /// If the machine stops while some call of any thread runs, after `p` was known and before `self` was, the devices hold
+    /// If the machine stops while some call of any thread runs, after `p` was known and before `self` was, the device hold
     /// what a history no shorter than `p`'s allows, with the call in flight then done, half done or not done. With
     /// `lemma_kept`: every transaction whose sync some client had heard of is there.
-    pub proof fn lemma_power(tracked &self, tracked p: &Past, k: int, n: Moment)
+    pub proof fn lemma_power(tracked &self, tracked p: &Past, k: int, n: Media)
         requires
             self.follows(*p),
             p.moments().len() <= k < self.moments().len(),
-            crashes_to(self.moments()[k], n),
+            self.moments()[k].crashes_to(n),
         ensures
             reopens(n, |s: KvMap| left_between(p.history(), self.history(), self.init(), s)),
     {
         use_type_invariant(self);
         use_type_invariant(p);
-        let f = |m: Moment| recovers_to(m);
+        let f = |m: Media| recovers_to(m);
         let c = self.names.hist.len();
         lemma_restart(self.moments[k], n);
         assert(self.moments.map_values(f).len() == self.moments.len());
@@ -517,7 +519,7 @@ impl Books {
         self.step(n, h, hist, Step::Said(e));
     }
 
-    /// The devices moved on to `new`, before the history grew.
+    /// The device moved on to `new`, before the history grew.
     pub proof fn move_to(tracked &mut self, n: Names, h: Seq<Event>, hist: History<KvMap>, new: History<KvMap>)
         requires
             old(self).say(n, h, hist),
@@ -568,12 +570,12 @@ impl Books {
     }
 
     /// The evidence of all there is.
-    pub proof fn past(tracked &self, n: Names, h: Seq<Event>, state: KvMap, ms: Seq<Moment>, live: bool) -> (tracked r: Past)
+    pub proof fn past(tracked &self, n: Names, h: Seq<Event>, state: KvMap, ms: Seq<Media>, live: bool) -> (tracked r: Past)
         requires
-            self.say(n, h, ms.map_values(|m: Moment| recovers_to(m))),
+            self.say(n, h, ms.map_values(|m: Media| recovers_to(m))),
             well_formed(h),
             strictly_serializable(h, n.init, state),
-            rests(ms.map_values(|m: Moment| recovers_to(m)), h, n.init, state, live),
+            rests(ms.map_values(|m: Media| recovers_to(m)), h, n.init, state, live),
         ensures
             r.names() == n,
             r.log() == self.j,

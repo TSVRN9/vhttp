@@ -395,12 +395,23 @@ pub proof fn lemma_enc_cell_at(leaf: bool, c: Seq<CellV>, i: int)
     lemma_cell_parts(c[i]);
     let z = enc_cell(c[i]);
     let y = e.subrange(at, at + w);
-    assert(y =~= e.subrange(4, 4 + size(c) as int).subrange(at - 4, at - 4 + w));
+    lemma_within(e, 4, 4 + size(c) as int, at - 4, at - 4 + w);
     assert(y == z);
-    assert(e.subrange(at, at + 2) =~= y.subrange(0, 2));
-    assert(e.subrange(at + 2, at + 4) =~= y.subrange(2, 4));
-    assert(e.subrange(at + 4, at + 4 + n) =~= y.subrange(4, 4 + n));
-    assert(e.subrange(at + 4 + n, at + w) =~= y.subrange(4 + n, w));
+    lemma_within(e, at, at + w, 0, 2);
+    lemma_within(e, at, at + w, 2, 4);
+    lemma_within(e, at, at + w, 4, 4 + n);
+    lemma_within(e, at, at + w, 4 + n, w);
+}
+
+/// A part of a part is a part.
+proof fn lemma_within(e: Bytes, lo: int, hi: int, a: int, b: int)
+    requires
+        0 <= lo <= hi <= e.len(),
+        0 <= a <= b <= hi - lo,
+    ensures
+        e.subrange(lo, hi).subrange(a, b) == e.subrange(lo + a, lo + b),
+{
+    assert(e.subrange(lo, hi).subrange(a, b) =~= e.subrange(lo + a, lo + b));
 }
 
 /// A page's bytes determine its node.
@@ -691,7 +702,7 @@ fn extend(out: &mut Vec<u8>, b: &Vec<u8>)
     assert(b@.take(i as int) =~= b@);
 }
 
-fn slice(b: &Vec<u8>, at: usize, n: usize) -> (r: Vec<u8>)
+pub fn slice(b: &Vec<u8>, at: usize, n: usize) -> (r: Vec<u8>)
     requires
         at + n <= b@.len(),
     ensures
@@ -821,6 +832,164 @@ pub fn decode(b: &Vec<u8>, Ghost(leaf): Ghost<bool>, Ghost(c): Ghost<Seq<CellV>>
     }
     assert(c.take(i as int) =~= c);
     (l, r)
+}
+
+/// The number in any two bytes.
+fn get16(b: &Vec<u8>, at: usize) -> (r: usize)
+    requires
+        at + 2 <= b@.len(),
+    ensures
+        r < 65536,
+        le_bytes(r as nat, 2) == b@.subrange(at as int, at + 2),
+{
+    let n = b.len();
+    assert(at + 2 <= n);
+    let r = b[at] as usize + 256 * b[at + 1] as usize;
+    proof {
+        reveal_with_fuel(le_bytes, 3);
+        assert(le_bytes(r as nat, 2) =~= b@.subrange(at as int, at + 2));
+    }
+    r
+}
+
+/// The child page in any cell value of an inner node.
+pub fn get_ptr(b: &Vec<u8>) -> (r: u64)
+    requires
+        b@.len() == 8,
+    ensures
+        ptr(r) == b@,
+{
+    get_num(b, 0, 8).0
+}
+
+/// The number in `n` bytes, and `256^n`'s bound on it.
+pub fn get_num(b: &Vec<u8>, at: usize, n: usize) -> (r: (u64, Ghost<nat>))
+    requires
+        at + n <= b@.len(),
+        n <= 8,
+    ensures
+        le_bytes(r.0 as nat, n as nat) == b@.subrange(at as int, at + n),
+        r.0 < p256(n as nat),
+    decreases n,
+{
+    proof {
+        reveal_with_fuel(p256, 9);
+    }
+    if n == 0 {
+        assert(b@.subrange(at as int, at + n) =~= le_bytes(0, 0));
+        return (0, Ghost(1));
+    }
+    let len = b.len();
+    assert(at < len);
+    let (hi, _) = get_num(b, at + 1, n - 1);
+    let r = b[at] as u64 + 256 * hi;
+    proof {
+        assert(r as nat / 256 == hi && r as nat % 256 == b@[at as int]);
+        assert(le_bytes(r as nat, n as nat) =~= b@.subrange(at as int, at + n));
+    }
+    (r, Ghost(p256(n as nat)))
+}
+
+/// The node in any bytes, if they are a node's page.
+pub fn parse(b: &Vec<u8>) -> (r: Option<(bool, Cells)>)
+    ensures
+        r matches Some((leaf, c)) ==> size(c@) <= CAP && b@ == enc(leaf, c@),
+        r is None ==> forall|leaf: bool, c: Seq<CellV>| size(c) <= CAP ==> b@ != #[trigger] enc(leaf, c),
+{
+    let ghost (gl, gc) = choose|leaf: bool, c: Seq<CellV>| size(c) <= CAP && b@ == #[trigger] enc(leaf, c);
+    let ghost ok = size(gc) <= CAP && b@ == enc(gl, gc);
+    proof {
+        if ok {
+            lemma_enc(gl, gc);
+            lemma_size_len(gc);
+            lemma_p256();
+        }
+    }
+    if b.len() != PAGE {
+        return None;
+    }
+    let leaf = b[0] == 1;
+    let n = get16(b, 2);
+    let mut c = Cells::new();
+    let mut at: usize = 4;
+    let mut i: usize = 0;
+    proof {
+        if ok {
+            lemma_le_inj(n as nat, gc.len(), 2);
+        }
+        assert(gc.take(0) =~= Seq::empty());
+        assert(c@.len() == 0);
+    }
+    while i < n
+        invariant
+            i <= n,
+            b@.len() == PAGE,
+            4 <= at <= PAGE,
+            size(c@) == at - 4,
+            ok == (size(gc) <= CAP && b@ == enc(gl, gc)),
+            ok ==> n == gc.len() && at == 4 + size(gc.take(i as int)) && c@ == gc.take(i as int),
+            !ok ==> forall|leaf: bool, c: Seq<CellV>| size(c) <= CAP ==> b@ != #[trigger] enc(leaf, c),
+        decreases n - i,
+    {
+        let ghost x = gc[i as int];
+        proof {
+            if ok {
+                lemma_enc_cell_at(gl, gc, i as int);
+                lemma_size_take(gc, i as int);
+                lemma_p256();
+            }
+        }
+        if PAGE - at < 4 {
+            return None;
+        }
+        let kl = get16(b, at);
+        let vl = get16(b, at + 2);
+        proof {
+            if ok {
+                lemma_le_inj(kl as nat, x.k.len(), 2);
+                lemma_le_inj(vl as nat, x.v.len(), 2);
+            }
+        }
+        if PAGE - at - 4 < kl + vl {
+            return None;
+        }
+        let k = slice(b, at + 4, kl);
+        let v = slice(b, at + 4 + kl, vl);
+        let ghost c0 = c@;
+        c.push(Cell { k, v });
+        at = at + 4 + kl + vl;
+        i += 1;
+        proof {
+            assert(c@.drop_last() =~= c0);
+            if ok {
+                assert(c@ =~= gc.take(i as int));
+            }
+        }
+    }
+    let e = encode(leaf, &c);
+    proof {
+        if ok {
+            assert(gc.take(n as int) =~= gc);
+        }
+    }
+    let mut j: usize = 0;
+    while j < PAGE
+        invariant
+            j <= PAGE,
+            e@.len() == b@.len() == PAGE,
+            e@ == enc(leaf, c@),
+            forall|m: int| 0 <= m < j ==> e@[m] == b@[m],
+            ok ==> e@ == b@,
+            !ok ==> forall|leaf: bool, c: Seq<CellV>| size(c) <= CAP ==> b@ != #[trigger] enc(leaf, c),
+        decreases PAGE - j,
+    {
+        if e[j] != b[j] {
+            return None;
+        }
+        j += 1;
+    }
+    assert(e@ =~= b@);
+    Some((leaf, c))
 }
 
 } // verus!

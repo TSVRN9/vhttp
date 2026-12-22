@@ -12,7 +12,7 @@
 use crate::api::*;
 use crate::db::Db;
 #[cfg(verus_only)]
-use crate::db::{lemma_past, past};
+use crate::db::{device, lemma_past};
 use crate::past::*;
 use db_disk::disk::Disk;
 #[cfg(verus_only)]
@@ -40,34 +40,34 @@ verus! {
 
 // --- behind the lock ---
 
-pub struct Core<L: Disk, P: Disk> {
-    db: Database<L, P>,
+pub struct Core<D: Disk> {
+    db: Database<D>,
     books: Tracked<Books>,
 }
 
 /// `l` is what there is to know of the open transaction `t`.
-spec fn owned<L: Disk, P: Disk>(d: Db<L, P>, t: nat, l: Local) -> bool {
+spec fn owned<D: Disk>(d: Db<D>, t: nat, l: Local) -> bool {
     &&& d.active(t)
     &&& d.snapshot(t) == l.snap
     &&& calls(d.history(), t) == l.calls
 }
 
 /// The books `b` are right about `d`.
-spec fn right<L: Disk, P: Disk>(n: Names, d: Db<L, P>, b: Books) -> bool {
+spec fn right<D: Disk>(n: Names, d: Db<D>, b: Books) -> bool {
     &&& d.init() == n.init
     &&& b.say(n, d.history(), d.hist())
     &&& forall|t: nat| #[trigger] b.txns@.contains_key(t) ==> owned(d, t, b.txns@[t])
 }
 
 /// `close` leaves the lock without a database: every call finds that and is refused.
-impl<L: Disk, P: Disk> RwLockPredicate<Core<L, P>> for Names {
-    closed spec fn inv(self, c: Core<L, P>) -> bool {
+impl<D: Disk> RwLockPredicate<Core<D>> for Names {
+    closed spec fn inv(self, c: Core<D>) -> bool {
         c.db.whole() ==> right(self, c.db.db(), c.books@)
     }
 }
 
 /// From `a` to `b` one call ran, which said `es`.
-spec fn ran<L: Disk, P: Disk>(a: Db<L, P>, b: Db<L, P>, es: Seq<Event>) -> bool {
+spec fn ran<D: Disk>(a: Db<D>, b: Db<D>, es: Seq<Event>) -> bool {
     &&& frame(&a, &b)
     &&& b.history() == a.history() + es
     &&& es.len() <= 2
@@ -94,7 +94,7 @@ proof fn lemma_others(h: Seq<Event>, es: Seq<Event>, u: nat)
     }
 }
 
-proof fn lemma_still_owned<L: Disk, P: Disk>(a: Db<L, P>, b: Db<L, P>, es: Seq<Event>, u: nat, l: Local)
+proof fn lemma_still_owned<D: Disk>(a: Db<D>, b: Db<D>, es: Seq<Event>, u: nat, l: Local)
     requires
         ran(a, b, es),
         owned(a, u, l),
@@ -106,7 +106,7 @@ proof fn lemma_still_owned<L: Disk, P: Disk>(a: Db<L, P>, b: Db<L, P>, es: Seq<E
     assert(born(a.history(), u));
 }
 
-proof fn lemma_quiet<L: Disk, P: Disk>(a: Db<L, P>, b: Db<L, P>, es: Seq<Event>)
+proof fn lemma_quiet<D: Disk>(a: Db<D>, b: Db<D>, es: Seq<Event>)
     requires
         quiet(&a, &b),
         b.history() == a.history() + es,
@@ -116,7 +116,7 @@ proof fn lemma_quiet<L: Disk, P: Disk>(a: Db<L, P>, b: Db<L, P>, es: Seq<Event>)
 {
 }
 
-proof fn lemma_ran<L: Disk, P: Disk>(a: Db<L, P>, b: Db<L, P>, es: Seq<Event>)
+proof fn lemma_ran<D: Disk>(a: Db<D>, b: Db<D>, es: Seq<Event>)
     requires
         frame(&a, &b),
         crash_safe(&a, &b),
@@ -138,7 +138,7 @@ proof fn lemma_ran<L: Disk, P: Disk>(a: Db<L, P>, b: Db<L, P>, es: Seq<Event>)
     }
 }
 
-proof fn lemma_ran_commit<L: Disk, P: Disk>(a: Db<L, P>, b: Db<L, P>, t: nat, es: Seq<Event>)
+proof fn lemma_ran_commit<D: Disk>(a: Db<D>, b: Db<D>, t: nat, es: Seq<Event>)
     requires
         frame(&a, &b),
         crash_safe_commit(&a, &b, t),
@@ -166,7 +166,7 @@ proof fn lemma_ran_commit<L: Disk, P: Disk>(a: Db<L, P>, b: Db<L, P>, t: nat, es
 }
 
 /// The evidence of all that happened to `d`.
-proof fn witness<L: Disk, P: Disk>(tracked bk: &Books, n: Names, d: Db<L, P>) -> (tracked r: Past)
+proof fn witness<D: Disk>(tracked bk: &Books, n: Names, d: Db<D>) -> (tracked r: Past)
     requires
         d.inv(),
         right(n, d, *bk),
@@ -175,22 +175,20 @@ proof fn witness<L: Disk, P: Disk>(tracked bk: &Books, n: Names, d: Db<L, P>) ->
         r.log() == bk.j,
         r.history() == d.history(),
         r.state() == d.state(),
-        r.moments() == past(&d),
+        r.moments() == device(&d).trace,
         r.live() == !d.dead(),
 {
     d.theorem();
     lemma_past(&d);
-    if !d.dead() {
-        d.lemma_store();
-        d.lemma_state();
-        d.store().lemma_kv();
-        d.store().kv().lemma_wf();
+    if !d.dead() && all_synced(d.history()) {
+        d.lemma_none_waits();
+        d.lemma_leaves();
     }
-    bk.past(n, d.history(), d.state(), past(&d), !d.dead())
+    bk.past(n, d.history(), d.state(), device(&d).trace, !d.dead())
 }
 
 /// Books what a call did, but for the handles.
-proof fn book<L: Disk, P: Disk>(tracked bk: &mut Books, n: Names, a: Db<L, P>, b: Db<L, P>, es: Seq<Event>)
+proof fn book<D: Disk>(tracked bk: &mut Books, n: Names, a: Db<D>, b: Db<D>, es: Seq<Event>)
     requires
         right(n, a, *old(bk)),
         ran(a, b, es),
@@ -214,7 +212,7 @@ proof fn book<L: Disk, P: Disk>(tracked bk: &mut Books, n: Names, a: Db<L, P>, b
 }
 
 /// A call that is no transaction's.
-proof fn booked<L: Disk, P: Disk>(tracked bk: &mut Books, n: Names, a: Db<L, P>, b: Db<L, P>, es: Seq<Event>) -> (tracked r: Past)
+proof fn booked<D: Disk>(tracked bk: &mut Books, n: Names, a: Db<D>, b: Db<D>, es: Seq<Event>) -> (tracked r: Past)
     requires
         b.inv(),
         right(n, a, *old(bk)),
@@ -227,7 +225,7 @@ proof fn booked<L: Disk, P: Disk>(tracked bk: &mut Books, n: Names, a: Db<L, P>,
         r.log() == final(bk).j,
         r.history() == b.history(),
         r.state() == b.state(),
-        r.moments() == past(&b),
+        r.moments() == device(&b).trace,
         r.live() == !b.dead(),
 {
     book(bk, n, a, b, es);
@@ -239,7 +237,7 @@ proof fn booked<L: Disk, P: Disk>(tracked bk: &mut Books, n: Names, a: Db<L, P>,
 }
 
 /// `begin` returned `t`.
-proof fn booked_begin<L: Disk, P: Disk>(tracked bk: &mut Books, n: Names, a: Db<L, P>, b: Db<L, P>, t: nat) -> (tracked r: (
+proof fn booked_begin<D: Disk>(tracked bk: &mut Books, n: Names, a: Db<D>, b: Db<D>, t: nat) -> (tracked r: (
     GhostPointsTo<nat, Local>,
     Past,
 ))
@@ -261,7 +259,7 @@ proof fn booked_begin<L: Disk, P: Disk>(tracked bk: &mut Books, n: Names, a: Db<
         r.1.log() == final(bk).j,
         r.1.history() == b.history(),
         r.1.state() == a.state(),
-        r.1.moments() == past(&b),
+        r.1.moments() == device(&b).trace,
 {
     let es = seq![Event::Begin { t }];
     assert(a.history() + es =~= a.history().push(es[0]));
@@ -288,12 +286,12 @@ proof fn booked_begin<L: Disk, P: Disk>(tracked bk: &mut Books, n: Names, a: Db<
 }
 
 /// A read or a write of the handle `p`; `ev` is `None` when it failed.
-proof fn booked_call<L: Disk, P: Disk>(
+proof fn booked_call<D: Disk>(
     tracked bk: &mut Books,
     tracked p: &mut GhostPointsTo<nat, Local>,
     n: Names,
-    a: Db<L, P>,
-    b: Db<L, P>,
+    a: Db<D>,
+    b: Db<D>,
     ev: Option<TxEv>,
 ) -> (tracked r: Past)
     requires
@@ -355,12 +353,12 @@ proof fn booked_call<L: Disk, P: Disk>(
 }
 
 /// The transaction of the handle `p` ended.
-proof fn booked_end<L: Disk, P: Disk>(
+proof fn booked_end<D: Disk>(
     tracked bk: &mut Books,
     tracked p: GhostPointsTo<nat, Local>,
     n: Names,
-    a: Db<L, P>,
-    b: Db<L, P>,
+    a: Db<D>,
+    b: Db<D>,
     es: Seq<Event>,
 ) -> (tracked r: Past)
     requires
@@ -413,12 +411,12 @@ proof fn lemma_calls(h: Seq<Event>, es: Seq<Event>, t: nat)
 // --- the outside ---
 
 /// A database that any number of threads use. A clone is the same database.
-pub struct Shared<L: Disk, P: Disk> {
-    lock: Arc<RwLock<Core<L, P>, Names>>,
+pub struct Shared<D: Disk> {
+    lock: Arc<RwLock<Core<D>, Names>>,
     start: Tracked<Past>,
 }
 
-impl<L: Disk, P: Disk> Clone for Shared<L, P> {
+impl<D: Disk> Clone for Shared<D> {
     fn clone(&self) -> (r: Self)
         ensures
             r.names() == self.names(),
@@ -432,7 +430,7 @@ impl<L: Disk, P: Disk> Clone for Shared<L, P> {
     }
 }
 
-impl<L: Disk, P: Disk> Shared<L, P> {
+impl<D: Disk> Shared<D> {
     #[verifier::type_invariant]
     spec fn wf(&self) -> bool {
         self.start@.names() == self.lock.pred()
@@ -449,7 +447,7 @@ impl<L: Disk, P: Disk> Shared<L, P> {
     }
 
     /// Shares `db`. Transactions open in it can no longer be reached.
-    pub fn new(db: Database<L, P>) -> (r: Result<Self, Error>)
+    pub fn new(db: Database<D>) -> (r: Result<Self, Error>)
         ensures
             db.closed() ==> r is Err && r->Err_0 is Closed,
             !db.closed() ==> r is Ok,
@@ -459,7 +457,7 @@ impl<L: Disk, P: Disk> Shared<L, P> {
                 &&& s.start().log() == Seq::<Step>::empty()
                 &&& s.start().history() == db.db().history()
                 &&& s.start().state() == db.db().state()
-                &&& s.start().moments() == past(&db.db())
+                &&& s.start().moments() == device(&db.db()).trace
             },
     {
         if db.is_closed() {
@@ -517,7 +515,7 @@ impl<L: Disk, P: Disk> Shared<L, P> {
     ///
     /// The `Past` says what the database itself says, of the devices too (`moments`), so every other `Past` does as well, up to
     /// where it ends (`Past::lemma_one`).
-    pub fn close(&self) -> (r: Option<(Database<L, P>, Tracked<Past>)>)
+    pub fn close(&self) -> (r: Option<(Database<D>, Tracked<Past>)>)
         ensures
             r matches Some((d, p)) ==> {
                 &&& d.whole()
@@ -525,7 +523,7 @@ impl<L: Disk, P: Disk> Shared<L, P> {
                 &&& p@.init() == d.db().init()
                 &&& p@.history() == d.db().history()
                 &&& p@.state() == d.db().state()
-                &&& p@.moments() == past(&d.db())
+                &&& p@.moments() == device(&d.db()).trace
             },
     {
         let (mut c, h) = self.lock.acquire_write();
@@ -544,7 +542,7 @@ impl<L: Disk, P: Disk> Shared<L, P> {
     }
 
     /// Opens a transaction on the committed contents.
-    pub fn begin(&self) -> (r: Result<Txn<L, P>, Error>)
+    pub fn begin(&self) -> (r: Result<Txn<D>, Error>)
         ensures
             r matches Ok(x) ==> x.fresh(self.names()) && x.past().follows(self.start()),
             r matches Err(e) ==> e is Closed || e is Full,
@@ -557,7 +555,7 @@ impl<L: Disk, P: Disk> Shared<L, P> {
 
     /// `begin`, for a caller that holds `p`: the transaction then begins after everything in `p`, so it sees every commit
     /// there (`past::lemma_begun_after`).
-    pub fn begin_after(&self, p: &Tracked<Past>) -> (r: Result<Txn<L, P>, Error>)
+    pub fn begin_after(&self, p: &Tracked<Past>) -> (r: Result<Txn<D>, Error>)
         ensures
             r matches Ok(x) ==> x.fresh(self.names()) && (p@.names() == self.names() ==> x.past().follows(p@)),
             r matches Err(e) ==> e is Closed || e is Full,
@@ -650,14 +648,14 @@ impl<L: Disk, P: Disk> Shared<L, P> {
 }
 
 /// What a `Txn` holds while it is open.
-struct Open<L: Disk, P: Disk> {
-    db: Shared<L, P>,
+struct Open<D: Disk> {
+    db: Shared<D>,
     t: u64,
     tok: Tracked<GhostPointsTo<nat, Local>>,
     past: Tracked<Past>,
 }
 
-impl<L: Disk, P: Disk> Open<L, P> {
+impl<D: Disk> Open<D> {
     spec fn ok(&self) -> bool {
         &&& self.tok@.id() == self.db.names().txns
         &&& self.tok@.key() == self.t
@@ -668,9 +666,9 @@ impl<L: Disk, P: Disk> Open<L, P> {
 }
 
 /// Takes the lock for the transaction of `tok`. The database is out of it until `release_write`.
-fn enter<'a, L: Disk, P: Disk>(db: &'a Shared<L, P>, tok: &Tracked<GhostPointsTo<nat, Local>>, past: &Tracked<Past>) -> (r: (
-    Core<L, P>,
-    WriteHandle<'a, Core<L, P>, Names>,
+fn enter<'a, D: Disk>(db: &'a Shared<D>, tok: &Tracked<GhostPointsTo<nat, Local>>, past: &Tracked<Past>) -> (r: (
+    Core<D>,
+    WriteHandle<'a, Core<D>, Names>,
 ))
     requires
         tok@.id() == db.names().txns,
@@ -695,9 +693,9 @@ fn enter<'a, L: Disk, P: Disk>(db: &'a Shared<L, P>, tok: &Tracked<GhostPointsTo
 }
 
 /// An open transaction. Only this handle can read, write or end it.
-pub struct Txn<L: Disk, P: Disk> {
+pub struct Txn<D: Disk> {
     /// `None`: a call panicked.
-    open: Option<Open<L, P>>,
+    open: Option<Open<D>>,
 }
 
 /// Why a commit did not happen.
@@ -707,7 +705,7 @@ pub struct Failed {
     pub past: Option<Tracked<Past>>,
 }
 
-impl<L: Disk, P: Disk> Txn<L, P> {
+impl<D: Disk> Txn<D> {
     #[verifier::type_invariant]
     spec fn wf(&self) -> bool {
         self.open matches Some(o) ==> o.ok()
@@ -805,7 +803,7 @@ impl<L: Disk, P: Disk> Txn<L, P> {
         use_type_invariant(self);
     }
 
-    fn of(o: Open<L, P>) -> (r: Self)
+    fn of(o: Open<D>) -> (r: Self)
         requires
             o.ok(),
         ensures
@@ -815,7 +813,7 @@ impl<L: Disk, P: Disk> Txn<L, P> {
     }
 
     /// Takes what is inside out; `of` puts it back.
-    fn take(&mut self) -> (r: Option<Open<L, P>>)
+    fn take(&mut self) -> (r: Option<Open<D>>)
         ensures
             r == old(self).open,
             r matches Some(o) ==> o.ok(),

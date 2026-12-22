@@ -10,8 +10,6 @@ use db_txn::db::born;
 #[allow(unused_imports)]
 use db_txn::history::*;
 #[allow(unused_imports)]
-use dbpager::duo::Moment;
-#[allow(unused_imports)]
 use dbpager::kv::*;
 #[allow(unused_imports)]
 use dbspec::bytes::*;
@@ -24,23 +22,22 @@ use vstd::prelude::*;
 verus! {
 
 /// The power fails and comes back.
-pub trait Power<L: Disk, P: Disk> {
-    fn fail(&mut self, m: Ghost<Moment>) -> (r: (L, P))
+pub trait Power<D: Disk> {
+    fn fail(&mut self, m: Ghost<Media>) -> (r: D)
         ensures
-            r.0@.ready(),
-            r.1@.ready(),
-            crashes_to(m@, Moment { log: r.0@.media, file: r.1@.media }),
+            r@.ready(),
+            m@.crashes_to(r@.media),
     ;
 }
 
 /// One transaction that stores `v` under `k`; whether it was acknowledged.
-fn store<L: Disk, P: Disk>(d: &mut Db<L, P>, k: Vec<u8>, v: Vec<u8>) -> (r: bool)
+fn store<D: Disk>(d: &mut Db<D>, k: Vec<u8>, v: Vec<u8>) -> (r: bool)
     requires
         old(d).inv(),
         !old(d).dead(),
     ensures
         final(d).inv(),
-        r ==> !final(d).dead() && final(d).state().contains_pair(k@, v@),
+        r ==> !final(d).dead() && final(d).waiting() == 0 && final(d).state().contains_pair(k@, v@),
 {
     let t = match d.begin() {
         Ok(t) => t,
@@ -59,7 +56,7 @@ fn store<L: Disk, P: Disk>(d: &mut Db<L, P>, k: Vec<u8>, v: Vec<u8>) -> (r: bool
 }
 
 /// What the next `open` finds under `k`, if it can read it.
-fn find<L: Disk, P: Disk>(d: &mut Db<L, P>, k: &[u8]) -> (r: Option<Option<Vec<u8>>>)
+fn find<D: Disk>(d: &mut Db<D>, k: &[u8]) -> (r: Option<Option<Vec<u8>>>)
     requires
         old(d).inv(),
         !old(d).dead(),
@@ -76,15 +73,14 @@ fn find<L: Disk, P: Disk>(d: &mut Db<L, P>, k: &[u8]) -> (r: Option<Option<Vec<u
 }
 
 /// The run of the review (S1): `r` is what is found under `k` at last, `None` if some step before that failed.
-pub fn three_lives<L: Disk, P: Disk, W: Power<L, P>>(w: &mut W, log: L, file: P, k: Vec<u8>, v: Vec<u8>) -> (r: Option<Option<Vec<u8>>>)
+pub fn three_lives<D: Disk, W: Power<D>>(w: &mut W, dev: D, log: u64, k: Vec<u8>, v: Vec<u8>) -> (r: Option<Option<Vec<u8>>>)
     requires
-        log@.ready(),
-        file@.ready(),
+        dev@.ready(),
     ensures
         r matches Some(o) ==> val_view(o) == Some(v@),
 {
     let key = db_query::val::copy_bytes(k.as_slice());
-    let mut d = match create(log, file) {
+    let mut d = match create(dev, log) {
         Ok(d) => d,
         Err(_) => return None,
     };
@@ -95,36 +91,31 @@ pub fn three_lives<L: Disk, P: Disk, W: Power<L, P>>(w: &mut W, log: L, file: P,
         theorem(&d);
     }
     let ghost s = d.state();
-    let ghost end = past(&d).last();
-    let (log, file) = w.fail(Ghost(end));
-    let ghost m = Moment { log: log@.media, file: file@.media };
+    let dev = w.fail(Ghost(device(&d).media));
+    let ghost m = dev@.media;
     proof {
         assert(reopens(m, |x: KvMap| x == s));
     }
     // the second life ends while it opens, or right after
     let ghost end;
-    match open(log, file) {
+    match open(dev) {
         Ok(d) => {
             proof {
-                theorem(&d);
-                end = past(&d).last();
-                assert(end == past(&d)[past(&d).len() - 1]);
+                end = device(&d).media;
             }
         },
         Err(e) => {
             proof {
-                end = e.past@.last();
-                assert(end == e.past@[e.past@.len() - 1]);
+                end = e.dev@.media;
             }
         },
     }
-    let (log, file) = w.fail(Ghost(end));
-    let ghost n = Moment { log: log@.media, file: file@.media };
+    let dev = w.fail(Ghost(end));
     proof {
         assert(no_worse(m, end));
-        lemma_restart(end, n);
+        lemma_restart(end, dev@.media);
     }
-    match open(log, file) {
+    match open(dev) {
         Ok(mut d) => find(&mut d, key.as_slice()),
         Err(_) => None,
     }

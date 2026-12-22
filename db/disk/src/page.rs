@@ -1,8 +1,9 @@
-//! Checksummed pages. A page read back is the page that was written, or an error.
+//! Checksummed pages on a part of a device. A page read back is the page that was written, or an error.
 #[allow(unused_imports)]
 use crate::crc::*;
 #[allow(unused_imports)]
 use crate::disk::*;
+use crate::part::*;
 use vstd::prelude::*;
 
 verus! {
@@ -47,10 +48,10 @@ pub enum PageError {
     Corrupt,
 }
 
-pub struct PageStore<D: Disk> {
-    dev: D,
+/// Pages on part `part` of a device, which is passed to every call.
+pub struct PageStore {
+    part: Part,
     crc: Crc,
-    failed: bool,
 }
 
 pub proof fn lemma_keeps(m: Media, img: Image)
@@ -65,148 +66,162 @@ pub proof fn lemma_keeps(m: Media, img: Image)
     }
 }
 
-impl<D: Disk> PageStore<D> {
-    pub closed spec fn inv(&self) -> bool {
+/// The page in what a read of block `x` returned, `None` if it is damaged.
+fn check_page(crc: &Crc, d: Vec<u8>, Ghost(x): Ghost<Seq<u8>>) -> (r: Option<Vec<u8>>)
+    requires
+        crc.inv(),
+        x.len() == BLOCK,
+        near(x, d@),
+    ensures
+        r matches Some(p) ==> p@.len() == PAGE && (page_of(x) matches Some(y) ==> p@ == y),
+        r is None ==> d@ != x || page_of(x) is None,
+        r is Some ==> d@ != x || page_of(x) is Some,
+{
+    let mut d = d;
+    assert(d@.take(BLOCK as int) =~= d@);
+    if !crc.check(d.as_slice(), BLOCK) {
+        return None;
+    }
+    proof {
+        if is_sealed(x) {
+            let k = choose|k: int| #[trigger] near_at(x, d@, k);
+            lemma_burst(x, d@, k);
+        }
+    }
+    d.truncate(PAGE);
+    Some(d)
+}
+
+impl PageStore {
+    /// The pages are what `part` of a device in state `d` holds.
+    pub closed spec fn inv(&self, d: DiskState) -> bool {
         &&& self.crc.inv()
-        &&& self.failed == self.disk().dead
-        &&& !self.failed ==> self.disk().media.wf()
-        &&& self.failed ==> self.disk().faulty
+        &&& !d.dead ==> self.part.ready(d)
     }
 
-    pub closed spec fn disk(&self) -> DiskState {
-        self.dev@
+    pub closed spec fn part(&self) -> Part {
+        self.part
     }
 
-    pub open spec fn view(&self) -> PagesView {
-        pages_view(self.disk().media)
+    pub open spec fn on(&self, d: DiskState) -> PagesView {
+        pages_view(self.part().on(d))
     }
 
     /// Between operations a crash keeps every settled page.
-    pub proof fn lemma_quiet(&self)
+    pub proof fn lemma_quiet(&self, d: DiskState)
         requires
-            self.inv(),
-            !self.disk().dead,
+            self.inv(d),
+            !d.dead,
         ensures
-            self.disk().media.some_image(),
-            forall|img: Image| #[trigger] self.disk().media.crash_image(img) ==> keeps(self@, -1, img),
+            self.part().ready(d),
+            self.on(d).pages.len() == self.part().n,
+            self.on(d).settled.len() == self.part().n,
+            forall|img: Image| #[trigger] self.part().on(d).crash_image(img) ==> keeps(self.on(d), -1, img),
     {
-        lemma_cur_image(self.disk().media);
-        assert forall|img: Image| #[trigger] self.disk().media.crash_image(img) implies keeps(self@, -1, img) by {
-            lemma_keeps(self.disk().media, img);
+        self.part.lemma_wf(d);
+        assert forall|img: Image| #[trigger] self.part().on(d).crash_image(img) implies keeps(self.on(d), -1, img) by {
+            lemma_keeps(self.part().on(d), img);
         }
     }
 
-    /// Opens the page file as a crash left it. It flushes first, so that what is read from here on is durable.
-    pub fn open(dev: D) -> (r: Result<PageStore<D>, (IoError, D)>)
+    /// What is done elsewhere on the device does not touch the pages; settled ones stay so.
+    pub proof fn lemma_calm(&self, a: DiskState, b: DiskState)
         requires
-            dev@.ready(),
+            self.inv(a),
+            !a.dead,
+            b.dead || self.part().calm(a, b),
         ensures
-            r matches Ok(s) ==> {
-                &&& s.inv()
-                &&& !s.disk().dead
-                &&& s.disk().media.cur == dev@.media.cur
-                &&& s@.pages == pages_view(dev@.media).pages
-                &&& forall|p: int| 0 <= p < s@.settled.len() ==> #[trigger] s@.settled[p]
-                &&& steps(dev@, s.disk(), |img: Image| dev@.media.crash_image(img))
-            },
-            r matches Err(e) ==> dev@.faulty && steps(dev@, e.1@, |img: Image| dev@.media.crash_image(img)),
+            self.inv(b),
+            !b.dead ==> self.on(b).pages == self.on(a).pages,
+            !b.dead ==> forall|p: int| 0 <= p < self.on(a).settled.len() && self.on(a).settled[p] ==> #[trigger] self.on(b).settled[p],
     {
-        let mut dev = dev;
-        let ghost d0 = dev@;
-        let ghost p = |img: Image| d0.media.crash_image(img);
-        let r = dev.flush();
-        proof {
-            assert forall|img: Image| #[trigger] dev@.media.crash_image(img) implies p(img) by {
-                if r is Ok {
-                    lemma_flushed_image(d0.media, img);
-                    lemma_cur_image(d0.media);
-                }
-            }
-            lemma_image_flush(d0.media, dev@.media);
-            lemma_steps_one(d0, dev@, p);
-            lemma_flushed(d0.media);
+        if b.dead {
+            return;
         }
-        match r {
-            Ok(()) => Ok(PageStore { dev, crc: Crc::new(), failed: false }),
-            Err(e) => Err((e, dev)),
+        self.part.lemma_wf(a);
+        self.part.lemma_calm(a, b);
+        assert(self.on(b).pages =~= self.on(a).pages);
+        assert forall|p: int| 0 <= p < self.on(a).settled.len() && self.on(a).settled[p] implies #[trigger] self.on(b).settled[p] by {
+            assert(self.part().on(a).solid(p));
+            assert(self.part().on(b).solid(p));
         }
+    }
+
+    /// The pages on `part`, as they are. Only those a crash cannot change are settled: flush first.
+    pub fn new(part: Part) -> (r: PageStore)
+        ensures
+            forall|d: DiskState| part.ready(d) ==> #[trigger] r.inv(d),
+            r.part() == part,
+    {
+        PageStore { part, crc: Crc::new() }
     }
 
     pub fn len(&self) -> (n: u64)
-        requires
-            self.inv(),
         ensures
-            n == self@.pages.len(),
+            n == self.part().n,
     {
-        self.dev.blocks()
+        self.part.n
     }
 
-    pub fn read(&self, p: u64) -> (r: Result<Vec<u8>, PageError>)
+    pub fn read<D: Disk>(&self, dev: &D, p: u64) -> (r: Result<Vec<u8>, PageError>)
         requires
-            self.inv(),
-            p < self@.pages.len(),
+            self.inv(dev@),
+            !dev@.dead,
+            p < self.part().n,
         ensures
-            r matches Ok(d) ==> d@.len() == PAGE && (self@.pages[p as int] matches Some(x) ==> d@ == x),
-            r matches Err(PageError::Io) ==> self.disk().faulty,
-            r matches Err(PageError::Corrupt) ==> self.disk().faulty || self@.pages[p as int] is None,
+            r matches Ok(d) ==> d@.len() == PAGE && (self.on(dev@).pages[p as int] matches Some(x) ==> d@ == x),
+            r is Ok ==> dev@.faulty || self.on(dev@).pages[p as int] is Some,
+            r matches Err(PageError::Io) ==> dev@.faulty,
+            r matches Err(PageError::Corrupt) ==> dev@.faulty || self.on(dev@).pages[p as int] is None,
     {
-        if self.failed {
-            return Err(PageError::Io);
+        proof {
+            self.part.lemma_wf(dev@);
         }
-        let ghost x = self.dev@.media.cur[p as int];
-        let mut d = match self.dev.read(p) {
+        let ghost x = self.part.on(dev@).cur[p as int];
+        let d = match self.part.read(dev, p) {
             Ok(d) => d,
             Err(_) => return Err(PageError::Io),
         };
         assert(x.len() == BLOCK);
-        assert(d@.take(BLOCK as int) =~= d@);
-        if !self.crc.check(d.as_slice(), BLOCK) {
-            return Err(PageError::Corrupt);
+        match check_page(&self.crc, d, Ghost(x)) {
+            Some(d) => Ok(d),
+            None => Err(PageError::Corrupt),
         }
-        proof {
-            if is_sealed(x) {
-                let k = choose|k: int| #[trigger] near_at(x, d@, k);
-                lemma_burst(x, d@, k);
-            }
-        }
-        d.truncate(PAGE);
-        Ok(d)
     }
 
     /// Replaces page `p`. Until the next flush a crash may leave anything there.
-    pub fn write(&mut self, p: u64, d: Vec<u8>) -> (r: Result<(), IoError>)
+    pub fn write<D: Disk>(&self, dev: &mut D, p: u64, d: Vec<u8>) -> (r: Result<(), IoError>)
         requires
-            old(self).inv(),
-            p < old(self)@.pages.len(),
+            self.inv(old(dev)@),
+            !old(dev)@.dead,
+            p < self.part().n,
             d@.len() == PAGE,
         ensures
-            final(self).inv(),
-            final(self).disk().dead == (r is Err),
-            r is Ok ==> final(self)@.pages == old(self)@.pages.update(p as int, Some(d@)),
-            r is Ok ==> forall|c: int| 0 <= c < old(self)@.pages.len() && c != p && old(self)@.settled[c]
-                ==> #[trigger] final(self)@.settled[c],
-            r is Err ==> old(self).disk().faulty,
-            steps(old(self).disk(), final(self).disk(), |img: Image| keeps(old(self)@, p as int, img)),
+            self.inv(final(dev)@),
+            final(dev)@.dead == (r is Err),
+            r is Ok ==> self.on(final(dev)@).pages == self.on(old(dev)@).pages.update(p as int, Some(d@)),
+            r is Ok ==> forall|c: int| 0 <= c < self.part().n && c != p && self.on(old(dev)@).settled[c]
+                ==> #[trigger] self.on(final(dev)@).settled[c],
+            r is Err ==> old(dev)@.faulty,
+            self.part().steps(old(dev)@, final(dev)@, |img: Image| keeps(self.on(old(dev)@), p as int, img)),
     {
-        let ghost d0 = self.dev@;
-        let ghost v0 = self@;
+        let ghost part = self.part;
+        let ghost d0 = dev@;
+        let ghost m0 = part.on(d0);
+        let ghost v0 = self.on(d0);
         let ghost q = |img: Image| keeps(v0, p as int, img);
-        if self.failed {
-            proof {
-                lemma_steps_refl(d0, q);
-            }
-            return Err(IoError);
-        }
         let ghost data = d@;
         let mut x = d;
         self.crc.seal(&mut x);
-        let r = self.dev.write(p, x.as_slice());
-        self.failed = r.is_err();
         proof {
-            let w = d0.media.write(p as int, x@);
-            lemma_write_wf(d0.media, p as int, x@);
+            part.lemma_wf(d0);
+        }
+        let r = self.part.write(dev, p, x.as_slice());
+        proof {
+            let w = m0.write(p as int, x@);
+            lemma_write_wf(m0, p as int, x@);
             lemma_seal_is_sealed(data);
-            assert forall|img: Image| #[trigger] self.dev@.media.crash_image(img) implies q(img) by {
+            assert forall|img: Image| #[trigger] part.on(dev@).crash_image(img) implies q(img) by {
                 assert(w.crash_image(img));
                 assert forall|b: int| 0 <= b < img.len() && b != p && v0.settled[b] implies page_of(#[trigger] img[b])
                     == v0.pages[b] by {
@@ -214,60 +229,47 @@ impl<D: Disk> PageStore<D> {
                     lemma_solid(w, b, img);
                 }
             }
-            lemma_image_write(d0.media, p as int, x@, self.dev@.media);
-            lemma_steps_one(d0, self.dev@, q);
+            part.lemma_steps_one(d0, dev@, q);
             if r is Ok {
-                assert(self@.pages =~= v0.pages.update(p as int, Some(data)));
+                assert(self.on(dev@).pages =~= v0.pages.update(p as int, Some(data)));
             }
         }
         r
     }
 
     /// Settles every page.
-    pub fn flush(&mut self) -> (r: Result<(), IoError>)
+    pub fn flush<D: Disk>(&self, dev: &mut D) -> (r: Result<(), IoError>)
         requires
-            old(self).inv(),
+            self.inv(old(dev)@),
+            !old(dev)@.dead,
         ensures
-            final(self).inv(),
-            final(self).disk().dead == (r is Err),
-            r is Ok ==> final(self)@.pages == old(self)@.pages && forall|c: int|
-                0 <= c < old(self)@.pages.len() ==> #[trigger] final(self)@.settled[c],
-            r is Err ==> old(self).disk().faulty,
-            steps(old(self).disk(), final(self).disk(), |img: Image| keeps(old(self)@, -1, img)),
+            self.inv(final(dev)@),
+            final(dev)@.dead == (r is Err),
+            r is Ok ==> self.on(final(dev)@).pages == self.on(old(dev)@).pages && forall|c: int|
+                0 <= c < self.part().n ==> #[trigger] self.on(final(dev)@).settled[c],
+            r is Err ==> old(dev)@.faulty,
+            self.part().steps(old(dev)@, final(dev)@, |img: Image| keeps(self.on(old(dev)@), -1, img)),
     {
-        let ghost d0 = self.dev@;
-        let ghost v0 = self@;
+        let ghost part = self.part;
+        let ghost d0 = dev@;
+        let ghost m0 = part.on(d0);
+        let ghost v0 = self.on(d0);
         let ghost q = |img: Image| keeps(v0, -1, img);
-        if self.failed {
-            proof {
-                lemma_steps_refl(d0, q);
-            }
-            return Err(IoError);
-        }
-        let r = self.dev.flush();
-        self.failed = r.is_err();
+        let r = self.part.flush(dev);
         proof {
-            lemma_flushed(d0.media);
-            assert forall|img: Image| #[trigger] self.dev@.media.crash_image(img) implies q(img) by {
+            part.lemma_wf(d0);
+            lemma_flushed(m0);
+            assert forall|img: Image| #[trigger] part.on(dev@).crash_image(img) implies q(img) by {
                 if r is Ok {
-                    lemma_flushed_image(d0.media, img);
+                    lemma_flushed_image(m0, img);
                 } else {
-                    assert(d0.media.crash_image(img));
-                    lemma_keeps(d0.media, img);
+                    assert(m0.crash_image(img));
+                    lemma_keeps(m0, img);
                 }
             }
-            lemma_image_flush(d0.media, self.dev@.media);
-            lemma_steps_one(d0, self.dev@, q);
+            part.lemma_steps_one(d0, dev@, q);
         }
         r
-    }
-
-    /// Gives the device back, to be opened again after a failure.
-    pub fn close(self) -> (d: D)
-        ensures
-            d@ == self.disk(),
-    {
-        self.dev
     }
 }
 

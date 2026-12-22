@@ -64,11 +64,15 @@ pub open spec fn pairs_view(s: Seq<(Vec<u8>, Vec<u8>)>) -> Seq<(Bytes, Bytes)> {
     s.map_values(|p: (Vec<u8>, Vec<u8>)| (p.0@, p.1@))
 }
 
-/// An ordered map on disk whose one mutation is an atomic batch. Single-threaded; transactions are the layer above.
+/// An ordered map on disk whose one mutation is an atomic batch. Batches are visible at once and become durable together, with
+/// `sync`. Single-threaded; transactions are the layer above.
 pub trait Kv: Sized {
     spec fn wf(&self) -> bool;
 
     spec fn view(&self) -> KvMap;
+
+    /// What a crash returns to: the map after the last batch known durable.
+    spec fn synced(&self) -> KvMap;
 
     spec fn hist(&self) -> History<KvMap>;
 
@@ -79,7 +83,7 @@ pub trait Kv: Sized {
             self.wf(),
             !self.dead(),
         ensures
-            durable(self.hist(), self.view()),
+            durable(self.hist(), self.synced()),
     ;
 
     fn get(&self, k: &[u8]) -> (r: Result<Option<Vec<u8>>, DbError>)
@@ -109,19 +113,46 @@ pub trait Kv: Sized {
             r matches Ok(o) ==> is_seek(pair_view(o), self.view(), from@),
     ;
 
-    /// All of `ws` or none of it, also across a crash. An `Err` that is not `Io` changed nothing.
-    fn apply(&mut self, ws: &Vec<WriteV>) -> (r: Result<(), DbError>)
+    /// All of `ws` or none of it. An `Err` that is not `Io` changed nothing. `Ok(flushed)`: a crash returns to where it did
+    /// before; but if there was no room to remember one more batch, all the batches before this one were made durable.
+    fn append(&mut self, ws: &Vec<WriteV>) -> (r: Result<bool, DbError>)
         requires
             old(self).wf(),
             !old(self).dead(),
         ensures
             final(self).wf(),
-            atomic(old(self).hist(), final(self).hist(), old(self).view(), apply(old(self).view(), writes_view(ws@))),
-            r is Ok ==> !final(self).dead() && final(self).view() == apply(old(self).view(), writes_view(ws@)),
+            atomic(old(self).hist(), final(self).hist(), old(self).synced(), old(self).view()),
+            r matches Ok(flushed) ==> {
+                &&& !final(self).dead()
+                &&& final(self).view() == apply(old(self).view(), writes_view(ws@))
+                &&& flushed ==> final(self).synced() == old(self).view()
+                &&& !flushed ==> final(self).synced() == old(self).synced() && final(self).hist() == old(self).hist()
+            },
             r matches Err(e) ==> {
                 ||| e is Io && final(self).dead()
-                ||| !(e is Io) && !final(self).dead() && final(self).view() == old(self).view() && final(self).hist() == old(self).hist()
+                ||| {
+                    &&& !(e is Io) && !final(self).dead()
+                    &&& final(self).view() == old(self).view()
+                    &&& final(self).synced() == old(self).synced()
+                    &&& final(self).hist() == old(self).hist()
+                }
             },
+    ;
+
+    /// Makes every batch durable, all at once: a crash meanwhile returns to `synced` or to `view`, to nothing between.
+    fn sync(&mut self) -> (r: Result<(), DbError>)
+        requires
+            old(self).wf(),
+            !old(self).dead(),
+        ensures
+            final(self).wf(),
+            atomic(old(self).hist(), final(self).hist(), old(self).synced(), old(self).view()),
+            r is Ok ==> {
+                &&& !final(self).dead()
+                &&& final(self).view() == old(self).view()
+                &&& final(self).synced() == old(self).view()
+            },
+            r matches Err(e) ==> e is Io && final(self).dead(),
     ;
 }
 

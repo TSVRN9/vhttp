@@ -41,13 +41,13 @@ which the theorem covers.
 ## The specifications as the claim
 
 What a reader must check to know what was proved: `db_disk::disk` (the premise), `dbspec::bytes` (key order, scans, batches),
-`dbspec::seams::{History, possible, durable, atomic}`, `dbpager::duo` (which pairs of device states a run passes through),
-`dbspec::serial` and `db_txn::history` (serializability), `dbkv::db` and `dbkv::lives` (the theorem, between calls, inside one, and over many lives), and the SQL semantics in `db-query`. The traits between layers are not
+`dbspec::seams::{History, possible, durable, atomic}`, `dbspec::serial` and `db_txn::history` (serializability), `dbkv::db` and `dbkv::lives` (the theorem over the device's own `trace`, between calls, inside one, and over many lives, with `dbpager::grow::grows_to` for a file made longer between two), and the SQL semantics in `db-query`. The traits between layers are not
 trusted: each is implemented by verified code.
 
 ## Files this database did not write
 
-`open` requires that every crash image of the devices it is given recovers. That is proved of the devices of a database on which
-`create` or `open` returned, however often it was used, crashed and opened since (`dbkv::lives`), as long as nothing else wrote to them. It does
-not hold of the devices of a `create` that did not return, nor of any other pair of files: there `open` may return `Err`,
-panic or answer wrongly, but cannot touch memory unsafely.
+Nothing is trusted: `open` has no precondition, and what it returns is a whole database or an error (`db/pager/interface.md`). It cannot tell
+that a file's *contents* are what somebody once stored: a CRC is no signature, so whoever can write the file can write another
+valid database into it. `open_known` skips the check and requires a proof of what the device holds: that every crash image of it recovers,
+which is proved of the device of a database on which `create` or `open` returned, however often it was used, crashed and opened since
+(`dbkv::lives`). Plain Rust should call `open`.
