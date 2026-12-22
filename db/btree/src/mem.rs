@@ -1,5 +1,5 @@
-//! `MemStore`: a page store in memory. It shows `PageStore`'s contract can be met, and runs the tests.
-use crate::store::{PageStore, PAGE};
+//! `MemStore`: a page store in memory. It shows `PageTxn`'s contract can be met, and runs the tests.
+use crate::store::PageTxn;
 use vstd::prelude::*;
 
 verus! {
@@ -45,7 +45,7 @@ impl MemStore {
     }
 }
 
-impl PageStore for MemStore {
+impl PageTxn for MemStore {
     type Err = Full;
 
     closed spec fn wf(&self) -> bool {

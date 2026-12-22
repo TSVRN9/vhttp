@@ -213,9 +213,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "db-btree"
+name = "dbos"
 version = "0.1.0"
 dependencies = [
+ "dbspec",
+]
+
+[[package]]
+name = "dbspec"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "dbtree"
+version = "0.1.0"
+dependencies = [
+ "dbspec",
  "vstd",
 ]
 

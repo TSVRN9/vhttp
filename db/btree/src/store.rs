@@ -1,5 +1,5 @@
-//! What the tree needs of the layer below: pages of `PAGE` bytes by id, inside one transaction. The implementer (the
-//! transaction layer's page cache, or `mem::MemStore`) proves these contracts; nothing here is trusted.
+//! What the tree needs of the layer below: pages of `PAGE` bytes by id, inside one atomic batch. The implementer (a write
+//! buffer over `dbspec::seams::PageStore`, or `mem::MemStore`) proves these contracts; nothing here is trusted.
 use vstd::prelude::*;
 
 verus! {
@@ -8,7 +8,7 @@ verus! {
 /// keeps a header of its own in a physical page changes this one number.
 pub const PAGE: usize = 4096;
 
-pub trait PageStore: Sized {
+pub trait PageTxn: Sized {
     type Err;
 
     spec fn wf(&self) -> bool;

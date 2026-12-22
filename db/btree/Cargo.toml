@@ -1,9 +1,10 @@
 [package]
-name = "db-btree"
+name = "dbtree"
 version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+dbspec = { path = "../spec" }
 vstd = "=0.0.0-2026-10-04-0306"
 
 [package.metadata.verus]
