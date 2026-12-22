@@ -51,7 +51,28 @@ Measured (`db/guard/examples/readers.rs`, 20000 rows, 4 virtual CPUs shared with
 | 2 | 168000 | 859000 | 1800 | 20000 |
 | 4 | 357000 | 980000 | 1000 | 14000 |
 
-**Beside such a writer reads are still 50 times slower or more**, since a commit holds the lock while the drive flushes.
+These were taken before a flush left the lock (next section).
+
+## A flush beside everything else
+
+`Shared::depart` takes the device out of the database, `Flight::flush` writes and flushes without any lock, `Flight::land` gives it back. `sync` is the three in one.
+
+- *What goes on meanwhile:* `begin`, `put`, `delete`, `abort`, and every read whose pages are in memory. A read that needs the device, a commit and `sync` answer `Error::Busy`. After a read that is all:
+  the transaction goes on and may ask again. **A commit that answers `Busy` has ended its transaction**, nothing of it is kept, and `failed` has the evidence (`Abort`). `close` answers `None`.
+- *Proved:* `land` that returns `Ok` gives the evidence that `sync` gives (`live()`, the history ends with `Sync`). So each layer's `land` has the `ensures` of its `sync`, from the state `lend` left; the
+  trait says so in `Kv::flushed` and `VersionedStore`. While it is out, the database's specification speaks of the device as it was when it left (`Vol::left`), and `Vol::land` replaces that by what came back.
+  There is at most one flight: a ghost token under the lock names it, so `land` cannot be given another one's device.
+- *Not proved, since no contract can:* that a flight lands. A `Flight` dropped takes the device with it, and the database then answers `Busy` for ever. What was durable stays so.
+- *A `Past` taken while the device is out* speaks of the device as it was when it left. What a crash in the middle of the flush leaves is said by the `Past` that `land` gives: its `moments` have
+  every state the device went through.
+
+`db-guard` uses it for every `commit` and `sync`, and nobody sees `Busy`. One thread flushes for all commits that wait, so commits of many threads share flushes; it lets those that already wait to append go first.
+Commits wait while the device is out, and so do reads of pages that are not in memory; then they are first.
+
+**A commit is seen by others before it is on the drive**, as in PostgreSQL and every database with group commit. A transaction that read it is itself told `Ok` only when what it read is durable: `commit` waits also if
+the transaction wrote nothing. Who only drops a transaction after reading has no such promise.
+
+Left: a checkpoint runs inside a commit, under the lock. The cache holds 2048 pages; a larger database reads the device more, and those reads wait for a flush.
 
 ## Decisions
 
@@ -67,7 +88,9 @@ Measured (`db/guard/examples/readers.rs`, 20000 rows, 4 virtual CPUs shared with
   functions without preconditions and nothing proved rests on it: a mistake there leaves a transaction open or a thread waiting. It aborts
   a dropped transaction, closes the database with its last clone (`vstd`'s lock leaks what it holds, open files and their locks included; the test
   on files found this), lets waiters sleep in a `std::sync::RwLock` in front of the lock, and turns a panic into `Closed` for everyone.
-- **One call at a time but for reads**, a commit's flush included. Group commit is `commit_lazy` by many and one `sync`; only the `sync`
-  flushes, but it holds the lock while it does.
+- **One call at a time but for reads and flushes.** A lock for each part of the database would let writers run side by side too, but `put` and `delete` take microseconds, and the order of the commits, which the
+  theorem is about, would no longer be the order of the lock.
+- **The device is moved out, not shared.** Two owners of one device would each have to say what the other did to it. Moved, its contract is what it was, and no premise is added.
+- **`Busy` ends a refused commit** instead of giving the handle back, as every failed commit does. `db-guard` waits before it commits, so it never happens there.
 
 `db/guard/tests/threads.rs`: writers and readers on threads (no increment lost, a sum never torn, abort on drop), a panic, and real files.

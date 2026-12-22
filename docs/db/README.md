@@ -98,7 +98,8 @@ fn main() -> Result<(), String> {
   `Fail::Limit` and is rolled back. A limit of 0 is for a transaction that only reads. Send ROLLBACK or COMMIT when done.
 - **A longer file.** After `Full`: drop the database, `FileDisk::grow(&path, blocks)`, open again.
 - **After `Io`** the database is dead. Open it again to see whether the last commit is in it: it is there whole or not at all.
-- **Keys and values without SQL:** `dbkv::api`. **From many threads:** `db_guard::Db`, keys and values only.
+- **Keys and values without SQL:** `dbkv::api`. **From many threads:** `db_guard::Db`, keys and values only: reads run side by side, also while a commit
+  flushes, and commits share flushes. It is a small wrapper in plain Rust, tested and not proved (`kvdb/threads.md`).
 - **By hand:** `cargo run --release -p db-cli --bin dbsh -- FILE` (`cli.md`). The SQL itself: `query/semantics.md`.
 
 ## What is guaranteed
