@@ -346,7 +346,7 @@ impl<D: Disk> Vol<D> {
         self.over@.len()
     }
 
-    /// No more than the log has blocks, whatever the size of the file. Besides these the cache has at most `SETS * WAYS`.
+    /// No more than the log has blocks, whatever the size of the file. Besides these the cache has at most `PAGES`, rounded up.
     pub proof fn lemma_held(&self)
         requires
             self.inv(),
@@ -579,7 +579,7 @@ impl<D: Disk> Vol<D> {
         }
         let ghost c = Clean { pages: redo(store.file().pages, store.synced()), faulty: store.faulty() };
         let n = store.len();
-        Ok(Vol { store: Some(store), left: Ghost(arbitrary()), n, over: Table::new(), cap: log - 1, cache: Cache::new(Ghost(c)) })
+        Ok(Vol { store: Some(store), left: Ghost(arbitrary()), n, over: Table::new(), cap: log - 1, cache: Cache::new(PAGES, Ghost(c)) })
     }
 
     /// Opens a volume, whatever is on the device. The log is written anew, and so durable from here on; pages it does not cover
@@ -639,7 +639,7 @@ impl<D: Disk> Vol<D> {
         let cap = store.cap_exec();
         let ghost c = Clean { pages: redo(store.file().pages, store.synced()), faulty: store.faulty() };
         let ghost st = store;
-        let v = Vol { store: Some(store), left: Ghost(arbitrary()), n: count, over, cap, cache: Cache::new(Ghost(c)) };
+        let v = Vol { store: Some(store), left: Ghost(arbitrary()), n: count, over, cap, cache: Cache::new(PAGES, Ghost(c)) };
         proof {
             assert(v.recs() =~= st.synced());
             if !d0.faulty || file_sure(m0) {

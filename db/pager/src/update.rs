@@ -1609,7 +1609,7 @@ impl Tree {
             i += 1;
         }
         let ghost lows = Seq::new(low_count(n as int) as nat, |t: int| blank());
-        Tree { n, top: blank_exec(), mids, lows: Ghost(lows), cache: Cache::new(Ghost(clean_lows(lows, faulty))) }
+        Tree { n, top: blank_exec(), mids, lows: Ghost(lows), cache: Cache::new(PAGES, Ghost(clean_lows(lows, faulty))) }
     }
 
     /// The tables become those of `d`; `ws` are the tables of pages that differ.
@@ -1808,7 +1808,7 @@ impl Tree {
             }
             i += 1;
         }
-        Ok((Tree { n, top, mids, lows: Ghost(Seq::empty()), cache: Cache::new(Ghost(clean_lows(Seq::empty(), duo.faulty()))) }, Ghost(mr)))
+        Ok((Tree { n, top, mids, lows: Ghost(Seq::empty()), cache: Cache::new(PAGES, Ghost(clean_lows(Seq::empty(), duo.faulty()))) }, Ghost(mr)))
     }
 }
 
@@ -2108,7 +2108,7 @@ pub fn renew<D: Disk>(
                 lemma_but_trans(v0, f2, duo.file(), w);
             }
             b.take(d);
-            b.cache = Cache::new(Ghost(clean_lows(b.lows@, duo.faulty())));
+            b.cache = Cache::new(PAGES, Ghost(clean_lows(b.lows@, duo.faulty())));
             let ghost a = Maps { top: om.top, mids: om.mids, lows: al };
             proof {
                 assert forall|s: int| 0 <= s < mid_count(n0) implies is_at(r1, mid_block(s, a.mid_ver(s) as int), a.mid_ver(s), #[trigger] a.mids[s]) by {
