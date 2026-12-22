@@ -77,7 +77,7 @@ pub open spec fn readers_empty(s: SpecServerHs) -> bool {
 /// of one still open.
 pub open spec fn tp_base(c: SpecConn, o: SpecConn) -> bool {
     &&& quic::conn::conn_close_kept(o, c)
-    &&&     c.v_phase_spec() is Open ==> o.v_phase_spec() is Open && (tp_known(o) ==> tp_known(c))
+    &&& c.v_phase_spec() is Open ==> o.v_phase_spec() is Open && (tp_known(o) ==> tp_known(c))
 }
 
 /// A step that, on a connection still open, processed no Handshake packet and did not complete the handshake.

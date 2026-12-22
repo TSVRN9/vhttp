@@ -29,8 +29,9 @@ cost-rel h3::message::is_http_scheme_b
 cost-rel h3::message::is_request_pseudo_x_b
 cost-rel h3::message::no_at_x_b
 cost-rel h3::message::parse_cl_w_b
+cost-rel h3::message::path_ok_x_b
 cost-rel h3::message::request_authority_x_b
-cost-rel h3::qpack::field_section::bytes_eq_b
+cost-rel h3::message::token_x_b
 cost-rel h3::qpack::field_section::copy_bytes_b
 cost-rel h3::qpack::field_section::copy_entry_b
 cost-rel h3::qpack::field_section::decode_field_line_b
@@ -51,6 +52,7 @@ cost-rel h3::qpack::instructions::process_encoder_stream_b
 cost-rel h3::qpack::int::parse_prefix_int_w_b
 cost-rel h3::qpack::int::put_prefix_int_c
 cost-rel h3::qpack::section_dec::huf_raw_b
+cost-rel h3::qpack::static_find::bytes_eq_b
 cost-rel h3::req_steps::tok_step_b
 cost-rel h3::request::RequestStream::top_up_b
 cost-rel h3::request::step_skip_b
@@ -175,6 +177,7 @@ none h3::head::ReqIndex::discard Unresolved
 none h3::head::ReqIndex::step_b Unresolved
 none h3::head::SecRequest::assemble Unresolved
 none h3::head::SecRequest::discard Unresolved
+none h3::head::SecTrailers::discard Unresolved
 none h3::head_dec::fold_lines_b Unresolved
 none h3::message::build_headers_b Unresolved
 none h3::message::check_response_b Unsupported
@@ -196,7 +199,6 @@ none h3::qpack::field_section::decode_field_section_b Unsupported
 none h3::qpack::field_section::decode_field_section_bounded_b Unsupported
 none h3::qpack::field_section::decode_lines_b Unsupported
 none h3::qpack::field_section::decode_lines_bounded_b Unsupported
-none h3::qpack::field_section::find_static_b Unresolved
 none h3::qpack::field_section::put_line_c Unresolved
 none h3::qpack::field_section::put_section_c Unresolved
 none h3::qpack::section::Section::discard Unresolved
@@ -224,6 +226,7 @@ none h3::qpack::section_dec::SectionDec::val_done_b Unresolved
 none h3::qpack::section_dec::arena_eq Unresolved
 none h3::qpack::section_dec::class_of Unresolved
 none h3::qpack::section_dec::value_lits Unresolved
+none h3::qpack::static_find::find_static_b Unresolved
 none h3::req_steps::data_step_b Unresolved
 none h3::request::RequestStream::advance_b Unresolved
 none h3::request::RequestStream::advance_buf_b Unresolved

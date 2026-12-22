@@ -1,7 +1,8 @@
 diff --git a/crates/h3/src/conn/stream_data.rs b/crates/h3/src/conn/stream_data.rs
+index bff278208..bcfdee15b 100644
 --- a/crates/h3/src/conn/stream_data.rs
 +++ b/crates/h3/src/conn/stream_data.rs
-@@ -705,7 +705,7 @@
+@@ -707,7 +707,7 @@ impl H3Conn {
                      lemma_tables_close(self.reqs, self.unis, self.rhist@, self.uhist@, self.rstate@, self.uset@);
                  }
                  e.stream.discard(Tracked(bud));

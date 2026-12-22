@@ -165,6 +165,11 @@ impl SpecQuicServer {
     }
 }
 
+/// `o` with its connection moved to `n`'s: a frame that says h3 and the glue's queue and history stayed.
+pub open spec fn h3s_moved(o: SpecH3Server, n: SpecH3Server) -> SpecH3Server {
+    SpecH3Server { conn: n.conn, ..o }
+}
+
 /// quictls's `fed_kept`, over the view.
 pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& c.v_phase_spec() is Open ==> o.v_phase_spec() is Open && v_drained_kept(c, o)
