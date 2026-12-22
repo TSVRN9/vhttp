@@ -60,33 +60,31 @@ Read, not yet lemmas:
   `sat_qs_receive` holds no key), so a contradiction in the accepting branch would go unseen by the proof. What says it
   can be met is the shipped server run by rustls in `respond_g.rs`: a run, not a proof.
 
-## Findings against `master::master` (statement at 7c538c9b; `turn` ensures its clauses T1, F and G)
+## Findings against `master::master` (statement at 3b41c653; `turn` ensures its clauses T1, F and G)
 
 Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `critic/acts.rs`):
 
 | id | What the statement allows | Lemma | RFC |
 |----|---------------------------|-------|-----|
 | MM-3 | Rest: `Refused` uses nothing up, so a server that must close, and neither closes nor sleeps, does something for `moves` for ever. | `acts::lemma_refused_again` | 9000 §11.1 |
-| MM-5 | Rest: SETTINGS may never be sent. A stream 3 must be in the witness, but with any content except the preamble it owes nothing. | `lemma_settings_not_owed` | 9114 §6.2.1 |
 | MM-10 | The measurements `r` are anyone's: zeros meet F and G. About the server only through `turn`'s `res()`. | `lemma_free_measurements` | - |
 | MM-14 | A packet may be opened before it came: nothing ties `Opened`'s datagram to its act's turn, so a round trip may be measured shorter than any real one. | `acts::lemma_opened_early` | 9002 §5.1 |
-| MM-16 | After a NAT rebinding of a client that issued no further ID, `no_path` holds: the connection may be dropped at once and nothing is owed on it. | `lemma_rebound_forsaken` | 9000 §9.5 |
-| MM-17 | One draw may be every PATH_CHALLENGE's data: one answer validates every address it was sent to. | `lemma_challenge_twice` | 9000 §8.2.1 |
-| MM-18 | STREAM frames after the stream's RESET_STREAM, past its final size too. | `lemma_data_after_reset` | 9000 §3.1, §19.4 |
-| MM-19 | A connection ID the client had us retire may still be sent to. | `lemma_retired_cid_used` | 9000 §5.1.2 |
 | MM-20 | The first NEW_CONNECTION_ID may bear any sequence number, 0 too; they need not go up by 1. | `lemma_any_sequence_number` | 9000 §5.1.1 |
-| MM-21 | A PATH_RESPONSE may go to any address. | `lemma_response_elsewhere` | 9000 §8.2.2 |
 | MM-23 | Too strict: a connection whose first packet is refused cannot send its close to a client with a connection ID. | `lemma_refused_birth_mute` | 9000 §7.2, §12.4 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
-`received_ok` cannot oblige the server to take it. MM-22, a datagram with a PATH_CHALLENGE or PATH_RESPONSE need not be 1200
-bytes long (9000 §8.2.1, §8.2.2).
+`received_ok` cannot oblige the server to take it. MM-17, what is left: one draw may be every challenge to one address, so an
+answer that came late to an old one validates the new (9000 §8.2.1, "unpredictable data in every PATH_CHALLENGE frame").
 
 Closed by 7c538c9b, each with its `*_rejects` lemma in `critic/fixed.rs`: MM-1 (hanging up on everyone), MM-2 (clock reads left
 out of a life that is over), MM-3's idle read, MM-4 (no probe after a PTO), MM-6 (a violation met by silence), MM-7 (IDs from
 TLS's random bytes), MM-7b (a reset token given twice), MM-8 (a close's reason, an ACK's delay, `grow`), MM-9 (only its
 RESET_STREAM has a lemma; the challenge, the retirement and the credit by reading), MM-11 (the handshake deadline), MM-12 (the
 token in the transport parameters), MM-13 (persistent congestion counted twice).
+
+Closed by 3b41c653 (live's second review found them too: R1, R2, R7, R11 to R13), same file: MM-5 (SETTINGS never sent), MM-16
+(nothing owed after a NAT rebinding), MM-17 (one challenge for two addresses), MM-18 (STREAM after RESET_STREAM), MM-19 (a retired
+ID sent to), MM-21 (PATH_RESPONSE to any address), MM-22 (a challenge in a small datagram).
 
 Rows marked proved, by reading (2026-12-22): T1 has no gap I found (the wait comes before the clock read, and all of a turn has
 its read's time). F is as MM-10 says. G leaves out the work of `wait`, `observe`, `wipe579` and `boot`, which take no meter.

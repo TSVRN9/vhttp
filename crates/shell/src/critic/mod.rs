@@ -87,9 +87,9 @@ pub proof fn lemma_open_findings(
     mids: (SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer),
     y: (SpecConn, SpecConn, usize, Seq<SpecPlain>, Option<(u64, SpecPlain)>, Seq<u8>, Lifecycle, SpecOutDatagram, (int, int)),
     z: (Result<usize, SendError>, Result<(), SendError>, SpecResponse),
-    w: (Life, Seq<Act>, (int, int, int), (u64, u64, u64), Seq<Fr>, SpecOutPacket, (Seq<u8>, Seq<u8>), Fr, Option<u64>),
+    w: (Life, Seq<Act>, (int, int), (u64, u64), Seq<Fr>, SpecOutPacket, (Seq<u8>, Seq<u8>)),
 ) {
-    account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, w.6, w.7, w.8);
+    account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, w.6);
     lemma_open_slot_findings(v, c, x.0, x.1, d, from, now, rnd, x.2, x.3, x.4, mids, x.5, x.6, z);
     lemma_open_conn_findings(y.0, y.1, x.2, y.2, y.3, y.4, now, y.5, y.6, y.7, y.8);
     if silent::mute(h, cfg) && silent::no_vn(h, route_empty()) {

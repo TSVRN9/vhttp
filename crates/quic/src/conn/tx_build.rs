@@ -1864,6 +1864,7 @@ impl Connection {
         proof {
             self.lemma_built_no_response(o, d@);
             self.lemma_built_held(o, d@);
+            self.paths.lemma_wf();
         }
         self.commit_datagram(q, &d);
         proof {

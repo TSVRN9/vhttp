@@ -295,29 +295,29 @@ pub proof fn lemma_received_by_birth(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>,
     requires
         exists|j: int| 0 <= j < ls.len() && born(#[trigger] ls[j]) == at,
         forall|j: int| 0 <= j < ls.len() ==> until_tick(#[trigger] ls[j], tick_of(h, at)) is None,
-        !names_none(h, ls, at),
+        !names_none(h, cfg, ls, at),
     ensures
         received_ok(h, cfg, ls, at),
 {
 }
 
-pub proof fn lemma_no_name(h: Seq<Ev>, ls: Seq<Life>, at: int)
+pub proof fn lemma_no_name(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, at: int)
     requires
         !(rfc_header(ev_data(h[at]), LOCAL_CID_LEN as nat) matches Some(SpecHeader::UnsupportedVersion { .. })),
     ensures
-        !names_none(h, ls, at),
+        !names_none(h, cfg, ls, at),
 {
 }
 
 /// The clauses between connections, when there is one.
-pub proof fn lemma_alone(h: Seq<Ev>, ls: Seq<Life>)
+pub proof fn lemma_alone(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>)
     requires
         ls.len() == 1,
     ensures
         forall|j: int, k: int, i: int, m: int, at: int| #![trigger takes(ls[j].acts[i], at), takes(ls[k].acts[m], at)]
             0 <= j < ls.len() && 0 <= k < ls.len() && 0 <= i < ls[j].acts.len() && 0 <= m < ls[k].acts.len() && takes(ls[j].acts[i], at)
                 && takes(ls[k].acts[m], at) ==> j == k,
-        forall|j: int, k: int| 0 <= j < k < ls.len() ==> rand_apart(#[trigger] ls[j], #[trigger] ls[k]) && ids_apart(h, ls[j], ls[k]),
+        forall|j: int, k: int| 0 <= j < k < ls.len() ==> rand_apart(#[trigger] ls[j], #[trigger] ls[k]) && ids_apart(h, cfg, ls[j], ls[k]),
 {
 }
 
@@ -349,7 +349,7 @@ proof fn lemma_hello_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
     ensures
         accounts(h, cfg, ls),
 {
-    lemma_alone(h, ls);
+    lemma_alone(h, cfg, ls);
 }
 
 pub proof fn lemma_hello_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>, n: nat)
@@ -401,7 +401,7 @@ proof fn lemma_hello_receives(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         h.len() == 4,
         hello_life(l, p),
         ls.len() == 1 && ls[0] == l,
-        !names_none(h, ls, 3),
+        !names_none(h, cfg, ls, 3),
     ensures
         received_ok(h, cfg, ls, 3),
 {
@@ -418,7 +418,7 @@ proof fn lemma_good_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>, p
         ls.len() == 1 && ls[0] == l,
         tokens_ok(h, l),
         act_ok(h, cfg, l, l.acts.take(0), l.acts[0]),
-        !names_none(h, ls, 3),
+        !names_none(h, cfg, ls, 3),
     ensures
         accounts(h, cfg, ls),
 {
@@ -446,7 +446,7 @@ proof fn lemma_good_opening(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life>,
         accounts(h, cfg, ls),
 {
     lemma_hello_act(h, cfg, l, l.acts.take(0), p, read, from, d, n);
-    lemma_no_name(h, ls, 3);
+    lemma_no_name(h, cfg, ls, 3);
     lemma_hello_tokens(h, l, p);
     lemma_good_first(h, cfg, l, ls, p, read, from, d);
 }
@@ -464,6 +464,7 @@ pub open spec fn a_life(p: SpecPlain) -> Life {
         tp: Seq::empty(),
         out: Map::empty(),
         tokens: Map::empty(),
+        chals: Map::empty(),
         acts: Seq::empty().push(Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
     }
 }

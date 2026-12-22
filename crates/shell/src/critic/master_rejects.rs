@@ -33,6 +33,7 @@ pub open spec fn framed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: i
         ),
         ps[j].kind,
         ps[j].pn,
+        ev_peer(h[at]),
         ps[j].frames[i],
     )
 }
@@ -91,7 +92,7 @@ pub proof fn lemma_pn_reuse_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq
 pub proof fn lemma_amplification_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, ps: Seq<SpecOutPacket>, gens: Seq<nat>)
     requires
         !validated(h, a, ev_peer(h[at])),
-        bytes_to(h, a, ev_peer(h[at])) + ev_data(h[at]).len() > 3 * bytes_from(h, l, a, at as nat, ev_peer(h[at])),
+        bytes_to(h, a, ev_peer(h[at])) + ev_data(h[at]).len() > 3 * bytes_from(h, cfg, l, at as nat, ev_peer(h[at])),
     ensures
         !sent_allowed(h, cfg, l, a, at, ps, gens),
 {
@@ -253,6 +254,7 @@ pub proof fn lemma_sleeps_on_request_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Lif
         !ending(h, cfg, l, a),
         head_on(h, a, id) is Some,
         !stream_stopped(h, a, id),
+        !reset_by(frames_in(h, a), id),
         !answered(h, cfg, l, a, id),
         !no_path(h, cfg, l, a),
     ensures

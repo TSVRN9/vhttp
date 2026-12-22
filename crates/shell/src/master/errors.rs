@@ -8,11 +8,17 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_refused::rfc_h3_close;
 #[cfg(verus_keep_ghost)]
+use h3::conn::critical;
+#[cfg(verus_keep_ghost)]
+use h3::uni::kind_of_bytes;
+#[cfg(verus_keep_ghost)]
 use quic::ack::ack_contains;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d::{conf_limit, integ_limit, ku_close_at};
 #[allow(unused_imports)]
 use quic::codes::*;
+#[allow(unused_imports)]
+use quic::datagram::SpecPlain;
 #[allow(unused_imports)]
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
@@ -24,21 +30,23 @@ use tls::server::spec_on_crypto;
 
 verus! {
 
-/// The connection IDs the client has issued and we have not been told to retire: their sequence numbers.
-pub open spec fn their_seqs(g: Seq<Fr>) -> Set<u64>
-    decreases g.len(),
-{
-    if g.len() == 0 {
-        set![0u64]
-    } else {
-        let s = their_seqs(g.drop_last());
-        match g.last().f {
-            SpecFrame::NewConnectionId { seq, retire_prior_to, .. } => s.insert(seq).filter(
-                |x: u64| x >= retire_prior_to,
-            ),
-            _ => s,
-        }
-    }
+/// The connection IDs the client has issued and we have not been told to retire, by any frame: their sequence numbers.
+pub open spec fn their_seqs(g: Seq<Fr>) -> Set<u64> {
+    seqs_issued(g).filter(|q: u64| !told_to_retire(g, q))
+}
+
+pub open spec fn told_to_retire(g: Seq<Fr>, q: u64) -> bool {
+    exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches SpecFrame::NewConnectionId { retire_prior_to, .. } && q
+        < retire_prior_to)
+}
+
+/// The client reset stream `id`.
+pub open spec fn reset_by(g: Seq<Fr>, id: u64) -> bool {
+    exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches SpecFrame::ResetStream { stream_id, .. } && stream_id == id)
+}
+
+pub open spec fn stopped_by(g: Seq<Fr>, id: u64) -> bool {
+    exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches SpecFrame::StopSending { stream_id, .. } && stream_id == id)
 }
 
 /// We have opened no stream with this server-initiated ID.
@@ -106,8 +114,8 @@ pub open spec fn named_broken(cfg: SpecConfig, s: Seq<Fr>, id: u64, wrong_way: u
 }
 
 /// Frame `x`, received after `g` when `s` had been sent, breaks a rule that ends the connection with `c`. What a
-/// frame's own bytes break is `Act::Refused`'s.
-pub open spec fn frame_broken(cfg: SpecConfig, g: Seq<Fr>, s: Seq<Fr>, x: Fr, c: u64) -> bool {
+/// frame's own bytes break is `Act::Refused`'s. `no_id`: the client's connection IDs are empty.
+pub open spec fn frame_broken(cfg: SpecConfig, no_id: bool, g: Seq<Fr>, s: Seq<Fr>, x: Fr, c: u64) -> bool {
     match x.f {
         SpecFrame::Stream { stream_id, offset, data, fin } => data_broken(
             cfg,
@@ -134,6 +142,11 @@ pub open spec fn frame_broken(cfg: SpecConfig, g: Seq<Fr>, s: Seq<Fr>, x: Fr, c:
         SpecFrame::NewConnectionId { seq, cid, .. } => {
             ||| c == PROTOCOL_VIOLATION && exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches
                 SpecFrame::NewConnectionId { seq: q, cid: d, .. } && (q == seq) != (d == cid))
+            //= https://www.rfc-editor.org/rfc/rfc9000#section-19.15
+            //# An endpoint that is sending packets with a zero-length Destination
+            //# Connection ID MUST treat receipt of a NEW_CONNECTION_ID frame as a
+            //# connection error of type PROTOCOL_VIOLATION.
+            ||| c == PROTOCOL_VIOLATION && no_id
             ||| c == CONNECTION_ID_LIMIT_ERROR && their_seqs(g.push(x)).len() > cfg.params@.active_connection_id_limit
         },
         //= https://www.rfc-editor.org/rfc/rfc9000#section-19.16
@@ -152,14 +165,23 @@ pub open spec fn act_broken(h: Seq<Ev>, cfg: SpecConfig, a: Seq<Act>, n: int, c:
         let q = a.take(n);
         let all = frames_in(h, a.take(n + 1));
         let g = frames_in(h, q);
-        exists|i: int| g.len() <= i < all.len() && frame_broken(cfg, all.take(i), frames_out(h, q), #[trigger] all[i], c)
+        exists|i: int| g.len() <= i < all.len() && frame_broken(cfg, first_scid(a).len() == 0, all.take(i), frames_out(h, q), #[trigger] all[i], c)
     }
 }
 
 /// D: a violation that must end the connection, with the code it must end with; `app`: an HTTP/3 or QPACK error.
 pub open spec fn broken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, app: bool, c: u64) -> bool {
     if app {
-        exists|id: u64| h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c)
+        ||| exists|id: u64| h3_read(a, id).0 > 0 && #[trigger] rfc_h3_close(h3_seen(h, l, a), id, h3_read(a, id).1, c)
+        //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
+        //# If either control
+        //# stream is closed at any point, this MUST be treated as a connection
+        //# error of type H3_CLOSED_CRITICAL_STREAM.
+        // the client reset its control stream or a QPACK stream (RFC 9204 §4.2), or refuses ours
+        ||| c == h3::codes::H3_CLOSED_CRITICAL_STREAM && {
+            ||| exists|id: u64| id % 4 == 2 && #[trigger] reset_by(frames_in(h, a), id) && critical(kind_of_bytes(read_bytes(h, a, id)))
+            ||| stopped_by(frames_in(h, a), 3) && !never_opened(frames_out(h, a), 3)
+        }
     } else {
         let (_, ev, stop) = tls(h, cfg, l, a);
         ||| exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Refused { code, .. } && code == c)
@@ -223,6 +245,16 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
         &&& sealed(a, PacketKind::OneRtt, gen_sent(a)) >= ku_close_at()
         &&& !(hs_complete(h, cfg, l, a) && gen_acked(a, gen_sent(a)))
     })
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-6.2
+    //# An
+    //# endpoint MAY treat such consecutive key updates as a connection error
+    //# of type KEY_UPDATE_ERROR.
+    // a packet of the generation after the client's newest, which we have not acknowledged under its own keys
+    ||| !app && c == KEY_UPDATE_ERROR && gen_got(a) > 0 && !update_acked(a, gen_got(a)) && exists|at: int, off: nat, p: SpecPlain| {
+        &&& #[trigger] taken_ok(h, cfg, l, a, at, off, gen_got(a) + 1, a.len(), p) && p.kind is OneRtt && ev_now(h[at]) <= time_of(h, a)
+        &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen_got(a) + 1, largest_opened(a, p.kind)) matches Ok((Some(q), _))
+            && q == p
+    }
     //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
     //# Therefore, the transport parameters sent by both clients
     //# and servers MUST allow the peer to create at least three
@@ -231,6 +263,14 @@ pub open spec fn may_close(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ap
         let ev = tls(h, cfg, l, a).1;
         max_streams(frames_in(h, a), false, their_tp(ev).initial_max_streams_uni) < 3
     }
+}
+
+/// We acknowledged, in a packet of key generation `n`, a packet of that generation.
+pub open spec fn update_acked(a: Seq<Act>, n: nat) -> bool {
+    exists|i: int, j: int, m: int, r: int| #![trigger a[i]->Sent_ps[j].frames[m], a[r]->Opened_p]
+        0 <= i < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len() && a[i]->Sent_ps[j].kind is OneRtt && a[i]->Sent_gens[j] == n
+            && 0 <= m < a[i]->Sent_ps[j].frames.len() && 0 <= r < i && a[r] is Opened && a[r]->Opened_p.kind is OneRtt
+            && a[r]->Opened_gen == n && (a[i]->Sent_ps[j].frames[m] matches SpecFrame::Ack(x) && ack_contains(x, a[r]->Opened_p.pn))
 }
 
 /// The connection is ending: a CONNECTION_CLOSE was sent, one was received, or its state is gone.

@@ -83,6 +83,7 @@ pub open spec fn b_life(cfg: SpecConfig, p: SpecPlain, ch: Seq<u8>, pool: Seq<u8
         tp: b_tp(cfg, pool, p.dcid),
         out: Map::empty(),
         tokens: Map::empty().insert(0, (2, 8)),
+        chals: Map::empty(),
         acts: b_acts(p, ch, pool),
     }
 }
@@ -187,17 +188,30 @@ proof fn lemma_alert_frames(h: Seq<Ev>, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>)
     assert(crypto_chunks(g, PacketKind::Initial) =~= Seq::empty().push((0nat, ch)));
 }
 
+/// The pool is a turn's draw, not boot's.
+proof fn lemma_turn_draw(h: Seq<Ev>)
+    requires
+        h.len() > 2,
+        h[1] is Clock,
+        !(h[2] is Clock),
+    ensures
+        tick_of(h, 2) == 1,
+{
+    reveal_with_fuel(tick_of, 3);
+}
+
 proof fn lemma_alert_fed(h: Seq<Ev>, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>)
     requires
         a.len() == 1,
         a[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
-        h.len() > 2 && h[2] is Rand,
+        h.len() > 2 && h[1] is Clock && h[2] is Rand,
         ch.len() == 241,
         p.kind is Initial,
         p.frames == seq![SpecFrame::Crypto { offset: 0, data: ch }],
     ensures
         tls_ok(h, a, Level::Initial, ch, 2),
 {
+    lemma_turn_draw(h);
     lemma_alert_frames(h, a, p, ch);
     lemma_one_chunk(ch);
     assert(tls_fed(a, Level::Initial) == 0) by {
@@ -335,6 +349,7 @@ proof fn lemma_alert_frame(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, sc
             s + frs(PacketKind::Initial, 0, now, to, b_close(pool, scid).frames.take(0)),
             PacketKind::Initial,
             0,
+            to,
             b_close(pool, scid).frames[0],
         ),
 {
@@ -349,7 +364,8 @@ proof fn lemma_packet_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now:
         sealed(a, ps[j].kind, gens[j]) < quic::api_spec::p4d::conf_limit(),
         forall|i: int| 0 <= i < pkts(h, a).len() && (#[trigger] pkts(h, a)[i]).k == ps[j].kind ==> pkts(h, a)[i].pn < ps[j].pn,
         forall|i: int| 0 <= i < j ==> (#[trigger] ps[i]).kind != ps[j].kind && ps[i].dcid == ps[j].dcid,
-        theirs(frames_in(h, a), a, ps[j].dcid),
+        cid_for(h, a, ps[j].dcid, to) || theirs(frames_in(h, a), a, ps[j].dcid) && forall|i: int| 0 <= i < ps[j].frames.len() ==> (
+        #[trigger] ps[j].frames[i]) is ConnectionClose,
         ps[j].kind is OneRtt || tp_ok(h, cfg, l, ps[j].scid),
         forall|i: int| 0 <= i < ps[j].frames.len() ==> frame_ok(
             h,
@@ -359,10 +375,22 @@ proof fn lemma_packet_is(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, now:
             frames_out(h, a) + frames_of(now, to, ps.take(j)) + frs(ps[j].kind, ps[j].pn, now, to, ps[j].frames.take(i)),
             ps[j].kind,
             ps[j].pn,
+            to,
             #[trigger] ps[j].frames[i],
         ),
     ensures
         packet_allowed(h, cfg, l, a, now, to, ps, gens, j),
+{
+}
+
+proof fn lemma_to_client(h: Seq<Ev>, a: Seq<Act>, q: SpecOutPacket)
+    requires
+        a.len() > 0,
+        a[0] matches Act::Opened { p, .. } && p.scid == q.dcid,
+        q.frames.len() == 1 && q.frames[0] is ConnectionClose,
+    ensures
+        theirs(frames_in(h, a), a, q.dcid),
+        forall|i: int| 0 <= i < q.frames.len() ==> (#[trigger] q.frames[i]) is ConnectionClose,
 {
 }
 
@@ -378,7 +406,7 @@ proof fn lemma_packet_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
         pkts(h, a).len() == 0,
         sealed(a, PacketKind::Initial, 0) == 0,
         tp_ok(h, cfg, l, ps[0].scid),
-        ps[0].frames.len() == 1,
+        ps[0].frames.len() == 1 && ps[0].frames[0] is ConnectionClose,
         frame_ok(
             h,
             cfg,
@@ -387,6 +415,7 @@ proof fn lemma_packet_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
             frames_out(h, a) + frames_of(now, to, ps.take(0)) + frs(ps[0].kind, ps[0].pn, now, to, ps[0].frames.take(0)),
             ps[0].kind,
             ps[0].pn,
+            to,
             ps[0].frames[0],
         ),
     ensures
@@ -394,6 +423,7 @@ proof fn lemma_packet_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n
 {
     assert(!discarded(h, cfg, l, a, PacketKind::Initial));
     lemma_first_keys(h, cfg, l, a);
+    lemma_to_client(h, a, ps[0]);
     lemma_packet_is(h, cfg, l, a, now, to, ps, gens, 0);
 }
 
@@ -439,14 +469,16 @@ proof fn lemma_alert_fits(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: 
     lemma_alert_all(h, cfg, l, a, ps, gens, to, now);
 }
 
-proof fn lemma_alert_fresh(h: Seq<Ev>, pool: Seq<u8>, to: Seq<u8>)
+proof fn lemma_alert_fresh(h: Seq<Ev>, l: Life, pool: Seq<u8>, to: Seq<u8>)
     requires
         h.len() == 5,
+        h[1] is Clock,
         h[2] == (Ev::Rand { bytes: pool }),
         pool.len() == crate::io::RAND_POOL,
     ensures
-        fresh_ok(h, 4, b_close(pool, to)),
+        fresh_ok(h, l, 4, b_close(pool, to)),
 {
+    lemma_turn_draw(h);
     assert(cand_off(0) == 0);
     assert(drawn_at(h, 4, Use::Id, pool.subrange(0, 8), 2, 0));
 }
@@ -458,12 +490,13 @@ proof fn lemma_alert_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: 
         d.len() == 1200,
         plain_header(d, p),
         l.odcid == p.dcid,
+        born(l) == 3,
         a.len() == 2,
         a[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
         a[1] == (Act::Tls { level: Level::Initial, data: ch, rand: 2 }),
     ensures
         current_path(h, cfg, l, a) == from,
-        bytes_from(h, l, a, 4, from) >= 1200,
+        bytes_from(h, cfg, l, 4, from) >= 1200,
         time_of(h, a) == read,
 {
     let b = a.drop_last();
@@ -518,7 +551,7 @@ proof fn lemma_alert_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: 
     lemma_alert_only(h, cfg, l, a, p, ch);
     lemma_alert_tp(h, cfg, l, p, ch, read, pool, from, d, w);
     lemma_alert_fits(h, cfg, l, a, p, ch, pool, read, from, ps, gens);
-    lemma_alert_fresh(h, pool, p.scid);
+    lemma_alert_fresh(h, l, pool, p.scid);
     lemma_alert_path(h, cfg, l, a, p, ch, read, from, d);
     lemma_nothing_out(h, a);
     lemma_close_shape(pool, p.scid);
@@ -553,14 +586,14 @@ proof fn lemma_alert_all(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps: 
     }
 }
 
-proof fn lemma_alert_one(h: Seq<Ev>, ps: Seq<SpecOutPacket>)
+proof fn lemma_alert_one(h: Seq<Ev>, l: Life, ps: Seq<SpecOutPacket>)
     requires
         ps.len() == 1,
         ps[0].frames.len() == 1 && ps[0].frames[0] is ConnectionClose,
         !eliciting(ps[0].frames),
-        fresh_ok(h, 4, ps[0]),
+        fresh_ok(h, l, 4, ps[0]),
     ensures
-        forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, 4, #[trigger] ps[j]),
+        forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, l, 4, #[trigger] ps[j]),
         forall|i: int| 0 <= i < ps.len() ==> !eliciting((#[trigger] ps[i]).frames),
         forall|i: int, j: int| #![trigger ps[i].frames[j]] 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> ps[i].frames[j] is ConnectionClose,
 {
@@ -589,14 +622,14 @@ proof fn lemma_sent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps:
         their_tp(tls(h, cfg, l, a).1).max_udp_payload_size >= 1200,
         forall|i: int| 0 <= i < a.len() ==> before(#[trigger] a[i], 4),
         fits(h, cfg, l, a, ev_now(h[4]), ev_peer(h[4]), ps, gens),
-        forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, 4, #[trigger] ps[j]),
+        forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, l, 4, #[trigger] ps[j]),
         forall|i: int| 0 <= i < ps.len() ==> !eliciting((#[trigger] ps[i]).frames),
         forall|i: int, j: int| #![trigger ps[i].frames[j]] 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> ps[i].frames[j] is ConnectionClose,
         exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at: b, .. } && ev_peer(h[b]) == ev_peer(h[4]) || a[i] is Refused
             && ev_peer(h[a[i]->Refused_at]) == ev_peer(h[4])),
         current_path(h, cfg, l, a) == ev_peer(h[4]),
         bytes_to(h, a, ev_peer(h[4])) == 0,
-        bytes_from(h, l, a, 4, ev_peer(h[4])) >= 1200,
+        bytes_from(h, cfg, l, 4, ev_peer(h[4])) >= 1200,
         !closed_by_them(h, a),
         !was_reset(a),
         !spent(h, cfg, l, a),
@@ -621,18 +654,18 @@ proof fn lemma_alert_sizes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps
         w == wire(h, cfg, l, a, ps, gens),
         w.len() <= 100,
         fits(h, cfg, l, a, read, from, ps, gens),
-        fresh_ok(h, 4, ps[0]),
+        fresh_ok(h, l, 4, ps[0]),
         tls(h, cfg, l, a).1.len() == 0,
         current_path(h, cfg, l, a) == from,
         bytes_to(h, a, from) == 0,
-        bytes_from(h, l, a, 4, from) >= 1200,
+        bytes_from(h, cfg, l, 4, from) >= 1200,
         !closed_by_them(h, a),
         !was_reset(a),
         !spent(h, cfg, l, a),
     ensures
         sent_allowed(h, cfg, l, a, 4, ps, gens),
 {
-    lemma_alert_one(h, ps);
+    lemma_alert_one(h, l, ps);
     lemma_alert_from(h, a, from);
     assert(their_tp(tls(h, cfg, l, a).1) == quic::tp::spec_default_tp());
     lemma_sent_parts(h, cfg, l, a, ps, gens);
@@ -645,7 +678,7 @@ proof fn lemma_alert_sizes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps
 proof fn lemma_alert_tokens(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, pool: Seq<u8>)
     requires
         l == b_life(cfg, p, ch, pool),
-        h.len() == 5 && h[2] == (Ev::Rand { bytes: pool }),
+        h.len() == 5 && h[1] is Clock && h[2] == (Ev::Rand { bytes: pool }),
         pool.len() == crate::io::RAND_POOL,
         rfc_transport_params(l.tp, false) == Ok::<SpecTp, u64>(b_params(cfg, pool, p.dcid)),
     ensures
@@ -659,6 +692,7 @@ proof fn lemma_alert_tokens(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, 
     assert(a.last() == (Act::Sent { at: 4, ps, gens: Seq::empty().push(0) }));
     assert(frames_of(ev_now(h[4]), ev_peer(h[4]), ps.drop_last()).len() == 0);
     assert(s.len() == 1 && s[0].f is ConnectionClose);
+    lemma_turn_draw(h);
     assert(range_off(0) == 0);
     assert(drawn_at(h, 5, Use::Token, pool.subrange(8, 24), 2, 8));
 }
@@ -756,7 +790,7 @@ proof fn lemma_alert_accounts(h: Seq<Ev>, cfg: SpecConfig, l: Life, ls: Seq<Life
         accounts(h, cfg, ls),
 {
     reveal(life_fine);
-    lemma_alone(h, ls);
+    lemma_alone(h, cfg, ls);
     assert(sent_for(h, cfg, ls, 4)) by {
         assert(takes(ls[0].acts[2], 4));
     }
@@ -803,7 +837,7 @@ proof fn lemma_alert_taken_up(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>, l: Lif
     ensures
         received_ok(h, cfg, ls, 3),
 {
-    lemma_no_name(h, ls, 3);
+    lemma_no_name(h, cfg, ls, 3);
     assert(born(ls[0]) == 3);
     lemma_received_by_birth(h, cfg, ls, 3);
 }

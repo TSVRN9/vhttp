@@ -82,24 +82,87 @@ proof fn lemma_quiet_unprotected(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
     assert(f(a) =~= f(a.push(x)));
 }
 
-proof fn lemma_quiet_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
+/// No packet of a newer key generation than `gen` has a smaller number than `pn`.
+pub open spec fn in_order(a: Seq<Act>, gen: nat, pn: u64) -> bool {
+    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { gen: n, p: q, .. } ==> q.kind is OneRtt && n > gen ==> pn < q.pn)
+}
+
+proof fn lemma_quiet_opened(a: Seq<Act>, x: Act, k: PacketKind, gen: nat, pn: u64)
+    requires
+        quiet(x),
+    ensures
+        was_opened(a.push(x), k, pn) == was_opened(a, k, pn),
+        in_order(a.push(x), gen, pn) == in_order(a, gen, pn),
+{
+    let b = a.push(x);
+    assert forall|i: int| 0 <= i < a.len() implies #[trigger] a[i] == b[i] by {}
+    if was_opened(a, k, pn) {
+        let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { p: q, .. } && q.kind == k && q.pn == pn);
+        assert(b[i] == a[i]);
+    }
+    if in_order(b, gen, pn) {
+        assert forall|i: int| 0 <= i < a.len() implies ((#[trigger] a[i]) matches Act::Opened { gen: n, p: q, .. } ==> q.kind is OneRtt && n > gen
+            ==> pn < q.pn) by {
+            assert(b[i] == a[i]);
+        }
+    }
+}
+
+/// `taken_ok` rests on the acts only through these.
+proof fn lemma_taken_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
+    requires
+        taken_ok(h, cfg, l, a, at, off, gen, seen, p),
+        seen <= b.len(),
+        b.take(seen as int) == a.take(seen as int),
+        forall|i: int| seen <= i < b.len() ==> ((#[trigger] b[i]) matches Act::Opened { at: c, .. } ==> c == at),
+        ours(h, l, b, p.dcid),
+        !was_opened(b, p.kind, p.pn),
+        p.kind is OneRtt ==> in_order(b, gen, p.pn),
+        tls(h, cfg, l, b) == tls(h, cfg, l, a),
+    ensures
+        taken_ok(h, cfg, l, b, at, off, gen, seen, p),
+{
+    assert(keys_of(h, cfg, l, b, p.kind, gen) == keys_of(h, cfg, l, a, p.kind, gen));
+}
+
+proof fn lemma_quiet_after(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
     requires
         quiet(x),
         seen <= a.len(),
+        taken_ok(h, cfg, l, a, at, off, gen, seen, p),
     ensures
-        taken_ok(h, cfg, l, a.push(x), at, off, gen, seen, p) == taken_ok(h, cfg, l, a, at, off, gen, seen, p),
+        taken_ok(h, cfg, l, a.push(x), at, off, gen, seen, p),
 {
     let b = a.push(x);
     assert(b.take(seen as int) =~= a.take(seen as int));
     lemma_quiet_tls(h, cfg, l, a, x);
     lemma_quiet_ours(h, l, a, x, p.dcid);
-    assert forall|i: int| 0 <= i < a.len() implies #[trigger] a[i] == b[i] by {}
-    assert(was_opened(b, p.kind, p.pn) == was_opened(a, p.kind, p.pn)) by {
-        if was_opened(a, p.kind, p.pn) {
-            let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { p: q, .. } && q.kind == p.kind && q.pn == p.pn);
-            assert(b[i] == a[i]);
+    lemma_quiet_opened(a, x, p.kind, gen, p.pn);
+    assert forall|i: int| seen <= i < b.len() implies ((#[trigger] b[i]) matches Act::Opened { at: c, .. } ==> c == at) by {
+        if i < a.len() {
+            assert(a[i] == b[i]);
         }
     }
+    lemma_taken_same(h, cfg, l, a, b, at, off, gen, seen, p);
+}
+
+proof fn lemma_quiet_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
+    requires
+        quiet(x),
+        seen <= a.len(),
+        taken_ok(h, cfg, l, a.push(x), at, off, gen, seen, p),
+    ensures
+        taken_ok(h, cfg, l, a, at, off, gen, seen, p),
+{
+    let b = a.push(x);
+    assert(b.take(seen as int) =~= a.take(seen as int));
+    lemma_quiet_tls(h, cfg, l, a, x);
+    lemma_quiet_ours(h, l, a, x, p.dcid);
+    lemma_quiet_opened(a, x, p.kind, gen, p.pn);
+    assert forall|i: int| seen <= i < a.len() implies ((#[trigger] a[i]) matches Act::Opened { at: c, .. } ==> c == at) by {
+        assert(b[i] == a[i]);
+    }
+    lemma_taken_same(h, cfg, l, b, a, at, off, gen, seen, p);
 }
 
 /// MM-14: a packet may be opened before it came: nothing ties `Opened`'s datagram to the turn the act stands in, so if it
@@ -118,7 +181,7 @@ pub proof fn lemma_opened_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 {
     let x = Act::Tick { at: c };
     assert(a.push(x).take(seen as int) =~= a.take(seen as int));
-    lemma_quiet_taken(h, cfg, l, a, x, at, off, gen, seen, p);
+    lemma_quiet_before(h, cfg, l, a, x, at, off, gen, seen, p);
     lemma_quiet_unprotected(h, cfg, l, a, x, ev_data(h[at]), off, p.kind, gen, largest_opened(a.take(seen as int), p.kind));
     assert(opened_ok(h, cfg, l, a, at, off, gen, seen, p));
     assert(a.push(Act::Opened { at, off, gen, seen, p }).drop_last() =~= a);
@@ -151,7 +214,7 @@ pub proof fn lemma_refused_again(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
         gen,
         largest_opened(a.take(seen as int), p.kind),
     ) == Err::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((code, p));
-    lemma_quiet_taken(h, cfg, l, a, x, at, off, gen, seen, p);
+    lemma_quiet_after(h, cfg, l, a, x, at, off, gen, seen, p);
     lemma_quiet_unprotected(h, cfg, l, a, x, ev_data(h[at]), off, p.kind, gen, largest_opened(a.take(seen as int), p.kind));
     assert(taken_ok(h, cfg, l, b, at, off, gen, seen, p));
 }

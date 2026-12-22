@@ -36,7 +36,7 @@ pub proof fn lemma_master_good_vn(cfg: SpecConfig, read: u64, pool: Seq<u8>, fro
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv implies received_ok(h, cfg, ls, at) by {
         assert(at == 3);
         assert(h[at + 1] is Sent);
-        assert(!opens_conn(h, ls, at));
+        assert(!opens_conn(h, cfg, ls, at));
     }
     assert forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Sent implies sent_for(h, cfg, ls, at) by {
         assert(at == 4);
