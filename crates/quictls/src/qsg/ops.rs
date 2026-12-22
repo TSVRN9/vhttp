@@ -334,12 +334,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             transmit_step(old(self).view(), now, final(self).view(), r.0, r.1@),
             old(b).n() - final(b).n() <= x_pre() + x_seal(),
     {
-        hide(qsg_conn_ok);
-        hide(kp_pre);
-        hide(qsg_inv);
-        hide(x_seal);
-        hide(x_pre);
-        hide(quic::api::conn::conn_inv);
         let ghost v0 = self.view();
         self.pre_transmit(now, Tracked(b));
         let ghost m = self.view();

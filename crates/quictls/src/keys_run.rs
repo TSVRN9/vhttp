@@ -314,6 +314,22 @@ proof fn lemma_moved_of(a: SpecQuicServer, h: KpHist, b: SpecQuicServer, n: KpHi
     }
 }
 
+/// The packets' entries after the steps: the log longer.
+proof fn lemma_rx_longer(a: Option<SpecKeyPhase>, la: Seq<TlsCall>, h: KpHist, b: Option<SpecKeyPhase>, l: Seq<TlsCall>, n: KpHist,
+    lb: Seq<TlsCall>)
+    requires
+        rx_moved(a, la, h, b, l, n),
+        log_ext(l, lb),
+    ensures
+        rx_moved(a, la, h, b, lb, n),
+{
+    lemma_ext_trans(la, l, lb);
+    if b is Some && kp_installed(l, n) {
+        lemma_kp_reach_refl(n);
+        lemma_installed_reach(l, n, lb, n);
+    }
+}
+
 /// `h`, or an empty one while no 1-RTT key is installed.
 spec fn start_of(a: SpecQuicServer, h: KpHist) -> KpHist {
     if a.kp is Some {
@@ -329,7 +345,7 @@ spec fn tail_mid(refed: bool, d: Seq<u8>, path: PathId, now: u64, rr: Seq<u8>, s
     &&& if refed {
         &&& h3s_step_refeed_kp(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, rr, s2b.h3s, s2b.kp,
             s2b.failed_lh)
-        &&& s2b.log == s2.log
+        &&& log_ext(s2.log, s2b.log)
         &&& qs_kp_glue(s2b, s3)
     } else {
         s3.kp == s2.kp && s3.log == s2.log
@@ -374,6 +390,7 @@ proof fn lemma_tail_moved(kp: Option<SpecKeyPhase>, l: Seq<TlsCall>, h: KpHist, 
     let h3 = if refed {
         let hb = lemma_refeed_moved(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, rr, s2b.h3s, s2b.kp,
             s2b.failed_lh, s2.log, h2);
+        lemma_rx_longer(s2.kp, s2.log, h2, s2b.kp, s2.log, hb, s2b.log);
         lemma_rx_trans(kp, l, h, s2.kp, s2.log, h2, s2b.kp, s2b.log, hb);
         lemma_glue_next(kp, l, h, s2b, hb, s3)
     } else {
@@ -389,9 +406,10 @@ proof fn lemma_receive_front(old: SpecQuicServer, d: Seq<u8>, path: PathId, now:
         receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c),
     ensures
         s1.kp == rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).1,
-        s1.log == old.log,
+        log_ext(old.log, s1.log),
         qs_kp_glue(s1, s2),
 {
+    crate::qsg::logrx::lemma_rx_ext(old, s1, d);
     reveal(h3s_step_receive_kp);
 }
 
@@ -404,6 +422,9 @@ proof fn lemma_receive_back(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
         tail_mid(!old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt), d, path, now,
             r.refeed, s2, s2b, s3, s3c, new),
 {
+    if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        crate::qsg::logrx::lemma_rx_ext(s2, s2b, d);
+    }
     crate::qsg::kp::lemma_aead_close_kept(s3, s3c, now);
 }
 
@@ -414,7 +435,7 @@ proof fn lemma_receive_mid(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u
         receive_step(old, d, path, now, r, new, ev),
     ensures
         s.0.kp == rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).1,
-        s.0.log == old.log,
+        log_ext(old.log, s.0.log),
         qs_kp_glue(s.0, s.1),
         tail_mid(s.2, d, path, now, r.refeed, s.1, s.3, s.4, s.5, new),
 {
@@ -443,6 +464,7 @@ proof fn lemma_receive_moved(old: SpecQuicServer, d: Seq<u8>, path: PathId, now:
         lemma_installed_logged(old.log, h);
     }
     let h1 = lemma_open_moved(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now, old.log, h0);
+    lemma_rx_longer(old.kp, old.log, h0, s1.kp, old.log, h1, s1.log);
     let h2 = lemma_glue_next(old.kp, old.log, h0, s1, h1, s2);
     let n = lemma_tail_moved(old.kp, old.log, h0, h2, refed, d, path, now, r.refeed, s2, s2b, s3, s3c, new);
     lemma_moved_of(old, h0, new, n);
@@ -467,6 +489,9 @@ proof fn lemma_accept_glues(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp:
     reveal(installed);
     let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer| #[trigger]
         accept_mid_kp(d, path, now, r, tp, new, ev, k, c, s1, s2);
+    assert forall|i: int| 0 <= i < s1.log.len() implies !(#[trigger] s1.log[i] is Installed) by {
+        assert(!crate::api_spec::qs_acts::is_tls(s1.log[i]));
+    }
     (s1, s2)
 }
 
@@ -500,6 +525,7 @@ proof fn lemma_pump_tail(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQu
         tail_mid(pump_refeeds(old, s2), old.stash->Some_0.0, old.stash->Some_0.1, now, r.refeed, s2, s2b, s3, s3c, new),
 {
     if pump_refeeds(old, s2) {
+        crate::qsg::logrx::lemma_rx_ext(s2, s2b, old.stash->Some_0.0);
         crate::qsg::kp::lemma_aead_close_kept(s3, s3c, now);
     }
 }

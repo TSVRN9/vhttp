@@ -373,16 +373,6 @@ proof fn lemma_key_at(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8
             &&& !was_got(v.log, k, pn)
         }),
 {
-    hide(rfc_initial_keys);
-    hide(key_sel);
-    hide(unprotected_at);
-    hide(kp_bit);
-    hide(sel_at);
-    hide(gone);
-    hide(done_at);
-    hide(key_is);
-    hide(keys_at);
-    hide(packet_at);
     let lg = largest3(v.h3s.conn)[space_idx(k)];
     lemma_largest(v, k);
     lemma_not_gone(v, k);
@@ -412,11 +402,6 @@ pub proof fn lemma_takes(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq
         takes(v.tls.cfg, v.tls.tp, v.log, d, p),
         !was_got(v.log, p.kind, p.pn),
 {
-    hide(rfc_initial_keys);
-    hide(key_sel);
-    hide(unprotected_at);
-    hide(keys_at);
-    hide(packet_at);
     reveal(takes);
     reveal(got_ok);
     let off = choose|off: nat| opened_at(d, off, ks, v.kp, largest3(v.h3s.conn), p);
@@ -437,12 +422,6 @@ pub proof fn lemma_refuses(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: S
         refuses(v.tls.cfg, v.tls.tp, v.log, d, code, p),
         !was_got(v.log, p.kind, p.pn),
 {
-    hide(rfc_initial_keys);
-    hide(key_sel);
-    hide(unprotected_at);
-    hide(keys_at);
-    hide(packet_at);
-    hide(sel_at);
     reveal(refuses);
     reveal(bad_ok);
     let off = choose|off: nat| refused_at(d, off, ks, v.kp, largest3(v.h3s.conn), code, p);

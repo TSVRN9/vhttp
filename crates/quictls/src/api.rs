@@ -503,7 +503,7 @@ pub trait QuicServerApi<'a>: Sized {
 // =====================================================================================================================
 
 /// A connection's view around glue view `h` and handshake view `t`: no key held, TLS at Initial, nothing fed, no
-/// stash, no TLS call logged.
+/// stash, no TLS call and no packet logged.
 pub open spec fn qs_around(h: SpecH3Server, t: SpecTls) -> SpecQuicServer {
     SpecQuicServer {
         h3s: h,
@@ -515,7 +515,7 @@ pub open spec fn qs_around(h: SpecH3Server, t: SpecTls) -> SpecQuicServer {
         fed_h: 0,
         init_rx: h.conn,
         stash: None,
-        log: Seq::<TlsCall>::empty(),
+        log: sat_log(),
         kp: None,
         sec: None,
         failed_lh: 0,
@@ -551,9 +551,16 @@ pub proof fn lemma_drained_droppable(v: SpecQuicServer)
     }
 }
 
-/// TLS and the connection agree on completion (`qs_complete_ok`): what every reachable state has.
+/// The log of a connection no packet of which was taken.
+pub open spec fn sat_log() -> Seq<TlsCall> {
+    seq![TlsCall::Born { odcid: Seq::empty() }]
+}
+
+/// TLS, the log and the connection agree on completion (`qs_complete_ok`) and on the packets taken (none): what every
+/// reachable state has.
 pub open spec fn sat_tls_ok(c: SpecConn, t: SpecTls) -> bool {
-    c.v_phase_spec() is Open ==> (c.v_live(PacketKind::OneRtt) <==> t.hs.phase is Complete)
+    c.v_phase_spec() is Open ==> (c.v_live(PacketKind::OneRtt) <==> t.hs.phase is Complete) && crate::api_spec::qs_link::taken_same(c,
+        sat_log())
 }
 
 /// `lemma_wf`'s invariant holds of a view, wherever the connection meets the CRYPTO memory bound.
@@ -567,8 +574,15 @@ pub proof fn sat_qs_inv(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
 {
     sat_h3s_fresh(c);
     let r = qs_around(h3s_around(c), t);
+    let none = Seq::<TlsCall>::empty();
+    let e = TlsCall::Born { odcid: Seq::empty() };
     lemma_held_start(r.keys, r.tls.cfg, r.tls.tp);
+    assert(none.push(e) =~= r.log);
+    crate::api_spec::qs_held::lemma_other_kept(none, e, r.keys, r.tls.cfg, r.tls.tp);
+    crate::api_spec::qs_acts::lemma_acts_born(r.tls.cfg, r.tls.tp, Seq::empty());
+    reveal(crate::api_spec::qs_link::taken_same);
     reveal(installed);
+    reveal(crate::api_spec::qs_gen::gen_ok);
     r
 }
 
@@ -683,6 +697,7 @@ pub proof fn sat_qs_pump(c: SpecConn, t: SpecTls, now: u64, r: SpecRand) -> (q: 
     let q = sat_qs_inv(c, t);
     reveal(pump_step);
     lemma_ext_refl(q.log);
+    crate::api_spec::qs_acts::lemma_no_rx_refl(q.log);
     crate::qsg::kp::lemma_frames_refl(c);
     assert(pump_mid_kp(q, now, r, q, q, q, q, q));
     q
@@ -731,6 +746,8 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         sat_tls_ok(c1, t),
         v_loads_ok(c1),
         c0.v_live(PacketKind::OneRtt) || !c1.v_live(PacketKind::OneRtt),
+        // no packet of the datagram closes it: the log has none
+        !(c0.v_phase_spec() is Open && c1.v_phase_spec() is Closing),
         // settle's h3 pump starts nothing (QSG-G8 names the pump step; this witness keeps h3 unstarted)
         !h3s_can_start(c1),
         h3s_conn_refl(c1),
@@ -751,6 +768,8 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
     assert(qs_aead_close(s1, s1, now));
     crate::qsg::inv::lemma_done_same(c1, c1);
     lemma_ext_refl(old.log);
+    crate::api_spec::qs_acts::lemma_no_rx_refl(old.log);
+    crate::qsg::logrx::lemma_logged_refl(old, s1, d);
     crate::qsg::kp::lemma_frames_refl(c1);
     assert(receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1));
     reveal(receive_step);

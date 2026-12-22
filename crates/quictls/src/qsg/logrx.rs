@@ -75,8 +75,6 @@ pub proof fn lemma_quiet(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
         kp_held(o) ==> kp_held(n),
     decreases n.log.len(),
 {
-    hide(qsg_core_ok);
-    hide(kp_held);
     reveal(rx_ext);
     reveal(log_ext);
     if n.log.len() == o.log.len() {
@@ -432,11 +430,6 @@ pub proof fn lemma_receive_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, p
     ensures
         logs(v, m.h3s.conn, b, d),
 {
-    hide(rfc_open_datagram_kp);
-    hide(conn_step_on_datagram);
-    hide(conn_step_on_reset_candidate);
-    hide(qsg_core_ok);
-    hide(kp_held);
     reveal(h3s_step_receive_kp);
     let (c0, c2) = (v.h3s.conn, m.h3s.conn);
     let ks = rx_keys(v.keys, c0.v_live(PacketKind::OneRtt));
@@ -464,10 +457,6 @@ pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pa
     ensures
         logs(v, m.h3s.conn, b, d),
 {
-    hide(rfc_open_datagram_kp);
-    hide(conn_step_on_datagram);
-    hide(qsg_core_ok);
-    hide(kp_held);
     reveal(h3s_step_refeed_kp);
     let (c0, n) = (v.h3s.conn, m.h3s.conn);
     let k1 = seq![None, None, v.keys[2]];
@@ -556,6 +545,37 @@ proof fn lemma_born_ready(v: SpecQuicServer, n: SpecQuicServer, c0: SpecConn, od
     reveal(rx_ready);
 }
 
+/// The connection `c` the client's datagram `d` opened under the keys `k`: `r.0` when just accepted for the packet `r.1`, and
+/// `d`'s packets, opened as the walk opens them, given it.
+#[verifier::spinoff_prover]
+proof fn lemma_accept_walk(k: Seq<Option<SpecKeyPair>>, c: SpecConn, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams)
+    -> (r: (SpecConn, SpecPlain, Seq<SpecPlain>, Option<(u64, SpecPlain)>))
+    requires
+        quic::api_spec::pipe_step::accept_datagram_step(d, path, now, rand, tp, k, Some(c)),
+        d.len() <= quic::aead::MAX_UDP_PAYLOAD,
+        k.len() == 3,
+    ensures
+        conn_step_accept(r.1, d.len() as usize, path, now, rand, tp, Some(r.0)),
+        conn_step_on_datagram(r.0, c, path, d.len() as usize, r.2, r.3, now, rand),
+        walk_ok(d, rx_keys(k, false), None, seq![None::<u64>, None, None], r.2, r.3),
+{
+    hide(conn_step_on_datagram);
+    hide(conn_step_accept);
+    hide(quic::protect::rfc_open_datagram);
+    hide(rfc_open_datagram_kp);
+    hide(quic::header::rfc_long_header);
+    hide(quic::conn::conn_accept_cids);
+    reveal(quic::api_spec::pipe_step::accept_datagram_step);
+    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, k, c0, c);
+    let ks = rx_keys(k, false);
+    let none3 = seq![None::<u64>, None, None];
+    let rx = quic::protect::rfc_open_datagram(d, ks, none3);
+    let nn = k[0]->Some_0;
+    lemma_open_datagram_kp_none(d, ks, 0, none3, nn, 0, 0);
+    lemma_walk_opened(d, ks, None, 0, none3, nn, 0, 0);
+    (c0, if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 }, rx.packets, rx.error)
+}
+
 /// The log of the connection `c` the client's datagram `d` opened: `n` is the glue around it but for its log.
 #[verifier::spinoff_prover]
 pub proof fn lemma_accept_log(n: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp: TransportParams) -> (b: Seq<TlsCall>)
@@ -570,39 +590,45 @@ pub proof fn lemma_accept_log(n: SpecQuicServer, d: Seq<u8>, path: PathId, now: 
         link_ok(SpecQuicServer { log: b, ..n }),
         born_logged(SpecQuicServer { log: b, ..n }, d),
 {
-    hide(crate::keys::rfc_initial_keys);
-    hide(conn_step_on_datagram);
-    hide(conn_step_accept);
-    hide(quic::protect::rfc_open_datagram);
-    hide(rfc_open_datagram_kp);
-    hide(quic::header::rfc_long_header);
-    hide(quic::conn::conn_accept_cids);
     let c = n.h3s.conn;
-    reveal(quic::api_spec::pipe_step::accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, n.keys, c0, c);
-    let ks = rx_keys(n.keys, false);
-    let none3 = seq![None::<u64>, None, None];
-    let rx = quic::protect::rfc_open_datagram(d, ks, none3);
-    let p = if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 };
+    let (c0, p, ps, e) = lemma_accept_walk(n.keys, c, d, path, now, rand, tp);
     let od = crate::cids::initial_od(d)->Some_0;
     let v = born(n, c0, od);
     assert(n.keys[0] == Some(crate::keys::rfc_initial_keys(od))) by {
         reveal(crate::api_spec::qs_step::accept_keys_ok);
     }
     lemma_born_ready(v, n, c0, od, p, d.len() as usize, path, now, rand, tp);
-    let nn = n.keys[0]->Some_0;
-    assert(d.len() <= quic::api_spec::p4d::integ_limit());
-    lemma_open_datagram_kp_none(d, ks, 0, none3, nn, 0, 0);
-    lemma_walk_opened(d, ks, None, 0, none3, nn, 0, 0);
     assert(link_ok(v) && c0.v_phase_spec() is Open) by {
         reveal(rx_ready);
     }
-    let b = lemma_rx_log(v, ks, d, rx.packets, rx.error, c, path, d.len() as usize, now, rand);
-    assert(c0.v_out_log() == Seq::<quic::datagram::SpecOutDatagram>::empty()) by {
-        reveal(conn_step_accept);
-    }
+    let b = lemma_rx_log(v, rx_keys(n.keys, false), d, ps, e, c, path, d.len() as usize, now, rand);
     reveal(born_logged);
     b
+}
+
+/// No packet entered, and no close.
+pub proof fn lemma_logged_refl(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
+    requires
+        n.log == o.log,
+        !(o.h3s.conn.v_phase_spec() is Open && n.h3s.conn.v_phase_spec() is Closing),
+    ensures
+        rx_logged(o, n, d),
+{
+    lemma_ext_refl(o.log);
+    reveal(rx_ext);
+    reveal(rx_logged);
+}
+
+/// The datagram's entries extend the log, and install nothing.
+pub proof fn lemma_rx_ext(o: SpecQuicServer, n: SpecQuicServer, d: Seq<u8>)
+    requires
+        rx_logged(o, n, d),
+    ensures
+        rx_ext(o.log, n.log, d),
+        log_ext(o.log, n.log),
+{
+    reveal(rx_logged);
+    reveal(rx_ext);
 }
 
 } // verus!

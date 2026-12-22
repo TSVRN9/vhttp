@@ -794,9 +794,8 @@ pub open spec fn sat_rand() -> Seq<u8> {
 pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: TransportParams) -> bool {
     &&& conn_inv(z)
     &&& conn_inv(zc)
-    // accept: a client Initial accepted into `z`.
     &&& plain_wf(sat_first(z.v_odcid_spec()))
-    // `z` is Closed: it is no connection just accepted (`conn_sat_open_trace` has one), so `accept`'s refusal here.
+    // `z` is not Open: it is no connection just accepted (`conn_sat_open_trace` has one), so `accept`'s refusal here.
     &&& conn_step_accept(sat_first(z.v_odcid_spec()), 0, 0, 0, sat_rand(), tp, None)
     // on_datagram: no packet on a path the connection does not have.
     &&& conn_step_on_datagram(z, z, 1, 0, Seq::empty(), None, 0, sat_rand())
