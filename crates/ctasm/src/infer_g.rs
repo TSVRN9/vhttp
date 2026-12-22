@@ -1404,6 +1404,97 @@ fn def_pass(e: &Edge, fs: &mut Vec<GF>) {
     }
 }
 
+/// Adds each variable's bounds the windows do not give, beside the tightest one the later passes keep (`few_bounds` caps them): a loop's
+/// exit bound creeps (`n <= 163`, 164, ..) until widening drops it, and `n <= 512` must still be there then.
+fn weak_pass(e: &Edge, bw: &Vec<Row>, fs: &mut Vec<GF>) {
+    let mut k = 0;
+    while k < e.rows.len()
+        invariant k <= e.rows.len(),
+        decreases e.rows.len() - k,
+    {
+        let r = &e.rows[k];
+        let g = ts_gcd(&r.ts);
+        if r.ts.len() == 1 && g > 0 {
+            let c = cdiv(r.c, g);
+            if let Some(ts) = var_of(&r.ts, g) {
+                if !dominated(bw, &post_of(&ts), c) && !has_same(fs, &ts, c) { fs.push(GF { ts, c }); }
+            }
+        }
+        k += 1;
+    }
+}
+
+/// Adds, for each equality `±x ± y + c = 0` of `fs[..nd]`, the bound `x`'s window gives `y` where `y`'s own is weaker:
+/// a compare narrows one name's window (`cmp $33, rbx`), and the facts speak of the class by another.
+fn window_pass(bw: &Vec<Row>, nd: usize, fs: &mut Vec<GF>) {
+    let mut k = 0;
+    while k < nd && k < fs.len()
+        decreases nd - k,
+    {
+        if fs[k].ts.len() == 2 && unit(fs[k].ts[0].1) && fs[k].ts[1].1 == -fs[k].ts[0].1 && zone_of(&fs[k]).is_none() {
+            // `a·x - a·y + c <= 0`: `a·x <= a·y - c`, so `y`'s end on `a`'s side bounds `x` there
+            let (x, y, a, c) = (fs[k].ts[0].0, fs[k].ts[1].0, fs[k].ts[0].1, fs[k].c);
+            let mut side: u8 = 0;
+            while side < 2
+                decreases 2 - side,
+            {
+                let (x, y, a) = if side == 0 { (x, y, a) } else { (y, x, if a == 1 { -1i128 } else { 1i128 }) };
+                if let Some(h) = end_of(bw, EV::Post(y), a == 1) {
+                    if -LIM < h && h < LIM && -LIM < c && c < LIM {
+                        let mut ts: Vec<(Var, i128)> = Vec::new();
+                        ts.push((x, a));
+                        let b = c - (if a == 1 { h } else { -h });
+                        if !dominated(bw, &post_of(&ts), b) && !has_fact(fs, &ts, b) { fs.push(GF { ts, c: b }); }
+                    }
+                }
+                side += 1;
+            }
+        }
+        k += 1;
+    }
+}
+
+/// `fs` has the bound `ts + c <= 0` itself (`has_fact` also counts a tighter one).
+fn has_same(fs: &Vec<GF>, ts: &Vec<(Var, i128)>, c: i128) -> bool {
+    let mut k = 0;
+    while k < fs.len()
+        invariant k <= fs.len(),
+        decreases fs.len() - k,
+    {
+        if fs[k].c == c && same_vt(&fs[k].ts, ts) { return true; }
+        k += 1;
+    }
+    false
+}
+
+/// `fs` with only the tightest and the three weakest of each variable's bounds on a side.
+fn few_bounds(fs: &Vec<GF>) -> Vec<GF> {
+    let mut out: Vec<GF> = Vec::new();
+    let mut k = 0;
+    while k < fs.len()
+        invariant k <= fs.len(),
+        decreases fs.len() - k,
+    {
+        let f = &fs[k];
+        let (mut up, mut dn) = (false, 0usize);
+        if f.ts.len() == 1 {
+            let mut z = 0;
+            while z < fs.len()
+                invariant z <= fs.len(),
+                decreases fs.len() - z,
+            {
+                if same_vt(&fs[z].ts, &f.ts) {
+                    if fs[z].c > f.c { up = true; } else if fs[z].c < f.c && dn < 3 { dn += 1; }
+                }
+                z += 1;
+            }
+        }
+        if !(up && dn >= 3) { out.push(clone_gf(f)); }
+        k += 1;
+    }
+    out
+}
+
 /// `y` is `x` negated.
 fn opposite(x: &Row, y: &Row) -> bool {
     x.c.checked_add(y.c) == Some(0) && match ev_comb(&x.ts, 1, &y.ts, 1) { Some(t) => t.len() == 0, None => false }
@@ -1431,7 +1522,10 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
     // and the join with the next visit needs its link (der_shape_into; RCA 2026-12-19-ctasm-boxed-join)
     let mut zs = zone_pass(e, &rl);
     def_pass(e, &mut zs);
-    // the zone and the definitions are bounded by the views and the live variables: `FCAP` is for the rest
+    let nd = zs.len();
+    weak_pass(e, bw, &mut zs);
+    window_pass(bw, nd, &mut zs);
+    // the zone, the definitions and the weak bounds are bounded by the views and the live variables: `FCAP` is for the rest
     let cap = if zs.len() < usize::MAX - FCAP { zs.len() + FCAP } else { FCAP };
     fs = clone_fs(&zs);
     facts_pass(e, bw, &r0, &mut fs, cap, usize::MAX, false, false);
@@ -1471,7 +1565,7 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
         }
         k += 1;
     }
-    GRel { fs, cs }
+    GRel { fs: few_bounds(&fs), cs }
 }
 
 /// `x` and `y` have the same terms, in any order (each names a variable once).
@@ -2102,7 +2196,7 @@ fn join_cands(x: &GRel, cx: &Vec<(Var, Var, i128)>, cj: &Vec<(Var, Var, i128)>, 
             {
                 let f = &fs[q];
                 // a bound the joined window states is no fact of its own
-                if !(f.ts.len() == 1 && dominated(wj, &post_of(&f.ts), f.c)) && !has_fact(&cand, &f.ts, f.c) && tgt_ok_x(c, j, &f.ts) && tgt_ok_x(b, j, &f.ts) {
+                if !(f.ts.len() == 1 && dominated(wj, &post_of(&f.ts), f.c)) && !(if f.ts.len() == 1 { has_same(&cand, &f.ts, f.c) } else { has_fact(&cand, &f.ts, f.c) }) && tgt_ok_x(c, j, &f.ts) && tgt_ok_x(b, j, &f.ts) {
                     cand.push(clone_gf(f));
                 }
                 q += 1;
@@ -2137,8 +2231,8 @@ fn join_facts(cand: Vec<GF>, now: usize, y: &GRel, ry: &Vec<Row>, cy: &Vec<(Var,
         let f = &cand[k];
         if now + 1 < TURNS && turn(f) > now {
             late.push(clone_gf(f));
-        } else if !has_fact(&out.fs, &f.ts, f.c) {
-            if now + 1 < TURNS && loose(wj, &out.fs, &post_of(&f.ts), f.c) {
+        } else if !(if f.ts.len() == 1 { has_same(&out.fs, &f.ts, f.c) } else { has_fact(&out.fs, &f.ts, f.c) }) {
+            if now + 1 < TURNS && f.ts.len() > 1 && loose(wj, &out.fs, &post_of(&f.ts), f.c) {
                 late.push(clone_gf(f));
             } else {
                 // INF-5: a fact the other side holds as strongly needs no search
@@ -2202,6 +2296,7 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
         }
         now += 1;
     }
+    out.fs = few_bounds(&out.fs);
     let mut k = 0;
     while k < g.cs.len()
         invariant k <= g.cs.len(), c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
@@ -2484,6 +2579,49 @@ fn cong_link(g: &GRel, v: Var) -> Option<(i128, u8)> {
         z += 1;
     }
     None
+}
+
+/// The widened `j`'s number windows pulled in to the ends its kept two-term facts and the other term's window give, where
+/// those are beyond the join `jn`'s: thresholds like the function's constants (`thr2_x`), which no `cmp $K` names (a
+/// vectorized loop's `rax <= r13 - 32`, `r13 <= 480`: a store through `rax` keeps the return address only by it).
+fn fact_thr(j: AbsState, jn: &AbsState, g: &GRel) -> AbsState {
+    let mut j = j;
+    let wj = wins(&j);
+    let mut k = 0;
+    while k < j.gpr.len() && k < jn.gpr.len() && k < 16
+        decreases j.gpr.len() - k,
+    {
+        let (v, n) = (j.gpr[k], jn.gpr[k]);
+        if matches!(v.kind, Kind::Num) && matches!(n.kind, Kind::Num) {
+            let x = Var::G(crate::decode_core::gpr_of_x(k as u8));
+            let mut r = v.range;
+            let mut z = 0;
+            while z < g.fs.len()
+                invariant z <= g.fs.len(),
+                decreases g.fs.len() - z,
+            {
+                let f = &g.fs[z];
+                if f.ts.len() == 2 && unit(f.ts[0].1) && f.ts[1].1 == -f.ts[0].1 && -LIM < f.c && f.c < LIM {
+                    let p = if crate::rel_x::eq_var(f.ts[0].0, x) { Some((f.ts[1].0, f.ts[0].1)) }
+                        else if crate::rel_x::eq_var(f.ts[1].0, x) { Some((f.ts[0].0, f.ts[1].1)) } else { None };
+                    if let Some((y, a)) = p {
+                        // `a·x - a·y + c <= 0`
+                        if let Some(h) = end_of(&wj, EV::Post(y), a == 1) {
+                            if -LIM < h && h < LIM {
+                                let t = if a == 1 { h - f.c } else { h + f.c };
+                                if a == 1 && v.range.hi > n.range.hi && t >= n.range.hi && t < r.hi { r = Range { lo: r.lo, hi: t, lt: r.lt }; }
+                                if a != 1 && v.range.lo < n.range.lo && t <= n.range.lo && t > r.lo { r = Range { lo: t, hi: r.hi, lt: r.lt }; }
+                            }
+                        }
+                    }
+                }
+                z += 1;
+            }
+            j.gpr.set(k, AbsVal { sec: v.sec, kind: v.kind, range: r });
+        }
+        k += 1;
+    }
+    j
 }
 
 /// `j`'s unsigned number windows snapped in to the residues of `g`'s single-term congruences (J; the edges into the
@@ -3367,6 +3505,10 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
                 let mut g = gjoin(&st.gs[k], &st.at[k].1, &f, &b, &j, dd >= GW, &mut fuel);
                 #[cfg(not(verus_keep_ghost))]
                 if std::env::var("CT_PROF").is_ok() { eprintln!("J {:x} {} {}", pc, st.fuel - fuel, dd); }
+                if dd >= 3 && wf_x(&st.at[k].1) {
+                    let jn = norm_x(join_x(&st.at[k].1, &s, false));
+                    j = fact_thr(j, &jn, &g);
+                }
                 // the snapped windows stand only while they hold both sides: an edge that cannot narrow into them
                 // would find no entry at emission (sha256_cat's `byte_at` argument, INF-10)
                 let js = snap_wins(clone_state(&j), &g);
