@@ -155,7 +155,7 @@ What else the owner may have to add to that list is in `open-questions.md`.
 - **That an open finds damage.** `Sql::open` takes the time the log needs, not the file, and looks at no page; a damaged one is `Read` or `Corrupt` when a statement reads it.
   `Sql::check` (`.check` in the shell) reads the pages of an open database and names the damaged ones. `Sql::open_checked` reads and rewrites every page first. `dbkv::api::Database::open` does so too, `open_own` does not.
 - **`Sql::open` on a file that another program made** or that holds keys and values without tables: it does not look, and what it then answers means nothing. Use it on files that
-  `Sql::create` made. For any other there is `db_cli::adopt::adopt` (`dbsh --adopt`): it makes the same tables anew in a second file, and `Sql::adopt` takes the first only if it holds the same
+  `Sql::create` made. (Block 0 says what a file was made for, `dbpager::duo::made_for`, and `dbsh` refuses one for keys and values; but a file can lie.) For any other there is `db_cli::adopt::adopt` (`dbsh --adopt`): it makes the same tables anew in a second file, and `Sql::adopt` takes the first only if it holds the same
   entries. What it takes is proved to hold tables; that it takes every file that does is tested.
 - **Time.** The bounds count entries, not pages or seconds. A
   transaction can conflict again and again.

@@ -47,3 +47,21 @@ By `phase-db-lead2`.
 | U6 | *Proved.* `Sql::run` has `priced`, from `execute_on` and a `Meter` that `dbkv::stmt` makes: each statement at most `costs`, a COMMIT of a transaction that wrote each once more |
 | U7 | *Proved.* `because` names each error: `Full` only without pages or numbers, `TooBig` as above, all others only of a device that may fail, `Io` only of a database that is dead then |
 | U8 | *Proved* (`phase-db-onefile`): `place::lemma_no_open` speaks of `open`: a page or a table that is not the version the root leads to makes it refuse the file; `log::lemma_other_gen`, a block left from an earlier use of the log; `Vol::lemma_lost`, a lost flag loses nothing. Not proved: an old block of the log that is also in the wrong place |
+
+## SQL from many threads (`many.md`)
+
+By `phase-db-engine`.
+
+| finding | answer |
+|---|---|
+| M1 | *Fixed and proved.* `Session::grounded`: without `true` from `run_lazy`, all that the answer rests on is safe, in an open transaction what had committed when it began |
+| M2 | *Fixed.* `Reader::copier` gives a `Copying` that is tied to the reader; its type invariant has what `SqlSnap::finish` requires |
+| M3 | *Fixed.* The model gets a longer log then |
+| M4 | *Fixed.* `Copying::fetch` reads the source, `store` writes the copy, and only the first is a call of the source |
+| M5, M6 | *Proved.* `depart_after`, `sync_after`, `close_after` |
+| M7 | *Proved.* `sqllives::theorem_safe` and all of `sqllives` need `sound` and not `inv`; `lemma_sql_in_flight` |
+| M8 | `check`: *proved*, `scrubbed` of the database at some moment. The others: *said* in `engine.md`, no contract makes a call succeed |
+| M9 | *Fixed.* The first model is as long as what the file has on the drive |
+| M10 | *Fixed.* Who lands goes first |
+
+Found while fixing them: a reader made just after a `run_lazy` could miss that commit, if a flight that left before it landed at the same time. `State::age` counts lazy calls too.
