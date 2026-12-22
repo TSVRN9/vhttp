@@ -61,7 +61,7 @@ pub enum Ev {
     DfRequested { ok: bool },
 }
 
-/// The most bytes one `recv` returns, and the most datagrams one `transmit` unit sends (aud-s4).
+/// The most bytes one `recv` returns, and the most datagrams one `transmit` unit sends (its polls end sooner: `polled_out`).
 pub const MAX_RECV: usize = 65535;
 
 pub const MAX_POLLS: usize = 1024;
@@ -286,7 +286,7 @@ pub open spec fn admitted_ok(old: SpecServer, new: SpecServer) -> bool {
         < RETRY_THRESHOLD
 }
 
-/// `transmit` on `slot` (aud-s4, aud-s3): at most `MAX_POLLS` datagrams, each `transmit_step`'s bytes sent to its
+/// `transmit` on `slot` (aud-s3): at most `MAX_POLLS` datagrams, each `transmit_step`'s bytes sent to its
 /// path's address and recorded with the result `send` gave; nothing else moves.
 pub open spec fn sent_ok(old: SpecServer, slot: ConnId, now: u64, new: SpecServer) -> bool {
     &&& old.slots.contains_key(slot) && new.slots.contains_key(slot)
@@ -332,6 +332,13 @@ pub open spec fn sends_chain(
     &&& forall|i: int| 0 <= i < k ==> #[trigger] sent_at(new.hist, old.hist.len() as int, old.slots[slot], now, paths, chain, i)
     &&& chain[k + 1] == chain[k] || transmit_step(chain[k], now, chain[k + 1], None, Seq::empty())
     &&& new.slots[slot].addrs == old.slots[slot].addrs
+}
+
+/// A transmit unit on `slot` ends only once the connection has nothing to send at `now`: its last call, from some
+/// state `q`, returned no datagram and left the slot as it is. The poll loop has no cap: `v_poll_left` falls with every
+/// datagram, from at most `MAX_POLL_DGRAMS` (quic's conn/poll_term.rs), under `MAX_POLLS`.
+pub open spec fn polled_out(slot: ConnId, now: u64, new: SpecServer) -> bool {
+    exists|q: SpecQuicServer| #[trigger] transmit_step(q, now, new.slots[slot].q, None, Seq::empty())
 }
 
 /// One unit, as `turn` dispatches it: the datagram unit (T1), a due timer, a backlog step, or a transmit; every unit
