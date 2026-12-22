@@ -476,7 +476,7 @@ proof fn lemma_rows_last(s: Seq<Row>)
     assert(rows(s).drop_last() =~= rows(s.drop_last()));
 }
 
-fn reverse(mut v: Pile<Row>, Ghost(w): Ghost<nat>) -> (r: Pile<Row>)
+pub fn reverse(mut v: Pile<Row>, Ghost(w): Ghost<nat>) -> (r: Pile<Row>)
     requires
         wide(v@, w),
     ensures

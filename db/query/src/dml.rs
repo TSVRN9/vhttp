@@ -5,7 +5,9 @@ use crate::eval::*;
 use crate::schema::*;
 use crate::sem::*;
 use crate::sort::*;
+#[cfg(verus_only)]
 use crate::val::*;
+use crate::values::*;
 use crate::meter::Room;
 use crate::pile::*;
 use vstd::prelude::*;
@@ -20,7 +22,7 @@ pub open spec fn rvss(s: Seq<Vec<XExpr>>) -> Seq<Seq<SRExpr>> {
     s.map_values(|e: Vec<XExpr>| rvs(e@))
 }
 
-pub fn copy_expr(e: &XExpr) -> (r: XExpr)
+pub fn copy_expr<'a>(e: &XExpr<'a>) -> (r: XExpr<'a>)
     ensures
         rv(r) == rv(*e),
     decreases e,
@@ -35,6 +37,7 @@ pub fn copy_expr(e: &XExpr) -> (r: XExpr)
         RExpr::If(c, a, b) => RExpr::If(Box::new(copy_expr(c)), Box::new(copy_expr(a)), Box::new(copy_expr(b))),
         RExpr::Coalesce(a, b) => RExpr::Coalesce(Box::new(copy_expr(a)), Box::new(copy_expr(b))),
         RExpr::Fun(f, x) => RExpr::Fun(*f, Box::new(copy_expr(x))),
+        RExpr::Among(x, vs) => RExpr::Among(Box::new(copy_expr(x)), *vs),
     }
 }
 
@@ -54,7 +57,7 @@ proof fn lemma_bind_vals_err(es: Seq<SExpr>, cols: Seq<usize>, tc: Seq<SCol>, cx
     }
 }
 
-fn bind_vals_exec(es: &Vec<&PExpr>, cols: &Vec<usize>, tc: &Vec<Col>, cx: &Env) -> (r: Result<Vec<XExpr>, SqlErr>)
+fn bind_vals_exec<'a>(es: &Vec<&PExpr>, cols: &Vec<usize>, tc: &Vec<Col>, cx: &Env<'_, 'a>) -> (r: Result<Vec<XExpr<'a>>, SqlErr>)
     requires
         es@.len() == cols@.len(),
         forall|i: int| 0 <= i < cols@.len() ==> #[trigger] cols@[i] < tc@.len(),
@@ -144,7 +147,7 @@ fn refs<'a>(es: &'a Vec<PExpr>) -> (r: Vec<&'a PExpr>)
     out
 }
 
-fn bind_rows_exec(rs: &Vec<Vec<PExpr>>, cols: &Vec<usize>, tc: &Vec<Col>, cx: &Env) -> (r: Result<Vec<Vec<XExpr>>, SqlErr>)
+fn bind_rows_exec<'a>(rs: &Vec<Vec<PExpr>>, cols: &Vec<usize>, tc: &Vec<Col>, cx: &Env<'_, 'a>) -> (r: Result<Vec<Vec<XExpr<'a>>>, SqlErr>)
     requires
         forall|i: int| 0 <= i < cols@.len() ==> #[trigger] cols@[i] < tc@.len(),
     ensures
@@ -225,8 +228,8 @@ pub open spec fn rest_of(defs: Option<&Vec<Col>>, j: int) -> SRExpr {
 }
 
 /// `sem::place`
-fn place_exec(cols: &Vec<usize>, es: &Vec<XExpr>, n: usize, defs: Option<&Vec<Col>>, Ghost(rest): Ghost<spec_fn(int) -> SRExpr>) -> (r: Vec<
-    XExpr,
+fn place_exec<'a>(cols: &Vec<usize>, es: &Vec<XExpr<'a>>, n: usize, defs: Option<&Vec<Col>>, Ghost(rest): Ghost<spec_fn(int) -> SRExpr>) -> (r: Vec<
+    XExpr<'a>,
 >)
     requires
         es@.len() == cols@.len(),
@@ -269,7 +272,7 @@ fn place_exec(cols: &Vec<usize>, es: &Vec<XExpr>, n: usize, defs: Option<&Vec<Co
 }
 
 /// `sem::plan_insert`: the rows to insert.
-pub fn plan_insert_exec(sc: &Schema, name: &Vec<u8>, cols: &Vec<Vec<u8>>, rws: &Vec<Vec<PExpr>>, params: &Vec<Value>, Ghost(t): Ghost<
+pub fn plan_insert_exec(sc: &Schema, name: &Vec<u8>, cols: &Vec<Vec<u8>>, rws: &Vec<Vec<PExpr>>, args: Args, Ghost(t): Ghost<
     STable,
 >, Tracked(p): Tracked<&mut Room>) -> (r: Result<Pile<Row>, SqlErr>)
     requires
@@ -279,9 +282,9 @@ pub fn plan_insert_exec(sc: &Schema, name: &Vec<u8>, cols: &Vec<Vec<u8>>, rws: &
         final(p).n() == old(p).n() - if r is Ok { r->Ok_0@.len() } else { 0 },
         r matches Ok(v) ==> v@.len() == rws@.len(),
         match r {
-            Ok(v) => plan_insert(t, name@, names(cols@), rowsv(rws@), vals(params@)) == Ok::<Seq<SRow>, SqlErr>(rows(v@))
+            Ok(v) => plan_insert(t, name@, names(cols@), rowsv(rws@), args@) == Ok::<Seq<SRow>, SqlErr>(rows(v@))
                 && wide(v@, sc@.cols.len()),
-            Err(e) => plan_insert(t, name@, names(cols@), rowsv(rws@), vals(params@)) == Err::<Seq<SRow>, SqlErr>(e),
+            Err(e) => plan_insert(t, name@, names(cols@), rowsv(rws@), args@) == Err::<Seq<SRow>, SqlErr>(e),
         },
 {
     let n = sc.cols.len();
@@ -310,11 +313,11 @@ pub fn plan_insert_exec(sc: &Schema, name: &Vec<u8>, cols: &Vec<Vec<u8>>, rws: &
     };
     let none: Vec<ScopeCol> = Vec::new();
     assert(scopev(none@) =~= Seq::empty());
-    let env = Env { scope: &none, params, group: None };
+    let env = Env { scope: &none, args, group: None };
     let bound = bind_rows_exec(rws, &cs, &sc.cols, &env)?;
-    let ghost rest = |j: int| RExpr::<Seq<u8>>::Lit(sc@.cols[j].default);
+    let ghost rest = |j: int| RExpr::<Seq<u8>, Seq<SVal>>::Lit(sc@.cols[j].default);
     let ghost w = rvss(bound@).map_values(|es: Seq<SRExpr>| place(cs@, es, n as nat, rest));
-    let ghost want = plan_insert(t, name@, names(cols@), rowsv(rws@), vals(params@));
+    let ghost want = plan_insert(t, name@, names(cols@), rowsv(rws@), args@);
     assert(want == eval_rows(w));
     let mut out: Pile<Row> = Pile::new();
     let empty: Row = Vec::new();
@@ -330,11 +333,11 @@ pub fn plan_insert_exec(sc: &Schema, name: &Vec<u8>, cols: &Vec<Vec<u8>>, rws: &
             old(p).n() >= rws@.len(),
             out@.len() == i,
             p.n() == old(p).n() - i,
-            want == plan_insert(t, name@, names(cols@), rowsv(rws@), vals(params@)),
+            want == plan_insert(t, name@, names(cols@), rowsv(rws@), args@),
             want == eval_rows(w),
             vals(empty@) == Seq::<SVal>::empty(),
             forall|i: int| 0 <= i < bound@.len() ==> (#[trigger] bound@[i])@.len() == cs@.len(),
-            rest == |j: int| RExpr::<Seq<u8>>::Lit(sc@.cols[j].default),
+            rest == |j: int| RExpr::<Seq<u8>, Seq<SVal>>::Lit(sc@.cols[j].default),
             w == rvss(bound@).map_values(|es: Seq<SRExpr>| place(cs@, es, n as nat, rest)),
             wide(out@, n as nat),
             eval_rows(w.take(i as int)) == Ok::<Seq<SRow>, SqlErr>(rows(out@)),
@@ -395,17 +398,17 @@ pub open spec fn setsv(s: Seq<SetItem>) -> Seq<SSetItem> {
 }
 
 /// `sem::bind_update`.
-pub fn bind_update_exec(sc: &Schema, name: &Vec<u8>, sets: &Vec<SetItem>, wher: &Option<PExpr>, params: &Vec<Value>, Ghost(t): Ghost<
+pub fn bind_update_exec<'a>(sc: &Schema, name: &Vec<u8>, sets: &Vec<SetItem>, wher: &Option<PExpr>, args: Args<'a>, Ghost(t): Ghost<
     STable,
->) -> (r: Result<(XExpr, Vec<XExpr>), SqlErr>)
+>) -> (r: Result<(XExpr<'a>, Vec<XExpr<'a>>), SqlErr>)
     requires
         t.schema == sc@,
     ensures
         match r {
-            Ok((p, out)) => bind_update(t, name@, setsv(sets@), oev(*wher), vals(params@)) == Ok::<(SRExpr, Seq<SRExpr>), SqlErr>(
+            Ok((p, out)) => bind_update(t, name@, setsv(sets@), oev(*wher), args@) == Ok::<(SRExpr, Seq<SRExpr>), SqlErr>(
                 (rv(p), rvs(out@)),
             ) && out@.len() == sc@.cols.len(),
-            Err(e) => bind_update(t, name@, setsv(sets@), oev(*wher), vals(params@)) == Err::<(SRExpr, Seq<SRExpr>), SqlErr>(e),
+            Err(e) => bind_update(t, name@, setsv(sets@), oev(*wher), args@) == Err::<(SRExpr, Seq<SRExpr>), SqlErr>(e),
         },
 {
     let mut scope: Vec<ScopeCol> = Vec::new();
@@ -430,11 +433,11 @@ pub fn bind_update_exec(sc: &Schema, name: &Vec<u8>, sets: &Vec<SetItem>, wher: 
     }
     assert(rnames(ns@) =~= setsv(sets@).map_values(|s: SSetItem| s.name));
     assert(rexprs(es@) =~= setsv(sets@).map_values(|s: SSetItem| s.e));
-    let env = Env { scope: &scope, params, group: None };
+    let env = Env { scope: &scope, args, group: None };
     let cs = bind_cols_exec(&scope, &ns)?;
     let vs = bind_vals_exec(&es, &cs, &sc.cols, &env)?;
     let p = bind_plain(wher, &env)?;
-    let ghost rest = |j: int| RExpr::<Seq<u8>>::Col(j as usize);
+    let ghost rest = |j: int| RExpr::<Seq<u8>, Seq<SVal>>::Col(j as usize);
     let out = place_exec(&cs, &vs, sc.cols.len(), None, Ghost(rest));
     Ok((p, out))
 }

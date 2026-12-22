@@ -30,7 +30,7 @@ pub open spec fn more_ok(more: Seq<Vec<Tab>>, steps: Seq<SStep>, db: SDb) -> boo
 }
 
 /// A stage that keeps the first `n` columns.
-pub fn own_stage(pred: &XExpr, n: usize) -> (r: Stage)
+pub fn own_stage<'a>(pred: &XExpr<'a>, n: usize) -> (r: Stage<'a>)
     ensures
         r@ == (SStage { pred: rv(*pred), out: own_cols(n as nat), cap: None }),
 {
@@ -40,7 +40,7 @@ pub fn own_stage(pred: &XExpr, n: usize) -> (r: Stage)
         invariant
             i <= n,
             out@.len() == i,
-            forall|j: int| 0 <= j < i ==> rv(#[trigger] out@[j]) == RExpr::<Seq<u8>>::Col(j as usize),
+            forall|j: int| 0 <= j < i ==> rv(#[trigger] out@[j]) == RExpr::<Seq<u8>, Seq<SVal>>::Col(j as usize),
         decreases n - i,
     {
         out.push(RExpr::Col(i));

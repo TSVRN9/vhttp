@@ -149,7 +149,7 @@ fn cap_exec(win: &Window, desc: &Vec<bool>, distinct: bool, Ghost(q): Ghost<SQue
 }
 
 /// `sem::agg_stage`
-fn agg_stage_exec(pred: XExpr, g: &Vec<usize>, aggs: Vec<Agg>) -> (r: (Stage, Vec<AggFn>))
+fn agg_stage_exec<'a>(pred: XExpr<'a>, g: &Vec<usize>, aggs: Vec<Agg<'a>>) -> (r: (Stage<'a>, Vec<AggFn>))
     ensures
         r.0@ == agg_stage(rv(pred), g@, aggsv(aggs@)),
         r.0.out@.len() == g@.len() + aggs@.len(),
@@ -162,7 +162,7 @@ fn agg_stage_exec(pred: XExpr, g: &Vec<usize>, aggs: Vec<Agg>) -> (r: (Stage, Ve
         invariant
             i <= g@.len(),
             out@.len() == i,
-            forall|j: int| 0 <= j < i ==> rv(#[trigger] out@[j]) == RExpr::<Seq<u8>>::Col(g@[j]),
+            forall|j: int| 0 <= j < i ==> rv(#[trigger] out@[j]) == RExpr::<Seq<u8>, Seq<SVal>>::Col(g@[j]),
         decreases g@.len() - i,
     {
         out.push(RExpr::Col(g[i]));
@@ -174,7 +174,7 @@ fn agg_stage_exec(pred: XExpr, g: &Vec<usize>, aggs: Vec<Agg>) -> (r: (Stage, Ve
             i <= aggs@.len(),
             out@.len() == g@.len() + i,
             fns@.len() == i,
-            forall|j: int| 0 <= j < g@.len() ==> rv(#[trigger] out@[j]) == RExpr::<Seq<u8>>::Col(g@[j]),
+            forall|j: int| 0 <= j < g@.len() ==> rv(#[trigger] out@[j]) == RExpr::<Seq<u8>, Seq<SVal>>::Col(g@[j]),
             forall|j: int| g@.len() <= j < out@.len() ==> rv(#[trigger] out@[j]) == rv(aggs@[j - g@.len()].arg),
             forall|j: int| 0 <= j < i ==> fns@[j] == aggs@[j].f,
         decreases aggs@.len() - i,
@@ -185,7 +185,7 @@ fn agg_stage_exec(pred: XExpr, g: &Vec<usize>, aggs: Vec<Agg>) -> (r: (Stage, Ve
     }
     let ghost a = aggsv(aggs@);
     assert(fns@ =~= a.map_values(|a: SAgg| a.f));
-    assert(rvs(out@) =~= g@.map_values(|i: usize| RExpr::<Seq<u8>>::Col(i)) + a.map_values(|a: SAgg| a.arg));
+    assert(rvs(out@) =~= g@.map_values(|i: usize| RExpr::<Seq<u8>, Seq<SVal>>::Col(i)) + a.map_values(|a: SAgg| a.arg));
     (Stage { pred, out, cap: None }, fns)
 }
 
@@ -422,16 +422,16 @@ fn end_exec<M: OrderedMap>(m: &mut Meter<M>, rs: Pile<Row>, e: Ending, Ghost(q):
 }
 
 /// What a query does after its first pass.
-pub struct Ending {
+pub struct Ending<'a> {
     pub group: Option<(usize, Vec<AggFn>)>,
-    pub last: Stage,
+    pub last: Stage<'a>,
     pub distinct: bool,
     pub width: usize,
     pub desc: Vec<bool>,
     pub win: Window,
 }
 
-impl Ending {
+impl<'a> Ending<'a> {
     pub open spec fn of(&self, q: SQuery) -> bool {
         &&& group_as(self.group, self.last@, q)
         &&& self.distinct == q.distinct
@@ -443,13 +443,13 @@ impl Ending {
 }
 
 /// What a query does until its first pass is over.
-pub struct Beginning {
-    pub base: Stage,
-    pub steps: Vec<Step>,
-    pub first: Stage,
+pub struct Beginning<'a> {
+    pub base: Stage<'a>,
+    pub steps: Vec<Step<'a>>,
+    pub first: Stage<'a>,
 }
 
-impl Beginning {
+impl<'a> Beginning<'a> {
     pub open spec fn of(&self, q: SQuery) -> bool {
         &&& self.base@ == base_stage(q)
         &&& stepsv(self.steps@) == q.steps
@@ -458,7 +458,7 @@ impl Beginning {
 }
 
 /// The parts of a query, and the names of its columns.
-fn stages(q: Query) -> (r: (Beginning, Ending, Vec<Vec<u8>>))
+fn stages<'a>(q: Query<'a>) -> (r: (Beginning<'a>, Ending<'a>, Vec<Vec<u8>>))
     requires
         q.desc@.len() <= q.out@.len(),
     ensures
@@ -468,7 +468,7 @@ fn stages(q: Query) -> (r: (Beginning, Ending, Vec<Vec<u8>>))
 {
     let ghost sq = q@;
     let cap = cap_exec(&q.win, &q.desc, q.distinct, Ghost(sq));
-    let Query { tables: _, base, on, steps, pred, group, having, out, desc, names: cols, distinct, win } = q;
+    let Query { tables: _, base, on, steps, pred, group, having, out, desc, tys: _, names: cols, distinct, win } = q;
     let base = own_stage(&on, base);
     let width = out.len();
     match group {
@@ -679,7 +679,7 @@ proof fn lemma_eval_own(out: Seq<SRExpr>, r: SRow, k: nat)
         let p = (k - 1) as nat;
         lemma_eval_own(out, r, p);
         assert(es.drop_last() =~= out + own_cols(p));
-        assert(es.last() == RExpr::<Seq<u8>>::Col(p as usize));
+        assert(es.last() == RExpr::<Seq<u8>, Seq<SVal>>::Col(p as usize));
         if let Ok(o) = eval_all(out, r) {
             assert((o + r.take(p as int)).push(r[p as int]) =~= o + r.take(k as int));
         }

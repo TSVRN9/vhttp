@@ -11,9 +11,9 @@ use vstd::prelude::*;
 
 verus! {
 
-pub struct Stage {
-    pub pred: XExpr,
-    pub out: Vec<XExpr>,
+pub struct Stage<'a> {
+    pub pred: XExpr<'a>,
+    pub out: Vec<XExpr<'a>>,
     pub cap: Option<u128>,
 }
 
@@ -24,7 +24,7 @@ pub open spec fn capv(c: Option<u128>) -> Option<nat> {
     }
 }
 
-impl View for Stage {
+impl<'a> View for Stage<'a> {
     type V = SStage;
 
     open spec fn view(&self) -> SStage {

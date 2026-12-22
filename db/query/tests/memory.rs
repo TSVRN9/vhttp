@@ -1,5 +1,6 @@
 //! What Verus does not see: a list of rows that is a plain `Vec` and not a `pile::Pile`, whose entries nobody counts. This finds
 //! each one in the sources, so a new one is either a `Pile` or a line here with its reason.
+//! (`values::Values` is a list of values, not of rows: made from a pile, whose places `exec::execute_on` keeps as long as it.)
 use std::fs;
 use std::path::Path;
 
@@ -67,8 +68,8 @@ fn lines() -> Vec<(String, usize, String)> {
 }
 
 /// The modules that read a statement or keep a schema: their lists are as long as the text or the schema.
-const TEXT: [&str; 11] =
-    ["lex.rs", "parse_expr.rs", "parse_stmt.rs", "text.rs", "syn.rs", "schema.rs", "codec.rs", "ast.rs", "grammar.rs", "slots.rs", "val.rs"];
+const TEXT: [&str; 12] =
+    ["fold.rs", "lex.rs", "parse_expr.rs", "parse_stmt.rs", "text.rs", "syn.rs", "schema.rs", "codec.rs", "ast.rs", "grammar.rs", "slots.rs", "val.rs"];
 
 #[test]
 fn a_list_of_rows_is_a_pile() {

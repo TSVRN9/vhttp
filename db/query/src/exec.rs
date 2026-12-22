@@ -32,6 +32,7 @@ use crate::sort::*;
 use crate::store::*;
 use crate::uniq::*;
 use crate::val::*;
+use crate::values::*;
 use vstd::prelude::*;
 
 verus! {
@@ -258,25 +259,24 @@ proof fn lemma_at_table<M: OrderedMap>(m: M, db: SDb, n: Name)
 }
 
 #[verifier::spinoff_prover]
-fn exec_create<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, cols: &Vec<ColDef>, cons: &Vec<TabCon>, Ghost(params): Ghost<Seq<SVal>>, Ghost(
+fn exec_create<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, cols: &Vec<ColDef>, cons: &Vec<TabCon>, Ghost(args): Ghost<SArgs>, Ghost(
     db,
 ): Ghost<SDb>) -> (r: Result<Out, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
     ensures
         final(m).base() == old(m).base(),
-        ran(*old(m), *final(m), db, sem(SStmt::Create { name: name@, cols: defsv(cols@), cons: consv(cons@) }, params, db), r),
-        paid(old(m).work(), final(m).work(), cost(SStmt::Create { name: name@, cols: defsv(cols@), cons: consv(cons@) }, params, db), r),
+        ran(*old(m), *final(m), db, sem_one(SStmt::Create { name: name@, cols: defsv(cols@), cons: consv(cons@) }, args, db), r),
+        paid(old(m).work(), final(m).work(), cost_one(SStmt::Create { name: name@, cols: defsv(cols@), cons: consv(cons@) }, args, db), r),
 {
-    hide(sem);
-    hide(cost);
+    hide(sem_one);
     hide(schema_wf);
     hide(db_wf);
     hide(stores);
     hide(make_schema);
     proof {
-        lemma_cost_ddl(name@, name@, defsv(cols@), consv(cons@), Seq::empty(), false, params, db);
-        lemma_sem_create(name@, defsv(cols@), consv(cons@), params, db);
+        lemma_cost_ddl(name@, name@, defsv(cols@), consv(cons@), Seq::empty(), false, args, db);
+        lemma_sem_create(name@, defsv(cols@), consv(cons@), args, db);
     }
     match load_schema(m, name, Ghost(db)) {
         Err(e) => return Err(DbErr::Store(e)),
@@ -319,9 +319,9 @@ proof fn lemma_bind_rows_len(rs: Seq<Seq<SExpr>>, cols: Seq<usize>, tc: Seq<SCol
 }
 
 /// As many rows as VALUES lists.
-proof fn lemma_plan_len(t: STable, n: Name, cols: Seq<Name>, rws: Seq<Seq<SExpr>>, params: Seq<SVal>)
+proof fn lemma_plan_len(t: STable, n: Name, cols: Seq<Name>, rws: Seq<Seq<SExpr>>, args: SArgs)
     ensures
-        plan_insert(t, n, cols, rws, params) matches Ok(new) ==> new.len() == rws.len(),
+        plan_insert(t, n, cols, rws, args) matches Ok(new) ==> new.len() == rws.len(),
 {
     let tc = t.schema.cols;
     let cs = if cols.len() == 0 {
@@ -330,10 +330,10 @@ proof fn lemma_plan_len(t: STable, n: Name, cols: Seq<Name>, rws: Seq<Seq<SExpr>
         bind_cols(scope_of(n, tc), cols)
     };
     if let Ok(cs) = cs {
-        let cx = Cx { scope: Seq::empty(), params, group: None };
+        let cx = Cx { scope: Seq::empty(), args, group: None };
         lemma_bind_rows_len(rws, cs, tc, cx);
         if let Ok(rs) = bind_rows(rws, cs, tc, cx) {
-            lemma_rows_len(rs.map_values(|es: Seq<SRExpr>| place(cs, es, tc.len(), |j: int| RExpr::<Seq<u8>>::Lit(tc[j].default))));
+            lemma_rows_len(rs.map_values(|es: Seq<SRExpr>| place(cs, es, tc.len(), |j: int| RExpr::<Seq<u8>, Seq<SVal>>::Lit(tc[j].default))));
         }
     }
 }
@@ -367,7 +367,7 @@ fn need_schema<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, Ghost(db): Ghost
 }
 
 #[verifier::spinoff_prover]
-fn exec_drop<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, Ghost(params): Ghost<Seq<SVal>>, Ghost(db): Ghost<SDb>) -> (r: Result<
+fn exec_drop<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, Ghost(args): Ghost<SArgs>, Ghost(db): Ghost<SDb>) -> (r: Result<
     Out,
     DbErr<M::Error>,
 >)
@@ -375,16 +375,15 @@ fn exec_drop<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, Ghost(params): Gho
         ready(*old(m), db),
     ensures
         final(m).base() == old(m).base(),
-        ran(*old(m), *final(m), db, sem(SStmt::Drop { name: name@ }, params, db), r),
-        paid(old(m).work(), final(m).work(), cost(SStmt::Drop { name: name@ }, params, db), r),
+        ran(*old(m), *final(m), db, sem_one(SStmt::Drop { name: name@ }, args, db), r),
+        paid(old(m).work(), final(m).work(), cost_one(SStmt::Drop { name: name@ }, args, db), r),
 {
-    hide(sem);
-    hide(cost);
+    hide(sem_one);
     hide(db_wf);
     hide(stores);
     proof {
-        lemma_cost_ddl(name@, name@, Seq::empty(), Seq::empty(), Seq::empty(), false, params, db);
-        lemma_sem_drop(name@, params, db);
+        lemma_cost_ddl(name@, name@, Seq::empty(), Seq::empty(), Seq::empty(), false, args, db);
+        lemma_sem_drop(name@, args, db);
     }
     let sc = match need_schema(m, name, Ghost(db)) {
         Ok(x) => x,
@@ -403,25 +402,24 @@ fn exec_create_index<M: OrderedMap>(
     table: &Vec<u8>,
     cols: &Vec<Vec<u8>>,
     uniq: bool,
-    Ghost(params): Ghost<Seq<SVal>>,
+    Ghost(args): Ghost<SArgs>,
     Ghost(db): Ghost<SDb>,
 ) -> (r: Result<Out, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
     ensures
         final(m).base() == old(m).base(),
-        ran(*old(m), *final(m), db, sem(SStmt::CreateIndex { name: name@, table: table@, cols: names(cols@), uniq }, params, db), r),
-        paid(old(m).work(), final(m).work(), cost(SStmt::CreateIndex { name: name@, table: table@, cols: names(cols@), uniq }, params, db), r),
+        ran(*old(m), *final(m), db, sem_one(SStmt::CreateIndex { name: name@, table: table@, cols: names(cols@), uniq }, args, db), r),
+        paid(old(m).work(), final(m).work(), cost_one(SStmt::CreateIndex { name: name@, table: table@, cols: names(cols@), uniq }, args, db), r),
 {
-    hide(sem);
-    hide(cost);
+    hide(sem_one);
     hide(schema_wf);
     hide(db_wf);
     hide(stores);
     hide(idx_wf);
     proof {
-        lemma_cost_ddl(name@, table@, Seq::empty(), Seq::empty(), names(cols@), uniq, params, db);
-        lemma_sem_create_index(name@, table@, names(cols@), uniq, params, db);
+        lemma_cost_ddl(name@, table@, Seq::empty(), Seq::empty(), names(cols@), uniq, args, db);
+        lemma_sem_create_index(name@, table@, names(cols@), uniq, args, db);
     }
     let sc = match need_schema(m, table, Ghost(db)) {
         Ok(x) => x,
@@ -456,23 +454,22 @@ fn exec_create_index<M: OrderedMap>(
 }
 
 #[verifier::spinoff_prover]
-fn exec_drop_index<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, table: &Vec<u8>, Ghost(params): Ghost<Seq<SVal>>, Ghost(db): Ghost<SDb>) -> (r:
+fn exec_drop_index<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, table: &Vec<u8>, Ghost(args): Ghost<SArgs>, Ghost(db): Ghost<SDb>) -> (r:
     Result<Out, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
     ensures
         final(m).base() == old(m).base(),
-        ran(*old(m), *final(m), db, sem(SStmt::DropIndex { name: name@, table: table@ }, params, db), r),
-        paid(old(m).work(), final(m).work(), cost(SStmt::DropIndex { name: name@, table: table@ }, params, db), r),
+        ran(*old(m), *final(m), db, sem_one(SStmt::DropIndex { name: name@, table: table@ }, args, db), r),
+        paid(old(m).work(), final(m).work(), cost_one(SStmt::DropIndex { name: name@, table: table@ }, args, db), r),
 {
-    hide(sem);
-    hide(cost);
+    hide(sem_one);
     hide(stores);
     hide(db_wf);
     hide(schema_wf);
     proof {
-        lemma_cost_ddl(name@, table@, Seq::empty(), Seq::empty(), Seq::empty(), false, params, db);
-        lemma_sem_drop_index(name@, table@, params, db);
+        lemma_cost_ddl(name@, table@, Seq::empty(), Seq::empty(), Seq::empty(), false, args, db);
+        lemma_sem_drop_index(name@, table@, args, db);
     }
     let sc = match need_schema(m, table, Ghost(db)) {
         Ok(x) => x,
@@ -489,26 +486,25 @@ fn exec_drop_index<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, table: &Vec<
 }
 
 #[verifier::spinoff_prover]
-fn exec_alter<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, Ghost(word): Ghost<bool>, col: &ColDef, Ghost(params): Ghost<Seq<SVal>>, Ghost(db): Ghost<
+fn exec_alter<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, Ghost(word): Ghost<bool>, col: &ColDef, Ghost(args): Ghost<SArgs>, Ghost(db): Ghost<
     SDb,
 >) -> (r: Result<Out, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
     ensures
         final(m).base() == old(m).base(),
-        ran(*old(m), *final(m), db, sem(SStmt::AddColumn { table: table@, word, col: col@ }, params, db), r),
-        paid(old(m).work(), final(m).work(), cost(SStmt::AddColumn { table: table@, word, col: col@ }, params, db), r),
+        ran(*old(m), *final(m), db, sem_one(SStmt::AddColumn { table: table@, word, col: col@ }, args, db), r),
+        paid(old(m).work(), final(m).work(), cost_one(SStmt::AddColumn { table: table@, word, col: col@ }, args, db), r),
 {
-    hide(sem);
-    hide(cost);
+    hide(sem_one);
     hide(stores);
     hide(db_wf);
     hide(schema_wf);
     hide(new_col);
     hide(more_cols);
     proof {
-        lemma_cost_alter(table@, word, col@, params, db);
-        lemma_sem_alter(table@, word, col@, params, db);
+        lemma_cost_alter(table@, word, col@, args, db);
+        lemma_sem_alter(table@, word, col@, args, db);
     }
     let sc = match need_schema(m, table, Ghost(db)) {
         Ok(x) => x,
@@ -531,7 +527,7 @@ fn exec_insert<M: OrderedMap>(
     table: &Vec<u8>,
     cols: &Vec<Vec<u8>>,
     rws: &Vec<Vec<PExpr>>,
-    params: &Vec<Value>,
+    args: Args,
     Ghost(db): Ghost<SDb>,
 ) -> (r: Result<Out, DbErr<M::Error>>)
     requires
@@ -542,28 +538,27 @@ fn exec_insert<M: OrderedMap>(
             *old(m),
             *final(m),
             db,
-            sem(SStmt::Insert { table: table@, cols: names(cols@), rows: rowsv(rws@) }, vals(params@), db),
+            sem_one(SStmt::Insert { table: table@, cols: names(cols@), rows: rowsv(rws@) }, args@, db),
             r,
         ),
-        paid(old(m).work(), final(m).work(), cost(SStmt::Insert { table: table@, cols: names(cols@), rows: rowsv(rws@) }, vals(params@), db), r),
+        paid(old(m).work(), final(m).work(), cost_one(SStmt::Insert { table: table@, cols: names(cols@), rows: rowsv(rws@) }, args@, db), r),
 {
     hide(schema_wf);
     hide(db_wf);
     hide(stores);
-    hide(sem);
-    hide(cost);
+    hide(sem_one);
     hide(plan_insert);
     hide(insert_all);
     proof {
-        lemma_cost_insert(table@, names(cols@), rowsv(rws@), vals(params@), db);
-        lemma_sem_insert(table@, names(cols@), rowsv(rws@), vals(params@), db);
+        lemma_cost_insert(table@, names(cols@), rowsv(rws@), args@, db);
+        lemma_sem_insert(table@, names(cols@), rowsv(rws@), args@, db);
     }
     let sc = match need_schema(m, table, Ghost(db)) {
         Ok(x) => x,
         Err(e) => return Err(e),
     };
     let Tracked(mut places) = m.take(Ghost(rws@.len()));
-    let new = plan_insert_exec(&sc, table, cols, rws, params, Ghost(db[table@]), Tracked(&mut places));
+    let new = plan_insert_exec(&sc, table, cols, rws, args, Ghost(db[table@]), Tracked(&mut places));
     m.give(Tracked(places));
     let new = match new {
         Err(e) => return Err(DbErr::Sql(e)),
@@ -571,7 +566,7 @@ fn exec_insert<M: OrderedMap>(
     };
     let hd = head_exec(true, table);
     proof {
-        lemma_plan_len(db[table@], table@, names(cols@), rowsv(rws@), vals(params@));
+        lemma_plan_len(db[table@], table@, names(cols@), rowsv(rws@), args@);
         lemma_at_table(*m, db, table@);
     }
     let ghost view0 = m.view();
@@ -768,7 +763,7 @@ fn exec_update<M: OrderedMap>(
     table: &Vec<u8>,
     sets: &Vec<SetItem>,
     wher: &Option<PExpr>,
-    params: &Vec<Value>,
+    args: Args,
     Ghost(db): Ghost<SDb>,
 ) -> (r: Result<Out, DbErr<M::Error>>)
     requires
@@ -779,16 +774,15 @@ fn exec_update<M: OrderedMap>(
             *old(m),
             *final(m),
             db,
-            sem(SStmt::Update { table: table@, sets: setsv(sets@), wher: oev(*wher) }, vals(params@), db),
+            sem_one(SStmt::Update { table: table@, sets: setsv(sets@), wher: oev(*wher) }, args@, db),
             r,
         ),
-        paid(old(m).work(), final(m).work(), cost(SStmt::Update { table: table@, sets: setsv(sets@), wher: oev(*wher) }, vals(params@), db), r),
+        paid(old(m).work(), final(m).work(), cost_one(SStmt::Update { table: table@, sets: setsv(sets@), wher: oev(*wher) }, args@, db), r),
 {
     hide(schema_wf);
     hide(db_wf);
     hide(stores);
-    hide(sem);
-    hide(cost);
+    hide(sem_one);
     hide(insert_all);
     hide(collect);
     hide(kept);
@@ -798,14 +792,14 @@ fn exec_update<M: OrderedMap>(
     let ghost n = table@;
     let ghost b0 = m.work();
     proof {
-        lemma_cost_update(n, setsv(sets@), oev(*wher), vals(params@), db);
-        lemma_sem_update(n, setsv(sets@), oev(*wher), vals(params@), db);
+        lemma_cost_update(n, setsv(sets@), oev(*wher), args@, db);
+        lemma_sem_update(n, setsv(sets@), oev(*wher), args@, db);
     }
     let sc = match need_schema(m, table, Ghost(db)) {
         Ok(x) => x,
         Err(e) => return Err(e),
     };
-    let (pred, out) = match bind_update_exec(&sc, table, sets, wher, params, Ghost(db[n])) {
+    let (pred, out) = match bind_update_exec(&sc, table, sets, wher, args, Ghost(db[n])) {
         Err(e) => return Err(DbErr::Sql(e)),
         Ok(x) => x,
     };
@@ -913,7 +907,7 @@ fn run_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, sc: Schema, pred
 }
 
 #[verifier::spinoff_prover]
-fn exec_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, wher: &Option<PExpr>, params: &Vec<Value>, Ghost(db): Ghost<SDb>) -> (r: Result<
+fn exec_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, wher: &Option<PExpr>, args: Args, Ghost(db): Ghost<SDb>) -> (r: Result<
     Out,
     DbErr<M::Error>,
 >)
@@ -921,14 +915,13 @@ fn exec_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, wher: &Option<P
         ready(*old(m), db),
     ensures
         final(m).base() == old(m).base(),
-        ran(*old(m), *final(m), db, sem(SStmt::Delete { table: table@, wher: oev(*wher) }, vals(params@), db), r),
-        paid(old(m).work(), final(m).work(), cost(SStmt::Delete { table: table@, wher: oev(*wher) }, vals(params@), db), r),
+        ran(*old(m), *final(m), db, sem_one(SStmt::Delete { table: table@, wher: oev(*wher) }, args@, db), r),
+        paid(old(m).work(), final(m).work(), cost_one(SStmt::Delete { table: table@, wher: oev(*wher) }, args@, db), r),
 {
     hide(schema_wf);
     hide(db_wf);
     hide(stores);
-    hide(sem);
-    hide(cost);
+    hide(sem_one);
     hide(bind_cond);
     hide(collect);
     hide(kept);
@@ -937,8 +930,8 @@ fn exec_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, wher: &Option<P
     let ghost n = table@;
     let ghost b0 = m.work();
     proof {
-        lemma_cost_delete(n, oev(*wher), vals(params@), db);
-        lemma_sem_delete(n, oev(*wher), vals(params@), db);
+        lemma_cost_delete(n, oev(*wher), args@, db);
+        lemma_sem_delete(n, oev(*wher), args@, db);
     }
     let sc = match need_schema(m, table, Ghost(db)) {
         Ok(x) => x,
@@ -947,7 +940,7 @@ fn exec_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, wher: &Option<P
     let mut scope: Vec<ScopeCol> = Vec::new();
     push_scope(&mut scope, table, &sc.cols);
     assert(scopev(scope@) =~= scope_of(n, sc@.cols));
-    let env = Env { scope: &scope, params, group: None };
+    let env = Env { scope: &scope, args, group: None };
     let pred = match bind_plain(wher, &env) {
         Err(e) => return Err(DbErr::Sql(e)),
         Ok(p) => p,
@@ -970,17 +963,17 @@ pub open spec fn tabs_for(tabs: Seq<Tab>, more: Seq<Vec<Tab>>, f: SFrom, db: SDb
 
 /// Adds one table of the FROM clause.
 #[verifier::spinoff_prover]
-fn exec_table<M: OrderedMap>(
+fn exec_table<'a, M: OrderedMap>(
     m: &mut Meter<M>,
-    f: From,
+    f: From<'a>,
     tabs: &mut Vec<Tab>,
     more: &mut Vec<Vec<Tab>>,
     t: &TableRef,
     on: &Option<PExpr>,
     left: bool,
-    params: &Vec<Value>,
+    args: Args<'a>,
     Ghost(db): Ghost<SDb>,
-) -> (r: Result<From, DbErr<M::Error>>)
+) -> (r: Result<From<'a>, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
         tabs_for(old(tabs)@, old(more)@, f@, db),
@@ -992,14 +985,14 @@ fn exec_table<M: OrderedMap>(
                 &&& ready(*final(m), db)
                 &&& final(m).view() == old(m).view()
                 &&& tabs_for(final(tabs)@, final(more)@, g@, db)
-                &&& add_table(f@, t@, oev(*on), left, vals(params@), db) == Ok::<SFrom, SqlErr>(g@)
+                &&& add_table(f@, t@, oev(*on), left, args@, db) == Ok::<SFrom, SqlErr>(g@)
             },
             Err(DbErr::Sql(e)) => ready(*final(m), db) && final(m).view() == old(m).view() && add_table(
                 f@,
                 t@,
                 oev(*on),
                 left,
-                vals(params@),
+                args@,
                 db,
             ) == Err::<SFrom, SqlErr>(e),
             Err(DbErr::Store(_)) => broken(*final(m)),
@@ -1010,14 +1003,14 @@ fn exec_table<M: OrderedMap>(
     hide(db_wf);
     hide(add_table);
     proof {
-        lemma_no_table(f@, t@, oev(*on), left, vals(params@), db);
+        lemma_no_table(f@, t@, oev(*on), left, args@, db);
     }
     let sc = match need_schema(m, &t.table, Ghost(db)) {
         Ok(x) => x,
         Err(e) => return Err(e),
     };
     let ghost f0 = f;
-    let g = match add_table_exec(f, t, on, left, params, &sc, Ghost(db)) {
+    let g = match add_table_exec(f, t, on, left, args, &sc, Ghost(db)) {
         Err(e) => return Err(DbErr::Sql(e)),
         Ok(g) => g,
     };
@@ -1050,13 +1043,13 @@ pub open spec fn joinsv(s: Seq<JoinItem>) -> Seq<SJoinItem> {
     s.map_values(|x: JoinItem| x@)
 }
 
-proof fn lemma_from(q: SSelect, params: Seq<SVal>, db: SDb)
+proof fn lemma_from(q: SSelect, args: SArgs, db: SDb)
     ensures
-        bind_from(q, params, db) == match q.from {
+        bind_from(q, args, db) == match q.from {
             None => Ok(from0()),
-            Some(t) => match add_table(from0(), t, None, false, params, db) {
+            Some(t) => match add_table(from0(), t, None, false, args, db) {
                 Err(e) => Err(e),
-                Ok(f) => add_joins(f, q.joins, params, db),
+                Ok(f) => add_joins(f, q.joins, args, db),
             },
         },
 {
@@ -1064,8 +1057,8 @@ proof fn lemma_from(q: SSelect, params: Seq<SVal>, db: SDb)
 
 /// `sem::bind_from`, and the tables to scan.
 #[verifier::spinoff_prover]
-fn exec_from<M: OrderedMap>(m: &mut Meter<M>, q: &Select, params: &Vec<Value>, Ghost(db): Ghost<SDb>) -> (r: Result<
-    (From, Vec<Tab>, Vec<Vec<Tab>>),
+fn exec_from<'a, M: OrderedMap>(m: &mut Meter<M>, q: &Select, args: Args<'a>, Ghost(db): Ghost<SDb>) -> (r: Result<
+    (From<'a>, Vec<Tab>, Vec<Vec<Tab>>),
     DbErr<M::Error>,
 >)
     requires
@@ -1078,9 +1071,9 @@ fn exec_from<M: OrderedMap>(m: &mut Meter<M>, q: &Select, params: &Vec<Value>, G
                 &&& ready(*final(m), db)
                 &&& final(m).view() == old(m).view()
                 &&& tabs_for(tabs@, more@, f@, db)
-                &&& bind_from(q@, vals(params@), db) == Ok::<SFrom, SqlErr>(f@)
+                &&& bind_from(q@, args@, db) == Ok::<SFrom, SqlErr>(f@)
             },
-            Err(DbErr::Sql(e)) => ready(*final(m), db) && final(m).view() == old(m).view() && bind_from(q@, vals(params@), db)
+            Err(DbErr::Sql(e)) => ready(*final(m), db) && final(m).view() == old(m).view() && bind_from(q@, args@, db)
                 == Err::<SFrom, SqlErr>(e),
             Err(DbErr::Store(_)) => broken(*final(m)),
         },
@@ -1091,7 +1084,7 @@ fn exec_from<M: OrderedMap>(m: &mut Meter<M>, q: &Select, params: &Vec<Value>, G
     hide(add_table);
     hide(bind_from);
     proof {
-        lemma_from(q@, vals(params@), db);
+        lemma_from(q@, args@, db);
     }
     let mut tabs: Vec<Tab> = Vec::new();
     let mut f = from0_exec();
@@ -1104,12 +1097,12 @@ fn exec_from<M: OrderedMap>(m: &mut Meter<M>, q: &Select, params: &Vec<Value>, G
     let ghost view0 = m.view();
     let ghost b0 = m.work();
     let none: Option<PExpr> = None;
-    f = match exec_table(m, f, &mut tabs, &mut more, first, &none, false, params, Ghost(db)) {
+    f = match exec_table(m, f, &mut tabs, &mut more, first, &none, false, args, Ghost(db)) {
         Ok(x) => x,
         Err(e) => return Err(e),
     };
     let ghost js = joinsv(q.joins@);
-    let ghost p = vals(params@);
+    let ghost p = args@;
     let ghost want = bind_from(q@, p, db);
     let mut i = 0;
     assert(js.skip(0) =~= js);
@@ -1123,7 +1116,7 @@ fn exec_from<M: OrderedMap>(m: &mut Meter<M>, q: &Select, params: &Vec<Value>, G
             m.view() == view0,
             i <= q.joins@.len(),
             js == joinsv(q.joins@),
-            p == vals(params@),
+            p == args@,
             tabs_for(tabs@, more@, f@, db),
             want == bind_from(q@, p, db),
             want == add_joins(f@, js.skip(i as int), p, db),
@@ -1134,7 +1127,7 @@ fn exec_from<M: OrderedMap>(m: &mut Meter<M>, q: &Select, params: &Vec<Value>, G
         assert(js.skip(i as int)[0] == j@);
         assert(js.skip(i as int).skip(1) =~= js.skip(i + 1));
         let left = matches!(j.kind, JoinKind::Left | JoinKind::LeftOuter);
-        f = match exec_table(m, f, &mut tabs, &mut more, &j.t, &j.on, left, params, Ghost(db)) {
+        f = match exec_table(m, f, &mut tabs, &mut more, &j.t, &j.on, left, args, Ghost(db)) {
             Ok(x) => x,
             Err(e) => return Err(e),
         };
@@ -1209,8 +1202,8 @@ fn run_select<M: OrderedMap>(m: &mut Meter<M>, b: Query, tabs: &Vec<Tab>, more: 
 
 /// Reads the schemas of FROM and binds the query (`sem::bind_select`).
 #[verifier::spinoff_prover]
-fn exec_bind<M: OrderedMap>(m: &mut Meter<M>, q: &Select, params: &Vec<Value>, Ghost(db): Ghost<SDb>) -> (r: Result<
-    (Query, Vec<Tab>, Vec<Vec<Tab>>),
+fn exec_bind<'a, M: OrderedMap>(m: &mut Meter<M>, q: &Select, args: Args<'a>, Ghost(db): Ghost<SDb>) -> (r: Result<
+    (Query<'a>, Vec<Tab>, Vec<Vec<Tab>>),
     DbErr<M::Error>,
 >)
     requires
@@ -1222,13 +1215,13 @@ fn exec_bind<M: OrderedMap>(m: &mut Meter<M>, q: &Select, params: &Vec<Value>, G
             Ok((b, tabs, more)) => {
                 &&& ready(*final(m), db)
                 &&& final(m).view() == old(m).view()
-                &&& bind_select(q@, vals(params@), db) == Ok::<SQuery, SqlErr>(b@)
+                &&& bind_select(q@, args@, db) == Ok::<SQuery, SqlErr>(b@)
                 &&& tabs_ok(tabs@, db)
                 &&& tab_tables(tabs@, db) == tables_of(b@.tables, db)
                 &&& more_ok(more@, b@.steps, db)
                 &&& b.desc@.len() <= b.out@.len()
             },
-            Err(DbErr::Sql(e)) => ready(*final(m), db) && final(m).view() == old(m).view() && bind_select(q@, vals(params@), db) == Err::<
+            Err(DbErr::Sql(e)) => ready(*final(m), db) && final(m).view() == old(m).view() && bind_select(q@, args@, db) == Err::<
                 SQuery,
                 SqlErr,
             >(e),
@@ -1246,14 +1239,14 @@ fn exec_bind<M: OrderedMap>(m: &mut Meter<M>, q: &Select, params: &Vec<Value>, G
     hide(more_ok);
     hide(same_steps);
     proof {
-        lemma_bind_from_err(q@, vals(params@), db);
+        lemma_bind_from_err(q@, args@, db);
     }
-    let (f, tabs, more) = match exec_from(m, q, params, Ghost(db)) {
+    let (f, tabs, more) = match exec_from(m, q, args, Ghost(db)) {
         Ok(x) => x,
         Err(e) => return Err(e),
     };
     let ghost f0 = f@;
-    let b = match bind_select_exec(q, f, params, Ghost(db)) {
+    let b = match bind_select_exec(q, f, args, Ghost(db)) {
         Err(e) => return Err(DbErr::Sql(e)),
         Ok(b) => b,
     };
@@ -1264,31 +1257,30 @@ fn exec_bind<M: OrderedMap>(m: &mut Meter<M>, q: &Select, params: &Vec<Value>, G
 }
 
 #[verifier::spinoff_prover]
-fn exec_select<M: OrderedMap>(m: &mut Meter<M>, q: &Select, params: &Vec<Value>, Ghost(db): Ghost<SDb>) -> (r: Result<Out, DbErr<M::Error>>)
+fn exec_select<M: OrderedMap>(m: &mut Meter<M>, q: &Select, args: Args, Ghost(db): Ghost<SDb>) -> (r: Result<Out, DbErr<M::Error>>)
     requires
         ready(*old(m), db),
     ensures
         final(m).base() == old(m).base(),
-        ran(*old(m), *final(m), db, sem(SStmt::Select(q@), vals(params@), db), r),
-        paid(old(m).work(), final(m).work(), cost(SStmt::Select(q@), vals(params@), db), r),
+        ran(*old(m), *final(m), db, sem_one(SStmt::Select(q@), args@, db), r),
+        paid(old(m).work(), final(m).work(), cost_one(SStmt::Select(q@), args@, db), r),
 {
     hide(schema_wf);
     hide(db_wf);
     hide(stores);
     hide(run_query);
     hide(bind_select);
-    hide(sem);
-    hide(cost);
+    hide(sem_one);
     hide(query_cost);
     hide(from_len);
     hide(tabs_ok);
     hide(more_ok);
     let ghost b0 = m.work();
     proof {
-        lemma_cost_select(q@, vals(params@), db);
-        lemma_sem_select(q@, vals(params@), db);
+        lemma_cost_select(q@, args@, db);
+        lemma_sem_select(q@, args@, db);
     }
-    let (b, tabs, more) = match exec_bind(m, q, params, Ghost(db)) {
+    let (b, tabs, more) = match exec_bind(m, q, args, Ghost(db)) {
         Ok(x) => x,
         Err(e) => return Err(e),
     };
@@ -1329,21 +1321,21 @@ proof fn lemma_steps_width(q: SStage, acc: Acc, s: Seq<SRow>)
 }
 
 #[verifier::spinoff_prover]
-proof fn lemma_sem_update_wf(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, params: Seq<SVal>, db: SDb)
+proof fn lemma_sem_update_wf(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, args: SArgs, db: SDb)
     requires
         db_wf(db),
     ensures
-        sem(SStmt::Update { table, sets, wher }, params, db) matches Ok(w) ==> db_wf(w.0),
+        sem_one(SStmt::Update { table, sets, wher }, args, db) matches Ok(w) ==> db_wf(w.0),
 {
-    hide(sem);
+    hide(sem_one);
     hide(table_wf);
     hide(db_wf);
     hide(insert_all);
     lemma_wf_at(db);
-    lemma_sem_update(table, sets, wher, params, db);
+    lemma_sem_update(table, sets, wher, args, db);
     if db.dom().contains(table) {
         let t = db[table];
-        if let Ok((pred, out)) = bind_update(t, table, sets, wher, params) {
+        if let Ok((pred, out)) = bind_update(t, table, sets, wher, args) {
             assert(out.len() == t.schema.cols.len());
             let st = SStage { pred, out, cap: None };
             lemma_steps_width(st, Ok(Seq::empty()), t.rows);
@@ -1360,14 +1352,32 @@ proof fn lemma_sem_update_wf(table: Name, sets: Seq<SSetItem>, wher: Option<SExp
 
 /// Whatever a statement does, the database after it is well formed: every row has its table's columns, of their types, NULL
 /// only where allowed, and rows are in strict primary-key order, so that no two rows have the same key.
-#[verifier::spinoff_prover]
 pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
     requires
         db_wf(db),
     ensures
         sem(q, params, db) matches Ok(w) ==> db_wf(w.0),
 {
-    hide(sem);
+    hide(sem_one);
+    hide(subs_sem);
+    hide(db_wf);
+    if let SStmt::With { subs, main } = q {
+        if let Ok(v) = subs_sem(subs, params, db) {
+            lemma_sem_one_wf(*main, SArgs { params, subs: v }, db);
+        }
+    } else {
+        lemma_sem_one_wf(q, no_subs(params), db);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sem_one_wf(q: SStmt, args: SArgs, db: SDb)
+    requires
+        db_wf(db),
+    ensures
+        sem_one(q, args, db) matches Ok(w) ==> db_wf(w.0),
+{
+    hide(sem_one);
     hide(table_wf);
     hide(db_wf);
     hide(schema_wf);
@@ -1383,7 +1393,7 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
     lemma_wf_at(db);
     match q {
         SStmt::Create { name, cols, cons } => {
-            lemma_sem_create(name, cols, cons, params, db);
+            lemma_sem_create(name, cols, cons, args, db);
             lemma_make_schema(cols, cons);
             if name.len() > MAX_NAME {
             } else if let Ok(schema) = make_schema(cols, cons) {
@@ -1395,10 +1405,10 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
             }
         },
         SStmt::Drop { name } => {
-            lemma_sem_drop(name, params, db);
+            lemma_sem_drop(name, args, db);
         },
         SStmt::CreateIndex { name, table, cols, uniq } => {
-            lemma_sem_create_index(name, table, cols, uniq, params, db);
+            lemma_sem_create_index(name, table, cols, uniq, args, db);
             if db.dom().contains(table) {
                 let sc = db[table].schema;
                 assert(table_wf(db[table]));
@@ -1418,7 +1428,7 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
             }
         },
         SStmt::AddColumn { table, word, col } => {
-            lemma_sem_alter(table, word, col, params, db);
+            lemma_sem_alter(table, word, col, args, db);
             if db.dom().contains(table) {
                 if let Ok(c) = new_col(db[table].schema.cols, col) {
                     if can_fill(db[table], c) {
@@ -1429,7 +1439,7 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
             }
         },
         SStmt::DropIndex { name, table } => {
-            lemma_sem_drop_index(name, table, params, db);
+            lemma_sem_drop_index(name, table, args, db);
             if db.dom().contains(table) {
                 let sc = db[table].schema;
                 let i = ix_pos(sc.idx, name);
@@ -1452,11 +1462,11 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
             }
         },
         SStmt::Insert { table, cols, rows } => {
-            lemma_sem_insert(table, cols, rows, params, db);
+            lemma_sem_insert(table, cols, rows, args, db);
             if db.dom().contains(table) {
                 let t = db[table];
-                lemma_plan_width(t, table, cols, rows, params);
-                if let Ok(new) = plan_insert(t, table, cols, rows, params) {
+                lemma_plan_width(t, table, cols, rows, args);
+                if let Ok(new) = plan_insert(t, table, cols, rows, args) {
                     lemma_insert_all_wf(t.schema, t.rows, new);
                     if let Ok(rs) = insert_all(t.schema, t.rows, new) {
                         lemma_db_insert(db, table, tbl(t.schema, rs));
@@ -1465,16 +1475,16 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
             }
         },
         SStmt::Select(s) => {
-            lemma_sem_select(s, params, db);
+            lemma_sem_select(s, args, db);
         },
         SStmt::Update { table, sets, wher } => {
-            lemma_sem_update_wf(table, sets, wher, params, db);
+            lemma_sem_update_wf(table, sets, wher, args, db);
         },
         SStmt::Delete { table, wher } => {
-            lemma_sem_delete(table, wher, params, db);
+            lemma_sem_delete(table, wher, args, db);
             if db.dom().contains(table) {
                 let t = db[table];
-                let cx = Cx { scope: scope_of(table, t.schema.cols), params, group: None };
+                let cx = Cx { scope: scope_of(table, t.schema.cols), args, group: None };
                 if let Ok(w) = bind_cond(wher, cx, Seq::empty()) {
                     lemma_split(t.schema, t.rows, w.e);
                     lemma_db_insert(db, table, tbl(t.schema, kept(w.e, t.rows)));
@@ -1482,7 +1492,10 @@ pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
             }
         },
         SStmt::Begin | SStmt::Commit | SStmt::Rollback => {
-            lemma_sem_txn(params, db);
+            lemma_sem_txn(args, db);
+        },
+        SStmt::With { .. } => {
+            reveal(sem_one);
         },
     }
 }
@@ -1532,9 +1545,9 @@ proof fn lemma_db_insert(db: SDb, n: Name, t: STable)
     }
 }
 
-proof fn lemma_plan_width(t: STable, n: Name, cols: Seq<Name>, rws: Seq<Seq<SExpr>>, params: Seq<SVal>)
+proof fn lemma_plan_width(t: STable, n: Name, cols: Seq<Name>, rws: Seq<Seq<SExpr>>, args: SArgs)
     ensures
-        plan_insert(t, n, cols, rws, params) matches Ok(new) ==> forall|i: int|
+        plan_insert(t, n, cols, rws, args) matches Ok(new) ==> forall|i: int|
             0 <= i < new.len() ==> (#[trigger] new[i]).len() == t.schema.cols.len(),
 {
     let tc = t.schema.cols;
@@ -1544,14 +1557,203 @@ proof fn lemma_plan_width(t: STable, n: Name, cols: Seq<Name>, rws: Seq<Seq<SExp
         bind_cols(scope_of(n, tc), cols)
     };
     if let Ok(cs) = cs {
-        if let Ok(rs) = bind_rows(rws, cs, tc, Cx { scope: Seq::empty(), params, group: None }) {
-            let full = rs.map_values(|es: Seq<SRExpr>| place(cs, es, tc.len(), |j: int| RExpr::<Seq<u8>>::Lit(tc[j].default)));
+        if let Ok(rs) = bind_rows(rws, cs, tc, Cx { scope: Seq::empty(), args, group: None }) {
+            let full = rs.map_values(|es: Seq<SRExpr>| place(cs, es, tc.len(), |j: int| RExpr::<Seq<u8>, Seq<SVal>>::Lit(tc[j].default)));
             lemma_eval_rows_len(full, tc.len());
         }
     }
 }
 
 // ---- the entry points ----
+
+/// Runs a subquery (`sem::sub_sem`). The second result is the places of its values.
+#[verifier::spinoff_prover]
+fn exec_sub<M: OrderedMap>(m: &mut Meter<M>, s: &SubQ, args: Args, Ghost(db): Ghost<SDb>) -> (r: Result<(Sub, Tracked<Room>), DbErr<M::Error>>)
+    requires
+        ready(*old(m), db),
+    ensures
+        final(m).base() == old(m).base(),
+        spent(
+            old(m).work(),
+            final(m).work(),
+            sub_cost(s@, args@, db),
+            if r is Ok { r->Ok_0.0@.vals.len() } else { 0 },
+            !(r matches Err(DbErr::Store(_))),
+        ),
+        match r {
+            Ok((v, room)) => ready(*final(m), db) && final(m).view() == old(m).view() && sub_sem(s@, args@, db) == Ok::<SSub, SqlErr>(v@)
+                && room@.n() == v@.vals.len(),
+            Err(DbErr::Sql(e)) => ready(*final(m), db) && final(m).view() == old(m).view() && sub_sem(s@, args@, db) == Err::<SSub, SqlErr>(e),
+            Err(DbErr::Store(_)) => broken(*final(m)),
+        },
+{
+    hide(schema_wf);
+    hide(db_wf);
+    hide(stores);
+    hide(run_query);
+    hide(bind_select);
+    hide(query_cost);
+    hide(from_len);
+    hide(tabs_ok);
+    hide(more_ok);
+    let ghost b0 = m.work();
+    let ghost n = from_len(s.q@);
+    let (b, tabs, more) = match exec_bind(m, &s.q, args, Ghost(db)) {
+        Ok(x) => x,
+        Err(e) => return Err(e),
+    };
+    let ghost b1 = m.work();
+    let ghost want = limited(b@, s.of);
+    let width = b.tys.len();
+    let ty = if b.tys.len() > 0 {
+        b.tys[0]
+    } else {
+        None
+    };
+    let win = limited_exec(b.win, s.of);
+    let b = Query { win, ..b };
+    assert(b@ == want);
+    let r = run_query_exec(m, b, &tabs, &more, Ghost(db));
+    let ghost b2 = m.work();
+    proof {
+        let kept = if r is Ok { r->Ok_0.1@.len() } else { 0 };
+        lemma_after(b0, b1, b2, n, query_cost(want, db), kept, !(r matches Err(DbErr::Store(_))));
+    }
+    let rs = match r {
+        Ok(x) => x.1,
+        Err(e) => return Err(e),
+    };
+    assert(sub_rows(want, db) == rs@.len()) by {
+        assert(rows(rs@).len() == rs@.len());
+    }
+    let mut t = Tally::new();
+    let (vals, room) = first_vals_exec(&mut t, rs);
+    m.compared(Ghost(t.n()));
+    Ok((Sub { width, ty, vals }, room))
+}
+
+/// Runs the subqueries of a statement in order (`sem::subs_sem`). The second result is the places of their values.
+#[verifier::spinoff_prover]
+fn exec_subs<M: OrderedMap>(m: &mut Meter<M>, subs: &Vec<SubQ>, params: &Vec<Value>, Ghost(db): Ghost<SDb>) -> (r: Result<
+    (Vec<Sub>, Tracked<Room>),
+    DbErr<M::Error>,
+>)
+    requires
+        ready(*old(m), db),
+    ensures
+        final(m).base() == old(m).base(),
+        ({
+            let (a, b, c) = (old(m).work(), final(m).work(), subs_cost(subqs(subs@), vals(params@), db));
+            &&& a.reads <= b.reads <= a.reads + c.reads
+            &&& a.writes <= b.writes <= a.writes + c.writes
+            &&& a.cmps <= b.cmps <= a.cmps + c.cmps
+            &&& r is Ok || r->Err_0 is Sql ==> {
+                &&& b.held == a.held + if r is Ok { vals_held(subsv(r->Ok_0.0@)) } else { 0 }
+                &&& a.peak <= b.peak <= most(a.peak, a.held + c.peak)
+            }
+        }),
+        match r {
+            Ok((v, room)) => ready(*final(m), db) && final(m).view() == old(m).view() && subs_sem(subqs(subs@), vals(params@), db) == Ok::<
+                Seq<SSub>,
+                SqlErr,
+            >(subsv(v@)) && room@.n() == vals_held(subsv(v@)),
+            Err(DbErr::Sql(e)) => ready(*final(m), db) && final(m).view() == old(m).view() && subs_sem(subqs(subs@), vals(params@), db)
+                == Err::<Seq<SSub>, SqlErr>(e),
+            Err(DbErr::Store(_)) => broken(*final(m)),
+        },
+{
+    hide(schema_wf);
+    hide(db_wf);
+    hide(stores);
+    hide(sub_sem);
+    hide(sub_cost);
+    let ghost w = subqs(subs@);
+    let ghost ps = vals(params@);
+    let ghost b0 = m.work();
+    let mut out: Vec<Sub> = Vec::new();
+    let tracked mut places = Room::none();
+    let mut i = 0;
+    assert(w.take(0) =~= Seq::empty());
+    assert(subsv(out@) =~= Seq::empty());
+    while i < subs.len()
+        invariant
+            i <= subs@.len(),
+            w == subqs(subs@),
+            ps == vals(params@),
+            b0 == old(m).work(),
+            ready(*m, db),
+            m.base() == old(m).base(),
+            m.view() == old(m).view(),
+            subs_sem(w.take(i as int), ps, db) == Ok::<Seq<SSub>, SqlErr>(subsv(out@)),
+            places.n() == vals_held(subsv(out@)),
+            ({
+                let (b, c) = (m.work(), subs_cost(w.take(i as int), ps, db));
+                &&& b0.reads <= b.reads <= b0.reads + c.reads
+                &&& b0.writes <= b.writes <= b0.writes + c.writes
+                &&& b0.cmps <= b.cmps <= b0.cmps + c.cmps
+                &&& b.held == b0.held + vals_held(subsv(out@))
+                &&& b0.peak <= b.peak <= most(b0.peak, b0.held + c.peak)
+            }),
+        decreases subs@.len() - i,
+    {
+        let ghost now = w.take(i + 1);
+        proof {
+            assert(now.drop_last() =~= w.take(i as int));
+            assert(now.last() == subs@[i as int]@);
+        }
+        let args = Args { params, subs: &out };
+        assert(args@.subs == subsv(out@));
+        let r = exec_sub(m, &subs[i], args, Ghost(db));
+        match r {
+            Err(e) => {
+                proof {
+                    lemma_subs_part(w, i + 1, ps, db);
+                }
+                if let DbErr::Sql(_) = e {
+                    m.give(Tracked(places));
+                }
+                return Err(e);
+            },
+            Ok((v, room)) => {
+                let Tracked(room) = room;
+                let ghost before = subsv(out@);
+                proof {
+                    places.join(room);
+                }
+                out.push(v);
+                proof {
+                    assert(subsv(out@) =~= before.push(v@));
+                    assert(before.push(v@).drop_last() =~= before);
+                }
+            },
+        }
+        i += 1;
+    }
+    assert(w.take(i as int) =~= w);
+    Ok((out, Tracked(places)))
+}
+
+/// The first `i` subqueries cost no more than all, and those after one that fails are not run.
+proof fn lemma_subs_part(w: Seq<SSubQ>, i: int, ps: Seq<SVal>, db: SDb)
+    requires
+        0 <= i <= w.len(),
+    ensures
+        subs_sem(w.take(i), ps, db) is Err ==> subs_sem(w, ps, db) == subs_sem(w.take(i), ps, db),
+        ({
+            let (c, d) = (subs_cost(w.take(i), ps, db), subs_cost(w, ps, db));
+            c.reads <= d.reads && c.writes <= d.writes && c.cmps <= d.cmps && c.peak <= d.peak
+        }),
+    decreases w.len() - i,
+{
+    hide(sub_sem);
+    hide(sub_cost);
+    if i < w.len() {
+        assert(w.take(i + 1).drop_last() =~= w.take(i));
+        lemma_subs_part(w, i + 1, ps, db);
+    } else {
+        assert(w.take(i) =~= w);
+    }
+}
 
 /// Runs a statement that is already parsed (a prepared statement), on a map that counts what it is asked for: the statement does
 /// what it means, for no more than `cost::cost` says.
@@ -1566,23 +1768,80 @@ pub fn execute_on<M: OrderedMap>(m: &mut Meter<M>, q: &Stmt, params: &Vec<Value>
 {
     hide(db_wf);
     hide(stores);
-    hide(sem);
-    hide(cost);
+    hide(sem_one);
+    hide(subs_sem);
+    hide(subs_cost);
+    match q {
+        Stmt::With { subs, main } => {
+            let ghost b0 = m.work();
+            let (v, places) = match exec_subs(m, subs, params, Ghost(db)) {
+                Ok(x) => x,
+                Err(e) => return Err(e),
+            };
+            let ghost b1 = m.work();
+            let args = Args { params, subs: &v };
+            assert(args@ == SArgs { params: vals(params@), subs: subsv(v@) });
+            let r = execute_one(m, main, args, Ghost(db));
+            if let Err(DbErr::Store(e)) = r {
+                return Err(DbErr::Store(e));
+            }
+            m.give(places);
+            r
+        },
+        _ => {
+            let none: Vec<Sub> = Vec::new();
+            let args = Args { params, subs: &none };
+            assert(subsv(none@) =~= Seq::empty());
+            assert(args@ == no_subs(vals(params@)));
+            execute_one(m, q, args, Ghost(db))
+        },
+    }
+}
+
+proof fn lemma_with_alone(q: SStmt, args: SArgs, db: SDb)
+    requires
+        q is With,
+    ensures
+        sem_one(q, args, db) == Err::<(SDb, SOut), SqlErr>(SqlErr::Syntax),
+        cost_one(q, args, db) == free_of_charge(),
+{
+    reveal(cost_one);
+}
+
+/// A statement whose subqueries have been run.
+#[verifier::spinoff_prover]
+fn execute_one<M: OrderedMap>(m: &mut Meter<M>, q: &Stmt, args: Args, Ghost(db): Ghost<SDb>) -> (r: Result<Out, DbErr<M::Error>>)
+    requires
+        ready(*old(m), db),
+    ensures
+        final(m).base() == old(m).base(),
+        ran(*old(m), *final(m), db, sem_one(q@, args@, db), r),
+        paid(old(m).work(), final(m).work(), cost_one(q@, args@, db), r),
+{
+    hide(db_wf);
+    hide(stores);
+    hide(sem_one);
     proof {
-        lemma_sem_txn(vals(params@), db);
-        lemma_cost_txn(vals(params@), db);
+        lemma_sem_txn(args@, db);
+        lemma_cost_txn(args@, db);
     }
     match q {
-        Stmt::Create { name, cols, cons } => exec_create(m, name, cols, cons, Ghost(vals(params@)), Ghost(db)),
-        Stmt::Drop { name } => exec_drop(m, name, Ghost(vals(params@)), Ghost(db)),
-        Stmt::CreateIndex { name, table, cols, uniq } => exec_create_index(m, name, table, cols, *uniq, Ghost(vals(params@)), Ghost(db)),
-        Stmt::DropIndex { name, table } => exec_drop_index(m, name, table, Ghost(vals(params@)), Ghost(db)),
-        Stmt::AddColumn { table, word: _, col } => exec_alter(m, table, Ghost(q@->word), col, Ghost(vals(params@)), Ghost(db)),
-        Stmt::Insert { table, cols, rows } => exec_insert(m, table, cols, rows, params, Ghost(db)),
-        Stmt::Select(s) => exec_select(m, s, params, Ghost(db)),
-        Stmt::Update { table, sets, wher } => exec_update(m, table, sets, wher, params, Ghost(db)),
-        Stmt::Delete { table, wher } => exec_delete(m, table, wher, params, Ghost(db)),
+        Stmt::Create { name, cols, cons } => exec_create(m, name, cols, cons, Ghost(args@), Ghost(db)),
+        Stmt::Drop { name } => exec_drop(m, name, Ghost(args@), Ghost(db)),
+        Stmt::CreateIndex { name, table, cols, uniq } => exec_create_index(m, name, table, cols, *uniq, Ghost(args@), Ghost(db)),
+        Stmt::DropIndex { name, table } => exec_drop_index(m, name, table, Ghost(args@), Ghost(db)),
+        Stmt::AddColumn { table, word: _, col } => exec_alter(m, table, Ghost(q@->word), col, Ghost(args@), Ghost(db)),
+        Stmt::Insert { table, cols, rows } => exec_insert(m, table, cols, rows, args, Ghost(db)),
+        Stmt::Select(s) => exec_select(m, s, args, Ghost(db)),
+        Stmt::Update { table, sets, wher } => exec_update(m, table, sets, wher, args, Ghost(db)),
+        Stmt::Delete { table, wher } => exec_delete(m, table, wher, args, Ghost(db)),
         Stmt::Begin | Stmt::Commit | Stmt::Rollback => Err(DbErr::Sql(SqlErr::TxnControl)),
+        Stmt::With { .. } => {
+            proof {
+                lemma_with_alone(q@, args@, db);
+            }
+            Err(DbErr::Sql(SqlErr::Syntax))
+        },
     }
 }
 

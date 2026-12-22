@@ -95,6 +95,21 @@ from the tables before, and `column IS [NOT] NULL`, bound the leading columns of
 so a point lookup, a range scan and an index nested-loop join on such a prefix each read only their range. A row outside the bounds adds
 nothing, and none is read but the one that ends the range. Sorting, grouping, and the rows an UPDATE or DELETE changes are held in memory.
 
+## Subqueries
+
+`(SELECT ..)` as a value, `x [NOT] IN (SELECT ..)` and `EXISTS (SELECT ..)`, wherever an expression can be, one inside another too.
+
+- **Text**: before parsing, `fold::fold` takes out each `( SELECT .. )`, innermost first, and leaves one token in its place. So the grammar of
+  expressions gained one token and no recursion through SELECT, and a statement with subqueries is `Stmt::With { subs, main }`; one
+  without is what it was (`fold::lemma_fold_plain`). `parse_stmt::lemma_one_text`: still at most one statement for a text. At most 64 of them.
+- **Meaning** (`sem::subs_sem`): each is run once, in order, before the statement and on the database as it was then, whether or not its value is
+  needed in the end: an error in it is an error of the statement, even in a CASE arm that is not taken. PostgreSQL runs one when it is first
+  needed; to run all first makes the cost a sum and the result independent of the plan.
+- A value is NULL without a row, and an error with two (PostgreSQL; SQLite takes the first). `x IN` an empty list is FALSE even for NULL, and
+  otherwise the three values of SQL (`sem::among`).
+- **Cost** (`cost::subs_cost`): the sum of the queries, and the values are held, sorted, so that IN looks one up by halving. EXISTS ends its query
+  after a row, a value after two (`sem::limited`). A condition with IN does not choose an index: `WHERE id IN (SELECT ..)` reads the table.
+
 ## Cost
 
 `cost::cost(statement, params, db)` is a bound on the work, in the `ensures` of `exec::execute_on` (`paid`). It is not a formula of the
@@ -125,6 +140,7 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
 | INSERT of `r` rows | `1 + r + 3rk` | `2r(1 + k)` | | `r` |
 | scan of a table by the primary key, `w` rows in range | `w + 1` | | | 1 |
 | the same by an index, `e` entries in range | `e + 1 + w` | | `w lg(w)` | `e + 1` |
+| `(SELECT ..)` in a statement, `v` values | as a SELECT | | and `v lg(v)` | and `v`, until the statement ends |
 | SELECT | 1 for each table, and the scans | | the scans' and the sorts' | the scans' and `2h`; `3h` if it groups, `4h` with a `COUNT(DISTINCT)` |
 | UPDATE | `1 + scan + h + 5hk` | `4h(1 + k)` | the scan's | the scan's and `2h` |
 | DELETE | `1 + scan + hk` | `h(1 + k)` | the scan's | the scan's and `2h` |
@@ -158,9 +174,8 @@ which is quadratic in the number of columns (at most 1000) and tables (at most 6
 
 The most used first:
 
-1. **Subqueries** (`x IN (SELECT ..)`, `EXISTS`, a query as a value). An expression would then hold a query and a query holds expressions, so
-   `y_expr`/`y_select`, both parsing directions (`parse_expr`, `parse_stmt`) and the binder become one recursion over both, with one depth. A
-   query that does not use the outer row can be run once before the statement, and its rows held: the cost is then the sum. One that does is run per row.
+1. **Correlated subqueries**, which use a column of the statement around them: today `NoSuchColumn`. Such a one is run per row, so it is a step
+   like that of a LEFT JOIN, with the row's values put for the columns.
 2. **`UNION [ALL]`**: two results of the same width and types, one after the other; without ALL grouped by the whole row, as DISTINCT is.
 3. **`CHECK` and foreign keys**: a CHECK needs an expression in the stored schema, that is a codec for `RExpr`; a foreign key needs a read of the
    other table for each row written, and a refusal proved exact as for UNIQUE.

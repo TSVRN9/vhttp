@@ -232,6 +232,7 @@ spec fn atom(s: Seq<STok>) -> Option<(SExpr, Seq<STok>)> {
             Tok::Num(n) => Some((Expr::Num(n), s.skip(1))),
             Tok::Str(t) => Some((Expr::Str(t), s.skip(1))),
             Tok::Param(n) => Some((Expr::Param(n), s.skip(1))),
+            Tok::Sub(u, k) => Some((Expr::Sub(u, k), s.skip(1))),
             Tok::K(K::Null) => Some((Expr::Null, s.skip(1))),
             Tok::K(K::True) => Some((Expr::Bool(true), s.skip(1))),
             Tok::K(K::False) => Some((Expr::Bool(false), s.skip(1))),
@@ -943,7 +944,7 @@ proof fn lemma_c_atom(min: int, d: nat, e: SExpr, r: Seq<STok>)
     requires
         d > 0,
         !glue(r),
-        e is Num || e is Str || e is Null || e is Bool || e is Param || e is Col || e is CountStar,
+        e is Num || e is Str || e is Null || e is Bool || e is Param || e is Sub || e is Col || e is CountStar,
     ensures
         p_e(min, d, y_expr(e) + r) == p_loop(min, d, e, r),
 {
@@ -1830,6 +1831,7 @@ fn parse_atom(t: &Vec<Token>, i: usize) -> (r: Got)
         Tok::Num(n) => Some((Expr::Num(*n), i + 1, 1)),
         Tok::Str(x) => Some((Expr::Str(copy_bytes(x.as_slice())), i + 1, 1)),
         Tok::Param(n) => Some((Expr::Param(*n), i + 1, 1)),
+        Tok::Sub(u, k) => Some((Expr::Sub(*u, *k), i + 1, 1)),
         Tok::Id(a) => {
             proof {
                 if s.len() >= 3 {
