@@ -1,12 +1,15 @@
 diff --git a/crates/tls/src/negotiate.rs b/crates/tls/src/negotiate.rs
-index 8b52fb0..a92937b 100644
+index 3b2dd85c..0d01e880 100644
 --- a/crates/tls/src/negotiate.rs
 +++ b/crates/tls/src/negotiate.rs
-@@ -191,7 +191,7 @@ pub open spec fn rfc_select_chain(cfg: Seq<SpecCertChain>, ch: SpecClientHello)
+@@ -194,10 +194,7 @@ pub open spec fn rfc_select_chain(cfg: Seq<SpecCertChain>, ch: SpecClientHello)
          Some(i) => Some(i),
          None => match scan_chain(cfg, ch, 1, 0) {
              Some(i) => Some(i),
--            None => scan_chain(cfg, ch, 2, 0),
+-            None => match scan_chain(cfg, ch, 2, 0) {
+-                Some(i) => Some(i),
+-                None => scan_chain(cfg, ch, 3, 0),
+-            },
 +            None => None,
          },
      }
