@@ -65,9 +65,9 @@ Commits wait while the device is out, and so do reads of pages that are not in m
 the transaction wrote nothing. Who reads and then drops or aborts the transaction, or acts on what it
 read before `commit` returned, may have seen a commit that a crash then takes back.
 
-**The log is emptied there too.** When less than a quarter of the log is free, the device leaves with the log's pages (`Vol::lend`; the pages are shared, not copied), and after the flush it writes them where
-they belong. Reads of what is in memory go on; the database still answers from its own table of the log's pages, which `land` empties. A commit finds the log full, and empties it under the lock, only if it alone
-needs more than that quarter. What a checkpoint must read is read before it writes; if that fails the log stays as it is, the commits are durable, and the commit that needs the room says what is wrong. `reads_beside_a_checkpoint`
+**The log is emptied there too.** When less than a quarter of the log would be free after the flush, the device leaves with the log's pages (`Vol::lend`; the pages are shared, not copied), and after the flush it writes them where
+they belong. Reads of what is in memory go on; the database still answers from its own table of the log's pages, which `land` empties into the cache, so what was changed lately stays in memory. A commit finds the log full, and empties it under the lock, only if the commits since the last
+flush left need more than that quarter. The commits that wait for such a flush wait for the checkpoint too. What a checkpoint must read is read before it writes; if that fails the log stays as it is, the commits are durable, and the commit that needs the room says what is wrong. `reads_beside_a_checkpoint`
 stops the device in the middle of a checkpoint until others have read.
 
 **A scrub beside others** (`Db::check`) lets go of the database after every 64 pages, so a commit waits for that many reads at most; while a flush is out it waits, as other reads of the device do.
@@ -110,7 +110,7 @@ flush included. Each flush was made 1 ms longer than this machine's 40 us, as on
 - **`db-guard`, plain Rust, for what Verus cannot write.** Its `Drop` may take no lock (`no_unwind`, `opens_invariants none`). The crate calls only
   functions without preconditions and nothing proved rests on it: a mistake there leaves a transaction open or a thread waiting. It aborts
   a dropped transaction, closes the database with its last clone (`vstd`'s lock leaks what it holds, open files and their locks included; the test
-  on files found this), lets waiters sleep in a `std::sync::RwLock` in front of the lock, and turns a panic into `Closed` for everyone.
+  on files found this), lets waiters sleep in a `std::sync::RwLock` in front of the lock, and turns a panic into `Closed` for everyone, or `Io` for whoever waits for a commit or `sync`: it may be on the drive.
 - **One call at a time but for reads and flushes.** A lock for each part of the database would let writers run side by side too, but `put` and `delete` take microseconds, and the order of the commits, which the
   theorem is about, would no longer be the order of the lock.
 - **The device is moved out, not shared.** Two owners of one device would each have to say what the other did to it. Moved, its contract is what it was, and no premise is added.

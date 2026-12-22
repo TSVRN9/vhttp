@@ -955,6 +955,25 @@ impl Journal {
         }
     }
 
+    /// Bytes that wait for a `sync`.
+    pub fn waiting(&self) -> (r: usize)
+        requires
+            exists|d: DiskState| #[trigger] self.inv(d) && !d.dead,
+        ensures
+            r == encode(self@.buffered).len(),
+    {
+        proof {
+            let d = choose|d: DiskState| #[trigger] self.inv(d) && !d.dead;
+            if self.main is Some {
+                assert(self.main->Some_0.inv(d));
+            }
+        }
+        match &self.main {
+            Some(w) => w.waiting(),
+            None => 0,
+        }
+    }
+
     /// Whether every record is durable.
     pub fn idle(&self) -> (r: bool)
         requires

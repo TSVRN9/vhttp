@@ -160,7 +160,7 @@ pub proof fn lemma_p256()
     reveal_with_fuel(p256, 9);
 }
 
-fn put_le(out: &mut Vec<u8>, x: u64, n: usize)
+pub fn put_le(out: &mut Vec<u8>, x: u64, n: usize)
     ensures
         final(out)@ == old(out)@ + le_bytes(x as nat, n as nat),
     decreases n,
@@ -296,6 +296,22 @@ pub proof fn lemma_body_len(c: Seq<CellV>)
     if c.len() > 0 {
         lemma_body_len(c.drop_last());
         lemma_cell_len(c.last());
+    }
+}
+
+pub proof fn lemma_body_add(a: Seq<CellV>, b: Seq<CellV>)
+    ensures
+        body(a + b) == body(a) + body(b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+        assert(body(a) + body(b) =~= body(a));
+    } else {
+        lemma_body_add(a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+        assert(body(a + b) =~= body(a) + body(b));
     }
 }
 

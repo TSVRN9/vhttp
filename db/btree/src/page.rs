@@ -2,8 +2,11 @@
 //! node's cells in the words of the decoded search (`Cells::find`), and those words leave one answer (`lemma_one_place`).
 use crate::node::*;
 use crate::order::*;
-#[cfg(verus_only)]
 use crate::store::PAGE;
+#[cfg(verus_only)]
+use crate::tree::splice;
+#[cfg(verus_only)]
+use crate::update::{entry, opt, place};
 use dbspec::bytes::*;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -64,6 +67,132 @@ proof fn lemma_after(c: Seq<CellV>, i: int, key: Bytes)
     broadcast use order;
 
     assert forall|j: int| i < j < c.len() implies lex_lt(c[i].k, (#[trigger] c[j]).k) by {}
+}
+
+/// The bytes of a node in which `g` took the place of cells `i` to `j`: those before, those of `g`, those after.
+proof fn lemma_spliced(leaf: bool, c: Seq<CellV>, i: int, j: int, g: Seq<CellV>)
+    requires
+        0 <= i <= j <= c.len(),
+        size(c) <= CAP,
+    ensures
+        ({
+            let (at, at2, end) = (4 + size(c.take(i)) as int, 4 + size(c.take(j)) as int, 4 + size(c) as int);
+            let b = enc(leaf, c);
+            &&& 4 <= at <= end <= b.len()
+            &&& 4 <= at2 <= end
+            &&& b.subrange(4, at) == body(c.take(i))
+            &&& b.subrange(at2, end) == body(c.skip(j))
+            &&& splice(c, i, j, g).len() == c.len() - (j - i) + g.len()
+            &&& body(splice(c, i, j, g)) == body(c.take(i)) + body(g) + body(c.skip(j))
+        }),
+{
+    hide(enc);
+    hide(body);
+    hide(size);
+    let (a, z) = (c.take(i), c.skip(j));
+    let (at, at2, end) = (4 + size(a) as int, 4 + size(c.take(j)) as int, 4 + size(c) as int);
+    let b = enc(leaf, c);
+    lemma_enc(leaf, c);
+    lemma_body_len(c);
+    lemma_body_len(a);
+    lemma_body_len(c.take(j));
+    lemma_body_len(c.skip(i));
+    lemma_body_len(z);
+    assert(splice(c, i, j, g) =~= a + g + z);
+    lemma_body_add(a + g, z);
+    lemma_body_add(a, g);
+    assert(c =~= a + c.skip(i));
+    assert(c =~= c.take(j) + z);
+    lemma_body_add(a, c.skip(i));
+    lemma_body_add(c.take(j), z);
+    assert(b.subrange(4, end) == body(c));
+    assert(body(c).take(at - 4) =~= body(a));
+    assert(b.subrange(4, end).take(at - 4) =~= b.subrange(4, at));
+    assert(body(c).skip(at2 - 4) =~= body(z));
+    assert(b.subrange(4, end).skip(at2 - 4) =~= b.subrange(at2, end));
+}
+
+/// The bytes of the entry, if there is one.
+fn push_entry(r: &mut Vec<u8>, key: &[u8], val: &Option<Vec<u8>>)
+    requires
+        key@.len() < 65536,
+        val matches Some(v) ==> v@.len() < 65536,
+    ensures
+        final(r)@ == old(r)@ + body(entry(key@, opt(*val))),
+{
+    let ghost g = entry(key@, opt(*val));
+    let ghost r0 = r@;
+    if let Some(v) = val {
+        let ghost x = CellV { k: key@, v: v@ };
+        put_le(r, key.len() as u64, 2);
+        put_le(r, v.len() as u64, 2);
+        r.extend_from_slice(key);
+        r.extend_from_slice(v.as_slice());
+        assert(r@ =~= r0 + enc_cell(x));
+        proof {
+            assert(g.drop_last() =~= Seq::empty());
+            assert(body(g.drop_last()) =~= Seq::empty());
+            assert(g.last() == x);
+            assert(body(g) =~= enc_cell(x));
+        }
+    } else {
+        assert(body(g) =~= Seq::empty());
+        assert(r@ =~= r0 + body(g));
+    }
+}
+
+/// Zeros after the cells `s`.
+fn fill(r: &mut Vec<u8>, Ghost(leaf): Ghost<bool>, Ghost(s): Ghost<Seq<CellV>>)
+    requires
+        size(s) <= CAP,
+        old(r)@ == head(leaf, s.len()) + body(s),
+    ensures
+        final(r)@ == enc(leaf, s),
+        final(r)@.len() == PAGE,
+{
+    proof {
+        lemma_le_len(s.len(), 2);
+        lemma_body_len(s);
+        lemma_enc(leaf, s);
+    }
+    pad(r, PAGE);
+    assert(r@ =~= enc(leaf, s));
+}
+
+proof fn lemma_assoc(w: Bytes, x: Bytes, y: Bytes, z: Bytes)
+    ensures
+        w + x + y + z == w + (x + y + z),
+{
+    assert(w + x + y + z =~= w + (x + y + z));
+}
+
+proof fn lemma_entry_len(key: Bytes, val: Option<Bytes>)
+    ensures
+        entry(key, val).len() == if val is Some { 1int } else { 0 },
+{
+}
+
+/// A page's beginning: the head of `n` cells, bytes 4 to `at` of `b`, the entry, bytes `at2` to `end`.
+fn joined(b: &Vec<u8>, leaf: bool, n: usize, at: usize, at2: usize, end: usize, key: &[u8], val: &Option<Vec<u8>>) -> (r: Vec<u8>)
+    requires
+        4 <= at <= b@.len(),
+        at2 <= end <= b@.len(),
+        key@.len() < 65536,
+        val matches Some(v) ==> v@.len() < 65536,
+    ensures
+        r@ == head(leaf, n as nat) + b@.subrange(4, at as int) + body(entry(key@, opt(*val))) + b@.subrange(at2 as int, end as int),
+{
+    hide(entry);
+    hide(body);
+    let mut r: Vec<u8> = Vec::with_capacity(PAGE);
+    r.push(if leaf { 1u8 } else { 2u8 });
+    r.push(0u8);
+    put_le(&mut r, n as u64, 2);
+    assert(r@ =~= head(leaf, n as nat));
+    add_slice(&mut r, b, 4, at - 4);
+    push_entry(&mut r, key, val);
+    add_slice(&mut r, b, at2, end - at2);
+    r
 }
 
 impl Node {
@@ -284,6 +413,102 @@ impl Node {
             }
         }
         None
+    }
+
+    /// `update::locate` on the bytes: the key's place, whether its entry is there, where that place is, and where the next cell lies.
+    pub fn place(&self, key: &[u8]) -> (r: (usize, bool, usize, usize))
+        requires
+            self.ok(),
+            sorted(self.c@),
+        ensures
+            place(self.c@, r.0 as int, r.0 + (if r.1 { 1int } else { 0 }), key@),
+            lies(self.c@, r.0 as int, r.2 as int),
+            lies(self.c@, r.0 + (if r.1 { 1int } else { 0 }), r.3 as int),
+    {
+        broadcast use order;
+
+        assert(self.c@.take(0) =~= Seq::empty());
+        let (i, at) = self.low(key, 0, 4);
+        if i < self.n {
+            let (k, v) = self.lens(at, Ghost(i as int));
+            if !less(key, self.key(at, k, Ghost(i as int))) {
+                proof {
+                    lemma_lex_total(key@, self.c@[i as int].k);
+                }
+                return (i, true, at, at + 4 + k + v);
+            }
+            proof {
+                lemma_after(self.c@, i as int, key@);
+            }
+        }
+        (i, false, at, at)
+    }
+
+    /// Where the cells end, when cell `i0` lies at `at0`.
+    pub fn end(&self, i0: usize, at0: usize) -> (r: usize)
+        requires
+            self.ok(),
+            lies(self.c@, i0 as int, at0 as int),
+        ensures
+            r == 4 + size(self.c@),
+            at0 <= r,
+    {
+        let mut i = i0;
+        let mut at = at0;
+        while i < self.n
+            invariant
+                self.ok(),
+                lies(self.c@, i as int, at as int),
+                at0 <= at,
+            decreases self.n - i,
+        {
+            let (k, v) = self.lens(at, Ghost(i as int));
+            at = at + 4 + k + v;
+            i += 1;
+        }
+        assert(self.c@.take(i as int) =~= self.c@);
+        at
+    }
+
+    /// The page in which cells `i` to `j`, which lie from `at` to `at2`, have made way for the entry of `key`. `end`: where the cells end.
+    pub fn spliced(&self, key: &[u8], val: &Option<Vec<u8>>, hit: bool, at: usize, at2: usize, end: usize, Ghost(i): Ghost<int>, Ghost(j): Ghost<int>) -> (r:
+        Vec<u8>)
+        requires
+            self.ok(),
+            0 <= i <= j,
+            j == i + (if hit { 1int } else { 0 }),
+            lies(self.c@, i, at as int),
+            lies(self.c@, j, at2 as int),
+            end == 4 + size(self.c@),
+            size(splice(self.c@, i, j, entry(key@, opt(*val)))) <= CAP,
+            key@.len() < 65536,
+            val matches Some(v) ==> v@.len() < 65536,
+        ensures
+            r@ == enc(self.leaf, splice(self.c@, i, j, entry(key@, opt(*val)))),
+            r@.len() == PAGE,
+    {
+        hide(enc);
+        hide(entry);
+        hide(body);
+        hide(size);
+        hide(head);
+        hide(splice);
+        let ghost g = entry(key@, opt(*val));
+        let ghost s = splice(self.c@, i, j, g);
+        proof {
+            lemma_spliced(self.leaf, self.c@, i, j, g);
+            lemma_entry_len(key@, opt(*val));
+            lemma_size_len(self.c@);
+            lemma_size_len(s);
+        }
+        let n = if hit { self.n - 1 } else { self.n };
+        let n = if val.is_some() { n + 1 } else { n };
+        let mut r = joined(&self.b, self.leaf, n, at, at2, end, key, val);
+        proof {
+            lemma_assoc(head(self.leaf, s.len()), body(self.c@.take(i)), body(g), body(self.c@.skip(j)));
+        }
+        fill(&mut r, Ghost(self.leaf), Ghost(s));
+        r
     }
 }
 

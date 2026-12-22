@@ -226,6 +226,51 @@ proof fn lemma_ran_commit<D: Disk>(a: Db<D>, b: Db<D>, t: nat, es: Seq<Event>)
     }
 }
 
+/// What `commit(t)` adds to the history when it returns `r`.
+spec fn ending<D: Disk>(a: Db<D>, b: Db<D>, t: nat, r: Result<(), Error>) -> Seq<Event> {
+    match r {
+        Ok(_) => seq![Event::Commit { t }, Event::Sync],
+        Err(Error::Io) => if b.history() == a.history().push(Event::InDoubt { t }) {
+            seq![Event::InDoubt { t }]
+        } else {
+            seq![Event::Commit { t }]
+        },
+        Err(_) => seq![Event::Abort { t }],
+    }
+}
+
+/// So one call ran, and it says why if it refused; `l` is what the handle knows of `t`.
+proof fn lemma_said<D: Disk>(a: Db<D>, b: Db<D>, t: nat, r: Result<(), Error>, l: Local)
+    requires
+        a.inv(),
+        owned(a, t, l),
+        committed_now(&a, &b, t, r),
+        strictly_serializable(a.history(), a.init(), a.state()),
+    ensures
+        ran(a, b, ending(a, b, t, r)),
+        r is Ok ==> {
+            let h = a.history().push(Event::Commit { t });
+            b.history() == h.push(Event::Sync) && synced(b.history(), t)
+        },
+        r matches Err(e) ==> !(e is Io) ==> short(e, l.snap, l.calls, now_of(b)),
+{
+    let es = ending(a, b, t, r);
+    assert(a.history() + es =~= b.history());
+    let (d, c) = (Event::InDoubt { t }, Event::Commit { t });
+    assert(a.history().push(d).last() == d && a.history().push(c).last() == c);
+    assert(leads(a.history(), es, a.state(), b.state()));
+    assert(in_flight(es));
+    lemma_ran_commit(a, b, t, es);
+    if r is Ok {
+        let h = a.history();
+        lemma_push(h, Event::Commit { t }, t);
+        lemma_push(h.push(Event::Commit { t }), Event::Sync, t);
+    }
+    if r is Err && !(r->Err_0 is Io) {
+        lemma_short(a, b, t, l, r->Err_0);
+    }
+}
+
 /// The evidence of all that happened to `d`.
 proof fn witness<D: Disk>(tracked bk: &Books, n: Names, d: Db<D>) -> (tracked r: Past)
     requires
@@ -1713,28 +1758,8 @@ impl<D: Disk> Txn<D> {
         proof {
             c.db.theorem();
             let b = c.db.db();
-            let t = t as nat;
-            let es = if r is Ok {
-                seq![Event::Commit { t }, Event::Sync]
-            } else if r->Err_0 is Io {
-                if b.history() == a.history().push(Event::InDoubt { t }) {
-                    seq![Event::InDoubt { t }]
-                } else {
-                    seq![Event::Commit { t }]
-                }
-            } else {
-                seq![Event::Abort { t }]
-            };
-            assert(a.history() + es =~= b.history());
-            lemma_ran_commit(a, b, t, es);
-            if r is Ok {
-                let h = a.history();
-                lemma_push(h, Event::Commit { t }, t);
-                lemma_push(h.push(Event::Commit { t }), Event::Sync, t);
-            }
-            if r is Err && !(r->Err_0 is Io) {
-                lemma_short(a, b, t, tok@.value(), r->Err_0);
-            }
+            let es = ending(a, b, t as nat, r);
+            lemma_said(a, b, t as nat, r, tok@.value());
             w = booked_end(c.books.borrow_mut(), tok.get(), n, a, b, es);
             assert(w.history().drop_last() =~= a.history() || r is Ok);
         }
