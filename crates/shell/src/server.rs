@@ -14,7 +14,8 @@ use crate::compose::*;
 use crate::io::rand_of;
 use crate::io::{Io, RAND_POOL};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use loader::load::config_of;
+use loader::load::{addr::unspecified, args::spec_args, config_of, spec_listen};
+use loader::load::{addr::is_unspecified, listen};
 #[allow(unused_imports)]
 use crate::theorem::*;
 use crate::units::*;
@@ -27,6 +28,11 @@ use quic::route::ConnId;
 pub use tls::config::ServerConfig;
 
 verus! {
+
+/// The operator's arguments name one local address to listen on, not the wildcard.
+pub open spec fn one_local_addr(args: Seq<Seq<u8>>) -> bool {
+    spec_args(args) matches Some(a) && spec_listen(args, a) matches Some(x) && !unspecified(x)
+}
 
 pub struct Server<'a, U: Units<'a>> {
     u: U,
@@ -100,6 +106,16 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     //= https://www.rfc-editor.org/rfc/rfc9000#section-14
     //# In IPv4 [IPv4], the Don't Fragment (DF) bit MUST be set if possible, to
     //# prevent fragmentation on the path.
+    ///
+    /// Nor is there a server on the wildcard address (`one_local_addr`): a socket bound to one address sends every
+    /// datagram from it, where on a wildcard socket the kernel picks the source by route, so a reply could leave from
+    /// another address than the client's packets reached. The adapter binds what `loader::load::listen` returns.
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-9
+    //# If the peer sent the disable_active_migration transport parameter, an
+    //# endpoint also MUST NOT send packets (including probing packets; see
+    //# Section 9.1) from a different local address to the address the peer
+    //# used during the handshake, unless the endpoint has acted on a
+    //# preferred_address transport parameter from the peer.
     pub fn boot<I: Io>(
         args: &[Vec<u8>],
         files: &[Vec<u8>],
@@ -122,9 +138,16 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             },
             config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is None ==> r is None,
             !df ==> r is None,
+            !one_local_addr(args@.map_values(|v: Vec<u8>| v@)) ==> r is None,
     {
         if !df {
             return None;
+        }
+        match listen(args).0 {
+            Some(x) => if is_unspecified(&x) {
+                return None;
+            },
+            None => return None,
         }
         let mut pool = [0u8; RAND_POOL];
         io.random(&mut pool);

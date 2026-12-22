@@ -587,7 +587,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
 //# otherwise it MUST send an Initial packet in a UDP datagram with a payload of at least 1200 bytes.
 //= https://www.rfc-editor.org/rfc/rfc9000#section-18.2
 //= type=exception
-//= reason=This server never initiates migration and never sends from another local address.
+//= reason=Addressed to the receiver of the parameter, here the client's; this server binds one local address, never the wildcard (`Server::boot`), and sends from that socket only.
 //# An endpoint that receives this transport parameter MUST NOT use a new local address when sending to the address
 //# that the peer used during the handshake.
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.6.2

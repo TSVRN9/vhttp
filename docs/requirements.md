@@ -247,7 +247,7 @@ Total keyword count: 44 across 22 sections.
 | 8.2.3 | Successful path validation | 1 | yes | 3 | Re-validate with expanded datagram if MTU not yet confirmed. 3d: crates/quic/src/conn/mod.rs + path.rs | proved:Paths::needs_mtu_probe; open:11 |
 | 9 | Connection migration | 5 | partial | 3 | Rows below. 3d: crates/quic/src/conn/mod.rs Open: dq-migrate-zero-cid. | proved:Connection::migrate; open:11 |
 | 9 (req) | MUST NOT initiate migration before handshake confirmed | 1 | no | Declined (optional: connection migration) | We never initiate migration. | declined |
-| 9 (req) | disable_active_migration: no sends from different local address | 1 | no | Declined (optional: connection migration) | Parameter is server-sent; we never change local address. | declined |
+| 9 (req) | disable_active_migration: no sends from different local address | 1 | no | Declined (optional: connection migration) | Parameter is sent by the peer. We never initiate migration, and the server does not boot on a wildcard address (`one_local_addr`), where the kernel would pick the source by route. | declined |
 | 9 (req) | Peer violating disable_active_migration: drop without Stateless Reset or validate path | 1 | yes | 3 | We advertise disable_active_migration; choose drop or validate. 3d: crates/quic/src/conn/mod.rs | proved:Connection::migrate; open:11 |
 | 9 (req) | Path validation on any peer address change unless previously validated | 1 | yes | 3 | Includes NAT rebinding. 3d: crates/quic/src/conn/mod.rs | proved:Connection::migrate; open:11 |
 | 9 (req) | Client discards packets from unknown server address | 1 | no | N/A (client-only) |  | n/a |

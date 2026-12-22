@@ -801,6 +801,31 @@ fn addr4(s: &[u8]) -> (r: (Option<Addr>, Ghost<nat>))
     }
 }
 
+/// `a` names every local address, not one (`0.0.0.0`, `::`, or the v4-mapped `::ffff:0.0.0.0`, which a dual-stack
+/// socket takes for the first).
+pub open spec fn unspecified(a: Addr) -> bool {
+    &&& forall|k: int| 1 <= k < 11 ==> #[trigger] a.b@[k] == 0
+    &&& a.b@[11] == a.b@[12] && (a.b@[11] == 0 || a.b@[11] == 255)
+    &&& a.b@[13] == 0 && a.b@[14] == 0 && a.b@[15] == 0 && a.b@[16] == 0
+}
+
+/// `unspecified`, a bounded number of comparisons.
+pub fn is_unspecified(a: &Addr) -> (r: bool)
+    ensures
+        r == unspecified(*a),
+{
+    let b = &a.b;
+    let zeros = b[1] == 0 && b[2] == 0 && b[3] == 0 && b[4] == 0 && b[5] == 0 && b[6] == 0 && b[7] == 0 && b[8] == 0
+        && b[9] == 0 && b[10] == 0;
+    proof {
+        if !zeros && unspecified(*a) {
+            assert(a.b@[1] == 0 && a.b@[2] == 0 && a.b@[3] == 0 && a.b@[4] == 0 && a.b@[5] == 0 && a.b@[6] == 0
+                && a.b@[7] == 0 && a.b@[8] == 0 && a.b@[9] == 0 && a.b@[10] == 0);
+        }
+    }
+    zeros && b[11] == b[12] && (b[11] == 0 || b[11] == 255) && b[13] == 0 && b[14] == 0 && b[15] == 0 && b[16] == 0
+}
+
 /// 127.0.0.1:4433 (`crates/server`'s default).
 pub open spec fn default_addr() -> Addr {
     addr_with(seq![4u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 127, 0, 0, 1, 17, 81])
@@ -810,12 +835,14 @@ pub open spec fn default_addr() -> Addr {
 pub fn default_listen() -> (r: Addr)
     ensures
         r == default_addr(),
+        !unspecified(r),
 {
     let b: [u8; 19] = [4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 127, 0, 0, 1, 17, 81];
     proof {
         let q = seq![4u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 127, 0, 0, 1, 17, 81];
         assert(b@ =~= q);
         lemma_addr_with(b, q);
+        assert(b@[13] == 127);
     }
     Addr { b }
 }

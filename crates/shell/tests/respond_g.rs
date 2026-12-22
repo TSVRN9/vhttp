@@ -520,6 +520,19 @@ impl Io for MockIo {
     fn log(&mut self, _line: &[u8]) {}
 }
 
+/// The server refuses to listen on every local address at once: its replies could then leave from another address than
+/// the client's packets reached (RFC 9000 §9).
+#[test]
+fn boot_refuses_the_wildcard_address() {
+    let (c, k) = (std::fs::read(format!("{DATA}cert.pem")).unwrap(), std::fs::read(format!("{DATA}key.pem")).unwrap());
+    for a in ["0.0.0.0:443", "[::]:443", "[::ffff:0:0]:443", "[0:0:0:0:0:0:0:0]:1"] {
+        assert!(Rig::on(&c, &k, a).is_none(), "{a}");
+    }
+    for a in ["0.0.0.1:443", "[::1]:443", "[::ffff:0:1]:443"] {
+        assert!(Rig::on(&c, &k, a).is_some(), "{a}");
+    }
+}
+
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../os/tests/data/");
 
 struct Rig {
@@ -535,7 +548,12 @@ impl Rig {
 
     /// The server booted on these PEM bytes; `None` when the verified loader refuses them.
     fn with(cert: &[u8], key: &[u8]) -> Option<Rig> {
-        let args = vec![b"--cert".to_vec(), b"cert.pem".to_vec(), b"--key".to_vec(), b"key.pem".to_vec(), b"127.0.0.1:4433".to_vec()];
+        Rig::on(cert, key, "127.0.0.1:4433")
+    }
+
+    /// `with`, listening on `addr`.
+    fn on(cert: &[u8], key: &[u8], addr: &str) -> Option<Rig> {
+        let args = vec![b"--cert".to_vec(), b"cert.pem".to_vec(), b"--key".to_vec(), b"key.pem".to_vec(), addr.as_bytes().to_vec()];
         let files = vec![vec![], cert.to_vec(), vec![], key.to_vec(), vec![]];
         let cfg: &'static mut Option<shell::server::ServerConfig> = Box::leak(Box::new(None));
         let mut io = MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, idle: 0, down: false, waits: Vec::new() };

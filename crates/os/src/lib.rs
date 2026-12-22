@@ -132,7 +132,12 @@ pub fn start<'a, U: Units<'a>>(cfg: &'a mut Option<shell::server::ServerConfig>)
     let addr = socket_of(&loader::load::listen(&args).0.ok_or("usage: --cert FILE --key FILE [ADDRESS]")?);
     let (mut io, df) = OsIo::bind(addr).map_err(|e| format!("bind {addr}: {e}"))?;
     let s = Server::<U>::boot(&args, &files, df, &mut io, cfg).ok_or_else(|| {
-        if df { "configuration refused" } else { "the kernel refused the DF bit (RFC 9000 section 14)" }.to_string()
+        if df {
+            "configuration refused (ADDRESS must be one local address, not 0.0.0.0 or [::])"
+        } else {
+            "the kernel refused the DF bit (RFC 9000 section 14)"
+        }
+        .to_string()
     })?;
     Ok((s, io))
 }
