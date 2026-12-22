@@ -1408,6 +1408,41 @@ pub proof fn lemma_paid(w: nat, t: nat, ret: nat)
 {
 }
 
+/// `parse_settings`' step on the views: the pair `(id, v)` read at `off` joins the `np` pairs before it.
+#[verifier::spinoff_prover]
+proof fn lemma_pset_step(payload: Seq<u8>, off: int, n1: int, n2: int, id: u64, v: u64, pre: Seq<(u64, u64)>)
+    requires
+        0 <= off < payload.len(),
+        0 <= n1,
+        0 <= n2,
+        rfc_varint_decode(payload.skip(off)) == Some((n1 as nat, id)),
+        rfc_varint_decode(payload.skip(off).skip(n1)) == Some((n2 as nat, v)),
+        rfc_settings_pairs(payload) == (match rfc_settings_pairs(payload.skip(off)) {
+            Some(rest) => Some(pre.add(rest)),
+            None => None,
+        }),
+    ensures
+        n1 >= 1,
+        n2 >= 1,
+        off + n1 + n2 <= payload.len(),
+        rfc_settings_pairs(payload) == (match rfc_settings_pairs(payload.skip(off + n1 + n2)) {
+            Some(rest) => Some(pre.push((id, v)).add(rest)),
+            None => None,
+        }),
+{
+    let t = payload.skip(off);
+    lemma_decode_len_bounds(t);
+    lemma_decode_len_bounds(t.skip(n1));
+    assert(t.skip(n1 + n2) =~= payload.skip(off + n1 + n2));
+    assert(t.skip(n1).skip(n2) =~= payload.skip(off + n1 + n2));
+    match rfc_settings_pairs(payload.skip(off + n1 + n2)) {
+        Some(rest) => {
+            assert(pre.add(seq![(id, v)].add(rest)) =~= pre.push((id, v)).add(rest));
+        },
+        None => {},
+    }
+}
+
 fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
     ensures
         match r.0 {
@@ -1507,12 +1542,8 @@ fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
             },
         };
         proof {
-            let t = payload@.skip(off as int);
-            assert(tail2@ =~= t.skip(n1 as int));
-            assert(t.skip((n1 + n2) as int) =~= payload@.skip((off + n1 + n2) as int));
-            lemma_decode_len_bounds(t);
-            lemma_decode_len_bounds(t.skip(n1 as int));
-            assert(pairs@.take(np as int).push((id, v)).add(Seq::empty()) =~= pairs@.take(np as int).add(seq![(id, v)]));
+            assert(tail2@ =~= payload@.skip(off as int).skip(n1 as int));
+            lemma_pset_step(payload@, off as int, n1 as int, n2 as int, id, v, pairs@.take(np as int));
         }
         let ghost old_pairs = pairs@.take(np as int);
         pairs.set(np, (id, v));
@@ -1521,13 +1552,6 @@ fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
         off = off + n1 + n2;
         proof {
             work = work + 1;
-            // unfold one step: rest(t_old) = [(id,v)] + rest(skip)
-            match rfc_settings_pairs(payload@.skip(off as int)) {
-                Some(rest) => {
-                    assert(old_pairs.add(seq![(id, v)].add(rest)) =~= pairs@.take(np as int).add(rest));
-                },
-                None => {},
-            }
         }
     }
     proof {

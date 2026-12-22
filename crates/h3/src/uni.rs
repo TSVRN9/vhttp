@@ -2894,6 +2894,65 @@ fn control_frames_b(buf: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent
 
 
 impl UniStream {
+    /// `on_data_b` once the stream's kind is known (split for the rlimit): the bytes `data[i..]` past it, consumed. `s0`,
+    /// `seen0` and `seen1` are the stream and the set before the call and the set now, `wd` what finding the kind cost.
+    #[verifier::spinoff_prover]
+    fn feed_rest_b(
+        &mut self,
+        data: &[u8],
+        i: usize,
+        fin: bool,
+        events: &mut CapVec<UniEvent>,
+        Ghost(s0): Ghost<UniStream>,
+        Ghost(seen0): Ghost<SeenUni>,
+        Ghost(seen1): Ghost<SeenUni>,
+        Ghost(wd): Ghost<int>,
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (r: Result<(), u64>)
+        requires
+            s0.wf(),
+            !s0.done,
+            !(s0.kind is Ignored),
+            i <= data@.len(),
+            old(self).all@ == s0.all@ + data@.take(i as int),
+            s0.kind is Undetermined ==> {
+                &&& old(self).seen0@ == seen0
+                &&& seen1 == seen_after(seen0, s0.all@ + data@)
+                &&& old(self).emitted@ == s0.emitted@
+                &&& old(self).kind == kind_of_bytes(s0.all@ + data@)
+                &&& old(self).buf@.len() == 0
+                &&& wd <= c_det()
+            },
+            !(s0.kind is Undetermined) ==> *old(self) == (UniStream { done: true, ..s0 }) && i == 0 && seen1 == seen0 && wd == 0,
+            old(self).done,
+            wf_live(*old(self)),
+            old(self).kind is Control || old(self).kind is QpackEncoder || old(self).kind is QpackDecoder,
+            old(events).wf(),
+            old(events)@.len() + data@.len() / 3 + 1 <= old(events).cap(),
+            old(bud).n() >= c_uni_frame() * old(self).buf@.len() + c_csm() * (data@.len() - i + 1) + 1,
+        ensures
+            fed(s0, *final(self), data@, fin, seen0, seen1, *old(events), *final(events), r, 0),
+            r matches Err(e) ==> allowed_uni_err(final(self).all(), fin, final(self).seen_before(), e),
+            old(bud).n() - final(bud).n() <= c_uni_frame() * old(self).buf@.len() + c_csm() * (data@.len() - i + 1) + 1,
+    {
+        let ghost e0 = *events;
+        let ghost sm = *self;
+        let rest = slice_subrange(data, i, data.len());
+        let ghost bc0 = bud.n();
+        let r = self.consume_b(rest, fin, events, Tracked(bud));
+        let ghost wc: int = bc0 - bud.n();
+        let ghost sc = *self;
+        if r.is_ok() {
+            self.done = false;
+        }
+        proof {
+            lemma_fed_consume_free(s0, sm, sc, *self, data@, i as nat, rest@, fin, seen0, seen1, e0, *events, r, clamp(wd), clamp(wc));
+            lemma_fed_allowed(s0, *self, data@, fin, seen0, seen1, e0, *events, r);
+        }
+        tick(Tracked(bud), 1);
+        r
+    }
+
     /// `on_data` on the Budget API: feeds the next `data` (`fin`: the stream ends after it). `Err(code)` is a connection
     /// error. Afterwards the cumulative events and error are exactly `rfc_uni_stream` of every
     /// byte received, so they don't depend on how the bytes were chunked. A call returns at most `data.len() / 3 + 1`
@@ -2975,22 +3034,7 @@ impl UniStream {
                 lemma_set_done(s0, true);
             }
         }
-        let ghost sm = *self;
-        let ghost seen1 = *seen;
-        let rest = slice_subrange(data, i, data.len());
-        let ghost bc0 = bud.n();
-        let r = self.consume_b(rest, fin, events, Tracked(bud));
-        let ghost wc: int = bc0 - bud.n();
-        let ghost sc = *self;
-        if r.is_ok() {
-            self.done = false;
-        }
-        proof {
-            lemma_fed_consume_free(s0, sm, sc, *self, data@, i as nat, rest@, fin, seen0, seen1, e0, *events, r, clamp(wd), clamp(wc));
-            lemma_fed_allowed(s0, *self, data@, fin, seen0, seen1, e0, *events, r);
-        }
-        tick(Tracked(bud), 1);
-        r
+        self.feed_rest_b(data, i, fin, events, Ghost(s0), Ghost(seen0), Ghost(*seen), Ghost(wd), Tracked(bud))
     }
 
     /// `determine` on the Budget API: reads the stream type from at most the 8 bytes a varint can take. `Ok(Some(i))`: a
