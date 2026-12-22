@@ -65,7 +65,7 @@ bind-chain-schemes	12	closed	fn:chain_x	docs/superpowers/plans/2026-11-05-phase-
 aud-prod	12	open	-	docs/audit-2026-11-09.md:186-188; docs/superpowers/specs/2026-10-27-verified-http3-design.md:32	Logging and metrics, CI, a handler API beyond the one static body (crates/server/src/lib.rs:114), an async shell; the "production readiness" document the design points to does not exist.
 aud-s1	12	open	-	docs/audit-2026-11-09.md:251-252	The quote gate accepts any substring of the section (`//# MUST`, tools/check_quotes.py:76); citations.py cited() needs only some //= and //# pair above the fn. Not abused today.
 aud-s2	12	open	-	docs/audit-2026-11-09.md:253-254	No gate pins the module set or forbids a non-test #[cfg]: removing a pub mod holding only lemmas stays green.
-aud-s3	12	open	-	docs/audit-2026-11-09.md:255	send_to errors are ignored on the blocking socket (crates/server/src/lib.rs:338).
+aud-s3	12	closed	test:failed_sends_are_retransmitted	docs/audit-2026-11-09.md:255	send_to errors are ignored on the blocking socket (crates/server/src/lib.rs:338).
 aud-s5	12	open	-	docs/audit-2026-11-09.md:258	table.apply's false is ignored (crates/server/src/lib.rs:307); no reachable case found.
 cat-C1	12	open	-	docs/rca/catalog.md:160-163	C1 prose claims: generated-claim markers for hand-typed counts in TRUSTED.md and specs, evidence tags on TRUSTED rows that say proved/verified/native, a provenance column for selftest vectors, //= exception to TRUSTED-row pairing (requirements rows are aud-F9).
 cat-C2	12	open	-	docs/rca/catalog.md:166-169	C2 stale text: a doclint gate (backticked identifiers and path:line in TRUSTED.md, requirements.md and audit docs resolve). TRUSTED's removal cell is checked now (scripts/carryovers.sh).
