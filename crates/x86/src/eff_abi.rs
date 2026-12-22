@@ -56,8 +56,8 @@ use vstd::prelude::*;
 
 verus! {
 
-/// `insts[inst]`'s code is at symbol value `sym`. It uses at most `stk` stack bytes below its return address, and `hid` of MIR's address space for locals at
-/// any one time (`tally`), its callees' included.
+/// `insts[inst]`'s code is at symbol value `sym`. It uses at most `stk` stack bytes below its return address, and `hid` bytes of MIR's address space for its
+/// locals (`low`), its callees' included.
 #[derive(Clone, Copy)]
 pub struct EffRow { pub inst: usize, pub sym: u64, pub stk: u64, pub hid: u64 }
 
@@ -146,29 +146,31 @@ pub open spec fn in_block(h: HeapV, b: int, x: int) -> bool { exists|a: u64| #[t
 
 pub open spec fn tight(s: MState, l: Lie, hp: u64, r: (int, int)) -> bool { l.heap ==> forall|x: int| #[trigger] within(r, x) ==> !loose(s, hp, x) }
 
-/// Every heap block that has one is a live block of the allocator, no two the same. The areas are not large, so MIR's address space does not fill (`rt::alloc::init`
-/// asks for `2^36` bytes a class).
+/// MIR's address space: heap blocks from here up, `2^41` bytes for each class; everything else below.
+pub open spec fn heap_base() -> int { 0x4000_0000_0000_0000 }
+
+/// The MIR address of block `a` of class `b`: its place in the area, so blocks lie apart as they do in the machine, and no order of requests leaves a new one
+/// without an address. It is `a` modulo `2^40`, so aligned as `a` is.
+pub open spec fn mir_at(h: HeapV, b: int, a: u64) -> int { heap_base() + b * 0x200_0000_0000 + h[b].lo as int % 0x100_0000_0000 + (a - h[b].lo) }
+
+/// Object `k` is a live heap block that the allocator has too.
+pub open spec fn is_block(mem: Mem, l: Lie, k: nat) -> bool { k < mem.objs.len() && mem.objs[k as int].live && mem.objs[k as int].kind is Heap && (l.block)(k) is Some }
+
+/// Such an object is a live block of the allocator, no two the same. An area has at most `2^40` bytes (`rt::alloc::init` asks for `2^36`).
 pub open spec fn housed(mem: Mem, l: Lie, s: MState, hp: u64) -> bool {
     let h = view(s, hp);
-    let is = |k: nat| k < mem.objs.len() && mem.objs[k as int].live && mem.objs[k as int].kind is Heap && (l.block)(k) is Some;
     &&& heap_ok(s, hp)
     &&& forall|b: int| 0 <= b < 64 ==> (#[trigger] h[b]).end - h[b].lo <= 0x100_0000_0000
-    &&& forall|k: nat| #[trigger] is(k) ==> {
-        let o = mem.objs[k as int];
-        1 <= o.size <= u64::MAX && 1 <= o.align <= u64::MAX && live(h, cls(o), (l.block)(k)->Some_0)
+    &&& forall|k: nat| #[trigger] is_block(mem, l, k) ==> {
+        let (o, a) = (mem.objs[k as int], (l.block)(k)->Some_0);
+        1 <= o.size <= u64::MAX && 1 <= o.align <= u64::MAX && live(h, cls(o), a) && o.addr == mir_at(h, cls(o), a)
     }
-    &&& forall|j: nat, k: nat| #[trigger] is(j) && #[trigger] is(k) && j != k ==> (l.block)(j) != (l.block)(k)
+    &&& forall|j: nat, k: nat| #[trigger] is_block(mem, l, j) && #[trigger] is_block(mem, l, k) && j != k ==> (l.block)(j) != (l.block)(k)
 }
 
-/// What the live objects take of MIR's address space, a page of slack on either side of each. Heap blocks with a block of the allocator are not counted: `housed` bounds
-/// them.
-pub open spec fn tally(mem: Mem, l: Lie, n: nat) -> nat
-    decreases n,
-{
-    if n == 0 || n > mem.objs.len() { 0 } else {
-        let o = mem.objs[n - 1];
-        tally(mem, l, (n - 1) as nat) + if o.live && !(o.kind is Heap && (l.block)((n - 1) as nat) is Some) { o.size + 8192 } else { 0 }
-    }
+/// Every other live object ends at `top` or below: from there on MIR's address space is free for the locals of a call.
+pub open spec fn low(mem: Mem, l: Lie, top: int) -> bool {
+    forall|k: nat| k < mem.objs.len() && (#[trigger] mem.objs[k as int]).live && !is_block(mem, l, k) ==> mem.objs[k as int].addr + mem.objs[k as int].size <= top
 }
 
 // ---- memory ----
@@ -254,7 +256,7 @@ pub open spec fn lent(m: MirCrate, b: Body, k: int, s: MState) -> Option<(int, i
 // ---- entry ----
 
 /// A call: the machine's side, and MIR's with where its objects are.
-pub struct ECall { pub e: Env, pub lay: Layout, pub s: MState, pub mem: Mem, pub io: ctmir::sem_eff::Io, pub vs: Seq<EV>, pub l: Lie, pub pl: Places }
+pub struct ECall { pub e: Env, pub lay: Layout, pub s: MState, pub mem: Mem, pub io: ctmir::sem_eff::Io, pub vs: Seq<EV>, pub l: Lie, pub pl: Places, pub top: nat }
 
 /// The stack the callee may use, the return address, and its arguments on the stack.
 pub open spec fn frame(m: MirCrate, b: Body, x: ECall) -> (int, int) { (x.lay.rsp - x.lay.stk, (x.lay.stk + 8 + ecur(m, b, b.arg_count as nat).1) as int) }
@@ -295,7 +297,7 @@ pub open spec fn eff_in(w: World, kn: Known, r: EffRow, x: ECall) -> bool {
         // MIR's memory, and the two together
         &&& env_good(env_of(|_h, _c| arbitrary(), x.pl)) && mem_good(w.m, env_of(|_h, _c| arbitrary(), x.pl), x.mem)
         &&& mem_rep(kn, x.mem, x.l, s)
-        &&& tally(x.mem, x.l, x.mem.objs.len()) + r.hid <= 0x2000_0000_0000_0000
+        &&& low(x.mem, x.l, x.top as int) && x.top + r.hid <= heap_base()
         &&& forall|k: nat| #[trigger] seen(x.mem, x.l, k) ==> off(extent(x.mem, x.l, k), frame(w.m, b, x))
         // what is passed
         &&& forall|j: nat| j < b.arg_count ==> #[trigger] arg_in(w, kn, b, x, j)
