@@ -105,9 +105,10 @@ pub open spec fn get(m: MirCrate, e: EEnv, mem: Mem, pl: Pl) -> Result<EV, Er> {
     }
 }
 
+/// A store of a sized value; a place with metadata is unsized.
 pub open spec fn set(m: MirCrate, e: EEnv, mem: Mem, pl: Pl, bs: Seq<AB>) -> Result<Mem, Er> {
     match szal(m, pl.ty) {
-        Some((n, al)) => if bs.len() != n { Err(Er::Unsup) } else if e.strict && !gd_ok(m, mem, pl.p) { Err(Er::Ub(Uk::Inactive)) } else {
+        Some((n, al)) => if bs.len() != n || pl.meta is Some { Err(Er::Unsup) } else if e.strict && !gd_ok(m, mem, pl.p) { Err(Er::Ub(Uk::Inactive)) } else {
             match store(e.strict, mem, pl.p, bs, al) {
                 Ok(m1) => if e.strict && !gd_ok(m, m1, pl.p) { Err(Er::Ub(Uk::Inactive)) } else { Ok(m1) },
                 Err(r) => Err(r),
