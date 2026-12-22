@@ -13,6 +13,9 @@ of `x86::eff`. `sem` and its theorems are unchanged.
 | `sem_eff_run.rs` | statements, calls, the step relation, `eff_run`, `prog_run` | yes |
 | `sem_eff_val.rs` | the same at `sem`'s values, for `x86::eff` | yes |
 | `sem_eff_agree*.rs` | the relation to `sem`, the statement of agreement and its proof | the statement |
+| `sem_eff_ok.rs` | the subset: which bodies have a meaning for every construct (`fn_ok`, `closed`) | no |
+| `sem_eff_okp.rs`, `sem_eff_okr.rs`, `sem_eff_oks.rs` | proof that no run of a closed set ends in `Unsup` (`thm_prog_ok`) | no |
+| `sem_eff_okx.rs` | the checker of the subset, with reasons, verified against `sem_eff_ok` | no |
 
 ## 1. Choices
 
@@ -84,3 +87,39 @@ address or an `Unsup` construct. It is not a panic and not a run without end.
 - **`Frame` and `Val` cannot carry a `Box`, a `Vec` or a raw pointer**, so `eff_run` is `Unsup` for a function that takes or returns one. `main`
   takes and returns nothing. For other rows, state entry and exit on `sem_eff::Mem` and `EV`, and use `sem_eff_run::eff_run`.
 - `sys::io_got` gives the delivered prefix only. Code that reads a buffer past it has no MIR meaning.
+
+## 7. The subset, and what is outside it
+
+`sem_eff_ok::closed(m, w)` is a static predicate on the dump. The witness `w` lists functions, their reachable blocks, the globals and the
+functions that pointers may name, and the types whose values can be read. Each construct of these must have a meaning, and each
+function called, dropped or pointed to must be in the list.
+
+- `thm_prog_ok`: a run from a function of a closed set does not end in `Unsup`, for any environment and any number of steps, `strict` or
+  not. `thm_eff_run_ok` says it for arguments and memory that name only what the witness lists.
+- A call through a fn pointer or a vtable can reach any function that a pointer may name, so all of these are in the set.
+- It does not exclude `Ub`, `Panic` or `Env`.
+- `sem_eff_okx` decides it for each function and gives every reason, not only the first. `Ok` of the checker implies the predicate.
+
+`scripts/x86-mir.sh` dumps the server and runs `tools/mir-subset`. It walks from `os::main` and leaves out the calls of `panics` that do not
+return. The list for each function is in `target/x86-mir/subset.txt`. It is a measurement and not a gate.
+
+16306 functions are reached; pointers name 4325 of them. 607 globals are named. 16257 functions are in the subset and 49 are not. A function
+is counted once for each reason it has.
+
+| Reason | Functions | What it needs |
+|---|---|---|
+| a foreign function, by the C ABI | 37 | one wrapper of SYSCALL in place of libc |
+| a thread-local static | 7 | its value when `main` starts |
+| a constant that points to a `TypeId` or a foreign static | 3 | a value of a `TypeId`; the foreign symbol's memory |
+| an intrinsic: `catch_unwind`, `compare_bytes` | 2 | a leaf that calls a function; a choice of the result's size |
+| an unsizing from trait object to trait object | 1 | the target's vtable, from the source's |
+
+- **The set of all 16306 functions is not closed**, so `thm_prog_ok` does not apply to `os::main` yet. It will once the 49 are gone.
+- libc's functions get no meaning here. The number is that of functions that call one.
+- `os::main` is called by std's runtime, which writes statics and thread-locals first (the current thread, the signal stack). `prog_run` starts
+  from the initial values. For a plain static this is an assumption of `prog_run`; for a thread-local there is no meaning.
+- The documentation of `compare_bytes` fixes only the sign of the result, so a number would be made up.
+- A global whose memory points to a `TypeId` or a foreign static is a dead object. A read of it is `Ub(Pointer)`, though the program's is
+  defined. The subset leaves such a global out.
+- A type that is called and also made a fn pointer keeps the instance of its call. They differ for `#[track_caller]` functions and virtual
+  methods, where the pointer's is a shim.
