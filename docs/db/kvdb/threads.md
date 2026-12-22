@@ -64,6 +64,11 @@ Commits wait while the device is out, and so do reads of pages that are not in m
 the transaction wrote nothing. Who reads and then drops or aborts the transaction, or acts on what it
 read before `commit` returned, may have seen a commit that a crash then takes back.
 
+**The log is emptied there too.** When less than a quarter of the log is free, the device leaves with the log's pages (`Vol::lend`; the pages are shared, not copied), and after the flush it writes them where
+they belong. Reads of what is in memory go on; the database still answers from its own table of the log's pages, which `land` empties. A commit finds the log full, and empties it under the lock, only if it alone
+needs more than that quarter. What a checkpoint must read is read before it writes; if that fails the log stays as it is, the commits are durable, and the commit that needs the room says what is wrong. `reads_beside_a_checkpoint`
+stops the device in the middle of a checkpoint until others have read.
+
 Tested (`db/guard/tests/flights.rs`): after each `Ok`, the image of what was flushed, alone or with any part of what was not, is opened and searched; errors and panics at any read, write and flush.
 
 The cache holds 2048 pages (8 MiB) if `set_cache` does not say more; what is not in it waits for a flush. It is in 16 parts with a lock each, held while a page is looked up, not while it is copied.

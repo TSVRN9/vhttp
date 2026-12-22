@@ -324,6 +324,17 @@ impl Room {
         &&& r.free == self.free - sync_blocks(self.queue)
     }
 
+    /// The most writes and flushes a flush away from here makes, one that empties the log if it `tidies`.
+    pub open spec fn flush_calls(self, tidies: bool) -> nat {
+        flush_calls(self.queue, self.log, tidies)
+    }
+
+    /// `r` after that.
+    pub open spec fn landed(self, r: Room, tidies: bool) -> bool {
+        ||| self.synced(r)
+        ||| tidies && r.log == self.log && r.queue == 0 && r.free == self.log
+    }
+
     /// Enough for `n` page changes, the last of which finds a page still: neither the pages nor the log can run out.
     pub open spec fn takes(self, n: nat) -> bool {
         n < self.spare && takes(self.log, n + 1)
@@ -411,7 +422,7 @@ impl<D: Disk> Pager<D> {
             r is None ==> *final(self) == *old(self) && final(self).safe() == trim(final(self).pgs()),
             r matches Some(l) ==> l.inv() && final(self).lent() == Some(l) && l.dev() == final(self).dev(),
     {
-        let r = self.vol.lend();
+        let r = self.vol.lend(true);
         proof {
             self.vol.lemma_idle();
         }
@@ -849,8 +860,8 @@ impl<D: Disk> Pager<D> {
             final(self).faulty() == old(self).faulty(),
             atomic(old(self).hist(), final(self).hist(), old(self).safe(), trim(old(self).pgs())),
             steps(old(self).dev(), final(self).dev(), any()),
-            calls(old(self).dev(), final(self).dev()) <= old(self).room().sync_calls(),
-            r is Ok ==> old(self).room().synced(final(self).room()),
+            calls(old(self).dev(), final(self).dev()) <= old(self).room().flush_calls(from.tidies()),
+            r is Ok ==> old(self).room().landed(final(self).room(), from.tidies()),
             final(self).room().spare == old(self).room().spare,
             final(self).room().log == old(self).room().log,
             r is Ok ==> {

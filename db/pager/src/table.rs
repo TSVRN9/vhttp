@@ -474,6 +474,9 @@ impl<T: Held> Table<T> {
     }
 }
 
+/// Pages that are read elsewhere at the same time.
+pub type Pages = Table<Arc<Vec<u8>>>;
+
 impl Table<Arc<Vec<u8>>> {
     /// The same table again, with the same pages.
     pub fn share(&self) -> (t: Self)

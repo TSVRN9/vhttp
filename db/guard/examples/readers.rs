@@ -50,12 +50,12 @@ fn main() {
         }
         t.commit().unwrap();
     }
-    println!("threads  writer  reads/s  commits/s");
+    println!("threads  writer  reads/s  commits/s  longest 100 reads, ms");
     for writer in [false, true] {
         for n in [1u64, 2, 3, 4] {
             let stop = AtomicBool::new(false);
             let start = Instant::now();
-            let (reads, commits) = std::thread::scope(|s| {
+            let (reads, commits, longest) = std::thread::scope(|s| {
                 let w = writer.then(|| {
                     s.spawn(|| {
                         let mut c = 0u64;
@@ -72,25 +72,28 @@ fn main() {
                     .map(|r| {
                         let (db, stop) = (&db, &stop);
                         s.spawn(move || {
-                            let (mut c, mut x) = (0u64, r + 1);
+                            let (mut c, mut x, mut most) = (0u64, r + 1, Duration::ZERO);
                             while !stop.load(Ordering::Relaxed) {
+                                let from = Instant::now();
                                 let mut t = db.begin().unwrap();
                                 for _ in 0..100 {
                                     x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                                     assert!(t.get(&key((x >> 33) % ROWS)).unwrap().is_some());
                                 }
                                 c += 100;
+                                most = most.max(from.elapsed());
                             }
-                            c
+                            (c, most)
                         })
                     })
                     .collect();
                 std::thread::sleep(Duration::from_secs_f64(secs));
                 stop.store(true, Ordering::Relaxed);
-                (rs.into_iter().map(|r| r.join().unwrap()).sum::<u64>(), w.map_or(0, |w| w.join().unwrap()))
+                let rs: Vec<_> = rs.into_iter().map(|r| r.join().unwrap()).collect();
+                (rs.iter().map(|r| r.0).sum::<u64>(), w.map_or(0, |w| w.join().unwrap()), rs.iter().map(|r| r.1).max().unwrap())
             });
             let t = start.elapsed().as_secs_f64();
-            println!("{n:7}  {writer:6}  {:7.0}  {:9.0}", reads as f64 / t, commits as f64 / t);
+            println!("{n:7}  {writer:6}  {:7.0}  {:9.0}  {:.1}", reads as f64 / t, commits as f64 / t, longest.as_secs_f64() * 1e3);
         }
     }
     println!("writers  commits/s");

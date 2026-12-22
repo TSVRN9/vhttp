@@ -683,6 +683,16 @@ impl<D: Disk> Store<D> {
         self.tree.read(&self.duo, p)
     }
 
+    pub fn free(&self) -> (r: u64)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            r == self.room(),
+    {
+        self.duo.free()
+    }
+
     pub fn idle(&self) -> (r: bool)
         requires
             self.inv(),
@@ -734,7 +744,7 @@ impl<D: Disk> Store<D> {
     }
 
     /// Reads what a checkpoint of the pages `over` needs. The checkpoint itself reads nothing, so a read that fails does no harm.
-    pub fn gather(&self, over: &Table) -> (r: Result<Table, PageError>)
+    pub fn gather(&self, over: &Pages) -> (r: Result<Table, PageError>)
         requires
             self.inv(),
             !self.dead(),
@@ -883,8 +893,30 @@ impl<D: Disk> Store<D> {
         lemma_each(img, n, ok);
     }
 
+    /// `b` is this store after a `checkpoint` of `held` pages that did or did not work.
+    pub open spec fn emptied(&self, b: &Self, held: nat, ok: bool) -> bool {
+        &&& b.inv()
+        &&& b.dead() == !ok
+        &&& b.same(self)
+        &&& !ok ==> self.faulty()
+        &&& calls(self.dev(), b.dev()) <= checkpoint_calls(held, self.cap() as nat)
+        &&& steps(self.dev(), b.dev(), any())
+        &&& ({
+            let s = redo(self.file().pages, self.synced());
+            &&& whole(s) ==> steps(self.dev(), b.dev(), only(trim(s), trim(s)))
+            &&& ok ==> {
+                &&& b.synced().len() == 0
+                &&& b.buffered().len() == 0
+                &&& b.room() == b.cap()
+                &&& b.file().pages == s
+                &&& covers(b.file(), b.synced())
+                &&& forall|p: int| 0 <= p < s.len() && s[p] is None ==> #[trigger] b.file().gives[p] == self.file().gives[p]
+            }
+        })
+    }
+
     /// Writes the pages of the log, `over`, where they belong, and empties the log.
-    pub fn checkpoint(&mut self, over: &Table, lows: Table) -> (r: Result<(), IoError>)
+    pub fn checkpoint(&mut self, over: &Pages, lows: Table) -> (r: Result<(), IoError>)
         requires
             old(self).inv(),
             lows.inv(),
@@ -896,24 +928,7 @@ impl<D: Disk> Store<D> {
             forall|b: int| 0 <= b < old(self).count() ==> #[trigger] at(over@, b) == top(old(self).synced(), b),
             covers(old(self).file(), old(self).synced()),
         ensures
-            final(self).inv(),
-            final(self).dead() == (r is Err),
-            final(self).same(old(self)),
-            r is Err ==> old(self).faulty(),
-            calls(old(self).dev(), final(self).dev()) <= checkpoint_calls(over@.len(), old(self).cap() as nat),
-            steps(old(self).dev(), final(self).dev(), any()),
-            ({
-                let s = redo(old(self).file().pages, old(self).synced());
-                &&& whole(s) ==> steps(old(self).dev(), final(self).dev(), only(trim(s), trim(s)))
-                &&& r is Ok ==> {
-                    &&& final(self).synced().len() == 0
-                    &&& final(self).buffered().len() == 0
-                    &&& final(self).room() == final(self).cap()
-                    &&& final(self).file().pages == s
-                    &&& covers(final(self).file(), final(self).synced())
-                    &&& forall|b: int| 0 <= b < s.len() && s[b] is None ==> #[trigger] final(self).file().gives[b] == old(self).file().gives[b]
-                }
-            }),
+            old(self).emptied(final(self), over@.len(), r is Ok),
     {
         hide(journal_good);
         hide(journal_reads);

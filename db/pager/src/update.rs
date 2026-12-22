@@ -958,7 +958,7 @@ pub open spec fn gathered(m: Maps, n: int, over: Map<u64, Seq<u8>>, dl: Map<u64,
 }
 
 /// Reads the tables of the pages `over`. A checkpoint has them before it writes anything, so that a read that fails changes nothing.
-pub fn gather<D: Disk>(duo: &Duo<D>, tr: &Tree, over: &Table) -> (r: Result<Table, PageError>)
+pub fn gather<D: Disk>(duo: &Duo<D>, tr: &Tree, over: &Pages) -> (r: Result<Table, PageError>)
     requires
         duo.inv(),
         !duo.dead(),
@@ -1031,7 +1031,7 @@ proof fn lemma_gathered(m: Maps, n: int, over: Map<u64, Seq<u8>>, dl: Map<u64, S
 fn put_pages<D: Disk>(
     duo: &mut Duo<D>,
     tr: &Tree,
-    over: &Table,
+    over: &Pages,
     lows: Table,
     g: u32,
     Ghost(d0): Ghost<DiskState>,
@@ -1120,7 +1120,7 @@ fn put_pages<D: Disk>(
         };
         let ghost c0 = c@;
         if let Some(d) = over.get(p) {
-            let mut d = copy(d);
+            let mut d = copy(d.bytes());
             let x = get_word(&d, 1022);
             set_word(&mut c, j, 2 * g);
             let ghost c1 = c@;
@@ -1345,7 +1345,7 @@ proof fn lemma_mids_put(m: Maps, n: int, over: Map<u64, Seq<u8>>, g: u32, f0: Pa
 pub fn prepare<D: Disk>(
     duo: &mut Duo<D>,
     tr: &Tree,
-    over: &Table,
+    over: &Pages,
     lows: Table,
     g: u32,
     Ghost(d0): Ghost<DiskState>,

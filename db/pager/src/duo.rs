@@ -1101,7 +1101,18 @@ impl<D: Disk> Duo<D> {
         self.file.read(&self.dev, p)
     }
 
-    /// Adds a record to the next batch. Nothing reaches the device.
+    /// Blocks of the log not in use.
+    pub fn free(&self) -> (r: u64)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            r == self.log().room(),
+    {
+        assert(self.log.inv(self.dev@));
+        self.log.free()
+    }
+
     pub fn idle(&self) -> (r: bool)
         requires
             self.inv(),
@@ -1113,6 +1124,7 @@ impl<D: Disk> Duo<D> {
         self.log.idle()
     }
 
+    /// Adds a record to the next batch. Nothing reaches the device.
     pub fn append(&mut self, rec: &[u8]) -> (r: Result<(), WalError>)
         requires
             old(self).inv(),

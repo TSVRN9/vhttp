@@ -20,6 +20,11 @@ struct Ctl {
     panics: AtomicBool,
     dropped: AtomicUsize,
     flushes: AtomicU64,
+    /// Writes between two flushes after which the device waits for a read to be done, up to 10 s; 0 = never.
+    waits_at: AtomicU64,
+    reads_done: AtomicU64,
+    /// It did, and one was.
+    met: AtomicU64,
 }
 struct Dev { cur: Img, c: Arc<Ctl> }
 impl Drop for Dev { fn drop(&mut self) { self.c.dropped.fetch_add(1, SeqCst); } }
@@ -50,7 +55,15 @@ impl Disk for Dev {
         self.c.trip(1)?;
         let d = Arc::new(d.to_vec());
         self.cur[b as usize] = d.clone();
-        self.c.pending.lock().unwrap().push((b, d));
+        let n = { let mut p = self.c.pending.lock().unwrap(); p.push((b, d)); p.len() as u64 };
+        if n == self.c.waits_at.load(SeqCst) {
+            let (seen, start) = (self.c.reads_done.load(SeqCst), Instant::now());
+            while self.c.reads_done.load(SeqCst) < seen + 2 {
+                assert!(start.elapsed() < Duration::from_secs(10), "no read while the log is emptied");
+                thread::sleep(Duration::from_micros(50));
+            }
+            self.c.met.fetch_add(1, SeqCst);
+        }
         Ok(())
     }
     fn flush(&mut self) -> Result<(), IoError> {
@@ -301,6 +314,44 @@ fn drops() {
             c.cnt[k].store(1, SeqCst);
             assert!(catch_unwind(AssertUnwindSafe(|| t.commit())).is_err());
             println!("panic in {k}: device dropped {}", c.dropped.load(SeqCst));
+        }
+    });
+}
+
+/// The log is emptied during a flush, not by a commit under the lock: what is in memory is read meanwhile.
+#[test]
+fn reads_beside_a_checkpoint() {
+    within(60, || {
+        let (db, c) = raw();
+        let g = Db::new(db).ok().unwrap();
+        for i in 0..200u32 {
+            let mut t = g.begin().unwrap();
+            t.put(&i.to_be_bytes(), &[1; 200]).unwrap();
+            t.commit().unwrap();
+        }
+        // a commit of one row writes fewer
+        c.waits_at.store(12, SeqCst);
+        let stop = AtomicBool::new(false);
+        thread::scope(|s| {
+            s.spawn(|| {
+                while !stop.load(SeqCst) {
+                    let mut t = g.begin().unwrap();
+                    assert_eq!(t.get(&7u32.to_be_bytes()), Ok(Some(vec![1; 200])));
+                    drop(t);
+                    c.reads_done.fetch_add(1, SeqCst);
+                }
+            });
+            for i in 0..200u32 {
+                let mut t = g.begin().unwrap();
+                t.put(&(i * 37 % 200).to_be_bytes(), &[1; 200]).unwrap();
+                t.commit().unwrap();
+            }
+            stop.store(true, SeqCst);
+        });
+        assert!(c.met.load(SeqCst) > 3, "checkpoints: {}", c.met.load(SeqCst));
+        let img = c.image();
+        for i in 0..200u32 {
+            assert_eq!(has(img.clone(), &i.to_be_bytes()), Some(vec![1; 200]));
         }
     });
 }

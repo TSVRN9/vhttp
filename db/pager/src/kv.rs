@@ -1237,8 +1237,8 @@ impl<D: Disk> Kv for TreeKv<D> {
 
     fn land(&mut self, l: Loan<D>, r: Result<(), DbError>, from: Ghost<Loan<D>>)
         ensures
-            calls(old(self).dev(), final(self).dev()) <= old(self).room().sync_calls(),
-            r is Ok ==> old(self).room().synced(final(self).room()),
+            calls(old(self).dev(), final(self).dev()) <= old(self).room().flush_calls(from@.tidies()),
+            r is Ok ==> old(self).room().landed(final(self).room(), from@.tidies()),
     {
         hide(trim);
         hide(map_of);
