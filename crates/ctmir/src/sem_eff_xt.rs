@@ -416,31 +416,42 @@ fn x_mod(n: usize) -> (r: Option<u128>)
     match n { 1 => Some(0x100), 2 => Some(0x1_0000), 4 => Some(0x1_0000_0000), 8 => Some(0x1_0000_0000_0000_0000), _ => None }
 }
 
+/// `d` in `n` bytes.
+fn x_low(d: u128, n: usize) -> (r: Option<u128>)
+    ensures r matches Some(p) ==> p as int == d as int % (pow2(8 * n as nat) as int),
+{
+    if n == 16 {
+        proof { lemma2_to64_rest(); vstd::arithmetic::power2::lemma_pow2_adds(64, 64); vstd::arithmetic::div_mod::lemma_small_mod(d as nat, pow2(128)); }
+        return Some(d);
+    }
+    match x_mod(n) { Some(p) => Some(d % p), None => None }
+}
+
 spec fn dhit(v: AdtVariant, t: nat, b: nat) -> bool { v.discr is Some && (v.discr->Some_0 as int) % (pow2(b) as int) == t as int }
 
-/// `tag_variant`, for the value `t` of a tag of `n` bytes; `Gave` past 8 bytes.
+/// `tag_variant`, for the value `t` of a tag of `n` bytes; `Gave` for a niche past 8 bytes.
 fn x_tag_variant(row: &Adt, enc: &TagEncoding, t: u128, n: usize) -> (r: X<Option<usize>>)
     requires n <= 16, (t as nat) < pow2(8 * n as nat),
     ensures match r { Ok(o) => onat(o) == tag_variant(*row, *enc, t as nat, 8 * n as nat), Err(h) => h is Gave },
 {
-    let md = match x_mod(n) { Some(p) => p, None => return Err(Halt::Gave) };
     let ghost b = 8 * n as nat;
     match enc {
         TagEncoding::Direct => {
             let ghost p = |v: AdtVariant| v.discr is Some && (v.discr->Some_0 as int) % (pow2(b) as int) == t as int;
             let mut k: usize = 0;
             while k < row.variants.len()
-                invariant k <= row.variants@.len(), *enc is Direct, b == 8 * n as nat, md == pow2(b), md > 0, p == (|v: AdtVariant| v.discr is Some && (v.discr->Some_0 as int) % (pow2(b) as int) == t as int),
+                invariant k <= row.variants@.len(), *enc is Direct, b == 8 * n as nat, p == (|v: AdtVariant| v.discr is Some && (v.discr->Some_0 as int) % (pow2(b) as int) == t as int),
                     forall|i: int| 0 <= i < k ==> !p(#[trigger] row.variants@[i]),
                 decreases row.variants.len() - k,
             {
-                if let Some(d) = row.variants[k].discr { if d % md == t { proof { lemma_find(row.variants@, p, k as nat); } return Ok(Some(k)); } }
+                if let Some(d) = row.variants[k].discr { let low = match x_low(d, n) { Some(x) => x, None => return Err(Halt::Gave) }; if low == t { proof { lemma_find(row.variants@, p, k as nat); } return Ok(Some(k)); } }
                 k += 1;
             }
             proof { lemma_find(row.variants@, p, k as nat); }
             Ok(None)
         },
         TagEncoding::Niche { untagged_variant, niche_variants, niche_start } => {
+            let md = match x_mod(n) { Some(p) => p, None => return Err(Halt::Gave) };
             let ns = *niche_start % md;
             let rel = if t >= ns { t - ns } else { t + (md - ns) };
             proof {
@@ -507,7 +518,7 @@ pub fn x_tag_of(c: &Cx, t: Ty, k: usize) -> (r: X<Option<(usize, usize, u128)>>)
                 Some((off, n, TagEncoding::Direct)) => {
                     if k >= row.variants.len() { return unsup(); }
                     match row.variants[k].discr {
-                        Some(d) => match x_mod(n) { Some(p) => Ok(Some((off, n, d % p))), None => Err(Halt::Gave) },
+                        Some(d) => match x_low(d, n) { Some(p) => Ok(Some((off, n, p))), None => Err(Halt::Gave) },
                         None => unsup(),
                     }
                 },
