@@ -293,10 +293,12 @@ PATHS_STEP = {
 }
 # Phase 9b P4 (rule 6): a datagram sent while Closing carries the recorded close (api_spec/p9c.rs), which the CRYPTO ops
 # keep (conn/stream_count.rs; the other ops' `conn_no_revival` or frame says so).
-# `on_datagram`: why a datagram closes the connection, and that an error handed over with it does (conn/rfcq.rs).
+# `on_datagram`: why a datagram closes the connection, that an error handed over with it does (conn/rfcq.rs),
+# and each frame judged in the state the frames before it left (conn/frame_stop.rs).
 CLOSE_STEP = {
     'on_datagram': ['crate::conn::conn_close_refused(old, new, packets, crate::conn::error_code_v(error))',
-                    'crate::conn::conn_error_ends(new, path, datagram_len, packets, error)'],
+                    'crate::conn::conn_error_ends(new, path, datagram_len, packets, error)',
+                    'crate::conn::conn_frames_judged(old, new, path, datagram_len, packets)'],
     'poll_transmit': ['close_tx_ok(old, r)'],
     'crypto_read': ['conn_close_kept(old, new)'],
     'crypto_write': ['conn_close_kept(old, new)'],

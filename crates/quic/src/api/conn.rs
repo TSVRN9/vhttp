@@ -1295,7 +1295,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     let ghost za = SpecConn { lc: SpecLifecycle { lc: la, ..zu.lc }, ..zu };
     let ghost pkt = SpecPlain {
         kind: PacketKind::OneRtt,
-        dcid: Seq::empty(),
+        dcid: Seq::new(8, |_i: int| 0u8),
         scid: Seq::empty(),
         token: Seq::empty(),
         pn: 0,
@@ -1307,6 +1307,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         crx_h.lemma_wf();
         crx_1.lemma_wf();
         crate::api::recovery::sat_RecoveryApi();
+        assert(local_cids.active_spec()[0].1@ =~= pkt.dcid);
         assert(reason@.take(0) =~= Seq::<u8>::empty());
         assert(Seq::<crate::amp::AmpEv>::empty().push(crate::amp::AmpEv::Recv(1200)) =~= seq![
             crate::amp::AmpEv::Recv(1200),

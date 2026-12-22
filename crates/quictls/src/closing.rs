@@ -40,7 +40,7 @@ use quic::codes::AEAD_LIMIT_REACHED;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::cid::LOCAL_CID_LEN;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::conn::{conn_close_kept, conn_close_refused, conn_error_ends, error_code_v};
+use quic::conn::{conn_close_kept, conn_close_refused, conn_error_ends, conn_frames_judged, error_code_v};
 use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
@@ -257,10 +257,13 @@ pub open spec fn received_rx(old: SpecQuicServer, d: Seq<u8>, now: u64) -> SpecR
 /// What the datagram's packets did to the connection (`c1`, before TLS and h3 ran) when a packet of it was in error with
 /// `code`: the connection is still open only if that packet `h` is one to discard (another destination than the first
 /// packet's, §12.2; a path not held; refused by the gate), and if it closed, it closed with `code` or for a frame of a
-/// packet opened before `h` (`datagram_refused`).
+/// packet opened before `h` (`datagram_refused`). And whether or not a packet was in error, each frame of the packets
+/// before it was judged in the state the frames before it left, the first to break a rule closing the connection with
+/// that rule's code, and only such a frame (`conn_frames_judged`: RFC 9000 §4.1, §4.5, §4.6, §5.1.1, §7.5, §13.1, §19).
 pub open spec fn error_stops(old: SpecConn, c1: SpecConn, rx: SpecRx, path: PathId, len: usize) -> bool {
     &&& conn_error_ends(c1, path, len, rx.packets, rx.error)
     &&& conn_close_refused(old, c1, rx.packets, error_code_v(rx.error))
+    &&& conn_frames_judged(old, c1, path, len, rx.packets)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-11

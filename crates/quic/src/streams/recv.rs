@@ -779,6 +779,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // T4: the peer opens no stream of ours.
+            local_uni_kept(*old(self), *final(self)),
             Self::on_frame_ensures(*old(self), *final(self), f, old(ev)@, final(ev)@, r),
             // QS-4: the frame's events extend its stream's receive history (RFC 9000 §3.2, §4.6).
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
@@ -1535,6 +1537,8 @@ impl Streams {
         ensures
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
+            // T4: the peer opens no stream of ours.
+            local_uni_kept(*old(self), *final(self)),
             Self::on_frame_ensures_b(*old(self), *final(self), f, old(ev)@, final(ev)@, r),
             old(bud).n() - final(bud).n() <= c_srx(f@),
             // QS-4: as `on_frame`.

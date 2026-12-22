@@ -489,6 +489,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            final(self).crx_i == old(self).crx_i && final(self).crx_h == old(self).crx_h && final(self).crx_1 == old(self).crx_1,
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {

@@ -603,6 +603,7 @@ impl Connection {
             old(self).live(k) ==> crate::api::recovery::rec_step_discard(
                 old(self).rs_view()->0, final(self).rs_view()->0, k, old(self).rs.store(k).ents().len()),
             Connection::pns_kept(*final(self), *old(self)),
+            k is Initial ==> final(self).crx_h == old(self).crx_h,
             !old(self).live(k) ==> *final(self) == *old(self),
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); reveal(parts::wf_cidq); reveal(Connection::moved_discard); }

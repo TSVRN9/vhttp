@@ -237,6 +237,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); reveal(Connection::moved_dcid); }
         let ghost s0 = *self;
@@ -301,6 +302,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(Connection::moved_dcid); }
         let ghost s0 = *self;
@@ -457,6 +459,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(Connection::moved_dcid); }
         proof { reveal(parts::wf_parts); }
@@ -502,6 +505,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         if self.paths.dcid(q).is_some() {
@@ -550,6 +554,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let n = self.paths.len();
@@ -567,6 +572,7 @@ impl Connection {
                 n == self.paths.ids().len(),
                 i <= n,
                 Connection::rx_quiet(*old(self), *self),
+                Connection::crx_kept(*old(self), *self),
             decreases n - i,
         {
             proof { reveal(parts::wf_parts); }
@@ -651,6 +657,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let n = self.paths.len();
@@ -684,6 +691,7 @@ impl Connection {
                 forall|q: PathId| #[trigger]
                     old(self).not_stale(q) && old(self).paths.has(q) ==> self.not_stale(q),
                 Connection::rx_quiet(*old(self), *self),
+                Connection::crx_kept(*old(self), *self),
             decreases n - i,
         {
             proof { reveal(parts::wf_parts); }
@@ -748,6 +756,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         let ghost s0 = *self;
         let x = if path == self.paths.active() {
@@ -835,6 +844,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -961,6 +971,7 @@ impl Connection {
             Connection::streams_cut(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -1056,6 +1067,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         if !self.is_stale(q) {
@@ -1095,6 +1107,7 @@ impl Connection {
             Connection::streams_cut(*old(self), *final(self)),
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         proof {
@@ -1125,6 +1138,7 @@ impl Connection {
                 self.not_stale(a),
                 forall|k: int| 0 <= k < i ==> self.not_stale(#[trigger] ids[k]),
                 Connection::rx_quiet(*old(self), *self),
+                Connection::crx_kept(*old(self), *self),
             decreases n - i,
         {
             proof { reveal(parts::wf_parts); }
@@ -1187,6 +1201,9 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             f@ is PathChallenge ==> Connection::rx_quiet(*old(self), *final(self)),
+            // T4: the verdict (none), and what moved (frame_stop.rs).
+            f@ is PathChallenge && old(self).phase_spec() is Open ==> forall|k: PacketKind, d: Seq<u8>| #[trigger] Connection::frame_judged(
+                *old(self), *final(self), k, d, f@, r),
     {
         proof { reveal(parts::wf_parts); }
         match f {
@@ -1196,6 +1213,9 @@ impl Connection {
                 proof {
                     self.lemma_path_edit(s0, path);
                     self.lemma_dcids_same(s0, path);
+                    reveal(Connection::frame_judged);
+                    reveal(frame_stop);
+                    reveal(frame_moves);
                 }
             },
             Frame::PathResponse(d) => {
@@ -1242,6 +1262,7 @@ impl Connection {
             old(self).chal_used <= 2 ==> final(self).chal_used <= 2,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_fixed(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         let ghost s0 = *self;
         let (v, res) = self.on_path_response_v(data);
@@ -1290,6 +1311,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_fixed(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let was = self.validated_paths();
@@ -1372,9 +1394,12 @@ impl Connection {
             // At most one path validated (QC6-LIFT: one event per frame).
             forall|q1: PathId, q2: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q1)
                 && #[trigger] Connection::newly_validated(*old(self), *final(self), q2) ==> q1 == q2,
+            // T4: no packet number is sent (frame_stop.rs).
+            forall|k: PacketKind| #[trigger] final(self).rs.store(k).next_pn_spec() == old(self).rs.store(k).next_pn_spec(),
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
             // QC6-LIFT (CONN-ACK).
             Connection::rx_fixed(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         let ghost s0 = *self;
         let v = self.on_path_response(data, now, rand);
@@ -1484,6 +1509,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         if self.chal_used == 4 {
@@ -1525,6 +1551,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         if let Some(c) = self.next_challenge(rand) {
@@ -1566,6 +1593,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         if path == self.paths.active() {
             return;
@@ -1605,6 +1633,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         // The peer is sending from here: probe again, at most one a 3·PTO (§14.2 allows it).
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
@@ -1718,6 +1747,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         // §9.5: no fresh CID for a second destination.
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
@@ -1761,6 +1791,7 @@ impl Connection {
             final(self).events == old(self).events,
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
+            Connection::crx_kept(*old(self), *final(self)),
     {
         // `rx_quiet` passes through as an atom (rlimit): `lemma_rx_quiet_trans` composes it.
         hide(Connection::rx_quiet);

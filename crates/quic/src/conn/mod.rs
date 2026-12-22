@@ -76,6 +76,8 @@ mod log;
 mod rfcq;
 #[allow(unused_imports)]
 pub use rfcq::*;
+mod frame_stop;
+pub use frame_stop::*;
 mod cid_log;
 mod cid_route;
 #[allow(unused_imports)]

@@ -220,9 +220,16 @@ pub open spec fn peer_limits_kept(s0: Streams, s1: Streams) -> bool {
 /// What every internal `&mut` fn on the frame, delivery, ACK and application paths keeps, for `peer_step`: the receive
 /// windows (`rx_spec`'s), the peer limits and the FIN records (QS-4b; `write_at`/`write_new` alone add one).
 pub(super) open spec fn qs4_kept(s0: Streams, s1: Streams) -> bool {
+    &&& local_uni_kept(s0, s1)
     &&& qs4_rx_kept(s0, s1)
     &&& s1.fins == s0.fins
     &&& s1.released == s0.released
+}
+
+/// The streams of ours created (§19.4 to §19.13: a frame for one not created is an error): every op but `open_uni`
+/// keeps them.
+pub open spec fn local_uni_kept(s0: Streams, s1: Streams) -> bool {
+    s1.ids_spec().local_uni_spec().used_spec() == s0.ids_spec().local_uni_spec().used_spec()
 }
 
 /// QS-4b (QS4-R3): our advertised `initial_max_streams_*` (the MAX_STREAMS windows) unchanged. Every op keeps them;
@@ -230,6 +237,8 @@ pub(super) open spec fn qs4_kept(s0: Streams, s1: Streams) -> bool {
 pub open spec fn inits_kept(s0: Streams, s1: Streams) -> bool {
     &&& s1.init_max_streams(true) == s0.init_max_streams(true)
     &&& s1.init_max_streams(false) == s0.init_max_streams(false)
+    // T4: the initial stream windows we advertised (§4.1), which a stream's limit starts from.
+    &&& forall|j: u64| #[trigger] s1.rx_window(j) == s0.rx_window(j)
 }
 
 /// `qs4_kept` but the FIN records.
