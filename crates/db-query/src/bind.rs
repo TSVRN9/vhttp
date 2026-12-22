@@ -355,7 +355,9 @@ pub fn add_table_exec(f: From, t: &TableRef, on: &Option<PExpr>, params: &Vec<Va
         db[t.table@].schema == sc@,
     ensures
         match r {
-            Ok(g) => add_table(f@, t@, oev(*on), vals(params@), db) == Ok::<SFrom, SqlErr>(g@),
+            Ok(g) => add_table(f@, t@, oev(*on), vals(params@), db) == Ok::<SFrom, SqlErr>(g@) && g@.tables == f@.tables.push(
+                t.table@,
+            ),
             Err(e) => add_table(f@, t@, oev(*on), vals(params@), db) == Err::<SFrom, SqlErr>(e),
         },
 {
@@ -784,7 +786,7 @@ pub fn bind_select_exec(q: &Select, f: From, params: &Vec<Value>, Ghost(db): Gho
         bind_from(q@, vals(params@), db) == Ok::<SFrom, SqlErr>(f@),
     ensures
         match r {
-            Ok(b) => bind_select(q@, vals(params@), db) == Ok::<SQuery, SqlErr>(b@) && b.desc@.len() <= b.out@.len(),
+            Ok(b) => bind_select(q@, vals(params@), db) == Ok::<SQuery, SqlErr>(b@) && b.desc@.len() <= b.out@.len() && b@.tables == f@.tables,
             Err(e) => bind_select(q@, vals(params@), db) == Err::<SQuery, SqlErr>(e),
         },
 {
