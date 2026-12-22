@@ -7,6 +7,8 @@ use crate::api::recovery::{send_room_spec, sp, MAX_RECORDS};
 use super::tx_record::{elic, rec_pushed};
 #[cfg(verus_keep_ghost)]
 use super::sizes::built_sizes;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::p6::has_response;
 
 verus! {
 
@@ -88,10 +90,6 @@ impl Connection {
         &&& (if padded { MIN_INITIAL_DATAGRAM as nat } else { self.path_packet_len(q, n) }) <= send_room_spec(v, q)
     }
 
-    //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
-    //# An endpoint MUST NOT delay transmission of a
-    //# packet containing a PATH_RESPONSE frame unless constrained by
-    //# congestion control.
     /// The first path in table order with a PATH frame owed, a DCID to send it under, and room for all it is owed in
     /// its §8.1 budget, its congestion window and the burst limit:
     /// the path, whether to expand to 1200, and the packet number length, which is None if the next
@@ -658,6 +656,7 @@ impl Connection {
             out_datagram_len(d@) <= MAX_DATAGRAM,
             out_datagram_len(d@) <= old(self).paths.budget_spec(d@.path),
             out_datagram_len(d@) <= send_room_spec(old(self).rs.view(), d@.path),
+            has_response(d@) ==> old(self).paths.path(d@.path).responses.len() == 0 && old(self).slack(d@.path),
             old(self).rs.view().space_gen[sp(PacketKind::OneRtt)] == 0,
             old(self).rs.view().records_total < MAX_RECORDS,
             old(bud).n() >= c_tx_com(),
@@ -800,6 +799,18 @@ impl Connection {
                 assert(seq![v][0] == v);
                 assert(out_packet_wf(seq![v][0], la));
                 assert(out_packet_wf(d@.packets[0], la));
+            }
+        }
+        proof {
+            lemma_path_frames_of(s0.paths.path(q));
+            if has_response(d@) {
+                let (i, j) = choose|i: int, j: int|
+                    0 <= i < d@.packets.len() && 0 <= j < d@.packets[i].frames.len() && #[trigger] d@.packets[i].frames[j]
+                        is PathResponse;
+                assert(d@.packets[i] == w && w.frames == path_frames_of(s0.paths.path(q)));
+                assert(j < s0.paths.path(q).responses.len());
+                s0.lemma_due_slack(q);
+                reveal(crate::api_spec::p6::resp_slack);
             }
         }
         self.send_path_packet(&d, now, Tracked(bud));
@@ -1559,6 +1570,9 @@ impl Connection {
             self.lemma_tx_trans(b0, s00, now);
         }
         let ghost c = *self;
+        proof {
+            self.lemma_built_no_response(o, d@);
+        }
         self.commit_datagram(q, &d);
         proof {
             Connection::lemma_tx_frame_trans(s00, c, *self);

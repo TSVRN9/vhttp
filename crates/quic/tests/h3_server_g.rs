@@ -620,3 +620,33 @@ fn padded_initial_counts_its_padding() {
         assert_eq!(before - c.send_room(0, Tracked::assume_new()), 1200);
     }
 }
+
+/// bind-path-amp: one datagram of four PATH_CHALLENGEs draws one 1200-byte datagram with the four PATH_RESPONSEs, counted
+/// in its path's flight until acknowledged; once the window is spent, further responses wait.
+#[test]
+fn path_responses_share_a_counted_datagram() {
+    let mut c = established();
+    c.on_datagram_b(0, 1200, vec![one(0, vec![Frame::Ack(ack_of(&[0]))])], None, 20, &rnd(3), Tracked::assume_new());
+    drain(&mut c, 20);
+    let room = c.send_room(0, Tracked::assume_new());
+    let mut sent = 0;
+    for n in 0..20u64 {
+        let f = (0..4).map(|x| Frame::PathChallenge(D(4 * n as u8 + x))).collect();
+        c.on_datagram_b(0, 62, vec![one(n + 1, f)], None, 30, &rnd(4), Tracked::assume_new());
+        let before = c.send_room(0, Tracked::assume_new());
+        let out: Vec<_> = drain(&mut c, 30).into_iter().filter(|d| {
+            d.packets.iter().any(|p| p.frames.iter().any(|f| matches!(f, Frame::PathResponse(_))))
+        }).collect();
+        if before < 1200 {
+            assert!(out.is_empty());
+            break;
+        }
+        assert_eq!(out.len(), 1);
+        assert_eq!(datagram_len(&out[0]), 1200);
+        assert_eq!(out[0].packets[0].frames.len(), 4);
+        assert_eq!(before - c.send_room(0, Tracked::assume_new()), 1200);
+        sent += 1200;
+    }
+    assert!(sent > 0 && sent <= room);
+    assert!(c.send_room(0, Tracked::assume_new()) < 1200);
+}

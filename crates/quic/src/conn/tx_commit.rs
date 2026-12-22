@@ -205,6 +205,8 @@ impl Connection {
                     packets_pns(d@.packets, k),
                     old(self).sent(k).next_pn_spec(),
                 ),
+            // bind-path-amp: a datagram of PATH_RESPONSEs answers a datagram received, and leaves none owed.
+            crate::api_spec::p6::has_response(d@) ==> old(self).paths.path(q).responses.len() == 0 && old(self).slack(q),
             // COORD-CT121: every record of `d`'s packets has that packet's length.
             super::sizes::built_sizes(old(self).rs, d@.packets),
         ensures
@@ -322,6 +324,8 @@ impl Connection {
             self.paths.path(q).peer_used == o.paths.path(q).peer_used,
             self.out_log@ == o.out_log@.push(d),
             self.peer_cids == o.peer_cids,
+            self.paths.path(q).responses == o.paths.path(q).responses,
+            crate::api_spec::p6::has_response(d) ==> o.paths.path(q).responses.len() == 0 && o.slack(q),
         ensures
             self.wf_amp(),
             self.wf_log_paths(),
@@ -337,9 +341,15 @@ impl Connection {
         assert(self.wf_amp()) by {
             assert forall|r: PathId| #[trigger] self.paths.has(r) implies amp_ok(
                 self.paths.amp_trace(r),
-            ) && sent_entries(self.paths.amp_trace(r)) == log_sends(self.out_log@, r) by {
+            ) && sent_entries(self.paths.amp_trace(r)) == log_sends(self.out_log@, r)
+                && crate::api_spec::p6::resp_ok(self.out_log@, self.paths.path(r), r) by {
                 assert(path_ok(self.paths.path(r)));
                 assert(o.paths.has(r));
+                if r == q {
+                    crate::api_spec::p6::lemma_resp_sent(log, d, o.paths.path(q), self.paths.path(q), out_datagram_len(d));
+                } else {
+                    crate::api_spec::p6::lemma_resp_sent_other(log, d, o.paths.path(r), r);
+                }
             }
         }
         assert(self.wf_log_paths()) by {
@@ -626,6 +636,19 @@ impl Connection {
     }
 
     /// `transmit_ok` and P6, for the packets of `d`, once `self` has committed it after `c`.
+    /// A built datagram (`built_ok`: data or a close) carries no PATH_RESPONSE.
+    pub(super) proof fn lemma_built_no_response(&self, o: Connection, d: SpecOutDatagram)
+        requires
+            self.built_ok(o, d.packets),
+        ensures
+            !crate::api_spec::p6::has_response(d),
+    {
+        assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() implies !(#[trigger] d.packets[i].frames[j]
+            is PathResponse) by {
+            assert(o.packet_built(d.packets[i]));
+        }
+    }
+
     pub(super) proof fn lemma_built_sent(&self, c: Connection, o: Connection, d: SpecOutDatagram)
         requires
             c.built_ok(o, d.packets),
@@ -745,6 +768,53 @@ impl Connection {
     /// Path `q`'s amplification trace: its receives, sends and validation, in order (§8.1).
     pub open(super) spec fn amp_trace(&self, q: PathId) -> Seq<AmpEv> {
         self.paths.amp_trace(q)
+    }
+
+    /// Path `q` may come to owe a PATH_RESPONSE datagram (`resp_slack`).
+    pub(super) open(super) spec fn slack(&self, q: PathId) -> bool {
+        crate::api_spec::p6::resp_slack(self.out_log@, self.paths.path(q), q)
+    }
+
+    /// The slack stays while nothing is sent.
+    pub(super) proof fn lemma_slack_kept(&self, o: Connection, q: PathId)
+        requires
+            o.slack(q),
+            o.paths.has(q),
+            self.amp_grew(o),
+            self.out_log@ == o.out_log@,
+        ensures
+            self.slack(q),
+    {
+        reveal(crate::api_spec::p6::resp_slack);
+        crate::api_spec::p6::lemma_recv_count_grew(o.paths.amp_trace(q), self.paths.amp_trace(q));
+    }
+
+    /// A path that owes a response has the slack for its datagram.
+    pub(super) proof fn lemma_due_slack(&self, q: PathId)
+        requires
+            self.wf(),
+            self.paths.has(q),
+            self.paths.path(q).responses.len() > 0,
+        ensures
+            self.slack(q),
+    {
+        reveal(parts::wf_amp);
+        assert(self.wf_amp());
+        reveal(crate::api_spec::p6::resp_slack);
+        reveal(crate::api_spec::p6::resp_ok);
+    }
+
+    /// `resp_ratio_ok` of the view.
+    pub(super) proof fn lemma_resp_ratio(&self)
+        requires
+            self.wf(),
+        ensures
+            crate::api_spec::p6::resp_ratio_ok(self.view_spec()),
+    {
+        reveal(parts::wf_amp);
+        reveal(crate::api_spec::p6::resp_ratio_ok);
+        reveal(crate::api_spec::p6::resp_ok);
+        assert(self.wf_amp());
     }
 
     /// How many bytes path `q` may be sent.

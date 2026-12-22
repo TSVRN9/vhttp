@@ -409,6 +409,7 @@ impl Connection {
             // COORD-CT121: a close is not recorded; its numbers are above every record.
             super::sizes::lemma_rs_sub_ents(o.rs, self.rs);
             Connection::lemma_built_unrec(*self, o, s);
+            self.lemma_built_no_response(o, d@);
         }
         let ghost c = *self;
         self.commit_datagram(q, d);

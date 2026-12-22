@@ -115,14 +115,15 @@ pub(crate) open spec fn wf_ev(streams: Option<Streams>, events: Seq<StreamEvent>
     &&& no_peer_tp ==> events.len() == 0 && streams is None
 }
 
-/// §8.1, per path: the budget's `Sent` entries are exactly the logged datagrams.
+/// §8.1, per path: the budget's `Sent` entries are exactly the logged datagrams, and PATH_RESPONSE datagrams, sent or
+/// owed, number at most the datagrams received (bind-path-amp).
 #[verifier::opaque]
 pub(crate) open spec fn wf_amp(paths: Paths, out_log: Seq<SpecOutDatagram>) -> bool {
     forall|q: PathId|
         #[trigger] paths.has(q) ==> amp_ok(paths.amp_trace(q)) && sent_entries(paths.amp_trace(q)) == log_sends(
             out_log,
             q,
-        )
+        ) && crate::api_spec::p6::resp_ok(out_log, paths.path(q), q)
 }
 
 /// §12.3: each space's store allocates its packet numbers (`RecSpaces::take_pn_at`), never going back, so every packet
