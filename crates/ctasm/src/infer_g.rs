@@ -39,7 +39,10 @@ pub const WCAP: usize = 96;
 /// Facts kept per entry (INF-5: 64, was 256; with NUMB2's unpivoted points entries filled 256 and gjoin's searches
 /// spent open_ct_into's fuel; `facts_of` keeps the best-ranked ones).
 pub const FCAP: usize = 64;
-pub const GW: u64 = 6;
+/// Joins of an entry before a join drops the facts whose constant it would loosen: `r <= L + c` with `r` a loop's counter
+/// loosened once per iteration up to the sixth, and each time every callee below was walked again
+/// (docs/rca/2026-12-22-ctasm-creeping-bounds.md).
+pub const GW: u64 = 2;
 /// Joins before a zone fact (`zone_join`) that the other side has only weaker is dropped instead of weakened.
 pub const CFUEL: u64 = 8000;
 
@@ -2389,10 +2392,26 @@ fn turn(f: &GF) -> usize {
 
 fn unit(a: i128) -> bool { a == 1 || a == -1 }
 
+/// `f` holds by the ends `rows` give each of its variables alone (a fact at points needs no search).
+fn in_box(rows: &Vec<Row>, f: &GF) -> bool {
+    let mut h: i128 = 0;
+    let mut k = 0;
+    while k < f.ts.len()
+        invariant k <= f.ts.len(),
+        decreases f.ts.len() - k,
+    {
+        let (v, a) = f.ts[k];
+        let e = match end_of(rows, EV::Post(v), a > 0) { Some(e) => e, None => return false };
+        h = match a.checked_mul(e) { Some(z) => match h.checked_add(z) { Some(q) => q, None => return false }, None => return false };
+        k += 1;
+    }
+    match h.checked_add(f.c) { Some(z) => z <= 0, None => false }
+}
+
 /// Adds to `out`, while below `cap`, the facts of `cand` whose turn is `now` and that the other side (facts `y`, its
 /// rows and windows `ry`, classes `cy`) entails; returns the ones left for later turns.
 fn join_facts(cand: Vec<GF>, now: usize, y: &GRel, ry: &Vec<Row>, cy: &Vec<(Var, Var, i128)>, wj: &Vec<Row>, cap: usize, out: &mut GRel,
-    fuel: &mut u64) -> Vec<GF>
+    fuel: &mut u64, search: bool) -> Vec<GF>
 {
     let mut late: Vec<GF> = Vec::new();
     let mut k = 0;
@@ -2409,7 +2428,7 @@ fn join_facts(cand: Vec<GF>, now: usize, y: &GRel, ry: &Vec<Row>, cy: &Vec<(Var,
             } else {
                 // INF-5: a fact the other side holds as strongly needs no search
                 let held = has_fact(&y.fs, &f.ts, f.c) || by_class(ry, cy, f);
-                if held || ent(ry, f, fuel) { out.fs.push(clone_gf(f)); }
+                if held || (if search { ent(ry, f, fuel) } else { in_box(ry, f) }) { out.fs.push(clone_gf(f)); }
             }
         }
         k += 1;
@@ -2451,13 +2470,16 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
     let mut cap = usize::MAX;
     let mut xg = join_cands(g, &cg, &cj, c, b, j, &wj);
     let mut xf = if widen { join_cands(&at_points(f, c, b), &cf, &cj, c, b, j, &wj) } else { join_cands(f, &cf, &cj, c, b, j, &wj) };
+    let mut back = c.depth < 5;
+    #[cfg(not(verus_keep_ghost))]
+    if let Some(n) = std::env::var("CT_N").ok().and_then(|x| x.parse::<u64>().ok()) { back = c.depth < n; }
     let mut now: usize = 0;
     while now < TURNS
         invariant c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
         decreases TURNS - now,
     {
-        xg = join_facts(xg, now, f, &rb, &cf, &wj, if widen { usize::MAX } else { cap }, &mut out, fuel);
-        xf = join_facts(xf, now, g, &rc, &cg, &wj, cap, &mut out, fuel);
+        xg = join_facts(xg, now, f, &rb, &cf, &wj, if widen { usize::MAX } else { cap }, &mut out, fuel, true);
+        xf = join_facts(xf, now, g, &rc, &cg, &wj, cap, &mut out, fuel, back);
         if now == 0 {
             end_links(&rb, &cf, c, b, j, cap, &mut out);
             if !widen { end_links(&rc, &cg, b, c, j, cap, &mut out); }
@@ -4111,7 +4133,8 @@ fn ptr_tops(j: AbsState, u: &AbsState) -> AbsState {
 }
 
 /// Record successor `b` (facts `f`) at `pc`: covered, joined into an entry, or a new entry; the changed entry is queued.
-fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, f: GRel) {
+/// Over a backward jump, `end_lp` is the address after it: `[pc, end_lp)` is the loop (else it is `pc`).
+fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, end_lp: u64, b: AbsState, f: GRel) {
     let b = crate::infer_norm::live_x(b);
     let lb = crate::infer::lower_bound(&st.at, pc);
     let mut k = lb;
@@ -4132,10 +4155,16 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
     {
         if wf_x(&st.at[k].1) && wf_x(&s) && crate::infer_call::chain_eq(&st.at[k].1, &s) {
             let dd = st.at[k].1.depth;
-            let mut j = join_x(&st.at[k].1, &s, dd >= 3);
-            if dd >= 3 {
+            // Widened over a backward jump alone: every cycle of a call path takes one, and any other entry's ends are those
+            // of the loops around it. A window widened in straight code is lost for good (AES's round key address,
+            // `16 * round`, whose end no `cmp` names, where the round's own is known).
+            let wd = dd >= 3 && pc < end_lp;
+            let mut j = join_x(&st.at[k].1, &s, wd);
+            if wd {
                 let jn = join_x(&st.at[k].1, &s, false);
+                let w = clone_state(&j);
                 j = crate::infer::thr_ctx_x(img, &mut st.cache, pc, &s, &jn, j);
+                j = crate::infer::loop_pull(&crate::infer::loop_consts(img, pc, end_lp), &jn, &w, j);
                 j = below_zero(j, &st.at[k].1);
                 j = ptr_tops(j, &jn);
             }
@@ -4148,7 +4177,7 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
                 let mut g = gjoin(&st.gs[k], &st.at[k].1, &f, &b, &j, dd >= GW, &mut fuel);
                 #[cfg(not(verus_keep_ghost))]
                 if std::env::var("CT_PROF").is_ok() { eprintln!("J {:x} {} {}", pc, st.fuel - fuel, dd); }
-                if dd >= 3 && wf_x(&st.at[k].1) {
+                if wd && wf_x(&st.at[k].1) {
                     let jn = norm_x(join_x(&st.at[k].1, &s, false));
                     j = fact_thr(j, &jn, &g);
                 }
@@ -4336,6 +4365,7 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
             decreases succ.len() - j,
         {
             let b = &succ[j].1;
+            let end_lp = if succ[j].0 <= pc && matches!(i, Instr::Jcc { .. } | Instr::Jmp { .. }) { pc.saturating_add(n as u64) } else { succ[j].0 };
             let mut fz = st.fuel;
             let e = edge(img, seed, d, i, pc, n as u64, &s, &ga, j, b, &mut fz);
             #[cfg(not(verus_keep_ghost))]
@@ -4364,7 +4394,7 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
                             let w = wins(&nb);
                             let mut f = facts_of(&e, &w);
                             if matches!(i, Instr::Jcc { .. }) { view_links(&cat_rows(&rows_of(&f), &w), nb.lens.len(), &mut f); }
-                            absorb(img, seed, d, &mut st, succ[j].0, nb, f);
+                            absorb(img, seed, d, &mut st, succ[j].0, end_lp, nb, f);
                             if !nar { left = 0; }
                             else if let Some(t) = tgt_of(&st.at, succ[j].0, &e.nb) {
                                 let (_, nb, _) = pick(&e.ws, &e.rows, &e.nb, b, &st.at[t].1);
@@ -4373,7 +4403,7 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
                         }
                     }
                 },
-                None => absorb(img, seed, d, &mut st, succ[j].0, clone_state(b), gnone()),
+                None => absorb(img, seed, d, &mut st, succ[j].0, end_lp, clone_state(b), gnone()),
             }
             j += 1;
         }

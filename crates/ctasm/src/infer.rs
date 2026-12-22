@@ -312,6 +312,58 @@ pub fn thr_ctx_x(img: &Image, cache: &mut Vec<(u64, Vec<i128>)>, pc: u64, s: &Ab
     thr2_x(img, &own, &fb, jn, w)
 }
 
+/// Each register a `cmp $K, %r` of `[lo, hi)` (a loop's body) names, with `K` and its two neighbours.
+pub fn loop_consts(img: &Image, lo: u64, hi: u64) -> (r: Vec<(usize, i128)>) {
+    let mut r: Vec<(usize, i128)> = Vec::new();
+    let mut p = lo;
+    while p < hi
+        invariant true,
+        decreases hi - p,
+    {
+        let (i, n) = match fetch(img, p) { Some(x) => x, None => { break; } };
+        if n == 0 || n as u64 > hi - p { break; }
+        if let Instr::Alu { op: Alu::Cmp, dst: Opnd::Reg(g), src: Opnd::Imm(k), .. } = i {
+            let v = (k as u64) as i128;
+            let q = crate::taint_ops::gi(g) as usize;
+            if v > 0 { r.push((q, v - 1)); }
+            r.push((q, v));
+            if v < 0xffff_ffff_ffff_ffffi128 { r.push((q, v + 1)); }
+        }
+        p += n as u64;
+    }
+    r
+}
+
+/// `thr_ctx_x`'s result `t` for the widening `w` of the join `jn` at a loop's head: a register's upper bound that `w`
+/// lost goes to the nearest constant the loop itself compares that register with (`lp`), if there is one. The function's
+/// other constants are other loops' bounds, and each one below the loop's own costs every callee a walk
+/// (sha256's round counter climbed 60, 64, 252; docs/rca/2026-12-22-ctasm-creeping-bounds.md).
+pub fn loop_pull(lp: &Vec<(usize, i128)>, jn: &AbsState, w: &AbsState, t: AbsState) -> (r: AbsState) {
+    let mut t = t;
+    let n = t.gpr.len();
+    let mut k = 0;
+    while k < n && k < jn.gpr.len() && k < w.gpr.len()
+        invariant k <= n, t.gpr.len() == n,
+        decreases n - k,
+    {
+        let (v, j, x) = (t.gpr[k], jn.gpr[k], w.gpr[k]);
+        if v.kind == Kind::Num && j.kind == Kind::Num && x.kind == Kind::Num && x.range.hi > j.range.hi {
+            let mut hi = x.range.hi;
+            let mut q = 0;
+            while q < lp.len()
+                invariant q <= lp.len(),
+                decreases lp.len() - q,
+            {
+                if lp[q].0 == k && lp[q].1 >= j.range.hi && lp[q].1 < hi { hi = lp[q].1; }
+                q += 1;
+            }
+            if hi < x.range.hi { t.gpr.set(k, AbsVal { sec: v.sec, kind: v.kind, range: Range { lo: v.range.lo, hi, lt: v.range.lt } }); }
+        }
+        k += 1;
+    }
+    t
+}
+
 /// An entry of a running pass: its return chain's key (`chain_key`), its estimated bytes (`state_mem`) and its state.
 struct Ent { key: u64, m: u128, s: AbsState }
 
