@@ -9,6 +9,8 @@ use vstd::slice::{slice_subrange, slice_to_vec};
 use super::costs::*;
 use super::events::*;
 use super::impl_units::*;
+#[cfg(verus_keep_ghost)]
+use crate::fair::ring_grew;
 use super::needs::*;
 use super::state::*;
 #[cfg(verus_keep_ghost)]
@@ -243,6 +245,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
+            ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).v@.size),
     {
         let ghost v0 = self.v@;
@@ -327,6 +330,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             dispatch_ok(a.v@, d@, from, now, rand_of(rnd@), r.2@[0]),
             admitted_ok(a.v@, r.2@[0]),
             unit_end(a.v@, r, final(self).v@),
+            ring_grew(a.v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() + SHELL_OPS <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_finish(),
     {
         let ghost v0 = a.v@;
@@ -449,6 +453,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
+            ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat)
                 + x_draw() + x_finish(),
     {
@@ -536,6 +541,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
+            ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_adm(d@.len() as nat) + x_open(d@.len() as nat),
     {
         proof {
@@ -593,6 +599,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             dispatch_ok(old(self).v@, d, from, now, rnd, r.2@[0]),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
+            ring_grew(old(self).v@.backlog, final(self).v@.backlog),
     {
         let ghost v0 = self.v@;
         let ghost recv = v0.hist.push(Ev::Recv { now, from, bytes: d });
@@ -634,6 +641,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
+            ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_draw() + quic::api::cost::x_conn(256) + 0x100,
     {
         let ghost v0 = self.v@;
@@ -724,6 +732,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
+            ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_open(d@.len() as nat),
     {
         let ghost a = *self;
@@ -882,6 +891,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             dispatch_ok(a.v@, d@, from, now, rand_of(pool), r.2@[0]),
             admitted_ok(a.v@, r.2@[0]),
             unit_end(a.v@, r, final(self).v@),
+            ring_grew(a.v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_finish(),
     {
         let ghost cc = c as u64;
@@ -927,6 +937,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             forall|rnd: SpecRand| dispatch_ok(old(self).v@, d@, from, now, rnd, r.2@[0]),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
+            ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat)
                 + x_finish(),
     {

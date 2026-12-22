@@ -17,6 +17,8 @@ use super::routes::*;
 #[cfg(verus_keep_ghost)]
 use super::tail_view::*;
 use crate::backlog::IdRing;
+#[cfg(verus_keep_ghost)]
+use crate::fair::*;
 use crate::handler::StaticHandler;
 #[cfg(verus_keep_ghost)]
 use crate::compose::slot_tail;
@@ -478,6 +480,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_end(a.v@, r, final(self).view_spec()),
             r.1@ == c as u64,
             !pumped ==> r.0 == Some(c as u64),
+            r.0 matches Some(x) ==> x == c as u64,
+            pumped ==> ring_popped(a.v@.backlog, final(self).v@.backlog, c as u64),
+            !pumped ==> ring_grew(a.v@.backlog, final(self).v@.backlog),
             pumped && r.0 is Some ==> final(self).v@.slots.contains_key(c as u64) && !drained(
                 final(self).v@.slots[c as u64].q,
             ),
@@ -571,6 +576,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_end(a.v@, r, final(self).view_spec()),
             r.1@ == c as u64,
             r.0 == Some(c as u64),
+            pumped ==> ring_popped(a.v@.backlog, final(self).v@.backlog, c as u64),
+            !pumped ==> ring_grew(a.v@.backlog, final(self).v@.backlog),
             final(self).v@.slots.contains_key(c as u64) && final(self).v@.slots[c as u64].q == qs.last(),
             final(self).v@.hist == base0.hist,
             first_view(a.v@, base0, r.2@[0], c as u64),
@@ -612,6 +619,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_end(a.v@, r, final(self).view_spec()),
             r.1@ == c as u64,
             r.0 is None,
+            ring_popped(a.v@.backlog, final(self).v@.backlog, c as u64),
             final(self).v@.hist == base0.hist,
             first_view(a.v@, base0, r.2@[0], c as u64),
             old(b).n() - final(b).n() <= quic::api::route::x_route_remove(crate::cost::ROUTE_N as nat) + x_tm() + x_q(0) + 1,
@@ -801,6 +809,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             unit_end(a.v@, r, final(self).view_spec()),
             r.1@ == c as u64,
             !pumped ==> r.0 == Some(c as u64),
+            pumped ==> ring_popped(a.v@.backlog, final(self).v@.backlog, c as u64),
+            !pumped ==> ring_grew(a.v@.backlog, final(self).v@.backlog),
             r.0 == (if kept { Some(c as u64) } else { None }),
             kept ==> final(self).v@.slots.contains_key(c as u64) && final(self).v@.slots[c as u64].q == qs.last(),
             final(self).v@.hist == base0.hist,
@@ -936,6 +946,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             units_frame(a.v@, tail_views(base, c as u64, qs, ts, !kept, td)[0], Some(c as u64)),
             self.v@.slots.contains_key(c as u64) == kept,
             self.v@.size <= a.v@.size + 1,
+            pumped ==> ring_popped(a.v@.backlog, self.v@.backlog, c as u64),
+            !pumped ==> ring_grew(a.v@.backlog, self.v@.backlog),
     {
         let cc = c as u64;
         let v0 = a.v@;
@@ -946,6 +958,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         assert(base.slots.dom() =~= base0.slots.dom());
         lemma_timers_at(a.timers.view(), v0.timers, self.timers.view(), cc);
         lemma_ring(v0.backlog, a.backlog.items(), self.backlog.items(), c as u32, pumped, base.slots);
+        lemma_ring_popped(a.backlog.items(), self.backlog.items(), c as u32, pumped);
+        assert(w.backlog == base.backlog);
         lemma_theorem_mem_values();
         assert(base_ok(v0, base, cc));
         if !kept {
@@ -981,12 +995,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).v@ == (SpecServer { hist: h, ..old(self).v@ }),
             r.2@ == seq![final(self).v@],
             unit_end(old(self).v@, r, final(self).v@),
+            ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             r.0 is None,
     {
         let ghost v0 = self.v@;
         self.v = Ghost(SpecServer { hist: h, ..v0 });
         proof {
             assert(self.slots_ok(None));
+            lemma_grew_same(v0.backlog);
         }
         let ghost vs = seq![self.v@];
         (None, Ghost(0), Ghost(vs))
@@ -1040,6 +1056,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).inv(),
             unit_ok(old(self).v@, Unit::Timer { now, rnd: rand_of(rnd@) }, r.2@[0]),
             now < u64::MAX ==> timer_ran(old(self).v@, now, r.0, final(self).v@),
+            ring_grew(old(self).v@.backlog, final(self).v@.backlog),
             tail_ok(r, final(self).v@),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
@@ -1121,6 +1138,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         ensures
             final(self).inv(),
             unit_ok(old(self).v@, Unit::Pump { now, rnd: rand_of(rnd@) }, r.2@[0]),
+            head_pumped(old(self).v@, now, rand_of(rnd@), r.1@, r.2@[0]),
+            r.0 matches Some(c) ==> c == r.1@,
+            ring_popped(old(self).v@.backlog, final(self).v@.backlog, r.1@),
             tail_ok(r, final(self).v@),
             units_frame(old(self).v@, final(self).v@, Some(r.1@)),
             unit_frame(old(self).v@, final(self).v@, r.0),
@@ -1194,6 +1214,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             let s1 = r.2@[0];
             lemma_pump_end(v0, s1, cc, now, rand_of(rnd@), ev@, prog);
+            lemma_head_pumped(v0, s1, cc, now, rand_of(rnd@), ev@, prog);
         }
         r
     }

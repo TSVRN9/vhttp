@@ -12,6 +12,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::fair::{head_pumped, ring_grew, ring_popped};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::io::rand_of;
 use crate::io::{Io, RAND_POOL};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -233,6 +235,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             tail_ok(r, final(self).view()),
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
+            // the schedule's view of the backlog ring (`fair`)
+            ring_grew(old(self).view().backlog, final(self).view().backlog),
             old(b).n() - final(b).n() <= x_datagram(d@.len() as nat, old(self).size()),
     ;
 
@@ -253,6 +257,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             tail_ok(r, final(self).view()),
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
+            // the schedule's view of the backlog ring (`fair`)
+            ring_grew(old(self).view().backlog, final(self).view().backlog),
             // the due slot's timers are then later than `now` (or the unit is deferred)
             now < u64::MAX ==> timer_ran(old(self).view(), now, r.0, final(self).view()) || starved(
                 old(rnd)@,
@@ -280,6 +286,10 @@ pub trait Units<'a>: Sized + private::Sealed {
             tail_ok(r, final(self).view()),
             units_frame(old(self).view(), final(self).view(), Some(r.1@)),
             unit_frame(old(self).view(), final(self).view(), r.0),
+            // the ring's head was served, unless the unit is deferred
+            r.0 matches Some(c) ==> c == r.1@,
+            head_pumped(old(self).view(), now, rand_of(final(rnd)@), r.1@, r.2@[0]) && ring_popped(old(self).view().backlog, final(self).view().backlog, r.1@)
+                || final(self).view() == old(self).view() && r.0 is None && starved(old(rnd)@, old(self).view().route, None),
             old(b).n() - final(b).n() <= x_pump(old(self).size()),
     ;
 
@@ -295,6 +305,7 @@ pub trait Units<'a>: Sized + private::Sealed {
             polled_out(slot, now, final(self).view()),
             admitted_ok(old(self).view(), final(self).view()),
             unit_frame(old(self).view(), final(self).view(), Some(slot)),
+            ring_grew(old(self).view().backlog, final(self).view().backlog),
             sent_later(old(self).view(), slot, now, final(self).view()),
             old(b).n() - final(b).n() <= x_transmit(sent_since(old(self).view(), final(self).view()), old(self).size()),
     ;

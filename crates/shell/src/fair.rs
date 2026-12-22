@@ -1,0 +1,606 @@
+//! The turn's schedule and what it gives over a run (docs/master-theorem.md, clause E6): the backlog and the datagrams
+//! alternate, so while no timer is due neither waits for the other for more than one unit.
+//! - `turn_fair`: one turn. `Server::turn` ensures it.
+//! - `turn_tied`: what the turn's labels mean, over the server's views and its history. `Server::turn` ensures it.
+//! - `backlog_served`, over the whole run (`turn` ensures it, and the next one): a connection at place `i` of the
+//!   backlog ring gets to its head and is pumped there within `2 * i + 2` turns that are no timer's, whatever the other
+//!   connections do, unless one of those turns found no fresh connection IDs (`starved`).
+//! - `socket_asked`: of any two turns that are no timer's, one takes a datagram or finds the socket empty.
+//! Open: a due timer still goes before both (`wake::woke_ok`) and its turns are not counted here, so a timer due in every
+//! turn starves both; and `Turn::empty` is tied to nothing until `Io::recv` has a contract.
+//!
+//! Why alternation: one unit each is the least wait either side can give the other, and it needs one bit of state.
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::compose::{all_sent, dispatch_hist, slot_tail};
+#[cfg(verus_keep_ghost)]
+use crate::theorem::{sent_ok, starved, units_frame};
+#[allow(unused_imports)]
+use crate::theorem::{Ev, SpecServer};
+#[cfg(verus_keep_ghost)]
+use crate::units::{tail_ok, UnitOut};
+#[cfg(verus_keep_ghost)]
+use quic::h3s_event::AppEvent;
+#[allow(unused_imports)]
+use quic::route::ConnId;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_step::pump_step;
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_view::SpecRand;
+
+verus! {
+
+/// What a turn's unit was.
+pub enum Src {
+    Timer,
+    Backlog,
+    Datagram,
+    /// No timer due, nothing backlogged, nothing received.
+    Nothing,
+}
+
+/// One turn, as the schedule sees it.
+pub ghost struct Turn {
+    pub src: Src,
+    /// The backlogged connection the turn pumped: the ring's head (`pump_ran`).
+    pub pumped: Option<ConnId>,
+    /// The backlog ring between the unit and the transmit.
+    pub mid: Seq<ConnId>,
+    /// The turn asked the socket and got nothing it could take.
+    pub empty: bool,
+    /// The unit was put off: its random pool gave no fresh connection IDs (`theorem::starved`).
+    pub starved: bool,
+}
+
+/// Ring `b` is `a` with its head `c` taken out, and perhaps queued again.
+pub open spec fn ring_popped(a: Seq<ConnId>, b: Seq<ConnId>, c: ConnId) -> bool {
+    &&& a.len() > 0 && a[0] == c
+    &&& b == a.drop_first() || b == a.drop_first().push(c)
+}
+
+/// What a unit other than the backlog's may do to the ring: queue one connection at its end. None is taken out, and none
+/// moves back.
+#[verifier::opaque]
+pub open spec fn ring_grew(a: Seq<ConnId>, b: Seq<ConnId>) -> bool {
+    b == a || b.len() > 0 && b == a.push(b.last())
+}
+
+/// A ring left as it is.
+pub proof fn lemma_grew_same(a: Seq<ConnId>)
+    ensures
+        ring_grew(a, a),
+{
+    reveal(ring_grew);
+}
+
+/// The backlog step ran on the ring's head `c`: `pump_step` from `old` to `new`, every other connection as it was
+/// (`theorem::unit_step`'s `Pump`, for the head and no other).
+#[verifier::opaque]
+pub open spec fn head_pumped(old: SpecServer, now: u64, rnd: SpecRand, c: ConnId, new: SpecServer) -> bool {
+    &&& old.backlog.len() > 0 && old.backlog[0] == c
+    &&& old.slots.contains_key(c) && new.slots.contains_key(c)
+    &&& exists|ev: Seq<AppEvent>, prog: (nat, nat, nat)| #[trigger]
+        pump_step(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog)
+    &&& units_frame(old, new, Some(c))
+    &&& new.hist == old.hist
+}
+
+/// `head_pumped` from its parts.
+pub proof fn lemma_head_pumped(
+    old: SpecServer,
+    new: SpecServer,
+    c: ConnId,
+    now: u64,
+    rnd: SpecRand,
+    ev: Seq<AppEvent>,
+    prog: (nat, nat, nat),
+)
+    requires
+        old.backlog.len() > 0 && old.backlog[0] == c,
+        old.slots.contains_key(c) && new.slots.contains_key(c),
+        pump_step(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog),
+        units_frame(old, new, Some(c)),
+        new.hist == old.hist,
+    ensures
+        head_pumped(old, now, rnd, c, new),
+{
+    reveal(head_pumped);
+}
+
+/// A whole turn after its two observations (`v2`), to `v4`: the ring's head `c` pumped, then the shell's own calls on it
+/// (`vs`, its removal once droppable among them), then its transmit unless it is gone.
+pub open spec fn pump_chain(v2: SpecServer, v4: SpecServer, c: ConnId, rnd: SpecRand, vs: Seq<SpecServer>) -> bool {
+    &&& slot_tail(c, vs)
+    &&& head_pumped(v2, v2.last_now, rnd, c, vs[0])
+    &&& v4 == vs.last() || sent_ok(vs.last(), c, v2.last_now, v4)
+}
+
+/// `v0` with the turn's two observations recorded, for a turn that ended at `v1`.
+pub open spec fn observed(v0: SpecServer, v1: SpecServer) -> SpecServer {
+    SpecServer { hist: v1.hist.take(v0.hist.len() as int + 2), last_now: v1.last_now, ..v0 }
+}
+
+/// The turn from `v0` to `v1` pumped `c`, the head of `v0`'s ring.
+pub open spec fn pump_ran(v0: SpecServer, v1: SpecServer, c: ConnId) -> bool {
+    exists|rnd: SpecRand, vs: Seq<SpecServer>| #[trigger] pump_chain(observed(v0, v1), v1, c, rnd, vs)
+}
+
+/// What turn `t`'s labels say of the server and its history, for a turn from `v0` to `v1`. Its `empty` is not tied to
+/// anything yet: `Io::recv` promises nothing (open; the host's log of its calls will say it).
+#[verifier::opaque]
+pub open spec fn turn_tied(v0: SpecServer, v1: SpecServer, t: Turn) -> bool {
+    let n = v0.hist.len() as int;
+    &&& t.pumped matches Some(c) ==> pump_ran(v0, v1, c)
+    &&& t.starved ==> v1.hist.len() > n + 1 && (v1.hist[n + 1] matches Ev::Rand { bytes } && starved(bytes, v0.route, None))
+    &&& t.src is Datagram <==> exists|i: int| n <= i < v1.hist.len() && #[trigger] v1.hist[i] is Recv
+}
+
+/// The same for the turn's unit alone, from `v2` to `v3` with pool `pool`; `touched`: the slot it leaves to transmit.
+#[verifier::opaque]
+pub open spec fn unit_tied(v2: SpecServer, now: u64, pool: Seq<u8>, t: Turn, touched: Option<ConnId>, v3: SpecServer) -> bool {
+    &&& t.pumped matches Some(c) ==> (touched matches Some(x) ==> x == c) && exists|rnd: SpecRand, vs: Seq<SpecServer>|
+        #[trigger] head_pumped(v2, now, rnd, c, vs[0]) && slot_tail(c, vs) && vs.last() == v3
+    &&& t.starved ==> starved(pool, v2.route, None)
+    &&& !(t.src is Datagram) ==> v3.hist == v2.hist
+    &&& t.src is Datagram ==> exists|e: Ev| e is Recv && #[trigger] dispatch_hist(v2.hist, e, v3.hist)
+}
+
+/// `unit_tied` for a unit that is no datagram's: its result is `r`, and `ran` says a backlog step was not put off.
+pub proof fn lemma_unit_tied(
+    v2: SpecServer,
+    now: u64,
+    pool: Seq<u8>,
+    rnd: SpecRand,
+    src: Src,
+    ran: bool,
+    r: UnitOut,
+    v3: SpecServer,
+    empty: bool,
+)
+    requires
+        !(src is Datagram),
+        v3.hist == v2.hist,
+        tail_ok(r, v3),
+        src is Backlog && ran ==> head_pumped(v2, now, rnd, r.1@, r.2@[0]) && (r.0 matches Some(c) ==> c == r.1@),
+        src is Backlog && !ran ==> starved(pool, v2.route, None),
+    ensures
+        unit_tied(v2, now, pool, turn_of_unit(src, ran, r.1@, v3.backlog, empty), r.0, v3),
+{
+    reveal(unit_tied);
+    let t = turn_of_unit(src, ran, r.1@, v3.backlog, empty);
+    if let Some(c) = t.pumped {
+        let vs = r.2@;
+        assert(head_pumped(v2, now, rnd, c, vs[0]) && slot_tail(c, vs) && vs.last() == v3);
+        assert(exists|rnd: SpecRand, vs: Seq<SpecServer>|
+            #[trigger] head_pumped(v2, now, rnd, c, vs[0]) && slot_tail(c, vs) && vs.last() == v3);
+    }
+    assert(unit_tied(v2, now, pool, t, r.0, v3));
+}
+
+/// The turn's labels, from its unit's and its transmit's.
+#[verifier::spinoff_prover]
+pub proof fn lemma_turn_tied(
+    v0: SpecServer,
+    v2: SpecServer,
+    v3: SpecServer,
+    v4: SpecServer,
+    e1: Ev,
+    e2: Ev,
+    now: u64,
+    pool: Seq<u8>,
+    t: Turn,
+    touched: Option<ConnId>,
+)
+    requires
+        v2 == (SpecServer { hist: v0.hist.push(e1).push(e2), last_now: now, ..v0 }),
+        e1 is Clock,
+        e2 == (Ev::Rand { bytes: pool }),
+        unit_tied(v2, now, pool, t, touched, v3),
+        v4.last_now == now,
+        v4.hist.len() >= v3.hist.len(),
+        v4.hist.take(v3.hist.len() as int) == v3.hist,
+        all_sent(v4.hist, v3.hist.len() as int, v4.hist.len() as int),
+        match touched {
+            Some(c) => sent_ok(v3, c, now, v4),
+            None => v4 == v3,
+        },
+    ensures
+        turn_tied(v0, v4, t),
+{
+    reveal(unit_tied);
+    reveal(turn_tied);
+    let n = v0.hist.len() as int;
+    let (h2, h3, h4) = (v2.hist, v3.hist, v4.hist);
+    assert(h3.len() >= n + 2 && h3.take(n + 2) =~= h2) by {
+        if t.src is Datagram {
+            let e = choose|e: Ev| e is Recv && #[trigger] dispatch_hist(h2, e, h3);
+            assert(h3.take(n + 3).take(n + 2) =~= h2);
+            assert(h3.take(n + 3).take(n + 2) =~= h3.take(n + 2));
+        }
+    }
+    assert(h4.take(n + 2) =~= h3.take(n + 2)) by {
+        assert(h4.take(h3.len() as int).take(n + 2) =~= h4.take(n + 2));
+    }
+    assert(h4[n] == h2[n] && h4[n + 1] == h2[n + 1]) by {
+        assert(h4.take(n + 2)[n] == h4[n] && h4.take(n + 2)[n + 1] == h4[n + 1]);
+    }
+    assert(observed(v0, v4) == v2);
+    if let Some(c) = t.pumped {
+        let (rnd, vs) = choose|rnd: SpecRand, vs: Seq<SpecServer>|
+            #[trigger] head_pumped(v2, now, rnd, c, vs[0]) && slot_tail(c, vs) && vs.last() == v3;
+        assert(pump_chain(observed(v0, v4), v4, c, rnd, vs));
+    }
+    if t.src is Datagram {
+        let e = choose|e: Ev| e is Recv && #[trigger] dispatch_hist(h2, e, h3);
+        assert(h3.take(n + 3)[n + 2] == e);
+        assert(h4.take(h3.len() as int)[n + 2] == h4[n + 2]);
+        assert(h4[n + 2] is Recv);
+    } else {
+        assert forall|i: int| n <= i < h4.len() implies !(#[trigger] h4[i] is Recv) by {
+        }
+    }
+}
+
+/// Whose turn it is after a unit `src`: a backlog step hands over to the datagrams, a datagram to the backlog.
+pub open spec fn next_after(src: Src, an: bool) -> bool {
+    match src {
+        Src::Backlog => true,
+        Src::Datagram => false,
+        _ => an,
+    }
+}
+
+/// One turn's schedule: ring `a` and `an` (it is the datagrams' turn) before, `z` and `zn` after; `due`: a timer was due.
+#[verifier::opaque]
+pub open spec fn turn_fair(a: Seq<ConnId>, an: bool, due: bool, t: Turn, z: Seq<ConnId>, zn: bool) -> bool {
+    // a due timer goes first
+    &&& t.src is Timer <==> due
+    // then the backlog, but for a datagram on the datagrams' turn
+    &&& !due && a.len() > 0 ==> t.src is Backlog || an && t.src is Datagram
+    // on the datagrams' turn the socket was asked
+    &&& !due && an ==> t.src is Datagram || t.empty
+    // and so it was by a turn with nothing to do
+    &&& t.src is Nothing ==> t.empty
+    // a backlog step serves the ring's head
+    &&& t.src is Backlog && !t.starved <==> t.pumped is Some
+    &&& t.pumped matches Some(c) ==> a.len() > 0 && c == a[0] && ring_popped(a, t.mid, c)
+    // and no other unit takes a connection out of the ring
+    &&& t.pumped is None ==> ring_grew(a, t.mid)
+    &&& ring_grew(t.mid, z)
+    &&& zn == next_after(t.src, an)
+}
+
+/// The turn as its unit leaves it: the unit was `src` on slot `c`, and left the ring at `mid`; `ran`: not put off.
+pub open spec fn turn_of_unit(src: Src, ran: bool, c: ConnId, mid: Seq<ConnId>, empty: bool) -> Turn {
+    Turn {
+        src,
+        pumped: if src is Backlog && ran {
+            Some(c)
+        } else {
+            None
+        },
+        mid,
+        empty,
+        starved: src is Backlog && !ran,
+    }
+}
+
+/// The schedule's part of a turn's unit: which unit ran (`held`: a datagram was there), and what it did to the ring.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unit_fair(
+    a: Seq<ConnId>,
+    an: bool,
+    due: bool,
+    held: bool,
+    empty: bool,
+    src: Src,
+    ran: bool,
+    c: ConnId,
+    b: Seq<ConnId>,
+)
+    requires
+        src is Timer <==> due,
+        src is Backlog ==> a.len() > 0 && !(an && held) && (if ran {
+            ring_popped(a, b, c)
+        } else {
+            a == b
+        }),
+        src is Datagram ==> held && (a.len() == 0 || an),
+        src is Nothing ==> !held && a.len() == 0,
+        !due && (an || a.len() == 0) ==> held || empty,
+        !(src is Backlog) ==> ring_grew(a, b),
+    ensures
+        turn_fair(a, an, due, turn_of_unit(src, ran, c, b, empty), b, next_after(src, an)),
+{
+    reveal(turn_fair);
+    reveal(ring_grew);
+}
+
+/// A run of turns: `rings[k]` and `nexts[k]` before turn `k`, `ts[k]` the turn.
+pub ghost struct Run {
+    pub rings: Seq<Seq<ConnId>>,
+    pub nexts: Seq<bool>,
+    pub ts: Seq<Turn>,
+}
+
+#[verifier::opaque]
+pub open spec fn run_fair(r: Run) -> bool {
+    &&& r.rings.len() == r.ts.len() + 1
+    &&& r.nexts.len() == r.ts.len() + 1
+    &&& forall|k: int|
+        0 <= k < r.ts.len() ==> turn_fair(
+            r.rings[k],
+            r.nexts[k],
+            (#[trigger] r.ts[k]).src is Timer,
+            r.ts[k],
+            r.rings[k + 1],
+            r.nexts[k + 1],
+        )
+}
+
+/// `r` with one more turn.
+pub open spec fn run_push(r: Run, t: Turn, ring: Seq<ConnId>, next: bool) -> Run {
+    Run { rings: r.rings.push(ring), nexts: r.nexts.push(next), ts: r.ts.push(t) }
+}
+
+/// The turns `m` to `n` of `r`.
+pub open spec fn run_part(r: Run, m: int, n: int) -> Run {
+    Run { rings: r.rings.subrange(m, n + 1), nexts: r.nexts.subrange(m, n + 1), ts: r.ts.subrange(m, n) }
+}
+
+/// No unit of `ts` was put off for want of connection IDs.
+pub open spec fn none_starved(ts: Seq<Turn>) -> bool {
+    forall|k: int| 0 <= k < ts.len() ==> !(#[trigger] ts[k]).starved
+}
+
+/// E6 over the run, the backlog: from any turn `m` on, a connection at place `i` of the ring gets to its head and is
+/// pumped there before `2 * i + 2` turns that are no timer's have passed. Being served by a datagram or a timer does not
+/// count: neither takes a connection out of the ring.
+#[verifier::opaque]
+pub open spec fn backlog_served(r: Run) -> bool {
+    forall|m: int, n: int, d: ConnId, i: int|
+        0 <= m <= n <= r.ts.len() && #[trigger] waits(r.rings[m], d, i) && none_starved(r.ts.subrange(m, n)) && #[trigger] untimed(
+            r.ts.subrange(m, n),
+        ) >= 2 * i + 2 ==> exists|k: int| m <= k < n && (#[trigger] r.ts[k]).pumped == Some(d)
+}
+
+/// E6 over the run, the datagrams: of any two turns that are no timer's, one takes a datagram or finds the socket empty.
+#[verifier::opaque]
+pub open spec fn socket_asked(r: Run) -> bool {
+    forall|m: int, n: int|
+        0 <= m <= n <= r.ts.len() && #[trigger] untimed(r.ts.subrange(m, n)) >= 2 ==> exists|k: int|
+            m <= k < n && ((#[trigger] r.ts[k]).src is Datagram || r.ts[k].empty)
+}
+
+/// The turns among `ts` that were no timer's.
+pub open spec fn untimed(ts: Seq<Turn>) -> nat
+    decreases ts.len(),
+{
+    if ts.len() == 0 {
+        0
+    } else {
+        untimed(ts.drop_first()) + if ts[0].src is Timer {
+            0nat
+        } else {
+            1nat
+        }
+    }
+}
+
+/// Connection `d` waits at place `i` of the ring.
+pub open spec fn waits(ring: Seq<ConnId>, d: ConnId, i: int) -> bool {
+    0 <= i < ring.len() && ring[i] == d
+}
+
+/// The turns `d` has still to wait at place `i`, one less on the backlog's turn.
+pub open spec fn wait_left(i: int, next: bool) -> int {
+    2 * i + 1 + if next {
+        1int
+    } else {
+        0
+    }
+}
+
+/// One turn that does not pump `d`: it still waits, and for less after a turn that was no timer's.
+proof fn lemma_turn_waits(a: Seq<ConnId>, an: bool, t: Turn, z: Seq<ConnId>, zn: bool, d: ConnId, i: int) -> (j: int)
+    requires
+        turn_fair(a, an, t.src is Timer, t, z, zn),
+        waits(a, d, i),
+        t.pumped != Some(d),
+        !t.starved,
+    ensures
+        waits(z, d, j),
+        wait_left(j, zn) + (if t.src is Timer { 0int } else { 1int }) <= wait_left(i, an),
+{
+    reveal(turn_fair);
+    reveal(ring_grew);
+    if t.src is Backlog {
+        assert(a[0] != d);
+        assert(t.mid[i - 1] == d);
+        i - 1
+    } else {
+        i
+    }
+}
+
+proof fn lemma_backlog_served(r: Run, d: ConnId, i: int)
+    requires
+        run_fair(r),
+        waits(r.rings[0], d, i),
+        forall|k: int| 0 <= k < r.ts.len() ==> !(#[trigger] r.ts[k]).starved,
+        untimed(r.ts) >= wait_left(i, r.nexts[0]),
+    ensures
+        exists|k: int| 0 <= k < r.ts.len() && (#[trigger] r.ts[k]).pumped == Some(d),
+    decreases r.ts.len(),
+{
+    reveal(run_fair);
+    reveal(turn_fair);
+    reveal(ring_grew);
+    assert(r.ts.len() > 0);
+    if r.ts[0].pumped != Some(d) {
+        let j = lemma_turn_waits(r.rings[0], r.nexts[0], r.ts[0], r.rings[1], r.nexts[1], d, i);
+        let q = run_part(r, 1, r.ts.len() as int);
+        let us = q.ts;
+        assert(us =~= r.ts.drop_first());
+        lemma_part(r, 1, r.ts.len() as int);
+        assert forall|k: int| 0 <= k < us.len() implies !(#[trigger] us[k]).starved by {
+            assert(us[k] == r.ts[k + 1]);
+        }
+        lemma_backlog_served(q, d, j);
+        let k = choose|k: int| 0 <= k < us.len() && (#[trigger] us[k]).pumped == Some(d);
+        assert(r.ts[k + 1].pumped == Some(d));
+    }
+}
+
+proof fn lemma_socket_asked(r: Run)
+    requires
+        run_fair(r),
+        untimed(r.ts) >= if r.nexts[0] { 1nat } else { 2nat },
+    ensures
+        exists|k: int| 0 <= k < r.ts.len() && ((#[trigger] r.ts[k]).src is Datagram || r.ts[k].empty),
+    decreases r.ts.len(),
+{
+    reveal(run_fair);
+    reveal(turn_fair);
+    reveal(ring_grew);
+    assert(r.ts.len() > 0);
+    if !(r.ts[0].src is Datagram || r.ts[0].empty) {
+        let q = run_part(r, 1, r.ts.len() as int);
+        let us = q.ts;
+        assert(us =~= r.ts.drop_first());
+        lemma_part(r, 1, r.ts.len() as int);
+        assert(untimed(us) > 0);
+        lemma_socket_asked(q);
+        let k = choose|k: int| 0 <= k < us.len() && ((#[trigger] us[k]).src is Datagram || us[k].empty);
+        assert(r.ts[k + 1].src is Datagram || r.ts[k + 1].empty);
+    }
+}
+
+/// Part of a run is a run.
+proof fn lemma_part(r: Run, m: int, n: int)
+    requires
+        run_fair(r),
+        0 <= m <= n <= r.ts.len(),
+    ensures
+        run_fair(run_part(r, m, n)),
+{
+    reveal(run_fair);
+    let q = run_part(r, m, n);
+    assert forall|k: int| 0 <= k < q.ts.len() implies turn_fair(
+        q.rings[k],
+        q.nexts[k],
+        (#[trigger] q.ts[k]).src is Timer,
+        q.ts[k],
+        q.rings[k + 1],
+        q.nexts[k + 1],
+    ) by {
+        assert(q.ts[k] == r.ts[m + k]);
+    }
+}
+
+/// The run `r` stands at ring `ring`, with `next` (it is the datagrams' turn).
+#[verifier::opaque]
+pub open spec fn run_at(r: Run, ring: Seq<ConnId>, next: bool) -> bool {
+    run_fair(r) && r.rings.last() == ring && r.nexts.last() == next
+}
+
+/// `r2` is `r` with one more turn, a timer's exactly when one was due.
+#[verifier::opaque]
+pub open spec fn run_step(r: Run, r2: Run, due: bool) -> bool {
+    r2.ts.len() == r.ts.len() + 1 && r2 == run_push(r, r2.ts.last(), r2.rings.last(), r2.nexts.last()) && (r2.ts.last().src is Timer
+        <==> due)
+}
+
+/// A run of no turns.
+pub proof fn lemma_sched_new(ring: Seq<ConnId>, next: bool)
+    ensures
+        run_at(Run { rings: seq![ring], nexts: seq![next], ts: Seq::empty() }, ring, next),
+{
+    reveal(run_fair);
+    reveal(run_at);
+}
+
+/// One more turn: its unit's `t`, then the transmit on the slot it served.
+#[verifier::spinoff_prover]
+pub proof fn lemma_sched_push(
+    r: Run,
+    a: Seq<ConnId>,
+    an: bool,
+    due: bool,
+    t: Turn,
+    z: Seq<ConnId>,
+    zn: bool,
+) -> (q: Run)
+    requires
+        run_at(r, a, an),
+        turn_fair(a, an, due, t, t.mid, zn),
+        ring_grew(t.mid, z),
+    ensures
+        run_at(q, z, zn),
+        run_step(r, q, due),
+        q.ts.last() == t,
+        backlog_served(q),
+        socket_asked(q),
+{
+    let q = run_push(r, t, z, zn);
+    reveal(run_at);
+    reveal(run_step);
+    assert(run_fair(q)) by {
+        reveal(run_fair);
+        reveal(turn_fair);
+    reveal(ring_grew);
+        assert forall|k: int| 0 <= k < q.ts.len() implies turn_fair(
+            q.rings[k],
+            q.nexts[k],
+            (#[trigger] q.ts[k]).src is Timer,
+            q.ts[k],
+            q.rings[k + 1],
+            q.nexts[k + 1],
+        ) by {
+            if k < r.ts.len() {
+                assert(q.ts[k] == r.ts[k]);
+            }
+        }
+    }
+    theorem_fair(q);
+    assert(q.ts.last() == t && q.rings.last() == z && q.nexts.last() == zn);
+    assert(due == (t.src is Timer)) by {
+        reveal(turn_fair);
+    reveal(ring_grew);
+    }
+    q
+}
+
+/// E6 for the backlog and the datagrams, over the whole run.
+pub proof fn theorem_fair(r: Run)
+    requires
+        run_fair(r),
+    ensures
+        backlog_served(r),
+        socket_asked(r),
+{
+    reveal(run_fair);
+    reveal(backlog_served);
+    reveal(socket_asked);
+    assert forall|m: int, n: int, d: ConnId, i: int|
+        0 <= m <= n <= r.ts.len() && #[trigger] waits(r.rings[m], d, i) && none_starved(r.ts.subrange(m, n)) && #[trigger] untimed(
+            r.ts.subrange(m, n),
+        ) >= 2 * i + 2 implies exists|k: int| m <= k < n && (#[trigger] r.ts[k]).pumped == Some(d) by {
+        let q = run_part(r, m, n);
+        lemma_part(r, m, n);
+        lemma_backlog_served(q, d, i);
+        let k = choose|k: int| 0 <= k < q.ts.len() && (#[trigger] q.ts[k]).pumped == Some(d);
+        assert(r.ts[m + k].pumped == Some(d));
+    }
+    assert forall|m: int, n: int| 0 <= m <= n <= r.ts.len() && #[trigger] untimed(r.ts.subrange(m, n)) >= 2 implies exists|k: int|
+        m <= k < n && ((#[trigger] r.ts[k]).src is Datagram || r.ts[k].empty) by {
+        let q = run_part(r, m, n);
+        lemma_part(r, m, n);
+        lemma_socket_asked(q);
+        let k = choose|k: int| 0 <= k < q.ts.len() && ((#[trigger] q.ts[k]).src is Datagram || q.ts[k].empty);
+        assert(r.ts[m + k].src is Datagram || r.ts[m + k].empty);
+    }
+}
+
+} // verus!
