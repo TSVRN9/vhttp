@@ -338,6 +338,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             polled_out(slot, now, final(self).v@),
             admitted_ok(a.v@, final(self).v@),
             unit_frame(a.v@, final(self).v@, Some(slot)),
+            crate::fair::ring_grew(a.v@.backlog, final(self).v@.backlog),
             sent_later(a.v@, slot, now, final(self).v@),
             sent_since(a.v@, final(self).v@) == k,
             old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm() + 1,
