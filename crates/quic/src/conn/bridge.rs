@@ -22,7 +22,7 @@ impl Connection {
     pub open(super) spec fn view_spec(&self) -> SpecConn {
         SpecConn {
             now: self.now,
-            hs: SpecHs { hs_path: self.hs_path, ids: self.ids, local_tp: self.local_tp, peer_tp: self.peer_tp, hs_done: self.hs_done },
+            hs: SpecHs { hs_path: self.hs_path, ids: self.ids, local_tp: self.local_tp, peer_tp: self.peer_tp, hs_done: self.hs_done, hs_dl: self.hs_dl },
             paths: SpecPaths { paths: self.paths, chal_used: self.chal_used, spin: self.spin },
             lc: SpecLifecycle { lc: self.lc, idle: self.idle },
             spaces: SpecSpaces { recv_i: self.recv_i, recv_h: self.recv_h, recv_1: self.recv_1, sent_i: pns_of(self.rs.store(PacketKind::Initial)), sent_h: pns_of(self.rs.store(PacketKind::Handshake)), sent_1: pns_of(self.rs.store(PacketKind::OneRtt)) },
@@ -683,6 +683,17 @@ pub(super) proof fn lemma_bridge_has_path()
     }
 }
 
+/// `v_hs_dl_spec` is `hs_dl_spec` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_hs_dl_spec()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_hs_dl_spec()] #![trigger cn.hs_dl_spec()] cn.view_spec().v_hs_dl_spec() == cn.hs_dl_spec(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_hs_dl_spec()] #![trigger cn.hs_dl_spec()] cn.view_spec().v_hs_dl_spec() == cn.hs_dl_spec() by {
+        lemma_unfold_v_hs_dl_spec(cn.view_spec());
+    }
+}
+
 /// `v_hs_known_same` is `hs_known_same` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_hs_known_same()
@@ -691,6 +702,17 @@ pub(super) proof fn lemma_bridge_hs_known_same()
 {
     assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_hs_known_same(o.view_spec())] #![trigger cn.hs_known_same(o)] cn.view_spec().v_hs_known_same(o.view_spec()) == cn.hs_known_same(o) by {
         lemma_unfold_v_hs_known_same(cn.view_spec(), o.view_spec());
+    }
+}
+
+/// `v_hs_term` is `hs_term` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_hs_term()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_hs_term()] #![trigger cn.hs_term()] cn.view_spec().v_hs_term() == cn.hs_term(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_hs_term()] #![trigger cn.hs_term()] cn.view_spec().v_hs_term() == cn.hs_term() by {
+        lemma_unfold_v_hs_term(cn.view_spec());
     }
 }
 
@@ -774,6 +796,7 @@ pub(super) proof fn lemma_bridge_timers_later()
         forall|cn: Connection, now: u64| #![trigger cn.view_spec().v_timers_later(now)] #![trigger cn.timers_later(now)] cn.view_spec().v_timers_later(now) == cn.timers_later(now),
 {
     lemma_bridge_idle_term();
+    lemma_bridge_hs_term();
     lemma_bridge_rs_term();
     lemma_bridge_pto_spec();
     assert forall|cn: Connection, now: u64| #![trigger cn.view_spec().v_timers_later(now)] #![trigger cn.timers_later(now)] cn.view_spec().v_timers_later(now) == cn.timers_later(now) by {
@@ -1150,6 +1173,7 @@ pub(super) proof fn lemma_bridge_timers_cover()
         forall|cn: Connection, r: Option<u64>| #![trigger cn.view_spec().v_timers_cover(r)] #![trigger cn.timers_cover(r)] cn.view_spec().v_timers_cover(r) == cn.timers_cover(r),
 {
     lemma_bridge_idle_term();
+    lemma_bridge_hs_term();
     lemma_bridge_ack_term();
     lemma_bridge_rs_term();
     lemma_bridge_pto_spec();
@@ -1212,6 +1236,8 @@ pub(super) proof fn lemma_step_accept(first: &PlainPacket, datagram_len: usize, 
     lemma_bridge_streams_view();
     lemma_bridge_dead_view();
     lemma_bridge_events_spec();
+    lemma_bridge_hs_dl_spec();
+    lemma_bridge_live();
 }
 
 /// `backlog_step_ensures`'s ensures over the views is `conn_step_backlog_step`.

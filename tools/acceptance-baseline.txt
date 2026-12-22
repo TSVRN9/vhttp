@@ -16,7 +16,6 @@ quic::parse_payload
 quic::open_one
 quic::unprotect
 quic::unprotect_at
-quic::RecvStream::on_reset
 quic::StreamIds::on_peer_stream
 quic::Streams::apply_recv
 quic::Streams::deliver
@@ -33,7 +32,6 @@ tls::parse_finished
 tls::sign_cv
 wire::QuicVarInt as Parser::parse
 wire::QuicVarInt as Prepare::prepare
-quic::RecvStream::on_reset_b split-of quic::RecvStream::on_reset
 quic::SendStream::write_b split-of quic::SendStream::write
 quic::Streams::apply_recv_b split-of quic::Streams::apply_recv
 quic::Streams::deliver_at_b split-of quic::Streams::deliver_at

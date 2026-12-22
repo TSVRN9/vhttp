@@ -804,6 +804,7 @@ proof fn lemma_buf_bound(b: Seq<u8>)
         b.len() < REQ_BUF_CAP,
 {
     lemma_frame_header_bounds(b);
+    lemma_req_buf_cap_tied();
 }
 
 /// Appending `p` to both the received bytes and the buffer preserves `split_ok`.

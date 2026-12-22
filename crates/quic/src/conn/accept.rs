@@ -1,10 +1,23 @@
 //! Accept.
 
 use super::*;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use crate::api_spec::p10a::hs_deadline;
 
 verus! {
 
 broadcast use crate::crx::lemma_crx_ok_closed;
+
+/// How long a client has to finish the handshake (`hs_timeout_us`).
+const HS_TIMEOUT_US: u64 = 10_000_000;
+
+/// The handshake deadline of a connection accepted at `now`.
+fn hs_deadline_at(now: u64) -> (r: u64)
+    ensures
+        r == hs_deadline(now),
+{
+    crate::lifecycle::sat_add(now, HS_TIMEOUT_US)
+}
 
 impl Connection {
 
@@ -28,6 +41,7 @@ impl Connection {
                 > MAX_CID_LEN || !local_tp_ok(local_tp@)),
             r matches Some(c) ==> c.wf() && c.out_log() == Seq::<SpecOutDatagram>::empty(),
             r matches Some(c) ==> c.settled(),
+            r matches Some(c) ==> c.hs_dl_spec() == hs_deadline(now) && !c.live(PacketKind::OneRtt),
             r matches Some(c) ==> c.paths.ids() == seq![path],
             r matches Some(c) ==> c.odcid_spec() == first.dcid@,
             //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
@@ -97,6 +111,7 @@ impl Connection {
             paths,
             lc: Lifecycle::new(),
             idle: IdleTimer::new(now),
+            hs_dl: hs_deadline_at(now),
             recv_i: RecvPns::new(PacketKind::Initial),
             recv_h: RecvPns::new(PacketKind::Handshake),
             recv_1: RecvPns::new(PacketKind::OneRtt),

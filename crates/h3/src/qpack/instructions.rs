@@ -131,6 +131,13 @@ proof fn lemma_qpack_allowed(b: Seq<u8>)
 {
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9204#section-3.1
+//# If this index is received on the encoder stream, this MUST be treated as a connection error of type
+//# QPACK_ENCODER_STREAM_ERROR.
+//= https://www.rfc-editor.org/rfc/rfc9204#section-7.4
+//# If an implementation encounters a value larger than it is able to decode, this MUST be treated as a stream error
+//# of type QPACK_DECOMPRESSION_FAILED if on a request stream or a connection error of the appropriate type if on
+//# the encoder or decoder stream.
 /// Scans the peer's encoder-stream bytes; see `rfc_encoder_stream`.
 pub fn process_encoder_stream(buf: &[u8]) -> (r: (Result<usize, u64>, Ghost<nat>))
     ensures
@@ -172,7 +179,7 @@ pub fn process_encoder_stream(buf: &[u8]) -> (r: (Result<usize, u64>, Ghost<nat>
             assert(rest@ =~= buf@.skip(pos as int));
             lemma_prefix_int_consumed(5, rest@);
         }
-        let (pi, Ghost(cp)) = parse_prefix_int_w(5, rest);
+        let (pi, Ghost(cp)) = parse_prefix_int(5, rest);
         proof {
             work = work + cp;
         }
@@ -393,7 +400,7 @@ pub fn process_decoder_stream(buf: &[u8]) -> (r: (Result<usize, u64>, Ghost<nat>
             assert(rest@ =~= buf@.skip(pos as int));
             lemma_prefix_int_consumed(6, rest@);
         }
-        let (pi, Ghost(cp)) = parse_prefix_int_w(6, rest);
+        let (pi, Ghost(cp)) = parse_prefix_int(6, rest);
         proof {
             work = work + cp;
         }

@@ -397,19 +397,6 @@ pub proof fn lemma_within_refl(p: Seq<SpecPending>)
     }
 }
 
-/// `set_off` keeps the entries within.
-pub proof fn lemma_within_update(p: Seq<SpecPending>, i: int, off: nat)
-    requires
-        0 <= i < p.len(),
-    ensures
-        pq_within(p, p.update(i, SpecPending { off, ..p[i] })),
-{
-    let q = p.update(i, SpecPending { off, ..p[i] });
-    assert forall|j: int| 0 <= j < q.len() implies pq_in(p, #[trigger] q[j]) by {
-        assert(p[j].id == q[j].id && p[j].data == q[j].data);
-    }
-}
-
 /// A connection op's streams step keeps a request entry: the released set and the receive histories of ended streams
 /// are kept (a terminal history takes no more events), and the limits do not fall.
 pub proof fn lemma_req_entry_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Streams>, s: u64)
@@ -744,17 +731,6 @@ pub proof fn lemma_rx_of_skip(rest: Seq<SpecStreamEvent>, x: u64)
         assert(rx_of(rest.take(1), x) =~= Seq::<SpecStreamEvent>::empty());
         assert(rx_of(rest, x) =~= rx_of(rest.skip(1), x));
     }
-}
-
-/// A batch event names stream `id`: a request entry on `id` is not drained-only, since its events are held.
-pub proof fn lemma_batch_has(rest: Seq<SpecStreamEvent>, id: u64)
-    requires
-        rest.len() > 0,
-        rx_event_id(rest[0]) == Some(id),
-    ensures
-        rx_of(rest, id).len() > 0,
-{
-    lemma_rx_of_nonempty(rest, 0, id);
 }
 
 

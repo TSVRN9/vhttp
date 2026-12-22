@@ -27,17 +27,6 @@ pub proof fn lemma_peer_tp_stream_ok(t: SpecTp)
 {
 }
 
-/// Every client transport parameters extension that parses satisfies `stream_tp_ok`.
-pub proof fn theorem_parsed_peer_stream_ok(b: Seq<u8>)
-    ensures
-        rfc_transport_params(b, true) matches Ok(t) ==> stream_tp_ok(t),
-{
-    theorem_peer_tp_wf(b);
-    if let Ok(t) = rfc_transport_params(b, true) {
-        lemma_peer_tp_stream_ok(t);
-    }
-}
-
 // =============================================================================
 // Our transport parameters
 // =============================================================================

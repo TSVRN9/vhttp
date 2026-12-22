@@ -13,7 +13,11 @@ use crate::api_spec::h3_must::h3_must_close;
 use crate::api_spec::h3_step::*;
 use crate::api_spec::h3_view::SpecH3;
 #[allow(unused_imports)]
+use crate::codes::*;
+#[allow(unused_imports)]
 use crate::conn::*;
+#[allow(unused_imports)]
+use crate::frame::*;
 use crate::message::{Response, SpecResponse};
 #[allow(unused_imports)]
 use crate::request::SpecReqEvent;
@@ -21,7 +25,8 @@ use crate::uni::SeenUni;
 use byteq::budget::Budget;
 use byteq::capvec::CapVec;
 use crate::limits::H3_MAX_PEER_STREAMS;
-use wire::varint::VARINT_MAX;
+#[allow(unused_imports)]
+use wire::varint::*;
 // A spec fn: erased from a plain (non-Verus) build, so imported only where ghost code is kept.
 #[cfg(verus_keep_ghost)]
 use crate::message::valid_response_f;
@@ -78,6 +83,8 @@ pub open spec fn h3_written(o: Seq<SpecOutput>, y: u64) -> bool {
     exists|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite && o[i]->StreamWrite_stream_id == y
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9204#section-4.2
+//# Each endpoint MUST initiate, at most, one encoder stream and, at most, one decoder stream.
 /// Every StreamWrite of `o` is on stream `id` (ruling H34F-R16: a peer-event call writes only the stream it was fed,
 /// `start` only our control stream).
 pub open spec fn h3_writes_only(o: Seq<SpecOutput>, id: u64) -> bool {
@@ -258,6 +265,35 @@ pub open spec fn h3_inv(v: SpecH3) -> bool {
         (v.v_req_known(x) ==> x % 4 == 0 && !(v.v_req_state(x)->0.fin_seen && !v.v_req_state(x)->0.send_open))
             && (v.v_req_receiving(x) ==> !v.v_req_state(x)->0.fin_seen) && (v.v_uni_known(x) ==> x % 4 == 2)
 }
+
+/// The bytes `c` of our control stream, as the peer reads them, open with the control stream type and then one whole
+/// SETTINGS frame that carries `our_settings` (RFC 9114 §3.2, §6.2.1, cited at `ctrl_preamble`).
+pub open spec fn h3_settings_first(c: Seq<u8>) -> bool {
+    &&& rfc_varint_decode(c) == Some((1nat, STREAM_CONTROL))
+    &&& rfc_frame_header(c.skip(1)) matches Some((h, ty, len)) && ty == FRAME_SETTINGS && 1 + h + len <= c.len()
+        && rfc_frame_payload(ty, c.skip(1).subrange(h as int, h + len)) == Ok::<SpecFrame, u64>(
+        SpecFrame::Settings(our_settings()),
+    )
+}
+
+/// Our control stream and GOAWAYs, which `H3Api::lemma_wf` states: nothing is written, or our SETTINGS come first and
+/// only GOAWAY frames follow; the GOAWAY ids never increase (RFC 9114 §5.2, cited at `nonincreasing`), are client
+/// bidirectional stream IDs above every request accepted, and each frame's payload decodes to its id. Opaque: only a
+/// caller that needs it pays for its quantifiers.
+#[verifier::opaque]
+pub open spec fn h3_ctrl_ok(v: SpecH3) -> bool {
+    let (c, g, top) = (v.v_ctrl_bytes(), v.v_goaways(), v.v_highest_accepted());
+    &&& c.len() == 0 ==> g.len() == 0
+    &&& c.len() > 0 ==> c == ctrl_preamble() + goaway_frames(g) && h3_settings_first(c)
+    &&& nonincreasing(g)
+    &&& top is Some ==> top->0 % 4 == 0
+    &&& forall|i: int|
+        0 <= i < g.len() ==> (#[trigger] g[i]) % 4 == 0 && (top is Some ==> top->0 < g[i]) && rfc_frame_payload(
+            FRAME_GOAWAY,
+            spec_varint(g[i]),
+        ) == Ok::<SpecFrame, u64>(SpecFrame::Goaway(g[i]))
+}
+
 /// The streams h3 tracks (ruling QSG-R3): its two tables' entries.
 pub open spec fn h3_load(v: SpecH3) -> nat {
     v.rstate.dom().len() + v.uset.len()
@@ -409,6 +445,7 @@ pub trait H3Api: Sized {
         ensures
             self.mem_len() <= mem_h3(),
             h3_inv(self.view()),
+            h3_ctrl_ok(self.view()),
             h3_load_ok(self.view()),
     ;
 
@@ -650,6 +687,8 @@ pub proof fn sat_H3Api(stream_id: u64, data: Seq<u8>, fin: bool, code: u64, resp
         allowed_h3_body_err(r.1, stream_id, data),
         h3_inv(r.0),
         h3_inv(r.1),
+        h3_ctrl_ok(r.0),
+        h3_ctrl_ok(r.1),
         h3_close_codes_ok(outs_view(Seq::empty())),
         h3_writes_le(outs_view(Seq::empty()), 0),
         h3_writes_new(r.1, r.1, outs_view(Seq::empty())),
@@ -660,6 +699,7 @@ pub proof fn sat_H3Api(stream_id: u64, data: Seq<u8>, fin: bool, code: u64, resp
         h3_fed_kept(r.1, r.1, stream_id, fin),
 {
     reveal(h3_must_close);
+    reveal(h3_ctrl_ok);
     let c = h3_closed_view();
     let f = SpecH3 { closed: false, ..c };
     assert(outs_view(Seq::<Output>::empty()) =~= Seq::<SpecOutput>::empty());
