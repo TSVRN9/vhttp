@@ -31,7 +31,7 @@ use vstd::prelude::*;
 verus! {
 
 /// The number of steps `agrees` promises.
-proof fn lemma_steps(
+pub proof fn lemma_steps(
     m: MirCrate, pol: CallPolicy, i: nat, e: EEnv, mem: Mem, vs: Seq<EV>, args: Seq<Val>, slots: Seq<Val>, rs: Seq<Option<Rg>>, io: Io, fuel: nat, fr: Frame,
 ) -> (n: nat)
     requires

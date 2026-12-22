@@ -438,39 +438,72 @@ proof fn lemma_started_sat(img: Image, t: Boot, stk: nat)
     assert(started(img, t, stk, x));
 }
 
-/// The check of the shipped file: start-up is right, so the claim holds of it once `rt_start` has its row, exactly if the MIR is defined; and there is a
-/// start with `stk` bytes of stack, up to 16 MiB, so the claim is about something.
-pub fn check_start(img: &Image, t: &Boot) -> (ok: bool)
-    ensures
-        ok ==> forall|m: MirCrate, i: nat, stk: nat| #[trigger] main_refines(*img, m, *t, i, stk) ==>
-            runs_as_mir(*img, m, *t, i, stk) && (defined(m, i) ==> runs_exactly(*img, m, *t, i, stk)),
-        ok ==> forall|w: World, kn: spec_fn(u64) -> Known, r: EffRow, stk: nat| w.img == *img && #[trigger] main_row(w, *t, kn, r, stk) ==>
-            runs_as_mir(*img, w.m, *t, r.inst as nat, stk),
-        ok ==> forall|stk: nat| stk + 8 <= STK_WIT() ==> #[trigger] can_start(*img, *t, stk),
+/// What start-up proved right gives of the file `img`: the claim, once `rt_start` has its row; so too from a row with effects (`eff_whole`); exactly, if the
+/// MIR is defined. And there is a start with `stk` bytes of stack, up to 16 MiB, so the claim is about something.
+pub open spec fn start_right(img: Image, t: Boot) -> bool {
+    &&& forall|m: MirCrate, i: nat, stk: nat| #[trigger] main_refines(img, m, t, i, stk) ==> runs_as_mir(img, m, t, i, stk)
+    &&& forall|w: World, kn: spec_fn(u64) -> Known, r: EffRow, stk: nat| w.img == img && #[trigger] main_row(w, t, kn, r, stk) ==>
+        runs_as_mir(img, w.m, t, r.inst as nat, stk)
+    &&& forall|m: MirCrate, i: nat, stk: nat| #[trigger] runs_as_mir(img, m, t, i, stk) && defined(m, i) ==> runs_exactly(img, m, t, i, stk)
+    &&& forall|stk: nat| stk + 8 <= STK_WIT() ==> #[trigger] can_start(img, t, stk)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_by_row(img: Image, t: Boot)
+    requires boot_ok(img, t),
+    ensures forall|w: World, kn: spec_fn(u64) -> Known, r: EffRow, stk: nat| w.img == img && #[trigger] main_row(w, t, kn, r, stk) ==>
+        runs_as_mir(img, w.m, t, r.inst as nat, stk),
 {
-    hide(runs_exactly);
-    hide(defined);
-    hide(started);
-    hide(start_sat);
     hide(main_row);
-    hide(runs_as_mir);
     hide(main_refines);
+    hide(runs_as_mir);
     hide(boot_ok);
-    let ok = check_boot(img, t);
-    proof {
-        if ok {
-            assert forall|m: MirCrate, i: nat, stk: nat| #[trigger] main_refines(*img, m, *t, i, stk) implies
-                runs_as_mir(*img, m, *t, i, stk) && (defined(m, i) ==> runs_exactly(*img, m, *t, i, stk)) by {
-                theorem_whole(*img, m, *t, i, stk);
-                if defined(m, i) { theorem_exact(*img, m, *t, i, stk); }
-            }
-            assert forall|w: World, kn: spec_fn(u64) -> Known, r: EffRow, stk: nat| w.img == *img && #[trigger] main_row(w, *t, kn, r, stk) implies
-                runs_as_mir(*img, w.m, *t, r.inst as nat, stk) by {
-                theorem_main(w, *t, kn, r, stk);
-            }
-            assert forall|stk: nat| stk + 8 <= STK_WIT() implies #[trigger] can_start(*img, *t, stk) by { lemma_started_sat(*img, *t, stk); }
-        }
+    assert forall|w: World, kn: spec_fn(u64) -> Known, r: EffRow, stk: nat| w.img == img && #[trigger] main_row(w, t, kn, r, stk) implies
+        runs_as_mir(img, w.m, t, r.inst as nat, stk) by {
+        theorem_main(w, t, kn, r, stk);
+        theorem_whole(img, w.m, t, r.inst as nat, stk);
     }
+}
+
+proof fn lemma_right_whole(img: Image, t: Boot)
+    requires boot_ok(img, t),
+    ensures forall|m: MirCrate, i: nat, stk: nat| #[trigger] main_refines(img, m, t, i, stk) ==> runs_as_mir(img, m, t, i, stk),
+{
+    assert forall|m: MirCrate, i: nat, stk: nat| #[trigger] main_refines(img, m, t, i, stk) implies runs_as_mir(img, m, t, i, stk) by { theorem_whole(img, m, t, i, stk); }
+}
+
+proof fn lemma_right_exact(img: Image, t: Boot)
+    ensures forall|m: MirCrate, i: nat, stk: nat| #[trigger] runs_as_mir(img, m, t, i, stk) && defined(m, i) ==> runs_exactly(img, m, t, i, stk),
+{
+    assert forall|m: MirCrate, i: nat, stk: nat| #[trigger] runs_as_mir(img, m, t, i, stk) && defined(m, i) implies runs_exactly(img, m, t, i, stk) by {
+        theorem_exact(img, m, t, i, stk);
+    }
+}
+
+proof fn lemma_right_start(img: Image, t: Boot)
+    requires boot_ok(img, t), start_sat(img, t.start),
+    ensures forall|stk: nat| stk + 8 <= STK_WIT() ==> #[trigger] can_start(img, t, stk),
+{
+    assert forall|stk: nat| stk + 8 <= STK_WIT() implies #[trigger] can_start(img, t, stk) by { lemma_started_sat(img, t, stk); }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_start_right(img: Image, t: Boot)
+    requires boot_ok(img, t), start_sat(img, t.start),
+    ensures start_right(img, t),
+{
+    lemma_right_whole(img, t);
+    lemma_by_row(img, t);
+    lemma_right_exact(img, t);
+    lemma_right_start(img, t);
+}
+
+/// **The check of the shipped file.**
+pub fn check_start(img: &Image, t: &Boot) -> (ok: bool)
+    ensures ok ==> start_right(*img, *t),
+{
+    let ok = check_boot(img, t);
+    proof { if ok { lemma_start_right(*img, *t); } }
     ok
 }
 

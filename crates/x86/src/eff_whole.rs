@@ -148,7 +148,11 @@ proof fn lemma_fits(w: World, t: Boot, kn: Known, r: EffRow, x: Start, c: ECall,
     let e = env_of(me, pl);
     assert(honest(pl)) by {
         assert(fixed(env_of(me, c.pl), e));
-        assert forall|j: ctmir::mir::InstanceDef| 0 < #[trigger] (pl.func)(j) < 0x1_0000_0000_0000_0000 by { assert(pl.func == c.pl.func); }
+        assert forall|j: ctmir::mir::InstanceDef| 0 < #[trigger] (pl.func)(j) < 0x1_0000_0000_0000_0000 by {
+            let d = env_of(|_h, _c| arbitrary(), c.pl);
+            assert(0 < (d.func)(j) <= u64::MAX);
+            assert(e.func == env_of(me, c.pl).func);
+        }
     }
     lemma_main_out(w, t, r, x, c, me, pl, 0);
     assert forall|n: nat| exists|fuel: nat| allowed(#[trigger] main_out(w.m, i, e, at, mode, fuel), #[trigger] f(n)) by {
