@@ -3,6 +3,7 @@
 use crate::fmt::*;
 use crate::pager::*;
 use crate::redo::*;
+use crate::refused::*;
 use crate::vol::*;
 use db_disk::disk::*;
 use db_disk::page::PAGE;
@@ -143,8 +144,8 @@ proof fn lemma_goes_on(w: Pgs, m: Meta, fl: Seq<u64>, cur: u64, av: Seq<bool>, g
     assert(used(m, fl, cur));
 }
 
-/// The free list, and which of the pages below `m.hwm` are in use. `None`: there is no such list.
-fn free_list<D: Disk>(vol: &Vol<D>, m: &Meta) -> (r: Result<Option<(Ghost<Seq<u64>>, Vec<bool>)>, DbError>)
+/// The free list, and which of the pages below `m.hwm` are in use. `Ok(Err(p))`: there is no such list, as was seen at page `p`.
+fn free_list<D: Disk>(vol: &Vol<D>, m: &Meta) -> (r: Result<Result<(Ghost<Seq<u64>>, Vec<bool>), u64>, DbError>)
     requires
         vol.inv(),
         !vol.dead(),
@@ -153,12 +154,12 @@ fn free_list<D: Disk>(vol: &Vol<D>, m: &Meta) -> (r: Result<Option<(Ghost<Seq<u6
         vol.pgs().len() <= usize::MAX,
         stored_to(vol.pgs(), m.hwm as int),
     ensures
-        r matches Ok(Some((fl, av))) ==> {
+        r matches Ok(Ok((fl, av))) ==> {
             &&& free_ok(vol.pgs(), *m, fl@)
             &&& av@.len() == m.hwm
             &&& forall|x: u64| #[trigger] yes(av@, x) <==> used(*m, fl@, x)
         },
-        r matches Ok(None) ==> forall|gl: Seq<u64>| !#[trigger] formed(vol.pgs(), *m, gl),
+        r matches Ok(Err(_)) ==> forall|gl: Seq<u64>| !#[trigger] formed(vol.pgs(), *m, gl),
         r is Err ==> vol.faulty(),
 {
     let ghost w = vol.pgs();
@@ -199,7 +200,7 @@ fn free_list<D: Disk>(vol: &Vol<D>, m: &Meta) -> (r: Result<Option<(Ghost<Seq<u6
             }
         }
         if cur >= av.len() as u64 || !av[cur as usize] {
-            return Ok(None);
+            return Ok(Err(cur));
         }
         assert(yes(av@, cur));
         assert(w[cur as int] is Some);
@@ -213,7 +214,7 @@ fn free_list<D: Disk>(vol: &Vol<D>, m: &Meta) -> (r: Result<Option<(Ghost<Seq<u6
                     lemma_le64_inj(y, next);
                 }
             }
-            return Ok(None);
+            return Ok(Err(cur));
         }
         proof {
             lemma_walk(w, *m, fl, cur, av@, next);
@@ -231,11 +232,11 @@ fn free_list<D: Disk>(vol: &Vol<D>, m: &Meta) -> (r: Result<Option<(Ghost<Seq<u6
             assert(seen(w, *m, fl, cur, i));
         }
     }
-    Ok(Some((Ghost(fl), av)))
+    Ok(Ok((Ghost(fl), av)))
 }
 
 /// Checks that the volume is a committed state, all but what the pages in use hold; also which pages those are.
-pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>, Vec<bool>), DbError>)
+pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>, Vec<bool>), Refused>)
     requires
         old(vol).inv(),
         !old(vol).dead(),
@@ -259,6 +260,7 @@ pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>
             &&& atomic(old(vol).hist(), final(vol).hist(), trim(old(vol).pgs()), trim(old(vol).pgs()))
             &&& r is Ok ==> final(vol).pgs() == old(vol).pgs()
         },
+        r matches Err(e) ==> forall|d: DiskState| #[trigger] fair(e, d),
         r is Err ==> old(vol).faulty() || !is_formed(old(vol).pgs()) || old(vol).cap() < 2,
 {
     let ghost s = vol.pgs();
@@ -272,12 +274,17 @@ pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>
         lemma_steps_refl(vol.dev(), any());
     }
     if vol.len() == 0 {
-        return Err(DbError::Corrupt);
+        return Err(Refused::Broken(0));
     }
-    vol.settle(1)?;
+    if let Err(e) = vol.settle(1) {
+        return Err(unread(e));
+    }
     let ghost v1 = *vol;
     assert(v1.pgs()[0] is Some);
-    let d = vol.read(0)?;
+    let d = match vol.read(0) {
+        Ok(d) => d,
+        Err(e) => return Err(unread(e)),
+    };
     let m = Meta { head: get_le64(&d, 0), hwm: get_le64(&d, 8), root: get_le64(&d, 16) };
     let e = meta_of(&m);
     let ok = same(&d, &e);
@@ -291,7 +298,7 @@ pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>
         }
     }
     if !ok || m.hwm < 1 || m.hwm > vol.len() as u64 {
-        return Err(DbError::Corrupt);
+        return Err(Refused::Broken(0));
     }
     let r = vol.settle(m.hwm as usize);
     proof {
@@ -300,10 +307,13 @@ pub fn allocator<D: Disk>(vol: &mut Vol<D>) -> (r: Result<(Meta, Ghost<Seq<u64>>
             dbspec::lift::lemma_atomic_trans(old(vol).hist(), v1.hist(), vol.hist(), trim(s), trim(s), trim(s));
         }
     }
-    r?;
-    match free_list(vol, &m)? {
-        None => Err(DbError::Corrupt),
-        Some((fl, av)) => {
+    if let Err(e) = r {
+        return Err(unread(e));
+    }
+    match free_list(vol, &m) {
+        Err(e) => Err(unread(e)),
+        Ok(Err(at)) => Err(Refused::Broken(at)),
+        Ok(Ok((fl, av))) => {
             proof {
                 let w = vol.pgs();
                 assert(fills(v1.pgs(), w));

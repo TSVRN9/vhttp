@@ -58,12 +58,19 @@ Alternatives not taken: a flag "closed properly" to skip the check (trusts the f
 | `table` | pages by number: a hash table |
 | `cache` | the pages read last, 256 sets of 8, behind a lock |
 | `grow` | a longer file is the same database |
+| `refused` | why a device is not opened, and what each reason vouches for |
 | `pager` | one transaction's write buffer, page allocator, commit, rollback; the tree's `PageStore`. `Reader`: the same, read only |
 | `kv` | the tree on it; `is_db`: the pages are a database and none is lost |
 
-Block 0 is a sealed page: `vdbfile3`, the length of both logs together in blocks (8 bytes, little endian), zeros. It is written once, last thing in `create`; `open`
+Block 0 is a sealed page: `vdbfile4`, the name of the format of the whole file (a change anywhere in it, the log included, changes the name), the length of both logs together in blocks (8 bytes, little endian), zeros. It is written once, last thing in `create`; `open`
 writes the same bytes back. Then the logs, then groups of 512 blocks: 4 for tables, 508 pages. The first record of a log, the root: its generation (4), the
 device's size in blocks (8), the first table (4092).
+
+**Errors name what is damaged.** `DbError::Read` (the device gave nothing) and `Corrupt` (a wrong checksum, or an old version) carry a `Place`: a page, the table of 508 pages, the table of the
+tables, or `Unsaid`. Proved up to `Vol::read`: a read of page `p` blames `p` or its table (`DbError::blames`); that the device returned bad bytes just then cannot be said, as reads leave no trace.
+`NotOpened.why` is a `Refused`: `NotOurs`, `Format` (the last byte of the name in block 0), `Shorter` (both sizes), `Header`, `Log`, `Damaged` (a place and a kind), `Broken` (the free list or the tree does not go on at this
+page, with every checksum right), `Io`, `TooBig`. Proved up to `api` and `Sql` (`refused::fair`): `Shorter` only if the device has fewer blocks than it names; `NotOurs` and `Format` only if block 0 can be read
+so, or the device may fail. The others say where the open ended, and are not proved to be exact.
 
 Pages from the high-water mark on mean nothing: `redo::trim` leaves them out of what a crash can leave.
 

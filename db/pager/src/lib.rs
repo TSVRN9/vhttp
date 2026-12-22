@@ -13,6 +13,7 @@ pub mod pager;
 pub mod place;
 pub mod patch;
 pub mod redo;
+pub mod refused;
 pub mod reopen;
 pub mod store;
 pub mod table;

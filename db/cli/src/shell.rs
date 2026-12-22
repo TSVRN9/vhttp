@@ -5,6 +5,7 @@ use db_query::exec::Out;
 use db_query::sem::SqlErr;
 use db_query::val::{Val, Value};
 use dbkv::session::{Fail, Sql};
+use dbpager::refused::{Refused, FORMAT};
 use dbspec::seams::{Damage, DbError, Harm, Place};
 use std::io::{self, Write};
 
@@ -58,8 +59,8 @@ pub fn why(f: &Fail) -> String {
         Fail::Store(DbError::Io) => "Io: the device failed; .open the database again to see what was kept".into(),
         Fail::Store(DbError::TooBig) => "TooBig: a row, a key or the transaction is too large; it is rolled back".into(),
         Fail::Store(DbError::Full) => "Full: no room for more pages; the transaction is rolled back; dbsh --grow-mib makes the file longer".into(),
-        Fail::Store(DbError::Read) => "Read: a page could not be read; the transaction is rolled back".into(),
-        Fail::Store(DbError::Corrupt) => "Corrupt: a page is damaged; the transaction is rolled back".into(),
+        Fail::Store(DbError::Read(w)) => format!("Read: {} cannot be read; the transaction is rolled back", place(w)),
+        Fail::Store(DbError::Corrupt(w)) => format!("Corrupt: {} is damaged; the transaction is rolled back; .check names all that is", place(w)),
         // a SQL database never lends its device (`Sql::inv`)
         Fail::Store(DbError::Busy) => "Busy: the device is out for a flush; run it again".into(),
         Fail::RolledBack => "RolledBack: the transaction was rolled back by an earlier error; ROLLBACK ends it".into(),
@@ -101,9 +102,31 @@ pub fn damage(d: &Damage) -> String {
         Harm::Unreadable => "cannot be read",
         Harm::Wrong => "has a wrong checksum or is an old version",
     };
-    match d.place {
-        Place::Page(p) => format!("page {p} {what}"),
-        Place::Table(p) => format!("the table of pages {p} to {} {what}", p + 507),
+    format!("{} {what}", place(&d.place))
+}
+
+/// Why a file is not opened.
+pub fn refused(e: &Refused) -> String {
+    match e {
+        Refused::Io => "the device failed".into(),
+        Refused::NotOurs => "not a database".into(),
+        Refused::Format(v) => format!("a database in format {}; this program reads format {} only", v.escape_ascii(), FORMAT as char),
+        Refused::Shorter { was, is } => format!("cut short: the file had at least {was} blocks of 4 KiB and has {is}"),
+        Refused::Header(Harm::Unreadable) => "block 0, the header, cannot be read".into(),
+        Refused::Header(Harm::Wrong) => "block 0, the header, is damaged".into(),
+        Refused::Log => "the log is damaged".into(),
+        Refused::Damaged(d) => damage(d),
+        Refused::Broken(p) => format!("the free list or the tree is broken at page {p}, though no checksum is wrong: not written by this program"),
+        Refused::TooBig => "more blocks than this machine counts".into(),
+    }
+}
+
+fn place(w: &Place) -> String {
+    match w {
+        Place::Page(p) => format!("page {p}"),
+        Place::Table(p) => format!("the table of pages {p} to {}", p + 507),
+        Place::Index => "the table of the tables".into(),
+        Place::Unsaid => "a page".into(),
     }
 }
 

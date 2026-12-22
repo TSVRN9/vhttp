@@ -15,14 +15,18 @@ use db_disk::page::*;
 use db_disk::part::*;
 #[allow(unused_imports)]
 use db_disk::wal::*;
+use crate::refused::*;
+use dbspec::seams::Harm;
 use vstd::prelude::*;
 
 verus! {
 
 // --- the header ---
 
+/// The name of the format of the whole file, `vdbfile4`: whatever changes in any part of it, the log included, changes this, so that an older file is
+/// refused by its first block (`Refused::Format`).
 pub open spec fn magic() -> Seq<u8> {
-    seq![0x76, 0x64, 0x62, 0x66, 0x69, 0x6c, 0x65, 0x33]
+    seq![0x76, 0x64, 0x62, 0x66, 0x69, 0x6c, 0x65, 0x34]
 }
 
 /// The page in block 0 of a database whose log has `n` blocks.
@@ -107,7 +111,7 @@ fn head_of(n: u64) -> (d: Vec<u8>)
     ensures
         d@ == head(n),
 {
-    let mut d: Vec<u8> = vec![0x76, 0x64, 0x62, 0x66, 0x69, 0x6c, 0x65, 0x33];
+    let mut d: Vec<u8> = vec![0x76, 0x64, 0x62, 0x66, 0x69, 0x6c, 0x65, 0x34];
     assert(d@ =~= magic());
     push_le64(&mut d, n);
     fill(&mut d);
@@ -214,7 +218,7 @@ spec fn flushed_past(a: Media, b: Media) -> bool {
 }
 
 /// The log's size from the header, which is durable afterwards, as is everything else that was not in flight at a crash.
-fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
+fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, Refused>)
     requires
         old(dev)@.ready(),
     ensures
@@ -235,9 +239,9 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
                 == Some(head(n))
         },
         r matches Err(e) ==> {
-            &&& !(e is Full)
+            &&& fair(e, old(dev)@)
             &&& e is Io ==> old(dev)@.faulty
-            &&& e is Corrupt ==> old(dev)@.faulty || !duo_sure(old(dev)@.media)
+            &&& old(dev)@.faulty || !duo_sure(old(dev)@.media)
         },
 {
     hide(journal_good);
@@ -258,7 +262,7 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
         }
     }
     if blocks == 0 {
-        return Err(WalError::Corrupt);
+        return Err(Refused::NotOurs);
     }
     let r = dev.flush();
     proof {
@@ -275,7 +279,7 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
         }
     }
     if r.is_err() {
-        return Err(WalError::Io);
+        return Err(Refused::Io);
     }
     let ghost d1 = dev@;
     let ghost p0 = Part { lo: 0, n: 1 };
@@ -289,8 +293,13 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
     }
     let h = match top.read(dev, 0) {
         Ok(h) => h,
-        Err(PageError::Io) => return Err(WalError::Io),
-        Err(PageError::Corrupt) => return Err(WalError::Corrupt),
+        Err(_) => {
+            let e = judge(&*dev);
+            proof {
+                lemma_fair_flushed(e, d0, d1);
+            }
+            return Err(e);
+        },
     };
     let ghost b = choose|b: Seq<u8>| #[trigger] p0.on(d1).shows(0, b) && page_of(0, b) == Some(h@);
     proof {
@@ -310,7 +319,11 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
                     assert(h@ == head(k));
                 }
             }
-            return Err(WalError::Corrupt);
+            let e = judge(&*dev);
+            proof {
+                lemma_fair_flushed(e, d0, d1);
+            }
+            return Err(e);
         },
     };
     proof {
@@ -325,8 +338,12 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
     assert(log_ok(n as int) == (14 <= n <= 2_003_000 && n % 2 == 0)) by {
         reveal(log_ok);
     }
-    if n < 14 || n > 2_003_000 || n % 2 != 0 || n >= blocks {
-        return Err(WalError::Corrupt);
+    if n < 14 || n > 2_003_000 || n % 2 != 0 {
+        return Err(Refused::Header(Harm::Wrong));
+    }
+    if n >= blocks {
+        // the log, block 0, and a page at least
+        return Err(Refused::Shorter { was: n + 2, is: blocks });
     }
     proof {
         if all || !d0.faulty {
@@ -372,7 +389,7 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
         }
     }
     if r.is_err() {
-        return Err(WalError::Io);
+        return Err(Refused::Io);
     }
     proof {
         lemma_flushed(w);
@@ -382,6 +399,27 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
         }
     }
     Ok(n)
+}
+
+/// What block 0 can be read as after a flush it could be before.
+proof fn lemma_fair_flushed(e: Refused, a: DiskState, b: DiskState)
+    requires
+        a.media.wf(),
+        b.media == a.media.flushed(),
+        b.faulty == a.faulty,
+        fair(e, b),
+    ensures
+        fair(e, a),
+{
+    lemma_flushed(a.media);
+    if (e is NotOurs || e is Format) && !a.faulty && a.blocks() > 0 {
+        let x = choose|x: Seq<u8>| #[trigger] block_image(b.media.may[0], x) && head_says(x, e);
+        assert forall|i: int| 0 <= i < BLOCK implies (#[trigger] a.media.may[0][i]).contains(x[i]) by {
+            assert(a.media.flushed().may[0][i].contains(x[i]));
+            assert(a.media.may[0][i].contains(a.media.cur[0][i]));
+        }
+        assert(block_image(a.media.may[0], x));
+    }
 }
 
 /// If recovery is sure, block 0 cannot be read but as a page.
@@ -956,7 +994,7 @@ impl<D: Disk> Duo<D> {
     /// Opens a database file; also the records found in its log. Whatever the device holds, `Ok` gives a usable file; that it
     /// is one there was is said for a device that does not fail, or on which recovery was sure to succeed. The journal then needs
     /// a `turn`, with the records found; pages that were in flight at the crash hold nothing yet.
-    pub fn open(dev: D) -> (r: Result<(Self, Vec<Vec<u8>>), (WalError, D)>)
+    pub fn open(dev: D) -> (r: Result<(Self, Vec<Vec<u8>>), (Refused, D)>)
         requires
             dev@.ready(),
         ensures
@@ -985,9 +1023,9 @@ impl<D: Disk> Duo<D> {
             r matches Err((e, d)) ==> {
                 &&& steps(dev@, d@, any())
                 &&& calls(dev@, d@) <= 8
-                &&& !(e is Full)
+                &&& fair(e, dev@)
                 &&& e is Io ==> dev@.faulty
-                &&& e is Corrupt ==> dev@.faulty || !duo_sure(dev@.media)
+                &&& dev@.faulty || !duo_sure(dev@.media)
                 &&& duo_sure(dev@.media) ==> steps(dev@, d@, opens(dev@.media))
             },
     {
@@ -1044,7 +1082,8 @@ impl<D: Disk> Duo<D> {
                 }
                 Ok((Duo { dev, log, file }, recs))
             },
-            Err(e) => Err((e, dev)),
+            Err(WalError::Io) => Err((Refused::Io, dev)),
+            Err(_) => Err((Refused::Log, dev)),
         }
     }
 

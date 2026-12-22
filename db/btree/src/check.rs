@@ -46,10 +46,11 @@ pub proof fn lemma_count(av: Seq<bool>, i: int)
     }
 }
 
-/// Has `av` no yes left?
-pub fn none(av: &Vec<bool>) -> (r: bool)
+/// The first yes in `av`.
+pub fn first(av: &Vec<bool>) -> (r: Option<u64>)
     ensures
-        r == forall|x: u64| !#[trigger] yes(av@, x),
+        r matches Some(x) ==> yes(av@, x),
+        r is None ==> forall|x: u64| !#[trigger] yes(av@, x),
 {
     let mut i: usize = 0;
     while i < av.len()
@@ -59,12 +60,11 @@ pub fn none(av: &Vec<bool>) -> (r: bool)
         decreases av@.len() - i,
     {
         if av[i] {
-            assert(yes(av@, i as u64));
-            return false;
+            return Some(i as u64);
         }
         i += 1;
     }
-    true
+    None
 }
 
 /// The ids below `n`.

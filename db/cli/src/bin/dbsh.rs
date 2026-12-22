@@ -1,5 +1,6 @@
 //! `dbsh FILE [SQL..]`: SQL on a database file. docs/db/cli.md.
 #![forbid(unsafe_code)]
+use db_cli::adopt::{adopt, schemas};
 use db_cli::backup::{backup, compact};
 use db_cli::count::{Io, Tallies};
 use db_cli::files::{grow, open, open_or_create, Dev, Size};
@@ -16,7 +17,8 @@ Runs each SQL text, or statements from standard input. Makes the database if it 
   --stats                  after each statement: time and what the devices were asked
   --log-mib N, --pages-mib N  sizes of a new database (4, 64)
   --grow-mib N             first make an existing database's file longer by this
-  --check                  read every page of an existing database before anything else";
+  --check                  read every page of an existing database before anything else
+  --adopt                  the file comes from elsewhere: first make sure that it holds tables and nothing else";
 
 const HELP: &str = "Statements end with a semicolon. Commands, a line each:
   .check         read every page in use from the drive and name the damaged ones
@@ -25,6 +27,7 @@ const HELP: &str = "Statements end with a semicolon. Commands, a line each:
   .open          close the database and open it again, as after an error of the device
   .backup FILE   copy what is committed now into a new database file
   .compact       make the file as small as what it holds allows; ends all open transactions
+  .schema        the statements that make the tables and indexes
   .stats on|off  time and device calls of each statement
   .quit";
 
@@ -141,6 +144,17 @@ impl App {
                 self.open();
             }
             [".check"] => self.check(),
+            [".schema"] => match &mut self.sh {
+                Some((sh, _)) => match schemas(&mut sh.source()) {
+                    Ok(all) => {
+                        for s in all {
+                            println!("{};", String::from_utf8_lossy(&s));
+                        }
+                    }
+                    Err(e) => self.error(&e),
+                },
+                None => self.error("no database is open"),
+            },
             _ => self.error("no such command; .help lists them"),
         }
         true
@@ -198,7 +212,7 @@ fn main() -> ExitCode {
         ExitCode::from(2)
     };
     let mut args = std::env::args_os().skip(1).peekable();
-    let (mut size, mut mode, mut bail, mut stats, mut check) = (Size::default(), None, false, false, false);
+    let (mut size, mut mode, mut bail, mut stats, mut check, mut foreign) = (Size::default(), None, false, false, false, false);
     let mut longer = 0;
     while let Some(a) = args.next_if(|a| a.as_encoded_bytes().starts_with(b"--")) {
         let a = a.to_string_lossy().into_owned();
@@ -210,6 +224,7 @@ fn main() -> ExitCode {
             "--bail" => bail = true,
             "--stats" => stats = true,
             "--check" => check = true,
+            "--adopt" => foreign = true,
             "--help" => {
                 println!("{USAGE}\n\n{HELP}");
                 return ExitCode::SUCCESS;
@@ -230,7 +245,7 @@ fn main() -> ExitCode {
     let Some(path) = args.next() else { return usage("no file named") };
     let path = PathBuf::from(path);
     let ready = if longer > 0 { grow(&path, longer) } else { Ok(()) };
-    let sh = match ready.and_then(|()| open_or_create(&path, size, check)) {
+    let sh = match ready.and_then(|()| if foreign { adopt(&path) } else { open_or_create(&path, size, check) }) {
         Ok((db, t)) => Some((Shell::new(db), t)),
         Err(e) => {
             eprintln!("dbsh: {e}");

@@ -170,7 +170,7 @@ fn a_read_that_fails_is_the_sources() {
         match s.step(&mut db, &mut to, 50) {
             Ok(true) => break,
             Ok(false) => {}
-            Err(e) => assert_eq!(e, Stop::Source(Error::Read)),
+            Err(e) => assert!(matches!(e, Stop::Source(Error::Read(_))), "{e:?}"),
         }
     }
     let Ok(mut to) = to.finish() else { panic!() };

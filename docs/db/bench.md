@@ -54,9 +54,8 @@ cost: 100 commits took 2.7 flushes.
 
 Next after these:
 
-- **Opening reads and rewrites every page in use** (81 ms for 20000 rows, SQLite 0.8; it grows with the data). `Sql::open` (`session.rs:977`) calls `db::open`, which checks
-  any file, though its own precondition is what `open_known` asks for. With `open_known` it took 18 ms, most of it the log. One word to change, if
-  the check is not wanted there.
+- **Opening** costs what the log holds, no longer what the file does (`Sql::open` is `db::open_known`): 82 ms with 20000 rows still in the log, 16 ms with 200 commits after them; SQLite 1. It writes the log's records anew once,
+  so a smaller log opens faster. `Sql::open_checked` and `dbsh --check` still read and rewrite every page in use.
 - **An UPDATE of a row deletes and inserts it**, with all its index entries also when no indexed column changed (`query/semantics.md`, "Upkeep").
 - **Checkpoints happen inside a commit** and write every page of the log: the page writes above are these, spread over the commits.
 
@@ -117,15 +116,17 @@ By `phase-db-cursor`, the same day; the drive was about twice as slow as in the 
 
 ### Opening after a crash, to the first answer
 
+Measured later than the rest, with other work on the 4 CPUs: the times are rough, the counts exact.
+
 | engine | rows | commits since | ms | reads | writes | flushes |
 |---|---|---|---|---|---|---|
-| ours | 0 | 0 | 6.05 | 10 | 10 | 4 |
-| SQLite, WAL | 0 | 0 | 0.32 | 6 | 0 | 0 |
-| ours | 0 | 200 | 140.42 | 634 | 634 | 4 |
-| SQLite, WAL | 0 | 200 | 0.71 | 218 | 0 | 0 |
-| ours | 2000 | 0 | 44.45 | 150 | 150 | 4 |
-| SQLite, WAL | 2000 | 0 | 0.62 | 68 | 0 | 0 |
-| ours | 20000 | 0 | 223.67 | 1787 | 1796 | 8 |
-| SQLite, WAL | 20000 | 0 | 1.23 | 623 | 0 | 0 |
-| ours | 20000 | 200 | 198.73 | 2421 | 2438 | 12 |
-| SQLite, WAL | 20000 | 200 | 1.68 | 835 | 0 | 0 |
+| ours | 0 | 0 | 4.36 | 12 | 13 | 7 |
+| SQLite, WAL | 0 | 0 | 0.18 | 6 | 0 | 0 |
+| ours | 0 | 200 | 16.16 | 223 | 29 | 7 |
+| SQLite, WAL | 0 | 200 | 0.52 | 218 | 0 | 0 |
+| ours | 2000 | 0 | 14.31 | 109 | 109 | 7 |
+| SQLite, WAL | 2000 | 0 | 0.26 | 68 | 0 | 0 |
+| ours | 20000 | 0 | 81.93 | 995 | 986 | 7 |
+| SQLite, WAL | 20000 | 0 | 0.98 | 623 | 0 | 0 |
+| ours | 20000 | 200 | 15.65 | 189 | 26 | 7 |
+| SQLite, WAL | 20000 | 200 | 1.30 | 835 | 0 | 0 |

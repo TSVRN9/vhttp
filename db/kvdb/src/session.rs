@@ -11,12 +11,15 @@
 //!   that failed wrote nothing; but the error is an answer like any other. The price: an open transaction keeps its statements and a copy of their
 //!   answers (`kept`), at most what `set_limit` allows (past that, one that only read keeps nothing and may go on reading), and a commit after others runs each statement once more (`priced`).
 //! * `connect` never fails and a connection is never given back: a client that leaves inside a transaction should send ROLLBACK, or
-//!   old versions stay in memory. One thread at a time; `shared` and `db-guard` are for keys and values only.
+//!   old versions stay in memory. One thread at a time; for many, `many` and `db_guard::sql`.
 //! * `run` needs `inv()`, which every call keeps: a caller in plain Rust has it unless a device panicked inside a call and the panic was
 //!   caught. Then the `Sql` must not be used again.
 //! * The log has the transactions of BEGIN and COMMIT and the statements that ran alone; what a statement answered is also in `run`'s own
 //!   clause (`answered`). Each `open` begins a new log.
+pub mod adopt;
 pub mod copy;
+pub mod many;
+pub mod told;
 
 use crate::again::*;
 #[cfg(verus_only)]
@@ -55,6 +58,8 @@ use db_txn::history::*;
 #[cfg(verus_only)]
 use db_txn::serial::lemma_push;
 use dbpager::kv::*;
+#[cfg(verus_only)]
+use dbpager::refused::fair;
 use dbpager::vol::NotOpened;
 #[allow(unused_imports)]
 use dbspec::bytes::*;
@@ -805,6 +810,7 @@ impl<D: Disk> Sql<D> {
                 old(self).conns@[c as int].said is None
             },
         ensures
+            final(self).db().faulty() == old(self).db().faulty(),
             final(self).core(),
             Self::aside(old(self), final(self), c as int),
             go_on ==> rests(final(self).conns@[c as int]),
@@ -912,6 +918,7 @@ impl<D: Disk> Sql<D> {
             old(self).conns@[c as int].state == State::Open(t),
             old(self).db.newest(t as nat) || old(self).db.reads_only(t as nat),
         ensures
+            final(self).db().faulty() == old(self).db().faulty(),
             final(self).core(),
             final(self).toll == old(self).toll,
             Self::rest_kept(old(self), final(self), c as int),
@@ -1054,6 +1061,7 @@ impl<D: Disk> Sql<D> {
             old(self).conns@[c as int].state == State::Open(t),
             old(self).conns@[c as int].said is Some,
         ensures
+            final(self).db().faulty() == old(self).db().faulty(),
             final(self).core(),
             Self::quiet(old(self), final(self)),
             Self::rest_kept(old(self), final(self), c as int),
@@ -1155,6 +1163,7 @@ impl<D: Disk> Sql<D> {
             old(self).conns@[c as int].state == State::Open(t),
             rests(old(self).conns@[c as int]),
         ensures
+            final(self).db().faulty() == old(self).db().faulty(),
             final(self).core(),
             Self::rest_kept(old(self), final(self), c as int),
             Self::aside(old(self), final(self), c as int),
@@ -1228,6 +1237,7 @@ impl<D: Disk> Sql<D> {
             reads_as(sql@, q),
             !(word(sql@) is Begin),
         ensures
+            final(self).db().faulty() == old(self).db().faulty(),
             final(self).core(),
             Self::rest_kept(old(self), final(self), c as int),
             Self::aside(old(self), final(self), c as int),
@@ -1414,6 +1424,7 @@ impl<D: Disk> Sql<D> {
         requires
             old(self).inv(),
         ensures
+            final(self).db().faulty() == old(self).db().faulty(),
             final(self).inv(),
             Self::rest_kept(old(self), final(self), c as int),
             Self::crash_safe(old(self), final(self)),
@@ -1651,6 +1662,7 @@ impl<D: Disk> Sql<D> {
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
+                &&& fair(e.why, dev@)
                 &&& gave_up(dev@, e.dev@)
                 &&& harmless(dev@, e.dev@)
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
@@ -1687,6 +1699,7 @@ impl<D: Disk> Sql<D> {
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
+                &&& fair(e.why, dev@)
                 &&& harmless(dev@, e.dev@)
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
             },

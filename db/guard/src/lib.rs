@@ -3,6 +3,8 @@
 //! rests on it: it calls only functions without preconditions, so a mistake here can leave a transaction open or a thread
 //! waiting, not break the database.
 #![forbid(unsafe_code)]
+pub mod sql;
+
 use db_disk::disk::Disk;
 use dbkv::api::{Database, Error};
 use dbkv::copy::{Copier, Stop};

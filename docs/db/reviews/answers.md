@@ -15,9 +15,9 @@ place. *Proved* and *fixed* are in the code; *said* is in the documents only; *o
 | X3, R6 | *Fixed:* `change::drop_rows` is one walk of a cursor that goes on behind the deleted key. Measured, not proved, to be linear: 1000, 2000, 4000, 8000 rows with an index in 19, 39, 107, 208 ms (before: 0.37, 1.6, 6.4 s) |
 | R4 | *Fixed:* `FileDisk` compares a block with the drive when it is first read, not the file at `open` |
 | R5 | *Proved:* a leaf is read as an outline that marks long values, and a seek loads the one it returns at most (`seek::with_values`). `db/kvdb/tests/cost.rs` counts the blocks |
-| O1 | *Open.* `open` still writes every page in use through the log (`Vol::settle`, from `check::allocator`), and now the log and the tables besides; `open_known` writes only those two |
+| O1 | *Fixed for one's own files:* `Sql::open`, `Database::open_own` and `dbsh` take the time the log needs, with a proved bound on writes and flushes (`store::open_calls`), and rewrite the tables only if the file was made longer. `Database::open`, `Sql::open_checked` and `dbsh --check` still write every page in use through the log |
 | O5 | *Proved:* the least log is 5 blocks, `too_small` says so |
-| O6 | *Fixed:* the format is `vdbfile3`, and older files are refused |
+| O6 | *Fixed:* the format is `vdbfile4`, and older files are refused, by the format they are in |
 | O7, O10, F9, R2 | *Open*, low |
 | A1 | *Proved:* the log of `past` carries the committed state after each answer, and `left_by` starts from it: an order that leads elsewhere is out |
 | A3 | *Fixed:* `api::open` is the checked one |

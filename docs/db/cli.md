@@ -11,6 +11,7 @@ The SQL is that of `query/semantics.md`; statements end with a semicolon.
   has names and is the default at a terminal.
 - `--check`: read every page in use before anything else, and refuse the file if one is damaged. Without it a damaged page is an error when a statement reads it, and opening takes the time
   the log needs, not the file. That is the default because the shell makes its files itself.
+- `--adopt`: the file comes from elsewhere. It is taken only if it is whole and holds tables and nothing else (`Sql::adopt`); this reads all of it and needs room for a second file beside it.
 - `--stats` or `.stats on`: after each statement its time and the calls on the device, by part of the file.
 - `.conn N`: another connection, with a transaction of its own, so conflicts can be tried by hand. `.open` closes and opens again, which
   is what an `Io` error asks for.
@@ -27,6 +28,6 @@ Decisions:
   `Sql::run`.
 - **A file that does not begin as a database does is refused before `Sql::open` sees it.** `open` takes any bytes but may write to them
   (`pager/interface.md`, "Opening any file"), and the name may be of somebody's notes. A key-value database made with `dbkv::api` begins
-  the same, and is not told apart: `Sql::open` has the precondition that the file holds tables.
+  the same, and is not told apart without `--adopt`: `Sql::open` has the precondition that the file holds tables.
 - **`Shell` is generic in the devices**, so the stress run drives the same code on devices that lose power.
-- Not there: `.tables` and `.schema`, because no statement reads the catalogue.
+- `.schema` prints the statements that make the tables and indexes. No statement reads the catalogue, so it reads the entries of a snapshot (`db_cli::adopt::schemas`).
