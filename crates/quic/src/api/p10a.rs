@@ -75,7 +75,6 @@ pub trait AdmissionApi: Sized {
     /// A client Initial that matches no connection, carrying `token`, from `addr` (the address bytes the token binds):
     /// `hs` of the `live` slots out of `cap` mid-handshake. The decision is `admission_spec`'s; a valid token's original
     /// DCID is returned for the transport parameters (RFC 9000 §7.3: original_destination_connection_id).
-    // SC-STUB: bind-retry
     fn decide(
         &self,
         hs: u64,
@@ -107,7 +106,6 @@ pub trait AdmissionApi: Sized {
 
     /// The Retry packet for a client Initial (RFC 9000 §17.2.5, RFC 9001 §5.8), appended to `out`: to the client's
     /// SCID `dcid`, from our new `scid`, its token binding `addr` and the original DCID `odcid` for `retry_ttl_us`.
-    // SC-STUB: bind-retry
     fn retry(
         &self,
         dcid: &[u8],
