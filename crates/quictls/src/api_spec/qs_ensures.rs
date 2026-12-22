@@ -341,6 +341,25 @@ pub open spec fn qs_told_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     &&& b.v_conn_spec().v_phase_spec() is Open ==> a.v_conn_spec().v_phase_spec() is Open
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+//# Once its closing or draining state ends, an endpoint SHOULD discard
+//# all connection state.
+/// An ended connection stays ended, and what is left to free of it (`v_backlog_measure`: the connection's and h3's
+/// part) never grows, so the pumps that free it are bounded. Transitive.
+#[verifier::opaque]
+pub open spec fn qs_left_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    a.h3s.conn.v_phase_spec() is Closed ==> {
+        &&& quic::conn::conn_ended_less(a.h3s.conn, b.h3s.conn)
+        &&& h3s_left_kept(a.h3s.h3, b.h3s.h3)
+        &&& a.stash is None ==> b.stash is None
+    }
+}
+
+/// h3's part: a closed h3 stays closed and tracks no stream more.
+pub open spec fn h3s_left_kept(a: h3::api_spec::h3_view::SpecH3, b: h3::api_spec::h3_view::SpecH3) -> bool {
+    a.closed ==> b.closed && h3::api::h3_load(b) <= h3::api::h3_load(a)
+}
+
 /// `QuicServer::accept`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
 /// cost. Stand-in for T12's `accept_ensures` (the split's f_ensures replaces it with no change of meaning).
 pub open spec fn qs_ensures_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, local_tp: TransportParams, a0: Seq<AppEvent>, a1: Seq<AppEvent>, res0: Option<SpecQuicServer>) -> bool {
@@ -500,6 +519,8 @@ pub open spec fn qs_ensures_pump_backlog(old: SpecQuicServer, new: SpecQuicServe
             })) || (old.v_conn_spec().v_phase_spec() is Open && !(new.v_conn_spec().v_phase_spec() is Open))
     &&& old.v_conn_spec().v_stream_backlog() ==> prog.2 >= 1
     &&& old.v_has_backlog_spec() ==> new.v_backlog_measure() < old.v_backlog_measure()
+    // RFC 9000 §10.2: with a backlog or without, what is left to free of an ended connection does not grow.
+    &&& qs_left_kept(old, new)
     // N9 (SCT-R10): the CIDs issued are the draws' only, none polled (quic::conn::cid_log).
     &&& conn_cids_by(old.v_conn_spec(), new.v_conn_spec(), qs_rand_cids(r))
     // What h3 wrote on its own is the answer the stream's bytes ask for.
@@ -570,6 +591,7 @@ pub open spec fn qs_ensures_on_reset_candidate(old: SpecQuicServer, new: SpecQui
     &&& qs_told_kept(old, new)
     // A connection it ended silently had nowhere to send.
     &&& quic::conn::conn_rx_ended(old.h3s.conn, new.h3s.conn)
+    &&& qs_left_kept(old, new)
     // What h3 wrote on its own is the answer the stream's bytes ask for.
     &&& h3s_talked(old.h3s.emitted, old.h3s.heard, new.h3s.emitted, new.h3s.heard)
 }

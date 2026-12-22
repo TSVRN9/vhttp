@@ -54,6 +54,8 @@ pub open spec fn h3_step_start(old: SpecH3, new: SpecH3, o0: Seq<Output>, o1: Se
 pub open spec fn h3_step_shutdown(old: SpecH3, new: SpecH3, o0: Seq<Output>, o1: Seq<Output>) -> bool {
     &&& v_step(old, new, o0, o1)
     &&& new.v_closed() == old.v_closed()
+    // A closed connection is left as it is.
+    &&& old.v_closed() ==> new == old
     &&& v_frame(old, new, None::<u64>)
     &&& new.v_peer_max_field_section() == old.v_peer_max_field_section()
     &&& !old.v_closed() && goaway_id(old.v_highest_accepted(), old.v_goaways())
@@ -162,6 +164,8 @@ pub open spec fn h3_step_send_response(old: SpecH3, new: SpecH3, stream_id: u64,
     &&& v_step(old, new, o0, o1)
     &&& new.v_goaways() == old.v_goaways()
     &&& new.v_closed() == old.v_closed()
+    // A closed connection is left as it is.
+    &&& old.v_closed() ==> new == old
     &&& new.v_peer_max_field_section() == old.v_peer_max_field_section()
     &&& v_frame(old, new, Some(stream_id))
     &&& new.v_req_hist(stream_id) == old.v_req_hist(stream_id)
@@ -194,6 +198,8 @@ pub open spec fn h3_step_send_body(old: SpecH3, new: SpecH3, stream_id: u64, dat
     &&& v_step(old, new, o0, o1)
     &&& new.v_goaways() == old.v_goaways()
     &&& new.v_closed() == old.v_closed()
+    // A closed connection is left as it is.
+    &&& old.v_closed() ==> new == old
     &&& new.v_peer_max_field_section() == old.v_peer_max_field_section()
     &&& v_frame(old, new, Some(stream_id))
     &&& new.v_req_hist(stream_id) == old.v_req_hist(stream_id)

@@ -113,6 +113,9 @@ mod poll;
 // QS-4: the connection's half of h3's stream-count fact (ruling L-H3S-R3).
 mod stream_count;
 mod ev;
+mod ended;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+pub use ended::*;
 #[allow(unused_imports)]
 pub use stream_count::*;
 mod timers;

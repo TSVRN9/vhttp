@@ -517,8 +517,7 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     lemma_pump_progress(v0, va, v1, v2, v4, drained);
     lemma_pump_measure(v0, va, v1, v2, v3, v4, drained, refed);
     super::paths::lemma_pump_paths(v0, va, v1, v2, v3, v4, drained, refed, ev);
-    crate::cids::lemma_settle_cids(v3, v4, Seq::empty(), ev);
-    lemma_cids_by_trans(v0.h3s.conn, v3.h3s.conn, v4.h3s.conn, qs_rand_cids(r));
+    crate::ended::lemma_left_backlog(v0, va, v1, v2, v3, v4, drained, now, r, ev);
     if v0.h3s.conn.v_phase_spec() is Open {
         lemma_kp_step_glue(v0, v1);
         lemma_kp_step_glue(v1, v2);

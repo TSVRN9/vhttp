@@ -1267,6 +1267,7 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
     requires
         h3s_conn_refl(c),
     ensures
+        h3_load_ok(r.h3),
         r.conn == c,
         h3s_inv(r),
         h3s_step_send_response(r, r, id, resp, fin, Seq::empty(), Seq::empty(), Err(SendError::Busy)),
@@ -1289,6 +1290,7 @@ pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -
     requires
         h3s_conn_refl(c),
     ensures
+        h3_load_ok(r.h3),
         r.conn == c,
         h3s_inv(r),
         h3s_step_send_body(r, r, id, data, fin, Seq::empty(), Seq::empty(), Err(SendError::Busy)),

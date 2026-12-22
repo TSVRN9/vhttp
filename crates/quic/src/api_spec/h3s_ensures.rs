@@ -51,9 +51,9 @@ use wire::varint::VARINT_MAX;
 
 verus! {
 
-/// What h3 has said only grows: closed stays closed, GOAWAYs are only added, the highest accepted request only rises.
+/// What h3 has said only grows: closed stays closed (and then no stream more is tracked), GOAWAYs are only added, the highest accepted request only rises.
 pub open spec fn h3s_h3_grew(a: SpecH3, b: SpecH3) -> bool {
-    &&& a.v_closed() ==> b.v_closed()
+    &&& a.v_closed() ==> b.v_closed() && h3::api::h3_load(b) <= h3::api::h3_load(a)
     &&& b.v_goaways().len() >= a.v_goaways().len()
     &&& a.v_highest_accepted() matches Some(x) ==> (b.v_highest_accepted() matches Some(y) && x <= y)
 }

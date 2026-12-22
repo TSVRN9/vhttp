@@ -28,6 +28,8 @@ impl H3Conn {
         &&& step(old, new, Seq::<Output>::empty(), new_out)
         &&& new.goaways() == old.goaways()
         &&& new.closed() == old.closed()
+        // A closed connection is left as it is.
+        &&& old.closed() ==> new == old
         &&& new.peer_max_field_section() == old.peer_max_field_section()
         &&& frame(old, new, Some(stream_id))
         &&& new.req_hist(stream_id) == old.req_hist(stream_id)
@@ -63,6 +65,8 @@ impl H3Conn {
         &&& step(old, new, Seq::<Output>::empty(), new_out)
         &&& new.goaways() == old.goaways()
         &&& new.closed() == old.closed()
+        // A closed connection is left as it is.
+        &&& old.closed() ==> new == old
         &&& new.peer_max_field_section() == old.peer_max_field_section()
         &&& frame(old, new, Some(stream_id))
         &&& new.req_hist(stream_id) == old.req_hist(stream_id)

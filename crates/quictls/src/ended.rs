@@ -1,0 +1,227 @@
+//! An ended connection's state goes (RFC 9000 §10.2, clause E5): every call on a connection that has ended leaves it
+//! ended with no more left to free (`qs_left_kept`, `lemma_left`), a pump with a backlog leaves less
+//! (`qs_ensures_pump_backlog`), and nothing is left exactly when there is no backlog (`lemma_left_none`).
+#![allow(unused_imports)]  // the lemmas are erased in a plain build
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::api::{qs_end_step, qs_goaway_step, qs_inv, qs_poll_cids_step, qs_reset_step, qs_retire_step};
+use crate::api_spec::qs_ensures::*;
+use crate::api_spec::qs_kp::*;
+use crate::api_spec::qs_step::*;
+use crate::api_spec::qs_view::*;
+#[cfg(verus_keep_ghost)]  // the lemmas are erased in a plain build
+use crate::qsg::pump::{crypto_post, drain_post, step_post};
+use h3::message::SpecResponse;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::h3s_compose::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::h3s_ensures::{h3s_h3_grew, lemma_h3s_fed_grew};
+use quic::api_spec::h3s_view::SpecH3Server;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::p4d_pipe::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::conn::{conn_ended_less, conn_left, conn_left_ok, conn_tx_ended};
+use quic::datagram::PathId;
+use quic::h3_server_api::SendError;
+use quic::h3s_event::AppEvent;
+use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::recv_stream::event_views;
+use quic::route::CidUpdate;
+use tls::flight::Level;
+
+verus! {
+
+pub proof fn lemma_left_trans(a: SpecQuicServer, b: SpecQuicServer, c: SpecQuicServer)
+    requires
+        qs_left_kept(a, b),
+        qs_left_kept(b, c),
+    ensures
+        qs_left_kept(a, c),
+{
+    reveal(qs_left_kept);
+}
+
+/// h3's pump on an ended connection: h3 does not start, and a closed one takes no event.
+pub proof fn lemma_left_pump(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
+    requires
+        h3s_step_pump(o, n, a0, a1),
+    ensures
+        o.conn.v_phase_spec() is Closed ==> h3s_left_kept(o.h3, n.h3),
+{
+    reveal(h3s_step_pump);
+    if o.conn.v_phase_spec() is Closed && o.started {
+        lemma_h3s_fed_grew(o.h3, event_views(o.conn.v_events_spec()), n.h3);
+    }
+}
+
+/// `settle`: h3's pump, then at most `crypto_drop`.
+proof fn lemma_left_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEvent>, a1: Seq<AppEvent>)
+    requires
+        qs_ensures_settle(o, n, a0, a1),
+    ensures
+        o.h3s.conn.v_phase_spec() is Closed ==> h3s_left_kept(o.h3s.h3, n.h3s.h3),
+{
+    let m = choose|m: SpecH3Server| #[trigger] h3s_step_pump(o.h3s, m, a0, a1) && quic::h3_server_api::h3s_start_ok(o.h3s, m) && (n.h3s == m
+        || !(m.conn.v_phase_spec() is Open) && quic::api::conn::conn_step_crypto_drop(m.conn, n.h3s.conn) && h3s_conn_only(m, n.h3s));
+    lemma_left_pump(o.h3s, m, a0, a1);
+}
+
+/// `receive`: the pipeline, TLS and the refeed leave h3 alone; its pump comes last.
+#[verifier::spinoff_prover]
+proof fn lemma_left_receive(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+    ev: Seq<AppEvent>)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+    ensures
+        qs_left_kept(old, new),
+{
+    reveal(qs_left_kept);
+    crate::cids::lemma_issues_receive(old, d, path, now, r, new, ev);
+    reveal(receive_step);
+    if old.h3s.conn.v_phase_spec() is Closed {
+        let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+            s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+        reveal(h3s_step_receive_kp);
+        reveal(h3s_step_refeed_kp);
+        assert(s2.h3s.h3 == old.h3s.h3);
+        assert(s3c.h3s.h3 == old.h3s.h3);
+        lemma_left_settle(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
+    }
+}
+
+/// `pump_backlog`: h3's drain step drops a stream, `backlog_step` leaves h3 alone, and nothing is fed or refed. The
+/// CIDs it issued are the draws' only.
+#[verifier::spinoff_prover]
+pub proof fn lemma_left_backlog(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer,
+    v3: SpecQuicServer, v4: SpecQuicServer, drained: bool, now: u64, r: SpecRand, ev: Seq<AppEvent>)
+    requires
+        drain_post(v0, va, drained),
+        step_post(va, v1),
+        crypto_post(v1, v2),
+        pump_refeed(v2, v3, now, r),
+        qs_ensures_settle(v3, v4, Seq::empty(), ev),
+        quic::conn::conn_cids_by(v0.h3s.conn, v3.h3s.conn, qs_rand_cids(r)),
+    ensures
+        quic::conn::conn_cids_by(v0.h3s.conn, v4.h3s.conn, qs_rand_cids(r)),
+        qs_left_kept(v0, v4),
+{
+    reveal(qs_left_kept);
+    reveal(drain_post);
+    reveal(step_post);
+    reveal(crypto_post);
+    reveal(pump_refeed);
+    reveal(h3s_step_refeed_kp);
+    crate::cids::lemma_settle_cids(v3, v4, Seq::empty(), ev);
+    quic::conn::lemma_cids_by_trans(v0.h3s.conn, v3.h3s.conn, v4.h3s.conn, qs_rand_cids(r));
+    lemma_left_settle(v3, v4, Seq::empty(), ev);
+}
+
+/// `transmit`: the key phase's step, the AEAD limit's close (of an Open connection only) and `poll_transmit`. A
+/// retired connection stays retired.
+#[verifier::spinoff_prover]
+pub proof fn lemma_left_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, o),
+    ensures
+        qs_left_kept(old, new),
+        old.h3s.conn.v_phase_spec() is Closed && old.h3s.conn.v_closed_retired() ==> new.h3s.conn.v_closed_retired(),
+{
+    reveal(qs_left_kept);
+    reveal(transmit_step);
+    let i = qs_initiate(old, now);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<quic::datagram::SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg)
+        && (p is Some <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
+    reveal(h3s_step_transmit);
+}
+
+/// Every call on an ended connection but the timers' leaves it ended, with no more left to free. (An ended connection
+/// has no timer: `shell::timers`.)
+pub proof fn lemma_left(old: SpecQuicServer, new: SpecQuicServer)
+    ensures
+        forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
+            receive_step(old, d, path, now, r, new, ev) ==> qs_left_kept(old, new),
+        forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
+            pump_step(old, now, r, new, ev, p) ==> qs_left_kept(old, new),
+        forall|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
+            qs_ensures_on_reset_candidate(old, new, tail, now, Seq::empty(), ev) ==> qs_left_kept(old, new),
+        forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger]
+            transmit_step(old, now, new, p, o) ==> qs_left_kept(old, new),
+        forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> qs_left_kept(old, new),
+        qs_retire_step(old, new) ==> qs_left_kept(old, new),
+        forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+            respond_step(old, id, resp, fin, new, e, x) ==> qs_left_kept(old, new),
+        forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
+            send_body_step(old, id, data, fin, new, e, x) ==> qs_left_kept(old, new),
+        forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> qs_left_kept(old, new),
+        forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> qs_left_kept(old, new),
+{
+    reveal(qs_left_kept);
+    assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
+        receive_step(old, d, path, now, r, new, ev) implies qs_left_kept(old, new) by {
+        lemma_left_receive(old, d, path, now, r, new, ev);
+    }
+    assert forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
+        pump_step(old, now, r, new, ev, p) implies qs_left_kept(old, new) by {
+        reveal(pump_step);
+    }
+    assert forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger]
+        transmit_step(old, now, new, p, o) implies qs_left_kept(old, new) by {
+        lemma_left_transmit(old, now, new, p, o);
+    }
+    if qs_retire_step(old, new) {
+        crate::cids::lemma_issues_retire(old, new);
+    }
+    assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+        respond_step(old, id, resp, fin, new, e, x) implies qs_left_kept(old, new) by {
+        crate::cids::lemma_issues_respond(old, id, resp, fin, new, e, x);
+        reveal(respond_step);
+        reveal(h3s_step_send_response);
+    }
+    assert forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
+        send_body_step(old, id, data, fin, new, e, x) implies qs_left_kept(old, new) by {
+        crate::cids::lemma_issues_body(old, id, data, fin, new, e, x);
+        reveal(send_body_step);
+        reveal(h3s_step_send_body);
+    }
+    assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies qs_left_kept(old, new) by {
+        crate::cids::lemma_issues_goaway(old, new, e);
+        reveal(h3s_step_shutdown);
+    }
+    assert forall|t: u64| #[trigger] qs_end_step(old, new, t) implies qs_left_kept(old, new) by {
+        crate::cids::lemma_issues_end(old, new, t);
+    }
+}
+
+/// `qs_left_kept` over the measure: with no stash it does not rise.
+pub proof fn lemma_left_measure(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        qs_left_kept(a, b),
+        qs_inv(b),
+        a.h3s.conn.v_phase_spec() is Closed,
+        a.stash is None,
+    ensures
+        b.h3s.conn.v_phase_spec() is Closed,
+        b.stash is None,
+        b.v_backlog_measure() <= a.v_backlog_measure(),
+{
+    reveal(qs_left_kept);
+}
+
+/// An ended, retired connection whose h3 is closed or tracks nothing: its measure's connection part is nothing exactly
+/// when the connection has no backlog.
+pub proof fn lemma_left_none(v: SpecQuicServer)
+    requires
+        quic::api::conn::conn_inv(v.h3s.conn),
+        v.h3s.conn.v_phase_spec() is Closed,
+        v.h3s.conn.v_closed_retired(),
+    ensures
+        v.v_has_backlog_spec() <==> conn_left(v.h3s.conn) > 0 || !h3::api::h3_droppable(v.h3s.h3),
+{
+    reveal(conn_left_ok);
+}
+
+} // verus!
