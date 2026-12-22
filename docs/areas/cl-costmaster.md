@@ -57,9 +57,7 @@ tick. Drops in general are carryover sc-budget-drops.
 ## In progress (2026-12-22, not ready: no prepush yet)
 
 - `ctmir::paid_drops` now covers drops and library work (loops, bulk copies, calls with no body in the dump). On the shipped
-  dump byteq, wire, tls and quictls have no line left; the shell has `authority_covered` (httpgapsh's); h3 has two:
-  `CapVec::new` under `build_headers_b`, `decode_lines_b` and `decode_lines_bounded_b` (use `with_slots_b`), and
-  `CapVec::into_vec`'s `truncate`. quic's are being closed: about 125 drop pairs and 50 library pairs at the start.
+  dump byteq, h3, tls and quictls have no line left; the shell has `authority_covered` (httpgapsh's). quic's are being closed: about 125 drop pairs and 50 library pairs at the start.
 - To do before `Ready:`: the os-bin dump on the new rule; regenerate `expected-budget*.txt`, `expected-steps.txt` and the
   selftest vectors of `reset_scan` and `mac_eq` (each takes a new `()`); `scripts/ct-check.sh` past `claim`; the flat-ticks RCA
   with quic's undercharges (`poll_stream_events` was charged 85,120 for up to 5.1M; `stream_stop_sending` had no tick);
