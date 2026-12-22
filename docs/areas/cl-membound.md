@@ -17,7 +17,7 @@ configuration and the rings 1,048,576 each, and the receive buffer 65,535. The c
 new limit was needed. Its buffers are charged twice their length, since they grow by pushes.
 
 Reviewed and approved: 966ea00c.
-Offered: ee234c18.
+Offered: ae1d8481, which prepush.sh passes whole (five seeds).
 
 ## What one connection's cap is made of
 
