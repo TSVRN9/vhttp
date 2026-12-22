@@ -346,6 +346,23 @@ proof fn lemma_dec_tag(m: MirCrate, e: EEnv, a: Allocation, bs: Seq<AB>, t: Ty, 
     }
 }
 
+/// An array decoded, or of a type of one value, has its type's length.
+proof fn lemma_arr_count(m: MirCrate, q: Ty, v: Val, a: Allocation, off: nat, fuel: nat)
+    requires lay_ok(m), (unit_like(m, q, tfuel(m), true) is Some && unit_like(m, q, tfuel(m), true)->Some_0.0 == v) || (vdec(m, q, a, off, fuel) is Some && vdec(m, q, a, off, fuel)->Some_0.0 == v),
+    ensures meta_ok(m, q, v, None),
+{
+    if arr_len(m, q) is Some && v is Arr {
+        assert(rigid(m, q) is Some && layout(m, q) is Some);
+        assert(arr_ok(m, q));
+        let c = rigid(m, q)->Some_0->Array_1;
+        let x = rigid(m, q)->Some_0->Array_0;
+        if vdec(m, q, a, off, fuel) is Some && vdec(m, q, a, off, fuel)->Some_0.0 == v {
+            assert(dec_array(m, q, x, c.id, a, off, (fuel - 1) as nat) == vdec(m, q, a, off, fuel));
+            lemma_dec_elems(m, x, elem(m, q)->Some_0.1, a, off, (fuel - 1) as nat, arr_len(m, q)->Some_0);
+        }
+    }
+}
+
 /// A shared reference to an array, or to a type of one value.
 proof fn lemma_vdec_ref(m: MirCrate, e: EEnv, mem: Mem, am: AMap, a: Allocation, bs: Seq<AB>, t: Ty, q: Ty, off: nat, f: nat)
     requires
@@ -361,10 +378,12 @@ proof fn lemma_vdec_ref(m: MirCrate, e: EEnv, mem: Mem, am: AMap, a: Allocation,
         let p8 = part(bs, off, n);
         if is_zst(m, q) {
             lemma_unit(m, mem, am, q, tfuel(m), true, seq![], seq![]);
+            lemma_arr_count(m, q, *x, a, off, f);
         } else {
             let id = prov_at(a, off)->Some_0;
             let a2 = alloc_mem(m, id)->Some_0;
             let addr = le(a, off, 8)->Some_0;
+            lemma_arr_count(m, q, *x, a2, addr, f);
             lemma_prov(m, e, a, off, id);
             let k = alloc_row(m, id)->Some_0;
             lemma_find(m.allocs@, |r: AllocRow| r.id == id, 0);

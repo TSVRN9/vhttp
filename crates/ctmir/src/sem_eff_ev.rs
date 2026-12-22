@@ -569,12 +569,12 @@ pub open spec fn typed(m: MirCrate, t: Ty, k: nat, vs: Seq<EV>) -> bool {
     fld_tys(m, t, k) matches Some(ts) && ts.len() == vs.len() && forall|i: int| 0 <= i < vs.len() ==> (#[trigger] vs[i]).ty == ts[i]
 }
 
-/// `dt` is a type of `ak`'s kind.
+/// `dt` is a type of `ak`'s kind; a union's one field is named (`act`).
 pub open spec fn agg_of(m: MirCrate, ak: AggregateKind, dt: Ty) -> bool {
     match rigid(m, dt) {
         Some(RigidTy::Tuple(_)) => ak is Tuple,
         Some(RigidTy::Closure(_, _)) => ak is Closure,
-        Some(RigidTy::Adt(_, _)) => ak is Adt,
+        Some(RigidTy::Adt(_, _)) => ak is Adt && !is_union(m, dt),
         _ => false,
     }
 }
