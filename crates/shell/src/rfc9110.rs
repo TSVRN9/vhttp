@@ -203,6 +203,12 @@
 //# These forms MUST NOT be used with other methods.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-6.6.1
 //= type=exception
+//= reason=Vacuous: a clock here is one that gives UTC (section 5.6.7), and this server has none: its one time source, `Io::clock`, counts microseconds from the adapter's start and `Io` gives no date, so the rule for a server without a clock binds it instead (cited at `StaticHandler::respond`; carryover httpgap-date-source).
+//# An origin server with a clock (as defined in Section 5.6.7) MUST generate a Date header field in all 2xx
+//# (Successful), 3xx (Redirection), and 4xx (Client Error) responses, and MAY generate a Date header field in 1xx
+//# (Informational) and 5xx (Server Error) responses.
+//= https://www.rfc-editor.org/rfc/rfc9110#section-6.6.1
+//= type=exception
 //= reason=Binds the recipient of a response: this endpoint is a server and receives none.
 //# A recipient with a clock that receives a response message without a Date header field MUST record the time
 //# it was received and append a corresponding Date header field to the message's header section if it is cached

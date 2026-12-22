@@ -648,7 +648,7 @@ fn parsed(w: &[u8]) -> (String, Vec<(String, String)>, Vec<u8>) {
     (status, f, body)
 }
 
-/// Each request on its own stream of one connection, and its parsed response.
+/// Each request on its own stream of one connection, everything received acknowledged, and its parsed response.
 fn answers(reqs: &[Vec<u8>]) -> Vec<(String, Vec<(String, String)>, Vec<u8>)> {
     let mut r = Rig::new();
     let mut c = Client::new();
@@ -658,6 +658,9 @@ fn answers(reqs: &[Vec<u8>]) -> Vec<(String, Vec<(String, String)>, Vec<u8>)> {
     for (i, q) in reqs.iter().enumerate() {
         let mut frames = if i == 0 { vec![stream(2, 0, &[0x00, 0x04, 0x00], false)] } else { vec![] };
         frames.push(stream(4 * i as u64, 0, q, true));
+        if let Some(largest) = c.largest[idx(Level::OneRtt)] {
+            frames.push(Frame::Ack(AckFrame { largest, delay: 0, first_range: largest, ranges: vec![].into(), ecn: None }));
+        }
         let ds = c.datagrams(Some(frames));
         step(&mut r, &mut c, from.clone(), ds, &mut got);
     }
@@ -729,7 +732,7 @@ fn methods_and_preconditions() {
         ("GET", &[("if-match", "*"), ("cookie", "a=b"), ("if-none-match", "*")], "304"),
     ];
     let reqs: Vec<_> = cases.iter().map(|(m, h, _)| request(m, "localhost", h)).collect();
-    for ((m, h, want), (status, fields, body)) in cases.iter().zip(reqs.chunks(7).flat_map(answers)) {
+    for ((m, h, want), (status, fields, body)) in cases.iter().zip(answers(&reqs)) {
         assert_eq!(status, *want, "{m} {h:?}");
         let f: Vec<_> = fields.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
         assert_eq!(f, match *want { "200" => vec![("content-type", "text/plain")], "405" => vec![("allow", "GET, HEAD")], _ => vec![] });
