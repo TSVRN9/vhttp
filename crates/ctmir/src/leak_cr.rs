@@ -80,14 +80,16 @@ pub proof fn lemma_w_ptr(c: Cert, rm: Rm, mem: Mem, p: PV)
     lemma_w_raw(c, rm, mem, enc_pv(p));
 }
 
-proof fn lemma_alloc_w(c: Cert, rm: Rm, mem: Mem, m: MirCrate, e: EEnv, a: Allocation)
+proof fn lemma_alloc_w(c: Cert, rm: Rm, mem: Mem, m: MirCrate, e: EEnv, a: Allocation, o: ConstOperand)
     requires
         glob_w(m, rm),
+        o.const_.kind == ConstantKind::Allocated(a),
     ensures
-        alloc_bytes(m, e, a) matches Ok(bs) ==> vok(c, rm, mem, fill(Cell::W, bs.len()), bs),
+        alloc_bytes(m, e, a) matches Ok(bs) ==> vok(c, rm, mem, wcells(o, bs.len()), bs),
 {
     if let Ok(bs) = alloc_bytes(m, e, a) {
-        assert forall|i: int| 0 <= i < bs.len() implies ((#[trigger] bs[i]) matches AB::By(_, p) ==> (p matches Some(Prov::Obj { id, .. }) ==> id < rm.len() && rm[id as int] == 0)) by {
+        let l = wcells(o, bs.len());
+        assert forall|i: int| 0 <= i < l.len() implies bok(rm, #[trigger] l[i], bs[i]) by {
             assert(abyte(m, e, a, i as nat) is Some);
             if let Some(k) = prov_row(a, i as nat) {
                 crate::sem_subset::lemma_find(a.provenance.ptrs@, |r: (usize, AllocId)| r.0 <= i && i < r.0 + 8, 0);
@@ -98,7 +100,6 @@ proof fn lemma_alloc_w(c: Cert, rm: Rm, mem: Mem, m: MirCrate, e: EEnv, a: Alloc
                 assert(bs[i] == enc_pv(PV { addr: p.addr + off, prov: p.prov })[i - o]);
             }
         }
-        lemma_w_raw(c, rm, mem, bs);
     }
 }
 
@@ -146,10 +147,10 @@ proof fn lemma_aconst(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, o: ConstO
     requires
         glob_w(m, rm),
         szal(m, o.const_.ty) is Some,
-        tc(m, o.const_.ty, fill(Cell::W, szal(m, o.const_.ty)->Some_0.0), tfuel(m)) is Some,
+        tc(m, o.const_.ty, wcells(o, szal(m, o.const_.ty)->Some_0.0), tfuel(m)) is Some,
     ensures
         ({
-            let l = tc(m, o.const_.ty, fill(Cell::W, szal(m, o.const_.ty)->Some_0.0), tfuel(m))->Some_0;
+            let l = tc(m, o.const_.ty, wcells(o, szal(m, o.const_.ty)->Some_0.0), tfuel(m))->Some_0;
             &&& const_ev(m, e, o) matches Ok(v) ==> lo(clss(l), v.bs, v.bs) && vok(c, rm, mem, l, v.bs)
             &&& wf(l) && pds_ok(c, l)
         }),
@@ -157,7 +158,7 @@ proof fn lemma_aconst(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, o: ConstO
     hide(norm); hide(tc); hide(alloc_bytes); hide(nl);
     let t = o.const_.ty;
     let n = szal(m, t)->Some_0.0;
-    let w = fill(Cell::W, n);
+    let w = wcells(o, n);
     let l = tc(m, t, w, tfuel(m))->Some_0;
     assert(pds_ok(c, w));
     lemma_tc_pds(c, m, t, w, tfuel(m));
@@ -166,7 +167,7 @@ proof fn lemma_aconst(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, o: ConstO
     if let Ok(v) = const_ev(m, e, o) {
         match o.const_.kind {
             ConstantKind::Allocated(a) => {
-                lemma_alloc_w(c, rm, mem, m, e, a);
+                lemma_alloc_w(c, rm, mem, m, e, a, o);
                 let bs = alloc_bytes(m, e, a)->Ok_0;
                 crate::sem_eff_agree_n::lemma_norm_len(m, t, bs, tfuel(m));
                 lemma_tc(c, rm, mem, m, t, w, bs, tfuel(m));

@@ -108,6 +108,10 @@ pub open spec fn aplace(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>, p: Place)
 // ------------------------------------------------------------------ operands
 
 /// Constants are the program's: public, and what they point to is in the world.
+pub open spec fn wcells(o: ConstOperand, n: nat) -> Cs {
+    match o.const_.kind { ConstantKind::Allocated(a) => Seq::new(n, |i: int| if crate::sem_eff_ev::prov_row(a, i as nat) is Some { Cell::W } else { Cell::N }), _ => fill(Cell::N, n) }
+}
+
 /// The cells of a number in the program.
 pub open spec fn kcells(o: ConstOperand, n: nat) -> Cs {
     match o.const_.kind {
@@ -120,7 +124,7 @@ pub open spec fn aop(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>, x: Operand) 
     match x {
         Operand::Copy(p) => match aplace(c, m, b, ls, p) { Some(a) => rd(c, m, a.d, a.ty), None => None },
         Operand::Move(p) => match aplace(c, m, b, ls, p) { Some(a) => rd(c, m, a.d, a.ty), None => None },
-        Operand::Constant(o) => match szal(m, o.const_.ty) { Some((n, _)) => if prim(m, o.const_.ty) is Some { Some(kcells(o, n)) } else { tc(m, o.const_.ty, fill(Cell::W, n), tfuel(m)) }, None => None },
+        Operand::Constant(o) => match szal(m, o.const_.ty) { Some((n, _)) => if prim(m, o.const_.ty) is Some { Some(kcells(o, n)) } else { tc(m, o.const_.ty, wcells(o, n), tfuel(m)) }, None => None },
         Operand::RuntimeChecks(_) => Some(fill(Cell::N, 1)),
         _ => None,
     }

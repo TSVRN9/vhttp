@@ -111,7 +111,9 @@ pub open spec fn mk(reg: usize, lo: nat, hi: nat, st: nat) -> Pd { Pd { reg, lo:
 
 /// Anywhere in the region, at `lo` modulo `g`.
 pub open spec fn smear(r: Reg, d: Pd, g: nat) -> Pd {
-    if g == 0 || g > top(r) || r.rep && r.cells@.len() % g != 0 { mk(d.reg, 0, top(r), 1) } else { mk(d.reg, d.lo as nat % g, top(r), g) }
+    if g == 0 || g > top(r) || r.rep && r.cells@.len() % g != 0 { mk(d.reg, 0, top(r), 1) }
+    else if d.lo as nat % g + g >= top(r) { mk(d.reg, d.lo as nat % g, d.lo as nat % g + 1, 1) }
+    else { mk(d.reg, d.lo as nat % g, top(r), g) }
 }
 
 /// A pointer moved by `x` bytes.
@@ -128,7 +130,7 @@ pub open spec fn cstep(d: Pd, z: nat) -> nat { if z == 0 { 1 } else if d.hi == d
 /// A pointer moved by some multiple of `z` bytes: by one of the first `n`, if that is known.
 pub open spec fn pstep(r: Reg, d: Pd, z: nat, n: Option<nat>) -> Pd {
     if z == 0 || n == Some(1nat) { d }
-    else if n is Some && n->Some_0 > 0 && !r.rep && d.hi == d.lo + 1 && d.lo + n->Some_0 * z <= top(r) { mk(d.reg, d.lo as nat, (d.lo + (n->Some_0 - 1) * z + 1) as nat, z) }
+    else if n is Some && n->Some_0 > 0 && !r.rep && z <= top(r) && d.hi + (n->Some_0 - 1) * z <= top(r) { mk(d.reg, d.lo as nat, (d.hi + (n->Some_0 - 1) * z) as nat, cstep(d, z)) }
     else { smear(r, d, cstep(d, z)) }
 }
 

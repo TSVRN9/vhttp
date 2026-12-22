@@ -143,6 +143,10 @@ pub proof fn lemma_smear(r: Reg, d: Pd, g: nat, x: int, y: int, z: nat)
         let k = choose|k: int| b - l % h == #[trigger] (h * k);
         assert(k >= 0) by (nonlinear_arith) requires b - l % h == h * k, b >= 0, l % h < h, h > 0;
         assert(h * k >= 0) by (nonlinear_arith) requires k >= 0, h > 0;
+        if l % h + h >= t {
+            if k >= 1 { assert(h * k >= h) by (nonlinear_arith) requires k >= 1, h > 0; }
+            assert(k == 0 && h * k == 0);
+        }
     }
 }
 
@@ -177,6 +181,22 @@ pub proof fn lemma_padd(r: Reg, d: Pd, o: int, x: nat, z: nat)
     } else { lemma_smear(r, d, 1, o, o + x, z); }
 }
 
+/// The step of a moved position divides both what it was and what moves it.
+proof fn lemma_step_div(d: Pd, s: nat)
+    requires
+        s > 0,
+        d.st > 0,
+    ensures
+        cstep(d, s) > 0,
+        s % cstep(d, s) == 0,
+        cstep(d, s) <= s,
+        d.hi == d.lo + 1 || d.st as nat % cstep(d, s) == 0,
+{
+    lemma_mod_self_0(s as int);
+    lemma_mod_self_0(d.st as int);
+    if d.hi == d.lo + 1 || d.st as nat % s == 0 { } else if s % (d.st as nat) == 0 { if d.st > s { lemma_small_mod(s, d.st as nat); } }
+}
+
 /// **A pointer moved by `k` steps of `s` bytes**, forth or back, `k` below `n` if that is known.
 pub proof fn lemma_pstep(r: Reg, d: Pd, o: int, s: nat, k: int, n: Option<nat>, z: nat)
     requires
@@ -194,13 +214,17 @@ pub proof fn lemma_pstep(r: Reg, d: Pd, o: int, s: nat, k: int, n: Option<nat>, 
     let g = cstep(d, s);
     lemma_pos(r, o + k * s, z);
     if s == 0 || n == Some(1nat) { assert(k * s == 0) by (nonlinear_arith) requires s == 0 || k == 0; }
-    else if n is Some && n->Some_0 > 0 && !r.rep && d.hi == d.lo + 1 && d.lo + n->Some_0 * s <= top(r) {
+    else if n is Some && n->Some_0 > 0 && !r.rep && s <= top(r) && d.hi + (n->Some_0 - 1) * s <= top(r) {
         let c = n->Some_0 as int;
+        let (l, y, h) = (d.lo as int, o + k * s, g as int);
         assert(0 <= k * s <= (c - 1) * s) by (nonlinear_arith) requires 0 <= k < c, s >= 0;
-        assert(c * s == (c - 1) * s + s) by (nonlinear_arith);
-        assert((c - 1) * s >= 0) by (nonlinear_arith) requires c > 0, s >= 0;
-        lemma_mod_multiples_basic(k, s as int);
-        assert(s <= top(r));
+        assert(cong(y, o, s as int)) by { assert((o + k * s) - o == s * k) by (nonlinear_arith); }
+        lemma_cong(o, l, d.st as int);
+        lemma_step_div(d, s);
+        lemma_cong_div(y, o, s as int, h);
+        assert(cong(o, l, h)) by { if d.hi == d.lo + 1 { assert(o - l == h * 0); } else { lemma_cong_div(o, l, d.st as int, h); } }
+        lemma_cong_add(y, o, l, h);
+        lemma_cong(y, l, h);
     } else {
         assert(cong(o + k * s, o, s as int)) by { assert((o + k * s) - o == s * k) by (nonlinear_arith); }
         if d.hi == d.lo + 1 || d.st as nat % s == 0 { }
@@ -281,7 +305,8 @@ pub proof fn lemma_pstep_ok(r: Reg, d: Pd, s: nat, n: Option<nat>)
     lemma_smear_ok(r, d, cstep(d, s));
     if s > 0 && n is Some && n->Some_0 > 0 {
         let c = n->Some_0 as int;
-        assert(c * s == (c - 1) * s + s && (c - 1) * s >= 0) by (nonlinear_arith) requires c > 0, s > 0;
+        lemma_step_div(d, s);
+        assert((c - 1) * s >= 0) by (nonlinear_arith) requires c > 0, s > 0;
     }
 }
 
