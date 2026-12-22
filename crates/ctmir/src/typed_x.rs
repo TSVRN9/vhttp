@@ -776,6 +776,7 @@ fn x_block_x(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, r: &Vec<bool>, ats
     ats[i].len() == b.locals.len() && x_block_t(m, tb, pol, b, &b.blocks[i], r, ats, &ats[i])
 }
 
+#[verifier::spinoff_prover]
 fn x_body(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body) -> (o: Option<(Ghost<Seq<bool>>, Ghost<Seq<Vec<bool>>>)>)
     requires tabs_ok(*m, *tb),
     ensures o matches Some((r, ats)) ==> body_x(*m, cpol(*pol), *b, r@, ats@),

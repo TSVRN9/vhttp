@@ -481,6 +481,7 @@ pub open spec fn fed_ne(old: SpecH3, new: SpecH3, id: u64) -> Seq<SpecReqEvent> 
 
 /// What `v_req_fed` says of the call's writes and heads (its clauses passed one by one, so `v_req_fed` itself is not
 /// unfolded here).
+#[verifier::spinoff_prover]
 proof fn lemma_fed_facts(
     old: SpecH3,
     new: SpecH3,
