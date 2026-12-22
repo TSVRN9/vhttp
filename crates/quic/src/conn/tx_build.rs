@@ -1781,6 +1781,7 @@ impl Connection {
             r matches Some(d) ==> path_expanded(d@, o.budget_at(d@.path)),
             r matches Some(d) ==> final(self).dcid_unshared(d@),
             n0 < u64::MAX && o.timers_later(n0) ==> final(self).timers_later(n0),
+            final(self).phase_spec() is Open ==> n0 <= final(self).now_spec(),
             r is None ==> final(self).acks_later(n0),
             // QC6CUT5-R1.
             r is None && !o.room_short() ==> final(self).probes_out(),
@@ -1795,6 +1796,7 @@ impl Connection {
     {
         proof {
             reveal(Connection::path_rules);
+            reveal(Connection::tx_frame);
         }
         let now = self.now;
         let ghost s0 = *self;
@@ -1940,6 +1942,7 @@ impl Connection {
                     && final(self).phase_spec() is Closed,
             // A send moves no timer to `now` or before.
             now < u64::MAX && old(self).timers_later(now) ==> final(self).timers_later(now),
+            final(self).phase_spec() is Open ==> now <= final(self).now_spec(),
             // §13.2.1: nothing more to send, so no ACK that could go is due.
             r is None ==> final(self).acks_later(now),
             // QC6CUT5-R1: every owed probe that fits went out (`free_room_b` kept a record slot).

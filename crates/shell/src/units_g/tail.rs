@@ -6,6 +6,8 @@ use vstd::prelude::*;
 use super::costs::*;
 use super::needs::*;
 use super::state::SlotG;
+#[cfg(verus_keep_ghost)]
+use super::state::idx_of;
 #[allow(unused_imports)]
 use super::routes::*;
 use crate::backlog::IdRing;
@@ -16,6 +18,10 @@ use quic::payload::PacketKind;
 use quic::route::MAX_CONNS;
 #[cfg(verus_keep_ghost)]
 use super::tail_view::*;
+#[cfg(verus_keep_ghost)]
+use crate::wake::{lemma_retire_later, lemma_shell_woken, ready, woken};
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_kp::qs_next_timeout_kp;
 #[cfg(verus_keep_ghost)]
 use crate::handler::{c_resp, resp_size, RESP_MAX};
 use crate::handler::{Handler, StaticHandler};
@@ -44,8 +50,6 @@ use quic::api::route::route_step_apply;
 use quictls::api_spec::qs_step::respond_step;
 #[cfg(verus_keep_ghost)]
 use quictls::api::qs_poll_cids_step;
-#[cfg(verus_keep_ghost)]
-use quic::api_spec::conn_api::next_timeout_ok;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::unfold::{
     lemma_unfold_v_hs_dl_spec, lemma_unfold_v_hs_term, lemma_unfold_v_live, lemma_unfold_v_phase_spec,
@@ -206,6 +210,8 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         r.1@.last() == final(route).view(),
         S::qs_paths(final(q).view()).subset_of(S::qs_paths(old(q).view())),
         tail_post::<S>(old(route).view(), c, final(q).view(), final(route).view()),
+        // the timers `on_timeout` left later stay so.
+        forall|t: u64| t < u64::MAX && #[trigger] woken(old(q).view(), t) ==> ready(final(q).view(), t),
         old(b).n() - final(b).n() <= x_tail(),
 {
     let ghost b0 = b.n();
@@ -239,6 +245,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         lemma_chain_push(qs, ts, c, q.view(), route.view());
         lemma_route_shell(a, q.view(), c, t0, route.view());
         S::lemma_paths(a, q.view(), 0);
+        lemma_shell_woken(a, q.view());
         qs = qs.push(q.view());
         ts = ts.push(route.view());
     }
@@ -265,6 +272,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
             let (res, ev2) = q.send_response(stream_id, &resp, true, Tracked(b));
             proof {
                 assert(respond_step(a, stream_id, resp@, true, q.view(), ev2@, res));
+                lemma_shell_woken(a, q.view());
                 lemma_due_not_busy(a, stream_id, resp@, true, q.view(), ev2@, res);
                 assert(shell_answered(a, q.view()));
                 assert(shell_sent(a, q.view()));
@@ -290,6 +298,7 @@ pub fn tail<'a, S: QsNeeds<'a>, R: RouteApi>(
         let ghost a = q.view();
         q.retire(Tracked(b));
         proof {
+            lemma_retire_later(a, q.view());
             assert(shell_sent(a, q.view()));
             lemma_sent_routes::<S>(a, q.view());
             lemma_tail_post_sent::<S>(t0, c, a, q.view(), route.view());
@@ -376,6 +385,8 @@ pub fn settle<'a, S: QsNeeds<'a>>(
         forall|s: u32| s != c ==> (#[trigger] final(timers).view().contains_key(s) <==> old(timers).view().contains_key(s)),
         forall|s: u32|
             s != c && #[trigger] old(timers).view().contains_key(s) ==> final(timers).view()[s] == old(timers).view()[s],
+        // the slot's timer is its connection's next timeout.
+        qs_next_timeout_kp(final(g).q.view(), idx_of(final(timers).view(), c)),
         final(backlog).wf(),
         final(backlog).cap() == old(backlog).cap(),
         final(backlog).items() == old(backlog).items() || final(backlog).items() == old(backlog).items().push(c),

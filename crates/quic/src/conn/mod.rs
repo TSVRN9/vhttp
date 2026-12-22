@@ -2106,6 +2106,8 @@ impl Connection {
                 && new.phase_spec() is Closed
         // A send moves no timer to `now` or before.
         &&& now < u64::MAX && old.timers_later(now) ==> new.timers_later(now)
+        // An open connection's clock is at least `now` (its closing period and a key update start from it).
+        &&& new.phase_spec() is Open ==> now <= new.now_spec()
         // §13.2.1: nothing more to send, so no ACK that could go is due.
         &&& r is None ==> new.acks_later(now)
         // QC6CUT5-R1 (RFC 9002 §6.2.4): nothing more to send, so no owed probe fits.
