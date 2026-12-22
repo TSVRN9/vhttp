@@ -11,7 +11,6 @@ use crate::api::recovery::MAX_RECORDS;
 use crate::api_spec::conn_api::SpecRecord;
 use crate::codes::*;
 use crate::sent::SentRecord;
-use crate::datagram::PathId;
 use byteq::avl::*;
 use byteq::budget::Budget;
 
@@ -134,11 +133,6 @@ pub open spec fn c_st_first() -> nat {
     c_first() * (h_st() + 1)
 }
 
-/// `grow_last_b`'s charge: one `split`, one `pop_min` and one `join`.
-pub open spec fn c_st_grow() -> nat {
-    c_split6() * (h_st() + 1) + c_pop() * (h_st() + 1) + c_join() * (h_st() + 1)
-}
-
 /// `pop_front_b`'s charge: one `pop_min` and the one-node tree.
 pub open spec fn c_st_pop() -> nat {
     c_pop() * (h_st() + 1) + c_join()
@@ -175,7 +169,6 @@ pub proof fn lemma_st_costs()
         c_st_range() == 2178,
         c_st_first() == 22,
         c_st_pop() == 138,
-        c_st_grow() == 1078,
         c_st_lost() == 814 + 2 * (22 + 132 + 132) + 22,
         (c_pop() + c_join() + c_join2()) * (h_st() + 1) == 550,
 {
@@ -520,95 +513,6 @@ impl SentStore {
         proof {
             assert(seq(self.t) =~= s.push((pn, q)));
         }
-    }
-
-    /// bind-sent-size (ruling P6F2-R1): the newest record, packet `pn`, grows by `x` bytes of PADDING added to its
-    /// packet after it was recorded (the datagram padded to 1200, RFC 9000 §14.1), in O(log n), so its size stays the
-    /// packet's length (RFC 9002 §7: the padding is in flight).
-    #[verifier::spinoff_prover]
-    pub fn grow_last_b(&mut self, pn: u64, x: u64, Tracked(bud): Tracked<&mut Budget>) -> (q: PathId)
-        requires
-            old(self).wf(),
-            old(self).ents().len() > 0,
-            old(self).ents().last().0 == pn,
-            old(self).ents().last().1.size + x <= u64::MAX,
-            old(bud).n() >= c_st_grow(),
-        ensures
-            final(self).wf(),
-            final(self).ents() == old(self).ents().update(
-                old(self).ents().len() - 1,
-                (pn, SentRecord { size: (old(self).ents().last().1.size + x) as u64, ..old(self).ents().last().1 }),
-            ),
-            final(self).next_pn_spec() == old(self).next_pn_spec(),
-            final(self).issued() == old(self).issued(),
-            final(self).largest_acked_spec() == old(self).largest_acked_spec(),
-            final(self).mark_next_spec() == old(self).mark_next_spec(),
-            final(self).t_last_spec() == old(self).t_last_spec(),
-            q == old(self).ents().last().1.path,
-            old(bud).n() - final(bud).n() <= c_st_grow(),
-    {
-        let ghost s = seq(self.t);
-        let ghost n = s.len() as int;
-        let ghost n0 = bud.n();
-        proof {
-            self.lemma_wf();
-            lemma_st_costs();
-            lemma_h21(self.t);
-            lemma_cost_h(c_split6(), ht(self.t));
-        }
-        let mut t: Tree<SentRecord> = None;
-        core::mem::swap(&mut self.t, &mut t);
-        let ghost t0 = t;
-        let (a, b) = split_b(t, pn, Tracked(bud));
-        let ghost n1 = bud.n();
-        proof {
-            lemma_h21(a);
-            lemma_h21(b);
-            assert(n0 - n1 <= c_join() * (ht(a) + ht(b) + 4 * (ht(t0) + 1)) + c_split() * (ht(t0) + 1));
-            assert(n0 - n1 <= c_split6() * (h_st() + 1));
-            let m = seq(a).len() as int;
-            assert(seq(a).len() < n) by {
-                if seq(a).len() == n {
-                    assert(s[n - 1] == seq(a)[n - 1]);
-                }
-            }
-            assert(seq(b).len() == 1) by {
-                if seq(b).len() > 1 {
-                    assert(s[m] == seq(b)[0]);
-                    assert(s[n - 1] == seq(b)[seq(b).len() - 1]);
-                }
-            }
-            assert(seq(b)[0] == s[n - 1]);
-            lemma_cost_h(c_pop(), ht(b));
-        }
-        let (rest, k, v) = pop_min_b(b, Tracked(bud));
-        let ghost n2 = bud.n();
-        let size = v.size + x;
-        let q = v.path;
-        let v2 = SentRecord { size, ..v };
-        proof {
-            assert(seq(rest).len() == 0);
-            lemma_h21(rest);
-            assert(keys_gt(rest, pn));
-            let d = vstd::math::abs(ht(a) - ht(rest));
-            assert(d <= h_st());
-            lemma_cost_h(c_join(), d as nat);
-        }
-        self.t = join_b(a, pn, v2, rest, Tracked(bud));
-        proof {
-            let s2 = s.update(n - 1, (pn, v2));
-            assert(seq(self.t) =~= s2);
-            assert forall|i: int| 0 <= i < s2.len() implies ent_ok(#[trigger] s2[i], self.next_pn, self.t_last) by {
-                assert(ent_ok(s[i], self.next_pn, self.t_last));
-            }
-            assert(times_up(s2)) by {
-                assert forall|i: int, j: int| #![trigger s2[i], s2[j]] 0 <= i < j < s2.len() implies s2[i].1.time
-                    <= s2[j].1.time by {
-                    assert(s[i].1.time <= s[j].1.time);
-                }
-            }
-        }
-        q
     }
 
     /// The store taken whole (D11: discard), in O(1); it is left empty.

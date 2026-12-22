@@ -555,53 +555,6 @@ pub proof fn lemma_pres_sent(
     }
 }
 
-/// bind-sent-size (P6F2-R1): PADDING joined space `k`'s newest record on `q`: its space's bytes and its path's grow by
-/// `x`, which `pad_ok` lets the space's records hold.
-#[verifier::spinoff_prover]
-pub proof fn lemma_pres_padded(old: SpecRecovery, new: SpecRecovery, k: PacketKind, q: PathId, x: u64)
-    requires
-        rec_inv(old),
-        rec_acct(old),
-        pad_ok(old, k, q, x),
-        x <= MAX_DATAGRAM,
-        rec_step_padded(old, new, k, q, x),
-    ensures
-        rec_inv(new),
-        rec_acct(new),
-{
-    let i = sp(k);
-    assert(new.cc.dom() =~= old.cc.dom());
-    assert forall|j: int, q2: PathId| #[trigger] sb(new, j, q2) == if j == i && q2 == q {
-        (sb(old, j, q2) + x) as u64
-    } else {
-        sb(old, j, q2)
-    } by {
-        if j == i {
-            assert(new.space_bytes[j] == old.space_bytes[j].insert(q, (sb(old, i, q) + x) as u64));
-        }
-    }
-    assert forall|k2: PacketKind| #[trigger] bl_count(new, k2) == bl_count(old, k2) by {}
-    assert forall|k2: PacketKind, q2: PathId| #[trigger] bl_bytes(new, k2, q2) == bl_bytes(old, k2, q2) by {}
-    assert(stale_left(new) == stale_left(old));
-    assert(disc(new) == disc(old));
-    assert forall|k2: PacketKind, q2: PathId|
-        sb(new, sp(k2), q2) - #[trigger] bl_bytes(new, k2, q2) <= MAX_DATAGRAM * (new.space_count[sp(k2)] - bl_count(
-            new,
-            k2,
-        )) by {
-        assert(sb(old, sp(k2), q2) - bl_bytes(old, k2, q2) <= MAX_DATAGRAM * (old.space_count[sp(k2)] - bl_count(
-            old,
-            k2,
-        )));
-    }
-    assert(rec_acct(new));
-    assert forall|q2: PathId| #[trigger] new.cc.contains_key(q2) implies new.cc[q2].bytes_in_flight <= MAX_RECORDS
-        * MAX_DATAGRAM by {
-        lemma_bif_bound(new, q2);
-        assert(new.cc[q2].bytes_in_flight == sb(new, 0, q2) + sb(new, 1, q2) + sb(new, 2, q2));
-    }
-}
-
 /// D11: space `k` discarded: its bytes and count leave at once; its live batches turn stale; its store's nodes join
 /// the teardown, which the discard count bounds.
 #[verifier::spinoff_prover]

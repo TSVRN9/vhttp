@@ -6,7 +6,7 @@ verus! {
 
 broadcast use crate::crx::lemma_crx_ok_closed;
 
-/// Per space, the pieces polled and not yet recorded, or taken with their record and not yet reported: empty between
+/// Per space, the pieces polled and not yet recorded (a datagram's, until `record_built_b`), or taken with their record and not yet reported: empty between
 /// pub calls (`settled`), so it is ghost and bounded by one call (D10 (b); not `polled`, P8's ghost).
 pub ghost struct PendPieces {
     pub i: Multiset<PieceKey>,
@@ -67,14 +67,13 @@ pub proof fn lemma_padd(p: PendPieces, x: PendPieces, k: PacketKind, m: Multiset
     assert(msum(p.o, Multiset::empty()) =~= p.o);
 }
 
-/// QC6-CUT5: a send recorded on `rs` moves `pend`'s pieces of space `k` (all it holds) to `rs`'s space `k`.
+/// QC6-CUT5: a send recorded on `rs` moves `pend`'s pieces of space `k` to `rs`'s space `k`.
 pub proof fn lemma_sent_pend(r0: RecSpaces, r1: RecSpaces, p0: PendPieces, k: PacketKind)
     requires
-        pend_kept_but(pend_empty(), p0, k),
         r1.pieces(k) == msum(r0.pieces(k), pend_of(p0, k)),
         forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] r1.pieces(j) == r0.pieces(j),
     ensures
-        padd(pend_empty(), rs_pend_of(r1)) == padd(p0, rs_pend_of(r0)),
+        padd(pend_with(p0, k, Multiset::empty()), rs_pend_of(r1)) == padd(p0, rs_pend_of(r0)),
 {
     broadcast use vstd::multiset::group_multiset_axioms;
     reveal(padd);
@@ -94,9 +93,7 @@ pub proof fn lemma_sent_pend(r0: RecSpaces, r1: RecSpaces, p0: PendPieces, k: Pa
             assert(r1.pieces(h) == r0.pieces(h));
         },
     }
-    assert(msum(Multiset::empty(), r1.pieces(i)) =~= msum(p0.i, r0.pieces(i)));
-    assert(msum(Multiset::empty(), r1.pieces(h)) =~= msum(p0.h, r0.pieces(h)));
-    assert(msum(Multiset::empty(), r1.pieces(o)) =~= msum(p0.o, r0.pieces(o)));
+    assert(msum(Multiset::empty(), r1.pieces(k)) =~= msum(pend_of(p0, k), r0.pieces(k)));
 }
 
 /// The pieces the budgeted chain's recovery holds, per space (QC-6a1, D15): its stores' and its live batches'. Not

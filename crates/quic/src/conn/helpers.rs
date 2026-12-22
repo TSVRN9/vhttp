@@ -699,7 +699,7 @@ pub open spec fn c_tx_com() -> nat {
         + crate::api::cost::x_rec(0)
 }
 
-/// One packet of space `k`: collected, then recorded.
+/// One packet of space `k`: collected, and recorded once its datagram is padded.
 pub open spec fn c_tx_pkt(k: PacketKind) -> nat {
     c_tx_col(k) + c_tx_com()
 }
@@ -707,6 +707,11 @@ pub open spec fn c_tx_pkt(k: PacketKind) -> nat {
 /// One datagram's packets: an Initial, a Handshake and a 1-RTT packet at most.
 pub open spec fn c_tx_pkts() -> nat {
     c_tx_pkt(PacketKind::Initial) + c_tx_pkt(PacketKind::Handshake) + c_tx_pkt(PacketKind::OneRtt)
+}
+
+/// One datagram's packets collected; their records (`c_tx_com` each) follow in one pass.
+pub open spec fn c_tx_cols() -> nat {
+    c_tx_col(PacketKind::Initial) + c_tx_col(PacketKind::Handshake) + c_tx_col(PacketKind::OneRtt)
 }
 
 /// QC6CUT5-R4: `poll_transmit`'s eviction round: a store's oldest record evicted as lost (`RecSpaces::evict_b`) and

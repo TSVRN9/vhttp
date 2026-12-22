@@ -92,7 +92,7 @@ pub open spec fn has_eliciting_initial(s: Seq<SpecOutPacket>) -> bool {
         )
 }
 
-/// bind-sent-size (ruling P6F3-R1): an ack-eliciting Initial is packet 0, with a 2-byte Length, so `pad_first` can pad
+/// Ruling P6F3-R1: an ack-eliciting Initial is packet 0, with a 2-byte Length, so `pad_first` can pad
 /// it to 1200 by exactly the gap. Opaque: the build chain only forwards it.
 #[verifier::opaque]
 pub(super) open spec fn init_first(s: Seq<SpecOutPacket>) -> bool {

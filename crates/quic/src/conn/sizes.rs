@@ -1,7 +1,7 @@
 //! bind-sent-size (docs/rca/2026-12-20-sent-size-before-padding.md): each recovery record's `size` against the length
 //! of the packet that carries its number, in the log (`parts::wf_size`, a part of `wf_pn`) and in a datagram being
-//! built (`built_sizes`). A record only joins a store when its packet is built, and a store only loses records or keeps
-//! their sizes (`ents_sub`) until the datagram is logged, so `built_sizes` at `commit_datagram` keeps `wf_size`.
+//! sent (`built_sizes`). A record only joins a store once its datagram is padded (`record_built_b`), and otherwise a store
+//! only loses records or keeps their sizes (`ents_sub`), so `built_sizes` at `commit_datagram` keeps `wf_size`.
 use vstd::prelude::*;
 
 use super::*;
@@ -236,37 +236,6 @@ pub(crate) proof fn lemma_sizes_push(s: Seq<SpecOutPacket>, k: PacketKind, e: En
     }
 }
 
-/// `s` with packet `v` pushed, `v`'s record `x` pushed on its store: `x` has `v`'s length and no packet of `s` has
-/// `v`'s number.
-pub(crate) proof fn lemma_sizes_both(s: Seq<SpecOutPacket>, k: PacketKind, e: Ents, v: SpecOutPacket, x: (u64, SentRecord))
-    requires
-        sizes_k(s, k, e),
-        forall|j: int| 0 <= j < s.len() && #[trigger] s[j].kind == k ==> s[j].pn != x.0,
-        forall|m: int| 0 <= m < e.len() ==> (#[trigger] e[m]).0 != v.pn,
-        v.pn == x.0,
-        x.1.size == out_packet_len(v),
-    ensures
-        sizes_k(s.push(v), k, e.push(x)),
-{
-    reveal(sizes_k);
-    let (t, f) = (s.push(v), e.push(x));
-    assert forall|j: int, m: int|
-        #![trigger t[j], f[m]]
-        0 <= j < t.len() && 0 <= m < f.len() && t[j].kind == k && t[j].pn == f[m].0 implies f[m].1.size
-        == out_packet_len(t[j]) by {
-        if j < s.len() {
-            assert(t[j] == s[j]);
-            assert(m < e.len());
-            assert(f[m] == e[m]);
-        } else {
-            assert(t[j] == v);
-            if m < e.len() {
-                assert(f[m] == e[m]);
-            }
-        }
-    }
-}
-
 /// `s` with packet `v` pushed, no record of `e` carrying `v`'s number.
 pub(crate) proof fn lemma_sizes_new(s: Seq<SpecOutPacket>, k: PacketKind, e: Ents, v: SpecOutPacket)
     requires
@@ -292,46 +261,6 @@ pub(crate) proof fn lemma_sizes_empty(k: PacketKind, e: Ents)
         sizes_k(Seq::<SpecOutPacket>::empty(), k, e),
 {
     reveal(sizes_k);
-}
-
-/// Packet 0 of `s` grew by `x` (`pad_first`) and so did its record, `e`'s at `i`; no other kind-`k` packet of `s`
-/// carries its number.
-pub(crate) proof fn lemma_sizes_grown(s: Seq<SpecOutPacket>, k: PacketKind, e: Ents, i: int, x: nat)
-    requires
-        sizes_k(s, k, e),
-        s.len() >= 1,
-        s[0].kind == k,
-        0 <= i < e.len(),
-        e[i].0 == s[0].pn,
-        forall|j: int| 0 < j < s.len() && #[trigger] s[j].kind == k ==> s[j].pn != s[0].pn,
-        forall|m: int| 0 <= m < e.len() && m != i ==> (#[trigger] e[m]).0 != s[0].pn,
-        e[i].1.size + x <= u64::MAX,
-    ensures
-        ({
-            let t = s.update(0, padded(s[0], x));
-            let f = e.update(i, (e[i].0, SentRecord { size: (e[i].1.size + x) as u64, ..e[i].1 }));
-            out_packet_len(t[0]) == out_packet_len(s[0]) + x ==> sizes_k(t, k, f)
-        }),
-{
-    reveal(sizes_k);
-    let t = s.update(0, padded(s[0], x));
-    let f = e.update(i, (e[i].0, SentRecord { size: (e[i].1.size + x) as u64, ..e[i].1 }));
-    if out_packet_len(t[0]) == out_packet_len(s[0]) + x {
-        assert(padded(s[0], x).kind == s[0].kind && padded(s[0], x).pn == s[0].pn);
-        assert forall|j: int, m: int|
-            #![trigger t[j], f[m]]
-            0 <= j < t.len() && 0 <= m < f.len() && t[j].kind == k && t[j].pn == f[m].0 implies f[m].1.size
-            == out_packet_len(t[j]) by {
-            if j == 0 {
-                assert(m == i);
-                assert(s[0].pn == e[i].0);
-            } else {
-                assert(t[j] == s[j]);
-                assert(m != i);
-                assert(f[m] == e[m]);
-            }
-        }
-    }
 }
 
 /// `parts::wf_size` across a store that only lost records.
@@ -443,36 +372,6 @@ pub(crate) proof fn lemma_wf_size_push(log: Seq<SpecOutDatagram>, k: PacketKind,
     }
 }
 
-/// Record `i` of store `k`, whose number no logged packet of its space carries, changed its size.
-pub(crate) proof fn lemma_wf_size_set(log: Seq<SpecOutDatagram>, k: PacketKind, e: Ents, i: int, x: (u64, SentRecord), n: u64)
-    requires
-        parts::wf_size(log, k, e),
-        0 <= i < e.len(),
-        e[i].0 == x.0,
-        pns_ok(log_pns(log, k), n),
-        n <= x.0,
-    ensures
-        parts::wf_size(log, k, e.update(i, x)),
-{
-    reveal(parts::wf_size);
-    let f = e.update(i, x);
-    assert forall|l: int| 0 <= l < log.len() implies sizes_k(#[trigger] log[l].packets, k, f) by {
-        let s = log[l].packets;
-        reveal(sizes_k);
-        assert(sizes_k(s, k, e));
-        assert forall|j: int, m: int|
-            #![trigger s[j], f[m]]
-            0 <= j < s.len() && 0 <= m < f.len() && s[j].kind == k && s[j].pn == f[m].0 implies f[m].1.size
-            == out_packet_len(s[j]) by {
-            if m == i {
-                lemma_log_in(log, k, l, j);
-            } else {
-                assert(f[m] == e[m]);
-            }
-        }
-    }
-}
-
 /// The log grew by `d`, whose packets' records have their lengths.
 pub(crate) proof fn lemma_wf_size_log(log: Seq<SpecOutDatagram>, d: SpecOutDatagram, k: PacketKind, e: Ents)
     requires
@@ -552,24 +451,6 @@ pub(crate) proof fn lemma_built_empty(r: RecSpaces)
     lemma_sizes_empty(PacketKind::OneRtt, r.store(PacketKind::OneRtt).ents());
 }
 
-/// A packet number taken on space `k` (`take_pn_at`): every store's records kept.
-pub(crate) proof fn lemma_built_pn(r0: RecSpaces, r1: RecSpaces, s: Seq<SpecOutPacket>, k: PacketKind)
-    requires
-        built_sizes(r0, s),
-        r1.store(k).ents() == r0.store(k).ents(),
-        forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] r1.store(j) == r0.store(j),
-    ensures
-        built_sizes(r1, s),
-{
-    reveal(built_sizes);
-    let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
-    match k {
-        PacketKind::Initial => { assert(r1.store(h) == r0.store(h) && r1.store(o) == r0.store(o)); },
-        PacketKind::Handshake => { assert(r1.store(i) == r0.store(i) && r1.store(o) == r0.store(o)); },
-        PacketKind::OneRtt => { assert(r1.store(i) == r0.store(i) && r1.store(h) == r0.store(h)); },
-    }
-}
-
 /// Packet `v` joins the datagram unrecorded (not ack-eliciting): no record of its space has its number.
 pub(crate) proof fn lemma_built_new(r: RecSpaces, s: Seq<SpecOutPacket>, v: SpecOutPacket)
     requires
@@ -584,65 +465,10 @@ pub(crate) proof fn lemma_built_new(r: RecSpaces, s: Seq<SpecOutPacket>, v: Spec
     lemma_sizes_new(s, PacketKind::OneRtt, r.store(PacketKind::OneRtt).ents(), v);
 }
 
-/// Packet `v` joins the datagram with its record `x`, pushed on store `k`.
-pub(crate) proof fn lemma_built_rec(r0: RecSpaces, r1: RecSpaces, s: Seq<SpecOutPacket>, v: SpecOutPacket, k: PacketKind)
-    requires
-        built_sizes(r0, s),
-        v.kind == k,
-        r1.store(k).ents() == r0.store(k).ents().push(r1.store(k).ents().last()),
-        r1.store(k).ents().last().0 == v.pn,
-        r1.store(k).ents().last().1.size == out_packet_len(v),
-        forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] r1.store(j) == r0.store(j),
-        pns_below(s, k, v.pn),
-        forall|m: int| 0 <= m < r0.store(k).ents().len() ==> (#[trigger] r0.store(k).ents()[m]).0 != v.pn,
-    ensures
-        built_sizes(r1, s.push(v)),
-{
-    reveal(built_sizes);
-    reveal(pns_below);
-    let x = r1.store(k).ents().last();
-    lemma_sizes_both(s, k, r0.store(k).ents(), v, x);
-    let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
-    match k {
-        PacketKind::Initial => {
-            assert(r1.store(h) == r0.store(h) && r1.store(o) == r0.store(o));
-            lemma_sizes_new(s, h, r0.store(h).ents(), v);
-            lemma_sizes_new(s, o, r0.store(o).ents(), v);
-        },
-        PacketKind::Handshake => {
-            assert(r1.store(i) == r0.store(i) && r1.store(o) == r0.store(o));
-            lemma_sizes_new(s, i, r0.store(i).ents(), v);
-            lemma_sizes_new(s, o, r0.store(o).ents(), v);
-        },
-        PacketKind::OneRtt => {
-            assert(r1.store(i) == r0.store(i) && r1.store(h) == r0.store(h));
-            lemma_sizes_new(s, i, r0.store(i).ents(), v);
-            lemma_sizes_new(s, h, r0.store(h).ents(), v);
-        },
-    }
-}
-
 /// Space `k`'s logged packet numbers are increasing and below `n` (`pns_ok`, named so callers carry it as one fact).
 #[verifier::opaque]
 pub(crate) open spec fn log_below(log: Seq<SpecOutDatagram>, k: PacketKind, n: u64) -> bool {
     pns_ok(log_pns(log, k), n)
-}
-
-/// A packet number taken on store `k` (`commit_pn`, which keeps the records, all below `v`'s number): `built_sizes`
-/// for the datagram so far, and with `v` joining it unrecorded.
-pub(crate) proof fn lemma_built_step(r0: RecSpaces, r1: RecSpaces, s: Seq<SpecOutPacket>, v: SpecOutPacket, k: PacketKind)
-    requires
-        built_sizes(r0, s),
-        v.kind == k,
-        r1.others_same(r0, k),
-        r1.store(k).ents() == r0.store(k).ents(),
-        forall|m: int| 0 <= m < r1.store(k).ents().len() ==> (#[trigger] r1.store(k).ents()[m]).0 < v.pn,
-    ensures
-        built_sizes(r1, s),
-        built_sizes(r1, s.push(v)),
-{
-    lemma_built_pn(r0, r1, s, k);
-    lemma_built_new(r1, s, v);
 }
 
 /// `wf_size` once record `x` joins store `k`, its number above every logged one of its space.
@@ -663,25 +489,6 @@ pub(crate) proof fn lemma_sizes_ok_rec(log: Seq<SpecOutDatagram>, r0: RecSpaces,
         PacketKind::Initial => { assert(r1.store(h) == r0.store(h) && r1.store(o) == r0.store(o)); },
         PacketKind::Handshake => { assert(r1.store(i) == r0.store(i) && r1.store(o) == r0.store(o)); },
         PacketKind::OneRtt => { assert(r1.store(i) == r0.store(i) && r1.store(h) == r0.store(h)); },
-    }
-}
-
-/// The kind-`k` packets of `s` are below `n`.
-#[verifier::opaque]
-pub(crate) open spec fn pns_below(s: Seq<SpecOutPacket>, k: PacketKind, n: u64) -> bool {
-    forall|j: int| 0 <= j < s.len() && #[trigger] s[j].kind == k ==> s[j].pn < n
-}
-
-/// The kind-`k` packets of `s` are below `n` when their numbers are.
-pub(crate) proof fn lemma_pkts_below(s: Seq<SpecOutPacket>, k: PacketKind, n: u64)
-    requires
-        pns_ok(packets_pns(s, k), n),
-    ensures
-        pns_below(s, k, n),
-{
-    reveal(pns_below);
-    assert forall|j: int| 0 <= j < s.len() && #[trigger] s[j].kind == k implies s[j].pn < n by {
-        lemma_pkts_in(s, k, j);
     }
 }
 

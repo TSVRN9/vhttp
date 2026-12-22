@@ -766,8 +766,8 @@ proof fn lemma_len_pad0(s: Seq<SpecOutPacket>, x: nat)
     }
 }
 
-/// bind-sent-size (ruling P6F2-R1): pads a long-header packet so its Length is at least 64, which takes the 2-byte
-/// varint, so the 1200-byte padding `pad_first` adds later grows the packet by exactly its own size.
+/// Ruling P6F2-R1: pads a long-header packet so its Length is at least 64, which takes the 2-byte varint, so the
+/// 1200-byte padding `pad_first` adds later grows the packet by exactly its own size and can fill any gap.
 pub fn add_len_padding(p: &mut OutPacket)
     requires
         out_packet_sized(old(p)@),
@@ -791,7 +791,7 @@ pub fn add_len_padding(p: &mut OutPacket)
     }
 }
 
-/// bind-sent-size (ruling P6F2-R1): pads packet 0, a long header with a 2-byte Length, by the gap to `target`, so the
+/// Ruling P6F2-R1: pads packet 0, a long header with a 2-byte Length, by the gap to `target`, so the
 /// datagram is exactly `target` bytes; returns the padding added.
 #[verifier::spinoff_prover]
 pub fn pad_first(d: &mut OutDatagram, target: usize) -> (x: usize)

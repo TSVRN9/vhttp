@@ -133,16 +133,17 @@ impl Connection {
     }
 
     /// The packet may carry ack-eliciting frames: §14.1's padding (`can_pad` for an Initial), and `rs`'s record slot
-    /// with the window's room or an owed probe (`rec_room_ok`).
-    fn may_elicit_b(&self, k: PacketKind, can_pad: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    /// with the window's room or an owed probe (`room_after`, `n` packets of the datagram to record first).
+    fn may_elicit_b(&self, k: PacketKind, can_pad: bool, n: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
+            n <= 3,
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
-            r == (!(k is Initial && !can_pad) && self.rec_room_ok(k)),
+            r == (!(k is Initial && !can_pad) && self.room_after(k, n as nat)),
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
     {
-        let rec_ok = self.rec_room(k, Tracked(bud));
+        let rec_ok = self.rec_room(k, n, Tracked(bud));
         !(matches!(k, PacketKind::Initial) && !can_pad) && rec_ok
     }
 
@@ -195,12 +196,13 @@ impl Connection {
     /// (`may_elicit_b`), the owed probe's PING (`ping_start`) and the space's other frames (`collect_others_b`).
     /// `r.1` frames come before the ack-eliciting ones.
     #[verifier::spinoff_prover]
-    pub(super) fn frames_b(&mut self, k: PacketKind, room: usize, can_pad: bool, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (Vec<Frame>, usize))
+    pub(super) fn frames_b(&mut self, k: PacketKind, room: usize, can_pad: bool, m: u64, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (Vec<Frame>, usize))
         requires
             old(self).wf(),
             old(self).polled@.len() == 0,
             room <= MAX_DATAGRAM,
-            old(self).settled(),
+            pend_of(old(self).pend@, k) == Multiset::<PieceKey>::empty(),
+            m <= 3,
             old(bud).n() >= c_tx_col(k),
         ensures
             Connection::tx_frame(*old(self), *final(self)),
@@ -215,22 +217,22 @@ impl Connection {
             ack_ok(frames_view(r.0@), old(self).recv(k)),
             in_tail(final(self).polled@, frames_view(r.0@), r.1 as int),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
-            pend_kept_but(pend_empty(), final(self).pend@, k),
+            pend_kept_but(old(self).pend@, final(self).pend@, k),
             pend_of(final(self).pend@, k) == frame_pieces(frames_view(r.0@)),
             r.0@.len() == r.1 ==> frame_pieces(frames_view(r.0@)) == Multiset::<PieceKey>::empty(),
-            r.0@.len() > r.1 ==> old(self).rec_room_ok(k) && (k is Initial
+            r.0@.len() > r.1 ==> old(self).room_after(k, m as nat) && (k is Initial
                 ==> can_pad),
             // §13.2.1: an ACK that fits goes in, or the packet elicits anyway.
             old(self).recv(k).has_new_spec() && old(self).recv(k).full_ack_fits(now, old(self).local_tp.ack_delay_exponent, room as int)
                 ==> r.1 == 1 || r.0@.len() > r.1,
             // QC6CUT5-R1: an owed probe with a record slot and a byte of room goes out.
-            old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total < crate::api::recovery::MAX_RECORDS
+            old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total + m < crate::api::recovery::MAX_RECORDS
                 && room >= 1 && (k is Initial ==> can_pad) ==> r.0@.len() > r.1,
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
             // ruling POLLC-R1: a 1-RTT packet that may elicit, with room for the ACK, a PING and `POLL_MIN` bytes,
             // and no ack-eliciting frame, had a stream poll that found nothing owed.
-            k is OneRtt && old(self).rec_room_ok(k) && room >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN && r.0@.len()
+            k is OneRtt && old(self).room_after(k, m as nat) && room >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN && r.0@.len()
                 == r.1 ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
     {
         proof {
@@ -241,13 +243,12 @@ impl Connection {
             self.rs.lemma_wf();
             assert(0 <= crate::api::recovery::sp(k) < 3);
         }
-        let may_elicit = self.may_elicit_b(k, can_pad, Tracked(bud));
+        let may_elicit = self.may_elicit_b(k, can_pad, m, Tracked(bud));
         let probe = may_elicit && room >= 1 && self.probe_owed(k);
         let (mut fs, left, n) = self.ping_start(k, room, probe, now);
         let ghost sf1 = frames_view(fs@);
         proof {
             Connection::lemma_stx_cut(*old(self), *self);
-            lemma_pend_settled(self.pend@, k);
         }
         if may_elicit {
             self.collect_others_b(k, left, &mut fs, Ghost(room as nat), Tracked(bud));

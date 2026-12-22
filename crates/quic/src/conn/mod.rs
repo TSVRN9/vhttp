@@ -86,6 +86,8 @@ mod tx_spec;
 pub use tx_spec::*;
 mod tx_collect;
 mod tx_commit;
+mod tx_record;
+pub use tx_record::*;
 mod tx_build;
 mod tx_close;
 mod getters;
@@ -1396,13 +1398,13 @@ impl Connection {
 
     /// QC6-CUT5: a send recorded on `rs` (`commit_record_b`): a record of space `k` joins its store (next numbers,
     /// largest acknowledged, generations, path slots and loss times kept) and `pend`'s pieces move to `rs`: `wf` holds
-    /// after, with `pend` empty.
+    /// after, with `pend`'s space `k` empty.
     #[verifier::spinoff_prover]
     proof fn lemma_sent_conn(c0: Connection, c1: Connection, k: PacketKind)
         requires
             c0.wf(),
             c1 == (Connection { rs: c1.rs, pend: c1.pend, idle: c1.idle, ..c0 }),
-            c1.pend@ == pend_empty(),
+            c1.pend@ == pend_with(c0.pend@, k, Multiset::empty()),
             c1.rs.wf(),
             forall|j: PacketKind| #[trigger] c1.rs.store(j).next_pn_spec() == c0.rs.store(j).next_pn_spec(),
             forall|j: PacketKind| #[trigger] c1.rs.store(j).largest_acked_spec() == c0.rs.store(j).largest_acked_spec(),
@@ -1412,7 +1414,6 @@ impl Connection {
             c1.rs.view().space_gen == c0.rs.view().space_gen,
             c1.rs.view().cc.dom() == c0.rs.view().cc.dom(),
             c1.rs.view().loss_time == c0.rs.view().loss_time,
-            pend_kept_but(pend_empty(), c0.pend@, k),
             c1.rs.pieces(k) == msum(c0.rs.pieces(k), pend_of(c0.pend@, k)),
             forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] c1.rs.pieces(j)
                 == c0.rs.pieces(j),
