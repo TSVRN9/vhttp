@@ -1143,7 +1143,10 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
 /// `verus_keep_ghost`. Every call in it is total and terminating, so its ensures is reached. It holds no `[T; 0]`
 /// local (scripts/ct-zarr.py).
 #[cfg(verus_keep_ghost)]
-pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
+pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<SatOpen>)
+    requires
+        // The packet it records costs that much (as `sat_cack_r1`).
+        old(bud).n() >= crate::ack_track::c_rp_add(),
     ensures
         conn_sat_open(r@),
 {
@@ -1178,7 +1181,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     let recv_h = RecvPns::new(PacketKind::Handshake);
     let recv_1 = RecvPns::new(PacketKind::OneRtt);
     let mut recv_1b = RecvPns::new(PacketKind::OneRtt);
-    recv_1b.on_packet(0, false, 0);
+    recv_1b.on_packet_b(0, false, 0, Tracked(bud));
     let crx_i = CryptoStream::new();
     let crx_h = CryptoStream::new();
     let crx_1 = CryptoStream::new();

@@ -1269,7 +1269,7 @@ impl Connection {
             self.sent(k).next_pn_spec() == v.pn + 1,
             self.paths == c.paths,
             self.ids == c.ids,
-            self.spin == c.spin,
+            Connection::tx_frame(c, *self),
             self.lc == c.lc,
             self.complete == c.complete,
             self.live_i == c.live_i,
@@ -1297,6 +1297,9 @@ impl Connection {
             polled_placed(self.polled@, d),
     {
         let s = d0.packets;
+        assert(self.spin == c.spin) by {
+            reveal(Connection::tx_frame);
+        }
         assert(eliciting == elic(v));
         assert forall|i: int| 0 <= i < s.len() implies !((#[trigger] s[i]).kind is OneRtt) && frames_sendable(s[i].frames, s[i].kind) by {
             assert(o.packet_built(s[i]));
@@ -1544,9 +1547,6 @@ impl Connection {
         let ghost v = p@;
         Self::push_built(k, p, eliciting, d, pad, n);
         proof {
-            assert(self.spin == old(self).spin) by {
-                reveal(Connection::tx_frame);
-            }
             self.lemma_added(*old(self), o, d0, v, d@, k, left, room, budget, *old(pad), *pad, eliciting);
         }
     }
