@@ -121,6 +121,14 @@ pub open spec fn max_push_above(fs: Seq<SpecFrame>, id: u64) -> bool {
 //= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
 //# Receiving a GOAWAY containing a larger identifier than previously
 //# received MUST be treated as a connection error of type H3_ID_ERROR.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-10.8
+//# An implementation MUST ensure that the length of a frame exactly matches the length of the fields it
+//# contains.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.1
+//# In particular, redundant length encodings MUST be verified to be self-consistent; see Section 10.8.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.3
+//# If a CANCEL_PUSH frame is received that references a push ID greater than currently allowed on the
+//# connection, this MUST be treated as a connection error of type H3_ID_ERROR.
 /// The connection error the frame at the front of `r` MUST be, after the frames `fs`. We send no PUSH_PROMISE, so
 /// every CANCEL_PUSH names an unmentioned push ID; one varint is at most 8 bytes, so a longer payload has extra ones.
 pub open spec fn ctrl_must(fs: Seq<SpecFrame>, r: Seq<u8>) -> Option<u64> {

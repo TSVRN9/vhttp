@@ -97,6 +97,14 @@ pub open spec fn one_response(o: Seq<SpecOutput>, id: u64, r: SpecResponse) -> b
     one_response_f(o, id, r, true)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.1
+//# DATA frames MUST be associated with an HTTP request or response.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4
+//# SETTINGS frames MUST NOT be sent on any stream other than the control stream.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.1
+//# Each frame's payload MUST contain exactly the fields identified in its description.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.7
+//# A server MUST NOT send a MAX_PUSH_ID frame.
 /// The outputs of a body piece `data` on `id`: one `StreamWrite` of its DATA frame (none if empty), with FIN if `fin`;
 /// nothing for an empty piece without FIN (R5).
 pub open spec fn body_piece_outs(o: Seq<SpecOutput>, id: u64, data: Seq<u8>, fin: bool) -> bool {
