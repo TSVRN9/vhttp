@@ -1558,7 +1558,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             invariant
                 i <= MAX_CONNS,
                 slots@.len() == i,
-                b1 >= 6 * MAX_CONNS,
+                b1 >= 6 * MAX_CONNS + 5,
                 0 <= b1 - b.n() <= i,
                 forall|j: int| 0 <= j < i ==> (#[trigger] slots@[j]) is None,
                 free.wf(),

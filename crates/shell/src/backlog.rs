@@ -7,6 +7,7 @@
 use vstd::prelude::*;
 
 use byteq::budget::{tick, Budget};
+use byteq::capvec::filled;
 #[cfg(verus_keep_ghost)]
 use vstd::set_lib::{lemma_int_range, lemma_len_subset, set_int_range};
 
@@ -86,20 +87,19 @@ impl IdRing {
     }
 
     /// Reserved at boot (§6.6): O(cap) once, never again.
-    /// Its two tables filled, a unit a cell.
+    /// Its two tables filled, a unit a cell and one a table.
     pub fn new(cap: usize, Tracked(b): Tracked<&mut Budget>) -> (r: IdRing)
         requires
             0 < cap < 0x1_0000_0000,
-            old(b).n() >= 2 * cap,
+            old(b).n() >= 2 * cap + 2,
         ensures
-            old(b).n() - final(b).n() == 2 * cap,
+            old(b).n() - final(b).n() == 2 * cap + 2,
             r.wf(),
             r.cap() == cap,
             r.items() == Seq::<u32>::empty(),
             r.mem_len() == cap * 5,
     {
-        tick(Tracked(b), 2 * cap as u64);
-        let r = IdRing { buf: vec![0u32; cap], inq: vec![false; cap], head: 0, n: 0 };
+        let r = IdRing { buf: filled(0u32, cap, Tracked(b)), inq: filled(false, cap, Tracked(b)), head: 0, n: 0 };
         proof {
             assert(r.items() =~= Seq::<u32>::empty());
         }
