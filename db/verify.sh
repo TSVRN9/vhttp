@@ -34,9 +34,9 @@ for d in "$@"; do
     done
     # shellcheck disable=SC2086 # a list of paths without blanks
     if [ "$seeds" -eq 1 ]; then
-        python3 -I "$tools/rl.py" --gate "$n" --pin "$tools/verus-pin.txt" --max 8000000 $logs
+        python3 -I "$tools/rl.py" --gate "$(echo "$n" | tr - _)" --pin "$tools/verus-pin.txt" --max 8000000 $logs
     else
-        python3 -I "$tools/rlseeds.py" "$n" --pin "$tools/verus-pin.txt" --ceilings "$out/ceilings.txt" $logs
+        python3 -I "$tools/rlseeds.py" "$(echo "$n" | tr - _)" --pin "$tools/verus-pin.txt" --ceilings "$out/ceilings.txt" $logs
     fi
     cargo test -q -p "$n"
 done

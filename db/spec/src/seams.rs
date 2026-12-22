@@ -1,27 +1,15 @@
 //! The seams: the traits by which one layer sees the layer below, so each is proved against a trait and composed later.
-//! `PageStore` (offered by the disk layer), `Kv` (offered by the B-tree on a page store), `KvTxn` (offered by the
-//! transaction layer to SQL). Crash safety crosses a seam as a `History`: for every moment, what a crash then recovers to.
+//! `Kv` (offered by the B-tree on the pager to the transaction layer) and `KvTxn` (one open transaction). Crash safety crosses a seam as a `History`: for every moment, what a crash then recovers to.
 use vstd::prelude::*;
 
 #[allow(unused_imports)]
 use crate::bytes::*;
-#[allow(unused_imports)]
-use crate::disk::*;
 
 verus! {
 
-/// For each state the disk has been in, oldest first, the abstract states recovery may return after a crash there;
+/// For each state the devices have been in, oldest first, the abstract states recovery may return after a crash there;
 /// `None` is an image recovery rejects.
 pub type History<S> = Seq<ISet<Option<S>>>;
-
-/// The disk's trace seen through a recovery function.
-pub open spec fn history<S>(t: Seq<DiskState>, rec: spec_fn(Seq<Seq<u8>>) -> Option<S>) -> History<S> {
-    Seq::new(t.len(), |k: int| recoveries(t[k], rec))
-}
-
-pub open spec fn recoveries<S>(d: DiskState, rec: spec_fn(Seq<Seq<u8>>) -> Option<S>) -> ISet<Option<S>> {
-    ISet::new(|r: Option<S>| exists|img: Seq<Seq<u8>>| #[trigger] crash_image(d, img) && rec(img) == r)
-}
 
 /// A crash now returns `s`.
 pub open spec fn durable<S>(h: History<S>, s: S) -> bool {
@@ -43,74 +31,6 @@ pub enum DbError {
     Full,
     TooBig,
     Conflict,
-}
-
-pub type Page = Seq<u8>;
-
-/// Pages updated many at a time, atomically, also across a crash.
-pub trait PageStore: Sized {
-    spec fn wf(&self) -> bool;
-
-    /// The committed pages.
-    spec fn pages(&self) -> Seq<Page>;
-
-    spec fn hist(&self) -> History<Seq<Page>>;
-
-    /// A commit failed: no method may be called.
-    spec fn dead(&self) -> bool;
-
-    proof fn lemma_wf(&self)
-        requires
-            self.wf(),
-            !self.dead(),
-        ensures
-            durable(self.hist(), self.pages()),
-            forall|i: int| 0 <= i < self.pages().len() ==> (#[trigger] self.pages()[i]).len() == BLOCK,
-    ;
-
-    fn page_count(&self) -> (n: u64)
-        requires
-            self.wf(),
-        ensures
-            n == self.pages().len(),
-    ;
-
-    fn read(&self, i: u64) -> (r: Result<Vec<u8>, DbError>)
-        requires
-            self.wf(),
-            !self.dead(),
-            i < self.pages().len(),
-        ensures
-            r matches Ok(b) ==> b@ == self.pages()[i as int],
-    ;
-
-    /// Most pages one `commit` takes.
-    spec fn batch_max(&self) -> nat;
-
-    fn commit(&mut self, ws: &Vec<(u64, Vec<u8>)>) -> (r: Result<(), DbError>)
-        requires
-            old(self).wf(),
-            !old(self).dead(),
-            ws@.len() <= old(self).batch_max(),
-            forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).0 < old(self).pages().len() && ws@[j].1@.len() == BLOCK,
-        ensures
-            final(self).wf(),
-            final(self).batch_max() == old(self).batch_max(),
-            atomic(old(self).hist(), final(self).hist(), old(self).pages(), put_pages(old(self).pages(), ws@)),
-            r is Ok ==> !final(self).dead() && final(self).pages() == put_pages(old(self).pages(), ws@),
-            r is Err ==> final(self).dead() && final(self).pages().len() == old(self).pages().len(),
-    ;
-}
-
-/// `ws` written in order, a later write of a page winning.
-pub open spec fn put_pages(p: Seq<Page>, ws: Seq<(u64, Vec<u8>)>) -> Seq<Page>
-    decreases ws.len(),
-{
-    if ws.len() == 0 {
-        p
-    } else {
-        put_pages(p, ws.drop_last()).update(ws.last().0 as int, ws.last().1@)
-    }
 }
 
 /// One write as code: `Some(v)` puts, `None` deletes.

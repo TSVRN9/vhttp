@@ -5,4 +5,4 @@ edition = "2021"
 
 # The plain-Rust adapter: built, never processed by Verus, like crates/os.
 [dependencies]
-db-disk = { path = "../db-disk" }
+db-disk = { path = "../disk" }
