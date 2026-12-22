@@ -75,18 +75,17 @@ pub(super) proof fn lemma_pump_acked(v: SpecRecovery, w: SpecRecovery, mad: u64,
         pump_report(v) matches Some((l, r)) ==> !l && done_rec(r.frames) && v.backlog[0].next < v.backlog[0].records.len()
             ==> acked_done(Some(v)),
 {
-    reveal(acked_done);
     if pump_report(v) is Some && v.backlog[0].next < v.backlog[0].records.len() {
-        let r = v.backlog[0].records[v.backlog[0].next as int];
-        assert(!v.backlog[0].lost && done_rec(r.frames) ==> acked_done(Some(v)));
+        let j = v.backlog[0].next as int;
+        if !v.backlog[0].lost && done_rec(v.backlog[0].records[j].frames) {
+            lemma_acked_at(v, 0, j);
+        }
     }
     if acked_done(Some(w)) {
-        let (i, j) = choose|i: int, j: int|
-            0 <= i < w.backlog.len() && !w.backlog[i].lost && w.backlog[i].next <= j < w.backlog[i].records.len()
-                && done_rec((#[trigger] w.backlog[i].records[j]).frames);
+        let (i, j) = lemma_acked_where(w);
         let i0 = if w.backlog.len() < v.backlog.len() { i + 1 } else { i };
         assert(v.backlog[i0].records[j] == w.backlog[i].records[j]);
-        assert(!v.backlog[i0].lost && v.backlog[i0].next <= j);
+        lemma_acked_at(v, i0, j);
     }
 }
 
@@ -97,13 +96,11 @@ proof fn lemma_push_acked(v: SpecRecovery, w: SpecRecovery, k: PacketKind, recs:
     ensures
         acked_done(Some(w)) ==> acked_done(Some(v)),
 {
-    reveal(acked_done);
     if acked_done(Some(w)) {
-        let (i, j) = choose|i: int, j: int|
-            0 <= i < w.backlog.len() && !w.backlog[i].lost && w.backlog[i].next <= j < w.backlog[i].records.len()
-                && done_rec((#[trigger] w.backlog[i].records[j]).frames);
+        let (i, j) = lemma_acked_where(w);
         assert(i < v.backlog.len());
-        assert(v.backlog[i].records[j] == w.backlog[i].records[j]);
+        assert(v.backlog[i] == w.backlog[i]);
+        lemma_acked_at(v, i, j);
     }
 }
 

@@ -236,6 +236,7 @@ pub proof fn lemma_new_slot_accepted(old: SpecServer, u: Unit, new: SpecServer, 
         !old.slots.contains_key(c),
     ensures
         accepted_ok(r.0, 0, r.1, r.2, r.3, Some(new.slots[c].q), r.4),
+        u matches Unit::Datagram { d, .. } && d == r.0,
 {
     match u {
         Unit::Datagram { d, from, now, rnd } => {
@@ -398,10 +399,11 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     lemma_run_push_req(run, u, new);
     lemma_run_push_ans(run, u, new);
     lemma_run_push_hs(run, units, u, new);
-    assert(slots_held(new)) by {
+    assert(slots_held(new) && slots_held(run.last())) by {
         reveal(requests_ok);
         assert(run.push(new)[units.len() as int + 1] == new);
         assert(slots_held(run.push(new)[units.len() as int + 1]));
+        assert(slots_held(run[units.len() as int]));
     }
     crate::reads::lemma_run_push_reads(run, units, u, new);
 }

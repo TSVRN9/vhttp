@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/streams/mod.rs b/crates/quic/src/streams/mod.rs
-index 3cd666b46..fae5ab3fa 100644
+index 8e9cc1b45..ac0b589b2 100644
 --- a/crates/quic/src/streams/mod.rs
 +++ b/crates/quic/src/streams/mod.rs
-@@ -1946,11 +1946,8 @@ pub open spec fn c_feed(f: SpecFrame) -> nat {
+@@ -1950,11 +1950,8 @@ pub open spec fn c_feed(f: SpecFrame) -> nat {
  /// A stream frame's cost at its entry (`Streams::deliver_at`): its receiving part's (`c_feed`), a STOP_SENDING's reset
  /// (`c_sfree`), the entry's removal (`c_gc`), and the map's two swaps and the removal's read (`c_swap` each).
  pub open spec fn c_srx_at(f: SpecFrame) -> nat {
