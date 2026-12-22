@@ -254,13 +254,30 @@ proof fn lemma_tail(img: Image, t: Tail, f: AllocFn, g: Gl, n0: Seq<Node>, m: MS
     assert(loaded(img, lay.base, u)) by { reveal(loaded); }
     assert(asm_entry(img, sym, ac, e, lay, u));
     let n2 = choose|n: nat| #[trigger] asm_returns(img, ac, e, lay, u, n);
+    lemma_tail_end(img, t, f, g, n1, ws[0].ls@, e, lay, s, u, n1_, n2);
+}
+
+/// The two parts are one run.
+#[verifier::spinoff_prover]
+proof fn lemma_tail_end(img: Image, t: Tail, f: AllocFn, g: Gl, ns: Seq<Node>, ls: Seq<SL>, e: Env, lay: Layout, s: MState, u: MState, a: nat, b: nat)
+    requires
+        goes(fix_of(img, g, e, lay, s), s, u, sl_vals(ns, lq(lay.base, lay.rsp), ls), a), asm_returns(img, alloc_contract(f), e, lay, u, b),
+        s.rip == lay.base + g.sym, u.rip == wrap(lay.base + t.to), like(u, moved(t, f, lay.base, s)), f is Free ==> u.gpr[1] == moved(t, f, lay.base, s).gpr[1],
+        wrap(s.rip - g.sym) == lay.base,
+    ensures asm_returns(img, heap_contract(t, f, g.sym, ns, ls), e, lay, s, b + a),
+{
+    hide(alloc_pre);
+    hide(alloc_post);
+    hide(alloc_pubs);
+    hide(alloc_leak);
+    hide(run);
+    let v = moved(t, f, lay.base, s);
+    lemma_like(f, u, v);
     let z = fix_of(img, g, e, lay, s);
-    assert(asm_returns(img, c, e, lay, s, n2 + n1_)) by {
-        reveal(goes);
-        let o = run(ctx_of(img, lay), e, u, lay.ret, lay.rsp, 0, n2);
-        assert(run(z.ctx, z.e, s, z.ret, z.rsp0, 0, n2 + n1_).calls == o.calls);
-        assert(wrap(s.rip - g.sym + t.to) == u.rip);
-    }
+    reveal(goes);
+    let o = run(ctx_of(img, lay), e, u, lay.ret, lay.rsp, 0, b);
+    assert(run(z.ctx, z.e, s, z.ret, z.rsp0, 0, b + a).calls == o.calls);
+    assert(wrap(s.rip - g.sym + t.to) == u.rip);
 }
 
 /// The rows of `__rust_alloc` and `__rust_dealloc` at `alloc` and `free`, for some fixed leaks before the jump.

@@ -81,8 +81,10 @@ pub fn part(a: &mut Arena, i: usize) -> (r: usize)
     proof {
         lemma_ext_trans(a0, a1, *a);
         assert(node_ok(a.ns@[r as int], r as int));
+        assert(a.ns@[r as int] == Node::Load(k, o));
         assert forall|q: Rho| #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by {
             let vp = val(a0.ns@, q, p);
+            assert(val(a.ns@, q, r) == le_bytes(q.mem, val(a.ns@, q, o), k as nat) as u64);
             lemma_ext_val(a1, *a, q, o);
             assert(val(a1.ns@, q, o) == wrap(vp + j));
             lemma_cut(q.mem, vp, m, j, k);
