@@ -32,13 +32,17 @@ pub open spec fn ceil(a: int) -> int { floor(a + PAGE - 1) }
 /// `a` is in a page that segment `g` reaches, loaded at the page-aligned `base`.
 pub open spec fn on_pages(g: Seg, base: u64, a: int) -> bool { base + floor(g.vaddr as int) <= a < base + ceil(g.vaddr + g.memsz) }
 
+/// Above every address Linux gives a process on x86-64 (Documentation/arch/x86/x86_64/mm.rst: 47 bits, 56 with 5-level
+/// paging).
+pub open spec fn user_top() -> u64 { 0x100_0000_0000_0000 }
+
 /// The state in which execve(2) enters a position-independent static executable, as far as `_start` needs it: `img` is
 /// mapped at the page-aligned `base` as its file has it, not relocated, each page with its segment's permissions (gABI
-/// "Program Loading": permissions go by pages); DF is clear (psABI §3.4.1); and the 8 bytes below `rsp` are stack, off
+/// "Program Loading": permissions go by pages), below `user_top`; DF is clear (psABI §3.4.1); and the 8 bytes below `rsp` are stack, off
 /// the image's pages.
 pub open spec fn handed(img: Image, base: u64, s: MState) -> bool {
     &&& state_ok(s) && !s.df
-    &&& base % PAGE == 0
+    &&& base % PAGE == 0 && base <= user_top()
     &&& forall|k: int| 0 <= k < img.segs@.len() ==> base + (#[trigger] img.segs@[k]).vaddr + img.segs@[k].memsz + 2 * PAGE <= two64()
     &&& forall|k: int, a: u64| 0 <= k < img.segs@.len() && #[trigger] seg_hit(img.segs@[k], base, a as int) ==>
         s.mem.dom().contains(a) && s.mem[a] == file_byte(img.segs@[k], base, a as int)

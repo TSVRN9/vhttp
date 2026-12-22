@@ -1,11 +1,12 @@
 //! **Start-up** (docs/x86/runtime.md §4, design D8): `_start`, proved on its bytes in the image, takes the state the kernel
 //! hands over (`handed`) to the entry of `rt_start` with the image `elf::loaded`: relocated, and read-only where RELRO says.
 //! It also asks for the constant-time mode and passes on what it reads back (design D9). If mprotect(2) fails, the run
-//! ends in a UD2. `check_boot` compares the bytes, the relocation table and RELRO with the ELF file's own headers, so
+//! ends in a UD2. `rt_boot_x::check_boot` compares the bytes, the relocation table and RELRO with the ELF file's own headers, so
 //! neither the assembler's nor the linker's output is trusted.
 #[cfg(verus_keep_ghost)]
 use crate::abi::off_image;
-use crate::decode::*;
+#[cfg(verus_keep_ghost)]
+use crate::alloc_wit::low;
 use crate::elf::*;
 #[cfg(verus_keep_ghost)]
 use crate::grp_ctl::*;
@@ -114,9 +115,9 @@ pub open spec fn small(t: Boot) -> bool {
     t.start < m && t.main < m && t.reloc < m && t.rlo < m && t.rhi < m && t.plo < m && t.phi < m
 }
 
-/// What `check_boot` finds.
+/// What `rt_boot_x::check_boot` finds.
 pub open spec fn boot_img(img: Image, t: Boot) -> bool {
-    &&& boots(img, t.rlo, t.rhi) && relro_ok(img, t) && small(t)
+    &&& boots(img, t.rlo, t.rhi) && relro_ok(img, t) && small(t) && pages_ok(img) && low(img)
     &&& holds(img, t.reloc, reloc_code())
     &&& exists|bs: Seq<u8>| #[trigger] start_code(t, bs) && holds(img, t.start, bs)
 }
@@ -126,15 +127,15 @@ pub open spec fn boot_img(img: Image, t: Boot) -> bool {
 /// The run's end for the caller: `rt_start` returns to the UD2 after its CALL, with the stack as the kernel left it.
 pub open spec fn boot_ret(t: Boot, base: u64) -> u64 { (base + t.start + 0x61) as u64 }
 
-/// `s2`, at the entry of `rt_start(stack, mode)`, from the kernel's `s`.
+/// `s2`, at the entry of `rt_start(stack, mode)`, from the kernel's `s`: beside `loaded`, the writable segments too hold
+/// the file's bytes relocated, and all memory outside the image and the one stack slot is as the kernel left it (`mid`).
 pub open spec fn booted(img: Image, t: Boot, base: u64, s: MState, s2: MState) -> bool {
     &&& loaded(img, base, s2)
     &&& s2.rip == base + t.main && state_ok(s2) && !s2.df
     &&& s2.gpr[4] == s.gpr[4] - 8 && le_bytes(s2.mem, s2.gpr[4], 8) == boot_ret(t, base)
     &&& s2.gpr[7] == s.gpr[4]
     &&& s2.gpr[6] == (if s2.doitm is On { 1u64 } else { 0 })
-    &&& s2.mem.dom() == s.mem.dom()
-    &&& forall|a: u64| s.mem.dom().contains(a) && elsewhere(img, base, s.gpr[4], a) ==> #[trigger] s2.mem[a] == s.mem[a]
+    &&& mid(img, base, s, s2, img.rels@.len())
     &&& forall|a: u64| (forall|k: int| 0 <= k < img.segs@.len() ==> !on_pages(#[trigger] img.segs@[k], base, a as int)) ==>
         #[trigger] s2.wr.contains(a) == s.wr.contains(a)
 }
@@ -158,6 +159,7 @@ pub open spec fn boot_run(img: Image, t: Boot, base: u64, fs: u64, e: Env, s: MS
     exists|c: MState, s2: MState, tr: Seq<Leak>, m: nat| #[trigger] boot_ends(img, t, base, boot_fix(img, t, base, fs, e, s), s, c, s2, tr, m)
 }
 
+/// **Start-up**: `boot_run` from every state the kernel can hand over, and there is such a state.
 pub open spec fn boot_ok(img: Image, t: Boot) -> bool {
     &&& forall|base: u64, fs: u64, e: Env, s: MState| #[trigger] handed(img, base, s) && env_ok(e) && s.rip == base + t.start ==>
         #[trigger] boot_run(img, t, base, fs, e, s)
@@ -451,7 +453,7 @@ proof fn lemma_boot_code(img: Image, t: Boot, bs: Seq<u8>, base: u64, s: MState,
 /// The room above the image, and the code's own addresses.
 proof fn lemma_room(img: Image, t: Boot, base: u64, s: MState)
     requires handed(img, base, s), boot_img(img, t),
-    ensures base <= 0xffff_0000_0000_0000 || true, base + t.start + 0x100 <= u64::MAX, base + t.reloc + 0x100 <= u64::MAX,
+    ensures base + t.start + 0x100 <= u64::MAX, base + t.reloc + 0x100 <= u64::MAX,
 {
     let bs = choose|bs: Seq<u8>| #[trigger] start_code(t, bs) && holds(img, t.start, bs);
     let k = choose|k: int| 0 <= k < img.segs@.len() && #[trigger] seg_holds(img.segs@[k], t.start, bs);
@@ -549,6 +551,57 @@ pub open spec fn fixes(img: Image, t: Boot, bs: Seq<u8>, base: u64, s: MState, z
     &&& z1.ret == boot_ret(t, base) && zf == Fix { at: (base + t.start + 0x63) as u64, bs: bs.subrange(0x63, 0x72), ..z1 }
 }
 
+/// What the kernel's answer to an mprotect is.
+proof fn lemma_answered(e: Env, c: MState)
+    requires env_ok(e), state_ok(c), sys_pre(c), c.gpr[0] == SYS_MPROTECT,
+    ensures ({
+        let a = (e.ans)(0, c);
+        &&& state_ok(a) && mprotect_ok(c, a) && a.rip == c.rip && a.df == c.df && a.mem == c.mem
+        &&& forall|x: u64| #[trigger] a.wr.contains(x) ==> c.wr.contains(x)
+        &&& a.gpr[3] == c.gpr[3] && a.gpr[4] == c.gpr[4]
+    }),
+{
+    let a = (e.ans)(0, c);
+    assert(sys_ret(c, a) && sys_post(c, a));
+}
+
+/// `_start`'s mprotect, about to be made in `c`.
+pub open spec fn asks(img: Image, t: Boot, base: u64, s: MState, c: MState) -> bool {
+    &&& state_ok(c) && sys_pre(c) && mid(img, base, s, c, img.rels@.len()) && c.wr == s.wr && c.df == s.df
+    &&& c.gpr[3] == s.gpr[4] && c.gpr[4] == s.gpr[4] && c.gpr[0] == SYS_MPROTECT
+    &&& c.gpr[7] == base + prot_lo(t) && page_up(c.gpr[6]) == prot_hi(t) - prot_lo(t) && base + prot_hi(t) <= two64()
+    &&& forall|x: u64| #[trigger] in_range(c.gpr[7], page_up(c.gpr[6]), x) ==>
+        exists|k: int| 0 <= k < img.segs@.len() && #[trigger] on_pages(img.segs@[k], base, x as int)
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_asks(img: Image, t: Boot, bs: Seq<u8>, base: u64, s: MState, z1: Fix, zf: Fix) -> (r: (MState, Seq<Leak>, nat))
+    requires fixes(img, t, bs, base, s, z1, zf),
+    ensures
+        leads(z1, s, 0, r.0, r.1, seq![], r.2), inside(z1, r.0), r.0.rip == pc(z1, 0x44), asks(img, t, base, s, at_sys(z1, r.0, 0x44)),
+{
+    hide(code_in);
+    hide(start_code);
+    hide(holds);
+    hide(mid);
+    hide(reloc_code);
+    hide(le_bytes);
+    hide(rels_ok);
+    hide(img_ok);
+    hide(tab_ok);
+    hide(prot_lo);
+    hide(prot_hi);
+    hide(sys_pre);
+    hide(page_up);
+    hide(relro_ok);
+    let zr = Fix { at: (base + t.reloc) as u64, bs: reloc_code(), sp: (s.gpr[4] - 8) as u64, ..z1 };
+    let (tr1, m1, u) = lemma_to_sys(img, t, bs, base, s, z1, zr, zf);
+    let c = at_sys(z1, u, 0x44);
+    lemma_mid_mem(img, base, s, u, c, img.rels@.len());
+    lemma_protect(img, t, base, s, c);
+    (u, tr1, m1)
+}
+
 /// `_start` through its system call.
 #[verifier::spinoff_prover]
 proof fn lemma_back(img: Image, t: Boot, bs: Seq<u8>, base: u64, s: MState, z1: Fix, zf: Fix) -> (r: (MState, Seq<Leak>, nat))
@@ -570,18 +623,14 @@ proof fn lemma_back(img: Image, t: Boot, bs: Seq<u8>, base: u64, s: MState, z1: 
     hide(page_up);
     hide(relro_ok);
     lemma_room(img, t, base, s);
-    let zr = Fix { at: (base + t.reloc) as u64, bs: reloc_code(), sp: (s.gpr[4] - 8) as u64, ..z1 };
     let len = img.rels@.len();
-    let (tr1, m1, u) = lemma_to_sys(img, t, bs, base, s, z1, zr, zf);
+    let (u, tr1, m1) = lemma_asks(img, t, bs, base, s, z1, zf);
     let c = at_sys(z1, u, 0x44);
-    lemma_mid_mem(img, base, s, u, c, len);
-    lemma_protect(img, t, base, s, c);
     lemma_dec_head(t, bs, 0x44);
     assert(z1.bs.len() == 0x6b) by { reveal(start_code); }
     lemma_sys_step(z1, u, 0, 0x44);
     let a = (z1.e.ans)(0, c);
-    assert(state_ok(a) && sys_ret(c, a) && sys_post(c, a));
-    assert(mprotect_ok(c, a));
+    lemma_answered(z1.e, c);
     let cs = seq![(c, a)];
     let e1 = seq![p(z1.at, 0x44), Leak::Vt(sys_args(c))];
     let c0 = Seq::<(MState, MState)>::empty();
@@ -679,8 +728,6 @@ proof fn lemma_boot_good(img: Image, t: Boot, bs: Seq<u8>, base: u64, s: MState,
     lemma_leads_goes(z1, z1, a, 1, v, t3.tr, t3.m);
     lemma_leads_trans(z1, s, 0, a, tr, cs, m, v, t3.tr, c0, t3.m);
     lemma_loaded(img, t, base, s, c, a, v);
-    assert(v.mem.dom() == s.mem.dom()
-        && forall|a: u64| s.mem.dom().contains(a) && elsewhere(img, base, s.gpr[4], a) ==> #[trigger] v.mem[a] == s.mem[a]) by { reveal(mid); }
     assert forall|x: u64| (forall|k: int| 0 <= k < img.segs@.len() ==> !on_pages(#[trigger] img.segs@[k], base, x as int)) implies
         #[trigger] v.wr.contains(x) == s.wr.contains(x) by {
         assert(!in_range(arg(c, 0), page_up(arg(c, 1)), x));
@@ -690,8 +737,8 @@ proof fn lemma_boot_good(img: Image, t: Boot, bs: Seq<u8>, base: u64, s: MState,
 
 /// **`_start`**, whole.
 #[verifier::spinoff_prover]
-proof fn lemma_boot(img: Image, t: Boot, base: u64, fs: u64, e: Env, s: MState)
-    requires handed(img, base, s), boot_img(img, t), env_ok(e), s.rip == base + t.start, base <= 0xffff_0000_0000_0000,
+pub proof fn lemma_boot(img: Image, t: Boot, base: u64, fs: u64, e: Env, s: MState)
+    requires handed(img, base, s), boot_img(img, t), env_ok(e), s.rip == base + t.start,
     ensures boot_run(img, t, base, fs, e, s),
 {
     hide(handed);
@@ -705,7 +752,7 @@ proof fn lemma_boot(img: Image, t: Boot, base: u64, fs: u64, e: Env, s: MState)
     let bs = choose|bs: Seq<u8>| #[trigger] start_code(t, bs) && holds(img, t.start, bs);
     assert(start_code(t, bs) && holds(img, t.start, bs)) by { reveal(boot_img); }
     let zb = boot_fix(img, t, base, fs, e, s);
-    assert(s.gpr[4] >= 8) by { reveal(handed); }
+    assert(s.gpr[4] >= 8 && base <= user_top()) by { reveal(handed); }
     let z1 = Fix { at: (base + t.start) as u64, bs: head_of(bs), ..zb };
     let zf = Fix { at: (base + t.start + 0x63) as u64, bs: bs.subrange(0x63, 0x72), ..z1 };
     let (c, tr, m) = lemma_back(img, t, bs, base, s, z1, zf);
