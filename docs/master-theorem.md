@@ -72,11 +72,11 @@ not), **missing**.
 | D4 a connection whose keys or packet numbers are used up sends nothing more | `spent`, `sealed`, `sent_allowed` | `conf_limit` | quic: `hs_sealed_ok` and `pns_left` over the run; quictls: `kp`'s count | ptoloss | partial |
 | D5 a stateless reset ends it, and only one the client's token makes | `reset_ok`, `is_reset_to`, `reset_seen` | | quic: `reset_matches` over the frames received; shell: `SpecRoute::Reset` | cl-live | partial |
 | D3 after a close only the close | `sent_allowed` | | quictls: `close_sent` | closes | proved in that area over the run; not yet over the history |
-| E1 nothing sendable is kept while the server sleeps | `asleep_ok`, `may_go`, `owes_*` | | shell: proved over the run: `all_dry` (shell/dry.rs), of every turn: when it begins, so when it sleeps, the last thing to move each connection was a `transmit` that returned none. Left: quic: what the connection owes when `poll_transmit` returned none; the lift to `asleep_ok` | cl-live, ptoloss | partial |
-| E2 every request that is here is answered | `asleep_ok` | `rfc_request_stream` | shell: `fair::sleep_ok` (`requests::at_rest`), of every turn since boot (`Server::sched`): it waits only when it began with nothing to do and no request owed an answer; that waiting output is really blocked is E1 | httpgapsh, cl-live (lift) | partial: proved over the run; the lift to `ls` is open |
-| E3 it wakes in time | `due_at`, `Ev::Clock`'s `slept` | | shell: `slept_ok`, `fair::sleep_ok`, `timers_armed`; quic: the connection's deadline is at most every `due_at` time | cl-live, ptoloss | partial |
+| E1 nothing sendable is kept while the server sleeps | `asleep_ok`, `may_go`, `Duty::Stream` to `Duty::Echo` | | shell: proved over the run: `all_dry` (shell/dry.rs), of every turn: when it begins, so when it sleeps, the last thing to move each connection was a `transmit` that returned none. Left: quic: what the connection owes when `poll_transmit` returned none; the lift to `asleep_ok` | cl-live, ptoloss | partial |
+| E2 every request that is here is answered | `Duty::Reply`, `Act::Reply` | `rfc_request_stream` | shell: `fair::sleep_ok` (`requests::at_rest`), of every turn since boot (`Server::sched`): it waits only when it began with nothing to do and no request owed an answer; that waiting output is really blocked is E1 | httpgapsh, cl-live (lift) | partial: proved over the run; the lift to `ls` is open |
+| E3 it wakes in time | `Duty::Wake`, `due_at`, `Ev::Clock`'s `slept` | | shell: `slept_ok`, `fair::sleep_ok`, `timers_armed`; quic: the connection's deadline is at most every `due_at` time | cl-live, ptoloss | partial |
 | E4 every datagram is taken up | `received_ok`, `all_opened` | `rfc_unprotect` | shell: `datagrams_ok`, `took` in taken.rs; quic: `allowed_accept_err` | httpgapsh, cl-live (lift) | partial: proved over the run; the lift to `ls` is open |
-| E6 no connection is passed over for ever | `moves`, `stall_turns` | | shell: `fair::theorem_fair` over the run: the backlog and the datagrams take turns and the ring is fair. Left: a due timer still goes before both, so timers due in every turn can starve them; the lift to `moves` | outsdrop, cl-live (lift) | partial |
+| E6 whatever a connection owes is met within a bounded number of turns | `moves`, `rounds`, `stall_turns` | | shell: `fair::theorem_fair` over the run: the backlog and the datagrams take turns and the ring is fair. Left: a due timer still goes before both, so timers due in every turn can starve them; the lift to `moves` | outsdrop, cl-live (lift) | partial |
 | E5 a connection that has ended is dropped | `gone_ok`, `end_at`, `idle_at`, `no_path`, `given_up` | | over the run: `shell::ended::ends_ok`, via `quictls::api::lemma_end_ground`. The ground is a passed deadline or a failed path (timer), a live space that can number no packet (RFC 9000 §12.3, §17.1) or, for Initial and Handshake, its key's AEAD limit reached (RFC 9001 §6.6), or nowhere to send | httpgapsh, cl-live (lift) | partial: proved over the run; the lift to `ls` is open |
 | E7 the frames the RFCs oblige us to send go out: a probe, a reset, a retirement, a challenge, credit | `owes_probe`, `owes_reset`, `owes_retire`, `owes_challenge`, `owes_credit` | `rfc_request_stream` | quic: as E1, per kind | cl-live, ptoloss (probe, challenge) | missing |
 | T1 one clock | `one_clock` | | | cl-live | proved (`Server::boot` and `turn` ensure it) |
@@ -96,6 +96,13 @@ not), **missing**.
   (`slept`). "The server never sleeps while it owes something it may send, nor past a time at which it must act" needs no
   assumption about the network. A server that spins and does nothing would pass that, so `moves` adds: a connection with
   something to do does something within `stall_turns()` turns, whatever the others do.
+- **What a connection owes is a list of definite things** (`Duty`): byte `n` read, request `id` answered, byte `o` sent, time `t`
+  met. One fn, `owes`, says when each is owed. A server that waits owes none (`asleep_ok`); one that is busy meets each within
+  `stall_turns() * rounds(cfg, d)` turns (`moves`).
+- **A request may wait while bytes of another response wait to be sent** (`clogged`). No RFC sets a time for a response, and
+  memory is bounded (F): a client that opens a hundred requests and reads nothing could else have the server hold a hundred
+  responses. The price is that one stream the client does not read holds up the requests after it; the server holds one
+  response at a time today, and holding as many as fit would shorten that wait.
 - **A server that drops everything fails.** Every datagram that opens must be opened (E4). The exceptions are written out: no
   room for a connection, an unknown address, and a random pool with no fresh connection IDs.
 
@@ -233,8 +240,12 @@ lawfully does, in the second it let pass what an RFC forbids.
 | MM-57 STREAM_DATA_BLOCKED on a control stream the client does not allow yet | 9000 4.6 | the STREAM frame's condition |
 | MM-58 RETIRE_CONNECTION_ID of the ID its own packet goes to | 9000 19.16 | `is_seq` |
 | MM-59 datagrams that elicit nothing went past the window on a PTO | 9002 6.2.4 | the probes' exemption is for those that elicit an ACK |
+| MM-64 a server that is never idle owes no answer | 9114 4.1 | `moves`: whatever is owed at a clock read (`Duty`) is met within a stated number of turns |
+| (ours) a response written later counted as written at every earlier wait | - | `Act::Reply` says when; `answered` needs it |
+| (ours) a request had to be answered though bytes of other responses waited for the client's credit | - | `clogged`: it may wait then; see Choices |
 
-Open: MM-10 (`Res` is the caller's in `master` alone; `Server::turn` ties it to its own measurements), and MM-15 (read: a datagram
+Open: MM-62 (what the literal `H3_ALPN` and the labels of quictls/keys.rs hold is read, not proved), MM-63 (the server keeps four
+PATH_RESPONSEs for an address and drops a packet that asks for more; the statement has every challenge answered). MM-10 (`Res` is the caller's in `master` alone; `Server::turn` ties it to its own measurements), and MM-15 (read: a datagram
 taken while a timer was due is held and in no event until its turn comes). Also a key update of ours that sends nothing at
 once: the server counts the old read keys' three PTOs from the update, the statement from the first packet it can see. To be
 closed in quictls, by updating only when a datagram is built. And an ID we give up (`evict_cid`) leaves the server's count at once,

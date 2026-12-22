@@ -543,57 +543,106 @@ pub open spec fn known_addr(h: Seq<Ev>, a: Seq<Act>, x: Addr) -> bool {
     exists|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { at, .. } && ev_peer(h[at]) == x)
 }
 
-/// E: what holds when the server, having done `a` for this connection, waits for a datagram until `until` (`None`: with
-/// no limit). `h` is the history so far.
-pub open spec fn asleep_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>) -> bool {
+/// Bytes of a response written wait to be sent for the first time, for the client's credit or a window's.
+pub open spec fn clogged(h: Seq<Ev>, l: Life, a: Seq<Act>) -> bool {
+    exists|id: u64| #[trigger] was_replied(a, id) && !stream_stopped(h, a, id) && high(frames_out(h, a), id) < l.out[id].len()
+}
+
+/// Something a connection may owe: a thing to do, met once and for all.
+pub enum Duty {
+    /// To act by time `t` (`due_at`).
+    Wake(int),
+    /// A CONNECTION_CLOSE.
+    Close,
+    /// To hand TLS byte `n` of a level's CRYPTO stream.
+    Tls(Level, nat),
+    /// To read byte `n` of a stream; to read its end.
+    Read(u64, nat),
+    Fin(u64),
+    /// To count the packet `pkts(..)[i]`, which the client acknowledged, as no longer in flight.
+    Settle(int),
+    /// To act on persistent congestion, shown by two packets lost.
+    Persist(Addr, int, int),
+    /// The response to a request.
+    Reply(u64),
+    /// Our control stream.
+    Control,
+    /// To send: a probe, byte `o` of a stream (or its end), byte `o` of a CRYPTO stream, HANDSHAKE_DONE, a PATH_CHALLENGE, a
+    /// RESET_STREAM, a RETIRE_CONNECTION_ID, credit, a PATH_RESPONSE.
+    Probe(PacketKind),
+    Stream(u64, nat),
+    Crypto(PacketKind, nat),
+    Done,
+    Challenge,
+    Reset(u64),
+    Retire(u64),
+    Credit(u64),
+    Echo(Seq<u8>, Addr),
+}
+
+/// E: what the connection owes once it has done `a`, if it would do nothing more until time `until` (`None`: with no limit).
+/// `h` is the history so far.
+pub open spec fn owes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>, d: Duty) -> bool {
     let g = frames_in(h, a);
     let ev = tls(h, cfg, l, a).1;
-    // it wakes in time
-    &&& forall|t: int| #[trigger] due_at(h, cfg, l, a, t) ==> (until matches Some(u) && u <= t)
-    //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
-    //# Errors that result in the connection being unusable, such as an
-    //# obvious violation of protocol semantics or corruption of state that
-    //# affects an entire connection, MUST be signaled using a
-    //# CONNECTION_CLOSE frame (Section 19.19).
-    &&& must_close(h, cfg, l, a) && !closed_by_them(h, a) && !spent(h, cfg, l, a) && may_answer(h, cfg, l, a) ==> closed_by_us(h, a) is Some
-    &&& ending(h, cfg, l, a) || no_path(h, cfg, l, a) || {
-        // everything received has been used: by TLS, by HTTP/3, by loss detection
-        &&& forall|lv: Level| #[trigger] tls_fed(a, lv) == in_order_of(crypto_chunks(g, kind_at(lv))).len() || tls(h, cfg, l, a).2 is Some
+    let live = !ending(h, cfg, l, a) && !no_path(h, cfg, l, a);
+    // nothing that may go is kept
+    let sends = live && may_go(h, cfg, l, a);
+    let up = hs_complete(h, cfg, l, a);
+    match d {
+        // it wakes in time
+        Duty::Wake(t) => due_at(h, cfg, l, a, t) && !(until matches Some(u) && u <= t),
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
+        //# Errors that result in the connection being unusable, such as an
+        //# obvious violation of protocol semantics or corruption of state that
+        //# affects an entire connection, MUST be signaled using a
+        //# CONNECTION_CLOSE frame (Section 19.19).
+        Duty::Close => must_close(h, cfg, l, a) && !closed_by_them(h, a) && !spent(h, cfg, l, a) && may_answer(h, cfg, l, a) && closed_by_us(
+            h,
+            a,
+        ) is None,
+        // everything received is used: by TLS, by HTTP/3, by loss detection
+        Duty::Tls(lv, n) => live && tls_fed(a, lv) <= n < in_order_of(crypto_chunks(g, kind_at(lv))).len() && tls(h, cfg, l, a).2 is None,
         // (what the client reset, or we asked it to stop, may be dropped: RFC 9000 §3.2, §3.5)
-        &&& forall|id: u64| id % 2 == 0 && !reset_by(g, id) && !stopped_by(frames_out(h, a), id) ==> (#[trigger] h3_read(a, id)).0 == bytes_in(g, id).len() && (ended_at(g, id, h3_read(a, id).0)
-            ==> h3_read(a, id).1)
-        &&& forall|i: int| 0 <= i < pkts(h, a).len() && ack_got(h, a, (#[trigger] pkts(h, a)[i]).k, pkts(h, a)[i].pn) ==> !outstanding(
+        Duty::Read(id, n) => live && id % 2 == 0 && !reset_by(g, id) && !stopped_by(frames_out(h, a), id) && h3_read(a, id).0 <= n < bytes_in(g, id).len(),
+        Duty::Fin(id) => live && id % 2 == 0 && !reset_by(g, id) && !stopped_by(frames_out(h, a), id) && ended_at(g, id, h3_read(a, id).0)
+            && !h3_read(a, id).1,
+        Duty::Settle(i) => live && 0 <= i < pkts(h, a).len() && ack_got(h, a, pkts(h, a)[i].k, pkts(h, a)[i].pn) && outstanding(
             h,
             cfg,
             l,
             a,
             pkts(h, a)[i],
-        )
-        &&& forall|to: Addr, i: int, j: int| #[trigger] persistent_seen(h, cfg, l, a, to, i, j) ==> persisted(h, a, to, j)
-        // every request that is here has its response, unless RFC 9114 has the stream aborted
-        &&& forall|id: u64| (#[trigger] owed_reply(h, cfg, a, id)) is Some && !stream_stopped(h, a, id) && !reset_by(g, id) ==> answered(h, cfg, l, a, id)
-        &&& may_answer(h, cfg, l, a) ==> forall|k: PacketKind| !discarded(h, cfg, l, a, k) ==> !#[trigger] owes_probe(a, k)
+        ),
+        Duty::Persist(to, i, j) => live && persistent_seen(h, cfg, l, a, to, i, j) && !persisted(h, a, to, j),
+        // Every request that is here has its response, unless RFC 9114 has the stream aborted. It may wait while bytes of
+        // another response wait to be sent: a client that takes no response in could else have us hold any number of them.
+        Duty::Reply(id) => live && owed_reply(h, cfg, a, id) is Some && !stream_stopped(h, a, id) && !reset_by(g, id) && !answered(h, cfg, l, a, id)
+            && !clogged(h, l, a),
         //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
         //# Each side MUST initiate a single control stream at the beginning of
         //# the connection and send its SETTINGS frame as the first frame on this
         //# stream.
-        &&& hs_complete(h, cfg, l, a) ==> answered(h, cfg, l, a, 3)
-        // and nothing that may go is kept
-        &&& may_go(h, cfg, l, a) ==> {
-            &&& forall|id: u64, o: nat| #![trigger owes_stream(h, cfg, a, l, id, o)]
-                hs_complete(h, cfg, l, a) && has_credit(h, cfg, l, a, id, o) ==> !owes_stream(h, cfg, a, l, id, o)
-            &&& forall|k: PacketKind, o: nat| !#[trigger] owes_crypto(h, cfg, l, a, k, o)
-            &&& !owes_done(h, cfg, l, a)
-            &&& hs_complete(h, cfg, l, a) ==> {
-                &&& !owes_challenge(h, cfg, l, a)
-                &&& forall|id: u64| !#[trigger] owes_reset(h, cfg, l, a, id)
-                &&& forall|seq: u64| !#[trigger] owes_retire(h, a, seq)
-                &&& forall|id: u64| !#[trigger] owes_credit(h, cfg, l, a, id)
-            }
-            &&& forall|x: Seq<u8>, y: Addr| roomy(h, cfg, l, a, h.len(), y) ==> times_at(frames_out(h, a), SpecFrame::PathResponse(x), y)
-                >= #[trigger] times_at(g, SpecFrame::PathChallenge(x), y)
-        }
+        Duty::Control => live && up && !answered(h, cfg, l, a, 3),
+        Duty::Probe(k) => live && may_answer(h, cfg, l, a) && !discarded(h, cfg, l, a, k) && owes_probe(a, k),
+        Duty::Stream(id, o) => sends && up && has_credit(h, cfg, l, a, id, o) && owes_stream(h, cfg, a, l, id, o),
+        Duty::Crypto(k, o) => sends && owes_crypto(h, cfg, l, a, k, o),
+        Duty::Done => sends && owes_done(h, cfg, l, a),
+        Duty::Challenge => sends && up && owes_challenge(h, cfg, l, a),
+        Duty::Reset(id) => sends && up && owes_reset(h, cfg, l, a, id),
+        Duty::Retire(seq) => sends && up && owes_retire(h, a, seq),
+        Duty::Credit(id) => sends && up && owes_credit(h, cfg, l, a, id),
+        Duty::Echo(x, y) => sends && roomy(h, cfg, l, a, h.len(), y) && times_at(frames_out(h, a), SpecFrame::PathResponse(x), y) < times_at(
+            g,
+            SpecFrame::PathChallenge(x),
+            y,
+        ),
     }
+}
+
+/// E: a server that, having done `a` for this connection, waits for a datagram until `until` owes nothing.
+pub open spec fn asleep_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, until: Option<u64>) -> bool {
+    forall|d: Duty| !#[trigger] owes(h, cfg, l, a, until, d)
 }
 
 } // verus!
