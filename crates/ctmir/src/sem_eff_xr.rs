@@ -11,7 +11,6 @@ use crate::sem::{drop_row, find, inst_idx, is_mut_ref, layout, offs_of, rigid, t
 use crate::sem_eff::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_ev::*;
-#[cfg(verus_keep_ghost)]
 use crate::sem_eff_leaf::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem_eff_run::*;

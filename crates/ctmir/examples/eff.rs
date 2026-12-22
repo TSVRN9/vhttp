@@ -1,0 +1,97 @@
+//! `eff DUMP LIST`: every program of `LIST` run through the verified twin of `sem_eff` on its MIR in `DUMP`, for
+//! `scripts/eff-check.sh`. A line of `LIST` is `ok FN DIGEST` (the value, with and without `strict`), `ub FN KIND` (the kind of
+//! undefined behaviour, in both modes) or `strict FN KIND` (that kind under `strict`, a value without). Exits 1 unless all agree.
+//! `eff DUMP FN strict|plain` runs one and says where it stopped.
+use ctmir::json::parse;
+use ctmir::mir::*;
+use ctmir::schema::decode;
+use ctmir::sem_eff::{Er, Uk};
+use ctmir::sem_eff_xb::XB;
+use ctmir::sem_eff_xm::{XEnv, XRet};
+use ctmir::sem_eff_xr::{x_prog_run, XCfg, XOut};
+use ctmir::sem_eff_xt::{x_cx, Cx};
+
+const STEPS: u64 = 50_000_000;
+
+/// Addresses for the globals, each at an odd multiple of its alignment and past the last.
+fn globs(m: &MirCrate) -> Vec<u64> {
+    let mut at: u64 = 0x1000_0000;
+    m.allocs.iter().map(|r| match &r.alloc {
+        GlobalAlloc::Memory(a) => {
+            let al = a.align.max(1);
+            let mut q = at.div_ceil(al);
+            if q % 2 == 0 { q += 1; }
+            at = q * al + a.bytes.len() as u64 + 1;
+            q * al
+        },
+        _ => 0,
+    }).collect()
+}
+
+fn env(m: &MirCrate, strict: bool, script: Vec<XRet>) -> XEnv { XEnv { globs: globs(m), base: 0x7000_0000_0000, lim: 1 << 32, script, strict } }
+
+fn uk(k: &Uk) -> &'static str {
+    match k {
+        Uk::Pointer => "Pointer", Uk::Align => "Align", Uk::ReadOnly => "ReadOnly", Uk::Invalid => "Invalid", Uk::Arith => "Arith", Uk::Index => "Index",
+        Uk::Unreachable => "Unreachable", Uk::Alloc => "Alloc", Uk::Abi => "Abi", Uk::Sys => "Sys", Uk::Alias => "Alias", Uk::Inactive => "Inactive",
+    }
+}
+
+fn show(o: &XOut) -> String {
+    match o {
+        XOut::Ret(bs) => {
+            let mut v: u128 = 0;
+            for b in bs.iter().rev() { match b { XB::By(x, _) => v = v << 8 | *x as u128, XB::Un => return "uninit".into() } }
+            v.to_string()
+        },
+        XOut::Exit => "exit".into(),
+        XOut::Stop(Er::Ub(k)) => format!("ub {}", uk(k)),
+        XOut::Stop(Er::Unsup) => "unsup".into(),
+        XOut::Stop(Er::Panic) => "panic".into(),
+        XOut::Stop(Er::Env) => "env".into(),
+        XOut::Fuel => "fuel".into(),
+        XOut::Gave => "gave".into(),
+    }
+}
+
+fn inst(m: &MirCrate, f: &str) -> usize {
+    let tail = format!("::{f}");
+    let is: Vec<usize> = (0..m.insts.len()).filter(|i| m.insts[*i].krate == b"eff" && m.insts[*i].path.ends_with(tail.as_bytes())).collect();
+    assert_eq!(is.len(), 1, "instances of {f}");
+    is[0]
+}
+
+/// The run of `f`, and where it stopped.
+fn go(cx: &Cx, f: &str) -> (String, String) {
+    let (o, x) = x_prog_run(cx, inst(cx.m, f), STEPS);
+    let at = match x { Some(XCfg { last: (i, b), mem, .. }) => format!("{} bb{b}, {} writes", String::from_utf8_lossy(&cx.m.insts[i].name), mem.n), None => "entry".into() };
+    (show(&o), at)
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    let m = decode(parse(&std::fs::read(&a[1]).expect("dump")).expect("parse")).expect("decode");
+    if a.len() == 4 {
+        let cx = x_cx(&m, env(&m, a[3] == "strict", Vec::new())).expect("tables");
+        let (r, at) = go(&cx, &a[2]);
+        println!("{} {r} at {at}", a[2]);
+        return;
+    }
+    let list = std::fs::read_to_string(&a[2]).expect("list");
+    let plain = x_cx(&m, env(&m, false, Vec::new())).expect("tables");
+    let strict = x_cx(&m, env(&m, true, Vec::new())).expect("tables");
+    let (mut n, mut bad) = (0, 0);
+    for l in list.lines() {
+        let w: Vec<&str> = l.split(' ').collect();
+        assert_eq!(w.len(), 3, "{l}");
+        let want = if w[0] == "ok" { w[2].to_string() } else { format!("ub {}", w[2]) };
+        let ((p, pat), (s, sat)) = (go(&plain, w[1]), go(&strict, w[1]));
+        let pok = match w[0] { "ok" | "ub" => p == want, "strict" => p.parse::<u128>().is_ok(), _ => panic!("{l}") };
+        n += 1;
+        if !pok { println!("differs: {l}: plain gives {p} at {pat}"); }
+        if s != want { println!("differs: {l}: strict gives {s} at {sat}"); }
+        if !pok || s != want { bad += 1; }
+    }
+    println!("eff: {n} programs, {bad} differ");
+    std::process::exit(if n > 0 && bad == 0 { 0 } else { 1 });
+}
