@@ -231,9 +231,17 @@ pub ghost struct Room {
     pub spare: int,
     pub writes: nat,
     pub log: nat,
+    /// Of them, those not in use.
+    pub free: int,
 }
 
 impl Room {
+    /// The most writes and flushes a transaction that changes `n` pages makes: those of the pages and the page that names
+    /// the root.
+    pub open spec fn calls(self, n: nat) -> nat {
+        batch_calls(n + 1, self.free, self.log)
+    }
+
     /// Enough for `n` page changes, the last of which finds a page still: neither the pages nor the log can run out.
     pub open spec fn takes(self, n: nat) -> bool {
         n < self.spare && takes(self.log, n + 1)
@@ -309,7 +317,7 @@ impl<D: Disk> Pager<D> {
     }
 
     pub closed spec fn room(&self) -> Room {
-        Room { spare: self.vol.pgs().len() - 1 - in_use(self.m0, self.fl0@), writes: self.w0@, log: self.vol.cap() }
+        Room { spare: self.vol.pgs().len() - 1 - in_use(self.m0, self.fl0@), writes: self.w0@, log: self.vol.cap(), free: self.vol.free() }
     }
 
     /// Pages this transaction has changed.
@@ -559,6 +567,7 @@ impl<D: Disk> Pager<D> {
             final(self).faulty() == old(self).faulty(),
             atomic(old(self).hist(), final(self).hist(), old(self).pgs(), old(self).target()),
             steps(old(self).dev(), final(self).dev(), any()),
+            calls(old(self).dev(), final(self).dev()) <= old(self).room().calls(old(self).pending()),
             r is Ok ==> {
                 &&& !final(self).dead()
                 &&& final(self).clean()

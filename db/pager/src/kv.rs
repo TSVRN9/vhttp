@@ -298,6 +298,7 @@ impl<D: Disk> TreeKv<D> {
             final(self).faulty() == o.faulty(),
             r is Err ==> o.faulty() || !takes(o.room().log, old(self).p.pending() + 1),
             r matches Err(DbError::Io) ==> o.faulty(),
+            calls(o.dev(), final(self).dev()) <= o.room().calls(old(self).p.pending()),
             atomic(o.hist(), final(self).hist(), o.t@, old(self).t@),
             r is Ok ==> !final(self).dead() && final(self).t@ == old(self).t@,
             r matches Err(e) ==> {
@@ -980,7 +981,10 @@ impl<D: Disk> Kv for TreeKv<D> {
         Ok(Chunk { rows: b.entries, next: b.next })
     }
 
-    fn apply(&mut self, ws: &Vec<WriteV>) -> (r: Result<(), DbError>) {
+    fn apply(&mut self, ws: &Vec<WriteV>) -> (r: Result<(), DbError>)
+        ensures
+            calls(old(self).dev(), final(self).dev()) <= old(self).room().calls(work(old(self).view(), writes_view(ws@))),
+    {
         let ghost o = *self;
         let ghost (all, m0) = (writes_view(ws@), self.t@);
         let ghost base = self.p.base();
