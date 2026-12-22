@@ -3014,10 +3014,15 @@ proof fn lemma_insert_complete(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_do_sound(cols: Seq<Name>, s: Seq<STok>)
     ensures
         p_do(cols, s) matches Some((on, r)) ==> wf_on(on) && on.cols == cols && s == seq![Tok::Id(w_do())] + y_act(on.act) + r,
 {
+    hide(y_expr);
+    hide(y_set);
+    hide(p_list);
+    hide(p_opt);
     if let Some((on, z)) = p_do(cols, s) {
         if s[1] == Tok::Id(w_nothing()) {
             assert(s =~= seq![Tok::Id(w_do())] + y_act(on.act) + z);
