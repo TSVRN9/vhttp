@@ -3,7 +3,7 @@
 //! page operations bounded. Design: docs/db/btree/design.md. Interface: docs/db/btree/interface.md.
 //pub mod btree;
 pub mod mem;
-//pub mod node;
+pub mod node;
 pub mod order;
 pub mod store;
 //pub mod tree;
