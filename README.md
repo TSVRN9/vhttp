@@ -11,7 +11,7 @@ This is an experiment to write an http server from scratch proving its correctne
 AI generated text below:
 
 ## Design
-Rust + Verus. Design documents are kept outside the repository (the owner's working notes). Phases, their order and the open work: `docs/roadmap.md`.
+Rust + Verus. Design documents are kept outside the repository (the owner's working notes). Phases, their order and the open work: `docs/roadmap.md`. Names and RFC annotations: `docs/conventions.md`.
 
 ## Install Verus (pinned)
 
