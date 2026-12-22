@@ -84,6 +84,7 @@ impl ConnApi for Connection {
         proof {
             lemma_bridge_timers_cover();
             lemma_bridge_rec_armed();
+            lemma_bridge_ld_alone();
             lemma_bridge_burst_armed();
             lemma_bridge_timers_later();
             lemma_bridge_acks_later();

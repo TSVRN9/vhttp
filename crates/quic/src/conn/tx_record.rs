@@ -339,6 +339,30 @@ impl Connection {
         }
     }
 
+    /// A packet before the one that joined: its space is another, so nothing it rests on moved.
+    #[verifier::spinoff_prover]
+    proof fn lemma_unrec_at_kept(&self, o: Connection, s: Seq<SpecOutPacket>, p: SpecOutPacket, i: int)
+        requires
+            0 <= i < s.len(),
+            o.unrec_at(s, i),
+            sp(s[i].kind) < sp(p.kind),
+            self.live_i == o.live_i && self.live_h == o.live_h && self.complete == o.complete && self.tx_open() == o.tx_open(),
+            rs_pn(o.rs, self.rs, p.kind),
+            self.out_log@ == o.out_log@,
+            self.paths == o.paths,
+            pend_kept_but(o.pend@, self.pend@, p.kind),
+        ensures
+            self.unrec_at(s.push(p), i),
+    {
+        hide(out_packet_sized);
+        let t = s.push(p);
+        assert(t[i] == s[i]);
+        assert(t.take(i) =~= s.take(i));
+        let j = s[i].kind;
+        assert(self.rs.store(j) == o.rs.store(j));
+        assert(pend_of(self.pend@, j) == pend_of(o.pend@, j));
+    }
+
     /// Packet `p` of space `k` joined, numbered by `rs_pn`.
     #[verifier::spinoff_prover]
     pub(super) proof fn lemma_unrec_push(&self, o: Connection, s: Seq<SpecOutPacket>, p: SpecOutPacket, k: PacketKind)
@@ -371,13 +395,9 @@ impl Connection {
         }
         assert forall|i: int| 0 <= i < t.len() implies #[trigger] self.unrec_at(t, i) by {
             if i < s.len() {
-                assert(t[i] == s[i]);
                 assert(o.unrec_at(s, i));
-                assert(t.take(i) =~= s.take(i));
-                let j = s[i].kind;
-                assert(sp(j) < sp(k));
-                assert(self.rs.store(j) == o.rs.store(j));
-                assert(pend_of(self.pend@, j) == pend_of(o.pend@, j));
+                assert(sp(s[i].kind) < sp(k));
+                self.lemma_unrec_at_kept(o, s, p, i);
             } else {
                 assert(t.take(i) =~= s);
             }
@@ -434,6 +454,9 @@ impl Connection {
         ensures
             self.built_ok(o, s),
     {
+        assert(self.written_same(c) && self.tx_open() == c.tx_open()) by {
+            reveal(Connection::tx_frame);
+        }
         Connection::lemma_pns_sent(*self, c);
         assert forall|j: PacketKind| #[trigger] self.recv(j).seen() == o.recv(j).seen() by {
             assert(c.recv(j).seen() == o.recv(j).seen());
@@ -526,7 +549,7 @@ impl Connection {
     #[verifier::opaque]
     spec fn rec_mid(o: Connection, c: Connection, s: Seq<SpecOutPacket>, i: int) -> bool {
         let (v0, v1) = (o.rs.view(), c.rs.view());
-        let q = o.paths.active_spec();
+        let q = path_slot(o.paths.active_spec());
         &&& forall|j: int| i <= j < s.len() ==> {
             &&& c.rs.store((#[trigger] s[j]).kind) == o.rs.store(s[j].kind)
             &&& pend_of(c.pend@, s[j].kind) == pend_of(o.pend@, s[j].kind)
@@ -580,7 +603,7 @@ impl Connection {
         assert(o.unrec_at(s, i));
         lemma_flight_room(s, i);
         if s[i].kind is OneRtt && !o.complete {
-            let (v0, v1, q) = (o.rs.view(), c.rs.view(), o.paths.active_spec());
+            let (v0, v1, q) = (o.rs.view(), c.rs.view(), path_slot(o.paths.active_spec()));
             assert(send_room_spec(v0, q) >= 2 * MAX_DATAGRAM);
             assert(v1.records_total == v0.records_total);
             assert(send_room_spec(v1, q) + flight_len(s.take(i)) >= send_room_spec(v0, q));
@@ -603,9 +626,9 @@ impl Connection {
         // N8: a discarded space records nothing.
         &&& v.space_gen[sp(p.kind)] == 0
         &&& v.records_total < MAX_RECORDS
-        &&& !pd && v.probes_owed[sp(p.kind)] > 0 || out_packet_len(p) <= send_room_spec(v, q)
+        &&& !pd && v.probes_owed[sp(p.kind)] > 0 || out_packet_len(p) <= send_room_spec(v, path_slot(q))
         // Before the handshake completes a 1-RTT packet leaves the burst allowance room (`rec_room_ok`).
-        &&& p.kind is OneRtt ==> self.complete || out_packet_len(p) + MAX_DATAGRAM <= send_room_spec(v, q)
+        &&& p.kind is OneRtt ==> self.complete || out_packet_len(p) + MAX_DATAGRAM <= send_room_spec(v, path_slot(q))
     }
 
     /// Packet `i` recorded.
@@ -618,11 +641,11 @@ impl Connection {
             elic(s[i]),
             n.pend@ == pend_with(c.pend@, s[i].kind, Multiset::empty()),
             rec_pushed(c.rs, n.rs, s[i].kind, s[i]),
-            c.rs.view().cc.contains_key(o.paths.active_spec()),
-            c.rs.view().cc[o.paths.active_spec()].bytes_in_flight <= MAX_RECORDS * MAX_DATAGRAM,
+            c.rs.view().cc.contains_key(path_slot(o.paths.active_spec())),
+            c.rs.view().cc[path_slot(o.paths.active_spec())].bytes_in_flight <= MAX_RECORDS * MAX_DATAGRAM,
             c.rs.view().records_total < MAX_RECORDS,
             rec_left(n.rs.view()) < rec_left(c.rs.view()),
-            rec_step_sent(c.rs.view(), n.rs.view(), s[i].kind, s[i].pn, t, o.paths.active_spec(), out_packet_len(s[i]) as u64,
+            rec_step_sent(c.rs.view(), n.rs.view(), s[i].kind, s[i].pn, t, path_slot(o.paths.active_spec()), out_packet_len(s[i]) as u64,
                 true, c.rs.view().probes_owed[sp(s[i].kind)] > 0),
         ensures
             Connection::rec_mid(o, n, s, i + 1),
@@ -711,7 +734,7 @@ impl Connection {
     /// packet of its space (§6.2.4).
     pub(super) open(super) spec fn flight_counted(o: Connection, c: Connection, s: Seq<SpecOutPacket>) -> bool {
         let (v0, v1) = (o.rs.view(), c.rs.view());
-        let q = o.paths.active_spec();
+        let q = path_slot(o.paths.active_spec());
         &&& recorded(c.rs, s, s.len() as int)
         // Each record took its share of the burst limit or an owed probe.
         &&& rec_left(v1) + n_elic(s) <= rec_left(v0)
@@ -734,15 +757,15 @@ impl Connection {
         &&& c.rs.store(PacketKind::OneRtt).ents().len() == o.rs.store(PacketKind::OneRtt).ents().len() + 1
         &&& e.0 == d.packets[0].pn
         &&& e.1.size == out_datagram_len(d)
-        &&& e.1.path == d.path
+        &&& e.1.path == path_slot(d.path)
         &&& e.1.path_datagram
         &&& v1.cc == v0.cc.insert(
-            d.path,
-            SpecPathCc { bytes_in_flight: (v0.cc[d.path].bytes_in_flight + n) as u64, ..v0.cc[d.path] },
+            path_slot(d.path),
+            SpecPathCc { bytes_in_flight: (v0.cc[path_slot(d.path)].bytes_in_flight + n) as u64, ..v0.cc[path_slot(d.path)] },
         )
         &&& v1.burst_sent == crate::recovery::sat_add(v0.burst_sent, n)
         &&& v1.probes_owed == v0.probes_owed
-        &&& out_datagram_len(d) <= send_room_spec(v0, d.path)
+        &&& out_datagram_len(d) <= send_room_spec(v0, path_slot(d.path))
     }
 
     /// The pass is done: nothing is pending, and the datagram is counted.
@@ -771,7 +794,7 @@ impl Connection {
             assert(v1.probes_owed[sp(k)] == v0.probes_owed[sp(k)] || probe_in(s, s.len() as int, k));
         }
         assert forall|i: int| 0 <= i < s.len() && in_flight(#[trigger] s[i]) && !o.probe_owed_spec(s[i].kind) implies packets_len(s)
-            <= send_room_spec(o.rs.view(), o.paths.active_spec()) by {
+            <= send_room_spec(o.rs.view(), path_slot(o.paths.active_spec())) by {
             assert(o.unrec_at(s, i));
             if !elic(s[i]) {
                 lemma_lone_ack(s[i]);
@@ -861,13 +884,15 @@ impl Connection {
         ensures
             self.paths.has(self.paths.active_spec()),
             self.rs.view().probes_owed.len() == 3,
-            self.rs.view().cc.contains_key(self.paths.active_spec()),
-            self.rs.view().cc[self.paths.active_spec()].bytes_in_flight <= MAX_RECORDS * MAX_DATAGRAM,
+            self.rs.view().cc.contains_key(path_slot(self.paths.active_spec())),
+            self.rs.view().cc[path_slot(self.paths.active_spec())].bytes_in_flight <= MAX_RECORDS * MAX_DATAGRAM,
     {
         reveal(parts::wf_pn);
         reveal(parts::wf_parts);
         self.paths.lemma_wf();
         self.rs.lemma_wf();
+        crate::api_spec::evict::lemma_slots(self.paths.ids());
+        assert(self.paths.ids().contains(self.paths.active_spec()));
     }
 
     /// The datagram is final: its ack-eliciting packets are recorded, each with its length (RFC 9002 A.5).

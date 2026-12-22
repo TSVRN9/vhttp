@@ -40,7 +40,8 @@ proof fn lemma_slots_mem_bound(m: Map<ConnId, SpecSlot>, k: nat, cap: nat)
 
 /// T7 (§5.3): the server's memory, the slots' sum plus the tables', is at most `MEM_TOTAL` (each slot within the
 /// derived per-slot cap `mem_conn() == mem_qs()`, at most `MAX_CONNS` of them, by `mem_ok`); and the tables' cap
-/// holds the route table's cap, `recv`'s buffer, the slot table, and 1 MiB more, for the timer index and the two rings.
+/// holds the route table's cap, `recv`'s buffer, the slot table, the timer index's and backlog ring's nodes (1 MiB), and the
+/// certificate's names (`NAMES_MEM`).
 pub proof fn lemma_mem_sum(s: SpecServer, tables: nat)
     requires
         mem_ok(s),
@@ -49,7 +50,7 @@ pub proof fn lemma_mem_sum(s: SpecServer, tables: nat)
     ensures
         slots_mem(s.slots) + tables <= MEM_TOTAL(),
         quic::api::cost::route_mem_cap() + MAX_RECV + 0x10_0000 + (MAX_CONNS as nat) * (crate::units_g::state::SLOT_BYTES
-            as nat) <= mem_tables(),
+            as nat) + loader::load::names::NAMES_MEM <= mem_tables(),
 {
     lemma_slots_mem_bound(s.slots, MAX_CONNS as nat, mem_conn());
     quic::api::cost::lemma_conn_cost_values();

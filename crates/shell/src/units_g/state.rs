@@ -14,6 +14,12 @@ use crate::timers::TimerIndex;
 use crate::units::units_inv;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::wake::{armed, timers_armed};
+use quic::admission::RetryKey;
+#[allow(unused_imports)]
+use quic::api::p10a::AdmissionApi;
+use loader::load::names::Names;
+#[cfg(verus_keep_ghost)]  // the bound of T7's sum
+use loader::load::names::NAMES_MEM;
 use quic::api::route::RouteApi;
 #[allow(unused_imports)]
 use quic::datagram::PathId;
@@ -51,6 +57,10 @@ pub struct UnitsG<'a, S, R> {
     pub backlog: IdRing,
     pub hs: usize,
     pub handler: StaticHandler,
+    /// The Retry token key and the admission decision (`AdmissionApi`).
+    pub adm: RetryKey,
+    /// The certificate's names (RFC 9110 §7.4): what a request's authority must be one of.
+    pub names: Names,
     pub v: Ghost<SpecServer>,
 }
 
@@ -198,6 +208,7 @@ pub proof fn lemma_ring(v0: Seq<ConnId>, i0: Seq<u32>, i1: Seq<u32>, c: u32, pop
     ensures
         forall|i: int| 0 <= i < ring_view(i1).len() ==> base.contains_key(#[trigger] ring_view(i1)[i]),
         forall|d: ConnId| d != c as u64 && #[trigger] v0.contains(d) ==> ring_view(i1).contains(d),
+        backlog_kept(v0, ring_view(i1), Some(c as u64)),
         i1.contains(c) ==> ring_view(i1).contains(c as u64),
         popped && i1 == i0.drop_first() ==> !ring_view(i1).contains(c as u64),
 {
@@ -218,6 +229,16 @@ pub proof fn lemma_ring(v0: Seq<ConnId>, i0: Seq<u32>, i1: Seq<u32>, c: u32, pop
             assert(ring_view(i1)[k - 1] == d);
         } else {
             assert(ring_view(i1)[k] == d);
+        }
+    }
+    assert(backlog_kept(v0, ring_view(i1), Some(c as u64))) by {
+        reveal(backlog_kept);
+        assert forall|d: ConnId| d != c as u64 implies (#[trigger] ring_view(i1).contains(d) <==> v0.contains(d)) by {
+            if ring_view(i1).contains(d) {
+                let k = choose|k: int| 0 <= k < ring_view(i1).len() && ring_view(i1)[k] == d;
+                assert(k < mid.len());
+                assert(v0[if popped { k + 1 } else { k }] == d);
+            }
         }
     }
     if i1.contains(c) {
@@ -274,11 +295,20 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     pub open spec fn view_ok(&self) -> bool {
         &&& self.cfg.wf()
         &&& self.cfg@ == self.v@.cfg.chains
+        &&& self.names_ok()
         &&& self.tp == self.v@.cfg.params
+        &&& self.adm.key() == self.v@.cfg.retry_key
         &&& self.v@.slots.dom().finite()
         &&& self.hs == handshakes(self.v@).len()
         &&& self.v@.size == self.v@.slots.dom().len()
         &&& units_inv(self.v@)
+    }
+
+    /// The names are the certificate's.
+    pub open spec fn names_ok(&self) -> bool {
+        &&& self.names.wf()
+        &&& self.names@ == cert_names(self.v@.cfg)
+        &&& self.names.mem() <= NAMES_MEM
     }
 
     pub open spec fn inv(&self) -> bool {
@@ -292,9 +322,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
 
     /// T7: the slot table, the route table, the timer index and the two rings (their `mem_len`, by capacity), and
     /// `recv`'s buffer (held by `Server`). The configuration (the operator's chains and keys) is loaded once at boot and
-    /// lent: no peer moves it, so it is not in the sum.
+    /// lent: no peer moves it, so of it only the certificate's names are in the sum.
     pub open spec fn tables_mem_spec(&self) -> nat {
         self.slots@.len() * (SLOT_BYTES as nat) + self.route.mem_len() + self.timers.cap() * 16 + self.backlog.cap() * 5 + self.free.cap() * 5 + MAX_RECV as nat
+            + self.names.mem()
     }
 
     /// The state after a unit on slot `c` (`z`, from `a`): the slot table changed at `c` alone (`x` there), every
@@ -308,7 +339,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             x matches Some(g) ==> slot_ok(g, z.v@.slots[c]),
             units_frame(a.v@, z.v@, Some(c)),
             z.cfg == a.cfg,
-            z.tp == a.tp,
+            z.names == a.names,
+            z.tp == a.tp && z.adm == a.adm,
             z.v@.cfg == a.v@.cfg,
             z.v@.slots.dom().finite(),
             z.v@.size == z.v@.slots.dom().len(),

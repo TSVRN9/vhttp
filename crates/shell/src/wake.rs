@@ -13,6 +13,8 @@ use vstd::prelude::*;
 use crate::theorem::*;
 #[allow(unused_imports)]
 use quic::route::ConnId;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::units::{deadline_ok, timer_due};
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::SpecQuicServer;
 
@@ -61,6 +63,16 @@ pub open spec fn armed(s: SpecServer, c: ConnId) -> bool {
 
 pub open spec fn timers_armed(s: SpecServer) -> bool {
     forall|c: ConnId| #[trigger] s.slots.contains_key(c) ==> armed(s, c)
+}
+
+/// The wait a turn began with from state `s` (`Ev::Clock`'s `slept`): it waited only with nothing backlogged and no timer
+/// due, and at most until the earliest timer.
+pub open spec fn slept_ok(s: SpecServer, slept: Option<Option<u64>>) -> bool {
+    slept matches Some(until) ==> {
+        &&& s.backlog.len() == 0
+        &&& !timer_due(s, s.last_now)
+        &&& deadline_ok(s, until)
+    }
 }
 
 /// Every timer but the ACKs' is later than `now`: the connection's and the key phase's (RFC 9001 §6.5's previous keys).

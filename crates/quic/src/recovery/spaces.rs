@@ -2309,7 +2309,7 @@ impl RecSpaces {
         }
     }
 
-    /// D13: a path slot for `q`, once `Paths` adds it (paths never evict, so a slot is never reused), on no budget:
+    /// D13: a path slot for `q`, once `Paths` adds it (one that replaces an evicted path keeps its slot), on no budget:
     /// `Recovery::add_path`'s work, the shared admit step's (QC6A2-R2; its O(1) is `x_rec(0)`).
     pub fn add_path_core(&mut self, q: PathId)
         requires
@@ -2571,50 +2571,36 @@ impl RecSpaces {
         }
     }
 
-    /// Space `k`'s loss detection timer (RFC 9002 A.8) on `active`, on no budget: None with no record of `k` in its
-    /// store (the backlog's are out of flight) or a probe of `k` owed and no loss time set (QC6CUT5-R3), else its
-    /// loss time if set, else the PTO period after its last in-flight send. O(1) (`Recovery::timer_core`).
-    pub fn timer_core(&self, k: PacketKind, active: PathId, mad: u64) -> (r: Option<u64>)
+    /// What space `k` gives the loss detection timer (RFC 9002 A.8) on `active`, on no budget: its loss time (a saturated
+    /// one is none), and its PTO deadline, None with no record of `k` in its store (the backlog's are out of flight) or a
+    /// probe of `k` owed. Which of the spaces' times the one timer runs to is the caller's (`api::ld_timer`). O(1)
+    /// (`Recovery::timer_core`).
+    pub fn timer_core(&self, k: PacketKind, active: PathId, mad: u64) -> (r: (Option<u64>, Option<u64>))
         requires
             self.wf(),
             self.view().rtt.contains_key(active),
         ensures
-            r == (if self.view().space_count[sp(k)] > bl_count(self.view(), k) && (self.view().probes_owed[sp(k)] == 0 || (
-            self.view().loss_time[sp(k)] matches Some(t) && t < u64::MAX)) {
-                Some(match self.view().loss_time[sp(k)] {
-                    Some(t) => t,
-                    None => crate::recovery::sat_add(self.view().last_sent[sp(k)], pto_period_spec(self.view(), active, k, mad)),
-                })
+            r.0 == (match self.view().loss_time[sp(k)] {
+                Some(t) => if t < u64::MAX { Some(t) } else { None },
+                None => None,
+            }),
+            r.1 == (if rec_flight(self.view(), k) && self.view().probes_owed[sp(k)] == 0 {
+                Some(crate::recovery::sat_add(self.view().last_sent[sp(k)], pto_period_spec(self.view(), active, k, mad)))
             } else {
                 None
             }),
     {
         proof {
             self.lemma_wf();
-            assert(store_link(self.view(), k, recs_view(self.store(k).ents())));
+            self.lemma_flight_store(k);
         }
-        let empty = match k {
-            PacketKind::Initial => self.st_i.is_empty(),
-            PacketKind::Handshake => self.st_h.is_empty(),
-            PacketKind::OneRtt => self.st_1.is_empty(),
-        };
-        proof {
-            assert(empty == (self.store(k).ents().len() == 0));
-            assert(recs_view(self.store(k).ents()).len() == self.store(k).ents().len());
-        }
+        let empty = self.store_empty_core(k);
         let (lt, ls, owed, p) = self.rec.timer_core(k, active, mad);
-        let timed = match lt {
-            Some(t) => t < u64::MAX,
-            None => false,
+        let loss = match lt {
+            Some(t) => if t < u64::MAX { Some(t) } else { None },
+            None => None,
         };
-        if empty || (owed && !timed) {
-            None
-        } else {
-            Some(match lt {
-                Some(t) => t,
-                None => ls.saturating_add(p),
-            })
-        }
+        (loss, if empty || owed { None } else { Some(ls.saturating_add(p)) })
     }
 
     /// Path `q`'s slot epoch (`Recovery::epoch_core`), the one a record sent on `q` is stamped with.
@@ -2652,6 +2638,16 @@ impl RecSpaces {
             PacketKind::Handshake => self.st_h.is_empty(),
             PacketKind::OneRtt => self.st_1.is_empty(),
         }
+    }
+
+    /// Whether space `k` counts at least two records, on no budget (`Recovery::has_two_core`).
+    pub fn has_two_core(&self, k: PacketKind) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self.view().space_count[sp(k)] >= 2),
+    {
+        self.rec.has_two_core(k)
     }
 
     /// Whether space `k` owes a probe, and whether a record can be taken once `n` more are

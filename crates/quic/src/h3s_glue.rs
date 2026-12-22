@@ -39,6 +39,8 @@ use crate::route::CidUpdate;
 use byteq::budget::tick;
 use crate::conn::{B_PUMP, RAND_LEN};
 use crate::h3_server_api::*;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_bytes::*;
 use crate::h3s_g1::*;
 use crate::h3s_pend::*;
 use crate::h3s_held::*;
@@ -205,6 +207,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         // C34 (ruling COORD-R6): the held heads, and no request lost between h3 and the application.
         &&& held_wf(self.held)
         &&& h3s_held_at(self.h3.view(), held_view(self.held), ex)
+        // On every stream with no dropped write, h3's bytes are the ones handed to `stream_write`, then the queued ones.
+        &&& h3s_ledger(self.emitted@, self.written@, self.dropped@, self.pend.view())
     }
 
     /// The connection's, h3's, the glue's own (its fields and the queue's slots, `h3s_fixed`), the queue's and the held
@@ -986,6 +990,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_ra_accept(c0, cv, s.h3.view(), s.pend.view());
             lemma_fresh_sizes(s.h3.view(), s.pend.view());
             lemma_held_fresh(s.h3.view());
+            lemma_ledger_new(s.emitted@, s.written@, s.dropped@, s.pend.view());
         }
         Some((s, failed))
     }

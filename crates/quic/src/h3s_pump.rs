@@ -6,6 +6,8 @@ use vstd::prelude::*;
 
 use crate::api_spec::conn_step::*;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::p9c::closed_with;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec;
 #[cfg(verus_keep_ghost)]
 use h3::api::{x_h3_call, x_h3_stream_data};
@@ -15,6 +17,8 @@ use crate::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::trans::*;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_close_spec;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{conn_no_revival, conn_rec_kept};
@@ -23,6 +27,8 @@ use crate::recv_stream::{StreamEvent, SpecStreamEvent};
 use crate::api::conn::ConnApi;
 use crate::api::cost::*;
 use crate::conn::B_PUMP;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_bytes::*;
 use crate::h3s_glue::*;
 use crate::h3s_g1::*;
 use crate::h3s_pend::*;
@@ -194,6 +200,8 @@ pub proof fn lemma_pump_kept_release(c0: SpecConn, c1: SpecConn, id: u64)
 {
     reveal(conn_rec_kept);
     reveal(pump_tp_kept);
+    lemma_unfold_v_close_spec(c0);
+    lemma_unfold_v_close_spec(c1);
     lemma_unfold_v_phase_spec(c0);
     lemma_unfold_v_phase_spec(c1);
     assert(c1.v_keeps_later(c0));
@@ -223,6 +231,8 @@ pub proof fn lemma_pump_kept_poll(c0: SpecConn, c1: SpecConn, o0: Seq<StreamEven
 {
     reveal(conn_rec_kept);
     reveal(pump_tp_kept);
+    lemma_unfold_v_close_spec(c0);
+    lemma_unfold_v_close_spec(c1);
     lemma_unfold_v_phase_spec(c0);
     lemma_unfold_v_phase_spec(c1);
 }
@@ -367,9 +377,17 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             assert(h3s_entry_ok(c1, self.h3.view(), self.es@, v0[0].id, v0[0].data.len()));
         }
+        let ghost (em, wr, dr) = (self.emitted@, self.written@, self.dropped@);
         if done {
             self.pend.pop_front();
             proof {
+                if r is Ok {
+                    self.written@ = grown(wr, id, v0[0].data.skip(off as int));
+                    lemma_ledger_pop(em, wr, dr, v0);
+                } else {
+                    self.dropped@ = dr.insert(id);
+                    lemma_ledger_drop(em, wr, dr, v0);
+                }
                 lemma_within_skip1(v0);
                 lemma_pend_within(c1, self.h3.view(), self.es@, v0, self.pend.view(), Seq::empty());
                 lemma_qsize_within(v0, self.pend.view(), self.goaways as nat);
@@ -398,7 +416,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 Err(_) => 0,
             };
             self.pend.rotate(off + w);
+            self.written = Ghost(grown(wr, id, v0[0].data.subrange(off as int, (off + w) as int)));
             proof {
+                lemma_ledger_rotate(em, wr, dr, v0, (off + w) as nat);
                 lemma_within_rotated(v0, (off + w) as nat);
                 lemma_pend_within(c1, self.h3.view(), self.es@, v0, self.pend.view(), Seq::empty());
                 lemma_qsize_within(v0, self.pend.view(), self.goaways as nat);
@@ -412,6 +432,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// and `F_CALLS` calls. FIN goes with the slice that reaches an entry's end; an entry the connection refuses is
     /// dropped (H34-R2); a fully handed-over entry is removed. A request stream whose entry left is released in the
     /// same call unless h3 still tracks it (H34F-R17), so each call frees the slot of every dead entry it tries.
+    #[verifier::spinoff_prover]
     pub fn flush(&mut self, Tracked(b): Tracked<&mut Budget>) -> (att: Ghost<Seq<u64>>)
         requires
             old(self).wf(),
@@ -576,6 +597,10 @@ pub fn h3s_wire_code(c: u64) -> (r: u64)
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    //= https://www.rfc-editor.org/rfc/rfc9114#section-8
+    //# Similar to stream errors, an HTTP/3 implementation can terminate a
+    //# QUIC connection and communicate the reason using an error code from
+    //# Section 8.1.
     /// Closes the connection with `code` (an application close, no reason).
     pub fn close_with(
         &mut self,
@@ -593,6 +618,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             code <= VARINT_MAX,
             old(b).n() >= 0x8_0000,
         ensures
+            // Rule 6 (RFC 9114 §8): Closing with exactly this HTTP/3 code, an application close.
+            closed_with(old(self).conn.view(), final(self).conn.view(), true, code),
             final(self).wf_at(rest, ex),
             h3s_batch_ok(final(self).es@, rest),
             h3s_write_ok(final(self).conn.view(), final(self).h3.view(), final(self).es@, final(self).pend.view(), tail, nw),
@@ -620,6 +647,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             let c1 = self.conn.view();
             lemma_pump_kept_close(c0, c1, code, true, none@, now);
             assert(none@ =~= Seq::<u8>::empty());
+            assert(crate::conn::reason_cap(none@) =~= none@);
             lemma_batch_step(c0, c1, self.h3.view(), self.es@, rest);
         }
         self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
@@ -664,12 +692,19 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
         let ghost c0 = self.conn.view();
         let ghost v0 = self.pend.view();
+        let ghost (em, wr, dr) = (self.emitted@, self.written@, self.dropped@);
         self.pend.remove_id(stream_id);
+        proof {
+            if pq_has(v0, stream_id) {
+                self.dropped@ = dr.insert(stream_id);
+            }
+        }
         proof {
             let v1 = self.pend.view();
             if pq_has(v0, stream_id) {
                 let k = choose|k: int|
                     0 <= k < v0.len() && v0[k].id == stream_id && pq_swapped(v0, v1, k);
+                lemma_ledger_swapped(em, wr, dr, v0, v1, k);
                 lemma_within_swapped(v0, v1, k);
                 lemma_order_swapped(v0, v1, k);
                 lemma_ra_swapped(c0, self.h3.view(), self.es@, v0, v1, k, rest, ex);
@@ -694,6 +729,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9114#section-8
+    //# Similar to stream errors, an HTTP/3 implementation can terminate a
+    //# QUIC connection and communicate the reason using an error code from
+    //# Section 8.1.
     /// Carries out one of h3's outputs: a write joins the pending queue (it always fits: `h3s_write_ok`, rulings
     /// H34F-R16, H34F-R17), a reset drops the stream's queued writes and resets it, the rest go to the connection or the
     /// application. `tail` is the batch still to feed, `nw` the next write among h3's outputs (kept joinable while `o`
@@ -728,6 +767,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             o is CloseConnection ==> o->CloseConnection_code <= VARINT_MAX,
             old(b).n() >= x_apply(),
         ensures
+            // Rule 6 (RFC 9114 §8): h3's close is the connection's, with h3's code.
+            o@ matches SpecOutput::CloseConnection { code } ==> closed_with(
+                old(self).conn.view(),
+                final(self).conn.view(),
+                true,
+                code,
+            ),
             final(self).wf_at(rest, ex),
             h3s_batch_ok(final(self).es@, rest),
             h3s_batch_pend(final(self).h3.view(), final(self).pend.view(), tail),
@@ -772,8 +818,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     lemma_write_push(c0, self.h3.view(), self.es@, self.pend.view(), tail, ov, self.goaways as nat);
                 }
                 let ghost v0 = self.pend.view();
+                let ghost e0 = self.emitted@;
                 self.pend.push_new(PEntry { id: stream_id, data, off: 0, fin });
+                self.emitted = Ghost(grown(e0, stream_id, data@));
                 proof {
+                    lemma_ledger_push(e0, self.emitted@, self.written@, self.dropped@, v0, self.pend.view().last());
                     lemma_order_push(v0, self.pend.view().last());
                     assert(v0.push(self.pend.view().last()) =~= self.pend.view());
                     lemma_ra_push(c0, self.h3.view(), self.es@, v0, self.pend.view().last(), rest, ex);

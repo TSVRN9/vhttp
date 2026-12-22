@@ -1332,6 +1332,7 @@ impl<'a> ServerHandshake<'a> {
             r@.handshake.len() == 0,
             r@.transcript.len() == 0,
             r@.ch1 is None,
+            r@ == crate::whole::hs_start(),
             r.cfg_view() == cfg@,
             r.tp_view() == local_tp@,
             old(b).n() - final(b).n() <= 0x3_1000,
@@ -1374,6 +1375,9 @@ impl<'a> ServerHandshake<'a> {
             reveal(mach_f);
             assert(body_of(Seq::<u8>::empty()) =~= Seq::<u8>::empty());
             assert(r.client_vd@ =~= zeros32());
+            assert(r@ == crate::whole::hs_start()) by {
+                assert(r@.initial =~= seq![] && r@.handshake =~= seq![] && r@.transcript =~= seq![] && r@.ch1_exts =~= seq![]);
+            }
         }
         r
     }

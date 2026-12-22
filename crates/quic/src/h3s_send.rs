@@ -25,6 +25,8 @@ use crate::h3_server_api::SendError;
 use crate::h3_server_api::*;
 use crate::h3s_event::*;
 use crate::h3s_g1::*;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_bytes::*;
 use crate::h3s_glue::*;
 use crate::h3s_pend::*;
 use crate::h3s_pump::*;
@@ -485,7 +487,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).h3 == old(self).h3,
             final(self).es == old(self).es,
             final(self).started == old(self).started,
-            final(self).emitted == old(self).emitted,
+            forall|j: u64| #[trigger] final(self).emitted@(j) == old(self).emitted@(j) + writes_on(seq![o@], j),
             final(self).goaways == old(self).goaways,
             old(b).n() - final(b).n() <= S_STEP,
     {
@@ -497,8 +499,14 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     assert(h3s_pending_bytes(v0) == 0);
                     lemma_h3s_cost_values();
                 }
+                let ghost e0 = self.emitted@;
                 self.pend.push_new(PEntry { id: stream_id, data, off: 0, fin });
+                self.emitted = Ghost(|j: u64| e0(j) + writes_on(seq![o@], j));
                 proof {
+                    assert forall|j: u64| #[trigger] self.emitted@(j) == grown(e0, stream_id, data@)(j) by {
+                        lemma_writes_one(seq![o@], j);
+                    }
+                    lemma_ledger_push(e0, self.emitted@, self.written@, self.dropped@, v0, self.pend.view().last());
                     let v1 = self.pend.view();
                     assert(v1 =~= seq![h3s_out_entry(o@)]);
                     assert(pq_ids_distinct(v1));
@@ -664,10 +672,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(b).n() - final(b).n() <= x_flush() + S_STEP,
     {
         let ghost p0 = self.pend.view();
-        let ghost e0 = self.emitted@;
         self.queue_app(o, Tracked(b));
         let ghost m = self.pend.view();
-        self.emitted = Ghost(|j: u64| e0(j) + writes_on(a, j));
         let att = self.flush(Tracked(b));
         proof {
             assert(p0.push(m.last()) =~= m);
@@ -1100,6 +1106,15 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         tick(Tracked(b), S_STEP);
         self.goaways = self.goaways + 1;
         self.emitted = Ghost(|j: u64| e0(j) + writes_on(outs_view(outs@), j));
+        let ghost oa = outs_view(outs@);
+        proof {
+            if oa.len() == 0 {
+                assert forall|j: u64| #[trigger] self.emitted@(j) == e0(j) by {
+                    assert(e0(j) + writes_on(oa, j) =~= e0(j));
+                }
+                lemma_ledger_same(e0, self.emitted@, self.written@, self.dropped@, p0);
+            }
+        }
         if outs.len() == 1 {
             let mut outs = outs;
             let o = outs.replace(0, Output::CloseConnection { code: 0 });
@@ -1109,6 +1124,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         assert(outs_view(outs@).len() == 1);
                         assert(data@.len() <= 64);
                         assert(stream_id == 3);
+                        assert forall|j: u64| #[trigger] self.emitted@(j) == grown(e0, 3, data@)(j) by {
+                            lemma_writes_one(oa, j);
+                        }
                     }
                     match self.pend.find(3) {
                         Some(i) => {
@@ -1130,6 +1148,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                             }
                             self.pend.set_data(i, nd);
                             proof {
+                                assert(nd@ =~= q[i as int].data + data@);
+                                lemma_ledger_append(e0, self.emitted@, self.written@, self.dropped@, q, i as int, data@);
                                 lemma_path_one(q, self.pend.view());
                             }
                         },
@@ -1158,6 +1178,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                             }
                             self.pend.push_new(e);
                             proof {
+                                lemma_ledger_push(e0, self.emitted@, self.written@, self.dropped@, q, self.pend.view().last());
                                 lemma_path_one(q, self.pend.view());
                             }
                         },

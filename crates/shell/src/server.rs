@@ -16,6 +16,12 @@ use crate::io::rand_of;
 use crate::io::{Io, RAND_POOL};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use loader::load::config_of;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::master::{cost_ok, mem_bounded, one_clock};
+#[allow(unused_imports)]
+use crate::master::Res;
+#[cfg(verus_keep_ghost)]
+use crate::master_proof::*;
 #[allow(unused_imports)]
 use crate::theorem::*;
 use crate::units::*;
@@ -37,6 +43,8 @@ pub struct Server<'a, U: Units<'a>> {
     last_now: u64,
     /// The units ticked in the last turn (T8's Verus half).
     used: Ghost<nat>,
+    /// The steps of every turn so far (`master::cost_ok`).
+    steps: Ghost<Seq<nat>>,
     /// The run explaining the history (`server_ok`'s witness), ending at the current view (`compose::explained`).
     run: Ghost<Seq<SpecServer>>,
     units: Ghost<Seq<Unit>>,
@@ -53,6 +61,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         &&& self.u.wf()
         &&& self.last_now == self.u.view().last_now
         &&& explained(self.u.view(), self.run@, self.units@)
+        &&& cost_ok(self.u.view().hist, Res { conns: Seq::empty(), mem: 0, steps: self.steps@ })
         &&& self.held matches Some((len, _)) ==> len <= MAX_RECV
     }
 
@@ -84,12 +93,19 @@ impl<'a, U: Units<'a>> Server<'a, U> {
     }
 
     /// The units ticked in the last turn.
+    /// What the server measures of itself: the bytes each connection holds, the bytes it holds, the steps of each turn
+    /// (`master::Res`).
+    pub closed spec fn res(&self) -> Res {
+        Res { conns: slot_bytes(self.u.view().slots), mem: self.u.mem_len(), steps: self.steps@ }
+    }
+
     pub closed spec fn last_used(&self) -> nat {
         self.used@
     }
 
     /// Builds the server from the operator's bytes and the result of the adapter's DF request (§5.5 item 4), then draws
-    /// a random pool whose first 16 bytes key the route table's reset-token index (design §9.4, fill QR-2). The
+    /// a random pool whose first 16 bytes key the route table's reset-token index (design §9.4, fill QR-2) and whose next
+    /// 32 are the Retry token key (`initial_ok`). The
     /// history records both: `[Start { cfg }, DfRequested { ok: df }, Rand { bytes }]`, a history `server_ok` holds of.
     #[allow(unused_variables)]  // `df` is recorded in the ghost history only
     pub fn boot<I: Io>(
@@ -103,9 +119,14 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r matches Some(s) ==> {
                 &&& exists|p: Seq<u8>|
                     s.hist() == seq![Ev::Start { cfg: s.cfg_spec() }, Ev::DfRequested { ok: df }, Ev::Rand { bytes: p }]
+                        && s.cfg_spec().retry_key == p.subrange(16, 48)
                 &&& server_ok(s.hist(), s.cfg_spec())
                 &&& s.mem_len() <= MEM_TOTAL()
                 &&& s.last_used() == 0
+                // T, F and G of the master statement (`crate::master`)
+                &&& one_clock(s.hist())
+                &&& mem_bounded(s.res())
+                &&& cost_ok(s.hist(), s.res())
                 &&& timers_armed(s.view())
                 &&& s.cfg_spec().chains == config_of(
                     args@.map_values(|v: Vec<u8>| v@),
@@ -121,11 +142,13 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             pool[8], pool[9], pool[10], pool[11], pool[12], pool[13], pool[14], pool[15],
         ];
         let ghost pool0 = pool@;
-        let booted = U::boot(args, files, &key, cfg);
-        // the pool and the route key's copy are done with (tr-43)
+        let mut rkey = retry_key_of(&pool);
+        let booted = U::boot(args, files, &key, rkey, cfg);
+        // the pool and the copies of the route and Retry keys are done with (tr-43)
         wipe579(&mut pool);
         wipe16(&mut key);
-        assert(pool@ == zeroed(579) && key@ == zeroed(16));
+        wipe32(&mut rkey);
+        assert(pool@ == zeroed(579) && key@ == zeroed(16) && rkey@ == zeroed(32));
         match booted {
             None => None,
             Some(u) => {
@@ -146,7 +169,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                     assert(seq![s0, s1].push(s2) =~= run0);
                     assert(seq![Unit::Observe { e }].push(Unit::Observe { e: e2 }) =~= units0);
                     lemma_explained_server_ok(s2, run0, units0);
+                    lemma_one_clock(s2, run0, units0);
                     assert(s2.hist =~= seq![Ev::Start { cfg: s0.cfg }, e, e2]);
+                    lemma_cost_boot(s2.hist, Res { conns: Seq::empty(), mem: 0, steps: Seq::empty() });
+                    lemma_mem_bounded(s2, u.mem_len(), u.tables_mem(), Seq::empty());
                 }
                 Some(
                     Server {
@@ -154,6 +180,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                         cfg: core::marker::PhantomData,
                         last_now: 0,
                         used: Ghost(0),
+                        steps: Ghost(Seq::empty()),
                         run: Ghost(run0),
                         units: Ghost(units0),
                         rx: Box::new([0u8; MAX_RECV]),
@@ -179,24 +206,40 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.mem_len() <= MEM_TOTAL(),
             r.last_used() <= x_turn(turn_in(s.hist(), r.hist()), turn_out(s.hist(), r.hist()), s.size()),
             r.last_used() <= X_TURN(),
+            // T, F and G of the master statement (`crate::master`), for every turn so far
+            one_clock(r.hist()),
+            mem_bounded(r.res()),
+            cost_ok(r.hist(), r.res()),
             // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
             // timer due moves a due one past the turn's clock.
             timers_armed(r.view()),
             r.now_spec() < u64::MAX && timer_due(s.view(), r.now_spec()) ==> woke_ok(s.view(), r.view()),
+            // a turn waits only with no timer due and nothing backlogged, and no later than the earliest timer
+            r.hist()[s.hist().len() as int] matches Ev::Clock { slept, .. } && slept_ok(s.view(), slept),
     {
         proof {
             use_type_invariant(&s);
         }
-        let Server { mut u, cfg, last_now, used: _, run, units, mut rx, held } = s;
+        let Server { mut u, cfg, last_now, used: _, steps, run, units, mut rx, held } = s;
         let ghost v0 = u.view();
         proof {
             u.lemma_wf();
         }
         let Tracked(mut b) = mint(Ghost(X_TURN()));
         // the wait comes first: the only `recv`, before the clock is read
-        let held = wait(&u, last_now, held, &mut rx, io);
-        let (now, mut pool, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(&mut u, last_now, io, run, units);
+        let (held, Ghost(slept)) = wait(&u, last_now, held, &mut rx, io);
+        let (now, mut pool, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(
+            &mut u,
+            last_now,
+            io,
+            Ghost(slept),
+            run,
+            units,
+        );
         let ghost v2 = u.view();
+        assert(clock_read(v2.hist)) by {
+            assert(v2.hist[v0.hist.len() as int] is Clock);
+        }
         let ghost p0 = pool@;
         let (touched, held, Ghost(run3), Ghost(units3), Ghost(din)) = one_unit(
             &mut u,
@@ -218,6 +261,11 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             u.lemma_wf();
             lemma_x_turn_max(din, (MAX_POLLS * MAX_DATAGRAM) as nat, v0.size);
             lemma_units_fit_turn(din, (MAX_POLLS * MAX_DATAGRAM) as nat, v0.size, v3.size);
+            assert(clock_read(v3.hist)) by {
+                assert(v3.hist.take(v3.hist.len() as int) =~= v3.hist);
+                lemma_turn_prefix(v0.hist, v2.hist, v3.hist, v3.hist, din, e1, e2);
+                assert(v3.hist[v0.hist.len() as int] is Clock);
+            }
         }
         let (Ghost(run4), Ghost(units4), Ghost(tout)) = transmit_touched(
             &mut u,
@@ -238,6 +286,11 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             u.lemma_wf();
             lemma_turn_preserves(v0, v2, v3, v4, run4, units4, din, tout, e1, e2, b3, b.n());
             lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
+            lemma_one_clock(v4, run4, units4);
+            lemma_x_turn_size(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size);
+            let r0 = Res { conns: Seq::empty(), mem: 0, steps: steps@ };
+            lemma_cost_turn(v0.hist, v4.hist, v0.last_now, r0, Res { steps: steps@.push(used), ..r0 }, used);
+            lemma_mem_bounded(v4, u.mem_len(), u.tables_mem(), steps@.push(used));
             if now < u64::MAX && timer_due(v0, now) {
                 let c = choose|c: ConnId| #[trigger] v0.timers.contains_key(c) && v0.timers[c] <= now;
                 assert(v2.timers.contains_key(c) && v2.timers[c] <= now);
@@ -246,9 +299,29 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                 lemma_turn_woke(v0, v2, v3, v4, din, e1, e2, now, touched);
             }
         }
-        Server { u, cfg, last_now: now, used: Ghost(used), run: Ghost(run4), units: Ghost(units4), rx, held }
+        Server { u, cfg, last_now: now, used: Ghost(used), steps: Ghost(steps@.push(used)), run: Ghost(run4), units: Ghost(units4), rx, held }
     }
 
+}
+
+/// The Retry token key: bytes 16 to 47 of the pool drawn at boot.
+fn retry_key_of(pool: &[u8; RAND_POOL]) -> (k: [u8; 32])
+    ensures
+        k@ == pool@.subrange(16, 48),
+{
+    let mut k = [0u8; 32];
+    let mut i: usize = 0;
+    while i < 32
+        invariant
+            i <= 32,
+            forall|j: int| 0 <= j < i ==> k@[j] == pool@[16 + j],
+        decreases 32 - i,
+    {
+        k[i] = pool[16 + i];
+        i += 1;
+    }
+    assert(k@ =~= pool@.subrange(16, 48));
+    k
 }
 
 /// `turn_events_ok` extends the history.
@@ -301,15 +374,17 @@ fn wait<'a, U: Units<'a>, I: Io>(
     held: Option<(usize, Addr)>,
     rx: &mut [u8; MAX_RECV],
     io: &mut I,
-) -> (r: Option<(usize, Addr)>)
+) -> (r: (Option<(usize, Addr)>, Ghost<Option<Option<u64>>>))
     requires
         u.wf(),
+        last_now == u.view().last_now,
         held matches Some((len, _)) ==> len <= MAX_RECV,
     ensures
-        r matches Some((len, _)) ==> len <= MAX_RECV,
+        r.0 matches Some((len, _)) ==> len <= MAX_RECV,
+        slept_ok(u.view(), r.1@),
 {
     if held.is_some() {
-        return held;
+        return (held, Ghost(None));
     }
     let dl = u.deadline();
     let due = match dl {
@@ -317,16 +392,17 @@ fn wait<'a, U: Units<'a>, I: Io>(
         None => false,
     };
     if due || u.has_backlog() {
-        return None;
+        return (None, Ghost(None));
     }
-    match io.recv(rx, dl) {
+    let got = match io.recv(rx, dl) {
         Some((len, from)) => if len <= MAX_RECV {
             Some((len, from))
         } else {
             None
         },
         None => None,
-    }
+    };
+    (got, Ghost(Some(dl)))
 }
 
 /// The turn's two observations: the clock, made monotone, and the random pool.
@@ -334,6 +410,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
     u: &mut U,
     last_now: u64,
     io: &mut I,
+    slept: Ghost<Option<Option<u64>>>,
     run: Ghost<Seq<SpecServer>>,
     units: Ghost<Seq<Unit>>,
 ) -> (r: (u64, [u8; RAND_POOL], Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<Ev>, Ghost<Ev>))
@@ -344,7 +421,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
     ensures
         final(u).wf(),
         explained(final(u).view(), r.2@, r.3@),
-        r.4@ matches Ev::Clock { read, now } && now == r.0 && now == if read > last_now {
+        r.4@ matches Ev::Clock { read, now, slept: w } && w == slept@ && now == r.0 && now == if read > last_now {
             read
         } else {
             last_now
@@ -363,7 +440,7 @@ fn observe<'a, U: Units<'a>, I: Io>(
     } else {
         last_now
     };
-    let ghost e1 = Ev::Clock { read, now };
+    let ghost e1 = Ev::Clock { read, now, slept: slept@ };
     u.record(Ghost(e1));
     let ghost v1 = u.view();
     proof {
@@ -404,6 +481,9 @@ fn one_unit<'a, U: Units<'a>, I: Io>(
         old(u).wf(),
         held matches Some((len, _)) ==> len <= MAX_RECV,
         explained(old(u).view(), run@, units@),
+        now == old(u).view().last_now,
+        clock_read(old(u).view().hist),
+        pool_drawn(old(u).view().hist, old(pool)@),
         old(b).n() == X_TURN(),
     ensures
         final(u).wf(),
@@ -527,6 +607,8 @@ fn transmit_touched<'a, U: Units<'a>, I: Io>(
     requires
         old(u).wf(),
         explained(old(u).view(), run@, units@),
+        now == old(u).view().last_now,
+        clock_read(old(u).view().hist),
         touched matches Some(c) ==> old(u).view().slots.contains_key(c),
         old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(u).view().size),
     ensures

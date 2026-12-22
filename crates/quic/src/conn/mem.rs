@@ -43,8 +43,13 @@ pub open spec fn local_cids_bytes(l: LocalCids) -> nat {
         * l.pending_spec().len()
 }
 
+/// The most the evicted paths' CIDs hold: their retirements, and the ranges of retired sequence numbers.
+pub open spec fn evict_mem() -> nat {
+    8 * (crate::cid_evict::EVICT_RETIRE_CAP as nat) + 16 * (crate::cid_evict::EVICT_GONE_CAP as nat)
+}
+
 pub open spec fn peer_cids_bytes(p: PeerCids) -> nat {
-    sum_of(p.entries(), |e: PeerEntry| PEER_ENTRY_BYTES as nat + e.1@.len()) + 8 * p.backlog()
+    sum_of(p.entries(), |e: PeerEntry| PEER_ENTRY_BYTES as nat + e.1@.len()) + 8 * p.backlog() + p.evict_heap()
 }
 
 /// A CID update's payload buffer.
@@ -136,7 +141,7 @@ pub open spec fn small_mem() -> nat {
     2 * (MAX_CID_LEN as nat) + (3 + 2) * (MAX_CID_LEN as nat) + crate::path::paths_mem() + 64 + 3 * (RANGE_BYTES as nat)
         * (MAX_ACK_RANGES as nat) + (LOCAL_ENTRY_BYTES as nat) * (ISSUE_CAP_ACTIVE as nat) + (EVER_ENTRY_BYTES as nat)
         * (ISSUE_CAP_LIFETIME as nat) + 8 * (ISSUE_CAP_LIFETIME as nat) + (PEER_CID_CAP as nat) * (PEER_ENTRY_BYTES
-        as nat + MAX_CID_LEN as nat) + 8 * 2 * (PEER_CID_CAP as nat) + (CID_UPDATES_CAP as nat) * (MAX_CID_LEN as nat)
+        as nat + MAX_CID_LEN as nat) + 8 * 2 * (PEER_CID_CAP as nat) + evict_mem() + (CID_UPDATES_CAP as nat) * (MAX_CID_LEN as nat)
         + 16 * (PEER_CID_CAP as nat)
 }
 
@@ -177,7 +182,7 @@ impl Connection {
             local_cids_bytes(self.local_cids) <= (LOCAL_ENTRY_BYTES as nat) * (ISSUE_CAP_ACTIVE as nat) + (
             EVER_ENTRY_BYTES as nat) * (ISSUE_CAP_LIFETIME as nat) + 8 * (ISSUE_CAP_LIFETIME as nat),
             peer_cids_bytes(self.peer_cids) <= (PEER_CID_CAP as nat) * (PEER_ENTRY_BYTES as nat + MAX_CID_LEN as nat)
-                + 8 * 2 * (PEER_CID_CAP as nat),
+                + 8 * 2 * (PEER_CID_CAP as nat) + evict_mem(),
             sum_of(self.cid_updates@, |u: CidUpdate| cid_upd_heap(u)) <= (CID_UPDATES_CAP as nat) * (
             MAX_CID_LEN as nat),
             self.tokens_registered@.len() <= PEER_CID_CAP,
@@ -435,11 +440,11 @@ pub proof fn lemma_conn_mem_sum()
     ensures
         conn_mem_sum() <= crate::api::cost::conn_mem_cap(),
 {
-    assert(small_mem() == 4948) by (compute_only);
+    assert(small_mem() == 5268) by (compute_only);
     assert(ctx_mem() == 303424) by (compute_only);
     assert(crate::recovery::spaces::rec_spaces_mem() == 655360) by (compute_only);
     assert(CID_UPDATES_CAP == 34) by (compute_only);
-    assert(conn_mem_sum() == 2455985 + 2488616 + 0x10_0000) by (compute_only);
+    assert(conn_mem_sum() == 2456305 + 2488616 + 0x10_0000) by (compute_only);
     crate::api::cost::lemma_conn_cost_values();
 }
 

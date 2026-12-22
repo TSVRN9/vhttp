@@ -893,7 +893,7 @@ pub(super) fn head_status(h: &SecRequest) -> (r: u16)
     //# MUST reject a request if any scheme-specific requirements for the
     //# target URI are not met.
     // Carried here: a scheme other than http and https is refused with 421. The https requirement that the connection's
-    // certificate is valid for the authority is not checked: carryover rfcgap-cert-authority.
+    // certificate is valid for the authority is the shell's (`shell::handler::answer`, `authority_judged`).
     let l = h.scheme_line();
     let sec = h.section();
     proof {
