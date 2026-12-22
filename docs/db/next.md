@@ -24,3 +24,7 @@ the statements (`reviews/spec.md`) is answered, the others in `reviews/answers.m
 
 New for whoever merges: `Kv::append` and `Kv::sync` instead of `apply`, `TxnDb::waiting`, `Sql::torn`; every `Err` of `Kv` and `TxnDb` has a cause
 (`faulty()`, `fits()`, `has_room(t)`); `Kv::chunk`, the entries one descent finds; `Vol::log_use`, how full the log is.
+
+Two merges of `phase-db-onefile` 30286a93 with the lead exist: the lead's (`6da023be`, passed 5 seeds, pushed) and `e3b7c187`, which has reads that may disagree after a crash
+(`Media::loose`, `open-questions.md`, 1) on top and does not say what it passed. `phase-db-onefile` takes the lead first: where both merged the same thing keep the
+lead's (`why`, `harmless`, `LogUse`), and put `loose` on it.
