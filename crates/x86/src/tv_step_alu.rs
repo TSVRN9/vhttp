@@ -295,7 +295,7 @@ pub fn sym_alu(a: &mut Arena, stk: u64, m: &mut MS, op: Alu, w: Width, dst: Opnd
     Some((Go::On, None, ev))
 }
 
-proof fn lemma_fl_ext(a: Arena, b: Arena, q: Rho, fl: SFl, f: Flags)
+pub proof fn lemma_fl_ext(a: Arena, b: Arena, q: Rho, fl: SFl, f: Flags)
     requires ext(a, b), fl_ok(a.ns@, q, fl, f),
     ensures fl_ok(b.ns@, q, fl, f),
 {
