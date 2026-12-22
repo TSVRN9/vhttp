@@ -116,9 +116,10 @@ pub open spec fn body_paid(m: MirCrate, pol: Policy, b: Body) -> bool {
 }
 
 /// **Paid where made**: every budgeted body of the dump ticks on each round of each loop, and hands the Budget to every
-/// callee that can loop, but the `counted` ones.
+/// callee that can loop, but the `counted` ones: theirs are covered by an asserted count or left to `cost_rel_mir`.
 pub open spec fn steps_paid(m: MirCrate, pol: Policy) -> bool {
-    forall|i: int| 0 <= i < m.insts@.len() && #[trigger] budget_inst(m, i) ==> body_paid(m, pol, m.insts@[i].body->Some_0)
+    forall|i: int| 0 <= i < m.insts@.len() && #[trigger] budget_inst(m, i)
+        ==> has(pol.counted@, m.insts@[i].key@) || body_paid(m, pol, m.insts@[i].body->Some_0)
 }
 
 // ------------------------------------------------------------------ the certificates: found unproved, then checked
@@ -736,7 +737,31 @@ fn fixed(m: &MirCrate, Ghost(pol): Ghost<Policy>, t: &Vec<Calls>, a: &Vec<bool>)
 
 // ---- the check
 
-/// Instance `i`'s first call that nothing answers for, or its loop that no tick pays; `None` proves `body_paid`.
+/// The message for a body with calls nothing answers for: each one's callee.
+fn loopers(m: &MirCrate, c: &Calls, a: &Vec<bool>, fx: &Vec<usize>) -> (e: Vec<u8>) {
+    let mut e = crate::pipeline::cat(b"calls without the Budget to fns that can loop:", b"");
+    let mut said: Vec<usize> = Vec::new();
+    let mut x: usize = 0;
+    while x < c.len()
+        decreases c.len() - x,
+    {
+        if c[x].0 {
+            match c[x].1 {
+                Some(j) => if j < m.insts.len() && j < a.len() && !a[j] && at_x(fx, j) == 0 && !crate::budget_cover::has_ty(&said, j) {
+                    said.push(j);
+                    crate::text::put(&mut e, b" ");
+                    crate::text::put(&mut e, m.insts[j].key.as_slice());
+                    crate::text::put(&mut e, b";");
+                },
+                None => crate::text::put(&mut e, b" one the dump does not resolve;"),
+            }
+        }
+        x += 1;
+    }
+    e
+}
+
+/// Instance `i`'s calls that nothing answers for, or its loop that no tick pays; `None` proves `body_paid`.
 fn body_err(m: &MirCrate, Ghost(pol): Ghost<Policy>, t: &Vec<Calls>, lv: &Vec<usize>, a: &Vec<bool>, fx: &Vec<usize>, i: usize, b: &Body) -> (r: Option<Vec<u8>>)
     requires
         i < m.insts@.len(), m.insts@[i as int].body == Some(*b), table_ok(*m, t@), ticks_cert(*m, t@, lv@), fixed_cert(*m, pol, t@, a@, fx@),
@@ -747,13 +772,7 @@ fn body_err(m: &MirCrate, Ghost(pol): Ghost<Policy>, t: &Vec<Calls>, lv: &Vec<us
     proof { assert(row_ok(*m, i as int, t@[i as int])); }
     let r = rank(b, c, lv);
     if !ranked_x(b, c, lv, &r) { return Some(crate::pipeline::cat(b"a loop no tick pays", b"")); }
-    if let Some(x) = calls_low_x(c, a, fx, usize::MAX) {
-        return match c[x].1 {
-            Some(j) => if j < m.insts.len() { Some(crate::pipeline::cat(b"a call without the Budget to a fn that can loop: ", m.insts[j].key.as_slice())) }
-                else { Some(crate::pipeline::cat(b"a call", b"")) },
-            None => Some(crate::pipeline::cat(b"a call the dump does not resolve", b"")),
-        };
-    }
+    if calls_low_x(c, a, fx, usize::MAX).is_some() { return Some(loopers(m, c, a, fx)); }
     proof {
         assert forall|p: Seq<int>| #[trigger] cycle(*b, p) implies exists|k: int| 0 <= k < p.len() && pays(*m, *b, #[trigger] p[k]) by {
             if forall|q: int| 0 <= q < p.len() ==> !low(c@, lv@, usize::MAX as int, #[trigger] p[q]) {
@@ -791,11 +810,12 @@ pub fn unpaid(m: &MirCrate, pol: &Policy) -> (r: Vec<u8>)
         invariant
             i <= m.insts@.len(), crate::budget_cover::clean(*m, w.ok@, w.ok@), table_ok(*m, t@), ticks_cert(*m, t@, lv@), fixed_cert(*m, *pol, t@, a@, fx@),
             a@.len() == m.insts@.len(), forall|q: int| 0 <= q < a@.len() && #[trigger] a@[q] ==> answered(*m, *pol, q),
-            out@.len() == 0 ==> forall|q: int| 0 <= q < i && #[trigger] budget_inst(*m, q) ==> body_paid(*m, *pol, m.insts@[q].body->Some_0),
+            out@.len() == 0 ==> forall|q: int| 0 <= q < i && #[trigger] budget_inst(*m, q) ==> has(pol.counted@, m.insts@[q].key@) || body_paid(*m, *pol, m.insts@[q].body->Some_0),
         decreases m.insts.len() - i,
     {
         if let Some(b) = &m.insts[i].body {
-            if !crate::budget_cover::is_lib(&m.insts[i].krate) && crate::budget_cover::budgeted_x(m, &mut w, b) && !crate::budget_cover::is_ghost(m, i) {
+            if !crate::budget_cover::is_lib(&m.insts[i].krate) && crate::budget_cover::budgeted_x(m, &mut w, b)
+                && !crate::budget_cover::is_ghost(m, i) && !has_exec(&pol.counted, m.insts[i].key.as_slice()) {
                 if let Some(e) = body_err(m, Ghost(*pol), &t, &lv, &a, &fx, i, b) {
                     let ghost n = out@.len();
                     crate::text::put(&mut out, m.insts[i].name.as_slice());

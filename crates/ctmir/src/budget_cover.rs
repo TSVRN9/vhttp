@@ -165,7 +165,7 @@ pub fn is_budget_x(m: &MirCrate, t: Ty) -> (r: bool)
     false
 }
 
-fn has_ty(v: &Vec<Ty>, t: Ty) -> (r: bool)
+pub fn has_ty(v: &Vec<Ty>, t: Ty) -> (r: bool)
     ensures r == v@.contains(t),
 {
     let mut k: usize = 0;
