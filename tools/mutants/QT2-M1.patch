@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/api_spec/qs_ensures.rs b/crates/quictls/src/api_spec/qs_ensures.rs
-index 680a195e..5d046bed 100644
+index 49c7dc3..9473ef9 100644
 --- a/crates/quictls/src/api_spec/qs_ensures.rs
 +++ b/crates/quictls/src/api_spec/qs_ensures.rs
-@@ -114,7 +114,7 @@ pub open spec fn v_spec_key_events(ev: Seq<SpecTlsEvent>) -> (bool, bool) {
+@@ -116,7 +116,7 @@ pub open spec fn v_spec_key_events(ev: Seq<SpecTlsEvent>) -> (bool, bool) {
  //# PROTOCOL_VIOLATION.
  /// Some byte at or past `end` of level `k`'s CRYPTO stream arrived in a CRYPTO frame.
  pub open spec fn v_past_received(c: SpecConn, k: PacketKind, end: nat) -> bool {
@@ -10,4 +10,4 @@ index 680a195e..5d046bed 100644
 +    exists|p: nat| p >= end + 1 && #[trigger] c.v_crypto_received(k, p)
  }
  
- /// RFC 9001 §4.1.3's "data from a previous encryption level that TLS has not consumed" at
+ //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3

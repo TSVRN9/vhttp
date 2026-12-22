@@ -1,0 +1,13 @@
+diff --git a/crates/quictls/src/qsg/feed.rs b/crates/quictls/src/qsg/feed.rs
+index 4b93aa7..8641077 100644
+--- a/crates/quictls/src/qsg/feed.rs
++++ b/crates/quictls/src/qsg/feed.rs
+@@ -530,7 +530,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+         //# connections, with the exception of the PSKs associated with session
+         //# tickets, which SHOULD be discarded if possible.
+         let ghost v0 = self.view();
+-        if !was {
++        if was || !was {
+             self.keys[2] = None;
+             self.kp = None;
+             self.sec = None;

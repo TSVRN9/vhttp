@@ -116,10 +116,19 @@ pub open spec fn rec_ack_step(o: SpecRecovery, n: SpecRecovery, k: PacketKind, a
         }
 }
 
-/// `s` is the Largest Acknowledged of `a` and a record of an acknowledged batch the call pushed: at index `base` (the
+//= https://www.rfc-editor.org/rfc/rfc9002#section-5.1
+//# To avoid generating multiple RTT samples for a single packet, an ACK
+//# frame SHOULD NOT be used to update RTT estimates if it does not newly
+//# acknowledge the largest acknowledged packet.
+//
+//= https://www.rfc-editor.org/rfc/rfc9002#section-5.1
+//# An RTT sample MUST NOT be generated on receiving an ACK frame that
+//# does not newly acknowledge at least one ack-eliciting packet.
+/// `s` is the Largest Acknowledged of `a`, ack-eliciting, and a record of an acknowledged batch the call pushed: at index `base` (the
 /// backlog's length before the call) or later in `m`'s backlog.
 pub open spec fn acked_largest(m: SpecRecovery, base: nat, a: SpecAck, s: SpecRecord) -> bool {
     &&& s.pn == a.largest
+    &&& s.ack_eliciting
     &&& exists|i: int, x: int|
         base <= i < m.backlog.len() && 0 <= x < m.backlog[i].records.len() && #[trigger] m.backlog[i].records[x] == s
 }

@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # requirements.sh ROOT: every row of docs/requirements.md's RFC tables has a Status (tools/requirements.py check): proved:

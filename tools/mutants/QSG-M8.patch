@@ -1,0 +1,13 @@
+diff --git a/crates/quictls/src/qsg/keychg.rs b/crates/quictls/src/qsg/keychg.rs
+index 53046b3a..e51f9a7e 100644
+--- a/crates/quictls/src/qsg/keychg.rs
++++ b/crates/quictls/src/qsg/keychg.rs
+@@ -156,7 +156,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+                 assert(p < e);
+             }
+         }
+-        self.tls.pending(l) || e > f
++        self.tls.pending(l)
+     }
+ 
+     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3

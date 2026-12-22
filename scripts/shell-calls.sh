@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # shell-calls.sh [ROOT]: the unverified adapter crates/os calls no verified fn that has a requires and implements no

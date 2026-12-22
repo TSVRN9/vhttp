@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # rlimit-ceilings.sh ROOT LOGDIR: the ceilings ratchet over the per-crate JSON logs in LOGDIR (see tools/rl.py --ceilings):
@@ -10,12 +10,11 @@ root=${1:?root}
 logs=${2:?logdir}
 tools=$(cd "$(dirname "$0")/../tools" && pwd)
 die() { echo "rlimit-gate: $*" >&2; exit 1; }
-for u in os; do
-    [ -d "$root/crates/$u/src" ] || die "crates/$u/src is missing (the unverified-code exemption names a crate that must exist)"
-    hits=$(grep -rnE 'verus!|#!?\[verifier|verus_spec' "$root/crates/$u/src" || [ $? -eq 1 ])
-    [ -z "$hits" ] || die "crates/$u is exempt as unverified code but has proofs:
+u=os
+[ -d "$root/crates/$u/src" ] || die "crates/$u/src is missing (the unverified-code exemption names a crate that must exist)"
+hits=$(grep -rnE 'verus!|#!?\[verifier|verus_spec' "$root/crates/$u/src" || [ $? -eq 1 ])
+[ -z "$hits" ] || die "crates/$u is exempt as unverified code but has proofs:
 $hits"
-done
 set -- "$logs"/*.json
 [ -f "$1" ] || die "no JSON logs in $logs"
 for f in "$@"; do
