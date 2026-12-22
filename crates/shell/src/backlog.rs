@@ -123,6 +123,15 @@ impl IdRing {
         self.n == 0
     }
 
+    pub fn count(&self) -> (r: usize)
+        requires
+            self.wf(),
+        ensures
+            r == self.items().len(),
+    {
+        self.n
+    }
+
     /// Queues `slot` unless it already is: O(1).
     pub fn push(&mut self, slot: u32, Tracked(b): Tracked<&mut Budget>)
         requires

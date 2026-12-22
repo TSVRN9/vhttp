@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/handshake.rs b/crates/quic/src/handshake.rs
-index dbde9c45..6045f236 100644
+index b6da0cb8..f256cb5e 100644
 --- a/crates/quic/src/handshake.rs
 +++ b/crates/quic/src/handshake.rs
 @@ -538,7 +538,7 @@ pub fn token_validates(_token: &[u8]) -> (r: bool)

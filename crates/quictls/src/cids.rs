@@ -37,7 +37,7 @@ use quic::api_spec::p4d::SpecKeyPhase;
 use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::conn::{
-    adds_of, cids_kept, conn_cids_by, conn_issued_by, lemma_adds_at, lemma_adds_exists, lemma_adds_in,
+    adds_of, cids_kept, conn_cids_by, conn_close_kept, conn_issued_by, lemma_adds_at, lemma_adds_exists, lemma_adds_in,
     lemma_cids_by_log, lemma_cids_by_mono, lemma_cids_by_trans, rand_cids, v_cids_inv,
 };
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -364,6 +364,7 @@ proof fn lemma_accept_pipe(d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, tp
         c0.cids.dirty_g == 0,
         c0.hs.hs_dl == hs_deadline(now),
         conn_issued_by(c0, c, rand_cids(rand)),
+        conn_close_kept(c0, c),
 {
     hide(quic::protect::rfc_open_datagram);
     reveal(accept_datagram_step);
@@ -577,10 +578,12 @@ pub open spec fn qs_clean(v: SpecQuicServer) -> bool {
     v.v_conn_spec().cids.dirty_g == 0
 }
 
-/// N11: a call that polls nothing keeps the routed CIDs and the clean mark. No call moves the handshake deadline.
+/// N11: a call that polls nothing keeps the routed CIDs and the clean mark. No call moves the handshake deadline, or
+/// the close of a connection that has left Open.
 pub open spec fn routed_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     &&& qs_routed(b) == qs_routed(a) && qs_clean(b) == qs_clean(a)
     &&& b.h3s.conn.hs.hs_dl == a.h3s.conn.hs.hs_dl
+    &&& conn_close_kept(a.h3s.conn, b.h3s.conn)
 }
 
 /// N11: a poll's updates are the log, then token updates only.

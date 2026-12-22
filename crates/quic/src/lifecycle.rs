@@ -522,6 +522,7 @@ impl Lifecycle {
             final(self).phase_spec() == Phase::Closed,
             phase_le(old(self).phase_spec(), final(self).phase_spec()),
             final(self).owed_spec() == old(self).owed_spec(),
+            final(self).close_spec() == old(self).close_spec(),
     {
         self.phase = Phase::Closed;
     }

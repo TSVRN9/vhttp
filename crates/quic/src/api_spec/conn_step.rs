@@ -9,12 +9,12 @@ use super::conn_vocab::*;
 use super::conn_paths::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_mtu_failed_frames, v_only_close, v_same_dcid, v_transmit_ok};
+use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_bytes, v_crypto_read_len, v_drained_kept, v_same_dcid, v_transmit_ok};
 #[allow(unused_imports)]
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_largest, acks_left, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_one_rtt_retire, c_pdrop, c_plain, c_plains, c_record, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_if, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
+use crate::conn::{acked_largest, acks_left, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, carries_path_frame, covers, done_kept, done_sent, frame_in_datagram, has_eliciting_initial, initial_padded, later, mtu_failed_frames, one_if, only_close, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -51,6 +51,8 @@ use crate::pn::*;
 use crate::recovery::*;
 #[allow(unused_imports)]
 use crate::recovery::spaces::RecSpaces;
+#[allow(unused_imports)]
+use crate::api_spec::evict::*;
 #[allow(unused_imports)]
 use crate::recv_stream::*;
 #[allow(unused_imports)]
@@ -160,6 +162,8 @@ pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& old.v_stream_backlog() ==> new.v_rx_measure() < old.v_rx_measure()
     // The send side's teardown (D10 (e)): a CRYPTO send context's slot or a closed connection's streams.
     &&& old.v_crypto_td_total() == 0 && old.v_td_pending() ==> new.v_rx_measure() < old.v_rx_measure()
+    // dq-handshake-done (RFC 9000 §13.3): the pump's reports owe a lost HANDSHAKE_DONE again until one is acknowledged.
+    &&& done_kept(old.v_done_state(), new.v_done_state())
     // The frame (design §9.10): every field the op never writes.
     &&& frame_backlog_step(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
@@ -270,6 +274,8 @@ pub open spec fn conn_step_crypto_read(
     &&& frame_crypto_read(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
+    &&& conn_close_kept(old, new)
 }
 
 /// `crypto_write` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -315,6 +321,8 @@ pub open spec fn conn_step_crypto_write(old: SpecConn, new: SpecConn, level: Pac
     &&& frame_crypto_write(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
+    &&& conn_close_kept(old, new)
 }
 
 /// `discard_closed` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -459,7 +467,7 @@ pub open spec fn conn_step_on_datagram(
         && old.v_gate_spec(path, datagram_len, h)) ==> new.v_phase_spec() is Open)
     // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
     &&& rx_rec_steps(old.rs, new.rs, path, packets, new.v_now_spec(),
-        old.v_peer_mad_spec(), new.v_rx_rec_req(old, path))
+        old.v_peer_ack_tp_spec(), new.v_rx_rec_req(old, path))
     // RFC 9002 §7.7: a new burst allowance iff a packet that authenticated was processed (conn/rx_rec.rs).
     &&& rx_burst_step(old.rs, new.rs, new.v_rx_rec_req(old, path))
     // The frame (design §9.10): every field the op never writes.
@@ -521,6 +529,8 @@ pub open spec fn conn_step_on_handshake_complete(
     &&& new.v_phase_spec() is Open ==> new.v_live(PacketKind::OneRtt)
     &&& new.v_live(PacketKind::OneRtt) ==> v_crypto_drained(new, PacketKind::Initial)
         && v_crypto_drained(new, PacketKind::Handshake)
+    // dq-handshake-done (RFC 9001 §4.1.2): the call that completes owes a HANDSHAKE_DONE; no other touches it.
+    &&& new.v_done_state() == if !old.v_live(PacketKind::OneRtt) && new.v_live(PacketKind::OneRtt) { HsDone::Pending } else { old.v_done_state() }
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_handshake_complete(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
@@ -659,6 +669,7 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& new.v_crypto_kept(old)
     &&& v_drained_kept(new, old)
     &&& new.v_burst_timed(old, now)
+    &&& new.v_pto_timed(old, now)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_timeout(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
@@ -832,14 +843,14 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& r matches Some(d) ==> initial_padded(d)
     // P3.
     &&& old.v_phase_spec() is Draining || old.v_phase_spec() is Closed ==> r is None
-    &&& r matches Some(d) ==> (old.v_phase_spec() is Closing ==> v_only_close(d) && new.v_close_sent(
+    &&& r matches Some(d) ==> (old.v_phase_spec() is Closing ==> only_close(d) && new.v_close_sent(
         old,
         out_datagram_len(d),
     ))
     // P6.
     &&& r matches Some(d) ==> v_same_dcid(d)
     // P17.
-    &&& r matches Some(d) ==> (old.v_mtu_failed_at(d.path) ==> v_mtu_failed_frames(d))
+    &&& r matches Some(d) ==> (old.v_mtu_failed_at(d.path) ==> mtu_failed_frames(d))
     // P12.
     &&& r matches Some(d) ==> new.v_responses_echoed(old, d)
     // §8.2.1: challenge data is what was drawn for the path.
@@ -862,6 +873,9 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& r is None ==> new.v_probes_out()
     // ruling POLLC-R1 (RFC 9000 §3.1, §3.5, §4, §13.3): nothing more to send, so no owed stream frame fits.
     &&& r is None ==> new.v_streams_out()
+    // dq-handshake-done (RFC 9000 §13.3): an owed HANDSHAKE_DONE counts as sent only in the datagram.
+    &&& r matches Some(d) ==> done_sent(old.v_done_state(), new.v_done_state(), d)
+    &&& r is None ==> done_kept(old.v_done_state(), new.v_done_state())
     // Every datagram lowers `poll_left`, so polling until None ends.
     &&& r is Some ==> new.v_poll_left() < old.v_poll_left()
     // RFC 9002 §7.7: a send that spends the burst allowance leaves a record in flight.
@@ -878,6 +892,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_kept(old, new)
     &&& conn_sent_held(old, r)
+    // 9b P4: the recorded close (api_spec/p9c.rs, conn/stream_count.rs).
+    &&& close_tx_ok(old, r)
 }
 
 /// `stream_release` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).

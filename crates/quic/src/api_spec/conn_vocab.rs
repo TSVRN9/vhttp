@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{acked_largest, acks_left, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_one_rtt_retire, c_pdrop, c_plain, c_plains, c_record, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_if, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
+use crate::conn::{acked_largest, acks_left, c_dgfix, c_dgram, c_disc, c_disc_one, c_dsome, c_frame, c_frames, c_gate, c_issue_cids, c_new_cid, c_one_rtt_retire, c_owed, c_path_walk, c_pdrop, c_plain, c_plains, c_record, c_retire_cid, c_rs_ack, c_rs_fixed, c_rs_loss, c_rs_range, c_rs_ranges, c_rw_active, c_rw_path, c_rw_stale, c_unit, carries_path_frame, covers, done_kept, done_sent, frame_in_datagram, has_eliciting_initial, initial_padded, later, mtu_failed_frames, one_if, only_close, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, rec_left, recv_counted, removes_before_adds, responses_from, rx_burst_step, rx_ev_pos, rx_ev_recorded, rx_evs_in_order, rx_frame, rx_frames_len, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -44,6 +44,8 @@ use crate::pn::*;
 use crate::recovery::*;
 #[allow(unused_imports)]
 use crate::recovery::spaces::RecSpaces;
+#[allow(unused_imports)]
+use crate::api_spec::evict::*;
 #[allow(unused_imports)]
 use crate::recv_stream::*;
 #[allow(unused_imports)]
@@ -423,6 +425,11 @@ impl SpecConn {
         }
     }
 
+    /// HANDSHAKE_DONE's state.
+    pub closed spec fn v_done_state(&self) -> HsDone {
+        self.hs.hs_done
+    }
+
     pub closed spec fn v_events_spec(&self) -> Seq<StreamEvent> {
         self.streams.events
     }
@@ -531,6 +538,50 @@ impl SpecConn {
         &&& self.v_rx_measure() <= o.v_rx_measure()
     }
 
+    /// The other half: of the recovery, an Open connection's `r` reads the one loss detection timer only. `r` is later than
+    /// any `now` that timer and the others (idle, handshake, ACKs, path validations) are later than. So while a loss time
+    /// is set in any space, `r` is no space's PTO (§6.2.1's MUST NOT).
+    pub closed spec fn v_ld_alone(&self, r: Option<u64>) -> bool {
+        self.v_phase_spec() is Open ==> forall|now: u64| #[trigger] self.v_one_ld_later(now) ==> later(r, now)
+    }
+
+    /// What the loss detection timer reads beside `rs` (`LdEnv`): the spaces in use (§6.4: keys not discarded; §6.2.1:
+    /// 1-RTT only once the handshake is confirmed, `complete` at a server), §8.1's block, the active path and the peer's
+    /// `max_ack_delay`.
+    pub closed spec fn v_ld_env(&self) -> crate::api::ld_timer::LdEnv {
+        crate::api::ld_timer::LdEnv {
+            live: seq![self.v_live(PacketKind::Initial), self.v_live(PacketKind::Handshake), self.v_live(PacketKind::OneRtt)],
+            blocked: self.v_amp_blocked_spec(),
+            active: crate::api_spec::evict::path_slot(self.paths.paths.active_spec()),
+            mad: self.v_peer_mad_spec(),
+        }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+    //# When an ack-eliciting packet is transmitted, the sender schedules a
+    //# timer for the PTO period as follows:
+    //
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2.1
+    //# If
+    //# no additional data can be sent, the server's PTO timer MUST NOT be
+    //# armed until datagrams have been received from the client because
+    //# packets sent on PTO count against the anti-amplification limit.
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+    //# An endpoint MUST NOT set its PTO timer for the Application Data packet
+    //# number space until the handshake is confirmed.
+    /// The loss detection timer of an Open connection (RFC 9002 A.8 `SetLossDetectionTimer`): one timer for all spaces, the
+    /// earliest loss time of any, else the earliest PTO.
+    pub closed spec fn v_ld_timer(&self) -> Option<u64> {
+        match self.rs {
+            Some(v) => if self.lc.lc.phase_spec() is Open {
+                crate::api::ld_timer::rfc_ld_timer(v, self.v_ld_env())
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+
     /// A fresh datagram's budget on the active path.
     pub closed spec fn v_left_for_ack(&self) -> usize {
         let b = self.paths.paths.budget_spec(self.paths.paths.active_spec());
@@ -560,6 +611,16 @@ impl SpecConn {
         self.hs.ids@.odcid
     }
 
+    /// An Open connection's timers, the recovery's by the one loss detection timer (`ld_timer`), are later than `now`.
+    pub closed spec fn v_one_ld_later(&self, now: u64) -> bool {
+        &&& later(self.v_ld_timer(), now)
+        &&& later(self.v_idle_term(), now)
+        &&& later(self.v_hs_term(), now)
+        &&& self.v_acks_later(now)
+        &&& forall|q: PathId|
+            #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> now < expiry(self.paths.paths.path(q), self.v_pto_spec())
+    }
+
     pub closed spec fn v_open_weight(&self) -> nat {
         if self.lc.lc.phase_spec() is Open {
             max_entries() + 1
@@ -573,9 +634,30 @@ impl SpecConn {
         self.out_log
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+    //# The server MUST send a HANDSHAKE_DONE
+    //# frame as soon as the handshake is complete.
+    /// No owed HANDSHAKE_DONE and no owed stream frame (`Streams::tx_clear`): what a `poll_transmit` that sends nothing
+    /// leaves when a 1-RTT packet fits (`streams_out`).
+    pub closed spec fn v_owed_clear(&self) -> bool {
+        &&& !(self.hs.hs_done is Pending)
+        &&& self.streams.streams matches Some(s) ==> s.tx_clear()
+    }
+
     /// The path table is `o`'s.
     pub closed spec fn v_paths_kept(&self, o: SpecConn) -> bool {
         self.paths.paths == o.paths.paths
+    }
+
+    /// What the peer's parameters say of its ACK frames (`AckTp`); the defaults (§18.2) until TLS delivers them.
+    pub closed spec fn v_peer_ack_tp_spec(&self) -> crate::api::recovery::AckTp {
+        crate::api::recovery::AckTp {
+            mad: self.v_peer_mad_spec(),
+            exp: match self.hs.peer_tp {
+                Some(t) => t.ack_delay_exponent,
+                None => 3u64,
+            },
+        }
     }
 
     /// The peer's max_ack_delay in microseconds; its default until TLS delivers its parameters.
@@ -624,6 +706,9 @@ impl SpecConn {
         self.rs matches Some(v) && v.probes_owed[crate::api::recovery::sp(k)] > 0
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
+    //# When a PTO timer expires, a sender MUST send at least one ack-
+    //# eliciting packet in the packet number space as a probe.
     /// QC6CUT5-R1: a `poll_transmit` that sends nothing leaves no owed probe that fits (RFC 9002 §6.2.4: "When a PTO
     /// timer expires, a sender MUST send at least one ack-eliciting packet in the packet number space as a probe").
     pub closed spec fn v_probes_out(&self) -> bool {
@@ -636,7 +721,18 @@ impl SpecConn {
     /// the closing period (§10.2: at least 3 x the current PTO) hold, and stable when the active path changes (§9.3.2's
     /// fall back).
     pub closed spec fn v_pto_spec(&self) -> u64 {
-        pto_max(self.rs->0, self.paths.paths.ids(), self.v_peer_mad_spec())
+        pto_max(self.rs->0, crate::api_spec::evict::slots(self.paths.paths.ids()), self.v_peer_mad_spec())
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+    //# When a PTO timer expires, the PTO backoff MUST be increased,
+    //# resulting in the PTO period being set to twice its current value.
+    /// The PTOs `on_timeout(now, ..)` fired from `o` left the connection Open, exactly (A.9, `pto_ran`): one space's, with one
+    /// backoff step, when after the loss passes no space had a loss time set and the earliest PTO had expired at the call's
+    /// time; else none, the backoff and the probes owed as they were.
+    pub open spec fn v_pto_timed(&self, o: SpecConn, now: u64) -> bool {
+        let t = if now > o.v_now_spec() { now } else { o.v_now_spec() };
+        self.v_phase_spec() is Open ==> (self.rs matches Some(w) ==> crate::api::ld_timer::pto_ran(o.rs->0, w, self.v_ld_env(), t))
     }
 
     /// A CRYPTO read's frame: `hs_known_same`, completion, and every level's received positions as in `o`.
@@ -651,10 +747,12 @@ impl SpecConn {
     //# A sender SHOULD restart its PTO timer every time an ack-eliciting
     //# packet is sent or acknowledged, or when Initial or Handshake keys are
     //# discarded (Section 4.9 of [QUIC-TLS]).
-    /// QC6-CUT4 liveness (class C7): `r` is armed, no later than space `k`'s deadline, whenever `rs` has a record of `k`
-    /// in flight and none of `rec_due`'s RFC exceptions holds.
+    /// QC6-CUT4 liveness (class C7): `r` is no later than the loss detection timer, nor than any space's part of it, and is
+    /// armed whenever a space waits for an acknowledgment.
     pub open spec fn v_rec_armed(&self, r: Option<u64>) -> bool {
-        forall|k: PacketKind| #[trigger] self.v_rec_due(k) ==> r is Some && r->0 <= self.v_rec_deadline(k)
+        &&& covers(r, self.v_ld_timer())
+        &&& forall|k: PacketKind| #[trigger] self.v_rec_due(k) ==> r is Some && r->0 <= self.v_rec_deadline(k)
+        &&& forall|k: PacketKind| #[trigger] self.v_rec_waits(k) ==> r is Some
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
@@ -664,40 +762,18 @@ impl SpecConn {
     /// send (`last_sent`, A.3's `time_of_last_ack_eliciting_packet`), on the active path's estimator.
     pub closed spec fn v_rec_deadline(&self, k: PacketKind) -> u64 {
         let v = self.rs->0;
-        match v.loss_time[crate::api::recovery::sp(k)] {
+        match crate::api::ld_timer::rfc_loss_time(v, self.v_ld_env(), k) {
             Some(t) => t,
             None => crate::recovery::sat_add(
                 v.last_sent[crate::api::recovery::sp(k)],
-                crate::api::recovery::pto_period_spec(v, self.paths.paths.active_spec(), k, self.v_peer_mad_spec()),
+                crate::api::recovery::pto_period_spec(v, crate::api_spec::evict::path_slot(self.paths.paths.active_spec()), k, self.v_peer_mad_spec()),
             ),
         }
     }
 
-    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
-    //# When an ack-eliciting packet is transmitted, the sender schedules a
-    //# timer for the PTO period as follows:
-    //
-    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2.1
-    //# If
-    //# no additional data can be sent, the server's PTO timer MUST NOT be
-    //# armed until datagrams have been received from the client because
-    //# packets sent on PTO count against the anti-amplification limit.
-    /// Space `k`'s loss detection timer must run on `rs` (RFC 9002 A.8 `SetLossDetectionTimer`): Open, the space live
-    /// (§6.4: keys not discarded; §6.2.1: 1-RTT only once the handshake is confirmed, `complete` at a server) and a
-    /// record of it in flight in its store (`space_count` less the backlog's unprocessed records, which acknowledged or
-    /// lost are out of flight), unless §8.1 blocks sending (§6.2.2.1) or the PTO already fired and its probe is owed
-    /// with no loss time set (`owed_ok`; A.9: the probe goes out at the next `poll_transmit`, whose `probes_out`
-    /// proves it, QC6CUT5-R1; A.8: a loss time takes precedence, so its timer runs while the probe is owed, QC6CUT5-R3).
+    /// The loss detection timer has a part of space `k`.
     pub closed spec fn v_rec_due(&self, k: PacketKind) -> bool {
-        &&& self.lc.lc.phase_spec() is Open
-        &&& self.rs matches Some(v) && {
-            &&& v.space_count[crate::api::recovery::sp(k)] > crate::api::recovery::bl_count(v, k)
-            &&& v.probes_owed[crate::api::recovery::sp(k)] == 0 || (v.loss_time[crate::api::recovery::sp(k)] matches Some(
-                t,
-            ) && t < u64::MAX)
-        }
-        &&& self.v_live(k)
-        &&& !self.v_amp_blocked_spec()
+        self.v_rs_term(k) is Some
     }
 
     /// QC6-CUT5: an ack-eliciting packet of space `k` may be recorded on `rs`: a record slot (RFC 9002 A.5; D9's
@@ -711,11 +787,24 @@ impl SpecConn {
                 &&& v.space_gen[crate::api::recovery::sp(k)] == 0
                 &&& v.probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(
                     v,
-                    self.paths.paths.active_spec(),
+                    crate::api_spec::evict::path_slot(self.paths.paths.active_spec()),
                 ) >= MAX_DATAGRAM
             },
             None => false,
         }
+    }
+
+    /// Space `k` waits for an acknowledgment that a timer must back: Open, the space in use, a record of it in flight in its
+    /// store (`space_count` less the backlog's unprocessed records, which acknowledged or lost are out of flight), no probe
+    /// of it already owed, and sending not blocked by §8.1.
+    pub closed spec fn v_rec_waits(&self, k: PacketKind) -> bool {
+        &&& self.lc.lc.phase_spec() is Open
+        &&& self.rs matches Some(v) && {
+            &&& crate::api::recovery::rec_flight(v, k)
+            &&& v.probes_owed[crate::api::recovery::sp(k)] == 0
+        }
+        &&& self.v_live(k)
+        &&& !self.v_amp_blocked_spec()
     }
 
     pub closed spec fn v_recv(&self, k: PacketKind) -> RecvPns {
@@ -748,12 +837,17 @@ impl SpecConn {
         if left < need { None } else { Some((left - need) as nat) }
     }
 
-    /// Space `k`'s timer on `rs`, when it must run.
+    /// Space `k`'s part of that timer (`ld_term`; `lemma_ld_terms`: the timer is the earliest part): its loss time; with
+    /// no loss time set in any space, its PTO, unless §8.1 blocks sending (§6.2.2.1) or the PTO already fired and its
+    /// probe is owed (A.9: the probe goes out at the next `poll_transmit`, whose `probes_out` proves it, QC6CUT5-R1).
     pub closed spec fn v_rs_term(&self, k: PacketKind) -> Option<u64> {
-        if self.v_rec_due(k) {
-            Some(self.v_rec_deadline(k))
-        } else {
-            None
+        match self.rs {
+            Some(v) => if self.lc.lc.phase_spec() is Open {
+                crate::api::ld_timer::ld_term(v, self.v_ld_env(), k)
+            } else {
+                None
+            },
+            None => None,
         }
     }
 
@@ -835,12 +929,13 @@ impl SpecConn {
     //# frame from its peer.  In either case, the endpoint sends a
     //# RESET_STREAM frame, which causes the stream to enter the "Reset Sent"
     //# state.
-    /// ruling POLLC-R1: a `poll_transmit` that sends nothing leaves no owed stream frame that fits: no MAX_DATA,
+    /// ruling POLLC-R1: a `poll_transmit` that sends nothing leaves no owed HANDSHAKE_DONE (dq-handshake-done; RFC 9001
+    /// §4.1.2, RFC 9000 §13.3) and no owed stream frame that fits: no MAX_DATA,
     /// MAX_STREAMS, RESET_STREAM, STOP_SENDING or MAX_STREAM_DATA pending, no lost STREAM range or lone FIN, and no new
     /// STREAM bytes within their stream's credit while the connection's is at least `FLOOR` (`Streams::tx_clear`; RFC
     /// 9000 §3.1, §3.5, §4, §13.3).
     pub closed spec fn v_streams_out(&self) -> bool {
-        self.lc.lc.phase_spec() is Open && self.v_stream_fits() ==> (self.streams.streams matches Some(s) ==> s.tx_clear())
+        self.lc.lc.phase_spec() is Open && self.v_stream_fits() ==> self.v_owed_clear()
     }
 
     /// The connection's streams while Open (moved to `dead` by a close).
@@ -1028,24 +1123,6 @@ pub open spec fn v_crypto_read_len(c: SpecConn, k: PacketKind, max: u64) -> nat 
 /// Every level drained in `o` is drained in `c`.
 pub open spec fn v_drained_kept(c: SpecConn, o: SpecConn) -> bool {
     forall|k: PacketKind| #[trigger] v_crypto_drained(o, k) ==> v_crypto_drained(c, k)
-}
-
-/// P17 (§14.2): what a path that cannot carry 1200 bytes may be sent: probes, in a 1200-byte
-/// datagram if one answers the peer, and CONNECTION_CLOSE.
-pub open spec fn v_mtu_failed_frames(d: SpecOutDatagram) -> bool {
-    forall|i: int, j: int|
-        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> {
-            &&& #[trigger] d.packets[i].frames[j] is PathChallenge || d.packets[i].frames[j] is PathResponse
-                || d.packets[i].frames[j] is Padding || d.packets[i].frames[j] is ConnectionClose
-            &&& d.packets[i].frames[j] is PathResponse ==> out_datagram_len(d) == 1200
-        }
-}
-
-/// P3: only CONNECTION_CLOSE.
-pub open spec fn v_only_close(d: SpecOutDatagram) -> bool {
-    forall|i: int, j: int|
-        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> #[trigger] d.packets[i].frames[j]
-            is ConnectionClose
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
