@@ -1339,6 +1339,46 @@ impl<S: VersionedStore> TxnDb<S> {
         }
     }
 
+    /// What the committed transactions wrote is in their calls after `tell` too.
+    proof fn lemma_told_writes(a: &Self, b: &Self, i: int, evs: Seq<TxEv>, r: ISet<Bytes>)
+        requires
+            a.inv(),
+            !a.dead(),
+            0 <= i < a.txns@.len(),
+            b.v0 == a.v0,
+            b.who == a.who,
+            b.m@ == told(a.m@, a.txns@[i].id as nat, evs, r),
+            forall|j: int| #![trigger evs[j]] 0 <= j < evs.len() ==> heard1(
+                after(a.snapshot(a.txns@[i].id as nat), calls(a.history(), a.txns@[i].id as nat)),
+                calls(a.history(), a.txns@[i].id as nat),
+                r,
+                evs[j],
+            ),
+        ensures
+            forall|j: int, k: Bytes| 0 <= j < a.store.view().writes.len() && #[trigger] a.store.view().writes[j].dom().contains(k) ==> #[trigger] wrote(
+                calls(b.m@.h, b.who@[a.store.view().base + j - b.v0@]),
+                k,
+            ),
+    {
+        let t = a.txns@[i].id as nat;
+        assert(a.txn_ok(a.txns@[i]));
+        a.store.lemma_ok();
+        lemma_told(a.m@, a.who@, t, evs, r);
+        let s = a.store.view();
+        assert forall|j: int, k: Bytes| 0 <= j < s.writes.len() && #[trigger] s.writes[j].dom().contains(k) implies #[trigger] wrote(
+            calls(b.m@.h, b.who@[s.base + j - b.v0@]),
+            k,
+        ) by {
+            let u = a.who@[s.base + j - a.v0@];
+            assert(committed(a.m@.h, u));
+            assert(status(a.m@.h, u) is Done) by {
+                lemma_born(a.m@.h, u, Event::Commit { t: u });
+            }
+            assert(wrote(calls(a.m@.h, u), k));
+            assert(calls(b.m@.h, u) == calls(a.m@.h, u));
+        }
+    }
+
     /// The table after `tell`.
     proof fn lemma_told_db(a: &Self, b: &Self, i: int, evs: Seq<TxEv>, r: ISet<Bytes>)
         requires
@@ -1376,19 +1416,7 @@ impl<S: VersionedStore> TxnDb<S> {
         assert(status(b.m@.h, t) == status(a.m@.h, t));
         Self::lemma_frame(a, b);
         Self::lemma_loose_as(a, b);
-        let s = a.store.view();
-        assert forall|j: int, k: Bytes| 0 <= j < s.writes.len() && #[trigger] s.writes[j].dom().contains(k) implies #[trigger] wrote(
-            calls(b.m@.h, b.who@[s.base + j - b.v0@]),
-            k,
-        ) by {
-            let u = a.who@[s.base + j - a.v0@];
-            assert(committed(a.m@.h, u));
-            assert(status(a.m@.h, u) is Done) by {
-                lemma_born(a.m@.h, u, Event::Commit { t: u });
-            }
-            assert(wrote(calls(a.m@.h, u), k));
-            assert(calls(b.m@.h, u) == calls(a.m@.h, u));
-        }
+        Self::lemma_told_writes(a, b, i, evs, r);
         assert forall|j: int| 0 <= j < b.txns@.len() implies b.txn_ok(#[trigger] b.txns@[j]) by {
             assert(a.txn_ok(a.txns@[j]));
             if j < i {
