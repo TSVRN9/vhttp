@@ -72,8 +72,6 @@ pub mod ef_run;
 pub mod ef_sim;
 pub mod eff;
 pub mod eff_abi;
-pub mod eff_place;
-pub mod eff_whole;
 pub mod tv;
 pub mod tv_bits;
 pub mod tv_case;

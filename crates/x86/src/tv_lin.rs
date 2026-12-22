@@ -221,14 +221,6 @@ proof fn lemma_lsum_ext(a: Arena, b: Arena, q: Rho, s: Seq<(usize, u64)>)
     }
 }
 
-pub proof fn lemma_lin_ext(a: Arena, b: Arena, l: Lin)
-    requires ext(a, b), lin_in(a.ns@, l),
-    ensures lin_in(b.ns@, l), forall|q: Rho| #[trigger] lval(b.ns@, q, l) == lval(a.ns@, q, l),
-{
-    assert forall|i: int| 0 <= i < l.ts@.len() implies (#[trigger] l.ts@[i]).0 < b.ns@.len() by { assert(l.ts@[i].0 < a.ns@.len()); }
-    assert forall|q: Rho| #[trigger] lval(b.ns@, q, l) == lval(a.ns@, q, l) by { lemma_lsum_ext(a, b, q, l.ts@); }
-}
-
 /// `t` as the sum of its parts in the order of their ids.
 pub fn as_sum(a: &mut Arena, t: usize) -> (r: usize)
     requires old(a).wf(), old(a).has(t),

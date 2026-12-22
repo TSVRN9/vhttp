@@ -177,16 +177,3 @@ Of 853 symbols, 818 have a body in the closed set of §8 and 23 have a body that
 
 The other 13587 functions of the closed set are inlined and have no symbol. `image.txt` is a table of names, not a proof: a wrong line makes `tv` refuse a
 row or compare the wrong bodies, and `fn_refines` then speaks of the instance that the row names.
-
-## 9. A run and what is around it
-
-For a caller of a function, whose claim is about that function's run alone:
-
-- `sem_eff_same::thm_same`: **a call that returned is the same run under any environment that agrees with its own on the shapes of memory below the last
-  one** (`agree`). Memory only grows, and a request for a block that is refused leaves a dead, empty object, so no question is asked twice. The places that
-  the claims about successive calls choose therefore join into one environment (`joined`, `lemma_joined`).
-- `sem_eff_nest::thm_nested`: a call above other frames runs as `eff_run` of the function, step for step until it returns. `thm_no_return`: a function whose
-  body has no return ends no run with `Ret`.
-- `sem_eff_keep::thm_keep`: a call that returned left every object of before at its place, of its size and kind; read-only ones hold what they held; only
-  blocks of the heap died; and memory is well formed if it was. **Which objects it wrote is not in it**: a system call takes an address as a number, and the
-  number may be any object's. That is a clause of the row (`x86::eff_abi::unseen`).

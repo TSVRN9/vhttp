@@ -39,7 +39,7 @@ the theorem is an induction over the pieces.
 number, made along the run, and beside it the answers to `mmap` (`ef_sim::Ch`; `Er::Env` must be shown never to happen: `room`). **A placement is not where the
 machine has the object.** LLVM merges equal constants, keeps one copy for two locals, builds a result where the caller wants it. So the relation gives each live public
 object a machine place of its own (`eff_abi::Lie::at`), and its MIR address only needs room: a heap block's is computed from its place in the
-allocator, every other object lies below `top` (`eff_place`). A local that LLVM keeps in registers or removes is *private*: it has a MIR address and no
+allocator, every other object lies below `top` (that both have room was proved in `eff_place.rs`, commit de683514; the stage that makes objects takes it back). A local that LLVM keeps in registers or removes is *private*: it has a MIR address and no
 machine place, and its bytes are terms.
 
 **Stack and address space.** Each suspended activation has a bound on what its callees take of both, a function of its arguments (`need`), because 102
