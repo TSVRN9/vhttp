@@ -288,6 +288,7 @@ pub open spec fn h3s_shut_h3(old: SpecH3Server, new: SpecH3Server) -> bool {
         &&& new.h3.v_goaways() == seq![id as u64]
         &&& new.v_emitted(3) == old.v_emitted(3) + h3s_goaway_bytes(id as u64)
     }
+    &&& old.v_emitted(3).is_prefix_of(new.v_emitted(3))
     &&& forall|j: u64| j != 3 ==> #[trigger] new.v_emitted(j) == old.v_emitted(j)
     &&& h3s_own_kept(old, new)
 }
@@ -318,6 +319,7 @@ proof fn lemma_shut_h3(v0: SpecH3Server, v1: SpecH3Server, o1: Seq<Output>)
     }
     h3::api_spec::h3_codes::lemma_added_empty(o1);
     assert(v1.v_emitted(3) == v0.v_emitted(3) + writes_on(outs_view(o1), 3));
+    lemma_cat_prefix(v0.v_emitted(3), writes_on(outs_view(o1), 3));
     assert(h3s_own_kept(v0, v1)) by {
         reveal(h3s_own_at);
         assert forall|x: u64| h3s_own_at(v0.h3, v0.emitted) && x % 4 != 0 && x != 3 implies (#[trigger] (v1.emitted)(x)).len()

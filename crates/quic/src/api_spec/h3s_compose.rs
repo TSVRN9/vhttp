@@ -299,6 +299,7 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
         &&& new.h3.v_goaways() == seq![id as u64]
         &&& new.v_emitted(3) == old.v_emitted(3) + h3s_goaway_bytes(id as u64)
     }
+    &&& old.v_emitted(3).is_prefix_of(new.v_emitted(3))
     // Nothing is written on any other stream.
     &&& forall|j: u64| j != 3 ==> #[trigger] new.v_emitted(j) == old.v_emitted(j)
     // The connection's frame.

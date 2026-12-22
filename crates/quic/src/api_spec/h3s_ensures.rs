@@ -181,7 +181,7 @@ pub open spec fn h3s_talk_one(em0: Seq<u8>, hd0: Seq<u8>, em1: Seq<u8>, hd1: Seq
     &&& em1 == em0 || (em0.len() == 0 && own_answer(hd1, em1))
 }
 
-/// `h3s_talk_one` of every request stream.
+/// `h3s_talk_one` of every request stream; and on every stream, ours too, what was emitted stays.
 #[verifier::opaque]
 pub open spec fn h3s_talked(
     em0: spec_fn(u64) -> Seq<u8>,
@@ -189,7 +189,13 @@ pub open spec fn h3s_talked(
     em1: spec_fn(u64) -> Seq<u8>,
     hd1: spec_fn(u64) -> Seq<u8>,
 ) -> bool {
-    forall|x: u64| x % 4 == 0 ==> #[trigger] h3s_talk_one(em0(x), hd0(x), em1(x), hd1(x))
+    &&& forall|x: u64| x % 4 == 0 ==> #[trigger] h3s_talk_one(em0(x), hd0(x), em1(x), hd1(x))
+    &&& h3s_em_grew(em0, em1)
+}
+
+/// What h3 emitted on each stream only grows.
+pub open spec fn h3s_em_grew(em0: spec_fn(u64) -> Seq<u8>, em1: spec_fn(u64) -> Seq<u8>) -> bool {
+    forall|x: u64| (#[trigger] em0(x)).is_prefix_of(em1(x))
 }
 
 /// Request `id`, held for the application, is the one its stream's bytes carry, and nothing was written on it yet.

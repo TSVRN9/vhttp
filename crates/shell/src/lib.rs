@@ -35,6 +35,7 @@ pub mod units;
 pub mod units_g;
 pub mod wake;
 pub mod wire;
+pub mod wrote;
 
 use quic::route::MAX_CONNS;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
