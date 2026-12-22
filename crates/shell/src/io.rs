@@ -51,6 +51,7 @@ pub trait Io {
             ).asked(final(self).seen().asks.last()),
             r is None ==> final(self).seen() == old(self).seen().asked(final(self).seen().asks.last()),
             final(self).seen().asks.last().got == (r is Some),
+            final(self).seen().asks.last().after == old(self).seen().reads.len(),
             wait_until matches Some(t) ==> final(self).seen().asks.last().by_time(t),
     ;
 

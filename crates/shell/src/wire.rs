@@ -191,6 +191,8 @@ pub open spec fn pools(l: Seq<Call>) -> Seq<Seq<u8>>
 pub ghost struct Ask {
     /// The clock read right before and the most µs waited from then on; `None`: no limit.
     pub limit: Option<(nat, int)>,
+    /// How many times the server had read the clock by then (`reads`): each turn reads it once, so this names the turn.
+    pub after: nat,
     pub got: bool,
 }
 
@@ -230,7 +232,7 @@ pub open spec fn asks(l: Seq<Call>) -> Seq<Ask>
     } else {
         let p = l.drop_last();
         match l.last() {
-            Call::Wait { timeout, .. } => asks(p).push(Ask { limit: limit_of(p, timeout), got: false }),
+            Call::Wait { timeout, .. } => asks(p).push(Ask { limit: limit_of(p, timeout), after: reads(l).len(), got: false }),
             c => if came_by(c) is Some && asks(p).len() > 0 {
                 asks(p).drop_last().push(Ask { got: true, ..asks(p).last() })
             } else {
@@ -244,7 +246,7 @@ pub open spec fn asks(l: Seq<Call>) -> Seq<Ask>
 pub proof fn lemma_asks_push(l: Seq<Call>, c: Call)
     ensures
         asks(l.push(c)) == match c {
-            Call::Wait { timeout, .. } => asks(l).push(Ask { limit: limit_of(l, timeout), got: false }),
+            Call::Wait { timeout, .. } => asks(l).push(Ask { limit: limit_of(l, timeout), after: reads(l.push(c)).len(), got: false }),
             _ => if came_by(c) is Some && asks(l).len() > 0 {
                 asks(l).drop_last().push(Ask { got: true, ..asks(l).last() })
             } else {
