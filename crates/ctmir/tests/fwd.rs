@@ -37,13 +37,13 @@ fn as_reviewed() {
 fn a_swapped_argument() { differs(dump!("swapped"), &[" r0 = out::set(p2, p3)"], &[" r0 = out::set(p3, p2)"]); }
 
 #[test]
-fn a_dropped_call() { differs(dump!("dropped"), &[" r0 = out::send(7:4, p2, p3)"], &[" return 0:1"]); }
+fn a_dropped_call() { differs(dump!("dropped"), &[" r0 = out::send(7:4, p2, p3)"], &[" return 0:8"]); }
 
 #[test]
-fn an_extra_call() { differs(dump!("extra"), &[" match tag(r0)"], &[" r1 = out::send(7:4, p2, p3)"]); }
+fn an_extra_call() { differs(dump!("extra"), &[" match tag(r0: std::result::Result)"], &[" r1 = out::send(7:4, p2, p3)"]); }
 
 #[test]
-fn a_changed_result() { differs(dump!("result"), &["   return 0:1"], &["   return 1:1"]); }
+fn a_changed_result() { differs(dump!("result"), &["   return 0:8"], &["   return 1:8"]); }
 
 #[test]
 fn an_unlisted_fn() { differs(dump!("unlisted"), &[], &["fn fwdfx::wipe"]); }
@@ -58,7 +58,9 @@ fn a_listed_fn_that_is_gone() {
 /// What the model does not read is an error that names the fn, whatever the reviewed file says.
 #[test]
 fn refused() {
-    for (d, e) in [(dump!("loop"), "at bb1: fwdfx::A::send"), (dump!("closure"), "at bb1: fwdfx::A::send"), (dump!("generic"), "no dump holds the body of fwdfx::wipe")] {
+    for (d, e) in [(dump!("loop"), "at a loop or what a panic reaches: fwdfx::A::send"), (dump!("closure"), "at bb1: fwdfx::A::send"), (dump!("generic"), "no dump holds the body of fwdfx::wipe"),
+        (dump!("spin"), "at a loop or what a panic reaches: fwdfx::wipe"), (dump!("dyn"), ": fwdfx::wipe"), (dump!("part"), "at bb0: fwdfx::wipe"),
+        (dump!("write"), "at bb0: fwdfx::wipe")] {
         let r = text(fwd_pipeline(&vec![d], WANT).unwrap_err());
         assert!(r.ends_with(e), "{r}");
     }

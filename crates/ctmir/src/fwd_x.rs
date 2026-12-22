@@ -11,11 +11,12 @@ use crate::json::{bytes_eq, Json};
 #[cfg(verus_keep_ghost)]
 use crate::look::lemma_find;
 use crate::look::{cp_ity, x_adt_row, x_alloc_mem, x_call_row, x_callee_of, x_inst_idx, x_int_ty, x_rigid};
-use crate::lower::{x_op_ty, x_place_ty};
+use crate::lower::{x_op_ty, x_place_ty, x_proj_ty};
 use crate::lower_const::x_ibytes;
+use crate::lower_fn::succs;
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
-use crate::sem::{ibytes, inst_body, int_ty, op_ty, rigid};
+use crate::sem::{ibytes, inst_body, int_ty, op_ty};
 use vstd::prelude::*;
 
 verus! {
@@ -44,15 +45,13 @@ pub fn cp(t: &Term) -> (r: Term)
         Term::Star(a) => Term::Star(Box::new(cp(a))),
         Term::Ref(a) => Term::Ref(Box::new(cp(a))),
         Term::Mut(a) => Term::Mut(Box::new(cp(a))),
-        Term::MutAt(q, a) => Term::MutAt(*q, Box::new(cp(a))),
-        Term::RawAt(q, a) => Term::RawAt(*q, Box::new(cp(a))),
-        Term::RawMutAt(q, a) => Term::RawMutAt(*q, Box::new(cp(a))),
+        Term::MutAt(q, k, a) => Term::MutAt(*q, *k, Box::new(cp(a))),
+        Term::RawAt(q, k, a) => Term::RawAt(*q, *k, Box::new(cp(a))),
+        Term::RawMutAt(q, k, a) => Term::RawMutAt(*q, *k, Box::new(cp(a))),
         Term::Conv(a, f, b) => Term::Conv(Box::new(cp(a)), cp_ity(f), cp_ity(b)),
         Term::Cast(a) => Term::Cast(Box::new(cp(a))),
-        Term::Tag(a) => Term::Tag(Box::new(cp(a))),
+        Term::Tag(a, b) => Term::Tag(Box::new(cp(a)), *b),
         Term::Meta(a) => Term::Meta(Box::new(cp(a))),
-        Term::Eq(a, b) => Term::Eq(Box::new(cp(a)), Box::new(cp(b))),
-        Term::And(a, b) => Term::And(Box::new(cp(a)), Box::new(cp(b))),
     }
 }
 
@@ -214,11 +213,17 @@ fn x_item(m: &MirCrate, t: Ty) -> (r: Option<usize>)
 {
     match x_rigid(m, t) {
         Some(RigidTy::FnDef(_, _)) => match x_call_row(m, t) {
-            Some(k) => match m.calls[k].resolved { Some(i) => x_inst_idx(m, i), None => None },
+            Some(k) => match m.calls[k].resolved { Some(i) => match x_inst_idx(m, i) { Some(j) => if x_still(m, j) { Some(j) } else { None }, None => None }, None => None },
             None => None,
         },
         _ => None,
     }
+}
+
+fn x_still(m: &MirCrate, j: usize) -> (r: bool)
+    ensures r == still(*m, j as nat),
+{
+    j < m.insts.len() && !matches!(m.insts[j].kind, InstanceKind::Virtual { .. })
 }
 
 fn x_adt_idx(m: &MirCrate, t: Ty) -> (r: Option<usize>)
@@ -357,7 +362,7 @@ fn x_borrow(s: &mut StX, k: &BorrowKind, p: &Place) -> (r: Option<Term>)
     match k {
         BorrowKind::Shared => Some(Term::Ref(Box::new(x))),
         BorrowKind::Mut { .. } => {
-            if p.projection.len() == 0 { if s.lent.len() >= 1000 { return None; } Some(Term::MutAt(x_lend(s, p.local), Box::new(x))) }
+            if p.projection.len() == 0 { if s.lent.len() >= 1000 { return None; } let n = s.n; Some(Term::MutAt(x_lend(s, p.local), n, Box::new(x))) }
             else if x_far(&x) { Some(Term::Mut(Box::new(x))) } else { None }
         },
         _ => None,
@@ -369,17 +374,18 @@ fn x_raw(s: &mut StX, k: &Json, p: &Place) -> (r: Option<Term>)
 {
     let x = match x_read(s, p) { Some(x) => x, None => { return None; } };
     if p.projection.len() != 0 || s.lent.len() >= 1000 { return None; }
+    let n = s.n;
     match k {
         Json::Str(w) => {
             proof { assert(b"Mut"@.len() != b"Const"@.len()); }
             if bytes_eq(w.as_slice(), b"Const") {
                 let q = x_lend(s, p.local);
                 s.raws.push(p.local);
-                Some(Term::RawAt(q, Box::new(x)))
+                Some(Term::RawAt(q, n, Box::new(x)))
             } else if bytes_eq(w.as_slice(), b"Mut") {
                 let q = x_lend(s, p.local);
                 s.raws.push(p.local);
-                Some(Term::RawMutAt(q, Box::new(x)))
+                Some(Term::RawMutAt(q, n, Box::new(x)))
             } else { None }
         },
         _ => None,
@@ -428,16 +434,6 @@ fn x_gather(m: &MirCrate, k: &AggregateKind, ts: Terms, t: Ty) -> (r: Option<Ter
     }
 }
 
-fn x_binary(op: &BinOp, x: Term, y: Term) -> (r: Option<Term>)
-    ensures r is Some ==> r == binary(*op, x, y),
-{
-    match op {
-        BinOp::Eq => Some(Term::Eq(Box::new(x), Box::new(y))),
-        BinOp::BitAnd => Some(Term::And(Box::new(x), Box::new(y))),
-        _ => None,
-    }
-}
-
 fn x_rvalue(m: &MirCrate, b: &Body, s: &mut StX, rv: &Rvalue, t: Ty) -> (r: Option<Term>)
     ensures r matches Some(x) ==> rvalue(*m, *b, sv(*old(s)), *rv, t) == Some((sv(*final(s)), x)),
 {
@@ -464,13 +460,12 @@ fn x_rvalue(m: &MirCrate, b: &Body, s: &mut StX, rv: &Rvalue, t: Ty) -> (r: Opti
         Rvalue::Aggregate(k, os) => {
             match x_operands(m, s, os, 0) { Some(ts) => x_gather(m, k, ts, t), None => None }
         },
-        Rvalue::BinaryOp(op, a, b) => {
-            let x = match x_operand(m, s, a) { Some(x) => x, None => { return None; } };
-            let y = match x_operand(m, s, b) { Some(y) => y, None => { return None; } };
-            x_binary(op, x, y)
-        },
         Rvalue::UnaryOp(UnOp::PtrMetadata, a) => match x_operand(m, s, a) { Some(x) => Some(Term::Meta(Box::new(x))), None => None },
-        Rvalue::Discriminant(p) => match x_read(s, p) { Some(x) => Some(Term::Tag(Box::new(x))), None => None },
+        Rvalue::Discriminant(p) => {
+            let x = match x_read(s, p) { Some(x) => x, None => { return None; } };
+            let t = match x_place_ty(m, b, p) { Some(t) => t, None => { return None; } };
+            match x_adt_idx(m, t) { Some(a) => Some(Term::Tag(Box::new(x), a)), None => None }
+        },
         Rvalue::Ref(_, k, p) => x_borrow(s, k, p),
         Rvalue::AddressOf(k, p) => x_raw(s, k, p),
         _ => None,
@@ -782,23 +777,68 @@ proof fn lemma_told(m: MirCrate, b: Body, t: Tree)
 
 // ------------------------------------------------------------------ no step is missing
 
-fn known_op_x(m: &MirCrate, tb: &Tabs, o: &Operand) -> (r: bool)
-    requires tabs_ok(*m, *tb),
-    ensures r ==> known_op(*m, *o),
+fn steps_x(m: &MirCrate, t: Ty, ps: &Vec<ProjectionElem>, k: usize, shared: bool) -> (r: bool)
+    requires k <= ps@.len(),
+    ensures r ==> steps_ok(*m, t, ps@, k as nat, shared),
+    decreases ps@.len() - k,
 {
-    match o { Operand::Copy(_) | Operand::Move(_) => true, Operand::Constant(c) => e_const_val(m, tb, c).is_ok(), _ => false }
+    if k >= ps.len() { return true; }
+    let ok = match &ps[k] {
+        ProjectionElem::Deref => match x_rigid(m, t) {
+            Some(RigidTy::Ref(_, _, Mutability::Not)) => true,
+            Some(RigidTy::Ref(_, _, _)) => !shared,
+            _ => false,
+        },
+        ProjectionElem::Field(_, _) | ProjectionElem::Downcast(_) => true,
+        ProjectionElem::ConstantIndex { from_end, .. } => !*from_end,
+        _ => false,
+    };
+    ok && match x_proj_ty(m, t, &ps[k]) { Some(u) => steps_x(m, u, ps, k + 1, shared), None => false }
 }
 
-fn known_ops_x(m: &MirCrate, tb: &Tabs, os: &Vec<Operand>) -> (r: bool)
+fn known_place_x(m: &MirCrate, b: &Body, p: &Place, shared: bool) -> (r: bool)
+    ensures r ==> known_place(*m, *b, *p, shared),
+{
+    p.local < b.locals.len() && steps_x(m, b.locals[p.local].ty, &p.projection, 0, shared)
+}
+
+fn whole_x(b: &Body, p: &Place) -> (r: bool)
+    ensures r == whole(*b, *p),
+{
+    p.projection.len() == 0 && p.local < b.locals.len()
+}
+
+fn derefs_x(ps: &Vec<ProjectionElem>) -> (r: bool)
+    ensures r ==> derefs(ps@),
+{
+    let mut i: usize = 0;
+    while i < ps.len()
+        invariant i <= ps@.len(),
+        decreases ps.len() - i,
+    {
+        if matches!(ps[i], ProjectionElem::Deref) { proof { assert(ps@[i as int] is Deref); } return true; }
+        i += 1;
+    }
+    false
+}
+
+fn known_op_x(m: &MirCrate, tb: &Tabs, b: &Body, o: &Operand) -> (r: bool)
     requires tabs_ok(*m, *tb),
-    ensures r ==> known_ops(*m, os@),
+    ensures r ==> known_op(*m, *b, *o),
+{
+    match o { Operand::Copy(p) => known_place_x(m, b, p, false), Operand::Move(p) => known_place_x(m, b, p, false), Operand::Constant(c) => e_const_val(m, tb, c).is_ok(), _ => false }
+}
+
+fn known_ops_x(m: &MirCrate, tb: &Tabs, b: &Body, os: &Vec<Operand>) -> (r: bool)
+    requires tabs_ok(*m, *tb),
+    ensures r ==> known_ops(*m, *b, os@),
 {
     let mut i: usize = 0;
     while i < os.len()
-        invariant i <= os@.len(), tabs_ok(*m, *tb), forall|k: int| 0 <= k < i ==> known_op(*m, #[trigger] os@[k]),
+        invariant i <= os@.len(), tabs_ok(*m, *tb), forall|k: int| 0 <= k < i ==> known_op(*m, *b, #[trigger] os@[k]),
         decreases os.len() - i,
     {
-        if !known_op_x(m, tb, &os[i]) { return false; }
+        if !known_op_x(m, tb, b, &os[i]) { return false; }
         i += 1;
     }
     true
@@ -831,7 +871,7 @@ fn slice_ref_x(m: &MirCrate, b: &Body, o: &Operand) -> (r: bool)
 {
     let t = match x_op_ty(m, b, o) { Some(t) => t, None => return false };
     match x_rigid(m, t) {
-        Some(RigidTy::Ref(_, p, _)) => match x_rigid(m, *p) { Some(RigidTy::Slice(_)) => true, _ => false },
+        Some(RigidTy::Ref(_, p, Mutability::Not)) => match x_rigid(m, *p) { Some(RigidTy::Slice(_)) => true, _ => false },
         _ => false,
     }
 }
@@ -857,19 +897,21 @@ fn known_rv_x(m: &MirCrate, tb: &Tabs, b: &Body, rv: &Rvalue) -> (r: bool)
     ensures r ==> known_rv(*m, *b, *rv),
 {
     match rv {
-        Rvalue::Use(o, _) => known_op_x(m, tb, o),
-        Rvalue::CopyForDeref(_) => true,
-        Rvalue::Aggregate(k, os) => (match k { AggregateKind::Array(_) | AggregateKind::Tuple | AggregateKind::Adt(_, _, _, _, None) => true, _ => false }) && known_ops_x(m, tb, os),
-        Rvalue::Ref(_, k, _) => match k { BorrowKind::Shared | BorrowKind::Mut { .. } => true, _ => false },
-        Rvalue::AddressOf(k, _) => match k { Json::Str(w) => bytes_eq(w, b"Const") || bytes_eq(w, b"Mut"), _ => false },
-        Rvalue::Discriminant(p) => match x_place_ty(m, b, p) {
+        Rvalue::Use(o, _) => known_op_x(m, tb, b, o),
+        Rvalue::CopyForDeref(p) => known_place_x(m, b, p, false),
+        Rvalue::Aggregate(k, os) => (match k { AggregateKind::Array(_) | AggregateKind::Tuple | AggregateKind::Adt(_, _, _, _, None) => true, _ => false }) && known_ops_x(m, tb, b, os),
+        Rvalue::Ref(_, k, p) => match k {
+            BorrowKind::Shared => known_place_x(m, b, p, true),
+            BorrowKind::Mut { .. } => known_place_x(m, b, p, false) && (whole_x(b, p) || derefs_x(&p.projection)),
+            _ => false,
+        },
+        Rvalue::AddressOf(k, p) => whole_x(b, p) && match k { Json::Str(w) => bytes_eq(w, b"Const") || bytes_eq(w, b"Mut"), _ => false },
+        Rvalue::Discriminant(p) => known_place_x(m, b, p, false) && match x_place_ty(m, b, p) {
             Some(t) => match x_adt_row(m, t) { Some(a) => known_adt_x(a), None => false },
             None => false,
         },
-        Rvalue::Cast(k, o, to) => known_op_x(m, tb, o) && known_cast_x(m, b, k, o, *to),
-        Rvalue::BinaryOp(op, x, y) => (match op { BinOp::Eq | BinOp::BitAnd => true, _ => false }) && known_op_x(m, tb, x) && known_op_x(m, tb, y)
-            && int_op_x(m, b, x) && int_op_x(m, b, y),
-        Rvalue::UnaryOp(op, x) => (match op { UnOp::PtrMetadata => true, _ => false }) && known_op_x(m, tb, x) && slice_ref_x(m, b, x),
+        Rvalue::Cast(k, o, to) => known_op_x(m, tb, b, o) && known_cast_x(m, b, k, o, *to),
+        Rvalue::UnaryOp(op, x) => (match op { UnOp::PtrMetadata => true, _ => false }) && known_op_x(m, tb, b, x) && slice_ref_x(m, b, x),
         _ => false,
     }
 }
@@ -879,7 +921,7 @@ fn known_stmt_x(m: &MirCrate, tb: &Tabs, b: &Body, s: &Statement) -> (r: bool)
     ensures r ==> known_stmt(*m, *b, *s),
 {
     match &s.kind {
-        StatementKind::Assign(p, rv) => p.projection.len() == 0 && p.local < b.locals.len() && known_rv_x(m, tb, b, rv),
+        StatementKind::Assign(p, rv) => whole_x(b, p) && known_rv_x(m, tb, b, rv),
         StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop => true,
         _ => false,
     }
@@ -890,11 +932,11 @@ fn known_term_x(m: &MirCrate, tb: &Tabs, b: &Body, t: &TerminatorKind) -> (r: bo
     ensures r ==> known_term(*m, *b, *t),
 {
     match t {
-        TerminatorKind::Goto { .. } | TerminatorKind::Return | TerminatorKind::Drop { .. } | TerminatorKind::Unreachable | TerminatorKind::Resume
-        | TerminatorKind::Abort => true,
-        TerminatorKind::SwitchInt { discr, .. } => known_op_x(m, tb, discr),
-        TerminatorKind::Call { func, args, destination, .. } => x_callee_of(m, func).is_some() && known_ops_x(m, tb, args)
-            && destination.projection.len() == 0 && destination.local < b.locals.len(),
+        TerminatorKind::Goto { .. } | TerminatorKind::Return | TerminatorKind::Unreachable | TerminatorKind::Resume | TerminatorKind::Abort => true,
+        TerminatorKind::Drop { place, .. } => known_place_x(m, b, place, false),
+        TerminatorKind::SwitchInt { discr, .. } => known_op_x(m, tb, b, discr),
+        TerminatorKind::Call { func, args, destination, .. } => (match x_callee_of(m, func) { Some((j, _)) => x_still(m, j), None => false }) && known_ops_x(m, tb, b, args)
+            && whole_x(b, destination),
         _ => false,
     }
 }
@@ -917,7 +959,7 @@ fn known_block_x(m: &MirCrate, tb: &Tabs, b: &Body, k: &BasicBlock) -> (r: bool)
 /// The first block that holds something `crun` has no rule for.
 fn unknown(m: &MirCrate, tb: &Tabs, b: &Body) -> (r: Option<usize>)
     requires tabs_ok(*m, *tb),
-    ensures r is None ==> known(*m, *b),
+    ensures r is None ==> forall|k: int| 0 <= k < b.blocks@.len() ==> known_block(*m, *b, #[trigger] b.blocks@[k]),
 {
     let mut i: usize = 0;
     while i < b.blocks.len()
@@ -930,6 +972,87 @@ fn unknown(m: &MirCrate, tb: &Tabs, b: &Body) -> (r: Option<usize>)
     None
 }
 
+/// The greatest of `d` at `ss`; a number no other is above if one of them is no block.
+fn above(ss: &Vec<usize>, d: &Vec<usize>) -> (r: usize) {
+    let mut r: usize = 0;
+    let mut i: usize = 0;
+    while i < ss.len()
+        decreases ss.len() - i,
+    {
+        let x = if ss[i] < d.len() { d[ss[i]] } else { usize::MAX };
+        if x > r { r = x; }
+        i += 1;
+    }
+    r
+}
+
+/// How long the longest way on is, from each block: each pass sees one block further. `falls_x` checks the result; nothing is claimed here.
+fn ranks(b: &Body) -> (d: Vec<usize>)
+    ensures d@.len() == b.blocks@.len(),
+{
+    let n = b.blocks.len();
+    let mut d: Vec<usize> = Vec::new();
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n, n == b.blocks@.len(), d@.len() == i,
+        decreases n - i,
+    { d.push(0); i += 1; }
+    let mut p: usize = 0;
+    let mut more = true;
+    while p < n && more
+        invariant n == b.blocks@.len(), d@.len() == n,
+        decreases n - p,
+    {
+        more = false;
+        let mut i: usize = 0;
+        while i < n
+            invariant i <= n, n == b.blocks@.len(), d@.len() == n,
+            decreases n - i,
+        {
+            let x = above(&succs(&b.blocks[i].terminator.kind), &d);
+            if x < usize::MAX && d[i] <= x { d.set(i, x + 1); more = true; }
+            i += 1;
+        }
+        p += 1;
+    }
+    d
+}
+
+fn falls_at_x(b: &Body, d: &Vec<usize>, k: usize) -> (r: bool)
+    requires k < b.blocks@.len(), d@.len() == b.blocks@.len(),
+    ensures r ==> falls_at(*b, nats(d@), k as int),
+{
+    let ss = succs(&b.blocks[k].terminator.kind);
+    let mut i: usize = 0;
+    while i < ss.len()
+        invariant i <= ss@.len(), k < d@.len(), forall|j: int| 0 <= j < i ==> (#[trigger] ss@[j]) < d@.len() && d@[ss@[j] as int] < d@[k as int],
+        decreases ss.len() - i,
+    {
+        if !(ss[i] < d.len() && d[ss[i]] < d[k]) { return false; }
+        i += 1;
+    }
+    true
+}
+
+spec fn nats(d: Seq<usize>) -> Seq<nat> { d.map_values(|x: usize| x as nat) }
+
+/// `b` has no loop.
+fn falls_x(b: &Body) -> (r: bool)
+    ensures r ==> exists|d: Seq<nat>| falls(*b, d),
+{
+    let d = ranks(b);
+    let mut i: usize = 0;
+    while i < b.blocks.len()
+        invariant i <= b.blocks@.len(), d@.len() == b.blocks@.len(), forall|k: int| 0 <= k < i ==> #[trigger] falls_at(*b, nats(d@), k),
+        decreases b.blocks.len() - i,
+    {
+        if !falls_at_x(b, &d, i) { return false; }
+        i += 1;
+    }
+    proof { assert(falls(*b, nats(d@))); }
+    true
+}
+
 /// What `insts[i]`, whose body is `b`, does; `Err`: the block where the model stops reading (`None`: what a panic reaches).
 pub fn behaviour(m: &MirCrate, Ghost(i): Ghost<nat>, b: &Body) -> (r: Result<Tree, Option<usize>>)
     requires inst_body(*m, i) == Some(*b),
@@ -938,6 +1061,7 @@ pub fn behaviour(m: &MirCrate, Ghost(i): Ghost<nat>, b: &Body) -> (r: Result<Tre
     if b.spread_arg.is_some() || !quiet_ok(b) || b.blocks.len() >= 1_000_000 { return Err(None); }
     let tb = match tabs(m) { Some(t) => t, None => return Err(None) };
     if let Some(bb) = unknown(m, &tb, b) { return Err(Some(bb)); }
+    if !falls_x(b) { return Err(None); }
     match explore(m, b, x_entry(b), 0, b.blocks.len() + 1) { Ok(t) => { proof { lemma_told(*m, *b, t); } Ok(t) }, Err(bb) => Err(Some(bb)) }
 }
 

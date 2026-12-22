@@ -67,7 +67,7 @@ pub open spec fn succ_seq(t: TerminatorKind) -> Seq<usize> {
     }
 }
 
-fn succs(t: &TerminatorKind) -> (v: Vec<usize>)
+pub fn succs(t: &TerminatorKind) -> (v: Vec<usize>)
     ensures v@ == succ_seq(*t),
 {
     let mut v: Vec<usize> = Vec::new();

@@ -106,17 +106,32 @@ fn put_in(m: &MirCrate, pre: &[u8], b: &Term, post: &[u8], out: &mut Vec<u8>)
     proof { assert(out@ =~= o + (pre@ + term_text(*m, *b) + post@)); }
 }
 
-/// `pre`, `q`, a space, `b`.
-fn put_at(m: &MirCrate, pre: &[u8], q: usize, b: &Term, out: &mut Vec<u8>)
-    ensures final(out)@ == old(out)@ + (pre@ + digits(q as nat) + b" "@ + term_text(*m, *b)),
+fn put_tag(m: &MirCrate, b: &Term, a: usize, out: &mut Vec<u8>)
+    ensures final(out)@ == old(out)@ + (b"tag("@ + term_text(*m, *b) + b": "@ + adt_name(*m, a) + b")"@),
+    decreases b, 2nat,
+{
+    let ghost o = out@;
+    put(out, b"tag(");
+    put_term(m, b, out);
+    put(out, b": ");
+    put_adt(m, a, out);
+    put(out, b")");
+    proof { assert(out@ =~= o + (b"tag("@ + term_text(*m, *b) + b": "@ + adt_name(*m, a) + b")"@)); }
+}
+
+/// `pre`, `q`, a slash, `k`, a space, `b`.
+fn put_at(m: &MirCrate, pre: &[u8], q: usize, k: usize, b: &Term, out: &mut Vec<u8>)
+    ensures final(out)@ == old(out)@ + (pre@ + digits(q as nat) + b"/"@ + digits(k as nat) + b" "@ + term_text(*m, *b)),
     decreases b, 2nat,
 {
     let ghost o = out@;
     put(out, pre);
     put_dec(q, out);
+    put(out, b"/");
+    put_dec(k, out);
     put(out, b" ");
     put_term(m, b, out);
-    proof { assert(out@ =~= o + (pre@ + digits(q as nat) + b" "@ + term_text(*m, *b))); }
+    proof { assert(out@ =~= o + (pre@ + digits(q as nat) + b"/"@ + digits(k as nat) + b" "@ + term_text(*m, *b))); }
 }
 
 /// `pre`, `b`, `mid`, `n`, `post`.
@@ -195,28 +210,6 @@ fn put_conv(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
     }
 }
 
-/// The terms of two terms.
-fn put_pair(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
-    requires t is Eq || t is And,
-    ensures final(out)@ == old(out)@ + term_text(*m, *t),
-    decreases t, 0nat,
-{
-    let ghost o = out@;
-    match t {
-        Term::Eq(a, b) => {
-            put_in(m, b"eq(", a, b", ", out);
-            put_in(m, b"", b, b")", out);
-            proof { assert(out@ =~= o + term_text(*m, *t)); }
-        },
-        Term::And(a, b) => {
-            put_in(m, b"and(", a, b", ", out);
-            put_in(m, b"", b, b")", out);
-            proof { assert(out@ =~= o + term_text(*m, *t)); }
-        },
-        _ => {},
-    }
-}
-
 fn put_term(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
     ensures final(out)@ == old(out)@ + term_text(*m, *t),
     decreases t, 1nat,
@@ -234,14 +227,13 @@ fn put_term(m: &MirCrate, t: &Term, out: &mut Vec<u8>)
         Term::Star(b) => put_in(m, b"(*", b, b")", out),
         Term::Ref(b) => { put_in(m, b"&", b, b"", out); proof { lemma_ends(b"&"@ + term_text(*m, **b)); } },
         Term::Mut(b) => { put_in(m, b"&mut ", b, b"", out); proof { lemma_ends(b"&mut "@ + term_text(*m, **b)); } },
-        Term::MutAt(q, b) => put_at(m, b"&mut#", *q, b, out),
-        Term::RawAt(q, b) => put_at(m, b"&raw#", *q, b, out),
-        Term::RawMutAt(q, b) => put_at(m, b"&raw mut#", *q, b, out),
+        Term::MutAt(q, k, b) => put_at(m, b"&mut#", *q, *k, b, out),
+        Term::RawAt(q, k, b) => put_at(m, b"&raw#", *q, *k, b, out),
+        Term::RawMutAt(q, k, b) => put_at(m, b"&raw mut#", *q, *k, b, out),
         Term::Cast(b) => put_in(m, b"cast(", b, b")", out),
-        Term::Tag(b) => put_in(m, b"tag(", b, b")", out),
+        Term::Tag(b, a) => put_tag(m, b, *a, out),
         Term::Meta(b) => put_in(m, b"len(", b, b")", out),
         Term::Conv(_, _, _) => put_conv(m, t, out),
-        Term::Eq(_, _) | Term::And(_, _) => put_pair(m, t, out),
     }
 }
 
@@ -582,7 +574,7 @@ pub open spec fn secs_ok(ms: Seq<MirCrate>, ss: Seq<Sec>) -> bool {
 
 fn blocked(m: &MirCrate, i: usize, e: Option<usize>) -> Vec<u8> {
     let mut t = cat(b"fwd: a body the forwarding model does not read (ctmir::fwd), at ", b"");
-    match e { Some(bb) => { put(&mut t, b"bb"); put_dec(bb, &mut t); }, None => put(&mut t, b"what a panic reaches") }
+    match e { Some(bb) => { put(&mut t, b"bb"); put_dec(bb, &mut t); }, None => put(&mut t, b"a loop or what a panic reaches") }
     put(&mut t, b": ");
     put_inst(m, i, &mut t);
     t

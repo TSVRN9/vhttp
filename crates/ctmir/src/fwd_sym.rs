@@ -6,14 +6,12 @@ use crate::json::Json;
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem::{
-    alloc_mem, callee_of, const_val, core_bin, dec, dfuel, eval_op, eval_ops, eval_place, eval_rv, exec_stmt, extend, find, find_from, ibytes, inst_idx,
-    int_of, int_ty, load, no_prov, op_ty, places, pres_val, proj_step, rd_int, read_place, rigid, rv_agg, rv_bin, rv_cast, rv_discr, rv_ref, rv_un, store,
+    alloc_mem, callee_of, const_val, dec, dfuel, eval_op, eval_ops, eval_place, eval_rv, exec_stmt, extend, find, find_from, ibytes, inst_idx,
+    int_of, int_ty, load, no_prov, op_ty, place_ty, places, pres_val, proj_step, rd_int, read_place, rigid, rv_agg, rv_cast, rv_discr, rv_ref, rv_un, store,
     switch_step, PRes, Step,
 };
 #[cfg(verus_keep_ghost)]
-use ctcore::sem::{binop, cast, get, read_at, with_locals, with_slots, write_at, Frame, Loc, Root, Val, PE};
-#[cfg(verus_keep_ghost)]
-use ctcore::syntax::BinOp as COp;
+use ctcore::sem::{cast, get, read_at, with_locals, with_slots, write_at, Frame, Loc, Root, Val, PE};
 use ctcore::syntax::IntTy as CTy;
 use vstd::prelude::*;
 
@@ -37,57 +35,6 @@ pub open spec fn lend(s: St, l: usize) -> (usize, St) {
     match lent_at(s.lent, l, 0) {
         Some(q) => (q, s),
         None => (s.lent.len() as usize, St { lent: s.lent.push(l), ..s }),
-    }
-}
-
-/// The little-endian number of `bs`, all of whose bytes are set.
-pub open spec fn le(bs: Seq<Option<u8>>) -> nat
-    decreases bs.len(),
-{
-    if bs.len() == 0 { 0 } else { bs[0]->Some_0 as nat + 256 * le(bs.drop_first()) }
-}
-
-pub open spec fn all_set(bs: Seq<Option<u8>>) -> bool { forall|i: int| 0 <= i < bs.len() ==> (#[trigger] bs[i]) is Some }
-
-/// `a` is a reference to all of allocation `id`: plain bytes, whose number a slice reference holds as its length.
-pub open spec fn lit(m: MirCrate, a: Allocation) -> Option<Term> {
-    let bs = a.bytes@;
-    if a.provenance.ptrs@.len() == 1 && a.provenance.ptrs@[0].0 == 0 && (bs.len() == 8 || bs.len() == 16) && all_set(bs)
-        && le(bs.subrange(0, 8)) == 0 {
-        match alloc_mem(m, a.provenance.ptrs@[0].1) {
-            Some(x) => if x.provenance.ptrs@.len() == 0 && all_set(x.bytes@) && (bs.len() == 16 ==> le(bs.subrange(8, 16)) == x.bytes@.len()) {
-                Some(Term::Lit(a.provenance.ptrs@[0].1))
-            } else { None },
-            None => None,
-        }
-    } else { None }
-}
-
-/// The instance a fn item's type names.
-pub open spec fn item(m: MirCrate, t: Ty) -> Option<nat> {
-    match rigid(m, t) {
-        Some(RigidTy::FnDef(_, _)) => match find(m.calls@, |r: Call| r.fn_ty == t) {
-            Some(k) => match m.calls@[k as int].resolved { Some(i) => inst_idx(m, i), None => None },
-            None => None,
-        },
-        _ => None,
-    }
-}
-
-pub open spec fn adt_idx(m: MirCrate, t: Ty) -> Option<nat> { find(m.adts@, |r: Adt| r.ty == t) }
-
-pub open spec fn konst(m: MirCrate, c: MirConst) -> Option<Term> {
-    match c.kind {
-        ConstantKind::ZeroSized => match rigid(m, c.ty) {
-            Some(RigidTy::FnDef(_, _)) => match item(m, c.ty) { Some(i) => Some(Term::Fn(i as usize)), None => None },
-            Some(RigidTy::Adt(_, _)) => match adt_idx(m, c.ty) { Some(a) => Some(Term::Unit(a as usize)), None => None },
-            _ => None,
-        },
-        ConstantKind::Allocated(a) => if a.provenance.ptrs@.len() > 0 { lit(m, a) }
-            else if 1 <= a.bytes@.len() <= 8 && all_set(a.bytes@) && (int_ty(m, c.ty) matches Some(it) && ibytes(it) == a.bytes@.len()) { Some(Term::Num(a.bytes@.len() as usize, le(a.bytes@) as u64)) }
-            else if a.bytes@.len() == 16 && all_set(a.bytes@) { Some(Term::Two(le(a.bytes@.subrange(0, 8)) as u64, le(a.bytes@.subrange(8, 16)) as u64)) }
-            else { None },
-        _ => None,
     }
 }
 
@@ -158,20 +105,12 @@ pub open spec fn gather(m: MirCrate, k: AggregateKind, ts: Terms, t: Ty) -> Opti
     }
 }
 
-pub open spec fn binary(op: BinOp, x: Term, y: Term) -> Option<Term> {
-    match op {
-        BinOp::Eq => Some(Term::Eq(Box::new(x), Box::new(y))),
-        BinOp::BitAnd => Some(Term::And(Box::new(x), Box::new(y))),
-        _ => None,
-    }
-}
-
 /// A borrow of `p`: `&` of any place; `&mut` of a whole local, which it lends, or of a place behind an unknown reference.
 pub open spec fn borrow(s: St, k: BorrowKind, p: Place) -> Option<(St, Term)> {
     match place(s, p, true) {
         Some(x) => match k {
             BorrowKind::Shared => Some((s, Term::Ref(Box::new(x)))),
-            BorrowKind::Mut { .. } => if p.projection@.len() == 0 { if s.lent.len() >= 1000 { None } else { Some((lend(s, p.local).1, Term::MutAt(lend(s, p.local).0, Box::new(x)))) } }
+            BorrowKind::Mut { .. } => if p.projection@.len() == 0 { if s.lent.len() >= 1000 { None } else { Some((lend(s, p.local).1, Term::MutAt(lend(s, p.local).0, s.n as usize, Box::new(x)))) } }
                 else if far(x) { Some((s, Term::Mut(Box::new(x)))) } else { None },
             _ => None,
         },
@@ -185,8 +124,8 @@ pub open spec fn raw(s: St, k: Json, p: Place) -> Option<(St, Term)> {
     let s3 = St { raws: s.raws.push(p.local), ..s2 };
     match (read(s, p), k) {
         (Some(x), Json::Str(w)) => if p.projection@.len() != 0 || s.lent.len() >= 1000 { None }
-            else if w@ == b"Const"@ { Some((s3, Term::RawAt(q, Box::new(x)))) }
-            else if w@ == b"Mut"@ { Some((s3, Term::RawMutAt(q, Box::new(x)))) }
+            else if w@ == b"Const"@ { Some((s3, Term::RawAt(q, s.n as usize, Box::new(x)))) }
+            else if w@ == b"Mut"@ { Some((s3, Term::RawMutAt(q, s.n as usize, Box::new(x)))) }
             else { None },
         _ => None,
     }
@@ -212,14 +151,13 @@ pub open spec fn rvalue(m: MirCrate, b: Body, s: St, rv: Rvalue, t: Ty) -> Optio
             Some(ts) => match gather(m, k, ts, t) { Some(x) => Some((s, x)), None => None },
             None => None,
         },
-        Rvalue::BinaryOp(op, a, b) => match (operand(m, s, a), operand(m, s, b)) {
-            (Some(x), Some(y)) => match binary(op, x, y) { Some(z) => Some((s, z)), None => None },
-            _ => None,
-        },
         Rvalue::UnaryOp(op, a) => if op is PtrMetadata {
             match operand(m, s, a) { Some(x) => Some((s, Term::Meta(Box::new(x)))), None => None }
         } else { None },
-        Rvalue::Discriminant(p) => match read(s, p) { Some(x) => Some((s, Term::Tag(Box::new(x)))), None => None },
+        Rvalue::Discriminant(p) => match (read(s, p), place_ty(m, b, p)) {
+            (Some(x), Some(t)) => match adt_idx(m, t) { Some(a) => Some((s, Term::Tag(Box::new(x), a as usize))), None => None },
+            _ => None,
+        },
         Rvalue::Ref(_, k, p) => borrow(s, k, p),
         Rvalue::AddressOf(k, p) => raw(s, k, p),
         _ => None,
@@ -336,28 +274,18 @@ pub proof fn lemma_fits_grow(m: MirCrate, x: Cx, y: Cx, t: Term, v: Val)
             } else { lemma_fits_grow(m, x, y, *b, u); }
         },
         Term::Mut(b) => lemma_at_grow(m, x, y, *b, PRes::At(v->Mut_0)),
-        Term::MutAt(q, b) | Term::RawAt(q, b) | Term::RawMutAt(q, b) => {
-            let j = choose|j: int| 0 <= j < x.loans.len() && (#[trigger] x.loans[j]).0 == x.lent[q as int] && fits(m, x, *b, x.loans[j].1);
-            lemma_fits_grow(m, x, y, *b, x.loans[j].1);
+        Term::MutAt(q, k, b) | Term::RawAt(q, k, b) | Term::RawMutAt(q, k, b) => {
+            let j = choose|j: int| 0 <= j < x.loans.len() && (#[trigger] x.loans[j]).0 == x.lent[q as int] && x.loans[j].1 == k && fits(m, x, *b, x.loans[j].2);
+            lemma_fits_grow(m, x, y, *b, x.loans[j].2);
             assert(y.loans[j] == x.loans[j]);
             assert(y.lent[q as int] == x.lent[q as int]);
         },
         Term::Cast(b) => lemma_fits_grow(m, x, y, *b, v),
         Term::Conv(b, f, g) => { let n = choose|n: u128| #[trigger] pick(n) && fits(m, x, *b, Val::Int(n)) && v == Val::Int(cast(f, g, n)); lemma_fits_grow(m, x, y, *b, Val::Int(n)); },
-        Term::Tag(b) => { let u = choose|u: Val| #[trigger] pick(u) && fits(m, x, *b, u) && discr_of(m, u, v); lemma_fits_grow(m, x, y, *b, u); },
+        Term::Tag(b, a) => { let u = choose|u: Val| #[trigger] pick(u) && fits(m, x, *b, u) && discr_of(m, a, u, v); lemma_fits_grow(m, x, y, *b, u); },
         Term::Meta(b) => {
             let u = choose|u: Val| #[trigger] pick(u) && fits(m, x, *b, u) && (u matches Val::Shr(p) ==> *p matches Val::Arr(vs) && v == Val::Int(vs.len() as u128));
             lemma_fits_grow(m, x, y, *b, u);
-        },
-        Term::Eq(a, b) => {
-            let (n, k, it) = choose|n: u128, k: u128, it: CTy| fits(m, x, *a, Val::Int(n)) && fits(m, x, *b, Val::Int(k)) && v == Val::Int(#[trigger] binop(COp::Eq, it, n, k));
-            lemma_fits_grow(m, x, y, *a, Val::Int(n));
-            lemma_fits_grow(m, x, y, *b, Val::Int(k));
-        },
-        Term::And(a, b) => {
-            let (n, k, it) = choose|n: u128, k: u128, it: CTy| fits(m, x, *a, Val::Int(n)) && fits(m, x, *b, Val::Int(k)) && v == Val::Int(#[trigger] binop(COp::BitAnd, it, n, k));
-            lemma_fits_grow(m, x, y, *a, Val::Int(n));
-            lemma_fits_grow(m, x, y, *b, Val::Int(k));
         },
         _ => {},
     }
@@ -523,7 +451,8 @@ proof fn lemma_along(m: MirCrate, x: Cx, fr: Frame, base: PRes, t: Term, ps: Seq
 /// Every local with a name holds a value of it. A name in the state is of a value, not of a place behind an unknown reference.
 pub open spec fn rel(m: MirCrate, w: Env, s: St, c: Con) -> bool {
     &&& c.n == s.n && c.lent == s.lent && c.raws == s.raws && c.over == s.over && c.fr.locals.len() == s.l.len()
-    &&& s.l.len() <= usize::MAX && s.lent.len() <= 1000
+    &&& s.l.len() <= usize::MAX && s.lent.len() <= 1000 && s.n <= 1000
+    &&& forall|i: int| 0 <= i < s.l.len() && (#[trigger] s.l[i]) is None ==> c.fr.locals[i] == (w.start)(i)
     &&& forall|i: int| 0 <= i < s.l.len() && (#[trigger] s.l[i]) is Some ==> !far(s.l[i]->Some_0) && fits(m, cx(w, c), s.l[i]->Some_0, c.fr.locals[i])
 }
 
@@ -564,6 +493,7 @@ proof fn lemma_konst(m: MirCrate, x: Cx, c: ConstOperand)
     requires konst(m, c.const_) is Some, const_val(m, c) is Some,
     ensures fits(m, x, konst(m, c.const_)->Some_0, const_val(m, c)->Some_0.0), !far(konst(m, c.const_)->Some_0),
 {
+    assert(konst(m, c.const_) == Some(konst(m, c.const_)->Some_0));
     if let ConstantKind::Allocated(a) = c.const_.kind {
         if konst(m, c.const_)->Some_0 is Num {
             let t = c.const_.ty;
@@ -697,27 +627,6 @@ proof fn lemma_aggregate(m: MirCrate, b: Body, w: Env, s: St, c: Con, k: Aggrega
     assert(fit(m, cx(w, c), ts, vs));
 }
 
-proof fn lemma_binary(m: MirCrate, b: Body, w: Env, s: St, c: Con, op: BinOp, o: Operand, p: Operand, t: Ty)
-    requires rel(m, w, s, c), rvalue(m, b, s, Rvalue::BinaryOp(op, o, p), t) is Some, eval_rv(m, b, c.fr, Rvalue::BinaryOp(op, o, p)) is Some,
-    ensures named(m, b, w, s, c, Rvalue::BinaryOp(op, o, p), t),
-{
-    hide(rel);
-    hide(operand);
-    hide(eval_op);
-    hide(fits);
-    lemma_operand(m, w, s, c, o);
-    lemma_operand(m, w, s, c, p);
-    let (n, k, it) = (eval_op(m, c.fr, o)->Some_0.0->Int_0, eval_op(m, c.fr, p)->Some_0.0->Int_0, int_ty(m, op_ty(m, b, o)->Some_0)->Some_0);
-    lemma_bin(m, cx(w, c), operand(m, s, o)->Some_0, operand(m, s, p)->Some_0, it, n, k);
-}
-
-proof fn lemma_bin(m: MirCrate, x: Cx, y: Term, z: Term, it: CTy, n: u128, k: u128)
-    requires fits(m, x, y, Val::Int(n)), fits(m, x, z, Val::Int(k)),
-    ensures fits(m, x, Term::Eq(Box::new(y), Box::new(z)), Val::Int(binop(COp::Eq, it, n, k))),
-        fits(m, x, Term::And(Box::new(y), Box::new(z)), Val::Int(binop(COp::BitAnd, it, n, k))),
-{
-}
-
 proof fn lemma_meta(m: MirCrate, b: Body, w: Env, s: St, c: Con, op: UnOp, o: Operand, t: Ty)
     requires rel(m, w, s, c), rvalue(m, b, s, Rvalue::UnaryOp(op, o), t) is Some, eval_rv(m, b, c.fr, Rvalue::UnaryOp(op, o)) is Some,
     ensures named(m, b, w, s, c, Rvalue::UnaryOp(op, o), t),
@@ -768,7 +677,6 @@ proof fn lemma_pure(m: MirCrate, b: Body, w: Env, s: St, c: Con, rv: Rvalue, t: 
         Rvalue::CopyForDeref(p) => lemma_read(m, w, s, c, p),
         Rvalue::Cast(k, o, to) => lemma_cast(m, b, w, s, c, k, o, to, t),
         Rvalue::Aggregate(k, os) => lemma_aggregate(m, b, w, s, c, k, os, t),
-        Rvalue::BinaryOp(op, o, p) => lemma_binary(m, b, w, s, c, op, o, p, t),
         Rvalue::UnaryOp(op, o) => lemma_meta(m, b, w, s, c, op, o, t),
         Rvalue::Discriminant(p) => lemma_tag(m, b, w, s, c, p, t),
         Rvalue::Ref(a, _, p) => lemma_shared(m, b, w, s, c, a, p, t),
@@ -778,18 +686,20 @@ proof fn lemma_pure(m: MirCrate, b: Body, w: Env, s: St, c: Con, rv: Rvalue, t: 
 
 proof fn lemma_discr(m: MirCrate, b: Body, fr: Frame, p: Place)
     requires rv_discr(m, b, fr, p) is Some,
-    ensures discr_of(m, read_place(fr, p)->Some_0.0, rv_discr(m, b, fr, p)->Some_0.0),
+    ensures place_ty(m, b, p) matches Some(t) && adt_idx(m, t) matches Some(a) && a < m.adts@.len()
+        && discr_of(m, a as usize, read_place(fr, p)->Some_0.0, rv_discr(m, b, fr, p)->Some_0.0),
 {
-    let t = crate::sem::place_ty(m, b, p)->Some_0;
+    let t = place_ty(m, b, p)->Some_0;
     crate::look::lemma_find_spec(m.adts@, |r: Adt| r.ty == t);
     let a = find(m.adts@, |r: Adt| r.ty == t)->Some_0 as int;
     assert(m.adts@[a] == crate::sem::adt_row(m, t)->Some_0);
+    assert(m.adts.len() == m.adts@.len());
 }
 
 /// `rel` when a local is given a value and a name for it, and loans are added.
 proof fn lemma_put(m: MirCrate, w: Env, s: St, c: Con, s2: St, c2: Con, l: usize, t: Term, v: Val)
     requires
-        rel(m, w, s, c), grows(cx(w, c), cx(w, c2)), l < s.l.len(), !far(t), fits(m, cx(w, c2), t, v),
+        rel(m, w, s, c), grows(cx(w, c), cx(w, c2)), l < s.l.len(), s2.n <= 1000, !far(t), fits(m, cx(w, c2), t, v),
         s2.l == s.l.update(l as int, Some(t)), c2.fr.locals == c.fr.locals.update(l as int, v),
         c2.n == s2.n, c2.lent == s2.lent, c2.lent.len() <= 1000, c2.raws == s2.raws, c2.over == s2.over,
     ensures rel(m, w, s2, c2),
@@ -819,14 +729,14 @@ proof fn lemma_lend(m: MirCrate, w: Env, s: St, c: Con, l: usize, t: Term)
         let d = loan(c, l);
         &&& s2.lent == d.lent && d.lent.len() <= 1000 && grows(cx(w, c), cx(w, d)) && d.fr == c.fr && d.n == c.n && d.raws == c.raws && d.over == c.over
         &&& s2.l == s.l && s2.n == s.n && s2.raws == s.raws && s2.over == s.over
-        &&& fits(m, cx(w, d), Term::MutAt(q, Box::new(t)), addr(l)) && fits(m, cx(w, d), Term::RawAt(q, Box::new(t)), addr(l))
-        &&& fits(m, cx(w, d), Term::RawMutAt(q, Box::new(t)), addr(l))
+        &&& fits(m, cx(w, d), Term::MutAt(q, s.n as usize, Box::new(t)), addr(l)) && fits(m, cx(w, d), Term::RawAt(q, s.n as usize, Box::new(t)), addr(l))
+        &&& fits(m, cx(w, d), Term::RawMutAt(q, s.n as usize, Box::new(t)), addr(l))
     }),
 {
     let (q, s2) = lend(s, l);
     let d = loan(c, l);
     lemma_lent_at(s.lent, l, 0);
-    assert(d.loans[c.loans.len() as int] == (l, c.fr.locals[l as int]));
+    assert(d.loans[c.loans.len() as int] == (l, c.n, c.fr.locals[l as int]));
     assert(grows(cx(w, c), cx(w, d)));
     lemma_fits_grow(m, cx(w, c), cx(w, d), t, c.fr.locals[l as int]);
 }
@@ -997,6 +907,11 @@ proof fn lemma_shaken(m: MirCrate, w: Env, s: St, c: Con)
             let q = choose|q: int| 0 <= q < s.lent.len() && #[trigger] s.lent[q] == i && s2.l[i] == Some(Term::Kept(q as usize, s.n as usize));
             assert(s.lent[q] == i);
         }
+    }
+    assert forall|i: int| 0 <= i < s2.l.len() && (#[trigger] s2.l[i]) is None implies d.fr.locals[i] == (w.start)(i) by {
+        lemma_lent_at(s.lent, i as usize, 0);
+        assert(s2.l[i] == s.l[i] && forall|j: int| 0 <= j < s.lent.len() ==> s.lent[j] != i);
+        assert(s.l[i] is None);
     }
 }
 

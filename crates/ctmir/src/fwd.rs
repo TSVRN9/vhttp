@@ -17,14 +17,22 @@
 //! - `sem` gives calls bodies and has no raw pointers, so `crun` adds four rules, which are trusted:
 //!   1. A call that comes back returns any value, leaves any value in every local lent to it or to a call before it, and behind the
 //!      arguments' references, and changes no other local. Lent is a local whose `&mut`, `&raw const` or `&raw mut` was taken; under
-//!      `&` a local keeps its value, as in `sem`.
+//!      `&` a local keeps its value, as in `sem` (but see cells below).
 //!   2. A raw address of a local is its location, as `&mut` of it is, and a cast from pointer to pointer keeps it.
 //!   3. After a panic the body only drops (`quiet`); what those drops do is not told.
 //!   4. A run that `sem` has no step for says nothing. `known` leaves only a value without its type's shape as the reason: every
-//!      constant, operator, cast and terminator of the body, reached or not, has a rule.
-//! - What the reader must see: that a raw pointer which a call makes from `&x` (`as_ptr`) is not used once x is written or gone (one the
-//!   body makes itself is checked: `over`), and that a handle's name (a socket, a lock) still stands for the same thing.
-//! - Refused, so that nothing passes unread: loops, closures, arithmetic, dyn, statics, unions made here, writes to a part of a
+//!      constant, place, operator, cast and terminator of the body, reached or not, has a rule, and there is no loop.
+//! - What the claim cannot tell, since `sem`'s values do not hold it, is the printer's word: which `&str`, fn item or unit struct a constant
+//!   is, the type of a constant or of a struct built here, and which of `&mut`, `&raw const` and `&raw mut` an address is (carryover
+//!   ct-fwd-opaque). A callee's name holds its generic arguments, so most of these show there too.
+//! - What the reader must see:
+//!   - A lent local is shown as it was when lent, `/k` calls having been made. Calls `k` and later came between, and rule 1 lets each
+//!     write it: that one which was not given its address did not, is to be seen from what they are.
+//!   - Writes to locals and the ends of their scopes are not shown. A pointer that a call makes from `&x` or `&mut x` (`as_ptr`) may
+//!     outlive x's value; only an address the body takes with `&raw` is checked for that (`over`).
+//!   - A type with a cell in it (`Cell`, an atomic, a lock, a handle) can change under `&`: its name then stands for the thing, not for
+//!     what it holds.
+//! - Refused, so that nothing passes unread: loops, closures, arithmetic, comparisons, dyn, statics, unions made here, writes to a part of a
 //!   local, constants with padding, and any statement or terminator not named in `stmt` and `block`.
 //! - Coverage (`covered`): every fn item of the adapters' crates, and every instance their dumps hold, has a section. An
 //!   unlisted fn changes the text; one that cannot be read fails the run. There is no way to list a fn as left out.
@@ -34,22 +42,23 @@
 use crate::json::Json;
 #[cfg(verus_keep_ghost)]
 use crate::json::digits;
+#[cfg(verus_keep_ghost)]
+use crate::lower_fn::succ_seq;
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
 use crate::policy::{split, starts};
 #[cfg(verus_keep_ghost)]
 use crate::sem::{
-    adt_row, alloc_mem, callee_of, const_val, eval_op, eval_ops, exec_stmt, extend, inst_body, int_ty, op_ty, place_ty, read_place, rigid, switch_step, Step,
+    adt_row, alloc_mem, callee_of, const_val, eval_op, eval_ops, exec_stmt, extend, find, ibytes, inst_body, int_ty, inst_idx, op_ty, place_ty, proj_ty, read_place, rigid,
+    switch_step, Step,
 };
 use crate::sem::PRes;
 #[cfg(verus_keep_ghost)]
 use crate::taint::dumps_are;
 #[cfg(verus_keep_ghost)]
-use ctcore::sem::{binop, cast, get, with_locals, with_slots, Loc, Root, PE};
+use ctcore::sem::{cast, get, with_locals, with_slots, Loc, Root, PE};
 use ctcore::sem::{Frame, Val};
 use ctcore::syntax::IntTy as CTy;
-#[cfg(verus_keep_ghost)]
-use ctcore::syntax::BinOp as COp;
 use vstd::prelude::*;
 
 verus! {
@@ -86,19 +95,16 @@ pub enum Term {
     Star(Box<Term>),
     Ref(Box<Term>),
     Mut(Box<Term>),
-    /// `&mut`, `&raw const` and `&raw mut` of the run's `q`-th lent local, which held the term then.
-    MutAt(usize, Box<Term>),
-    RawAt(usize, Box<Term>),
-    RawMutAt(usize, Box<Term>),
+    /// `&mut`, `&raw const` and `&raw mut` of the run's `q`-th lent local, taken when `k` calls had been made: it held the term then.
+    MutAt(usize, usize, Box<Term>),
+    RawAt(usize, usize, Box<Term>),
+    RawMutAt(usize, usize, Box<Term>),
     Cast(Box<Term>),
     /// The value, of the first integer type, as the second.
     Conv(Box<Term>, CTy, CTy),
-    /// Which variant the value is.
-    Tag(Box<Term>),
+    /// The discriminant of the value, of type `adts[a]`.
+    Tag(Box<Term>, usize),
     Meta(Box<Term>),
-    Eq(Box<Term>, Box<Term>),
-    /// `&` of two integers or bools.
-    And(Box<Term>, Box<Term>),
 }
 
 pub enum Terms { Nil, Cons(Box<Term>, Box<Terms>) }
@@ -127,7 +133,7 @@ pub enum Tree {
     /// A call that never returns (its type is `!`).
     Stop(Act),
     Match(Box<Term>, Box<Cases>),
-    /// `None`: nothing was written to the return place, whose type is then zero-sized.
+    /// `None`: nothing was written to the return place.
     Return(Option<Term>),
     /// rustc's own mark on a match arm no value reaches.
     Never,
@@ -147,13 +153,13 @@ pub ghost struct Env {
     pub slots: spec_fn(nat) -> Seq<Val>,
 }
 
-/// The state: `sem`'s frame, how many calls were made, the lent locals in the order of their first loan, each loan (the local and
-/// what it held), the locals whose raw address was taken, and whether one of these was written or went out of scope since.
+/// The state: `sem`'s frame, how many calls were made, the lent locals in the order of their first loan, each loan (the local, how many
+/// calls had been made and what it held), the locals whose raw address was taken, and whether one of these was written or went out of scope since.
 pub ghost struct Con {
     pub fr: Frame,
     pub n: nat,
     pub lent: Seq<usize>,
-    pub loans: Seq<(usize, Val)>,
+    pub loans: Seq<(usize, nat, Val)>,
     pub raws: Seq<usize>,
     pub over: bool,
 }
@@ -163,7 +169,7 @@ pub ghost enum Did { Call(nat, Seq<Val>, bool), Drop(Val, bool) }
 
 pub ghost enum End { Returned(Val), /** The last call did not come back. */ Stopped }
 
-pub ghost struct Out { pub did: Seq<Did>, pub end: End, pub lent: Seq<usize>, pub loans: Seq<(usize, Val)> }
+pub ghost struct Out { pub did: Seq<Did>, pub end: End, pub lent: Seq<usize>, pub loans: Seq<(usize, nat, Val)> }
 
 /// The number of `l` among the lent, from `k` on.
 pub open spec fn lent_at(lent: Seq<usize>, l: usize, k: nat) -> Option<usize>
@@ -180,8 +186,10 @@ pub open spec fn addr(l: usize) -> Val { Val::Mut(Loc { root: Root::Local(l as n
 
 /// Whole local `q` lent.
 pub open spec fn loan(c: Con, q: usize) -> Con {
-    if q < c.fr.locals.len() { Con { lent: with_lent(c.lent, q), loans: c.loans.push((q, c.fr.locals[q as int])), ..c } } else { c }
+    if q < c.fr.locals.len() { Con { lent: with_lent(c.lent, q), loans: c.loans.push((q, c.n, c.fr.locals[q as int])), ..c } } else { c }
 }
+
+pub open spec fn derefs(ps: Seq<ProjectionElem>) -> bool { exists|i: int| 0 <= i < ps.len() && #[trigger] ps[i] is Deref }
 
 pub open spec fn is_raw_kind(k: Json) -> bool { k matches Json::Str(w) && (w@ == b"Const"@ || w@ == b"Mut"@) }
 
@@ -206,7 +214,7 @@ pub open spec fn cstep(m: MirCrate, b: Body, c: Con, s: Statement) -> Option<Con
                 // a loan of part of a local is outside
                 StatementKind::Assign(_, Rvalue::Ref(_, BorrowKind::Mut { .. }, q)) =>
                     if q.projection@.len() == 0 { Some(Con { fr, ..loan(c, q.local) }) }
-                    else if exists|i: int| 0 <= i < q.projection@.len() && #[trigger] q.projection@[i] is Deref { Some(Con { fr, ..c }) } else { None },
+                    else if derefs(q.projection@) { Some(Con { fr, ..c }) } else { None },
                 _ => Some(Con { fr, ..c }),
             },
             None => None,
@@ -306,18 +314,77 @@ pub open spec fn start(b: Body, w: Env) -> Con {
     }
 }
 
+// ------------------------------------------------------------------ constants
+
+/// The little-endian number of `bs`, all of whose bytes are set.
+pub open spec fn le(bs: Seq<Option<u8>>) -> nat
+    decreases bs.len(),
+{
+    if bs.len() == 0 { 0 } else { bs[0]->Some_0 as nat + 256 * le(bs.drop_first()) }
+}
+
+pub open spec fn all_set(bs: Seq<Option<u8>>) -> bool { forall|i: int| 0 <= i < bs.len() ==> (#[trigger] bs[i]) is Some }
+
+/// `a` is a reference to all of allocation `id`: plain bytes, whose number a slice reference holds as its length.
+pub open spec fn lit(m: MirCrate, a: Allocation) -> Option<Term> {
+    let bs = a.bytes@;
+    if a.provenance.ptrs@.len() == 1 && a.provenance.ptrs@[0].0 == 0 && (bs.len() == 8 || bs.len() == 16) && all_set(bs)
+        && le(bs.subrange(0, 8)) == 0 {
+        match alloc_mem(m, a.provenance.ptrs@[0].1) {
+            Some(x) => if x.provenance.ptrs@.len() == 0 && all_set(x.bytes@) && (bs.len() == 16 ==> le(bs.subrange(8, 16)) == x.bytes@.len()) {
+                Some(Term::Lit(a.provenance.ptrs@[0].1))
+            } else { None },
+            None => None,
+        }
+    } else { None }
+}
+
+/// `insts[j]` is one fn, not a slot of a vtable.
+pub open spec fn still(m: MirCrate, j: nat) -> bool { j < m.insts@.len() && !(m.insts@[j as int].kind is Virtual) }
+
+/// The instance a fn item's type names.
+pub open spec fn item(m: MirCrate, t: Ty) -> Option<nat> {
+    match rigid(m, t) {
+        Some(RigidTy::FnDef(_, _)) => match find(m.calls@, |r: Call| r.fn_ty == t) {
+            Some(k) => match m.calls@[k as int].resolved {
+                Some(i) => match inst_idx(m, i) { Some(j) => if still(m, j) { Some(j) } else { None }, None => None },
+                None => None,
+            },
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+pub open spec fn adt_idx(m: MirCrate, t: Ty) -> Option<nat> { find(m.adts@, |r: Adt| r.ty == t) }
+
+pub open spec fn konst(m: MirCrate, c: MirConst) -> Option<Term> {
+    match c.kind {
+        ConstantKind::ZeroSized => match rigid(m, c.ty) {
+            Some(RigidTy::FnDef(_, _)) => match item(m, c.ty) { Some(i) => Some(Term::Fn(i as usize)), None => None },
+            Some(RigidTy::Adt(_, _)) => match adt_idx(m, c.ty) { Some(a) => Some(Term::Unit(a as usize)), None => None },
+            _ => None,
+        },
+        ConstantKind::Allocated(a) => if a.provenance.ptrs@.len() > 0 { lit(m, a) }
+            else if 1 <= a.bytes@.len() <= 8 && all_set(a.bytes@) && (int_ty(m, c.ty) matches Some(it) && ibytes(it) == a.bytes@.len()) { Some(Term::Num(a.bytes@.len() as usize, le(a.bytes@) as u64)) }
+            else if a.bytes@.len() == 16 && all_set(a.bytes@) { Some(Term::Two(le(a.bytes@.subrange(0, 8)) as u64, le(a.bytes@.subrange(8, 16)) as u64)) }
+            else { None },
+        _ => None,
+    }
+}
+
 // ------------------------------------------------------------------ what a tree says of a run
 
 /// What terms are read in: the outside, and the run's loans.
-pub ghost struct Cx { pub w: Env, pub lent: Seq<usize>, pub loans: Seq<(usize, Val)> }
+pub ghost struct Cx { pub w: Env, pub lent: Seq<usize>, pub loans: Seq<(usize, nat, Val)> }
 
 /// Names the value an `exists` is about: always true.
 pub open spec fn pick<A>(a: A) -> bool { true }
 
-/// `v` is the discriminant of `x`, in one of the dump's types.
-pub open spec fn discr_of(m: MirCrate, x: Val, v: Val) -> bool {
-    exists|a: int| 0 <= a < m.adts@.len() && {
-        let r = #[trigger] m.adts@[a];
+/// `v` is the discriminant of `x`, of type `adts[a]`.
+pub open spec fn discr_of(m: MirCrate, a: usize, x: Val, v: Val) -> bool {
+    a < m.adts@.len() && {
+        let r = m.adts@[a as int];
         match r.kind {
             AdtKind::Enum => match x {
                 Val::Adt(k, _) => k < r.variants@.len() && r.variants@[k as int].discr is Some && v == Val::Int(r.variants@[k as int].discr->Some_0),
@@ -328,8 +395,12 @@ pub open spec fn discr_of(m: MirCrate, x: Val, v: Val) -> bool {
     }
 }
 
-/// `v` is a value of the name `t`. A name that only stands for something (a literal's bytes, a fn, a unit, a constant of two
-/// halves) says nothing of `v`: what it is, is read off the text.
+/// `v` is what `sem` has for a constant printed so.
+pub open spec fn const_is(m: MirCrate, t: Term, v: Val) -> bool {
+    exists|c: ConstOperand| #[trigger] konst(m, c.const_) == Some(t) && (const_val(m, c) matches Some((u, _)) && u == v)
+}
+
+/// `v` is a value of the name `t`.
 pub open spec fn fits(m: MirCrate, x: Cx, t: Term, v: Val) -> bool
     decreases t,
 {
@@ -338,7 +409,7 @@ pub open spec fn fits(m: MirCrate, x: Cx, t: Term, v: Val) -> bool
         Term::Res(k) => (x.w.ret)(k as nat) == Some(v),
         Term::Kept(q, k) => q < x.lent.len() && v == (x.w.left)(x.lent[q as int] as int, k as nat),
         Term::Num(_, n) => v == Val::Int(n as u128),
-        Term::Two(_, _) | Term::Lit(_) | Term::Fn(_) | Term::Unit(_) => true,
+        Term::Two(_, _) | Term::Lit(_) | Term::Fn(_) | Term::Unit(_) => const_is(m, t, v),
         Term::Tuple(ts) => v matches Val::Tup(vs) && fit(m, x, *ts, vs),
         Term::Array(ts) => v matches Val::Arr(vs) && fit(m, x, *ts, vs),
         Term::Adt(_, k, ts) => v matches Val::Adt(j, vs) && j == k && fit(m, x, *ts, vs),
@@ -347,22 +418,18 @@ pub open spec fn fits(m: MirCrate, x: Cx, t: Term, v: Val) -> bool
         Term::Elem(b, i) => exists|u: Val| #[trigger] pick(u) && fits(m, x, *b, u) && v == get(u, PE::Index(i as nat)),
         // only ever under `Ref` and `Mut`
         Term::Star(_) => false,
-        // what a reference into a place behind an unknown one holds is not told, but which place it is
+        // behind an unknown `&`; `known` has no `&` of a place behind a `&mut`
         Term::Ref(b) => v matches Val::Shr(u) && if far(*b) { exists|r: PRes| #[trigger] pick(r) && at(m, x, *b, r) && (r matches PRes::Snap(z) ==> z == *u) }
             else { fits(m, x, *b, *u) },
         Term::Mut(b) => v matches Val::Mut(l) && at(m, x, *b, PRes::At(l)),
-        Term::MutAt(q, b) | Term::RawAt(q, b) | Term::RawMutAt(q, b) => q < x.lent.len() && v == addr(x.lent[q as int])
-            && exists|j: int| 0 <= j < x.loans.len() && (#[trigger] x.loans[j]).0 == x.lent[q as int] && fits(m, x, *b, x.loans[j].1),
+        Term::MutAt(q, k, b) | Term::RawAt(q, k, b) | Term::RawMutAt(q, k, b) => q < x.lent.len() && v == addr(x.lent[q as int])
+            && exists|j: int| 0 <= j < x.loans.len() && (#[trigger] x.loans[j]).0 == x.lent[q as int] && x.loans[j].1 == k && fits(m, x, *b, x.loans[j].2),
         Term::Cast(b) => fits(m, x, *b, v),
         Term::Conv(b, f, g) => exists|n: u128| #[trigger] pick(n) && fits(m, x, *b, Val::Int(n)) && v == Val::Int(cast(f, g, n)),
-        Term::Tag(b) => exists|u: Val| #[trigger] pick(u) && fits(m, x, *b, u) && discr_of(m, u, v),
-        // behind a `&mut` the length is not told
+        Term::Tag(b, a) => exists|u: Val| #[trigger] pick(u) && fits(m, x, *b, u) && discr_of(m, a, u, v),
+        // `known` has it of a `&` only
         Term::Meta(b) => v is Int && exists|u: Val| #[trigger] pick(u) && fits(m, x, *b, u)
             && (u matches Val::Shr(p) ==> *p matches Val::Arr(vs) && v == Val::Int(vs.len() as u128)),
-        Term::Eq(a, b) => exists|n: u128, k: u128, it: CTy| fits(m, x, *a, Val::Int(n)) && fits(m, x, *b, Val::Int(k))
-            && v == Val::Int(#[trigger] binop(COp::Eq, it, n, k)),
-        Term::And(a, b) => exists|n: u128, k: u128, it: CTy| fits(m, x, *a, Val::Int(n)) && fits(m, x, *b, Val::Int(k))
-            && v == Val::Int(#[trigger] binop(COp::BitAnd, it, n, k)),
     }
 }
 
@@ -403,7 +470,7 @@ pub open spec fn path(m: MirCrate, x: Cx, t: Tree, n: nat, did: Seq<Did>, end: E
             else { path(m, x, *t2, n + 1, did.drop_first(), end) },
         Tree::Stop(a) => did.len() == 1 && act_fits(m, x, a, did[0]) && end is Stopped,
         Tree::Match(b, cs) => exists|v: u128| #[trigger] pick(v) && fits(m, x, *b, Val::Int(v)) && path_at(m, x, v, *cs, n, did, end),
-        Tree::Return(None) => did.len() == 0 && end is Returned,
+        Tree::Return(None) => did.len() == 0 && end == End::Returned((x.w.start)(0)),
         Tree::Return(Some(b)) => did.len() == 0 && (end matches End::Returned(v) && fits(m, x, b, v)),
         Tree::Never => false,
     }
@@ -426,16 +493,38 @@ pub open spec fn to_slice(m: MirCrate, from: Option<Ty>, to: Ty) -> bool {
         && rigid(m, p) matches Some(RigidTy::Array(_, _)) && rigid(m, q) matches Some(RigidTy::Slice(_))
 }
 
-pub open spec fn known_op(m: MirCrate, o: Operand) -> bool {
-    match o { Operand::Copy(_) | Operand::Move(_) => true, Operand::Constant(c) => const_val(m, c) is Some, _ => false }
+/// `sem` takes each projection of `ps` from `k` on, `t` being the type there. No step through a raw pointer; `shared`: none through a
+/// `&mut` either.
+pub open spec fn steps_ok(m: MirCrate, t: Ty, ps: Seq<ProjectionElem>, k: nat, shared: bool) -> bool
+    decreases ps.len() - k,
+{
+    k >= ps.len() || {
+        &&& match ps[k as int] {
+            ProjectionElem::Deref => rigid(m, t) matches Some(RigidTy::Ref(_, _, u)) && (shared ==> u is Not),
+            ProjectionElem::Field(_, _) | ProjectionElem::Downcast(_) => true,
+            ProjectionElem::ConstantIndex { from_end, .. } => !from_end,
+            _ => false,
+        }
+        &&& proj_ty(m, t, ps[k as int]) matches Some(u) && steps_ok(m, u, ps, k + 1, shared)
+    }
 }
 
-pub open spec fn known_ops(m: MirCrate, os: Seq<Operand>) -> bool { forall|k: int| 0 <= k < os.len() ==> known_op(m, #[trigger] os[k]) }
+pub open spec fn known_place(m: MirCrate, b: Body, p: Place, shared: bool) -> bool {
+    p.local < b.locals@.len() && steps_ok(m, b.locals@[p.local as int].ty, p.projection@, 0, shared)
+}
+
+pub open spec fn whole(b: Body, p: Place) -> bool { p.projection@.len() == 0 && p.local < b.locals@.len() }
+
+pub open spec fn known_op(m: MirCrate, b: Body, o: Operand) -> bool {
+    match o { Operand::Copy(p) => known_place(m, b, p, false), Operand::Move(p) => known_place(m, b, p, false), Operand::Constant(c) => const_val(m, c) is Some, _ => false }
+}
+
+pub open spec fn known_ops(m: MirCrate, b: Body, os: Seq<Operand>) -> bool { forall|k: int| 0 <= k < os.len() ==> known_op(m, b, #[trigger] os[k]) }
 
 pub open spec fn int_op(m: MirCrate, b: Body, o: Operand) -> bool { op_ty(m, b, o) matches Some(t) && int_ty(m, t) is Some }
 
 pub open spec fn slice_ref(m: MirCrate, t: Option<Ty>) -> bool {
-    t matches Some(t) && rigid(m, t) matches Some(RigidTy::Ref(_, p, _)) && rigid(m, p) matches Some(RigidTy::Slice(_))
+    t matches Some(t) && rigid(m, t) matches Some(RigidTy::Ref(_, p, Mutability::Not)) && rigid(m, p) matches Some(RigidTy::Slice(_))
 }
 
 /// An enum each of whose variants has a discriminant, or a struct.
@@ -445,27 +534,30 @@ pub open spec fn known_adt(a: Adt) -> bool {
 
 pub open spec fn known_rv(m: MirCrate, b: Body, rv: Rvalue) -> bool {
     match rv {
-        Rvalue::Use(o, _) => known_op(m, o),
-        Rvalue::CopyForDeref(_) => true,
-        Rvalue::Aggregate(k, os) => known_ops(m, os@) && (k is Array || k is Tuple || k matches AggregateKind::Adt(_, _, _, _, None)),
-        Rvalue::Ref(_, k, _) => k is Shared || k is Mut,
-        Rvalue::AddressOf(k, _) => is_raw_kind(k),
-        Rvalue::Discriminant(p) => place_ty(m, b, p) matches Some(t) && adt_row(m, t) matches Some(a) && known_adt(a),
-        Rvalue::Cast(k, o, to) => known_op(m, o) && match k {
+        Rvalue::Use(o, _) => known_op(m, b, o),
+        Rvalue::CopyForDeref(p) => known_place(m, b, p, false),
+        Rvalue::Aggregate(k, os) => known_ops(m, b, os@) && (k is Array || k is Tuple || k matches AggregateKind::Adt(_, _, _, _, None)),
+        Rvalue::Ref(_, k, p) => match k {
+            BorrowKind::Shared => known_place(m, b, p, true),
+            BorrowKind::Mut { .. } => known_place(m, b, p, false) && (whole(b, p) || derefs(p.projection@)),
+            _ => false,
+        },
+        Rvalue::AddressOf(k, p) => is_raw_kind(k) && whole(b, p),
+        Rvalue::Discriminant(p) => known_place(m, b, p, false) && (place_ty(m, b, p) matches Some(t) && adt_row(m, t) matches Some(a) && known_adt(a)),
+        Rvalue::Cast(k, o, to) => known_op(m, b, o) && match k {
             CastKind::PtrToPtr => true,
             CastKind::IntToInt => int_op(m, b, o) && int_ty(m, to) is Some,
             CastKind::PointerCoercion(PointerCoercion::Unsize) => to_slice(m, op_ty(m, b, o), to),
             _ => false,
         },
-        Rvalue::BinaryOp(op, x, y) => (op is Eq || op is BitAnd) && known_op(m, x) && known_op(m, y) && int_op(m, b, x) && int_op(m, b, y),
-        Rvalue::UnaryOp(op, x) => op is PtrMetadata && known_op(m, x) && slice_ref(m, op_ty(m, b, x)),
+        Rvalue::UnaryOp(op, x) => op is PtrMetadata && known_op(m, b, x) && slice_ref(m, op_ty(m, b, x)),
         _ => false,
     }
 }
 
 pub open spec fn known_stmt(m: MirCrate, b: Body, s: Statement) -> bool {
     match s.kind {
-        StatementKind::Assign(p, rv) => p.projection@.len() == 0 && p.local < b.locals@.len() && known_rv(m, b, rv),
+        StatementKind::Assign(p, rv) => whole(b, p) && known_rv(m, b, rv),
         StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop => true,
         _ => false,
     }
@@ -473,11 +565,11 @@ pub open spec fn known_stmt(m: MirCrate, b: Body, s: Statement) -> bool {
 
 pub open spec fn known_term(m: MirCrate, b: Body, t: TerminatorKind) -> bool {
     match t {
-        TerminatorKind::Goto { .. } | TerminatorKind::Return | TerminatorKind::Drop { .. } | TerminatorKind::Unreachable | TerminatorKind::Resume
-        | TerminatorKind::Abort => true,
-        TerminatorKind::SwitchInt { discr, .. } => known_op(m, discr),
-        TerminatorKind::Call { func, args, destination, .. } => callee_of(m, func) is Some && known_ops(m, args@)
-            && destination.projection@.len() == 0 && destination.local < b.locals@.len(),
+        TerminatorKind::Goto { .. } | TerminatorKind::Return | TerminatorKind::Unreachable | TerminatorKind::Resume | TerminatorKind::Abort => true,
+        TerminatorKind::Drop { place, .. } => known_place(m, b, place, false),
+        TerminatorKind::SwitchInt { discr, .. } => known_op(m, b, discr),
+        TerminatorKind::Call { func, args, destination, .. } => callee_of(m, func) matches Some((j, _)) && still(m, j) && known_ops(m, b, args@)
+            && whole(b, destination),
         _ => false,
     }
 }
@@ -486,10 +578,21 @@ pub open spec fn known_block(m: MirCrate, b: Body, k: BasicBlock) -> bool {
     known_term(m, b, k.terminator.kind) && forall|i: int| 0 <= i < k.statements@.len() ==> known_stmt(m, b, #[trigger] k.statements@[i])
 }
 
-/// **`crun` has a rule for all `b` holds**: each constant has a value, each operator and cast is one of `sem`'s at `sem`'s types, or one
-/// `cstmt` adds. So where `crun` has no step, an operand's value does not have the shape its type gives it: undefined behaviour
-/// (that a well-typed run of `sem` never gets there is no theorem here: it is what `sem` is trusted to be, P-MIR).
-pub open spec fn known(m: MirCrate, b: Body) -> bool { forall|k: int| 0 <= k < b.blocks@.len() ==> known_block(m, b, #[trigger] b.blocks@[k]) }
+/// Each block a run may go to from `k` has a smaller number in `d`.
+pub open spec fn falls_at(b: Body, d: Seq<nat>, k: int) -> bool {
+    let ss = succ_seq(b.blocks@[k].terminator.kind);
+    forall|j: int| 0 <= j < ss.len() ==> (#[trigger] ss[j]) < d.len() && d[ss[j] as int] < d[k]
+}
+
+pub open spec fn falls(b: Body, d: Seq<nat>) -> bool { d.len() == b.blocks@.len() && forall|k: int| 0 <= k < d.len() ==> #[trigger] falls_at(b, d, k) }
+
+/// **`crun` has a rule for all `b` holds**, reached or not: each constant has a value, each place, operator and cast is one `sem` or
+/// `cstmt` takes at its types, no callee is a vtable's slot, and there is no loop. So where `crun` has no step, however much fuel, an
+/// operand's value does not have the shape its type gives it, or a mark `Unreachable` is reached: undefined behaviour (that a well-typed
+/// run never gets there is no theorem here).
+pub open spec fn known(m: MirCrate, b: Body) -> bool {
+    (forall|k: int| 0 <= k < b.blocks@.len() ==> known_block(m, b, #[trigger] b.blocks@[k])) && exists|d: Seq<nat>| falls(b, d)
+}
 
 // ------------------------------------------------------------------ after a panic
 
@@ -585,15 +688,13 @@ pub open spec fn term_text(m: MirCrate, t: Term) -> Seq<u8>
         Term::Star(b) => b"(*"@ + term_text(m, *b) + b")"@,
         Term::Ref(b) => b"&"@ + term_text(m, *b),
         Term::Mut(b) => b"&mut "@ + term_text(m, *b),
-        Term::MutAt(q, b) => b"&mut#"@ + digits(q as nat) + b" "@ + term_text(m, *b),
-        Term::RawAt(q, b) => b"&raw#"@ + digits(q as nat) + b" "@ + term_text(m, *b),
-        Term::RawMutAt(q, b) => b"&raw mut#"@ + digits(q as nat) + b" "@ + term_text(m, *b),
+        Term::MutAt(q, k, b) => b"&mut#"@ + digits(q as nat) + b"/"@ + digits(k as nat) + b" "@ + term_text(m, *b),
+        Term::RawAt(q, k, b) => b"&raw#"@ + digits(q as nat) + b"/"@ + digits(k as nat) + b" "@ + term_text(m, *b),
+        Term::RawMutAt(q, k, b) => b"&raw mut#"@ + digits(q as nat) + b"/"@ + digits(k as nat) + b" "@ + term_text(m, *b),
         Term::Conv(b, f, it) => b"("@ + term_text(m, *b) + b": "@ + ity_text(f) + b" as "@ + ity_text(it) + b")"@,
         Term::Cast(b) => b"cast("@ + term_text(m, *b) + b")"@,
-        Term::Tag(b) => b"tag("@ + term_text(m, *b) + b")"@,
+        Term::Tag(b, a) => b"tag("@ + term_text(m, *b) + b": "@ + adt_name(m, a) + b")"@,
         Term::Meta(b) => b"len("@ + term_text(m, *b) + b")"@,
-        Term::Eq(a, b) => b"eq("@ + term_text(m, *a) + b", "@ + term_text(m, *b) + b")"@,
-        Term::And(a, b) => b"and("@ + term_text(m, *a) + b", "@ + term_text(m, *b) + b")"@,
     }
 }
 
