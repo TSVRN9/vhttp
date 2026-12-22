@@ -1,4 +1,4 @@
-//! `AdmissionApi`'s implementation (bind-retry): the Retry token key, the check of a token a client Initial carries, and
+//! `AdmissionApi`'s implementation: the Retry token key, the check of a token a client Initial carries, and
 //! the Retry packet (RFC 9000 §8.1.2, §17.2.5; RFC 9001 §5.8). No state is kept per client: the token carries its expiry
 //! and the original DCID, authenticated with the client's address under the key (quinn's and ngtcp2's tokens carry the
 //! same three; quiche leaves the token to its application). The token does not bind the Retry's Source Connection ID, which

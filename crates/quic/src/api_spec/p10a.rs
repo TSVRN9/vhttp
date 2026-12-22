@@ -2,7 +2,7 @@
 //! - a handshake deadline set once at accept (`hs_deadline`), never refreshed; at it an incomplete handshake
 //!   ends silently (`hs_timeout_step`, ruling CONN-IF2-R6), and `next_timeout` covers it (`hs_covered`, one more term
 //!   in `open_timeout`).
-//! - bind-maxconns, bind-retry, cat-C10: a client Initial that matches no connection is admitted, answered with a
+//! - bind-maxconns, cat-C10: a client Initial that matches no connection is admitted, answered with a
 //!   Retry (RFC 9000 §8.1.2) or refused, by `admission_spec`; the Retry packet and token are `rfc_retry_packet` and
 //!   `retry_token` (ruling CONN-IF2-R7).
 //! - aud-s6, sc-cf-path-evict: the victim a full path table may evict (`evict_ok`).
@@ -71,7 +71,7 @@ pub enum Admission {
     Refuse,
 }
 
-/// bind-retry's threshold (ruling CONN-IF2-R7): from 8 connections mid-handshake, a token-less Initial gets a Retry
+/// The Retry threshold (ruling CONN-IF2-R7): from 8 connections mid-handshake, a token-less Initial gets a Retry
 /// before it costs a signature (P-256 about 15 ms, RSA-4096 45 ms each: 8 queued is 0.1 to 0.4 s of CPU).
 pub open spec fn retry_hs_at() -> nat {
     8
@@ -81,7 +81,7 @@ pub open spec fn retry_hs_at() -> nat {
 //# Upon receiving the client's Initial packet, the server can request
 //# address validation by sending a Retry packet (Section 17.2.5)
 //# containing a token.
-/// bind-maxconns, bind-retry, cat-C10: `live` slots in use out of `cap`, `hs` of them mid-handshake; `token_ok` the
+/// bind-maxconns, cat-C10: `live` slots in use out of `cap`, `hs` of them mid-handshake; `token_ok` the
 /// Initial carries a valid Retry token for its address. A validated Initial (valid token) is never answered with a
 /// Retry (RFC 9000 §8.1.2 allows one Retry per connection attempt).
 pub open spec fn admission_spec(hs: nat, live: nat, cap: nat, token_ok: bool) -> Admission {

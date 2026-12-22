@@ -1,7 +1,7 @@
 //! CONN-IF-2, Phase 10a's exec and proof contracts (specs in api_spec/p10a.rs):
 //! - `PollMeasureApi` (aud-s4, sc-cf-poll-termination): a measure every datagram `poll_transmit` returns decreases, so
 //!   the shell's poll loop ends without its cap;
-//! - `AdmissionApi` (bind-maxconns, bind-retry, cat-C10): admission and the Retry packet;
+//! - `AdmissionApi` (bind-maxconns, cat-C10): admission and the Retry packet;
 //! - `PathEvictApi` (aud-s6, sc-cf-path-evict): eviction of the oldest evictable path for a new one.
 //! Each is O(d + 1) per call in the bytes it is given. A method carrying the stub marker is an unfilled interface
 //! (rule 8): verify.sh fails main until 10a's fills implement the traits and remove the markers. `PathEvictApi` is
