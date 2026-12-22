@@ -3,7 +3,6 @@
 //! of its row not used for the longest makes room for another. Reading fills it, through a shared reference: hence the locks (`vstd`'s, proved).
 //! What a lock promises of its part, `Clean`, is what a read of the device would have answered. A page is copied out after the lock is let go.
 use crate::redo::*;
-use crate::fmt::copy;
 use db_disk::page::PAGE;
 use std::sync::Arc;
 use vstd::prelude::*;
@@ -204,7 +203,7 @@ impl Shard {
     }
 
     /// Forgets the pages in `ws`, after which `c1` holds of the others.
-    fn forget(&mut self, ws: &Vec<(u64, Vec<u8>)>, Ghost(c): Ghost<Part>, Ghost(c1): Ghost<Part>)
+    fn forget<T>(&mut self, ws: &Vec<(u64, T)>, Ghost(c): Ghost<Part>, Ghost(c1): Ghost<Part>)
         requires
             c.inv(*old(self)),
             c1.s == c.s,
@@ -253,7 +252,7 @@ impl Shard {
 }
 
 /// `ws` has page `k`.
-pub open spec fn among(ws: Seq<(u64, Vec<u8>)>, k: u64) -> bool {
+pub open spec fn among<T>(ws: Seq<(u64, T)>, k: u64) -> bool {
     exists|j: int| 0 <= j < ws.len() && (#[trigger] ws[j]).0 == k
 }
 
@@ -315,7 +314,7 @@ impl Cache {
         }
     }
 
-    pub fn get(&self, k: u64) -> (r: Option<Vec<u8>>)
+    pub fn get(&self, k: u64) -> (r: Option<Arc<Vec<u8>>>)
         ensures
             r matches Some(d) ==> self.clean().ok(k, d@),
     {
@@ -329,20 +328,7 @@ impl Cache {
         let (mut v, h) = self.parts[s].acquire_write();
         let r = v.find(k, Ghost(self.parts@[s as int].pred()));
         h.release_write(v);
-        match r {
-            Some(d) => Some(copy(&d)),
-            None => None,
-        }
-    }
-
-    pub fn put(&self, k: u64, d: &Vec<u8>)
-        requires
-            self.clean().ok(k, d@),
-    {
-        proof {
-            use_type_invariant(self);
-        }
-        self.take(k, Arc::new(copy(d)));
+        r
     }
 
     pub fn take(&self, k: u64, d: Arc<Vec<u8>>)
@@ -362,7 +348,7 @@ impl Cache {
     }
 
     /// The pages in `ws` are about to change, after which `c1` holds of the others.
-    pub fn forget(&mut self, ws: &Vec<(u64, Vec<u8>)>, Ghost(c1): Ghost<Clean>)
+    pub fn forget<T>(&mut self, ws: &Vec<(u64, T)>, Ghost(c1): Ghost<Clean>)
         requires
             forall|k: u64, d: Seq<u8>| #[trigger] old(self).clean().ok(k, d) && !among(ws@, k) ==> c1.ok(k, d),
         ensures

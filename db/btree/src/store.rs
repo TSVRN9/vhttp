@@ -4,6 +4,7 @@
 //! Nothing here speaks of a crash, so no theorem of this crate does either: an implementer that writes each page through to
 //! a device meets every clause and can lose the whole map. All writes between two commits must reach the device
 //! atomically, and that is the implementer's theorem (`dbpager::vol::Vol::commit`, lifted by `btree::lemma_unique`).
+use std::sync::Arc;
 use vstd::prelude::*;
 
 verus! {
@@ -37,7 +38,8 @@ pub trait PageStore: Sized {
     /// No page is left to `alloc`.
     spec fn full(&self) -> bool;
 
-    fn read(&mut self, id: u64) -> (r: Result<Vec<u8>, Self::Err>)
+    /// Page `id`, which the store may go on sharing: nothing is copied.
+    fn read(&mut self, id: u64) -> (r: Result<Arc<Vec<u8>>, Self::Err>)
         requires
             old(self).wf(),
             old(self).pages().dom().contains(id),

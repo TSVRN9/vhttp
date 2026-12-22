@@ -985,7 +985,7 @@ fn grow<S: PageStore>(store: &mut S, root: u64, k: Vec<u8>, id2: u64, Ghost(ts):
     let n = store.alloc()?;
     let ghost p1 = store.pages();
     let ghost a = |x: u64| x == root || x == n;
-    match store.write(n, page) {
+    match store.write(n, copy(page.as_slice())) {
         Err(e) => {
             proof {
                 lemma_kept_but(p1, store.pages(), n, a);
@@ -1127,7 +1127,7 @@ fn shrink<S: PageStore>(store: &mut S, root: u64, c: &Cells, Ghost(t): Ghost<Tre
     }
     let kid = ptr_get(&c.v[0].v, Ghost(u.id));
     let page = store.read(kid)?;
-    match store.write(root, page) {
+    match store.write(root, copy(page.as_slice())) {
         Err(e) => {
             proof {
                 lemma_kept_but(p0, store.pages(), root, of(t));

@@ -137,7 +137,7 @@ fn read_failed(e: Damage) -> (r: DbError)
 }
 
 /// The last thing `ws` writes to page `b`.
-pub open spec fn last_write(ws: Seq<(u64, Vec<u8>)>, b: int) -> Option<Seq<u8>>
+pub open spec fn last_write(ws: Seq<(u64, Arc<Vec<u8>>)>, b: int) -> Option<Seq<u8>>
     decreases ws.len(),
 {
     if ws.len() == 0 {
@@ -150,12 +150,12 @@ pub open spec fn last_write(ws: Seq<(u64, Vec<u8>)>, b: int) -> Option<Seq<u8>>
 }
 
 /// No page twice.
-pub open spec fn once(ws: Seq<(u64, Vec<u8>)>) -> bool {
+pub open spec fn once(ws: Seq<(u64, Arc<Vec<u8>>)>) -> bool {
     forall|i: int, j: int| 0 <= i < j < ws.len() ==> (#[trigger] ws[i]).0 != (#[trigger] ws[j]).0
 }
 
 /// How many of `ws` are not in `m`.
-spec fn news(ws: Seq<(u64, Vec<u8>)>, m: Map<u64, Seq<u8>>) -> nat
+spec fn news(ws: Seq<(u64, Arc<Vec<u8>>)>, m: Map<u64, Seq<u8>>) -> nat
     decreases ws.len(),
 {
     if ws.len() == 0 {
@@ -170,14 +170,14 @@ spec fn news(ws: Seq<(u64, Vec<u8>)>, m: Map<u64, Seq<u8>>) -> nat
 }
 
 /// `rec`, done over where `m` is what the log leaves, writes `ws`.
-spec fn records(rec: Seq<u8>, ws: Seq<(u64, Vec<u8>)>, m: Map<u64, Seq<u8>>) -> bool {
+spec fn records(rec: Seq<u8>, ws: Seq<(u64, Arc<Vec<u8>>)>, m: Map<u64, Seq<u8>>) -> bool {
     &&& rec.len() <= ws.len() * ENTRY
     &&& news(ws, m) * ENTRY <= rec.len()
     &&& forall|b: int| #[trigger] rec_on(rec, b, at(m, b)) == or(last_write(ws, b), at(m, b))
 }
 
 /// `ws` written in order.
-pub open spec fn put_all(s: Pgs, ws: Seq<(u64, Vec<u8>)>) -> Pgs {
+pub open spec fn put_all(s: Pgs, ws: Seq<(u64, Arc<Vec<u8>>)>) -> Pgs {
     Seq::new(s.len(), |b: int| or(last_write(ws, b), s[b]))
 }
 
@@ -939,7 +939,7 @@ impl<D: Disk> Vol<D> {
     }
 
     /// Page `p`; what is returned for a page never stored is not specified.
-    pub fn read(&self, p: u64) -> (r: Result<Vec<u8>, DbError>)
+    pub fn read(&self, p: u64) -> (r: Result<Arc<Vec<u8>>, DbError>)
         requires
             self.inv(),
             !self.dead(),
@@ -956,7 +956,7 @@ impl<D: Disk> Vol<D> {
             assert(at(self.over@, p as int) == top(self.recs(), p as int));
         }
         if let Some(d) = self.over.get(p) {
-            return Ok(copy(d.bytes()));
+            return Ok(d.clone());
         }
         if let Some(d) = self.cache.get(p) {
             return Ok(d);
@@ -966,7 +966,8 @@ impl<D: Disk> Vol<D> {
         }
         match self.here().read(p) {
             Ok(d) => {
-                self.cache.put(p, &d);
+                let d = Arc::new(d);
+                self.cache.take(p, d.clone());
                 Ok(d)
             },
             Err(e) => Err(read_failed(e)),
@@ -1339,7 +1340,7 @@ impl<D: Disk> Vol<D> {
                 fills(s, self.pgs()),
             decreases n - b,
         {
-            let mut ws: Vec<(u64, Vec<u8>)> = Vec::new();
+            let mut ws: Vec<(u64, Arc<Vec<u8>>)> = Vec::new();
             let ghost dv = self.dev();
             let b0 = b;
             proof {
@@ -1380,7 +1381,7 @@ impl<D: Disk> Vol<D> {
                 if self.over.get(b as u64).is_none() {
                     let d = self.look(b as u64)?;
                     let ghost w0 = ws@;
-                    ws.push((b as u64, d));
+                    ws.push((b as u64, Arc::new(d)));
                     proof {
                         assert(ws@.drop_last() =~= w0);
                     }
@@ -1431,7 +1432,7 @@ impl<D: Disk> Vol<D> {
     }
 
     /// `ws` are pages below `n` as they were read from the file.
-    spec fn read_as(&self, ws: Seq<(u64, Vec<u8>)>, n: int) -> bool {
+    spec fn read_as(&self, ws: Seq<(u64, Arc<Vec<u8>>)>, n: int) -> bool {
         forall|j: int| 0 <= j < ws.len() ==> {
             let (b, d) = ((#[trigger] ws[j]).0 as int, ws[j].1@);
             &&& b < n
@@ -1441,7 +1442,7 @@ impl<D: Disk> Vol<D> {
         }
     }
 
-    proof fn lemma_read_as(&self, ws: Seq<(u64, Vec<u8>)>, n: int)
+    proof fn lemma_read_as(&self, ws: Seq<(u64, Arc<Vec<u8>>)>, n: int)
         requires
             self.read_as(ws, n),
             n <= self.pgs().len(),
@@ -1466,7 +1467,7 @@ impl<D: Disk> Vol<D> {
     }
 
     /// Pages that held nothing now hold what was read.
-    proof fn lemma_known(o: &Self, s: &Self, ws: Seq<(u64, Vec<u8>)>, m: Media)
+    proof fn lemma_known(o: &Self, s: &Self, ws: Seq<(u64, Arc<Vec<u8>>)>, m: Media)
         requires
             o.came_from(m),
             s.calm(o),
@@ -1498,7 +1499,7 @@ impl<D: Disk> Vol<D> {
     }
 
     /// `append`, then `sync`.
-    pub fn commit(&mut self, ws: Vec<(u64, Vec<u8>)>) -> (r: Result<(), DbError>)
+    pub fn commit(&mut self, ws: Vec<(u64, Arc<Vec<u8>>)>) -> (r: Result<(), DbError>)
         requires
             old(self).inv(),
             !old(self).dead(),
@@ -1570,7 +1571,7 @@ impl<D: Disk> Vol<D> {
     /// Commits all of `ws` or none of it. A crash still returns to `safe`, which a `sync` brings up to here; if the log has no
     /// room this does so itself, for the batches before this one, and says so. A batch larger than the log is refused.
     /// The device is not touched but for that.
-    pub fn append(&mut self, ws: Vec<(u64, Vec<u8>)>) -> (r: Result<bool, DbError>)
+    pub fn append(&mut self, ws: Vec<(u64, Arc<Vec<u8>>)>) -> (r: Result<bool, DbError>)
         requires
             old(self).inv(),
             !old(self).dead(),
@@ -1717,7 +1718,7 @@ impl<D: Disk> Vol<D> {
     }
 
     /// What is in memory follows the log, which took the record of `ws` in state `o`.
-    fn took(&mut self, ws: Vec<(u64, Vec<u8>)>, Ghost(o): Ghost<Self>, Ghost(rec): Ghost<Seq<u8>>)
+    fn took(&mut self, ws: Vec<(u64, Arc<Vec<u8>>)>, Ghost(o): Ghost<Self>, Ghost(rec): Ghost<Seq<u8>>)
         requires
             o.inv(),
             !o.dead(),
@@ -2088,7 +2089,7 @@ proof fn lemma_either(h0: History<Pgs>, h1: History<Pgs>, s: Pgs, a: Pgs, b: Pgs
 }
 
 /// The log's record of a batch, where the log has `over` already.
-fn record(ws: &Vec<(u64, Vec<u8>)>, over: &Pages, Ghost(n): Ghost<nat>) -> (rec: Vec<u8>)
+fn record(ws: &Vec<(u64, Arc<Vec<u8>>)>, over: &Pages, Ghost(n): Ghost<nat>) -> (rec: Vec<u8>)
     requires
         ws@.len() <= MAX_BATCH,
         once(ws@),
@@ -2163,7 +2164,7 @@ pub open spec fn stored_to(s: Pgs, n: int) -> bool {
 }
 
 /// What `last_write` finds is in the list.
-pub proof fn lemma_last_write(ws: Seq<(u64, Vec<u8>)>, b: int)
+pub proof fn lemma_last_write(ws: Seq<(u64, Arc<Vec<u8>>)>, b: int)
     requires
         last_write(ws, b) is Some,
     ensures
@@ -2478,7 +2479,7 @@ proof fn lemma_atomic(h0: History<Pgs>, h1: History<Pgs>, h2: History<Pgs>, s: P
 }
 
 /// Pages a batch does not write are as they were.
-proof fn lemma_forget(s: Pgs, ws: Seq<(u64, Vec<u8>)>, faulty: bool)
+proof fn lemma_forget(s: Pgs, ws: Seq<(u64, Arc<Vec<u8>>)>, faulty: bool)
     ensures
         forall|k: u64, d: Seq<u8>| #[trigger] (Clean { pages: s, faulty }).ok(k, d) && !among(ws, k) ==> (Clean {
             pages: put_all(s, ws),
@@ -2654,7 +2655,7 @@ fn replay(n: usize, recs: Vec<Vec<u8>>) -> (r: Pages)
 }
 
 /// Moves the pages of a batch into the overlay.
-fn keep(over: &mut Pages, ws: Vec<(u64, Vec<u8>)>, Ghost(n): Ghost<nat>)
+fn keep(over: &mut Pages, ws: Vec<(u64, Arc<Vec<u8>>)>, Ghost(n): Ghost<nat>)
     requires
         n < usize::MAX,
         old(over).inv(),
@@ -2682,8 +2683,7 @@ fn keep(over: &mut Pages, ws: Vec<(u64, Vec<u8>)>, Ghost(n): Ghost<nat>)
             forall|b: int| 0 <= b < n ==> #[trigger] at(over@, b) == or(last_write(w0.take(i as int), b), at(old(over)@, b)),
         decreases m - i,
     {
-        let mut x: (u64, Vec<u8>) = (0, Vec::new());
-        ws.set_and_swap(i, &mut x);
+        let x: (u64, Arc<Vec<u8>>) = (ws[i].0, ws[i].1.clone());
         proof {
             assert(x == w0[i as int]);
             assert(w0.take(i + 1).drop_last() =~= w0.take(i as int));
@@ -2695,7 +2695,7 @@ fn keep(over: &mut Pages, ws: Vec<(u64, Vec<u8>)>, Ghost(n): Ghost<nat>)
             }
         }
         let ghost (o, k, y) = (over@, x.0, x.1@);
-        over.set(x.0, Arc::new(x.1));
+        over.set(x.0, x.1);
         proof {
             assert forall|b: int| 0 <= b < n implies #[trigger] at(over@, b) == or(last_write(w0.take(i + 1), b), at(old(over)@, b)) by {
                 assert(at(o, b) == or(last_write(w0.take(i as int), b), at(old(over)@, b)));

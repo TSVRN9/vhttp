@@ -19,6 +19,7 @@ use dbtree::store::PageStore;
 use dbtree::tree::Pages;
 #[cfg(verus_only)]
 use dbtree::check::yes;
+use std::sync::Arc;
 use vstd::prelude::*;
 
 verus! {
@@ -321,7 +322,7 @@ pub open spec fn too_small(blocks: nat, log: u64) -> bool {
 pub struct Pager<D: Disk> {
     vol: Vol<D>,
     /// This transaction's pages.
-    dirty: Table,
+    dirty: Table<Arc<Vec<u8>>>,
     /// The allocator now, and as committed.
     m: Meta,
     m0: Meta,
@@ -762,7 +763,7 @@ impl<D: Disk> Pager<D> {
     }
 
     /// Page `id` of the transaction.
-    fn get(&self, id: u64) -> (r: Result<Vec<u8>, DbError>)
+    fn get(&self, id: u64) -> (r: Result<Arc<Vec<u8>>, DbError>)
         requires
             self.inv(),
             !self.dead(),
@@ -775,7 +776,7 @@ impl<D: Disk> Pager<D> {
     {
         assert(self.now()[id as int] == or(at(self.dirty@, id as int), self.pgs()[id as int]));
         if let Some(d) = self.dirty.get(id) {
-            return Ok(copy(d));
+            return Ok(d.clone());
         }
         self.vol.read(id)
     }
@@ -797,7 +798,7 @@ impl<D: Disk> Pager<D> {
         proof {
             lemma_fewer(self.dirty@, self.vol.pgs().len());
         }
-        self.dirty.set(id, d);
+        self.dirty.set(id, Arc::new(d));
         assert(self.now() =~= old(self).now().update(id as int, Some(d@)));
     }
 
@@ -1079,8 +1080,8 @@ impl<D: Disk> Pager<D> {
             return Err(DbError::Full);
         }
         let m = Meta { head: 0, hwm: 1, root: 0 };
-        let mut ws: Vec<(u64, Vec<u8>)> = Vec::with_capacity(1);
-        ws.push((0, meta_of(&m)));
+        let mut ws: Vec<(u64, Arc<Vec<u8>>)> = Vec::with_capacity(1);
+        ws.push((0, Arc::new(meta_of(&m))));
         proof {
             lemma_meta(m);
         }
@@ -1297,7 +1298,7 @@ proof fn lemma_no_dirty(m: Map<u64, Seq<u8>>)
 }
 
 /// A list of the pages writes what they are.
-proof fn lemma_drained(ws: Seq<(u64, Vec<u8>)>, m: Map<u64, Seq<u8>>, b: int)
+proof fn lemma_drained(ws: Seq<(u64, Arc<Vec<u8>>)>, m: Map<u64, Seq<u8>>, b: int)
     requires
         lists(ws, m),
         0 <= b <= u64::MAX,
@@ -1312,7 +1313,7 @@ proof fn lemma_drained(ws: Seq<(u64, Vec<u8>)>, m: Map<u64, Seq<u8>>, b: int)
     }
 }
 
-proof fn lemma_written(ws: Seq<(u64, Vec<u8>)>, j: int)
+proof fn lemma_written(ws: Seq<(u64, Arc<Vec<u8>>)>, j: int)
     requires
         0 <= j < ws.len(),
     ensures
@@ -1441,7 +1442,7 @@ impl<D: Disk> PageStore for Pager<D> {
         self.ghost_writes()
     }
 
-    fn read(&mut self, id: u64) -> (r: Result<Vec<u8>, DbError>) {
+    fn read(&mut self, id: u64) -> (r: Result<Arc<Vec<u8>>, DbError>) {
         self.r = Ghost(self.r@ + 1);
         proof {
             lemma_used_map(self.now(), self.m, self.fl@);
@@ -1610,7 +1611,7 @@ impl<'a, D: Disk> PageStore for Reader<'a, D> {
         true
     }
 
-    fn read(&mut self, id: u64) -> (r: Result<Vec<u8>, DbError>) {
+    fn read(&mut self, id: u64) -> (r: Result<Arc<Vec<u8>>, DbError>) {
         self.r = Ghost(self.r@ + 1);
         proof {
             lemma_used_map(self.p.now(), self.p.m, self.p.fl@);

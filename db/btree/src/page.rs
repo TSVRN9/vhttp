@@ -8,13 +8,14 @@ use crate::tree::splice;
 #[cfg(verus_only)]
 use crate::update::{entry, opt, place};
 use dbspec::bytes::*;
+use std::sync::Arc;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
 
 verus! {
 
 pub struct Node {
-    pub b: Vec<u8>,
+    pub b: Arc<Vec<u8>>,
     pub leaf: bool,
     /// How many cells it has.
     pub n: usize,
@@ -202,7 +203,7 @@ impl Node {
         &&& self.n == self.c@.len()
     }
 
-    pub fn new(b: Vec<u8>, Ghost(leaf): Ghost<bool>, Ghost(c): Ghost<Seq<CellV>>) -> (r: Node)
+    pub fn new(b: Arc<Vec<u8>>, Ghost(leaf): Ghost<bool>, Ghost(c): Ghost<Seq<CellV>>) -> (r: Node)
         requires
             b@ == enc(leaf, c),
             size(c) <= CAP,
