@@ -209,6 +209,9 @@ fn rs_ack_ok(
         return;
     }
     proof {
+        // `rec_ack_step` allows what follows only here; stated before the pass, whose facts make a failed search
+        // for it exceed the rlimit.
+        assert(cnt > 0);
         o.lemma_wf();
         r.lemma_wf();
     }
