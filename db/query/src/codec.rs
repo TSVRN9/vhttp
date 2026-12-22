@@ -135,36 +135,95 @@ proof fn lemma_esc_order(a: Seq<u8>, b: Seq<u8>, s: Seq<u8>, t: Seq<u8>)
     }
 }
 
+/// A first byte that both have does not matter.
+proof fn lemma_tag(g: u8, a: Seq<u8>, b: Seq<u8>, x: Seq<u8>, y: Seq<u8>)
+    requires
+        bytes_lt(a, b),
+        x == seq![g] + a,
+        y == seq![g] + b,
+    ensures
+        bytes_lt(x, y),
+{
+    lemma_prefix(seq![g], a, b);
+}
+
+/// The smaller first byte comes first.
+proof fn lemma_first(x: Seq<u8>, y: Seq<u8>)
+    requires
+        x.len() > 0,
+        y.len() > 0,
+        x[0] < y[0],
+    ensures
+        bytes_lt(x, y),
+{
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_enc_int_order(p: i64, q: i64, s: Seq<u8>, t: Seq<u8>)
+    requires
+        p < q,
+    ensures
+        bytes_lt(enc_val(Val::Int(p)) + s, enc_val(Val::Int(q)) + t),
+{
+    hide(bytes_cmp);
+    hide(be);
+    let x = enc_val(Val::Int(p)) + s;
+    let y = enc_val(Val::Int(q)) + t;
+    assert(pow256(8) == 0x1_0000_0000_0000_0000) by (compute);
+    lemma_be_order(off(p), off(q), 8, s, t);
+    assert(x =~= seq![3u8] + (be(off(p), 8) + s));
+    assert(y =~= seq![3u8] + (be(off(q), 8) + t));
+    lemma_tag(3, be(off(p), 8) + s, be(off(q), 8) + t, x, y);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_enc_text_order(p: Seq<u8>, q: Seq<u8>, s: Seq<u8>, t: Seq<u8>)
+    requires
+        bytes_lt(p, q),
+    ensures
+        bytes_lt(enc_val(Val::Text(p)) + s, enc_val(Val::Text(q)) + t),
+{
+    hide(bytes_cmp);
+    hide(esc);
+    let x = enc_val(Val::Text(p)) + s;
+    let y = enc_val(Val::Text(q)) + t;
+    lemma_esc_order(p, q, s, t);
+    assert(x =~= seq![4u8] + (esc(p) + s));
+    assert(y =~= seq![4u8] + (esc(q) + t));
+    lemma_tag(4, esc(p) + s, esc(q) + t, x, y);
+}
+
+#[verifier::spinoff_prover]
 pub proof fn lemma_enc_val_order(a: SVal, b: SVal, s: Seq<u8>, t: Seq<u8>)
     requires
         val_cmp(a, b) == Ordering::Less,
     ensures
         bytes_lt(enc_val(a) + s, enc_val(b) + t),
 {
-    reveal_with_fuel(bytes_cmp, 3);
+    hide(bytes_cmp);
+    hide(esc);
+    hide(be);
     let x = enc_val(a) + s;
     let y = enc_val(b) + t;
     match (a, b) {
         (Val::Bool(p), Val::Bool(q)) => {
-            assert(x[0] == y[0]);
+            let g = x[0];
+            assert(x =~= seq![g] + x.skip(1));
+            assert(y =~= seq![g] + y.skip(1));
             assert(x.skip(1)[0] == 0 && y.skip(1)[0] == 1);
+            lemma_first(x.skip(1), y.skip(1));
+            lemma_tag(g, x.skip(1), y.skip(1), x, y);
         },
         (Val::Int(p), Val::Int(q)) => {
-            assert(pow256(8) == 0x1_0000_0000_0000_0000) by (compute);
-            lemma_be_order(off(p), off(q), 8, s, t);
-            assert(x =~= seq![3u8] + (be(off(p), 8) + s));
-            assert(y =~= seq![3u8] + (be(off(q), 8) + t));
-            lemma_prefix(seq![3u8], be(off(p), 8) + s, be(off(q), 8) + t);
+            lemma_enc_int_order(p, q, s, t);
         },
         (Val::Text(p), Val::Text(q)) => {
-            lemma_esc_order(p, q, s, t);
-            assert(x =~= seq![4u8] + (esc(p) + s));
-            assert(y =~= seq![4u8] + (esc(q) + t));
-            lemma_prefix(seq![4u8], esc(p) + s, esc(q) + t);
+            lemma_enc_text_order(p, q, s, t);
         },
         _ => {
             assert(x[0] == rank(a) + 1);
             assert(y[0] == rank(b) + 1);
+            lemma_first(x, y);
         },
     }
 }
