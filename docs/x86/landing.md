@@ -12,7 +12,7 @@ What merging the x86 work into the server's branch changes, what it proves by th
 > same exchanges with it: each prefix of the one is a prefix of the other, up to a panic, and as long as the MIR run has a meaning.
 
 An exchange is a system call's number, its scalar arguments, the bytes sent, the result and the bytes received (`eff::io_of`); `mmap` is none.
-`theorem_exact` removes the last condition: if no run of the MIR body comes to undefined behaviour (`defined(m, i)`, which speaks of the MIR alone), the
+`theorem_exact` removes the last condition: if no honest run of the MIR body comes to undefined behaviour (`defined(m, i)`, which speaks of the MIR alone), the
 claim is `runs_exactly`. Then a statement proved of the source about what the server sends is a statement about the file.
 
 | Hypothesis | Meaning | Who shows it of the shipped file |
@@ -21,7 +21,9 @@ claim is `runs_exactly`. Then a statement proved of the source about what the se
 | `main_refines(img, m, t, i, stk)` | the row of `rt_start`: from every entry `_start` can make, the exchanges of its MIR body | open, and the only one: no function that makes system calls has a row yet, and the server loops for ever (`cl-x86-live`) |
 | `defined(m, i)`, for `runs_exactly` only | the MIR of `rt_start` never comes to undefined behaviour | open: Verus shows it for the verified crates' source, not for the MIR of `core`, `alloc` and the glue |
 
-`check_start` also proves that the kernel can start the file so (`started` is satisfiable, for up to 16 MiB of stack), so the claim is about something.
+`check_start` returns true only if all of this holds of the file but the two open hypotheses (`start_right`). It takes the row of `rt_start` in either form:
+`main_refines`, or `eff_whole::main_row`, which is what a table of rows with effects gives. It also proves that the kernel can start the file so
+(`started` is satisfiable, for up to 16 MiB of stack), so the claim is about something.
 That `m` is the dump of the build and `m.insts[i]` its `os_static::rt_start` is for the gate to check that will run the rows (§2).
 
 The rest of the claim is in the definitions, to be read as part of it:
@@ -57,7 +59,7 @@ so that every source theorem carries over without being stated again.
 | Every instruction form of our crates is one the checker takes | done but for CALL, UD2 and indirect jumps (design §8.3) |
 | `sem_eff` gives `mmap` a row, without an exchange | done: `sem_eff_sys::map_leaf`; the answers are a choice of `Places`, checked against `sys::mmap_ok` |
 | Entry and exit of the functions below `rt_start` that allocate or make system calls, on `sem_eff::Mem` | stated (`eff_abi`, design §7.4); the row of `rt_start` gives `main_refines` (`eff_whole`). `tv` does not check such rows yet |
-| Rows for all functions `main` reaches | open. The census (design §8) is the measure: 13 of 851 are accepted. 651 stop at a signature, for which entry and exit of heap owners and `&mut` structs are the line above |
+| Rows for all functions `main` reaches | open. The census (design §8) is the measure: 14 of 851 are accepted. 651 stop at a signature, for which entry and exit of heap owners and `&mut` structs are the line above |
 | The producer of cuts and certificates, and the gate that runs `check_table` on the file | open (`cl-x86-land`) |
 | `main`'s own row | open (`cl-x86-live`) |
 
