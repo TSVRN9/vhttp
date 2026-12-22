@@ -51,15 +51,6 @@ pub open spec fn kept(a0: Arena, a1: Arena, stk: u64, m1: MS, go: Go, vt: Option
     &&& go matches Go::Br { c, .. } ==> a1.has(c)
 }
 
-pub proof fn lemma_ext_trans(a: Arena, b: Arena, c: Arena)
-    requires ext(a, b), ext(b, c),
-    ensures ext(a, c),
-{
-    assert forall|i: int| 0 <= i < a.ns@.len() implies a.ns@[i] == #[trigger] c.ns@[i] by {
-        assert(a.ns@[i] == b.ns@[i]);
-    }
-}
-
 /// The relation holds over a longer arena too.
 pub proof fn lemma_rel_ext(a: Arena, b: Arena, stk: u64, m: MS)
     requires ext(a, b), ms_in(a.ns@, stk, m),
