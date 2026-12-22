@@ -65,7 +65,7 @@ pub open spec fn num_at(vs: Seq<EV>, i: int, x: nat) -> bool { 0 <= i < vs.len()
 pub open spec fn ptr_at(vs: Seq<EV>, i: int, p: PV) -> bool { 0 <= i < vs.len() && ptr_arg(vs[i]) == Ok::<PV, Er>(p) }
 
 /// The placement with the answer to one more request.
-pub open spec fn ch_ob(ch: Ch, x: Option<nat>) -> Ch { Ch { ob: ch.ob.push(x), mp: ch.mp, nu: ch.nu } }
+pub open spec fn ch_ob(ch: Ch, x: Option<nat>) -> Ch { Ch { ob: ch.ob.push(x), ..ch } }
 
 pub proof fn lemma_ch_ob(w: Side, ch: Ch, x: Option<nat>, io: ctmir::sem_eff::Io)
     ensures ch_le(ch, ch_ob(ch, x)), forall|e: EEnv, sh: Seq<ctmir::sem_heap::BShape>, n: nat, al: nat| #[trigger] follows(w.fx, e, ch_ob(ch, x), io) && sh.len() == ch.ob.len() ==> #[trigger] (e.heap)(sh, n, al) == x,
@@ -140,9 +140,9 @@ pub open spec fn granted_at(lay: Layout, kn: Known, l: Lie, top: int, a: Mid, b:
     &&& bs == enc_pv(q) && ptr_rep(kn, b.mem, l2, q, b.s.gpr[0] as nat)
 }
 
-/// **`__rust_alloc`** and **`__rust_alloc_zeroed`** (`y`, where its call returns), asked for `n` bytes at a power of two.
+/// The defined case.
 #[verifier::spinoff_prover]
-pub proof fn thm_piece_alloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mid, sym: u64, y: Option<u64>, kn: Known, l: Lie, top: int, j: nat, t: Tgt, rt: Ty)
+proof fn lemma_piece_alloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mid, sym: u64, y: Option<u64>, kn: Known, l: Lie, top: int, j: nat, t: Tgt, rt: Ty)
     -> (r: (Mid, Lie, PV, Seq<AB>, How))
     requires
         match y { None => al_row(img, tab, sym), Some(y) => ze_row(img, tab, sym, y) }, tally(a.ch, a.mem),
@@ -203,15 +203,44 @@ pub open spec fn undefined(w: Side, a: Mid, t: Tgt, l: Leaf, rt: Ty) -> bool {
     forall|e: EEnv| !e.strict ==> #[trigger] leaf(w.m, e, a.mem, a.io, l, t.g, t.vs, rt) == LRes::Err(Er::Ub(Uk::Alloc))
 }
 
-/// A request for no bytes, or at an alignment of 0.
-pub proof fn lemma_none_asked(w: Side, a: Mid, t: Tgt, l: Leaf, rt: Ty, n: nat, al: nat)
-    requires l is Alloc || l is AllocZ, t.vs.len() == 2, num_at(t.vs, 0, n), num_at(t.vs, 1, al), n == 0 || al == 0,
+/// A request for no bytes.
+proof fn lemma_none_asked(w: Side, a: Mid, t: Tgt, l: Leaf, rt: Ty, al: nat)
+    requires l is Alloc || l is AllocZ, t.vs.len() == 2, num_at(t.vs, 0, 0), num_at(t.vs, 1, al),
     ensures undefined(w, a, t, l, rt),
 {
     hide(num_arg);
     assert forall|e: EEnv| !e.strict implies #[trigger] leaf(w.m, e, a.mem, a.io, l, t.g, t.vs, rt) == LRes::Err(Er::Ub(Uk::Alloc)) by {
         lemma_is_heap(w.m, e, a.mem, a.io, l, t.g, t.vs, rt);
     }
+}
+
+/// **`__rust_alloc`** and **`__rust_alloc_zeroed`** (`y`, where its call returns), asked for `n` bytes at a power of two: undefined for none.
+#[verifier::spinoff_prover]
+pub proof fn thm_piece_alloc(w: Side, img: Image, tab: ReTab, lay: Layout, a: Mid, sym: u64, y: Option<u64>, kn: Known, l: Lie, top: int, j: nat, t: Tgt, rt: Ty)
+    -> (r: Option<(Mid, Lie, PV, Seq<AB>, How)>)
+    requires
+        match y { None => al_row(img, tab, sym), Some(y) => ze_row(img, tab, sym, y) }, tally(a.ch, a.mem),
+        enters_ef(img, tab, w.z, lay, if y is None { 0 } else { 16 }, a.s, sym, kn, a.mem, l, top), a.s.gpr[6] == pow2(j), j <= 40,
+        t.vs.len() == 2, num_at(t.vs, 0, a.s.gpr[7] as nat), num_at(t.vs, 1, a.s.gpr[6] as nat),
+    ensures ({
+        let lf = if y is None { Leaf::Alloc } else { Leaf::AllocZ };
+        match r {
+            None => undefined(w, a, t, lf, rt),
+            Some((b, l2, q, bs, h)) => served(w, a, t, lf, rt, b, bs, h) && granted_at(lay, kn, l, top, a, b, l2, q, bs) && b.io == a.io && b.k == a.k,
+        }
+    }),
+{
+    hide(al_row);
+    hide(ze_row);
+    hide(enters_ef);
+    hide(granted_at);
+    hide(undefined);
+    hide(num_arg);
+    hide(tally);
+    if a.s.gpr[7] == 0 {
+        lemma_none_asked(w, a, t, if y is None { Leaf::Alloc } else { Leaf::AllocZ }, rt, a.s.gpr[6] as nat);
+        None
+    } else { Some(lemma_piece_alloc(w, img, tab, lay, a, sym, y, kn, l, top, j, t, rt)) }
 }
 
 /// The block that `q` points to the start of, if there is one of that size and alignment.
