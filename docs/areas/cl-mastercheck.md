@@ -62,7 +62,8 @@ Read, not yet lemmas:
 
 ## Findings against `master::master` (statement at 3b41c653; `turn` ensures its clauses T1, F and G)
 
-Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `critic/acts.rs`, `critic/timers.rs`, `critic/goaway.rs`, `critic/drops.rs`):
+Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `critic/acts.rs`, `critic/timers.rs`, `critic/goaway.rs`, `critic/drops.rs`,
+`critic/paths.rs`):
 
 | id | What the statement allows | Lemma | RFC |
 |----|---------------------------|-------|-----|
@@ -82,6 +83,8 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-32 | The same of a later Initial with another Source Connection ID. | `drops::lemma_other_scid_owed` | 9000 §7.2 |
 | MM-33 | Too strict: two closes the RFC lets a server make, and ours makes, have no ground: more IDs in need of retirement than the limit, and a client that retires the ID its packet came to. | `drops::lemma_no_retirement_limit`, `drops::lemma_no_retired_own_id` | 9000 §5.1.2, §19.16 |
 | MM-34 | The integrity limit is on the length of the whole history: past it every connection may be closed; a connection past its own count need not be. | `drops::lemma_integrity_by_history` | 9001 §6.6 |
+| MM-35 | A path's validation resets neither the window nor the round trip, a MUST; ours resets both (`rec_step_validated`) and so is held to the old ones. | `paths::lemma_validation_resets_nothing` | 9000 §9.4 |
+| MM-36 | Too strict: a lost packet of PATH_CHALLENGE and PATH_RESPONSE alone halves the window; ours takes it for no congestion signal (`path_datagram`). | `paths::lemma_probe_loss_counts` | 9000 §9.4 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
 `received_ok` cannot oblige the server to take it. MM-17, what is left: one draw may be every challenge to one address, so an

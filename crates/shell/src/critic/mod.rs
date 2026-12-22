@@ -17,6 +17,7 @@ pub mod http;
 pub mod keys;
 pub mod master_rejects;
 pub mod master_runs;
+pub mod paths;
 pub mod random;
 pub mod runs;
 pub mod silent;
