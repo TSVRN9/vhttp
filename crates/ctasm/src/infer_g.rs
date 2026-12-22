@@ -891,7 +891,7 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
     if s.dead.is_none() { drop_dead(&mut s, crate::infer_norm::dead_lo(b), CAP); *fuel = s.fuel; }
     if s.dead.is_none() { s.dead = win_dead(&s.ri, a, b); }
     #[cfg(not(verus_keep_ghost))]
-    if std::env::var("CT_ROWS").ok().and_then(|x| u64::from_str_radix(&x, 16).ok()) == Some(pc) { eprintln!("ROWS d{}", a.depth); for r in &s.ri { eprintln!("   {} + {}", r.ts.iter().map(|(v, a)| match v { EV::Pre(v) => format!("{}*pre {}", a, crate::gdbg::vs(v)), EV::Post(v) => format!("{}*{}", a, crate::gdbg::vs(v)) }).collect::<Vec<_>>().join(" "), r.c); } }
+    if std::env::var("CT_ROWS").ok().and_then(|x| u64::from_str_radix(&x, 16).ok()) == Some(pc) { eprintln!("ROWS d{}", a.depth); for r in &s.rc { eprintln!("   C {} == {} mod 2^{}", r.ts.iter().map(|(v, a)| match v { EV::Pre(v) => format!("{}*pre {}", a, crate::gdbg::vs(v)), EV::Post(v) => format!("{}*{}", a, crate::gdbg::vs(v)) }).collect::<Vec<_>>().join(" "), r.r, r.t); } for r in &s.ri { eprintln!("   {} + {}", r.ts.iter().map(|(v, a)| match v { EV::Pre(v) => format!("{}*pre {}", a, crate::gdbg::vs(v)), EV::Post(v) => format!("{}*{}", a, crate::gdbg::vs(v)) }).collect::<Vec<_>>().join(" "), r.c); } }
     let (p, js2, ws, nb) = jsnap(p, &mut s, b);
     let mut js = js1;
     let mut js2 = js2;
@@ -2810,6 +2810,15 @@ fn snap_by2(rows: &Vec<Row>, ts: &Vec<(EV, i128)>, t: u8, r: i128, cw: CWit, poi
     let two = two && ts.len() == 1 && ts[0].1 == 1;
     let (hi, lh, eh) = match if two { ubound2(rows, ts[0].0, false, true) } else { bound_of(rows, ts, true) } { Some(x) => x, None => if sum { match sum_bound(rows, ts, true) { Some(x) => x, None => return None } } else { return None } };
     let (lo, ll, el) = match if two { ubound2(rows, ts[0].0, false, false) } else { bound_of(rows, ts, false) } { Some(x) => x, None => if sum { match sum_bound(rows, ts, false) { Some(x) => x, None => return None } } else { return None } };
+    // the residue class's own point 0 just ruled out by more rows (`r2 = r6 & ~31`, `r6 = r10 - len >= 32`)
+    if two && t >= 1 && t < 64 && r == 0 && lo == 0 && hi > 0 && in_long(rows, ts[0].0, -1) {
+        if let Some(g) = ev_comb(ts, -1, ts, 0) {
+            let mut fuel = WALK_LOW;
+            if let Some((l1, e1, mu)) = walk(rows, &g, 1, &mut fuel) {
+                if mu == 1 { return snap_ends(ts, t, r, cw, point, (hi, lh, eh), (1, l1, e1)); }
+            }
+        }
+    }
     snap_ends(ts, t, r, cw, point, (hi, lh, eh), (lo, ll, el))
 }
 
@@ -3110,12 +3119,12 @@ fn jsnap(p: PremX, s: &mut Sys, b: &AbsState) -> (PremX, Vec<Snap>, Vec<Narrow>,
             li.push((il, 1));
             s.dead = Some(Row { ts: Vec::new(), c: j.lo2 - j.hi2, li, le: Vec::new() });
         }
-        if j.ts.len() == 1 && j.ts[0].1 == 1 && j.lo2 >= 0 && j.lo2 <= j.hi2 {
+        if j.ts.len() == 1 && j.ts[0].1 == 1 && j.lo2 <= j.hi2 {
             match j.ts[0].0 {
                 EV::Post(Var::G(r)) => {
                     let v = b.gpr[gi(r) as usize];
                     if matches!(v.kind, Kind::Num) && (v.range.lo >= 0 || v.range.hi < v.range.lo + 0x1_0000_0000_0000_0000i128)
-                        && (j.lo2 > v.range.lo || j.hi2 < v.range.hi) {
+                        && (j.lo2 >= 0 || j.lo2 >= v.range.lo) && (j.lo2 > v.range.lo || j.hi2 < v.range.hi) {
                         let mut lh: Vec<(u64, u64)> = Vec::new();
                         lh.push((ih, 1));
                         let mut ll: Vec<(u64, u64)> = Vec::new();
@@ -3237,7 +3246,12 @@ fn top_narrows(rows: &Vec<Row>, b: &AbsState, ws: &mut Vec<Narrow>) {
                 z += 1;
             }
             if !seen {
-                if let Some((h, li, le)) = ubound2(rows, EV::Post(Var::G(r)), false, true) {
+                let bd = match ubound2(rows, EV::Post(Var::G(r)), false, true) {
+                    Some(x) if x.0 < LIM => Some(x),
+                    // the largest length, by more rows: the start of a range whose end is in a view (`r7 + r0 <= r6 <= len`)
+                    _ => if v.range.hi >= LIM && in_long(rows, EV::Post(Var::G(r)), 1) { len_top(rows, EV::Post(Var::G(r))) } else { None },
+                };
+                if let Some((h, li, le)) = bd {
                     let mut hi: i128 = 255;
                     let mut n: u8 = 0;
                     while n < 54 && hi < h
@@ -3263,6 +3277,27 @@ fn top_narrows(rows: &Vec<Row>, b: &AbsState, ws: &mut Vec<Narrow>) {
         }
         k += 1;
     }
+}
+
+/// Does a row of three terms or more hold `sg * x`?
+fn in_long(rows: &Vec<Row>, x: EV, sg: i128) -> bool {
+    let mut k = 0;
+    while k < rows.len()
+        invariant k <= rows.len(),
+        decreases rows.len() - k,
+    {
+        if rows[k].ts.len() >= 3 && coef(&rows[k].ts, x) == sg { return true; }
+        k += 1;
+    }
+    false
+}
+
+/// `x <= PTR_MAX` by a chain of rows (`walk`).
+fn len_top(rows: &Vec<Row>, x: EV) -> Option<(i128, Vec<(u64, i128)>, Vec<(u64, i128)>)> {
+    let mut ts: Vec<(EV, i128)> = Vec::new();
+    ts.push((x, 1));
+    let mut fuel = WALK_LOW;
+    match walk(rows, &ts, -PTR_MAX, &mut fuel) { Some((li, le, mu)) => if mu == 1 { Some((PTR_MAX, li, le)) } else { None }, None => None }
 }
 
 /// The best upper (with `up`; else lower) bound on `x` from `rows`, with its provenance: one row on `x` alone
@@ -3734,7 +3769,11 @@ fn below_zero(j: AbsState, c: &AbsState) -> AbsState {
     {
         let v = j.gpr[k];
         if matches!(v.kind, Kind::Num) && v.range.lo < 0 && v.range.lo < c.gpr[k].range.lo {
-            j.gpr.set(k, AbsVal { sec: v.sec, kind: v.kind, range: Range { lo: 0, hi: 0xffff_ffff_ffff_ffffi128, lt: None } });
+            // a counter that only runs down from 0 (`rax = -8·i`) keeps its sign, by two steps
+            let r = if v.range.hi <= 0 && v.range.lo >= -512 { Range { lo: -512, hi: v.range.hi, lt: v.range.lt } }
+                else if v.range.hi <= 0 && v.range.lo >= -65536 { Range { lo: -65536, hi: v.range.hi, lt: v.range.lt } }
+                else { Range { lo: 0, hi: 0xffff_ffff_ffff_ffffi128, lt: None } };
+            j.gpr.set(k, AbsVal { sec: v.sec, kind: v.kind, range: r });
         }
         k += 1;
     }

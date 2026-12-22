@@ -70,7 +70,7 @@ proof fn lemma_gl2(n: spec_fn(EV) -> int, p: EV, x: int, q: EV, y: int)
     lemma_gl1(n, p, x);
 }
 
-proof fn lemma_gl3(n: spec_fn(EV) -> int, p: EV, x: int, q: EV, y: int, r: EV, z: int)
+pub proof fn lemma_gl3(n: spec_fn(EV) -> int, p: EV, x: int, q: EV, y: int, r: EV, z: int)
     ensures glin(n, seq![(p, x), (q, y), (r, z)]) == x * n(p) + y * n(q) + z * n(r),
 {
     assert(seq![(p, x), (q, y), (r, z)].drop_last() =~= seq![(p, x), (q, y)]);
@@ -400,7 +400,9 @@ proof fn lemma_p_xfer_at(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
         _ => seq![],
     };
     let p = p_xfer(e, i, pc, n, a, b);
-    assert(p.pe == x1 + x2 + x3);
+    let x4 = slot_sum(e, i, (pc + n) as u64, a, b);
+    assert(p.pe == x1 + x2 + x3 + x4);
+    crate::gdom_eff_slot::lemma_slot_sum(e, f, pc, a, s, i, n, succ, t, j);
     assert forall|q: int| 0 <= q < x1.len() implies gzero(nn, #[trigger] x1[q]) by {
         if let (Some(d), Some(x)) = (wd(i), aff(i)) {
             if ex(a, b, d, x) || exr(a, b, d, x) { lemma_x1(e, f, pc, a, s, i, n, succ, t, j, d, x); }
@@ -427,7 +429,8 @@ proof fn lemma_p_xfer_at(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Inst
     assert forall|q: int| 0 <= q < p.pe.len() implies gzero(nn, #[trigger] p.pe[q]) by {
         if q < x1.len() { assert(p.pe[q] == x1[q]); }
         else if q < x1.len() + x2.len() { assert(p.pe[q] == x2[q - x1.len()]); }
-        else { assert(p.pe[q] == x3[q - x1.len() - x2.len()]); }
+        else if q < x1.len() + x2.len() + x3.len() { assert(p.pe[q] == x3[q - x1.len() - x2.len()]); }
+        else { assert(p.pe[q] == x4[q - x1.len() - x2.len() - x3.len()]); }
     }
 }
 

@@ -509,7 +509,7 @@ proof fn lemma_bal(f: Frame, vd: AbsVal, x: Aff, vy: AbsVal, vz: AbsVal)
 
 /// `ex2`: the sources' windows place the value in the destination's window, and the bases cancel.
 #[verifier::spinoff_prover]
-proof fn lemma_ex2(f: Frame, vd: AbsVal, x: Aff, vy: AbsVal, vz: AbsVal, xd: u64, xy: u64, xz: u64)
+pub proof fn lemma_ex2(f: Frame, vd: AbsVal, x: Aff, vy: AbsVal, vz: AbsVal, xd: u64, xy: u64, xz: u64)
     requires ex2(vd, x, vy, vz), val_ok(f, vy, xy), val_ok(f, vz, xz),
         xd == crate::sem_core::wrap(x.sy * xy + x.sz * xz + x.c),
     ensures rep(f, vd, xd) == x.sy * rep(f, vy, xy) + x.sz * rep(f, vz, xz) + x.c,

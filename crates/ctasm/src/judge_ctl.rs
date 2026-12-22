@@ -239,11 +239,15 @@ pub open spec fn refine_slot(a: AbsSt, x: Gpr, o: i128, swap: bool, rel: Rel) ->
     }
 }
 
-/// `refine` after `cmp x, k`.
+/// `refine` after `cmp x, k`. A compare that cuts nothing off the unsigned reading of a number whose window starts
+/// below 0 leaves the window (CMP-KEEP: a counter run down from 0, `[-8, 0]`, against a `$-0x200` it is not at).
 #[verifier::opaque]
 pub open spec fn refine_imm(a: AbsSt, w: Width, x: Gpr, k: i64, rel: Rel) -> AbsSt {
     let vx = nvw(a.lens, gpr(a, x), w);
-    if fits(w, vx) { put(a, x, cut_imm(vx.range, rel, k as int % wmod(w) as int)) } else { a }
+    if fits(w, vx) {
+        let c = cut_imm(vx.range, rel, k as int % wmod(w) as int);
+        if gpr(a, x).kind is Num && gpr(a, x).range.lo < 0 && c.lo == vx.range.lo && c.hi == vx.range.hi { a } else { put(a, x, c) }
+    } else { a }
 }
 
 /// `refine` after `cmp x, y`.

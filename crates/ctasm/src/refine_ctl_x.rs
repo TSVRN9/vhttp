@@ -173,7 +173,10 @@ fn refine_imm_x(a: &AbsState, w: Width, x: Gpr, k: i64, rel: Rel) -> (r: AbsStat
     let mut b = clone_state(a);
     let vx = nvw_x(&a.lens, gpr_x(a, x), w);
     if fits_x(w, vx) {
-        put_x(&mut b, x, cut_imm_x(vx.range, rel, imm_mod_x(k, w)));
+        let c = cut_imm_x(vx.range, rel, imm_mod_x(k, w));
+        let v = gpr_x(a, x);
+        if matches!(v.kind, Kind::Num) && v.range.lo < 0 && c.lo == vx.range.lo && c.hi == vx.range.hi { return b; }
+        put_x(&mut b, x, c);
     }
     b
 }

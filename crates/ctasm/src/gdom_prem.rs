@@ -4,7 +4,7 @@
 //! - `p_frame` (L6): `Post(v) = Pre(v)` for every variable the instruction leaves (`gkill`) that keeps its meaning, or
 //!   that goes from `Len(k)` to a number with no renormalisation (`len_keep`).
 //! - `p_xfer` (L5): `Post(d) = sy·Pre(y) + sz·Pre(z) + c` for an exact affine effect (`rel_alu::ex`), spills and
-//!   reloads, and `rep`'s `rdi`/`rsi` updates.
+//!   reloads, `rep`'s `rdi`/`rsi` updates, and a slot added to a register (`slot_sum`).
 //! - `p_edge` (L7): a `jcc`'s compare outcome (and `cmovcc`'s), an `add`'s or `sub`'s carry (C1), and `ne_lin`, the
 //!   `!=` an edge gives (j2's input).
 //! - `p_bound` (L8): each variable's window as facts, before (from `a`) and after (from `b`), with view-length links;
@@ -23,11 +23,11 @@ use crate::judge_mem::Env;
 #[cfg(verus_keep_ghost)]
 use crate::rel::var_av;
 #[cfg(verus_keep_ghost)]
-use crate::rel_alu::{aff, alu_cls, ex, exr, gi, kill_alu, narrow, shr_t, wd, Aff};
+use crate::rel_alu::{aff, alu_cls, ex, ex2, exr, gi, kill_alu, narrow, shr_t, wd, Aff};
 #[cfg(verus_keep_ghost)]
 use crate::rel_keep::{kcls, kill_keep};
 #[cfg(verus_keep_ghost)]
-use crate::rel_mem::{eq_mem, keep_v, kill_mem, mem_cls};
+use crate::rel_mem::{eq_mem, keep_v, kill_mem, mem_cls, reload};
 #[cfg(verus_keep_ghost)]
 use crate::rel_ref::{cmov_pair, cmp_vars, uv, uvl, weak};
 #[cfg(verus_keep_ghost)]
@@ -35,7 +35,7 @@ use crate::seed::{ArgView, Loc, ViewLen};
 #[cfg(verus_keep_ghost)]
 use crate::taint::*;
 #[cfg(verus_keep_ghost)]
-use crate::taint_ops::two64;
+use crate::taint_ops::{slot_at, two64};
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
 
@@ -132,6 +132,28 @@ pub open spec fn rep_eq(a: AbsSt, b: AbsSt, r: Gpr, w: Width) -> Seq<LF<EV>> {
     if ex(a, b, r, x) { seq![aff_eq(r, x)] } else { seq![] }
 }
 
+/// ADD-SLOT: 64-bit `add m, d` or `sub m, d` with `m` a slot `stk` names, exactly (SDM ADD, SUB): `Post(d) = Pre(d) ±
+/// Pre(S(o))`, when the windows keep the sum in `d`'s new one (`rel_alu::ex2`): LLVM adds a spilled base to an offset.
+pub open spec fn slot_sum(e: Env, i: Instr, next: u64, a: AbsSt, b: AbsSt) -> Seq<LF<EV>> {
+    match i {
+        Instr::Alu { op, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Mem(m) } => if op == Alu::Add || op == Alu::Sub {
+            let sz: i64 = if op == Alu::Add { 1 } else { -1i64 };
+            match (reload(e, a, m, next, d), slot_at(a.stk, reload_o(e, a, m, next, d))) {
+                (Some((_, Var::S(o))), Some(v)) => if ex2(b.gpr[gi(d)], Aff { y: d, sy: 1, z: d, sz, c: 0 }, a.gpr[gi(d)], v) {
+                    seq![eq0(seq![(EV::Post(Var::G(d)), 1int), (EV::Pre(Var::G(d)), -1int), (EV::Pre(Var::S(o)), -(sz as int))], 0)]
+                } else { seq![] },
+                _ => seq![],
+            }
+        } else { seq![] },
+        _ => seq![],
+    }
+}
+
+/// The offset of the slot `reload` names.
+pub open spec fn reload_o(e: Env, a: AbsSt, m: Mem, next: u64, d: Gpr) -> int {
+    match reload(e, a, m, next, d) { Some((_, Var::S(o))) => o as int, _ => 0 }
+}
+
 pub open spec fn p_xfer(e: Env, i: Instr, pc: u64, n: nat, a: AbsSt, b: AbsSt) -> Prem {
     let x1 = match (wd(i), aff(i)) {
         (Some(d), Some(x)) => if ex(a, b, d, x) || exr(a, b, d, x) { seq![aff_eq(d, x)] } else { seq![] },
@@ -146,7 +168,7 @@ pub open spec fn p_xfer(e: Env, i: Instr, pc: u64, n: nat, a: AbsSt, b: AbsSt) -
         Instr::RepStos { w } => rep_eq(a, b, Gpr::Rdi, w),
         _ => seq![],
     };
-    Prem { pi: seq![], pe: x1 + x2 + x3, pc: seq![] }
+    Prem { pi: seq![], pe: x1 + x2 + x3 + slot_sum(e, i, (pc + n) as u64, a, b), pc: seq![] }
 }
 
 // ---- L7: the edge ----

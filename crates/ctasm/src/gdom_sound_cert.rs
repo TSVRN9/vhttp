@@ -147,6 +147,28 @@ proof fn lemma_nar1_ptr(f: Frame, n: int, v: AbsVal, r: Region, y: u64, w: Narro
     assert(crate::rel::rep(f, AbsVal { range: Range { lo: w.lo, hi: w.hi, lt: v.range.lt }, ..v }, y) == o2);
 }
 
+/// `nar1`'s signed window (NUMB5): it starts no lower than `v`'s, so `y`'s representative `r` stays the one in it.
+#[verifier::spinoff_prover]
+proof fn lemma_nar1_neg(f: Frame, r: int, v: AbsVal, y: u64, w: Narrow)
+    requires v.kind is Num, val_ok(f, v, y), r == crate::rel::rep(f, v, y), w.lo < 0, v.range.lo <= w.lo,
+        v.range.hi < v.range.lo + crate::taint_ops::two64(), w.lo <= r, v.range.hi <= w.hi || r <= w.hi,
+    ensures ({ let z = AbsVal { range: Range { lo: w.lo, hi: w.hi, lt: v.range.lt }, ..v }; val_ok(f, z, y) && r == crate::rel::rep(f, z, y) }),
+{
+    let m = crate::taint_ops::two64();
+    let z = AbsVal { range: Range { lo: w.lo, hi: w.hi, lt: v.range.lt }, ..v };
+    crate::sound_rel::lemma_rep_num(f, v, v, y);
+    crate::sound_val::lemma_win_val(f, v, y);
+    assert(crate::sound::win_at(f, z.range, r));
+    reveal(crate::sound::num_win);
+    if r == y as int {
+        vstd::arithmetic::div_mod::lemma_small_mod((y as int - w.lo) as nat, m as nat);
+    } else {
+        assert(y as int - w.lo == m * 1 + (r - w.lo));
+        vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(1, r - w.lo, m);
+        vstd::arithmetic::div_mod::lemma_small_mod((r - w.lo) as nat, m as nat);
+    }
+}
+
 /// One narrowed window: `nar_ok` bounds `w.r`'s value `y` (`n2` reads it), so its new window holds it.
 proof fn lemma_nar1_ok(f: Frame, n2: spec_fn(EV) -> int, b: AbsSt, y: u64, q: Prem, w: Narrow)
     requires
@@ -164,7 +186,10 @@ proof fn lemma_nar1_ok(f: Frame, n2: spec_fn(EV) -> int, b: AbsSt, y: u64, q: Pr
     crate::gdom_edge::lemma_glin1(n2, x, -1);
     match v.kind {
         Kind::Ptr(r) => lemma_nar1_ptr(f, n2(x), v, r, y, w),
-        _ => {
+        _ => if w.lo < 0 {
+            lemma_nar1_neg(f, n2(x), v, y, w);
+            assert(nar1(b, w) == (AbsVal { range: Range { lo: w.lo, hi: w.hi, lt: v.range.lt }, ..v }));
+        } else {
             if v.range.lo < 0 {
                 // A signed window: the premises read `num_rep`, which `w.lo >= 0` makes `y` itself.
                 crate::sound_rel::lemma_rep_num(f, v, v, y);

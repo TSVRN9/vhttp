@@ -635,6 +635,15 @@ pub fn ex_x(a: &AbsState, b: &AbsState, d: Gpr, x: Aff) -> (r: bool)
     if e1 {
         return true;
     }
+    ex2_x(vd, x, vy, vz)
+}
+
+pub fn ex2_x(vd: AbsVal, x: Aff, vy: AbsVal, vz: AbsVal) -> (r: bool)
+    ensures r == ex2(vd, x, vy, vz),
+{
+    if !cbound_x(x.c) {
+        return false;
+    }
     if !(plain_x(vd) && (x.sy == 0 || (plain_x(vy) && narrow_x(vy))) && (x.sz == 0 || (plain_x(vz) && narrow_x(vz)))
         && small_x(x.sy) && small_x(x.sz)) {
         return false;

@@ -55,12 +55,13 @@ pub open spec fn tgt_cov(p: Prem, b: AbsSt, c: AbsSt, gt: GRelS, fw: Seq<FWit>, 
 
 /// J's window use (COORD-CT57): `w` bounds the successor `b`'s number `r` by premises `q` to a window in `[0, 2^64)`.
 /// `r`'s window may be signed if it is narrower than 2^64: its representative is then the one the premises read, and a
-/// representative `>= 0` is the value itself (NUMB2). An upper end at or above the window's own needs no witness.
+/// representative `>= 0` is the value itself (NUMB2); a new window that starts no lower keeps the representative
+/// (NUMB5: a counter run down from 0, `[-512, 0]`). An upper end at or above the window's own needs no witness.
 #[verifier::opaque]
 pub open spec fn nar_ok(q: Prem, b: AbsSt, w: Narrow) -> bool {
     let v = b.gpr[gpr_index(w.r) as int];
     let x = EV::Post(Var::G(w.r));
-    &&& (v.kind is Num && (0 <= v.range.lo || v.range.hi < v.range.lo + 0x1_0000_0000_0000_0000int) && 0 <= w.lo)
+    &&& (v.kind is Num && (0 <= v.range.lo || v.range.hi < v.range.lo + 0x1_0000_0000_0000_0000int) && (0 <= w.lo || v.range.lo <= w.lo))
         || (nar_reg(v.kind) && v.range.lo <= w.lo)
     &&& v.range.hi <= w.hi || farkas_ok(q, w.fh, LF { ts: seq![(x, 1int)], c: -(w.hi as int) })
     &&& farkas_ok(q, w.fl, LF { ts: seq![(x, -1int)], c: w.lo as int })
@@ -294,7 +295,7 @@ pub fn nars_x(q: &PremX, b: &AbsState, ws: &Vec<Narrow>) -> (r: bool)
     {
         let w = &ws[k];
         let v = b.gpr[gi(w.r) as usize];
-        let num = matches!(v.kind, Kind::Num) && (v.range.lo >= 0 || v.range.hi < v.range.lo + 0x1_0000_0000_0000_0000i128) && w.lo >= 0;
+        let num = matches!(v.kind, Kind::Num) && (v.range.lo >= 0 || v.range.hi < v.range.lo + 0x1_0000_0000_0000_0000i128) && (w.lo >= 0 || v.range.lo <= w.lo);
         let ptr = matches!(v.kind, Kind::Ptr(Region::Image) | Kind::Ptr(Region::View(_))) && v.range.lo <= w.lo;
         if !(num || ptr) || w.hi == i128::MIN { return false; }
         let x = EV::Post(Var::G(w.r));
