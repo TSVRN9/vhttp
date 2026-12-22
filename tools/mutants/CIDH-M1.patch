@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/cids.rs b/crates/quic/src/conn/cids.rs
-index 791c6c90..2c44e29f 100644
+index fcee1cde3..9a7f45470 100644
 --- a/crates/quic/src/conn/cids.rs
 +++ b/crates/quic/src/conn/cids.rs
-@@ -1127,13 +1127,13 @@ impl Connection {
+@@ -1157,13 +1157,13 @@ impl Connection {
              return;
          }
          // Closed first: `cur` is never sent with here.
