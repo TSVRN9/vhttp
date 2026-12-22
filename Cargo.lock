@@ -251,6 +251,7 @@ dependencies = [
  "db-txn",
  "dbpager",
  "dbspec",
+ "dbtree",
  "vstd",
 ]
 
