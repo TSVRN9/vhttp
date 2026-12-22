@@ -20,12 +20,5 @@
 # terminal call observing all 6 argument registers) is closed by CTASM-STMT2: the callee's dumped FnAbi gives its arity.
 # INF-REG (COORD-CT110): a root that passed on one branch and fails on the merge of infer changes (infer precision,
 # not a statement gap); owned by the next infer lane.
-crypto::ecdsa::p256_ecdsa_sign	DOM-LEN
-crypto::hkdf::hkdf_expand_into	DOM-LEN
-crypto::rsa::rsa_pss_sign_inner_into	DOM-LEN
 loader::load::pratt::check_nodes	DOM-ELEM
 loader::load::rsakey::rsa_arith_ok	DOM-LEN
-quic::pkt_ct::open_ct_into	DOM-LEN
-quic::pkt_ct::seal_ct_into	DOM-LEN
-tls::hkdf_label::derive_secret	DOM-LEN
-tls::hkdf_label::hkdf_expand_label_into	DOM-LEN
