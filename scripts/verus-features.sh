@@ -1,14 +1,14 @@
-#!/bin/sh
+#!/bin/bash --posix
 # verus-features.sh CRATE: print the cargo feature flags Verus passes for CRATE (its own, and `dep/feature` for each table crate it depends on directly) ("--features a,b", or nothing), from
 # tools/verus-features.txt. Fails closed: a missing or malformed table, or a table crate that is not a workspace crate.
 set -eu
-set -o pipefail
 set -o pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 # verus-features.sh --check [ROOT]: every `cargo verus focus` line in ROOT/scripts (but gate-demos.sh) passes $vf, the table's flags.
 if [ "${1-}" = --check ]; then
     r=${2:-$root}
-    bad=$(grep -n 'cargo verus focus' "$r"/scripts/*.sh | grep -v '/gate-demos.sh:' | grep -v '^[^:]*:[0-9]*:[[:space:]]*#' | grep -v 'cargo verus focus \$vf' || true)
+    # one awk, not `grep .. || true`: an unreadable script fails here (docs/rca/2026-12-22-shellcheck.md). [s]: not this line itself
+    bad=$(awk '/cargo verus focu[s]/ && FILENAME !~ /\/gate-demos\.sh$/ && !/^[[:space:]]*#/ && !/cargo verus focu[s] \$vf/ { print FILENAME ":" FNR ":" $0 }' "$r"/scripts/*.sh) || { echo "verus-features: cannot read $r/scripts/*.sh" >&2; exit 1; }
     [ -z "$bad" ] || { echo "verus-features: a Verus run that ignores tools/verus-features.txt:
 $bad" >&2; exit 1; }
     exit 0
@@ -16,7 +16,7 @@ fi
 t=$root/tools/verus-features.txt
 [ $# -eq 1 ] || { echo "verus-features: usage: verus-features.sh CRATE" >&2; exit 1; }
 [ -f "$t" ] || { echo "verus-features: $t missing" >&2; exit 1; }
-out= fl= pk=
+out='' fl='' pk=''
 while read -r c f extra; do
     case $c in ''|'#'*) continue ;; esac
     { [ -n "$f" ] && [ -z "$extra" ] && [ -d "$root/crates/$c" ]; } || { echo "verus-features: bad line '$c $f $extra' in $t" >&2; exit 1; }

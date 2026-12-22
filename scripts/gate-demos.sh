@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # gate-demos.sh: each cheap gate gets a canned bad input (a temp copy of a fixture in
@@ -51,12 +51,14 @@ $sc"
 echo "gate-demos: quick.py scope: NUL-separated paths, a dev-dependent included"
 # quick.sh's scope: a failing git diff or git ls-files is a failure, not an empty change set (a fake git fails that one command).
 mkdir -p "$tmp/fakegit"
+# shellcheck disable=SC2016 # the $ is for the stub script written here
 printf '#!/bin/sh\n[ "$1" != "$FAKEGIT_FAIL" ] || exit 1\nexec %s "$@"\n' "$(command -v git)" > "$tmp/fakegit/git"
 chmod +x "$tmp/fakegit/git"
 expect_fail "quick.sh: git diff fails" "git diff against the merge-base failed" env PATH="$tmp/fakegit:$PATH" FAKEGIT_FAIL=diff QUICK_OUT="$tmp/quick" "$root/scripts/quick.sh"
 expect_fail "quick.sh: git ls-files fails" "git ls-files (untracked files) failed" env PATH="$tmp/fakegit:$PATH" FAKEGIT_FAIL=ls-files QUICK_OUT="$tmp/quick" "$root/scripts/quick.sh"
 # quick.sh cleans under cargo's own target dir: a cargo metadata that fails (a fake cargo) stops it before any Verus.
 mkdir -p "$tmp/fakecargo"
+# shellcheck disable=SC2016 # the $ is for the stub script written here
 printf '#!/bin/sh\n[ "$1" != metadata ] || exit 1\nexec %s "$@"\n' "$(command -v cargo)" > "$tmp/fakecargo/cargo"
 chmod +x "$tmp/fakecargo/cargo"
 expect_fail "quick.sh: cargo metadata fails" "cargo metadata gave no target_directory" env PATH="$tmp/fakecargo:$PATH" QUICK_OUT="$tmp/quick" "$root/scripts/quick.sh" wire/varint
@@ -66,8 +68,60 @@ fresh lint
 expect_pass "lint-scripts" "$root/scripts/lint-scripts.sh" "$tmp/lint"
 sed -i '/pipefail/d' "$tmp/lint/good.sh"
 expect_fail "lint-scripts: script without pipefail" "lacks: pipefail" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+for sb in '#!/bin/sh' '#!/bin/bash' '#!/usr/bin/env bash'; do
+    fresh lint
+    sed -i "1s|.*|$sb|" "$tmp/lint/good.sh"
+    expect_fail "lint-scripts: first line $sb" "the first line is not '#!/bin/bash --posix'" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+done
 mkdir "$tmp/empty"
 expect_fail "lint-scripts: no scripts" "no *.sh" "$root/scripts/lint-scripts.sh" "$tmp/empty"
+
+# lint-scripts: a ShellCheck finding of the lowest severity, one that SHELLCHECK_OPTS or ~/.shellcheckrc would hide; a directive with
+# no reason, for the whole file, or of another kind; ShellCheck missing, of another version, or printing no version.
+fresh lint
+# shellcheck disable=SC2016 # script text for the linter
+printf 'v=$(pwd)\necho $v\n' >> "$tmp/lint/good.sh"
+expect_fail "lint-scripts: an unquoted expansion" "[SC2086]" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+expect_fail "lint-scripts: a finding SHELLCHECK_OPTS excludes" "[SC2086]" env SHELLCHECK_OPTS="-e SC2086" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+mkdir -p "$tmp/schome"; echo 'disable=SC2086' > "$tmp/schome/.shellcheckrc"
+expect_fail "lint-scripts: a finding ~/.shellcheckrc excludes" "[SC2086]" env HOME="$tmp/schome" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+for dv in '# shellcheck disable=SC2086' '# shellcheck disable=all # why' '#shellcheck disable=SC2086 # why' '# shellcheck shell=dash'; do
+    fresh lint
+    # shellcheck disable=SC2016 # script text for the linter
+    printf 'v=$(pwd)\n%s\necho $v\n' "$dv" >> "$tmp/lint/good.sh"
+    expect_fail "lint-scripts: directive $dv" "has a bad ShellCheck directive" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+done
+fresh lint
+# shellcheck disable=SC2016 # script text for the linter
+printf 'v=$(pwd)\n# shellcheck disable=SC2086 # a word list\necho $v\n' >> "$tmp/lint/good.sh"
+expect_pass "lint-scripts: a disable with its reason" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+sed -i '1a # shellcheck disable=SC2086 # a word list' "$tmp/lint/good.sh"
+expect_fail "lint-scripts: a disable for the whole file" "above the first command" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+fresh lint
+mkdir -p "$tmp/fakesc"
+printf '#!/bin/sh\necho "version: 0.10.0"\n' > "$tmp/fakesc/shellcheck"; chmod +x "$tmp/fakesc/shellcheck"
+expect_fail "lint-scripts: another ShellCheck version" "ShellCheck is version 0.10.0, tools/shellcheck-pin.txt pins" env PATH="$tmp/fakesc:$PATH" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+printf '#!/bin/sh\nexit 0\n' > "$tmp/fakesc/shellcheck"
+expect_fail "lint-scripts: a ShellCheck that prints no version" "ShellCheck is version unknown" env PATH="$tmp/fakesc:$PATH" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+mkdir -p "$tmp/nosc"
+for t in dirname sed awk grep env; do ln -s "$(command -v "$t")" "$tmp/nosc/$t"; done
+expect_fail "lint-scripts: no ShellCheck" "is needed and does not run" env PATH="$tmp/nosc" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+
+# Every script's own first line and leading `set` lines, followed by a pipe whose early stage fails, or by a command substitution
+# whose first command fails: each must exit non-zero there, run by path as the gates are (docs/rca/2026-12-22-shellcheck.md).
+for f in "$root"/scripts/*.sh; do
+    awk '/^[ \t]*(#|$)/ { print; next } /^set -/ { print; next } { exit }' "$f" > "$tmp/prologue"
+    # shellcheck disable=SC2016 # the script run here expands it
+    for body in 'false | cat' 'x=$(false; echo masked)'; do
+        { cat "$tmp/prologue"; printf '%s\necho SURVIVED\n' "$body"; } > "$tmp/prologue.sh"
+        chmod +x "$tmp/prologue.sh"
+        rc=0
+        out=$("$tmp/prologue.sh" 2>&1) || rc=$?
+        { [ "$rc" -eq 1 ] && [ -z "$out" ]; } || die "${f##*/}: its prologue lets a failure in '$body' pass (rc=$rc): $out"
+    done
+done
+echo "gate-demos: every script's prologue stops at a failed early pipe stage and in a command substitution"
+n=$((n + 1))
 
 # lint-scripts: grep read as a verdict (exit 2, a missing file, reads as "no match"); the grep_hits form passes.
 fresh lint
@@ -123,8 +177,10 @@ wl
 printf '(ulimit -t 30 && exec true)\n# timeout 5 x\n' >> "$tmp/wl/scripts/good.sh"
 expect_fail "lint-scripts: ulimit -t in a script (a comment is skipped)" "scripts/good.sh: 1 time-source lines" lintwl
 wl
+# shellcheck disable=SC2016 # the forms are script text for the linter
 printf 'x=$(date +%%s)\n' >> "$tmp/wl/scripts/good.sh"
 expect_fail "lint-scripts: date +%s in a script" "scripts/good.sh: 1 time-source lines" lintwl
+# shellcheck disable=SC2016 # the forms are script text for the linter
 for form in 'timeout -k 5 10 cargo test' 'timeout --signal=KILL 10 x' '(ulimit -St 10 && exec true)' 'hang 99999 cargo test' 'x=$EPOCHSECONDS' 'time cargo test' 'curl --max-time 10 u' 'front 150 check a b' 'x=$SECONDS' 'prlimit --cpu=10 cmd' 'curl -m 5 u'; do
     wl
     printf '%s\n' "$form" >> "$tmp/wl/scripts/good.sh"
@@ -146,7 +202,7 @@ expect_fail "lint-scripts: time.time in a python script" "scripts/m.py: 1 time-s
 
 # ct-lib.sh's hang guard and step budget: a CPU limit stops a spinning command and ignores wall time; the step budget fails
 # over its total and in no other way.
-hg() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; hang "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
+hg() { bash --posix -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; hang "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 expect_pass "hang: a command under its CPU limit" hg 5 true
 expect_pass "hang: a wall-clock wait is not CPU time" hg 1 sleep 2
 hgrc() { rc=0; hg "$@" > /dev/null 2>&1 || rc=$?; echo "rc=$rc"; }
@@ -158,14 +214,14 @@ mkdir -p "$tmp/shp/drv" "$tmp/shp/imp" "$tmp/shp/none" "$tmp/shp/bin"
 printf '#!/bin/sh\n' > "$tmp/shp/drv/ct-driver"; printf '#!/bin/sh\n' > "$tmp/shp/imp/ct-driver"
 printf '#!/bin/sh\necho "cargo $*"\n' > "$tmp/shp/bin/cargo"
 chmod +x "$tmp/shp/drv/ct-driver" "$tmp/shp/imp/ct-driver" "$tmp/shp/bin/cargo"
-shp() { PATH="$tmp/shp/imp:$tmp/shp/bin:$PATH" sh -c 'set -eu; root=$2; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shipped "$3" o c "" build' sh "$root/scripts/ct-lib.sh" "$root" "$@"; }
+shp() { PATH="$tmp/shp/imp:$tmp/shp/bin:$PATH" bash --posix -c 'set -eu; root=$2; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shipped "$3" o c "" build' sh "$root/scripts/ct-lib.sh" "$root" "$@"; }
 expect_pass "shipped: the given driver dir's ct-driver" shp "$tmp/shp/drv"
 out=$(shp "$tmp/shp/drv" 2>&1)
 case $out in *"shipped: ct-driver is $tmp/shp/drv/ct-driver"*) echo "gate-demos: shipped: logs the resolved driver"; n=$((n + 1)) ;; *) die "shipped: no resolved-driver line: $out" ;; esac
 expect_fail "shipped: a driver dir with no ct-driver (an impostor on PATH)" "ct-driver resolves to $tmp/shp/imp/ct-driver" shp "$tmp/shp/none"
 # ct-lib.sh's shipped_check: the shipped config's package entries are the translate-crate set, each the profile's flags plus
 # -Zalways-encode-mir, verus_builtin's the profile's cfg and -Zinline-mir=no; a drifted copy or a set mismatch fails.
-sck() { root=$root sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; shipped_check "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
+sck() { (export root; bash --posix -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; shipped_check "$@"' sh "$root/scripts/ct-lib.sh" "$@"); }
 expect_pass "shipped_check: the tracked config and manifest" sck "$root/.cargo/shipped.toml" "$root/tools/ct-driver/manifest-parsers.txt"
 printf 'translate-crate h3\n' | cat "$root/tools/ct-driver/manifest-parsers.txt" - > "$tmp/sck-man.txt"
 expect_fail "shipped_check: a translate-crate crate with no package entry" "translate-crate crates" sck "$root/.cargo/shipped.toml" "$tmp/sck-man.txt"
@@ -173,7 +229,7 @@ awk '/^\[profile.release.package.wire\]/ { w = 1 } w && /-Aunused/ { sub(/"-Aunu
 expect_fail "shipped_check: a package copy that dropped a profile flag" "package.wire] rustflags are not the profile's" sck "$tmp/sck-drift.toml" "$root/tools/ct-driver/manifest-parsers.txt"
 sed 's/^rustflags = \["--cfg", "verus_keep_ghost", "-Zinline-mir=no"\]$/rustflags = ["--cfg", "verus_keep_ghost"]/' "$root/.cargo/shipped.toml" > "$tmp/sck-vb.toml"
 expect_fail "shipped_check: verus_builtin without -Zinline-mir=no" "package.verus_builtin] rustflags" sck "$tmp/sck-vb.toml" "$root/tools/ct-driver/manifest-parsers.txt"
-bg() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; budget "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
+bg() { bash --posix -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; budget "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 printf 'wire\t60\nh3\t7400\n' > "$tmp/bud.txt"
 printf 'pass a steps=40\npass b panic\npass c steps=20\n' > "$tmp/rep.txt"
 expect_pass "budget: a total at its budget" bg wire "$tmp/bud.txt" "$tmp/rep.txt"
@@ -194,7 +250,7 @@ expect_fail "budget: a missing report" "budget: no" bg wire "$tmp/bud.txt" "$tmp
 qrun() {  # qrun <mode> <gates..>: sources quick-lib.sh in a fresh results dir and runs the gate lines given
     qm=$1
     shift
-    sh -c 'set -eu; out=$1; root=$2; cont=$3; fail() { echo "quick: $*" >&2; exit 1; }; mkdir -p "$out"; shift 3; . "$root/scripts/quick-lib.sh"; eval "$1"; summary' sh "$tmp/qout$qm" "$root" "$qm" "$@"
+    bash --posix -c 'set -eu; out=$1; root=$2; cont=$3; fail() { echo "quick: $*" >&2; exit 1; }; mkdir -p "$out"; shift 3; . "$root/scripts/quick-lib.sh"; eval "$1"; summary' sh "$tmp/qout$qm" "$root" "$qm" "$@"
 }
 qf=$(qrun 1 'step early-fail false; step independent true; stepd early-fail needs-early true; stepd independent needs-independent true' 2>&1) && die "quick-lib: a run with a failed gate exited 0:
 $qf"
@@ -209,7 +265,7 @@ rm -rf "$tmp/qout0"
 expect_fail "quick-lib: without cont a failing gate ends the run" "quick: early-fail failed" qrun 0 'step early-fail false; step later true'
 
 # grep_hits (scripts/ct-lib.sh): 0 on a match, 1 on none, a failure on a missing file or a bad pattern.
-gh() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; rc=0; grep_hits "$@" || rc=$?; echo "rc=$rc"' sh "$root/scripts/ct-lib.sh" "$@" ; }
+gh() { bash --posix -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; rc=0; grep_hits "$@" || rc=$?; echo "rc=$rc"' sh "$root/scripts/ct-lib.sh" "$@" ; }
 printf 'a\nb\n' > "$tmp/gh.txt"
 expect_pass "grep_hits: a match" gh a "$tmp/gh.txt"
 rc=0; out=$(gh zzz "$tmp/gh.txt" 2>&1) || rc=$?
@@ -578,6 +634,7 @@ gitrepo() {  # gitrepo <dir>: scripts and tools of the repo plus the acceptance 
 }
 gitc() { d=$1; shift; git -C "$tmp/$d" -c user.email=d@d -c user.name=d -c commit.gpgsign=false "$@"; }
 # textgate (scripts/textgate.sh, the verified crates/textgate) in a throwaway repo. Every bad file is made here at run time.
+# shellcheck disable=SC2329 # invoked by expect_pass and expect_fail
 tg() { "$root/scripts/textgate.sh" "$tmp/tg"; }
 tgfresh() {
   rm -rf "${tmp:?}/tg"; mkdir -p "$tmp/tg/tools" "$tmp/tg/crates/quic/src"; git -C "$tmp/tg" init -q -b main
@@ -599,7 +656,7 @@ expect_fail "textgate: an unmerged index" "unmerged" tg
 gitc tg commit -qam "merge with the conflict left in" # b8ae403's escape: git commits a staged conflicted path
 expect_fail "textgate: a merge committed with its conflict unresolved" "T.md:2: unresolved merge conflict marker" tg
 for l in '||||||| base' '>>>>>>> side' '=======' '=======\r'; do
-  tgfresh; printf 'a\nb\n'"$l"'\nc\n' > "$tmp/tg/T.md"
+  tgfresh; printf 'a\nb\n%b\nc\n' "$l" > "$tmp/tg/T.md"
   expect_fail "textgate: a $l line alone" "T.md:3: unresolved merge conflict marker" tg
 done
 tgfresh; rm "$tmp/tg/T.md"
@@ -612,7 +669,7 @@ expect_fail "textgate: an empty file list" "git's index is unreadable, empty" tg
 for l in 'fn b() { assume(false); }' 'fn b() { assume\n(false); }' 'fn b() { assume/**/(false); }' '#[verifier::external_body]\npub fn b() {}' \
     '#[verifier::external_body]\npub spec(checked) fn b() -> int { 0 }' 'assume_specification[ f ](x: u8);' 'broadcast axiom fn b();' \
     '#[verifier::external]\nfn b() {}'; do
-  tgfresh; printf "$l"'\n' >> "$tga"
+  tgfresh; printf '%b\n' "$l" >> "$tga"
   expect_fail "textgate: escape hatch $l" "unaccounted escape hatch" tg
 done
 tgfresh; printf '| crypto::x::f: a row | x | y | never (z) |\n' >> "$tmp/tg/TRUSTED.md"
@@ -752,8 +809,9 @@ cfresh() {
   cp "$root"/crates/byteq/src/*.rs "$ccb/"
   # Every TWIN_OTHER exemption's target file too (the gate reads it), whatever directory it is in (RCA
   # docs/rca/2026-12-08-cost-demo-twin-target.md).
-  local f
-  for f in $(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import cost_charge; print("\n".join(sorted({v[0] for v in cost_charge.TWIN_OTHER.values()})))' "$root/tools"); do
+  local f tw
+  tw=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import cost_charge; print("\n".join(sorted({v[0] for v in cost_charge.TWIN_OTHER.values()})))' "$root/tools") || die "cost-charge demo: cannot read TWIN_OTHER"
+  for f in $tw; do
     mkdir -p "$(dirname "$tmp/cost/$f")"; cp "$root/$f" "$tmp/cost/$f"
   done
 }
@@ -1202,7 +1260,8 @@ qal=$tmp/rfcq/tools/rfc-quantity-allow.txt
 qop=$tmp/rfcq/tools/rfc-quantity-open.txt
 qadd() { sed -i '$d' "$qx/$1"; printf '%s\n\n} // verus!\n' "$2" >> "$qx/$1"; }  # qadd <file> <fn>: append a spec fn
 qredig() {
-    for r in $(awk -F'\t' '$1 == "root" { print $2 }' "$qal"); do
+    qroots=$(awk -F'\t' '$1 == "root" { print $2 }' "$qal")
+    for r in $qroots; do
         d=$(rq --print-digest "$r")
         awk -F'\t' -v OFS='\t' -v r="$r" -v d="$d" '$1 == "root" && $2 == r { $3 = d } { print }' "$qal" > "$qal.n"; mv "$qal.n" "$qal"
     done
@@ -1257,9 +1316,9 @@ expect_fail "rfc-quantity: a pin line naming no fn" "names quic::recv_stream::no
 # parameter leave every digest unchanged; a bare name two modules define, imported by neither, fails closed; an explicit
 # `use` picks one.
 qdecoy='const A: u64 = 1;\nconst MAX_CRYPTO_BUFFER: u64 = 0;\nconst FINAL_SIZE_ERROR: u64 = 9;\nfn main() {}\n'
-fresh rfcq; mkdir -p "$tmp/rfcq/crates/quic/tests"; printf "$qdecoy" > "$tmp/rfcq/crates/quic/tests/decoy.rs"
+fresh rfcq; mkdir -p "$tmp/rfcq/crates/quic/tests"; printf '%b' "$qdecoy" > "$tmp/rfcq/crates/quic/tests/decoy.rs"
 expect_pass "rfc-quantity: a test file's same-named consts change no digest" rq
-fresh rfcq; mkdir -p "$tmp/rfcq/crates/quic/examples"; printf "$qdecoy" > "$tmp/rfcq/crates/quic/examples/decoy.rs"
+fresh rfcq; mkdir -p "$tmp/rfcq/crates/quic/examples"; printf '%b' "$qdecoy" > "$tmp/rfcq/crates/quic/examples/decoy.rs"
 expect_pass "rfc-quantity: an untracked example's same-named consts change no digest" rq
 fresh rfcq; qadd tp.rs 'pub open spec fn demo_generic<const TP_PREFERRED_ADDRESS: usize, const N: usize>() -> bool { true }'
 expect_pass "rfc-quantity: a const generic parameter is not read as a constant" rq
@@ -1293,7 +1352,9 @@ expect_fail "rfc-quantity: an associated constant read as Type::NAME changes (di
 fresh rfcq; printf 'pub trait DemoTr {\n    const DEMO_K: u64 = 3;\n}\n' >> "$qx/recv_stream.rs"
 sed -i 's/^    ||| c == FLOW_CONTROL_ERROR && flow_trigger(s, off + len, fin, conn_room)$/& \&\& c != T::DEMO_K/' "$qx/recv_stream.rs"
 expect_fail "rfc-quantity: T::NAME with T a generic parameter and NAME a trait constant of ours" "is no type the gate can find" rq
-fresh rfcq; printf 'macro_rules! mk {\n    ($n:ident) => { pub struct $n {} impl $n { pub const DEMO_K: u64 = 3; } }\n}\nmk!(DemoQ);\n' >> "$qx/recv_stream.rs"
+fresh rfcq
+# shellcheck disable=SC2016 # $n is the Rust macro's
+printf 'macro_rules! mk {\n    ($n:ident) => { pub struct $n {} impl $n { pub const DEMO_K: u64 = 3; } }\n}\nmk!(DemoQ);\n' >> "$qx/recv_stream.rs"
 sed -i 's/^    ||| c == FLOW_CONTROL_ERROR && flow_trigger(s, off + len, fin, conn_room)$/& \&\& c != DemoQ::DEMO_K/' "$qx/recv_stream.rs"
 expect_fail "rfc-quantity: Type::NAME with a macro-made Type and NAME a constant of ours" "is no type the gate can find" rq
 fresh rfcq; sed -i '/^pub const FLOW_CONTROL_ERROR: u64 = 0x03;$/d' "$qx/recv_stream.rs"
@@ -1517,8 +1578,8 @@ $wl" ;; esac
 }
 # until_or_ended <pid> <cmd..>: poll <cmd> every 0.1 s until it passes (0) or process <pid> has ended (1). The wait is on
 # state, never a time bound, so machine load cannot fail it. It has no clock guard of its own: the awaited `mutants.sh run`
-# ends by itself (its Verus runs finish), and that is what ends this loop. `kill -0` sees an ended child only because /bin/sh
-# here is bash, which reaps background jobs; under dash an unreaped zombie would keep the loop going.
+# ends by itself (its Verus runs finish), and that is what ends this loop. `kill -0` sees an ended child only because the shell
+# here is bash (every script's first line), which reaps background jobs; under dash an unreaped zombie would keep the loop going.
 until_or_ended() { up=$1; shift; until "$@"; do kill -0 "$up" 2> /dev/null || return 1; sleep 0.1; done; }
 mrepo m1
 expect_pass "mutants check" mut m1 check
@@ -1628,6 +1689,7 @@ nowt m7 "mutants run: a worker dies"
 # it): the run drains the dead worker's group, KILL included.
 straggler="sh -c \"trap '' TERM; exec sleep 600\" < /dev/null > /dev/null 2>&1 &"
 mkdir -p "$tmp/deadgit"
+# shellcheck disable=SC2016 # the $ is for the stub script written here
 printf '#!/bin/sh\ncase $3 in reset)\n    %s\n    ps -o sid= -p $$ | tr -d " " >> %s\n    exit 1 ;;\nesac\nexec %s "$@"\n' "$straggler" "$tmp/deadgit/sids" "$(command -v git)" > "$tmp/deadgit/git"
 chmod +x "$tmp/deadgit/git"
 expect_fail "mutants run: a worker dies leaving a TERM-ignoring straggler" "1 of 1 mutant workers died" env PATH="$tmp/deadgit:$PATH" "$tmp/m7/scripts/mutants.sh" run
@@ -1890,7 +1952,8 @@ gitc m7 add -A; gitc m7 commit -qm live
     echo "crates $(git -C "$tmp/m7" rev-parse HEAD:crates)"
     echo "tree $(python3 -I "$tmp/m7/tools/mutants.py" tree "$tmp/m7" HEAD)"
     echo "tsv $(git -C "$tmp/m7" rev-parse HEAD:tools/mutants.tsv)"
-    for i in $(awk -F'\t' '!/^#/ && NF { print $1 }' "$tmp/m7/tools/mutants.tsv"); do
+    ids=$(awk -F'\t' '!/^#/ && NF { print $1 }' "$tmp/m7/tools/mutants.tsv")
+    for i in $ids; do
         echo "$i pass $(git -C "$tmp/m7" rev-parse "HEAD:tools/mutants/$i.patch")"
     done
 } > "$tmp/m7/tools/mutants-last-run.txt"
@@ -2011,6 +2074,7 @@ c=$(sed -n "${l}s/^X byteq \(.\).*/\1/p" "$tmp/cb/digests.txt")
 [ "$c" = 0 ] && r=1 || r=0
 sed -i "${l}s/^X byteq ./X byteq $r/" "$tmp/cb/digests.txt"
 expect_fail "ct-binary: the X digest of byteq's push_slice differs" "object code differs from $tmp/cb/digests.txt" cbx "$root/scripts/ct-binary.sh" --digests "$tmp/cb/digests.txt"
+# shellcheck disable=SC2016 # the $ is for the stub script written here
 printf '#!/bin/sh\n[ "${1-}" = --version ] && echo "GNU objdump fake" || true\n' > "$tmp/cb/bin/objdump"; chmod +x "$tmp/cb/bin/objdump"
 expect_fail "ct-binary: objdump lists no function" "no function in the disassembly" env PATH="$tmp/cb/bin:$PATH" "$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt"
 printf '#!/bin/sh\nexit 1\n' > "$tmp/cb/bin/objdump"
@@ -2087,7 +2151,7 @@ hdr=$(grep '^F crypto::p256::scalar_mult_ct ' "$shp")
 [ -n "$hdr" ] || die "ct-binary: the tracked shape file has no scalar_mult_ct header"
 { cat "$tmp/cbs/audit"; echo "$hdr"; } > "$tmp/cbs/audit-ok"
 expect_pass "ct-binary: the changed fn's header in the record" cbs --prev-shape "$tmp/cbs/prev" --audit "$tmp/cbs/audit-ok"
-{ cat "$tmp/cbs/audit"; echo "$hdr" | sed 's/jcc=[0-9]*/jcc=99/'; } > "$tmp/cbs/audit-bad"
+{ cat "$tmp/cbs/audit"; printf '%s\n' "$hdr" | sed 's/jcc=[0-9]*/jcc=99/'; } > "$tmp/cbs/audit-bad"
 expect_fail "ct-binary: a retyped count in the record" "are not in $tmp/cbs/audit-bad" cbs --prev-shape "$tmp/cbs/prev" --audit "$tmp/cbs/audit-bad"
 awk '!d && $1 != "F" { d = 1; next } 1' "$shp" > "$tmp/cbs/prev2"
 expect_fail "ct-binary: a listing line missing from the record" "are not in $tmp/cbs/audit" cbs --prev-shape "$tmp/cbs/prev2" --audit "$tmp/cbs/audit"
@@ -2135,7 +2199,7 @@ csfresh; csdel crypto::p256::scalar_in_range "$(csfn crypto::p256::p256_ecdh)"
 expect_fail "ct-structure: scalar_in_range inlined into p256_ecdh" "crypto::p256::p256_ecdh has 0 PLT32 calls to crypto::p256::scalar_in_range, the audit read 1 (ge)" cs
 csfresh; sed -i 's/^neg /not /' "$(csfn crypto::bignum::ct_mask)"
 expect_fail "ct-structure: ct_mask's body changed" "crypto::bignum::ct_mask's body is not mov neg ret" cs
-csfresh; grep -P '\tcrypto::p256::scalar_in_range$' "$tmp/cs/syms" | sed 's/^[0-9]*/999/' >> "$tmp/cs/syms"
+csfresh; l=$(grep -P '\tcrypto::p256::scalar_in_range$' "$tmp/cs/syms" | sed 's/^[0-9]*/999/'); printf '%s\n' "$l" >> "$tmp/cs/syms"
 expect_fail "ct-structure: scalar_in_range defined twice" "crypto::p256::scalar_in_range is not one out-of-line function" cs
 # the base's own defect (docs/rca/2026-12-09-scalar-bit-branch.md): the select on the scalar bit lowered to a branch
 csfresh; f=$(csfn crypto::p256::scalar_mult_ct)
@@ -2147,7 +2211,7 @@ expect_fail "ct-structure: a branch on the bit in sel_pt" "crypto::p256::sel_pt 
 csfresh; csdel crypto::bignum::ct_mask "$(csfn crypto::p256::sel_pt)"
 expect_fail "ct-structure: ct_mask inlined into sel_pt" "crypto::p256::sel_pt has 0 PLT32 calls to crypto::bignum::ct_mask" cs
 csfresh; f=$(csfn crypto::rsa::rsasp1)
-csget crypto::rsa::pow_step_ct "$f" 1 >> "$f"
+l=$(csget crypto::rsa::pow_step_ct "$f" 1); printf '%s\n' "$l" >> "$f"
 expect_fail "ct-structure: a ninth pow_step_ct call in rsasp1" "crypto::rsa::rsasp1 has 9 PLT32 calls to crypto::rsa::pow_step_ct, the audit read 8 (eq)" cs
 csfresh; f=$(csfn crypto::rsa::rsasp1)
 l=$(grep -n -E -m1 "$(csre crypto::rsa::pow_step_ct)" "$f" | cut -d: -f1)
@@ -2166,7 +2230,7 @@ csfresh; f=$(csfn crypto::rsa::rsasp1)
 csdel crypto::rsa::pow_step_ct "$f"
 expect_fail "ct-structure: no pow_step_ct call in rsasp1" "(first: no call at all)" cs
 csfresh; sed 's/^nojcc-between /bogus-kind /' "$root/scripts/ct-structure.sh" > "$tmp/cs-unknown.sh"
-expect_fail "ct-structure: an unknown rule kind" "ct-structure: unknown rule bogus-kind" sh "$tmp/cs-unknown.sh" "$tmp/cs"
+expect_fail "ct-structure: an unknown rule kind" "ct-structure: unknown rule bogus-kind" bash --posix "$tmp/cs-unknown.sh" "$tmp/cs"
 expect_fail "ct-structure: no dump dir" "ct-structure: no $tmp/nosuch/syms" "$root/scripts/ct-structure.sh" "$tmp/nosuch"
 
 # ct-inline-lint (scripts/ct-inline-lint.sh SRCDIR PATH..), on a copy of crates/crypto/src with ct-binary's list
@@ -2208,6 +2272,7 @@ expect_fail "test-gate: no test runs" "cargo test passed no test" tg
 rm -rf "$tmp/tg"
 expect_fail "test-gate: missing dir" "no directory" tg
 # --workspace runs per member: a member with tests whose tests are all ignored fails although another member passes.
+# shellcheck disable=SC2329 # invoked by expect_pass and expect_fail
 tw() { "$root/scripts/test-gate.sh" "$tmp/tw" "$tmp/tw.log" --workspace; }
 rm -rf "${tmp:?}/tw"; mkdir -p "$tmp/tw/crates/a/src" "$tmp/tw/crates/b/src" "$tmp/tw/crates/os/src"
 printf '[workspace]\nmembers = ["crates/a", "crates/b", "crates/os"]\nresolver = "2"\n' > "$tmp/tw/Cargo.toml"
@@ -2248,9 +2313,10 @@ ifake=$tmp/ifake; mkdir -p "$ifake/bin" "$ifake/repo/crates/os/tests"
 git -C "$ifake/repo" init -q -b main; : > "$ifake/repo/crates/os/tests/interop.rs"
 printf '#!/bin/sh\necho "curl 9 HTTP3"\n' > "$ifake/bin/curl"
 # the fake cargo "builds" the driver: an executable ct-driver under the --target-dir it is given
+# shellcheck disable=SC2016 # the $ is for the stub script written here
 printf '#!/bin/sh\nfor a; do [ "${prev-}" != --target-dir ] || td=$a; prev=$a; last=$a; done\ncase " $* " in *" --manifest-path "*ct-driver*) mkdir -p "$td/release"; printf "#!/bin/sh\\n" > "$td/release/ct-driver"; chmod +x "$td/release/ct-driver"; exit 0;; esac\ncase $FAKE in ok) echo "test $last ... ok";; fail) echo "test $last ... FAILED"; exit 101;; none) echo "running 0 tests";; esac\n' > "$ifake/bin/cargo"
 chmod +x "$ifake/bin/curl" "$ifake/bin/cargo"
-iop() { env -u QUICHE_CLIENT PATH="$ifake/bin:$PATH" FAKE=$1 "$root/scripts/interop.sh" "$ifake/repo"; }
+iop() { env -u QUICHE_CLIENT PATH="$ifake/bin:$PATH" FAKE="$1" "$root/scripts/interop.sh" "$ifake/repo"; }
 expect_pass "interop: a present curl whose tests pass" iop ok
 expect_fail "interop: a present curl whose test fails" "curl_fetches failed" iop fail
 expect_fail "interop: a present curl whose test printed neither ok nor FAILED" "curl_fetches did not print ok" iop none
@@ -2274,8 +2340,10 @@ cot=docs/carryovers.tsv
 corepo co1
 expect_pass "carryovers" co co1
 sed -i 's/fn:good_fn/fn:no_such_fn/' "$tmp/co1/$cot"
+# shellcheck disable=SC2016 # backticks are the gate's own message
 expect_fail "carryovers: a closed row whose fn: does not resolve" 'no `fn no_such_fn` in a tracked .rs file' co co1
 corepo co1; sed -i 's/fn:good_fn/fn:good/' "$tmp/co1/$cot"
+# shellcheck disable=SC2016 # backticks are the gate's own message
 expect_fail "carryovers: fn: matches a whole name only" 'no `fn good` in a tracked .rs file' co co1
 corepo co1; sed -i 's/doc:TRUSTED.md/doc:untracked.md/' "$tmp/co1/$cot"; : > "$tmp/co1/untracked.md"
 expect_fail "carryovers: a closed row whose doc: is not tracked" "evidence doc:untracked.md is not a tracked path" co co1
@@ -2292,7 +2360,7 @@ corepo co1; sed -i 's/| 2 | second | in progress |/| 2 | second | merged |/' "$t
 expect_fail "carryovers: an open row owned by a merged phase" "a is open but its owner 2 is merged" co co1
 corepo co1; sed -i 's/^a\t2\topen\t-/a\t2\tclosed\tdoc:TRUSTED.md/' "$tmp/co1/$cot"; sed -i 's/| 2 | second | in progress |/| 2 | second | merged |/' "$tmp/co1/docs/roadmap.md"
 expect_fail "carryovers: a TRUSTED row naming a merged phase" "the removal cell names 2, which is merged" co co1
-corepo co1; sed -n 2p "$tmp/co1/$cot" >> "$tmp/co1/$cot"
+corepo co1; l=$(sed -n 2p "$tmp/co1/$cot"); printf '%s\n' "$l" >> "$tmp/co1/$cot"
 expect_fail "carryovers: a duplicate id" "duplicate id a" co co1
 corepo co1; printf 'e\t2\topen\t-\tdemo:5\n' >> "$tmp/co1/$cot"
 expect_fail "carryovers: a row with 5 columns" "expected 6 non-empty tab-separated columns, got 5" co co1
@@ -2302,7 +2370,9 @@ for cell in 'never' 'Phase 2' 'never ()'; do
     corepo co1; sed -i "s/| 2 (the open phase) |/| $cell |/" "$tmp/co1/TRUSTED.md"
     expect_fail "carryovers: a TRUSTED removal cell '$cell'" "the removal cell '$cell' starts with neither" co co1
 done
-corepo co1; printf -- '- **Evidence:** the run log `.worktrees/vt-x-evidence/log`.\n' >> "$tmp/co1/docs/rca/a.md"
+corepo co1
+# shellcheck disable=SC2016 # backticks are Markdown
+printf -- '- **Evidence:** the run log `.worktrees/vt-x-evidence/log`.\n' >> "$tmp/co1/docs/rca/a.md"
 expect_fail "carryovers: an RCA Evidence line citing a worktree evidence log" "docs/rca/a.md:4 cites '.worktrees/', an untracked path" co co1
 corepo co1; printf -- '- **Evidence**: see vt-8d-evidence/t2/probe.txt.\n' >> "$tmp/co1/docs/rca/a.md"
 expect_fail "carryovers: the other Evidence spelling, a bare evidence dir name" "docs/rca/a.md:4 cites 'vt-8d-evidence'" co co1
@@ -2317,7 +2387,9 @@ corepo co1; corows; printf '// owned by carryover cat-C9-gone (2)\n' >> "$tmp/co
 expect_fail "carryovers: a crates comment citing a missing carryover id" "crates/a/src/lib.rs:5 cites carryover cat-C9-gone, which docs/carryovers.tsv does not have" co co1
 corepo co1; corows; printf '// fixed under cat-C9.\n' >> "$tmp/co1/crates/a/src/lib.rs"
 expect_fail "carryovers: a crates comment citing a closed carryover id" "crates/a/src/lib.rs:5 cites carryover cat-C9, a closed row" co co1
-corepo co1; corows; printf '/// see carryover `x-gone`\n' >> "$tmp/co1/crates/a/src/lib.rs"
+corepo co1; corows
+# shellcheck disable=SC2016 # backticks are Markdown
+printf '/// see carryover `x-gone`\n' >> "$tmp/co1/crates/a/src/lib.rs"
 expect_fail "carryovers: a prose prefix cited after carryover" "crates/a/src/lib.rs:5 cites carryover x-gone, which docs/carryovers.tsv does not have" co co1
 # a CT driver list's `# reason` citing a closed row (docs/rca/2026-12-08-taint-reason-stale.md)
 corepo co1; corows; mkdir -p "$tmp/co1/tools/ct-driver"; printf 'exclude a::b  # the known gap, carryover cat-C9\n' > "$tmp/co1/tools/ct-driver/taint.txt"; git -C "$tmp/co1" add tools
@@ -2325,7 +2397,9 @@ expect_fail "carryovers: a CT driver reason citing a closed carryover id" "tools
 # fix round 1 (review I3, M3): the plural cue, a list's later id, a known closed x- id with no cue, a block comment.
 corepo co1; corows; printf '// carryovers: x-gone and cat-C9-open\n' >> "$tmp/co1/crates/a/src/lib.rs"
 expect_fail "carryovers: the plural cue with a colon" "crates/a/src/lib.rs:5 cites carryover x-gone, which docs/carryovers.tsv does not have" co co1
-corepo co1; corows; printf '// carryovers `cat-C9-open`, `x-gone`\n' >> "$tmp/co1/crates/a/src/lib.rs"
+corepo co1; corows
+# shellcheck disable=SC2016 # backticks are Markdown
+printf '// carryovers `cat-C9-open`, `x-gone`\n' >> "$tmp/co1/crates/a/src/lib.rs"
 expect_fail "carryovers: a list's later x- id" "crates/a/src/lib.rs:5 cites carryover x-gone, which docs/carryovers.tsv does not have" co co1
 corepo co1; corows; printf 'x-old\t1\tclosed\tdoc:TRUSTED.md\tdemo:9\ta closed x- row\n' >> "$tmp/co1/$cot"; printf '// as in x-old\n' >> "$tmp/co1/crates/a/src/lib.rs"
 expect_fail "carryovers: a known closed x- id with no cue" "crates/a/src/lib.rs:5 cites carryover x-old, a closed row" co co1
@@ -2423,8 +2497,10 @@ gitc co1 checkout -q main; gitc co1 merge -q --no-ff -m "Merge branch 'phase-2' 
 expect_fail "carryovers: Merge branch 'phase-2' into main while 2 is in progress" "merges phase-2, but docs/roadmap.md says 2 is in progress" co co1
 corepo co1; mkdir -p "$tmp/co1/tools/gate-demos/x"; printf 'fn only_fixture() {}\n' > "$tmp/co1/tools/gate-demos/x/lib.rs"; git -C "$tmp/co1" add -A
 sed -i 's/doc:TRUSTED.md/fn:only_fixture/' "$tmp/co1/$cot"
+# shellcheck disable=SC2016 # backticks are the gate's own message
 expect_fail "carryovers: fn: evidence found only in a gate-demos fixture" 'no `fn only_fixture` in a tracked .rs file under crates/' co co1
 corepo co1; sed -i 's/test:good_test/test:good_fn/' "$tmp/co1/$cot"
+# shellcheck disable=SC2016 # backticks are the gate's own message
 expect_fail "carryovers: a non-test fn cited as test:" 'no #[test] `fn good_fn`' co co1
 corepo co1; sed -i 's/| 2 (the open phase) |/| 2, 9zz (two ids) |/' "$tmp/co1/TRUSTED.md"
 expect_fail "carryovers: a TRUSTED cell whose second id is not a phase" "starts with neither roadmap ids nor" co co1
@@ -2444,10 +2520,13 @@ expect_pass "requirements" rq rq1
 sed -i 's/| ✅ done | proved:good_fn |/| ✅ done | tested:good_test; open:2 |/' "$tmp/rq1/$rqm"
 expect_fail "requirements: a ticked row with tested: only" "ticked, but its Status 'tested:good_test; open:2' is not proved: alone" rq rq1
 rqrepo rq1; sed -i 's/| ✅ done | proved:good_fn |/| ✅ done | proved:no_such_fn |/' "$tmp/rq1/$rqm"
+# shellcheck disable=SC2016 # backticks are the gate's own message
 expect_fail "requirements: a proved: fn that does not exist" 'no `fn no_such_fn` in a tracked .rs file' rq rq1
 rqrepo rq1; sed -i 's/| ✅ done | proved:good_fn |/| ✅ done | proved:no_ens |/' "$tmp/rq1/$rqm"
+# shellcheck disable=SC2016 # backticks are the gate's own message
 expect_fail "requirements: a proved: fn with no ensures" 'proved no_ens: no fn `no_ens` with an ensures' rq rq1
 rqrepo rq1; sed -i 's/| tested:good_test; open:2 |/| tested:good_fn; open:2 |/' "$tmp/rq1/$rqm"
+# shellcheck disable=SC2016 # backticks are the gate's own message
 expect_fail "requirements: a tested: name that is not a #[test]" 'no #[test] `fn good_fn`' rq rq1
 rqrepo rq1; sed -i 's/| ✅ done | proved:good_fn |/| ✅ done |/' "$tmp/rq1/$rqm"
 expect_fail "requirements: a row with no status" "a row without 7 cells and a Status" rq rq1
@@ -2471,6 +2550,7 @@ expect_fail "requirements: an N/A row whose Status is not n/a" "needs Status n/a
 rqrepo rq1; sed -i 's/ Notes | Status |/ Notes |/' "$tmp/rq1/$rqm"
 expect_fail "requirements: a table without the Status column" "a table header that is not" rq rq1
 rqrepo rq1; sed -i '/^|/d; /^## RFC/d' "$tmp/rq1/$rqm"
+# shellcheck disable=SC2016 # backticks are the gate's own message
 expect_fail "requirements: no table rows" 'no `| § | ...` table rows' rq rq1
 rqrepo rq1; rm "$tmp/rq1/$rqm"
 expect_fail "requirements: a missing requirements.md" "cannot read docs/requirements.md" rq rq1
@@ -2495,9 +2575,12 @@ vf() { "$root/scripts/verus-features.sh" "$@"; }
 [ "$(vf os)" = "-p os -p byteq --features root" ] || die "verus-features: os (byteq only through other crates) does not get root"
 [ -z "$(vf ctcore)" ] || die "verus-features: ctcore gets features"
 expect_pass "verus runners all use the feature table" vf --check
+expect_fail "verus features: --check with no script to read" "cannot read $tmp/nosuch/scripts/*.sh" vf --check "$tmp/nosuch"
 vfs() { rm -rf "${tmp:?}/vf"; mkdir -p "$tmp/vf/scripts" "$tmp/vf/tools" "$tmp/vf/crates/byteq"; cp "$root"/scripts/*.sh "$tmp/vf/scripts/"; cp "$root/tools/verus-features.txt" "$tmp/vf/tools/"; }
 for f in quick rlimit-gate rlimit-seeds mutants rfcq-shadow; do
-    vfs; sed -i 's/cargo verus focus \$vf /cargo verus focus /' "$tmp/vf/scripts/$f.sh"
+    vfs
+    # shellcheck disable=SC2016 # $vf is text of the scripts the sed edits
+    sed -i 's/cargo verus focus \$vf /cargo verus focus /' "$tmp/vf/scripts/$f.sh"
     expect_fail "verus features: $f.sh verifies byteq without root" "ignores tools/verus-features.txt" "$tmp/vf/scripts/verus-features.sh" --check "$tmp/vf"
 done
 vfs; rm "$tmp/vf/tools/verus-features.txt"

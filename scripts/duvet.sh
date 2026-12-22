@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # duvet.sh [check|list]: runs `duvet report` and fails on a MUST with no annotation (tools/duvet_open.py; docs/conventions.md)

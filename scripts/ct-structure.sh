@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # ct-structure.sh DIR | --outline: ct-binary's structural checks (docs/crypto-binary-audit.md, "Gate") on DIR/syms

@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # clean-tree.sh ROOT [HEAD]: exit 0 iff `git -C ROOT status --porcelain` is empty (a green run then describes HEAD); a git error fails.

@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 # Constant-time and step-bound checks through the verified front end. Builds tools/ct-driver (the
 # decision-free MIR dumper) and tools/ct-front (I/O around the verified ctmir::pipeline), then
 # dumps each run's crates (scripts/ct-zarr.py checks every dump) and runs ct-front over the dumps. Every
@@ -79,6 +79,7 @@ dump e9fix e9fix,shell,e9up,e9cfg,e9pmuse,e9vkg,e9attrm,e9passok,e9passbad,e9cfg
 # E9's argument witnesses (review round 4, I4-1): rp_argfile compiled through an `@file` of arguments, e9cattr with an
 # injected `-Zcrate-attr` (cargo rustc: the flag reaches that crate's compile only); both under the shipped config
 # (a subshell: an assignment before a shell function call outlives the call in POSIX sh)
+# shellcheck disable=SC2030 # the change is meant to stay in the subshell
 (export RUSTFLAGS="@$fx/e9/e9-argfile.txt"; dump e9arg rp_argfile --manifest-path "$fx/e9/Cargo.toml") || fail "e9arg: dump failed"
 rm -rf "${CT_OUT:?}/e9cattr"
 cargo clean --release -q -p e9cattr --manifest-path "$fx/e9/Cargo.toml" --target-dir "$CT_TARGET_DIR/e9cattr"
@@ -92,6 +93,7 @@ unset zarr
 shp=$CT_OUT/shipped
 # The negative control: RUSTFLAGS is appended after the shipped profile's rustflags (it replaces only [build] rustflags,
 # which no config here sets).
+# shellcheck disable=SC2031 # a fresh assignment; e9arg's subshell value above is not wanted here
 export RUSTFLAGS='--cfg ct_negative'
 dump negative crypto -p crypto
 unset RUSTFLAGS
@@ -140,10 +142,10 @@ front $t "e9=$fx/e9/e9-shell.txt" "$CT_OUT/e9fix/mir-shell.json" "$CT_OUT/e9fix/
 # A member listed as external (e9up, whose source is under a member-dir) is a hard error: exit 1, no report.
 rm -f "$CT_OUT/e9fix/e9-bad.txt"
 e9rc=0
-# shellcheck disable=SC2086 # as above, less e9up's
+# shellcheck disable=SC2046,SC2086 # as above, less e9up's
 hang $t "$front_bin" "e9=$fx/e9/e9-bad-external.txt" "$CT_OUT/e9fix/mir-e9fix.json" "$CT_OUT/e9fix/e9-bad.txt" \
     $(printf '%s\n' $e9dumps | grep -v '/mir-e9up.json$') 2> "$CT_OUT/e9fix/e9-bad.err" || e9rc=$?
-[ "$e9rc" -eq 1 ] && [ ! -f "$CT_OUT/e9fix/e9-bad.txt" ] && grep_hits "under a member-dir: e9up" "$CT_OUT/e9fix/e9-bad.err" > /dev/null \
+{ [ "$e9rc" -eq 1 ] && [ ! -f "$CT_OUT/e9fix/e9-bad.txt" ] && grep_hits "under a member-dir: e9up" "$CT_OUT/e9fix/e9-bad.err" > /dev/null; } \
     || fail "e9: an external under a member-dir was not refused (exit $e9rc)"
 # The budget marker's crate (carryover fd6-marker-crate): a crate named byteq whose root source is not crates/byteq (here
 # an external at another path, added to e9fix's crate table) is a hard error: exit 1, no report.
@@ -157,7 +159,7 @@ e9rc=0
 # shellcheck disable=SC2086 # as above
 hang $t "$front_bin" "e9=$CT_OUT/e9fix/e9-crates-byteq.txt" "$CT_OUT/e9fix/mir-e9fix-byteq.json" "$CT_OUT/e9fix/e9-byteq.txt" \
     $e9dumps 2> "$CT_OUT/e9fix/e9-byteq.err" || e9rc=$?
-[ "$e9rc" -eq 1 ] && [ ! -f "$CT_OUT/e9fix/e9-byteq.txt" ] && grep_hits "a crate named byteq is not crates/byteq/src/lib\.rs \(the budget marker's crate\), .*: byteq\$" "$CT_OUT/e9fix/e9-byteq.err" > /dev/null \
+{ [ "$e9rc" -eq 1 ] && [ ! -f "$CT_OUT/e9fix/e9-byteq.txt" ] && grep_hits "a crate named byteq is not crates/byteq/src/lib\.rs \(the budget marker's crate\), .*: byteq\$" "$CT_OUT/e9fix/e9-byteq.err" > /dev/null; } \
     || fail "e9: a crate named byteq outside crates/byteq was not refused (exit $e9rc)"
 n=$(wc -l < "$fx/e9/expected.txt" | tr -d ' ')
 echo "ct-check: e9 fixtures $n/$n"
