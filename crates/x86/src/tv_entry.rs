@@ -517,7 +517,33 @@ pub open spec fn par_val(mem: Map<u64, u8>, g: Seq<u64>, x: Par, r: nat) -> Val 
     }
 }
 
+/// The byte is 0 or 1, and the caller cleared the bits above it (`abi_pass::extended`).
+proof fn lemma_ext8(g: u64)
+    requires g % 0x1_0000_0000 < 0x100, g % 0x100 < 2,
+    ensures g % 0x1_0000_0000 < 2,
+{
+    assert(g % 0x1_0000_0000 < 0x100 && g % 0x100 < 2 ==> g % 0x1_0000_0000 < 2) by (bit_vector);
+}
+
+/// An integer argument in its register, by its `arg_rep`.
+#[verifier::spinoff_prover]
+proof fn lemma_int_rep(w: World, b: Body, lay: Layout, v: Val, slot: Val, j: nat, s: MState, wj: u8, r: nat)
+    requires par_is(w.m, b, j as int, Par::Int(wj)), arg_places(w.m, b, j) == seq![ArgAt::Reg(arg_reg(r))], arg_rep(w, b, lay, v, slot, j, s),
+    ensures
+        v == Val::Int((s.gpr[arg_reg(r)] as nat % bmod(nbytes(wj) as u8)) as u128),
+        wj == 1 ==> s.gpr[arg_reg(r)] as nat % bmod(1) < 2 && s.gpr[arg_reg(r)] % 0x1_0000_0000 < 0x100,
+{
+    lemma_par(w.m, b, j as int, wj);
+    lemma_widths();
+    let g = s.gpr[arg_reg(r)];
+    let n = nbytes(wj) as u8;
+    let md = Mode::One(n as nat);
+    assert(repr(w.m, b.locals@[j + 1int].ty, v, value_rd(md, g, 0), 0, s.mem, shared_ok(w, b, lay, cursor(w.m, b, b.arg_count as nat).1)));
+    lemma_reg_le(g, n, n as nat, 0);
+}
+
 /// What an entry of a signature `sig_is` accepts says of an integer argument.
+#[verifier::spinoff_prover]
 proof fn lemma_entry_int(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, ps: Seq<Par>, rk: RK, j: int, wj: u8)
     requires sig_is(w.m, i, ps, rk), entry_rel(w, i, sym, lay, args, sl, s), wt_args(w.m, i, args, sl), 0 <= j < ps.len(), ps[j] == Par::Int(wj),
     ensures
@@ -527,19 +553,12 @@ proof fn lemma_entry_int(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>
         wj == 1 ==> s.gpr[arg_reg(regs(hid(rk), ps, j as nat))] as nat % bmod(4) < 2,
 {
     let b = inst_body(w.m, i)->Some_0;
+    let r = regs(hid(rk), ps, j as nat);
     assert(par_is(w.m, b, j, ps[j]));
-    lemma_par(w.m, b, j, wj);
     lemma_at(w.m, b, ps, rk, j as nat);
-    lemma_widths();
-    assert(arg_rep(w, b, lay, args[j], sl[j], j as nat, s));
-    let g = s.gpr[arg_reg(regs(hid(rk), ps, j as nat))];
-    let n = nbytes(wj) as u8;
-    let md = Mode::One(n as nat);
-    let rd = value_rd(md, g, 0);
-    assert(repr(w.m, b.locals@[j + 1].ty, args[j], rd, 0, s.mem, shared_ok(w, b, lay, cursor(w.m, b, b.arg_count as nat).1)));
-    lemma_reg_le(g, n, n as nat, 0);
-    // the byte is 0 or 1, and the caller cleared the bits above it (`abi_pass::extended`)
-    assert(g % 0x1_0000_0000 < 0x100 && g % 0x100 < 2 ==> g % 0x1_0000_0000 < 2) by (bit_vector);
+    lemma_int_rep(w, b, lay, args[j], sl[j], j as nat, s, wj, r);
+    assert(sl[j] is Unit) by { lemma_par(w.m, b, j, wj); }
+    if wj == 1 { lemma_ext8(s.gpr[arg_reg(r)]); }
 }
 
 /// A shared region that `pointee_ok` accepts is `rg_ok`'s.

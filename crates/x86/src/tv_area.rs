@@ -148,6 +148,20 @@ pub open spec fn sub_ok(ns: Seq<Node>, m: MS, h: Rg, g: Rg, c: u64) -> bool {
     }
 }
 
+/// `sub_ok` in one state: `v` is the caller's registers at its entry.
+#[verifier::spinoff_prover]
+proof fn lemma_sub_at(r: Rg, g: Rg, c: u64, z: int, s0: MState, s: MState)
+    requires
+        c <= 0xffff_ffff, z == span(g, s), 0 <= z, s0.gpr[r.p as int] + rg_len(r, s0) * r.w <= 0x1_0000_0000_0000_0000, z > 0 ==> c + z <= rg_len(r, s0) * r.w,
+        s.gpr[g.p as int] == wrap(s0.gpr[r.p as int] + c),
+    ensures
+        s.gpr[g.p as int] + z <= 0x1_0000_0000_0000_0000, z > 0 ==> s.gpr[g.p as int] == s0.gpr[r.p as int] + c, forall|b: u64| #[trigger] within(g, s, b) ==> rg_has(r, s0, b),
+{
+    let l = rg_len(r, s0) * r.w;
+    if z > 0 { assert(wrap(s0.gpr[r.p as int] + c) == s0.gpr[r.p as int] + c); }
+    assert forall|b: u64| #[trigger] within(g, s, b) implies rg_has(r, s0, b) by {}
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_sub(hs: Seq<Rg>, stk: u64, off: u64, a: Arena, m: MS, g: Rg, h: usize, c: u64)
     requires g_ok(g), h < hs.len(), c <= 0xffff_ffff, sub_ok(a.ns@, m, hs[h as int], g, c), m.g@.len() == 16,
@@ -157,14 +171,18 @@ proof fn lemma_sub(hs: Seq<Rg>, stk: u64, off: u64, a: Arena, m: MS, g: Rg, h: u
     assert forall|q: Rho, lay: Layout, s0: MState, s: MState| stk <= lay.stk && q.gs == hs && #[trigger] mrel(a.ns@, q, lay, s0, m, s) implies lies(hs, stk, off, g, Place::In { h, c }, lay, s0, s) by {
         assert(rg_ok(q.gs[h as int], lay, s0));
         assert(s.gpr[g.p as int] == val(a.ns@, q, m.g@[g.p as int]) && q.vars[V_GPR + r.p] == s0.gpr[r.p as int]);
+        assert(par_ok(r, lay, s0));
         match (g.len, r.len) {
-            (RLen::Reg(x), RLen::Reg(y)) => { assert(s.gpr[x as int] == val(a.ns@, q, m.g@[x as int]) && q.vars[V_GPR + y] == s0.gpr[y as int]); },
+            (RLen::Reg(x), RLen::Reg(y)) => {
+                assert(s.gpr[x as int] == val(a.ns@, q, m.g@[x as int]) && q.vars[V_GPR + y] == s0.gpr[y as int]);
+                assert(span(g, s) == rg_len(r, s0) * r.w && span(g, s) >= 0);
+            },
             _ => {
                 let z = choose|z: u64| #[trigger] size_is(a.ns@, m, g, z) && c + z <= (if let RLen::Fix(n) = r.len { n as int } else { 1 }) * r.w;
                 assert(span(g, s) == z);
             },
         }
-        assert forall|b: u64| #[trigger] within(g, s, b) implies rg_has(r, s0, b) by {}
+        lemma_sub_at(r, g, c, span(g, s), s0, s);
     }
 }
 

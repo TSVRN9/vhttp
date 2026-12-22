@@ -459,13 +459,15 @@ fn arr_there(e: &Ec, a: &mut Arena, p: usize, n: usize, w: u8, p1: usize, n1: us
     r
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_elems_seq(p: Rho, b: u64, c: u64, w: u8, k: u64, ys: Seq<Val>)
     requires ys.len() == k, forall|j: int| 0 <= j < k ==> #[trigger] ys[j] == Val::Int(le_bytes(p.mem, wrap(b + c + j * w), w as nat) as u128),
     ensures ys == Seq::new(k as nat, |i: int| elem(p, wrap(b + c), w, i)),
 {
+    hide(wrap);
+    hide(le_bytes);
     assert forall|j: int| 0 <= j < k implies #[trigger] ys[j] == elem(p, wrap(b + c), w, j) by {
-        let t = j * w;
-        assert(wrap(wrap(b + c) + t) == wrap(b + c + t));
+        crate::tv_bits::lemma_wrap_in(b + c, j * w);
     }
     assert(ys =~= Seq::new(k as nat, |i: int| elem(p, wrap(b + c), w, i)));
 }

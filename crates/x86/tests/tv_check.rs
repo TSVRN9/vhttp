@@ -270,7 +270,8 @@ fn load_be64_as_shipped() {
     assert!(run(code.clone(), vec![]).is_none());
     assert!(run(code.clone(), vec![Rg { len: RLen::Fix(7), ..g }]).is_none());
     // One bit changed in the part that reads and computes, 0x65 to the RET at 0xbd in the build of 2026-12-22. What passes means the same: REX.X,
-    // and REX.R of a shift, name no register; REX.W of a MOVZX changes nothing; a shift takes its count modulo 64, or 32 at 32 bits.
+    // and REX.R of a shift, name no register; REX.W of a MOVZX changes nothing; a shift takes its count modulo 64, or 32 at 32 bits;
+    // an OR of bytes at different places is their ADD.
     if code[0x65..0x6a] != [0x44, 0x0f, 0xb6, 0x04, 0x17] || code[0xbc..0xbe] != [0x59, 0xc3] {
         println!("another build: no changes tried");
         return;
@@ -286,7 +287,9 @@ fn load_be64_as_shipped() {
     let rex_r = [0x8e, 0x92, 0x99, 0xa0].map(|k| (k, 2));
     let count: Vec<(usize, u32)> = [0x91, 0x95, 0x9c, 0xa3].iter().flat_map(|&k| [(k, 6), (k, 7)])
         .chain([0xa9, 0xaf, 0xb5].iter().flat_map(|&k| [(k, 5), (k, 6), (k, 7)])).collect();
-    let mut same: Vec<(usize, u32)> = rex_w.into_iter().chain(rex_x).chain(rex_r).chain(count).collect();
+    let or_add = [0x97, 0x9e, 0xa5, 0xab, 0xb1, 0xb7, 0xba].map(|k| (k, 3));
+    assert!(or_add.iter().all(|x| code[x.0] == 0x09));
+    let mut same: Vec<(usize, u32)> = rex_w.into_iter().chain(rex_x).chain(rex_r).chain(or_add).chain(count).collect();
     same.sort();
     assert_eq!(passed, same);
 }
