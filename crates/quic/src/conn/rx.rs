@@ -2354,9 +2354,7 @@ impl Connection {
         hide(super::rx_frames::allowed_conn_frame_err);
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
         let ghost lim = self.rx_limits(k);
-        // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.
         proof {
-            assert(k is OneRtt ==> self.streams is Some) by { reveal(parts::wf_streams); reveal(parts::wf_parts); }
             if is_stream_layer_frame(f@) {
                 if let SpecFrame::Stream { offset, fin, .. } = f@ {
                     lemma_stream_type_bits(if offset > 0 { 4 } else { 0 }, if fin { 1 } else { 0 });
@@ -2479,7 +2477,8 @@ impl Connection {
             Connection::ev_load(*old(self), *final(self)) <= frame_load(f@),
             Connection::dgram_frame(*old(self), *final(self)),
             final(self).now == old(self).now,
-            Connection::rx_frame_work(*old(self), *final(self), Seq::empty(), cx, i, j, true),
+            Connection::rx_frame_work(*old(self), *final(self), Seq::<RxRecEv>::empty(), cx, i, j, true),
+            f@ is ConnectionClose ==> final(self).phase_spec() is Draining,
             final(self).close_carried(Ok::<(), u64>(())),
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {

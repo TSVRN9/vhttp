@@ -66,7 +66,7 @@ pub trait Sys {
     fn read(&mut self, fd: i32, buf: &mut [u8; CHUNK]) -> (r: i64);
 
     /// close(2).
-    fn close(&mut self, fd: i32) -> (r: i64);
+    fn close_fd(&mut self, fd: i32) -> (r: i64);
 
     /// write(2).
     fn write(&mut self, fd: i32, d: &[u8]) -> (r: i64);
@@ -216,11 +216,11 @@ impl<S: Sys> Rec<S> {
         r
     }
 
-    pub fn close(&mut self, fd: i32)
+    pub fn close_fd(&mut self, fd: i32)
         ensures
             final(self).log() == old(self).log().push(Call::Close { fd }),
     {
-        let _ = self.s.close(fd);
+        let _ = self.s.close_fd(fd);
         self.log = Ghost(self.log@.push(Call::Close { fd }));
     }
 
