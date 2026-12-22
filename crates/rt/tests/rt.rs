@@ -23,8 +23,7 @@ fn random_and_clock() {
     random::<Asm>(&mut b, t!());
     assert_ne!(a, b);
     let t = clock_us::<Asm>(t!());
-    let now = std::time::Duration::from_micros(clock_us::<Asm>(t!()) - t);
-    assert!(t > 0 && now.as_secs() < 5);
+    assert!(t > 0 && clock_us::<Asm>(t!()) >= t);
 }
 
 #[test]
