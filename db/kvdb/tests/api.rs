@@ -41,10 +41,9 @@ impl Disk for Dev {
     }
 }
 
-fn fresh() -> (Database<Dev, Dev>, Rc<Cell<Mood>>) {
+fn fresh() -> (Database<Dev>, Rc<Cell<Mood>>) {
     let mood = Rc::new(Cell::new(Mood::Fine));
-    let dev = |n| Dev(vec![vec![0; BLOCK]; n], mood.clone());
-    let Ok(db) = Database::create(dev(60), dev(60)) else { panic!() };
+    let Ok(db) = Database::create(Dev(vec![vec![0; BLOCK]; 121], mood.clone()), 60) else { panic!() };
     (db, mood)
 }
 
@@ -56,8 +55,8 @@ fn calls_without_meaning_are_refused() {
     assert!(db.is_active(t) && !db.is_active(t + 1));
     db.put(t, b"k", b"v").unwrap();
     assert_eq!(db.put(t, &[1; 512], b""), Err(Error::TooBig));
-    assert_eq!(db.put(t, &[1; 511], &[2; 508]), Err(Error::TooBig));
-    db.put(t, &[1; 511], &[2; 507]).unwrap();
+    assert_eq!(db.put(t, b"k", &vec![0; (1 << 30) + 1]), Err(Error::TooBig));
+    db.put(t, &[1; 511], &[2; 5000]).unwrap();
     db.commit(t).unwrap();
     for r in [db.commit(t), db.commit_lazy(t), db.abort(t), db.put(t, b"k", b"w"), db.delete(t, b"k")] {
         assert_eq!(r, Err(Error::NoTxn));
@@ -117,4 +116,13 @@ fn a_panic_closes_it() {
     assert_eq!(db.begin(), Err(Error::Closed));
     assert_eq!(db.sync(), Err(Error::Closed));
     assert_eq!(db.abort(t), Err(Error::Closed));
+}
+
+#[test]
+fn what_is_no_database_comes_back() {
+    let mood = Rc::new(Cell::new(Mood::Fine));
+    let Err(e) = Database::open(Dev(vec![vec![0; BLOCK]; 50], mood.clone())) else { panic!() };
+    assert!(e.dev.0.len() == 50);
+    let Ok(db) = Database::create(e.dev, 20) else { panic!() };
+    assert!(!db.is_closed());
 }

@@ -4,13 +4,11 @@
 #[allow(unused_imports)]
 use crate::db::*;
 #[allow(unused_imports)]
-use db_disk::disk::Disk;
+use db_disk::disk::*;
 #[cfg(verus_only)]
 use db_txn::db::{crash_safe, crash_safe_commit};
 #[allow(unused_imports)]
 use db_txn::history::*;
-#[allow(unused_imports)]
-use dbpager::duo::Moment;
 #[allow(unused_imports)]
 use dbpager::kv::*;
 #[allow(unused_imports)]
@@ -27,14 +25,14 @@ pub ghost struct Record {
     pub now: KvMap,
 }
 
-/// One run of a program on the two devices.
+/// One run of a program on the device.
 pub ghost struct Life {
-    /// The devices as given to `open`; `None` when this life created the database.
-    pub start: Option<Moment>,
+    /// The device as given to `open`; `None` when this life created the database.
+    pub start: Option<Media>,
     /// `None`: `open` did not get to return a database.
     pub used: Option<Used>,
-    /// The devices when the crash struck.
-    pub end: Moment,
+    /// The device when the crash struck.
+    pub end: Media,
 }
 
 pub ghost struct Used {
@@ -53,11 +51,11 @@ pub open spec fn lived(l: Life) -> bool {
     &&& l.used matches Some(u) ==> {
         &&& began(l.start, u.init)
         &&& forall|e: Record| #[trigger] u.ends.contains(e) ==> well_formed(e.h) && u.told.is_prefix_of(e.h)
-        &&& forall|n: Moment| #[trigger] crashes_to(l.end, n) ==> reopens(n, left_by(u))
+        &&& forall|n: Media| #[trigger] l.end.crashes_to(n) ==> reopens(n, left_by(u))
     }
 }
 
-pub open spec fn began(start: Option<Moment>, init: KvMap) -> bool {
+pub open spec fn began(start: Option<Media>, init: KvMap) -> bool {
     match start {
         None => init == KvMap::empty(),
         Some(m) => recovers_to(m).contains(Some(init)),
@@ -69,9 +67,9 @@ pub open spec fn left_by(u: Used) -> spec_fn(KvMap) -> bool {
     |s: KvMap| exists|e: Record| #[trigger] u.ends.contains(e) && crash_consistent(e.h, u.init, e.now, s)
 }
 
-/// Life `i` found the devices as the crash that ended the one before it left them.
+/// Life `i` found the device as the crash that ended the one before it left them.
 pub open spec fn follows(ls: Seq<Life>, i: int) -> bool {
-    ls[i].start is Some && crashes_to(ls[i - 1].end, ls[i].start->0)
+    ls[i].start is Some && ls[i - 1].end.crashes_to(ls[i].start->0)
 }
 
 /// Lives one after the other.
@@ -121,11 +119,11 @@ pub open spec fn leads_to(ls: Seq<Life>, ks: Seq<Kept>, s: KvMap) -> bool {
 
 /// After any number of lives, whatever a crash at the end of the last leaves can be opened, and what is found there is what
 /// the transactions kept from all of them lead to.
-pub proof fn theorem_lives(ls: Seq<Life>, n: Moment, r: Option<KvMap>)
+pub proof fn theorem_lives(ls: Seq<Life>, n: Media, r: Option<KvMap>)
     requires
         ls.len() > 0,
         chain(ls),
-        crashes_to(ls.last().end, n),
+        ls.last().end.crashes_to(n),
         recovers_to(n).contains(r),
     ensures
         r is Some,
@@ -151,10 +149,10 @@ pub proof fn theorem_lives(ls: Seq<Life>, n: Moment, r: Option<KvMap>)
 }
 
 /// What is kept of one life.
-proof fn lemma_last(l: Life, n: Moment, r: Option<KvMap>) -> (x: Kept)
+proof fn lemma_last(l: Life, n: Media, r: Option<KvMap>) -> (x: Kept)
     requires
         lived(l),
-        crashes_to(l.end, n),
+        l.end.crashes_to(n),
         recovers_to(n).contains(r),
     ensures
         r is None ==> l.start is Some && recovers_to(l.start->0).contains(None),
@@ -258,8 +256,9 @@ proof fn lemma_still_synced(a: Seq<Event>, b: Seq<Event>, t: nat)
 
 // --- real lives are such ---
 
-/// `open` was cut off, or failed, with the devices at `end`, one of the states it lists.
-pub proof fn lemma_in_open(m: Moment, end: Moment)
+/// `open` was cut off, or failed, with the device at `end`, one of the states it went through (`harmless`) or its last
+/// (`lemma_rest`).
+pub proof fn lemma_in_open(m: Media, end: Media)
     requires
         no_worse(m, end),
     ensures
@@ -268,7 +267,7 @@ pub proof fn lemma_in_open(m: Moment, end: Moment)
 }
 
 /// The crash struck between two calls.
-pub proof fn lemma_at_rest<L: Disk, P: Disk>(d: &Db<L, P>, start: Option<Moment>) -> (l: Life)
+pub proof fn lemma_at_rest<D: Disk>(d: &Db<D>, start: Option<Media>) -> (l: Life)
     requires
         d.inv(),
         began(start, d.init()),
@@ -286,7 +285,7 @@ pub proof fn lemma_at_rest<L: Disk, P: Disk>(d: &Db<L, P>, start: Option<Moment>
     let e = Record { h: d.history(), now: d.state() };
     let u = Used { init: d.init(), told: d.history(), ends: iset![e] };
     let l = Life { start, used: Some(u), end: past(d).last() };
-    assert forall|n: Moment| #[trigger] crashes_to(l.end, n) implies reopens(n, left_by(u)) by {
+    assert forall|n: Media| #[trigger] l.end.crashes_to(n) implies reopens(n, left_by(u)) by {
         let ok = |s: KvMap| crash_consistent(d.history(), d.init(), d.state(), s);
         assert(reopens(n, ok));
         assert forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) implies r is Some && left_by(u)(r->0) by {
@@ -298,7 +297,7 @@ pub proof fn lemma_at_rest<L: Disk, P: Disk>(d: &Db<L, P>, start: Option<Moment>
 }
 
 /// It struck inside a call that took the database from `a` to `b`, or would have.
-pub proof fn lemma_in_call<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, k: int, start: Option<Moment>) -> (l: Life)
+pub proof fn lemma_in_call<D: Disk>(a: &Db<D>, b: &Db<D>, k: int, start: Option<Media>) -> (l: Life)
     requires
         a.inv(),
         b.inv(),
@@ -322,7 +321,7 @@ pub proof fn lemma_in_call<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, k: int,
     let (x, y) = (Record { h: a.history(), now: a.state() }, Record { h: b.history(), now: b.state() });
     let u = Used { init: a.init(), told: a.history(), ends: iset![x, y] };
     let l = Life { start, used: Some(u), end: past(b)[k] };
-    assert forall|n: Moment| #[trigger] crashes_to(l.end, n) implies reopens(n, left_by(u)) by {
+    assert forall|n: Media| #[trigger] l.end.crashes_to(n) implies reopens(n, left_by(u)) by {
         lemma_power_in_call(a, b, k, n);
         let ok = |s: KvMap| crash_consistent(a.history(), a.init(), a.state(), s) || crash_consistent(b.history(), b.init(), b.state(), s);
         assert forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) implies r is Some && left_by(u)(r->0) by {
@@ -334,7 +333,7 @@ pub proof fn lemma_in_call<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, k: int,
 }
 
 /// It struck inside `commit(t)`.
-pub proof fn lemma_in_commit<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, t: nat, k: int, start: Option<Moment>) -> (l: Life)
+pub proof fn lemma_in_commit<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat, k: int, start: Option<Media>) -> (l: Life)
     requires
         a.inv(),
         b.inv(),
@@ -361,7 +360,7 @@ pub proof fn lemma_in_commit<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, t: na
     assert(z.h.drop_last() =~= a.history());
     let u = Used { init: a.init(), told: a.history(), ends: iset![x, y, z] };
     let l = Life { start, used: Some(u), end: past(b)[k] };
-    assert forall|n: Moment| #[trigger] crashes_to(l.end, n) implies reopens(n, left_by(u)) by {
+    assert forall|n: Media| #[trigger] l.end.crashes_to(n) implies reopens(n, left_by(u)) by {
         lemma_power_in_commit(a, b, t, k, n);
         let ok = |s: KvMap|
             crash_consistent(a.history(), a.init(), a.state(), s) || crash_consistent(z.h, a.init(), b.state(), s) || crash_consistent(

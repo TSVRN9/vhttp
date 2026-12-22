@@ -138,6 +138,7 @@ impl Disk for FileDisk {
 mod tests {
     use super::*;
     use db_disk::page::{PageStore, PAGE};
+    use db_disk::part::Part;
     use db_disk::wal::Wal;
 
     fn tmp(name: &str) -> PathBuf {
@@ -149,30 +150,35 @@ mod tests {
     #[test]
     fn wal_survives_reopen() {
         let p = tmp("wal");
-        let mut w = Wal::create(FileDisk::create(&p, 16).unwrap()).map_err(|e| e.0).unwrap();
+        let part = Part { lo: 2, n: 13 };
+        let mut f = FileDisk::create(&p, 16).unwrap();
+        let mut w = Wal::create(part, &mut f).unwrap();
         w.append(b"one").unwrap();
         w.append(&[7; 9000]).unwrap();
-        w.sync().unwrap();
+        w.sync(&mut f).unwrap();
         w.append(b"lost").unwrap();
         assert!(FileDisk::open(&p).is_err(), "locked");
-        drop(w);
-        let (w, recs) = Wal::open(FileDisk::open(&p).unwrap()).map_err(|e| e.0).unwrap();
+        drop(f);
+        let mut f = FileDisk::open(&p).unwrap();
+        let (_, recs) = Wal::open(part, &mut f).unwrap();
         assert_eq!(recs, vec![b"one".to_vec(), vec![7; 9000]]);
-        drop(w);
+        drop(f);
         std::fs::remove_file(&p).unwrap();
     }
 
     #[test]
     fn pages_survive_reopen() {
         let p = tmp("pages");
-        let mut s = PageStore::open(FileDisk::create(&p, 4).unwrap()).map_err(|e| e.0).unwrap();
-        s.write(2, vec![9; PAGE]).unwrap();
-        s.flush().unwrap();
-        drop(s);
-        let s = PageStore::open(FileDisk::open(&p).unwrap()).map_err(|e| e.0).unwrap();
-        assert_eq!(s.read(2).unwrap(), vec![9; PAGE]);
-        assert!(s.read(1).is_err());
-        drop(s);
+        let part = Part { lo: 1, n: 3 };
+        let mut f = FileDisk::create(&p, 4).unwrap();
+        let s = PageStore::new(part);
+        s.write(&mut f, 2, vec![9; PAGE]).unwrap();
+        s.flush(&mut f).unwrap();
+        drop(f);
+        let f = FileDisk::open(&p).unwrap();
+        assert_eq!(s.read(&f, 2).unwrap(), vec![9; PAGE]);
+        assert!(s.read(&f, 1).is_err());
+        drop(f);
         std::fs::remove_file(&p).unwrap();
     }
 

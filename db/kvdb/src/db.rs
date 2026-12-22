@@ -1,6 +1,8 @@
 //! The layers as one database. The calls are `db_txn::db::TxnDb`'s; here are how one starts, and what holds of it down to
-//! the two devices: `theorem` (between calls), `lemma_power_in_call` and `lemma_power_in_commit` (inside one).
-use db_disk::disk::Disk;
+//! the device: `theorem` (between calls), `lemma_power_in_call` and `lemma_power_in_commit` (inside one).
+use db_disk::disk::*;
+#[allow(unused_imports)]
+use db_disk::part::*;
 use db_txn::db::TxnDb;
 #[cfg(verus_only)]
 use db_txn::db::{crash_safe, crash_safe_commit};
@@ -9,9 +11,10 @@ use db_txn::history::*;
 use db_txn::mvcc::Mvcc;
 #[allow(unused_imports)]
 use db_txn::store::VersionedStore;
-#[allow(unused_imports)]
-use dbpager::duo::*;
 use dbpager::kv::*;
+#[cfg(verus_only)]
+use dbpager::vol::cramped;
+use dbpager::vol::NotOpened;
 #[allow(unused_imports)]
 use dbspec::bytes::*;
 use dbspec::seams::*;
@@ -19,33 +22,28 @@ use vstd::prelude::*;
 
 verus! {
 
-pub type Db<L, P> = TxnDb<Mvcc<TreeKv<L, P>>>;
+pub type Db<D> = TxnDb<Mvcc<TreeKv<D>>>;
 
-/// Every state the two devices were in since the database was opened, oldest first.
-pub open spec fn past<L: Disk, P: Disk>(d: &Db<L, P>) -> Seq<Moment> {
-    d.store().kv().past()
+/// The device the database is on. `trace` in it is every state it entered, oldest first; `media` is the present one.
+pub open spec fn device<D: Disk>(d: &Db<D>) -> DiskState {
+    d.store().kv().dev()
 }
 
-/// What the two devices are now.
-pub open spec fn devices<L: Disk, P: Disk>(d: &Db<L, P>) -> Moment {
-    d.store().kv().devices()
-}
-
-/// The two devices can be found as `n` after a crash at `m`.
-pub open spec fn crashes_to(m: Moment, n: Moment) -> bool {
-    m.log.crashes_to(n.log) && m.file.crashes_to(n.file)
+/// Every state the device was in, oldest first, also before the database was opened.
+pub open spec fn past<D: Disk>(d: &Db<D>) -> Seq<Media> {
+    device(d).trace
 }
 
 /// `n` holds a database, and whatever opening it returns is one of the states `ok`.
-pub open spec fn reopens(n: Moment, ok: spec_fn(KvMap) -> bool) -> bool {
+pub open spec fn reopens(n: Media, ok: spec_fn(KvMap) -> bool) -> bool {
     possible(recovers_to(n)) && forall|r: Option<KvMap>| #[trigger] recovers_to(n).contains(r) ==> r is Some && ok(r->0)
 }
 
-/// A new, empty database on two devices nobody looks at yet: a crash before this returns can leave anything.
-pub fn create<L: Disk, P: Disk>(log: L, file: P) -> (r: Result<Db<L, P>, DbError>)
+/// A new, empty database on a device nobody looks at yet: a crash before this returns can leave anything. Of the device's
+/// blocks one is a header, `log` are the log and the rest are pages.
+pub fn create<D: Disk>(dev: D, log: u64) -> (r: Result<Db<D>, DbError>)
     requires
-        log@.ready(),
-        file@.ready(),
+        dev@.ready(),
     ensures
         r matches Ok(d) ==> {
             &&& d.inv()
@@ -53,63 +51,74 @@ pub fn create<L: Disk, P: Disk>(log: L, file: P) -> (r: Result<Db<L, P>, DbError
             &&& d.history() == Seq::<Event>::empty()
             &&& d.init() == KvMap::empty()
             &&& d.state() == d.init()
+            &&& steps(dev@, device(&d), any())
         },
 {
-    let kv = TreeKv::create(log, file)?;
-    Ok(TxnDb::open(Mvcc::open(kv)))
+    let kv = TreeKv::create(dev, log)?;
+    Ok(TxnDb::start(Mvcc::open(kv)))
 }
 
-/// Opens the database that a crash, or an orderly end, left on the two devices. What it requires follows from `reopens`,
-/// which `theorem` and the lemmas after it give; `lemma_reopened` puts the two together. A crash while this runs, or after
-/// it failed, leaves devices that are no worse; on failure the devices come back with every state they were in.
-pub fn open<L: Disk, P: Disk>(log: L, file: P) -> (r: Result<Db<L, P>, NotOpened<L, P>>)
+/// Opens whatever the device holds, and refuses what is not a whole database (`TreeKv::open`). Of a device whose every
+/// crash outcome is a database (`reopens`, which `theorem` and the lemmas after it give; `lemma_reopened` puts the two
+/// together), it returns one of the outcomes, and fails only if the device does. A crash while it runs, or after it
+/// failed, leaves such a device no worse (`harmless`); on failure the device comes back. Of any other bytes, on a device that
+/// does not fail, it returns what a crash there could give, or an error. Reads every page in use.
+pub fn open<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
     requires
-        log@.ready(),
-        file@.ready(),
-        !recovers_to(Moment { log: log@.media, file: file@.media }).contains(None),
+        dev@.ready(),
     ensures
         r matches Ok(d) ==> {
-            let m = Moment { log: log@.media, file: file@.media };
+            let m = dev@.media;
             &&& d.inv()
             &&& !d.dead()
             &&& d.history() == Seq::<Event>::empty()
-            &&& recovers_to(m).contains(Some(d.init()))
             &&& d.state() == d.init()
-            &&& forall|k: int| 0 <= k < past(&d).len() ==> no_worse(m, #[trigger] past(&d)[k])
+            &&& !dev@.faulty || !recovers_to(m).contains(None) ==> recovers_to(m).contains(Some(d.init()))
+            &&& steps(dev@, device(&d), any())
+            &&& !recovers_to(m).contains(None) ==> harmless(dev@, device(&d))
         },
         r matches Err(e) ==> {
-            let m = Moment { log: log@.media, file: file@.media };
-            &&& e.past@ == open_past(log@, e.log@, file@, e.file@)
-            &&& forall|k: int| 0 <= k < e.past@.len() ==> no_worse(m, #[trigger] e.past@[k])
+            &&& steps(dev@, e.dev@, any())
+            &&& !recovers_to(dev@.media).contains(None) ==> harmless(dev@, e.dev@)
+            &&& {
+                ||| dev@.faulty
+                ||| recovers_to(dev@.media).contains(None)
+                ||| cramped(dev@.media.cur)
+                ||| dev@.blocks() > usize::MAX
+            }
         },
 {
-    let ghost m0 = Moment { log: log@.media, file: file@.media };
-    let kv = match TreeKv::open(log, file) {
-        Ok(kv) => kv,
-        Err(e) => return Err(e),
-    };
-    let ghost (h, hist) = (kv.past(), kv.hist());
-    proof {
-        kv.lemma_hist();
-    }
-    let d = TxnDb::open(Mvcc::open(kv));
-    proof {
-        lemma_past(&d);
-        assert(d.hist() == hist);
-        assert(hist =~= h.map_values(|m: Moment| recovers_to(m)));
-        assert(d.hist() =~= past(&d).map_values(|m: Moment| recovers_to(m)));
-        assert(d.hist().len() == past(&d).len() && hist.len() == h.len());
-        assert forall|k: int| 0 <= k < past(&d).len() implies no_worse(m0, #[trigger] past(&d)[k]) by {
-            assert(hist[k] == recovers_to(h[k]));
-            assert(d.hist()[k] == recovers_to(past(&d)[k]));
-            assert(no_worse(m0, h[k]));
-        }
-    }
-    Ok(d)
+    let kv = TreeKv::open(dev)?;
+    Ok(TxnDb::start(Mvcc::open(kv)))
 }
 
-/// Devices that reopen to the states `ok` meet `open`'s precondition, and it returns one of those states.
-pub proof fn lemma_reopened(n: Moment, ok: spec_fn(KvMap) -> bool)
+/// `open` without the look at every page, for a caller that has proved what the device holds.
+pub fn open_known<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
+    requires
+        dev@.ready(),
+        !recovers_to(dev@.media).contains(None),
+    ensures
+        r matches Ok(d) ==> {
+            &&& d.inv()
+            &&& !d.dead()
+            &&& d.history() == Seq::<Event>::empty()
+            &&& recovers_to(dev@.media).contains(Some(d.init()))
+            &&& d.state() == d.init()
+            &&& steps(dev@, device(&d), any())
+            &&& harmless(dev@, device(&d))
+        },
+        r matches Err(e) ==> {
+            &&& steps(dev@, e.dev@, any())
+            &&& harmless(dev@, e.dev@)
+            &&& dev@.faulty || dev@.blocks() > usize::MAX
+        },
+{
+    let kv = TreeKv::open_known(dev)?;
+    Ok(TxnDb::start(Mvcc::open(kv)))
+}
+
+/// Of a device that reopens to the states `ok`, `open` returns one of those states; and it meets `open_known`'s precondition.
+pub proof fn lemma_reopened(n: Media, ok: spec_fn(KvMap) -> bool)
     requires
         reopens(n, ok),
     ensures
@@ -119,9 +128,9 @@ pub proof fn lemma_reopened(n: Moment, ok: spec_fn(KvMap) -> bool)
 }
 
 /// If every state of opening after a crash at `m` is one of `ok`, so is every one after a crash at `n`, itself no worse.
-pub proof fn lemma_reopens(m: Moment, n: Moment, ok: spec_fn(KvMap) -> bool)
+pub proof fn lemma_reopens(m: Media, n: Media, ok: spec_fn(KvMap) -> bool)
     requires
-        crashes_to(m, n),
+        m.crashes_to(n),
         forall|r: Option<KvMap>| #[trigger] recovers_to(m).contains(r) ==> r is Some && ok(r->0),
     ensures
         reopens(n, ok),
@@ -129,24 +138,23 @@ pub proof fn lemma_reopens(m: Moment, n: Moment, ok: spec_fn(KvMap) -> bool)
     lemma_restart(m, n);
 }
 
-/// The history the layers speak of is that of the devices.
-pub proof fn lemma_past<L: Disk, P: Disk>(d: &Db<L, P>)
+/// The history the layers speak of is the device's trace.
+pub proof fn lemma_past<D: Disk>(d: &Db<D>)
     requires
         d.inv(),
     ensures
-        d.hist() == past(d).map_values(|m: Moment| recovers_to(m)),
-        !d.dead() ==> past(d).len() > 0 && past(d).last() == devices(d),
+        d.hist() == past(d).map_values(|m: Media| recovers_to(m)),
+        past(d).len() > 0,
+        past(d).last() == device(d).media,
 {
     d.lemma_store();
     d.store().lemma_kv();
     d.store().kv().lemma_hist();
-    if !d.dead() {
-        d.store().kv().lemma_devices();
-    }
+    d.store().kv().lemma_dev();
 }
 
 /// No commit waits for a flush: what a crash leaves is the committed state, while no call has failed with `Io`.
-pub proof fn lemma_synced<L: Disk, P: Disk>(d: &Db<L, P>)
+pub proof fn lemma_synced<D: Disk>(d: &Db<D>)
     requires
         d.inv(),
         !d.dead(),
@@ -159,25 +167,25 @@ pub proof fn lemma_synced<L: Disk, P: Disk>(d: &Db<L, P>)
 }
 
 /// The claim, between any two calls: the committed transactions are strictly serializable, and if the machine stops now,
-/// or the process does, the devices found afterwards can be opened, to a state that has every synced transaction, each
+/// or the process does, the device found afterwards can be opened, to a state that has every synced transaction, each
 /// transaction whole or not at all; to exactly the committed state, unless a call failed with `Io`.
-pub proof fn theorem<L: Disk, P: Disk>(d: &Db<L, P>)
+pub proof fn theorem<D: Disk>(d: &Db<D>)
     requires
         d.inv(),
     ensures
         well_formed(d.history()),
         strictly_serializable(d.history(), d.init(), d.state()),
         past(d).len() > 0,
-        !d.dead() ==> past(d).last() == devices(d),
-        forall|n: Moment| #[trigger]
-            crashes_to(past(d).last(), n) ==> reopens(n, |s: KvMap| crash_consistent(d.history(), d.init(), d.state(), s)),
-        !d.dead() ==> forall|n: Moment| #[trigger] crashes_to(past(d).last(), n) ==> reopens(n, |s: KvMap| s == d.state()),
+        past(d).last() == device(d).media,
+        forall|n: Media| #[trigger]
+            past(d).last().crashes_to(n) ==> reopens(n, |s: KvMap| crash_consistent(d.history(), d.init(), d.state(), s)),
+        !d.dead() ==> forall|n: Media| #[trigger] past(d).last().crashes_to(n) ==> reopens(n, |s: KvMap| s == d.state()),
 {
     d.theorem();
     lemma_past(d);
     let m = past(d).last();
     assert(d.hist().last() == recovers_to(m));
-    assert forall|n: Moment| #[trigger] crashes_to(m, n) implies reopens(
+    assert forall|n: Media| #[trigger] m.crashes_to(n) implies reopens(
         n,
         |s: KvMap| crash_consistent(d.history(), d.init(), d.state(), s),
     ) by {
@@ -188,20 +196,20 @@ pub proof fn theorem<L: Disk, P: Disk>(d: &Db<L, P>)
         d.lemma_state();
         d.store().lemma_kv();
         d.store().kv().lemma_wf();
-        assert forall|n: Moment| #[trigger] crashes_to(m, n) implies reopens(n, |s: KvMap| s == d.state()) by {
+        assert forall|n: Media| #[trigger] m.crashes_to(n) implies reopens(n, |s: KvMap| s == d.state()) by {
             lemma_reopens(m, n, |s: KvMap| s == d.state());
         }
     }
 }
 
 /// The same when the crash strikes inside a call from `a` to `b`: the state is as if the call had not happened, or had.
-pub proof fn lemma_power_in_call<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, k: int, n: Moment)
+pub proof fn lemma_power_in_call<D: Disk>(a: &Db<D>, b: &Db<D>, k: int, n: Media)
     requires
         a.inv(),
         b.inv(),
         crash_safe(a, b),
         past(a).len() <= k < past(b).len(),
-        crashes_to(past(b)[k], n),
+        past(b)[k].crashes_to(n),
     ensures
         reopens(
             n,
@@ -219,13 +227,13 @@ pub proof fn lemma_power_in_call<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, k
 }
 
 /// Inside `commit(t)`, which commits and then syncs, the crash may also fall between the two.
-pub proof fn lemma_power_in_commit<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, t: nat, k: int, n: Moment)
+pub proof fn lemma_power_in_commit<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat, k: int, n: Media)
     requires
         a.inv(),
         b.inv(),
         crash_safe_commit(a, b, t),
         past(a).len() <= k < past(b).len(),
-        crashes_to(past(b)[k], n),
+        past(b)[k].crashes_to(n),
     ensures
         reopens(
             n,

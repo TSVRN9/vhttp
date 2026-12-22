@@ -8,16 +8,15 @@ exactly when and that nothing changed. A verified caller loses nothing: everythi
 |---|---|---|
 | `Closed` | every call | exactly when the device failed before, or a call panicked (`closed()`); nothing changed |
 | `NoTxn` | calls on `t` | exactly when the database is not closed and `t` is not open; nothing changed |
-| `TooBig` | `put` | exactly when `!fits(k, v)`: over 511 bytes of key or 1018 of both; nothing changed |
+| `TooBig` | `put` | exactly when `!fits(k, v)`: over 511 bytes of key or 2^30 of value; nothing changed. A pair that fits can still be too much for the log at the commit |
 | `Read`, `Corrupt` | `get`, `scan`, `seek` | nothing changed; the transaction goes on |
 | `Full` | `begin` | nothing changed |
 | `Conflict` | commits | a transaction that committed since `t` began wrote a key `t` read (`history::overtaken`); `t` left no trace |
 | `Io` | `commit`, `commit_lazy`, `sync` | exactly when the database is closed from here on; `t` survives whole or not at all |
 | `Read`, `Corrupt`, `Full`, `TooBig` | commits | the store refused; `t` left no trace. *Which* of them it is, is not proved: `Kv::apply` does not say |
 
-`abort` also works after the device failed. `create` and `open` keep `db::create`'s and `db::open`'s preconditions on the devices, so these
-two calls a plain program must get right itself (`TRUSTED.md`, "Files this database did not write"; task `open-any-file`). `open` gives
-the devices back on failure.
+`abort` also works after the device failed. `create` and `open` ask only that the device works and is not longer than addresses are. `open` is
+`db::open`: it checks the whole file, and gives the device back on failure.
 `Database::theorem` is `db::theorem` without a precondition to check: any handle that is `whole()` has it.
 
 Decisions:

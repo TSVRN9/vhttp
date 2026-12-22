@@ -1,6 +1,6 @@
 # The database for threads (`dbkv::shared`, `dbkv::past`, crate `db-guard`)
 
-`Shared<L, P>` is a `Database` behind a lock, `Clone`, and `Send + Sync` when the devices are both. `begin` gives a `Txn`, a handle that is the
+`Shared<D>` is a `Database` behind a lock, `Clone`, and `Send + Sync` when the device is both. `begin` gives a `Txn`, a handle that is the
 only way to its transaction. No method has a precondition. A plain Rust program uses `db_guard::{Db, Txn}`, the same calls in a thin
 wrapper (below).
 
@@ -13,17 +13,17 @@ the handle owns a ghost token for it (`GhostPointsTo` of `vstd::resource`), and 
 **All threads together.** `past::Past` is ghost evidence that part of the database's history has happened. Every handle carries one, commits
 and `sync` return one, and it can be copied and compared.
 
-- `Past::theorem`: its history is well formed and strictly serializable, and the devices then recover to a state `crash_consistent` with it,
+- `Past::theorem`: its history is well formed and strictly serializable, and the device then recovers to a state `crash_consistent` with it,
   exactly the committed one if no call had failed with `Io` (`live()`).
 - `Past::lemma_one`: of two of one database, one is the beginning of the other. So whatever any set of threads was told stands in
   one history, and `theorem` of the longest covers them all. This is what "the history is in the order the calls took the lock" means as a theorem.
 - Real time: a call's `Past` follows the handle's earlier ones; `begin_after(p)` begins after all in `p`, so `lemma_begun_after` puts it after
   every commit there.
-- `Past::lemma_power`: if the machine stops inside a call of any thread, the devices recover to what a history between the two `Past`s around that
+- `Past::lemma_power`: if the machine stops inside a call of any thread, the device recovers to what a history between the two `Past`s around that
   call allows, with that call done, half done (committed, not synced) or not done. `lemma_kept`: every transaction synced in the earlier is in it.
 - `Txn::commit`: `Ok(p)`: `synced(p.history(), id())`, with exactly the calls of the handle. `Err`: `failed` says what the history's last event is;
   `Conflict` only if `overtaken`.
-- `close` returns the `Database` and a `Past` that agrees with it, down to the devices.
+- `close` returns the `Database` and a `Past` that agrees with it, down to the device.
 
 **Not proved:** that a waiting thread gets the lock (`vstd` says so of its lock), so termination (T5) is for a call that has it; anything
 after a panic of a device under the lock (never released, so all others wait for ever; `db-guard` avoids that).

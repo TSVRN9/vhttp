@@ -275,6 +275,7 @@ impl<K: Kv> Mvcc<K> {
             r.inv(),
             !r.view().dead,
             r.view().durable == r.view().latest(),
+            r.view().base == r.view().latest(),
             r.view().at(r.view().latest() as int) == kv.view(),
             r.kv() == kv,
             r.hist() == kv.hist(),

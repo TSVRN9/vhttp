@@ -5,9 +5,13 @@
 //! A call takes the database out of the handle and puts it back when it is done. So if a call panics (only a device can),
 //! the handle is left empty and every later call is refused as `Closed`: nobody sees a half-changed database.
 #[cfg(verus_only)]
-use crate::db::{crashes_to, devices, past, reopens};
+use crate::db::{device, past, reopens};
 use crate::db::Db;
 use db_disk::disk::Disk;
+#[cfg(verus_only)]
+use db_disk::disk::{steps, Media};
+#[cfg(verus_only)]
+use db_disk::part::*;
 #[cfg(verus_only)]
 use db_txn::db::{crash_safe, crash_safe_commit, frame, seek_event};
 #[allow(unused_imports)]
@@ -15,13 +19,11 @@ use db_txn::history::*;
 #[cfg(verus_only)]
 use db_txn::batch::val_view;
 use db_txn::key::copy;
-#[allow(unused_imports)]
-use dbpager::duo::Moment;
 #[cfg(verus_only)]
-use dbpager::duo::open_past;
-use dbpager::duo::NotOpened;
+use dbpager::kv::{harmless, recovers_to};
 #[cfg(verus_only)]
-use dbpager::kv::{no_worse, recovers_to};
+use dbpager::vol::cramped;
+use dbpager::vol::NotOpened;
 #[allow(unused_imports)]
 use dbspec::bytes::*;
 use dbspec::seams::DbError;
@@ -29,7 +31,8 @@ use dbspec::seams::DbError;
 use dbspec::seams::{opt_view, pair_view, pairs_view};
 #[allow(unused_imports)]
 use dbspec::serial::*;
-use dbtree::node::{MAX_ENTRY, MAX_KEY};
+use dbtree::big::MAX_VALUE;
+use dbtree::node::MAX_KEY;
 use vstd::prelude::*;
 
 verus! {
@@ -92,9 +95,9 @@ fn read_error(e: DbError) -> (r: Error)
     }
 }
 
-/// `k` and `v` can be stored.
+/// `k` and `v` can be stored, if there is room for them: a commit can still find that the log or the file is too small.
 pub open spec fn fits(k: Bytes, v: Bytes) -> bool {
-    k.len() <= MAX_KEY && k.len() + v.len() <= MAX_ENTRY
+    k.len() <= MAX_KEY && v.len() <= MAX_VALUE
 }
 
 /// The calls `c` of a transaction that began at `snap` took effect between the states `s0` and `s1`: at once if they wrote,
@@ -105,7 +108,7 @@ pub open spec fn took_effect(c: Seq<TxEv>, snap: KvMap, s0: KvMap, s1: KvMap) ->
 }
 
 /// A call that touches no device and leaves the committed state, the starting point and every snapshot alone.
-pub open spec fn quiet<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>) -> bool {
+pub open spec fn quiet<D: Disk>(a: &Db<D>, b: &Db<D>) -> bool {
     &&& frame(a, b)
     &&& b.hist() == a.hist()
     &&& b.state() == a.state()
@@ -113,14 +116,14 @@ pub open spec fn quiet<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>) -> bool {
 }
 
 /// `quiet`, and `t` goes on seeing what it saw.
-pub open spec fn read_only<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, t: nat) -> bool {
+pub open spec fn read_only<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat) -> bool {
     &&& quiet(a, b)
     &&& b.active(t)
     &&& b.seen(t) == a.seen(t)
 }
 
 /// `put` or `delete` of a transaction.
-pub open spec fn wrote1<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, t: nat, w: Write) -> bool {
+pub open spec fn wrote1<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat, w: Write) -> bool {
     &&& quiet(a, b)
     &&& b.active(t)
     &&& b.seen(t) == apply1(a.seen(t), w)
@@ -128,7 +131,7 @@ pub open spec fn wrote1<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, t: nat, w:
 }
 
 /// What `commit_lazy(t)` returned means.
-pub open spec fn committed_lazy<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, t: nat, r: Result<(), Error>) -> bool {
+pub open spec fn committed_lazy<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat, r: Result<(), Error>) -> bool {
     &&& frame(a, b)
     &&& crash_safe(a, b)
     &&& r is Ok ==> {
@@ -152,7 +155,7 @@ pub open spec fn committed_lazy<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, t:
 }
 
 /// What `commit(t)` returned means.
-pub open spec fn committed_now<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, t: nat, r: Result<(), Error>) -> bool {
+pub open spec fn committed_now<D: Disk>(a: &Db<D>, b: &Db<D>, t: nat, r: Result<(), Error>) -> bool {
     let c = calls(a.history(), t);
     let h = a.history().push(Event::Commit { t });
     &&& frame(a, b)
@@ -175,12 +178,12 @@ pub open spec fn committed_now<L: Disk, P: Disk>(a: &Db<L, P>, b: &Db<L, P>, t: 
 }
 
 /// The database on the log device `L` and the page device `P`.
-pub struct Database<L: Disk, P: Disk> {
+pub struct Database<D: Disk> {
     /// `None`: a call panicked.
-    db: Option<Box<Db<L, P>>>,
+    db: Option<Box<Db<D>>>,
 }
 
-impl<L: Disk, P: Disk> Database<L, P> {
+impl<D: Disk> Database<D> {
     #[verifier::type_invariant]
     spec fn wf(&self) -> bool {
         self.db matches Some(d) ==> d.inv()
@@ -192,7 +195,7 @@ impl<L: Disk, P: Disk> Database<L, P> {
     }
 
     /// The database inside, for `Db`'s spec functions.
-    pub closed spec fn db(&self) -> Db<L, P> {
+    pub closed spec fn db(&self) -> Db<D> {
         *self.db->0
     }
 
@@ -230,20 +233,20 @@ impl<L: Disk, P: Disk> Database<L, P> {
             well_formed(self.db().history()),
             strictly_serializable(self.db().history(), self.db().init(), self.db().state()),
             past(&self.db()).len() > 0,
-            !self.db().dead() ==> past(&self.db()).last() == devices(&self.db()),
-            forall|n: Moment| #[trigger]
-                crashes_to(past(&self.db()).last(), n) ==> reopens(
+            past(&self.db()).last() == device(&self.db()).media,
+            forall|n: Media| #[trigger]
+                past(&self.db()).last().crashes_to(n) ==> reopens(
                     n,
                     |s: KvMap| crash_consistent(self.db().history(), self.db().init(), self.db().state(), s),
                 ),
-            !self.db().dead() ==> forall|n: Moment| #[trigger]
-                crashes_to(past(&self.db()).last(), n) ==> reopens(n, |s: KvMap| s == self.db().state()),
+            !self.db().dead() ==> forall|n: Media| #[trigger]
+                past(&self.db()).last().crashes_to(n) ==> reopens(n, |s: KvMap| s == self.db().state()),
     {
         use_type_invariant(self);
         crate::db::theorem(&self.db());
     }
 
-    pub(crate) fn of(db: Box<Db<L, P>>) -> (r: Self)
+    pub(crate) fn of(db: Box<Db<D>>) -> (r: Self)
         requires
             db.inv(),
         ensures
@@ -254,7 +257,7 @@ impl<L: Disk, P: Disk> Database<L, P> {
     }
 
     /// Takes the database out; `of` puts it back.
-    pub(crate) fn take(&mut self) -> (r: Option<Box<Db<L, P>>>)
+    pub(crate) fn take(&mut self) -> (r: Option<Box<Db<D>>>)
         ensures
             !final(self).whole(),
             r is Some <==> old(self).whole(),
@@ -268,48 +271,53 @@ impl<L: Disk, P: Disk> Database<L, P> {
         out.db
     }
 
-    /// A new, empty database on two devices nobody looks at yet: a crash before this returns can leave anything.
-    pub fn create(log: L, file: P) -> (r: Result<Self, Error>)
+    /// A new, empty database on a device nobody looks at yet: a crash before this returns can leave anything. Of the device's
+    /// blocks one is a header, `log` are the log and the rest are pages.
+    pub fn create(dev: D, log: u64) -> (r: Result<Self, Error>)
         requires
-            log@.ready(),
-            file@.ready(),
+            dev@.ready(),
         ensures
             r matches Ok(d) ==> {
                 &&& !d.closed()
                 &&& d.db().history() == Seq::<Event>::empty()
                 &&& d.db().init() == KvMap::empty()
                 &&& d.db().state() == d.db().init()
+                &&& steps(dev@, device(&d.db()), any())
             },
     {
-        match crate::db::create(log, file) {
+        match crate::db::create(dev, log) {
             Ok(d) => Ok(Self::of(Box::new(d))),
             Err(e) => Err(error(e)),
         }
     }
 
-    /// Opens the database that a crash, or an orderly end, left on the two devices. When it cannot, it gives them back with the
-    /// reason (`db::open`).
-    pub fn open(log: L, file: P) -> (r: Result<Self, NotOpened<L, P>>)
+    /// Opens whatever the device holds, or refuses it and gives the device back with the reason (`db::open`, which reads
+    /// every page in use).
+    pub fn open(dev: D) -> (r: Result<Self, NotOpened<D>>)
         requires
-            log@.ready(),
-            file@.ready(),
-            !recovers_to(Moment { log: log@.media, file: file@.media }).contains(None),
+            dev@.ready(),
         ensures
             r matches Ok(d) ==> {
-                let m = Moment { log: log@.media, file: file@.media };
+                let m = dev@.media;
                 &&& !d.closed()
                 &&& d.db().history() == Seq::<Event>::empty()
-                &&& recovers_to(m).contains(Some(d.db().init()))
                 &&& d.db().state() == d.db().init()
-                &&& forall|k: int| 0 <= k < past(&d.db()).len() ==> no_worse(m, #[trigger] past(&d.db())[k])
+                &&& !dev@.faulty || !recovers_to(m).contains(None) ==> recovers_to(m).contains(Some(d.db().init()))
+                &&& steps(dev@, device(&d.db()), any())
+                &&& !recovers_to(m).contains(None) ==> harmless(dev@, device(&d.db()))
             },
             r matches Err(e) ==> {
-                let m = Moment { log: log@.media, file: file@.media };
-                &&& e.past@ == open_past(log@, e.log@, file@, e.file@)
-                &&& forall|k: int| 0 <= k < e.past@.len() ==> no_worse(m, #[trigger] e.past@[k])
+                &&& steps(dev@, e.dev@, any())
+                &&& !recovers_to(dev@.media).contains(None) ==> harmless(dev@, e.dev@)
+                &&& {
+                    ||| dev@.faulty
+                    ||| recovers_to(dev@.media).contains(None)
+                    ||| cramped(dev@.media.cur)
+                    ||| dev@.blocks() > usize::MAX
+                }
             },
     {
-        match crate::db::open(log, file) {
+        match crate::db::open(dev) {
             Ok(d) => Ok(Self::of(Box::new(d))),
             Err(e) => Err(e),
         }
@@ -351,7 +359,7 @@ impl<L: Disk, P: Disk> Database<L, P> {
     }
 
     /// The database, out of the handle, for a call that needs no transaction.
-    fn enter(&mut self) -> (r: Result<Box<Db<L, P>>, Error>)
+    fn enter(&mut self) -> (r: Result<Box<Db<D>>, Error>)
         ensures
             r matches Err(e) ==> old(self).refusal() == Some(e) && *final(self) == *old(self),
             r matches Ok(d) ==> old(self).refusal() is None && *d == old(self).db() && d.inv(),
@@ -366,7 +374,7 @@ impl<L: Disk, P: Disk> Database<L, P> {
     }
 
     /// The database, out of the handle, for a call on `t`.
-    fn enter_txn(&mut self, t: u64) -> (r: Result<Box<Db<L, P>>, Error>)
+    fn enter_txn(&mut self, t: u64) -> (r: Result<Box<Db<D>>, Error>)
         ensures
             r matches Err(e) ==> old(self).refusal_of(t as nat) == Some(e) && *final(self) == *old(self),
             r matches Ok(d) ==> old(self).refusal_of(t as nat) is None && *d == old(self).db() && d.inv(),
@@ -496,7 +504,7 @@ impl<L: Disk, P: Disk> Database<L, P> {
                 &&& wrote1(&old(self).db(), &final(self).db(), t as nat, (k@, Some(v@)))
             },
     {
-        if !self.is_closed() && self.is_active(t) && (k.len() > MAX_KEY || v.len() > MAX_ENTRY - k.len()) {
+        if !self.is_closed() && self.is_active(t) && (k.len() > MAX_KEY || v.len() > MAX_VALUE) {
             return Err(Error::TooBig);
         }
         let mut d = self.enter_txn(t)?;

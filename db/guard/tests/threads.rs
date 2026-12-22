@@ -1,5 +1,5 @@
 //! Threads on one database: increments are not lost, a total stays whole for every reader, handles end when dropped, and a panic
-//! in a device closes the database for all instead of hanging them. And the same on real files, opened again.
+//! in a device closes the database for all instead of hanging them. And the same on a real file, opened again.
 use db_disk::disk::{Disk, IoError, BLOCK};
 use db_disk_file::FileDisk;
 use db_guard::{Db, Txn};
@@ -32,19 +32,18 @@ impl Disk for Dev {
     }
 }
 
-fn fresh() -> (Db<Dev, Dev>, Arc<AtomicBool>) {
+fn fresh() -> (Db<Dev>, Arc<AtomicBool>) {
     let bad = Arc::new(AtomicBool::new(false));
-    let dev = |n| Dev(vec![vec![0; BLOCK]; n], bad.clone());
-    let Ok(db) = Database::create(dev(60), dev(60)) else { panic!() };
+    let Ok(db) = Database::create(Dev(vec![vec![0; BLOCK]; 121], bad.clone()), 60) else { panic!() };
     (Db::new(db).ok().unwrap(), bad)
 }
 
-fn num<L: Disk, P: Disk>(t: &mut Txn<L, P>, k: &[u8]) -> Result<u64, Error> {
+fn num<D: Disk>(t: &mut Txn<D>, k: &[u8]) -> Result<u64, Error> {
     Ok(t.get(k)?.map_or(0, |v| u64::from_le_bytes(v.try_into().unwrap())))
 }
 
 /// Moves one from `a` to `b` in a transaction of its own, over and over until it commits.
-fn shift<L: Disk, P: Disk>(db: &Db<L, P>, a: &[u8], b: &[u8]) -> u64 {
+fn shift<D: Disk>(db: &Db<D>, a: &[u8], b: &[u8]) -> u64 {
     let mut lost = 0;
     loop {
         let mut t = db.begin().unwrap();
@@ -60,7 +59,7 @@ fn shift<L: Disk, P: Disk>(db: &Db<L, P>, a: &[u8], b: &[u8]) -> u64 {
     }
 }
 
-fn storm<L: Disk + Send + Sync, P: Disk + Send + Sync>(db: &Db<L, P>, each: u64) {
+fn storm<D: Disk + Send + Sync>(db: &Db<D>, each: u64) {
     let lost = AtomicU64::new(0);
     thread::scope(|s| {
         for w in 0..4u8 {
@@ -137,15 +136,15 @@ fn a_panic_closes_it_for_everyone() {
 }
 
 #[test]
-fn files() {
+fn a_file() {
     let dir = std::env::temp_dir().join(format!("db-guard-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
-    let (l, p) = (dir.join("log"), dir.join("pages"));
-    let Ok(db) = Database::create(FileDisk::create(&l, 100).unwrap(), FileDisk::create(&p, 100).unwrap()) else { panic!() };
+    let p = dir.join("db");
+    let Ok(db) = Database::create(FileDisk::create(&p, 201).unwrap(), 100) else { panic!() };
     let db = Db::new(db).ok().unwrap();
     storm(&db, 25);
     drop(db);
-    let Ok(db) = Database::open(FileDisk::open(&l).unwrap(), FileDisk::open(&p).unwrap()) else { panic!() };
+    let Ok(db) = Database::open(FileDisk::open(&p).unwrap()) else { panic!() };
     let db = Db::new(db).ok().unwrap();
     assert_eq!(num(&mut db.begin().unwrap(), b"pool").unwrap(), 100u64.wrapping_neg());
     drop(db);

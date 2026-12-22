@@ -20,6 +20,19 @@ data in flight. That costs one more block per batch, still two flushes. That com
 4, so the two premises are not ordered as they stand. Taking the weaker crash rule here means changing `disk::Media`, the log
 format and `dbpager`, which rests on this premise.
 
+## One file
+
+The log and the pages are parts of one device. The device is not split into two objects that each satisfy `Disk`: whoever holds one of
+them could then say nothing of the other, and a flush, which reaches both, would have to be hidden from one. Instead the device is an
+argument (GoTxn's shared `disk.Disk` does the same) and `Part::steps` says what became of the blocks outside. So `Disk`, the premise, is as it
+was, and the crash states of the database are the entries of the device's own `trace`.
+
+A flush for one part settles the other too. That costs nothing: the log's flushes come in `sync` and `reset`, when no page is in flight (the
+pages are written and flushed inside one checkpoint, before `reset`), so each flush carries the same bytes as with two files, and there
+are as many: two a commit, two more a checkpoint. It gains a little at open, where one flush does for both.
+
+The log comes first and the pages last, so that the file can be made longer: the header names the log's length, not the file's.
+
 ## Crash safety in the ensures
 
 The device records every state it enters (`trace`), and each operation's ensures says what recovery yields from every new one

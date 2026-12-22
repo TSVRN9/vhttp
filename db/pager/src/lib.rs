@@ -1,6 +1,10 @@
-//! An ordered map with atomic batches (`kv`, `dbspec`'s `Kv`) on a log file and a page file. Below it: `duo`, the pair of files and the moments it passes through;
-//! `pager`, one page transaction at a time with allocation; `redo`, what a log record does to the pages; `vol`, atomic batches of page writes with recovery.
+//! An ordered map with atomic batches (`kv`, `dbspec`'s `Kv`) in one file. Below it: `duo`, the file: header, log, pages, and
+//! what a crash in each call leaves; `check`, what `open` looks at when it may assume nothing of the file; `pager`, one page transaction at
+//! a time with allocation; `redo`, what a log record does to the pages; `vol`, atomic batches of page writes with recovery; `fmt`, numbers
+//! in pages.
+pub mod check;
 pub mod duo;
+pub mod fmt;
 pub mod kv;
 pub mod pager;
 pub mod redo;

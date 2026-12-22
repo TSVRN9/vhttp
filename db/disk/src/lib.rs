@@ -8,4 +8,5 @@ pub mod history;
 pub mod log;
 pub mod mem;
 pub mod page;
+pub mod part;
 pub mod wal;

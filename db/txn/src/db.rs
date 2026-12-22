@@ -361,8 +361,27 @@ impl<S: VersionedStore> TxnDb<S> {
             lemma_at_forgot(store.view(), store.view().latest() as int);
         }
         let v = store.latest();
-        let ghost s = store.view().at(v as int);
         store.forget(v);
+        Self::start(store)
+    }
+
+    /// `open` of a store with no version but the newest, which it takes as it is.
+    pub fn start(store: S) -> (r: Self)
+        requires
+            store.inv(),
+            !store.view().dead,
+            store.view().durable == store.view().latest(),
+            store.view().base == store.view().latest(),
+        ensures
+            r.inv(),
+            !r.dead(),
+            r.history() == Seq::<Event>::empty(),
+            r.init() == store.view().at(store.view().latest() as int),
+            r.state() == r.init(),
+            r.store() == store,
+    {
+        let v = store.latest();
+        let ghost s = store.view().at(v as int);
         proof {
             store.lemma_ok();
             lemma_fresh(s);

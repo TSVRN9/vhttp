@@ -10,6 +10,7 @@
 use crate::crc::*;
 #[allow(unused_imports)]
 use crate::disk::*;
+use crate::part::*;
 use vstd::prelude::*;
 
 verus! {
@@ -417,14 +418,14 @@ pub enum LogError {
     Corrupt,
 }
 
-pub struct Log<D: Disk> {
-    dev: D,
+/// A log on part `part` of a device. The device is passed to every call.
+pub struct Log {
+    part: Part,
     crc: Crc,
     /// Pages in the log, and so the index of its last block.
     n: u64,
     /// The last block.
     last: Vec<u8>,
-    failed: bool,
     pages: Ghost<Seq<Seq<u8>>>,
 }
 
@@ -518,7 +519,7 @@ fn parse(crc: &Crc, got: &[u8], Ghost(x): Ghost<Seq<u8>>) -> (r: Option<(Vec<u8>
     ensures
         r matches Some((p, next)) ==> {
             &&& p@.len() <= DATA
-            &&& valid(x) ==> has_page(x, p@)
+            &&& valid(x) || got@ == x ==> has_page(x, p@)
             &&& next ==> !unset(x)
             &&& !next ==> !set(x)
         },
@@ -555,6 +556,42 @@ fn parse(crc: &Crc, got: &[u8], Ghost(x): Ghost<Seq<u8>>) -> (r: Option<(Vec<u8>
     }
     if n > DATA {
         return None;
+    }
+    let mut j = 4 + n;
+    while j < BODY - 4
+        invariant
+            4 + n <= j <= BODY - 4,
+            got@.len() == BLOCK,
+            n <= DATA,
+            forall|m: int| 4 + n <= m < j ==> got@[m] == 0,
+            y == x.take(BODY as int),
+            g == got@.take(BODY as int),
+            valid(x) ==> g == y && exists|q: Seq<u8>| q.len() == n && has_page(x, q),
+        decreases BODY - j,
+    {
+        if got[j] != 0 {
+            proof {
+                if valid(x) {
+                    let q = choose|q: Seq<u8>| q.len() == n && has_page(x, q);
+                    assert(body(q)[j as int] == 0);
+                    assert(g[j as int] == got@[j as int]);
+                }
+            }
+            return None;
+        }
+        j += 1;
+    }
+    proof {
+        let q = got@.subrange(4, 4 + n as int);
+        let d = le32(n as u32) + q + Seq::new((DATA - n) as nat, |i: int| 0u8);
+        assert(got@.subrange(0, 4) =~= g.subrange(0, 4));
+        assert forall|m: int| 0 <= m < 4080 implies g[m] == d[m] by {
+            if m < 4 {
+                assert(got@.subrange(0, 4)[m] == g[m]);
+            }
+        }
+        assert(g.take(BODY - 4) =~= d);
+        assert(g == body(q));
     }
     let mut p: Vec<u8> = Vec::with_capacity(n);
     let mut i = 0;
@@ -739,30 +776,34 @@ proof fn lemma_scanned_last(base: Image, pages: Seq<Seq<u8>>, pages1: Seq<Seq<u8
 }
 
 /// Recovery's step at block `i`: reads it, decides its flag and writes it back whole.
-fn visit<D: Disk>(dev: &mut D, crc: &Crc, head: &Vec<u8>, i: u64, Ghost(m0): Ghost<Media>) -> (r: Result<
+fn visit<D: Disk>(part: Part, dev: &mut D, crc: &Crc, head: &Vec<u8>, i: u64, Ghost(m0): Ghost<Media>) -> (r: Result<
     (Vec<u8>, bool, Vec<u8>),
     LogError,
 >)
     requires
         crc.inv(),
         head@ == magic(),
-        old(dev)@.ready(),
-        i < old(dev)@.blocks(),
-        old(dev)@.blocks() == m0.cur.len(),
-        good(m0.cur) ==> scanning(old(dev)@.media, m0.cur, i as int) && (forall|j: int|
+        part.ready(old(dev)@),
+        i < part.n,
+        part.n == m0.cur.len(),
+        good(m0.cur) ==> scanning(part.on(old(dev)@), m0.cur, i as int) && (forall|j: int|
             0 <= j < i ==> !unset(#[trigger] m0.cur[j])),
     ensures
-        good(m0.cur) ==> steps(old(dev)@, final(dev)@, reopens(m0)),
+        part.steps(old(dev)@, final(dev)@, any()),
+        good(m0.cur) ==> part.steps(old(dev)@, final(dev)@, reopens(m0)),
         r matches Ok((p, next, x)) ==> {
             &&& p@.len() <= DATA
             &&& i == 0 ==> p@ == magic()
             &&& x@ == block_of(p@, next)
-            &&& final(dev)@.ready()
-            &&& final(dev)@.blocks() == old(dev)@.blocks()
+            &&& part.ready(final(dev)@)
             &&& final(dev)@.faulty == old(dev)@.faulty
-            &&& final(dev)@.media == old(dev)@.media.write(i as int, x@)
+            &&& part.on(final(dev)@) == part.on(old(dev)@).write(i as int, x@)
+            &&& !old(dev)@.faulty ==> {
+                let was = part.on(old(dev)@).cur[i as int];
+                has_page(was, p@) && (next ==> !unset(was)) && (!next ==> !set(was))
+            }
             &&& good(m0.cur) ==> {
-                &&& scanning(final(dev)@.media, m0.cur, i + 1)
+                &&& scanning(part.on(final(dev)@), m0.cur, i + 1)
                 &&& has_page(m0.cur[i as int], p@)
                 &&& next ==> !unset(m0.cur[i as int])
                 &&& !next ==> !set(m0.cur[i as int])
@@ -774,9 +815,11 @@ fn visit<D: Disk>(dev: &mut D, crc: &Crc, head: &Vec<u8>, i: u64, Ghost(m0): Gho
     let ghost d1 = dev@;
     let ghost base = m0.cur;
     let ghost q = reopens(m0);
-    let ghost x = dev@.media.cur[i as int];
+    let ghost x = part.on(dev@).cur[i as int];
     proof {
-        lemma_steps_refl(d1, q);
+        part.lemma_wf(d1);
+        part.lemma_steps_refl(d1, q);
+        part.lemma_steps_refl(d1, any());
         assert(x.len() == BLOCK);
         if good(base) {
             let t = choose|t: int| good_to(base, t);
@@ -787,7 +830,7 @@ fn visit<D: Disk>(dev: &mut D, crc: &Crc, head: &Vec<u8>, i: u64, Ghost(m0): Gho
             assert(valid(base[i as int]));
         }
     }
-    let got = match dev.read(i) {
+    let got = match part.read(dev, i) {
         Ok(g) => g,
         Err(_) => return Err(LogError::Io),
     };
@@ -805,18 +848,18 @@ fn visit<D: Disk>(dev: &mut D, crc: &Crc, head: &Vec<u8>, i: u64, Ghost(m0): Gho
     }
     let last = make_block(crc, p.as_slice(), 0, p.len(), next);
     assert(p@.subrange(0, p@.len() as int) =~= p@);
-    let r = dev.write(i, last.as_slice());
+    let r = part.write(dev, i, last.as_slice());
     proof {
-        let w = d1.media.write(i as int, last@);
-        lemma_write_wf(d1.media, i as int, last@);
+        let w = part.on(d1).write(i as int, last@);
+        lemma_write_wf(part.on(d1), i as int, last@);
+        part.lemma_steps_one(d1, dev@, any());
         if good(base) {
-            lemma_scan_write(d1.media, base, i as int, p@, next);
-            assert forall|img: Image| #[trigger] dev@.media.crash_image(img) implies q(img) by {
+            lemma_scan_write(part.on(d1), base, i as int, p@, next);
+            assert forall|img: Image| #[trigger] part.on(dev@).crash_image(img) implies q(img) by {
                 assert(w.crash_image(img));
                 lemma_scanning(w, base, i + 1, img);
             }
-            lemma_image_write(d1.media, i as int, last@, dev@.media);
-            lemma_steps_one(d1, dev@, q);
+            part.lemma_steps_one(d1, dev@, q);
         }
     }
     if r.is_err() {
@@ -825,19 +868,24 @@ fn visit<D: Disk>(dev: &mut D, crc: &Crc, head: &Vec<u8>, i: u64, Ghost(m0): Gho
     Ok((p, next, last))
 }
 
-impl<D: Disk> Log<D> {
-    pub closed spec fn inv(&self) -> bool {
+impl Log {
+    /// The log is what `part` of a device in state `d` holds.
+    pub closed spec fn inv(&self, d: DiskState) -> bool {
         &&& self.crc.inv()
-        &&& self.failed == self.dev@.dead
-        &&& self.failed ==> self.dev@.faulty
         &&& self.n == self.pages@.len()
-        &&& self.pages@.len() < self.dev@.blocks()
-        &&& self.dev@.blocks() <= u64::MAX
-        &&& !self.failed ==> clean(self.dev@.media, self.pages@) && self.last@ == self.dev@.media.cur[self.n as int]
+        &&& self.n < self.part.n
+        &&& !d.dead ==> self.part.ready(d) && clean(self.part.on(d), self.pages@) && self.last@ == self.part.on(d).cur[self.n as int]
     }
 
-    pub closed spec fn disk(&self) -> DiskState {
-        self.dev@
+    pub closed spec fn part(&self) -> Part {
+        self.part
+    }
+
+    pub fn part_exec(&self) -> (r: Part)
+        ensures
+            r == self.part(),
+    {
+        self.part
     }
 
     /// The log's pages; after a failure, those before the operation that failed.
@@ -847,164 +895,170 @@ impl<D: Disk> Log<D> {
 
     /// Pages that still fit.
     pub open spec fn room(&self) -> int {
-        self.disk().blocks() - 1 - self@.len()
+        self.part().n - 1 - self@.len()
     }
 
     /// Between operations a crash changes nothing.
-    pub proof fn lemma_quiet(&self)
+    pub proof fn lemma_quiet(&self, d: DiskState)
         requires
-            self.inv(),
-            !self.disk().dead,
+            self.inv(d),
+            !d.dead,
         ensures
-            self.disk().media.some_image(),
-            clean(self.disk().media, self@),
-            forall|img: Image| #[trigger] self.disk().media.crash_image(img) ==> yields(img, self@, self@),
+            self.part().ready(d),
+            clean(self.part().on(d), self@),
+            forall|img: Image| #[trigger] self.part().on(d).crash_image(img) ==> yields(img, self@, self@),
     {
-        lemma_cur_image(self.disk().media);
-        assert forall|img: Image| #[trigger] self.disk().media.crash_image(img) implies yields(img, self@, self@) by {
-            lemma_clean(self.disk().media, self@, img);
+        assert forall|img: Image| #[trigger] self.part().on(d).crash_image(img) implies yields(img, self@, self@) by {
+            lemma_clean(self.part().on(d), self@, img);
+        }
+    }
+
+    /// What is done elsewhere on the device does not touch the log.
+    pub proof fn lemma_calm(&self, a: DiskState, b: DiskState)
+        requires
+            self.inv(a),
+            !a.dead,
+            b.dead || self.part().calm(a, b),
+        ensures
+            self.inv(b),
+    {
+        if !b.dead {
+            self.part.lemma_calm(a, b);
         }
     }
 
     pub fn room_exec(&self) -> (r: u64)
         requires
-            self.inv(),
+            exists|d: DiskState| #[trigger] self.inv(d),
         ensures
             r == self.room(),
     {
-        self.dev.blocks() - 1 - self.n
+        self.part.n - 1 - self.n
     }
 
-    pub fn is_failed(&self) -> (r: bool)
+    /// Makes the part an empty log. A crash before it returns can leave the old contents there, or no log at all.
+    pub fn create<D: Disk>(part: Part, dev: &mut D) -> (r: Result<Log, IoError>)
         requires
-            self.inv(),
+            part.ready(old(dev)@),
+            0 < part.n,
         ensures
-            r == self.disk().dead,
-            r ==> self.disk().faulty,
+            r matches Ok(l) ==> l.inv(final(dev)@) && l@.len() == 0 && l.part() == part,
+            final(dev)@.dead == (r is Err),
+            r is Err ==> old(dev)@.faulty,
+            part.steps(old(dev)@, final(dev)@, any()),
     {
-        self.failed
-    }
-
-    pub fn close(self) -> (d: D)
-        ensures
-            d@ == self.disk(),
-    {
-        self.dev
-    }
-
-    /// Makes the device an empty log. A crash before it returns can leave the device's old contents, or no log at all.
-    pub fn create(dev: D) -> (r: Result<Log<D>, (IoError, D)>)
-        requires
-            dev@.ready(),
-            0 < dev@.blocks() <= u64::MAX,
-        ensures
-            r matches Ok(l) ==> l.inv() && !l.disk().dead && l@.len() == 0 && l.disk().blocks() == dev@.blocks()
-                && l.disk().faulty == dev@.faulty,
-            r is Err ==> dev@.faulty,
-    {
-        let mut dev = dev;
+        let ghost d0 = dev@;
+        let ghost q = any();
         let crc = Crc::new();
         let head = magic_exec();
         assert(head@.subrange(0, 8) =~= magic());
         let last = make_block(&crc, head.as_slice(), 0, 8, false);
         proof {
-            lemma_write_wf(dev@.media, 0, last@);
-            lemma_flushed(dev@.media.write(0, last@));
+            part.lemma_wf(d0);
+            lemma_write_wf(part.on(d0), 0, last@);
+            lemma_flushed(part.on(d0).write(0, last@));
         }
-        if let Err(e) = dev.write(0, last.as_slice()) {
-            return Err((e, dev));
+        let r = part.write(dev, 0, last.as_slice());
+        proof {
+            part.lemma_steps_one(d0, dev@, q);
         }
-        if let Err(e) = dev.flush() {
-            return Err((e, dev));
+        if let Err(e) = r {
+            return Err(e);
         }
-        Ok(Log { dev, crc, n: 0, last, failed: false, pages: Ghost(Seq::empty()) })
+        let ghost d1 = dev@;
+        let r = part.flush(dev);
+        proof {
+            part.lemma_steps_one(d1, dev@, q);
+            part.lemma_steps_trans(d0, d1, dev@, q);
+        }
+        if let Err(e) = r {
+            return Err(e);
+        }
+        Ok(Log { part, crc, n: 0, last, pages: Ghost(Seq::empty()) })
     }
 
     /// Recovery. Returns the pages too, each in its own vector.
-    pub fn open(dev: D) -> (r: Result<(Log<D>, Vec<Vec<u8>>), (LogError, D)>)
+    pub fn open<D: Disk>(part: Part, dev: &mut D) -> (r: Result<(Log, Vec<Vec<u8>>), LogError>)
         requires
-            dev@.ready(),
-            dev@.blocks() <= u64::MAX,
+            part.ready(old(dev)@),
         ensures
+            part.steps(old(dev)@, final(dev)@, any()),
+            good(part.on(old(dev)@).cur) ==> part.steps(old(dev)@, final(dev)@, reopens(part.on(old(dev)@))),
             r matches Ok((l, ps)) ==> {
-                &&& l.inv()
-                &&& !l.disk().dead
+                &&& l.inv(final(dev)@)
+                &&& !final(dev)@.dead
+                &&& l.part() == part
                 &&& l@ == ps@.map_values(|v: Vec<u8>| v@)
-                &&& l.disk().blocks() == dev@.blocks()
-                &&& l.disk().faulty == dev@.faulty
-                &&& good(dev@.media.cur) ==> holds(dev@.media.cur, l@) && steps(
-                    dev@,
-                    l.disk(),
-                    reopens(dev@.media),
-                )
+                &&& good(part.on(old(dev)@).cur) ==> holds(part.on(old(dev)@).cur, l@)
+                &&& final(dev)@.faulty == old(dev)@.faulty
+                &&& !old(dev)@.faulty ==> holds(part.on(old(dev)@).cur, l@)
             },
-            r matches Err((e, d)) ==> {
-                &&& e is Io ==> dev@.faulty
-                &&& e is Corrupt ==> dev@.faulty || !good(dev@.media.cur)
-                &&& good(dev@.media.cur) ==> steps(
-                    dev@,
-                    d@,
-                    reopens(dev@.media),
-                )
-            },
+            r matches Err(LogError::Io) ==> old(dev)@.faulty,
+            r matches Err(LogError::Corrupt) ==> old(dev)@.faulty || !good(part.on(old(dev)@).cur),
     {
-        let mut disk = dev;
-        let ghost d0 = disk@;
-        let ghost base = d0.media.cur;
-        let ghost q = reopens(d0.media);
-        let r = disk.flush();
+        let ghost d0 = dev@;
+        let ghost m0 = part.on(d0);
+        let ghost base = m0.cur;
+        let ghost q = reopens(m0);
+        let r = part.flush(dev);
         proof {
-            assert forall|img: Image| #[trigger] disk@.media.crash_image(img) implies q(img) by {
+            part.lemma_wf(d0);
+            assert forall|img: Image| #[trigger] part.on(dev@).crash_image(img) implies q(img) by {
                 if r is Ok {
-                    lemma_flushed_image(d0.media, img);
-                    lemma_cur_image(d0.media);
+                    lemma_flushed_image(m0, img);
+                    lemma_cur_image(m0);
                 }
             }
-            lemma_image_flush(d0.media, disk@.media);
-            lemma_steps_one(d0, disk@, q);
-            lemma_flushed(d0.media);
+            part.lemma_steps_one(d0, dev@, q);
+            part.lemma_steps_one(d0, dev@, any());
+            lemma_flushed(m0);
         }
         if r.is_err() {
-            return Err((LogError::Io, disk));
+            return Err(LogError::Io);
         }
         let crc = Crc::new();
         let head = magic_exec();
-        let blocks = disk.blocks();
+        let blocks = part.n;
         let mut out: Vec<Vec<u8>> = Vec::new();
         let mut i: u64 = 0;
         let ghost mut pages: Seq<Seq<u8>> = Seq::empty();
         proof {
-            lemma_rewritten_none(disk@.media, pages);
+            lemma_rewritten_none(part.on(dev@), pages);
         }
         while i < blocks
             invariant
                 crc.inv(),
-                disk@.ready(),
-                disk@.blocks() == blocks == base.len(),
-                disk@.faulty == d0.faulty,
-                d0 == dev@,
-                base == d0.media.cur,
+                part.ready(dev@),
+                part.n == blocks == base.len(),
+                dev@.faulty == d0.faulty,
+                d0 == old(dev)@,
+                m0 == part.on(d0),
+                base == m0.cur,
                 head@ == magic(),
-                good(base) ==> steps(d0, disk@, q),
-                q == reopens(d0.media),
-                good(base) ==> scanning(disk@.media, base, i as int) && scanned(base, pages, i as int),
+                part.steps(d0, dev@, any()),
+                good(base) ==> part.steps(d0, dev@, q),
+                q == reopens(m0),
+                good(base) ==> scanning(part.on(dev@), base, i as int) && scanned(base, pages, i as int),
+                !d0.faulty ==> scanned(base, pages, i as int),
+                forall|j: int| i <= j < base.len() ==> #[trigger] part.on(dev@).cur[j] == base[j],
                 pages.len() == (if i == 0 { 0 } else { i - 1 }),
                 pages == out@.map_values(|v: Vec<u8>| v@),
                 i <= blocks,
-                rewritten(disk@.media, pages, i as int),
+                rewritten(part.on(dev@), pages, i as int),
             decreases blocks - i,
         {
-            let ghost d1 = disk@;
+            let ghost d1 = dev@;
             let ghost pages0 = pages;
-            let (p, next, last) = match visit(&mut disk, &crc, &head, i, Ghost(d0.media)) {
+            let (p, next, last) = match visit(part, dev, &crc, &head, i, Ghost(m0)) {
                 Ok(v) => v,
                 Err(e) => {
                     proof {
+                        part.lemma_steps_trans(d0, d1, dev@, any());
                         if good(base) {
-                            lemma_steps_trans(d0, d1, disk@, q);
+                            part.lemma_steps_trans(d0, d1, dev@, q);
                         }
                     }
-                    return Err((e, disk));
+                    return Err(e);
                 },
             };
             let ghost pv = p@;
@@ -1016,40 +1070,47 @@ impl<D: Disk> Log<D> {
                 }
             }
             proof {
+                part.lemma_steps_trans(d0, d1, dev@, any());
                 if good(base) {
-                    lemma_steps_trans(d0, d1, disk@, q);
+                    part.lemma_steps_trans(d0, d1, dev@, q);
                 }
                 assert(page_at(pages, i as int) == pv);
             }
             if !next {
-                let ghost d2 = disk@;
-                let r = disk.flush();
+                let ghost d2 = dev@;
+                let r = part.flush(dev);
                 proof {
-                    lemma_rewritten_last(d1.media, pages0, pages, i as int, pv);
-                    lemma_flushed(d2.media);
+                    part.lemma_wf(d1);
+                    part.lemma_wf(d2);
+                    lemma_rewritten_last(part.on(d1), pages0, pages, i as int, pv);
+                    lemma_flushed(part.on(d2));
+                    part.lemma_steps_one(d2, dev@, any());
+                    part.lemma_steps_trans(d0, d2, dev@, any());
                     if good(base) {
-                        assert forall|img: Image| #[trigger] disk@.media.crash_image(img) implies q(img) by {
+                        assert forall|img: Image| #[trigger] part.on(dev@).crash_image(img) implies q(img) by {
                             if r is Ok {
-                                lemma_flushed_image(d2.media, img);
-                                lemma_cur_image(d2.media);
+                                lemma_flushed_image(part.on(d2), img);
+                                lemma_cur_image(part.on(d2));
                             }
-                            assert(d2.media.crash_image(img));
-                            lemma_scanning(d2.media, base, i + 1, img);
+                            assert(part.on(d2).crash_image(img));
+                            lemma_scanning(part.on(d2), base, i + 1, img);
                         }
-                        lemma_image_flush(d2.media, disk@.media);
-                        lemma_steps_one(d2, disk@, q);
-                        lemma_steps_trans(d0, d2, disk@, q);
+                        part.lemma_steps_one(d2, dev@, q);
+                        part.lemma_steps_trans(d0, d2, dev@, q);
+                    }
+                    if good(base) || !d0.faulty {
                         lemma_scanned_last(base, pages0, pages, i as int, pv);
                     }
                 }
                 if r.is_err() {
-                    return Err((LogError::Io, disk));
+                    return Err(LogError::Io);
                 }
-                return Ok((Log { dev: disk, crc, n: i, last, failed: false, pages: Ghost(pages) }, out));
+                return Ok((Log { part, crc, n: i, last, pages: Ghost(pages) }, out));
             }
             proof {
-                lemma_rewritten_next(d1.media, pages0, pages, i as int, pv);
-                if good(base) {
+                part.lemma_wf(d1);
+                lemma_rewritten_next(part.on(d1), pages0, pages, i as int, pv);
+                if good(base) || !d0.faulty {
                     lemma_scanned_next(base, pages0, pages, i as int, pv);
                 }
             }
@@ -1061,31 +1122,31 @@ impl<D: Disk> Log<D> {
                 assert(!unset(base[t]));
             }
         }
-        Err((LogError::Corrupt, disk))
+        Err(LogError::Corrupt)
     }
 
     /// Appends `data`, cut into pages, all of it or nothing, and makes it durable.
-    pub fn append(&mut self, data: &[u8]) -> (r: Result<(), IoError>)
+    pub fn append<D: Disk>(&mut self, dev: &mut D, data: &[u8]) -> (r: Result<(), IoError>)
         requires
-            old(self).inv(),
+            old(self).inv(old(dev)@),
+            !old(dev)@.dead,
             chunks(data@).len() <= old(self).room(),
         ensures
-            final(self).inv(),
-            final(self).disk().dead == (r is Err),
+            final(self).inv(final(dev)@),
+            final(self).part() == old(self).part(),
+            final(dev)@.dead == (r is Err),
             r is Ok ==> final(self)@ == old(self)@ + chunks(data@),
-            r is Err ==> old(self).disk().faulty,
-            steps(old(self).disk(), final(self).disk(), |img: Image| yields(img, old(self)@, old(self)@ + chunks(data@))),
+            r is Err ==> old(dev)@.faulty,
+            old(self).part().steps(old(dev)@, final(dev)@, |img: Image| yields(img, old(self)@, old(self)@ + chunks(data@))),
     {
-        hide(Media::some_image);
-        let ghost d0 = self.dev@;
+        let part = self.part;
+        let ghost d0 = dev@;
         let ghost a = self.pages@;
         let ghost b = a + chunks(data@);
         let ghost q = |img: Image| yields(img, a, b);
         proof {
-            lemma_steps_refl(d0, q);
-        }
-        if self.failed {
-            return Err(IoError);
+            part.lemma_wf(d0);
+            part.lemma_steps_refl(d0, q);
         }
         let mut off: usize = 0;
         let mut at: u64 = self.n;
@@ -1096,34 +1157,34 @@ impl<D: Disk> Log<D> {
         assert(done + chunks(data@) =~= chunks(data@));
         while more
             invariant
-                d0 == old(self).disk(),
+                d0 == old(dev)@,
+                part == old(self).part(),
+                part == self.part,
                 a == old(self)@,
                 self.crc.inv(),
-                !self.failed,
-                self.dev@.ready(),
+                part.ready(dev@),
                 self.n == a.len(),
                 self.pages@ == a,
-                self.last@ == d0.media.cur[a.len() as int],
-                self.dev@.faulty == d0.faulty,
-                self.dev@.blocks() == d0.blocks() <= u64::MAX,
+                self.last@ == part.on(d0).cur[a.len() as int],
+                dev@.faulty == d0.faulty,
                 b == a + chunks(data@),
-                b.len() < d0.blocks(),
+                b.len() < part.n,
                 q == (|img: Image| yields(img, a, b)),
-                clean(self.dev@.media, a),
-                self.dev@.media.cur[a.len() as int] == d0.media.cur[a.len() as int],
-                steps(d0, self.dev@, q),
+                clean(part.on(dev@), a),
+                part.on(dev@).cur[a.len() as int] == part.on(d0).cur[a.len() as int],
+                part.steps(d0, dev@, q),
                 off <= data@.len(),
                 at == a.len() + done.len(),
                 more ==> done + chunks(data@.skip(off as int)) == chunks(data@),
-                !more ==> done == chunks(data@) && last@ == self.dev@.media.cur[at as int] && done.len() > 0,
+                !more ==> done == chunks(data@) && last@ == part.on(dev@).cur[at as int] && done.len() > 0,
                 forall|j: int| 0 <= j < done.len() ==> (#[trigger] done[j]).len() <= DATA,
-                forall|j: int| 0 <= j < done.len() ==> #[trigger] self.dev@.media.cur[a.len() + 1 + j] == block_of(
+                forall|j: int| 0 <= j < done.len() ==> #[trigger] part.on(dev@).cur[a.len() + 1 + j] == block_of(
                     done[j],
                     more || j + 1 < done.len(),
                 ),
             decreases data@.len() - off, (if more { 1int } else { 0 }),
         {
-            let ghost d1 = self.dev@;
+            let ghost d1 = dev@;
             let ghost done0 = done;
             let ghost rest = data@.skip(off as int);
             let next = data.len() - off > DATA;
@@ -1141,34 +1202,34 @@ impl<D: Disk> Log<D> {
                     assert(done0 + chunks(rest) =~= done0.push(p));
                 }
                 assert(done0.push(p).len() <= chunks(data@).len());
-                lemma_write_wf(d1.media, at + 1, x@);
+                lemma_write_wf(part.on(d1), at + 1, x@);
             }
-            let r = self.dev.write(at + 1, x.as_slice());
+            let r = part.write(dev, at + 1, x.as_slice());
             proof {
-                let w = d1.media.write(at + 1, x@);
+                let w = part.on(d1).write(at + 1, x@);
                 assert(clean(w, a)) by {
                     assert forall|i: int| 0 <= i <= a.len() implies #[trigger] w.cur[i] == block_of(page_at(a, i), i < a.len()) by {
-                        assert(d1.media.cur[i] == block_of(page_at(a, i), i < a.len()));
+                        assert(part.on(d1).cur[i] == block_of(page_at(a, i), i < a.len()));
                     }
                 }
-                assert forall|img: Image| #[trigger] self.dev@.media.crash_image(img) implies q(img) by {
+                assert forall|img: Image| #[trigger] self.part.on(dev@).crash_image(img) implies q(img) by {
                     assert(w.crash_image(img));
                     lemma_clean(w, a, img);
                 }
-                lemma_steps_write(d0, d1, self.dev@, at + 1, x@, q);
+                part.lemma_steps_one(d1, dev@, q);
+                part.lemma_steps_trans(d0, d1, dev@, q);
             }
             if r.is_err() {
-                self.failed = true;
-                return Err(IoError);
+                    return Err(IoError);
             }
             proof {
                 done = done.push(p);
-                assert forall|j: int| 0 <= j < done.len() implies #[trigger] self.dev@.media.cur[a.len() + 1 + j] == block_of(
+                assert forall|j: int| 0 <= j < done.len() implies #[trigger] part.on(dev@).cur[a.len() + 1 + j] == block_of(
                     done[j],
                     next || j + 1 < done.len(),
                 ) by {
                     if j < done0.len() {
-                        assert(d1.media.cur[a.len() + 1 + j] == block_of(done0[j], true));
+                        assert(part.on(d1).cur[a.len() + 1 + j] == block_of(done0[j], true));
                     }
                 }
             }
@@ -1178,56 +1239,65 @@ impl<D: Disk> Log<D> {
             last = x;
         }
         // the new blocks are out of the log's reach until they are durable
-        let ghost d2 = self.dev@;
-        let r = self.dev.flush();
+        let ghost d2 = dev@;
+        let r = part.flush(dev);
         proof {
-            lemma_flushed(d2.media);
-            assert forall|img: Image| #[trigger] d2.media.crash_image(img) implies q(img) by {
-                lemma_clean(d2.media, a, img);
+            lemma_flushed(part.on(d2));
+            assert forall|img: Image| #[trigger] self.part.on(dev@).crash_image(img) implies q(img) by {
+                if r is Ok {
+                    lemma_flushed_image(part.on(d2), img);
+                    lemma_cur_image(part.on(d2));
+                }
+                assert(part.on(d2).crash_image(img));
+                lemma_clean(part.on(d2), a, img);
             }
-            lemma_steps_flush(d0, d2, self.dev@, q);
+            part.lemma_steps_one(d2, dev@, q);
+            part.lemma_steps_trans(d0, d2, dev@, q);
         }
         if r.is_err() {
-            self.failed = true;
             return Err(IoError);
         }
         // now the flag that lets them in
-        let ghost d3 = self.dev@;
+        let ghost d3 = dev@;
         let ghost old_last = self.last@;
         let n = self.n;
         set_flag(&mut self.last, BODY, true);
         proof {
             let pn = page_at(a, n as int);
-            assert(d3.media.cur[n as int] == block_of(pn, false));
+            assert(part.on(d3).cur[n as int] == block_of(pn, false));
             lemma_block_of(pn, false);
             assert(self.last@ =~= block_of(pn, true));
-            lemma_write_wf(d3.media, n as int, self.last@);
+            lemma_write_wf(part.on(d3), n as int, self.last@);
         }
-        let ghost w = d3.media.write(n as int, self.last@);
-        let r = self.dev.write(n, self.last.as_slice());
+        let ghost w = part.on(d3).write(n as int, self.last@);
+        let r = part.write(dev, n, self.last.as_slice());
         proof {
-            lemma_joined(d2.media, a, done, b);
-            lemma_after_flip(d3.media, a, b, n as int, true);
-            assert forall|img: Image| #[trigger] self.dev@.media.crash_image(img) implies q(img) by {
+            lemma_joined(part.on(d2), a, done, b);
+            lemma_after_flip(part.on(d3), a, b, n as int, true);
+            assert forall|img: Image| #[trigger] self.part.on(dev@).crash_image(img) implies q(img) by {
                 assert(w.crash_image(img));
             }
-            lemma_steps_write(d0, d3, self.dev@, n as int, self.last@, q);
+            part.lemma_steps_one(d3, dev@, q);
+            part.lemma_steps_trans(d0, d3, dev@, q);
         }
         if r.is_err() {
-            self.failed = true;
             return Err(IoError);
         }
-        let ghost d4 = self.dev@;
-        let r = self.dev.flush();
+        let ghost d4 = dev@;
+        let r = part.flush(dev);
         proof {
-            lemma_flushed(d4.media);
-            assert forall|img: Image| #[trigger] d4.media.crash_image(img) implies q(img) by {
+            lemma_flushed(part.on(d4));
+            assert forall|img: Image| #[trigger] self.part.on(dev@).crash_image(img) implies q(img) by {
+                if r is Ok {
+                    lemma_flushed_image(part.on(d4), img);
+                    lemma_cur_image(part.on(d4));
+                }
                 assert(w.crash_image(img));
             }
-            lemma_steps_flush(d0, d4, self.dev@, q);
+            part.lemma_steps_one(d4, dev@, q);
+            part.lemma_steps_trans(d0, d4, dev@, q);
         }
         if r.is_err() {
-            self.failed = true;
             return Err(IoError);
         }
         self.n = at;
@@ -1237,25 +1307,26 @@ impl<D: Disk> Log<D> {
     }
 
     /// Empties the log.
-    pub fn reset(&mut self) -> (r: Result<(), IoError>)
+    pub fn reset<D: Disk>(&mut self, dev: &mut D) -> (r: Result<(), IoError>)
         requires
-            old(self).inv(),
+            old(self).inv(old(dev)@),
+            !old(dev)@.dead,
         ensures
-            final(self).inv(),
-            final(self).disk().dead == (r is Err),
+            final(self).inv(final(dev)@),
+            final(self).part() == old(self).part(),
+            final(dev)@.dead == (r is Err),
             r is Ok ==> final(self)@ == Seq::<Seq<u8>>::empty(),
-            r is Err ==> old(self).disk().faulty,
-            steps(old(self).disk(), final(self).disk(), |img: Image| yields(img, Seq::empty(), old(self)@)),
+            r is Err ==> old(dev)@.faulty,
+            old(self).part().steps(old(dev)@, final(dev)@, |img: Image| yields(img, Seq::empty(), old(self)@)),
     {
-        let ghost d0 = self.dev@;
+        let part = self.part;
+        let ghost d0 = dev@;
         let ghost a = Seq::<Seq<u8>>::empty();
         let ghost b = self.pages@;
         let ghost q = |img: Image| yields(img, Seq::empty(), b);
         proof {
-            lemma_steps_refl(d0, q);
-        }
-        if self.failed {
-            return Err(IoError);
+            part.lemma_wf(d0);
+            part.lemma_steps_refl(d0, q);
         }
         if self.n == 0 {
             assert(b =~= a);
@@ -1264,37 +1335,39 @@ impl<D: Disk> Log<D> {
         let head = magic_exec();
         assert(head@.subrange(0, 8) =~= magic());
         let x = make_block(&self.crc, head.as_slice(), 0, 8, false);
-        let ghost w = d0.media.write(0, x@);
-        let r = self.dev.write(0, x.as_slice());
+        let ghost w = part.on(d0).write(0, x@);
+        let r = part.write(dev, 0, x.as_slice());
         proof {
-            lemma_write_wf(d0.media, 0, x@);
+            lemma_write_wf(part.on(d0), 0, x@);
             assert(b.take(0) =~= a);
-            assert(d0.media.solid(0));
-            assert forall|i: int| 0 <= i <= b.len() implies d0.media.solid(i) && (i != 0 ==> #[trigger] d0.media.cur[i]
+            assert(part.on(d0).solid(0));
+            assert forall|i: int| 0 <= i <= b.len() implies part.on(d0).solid(i) && (i != 0 ==> #[trigger] part.on(d0).cur[i]
                 == block_of(page_at(b, i), i < b.len())) by {}
-            assert(d0.media.cur[0] == block_of(magic(), 0 < b.len()));
-            lemma_after_flip(d0.media, a, b, 0, false);
-            assert forall|img: Image| #[trigger] self.dev@.media.crash_image(img) implies q(img) by {
+            assert(part.on(d0).cur[0] == block_of(magic(), 0 < b.len()));
+            lemma_after_flip(part.on(d0), a, b, 0, false);
+            assert forall|img: Image| #[trigger] self.part.on(dev@).crash_image(img) implies q(img) by {
                 assert(w.crash_image(img));
             }
-            lemma_image_write(d0.media, 0, x@, self.dev@.media);
-            lemma_steps_one(d0, self.dev@, q);
+            part.lemma_steps_one(d0, dev@, q);
         }
         if r.is_err() {
-            self.failed = true;
             return Err(IoError);
         }
-        let ghost d1 = self.dev@;
-        let r = self.dev.flush();
+        let ghost d1 = dev@;
+        let r = part.flush(dev);
         proof {
-            lemma_flushed(d1.media);
-            assert forall|img: Image| #[trigger] d1.media.crash_image(img) implies q(img) by {
+            lemma_flushed(part.on(d1));
+            assert forall|img: Image| #[trigger] self.part.on(dev@).crash_image(img) implies q(img) by {
+                if r is Ok {
+                    lemma_flushed_image(part.on(d1), img);
+                    lemma_cur_image(part.on(d1));
+                }
                 assert(w.crash_image(img));
             }
-            lemma_steps_flush(d0, d1, self.dev@, q);
+            part.lemma_steps_one(d1, dev@, q);
+            part.lemma_steps_trans(d0, d1, dev@, q);
         }
         if r.is_err() {
-            self.failed = true;
             return Err(IoError);
         }
         self.n = 0;
