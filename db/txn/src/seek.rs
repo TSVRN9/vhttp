@@ -246,6 +246,7 @@ pub fn with_values<S: VersionedStore>(s: &S, ver: u64, w: &Batch, c: Outline, Gh
             &&& d.next is Some ==> d.rows@.len() > 0
             &&& d.rows@.len() <= c.rows@.len()
             &&& c.rows@.len() > 0 ==> d.rows@.len() > 0
+            &&& d.pages@ == c.pages@
         },
         r is Err ==> s.faulty(),
 {
@@ -253,6 +254,7 @@ pub fn with_values<S: VersionedStore>(s: &S, ver: u64, w: &Batch, c: Outline, Gh
     let ghost all = c.rows@;
     let ghost e = ends(c.next, to);
     let n = c.rows.len();
+    let ghost pages = c.pages@;
     let mut left = reversed(c.rows);
     let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::with_capacity(n);
     let mut long = false;
@@ -297,7 +299,7 @@ pub fn with_values<S: VersionedStore>(s: &S, ver: u64, w: &Batch, c: Outline, Gh
     let ghost l = out@.len() as int;
     if left.len() == 0 {
         assert(pairs_view(out@) =~= filled(all, m));
-        return Ok(Chunk { rows: out, next: c.next });
+        return Ok(Chunk { rows: out, next: c.next, pages: Ghost(pages) });
     }
     let next = copy(&left[left.len() - 1].0);
     proof {
@@ -307,7 +309,7 @@ pub fn with_values<S: VersionedStore>(s: &S, ver: u64, w: &Batch, c: Outline, Gh
         assert(next@ == all[l].0@);
         assert(filled(all.take(l), m) =~= pairs_view(out@));
     }
-    Ok(Chunk { rows: out, next: Some(next) })
+    Ok(Chunk { rows: out, next: Some(next), pages: Ghost(pages) })
 }
 
 } // verus!

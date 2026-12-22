@@ -275,6 +275,16 @@ impl<S: VersionedStore> TxnDb<S> {
         self.takes(self.buffer(t))
     }
 
+    /// The most pages that one search of the store reads.
+    pub open spec fn deep(&self) -> nat {
+        self.store().deep()
+    }
+
+    /// The entries of the store at `from` and after it.
+    pub open spec fn left(&self, from: Bytes) -> nat {
+        self.store().left(from)
+    }
+
     /// Pages that nothing committed uses.
     pub open spec fn spare(&self) -> int {
         self.store().spare()
@@ -1262,6 +1272,9 @@ impl<S: VersionedStore> TxnDb<S> {
                 &&& goes_on(c.next, from@, opt_view(to))
                 &&& c.next is Some ==> c.rows@.len() > 0
                 &&& c.rows@.len() <= most
+                // one search of the store, and at most one more for each entry that is hidden
+                &&& c.pages@ <= old(self).deep() * (1 + old(self).left(from@))
+                &&& old(self).reads_only(t as nat) && old(self).newest(t as nat) ==> c.pages@ <= old(self).deep()
                 &&& final(self).history() == old(self).history().push(
                     Event::Call { t: t as nat, ev: TxEv::Scan(from@, ends(c.next, opt_view(to)), pairs_view(c.rows@)) },
                 )
@@ -1273,6 +1286,18 @@ impl<S: VersionedStore> TxnDb<S> {
             self.lemma_seen(i as int);
         }
         let x = &self.txns[i];
+        proof {
+            if self.reads_only(t as nat) && self.newest(t as nat) {
+                lemma_set_of(x.writes.ents@);
+                assert(x.writes@ == self.m@.acts[t as nat].writes);
+                assert(x.writes.ents@.len() == 0) by {
+                    if x.writes.ents@.len() > 0 {
+                        assert(x.writes@.dom().contains(x.writes.ents@[0].0@));
+                    }
+                }
+                assert(x.snap == self.store.view().latest());
+            }
+        }
         let c = match read_over(&self.store, x.snap, &x.writes, from, to, most) {
             Ok(c) => c,
             Err(e) => return Err(e),

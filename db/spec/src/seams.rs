@@ -148,10 +148,12 @@ pub open spec fn goes_on(next: Option<Vec<u8>>, from: Bytes, to: Option<Bytes>) 
     next matches Some(n) ==> lex_lt(from, n@) && (to matches Some(t) ==> lex_lt(n@, t))
 }
 
-/// Entries from some key on, as many as came at once, and the key to go on from; `None` when these are the last.
+/// Entries from some key on, as many as came at once, and the key to go on from; `None` when these are the last. `pages` counts
+/// the pages read to find them, without those of a long value.
 pub struct Chunk {
     pub rows: Vec<(Vec<u8>, Vec<u8>)>,
     pub next: Option<Vec<u8>>,
+    pub pages: Ghost<nat>,
 }
 
 /// The same without the long values, and how many pages were read for it.
