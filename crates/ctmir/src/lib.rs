@@ -70,6 +70,7 @@ pub mod sem_eff;
 pub mod sem_eff_ty;
 pub mod sem_eff_ev;
 pub mod sem_eff_leaf;
+pub mod sem_eff_strict;
 pub mod sem_eff_sys;
 pub mod sem_eff_run;
 pub mod sem_eff_val;
