@@ -452,7 +452,7 @@ proof fn lemma_step(m: MirCrate, e: EEnv, u: EEnv, c: Cfg, k0: nat)
 
 /// **A step under `e` is the step under `u`**, if that finds an address for every object it makes and makes no system call.
 pub proof fn thm_blank(m: MirCrate, e: EEnv, u: EEnv, n: nat, c: Cfg)
-    requires up(e, u, n), u.strict == e.strict, u.whole == e.whole, u.glob == e.glob, u.func == e.func, u.cmp == e.cmp,
+    requires up(e, u, n), u.strict == e.strict, u.num == e.num, u.glob == e.glob, u.func == e.func, u.cmp == e.cmp,
     ensures up_s(step(m, e, c), step(m, u, c)),
 {
     assert(alt(e, u) == u);

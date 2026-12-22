@@ -200,7 +200,7 @@ pub open spec fn took_at(w: Side, n1: Seq<Node>, ws: Seq<Mw>, j: int, b: Bk, p: 
 
 /// The end of the step from `p` under the choices `ch1`: one of the ways, undefined behaviour, or, if `die`, a panic.
 pub open spec fn mir_end(w: Side, n1: Seq<Node>, ws: Seq<Mw>, die: bool, b: Bk, p: Pt, ch1: Ch) -> bool {
-    match step(w.m, spot(w.fx, ch1), p.c) {
+    ends(w, ch1, p.c, end_of(w, ch1, p.c)) && match end_of(w, ch1, p.c) {
         St::Go(c1) => exists|j: int, v1: Vw| #[trigger] took_at(w, n1, ws, j, b, p, ch1, c1, v1),
         St::Halt(EOut::Stop(r, x)) => x == p.c.io && (r is Ub || (r is Panic && die)),
         _ => false,
@@ -208,7 +208,7 @@ pub open spec fn mir_end(w: Side, n1: Seq<Node>, ws: Seq<Mw>, die: bool, b: Bk, 
 }
 
 /// **What a step of MIR on terms claims** (the files of stages E3 and E4 are to give it): from every configuration that `st` describes where the facts `f0` hold, one step, with
-/// its new objects at places of its choice, is undefined, or leads to one of the ways `ws`, or, if `die`, panics.
+/// its new objects at places of its choice and the numbers of its choice for the pointers' bytes that it reads as such, is undefined, or leads to one of the ways `ws`, or, if `die`, panics.
 #[verifier::opaque]
 pub open spec fn mir_goes(w: Side, n0: Seq<Node>, f0: Seq<Fact>, st: SSt, n1: Seq<Node>, ws: Seq<Mw>, die: bool) -> bool {
     forall|b: Bk, v: Vw, p: Pt| #[trigger] mir_ok(n0, st, b, v, p) && facts_ok(n0, b.q, f0) ==> exists|ch1: Ch| ch_le(p.ch, ch1) && #[trigger] mir_end(w, n1, ws, die, b, p, ch1)
@@ -234,7 +234,7 @@ pub open spec fn seg_way(w: Side, inv: spec_fn(Pt) -> bool, g: Gl, ns: Seq<Node>
 #[verifier::spinoff_prover]
 proof fn lemma_took(w: Side, inv: spec_fn(Pt) -> bool, g: Gl, ns: Seq<Node>, y: Mw, m: MS, h: Went, b: Bk, p: Pt, ch1: Ch, c1: Cfg, v1: Vw)
     requires
-        took(w, ns, y, b, p, ch1, c1, v1), mac_ok(w, g, ns, m, b, p), p.c.io == b.io, ch_le(p.ch, ch1), step(w.m, spot(w.fx, ch1), p.c) == St::Go(c1),
+        took(w, ns, y, b, p, ch1, c1, v1), mac_ok(w, g, ns, m, b, p), p.c.io == b.io, ch_le(p.ch, ch1), ends(w, ch1, p.c, St::Go(c1)),
         seg(w, inv, g, ns, y.facts@, m, y.st, Went { mir: true, ..h }),
     ensures goal(w, inv, p, h),
 {
@@ -253,7 +253,7 @@ proof fn lemma_mir_at(w: Side, inv: spec_fn(Pt) -> bool, g: Gl, ns: Seq<Node>, w
         segs(w, inv, g, ns, ws, m, h),
     ensures goal(w, inv, p, h),
 {
-    match step(w.m, spot(w.fx, ch1), p.c) {
+    match end_of(w, ch1, p.c) {
         St::Go(c1) => {
             let (j, v1) = choose|j: int, v1: Vw| #[trigger] took_at(w, ns, ws, j, b, p, ch1, c1, v1);
             assert(seg_way(w, inv, g, ns, ws, j, m, h)) by { reveal(segs); }
