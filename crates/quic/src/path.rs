@@ -1559,6 +1559,14 @@ impl Paths {
             }),
             final(self).timed_count() < old(self).timed_count(),
     {
+        // Its lemmas give these whole (rlimit).
+        hide(expiry);
+        hide(tcount);
+        hide(kept);
+        hide(hist_note);
+        hide(amp_ok);
+        hide(validated_in);
+        hide(is_subseq);
         let id = self.paths[i].id;
         let ghost a = *self;
         proof {
