@@ -83,6 +83,7 @@ pub proof fn lemma_conn_inv(c: Connection)
     // QS-G (G10).
     lemma_bridge_rx_measure();
     c.lemma_rx_measure();
+    c.lemma_resp_ratio();
     assert forall|k: PacketKind| !v.v_live(k) implies #[trigger] v_crypto_drained(v, k) by {
         assert(!c.live(k));
     }

@@ -1,7 +1,7 @@
 //! CONN-IF-2, Phase 6's interface (spec only): the recovery rows still open after QC-6b and QC6-CUT* (the old-path clause of RFC 9000 §9.4 is proved).
 //! - Active-path amp blocking (closed, P6-FILL): RFC 9002 §6.2.2.1's "no additional data can be sent" is read on the path a probe goes on (the
 //!   active path, where `probe_fits` and `room_spec` already look), not `hs_path` (`amp_blocked_on`).
-//! - bind-path-amp (ruling CONN-IF2-R4, E2): owed PATH_RESPONSEs of a path leave in one datagram, so path-response
+//! - PATH_RESPONSE amplification (closed; ruling CONN-IF2-R4): owed PATH_RESPONSEs of a path leave in one datagram, so path-response
 //!   datagrams on a path never outnumber the datagrams received on it (`resp_ratio_ok`).
 //! - req-6, the RTT half of RFC 9000 §9.4: an RTT sample updates only the estimator of the path the acknowledged
 //!   packet was sent on, and only if it was sent in that path's current epoch (`rtt_sample_framed`).
@@ -14,7 +14,7 @@ use super::conn_view::SpecConn;
 use crate::amp::AmpEv;
 use crate::datagram::{PathId, SpecOutDatagram};
 use crate::frame::SpecFrame;
-use crate::path::{Paths, PathState};
+use crate::path::{Paths, PathState, SpecPath};
 use crate::sent::SentRecord;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::sent_store::rec_view;
@@ -78,10 +78,133 @@ pub open spec fn resp_count(log: Seq<SpecOutDatagram>, q: PathId) -> nat
 //# On receiving a PATH_CHALLENGE frame, an endpoint MUST respond by
 //# echoing the data contained in the PATH_CHALLENGE frame in a
 //# PATH_RESPONSE frame.
-/// bind-path-amp (ruling CONN-IF2-R4): on every path, no more PATH_RESPONSE datagrams than datagrams received. Each
+/// 1 while path state `p` owes a PATH_RESPONSE: the datagram its owed responses will share.
+pub open spec fn resp_due(p: SpecPath) -> nat {
+    if p.responses.len() > 0 {
+        1
+    } else {
+        0
+    }
+}
+
+/// `resp_ratio_ok` on path `q` (state `p`), inductive: the PATH_RESPONSE datagrams sent and the one owed number at most
+/// the datagrams received.
+#[verifier::opaque]
+pub open spec fn resp_ok(log: Seq<SpecOutDatagram>, p: SpecPath, q: PathId) -> bool {
+    resp_count(log, q) + resp_due(p) <= recv_count(p.amp_trace)
+}
+
+/// Path `q` (state `p`) received more datagrams than it sent PATH_RESPONSE datagrams: it may come to owe one.
+#[verifier::opaque]
+pub open spec fn resp_slack(log: Seq<SpecOutDatagram>, p: SpecPath, q: PathId) -> bool {
+    resp_count(log, q) < recv_count(p.amp_trace)
+}
+
+/// `b` continues `a`, so it holds at least `a`'s receipts.
+pub proof fn lemma_recv_count_grew(a: Seq<AmpEv>, b: Seq<AmpEv>)
+    requires
+        a.len() <= b.len(),
+        forall|i: int| 0 <= i < a.len() ==> #[trigger] b[i] == a[i],
+    ensures
+        recv_count(a) <= recv_count(b),
+    decreases b.len(),
+{
+    if a.len() == b.len() {
+        assert(a =~= b);
+    } else {
+        lemma_recv_count_grew(a, b.drop_last());
+    }
+}
+
+/// No datagram logged on `q`: no response on it.
+pub proof fn lemma_resp_count_absent(log: Seq<SpecOutDatagram>, q: PathId)
+    requires
+        forall|i: int| 0 <= i < log.len() ==> (#[trigger] log[i]).path != q,
+    ensures
+        resp_count(log, q) == 0,
+    decreases log.len(),
+{
+    if log.len() > 0 {
+        assert(log[log.len() - 1].path != q);
+        assert forall|i: int| 0 <= i < log.drop_last().len() implies (#[trigger] log.drop_last()[i]).path != q by {
+            assert(log.drop_last()[i] == log[i]);
+        }
+        lemma_resp_count_absent(log.drop_last(), q);
+    }
+}
+
+/// Nothing logged: `resp_ratio_ok` holds.
+pub proof fn lemma_resp_ratio_empty(v: SpecConn)
+    requires
+        v.out_log.len() == 0,
+    ensures
+        resp_ratio_ok(v),
+{
+    reveal(resp_ratio_ok);
+}
+
+/// Path state `a` became `b` with its trace kept or continued: `resp_ok` holds still if `b` owes a response only
+/// where `a` did or had the slack for one.
+pub proof fn lemma_resp_edit(log: Seq<SpecOutDatagram>, a: SpecPath, b: SpecPath, q: PathId)
+    requires
+        resp_ok(log, a, q),
+        b.responses.len() == 0 || b.responses.len() == a.responses.len() || resp_slack(log, a, q),
+        a.amp_trace.len() <= b.amp_trace.len(),
+        forall|i: int| 0 <= i < a.amp_trace.len() ==> #[trigger] b.amp_trace[i] == a.amp_trace[i],
+    ensures
+        resp_ok(log, b, q),
+{
+    reveal(resp_ok);
+    reveal(resp_slack);
+    lemma_recv_count_grew(a.amp_trace, b.amp_trace);
+}
+
+/// Datagram `d` logged and charged on `d.path`, whose state `a` became `b`.
+pub proof fn lemma_resp_sent(log: Seq<SpecOutDatagram>, d: SpecOutDatagram, a: SpecPath, b: SpecPath, n: nat)
+    requires
+        resp_ok(log, a, d.path),
+        b.responses == a.responses,
+        b.amp_trace == a.amp_trace.push(AmpEv::Sent(n)),
+        has_response(d) ==> a.responses.len() == 0 && resp_slack(log, a, d.path),
+    ensures
+        resp_ok(log.push(d), b, d.path),
+{
+    reveal(resp_ok);
+    reveal(resp_slack);
+    assert(log.push(d).drop_last() =~= log);
+    assert(b.amp_trace.drop_last() =~= a.amp_trace);
+}
+
+/// Datagram `d` logged on another path.
+pub proof fn lemma_resp_sent_other(log: Seq<SpecOutDatagram>, d: SpecOutDatagram, p: SpecPath, q: PathId)
+    requires
+        resp_ok(log, p, q),
+        q != d.path,
+    ensures
+        resp_ok(log.push(d), p, q),
+{
+    reveal(resp_ok);
+    assert(log.push(d).drop_last() =~= log);
+}
+
+/// A datagram received on `q`, whose state `a` became `b`: the slack its PATH_CHALLENGEs need.
+pub proof fn lemma_resp_recv(log: Seq<SpecOutDatagram>, a: SpecPath, b: SpecPath, q: PathId, n: nat)
+    requires
+        resp_ok(log, a, q),
+        b.amp_trace == a.amp_trace.push(AmpEv::Recv(n)),
+    ensures
+        resp_slack(log, b, q),
+{
+    reveal(resp_ok);
+    reveal(resp_slack);
+    assert(b.amp_trace.drop_last() =~= a.amp_trace);
+}
+
+/// Ruling CONN-IF2-R4: on every path, no more PATH_RESPONSE datagrams than datagrams received. Each
 /// challenge is still answered (the MUST above): owed responses share one datagram, so a 62-byte datagram of challenges
 /// draws one padded 1200-byte datagram (19:1, on a path whose address is already validated or within §8.1's budget).
-/// 6's fill adds `resp_ratio_ok(new)` to `ConnApi::wf`'s invariants (`conn_inv`) or `conn_step_poll_transmit`.
+/// A conjunct of `conn_inv` (`ConnApi::lemma_wf`), from the connection's per-path `resp_ok`.
+#[verifier::opaque]
 pub open spec fn resp_ratio_ok(v: SpecConn) -> bool {
     forall|q: PathId|
         #[trigger] v.paths.paths.has(q) ==> resp_count(v.out_log, q) <= recv_count(v.paths.paths.path(q).amp_trace)

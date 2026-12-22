@@ -872,18 +872,7 @@ pub proof fn lemma_unfold_v_reset_matches(this: SpecConn, tail: Seq<u8>)
 pub proof fn lemma_unfold_v_responses_echoed(this: SpecConn, o: SpecConn, d: SpecOutDatagram)
     ensures
         this.v_responses_echoed(o, d) == ({
-            &&& one_response_at_most(d)
-            &&& forall|i: int, j: int|
-                0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> (#[trigger] d.packets[i].frames[j] matches SpecFrame::PathResponse(
-                    x,
-                ) ==> {
-                    let a = o.paths.paths.path(d.path);
-                    let b = this.paths.paths.path(d.path);
-                    &&& a.responses.len() > 0
-                    &&& x == a.responses[0]@
-                    &&& b.responses == a.responses.drop_first()
-                    &&& b.responses_taken == a.responses_taken.push(a.responses[0])
-                })
+            responses_from(o.paths.paths.path(d.path), this.paths.paths.path(d.path), d)
         }),
 {
 }

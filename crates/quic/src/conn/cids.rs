@@ -1008,6 +1008,7 @@ impl Connection {
             old(self).paths.has(path),
             frame_wf(f@),
             f@ is PathChallenge || f@ is PathResponse,
+            f@ is PathChallenge ==> old(self).slack(path),
             // QC6CUT6-R7: on the budgeted chain a PATH_RESPONSE goes through `on_path_response_rec_b`, which resets
             // `rs` (RFC 9000 §9.4); this arm resets only the pre-cutover recovery.
         ensures
@@ -1660,7 +1661,8 @@ impl Connection {
             Connection::lemma_epoch_kept(o, *self);
         }
         assert forall|q: PathId| #[trigger] self.paths.has(q) implies amp_ok(self.paths.amp_trace(q))
-            && sent_entries(self.paths.amp_trace(q)) == log_sends(self.out_log@, q) by {
+            && sent_entries(self.paths.amp_trace(q)) == log_sends(self.out_log@, q)
+            && crate::api_spec::p6::resp_ok(self.out_log@, self.paths.path(q), q) by {
             assert(o.paths.has(q));
         }
         assert forall|i: int| 0 <= i < self.out_log@.len() implies #[trigger] self.paths.index_spec(

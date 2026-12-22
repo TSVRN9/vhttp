@@ -187,6 +187,7 @@ impl Connection {
             final(self).phase_spec() == old(self).phase_spec(),
             r is None <==> (old(self).phase_spec() is Draining || old(self).phase_spec() is Closed),
             r matches Some(k) ==> k == old(self).paths.has(path) && final(self).paths.has(path) == k,
+            r == Some(true) ==> final(self).slack(path),
             r matches Some(k) ==> (k ==> final(self).paths.amp_trace(path) == old(self).paths.amp_trace(path).push(
                 AmpEv::Recv(datagram_len as nat),
             )),
@@ -263,7 +264,7 @@ impl Connection {
             final(self).phase_spec() == old(self).phase_spec(),
             final(self).rx_kept(*old(self)),
             final(self).crypto_kept(*old(self)),
-            ok ==> final(self).paths.has(path),
+            ok ==> final(self).paths.has(path) && final(self).slack(path),
             !ok ==> *final(self) == *old(self),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
@@ -542,9 +543,12 @@ impl Connection {
             assert(self.wf_amp()) by {
                 assert forall|q: PathId| #[trigger] self.paths.has(q) implies amp_ok(
                     self.paths.amp_trace(q),
-                ) && sent_entries(self.paths.amp_trace(q)) == log_sends(log, q) by {
+                ) && sent_entries(self.paths.amp_trace(q)) == log_sends(log, q)
+                    && crate::api_spec::p6::resp_ok(log, self.paths.path(q), q) by {
                     assert(path_ok(self.paths.path(q)));
                     if q == path {
+                        crate::api_spec::p6::lemma_resp_count_absent(log, path);
+                        reveal(crate::api_spec::p6::resp_ok);
                         assert(self.paths.amp_trace(q) == Seq::<AmpEv>::empty());
                         assert(log_sends(log, q) =~= sent_entries(self.paths.amp_trace(q)));
                     } else {
@@ -601,11 +605,18 @@ impl Connection {
             Connection::dgram_frame(*old(self), *final(self)),
             // N9: no CID issued.
             Connection::n9_kept(*old(self), *final(self)),
+            // the datagram's PATH_CHALLENGEs may be owed one.
+            final(self).slack(path),
     {
         proof { reveal(parts::wf_parts); reveal(Connection::dgram_frame); }
         let ghost s0 = *self;
         self.paths.on_recv(path, n);
         proof {
+            assert(crate::api_spec::p6::resp_ok(s0.out_log@, s0.paths.path(path), path)) by {
+                reveal(parts::wf_amp);
+                assert(s0.wf_amp());
+            }
+            crate::api_spec::p6::lemma_resp_recv(s0.out_log@, s0.paths.path(path), self.paths.path(path), path, n as nat);
             self.lemma_path_event(s0, path, AmpEv::Recv(n as nat));
         }
     }
@@ -619,6 +630,7 @@ impl Connection {
             self.paths.wf(),
             kept(o.paths, self.paths, id),
             self.paths.amp_trace(id) == o.paths.amp_trace(id).push(e),
+            self.paths.path(id).responses == o.paths.path(id).responses,
             self.paths.path(id).dcid == o.paths.path(id).dcid,
             self.paths.path(id).peer_used == o.paths.path(id).peer_used,
             self.out_log@ == o.out_log@,
@@ -669,6 +681,13 @@ impl Connection {
             self.paths.wf(),
             kept(o.paths, self.paths, id),
             sent_entries(self.paths.amp_trace(id)) == sent_entries(o.paths.amp_trace(id)),
+            // the trace kept or continued, and no response owed without the slack for its datagram.
+            o.paths.has(id),
+            o.paths.amp_trace(id).len() <= self.paths.amp_trace(id).len(),
+            forall|i: int| 0 <= i < o.paths.amp_trace(id).len() ==> #[trigger] self.paths.amp_trace(id)[i]
+                == o.paths.amp_trace(id)[i],
+            self.paths.path(id).responses.len() == 0 || self.paths.path(id).responses.len()
+                == o.paths.path(id).responses.len() || o.slack(id),
             self.out_log@ == o.out_log@,
         ensures
             self.wf_amp(),
@@ -690,9 +709,13 @@ impl Connection {
         assert(self.wf_amp()) by {
             assert forall|q: PathId| #[trigger] self.paths.has(q) implies amp_ok(
                 self.paths.amp_trace(q),
-            ) && sent_entries(self.paths.amp_trace(q)) == log_sends(self.out_log@, q) by {
+            ) && sent_entries(self.paths.amp_trace(q)) == log_sends(self.out_log@, q)
+                && crate::api_spec::p6::resp_ok(self.out_log@, self.paths.path(q), q) by {
                 assert(path_ok(self.paths.path(q)));
                 assert(o.paths.has(q));
+                if q == id {
+                    crate::api_spec::p6::lemma_resp_edit(o.out_log@, o.paths.path(id), self.paths.path(id), id);
+                }
             }
         }
         assert(self.wf_log_paths()) by {
@@ -1101,6 +1124,7 @@ impl Connection {
             old(self).settled(),
             !(old(self).phase_spec() is Draining) && !(old(self).phase_spec() is Closed),
             known == old(self).paths.has(path),
+            known ==> old(self).slack(path),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_unit() * plains_load(crate::protect::plains_view(packets@)),
@@ -1199,6 +1223,7 @@ impl Connection {
             packets@.len() > 0 ==> first@ == packets@[0].dcid@,
             packets@.len() == 0 ==> (error matches Some((_, h)) && first@ == h.dcid@),
             known == old(self).paths.has(path),
+            known ==> old(self).slack(path),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_unit() * plains_load(crate::protect::plains_view(packets@)),
@@ -1319,6 +1344,7 @@ impl Connection {
             old(self).settled(),
             old(self).phase_spec() is Open,
             known == old(self).paths.has(path),
+            known ==> old(self).slack(path),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(bud).n() >= c_unit() * plains_load(crate::protect::plains_view(packets@)),
@@ -1380,6 +1406,7 @@ impl Connection {
                 self.settled(),
                 self.out_log() == old(self).out_log(),
                 known == self.paths.has(path),
+                known ==> self.slack(path),
                 self.phase_spec() is Open,
                 self.amp_grew(s1),
                 self.crypto_kept_g(s1, plains_crypto(crate::protect::plains_view(ps).take(it.index() as int))),
@@ -1462,6 +1489,7 @@ impl Connection {
             old(self).settled(),
             old(self).phase_spec() is Open,
             known == old(self).paths.has(path),
+            known ==> old(self).slack(path),
             plain_wf(p@),
             old(self).crypto_room(frames_crypto(p@.frames)),
             old(bud).n() >= c_unit() * plain_load(p@),
@@ -1471,7 +1499,8 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).amp_grew(*old(self)),
             final(self).crypto_kept_g(*old(self), frames_crypto(p@.frames)),
-            r matches Some(kn) ==> final(self).phase_spec() is Open && kn == final(self).paths.has(path),
+            r matches Some(kn) ==> final(self).phase_spec() is Open && kn == final(self).paths.has(path)
+                && (kn ==> final(self).slack(path)),
             Connection::paths_within(*old(self), *final(self), path),
             // The packet's (`on_packet`).
             old(bud).n() - final(bud).n() <= c_unit() * plain_load(p@),
@@ -1558,6 +1587,7 @@ impl Connection {
             if !matches!(self.lc.phase(), Phase::Open) {
                 return None;
             }
+            proof { self.lemma_slack_kept(b2, path); }
             return Some(known);
         }
         Some(known)
@@ -1632,6 +1662,7 @@ impl Connection {
             old(self).settled(),
             old(self).phase_spec() is Open,
             old(self).paths.has(path),
+            old(self).slack(path),
             plain_wf(p@),
             !old(self).recv(p.kind).is_duplicate_spec(p.pn),
             p.kind is OneRtt ==> old(self).complete,
@@ -1816,6 +1847,7 @@ impl Connection {
             old(self).settled(),
             old(self).phase_spec() is Open,
             old(self).paths.has(path),
+            old(self).slack(path),
             old(self).crypto_room(frames_crypto(frames_view(frames@))),
             frames_received(frames_view(frames@), k),
             dcid@.len() <= MAX_CID_LEN,
@@ -1853,6 +1885,8 @@ impl Connection {
         for f in it: frames
             invariant
                 Connection::rx_frames_upto(*old(self), *self, evs, cx, i, it.index() as int),
+                old(self).paths.has(path),
+                old(self).slack(path),
                 self.peer_tp == old(self).peer_tp,
                 self.hs_path == old(self).hs_path,
                 0 <= i < cx.packets.len(),
@@ -1899,6 +1933,7 @@ impl Connection {
                 lemma_unit_room(b0, u0, frames_load(frames_view(fs).take(x)), frame_load(f@), frames_load(frames_view(fs)), frames_load(frames_view(fs).take(x + 1)));
                 Connection::lemma_room_kept(*old(self), *self, frames_crypto(frames_view(fs).take(x)), frame_crypto(f@), frames_crypto(frames_view(fs)));
             }
+            proof { self.lemma_slack_kept(*old(self), path); }
             let r = self.on_frame_b(k, path, dcid, &f, now, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(x));
             proof {
                 Connection::lemma_n9_trans(*old(self), s0, *self, rand_cids(rand@));
@@ -1949,6 +1984,7 @@ impl Connection {
             old(self).wf(),
             old(self).phase_spec() is Open,
             old(self).paths.has(path),
+            f@ is PathChallenge ==> old(self).slack(path),
             // QC6-LIFT (CONN-ACK): `f` is frame `j` of packet `i` of the datagram `cx`, handled at its time.
             0 <= i < cx.packets.len(),
             0 <= j < cx.packets[i].frames.len(),
