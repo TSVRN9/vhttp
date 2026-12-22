@@ -319,6 +319,29 @@ impl ConnApi for Connection {
     }
 }
 
+/// Transmit termination: `poll_left` is the measure, at most `MAX_POLL_DGRAMS` in any state (`lemma_poll_bound`).
+impl crate::api::p10a::PollMeasureApi for Connection {
+    closed spec fn view(&self) -> SpecConn {
+        ConnApi::view(self)
+    }
+
+    closed spec fn wf(&self) -> bool {
+        ConnApi::wf(self)
+    }
+
+    closed spec fn poll_measure(&self) -> nat {
+        self.poll_left()
+    }
+
+    fn poll_transmit_measured(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<OutDatagram>) {
+        proof { lemma_conn_cost_values(); lemma_tx_fits(); lemma_bridge_poll_left(); lemma_poll_bound(self.view_spec()); }
+        let ghost o = *self;
+        let r = self.poll_transmit_b(now, Tracked(b));
+        proof { lemma_step_poll_transmit(o, *self, now, r); }
+        r
+    }
+}
+
 /// P4D-PIPE: the key phase's reads (`ConnKpApi`); here because `ConnApi::view` is closed in this module.
 impl crate::api::p4d::ConnKpApi for Connection {
     fn largest_acked_1rtt(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {

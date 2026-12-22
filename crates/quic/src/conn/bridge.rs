@@ -932,6 +932,17 @@ pub(super) proof fn lemma_bridge_paths_kept()
     }
 }
 
+/// `v_poll_left` is `poll_left` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_poll_left()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_poll_left()] #![trigger cn.poll_left()] cn.view_spec().v_poll_left() == cn.poll_left(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_poll_left()] #![trigger cn.poll_left()] cn.view_spec().v_poll_left() == cn.poll_left() by {
+        lemma_unfold_v_poll_left(cn.view_spec());
+    }
+}
+
 /// `v_polled` is `polled` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_polled()
@@ -1304,6 +1315,7 @@ pub(super) proof fn lemma_step_close(old: Connection, new: Connection, code: u64
     lemma_bridge_events_spec();
     lemma_bridge_keeps_later();
     lemma_bridge_crypto_same();
+    lemma_bridge_poll_left();
 }
 
 /// `crypto_read_ensures`'s ensures over the views is `conn_step_crypto_read`.
@@ -1612,6 +1624,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_acks_later();
     lemma_bridge_probes_out();
     lemma_bridge_streams_out();
+    lemma_bridge_poll_left();
     lemma_bridge_crypto_kept();
     lemma_bridge_drained_kept();
 }

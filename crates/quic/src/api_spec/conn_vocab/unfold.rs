@@ -740,6 +740,16 @@ pub proof fn lemma_unfold_v_phase_spec(this: SpecConn)
 {
 }
 
+/// `v_poll_left`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_poll_left(this: SpecConn)
+    ensures
+        this.v_poll_left() == ({
+            rec_left(this.rs->0) + acks_left(this.spaces.recv_i, this.spaces.recv_h, this.spaces.recv_1) + one_if(this.lc.lc.close_left())
+        }),
+{
+}
+
 /// `v_polled`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_polled(this: SpecConn)

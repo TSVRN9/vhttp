@@ -8,8 +8,8 @@
 //!   bounded by proof (`wf_ev`: at most `EV_CAP` events, reserved once at `accept`), so a caller that polls late
 //!   stalls its streams but never grows memory. `H3Server::pump` polls after every input.
 //! - After `on_timeout(now)`, poll `poll_transmit` to None before sleeping until `next_timeout`:
-//!   `settled_later` proves that timer is then later than `now`, so the sleep cannot spin. That the
-//!   poll loop ends is not proved (carryover sc-cf-poll-termination), so cap the polls per wake, as the tests' `drain` does at 1024.
+//!   `settled_later` proves that timer is then later than `now`, so the sleep cannot spin. The poll loop
+//!   ends: every datagram lowers `poll_left`, at most `MAX_POLL_DGRAMS` in any state (conn/poll_term.rs).
 //! - Apply each `poll_cid_updates` output to the `CidTable`, in order, before routing the next
 //!   datagram. Then the table holds only tokens of CIDs we have used and never those of retired
 //!   CIDs (§10.3.1), each connection registers at most `PEER_CID_CAP` tokens, and
@@ -119,6 +119,8 @@ mod rec_view;
 mod rec_pump;
 mod rec_room;
 mod tx_probe;
+mod poll_term;
+pub use poll_term::*;
 mod rec_ack;
 mod ack_exact;
 #[cfg(verus_keep_ghost)]
@@ -2115,6 +2117,8 @@ impl Connection {
         &&& r is None ==> new.probes_out()
         // ruling POLLC-R1 (RFC 9000 §3.1, §3.5, §4, §13.3): nothing more to send, so no owed stream frame fits.
         &&& r is None ==> new.streams_out()
+        // Every datagram lowers `poll_left`, so polling until None ends.
+        &&& r is Some ==> new.poll_left() < old.poll_left()
         // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.
         &&& r matches Some(d) ==> forall|i: int|
             0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX
@@ -2154,6 +2158,8 @@ impl Connection {
         &&& new.events_spec() == old.events_spec()
         &&& new.keeps_later(old)
         &&& new.crypto_same(old)
+        // `poll_left` counts the close while the connection is open: a close between two polls adds no datagram.
+        &&& new.poll_left() <= old.poll_left()
     }
 
     /// `discard_closed`'s postcondition as a relation (design §8.1): its ensures, text unchanged.

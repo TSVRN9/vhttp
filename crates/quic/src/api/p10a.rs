@@ -1,6 +1,6 @@
 //! CONN-IF-2, Phase 10a's exec and proof contracts (specs in api_spec/p10a.rs):
-//! - `PollMeasureApi` (aud-s4, sc-cf-poll-termination): a measure every datagram `poll_transmit` returns decreases, so
-//!   the shell's poll loop ends without its cap;
+//! - `PollMeasureApi` (transmit termination): a measure every datagram `poll_transmit` returns decreases, so
+//!   the shell's poll loop ends without its cap (filled: `ConnApi::poll_transmit` states the decrease too);
 //! - `AdmissionApi` (bind-maxconns, bind-retry, cat-C10): admission and the Retry packet;
 //! - `PathEvictApi` (aud-s6, sc-cf-path-evict): eviction of the oldest evictable path for a new one.
 //! Each is O(d + 1) per call in the bytes it is given. A method carrying the stub marker is an unfilled interface
@@ -24,8 +24,8 @@ use byteq::capvec::CapVec;
 
 verus! {
 
-/// aud-s4: `poll_transmit` with a measure that every datagram it returns decreases, so the shell's loop of polls ends
-/// (it calls this in place of `ConnApi::poll_transmit`; at the cutover the clause joins `ConnApi::poll_transmit`). A
+/// `poll_transmit` with a measure that every datagram it returns decreases, so the shell's loop of polls ends
+/// (`conn_step_poll_transmit` carries the same clause, which the shell's loop reads through `transmit_step`). A
 /// strict decrease of a `nat` proves termination whatever the measure is, so the fill's choice of measure cannot make
 /// the guarantee vacuous (unlike `mem_len`, RCA C31).
 ///
@@ -38,7 +38,6 @@ pub trait PollMeasureApi: Sized {
 
     spec fn poll_measure(&self) -> nat;
 
-    // SC-STUB: sc-cf-poll-termination
     fn poll_transmit_measured(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<
         crate::datagram::OutDatagram,
     >)
@@ -57,6 +56,7 @@ pub trait PollMeasureApi: Sized {
                 },
             ),
             r is Some ==> final(self).poll_measure() < old(self).poll_measure(),
+            old(self).poll_measure() <= crate::conn::MAX_POLL_DGRAMS,
             old(b).n() - final(b).n() <= x_conn(crate::datagram::MAX_DATAGRAM as nat),
     ;
 }

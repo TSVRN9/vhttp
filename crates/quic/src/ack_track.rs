@@ -847,6 +847,7 @@ impl RecvPns {
             final(self).eliciting_since_ack() == 0,
             final(self).unreported() == Set::<u64>::empty(),
             !final(self).has_new_spec(),
+            !final(self).ack_only_allowed_spec(),
             final(self).eliciting_rcvd() == old(self).eliciting_rcvd(),
             final(self).ack_only_sent() == old(self).ack_only_sent() + (if ack_only {
                 1nat

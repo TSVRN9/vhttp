@@ -295,6 +295,7 @@ impl Connection {
             final(self).crypto_same(*old(self)),
             final(self).streams is None,
             Connection::rs_kept(*old(self), *final(self)),
+            final(self).poll_left() <= old(self).poll_left(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost o = *self;
