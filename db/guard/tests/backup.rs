@@ -11,7 +11,7 @@ use std::time::Duration;
 #[derive(Default)]
 struct Ctl {
     slow_us: AtomicU64,
-    /// Every so many reads one fails; 0: none.
+    /// Every so many reads two in a row fail; 0: none. After one alone a step gives what it has, and the next, which reads there again, sees no error.
     bad_read: AtomicU64,
     reads: AtomicU64,
     bad_flush: AtomicBool,
@@ -26,7 +26,7 @@ impl Disk for Dev {
     }
     fn read(&self, b: u64) -> Result<Vec<u8>, IoError> {
         let (n, every) = (self.1.reads.fetch_add(1, SeqCst), self.1.bad_read.load(SeqCst));
-        if every > 0 && n % every == 0 {
+        if every > 0 && n % every < 2 {
             assert!(!self.1.panics.load(SeqCst), "the device panics");
             return Err(IoError);
         }
@@ -151,6 +151,7 @@ fn a_source_that_fails() {
     let (db, c) = source();
     // a read: the step can be tried again, and nothing is missing then
     c.bad_read.store(20, SeqCst);
+    let before = c.reads.load(SeqCst);
     let mut t = db.begin().unwrap();
     let mut to = t.copier(dev(4000).0, 100).unwrap();
     let mut failed = 0;
@@ -164,7 +165,7 @@ fn a_source_that_fails() {
             },
         }
     }
-    assert!(failed > 0);
+    assert!(failed > 0, "{} reads", c.reads.load(SeqCst) - before);
     c.bad_read.store(0, SeqCst);
     let got = all(to.finish().ok().unwrap());
     assert!(got.len() == KEYS as usize && sum(&got) == 0);
