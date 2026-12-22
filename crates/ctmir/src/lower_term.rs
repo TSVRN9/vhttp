@@ -268,11 +268,33 @@ pub fn lower_term(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
         },
         TerminatorKind::Drop { place: _, target: _, unwind: _ } => lower_drop(m, pol, order, b, tmp, s, t, w),
         TerminatorKind::Call { func: _, args: _, destination: _, target, unwind: _ } => {
-            if target.is_none() { return Err(uns(s, msg(b"a diverging call"))); }
+            if target.is_none() { return lower_diverge(m, pol, order, b, tmp, s, t); }
             lower_call(m, pol, order, keys, b, tmp, s, t, w)
         },
         _ => Err(uns(s, msg(b"terminator outside the subset (Resume, Abort, InlineAsm, ..)"))),
     }
+}
+
+/// A call that has no block to return to, of a fn the dump holds no body for (`bodyless`: std's panic entries, `abort`): the
+/// run ends there, in core as an `Abort`. Its operands are read by nothing in core, but must be in the subset.
+fn lower_diverge(m: &MirCrate, pol: &Policy, order: &Vec<usize>, b: &Body, tmp: &mut Tmp, s: &Site, t: &Terminator) -> (r: Result<(c::Term, bool), Reject>)
+    requires old(tmp).nloc == b.locals@.len(), old(tmp).pre@.len() == 0, t.kind is Call, t.kind->Call_target is None,
+    ensures r matches Ok((ct, _)) ==> term_post(*m, *pol, order@, *b, t.kind, ct, *old(tmp), *final(tmp)),
+{
+    proof { lemma_no_temps(*tmp); }
+    let (func, args) = match &t.kind {
+        TerminatorKind::Call { func, args, destination: _, target: _, unwind: _ } => (func, args),
+        _ => return Err(uns(s, msg(b"?"))),
+    };
+    let (j, k) = match x_callee_of(m, func) { Some(x) => x, None => return Err(uns(s, msg(b"an unresolved call that does not return"))) };
+    if j >= m.insts.len() || x_is_leaf(m, pol, m.insts[j].key.as_slice(), &m.calls[k].args) || x_inst_body(m, j).is_some() {
+        return Err(uns(s, msg(b"a diverging call")));
+    }
+    let mut tmp2 = Tmp { nloc: tmp.nloc, tys: Vec::new(), pre: Vec::new() };
+    match lower_ops(m, b, args, &mut tmp2) { Ok(_) => {}, Err(e) => return Err(uns(s, e)) }
+    let ct = c::Term::Abort;
+    proof { assert(lowers_term_at(*m, *pol, order@, *b, b.locals@.len(), tbase(*tmp), t.kind, tmp.pre@, ct, tbase(*old(tmp)))); }
+    Ok((ct, false))
 }
 
 /// `Drop` through its `drops` row: an empty shim or the `Vec<int>` leaf is a `Goto`; any other

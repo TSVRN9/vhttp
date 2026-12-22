@@ -505,6 +505,9 @@ pub open spec fn lowers_term_at(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Bo
         TerminatorKind::Drop { place, target, unwind: _ } => lowers_drop(m, ord, b, nloc, ncore, place, target, pre, ct),
         TerminatorKind::Call { func, args, destination, target: Some(tb), unwind: _ } =>
             lowers_call(m, pol, ord, b, func, args@, destination, tb, pre, base, ct),
+        // it panics or aborts, so no run goes on from here
+        TerminatorKind::Call { func, args: _, destination: _, target: None, unwind: _ } => pre.len() == 0 && ct is Abort
+            && (callee_of(m, func) matches Some((j, g)) && bodyless(m, cpol(pol), j, g)),
         _ => false,
     }
 }
