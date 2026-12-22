@@ -12,7 +12,7 @@ use crate::eff_abi::*;
 use crate::alloc::AllocFn;
 use crate::eff_abi::{Known, Lie};
 #[cfg(verus_keep_ghost)]
-use crate::eff_place::thm_block_room;
+use crate::ef_room::thm_block_room;
 use crate::state::MState;
 #[cfg(verus_keep_ghost)]
 use crate::state::{mapped, wrap, writable};

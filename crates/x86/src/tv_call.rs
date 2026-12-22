@@ -17,8 +17,11 @@ use crate::tv_mode::RM;
 use crate::tv_mt::*;
 use crate::tv_mx::*;
 #[cfg(verus_keep_ghost)]
-use crate::tv_res::{area_ok, lemma_area, lemma_res, res_ok};
+use crate::tv_res::{area_ok, lemma_area, lemma_res, lemma_res_ext, res_ok};
 use crate::tv_res::{area_x, result};
+use crate::tv_back::{back_slots, told_x};
+#[cfg(verus_keep_ghost)]
+use crate::tv_back::{all_told, backs, lemma_back_res, lemma_backs_ext, lemma_known_ext, lemma_slot, lemma_told, mut_arg, reads_same};
 use crate::tv_run::*;
 #[cfg(verus_keep_ghost)]
 use crate::tv_same::*;
@@ -286,18 +289,6 @@ proof fn lemma_back_at(cx: Cx, a: Arena, b: Arena, facts: Seq<Fact>, m: MS, m2: 
     }
 }
 
-// ---- the MIR run ----
-
-/// The callers read only the returned value of a callee's frame.
-proof fn lemma_back_res(m: MirCrate, cp: CallPolicy, ks: Seq<KV>, g: Frame, h: Frame, w: nat, fr: Frame, tr: Seq<Event>)
-    requires ks.len() > 0, g.locals.len() > 0, h.locals.len() > 0, g.locals[0] == h.locals[0], back(m, cp, ks, g, w, fr, tr),
-    ensures back(m, cp, ks, h, w, fr, tr),
-{
-    let (n, w2, g2, t, t2) = choose|n: nat, w2: nat, g2: Frame, t: Seq<Event>, t2: Seq<Event>| pw(n) + w2 <= w && tr == t + t2
-        && #[trigger] popped(m, cp, ks.last(), g, n, g2, t) && #[trigger] mark(w2, t2) && back(m, cp, ks.drop_last(), g2, w2, fr, t2);
-    assert(popped(m, cp, ks.last(), h, n, g2, t));
-}
-
 // ---- the rule ----
 
 pub ghost struct Did { pub n: nat, pub w2: nat, pub g: Frame, pub t: Seq<Event>, pub t2: Seq<Event>, pub s2: MState, pub ls: Seq<Leak>, pub nn: nat }
@@ -332,8 +323,8 @@ pub open spec fn node_ok_c(cx: Cx, ct: CT, k: usize, x: Site, v: usize) -> bool 
     ct.v == v && ct.j == k && ct.ids@ == x.ids@ && (ct.fl matches Some(fl) ==> pb_at(cx, k as int) && fl@ == cx.sigs@[k as int].cuts@[0].fl@)
 }
 
-/// Everything the rule built: `a1` has the callee's variables, `aw` the state `mw` of the CALL with what the callee wrote, `a2` the state after the call, `a3` the MIR run from there, `a4` the machine's.
-pub ghost struct Built { pub a0: Arena, pub a1: Arena, pub aw: Arena, pub mw: MS, pub r0: Option<usize>, pub ar: Wd, pub a2: Arena, pub a3: Arena, pub a4: Arena, pub m2: MS, pub cg: SF, pub t: MT, pub w: Box<PT>, pub ct: CT, pub x: Site, pub v: usize, pub k: usize }
+/// Everything the rule built: `fs` the bounds the callee's shapes give; `a1` has the callee's variables, `aw` the state `mw` of the CALL with what the callee wrote, `a2` the state after the call, `a3` the MIR run from there, `a4` the machine's.
+pub ghost struct Built { pub fs: Seq<Fact>, pub a0: Arena, pub a1: Arena, pub aw: Arena, pub mw: MS, pub r0: Option<usize>, pub ar: Wd, pub a2: Arena, pub a3: Arena, pub a4: Arena, pub m2: MS, pub cg: SF, pub t: MT, pub w: Box<PT>, pub ct: CT, pub x: Site, pub v: usize, pub k: usize }
 
 pub open spec fn built(cx: Cx, cuts: Seq<Cut>, facts: Seq<Fact>, m: MS, c: CL, b: Built) -> bool {
     let sg = cx.sigs@[b.k as int];
@@ -343,8 +334,10 @@ pub open spec fn built(cx: Cx, cuts: Seq<Cut>, facts: Seq<Fact>, m: MS, c: CL, b
     &&& ms_in(b.a2.ns@, cx.stk, b.m2) && returned(b.aw.ns@, b.mw, b.a2.ns@, b.m2, b.x.off, b.x.ra, b.v, b.r0) && res_ok(sg.rk, b.a2.ns@, b.cg, b.m2.g@[0], b.m2.g@[2], b.ar)
     &&& wrote(cx.gs@, cx.stk, sg.gs@, b.x.ps@, b.v + 16, b.a0.ns@, m, b.aw.ns@, b.mw, sg.gs@.len() as int) && vbase(sg.gs@, b.x.ps@, b.v + 16, sg.gs@.len() as int) <= usize::MAX
     &&& ms_in(b.aw.ns@, cx.stk, b.mw) && b.mw.g@ == m.g@ && b.mw.pc == m.pc && area_ok(sg.rk, sg.gs@, b.x.ps@, b.v + 16, b.mw.g@, b.ar, b.r0) && (b.r0 matches Some(t) ==> t < b.aw.ns@.len())
-    &&& back_right(*cx.x.m, *cx.x.pol, *cx.b, c.ks@, b.a2.ns@, facts, b.cg, b.a3.ns@, b.t)
-    &&& att_right(cx, cuts, b.a3.ns@, facts, b.m2, b.t, b.a4.ns@, *b.w)
+    &&& backs(*cx.x.m, kv(*cx.x.m, b.a2.ns@, rho0(), c.ks@.last()).tk, sg, b.x.ps@, b.v + 16, b.a2.ns@, b.cg.slots@)
+    &&& all_told(sg, b.x.ps@, b.v + 16, b.a2.ns@, b.cg, b.fs) && facts_in(b.a2.ns@, b.fs)
+    &&& back_right(*cx.x.m, *cx.x.pol, *cx.b, c.ks@, b.a2.ns@, facts + b.fs, b.cg, b.a3.ns@, b.t)
+    &&& att_right(cx, cuts, b.a3.ns@, facts + b.fs, b.m2, b.t, b.a4.ns@, *b.w)
     &&& node_ok_c(cx, b.ct, b.k, b.x, b.v)
 }
 
@@ -356,6 +349,7 @@ proof fn lemma_ret_at(cx: Cx, cuts: Seq<Cut>, facts: Seq<Fact>, m: MS, c: CL, b:
         let sg = cx.sigs@[b.k as int];
         let q2 = q_after(q, b.v, d.s2, d.t, d.ls, left_ws(sg, b.x, s, d.s2));
         &&& same(b.a1.ns@, q, q2) && at(cx, b.a2.ns@, facts, b.m2, q2, z, lay, s0, d.s2)
+        &&& all_words(sg.gs@, b.x.ps@, b.v + 16, q2, s, d.s2.mem, sg.gs@.len() as int)
         &&& sg.rk.at is Area ==> (b.ar matches Wd::Vars { z, .. } && exists|rd: spec_fn(int) -> u8| #[trigger] holds(sg.rk.sh, d.g.locals[0], rd, 0) && #[trigger] agree(rd, wd_rd(b.a2.ns@, q2, b.ar), z as int))
     }),
 {
@@ -398,15 +392,36 @@ proof fn lemma_rest(cx: Cx, cuts: Seq<Cut>, facts: Seq<Fact>, m: MS, c: CL, b: B
     lemma_facts_ext(b.a0, b.a1, facts);
     lemma_facts_ext(b.a1, b.aw, facts);
     lemma_facts_ext(b.aw, b.a2, facts);
-    lemma_at_ext(cx, b.a2, b.a3, facts, b.m2, q2, z, lay, s0, d.s2);
+    let f2 = facts + b.fs;
     assert(val(b.a2.ns@, q2, b.m2.g@[0]) == d.s2.gpr[0] && val(b.a2.ns@, q2, b.m2.g@[2]) == d.s2.gpr[2] && facts_ok(b.a2.ns@, q2, facts)) by { reveal(at); assert(b.m2.g@[0] < b.a2.ns@.len() && b.m2.g@[2] < b.a2.ns@.len()); }
     lemma_res(sg.rk, sg.ends, sg.gs@, b.a2.ns@, b.cg, b.m2.g@[0], b.m2.g@[2], b.ar, q2, d.g, y, s, d.s2);
+    assert(facts_in(b.a2.ns@, f2) && at(cx, b.a2.ns@, f2, b.m2, q2, z, lay, s0, d.s2)) by {
+        assert forall|k: int| 0 <= k < f2.len() implies (#[trigger] f2[k]).t < b.a2.ns@.len() && val(b.a2.ns@, q2, f2[k].t) == f2[k].v by {
+            if k < facts.len() { assert(f2[k] == facts[k]); } else {
+                assert(f2[k] == b.fs[k - facts.len()]);
+                assert(sframe(b.a2.ns@, q2, b.cg).locals[0] == sval(b.a2.ns@, q2, b.cg.locals@[0]));
+                assert(enters_row(cx, b.a0.ns@, facts, m, sg, c.cf, b.a1.ns@, b.x));
+                lemma_told(sg, b.x, b.v + 16, b.a2.ns@, q2, b.cg, f2[k].t, d.g, lay, s, d.s2);
+            }
+        }
+        reveal(at);
+    }
+    lemma_at_ext(cx, b.a2, b.a3, f2, b.m2, q2, z, lay, s0, d.s2);
     let ks = kvs(cr, b.a0.ns@, q, c.ks@);
     lemma_kvs_ext(cr, b.a0, b.a1, c.ks@);
     lemma_same_kvs(cr, b.a1.ns@, q, q2, c.ks@);
     lemma_ext_trans(b.a1, b.aw, b.a2);
     lemma_kvs_ext(cr, b.a1, b.a2, c.ks@);
     assert(kvs(cr, b.a2.ns@, q2, c.ks@) == ks);
+    assert(reads_same(cr, ks.last().tk, d.g, sframe(b.a2.ns@, q2, b.cg))) by {
+        let h = sframe(b.a2.ns@, q2, b.cg);
+        assert(enters_row(cx, b.a0.ns@, facts, m, sg, c.cf, b.a1.ns@, b.x));
+        assert(at_ret(sg.rk, sg.ends, sg.gs@, d.g, y, s, d.s2));
+        assert(ks.last().tk == kv(cr, b.a2.ns@, rho0(), c.ks@.last()).tk);
+        assert forall|j: int| #[trigger] mut_arg(cr, ks.last().tk, j) implies j < d.g.slots.len() && j < h.slots.len() && d.g.slots[j] == h.slots[j] by {
+            lemma_slot(sg, b.x, b.v + 16, b.a2.ns@, q2, j, b.cg.slots@[j], d.g, lay, s, d.s2);
+        }
+    }
     lemma_back_res(cr, cp, ks, d.g, sframe(b.a2.ns@, q2, b.cg), d.w2, r.fr, d.t2);
     assert(tdone(cr, cp, *cx.b, b.a3.ns@, q2, b.t, d.w2, r.fr, d.t2));
     assert(left_t(cx, b.a3.ns@, q2, b.t, r1));
@@ -483,31 +498,56 @@ pub fn mx_call(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m
     proof { assert(mw.g@.len() == 16 && forall|i: int| 0 <= i < mw.g@.len() ==> #[trigger] mw.g@[i] < aw.ns@.len()); }
     let (ar, r0) = match area_x(&sg.rk, &sg.gs, &x.ps, v + 16, &mw.g, Ghost(a.ns@)) { Some(p) => p, None => return None };
     let m2 = state_x(a, cx.stk, &mw, &x, v, r0);
+    let ghost ar1 = *a;
+    let sl = match back_slots(cx.x, &c.ks, a, sg, &x.ps, v + 16) { Some(sl) => sl, None => return None };
     let ghost am = *a;
-    proof { assert(m2.g@[0] < am.ns@.len() && m2.g@[2] < am.ns@.len()); }
+    proof {
+        lemma_ms_ext(ar1, am, cx.stk, m2);
+        lemma_returned_ext(aw, ar1, am, cx.stk, mw, m2, x.off, x.ra, v, r0);
+        lemma_ext_trans(aw, ar1, am);
+        assert(m2.g@[0] < am.ns@.len() && m2.g@[2] < am.ns@.len());
+    }
     let cg = match result(a, &sg.rk, m2.g[0], m2.g[2], ar) { Some(x) => x, None => return None };
+    let cg = SF { locals: cg.locals, slots: sl };
+    let ghost ar2 = *a;
+    proof {
+        lemma_backs_ext(*cx.x.m, kv(*cx.x.m, am.ns@, rho0(), c.ks@.last()).tk, *sg, x.ps@, v + 16, am, ar2, sl@);
+        lemma_known_ext(*sg, x.ps@, v + 16, am, ar2, sl@);
+    }
+    let mut more = told_x(a, sg, Ghost(x.ps@), Ghost(v + 16), &cg);
+    let n0 = facts.len();
+    let ghost gm = more@;
+    facts.append(&mut more);
     let ghost a2 = *a;
     let ghost cgv = cg;
     proof {
         lemma_ms_ext(am, a2, cx.stk, m2);
+        lemma_backs_ext(*cx.x.m, kv(*cx.x.m, am.ns@, rho0(), c.ks@.last()).tk, *sg, x.ps@, v + 16, ar2, a2, sl@);
+        lemma_res_ext(sg.rk, ar2, a2, cg, m2.g@[0], m2.g@[2], ar);
+        lemma_sframe_ext(ar2, a2, cg);
+        lemma_ext_trans(am, ar2, a2);
         lemma_returned_ext(aw, am, a2, cx.stk, mw, m2, x.off, x.ra, v, r0);
         lemma_ext_trans(aw, am, a2);
         lemma_ext_trans(a1, aw, a2);
         lemma_ext_trans(a0, a1, a2);
         lemma_facts_ext(a0, a2, f0);
+        assert(facts@ =~= f0 + gm);
+        assert(facts_in(a2.ns@, facts@)) by { assert forall|k: int| 0 <= k < facts@.len() implies (#[trigger] facts@[k]).t < a2.ns@.len() by { if k < n0 { assert(facts@[k] == f0[k]); } else { assert(facts@[k] == gm[k - n0]); } } }
         lemma_kvs_ext(*cx.x.m, a0, a2, c.ks@);
         assert(ctmir::sem::inst_body(*cx.x.m, cx.bi as nat) == Some(*cx.b));
     }
     let t = match resume(cx.x, cx.bi, cx.b, cx.stops, &c.ks, a, facts, cg, crate::tv_seg::M_FUEL) { Some(t) => t, None => return None };
     let ghost a3 = *a;
-    proof { lemma_ms_ext(a2, a3, cx.stk, m2); lemma_ext_trans(a0, a2, a3); lemma_facts_ext(a0, a3, f0); }
+    proof { lemma_ms_ext(a2, a3, cx.stk, m2); lemma_ext_trans(a0, a2, a3); lemma_facts_ext(a2, a3, f0 + gm); }
     let w = match crate::tv_seg::attach(cx, cuts, a, facts, &m2, &t, fuel) { Some(w) => w, None => return None };
+    facts.truncate(n0);
+    proof { assert(facts@ =~= f0); }
     let fl = if k < cx.pbs.len() && cx.pbs[k] { Some(crate::tv_fun::vclone(&sg.cuts[0].fl)) } else { None };
     let w = Box::new(w);
     let ghost gx = x;
     let ct = CT { v, j: k, ids: x.ids, fl };
     proof {
-        let b = Built { a0, a1, aw, mw, r0, ar, a2, a3, a4: *a, m2, cg: cgv, t, w, ct, x: gx, v, k };
+        let b = Built { fs: gm, a0, a1, aw, mw, r0, ar, a2, a3, a4: *a, m2, cg: cgv, t, w, ct, x: gx, v, k };
         lemma_ext_trans(a0, a3, *a);
         lemma_ext_trans(a1, a2, a3);
         lemma_ext_trans(a1, a3, *a);

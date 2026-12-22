@@ -27,7 +27,7 @@ environment, is never empty.
 | `defined(m, i)`, for `runs_exactly` only | the MIR of `rt_start` never comes to undefined behaviour | open: Verus shows it for the verified crates' source, not for the MIR of `core`, `alloc` and the glue |
 
 `check_start` returns true only if all of this holds of the file but the two open hypotheses (`start_right`). It takes the row of `rt_start` in either form:
-`main_refines`, or `ef_sim::simulated`, which is what a check of all pieces gives. It also proves that the kernel can start the file so
+`main_refines`, or `ef_begin::begin_ok`, which `check_begin` decides on the dump, with `ef_begin::stepped`, which a check of all pieces is to give. It also proves that the kernel can start the file so
 (`started` is satisfiable, for up to 16 MiB of stack), so the claim is about something.
 That `m` is the dump of the build and `m.insts[i]` its `os_static::rt_start` is for the gate to check that will run the rows (§2).
 
@@ -63,7 +63,7 @@ so that every source theorem carries over without being stated again.
 | The stack bound | done, under `fair` (`runtime.md` §7): the rows discharge it |
 | Every instruction form of our crates is one the checker takes | done but for CALL, UD2 and indirect jumps (design §8.3) |
 | `sem_eff` gives `mmap` a row, without an exchange | done: `sem_eff_sys::map_leaf`; the answers are a choice of `Places`, checked against `sys::mmap_ok` |
-| One simulation for everything below `rt_start` that allocates, makes system calls or never returns | the theorem is proved: `ef_sim::theorem_main` gives `main_refines` from a relation closed under finite pieces of both runs, and `check_start` hands it on. The checker of pieces is stages E2 to E7 of `calls.md` §2.1. It replaces claims per function with effects (`eff_abi::eff_refines`, `eff_whole`), which would need a call rule, joined environments and an account of functions that never return |
+| One simulation for everything below `rt_start` that allocates, makes system calls or never returns | the theorem is proved: `ef_sim::theorem_main` gives `main_refines`, and `ef_begin` its first pair, from a relation closed under finite pieces of both runs, and `check_start` hands it on. The checker of pieces is stages E2 to E7 of `calls.md` §2.1. There is no claim per function with effects: it would need a call rule, joined environments and an account of functions that never return |
 | Every function `main` reaches, as a row or as pieces | open. The census (design §8) is the measure: 14 of 851 are accepted. 651 stop at a signature, for which entry and exit of heap owners and `&mut` structs are the line above |
 | The producer of cuts and certificates, and the gate that runs `check_table` on the file | open (`cl-x86-land`) |
 | From the server's theorem to `keeps(m, i, p)` | open, and stated here only. `rt_start` does not return, so `ctmir::contract::meets` says nothing of it: `ensures` is never reached. What Verus does show of an endless program is that each call's `requires` holds when it is made. So `p` has to stand in the `requires` of the one wrapper that makes system calls (`rt::sys::Wrap::sys6`, whose token `Kern` already holds the log of exchanges), and the premise of `source.md` §1 needs a second clause: in every run, each call of a function with a contract is made with its `requires` true, for some ghost arguments. `shell::io::Io` has no `requires`, on purpose; giving it one, `p` of the history with the datagram added, is a change to the server's crates and the coordinator's to order |
