@@ -535,6 +535,7 @@ proof fn lemma_index_step(fr: Frame, p: Place, n: nat, vs: Seq<Val>, i: nat, evs
 }
 
 /// `e_index`'s result under one valuation: `a0` the arena it was given, `a1` with the index, `a2` with the element.
+#[verifier::spinoff_prover]
 proof fn lemma_index_q(a0: Arena, a1: Arena, a2: Arena, q: Rho, f: SF, p: Place, n: nat, ap: usize, an: usize, w: u8, t: usize, ev: Option<SE>,
     r: usize)
     requires
@@ -553,6 +554,10 @@ proof fn lemma_index_q(a0: Arena, a1: Arena, a2: Arena, q: Rho, f: SF, p: Place,
         eval_place(sframe(a0.ns@, q, f), p) matches Some((pr, e)) ==>
             e == opt_ev(a2.ns@, q, ev) && pres_val(sframe(a0.ns@, q, f), pr) == Some(sval(a2.ns@, q, SV::Int(r))),
 {
+    hide(eval_place);
+    hide(places);
+    hide(elem);
+    hide(sframe);
     let fr = sframe(a0.ns@, q, f);
     let (vp, vn, vt) = (val(a0.ns@, q, ap), val(a0.ns@, q, an), val(a1.ns@, q, t));
     let vs = sval(a0.ns@, q, SV::Arr { p: ap, n: an, w })->Arr_0;
