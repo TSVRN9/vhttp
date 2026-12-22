@@ -586,6 +586,78 @@ pub proof fn lemma_ok3_small<V>(t: T3<V>)
     lemma_tot3_bounds(seq(t));
 }
 
+/// The avl nodes of the two-level tries of `s`, each outer entry's own node included (T7).
+pub open spec fn nod2_seq<V>(s: Seq<(u64, Tree<V>)>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        nod2_seq(s.drop_last()) + 1 + seq(s.last().1).len()
+    }
+}
+
+/// The avl nodes of the three-level tries of `s`, each outer entry's own node included (T7).
+pub open spec fn nod3_seq<V>(s: Seq<(u64, T2<V>)>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        nod3_seq(s.drop_last()) + 1 + nod2_seq(seq(s.last().1))
+    }
+}
+
+/// The avl nodes a three-level trie holds.
+pub open spec fn nod3<V>(t: T3<V>) -> nat {
+    nod3_seq(seq(t))
+}
+
+proof fn lemma_nod2_seq<V>(s: Seq<(u64, Tree<V>)>)
+    requires
+        inner_ok(s),
+    ensures
+        nod2_seq(s) <= 2 * tot(s),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let d = s.drop_last();
+        assert forall|i: int| 0 <= i < d.len() implies wf((#[trigger] d[i]).1) && seq(d[i].1).len() > 0 by {
+            assert(d[i] == s[i]);
+        }
+        lemma_nod2_seq(d);
+        assert(seq(s[s.len() - 1].1).len() > 0);
+    }
+}
+
+proof fn lemma_nod3_seq<V>(s: Seq<(u64, T2<V>)>)
+    requires
+        inner3_ok(s),
+    ensures
+        nod3_seq(s) <= 3 * tot3(s),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let d = s.drop_last();
+        assert forall|i: int| 0 <= i < d.len() implies ok2((#[trigger] d[i]).1) && cnt2(d[i].1) > 0 by {
+            assert(d[i] == s[i]);
+        }
+        lemma_nod3_seq(d);
+        assert(ok2(s[s.len() - 1].1));
+        lemma_nod2_seq(seq(s.last().1));
+    }
+}
+
+/// No inner tree is empty, so a trie holds at most three nodes per entry.
+pub proof fn lemma_nod3<V>(t: T3<V>)
+    requires
+        ok3(t),
+    ensures
+        nod3(t) <= 3 * cnt3(t),
+{
+    lemma_nod3_seq(seq(t));
+}
+
 /// The empty three-level trie.
 pub proof fn lemma_ok3_empty<V>()
     ensures

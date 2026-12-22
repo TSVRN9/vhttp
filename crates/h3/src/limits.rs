@@ -24,10 +24,13 @@ pub const MAX_FIELD_SECTION_SIZE: u64 = 32768;
 //= https://www.rfc-editor.org/rfc/rfc9000#section-4.6
 //# An endpoint limits the cumulative number of incoming streams a peer
 //# can open.
-/// The peer streams of each type (bidirectional, unidirectional) the transport lets the peer have open at once: our
-/// `initial_max_streams_bidi`/`_uni` and MAX_STREAMS credit cap (quic's `MAX_LOCAL_STREAMS`, proved equal in
+/// The bidirectional streams the transport lets the peer have open at once: our `initial_max_streams_bidi` and MAX_STREAMS credit cap (quic's `MAX_LOCAL_STREAMS`, proved equal in
 /// `quic::h3_server_compose::lemma_h3_peer_streams`). `H3Api::on_stream_data` requires a new stream to fit under it
 /// (ruling G1, 2026-12-03); h3 tracks no stream the transport has closed.
 pub const H3_MAX_PEER_STREAMS: u64 = 100;
+
+/// The unidirectional streams likewise (`initial_max_streams_uni`, quic's `MAX_LOCAL_UNI`): at least
+/// `MIN_PEER_UNI_STREAMS`.
+pub const H3_MAX_PEER_UNI: u64 = 8;
 
 } // verus!

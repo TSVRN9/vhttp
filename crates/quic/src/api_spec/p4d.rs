@@ -317,7 +317,7 @@ pub open spec fn acks_through(fs: Seq<SpecFrame>, t: u64) -> bool {
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
 //# Endpoints MUST count the number of encrypted packets for each set of
 //# keys.
-/// For the 1-RTT keys only: the Initial and Handshake keys are not counted (carryover dq-aead-limit-hs).
+/// For the 1-RTT keys only: the Initial and Handshake keys' count is their packet number, which ends at 2^23 (`pn_end`).
 /// The send step of one 1-RTT packet `p` under the current keys: counted, the phase's first sent number set, and the
 /// peer's update acknowledged once `p` carries an ACK of its trigger (§6.2: "the endpoint signals that the key update
 /// is complete").

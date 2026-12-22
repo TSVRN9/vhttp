@@ -178,14 +178,17 @@ pub(crate) fn addr_eq(x: &Addr, y: &Addr) -> (r: bool)
 }
 
 /// Our transport parameters (today's `crates/server` `local_params`): the receive windows `local_tp_ok` pins.
-pub(crate) fn local_tp() -> (r: TransportParams) {
+pub(crate) fn local_tp() -> (r: TransportParams)
+    ensures
+        quic::tp::tp_cids_ok(r@),
+{
     let mut t = default_transport_params();
     t.max_idle_timeout = 30000;
     t.initial_max_data = quic::ring::LOCAL_MAX_DATA;
     t.initial_max_stream_data_bidi_remote = quic::ring::MAX_RECV_WINDOW;
     t.initial_max_stream_data_uni = quic::ring::MAX_RECV_WINDOW;
-    t.initial_max_streams_bidi = 100;
-    t.initial_max_streams_uni = 8;
+    t.initial_max_streams_bidi = quic::streams::MAX_LOCAL_STREAMS;
+    t.initial_max_streams_uni = quic::streams::MAX_LOCAL_UNI;
     t.active_connection_id_limit = 2;
     t.disable_active_migration = true;
     t
@@ -1223,6 +1226,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
 
     proof fn lemma_wf(&self) {
         self.route.lemma_wf();
+        self.tp.lemma_mem();
         crate::cost::lemma_mem_sum(self.v@, 0);
         assert(self.slots@.len() == MAX_CONNS);
         crate::cost::theorem_mem_shipped(self.v@, self.tables_mem_spec());

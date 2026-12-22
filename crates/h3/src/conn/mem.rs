@@ -1,6 +1,6 @@
 //! `H3Conn`'s memory (T7): its own size, and per tracked stream its entry (box and tree node) and the bytes its
 //! machine and held trailer section requested. `lemma_mem` bounds it by `mem_h3()`: at most `H3_MAX_PEER_STREAMS`
-//! streams of each type (`counts_ok`), a request's decoder or its trailer section (never both:
+//! request and `H3_MAX_PEER_UNI` uni streams (`counts_ok`), a request's decoder or its trailer section (never both:
 //! `ReqStream::in_trailers`), a uni stream's token queues and identifier set.
 use super::*;
 #[cfg(verus_keep_ghost)]
@@ -10,7 +10,7 @@ use crate::uni_tok::uni_bytes_max;
 
 verus! {
 
-/// An `H3Conn`'s own bytes, at most (`size_probe` in this module's tests checks it).
+/// An `H3Conn`'s own bytes, at most (rustc checks it, at the end of this file).
 pub const H3_CONN_BYTES: usize = 128;
 
 /// A request entry's box and its tree node, at most (checked like `H3_CONN_BYTES`).
@@ -53,12 +53,12 @@ pub(super) open spec fn unis_bytes(s: Seq<(u64, Box<UniEntry>)>) -> nat
 }
 
 /// A request entry's most bytes.
-pub(super) open spec fn req_bytes_max() -> nat {
+pub open spec fn req_bytes_max() -> nat {
     REQ_ENTRY_BYTES as nat + hd_bytes_max()
 }
 
 /// A uni entry's most bytes.
-pub(super) open spec fn uni_bytes_max_e() -> nat {
+pub open spec fn uni_bytes_max_e() -> nat {
     UNI_ENTRY_BYTES as nat + uni_bytes_max()
 }
 
@@ -138,15 +138,29 @@ proof fn lemma_uni_bytes(e: UniEntry)
     e.stream.lemma_mem();
 }
 
-/// The most bytes of the entry constants and the machines' (`mem_h3()` = 8,650,752).
+/// What an `H3Conn` holds at most: itself and a full table of each stream type.
+pub open spec fn h3_conn_parts() -> nat {
+    H3_CONN_BYTES as nat + (H3_MAX_PEER_STREAMS as nat) * req_bytes_max() + (H3_MAX_PEER_UNI as nat) * uni_bytes_max_e()
+}
+
+/// `mem_h3()` covers them.
+pub proof fn lemma_h3_conn_parts()
+    ensures
+        h3_conn_parts() <= crate::api::mem_h3(),
+{
+    lemma_mem_consts();
+    crate::api::lemma_h3_cost_values();
+}
+
+/// The most bytes of the entry constants and the machines' (`mem_h3()` = 4,194,304).
 pub(super) proof fn lemma_mem_consts()
     ensures
-        req_bytes_max() == 768 + 62_496,
+        req_bytes_max() == 768 + 38_663,
         uni_bytes_max_e() == 256 + 20_560,
-        H3_CONN_BYTES as nat + (H3_MAX_PEER_STREAMS as nat) * req_bytes_max() + (H3_MAX_PEER_STREAMS as nat) * uni_bytes_max_e()
-            <= 0x84_0000,
+        H3_CONN_BYTES as nat + (H3_MAX_PEER_STREAMS as nat) * req_bytes_max() + (H3_MAX_PEER_UNI as nat) * uni_bytes_max_e()
+            <= 0x40_0000,
 {
-    assert(hd_bytes_max() == 62_496) by (compute_only);
+    assert(hd_bytes_max() == 38_663) by (compute_only);
     assert(uni_bytes_max() == 20_560) by (compute_only);
 }
 
@@ -185,9 +199,9 @@ impl H3Conn {
             requires
                 sr.len() <= H3_MAX_PEER_STREAMS,
         ;
-        assert(su.len() * uni_bytes_max_e() <= H3_MAX_PEER_STREAMS * uni_bytes_max_e()) by (nonlinear_arith)
+        assert(su.len() * uni_bytes_max_e() <= H3_MAX_PEER_UNI * uni_bytes_max_e()) by (nonlinear_arith)
             requires
-                su.len() <= H3_MAX_PEER_STREAMS,
+                su.len() <= H3_MAX_PEER_UNI,
         ;
         assert(sr.len() <= reqs_bytes(sr)) by {
             lemma_reqs_count(sr);
@@ -222,16 +236,11 @@ proof fn lemma_unis_count(s: Seq<(u64, Box<UniEntry>)>)
 
 } // verus!
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::mem::size_of;
-
-    /// The entry and connection sizes `mem_len` is stated with (rule 10: a sanity check, no claim).
-    #[test]
-    fn size_probe() {
-        assert!(size_of::<H3Conn>() <= H3_CONN_BYTES);
-        assert!(size_of::<byteq::avl::Node<Box<ReqEntry>>>() + size_of::<ReqEntry>() <= REQ_ENTRY_BYTES);
-        assert!(size_of::<byteq::avl::Node<Box<UniEntry>>>() + size_of::<UniEntry>() <= UNI_ENTRY_BYTES);
-    }
-}
+// The entry and connection sizes `mem_len` is stated with.
+const _: () = assert!(core::mem::size_of::<H3Conn>() <= H3_CONN_BYTES);
+const _: () = assert!(
+    core::mem::size_of::<byteq::avl::Node<Box<ReqEntry>>>() + core::mem::size_of::<ReqEntry>() <= REQ_ENTRY_BYTES
+);
+const _: () = assert!(
+    core::mem::size_of::<byteq::avl::Node<Box<UniEntry>>>() + core::mem::size_of::<UniEntry>() <= UNI_ENTRY_BYTES
+);

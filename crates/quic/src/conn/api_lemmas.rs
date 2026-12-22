@@ -39,6 +39,7 @@ proof fn lemma_crypto_facts(c: Connection, k: PacketKind)
 pub proof fn lemma_conn_inv(c: Connection)
     requires
         c.wf(),
+        c.settled(),
         c.burst_live(),
     ensures
         conn_inv(c.view_spec()),
@@ -87,6 +88,12 @@ pub proof fn lemma_conn_inv(c: Connection)
     c.lemma_rx_measure();
     c.lemma_resp_ratio();
     c.lemma_cid_reuse();
+    reveal(parts::wf_written);
+    assert(c.wf_written());
+    reveal(parts::wf_pn);
+    assert(c.wf_pn());
+    lemma_pns_len(log_pns(c.out_log@, PacketKind::Initial), c.rs.store(PacketKind::Initial).next_pn_spec());
+    lemma_pns_len(log_pns(c.out_log@, PacketKind::Handshake), c.rs.store(PacketKind::Handshake).next_pn_spec());
     lemma_bridge_pto_spec();
     c.lemma_pto_spec_pos();
     assert forall|k: PacketKind| !v.v_live(k) implies #[trigger] v_crypto_drained(v, k) by {

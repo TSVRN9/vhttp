@@ -33,8 +33,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     //# An endpoint MUST discard its Handshake keys when the TLS handshake is
     //# confirmed (Section 4.1.2).
     /// Empties each key slot whose space the connection has discarded, and the 1-RTT slot of a connection that is
-    /// neither complete nor open. §4.9.1 in part: that the first Handshake packet discards the Initial space is in no
-    /// ensures (carryover dq-crypto-level).
+    /// neither complete nor open. §4.9.1: that no Initial packet follows the first Handshake packet
+    /// processed is the connection's (`initial_ended`).
     #[verifier::spinoff_prover]
     pub fn sync_keys(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires

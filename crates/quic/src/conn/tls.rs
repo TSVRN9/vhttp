@@ -252,11 +252,12 @@ impl Connection {
             c1.ctx_h.reset_spec() == c0.ctx_h.reset_spec() && c1.ctx_h.fin_written_spec() == c0.ctx_h.fin_written_spec(),
             c1.dead matches Some(d) ==> d.wf(),
             c1.dead is Some ==> c0.dead is Some,
+            Connection::dead_kept(c0, c1),
         ensures
             c1.wf(),
             c1.settled(),
     {
-        reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts);
+        reveal(parts::wf_ev); reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts);
         lemma_ctx_both(c0);
         lemma_ctx_both(c1);
         assert(c0.wf_pieces());
@@ -770,13 +771,8 @@ impl Connection {
         proof {
             Connection::lemma_pns_trans(s0, s1, s2);
             assert(self.rs == s2.rs);
-            assert forall|k: PacketKind| #[trigger] self.rs.store(k).next_pn_spec() == s0.rs.store(k).next_pn_spec()
-                && self.rs.store(k).largest_acked_spec() == s0.rs.store(k).largest_acked_spec() by {
-                assert(s2.rs.store(k) == self.rs.store(k));
-                assert(s2.rs.store(k).next_pn_spec() == s0.rs.store(k).next_pn_spec());
-            }
-            assert(s0 == *old(self));
-            assert(Connection::pns_kept(*self, s0));
+            assert(Connection::pns_kept(*self, s2));
+            Connection::lemma_pns_trans(s0, s2, *self);
             Connection::lemma_one_rtt_retired(s2, *self);
             Connection::lemma_crypto_kept_trans(s0, s1, s2);
             Connection::lemma_crypto_kept_trans(s0, s2, *self);
@@ -1023,6 +1019,7 @@ impl Connection {
                 ..*old(self)
             }),
             done_kept(old(self).hs_done, final(self).hs_done),
+            final(self).hs_done == done_report(old(self).hs_done, crate::api::recovery::pump_report(old(self).rs.view())),
             final(self).wf(),
             final(self).settled(),
             old(self).crypto_td_total() > 0 ==> final(self).crypto_backlog() < old(self).crypto_backlog(),
@@ -1068,10 +1065,16 @@ impl Connection {
         // N8: a Closed connection's 1-RTT records move to the teardown (`retire_rs_one_rtt_b`).
         self.retire_rs_one_rtt_b(Tracked(bud));
         proof {
+            Connection::lemma_pns_trans(c0, c1, c2);
+            Connection::lemma_pns_trans(c0, c2, c3);
+            Connection::lemma_pns_trans(c0, c3, *self);
             Connection::lemma_rec_pump_frame(c2, *self);
             Connection::lemma_crypto_kept_trans(c0, c2, *self);
             Connection::lemma_rec_same(c0, c2);
             Connection::lemma_delivered_quiet(c0, c1, *self);
+            assert(Connection::pns_kept(c2, c0));
+            Connection::lemma_pns_trans(c0, c2, c3);
+            Connection::lemma_pns_trans(c0, c3, *self);
             // The step's progress: the pump frees a record when it has work, else leaves the recovery as it was, so
             // the 1-RTT records left are still there for the move, which lowers the weight.
             c0.lemma_rec_parts();
@@ -1377,7 +1380,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_ev); reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost c0 = *self;
         proof {
             self.dead->0.lemma_measure();
@@ -1413,7 +1416,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= B_PUMP,
             Connection::rs_kept(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_ev); reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             assert(C_DSTEP == c_dstep()) by (compute_only);
             assert(crate::avl::c_pop() * 127 + 2 + c_dstep() <= B_PUMP);
@@ -1762,6 +1765,7 @@ impl Connection {
                 ctx_i: final(self).ctx_i,
                 ctx_h: final(self).ctx_h,
                 tls_left: final(self).tls_left,
+                tls_out: final(self).tls_out,
                 ..*old(self)
             }),
             final(self).tls_left_spec() == old(self).tls_left_spec() - data@.len(),
@@ -1772,6 +1776,12 @@ impl Connection {
                 old(self).crypto_written_spec(level)
             },
             forall|k: PacketKind| k != level ==> #[trigger] final(self).crypto_written_spec(k) == old(self).crypto_written_spec(k),
+            // RFC 9001 §4.9: so do the level's bytes, in the same case; no other level's move.
+            final(self).tls_out@ == if old(self).phase_spec() is Open && old(self).live(level) {
+                old(self).tls_out@.wrote(level, data@)
+            } else {
+                old(self).tls_out@
+            },
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).wf(),
             final(self).settled(),
@@ -1793,6 +1803,9 @@ impl Connection {
         }
         self.crypto_write_ctx_b(level, data, Tracked(bud));
         proof {
+            reveal(parts::wf_written);
+            assert(old(self).wf_written());
+            lemma_log_wrote(old(self).out_log@, old(self).tls_out@, level, data@);
             // Writes only reach a live space's context; a flush keeps the state and the sets.
             lemma_ctx_both(*old(self));
             lemma_ctx_both(*self);
@@ -1822,6 +1835,7 @@ impl Connection {
                 ctx_i: final(self).ctx_i,
                 ctx_h: final(self).ctx_h,
                 tls_left: final(self).tls_left,
+                tls_out: final(self).tls_out,
                 ..*old(self)
             }),
             final(self).tls_left_spec() == old(self).tls_left_spec() - data@.len(),
@@ -1832,6 +1846,12 @@ impl Connection {
                 old(self).crypto_written_spec(level)
             },
             forall|k: PacketKind| k != level ==> #[trigger] final(self).crypto_written_spec(k) == old(self).crypto_written_spec(k),
+            // RFC 9001 §4.9: so do the level's bytes, in the same case; no other level's move.
+            final(self).tls_out@ == if old(self).phase_spec() is Open && old(self).live(level) {
+                old(self).tls_out@.wrote(level, data@)
+            } else {
+                old(self).tls_out@
+            },
             final(self).ctx_i.wf(),
             final(self).ctx_i.cap_spec() == old(self).ctx_i.cap_spec(),
             final(self).ctx_i.ranges_held() == old(self).ctx_i.ranges_held(),
@@ -1851,6 +1871,8 @@ impl Connection {
             final(self).ctx_h.reset_spec() == old(self).ctx_h.reset_spec(),
             final(self).ctx_h.fin_written_spec() == old(self).ctx_h.fin_written_spec(),
             final(self).crypto_flushed(level),
+            old(self).tls_out@ == (SpecTlsOut { i: old(self).ctx_i.all_written(), h: old(self).ctx_h.all_written() })
+                ==> final(self).tls_out@ == (SpecTlsOut { i: final(self).ctx_i.all_written(), h: final(self).ctx_h.all_written() }),
             final(self).ctx_i.all_written().len() + final(self).ctx_h.all_written().len()
                 <= old(self).ctx_i.all_written().len() + old(self).ctx_h.all_written().len() + data@.len(),
             old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
@@ -1865,9 +1887,11 @@ impl Connection {
             match level {
                 PacketKind::Initial => if self.live_i {
                     let _ = self.ctx_i.write_b(data, false, Tracked(bud));
+                    self.tls_out = Ghost(self.tls_out@.wrote(level, data@));
                 },
                 PacketKind::Handshake => if self.live_h {
                     let _ = self.ctx_h.write_b(data, false, Tracked(bud));
+                    self.tls_out = Ghost(self.tls_out@.wrote(level, data@));
                 },
                 PacketKind::OneRtt => {},
             }
@@ -1890,6 +1914,8 @@ impl Connection {
         ensures
             *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, ..*old(self) }),
             final(self).ctx_i.wf(),
+            final(self).ctx_i.all_written() == old(self).ctx_i.all_written(),
+            final(self).ctx_h.all_written() == old(self).ctx_h.all_written(),
             final(self).ctx_i.cap_spec() == old(self).ctx_i.cap_spec(),
             final(self).ctx_i.ranges_held() == old(self).ctx_i.ranges_held(),
             final(self).ctx_i.td_nodes() == old(self).ctx_i.td_nodes(),

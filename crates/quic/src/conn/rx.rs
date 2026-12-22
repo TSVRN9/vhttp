@@ -70,6 +70,7 @@ impl Connection {
         &&& c.tokens_registered == o.tokens_registered
         &&& c.out_log == o.out_log
         &&& c.polled == o.polled
+        &&& c.tls_out == o.tls_out
         // N9: an rx op polls nothing.
         &&& c.add_mark == o.add_mark
         &&& c.od_add == o.od_add
@@ -911,7 +912,9 @@ impl Connection {
         ensures
             old(bud).n() - final(bud).n() <= c_rp_add(),
             final(self).wf(),
-            final(self).settled(),
+            final(self).pend@ == pend_empty(),
+            // The first Handshake packet still owes the Initial space's discard (`initial_done`).
+            !(k is Handshake) || !old(self).live_i ==> final(self).settled(),
             final(self).paths == old(self).paths,
             final(self).out_log() == old(self).out_log(),
             final(self).crypto_kept(*old(self)),
@@ -1713,7 +1716,7 @@ impl Connection {
     pub(super) fn validate_hs_path_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(self).settled(),
+            old(self).pend@ == pend_empty(),
             old(bud).n() >= c_disc(),
         ensures
             // C8: no close here (docs/design/rfcq-verus.md).
@@ -1967,7 +1970,8 @@ impl Connection {
         }
         match k {
             PacketKind::Handshake => {
-                if !matches!(self.paths.state(self.hs_path), PathState::Validated) {
+                // `live_i` too: the discard is owed however the path was validated (§4.9.1).
+                if self.live_i || !matches!(self.paths.state(self.hs_path), PathState::Validated) {
                     self.validate_hs_path_b(Tracked(bud));
                     proof {
                         Connection::lemma_after_discard(*old(self), s2, *self, cx, i);
@@ -2141,37 +2145,28 @@ impl Connection {
         rr
     }
 
-    /// CONNECTION_CLOSE (RFC 9000 §10.2.2): draining, the streams buried.
+    /// A frame of the 1-RTT space alone is refused by that space's rule (split from `on_frame_b` for the rlimit).
     #[verifier::spinoff_prover]
-    fn on_close_frame(&mut self, now: u64, Ghost(path): Ghost<PathId>)
+    proof fn lemma_frame_err_level(&self, k: PacketKind, dcid: Seq<u8>, f: SpecFrame)
         requires
-            old(self).wf(),
-            old(self).phase_spec() is Open,
-            now == old(self).now,
+            self.wf(),
+            k is OneRtt ==> self.complete,
+            frame_wf(f),
+            frame_permitted(spec_frame_type(f), k),
+            is_stream_layer_frame(f) ==> k is OneRtt,
         ensures
-            final(self).wf(),
-            final(self).amp_grew(*old(self)),
-            final(self).frames_kept_g(*old(self), 0),
-            final(self).open_debt() <= old(self).open_debt(),
-            Connection::rw_kept(*old(self), *final(self)),
-            Connection::rx_still(*old(self), *final(self), path),
-            Connection::streams_cut(*old(self), *final(self)),
-            Connection::dgram_frame(*old(self), *final(self)),
-            Connection::n9_kept(*old(self), *final(self)),
-            final(self).now == old(self).now,
-            final(self).paths == old(self).paths,
-            final(self).close_carried(Ok(())),
+            forall|c: u64| #[trigger] super::rx_frames::allowed_conn_frame_err(self.rx_limits(k), dcid, f, c) ==> {
+                &&& f is NewConnectionId || f is RetireConnectionId ==> super::rx_frames::allowed_conn_frame_err(
+                    self.rx_limits(PacketKind::OneRtt),
+                    dcid,
+                    f,
+                    c,
+                )
+                &&& is_stream_layer_frame(f) ==> super::rx_frames::allowed_conn_stream_err(self.streams->0, f, c)
+            },
     {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
-        let pto = self.pto();
-        self.lc.enter_draining(now, pto);
-        let ghost cs = *self;
-        self.bury_streams();
-        proof {
-            Connection::lemma_streams_conn(cs, *self);
-            reveal(Connection::dgram_frame);
-            Connection::lemma_still_struct(*old(self), *self, path);
-        }
+        reveal(parts::wf_streams);
+        reveal(parts::wf_parts);
     }
 
     #[verifier::spinoff_prover]
@@ -2239,11 +2234,9 @@ impl Connection {
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
+        // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.
         proof {
-            // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.
-            assert(self.complete ==> self.streams is Some) by {
-                reveal(parts::wf_parts);
-            }
+            assert(k is OneRtt ==> self.streams is Some) by { reveal(parts::wf_streams); reveal(parts::wf_parts); }
             if is_stream_layer_frame(f@) {
                 if let SpecFrame::Stream { offset, fin, .. } = f@ {
                     lemma_stream_type_bits(if offset > 0 { 4 } else { 0 }, if fin { 1 } else { 0 });
@@ -2282,8 +2275,7 @@ impl Connection {
                 r
             },
             Frame::ConnectionClose { .. } => {
-                self.on_close_frame(now, Ghost(path));
-                proof { Connection::lemma_frame_still(*old(self), *self, cx, i, j, true); }
+                self.on_peer_close_b(path, now, Ghost(f@), Ghost(cx), Ghost(i), Ghost(j));
                 Ok(())
             },
             Frame::ResetStream { .. }
@@ -2312,13 +2304,7 @@ impl Connection {
             },
         };
         proof {
-            if exists|c: u64| #[trigger] super::rx_frames::allowed_conn_frame_err(old(self).rx_limits(k), dcid@, f@, c) {
-                let c = choose|c: u64| #[trigger] super::rx_frames::allowed_conn_frame_err(old(self).rx_limits(k), dcid@, f@, c);
-                assert(f@ is NewConnectionId || f@ is RetireConnectionId
-                    ==> super::rx_frames::allowed_conn_frame_err(old(self).rx_limits(PacketKind::OneRtt), dcid@, f@, c));
-                assert(is_stream_layer_frame(f@)
-                    ==> super::rx_frames::allowed_conn_stream_err(old(self).streams->0, f@, c));
-            }
+            old(self).lemma_frame_err_level(k, dcid@, f@);
             // Only ACK and the stream-layer frames touch the streams or the events; every other arm cuts at most.
             if !(f@ is Ack) && !(f@ is PathResponse) && !is_stream_layer_frame(f@) {
                 Connection::lemma_rx_cut(*old(self), *self);
@@ -2326,6 +2312,47 @@ impl Connection {
             assert(Connection::rx_frame_work(*old(self), *self, evs, cx, i, j, r is Ok));
         }
         r
+    }
+
+    /// `on_frame_b`'s CONNECTION_CLOSE (split from it for the rlimit): the connection drains.
+    #[verifier::spinoff_prover]
+    fn on_peer_close_b(&mut self, path: PathId, now: u64, Ghost(f): Ghost<SpecFrame>, Ghost(cx): Ghost<RxCx>, Ghost(i): Ghost<int>, Ghost(j): Ghost<int>)
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).paths.has(path),
+            0 <= i < cx.packets.len(),
+            0 <= j < cx.packets[i].frames.len(),
+            cx.packets[i].frames[j] == f,
+            cx.path == path,
+            cx.now == now,
+            now == old(self).now,
+            cx.tp == old(self).peer_ack_tp_spec(),
+            f is ConnectionClose,
+        ensures
+            final(self).amp_grew(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept_g(*old(self), frame_crypto(f)),
+            final(self).open_debt() <= old(self).open_debt(),
+            Connection::rw_kept(*old(self), *final(self)),
+            Connection::streams_cut(*old(self), *final(self)),
+            Connection::dgram_frame(*old(self), *final(self)),
+            final(self).now == old(self).now,
+            Connection::rx_frame_work(*old(self), *final(self), Seq::<RxRecEv>::empty(), cx, i, j, true),
+            final(self).close_carried(Ok::<(), u64>(())),
+            forall|s: Seq<_>| #[trigger] Connection::n9_from(*old(self), *final(self), s),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); Connection::lemma_dgram_frame_refl(*self); }
+        let pto = self.pto();
+        self.lc.enter_draining(now, pto);
+        let ghost cs = *self;
+        self.bury_streams();
+        proof {
+            Connection::lemma_streams_conn(cs, *self);
+            reveal(Connection::dgram_frame);
+            Connection::lemma_still_struct(*old(self), *self, path);
+            Connection::lemma_frame_still(*old(self), *self, cx, i, j, true);
+        }
     }
 
     /// `on_frame_b`'s recovery frames, ACK and PATH_RESPONSE (split from it for the rlimit).
