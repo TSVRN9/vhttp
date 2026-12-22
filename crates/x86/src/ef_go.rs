@@ -194,47 +194,62 @@ pub proof fn lemma_mach_step(w: Side, inv: spec_fn(Pt) -> bool, p: Pt, s1: MStat
 
 // ---- a step of MIR ----
 
-/// The environment that says where the objects of `ch` lie and which numbers it settled, and nothing more: a step of MIR may be looked at under it alone.
-pub open spec fn spot(fx: Fx, ch: Ch) -> EEnv {
+/// What a pointer's bytes are as numbers (`EEnv::num`).
+pub type Nums = spec_fn(Mem, PV) -> Seq<u8>;
+
+/// The numbers `f` are those that `ch` has settled, where it has any.
+pub open spec fn agrees(f: Nums, ch: Ch) -> bool { forall|mem: Mem, p: PV| ch.nu.contains_key((mem, p)) ==> #[trigger] f(mem, p) == ch.nu[(mem, p)] }
+
+pub open spec fn nums_of(ch: Ch) -> Nums { |mem: Mem, p: PV| if ch.nu.contains_key((mem, p)) { ch.nu[(mem, p)] } else { seq![] } }
+
+/// The environment that says where the objects of `ch` lie and has the numbers `f`, and nothing more: a step of MIR may be looked at under it alone.
+pub open spec fn spot(fx: Fx, ch: Ch, f: Nums) -> EEnv {
     EEnv {
         heap: |sh: Seq<BShape>, n: nat, al: nat| if sh.len() < ch.ob.len() { ch.ob[sh.len() as int] } else { Some(0nat) },
         stack: |sh: Seq<BShape>, n: nat, al: nat| if sh.len() < ch.ob.len() { ch.ob[sh.len() as int] } else { None },
         map: |ms: Seq<(nat, nat)>, n: nat| u64::MAX as nat + 1, io: |io: EIo, q: IoCall| no_answer(),
-        glob: fx.glob, func: fx.func, cmp: fx.cmp, strict: false,
-        num: Some(|mem: Mem, p: PV| if ch.nu.contains_key((mem, p)) { ch.nu[(mem, p)] } else { seq![] }),
+        glob: fx.glob, func: fx.func, cmp: fx.cmp, strict: false, num: Some(f),
     }
 }
 
-pub proof fn lemma_spot(w: Side, c: Cfg, ch: Ch, e: EEnv, io: EIo)
-    requires follows(w.fx, e, ch, io),
-    ensures up_s(step(w.m, e, c), step(w.m, spot(w.fx, ch), c)),
+/// **One step of MIR from `c` ends in `r`**, whatever the numbers are that `ch` has not settled: a read that takes one must have its key in `ch.nu`.
+pub open spec fn ends(w: Side, ch: Ch, c: Cfg, r: St) -> bool { forall|f: Nums| #[trigger] agrees(f, ch) ==> step(w.m, spot(w.fx, ch, f), c) == r }
+
+/// The end, if there is one for all numbers.
+pub open spec fn end_of(w: Side, ch: Ch, c: Cfg) -> St { step(w.m, spot(w.fx, ch, nums_of(ch)), c) }
+
+pub proof fn lemma_spot(w: Side, c: Cfg, ch: Ch, e: EEnv, io: EIo, r: St)
+    requires follows(w.fx, e, ch, io), ends(w, ch, c, r),
+    ensures up_s(step(w.m, e, c), r),
 {
-    assert(up(e, spot(w.fx, ch), ch.ob.len())) by { reveal(up); }
-    thm_blank(w.m, e, spot(w.fx, ch), ch.ob.len(), c);
+    let f = e.num->Some_0;
+    assert(agrees(f, ch));
+    assert(up(e, spot(w.fx, ch, f), ch.ob.len())) by { reveal(up); }
+    thm_blank(w.m, e, spot(w.fx, ch, f), ch.ob.len(), c);
 }
 
 /// **One step of MIR**, with its new objects where `ch1` has them.
 pub proof fn lemma_mir_step(w: Side, inv: spec_fn(Pt) -> bool, p: Pt, ch1: Ch, c1: Cfg, g: Went)
     requires
-        ch_le(p.ch, ch1), step(w.m, spot(w.fx, ch1), p.c) == St::Go(c1), c1.io == p.c.io, goal(w, inv, Pt { ch: ch1, c: c1, ..p }, Went { mir: true, ..g }),
+        ch_le(p.ch, ch1), ends(w, ch1, p.c, St::Go(c1)), c1.io == p.c.io, goal(w, inv, Pt { ch: ch1, c: c1, ..p }, Went { mir: true, ..g }),
     ensures goal(w, inv, p, g),
 {
     crate::mem_run::lemma_goes_refl(w.z, p.s);
     lemma_leads_goes(w.z, w.z, p.s, p.k, p.s, seq![], 0);
-    assert forall|e: EEnv| #[trigger] follows(w.fx, e, ch1, p.c.io) implies adv(w.m, e, p.c, 1) == St::Go(c1) by { lemma_spot(w, p.c, ch1, e, p.c.io); lemma_adv_one(w.m, e, p.c); }
+    assert forall|e: EEnv| #[trigger] follows(w.fx, e, ch1, p.c.io) implies adv(w.m, e, p.c, 1) == St::Go(c1) by { lemma_spot(w, p.c, ch1, e, p.c.io, St::Go(c1)); lemma_adv_one(w.m, e, p.c); }
     lemma_back(w, inv, p, Pt { ch: ch1, c: c1, ..p }, 1, 0, seq![], g);
 }
 
 /// One step, which is undefined: nothing is left to show. Or a panic: the machine must be at one too.
 pub proof fn lemma_mir_stop(w: Side, inv: spec_fn(Pt) -> bool, p: Pt, ch1: Ch, r: Er, g: Went)
-    requires ch_le(p.ch, ch1), step(w.m, spot(w.fx, ch1), p.c) == St::Halt(EOut::Stop(r, p.c.io)), r is Ub || (r is Panic && dies(w, p.s, p.k)),
+    requires ch_le(p.ch, ch1), ends(w, ch1, p.c, St::Halt(EOut::Stop(r, p.c.io))), r is Ub || (r is Panic && dies(w, p.s, p.k)),
     ensures goal(w, inv, p, g),
 {
     hide(step);
     let h = How { a: 1, b: 0, tr: seq![], cs: seq![] };
     assert(ending(w, p, ch1, EOut::Stop(r, p.c.io), p.s, h)) by {
         reveal(ending);
-        assert forall|e: EEnv| #[trigger] follows(w.fx, e, ch1, p.c.io) implies adv(w.m, e, p.c, 1) == St::Halt(EOut::Stop(r, p.c.io)) by { lemma_spot(w, p.c, ch1, e, p.c.io); lemma_adv_one(w.m, e, p.c); }
+        assert forall|e: EEnv| #[trigger] follows(w.fx, e, ch1, p.c.io) implies adv(w.m, e, p.c, 1) == St::Halt(EOut::Stop(r, p.c.io)) by { lemma_spot(w, p.c, ch1, e, p.c.io, St::Halt(EOut::Stop(r, p.c.io))); lemma_adv_one(w.m, e, p.c); }
     }
     lemma_over(w, inv, p, ch1, EOut::Stop(r, p.c.io), p.s, h, g);
 }

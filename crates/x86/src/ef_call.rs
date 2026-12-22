@@ -544,18 +544,32 @@ proof fn lemma_may_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st:
     }
 }
 
+/// The return address is where the callee looks for it.
+proof fn lemma_ret_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
+    requires enters_x(t, we, c, x, ns, m, st, b, v, p),
+    ensures lay_in(t, x, b).ret == le_bytes(p.s.mem, lay_in(t, x, b).rsp, 8),
+{
+    hide(mir_ok);
+    hide(footing);
+    hide(facts_ok);
+    hide(fr_same);
+    hide(ob_same);
+    hide(pl_same);
+}
+
 /// The callee's stack is there.
 proof fn lemma_stack_in(t: Tab, we: We, c: Stop, x: Ent, ns: Seq<Node>, m: MS, st: SSt, b: Bk, v: Vw, p: Pt)
     requires enters_x(t, we, c, x, ns, m, st, b, v, p),
     ensures mem_rel(lay_in(t, x, b), p.s, p.s),
 {
     hide(mir_ok);
+    hide(parts);
+    lemma_ret_in(t, we, c, x, ns, m, st, b, v, p);
     let lay = lay_in(t, x, b);
     let lo = (lay.rsp - lay.stk) as u64;
     assert(we.floor <= lo);
     assert forall|k: int| 0 <= k < lay.stk implies p.s.wr.contains(#[trigger] wrap(lo + k)) by { assert(wrap(lo + k) == lo + k); assert(b.s0.wr.contains((lo + k) as u64)); }
     assert forall|a: u64| lay.rsp - lay.stk <= a < lay.rsp + 8 implies #[trigger] p.s.mem.dom().contains(a) by { assert(we.floor <= a < b.lay.rsp); assert(b.s0.wr.contains(a)); }
-    assert(lay.ret == le_bytes(p.s.mem, lay.rsp, 8));
 }
 
 /// The callee's code and valuation.

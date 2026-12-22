@@ -78,10 +78,15 @@ pub open spec fn loc_ok(v: Vw, ns: Seq<Node>, q: Rho, k: LK, id: nat) -> bool {
     }
 }
 
+/// Where the result goes and what runs next.
+pub open spec fn back_ok(v: Vw, ns: Seq<Node>, q: Rho, a: SFr, f: EFr) -> bool {
+    opt_nat(a.next, f.next) && match (a.dest, f.dest) { (Some(d), Some(p)) => pl_ok(v, ns, q, d, p), (None, None) => true, _ => false }
+}
+
 pub open spec fn fr_ok(v: Vw, ns: Seq<Node>, q: Rho, a: SFr, f: EFr) -> bool {
-    &&& a.inst == f.inst && a.bb == f.bb && (a.out || opt_nat(a.next, f.next)) && a.locs@.len() == f.locs.len()
+    &&& a.inst == f.inst && a.bb == f.bb && a.locs@.len() == f.locs.len()
     &&& forall|i: int| 0 <= i < f.locs.len() ==> loc_ok(v, ns, q, #[trigger] a.locs@[i], f.locs[i])
-    &&& a.out || match (a.dest, f.dest) { (Some(d), Some(p)) => pl_ok(v, ns, q, d, p), (None, None) => true, _ => false }
+    &&& a.out || back_ok(v, ns, q, a, f)
 }
 
 /// The private objects are different objects that the machine does not have, with these bytes.
