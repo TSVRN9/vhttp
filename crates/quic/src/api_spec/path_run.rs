@@ -57,7 +57,7 @@ pub open spec fn val0() -> PathVal {
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.4
 //# Endpoints SHOULD abandon path validation based on a timer.
 pub open spec fn val_expiry(v: PathVal, pto_us: u64) -> u64 {
-    spec_sat_add(v.challenge->0.1, spec_sat3(pto_us))
+    spec_sat_add((v.challenge->0).1, spec_sat3(pto_us))
 }
 
 /// Event `e` may happen to a path at `v`.
@@ -98,7 +98,7 @@ pub open spec fn val_step(v: PathVal, e: AmpEv) -> PathVal {
         AmpEv::Answered(_) => PathVal {
             state: PathState::Validated,
             challenge: None,
-            mtu_ok: v.mtu_ok || v.challenge->0.2,
+            mtu_ok: v.mtu_ok || (v.challenge->0).2,
             mtu_failed: false,
             ..v
         },
@@ -313,7 +313,7 @@ proof fn lemma_started(t: Seq<AmpEv>) -> (i: int)
     ensures
         0 <= i < t.len(),
         val_run(t).challenge is Some,
-        t[i] matches AmpEv::Started { data, .. } && data == val_run(t).challenge->0.0,
+        t[i] matches AmpEv::Started { data, .. } && data == (val_run(t).challenge->0).0,
         forall|j: int| i < j < t.len() ==> !(#[trigger] t[j] is Asked),
     decreases t.len(),
 {
