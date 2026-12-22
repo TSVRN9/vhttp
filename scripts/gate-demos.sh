@@ -816,7 +816,8 @@ for l in 'impl Units for O { fn tick(&mut self) { } }' "impl<'a> shell::Units fo
   expect_fail "textgate: the adapter implements a trait with a contract, $l" "nothing would check the contract of \`trait Units\` here" tg
 done
 # shellcheck disable=SC2016 # $n is the macro's own
-for l in '#[verus_spec(r => requires n > 1)] fn f(n: u8) { }' 'macro_rules! d { ($n:ident) => { fn $n(a: u8) requires a > 1 { } } }'; do
+for l in '#[verus_spec(r => requires n > 1)] fn f(n: u8) { }' 'macro_rules! d { ($n:ident) => { fn $n(a: u8) requires a > 1 { } } }' \
+    'pub use crate::free as other;' 'pub(crate) use crate::{S, a::{Units as V}};'; do
   tgofresh; printf '%s\n' "$l" >> "$tmp/tg/crates/shell/src/lib.rs"
   expect_fail "textgate: a contract the scan cannot read, $l" "a contract crates/os must meet may hide here" tg
 done

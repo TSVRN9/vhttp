@@ -232,7 +232,7 @@ fn x_met(an: &[u8], a: &[u8], bn: &[u8], b: &[u8], msg: &mut Vec<u8>) -> (r: boo
             assert(hidden(b@, toks(b@)->0, j));
             assert(!met(a@, b@));
         }
-        note(msg, bn, b, tb[k].lo, b": a contract crates/os must meet may hide here (verus_spec, atomically or a macro definition)\n");
+        note(msg, bn, b, tb[k].lo, b": a contract crates/os must meet may hide here (use .. as, verus_spec, atomically or a macro definition)\n");
         return false;
     }
     true

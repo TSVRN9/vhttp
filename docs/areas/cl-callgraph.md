@@ -27,7 +27,7 @@ Verus proves elsewhere, or **N** it carries none: it only puts something in fron
 1. Done: shell-calls into crates/textgate (cat-C9).
 2. Done: cl-carryover-bare-fn. Next the TRUSTED.md rows of N gates reworded or removed once checked true (5).
 3. deps-gate into crates/textgate.
-4. cost-charge against ctmir's cost roots.
+4. cost-charge: not here. phase-cl-costcid (docs/areas/cl-costcid.md, step 7) deletes it once every line of expected-budget.txt is `cost-rel`.
 5. ct-check's comparisons and step pins into ct-front (cat-C13, cat-C19, mem-ct-spaces), then fd6-vrun-flags.
 6. cat-C13's same-name fixture; aud-F16 (the imported constants are hashed since tools/ct_anon.py; to reproduce: a changed local .rodata table, one call site
    of two inlined, the linked binary), cat-C1, cat-C3-resid, cat-C16, mem-exceptions, req-duvet, the t1 rows, the two proof lists.

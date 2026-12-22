@@ -2,7 +2,8 @@
 //! where verified code calls it and a trait's contract where verified code implements it. crates/os is plain Rust, so there
 //! a `requires` is met by nobody and a trait's `ensures` is assumed. Neither may arise: no identifier of crates/os/src/ is
 //! the name of a fn with a `requires`, and no `impl` there names a trait that owes anything. Names decide, not types: a
-//! std method that shares the name of such a fn is refused too.
+//! std method that shares the name of such a fn is refused too. shell and loader may import nothing under another name. Not read:
+//! the fns of a type shell re-exports from a third crate (`pub use tls::config::ServerConfig`; carryover ct-front-os-forward).
 use crate::bytes::*;
 use crate::code::*;
 use crate::lex::*;
@@ -72,9 +73,18 @@ pub open spec fn unmet(a: Seq<u8>, ta: Seq<Tok>, b: Seq<u8>, tb: Seq<Tok>, k: in
     ||| word(b, tb, k, b"trait"@) && owes(b, tb, k + 2, 0) && exists|i: int| #[trigger] impl_at(a, ta, i, text(b, tb, k + 1))
 }
 
-/// A word that can give a fn a contract `needs` does not see: `#[verus_spec(..)]`, an `atomically` block, a fn written by a macro.
+/// An `as` comes at or after `i` before the `;`.
+pub open spec fn renames(s: Seq<u8>, ts: Seq<Tok>, i: int) -> bool
+    decreases ts.len() - i,
+{
+    if !(0 <= i < ts.len()) || punct(s, ts, i, 59) { false } else { word(s, ts, i, b"as"@) || renames(s, ts, i + 1) }
+}
+
+/// What can give a fn or a trait a contract under a name or in a form `unmet` does not read: `use f as g`, `#[verus_spec(..)]`, an
+/// `atomically` block, a fn written by a macro.
 pub open spec fn hidden(s: Seq<u8>, ts: Seq<Tok>, k: int) -> bool {
     word(s, ts, k, b"verus_spec"@) || word(s, ts, k, b"atomically"@) || word(s, ts, k, b"macro_rules"@) || word(s, ts, k, b"macro"@)
+        || word(s, ts, k, b"use"@) && renames(s, ts, k + 1)
 }
 
 /// The adapter file `a` leaves nothing of the file `b` unchecked.
@@ -220,7 +230,24 @@ fn x_impls(a: &[u8], ta: &Vec<Tok>, w: &[u8]) -> (r: Option<usize>)
     None
 }
 
-/// The first such word.
+fn x_renames(s: &[u8], ts: &Vec<Tok>, k: usize) -> (r: bool)
+    requires in_file(s@, ts@), k < ts@.len(),
+    ensures r == renames(s@, ts@, k + 1),
+{
+    let _n = ts.len();
+    let mut i = k + 1;
+    while i < ts.len()
+        invariant in_file(s@, ts@), k + 1 <= i <= ts@.len(), renames(s@, ts@, i as int) == renames(s@, ts@, k + 1),
+        decreases ts.len() - i,
+    {
+        if x_punct(s, ts, i, 0, 59) { return false; }
+        if x_word(s, ts, i, 0, b"as") { return true; }
+        i += 1;
+    }
+    false
+}
+
+/// The first such place.
 pub fn x_hidden(s: &[u8], ts: &Vec<Tok>) -> (r: Option<usize>)
     requires in_file(s@, ts@),
     ensures r is None == (forall|k: int| !#[trigger] hidden(s@, ts@, k)), r matches Some(k) ==> k < ts@.len(),
@@ -231,7 +258,7 @@ pub fn x_hidden(s: &[u8], ts: &Vec<Tok>) -> (r: Option<usize>)
         decreases ts.len() - k,
     {
         if x_word(s, ts, k, 0, b"verus_spec") || x_word(s, ts, k, 0, b"atomically") || x_word(s, ts, k, 0, b"macro_rules")
-            || x_word(s, ts, k, 0, b"macro") {
+            || x_word(s, ts, k, 0, b"macro") || x_word(s, ts, k, 0, b"use") && x_renames(s, ts, k) {
             proof { assert(hidden(s@, ts@, k as int)); }
             return Some(k);
         }
