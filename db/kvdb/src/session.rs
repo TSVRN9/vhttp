@@ -2144,6 +2144,9 @@ impl core::fmt::Display for Fail {
         match self {
             Fail::Sql(e) => write!(f, "the statement: {e:?}"),
             Fail::Limit => write!(f, "the transaction would keep more than its limit; it is rolled back"),
+            // nobody knows whether that transaction is in it
+            Fail::Store(DbError::Io) => write!(f, "the device failed; open the database again to see what was kept"),
+            Fail::Store(DbError::Busy) => write!(f, "the device is out for a flush; run it again"),
             Fail::Store(e) => write!(f, "the store: {e:?}; the transaction is rolled back"),
             Fail::RolledBack => write!(f, "the transaction was rolled back by an earlier error; ROLLBACK ends it"),
             Fail::Closed => write!(f, "the database or the snapshot is closed"),
