@@ -178,10 +178,10 @@ pub open spec fn meets_at<A: Args, R: Repr, F: FnOnce<A, Output = R>>(m: MirCrat
 }
 
 /// **The premise** (docs/x86/source.md §1): `insts[i]` is `f`, as its contract describes it. With `strict` it also says that
-/// the aliasing checks find nothing, which is claimed of safe code only.
+/// the aliasing checks and that of `EEnv::whole` find nothing, which is claimed of safe code only.
 #[verifier::prophetic]
 pub open spec fn meets<A: Args, R: Repr, F: FnOnce<A, Output = R>>(m: MirCrate, i: nat, f: F, strict: bool) -> bool {
-    forall|e: EEnv, a: A, vs: Seq<EV>, s: At, n: nat| (e.strict ==> strict) ==> #[trigger] meets_at(m, i, f, e, a, vs, s, n)
+    forall|e: EEnv, a: A, vs: Seq<EV>, s: At, n: nat| (e.strict || e.whole ==> strict) ==> #[trigger] meets_at(m, i, f, e, a, vs, s, n)
 }
 
 // ------------------------------------------------------------------ values without pointers
