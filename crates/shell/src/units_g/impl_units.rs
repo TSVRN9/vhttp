@@ -101,19 +101,21 @@ pub(crate) fn pool_part(p: &[u8; RAND_POOL], off: usize, Tracked(b): Tracked<&mu
 /// The pool split the way `rand_of` reads it.
 pub(crate) fn pool_rand(p: &[u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: Rand)
     requires
-        old(b).n() >= 483,
+        old(b).n() >= RAND_COPY,
     ensures
-        old(b).n() - final(b).n() <= 483,
+        old(b).n() - final(b).n() <= RAND_COPY,
         qs_rand(r) == rand_of(p@),
 {
+    // the wipe, when the result goes
+    tick(Tracked(b), 483);
     let mut t = [0u8; TLS_RAND_LEN];
     let mut i: usize = 0;
     while i < TLS_RAND_LEN
         invariant
             i <= TLS_RAND_LEN,
             forall|j: int| 0 <= j < i ==> t@[j] == p@[3 * RAND_LEN + j],
-            old(b).n() >= 483,
-            old(b).n() - b.n() == i,
+            old(b).n() >= RAND_COPY,
+            old(b).n() - b.n() == 483 + i,
         decreases TLS_RAND_LEN - i,
     {
         tick(Tracked(b), 1);

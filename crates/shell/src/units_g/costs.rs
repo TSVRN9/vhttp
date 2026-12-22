@@ -26,8 +26,11 @@ pub const RESP_PER_UNIT: u64 = 1;
 
 /// What the shell's own table work in one unit ticks at most: the slot taken out and put back, a ring pop and two pushes
 /// (one unit each, exact in their ensures) and the path scan (`PATH_SCAN`). Each connection call's share (`x_q` and its
-/// siblings) holds it, the pool's copy into the call's random bytes (`pool_rand`, at most 483) among it, beside the call's stated cost (`lemma_q_le`).
-pub const SHELL_OPS: u64 = 0x400;
+/// siblings) holds it, the call's random bytes (`pool_rand`: copied, and wiped when they go) among it, beside the call's stated cost (`lemma_q_le`).
+pub const SHELL_OPS: u64 = 0x600;
+
+/// What `pool_rand` ticks: its bytes, copied, and wiped when the `Rand` goes (`quictls::glue::Rand`'s `Drop`).
+pub const RAND_COPY: u64 = 2 * 483;
 
 /// The shell's steps around one route operation: the largest are a drawn range's (its header, the comparisons with the
 /// client's DCID and the earlier ranges, a spare's copy).
@@ -102,7 +105,7 @@ pub open spec fn x_adm(d: nat) -> nat {
 /// The values the envelope is built from.
 pub proof fn lemma_envelope_values()
     ensures
-        x_q(0) == 0x80_0000 + 0x1_0000 * 25 + 0x400,
+        x_q(0) == 0x80_0000 + 0x1_0000 * 25 + 0x600,
         x_tx() == 0x900_0000 + x_q(0),
         x_bk() == 0x8000_0000 + x_q(0),
         x_rt() == 0x400 * 20 * 34 + 0x1_0000 + 0x100,
