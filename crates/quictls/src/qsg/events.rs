@@ -65,6 +65,11 @@ pub open spec fn no_pp_before(dv: Seq<SpecTlsEvent>, i: int) -> bool {
     forall|j: int| 0 <= j < i ==> !(#[trigger] dv[j] is PeerParams)
 }
 
+/// No `Complete` among the batch's events before index `i`.
+pub open spec fn no_done_before(dv: Seq<SpecTlsEvent>, i: int) -> bool {
+    forall|j: int| 0 <= j < i ==> !(#[trigger] dv[j] is Complete)
+}
+
 /// What the batch needs of TLS (`theorem_event_discipline`): no 1-RTT `Send`, and one `PeerParams` at most, from a
 /// call that left the ClientHello phases while the peer's parameters were unknown, within a TLS extension's 0xffff
 /// bytes (`tls_params_fit`, G11).
@@ -83,6 +88,9 @@ pub open spec fn events_ok(s: SpecQuicServer, dv: Seq<SpecTlsEvent>) -> bool {
         0 <= k < dv.len() && #[trigger] dv[k] is Complete ==> tp_known(s.h3s.conn)
     &&& s.h3s.conn.v_phase_spec() is Open && past_hello(s.tls.hs.phase) ==> tp_known(s.h3s.conn) || exists|k: int|
         0 <= k < dv.len() && #[trigger] dv[k] is PeerParams
+    // TLS is complete exactly when 1-RTT is already live or this batch completes the handshake.
+    &&& s.h3s.conn.v_phase_spec() is Open ==> (s.tls.hs.phase is Complete <==> s.h3s.conn.v_live(PacketKind::OneRtt)
+        || !no_done_before(dv, dv.len() as int))
 }
 
 /// The connection facts `allowed_qs_apply_err` reads, carried from `s`: the client's Source Connection ID and the peer's
@@ -117,6 +125,7 @@ pub open spec fn apply_inv(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTls
     &&& no_pp_before(dv, i) && !c.v_live(PacketKind::OneRtt) ==> ids_kept(c, o)
     &&& !c.v_live(PacketKind::OneRtt) && !no_pp_before(dv, i) ==> c.v_peer_tp_known_spec()
         && c.v_streams_known_spec()
+    &&& c.v_live(PacketKind::OneRtt) <==> o.v_live(PacketKind::OneRtt) || !no_done_before(dv, i)
 }
 
 /// The batch from `s` stopped: closed for a refusal it names.
@@ -165,6 +174,19 @@ pub proof fn lemma_send_le(dv: Seq<SpecTlsEvent>, i: int)
     assert(dv.take(i) + dv.skip(i) =~= dv);
 }
 
+/// An event that is not `Complete` leaves `no_done_before` as it was.
+proof fn lemma_done_before(dv: Seq<SpecTlsEvent>, i: int)
+    requires
+        0 <= i < dv.len(),
+        !(dv[i] is Complete),
+    ensures
+        no_done_before(dv, i + 1) == no_done_before(dv, i),
+{
+    if no_done_before(dv, i) {
+        assert forall|j: int| 0 <= j < i + 1 implies !(#[trigger] dv[j] is Complete) by {}
+    }
+}
+
 /// `x_apply` is monotone in the batch's size and bytes.
 pub proof fn lemma_apply_le(n: nat, sb: nat, n2: nat, sb2: nat)
     requires
@@ -191,6 +213,7 @@ pub proof fn lemma_fed_kept_trans(c: SpecConn, b: SpecConn, a: SpecConn)
     assert forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= a.v_crypto_load(k) by {
         assert(b.v_crypto_load(k) <= a.v_crypto_load(k));
     }
+    lemma_done_trans(c, b, a);
     if c.v_phase_spec() is Open {
         assert forall|k: PacketKind| #[trigger] v_crypto_drained(a, k) implies v_crypto_drained(c, k) by {
             assert(v_crypto_drained(b, k));
@@ -222,6 +245,7 @@ pub proof fn lemma_batch_end(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecT
 {
     reveal(apply_inv);
     reveal(qsg_known_ok);
+    reveal(qsg_done_ok);
     if past_hello(s.tls.hs.phase) {
         lemma_batch_known(s, v, dv, dv.len() as int);
     }
@@ -278,6 +302,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_kept_elim(c, c0);
             lemma_fed_kept_trans(c, c0, s.h3s.conn);
             lemma_hs_known_ids(c, c0);
+            lemma_done_before(dv, i);
             assert(no_pp_before(dv, i + 1) == no_pp_before(dv, i)) by {
                 if no_pp_before(dv, i) {
                     assert forall|j: int| 0 <= j < i + 1 implies !(#[trigger] dv[j] is PeerParams) by {}
@@ -319,6 +344,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             reveal(apply_inv);
             lemma_kp_step_trans(s, v0, self.view());
+            lemma_done_before(dv, i);
             assert(no_pp_before(dv, i + 1) == no_pp_before(dv, i)) by {
                 if no_pp_before(dv, i) {
                     assert forall|j: int| 0 <= j < i + 1 implies !(#[trigger] dv[j] is PeerParams) by {}
@@ -375,6 +401,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             lemma_base_elim(c, c0);
             lemma_fed_kept_trans(c, c0, s.h3s.conn);
+            lemma_done_before(dv, i);
             assert(!no_pp_before(dv, i + 1)) by {
                 assert(0 <= i < i + 1 && dv[i] is PeerParams);
             }
@@ -387,6 +414,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }
             reveal(apply_inv);
             reveal(qsg_known_ok);
+            reveal(qsg_done_ok);
         }
         ok
     }
@@ -428,6 +456,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             lemma_kept_elim(c, c0);
             lemma_fed_kept_trans(c, c0, s.h3s.conn);
+            assert(!no_done_before(dv, i + 1)) by {
+                assert(0 <= i < i + 1 && dv[i] is Complete);
+            }
             assert(no_pp_before(dv, i + 1) == no_pp_before(dv, i)) by {
                 if no_pp_before(dv, i) {
                     assert forall|j: int| 0 <= j < i + 1 implies !(#[trigger] dv[j] is PeerParams) by {}
@@ -535,6 +566,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         if !self.key_changes(ev, now, Tracked(b)) {
             proof {
                 reveal(qsg_known_ok);
+                reveal(qsg_done_ok);
                 assert(allowed_qs_apply_err(s0, dv, PROTOCOL_VIOLATION));
             }
             return false;
@@ -547,6 +579,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }
             lemma_unfold_v_client_scid_spec(s1.h3s.conn);
             reveal(apply_inv);
+            assert(no_done_before(dv, 0));
             assert(apply_inv(s1, s1, dv, 0));
             lemma_send_le(dv, 0);
         }

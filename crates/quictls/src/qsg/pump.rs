@@ -462,6 +462,27 @@ pub proof fn lemma_pump_progress(v0: SpecQuicServer, va: SpecQuicServer, v1: Spe
     assert(v1.v_pending_unread() == va.v_pending_unread());
 }
 
+/// `pump_backlog`'s CIDs issued and key phase over its steps before `settle`.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_walk(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer,
+    v3: SpecQuicServer, ks: Seq<Seq<u8>>)
+    requires
+        conn_cids_by(v0.h3s.conn, v1.h3s.conn, ks),
+        conn_cids_by(v1.h3s.conn, v2.h3s.conn, ks),
+        conn_cids_by(v2.h3s.conn, v3.h3s.conn, ks),
+        kp_step(v0, va),
+        kp_step(va, v1),
+        kp_step(v1, v2),
+    ensures
+        conn_cids_by(v0.h3s.conn, v3.h3s.conn, ks),
+        kp_step(v0, v2),
+{
+    lemma_cids_by_trans(v0.h3s.conn, v1.h3s.conn, v2.h3s.conn, ks);
+    lemma_cids_by_trans(v0.h3s.conn, v2.h3s.conn, v3.h3s.conn, ks);
+    lemma_kp_step_trans(v0, va, v1);
+    lemma_kp_step_trans(v0, v1, v2);
+}
+
 /// `pump_backlog`'s relation from its steps' outcomes (`pump_step`, D13).
 #[verifier::spinoff_prover]
 pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer,
@@ -958,12 +979,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_settle_mono(qs_events(v3), qs_events(v0) + B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat);
         }
         proof {
-            let ks = qs_rand_cids(qs_rand(*r));
-            lemma_cids_by_trans(v0.h3s.conn, v1.h3s.conn, v2.h3s.conn, ks);
-            lemma_cids_by_trans(v0.h3s.conn, v2.h3s.conn, v3.h3s.conn, ks);
             lemma_kp_same(v0, va);
-            lemma_kp_step_trans(v0, va, v1);
-            lemma_kp_step_trans(v0, v1, v2);
+            lemma_pump_walk(v0, va, v1, v2, v3, qs_rand_cids(qs_rand(*r)));
         }
         let ev = self.settle(Tracked(b));
         proof {

@@ -1272,7 +1272,11 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         ..zp
     };
     let ghost zx = SpecConn { lc: SpecLifecycle { lc: lx, ..zq.lc }, ..zq };
-    let ghost zo = SpecConn { live: SpecLive { live_i: false, live_h: false, complete: true }, ..zq };
+    let ghost zo = SpecConn {
+        live: SpecLive { live_i: false, live_h: false, complete: true },
+        hs: SpecHs { hs_done: HsDone::Pending, ..zq.hs },
+        ..zq
+    };
     let ghost zy = SpecConn { rs: Some(sat_v1()), ..zo };
     let ghost zs = SpecConn {
         paths: SpecPaths { paths, ..zy.paths },

@@ -401,6 +401,14 @@ impl SpecConn {
         }
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+    //# The server MUST send a HANDSHAKE_DONE
+    //# frame as soon as the handshake is complete.
+    /// From `o`: 1-RTT is live only because it was, HANDSHAKE_DONE's state untouched, or HANDSHAKE_DONE is owed.
+    pub closed spec fn v_done_step(&self, o: SpecConn) -> bool {
+        self.live.complete ==> (o.live.complete && self.hs.hs_done == o.hs.hs_done) || self.hs.hs_done is Pending
+    }
+
     pub closed spec fn v_events_spec(&self) -> Seq<StreamEvent> {
         self.streams.events
     }

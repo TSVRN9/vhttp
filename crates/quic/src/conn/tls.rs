@@ -1461,6 +1461,7 @@ impl Connection {
                 ==> final(self).phase_spec() is Closing
                 && final(self).close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty())),
             complete_close_ok(*old(self), *final(self), alpn@),
+            final(self).done_step(*old(self)),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -1551,6 +1552,7 @@ impl Connection {
                 ==> final(self).phase_spec() is Closing
                 && final(self).close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty())),
             complete_close_ok(o, *final(self), alpn@),
+            final(self).done_step(o),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == o.out_log(),
@@ -1637,6 +1639,7 @@ impl Connection {
             final(self).phase_spec() == old(self).phase_spec(),
             drained_kept(*final(self), *old(self)),
             final(self).live(PacketKind::OneRtt),
+            final(self).done_step(*old(self)),
             crypto_drained(*final(self), PacketKind::Initial) && crypto_drained(*final(self), PacketKind::Handshake),
             old(bud).n() - final(bud).n() <= 2 * c_disc(),
             Connection::rs_kept(*old(self), *final(self)),
