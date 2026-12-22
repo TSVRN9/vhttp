@@ -1,0 +1,96 @@
+diff --git a/scripts/verify.sh b/scripts/verify.sh
+index d2f8375c..d3e0af01 100755
+--- a/scripts/verify.sh
++++ b/scripts/verify.sh
+@@ -99,7 +99,15 @@ python3 -I "$root/tools/citations.py" closes "$root" "$root/tools/mutants.tsv" |
+ # Gate demos: each cheap gate rejects its canned bad input.
+ "$root/scripts/gate-demos.sh" || exit 1
+ # Tests: the unverified adapter (crates/os) has no proofs, so its tests are its only guard.
+-"$root/scripts/test-gate.sh" "$root" "$CT_OUT/cargo-test.log" --workspace || exit 1
++# crates/x86's tests read the build ct-binary.sh made above: decode_all decodes its whole .text and the tv tests check rows of
++# it; diff runs the model against this CPU. Without objdump decode_all would skip, so it must be here.
++command -v objdump >/dev/null || { echo "verify.sh: missing tool: objdump" >&2; exit 1; }
++b=$root/target/ct-binary
++for f in release/os mir/mir-wire.json mir/mir-crypto.json; do
++    [ -s "$b/$f" ] || { echo "verify.sh: no $b/$f for crates/x86's tests" >&2; exit 1; }
++done
++X86_ELF="$b/release/os" TV_OS="$b/release/os" TV_MIR_DUMP="$b/mir/mir-wire.json" TV_MIR_CRYPTO="$b/mir/mir-crypto.json" \
++    "$root/scripts/test-gate.sh" "$root" "$CT_OUT/cargo-test.log" --workspace || exit 1
+ # Every present external client fetches (F13). (The test-floor history ratchet is retired, owner 2026-12-13: tests carry
+ # no guarantee, rule 10; test-gate.sh still holds each crate to tools/test-floor.txt's current counts.)
+ "$root/scripts/interop.sh" "$root" || exit 1
+diff --git a/scripts/wallclock-allow.txt b/scripts/wallclock-allow.txt
+index 25dab7ee..50cf6359 100644
+--- a/scripts/wallclock-allow.txt
++++ b/scripts/wallclock-allow.txt
+@@ -8,6 +8,7 @@
+ crates/crypto/tests/dudect.rs	measurement	7	hand-run timing statistic (TSC via _rdtsc, an Instant fallback off x86-64, the printed load average); #[ignore]d, in no script; its header says why no count replaces it and that its runs carry no guarantee
+ crates/os/src/lib.rs	protocol-timer	6	the adapter's `Io::clock` (µs since start) and `recv`'s socket read timeout up to the deadline the verified shell passes
+ crates/os/tests/interop.rs	hang-guard,poll	2	the server's port bind poll (at most 1000 x 10 ms, a wait on process state, never a verdict); curl --max-time 300 s (wall: a blocked curl uses no CPU); the exchange measured 0.6-0.9 s wall under load 10-20 (>= 300x); the verdict is curl's exit status and the response bytes
++crates/x86/src/sys.rs	print-only	2	the name of system call clock_gettime in its precondition; no time is read
+ scripts/ct-check.sh	hang-guard	26	front and hang calls, CPU seconds (RLIMIT_CPU), each >= 10x the CPU measured under load 10-20: t=300 for fronts of at most 1.2 s CPU (the glue check and selftest per crate among them), the taint runs (taintrun: the fixtures under 0.1 s, the shipped dumps 4.2 s unloaded) and the E9 runs (fixtures, the byteq marker-crate witness, Erase fixtures, the Args witness, the feature witnesses (one tiny dump each), the real tree at 1.8 s), cg=3000 for the crypto selftest (241 s), 60 for semconf (under 1 s), hang 800 for the ctmir eval/interp tests (76 s with a cold build), hang 600 for eval_probe (48 s); front()'s own hang line
+ scripts/ct-lib.sh	hang-guard	1	hang: RLIMIT_CPU per process; each caller's limit is at least 10x its measured CPU time (see scripts/ct-check.sh)
+ scripts/gate-demos.sh	poll,fixture	11	the 0.1 s poll interval of until_or_ended (state, not time; no clock guard, see its comment) and demo text holding the forms the lint and hang demos feed those gates
+diff --git a/tools/proof-uncalled.txt b/tools/proof-uncalled.txt
+index 734eeccd..41a5fc5d 100644
+--- a/tools/proof-uncalled.txt
++++ b/tools/proof-uncalled.txt
+@@ -95,7 +95,6 @@ ctmir::lemma_may_be_exact	parked 2026-12-08: uncalled when the gate came (carryo
+ ctmir::lemma_not_stub	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+ ctmir::lemma_nv_add	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+ ctmir::lemma_nv_sub	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+-ctmir::theorem_in_subset_no_unsup	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+ h3::lemma_bounded_refines	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+ h3::lemma_chunks_mono	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+ h3::lemma_h3_drain_live	QSG-R3 liveness theorem (at most 2*H3_MAX_PEER_STREAMS drain steps): a statement for review; pump_backlog's measure proof uses lemma_h3_drain_count per step
+@@ -230,3 +229,28 @@ tls::theorem_hs_floor	rule 5 witness (CCF-R5): a message within the 4096 bytes R
+ quic::lemma_crypto_floor	RFC 9000 §7.5's floor stated over held bytes, the 9a T7 statement mutants T7-M1 and T7-M8 target; lemma_crypto_floor_held (FLOOR-R3, called by on_crypto_frame_b) proves the floor itself and no longer goes through it
+ quic::lemma_rx_kp_none	open work P4D-QSG: caller is P4D-QSG (receive_mid_kp with no key phase reduces to h3s_step_receive), delete the line when called
+ quic::lemma_protect_kp_len	open work P4D-QSG: caller is P4D-QSG (transmit, the seal length equality), delete the line when called
++x86::witness_alu	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_atomic	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_cmp	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_ctl	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_dec_arith	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_dec_shift	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_dec_sse	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_dec_sse_rej	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_div	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_exit	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_flag	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_flags	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_mov	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_places	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_prim	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_returned_top	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_rot	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_rotates	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_set	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_shift	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_sse_lanes	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_sse_state	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_str	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_sys	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
++x86::witness_tv_mir	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
+diff --git a/tools/proof_callers.py b/tools/proof_callers.py
+index 5d13f909..4a0db4af 100644
+--- a/tools/proof_callers.py
++++ b/tools/proof_callers.py
+@@ -21,7 +21,7 @@ import re
+ import sys
+ from collections import Counter
+ 
+-MAX_UNCALLED = 230  # lower this in the commit that deletes lines
++MAX_UNCALLED = 254  # lower this in the commit that deletes lines
+ 
+ DEF = re.compile(r'\bproof\s+fn\s+(\w+)')
+ TOK = re.compile(r'[A-Za-z_]\w*')
+diff --git a/tools/test-floor.txt b/tools/test-floor.txt
+index 1753af79..52561bcb 100644
+--- a/tools/test-floor.txt
++++ b/tools/test-floor.txt
+@@ -11,3 +11,4 @@ os 1
+ shell 15
+ tls 129
+ wire 5
++x86 30

@@ -15,7 +15,7 @@ scripts/static-interop.sh target/static/x86_64-unknown-linux-gnu/release/os targ
 | Allocator, model | `crates/heap/src/model.rs` | proved |
 | Allocator, entry points | `x86::alloc`, bytes in `crates/rt/src/rt.s` | proved on `step::run`, refines the model |
 | System-call wrappers | `x86::rt_sys` | proved on `step::run` |
-| `_start`, relocation, RELRO, constant-time mode | `x86::rt_boot`, `x86::rt_boot_x`, bytes in `start.s` | proved on `step::run` |
+| `_start`, constant-time mode | `x86::rt_boot`, `x86::rt_boot_x`, bytes in `start.s` | proved on `step::run` |
 | `rt::start`, `rt::alloc::init`, `GlobalAlloc`, panic handler, `os::raw_io` | `crates/rt`, `crates/os` | Rust, tested; it is code that `tv` has to accept |
 | The four checks on the built file | `crates/x86/tests/image.rs` | run by `scripts/verify.sh` |
 
@@ -24,12 +24,14 @@ its bytes with the ones the proofs ran. The addresses come from the symbol table
 
 ## 1. The build
 
-- `.cargo/static.toml` adds `-nostartfiles -nostdlib -static-pie`, `panic = "abort"` and `-Zbuild-std=core,alloc` to the shipped
-  flags. The linker script fragment `crates/rt` passes defines the ends of the relocation table and of RELRO.
+- `.cargo/static.toml` adds `-nostartfiles -nostdlib -static -no-pie`, `panic = "abort"` and `-Zbuild-std=core,alloc` to the
+  shipped flags. The code is still compiled position-independent, as for the std build; only the link differs.
+- `crates/rt/static.ld` is the whole linker script: one segment for constants, one for code, one for data, from 0x200000 up. A
+  section it does not name is an error.
 - **The verified crates keep their source.** They name `std::..` paths that `core` and `alloc` also have. Feature `nostd` links
   `crates/nostd`, which re-exports those, under the name `std`. Feature `std` is the default, and the proofs run on it.
 - `crates/os` has its input and output twice: `std_io.rs` and `raw_io.rs`. The rest of it is shared.
-- The executable is position-independent. Its only relocations are `R_X86_64_RELATIVE`.
+- The executable is `ET_EXEC` and has no relocation; `static-build.sh` fails on one.
 
 ## 2. The allocator
 
@@ -70,32 +72,39 @@ Each class has its own area and its own stack of free blocks. An allocation pops
 - `rt_exit` calls `exit_group`. **A UD2 follows its SYSCALL**: `sys_post` of `exit_group` says nothing of the state it leaves, so
   a run would go on into whatever bytes come next. `check_sys` compares the UD2 with the rest, and `exit_ok` says that every
   run entered there ends `Faulted` after exactly that one call.
-- SYSCALL occurs three times in the executable: in `rt_sys6`, in `rt_exit` and in `_start`. `tests/image.rs` searches every byte
+- SYSCALL occurs twice in the executable: in `rt_sys6` and in `rt_exit`. `tests/image.rs` searches every byte
   offset of the code for others.
 
 ## 4. Start-up
 
-`_start` relocates the image (`rt_reloc`), protects RELRO with mprotect, asks for the constant-time mode, reads it back and calls
-`rt_start(stack, mode)`. The return address is that of a UD2.
+`_start` asks for the constant-time mode, reads it back and calls `rt_start(stack, mode)`: six instructions, 22 bytes. The return
+address is that of a UD2. It makes no system call and changes no byte but its return address.
 
-**`boot_ok`**, what `check_boot` establishes, for every load address, every state the kernel can hand over (`handed`) and every kernel
-answer (`env_ok`):
+**The image is linked for fixed addresses**, so the kernel's mapping already is what every row starts from.
 
-- The run makes one system call, mprotect. If it fails, the run ends in a UD2, before any other code.
-- Else it reaches `rt_start` in a state that is `elf::loaded`, which is the premise of every row. rdi is the kernel's stack
-  pointer. rsi is 1 exactly if the mode reads as on. Memory outside the image and one stack slot is as the kernel left it.
+- The linker fills in every address. There is no relocation code to prove, no relocated page to protect, and nothing to
+  promise about mprotect: `sys.rs` has no row for it.
+- **Constants that hold addresses are never writable.** `.data.rel.ro` and `.got` lie in the read-only segment, so `MState::wr`
+  does not contain them, and in the model a store of ours to one of them faults. Nothing is left for `tv` rows to show.
+- The writable segment holds one page, `.bss`: the allocator's records.
+- **What is lost: address randomisation of the image.** Code, constants and `.bss` are at the same addresses in every run and
+  on every host. The kernel still places the stack and the allocator's areas at random. Randomisation makes an exploit
+  harder; it is no part of the claim, and code that meets the model has nothing to exploit. It would matter for a bug
+  outside what is proved: the Rust runtime of §6 until it has rows, the kernel, the CPU.
+
+**`boot_ok`**, what `check_boot` establishes, for every state the kernel can hand over (`handed`):
+
+- The run reaches `rt_start` without a system call, in a state that is `elf::loaded`, the premise of every row. rdi is the
+  kernel's stack pointer. rsi is 1 exactly if the mode reads as on. Memory but for one stack slot, and what is writable, are
+  as the kernel left them.
 - A state that satisfies `handed` exists, so the statement is not empty.
 
-**`handed` is what the kernel is trusted for** (P-OS item 2, "maps the binary as built"): the file's bytes at a page-aligned base below 2^56,
+**`handed` is what the kernel is trusted for** (P-OS item 2, "maps the binary as built"): the file's bytes at the file's addresses,
 each page with its segment's permissions, DF clear, and 8 bytes of stack below rsp apart from the image.
 
-**`check_boot` reads from the file** what the assembly takes from the linker script: that the table `rt_reloc` walks holds exactly the relocations
-of the section headers, in order, inside a segment that is not writable; that every relocation lies in a writable segment; and that the
-pages protected cover RELRO and no other data.
-
-**Finding: the kernel's table needed a row for mprotect.** `loaded` wants RELRO not writable, and only the kernel can do that. `sys.rs` has
-`SYS_MPROTECT` (10) in one shape: a page-aligned range, `PROT_READ`, all of it writable before. Success takes the range out of `wr` and changes
-nothing else (mprotect(2)). It is part of the boundary P-OS describes, and `TRUSTED.md` was not edited.
+**`check_boot` reads from the file** what the assembly takes from the linker: that there is no relocation and no RELRO, that no page
+belongs to a writable and to another segment, and that `_start`'s bytes are the proved ones. `elf::Image::fixed` says that the file is
+`ET_EXEC`, and `loaded` then holds at base 0 only.
 
 ## 5. The constant-time mode
 
@@ -103,10 +112,10 @@ nothing else (mprotect(2)). It is part of the boundary P-OS describes, and `TRUS
 - `MState::doitm` is `Nop`, `Off` or `On`. `Nop` is a CPU or kernel without the control: both instructions then do nothing, and
   RDDOITM leaves its register.
 - **What start-up proves**: the register is zeroed before RDDOITM, so 1 is read only in the state `On`.
-- **For the rest of the run** this rests on two rows of the model: no other decoded instruction changes the mode (WRDOITM is
-  refused), and `sys_ret` keeps it across a system call. The second is a promise of the kernel, which has to save the mode with the
-  thread (370550-001 §3.1.9). It goes with P-CPU's condition when `cl-x86-land` edits `TRUSTED.md`.
-- Where 0 is read, the server says that P-CPU's condition covers the mode, and goes on (D9).
+- **It shows the mode at start-up only.** `sys_ret` says nothing of the mode: in the model a system call may bring it back changed.
+  For the rest of the run the claim rests on P-CPU's condition as the owner approved it, "the kernel enabled DOITM, or the CPU
+  does not enumerate it" (D9). The reading catches a host where that is plainly false; it does not replace the condition.
+- The server logs the reading, and goes on where it is 0, since 0 is also what a CPU without the control gives.
 - **Not observed as on**: no machine at hand has the control. The test of the two forms skips the mode and says so.
 
 ## 6. What stays open
@@ -114,3 +123,7 @@ nothing else (mprotect(2)). It is part of the boundary P-OS describes, and `TRUS
 - The Rust side of the runtime (`rt::start`, `rt::alloc`, `os::raw_io`) has no rows until `tv` accepts it.
   `alloc_wit::lemma_setup` is ready for the first of them: the records that `heap::setup` writes give `heap_ok` and an empty heap.
 - Making this build the default is the coordinator's decision. `scripts/ct-binary.sh` reads the std build until then.
+- **`docs/crypto-binary-digests.txt` has to be written again.** The features `std` and `nostd` of §1 moved crypto's crate hash, which
+  the mangled names in the digested text contain. Built with one objdump (2.42), crypto at b8436aea and with the features has the
+  same 222 functions, equal modulo the crate hash and the `anon` hashes, and the same shape file; 28 digests move. The tracked file
+  was written with objdump 2.47, so `scripts/ct-binary.sh --update` has to run where that is installed.

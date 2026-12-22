@@ -1,0 +1,858 @@
+//! `tv_step`'s loads through a shared reference: MOV, MOVZX, MOVSX and the ALU ops to a register from a region of `gs`. The value
+//! is the node `Load`, the memory at entry, which `mem_rel` keeps off the call's own stack. An access is accepted when
+//! its address is `p + i * w + c` and a fact of the path bounds `i` by the region's length (or both are constants).
+use crate::abi::Layout;
+#[cfg(verus_keep_ghost)]
+use crate::grp_mov::{exec_mov, mov_src};
+use crate::isa::*;
+#[cfg(verus_keep_ghost)]
+use crate::leak::*;
+use crate::state::MState;
+#[cfg(verus_keep_ghost)]
+use crate::state::*;
+#[cfg(verus_keep_ghost)]
+use crate::step::{at_rip, exec_instr, step_instr};
+#[cfg(verus_keep_ghost)]
+use crate::tv_step::{rebased, stepped, transfers};
+use crate::tv_step::Go;
+use crate::tv_step_alu::*;
+use crate::tv_step_flags::*;
+#[cfg(verus_keep_ghost)]
+use crate::grp_alu::*;
+use crate::tv_step_base::*;
+use crate::tv_step_cc::*;
+#[cfg(verus_keep_ghost)]
+use crate::tv_step_ctl::eff_at;
+use crate::tv_step_mov::sym_sext;
+use crate::tv_step_opnd::*;
+use crate::tv_sym::*;
+use crate::tv_term::*;
+use vstd::prelude::*;
+
+verus! {
+
+// ---- addresses as sums ----
+
+pub open spec fn oval(ns: Seq<Node>, q: Rho, x: Option<usize>) -> int {
+    match x { Some(i) => val(ns, q, i) as int, None => 0 }
+}
+
+/// At most two terms and a constant.
+#[derive(Clone, Copy)]
+struct Lin { x: Option<usize>, y: Option<usize>, c: u64 }
+
+spec fn lin_ok(a: Arena, t: usize, r: Lin) -> bool {
+    &&& r.x matches Some(i) ==> a.has(i)
+    &&& r.y matches Some(i) ==> a.has(i)
+    &&& forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(oval(a.ns@, q, r.x) + oval(a.ns@, q, r.y) + r.c)
+}
+
+proof fn lemma_wrap_sum(x: int, y: int)
+    ensures wrap(wrap(x) + wrap(y)) == wrap(x + y),
+{
+    lemma_add_wrap_l(x, wrap(y) as int);
+    lemma_add_wrap_r(x, y);
+}
+
+proof fn lemma_wrap_id(x: u64)
+    ensures wrap(x as int) == x,
+{
+    vstd::arithmetic::div_mod::lemma_small_mod(x as nat, 0x1_0000_0000_0000_0000);
+}
+
+/// A term that is not split.
+fn atom(a: &Arena, t: usize) -> (r: Lin)
+    requires a.wf(), a.has(t),
+    ensures lin_ok(*a, t, r),
+{
+    let r = Lin { x: Some(t), y: None, c: 0 };
+    proof {
+        assert forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(oval(a.ns@, q, r.x) + oval(a.ns@, q, r.y) + r.c) by {
+            lemma_wrap_id(val(a.ns@, q, t));
+        }
+    }
+    r
+}
+
+#[verifier::spinoff_prover]
+fn add_lin(a: &Arena, t: usize, x: usize, y: usize, l: Lin, k: Lin) -> (r: Lin)
+    requires
+        a.wf(), a.has(t), a.has(x), a.has(y), x < t, y < t, a.ns@[t as int] == Node::Bin(Op::Add, x, y), lin_ok(*a, x, l),
+        lin_ok(*a, y, k),
+    ensures lin_ok(*a, t, r),
+{
+    hide(wrap);
+    let mut xs: Option<usize> = l.x;
+    let mut ys: Option<usize> = l.y;
+    let mut full = false;
+    if let Some(i) = k.x {
+        if xs.is_none() { xs = Some(i); } else if ys.is_none() { ys = Some(i); } else { full = true; }
+    }
+    if let Some(i) = k.y {
+        if xs.is_none() { xs = Some(i); } else if ys.is_none() { ys = Some(i); } else { full = true; }
+    }
+    if full {
+        return atom(a, t);
+    }
+    let r = Lin { x: xs, y: ys, c: l.c.wrapping_add(k.c) };
+    proof {
+        assert forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(oval(a.ns@, q, r.x) + oval(a.ns@, q, r.y) + r.c) by {
+            let u = oval(a.ns@, q, l.x) + oval(a.ns@, q, l.y) + l.c;
+            let v = oval(a.ns@, q, k.x) + oval(a.ns@, q, k.y) + k.c;
+            assert(val(a.ns@, q, t) == op_val(Op::Add, val(a.ns@, q, x), val(a.ns@, q, y)));
+            assert(val(a.ns@, q, x) == wrap(u) && val(a.ns@, q, y) == wrap(v));
+            lemma_wrap_sum(u, v);
+            let s = oval(a.ns@, q, r.x) + oval(a.ns@, q, r.y);
+            assert(s == oval(a.ns@, q, l.x) + oval(a.ns@, q, l.y) + oval(a.ns@, q, k.x) + oval(a.ns@, q, k.y));
+            assert(r.c == wrap(l.c + k.c)) by { reveal(wrap); }
+            lemma_add_wrap_r(s, l.c + k.c);
+            assert(u + v == s + (l.c + k.c));
+        }
+    }
+    r
+}
+
+/// The sum `t` is, taken apart to a depth of `fuel`.
+#[verifier::spinoff_prover]
+fn lin(a: &Arena, t: usize, fuel: u8) -> (r: Lin)
+    requires a.wf(), a.has(t),
+    ensures lin_ok(*a, t, r),
+    decreases fuel,
+{
+    if fuel == 0 {
+        return atom(a, t);
+    }
+    proof { assert(node_ok(a.ns@[t as int], t as int)); }
+    match a.ns[t] {
+        Node::Const(k) => {
+            let r = Lin { x: None, y: None, c: k };
+            proof {
+                assert forall|q: Rho| #[trigger] val(a.ns@, q, t) == wrap(oval(a.ns@, q, r.x) + oval(a.ns@, q, r.y) + r.c) by {
+                    lemma_wrap_id(k);
+                }
+            }
+            r
+        },
+        Node::Bin(Op::Add, x, y) => {
+            let l = lin(a, x, fuel - 1);
+            let k = lin(a, y, fuel - 1);
+            add_lin(a, t, x, y, l, k)
+        },
+        _ => atom(a, t),
+    }
+}
+
+// ---- the region check ----
+
+/// The `n` bytes at the value of `at` lie in region `g`.
+spec fn inside(q: Rho, g: Rg, s0: MState, at: u64, n: u8) -> bool {
+    s0.gpr[g.p as int] <= at && at + n <= s0.gpr[g.p as int] + rg_len(g, s0) * g.w
+}
+
+/// A fact `Lt(e, len) == 1`, `len` the register `r` at entry; `e`.
+fn bound_of(a: &Arena, f: Fact, r: usize) -> (res: Option<usize>)
+    requires a.wf(), a.has(f.t), r < 16,
+    ensures res matches Some(e) ==> a.has(e) && forall|q: Rho| q.vars.len() >= V_CUT && val(a.ns@, q, f.t) == f.v
+        ==> #[trigger] val(a.ns@, q, e) < q.vars[V_GPR + r],
+{
+    proof { assert(node_ok(a.ns@[f.t as int], f.t as int)); }
+    if f.v != 1 {
+        return None;
+    }
+    match a.ns[f.t] {
+        Node::Bin(Op::Lt, e, len) => match a.ns[len] {
+            Node::Var(k) => if k == V_GPR + r {
+                proof {
+                    assert(node_ok(a.ns@[len as int], len as int));
+                    assert forall|q: Rho| q.vars.len() >= V_CUT && val(a.ns@, q, f.t) == f.v
+                        implies #[trigger] val(a.ns@, q, e) < q.vars[V_GPR + r] by {
+                        assert(val(a.ns@, q, len) == q.vars[V_GPR + r]);
+                        assert(val(a.ns@, q, f.t) == op_val(Op::Lt, val(a.ns@, q, e), val(a.ns@, q, len)));
+                    }
+                }
+                Some(e)
+            } else {
+                None
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn same(x: Option<usize>, y: Option<usize>) -> (r: bool)
+    ensures r ==> x == y,
+{
+    match (x, y) {
+        (None, None) => true,
+        (Some(i), Some(j)) => i == j,
+        _ => false,
+    }
+}
+
+/// Byte elements: the index is `rest + c`, and a fact bounds that very sum.
+#[verifier::spinoff_prover]
+fn byte_fact(a: &Arena, fs: &Vec<Fact>, r: usize, rest: Option<usize>, c: u64) -> (found: bool)
+    requires a.wf(), facts_in(a.ns@, fs@), r < 16, rest matches Some(i) ==> a.has(i),
+    ensures found ==> forall|q: Rho| q.vars.len() >= V_CUT && facts_ok(a.ns@, q, fs@)
+        ==> #[trigger] wrap(oval(a.ns@, q, rest) + c) < q.vars[V_GPR + r],
+{
+    hide(wrap);
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant a.wf(), facts_in(a.ns@, fs@), r < 16, rest matches Some(i) ==> a.has(i), k <= fs@.len(),
+        decreases fs.len() - k,
+    {
+        let f = fs[k];
+        proof { assert(a.has(fs@[k as int].t)); }
+        if let Some(e) = bound_of(a, f, r) {
+            let le = lin(a, e, 4);
+            if le.c == c && ((same(le.x, rest) && le.y.is_none()) || (same(le.y, rest) && le.x.is_none())) {
+                proof {
+                    assert forall|q: Rho| q.vars.len() >= V_CUT && facts_ok(a.ns@, q, fs@)
+                        implies #[trigger] wrap(oval(a.ns@, q, rest) + c) < q.vars[V_GPR + r] by {
+                        assert(val(a.ns@, q, fs@[k as int].t) == fs@[k as int].v);
+                        assert(val(a.ns@, q, e) < q.vars[V_GPR + r]);
+                        assert(oval(a.ns@, q, le.x) + oval(a.ns@, q, le.y) == oval(a.ns@, q, rest));
+                    }
+                }
+                return true;
+            }
+        }
+        k = k + 1;
+    }
+    false
+}
+
+/// Wider elements: the offset is `i * w`, and a fact bounds `i`.
+#[verifier::spinoff_prover]
+fn elem_fact(a: &Arena, fs: &Vec<Fact>, r: usize, s: usize, w: u8) -> (found: Option<usize>)
+    requires a.wf(), facts_in(a.ns@, fs@), r < 16, a.has(s),
+    ensures found matches Some(i) ==> a.has(i)
+        && (forall|q: Rho| #[trigger] val(a.ns@, q, s) == wrap(val(a.ns@, q, i) * w))
+        && (forall|q: Rho| q.vars.len() >= V_CUT && facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, i) < q.vars[V_GPR + r]),
+{
+    proof { assert(node_ok(a.ns@[s as int], s as int)); }
+    let (i, kw) = match a.ns[s] { Node::Bin(Op::Mul, i, kw) => (i, kw), _ => return None };
+    match a.ns[kw] {
+        Node::Const(v) => if v != w as u64 { return None; },
+        _ => return None,
+    }
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant
+            a.wf(), facts_in(a.ns@, fs@), r < 16, a.has(s), a.has(i), a.has(kw), i < s, kw < s,
+            a.ns@[s as int] == Node::Bin(Op::Mul, i, kw), a.ns@[kw as int] == Node::Const(w as u64), k <= fs@.len(),
+        decreases fs.len() - k,
+    {
+        let f = fs[k];
+        proof { assert(a.has(fs@[k as int].t)); }
+        if let Some(e) = bound_of(a, f, r) {
+            if e == i {
+                proof {
+                    assert forall|q: Rho| #[trigger] val(a.ns@, q, s) == wrap(val(a.ns@, q, i) * w) by {
+                        assert(val(a.ns@, q, kw) == w);
+                        assert(val(a.ns@, q, s) == op_val(Op::Mul, val(a.ns@, q, i), val(a.ns@, q, kw)));
+                    }
+                    assert forall|q: Rho| q.vars.len() >= V_CUT && facts_ok(a.ns@, q, fs@)
+                        implies #[trigger] val(a.ns@, q, i) < q.vars[V_GPR + r] by {
+                        assert(val(a.ns@, q, fs@[k as int].t) == fs@[k as int].v);
+                    }
+                }
+                return Some(i);
+            }
+        }
+        k = k + 1;
+    }
+    None
+}
+
+proof fn lemma_byte_inside(p: u64, len: u64, rest: int, c: u64, at: u64)
+    requires p + len <= 0x1_0000_0000_0000_0000, at == wrap(p + rest + c), wrap(rest + c) < len,
+    ensures p <= at && at + 1 <= p + len,
+{
+    let e = wrap(rest + c);
+    lemma_add_wrap_r(p as int, rest + c);
+    assert(wrap(p + e) == at);
+    lemma_wrap_id((p + e) as u64);
+}
+
+proof fn lemma_elem_inside(p: u64, len: u64, i: u64, w: u8, c: u64, n: u8, sv: u64, at: u64)
+    requires p + len * w <= 0x1_0000_0000_0000_0000, i < len, n >= 1, sv == wrap(i * w), c + n <= w, at == wrap(p + sv + c),
+    ensures p <= at && at + n <= p + len * w,
+{
+    assert(0 <= i * w && i * w + w <= len * w) by (nonlinear_arith) requires 0 <= i < len, 0 <= w;
+    let o = (i * w) as u64;
+    lemma_wrap_id(o);
+    lemma_wrap_id((p + o + c) as u64);
+}
+
+/// The access of `n` bytes at `at` lies in region `g`.
+#[verifier::spinoff_prover]
+fn in_rg(a: &Arena, fs: &Vec<Fact>, g: Rg, at: usize, n: u8) -> (r: bool)
+    requires a.wf(), a.has(at), facts_in(a.ns@, fs@), n_ok(n),
+    ensures r ==> forall|q: Rho, lay: Layout, s0: MState|
+        #![trigger pin(q, lay, s0), val(a.ns@, q, at)]
+        pin(q, lay, s0) && rg_ok(g, lay, s0) && facts_ok(a.ns@, q, fs@) ==> inside(q, g, s0, val(a.ns@, q, at), n),
+{
+    hide(wrap);
+    hide(rg_ok);
+    if g.p >= 16 || !(g.w == 1 || g.w == 2 || g.w == 4 || g.w == 8) {
+        return false;
+    }
+    let lr = match g.len { RLen::Reg(r) => if r < 16 { Some(r) } else { return false }, RLen::Fix(_) => None };
+    let l = lin(a, at, 4);
+    // the atom that is the region's address
+    let var = V_GPR + g.p;
+    let is_p = |x: Option<usize>| -> (b: bool)
+        requires x matches Some(i) ==> i < a.ns@.len(),
+        ensures b ==> x is Some && a.ns@[x->Some_0 as int] == Node::Var(var),
+    {
+        match x {
+            Some(i) => match a.ns[i] { Node::Var(k) => k == var, _ => false },
+            None => false,
+        }
+    };
+    let rest = if is_p(l.x) { l.y } else if is_p(l.y) { l.x } else { return false };
+    proof {
+        assert forall|q: Rho, lay: Layout, s0: MState| #[trigger] pin(q, lay, s0) && rg_ok(g, lay, s0)
+            implies val(a.ns@, q, at) == wrap(s0.gpr[g.p as int] + oval(a.ns@, q, rest) + l.c) by {
+            let p = s0.gpr[g.p as int];
+            assert(q.vars[V_GPR + g.p as int] == p);
+            assert(oval(a.ns@, q, l.x) + oval(a.ns@, q, l.y) == p + oval(a.ns@, q, rest));
+        }
+    }
+    let c = l.c;
+    let fixed: bool = match g.len {
+        RLen::Fix(len) => rest.is_none() && match (c.checked_add(n as u64), len.checked_mul(g.w as u64)) {
+            (Some(end), Some(size)) => end <= size,
+            _ => false,
+        },
+        RLen::Reg(_) => false,
+    };
+    if fixed {
+        proof {
+            assert forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(a.ns@, q, at)]
+                pin(q, lay, s0) && rg_ok(g, lay, s0) && facts_ok(a.ns@, q, fs@) implies inside(q, g, s0, val(a.ns@, q, at), n) by {
+                let p = s0.gpr[g.p as int];
+                assert(p + rg_len(g, s0) * g.w <= 0x1_0000_0000_0000_0000) by { reveal(rg_ok); }
+                lemma_wrap_id((p + c) as u64);
+            }
+        }
+        return true;
+    }
+    let r = match lr { Some(r) => r, None => return false };
+    if g.w == 1 {
+        if n != 1 || !byte_fact(a, fs, r, rest, c) {
+            return false;
+        }
+        proof {
+            assert forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(a.ns@, q, at)]
+                pin(q, lay, s0) && rg_ok(g, lay, s0) && facts_ok(a.ns@, q, fs@) implies inside(q, g, s0, val(a.ns@, q, at), n) by {
+                let p = s0.gpr[g.p as int];
+                assert(p + rg_len(g, s0) * g.w <= 0x1_0000_0000_0000_0000) by { reveal(rg_ok); }
+                assert(q.vars[V_GPR + r as int] == s0.gpr[r as int]);
+                assert(wrap(oval(a.ns@, q, rest) + c) < s0.gpr[r as int]);
+                lemma_byte_inside(p, s0.gpr[r as int], oval(a.ns@, q, rest), c, val(a.ns@, q, at));
+            }
+        }
+        true
+    } else {
+        let s = match rest { Some(s) => s, None => return false };
+        if c > g.w as u64 || n as u64 > g.w as u64 - c {
+            return false;
+        }
+        let i = match elem_fact(a, fs, r, s, g.w) { Some(i) => i, None => return false };
+        proof {
+            assert forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(a.ns@, q, at)]
+                pin(q, lay, s0) && rg_ok(g, lay, s0) && facts_ok(a.ns@, q, fs@) implies inside(q, g, s0, val(a.ns@, q, at), n) by {
+                let p = s0.gpr[g.p as int];
+                assert(p + rg_len(g, s0) * g.w <= 0x1_0000_0000_0000_0000) by { reveal(rg_ok); }
+                assert(q.vars[V_GPR + r as int] == s0.gpr[r as int]);
+                assert(val(a.ns@, q, i) < s0.gpr[r as int]);
+                lemma_elem_inside(p, s0.gpr[r as int], val(a.ns@, q, i), g.w, c, n, val(a.ns@, q, s), val(a.ns@, q, at));
+            }
+        }
+        true
+    }
+}
+
+/// A region's bytes are mapped and as at entry.
+#[verifier::spinoff_prover]
+proof fn lemma_rg_bytes(lay: Layout, s0: MState, s: MState, g: Rg, at: u64, n: u8)
+    requires mem_rel(lay, s0, s), rg_ok(g, lay, s0), s0.gpr[g.p as int] <= at, at + n <= s0.gpr[g.p as int] + rg_len(g, s0) * g.w,
+    ensures mapped(s, at, n as nat), le_bytes(s.mem, at, n as nat) == le_bytes(s0.mem, at, n as nat),
+{
+    let p = s0.gpr[g.p as int];
+    let end = p + rg_len(g, s0) * g.w;
+    assert forall|j: int| 0 <= j < n implies s.mem.dom().contains(#[trigger] wrap(at + j)) && s.mem[wrap(at + j)] == s0.mem[wrap(at + j)] by {
+        lemma_wrap_id((at + j) as u64);
+        let b = (at + j) as u64;
+        assert(p <= b < end);
+        assert(s0.mem.dom().contains(b) && !own(lay, b));
+    }
+    crate::mem_run::lemma_le_same(s.mem, s0.mem, at, n as nat);
+}
+
+/// Some region of `gs` holds the access.
+#[verifier::spinoff_prover]
+fn in_rgs(a: &Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, at: usize, n: u8) -> (r: bool)
+    requires a.wf(), a.has(at), facts_in(a.ns@, fs@), n_ok(n),
+    ensures r ==> forall|q: Rho, lay: Layout, s0: MState, s: MState|
+        #![trigger pin(q, lay, s0), mem_rel(lay, s0, s), val(a.ns@, q, at)]
+        pin(q, lay, s0) && rgs_ok(gs@, lay, s0) && facts_ok(a.ns@, q, fs@) && mem_rel(lay, s0, s) ==> {
+            &&& mapped(s, val(a.ns@, q, at), n as nat)
+            &&& le_bytes(s.mem, val(a.ns@, q, at), n as nat) == le_bytes(q.mem, val(a.ns@, q, at), n as nat)
+        },
+{
+    hide(rg_ok);
+    hide(mem_rel);
+    hide(mapped);
+    hide(le_bytes);
+    hide(inside);
+    let mut k: usize = 0;
+    while k < gs.len()
+        invariant a.wf(), a.has(at), facts_in(a.ns@, fs@), n_ok(n), k <= gs@.len(),
+        decreases gs.len() - k,
+    {
+        let g = gs[k];
+        if in_rg(a, fs, g, at, n) {
+            proof {
+                assert forall|q: Rho, lay: Layout, s0: MState, s: MState|
+                    #![trigger pin(q, lay, s0), mem_rel(lay, s0, s), val(a.ns@, q, at)]
+                    pin(q, lay, s0) && rgs_ok(gs@, lay, s0) && facts_ok(a.ns@, q, fs@) && mem_rel(lay, s0, s) implies {
+                        &&& mapped(s, val(a.ns@, q, at), n as nat)
+                        &&& le_bytes(s.mem, val(a.ns@, q, at), n as nat) == le_bytes(q.mem, val(a.ns@, q, at), n as nat)
+                    } by {
+                    assert(rg_ok(gs@[k as int], lay, s0));
+                    let v = val(a.ns@, q, at);
+                    assert(inside(q, g, s0, v, n));
+                    reveal(inside);
+                    lemma_rg_bytes(lay, s0, s, g, v, n);
+                }
+            }
+            return true;
+        }
+        k = k + 1;
+    }
+    false
+}
+
+/// An access of at most eight bytes is a word.
+proof fn lemma_le_word(m: Map<u64, u8>, a: u64, n: u8)
+    requires n_ok(n),
+    ensures le_bytes(m, a, n as nat) <= u64::MAX,
+{
+    reveal_with_fuel(le_bytes, 9);
+}
+
+// ---- the read ----
+
+/// Whether the operand is memory whose base is not an address in the stack frame.
+pub fn off_stack(a: &Arena, stk: u64, m: &MS, src: Opnd) -> (r: bool)
+    requires a.wf(), ms_in(a.ns@, stk, *m),
+    ensures r ==> (src matches Opnd::Mem(mm) && !mm.rip),
+{
+    match src {
+        Opnd::Mem(mm) => !mm.rip && match mm.base {
+            Some(g) => {
+                let i = gix(g);
+                proof { assert(m.g@[i as int] < a.ns@.len()); }
+                resolve(a, m.g[i]).is_none()
+            },
+            None => true,
+        },
+        _ => false,
+    }
+}
+
+/// Read `n` bytes of a region: the value's term and the address's.
+#[verifier::spinoff_prover]
+fn sym_rg_read(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, mm: Mem, w: Width) -> (r: Option<(usize, usize)>)
+    requires old(a).wf(), ms_in(old(a).ns@, stk, *m), facts_in(old(a).ns@, fs@), !mm.rip, !(w is W16),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some((t, ad)) ==> final(a).has(t) && final(a).has(ad)
+            && forall|q: Rho, lay: Layout, s0: MState, s: MState, next: u64|
+                #![trigger rel(old(a).ns@, q, lay, s0, *m, stk, s), read_opnd(s, Opnd::Mem(mm), w, next)]
+                rel(old(a).ns@, q, lay, s0, *m, stk, s) && rgs_ok(gs@, lay, s0) && facts_ok(old(a).ns@, q, fs@) ==>
+                    read_opnd(s, Opnd::Mem(mm), w, next)
+                        == Some((val(final(a).ns@, q, t), seq![Leak::Rd(val(final(a).ns@, q, ad), width_bytes(w))])),
+{
+    hide(rgs_ok);
+    hide(mem_rel);
+    hide(mapped);
+    hide(le_bytes);
+    hide(op_val);
+    let ghost a0 = *a;
+    let ad = sym_ea(a, stk, m, mm);
+    let ghost a1 = *a;
+    let n = wn_x(w);
+    proof {
+        assert(facts_in(a1.ns@, fs@)) by {
+            assert forall|k: int| 0 <= k < fs@.len() implies (#[trigger] fs@[k]).t < a1.ns@.len() by { assert(a0.has(fs@[k].t)); }
+        }
+    }
+    if !in_rgs(a, gs, fs, ad, n) {
+        return None;
+    }
+    let t = load(a, n, ad);
+    proof {
+        lemma_ext_trans(a0, a1, *a);
+        lemma_ext(a1, *a);
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState, next: u64|
+            #![trigger rel(a0.ns@, q, lay, s0, *m, stk, s), read_opnd(s, Opnd::Mem(mm), w, next)]
+            rel(a0.ns@, q, lay, s0, *m, stk, s) && rgs_ok(gs@, lay, s0) && facts_ok(a0.ns@, q, fs@) implies
+                read_opnd(s, Opnd::Mem(mm), w, next) == Some((val(a.ns@, q, t), seq![Leak::Rd(val(a.ns@, q, ad), width_bytes(w))])) by {
+            assert(facts_ok(a1.ns@, q, fs@)) by {
+                assert forall|k: int| 0 <= k < fs@.len() implies val(a1.ns@, q, (#[trigger] fs@[k]).t) == fs@[k].v by {
+                    assert(a0.has(fs@[k].t));
+                    lemma_ext_val(a0, a1, q, fs@[k].t);
+                }
+            }
+            lemma_rel_facts(a0.ns@, q, lay, s0, *m, stk, s);
+            assert(pin(q, lay, s0)) by { reveal(mrel); }
+            let v = val(a1.ns@, q, ad);
+            assert(v == ea(s, mm, next));
+            assert(mapped(s, v, n as nat) && le_bytes(s.mem, v, n as nat) == le_bytes(q.mem, v, n as nat));
+            lemma_le_word(q.mem, v, n);
+            assert(val(a.ns@, q, t) == le_bytes(q.mem, v, n as nat));
+            assert(val(a.ns@, q, ad) == v);
+            assert(n as nat == width_bytes(w));
+        }
+    }
+    Some((t, ad))
+}
+
+// ---- the moves ----
+
+/// `tv_step::eff` for a load: under the regions and the facts of the path.
+pub open spec fn eff_rg(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, m0: MS, n1: Seq<Node>, m1: MS, stk: u64, i: Instr, l: nat,
+    ev: Seq<SL>) -> bool {
+    forall|q: Rho, lay: Layout, s0: MState, s: MState| rgs_ok(gs, lay, s0) && facts_ok(n0, q, fs)
+        && #[trigger] pre(n0, q, lay, s0, m0, stk, s) ==> eff_at(n1, m1, i, l, Go::On, None, ev, q, lay, s0, s)
+}
+
+/// The instructions this file steps: MOV (`src_w == w`, not signed), MOVZX and MOVSX from memory to a register.
+pub open spec fn load_instr(i: Instr, signed: bool, w: Width, src_w: Width, dst: Gpr, mm: Mem) -> bool {
+    ||| i == (Instr::Mov { w, dst: Opnd::Reg(dst), src: Opnd::Mem(mm) }) && !signed && src_w == w
+    ||| i == Instr::Movx { signed, w, src_w, dst, src: Opnd::Mem(mm) }
+}
+
+proof fn lemma_exec_load(fs: u64, i: Instr, signed: bool, w: Width, src_w: Width, dst: Gpr, mm: Mem, s: MState, v: u64, y: u64,
+    rl: Seq<Leak>, s2: MState, wl: Seq<Leak>)
+    requires
+        load_instr(i, signed, w, src_w, dst, mm), !(src_w is W16), !(w is W16), signed ==> !(src_w is W8),
+        read_opnd(s, Opnd::Mem(mm), src_w, s.rip) == Some((v, rl)), y == (if signed { wrap(sx(src_w, v as nat)) } else { v }),
+        write_opnd(s, Opnd::Reg(dst), w, y, s.rip) == Some((s2, wl)),
+    ensures exec_instr(fs, i, s) == Some((s2, rl + wl)), doit(i),
+{
+    hide(read_opnd);
+    hide(write_opnd);
+}
+
+#[verifier::spinoff_prover]
+fn sym_load_reg(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, signed: bool, w: Width, src_w: Width,
+    dst: Gpr, mm: Mem, l: u64, Ghost(i): Ghost<Instr>) -> (r: Option<(usize, Vec<SL>)>)
+    requires
+        old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), facts_in(old(a).ns@, fs@), 1 <= l <= 15, old(m).pc + l <= u64::MAX,
+        !mm.rip, load_instr(i, signed, w, src_w, dst, mm),
+    ensures
+        r matches Some((t, ev)) ==> final(a).wf() && ext(*old(a), *final(a)) && ms_in(final(a).ns@, stk, *final(m))
+            && sls_in(final(a).ns@, ev@)
+            && eff_rg(gs@, fs@, old(a).ns@, *old(m), final(a).ns@, *final(m), stk, i, l as nat, ev@),
+{
+    hide(op_val);
+    hide(sx);
+    hide(mrel);
+    hide(rgs_ok);
+    hide(read_opnd);
+    hide(write_opnd);
+    hide(exec_instr);
+    hide(sl_vals);
+    hide(rd_ev);
+    hide(wr_ev);
+    if matches!(w, Width::W16) || matches!(src_w, Width::W16) || (signed && matches!(src_w, Width::W8)) {
+        return None;
+    }
+    let ghost a0 = *a;
+    let ghost m0 = *m;
+    let (t, ad) = match sym_rg_read(a, stk, gs, fs, m, mm, src_w) { Some(x) => x, None => return None };
+    let ghost a1 = *a;
+    proof { lemma_rel_ext(a0, a1, stk, m0); }
+    let x = if signed { sym_sext(a, src_w, t) } else { t };
+    let ghost a2 = *a;
+    proof {
+        lemma_rel_ext(a1, a2, stk, m0);
+        lemma_ext_trans(a0, a1, a2);
+    }
+    let wr = match sym_write(a, stk, m, Opnd::Reg(dst), w, x) { Some(x) => x, None => return None };
+    let ghost m1 = *m;
+    m.pc = m.pc + l;
+    let n = wn_x(src_w);
+    proof {
+        lemma_ext_trans(a0, a2, *a);
+        lemma_ext_trans(a1, a2, *a);
+        lemma_ext(a1, *a);
+        assert(ms_in(a.ns@, stk, *m)) by {
+            assert(forall|i: int| 0 <= i < 16 ==> #[trigger] m.g@[i] < a.ns@.len());
+        }
+    }
+    let ev = evs(Some(ad), None, n, Ghost(a.ns@));
+    proof {
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| rgs_ok(gs@, lay, s0) && facts_ok(a0.ns@, q, fs@)
+            && #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s) implies eff_at(a.ns@, *m, i, l as nat, Go::On, None, ev@, q, lay, s0, s) by {
+            let s1 = at_rip(s, wrap(s.rip + l));
+            lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
+            lemma_rel_ext(a0, a1, stk, m0);
+            lemma_rel_ext(a1, a2, stk, m0);
+            assert(rel(a1.ns@, q, lay, s0, m0, stk, s1));
+            assert(rel(a2.ns@, q, lay, s0, m0, stk, s1));
+            let v = val(a1.ns@, q, t);
+            let rl = seq![Leak::Rd(val(a1.ns@, q, ad), width_bytes(src_w))];
+            assert(read_opnd(s1, Opnd::Mem(mm), src_w, s1.rip) == Some((v, rl)));
+            lemma_read_bound(s1, Opnd::Mem(mm), src_w, s1.rip);
+            let y: u64 = if signed { wrap(sx(src_w, v as nat)) } else { v };
+            assert(y == val(a2.ns@, q, x));
+            let out = write_opnd(s1, Opnd::Reg(dst), w, y, s1.rip);
+            assert(out is Some && rel(a.ns@, q, lay, s0, m1, stk, out->Some_0.0) && out->Some_0.0.rip == s1.rip
+                && out->Some_0.1 == wr_ev(a.ns@, q, wr, wn(w)));
+            let (s2, wl) = out->Some_0;
+            assert(wl =~= Seq::<Leak>::empty()) by { reveal(wr_ev); }
+            lemma_exec_load(lay.fs, i, signed, w, src_w, dst, mm, s1, v, y, rl, s2, wl);
+            lemma_ext_val(a1, *a, q, ad);
+            assert(sl_vals(a.ns@, q, ev@) =~= rl + wl) by {
+                reveal(rd_ev);
+                reveal(wr_ev);
+            }
+            assert(rebased(lay.base, i) == i);
+            lemma_on(a.ns@, m1, *m, stk, m0.pc, l, i, None, ev@, q, lay, s0, s, s2);
+        }
+    }
+    Some((t, ev))
+}
+
+/// A load's effect, with `Pc` before its events, is the transfer contract.
+proof fn lemma_transfers_rg(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, m0: MS, n1: Seq<Node>, m1: MS, stk: u64, i: Instr,
+    l: nat, ev: Seq<SL>, ls: Seq<SL>)
+    requires eff_rg(gs, fs, n0, m0, n1, m1, stk, i, l, ev), ls == seq![SL::Pc(m0.pc)] + ev,
+    ensures transfers(gs, fs, n0, m0, n1, m1, stk, i, l, Go::On, ls),
+{
+    hide(exec_instr);
+    hide(data_operands);
+    hide(doit);
+    hide(mrel);
+    hide(rebased);
+    hide(rgs_ok);
+    assert forall|q: Rho, lay: Layout, s0: MState, s: MState| stk <= lay.stk && rgs_ok(gs, lay, s0) && facts_ok(n0, q, fs)
+        && #[trigger] msim(n0, q, lay, s0, m0, s) implies
+        (step_instr(lay.fs, rebased(lay.base, i), l, s) matches Some((s2, tr)) && tr == sl_vals(n1, q, ls)
+            && stepped(n1, q, lay, s0, m1, Go::On, s2)) by {
+        assert(pre(n0, q, lay, s0, m0, stk, s));
+        let i2 = rebased(lay.base, i);
+        let s1 = at_rip(s, wrap(s.rip + l));
+        assert(eff_at(n1, m1, i, l, Go::On, None, ev, q, lay, s0, s));
+        let (s2, tr) = exec_instr(lay.fs, i2, s1)->Some_0;
+        assert(q.vars[0] == lay.base) by { reveal(mrel); }
+        assert(step_instr(lay.fs, i2, l, s) == Some((s2, seq![Leak::Pc(s.rip)] + tr))) by {
+            assert(seq![Leak::Pc(s.rip)] + Seq::<Leak>::empty() =~= seq![Leak::Pc(s.rip)]);
+        }
+        assert(sl_vals(n1, q, ls) =~= seq![Leak::Pc(s.rip)] + tr);
+    }
+}
+
+/// ALU and CMP of a register with a region's element (`tv_step_alu::sym_alu`, the source read through the region).
+#[verifier::spinoff_prover]
+fn sym_load_alu(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, op: Alu, w: Width, dst: Gpr, mm: Mem, l: u64)
+    -> (r: Option<Vec<SL>>)
+    requires
+        old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), facts_in(old(a).ns@, fs@), 1 <= l <= 15, old(m).pc + l <= u64::MAX, !mm.rip,
+    ensures
+        r matches Some(ev) ==> final(a).wf() && ext(*old(a), *final(a)) && ms_in(final(a).ns@, stk, *final(m))
+            && sls_in(final(a).ns@, ev@)
+            && eff_rg(gs@, fs@, old(a).ns@, *old(m), final(a).ns@, *final(m), stk,
+                Instr::Alu { op, w, dst: Opnd::Reg(dst), src: Opnd::Mem(mm) }, l as nat, ev@),
+{
+    hide(op_val);
+    hide(mrel);
+    hide(read_opnd);
+    hide(write_opnd);
+    hide(alu_val);
+    hide(alu_flags);
+    hide(sl_vals);
+    hide(rd_ev);
+    hide(wr_ev);
+    hide(rgs_ok);
+    hide(exec_instr);
+    if matches!(w, Width::W16) || matches!(op, Alu::Adc) || matches!(op, Alu::Sbb) {
+        return None;
+    }
+    let ghost a0 = *a;
+    let ghost m0 = *m;
+    let (x, rd) = sym_read(a, stk, m, Opnd::Reg(dst), w)?;
+    let ghost a1 = *a;
+    proof { lemma_rel_ext(a0, a1, stk, m0); }
+    proof {
+        assert(facts_in(a1.ns@, fs@)) by {
+            assert forall|k: int| 0 <= k < fs@.len() implies (#[trigger] fs@[k]).t < a1.ns@.len() by { assert(a0.has(fs@[k].t)); }
+        }
+    }
+    let (y, ad) = sym_rg_read(a, stk, gs, fs, m, mm, w)?;
+    let rd2 = Some(ad);
+    let ghost a2 = *a;
+    proof {
+        lemma_rel_ext(a1, a2, stk, m0);
+        lemma_ext_trans(a0, a1, a2);
+    }
+    let v = sym_val(a, op, w, x, y);
+    let ghost a3 = *a;
+    proof {
+        lemma_ext_trans(a0, a2, a3);
+        lemma_ext_trans(a1, a2, a3);
+    }
+    let fl = sym_flags(a, op, w, x, y, v);
+    let ghost a4 = *a;
+    proof {
+        lemma_ext_trans(a0, a3, a4);
+        lemma_ext_trans(a1, a3, a4);
+        lemma_ext_trans(a2, a3, a4);
+        lemma_rel_ext(a0, a4, stk, m0);
+    }
+    let writes = !(matches!(op, Alu::Cmp) || matches!(op, Alu::Test));
+    let wr = if writes { sym_write(a, stk, m, Opnd::Reg(dst), w, v)? } else { None };
+    let ghost m1 = *m;
+    m.fl = fl;
+    m.pc = m.pc + l;
+    let ghost m2 = MS { g: m1.g, fl: m1.fl, stk: m1.stk, pc: m.pc };
+    let n = wn_x(w);
+    proof {
+        lemma_ext_trans(a0, a4, *a);
+        lemma_ext_trans(a1, a4, *a);
+        lemma_ext_trans(a2, a4, *a);
+        lemma_ext_trans(a3, a4, *a);
+        lemma_ext(a1, *a);
+        lemma_ext(a2, *a);
+        assert(a1.has(x) && a2.has(y) && a3.has(v));
+    }
+    let ev = evs2(rd, rd2, wr, n, Ghost(a.ns@));
+    proof {
+        let i = Instr::Alu { op, w, dst: Opnd::Reg(dst), src: Opnd::Mem(mm) };
+        assert(ms_in(a.ns@, stk, *m)) by {
+            lemma_rel_ext(a4, *a, stk, m0);
+            if !writes { lemma_rel_ext(a0, *a, stk, m0); }
+            assert(forall|i: int| 0 <= i < 16 ==> #[trigger] m.g@[i] < a.ns@.len());
+        }
+        assert forall|q: Rho, lay: Layout, s0: MState, s: MState| rgs_ok(gs@, lay, s0) && facts_ok(a0.ns@, q, fs@)
+            && #[trigger] pre(a0.ns@, q, lay, s0, m0, stk, s)
+            implies eff_at(a.ns@, *m, i, l as nat, Go::On, None, ev@, q, lay, s0, s) by {
+            let s1 = at_rip(s, wrap(s.rip + l));
+            lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
+            assert(rel(a1.ns@, q, lay, s0, m0, stk, s1));
+            let (p, rl) = (val(a1.ns@, q, x), rd_ev(a1.ns@, q, rd, n));
+            assert(read_opnd(s1, Opnd::Reg(dst), w, s1.rip) == Some((p, rl)));
+            assert(rel(a2.ns@, q, lay, s0, m0, stk, s1)) by { lemma_rel_ext(a1, a2, stk, m0); }
+            assert(facts_ok(a1.ns@, q, fs@)) by {
+                assert forall|k: int| 0 <= k < fs@.len() implies val(a1.ns@, q, (#[trigger] fs@[k]).t) == fs@[k].v by {
+                    assert(a0.has(fs@[k].t));
+                    lemma_ext_val(a0, a1, q, fs@[k].t);
+                }
+            }
+            let (t, rl2) = (val(a2.ns@, q, y), rd_ev(a2.ns@, q, rd2, n));
+            assert(read_opnd(s1, Opnd::Mem(mm), w, s1.rip) == Some((t, rl2))) by {
+                assert(rl2 =~= seq![Leak::Rd(val(a2.ns@, q, ad), width_bytes(w))]) by { reveal(rd_ev); }
+            }
+            lemma_read_bound(s1, Opnd::Reg(dst), w, s1.rip);
+            lemma_read_bound(s1, Opnd::Mem(mm), w, s1.rip);
+            lemma_ext_val(a1, a2, q, x);
+            let z = alu_val(op, w, p, t, false);
+            assert(val(a3.ns@, q, v) == z);
+            lemma_ext_val(a2, a3, q, x);
+            lemma_ext_val(a2, a3, q, y);
+            let fw = alu_flags(op, w, p, t, false, z);
+            assert(fl_ok(a4.ns@, q, fl_for(fl, q), fw));
+            lemma_ext_val(a3, *a, q, v);
+            lemma_ext_val(a3, a4, q, v);
+            assert(fl_ok(a.ns@, q, fl, fw)) by { lemma_fl_ext(a4, *a, q, fl, fw); }
+            assert(rel(a4.ns@, q, lay, s0, m0, stk, s1));
+            let (s2, wl) = if writes { write_opnd(s1, Opnd::Reg(dst), w, z, s1.rip)->Some_0 } else { (s1, Seq::<Leak>::empty()) };
+            if writes {
+                assert(write_opnd(s1, Opnd::Reg(dst), w, z, s1.rip) is Some && rel(a.ns@, q, lay, s0, m1, stk, s2) && s2.rip == s1.rip
+                    && wl == wr_ev(a.ns@, q, wr, n));
+                lemma_rel_pc(a.ns@, q, lay, s0, m1, stk, s2, m.pc);
+            } else {
+                assert(rel(a.ns@, q, lay, s0, m0, stk, s1)) by { lemma_rel_ext(a4, *a, stk, m0); }
+                lemma_rel_pc(a.ns@, q, lay, s0, m0, stk, s1, m.pc);
+                assert(wr_ev(a.ns@, q, wr, n) == Seq::<Leak>::empty()) by { reveal(wr_ev); }
+            }
+            assert(rel(a.ns@, q, lay, s0, m2, stk, s2));
+            assert(rd_ev(a.ns@, q, rd, n) == rl && rd_ev(a.ns@, q, rd2, n) == rl2) by {
+                reveal(rd_ev);
+                if let Some(ad) = rd { assert(a1.has(ad)); }
+                if let Some(ad) = rd2 { assert(a2.has(ad)); }
+            }
+            lemma_alu(*a, m2, *m, stk, l, op, w, Opnd::Reg(dst), Opnd::Mem(mm), ev@, q, lay, s0, s, p, t, rl, rl2, s2, wl);
+        }
+    }
+    Some(ev)
+}
+
+/// A move or an ALU op into a register from a region; `None` for any other form and for an access not shown inside one.
+#[verifier::spinoff_prover]
+pub fn sym_rg(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, i: &Instr, l: u64) -> (r: Option<(Go, Vec<SL>)>)
+    requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), facts_in(old(a).ns@, fs@), 1 <= l <= 15, old(m).pc + l <= u64::MAX,
+    ensures
+        r matches Some((go, ls)) ==> {
+            &&& final(a).wf() && ext(*old(a), *final(a))
+            &&& ms_in(final(a).ns@, stk, *final(m)) && sls_in(final(a).ns@, ls@)
+            &&& go matches Go::Br { c, .. } ==> final(a).has(c)
+            &&& transfers(gs@, fs@, old(a).ns@, *old(m), final(a).ns@, *final(m), stk, *i, l as nat, go, ls@)
+        },
+{
+    hide(eff_rg);
+    hide(transfers);
+    hide(ms_in);
+    let ghost a0 = *a;
+    let ghost m0 = *m;
+    let pc = m.pc;
+    let out = match *i {
+        Instr::Mov { w, dst: Opnd::Reg(dst), src: Opnd::Mem(mm) } => {
+            if mm.rip {
+                return None;
+            }
+            sym_load_reg(a, stk, gs, fs, m, false, w, w, dst, mm, l, Ghost(*i))
+        },
+        Instr::Movx { signed, w, src_w, dst, src: Opnd::Mem(mm) } => {
+            if mm.rip {
+                return None;
+            }
+            sym_load_reg(a, stk, gs, fs, m, signed, w, src_w, dst, mm, l, Ghost(*i))
+        },
+        Instr::Alu { op, w, dst: Opnd::Reg(dst), src: Opnd::Mem(mm) } => {
+            if mm.rip {
+                return None;
+            }
+            match sym_load_alu(a, stk, gs, fs, m, op, w, dst, mm, l) { Some(ev) => Some((0usize, ev)), None => None }
+        },
+        _ => None,
+    };
+    let (_, ev) = match out { Some(x) => x, None => return None };
+    let ghost gev = ev@;
+    let mut ls: Vec<SL> = Vec::new();
+    ls.push(SL::Pc(pc));
+    let mut rest = ev;
+    ls.append(&mut rest);
+    proof {
+        assert(ls@ =~= seq![SL::Pc(pc)] + gev);
+        assert(sls_in(a.ns@, ls@)) by {
+            assert forall|k: int| 0 <= k < ls@.len() implies sl_in(a.ns@, #[trigger] ls@[k]) by {
+                if k >= 1 {
+                    assert(ls@[k] == gev[k - 1]);
+                }
+            }
+        }
+        lemma_transfers_rg(gs@, fs@, a0.ns@, m0, a.ns@, *m, stk, *i, l as nat, gev, ls@);
+    }
+    Some((Go::On, ls))
+}
+
+} // verus!

@@ -19,7 +19,7 @@ fn image() -> (Image, MemTab) {
         Seg { vaddr: 0x3000, data: vec![0; 8], memsz: 64, r: true, w: true, x: false },
     ];
     let rels = vec![Rel { off: 0x3000, kind: RelKind::Relative, sym: vec![], addend: 0x1000 }];
-    (Image { segs, syms: vec![], rels, relro_lo: 0, relro_hi: 0 }, MemTab { memcpy: cpy, memmove: cpy, memset: set, bcmp: cmp })
+    (Image { fixed: false, segs, syms: vec![], rels, relro_lo: 0, relro_hi: 0 }, MemTab { memcpy: cpy, memmove: cpy, memset: set, bcmp: cmp })
 }
 
 fn refused(change: impl Fn(&mut Image, &mut MemTab)) {

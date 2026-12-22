@@ -144,29 +144,53 @@ proof fn lemma_sign2(w: Width, x: u64, y: u64, z: u64, t: u64)
         op_val(Op::Shr, (x ^ y) & (z ^ t), top(w))
             == b2u(msb(w, x as nat) != msb(w, y as nat) && msb(w, z as nat) != msb(w, t as nat)),
 {
-    lemma_pows();
+    hide(op_val);
     let v = (x ^ y) & (z ^ t);
-    vstd::arithmetic::div_mod::lemma_small_mod(x as nat, wmod(w));
-    vstd::arithmetic::div_mod::lemma_small_mod(y as nat, wmod(w));
-    vstd::arithmetic::div_mod::lemma_small_mod(z as nat, wmod(w));
-    vstd::arithmetic::div_mod::lemma_small_mod(t as nat, wmod(w));
+    assert(v < wmod(w) && (v >= half(w) <==> ((x >= half(w)) != (y >= half(w)) && (z >= half(w)) != (t >= half(w))))) by { lemma_sign2_bits(w, x, y, z, t); }
+    lemma_msb(w, v);
+    lemma_msb_half(w, x);
+    lemma_msb_half(w, y);
+    lemma_msb_half(w, z);
+    lemma_msb_half(w, t);
+    lemma_msb_half(w, v);
+}
+
+spec fn half(w: Width) -> u64 {
+    match w { Width::W1 => 0x80, Width::W2 => 0x8000, Width::W4 => 0x8000_0000, _ => 0x8000_0000_0000_0000 }
+}
+
+proof fn lemma_msb_half(w: Width, x: u64)
+    requires !(w is W16), x < wmod(w),
+    ensures msb(w, x as nat) == (x >= half(w)),
+{
+    lemma_pows();
+    assert(x as nat % wmod(w) == x);
+}
+
+proof fn lemma_sign2_bits(w: Width, x: u64, y: u64, z: u64, t: u64)
+    requires !(w is W16), x < wmod(w), y < wmod(w), z < wmod(w), t < wmod(w),
+    ensures ({
+        let v = (x ^ y) & (z ^ t);
+        v < wmod(w) && (v >= half(w) <==> ((x >= half(w)) != (y >= half(w)) && (z >= half(w)) != (t >= half(w))))
+    }),
+{
+    lemma_pows();
     match w {
         Width::W1 => {
-            assert(x < 0x100 && y < 0x100 && z < 0x100 && t < 0x100 ==> ((x ^ y) & (z ^ t)) / 0x80
-                == (if (x >= 0x80) != (y >= 0x80) && (z >= 0x80) != (t >= 0x80) { 1u64 } else { 0u64 })) by (bit_vector);
+            assert(x < 0x100 && y < 0x100 && z < 0x100 && t < 0x100 ==> ((x ^ y) & (z ^ t)) < 0x100 && (((x ^ y) & (z ^ t)) >= 0x80
+                <==> ((x >= 0x80) != (y >= 0x80) && (z >= 0x80) != (t >= 0x80)))) by (bit_vector);
         },
         Width::W2 => {
-            assert(x < 0x1_0000 && y < 0x1_0000 && z < 0x1_0000 && t < 0x1_0000 ==> ((x ^ y) & (z ^ t)) / 0x8000
-                == (if (x >= 0x8000) != (y >= 0x8000) && (z >= 0x8000) != (t >= 0x8000) { 1u64 } else { 0u64 })) by (bit_vector);
+            assert(x < 0x1_0000 && y < 0x1_0000 && z < 0x1_0000 && t < 0x1_0000 ==> ((x ^ y) & (z ^ t)) < 0x1_0000 && (((x ^ y) & (z ^ t)) >= 0x8000
+                <==> ((x >= 0x8000) != (y >= 0x8000) && (z >= 0x8000) != (t >= 0x8000)))) by (bit_vector);
         },
         Width::W4 => {
-            assert(x < 0x1_0000_0000 && y < 0x1_0000_0000 && z < 0x1_0000_0000 && t < 0x1_0000_0000 ==>
-                ((x ^ y) & (z ^ t)) / 0x8000_0000 == (if (x >= 0x8000_0000) != (y >= 0x8000_0000)
-                && (z >= 0x8000_0000) != (t >= 0x8000_0000) { 1u64 } else { 0u64 })) by (bit_vector);
+            assert(x < 0x1_0000_0000 && y < 0x1_0000_0000 && z < 0x1_0000_0000 && t < 0x1_0000_0000 ==> ((x ^ y) & (z ^ t)) < 0x1_0000_0000 && (((x ^ y) & (z ^ t)) >= 0x8000_0000
+                <==> ((x >= 0x8000_0000) != (y >= 0x8000_0000) && (z >= 0x8000_0000) != (t >= 0x8000_0000)))) by (bit_vector);
         },
         _ => {
-            assert(((x ^ y) & (z ^ t)) / 0x8000_0000_0000_0000 == (if (x >= 0x8000_0000_0000_0000) != (y >= 0x8000_0000_0000_0000)
-                && (z >= 0x8000_0000_0000_0000) != (t >= 0x8000_0000_0000_0000) { 1u64 } else { 0u64 })) by (bit_vector);
+            assert((((x ^ y) & (z ^ t)) >= 0x8000_0000_0000_0000
+                <==> ((x >= 0x8000_0000_0000_0000) != (y >= 0x8000_0000_0000_0000) && (z >= 0x8000_0000_0000_0000) != (t >= 0x8000_0000_0000_0000)))) by (bit_vector);
         },
     }
 }

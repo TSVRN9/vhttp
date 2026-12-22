@@ -1,5 +1,4 @@
-//! The steps start-up and the system-call wrappers take besides (`mem_tr`, `rt_run`): MOV of an immediate, LEA of an
-//! address in the image, CALL, the constant-time mode's instructions, UD2; and runs that make system calls (`leads`).
+//! The steps start-up and the system-call wrappers take besides (`mem_tr`, `rt_run`): MOV of an immediate, CALL, the constant-time mode's instructions, UD2; and runs that make system calls (`leads`).
 //! Proofs only.
 #[cfg(verus_keep_ghost)]
 use crate::decode::*;
@@ -49,39 +48,6 @@ pub proof fn x_movi(t: Tr, o: int, r: Gpr, k: i64, l: nat) -> (u: Tr)
     assert(exec_mov(fs, i, s1) == Some((s2, e + e)));
     lemma_disp(fs, i, s1);
     assert(e + e =~= e);
-    lemma_doit0(fs, i, l, s, s2, e);
-    assert(gpr_index(r) != 4) by { reveal(gpr_index); }
-    x_one(t, o, i, l, s2, pc1(s));
-    lemma_push(t.tr, p(z.at, o), vt0());
-    more(t, s2, t.tr + pc1(s))
-}
-
-pub open spec fn mrip(d: i64) -> Mem { Mem { base: None, index: None, scale: 1, disp: d, rip: true } }
-
-/// LEA r64, [rip + d].
-#[verifier::spinoff_prover]
-pub proof fn x_lea(t: Tr, o: int, r: Gpr, d: i64, l: nat) -> (u: Tr)
-    requires ok(t), next_is(t, o, Instr::Lea { w: Width::W8, dst: r, m: mrip(d) }, l), r != Gpr::Rsp,
-    ensures
-        ok(u), u.z == t.z, u.s0 == t.s0, u.m == t.m + 1, u.tr == t.tr.push(p(t.z.at, o)),
-        u.s == set_r(t, o + l, r, wrap(t.z.at + o + l + d), t.s.flags),
-{
-    hide(step_instr);
-    hide(gpr_index);
-    hide(dec0);
-    let (z, s, fs) = (t.z, t.s, t.z.ctx.fs);
-    let i = Instr::Lea { w: Width::W8, dst: r, m: mrip(d) };
-    let s1 = at_rip(s, wrap(s.rip + l));
-    let e = Seq::<Leak>::empty();
-    assert(inside(z, s)) by { reveal(ok); }
-    lemma_rip(z, o, l, 0, o + l);
-    let v = wrap(z.at + o + l + d);
-    assert(ea(s1, mrip(d), s1.rip) == v);
-    lemma_opnds(s1, r, v, rg(r), s1.rip);
-    let s2 = put_r(s, l, r, v, s.flags);
-    assert(exec_mov(fs, i, s1) == Some((s2, e)));
-    assert(exec_instr(fs, i, s1) == exec_mov(fs, i, s1));
-    assert(doit(i));
     lemma_doit0(fs, i, l, s, s2, e);
     assert(gpr_index(r) != 4) by { reveal(gpr_index); }
     x_one(t, o, i, l, s2, pc1(s));

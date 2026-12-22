@@ -234,7 +234,7 @@ pub open spec fn rg_ok(g: Rg, lay: Layout, s0: MState) -> bool {
     &&& g.p < 16 && n_ok(g.w) && g.arg < lay.ptrs.len()
     &&& lay.ptrs[g.arg as int].len() >= 1 && lay.ptrs[g.arg as int][0] == s0.gpr[g.p as int]
     &&& g.len matches RLen::Reg(r) ==> r < 16 && lay.ptrs[g.arg as int].len() >= 2 && lay.ptrs[g.arg as int][1] == s0.gpr[r as int]
-    &&& s0.gpr[g.p as int] + rg_len(g, s0) * g.w <= u64::MAX
+    &&& s0.gpr[g.p as int] + rg_len(g, s0) * g.w <= 0x1_0000_0000_0000_0000
     &&& forall|a: u64| s0.gpr[g.p as int] <= a < s0.gpr[g.p as int] + rg_len(g, s0) * g.w ==> #[trigger] s0.mem.dom().contains(a) && !own(lay, a)
 }
 

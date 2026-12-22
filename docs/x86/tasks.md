@@ -32,8 +32,8 @@ Open: `eff`, `tv`.
 Findings on the frozen contracts, reported and not edited:
 - The dump has layouts only for the types of constants and what they hold; a tuple, struct or enum without one is refused.
 - `sys_post` of `exit_group` lets the run go on, so the image needs a UD2 after that SYSCALL. It has one, and `rt_sys::check_sys` checks for it.
-- `sys` had no row for mprotect, without which nothing can establish `loaded` (RELRO). `phase-x86-rt` added one, in one shape
-  (`docs/x86/runtime.md` §4). It also gave `sys_ret` the clause that the constant-time mode survives a system call (§5).
+- `sys` has no row for mprotect, without which a position-independent image cannot become `loaded` (RELRO). The static image
+  is therefore linked for fixed addresses and needs none (`docs/x86/runtime.md` §4).
 
 ## Order
 
@@ -92,7 +92,7 @@ benchmark against glibc's on 1,200-byte datagrams goes into the report.
 | CALL to another row (`fn_refines` at smaller fuel) and to `mem`'s routines, direct and through a GOT slot | `tv_mx.rs`, `tv_step_ctl.rs`, `tv.rs` | |
 | results and parameters that are tuples, structs, enums; the indirect result area | `tv_entry.rs`, `tv_mx.rs`, `tv_mir*.rs` | layouts in the dump (design §8.2) |
 | jump tables and constants of the image | `tv_step_ctl.rs`, `tv_step_rg.rs` | `loaded` for the read-only segments |
-| ADC, SBB, 128-bit MIR integers, MUL | `tv_step_flags.rs`, `tv_mir_int.rs`, rules in `tv_term.rs` | |
+| ADC, SBB, SAR, 128-bit MIR integers, MUL | `tv_step_flags.rs`, `tv_mir_int.rs`, rules in `tv_term.rs` | |
 | SSE as pairs of terms | `tv_sym.rs` and a `tv_step_sse.rs` | a decision on LLVM's vectoriser (design §8) |
 | `&mut` parameters and stores outside the stack | `tv_sym.rs` (`mem_rel` changes), `tv_mir*.rs` | |
 | `eff` rows | `eff.rs`, `tv.rs` | cl-x86-mir |
@@ -104,10 +104,15 @@ benchmark against glibc's on 1,200-byte datagrams goes into the report.
 |---|---|---|
 | cl-x86-diff | differential test: each form's bytes run natively and through `step_x` on random and edge states; flags the model calls undefined are skipped. Also: decode all of the shipped `.text` | every `Instr` form covered, under a minute, in `scripts/verify.sh` |
 | cl-x86-mir (interface and semantics written, `mir.md`; proofs and measurement open) | `eff::eff_run`: `ctmir::sem` with an environment and a heap, for the whole program: raw pointers, heap graphs, trait objects, drop glue, bodies of `core` and `alloc` | the stub is filled; every function reachable from `main` outside panic paths has a MIR body in its subset |
-| cl-x86-rt | the static executable without libc (design D8): `_start` with relocation, system-call wrappers, allocator, panic handler, `crates/os` off std, `core` and `alloc` built from source | `nm -uD` lists nothing; the server passes its interop and load tests; a contract for the allocator's entry points like `mem`'s, given to `tv` |
-| cl-x86-doit | the constant-time mode DOITM (design D9): the forms SETDOITM and RDDOITM, one state bit, the check in `_start` | start-up proves the mode on when RDDOITM reads 1; else P-CPU's condition covers it, and the server logs that |
+| cl-x86-rt | the static executable without libc (design D8): `_start`, system-call wrappers, allocator, panic handler, `crates/os` off std, `core` and `alloc` built from source | `nm -uD` lists nothing; the server passes its interop and load tests; a contract for the allocator's entry points like `mem`'s, given to `tv` |
+| cl-x86-doit | the constant-time mode DOITM (design D9): the forms SETDOITM and RDDOITM, one state bit, the check in `_start` | start-up proves the mode on, at start-up, when RDDOITM reads 1; P-CPU's condition covers the rest of the run, and the server logs the reading |
 | cl-x86-live | checking and proving `eff_refines` for functions that loop for ever: a measure between exchanges | `check_table` accepts `main`'s row |
 | cl-x86-land | the producer, the gate on the shipped executable, the `TRUSTED.md` rows of design §12 with P-CPU's DOITM condition (D9), ctasm moved onto this crate | gate in `scripts/verify.sh`; rows changed by the merge |
+
+**`scripts/verify.sh`** needs `docs/x86/verify-wiring.patch` (`git apply` it at the root): `cl-x86-diff` could not touch files outside this crate.
+It gives the tests the shipped build (`decode_all` its whole `.text`, the `tv` tests their rows; `diff` runs with them already) and adds this
+crate's lines to `test-floor.txt`, `proof-uncalled.txt` and `wallclock-allow.txt`, without which `verify.sh` fails. It was tested gate by gate, not by a
+whole `verify.sh`. The three SC-STUBs in `eff.rs` still stop `verify.sh` until `cl-x86-mir` and `cl-x86-abi` fill them.
 
 ## Imports still in the binary
 

@@ -21,7 +21,7 @@ fn main() {
 fn rt_main(args: &[&'static [u8]], doitm: bool) -> u32 {
     // design D9: read back, not assumed
     rt::sys::log(if doitm {
-        b"constant-time mode DOITM: on, read back with RDDOITM\n" as &[u8]
+        b"constant-time mode DOITM: on at start-up, read back with RDDOITM\n" as &[u8]
     } else {
         b"constant-time mode DOITM: not confirmed, P-CPU's condition covers it\n"
     });
