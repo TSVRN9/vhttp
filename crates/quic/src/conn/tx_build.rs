@@ -2036,6 +2036,81 @@ impl Connection {
         }
     }
 
+    /// `poll_transmit_body_b` on a connection draining or closed: nothing moves but the clock. `o` is the connection as
+    /// the poll found it.
+    #[verifier::spinoff_prover]
+    proof fn lemma_poll_ended(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            o.settled(),
+            o.phase_spec() is Draining || o.phase_spec() is Closed,
+            c == (Connection { now: c.now, polled: Ghost(Seq::empty()), ..o }),
+            o.now_spec() <= c.now_spec(),
+        ensures
+            Connection::tx_frame(Connection { polled: Ghost(Seq::empty()), ..o }, c),
+            c.wf(),
+            c.settled(),
+            c.out_log() == o.out_log(),
+            c.polled().len() == 0,
+            Connection::close_tx(o, None),
+            Connection::burst_kept(o, c),
+            c.probes_out(),
+            c.streams_out(),
+            c.crypto_kept(o),
+            drained_kept(c, o),
+            forall|now: u64| #![trigger c.timers_later(now)] now < u64::MAX && o.timers_later(now) ==> c.timers_later(now),
+            forall|now: u64| #[trigger] c.acks_later(now),
+            Connection::streams_tx(o, c),
+    {
+        reveal(parts::wf_streams);
+        reveal(parts::wf_parts);
+        reveal(Connection::tx_frame);
+        reveal(Connection::path_rules);
+        Connection::lemma_stx_cut(o, c);
+        Connection::lemma_probes_out_shut(c);
+    }
+
+    /// `poll_transmit_body_b`'s start on an open connection: the clock and `polled` alone moved.
+    #[verifier::spinoff_prover]
+    proof fn lemma_poll_start(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            o.settled(),
+            o.phase_spec() is Open,
+            c == (Connection { now: c.now, polled: Ghost(Seq::empty()), ..o }),
+            o.now_spec() <= c.now_spec(),
+        ensures
+            c.wf(),
+            c.settled(),
+            c.phase_spec() is Open,
+            c.tx_kept(o),
+            c.out_log() == o.out_log(),
+            c.poll_left() == o.poll_left(),
+            forall|k: PacketKind| #[trigger] o.live(k) ==> o.sent(k) == c.sent(k) && c.live(k),
+            Connection::streams_tx(o, c),
+    {
+        reveal(parts::wf_streams);
+        reveal(parts::wf_parts);
+        Connection::lemma_stx_cut(o, c);
+    }
+
+    /// What `poll_open_b` did from `c`, read from the connection `o` as the poll found it.
+    #[verifier::spinoff_prover]
+    proof fn lemma_poll_from(o: Connection, c: Connection, n: Connection)
+        requires
+            c == (Connection { now: c.now, polled: Ghost(Seq::empty()), ..o }),
+            o.now_spec() <= c.now_spec(),
+            Connection::tx_frame(c, n),
+            Connection::streams_tx(o, c),
+            Connection::streams_tx(c, n),
+        ensures
+            Connection::tx_frame(Connection { polled: Ghost(Seq::empty()), ..o }, n),
+            Connection::streams_tx(o, n),
+    {
+        reveal(Connection::tx_frame);
+        Connection::lemma_stx_trans(o, c, n);
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn poll_transmit_body_b(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
@@ -2099,37 +2174,26 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_one(),
             Connection::streams_tx(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
         let ghost o = *old(self);
         let ghost n0 = now;
         if matches!(self.lc.phase(), Phase::Closing) {
             return self.poll_closing_b(now);
         }
-        proof {
-            reveal(Connection::path_rules);
-        }
         if now > self.now {
             self.now = now;
         }
         self.polled = Ghost(Seq::empty());
-        match self.lc.phase() {
-            //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.2
-            //# While otherwise identical to the closing state, an
-            //# endpoint in the draining state MUST NOT send any packets.
-            Phase::Draining | Phase::Closed => {
-                proof {
-                    Connection::lemma_stx_cut(*old(self), *self);
-                    Connection::lemma_probes_out_shut(*self);
-                }
-                return None;
-            },
-            Phase::Closing => {
-                proof {
-                    assert(false);
-                }
-                return None;
-            },
-            Phase::Open => {},
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.2
+        //# While otherwise identical to the closing state, an
+        //# endpoint in the draining state MUST NOT send any packets.
+        if !matches!(self.lc.phase(), Phase::Open) {
+            proof {
+                Connection::lemma_poll_ended(o, *self);
+            }
+            return None;
+        }
+        proof {
+            Connection::lemma_poll_start(o, *self);
         }
         //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
         //# If the packet number for sending
@@ -2148,14 +2212,9 @@ impl Connection {
             self.poll_exhausted(Ghost(o));
             return None;
         }
-        assert(forall|k: PacketKind| #[trigger] o.live(k) ==> o.sent(k) == self.sent(k) && self.live(k));
-        proof {
-            assert(self.tx_kept(o));
-        }
         let ghost c = *self;
-        proof { Connection::lemma_stx_cut(*old(self), c); }
         let r = self.poll_open_b(Ghost(n0), Ghost(o), Tracked(bud));
-        proof { Connection::lemma_stx_trans(*old(self), c, *self); }
+        proof { Connection::lemma_poll_from(o, c, *self); }
         r
     }
 }
