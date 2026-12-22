@@ -114,6 +114,9 @@ pub fn sym_step(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
     if off_stack(a, stk, m, src) {
         return sym_rg(a, stk, gs, fs, m, i, l);
     }
+    if let Instr::Jmp { t: Target::Ind(o) } = *i {
+        return crate::tv_step_ro::sym_jmpi(a, stk, gs, fs, m, o, l);
+    }
     let out = sym_group(a, stk, m, i, l);
     let (go, vt, ev) = match out { Some(x) => x, None => return None };
     let ghost gvt = vt;

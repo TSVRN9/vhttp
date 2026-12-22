@@ -19,6 +19,7 @@ use crate::tv_leak::*;
 use crate::tv_mir::sym_entry;
 use crate::tv_mt::Mx;
 use crate::tv_mx::*;
+use crate::tv_rom::*;
 use crate::tv_seg::*;
 use crate::tv_shape::Ends;
 use crate::tv_sym::*;
@@ -159,10 +160,12 @@ pub open spec fn gs_word(gs: Seq<Rg>, lay: Layout, r: int) -> Option<u64>
 pub open spec fn gs_has(gs: Seq<Rg>, r: int) -> bool { exists|k: int| 0 <= k < gs.len() && ((#[trigger] gs[k]).p == r || (gs[k].len matches RLen::Reg(x) && x == r)) }
 
 proof fn lemma_gs_word(gs: Seq<Rg>, lay: Layout, s: MState, r: int)
-    requires rgs_ok(gs, lay, s), gs_has(gs, r),
+    requires rgs_ok(gs, lay, s), gs_has(gs, r), 0 <= r < 16,
     ensures gs_word(gs, lay, r) == Some(s.gpr[r]),
     decreases gs.len(),
 {
+    hide(rom_ok);
+    hide(crate::state::le_bytes);
     let l = gs.last();
     assert(rg_ok(gs[gs.len() - 1], lay, s));
     if l.p != r && !(l.len matches RLen::Reg(x) && x == r) {
@@ -210,13 +213,13 @@ pub open spec fn row_facts(w: World, r: Row, pol: Policy, b: Body, cx: Cx, cuts:
     &&& segs_ok(w.m, pol, b, cx, cuts, p) && cuts.len() > 0 && cut0_ok(w.m, r, cuts[0])
     &&& pb ==> all_pub(cuts, p) && fl0(cx.gs@, cuts[0].fl@)
     &&& en_ok(w.m, r.inst as nat, en) && ex_ok(w.m, r.inst as nat, cx.rk, cx.en, cx.gs@)
-    &&& p.gs == cx.gs@ && cx.gs == en.gs && cx.sym == r.sym && cx.stk <= r.stk && holds(w.img, r.sym, cx.code@)
+    &&& p.gs == cx.gs@ && grown(w.img, en.gs@, cx.gs@) && cx.sym == r.sym && cx.stk <= r.stk && holds(w.img, r.sym, cx.code@)
 }
 
 #[verifier::spinoff_prover]
 proof fn lemma_enter(w: World, r: Row, cx: Cx, en: En, c0: Cut, e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState)
     requires
-        en_ok(w.m, r.inst as nat, en), cut0_ok(w.m, r, c0), cx.gs == en.gs, cx.sym == r.sym, cx.stk <= r.stk, holds(w.img, r.sym, cx.code@), entry(w, r, e, lay, a, sl, s),
+        en_ok(w.m, r.inst as nat, en), cut0_ok(w.m, r, c0), grown(w.img, en.gs@, cx.gs@), cx.sym == r.sym, cx.stk <= r.stk, holds(w.img, r.sym, cx.code@), entry(w, r, e, lay, a, sl, s),
     ensures
         fixed(cx, q0(cx.gs@, lay, s), fix_of(w, r, cx, e, lay), lay, s), at_cut(c0, q0(cx.gs@, lay, s), lay, s, mir_entry(w.m, r.inst as nat, a, sl), s),
 {
@@ -228,6 +231,7 @@ proof fn lemma_enter(w: World, r: Row, cx: Cx, en: En, c0: Cut, e: Env, lay: Lay
     assert(lay.rsp == s.gpr[4] && lay.ret == crate::state::le_bytes(s.mem, s.gpr[4], 8) && r.stk <= lay.stk) by { lemma_entry_parts(w, r, e, lay, a, sl, s); }
     assert(pinv(q, lay, s));
     assert(rgs_ok(en.gs@, lay, s) && mem_rel(lay, s, s));
+    assert(rgs_ok(cx.gs@, lay, s)) by { reveal(grown); assert(crate::elf::loaded(w.img, lay.base, s)) by { lemma_entry_loaded(w, r, e, lay, a, sl, s); } lemma_roms(w.img, en.gs@, cx.gs@, lay, s); }
     lemma_pin0(cx.gs@, lay, s);
     assert(svals(en.a.ns@, q, en.args@) == a);
     lemma_holds(w.img, r.sym, fix_of(w, r, cx, e, lay), lay.base, s);
@@ -243,6 +247,34 @@ proof fn lemma_entry_parts(w: World, r: Row, e: Env, lay: Layout, a: Seq<Val>, s
     requires entry(w, r, e, lay, a, sl, s),
     ensures lay.rsp == s.gpr[4], lay.ret == crate::state::le_bytes(s.mem, s.gpr[4], 8), r.stk <= lay.stk,
 {
+}
+
+proof fn lemma_entry_loaded(w: World, r: Row, e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState)
+    requires entry(w, r, e, lay, a, sl, s),
+    ensures crate::elf::loaded(w.img, lay.base, s),
+{
+}
+
+/// Words of the image added to the regions change neither the return nor the public variables of the entry.
+#[verifier::spinoff_prover]
+proof fn lemma_grown(img: Image, m: MirCrate, i: nat, rk: RK, en: Ends, gs: Seq<Rg>, all: Seq<Rg>, fl: Seq<bool>)
+    requires grown(img, gs, all), ex_ok(m, i, rk, en, gs), fl0(gs, fl),
+    ensures ex_ok(m, i, rk, en, all), fl0(all, fl),
+{
+    hide(entry);
+    hide(crate::abi::exit_rel);
+    reveal(grown);
+    assert forall|k: int| 0 <= k < V_CUT && #[trigger] fl[k] implies k < 4 || gs_has(all, k - 4) by {
+        if k >= 4 {
+            let j = choose|j: int| 0 <= j < gs.len() && ((#[trigger] gs[j]).p == k - 4 || (gs[j].len matches RLen::Reg(x) && x == k - 4));
+            assert(all.take(gs.len() as int)[j] == all[j]);
+        }
+    }
+    assert forall|w: World, r: Row, e: Env, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, fr: Frame, s2: MState|
+        w.m == m && r.inst == i && #[trigger] entry(w, r, e, lay, args, sl, s) && #[trigger] at_ret(rk, en, all, fr, lay, s, s2) implies crate::abi::exit_rel(w, i, lay, fr, s, s2) by {
+        lemma_roms_x(img, gs, all, s);
+        assert(at_ret(rk, en, gs, fr, lay, s, s2));
+    }
 }
 
 proof fn lemma_agree0(gs: Seq<Rg>, lay: Layout, s: MState, fl: Seq<bool>)
@@ -464,7 +496,7 @@ fn names(gs: &Vec<Rg>, r: usize) -> (b: bool)
         invariant k <= gs@.len(),
         decreases gs@.len() - k,
     {
-        let hit = gs[k].p == r || (match gs[k].len { RLen::Reg(x) => x == r, RLen::Fix(_) | RLen::One => false });
+        let hit = gs[k].p == r || (match gs[k].len { RLen::Reg(x) => x == r, RLen::Fix(_) | RLen::One | RLen::Rom { .. } => false });
         if hit { assert(gs@[k as int].p == r || (gs@[k as int].len matches RLen::Reg(x) && x == r)); return true; }
         k += 1;
     }
@@ -685,6 +717,11 @@ pub fn check_fn(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, r: &Row, cer
     let (c0, rk, ends, gs, en) = match cut0(m, tb, r) { Some(x) => x, None => return None };
     let code = match code_at(img, r.sym, cert.len) { Some(v) => v, None => return None };
     if !holds_x(img, r.sym, code.as_slice()) { return None; }
+    if !crate::mem_img::img_ok_x(img) { return None; }
+    let ghost gs0 = gs@;
+    let mut gs = gs;
+    roms(img, &code, r.sym, &mut gs);
+    proof { lemma_grown(*img, *m, r.inst as nat, rk, ends, gs0, gs@, c0.fl@); }
     let cx = Cx { code, sym: r.sym, stk: r.stk, rk, en: ends, gs };
     let cuts = match all_cuts(c0, cert.cuts, r.stk) { Some(c) => c, None => return None };
     let x = Mx { m, tb, pol };

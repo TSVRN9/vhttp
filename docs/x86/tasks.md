@@ -33,6 +33,9 @@ Findings on the frozen contracts, reported and not edited:
   (`cl-x86-land`) must call it on every executable segment and accept no address but the general wrapper's (`rt_sys6`), whose callers must then
   be shown never to pass 231: that is the `eff` rows' part.
 
+- `abi` says of a `bool` argument that its low byte is 0 or 1. rustc's callees rely on more: LLVM's `zeroext` makes the caller clear bits 8 to 31
+  (`loader::load::dershape::mask64` is `mov eax, edi; neg rax`). The entry relation may promise it once every CALL checks it.
+
 ## Order
 
 1. `prim` and `xstate` first: every `dec_*_x` calls the one and every `exec_*_x` the other. The spec halves of the groups do
@@ -89,7 +92,7 @@ benchmark against glibc's on 1,200-byte datagrams goes into the report.
 |---|---|---|
 | CALL to another row (`fn_refines` at smaller fuel) and to `mem`'s routines, direct and through a GOT slot | `tv_mx.rs`, `tv_step_ctl.rs`, `tv.rs` | |
 | results and parameters that are tuples, structs, enums; the indirect result area | `tv_entry.rs`, `tv_mx.rs`, `tv_mir*.rs` | layouts in the dump (design §8.2) |
-| jump tables and constants of the image | `tv_step_ctl.rs`, `tv_step_rg.rs` | `loaded` for the read-only segments |
+| jump tables and constants of the image: done | `tv_rom.rs`, `tv_step_ro.rs`, `tv_case.rs`, `tv_lows.rs` | |
 | ADC, SBB, SAR, 128-bit MIR integers, MUL | `tv_step_flags.rs`, `tv_mir_int.rs`, rules in `tv_term.rs` | |
 | SSE as pairs of terms | `tv_sym.rs` and a `tv_step_sse.rs` | a decision on LLVM's vectoriser (design §8) |
 | `&mut` parameters and stores outside the stack | interface in `tv_mem.rs`, `tv_shape.rs`; the stores and `ret_ok` | |
