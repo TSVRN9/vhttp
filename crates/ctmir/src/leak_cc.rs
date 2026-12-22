@@ -70,7 +70,7 @@ pub open spec fn heapr(c: Cert, g: usize) -> bool { g < c.regs@.len() && reg_of(
 pub open spec fn aleaf0(c: Cert, hot: bool, l: Leaf, ks: Seq<Cs>, n: nat, g: usize) -> Option<Cs> {
     let yes = Some(num(n, true));
     match l {
-        Leaf::SatAdd | Leaf::SatSub | Leaf::Ctpop | Leaf::Cttz | Leaf::Ctlz | Leaf::Bswap => Some(num(n, nosn(ks))),
+        Leaf::SatAdd | Leaf::SatSub | Leaf::Ctpop | Leaf::Cttz | Leaf::Ctlz => Some(num(n, nosn(ks))),
         Leaf::Known => yes,
         Leaf::ExactDiv | Leaf::Exit => if nosn(ks) { yes } else { None },
         Leaf::Cmp => match (aptrs(ks[0]), aptrs(ks[1])) { (Some((d, _)), Some((e, _))) => if nosn(ks) && rpub(c, d) && rpub(c, e) { yes } else { None }, _ => None },
