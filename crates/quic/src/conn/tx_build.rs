@@ -917,7 +917,7 @@ impl Connection {
             },
             final(self).tx_timers(*old(self), now),
             Connection::streams_cut(*old(self), *final(self)),
-            Connection::ended(*old(self), *final(self)),
+            Connection::tx_ended(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= if r is Some { c_tx_one() } else { c_paths() },
     {
         proof { reveal(Connection::tx_frame); }
@@ -1043,6 +1043,50 @@ impl Connection {
             self.rs.take_pn_at(k, next - 1);
         }
     }
+
+    /// `poll_transmit_b`'s postcondition: from `o`, the free rounds and the level opened (`m`), the datagram (`n`), and for a
+    /// poll that sent nothing the mark that the window was not the limit (`c`).
+    #[verifier::spinoff_prover]
+    proof fn lemma_polled(o: Connection, m: Connection, n: Connection, c: Connection, now: u64, r: Option<OutDatagram>)
+        requires
+            o.wf(),
+            m.wf(),
+            n.wf(),
+            c.wf(),
+            c.settled(),
+            Connection::freed_frame(o, m),
+            !(o.phase_spec() is Open) ==> m == o,
+            Connection::streams_quiet(o, m),
+            super::rec_room::rs_freed(o.rs, m.rs),
+            Connection::poll_transmit_ensures(m, n, now, r),
+            Connection::streams_tx(m, n),
+            Connection::tx_ended(m, n),
+            Connection::close_tx(m, r),
+            n.half_opened(o),
+            c.half_opened(o),
+            r is Some ==> c == n,
+            r is None ==> Connection::marked(n, c),
+            c.paths.ids() == o.paths.ids(),
+            c.paths.retired_spec() == o.paths.retired_spec(),
+        ensures
+            Connection::poll_transmit_ensures(o, c, now, r),
+            close_tx_ok(o.view_spec(), match r { Some(d) => Some(d@), None => None }),
+            Connection::streams_tx(o, c),
+            conn_peer_step(o.view_spec(), c.view_spec()),
+            conn_tx_ended(o.view_spec(), c.view_spec()),
+            conn_sent_held(o.view_spec(), match r { Some(d) => Some(d@), None => None }),
+    {
+        if r is None {
+            Connection::lemma_marked_tx(m, n, c, now);
+        }
+        Connection::lemma_freed_tx(o, m, c, now, r);
+        Connection::lemma_conn_tx(o, c);
+        Connection::lemma_conn_tx_ended(o, c);
+        Connection::lemma_close_tx_view(o, m, r);
+        if r is Some {
+            Connection::lemma_sent_held(o, c, r->Some_0@);
+        }
+    }
 }
 
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
@@ -1061,6 +1105,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx(),
             Connection::streams_tx(*old(self), *final(self)),
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_tx_ended(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2).
             crate::api_spec::conn_step::frame_poll_transmit(old(self).view_spec(), final(self).view_spec()),
             // N7 (COORD-R3): the paths kept, and a datagram only on one of them.
@@ -1085,16 +1130,7 @@ impl Connection {
         proof {
             reveal(Connection::tx_frame);
             Connection::lemma_half_freed(*old(self), e, f, m);
-            if r is None {
-                Connection::lemma_marked_tx(m, n, *self, now);
-            }
-            Connection::lemma_freed_tx(*old(self), m, *self, now, r);
-            Connection::lemma_conn_tx(*old(self), *self);
-            Connection::lemma_close_tx_view(*old(self), m, r);
-            assert(self.paths.ids() == old(self).paths.ids());
-            if r is Some {
-                Connection::lemma_sent_held(*old(self), *self, r->Some_0@);
-            }
+            Connection::lemma_polled(*old(self), m, n, *self, now, r);
         }
         r
     }

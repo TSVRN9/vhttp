@@ -193,6 +193,41 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
     }
 
+    /// `key_changes`' close on unread bytes: nothing of the batch `dv` is applied (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    fn close_unread(&mut self, Ghost(dv): Ghost<Seq<SpecTlsEvent>>, now: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).s.wf(),
+            qsg_batch_ok(old(self).view()),
+            crate::api_spec::qs_tls::told_at(old(self).view(), dv, 0),
+            old(b).n() >= k_bytes(0),
+        ensures
+            cids_kept(old(self).view().h3s.conn, final(self).view().h3s.conn),
+            final(self).s.wf(),
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
+            final(self).keys == old(self).keys,
+            final(self).view() == (SpecQuicServer { h3s: h3s_moved(old(self).view().h3s, final(self).view().h3s), ..old(self).view() }),
+            qsg_calls_ok(final(self).view()),
+            crate::api_spec::qs_tls::told_at(final(self).view(), dv, 0),
+            kp_step(old(self).view(), final(self).view()),
+            final(self).view().h3s.conn.v_crypto_kept(old(self).view().h3s.conn),
+            v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
+            !(final(self).view().h3s.conn.v_phase_spec() is Open),
+            old(self).view().h3s.conn.v_phase_spec() is Open ==> final(self).view().h3s.conn.v_phase_spec() is Closing
+                && final(self).view().h3s.conn.v_close_spec() == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty())),
+            old(b).n() - final(b).n() <= k_bytes(0),
+    {
+        let ghost v0 = self.view();
+        self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
+        proof {
+            lemma_kp_same(v0, self.view());
+            lemma_upto_kept(v0, self.view(), crate::api_spec::qs_tls::answers(v0.log).len() - dv.len());
+        }
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
     //# When TLS
     //# provides keys for a higher encryption level, if there is data from
@@ -257,19 +292,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost v0 = self.view();
         let (to_hs, done) = key_events(ev);
         if (to_hs || done) && self.unconsumed(Level::Initial, PacketKind::Initial, Tracked(b)) {
-            self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
-            proof {
-                lemma_kp_same(v0, self.view());
-                lemma_upto_kept(v0, self.view(), crate::api_spec::qs_tls::answers(v0.log).len() - ev@.len());
-            }
+            self.close_unread(Ghost(tls_events(ev@)), now, Tracked(b));
             return false;
         }
         if done && self.unconsumed(Level::Handshake, PacketKind::Handshake, Tracked(b)) {
-            self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
-            proof {
-                lemma_kp_same(v0, self.view());
-                lemma_upto_kept(v0, self.view(), crate::api_spec::qs_tls::answers(v0.log).len() - ev@.len());
-            }
+            self.close_unread(Ghost(tls_events(ev@)), now, Tracked(b));
             return false;
         }
         proof {

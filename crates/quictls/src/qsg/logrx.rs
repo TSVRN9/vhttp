@@ -237,6 +237,64 @@ proof fn lemma_run_len(cfg: Seq<tls::config::SpecCertChain>, tp: Seq<u8>, a: Seq
     }
 }
 
+/// The entry of the packet a datagram was refused for, after those it processed (`g`): the log the connection's close is for.
+#[verifier::spinoff_prover]
+proof fn lemma_rx_refused(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
+    c1: SpecConn, took: Seq<bool>, g: Seq<TlsCall>, code: u64) -> (b: Seq<TlsCall>)
+    requires
+        rx_ready(v),
+        keys_from(v, ks),
+        walk_ok(d, ks, v.kp, largest3(v.h3s.conn), ps, e),
+        v.log.len() > 0,
+        acts_ok(v.tls.cfg, v.tls.tp, g),
+        gots_of(v.log, g, d),
+        rx_ext(v.log, g, d),
+        odcid_of(g) == odcid_of(v.log),
+        forall|k: PacketKind, pn: u64| #[trigger] was_got(g, k, pn) <==> was_got(v.log, k, pn) || took_pn(ps, took, k, pn),
+        c1.v_phase_spec() is Closing,
+        c1.v_close_spec() matches Some((app, c, _)) && !app && c == code,
+        e is Some && c1.v_refused_new(v.h3s.conn, ps, took, e->Some_0.1),
+        e->Some_0.0 == code,
+    ensures
+        acts_ok(v.tls.cfg, v.tls.tp, b),
+        odcid_of(b) == odcid_of(v.log),
+        rx_ext(v.log, b, d),
+        taken_same(c1, b),
+        reason_in(v.h3s.conn.v_out_log(), v.log, b, code),
+{
+    hide(rx_from);
+    let (cfg, tp, a, c0) = (v.tls.cfg, v.tls.tp, v.log, v.h3s.conn);
+    let h = e->Some_0.1;
+    lemma_unfold_v_refused_new(c1, c0, ps, took, h);
+    assert(refused_in(d, ks, v.kp, largest3(c0), code, h)) by {
+        reveal(walk_ok);
+    }
+    lemma_refuses(v, ks, d, code, h);
+    assert(!was_got(g, h.kind, h.pn)) by {
+        if took_pn(ps, took, h.kind, h.pn) {
+            let i = choose|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind == h.kind && ps[i].pn == h.pn;
+            assert(took[i]);
+        }
+    }
+    lemma_bad_later(cfg, tp, a, g, d, code, h);
+    let x = bad_entry(cfg, tp, a, d, code, h);
+    assert(rx_from(x, d)) by {
+        reveal(rx_from);
+    }
+    lemma_acts_push(cfg, tp, g, x);
+    lemma_rx_push(a, g, d, x);
+    let b = g.push(x);
+    assert(taken_same(c1, b)) by {
+        reveal(taken_same);
+    }
+    assert(a.len() <= g.len()) by {
+        reveal(rx_ext);
+        reveal(log_ext);
+    }
+    assert(closes_for(c0.v_out_log(), b[g.len() as int], code));
+    b
+}
+
 /// The log over one datagram given to `on_datagram`: the packets it processed, then, if that is why it closed, the one refused.
 #[verifier::spinoff_prover]
 pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Seq<u8>, ps: Seq<SpecPlain>, e: Option<(u64, SpecPlain)>,
@@ -282,35 +340,7 @@ pub proof fn lemma_rx_log(v: SpecQuicServer, ks: Seq<Option<SpecKeyPair>>, d: Se
             assert(closes_for(c0.v_out_log(), g[j], code));
             g
         } else {
-            let h = e->Some_0.1;
-            lemma_unfold_v_refused_new(c1, c0, ps, took, h);
-            assert(refused_in(d, ks, v.kp, largest3(c0), code, h)) by {
-                reveal(walk_ok);
-            }
-            lemma_refuses(v, ks, d, code, h);
-            assert(!was_got(g, h.kind, h.pn)) by {
-                if took_pn(ps, took, h.kind, h.pn) {
-                    let i = choose|i: int| 0 <= i < took.len() && #[trigger] took[i] && ps[i].kind == h.kind && ps[i].pn == h.pn;
-                    assert(took[i]);
-                }
-            }
-            lemma_bad_later(cfg, tp, a, g, d, code, h);
-            let x = bad_entry(cfg, tp, a, d, code, h);
-            assert(rx_from(x, d)) by {
-                reveal(rx_from);
-            }
-            lemma_acts_push(cfg, tp, g, x);
-            lemma_rx_push(a, g, d, x);
-            let b = g.push(x);
-            assert(taken_same(c1, b)) by {
-                reveal(taken_same);
-            }
-            assert(a.len() <= g.len()) by {
-                reveal(rx_ext);
-                reveal(log_ext);
-            }
-            assert(closes_for(c0.v_out_log(), b[g.len() as int], code));
-            b
+            lemma_rx_refused(v, ks, d, ps, e, c1, took, g, code)
         }
     } else {
         g

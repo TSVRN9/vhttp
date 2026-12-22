@@ -43,6 +43,7 @@ impl Connection {
             r matches Some(c) ==> c.settled(),
             r matches Some(c) ==> c.tls_left_spec() == CRYPTO_SEND_CAP,
             r matches Some(c) ==> c.hs_dl_spec() == hs_deadline(now) && !c.live(PacketKind::OneRtt),
+            r matches Some(c) ==> c.phase_spec() is Open,
             r matches Some(c) ==> c.paths.ids() == seq![path],
             r matches Some(c) ==> c.odcid_spec() == first.dcid@,
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
@@ -252,6 +253,7 @@ impl Connection {
             Some(r) => {
                 tick(Tracked(bud), 2);
                 proof {
+                    super::bridge::lemma_bridge_phase_spec();
                     crate::api::recovery::lemma_burst_open(r.rs.view());
                     assert forall|q: PathId| #[trigger] r.paths.has(q) == (q == path) by {
                         assert(r.paths.ids() == seq![path]);

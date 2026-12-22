@@ -709,7 +709,7 @@ pub open spec fn first_view(s: SpecServer) -> bool {
 
 /// Unit `u` runs at the turn's clock (the last one read), on the random pool the turn drew just before it: its
 /// connection IDs redrawn where they collide (`drawn_pool`), or found of no use (`Deferred`, `Dropped`).
-pub open spec fn unit_tied(old: SpecServer, u: Unit) -> bool {
+pub open spec fn unit_in_turn(old: SpecServer, u: Unit) -> bool {
     match u {
         Unit::Datagram { now, rnd, .. } => now == old.last_now && clock_read(old.hist) && rnd_drawn(old.hist, rnd),
         Unit::Timer { now, rnd } => now == old.last_now && clock_read(old.hist) && rnd_drawn(old.hist, rnd),
@@ -744,7 +744,7 @@ pub open spec fn run_ok(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units
     &&& run[0].hist == seq![Ev::Start { cfg }]
     &&& run[0].cfg == cfg
     &&& first_view(run[0])
-    &&& forall|i: int| 0 <= i < units.len() ==> unit_tied(run[i], #[trigger] units[i])
+    &&& forall|i: int| 0 <= i < units.len() ==> unit_in_turn(run[i], #[trigger] units[i])
     &&& forall|i: int| 0 <= i < units.len() ==> unit_ok(run[i], #[trigger] units[i], run[i + 1])
     &&& forall|i: int| 0 <= i < units.len() ==> (#[trigger] run[i + 1]).hist.take(run[i].hist.len() as int)
         == run[i].hist
@@ -1165,7 +1165,7 @@ pub proof fn lemma_run_observe(
             assert(new.hist.take(last.hist.len() as int) =~= last.hist);
         }
     }
-    assert forall|i: int| 0 <= i < units2.len() implies unit_tied(run2[i], #[trigger] units2[i]) by {
+    assert forall|i: int| 0 <= i < units2.len() implies unit_in_turn(run2[i], #[trigger] units2[i]) by {
         if i < n {
             assert(run2[i] == run[i] && units2[i] == units[i]);
         }

@@ -466,6 +466,7 @@ impl Connection {
             }),
             old(self).tx_open() ==> final(self).tx_open(),
             done_kept(old(self).hs_done, final(self).hs_done),
+            final(self).peer_cids.entries() == old(self).peer_cids.entries(),
             final(self).hs_done == done_report(old(self).hs_done, pump_report(old(self).rs.view())),
             done_moved(old(self).rs_view(), old(self).hs_done, final(self).hs_done),
             Connection::streams_quiet(*old(self), *final(self)),

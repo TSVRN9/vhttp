@@ -27,6 +27,8 @@ pub use crate::cids::{lemma_hs_dl, lemma_hs_timeout, lemma_issues, lemma_routed,
 pub use crate::cids::{hs_dl_kept, hs_open};
 #[cfg(verus_keep_ghost)]
 pub use crate::keys_run::{key_carried, key_hist_ok, key_moved, key_started, kp_installed, lemma_key_step};
+#[cfg(verus_keep_ghost)]  // why a connection ended in silence
+pub use crate::closing::{conn_ended, end_ground, end_ok, lemma_accept_end, lemma_end_ground, lemma_end_transmit, timer_ground};
 #[cfg(verus_keep_ghost)]  // the graceful shutdown (RFC 9114 §5.2)
 pub use crate::{api_spec::qs_ensures::{qs_told, qs_told_kept}, told::lemma_told};
 use byteq::budget::Budget;
