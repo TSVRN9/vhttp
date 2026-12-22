@@ -25,7 +25,7 @@ verus! {
 pub open spec fn core_cv(cv: c::ConstVal) -> ctcore::sem::Val { ctcore::sem::const_val(cv) }
 
 /// The type-depth bound of `lowers_ty`.
-pub open spec fn tyf() -> nat { 17 }
+pub open spec fn tyf() -> nat { 48 }
 
 // ------------------------------------------------------------------ types
 
@@ -48,6 +48,8 @@ pub open spec fn lowers_ty(m: MirCrate, t: Ty, ct: c::Ty, fuel: nat) -> bool
                 RigidTy::Array(e, n) => ct is Array && const_usize(m, n.id) == Some(ct->Array_1) && lowers_ty(m, e, *ct->Array_0, f)
                     && (ct->Array_1 == 0 || unit_like(m, e, tfuel(m), true) is None),
                 RigidTy::Slice(e) => ct is Slice && lowers_ty(m, e, *ct->Slice_0, f),
+                // its values are its base's (`dec`)
+                RigidTy::Pat(e, _) => rigid(m, e) matches Some(b) && int_of(b) matches Some(it) && ct is Int && ct->Int_0 == it,
                 RigidTy::Str => ct is Unit,
                 RigidTy::Ref(_, p, mu) => if rigid(m, p) matches Some(RigidTy::Str) { mu is Not && ct is Unit } else {
                     match mu {
