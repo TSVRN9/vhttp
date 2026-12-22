@@ -1,11 +1,11 @@
 # The allowed_qs_*_err roots: proposed rfc-quantity lines
 
 Status: a proposal for the coordinator's review. `tools/rfc-quantity-allow.txt` and `ALLOW_DIGEST` are unchanged, so
-`scripts/rfc-quantity.sh` fails on this branch until the reviewed lines are written: "no `root` line" for the six
+`scripts/rfc-quantity.sh` fails on this branch until the reviewed lines are written: "no `root` line" for the five
 predicates below, and one line per read nothing vouches for yet.
 
-quictls's six refusal predicates were `v_*_refusal`, names the acceptance and rfc-quantity gates do not read. They are now
-`allowed_qs_{superseded,key_changes,tp,complete,apply,feed}_err`, bodies unchanged. They are the view copies of the
+quictls's refusal predicates were `v_*_refusal`, names the acceptance and rfc-quantity gates do not read. They are now
+`allowed_qs_{superseded,key_changes,tp,apply,feed}_err`. They are the view copies of the
 deleted `QuicServer`'s `*_allowed_err` predicates, whose vouches the gate held until the cutover (56f10630 deleted them);
 the lines below are those vouches re-read against today's text: `s.level` and `tls_fed`'s fields are now read through
 `v_level_spec()` and `v_fed_spec(l)`, and the pins name today's functions.
@@ -14,14 +14,31 @@ the lines below are those vouches re-read against today's text: `s.level` and `t
 
 1. Append the `root`, `pin`, `call` and `name` lines below (tab-separated) to `tools/rfc-quantity-allow.txt`.
 2. Set `ALLOW_DIGEST` from `python3 -I tools/rfc_quantity.py --print-digest allowlist`. With exactly these lines added to
-   the list as it is here: `a9bfc1896a89a36d414c60992c78e625ae029d30561c7fadd589e74332e5487e`.
+   the list as it is here: `86cd2de7e0f6f3596f1e2a8ce24087c84632ba991acf22ce55a91edc2d5b4109`.
 3. A `root` digest covers the text of every fn the predicate reaches or pins, comments included. If a merge changed any of
    it, re-review and recompute with `--print-digest ROOT`.
 
-Tried with `--allow` on a scratch copy of the list holding these lines: `rfc-quantity: ok (48 allowed predicates, 76 spec
-fns read, 256 allowlist lines, 0 open reads in 0 lines)`, exit 0.
+Tried with `--allow` on a scratch copy of the list holding these lines: `rfc-quantity: ok (47 allowed predicates, 75 spec fns read, 253 allowlist lines, 0 open reads in 0 lines)`, exit 0.
+
+## Changed since the lines ruled on at c45192b8
+
+`qt-complete-unreachable` is proved, so `allowed_qs_complete_err` and `allowed_qs_apply_err`'s INTERNAL_ERROR disjunct are gone.
+
+- **Go**: `root` of `allowed_qs_complete_err`; under `allowed_qs_apply_err`, the `call` to it and `name j`.
+- **Change**: under `allowed_qs_apply_err`, the reason of `name code` (no INTERNAL_ERROR); the digests marked below.
+- **Same pins**: `qsg_core_ok`'s clauses moved into `qsg_batch_ok`, which it calls; a pinned spec fn's callees are hashed too.
+
+| Root | Digest ruled on | Digest now |
+|---|---|---|
+| `quictls::allowed_qs_superseded_err` | `69391993ee15` | `84417db4a218` |
+| `quictls::allowed_qs_key_changes_err` | `30643aedb33c` | `41a86f60ae48` |
+| `quictls::allowed_qs_tp_err` | `dd00017bf93d` | unchanged |
+| `quictls::allowed_qs_apply_err` | `3a064f44115f` | `412a9a54cfc2` |
+| `quictls::allowed_qs_feed_err` | `bdb4d00d4a8d` | `1b80daa56c7e` |
 
 ## The quoted sentences
+
+Numbered as in the version ruled on; Q8 and Q10 were read only for `allowed_qs_complete_err`.
 
 - **Q1**, RFC 9001 §4.1.3: "If the packet is from a previously installed encryption level, it MUST NOT contain data that extends past the end of previously received data in that flow. Implementations MUST treat any violations of this requirement as a connection error of type PROTOCOL_VIOLATION."
 - **Q2**, RFC 9001 §4.1.3: "When TLS provides keys for a higher encryption level, if there is data from a previous encryption level that TLS has not consumed, this MUST be treated as a connection error of type PROTOCOL_VIOLATION."
@@ -30,9 +47,7 @@ fns read, 256 allowlist lines, 0 open reads in 0 lines)`, exit 0.
 - **Q5**, RFC 9000 §7.3: "a mismatch between values received from a peer in these transport parameters and the value sent in the corresponding Destination or Source Connection ID fields of Initial packets."
 - **Q6**, RFC 9000 §18.2: "This is the value that the endpoint included in the Source Connection ID field of the first Initial packet it sends for the connection"
 - **Q7**, RFC 9000 §17.2: "Endpoints that receive a version 1 long header with a value larger than 20 MUST drop the packet."
-- **Q8**, RFC 9001 §4.1.1: "the TLS handshake is considered complete when the TLS stack has reported that the handshake is complete."
 - **Q9**, RFC 9001 §8.2: "The quic_transport_parameters extension is carried in the ClientHello and the EncryptedExtensions messages during the handshake."
-- **Q10**, RFC 9000 §4.6: "Initial limits are set in the transport parameters"
 - **Q11**, RFC 9000 §20.1: "The endpoint encountered an internal error and cannot continue with the connection."
 - **Q12**, RFC 9001 §4.8: "A TLS alert is converted into a QUIC connection error. The AlertDescription value is added to 0x0100 to produce a QUIC error code from the range reserved for CRYPTO_ERROR"
 - **Q13**, RFC 9000 §20: "QUIC transport error codes and application error codes are 62-bit unsigned integers."
@@ -50,10 +65,7 @@ lines in `crates/quictls/src/api_spec/qs_ensures.rs` (two bodies are wrapped for
 | `v_tls_unconsumed` (from `allowed_qs_key_changes_err`) | `s.v_conn_spec()`, `s.v_fed_spec(l)` | Q2 |
 | `allowed_qs_tp_err` | `c.v_client_scid_spec()`, Err arm | Q7 |
 | `allowed_qs_tp_err` | `c.v_client_scid_spec()`, Ok arm | Q5, Q6 |
-| `allowed_qs_complete_err` | `c.v_live(PacketKind::OneRtt)` | Q8 |
-| `allowed_qs_complete_err` | `c.v_peer_tp_known_spec()` | Q9 |
-| `allowed_qs_complete_err` | `c.v_streams_known_spec()` | Q10 |
-| `allowed_qs_apply_err` | `s.v_conn_spec()`, for the parameters and for completion | Q5, Q8 |
+| `allowed_qs_apply_err` | `s.v_conn_spec()`, for the parameters | Q5 |
 | `allowed_qs_feed_err` | `..s` | Q2 |
 
 ## `quictls::allowed_qs_superseded_err`
@@ -61,7 +73,7 @@ lines in `crates/quictls/src/api_spec/qs_ensures.rs` (two bodies are wrapped for
 PROTOCOL_VIOLATION for Initial data past what had been received when TLS left Initial (Q1).
 
 ```
-root	quictls::allowed_qs_superseded_err	69391993ee15fd79fad0fc79c19490978faa015f403a817ac8db572877693203
+root	quictls::allowed_qs_superseded_err	84417db4a218307012ef6283367986462c3b559662012f90c87a4c3bc1e14550
 pin	quictls::allowed_qs_superseded_err	quictls::qsg_core_ok
 pin	quictls::allowed_qs_superseded_err	quictls::QuicServerG::to_handshake
 pin	quictls::allowed_qs_superseded_err	quictls::QuicServerG::on_complete
@@ -82,7 +94,7 @@ name	quictls::allowed_qs_superseded_err	quictls::allowed_qs_superseded_err	s.ini
 PROTOCOL_VIOLATION for keys given over data TLS has not consumed (Q2).
 
 ```
-root	quictls::allowed_qs_key_changes_err	30643aedb33cbee4d92c30c6499355fb2e361f5239d7adc867f672d62892e0e6
+root	quictls::allowed_qs_key_changes_err	41a86f60ae48cae47953fdf2ea81968ccbcb3ffa29c6508c821f83451d9a8cd0
 pin	quictls::allowed_qs_key_changes_err	quictls::qsg_core_ok
 pin	quictls::allowed_qs_key_changes_err	quictls::QuicServerG::feed_read
 pin	quictls::allowed_qs_key_changes_err	quictls::QuicServerG::feed_tls
@@ -125,45 +137,33 @@ name	quictls::allowed_qs_tp_err	quictls::allowed_qs_tp_err	t.initial_source_conn
 | `call` `quic::rfc_transport_params` in `quictls::allowed_qs_tp_err` | Q3, Q4, Q6 |
 | `name` `t.initial_source_connection_id` in `quictls::allowed_qs_tp_err` | Q4, Q5, Q6 |
 
-## `quictls::allowed_qs_complete_err`
-
-INTERNAL_ERROR when TLS completes a connection that lacks the client's parameters or the stream table (Q8, Q11): our own state, not the peer's input. Every read is a method, so the root needs no `call` or `name` line.
-
-```
-root	quictls::allowed_qs_complete_err	11ef6bc29c37c42d38f78a54302e827b6542c96d5c2c48a15a0b29f85b8f7f13
-```
-
 ## `quictls::allowed_qs_apply_err`
 
 The refusals of one batch of TLS's events, each with its code.
 
 ```
-root	quictls::allowed_qs_apply_err	3a064f44115f6252872fde84a9e00605c092b58b23ba072fa5c3077f720451e3
+root	quictls::allowed_qs_apply_err	412a9a54cfc21a62b3da62d7a9aa5ad5253556e1c239fc4145e675af04df4550
 call	quictls::allowed_qs_apply_err	quictls::allowed_qs_apply_err	quictls::allowed_qs_key_changes_err	allowed_qs_key_changes_err is itself a root predicate, its reads vouched under its own root: TLS providing keys for a higher level over unconsumed data (RFC 9001 §4.1.3)
 call	quictls::allowed_qs_apply_err	quictls::allowed_qs_apply_err	quictls::allowed_qs_tp_err	allowed_qs_tp_err is itself a root predicate, its reads vouched under its own root: the client's refusable transport parameters (RFC 9000 §7.3, §7.4)
-call	quictls::allowed_qs_apply_err	quictls::allowed_qs_apply_err	quictls::allowed_qs_complete_err	allowed_qs_complete_err is itself a root predicate, its reads vouched under its own root: TLS completing a connection without the client's transport parameters (RFC 9001 §4.1.1, §8.2)
-name	quictls::allowed_qs_apply_err	quictls::allowed_qs_apply_err	code	the code the connection closes with, compared with PROTOCOL_VIOLATION (RFC 9001 §4.1.3), TRANSPORT_PARAMETER_ERROR (RFC 9000 §7.4) and INTERNAL_ERROR (RFC 9000 §20.1)
+name	quictls::allowed_qs_apply_err	quictls::allowed_qs_apply_err	code	the code the connection closes with, compared with PROTOCOL_VIOLATION (RFC 9001 §4.1.3) and TRANSPORT_PARAMETER_ERROR (RFC 9000 §7.4)
 name	quictls::allowed_qs_apply_err	quictls::allowed_qs_apply_err	ev	TLS's batch of events from one call, in the order TLS delivers them (RFC 9001 §4.1.3, §8.2)
 name	quictls::allowed_qs_apply_err	quictls::allowed_qs_apply_err	i	a position in TLS's batch of events (RFC 9001 §4.1.3)
-name	quictls::allowed_qs_apply_err	quictls::allowed_qs_apply_err	j	a position before i in TLS's batch of events (RFC 9001 §4.1.3)
 ```
 
 | Line | Quoted sentence |
 |---|---|
 | `call` `quictls::allowed_qs_key_changes_err` in `quictls::allowed_qs_apply_err` | Q2 |
 | `call` `quictls::allowed_qs_tp_err` in `quictls::allowed_qs_apply_err` | Q3, Q4, Q5 |
-| `call` `quictls::allowed_qs_complete_err` in `quictls::allowed_qs_apply_err` | Q8, Q9, Q11 |
-| `name` `code` in `quictls::allowed_qs_apply_err` | Q2, Q3, Q11 |
+| `name` `code` in `quictls::allowed_qs_apply_err` | Q2, Q3 |
 | `name` `ev` in `quictls::allowed_qs_apply_err` | Q2, Q9 |
 | `name` `i` in `quictls::allowed_qs_apply_err` | Q2 |
-| `name` `j` in `quictls::allowed_qs_apply_err` | Q2, Q9 |
 
 ## `quictls::allowed_qs_feed_err`
 
 TLS's own alert as a QUIC code (Q12, Q14), or the refusal of its events' application.
 
 ```
-root	quictls::allowed_qs_feed_err	bdb4d00d4a8d1d402f42c6673889759c894c170a15eed3ee4a151c20f740ff09
+root	quictls::allowed_qs_feed_err	1b80daa56c7ef38ecd26d2a4e73d2867d4dad2fac1a91f8df21e5c65f81a28c0
 call	quictls::allowed_qs_feed_err	quictls::allowed_qs_feed_err	tls::spec_on_crypto	the handshake's outcome for this input, the RFC 8446 §4 handshake as spec_on_crypto transcribes it (each alert cited at its site there; RFC 8446 §6.2)
 call	quictls::allowed_qs_feed_err	quictls::allowed_qs_feed_err	tls::allowed_tls_err	allowed_tls_err is itself a root predicate, its reads vouched under root tls::allowed_tls_err: the alerts on_crypto may fail with (RFC 8446 §6.2)
 call	quictls::allowed_qs_feed_err	quictls::allowed_qs_feed_err	quictls::allowed_qs_apply_err	allowed_qs_apply_err is itself a root predicate, its reads vouched under its own root: the refusals of the batch's application (RFC 9001 §4.1.3, RFC 9000 §7.4)
@@ -187,20 +187,19 @@ name	quictls::allowed_qs_feed_err	quictls::v_report_code	code	TLS's alert as a Q
 
 ## What the wider gates newly flag
 
-- **Acceptance** (`tools/acceptance.py`, the stop shape also read through `v_phase_spec()` and `v_close_spec()`): five stops
-  are newly counted, `QuicServerG::{on_params, on_complete, key_changes, superseded, apply}`, and all five carry their
+- **Acceptance** (`tools/acceptance.py`, the stop shape also read through `v_phase_spec()` and `v_close_spec()`): four stops
+  are newly counted, `QuicServerG::{on_params, key_changes, superseded, apply}`, and all four carry their
   clause. Nothing is newly flagged and nothing was added to the baseline.
 - **Still not seen by it**: a stop whose ensures give the phase only inside a named relation. In quictls these are the
   event steps of `qsg/events.rs` that return `ok` with `apply_stop`, and `feed`, `feed_tls` and their parts in
   `qsg/feed.rs`. Their relations (`apply_stop`, `feed_tls_post`, `qs_ensures_feed`) carry the predicate, but the gate reads
   only the ensures text, so dropping it from a relation would not fail the gate (a proof that uses it would).
-- **rfc-quantity**: the six roots above and their reads, all covered by the lines and comments here.
+- **rfc-quantity**: the five roots above and their reads, all covered by the lines and comments here.
 
-## Decision for the reviewer
+## Decision for the reviewer: closed
 
-`allowed_qs_complete_err` allows a close RFC 9000 permits (§20.1, Q11) but does not require; it is reachable only through
-our own state. Vouching for it accepts that reading, as the deleted `complete_allowed_err` did.
-
-Ruled on c45192b8: accepted for now, to be proved unreachable instead (carryover `qt-complete-unreachable`). That is
-blocked: no `H3ServerApi` clause says `pump` keeps an Open connection's peer parameters and stream table. The disjunct stays,
-so the lines and digests above are unchanged; new ones follow when it goes.
+The ruling on c45192b8 was to prove `on_complete`'s INTERNAL_ERROR close unreachable (carryover `qt-complete-unreachable`).
+It is: `qsg_core_ok` carries `qsg_known_ok` (an open connection holds the client's transport parameters and its streams once
+TLS is past its ClientHello phases), from TLS's own order (`qsg::hello::lemma_hello_order`) and quic's steps, whose ensures
+now say so (`h3s_ensures_pump`, `h3s_ensures_send_response`, `h3s_step_send_body`). `on_complete` ensures the connection
+stays open. quic's `Connection::on_handshake_complete` keeps its own branch: its contract makes no such assumption.
