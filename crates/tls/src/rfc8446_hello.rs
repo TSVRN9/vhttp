@@ -451,13 +451,13 @@ proof fn lemma_hello_msg(random: Seq<u8>, share: Seq<u8>, f: SpecChFields)
     let body = spec_hello_body_bytes(random, sid, exts);
     let x = seq![SpecExt { ty: EXT_KEY_SHARE, data: share }, SpecExt { ty: EXT_SUPPORTED_VERSIONS, data: v }];
     lemma_u16_exact_parse(TLS13);
-    crate::flight::lemma_ext_len(EXT_KEY_SHARE, share);
-    crate::flight::lemma_ext_len(EXT_SUPPORTED_VERSIONS, v);
+    crate::server_msgs::lemma_ext_len(EXT_KEY_SHARE, share);
+    crate::server_msgs::lemma_ext_len(EXT_SUPPORTED_VERSIONS, v);
     lemma_ext_two(EXT_KEY_SHARE, share, EXT_SUPPORTED_VERSIONS, v);
     lemma_hello_parse(random, sid, exts, x);
     lemma_two_answers(EXT_KEY_SHARE, share, EXT_SUPPORTED_VERSIONS, v, rfc_ch_exts(f));
-    crate::flight::lemma_vlen(32, sid);
-    crate::flight::lemma_vlen(0xffff, exts);
+    crate::server_msgs::lemma_vec_len(32, sid);
+    crate::server_msgs::lemma_vec_len(0xffff, exts);
     assert(spec_be_bytes(LEGACY_VERSION as nat, 2).len() == 2);
     assert(spec_be_bytes(TLS_AES_128_GCM_SHA256 as nat, 2).len() == 2);
     lemma_hs_msg_parse(HT_SERVER_HELLO, body, Seq::<u8>::empty());
@@ -499,7 +499,7 @@ pub proof fn lemma_sh_msg(random: Seq<u8>, pk: Seq<u8>, f: SpecChFields)
     hide(rfc_server_hello);
     hide(rfc_hello_common);
     let share = spec_be_bytes(SECP256R1 as nat, 2) + spec_vec_bytes(0xffff, pk);
-    crate::flight::lemma_vlen(0xffff, pk);
+    crate::server_msgs::lemma_vec_len(0xffff, pk);
     assert(spec_be_bytes(SECP256R1 as nat, 2).len() == 2);
     lemma_sh_key_share_parse(SECP256R1, pk);
     lemma_hello_msg(random, share, f);
@@ -529,8 +529,8 @@ pub proof fn lemma_ee_msg(tp: Seq<u8>, f: SpecChFields)
     hide(rfc_alpn);
     let n = spec_vec_bytes(255, H3_ALPN@);
     let a = spec_vec_bytes(0xffff, n);
-    crate::flight::lemma_vlen(255, H3_ALPN@);
-    crate::flight::lemma_vlen(0xffff, n);
+    crate::server_msgs::lemma_vec_len(255, H3_ALPN@);
+    crate::server_msgs::lemma_vec_len(0xffff, n);
     lemma_alpn_parse(H3_ALPN@);
     lemma_ee_parse(EXT_ALPN, a, EXT_QUIC_TRANSPORT_PARAMETERS, tp);
     lemma_two_answers(EXT_ALPN, a, EXT_QUIC_TRANSPORT_PARAMETERS, tp, rfc_ch_exts(f));

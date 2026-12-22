@@ -358,7 +358,7 @@ proof fn lemma_cert_cons(cert: Seq<u8>, rest: Seq<u8>)
     let e = Seq::<u8>::empty();
     let r = spec_vec_bytes(0xffff, e) + rest;
     let b = spec_vec_bytes(0xff_ffff, cert) + r;
-    crate::flight::lemma_vlen(0xff_ffff, cert);
+    crate::server_msgs::lemma_vec_len(0xff_ffff, cert);
     lemma_vec_roundtrip(cert, r, 1, 0xff_ffff);
     lemma_vec_roundtrip(e, rest, 0, 0xffff);
     reveal_with_fuel(rfc_cert_list, 1);

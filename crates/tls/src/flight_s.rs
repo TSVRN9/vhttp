@@ -165,7 +165,7 @@ fn c_alpn(out: &mut CapVec<u8>)
     }
 }
 
-/// `lemma_vlen` for callers here.
+/// The octets of a vector (`server_msgs::lemma_vec_len`) and of its length.
 proof fn lemma_vl(ceiling: nat, c: Seq<u8>)
     ensures
         spec_vec_bytes(ceiling, c).len() == len_width(ceiling) + c.len(),

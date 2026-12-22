@@ -921,14 +921,14 @@ proof fn lemma_body_lens(tp: Seq<u8>, der: Seq<Seq<u8>>, scheme: u16, sig: Seq<u
     hide(spec_cert_entries_bytes);
     let n = spec_vec_bytes(255, H3_ALPN@);
     let a = spec_vec_bytes(0xffff, n);
-    lemma_vlen(255, H3_ALPN@);
-    lemma_vlen(0xffff, n);
-    lemma_ext_len(EXT_ALPN, a);
-    lemma_ext_len(EXT_QUIC_TRANSPORT_PARAMETERS, tp);
-    lemma_vlen(0xffff, spec_ext_bytes(EXT_ALPN, a) + spec_ext_bytes(EXT_QUIC_TRANSPORT_PARAMETERS, tp));
-    lemma_vlen(255, seq![]);
-    lemma_vlen(0xff_ffff, spec_cert_entries_bytes(der));
-    lemma_vlen(0xffff, sig);
+    crate::server_msgs::lemma_vec_len(255, H3_ALPN@);
+    crate::server_msgs::lemma_vec_len(0xffff, n);
+    crate::server_msgs::lemma_ext_len(EXT_ALPN, a);
+    crate::server_msgs::lemma_ext_len(EXT_QUIC_TRANSPORT_PARAMETERS, tp);
+    crate::server_msgs::lemma_vec_len(0xffff, spec_ext_bytes(EXT_ALPN, a) + spec_ext_bytes(EXT_QUIC_TRANSPORT_PARAMETERS, tp));
+    crate::server_msgs::lemma_vec_len(255, seq![]);
+    crate::server_msgs::lemma_vec_len(0xff_ffff, spec_cert_entries_bytes(der));
+    crate::server_msgs::lemma_vec_len(0xffff, sig);
     assert(spec_be_bytes(scheme as nat, 2).len() == 2);
     lemma_verify_data_len(base, t);
 }
