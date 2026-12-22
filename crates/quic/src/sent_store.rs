@@ -316,6 +316,17 @@ impl SentStore {
         seq(self.t)
     }
 
+    /// Frees the records, a tick each.
+    pub fn free(self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            self.ents().len() <= u64::MAX,
+            old(b).n() >= self.ents().len(),
+        ensures
+            old(b).n() - final(b).n() == self.ents().len(),
+    {
+        let _ = crate::avl::free_nodes_b(self.t, Tracked(b));
+    }
+
     pub closed spec fn issued(&self) -> Set<u64> {
         self.issued@
     }

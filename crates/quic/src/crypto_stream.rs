@@ -4,6 +4,7 @@
 //! control (§4).
 use vstd::prelude::*;
 use byteq::budget::{tick, Budget};
+use byteq::drops::spent;
 use byteq::capvec::CapVec;
 use crate::avl::Tree;
 use crate::codes::*;
@@ -404,6 +405,21 @@ impl CryptoStream {
     {
         lemma_store_bytes(*self);
         assert(crate::avl::seq(self.td) =~= Seq::<(u64, CapVec<u8>)>::empty());
+    }
+
+    /// The end of a level that holds nothing.
+    pub fn gone(self)
+        requires
+            self.wf(),
+            self.held_spec() == 0,
+            self.td_nodes() == 0,
+    {
+        proof {
+            crate::avl::lemma_empty(self.td);
+        }
+        let CryptoStream { st, td, .. } = self;
+        st.gone();
+        spent(td);
     }
 
     /// Byte `p` arrived in a CRYPTO frame. `inserted_frames()` also holds `retire`'s record of the bytes

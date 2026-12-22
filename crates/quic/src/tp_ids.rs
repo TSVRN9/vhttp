@@ -603,6 +603,17 @@ impl IdSet {
         &&& tree_ok(nodes(self.w@), self.dep@)
     }
 
+    /// Frees the set: its chunks, a tick each, and the list of them.
+    pub fn free(self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            self.wf(),
+            old(bud).n() >= W_CHUNKS + 1,
+        ensures
+            old(bud).n() - final(bud).n() <= W_CHUNKS + 1,
+    {
+        self.w.outer.free(Tracked(bud));
+    }
+
     /// The bytes the set holds.
     pub closed spec fn mem_len(&self) -> nat {
         self.w.heap_bytes()

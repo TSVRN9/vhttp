@@ -323,20 +323,6 @@ pub struct Lifecycle {
 }
 
 impl Lifecycle {
-    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
-    pub closed spec fn drop_work(&self) -> nat {
-        let Lifecycle { phase: _, deadline: _, close: _close, first_sent: _, owed: _, budget } = *self;
-        // `close`: the reason phrase.
-        1 + budget.drop_work()
-    }
-
-    pub proof fn lemma_drop_work(&self)
-        ensures
-            self.drop_work() == 1,
-    {
-        self.budget.lemma_drop_work();
-    }
-
     pub closed spec fn phase_spec(&self) -> Phase {
         self.phase
     }

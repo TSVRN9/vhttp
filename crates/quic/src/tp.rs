@@ -41,36 +41,6 @@ pub struct TransportParams {
     pub retry_source_connection_id: Option<Vec<u8>>,
 }
 
-impl TransportParams {
-    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
-    pub open spec fn drop_work(&self) -> nat {
-        let TransportParams {
-            original_destination_connection_id: _odcid,
-            max_idle_timeout: _,
-            stateless_reset_token: _,
-            max_udp_payload_size: _,
-            initial_max_data: _,
-            initial_max_stream_data_bidi_local: _,
-            initial_max_stream_data_bidi_remote: _,
-            initial_max_stream_data_uni: _,
-            initial_max_streams_bidi: _,
-            initial_max_streams_uni: _,
-            ack_delay_exponent: _,
-            max_ack_delay: _,
-            disable_active_migration: _,
-            active_connection_id_limit: _,
-            initial_source_connection_id: _iscid,
-            retry_source_connection_id: _rscid,
-        } = *self;
-        // `original_destination_connection_id`
-        1
-        // `initial_source_connection_id`
-        + 1
-        // `retry_source_connection_id`
-        + 1
-    }
-}
-
 pub struct SpecTp {
     pub original_destination_connection_id: Option<Seq<u8>>,
     pub max_idle_timeout: u64,

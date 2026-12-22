@@ -1395,18 +1395,6 @@ pub open spec fn rec_spaces_mem() -> nat {
     MAX_RECORDS as nat)
 }
 
-/// What dropping a store's records frees: a node each and what the record owns.
-pub open spec fn ents_drop(s: Seq<(u64, SentRecord)>) -> nat {
-    crate::mem::sum_of(s, |e: (u64, SentRecord)| 1 + e.1.drop_work())
-}
-
-proof fn lemma_ents_drop(s: Seq<(u64, SentRecord)>)
-    ensures
-        ents_drop(s) <= 2 * s.len(),
-{
-    crate::mem::lemma_sum_of_le(s, |e: (u64, SentRecord)| 1 + e.1.drop_work(), 2);
-}
-
 impl RecSpaces {
     /// T7: the recovery's FIFO, batches and teardown (`mem_r`) and the three stores' records.
     pub closed spec fn heap_bytes(&self) -> nat {
@@ -1414,25 +1402,12 @@ impl RecSpaces {
             + super::state::entries_mem(self.st_1.ents())
     }
 
-    /// What dropping the recovery visits and frees (no `..`): the FIFO's slots and its buffer, and per record held its
-    /// node and what it owns (`SentRecord::drop_work`; the batches' and the teardown's are counted by `rec_measure`, at
-    /// the same 2).
-    pub closed spec fn drop_work(&self) -> nat {
-        let RecSpaces { rec: _rec, st_i, st_h, st_1, clock: _ } = *self;
-        super::state::FIFO_CAP as nat + 1 + 2 * rec_measure(self.view()) + ents_drop(st_i.ents()) + ents_drop(st_h.ents())
-            + ents_drop(st_1.ents())
-    }
-
     pub proof fn lemma_heap(&self)
         requires
             self.wf(),
         ensures
             self.heap_bytes() <= rec_spaces_mem(),
-            self.drop_work() <= super::state::FIFO_CAP as nat + 1 + 2 * (MAX_RECORDS as nat),
     {
-        lemma_ents_drop(self.st_i.ents());
-        lemma_ents_drop(self.st_h.ents());
-        lemma_ents_drop(self.st_1.ents());
         self.lemma_wf();
         let v = self.view();
         self.rec.lemma_mem_r_fine();
@@ -1459,6 +1434,62 @@ impl RecSpaces {
             requires
                 ni + nh + n1 + m <= MAX_RECORDS as nat,
         ;
+    }
+
+    /// The records it holds, in its stores, its batches and its teardown.
+    proof fn lemma_records(&self)
+        requires
+            self.wf(),
+        ensures
+            self.st_i.ents().len() + self.st_h.ents().len() + self.st_1.ents().len() + rec_measure(self.view())
+                <= MAX_RECORDS as nat,
+    {
+        self.lemma_wf();
+        let v = self.view();
+        self.rec.lemma_mem_r_fine();
+        self.st_i.lemma_wf();
+        self.st_h.lemma_wf();
+        self.st_1.lemma_wf();
+        super::state::lemma_entries_mem(self.st_i.ents());
+        super::state::lemma_entries_mem(self.st_h.ents());
+        super::state::lemma_entries_mem(self.st_1.ents());
+        assert(self.store(PacketKind::Initial) == self.st_i);
+        assert(self.store(PacketKind::Handshake) == self.st_h);
+        assert(self.store(PacketKind::OneRtt) == self.st_1);
+        assert(store_link(v, PacketKind::Initial, recs_view(self.st_i.ents())));
+        assert(store_link(v, PacketKind::Handshake, recs_view(self.st_h.ents())));
+        assert(store_link(v, PacketKind::OneRtt, recs_view(self.st_1.ents())));
+        lemma_left_split(v.backlog, v.space_gen);
+        let ni = self.st_i.ents().len();
+        let nh = self.st_h.ents().len();
+        let n1 = self.st_1.ents().len();
+        let m = rec_measure(v);
+        assert(ni + nh + n1 + m <= MAX_RECORDS as nat);
+        let b = super::state::rec_bytes_max();
+        assert(b * m + b * ni + b * nh + b * n1 <= b * (MAX_RECORDS as nat)) by (nonlinear_arith)
+            requires
+                ni + nh + n1 + m <= MAX_RECORDS as nat,
+        ;
+    }
+
+    /// Frees a recovery with no work left: the records still in its stores, a node each, and the FIFO.
+    pub fn free(self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            self.wf(),
+            !rec_has_backlog(self.view()),
+            old(b).n() >= super::state::FIFO_CAP as nat + 1 + MAX_RECORDS as nat,
+        ensures
+            old(b).n() - final(b).n() <= super::state::FIFO_CAP as nat + 1 + MAX_RECORDS as nat,
+    {
+        proof {
+            self.lemma_records();
+            self.lemma_wf();
+        }
+        let RecSpaces { rec, st_i, st_h, st_1, .. } = self;
+        rec.free(Tracked(b));
+        st_i.free(Tracked(b));
+        st_h.free(Tracked(b));
+        st_1.free(Tracked(b));
     }
 
     pub closed spec fn view(&self) -> SpecRecovery {

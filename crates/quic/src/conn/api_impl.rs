@@ -235,16 +235,17 @@ impl ConnApi for Connection {
         proof { lemma_step_discard_closed(o, *self, Ghost(0)); }
     }
 
-    /// The drop at this fn's end is charged here: `drop_work`, at most the constant `CONN_DROP`.
+    /// `Connection::free`, at most the constant `CONN_DROP`.
     fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {
         proof {
             lemma_conn_cost_values();
             lemma_bridge_closed_retired();
             lemma_bridge_td_pending();
             lemma_bridge_updates_spec();
-            self.lemma_drop_work();
+            lemma_bridge_phase_spec();
+            self.lemma_rec_view();
         }
-        tick(Tracked(b), mem::CONN_DROP);
+        self.free(Tracked(b));
     }
 
     fn largest_pn(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {

@@ -683,13 +683,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             crate::h3s_pump::lemma_log2_mem(self.h3.mem_len());
             assert(h3::api::x_h3_call(self.h3.mem_len()) <= 0x5A00);
         }
-        let H3ServerG { conn, h3, pend: _pend, held, .. } = self;
+        let H3ServerG { conn, h3, pend, held, .. } = self;
         conn.drop_empty(Tracked(b));
         h3.drop_empty(Tracked(b));
         // C34: at most `H3_MAX_PEER_STREAMS` held heads
         held_free(held, Tracked(b));
-        // The queue drops at the end of this fn.
-        tick(Tracked(b), 2 * H3S_PENDING_CAP + 1);
+        pend.entries.free(Tracked(b));
     }
 
     pub fn can_send(&self) -> (r: bool)

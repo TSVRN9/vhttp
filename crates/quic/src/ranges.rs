@@ -640,17 +640,6 @@ proof fn lemma_add_view(
 
 // ---- The sets.
 
-proof fn lemma_none_of_empty(t: Tree<u64>)
-    requires
-        seq(t).len() == 0,
-    ensures
-        t is None,
-{
-    if let Some(n) = t {
-        assert(seq(t).len() == seq(n.left).len() + 1 + seq(n.right).len());
-    }
-}
-
 /// Merged ranges: sorted, disjoint, non-adjacent; key the start, value the end.
 pub struct RangeSet {
     t: Tree<u64>,
@@ -671,7 +660,7 @@ impl RangeSet {
             self@.len() == 0,
     {
         proof {
-            lemma_none_of_empty(self.t);
+            crate::avl::lemma_empty(self.t);
         }
         byteq::drops::spent(self.t);
     }
@@ -693,7 +682,7 @@ impl PieceSet {
             self@.len() == 0,
     {
         proof {
-            lemma_none_of_empty(self.t);
+            crate::avl::lemma_empty(self.t);
         }
         byteq::drops::spent(self.t);
     }

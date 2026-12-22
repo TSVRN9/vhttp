@@ -156,34 +156,6 @@ pub struct RecvPns {
 }
 
 impl RecvPns {
-    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
-    pub closed spec fn drop_work(&self) -> nat {
-        let RecvPns {
-            kind: _,
-            ranges: _ranges,
-            floor: _,
-            largest: _,
-            largest_time: _,
-            eliciting_since_ack: _,
-            first_unacked_time: _,
-            new_since_ack: _,
-            unacked_low: _,
-            seen: _,
-            received: _,
-            unreported: _,
-            eliciting_rcvd: _,
-            ack_only_sent: _,
-        } = *self;
-        // `ranges`: `Copy` elements.
-        1
-    }
-
-    pub proof fn lemma_drop_work(&self)
-        ensures
-            self.drop_work() == 1,
-    {
-    }
-
     /// Every packet number processed in this space.
     pub closed spec fn seen(&self) -> Set<u64> {
         self.seen@

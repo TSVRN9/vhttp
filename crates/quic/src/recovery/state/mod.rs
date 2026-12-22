@@ -25,6 +25,7 @@ use byteq::avl::{Node, Tree};
 #[cfg(verus_keep_ghost)]
 use byteq::avl::{c_pop, seq, wf as avl_wf};
 use byteq::budget::{tick, Budget};
+use byteq::drops::spent;
 use byteq::capvec::{CapVec, Slot, SlotType};
 
 mod backlog;
@@ -199,6 +200,48 @@ impl Recovery {
         &&& rec_inv(self.v())
         &&& rec_acct(self.v())
         &&& self.parts_ok()
+    }
+
+    /// Frees a recovery with no work left: its FIFO, whose batches are all blank.
+    pub fn free(self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            self.wf_r(),
+            !rec_has_backlog(self.v()),
+            old(b).n() >= FIFO_CAP + 1,
+        ensures
+            old(b).n() - final(b).n() == FIFO_CAP + 1,
+    {
+        proof {
+            assert(self.backlog_v().len() == self.len);
+            crate::avl::lemma_empty(self.td0);
+            crate::avl::lemma_empty(self.td1);
+            crate::avl::lemma_empty(self.td2);
+            assert forall|j: int| 0 <= j < FIFO_CAP implies blank_ok(#[trigger] self.fifo@[j]) by {
+                assert((j - self.head + FIFO_CAP) % (FIFO_CAP as int) >= 0);
+            }
+        }
+        let Recovery { fifo, td0, td1, td2, .. } = self;
+        spent(td0);
+        spent(td1);
+        spent(td2);
+        let mut fifo = fifo;
+        let ghost n0 = b.n();
+        tick(Tracked(b), 1);
+        while let Some(x) = fifo.pop()
+            invariant
+                fifo.wf(),
+                fifo@.len() <= FIFO_CAP,
+                forall|j: int| 0 <= j < fifo@.len() ==> blank_ok(#[trigger] fifo@[j]),
+                n0 >= FIFO_CAP + 1,
+                n0 - b.n() == 1 + FIFO_CAP - fifo@.len(),
+            ensures
+                fifo@.len() == 0,
+            decreases fifo@.len(),
+        {
+            tick(Tracked(b), 1);
+            spent(x.tree);
+        }
+        fifo.gone();
     }
 
     /// The slot of path `q`.

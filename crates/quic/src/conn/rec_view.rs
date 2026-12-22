@@ -172,6 +172,14 @@ impl Connection {
         rec_weight(self.rs.view())
     }
 
+    pub(super) proof fn lemma_no_backlog(&self)
+        requires
+            !self.rec_backlog_spec(),
+        ensures
+            !rec_has_backlog(self.rs.view()),
+    {
+    }
+
     /// Both are the view's (`v_rec_backlog`, `v_rec_measure`).
     pub proof fn lemma_rec_view(&self)
         ensures

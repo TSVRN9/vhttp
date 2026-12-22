@@ -310,21 +310,6 @@ pub proof fn lemma_allowed_peer_scid_err_rejects(client_scid: Seq<u8>, e: u64)
 }
 
 impl HandshakeIds {
-    /// What dropping it visits and frees, a term per buffer (no `..`: a new field fails to compile until it has one).
-    pub closed spec fn drop_work(&self) -> nat {
-        let HandshakeIds { odcid: _odcid, client_scid: _client_scid, local_scid: _ } = *self;
-        // `odcid`
-        1
-        // `client_scid`
-        + 1
-    }
-
-    pub proof fn lemma_drop_work(&self)
-        ensures
-            self.drop_work() == 2,
-    {
-    }
-
     /// The lengths `from_first` checked.
     pub open spec fn wf(&self) -> bool {
         &&& 8 <= self@.odcid.len() <= MAX_CID_LEN

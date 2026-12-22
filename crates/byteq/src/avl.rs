@@ -109,6 +109,16 @@ pub open spec fn c_get() -> nat {
     1
 }
 
+/// A tree with no entry is no tree.
+pub proof fn lemma_empty<V>(t: Tree<V>)
+    ensures
+        seq(t).len() == 0 ==> t is None,
+{
+    if t is Some {
+        lemma_seq_node(t);
+    }
+}
+
 /// Where a node's own entry and its subtrees' entries sit in its sequence.
 pub proof fn lemma_seq_node<V>(t: Tree<V>)
     requires
