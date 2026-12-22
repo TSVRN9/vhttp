@@ -132,6 +132,8 @@ fn intr(k: &Intrinsic) -> String {
         Intrinsic::ArrayAsSlice => "ArrayAsSlice".into(),
         Intrinsic::VecLen => "VecLen".into(),
         Intrinsic::VecSet => "VecSet".into(),
+        Intrinsic::BoxNew => "BoxNew".into(),
+        Intrinsic::BoxDrop => "BoxDrop".into(),
         Intrinsic::VecIndex => "VecIndex".into(),
         Intrinsic::SliceSubrange => "SliceSubrange".into(),
         Intrinsic::SliceToVec => "SliceToVec".into(),

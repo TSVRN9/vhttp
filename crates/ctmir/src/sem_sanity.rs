@@ -930,15 +930,13 @@ proof fn call_callee(m: MirCrate, pol: CallPolicy, x: u128, fuel: nat)
     assert(run_block(m, pol, f, 0, cfr_in(x), fuel) == Out::Done(cfr_out(), e, 2nat));
 }
 
-/// A u8 constant in a crate whose `tys` has `u8` (id 2) first.
+/// A u8 constant in a crate where type 2 is `u8`.
 proof fn tiny_const_any(m: MirCrate, fr: Frame, op: Operand, x: u8)
-    requires cint(op, 2, b1(x)), m.tys@.len() >= 1, m.tys@[0].id == 2,
-        m.tys@[0].kind matches TyKind::RigidTy(RigidTy::Uint(UintTy::U8)),
+    requires cint(op, 2, b1(x)), rigid(m, 2) matches Some(RigidTy::Uint(UintTy::U8)),
     ensures eval_op(m, fr, op) == Some((Val::Int(x as u128), Seq::<Event>::empty(), 0nat)),
 {
     reveal_with_fuel(le, 2);
     let a = op->Constant_0.const_.kind->Allocated_0;
-    assert(rigid(m, 2) matches Some(RigidTy::Uint(UintTy::U8)));
     assert(le(a, 0, 1) == Some(x as nat));
     assert(dfuel(m) > 0) by (nonlinear_arith) requires dfuel(m) == (m.tys@.len() + 1) * (m.allocs@.len() + 1);
 }
