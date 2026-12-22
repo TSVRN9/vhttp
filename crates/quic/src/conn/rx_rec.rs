@@ -174,7 +174,7 @@ pub open spec fn rec_ack_chain(
     // the record of `a.largest` in `store(k)` (its `time`, `path` and `epoch`) before the ranges move it.
     &&& (m2 == m1 || exists|s: SpecRecord| #[trigger] acked_largest(m1, base, a, s) && s.epoch == m1.cc[s.path].epoch
         && rec_step_sample(m1, m2, k, s.path, crate::api::recovery::sub0(t, s.time), ack_delay_us(a.delay, tp.exp), tp.mad, t))
-    &&& rec_step_newly(m2, m3)
+    &&& rec_step_newly(m2, m3, k, t)
     // `recs`: the records `on_lost_b` declares lost. Tie: `lost_cut(store(k).ents(), largest_acked, t, delay, n)`
     // (recovery/spaces.rs `on_lost_b`), the packet and time thresholds over the store's records.
     &&& (m4 == m3 || exists|recs: Seq<SpecRecord>| recs.len() > 0 && #[trigger] rec_step_push(m3, m4, k, true, recs))

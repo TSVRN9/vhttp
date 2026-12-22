@@ -154,6 +154,7 @@ pub(in crate::recovery::state) fn fold_all(
     ack_eliciting: bool,
     path_datagram: bool,
     epoch: u32,
+    floor: u64,
     Ghost(r): Ghost<SpecRecord>,
     Tracked(b): Tracked<&mut Budget>,
 )
@@ -176,7 +177,7 @@ pub(in crate::recovery::state) fn fold_all(
                     r,
                     old(slots)@[m].id,
                     cc_key(old(slots)@[m].cc@.epoch),
-                    rtt_key(old(slots)@[m].rtt@.first_sample_time),
+                    rtt_key(pc_since(old(slots)@[m].rtt@.first_sample_time, floor)),
                 ),
             ),
         old(b).n() - final(b).n() <= 4,
@@ -200,7 +201,7 @@ pub(in crate::recovery::state) fn fold_all(
                         r,
                         old(slots)@[a].id,
                         cc_key(old(slots)@[a].cc@.epoch),
-                        rtt_key(old(slots)@[a].rtt@.first_sample_time),
+                        rtt_key(pc_since(old(slots)@[a].rtt@.first_sample_time, floor)),
                     ),
                 ),
             forall|a: int| m <= a < 4 ==> #[trigger] slots@[a] == old(slots)@[a],
@@ -211,7 +212,7 @@ pub(in crate::recovery::state) fn fold_all(
         tick(Tracked(b), 1);
         let mut x = slots[m];
         let el = x.id == path && ack_eliciting && !path_datagram && epoch == x.cc.epoch() && match x.rtt.first_sample_time() {
-            Some(f) => time > f,
+            Some(f) => time > f && time > floor,
             None => false,
         };
         x.run.step(time, acked_before, el, Ghost(r));
