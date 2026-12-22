@@ -409,6 +409,11 @@ impl Connection {
         self.tls_out@
     }
 
+    /// A packet was recorded as received and is not logged yet: only within `on_datagram_b`.
+    pub closed spec fn rx_open_spec(&self) -> bool {
+        self.rx_open@
+    }
+
     /// Every datagram `poll_transmit` has returned, in order.
     pub closed spec fn out_log(&self) -> Seq<SpecOutDatagram> {
         self.out_log@

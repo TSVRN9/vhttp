@@ -934,7 +934,12 @@ proof fn lemma_log_unread(v: SpecConn, v2: SpecConn, path: PathId)
         v2.v_close_spec() == v.v_close_spec(),
         v2.v_has_path(path) == v.v_has_path(path),
         rxq_of(v2) == rxq_of(v),
+        forall|k: PacketKind| #[trigger] v2.v_recv(k) == v.v_recv(k),
 {
+    assert forall|k: PacketKind| #[trigger] v2.v_recv(k) == v.v_recv(k) by {
+        unfold::lemma_unfold_v_recv(v, k);
+        unfold::lemma_unfold_v_recv(v2, k);
+    }
     unfold::lemma_unfold_v_phase_spec(v);
     unfold::lemma_unfold_v_phase_spec(v2);
     unfold::lemma_unfold_v_close_spec(v);

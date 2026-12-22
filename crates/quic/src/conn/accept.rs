@@ -250,7 +250,7 @@ impl Connection {
             // Open: its first datagram's packets are processed like any other's.
             r matches Some(c) ==> c.view_spec().v_phase_spec() is Open,
             // Nothing received or sent yet (rfc_conn.rs).
-            r matches Some(c) ==> c.view_spec().rx_log.len() == 0 && crate::rfc_conn::conn_tied(c.view_spec()),
+            r matches Some(c) ==> !c.rx_open_spec() && c.view_spec().rx_log.len() == 0 && crate::rfc_conn::conn_tied(c.view_spec()),
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
     {
         let r = Self::accept_body(first, datagram_len, path, now, rand, local_tp, Tracked(bud));

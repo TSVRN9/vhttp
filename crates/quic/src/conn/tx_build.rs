@@ -1119,6 +1119,7 @@ impl Connection {
             // RFC 9000 §19.16: the connection IDs a client may retire are those sent.
             conn_ids_sent(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             Self::poll_transmit_ensures(*old(self), *final(self), now, r),
+            final(self).rx_open_spec() == old(self).rx_open_spec(),
             // Rule 6 (RFC 9000 §10.2.3): a closing connection's datagram carries its close.
             close_tx_ok(old(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             old(bud).n() - final(bud).n() <= c_tx(),

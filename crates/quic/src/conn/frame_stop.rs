@@ -768,6 +768,7 @@ impl Connection {
         ensures
             Connection::one_judged(o, c, path, len, first, p@, res),
     {
+        reveal(Connection::got_one);
         reveal(Connection::one_judged);
         reveal(Connection::packet_judged);
         reveal(packet_runs);
@@ -781,11 +782,13 @@ impl Connection {
     }
 
     /// `got_at_most` on the connection.
+    #[verifier::opaque]
     pub(super) open(super) spec fn got_one(o: Connection, c: Connection, p: SpecPlain) -> bool {
         forall|k: PacketKind, n: u64| #[trigger] c.recv(k).received_pns().contains(n) ==> o.recv(k).received_pns().contains(n) || k == p.kind && n == p.pn
     }
 
     /// `got_none` on the connection.
+    #[verifier::opaque]
     pub(super) open(super) spec fn got_no(o: Connection, c: Connection) -> bool {
         forall|k: PacketKind, n: u64| #[trigger] c.recv(k).received_pns().contains(n) ==> o.recv(k).received_pns().contains(n)
     }
@@ -844,6 +847,7 @@ impl Connection {
         ensures
             conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, err),
     {
+        reveal(Connection::got_no);
         reveal(Connection::pkts_judged);
         super::bridge::lemma_bridge_recv();
         super::bridge::lemma_bridge_phase_spec();
@@ -871,6 +875,7 @@ impl Connection {
         ensures
             conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, err),
     {
+        reveal(Connection::got_no);
         super::bridge::lemma_bridge_recv();
         super::bridge::lemma_bridge_phase_spec();
         super::bridge::lemma_bridge_close_spec();
@@ -907,6 +912,7 @@ impl Connection {
         ensures
             conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, err),
     {
+        reveal(Connection::got_no);
         reveal(conn_frames_judged);
         super::bridge::lemma_bridge_recv();
         super::bridge::lemma_bridge_phase_spec();

@@ -1074,12 +1074,12 @@ impl Connection {
             old(self).wf(),
             old(self).crypto_room(plains_crypto(crate::protect::plains_view(packets@))),
             old(self).settled(),
-            !old(self).rx_open@,
+            !old(self).rx_open_spec(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             old(bud).n() >= c_dgram(crate::protect::plains_view(packets@)) + c_open(),
         ensures
-            !final(self).rx_open@,
+            !final(self).rx_open_spec(),
             // What the datagram did (api_spec/frame_fx.rs).
             dgram_fx(old(self).view_spec(), final(self).view_spec(), path, datagram_len, crate::protect::plains_view(packets@)),
             Self::on_datagram_ensures_b(*old(self), *final(self), path, datagram_len, packets, error, now, rand),
@@ -1338,6 +1338,7 @@ impl Connection {
                     assert(conn_frames_judged(old(self).view_spec(), self.view_spec(), path, datagram_len, pv, error_code(error))) by {
                         reveal(conn_frames_judged);
                         super::bridge::lemma_bridge_phase_spec();
+                        super::bridge::lemma_bridge_recv();
                     }
                     Connection::lemma_rx_cut(*old(self), *self);
                     Connection::lemma_n9_trans(*old(self), *self, *self, rand_cids(rand@), rand_chals(rand@), rand_spin(rand@));
@@ -1365,6 +1366,7 @@ impl Connection {
         self.on_counted_b(path, datagram_len, known, packets, error, rand, Tracked(bud), Ghost(cx));
         proof {
             Connection::lemma_n9_trans(*old(self), sc, *self, rand_cids(rand@), rand_chals(rand@), rand_spin(rand@));
+            assert(Connection::got_no(*old(self), sc)) by { reveal(Connection::got_no); }
             Connection::lemma_judged_counted(*old(self), sc, *self, path, datagram_len, pv, error_code(error));
             Connection::lemma_work_arrive(*old(self), sc, *self, cx);
             assert(dgram_fx(old(self).view_spec(), self.view_spec(), path, datagram_len, pv)) by {
@@ -1459,6 +1461,7 @@ impl Connection {
             Connection::lemma_still_struct(*self, *self, path);
             Connection::lemma_work_still(*self, *self, cx);
             super::bridge::lemma_bridge_phase_spec();
+            super::bridge::lemma_bridge_recv();
             reveal(conn_frames_judged);
         }
         proof {
@@ -1651,6 +1654,9 @@ impl Connection {
             }
         }
         proof {
+            if self.recv_i == m.recv_i && self.recv_h == m.recv_h && self.recv_1 == m.recv_1 {
+                assert(Connection::got_no(m, *self)) by { reveal(Connection::got_no); reveal(Connection::recv); }
+            }
             if np > 0 {
                 Connection::lemma_dgram_judged(s1, m, *self, path, datagram_len, cx.packets, mr, error_code(error));
             } else {

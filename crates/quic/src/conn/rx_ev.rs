@@ -839,6 +839,7 @@ impl Connection {
         ensures
             Connection::got_one(a, b, cx.packets[i]),
     {
+        reveal(Connection::got_one);
         reveal(Connection::rx_one_work);
         reveal(Connection::rx_work);
         let req = b.rx_rec_req(a, cx.path);
@@ -861,6 +862,7 @@ impl Connection {
         ensures
             Connection::got_no(a, b),
     {
+        reveal(Connection::got_no);
         reveal(Connection::rx_add_work);
         reveal(Connection::rx_work);
         let req = b.rx_rec_req(a, cx.path);

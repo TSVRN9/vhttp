@@ -330,6 +330,7 @@ impl Connection {
             crate::api_spec::conn_step::conn_step_poll_stream_events(old(self).view_spec(), final(self).view_spec(), Seq::empty(), r@),
             old(self).burst_live() ==> final(self).burst_live(),
             old(bud).n() - final(bud).n() <= 3 * old(self).events_spec().len() + 1,
+            final(self).rx_open_spec() == old(self).rx_open_spec(),
     {
         let ghost o = *self;
         let n = self.events.len();
@@ -367,6 +368,7 @@ impl Connection {
             crate::api_spec::conn_step::conn_step_poll_cid_updates(old(self).view_spec(), final(self).view_spec(), Seq::empty(), r@),
             old(self).burst_live() ==> final(self).burst_live(),
             old(bud).n() - final(bud).n() <= 3 * (old(self).updates_spec().len() + 2 * PEER_CID_CAP) + 1,
+            final(self).rx_open_spec() == old(self).rx_open_spec(),
     {
         let ghost o = *self;
         proof { self.lemma_cid_upd_len(); }

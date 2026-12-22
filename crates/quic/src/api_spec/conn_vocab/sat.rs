@@ -84,6 +84,9 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& sat_ctx(z.crypto.ctx_i)
     &&& sat_ctx(z.crypto.ctx_h)
     &&& z.spaces.recv_1.range_count() == 0
+    &&& z.spaces.recv_i.received_pns() == Set::<u64>::empty()
+    &&& z.spaces.recv_h.received_pns() == Set::<u64>::empty()
+    &&& z.spaces.recv_1.received_pns() == Set::<u64>::empty()
     &&& !z.live.live_i && !z.live.live_h && !z.live.complete
     &&& z.streams.streams is None
     &&& z.streams.dead is None
@@ -179,6 +182,20 @@ proof fn lemma_sat_crypto(z: SpecConn)
     }
 }
 
+/// No packet received but, at most, OneRtt packets of the log.
+proof fn lemma_sat_got(z: SpecConn)
+    requires
+        z.spaces.recv_i.received_pns() == Set::<u64>::empty(),
+        z.spaces.recv_h.received_pns() == Set::<u64>::empty(),
+        forall|n: u64| #[trigger] z.spaces.recv_1.received_pns().contains(n) ==> crate::rfc_acks::rx_has(z.rx_log, PacketKind::OneRtt, n),
+    ensures
+        crate::rfc_acks::conn_got_in(z),
+{
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(z, PacketKind::Initial);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(z, PacketKind::Handshake);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(z, PacketKind::OneRtt);
+}
+
 /// `conn_inv` of `z` and `zc`.
 proof fn lemma_sat_inv(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: TransportParams)
     requires
@@ -187,6 +204,9 @@ proof fn lemma_sat_inv(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
         conn_inv(z),
         conn_inv(zc),
 {
+    lemma_sat_got(z);
+    lemma_sat_got(zc);
+    assert(crate::rfc_acks::acks_after(z.out_log, z.rx_log)) by { reveal(crate::rfc_acks::acks_after); }
     crate::conn::lemma_cids_inv_polled(zc);
     crate::conn::lemma_cids_inv_polled(z);
     crate::api_spec::p6::lemma_resp_ratio_empty(z);
@@ -441,6 +461,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.spaces.recv_i.eliciting_since_ack() == 0
     &&& z.spaces.recv_h.eliciting_since_ack() == 0
     &&& z.spaces.recv_1.eliciting_since_ack() == 0
+    &&& z.spaces.recv_i.received_pns() == Set::<u64>::empty()
     &&& z.spaces.recv_h.received_pns() == Set::<u64>::empty()
     &&& z.live == SpecLive { live_i: true, live_h: false, complete: false }
     &&& z.streams == SpecStreams { streams: None, dead: None, events: Seq::empty() }
@@ -752,6 +773,8 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         crate::conn::n9_polled(z),
         z.out_log.len() == 0,
         z.spaces.recv_h.received_pns() == Set::<u64>::empty(),
+        z.spaces.recv_i.received_pns() == Set::<u64>::empty(),
+        forall|n: u64| #[trigger] z.spaces.recv_1.received_pns().contains(n) ==> crate::rfc_acks::rx_has(z.rx_log, PacketKind::OneRtt, n),
         z.paths.paths.ids().len() > 0,
         z.paths.paths.retired_spec() == Map::<u64, SpecPath>::empty(),
         forall|q: u64, i: int| #[trigger] z.paths.paths.has(q) && 0 <= i < z.paths.paths.path(q).amp_trace.len()
@@ -763,6 +786,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         conn_inv(z),
 {
     reveal(crate::api::recovery::burst_ok);
+    lemma_sat_got(z);
     crate::api_spec::p6::lemma_resp_ratio_empty(z);
     crate::api_spec::p6::lemma_sends_none(z);
     crate::api_spec::cid_hist::lemma_cid_reuse_empty(z);
@@ -882,6 +906,8 @@ proof fn lemma_sat_open_inv_a(w: SatOpen, p: SatOpenParts)
     lemma_sat_ev_data(w.tp, w.tp_peer, p);
     lemma_sat_open_tied(w, p);
     let tp = w.tp;
+    let l = w.zs.rx_log;
+    assert(l[w.zy.rx_log.len() as int] == l.last() && crate::rfc_acks::rx_has(l, PacketKind::OneRtt, 0));
     lemma_sat_open_inv1(w.zp, tp);
     lemma_sat_open_inv1(w.zq, tp);
     lemma_sat_open_inv1(w.zo, tp);
@@ -908,6 +934,8 @@ proof fn lemma_sat_open_inv_b(w: SatOpen, p: SatOpenParts)
     lemma_sat_ev_data(w.tp, w.tp_peer, p);
     lemma_sat_open_tied(w, p);
     let tp = w.tp;
+    let l = w.zs.rx_log;
+    assert(l[w.zy.rx_log.len() as int] == l.last() && crate::rfc_acks::rx_has(l, PacketKind::OneRtt, 0));
     lemma_sat_open_inv1(w.ze, tp);
     lemma_sat_open_inv1(w.zb, tp);
     lemma_sat_open_inv1(w.zw, tp);

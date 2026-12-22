@@ -5,7 +5,9 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::ack::ack_contains;
-use crate::api_spec::conn_view::{RxPkt, SpecConn, SpecOutDatagram};
+use crate::api_spec::conn_view::{RxPkt, SpecConn};
+#[cfg(verus_keep_ghost)]
+use crate::datagram::SpecOutDatagram;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::api_spec::sent_log::{acks_known, acks_sound, dgram_acks, pkt_acks};
 use crate::frame::SpecFrame;
