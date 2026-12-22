@@ -1430,23 +1430,23 @@ fn parse_stream(ty: u64, b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
         Some(x) => x,
         None => return (None, Ghost(w1)),
     };
-    let (x, Ghost(w2)) = if ty & 0x04 != 0 {
-        vint_at(b, p1)
+    let (offset, p2, Ghost(w2)) = if ty & 0x04 != 0 {
+        let (x, w) = vint_at(b, p1);
+        match x {
+            Some((v, p)) => (v, p, w),
+            None => return (None, Ghost(w1 + w@)),
+        }
     } else {
-        (Some((0, p1)), Ghost(0))
+        (0, p1, Ghost(0))
     };
-    let (offset, p2) = match x {
-        Some(x) => x,
-        None => return (None, Ghost(w1 + w2)),
-    };
-    let (x, Ghost(w3)) = if ty & 0x02 != 0 {
-        vint_at(b, p2)
+    let (len, p3, Ghost(w3)) = if ty & 0x02 != 0 {
+        let (x, w) = vint_at(b, p2);
+        match x {
+            Some((v, p)) => (v, p, w),
+            None => return (None, Ghost(w1 + w2 + w@)),
+        }
     } else {
-        (Some(((b.len() - p2) as u64, p2)), Ghost(0))
-    };
-    let (len, p3) = match x {
-        Some(x) => x,
-        None => return (None, Ghost(w1 + w2 + w3)),
+        ((b.len() - p2) as u64, p2, Ghost(0))
     };
     let (x, Ghost(wd)) = stream_data_at(b, p3, offset, len);
     let (data, q) = match x {
@@ -1562,14 +1562,14 @@ fn parse_close(ty: u64, b: &[u8]) -> (r: (Option<(Frame, usize)>, Ghost<nat>))
         Some(x) => x,
         None => return (None, Ghost(w1)),
     };
-    let (x, Ghost(w2)) = if app {
-        (Some((0, p1)), Ghost(0))
+    let (frame_type, p2, Ghost(w2)) = if app {
+        (0, p1, Ghost(0))
     } else {
-        vint_at(b, p1)
-    };
-    let (frame_type, p2) = match x {
-        Some(x) => x,
-        None => return (None, Ghost(w1 + w2)),
+        let (x, w) = vint_at(b, p1);
+        match x {
+            Some((v, p)) => (v, p, w),
+            None => return (None, Ghost(w1 + w@)),
+        }
     };
     let (x, Ghost(w3)) = vint_at(b, p2);
     let (len, p3) = match x {
