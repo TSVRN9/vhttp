@@ -26,7 +26,7 @@ use super::feed::kind;
 use super::inv::*;
 use super::*;
 use crate::api_spec::qs_ensures::*;
-use crate::keys::packet_keys_b;
+use crate::keys::key_pair_b;
 #[cfg(verus_keep_ghost)]
 use crate::keys::x_packet_keys;
 use crate::glue::Rand;
@@ -349,9 +349,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             lemma_cost_floor(self.s.mem_len(), 0, 0);
         }
-        let rx = packet_keys_b(client, Tracked(b));
-        let tx = packet_keys_b(server, Tracked(b));
-        let kp = KeyPair { rx, tx };
+        let kp = key_pair_b(client, server, Tracked(b));
         match l {
             Level::Initial => self.keys[0] = Some(kp),
             Level::Handshake => {

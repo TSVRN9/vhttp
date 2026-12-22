@@ -2119,12 +2119,16 @@ fn lucas_factors(
             f0 <= k < f1 ==> factor_ok(qs@, a@, nodes_view(ns@, fs@, nf).take(i as int), #[trigger] fview(fs@)[k])),
         r.1@ == c_lucas_factors(shape(ns@, fs@, nf), i as nat, qs@.len(), qm1@.len(), a@.len(), f0 as nat, f1 as nat),
 {
+    hide(factor_ok);
+    hide(c_lucas_step);
+    hide(shape);
+    hide(nodes_view);
     let ghost mut work: nat = 0;
     let ghost sh = shape(ns@, fs@, nf);
     let ghost prev = nodes_view(ns@, fs@, nf).take(i as int);
     let mut ok = true;
     let mut k = f0;
-    proof {
+    assert(ok == factors_ok_to(qs@, a@, prev, fview(fs@), f0 as int, k as int)) by {
         reveal(factors_ok_to);
     }
     while k < f1
@@ -2155,7 +2159,7 @@ fn lucas_factors(
         }
         k += 1;
     }
-    proof {
+    assert(ok == (forall|j: int| f0 <= j < f1 ==> factor_ok(qs@, a@, prev, #[trigger] fview(fs@)[j]))) by {
         reveal(factors_ok_to);
     }
     (ok, Ghost(work))

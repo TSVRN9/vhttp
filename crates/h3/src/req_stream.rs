@@ -248,7 +248,7 @@ impl<H: HeadDec> ReqStream<H> {
             self.in_trailers() ==> self.bytes() == 0,
     {
         if let Some(h) = self.hd {
-            h.lemma_wf();
+            H::lemma_wf(&h);
         }
     }
 

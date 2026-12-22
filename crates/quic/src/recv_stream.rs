@@ -962,28 +962,6 @@ pub proof fn lemma_stop_ev_push(id: u64, window: u64, t: Seq<SpecRecvIn>, i: Spe
     }
 }
 
-/// Inputs with no `PeerStop` and no `TakeStop` keep `stop_ev`.
-pub proof fn lemma_stop_ev_ext(id: u64, window: u64, t: Seq<SpecRecvIn>, u: Seq<SpecRecvIn>)
-    requires
-        forall|k: int| 0 <= k < u.len() ==> !(#[trigger] u[k] is PeerStop || u[k] is TakeStop),
-    ensures
-        rfc_recv(id, window, t + u).stop_ev == rfc_recv(id, window, t).stop_ev,
-    decreases u.len(),
-{
-    if u.len() == 0 {
-        assert(t + u =~= t);
-    } else {
-        let p = u.drop_last();
-        assert forall|k: int| 0 <= k < p.len() implies !(#[trigger] p[k] is PeerStop || p[k] is TakeStop) by {
-            assert(p[k] == u[k]);
-        }
-        lemma_stop_ev_ext(id, window, t, p);
-        assert(t + u =~= (t + p).push(u.last()));
-        assert(u.last() == u[u.len() - 1]);
-        lemma_stop_ev_push(id, window, t + p, u.last());
-    }
-}
-
 /// The first queued event holds every byte not yet taken: a second queued event is a `Reset` (EVCAP-R4).
 pub proof fn lemma_unpolled_head(id: u64, s: SpecRecv)
     requires
@@ -1748,7 +1726,7 @@ impl RecvStream {
         self.credit.lemma_wf();
         lemma_polled_split(self.id, self.rfc());
         if let Some(r) = self.re {
-            r.lemma_wf();
+            Reassembly::lemma_wf(&r);
         }
     }
 
@@ -3110,7 +3088,7 @@ impl RecvStream {
                 * self.buffered_phys(),
     {
         if let Some(r) = self.re {
-            r.lemma_heap_bytes();
+            Reassembly::lemma_heap_bytes(&r);
             let p = r.pages();
             assert((PAGE as nat) * r.heap_bytes() <= (PAGE as nat) * ((NP_MAX * SLOT_BYTES) as nat) + page_bytes() * (p
                 * (PAGE as nat))) by (nonlinear_arith)

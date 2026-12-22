@@ -3,12 +3,14 @@ attr crates/byteq/src/capvec.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/byteq/src/capvec.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/byteq/src/capvec.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/byteq/src/capvec.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/byteq/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
 mod crates/byteq/src/lib.rs pub arena ;
 mod crates/byteq/src/lib.rs pub avl ;
 mod crates/byteq/src/lib.rs pub budget ;
 mod crates/byteq/src/lib.rs pub capvec ;
 mod crates/byteq/src/lib.rs pub chunks ;
 mod crates/byteq/src/lib.rs pub queue ;
+mod crates/byteq/src/lib.rs pub wipe ;
 attr crates/byteq/src/queue.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/crypto/src/bignum.rs # [ cfg ( test ) ]
 mod crates/crypto/src/bignum.rs tests {
@@ -147,6 +149,7 @@ mod crates/ctmir/src/lib.rs pub claim ;
 mod crates/ctmir/src/lib.rs pub front ;
 mod crates/ctmir/src/lib.rs pub ub ;
 mod crates/ctmir/src/lib.rs pub typed ;
+mod crates/ctmir/src/lib.rs pub fmain ;
 macro crates/ctmir/src/schema.rs macro_rules
 mod crates/h3/src/api_spec/mod.rs pub h3_codes ;
 mod crates/h3/src/api_spec/mod.rs pub h3_glue ;
@@ -244,6 +247,8 @@ debug crates/quic/src/ack.rs struct AckRanges
 attr crates/quic/src/ack.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/ack.rs # [ cfg ( feature = "test-support" ) ]
 attr crates/quic/src/ack_track.rs # [ cfg ( feature = "test-support" ) ]
+attr crates/quic/src/admission.rs # [ cfg ( test ) ]
+mod crates/quic/src/admission.rs mac_eq_test {
 attr crates/quic/src/aead.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
 attr crates/quic/src/aead.rs # [ cfg_attr ( feature = "test-support" , derive ( PartialEq , Eq ) ) ]
 attr crates/quic/src/aead.rs # [ cfg ( feature = "test-support" ) ]
@@ -274,6 +279,7 @@ mod crates/quic/src/api_spec/mod.rs pub h3s_rr ;
 mod crates/quic/src/api_spec/mod.rs pub h3s_view ;
 mod crates/quic/src/api_spec/mod.rs pub p10a ;
 mod crates/quic/src/api_spec/mod.rs pub p4d ;
+mod crates/quic/src/api_spec/mod.rs pub p4d_order ;
 mod crates/quic/src/api_spec/mod.rs pub p4d_pipe ;
 mod crates/quic/src/api_spec/mod.rs pub p6 ;
 mod crates/quic/src/api_spec/mod.rs pub p9c ;
@@ -350,6 +356,7 @@ attr crates/quic/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature 
 mod crates/quic/src/lib.rs pub ack ;
 mod crates/quic/src/lib.rs pub codec_c ;
 mod crates/quic/src/lib.rs pub ack_track ;
+mod crates/quic/src/lib.rs pub admission ;
 mod crates/quic/src/lib.rs pub aead ;
 mod crates/quic/src/lib.rs pub amp ;
 mod crates/quic/src/lib.rs pub bits ;
@@ -613,4 +620,3 @@ debug crates/tls/src/negotiate.rs enum Choice
 mod crates/wire/src/lib.rs pub rfcq ;
 mod crates/wire/src/lib.rs pub varint ;
 mod crates/wire/src/varint.rs derived_specs {
-mod crates/wire/src/varint.rs derived_proofs {

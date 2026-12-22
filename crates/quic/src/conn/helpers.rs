@@ -295,6 +295,7 @@ pub(super) fn copy_tp(t: &TransportParams) -> (r: TransportParams)
         disable_active_migration: t.disable_active_migration,
         active_connection_id_limit: t.active_connection_id_limit,
         initial_source_connection_id: copy_opt(&t.initial_source_connection_id),
+        retry_source_connection_id: copy_opt(&t.retry_source_connection_id),
     }
 }
 
@@ -485,30 +486,6 @@ pub open spec fn rec_frames(s: Seq<SentPacket>) -> nat
         0
     } else {
         rec_frames(s.drop_last()) + s.last().frames@.len()
-    }
-}
-
-pub proof fn lemma_rec_frames_take(s: Seq<SentPacket>, i: int)
-    requires
-        0 <= i < s.len(),
-    ensures
-        rec_frames(s.take(i + 1)) == rec_frames(s.take(i)) + s[i].frames@.len(),
-{
-    assert(s.take(i + 1).drop_last() =~= s.take(i));
-}
-
-pub proof fn lemma_rec_frames_le(s: Seq<SentPacket>, i: int)
-    requires
-        0 <= i <= s.len(),
-    ensures
-        rec_frames(s.take(i)) <= rec_frames(s),
-    decreases s.len() - i,
-{
-    if i == s.len() {
-        assert(s.take(i) =~= s);
-    } else {
-        lemma_rec_frames_take(s, i);
-        lemma_rec_frames_le(s, i + 1);
     }
 }
 

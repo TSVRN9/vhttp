@@ -467,6 +467,20 @@ pub proof fn lemma_unfold_v_dead_view(this: SpecConn)
 {
 }
 
+/// `v_deadline_passed`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_deadline_passed(this: SpecConn, t: u64)
+    ensures
+        this.v_deadline_passed(t) == ({
+            match this.lc.lc.phase_spec() {
+                Phase::Open => (this.v_idle_term() is Some && t >= this.v_idle_term()->0) || (!this.live.complete && t >= this.hs.hs_dl),
+                Phase::Closing | Phase::Draining => this.lc.lc.deadline_spec() is Some && t >= this.lc.lc.deadline_spec()->0,
+                Phase::Closed => false,
+            }
+        }),
+{
+}
+
 /// `v_events_spec`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_events_spec(this: SpecConn)
@@ -930,10 +944,7 @@ pub proof fn lemma_unfold_v_responses_echoed(this: SpecConn, o: SpecConn, d: Spe
 pub proof fn lemma_unfold_v_room_spec(this: SpecConn, k: PacketKind, left: nat)
     ensures
         this.v_room_spec(k, left) == ({
-            let pn = this.v_sent(k).next_pn_spec();
-            let la = this.v_sent(k).largest_acked_spec();
-            let n: nat = if pn_len_ok(pn, la, 1) { 1 } else if pn_len_ok(pn, la, 2) { 2 } else if pn_len_ok(pn, la, 3) { 3 } else { 4 };
-            let need = this.v_header_bytes_spec(k) + n + AEAD_TAG_LEN + 3;
+            let need = this.v_header_bytes_spec(k) + 4 + AEAD_TAG_LEN + 3;
             if left < need { None } else { Some((left - need) as nat) }
         }),
 {
@@ -1104,6 +1115,11 @@ pub proof fn lemma_unfold_v_timed_out(this: SpecConn, o: SpecConn, now: u64)
             &&& o.lc.lc.phase_spec() is Open && !o.live.complete && now >= o.hs.hs_dl ==> this.lc.lc.phase_spec() is Closed
             &&& (o.lc.lc.phase_spec() is Closing || o.lc.lc.phase_spec() is Draining) && o.lc.lc.deadline_spec() is Some
                 && now >= o.lc.lc.deadline_spec()->0 ==> this.lc.lc.phase_spec() is Closed
+            &&& this.paths.paths.active_spec() != o.paths.paths.active_spec() ==> expired(o.paths.paths.path(o.paths.paths.active_spec()), this.now, o.v_pto_spec())
+                && crate::api_spec::p10a::fallback_target(this.paths.paths.hist_spec(), this.paths.paths) == Some(this.paths.paths.active_spec())
+            &&& this.lc.lc.phase_spec() is Closed && !(o.lc.lc.phase_spec() is Closed) ==> o.v_deadline_passed(this.now) || (
+                expired(o.paths.paths.path(o.paths.paths.active_spec()), this.now, o.v_pto_spec())
+                && crate::api_spec::p10a::no_fallback(this.paths.paths, this.cids.peer_cids.entries()))
         }),
 {
 }

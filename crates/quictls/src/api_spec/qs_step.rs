@@ -226,7 +226,8 @@ pub open spec fn pump_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
 }
 
 /// `pump_backlog(now, r) -> (ev, progress)`: today's ensures (D13's progress and measure), and on an open connection the
-/// composition above, so a close carries the code its step's relation pins.
+/// composition above, so a close carries the code its step's relation pins; and the key phase's steps (`pump_mid_kp`).
+/// The TLS transcript part of the composition is the fill QT-*'s.
 #[verifier::opaque]
 pub open spec fn pump_step(
     old: SpecQuicServer,
@@ -246,6 +247,11 @@ pub open spec fn pump_step(
         #[trigger] pump_mid(old, now, r, new, ev, v1, v2, v3)
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
+    // RFC 9001 §6: the key phase and its secrets, once 1-RTT is complete, only forgotten with the 1-RTT keys.
+    &&& old.kp is Some && old.v_conn_spec().v_live(PacketKind::OneRtt) ==> new.kp == kp_synced(new.keys, old.kp)
+        && new.sec == sec_synced(new.keys, old.sec) && new.failed_lh == old.failed_lh
+    &&& exists|s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer| #[trigger]
+        pump_mid_kp(old, now, r, new, s2, s2b, s3, s3c)
 }
 
 /// `send_response(id, resp) -> (r, ev)`: through `H3ServerApi::send_response`, the key slots synced.
