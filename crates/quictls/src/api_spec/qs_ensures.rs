@@ -66,6 +66,8 @@ use tls::api_spec::SpecTls;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use tls::api::allowed_tls_err;
 #[allow(unused_imports)]
+use tls::codes::ALERT_UNEXPECTED_MESSAGE;
+#[allow(unused_imports)]
 use tls::config::SpecCertChain;
 #[allow(unused_imports)]
 use tls::flight::SpecTlsEvent;
@@ -117,6 +119,28 @@ pub open spec fn v_past_received(c: SpecConn, k: PacketKind, end: nat) -> bool {
     exists|p: nat| p >= end && #[trigger] c.v_crypto_received(k, p)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
+//# *  If the packet is from a previously installed encryption level, it
+//# MUST NOT contain data that extends past the end of previously
+//# received data in that flow.
+/// `superseded`'s refusal: TLS has left Initial, and Initial CRYPTO data arrived at or past the end of what had been
+/// received there when it did (`init_end`).
+pub open spec fn v_superseded_refusal(s: SpecQuicServer) -> bool {
+    !(s.v_level_spec() is Initial) && v_past_received(s.v_conn_spec(), PacketKind::Initial, s.init_end as nat)
+}
+
+/// Non-vacuity witness (rule 5): nothing is refusable while TLS receives at Initial, nor when every Initial byte
+/// received is before `init_end`; one byte at `init_end` is.
+pub proof fn lemma_v_superseded_refusal_rejects(s: SpecQuicServer)
+    ensures
+        !v_superseded_refusal(SpecQuicServer { level: Level::Initial, ..s }),
+        (forall|p: nat| #[trigger] s.v_conn_spec().v_crypto_received(PacketKind::Initial, p) ==> p < s.init_end)
+            ==> !v_superseded_refusal(s),
+        s.level is Handshake && s.v_conn_spec().v_crypto_received(PacketKind::Initial, s.init_end as nat)
+            ==> v_superseded_refusal(s),
+{
+}
+
 /// RFC 9001 §4.1.3's "data from a previous encryption level that TLS has not consumed" at
 /// level `l` (space `k`): bytes in TLS's reader, or bytes received at or past the end of what
 /// was handed to TLS.
@@ -137,16 +161,22 @@ pub open spec fn v_key_changes_refusal(s: SpecQuicServer, ev: Seq<SpecTlsEvent>)
     ||| v_spec_key_events(ev).1 && v_tls_unconsumed(s, Level::Handshake, PacketKind::Handshake)
 }
 
-/// `v_key_changes_refusal` is not vacuous: a server whose TLS has consumed all Initial and Handshake data changes keys.
-proof fn lemma_v_key_changes_refusal_rejects(s: SpecQuicServer, ev: Seq<SpecTlsEvent>)
-    requires
-        spec_reader(s.tls.hs, Level::Initial).len() == 0,
-        spec_reader(s.tls.hs, Level::Handshake).len() == 0,
-        forall|p: nat| #[trigger] s.v_conn_spec().v_crypto_received(PacketKind::Initial, p) ==> p < s.v_fed_spec(Level::Initial),
-        forall|p: nat| #[trigger] s.v_conn_spec().v_crypto_received(PacketKind::Handshake, p) ==> p < s.v_fed_spec(Level::Handshake),
+/// Non-vacuity witness (rule 5): a batch that gives no key is never refusable, whatever is unread, and neither is any
+/// batch with nothing unread; `Complete` over unread Handshake data is.
+pub proof fn lemma_v_key_changes_refusal_rejects(s: SpecQuicServer, ev: Seq<SpecTlsEvent>)
     ensures
-        !v_key_changes_refusal(s, ev),
+        !v_key_changes_refusal(s, Seq::empty()),
+        !v_tls_unconsumed(s, Level::Initial, PacketKind::Initial) && !v_tls_unconsumed(
+            s,
+            Level::Handshake,
+            PacketKind::Handshake,
+        ) ==> !v_key_changes_refusal(s, ev),
+        v_tls_unconsumed(s, Level::Handshake, PacketKind::Handshake) ==> v_key_changes_refusal(
+            s,
+            seq![SpecTlsEvent::Complete],
+        ),
 {
+    assert(seq![SpecTlsEvent::Complete][0] is Complete);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-7.4
@@ -181,12 +211,12 @@ pub open spec fn v_tp_refusal(c: SpecConn, b: Seq<u8>) -> bool {
     }
 }
 
-/// `v_tp_refusal` is not vacuous: parameters that parse and name the client's Source Connection ID are not refused.
-proof fn lemma_v_tp_refusal_rejects(c: SpecConn)
-    requires
-        c.v_client_scid_spec() == seq![0xabu8],
+/// Non-vacuity witness (rule 5): the block of one valid initial_source_connection_id, 0xab, is refusable exactly when
+/// the client's Source Connection ID is not 0xab (RFC 9000 §7.3).
+pub proof fn lemma_v_tp_refusal_rejects(c: SpecConn)
     ensures
-        !v_tp_refusal(c, seq![0x0fu8, 0x01u8, 0xabu8]),
+        c.v_client_scid_spec() == seq![0xabu8] ==> !v_tp_refusal(c, seq![0x0fu8, 0x01u8, 0xabu8]),
+        c.v_client_scid_spec() != seq![0xabu8] ==> v_tp_refusal(c, seq![0x0fu8, 0x01u8, 0xabu8]),
 {
     lemma_allowed_tp_err_rejects();
 }
@@ -204,13 +234,13 @@ pub open spec fn v_complete_refusal(c: SpecConn) -> bool {
         && c.v_streams_known_spec())
 }
 
-/// `v_complete_refusal` is not vacuous: with the client's parameters and the stream table, no refusal.
-proof fn lemma_v_complete_refusal_rejects(c: SpecConn)
-    requires
-        c.v_peer_tp_known_spec(),
-        c.v_streams_known_spec(),
+/// Non-vacuity witness (rule 5): a connection already complete, or holding the client's transport parameters and the
+/// stream table, is not refusable; one neither complete nor holding the parameters is.
+pub proof fn lemma_v_complete_refusal_rejects(c: SpecConn)
     ensures
-        !v_complete_refusal(c),
+        c.v_live(PacketKind::OneRtt) ==> !v_complete_refusal(c),
+        c.v_peer_tp_known_spec() && c.v_streams_known_spec() ==> !v_complete_refusal(c),
+        !c.v_live(PacketKind::OneRtt) && !c.v_peer_tp_known_spec() ==> v_complete_refusal(c),
 {
 }
 
@@ -238,11 +268,18 @@ pub open spec fn v_apply_refusal(s: SpecQuicServer, ev: Seq<SpecTlsEvent>, code:
             && v_complete_refusal(s.v_conn_spec())
 }
 
-/// `v_apply_refusal` is not vacuous: an empty batch closes with no code.
-proof fn lemma_v_apply_refusal_rejects(s: SpecQuicServer, code: u64)
+/// Non-vacuity witness (rule 5): an empty batch may not close at all, and no batch may close with a code other than the
+/// three.
+pub proof fn lemma_v_apply_refusal_rejects(s: SpecQuicServer, ev: Seq<SpecTlsEvent>, code: u64)
     ensures
         !v_apply_refusal(s, Seq::empty(), code),
+        code != PROTOCOL_VIOLATION && code != TRANSPORT_PARAMETER_ERROR && code != INTERNAL_ERROR ==> !v_apply_refusal(
+            s,
+            ev,
+            code,
+        ),
 {
+    lemma_v_key_changes_refusal_rejects(s, ev);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-4.8
@@ -275,9 +312,11 @@ pub open spec fn v_feed_refusal(
     }
 }
 
-/// `v_feed_refusal` is not vacuous: an alert `e` TLS fails with (internal_error for a signature our key cannot make
-/// included) closes only with its own code.
-proof fn lemma_v_feed_refusal_rejects(
+/// Non-vacuity witness (rule 5): a TLS that failed with unexpected_message may close with that alert's code only: not
+/// with another alert's, nor with a code of the events' application.
+/// And a server on which TLS fails with alert `e` (internal_error for a signature our key cannot make included) closes
+/// only with that alert's own code.
+pub proof fn lemma_v_feed_refusal_rejects(
     s: SpecQuicServer,
     h: SpecServerHs,
     cfg: Seq<SpecCertChain>,
@@ -285,12 +324,26 @@ proof fn lemma_v_feed_refusal_rejects(
     l: Level,
     data: Seq<u8>,
     rand: Seq<u8>,
+    code: u64,
     e: u64,
 )
-    requires
-        spec_on_crypto(cfg, tp, s.tls.hs, l, data, rand).1 == Err::<Seq<SpecTlsEvent>, u64>(e),
     ensures
-        !v_feed_refusal(s, h, cfg, tp, l, data, rand, (v_report_code(e) + 1) as u64),
+        spec_on_crypto(cfg, tp, s.tls.hs, l, data, rand).1 == Err::<Seq<SpecTlsEvent>, u64>(e) ==> !v_feed_refusal(
+            s,
+            h,
+            cfg,
+            tp,
+            l,
+            data,
+            rand,
+            (v_report_code(e) + 1) as u64,
+        ),
+        ({
+            let hs = SpecServerHs { phase: SpecPhase::Failed, err: ALERT_UNEXPECTED_MESSAGE, ..s.tls.hs };
+            let f = SpecQuicServer { tls: SpecTls { hs, ..s.tls }, ..s };
+            &&& code != ALERT_UNEXPECTED_MESSAGE ==> !v_feed_refusal(f, hs, s.tls.cfg, s.tls.tp, l, data, rand, code)
+            &&& v_feed_refusal(f, hs, s.tls.cfg, s.tls.tp, l, data, rand, ALERT_UNEXPECTED_MESSAGE)
+        }),
 {
 }
 
