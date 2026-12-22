@@ -3,6 +3,8 @@ use crate::pager::*;
 #[allow(unused_imports)]
 use crate::redo::*;
 #[allow(unused_imports)]
+use crate::store::*;
+#[allow(unused_imports)]
 use crate::vol::*;
 use db_disk::disk::*;
 #[allow(unused_imports)]
@@ -279,7 +281,8 @@ impl<D: Disk> TreeKv<D> {
         requires
             self.wf(),
         ensures
-            self.dead() == self.dev().dead,
+            self.dev().dead ==> self.dead(),
+            self.dead() && !self.dev().dead ==> self.faulty(),
             self.dev().trace.len() > 0,
             self.dev().trace.last() == self.dev().media,
     {
@@ -533,6 +536,8 @@ impl<D: Disk> TreeKv<D> {
         hide(steps);
         hide(harmless);
         hide(unhurt);
+        hide(rec);
+        hide(file_ok);
         let ghost d0 = dev@;
         let ghost m0 = dev@.media;
         proof {
@@ -597,6 +602,11 @@ impl<D: Disk> TreeKv<D> {
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
             },
     {
+        hide(rec);
+        hide(file_ok);
+        hide(steps);
+        hide(harmless);
+        hide(unhurt);
         let ghost d0 = dev@;
         let ghost m0 = dev@.media;
         proof {

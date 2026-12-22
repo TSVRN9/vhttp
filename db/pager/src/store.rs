@@ -508,6 +508,7 @@ impl<D: Disk> Store<D> {
             self.dev().trace.len() > 0,
             self.dev().trace.last() == self.dev().media,
             2 <= self.cap() <= 1_002_000,
+            self.file().pages.len() == self.count(),
     {
         hide(rests);
         hide(journal_good);
@@ -659,8 +660,10 @@ impl<D: Disk> Store<D> {
     }
 
     /// Bytes `n` of one more batch fit with those that wait.
-    pub closed spec fn fits(&self, n: nat) -> bool {
-        self.duo.log().fits(n)
+    pub open spec fn fits(&self, n: nat) -> bool {
+        &&& n <= u32::MAX
+        &&& encode(self.buffered()).len() + 4 + n + DATA <= usize::MAX
+        &&& chunks_len(encode(self.buffered()).len() + 4 + n) <= self.room()
     }
 
     /// Adds a batch to those that wait. Nothing reaches the device.
