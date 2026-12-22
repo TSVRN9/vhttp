@@ -6,7 +6,8 @@
 //! objects lie is not the program's to say, so the claim is that some placement fits (`Places`); it is chosen after the machine's run, and one that breaks
 //! the semantics' contract for it (`Er::Env`) does not count.
 //!
-//! **What it leaves open.** After undefined behaviour of the MIR nothing is claimed; `defined` says that there is none, and with it the claim is exact
+//! **What it leaves open.** After undefined behaviour of the MIR nothing is claimed, nor after an integer was read from memory that holds a pointer
+//! (`EEnv::whole`), as the executable has another address there; `defined` says that there is none, and with it the claim is exact
 //! (`runs_exactly`). After a panic the machine may only write to stderr and exit with 101, as the panic handler does (`rt::sys::die`): so a run that goes on
 //! to serve is not excused by a panic, nor by an allocation the placement lets fail.
 #[cfg(verus_keep_ghost)]
@@ -74,7 +75,7 @@ pub struct Places {
 pub open spec fn env_of(me: MirEnv, pl: Places) -> EEnv {
     EEnv {
         io: |io: ctmir::sem_eff::Io, c: ctmir::sem_eff::IoCall| { let r = me(io_in(io), call_in(c)); ctmir::sem_eff::IoRet { ret: r.ret, got: r.got } },
-        map: pl.map, heap: pl.heap, stack: pl.stack, glob: pl.glob, func: pl.func, cmp: pl.cmp, strict: false,
+        map: pl.map, heap: pl.heap, stack: pl.stack, glob: pl.glob, func: pl.func, cmp: pl.cmp, strict: false, whole: true,
     }
 }
 

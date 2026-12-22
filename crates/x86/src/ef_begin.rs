@@ -134,7 +134,7 @@ pub open spec fn fx_at(m: MirCrate, fx: Fx, at: spec_fn(nat) -> nat) -> bool { f
 
 /// An environment that places the globals and functions as `fx` does.
 pub open spec fn env_fx(fx: Fx) -> EEnv {
-    EEnv { io: |_i, _c| arbitrary(), map: |_s, _n| arbitrary(), heap: |_s, _n, _a| None, stack: |_s, _n, _a| None, glob: fx.glob, func: fx.func, cmp: fx.cmp, strict: false }
+    EEnv { io: |_i, _c| arbitrary(), map: |_s, _n| arbitrary(), heap: |_s, _n, _a| None, stack: |_s, _n, _a| None, glob: fx.glob, func: fx.func, cmp: fx.cmp, strict: false, whole: true }
 }
 
 /// **The first pair.**

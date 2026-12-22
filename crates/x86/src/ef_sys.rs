@@ -452,12 +452,12 @@ pub open spec fn call_of(mem: Mem, nr: nat, a: Seq<nat>) -> ctmir::sem_eff::IoCa
 }
 
 /// **A call of the kernel but `mmap` and `exit_group`.** Where MIR's environment answers as the kernel did, `sys_leaf` returns what the machine has in rax, with
-/// the same exchange, and the memories are related.
+/// the same exchange, and the memories are related. Without `named` the call is undefined.
 #[verifier::spinoff_prover]
 pub proof fn thm_sys(kn: Known, e: ctmir::sem_eff::EEnv, mem: Mem, io: ctmir::sem_eff::Io, l: Lie, vs: Seq<EV>, nr: nat, a: Seq<nat>, c: MState, d: MState) -> (mem2: Mem)
     requires
         mem_rep(kn, mem, l, c), mem_apart(mem), whole_objs(mem), args_ok(kn, mem, l, nr, a, c), asked(vs, nr, a), es::scall(mem, nr, a) is Some,
-        nr != es::nr_mmap(), nr != es::nr_exit(), sys_post(c, d), (e.io)(io, call_of(mem, nr, a)) == ret_of(c, d),
+        nr != es::nr_mmap(), nr != es::nr_exit(), es::named(mem, nr, a, vs), sys_post(c, d), (e.io)(io, call_of(mem, nr, a)) == ret_of(c, d),
     ensures
         io_abs(c, d) == Some((call_in(call_of(mem, nr, a)), IoRet { ret: d.gpr[0], got: ret_of(c, d).got })),
         es::sys_leaf(e, mem, io, vs) == LRes::Val(mem2, io.push((call_of(mem, nr, a), ret_of(c, d))), enc(d.gpr[0] as nat, 8, None)),
@@ -468,6 +468,7 @@ pub proof fn thm_sys(kn: Known, e: ctmir::sem_eff::EEnv, mem: Mem, io: ctmir::se
     hide(mem_apart);
     hide(args_ok);
     hide(es::scall);
+    hide(es::named);
     hide(asked);
     hide(num_arg);
     hide(outs_ok);

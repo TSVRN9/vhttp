@@ -7,48 +7,50 @@ use std::vec::Vec;
 use core::mem::{transmute, MaybeUninit};
 use core::ptr::addr_of;
 
-/// The programs, the kind of undefined behaviour, and whether only the strict mode refuses it.
-pub const BAD: &[(&str, &str, bool)] = &[
-    ("b_use_after_free", "Pointer", false),
-    ("b_dangling_stack", "Pointer", false),
-    ("b_out_of_bounds", "Pointer", false),
-    ("b_offset_out", "Arith", false),
-    ("b_null", "Pointer", false),
-    ("b_int_ptr", "Pointer", false),
-    ("b_neighbour", "Pointer", false),
-    ("b_misaligned", "Align", false),
-    ("b_uninit", "Invalid", false),
-    ("b_padding", "Invalid", false),
-    ("b_bool", "Invalid", false),
-    ("b_char", "Invalid", false),
-    ("b_enum", "Invalid", false),
-    ("b_null_ref", "Invalid", false),
-    ("b_nonzero", "Invalid", false),
-    ("b_add", "Arith", false),
-    ("b_shl", "Arith", false),
-    ("b_mul_signed", "Arith", false),
-    ("b_double_free", "Alloc", false),
-    ("b_free_size", "Alloc", false),
-    ("b_free_stack", "Alloc", false),
-    ("b_free_inner", "Alloc", false),
-    ("b_realloc_stale", "Pointer", false),
-    ("b_alloc_zero", "Alloc", false),
-    ("b_write_const", "ReadOnly", false),
-    ("b_unreachable", "Unreachable", false),
-    ("b_assume", "Unreachable", false),
-    ("b_index", "Unreachable", false),
-    ("b_copy_overlap", "Alias", false),
-    ("b_int_of_ptr_bytes", "Invalid", false),
-    ("b_ptr_dist", "Arith", false),
-    ("b_write_shared", "Alias", true),
-    ("b_shared_changed", "Alias", true),
-    ("b_two_muts", "Alias", true),
-    ("b_variant_projection", "Inactive", true),
-    ("b_variant_meta", "Inactive", true),
-    ("b_follow_dangling", "Pointer", true),
-    ("b_follow_short", "Pointer", true),
-    ("b_dead_mut_arg", "Inactive", true),
-    ("b_short_mut_arg", "Pointer", true),
+/// The programs, the kind of undefined behaviour, and in which mode it is that: in each, only under `strict`, or only under `whole`.
+pub const BAD: &[(&str, &str, &str)] = &[
+    ("b_use_after_free", "Pointer", "ub"),
+    ("b_dangling_stack", "Pointer", "ub"),
+    ("b_out_of_bounds", "Pointer", "ub"),
+    ("b_offset_out", "Arith", "ub"),
+    ("b_null", "Pointer", "ub"),
+    ("b_int_ptr", "Pointer", "ub"),
+    ("b_neighbour", "Pointer", "ub"),
+    ("b_misaligned", "Align", "ub"),
+    ("b_uninit", "Invalid", "ub"),
+    ("b_padding", "Invalid", "ub"),
+    ("b_bool", "Invalid", "ub"),
+    ("b_char", "Invalid", "ub"),
+    ("b_enum", "Invalid", "ub"),
+    ("b_null_ref", "Invalid", "ub"),
+    ("b_nonzero", "Invalid", "ub"),
+    ("b_add", "Arith", "ub"),
+    ("b_shl", "Arith", "ub"),
+    ("b_mul_signed", "Arith", "ub"),
+    ("b_double_free", "Alloc", "ub"),
+    ("b_free_size", "Alloc", "ub"),
+    ("b_free_stack", "Alloc", "ub"),
+    ("b_free_inner", "Alloc", "ub"),
+    ("b_realloc_stale", "Pointer", "ub"),
+    ("b_alloc_zero", "Alloc", "ub"),
+    ("b_write_const", "ReadOnly", "ub"),
+    ("b_unreachable", "Unreachable", "ub"),
+    ("b_assume", "Unreachable", "ub"),
+    ("b_index", "Unreachable", "ub"),
+    ("b_copy_overlap", "Alias", "ub"),
+    ("b_int_of_ptr_bytes", "Invalid", "ub"),
+    ("b_ptr_dist", "Arith", "ub"),
+    ("b_write_shared", "Alias", "strict"),
+    ("b_shared_changed", "Alias", "strict"),
+    ("b_two_muts", "Alias", "strict"),
+    ("b_variant_projection", "Inactive", "strict"),
+    ("b_variant_meta", "Inactive", "strict"),
+    ("b_follow_dangling", "Pointer", "strict"),
+    ("b_follow_short", "Pointer", "strict"),
+    ("b_dead_mut_arg", "Inactive", "strict"),
+    ("b_short_mut_arg", "Pointer", "strict"),
+    ("b_int_of_ptr", "Invalid", "whole"),
+    ("b_half_ptrs", "Invalid", "whole"),
 ];
 
 pub fn b_use_after_free() -> u64 {
@@ -290,4 +292,20 @@ pub fn b_short_mut_arg() -> u64 {
     let mut x = id(5u32);
     let r: &mut [u32; 2] = unsafe { transmute(&raw mut x) };
     unused(r)
+}
+
+/// Defined in Rust, as the address; not under `EEnv::whole`.
+pub fn b_int_of_ptr() -> u64 {
+    let x = id(7u64);
+    let p = id(&x as *const u64);
+    let a = unsafe { *(addr_of!(p) as *const usize) };
+    (a == p.addr()) as u64
+}
+
+/// The two halves of two pointers, read as one.
+pub fn b_half_ptrs() -> u64 {
+    let (x, y) = (id([1u64, 2]), id(3u64));
+    let ps = id([x.as_ptr(), &y as *const u64]);
+    let q = unsafe { core::ptr::read_unaligned((addr_of!(ps) as *const u8).add(id(4)) as *const *const u64) };
+    (q.addr() != 0) as u64
 }
