@@ -194,6 +194,7 @@ impl Connection {
                     ) ==> old(self).paths.path(r).peer_used == old(self).paths.path(q).peer_used
             },
         ensures
+            final(self).paths.hist_spec() == old(self).paths.hist_spec(),
             Connection::n9_kept(*old(self), *final(self)),
             Connection::moved_dcid(*old(self), *final(self)),
             final(self).crypto_same(*old(self)),
@@ -305,6 +306,7 @@ impl Connection {
             old(self).dcids_weak(),
             old(self).paths.has(q),
         ensures
+            final(self).paths.hist_spec() == old(self).paths.hist_spec(),
             Connection::n9_kept(*old(self), *final(self)),
             Connection::moved_dcid(*old(self), *final(self)),
             final(self).crypto_same(*old(self)),

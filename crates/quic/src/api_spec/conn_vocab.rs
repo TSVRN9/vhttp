@@ -360,6 +360,16 @@ impl SpecConn {
         self.streams.dead
     }
 
+    /// The deadline that ends the connection has passed at `t`: the idle timeout (§10.1) or the closing or draining
+    /// period's end (§10.2).
+    pub closed spec fn v_deadline_passed(&self, t: u64) -> bool {
+        match self.lc.lc.phase_spec() {
+            Phase::Open => self.v_idle_term() is Some && t >= self.v_idle_term()->0,
+            Phase::Closing | Phase::Draining => self.lc.lc.deadline_spec() is Some && t >= self.lc.lc.deadline_spec()->0,
+            Phase::Closed => false,
+        }
+    }
+
     pub closed spec fn v_events_spec(&self) -> Seq<StreamEvent> {
         self.streams.events
     }
@@ -790,6 +800,14 @@ impl SpecConn {
         // §10.2.
         &&& (o.lc.lc.phase_spec() is Closing || o.lc.lc.phase_spec() is Draining) && o.lc.lc.deadline_spec() is Some
             && now >= o.lc.lc.deadline_spec()->0 ==> self.lc.lc.phase_spec() is Closed
+        // §9.3.2: the active path moves only when its validation failed, to the most recent usable path.
+        &&& self.paths.paths.active_spec() != o.paths.paths.active_spec() ==> expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now, o.v_pto_spec())
+            && crate::api_spec::p10a::fallback_target(self.paths.paths.hist_spec(), self.paths.paths) == Some(self.paths.paths.active_spec())
+        // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
+        // revert to.
+        &&& self.lc.lc.phase_spec() is Closed && !(o.lc.lc.phase_spec() is Closed) ==> o.v_deadline_passed(self.now) || (
+            expired(o.paths.paths.path(o.paths.paths.active_spec()), self.now, o.v_pto_spec())
+            && crate::api_spec::p10a::no_fallback(self.paths.paths, self.cids.peer_cids.entries()))
     }
 
     /// `r` is no later than every deadline `on_timeout` and `poll_transmit` act on, so a shell that

@@ -594,6 +594,9 @@ impl Lifecycle {
                 ==> final(self).phase_spec() == Phase::Closed,
             final(self).deadline_spec() == old(self).deadline_spec(),
             *final(self) == *old(self) || final(self).phase_spec() is Closed,
+            // Only its own deadline closes it.
+            final(self).phase_spec() is Closed && !(old(self).phase_spec() is Closed)
+                ==> (old(self).deadline_spec() matches Some(d) && now >= d),
             old(self).phase_spec() is Open ==> final(self).phase_spec() is Open,
     {
         match self.phase {

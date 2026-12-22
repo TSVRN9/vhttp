@@ -208,6 +208,19 @@ pub open spec fn fallback_target(hist: Seq<PathId>, ps: Paths) -> Option<PathId>
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
+//# If an endpoint has no state about the last validated peer address, it
+//# MUST close the connection silently by discarding all connection
+//# state.
+/// The only states in which a failed validation may close the connection instead of reverting: no path is usable, or
+/// `fallback_target` has no connection ID and no active peer CID (`e`) is unused, so nothing may be sent to it (§9.5).
+pub open spec fn no_fallback(ps: Paths, e: Seq<crate::cid::PeerEntry>) -> bool {
+    match fallback_target(ps.hist_spec(), ps) {
+        Some(v) => ps.path(v).dcid is None && forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3,
+        None => forall|q: PathId| #[trigger] ps.has(q) ==> !crate::path::usable(ps.path(q)),
+    }
+}
+
 /// Non-vacuity witnesses: below `cap` with handshakes queued, a token-less Initial is retried, a validated one admitted;
 /// at `cap` everything is refused.
 pub proof fn lemma_admission_spec_rejects()
