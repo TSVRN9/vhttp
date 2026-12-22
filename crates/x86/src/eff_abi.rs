@@ -67,8 +67,11 @@ pub open spec fn off(r: (int, int), q: (int, int)) -> bool { disjoint(r.0, r.1, 
 
 // ---- bytes ----
 
-/// The machine's word `x` stands for the pointer `p`. A pointer to a dead object may be any word; one to an object that lives and is not seen is not allowed.
-pub open spec fn ptr_rep(kn: Known, mem: Mem, l: Lie, p: PV, x: nat) -> bool {
+/// The machine's word `x` stands for the pointer `p`: 0 for 0 always, also once the object is dead, as `Option<&T>` is one word and its tag asks whether that is 0.
+pub open spec fn ptr_rep(kn: Known, mem: Mem, l: Lie, p: PV, x: nat) -> bool { ptr_at(kn, mem, l, p, x) && (x == 0) == (p.addr == 0) }
+
+/// The object's place and the way in. A pointer to a dead object may be any word; one to an object that lives and is not seen is not allowed.
+pub open spec fn ptr_at(kn: Known, mem: Mem, l: Lie, p: PV, x: nat) -> bool {
     match p.prov {
         None => x == p.addr,
         Some(Prov::Fun(i)) => kn.code.contains((i, x)),

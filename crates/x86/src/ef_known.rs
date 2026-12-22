@@ -331,6 +331,7 @@ fn ptr_x(t: &KTab, mem: &XMem, p: &XPV, x: u64, Ghost(recs): Ghost<u64>) -> (r: 
     requires mem_ok(*mem),
     ensures r ==> forall|l: Lie| #[trigger] ptr_rep(known_of(*t, recs), mem.g@, l, vpv(*p), x as nat),
 {
+    if (x == 0) != (p.addr == 0) { return false; }
     match &p.prov {
         None => x == p.addr,
         Some(XProv::Fun(i)) => code_x(t, *i, x, Ghost(recs)),

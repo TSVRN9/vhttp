@@ -101,6 +101,8 @@ pub mod ef_rv;
 pub mod ef_rvp;
 pub mod ef_sim;
 pub mod ef_state;
+pub mod ef_stir;
+pub mod ef_left;
 pub mod ef_sys;
 pub mod ef_term;
 pub mod ef_val;

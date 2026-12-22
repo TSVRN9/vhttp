@@ -24,6 +24,8 @@ use ctmir::sem_eff::{Mem, Obj, AB};
 use ctmir::sem_eff_sys::{can_w, holds, kread, kwrite, obj_at, outs_apart, total, write_outs};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_heap::apart;
+#[cfg(verus_keep_ghost)]
+use crate::ef_past::*;
 use vstd::prelude::*;
 
 verus! {
@@ -264,11 +266,68 @@ proof fn lemma_out_in(kn: Known, mem: Mem, l: Lie, s: MState, outs: Seq<(nat, na
     lemma_one(mem, id, j, mem.objs[j as int].addr + i);
 }
 
+/// Some buffer has room.
+pub open spec fn some_out(outs: Seq<(nat, nat)>, k: nat) -> bool { exists|i: int| 0 <= i < k && (#[trigger] outs[i]).1 > 0 }
+
+/// What the first `k` buffers leave of MIR's memory: no object moves, none that MIR has alone changes, and it is another memory if one of them has room.
+pub open spec fn outs_left(mem: Mem, l: Lie, m1: Mem, outs: Seq<(nat, nat)>, k: nat) -> bool {
+    older(mem, m1) && m1.objs.len() == mem.objs.len() && (m1 == mem ==> !some_out(outs, k)) && forall|j: nat| j < mem.objs.len() && #[trigger] (l.at)(j) is None ==> m1.objs[j as int] == mem.objs[j as int]
+}
+
+/// The object that a buffer with room is found in, also after other writes, is one that the machine has.
+proof fn lemma_out_obj(kn: Known, mem: Mem, l: Lie, outs: Seq<(nat, nat)>, ms: Seq<u64>, ns: Seq<nat>, got: Seq<u8>, m1: Mem, c: nat)
+    requires mem_apart(mem), outs_ok(kn, mem, l, outs, ms), c < outs.len(), outs[c as int].1 > 0, after(mem, m1, outs, ns, got, c),
+    ensures obj_at(m1, outs[c as int].0, outs[c as int].1, true) matches Some(id) && id < mem.objs.len() && (l.at)(id) is Some,
+{
+    let (a, n) = outs[c as int];
+    assert(can_w(mem, a, n) && buf(kn, mem, l, a, ms[c as int], n));
+    let id0 = choose|id: nat| #[trigger] lies(kn, mem, l, a, ms[c as int], n, id);
+    lemma_found(kn, mem, l, a, ms[c as int], n, id0, true);
+    lemma_obj_at(mem, a, n, true);
+    lemma_obj_at(m1, a, n, true);
+    assert(holds(m1.objs[id0 as int], a, n, true));
+    let id = obj_at(m1, a, n, true)->Some_0;
+    assert(m1.objs[id as int].live && mem.objs[id as int].live);
+    lemma_one(mem, id0, id, a as int);
+}
+
+/// **What the kernel's writes leave of MIR's memory.**
+pub proof fn lemma_outs_left(kn: Known, mem: Mem, l: Lie, outs: Seq<(nat, nat)>, ms: Seq<u64>, ns: Seq<nat>, got: Seq<u8>, k: nat)
+    requires
+        mem_apart(mem), whole_objs(mem), outs_ok(kn, mem, l, outs, ms), k <= outs.len(), ns.len() == outs.len(), forall|i: int| 0 <= i < ns.len() ==> #[trigger] ns[i] <= outs[i].1,
+        got.len() == total(ns, ns.len()),
+    ensures outs_left(mem, l, write_outs(mem, outs, ns, got, k), outs, k),
+    decreases k,
+{
+    if k == 0 { lemma_older_refl(mem); } else {
+        let c = (k - 1) as nat;
+        lemma_outs_left(kn, mem, l, outs, ms, ns, got, c);
+        lemma_write_outs(mem, outs, ns, got, c);
+        let m1 = write_outs(mem, outs, ns, got, c);
+        let (a, n, at) = (outs[c as int].0, outs[c as int].1, total(ns, c));
+        let bs = got.subrange(at as int, (at + ns[c as int]) as int);
+        let m2 = write_outs(mem, outs, ns, got, k);
+        assert(m2 == kwrite(m1, a, n, bs));
+        if n > 0 {
+            lemma_out_obj(kn, mem, l, outs, ms, ns, got, m1, c);
+            let id = obj_at(m1, a, n, true)->Some_0;
+            let (o, cs) = ((a - m1.objs[id as int].addr) as nat, Seq::new(n, |i: int| if i < bs.len() { AB::By(bs[i], None) } else { AB::Un }));
+            assert(m2 == ctmir::sem_eff::put_bytes(m1, id, o, cs));
+            lemma_older_put(m1, id, o, cs);
+            lemma_older_trans(mem, m1, m2);
+            if m2 == mem { lemma_older_anti(mem, m1); }
+        } else if some_out(outs, k) {
+            let i = choose|i: int| 0 <= i < k && (#[trigger] outs[i]).1 > 0;
+            assert(i < c);
+        }
+    }
+}
+
 /// The machine's byte `x`, in buffer `k`, is in a seen object that may be written.
 pub proof fn lemma_out_seen(kn: Known, mem: Mem, l: Lie, s: MState, outs: Seq<(nat, nat)>, ms: Seq<u64>, k: int, x: u64) -> (j: nat)
     requires mem_rep(kn, mem, l, s), mem_apart(mem), outs_ok(kn, mem, l, outs, ms), 0 <= k < outs.len(), ms[k] <= x < ms[k] + outs[k].1,
     ensures
-        seen(mem, l, j), s.wr.contains(x), within(extent(mem, l, j), x as int), (l.at)(j)->Some_0 <= x < (l.at)(j)->Some_0 + mem.objs[j as int].size,
+        seen(mem, l, j), mem.objs[j as int].wr, s.wr.contains(x), within(extent(mem, l, j), x as int), (l.at)(j)->Some_0 <= x < (l.at)(j)->Some_0 + mem.objs[j as int].size,
         in_out(outs[k], mem.objs[j as int].addr + (x - (l.at)(j)->Some_0)),
 {
     let (a, n) = outs[k];

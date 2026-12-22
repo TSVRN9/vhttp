@@ -349,7 +349,7 @@ proof fn lemma_free(we: We, ns: Seq<Node>, st: SSt, b: Bk, v: Vw, s1: MState, y:
 }
 
 /// A block lies in an area of the allocator.
-proof fn lemma_in_area(kn: Known, mem: Mem, l: Lie, s: MState, k: nat, x: int)
+pub proof fn lemma_in_area(kn: Known, mem: Mem, l: Lie, s: MState, k: nat, x: int)
     requires mem_rep(kn, mem, l, s), seen(mem, l, k), mem.objs[k as int].kind is Heap, within(extent(mem, l, k), x),
     ensures l.heap, areas(s, kn.recs, x),
 {
@@ -483,7 +483,7 @@ pub proof fn lemma_link_up(t: Tab, a: Act, u: Up, u2: Up)
 }
 
 /// What waits below `u` waits below `u2`, the same activation with other values of the variables past the entry's.
-proof fn lemma_same_up(t: Tab, acts: Seq<Act>, u: Up, u2: Up, kn: Known, mem: Mem, l: Lie, stk: Seq<EFr>, mm: Map<u64, u8>)
+pub proof fn lemma_same_up(t: Tab, acts: Seq<Act>, u: Up, u2: Up, kn: Known, mem: Mem, l: Lie, stk: Seq<EFr>, mm: Map<u64, u8>)
     requires chain(t, acts, u), waits(t, acts, u, kn, mem, l, stk, mm), u2 == (Up { vs: u2.vs, ..u }), forall|i: int| 0 <= i < V_CUT ==> #[trigger] u2.vs[i] == u.vs[i],
     ensures chain(t, acts, u2), waits(t, acts, u2, kn, mem, l, stk, mm),
 {
