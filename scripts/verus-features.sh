@@ -22,8 +22,9 @@ while read -r c f extra; do
     { [ -n "$f" ] && [ -z "$extra" ] && [ -d "$root/crates/$c" ]; } || { echo "verus-features: bad line '$c $f $extra' in $t" >&2; exit 1; }
     # the shipped build unifies the feature across the workspace, so a direct dependent's Verus compile of the crate needs it
     # too (E9 compares every record of a crate, ctmir::e9_feat)
+    dep=$(sed -n '/^\[dependencies\]/,/^\[/{/^'"$c"' = .*path/p;}' "$root/crates/$1/Cargo.toml")
     if [ "$c" = "$1" ]; then fl="$fl${fl:+,}$f"
-    elif sed -n '/^\[dependencies\]/,/^\[/p' "$root/crates/$1/Cargo.toml" | grep -q "^$c = .*path"; then fl="$fl${fl:+,}$c/$f"
+    elif [ -n "$dep" ]; then fl="$fl${fl:+,}$c/$f"
     # reached only through other crates: `dep/feature` is refused there, but with several -p a bare feature goes to the selected packages that have it (assumes CRATE has no feature of that name)
     elif (cd "$root/crates/$1" && cargo tree --locked -q -e normal -i "$c" > /dev/null 2>&1); then fl="$fl${fl:+,}$f"; pk="$pk -p $c"; fi
 done < "$t"

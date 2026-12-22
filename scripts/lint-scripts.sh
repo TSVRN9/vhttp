@@ -7,7 +7,10 @@ set -o pipefail
 # `set -o pipefail` (or `set -euo pipefail`) among its leading `set` lines, before the first other
 # command. Comments and blank lines are skipped. Also rejects grep used as a verdict (`grep .. && fail`,
 # `if grep ..`, `! grep ..`, `while grep ..`): grep exits 2 on a missing file, which those read as "no match";
-# use grep_hits (scripts/ct-lib.sh), or `grep .. || fail` for a required match. Fails closed: no *.sh file is a failure.
+# use grep_hits (scripts/ct-lib.sh), or `grep .. || fail` for a required match. The rule reads each script twice: its lines, and the
+# form bash prints for it (`declare -f`: continuation lines and lists joined, comments gone, a command per line) with quoted text
+# and `$(..)` dropped, where grep anywhere in a condition, before `&&` or after `!` is a verdict. `| grep -q` is refused too:
+# grep leaves at the first match, and the writer's SIGPIPE then fails the pipe under pipefail (use `| grep .. > /dev/null`). Fails closed: no *.sh file is a failure.
 # ShellCheck, the version in tools/shellcheck-pin.txt (another version, or none, is a failure): no finding of any severity in
 # those scripts, whatever ~/.shellcheckrc or $SHELLCHECK_OPTS says. A `# shellcheck` line is `source=scripts/..`, or `disable=SCn[,SCn..]`
 # with ` # reason` after it, below the first command (above it, it covers the whole file). With no DIR argument, every other shell script
@@ -73,6 +76,31 @@ for f in "$@"; do
     if [ -n "$idiom" ]; then
         echo "lint-scripts: $f uses grep as a verdict (exit 2 reads as no match; use grep_hits):" >&2
         printf '%s\n' "$idiom" >&2
+        bad=$((bad + 1))
+    fi
+    if ! bash --posix -n "$f" 2> /dev/null; then
+        echo "lint-scripts: $f does not parse" >&2
+        bad=$((bad + 1))
+        continue
+    fi
+    cond=$({ echo 'lint_f() {'; cat "$f"; printf '\n}\ndeclare -f lint_f\n'; } | bash --posix | awk '
+        {
+            s = $0; o = ""; n = length(s)
+            for (i = 1; i <= n; i++) {
+                c = substr(s, i, 1)
+                if (depth > 0) { if (c == "(") depth++; else if (c == ")") depth--; continue }
+                if (c == "\\" && q != "\047") { i++; continue }
+                if (c == "$" && substr(s, i + 1, 1) == "(" && q != "\047") { depth = 1; i++; continue }
+                if (q == "" && (c == "\"" || c == "\047")) { q = c; continue }
+                if (q != "" && c == q) { q = ""; continue }
+                if (q == "") o = o c
+            }
+            if (o ~ /(^|[^_[:alnum:]-])grep / && (o ~ /(^|[ ;({])(if|elif|while|until|!) .*grep / || o ~ /grep [^|]*&& / || o ~ /[|] *grep [^|]*-[A-Za-z]*q/)) print s
+        }
+        END { if (q != "" || depth > 0) print "(a quote or $( that this rule cannot follow to its end)" }')
+    if [ -n "$cond" ]; then
+        echo "lint-scripts: $f reads grep's exit as a verdict, or pipes into grep -q:" >&2
+        printf '%s\n' "$cond" >&2
         bad=$((bad + 1))
     fi
     if [ -n "$miss" ]; then

@@ -49,7 +49,7 @@ registry() {
     for id in $(printf '%s\n' "$rows" | cut -f1); do
         e=$(git -C "$root" apply --check -v "$pdir/$id.patch" 2>&1) || fail "$id.patch does not apply to this tree (regenerate it with git diff): $e"
         # a hunk found at another line may be an identical-looking spot (T6-M2 has three near-identical hunks)
-        if printf '%s\n' "$e" | grep -qiE 'offset|fuzz'; then fail "$id.patch applies only with an offset (regenerate it with git diff): $e"; fi
+        case $e in *[Oo]ffset* | *[Ff]uzz*) fail "$id.patch applies only with an offset (regenerate it with git diff): $e" ;; esac
         n=$((n + 1))
     done
     [ "$n" -gt 0 ] || fail "no rows"
@@ -296,7 +296,7 @@ rekey() {
     bad=0 n=0
     for p in "$root"/tools/mutants/*.patch; do
         e=$(git -C "$root" apply --check -v "$p" 2>&1) || { echo "mutants.sh rekey: $(basename "$p") does not apply; regenerate it by hand" >&2; bad=1; continue; }
-        printf '%s\n' "$e" | grep -qiE 'offset|fuzz' || continue
+        case $e in *[Oo]ffset* | *[Ff]uzz*) ;; *) continue ;; esac
         fs=$(sed -n 's|^+++ b/||p' "$p")  # every file the patch touches (paths carry no spaces)
         for f in $fs; do cp "$root/$f" "$root/$f.rekey"; done
         # diff against the files as they were before the patch (a temporary index holding them), not against HEAD's copy

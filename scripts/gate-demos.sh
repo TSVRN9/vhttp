@@ -136,6 +136,19 @@ for form in "! $g -q x /nonexistent" "while $g -q x /nonexistent" "until $g -q x
     printf '%s\n' "$form" >> "$tmp/lint/good.sh"
     expect_fail "lint-scripts: grep verdict form: $form" "uses grep as a verdict" "$root/scripts/lint-scripts.sh" "$tmp/lint"
 done
+# ... in the form bash gives the script (cat-C4: a line pattern missed each of these), and a pipe into grep -q
+for form in 'if \\\n    grep -q x /nonexistent; then echo; fi' 'if true || grep -q x /nonexistent; then echo; fi' 'grep -q x /nonexistent \\\n    && bad=1' 'grep -q x /nonexistent &&\n    bad=1'; do
+    fresh lint
+    # shellcheck disable=SC2059 # the format holds the line breaks
+    printf "$form\n" >> "$tmp/lint/good.sh"
+    expect_fail "lint-scripts: grep verdict form: $form" "reads grep's exit as a verdict" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+done
+fresh lint
+printf 'echo x | grep -q x || exit 1\n' >> "$tmp/lint/good.sh"
+expect_fail "lint-scripts: a pipe into grep -q" "pipes into grep -q" "$root/scripts/lint-scripts.sh" "$tmp/lint"
+fresh lint
+printf 'if true; then\n' >> "$tmp/lint/good.sh"
+expect_fail "lint-scripts: a script that does not parse" "does not parse" "$root/scripts/lint-scripts.sh" "$tmp/lint"
 fresh lint
 printf 'grep_hits x /nonexistent %s fail "found"\ngrep -q x f || fail "missing"\n# grep x f %s fail\n' '&&' '&&' >> "$tmp/lint/good.sh"
 expect_pass "lint-scripts: grep_hits form, grep .. || fail and a comment" "$root/scripts/lint-scripts.sh" "$tmp/lint"
@@ -1665,7 +1678,7 @@ printf 'pub fn two() -> u64 { 2 }\npub fn three() -> u64 { 3 }\npub fn four() ->
 cat "$tmp/m2/crates/demo/src/lib.rs" >> "$tmp/m2/crates/demo/src/lib.rs.new"; mv "$tmp/m2/crates/demo/src/lib.rs.new" "$tmp/m2/crates/demo/src/lib.rs"
 gitc m2 commit -qam two; sed -i 's/{ 2 }/{ nosuch }/' "$tmp/m2/crates/demo/src/lib.rs"
 git -C "$tmp/m2" diff > "$tmp/m2/tools/mutants/D-stale.patch"; git -C "$tmp/m2" checkout -q -- crates
-mchg m2 D-stale; sed -n 's/^D-kill/D-stale/p' "$tmp/m2/tools/mutants.tsv" >> "$tmp/m2/tools/mutants.tsv"
+mchg m2 D-stale; sed -i 's/^D-kill\(.*\)/&\nD-stale\1/' "$tmp/m2/tools/mutants.tsv"
 expect_pass "mutants registry: the stale patch applies" mut m2 registry
 expect_fail "mutants check: a patch that applies but does not compile" "D-stale.patch applies but does not compile" mut m2 check
 gitc m2 add -A; gitc m2 commit -qm stale
@@ -1874,7 +1887,7 @@ printf 'error: function body check: Resource limit (rlimit) exceeded\n' >> "$v.l
 expect_fail "mutants verdict: rlimit is not a kill" "rlimit text" killed
 vlog "possible arithmetic underflow/overflow"
 expect_fail "mutants verdict: another error kind" "no postcondition/precondition/assertion/invariant block matches" killed
-vlog "postcondition not satisfied"; printf 'error[E0425]: cannot find value `m` in this scope\n' >> "$v.log"
+vlog "postcondition not satisfied"; printf 'error[E0425]: cannot find value m in this scope\n' >> "$v.log"
 expect_fail "mutants verdict: a compile error beside a matching block" "does not compile, which is no kill" killed
 vlog "postcondition not satisfied"; : > "$v.json"
 expect_fail "mutants verdict: no JSON (cached build or compile error)" "does not compile, which is no kill" killed
@@ -1929,7 +1942,7 @@ fresh_run=$(git -C "$tmp/m3" rev-parse HEAD)
 expect_pass "mutants verify on the branch (check only, no run file needed there)" mut m3 verify
 mmerge m3
 expect_pass "mutants verify: merge --no-ff with a fresh run file" mut m3 verify
-printf '%s\n' "$out" | grep -qxF "mutants: fresh run at main's tip matches the committed run file (1 mutants)" || die "mutants verify at main's tip: no fresh-run line:
+printf '%s\n' "$out" | grep -xF "mutants: fresh run at main's tip matches the committed run file (1 mutants)" > /dev/null || die "mutants verify at main's tip: no fresh-run line:
 $out"
 [ -z "$(git -C "$tmp/m3" status --porcelain)" ] || die "mutants verify at main's tip: the fresh run changed the tree"
 echo "gate-demos: mutants verify: the fresh run at main's tip reproduces the honest run file and leaves the tree clean"
