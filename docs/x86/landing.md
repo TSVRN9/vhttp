@@ -5,10 +5,10 @@ What merging the x86 work into the server's branch changes, what it proves by th
 
 ## 1. The theorem
 
-`x86::whole::theorem_whole(w, t, r)`. `w.img` is the static executable, `w.m` the MIR of its crates, `t` the addresses of `_start` and
-`main`, `r` the row of `main`. It ensures `runs_as_mir(w, t, r)`:
+`x86::whole::theorem_whole(img, m, t, i, stk)`. `img` is the static executable, `m` the MIR of its crates, `t` the addresses of `_start`,
+`rt_start` and the allocator's records, `m.insts[i]` the body of `rt_start`, `stk` its stack. It ensures `runs_as_mir(img, m, t, i, stk)`:
 
-> However the kernel starts the file (`started`) and whatever it answers to its system calls, `main`'s MIR body, given the same answers, makes the
+> However the kernel starts the file (`started`) and whatever it answers to its system calls, `rt_start`'s MIR body, given the same answers, makes the
 > same exchanges with it: each prefix of the one is a prefix of the other, as long as the MIR run has a meaning.
 
 An exchange is a system call's number, its arguments, the bytes sent, the result and the bytes received (`eff::io_of`). So a statement proved of
@@ -16,17 +16,18 @@ the source about what the server sends is a statement about the file.
 
 | Hypothesis | Meaning | Who shows it of the shipped file |
 |---|---|---|
-| `boot_ok(w.img, t)` | `_start` reaches `main` in a loaded image | `whole::check_start`, proved, run by `tests/image.rs`: **holds** |
-| `main_entered(w, t, r)` | the state start-up leaves is one the row speaks of | open: `eff::eff_entry` is a stub |
-| `eff_refines(w, r)` | `main`'s row | open: no `eff` row is accepted yet, and `main` loops for ever (`cl-x86-live`) |
+| `boot_ok(img, t)` | `_start` reaches `rt_start` in a loaded image, with the records zero | `whole::check_start`, proved, run by `tests/image.rs`: **holds** |
+| `main_refines(img, m, t, i, stk)` | the row of `rt_start`: from every entry `_start` can make, the exchanges of its MIR body | open, and the only one: no function that makes system calls has a row yet, and the server loops for ever (`cl-x86-live`) |
 
 The rest of the claim is in the definitions, to be read as part of it:
 
 - **`started`** is the premise on the kernel: the file's bytes at its addresses with its segments' permissions, DF clear, `rsp` a multiple of 16, and
-  `r.stk` writable bytes below it, apart from the image. `sys::sys_post` is the premise on its answers.
-- `r.stk` is to be the bound of `stk` (`runtime.md` §7): 244,264 bytes for today's file. Linux gives 8 MiB unless `RLIMIT_STACK` says less.
-- **Where the MIR has no meaning the claim is empty**: a panic, undefined behaviour, or an environment `me` that places an object at no usable address
-  (`eff::eff_run`, `EffOut::Panic`). Verus excludes the first two in the verified crates. For the glue of `runtime.md` §6 and the bodies of `core` and `alloc`
+  `stk` writable bytes below it, apart from the image. `sys::sys_post` is the premise on its answers.
+- `stk` is to be the bound of `stk` (`runtime.md` §7): 244,264 bytes for today's file. Linux gives 8 MiB unless `RLIMIT_STACK` says less.
+- **Where objects lie** is chosen after the machine's run (`same_io`: for every `me` that answers as the kernel did there is a `Places`), so a proof may
+  take the addresses the machine used. A choice that breaks the semantics' contract (`Er::Env`) does not count, and neither does `Er::Unsup`.
+- **After undefined behaviour the claim is empty.** Up to a panic the exchanges agree; what the panic handler then writes is not in the claim. Verus excludes both in
+  the verified crates. For the glue of `runtime.md` §6 and the bodies of `core` and `alloc`
   nothing does but the semantics' own checks when it runs, so a statement about the server has to show that its MIR run does not end so.
 - **`step::run` is the CPU** (P-CPU), one thread, no signal handler.
 
@@ -46,7 +47,8 @@ so that every source theorem carries over without being stated again.
 | No lanes in our crates | done (design §8.3) |
 | The stack bound | done, under `fair` (`runtime.md` §7): the rows discharge it |
 | Every instruction form of our crates is one the checker takes | done but for CALL, UD2 and indirect jumps (design §8.3) |
-| `eff_entry`, `eff_exit` | open, then `main_entered` |
+| `sem_eff` gives `mmap` a row, without an exchange | open (asked of phase-x86-mir): the allocator's set-up is inside `rt_start`, and until then its first `mmap` is undefined behaviour of the MIR and the claim is empty after it |
+| Entry and exit of the functions below `rt_start` that allocate or make system calls, on `sem_eff::Mem` | open: `abi.rs` speaks of `Val`s, which hold no raw pointer |
 | Rows for all functions `main` reaches | open. The survey's count of accepted functions (`tasks.md`) is the measure, and it is small: most stop at a signature or for want of a MIR body |
 | The producer of cuts and certificates, and the gate that runs `check_table` on the file | open (`cl-x86-land`) |
 | `main`'s own row | open (`cl-x86-live`) |
@@ -87,8 +89,8 @@ The duvet exceptions in `crates/os/src/lib.rs` move to `crates/rt/src/sys.rs`, w
 Each stops the landing. 1 to 6 take minutes; 7 and 8 most of an hour.
 
 1. `scripts/clean-tree.sh`, `conflict-markers.sh`, `lint-scripts.sh`, `gates-wired.sh`, `gate-demos.sh`, `deps-gate.sh`.
-2. `scripts/escape-gate.sh`, `proof-callers.sh`, `acceptance.sh`. `scripts/stub-gate.sh` fails while `eff_entry` and `eff_exit` are stubs, so
-   **`verify.sh` cannot pass before `cl-x86-abi` fills them**.
+2. `scripts/escape-gate.sh`, `proof-callers.sh`, `acceptance.sh`. `scripts/stub-gate.sh`: the x86 crates hold
+   no stub; the four it still lists are in `crates/quic/src/api/p10a.rs`, and `verify.sh` fails on them until the server's branch fills them.
 3. `cargo build --release --workspace`, then `scripts/static-build.sh`.
 4. `X86_STATIC=<os-static> cargo test --release -p x86 -p rt -p heap -p ctmir`: the proved checks on the file, the stack bound, the model against this CPU.
 5. `scripts/static-interop.sh <os-static> <os>`.

@@ -75,6 +75,11 @@ pub proof fn lemma_mul_assoc(u: u64, d: u64, c: u64)
 pub proof fn lemma_add_assoc(u: u64, d: u64, c: u64)
     ensures wrap(wrap(u + d) + c) == wrap(u + wrap(d + c)),
 {
+    let m = 0x1_0000_0000_0000_0000int;
+    vstd::arithmetic::div_mod::lemma_add_mod_noop(u + d, c as int, m);
+    vstd::arithmetic::div_mod::lemma_add_mod_noop(u as int, d + c, m);
+    vstd::arithmetic::div_mod::lemma_small_mod(c as nat, m as nat);
+    vstd::arithmetic::div_mod::lemma_small_mod(u as nat, m as nat);
 }
 
 pub proof fn lemma_add_swap(u: u64, d: u64, c: u64)

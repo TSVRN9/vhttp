@@ -88,9 +88,18 @@ fn sys<W: Wrap>(nr: u64, a: A<'_>, b: A<'_>, c: A<'_>, d: A<'_>, e: A<'_>, f: A<
     r
 }
 
+/// **The errors a call may come back with**: the kernel's error numbers, 1 to 4095 (`x86::sys::is_err`).
+pub open spec fn allowed_sys_err(e: u64) -> bool { 1 <= e <= 4095 }
+
+/// 0 is none, so a failure always names one.
+pub proof fn lemma_allowed_sys_err_rejects()
+    ensures !allowed_sys_err(0), !allowed_sys_err(4096),
+{
+}
+
 /// The result, or the error number.
 fn res(r: u64) -> (x: Result<u64, u64>)
-    ensures x == if is_err(r) { Err::<u64, u64>((u64::MAX - r + 1) as u64) } else { Ok::<u64, u64>(r) },
+    ensures x == if is_err(r) { Err::<u64, u64>((u64::MAX - r + 1) as u64) } else { Ok::<u64, u64>(r) }, x matches Err(e) ==> allowed_sys_err(e),
 {
     if r >= 0xffff_ffff_ffff_f001 { Err(u64::MAX - r + 1) } else { Ok(r) }
 }
@@ -175,6 +184,7 @@ pub fn mmap<W: Wrap>(len: u64, Tracked(k): Tracked<&mut Kern<W>>) -> (r: Result<
     ensures
         final(k)@.log == old(k)@.log,
         match r { Ok(p) => granted(old(k)@, final(k)@, p, len), Err(_) => final(k)@.own == old(k)@.own },
+        r matches Err(e) ==> allowed_sys_err(e),
 {
     let ghost a = argv(9, Val::Num(0), Val::Num(len), Val::Num(3), Val::Num(0x22), Val::Num(u64::MAX), Val::Num(0));
     assert(num(a[2]) == len);
@@ -348,7 +358,7 @@ pub fn read_file<W: Wrap>(path: &[u8], Tracked(k): Tracked<&mut Kern<W>>) -> (r:
 /// socket(2) with SOCK_DGRAM | SOCK_CLOEXEC, then bind(2). `sa` starts with the family, one byte.
 pub fn udp<W: Wrap>(sa: &[u8], Tracked(k): Tracked<&mut Kern<W>>) -> (r: Result<u64, u64>)
     requires 0 < sa@.len() <= MAX,
-    ensures final(k)@.own == old(k)@.own,
+    ensures final(k)@.own == old(k)@.own, r matches Err(e) ==> allowed_sys_err(e),
 {
     let fd = match res(sys::<W>(41, A::N(sa[0] as u64), A::N(0x8_0002), A::N(0), A::N(0), A::N(0), A::N(0), Tracked(k))) {
         Ok(fd) => fd,
