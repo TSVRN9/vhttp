@@ -655,6 +655,11 @@ pub open spec fn c_disc() -> nat {
     c_disc_one() + c_one_rtt_retire()
 }
 
+/// What follows a packet's frames (`after_frames_b`): the new burst allowance and at most the Initial discard.
+pub open spec fn c_after() -> nat {
+    crate::api::cost::x_rec(0) + c_disc()
+}
+
 /// One packet of space `k`'s frames: its stream poll (1-RTT) or its CRYPTO chunk.
 pub open spec fn c_tx_fr(k: PacketKind) -> nat {
     if k is OneRtt {
