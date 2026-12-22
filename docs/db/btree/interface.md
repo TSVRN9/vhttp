@@ -35,7 +35,7 @@ what was written, or an error.
 operations: the pager's `alloc` may read a page of its free list, and a written page goes to the log and later to the file.
 
 * Keys: at most `MAX_KEY` = 511 bytes, memcmp order. Key and value together: at most `MAX_ENTRY` = 1018 bytes. Outside that,
-  `put` returns `Error::TooBig` (exactly then) and changes nothing. Longer values: the layer above splits them over keys.
+  `put` returns `Error::TooBig` (exactly then) and changes nothing. Longer values: `big::BigTree`, below.
 * `scan` returns `(entries, next)`: exactly the entries of `[from, min(to, next))`, sorted; `next` is `None` when the range is
   done, else it is above `from` and `entries` is not empty. Go on with `from = next`. A batch is at most a page of cells, and one that began
   at an earlier batch's `next` and does not end the range is at least a quarter of a page (`MIN_FILL`), so a scan of `b`
@@ -52,3 +52,21 @@ operations: the pager's `alloc` may read a page of its free list, and a written 
   takes at once. Drop it over several commits, the catalog entry first.
 * `check::tree(store, root, avail)`: is there a tree at `root`? For pages that may hold anything. Reads each page at most once, takes
   the tree's pages out of `avail`, is at most 64 deep, and is exact: what it accepts `holds`, and it accepts whatever does.
+
+## Values of any length: `big::BigTree`
+
+The same calls with values up to `MAX_VALUE` = 2^30 bytes; keys as before. What the pager uses. `inv`, `holds`, `lemma_unique` and `lemma_frame`
+mean what they mean for `BTree`, and `foot` includes the pages of long values, so none of them leaks either.
+
+| call | result | calls of `read` | calls of `write`, `alloc`, `free` |
+|---|---|---|---|
+| `get(&self, store, key)` | `m[key]` | `lg(n) + 1 + pages_for(value)` | 0 |
+| `put(&mut self, store, key, &val)` | `m.insert(key, val)`; `TooBig` exactly when `!big::fits(key, val)` | `2 lg(n) + 2 + pages_for(old)` | `5 lg(n) + 6 + pages_for(old) + 2 pages_for(val)` |
+| `delete(&mut self, store, key)` | `m.remove(key)` | `2 lg(n) + 2 + pages_for(old)` | `5 lg(n) + 6 + pages_for(old)` |
+| `scan(&self, store, from, to)` | a batch, as `BTree::scan`'s, every value loaded | `2 lg(n) + 2` and the values' pages | 0 |
+| `first(&self, store, from)` | the first entry at `from` or later; loads that value only | `2 lg(n) + 2 + pages_for(value)` | 0 |
+| `create`, `open`, `save` | as `BTree`'s | | |
+| `check(store, root, avail)` | as `check::tree`, values included, each of their pages read once | not bounded in the contract | 0 |
+
+`pages_for(n) = ceil(n / 4084)`, an upper bound: a value with `key + value <= 1017` stays in the leaf and has no pages. `put` and `delete` return no old value.
+Not here: reading or writing a part of a value (every call holds whole values in memory), sharing or compressing pages.

@@ -10,7 +10,7 @@ Everything below is implemented and proved; the contracts are in the source.
 | `open(log, file)` | no precondition. A database, or an error; see below. Reads every page in use |
 | `open_known(log, file)` | needs `!recovers_to(m).contains(None)` for the devices' present state `m`; returns one of the maps in `recovers_to(m)`. Reads the log and page 0 |
 | `get`, `scan`, `seek` | `Kv`'s; `Err(Read)` or `Err(Corrupt)` when a page cannot be read, with nothing changed |
-| `apply(batch)` | all or nothing, also across a crash. `Err(Io)`: the handle is dead; other errors changed nothing: `TooBig` (an entry over 1018 bytes, a key over the tree's `MAX_KEY`, or a batch the log cannot hold), `Full` (no free page), `Read`, `Corrupt` |
+| `apply(batch)` | all or nothing, also across a crash. `Err(Io)`: the handle is dead; other errors changed nothing: `TooBig` (a key over 511 bytes, a value over 2^30, or a batch the log cannot hold: each page it changes takes 4100 bytes there, and a value of `n` bytes changes `n / 4084` of them), `Full` (no free page), `Read`, `Corrupt` |
 
 `past()` lists the states the two devices went through (`duo::Moment`) and `hist()` is `recovers_to` of each. `lemma_restart`: a second
 crash before anything was written leads nowhere new.
@@ -25,7 +25,7 @@ Write `m` for the state the devices are in, `s = recovers_to(m)`: what a crash n
   has more pages than memory has addresses. So a database is never refused, except by a failing device.
 - After an `Err` on bytes that were not a database nothing is said of what is on the devices: the check may have written pages back (next point).
 
-How: page 0 and the free list (`check::allocator`), then the tree (`dbtree::check::tree`), each page taken once out of the set in use; at the
+How: page 0 and the free list (`check::allocator`), then the tree and its long values (`dbtree::big::check`), each page taken once out of the set in use; at the
 end none may be left over. Before a page of the file is looked at it is **written back through the log** (`Vol::settle`). The reason is the
 disk premise: a block that this code did not seal may read as valid now, by damage of 4 bytes, and differently later; once
 written by us and flushed, what it reads as is proved. On a database it changes no byte of any page. It costs a write per page in use that
@@ -36,7 +36,7 @@ Alternatives not taken: a flag "closed properly" to skip the check (trusts the f
 
 ## Below
 
-`db_disk::wal::Wal` on the log device, `db_disk::page::PageStore` on the page device, `dbtree::btree::BTree` on this crate's `Pager`.
+`db_disk::wal::Wal` on the log device, `db_disk::page::PageStore` on the page device, `dbtree::big::BigTree` on this crate's `Pager`.
 
 ## Inside
 
