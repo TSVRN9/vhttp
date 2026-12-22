@@ -1327,46 +1327,6 @@ pub open spec fn unit_hist(h2: Seq<Ev>, h3: Seq<Ev>, din: nat) -> bool {
         d.len() == din && #[trigger] dispatch_hist(h2, Ev::Recv { now, from, bytes: d }, h3)
 }
 
-/// The turn's first two events and the unit's: `h4` (after `transmit`) starts with `h0`, the clock read, the pool,
-/// and agrees with `h3` (after the unit) on `h3`'s length.
-pub proof fn lemma_turn_prefix(h0: Seq<Ev>, h2: Seq<Ev>, h3: Seq<Ev>, h4: Seq<Ev>, din: nat, e1: Ev, e2: Ev)
-    requires
-        h2 == h0.push(e1).push(e2),
-        unit_hist(h2, h3, din),
-        h4.len() >= h3.len(),
-        h4.take(h3.len() as int) == h3,
-    ensures
-        h3.len() >= h0.len() + 2,
-        forall|i: int| 0 <= i < h3.len() ==> #[trigger] h4[i] == h3[i],
-        h4.take(h0.len() as int) == h0,
-        h4[h0.len() as int] == e1,
-        h4[h0.len() + 1int] == e2,
-        h4.subrange(h0.len() as int, h0.len() + 2int) == seq![e1, e2],
-{
-    let n = h0.len() as int;
-    let m = h3.len() as int;
-    assert(h3.take(n + 2) =~= h2) by {
-        if h3 != h2 {
-            let (now, from, d) = choose|now: u64, from: Addr, d: Seq<u8>|
-                d.len() == din && #[trigger] dispatch_hist(h2, Ev::Recv { now, from, bytes: d }, h3);
-            assert(h3.take(n + 3).take(n + 2) =~= h3.take(n + 2));
-            assert(h2.push(Ev::Recv { now, from, bytes: d }).take(n + 2) =~= h2);
-        }
-    }
-    assert forall|i: int| 0 <= i < m implies #[trigger] h4[i] == h3[i] by {
-        assert(h4.take(m)[i] == h4[i]);
-    }
-    assert(h4.take(n) =~= h0) by {
-        assert forall|i: int| 0 <= i < n implies h4[i] == h0[i] by {
-            assert(h3.take(n + 2)[i] == h3[i]);
-            assert(h2[i] == h0[i]);
-        }
-    }
-    assert(h3.take(n + 2)[n] == h3[n]);
-    assert(h3.take(n + 2)[n + 1] == h3[n + 1]);
-    assert(h4.subrange(n, n + 2) =~= seq![e1, e2]);
-}
-
 /// A unit's events, then its transmit's, are a half's.
 pub proof fn lemma_half_hist(h2: Seq<Ev>, h3: Seq<Ev>, h4: Seq<Ev>, din: nat)
     requires

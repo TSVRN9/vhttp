@@ -72,6 +72,7 @@ verus! {
 pub open spec fn units_inv(s: SpecServer) -> bool {
     &&& mem_ok(s)
     &&& s.size <= n_max()
+    &&& s.backlog.len() <= MAX_CONNS
     &&& forall|c: ConnId| #[trigger] s.timers.contains_key(c) ==> s.slots.contains_key(c)
     &&& forall|i: int| 0 <= i < s.backlog.len() ==> s.slots.contains_key(#[trigger] s.backlog[i])
     &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) && work_due(s.slots[c].q)
