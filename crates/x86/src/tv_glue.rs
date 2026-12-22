@@ -138,7 +138,7 @@ proof fn lemma_steps(g: Gl, fs: Seq<Fact>, a0: Arena, m0: MS, a1: Arena, m1: MS,
         let (s2, tr) = step_instr(lay.fs, rebased(lay.base, i), l, s)->Some_0;
         lemma_code(q.gs, z, lay, s0, s);
         assert(s.gpr[4] == val(a0.ns@, q, m0.g@[4]));
-        lemma_step1(z, lay, s, p, o, i, l, s2, tr);
+        lemma_step0(z, lay, s, p, o, i, l, s2, tr);
         assert(stepped(a1.ns@, q, lay, s0, m1, go, s2));
     }
 }

@@ -223,7 +223,7 @@ one environment, that agree on public arguments, with MIR traces `t1` and `t2`.
   MIR trace does not hold, also in functions that declassify (ECDSA, P-256, GCM). Equal MIR traces give equal machine traces.
 - **If `t1` and `t2` part, it is at two different declassified values** (`ct_mir`). Both machine traces then begin with `g` of the
   common part, because `g` must be prefix-monotone (`leak_mono`).
-- **What the second point is worth depends on `g`.** The common beginning is as long as `g` makes it. `leak_of` is to emit at each
+- **What the second point is worth depends on `g`.** The common beginning is as long as `g` makes it. `leak_o` is to emit at each
   cut everything up to that cut, so the order is exact to within one cut. The first point does not depend on this.
 
 A function that allocates has no `LeakFn`: its trace holds addresses the allocator chose, which depend on all earlier
@@ -301,9 +301,24 @@ As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
   completes (`sat_row`), so that no claim is vacuous.
 - **Leakage** (`tv_leak`). The trees, read as a program over the public words and the MIR trace, are the row's `LeakFn`. If a
   leaked term is not a function of those, the row still refines but has no leakage function.
-- **Table** (`tv.rs`). `cert_ok` says that a row's claim at MIR fuel `n + 1` follows from every row's claim at `n`;
-  `lemma_table_sound` closes the circle by induction on the fuel. The rows' own machine CALLs are refused so far, so nothing
-  uses the other rows' claims yet.
+- **Rows by each other** (`tv_run`). A row's head, its `Sig`, is made for all rows before any is checked: instance, address, stack bound, cuts, the
+  regions, the result. `claim` says of row `k` at MIR fuel `n`: from every state at its cut 0 (`ent`) whose MIR call completes, the machine returns
+  with the result (`at_ret`) and leaks what the trees of the rows say (`leaks_as`). `Cx` gives the explorer the heads, and `rows_ok` the claims
+  for all calls of less weight. The run is stated without its end (`gos`: whatever return address and `rsp` above), so a callee's run is a piece of its caller's.
+- **MIR runs that stop at a call** (`tv_kont`, `tv_mt`). A MIR path ends at a return, a cut, or a call that is a machine CALL too (`ML::Call`, with the
+  callers that wait, `KF`); `todo` says what the MIR run still does from there, `resume` goes on after the callee's return. Weights
+  (`pw`, three to the fuel) make a call and what follows it smaller than the run they are part of. A call gives values that no term names:
+  the path goes on under a valuation with more variables (`tv_same::same`), and `Rho::cs` keeps the call's events and leaks.
+- **The CALL rule** (`tv_step_call`, `tv_callee`, `tv_call`). The CALL is one step: it pushes the return address and goes to an address in the image,
+  its own or one the path's facts fix (a GOT slot, `tv_rom`). At the callee's address, if the MIR path has come to a call of the same instance,
+  `enter_row` checks that the state is one the callee's row starts from, at a layout of its own (`lay_of`): return address and `rsp` as
+  pushed, the callee's stack bound within the caller's, every region the callee reads one of the caller's, arguments and entry facts equal as
+  terms. After the return the volatile registers are 16 new variables, rax's low bytes are the MIR result, slots above the callee's stack keep
+  their terms, flags and XMM registers are not known. Refused so far: a callee that writes through a reference or returns more than a scalar, a
+  region on the caller's own stack or that is a part of the caller's, a tail jump, `mem`'s routines, a system call.
+- **Table** (`tv.rs`). `row_step`: in every table that begins with the rows so far, row `k`'s claim at fuel `n` follows from all rows' at less;
+  `lemma_all` closes the circle by induction on the fuel, and `lemma_refines` turns the claims into `fn_refines`. A row may use the leaks of
+  the rows before it only: a call to itself or a later one costs it its leakage function, not its claim.
 - **The producer** is not written. It runs LLVM's debug locations, register liveness and search to guess the cuts; nothing it says is trusted.
 - **Pairs.** A 128-bit integer of MIR is `SV::Wide(lo, hi)` (`tv_wide`, `tv_mir_wide`) and an XMM register is `Some((lo, hi))` or unknown
   (`MS::x`, `tv_xmm`): two 64-bit terms each, so there is no 128-bit term and no rule for one. 16 bytes of memory are two words.

@@ -90,7 +90,7 @@ Notes:
 | cl-x86-mem | `mem.rs` | our own `memcpy`, `memmove`, `memset`, `bcmp`: `mem_code`, `mem_leak`, `check_mem`; the contracts `mem_pre`, `mem_post`, `mem_row` are written | groups `mov`, `alu`, `ctl`, `loaded` |
 | cl-x86-sys | `sys.rs` | `sys_pre`, `sys_post`, `sys_args`, `io_abs` for each system call of design §6; each `sys_post` satisfiable from `sys_pre` | |
 | cl-x86-abi | `abi.rs`, `eff.rs` | `entry_rel`, `exit_rel`, and with a heap `eff_entry`, `eff_exit`: value representation of `ctcore::sem::Val` at rustc's layouts, pass modes, disjointness, frame | pass modes and layouts in the dump |
-| cl-x86-tv | `tv.rs` | `cert_ok`, `leak_of`, `check_cert`, `lemma_table_sound` | the model, `abi`, `mem`'s contracts |
+| cl-x86-tv | `tv.rs` | `check_table`, `check_cert`, `leak_o`, `lemma_table_sound` | the model, `abi`, `mem`'s contracts |
 
 **`mem`**: the code goes into the image by `global_asm!`; its source is not trusted, since `check_mem` reads the image. No
 REP STOS, no early exit in `bcmp`, no stack use. Copy 16 bytes at a time with MOVUPS and the rest by bytes, or simpler; a
@@ -100,7 +100,8 @@ benchmark against glibc's on 1,200-byte datagrams goes into the report.
 
 | Work | Files | Needs |
 |---|---|---|
-| CALL to another row (`fn_refines` at smaller fuel) and to `mem`'s routines, direct and through a GOT slot | `tv_mx.rs`, `tv_step_ctl.rs`, `tv.rs` | |
+| CALL to another row, direct and through a GOT slot: done for callees with a scalar result that write through no reference | `tv_step_call.rs`, `tv_callee.rs`, `tv_call.rs`; `tv_run.rs`, `tv_kont.rs`, `tv_same.rs` | |
+| CALL: regions that are a part of the caller's or lie on its stack, exclusive regions, aggregate results, tail jumps, `mem`'s routines | the same | the shapes of phase-x86-tvtypes |
 | results and parameters that are tuples, structs, enums; the indirect result area | `tv_entry.rs`, `tv_mx.rs`, `tv_mir*.rs` | layouts in the dump (design §8.2) |
 | jump tables and constants of the image: done | `tv_rom.rs`, `tv_step_ro.rs`, `tv_case.rs`, `tv_lows.rs` | |
 | ADC, SBB, SAR, 128-bit MIR integers, MUL | done (design §8.4) | |

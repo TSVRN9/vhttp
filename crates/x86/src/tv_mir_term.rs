@@ -34,8 +34,8 @@ pub open spec fn term_at(m: MirCrate, pol: Policy, b: Body, t: TerminatorKind, s
     n1: Seq<Node>, f1: SF, es1: Seq<SE>, q: Rho, fuel: nat) -> bool {
     match step_term(m, cpol(pol), b, t, sframe(n0, q, f0), fuel) {
         Step::Jump(k, f2, e, _) => match st {
-            ST::To { to, fact } => k == to && f2 == sframe(n1, q, f1) && grew_by(n0, es0, n1, es1, q, e)
-                && (fact matches Some(x) ==> val(n1, q, x.t) == x.v),
+            ST::To { to, facts } => k == to && f2 == sframe(n1, q, f1) && grew_by(n0, es0, n1, es1, q, e)
+                && facts_ok(n1, q, facts@),
             ST::Sw { d, br, other } => k == sw_to(br@, other, val(n1, q, d)) && f2 == sframe(n1, q, f1) && grew_by(n0, es0, n1, es1, q, e),
             ST::Call { j, cf, to } => k == to && fuel > 0
                 && (mir_run(m, cpol(pol), j as nat, sframe(n1, q, cf), (fuel - 1) as nat) matches Out::Done(g, e1, _)
@@ -70,7 +70,7 @@ pub proof fn lemma_sevs_ext(a: Arena, b: Arena, q: Rho, es: Seq<SE>)
 }
 
 /// Events pushed on an extended arena.
-proof fn lemma_push(a: Arena, b: Arena, es: Seq<SE>, x: SE)
+pub proof fn lemma_push(a: Arena, b: Arena, es: Seq<SE>, x: SE)
     requires ext(a, b), evs_in(a.ns@, es), x.a < b.ns@.len(), x.b < b.ns@.len(),
     ensures
         evs_in(b.ns@, es.push(x)),
@@ -94,7 +94,7 @@ fn e_goto(m: &MirCrate, pol: &Policy, b: &Body, a: &Arena, f: &SF, t: &Terminato
     ensures term_done(*m, *pol, *b, *t, *a, *f, es@, *a, *f, es@, r),
 {
     let r = match t {
-        TerminatorKind::Goto { target } => ST::To { to: *target, fact: None },
+        TerminatorKind::Goto { target } => ST::To { to: *target, facts: Vec::new() },
         TerminatorKind::Return => ST::Ret,
         TerminatorKind::Unreachable | TerminatorKind::Abort => ST::Dead,
         _ => return None,
@@ -216,7 +216,11 @@ fn e_assert(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &mut Arena, f: &
     let c = match v { SV::Int(c) => c, _ => return None };
     let x = SE { k: EK::Cond, a: c, b: c };
     es.push(x);
-    let st = ST::To { to: target, fact: Some(Fact { t: c, v: if expected { 1 } else { 0 } }) };
+    let fc = Fact { t: c, v: if expected { 1 } else { 0 } };
+    let mut facts: Vec<Fact> = Vec::new();
+    facts.push(fc);
+    let st = ST::To { to: target, facts };
+    proof { assert(facts@ =~= seq![fc]); }
     proof {
         lemma_sframe_ext(a0, *a, *f);
         lemma_push(a0, *a, es0, x);
@@ -242,7 +246,7 @@ fn e_drop(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &Arena, f: &SF, t:
     let row = match t_drop_row(m, tb, ty) { Some(r) => r, None => return None };
     if !row.empty { return None; }
     match e_read(Ghost(a.ns@), f, place) { Some(_) => {}, None => return None }
-    let st = ST::To { to: target, fact: None };
+    let st = ST::To { to: target, facts: Vec::new() };
     proof {
         assert forall|q: Rho, fuel: nat| #![trigger step_term(*m, cpol(*pol), *b, *t, sframe(a.ns@, q, *f), fuel)]
             term_at(*m, *pol, *b, *t, st, a.ns@, *f, es@, a.ns@, *f, es@, q, fuel) by {
@@ -433,6 +437,7 @@ proof fn lemma_body_call(m: MirCrate, pol: CallPolicy, b: Body, func: Operand, a
     }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_body_term(m: MirCrate, pol: Policy, b: Body, t: TerminatorKind, func: Operand, args: Seq<Operand>, dest: Place, to: usize,
     j: usize, gargs: GenericArgs, vs: Seq<Val>, cf: SF, n0: Seq<Node>, n1: Seq<Node>, f: SF, es: Seq<SE>, q: Rho, fuel: nat)
     requires
@@ -449,19 +454,34 @@ proof fn lemma_body_term(m: MirCrate, pol: Policy, b: Body, t: TerminatorKind, f
 {
     hide(op_val);
     hide(val);
-    hide(sevs);
-    hide(eval_ops);
-    hide(eval_place);
-    hide(mir_entry);
-    hide(mir_run);
     hide(sframe);
-    let fr = sframe(n0, q, f);
-    lemma_body_call(m, cpol(pol), b, func, args, dest, to as nat, fr, fuel, j as nat, gargs, vs, sframe(n1, q, cf));
-    if let Out::Done(g, e1, _) = mir_run(m, cpol(pol), j as nat, sframe(n1, q, cf), (fuel - 1) as nat) {
-        if let Some((_, e2)) = eval_place(fr, dest) {
-            assert(sevs(n1, q, es) + e1 + e2 =~= sevs(n0, q, es) + (e1 + e2));
-        }
+    hide(sevs);
+    hide(mir_entry);
+    hide(eval_ops);
+    hide(inst_body);
+    hide(call_step);
+    hide(mir_run);
+    hide(is_leaf);
+    hide(no_mut);
+    let (fr, cp, c) = (sframe(n0, q, f), cpol(pol), sframe(n1, q, cf));
+    lemma_body_call(m, cp, b, func, args, dest, to as nat, fr, fuel, j as nat, gargs, vs, c);
+    lemma_step_call(m, cp, b, t, func, args, dest, to, fr, fuel);
+    if let Step::Jump(k, f2, e, _) = call_step(m, cp, b, func, args, dest, to as nat, fr, fuel) {
+        let (g, e1) = (mir_run(m, cp, j as nat, c, (fuel - 1) as nat)->Done_0, mir_run(m, cp, j as nat, c, (fuel - 1) as nat)->Done_1);
+        let e2 = eval_place(fr, dest)->Some_0.1;
+        assert(sevs(n1, q, es) + e1 + e2 =~= sevs(n0, q, es) + (e1 + e2));
     }
+}
+
+pub proof fn lemma_step_call(m: MirCrate, cp: CallPolicy, b: Body, t: TerminatorKind, func: Operand, args: Seq<Operand>, dest: Place, to: usize, fr: Frame, fuel: nat)
+    requires t matches TerminatorKind::Call { func: g, args: x, destination: d, target: Some(k), .. } && g == func && x@ == args && d == dest && k == to,
+    ensures step_term(m, cp, b, t, fr, fuel) == call_step(m, cp, b, func, args, dest, to as nat, fr, fuel),
+{
+    hide(switch_step);
+    hide(assert_step);
+    hide(eval_ops);
+    hide(inst_body);
+    hide(is_leaf);
 }
 
 fn e_body(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &Arena, f: &SF, t: &TerminatorKind, es: &Vec<SE>, func: &Operand,
@@ -518,7 +538,7 @@ fn e_leaf_write(m: &MirCrate, pol: &Policy, b: &Body, a: &Arena, f: &mut SF, t: 
     let TerminatorKind::Call { destination: d, .. } = t else { return None };
     proof { lemma_sframe_ext(a0, *a, f0); }
     if !e_write(Ghost(a.ns@), f, d, w) { return None; }
-    let st = ST::To { to, fact: None };
+    let st = ST::To { to, facts: Vec::new() };
     proof {
         assert(evs_in(a.ns@, es@));
         assert forall|q: Rho, fuel: nat| #![trigger step_term(*m, cpol(*pol), *b, *t, sframe(a0.ns@, q, f0), fuel)]
@@ -690,21 +710,24 @@ fn e_leaf(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &mut Arena, f: &mu
     e_leaf_write(m, pol, b, a, f, t, es, to, w, Ghost(a0), Ghost(*dest))
 }
 
-fn e_call(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &mut Arena, f: &mut SF, t: &TerminatorKind, es: &Vec<SE>, func: &Operand,
+fn e_call(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &mut Arena, f: &mut SF, t: &TerminatorKind, es: &mut Vec<SE>, func: &Operand,
     args: &Vec<Operand>, dest: &Place, to: usize) -> (r: Option<ST>)
     requires
-        tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *old(f)), evs_in(old(a).ns@, es@),
+        tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *old(f)), evs_in(old(a).ns@, old(es)@),
         t matches TerminatorKind::Call { func: g, args: x, destination: d, target: Some(k), .. }
             && g == *func && x@ == args@ && d == *dest && k == to,
     ensures
         r is Some ==> ext(*old(a), *final(a)),
-        term_done(*m, *pol, *b, *t, *old(a), *old(f), es@, *final(a), *final(f), es@, r),
+        term_done(*m, *pol, *b, *t, *old(a), *old(f), old(es)@, *final(a), *final(f), final(es)@, r),
 {
     let ghost a0 = *a;
     let (j, gargs) = match t_callee_of(m, tb, func) { Some(x) => x, None => return None };
     let vs = match e_ops(m, tb, a, f, args) { Some(v) => v, None => return None };
     proof { lemma_sframe_ext(a0, *a, *f); }
     if x_is_leaf(m, pol, m.insts[j].key.as_slice(), gargs) {
+        if crate::tv_mir_leaf::has_ev(m, pol, m.insts[j].key.as_slice(), gargs) {
+            return crate::tv_mir_leaf::e_leaf_ev(m, pol, b, a, f, t, es, func, args, dest, to, j, gargs, &vs, Ghost(a0));
+        }
         e_leaf(m, tb, pol, b, a, f, t, es, func, args, dest, to, j, gargs, vs, Ghost(a0))
     } else {
         e_body(m, tb, pol, b, a, f, t, es, func, args, dest, to, j, gargs, vs, Ghost(a0))

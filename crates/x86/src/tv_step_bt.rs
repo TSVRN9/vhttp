@@ -222,17 +222,6 @@ pub fn sym_bt(a: &mut Arena, stk: u64, Ghost(gs): Ghost<Seq<Rg>>, Ghost(fs): Gho
     ensures
         r matches Some((vt, ev)) ==> done_x(gs, fs, *old(a), *old(m), *final(a), *final(m), stk, Instr::Bit { op, w, dst, bit: bo }, l as nat, vt, ev@),
 {
-    hide(op_val);
-    hide(mrel);
-    hide(facts_ok);
-    hide(write_opnd);
-    hide(bit_loc);
-    hide(bit);
-    hide(sl_vals);
-    hide(exec_instr);
-    hide(bt_flags);
-    hide(bit_set);
-    hide(read_opnd);
     if !matches!(w, Width::W4 | Width::W8) || !matches!(op, BitOp::Bt | BitOp::Bts) { return None; }
     let Opnd::Reg(g) = dst else { return None };
     let ghost i = Instr::Bit { op, w, dst, bit: bo };

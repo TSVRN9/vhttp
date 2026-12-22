@@ -16,7 +16,7 @@ use ctmir::policy::Policy;
 #[cfg(verus_keep_ghost)]
 use ctmir::policy::cpol;
 #[cfg(verus_keep_ghost)]
-use ctmir::sem::run_block;
+use ctmir::sem::{inst_body, run_block};
 use vstd::prelude::*;
 
 verus! {
@@ -179,9 +179,9 @@ proof fn lemma_settled(m: MirCrate, pol: Policy, b: Body, bb: nat, ns: Seq<Node>
     hide(mt_ok);
     hide(sframe);
     assert forall|q: Rho, fuel: nat| facts_ok(ns, q, facts) implies
-        mt_ok(m, pol, b, n1, q, t, seq![], #[trigger] run_block(m, cpol(pol), b, bb, sframe(ns, q, f), fuel), fuel, lt) by {
+        mt_ok(m, pol, b, n1, q, t, #[trigger] run_block(m, cpol(pol), b, bb, sframe(ns, q, f), fuel), wt_of(fuel, lt)) by {
         assert(sframe(ns, q, g) == sframe(ns, q, f));
-        assert(mt_ok(m, pol, b, n1, q, t, seq![], run_block(m, cpol(pol), b, bb, sframe(ns, q, g), fuel), fuel, lt));
+        assert(mt_ok(m, pol, b, n1, q, t, run_block(m, cpol(pol), b, bb, sframe(ns, q, g), fuel), wt_of(fuel, lt)));
     }
 }
 
@@ -195,18 +195,18 @@ proof fn lemma_fork(m: MirCrate, pol: Policy, b: Body, bb: nat, ns: Seq<Node>, f
     ensures mt_right(m, pol, b, bb, ns, facts, f, n1, t, lt),
 {
     hide(sframe);
-    hide(passes);
+    hide(todo);
     assert forall|q: Rho, fuel: nat| facts_ok(ns, q, facts) implies
-        mt_ok(m, pol, b, n1, q, t, seq![], #[trigger] run_block(m, cpol(pol), b, bb, sframe(ns, q, f), fuel), fuel, lt) by {
+        mt_ok(m, pol, b, n1, q, t, #[trigger] run_block(m, cpol(pol), b, bb, sframe(ns, q, f), fuel), wt_of(fuel, lt)) by {
         let o = run_block(m, cpol(pol), b, bb, sframe(ns, q, f), fuel);
         assert(val(n1, q, c) == val(ns, q, c));
         if val(ns, q, c) == 1 {
             assert(facts_ok(ns, q, g1));
-            assert(mt_ok(m, pol, b, n1, q, x, seq![], o, fuel, lt));
+            assert(mt_ok(m, pol, b, n1, q, x, o, wt_of(fuel, lt)));
             assert(mend(n1, q, t) == mend(n1, q, x));
         } else {
             assert(facts_ok(ns, q, g2));
-            assert(mt_ok(m, pol, b, n1, q, y, seq![], o, fuel, lt));
+            assert(mt_ok(m, pol, b, n1, q, y, o, wt_of(fuel, lt)));
             assert(mend(n1, q, t) == mend(n1, q, y));
         }
     }
@@ -234,10 +234,10 @@ proof fn lemma_forked(m: MirCrate, pol: Policy, b: Body, bb: nat, a0: Arena, a2:
         lemma_fork(m, pol, b, bb, a2.ns@, facts, g1, g2, f, a3.ns@, c, x, y, t, lt);
     }
     assert forall|q: Rho, fuel: nat| facts_ok(a0.ns@, q, facts) implies
-        mt_ok(m, pol, b, a3.ns@, q, t, seq![], #[trigger] run_block(m, cpol(pol), b, bb, sframe(a0.ns@, q, f), fuel), fuel, lt) by {
+        mt_ok(m, pol, b, a3.ns@, q, t, #[trigger] run_block(m, cpol(pol), b, bb, sframe(a0.ns@, q, f), fuel), wt_of(fuel, lt)) by {
         assert(facts_ok(a2.ns@, q, facts));
         assert(sframe(a2.ns@, q, f) == sframe(a0.ns@, q, f));
-        assert(mt_ok(m, pol, b, a3.ns@, q, t, seq![], run_block(m, cpol(pol), b, bb, sframe(a2.ns@, q, f), fuel), fuel, lt));
+        assert(mt_ok(m, pol, b, a3.ns@, q, t, run_block(m, cpol(pol), b, bb, sframe(a2.ns@, q, f), fuel), wt_of(fuel, lt)));
     }
 }
 
@@ -261,18 +261,18 @@ pub fn spent(fuel: usize, t: &MT) -> (r: usize)
 }
 
 /// The paths of block `bb` from `f` under `facts`: to a return, or to the head of a block in `stops` (not `bb` itself when `first`).
-pub fn mt(x: &Mx, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts: &mut Vec<Fact>, f: SF, bb: usize, first: bool, fuel: usize) -> (r: Option<MT>)
-    requires tabs_ok(*x.m, *x.tb), old(a).wf(), sf_in(old(a).ns@, f), facts_in(old(a).ns@, old(facts)@),
+#[verifier::spinoff_prover]
+pub fn mt(x: &Mx, bi: usize, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts: &mut Vec<Fact>, f: SF, bb: usize, first: bool, fuel: usize) -> (r: Option<MT>)
+    requires tabs_ok(*x.m, *x.tb), old(a).wf(), sf_in(old(a).ns@, f), facts_in(old(a).ns@, old(facts)@), inst_body(*x.m, bi as nat) == Some(*b),
     ensures
         r matches Some(t) ==> {
             &&& final(a).wf() && ext(*old(a), *final(a)) && final(facts)@ == old(facts)@
-            &&& mt_in(final(a).ns@, t) && (stops@.len() == 0 ==> no_stop(t))
+            &&& mt_in(final(a).ns@, t)
             &&& mt_right(*x.m, *x.pol, *b, bb as nat, old(a).ns@, old(facts)@, f, final(a).ns@, t, first)
         },
-    decreases fuel, 1nat, MT::Dead, 0nat,
+    decreases fuel, 1nat, MT::End(ML::Dead), 0nat,
 {
     hide(mt_right);
-    hide(no_stop);
     hide(mt_in);
     hide(sframe);
     let ghost (a0, f0, fs0) = (*a, f, facts@);
@@ -285,7 +285,7 @@ pub fn mt(x: &Mx, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts: &mut Vec<F
             let g = sf_clone(&f);
             add_fact(a, facts, c, 1);
             let ghost (g1, k1) = (facts@, g);
-            let t1 = match mt(x, b, stops, a, facts, g, bb, first, fuel - 1) { Some(t) => t, None => return None };
+            let t1 = match mt(x, bi, b, stops, a, facts, g, bb, first, fuel - 1) { Some(t) => t, None => return None };
             facts.truncate(n);
             let ghost a2 = *a;
             proof {
@@ -299,7 +299,7 @@ pub fn mt(x: &Mx, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts: &mut Vec<F
             add_fact(a, facts, c, 0);
             let ghost (g2, k2) = (facts@, g);
             let left = spent(fuel - 1, &t1);
-            let t2 = match mt(x, b, stops, a, facts, g, bb, first, left) { Some(t) => t, None => return None };
+            let t2 = match mt(x, bi, b, stops, a, facts, g, bb, first, left) { Some(t) => t, None => return None };
             facts.truncate(n);
             let (b1, b2) = (Box::new(t1), Box::new(t2));
             let t = MT::If(c, b1, b2);
@@ -317,7 +317,7 @@ pub fn mt(x: &Mx, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts: &mut Vec<F
             return Some(t);
         }
     }
-    let t = match mt_at(x, b, stops, a, facts, f, bb, first, fuel) { Some(t) => t, None => return None };
+    let t = match mt_at(x, bi, b, stops, a, facts, f, bb, first, fuel) { Some(t) => t, None => return None };
     proof { lemma_settled(*x.m, *x.pol, *b, bb as nat, a0.ns@, fs0, f0, f1, a.ns@, t, first); }
     Some(t)
 }

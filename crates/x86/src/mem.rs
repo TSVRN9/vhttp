@@ -164,11 +164,6 @@ proof fn lemma_mem_row(img: Image, sym: u64, f: MemFn)
     requires img_ok(img), holds(img, sym, mem_code(f)),
     ensures asm_row(img, sym, mem_contract(f)),
 {
-    hide(holds);
-    hide(asm_entry);
-    hide(asm_returns);
-    hide(mem_code);
-    hide(mem_contract);
     let c = mem_contract(f);
     lemma_mem_entry(img, sym, f);
     assert forall|e: Env, lay: Layout, s: MState| #[trigger] asm_entry(img, sym, c, e, lay, s) implies
@@ -181,13 +176,6 @@ proof fn lemma_mem_row(img: Image, sym: u64, f: MemFn)
 pub fn check_mem(img: &Image, t: &MemTab) -> (r: bool)
     ensures r ==> mem_ok(*img, *t),
 {
-    hide(asm_row);
-    hide(mem_contract);
-    hide(img_ok);
-    hide(holds);
-    hide(cpy_code);
-    hide(set_code);
-    hide(cmp_code);
     let (cpy, set, cmp) = (cpy_code_x(), set_code_x(), cmp_code_x());
     let ok = img_ok_x(img) && holds_x(img, t.memcpy, &cpy) && holds_x(img, t.memmove, &cpy)
         && holds_x(img, t.memset, &set) && holds_x(img, t.bcmp, &cmp);

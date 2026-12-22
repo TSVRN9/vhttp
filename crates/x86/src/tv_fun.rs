@@ -8,18 +8,28 @@ use crate::mem_img::holds_x;
 #[cfg(verus_keep_ghost)]
 use crate::mem_img::{holds, lemma_holds, lemma_returned};
 #[cfg(verus_keep_ghost)]
-use crate::mem_run::{goes, lemma_goes_trans, Fix};
+use crate::mem_run::Fix;
 #[cfg(verus_keep_ghost)]
 use crate::refine::*;
 use crate::refine::Row;
 use crate::state::{Leak, MState};
+#[cfg(verus_keep_ghost)]
+use crate::step::Env;
 use crate::tv_cut::*;
 use crate::tv_entry::*;
+use crate::tv_entry_sat::sat_row;
+#[cfg(verus_keep_ghost)]
+use crate::tv_kont::{lemma_pw, mrun, pw, ran};
 use crate::tv_leak::*;
+#[cfg(verus_keep_ghost)]
+use crate::tv_mem::xset;
 use crate::tv_mir::sym_entry;
 use crate::tv_mt::Mx;
 use crate::tv_mx::*;
 use crate::tv_rom::*;
+use crate::tv_run::*;
+#[cfg(verus_keep_ghost)]
+use crate::tv_same::{lemma_same_facts, lemma_same_mrel, rv, same};
 use crate::tv_seg::*;
 use crate::tv_shape::Ends;
 use crate::tv_sym::*;
@@ -37,8 +47,6 @@ use ctmir::policy::cpol;
 use ctmir::sem::{in_subset, mir_entry, mir_run, run_block, Out};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_subset::theorem_in_subset_no_unsup;
-#[cfg(verus_keep_ghost)]
-use crate::step::{Env, Ctx};
 use vstd::prelude::*;
 
 verus! {
@@ -46,93 +54,125 @@ verus! {
 // ---- along the cuts ----
 
 /// Every cut's segment is checked: `p` has its tree, over an arena that extends the cut's.
-pub open spec fn segs_ok(m: MirCrate, pol: Policy, b: Body, cx: Cx, cuts: Seq<Cut>, p: Prog) -> bool {
-    p.cuts.len() == cuts.len() && forall|c: int| 0 <= c < cuts.len() ==> seg_at(m, pol, b, cx, cuts, #[trigger] p.cuts[c], c)
+pub open spec fn segs_ok(cx: Cx, cuts: Seq<Cut>, p: Prog) -> bool {
+    p.cuts.len() == cuts.len() && forall|c: int| 0 <= c < cuts.len() ==> seg_at(cx, cuts, #[trigger] p.cuts[c], c)
 }
 
-pub open spec fn seg_at(m: MirCrate, pol: Policy, b: Body, cx: Cx, cuts: Seq<Cut>, pc: PCut, c: int) -> bool {
-    ext(cuts[c].a, pc.a) && seg_ok(m, pol, b, cx, cuts, cuts[c], pc.a.ns@, pc.t)
-}
+pub open spec fn seg_at(cx: Cx, cuts: Seq<Cut>, pc: PCut, c: int) -> bool { ext(cuts[c].a, pc.a) && seg_ok(cx, cuts, cuts[c], pc.a.ns@, pc.t) }
 
 pub open spec fn fls_of(cuts: Seq<Cut>) -> Seq<Seq<bool>> { Seq::new(cuts.len(), |c: int| cuts[c].fl@) }
 
-/// The leaks of every segment are ones the interpreter can evaluate.
-pub open spec fn all_pub(cuts: Seq<Cut>, p: Prog) -> bool {
-    forall|c: int| 0 <= c < cuts.len() ==> cut_pub(cuts, #[trigger] p.cuts[c], c)
+/// The leaks of every segment are ones the interpreter can evaluate; `k` is the row.
+pub open spec fn all_pub(k: nat, cuts: Seq<Cut>, p: Prog) -> bool { forall|c: int| 0 <= c < cuts.len() ==> cut_pub(k, cuts, #[trigger] p.cuts[c], c) }
+
+pub open spec fn cut_pub(k: nat, cuts: Seq<Cut>, pc: PCut, c: int) -> bool {
+    cuts[c].fl@.len() == V_CUT + cuts[c].src@.len() && cuts[c].fl@[0] && pt_pub(k, pc.a.ns@, fls_of(cuts), cuts[c].fl@, seq![], false, pc.t)
 }
 
-pub open spec fn cut_pub(cuts: Seq<Cut>, pc: PCut, c: int) -> bool {
-    cuts[c].fl@.len() == V_CUT + cuts[c].src@.len() && cuts[c].fl@[0] && pt_pub(pc.a.ns@, fls_of(cuts), cuts[c].fl@, seq![], false, pc.t)
+/// The row under check is number `cx.pbs.len()` of `ps`, with the trees `p`, after the ones it was checked with.
+pub open spec fn row_of(cx: Cx, ps: Seq<Prog>, p: Prog) -> bool {
+    cx.pbs@.len() == cx.gh@.ps.len() < ps.len() && ps[cx.pbs@.len() as int] == p && forall|i: int| 0 <= i < cx.pbs@.len() ==> #[trigger] cx.gh@.ps[i] == ps[i]
 }
 
-/// The machine returns from `s` with the result of `fr`, and leaks what the interpreter says if `pb`.
-pub open spec fn fin(z: Fix, cx: Cx, p: Prog, pb: bool, c: nat, vars: Seq<u64>, lay: Layout, s0: MState, s: MState, fr: Frame, tr: Seq<Event>, r: (MState, nat, Seq<Leak>)) -> bool {
-    goes(z, s, r.0, r.2, r.1) && at_ret(cx.rk, cx.en, cx.gs@, fr, lay, s0, r.0) && (pb ==> r.2 == li(p, c, vars, tr))
+/// The machine returns from `s`, at cut `c` under `q`, with the result `fr`, and leaks what the interpreter says if `pb`.
+pub open spec fn fin(z: Fix, cx: Cx, ps: Seq<Prog>, pb: bool, c: nat, q: Rho, fl: Seq<bool>, lay: Layout, s0: MState, s: MState, fr: Frame, tr: Seq<Event>, r: (MState, nat, Seq<Leak>)) -> bool {
+    gos(z, s, r.0, r.2, r.1) && at_ret(*cx.rk, *cx.en, cx.gs@, fr, lay, s0, r.0) && unit0(*cx.rk, fr) && (pb ==> leaks_at(ps, cx.pbs@.len(), c, q.vars, fl, tr, r.2))
 }
 
-proof fn lemma_li(p: Prog, c: nat, vars: Seq<u64>, t: Seq<Event>)
-    requires c < p.cuts.len(),
-    ensures li(p, c, vars, t) == walk(p, t.len(), p.cuts[c as int].t, p.cuts[c as int].a.ns@, vars, seq![], t),
-{
-}
-
+/// The interpreter over a segment `w`, taken by `q2`, and what is left.
 #[verifier::spinoff_prover]
-proof fn lemma_follow(m: MirCrate, pol: Policy, b: Body, cx: Cx, cuts: Seq<Cut>, p: Prog, pb: bool, c: nat, q: Rho, vars: Seq<u64>, z: Fix, lay: Layout, s0: MState, s: MState,
-    f0: Frame, fuel: nat, fr: Frame, tr: Seq<Event>, k: nat) -> (r: (MState, nat, Seq<Leak>))
+proof fn lemma_seg_leaks(cx: Cx, cuts: Seq<Cut>, ps: Seq<Prog>, p: Prog, c: nat, q: Rho, q2: Rho, nx: Seq<u64>, tr: Seq<Event>, ls2: Seq<Leak>)
     requires
-        segs_ok(m, pol, b, cx, cuts, p), pb ==> all_pub(cuts, p), c < cuts.len(), fixed(cx, q, z, lay, s0),
-        at_cut(cuts[c as int], q, lay, s0, f0, s), run_block(m, cpol(pol), b, cuts[c as int].bb as nat, f0, fuel) == Out::Done(fr, tr, k),
-        pb ==> agree(q, vars, cuts[c as int].fl@),
-    ensures fin(z, cx, p, pb, c, vars, lay, s0, s, fr, tr, r),
-    decreases fuel,
+        row_of(cx, ps, p), all_pub(cx.pbs@.len(), cuts, p), c < cuts.len(), p.cuts.len() == cuts.len(), same(ns_of(cuts[c as int]), q, q2),
+        q.vars.len() == V_CUT + cuts[c as int].src@.len(), cs_ok(cx.gh@.ps, p.cuts[c as int].a.ns@, q2, p.cuts[c as int].t),
+        ({
+            let (ev, ls, en) = pend(p.cuts[c as int].a.ns@, q2, p.cuts[c as int].t);
+            ev.len() <= tr.len() && tr.take(ev.len() as int) == ev && match en {
+                XE::End => ev.len() == tr.len() && ls2.len() == 0,
+                XE::Goto(c2, ids) => c2 < cuts.len() && leaks_at(ps, cx.pbs@.len(), c2 as nat, next_vars(p.cuts[c as int].a.ns@, q2, ids), cuts[c2 as int].fl@, tr.skip(ev.len() as int), ls2),
+                XE::Dead => false,
+            }
+        }),
+    ensures leaks_at(ps, cx.pbs@.len(), c, q.vars, cuts[c as int].fl@, tr, pend(p.cuts[c as int].a.ns@, q2, p.cuts[c as int].t).1 + ls2),
 {
-    hide(run_block);
-    hide(fixed);
-    hide(at_ret);
     hide(li);
     hide(walk);
     hide(pt_pub);
     hide(pend);
+    hide(cs_ok);
+    let k = cx.pbs@.len();
+    let (cu, ns, w) = (cuts[c as int], p.cuts[c as int].a.ns@, p.cuts[c as int].t);
+    let (ev, ls, en) = pend(ns, q2, w);
+    let fls = fls_of(cuts);
+    assert(cut_pub(k, cuts, p.cuts[c as int], c as int));
+    lemma_cs_take(cx.gh@.ps, ps, k, ns, fls, q2, cu.fl@, seq![], false, w);
+    assert forall|vars: Seq<u64>, t2: Seq<Event>| #![trigger li(ps, k, c, vars, tr + t2)] agrees(q.vars, vars, cu.fl@) implies li(ps, k, c, vars, tr + t2) == (ls + ls2, Some(t2)) by {
+        let r = tr.skip(ev.len() as int) + t2;
+        assert(ev + r =~= tr + t2);
+        assert(agree(q2, vars, cu.fl@)) by { lemma_agree_same(cu, q, q2, vars); }
+        let nv = lemma_walk(ps, k, fls, (tr + t2).len(), w, ns, q2, vars, cu.fl@, seq![], seq![], false, r);
+        lemma_li(ps, k, c, vars, tr + t2);
+        match en {
+            XE::End => { assert(r =~= t2); assert(ls + ls2 =~= ls); assert(ls + Seq::<Leak>::empty() =~= ls); },
+            XE::Goto(c2, ids) => { assert(fls[c2 as int] == cuts[c2 as int].fl@); assert(li(ps, k, c2 as nat, nv, tr.skip(ev.len() as int) + t2) == (ls2, Some(t2))); },
+            XE::Dead => {},
+        }
+    }
+}
+
+proof fn lemma_agree_same(c: Cut, q: Rho, q2: Rho, vars: Seq<u64>)
+    requires same(ns_of(c), q, q2), agrees(q.vars, vars, c.fl@), q.vars.len() == V_CUT + c.src@.len(),
+    ensures agree(q2, vars, c.fl@),
+{
+    assert(c.fl@.len() == c.fl.len());
+    assert forall|k: int| 0 <= k < c.fl@.len() && #[trigger] c.fl@[k] implies vars[k] == q2.vars[k] by {
+        assert(ns_of(c)[k] == Node::Var(k as usize));
+        assert(rv(q2, k as usize) == rv(q, k as usize));
+    }
+}
+
+proof fn lemma_li(ps: Seq<Prog>, k: nat, c: nat, vars: Seq<u64>, t: Seq<Event>)
+    requires k < ps.len(), c < ps[k as int].cuts.len(),
+    ensures li(ps, k, c, vars, t) == walk(ps, k, t.len(), ps[k as int].cuts[c as int].t, ps[k as int].cuts[c as int].a.ns@, vars, seq![], t),
+{
+}
+
+/// The run from cut `c` whose MIR side has `n` fuel, the other rows' claims given for calls of less.
+#[verifier::spinoff_prover]
+proof fn lemma_follow(cx: Cx, cuts: Seq<Cut>, ps: Seq<Prog>, p: Prog, pb: bool, c: nat, q: Rho, z: Fix, lay: Layout, s0: MState, s: MState, n: nat, fr: Frame, tr: Seq<Event>) -> (r: (MState, nat, Seq<Leak>))
+    requires
+        segs_ok(cx, cuts, p), row_of(cx, ps, p), pb ==> all_pub(cx.pbs@.len(), cuts, p), c < cuts.len(), fixed(cx, q, z, lay, s0),
+        at_cut(cuts[c as int], q, lay, s0, sframe(cuts[c as int].a.ns@, q, cuts[c as int].f), s), from_cut(cx, cuts[c as int], q, n, fr, tr), rows_ok(cx, (pw(n) - 1) as nat),
+    ensures fin(z, cx, ps, pb, c, q, cuts[c as int].fl@, lay, s0, s, fr, tr, r),
+    decreases n,
+{
     let cu = cuts[c as int];
     let (ns, w) = (p.cuts[c as int].a.ns@, p.cuts[c as int].t);
-    assert(seg_at(m, pol, b, cx, cuts, p.cuts[c as int], c as int));
-    assert(f0 == sframe(cu.a.ns@, q, cu.f));
-    let (ev, ls, en) = pend(ns, q, w);
-    assert(seg_end(z, cx, m, pol, b, cuts, q, ns, lay, s0, s, fuel, fr, tr, ev, ls, en));
-    let (s2, n) = choose|s2: MState, n: nat| #[trigger] goes(z, s, s2, ls, n) && match en {
-        XE::End => tr == ev && at_ret(cx.rk, cx.en, cx.gs@, fr, lay, s0, s2),
-        XE::Goto(c, ids) => c < cuts.len() && goes_next(m, pol, b, cuts[c as int], q, ns, lay, s0, s2, fuel, fr, tr, ev, ids),
-        XE::Dead => false,
-    };
-    let fls = fls_of(cuts);
-    match en {
+    let r0 = Rem { wt: (pw(n) - 1) as nat, fr, tr };
+    assert(seg_at(cx, cuts, p.cuts[c as int], c as int));
+    assert(good(cx, cuts, ns_of(cu), q, ns, z, lay, s0, s, r0, w));
+    let q2 = choose|q2: Rho| #[trigger] same(ns_of(cu), q, q2) && ends(cx, cuts, ns, q2, z, lay, s0, s, r0, w);
+    let e = pend(ns, q2, w);
+    let (s2, m) = choose|s2: MState, m: nat| #[trigger] ends_at(cx, cuts, ns, q2, z, lay, s0, s, r0, e, s2, m);
+    let r1 = past(r0, e.0.len());
+    match e.2 {
         XE::End => {
-            if pb {
-                assert(cut_pub(cuts, p.cuts[c as int], c as int));
-                let nv = lemma_walk(p, fls, tr.len(), w, ns, q, vars, cu.fl@, seq![], seq![], false, seq![]);
-                assert(ev + Seq::<Event>::empty() =~= tr);
-                assert(ls + Seq::<Leak>::empty() =~= ls);
-                lemma_li(p, c, vars, tr);
-                assert(ls == li(p, c, vars, tr));
-            }
-            (s2, n, ls)
+            assert(e.1 + Seq::<Leak>::empty() =~= e.1);
+            if pb { lemma_seg_leaks(cx, cuts, ps, p, c, q, q2, seq![], tr, seq![]); }
+            (s2, m, e.1)
         },
         XE::Goto(c2, ids) => {
             let c2k = cuts[c2 as int];
-            let (q2, f2, g2) = choose|q2: Rho, f2: nat, g2: Frame| q2.vars == next_vars(ns, q, ids) && q2.gs == q.gs && #[trigger] next_seg(m, pol, b, c2k, q2, lay, s0, s2, fuel, fr, tr, ev, f2, g2);
-            let o2 = run_block(m, cpol(pol), b, c2k.bb as nat, g2, f2);
-            let t2 = o2->Done_1;
-            let nv = if pb {
-                assert(cut_pub(cuts, p.cuts[c as int], c as int));
-                let nv = lemma_walk(p, fls, tr.len(), w, ns, q, vars, cu.fl@, seq![], seq![], false, t2);
-                assert(fls[c2 as int] == c2k.fl@);
-                nv
-            } else { seq![] };
-            assert(fixed(cx, q2, z, lay, s0)) by { reveal(fixed); }
-            let r = lemma_follow(m, pol, b, cx, cuts, p, pb, c2 as nat, q2, nv, z, lay, s0, s2, g2, f2, fr, t2, o2->Done_2);
-            lemma_goes_trans(z, s, s2, r.0, ls, n, r.2, r.1);
-            if pb { lemma_li(p, c, vars, tr); assert(ls + r.2 == li(p, c, vars, tr)); }
-            (r.0, n + r.1, ls + r.2)
+            let nv = next_vars(ns, q2, ids);
+            let (q3, n3) = choose|q3: Rho, n3: nat| #[trigger] onward(cx, c2k, nv, q3, lay, s0, s2, n3, r1);
+            lemma_pw(n, n3);
+            lemma_pw(n3, n);
+            assert(fixed(cx, q3, z, lay, s0)) by { reveal(fixed); }
+            assert(from_cut(cx, c2k, q3, n3, fr, r1.tr));
+            let r = lemma_follow(cx, cuts, ps, p, pb, c2 as nat, q3, z, lay, s0, s2, n3, fr, r1.tr);
+            lemma_gos_trans(z, s, s2, r.0, e.1, m, r.2, r.1);
+            if pb { lemma_seg_leaks(cx, cuts, ps, p, c, q, q2, nv, tr, r.2); }
+            (r.0, m + r.1, e.1 + r.2)
         },
         XE::Dead => arbitrary(),
     }
@@ -189,17 +229,17 @@ proof fn lemma_gs_word(gs: Seq<Rg>, lay: Layout, s: MState, r: int)
     }
 }
 
-/// The leakage function of the trees `p`.
-pub open spec fn leak_p(p: Prog) -> LeakFn { |e: Env, lay: Layout, t: Seq<Event>| li(p, 0, vars0(p.gs, lay), t) }
+/// The leakage function of row `k` of `ps`.
+pub open spec fn leak_p(ps: Seq<Prog>, k: nat) -> LeakFn { |e: Env, lay: Layout, t: Seq<Event>| li(ps, k, 0, vars0(ps[k as int].gs, lay), t).0 }
 
-pub open spec fn leak_o(p: Prog, pb: bool) -> Option<LeakFn> { if pb { Some(leak_p(p)) } else { None } }
+pub open spec fn leak_o(ps: Seq<Prog>, k: nat, pb: bool) -> Option<LeakFn> { if pb { Some(leak_p(ps, k)) } else { None } }
 
-proof fn lemma_leak_mono(p: Prog)
-    ensures leak_mono(leak_p(p)),
+proof fn lemma_leak_mono(ps: Seq<Prog>, k: nat)
+    ensures leak_mono(leak_p(ps, k)),
 {
-    let g = leak_p(p);
+    let g = leak_p(ps, k);
     assert forall|e: Env, lay: Layout, t: Seq<Event>, j: int| 0 <= j <= t.len() implies prefix(#[trigger] g(e, lay, t.take(j)), g(e, lay, t)) by {
-        lemma_mono(p, 0, vars0(p.gs, lay), t, j);
+        lemma_mono(ps, k, 0, vars0(ps[k as int].gs, lay), t, j);
     }
 }
 
@@ -210,196 +250,161 @@ pub open spec fn cut0_ok(m: MirCrate, r: Row, c: Cut) -> bool {
             ==> at_cut(c, q, lay, s, mir_entry(m, r.inst as nat, a, sl), s)
 }
 
-pub open spec fn fl0(gs: Seq<Rg>, fl: Seq<bool>) -> bool { fl.len() == V_CUT && forall|k: int| 0 <= k < V_CUT && #[trigger] fl[k] ==> k < 4 || gs_has(gs, k - 4) }
+pub open spec fn fl0(gs: Seq<Rg>, fl: Seq<bool>) -> bool { fl.len() == V_CUT && fl[0] && forall|k: int| 0 <= k < V_CUT && #[trigger] fl[k] ==> k < 4 || gs_has(gs, k - 4) }
 
-pub open spec fn q0(gs: Seq<Rg>, lay: Layout, s: MState, a: Seq<Val>) -> Rho {
-    Rho { vars: Seq::new(V_CUT as nat, |k: int| if k < 4 { vars0(seq![], lay)[k] } else { s.gpr[k - 4] }), mem: s.mem, vals: a, gs }
+/// **What a `Sig` says is so of row `r`**: a call as `refine` states it enters it as `tv_run::ent` has it, a return as `at_ret` has it is one of the ABI.
+pub open spec fn sig_ok(img: Image, m: MirCrate, pol: Policy, r: Row, g: Sig) -> bool {
+    &&& sig_in(g) && g.inst == r.inst && g.sym == r.sym && g.stk == r.stk && !r.eff && fl0(g.gs@, g.cuts@[0].fl@) && ex_ok(m, r.inst as nat, g.rk, g.ends, g.gs@)
+    &&& in_subset(m, cpol(pol), r.inst as nat) && forall|w: World| w.img == img && w.m == m && w.cp == cpol(pol) ==> #[trigger] entry_sat(w, r)
+    &&& forall|w: World, e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState| w.img == img && w.m == m && #[trigger] entry(w, r, e, lay, a, sl, s)
+        ==> ent(img, g, lay, s, a, mir_entry(m, r.inst as nat, a, sl)) && lay.rsp + 8 <= u64::MAX
 }
 
-pub open spec fn fix_of(w: World, r: Row, cx: Cx, e: Env, lay: Layout) -> Fix {
-    Fix { ctx: ctx_of(w.img, lay), e, ret: lay.ret, rsp0: lay.rsp, sp: lay.rsp, at: crate::state::wrap(lay.base + r.sym), bs: cx.code@ }
-}
-
-/// What the checker knows of the row.
-pub open spec fn row_facts(w: World, r: Row, pol: Policy, b: Body, cx: Cx, cuts: Seq<Cut>, p: Prog, pb: bool, en: En) -> bool {
-    &&& w.cp == cpol(pol) && ctmir::sem::inst_body(w.m, r.inst as nat) == Some(b) && in_subset(w.m, w.cp, r.inst as nat)
-    &&& segs_ok(w.m, pol, b, cx, cuts, p) && cuts.len() > 0 && cut0_ok(w.m, r, cuts[0])
-    &&& pb ==> all_pub(cuts, p) && fl0(cx.gs@, cuts[0].fl@)
-    &&& en_ok(w.m, r.inst as nat, en) && ex_ok(w.m, r.inst as nat, cx.rk, cx.en, cx.gs@)
-    &&& p.gs == cx.gs@ && grown(w.img, en.gs@, cx.gs@) && cx.sym == r.sym && cx.stk <= r.stk && holds(w.img, r.sym, cx.code@)
-}
-
+/// A state at a row's entry with some of the image's words among the regions.
 #[verifier::spinoff_prover]
-proof fn lemma_enter(w: World, r: Row, cx: Cx, en: En, c0: Cut, e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState)
+proof fn lemma_enter(cx: Cx, g: Sig, code: Seq<u8>, e: Env, lay: Layout, a: Seq<Val>, f: Frame, s: MState) -> (z: Fix)
     requires
-        en_ok(w.m, r.inst as nat, en), cut0_ok(w.m, r, c0), grown(w.img, en.gs@, cx.gs@), cx.sym == r.sym, cx.stk <= r.stk, holds(w.img, r.sym, cx.code@), entry(w, r, e, lay, a, sl, s),
+        ent(cx.gh@.img, g, lay, s, a, f), grown(cx.gh@.img, g.gs@, cx.gs@), cx.sym == g.sym, cx.stk == g.stk, holds(cx.gh@.img, g.sym, cx.code@), sig_in(g),
     ensures
-        fixed(cx, q0(cx.gs@, lay, s, a), fix_of(w, r, cx, e, lay), lay, s), at_cut(c0, q0(cx.gs@, lay, s, a), lay, s, mir_entry(w.m, r.inst as nat, a, sl), s),
+        fixed(cx, q0(cx.gs@, lay, s, a), z, lay, s), z.ctx == ctx_of(cx.gh@.img, lay), z.e == e, z.rsp0 == lay.rsp,
+        at_cut(g.cuts@[0], q0(cx.gs@, lay, s, a), lay, s, f, s),
 {
-    hide(entry);
-    hide(at_cut);
     hide(holds);
     hide(crate::elf::loaded);
-    let q = q0(cx.gs@, lay, s, a);
-    assert(lay.rsp == s.gpr[4] && lay.ret == crate::state::le_bytes(s.mem, s.gpr[4], 8) && r.stk <= lay.stk) by { lemma_entry_parts(w, r, e, lay, a, sl, s); }
-    assert(pinv(q, lay, s));
-    assert(rgs_ok(en.gs@, lay, s) && mem_rel(lay, s, s));
-    assert(rgs_ok(cx.gs@, lay, s)) by { reveal(grown); assert(crate::elf::loaded(w.img, lay.base, s)) by { lemma_entry_loaded(w, r, e, lay, a, sl, s); } lemma_roms(w.img, en.gs@, cx.gs@, lay, s); }
-    lemma_pin0(cx.gs@, lay, s, a);
-    assert(svals(en.a.ns@, q, en.args@) == a);
-    lemma_holds(w.img, r.sym, fix_of(w, r, cx, e, lay), lay.base, s);
-}
-
-proof fn lemma_pin0(gs: Seq<Rg>, lay: Layout, s: MState, a: Seq<Val>)
-    requires rgs_ok(gs, lay, s),
-    ensures pin(q0(gs, lay, s, a), lay, s),
-{
-}
-
-proof fn lemma_entry_parts(w: World, r: Row, e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState)
-    requires entry(w, r, e, lay, a, sl, s),
-    ensures lay.rsp == s.gpr[4], lay.ret == crate::state::le_bytes(s.mem, s.gpr[4], 8), r.stk <= lay.stk,
-{
-}
-
-proof fn lemma_entry_loaded(w: World, r: Row, e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState)
-    requires entry(w, r, e, lay, a, sl, s),
-    ensures crate::elf::loaded(w.img, lay.base, s),
-{
-}
-
-/// Words of the image added to the regions change neither the return nor the public variables of the entry.
-#[verifier::spinoff_prover]
-proof fn lemma_grown(img: Image, m: MirCrate, i: nat, rk: RK, en: Ends, gs: Seq<Rg>, all: Seq<Rg>, fl: Seq<bool>)
-    requires grown(img, gs, all), ex_ok(m, i, rk, en, gs), fl0(gs, fl),
-    ensures ex_ok(m, i, rk, en, all), fl0(all, fl),
-{
-    hide(entry);
-    hide(crate::abi::exit_rel);
+    let z = Fix { ctx: ctx_of(cx.gh@.img, lay), e, ret: lay.ret, rsp0: lay.rsp, sp: lay.rsp, at: crate::state::wrap(lay.base + g.sym), bs: cx.code@ };
+    let (q, q2, c) = (q0(g.gs@, lay, s, a), q0(cx.gs@, lay, s, a), g.cuts@[0]);
     reveal(grown);
-    assert forall|k: int| 0 <= k < V_CUT && #[trigger] fl[k] implies k < 4 || gs_has(all, k - 4) by {
-        if k >= 4 {
-            let j = choose|j: int| 0 <= j < gs.len() && ((#[trigger] gs[j]).p == k - 4 || (gs[j].len matches RLen::Reg(x) && x == k - 4));
-            assert(all.take(gs.len() as int)[j] == all[j]);
-        }
+    lemma_roms(cx.gh@.img, g.gs@, cx.gs@, lay, s);
+    lemma_roms_x(cx.gh@.img, g.gs@, cx.gs@, s);
+    lemma_holds(cx.gh@.img, g.sym, z, lay.base, s);
+    assert(same(c.a.ns@, q, q2));
+    assert(at_cut(c, q2, lay, s, f, s)) by { lemma_cut_same(c, q, q2, lay, s, f); }
+    z
+}
+
+proof fn lemma_cut_same(c: Cut, q: Rho, q2: Rho, lay: Layout, s: MState, f: Frame)
+    requires at_cut(c, q, lay, s, f, s), same(c.a.ns@, q, q2), q2.vars.len() == q.vars.len(), rgs_ok(q2.gs, lay, s), forall|b: u64| #[trigger] xset(q2.gs, s, b) == xset(q.gs, s, b),
+    ensures at_cut(c, q2, lay, s, f, s),
+{
+    hide(mrel);
+    lemma_same_facts(c.a.ns@, q, q2, c.facts@);
+    crate::tv_same::lemma_same_frame(c.a.ns@, q, q2, c.f);
+    lemma_same_mrel(c.a.ns@, q, q2, lay, s, c.m, s);
+}
+
+/// Words of the image added to the regions do not change what a return says.
+proof fn lemma_grown(img: Image, rk: RK, en: Ends, gs: Seq<Rg>, all: Seq<Rg>, fr: Frame, lay: Layout, s: MState, s2: MState)
+    requires grown(img, gs, all), at_ret(rk, en, all, fr, lay, s, s2),
+    ensures at_ret(rk, en, gs, fr, lay, s, s2),
+{
+    reveal(grown);
+    lemma_roms_x(img, gs, all, s);
+}
+
+/// What the check of row `cx.pbs.len()` establishes, with the trees `p`.
+pub open spec fn row_facts(cx: Cx, g: Sig, p: Prog, pb: bool) -> bool {
+    &&& cx_ok(cx) && sig_in(g) && cx.bi == g.inst && cx.sym == g.sym && cx.stk == g.stk && *cx.rk == g.rk && *cx.en == g.ends
+    &&& segs_ok(cx, g.cuts@, p) && (pb ==> all_pub(cx.pbs@.len(), g.cuts@, p)) && p.gs == g.gs@
+    &&& grown(cx.gh@.img, g.gs@, cx.gs@) && holds(cx.gh@.img, g.sym, cx.code@)
+}
+
+/// **The row's claim at fuel `n`**, from every row's at less, whatever rows the table goes on with.
+#[verifier::spinoff_prover]
+pub proof fn lemma_claim(cx: Cx, g: Sig, ps: Seq<Prog>, p: Prog, pb: bool, n: nat)
+    requires row_facts(cx, g, p, pb), row_of(cx, ps, p), rows_ok(cx, (pw(n) - 1) as nat),
+    ensures claim(cx.gh@.img, *cx.x.m, *cx.x.pol, ps, g, cx.pbs@.len(), pb, n),
+{
+    let (img, m, cp, k) = (cx.gh@.img, *cx.x.m, cpol(*cx.x.pol), cx.pbs@.len());
+    assert forall|e: Env, lay: Layout, s: MState, a: Seq<Val>, f: Frame, fr: Frame, tr: Seq<Event>|
+        #[trigger] ent(img, g, lay, s, a, f) && #[trigger] mrun(m, cp, g.inst as nat, f, n, fr, tr) implies #[trigger] did(img, ps, g, k, pb, e, lay, s, a, fr, tr) by {
+        lemma_did(cx, g, ps, p, pb, e, lay, s, a, f, n, fr, tr);
     }
-    assert forall|w: World, r: Row, e: Env, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, fr: Frame, s2: MState|
-        w.m == m && r.inst == i && #[trigger] entry(w, r, e, lay, args, sl, s) && #[trigger] at_ret(rk, en, all, fr, lay, s, s2) implies crate::abi::exit_rel(w, i, lay, fr, s, s2) by {
-        lemma_roms_x(img, gs, all, s);
-        assert(at_ret(rk, en, gs, fr, lay, s, s2));
-    }
+}
+
+/// A call's MIR run is one from cut 0.
+proof fn lemma_from0(m: MirCrate, cp: ctmir::sem::CallPolicy, b: Body, i: nat, f: Frame, n: nat, fr: Frame, tr: Seq<Event>)
+    requires ctmir::sem::inst_body(m, i) == Some(b), mrun(m, cp, i, f, n, fr, tr),
+    ensures ran(m, cp, b, 0, f, n, fr, tr),
+{
+    crate::tv_mt::lemma_mir_run(m, cp, i, b, f, n);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_did(cx: Cx, g: Sig, ps: Seq<Prog>, p: Prog, pb: bool, e: Env, lay: Layout, s: MState, a: Seq<Val>, f: Frame, n: nat, fr: Frame, tr: Seq<Event>)
+    requires
+        row_facts(cx, g, p, pb), row_of(cx, ps, p), rows_ok(cx, (pw(n) - 1) as nat), ent(cx.gh@.img, g, lay, s, a, f),
+        mrun(*cx.x.m, cpol(*cx.x.pol), g.inst as nat, f, n, fr, tr),
+    ensures did(cx.gh@.img, ps, g, cx.pbs@.len(), pb, e, lay, s, a, fr, tr),
+{
+    let img = cx.gh@.img;
+    let q = q0(cx.gs@, lay, s, a);
+    let z = lemma_enter(cx, g, cx.code@, e, lay, a, f, s);
+    assert(ctmir::sem::inst_body(*cx.x.m, g.inst as nat) == Some(*cx.b)) by { reveal(cx_ok); }
+    lemma_from0(*cx.x.m, cpol(*cx.x.pol), *cx.b, g.inst as nat, f, n, fr, tr);
+    assert(from_cut(cx, g.cuts@[0], q, n, fr, tr));
+    let r = lemma_follow(cx, g.cuts@, ps, p, pb, 0, q, z, lay, s, s, n, fr, tr);
+    lemma_grown(img, g.rk, g.ends, g.gs@, cx.gs@, fr, lay, s, r.0);
+    lemma_gos_up(z, zf(img, e, lay), s, r.0, r.2, r.1);
+    assert(q.vars == q0(g.gs@, lay, s, a).vars);
+    assert(did_at(ps, g, cx.pbs@.len(), pb, lay, s, a, fr, tr, zf(img, e, lay), r.0, r.2, r.1));
 }
 
 proof fn lemma_agree0(gs: Seq<Rg>, lay: Layout, s: MState, a: Seq<Val>, fl: Seq<bool>)
     requires fl0(gs, fl), rgs_ok(gs, lay, s),
-    ensures agree(q0(gs, lay, s, a), vars0(gs, lay), fl),
+    ensures agrees(q0(gs, lay, s, a).vars, vars0(gs, lay), fl),
 {
     assert forall|k: int| 4 <= k < V_CUT && fl[k] implies gs_word(gs, lay, k - 4) == Some(s.gpr[k - 4]) by { lemma_gs_word(gs, lay, s, k - 4); }
 }
 
-/// A completed run of the machine code as `refine` states it.
+/// **`fn_refines` from the claims of row `k` at every fuel.**
 #[verifier::spinoff_prover]
-proof fn lemma_fin(w: World, r: Row, cx: Cx, p: Prog, pb: bool, e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState, fr: Frame, t: Seq<Event>, x: (MState, nat, Seq<Leak>))
+pub proof fn lemma_refines(w: World, pol: Policy, r: Row, g: Sig, ps: Seq<Prog>, k: nat, pb: bool)
     requires
-        ex_ok(w.m, r.inst as nat, cx.rk, cx.en, cx.gs@), entry(w, r, e, lay, a, sl, s), fin(fix_of(w, r, cx, e, lay), cx, p, pb, 0, vars0(p.gs, lay), lay, s, s, fr, t, x),
-    ensures returns_as(w, r.inst as nat, leak_o(p, pb), e, lay, s, fr, t, x.1),
+        sig_ok(w.img, w.m, pol, r, g), w.cp == cpol(pol), k < ps.len(), ps[k as int].gs == g.gs@, forall|n: nat| #[trigger] claim(w.img, w.m, pol, ps, g, k, pb, n),
+    ensures fn_refines(w, r, leak_o(ps, k, pb)),
 {
-    hide(entry);
-    hide(crate::abi::exit_rel);
-    hide(li);
-    hide(crate::step::run);
-    lemma_returned(fix_of(w, r, cx, e, lay), s, x.0, x.2, x.1);
-}
-
-/// The claim for one call.
-pub open spec fn call_ok(w: World, r: Row, f: Option<LeakFn>, e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState, fuel: nat) -> bool {
-    match mir_out(w, r, a, sl, fuel) {
-        Out::Done(fr, t, _) => exists|n: nat| #[trigger] returns_as(w, r.inst as nat, f, e, lay, s, fr, t, n),
-        Out::Unsup => false,
-        Out::Panic | Out::Fuel => true,
-    }
-}
-
-/// The run of a call MIR completes.
-#[verifier::spinoff_prover]
-proof fn lemma_run_fin(w: World, r: Row, pol: Policy, b: Body, cx: Cx, cuts: Seq<Cut>, p: Prog, pb: bool, e: Env, lay: Layout, a: Seq<Val>, s: MState, f0: Frame, fuel: nat, fr: Frame, t: Seq<Event>, k: nat) -> (x: (MState, nat, Seq<Leak>))
-    requires
-        segs_ok(w.m, pol, b, cx, cuts, p), cuts.len() > 0, cuts[0].bb == 0, pb ==> all_pub(cuts, p) && fl0(cx.gs@, cuts[0].fl@), p.gs == cx.gs@,
-        fixed(cx, q0(cx.gs@, lay, s, a), fix_of(w, r, cx, e, lay), lay, s), at_cut(cuts[0], q0(cx.gs@, lay, s, a), lay, s, f0, s),
-        run_block(w.m, cpol(pol), b, 0, f0, fuel) == Out::Done(fr, t, k),
-    ensures fin(fix_of(w, r, cx, e, lay), cx, p, pb, 0, vars0(p.gs, lay), lay, s, s, fr, t, x),
-{
-    hide(run_block);
-    hide(segs_ok);
-    hide(all_pub);
-    hide(at_cut);
-    hide(fixed);
-    hide(fin);
-    hide(agree);
-    hide(q0);
-    hide(vars0);
-    if pb { assert(rgs_ok(cx.gs@, lay, s)) by { reveal(at_cut); reveal(q0); } lemma_agree0(cx.gs@, lay, s, a, cuts[0].fl@); }
-    lemma_follow(w.m, pol, b, cx, cuts, p, pb, 0, q0(cx.gs@, lay, s, a), vars0(p.gs, lay), fix_of(w, r, cx, e, lay), lay, s, s, f0, fuel, fr, t, k)
-}
-
-proof fn lemma_out(w: World, r: Row, b: Body, a: Seq<Val>, sl: Seq<Val>, fuel: nat)
-    requires ctmir::sem::inst_body(w.m, r.inst as nat) == Some(b), in_subset(w.m, w.cp, r.inst as nat),
-    ensures mir_out(w, r, a, sl, fuel) == run_block(w.m, w.cp, b, 0, mir_entry(w.m, r.inst as nat, a, sl), fuel), !(mir_out(w, r, a, sl, fuel) is Unsup),
-{
-    theorem_in_subset_no_unsup(w.m, w.cp, r.inst as nat, mir_entry(w.m, r.inst as nat, a, sl), fuel);
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_call(w: World, r: Row, pol: Policy, b: Body, cx: Cx, cuts: Seq<Cut>, p: Prog, pb: bool, en: En, e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState, fuel: nat)
-    requires row_facts(w, r, pol, b, cx, cuts, p, pb, en), entry(w, r, e, lay, a, sl, s),
-    ensures call_ok(w, r, leak_o(p, pb), e, lay, a, sl, s, fuel),
-{
-    lemma_out(w, r, b, a, sl, fuel);
-    if let Out::Done(fr, t, k) = mir_out(w, r, a, sl, fuel) {
-        lemma_enter(w, r, cx, en, cuts[0], e, lay, a, sl, s);
-        let x = lemma_run_fin(w, r, pol, b, cx, cuts, p, pb, e, lay, a, s, mir_entry(w.m, r.inst as nat, a, sl), fuel, fr, t, k);
-        lemma_fin(w, r, cx, p, pb, e, lay, a, sl, s, fr, t, x);
-    }
-}
-
-pub proof fn lemma_claim(w: World, r: Row, pol: Policy, b: Body, cx: Cx, cuts: Seq<Cut>, p: Prog, pb: bool, en: En)
-    requires row_facts(w, r, pol, b, cx, cuts, p, pb, en),
-    ensures fn_refines(w, r, leak_o(p, pb)),
-{
-    let f = leak_o(p, pb);
-    lemma_leak_mono(p);
-    assert(in_subset(w.m, w.cp, r.inst as nat));
-    lemma_calls(w, r, pol, b, cx, cuts, p, pb, en);
-    lemma_refines(w, r, f);
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_calls(w: World, r: Row, pol: Policy, b: Body, cx: Cx, cuts: Seq<Cut>, p: Prog, pb: bool, en: En)
-    requires row_facts(w, r, pol, b, cx, cuts, p, pb, en),
-    ensures all_calls(w, r, leak_o(p, pb)),
-{
-    let f = leak_o(p, pb);
-    assert forall|e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState, fuel: nat| entry(w, r, e, lay, a, sl, s) implies #[trigger] call_ok(w, r, f, e, lay, a, sl, s, fuel) by {
-        lemma_call(w, r, pol, b, cx, cuts, p, pb, en, e, lay, a, sl, s, fuel);
-    }
-}
-
-pub open spec fn all_calls(w: World, r: Row, f: Option<LeakFn>) -> bool {
-    forall|e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState, fuel: nat| entry(w, r, e, lay, a, sl, s) ==> #[trigger] call_ok(w, r, f, e, lay, a, sl, s, fuel)
-}
-
-#[verifier::spinoff_prover]
-proof fn lemma_refines(w: World, r: Row, f: Option<LeakFn>)
-    requires in_subset(w.m, w.cp, r.inst as nat), f matches Some(g) ==> leak_mono(g), all_calls(w, r, f),
-    ensures fn_refines(w, r, f),
-{
+    let f = leak_o(ps, k, pb);
+    assert(in_subset(w.m, w.cp, r.inst as nat)) by { reveal(sig_ok); }
+    lemma_leak_mono(ps, k);
     assert forall|e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState, fuel: nat|
         #![trigger entry(w, r, e, lay, a, sl, s), mir_out(w, r, a, sl, fuel)]
         entry(w, r, e, lay, a, sl, s) implies match mir_out(w, r, a, sl, fuel) {
             Out::Done(fr, t, _) => exists|n: nat| #[trigger] returns_as(w, r.inst as nat, f, e, lay, s, fr, t, n),
             Out::Unsup => false,
             Out::Panic | Out::Fuel => true,
-        } by { assert(call_ok(w, r, f, e, lay, a, sl, s, fuel)); }
+        } by { assert(claim(w.img, w.m, pol, ps, g, k, pb, fuel)); lemma_call(w, pol, r, g, ps, k, pb, e, lay, a, sl, s, fuel); }
+}
+
+/// One call.
+#[verifier::spinoff_prover]
+proof fn lemma_call(w: World, pol: Policy, r: Row, g: Sig, ps: Seq<Prog>, k: nat, pb: bool, e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState, fuel: nat)
+    requires
+        sig_ok(w.img, w.m, pol, r, g), w.cp == cpol(pol), ps[k as int].gs == g.gs@, claim(w.img, w.m, pol, ps, g, k, pb, fuel), entry(w, r, e, lay, a, sl, s),
+    ensures
+        match mir_out(w, r, a, sl, fuel) {
+            Out::Done(fr, t, _) => exists|n: nat| #[trigger] returns_as(w, r.inst as nat, leak_o(ps, k, pb), e, lay, s, fr, t, n),
+            Out::Unsup => false,
+            Out::Panic | Out::Fuel => true,
+        },
+{
+    let f = mir_entry(w.m, r.inst as nat, a, sl);
+    theorem_in_subset_no_unsup(w.m, w.cp, r.inst as nat, f, fuel);
+    if let Out::Done(fr, t, _) = mir_out(w, r, a, sl, fuel) {
+        assert(ent(w.img, g, lay, s, a, f) && lay.rsp + 8 <= u64::MAX);
+        assert(mrun(w.m, w.cp, g.inst as nat, f, fuel, fr, t));
+        assert(did(w.img, ps, g, k, pb, e, lay, s, a, fr, t));
+        let z = zf(w.img, e, lay);
+        let (s2, ls, n) = choose|s2: MState, ls: Seq<Leak>, n: nat| #[trigger] did_at(ps, g, k, pb, lay, s, a, fr, t, z, s2, ls, n);
+        lemma_gos_goes(z, s, s2, ls, n);
+        lemma_returned(z, s, s2, ls, n);
+        if pb {
+            assert(rgs_ok(g.gs@, lay, s)) by { reveal(at_cut); }
+            lemma_agree0(g.gs@, lay, s, a, g.cuts@[0].fl@);
+            assert(t + Seq::<Event>::empty() =~= t);
+            assert(li(ps, k, 0, vars0(g.gs@, lay), t + Seq::<Event>::empty()).0 == ls);
+        }
+        assert(returns_as(w, r.inst as nat, leak_o(ps, k, pb), e, lay, s, fr, t, n));
+    }
 }
 
 // ---- the check ----
@@ -522,7 +527,7 @@ fn names(gs: &Vec<Rg>, r: usize) -> (b: bool)
 fn cut0(m: &MirCrate, tb: &Tabs, r: &Row) -> (o: Option<(Cut, RK, Ends, Vec<Rg>, Ghost<En>)>)
     requires tabs_ok(*m, *tb),
     ensures
-        o matches Some((c, rk, ends, gs, en)) ==> cut_in(c, r.stk) && cut0_ok(*m, *r, c) && gs == en@.gs && fl0(gs@, c.fl@) && c.fl@[0]
+        o matches Some((c, rk, ends, gs, en)) ==> cut_in(c, r.stk) && cut0_ok(*m, *r, c) && gs == en@.gs && fl0(gs@, c.fl@)
             && en_ok(*m, r.inst as nat, en@) && ex_ok(*m, r.inst as nat, rk, ends, gs@),
 {
     let en = match entry_of(m, tb, r.inst) { Some(en) => en, None => return None };
@@ -632,7 +637,7 @@ fn code_at(img: &Image, sym: u64, n: u64) -> (r: Option<Vec<u8>>) {
 /// The cuts past the entry's, and the length of the code (15 bytes past the last instruction's start at least).
 pub struct Cert { pub cuts: Vec<Cut>, pub len: u64 }
 
-fn vclone(v: &Vec<bool>) -> (r: Vec<bool>)
+pub fn vclone(v: &Vec<bool>) -> (r: Vec<bool>)
     ensures r@ == v@,
 {
     let mut r: Vec<bool> = Vec::new();
@@ -647,11 +652,9 @@ fn vclone(v: &Vec<bool>) -> (r: Vec<bool>)
     r
 }
 
-pub open spec fn cuts_ok(cuts: Seq<Cut>, stk: u64) -> bool { cuts.len() > 0 && cuts_in(cuts, stk) }
-
 fn all_cuts(c0: Cut, cert: Vec<Cut>, stk: u64) -> (r: Option<Vec<Cut>>)
     requires cut_in(c0, stk),
-    ensures r matches Some(cuts) ==> cuts_ok(cuts@, stk) && cuts@[0] == c0,
+    ensures r matches Some(cuts) ==> cuts@.len() > 0 && cuts_in(cuts@, stk) && cuts@[0] == c0,
 {
     let mut cuts: Vec<Cut> = Vec::new();
     cuts.push(c0);
@@ -684,19 +687,20 @@ fn all_fls(cuts: &Vec<Cut>) -> (fls: Vec<Vec<bool>>)
 }
 
 /// Whether cut `k`'s tree `t` leaks only what the interpreter can evaluate.
-fn cut_pub_x(cuts: &Vec<Cut>, fls: &Vec<Vec<bool>>, k: usize, a: &Arena, t: &PT, Ghost(stk): Ghost<u64>) -> (r: bool)
+fn cut_pub_x(row: usize, cuts: &Vec<Cut>, fls: &Vec<Vec<bool>>, k: usize, a: &Arena, t: &PT, Ghost(stk): Ghost<u64>) -> (r: bool)
     requires views(fls@) == fls_of(cuts@), k < cuts@.len(), cut_in(cuts@[k as int], stk),
-    ensures r ==> cut_pub(cuts@, PCut { a: *a, t: *t }, k as int),
+    ensures r ==> cut_pub(row as nat, cuts@, PCut { a: *a, t: *t }, k as int),
 {
     let mut bd: Vec<usize> = Vec::new();
     proof { assert(bd@ =~= seq![]); }
-    cuts[k].fl[0] && pt_pub_x(a, fls, &cuts[k].fl, &mut bd, false, t)
+    cuts[k].fl[0] && pt_pub_x(row, a, fls, &cuts[k].fl, &mut bd, false, t)
 }
 
 /// The trees of all cuts.
-fn trees(x: &Mx, b: &Body, cx: &Cx, cuts: &Vec<Cut>) -> (o: Option<(bool, Ghost<Prog>)>)
-    requires tabs_ok(*x.m, *x.tb), cuts_ok(cuts@, cx.stk),
-    ensures o matches Some((pb, p)) ==> segs_ok(*x.m, *x.pol, *b, *cx, cuts@, p@) && p@.gs == cx.gs@ && (pb ==> all_pub(cuts@, p@)),
+#[verifier::spinoff_prover]
+fn trees(cx: &Cx, cuts: &Vec<Cut>, Ghost(g0): Ghost<Seq<Rg>>) -> (o: Option<(bool, Ghost<Prog>)>)
+    requires cx_ok(*cx), cuts_in(cuts@, cx.stk),
+    ensures o matches Some((pb, p)) ==> segs_ok(*cx, cuts@, p@) && p@.gs == g0 && (pb ==> all_pub(cx.pbs@.len(), cuts@, p@)),
 {
     let fls = all_fls(cuts);
     let mut pb = true;
@@ -704,51 +708,202 @@ fn trees(x: &Mx, b: &Body, cx: &Cx, cuts: &Vec<Cut>) -> (o: Option<(bool, Ghost<
     let mut k: usize = 0;
     while k < cuts.len()
         invariant
-            k <= cuts@.len(), pcs.len() == k, tabs_ok(*x.m, *x.tb), views(fls@) == fls_of(cuts@), cuts_ok(cuts@, cx.stk),
-            forall|j: int| 0 <= j < k ==> seg_at(*x.m, *x.pol, *b, *cx, cuts@, #[trigger] pcs[j], j),
-            pb ==> forall|j: int| 0 <= j < k ==> cut_pub(cuts@, #[trigger] pcs[j], j),
+            k <= cuts@.len(), pcs.len() == k, cx_ok(*cx), views(fls@) == fls_of(cuts@), cuts_in(cuts@, cx.stk),
+            forall|j: int| 0 <= j < k ==> seg_at(*cx, cuts@, #[trigger] pcs[j], j),
+            pb ==> forall|j: int| 0 <= j < k ==> cut_pub(cx.pbs@.len(), cuts@, #[trigger] pcs[j], j),
         decreases cuts@.len() - k,
     {
-        let (a, t) = match segment(x, b, cx, cuts, k) { Some(y) => y, None => return None };
+        let (a, t) = match segment(cx, cuts, k) { Some(y) => y, None => return None };
         proof { assert(cut_in(cuts@[k as int], cx.stk)); }
-        if pb { pb = cut_pub_x(cuts, &fls, k, &a, &t, Ghost(cx.stk)); }
+        if pb { pb = cut_pub_x(cx.pbs.len(), cuts, &fls, k, &a, &t, Ghost(cx.stk)); }
         proof {
             let pc = PCut { a, t };
-            assert(seg_at(*x.m, *x.pol, *b, *cx, cuts@, pc, k as int));
+            assert(seg_at(*cx, cuts@, pc, k as int));
             pcs = pcs.push(pc);
         }
         k += 1;
     }
-    Some((pb, Ghost(Prog { cuts: pcs, gs: cx.gs@ })))
+    Some((pb, Ghost(Prog { cuts: pcs, gs: g0 })))
 }
 
-/// **The check of one row**: `Some(pb)` if it refines its body; its leakage is `leak_p` of the trees if `pb`.
-pub fn check_fn(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, r: &Row, cert: Cert) -> (o: Option<(bool, Ghost<Prog>)>)
+/// The head of row `r`, from the cuts its certificate proposes.
+#[verifier::spinoff_prover]
+fn head1(m: &MirCrate, tb: &Tabs, r: &Row, cert: Vec<Cut>) -> (o: Option<(Sig, Ghost<En>)>)
     requires tabs_ok(*m, *tb),
     ensures
-        o matches Some((pb, p)) ==> forall|w: World| w.img == *img && w.m == *m && w.cp == cpol(*pol) ==> #[trigger] fn_refines(w, *r, leak_o(p@, pb)) && entry_sat(w, *r),
+        o matches Some((g, en)) ==> en_ok(*m, r.inst as nat, en@) && cut0_ok(*m, *r, g.cuts@[0]) && g.gs@ == en@.gs@ && g.stk == r.stk && g.inst == r.inst && g.sym == r.sym
+            && g.cuts@.len() > 0 && cuts_in(g.cuts@, g.stk) && fl0(g.gs@, g.cuts@[0].fl@) && ex_ok(*m, r.inst as nat, g.rk, g.ends, g.gs@),
 {
-    let b = match t_inst_body(m, tb, r.inst) { Some(b) => b, None => return None };
-    if !sat_row(img, m, tb, pol, r) { return None; }
+    hide(cut0_ok);
+    hide(ex_ok);
+    hide(en_ok);
+    hide(cut_in);
+    hide(fl0);
+    hide(tabs_ok);
     let (c0, rk, ends, gs, en) = match cut0(m, tb, r) { Some(x) => x, None => return None };
-    let code = match code_at(img, r.sym, cert.len) { Some(v) => v, None => return None };
-    if !holds_x(img, r.sym, code.as_slice()) { return None; }
-    if !crate::mem_img::img_ok_x(img) { return None; }
-    let ghost gs0 = gs@;
-    let mut gs = gs;
-    roms(img, &code, r.sym, &mut gs);
-    proof { lemma_grown(*img, *m, r.inst as nat, rk, ends, gs0, gs@, c0.fl@); }
-    let cx = Cx { code, sym: r.sym, stk: r.stk, rk, en: ends, gs };
-    let cuts = match all_cuts(c0, cert.cuts, r.stk) { Some(c) => c, None => return None };
-    let x = Mx { m, tb, pol };
-    let (pb, p) = match trees(&x, b, &cx, &cuts) { Some(y) => y, None => return None };
+    let cuts = match all_cuts(c0, cert, r.stk) { Some(c) => c, None => return None };
+    Some((Sig { inst: r.inst, sym: r.sym, stk: r.stk, cuts, rk, ends, gs }, en))
+}
+
+/// The head, and the length of the row's code.
+pub fn head(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, r: &Row, cert: Cert) -> (o: Option<(Sig, u64)>)
+    requires tabs_ok(*m, *tb),
+    ensures o matches Some((g, _)) ==> sig_ok(*img, *m, *pol, *r, g),
+{
+    hide(cut0_ok);
+    hide(ex_ok);
+    hide(en_ok);
+    hide(in_subset);
+    hide(entry_sat);
+    hide(cuts_in);
+    hide(sig_ok);
+    hide(fl0);
+    hide(tabs_ok);
+    if r.eff || !sat_row(img, m, tb, pol, r) { return None; }
+    let (g, en) = match head1(m, tb, r, cert.cuts) { Some(x) => x, None => return None };
+    proof { lemma_sig(*img, *m, *pol, *r, g, en@); }
+    Some((g, cert.len))
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sig(img: Image, m: MirCrate, pol: Policy, r: Row, g: Sig, en: En)
+    requires
+        en_ok(m, r.inst as nat, en), cut0_ok(m, r, g.cuts@[0]), g.gs@ == en.gs@, g.stk == r.stk, g.inst == r.inst, g.sym == r.sym, !r.eff, g.cuts@.len() > 0, cuts_in(g.cuts@, g.stk),
+        fl0(g.gs@, g.cuts@[0].fl@), ex_ok(m, r.inst as nat, g.rk, g.ends, g.gs@), in_subset(m, cpol(pol), r.inst as nat),
+        forall|w: World| w.img == img && w.m == m && w.cp == cpol(pol) ==> #[trigger] entry_sat(w, r),
+    ensures sig_ok(img, m, pol, r, g),
+{
+    assert forall|w: World, e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState| w.img == img && w.m == m && #[trigger] entry(w, r, e, lay, a, sl, s)
+        implies ent(img, g, lay, s, a, mir_entry(m, r.inst as nat, a, sl)) && lay.rsp + 8 <= u64::MAX by {
+        let q = q0(g.gs@, lay, s, a);
+        assert(lay.rsp == s.gpr[4] && lay.ret == crate::state::le_bytes(s.mem, s.gpr[4], 8) && r.stk <= lay.stk) by { reveal(entry); }
+        assert(pinv(q, lay, s));
+        assert(rgs_ok(en.gs@, lay, s) && mem_rel(lay, s, s) && crate::elf::loaded(img, lay.base, s));
+        assert(pin(q, lay, s));
+    }
+}
+
+/// **The check of row `k`**: its trees, by the heads `sigs` of all rows, and whether the rows before have a leakage function (`pbs`).
+#[verifier::spinoff_prover]
+pub fn check_fn(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, sigs: &Vec<Sig>, k: usize, len: u64, pbs: &Vec<bool>, Ghost(ps0): Ghost<Seq<Prog>>) -> (o: Option<(bool, Ghost<Prog>)>)
+    requires tabs_ok(*m, *tb), k == pbs@.len() == ps0.len(), k < sigs@.len(), forall|j: int| 0 <= j < sigs@.len() ==> sig_in(#[trigger] sigs@[j]),
+    ensures o matches Some((pb, p)) ==> row_step(*img, *m, *pol, sigs@, ps0, pbs@, k as nat, p@, pb) && p@.gs == sigs@[k as int].gs@,
+{
+    let g = &sigs[k];
+    let b = match t_inst_body(m, tb, g.inst) { Some(b) => b, None => return None };
+    let code = match code_at(img, g.sym, len) { Some(v) => v, None => return None };
+    if !holds_x(img, g.sym, code.as_slice()) || !crate::mem_img::img_ok_x(img) { return None; }
+    let mut gs = rgs_clone(&g.gs);
+    proof { assert(gs@.take(gs@.len() as int) =~= gs@); assert(grown(*img, g.gs@, gs@)) by { reveal(grown); } }
+    roms(img, &code, g.sym, &mut gs);
+    let rows = insts(sigs);
+    let stops = stops_of(&g.cuts);
+    let x = Mx { m, tb, pol, rows: &rows };
+    let cx = Cx { code, sym: g.sym, stk: g.stk, rk: &g.rk, en: &g.ends, gs, x: &x, bi: g.inst, b, stops: &stops, sigs, pbs, gh: Ghost(CG { img: *img, ps: ps0 }) };
+    let (pb, p) = match trees(&cx, &g.cuts, Ghost(g.gs@)) { Some(y) => y, None => return None };
     proof {
-        assert forall|w: World| w.img == *img && w.m == *m && w.cp == cpol(*pol) implies #[trigger] fn_refines(w, *r, leak_o(p@, pb)) && entry_sat(w, *r) by {
-            assert(row_facts(w, *r, *pol, *b, cx, cuts@, p@, pb, en@));
-            lemma_claim(w, *r, *pol, *b, cx, cuts@, p@, pb, en@);
-        }
+        assert(row_facts(cx, *g, p@, pb));
+        lemma_row_step(cx, *g, p@, pb);
     }
     Some((pb, p))
+}
+
+/// The claims of all rows of `ps` for the calls MIR completes with less than `n` fuel.
+pub open spec fn below(img: Image, m: MirCrate, pol: Policy, sigs: Seq<Sig>, ps: Seq<Prog>, pbs: Seq<bool>, n: nat) -> bool {
+    forall|j: int, i: nat| 0 <= j < sigs.len() && i < n ==> #[trigger] claim(img, m, pol, ps, sigs[j], j as nat, pbs[j], i)
+}
+
+/// The table `ps`, `pbs` begins with the rows `ps0`, `pbs0`, then row `k`.
+pub open spec fn begun(ps0: Seq<Prog>, pbs0: Seq<bool>, p: Prog, pb: bool, k: nat, ps: Seq<Prog>, pbs: Seq<bool>) -> bool {
+    k < ps.len() && k < pbs.len() && ps[k as int] == p && pbs[k as int] == pb && ps0.len() == pbs0.len() == k
+        && (forall|i: int| 0 <= i < k ==> #[trigger] ps0[i] == ps[i]) && forall|i: int| 0 <= i < k ==> #[trigger] pbs0[i] == pbs[i]
+}
+
+/// **What the check of row `k` gives**: in every table that begins with the rows so far, its claim at fuel `n` follows from all rows' at less.
+pub open spec fn row_step(img: Image, m: MirCrate, pol: Policy, sigs: Seq<Sig>, ps0: Seq<Prog>, pbs0: Seq<bool>, k: nat, p: Prog, pb: bool) -> bool {
+    forall|ps: Seq<Prog>, pbs: Seq<bool>, n: nat| #[trigger] begun(ps0, pbs0, p, pb, k, ps, pbs) && #[trigger] below(img, m, pol, sigs, ps, pbs, n)
+        ==> claim(img, m, pol, ps, sigs[k as int], k, pb, n)
+}
+
+/// A claim by a longer table, and without its leaks.
+#[verifier::spinoff_prover]
+proof fn lemma_claim_take(img: Image, m: MirCrate, pol: Policy, ps: Seq<Prog>, qs: Seq<Prog>, g: Sig, k: nat, pb: bool, pb2: bool, n: nat)
+    requires claim(img, m, pol, ps, g, k, pb, n), pb2 ==> pb && k < ps.len() && k < qs.len() && forall|i: int| 0 <= i <= k ==> #[trigger] ps[i] == qs[i],
+    ensures claim(img, m, pol, qs, g, k, pb2, n),
+{
+    hide(ent);
+    hide(mrun);
+    hide(leaks_as);
+    hide(at_ret);
+    hide(gos);
+    assert forall|e: Env, lay: Layout, s: MState, a: Seq<Val>, f: Frame, fr: Frame, tr: Seq<Event>|
+        #[trigger] ent(img, g, lay, s, a, f) && #[trigger] mrun(m, cpol(pol), g.inst as nat, f, n, fr, tr) implies #[trigger] did(img, qs, g, k, pb2, e, lay, s, a, fr, tr) by {
+        assert(did(img, ps, g, k, pb, e, lay, s, a, fr, tr));
+        let z = zf(img, e, lay);
+        let (s2, ls, i) = choose|s2: MState, ls: Seq<Leak>, i: nat| #[trigger] did_at(ps, g, k, pb, lay, s, a, fr, tr, z, s2, ls, i);
+        if pb2 { lemma_leaks_take(ps, qs, k, q0(g.gs@, lay, s, a).vars, g.cuts@[0].fl@, tr, ls); }
+        assert(did_at(qs, g, k, pb2, lay, s, a, fr, tr, z, s2, ls, i));
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_row_step(cx: Cx, g: Sig, p: Prog, pb: bool)
+    requires row_facts(cx, g, p, pb), cx.pbs@.len() < cx.sigs@.len(), g == cx.sigs@[cx.pbs@.len() as int], cx.pbs@.len() == cx.gh@.ps.len(),
+    ensures row_step(cx.gh@.img, *cx.x.m, *cx.x.pol, cx.sigs@, cx.gh@.ps, cx.pbs@, cx.pbs@.len(), p, pb),
+{
+    hide(claim);
+    hide(row_facts);
+    let (img, m, pol, k) = (cx.gh@.img, *cx.x.m, *cx.x.pol, cx.pbs@.len());
+    assert forall|ps: Seq<Prog>, pbs: Seq<bool>, n: nat| #[trigger] begun(cx.gh@.ps, cx.pbs@, p, pb, k, ps, pbs) && #[trigger] below(img, m, pol, cx.sigs@, ps, pbs, n)
+        implies claim(img, m, pol, ps, g, k, pb, n) by {
+        assert forall|j: int, i: nat| 0 <= j < cx.sigs@.len() && pw(i) <= (pw(n) - 1) as nat implies #[trigger] claim_x(cx, j, i) by {
+            lemma_pw(i, n);
+            lemma_pw(n, i);
+            assert(claim(img, m, pol, ps, cx.sigs@[j], j as nat, pbs[j], i));
+            lemma_claim_take(img, m, pol, ps, cx.gh@.ps, cx.sigs@[j], j as nat, pbs[j], pb_at(cx, j), i);
+        }
+        lemma_claim(cx, g, ps, p, pb, n);
+    }
+}
+
+fn rgs_clone(v: &Vec<Rg>) -> (r: Vec<Rg>)
+    ensures r@ == v@,
+{
+    let mut r: Vec<Rg> = Vec::new();
+    let mut k: usize = 0;
+    while k < v.len()
+        invariant k <= v@.len(), r@ =~= v@.take(k as int),
+        decreases v@.len() - k,
+    {
+        r.push(v[k]);
+        k += 1;
+    }
+    r
+}
+
+/// The instances that have rows: a call to one of them ends a MIR path (`tv_mt`).
+fn insts(sigs: &Vec<Sig>) -> Vec<usize> {
+    let mut r: Vec<usize> = Vec::new();
+    let mut k: usize = 0;
+    while k < sigs.len()
+        decreases sigs@.len() - k,
+    {
+        r.push(sigs[k].inst);
+        k += 1;
+    }
+    r
+}
+
+fn stops_of(cuts: &Vec<Cut>) -> Vec<usize> {
+    let mut r: Vec<usize> = Vec::new();
+    let mut k: usize = 0;
+    while k < cuts.len()
+        decreases cuts@.len() - k,
+    {
+        r.push(cuts[k].bb);
+        k += 1;
+    }
+    r
 }
 
 } // verus!
