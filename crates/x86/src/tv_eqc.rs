@@ -86,15 +86,30 @@ fn le_or(a: &Arena, fs: &Vec<Fact>, c: usize) -> (r: Option<u64>)
     proof { lemma_node_bin(*a, l, Op::Lt, x, y); }
     let (d, z) = match a.ns[e] { Node::Bin(Op::Eq, d, z) => (d, z), _ => return None };
     proof { lemma_node_bin(*a, e, Op::Eq, d, z); }
-    let (x2, y2) = match a.ns[d] { Node::Bin(Op::Sub, x2, y2) => (x2, y2), _ => return None };
-    proof { lemma_node_bin(*a, d, Op::Sub, x2, y2); }
+    // a comparison of `n < 8` bytes tests the low bytes of the difference
+    proof { assert(node_ok(a.ns@[d as int], d as int)); }
+    let (n, d8) = match a.ns[d] { Node::Low(n, d8) => (n, d8), _ => (8u8, d) };
+    if !(n == 1 || n == 2 || n == 4 || n == 8) { return None; }
+    proof { assert(node_ok(a.ns@[d8 as int], d8 as int)); }
+    let (x2, y2) = match a.ns[d8] { Node::Bin(Op::Sub, x2, y2) => (x2, y2), _ => return None };
+    proof { lemma_node_bin(*a, d8, Op::Sub, x2, y2); }
     match cst(a, z) { Some(0) => {}, _ => return None }
     if x2 != x || y2 != y { return None; }
+    let top: u64 = if n == 1 { 0xff } else if n == 2 { 0xffff } else if n == 4 { 0xffff_ffff } else { u64::MAX };
+    if range(a, fs, x).1 > top || range(a, fs, y).1 > top { return None; }
+    proof {
+        assert forall|q: Rho| #[trigger] val(a.ns@, q, d) == op_val(Op::Sub, val(a.ns@, q, x), val(a.ns@, q, y)) as nat % bmod(n) by {
+            let t = val(a.ns@, q, d8);
+            assert(t == op_val(Op::Sub, val(a.ns@, q, x), val(a.ns@, q, y)));
+            assert(val(a.ns@, q, d) == t as nat % bmod(n)) by { vstd::arithmetic::div_mod::lemma_small_mod(t as nat, bmod(8)); }
+        }
+    }
     let mut j: usize = 0;
     while j < fs.len()
         invariant
-            a.wf(), a.has(c), a.has(x), a.has(y), facts_in(a.ns@, fs@),
-            forall|q: Rho| #[trigger] val(a.ns@, q, c) == (b2u(val(a.ns@, q, x) < val(a.ns@, q, y)) | b2u(op_val(Op::Sub, val(a.ns@, q, x), val(a.ns@, q, y)) == 0)),
+            a.wf(), a.has(c), a.has(x), a.has(y), facts_in(a.ns@, fs@), n_ok(n), top == bmod(n) - 1,
+            forall|q: Rho| facts_ok(a.ns@, q, fs@) ==> #[trigger] val(a.ns@, q, x) <= top && val(a.ns@, q, y) <= top,
+            forall|q: Rho| #[trigger] val(a.ns@, q, c) == (b2u(val(a.ns@, q, x) < val(a.ns@, q, y)) | b2u(op_val(Op::Sub, val(a.ns@, q, x), val(a.ns@, q, y)) as nat % bmod(n) == 0)),
         decreases fs@.len() - j,
     {
         let f = fs[j];
@@ -106,7 +121,8 @@ fn le_or(a: &Arena, fs: &Vec<Fact>, c: usize) -> (r: Option<u64>)
                     lemma_node_bin(*a, f.t, Op::Lt, u, w);
                     assert forall|q: Rho| facts_ok(a.ns@, q, fs@) implies #[trigger] val(a.ns@, q, c) == v by {
                         assert(val(a.ns@, q, fs@[j as int].t) == f.v);
-                        lemma_le(val(a.ns@, q, x), val(a.ns@, q, y));
+                        assert(val(a.ns@, q, x) <= top);
+                        lemma_le(n, val(a.ns@, q, x), val(a.ns@, q, y));
                     }
                 }
                 return Some(v);
@@ -117,9 +133,11 @@ fn le_or(a: &Arena, fs: &Vec<Fact>, c: usize) -> (r: Option<u64>)
     None
 }
 
-proof fn lemma_le(x: u64, y: u64)
-    ensures b2u(x < y) | b2u(op_val(Op::Sub, x, y) == 0) == b2u(!(y < x)),
+proof fn lemma_le(n: u8, x: u64, y: u64)
+    requires n_ok(n), x < bmod(n), y < bmod(n),
+    ensures b2u(x < y) | b2u(op_val(Op::Sub, x, y) as nat % bmod(n) == 0) == b2u(!(y < x)),
 {
+    if x >= y { vstd::arithmetic::div_mod::lemma_small_mod((x - y) as nat, bmod(n)); }
     let m = 0x1_0000_0000_0000_0000int;
     if x >= y { vstd::arithmetic::div_mod::lemma_small_mod((x - y) as nat, m as nat); }
     assert(0u64 | 0u64 == 0 && 0u64 | 1u64 == 1 && 1u64 | 0u64 == 1 && 1u64 | 1u64 == 1) by (bit_vector);

@@ -292,8 +292,12 @@ As built for `fn_refines` rows. `eff` rows are refused.
   parameter points to, by entry registers only, so it holds at every point of the call; one marked `x` is exclusive (a `&mut`, the
   result area): writable, off the stack and the return address, and it meets no other region (`rgs_ok`, `Rho::gs`). Every byte that is
   neither the call's stack nor in an exclusive region is the entry's at every point (`same_off`), which is what keeps the code, the
-  image's constants and the return address in place and gives `exit_rel` its frame condition. There are no memory terms: a read that
-  the writes since the cut do not settle is refused.
+  image's constants and the return address in place and gives `exit_rel` its frame condition. There are no memory terms. A read (`tv_log`) drops the
+  writes shown to lie in other exclusive regions; of the rest the last that covers the bytes gives the value, bytes that none meets are
+  `Rho::mem`'s, and a write whose place in the region is not a constant makes the read refused.
+- **`&mut` parameters** (`tv_entry_at`, `tv_mir_loc`, `tv_ret`). The pointee's fields are load terms at entry, with a fact for each int whose
+  type has less than its bytes allow (`tv_entry_max`: a `bool` is at most 1). MIR writes go through locations, a slot and a path of fields; a reborrow is
+  a location too. At the return the bytes of the region must hold the slot's value by its shape, whether written or not.
 - **What a return leaves** (`tv_shape`). `Sh` says which bytes make which part of a MIR value. `Ends` gives the result's shape, in
   rax:rdx or in the area behind the hidden pointer, and the shape of each `&mut` slot; `at_ret` promises them (`ends_ok`). `tv_entry` derives
   shapes from layouts and proves that `ends_ok` is the ABI's `repr`; the explorer checks the machine's bytes against the MIR frame.
@@ -331,8 +335,8 @@ As built for `fn_refines` rows. `eff` rows are refused.
   `enter_row` checks that the state is one the callee's row starts from, at a layout of its own (`lay_of`): return address and `rsp` as
   pushed, the callee's stack bound within the caller's, every region the callee reads one of the caller's, arguments and entry facts equal as
   terms. After the return the volatile registers are 16 new variables, rax's low bytes are the MIR result, slots above the callee's stack keep
-  their terms, flags and XMM registers are not known. Refused so far: a callee that writes through a reference or returns more than a scalar, a
-  region on the caller's own stack or that is a part of the caller's, a tail jump, `mem`'s routines, a system call.
+  their terms, flags and XMM registers are not known. A callee may write its result area and by-value copies: their bytes
+  are new variables after the call (`tv_wrote`). Refused so far: a callee with a `&mut` parameter, a tail jump, `mem`'s routines, a system call.
 - **Table** (`tv.rs`). `row_step`: in every table that begins with the rows so far, row `k`'s claim at fuel `n` follows from all rows' at less;
   `lemma_all` closes the circle by induction on the fuel, and `lemma_refines` turns the claims into `fn_refines`. A row may use the leaks of
   the rows before it only: a call to itself or a later one costs it its leakage function, not its claim.
@@ -352,19 +356,14 @@ As built for `fn_refines` rows. `eff` rows are refused.
 
 - **Every row of the std build.** It imports from glibc, so `elf::loaded` holds of no state and no entry exists
   (`sat_row`, `mem_img::img_ok`). Rows can be accepted once the build has no libc (D8, `cl-x86-rt`). The tests drop those relocations.
-- **Census** (`tests/tv_survey.rs`, 2026-12-22, every local's layout in the dump). *Std build*, 1,822 symbols: 14 accepted with all they call, 908 stop
-  at the signature, 759 have no MIR body of that name in a dump (std, core, dependencies), 50 need cuts, 53 stop on the MIR side, the rest at a call, the return or an instruction. *Static executable*, 851 symbols, each with
-  its MIR instance from `image.txt`: 14 accepted with all they call, 651 stop at the signature, 85 on the MIR side, 51 need cuts, 11 are assembly or have
-  no body, the other 39 stop at a call, the return or an instruction. LLVM has inlined most small pure functions. By types, through references (`TV_OWNS=1`), 702 of the 840 with
-  a body have a `Box`, a `Vec` or another raw pointer in the signature and 84 more in a local only: those need `bytes.md`. 25 of the refused signatures have none.
-  They stop at a `&mut` (`sha256::compress`, `heap::setup::set_class`), at arguments past the sixth register (`gcm::ghash_padded`, `rsakey::congruent`) or at a
-  `&str`; `abi.rs` states the first two already, so they are work on the checker alone. Most also loop or call a function without a row.
+- **Census**: `calls.md` §1. Three quarters of the functions stop at the signature, for a raw pointer, `Box` or `Vec` that `abi_val::repr` has no meaning for;
+  `calls.md` §2 says what follows from that.
 - **Rows of the shipped file.** `check_table` accepts 12 of the 14 as one table on the static executable, with nothing left out of the file
   (`tests/tv_data.rs`, `table_of_the_static_executable`); 7 have a leakage function. The policy must let the translator into every crate of the
   dump (`translate-crate`), as the witness check goes through it; `cpol`, which the semantics reads, does not hold that list.
-- **CALL**, direct and through the GOT, unless only panicking paths reach it; a table read whose index may be one of more than 1024 values.
+- **CALL** to a function that has no row, unless only panicking paths reach it; a table read whose index may be one of more than 1024 values.
 - **Instructions**, by table (§8.4): IDIV, DIV of one byte, with a divisor that may be 0 or a high half not known to be 0, SHLD, SHRD, ROL and ROR by CL below 8 bytes, BSF, BSR, TZCNT, LOCK, REP, SSE lanes.
-- **MIR**: `/` and `%` of a signed type and of a `u128`, `i128`, and the types §8.5 refuses. Arguments past the sixth register.
+- **MIR**: `/` and `%` of a signed type and of a `u128`, `i128`, writes to an element at an index only bounded.
 - Very large bodies need stack: the checker recurses along paths (`reset_scan`, 6 KB of code, overflows 2 MB).
 
 ### 8.2 What the dump lacks
@@ -416,12 +415,13 @@ binutils 2.47; `landing.md` §6 lists them. `scripts/ct-check.sh` gives the verd
 
 ### 8.4 What each step file accepts
 
-An operand "m" is the stack frame or a region, if not said otherwise; a store goes to the stack frame. A form not listed is refused.
+A memory operand, read or written, is the stack frame or a region (`tv_step_src`, `tv_step_dst`), if not said otherwise. A form not listed is refused.
 Flags not listed become unknown, and an instruction that reads an unknown one is refused.
 
 | File | Forms | Flags known after |
 |---|---|---|
 | `tv_step_adc` | ADC, SBB at 1, 2, 4, 8 bytes, CF known | all |
+| `tv_step_rmw` | ADD, SUB, AND, OR, XOR, NOT, NEG, INC, DEC, SETcc whose destination is in an exclusive region | as on the stack |
 | `tv_step_sh` | SHL, SHR, SAR by a constant, 1 or CL; SAR of 1 or 2 bytes only by a constant below the width | ZF, SF for a constant count other than 0 |
 | `tv_step_rot` | ROL, ROR by a constant below the width | ZF, SF stay |
 | `tv_step_div` | DIV at 2, 4, 8 bytes, the high half (`rdx`) the constant 0, the divisor not 0 by the facts: its range, an odd value, or a branch's fact on it. Results `x / y`, `x % y` | none; `Vt` is `rax`, `rdx`, the divisor |
