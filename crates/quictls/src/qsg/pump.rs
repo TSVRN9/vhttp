@@ -72,12 +72,15 @@ use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use quic::recv_stream::event_views;
 #[cfg(verus_keep_ghost)]
-use quic::streams::{ev_pushed, lemma_events_load_cat};
+use quic::streams::{ev_pushed, lemma_events_weight};
 #[cfg(verus_keep_ghost)]
 use h3::api::{h3_droppable, h3_load, h3_load_ok, h3_step_drain};
 use tls::api::TLS_SEND_MAX;
 use tls::flight::Level;
 use tls::hs_exec::EV_CAP;
+
+#[cfg(verus_keep_ghost)]
+use quic::h3_server_api::EV_WEIGHT;
 
 verus! {
 
@@ -218,16 +221,18 @@ pub open spec fn pu_min(v: SpecQuicServer) -> nat {
     }
 }
 
-/// `backlog_step` appends at most `B_PUMP + 1` of load to the events h3 is fed.
+/// `backlog_step` queues at most one event of `B_PUMP` bytes for the events h3 is fed.
 pub proof fn lemma_backlog_events(o: SpecConn, c: SpecConn)
     requires
         conn_step_backlog_step(o, c),
     ensures
-        ev_load(c) <= ev_load(o) + B_PUMP as nat + 1,
+        ev_load(c) <= ev_load(o) + EV_WEIGHT as nat + B_PUMP as nat,
 {
     lemma_unfold_v_events_spec(o);
     lemma_unfold_v_events_spec(c);
-    lemma_events_load_cat(event_views(o.streams.events), ev_pushed(o.streams.events, c.streams.events));
+    let e = ev_pushed(o.streams.events, c.streams.events);
+    lemma_events_weight(event_views(o.streams.events), e);
+    assert(quic::streams::one_delivery(e, B_PUMP as nat));
 }
 
 /// The refeed's part of the measure: the reads grow by at most the datagram, the recovery's weight does not rise
@@ -242,7 +247,7 @@ pub proof fn lemma_refeed_meas(v0: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>
         v.h3s.conn.v_phase_spec() is Open ==> v0.h3s.conn.v_phase_spec() is Open,
         v.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(v.h3s.conn),
         v_loads_ok(v.h3s.conn),
-        ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
+        ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + EV_WEIGHT as nat * d.len(),
         v.stash == v0.stash,
         qsg_core_ok(v),
 {
@@ -325,19 +330,19 @@ pub open spec fn x_pump_refeed() -> nat {
 }
 
 /// `pump_run`'s charge: its parts, and `settle`'s pump on what `backlog_step`
-/// (`B_PUMP + 1`) and the refeed (the stash) queued.
+/// (one event of `B_PUMP` bytes) and the refeed (the stash) queued.
 pub open spec fn x_pump_run() -> nat {
     x_pump_drain() + x_pump_step() + x_pump_crypto() + x_pump_refeed() + x_settle(
-        B_PUMP as nat + 1 + QS_STASH_MAX as nat,
+        EV_WEIGHT as nat + B_PUMP as nat + EV_WEIGHT as nat * QS_STASH_MAX as nat,
     )
 }
 
 /// `pump_backlog`'s ledger (ruling QSG-R2): the parts above, and `settle`'s pump on
-/// what `backlog_step` (`B_PUMP + 1`) and the refeed (the stash) queued.
+/// what `backlog_step` (one event of `B_PUMP` bytes) and the refeed (the stash) queued.
 pub proof fn lemma_ledger_pump(n: nat)
     ensures
         x_pump_drain() + x_pump_step() + x_pump_crypto() + x_pump_refeed() + x_settle(
-            B_PUMP as nat + 1 + QS_STASH_MAX as nat,
+            EV_WEIGHT as nat + B_PUMP as nat + EV_WEIGHT as nat * QS_STASH_MAX as nat,
         ) <= x_qs_pump(n),
 {
     lemma_ledger_flight();
@@ -348,11 +353,11 @@ pub proof fn lemma_ledger_pump(n: nat)
     assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0xE2A18C);
     assert(x_apply(EV_CAP as nat, 0) == 0xA0E30C);
     assert(x_feed(Level::Initial, B_PUMP as nat) == 0xE35E6D4 + 0x840 * 4096);
-    assert(x_feed(Level::OneRtt, QS_STASH_MAX as nat) == 0xDF42854 + 0x840 * 2048);
+    assert(x_feed(Level::OneRtt, QS_STASH_MAX as nat) == 0xDF42854 + 0x840 * 1500);
     assert(x_aead() <= 0x20_0000);
-    assert(k_rx(QS_STASH_MAX as nat) <= 0x4900_0000);
-    let l = B_PUMP as nat + 1 + QS_STASH_MAX as nat;
-    assert(x_settle(l) == 0x4D_0000 + 7 * k_h3s() + 0x10_0000 * l);
+    assert(k_rx(QS_STASH_MAX as nat) <= 0x600_0000);
+    let l = EV_WEIGHT as nat + B_PUMP as nat + EV_WEIGHT as nat * QS_STASH_MAX as nat;
+    assert(x_settle(l) == 0x4D_0000 + 7 * k_h3s() + 0x200 * l);
 }
 
 /// A closed h3 fed any events is left as it is (G13: `v_one_call` of a closed h3 changes nothing).
@@ -569,7 +574,7 @@ pub proof fn lemma_pump_refed(v0: SpecQuicServer, vf: SpecQuicServer, va: SpecQu
         exists|s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger] pump_refeed_post(was, v0, now, r, s2b, s3, va),
         va.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(va.h3s.conn),
         v_loads_ok(va.h3s.conn),
-        ev_load(va.h3s.conn) <= ev_load(v0.h3s.conn) + QS_STASH_MAX,
+        ev_load(va.h3s.conn) <= ev_load(v0.h3s.conn) + EV_WEIGHT as nat * QS_STASH_MAX as nat,
 {
     let v1 = SpecQuicServer { stash: None, ..v0 };
     let n = d.len();
@@ -706,7 +711,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             was == final(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             h3_load_ok(final(self).view().h3s.h3),
             v_crypto_held_ok(final(self).view().h3s.conn),
-            ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + B_PUMP as nat + 1,
+            ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + EV_WEIGHT as nat + B_PUMP as nat,
             qsg_core_ok(final(self).view()),
             qsg_keys_ok(final(self).view()),
             old(b).n() - final(b).n() <= x_pump_step(),
@@ -898,7 +903,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 pump_refeed_post(was, v0, now, qs_rand(*r), s2b, s3, final(self).view()),
             opt_kp_wf(final(self).kp),
             kp_pre(final(self).view()),
-            ev_load(final(self).view().h3s.conn) <= ev_load(v0.h3s.conn) + QS_STASH_MAX,
+            ev_load(final(self).view().h3s.conn) <= ev_load(v0.h3s.conn) + EV_WEIGHT as nat * QS_STASH_MAX as nat,
             old(b).n() - final(b).n() <= x_refeed(QS_STASH_MAX as nat, QS_STASH_MAX as nat) + x_aead(),
     {
         let ghost v1 = self.view();
@@ -952,7 +957,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 pump_refeed_post(was, old(self).view(), now, qs_rand(*r), s2b, s3, final(self).view()),
             opt_kp_wf(final(self).kp),
             kp_pre(final(self).view()),
-            ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + QS_STASH_MAX,
+            ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + EV_WEIGHT as nat * QS_STASH_MAX as nat,
             old(b).n() - final(b).n() <= x_pump_refeed(),
     {
         let ghost v0 = self.view();
@@ -1016,7 +1021,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).view().keys.len() == 3,
             v_crypto_held_ok(final(self).view().h3s.conn),
             v_loads_ok(final(self).view().h3s.conn),
-            ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + B_PUMP as nat + 1,
+            ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + EV_WEIGHT as nat + B_PUMP as nat,
             h3_load_ok(old(self).view().h3s.h3),
             h3_load_ok(res.2@.1.h3s.h3),
             h3_load_ok(final(self).view().h3s.h3),
@@ -1073,8 +1078,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let refed = self.pump_refeed(was, now, r, Tracked(b));
         let ghost v3 = self.view();
         proof {
-            lemma_ev_due(v0.h3s, v3.h3s, B_PUMP as nat + 1 + QS_STASH_MAX as nat);
-            lemma_settle_mono(quic::h3_server_api::h3s_due(v3.h3s), B_PUMP as nat + 1 + QS_STASH_MAX as nat);
+            lemma_ev_due(v0.h3s, v3.h3s, EV_WEIGHT as nat + B_PUMP as nat + EV_WEIGHT as nat * QS_STASH_MAX as nat);
+            lemma_settle_mono(quic::h3_server_api::h3s_due(v3.h3s), EV_WEIGHT as nat + B_PUMP as nat + EV_WEIGHT as nat * QS_STASH_MAX as nat);
             lemma_cids_by_trans(v0.h3s.conn, v2.h3s.conn, v3.h3s.conn, qs_rand_cids(qs_rand(*r)));
         }
         let ev = self.settle(Tracked(b));

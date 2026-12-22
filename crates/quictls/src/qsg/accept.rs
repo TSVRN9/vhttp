@@ -73,6 +73,9 @@ use tls::hs_exec::EV_CAP;
 use tls::api::TLS_SEND_MAX;
 use quic::h3_server_api::*;
 
+#[cfg(verus_keep_ghost)]
+use quic::h3_server_api::EV_WEIGHT;
+
 verus! {
 
 /// `accept_datagram`'s step (`accept_datagram_step`): a datagram within a UDP payload (some packet or error opened),
@@ -94,7 +97,7 @@ pub proof fn lemma_accept_pipe(
         d.len() <= MAX_UDP_PAYLOAD,
         forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= d.len(),
         forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= d.len(),
-        ev_load(c) <= d.len(),
+        ev_load(c) <= EV_WEIGHT as nat * d.len(),
         !c.v_peer_tp_known_spec(),
         c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0,
         c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake)
@@ -175,7 +178,7 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
 /// `accept`'s charge past the connection: its parameters' getter and encoding, TLS's start, TLS's first step and
 /// `settle`.
 pub open spec fn x_accept_run(d: nat) -> nat {
-    k_h3s() + (MAX_SERVER_TP_LEN + 1) as nat + x_tp_ser() + tls::api::x_tls_new(MAX_SERVER_TP_LEN as nat) + x_tls_step(d) + x_settle(d)
+    k_h3s() + (MAX_SERVER_TP_LEN + 1) as nat + x_tp_ser() + tls::api::x_tls_new(MAX_SERVER_TP_LEN as nat) + x_tls_step(d) + x_settle(EV_WEIGHT as nat * d)
 }
 
 /// `accept`'s ledger (ruling QSG-R2): the connection (`x_h3s_accept`) and the rest, or a refusal's empty events.
@@ -198,7 +201,7 @@ pub proof fn lemma_ledger_accept(d: nat)
     assert(x_apply(EV_CAP as nat, 0) == 0xA0E30C);
     assert(x_feed(Level::Initial, d) == 0xE35E6D4 + 0x840 * d);
     assert(x_feed(Level::Handshake, d) == 0xDF42854 + 0x840 * d);
-    assert(x_settle(d) == 0x4D_0000 + 7 * k_h3s() + 0x10_0000 * d);
+    assert(x_settle(EV_WEIGHT as nat * d) == 0x4D_0000 + 7 * k_h3s() + 0x200 * (EV_WEIGHT as nat * d));
 }
 
 /// TLS's start costs more with more transport-parameter bytes.
@@ -390,7 +393,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             failed <= d@.len(),
             forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= d@.len(),
             forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= d@.len(),
-            ev_load(c) <= d@.len(),
+            ev_load(c) <= EV_WEIGHT as nat * d@.len(),
             !c.v_peer_tp_known_spec(),
             c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0,
             c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake)
@@ -452,7 +455,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             lemma_kp_step_pre(s1, s2);
             lemma_ev_fed(s2.h3s.conn, c);
-            lemma_settle_mono(quic::h3_server_api::h3s_due(s2.h3s), d@.len() as nat);
+            lemma_settle_mono(quic::h3_server_api::h3s_due(s2.h3s), EV_WEIGHT as nat * d@.len());
         }
         let ev = q.settle(Tracked(b));
         proof {

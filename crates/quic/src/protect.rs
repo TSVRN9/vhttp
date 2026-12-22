@@ -1525,7 +1525,7 @@ fn unprotect_at(
     requires
         1 <= o <= pkt.len() <= MAX_UDP_PAYLOAD,
     ensures
-        r.1@ <= c_open_ct(pkt@.len()),
+        r.1@ <= c_open_byte() * pkt@.len(),
         r.0 matches Ok((_, n)) ==> n == pkt.len(),
         r.0 matches Ok((Some(_), _)) ==> pkt.len() >= 21,
         unprotect_view(r.0) == rfc_unprotect_at(
@@ -1566,6 +1566,9 @@ fn unprotect_at(
         return (Ok((None, end)), Ghost(0));
     }
     let (opened, w) = open_one(pkt, kind, o, k, largest[si]);
+    proof {
+        lemma_open_ct_per_byte(pkt@.len());
+    }
     match opened {
         None => (Ok((None, end)), w),
         Some((pn, Err(c))) => {
@@ -1602,8 +1605,8 @@ pub fn unprotect(b: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>; 
             ))))
             // the CT root's work, linear in the bytes the packet consumed (AEAD-R2); the payload parse is
             // cat-C15-9b4's (AEAD-R3)
-            &&& rw.1@ <= c_open_ct(b@.len())
-            &&& (r matches Ok((_, n)) ==> rw.1@ <= c_open_ct(n as nat))
+            &&& rw.1@ <= c_open_byte() * b@.len()
+            &&& (r matches Ok((_, n)) ==> rw.1@ <= c_open_byte() * n)
         }),
         rw.0 matches Err(e) ==> allowed_unprotect_err(b@, keys.deep_view(), largest@, e.0),
 {
@@ -1750,7 +1753,6 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
                 let r = Rx { packets, error: Some((c, h)), reset_tail };
                 assert(r@.packets =~= rfc_open_datagram(d@, kd, lv).packets);
                 proof {
-                    lemma_open_ct_per_byte((d.len() - off) as nat);
                     work = work + wp;
                     assert(work <= c_open_byte() * d@.len()) by (nonlinear_arith)
                         requires
@@ -1781,7 +1783,6 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
                     None => {},
                 }
                 proof {
-                    lemma_open_ct_per_byte(n as nat);
                     work = work + wp;
                     assert(work <= c_open_byte() * (off + n)) by (nonlinear_arith)
                         requires
@@ -1818,10 +1819,10 @@ pub fn open_datagram(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u6
     open_datagram_w(d, keys, largest).0
 }
 
-/// The CT roots' work per byte of a received datagram: `c_open_ct(n) <= c_open_byte() * n` for a packet of `n >= 1`
-/// bytes (its constant spread over at least one byte).
+/// The CT roots' work per byte of a received datagram: `c_open_ct(n) <= c_open_byte() * n` for a packet of `n >= 21`
+/// bytes, the least that has a header protection sample (RFC 9001 §5.4.2); a shorter one is dropped unopened.
 pub open spec fn c_open_byte() -> nat {
-    0x4_0000
+    0x3400
 }
 
 /// `open_datagram_b`'s cost for a `n`-byte datagram.
@@ -1829,9 +1830,9 @@ pub open spec fn x_open_datagram(n: nat) -> nat {
     c_open_byte() * n + 1
 }
 
-proof fn lemma_open_ct_per_byte(n: nat)
+pub(crate) proof fn lemma_open_ct_per_byte(n: nat)
     requires
-        n >= 1,
+        n >= 21,
     ensures
         c_open_ct(n) <= c_open_byte() * n,
 {
@@ -1857,9 +1858,9 @@ pub fn open_datagram_b(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
 {
     let (r, Ghost(w)) = open_datagram_w(d, keys, largest);
     if d.len() <= MAX_UDP_PAYLOAD {
-        // at most 0x4_0000 * 65535 + 1 < 2^35
-        tick(Tracked(bud), 0x4_0000 * (d.len() as u64) + 1);
-        assert(w < 0x4_0000 * d@.len() + 1);
+        // at most 0x3400 * 65535 + 1 < 2^30
+        tick(Tracked(bud), 0x3400 * (d.len() as u64) + 1);
+        assert(w < 0x3400 * d@.len() + 1);
     }
     r
 }

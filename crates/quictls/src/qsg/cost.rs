@@ -18,7 +18,7 @@ use quic::conn::B_PUMP;
 use quic::datagram::MAX_DATAGRAM;
 use quic::h3_server_api::*;
 #[cfg(verus_keep_ghost)]
-use quic::protect_b::{c_protect_byte, x_protect_datagram};
+use quic::protect_b::{c_dgram_pkt, c_protect_byte, x_protect_datagram};
 #[cfg(verus_keep_ghost)]
 use quic::datagram::{out_datagram_len, SpecOutDatagram};
 #[cfg(verus_keep_ghost)]
@@ -44,10 +44,10 @@ pub proof fn lemma_cost_floor(ns: nat, d: nat, n: nat)
         x_h3s_call(ns) <= k_h3s(),
         x_h3_call(ns) <= 0x4000 + 0x100 * 25,
         x_sync(ns) <= 4 * k_h3s(),
-        x_qs_rx(d, n) >= 0x33_0000 * (d + 1) + 0x2C80_0000,
+        x_qs_rx(d, n) >= 0x22_0000 * (d + 1) + 0x2C80_0000,
         x_qs_copy(d, n) >= 0x100 * d + 0x80_0000,
-        x_qs_tx(n) >= 0x2C80_0000,
-        x_qs_pump(n) >= 0x2_0080_0000,
+        x_qs_tx(n) >= 0x980_0000,
+        x_qs_pump(n) >= 0x8080_0000,
         x_qs_call(n) >= 0x80_0000,
 {
     lemma_h3s_cost_values();
@@ -59,10 +59,10 @@ pub proof fn lemma_cost_floor(ns: nat, d: nat, n: nat)
 
 /// `x_h3s_pump(load, ns)`'s bound at the glue's largest size.
 pub open spec fn pump_cap(load: nat) -> nat {
-    0x10_0000 * load + 0x38_0000 + k_h3s()
+    0x200 * load + 0x38_0000 + k_h3s()
 }
 
-/// `x_h3s_pump(load, ns)` at the glue's largest size: per unit of load `c_h3s_load`, and the `B_PUMP` flush.
+/// `x_h3s_pump(load, ns)` at the glue's largest size: per unit of weight `c_h3s_load`, and the `B_PUMP` flush.
 pub proof fn lemma_pump_le(load: nat, ns: nat)
     requires
         ns <= mem_h3s(),
@@ -73,11 +73,12 @@ pub proof fn lemma_pump_le(load: nat, ns: nat)
     lemma_h3s_cost_values();
 }
 
-/// `protect_copy`'s charge: the datagram's buffer, then its protection (`x_protect_datagram`, and the key phase's
-/// share per packet) at its largest.
+/// The most packets a datagram we send can hold: each has at least a first byte and the AEAD's tag.
+pub spec const PKTS_MAX: nat = MAX_DATAGRAM as nat / 17;
+
+/// `protect_copy`'s charge: the datagram's buffer, then its protection (`x_protect_datagram`) at its largest.
 pub open spec fn x_protect_copy() -> nat {
-    (MAX_DATAGRAM as nat + 1) + c_protect_byte() * MAX_DATAGRAM as nat + 1 + quic::protect_b::c_protect_pkt()
-        * MAX_DATAGRAM as nat
+    (MAX_DATAGRAM as nat + 1) + c_protect_byte() * MAX_DATAGRAM as nat + c_dgram_pkt() * PKTS_MAX + 1
 }
 
 /// A datagram's protection costs at most a full datagram's.
@@ -85,12 +86,10 @@ pub proof fn lemma_protect_le(d: SpecOutDatagram)
     requires
         out_datagram_len(d) <= MAX_DATAGRAM,
     ensures
-        x_protect_datagram(d) <= c_protect_byte() * MAX_DATAGRAM as nat + 1,
+        x_protect_datagram(d) <= c_protect_byte() * MAX_DATAGRAM as nat + c_dgram_pkt() * PKTS_MAX + 1,
 {
-    assert(c_protect_byte() * out_datagram_len(d) <= c_protect_byte() * MAX_DATAGRAM as nat) by (nonlinear_arith)
-        requires
-            out_datagram_len(d) <= MAX_DATAGRAM,
-    ;
+    super::kp::lemma_packets_count(d.packets);
+    assert(d.packets.len() <= PKTS_MAX);
 }
 
 /// `pre_transmit`'s charge: the key update's inputs and derivations, and AEAD_LIMIT_REACHED.

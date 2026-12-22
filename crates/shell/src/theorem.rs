@@ -902,16 +902,16 @@ pub open spec fn log2(n: nat) -> nat
 /// docs/rca/2026-12-03-turn-cost-below-callee-costs.md) so one turn covers the calls it makes: `lemma_unit_covers` (in
 /// `units_g::costs`) proves each unit's share at least the callees' bounds.
 pub closed spec fn c_turn_byte() -> nat {
-    0x34_0000
+    0x23_0000
 }
 
 /// One datagram sent: the connection call that makes it, its `MAX_DATAGRAM` bytes included.
 pub closed spec fn c_turn_dgram() -> nat {
-    0x2D00_0000
+    0xA00_0000
 }
 
 pub closed spec fn c_turn_unit() -> nat {
-    0x2_A000_0000
+    0x1_1800_0000
 }
 
 pub closed spec fn c_turn_level() -> nat {
@@ -994,7 +994,7 @@ pub closed spec fn c_unit_share() -> nat {
 }
 
 pub closed spec fn c_pump_share() -> nat {
-    0x2_1000_0000
+    0x9000_0000
 }
 
 pub closed spec fn c_level_share() -> nat {
@@ -1160,12 +1160,12 @@ pub proof fn lemma_theorem_mem_values()
 
 pub proof fn lemma_turn_values()
     ensures
-        c_turn_byte() == 0x34_0000,
-        c_turn_dgram() == 0x2D00_0000,
-        c_turn_unit() == 0x2_A000_0000,
+        c_turn_byte() == 0x23_0000,
+        c_turn_dgram() == 0xA00_0000,
+        c_turn_unit() == 0x1_1800_0000,
         c_turn_level() == 0x1_0000,
         c_unit_share() == 0x4000_0000,
-        c_pump_share() == 0x2_1000_0000,
+        c_pump_share() == 0x9000_0000,
         c_level_share() == 0x4000,
 {
 }

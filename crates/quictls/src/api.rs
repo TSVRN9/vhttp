@@ -163,7 +163,7 @@ proof fn lemma_allowed_qs_body_err_rejects(v: SpecQuicServer, id: u64, d: Seq<u8
 /// A received byte: the pipeline and its opening twice (the refeed), TLS's parse, and h3's step on the event it may be
 /// (`c_h3s_load`), twice (`qsg::receive::lemma_ledger_receive`).
 pub closed spec fn c_qs_byte() -> nat {
-    0x33_0000
+    0x22_0000
 }
 
 /// A byte copied in or out, h3's framing included (a response's, a body's, a CID update's).
@@ -180,13 +180,13 @@ pub closed spec fn c_qs_tls() -> nat {
 
 /// `transmit`: one datagram made and protected (`x_conn_tx`, then `x_protect_copy` on `MAX_DATAGRAM` bytes).
 pub closed spec fn c_qs_tx() -> nat {
-    0x2C00_0000
+    0x900_0000
 }
 
 /// `pump_backlog`: a Handshake or Initial feed of `B_PUMP` bytes, the stash refed, and h3's pump on what they queued
-/// (`B_PUMP + 1 + QS_STASH_MAX` units at `c_h3s_load`).
+/// (one event of `B_PUMP` bytes and the stash's, by weight at `c_h3s_load`).
 pub closed spec fn c_qs_pump() -> nat {
-    0x2_0000_0000
+    0x8000_0000
 }
 
 /// Raised by QS-G under ruling QSG-R2 (2026-12-09; RCA cost-callee-fixed): a call's fixed work is its callees' fixed
@@ -209,11 +209,11 @@ pub closed spec fn mem_qs() -> nat {
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
 pub proof fn lemma_qs_cost_values()
     ensures
-        c_qs_byte() == 0x33_0000,
+        c_qs_byte() == 0x22_0000,
         c_qs_copy() == 0x100,
         c_qs_tls() == 0x2C00_0000,
-        c_qs_tx() == 0x2C00_0000,
-        c_qs_pump() == 0x2_0000_0000,
+        c_qs_tx() == 0x900_0000,
+        c_qs_pump() == 0x8000_0000,
         c_qs_unit() == 0x80_0000,
         c_qs_level() == 0x1_0000,
         mem_qs() == 0x184_0000,

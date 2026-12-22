@@ -228,8 +228,10 @@ fn unprotect_at_kp(
         }
     }
     let (opened, Ghost(w)) = open_one(pkt, kind, o, k, largest[si]);
-    tick(Tracked(b), 0x4_0000 * (end as u64));
+    tick(Tracked(b), 0x3400 * (end as u64));
     proof {
+        crate::protect::lemma_open_ct_per_byte(pkt@.len());
+        assert(w <= 0x3400 * pkt@.len());
         lemma_open_wf(pkt@, kind, o as nat, k@, largest@[si as int]);
     }
     match opened {
@@ -608,73 +610,20 @@ fn count_1rtt_b(d: &OutDatagram, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
     c
 }
 
-/// The seal loop's budget at packet `i` (`spent` so far, `li` the bytes before it, `o` its own): its share is left, and
-/// adding it keeps the invariant's form.
-proof fn lemma_kept_kp_budget(n0: int, spent: int, lp: int, li: int, o: int, np: int, i: int)
-    requires
-        n0 >= c_protect_byte() * lp + (c_protect_pkt() - 2) * np,
-        spent <= c_protect_byte() * li + (c_protect_pkt() - 2) * i,
-        li + o <= lp,
-        i + 1 <= np,
-        0 <= o,
+/// A sealed 1-RTT packet's cost (`can_seal` and `seal_1rtt`) and a long-header packet's within the packet's share of
+/// the seal's budget, and the scan's and count's 2 units with it.
+proof fn lemma_pkt_cost(p: SpecOutPacket)
     ensures
-        n0 - spent >= c_protect_byte() * o + c_protect_pkt() - 2,
-        c_protect_byte() * li + (c_protect_pkt() - 2) * i + c_protect_byte() * o + c_protect_pkt() - 2
-            == c_protect_byte() * (li + o) + (c_protect_pkt() - 2) * (i + 1),
-{
-    let b = c_protect_byte();
-    let c = c_protect_pkt() - 2;
-    assert(b * lp >= b * li + b * o && c * np >= c * i + c && b * li + b * o == b * (li + o) && c * i + c == c * (i
-        + 1)) by (nonlinear_arith)
-        requires
-            b == 0x4_0000,
-            c == 0x3_FFFD,
-            li + o <= lp,
-            i + 1 <= np,
-    ;
-}
-
-/// A long-header (or unkeyed) packet's cost within its share: `protect_c`'s `c_protect_pkt()` per byte, or one unit.
-proof fn lemma_pkt_cost(o: int)
-    requires
-        0 <= o,
-    ensures
-        c_protect_pkt() * o <= c_protect_byte() * o + c_protect_pkt() - 2,
-        1 <= c_protect_byte() * o + c_protect_pkt() - 2,
-{
-    let b = c_protect_byte();
-    let c = c_protect_pkt();
-    assert(c * o <= b * o && 0 <= b * o) by (nonlinear_arith)
-        requires
-            b == 0x4_0000,
-            c == 0x3_FFFF,
-            0 <= o,
-    ;
-}
-
-/// A sealed 1-RTT packet's cost (`can_seal` and `seal_1rtt`) within its share of the seal's budget: its header and
-/// tag, at least 17 bytes at `c_protect_byte()`, pay for `can_seal` and the scan's and count's 2 units.
-proof fn lemma_seal_cost(p: SpecOutPacket)
-    requires
-        p.kind is OneRtt,
-    ensures
-        crate::api::cost::x_conn(0) + c_protect_pkt() + c_protect_byte() * plaintext_len(p) + 2 <= c_protect_byte()
-            * out_packet_len(p) + c_protect_pkt(),
+        p.kind is OneRtt ==> crate::api::cost::x_conn(0) + c_protect_pkt() + c_protect_byte() * plaintext_len(p) + 2
+            <= c_protect_byte() * out_packet_len(p) + c_dgram_pkt(),
+        c_protect_pkt() + 2 <= c_dgram_pkt(),
 {
     crate::api::cost::lemma_conn_cost_values();
-    let t = plaintext_len(p);
-    let o = out_packet_len(p);
-    assert(o >= t + 17);
-    assert(c_protect_byte() * o >= c_protect_byte() * t + c_protect_byte() * 17) by (nonlinear_arith)
-        requires
-            o >= t + 17,
-            c_protect_byte() == 0x4_0000,
-    ;
 }
 
 /// Pass 2 of the seal (`protect_kept_c` with the key phase): each keyed packet protected in order, a 1-RTT one under
 /// the current keys and Key Phase bit while one more stays under the confidentiality limit (`KeyPhaseApi::can_seal`).
-/// Per packet at most `c_protect_byte()` per byte plus `c_protect_pkt() - 2` (the scan and count take the other 2).
+/// At most `c_protect_byte()` per byte and `c_dgram_pkt() - 2` a packet (the scan and count take the other 2).
 #[verifier::spinoff_prover]
 fn protect_kept_kp_c(
     d: &OutDatagram,
@@ -689,7 +638,7 @@ fn protect_kept_kp_c(
         old(k).wf(),
         old(out).wf(),
         old(out)@.len() + out_datagram_len(d@) <= old(out).cap(),
-        old(bud).n() >= c_protect_byte() * out_datagram_len(d@) + (c_protect_pkt() - 2) * d@.packets.len(),
+        old(bud).n() >= c_protect_byte() * out_datagram_len(d@) + (c_dgram_pkt() - 2) * d@.packets.len(),
     ensures
         final(k).wf(),
         final(out).wf(),
@@ -697,7 +646,7 @@ fn protect_kept_kp_c(
         final(out)@ == old(out)@ + protect_keyed_kp(d@.packets, keys.deep_view(), old(k).view()).0,
         final(k).view() == protect_keyed_kp(d@.packets, keys.deep_view(), old(k).view()).1,
         final(out)@.len() <= old(out)@.len() + out_datagram_len(d@),
-        old(bud).n() - final(bud).n() <= c_protect_byte() * out_datagram_len(d@) + (c_protect_pkt() - 2)
+        old(bud).n() - final(bud).n() <= c_protect_byte() * out_datagram_len(d@) + (c_dgram_pkt() - 2)
             * d@.packets.len(),
 {
     hide(rfc_protect);
@@ -729,8 +678,8 @@ fn protect_kept_kp_c(
             out@ == start + protect_keyed_kp(ps.take(i as int), kd, k0).0,
             packets_len(ps) <= MAX_DATAGRAM,
             crate::api::cost::c_conn_call() == 0x1_0000,
-            n0 >= c_protect_byte() * packets_len(ps) + (c_protect_pkt() - 2) * ps.len(),
-            n0 - bud.n() <= c_protect_byte() * packets_len(ps.take(i as int)) + (c_protect_pkt() - 2) * i,
+            n0 >= c_protect_byte() * packets_len(ps) + (c_dgram_pkt() - 2) * ps.len(),
+            n0 - bud.n() <= c_protect_byte() * packets_len(ps.take(i as int)) + (c_dgram_pkt() - 2) * i,
         decreases d.packets.len() - i,
     {
         let p = &d.packets[i];
@@ -744,7 +693,7 @@ fn protect_kept_kp_c(
         let ghost kv = k.view();
         let ghost s0 = bud.n();
         proof {
-            lemma_kept_kp_budget(
+            lemma_kept_budget(
                 n0 as int,
                 n0 - s0,
                 packets_len(ps) as int,
@@ -752,17 +701,15 @@ fn protect_kept_kp_c(
                 out_packet_len(p@) as int,
                 ps.len() as int,
                 i as int,
+                c_dgram_pkt() - 2,
             );
-            lemma_pkt_cost(out_packet_len(p@) as int);
+            lemma_pkt_cost(p@);
         }
         match &keys[si] {
             Some(kp) => {
                 assert(protect_ok(ps[i as int]));
                 match p.kind {
                     PacketKind::OneRtt => {
-                        proof {
-                            lemma_seal_cost(p@);
-                        }
                         if k.can_seal(Tracked(bud)) {
                             k.seal_1rtt(p, out, Tracked(bud));
                             proof {
@@ -802,7 +749,7 @@ fn protect_some_kp(
         old(out).wf(),
         old(out)@.len() + out_datagram_len(d@) <= old(out).cap(),
         old(k).wf(),
-        old(bud).n() >= x_protect_datagram(d@) + c_protect_pkt() * d@.packets.len(),
+        old(bud).n() >= x_protect_datagram(d@),
     ensures
         final(out).wf(),
         final(out).cap() == old(out).cap(),
@@ -810,13 +757,18 @@ fn protect_some_kp(
         Some(final(k).view()) == rfc_protect_datagram_kp(d@, keys.deep_view(), Some(old(k).view())).1,
         final(k).wf(),
         final(out)@.len() <= old(out)@.len() + out_datagram_len(d@),
-        old(bud).n() - final(bud).n() <= x_protect_datagram(d@) + c_protect_pkt() * d@.packets.len(),
+        old(bud).n() - final(bud).n() <= x_protect_datagram(d@),
 {
     hide(protect_keyed_kp);
     hide(has_eliciting_initial);
     hide(all_keyed);
     hide(count_1rtt);
     let ghost kd = keys.deep_view();
+    proof {
+        let np = d@.packets.len();
+        assert((c_dgram_pkt() - 2) * np + 2 * np == c_dgram_pkt() * np && 0 <= (c_dgram_pkt() - 2) * np)
+            by (nonlinear_arith);
+    }
     let (all, elic) = scan_b(d, keys, Tracked(bud));
     let c = count_1rtt_b(d, Tracked(bud));
     let s = k.sent();
@@ -845,7 +797,7 @@ pub fn protect_datagram_kp_b(
         old(out).wf(),
         old(out)@.len() + out_datagram_len(d@) <= old(out).cap(),
         opt_kp_wf(*old(kp)),
-        old(bud).n() >= x_protect_datagram(d@) + c_protect_pkt() * d@.packets.len(),
+        old(bud).n() >= x_protect_datagram(d@),
     ensures
         final(out).wf(),
         final(out).cap() == old(out).cap(),
@@ -853,7 +805,7 @@ pub fn protect_datagram_kp_b(
         opt_kp_view(*final(kp)) == rfc_protect_datagram_kp(d@, keys.deep_view(), opt_kp_view(*old(kp))).1,
         opt_kp_wf(*final(kp)),
         final(out)@.len() <= old(out)@.len() + out_datagram_len(d@),
-        old(bud).n() - final(bud).n() <= x_protect_datagram(d@) + c_protect_pkt() * d@.packets.len(),
+        old(bud).n() - final(bud).n() <= x_protect_datagram(d@),
 {
     hide(rfc_protect_datagram_kp);
     if let Some(k) = kp {

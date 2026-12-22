@@ -52,8 +52,8 @@ pub open spec fn qs_h3s_only(old: SpecQuicServer, new: SpecQuicServer) -> bool {
     })
 }
 
-/// The largest datagram the stash keeps: over any Ethernet path's (1,500).
-pub const QS_STASH_MAX: usize = 0x800;
+/// The largest datagram the stash keeps: an Ethernet path's whole IP packet.
+pub const QS_STASH_MAX: usize = 1500;
 
 /// D13's stash rule: a datagram that leaves CRYPTO backlog while the handshake is incomplete is kept (its 1-RTT
 /// packets had no keys yet); anything else clears the stash.

@@ -75,7 +75,7 @@ use crate::protect::plains_view;
 use crate::recv_stream::event_views;
 // H34F-R14: moved beside `ev_pushed` (conn's `on_datagram` bounds its events by it); re-exported for the glue.
 #[cfg(verus_keep_ghost)]
-pub use crate::streams::h3s_events_load;
+pub use crate::streams::{h3s_events_load, h3s_events_weight, EV_WEIGHT};
 #[cfg(verus_keep_ghost)]
 use crate::tp::peer_tp_wf;
 #[cfg(verus_keep_ghost)]
@@ -207,12 +207,12 @@ pub open spec fn h3s_out_view(r: Option<OutDatagram>) -> Option<SpecOutDatagram>
     }
 }
 
-/// The events the connection holds for h3, as a load.
+/// The events the connection holds for h3, by weight (`h3s_events_weight`: `EV_WEIGHT` an event, one a byte).
 pub open spec fn h3s_pending_events(v: SpecH3Server) -> nat {
-    h3s_events_load(event_views(v.conn.v_events_spec()))
+    h3s_events_weight(event_views(v.conn.v_events_spec()))
 }
 
-/// The events a `pump` may still hand to h3, as a load: all that is held, unless the connection closed before h3 started
+/// The events a `pump` may still hand to h3, by weight: all that is held, unless the connection closed before h3 started
 /// (those are never handed on; the connection's drop frees them). 0 between the calls of the layer above: a pump ends each
 /// call that can add an event, and leaves none due (`lemma_pump_rests`).
 pub open spec fn h3s_due(v: SpecH3Server) -> nat {
@@ -223,7 +223,7 @@ pub open spec fn h3s_due(v: SpecH3Server) -> nat {
     }
 }
 
-/// A step that adds at most `g` of load, starts no h3 and reopens no connection adds at most `g` to what is due.
+/// A step that adds at most `g` of weight, starts no h3 and reopens no connection adds at most `g` to what is due.
 pub proof fn lemma_due_step(v0: SpecH3Server, v1: SpecH3Server, g: nat)
     requires
         h3s_pending_events(v1) <= h3s_pending_events(v0) + g,
@@ -388,7 +388,7 @@ pub proof fn lemma_allowed_h3s_body_err_rejects(v: SpecH3Server, id: u64)
 /// (`h3_server_compose::lemma_h3s_cost_covers`).
 /// A received byte: its AEAD opening (`x_open_datagram`) and the connection's pipeline (`c_rx_byte`).
 pub closed spec fn c_h3s_byte() -> nat {
-    0x5_0000
+    0x8000
 }
 
 /// A byte copied in or out: `ConnApi`'s copy and the glue's own buffer.
@@ -396,10 +396,11 @@ pub closed spec fn c_h3s_copy() -> nat {
     0x40
 }
 
-/// A unit of the events a pump hands h3 (`h3s_events_load`: one per event and one per data byte): h3's call, its outputs
-/// (at most `MAX_OUTS`, two connection calls each) and the stream's release (`h3s_drive::x_pump_core`).
+/// A unit of the weight of the events a pump hands h3 (`h3s_events_weight`): a data byte through h3; an event is
+/// `EV_WEIGHT` of them, for h3's call, its outputs (at most `MAX_OUTS`, two connection calls each) and the stream's
+/// release (`h3s_drive::x_pump_core`).
 pub closed spec fn c_h3s_load() -> nat {
-    0x10_0000
+    0x200
 }
 
 /// A pump's fixed part: h3's start and a flush of `B_PUMP` response bytes over `F_CALLS` writes.
@@ -428,9 +429,9 @@ pub closed spec fn mem_h3s() -> nat {
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
 pub proof fn lemma_h3s_cost_values()
     ensures
-        c_h3s_byte() == 0x5_0000,
+        c_h3s_byte() == 0x8000,
         c_h3s_copy() == 0x40,
-        c_h3s_load() == 0x10_0000,
+        c_h3s_load() == 0x200,
         c_h3s_flush() == 0x38_0000,
         c_h3s_unit() == 0x6_0000,
         c_h3s_level() == 0x1000,
@@ -586,7 +587,7 @@ pub trait H3ServerApi: Sized {
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
             v_crypto_room(old(self).view().conn, crate::crypto_count::plains_crypto(plains_view(packets@))),
             old(b).n() >= x_h3s_bytes(plains_load(plains_view(packets@)), old(self).mem_len()) + x_h3s_pump(
-                h3s_pending_events(old(self).view()) + plains_load(plains_view(packets@)),
+                h3s_pending_events(old(self).view()) + EV_WEIGHT as nat * plains_load(plains_view(packets@)),
                 old(self).mem_len(),
             ),
         ensures
@@ -622,7 +623,7 @@ pub trait H3ServerApi: Sized {
                 ) && h3s_conn_only(old(self).view(), m) && h3s_start_ok(m, final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(plains_load(plains_view(packets@)), old(self).mem_len())
                 + x_h3s_pump(
-                h3s_pending_events(old(self).view()) + plains_load(plains_view(packets@)),
+                h3s_pending_events(old(self).view()) + EV_WEIGHT as nat * plains_load(plains_view(packets@)),
                 old(self).mem_len(),
             ),
     ;

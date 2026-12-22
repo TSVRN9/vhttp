@@ -488,8 +488,8 @@ pub open spec fn sat_open_streams_of(tp: TransportParams, p: SatOpenParts) -> bo
     &&& p.s3.wf() && !p.s3.failed_spec()
     &&& peer_step(p.se, p.s3, ev_pushed(Seq::empty(), p.evb))
     &&& ev_appended(Seq::empty(), p.evb)
-    // QS-G (G9): the delivery's events weigh at most the pump's budget plus one.
-    &&& h3s_events_load(ev_pushed(Seq::<StreamEvent>::empty(), p.evb)) <= crate::conn::B_PUMP as nat + 1
+    // QS-G (G9): the delivery queues at most one event, of at most the pump's budget.
+    &&& crate::streams::one_delivery(ev_pushed(Seq::<StreamEvent>::empty(), p.evb), crate::conn::B_PUMP as nat)
     &&& peer_limits_kept(p.se, p.s3)
     &&& p.s3.measure() <= p.se.measure()
     &&& p.se.stream_backlog_spec() ==> p.s3.measure() < p.se.measure()

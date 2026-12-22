@@ -27,7 +27,7 @@ use quic::api_spec::p4d_pipe::*;
 use quic::crypto_stream::MAX_CRYPTO_BUFFER;
 use quic::datagram::PathId;
 #[cfg(verus_keep_ghost)]
-use quic::h3_server_api::h3s_events_load;
+use quic::h3_server_api::{h3s_events_weight, EV_WEIGHT};
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use quic::pipeline::rx_keys;
@@ -47,7 +47,7 @@ pub open spec fn dgram_g(d: Seq<u8>) -> nat {
 
 /// The stream events' load the connection holds.
 pub open spec fn ev_load(c: SpecConn) -> nat {
-    h3s_events_load(event_views(c.v_events_spec()))
+    h3s_events_weight(event_views(c.v_events_spec()))
 }
 
 /// `v_crypto_kept_g` grows with its bound.
@@ -110,7 +110,7 @@ pub proof fn lemma_pipe_step(
     ensures
         c2.v_crypto_kept_g(c0, dgram_g(d)),
         tp_kept(c2, c0),
-        ev_load(c2) <= ev_load(c0) + d.len(),
+        ev_load(c2) <= ev_load(c0) + EV_WEIGHT as nat * d.len(),
 {
     hide(rfc_open_datagram_kp);
     let ks = rx_keys(keys, c0.v_live(PacketKind::OneRtt));
@@ -150,7 +150,7 @@ pub proof fn lemma_refeed_pipe(
     ensures
         n.v_crypto_kept_g(c, dgram_g(d)),
         tp_kept(n, c),
-        ev_load(n) <= ev_load(c) + d.len(),
+        ev_load(n) <= ev_load(c) + EV_WEIGHT as nat * d.len(),
         conn_rec_kept(c, n),
 {
     hide(rfc_open_datagram_kp);

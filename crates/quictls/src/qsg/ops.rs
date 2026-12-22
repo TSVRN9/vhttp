@@ -61,8 +61,6 @@ use quic::h3s_event::AppEvent;
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
 use quic::protect::*;
-#[cfg(verus_keep_ghost)]
-use quic::protect_b::c_protect_pkt;
 use quic::route::CidUpdate;
 use quic::codes::MAX_CID_LEN;
 #[cfg(verus_keep_ghost)]
@@ -142,11 +140,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let mut out: CapVec<u8> = CapVec::with_slots_b(MAX_DATAGRAM, Tracked(b));
         proof {
             lemma_protect_le(d@);
-            lemma_packets_count(d@.packets);
-            assert(c_protect_pkt() * d@.packets.len() <= c_protect_pkt() * MAX_DATAGRAM as nat) by (nonlinear_arith)
-                requires
-                    d@.packets.len() <= MAX_DATAGRAM,
-            ;
         }
         S::protect_kp(d, &self.keys, &mut self.kp, &mut out, Tracked(b));
         proof {

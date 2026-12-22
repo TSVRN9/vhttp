@@ -58,6 +58,9 @@ use crate::api::x_qs_rx;
 use quic::payload::PacketKind;
 use tls::flight::Level;
 
+#[cfg(verus_keep_ghost)]
+use quic::h3_server_api::EV_WEIGHT;
+
 verus! {
 
 /// The pipeline's charge with the key phase: the opening (RFC 9001 §6.6 counts it) and the key derivations.
@@ -110,7 +113,7 @@ pub open spec fn refeed_post(
     &&& qs_kp_glue(s2b, v)
     &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger]
         qs_ensures_feed(s2b, v, Level::OneRtt, now, r, true, max, ok, w, wb)
-    &&& ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + d.len()
+    &&& ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + EV_WEIGHT as nat * d.len()
 }
 
 /// N9 (SCT-R10): the refeed issues from its draws only: the pipeline's (`r.refeed`), then the feed's.
@@ -169,7 +172,7 @@ pub open spec fn rx_post(
     &&& v.keys.len() == 3
     &&& v.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(v.h3s.conn)
     &&& v_loads_ok(v.h3s.conn)
-    &&& ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + 2 * d.len()
+    &&& ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + 2 * EV_WEIGHT as nat * d.len()
     &&& v.h3s.conn.v_phase_spec() is Open ==> v0.h3s.conn.v_phase_spec() is Open
 }
 
@@ -199,7 +202,7 @@ pub proof fn lemma_rx_pipe(v0: SpecQuicServer, s1: SpecQuicServer, d: Seq<u8>, p
         qsg_core_ok(s1),
         held_ok_plus(s1.h3s.conn, max),
         v_loads_ok(s1.h3s.conn),
-        ev_load(s1.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
+        ev_load(s1.h3s.conn) <= ev_load(v0.h3s.conn) + EV_WEIGHT as nat * d.len(),
         s1.h3s.started == v0.h3s.started,
         s1.h3s.conn.v_phase_spec() is Open ==> v0.h3s.conn.v_phase_spec() is Open,
 {
@@ -226,7 +229,7 @@ pub proof fn lemma_ledger_receive(d: nat, m: nat, n: nat)
     requires
         m <= d,
     ensures
-        x_rx(d, m) + x_aead() + x_stash(d) + x_settle(2 * d) <= x_qs_rx(d, n),
+        x_rx(d, m) + x_aead() + x_stash(d) + x_settle(2 * EV_WEIGHT as nat * d) <= x_qs_rx(d, n),
 {
     lemma_ledger_flight();
     lemma_cost_floor(0, d, n);
@@ -239,11 +242,15 @@ pub proof fn lemma_ledger_receive(d: nat, m: nat, n: nat)
     assert(x_feed(Level::Initial, m) == 0xE35E6D4 + 0x840 * m);
     assert(x_feed(Level::Handshake, m) == 0xDF42854 + 0x840 * m);
     assert(x_feed(Level::OneRtt, m) == 0xDF42854 + 0x840 * m);
-    assert(k_rx(d) == k_bytes(d) + 0x4_0000 * d + 1 + 13608);
+    assert(k_rx(d) == k_bytes(d) + 0x3400 * d + 1 + 13608);
     assert(x_rx(d, m) <= 0x2A80_0000 + 0x120000 * d + 0x18C0 * m);
     assert(x_aead() <= 0x20_0000);
-    let l = 2 * d;
-    assert(x_settle(l) == 0x4D_0000 + 7 * k_h3s() + 0x10_0000 * l);
+    let l = 2 * EV_WEIGHT as nat * d;
+    assert(0x200 * l == 0x20_0000 * d) by (nonlinear_arith)
+        requires
+            l == 2 * 0x800 * d,
+    ;
+    assert(x_settle(l) == 0x4D_0000 + 7 * k_h3s() + 0x200 * l);
 }
 
 /// `rx_step`'s outcome from `v0`: the pipeline to `s1`, then TLS's step to `v`.
@@ -257,7 +264,7 @@ pub open spec fn rx_step_post(v0: SpecQuicServer, s1: SpecQuicServer, v: SpecQui
     &&& s1.h3s.conn.v_phase_spec() is Open ==> v0.h3s.conn.v_phase_spec() is Open
     &&& kp_ok(s1)
     &&& kp_step(s1, v)
-    &&& ev_load(s1.h3s.conn) <= ev_load(v0.h3s.conn) + d.len()
+    &&& ev_load(s1.h3s.conn) <= ev_load(v0.h3s.conn) + EV_WEIGHT as nat * d.len()
     &&& qs_ensures_tls_step(s1, v, now, r, feed_max(d))
     &&& qsg_keys_ok(v)
     &&& v == (SpecQuicServer {
@@ -321,6 +328,11 @@ pub proof fn lemma_rx_post(
     reveal(rx_step_post);
     reveal(refeed_maybe);
     lemma_ev_fed(s2.h3s.conn, s1.h3s.conn);
+    let w = EV_WEIGHT as nat * d.len();
+    assert(2 * EV_WEIGHT as nat * d.len() == w + w) by (nonlinear_arith)
+        requires
+            w == EV_WEIGHT as nat * d.len(),
+    ;
     if refed {
         reveal(refeed_post);
     }
@@ -386,7 +398,7 @@ proof fn lemma_refeed_end(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicSe
             s2b.failed_lh),
         // `lemma_refeed_pipe`'s, of the same step
         s2b.h3s.conn.v_crypto_kept_g(v0.h3s.conn, dgram_g(d)),
-        ev_load(s2b.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
+        ev_load(s2b.h3s.conn) <= ev_load(v0.h3s.conn) + EV_WEIGHT as nat * d.len(),
         s2b.sec == sec_after(v0.kp, s2b.kp, v0.sec),
         s2b == (SpecQuicServer { h3s: s2b.h3s, kp: s2b.kp, sec: s2b.sec, failed_lh: s2b.failed_lh, ..v0 }),
         kp_ok(s2b),
@@ -517,7 +529,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).view().keys.len() == 3,
             held_ok_plus(final(self).view().h3s.conn, feed_max(d@)),
             v_loads_ok(final(self).view().h3s.conn),
-            ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + d@.len(),
+            ev_load(final(self).view().h3s.conn) <= ev_load(old(self).view().h3s.conn) + EV_WEIGHT as nat * d@.len(),
             final(self).view().h3s.conn.v_phase_spec() is Open ==> old(self).view().h3s.conn.v_phase_spec() is Open,
             old(b).n() - final(b).n() <= k_rx(d@.len() as nat),
     {
@@ -764,8 +776,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             assert(qsg_stash_ok(v4.stash));
             lemma_ev_fed(v3c.h3s.conn, v3.h3s.conn);
-            lemma_ev_due(v0.h3s, v4.h3s, 2 * d@.len());
-            lemma_settle_mono(quic::h3_server_api::h3s_due(v4.h3s), 2 * d@.len());
+            lemma_ev_due(v0.h3s, v4.h3s, 2 * EV_WEIGHT as nat * d@.len());
+            lemma_settle_mono(quic::h3_server_api::h3s_due(v4.h3s), 2 * EV_WEIGHT as nat * d@.len());
         }
         proof {
             lemma_kp_same(v3c, v4);

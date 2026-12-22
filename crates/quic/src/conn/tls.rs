@@ -610,8 +610,10 @@ impl Connection {
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
             // QS-G (G9): the events queued weigh at most the pump's budget plus one (one `Data` event of at most
             // `B_PUMP` bytes, `Streams::deliver_some_b`).
-            h3s_events_load(ev_pushed(old(self).view_spec().streams.events, final(self).view_spec().streams.events))
-                <= B_PUMP as nat + 1,
+            crate::streams::one_delivery(
+                ev_pushed(old(self).view_spec().streams.events, final(self).view_spec().streams.events),
+                B_PUMP as nat,
+            ),
             // CONN-IF (QC6A2-R10): the recovery pump's progress, strict while it has a backlog.
             conn_rec_step(old(self).view_spec(), final(self).view_spec()),
             final(self).rec_measure_spec() <= old(self).rec_measure_spec(),
@@ -1031,7 +1033,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= c_bstep(),
             Connection::streams_delivered(*old(self), *final(self)),
-            Connection::ev_load(*old(self), *final(self)) <= B_PUMP as nat + 1,
+            crate::streams::one_delivery(ev_pushed(old(self).events@, final(self).events@), B_PUMP as nat),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_backlog_spec() ==> final(self).rec_w() < old(self).rec_w(),
@@ -1082,7 +1084,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_dsome(),
             Connection::streams_delivered(*old(self), *final(self)),
             // QS-G (G9): the events queued weigh at most the pump's budget plus one.
-            Connection::ev_load(*old(self), *final(self)) <= B_PUMP as nat + 1,
+            crate::streams::one_delivery(ev_pushed(old(self).events@, final(self).events@), B_PUMP as nat),
             Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
