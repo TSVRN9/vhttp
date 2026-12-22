@@ -77,6 +77,53 @@ impl<T: Elem> Chunks<T> {
         assert(self.chunk_ok(j));
     }
 
+    /// One push: `n` is `o` with `x` at the end of chunk `o.len / CHUNK`, which is new when `o.len % CHUNK == 0`.
+    proof fn lemma_pushed(o: Chunks<T>, n: Chunks<T>, x: T)
+        requires
+            o.wf(),
+            o.len < MAX_LINES,
+            n.len == o.len + 1,
+            n.outer.wf(),
+            n.outer.cap() == MAX_CHUNKS,
+            n.outer@.len() == o.len / CHUNK + 1,
+            forall|j: int| 0 <= j < o.len / CHUNK ==> n.outer@[j] == #[trigger] o.outer@[j],
+            n.outer@[(o.len / CHUNK) as int].wf(),
+            n.outer@[(o.len / CHUNK) as int].cap() == CHUNK,
+            o.len % CHUNK == 0 ==> n.outer@[(o.len / CHUNK) as int]@ == Seq::<T>::empty().push(x),
+            o.len % CHUNK != 0 ==> n.outer@[(o.len / CHUNK) as int]@ == o.outer@[(o.len / CHUNK) as int]@.push(x),
+        ensures
+            n.wf(),
+            n@ == o@.push(x),
+    {
+        let q = (o.len / CHUNK) as int;
+        assert forall|j: int| 0 <= j < n.outer@.len() implies #[trigger] n.chunk_ok(j) by {
+            if j < o.outer@.len() {
+                assert(o.chunk_ok(j));
+            }
+            if j < q {
+                assert(n.outer@[j] == o.outer@[j]);
+            }
+        }
+        assert forall|i: int| 0 <= i < n.len implies #[trigger] n@[i] == o@.push(x)[i] by {
+            let j = i / (CHUNK as int);
+            n.lemma_at(i);
+            if i < o.len {
+                o.lemma_at(i);
+                if j < q {
+                    assert(n.outer@[j] == o.outer@[j]);
+                } else {
+                    assert(j == q && o.len % CHUNK != 0);
+                }
+            } else {
+                assert(j == q && i % (CHUNK as int) == o.len % CHUNK);
+                if o.len % CHUNK != 0 {
+                    assert(o.chunk_ok(q));
+                }
+            }
+        }
+        assert(n@ =~= o@.push(x));
+    }
+
     /// No allocation.
     pub fn new() -> (r: Chunks<T>)
         ensures
@@ -423,9 +470,8 @@ impl<T: Elem> Chunks<T> {
             old(bud).n() - final(bud).n() == chunks_cost(old(self)@.len(), old(self)@.len() + 1),
     {
         let ghost o = self.outer@;
-        let ghost l = self.len as int;
         proof {
-            lemma_chunks_cost_one(l as nat);
+            lemma_chunks_cost_one(self.len as nat);
         }
         if self.len % CHUNK == 0 {
             if self.len == 0 {
@@ -438,24 +484,11 @@ impl<T: Elem> Chunks<T> {
             self.outer.push(c);
             self.len = self.len + 1;
             proof {
-                assert(self.outer@.len() == o.len() + 1);
-                assert forall|j: int| 0 <= j < self.outer@.len() implies #[trigger] self.chunk_ok(j) by {
-                    if j < o.len() {
-                        assert(old(self).chunk_ok(j));
-                        assert(self.outer@[j] == o[j]);
-                    }
-                }
-                assert forall|i: int| 0 <= i < l + 1 implies #[trigger] self@[i] == old(self)@.push(x)[i] by {
-                    if i < l {
-                        old(self).lemma_at(i);
-                    }
-                }
-                assert(self@ =~= old(self)@.push(x));
+                Self::lemma_pushed(*old(self), *self, x);
             }
         } else {
             tick(Tracked(bud), 3);
             let mut c = self.outer.pop().unwrap();
-            let ghost c0 = c@;
             proof {
                 assert(old(self).chunk_ok(o.len() - 1));
             }
@@ -465,17 +498,7 @@ impl<T: Elem> Chunks<T> {
             self.len = self.len + 1;
             proof {
                 assert(self.outer@ =~= o.update(o.len() - 1, c1));
-                assert forall|j: int| 0 <= j < self.outer@.len() implies #[trigger] self.chunk_ok(j) by {
-                    if j < o.len() - 1 {
-                        assert(old(self).chunk_ok(j));
-                    }
-                }
-                assert forall|i: int| 0 <= i < l + 1 implies #[trigger] self@[i] == old(self)@.push(x)[i] by {
-                    if i < l {
-                        old(self).lemma_at(i);
-                    }
-                }
-                assert(self@ =~= old(self)@.push(x));
+                Self::lemma_pushed(*old(self), *self, x);
             }
         }
     }
