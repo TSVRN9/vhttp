@@ -7,6 +7,7 @@ pub mod account;
 pub mod conns;
 pub mod cost;
 pub mod frames;
+pub mod hello;
 pub mod http;
 pub mod keys;
 pub mod master_rejects;
@@ -107,6 +108,9 @@ pub proof fn lemma_open_findings(
     }
     if frames::timed(v, c, now, rnd, t) {
         frames::lemma_timer_unwinds(v, c, now, rnd, t, 0, 0, 0);
+    }
+    if d.len() == 241 {
+        hello::lemma_good_first_packet(cfg, now, Seq::empty(), from, d);
     }
     cost::lemma_turn_bound_is_a_constant();
     if d.len() <= MAX_RECV && g.len() <= MAX_POLLS * MAX_DATAGRAM {
