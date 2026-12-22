@@ -339,7 +339,7 @@ fn e_cast(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv): G
 }
 
 /// The first operands' values.
-fn e_ops(m: &MirCrate, tb: &Tabs, a: &mut Arena, f: &SF, ops: &Vec<Operand>) -> (r: Option<Vec<SV>>)
+pub fn e_ops(m: &MirCrate, tb: &Tabs, a: &mut Arena, f: &SF, ops: &Vec<Operand>) -> (r: Option<Vec<SV>>)
     requires tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *f),
     ensures
         final(a).wf() && ext(*old(a), *final(a)),

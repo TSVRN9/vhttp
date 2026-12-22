@@ -2,6 +2,7 @@
 //! what the MIR step did *if it succeeded*: a panic or undefined behaviour has no claim (`refine::fn_refines`), so nothing
 //! here proves a MIR step defined. `None`/`false` refuses a construct and claims nothing.
 use crate::tv_mir_rv::*;
+use crate::tv_mir_term::*;
 use crate::tv_sym::*;
 use crate::tv_term::*;
 #[cfg(verus_keep_ghost)]
@@ -146,7 +147,6 @@ pub open spec fn st_in(ns: Seq<Node>, st: ST) -> bool {
 }
 
 /// Refuses a call of a body with a `&mut` parameter, a marked callee (`key_mark`), and a drop that runs glue.
-// SC-STUB: cl-x86-tv
 pub fn sym_term(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &mut Arena, f: &mut SF, t: &TerminatorKind, es: &mut Vec<SE>) -> (r: Option<ST>)
     requires tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *old(f)), evs_in(old(a).ns@, old(es)@),
     ensures
@@ -156,11 +156,10 @@ pub fn sym_term(m: &MirCrate, tb: &Tabs, pol: &Policy, b: &Body, a: &mut Arena, 
             &&& term_sim(*m, *pol, *b, *t, st, old(a).ns@, *old(f), old(es)@, final(a).ns@, *final(f), final(es)@)
         },
 {
-    None
+    e_term(m, tb, pol, b, a, f, t, es)
 }
 
 /// The caller's frame after the callee returned in `cf`: `t` is the `Call` that `sym_term` gave `ST::Call` for.
-// SC-STUB: cl-x86-tv
 pub fn sym_ret(m: &MirCrate, tb: &Tabs, a: &mut Arena, f: &mut SF, t: &TerminatorKind, cf: &SF, es: &mut Vec<SE>) -> (r: bool)
     requires tabs_ok(*m, *tb), old(a).wf(), sf_in(old(a).ns@, *old(f)), sf_in(old(a).ns@, *cf), evs_in(old(a).ns@, old(es)@),
     ensures
@@ -172,11 +171,10 @@ pub fn sym_ret(m: &MirCrate, tb: &Tabs, a: &mut Arena, f: &mut SF, t: &Terminato
                 ==> f2 == sframe(final(a).ns@, q, *final(f)) && grew_by(old(a).ns@, old(es)@, final(a).ns@, final(es)@, q, e)
         },
 {
-    false
+    e_ret(a, f, t, cf, es)
 }
 
 /// The entry frame of instance `i` on `args`, its parameters none of them `&mut`.
-// SC-STUB: cl-x86-tv
 pub fn sym_entry(m: &MirCrate, tb: &Tabs, i: usize, a: &mut Arena, args: Vec<SV>) -> (r: Option<SF>)
     requires tabs_ok(*m, *tb), old(a).wf(), svs_in(old(a).ns@, args@),
     ensures
@@ -186,18 +184,7 @@ pub fn sym_entry(m: &MirCrate, tb: &Tabs, i: usize, a: &mut Arena, args: Vec<SV>
                 sframe(final(a).ns@, q, f) == #[trigger] ctmir::sem::mir_entry(*m, i as nat, svals(old(a).ns@, q, args@), sl)
         },
 {
-    None
-}
-
-proof fn lemma_sevs_ext(a: Arena, b: Arena, q: Rho, es: Seq<SE>)
-    requires ext(a, b), evs_in(a.ns@, es),
-    ensures sevs(b.ns@, q, es) == sevs(a.ns@, q, es),
-{
-    assert forall|i: int| 0 <= i < es.len() implies sev(b.ns@, q, #[trigger] es[i]) == sev(a.ns@, q, es[i]) by {
-        lemma_ext_val(a, b, q, es[i].a);
-        lemma_ext_val(a, b, q, es[i].b);
-    }
-    assert(sevs(b.ns@, q, es) =~= sevs(a.ns@, q, es));
+    match e_entry(m, tb, i, a, &args) { Some((f, _)) => Some(f), None => None }
 }
 
 proof fn lemma_evs_ext(a: Arena, b: Arena, es: Seq<SE>)
