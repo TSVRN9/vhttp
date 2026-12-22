@@ -673,21 +673,42 @@ proof fn lemma_merge_term(o: u64, u: u64, w: Width, high: bool, xv: u64, yv: u64
     }
 }
 
-/// The merges as masks.
+/// The merges as masks, one lemma for each.
+#[verifier::spinoff_prover]
+proof fn lemma_merge1(o: u64, u: u64)
+    ensures merge_gpr(o, Width::W1, u) == (o & 0xffff_ffff_ffff_ff00) | (u % 0x100) as u64,
+{
+    assert((o & 0xffff_ffff_ffff_ff00) | (u % 0x100) == add(sub(o, o % 0x100), u % 0x100)) by (bit_vector);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_merge2(o: u64, u: u64)
+    ensures merge_gpr(o, Width::W2, u) == (o & 0xffff_ffff_ffff_0000) | (u % 0x1_0000) as u64,
+{
+    assert((o & 0xffff_ffff_ffff_0000) | (u % 0x1_0000) == add(sub(o, o % 0x1_0000), u % 0x1_0000)) by (bit_vector);
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_mergeh(o: u64, u: u64)
+    ensures merge_gprh(o, u) == (o & 0xffff_ffff_ffff_00ff) | ((u % 0x100) * 0x100) as u64,
+{
+    let (b, x) = (o % 0x1_0000, u % 0x100);
+    assert(b <= o && o % 0x100 <= b && x * 0x100 <= 0xff00) by (nonlinear_arith) requires b == o % 0x1_0000, x == u % 0x100;
+    assert((o & 0xffff_ffff_ffff_00ff) | mul(u % 0x100, 0x100) == add(add(sub(o, o % 0x1_0000), mul(u % 0x100, 0x100)), o % 0x100))
+        by (bit_vector);
+}
+
 proof fn lemma_merge(o: u64, u: u64)
     ensures
         merge_gpr(o, Width::W1, u) == (o & 0xffff_ffff_ffff_ff00) | (u % 0x100) as u64,
         merge_gpr(o, Width::W2, u) == (o & 0xffff_ffff_ffff_0000) | (u % 0x1_0000) as u64,
         merge_gprh(o, u) == (o & 0xffff_ffff_ffff_00ff) | ((u % 0x100) * 0x100) as u64,
 {
-    let a = o % 0x100;
-    let b = o % 0x1_0000;
-    let x = u % 0x100;
-    let y = u % 0x1_0000;
-    assert((o & 0xffff_ffff_ffff_ff00) | (u % 0x100) == add(sub(o, o % 0x100), u % 0x100)) by (bit_vector);
-    assert((o & 0xffff_ffff_ffff_0000) | (u % 0x1_0000) == add(sub(o, o % 0x1_0000), u % 0x1_0000)) by (bit_vector);
-    assert((o & 0xffff_ffff_ffff_00ff) | mul(u % 0x100, 0x100) == add(add(sub(o, o % 0x1_0000), mul(u % 0x100, 0x100)), o % 0x100))
-        by (bit_vector);
+    hide(merge_gpr);
+    hide(merge_gprh);
+    lemma_merge1(o, u);
+    lemma_merge2(o, u);
+    lemma_mergeh(o, u);
 }
 
 /// Write `v` to register `r` (to its high byte if `high`).

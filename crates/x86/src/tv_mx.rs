@@ -460,11 +460,6 @@ proof fn lemma_mx_goto(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, facts: Seq<
         ext(a0, a1), sf_in(a0.ns@, g), c < cuts.len(), cuts[c as int].bb == bb, enters(cuts[c as int], a0.ns@, facts, m, g, a1.ns@, ids@),
     ensures mx_right(cx, cuts, a0.ns@, facts, m, ML::At(bb, g), a1.ns@, PT::Goto(c, ids)),
 {
-    hide(at_cut);
-    hide(ran);
-    hide(ends);
-    hide(msim);
-    hide(rows_ok);
     lemma_sframe_ext(a0, a1, g);
     assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState, r: Rem| #[trigger] at(cx, a0.ns@, facts, m, q, z, lay, s0, s) && #[trigger] left_l(cx, a0.ns@, q, ML::At(bb, g), r)
         implies good(cx, cuts, a0.ns@, q, a1.ns@, z, lay, s0, s, r, PT::Goto(c, ids)) by {
