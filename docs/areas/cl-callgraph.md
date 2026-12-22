@@ -25,7 +25,7 @@ Verus proves elsewhere, or **N** it carries none: it only puts something in fron
 ## Order
 
 1. Done: shell-calls into crates/textgate (cat-C9).
-2. cl-carryover-bare-fn; the TRUSTED.md rows of N gates reworded or removed once checked true (5).
+2. Done: cl-carryover-bare-fn. Next the TRUSTED.md rows of N gates reworded or removed once checked true (5).
 3. deps-gate into crates/textgate.
 4. cost-charge against ctmir's cost roots.
 5. ct-check's comparisons and step pins into ct-front (cat-C13, cat-C19, mem-ct-spaces), then fd6-vrun-flags.

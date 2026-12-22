@@ -2838,6 +2838,12 @@ expect_fail "carryovers: a closed row whose fn: does not resolve" 'no `fn no_suc
 corepo co1; sed -i 's/fn:good_fn/fn:good/' "$tmp/co1/$cot"
 # shellcheck disable=SC2016 # backticks are the gate's own message
 expect_fail "carryovers: fn: matches a whole name only" 'no `fn good` in a tracked .rs file' co co1
+corepo co1; printf '// fn good_fn: a comment names no fn\nmod m { fn good_fn() {} }\n' >> "$tmp/co1/crates/a/src/lib.rs"
+expect_fail "carryovers: a closed row whose fn: two fns have" "evidence fn:good_fn: 2 fns have that name" co co1
+sed -i 's/fn:good_fn/fn:a::m::good_fn/' "$tmp/co1/$cot"
+expect_pass "carryovers: the same fn by its path" co co1
+sed -i 's/fn:a::m::good_fn/fn:a::n::good_fn/' "$tmp/co1/$cot"
+expect_fail "carryovers: a path no fn has" "evidence fn:a::n::good_fn: 0 fns of crates/*/src have that path" co co1
 corepo co1; sed -i 's/doc:TRUSTED.md/doc:untracked.md/' "$tmp/co1/$cot"; : > "$tmp/co1/untracked.md"
 expect_fail "carryovers: a closed row whose doc: is not tracked" "evidence doc:untracked.md is not a tracked path" co co1
 corepo co1; sed -i 's/doc:TRUSTED.md/commit:deadbeef/' "$tmp/co1/$cot"
