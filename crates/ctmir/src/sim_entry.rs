@@ -325,7 +325,7 @@ pub proof fn theorem_sim(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Program,
 }
 
 /// `lowers_rs` gives the program-wide premise of the run induction.
-proof fn lemma_prog_ok(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Program, infos: Seq<FnInfo>, rs: Seq<Seq<bool>>)
+pub proof fn lemma_prog_ok(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Program, infos: Seq<FnInfo>, rs: Seq<Seq<bool>>)
     requires lowers_rs(m, pol, root, p, infos, rs),
     ensures prog_ok(m, pol, ords(infos), p),
 {

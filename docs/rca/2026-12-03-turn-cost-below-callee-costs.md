@@ -1,7 +1,8 @@
 # RCA: the turn's cost bound sits below the costs of the calls it makes (scaffold SC-3 / SC-1a)
 
 Status: fixed by Task 23 (phase-sc-t23): the turn's constants raised under the coordinator's ruling (b) and further
-to cover the nested layers, caught by `shell::cost::lemma_turn_cost` and `lemma_mem_sum`; the same shape one and two
+to cover the nested layers, caught by `lemma_turn_cost` (since replaced by `shell::units_g::costs::lemma_unit_covers`,
+which the units' own cost proofs call) and `lemma_mem_sum`; the same shape one and two
 layers down is docs/rca/2026-12-03-layer-constants-below-callees.md.
 
 - **Defect.** `shell::theorem::x_turn` (Task 19, `dd3d9fb`) charges `c_turn_byte() = 4096` units per received or sent

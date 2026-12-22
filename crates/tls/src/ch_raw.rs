@@ -116,16 +116,31 @@ proof fn lemma_rw_step_more(s: RwS, p: Seq<u8>, b: u8)
     assert((exts_raw(ch2_kept(x)) + r).push(b) =~= exts_raw(ch2_kept(x)) + r.push(b));
 }
 
-/// A one-entry list's bytes are the entry's.
-proof fn lemma_ext_bytes_one(ent: SpecExt)
-    ensures spec_ext_list_bytes(seq![ent]) == spec_ext_bytes(ent.ty, ent.data),
+/// A complete entry is its type, then a vector that is all of the rest.
+proof fn lemma_rw_entry_vec(e2: Ec, r2: Seq<u8>)
+    requires ec_inv(e2, r2, 2), ec_done(e2, 2),
+    ensures
+        r2.len() >= 4, e2.hv.n == be(r2, 2), e2.hv.n <= 0xffff,
+        rfc_vec(r2.skip(2), 0, 0xffff) == Some((ec_content(e2, r2, 2), Seq::<u8>::empty())),
 {
-    hide(spec_ext_bytes);
-    let s = seq![ent];
-    assert(s[0] == ent);
-    assert(s.skip(1).len() == 0);
-    assert(spec_ext_list_bytes(s.skip(1)) =~= Seq::<u8>::empty());
-    assert(spec_ext_bytes(ent.ty, ent.data) + Seq::<u8>::empty() =~= spec_ext_bytes(ent.ty, ent.data));
+    let v = r2.skip(2);
+    assert(v.subrange(2, v.len() as int) =~= ec_content(e2, r2, 2));
+    assert(v.skip(v.len() as int) =~= Seq::<u8>::empty());
+}
+
+/// A type then a vector that is all of the rest are one extension's encoding.
+proof fn lemma_rw_ext_bytes(r: Seq<u8>, data: Seq<u8>)
+    requires r.len() >= 2, rfc_vec(r.skip(2), 0, 0xffff) == Some((data, Seq::<u8>::empty())),
+    ensures spec_be_bytes(be(r, 2), 2) + spec_vec_bytes(0xffff, data) == r,
+{
+    hide(rfc_vec);
+    hide(spec_vec_bytes);
+    hide(spec_be_bytes);
+    hide(be);
+    lemma_be_canonical(r, 2);
+    lemma_vec_canonical(r.skip(2), 0, 0xffff, data, Seq::<u8>::empty());
+    assert(spec_vec_bytes(0xffff, data) + Seq::<u8>::empty() =~= spec_vec_bytes(0xffff, data));
+    assert(r.take(2) + r.skip(2) =~= r);
 }
 
 /// A complete entry's bytes are its canonical encoding.
@@ -133,14 +148,15 @@ proof fn lemma_rw_entry(e2: Ec, r2: Seq<u8>)
     requires ec_inv(e2, r2, 2), ec_done(e2, 2),
     ensures spec_ext_bytes(e2.hv.n as u16, ec_content(e2, r2, 2)) == r2,
 {
-    hide(rfc_ext_list);
-    hide(spec_ext_list_bytes);
-    hide(spec_ext_bytes);
     hide(ec_inv);
+    hide(ec_done);
     hide(ec_content);
-    lemma_extl_one(e2, r2);
-    theorem_ext_list_canonical(r2);
-    lemma_ext_bytes_one(SpecExt { ty: e2.hv.n as u16, data: ec_content(e2, r2, 2) });
+    hide(rfc_vec);
+    hide(spec_vec_bytes);
+    hide(spec_be_bytes);
+    hide(be);
+    lemma_rw_entry_vec(e2, r2);
+    lemma_rw_ext_bytes(r2, ec_content(e2, r2, 2));
 }
 
 proof fn lemma_rw_step_done(s: RwS, p: Seq<u8>, b: u8)

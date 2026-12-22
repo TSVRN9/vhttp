@@ -1936,8 +1936,150 @@ pub proof fn fact_tiny_in_subset(m: MirCrate, pol: CallPolicy)
 fn sanity_builders() {
     let _ = (tiny_crate(), drop_crate(), niche_crate(), direct_crate(), str_crate(), str_const_alloc(), optref_crate(), order_crate(), empty_crate(),
         call_crate(), index2_place(), ext_crate());
+    sanity_tiny();
+    sanity_drop();
+    sanity_consts();
+    sanity_refs();
+    sanity_call();
+    sanity_order();
+    sanity_proj();
+    sanity_ext();
 }
 
+// Each fact on a crate its builder makes: the call checks that the fact's premise holds of something (C30,
+// docs/rca/2026-12-08-lemma-stale-premise.md), so a builder or a `requires` that drifts fails here.
+
+spec fn pol0() -> CallPolicy { CallPolicy { declassify: Set::empty(), ghost_unit: Set::empty() } }
+
+pub fn sanity_tiny() {
+    hide(tiny_ok);
+    hide(mir_run_fn);
+    hide(in_subset);
+    let m = tiny_crate();
+    proof {
+        fact_tiny(m, pol0(), seq![Val::Int(1), Val::Int(2), Val::Int(3), Val::Int(4)], 5, 2);
+        fact_tiny_in_subset(m, pol0());
+    }
+}
+
+pub fn sanity_drop() {
+    hide(dropc_ok);
+    hide(mir_run_fn);
+    let d = drop_crate();
+    proof {
+        fact_drop_vec(d, pol0(), mk_frame(seq![Val::Unit, Val::Unit], seq![]), 2);
+    }
+}
+
+fn bare_alloc(bytes: Vec<Option<u8>>) -> (a: Allocation)
+    ensures a.bytes@ == bytes@, a.provenance.ptrs@.len() == 0,
+{
+    Allocation { bytes, provenance: ProvenanceMap { ptrs: Vec::new() }, align: 1, mutability: Mutability::Mut }
+}
+
+/// The bytes `x` then `y`.
+fn bytes_cat(x: Vec<Option<u8>>, y: Vec<Option<u8>>) -> (v: Vec<Option<u8>>) ensures v@ == x@ + y@ {
+    let mut v = x;
+    let mut k: usize = 0;
+    while k < y.len()
+        invariant k <= y@.len(), v@ == x@ + y@.subrange(0, k as int),
+        decreases y.len() - k,
+    {
+        v.push(y[k]);
+        k += 1;
+        proof { assert(v@ =~= x@ + y@.subrange(0, k as int)); }
+    }
+    proof { assert(y@.subrange(0, k as int) =~= y@); }
+    v
+}
+
+fn bytes8u() -> (v: Vec<Option<u8>>) ensures v@ == b8u() {
+    let mut v = Vec::new();
+    let mut k: usize = 0;
+    while k < 8
+        invariant k <= 8, v@.len() == k, forall|j: int| 0 <= j < v@.len() ==> v@[j] is None,
+        decreases 8 - k,
+    {
+        v.push(None);
+        k += 1;
+    }
+    proof { assert(v@ =~= b8u()); }
+    v
+}
+
+pub fn sanity_consts() {
+    let n = niche_crate();
+    let n0 = bare_alloc(bytes1(0));
+    let n5 = bare_alloc(bytes1(5));
+    let d = direct_crate();
+    let da = bare_alloc(bytes_cat(bytes8(7), bytes8(9)));
+    proof {
+        fact_niche(n, n0);
+        fact_niche_untagged(n, n5);
+        fact_direct(d, da);
+    }
+}
+
+pub fn sanity_refs() {
+    let s = str_crate();
+    let s0 = bare_alloc(Vec::new());
+    let sp = str_const_alloc();
+    let o = optref_crate();
+    let oa = bare_alloc(bytes_cat(bytes8(0), bytes8u()));
+    let op = alloc_ptr(bytes_cat(bytes8(0), bytes8u()), 12);
+    let e = empty_crate();
+    let ea = bare_alloc(bytes8(1));
+    proof {
+        fact_str(s, s0);
+        fact_str_prov(s, sp);
+        fact_none_ref(o, oa, op);
+        fact_empty_array_ref(e, ea);
+    }
+}
+
+pub fn sanity_call() {
+    hide(callc_ok);
+    hide(mir_run_fn);
+    let c = call_crate();
+    proof {
+        fact_mut_call(c, pol0(), 3, 2);
+    }
+}
+
+pub fn sanity_order() {
+    hide(order_ok);
+    hide(step_term);
+    let o = order_crate();
+    proof {
+        let decl = CallPolicy { declassify: set![Seq::<u8>::empty()], ghost_unit: Set::empty() };
+        let gh = CallPolicy { declassify: Set::empty(), ghost_unit: set![g_key()] };
+        let a = seq![Val::Int(1), Val::Int(2)];
+        fact_call_order(o, decl, a, 1, 9, Val::Unit, 1);
+        fact_ghost(o, gh, a, 1, 9, Val::Unit, 1);
+    }
+}
+
+pub fn sanity_proj() {
+    hide(eval_place);
+    hide(read_place);
+    let p = index2_place();
+    proof {
+        let a = seq![Val::Int(1), Val::Int(2)];
+        let vs = seq![Val::Arr(a), Val::Arr(a)];
+        fact_proj_order(mk_frame(seq![Val::Unit, Val::Arr(vs), Val::Int(1), Val::Int(0)], seq![]), p, vs, a, 1, 0);
+    }
+}
+
+pub fn sanity_ext() {
+    hide(ext_ok);
+    hide(mir_run);
+    let m = ext_crate();
+    proof {
+        let xs = seq![Val::Int(1)];
+        fact_ce_a(m, pol0(), seq![Val::Unit], xs, 2);
+        fact_ce_b(m, pol0(), seq![Val::Unit], xs, 3);
+    }
+}
 
 // ================================================================== 7. the canonical `Unit` (Task 6 alignment)
 //

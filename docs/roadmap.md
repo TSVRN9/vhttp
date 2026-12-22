@@ -74,12 +74,35 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | p4d-pipe | 4d quic fill, parts 1-2: `ConnKpApi for Connection`; the receive walk `open_datagram_kp_b` and the seal `protect_datagram_kp_b` (protect_kp.rs); walk and seal lemmas in p4d_pipe.rs; `KeyPhaseApi::failed`/`sent`; mutants P4D-M3, P4D-M4 | merged | 8 | none (`h3s_kp.rs` is row p4d-h3skp); ledger P4D-PIPE-R1..R3, P4D-PIPE2-R1..R3, `.superpowers/sdd/2026-11-21-scaffold/P4D-PIPE-report.md`, `P4D-PIPE-2-report.md`; on phase-p4d-pipe2 from 222f465e (the merge commit replaces it) |
 | p4d-h3skp | 4d quic fill, part 3: `impl H3sKpApi for H3ServerG` (h3s_kp.rs: accept_kp, receive_kp, refeed_kp, protect_kp, kp_inputs; the 5 SC-STUB bind-4d closed), sharing `receive_rx`/`refeed_rx` with today's `receive`/`refeed` | merged | 8 | P4D-QSG (quictls), which also calls `lemma_rx_kp_none` and `lemma_protect_kp_len`; `.superpowers/sdd/2026-11-21-scaffold/P4D-H3SKP-2-report.md`; on phase-p4d-h3skp2 from 9871f150 (the merge commit replaces it) |
 | p4d-h3skp2 | 4d quic fill, part 3, second run: the branch that filled p4d-h3skp's five stubs (the first run ended with a design only) | merged | 8 | `d5192809`; ledger COORD-CT120a, `.superpowers/sdd/2026-11-21-scaffold/P4D-H3SKP-2-report.md` |
+| p4d-qsg | 4d quictls fill: `QuicServerG` with the key phase (`qsg/kp.rs`, `receive`/`accept`/`transmit`/timers/`pump_backlog` over `H3sKpApi`, AEAD_LIMIT_REACHED), `KeyPhaseApi::phase`; the 4d step relations swapped in | merged | 8 | `b2dfe707`; `pump_step` states nothing about the key phase beyond `qs_inv` (named gap QT-*: the composition of the CRYPTO feed, the stash's refeed and `backlog_step`); `lemma_ku_err_closes` after 9c; `.superpowers/sdd/2026-11-21-scaffold/P4D-QSG-report.md` |
+| cl-uncalled-h3 | sc-proof-uncalled for `crates/h3`: 12 of its 15 parked proof fns called where they carry a guarantee (`H3Api::lemma_wf` states `h3_ctrl_ok`, `SectionDec::finish` the unlimited decoder's result) or deleted as redundant; `lemma_h3_drain_live`, `lemma_send_open_kept` and `sat_H3Api` stay listed with their reasons; MAX_UNCALLED 218 | merged | 8 | `4a7da1dc` |
 | 10a | admission and bounds | unplanned | 6 | none; audit F2, F10, F14, F15 |
 | 11 | composed end-to-end theorem | unplanned | 10 | none; audit F8 |
 | 12 | production readiness | unplanned | 11 | none; audit F10 |
 | t1 | toolchain upgrade procedure (design only) | unplanned | - | none; audit F12 |
 | q1 | scripts/quick.sh, a scoped inner-loop check (owner request 2026-11-10) | merged | - | none (owner request); ef028ea |
 | q2 | mutants.sh run in parallel worktrees (owner request 2026-11-10) | merged | - | none (owner request); 8f50ea8 |
+| cl-uncalled-crypto | sc-proof-uncalled, crates/crypto and crates/loader: of their 13 parked proof fns, 2 called (`lemma_b_range`, `lemma_config_wf`), 10 deleted as restatements, `lemma_n_prime` kept with its reason; MAX_UNCALLED 230 to 218 | merged | 8 | `6294a664`; branch `phase-cl-uncalled-crypto`; sc-proof-uncalled stays open (other crates' parked lines) |
+| cl-unc-ctcore | sc-proof-uncalled for `crates/ctcore`, first item: two parked proof fns called | merged | 8 | `d37e5e98` |
+| cl-tlsrlimit | rlimit: `tls::ch_raw::lemma_rw_entry` split under the cap on seeds 0-4 | merged | 8 | `7b60a624` |
+| rlimit-seeds | rlimit: `push_w_b` and `add_built_b` split under the cap on seeds 0-4 | merged | 8 | `521f1f31` |
+| cl-tlsscope | rca-rfc-scope (C20): `TlsApi::on_crypto` also ensures its alert is one an RFC rule, transcribed with its scope, allows | merged | 8 | `c9de40f1` |
+| cl-busy | mem-busy: the shell's response ordering after a `Busy` refusal is proved (`h3s_next_req`, `shell_answered`) | merged | 8 | `8b812db0` |
+| cl-vest | `crates/h3` no longer imports vest_lib; deps-allow narrowed | merged | 8 | `71c0610a` |
+| cl-shellcost | shell ring, slot and `path_for` costs charged and proved (cost sweep S3-S5) | merged | 8 | `3332386d` |
+| cl-streamfc | STREAM flow control and final size both ways at RecvStream, Streams and Connection (RFC 9000 §4, §4.5; closes `mem-stream-fc`) | merged | 8 | `a16f359b` |
+| cl-decodecrate | tr-45: `decode_crate` is functional and the dump's bytes determine the crate (`theorem_dump_crate`) | merged | 8 | `db3fbc42` |
+| cl-fuelmono | tr-49-fuel: `mir_run` fuel monotonicity; `ct_mir` over two independent fuels | merged | 8 | `2323cb33` |
+| cl-unc-quic | sc-proof-uncalled for `crates/quic` | merged | 8 | `753ab744` |
+| cl-unc-tls | sc-proof-uncalled for `crates/tls`, quictls and shell | merged | 8 | `b8546607` |
+| cl-unc-ctmir | sc-proof-uncalled for ctmir and loader (19 relabelled `fact_*` rows kept parked until each is instantiated) | merged | 8 | `f3a136ae` |
+| cl-stuck | tr-49-stuck (part): bounded roots never run out of fuel above their bound (`total_mir`) | merged | 8 | `faa3286b` |
+| cl-rfcqverus | sc-rfcq (pilot): `allowed_ack_largest_err` checked by Verus through `ConnApi::on_datagram`; design in docs/design/rfcq-verus.md | merged | 8 | `7bbcf7f0` |
+| cl-decodecost | tr-51 (h3 part): every frame and field-section decoder states its cost | merged | 8 | `8842016f` |
+| cl-duvet | Phase 7 exit (part): duvet annotations; mem-naming and mem-duvet-7541 closed | merged | 8 | `f91a3914` |
+| cl-x86-inventory | inventory of the shipped x86-64 code (docs/x86/inventory.md) | merged | 8 | `0a7e2db5` |
+| cl-hsdeadline | aud-F2: a handshake deadline set at accept and never refreshed, with a proved close | merged | 8 | `e8bc858e` |
+| cl-evidence | carryovers: `commit:` evidence must be an ancestor of HEAD; aud-F6 reopened; quictls refusal witnesses restored | merged | 8 | `f8ccb577` |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.

@@ -126,6 +126,8 @@ pub open spec fn h3s_ensures_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<
     &&& conn_rec_kept(old.v_conn_spec(), new.v_conn_spec())
     // N9 (SCT-R10): no connection call it makes touches the CIDs.
     &&& new.v_conn_spec().cids == old.v_conn_spec().cids
+    // The handshake deadline stays accept's.
+    &&& new.v_conn_spec().hs.hs_dl == old.v_conn_spec().hs.hs_dl
 }
 
 /// `H3Server::on_datagram`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`
@@ -168,6 +170,8 @@ pub open spec fn h3s_ensures_send_response(old: SpecH3Server, new: SpecH3Server,
     &&& r is Ok ==> !h3s_resp_over(resp)
     // N9 (SCT-R10): no connection call it makes touches the CIDs.
     &&& new.v_conn_spec().cids == old.v_conn_spec().cids
+    // The handshake deadline stays accept's.
+    &&& new.v_conn_spec().hs.hs_dl == old.v_conn_spec().hs.hs_dl
 }
 
 /// `H3Server::shutdown`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`
