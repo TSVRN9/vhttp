@@ -125,7 +125,7 @@ pub open spec fn hist_quiet(s0: Streams, s1: Streams) -> bool {
 
 /// Fresh streams: nothing held, nothing written.
 pub open spec fn hist_fresh(s: Streams) -> bool {
-    forall|x: u64| (#[trigger] s.rx_spec(x)).ins.len() == 0 && s.wrote(x).len() == 0
+    forall|x: u64| (#[trigger] s.rx_spec(x)).ins.len() == 0 && s.rx_spec(x).final_size is None && s.wrote(x).len() == 0
 }
 
 /// The same pieces and the same writes: a quiet step.
