@@ -230,8 +230,29 @@ pub proof fn lemma_ledger_accept_refused(d: nat)
     lemma_qs_cost_values();
 }
 
-/// A refused datagram's outcome: no connection, no event.
+/// The slots `initial_slots` fills are `accept_keys`.
+#[verifier::spinoff_prover]
+proof fn lemma_accept_keys(d: Seq<u8>, dcid: Seq<u8>, k: Seq<Option<SpecKeyPair>>)
+    requires
+        quic::header::rfc_long_header(d) matches Some(
+            quic::header::SpecHeader::Long { ty: quic::header::LongType::Initial, dcid: x, .. },
+        ) && x == dcid,
+        k.len() == 3 && k[0] == Some(crate::keys::rfc_initial_keys(dcid)) && k[1] is None && k[2] is None,
+    ensures
+        k == accept_keys(d),
+{
+    hide(quic::header::rfc_long_header);
+    hide(crate::keys::rfc_initial_keys);
+    reveal(accept_keys);
+    let a = accept_keys(d);
+    assert(a.len() == 3 && a[0] == k[0] && a[1] == k[1] && a[2] == k[2]);
+    assert(k =~= a);
+}
+
+/// A refused datagram's outcome: no connection, for a reason `allowed_accept_err` gives, no event.
 pub proof fn lemma_refused_ok(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams)
+    requires
+        allowed_accept_err(d, tp, accept_keys(d)),
     ensures
         accepted_ok(d, path, now, r, tp, None, Seq::<AppEvent>::empty()),
 {
@@ -306,7 +327,6 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     {
         hide(quic::api_spec::p4d_pipe::accept_failed);
         proof {
-            lemma_refused_ok(d@, path, now, qs_rand(*r), *tp);
             lemma_cost_floor(0, d@.len() as nat, 0);
             lemma_qs_cost_values();
             lemma_ledger_accept_refused(d@.len() as nat);
@@ -321,11 +341,17 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let dcid = match dcid {
             Some(x) => x,
             None => {
+                proof {
+                    reveal(allowed_accept_err);
+                    lemma_refused_ok(d@, path, now, qs_rand(*r), *tp);
+                }
                 tick(Tracked(b), 1);
                 return (None, CapVec::new(0));
             },
         };
         if dcid.len() > MAX_CID_LEN {
+            // `rfc_long_header` has no longer one
+            assert(false);
             tick(Tracked(b), 1);
             return (None, CapVec::new(0));
         }
@@ -334,12 +360,15 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         let mut keys = Self::initial_slots(dcid.as_slice(), Tracked(b));
         let ghost k = keys.deep_view();
+        proof { lemma_accept_keys(d@, dcid@, k); }
         let (s, failed) = match S::accept_kp(d, path, now, &r.conn, tp, &keys, Tracked(b)) {
             Some(x) => x,
             None => {
                 forget_pair(&mut keys[0]);
                 proof {
                     lemma_ledger_accept_refused(d@.len() as nat);
+                    reveal(accept_datagram_step);
+                    lemma_refused_ok(d@, path, now, qs_rand(*r), *tp);
                 }
                 tick(Tracked(b), 1);
                 return (None, CapVec::new(0));
@@ -370,7 +399,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             dcid@.len() <= MAX_CID_LEN,
             old(b).n() >= x_initial_keys(MAX_CID_LEN as nat),
         ensures
-            k.deep_view().len() == 3 && k.deep_view()[1] is None && k.deep_view()[2] is None,
+            k.deep_view().len() == 3 && k.deep_view()[0] == Some(crate::keys::rfc_initial_keys(dcid@)) && k.deep_view()[1] is None && k.deep_view()[2] is None,
             old(b).n() - final(b).n() <= x_initial_keys(MAX_CID_LEN as nat),
     {
         hide(crate::keys::rfc_initial_keys);
@@ -396,6 +425,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             cfg.wf(),
             s.wf(),
             s.view().conn == c,
+            quic::h3_server_api::h3s_fresh(s.view()),
+            keys.deep_view() == accept_keys(d@),
             keys.deep_view().len() == 3 && keys.deep_view()[1] is None && keys.deep_view()[2] is None,
             accept_datagram_step(d@, path, now, r.conn@, tp, keys.deep_view(), Some(c)),
             d@.len() <= MAX_UDP_PAYLOAD,

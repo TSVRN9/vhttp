@@ -535,6 +535,8 @@ impl Connection {
         let n = ev_pushed(o.events@, c.events@);
         &&& ev_appended(o.events@, c.events@)
         &&& Connection::no_revival(o, c)
+        // RFC 9000 §10: a silent end has its ground (cids.rs).
+        &&& Connection::ended(o, c)
         &&& match o.streams {
             Some(s0) => match c.streams {
                 Some(s1) => peer_step(s0, s1, n) && peer_limits_kept(s0, s1),
@@ -561,6 +563,7 @@ impl Connection {
         requires
             o.wf(),
             Connection::streams_cut(o, c),
+            Connection::ended(o, c),
         ensures
             Connection::streams_rx(o, c),
             Connection::ev_load(o, c) == 0,
@@ -683,6 +686,7 @@ impl Connection {
     pub open(super) spec fn streams_tx(o: Connection, c: Connection) -> bool {
         &&& c.events == o.events
         &&& Connection::no_revival(o, c)
+        &&& Connection::ended(o, c)
         &&& match o.streams {
             Some(s0) => match c.streams {
                 Some(s1) => peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
@@ -697,6 +701,7 @@ impl Connection {
         requires
             o.wf(),
             Connection::streams_cut(o, c),
+            Connection::ended(o, c),
         ensures
             Connection::streams_tx(o, c),
     {

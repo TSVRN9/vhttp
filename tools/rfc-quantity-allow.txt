@@ -18,9 +18,9 @@ root	quic::crypto_allowed_err	66659f429b6003915e805bf648050cadc18eb73f0c49a01079
 root	quic::recv_allowed_err	1dd889ee90451e5ea57908bb8d4a15e149d4a247363f594cf626c974d81ddf6a
 root	quic::allowed_tp_err	c0f201f42bd311415a9c7da3c66a4158a4e4f17e6db522125ad2dca56c115068
 root	quic::allowed_tp_err_from	6722730745e2930de107605b7703ebc0d2681b527400d294f2f02ddef9bb1317
-root	h3::line_allowed_err	aea460e50c3c244e46864b06f4741f4d65a7a86ee047291365b176557115afc0
+root	h3::line_allowed_err	b93b19503cc654cdce8b7abd5fa3840403cce5777f7e57d917a40b3806a0ecd6
 root	h3::connect_allowed_err	45db98e09059d6e186c9816197e5cdb729c6d19ecfd07bac935e3b71504b6767
-root	h3::request_allowed_err	e3ac4ac67069d22f1daa3c1ea86e7e58c1dfa75c2a90a2667b771cd355e2d899
+root	h3::request_allowed_err	ce769e26e24f65eb1565bf6c717821c64257e4ae97217848c98c13a00254c072
 root	h3::allowed_uni_err	cf481c4ac16f04b66d8b511a3a99eea42b064ae6ccd289736c3482549c38bbf0
 root	tls::flight_kx_allowed_err	0542bc9392dacaf7e5f1ac190e3cd8e78468586f77939556c602938c777603fb
 root	quic::allowed_stream_write_err	d006f568d681af34270def9fb6e8716bffef346778f41d81772c65c7d2aa001b
@@ -108,9 +108,7 @@ call	h3::connect_allowed_err	h3::connect_allowed_err	h3::authority_form	the CONN
 name	h3::connect_allowed_err	h3::connect_allowed_err	a	the :authority pseudo-header field's value, if present, as validate_request passes it from lookup (RFC 9114 §4.4)
 name	h3::connect_allowed_err	h3::connect_allowed_err	c	the error code connect_x returns, compared with the RFC's H3_MESSAGE_ERROR for a malformed request (RFC 9114 §4.1.2, §8.1)
 call	h3::request_allowed_err	h3::request_allowed_err	h3::authority_ok	the authority requirements on :authority and Host for the request's scheme (RFC 9114 §4.3.1)
-name	h3::request_allowed_err	h3::request_allowed_err	meth	the :method pseudo-header field's value, as validate_request passes it from lookup (RFC 9114 §4.3.1)
 name	h3::request_allowed_err	h3::request_allowed_err	scheme	the :scheme pseudo-header field's value, as validate_request passes it from lookup (RFC 9114 §4.3.1)
-name	h3::request_allowed_err	h3::request_allowed_err	path	the :path pseudo-header field's value, as validate_request passes it from lookup (RFC 9114 §4.3.1)
 name	h3::request_allowed_err	h3::request_allowed_err	c	the error code request_x returns, compared with the RFC's H3_MESSAGE_ERROR for a malformed request (RFC 9114 §4.1.2, §8.1)
 name	tls::flight_kx_allowed_err	tls::flight_kx_allowed_err	d	the server's ephemeral private scalar, the private value behind its KeyShareEntry (RFC 8446 §4.2.8)
 name	tls::flight_kx_allowed_err	tls::flight_kx_allowed_err	peer	the client's KeyShareEntry.key_exchange for secp256r1 (RFC 8446 §4.2.8, §4.2.8.2)
@@ -166,7 +164,7 @@ name	loader::load::allowed_chain_err	loader::load::allowed_chain_err	e	the reaso
 call	loader::load::allowed_load_err	loader::load::allowed_load_err	loader::load::spec_load	the operator's arguments and files read as the loader's grammar: RFC 7468 §2 PEM files, the address of RFC 4291 §2.2 or dotted IPv4, the key (spec_key, RFC 5208 §5, RFC 8017 §3.1-3.2) and the chain (spec_chain, RFC 5280 §4.1, RFC 8446 §4.4.2-§4.4.2.2), whose end-entity certificate names a host in subjectAltName (LoadErr::CertName: RFC 5280 §4.2.1.6, RFC 9110 §7.4)
 name	loader::load::allowed_load_err	loader::load::allowed_load_err	e	the reason the operator's inputs are refused, the clause of RFC 7468 §2, RFC 5208 §5, RFC 8017 §3.1-3.2, RFC 5280 §4.1 or §4.2.1.6 (CertName, with RFC 9110 §7.4) or RFC 8446 §4.4.2-§4.4.2.2 its LoadErr variant names
 name	h3::allowed_h3_body_err	h3::allowed_h3_body_err	id	the request stream the body is sent on, send_body's stream_id (RFC 9114 §4.1: DATA on the stream of the response's HEADERS)
-name	h3::allowed_h3_body_err	h3::allowed_h3_body_err	d	the body piece sent, whose emptiness decides whether a HEAD response carries content (RFC 9110 §9.3.2)
+name	h3::allowed_h3_body_err	h3::allowed_h3_body_err	d	the body piece sent, whose emptiness decides whether a response that admits none carries content: to HEAD, or of status 204, 205 or 304 (RFC 9110 §9.3.2, §15.3.5, §15.3.6, §15.4.5)
 name	h3::allowed_h3_body_err	h3::h3_body_too_long	d	the body piece, carried in one DATA frame whose length is a varint (RFC 9114 §7.2.1, RFC 9000 §16); with its frame header it must fit in memory to be sent
 call	quic::allowed_h3s_body_err	quic::allowed_h3s_body_err	h3::allowed_h3_body_err	h3's acceptance predicate for a refused body piece, its own root (RFC 9114 §4.1, RFC 9000 §10.2.1, §16)
 name	quic::allowed_h3s_body_err	quic::allowed_h3s_body_err	e	the refusal send_body returns, Busy or Rejected (RFC 9000 §4.1 for Busy's flow-controlled backlog)
@@ -180,13 +178,13 @@ call	quic::allowed_h3s_send_err	quic::h3s_resp_over	h3::resp_fields	the response
 name	quic::allowed_h3s_send_err	quic::h3s_resp_over	r.body	the response's content, carried in one DATA frame (RFC 9114 §7.2.1); the glue holds it unsent until flow control admits it (RFC 9000 §4.1)
 root	loader::load::allowed_key_err	dfd942aa18dd703808f53db0fca0d02ed3472546928c44782ff31dd80842e1be
 root	loader::load::allowed_chain_err	9bcb1b45b3ec749ad96fa5a905bdaf7b45002689e89a09d614b1f4ea1234c13b
-root	loader::load::allowed_load_err	a881b000d00a42df85fa95869500dadd7199032f3fa9189b68ddaface727ada5
-root	h3::allowed_h3_response_err	11af7d82f97d7f9dc57c746ce62310f58d6e476d387ebaaf9a1d887be7c09c60
-root	quic::allowed_h3s_send_err	fe53295f7084a7b0b91dabb653723c81b9a5aae25d9dd14d5a459bc06c0f6499
-root	quictls::allowed_qs_send_err	d1e55c3d98bf7e1241dac8f609b121b47b7c8963d3f07a11edd6ef54a81ca027
-root	h3::allowed_h3_body_err	ac077dc950feb443372feff2df6070e8770eea91d353333c50a89d0a5ecc59dd
-root	quic::allowed_h3s_body_err	74be2c26df2edfaf9aee7c54f1ec8edd79e50f3d680c8cc15c2f9569dc4f0ea2
-root	quictls::allowed_qs_body_err	0cd5642e70bc2772d5d219dcd4e42d5bc3658f8099f741bfd97482b87955adbc
+root	loader::load::allowed_load_err	f302faa045982818a55d2d4a6bb7b4215d02841f9c0f8d95ea9a45420928fcdb
+root	h3::allowed_h3_response_err	17de31631145f1a9c50cb2278f57a94481fad9e4276debec0f5dcba74965534c
+root	quic::allowed_h3s_send_err	9a2cbb1c1426ce515e0630072e438ceae035f795f689c13b5742d664a22b01d8
+root	quictls::allowed_qs_send_err	0430d4ed9270f609b79d059b648e43e3997a242998dacdfa453831a1a37c75a8
+root	h3::allowed_h3_body_err	eb4baa30fd4b29f432d98cc5f441994bd79026dfd533e794cb4c512d6d52b401
+root	quic::allowed_h3s_body_err	64948e6551d25b0f6fc5f00122fd7e4866ba11d604a8129fe500b121fbc60ede
+root	quictls::allowed_qs_body_err	aa05d7abc017dac139311a5b7ff59c5c373f36f3b3451e7f52761db5415bf230
 call	h3::allowed_req_err	h3::allowed_req_err	h3::rfc_request_stream	the request stream's events and error for its bytes and FIN, RFC 9114 §4.1's frame sequence, §4.1.2's malformed messages, §7.1's frame layout and §7.2's frame types as the request spec transcribes them
 call	h3::allowed_hdr_err	h3::allowed_hdr_err	h3::rfc_headers	a complete HEADERS payload in its phase: the field section decoded (RFC 9204 §4.5), then validated as a request head (RFC 9114 §4.1.2, §4.3.1) or trailers (RFC 9114 §4.1), or refused after the trailers (RFC 9114 §4.1)
 call	h3::allowed_rest_err	h3::rest2	h3::rfc_req	RFC 9114 §4.1's frame sequence from a frame boundary, as the request spec transcribes it
@@ -207,9 +205,9 @@ name	h3::allowed_rest_err	h3::rfc_hdr	n	the HEADERS payload bytes still to come 
 name	h3::allowed_rest_err	h3::rfc_hdr	q	the HEADERS payload bytes already received; with the next n bytes they are the whole payload (RFC 9114 §7.2.2)
 name	h3::allowed_rest_err	h3::rfc_hdr	e	the error rfc_headers reports for the whole payload (RFC 9204 §4.5, RFC 9114 §4.1.2)
 name	h3::allowed_rest_err	h3::rfc_hdr	ev	the head or trailers event rfc_headers yields for the whole payload (RFC 9114 §4.1)
-root	h3::allowed_req_err	b647fe9b10ce1482bb08160f3dceab08a66f39d20bd8a6d367872e41884757c0
-root	h3::allowed_rest_err	6744de7284f25665958de2ae3b06ac11a623cd40560ea3375708518ccc4b25ce
-root	h3::allowed_hdr_err	981b8cebbd749170e55e3e64dbefbf748debaaeb0098dada0a11691d679d0d2f
+root	h3::allowed_req_err	0f15ad0a6f98a82b5e175ab23ad6cbbd9e4f887f5c79dfc0b2c5402783336ebe
+root	h3::allowed_rest_err	87dd94da1e7cebf01e6e4272497286d0aaad4939480d1f1c5ec14fed04df6969
+root	h3::allowed_hdr_err	1dfa870ba02f24de1e231c81e79953bc19867f03ffd44d3d94ef1ff1f18cb8f0
 call	h3::allowed_section_err	h3::allowed_section_err	h3::rfc_decode_field_section_bounded	the HEADERS payload's field section decoded under the field section size limit: a prefix and field line representations (RFC 9204 §4.5), a reference beyond the Required Insert Count refused (RFC 9204 §2.2.3), the decoded size bounded (RFC 9114 §4.2.2)
 name	h3::allowed_section_err	h3::allowed_section_err	e	the error the section decoder reports at finish, compared with the one the RFC decode of the same payload reports (RFC 9204 §4.5, RFC 9114 §4.2.2)
 root	h3::allowed_section_err	0f8008b2e52c913dfe582f74d93fa4c2408ea8dd1a02d70b28c3b19065be7b05
@@ -226,18 +224,18 @@ root	quic::h3_server_api::allowed_h3s_start_err	e026f61527ca2ffc7a5804504511c0a2
 root	h3::control_header_allowed_err	cfca99e8f4f3b75c8618382a0e3a6b306443567974155f14c187c29c74041a5b
 root	tls::pick_allowed_err	b26c1d9cc60b4c393bc214c13b7538da07942dd15a1084bb4f3b5cebada50dbe
 call	shell::allowed_refuse_err	shell::in_handshake	quictls::SpecQuicServer::v_conn_spec	the connection's QUIC state, read for its 1-RTT keys (RFC 9001 §4.1.1: installed as the handshake completes); v_conn_spec is the projection self.h3s.conn
-root	shell::allowed_refuse_err	ee447d9c1cbf87d859915f56111ff6fa5598268774f54eebae5ec3a971d7acd0
+root	shell::allowed_refuse_err	e782a13f1c644d0e8c968b020c34510df6b255864f95f15fd4c43d50b5e301e3
 root	quic::allowed_key_update_err	09eb8deea4ba5bfa285321eb066a0834a5245edeb3103ec3e2bf65aab9bdc957
 root	quic::allowed_open_1rtt_err	870b2ccf68c4301f1794ed39a81195e4ad76f4754c79968ef383faacb33d63a3
 root	quic::allowed_aead_limit_err	102d3d6640d6866c13d807d2c22f44c0b3647c0a5c600cc1f84a0108d7e910d8
 root	quictls::allowed_qs_aead_err	572d0ee58321ad7886d96985bf010c74b1e8dd3c1e59d9570fb209014d9a2061
-root	quictls::allowed_qs_superseded_err	d70f98ba8a4c40b3fbdc2eee4c462f4fc6e714799425d71a482e9b91ed7b3e8a
+root	quictls::allowed_qs_superseded_err	6da2c4ef33f00c4634f41370f032da590ce0e516456c17010c3ad93b702abcde
 pin	quictls::allowed_qs_superseded_err	quictls::qsg_core_ok
 pin	quictls::allowed_qs_superseded_err	quictls::QuicServerG::to_handshake
 pin	quictls::allowed_qs_superseded_err	quictls::QuicServerG::on_complete
 call	quictls::allowed_qs_superseded_err	quictls::allowed_qs_superseded_err	quictls::v_past_received	some position p >= end of level k's CRYPTO stream arrived in a CRYPTO frame: SpecConn::v_crypto_received is CryptoStream::received, rfc_received over hist, the frames inserted, so a record of inputs and not a running summary: data that extends past end in that flow (RFC 9001 §4.1.3)
 name	quictls::allowed_qs_superseded_err	quictls::allowed_qs_superseded_err	s.init_end	the end of the Initial data received when TLS left Initial: to_handshake and on_complete (its only writers after accept's 0) set it from crypto_end(Initial) as the level leaves Initial, and qsg_init_ok keeps every Initial byte received by then below it, the byte before it received, and it equal to fed_i: the end of previously received data in that flow (RFC 9001 §4.1.3)
-root	quictls::allowed_qs_key_changes_err	62bd37921e55f5507cdd78ed452d6e9ca85ca9df548e183e5d06d6a1f034d3df
+root	quictls::allowed_qs_key_changes_err	5257fa1373f77e9d65790d3cb2bf4dd42207c99fb811e2dba738aed5d5838e32
 pin	quictls::allowed_qs_key_changes_err	quictls::qsg_core_ok
 pin	quictls::allowed_qs_key_changes_err	quictls::QuicServerG::feed_read
 pin	quictls::allowed_qs_key_changes_err	quictls::QuicServerG::feed_tls
@@ -339,3 +337,99 @@ call	quic::allowed_conn_stream_err	quic::allowed_conn_stream_err	quic::frame_end
 call	quic::allowed_conn_stream_err	quic::allowed_conn_stream_err	quic::frame_final	whether the frame gives the final size: the FIN bit, or RESET_STREAM (RFC 9000 §4.5)
 name	quic::allowed_conn_stream_err	quic::allowed_conn_stream_err	id	the frame's Stream ID (RFC 9000 §19.4-§19.13)
 root	quic::allowed_conn_stream_err	1c2f54347faec05a1598550e27f5a0ce04244e3f7fccaee82648b29d5895cc42
+call	shell::allowed_start_err	shell::allowed_start_err	loader::load::args::spec_args	POSIX.1 open: the command line read as the loader's grammar, whose two file arguments are the pathnames given to open
+call	shell::allowed_start_err	shell::allowed_start_err	loader::load::spec_listen	POSIX.1 bind: the address argument read as the loader's grammar (RFC 4291 §2.2 or dotted IPv4), the one given to bind
+call	shell::allowed_start_err	shell::unmade	loader::load::args::spec_args	POSIX.1 open: the command line read as the loader's grammar, whose two file arguments are the pathnames given to open
+call	shell::allowed_start_err	shell::unmade	loader::load::spec_listen	POSIX.1 bind: the address argument read as the loader's grammar (RFC 4291 §2.2 or dotted IPv4), the one given to bind
+name	shell::allowed_file_err	shell::allowed_file_err	calls	POSIX.1 open: the calls made for the file, in order, compared whole with an open that failed, or an open, its reads and the close
+name	shell::allowed_file_err	shell::allowed_file_err	e	POSIX.1 open: the result returned, no descriptor (open) or no count of bytes (read), so a failure
+name	shell::allowed_file_err	shell::allowed_file_err	fd	POSIX.1 open: the descriptor open returned, which the reads and the close were given
+name	shell::allowed_file_err	shell::allowed_file_err	path	POSIX.1 open: the pathname given to open, the argument that names the file
+name	shell::allowed_file_err	shell::allowed_file_err	r	POSIX.1 read: why the file was not read: the result of the open or read that failed, or none when the reads got more than MAX_FILE bytes
+name	shell::allowed_file_err	shell::allowed_file_err	trigger	POSIX.1 open: a quantifier trigger, which has no meaning in the statement
+name	shell::allowed_file_err	shell::cut_calls	b	POSIX.1 read: the bytes one read returned
+name	shell::allowed_file_err	shell::cut_calls	c	POSIX.1 read: one read call for each piece of the file, in order
+name	shell::allowed_file_err	shell::cut_calls	fd	POSIX.1 open: the descriptor open returned and each read was given
+name	shell::allowed_file_err	shell::cut_calls	path	POSIX.1 open: the pathname given to open
+name	shell::allowed_file_err	shell::joined	c	POSIX.1 read: the pieces the reads returned, joined in order: the bytes read so far
+name	shell::allowed_signal_err	shell::allowed_signal_err	e	POSIX.1 sigaction: the reason start-up stopped, which carries the result of the call that failed
+name	shell::allowed_signal_err	shell::allowed_signal_err	fd	Linux signalfd(2): the result signalfd returned
+name	shell::allowed_signal_err	shell::allowed_signal_err	got	POSIX.1 sigprocmask: the result sigaction or sigprocmask returned
+name	shell::allowed_signal_err	shell::allowed_signal_err	last	POSIX.1 sigaction: the last call made, the one that failed: sigaction, sigprocmask or signalfd
+name	shell::allowed_signal_err	shell::allowed_signal_err	r	POSIX.1 sigaction: the result the reason carries: not 0 (sigaction, sigprocmask), or no descriptor (signalfd)
+name	shell::allowed_socket_err	shell::allowed_socket_err	e	POSIX.1 socket: the reason start-up stopped, which names the call that failed and its result
+name	shell::allowed_socket_err	shell::allowed_socket_err	fd	POSIX.1 socket: the result socket returned
+name	shell::allowed_socket_err	shell::allowed_socket_err	got	POSIX.1 setsockopt: the result setsockopt or bind returned
+name	shell::allowed_socket_err	shell::allowed_socket_err	last	POSIX.1 socket: the last call made, the one that failed: socket, setsockopt or bind
+name	shell::allowed_socket_err	shell::allowed_socket_err	r	POSIX.1 socket: the result the reason carries: no descriptor (socket), or not 0 (setsockopt, bind)
+name	shell::allowed_start_err	shell::after_file	calls	POSIX.1 open: the calls made, which begin with those that read the first file whole
+name	shell::allowed_start_err	shell::after_file	f	POSIX.1 open: the calls that read a file whole: open, its reads, close
+name	shell::allowed_start_err	shell::allowed_file_err	calls	POSIX.1 open: the calls made for the file, in order, compared whole with an open that failed, or an open, its reads and the close
+name	shell::allowed_start_err	shell::allowed_file_err	e	POSIX.1 open: the result returned, no descriptor (open) or no count of bytes (read), so a failure
+name	shell::allowed_start_err	shell::allowed_file_err	fd	POSIX.1 open: the descriptor open returned, which the reads and the close were given
+name	shell::allowed_start_err	shell::allowed_file_err	path	POSIX.1 open: the pathname given to open, the argument that names the file
+name	shell::allowed_start_err	shell::allowed_file_err	r	POSIX.1 read: why the file was not read: the result of the open or read that failed, or none when the reads got more than MAX_FILE bytes
+name	shell::allowed_start_err	shell::allowed_file_err	trigger	POSIX.1 open: a quantifier trigger, which has no meaning in the statement
+name	shell::allowed_start_err	shell::allowed_signal_err	e	POSIX.1 sigaction: the reason start-up stopped, which carries the result of the call that failed
+name	shell::allowed_start_err	shell::allowed_signal_err	fd	Linux signalfd(2): the result signalfd returned
+name	shell::allowed_start_err	shell::allowed_signal_err	got	POSIX.1 sigprocmask: the result sigaction or sigprocmask returned
+name	shell::allowed_start_err	shell::allowed_signal_err	last	POSIX.1 sigaction: the last call made, the one that failed: sigaction, sigprocmask or signalfd
+name	shell::allowed_start_err	shell::allowed_signal_err	r	POSIX.1 sigaction: the result the reason carries: not 0 (sigaction, sigprocmask), or no descriptor (signalfd)
+name	shell::allowed_start_err	shell::allowed_socket_err	e	POSIX.1 socket: the reason start-up stopped, which names the call that failed and its result
+name	shell::allowed_start_err	shell::allowed_socket_err	fd	POSIX.1 socket: the result socket returned
+name	shell::allowed_start_err	shell::allowed_socket_err	got	POSIX.1 setsockopt: the result setsockopt or bind returned
+name	shell::allowed_start_err	shell::allowed_socket_err	last	POSIX.1 socket: the last call made, the one that failed: socket, setsockopt or bind
+name	shell::allowed_start_err	shell::allowed_socket_err	r	POSIX.1 socket: the result the reason carries: no descriptor (socket), or not 0 (setsockopt, bind)
+name	shell::allowed_start_err	shell::allowed_start_err	a.cert	POSIX.1 open: which argument names the certificate file, the first opened
+name	shell::allowed_start_err	shell::allowed_start_err	a.key	POSIX.1 open: which argument names the key file, the second opened
+name	shell::allowed_start_err	shell::allowed_start_err	argv	POSIX.1 open: the arguments, two of which are the pathnames given to open
+name	shell::allowed_start_err	shell::allowed_start_err	calls	POSIX.1 open: the calls made before start-up stopped
+name	shell::allowed_start_err	shell::allowed_start_err	e	POSIX.1 open: the reason start-up stopped: the arguments, a file, or the call that failed
+name	shell::allowed_start_err	shell::allowed_start_err	i	POSIX.1 open: which argument names the file that was not read
+name	shell::allowed_start_err	shell::allowed_start_err	r	POSIX.1 read: the reason a file was not read: the result of the open or read that failed, or none when it was too long
+name	shell::allowed_start_err	shell::allowed_start_err	trigger	POSIX.1 open: a quantifier trigger, which has no meaning in the statement
+name	shell::allowed_start_err	shell::cut_calls	b	POSIX.1 read: the bytes one read returned
+name	shell::allowed_start_err	shell::cut_calls	c	POSIX.1 read: one read call for each piece of the file, in order
+name	shell::allowed_start_err	shell::cut_calls	fd	POSIX.1 open: the descriptor open returned and each read was given
+name	shell::allowed_start_err	shell::cut_calls	path	POSIX.1 open: the pathname given to open
+name	shell::allowed_start_err	shell::cut_short	calls	POSIX.1 socket: the calls made of a start-up step, the last of them the one that came out otherwise
+name	shell::allowed_start_err	shell::cut_short	whole	POSIX.1 socket: the calls the step makes when each succeeds, compared up to the last one made
+name	shell::allowed_start_err	shell::file_calls	b	POSIX.1 read: the bytes one read returned
+name	shell::allowed_start_err	shell::file_calls	c	POSIX.1 read: one read call for each piece of the file, in order
+name	shell::allowed_start_err	shell::file_calls	fd	POSIX.1 open: the descriptor open returned, given to every read and the close
+name	shell::allowed_start_err	shell::file_calls	path	POSIX.1 open: the pathname given to open
+name	shell::allowed_start_err	shell::joined	c	POSIX.1 read: the pieces the reads returned, joined in order: the bytes read so far
+name	shell::allowed_start_err	shell::option_calls	fd	POSIX.1 setsockopt: the descriptor of the socket whose options are set
+name	shell::allowed_start_err	shell::option_calls	v4	POSIX.1 setsockopt: whether the socket is of family AF_INET, which decides the options that apply to it
+name	shell::allowed_start_err	shell::option_calls	v4_df	POSIX.1 setsockopt: the call that sets IP_MTU_DISCOVER, made for either family
+name	shell::allowed_start_err	shell::signal_calls	acts	POSIX.1 sigaction: what sigaction said each of SIGINT and SIGTERM does
+name	shell::allowed_start_err	shell::signal_calls	fd	Linux signalfd(2): the descriptor signalfd returned
+name	shell::allowed_start_err	shell::socket_calls	a.b	POSIX.1 bind: the bytes of the address the socket is bound to, its family first
+name	shell::allowed_start_err	shell::socket_calls	fd	POSIX.1 socket: the descriptor socket returned, given to every setsockopt and the bind
+name	shell::allowed_start_err	shell::socket_calls	v4	POSIX.1 socket: whether the address is of family AF_INET, which decides the domain given to socket
+name	shell::allowed_start_err	shell::stop_mask	acts	POSIX.1 sigaction: what sigaction said each of SIGINT and SIGTERM does, compared with SIG_IGN
+name	shell::allowed_start_err	shell::unmade	a.cert	POSIX.1 open: which argument names the certificate file, the first opened
+name	shell::allowed_start_err	shell::unmade	a.key	POSIX.1 open: which argument names the key file, the second opened
+name	shell::allowed_start_err	shell::unmade	argv	POSIX.1 open: the arguments, two of which are the pathnames given to open
+name	shell::allowed_start_err	shell::unmade	calls	POSIX.1 socket: the calls made: both files read whole, then the step that was cut short
+name	shell::allowed_start_err	shell::unmade	f	POSIX.1 open: the calls that read both files whole
+name	shell::allowed_start_err	shell::unmade	s	POSIX.1 socket: the calls that read both files and then made the socket
+name	shell::allowed_start_err	shell::sockaddr_bytes	a	POSIX.1 bind: the address: its family, 16 address bytes and port, laid out as the sockaddr given to bind
+name	shell::allowed_start_err	shell::sockaddr_bytes	link	POSIX.1 bind: the four bytes of sin6_scope_id in the sockaddr_in6 given to bind
+call	quic::allowed_accept_err	quic::allowed_accept_err	quic::rfc_open_datagram	the packets of the datagram that open under the keys, in order, and the first header whose packet breaks a connection rule (RFC 9001 §5.3, RFC 9000 §12.2)
+call	quic::allowed_accept_err	quic::allowed_accept_err	quic::rx_keys	the receive keys of the levels held, none for 1-RTT before the handshake completes (RFC 9001 §5.7)
+call	quic::allowed_accept_err	quic::allowed_accept_err	quic::rfc_long_header	the long header at the front of the datagram (RFC 9000 §17.2)
+call	quic::allowed_accept_err	quic::allowed_accept_err	quic::local_tp_ok	the transport parameters we send are valid ones, within what the server can hold (RFC 9000 §18.2, RFC 9114 §6.2)
+name	quic::allowed_accept_err	quic::allowed_accept_err	d	the UDP payload received, whose size RFC 9000 §14.1 bounds
+name	quic::allowed_accept_err	quic::allowed_accept_err	rx.packets	the packets of the datagram that opened (RFC 9001 §5.3)
+name	quic::allowed_accept_err	quic::allowed_accept_err	rx.error	the packet that opened and breaks a connection rule, with its header (RFC 9000 §12.4)
+name	quic::allowed_accept_err	quic::allowed_accept_err	p.kind	the packet type of the first packet that opened (RFC 9000 §17.2)
+name	quic::allowed_accept_err	quic::allowed_accept_err	p.dcid	the Destination Connection ID field of the first packet that opened (RFC 9000 §17.2)
+name	quic::allowed_accept_err	quic::allowed_accept_err	p.scid	the Source Connection ID field of the first packet that opened (RFC 9000 §17.2)
+name	quic::allowed_accept_err	quic::allowed_accept_err	dcid	the Destination Connection ID field of the datagram's first header (RFC 9000 §17.2)
+name	quic::allowed_accept_err	quic::allowed_accept_err	tp	the transport parameters we send (RFC 9000 §18.2)
+root	quic::allowed_accept_err	4934adb889147d7b4feaaeae05204ba3e9a1b0d2f422443adb9a74bd2c4855f1
+root	shell::allowed_file_err	f765c7d61e299585e1fe64cf2d7b2039cb243c13a9a09888e14108d32b7b5e8c
+root	shell::allowed_socket_err	5908a0f0c967003de7287cf54ee9b7db84d46896dac2430339e861d5468a56bd
+root	shell::allowed_signal_err	f7d4af074d03c7418a5505b2b5e48bbd33f63af2941db746ac0606e55cc6774a
+root	shell::allowed_start_err	dc74651c06f602bf37279dd56edd768d0437da8f81dd1659a9ab85572937d1eb
