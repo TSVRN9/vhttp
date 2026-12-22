@@ -578,7 +578,7 @@ impl<T: Elem> Chunks<T> {
                 c@ == c0.take(c0.len() - n),
                 b0 >= k + 3 + CHUNK + MAX_CHUNKS,
                 b0 - bud.n() == n + 1,
-            decreases k - n,
+            decreases bud.n(),
         {
             tick(Tracked(bud), 1);
             let _ = c.pop();
