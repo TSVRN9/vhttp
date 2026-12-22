@@ -262,6 +262,7 @@ attr crates/quic/src/aead.rs # [ cfg ( feature = "test-support" ) ]
 debug crates/quic/src/aead.rs for KeyPair
 mod crates/quic/src/api/mod.rs pub conn ;
 mod crates/quic/src/api/mod.rs pub cost ;
+mod crates/quic/src/api/mod.rs pub ld_timer ;
 mod crates/quic/src/api/mod.rs pub p10a ;
 mod crates/quic/src/api/mod.rs pub p4d ;
 mod crates/quic/src/api/mod.rs pub recovery ;
