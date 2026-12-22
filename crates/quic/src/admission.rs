@@ -590,11 +590,11 @@ mod mac_eq_test {
     fn mac_eq() {
         let a: [u8; 32] = core::array::from_fn(|i| i as u8);
         let mut b = a;
-        assert!(super::mac_eq(&a, &b, Tracked::assume_new()));
+        assert!(super::mac_eq(&a, &b, vstd::prelude::Tracked::assume_new()));
         b[31] ^= 1;
-        assert!(!super::mac_eq(&a, &b, Tracked::assume_new()));
+        assert!(!super::mac_eq(&a, &b, vstd::prelude::Tracked::assume_new()));
         b = a;
         b[0] ^= 0x80;
-        assert!(!super::mac_eq(&a, &b, Tracked::assume_new()));
+        assert!(!super::mac_eq(&a, &b, vstd::prelude::Tracked::assume_new()));
     }
 }

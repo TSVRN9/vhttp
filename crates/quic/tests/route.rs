@@ -1,7 +1,14 @@
 //! Phase 3d datagram routing (RFC 9000 §5.2.2, §6, §10.3, §14.1).
+use vstd::prelude::Tracked;
 use quic::route::*;
 
 const C7: [u8; 8] = [0x83, 0x94, 0xc8, 0xf0, 0x3e, 0x51, 0x57, 0x08];
+
+/// `quic::route::route` on `d`'s first header and Version Negotiation answer.
+fn route(d: &[u8], t: &CidTable) -> Route {
+    let h = quic::header::parse_header(d, quic::cid::LOCAL_CID_LEN, Tracked::assume_new());
+    quic::route::route(d, &h, quic::stateless::version_negotiation(d, Tracked::assume_new()), t)
+}
 
 fn hex(s: &str) -> Vec<u8> {
     let s: String = s.split_whitespace().collect();

@@ -19,11 +19,11 @@ const A: [u8; 8] = [0xa1; 8];
 const B: [u8; 8] = [0xb1; 8];
 
 fn local() -> LocalCids {
-    LocalCids::new([0xa0; 8], T(0xb0))
+    LocalCids::new([0xa0; 8], T(0xb0), Tracked::assume_new())
 }
 
 fn peer() -> PeerCids {
-    PeerCids::new(&[0xc0; 8])
+    PeerCids::new(&[0xc0; 8], Tracked::assume_new())
 }
 
 #[allow(non_snake_case)]
@@ -153,7 +153,7 @@ fn lost_frame_repends_once() {
 
 #[test]
 fn zero_length_peer() {
-    let mut p = PeerCids::new(&[]);
+    let mut p = PeerCids::new(&[], Tracked::assume_new());
     assert_eq!(p.on_new_cid(1, 0, &[1; 8], T(1), 2, Tracked::assume_new()), Err(PROTOCOL_VIOLATION));
     assert_eq!(p.current(Tracked::assume_new()), &[] as &[u8]);
 }
