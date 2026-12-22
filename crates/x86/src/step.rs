@@ -91,12 +91,12 @@ pub enum End { Running(MState), Returned(MState), Faulted }
 /// `calls` are the system calls made, each as the states before and after it.
 pub struct RunOut { pub trace: Seq<Leak>, pub calls: Seq<(MState, MState)>, pub end: End }
 
-/// At most `n` steps from `s`, `k` system calls already made: `Returned` once `rip == ret` with `rsp == rsp0 + 8`, the
-/// state after the entry's own RET. A system call leaks its address, number and arguments.
+/// At most `n` steps from `s`, `k` system calls already made: `Returned` once `rip == ret` with `rsp == rsp0 + 8`
+/// modulo 2^64, as RET computes it (`abi::sysv_ret`): the state after the entry's own RET. A system call leaks its address, number and arguments.
 pub open spec fn run(ctx: Ctx, e: Env, s: MState, ret: u64, rsp0: u64, k: nat, n: nat) -> RunOut
     decreases n,
 {
-    if s.rip == ret && s.gpr[4] == rsp0 + 8 {
+    if s.rip == ret && s.gpr[4] == wrap(rsp0 + 8) {
         RunOut { trace: seq![], calls: seq![], end: End::Returned(s) }
     } else if n == 0 {
         RunOut { trace: seq![], calls: seq![], end: End::Running(s) }

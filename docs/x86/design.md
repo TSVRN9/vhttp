@@ -69,7 +69,9 @@ folding in the checker.
 - `step` fetches from the state's own memory, decodes, applies the group's `exec_*` and prepends the leakage events. Fetch
   needs a mapped, executable, **non-writable** byte. Code is therefore constant during a run, and a W+X mapping would fault.
 - `exec_*` receives a state whose `rip` is already the next instruction's address, as RIP-relative operands and CALL need.
-- `run` follows one call from entry to return: `rip` is the return address and `rsp` is 8 above its entry value.
+- `run` follows one call from entry to return: `rip` is the return address and `rsp` is 8 above its entry value,
+  modulo 2^64 as RET computes it. Unwrapped, `run` could never return from an entry with `rsp = 2^64 - 8`, which `sysv_ret`
+  and `mem_pre` admit, so every `asm_row` of `mem` would be false.
 - **D5, the environment acts only at SYSCALL.** `Env` answers with a new state. It is universally quantified and
   constrained by `env_ok`: only rax, rcx and r11 change (`sys_ret`), and the call keeps its contract in `sys`. No other
   code outside the image can run: the image has no imports (§6), and a jump out of it faults.

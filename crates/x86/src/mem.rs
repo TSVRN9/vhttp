@@ -110,13 +110,11 @@ pub open spec fn mem_ok(img: Image, t: MemTab) -> bool {
     forall|f: MemFn| asm_row(img, #[trigger] mem_sym(t, f), mem_contract(f))
 }
 
-/// The run half of `asm_row`: where the image holds `mem_code(f)` at `sym`, `f` meets its contract from every entry whose
-/// return address does not end at the top of the address space.
+/// The run half of `asm_row`: where the image holds `mem_code(f)` at `sym`, `f` meets its contract from every entry.
 #[verifier::spinoff_prover]
 pub proof fn lemma_mem_returns(img: Image, sym: u64, f: MemFn, e: Env, lay: Layout, s: MState)
     requires
         holds(img, sym, mem_code(f)), asm_entry(img, sym, mem_contract(f), e, lay, s),
-        s.gpr[4] + 8 <= u64::MAX,
     ensures exists|n: nat| #[trigger] asm_returns(img, mem_contract(f), e, lay, s, n),
 {
     hide(cpy_code);
@@ -141,8 +139,6 @@ pub proof fn lemma_mem_returns(img: Image, sym: u64, f: MemFn, e: Env, lay: Layo
     assert(asm_returns(img, mem_contract(f), e, lay, s, m));
 }
 
-/// Refuses every image: `mem_pre` admits `rsp + 8 == 2^64`, where `run` never reports the return (it compares `rsp` with
-/// the unwrapped `rsp0 + 8`), so no `asm_row` of these contracts holds. `lemma_mem_returns` is the rest of the way.
 // SC-STUB: cl-x86-mem
 pub fn check_mem(img: &Image, t: &MemTab) -> (r: bool)
     ensures r ==> mem_ok(*img, *t),

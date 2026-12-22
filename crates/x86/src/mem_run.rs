@@ -125,7 +125,7 @@ pub proof fn lemma_one(z: Fix, s: MState, o: int, i0: Instr, l: nat, s2: MState,
         let r = run(z.ctx, z.e, s2, z.ret, z.rsp0, k, n);
         RunOut { trace: ev + r.trace, calls: r.calls, end: r.end }
     } by {
-        assert(!(s.rip == z.ret && s.gpr[4] == z.rsp0 + 8));
+        assert(!(s.rip == z.ret && s.gpr[4] == wrap(z.rsp0 + 8)));
         assert((n + 1 - 1) as nat == n);
     }
 }
