@@ -260,6 +260,11 @@ impl SpecConn {
         }
     }
 
+    /// The CRYPTO frames that arrived at level `k`, in order: offset and data, whatever was discarded since.
+    pub closed spec fn v_crypto_frames(&self, k: PacketKind) -> Seq<(nat, Seq<u8>)> {
+        self.v_crx_spec(k).history()
+    }
+
     /// The positions level `k` holds: unread in-order and out-of-order CRYPTO bytes.
     pub closed spec fn v_crypto_held(&self, k: PacketKind) -> nat {
         self.v_crx_spec(k).held_spec()
@@ -344,6 +349,7 @@ impl SpecConn {
         &&& self.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial)
         &&& o.live.complete ==> self.live.complete
         &&& forall|p: nat| #[trigger] o.crypto.crx_i.received(p) ==> self.crypto.crx_i.received(p)
+        &&& self.v_frames_kept_in(o)
         &&& self.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
         &&& self.live.live_i ==> o.live.live_i
         &&& self.live.live_h ==> o.live.live_h
@@ -471,6 +477,13 @@ impl SpecConn {
     /// Stream `id`'s sending part, if any, is flushed.
     pub closed spec fn v_flushed(&self, id: u64) -> bool {
         self.streams.streams matches Some(s) ==> (s.tx_part(id) matches Some(p) ==> p.flush_point() == p.all_written().len())
+    }
+
+    /// Every level's CRYPTO frames of `o`, and later ones.
+    pub closed spec fn v_frames_kept_in(&self, o: SpecConn) -> bool {
+        &&& crate::reassembly::frames_grown(o.crypto.crx_i.history(), self.crypto.crx_i.history())
+        &&& crate::reassembly::frames_grown(o.crypto.crx_h.history(), self.crypto.crx_h.history())
+        &&& crate::reassembly::frames_grown(o.crypto.crx_1.history(), self.crypto.crx_1.history())
     }
 
     /// What `gate_packet` accepts. Biconditional, so what is absent is proved absent: no size rule
@@ -1093,7 +1106,7 @@ pub open spec fn v_crypto_held_ok(c: SpecConn) -> bool {
 /// at their offsets) from its read offset on (QS-G, QSG-G2).
 pub open spec fn v_crypto_read_bytes(c: SpecConn, k: PacketKind, n: nat) -> Seq<u8> {
     crate::reassembly::rfc_prefix(
-        crate::reassembly::rfc_received(c.v_crx_spec(k).inserted_frames()),
+        crate::reassembly::rfc_received(c.v_crypto_frames(k)),
         c.v_crx_spec(k).base_spec() + n,
     ).subrange(c.v_crx_spec(k).base_spec() as int, (c.v_crx_spec(k).base_spec() + n) as int)
 }

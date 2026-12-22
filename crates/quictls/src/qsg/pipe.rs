@@ -273,6 +273,11 @@ pub proof fn lemma_core_kept_g(v0: SpecQuicServer, v1: SpecQuicServer, g: nat)
     let c = v1.h3s.conn;
     let o = v0.h3s.conn;
     lemma_kept_g_elim(c, o, g);
+    lemma_unfold_v_crypto_kept_g(c, o, g);
+    lemma_kept_told(c, o, None, g);
+    crate::api_spec::qs_tls::lemma_told_kept(v0, v1, tls::flight::Level::Initial, Seq::empty(), crate::api_spec::qs_tls::answers(
+        v0.log,
+    ).len() as int);
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);

@@ -288,6 +288,16 @@ pub proof fn lemma_unfold_v_crypto_flushed(this: SpecConn, k: PacketKind)
 {
 }
 
+/// `v_crypto_frames`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_crypto_frames(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_crypto_frames(k) == ({
+            this.v_crx_spec(k).history()
+        }),
+{
+}
+
 /// `v_crypto_held`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_crypto_held(this: SpecConn, k: PacketKind)
@@ -405,6 +415,7 @@ pub proof fn lemma_unfold_v_crypto_recv_kept(this: SpecConn, o: SpecConn, skip: 
             &&& this.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial)
             &&& o.live.complete ==> this.live.complete
             &&& forall|p: nat| #[trigger] o.crypto.crx_i.received(p) ==> this.crypto.crx_i.received(p)
+            &&& this.v_frames_kept_in(o)
             &&& this.lc.lc.phase_spec() is Open ==> o.lc.lc.phase_spec() is Open
             &&& this.live.live_i ==> o.live.live_i
             &&& this.live.live_h ==> o.live.live_h
@@ -606,6 +617,18 @@ pub proof fn lemma_unfold_v_flushed(this: SpecConn, id: u64)
     ensures
         this.v_flushed(id) == ({
             this.streams.streams matches Some(s) ==> (s.tx_part(id) matches Some(p) ==> p.flush_point() == p.all_written().len())
+        }),
+{
+}
+
+/// `v_frames_kept_in`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_frames_kept_in(this: SpecConn, o: SpecConn)
+    ensures
+        this.v_frames_kept_in(o) == ({
+            &&& crate::reassembly::frames_grown(o.crypto.crx_i.history(), this.crypto.crx_i.history())
+            &&& crate::reassembly::frames_grown(o.crypto.crx_h.history(), this.crypto.crx_h.history())
+            &&& crate::reassembly::frames_grown(o.crypto.crx_1.history(), this.crypto.crx_1.history())
         }),
 {
 }
@@ -1452,7 +1475,7 @@ pub proof fn lemma_unfold_v_crypto_read_bytes(c: SpecConn, k: PacketKind, n: nat
     ensures
         v_crypto_read_bytes(c, k, n) == ({
             crate::reassembly::rfc_prefix(
-                crate::reassembly::rfc_received(c.v_crx_spec(k).inserted_frames()),
+                crate::reassembly::rfc_received(c.v_crypto_frames(k)),
                 c.v_crx_spec(k).base_spec() + n,
             ).subrange(c.v_crx_spec(k).base_spec() as int, (c.v_crx_spec(k).base_spec() + n) as int)
         }),

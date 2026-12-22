@@ -91,7 +91,7 @@ pub proof fn lemma_log_key_change(log: Seq<TlsCall>, lower: Level)
 {
     reveal(qsg_log_ok);
     let l2 = log.push(TlsCall::KeyChange { lower, unread: 0 });
-    assert forall|i: int| 0 <= i < l2.len() implies (#[trigger] l2[i] matches TlsCall::Fed { level, current }
+    assert forall|i: int| 0 <= i < l2.len() implies (#[trigger] l2[i] matches TlsCall::Fed { level, current, .. }
         ==> level_rank(level) >= level_rank(current)) by {
         if i < log.len() {
             assert(l2[i] == log[i]);
@@ -176,6 +176,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).tls.wf(),
             ev.wf(),
             qsg_batch_ok(old(self).view()),
+            crate::api_spec::qs_tls::told_at(old(self).view(), tls_events(ev@), 0),
             old(b).n() >= 2 * k_h3s() + k_bytes(0),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.
@@ -193,6 +194,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             qsg_batch_ok(final(self).view()),
             ok ==> final(self).s == old(self).s,
             !ok ==> final(self).view().log == old(self).view().log,
+            !ok ==> qsg_calls_ok(final(self).view()),
+            crate::api_spec::qs_tls::told_at(final(self).view(), tls_events(ev@), 0),
             // Nothing is installed yet, whatever the batch gives.
             kp_step(old(self).view(), final(self).view()),
             forall|t: SpecTls, dv: Seq<SpecTlsEvent>| #[trigger]
@@ -222,6 +225,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
             proof {
                 lemma_kp_same(v0, self.view());
+                lemma_upto_kept(v0, self.view(), crate::api_spec::qs_tls::answers(v0.log).len() - ev@.len());
             }
             return false;
         }
@@ -229,6 +233,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
             proof {
                 lemma_kp_same(v0, self.view());
+                lemma_upto_kept(v0, self.view(), crate::api_spec::qs_tls::answers(v0.log).len() - ev@.len());
             }
             return false;
         }
@@ -244,6 +249,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.log = Ghost(self.log@.push(TlsCall::KeyChange { lower: Level::Initial, unread: 0 }));
             proof {
                 let e = TlsCall::KeyChange { lower: Level::Initial, unread: 0 };
+                crate::api_spec::qs_tls::lemma_told_change(va, self.view(), tls_events(ev@), 0, Level::Initial);
                 lemma_kp_logged(va, self.view(), e);
                 lemma_other_kept(va.log, e, va.keys, va.tls.cfg, va.tls.tp);
                 lemma_kp_step_trans(v0, va, self.view());
@@ -257,6 +263,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.log = Ghost(self.log@.push(TlsCall::KeyChange { lower: Level::Handshake, unread: 0 }));
             proof {
                 let e = TlsCall::KeyChange { lower: Level::Handshake, unread: 0 };
+                crate::api_spec::qs_tls::lemma_told_change(va, self.view(), tls_events(ev@), 0, Level::Handshake);
                 lemma_kp_logged(va, self.view(), e);
                 lemma_other_kept(va.log, e, va.keys, va.tls.cfg, va.tls.tp);
                 lemma_kp_step_trans(v0, va, self.view());

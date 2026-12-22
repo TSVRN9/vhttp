@@ -6,7 +6,7 @@ use vstd::prelude::*;
 use quic::conn::RAND_LEN;
 use quic::payload::PacketKind;
 use tls::codes::TLS_RAND_LEN;
-use tls::flight::Level;
+use tls::flight::{Level, SpecTlsEvent};
 
 verus! {
 
@@ -25,8 +25,8 @@ pub struct Rand {
 
 /// The glue's TLS calls, logged (ghost).
 pub enum TlsCall {
-    /// `on_crypto` was given bytes of `level` while TLS received at `current`.
-    Fed { level: Level, current: Level },
+    /// `on_crypto` was given the bytes `data` of `level` while TLS received at `current`, and answered `out`, or refused them.
+    Fed { level: Level, current: Level, data: Seq<u8>, out: Option<Seq<SpecTlsEvent>> },
     /// Keys above `lower` were installed with `unread` bytes left at `lower`.
     KeyChange { lower: Level, unread: nat },
     /// TLS's traffic secrets of `level`: its packet keys were installed from them.

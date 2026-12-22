@@ -95,6 +95,7 @@ pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         c.streams.events == o.streams.events,
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
+        c.v_done_step(o),
     ensures
         v_fed_kept(c, o),
 {
@@ -145,9 +146,13 @@ pub proof fn lemma_close_step(o: SpecConn, c: SpecConn, code: u64, now: u64)
     lemma_kept_elim(c, o);
 }
 
-/// `crypto_write` on the open `o` queued `data` at the live level `k`, and nothing anywhere else.
+/// `crypto_write` on the open `o` queued `data` at level `k` if live, and nothing anywhere else.
 pub open spec fn written_by(c: SpecConn, o: SpecConn, k: PacketKind, data: Seq<u8>) -> bool {
-    &&& o.v_live(k) ==> c.v_crypto_written_spec(k) == o.v_crypto_written_spec(k) + data
+    &&& c.v_crypto_written_spec(k) == if o.v_live(k) {
+        o.v_crypto_written_spec(k) + data
+    } else {
+        o.v_crypto_written_spec(k)
+    }
     &&& forall|j: PacketKind| j != k ==> #[trigger] c.v_crypto_written_spec(j) == o.v_crypto_written_spec(j)
 }
 
@@ -169,7 +174,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).keys == old(self).keys,
             final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
-            qsg_core_ok(final(self).view()),
+            qsg_calls_ok(final(self).view()),
             final(self).view().h3s.conn.v_crypto_kept(old(self).view().h3s.conn),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),

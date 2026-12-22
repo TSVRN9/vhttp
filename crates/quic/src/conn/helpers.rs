@@ -64,7 +64,7 @@ pub open spec fn crypto_drained(c: Connection, k: PacketKind) -> bool {
 /// at their offsets) from its read offset on (QS-G, QSG-G2).
 pub open spec fn crypto_read_bytes(c: Connection, k: PacketKind, n: nat) -> Seq<u8> {
     crate::reassembly::rfc_prefix(
-        crate::reassembly::rfc_received(c.crx_spec(k).inserted_frames()),
+        crate::reassembly::rfc_received(c.crypto_frames(k)),
         c.crx_spec(k).base_spec() + n,
     ).subrange(c.crx_spec(k).base_spec() as int, (c.crx_spec(k).base_spec() + n) as int)
 }

@@ -105,6 +105,7 @@ pub proof fn lemma_carries_next(o: Seq<(nat, Seq<u8>)>, n: Seq<(nat, Seq<u8>)>, 
         rfc_carries(n, s + d),
 {
     lemma_received_grown(o, n);
+    assert(forall|p: nat| p < s.len() ==> #[trigger] rfc_received(o).contains_key(p) && rfc_received(o)[p] == s[p as int]);
     assert forall|p: nat| p < (s + d).len() implies #[trigger] rfc_received(n).contains_key(p) && rfc_received(n)[p] == (s
         + d)[p as int] by {
         assert(rfc_received(o).contains_key(p));

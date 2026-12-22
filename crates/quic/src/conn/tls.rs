@@ -79,7 +79,7 @@ impl Connection {
         requires
             out.len() == n,
             out == crate::reassembly::rfc_prefix(
-                crate::reassembly::rfc_received(a.crx_spec(level).inserted_frames()),
+                crate::reassembly::rfc_received(a.crx_spec(level).history()),
                 a.crx_spec(level).base_spec() + n,
             ).subrange(a.crx_spec(level).base_spec() as int, (a.crx_spec(level).base_spec() + n) as int),
             a.wf(),
@@ -205,6 +205,7 @@ impl Connection {
                 rs: c1.rs,
                 ..c0
             }),
+            c1.written_same(c0),
         ensures
             c1.crypto_kept(c0),
             drained_kept(c1, c0),
@@ -279,6 +280,7 @@ impl Connection {
     pub(super) proof fn lemma_td_frame(c0: Connection, c1: Connection)
         requires
             c1 == (Connection { ctx_i: c1.ctx_i, ctx_h: c1.ctx_h, dead: c1.dead, ..c0 }),
+            c1.written_same(c0),
         ensures
             c1.crypto_kept(c0),
             drained_kept(c1, c0),
@@ -848,6 +850,8 @@ impl Connection {
             old(bud).n() >= 18 * crypto_read_len(*old(self), level, max) + 5608,
         ensures
             final(out)@ == crypto_read_bytes(*old(self), level, final(out)@.len()),
+            forall|p: nat| old(self).crypto_base_spec(level) <= p < old(self).crypto_base_spec(level) + final(out)@.len()
+                ==> #[trigger] old(self).crypto_received(level, p),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { crx_i: final(self).crx_i, crx_h: final(self).crx_h, crx_1: final(self).crx_1, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -918,12 +922,14 @@ impl Connection {
             final(out).cap() == old(out).cap(),
             final(out)@.len() == crypto_take(old(self).crx_spec(level), max),
             final(out)@ == crate::reassembly::rfc_prefix(
-                crate::reassembly::rfc_received(old(self).crx_spec(level).inserted_frames()),
+                crate::reassembly::rfc_received(old(self).crx_spec(level).history()),
                 old(self).crx_spec(level).base_spec() + final(out)@.len(),
             ).subrange(
                 old(self).crx_spec(level).base_spec() as int,
                 (old(self).crx_spec(level).base_spec() + final(out)@.len()) as int,
             ),
+            forall|p: nat| old(self).crx_spec(level).base_spec() <= p < old(self).crx_spec(level).base_spec() + final(out)@.len()
+                ==> #[trigger] old(self).crx_spec(level).received(p),
             final(self).crx_spec(level).wf(),
             final(self).crx_spec(level).base_spec() == old(self).crx_spec(level).base_spec() + final(out)@.len(),
             final(self).crx_spec(level).end_spec() == old(self).crx_spec(level).end_spec(),
@@ -953,6 +959,8 @@ impl Connection {
             old(bud).n() >= 18 * crypto_read_len(*old(self), level, max) + 5608,
         ensures
             final(out)@ == crypto_read_bytes(*old(self), level, final(out)@.len()),
+            forall|p: nat| old(self).crypto_base_spec(level) <= p < old(self).crypto_base_spec(level) + final(out)@.len()
+                ==> #[trigger] old(self).crypto_received(level, p),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { crx_i: final(self).crx_i, crx_h: final(self).crx_h, crx_1: final(self).crx_1, ..*old(self) }),
             final(self).wf(),

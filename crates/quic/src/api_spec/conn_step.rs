@@ -109,6 +109,7 @@ pub open spec fn conn_step_accept(
     &&& r matches Some(c) ==> c.v_streams_view() is None && c.v_dead_view() is None && c.v_events_spec().len() == 0
     // TLS has written nothing yet: it may still write a whole queue's capacity.
     &&& r matches Some(c) ==> c.v_tls_left_spec() == crate::send_stream::CRYPTO_SEND_CAP
+    &&& r matches Some(c) ==> forall|k: PacketKind| #[trigger] c.v_crypto_written_spec(k) == Seq::<u8>::empty()
     // The handshake's deadline, set here once (every other op's frame keeps it).
     &&& r matches Some(c) ==> c.v_hs_dl_spec() == crate::api_spec::p10a::hs_deadline(now) && !c.v_live(PacketKind::OneRtt)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
@@ -263,6 +264,8 @@ pub open spec fn conn_step_crypto_read(
     &&& old.v_crypto_end_spec(level) <= old.v_crypto_base_spec(level) ==> new_out.len() == 0
     // QS-G (QSG-G2): the bytes are the level's received stream from the read offset on.
     &&& new_out == v_crypto_read_bytes(old, level, new_out.len())
+    &&& forall|p: nat| old.v_crypto_base_spec(level) <= p < old.v_crypto_base_spec(level) + new_out.len()
+        ==> #[trigger] old.v_crypto_received(level, p)
     // The read hands over exactly the bytes its offset passes; no other level's moves.
     &&& new.v_crypto_kept_but(old, Some(level))
     &&& new.v_peer_tp_known_spec() == old.v_peer_tp_known_spec()

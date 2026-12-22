@@ -417,6 +417,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 lemma_superseded_rfc(v0);
             }
             self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
+            proof {
+                lemma_upto_kept(v0, self.view(), crate::api_spec::qs_tls::answers(v0.log).len() as int);
+            }
             return false;
         }
         proof {

@@ -663,6 +663,11 @@ impl Connection {
         }
     }
 
+    /// The CRYPTO frames that arrived at level `k`, in order: offset and data, whatever was discarded since.
+    pub closed spec fn crypto_frames(&self, k: PacketKind) -> Seq<(nat, Seq<u8>)> {
+        self.crx_spec(k).history()
+    }
+
     /// The Initial CRYPTO read offset has not gone back since `o`: with `crypto_read`'s drain,
     /// what quictls reads when TLS leaves Initial stays read (RFC 9001 §4.1.3). Nor has the
     /// handshake's completion been undone. Nor have the peer's transport parameters appeared:
@@ -771,6 +776,13 @@ impl Connection {
         &&& self.peer_tp is Some ==> o.peer_tp is Some
     }
 
+    /// Every level's CRYPTO frames of `o`, and later ones.
+    pub closed spec fn frames_kept_in(&self, o: Connection) -> bool {
+        &&& crate::reassembly::frames_grown(o.crx_i.history(), self.crx_i.history())
+        &&& crate::reassembly::frames_grown(o.crx_h.history(), self.crx_h.history())
+        &&& crate::reassembly::frames_grown(o.crx_1.history(), self.crx_1.history())
+    }
+
     /// `crypto_kept_bg` of the receive side, the phase and the live spaces.
     pub closed spec fn crypto_recv_kept(&self, o: Connection, skip: Option<PacketKind>, g: nat) -> bool {
         &&& self.crx_i.held_spec() <= o.crx_i.held_spec() + g
@@ -789,6 +801,7 @@ impl Connection {
         &&& self.crypto_end_spec(PacketKind::Initial) >= o.crypto_end_spec(PacketKind::Initial)
         &&& o.complete ==> self.complete
         &&& forall|p: nat| #[trigger] o.crx_i.received(p) ==> self.crx_i.received(p)
+        &&& self.frames_kept_in(o)
         &&& self.lc.phase_spec() is Open ==> o.lc.phase_spec() is Open
         &&& self.live_i ==> o.live_i
         &&& self.live_h ==> o.live_h
@@ -2047,6 +2060,7 @@ impl Connection {
         &&& r matches Some(c) ==> c.streams_view() is None && c.dead_view() is None && c.events_spec().len() == 0
         // TLS has written nothing yet: it may still write a whole queue's capacity.
         &&& r matches Some(c) ==> c.tls_left_spec() == crate::send_stream::CRYPTO_SEND_CAP
+        &&& r matches Some(c) ==> forall|k: PacketKind| #[trigger] c.crypto_written_spec(k) == Seq::<u8>::empty()
         // The handshake's deadline, set here once (every other op's frame keeps it).
         &&& r matches Some(c) ==> c.hs_dl_spec() == crate::api_spec::p10a::hs_deadline(now) && !c.live(PacketKind::OneRtt)
     }
@@ -2301,6 +2315,8 @@ impl Connection {
         &&& old.crypto_end_spec(level) <= old.crypto_base_spec(level) ==> new_out@.len() == 0
         // QS-G (QSG-G2): the bytes are the level's received stream from the read offset on.
         &&& new_out@ == crypto_read_bytes(old, level, new_out@.len())
+        &&& forall|p: nat| old.crypto_base_spec(level) <= p < old.crypto_base_spec(level) + new_out@.len()
+            ==> #[trigger] old.crypto_received(level, p)
         // The read hands over exactly the bytes its offset passes; no other level's moves.
         &&& new.crypto_kept_but(old, Some(level))
         &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
@@ -2651,6 +2667,8 @@ impl Connection {
         &&& old.crypto_end_spec(level) <= old.crypto_base_spec(level) ==> new_out@.len() == 0
         // QS-G (QSG-G2): the bytes are the level's received stream from the read offset on.
         &&& new_out@ == crypto_read_bytes(old, level, new_out@.len())
+        &&& forall|p: nat| old.crypto_base_spec(level) <= p < old.crypto_base_spec(level) + new_out@.len()
+            ==> #[trigger] old.crypto_received(level, p)
         // The read hands over exactly the bytes its offset passes; no other level's moves.
         &&& new.crypto_kept_but(old, Some(level))
         &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()

@@ -161,7 +161,9 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
         !v.h3s.conn.v_peer_tp_known_spec(),
         v.h3s.conn.v_tls_left_spec() >= quic::send_stream::CRYPTO_SEND_CAP,
         v.h3s.conn.v_phase_spec() is Open ==> !v.h3s.conn.v_live(PacketKind::OneRtt),
-        v.tls.hs.phase is Start,
+        v.tls.hs == tls::whole::hs_start(),
+        v.h3s.conn.v_crypto_written_spec(PacketKind::Initial) == Seq::<u8>::empty(),
+        v.h3s.conn.v_crypto_written_spec(PacketKind::Handshake) == Seq::<u8>::empty(),
         v.h3s.conn.v_phase_spec() is Open && v.h3s.conn.v_live(PacketKind::Initial) ==> v.h3s.conn.v_crypto_base_spec(
             PacketKind::Initial,
         ) == 0,
@@ -170,6 +172,7 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
     ensures
         qsg_core_ok(v),
 {
+    crate::api_spec::qs_tls::lemma_told_start(v);
     reveal(qsg_log_ok);
     reveal(fresh_ok);
     reveal(installed);

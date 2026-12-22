@@ -412,6 +412,12 @@ impl CryptoStream {
         rfc_received(self.hist@).contains_key(p)
     }
 
+    pub proof fn lemma_received(&self, p: nat)
+        ensures
+            self.received(p) == rfc_received(self.history()).contains_key(p),
+    {
+    }
+
     /// Read to the contiguous end: no in-order byte is left unread.
     pub open spec fn drained(&self) -> bool {
         self.base_spec() == crypto_contiguous(*self)

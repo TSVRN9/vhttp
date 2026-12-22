@@ -26,6 +26,10 @@ use tls::server::{spec_rank, SpecPhase};
 #[cfg(verus_keep_ghost)]
 use quic::conn::conn_no_revival;
 
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_tls::*;
+
 verus! {
 
 /// TLS is past its ClientHello phases and has not failed: it has given the client's transport parameters.
@@ -136,7 +140,7 @@ pub proof fn lemma_tp_kept_same(c: SpecConn, o: SpecConn)
 #[verifier::opaque]
 pub open spec fn qsg_log_ok(log: Seq<TlsCall>) -> bool {
     &&& forall|i: int|
-        0 <= i < log.len() ==> (#[trigger] log[i] matches TlsCall::Fed { level, current }
+        0 <= i < log.len() ==> (#[trigger] log[i] matches TlsCall::Fed { level, current, .. }
             ==> level_rank(level) >= level_rank(current))
     &&& forall|i: int|
         0 <= i < log.len() ==> (#[trigger] log[i] matches TlsCall::KeyChange { unread, .. } ==> unread == 0)
@@ -194,9 +198,66 @@ pub open spec fn qsg_keys_ok(v: SpecQuicServer) -> bool {
 /// `qsg_conn_ok` less the held bound, which a datagram's CRYPTO frames may break until TLS reads them (D6): what the
 /// steps inside `receive`, `accept` and `pump_backlog` carry.
 pub open spec fn qsg_core_ok(v: SpecQuicServer) -> bool {
+    &&& qsg_calls_ok(v)
+    &&& told(v)
+}
+
+/// `qsg_core_ok` less `told`: what holds between the read of a level's bytes and TLS's step on them.
+pub open spec fn qsg_calls_ok(v: SpecQuicServer) -> bool {
     &&& qsg_batch_ok(v)
     &&& qsg_known_ok(v.h3s.conn, v.tls)
     &&& qsg_done_ok(v.h3s.conn, v.tls)
+}
+
+/// What `told` reads of a step that keeps the CRYPTO state.
+pub proof fn lemma_kept_told(c: SpecConn, o: SpecConn, skip: Option<PacketKind>, g: nat)
+    requires
+        c.v_crypto_kept_bg(o, skip, g),
+    ensures
+        c.v_frames_kept_in(o),
+        c.v_written_same(o),
+        c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+        c.v_live(PacketKind::Initial) ==> o.v_live(PacketKind::Initial),
+        c.v_live(PacketKind::Handshake) ==> o.v_live(PacketKind::Handshake),
+{
+    lemma_unfold_v_crypto_kept_bg(c, o, skip, g);
+    lemma_recv_told(c, o, skip, g);
+}
+
+/// `lemma_kept_told` of the receive side.
+pub proof fn lemma_recv_told(c: SpecConn, o: SpecConn, skip: Option<PacketKind>, g: nat)
+    requires
+        c.v_crypto_recv_kept(o, skip, g),
+    ensures
+        c.v_frames_kept_in(o),
+        c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+        c.v_live(PacketKind::Initial) ==> o.v_live(PacketKind::Initial),
+        c.v_live(PacketKind::Handshake) ==> o.v_live(PacketKind::Handshake),
+{
+    lemma_unfold_v_crypto_recv_kept(c, o, skip, g);
+    lemma_unfold_v_phase_spec(c);
+    lemma_unfold_v_phase_spec(o);
+    lemma_unfold_v_live(c, PacketKind::Initial);
+    lemma_unfold_v_live(o, PacketKind::Initial);
+    lemma_unfold_v_live(c, PacketKind::Handshake);
+    lemma_unfold_v_live(o, PacketKind::Handshake);
+}
+
+/// A step that keeps the CRYPTO state keeps `told_upto`.
+pub proof fn lemma_upto_kept(o: SpecQuicServer, n: SpecQuicServer, m: int)
+    requires
+        told_upto(o, Level::Initial, Seq::empty(), m),
+        n == (SpecQuicServer { h3s: n.h3s, keys: n.keys, kp: n.kp, sec: n.sec, failed_lh: n.failed_lh, level: n.level,
+            init_end: n.init_end, init_rx: n.init_rx, ..o }),
+        n.h3s.conn.v_crypto_kept(o.h3s.conn),
+    ensures
+        told_upto(n, Level::Initial, Seq::empty(), m),
+{
+    let (c, b) = (n.h3s.conn, o.h3s.conn);
+    lemma_unfold_v_crypto_kept(c, b);
+    lemma_unfold_v_crypto_kept_g(c, b, 0);
+    lemma_kept_told(c, b, None, 0);
+    lemma_told_kept(o, n, Level::Initial, Seq::empty(), m);
 }
 
 /// `qsg_core_ok` less `qsg_known_ok` and `qsg_done_ok`: what holds while the events of TLS's last step are being applied.
@@ -386,6 +447,7 @@ pub proof fn lemma_core_kept(v0: SpecQuicServer, v1: SpecQuicServer)
         qsg_core_ok(v1),
 {
     lemma_batch_kept(v0, v1);
+    lemma_upto_kept(v0, v1, answers(v0.log).len() as int);
     reveal(qsg_known_ok);
     reveal(qsg_done_ok);
 }
@@ -530,7 +592,7 @@ pub proof fn lemma_read_elim(c: SpecConn, o: SpecConn, skip: Option<PacketKind>)
 #[verifier::spinoff_prover]
 pub proof fn lemma_core_read(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, n: nat)
     requires
-        qsg_core_ok(v0),
+        qsg_calls_ok(v0),
         level_rank(l) >= level_rank(v0.level),
         v1 == (SpecQuicServer { h3s: v1.h3s, fed_i: v1.fed_i, fed_h: v1.fed_h, ..v0 }),
         v1.v_fed_spec(Level::Initial) == v0.v_fed_spec(Level::Initial) + (if l is Initial { n } else { 0 }),
@@ -545,7 +607,7 @@ pub proof fn lemma_core_read(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, n
         conn_inv(v0.h3s.conn),
         conn_inv(v1.h3s.conn),
     ensures
-        qsg_core_ok(v1),
+        qsg_calls_ok(v1),
 {
     let c = v1.h3s.conn;
     let o = v0.h3s.conn;
@@ -730,6 +792,8 @@ pub proof fn lemma_kept_refl(c: SpecConn)
     lemma_unfold_v_crypto_kept_g(c, c, 0);
     lemma_unfold_v_crypto_kept_bg(c, c, None, 0);
     lemma_unfold_v_crypto_recv_kept(c, c, None, 0);
+    lemma_unfold_v_frames_kept_in(c, c);
+    lemma_unfold_v_written_same(c, c);
     lemma_unfold_v_phase_spec(c);
     lemma_unfold_v_crypto_base_spec(c, PacketKind::Handshake);
     lemma_unfold_v_crypto_base_spec(c, PacketKind::Initial);

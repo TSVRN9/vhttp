@@ -89,6 +89,7 @@ proof fn lemma_drain_facts(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs
             &&& spec_rank(n.phase) <= spec_rank(s.phase)
             &&& l is Initial ==> n.handshake == s.handshake
             &&& r is Ok && !(s.phase is Failed) ==> !(n.phase is Failed)
+            &&& r is Err ==> n.phase is Failed
         }),
     decreases spec_rank(s.phase),
 {
@@ -204,6 +205,15 @@ proof fn lemma_drain_more(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs,
             }
         }
     }
+}
+
+/// A refused call leaves TLS failed.
+pub proof fn theorem_err_failed(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, level: Level, data: Seq<u8>, rand: Seq<u8>)
+    ensures
+        spec_on_crypto(cfg, tp, s, level, data, rand).1 is Err ==> spec_on_crypto(cfg, tp, s, level, data, rand).0.phase
+            is Failed,
+{
+    lemma_drain_facts(cfg, tp, spec_with_reader(s, level, spec_reader(s, level) + data), level, rand, seq![]);
 }
 
 /// Before the first byte.

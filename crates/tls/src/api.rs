@@ -177,6 +177,7 @@ pub open spec fn tls_start(v: SpecTls, cfg: Seq<SpecCertChain>, tp: Seq<u8>) -> 
     &&& v.hs.phase is Start
     &&& v.hs.initial.len() == 0
     &&& v.hs.handshake.len() == 0
+    &&& v.hs == crate::whole::hs_start()
     &&& v.cfg == cfg
     &&& v.tp == tp
 }
