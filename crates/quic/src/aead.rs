@@ -1,8 +1,8 @@
 //! AEAD packet protection (RFC 9001 §5.3): the per-packet nonce and AEAD_AES_128_GCM with the
 //! header as associated data, over crypto's verified GCM.
 //!
-//! Timing (RFC 9001 §9.5), constant time in style: `nonce` runs a fixed 8 iterations with
-//! shifts and XOR only, so no branch, loop count or index depends on the packet number.
+//! Timing (RFC 9001 §9.5), constant time in style: `nonce` is straight-line, with
+//! shifts and XOR only, so no branch or index depends on the packet number.
 //! `seal_packet` and `open_packet` add no branch of their own. Not met, a known gap: the GCM
 //! work depends on the payload length, which is the packet length minus the packet number
 //! length, and nothing checks quic at the MIR or binary level.
@@ -22,6 +22,7 @@ use vstd::prelude::*;
 
 #[allow(unused_imports)]
 use crate::codes::*;
+use byteq::budget::Budget;
 use byteq::wipe::*;
 
 verus! {
@@ -256,23 +257,26 @@ pub fn nonce(iv: &[u8; 12], pn: u64) -> (n: [u8; 12])
     ensures
         n@ == rfc_nonce(iv@, pn),
 {
-    let mut n: [u8; 12] = *iv;
-    let mut i: usize = 0;
-    while i < 8
-        invariant
-            i <= 8,
-            forall|j: int|
-                0 <= j < 12 ==> #[trigger] n@[j] == if 4 <= j < 4 + i {
-                    iv@[j] ^ ((pn >> (56 - 8 * (j - 4)) as u64) as u8)
-                } else {
-                    iv@[j]
-                },
-        decreases 8 - i,
-    {
-        n[4 + i] = iv[4 + i] ^ ((pn >> (56 - 8 * i as u64)) as u8);
-        i += 1;
-    }
+    let n: [u8; 12] = [
+        iv[0],
+        iv[1],
+        iv[2],
+        iv[3],
+        iv[4] ^ ((pn >> 56u64) as u8),
+        iv[5] ^ ((pn >> 48u64) as u8),
+        iv[6] ^ ((pn >> 40u64) as u8),
+        iv[7] ^ ((pn >> 32u64) as u8),
+        iv[8] ^ ((pn >> 24u64) as u8),
+        iv[9] ^ ((pn >> 16u64) as u8),
+        iv[10] ^ ((pn >> 8u64) as u8),
+        iv[11] ^ ((pn >> 0u64) as u8),
+    ];
     proof {
+        assert forall|j: int| 0 <= j < 12 implies #[trigger] n@[j] == if 4 <= j {
+            iv@[j] ^ ((pn >> (56 - 8 * (j - 4)) as u64) as u8)
+        } else {
+            iv@[j]
+        } by {}
         let p = i2osp(pn as nat, 12);
         lemma_i2osp_len(pn as nat, 12);
         lemma2_to64();
@@ -315,20 +319,22 @@ pub fn nonce(iv: &[u8; 12], pn: u64) -> (n: [u8; 12])
 /// AEAD function is applied prior to applying header protection: callers apply `apply_hp` to
 /// `header ++ c` afterwards.
 #[ct::secret(k, pn, header, payload)]
-pub fn seal_packet(k: &PacketKeys, pn: u64, header: &[u8], payload: &[u8]) -> (c: Vec<u8>)
+pub fn seal_packet(k: &PacketKeys, pn: u64, header: &[u8], payload: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (c: Vec<u8>)
     requires
+        old(bud).n() >= c_seal(header@.len(), payload@.len()),
         pn <= PN_MAX,
         header@.len() <= MAX_UDP_PAYLOAD,
         payload@.len() <= MAX_UDP_PAYLOAD,
     ensures
         c@ == spec_gcm_seal(k.key@, rfc_nonce(k.iv@, pn), header@, payload@),
         c@.len() == payload@.len() + 16,
+        old(bud).n() - final(bud).n() <= c_seal(header@.len(), payload@.len()),
 {
     hide(spec_gcm_seal);
     hide(spec_gcm_open);
     hide(rfc_nonce);
     let n = nonce(&k.iv, pn);
-    let c = aes128_gcm_seal(k.key.as_slice(), n.as_slice(), header, payload);
+    let c = aes128_gcm_seal(k.key.as_slice(), n.as_slice(), header, payload, Tracked(bud));
     proof {
         lemma_gcm_open_seal(k.key@, n@, header@, payload@);
     }
@@ -338,19 +344,21 @@ pub fn seal_packet(k: &PacketKeys, pn: u64, header: &[u8], payload: &[u8]) -> (c
 /// AEAD_AES_128_GCM decryption with the unprotected `header` as associated data; `None` when
 /// the tag does not match.
 #[ct::secret(k, pn, header)] #[ct::public(ct)]
-pub fn open_packet(k: &PacketKeys, pn: u64, header: &[u8], ct: &[u8]) -> (r: Option<Vec<u8>>)
+pub fn open_packet(k: &PacketKeys, pn: u64, header: &[u8], ct: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
     requires
+        old(bud).n() >= c_open(header@.len(), ct@.len()),
         pn <= PN_MAX,
         header@.len() <= MAX_UDP_PAYLOAD,
         ct@.len() <= MAX_UDP_PAYLOAD,
     ensures
         r.deep_view() == spec_gcm_open(k.key@, rfc_nonce(k.iv@, pn), header@, ct@),
+        old(bud).n() - final(bud).n() <= c_open(header@.len(), ct@.len()),
 {
     hide(spec_gcm_seal);
     hide(spec_gcm_open);
     hide(rfc_nonce);
     let n = nonce(&k.iv, pn);
-    aes128_gcm_open(k.key.as_slice(), n.as_slice(), header, ct)
+    aes128_gcm_open(k.key.as_slice(), n.as_slice(), header, ct, Tracked(bud))
 }
 
 } // verus!

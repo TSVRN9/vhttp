@@ -44,7 +44,7 @@ fn crypto() -> Vec<Frame> {
 
 fn protected(p: &OutPacket, k: &PacketKeys) -> Vec<u8> {
     let mut v = Vec::new();
-    protect(p, k, &mut v);
+    protect(p, k, &mut v, Tracked::assume_new());
     v
 }
 
@@ -91,7 +91,7 @@ fn accepted_a2() -> Connection {
 
 /// Decrypts the server's datagram with the client's keys.
 fn client_open(out: &[u8]) -> Vec<Frame> {
-    match unprotect(out, &KC, &NL).0 {
+    match unprotect(out, &KC, &NL, Tracked::assume_new()) {
         Ok((Some(p), n)) => {
             assert_eq!(n, out.len());
             p.frames
@@ -128,7 +128,7 @@ fn accept_transmit_a2() {
         pn: 0,
         frames: vec![ack(2)],
     };
-    assert_eq!(unprotect(&out, &KC, &NL).0, Ok((Some(want), 42)));
+    assert_eq!(unprotect(&out, &KC, &NL, Tracked::assume_new()), Ok((Some(want), 42)));
     assert_eq!(transmit(&mut c, 0, &K, &mut out), None);
     assert!(out.is_empty());
 }
@@ -197,7 +197,7 @@ fn receive_counts_undecryptable() {
     d.extend(S1);
     d.extend([0, 0, 0x44, 0x9e]);
     d.resize(1200, 0);
-    assert_eq!(unprotect(&d, &K, &NL).0, Ok((None, 1200)));
+    assert_eq!(unprotect(&d, &K, &NL, Tracked::assume_new()), Ok((None, 1200)));
     receive(&mut c, &d, 0, 5, &rnd(2), &K);
     assert_eq!(c.largest_pn(PacketKind::Initial), Some(2));
     assert_eq!(c.phase(), Phase::Open);

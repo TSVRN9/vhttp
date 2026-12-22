@@ -227,8 +227,7 @@ fn unprotect_at_kp(
             return open_1rtt_kp(pkt, dcid, scid, token, o, x, largest[si], nn, now, pto, Tracked(b));
         }
     }
-    let (opened, Ghost(w)) = open_one(pkt, kind, o, k, largest[si]);
-    tick(Tracked(b), 0x4_0000 * (end as u64));
+    let opened = open_one(pkt, kind, o, k, largest[si], Tracked(b));
     proof {
         lemma_open_wf(pkt@, kind, o as nat, k@, largest@[si as int]);
     }

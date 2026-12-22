@@ -1,5 +1,6 @@
 //! Phase 3d datagram routing (RFC 9000 §5.2.2, §6, §10.3, §14.1).
 use quic::route::*;
+use vstd::prelude::Tracked;
 
 const C7: [u8; 8] = [0x83, 0x94, 0xc8, 0xf0, 0x3e, 0x51, 0x57, 0x08];
 
@@ -31,19 +32,19 @@ fn short(dcid: &[u8], rest: &[u8]) -> Vec<u8> {
 #[test]
 fn route_existing() {
     let t = table();
-    assert_eq!(route(&padded(hex(A2H), 1200), &t), Route::Existing(7));
-    assert_eq!(route(&short(&[0x11; 8], &[0; 20]), &t), Route::Existing(7));
+    assert_eq!(route(&padded(hex(A2H), 1200), &t, Tracked::assume_new()), Route::Existing(7));
+    assert_eq!(route(&short(&[0x11; 8], &[0; 20]), &t, Tracked::assume_new()), Route::Existing(7));
     assert_eq!(t.lookup(&C7), Some(7));
 }
 
 #[test]
 fn route_new_initial() {
     let empty = CidTable::new();
-    assert_eq!(route(&padded(hex(A2H), 1200), &empty), Route::NewInitial);
+    assert_eq!(route(&padded(hex(A2H), 1200), &empty, Tracked::assume_new()), Route::NewInitial);
     // A 7-byte DCID.
-    assert_eq!(route(&padded(hex("c00000000107 8394c8f03e5157 00 00 449e"), 1200), &empty), Route::Drop);
+    assert_eq!(route(&padded(hex("c00000000107 8394c8f03e5157 00 00 449e"), 1200), &empty, Tracked::assume_new()), Route::Drop);
     // 1199 bytes, Length 0x449d so the header still parses.
-    assert_eq!(route(&padded(hex("c000000001088394c8f03e5157080000449d"), 1199), &empty), Route::Drop);
+    assert_eq!(route(&padded(hex("c000000001088394c8f03e5157080000449d"), 1199), &empty, Tracked::assume_new()), Route::Drop);
 }
 
 #[test]
@@ -54,10 +55,10 @@ fn route_vn() {
     b.extend(hex("0a0b0c0d"));
     let t = table();
     assert_eq!(
-        route(&padded(b.clone(), 1200), &t),
+        route(&padded(b.clone(), 1200), &t, Tracked::assume_new()),
         Route::VersionNegotiation(hex("c000000000040a0b0c0d08000102030405060700000001"))
     );
-    assert_eq!(route(&padded(b, 1199), &t), Route::Drop);
+    assert_eq!(route(&padded(b, 1199), &t, Tracked::assume_new()), Route::Drop);
 }
 
 #[test]
@@ -65,12 +66,12 @@ fn route_reset() {
     let t = table();
     let r = short(&[0x22; 8], &[[0x33; 5].as_slice(), &[0x77; 16]].concat());
     assert_eq!(r.len(), 30);
-    assert_eq!(route(&r, &t), Route::Reset(7));
+    assert_eq!(route(&r, &t, Tracked::assume_new()), Route::Reset(7));
     let r2 = short(&[0x22; 8], &[[0x33; 5].as_slice(), &[0x78; 16]].concat());
-    assert_eq!(route(&r2, &t), Route::Drop);
+    assert_eq!(route(&r2, &t, Tracked::assume_new()), Route::Drop);
     // A Handshake long header with an unknown DCID.
     let hs = padded(hex("e00000000108 2222222222222222 00 4040"), 1200);
-    assert_eq!(route(&hs, &t), Route::Drop);
+    assert_eq!(route(&hs, &t, Tracked::assume_new()), Route::Drop);
 }
 
 /// §10.3: the reset check precedes NewInitial, so a long header ending in a token is a reset.
@@ -80,9 +81,9 @@ fn route_reset_before_new_initial() {
     assert!(t.has_room());
     let mut b = padded(hex("c000000001082222222222222222 0000449e"), 1200);
     b[1184..].copy_from_slice(&[0x77; 16]);
-    assert_eq!(route(&b, &t), Route::Reset(7));
+    assert_eq!(route(&b, &t, Tracked::assume_new()), Route::Reset(7));
     b[1199] = 0x78;
-    assert_eq!(route(&b, &t), Route::NewInitial);
+    assert_eq!(route(&b, &t, Tracked::assume_new()), Route::NewInitial);
 }
 
 #[test]
@@ -123,10 +124,10 @@ fn table_full() {
     assert!(!t.has_room());
     let mut unknown = hex(A2H);
     unknown[6] = 0x00;
-    assert_eq!(route(&padded(unknown, 1200), &t), Route::Drop);
+    assert_eq!(route(&padded(unknown, 1200), &t, Tracked::assume_new()), Route::Drop);
     let mut known = hex(A2H);
     known[6..14].copy_from_slice(&cid(9, 4));
-    assert_eq!(route(&padded(known, 1200), &t), Route::Existing(9));
+    assert_eq!(route(&padded(known, 1200), &t, Tracked::assume_new()), Route::Existing(9));
     // A new connection is refused, and so is a 6th entry.
     assert!(!t.apply(500, &CidUpdate::Add(vec![0xbb; 8])));
     assert!(!t.apply(3, &CidUpdate::Add(vec![0xbc; 8])));
