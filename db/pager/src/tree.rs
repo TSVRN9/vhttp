@@ -154,6 +154,16 @@ pub proof fn lemma_inside(f: int, n: int)
 {
 }
 
+/// A block has one group and one place in it.
+proof fn lemma_one_place(a: int, i: int, b: int, j: int)
+    requires
+        0 <= i < 512,
+        0 <= j < 512,
+    ensures
+        a * 512 + i == b * 512 + j ==> a == b && i == j,
+{
+}
+
 /// And nothing is where something else is.
 pub proof fn lemma_apart(p: int, q: int, t: int, u: int, s: int, r: int, e: int, g: int)
     requires
@@ -173,6 +183,17 @@ pub proof fn lemma_apart(p: int, q: int, t: int, u: int, s: int, r: int, e: int,
         t != u || e % 2 != g % 2 ==> low_block(t, e) != low_block(u, g),
         s != r || e % 2 != g % 2 ==> mid_block(s, e) != mid_block(r, g),
 {
+    let (a, i) = (p / 508, 4 + p % 508);
+    let (x, y) = (e % 2, g % 2);
+    assert(0 <= x < 2 && 0 <= y < 2);
+    assert(p == a * 508 + p % 508 && 4 <= i < 512);
+    assert(q == q / 508 * 508 + q % 508 && 0 <= q % 508 < 508);
+    lemma_one_place(a, i, q / 508, 4 + q % 508);
+    lemma_one_place(a, i, t, x);
+    lemma_one_place(a, i, s * 1020, 2 + x);
+    lemma_one_place(t, x, s * 1020, 2 + y);
+    lemma_one_place(t, x, u, y);
+    lemma_one_place(s * 1020, 2 + x, r * 1020, 2 + y);
 }
 
 // --- the tables ---
