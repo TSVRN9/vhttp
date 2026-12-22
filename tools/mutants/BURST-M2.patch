@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index 9dc665cb..dc773fc1 100644
+index 53c777578..544580bef 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -1830,6 +1830,7 @@ impl Connection {
+@@ -1845,6 +1845,7 @@ impl Connection {
              Connection::lemma_dgram_frame_keys(*old(self), s1);
          }
          if f.is_err() {

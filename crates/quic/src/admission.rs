@@ -418,18 +418,23 @@ pub struct InitialParts {
     pub token: Vec<u8>,
 }
 
-/// `initial_of`.
-pub fn initial_parts(d: &[u8]) -> (r: Option<InitialParts>)
+/// `initial_of`. With the cost of the header's parse, which the caller ticks.
+pub fn initial_parts(d: &[u8]) -> (r: (Option<InitialParts>, Ghost<nat>))
     ensures
-        match r {
+        match r.0 {
             Some(p) => initial_of(d@) == Some((p.dcid@, p.scid@, p.token@)) && p.dcid@.len() <= 20 && p.scid@.len() <= 20
                 && p.token@.len() <= d@.len(),
             None => initial_of(d@) is None,
         },
+        r.1@ <= crate::header::c_header(d@.len()),
 {
-    match parse_long_header(d) {
-        Some(Header::Long { ty: LongType::Initial, dcid, scid, token, .. }) => Some(InitialParts { dcid, scid, token }),
-        _ => None,
+    proof {
+        crate::protect::lemma_header_bounds(d@);
+    }
+    let (h, w) = parse_long_header(d);
+    match h {
+        Some(Header::Long { ty: LongType::Initial, dcid, scid, token, .. }) => (Some(InitialParts { dcid, scid, token }), w),
+        _ => (None, w),
     }
 }
 
@@ -445,12 +450,12 @@ pub fn retry_params(tp: &TransportParams, od: Vec<u8>) -> (r: TransportParams)
 
 impl RetryKey {
     /// The key `k`, 32 random bytes drawn at start.
-    pub fn new(k: [u8; 32]) -> (r: Self)
+    pub fn new(k: &[u8; 32]) -> (r: Self)
         ensures
             r.wf(),
             r.key() == k@,
     {
-        RetryKey { key: k }
+        RetryKey { key: *k }
     }
 
     /// The HMAC a token for `odcid` from `addr` expiring at `e` carries.

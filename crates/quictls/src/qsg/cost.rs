@@ -49,8 +49,8 @@ pub proof fn lemma_cost_floor(ns: nat, d: nat, n: nat)
     lemma_h3s_cost_values();
     lemma_h3_cost_values();
     lemma_qs_cost_values();
-    lemma_cost_log2_mono(ns, 0x164_0000);
-    assert(cost_log2(0x164_0000) == 24) by (compute);
+    lemma_cost_log2_mono(ns, 0xce_0000);
+    assert(cost_log2(0xce_0000) == 23) by (compute);
 }
 
 /// `x_h3s_pump(load, ns)`'s bound at the glue's largest size.
@@ -217,6 +217,17 @@ pub proof fn lemma_ledger_body(d: nat, ns: nat, n: nat)
             y <= 4 * (0x80_0000 + 0x1000 * 25),
             q >= 0x200_0000 * (t + 4096 + 1) + 0x20_0000_0000,
     ;
+}
+
+/// `end`: `H3ServerApi::close` with no reason, and the sync.
+pub proof fn lemma_ledger_end(ns: nat, n: nat)
+    requires
+        ns <= mem_h3s(),
+    ensures
+        x_h3s_bytes(0, ns) + 4 * k_h3s() <= x_qs_body(0, n),
+{
+    lemma_cost_floor(ns, B_PUMP as nat, n);
+    lemma_h3s_cost_values();
 }
 
 /// `poll_cid_updates`: `H3ServerApi::poll_cid_updates` on the same updates, and the sync.

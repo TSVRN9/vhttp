@@ -9,7 +9,7 @@ fn hex(s: &str) -> Vec<u8> {
 }
 
 fn client(b: &[u8]) -> Result<TransportParams, u64> {
-    parse_transport_params(b, true)
+    parse_transport_params(b, true).0
 }
 
 #[test]
@@ -79,9 +79,9 @@ fn tp_errors() {
     // reads back our own parameters, which never hold the first; stricter than §18.2 for a client.
     assert_eq!(client(&hex("0d00")), Err(TPE));
     assert_eq!(client(&hex("1000")), Err(TPE));
-    assert_eq!(parse_transport_params(&hex("0d00"), false), Err(TPE));
-    assert_eq!(parse_transport_params(&[&hex("1015")[..], &[0; 21]].concat(), false), Err(TPE));
-    assert_eq!(parse_transport_params(&hex("1000 1000"), false), Err(TPE));
+    assert_eq!(parse_transport_params(&hex("0d00"), false).0, Err(TPE));
+    assert_eq!(parse_transport_params(&[&hex("1015")[..], &[0; 21]].concat(), false).0, Err(TPE));
+    assert_eq!(parse_transport_params(&hex("1000 1000"), false).0, Err(TPE));
     // A duplicate known ID with differing values; uni streams 2^60+1; an empty integer value.
     assert_eq!(client(&hex("0901 00 09088000000000000001")), Err(TPE));
     assert_eq!(client(&hex("0908d000000000000001")), Err(TPE));
@@ -145,8 +145,8 @@ fn server_params_roundtrip() {
     let rest = hex("010480007530 03048000fff7 040480100000 050480010000 060480010000
                     070480010000 08024064 090103 0a0103 0b0119 0c00 0e0104");
     assert_eq!(out[head.len()..], rest[..]);
-    assert_eq!(parse_transport_params(&out, false), Ok(server_params()));
-    assert_eq!(parse_transport_params(&out, true), Err(TPE));
+    assert_eq!(parse_transport_params(&out, false).0, Ok(server_params()));
+    assert_eq!(parse_transport_params(&out, true).0, Err(TPE));
     // The proven bound that 4a's EncryptedExtensions budget relies on.
     assert!(out.len() <= MAX_SERVER_TP_LEN);
 }
@@ -159,8 +159,8 @@ fn server_params_after_retry() {
     serialize_server_params(&server_params(), &mut plain);
     serialize_server_params(&p(), &mut out);
     assert_eq!(out, [&plain[..], &hex("1008 0102030405060708")[..]].concat());
-    assert_eq!(parse_transport_params(&out, false), Ok(p()));
-    assert_eq!(parse_transport_params(&out, true), Err(TPE));
+    assert_eq!(parse_transport_params(&out, false).0, Ok(p()));
+    assert_eq!(parse_transport_params(&out, true).0, Err(TPE));
     let big = 1 << 59;
     let most = TransportParams {
         original_destination_connection_id: Some(vec![1; 20]),

@@ -35,7 +35,7 @@ use crate::pipeline::rx_keys;
 use crate::protect::*;
 use crate::protect_kp::{open_datagram_kp_b, protect_datagram_kp_b};
 use crate::tp::TransportParams;
-use byteq::budget::Budget;
+use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use h3::api::H3Api;
 use wire::varint::VARINT_MAX;
@@ -100,16 +100,18 @@ fn open_gen_kp<C: ConnKpApi>(
 /// The accepting datagram opened once (Initial keys only, nothing received before) with its authentication failures
 /// (`accept_failed`): the walk with no key phase, which reads neither `nn` nor the times
 /// (`lemma_open_datagram_kp_none_eq`).
+#[verifier::spinoff_prover]
 pub(crate) fn open_accept(d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (r: (Rx, u64))
     requires
         d@.len() <= crate::aead::MAX_UDP_PAYLOAD,
-        old(b).n() >= x_open_datagram(d@.len()),
+        old(b).n() >= x_open_work(d@.len()),
     ensures
         r.0@ == rfc_open_datagram(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]),
         r.1 as nat == accept_failed(d@, keys.deep_view()),
         forall|i: int| 0 <= i < r.0.packets.len() ==> plain_wf(#[trigger] r.0.packets@[i]@),
         r.0.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
         old(b).n() - final(b).n() <= x_open_datagram(d@.len()),
+        old(b).n() - final(b).n() <= x_open_work(d@.len()),
 {
     hide(rfc_open_datagram_kp);
     hide(rfc_open_datagram);
@@ -183,10 +185,21 @@ impl<C: ConnKpApi, H: H3Api> H3sKpApi for H3ServerG<C, H> {
         proof {
             lemma_conn_cost_values();
             lemma_h3s_cost_values();
+            assert(c_h3s_byte() * (d@.len() as nat + 1) == 0x10_0000 * d@.len() + 0x10_0000) by (nonlinear_arith)
+                requires
+                    c_h3s_byte() == 0x10_0000,
+            ;
             reveal(h3s_step_refeed_kp);
         }
         let ghost c0 = self.conn.view();
-        let hdr = match refeed_gate(&self.conn, d, Tracked(b)) {
+        let (hdr, Ghost(w)) = refeed_gate(&self.conn, d, Tracked(b));
+        // the header's parse, `c_header(d)`
+        tick(Tracked(b), 24);
+        if d.len() > 0 {
+            tick(Tracked(b), d.len() as u64);
+        }
+        assert(w <= d.len() + 24);
+        let hdr = match hdr {
             Some(h) => h,
             None => return,
         };

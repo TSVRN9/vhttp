@@ -173,7 +173,7 @@ impl HeadDec for HdrDec {
             },
             Err(BoundedError::OverBudget) => {
                 idx.discard(Tracked(bud));
-                Err(ReqError::Stream(H3_EXCESSIVE_LOAD))
+                Err(ReqError::HeadTooLarge)
             },
             Ok(sec) => {
                 let cl = sec.content_length();
@@ -185,7 +185,7 @@ impl HeadDec for HdrDec {
         }
     }
 
-    fn trailers_b(self, cl: Option<u64>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<Section, ReqError>)
+    fn trailers_b(self, cl: Option<u64>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<SecTrailers, ReqError>)
         ensures
             r matches Err(e) ==> allowed_hdr_err(Phase::Body { cl_left: cl }, self.q(), e),
     {
@@ -194,17 +194,22 @@ impl HeadDec for HdrDec {
         proof {
             theorem_section(q);
         }
-        idx.discard(Tracked(bud));
         match dec.finish(Tracked(bud)) {
-            Err(BoundedError::Qpack(c)) => Err(ReqError::Connection(c)),
-            Err(BoundedError::OverBudget) => Err(ReqError::Stream(H3_EXCESSIVE_LOAD)),
+            Err(e) => {
+                idx.discard(Tracked(bud));
+                match e {
+                    BoundedError::Qpack(c) => Err(ReqError::Connection(c)),
+                    BoundedError::OverBudget => Err(ReqError::Stream(H3_EXCESSIVE_LOAD)),
+                }
+            },
             Ok(sec) => {
                 proof {
                     lemma_trailers(x, sec@);
                 }
                 if x.tr {
-                    Ok(sec)
+                    Ok(SecTrailers::assemble(sec, idx))
                 } else {
+                    idx.discard(Tracked(bud));
                     sec.discard(Tracked(bud));
                     Err(ReqError::Stream(H3_MESSAGE_ERROR))
                 }

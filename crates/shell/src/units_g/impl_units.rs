@@ -5,6 +5,8 @@
 //! (`tail_view`).
 use byteq::wipe::*;
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quictls::api::qs_told;
 
 use super::costs::*;
 use super::events::*;
@@ -25,7 +27,10 @@ use crate::io::rand_of;
 use crate::io::{Io, RAND_POOL};
 #[cfg(verus_keep_ghost)]
 use loader::load::config_of;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use loader::load::c_load;
 use loader::load::load;
+use loader::load::LoadErr;
 #[allow(unused_imports)]
 use crate::theorem::*;
 use crate::timers::TimerIndex;
@@ -133,7 +138,7 @@ pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): T
             i <= MAX_PATHS,
             b0 == old(b).n(),
             b0 >= PATH_SCAN,
-            b0 - b.n() == i * 20,
+            b0 - b.n() == i * ADDR_CMP,
             free matches Some(p) ==> p < i && a@[p as int] is None,
             free is None ==> forall|p: int| 0 <= p < i ==> #[trigger] a@[p] is Some,
             forall|p: int| 0 <= p < i ==> #[trigger] a@[p] != Some(*from),
@@ -161,33 +166,58 @@ pub(crate) fn addr_eq(x: &Addr, y: &Addr) -> (r: bool)
     ensures
         r == (*x == *y),
 {
+    bytes_eq(&x.b, &y.b) && bytes_eq(&x.local, &y.local) && bytes_eq(&x.link, &y.link)
+}
+
+fn bytes_eq<const N: usize>(x: &[u8; N], y: &[u8; N]) -> (r: bool)
+    ensures
+        r == (*x == *y),
+{
     let mut i: usize = 0;
-    while i < 19
+    while i < N
         invariant
-            i <= 19,
-            forall|j: int| 0 <= j < i ==> x.b@[j] == y.b@[j],
-        decreases 19 - i,
+            i <= N,
+            forall|j: int| 0 <= j < i ==> x@[j] == y@[j],
+        decreases N - i,
     {
-        if x.b[i] != y.b[i] {
+        if x[i] != y[i] {
             return false;
         }
         i += 1;
     }
-    assert(x.b =~= y.b);
+    assert(x@ =~= y@);
+    assert(*x =~= *y);
     true
 }
 
 /// Our transport parameters (today's `crates/server` `local_params`): the receive windows `local_tp_ok` pins.
-pub(crate) fn local_tp() -> (r: TransportParams) {
+pub(crate) fn local_tp() -> (r: TransportParams)
+    ensures
+        quic::tp::tp_cids_ok(r@),
+        own_tp_ok(r),
+{
+    proof {
+        quic::ring::lemma_local_windows_ok(
+            quic::ring::LOCAL_MAX_DATA,
+            0,
+            quic::ring::MAX_RECV_WINDOW,
+            quic::ring::MAX_RECV_WINDOW,
+        );
+    }
     let mut t = default_transport_params();
     t.max_idle_timeout = 30000;
     t.initial_max_data = quic::ring::LOCAL_MAX_DATA;
     t.initial_max_stream_data_bidi_remote = quic::ring::MAX_RECV_WINDOW;
     t.initial_max_stream_data_uni = quic::ring::MAX_RECV_WINDOW;
-    t.initial_max_streams_bidi = 100;
-    t.initial_max_streams_uni = 8;
+    t.initial_max_streams_bidi = quic::streams::MAX_LOCAL_STREAMS;
+    t.initial_max_streams_uni = quic::streams::MAX_LOCAL_UNI;
     t.active_connection_id_limit = 2;
     t.disable_active_migration = true;
+    proof {
+        reveal(own_tp_ok);
+        assert(1u64 << 60 == 0x1000_0000_0000_0000 && 1u64 << 14 == 0x4000) by (bit_vector);
+        assert(quic::tp::server_tp_wf(quic::handshake::local_fill(t@)));
+    }
     t
 }
 
@@ -202,11 +232,29 @@ pub open spec fn holed<'a, S: QsNeeds<'a>, R: RouteApi>(
     pumped: bool,
     base0: SpecServer,
 ) -> bool {
+    &&& holed_tables(a, z, c, pumped, base0)
+    &&& holed_view(a, c, base0)
+    &&& z.route == a.route
+    &&& g.hshake == handshakes(a.v@).contains(c)
+    &&& g.q.wf()
+    &&& addrs_ok(g.addrs, base0.slots[c].addrs)
+    &&& S::qs_paths(g.q.view()).subset_of(base0.slots[c].addrs.dom())
+    &&& base0.slots[c].q == g.q.view() && hs_at(base0.slots[c])
+}
+
+/// `holed`'s part on the tables but the route table.
+pub open spec fn holed_tables<'a, S: QsNeeds<'a>, R: RouteApi>(
+    a: UnitsG<'a, S, R>,
+    z: UnitsG<'a, S, R>,
+    c: ConnId,
+    pumped: bool,
+    base0: SpecServer,
+) -> bool {
     &&& a.inv()
     &&& c < MAX_CONNS
     &&& z.slots@ == a.slots@.update(c as int, None)
-    &&& z.cfg == a.cfg && z.tp == a.tp && z.names == a.names && z.adm == a.adm
-    &&& z.route == a.route && z.timers == a.timers
+    &&& z.cfg == a.cfg && z.names == a.names && z.stop == a.stop && z.tp == a.tp && z.adm == a.adm
+    &&& z.timers == a.timers
     &&& z.v == a.v
     &&& z.backlog.wf() && z.backlog.cap() == MAX_CONNS
     &&& if pumped {
@@ -220,13 +268,12 @@ pub open spec fn holed<'a, S: QsNeeds<'a>, R: RouteApi>(
     &&& z.free.items().len() + base0.slots.dom().len() == MAX_CONNS
     &&& forall|d: ConnId| d < MAX_CONNS ==> (#[trigger] z.free.items().contains(d as u32) <==> !base0.slots.contains_key(d))
     &&& z.hs == a.hs
-    &&& g.hshake == handshakes(a.v@).contains(c)
-    &&& g.q.wf()
-    &&& addrs_ok(g.addrs, base0.slots[c].addrs)
-    &&& S::qs_paths(g.q.view()).subset_of(base0.slots[c].addrs.dom())
-    &&& base0.cfg == a.v@.cfg && base0.last_now == a.v@.last_now
+}
+
+/// `holed`'s part on the view template: `a`'s view but for slot `c` and a longer history.
+pub open spec fn holed_view<'a, S: QsNeeds<'a>, R: RouteApi>(a: UnitsG<'a, S, R>, c: ConnId, base0: SpecServer) -> bool {
+    &&& base0.cfg == a.v@.cfg && base0.stop == a.v@.stop && base0.last_now == a.v@.last_now
     &&& base0.slots.contains_key(c)
-    &&& base0.slots[c].q == g.q.view() && hs_at(base0.slots[c])
     &&& base0.slots.dom() == a.v@.slots.dom().insert(c)
     &&& forall|d: ConnId| d != c && #[trigger] a.v@.slots.contains_key(d) ==> base0.slots[d] == a.v@.slots[d]
     &&& base0.timers == a.v@.timers && base0.route == a.v@.route && base0.backlog == a.v@.backlog
@@ -234,6 +281,34 @@ pub open spec fn holed<'a, S: QsNeeds<'a>, R: RouteApi>(
     &&& base0.slots.dom().len() <= MAX_CONNS
     &&& base0.hist.len() >= a.v@.hist.len()
     &&& base0.hist.take(a.v@.hist.len() as int) == a.v@.hist
+}
+
+/// The first view of a unit's tail against its template `base0`: slot `c` as the main call left it.
+pub open spec fn first_view(old: SpecServer, base0: SpecServer, v0: SpecServer, c: ConnId) -> bool {
+    &&& v0.slots.dom() == base0.slots.dom()
+    &&& v0.slots[c].q == base0.slots[c].q
+    &&& v0.slots[c].addrs == base0.slots[c].addrs
+    &&& v0.slots[c].started == base0.slots[c].started
+    &&& v0.route == base0.route
+    &&& v0.hist == base0.hist
+    &&& units_frame(old, v0, Some(c))
+}
+
+/// The template the tail's views are read from once slot `c` is settled (`put_back`): its slot, and the timers and
+/// ring of `z`.
+pub open spec fn back_base<'a, S: QsNeeds<'a>, R: RouteApi>(
+    old: SpecServer,
+    z: UnitsG<'a, S, R>,
+    c: ConnId,
+    base0: SpecServer,
+    sl: SpecSlot,
+) -> SpecServer {
+    SpecServer {
+        slots: base0.slots.insert(c, sl),
+        timers: timers_at(old.timers, z.timers.view(), c),
+        backlog: ring_view(z.backlog.items()),
+        ..base0
+    }
 }
 
 /// The handshake count is within the slots (`settle`'s bound).
@@ -245,6 +320,116 @@ pub proof fn lemma_hs_cap(v: SpecServer)
         handshakes(v).len() <= MAX_CONNS,
 {
     vstd::set_lib::lemma_len_subset(handshakes(v), v.slots.dom());
+}
+
+/// T6's count: the handshake set moved by `c` alone.
+proof fn lemma_count(v0: SpecServer, w: SpecServer, c: ConnId)
+    requires
+        v0.slots.dom().finite(),
+        units_frame(v0, w, Some(c)),
+    ensures
+        handshakes(w).len() as int == handshakes(v0).len() as int - (if handshakes(v0).contains(c) {
+            1int
+        } else {
+            0int
+        }) + (if w.slots.contains_key(c) && in_handshake(w.slots[c].q) {
+            1int
+        } else {
+            0int
+        }),
+{
+    let h0 = handshakes(v0);
+    let h1 = handshakes(w);
+    assert(h0.subset_of(v0.slots.dom()));
+    vstd::set_lib::lemma_len_subset(h0, v0.slots.dom());
+    assert(h1.remove(c) =~= h0.remove(c)) by {
+        assert forall|d: ConnId| d != c implies h1.contains(d) == h0.contains(d) by {
+            if v0.slots.contains_key(d) {
+                assert(w.slots[d] == v0.slots[d]);
+            }
+            if w.slots.contains_key(d) {
+                assert(v0.slots.contains_key(d));
+            }
+        }
+    }
+    if h1.contains(c) {
+        assert(h1 =~= h0.remove(c).insert(c));
+    } else {
+        assert(h1 =~= h0.remove(c));
+    }
+}
+
+/// The timer's step leaves its slot ready for the unit's tail: its CIDs are the pool's, its paths and deadline kept.
+proof fn lemma_timer_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQuicServer, now: u64, rnd: Seq<u8>, ev: Seq<AppEvent>)
+    requires
+        units_inv(v0),
+        routes_ok::<S>(v0.slots, v0.route),
+        v0.slots.contains_key(c),
+        rnd.len() == RAND_POOL,
+        fresh_pool(rnd, v0.route, None),
+        timeout_step(v0.slots[c].q, now, rand_of(rnd).conn, q, ev),
+    ensures
+        hs_at(SpecSlot { q, ..v0.slots[c] }),
+        S::qs_paths(q).subset_of(S::qs_paths(v0.slots[c].q)),
+        tail_pre::<S>(v0.route, c, q, part_ranges(rand_of(rnd).conn)),
+{
+    let q0 = v0.slots[c].q;
+    let ks = part_ranges(rand_of(rnd).conn);
+    quictls::api::lemma_hs_dl(q0, q);
+    lemma_slot_hs(v0, c, q);
+    S::lemma_paths(q0, q, 0);
+    S::lemma_routed(q0, q, arbitrary(), arbitrary(), arbitrary(), now, arbitrary(), rand_of(rnd).conn, ev, arbitrary(),
+        arbitrary(), arbitrary(), arbitrary());
+    S::lemma_issues(q0, q, arbitrary(), arbitrary(), now, arbitrary(), rand_of(rnd).conn, ev, arbitrary(), arbitrary(),
+        arbitrary(), arbitrary());
+    lemma_ks_pool(rnd, v0.route, None, ks);
+    lemma_pre_slot::<S>(v0, c, q, ks);
+}
+
+/// `lemma_timer_pre` for the backlog's step.
+proof fn lemma_pump_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQuicServer, now: u64, rnd: Seq<u8>, ev: Seq<AppEvent>, prog: (nat, nat, nat))
+    requires
+        units_inv(v0),
+        routes_ok::<S>(v0.slots, v0.route),
+        v0.slots.contains_key(c),
+        rnd.len() == RAND_POOL,
+        fresh_pool(rnd, v0.route, None),
+        pump_step(v0.slots[c].q, now, rand_of(rnd), q, ev, prog),
+    ensures
+        hs_at(SpecSlot { q, ..v0.slots[c] }),
+        S::qs_paths(q).subset_of(S::qs_paths(v0.slots[c].q)),
+        tail_pre::<S>(v0.route, c, q, rand_ranges(rand_of(rnd))),
+{
+    let q0 = v0.slots[c].q;
+    let ks = rand_ranges(rand_of(rnd));
+    quictls::api::lemma_hs_dl(q0, q);
+    lemma_slot_hs(v0, c, q);
+    S::lemma_paths(q0, q, 0);
+    S::lemma_routed(q0, q, arbitrary(), arbitrary(), arbitrary(), now, rand_of(rnd), arbitrary(), ev, prog, arbitrary(),
+        arbitrary(), arbitrary());
+    S::lemma_issues(q0, q, arbitrary(), arbitrary(), now, rand_of(rnd), arbitrary(), ev, prog, arbitrary(), arbitrary(),
+        arbitrary());
+    lemma_ks_pool(rnd, v0.route, None, ks);
+    lemma_pre_slot::<S>(v0, c, q, ks);
+}
+
+/// `lemma_timer_pre` for a stopping server's step, which issues no CID.
+proof fn lemma_part_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, q: SpecQuicServer, end: bool, now: u64)
+    requires
+        units_inv(v0),
+        routes_ok::<S>(v0.slots, v0.route),
+        v0.slots.contains_key(c),
+        part_step(v0.slots[c].q, end, now, q),
+    ensures
+        hs_at(SpecSlot { q, ..v0.slots[c] }),
+        S::qs_paths(q).subset_of(S::qs_paths(v0.slots[c].q)),
+        tail_pre::<S>(v0.route, c, q, Seq::empty()),
+{
+    let q0 = v0.slots[c].q;
+    quictls::api::lemma_hs_dl(q0, q);
+    lemma_slot_hs(v0, c, q);
+    S::lemma_part(q0, q, end, now);
+    lemma_pre_slot::<S>(v0, c, q, Seq::empty());
 }
 
 /// The timer unit's step (`unit_step`'s `Timer` arm) from its main step's view `s1`.
@@ -321,6 +506,32 @@ pub open spec fn unit_end(old: SpecServer, r: UnitOut, new: SpecServer) -> bool 
     &&& unit_frame(old, new, r.0)
 }
 
+/// `part_step` on connection `q`: the GOAWAY, or the end.
+fn part_call<'a, S: QsNeeds<'a>>(q: &mut S, end: bool, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<AppEvent>)
+    requires
+        old(q).wf(),
+        old(b).n() >= x_q(QS_EVENTS_CAP as nat),
+    ensures
+        final(q).wf(),
+        part_step(old(q).view(), end, now, final(q).view()),
+        qs_told(final(q).view()),
+        end ==> !conn_open(final(q).view()),
+        ev.wf(),
+        ev.cap() == 0,
+        old(b).n() - final(b).n() <= x_q(QS_EVENTS_CAP as nat),
+{
+    proof {
+        q.lemma_wf();
+        lemma_part_cost(q.mem_len());
+    }
+    if end || !q.h3_started(Tracked(b)) {
+        q.end(now, Tracked(b));
+        CapVec::new(0)
+    } else {
+        q.goaway(Tracked(b))
+    }
+}
+
 /// Whether the backlog unit drops connection `q` (N3). N8: a drained connection is droppable, so it does.
 fn droppable<'a, S: QsNeeds<'a>>(q: &S, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
     requires
@@ -351,7 +562,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         ensures
             r == old(self).slots@[c as int],
             final(self).slots@ == old(self).slots@.update(c as int, None),
-            final(self).cfg == old(self).cfg && final(self).tp == old(self).tp && final(self).names == old(self).names && final(self).adm == old(self).adm && final(self).free == old(self).free,
+            final(self).cfg == old(self).cfg && final(self).names == old(self).names && final(self).stop == old(self).stop && final(self).tp == old(self).tp && final(self).adm == old(self).adm && final(self).free == old(self).free,
             final(self).route == old(self).route && final(self).timers == old(self).timers,
             final(self).backlog == old(self).backlog && final(self).hs == old(self).hs && final(self).v == old(self).v,
             final(self).handler == old(self).handler,
@@ -370,7 +581,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(b).n() >= 1,
         ensures
             final(self).slots@ == old(self).slots@.update(c as int, x),
-            final(self).cfg == old(self).cfg && final(self).tp == old(self).tp && final(self).names == old(self).names && final(self).adm == old(self).adm && final(self).free == old(self).free,
+            final(self).cfg == old(self).cfg && final(self).names == old(self).names && final(self).stop == old(self).stop && final(self).tp == old(self).tp && final(self).adm == old(self).adm && final(self).free == old(self).free,
             final(self).route == old(self).route && final(self).timers == old(self).timers,
             final(self).backlog == old(self).backlog && final(self).hs == old(self).hs && final(self).v == old(self).v,
             final(self).handler == old(self).handler,
@@ -427,9 +638,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     {
         let ghost b0 = b.n();
         let ghost cc = c as u64;
-        let ghost i1 = self.backlog.items();
         let mut g = g;
-        let ghost gh0 = g.hshake;
         proof {
             lemma_envelope_values();
             lemma_ev_drop_values();
@@ -441,32 +650,121 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_q_le(0, 0, g.q.mem_len());
         }
         let kept = !pumped || !droppable(&g.q, Tracked(b));
-        let ghost qf = g.q.view();
-        let ghost mf = g.q.mem_len();
-        let ghost td = self.route.view();
-        let mut x: Option<SlotG<S>> = None;
-        if kept {
-            proof {
-                a.timers.lemma_count_cap();
-                lemma_hs_cap(a.v@);
-            }
-            settle(&mut g, &mut self.timers, &mut self.backlog, &mut self.hs, c as u32, Tracked(b));
-            x = Some(g);
-        } else {
-            self.drop_slot(c, g, Ghost(base0), Tracked(b));
-        }
-        let ghost td = self.route.view();
-        let ghost sl = SpecSlot { q: qf, mem: mf, ..base0.slots[cc] };
-        let ghost base = SpecServer {
-            slots: base0.slots.insert(cc, sl),
-            timers: timers_at(a.v@.timers, self.timers.view(), cc),
-            backlog: ring_view(self.backlog.items()),
-            ..base0
-        };
         proof {
             lemma_chain_hs(a.names@, qs, ts, cc);
         }
-        self.put_back(c, x, pumped, kept, Ghost(a), Ghost(base0), Ghost(base), Ghost(qs), Ghost(ts), Ghost(td), Ghost(i1), Ghost(gh0), Tracked(b))
+        if kept {
+            self.finish_kept(c, g, pumped, Ghost(a), Ghost(base0), Ghost(qs), Ghost(ts), Tracked(b))
+        } else {
+            self.finish_gone(c, g, Ghost(a), Ghost(base0), Ghost(qs), Ghost(ts), Tracked(b))
+        }
+    }
+
+    /// `finish` between the tail and the slot's return: `holed` but for the route table, moved along `ts`, and slot
+    /// `c`'s connection, moved along `qs`.
+    pub open spec fn mid(
+        &self,
+        a: Self,
+        c: usize,
+        g: SlotG<S>,
+        pumped: bool,
+        base0: SpecServer,
+        qs: Seq<SpecQuicServer>,
+        ts: Seq<SpecTable>,
+    ) -> bool {
+        &&& holed_tables(a, *self, c as u64, pumped, base0)
+        &&& holed_view(a, c as u64, base0)
+        &&& hs_at(base0.slots[c as u64])
+        &&& g.hshake == handshakes(a.v@).contains(c as u64)
+        &&& g.q.wf()
+        &&& g.q.view() == qs.last()
+        &&& addrs_ok(g.addrs, base0.slots[c as u64].addrs)
+        &&& S::qs_paths(qs.last()).subset_of(base0.slots[c as u64].addrs.dom())
+        &&& tail_chain(a.names@, qs, ts, c as u64)
+        &&& qs[0] == base0.slots[c as u64].q
+        &&& ts[0] == a.v@.route
+        &&& tail_post::<S>(a.v@.route, c as u64, qs.last(), ts.last())
+        &&& quictls::api::hs_dl_kept(qs[0], qs.last())
+        &&& self.route.wf()
+        &&& self.route.view() == ts.last()
+    }
+
+    /// `finish`'s end for a slot that stays: its bookkeeping (`settle`), then its return to the table.
+    #[verifier::spinoff_prover]
+    fn finish_kept(
+        &mut self,
+        c: usize,
+        g: SlotG<S>,
+        pumped: bool,
+        Ghost(a): Ghost<Self>,
+        Ghost(base0): Ghost<SpecServer>,
+        Ghost(qs): Ghost<Seq<SpecQuicServer>>,
+        Ghost(ts): Ghost<Seq<SpecTable>>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: UnitOut)
+        requires
+            old(self).mid(a, c, g, pumped, base0, qs, ts),
+            old(b).n() >= 4 * x_q(0) + x_tm() + 1,
+        ensures
+            final(self).inv(),
+            unit_end(a.v@, r, final(self).view_spec()),
+            r.1@ == c as u64,
+            r.0 == Some(c as u64),
+            final(self).v@.slots.contains_key(c as u64) && final(self).v@.slots[c as u64].q == qs.last(),
+            final(self).v@.hist == base0.hist,
+            first_view(a.v@, base0, r.2@[0], c as u64),
+            old(b).n() - final(b).n() <= 4 * x_q(0) + x_tm() + 1,
+    {
+        let ghost cc = c as u64;
+        let ghost i1 = self.backlog.items();
+        let mut g = g;
+        let ghost gh0 = g.hshake;
+        proof {
+            g.q.lemma_wf();
+            a.timers.lemma_count_cap();
+            lemma_hs_cap(a.v@);
+        }
+        settle(&mut g, &mut self.timers, &mut self.backlog, &mut self.hs, c as u32, Tracked(b));
+        let ghost sl = SpecSlot { q: qs.last(), mem: g.q.mem_len(), ..base0.slots[cc] };
+        let ghost base = back_base(a.v@, *self, cc, base0, sl);
+        self.put_back(c, Some(g), pumped, true, Ghost(a), Ghost(base0), Ghost(base), Ghost(qs), Ghost(ts), Ghost(ts.last()), Ghost(i1), Ghost(gh0), Tracked(b))
+    }
+
+    /// `finish`'s end for a droppable slot of the backlog unit (N3): `drop_slot`, then the hole in the table.
+    #[verifier::spinoff_prover]
+    fn finish_gone(
+        &mut self,
+        c: usize,
+        g: SlotG<S>,
+        Ghost(a): Ghost<Self>,
+        Ghost(base0): Ghost<SpecServer>,
+        Ghost(qs): Ghost<Seq<SpecQuicServer>>,
+        Ghost(ts): Ghost<Seq<SpecTable>>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: UnitOut)
+        requires
+            old(self).mid(a, c, g, true, base0, qs, ts),
+            slot_droppable(qs.last()),
+            old(b).n() >= quic::api::route::x_route_remove(crate::cost::ROUTE_N as nat) + x_tm() + x_q(0) + 1,
+        ensures
+            final(self).inv(),
+            unit_end(a.v@, r, final(self).view_spec()),
+            r.1@ == c as u64,
+            r.0 is None,
+            final(self).v@.hist == base0.hist,
+            first_view(a.v@, base0, r.2@[0], c as u64),
+            old(b).n() - final(b).n() <= quic::api::route::x_route_remove(crate::cost::ROUTE_N as nat) + x_tm() + x_q(0) + 1,
+    {
+        let ghost cc = c as u64;
+        let ghost i1 = self.backlog.items();
+        let ghost gh0 = g.hshake;
+        let ghost sl = SpecSlot { q: qs.last(), mem: g.q.mem_len(), ..base0.slots[cc] };
+        proof {
+            g.q.lemma_wf();
+        }
+        self.drop_slot(c, g, Ghost(base0), Tracked(b));
+        let ghost base = back_base(a.v@, *self, cc, base0, sl);
+        self.put_back(c, None, true, false, Ghost(a), Ghost(base0), Ghost(base), Ghost(qs), Ghost(ts), Ghost(self.route.view()), Ghost(i1), Ghost(gh0), Tracked(b))
     }
 
     /// The backlog unit's drop of slot `c`, droppable (N3): its table entries, its timer, its slot freed, and its
@@ -504,7 +802,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).slots == old(self).slots,
             final(self).backlog == old(self).backlog,
             final(self).v == old(self).v,
-            final(self).cfg == old(self).cfg && final(self).tp == old(self).tp && final(self).names == old(self).names && final(self).adm == old(self).adm,
+            final(self).cfg == old(self).cfg && final(self).names == old(self).names && final(self).stop == old(self).stop && final(self).tp == old(self).tp && final(self).adm == old(self).adm,
             old(b).n() - final(b).n() <= quic::api::route::x_route_remove(crate::cost::ROUTE_N as nat) + x_tm() + x_q(0),
     {
         proof {
@@ -561,15 +859,16 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& c < MAX_CONNS
         &&& base0.slots.contains_key(c as u64)
         &&& base0.slots.dom() == a.v@.slots.dom().insert(c as u64)
-        &&& base0.cfg == a.v@.cfg && base0.last_now == a.v@.last_now
+        &&& base0.cfg == a.v@.cfg && base0.stop == a.v@.stop && base0.last_now == a.v@.last_now
         &&& forall|d: ConnId| d != c as u64 && #[trigger] a.v@.slots.contains_key(d) ==> base0.slots[d] == a.v@.slots[d]
         &&& base0.timers == a.v@.timers && base0.route == a.v@.route && base0.backlog == a.v@.backlog
         &&& base0.size == base0.slots.dom().len()
         &&& base0.slots.dom().len() <= MAX_CONNS
         &&& self.slots@ == a.slots@.update(c as int, None)
-        &&& self.cfg == a.cfg && self.names == a.names && self.tp == a.tp && self.adm == a.adm
+        &&& self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.tp == a.tp && self.adm == a.adm
         &&& tail_chain(a.names@, qs, ts, c as u64)
         &&& ts[0] == a.v@.route
+        &&& qs[0] == base0.slots[c as u64].q
         &&& self.route.wf()
         &&& tail_post::<S>(a.v@.route, c as u64, qs.last(), ts.last())
         &&& base == (SpecServer {
@@ -602,7 +901,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& pumped ==> a.backlog.items().len() > 0 && a.backlog.items()[0] == c as u32
         &&& kept ==> (self.backlog.items() == i1 || self.backlog.items() == i1.push(c as u32))
         &&& !kept ==> self.backlog.items() == i1
-        &&& kept && qs.last().v_conn_spec().v_phase_spec() is Closed ==> self.backlog.items().contains(c as u32)
+        &&& kept && work_due(qs.last()) ==> self.backlog.items().contains(c as u32)
         &&& self.free.wf() && self.free.cap() == MAX_CONNS
         &&& kept ==> self.free.items().len() + base0.slots.dom().len() == MAX_CONNS && forall|d: ConnId|
             d < MAX_CONNS ==> (#[trigger] self.free.items().contains(d as u32) <==> !base0.slots.contains_key(d))
@@ -644,16 +943,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             r.0 == (if kept { Some(c as u64) } else { None }),
             kept ==> final(self).v@.slots.contains_key(c as u64) && final(self).v@.slots[c as u64].q == qs.last(),
             final(self).v@.hist == base0.hist,
-            ({
-                let v0 = r.2@[0];
-                &&& v0.slots.dom() == base0.slots.dom()
-                &&& v0.slots[c as u64].q == qs[0]
-                &&& v0.slots[c as u64].addrs == base0.slots[c as u64].addrs
-                &&& v0.slots[c as u64].started == base0.slots[c as u64].started
-                &&& v0.route == base0.route
-                &&& v0.hist == base0.hist
-                &&& units_frame(a.v@, v0, Some(c as u64))
-            }),
+            first_view(a.v@, base0, r.2@[0], c as u64),
             old(b).n() - final(b).n() == 1,
     {
         let ghost cc = c as u64;
@@ -664,12 +954,118 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             assert(self.slots@ =~= a.slots@.update(c as int, xg));
             self.lemma_finish(a, c, xg, pumped, kept, base0, base, qs, ts, td, i1, gh0);
+            assert(vs[0] == kept_view(base, cc, qs[0], ts[0]));
+            assert(vs[0].slots.dom() =~= base0.slots.dom());
             if kept {
                 assert(vs.len() == qs.len() && qs.len() > 0);
                 assert(vs.last() == kept_view(base, cc, qs.last(), ts.last()));
             }
         }
         (if kept { Some(c as u64) } else { None }, Ghost(cc), Ghost(vs))
+    }
+
+    /// The free ring holds the slots the view lacks: `base0`'s, and `c` too once it is dropped.
+    proof fn lemma_free_after(&self, base0: SpecServer, c: ConnId, kept: bool)
+        requires
+            c < MAX_CONNS,
+            base0.slots.contains_key(c),
+            base0.slots.dom().finite(),
+            self.v@.slots.dom() =~= if kept {
+                base0.slots.dom()
+            } else {
+                base0.slots.dom().remove(c)
+            },
+            self.free.wf() && self.free.cap() == MAX_CONNS,
+            self.free.items().len() + base0.slots.dom().len() == MAX_CONNS + (if kept { 0int } else { 1int }),
+            forall|d: ConnId|
+                d < MAX_CONNS ==> (#[trigger] self.free.items().contains(d as u32) <==> (!base0.slots.contains_key(d) || (!kept && d
+                    == c))),
+        ensures
+            self.free_ok(),
+    {
+        assert forall|d: ConnId| d < MAX_CONNS implies (#[trigger] self.free.items().contains(d as u32) <==> !self.v@.slots.contains_key(d)) by {
+            assert(self.v@.slots.contains_key(d) == self.v@.slots.dom().contains(d));
+            assert(base0.slots.contains_key(d) == base0.slots.dom().contains(d));
+        }
+    }
+
+    /// `lemma_finish`'s template: `base` is `a`'s view but for slot `c`, its timer and its place in the ring.
+    #[verifier::spinoff_prover]
+    proof fn lemma_finish_base(
+        &self,
+        a: Self,
+        c: usize,
+        pumped: bool,
+        kept: bool,
+        base0: SpecServer,
+        base: SpecServer,
+        qs: Seq<SpecQuicServer>,
+        ts: Seq<SpecTable>,
+        td: SpecTable,
+        i1: Seq<u32>,
+    )
+        requires
+            a.inv(),
+            c < MAX_CONNS,
+            base0.slots.contains_key(c as u64),
+            base0.slots.dom() == a.v@.slots.dom().insert(c as u64),
+            base0.cfg == a.v@.cfg && base0.stop == a.v@.stop && base0.last_now == a.v@.last_now,
+            forall|d: ConnId| d != c as u64 && #[trigger] a.v@.slots.contains_key(d) ==> base0.slots[d] == a.v@.slots[d],
+            base0.timers == a.v@.timers && base0.route == a.v@.route && base0.backlog == a.v@.backlog,
+            base0.size == base0.slots.dom().len(),
+            base0.slots.dom().len() <= MAX_CONNS,
+            base == (SpecServer {
+                slots: base0.slots.insert(c as u64, SpecSlot { q: qs.last(), mem: base.slots[c as u64].mem, ..base0.slots[c as u64] }),
+                timers: timers_at(a.v@.timers, self.timers.view(), c as u64),
+                backlog: ring_view(self.backlog.items()),
+                ..base0
+            }),
+            base.slots[c as u64].mem <= mem_qs(),
+            !pumped ==> kept,
+            !kept ==> quic::api::route::route_step_remove_conn(ts.last(), td, c as u64) && slot_droppable(qs.last()),
+            self.timers.wf() && self.timers.cap() == MAX_CONNS,
+            forall|s: u32|
+                s != c as u32 ==> (#[trigger] self.timers.view().contains_key(s) <==> a.timers.view().contains_key(s)),
+            forall|s: u32|
+                s != c as u32 && #[trigger] a.timers.view().contains_key(s) ==> self.timers.view()[s]
+                    == a.timers.view()[s],
+            !kept ==> !self.timers.view().contains_key(c as u32),
+            self.backlog.wf() && self.backlog.cap() == MAX_CONNS,
+            i1 == (if pumped { a.backlog.items().drop_first() } else { a.backlog.items() }),
+            pumped ==> a.backlog.items().len() > 0 && a.backlog.items()[0] == c as u32,
+            kept ==> (self.backlog.items() == i1 || self.backlog.items() == i1.push(c as u32)),
+            !kept ==> self.backlog.items() == i1,
+            kept && work_due(qs.last()) ==> self.backlog.items().contains(c as u32),
+        ensures
+            base_ok(a.v@, base, c as u64),
+            base.slots[c as u64].mem <= mem_conn(),
+            forall|i: int| 0 <= i < base.backlog.len() ==> base.slots.contains_key(#[trigger] base.backlog[i]),
+            forall|d: ConnId| #[trigger]
+                a.v@.slots.contains_key(d) && d != c as u64 && work_due(a.v@.slots[d].q)
+                    ==> base.backlog.contains(d),
+            kept && work_due(qs.last()) ==> base.backlog.contains(c as u64),
+            !kept ==> !base.timers.contains_key(c as u64) && !base.backlog.contains(c as u64) && drop_ok(
+                base,
+                c as u64,
+                qs.last(),
+                ts.last(),
+                td,
+            ),
+    {
+        let cc = c as u64;
+        let v0 = a.v@;
+        a.backlog.lemma_unique();
+        assert(v0.slots.dom().finite());
+        assert(base.slots.dom() =~= base0.slots.dom());
+        lemma_timers_at(a.timers.view(), v0.timers, self.timers.view(), cc);
+        lemma_ring(v0.backlog, a.backlog.items(), self.backlog.items(), c as u32, pumped, base.slots);
+        lemma_theorem_mem_values();
+        assert(base_ok(v0, base, cc));
+        if !kept {
+            assert(!base.timers.contains_key(cc));
+            assert(!base.backlog.contains(cc));
+            assert(drop_ok(base, cc, qs.last(), ts.last(), td));
+        }
     }
 
     pub(crate) proof fn lemma_finish(
@@ -692,13 +1088,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             c < MAX_CONNS,
             base0.slots.contains_key(c as u64),
             base0.slots.dom() == a.v@.slots.dom().insert(c as u64),
-            base0.cfg == a.v@.cfg && base0.last_now == a.v@.last_now,
+            base0.cfg == a.v@.cfg && base0.stop == a.v@.stop && base0.last_now == a.v@.last_now,
             forall|d: ConnId| d != c as u64 && #[trigger] a.v@.slots.contains_key(d) ==> base0.slots[d] == a.v@.slots[d],
             base0.timers == a.v@.timers && base0.route == a.v@.route && base0.backlog == a.v@.backlog,
             base0.size == base0.slots.dom().len(),
             base0.slots.dom().len() <= MAX_CONNS,
             self.slots@ == a.slots@.update(c as int, x),
-            self.cfg == a.cfg && self.tp == a.tp && self.names == a.names && self.adm == a.adm,
+            self.cfg == a.cfg && self.names == a.names && self.stop == a.stop && self.tp == a.tp && self.adm == a.adm,
             // the tail
             tail_chain(a.names@, qs, ts, c as u64),
             ts[0] == a.v@.route,
@@ -737,7 +1133,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             pumped ==> a.backlog.items().len() > 0 && a.backlog.items()[0] == c as u32,
             kept ==> (self.backlog.items() == i1 || self.backlog.items() == i1.push(c as u32)),
             !kept ==> self.backlog.items() == i1,
-            kept && qs.last().v_conn_spec().v_phase_spec() is Closed ==> self.backlog.items().contains(c as u32),
+            kept && work_due(qs.last()) ==> self.backlog.items().contains(c as u32),
             // the free ring
             self.free.wf() && self.free.cap() == MAX_CONNS,
             kept ==> self.free.items().len() + base0.slots.dom().len() == MAX_CONNS && forall|d: ConnId|
@@ -763,41 +1159,18 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let v0 = a.v@;
         let vs = tail_views(base, cc, qs, ts, !kept, td);
         let w = vs.last();
-        a.backlog.lemma_unique();
         assert(v0.slots.dom().finite());
         assert(base.slots.dom() =~= base0.slots.dom());
+        self.lemma_finish_base(a, c, pumped, kept, base0, base, qs, ts, td, i1);
         lemma_timers_at(a.timers.view(), v0.timers, self.timers.view(), cc);
-        lemma_ring(v0.backlog, a.backlog.items(), self.backlog.items(), c as u32, pumped, base.slots);
-        lemma_theorem_mem_values();
-        assert(base_ok(v0, base, cc));
-        if !kept {
-            assert(!base.timers.contains_key(cc));
-            assert(!base.backlog.contains(cc));
-            assert(drop_ok(base, cc, qs.last(), ts.last(), td));
-        }
         lemma_tail_slot(base, cc, qs, ts, !kept, td);
         lemma_tail_end(v0, base, cc, qs, ts, !kept, td);
-        // T6's count: the handshake set moved by `c` alone
-        let h0 = handshakes(v0);
-        assert(h0.finite()) by {
-            assert(h0.subset_of(v0.slots.dom()));
-            vstd::set_lib::lemma_len_subset(h0, v0.slots.dom());
-        }
-        assert(h0.remove(cc).len() == h0.len() - (if gh0 { 1int } else { 0int }));
-        if kept && !qs.last().v_conn_spec().v_live(PacketKind::OneRtt) {
-            assert(h0.insert(cc) =~= h0.remove(cc).insert(cc));
-            assert(!h0.remove(cc).contains(cc));
-        }
+        lemma_count(v0, w, cc);
+        assert(kept ==> in_handshake(w.slots[cc].q) == !qs.last().v_conn_spec().v_live(PacketKind::OneRtt));
         assert(self.hs == handshakes(w).len());
         assert(w.cfg == v0.cfg);
-        if kept {
-            assert(w.slots[cc] == base.slots[cc]);
-            assert(w.slots.dom() =~= base0.slots.dom());
-        } else {
-            assert(w.slots.dom() =~= base0.slots.dom().remove(cc));
-            assert(w.slots.dom().len() == base0.slots.dom().len() - 1);
-        }
-        assert(self.free_ok());
+        assert(kept ==> w.slots[cc] == base.slots[cc]);
+        self.lemma_free_after(base0, cc, kept);
         assert(self.tables_ok());
         lemma_routes_after::<S>(v0, cc, qs.last(), ts.last(), kept, w);
         if kept {
@@ -868,6 +1241,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
 
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// The timer unit once its pool is drawn fresh (`draw`): the earliest due slot's `on_timeout`, then `finish`.
+    #[verifier::spinoff_prover]
     fn timer_unit(&mut self, now: u64, rnd: &[u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).inv(),
@@ -913,17 +1287,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost ks = part_ranges(rand_of(rnd@).conn);
         proof {
             assert(timeout_step(q0, now, rr@, g.q.view(), ev@));
-            quictls::api::lemma_hs_dl(q0, g.q.view());
-            lemma_slot_hs(v0, cc, g.q.view());
-            assert(tail_pre::<S>(v0.route, cc, g.q.view(), ks)) by {
-                assert(rr@ == rand_of(rnd@).conn);
-                S::lemma_routed(q0, g.q.view(), arbitrary(), arbitrary(), arbitrary(), now, arbitrary(), rr@, ev@,
-                    arbitrary(), arbitrary(), arbitrary(), arbitrary());
-                S::lemma_issues(q0, g.q.view(), arbitrary(), arbitrary(), now, arbitrary(), rr@, ev@, arbitrary(),
-                    arbitrary(), arbitrary(), arbitrary());
-                lemma_ks_pool(rnd@, v0.route, None, ks);
-                lemma_pre_slot::<S>(v0, cc, g.q.view(), ks);
-            }
+            lemma_timer_pre::<S>(v0, cc, g.q.view(), now, rnd@, ev@);
         }
         let ghost base0 = SpecServer {
             slots: v0.slots.insert(cc, SpecSlot { q: g.q.view(), mem: g.q.mem_len(), ..v0.slots[cc] }),
@@ -931,7 +1295,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         };
         proof {
             assert(timeout_step(q0, now, rr@, g.q.view(), ev@));
-            S::lemma_paths(q0, g.q.view(), 0);
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
         }
@@ -948,7 +1311,62 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         r
     }
 
+    /// A stopping server's step on slot `c`: the client told (`goaway`) if its h3 has started and it is not to be ended,
+    /// else the connection ended (`end`); then `finish`, which keeps the slot.
+    #[verifier::spinoff_prover]
+    fn part_unit(&mut self, c: usize, end: bool, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
+        requires
+            old(self).inv(),
+            old(self).v@.stop,
+            old(self).v@.slots.contains_key(c as u64),
+            old(b).n() >= x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + x_finish(),
+        ensures
+            final(self).inv(),
+            unit_ok(old(self).v@, Unit::Part { c: c as u64, end, now }, r.2@[0]),
+            qs_told(r.2@[0].slots[c as u64].q),
+            end ==> !conn_open(r.2@[0].slots[c as u64].q),
+            r.0 == Some(c as u64) && r.1@ == c as u64,
+            tail_ok(r, final(self).v@),
+            units_frame(old(self).v@, final(self).v@, Some(r.1@)),
+            unit_frame(old(self).v@, final(self).v@, r.0),
+            old(b).n() - final(b).n() <= x_q(QS_EVENTS_CAP as nat) + 2 * x_tm() + x_finish(),
+    {
+        let ghost v0 = self.v@;
+        let ghost a = *self;
+        let ghost cc = c as u64;
+        let tmp = self.take_slot(c, Tracked(b));
+        let mut g = match tmp {
+            Some(g) => g,
+            None => {
+                proof {
+                    assert(false);
+                }
+                return self.no_slot(Ghost(v0.hist));
+            },
+        };
+        let ghost q0 = g.q.view();
+        proof {
+            g.q.lemma_wf();
+        }
+        let ev = part_call(&mut g.q, end, now, Tracked(b));
+        proof {
+            lemma_part_pre::<S>(v0, cc, g.q.view(), end, now);
+            g.q.lemma_wf();
+        }
+        let ghost base0 = SpecServer {
+            slots: v0.slots.insert(cc, SpecSlot { q: g.q.view(), mem: g.q.mem_len(), ..v0.slots[cc] }),
+            ..v0
+        };
+        proof {
+            assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
+            assert(v0.slots.dom().insert(cc) =~= v0.slots.dom());
+            assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
+        }
+        self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(Seq::empty()), Tracked(b))
+    }
+
     /// The backlog unit once its pool is drawn fresh (`draw`): the ring's first slot's `pump_backlog`, then `finish`.
+    #[verifier::spinoff_prover]
     fn pump_unit(&mut self, now: u64, rnd: &[u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut)
         requires
             old(self).inv(),
@@ -1008,23 +1426,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost ks = rand_ranges(rand_of(rnd@));
         proof {
             assert(pump_step(q0, now, qs_rand(rr), g.q.view(), ev@, prog));
-            quictls::api::lemma_hs_dl(q0, g.q.view());
-            lemma_slot_hs(v0, cc, g.q.view());
-            assert(tail_pre::<S>(v0.route, cc, g.q.view(), ks)) by {
-                S::lemma_routed(q0, g.q.view(), arbitrary(), arbitrary(), arbitrary(), now, qs_rand(rr), arbitrary(), ev@,
-                    prog, arbitrary(), arbitrary(), arbitrary());
-                S::lemma_issues(q0, g.q.view(), arbitrary(), arbitrary(), now, qs_rand(rr), arbitrary(), ev@, prog,
-                    arbitrary(), arbitrary(), arbitrary());
-                lemma_ks_pool(rnd@, v0.route, None, ks);
-                lemma_pre_slot::<S>(v0, cc, g.q.view(), ks);
-            }
+            lemma_pump_pre::<S>(v0, cc, g.q.view(), now, rnd@, ev@, prog);
         }
         let ghost base0 = SpecServer {
             slots: v0.slots.insert(cc, SpecSlot { q: g.q.view(), mem: g.q.mem_len(), ..v0.slots[cc] }),
             ..v0
         };
         proof {
-            S::lemma_paths(q0, g.q.view(), 0);
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
         }
@@ -1064,22 +1472,22 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
 
     proof fn lemma_wf(&self) {
         self.route.lemma_wf();
+        self.tp.lemma_mem();
         crate::cost::lemma_mem_sum(self.v@, 0);
-        crate::cost::lemma_mem_sum(self.v@, self.tables_mem_spec());
+        assert(self.slots@.len() == MAX_CONNS);
+        crate::cost::theorem_mem_shipped(self.v@, self.tables_mem_spec());
     }
 
-    fn boot(
-        args: &[Vec<u8>],
-        files: &[Vec<u8>],
-        key: &[u8; 16],
-        rkey: [u8; 32],
-        cfg: &'a mut Option<ServerConfig>,
-    ) -> (r: Option<Self>) {
-        let (res, _) = load(args, files);
+    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], rkey: &[u8; 32], cfg: &'a mut Option<ServerConfig>) -> (r: Result<
+        Self,
+        LoadErr,
+    >) {
+        let Tracked(mut lb) = mint(Ghost(c_load(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@))));
+        let (res, _) = load(args, files, Tracked(&mut lb));
         let l = match res {
             Ok(l) => l,
-            Err(_) => {
-                return None;
+            Err(e) => {
+                return Err(e);
             },
         };
         let ghost chains = l.cfg@;
@@ -1088,7 +1496,10 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         let c: &'a ServerConfig = match cr {
             Some(c) => c,
             None => {
-                return None;
+                proof {
+                    assert(false);
+                }
+                return Err(LoadErr::Usage);
             },
         };
         let tp = local_tp();
@@ -1129,6 +1540,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             last_now: 0,
             hist: seq![Ev::Start { cfg: spec_cfg@ }],
             size: 0,
+            stop: false,
         };
         let u = UnitsG {
             cfg: c,
@@ -1142,6 +1554,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             handler: StaticHandler,
             adm: RetryKey::new(rkey),
             names: l.names,
+            stop: false,
             v: Ghost(v),
         };
         proof {
@@ -1160,7 +1573,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             assert(u.view_ok());
             lemma_routes_boot::<S>(v.route);
         }
-        Some(u)
+        Ok(u)
     }
 
     fn record(&mut self, e: Ghost<Ev>) {
@@ -1173,6 +1586,40 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         proof {
             assert(self.slots_ok(None));
         }
+    }
+
+    fn stop(&mut self) {
+        let ghost v0 = self.v@;
+        self.stop = true;
+        self.v = Ghost(SpecServer { hist: v0.hist.push(Ev::Stop), stop: true, ..v0 });
+        proof {
+            assert(self.slots_ok(None));
+        }
+    }
+
+    fn stopping(&self) -> (r: bool) {
+        self.stop
+    }
+
+    fn holds(&self, c: ConnId) -> (r: bool) {
+        (c as usize) < self.slots.len() && self.slots[c as usize].is_some()
+    }
+
+    fn is_empty(&self) -> (r: bool) {
+        proof {
+            let d = self.v@.slots.dom();
+            if d.len() == 0 {
+                assert(d =~= Set::<ConnId>::empty());
+            }
+        }
+        self.free.count() == MAX_CONNS
+    }
+
+    fn part(&mut self, c: ConnId, end: bool, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: UnitOut) {
+        proof {
+            lemma_unit_covers(0, self.v@.size);
+        }
+        self.part_unit(c as usize, end, now, Tracked(b))
     }
 
     fn on_datagram<I: Io>(

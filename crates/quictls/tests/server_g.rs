@@ -190,7 +190,7 @@ fn a2_closes_0x178() {
 fn curl_scid() -> Vec<u8> {
     let (_, e) = tc::split_ch(tc::CURL_CH);
     let tp = &e.iter().find(|(t, _)| *t == 0x39).unwrap().1;
-    parse_transport_params(tp, true).unwrap().initial_source_connection_id.unwrap()
+    parse_transport_params(tp, true).0.unwrap().initial_source_connection_id.unwrap()
 }
 
 /// CURL_CH's 192-byte CRYPTO frames (the last 188), by index.
@@ -286,7 +286,7 @@ fn flight() -> QuicServer {
         sh |= crypto_data(&open(o)).iter().any(|(off, d)| *off == 0 && is_server_hello(d));
         let mut i = 0;
         while i < o.len() {
-            match parse_long_header(&o[i..]) {
+            match parse_long_header(&o[i..]).0 {
                 Some(Header::Long { ty, dcid, packet_end, .. }) => {
                     hs |= ty == LongType::Handshake && dcid == qc::C1;
                     i += packet_end;

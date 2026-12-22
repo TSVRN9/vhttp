@@ -102,7 +102,8 @@ impl TimerIndex {
 
     /// T7: the three buffers' bytes, fixed for life.
     pub closed spec fn mem_len(&self) -> nat {
-        self.heap@.len() * 16
+        let TimerIndex { heap, pos, dl, n: _ } = *self;
+        heap@.len() * 4 + pos@.len() * 4 + dl@.len() * 8
     }
 
     spec fn key(&self, i: int) -> (u64, u32) {

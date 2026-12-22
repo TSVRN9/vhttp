@@ -61,7 +61,9 @@ pub proof fn lemma_kept_g_mono(c: SpecConn, o: SpecConn, p: nat, g: nat)
     lemma_unfold_v_crypto_kept_g(c, o, p);
     lemma_unfold_v_crypto_kept_g(c, o, g);
     lemma_unfold_v_crypto_kept_bg(c, o, None, p);
+    lemma_unfold_v_crypto_recv_kept(c, o, None, p);
     lemma_unfold_v_crypto_kept_bg(c, o, None, g);
+    lemma_unfold_v_crypto_recv_kept(c, o, None, g);
 }
 
 /// `v_crypto_kept_g` then `v_crypto_kept` is `v_crypto_kept_g`.
@@ -75,10 +77,13 @@ pub proof fn lemma_kept_g_then(c2: SpecConn, c1: SpecConn, c0: SpecConn, g: nat)
     lemma_unfold_v_crypto_kept(c2, c1);
     lemma_unfold_v_crypto_kept_g(c2, c1, 0);
     lemma_unfold_v_crypto_kept_bg(c2, c1, None, 0);
+    lemma_unfold_v_crypto_recv_kept(c2, c1, None, 0);
     lemma_unfold_v_crypto_kept_g(c1, c0, g);
     lemma_unfold_v_crypto_kept_bg(c1, c0, None, g);
+    lemma_unfold_v_crypto_recv_kept(c1, c0, None, g);
     lemma_unfold_v_crypto_kept_g(c2, c0, g);
     lemma_unfold_v_crypto_kept_bg(c2, c0, None, g);
+    lemma_unfold_v_crypto_recv_kept(c2, c0, None, g);
 }
 
 /// A step that moves nothing is `v_crypto_kept_g`.
@@ -88,6 +93,7 @@ pub proof fn lemma_kept_g_refl(c: SpecConn, g: nat)
 {
     lemma_unfold_v_crypto_kept_g(c, c, g);
     lemma_unfold_v_crypto_kept_bg(c, c, None, g);
+    lemma_unfold_v_crypto_recv_kept(c, c, None, g);
 }
 
 /// `pipeline::receive`'s step with the key phase: the positions grow by at most `dgram_g(d)`, the events' load by at
@@ -196,9 +202,11 @@ pub proof fn lemma_kept_g_elim(c: SpecConn, o: SpecConn, g: nat)
         }),
         c.v_peer_tp_known_spec() ==> o.v_peer_tp_known_spec(),
         c.v_crypto_backlog() <= o.v_crypto_backlog() + g,
+        c.v_tls_left_spec() >= o.v_tls_left_spec(),
 {
     lemma_unfold_v_crypto_kept_g(c, o, g);
     lemma_unfold_v_crypto_kept_bg(c, o, None, g);
+    lemma_unfold_v_crypto_recv_kept(c, o, None, g);
     lemma_unfold_v_peer_tp_known_spec(c);
     lemma_unfold_v_peer_tp_known_spec(o);
     lemma_unfold_v_phase_spec(c);
@@ -268,6 +276,7 @@ pub proof fn lemma_core_kept_g(v0: SpecQuicServer, v1: SpecQuicServer, g: nat)
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);
+    reveal(qsg_send_ok);
     reveal(qsg_known_ok);
     assert(qsg_init_ok(c, v0.level, v0.init_end, v0.fed_i, v0.init_rx));
     assert(qsg_fed_ok(c, v0.fed_i, v0.fed_h));

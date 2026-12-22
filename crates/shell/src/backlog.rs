@@ -81,7 +81,8 @@ impl IdRing {
 
     /// T7: the buffers' lengths, fixed for life.
     pub closed spec fn mem_len(&self) -> nat {
-        self.buf@.len() * 5
+        let IdRing { buf, inq, head: _, n: _ } = *self;
+        buf@.len() * 4 + inq@.len()
     }
 
     /// Reserved at boot (§6.6): O(cap) once, never again.
@@ -101,7 +102,6 @@ impl IdRing {
         r
     }
 
-    /// Nothing queued: `has_backlog`'s answer.
     /// Each slot is on the ring at most once.
     pub proof fn lemma_unique(&self)
         requires
@@ -113,6 +113,7 @@ impl IdRing {
     {
     }
 
+    /// Nothing queued: `has_backlog`'s answer.
     pub fn is_empty(&self) -> (r: bool)
         requires
             self.wf(),
