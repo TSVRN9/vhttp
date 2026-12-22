@@ -4,3 +4,4 @@ pub mod bytes;
 pub mod disk;
 pub mod lift;
 pub mod seams;
+pub mod serial;
