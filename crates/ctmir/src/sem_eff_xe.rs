@@ -278,7 +278,7 @@ fn x_stripped(bs: &Vec<XB>, off: usize, x: &Vec<XB>) -> (r: bool)
     while i < x.len()
         invariant
             0 <= i <= x@.len(), off + x@.len() <= z, z == bs@.len(), u == vbs(bs@).subrange(off as int, off + x@.len()),
-            forall|k: int| 0 <= k < i ==> !(has_prov(#[trigger] u[k]) && vbs(x@)[k] is By && !has_prov(vbs(x@)[k])),
+            forall|k: int| 0 <= k < i ==> !loses(#[trigger] u[k], vbs(x@)[k]),
         decreases x@.len() - i,
     {
         proof { assert(u[i as int] == vb(bs@[off + i])); assert(vbs(x@)[i as int] == vb(x@[i as int])); }
@@ -286,6 +286,28 @@ fn x_stripped(bs: &Vec<XB>, off: usize, x: &Vec<XB>) -> (r: bool)
         i += 1;
     }
     false
+}
+
+/// `as_nums`, with the bytes' own numbers.
+fn x_as_nums(bs: &Vec<XB>, off: usize, x: &Vec<XB>) -> (r: Vec<XB>)
+    requires off + x@.len() <= bs@.len(),
+    ensures
+        r@.len() == x@.len(),
+        forall|i: int| 0 <= i < r@.len() ==> #[trigger] vb(r@[i]) == if loses(vb(bs@[off + i]), vb(x@[i])) { AB::By(vb(bs@[off + i])->By_0, None) } else { vb(bs@[off + i]) },
+{
+    let mut r: Vec<XB> = Vec::new();
+    let (mut i, z) = (0, bs.len());
+    while i < x.len()
+        invariant
+            0 <= i <= x@.len(), off + x@.len() <= z, z == bs@.len(), r@.len() == i,
+            forall|k: int| 0 <= k < i ==> #[trigger] vb(r@[k]) == if loses(vb(bs@[off + k]), vb(x@[k])) { AB::By(vb(bs@[off + k])->By_0, None) } else { vb(bs@[off + k]) },
+        decreases x@.len() - i,
+    {
+        let b = match (&bs[off + i], &x[i]) { (XB::By(v, Some(_)), XB::By(_, None)) => XB::By(*v, None), (b, _) => cp_b(b) };
+        r.push(b);
+        i += 1;
+    }
+    r
 }
 
 /// `get`.
@@ -303,7 +325,17 @@ pub fn x_get(c: &Cx, mem: &XMem, pl: &XPl) -> (r: X<XEV>)
     } else {
         match &mem.objs[id as usize] { Some(o) => {
             let x = x_tnorm_at(c, pl.ty, &o.bytes, off, n)?;
-            if c.env.whole { if x_stripped(&o.bytes, off, &x) { return ub(Uk::Invalid); } }
+            if c.env.num { if x_stripped(&o.bytes, off, &x) {
+                let u = x_as_nums(&o.bytes, off, &x);
+                proof {
+                    let b = mem.g@.objs[id as int].bytes;
+                    assert(vbs(u@) =~= as_nums(vbs(o.bytes@).subrange(off as int, off + n), vbs(x@), own_nums(mem.g@, vpv(pl.p))));
+                }
+                let y = x_tnorm(c, pl.ty, &u)?;
+                if x_stripped(&u, 0, &y) { return ub(Uk::Invalid); }
+                proof { assert(vbs(u@).subrange(0, n as int) =~= vbs(u@)); }
+                return Ok(XEV { ty: pl.ty, bs: y });
+            } }
             x
         }, None => return Err(Halt::Gave) }
     };
