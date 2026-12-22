@@ -51,10 +51,6 @@ pub mod alloc_rep;
 pub mod alloc_run;
 pub mod alloc_wit;
 pub mod alloc_heap;
-#[cfg(verus_keep_ghost)]
-pub mod contract;
-#[cfg(verus_keep_ghost)]
-pub mod contract_row;
 pub mod refine;
 pub mod rt_code;
 pub mod rt_run;
