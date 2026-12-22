@@ -76,7 +76,7 @@ fn survey() {
             while p < size as usize {
                 let Some((ins, l)) = dis(&code[p..], at + p as u64) else { bad.push("undecoded".to_string()); break };
                 let mut a2 = arena();
-                if sym_step(&mut a2, 256, &mut ms(at + p as u64), &ins, l as u64).is_none() {
+                if sym_step(&mut a2, 256, &vec![], &vec![], &mut ms(at + p as u64), &ins, l as u64).is_none() {
                     bad.push(kind(&ins).to_string());
                 }
                 p += l;
@@ -88,7 +88,7 @@ fn survey() {
             let f3 = x86::tv_mt::sf_clone(&f);
             let mir = mt(&mx, b, &vec![], &mut a3, &mut vec![], f3, 0, true, 400).is_some();
             let c = Cut { a, m: ms(at), f, bb: 0, facts: vec![], src: vec![], fl: (0..20).map(|k| k < 4).collect() };
-            let cx = Cx { code, sym: at, stk: 256, rk };
+            let cx = Cx { code, sym: at, stk: 256, rk, gs: vec![] };
             let got = segment(&mx, b, &cx, &vec![c], 0).is_some();
             let s = if got { "accepted" } else if !mir { "MIR side" } else if !bad.is_empty() { "an instruction" } else { "both sides run, no match" };
             bad.sort();

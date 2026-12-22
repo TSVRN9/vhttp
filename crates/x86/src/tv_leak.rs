@@ -24,7 +24,7 @@ pub enum PT { Ev(SE, Box<PT>), If(usize, Box<PT>, Box<PT>), X(XT), Dead }
 /// A cut's tree over its own arena.
 pub struct PCut { pub a: Arena, pub t: PT }
 
-pub struct Prog { pub cuts: Seq<PCut> }
+pub struct Prog { pub cuts: Seq<PCut>, pub gs: Seq<Rg> }
 
 // ---- evaluation without the secrets ----
 

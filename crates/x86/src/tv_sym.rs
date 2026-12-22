@@ -20,8 +20,12 @@ verus! {
 // ---- MIR values ----
 
 /// A MIR value: an int or `bool` whose bit pattern is a term, a constant, an aggregate, a snapshot, or the valuation's
-/// `vals[k]` (a value nothing is known of).
-pub enum SV { Int(usize), C(CVal), Tup(Vec<SV>), Adt(usize, Vec<SV>), Shr(Box<SV>), Free(usize) }
+/// `vals[k]` (a value nothing is known of). `Arr`: an array or slice of `n` ints of `w` bytes (1, 2, 4 or 8), read at `p` from
+/// the memory at entry; `p` and `n` are terms.
+pub enum SV { Int(usize), C(CVal), Tup(Vec<SV>), Adt(usize, Vec<SV>), Shr(Box<SV>), Free(usize), Arr { p: usize, n: usize, w: u8 } }
+
+/// Element `i` of an `Arr` at `p`.
+pub open spec fn elem(q: Rho, p: u64, w: u8, i: int) -> Val { Val::Int(le_bytes(q.mem, wrap(p + i * w), w as nat) as u128) }
 
 pub open spec fn sval(ns: Seq<Node>, q: Rho, v: SV) -> Val
     decreases v,
@@ -33,6 +37,7 @@ pub open spec fn sval(ns: Seq<Node>, q: Rho, v: SV) -> Val
         SV::Adt(k, vs) => Val::Adt(k as nat, Seq::new(vs@.len(), |i: int| if 0 <= i < vs@.len() { sval(ns, q, vs@[i]) } else { Val::Unit })),
         SV::Shr(b) => Val::Shr(Box::new(sval(ns, q, *b))),
         SV::Free(k) => q.vals[k as int],
+        SV::Arr { p, n, w } => Val::Arr(Seq::new(val(ns, q, n) as nat, |i: int| elem(q, val(ns, q, p), w, i))),
     }
 }
 
@@ -61,6 +66,7 @@ pub open spec fn sv_in(ns: Seq<Node>, v: SV) -> bool
         SV::Adt(_, vs) => forall|i: int| 0 <= i < vs@.len() ==> sv_in(ns, #[trigger] vs@[i]),
         SV::Shr(b) => sv_in(ns, *b),
         SV::C(_) | SV::Free(_) => true,
+        SV::Arr { p, n, .. } => p < ns.len() && n < ns.len(),
     }
 }
 
@@ -90,6 +96,7 @@ pub proof fn lemma_sval_ext(a: Arena, b: Arena, q: Rho, v: SV)
             assert(svals(b.ns@, q, vs@) =~= svals(a.ns@, q, vs@));
         },
         SV::Shr(x) => lemma_sval_ext(a, b, q, *x),
+        SV::Arr { p, n, .. } => { lemma_ext_val(a, b, q, p); lemma_ext_val(a, b, q, n); },
         _ => {},
     }
 }
@@ -210,6 +217,28 @@ pub open spec fn mrel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, s: 
 pub open spec fn at_pc(lay: Layout, pc: u64, s: MState) -> bool { s.rip == wrap(lay.base + pc) }
 
 pub open spec fn msim(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, s: MState) -> bool { mrel(ns, q, lay, s0, m, s) && at_pc(lay, m.pc, s) }
+
+/// The length of a region: the word register `r` holds at entry, or fixed.
+#[derive(Clone, Copy)]
+pub enum RLen { Reg(usize), Fix(u64) }
+
+/// What shared parameter `arg` points to: `len` elements of `w` bytes at the address register `p` holds at entry.
+#[derive(Clone, Copy)]
+pub struct Rg { pub arg: usize, pub p: usize, pub len: RLen, pub w: u8 }
+
+pub open spec fn rg_len(g: Rg, s0: MState) -> u64 { match g.len { RLen::Reg(r) => s0.gpr[r as int], RLen::Fix(n) => n } }
+
+/// Region `g` in the entry state `s0`: it does not wrap, is mapped, and lies off the call's own stack, so its bytes stay as they were
+/// (`mem_rel`). Its address and length words are those `lay.ptrs` holds.
+pub open spec fn rg_ok(g: Rg, lay: Layout, s0: MState) -> bool {
+    &&& g.p < 16 && n_ok(g.w) && g.arg < lay.ptrs.len()
+    &&& lay.ptrs[g.arg as int].len() >= 1 && lay.ptrs[g.arg as int][0] == s0.gpr[g.p as int]
+    &&& g.len matches RLen::Reg(r) ==> r < 16 && lay.ptrs[g.arg as int].len() >= 2 && lay.ptrs[g.arg as int][1] == s0.gpr[r as int]
+    &&& s0.gpr[g.p as int] + rg_len(g, s0) * g.w <= u64::MAX
+    &&& forall|a: u64| s0.gpr[g.p as int] <= a < s0.gpr[g.p as int] + rg_len(g, s0) * g.w ==> #[trigger] s0.mem.dom().contains(a) && !own(lay, a)
+}
+
+pub open spec fn rgs_ok(gs: Seq<Rg>, lay: Layout, s0: MState) -> bool { forall|k: int| 0 <= k < gs.len() ==> rg_ok(#[trigger] gs[k], lay, s0) }
 
 // ---- leaks ----
 

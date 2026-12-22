@@ -30,7 +30,7 @@ fn steps_varint_len() {
     while at < VARINT_LEN.len() {
         let (i, l) = decode(&VARINT_LEN[at..], 0xd1500 + at as u64).expect("decodes");
         m.pc = 0xd1500 + at as u64;
-        if sym_step(&mut a, 64, &mut m, &i, l as u64).is_none() {
+        if sym_step(&mut a, 64, &vec![], &vec![], &mut m, &i, l as u64).is_none() {
             refused.push(0xd1500 + at as u64);
         }
         at += l;

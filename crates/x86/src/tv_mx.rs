@@ -31,13 +31,13 @@ verus! {
 pub struct RK { pub n: u8, pub max: u64, pub slots: usize }
 
 /// The function: its code bytes, from image offset `sym` on, its stack bound and its result.
-pub struct Cx { pub code: Vec<u8>, pub sym: u64, pub stk: u64, pub rk: RK }
+pub struct Cx { pub code: Vec<u8>, pub sym: u64, pub stk: u64, pub rk: RK, pub gs: Vec<Rg> }
 
 /// `z` is the function entered in `s0` at `lay`, its bytes in place.
 pub open spec fn fixed(cx: Cx, z: Fix, lay: Layout, s0: MState) -> bool {
     &&& z.at == lay.base + cx.sym && z.bs == cx.code@ && z.ret == lay.ret && z.rsp0 == lay.rsp && z.ctx.fs == lay.fs
     &&& code_in(z, s0.mem, s0.wr)
-    &&& cx.stk <= lay.stk
+    &&& cx.stk <= lay.stk && rgs_ok(cx.gs@, lay, s0)
 }
 
 /// `s2` is a return to the entry's caller with the MIR result of `fr` where `rk` says.
@@ -474,19 +474,19 @@ proof fn lemma_lands_ret(z: Fix, cx: Cx, cuts: Seq<Cut>, ns: Seq<Node>, q: Rho, 
 }
 
 /// The step at `m.pc`: the new symbolic state, its leaks, and that every state `m` describes takes it.
-pub open spec fn fetched(cx: Cx, n0: Seq<Node>, m0: MS, n1: Seq<Node>, m1: MS, go: Go, ls: Seq<SL>) -> bool {
-    forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState| #[trigger] fixed(cx, z, lay, s0) && #[trigger] msim(n0, q, lay, s0, m0, s)
+pub open spec fn fetched(cx: Cx, fs: Seq<Fact>, n0: Seq<Node>, m0: MS, n1: Seq<Node>, m1: MS, go: Go, ls: Seq<SL>) -> bool {
+    forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState| #[trigger] fixed(cx, z, lay, s0) && facts_ok(n0, q, fs) && #[trigger] msim(n0, q, lay, s0, m0, s)
         ==> exists|s2: MState| #[trigger] stepped(n1, q, lay, s0, m1, go, s2) && goes(z, s, s2, sl_vals(n1, q, ls), 1)
 }
 
-fn one(cx: &Cx, a: &mut Arena, m: &mut MS) -> (r: Option<(Go, Vec<SL>)>)
-    requires old(a).wf(), ms_in(old(a).ns@, cx.stk, *old(m)),
+fn one(cx: &Cx, a: &mut Arena, facts: &Vec<Fact>, m: &mut MS) -> (r: Option<(Go, Vec<SL>)>)
+    requires old(a).wf(), ms_in(old(a).ns@, cx.stk, *old(m)), facts_in(old(a).ns@, facts@),
     ensures
         r matches Some((go, ls)) ==> {
             &&& final(a).wf() && ext(*old(a), *final(a))
             &&& ms_in(final(a).ns@, cx.stk, *final(m)) && sls_in(final(a).ns@, ls@)
             &&& go matches Go::Br { c, .. } ==> final(a).has(c)
-            &&& fetched(*cx, old(a).ns@, *old(m), final(a).ns@, *final(m), go, ls@)
+            &&& fetched(*cx, facts@, old(a).ns@, *old(m), final(a).ns@, *final(m), go, ls@)
         },
 {
     let ghost (a0, m0) = (*a, *m);
@@ -499,10 +499,10 @@ fn one(cx: &Cx, a: &mut Arena, m: &mut MS) -> (r: Option<(Go, Vec<SL>)>)
     proof { assert(bs@ =~= at15(cx.code@, o as int)); }
     let (i, l) = match decode(bs, p) { Some(x) => x, None => return None };
     if l < 1 || l > 15 { return None; }
-    match sym_step(a, cx.stk, m, &i, l as u64) {
+    match sym_step(a, cx.stk, &cx.gs, facts, m, &i, l as u64) {
         Some((go, ls)) => {
             proof {
-                assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState| #[trigger] fixed(*cx, z, lay, s0) && #[trigger] msim(a0.ns@, q, lay, s0, m0, s)
+                assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState| #[trigger] fixed(*cx, z, lay, s0) && facts_ok(a0.ns@, q, facts@) && #[trigger] msim(a0.ns@, q, lay, s0, m0, s)
                     implies exists|s2: MState| #[trigger] stepped(a.ns@, q, lay, s0, *m, go, s2) && goes(z, s, s2, sl_vals(a.ns@, q, ls@), 1) by {
                     let (s2, tr) = step_instr(lay.fs, rebased(lay.base, i), l as nat, s)->Some_0;
                     lemma_code(z, lay, s0, s);
@@ -547,7 +547,7 @@ pub fn mx(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m: MS,
     }
     let mut m = m;
     let ghost m0 = m;
-    let (go, ls) = match one(cx, a, &mut m) { Some(x) => x, None => return None };
+    let (go, ls) = match one(cx, a, facts, &mut m) { Some(x) => x, None => return None };
     let ghost (a1, m1) = (*a, m);
     proof { lemma_sframe_ext(a0, a1, *g); lemma_facts_ext(a0, a1, f0); }
     match go {
@@ -649,7 +649,7 @@ proof fn lemma_ms_view(ns: Seq<Node>, stk: u64, m: MS, m2: MS)
 proof fn lemma_after(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, a2: Arena, f0: Seq<Fact>, f1: Seq<Fact>, m0: MS, m1: MS, m2: MS, go: Go, ls: Vec<SL>, g: SF, at: Option<usize>, w: Box<XT>)
     requires
         ext(a0, a1), ext(a1, a2), sls_in(a1.ns@, ls@), facts_in(a0.ns@, f0), f1 == f0,
-        fetched(cx, a0.ns@, m0, a1.ns@, m1, go, ls@),
+        fetched(cx, f0, a0.ns@, m0, a1.ns@, m1, go, ls@),
         m2.g@ == m1.g@, m2.fl == m1.fl, m2.stk@ == m1.stk@,
         (go is On && m2.pc == m1.pc)
             || (go matches Go::Br { c, t, f } && forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, f0) ==> m2.pc == (if val(a1.ns@, q, c) == 1 { t } else { f })),
@@ -678,7 +678,7 @@ proof fn lemma_split(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, a2: Arena, a3
     ls: Vec<SL>, g: SF, at: Option<usize>, x: Box<XT>, y: Box<XT>)
     requires
         ext(a0, a1), ext(a1, a2), ext(a2, a3), sls_in(a1.ns@, ls@), facts_in(a0.ns@, f0), sf_in(a0.ns@, g), ms_in(a1.ns@, cx.stk, m1),
-        fetched(cx, a0.ns@, m0, a1.ns@, m1, go, ls@),
+        fetched(cx, f0, a0.ns@, m0, a1.ns@, m1, go, ls@),
         m2.g@ == m1.g@, m2.fl == m1.fl, m2.stk@ == m1.stk@, m3.g@ == m1.g@, m3.fl == m1.fl, m3.stk@ == m1.stk@,
         go matches Go::Br { c, t, f } && a1.has(c) && m2.pc == t && m3.pc == f
             && (forall|q: Rho| #[trigger] facts_ok(a1.ns@, q, f1) <== facts_ok(a1.ns@, q, f0) && val(a1.ns@, q, c) == 1)

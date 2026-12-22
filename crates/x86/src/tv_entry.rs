@@ -61,7 +61,7 @@ use vstd::prelude::*;
 verus! {
 
 /// The arguments as terms, what else is known of them (a `bool` is at most 1), and the result's place.
-pub struct En { pub a: Arena, pub args: Vec<SV>, pub facts: Vec<Fact>, pub rk: RK }
+pub struct En { pub a: Arena, pub args: Vec<SV>, pub facts: Vec<Fact>, pub rk: RK, pub gs: Vec<Rg> }
 
 /// Every entry of instance `i` is what `en` says, and holds what `mrel` asks of the entry state.
 pub open spec fn en_ok(m: MirCrate, i: nat, en: En) -> bool {
@@ -70,7 +70,7 @@ pub open spec fn en_ok(m: MirCrate, i: nat, en: En) -> bool {
             &&& args == svals(en.a.ns@, q, en.args@) && facts_ok(en.a.ns@, q, en.facts@)
             &&& sl.len() == args.len() && forall|k: int| 0 <= k < sl.len() ==> sl[k] is Unit
             &&& mem_rel(lay, s, s) && loaded(w.img, lay.base, s) && s.rip == wrap(lay.base + r.sym) && !s.df && state_ok(s)
-            &&& lay.rsp == s.gpr[4]
+            &&& lay.rsp == s.gpr[4] && rgs_ok(en.gs@, lay, s)
         }
 }
 
@@ -443,7 +443,7 @@ proof fn lemma_entry_parts(w: World, r: Row, e: Env, lay: Layout, args: Seq<Val>
 proof fn lemma_en_ok(m: MirCrate, i: nat, en: En, ws: Seq<u8>)
     requires
         sig_is(m, i, ws, en.rk), en.args@.len() == ws.len(), args_are(en.a.ns@, en.args@, ws),
-        facts_are(en.a.ns@, en.facts@, en.args@, ws),
+        facts_are(en.a.ns@, en.facts@, en.args@, ws), en.gs@.len() == 0,
     ensures en_ok(m, i, en),
 {
     assert forall|w: World, r: Row, e: Env, lay: Layout, args: Seq<Val>, sl: Seq<Val>, s: MState, q: Rho|
@@ -451,7 +451,7 @@ proof fn lemma_en_ok(m: MirCrate, i: nat, en: En, ws: Seq<u8>)
             &&& args == svals(en.a.ns@, q, en.args@) && facts_ok(en.a.ns@, q, en.facts@)
             &&& sl.len() == args.len() && forall|k: int| 0 <= k < sl.len() ==> sl[k] is Unit
             &&& mem_rel(lay, s, s) && loaded(w.img, lay.base, s) && s.rip == wrap(lay.base + r.sym) && !s.df && state_ok(s)
-            &&& lay.rsp == s.gpr[4]
+            &&& lay.rsp == s.gpr[4] && rgs_ok(en.gs@, lay, s)
         } by {
         lemma_entry_parts(w, r, e, lay, args, sl, s);
         lemma_entry_common(w, i, r.sym, lay, args, sl, s);
@@ -545,7 +545,7 @@ pub fn entry_of(m: &MirCrate, tb: &Tabs, i: usize) -> (r: Option<En>)
         }
     }
     let (a, args, facts) = x_args(&ws);
-    let en = En { a, args, facts, rk };
+    let en = En { a, args, facts, rk, gs: Vec::new() };
     proof {
         assert forall|j: int| 0 <= j < en.args@.len() implies sv_in(en.a.ns@, #[trigger] en.args@[j]) by {}
         assert(facts_in(en.a.ns@, en.facts@));

@@ -49,9 +49,9 @@ pub open spec fn stepped(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, 
 }
 
 /// **The transfer contract** of one instruction `i`, `l` bytes long: from every machine state `m0` describes, the step
-/// succeeds, leaks `ls`, and ends in one that `m1` and `go` describe.
-pub open spec fn transfers(n0: Seq<Node>, m0: MS, n1: Seq<Node>, m1: MS, stk: u64, i: Instr, l: nat, go: Go, ls: Seq<SL>) -> bool {
-    forall|q: Rho, lay: Layout, s0: MState, s: MState| stk <= lay.stk && #[trigger] msim(n0, q, lay, s0, m0, s) ==>
+/// succeeds, leaks `ls`, and ends in one that `m1` and `go` describe. `gs` are the regions the call may read, `fs` the facts of the path.
+pub open spec fn transfers(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, m0: MS, n1: Seq<Node>, m1: MS, stk: u64, i: Instr, l: nat, go: Go, ls: Seq<SL>) -> bool {
+    forall|q: Rho, lay: Layout, s0: MState, s: MState| stk <= lay.stk && rgs_ok(gs, lay, s0) && facts_ok(n0, q, fs) && #[trigger] msim(n0, q, lay, s0, m0, s) ==>
         (step_instr(lay.fs, rebased(lay.base, i), l, s) matches Some((s2, tr)) && tr == sl_vals(n1, q, ls) && stepped(n1, q, lay, s0, m1, go, s2))
 }
 
@@ -86,14 +86,14 @@ fn sym_group(a: &mut Arena, stk: u64, m: &mut MS, i: &Instr, l: u64) -> (r: Opti
 }
 
 /// `stk` is the row's stack bound: slots stay within it.
-pub fn sym_step(a: &mut Arena, stk: u64, m: &mut MS, i: &Instr, l: u64) -> (r: Option<(Go, Vec<SL>)>)
-    requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), 1 <= l <= 15,
+pub fn sym_step(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, i: &Instr, l: u64) -> (r: Option<(Go, Vec<SL>)>)
+    requires old(a).wf(), ms_in(old(a).ns@, stk, *old(m)), facts_in(old(a).ns@, fs@), 1 <= l <= 15,
     ensures
         r matches Some((go, ls)) ==> {
             &&& final(a).wf() && ext(*old(a), *final(a))
             &&& ms_in(final(a).ns@, stk, *final(m)) && sls_in(final(a).ns@, ls@)
             &&& go matches Go::Br { c, .. } ==> final(a).has(c)
-            &&& transfers(old(a).ns@, *old(m), final(a).ns@, *final(m), stk, *i, l as nat, go, ls@)
+            &&& transfers(gs@, fs@, old(a).ns@, *old(m), final(a).ns@, *final(m), stk, *i, l as nat, go, ls@)
         },
 {
     hide(eff);
@@ -129,18 +129,18 @@ pub fn sym_step(a: &mut Arena, stk: u64, m: &mut MS, i: &Instr, l: u64) -> (r: O
                 }
             }
         }
-        lemma_transfers(a0.ns@, m0, a.ns@, *m, stk, *i, l as nat, go, gvt, gev, ls@);
+        lemma_transfers(gs@, fs@, a0.ns@, m0, a.ns@, *m, stk, *i, l as nat, go, gvt, gev, ls@);
     }
     Some((go, ls))
 }
 
 /// A group's effect, with `Pc` and the data operands before its events, is the transfer contract.
-proof fn lemma_transfers(n0: Seq<Node>, m0: MS, n1: Seq<Node>, m1: MS, stk: u64, i: Instr, l: nat, go: Go, vt: Option<Vec<usize>>,
+proof fn lemma_transfers(gs: Seq<Rg>, fs: Seq<Fact>, n0: Seq<Node>, m0: MS, n1: Seq<Node>, m1: MS, stk: u64, i: Instr, l: nat, go: Go, vt: Option<Vec<usize>>,
     ev: Seq<SL>, ls: Seq<SL>)
     requires
         eff(n0, m0, n1, m1, stk, i, l, go, vt, ev),
         ls == (match vt { Some(v) => seq![SL::Pc(m0.pc), SL::Vt(v)], None => seq![SL::Pc(m0.pc)] }) + ev,
-    ensures transfers(n0, m0, n1, m1, stk, i, l, go, ls),
+    ensures transfers(gs, fs, n0, m0, n1, m1, stk, i, l, go, ls),
 {
     hide(exec_instr);
     hide(data_operands);
