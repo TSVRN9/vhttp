@@ -631,6 +631,16 @@ proof fn lemma_to_mont(x: [u64; 4], r: [u64; 4])
     vstd::arithmetic::div_mod::lemma_small_mod(xv as nat, p as nat);
 }
 
+// What `fe_from_be` needs of the constants.
+proof fn lemma_mont_r2_p()
+    ensures
+        v4(P_LIMBS) == p256_p(),
+        (P_LIMBS[0] as int * P_MP as int + 1) % 0x1_0000_0000_0000_0000 == 0,
+        v4(R2_P) < p256_p(),
+{
+    lemma_mont_consts_p();
+}
+
 // The field element encoded by b[off..off + 32], or None if that integer is >= p.
 // ct: public b, off (peer input only; never call on secret data)
 // `d` is read only by proof code, which a plain `cargo build` erases.
@@ -643,8 +653,11 @@ pub(crate) fn fe_from_be(b: &[u8], off: usize) -> (r: Option<[u64; 4]>)
         r.is_none() == (os2ip(b@.subrange(off as int, off + 32)) >= p256_p()),
         r matches Some(x) ==> fe_ok(x) && fe(x) == os2ip(b@.subrange(off as int, off + 32)),
 {
+    hide(v4);
+    hide(mdec);
+    hide(os2ip);
     proof {
-        lemma_mont_consts_p();
+        lemma_mont_r2_p();
     }
     let x = limbs_from_be(b, off);
     let (d, bo) = sub4(&x, &P_LIMBS);
