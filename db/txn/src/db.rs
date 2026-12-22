@@ -52,8 +52,9 @@ pub open spec fn crash_safe<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>) -> bo
         a.hist().len() <= k < b.hist().len() && #[trigger] b.hist()[k].contains(r) ==> r is Some && (crash_consistent(
             a.history(),
             a.init(),
+            a.state(),
             r->0,
-        ) || crash_consistent(b.history(), b.init(), r->0))
+        ) || crash_consistent(b.history(), b.init(), b.state(), r->0))
 }
 
 /// `crash_safe` for a commit that also syncs: a crash may fall between the two.
@@ -64,10 +65,12 @@ pub open spec fn crash_safe_commit<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>
         a.hist().len() <= k < b.hist().len() && #[trigger] b.hist()[k].contains(r) ==> r is Some && (crash_consistent(
             a.history(),
             a.init(),
+            a.state(),
             r->0,
-        ) || crash_consistent(a.history().push(Event::Commit { t }), a.init(), r->0) || crash_consistent(
+        ) || crash_consistent(a.history().push(Event::Commit { t }), a.init(), b.state(), r->0) || crash_consistent(
             b.history(),
             b.init(),
+            b.state(),
             r->0,
         ))
 }
@@ -107,9 +110,14 @@ impl<S: VersionedStore> TxnDb<S> {
         self.m@.vers.last()
     }
 
+    /// The layer below, for whoever must tie `hist` to the devices.
+    pub closed spec fn store(&self) -> S {
+        self.store
+    }
+
     /// What a crash recovers, for every moment so far: the store's own record.
-    pub closed spec fn hist(&self) -> History<KvMap> {
-        self.store.hist()
+    pub open spec fn hist(&self) -> History<KvMap> {
+        self.store().hist()
     }
 
     pub closed spec fn store(&self) -> S {
@@ -147,6 +155,7 @@ impl<S: VersionedStore> TxnDb<S> {
         let t = x.id as nat;
         &&& self.m@.acts.contains_key(t)
         &&& self.m@.acts[t] == (Act { reads: x.reads.view(), writes: x.writes@ })
+        &&& x.reads.inv()
         &&& x.writes.inv()
         &&& x.snap == self.v0@ + self.m@.snap[t]
         &&& self.store.view().base <= x.snap <= self.store.view().latest()
@@ -228,7 +237,7 @@ impl<S: VersionedStore> TxnDb<S> {
             self.inv(),
             self.store.view().may_leave(s),
         ensures
-            crash_consistent(self.history(), self.init(), s),
+            crash_consistent(self.history(), self.init(), self.state(), s),
     {
         let w = self.store.view();
         self.store.lemma_ok();
@@ -254,7 +263,7 @@ impl<S: VersionedStore> TxnDb<S> {
     {
         assert forall|k: int, r: Option<KvMap>|
             self.hist().len() <= k < b.hist().len() && #[trigger] b.hist()[k].contains(r) implies r is Some && (
-        crash_consistent(self.history(), self.init(), r->0) || crash_consistent(b.history(), b.init(), r->0)) by {
+        crash_consistent(self.history(), self.init(), self.state(), r->0) || crash_consistent(b.history(), b.init(), b.state(), r->0)) by {
             assert(b.store.hist()[k].contains(r));
             if self.store.view().may_leave(r->0) {
                 self.lemma_leave(r->0);
@@ -271,15 +280,17 @@ impl<S: VersionedStore> TxnDb<S> {
         ensures
             well_formed(self.history()),
             strictly_serializable(self.history(), self.init(), self.state()),
+            self.store().inv(),
             self.hist().len() > 0,
             forall|r: Option<KvMap>| #[trigger]
-                self.hist().last().contains(r) ==> r is Some && crash_consistent(self.history(), self.init(), r->0),
+                self.hist().last().contains(r) ==> r is Some && crash_consistent(self.history(), self.init(), self.state(), r->0),
     {
         lemma_serializable(self.m@);
         self.store.lemma_ok();
         assert forall|r: Option<KvMap>| #[trigger] self.hist().last().contains(r) implies r is Some && crash_consistent(
             self.history(),
             self.init(),
+            self.state(),
             r->0,
         ) by {
             self.lemma_leave(r->0);
@@ -299,6 +310,7 @@ impl<S: VersionedStore> TxnDb<S> {
             r.init() == store.view().at(store.view().latest() as int),
             r.state() == r.init(),
             r.hist() == store.hist(),
+            r.store().inv(),
     {
         let mut store = store;
         proof {
@@ -401,7 +413,7 @@ impl<S: VersionedStore> TxnDb<S> {
                 &&& final(self).snapshot(t as nat) == old(self).state()
                 &&& final(self).seen(t as nat) == old(self).state()
             },
-            r is Err ==> final(self).history() == old(self).history(),
+            r matches Err(e) ==> e is Full && final(self).history() == old(self).history(),
     {
         if self.next == u64::MAX {
             return Err(DbError::Full);
@@ -478,6 +490,7 @@ impl<S: VersionedStore> TxnDb<S> {
             forall|j: int| 0 <= j < a.txns@.len() && j != i ==> b.txns@[j] == a.txns@[j],
             b.txns@[i].id == a.txns@[i].id,
             b.txns@[i].snap == a.txns@[i].snap,
+            b.txns@[i].reads.inv(),
             b.txns@[i].writes.inv(),
             act == (Act { reads: b.txns@[i].reads.view(), writes: b.txns@[i].writes@ }),
             b.m@ == a.m@.call(a.txns@[i].id as nat, ev, act),
@@ -1401,6 +1414,23 @@ impl<S: VersionedStore> TxnDb<S> {
             r matches Err(e) ==> {
                 &&& e is Io <==> final(self).dead()
                 &&& e is Conflict ==> overtaken(old(self).history(), t as nat)
+                &&& e is Io ==> {
+                    // the store failed in the commit, or in the flush after it
+                    ||| final(self).state() == old(self).state() && final(self).history() == old(self).history().push(
+                        Event::InDoubt { t: t as nat },
+                    )
+                    ||| {
+                        let c = calls(old(self).history(), t as nat);
+                        &&& final(self).history() == old(self).history().push(Event::Commit { t: t as nat })
+                        &&& {
+                            ||| legal(old(self).state(), c) && final(self).state() == after(old(self).state(), c)
+                            ||| final(self).state() == old(self).state() && legal(old(self).snapshot(t as nat), c) && after(
+                                old(self).snapshot(t as nat),
+                                c,
+                            ) == old(self).snapshot(t as nat)
+                        }
+                    }
+                }
                 &&& !(e is Io) ==> final(self).state() == old(self).state() && final(self).history()
                     == old(self).history().push(Event::Abort { t: t as nat })
             },

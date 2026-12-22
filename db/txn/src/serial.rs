@@ -1124,11 +1124,11 @@ proof fn lemma_serial_prefix(m: Model, n: int)
     }
 }
 
-pub proof fn lemma_serializable(m: Model)
+proof fn lemma_explains(m: Model)
     requires
         m.inv(),
     ensures
-        strictly_serializable(m.h, m.vers[0], m.vers.last()),
+        explains(m.h, m.order, m.vers[0], m.vers.last()),
 {
     let l = m.order.len() as int;
     lemma_serial_prefix(m, l);
@@ -1151,37 +1151,35 @@ pub proof fn lemma_serializable(m: Model)
     assert(serial_order(m.h, m.order, m.vers[0], m.vers.last()));
 }
 
+pub proof fn lemma_serializable(m: Model)
+    requires
+        m.inv(),
+    ensures
+        strictly_serializable(m.h, m.vers[0], m.vers.last()),
+{
+    lemma_explains(m);
+}
+
 /// Any version from the last synced one on is a state a crash may leave.
 pub proof fn lemma_crash(m: Model, v: int)
     requires
         m.inv(),
         m.dur <= v < m.vers.len(),
     ensures
-        crash_consistent(m.h, m.vers[0], m.vers[v]),
+        crash_consistent(m.h, m.vers[0], m.vers.last(), m.vers[v]),
 {
     let n = lemma_split(m, v as nat);
     let q = m.order.take(n);
-    lemma_serial_prefix(m, n);
-    assert forall|t: nat| #[trigger] q.contains(t) implies committed(m.h, t) by {
-        let i = choose|i: int| 0 <= i < q.len() && q[i] == t;
-        assert(m.order[i] == t);
-        assert(m.order.contains(t));
-    }
-    assert forall|t: nat| committed(m.h, t) && m.pos[t] <= v implies #[trigger] q.contains(t) by {
+    lemma_explains(m);
+    lemma_replay(m, n);
+    assert forall|t: nat| #[trigger] synced(m.h, t) implies q.contains(t) by {
+        assert(committed(m.h, t));
         assert(m.order.contains(t));
         let i = choose|i: int| 0 <= i < m.order.len() && m.order[i] == t;
         assert(m.pos[m.order[i]] <= v);
         assert(q[i] == t);
     }
-    assert forall|t: nat| #[trigger] synced(m.h, t) implies q.contains(t) by {
-        assert(committed(m.h, t));
-    }
-    assert forall|a: nat, b: nat| #[trigger] precedes(m.h, a, b) && q.contains(b) implies q.contains(a) by {
-        let i = choose|i: int| 0 <= i < q.len() && q[i] == b;
-        assert(m.order[i] == b);
-        assert(m.pos[m.order[i]] <= v);
-        lemma_precedes_ends(m.h, a, b);
-    }
+    assert(kept(m.h, m.order, m.vers[0], n, m.vers[v]));
 }
 
 /// So is the newest version with the commit in doubt on top.
@@ -1190,44 +1188,21 @@ pub proof fn lemma_crash_doubt(m: Model)
         m.inv(),
         m.doubt is Some,
     ensures
-        crash_consistent(m.h, m.vers[0], m.doubtful()),
+        crash_consistent(m.h, m.vers[0], m.vers.last(), m.doubtful()),
 {
     let t = m.doubt->0;
     let l = m.order.len() as int;
     let q = m.order.push(t);
-    lemma_serial_prefix(m, l);
+    lemma_explains(m);
+    lemma_replay(m, l);
     assert(m.order.take(l) =~= m.order);
     assert(q.drop_last() =~= m.order);
-    assert forall|i: int| 0 <= i < l implies #[trigger] m.order[i] != t by {
-        assert(m.order.contains(m.order[i]));
-    }
-    assert(q.no_duplicates());
-    assert forall|u: nat| #[trigger] q.contains(u) <==> committed(m.h, u) || u == t by {
-        if q.contains(u) && u != t {
-            let i = choose|i: int| 0 <= i < q.len() && q[i] == u;
-            assert(m.order[i] == u);
-        }
-        assert(m.order.contains(u) <==> committed(m.h, u));
-        if m.order.contains(u) {
-            let i = choose|i: int| 0 <= i < m.order.len() && m.order[i] == u;
-            assert(q[i] == u);
-        }
-        assert(q[l] == t);
-    }
-    assert forall|a: int, b: int|
-        0 <= a < q.len() && 0 <= b < q.len() && #[trigger] precedes(m.h, q[a], q[b]) implies a < b by {
-        lemma_precedes_ends(m.h, q[a], q[b]);
-        if b < l {
-            assert(q[a] == m.order[a] && q[b] == m.order[b]);
-        }
-    }
-    assert forall|a: nat, b: nat| #[trigger] precedes(m.h, a, b) && q.contains(b) implies q.contains(a) by {
-        lemma_precedes_ends(m.h, a, b);
-    }
-    assert forall|u: nat| #[trigger] synced(m.h, u) implies q.contains(u) by {
+    assert forall|u: nat| #[trigger] synced(m.h, u) implies m.order.take(l).contains(u) by {
         assert(committed(m.h, u));
     }
-    assert(serial_order(m.h, q, m.vers[0], m.doubtful()));
+    assert(m.h.contains(Event::InDoubt { t }));
+    assert(replay(m.h, q, m.vers[0]) == Some(m.doubtful()));
+    assert(kept(m.h, m.order, m.vers[0], l, m.doubtful()));
 }
 
 } // verus!
