@@ -874,16 +874,7 @@ impl Connection {
                 s.poll_frames_b(left, fs, Tracked(bud));
                 proof {
                     lemma_polled(s0, out0, fs@, base, left as nat, room);
-                    let (a, b) = (frames_view(out0), frames_view(fs@));
-                    assert forall|i: int| hd_ok(a, false) && 0 <= i < b.len() implies !(#[trigger] b[i] is HandshakeDone) by {
-                        if i < a.len() {
-                            assert(b[i] == a[i]);
-                        } else {
-                            let new = fs@.skip(out0.len() as int);
-                            assert(new[i - out0.len()]@ == b[i]);
-                            assert(polled_rule(s0, new[i - out0.len()]@));
-                        }
-                    }
+                    lemma_polled_no_hd(s0, out0, fs@);
                 }
             },
             None => {
