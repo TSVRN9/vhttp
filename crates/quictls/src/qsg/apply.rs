@@ -3,6 +3,8 @@
 //! the glue's transport close. Each over `H3ServerApi`, carrying
 //! `qsg_batch_ok`.
 #![allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_order::*;
 use vstd::prelude::*;
 #[allow(unused_imports)]
 use crate::api_spec::qs_kp::*;
@@ -181,6 +183,8 @@ proof fn lemma_secrets_ok(v0: SpecQuicServer, v: SpecQuicServer, l: Level, x: (S
     } else if v0.kp is None {
         reveal(keys_of_sec);
         lemma_slots_ap(v0, v, x);
+        lemma_hist_init(pair_of_sec(x), keys_of_sec(sec_next(x), pair_of_sec(x)));
+        lemma_logged_none(v.h3s.conn.v_out_log(), v.kp);
     } else {
         lemma_kp_same(v0, v);
     }

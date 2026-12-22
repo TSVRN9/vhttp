@@ -692,6 +692,30 @@ proof fn lemma_seal_cost(p: SpecOutPacket)
     ;
 }
 
+/// `protect_keyed_kp`'s step from the first `i` packets to the first `i + 1`.
+proof fn lemma_keyed_kp_step(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>, k: SpecKeyPhase, i: int)
+    requires
+        0 <= i < ps.len(),
+    ensures
+        ({
+            let r = protect_keyed_kp(ps.take(i), keys, k);
+            protect_keyed_kp(ps.take(i + 1), keys, k) == match keys[space_idx(ps[i].kind)] {
+                None => r,
+                Some(kp) => if ps[i].kind is OneRtt {
+                    if r.1.sent + 1 < conf_limit() {
+                        (r.0 + rfc_protect_kp(ps[i], r.1.cur.tx, r.1.phase), kp_tx_next(r.1, ps[i]))
+                    } else {
+                        r
+                    }
+                } else {
+                    (r.0 + rfc_protect(ps[i], kp.tx), r.1)
+                },
+            }
+        }),
+{
+    assert(ps.take(i + 1).drop_last() =~= ps.take(i));
+}
+
 /// Pass 2 of the seal (`protect_kept_c` with the key phase): each keyed packet protected in order, a 1-RTT one under
 /// the current keys and Key Phase bit while one more stays under the confidentiality limit (`KeyPhaseApi::can_seal`).
 /// Per packet at most `c_protect_byte()` per byte plus `c_protect_pkt() - 2` (the scan and count take the other 2).
@@ -724,6 +748,7 @@ fn protect_kept_kp_c(
     hide(rfc_protect_kp);
     hide(protect_ok);
     hide(packets_len);
+    hide(protect_keyed_kp);
     let ghost kd = keys.deep_view();
     let ghost ps = d@.packets;
     let ghost start = out@;
@@ -732,6 +757,9 @@ fn protect_kept_kp_c(
     let ghost k0 = k.view();
     proof {
         crate::api::cost::lemma_conn_cost_values();
+    }
+    assert(protect_keyed_kp(ps.take(0), kd, k0) == (Seq::<u8>::empty(), k0)) by {
+        reveal_with_fuel(protect_keyed_kp, 1);
     }
     assert(ps.take(0) =~= Seq::<SpecOutPacket>::empty());
     let mut i: usize = 0;
@@ -760,6 +788,7 @@ fn protect_kept_kp_c(
         assert(kd[si as int] == keys@[si as int].deep_view());
         proof {
             lemma_kept_step(ps, kd, i as int);
+            lemma_keyed_kp_step(ps, kd, k0, i as int);
             lemma_keyed_kp_le(ps.take(i as int), kd, k0);
         }
         let ghost kv = k.view();

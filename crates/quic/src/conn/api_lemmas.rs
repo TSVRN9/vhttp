@@ -106,6 +106,9 @@ pub proof fn lemma_conn_inv(c: Connection)
         assert(!c.live(k));
     }
     lemma_bridge_sent();
+    assert forall|k: PacketKind| #[trigger] pns_ok(log_pns(v.out_log, k), v.v_sent(k).next_pn_spec()) by {
+        assert(v.v_sent(k).next_pn_spec() == c.sent(k).next_pn_spec());
+    }
     assert forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= v.v_crypto_load(k) by {
         assert(c.crypto_load(k) == c.crypto_held(k) + c.crypto_td(k));
     }

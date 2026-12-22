@@ -1,6 +1,8 @@
 //! The key sync after every `H3ServerApi` call (legacy `forget_failed` and `sync_keys`): a slot whose space the
 //! connection has discarded is emptied, and a connection that closed before completion forgets its 1-RTT keys.
 #![allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_order::*;
 use vstd::prelude::*;
 #[allow(unused_imports)]
 use quic::api::p4d::H3sKpApi;
@@ -89,6 +91,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(k1[2] is None <==> self.keys@[2] is None);
             if kp_ok(old(self).view()) {
                 lemma_slots_forget(old(self).view(), self.view());
+                lemma_logged_same(self.view().h3s.conn.v_out_log(), old(self).view().kp, self.view().kp);
             }
         }
     }

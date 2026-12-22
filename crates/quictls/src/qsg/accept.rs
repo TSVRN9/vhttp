@@ -2,6 +2,8 @@
 //! makes the connection (`H3ServerApi::accept`), TLS starts on the connection's own transport parameters, TLS's
 //! first step runs on the datagram's CRYPTO bytes, then `settle`.
 #![allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_order::*;
 use vstd::prelude::*;
 #[allow(unused_imports)]
 use crate::api_spec::qs_kp::*;
@@ -536,6 +538,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(v.keys =~= keys.deep_view());
             assert(v.keys[1] == keys@[1].deep_view() && v.keys[2] == keys@[2].deep_view());
             lemma_slots_none(v);
+            lemma_logged_none(v.h3s.conn.v_out_log(), v.kp);
             assert(kp_pre(v));
         }
         q

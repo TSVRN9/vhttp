@@ -26,6 +26,8 @@ use quic::api_spec::conn_api::next_timeout_ok;
 use quic::api_spec::conn_step::conn_step_close;
 use quic::api_spec::conn_vocab::*;
 use quic::api_spec::p4d::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_order::*;
 use quic::api_spec::p4d_pipe::*;
 use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
@@ -52,6 +54,12 @@ verus! {
 /// `qs_kp_inv`'s structural part: the keys of TLS's secrets, the key phase with the 1-RTT keys, its header protection keys theirs, its next phase
 /// from `sec`.
 pub open spec fn kp_ok(v: SpecQuicServer) -> bool {
+    &&& kp_slots(v)
+    &&& kp_logged(v.h3s.conn.v_out_log(), v.kp)
+}
+
+/// `kp_ok` less the log.
+pub open spec fn kp_slots(v: SpecQuicServer) -> bool {
     &&& qs_slots_ok(v.keys, v.kp, v.sec, v.tls.wire)
     &&& v.kp is Some <==> v.keys[2] is Some
     &&& v.kp is Some <==> v.sec is Some
@@ -90,6 +98,7 @@ pub proof fn lemma_kp_same(o: SpecQuicServer, n: SpecQuicServer)
         n.keys[2] == o.keys[2],
         n.tls == o.tls || secrets_kept(o.tls.wire, n.tls.wire),
         n.failed_lh == o.failed_lh,
+        n.h3s.conn.v_out_log() == o.h3s.conn.v_out_log(),
         !(o.v_conn_spec().v_phase_spec() is Open) ==> !(n.v_conn_spec().v_phase_spec() is Open),
     ensures
         kp_step(o, n),
@@ -141,7 +150,7 @@ pub proof fn lemma_slots_sent(o: SpecQuicServer, n: SpecQuicServer)
         n.keys == o.keys,
         n.sec == o.sec,
         n.tls == o.tls,
-        n.kp matches Some(k) ==> o.kp matches Some(k0) && k.phase == k0.phase && k.cur == k0.cur && k.next == k0.next && (
+        n.kp matches Some(k) ==> o.kp matches Some(k0) && k.gen == k0.gen && k.phase == k0.phase && k.cur == k0.cur && k.next == k0.next && (
         k.prev_rx is None || k.prev_rx == k0.prev_rx),
     ensures
         qs_slots_ok(n.keys, n.kp, n.sec, n.tls.wire),
@@ -172,6 +181,7 @@ proof fn lemma_gen_start(s: (Seq<u8>, Seq<u8>))
 proof fn lemma_gen_next(a: SpecKeyPhase, b: SpecKeyPhase, sec: (Seq<u8>, Seq<u8>), s: (Seq<u8>, Seq<u8>), g: nat)
     requires
         kp_gen(a, sec, s, g),
+        b.gen == a.gen + 1,
         b.phase != a.phase,
         b.cur == a.next,
         b.next == keys_of_sec(sec_next(sec), pair_of_sec(s)),
@@ -413,8 +423,9 @@ pub open spec fn kp_moved(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, nn: 
     match a {
         None => b is None,
         Some(a) => b matches Some(b) && {
-            ||| b.phase == a.phase && b.cur == a.cur && b.next == a.next && b.sent == a.sent && b.prev_rx == a.prev_rx
-            ||| b.phase != a.phase && b.cur == a.next && b.next == nn && b.sent == 0 && b.unacked_update is Some
+            ||| b.phase == a.phase && b.gen == a.gen && b.tx == a.tx && b.cur == a.cur && b.next == a.next && b.sent == a.sent
+                && b.prev_rx == a.prev_rx
+            ||| b.phase != a.phase && b.gen == a.gen + 1 && b.tx == a.tx && b.cur == a.next && b.next == nn && b.sent == 0 && b.unacked_update is Some
                 && b.prev_rx == Some(a.cur.rx)
         },
     }
@@ -585,8 +596,10 @@ pub open spec fn kp_shifted(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, nn
     match a {
         None => b is None,
         Some(a) => b matches Some(b) && {
-            ||| b.phase == a.phase && b.cur == a.cur && b.next == a.next && (b.prev_rx is None || b.prev_rx == a.prev_rx)
-            ||| b.phase != a.phase && b.cur == a.next && b.next == nn && b.prev_rx == Some(a.cur.rx)
+            ||| b.phase == a.phase && b.gen == a.gen && b.tx == a.tx && b.cur == a.cur && b.next == a.next && (b.prev_rx is None || b.prev_rx == a.prev_rx)
+            ||| b.phase != a.phase && b.gen == a.gen + 1 && b.tx == a.tx && b.cur == a.next && b.next == nn && b.prev_rx == Some(
+                a.cur.rx,
+            )
         },
     }
 }
@@ -628,9 +641,11 @@ pub proof fn lemma_moved_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyP
         s1.keys == s0.keys,
         s1.tls == s0.tls,
         s1.sec == sec_after(s0.kp, s1.kp, s0.sec),
+        s1.h3s.conn.v_out_log() == s0.h3s.conn.v_out_log(),
     ensures
         kp_ok(s1),
 {
+    lemma_logged_same(s0.h3s.conn.v_out_log(), s0.kp, s1.kp);
     if s0.kp is Some {
         let (a, b, sec) = (s0.kp->Some_0, s1.kp->Some_0, s0.sec->Some_0);
         lemma_keys_hp(sec, a.cur, s0.keys[2]->Some_0);
@@ -657,7 +672,7 @@ pub proof fn lemma_protect_keyed_keeps(ps: Seq<quic::datagram::SpecOutPacket>, k
     ensures
         ({
             let n = protect_keyed_kp(ps, keys, k).1;
-            n.cur == k.cur && n.next == k.next && n.phase == k.phase && n.failed == k.failed && n.prev_rx == k.prev_rx
+            n.gen == k.gen && n.cur == k.cur && n.next == k.next && n.phase == k.phase && n.failed == k.failed && n.prev_rx == k.prev_rx
                 && n.prev_until == k.prev_until && n.first_rx == k.first_rx
         }),
     decreases ps.len(),
@@ -672,7 +687,7 @@ pub proof fn lemma_protect_keeps(d: quic::datagram::SpecOutDatagram, keys: Seq<O
         ({
             let n = rfc_protect_datagram_kp(d, keys, kp).1;
             &&& n is Some <==> kp is Some
-            &&& kp matches Some(k) ==> n matches Some(m) && m.cur == k.cur && m.next == k.next && m.phase == k.phase
+            &&& kp matches Some(k) ==> n matches Some(m) && m.gen == k.gen && m.cur == k.cur && m.next == k.next && m.phase == k.phase
                 && m.failed == k.failed && m.prev_rx == k.prev_rx && m.prev_until == k.prev_until
                 && m.first_rx == k.first_rx
         }),

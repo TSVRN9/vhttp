@@ -64,13 +64,19 @@ pub open spec fn kp_rx_next(
                 } else {
                     old.prev_until
                 },
+                rx: old.rx.push((pn, old.gen)),
                 ..old
             },
-            KeySel::Prev => old,
+            KeySel::Prev => SpecKeyPhase { rx: old.rx.push((pn, (old.gen - 1) as nat)), ..old },
             KeySel::Next => if old.unacked_update is Some {
                 old
             } else {
-                SpecKeyPhase { first_rx: Some(pn), unacked_update: Some(pn), ..rotated(old, nn, now, pto) }
+                SpecKeyPhase {
+                    first_rx: Some(pn),
+                    unacked_update: Some(pn),
+                    rx: old.rx.push((pn, old.gen + 1)),
+                    ..rotated(old, nn, now, pto)
+                }
             },
         },
     }
@@ -94,6 +100,7 @@ pub open spec fn kp_tx_next(old: SpecKeyPhase, p: SpecOutPacket) -> SpecKeyPhase
             },
             None => None,
         },
+        tx: old.tx.push((p.pn, old.gen)),
         ..old
     }
 }

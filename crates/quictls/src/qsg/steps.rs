@@ -34,6 +34,7 @@ pub proof fn lemma_pump_kept(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEvent>
         h3s_step_pump(o, n, a0, a1),
     ensures
         kept(o, n),
+        n.conn.v_out_log() == o.conn.v_out_log(),
         quic::h3s_event::app_grew(a0, a1),
         n.conn.v_rx_measure() <= o.conn.v_rx_measure(),
         n.conn.v_phase_spec() is Open ==> o.conn.v_phase_spec() is Open,
@@ -49,6 +50,7 @@ pub proof fn lemma_timeout_kept(o: SpecH3Server, n: SpecH3Server, now: u64, rand
         h3s_step_on_timeout(o, n, now, rand, a0, a1),
     ensures
         kept(o, n),
+        n.conn.v_out_log() == o.conn.v_out_log(),
 {
     reveal(h3s_step_on_timeout);
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(o.conn, m.conn, now, rand) && h3s_conn_only(o, m)
@@ -71,6 +73,7 @@ pub proof fn lemma_respond_kept(
         h3s_step_send_response(o, n, id, resp, fin, a0, a1, r),
     ensures
         kept(o, n),
+        n.conn.v_out_log() == o.conn.v_out_log(),
 {
     reveal(h3s_step_send_response);
     lemma_tp_kept_of(n.conn, o.conn);
@@ -90,6 +93,7 @@ pub proof fn lemma_body_kept(
         h3s_step_send_body(o, n, id, data, fin, a0, a1, r),
     ensures
         kept(o, n),
+        n.conn.v_out_log() == o.conn.v_out_log(),
 {
     reveal(h3s_step_send_body);
     lemma_tp_kept_of(n.conn, o.conn);
@@ -101,6 +105,7 @@ pub proof fn lemma_shutdown_kept(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEv
         h3s_step_shutdown(o, n, a0, a1),
     ensures
         kept(o, n),
+        n.conn.v_out_log() == o.conn.v_out_log(),
         n.conn.v_keeps_later(o.conn),
         quic::api_spec::conn_paths::conn_paths_kept(o.conn, n.conn),
         n.conn.v_phase_spec() is Open ==> o.conn.v_phase_spec() is Open,

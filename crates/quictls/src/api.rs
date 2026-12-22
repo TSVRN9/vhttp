@@ -305,6 +305,8 @@ pub trait QuicServerApi<'a>: Sized {
             v_tls_failed(self.view()),
             // The keys of a level that ended are gone (RFC 9001 §4.9.1, §4.9.2).
             v_keys_dropped(self.view()),
+            // Higher packet numbers go with the same or newer keys, each phase's of TLS's secrets (RFC 9001 §5.5, §6.1, §6.4).
+            v_keys_ordered(self.view()),
             // While the connection is open TLS has sent no alert, every level it left was read to its end, and the
             // connection took every byte TLS sent, and it is complete exactly when TLS is.
             self.view().v_conn_spec().v_phase_spec() is Open ==> v_tls_going(self.view()),
@@ -650,6 +652,7 @@ pub proof fn sat_qs_inv(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
 {
     sat_h3s_fresh(c);
     reveal(crate::api_spec::qs_kp::qs_slots_ok);
+    quic::api_spec::p4d_order::lemma_logged_none(c.v_out_log(), None);
     qs_around(h3s_around(c), t)
 }
 

@@ -2,6 +2,8 @@
 //! ensures): `transmit` (and the protection under the held keys), `on_timeout`, `send_response`, `send_body`,
 //! `poll_cid_updates`, `on_reset_candidate`, `next_timeout`, `has_backlog`.
 #![allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p4d_order::*;
 use vstd::prelude::*;
 #[allow(unused_imports)]
 use crate::api_spec::qs_kp::*;
@@ -84,7 +86,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).view().h3s.conn.v_crypto_kept(v0.h3s.conn),
             tp_kept(old(self).view().h3s.conn, v0.h3s.conn),
             opt_kp_wf(old(self).kp),
-            kp_pre(SpecQuicServer { kp: old(self).view().kp, ..v0 }),
+            kp_slots(SpecQuicServer { kp: old(self).view().kp, ..v0 }),
+            v0.h3s.conn.v_phase_spec() is Open ==> !rx_over(old(self).view().kp, v0.failed_lh),
+            kp_logged(old(self).view().h3s.conn.v_out_log(), old(self).view().kp),
             old(b).n() >= 4 * k_h3s(),
         ensures
             final(self).wf(),
@@ -110,10 +114,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.sync_keys(Tracked(b));
         proof {
             self.s.lemma_wf();
-            let u = SpecQuicServer { kp: v1.kp, ..v0 };
-            lemma_kp_same(u, v1);
-            lemma_kp_step_trans(u, v1, self.view());
-            lemma_kp_step_pre(u, self.view());
+            assert(kp_pre(v1));
+            lemma_kp_step_pre(v1, self.view());
             lemma_kp_inv_of(self.view());
             lemma_ended_same(self.view(), v1);
         }
@@ -300,7 +302,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }
             let u = SpecQuicServer { kp: v1.kp, ..m };
             lemma_slots_sent(m, u);
-            assert(kp_pre(u));
+            assert(kp_slots(u));
+            if let Some(d) = dv {
+                quic::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(mm.h3s.conn);
+                lemma_logged_push(m.h3s.conn.v_out_log(), d, m.keys, m.kp, mm.h3s.conn.v_sent(PacketKind::OneRtt).next_pn_spec());
+            }
         }
         self.settle_keys(Ghost(m), Tracked(b));
         proof {
@@ -410,6 +416,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             let v = self.view();
             assert(qs_kp_timeout(v0, v, now));
             lemma_slots_sent(v1, v);
+            lemma_logged_same(v1.h3s.conn.v_out_log(), v1.kp, v.kp);
             assert(kp_pre(v));
             lemma_kp_inv_of(v);
             lemma_ended_same(v, v1);

@@ -7,6 +7,8 @@ use crate::aead::{KeyPair, PacketKeys, MAX_UDP_PAYLOAD};
 use crate::api::cost::*;
 use crate::api::p4d::KeyPhaseApi;
 use crate::api_spec::p4d::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::p4d_order::*;
 use crate::codes::KEY_UPDATE_ERROR;
 use crate::datagram::{OutPacket, MAX_DATAGRAM};
 use crate::frame::{Frame, SpecFrame};
@@ -43,6 +45,10 @@ pub struct KeyPhase {
     failed: u64,
     failed_g: Ghost<nat>,
     unacked_update: Option<u64>,
+    /// `SpecKeyPhase::gen`, `rx` and `tx`: the history `kp_history` orders.
+    gen: Ghost<nat>,
+    rx: Ghost<Seq<(u64, nat)>>,
+    tx: Ghost<Seq<(u64, nat)>>,
 }
 
 pub open spec fn sat_u64(n: nat) -> u64 {
@@ -273,12 +279,14 @@ impl KeyPhase {
         assert forall|i: int| 0 <= i < p.frames@.len() implies crate::frame::frame_wf(#[trigger] p.frames@[i]@) by {
             assert(p@.frames[i] == p.frames@[i]@);
         }
+        self.tx = Ghost(self.tx@.push((p.pn, self.gen@)));
         proof {
+            lemma_hist_tx(old(self).v(), p@);
             assert(crate::payload::frames_view(p.frames@) =~= p@.frames);
             lemma_frames_len(p@.frames);
-            if let Some(t) = self.v().unacked_update {
+            if let Some(t) = old(self).v().unacked_update {
                 if acks_through(p@.frames, t) {
-                    lemma_acks_from(p@.frames, self.v().first_rx->0, t);
+                    lemma_acks_from(p@.frames, old(self).v().first_rx->0, t);
                 }
             }
         }
@@ -298,6 +306,7 @@ impl KeyPhase {
         requires
             old(self).wf(),
             hp_same(old(self).v().next, nn@),
+            old(self).v().prev_rx is None || old(self).v().first_rx is Some,
         ensures
             final(self).wf(),
             final(self).v() == rotated(old(self).v(), nn@, now, pto),
@@ -311,6 +320,8 @@ impl KeyPhase {
         self.first_rx = None;
         self.sent = 0;
         self.unacked_update = None;
+        self.gen = Ghost(self.gen@ + 1);
+        proof { lemma_hist_rotate(old(self).v(), nn@, now, pto); }
     }
 
     /// The receive step after an open (`kp_rx_step`'s `Some` case).
@@ -318,12 +329,18 @@ impl KeyPhase {
         requires
             old(self).wf(),
             hp_same(old(self).v().next, nn@),
+            sel_of(old(self).v(), *sel, pn),
         ensures
             final(self).wf(),
             kp_rx_step(old(self).v(), final(self).v(), Some((pn, Err(0), *sel)), nn@, now, pto),
     {
+        proof {
+            let r = Some((pn, Ok::<Seq<SpecFrame>, u64>(Seq::empty()), *sel));
+            lemma_hist_rx(self.v(), r, nn@, now, pto);
+        }
         match sel {
             KeySel::Cur => {
+                self.rx = Ghost(self.rx@.push((pn, self.gen@)));
                 if self.first_rx.is_none() {
                     self.prev_until = pto3(now, pto);
                 }
@@ -338,10 +355,13 @@ impl KeyPhase {
                     },
                 );
             },
-            KeySel::Prev => {},
+            KeySel::Prev => {
+                self.rx = Ghost(self.rx@.push((pn, (self.gen@ - 1) as nat)));
+            },
             KeySel::Next => {
                 if self.unacked_update.is_none() {
                     self.rotate(nn, now, pto);
+                    self.rx = Ghost(self.rx@.push((pn, self.gen@)));
                     self.first_rx = Some(pn);
                     self.unacked_update = Some(pn);
                 }
@@ -391,6 +411,9 @@ impl KeyPhase {
             sent: self.sent as nat,
             failed: self.failed_g@,
             unacked_update: self.unacked_update,
+            gen: self.gen@,
+            rx: self.rx@,
+            tx: self.tx@,
         }
     }
 }
@@ -459,6 +482,7 @@ impl KeyPhaseApi for KeyPhase {
     }
 
     fn new(cur: KeyPair, next: KeyPair) -> (r: Self) {
+        proof { lemma_hist_init(cur@, next@); }
         KeyPhase {
             phase: false,
             cur,
@@ -471,6 +495,9 @@ impl KeyPhaseApi for KeyPhase {
             failed: 0,
             failed_g: Ghost(0),
             unacked_update: None,
+            gen: Ghost(0),
+            rx: Ghost(Seq::empty()),
+            tx: Ghost(Seq::empty()),
         }
     }
 
@@ -568,6 +595,7 @@ impl KeyPhaseApi for KeyPhase {
 
     fn on_timeout(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) {
         if self.prev_rx.is_some() && self.first_rx.is_some() && now >= self.prev_until {
+            proof { lemma_hist_drop(self.v()); }
             retire(&mut self.prev_rx);
         }
     }

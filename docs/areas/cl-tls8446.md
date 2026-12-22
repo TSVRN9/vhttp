@@ -45,6 +45,8 @@ no alert, no unread byte and the whole flight). `theorem_run_rfc8446` states cla
 | 6h | a `poll_transmit` that sends nothing leaves no CRYPTO byte that could go | done (`v_crypto_out`) |
 | 6i | no ClientHello without TLS 1.3, or without transport parameters, is accepted; an older one ends in protocol_version | done (`rfc_quic_hello_ends`) |
 | 7 | every server MUST of RFC 8446, and of RFC 9001 §4 and §8 for TLS: follows from the statement, or why it does not bind | done (`docs/rfc8446-server.md`) |
+| 8 | next to it: the peer's second key update is refused only while no packet of the phase is acknowledged (RFC 9001 §6.2); RCA | done (`acks_from`) |
+| 9 | next to it: over the connection's life, higher packet numbers go with the same or newer keys, each phase's of TLS's secrets (RFC 9001 §5.5, §6.1, §6.4) | done (`v_keys_ordered`) |
 
 ## Decisions
 
@@ -59,4 +61,6 @@ no alert, no unread byte and the whole flight). `theorem_run_rfc8446` states cla
   and states no list of what a server must refuse, so there was no form to copy. After a HelloRetryRequest it checks that the second ClientHello
   gives the same suite (`server/hs.rs:481`) and has the share asked for (`server/tls13.rs:234`); we compare all that RFC 8446 §4.1.2 does not
   except. A handshake message cut by a key change is an error in both (`check_aligned_handshake`; here `rfc_levels_read`).
+- `v_keys_ordered` numbers the key phases by a ghost count in `SpecKeyPhase` and keeps the packets opened and sealed beside it, so a duplicate
+  or reordered datagram is covered without a history the caller holds. The numbers sealed are tied to the log of datagrams (`kp_logged`).
 - The record is a ghost field of a wrapper, `recorded::TlsServer`, which is the `TlsApi` implementation: the machine itself knows nothing of it.

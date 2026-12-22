@@ -346,7 +346,40 @@ pub proof fn lemma_batch_out_end(c: SpecConn, o: SpecConn, t: SpecTls, dv: Seq<S
     assert(dv.take(dv.len() as int) =~= dv);
 }
 
+/// A call's `Send`s come from the ClientHello phases alone, and no key comes while TLS stays there.
+#[verifier::spinoff_prover]
+proof fn lemma_called_sends(t0: SpecTls, l: Level, data: Seq<u8>, rand: Seq<u8>)
+    ensures
+        ({
+            let (s2, r) = tls::server::spec_on_crypto(t0.cfg, t0.tp, t0.hs, l, data, rand);
+            r matches Ok(dv) ==> {
+                &&& spec_rank(s2.phase) <= spec_rank(t0.hs.phase)
+                &&& has_send(dv) || spec_rank(s2.phase) > 1 ==> spec_rank(t0.hs.phase) > 1 && no_complete(dv, 0)
+                &&& spec_rank(s2.phase) > 1 ==> forall|k: int| 0 <= k < dv.len() ==> !(#[trigger] dv[k] is Secrets)
+            }
+        }),
+{
+    hide(tls::server::spec_on_crypto);
+    hide(no_complete);
+    let (s2, r) = tls::server::spec_on_crypto(t0.cfg, t0.tp, t0.hs, l, data, rand);
+    if let Ok(dv) = r {
+        tls::server::theorem_event_discipline(t0.cfg, t0.tp, t0.hs, l, data, rand);
+        tls::server::theorem_new_data_level(t0.cfg, t0.tp, t0.hs, l, data, rand);
+        super::hello::lemma_hello_order(t0.cfg, t0.tp, t0.hs, l, data, rand);
+        if has_send(dv) {
+            let k = choose|k: int| 0 <= k < dv.len() && #[trigger] dv[k] is Send;
+            assert(tls::server::spec_send_of(dv[k]) is Some);
+        }
+        if spec_rank(s2.phase) > 1 {
+            assert forall|k: int| 0 <= k < dv.len() implies !(#[trigger] dv[k] is Secrets) by {
+                assert(!(tls::server::spec_secrets_of(dv[k]) is Some));
+            }
+        }
+    }
+}
+
 /// TLS called on `data`: its record gains the call's `Send`s, on a connection that has all of what went before.
+#[verifier::spinoff_prover]
 pub proof fn lemma_out_called(c: SpecConn, t0: SpecTls, l: Level, data: Seq<u8>, rand: Seq<u8>)
     requires
         qsg_out_open(c, t0),
@@ -360,6 +393,8 @@ pub proof fn lemma_out_called(c: SpecConn, t0: SpecTls, l: Level, data: Seq<u8>,
             dv,
         ),
 {
+    hide(tls::server::spec_on_crypto);
+    hide(no_complete);
     let (s2, r) = tls::server::spec_on_crypto(t0.cfg, t0.tp, t0.hs, l, data, rand);
     let t = tls_next(t0, l, data, rand);
     let w = wire_rx(t0.wire, l, data, rand);
@@ -370,18 +405,7 @@ pub proof fn lemma_out_called(c: SpecConn, t0: SpecTls, l: Level, data: Seq<u8>,
         lemma_wire_out(w, dv);
         assert(tls_out_of(w) == tls_out_of(t0.wire));
         lemma_sent_prefix(c.v_tls_out(), dv, 0);
-        tls::server::theorem_event_discipline(t0.cfg, t0.tp, t0.hs, l, data, rand);
-        tls::server::theorem_new_data_level(t0.cfg, t0.tp, t0.hs, l, data, rand);
-        super::hello::lemma_hello_order(t0.cfg, t0.tp, t0.hs, l, data, rand);
-        if has_send(dv) {
-            let k = choose|k: int| 0 <= k < dv.len() && #[trigger] dv[k] is Send;
-            assert(tls::server::spec_send_of(dv[k]) is Some);
-        }
-        if spec_rank(s2.phase) > 1 {
-            assert forall|k: int| 0 <= k < dv.len() implies !(#[trigger] dv[k] is Secrets) by {
-                assert(!(tls::server::spec_secrets_of(dv[k]) is Some));
-            }
-        }
+        lemma_called_sends(t0, l, data, rand);
     }
 }
 

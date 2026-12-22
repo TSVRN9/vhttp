@@ -58,6 +58,8 @@ pub mod tls_step;
 pub mod tls_tp;
 
 use inv::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_kp::{lemma_keys_ordered, v_keys_ordered};
 
 verus! {
 
@@ -164,6 +166,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v_tls_failed(self.view()),
             // The keys of a level that ended are gone (RFC 9001 §4.9.1, §4.9.2).
             v_keys_dropped(self.view()),
+            // Higher packet numbers go with the same or newer keys, each phase's of TLS's secrets (RFC 9001 §5.5, §6.1, §6.4).
+            v_keys_ordered(self.view()),
             self.view().v_conn_spec().v_phase_spec() is Open ==> v_tls_going(self.view()),
     {
         self.s.lemma_wf();
@@ -176,6 +180,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         reveal(inv::qsg_known_ok);
         reveal(inv::ended_ok);
         out::lemma_out_wf(self.view());
+        lemma_keys_ordered(self.view());
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_peer_tp_known_spec(self.s.view().conn);
         quic::api_spec::conn_vocab::unfold::lemma_unfold_v_live(self.s.view().conn, quic::payload::PacketKind::Initial);
         tls::rfc8446_run::lemma_alert_code(self.view().tls.cfg, self.view().tls.tp, self.view().tls.wire);
