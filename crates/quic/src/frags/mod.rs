@@ -85,27 +85,6 @@ impl Frags {
         lemma_k(self.fs());
     }
 
-    /// Spec "The bound": at most 16384 bytes held in at most 4096 runs (CryptoStream's caps) give at most
-    /// `4096 + 128` chunks and height at most 25.
-    proof fn lemma_caps_height(&self)
-        requires
-            self.wf(),
-            self.held <= 16384,
-            self.count <= 4096,
-        ensures
-            seq(self.t).len() <= 4096 + 128,
-            ht(self.t) <= 25,
-    {
-        self.lemma_followers();
-        self.lemma_size();
-        lemma_height(self.t);
-        lemma2_to64();
-        let e = ht(self.t) / 2;
-        if e > 13 {
-            lemma_pow2_strictly_increases(13, e);
-        }
-    }
-
     /// The invariant, in terms of the accessors.
     pub proof fn lemma_wf(&self)
         requires
