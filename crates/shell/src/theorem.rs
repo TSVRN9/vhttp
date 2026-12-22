@@ -517,15 +517,20 @@ pub open spec fn first_view(s: SpecServer) -> bool {
 /// connection IDs redrawn where they collide (`drawn_pool`), or found of no use (`Deferred`, `Dropped`).
 pub open spec fn unit_tied(old: SpecServer, u: Unit) -> bool {
     match u {
-        Unit::Datagram { now, rnd, .. } => now == old.last_now && rnd_drawn(old.hist, rnd),
-        Unit::Timer { now, rnd } => now == old.last_now && rnd_drawn(old.hist, rnd),
-        Unit::Pump { now, rnd } => now == old.last_now && rnd_drawn(old.hist, rnd),
-        Unit::Transmit { now, .. } => now == old.last_now,
-        Unit::Dropped { now, pool, .. } => now == old.last_now && pool_drawn(old.hist, pool),
+        Unit::Datagram { now, rnd, .. } => now == old.last_now && clock_read(old.hist) && rnd_drawn(old.hist, rnd),
+        Unit::Timer { now, rnd } => now == old.last_now && clock_read(old.hist) && rnd_drawn(old.hist, rnd),
+        Unit::Pump { now, rnd } => now == old.last_now && clock_read(old.hist) && rnd_drawn(old.hist, rnd),
+        Unit::Transmit { now, .. } => now == old.last_now && clock_read(old.hist),
+        Unit::Dropped { now, pool, .. } => now == old.last_now && clock_read(old.hist) && pool_drawn(old.hist, pool),
         Unit::Deferred { pool } => pool_drawn(old.hist, pool),
         Unit::Observe { .. } => true,
         Unit::Slot { .. } => true,
     }
+}
+
+/// The clock was read in `h`.
+pub open spec fn clock_read(h: Seq<Ev>) -> bool {
+    exists|i: int| 0 <= i < h.len() && #[trigger] h[i] is Clock
 }
 
 /// `pool` is what the last event of `h` drew.

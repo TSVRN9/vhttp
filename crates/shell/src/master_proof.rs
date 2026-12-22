@@ -194,4 +194,195 @@ pub proof fn lemma_cost_boot(h: Seq<Ev>, r: Res)
     assert(h.take(0) =~= Seq::<Ev>::empty());
 }
 
+// =====================================================================================================================
+// T. One clock
+// =====================================================================================================================
+
+/// Every event of `h` has its turn's time, and `last` is the last clock read (0 before any).
+#[verifier::opaque]
+pub open spec fn clocked(h: Seq<Ev>, last: u64) -> bool {
+    &&& h.len() > 0
+    &&& h[0] is Start
+    &&& forall|at: int| 0 <= at < h.len() ==> #[trigger] clock_ok(h, at)
+    &&& last == ev_now(h[tick_of(h, h.len() - 1)])
+}
+
+/// The last clock read before `h[at]` is no matter of what comes after.
+proof fn lemma_tick_prefix(h0: Seq<Ev>, h1: Seq<Ev>, at: int)
+    requires
+        h0.len() <= h1.len(),
+        h1.take(h0.len() as int) == h0,
+        at < h0.len(),
+        h0.len() > 0,
+    ensures
+        tick_of(h1, at) == tick_of(h0, at),
+        0 <= tick_of(h0, at) < h0.len(),
+        h1[tick_of(h0, at)] == h0[tick_of(h0, at)],
+    decreases at,
+{
+    assert forall|i: int| 0 <= i < h0.len() implies #[trigger] h1[i] == h0[i] by {
+        assert(h1.take(h0.len() as int)[i] == h1[i]);
+    }
+    if at > 0 && !(h0[at] is Clock) {
+        lemma_tick_prefix(h0, h1, at - 1);
+    }
+}
+
+/// A clock read somewhere before `at` is what `tick_of` finds.
+proof fn lemma_tick_is_clock(h: Seq<Ev>, at: int, i: int)
+    requires
+        h.len() > 0,
+        h[0] is Start,
+        0 <= i <= at < h.len(),
+        h[i] is Clock,
+    ensures
+        h[tick_of(h, at)] is Clock,
+    decreases at,
+{
+    if at > 0 && !(h[at] is Clock) {
+        lemma_tick_is_clock(h, at - 1, i);
+    }
+}
+
+/// One more event `e`: a clock read made monotone, a datagram at the last read's time, or neither.
+proof fn lemma_clocked_push(h: Seq<Ev>, last: u64, e: Ev, last2: u64)
+    requires
+        clocked(h, last),
+        match e {
+            Ev::Clock { read, now, .. } => now == (if read > last { read } else { last }) && last2 == now,
+            Ev::Recv { now, .. } | Ev::Sent { now, .. } => now == last && last2 == last && clock_read(h),
+            Ev::Start { .. } => false,
+            _ => last2 == last,
+        },
+    ensures
+        clocked(h.push(e), last2),
+{
+    reveal(clocked);
+    let h1 = h.push(e);
+    let n = h.len() as int;
+    assert(h1.take(n) =~= h);
+    lemma_tick_prefix(h, h1, n - 1);
+    assert(tick_of(h1, n) == if e is Clock { n } else { tick_of(h, n - 1) });
+    assert forall|at: int| 0 <= at < h1.len() implies #[trigger] clock_ok(h1, at) by {
+        if at < n {
+            assert(clock_ok(h, at));
+            assert(h1[at] == h[at]);
+            lemma_tick_prefix(h, h1, at);
+            lemma_tick_prefix(h, h1, at - 1);
+        } else if e is Recv || e is Sent {
+            let i = choose|i: int| 0 <= i < h.len() && #[trigger] h[i] is Clock;
+            lemma_tick_is_clock(h, n - 1, i);
+        }
+    }
+}
+
+/// Events `h0.len()..` of `h1`, each a datagram sent at `last`.
+proof fn lemma_clocked_sends(h0: Seq<Ev>, h1: Seq<Ev>, last: u64)
+    requires
+        clocked(h0, last),
+        clock_read(h0),
+        h0.len() <= h1.len(),
+        h1.take(h0.len() as int) == h0,
+        forall|i: int| h0.len() <= i < h1.len() ==> (#[trigger] h1[i] matches Ev::Sent { now, .. } && now == last),
+    ensures
+        clocked(h1, last),
+    decreases h1.len(),
+{
+    if h1.len() == h0.len() {
+        assert(h1.take(h0.len() as int) =~= h1);
+    } else {
+        let p = h1.drop_last();
+        assert(p.take(h0.len() as int) =~= h1.take(h0.len() as int));
+        lemma_clocked_sends(h0, p, last);
+        let i = choose|i: int| 0 <= i < h0.len() && #[trigger] h0[i] is Clock;
+        assert(h1.take(h0.len() as int)[i] == h1[i]);
+        assert(p[i] is Clock);
+        assert(h1 =~= p.push(h1.last()));
+        assert(h1[h1.len() - 1] is Sent);
+        lemma_clocked_push(p, last, h1.last(), last);
+    }
+}
+
+/// One unit keeps the history clocked.
+proof fn lemma_clocked_unit(old: SpecServer, u: Unit, new: SpecServer)
+    requires
+        clocked(old.hist, old.last_now),
+        unit_ok(old, u, new),
+        unit_tied(old, u),
+        new.hist.len() >= old.hist.len(),
+        new.hist.take(old.hist.len() as int) == old.hist,
+    ensures
+        clocked(new.hist, new.last_now),
+{
+    let n = old.hist.len() as int;
+    if !(u is Observe) {
+        let _ = crate::compose::lemma_units_frame(old, u, new);
+    }
+    match u {
+        Unit::Datagram { d, from, now, rnd } => {
+            let r = Ev::Recv { now, from, bytes: d };
+            let h = old.hist.push(r);
+            lemma_clocked_push(old.hist, old.last_now, r, old.last_now);
+            if new.hist != h {
+                let i = choose|i: int| 0 <= i < old.hist.len() && #[trigger] old.hist[i] is Clock;
+                assert(h[i] is Clock);
+                lemma_clocked_sends(h, new.hist, old.last_now);
+            }
+        },
+        Unit::Transmit { slot, now } => {
+            let (chain, paths) = choose|chain: Seq<quictls::api_spec::qs_view::SpecQuicServer>, paths: Seq<quic::datagram::PathId>|
+                #[trigger] sends_chain(old, slot, now, new, chain, paths);
+            assert forall|i: int| n <= i < new.hist.len() implies (#[trigger] new.hist[i] matches Ev::Sent { now: t, .. } && t
+                == old.last_now) by {
+                assert(sent_at(new.hist, n, old.slots[slot], now, paths, chain, i - n));
+            }
+            lemma_clocked_sends(old.hist, new.hist, old.last_now);
+        },
+        Unit::Observe { e } => {
+            lemma_clocked_push(old.hist, old.last_now, e, new.last_now);
+        },
+        Unit::Dropped { d, from, now, pool } => {
+            lemma_clocked_push(old.hist, old.last_now, Ev::Recv { now, from, bytes: d }, old.last_now);
+        },
+        _ => {},
+    }
+}
+
+/// The run's history is clocked at every step.
+proof fn lemma_clocked_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int)
+    requires
+        run_ok(h, cfg, run, units),
+        0 <= k < run.len(),
+    ensures
+        clocked(run[k].hist, run[k].last_now),
+    decreases k,
+{
+    if k == 0 {
+        reveal(clocked);
+        let h0 = run[0].hist;
+        assert(h0.len() == 1 && h0[0] is Start);
+        assert(clock_ok(h0, 0));
+    } else {
+        lemma_clocked_run(h, cfg, run, units, k - 1);
+        let i = k - 1;
+        assert(unit_ok(run[i], units[i], run[i + 1]));
+        assert(unit_tied(run[i], units[i]));
+        assert(run[i + 1].hist.take(run[i].hist.len() as int) == run[i].hist);
+        assert(run[i].hist.len() <= run[i + 1].hist.len());
+        lemma_clocked_unit(run[i], units[i], run[i + 1]);
+    }
+}
+
+/// T: one clock through the whole history, monotone; every datagram in and out has its turn's time.
+pub proof fn lemma_one_clock(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        crate::compose::explained(v, run, units),
+    ensures
+        one_clock(v.hist),
+{
+    reveal(crate::compose::explained);
+    lemma_clocked_run(v.hist, v.cfg, run, units, run.len() - 1);
+    reveal(clocked);
+}
+
 } // verus!

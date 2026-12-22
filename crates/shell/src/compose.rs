@@ -369,6 +369,7 @@ pub proof fn lemma_unit_preserves_dropped(
         explained(v, run, units),
         unit_ok(v, Unit::Dropped { d, from, now, pool }, new),
         now == v.last_now,
+        clock_read(v.hist),
         pool_drawn(v.hist, pool),
     ensures
         explained(new, run.push(new), units.push(Unit::Dropped { d, from, now, pool })),
@@ -456,6 +457,7 @@ pub proof fn lemma_unit_preserves_datagram(
         dispatch_ok(v, d, from, now, rnd, new),
         admitted_ok(v, new),
         now == v.last_now,
+        clock_read(v.hist),
         rnd_drawn(v.hist, rnd),
     ensures
         explained(new, run.push(new), units.push(Unit::Datagram { d, from, now, rnd })),
@@ -480,6 +482,7 @@ pub proof fn lemma_unit_preserves_timer(
         explained(v, run, units),
         unit_ok(v, Unit::Timer { now, rnd }, new),
         now == v.last_now,
+        clock_read(v.hist),
         rnd_drawn(v.hist, rnd),
     ensures
         explained(new, run.push(new), units.push(Unit::Timer { now, rnd })),
@@ -510,6 +513,7 @@ pub proof fn lemma_unit_preserves_pump(
         explained(v, run, units),
         unit_ok(v, Unit::Pump { now, rnd }, new),
         now == v.last_now,
+        clock_read(v.hist),
         rnd_drawn(v.hist, rnd),
     ensures
         explained(new, run.push(new), units.push(Unit::Pump { now, rnd })),
@@ -609,6 +613,7 @@ proof fn lemma_send_step(
         sends_chain(old, slot, now, new, chain, paths),
         old.slots.dom().len() <= MAX_CONNS,
         now == old.last_now,
+        clock_read(old.hist),
         0 <= i,
         i < new.hist.len() - old.hist.len(),
     ensures
@@ -675,6 +680,7 @@ proof fn lemma_send_last(
         sends_chain(old, slot, now, new, chain, paths),
         admitted_ok(old, new),
         now == old.last_now,
+        clock_read(old.hist),
     ensures
         step_ok(
             send_view(old, slot, new, chain, new.hist.len() - old.hist.len()),
@@ -724,6 +730,7 @@ proof fn lemma_sends_prefix(
         sends_chain(v, slot, now, new, chain, paths),
         v.slots.dom().len() <= MAX_CONNS,
         now == v.last_now,
+        clock_read(v.hist),
         0 <= i <= new.hist.len() - v.hist.len(),
     ensures
         explained(send_view(v, slot, new, chain, i), r.0, r.1),
@@ -759,6 +766,7 @@ pub proof fn lemma_unit_preserves_transmit(
         admitted_ok(v, new),
         v.slots.dom().len() <= MAX_CONNS,
         now == v.last_now,
+        clock_read(v.hist),
     ensures
         explained(new, r.0, r.1),
         all_sent(new.hist, v.hist.len() as int, new.hist.len() as int),

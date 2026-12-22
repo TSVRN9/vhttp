@@ -2151,6 +2151,11 @@ pub open spec fn clock_ok(h: Seq<Ev>, at: int) -> bool {
     }
 }
 
+/// T: every event of the history keeps to the one clock.
+pub open spec fn one_clock(h: Seq<Ev>) -> bool {
+    forall|at: int| 0 <= at < h.len() ==> #[trigger] clock_ok(h, at)
+}
+
 /// The two connections never give TLS the same random draw.
 pub open spec fn rand_apart(x: Life, y: Life) -> bool {
     forall|i: int, j: int| #![trigger x.acts[i], y.acts[j]]
@@ -2202,7 +2207,7 @@ pub open spec fn accounts(h: Seq<Ev>, cfg: SpecConfig, ls: Seq<Life>) -> bool {
             ls[j].acts[i],
             at,
         ) && takes(ls[k].acts[m], at) ==> j == k
-    &&& forall|at: int| 0 <= at < h.len() ==> #[trigger] clock_ok(h, at)
+    &&& one_clock(h)
     &&& forall|j: int, k: int| 0 <= j < k < ls.len() ==> rand_apart(#[trigger] ls[j], #[trigger] ls[k])
     &&& forall|j: int, m: int| 0 <= j < ls.len() && 0 <= m && m + stall_turns() < clocks(h).len() ==> #[trigger] moves(h, cfg, ls, j, m)
     &&& forall|at: int| 0 <= at < h.len() && #[trigger] h[at] is Recv ==> received_ok(h, cfg, ls, at)
