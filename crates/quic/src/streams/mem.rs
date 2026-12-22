@@ -183,16 +183,6 @@ impl Streams {
         ents_bytes(entries@)
     }
 
-    /// The entry map's bytes are within `STREAMS_MEM_CAP`.
-    pub proof fn lemma_heap_bytes(&self)
-        requires
-            self.wf(),
-        ensures
-            self.heap_bytes() <= STREAMS_MEM_CAP as nat,
-    {
-        self.lemma_ents_bytes_cap();
-    }
-
     /// The rings and the events queued from them share the connection window: a byte handed to an event has left its
     /// ring and keeps its credit until the application takes it (H34F-R15).
     pub proof fn lemma_heap_ev_bytes(&self, q: Seq<SpecStreamEvent>)
@@ -206,7 +196,7 @@ impl Streams {
         self.lemma_ents_unpolled_cap();
     }
 
-    /// `lemma_heap_bytes` in terms of the entries (for `into_dead`).
+    /// The entry map's bytes are within `STREAMS_MEM_CAP`, in terms of the entries (for `into_dead`).
     pub(super) proof fn lemma_ents_bytes_cap(&self)
         requires
             self.wf(),

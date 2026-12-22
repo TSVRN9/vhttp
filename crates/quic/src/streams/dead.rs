@@ -265,15 +265,6 @@ impl DeadStreams {
         let DeadStreams { entries } = *self;
         ents_bytes(entries@)
     }
-
-    /// Within `STREAMS_MEM_CAP` (`wf` carries it from `into_dead`).
-    pub proof fn lemma_heap_bytes(&self)
-        requires
-            self.wf(),
-        ensures
-            self.heap_bytes() <= STREAMS_MEM_CAP as nat,
-    {
-    }
 }
 
 // ---- The budget forms (FD-7, T17-template.md): `NAME_b` is `NAME` with its ghost cost ticked on `bud`.
