@@ -246,6 +246,13 @@ pub open spec fn call_t(m: MirCrate, pol: CallPolicy, b: Body, ini: Set<nat>, fu
     }
 }
 
+/// A call with no return target: its operands have types, and a callee that runs has a result of type `!`, which has no
+/// value to return.
+pub open spec fn diverge_t(m: MirCrate, pol: CallPolicy, b: Body, ini: Set<nat>, func: Operand, args: Seq<Operand>, dest: Place) -> bool {
+    if callee_of(m, func) matches Some((j, g)) && bodyless(m, pol, j, g) { forall|k: int| 0 <= k < args.len() ==> op_t(m, b, ini, #[trigger] args[k]) is Some }
+    else { call_t(m, pol, b, ini, func, args, dest) && (dest_t(m, b, dest) matches Some(t) && rigid(m, t) matches Some(RigidTy::Never)) }
+}
+
 pub open spec fn term_t(m: MirCrate, pol: CallPolicy, b: Body, ini: Set<nat>, t: TerminatorKind) -> bool {
     match t {
         TerminatorKind::Return => ini.contains(0) && !is_mut_ref(m, b.locals@[0].ty),
@@ -254,7 +261,8 @@ pub open spec fn term_t(m: MirCrate, pol: CallPolicy, b: Body, ini: Set<nat>, t:
         // a drop that runs no glue; the place may be uninitialized (a drop flag guards it)
         TerminatorKind::Drop { place, .. } => place.projection@.len() == 0 && (place_ty(m, b, place) matches Some(ty)
             && drop_row(m, ty) matches Some(d) && (d.empty || vec_int(m, ty))),
-        TerminatorKind::Call { func, args, destination, target, .. } => target is None || call_t(m, pol, b, ini, func, args@, destination),
+        TerminatorKind::Call { func, args, destination, target, .. } =>
+            if target is None { diverge_t(m, pol, b, ini, func, args@, destination) } else { call_t(m, pol, b, ini, func, args@, destination) },
         _ => true,
     }
 }
@@ -1066,6 +1074,71 @@ proof fn lemma_call_step(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(
     }
 }
 
+/// `diverge_step` of a callee that runs.
+proof fn lemma_diverge_at(m: MirCrate, pol: CallPolicy, b: Body, func: Operand, args: Seq<Operand>, dest: Place, fr: Frame, fuel: nat)
+    requires callee_of(m, func) matches Some((j, g)) && !bodyless(m, pol, j, g),
+    ensures call_step(m, pol, b, func, args, dest, 0, fr, fuel) is Stop
+        ==> diverge_step(m, pol, b, func, args, dest, fr, fuel) == call_step(m, pol, b, func, args, dest, 0, fr, fuel),
+{
+    hide(bodyless);
+    hide(callee_of);
+    hide(eval_ops);
+    hide(is_leaf);
+    hide(leaf_call);
+    hide(leaf_panics);
+    hide(body_call);
+}
+
+/// `lemma_call_step` for a call with no return target: `!` has no value, so the callee does not return.
+proof fn lemma_diverge(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>, at: spec_fn(nat) -> spec_fn(nat) -> Set<nat>,
+    b: Body, ini: Set<nat>, func: Operand, args: Seq<Operand>, dest: Place, fr: Frame, fuel: nat)
+    requires fuel > 0, tih(m, pol, s, rs, at, (fuel - 1) as nat), typed(m, pol, s, rs, at), diverge_ok(m, pol, b, func, args, dest),
+        diverge_t(m, pol, b, ini, func, args, dest), fr_ok(m, b, fr, ini), !ops_ub(fr, args),
+        callee_of(m, func) matches Some((j, g)) ==> bodyless(m, pol, j, g) || is_leaf(m, pol, m.insts@[j as int].key@, g) || (s.contains(j)
+            && (inst_body(m, j) matches Some(cb) ==> (eval_ops(m, fr, args, args.len()) matches Some((vs, _, _)) ==> !call_ub(m, pol, j, cb, vs, fr, fuel)))),
+    ensures diverge_step(m, pol, b, func, args, dest, fr, fuel) matches Step::Stop(o) && !(o is Stuck) && !(o is Done),
+{
+    hide(tih);
+    hide(typed);
+    hide(is_leaf);
+    hide(call_step);
+    hide(call_ub);
+    hide(call_ok);
+    hide(ops_ub);
+    hide(callee_of);
+    hide(call_t);
+    hide(fr_ok);
+    hide(eval_ops);
+    hide(op_t);
+    hide(diverge_step);
+    let (j, g) = callee_of(m, func)->Some_0;
+    if callee_of(m, func) is Some && bodyless(m, pol, j, g) {
+        lemma_ops(m, b, fr, ini, args, args.len());
+        reveal(diverge_step);
+    } else {
+        assert(callee_of(m, func) is Some) by { reveal(call_t); }
+        lemma_call_step(m, pol, s, rs, at, b, ini, func, args, dest, 0, fr, fuel);
+        if let Step::Jump(_, f2, _, _) = call_step(m, pol, b, func, args, dest, 0, fr, fuel) {
+            assert(dest.projection@.len() == 0) by { reveal(call_t); }
+            lemma_never(m, b, f2, ini, dest);
+        }
+        lemma_diverge_at(m, pol, b, func, args, dest, fr, fuel);
+    }
+}
+
+/// No frame holds an initialized local of type `!`.
+proof fn lemma_never(m: MirCrate, b: Body, fr: Frame, ini: Set<nat>, p: Place)
+    requires p.projection@.len() == 0, dest_t(m, b, p) matches Some(t) && rigid(m, t) matches Some(RigidTy::Never), fr_ok(m, b, fr, ini_put(ini, p)),
+    ensures false,
+{
+    let k = p.local as nat;
+    let t = b.locals@[k as int].ty;
+    assert(ini_put(ini, p).contains(k));
+    assert(vt(m, t, fr.locals[k as int]));
+    assert(strip_pat(m, t) == t);
+    assert(unit_like(m, t, tfuel(m), true) is None);
+}
+
 proof fn lemma_bc_done(m: MirCrate, pol: CallPolicy, j: nat, cb: Body, vs: Seq<Val>, fr: Frame, fuel: nat)
     ensures !(body_call(m, pol, j, cb, vs, fr, fuel) matches Err(o) && o is Done),
 {
@@ -1087,6 +1160,10 @@ proof fn lemma_term(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) 
         TerminatorKind::Call { func, args, destination, target: Some(tb), .. } => {
             assert(!ops_ub(fr, args@));
             lemma_call_step(m, pol, s, rs, at, b, ini, func, args@, destination, tb as nat, fr, fuel);
+        },
+        TerminatorKind::Call { func, args, destination, target: None, .. } => {
+            assert(!ops_ub(fr, args@));
+            lemma_diverge(m, pol, s, rs, at, b, ini, func, args@, destination, fr, fuel);
         },
         TerminatorKind::SwitchInt { discr, .. } => { lemma_op(m, b, fr, ini, discr); lemma_int_val(m, op_t(m, b, ini, discr)->Some_0, eval_op(m, fr, discr)->Some_0.0); },
         TerminatorKind::Assert { cond, .. } => {
@@ -1240,6 +1317,15 @@ proof fn lemma_tih(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -
     }
 }
 
+proof fn lemma_args_at(m: MirCrate, i: nat, args: Seq<Val>, slots: Seq<Val>, j: int)
+    requires crate::sim_entry::wt_args(m, i, args, slots), 0 <= j < args.len(),
+    ensures crate::sim_entry::wt_args_at(m, inst_body(m, i)->Some_0, args, slots, j),
+{
+    hide(wt_val);
+    hide(is_mut_ref);
+    let a = args[j];
+}
+
 /// **Never stuck.** A run of a typed instance on well-typed arguments ends in `Out::Stuck` only if it met UB (`run_ub`).
 pub proof fn theorem_typed(m: MirCrate, pol: CallPolicy, i: nat, args: Seq<Val>, slots: Seq<Val>, fuel: nat)
     requires typed_in(m, pol, i), crate::sim_entry::wt_args(m, i, args, slots),
@@ -1255,7 +1341,7 @@ pub proof fn theorem_typed(m: MirCrate, pol: CallPolicy, i: nat, args: Seq<Val>,
     lemma_typed_at(m, pol, s, rs, at, i);
     let b = inst_body(m, i)->Some_0;
     assert forall|j: int| 0 <= j < args.len() implies #[trigger] arg_fit(m, b, args, slots, j) by {
-        assert(crate::sim_entry::wt_args_at(m, b, args, slots, j));
+        lemma_args_at(m, i, args, slots, j);
         crate::sim_entry::lemma_param(m, b, args, slots, j);
     }
     lemma_tih(m, pol, s, rs, at, fuel);

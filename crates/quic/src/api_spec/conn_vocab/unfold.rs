@@ -102,6 +102,43 @@ pub proof fn lemma_unfold_v_budget_at(this: SpecConn, q: PathId)
 {
 }
 
+/// `v_burst_armed`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_burst_armed(this: SpecConn, r: Option<u64>)
+    ensures
+        this.v_burst_armed(r) == ({
+            this.v_phase_spec() is Open && this.v_burst_live() && (this.rs matches Some(v) && crate::api::recovery::burst_spent(v))
+                ==> exists|k: PacketKind| #[trigger] this.v_live(k) && crate::api::recovery::rec_flight(this.rs->0, k)
+                    && ((r is Some && r->0 <= this.v_rec_deadline(k)) || this.v_probe_owed_spec(k) || this.v_amp_blocked_spec())
+        }),
+{
+}
+
+/// `v_burst_live`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_burst_live(this: SpecConn)
+    ensures
+        this.v_burst_live() == ({
+            this.v_phase_spec() is Open ==> crate::api::recovery::burst_ok_opt(this.rs)
+        }),
+{
+}
+
+/// `v_burst_timed`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_burst_timed(this: SpecConn, o: SpecConn, now: u64)
+    ensures
+        this.v_burst_timed(o, now) == ({
+            let t = if now > o.v_now_spec() { now } else { o.v_now_spec() };
+            this.v_phase_spec() is Open ==> (this.rs matches Some(w) ==> w.burst_sent == if o.v_timers_later(t) {
+                o.rs->0.burst_sent
+            } else {
+                0
+            })
+        }),
+{
+}
+
 /// `v_challenges_recorded`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_challenges_recorded(this: SpecConn, d: SpecOutDatagram)
@@ -736,6 +773,16 @@ pub proof fn lemma_unfold_v_phase_spec(this: SpecConn)
     ensures
         this.v_phase_spec() == ({
             this.lc.lc.phase_spec()
+        }),
+{
+}
+
+/// `v_poll_left`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_poll_left(this: SpecConn)
+    ensures
+        this.v_poll_left() == ({
+            rec_left(this.rs->0) + acks_left(this.spaces.recv_i, this.spaces.recv_h, this.spaces.recv_1) + one_if(this.lc.lc.close_left())
         }),
 {
 }

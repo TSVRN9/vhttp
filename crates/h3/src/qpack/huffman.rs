@@ -1139,13 +1139,11 @@ pub fn huffman_decode_w_b(input: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (
 {
     let ghost b0 = bud.n();
     let ghost bits = bytes_to_bits(input@);
-    let mut out: CapVec<u8> = CapVec::new(8 * input.len() / 5);
+    let mut out: CapVec<u8> = CapVec::with_slots_b(8 * input.len() / 5, Tracked(bud));
     let mut acc: u32 = 0;
     let mut len: u32 = 0;
     let mut all_ones = true;
-    // the allocation and its zero-fill (ruling R8)
     let ghost fc: nat = out.cap();
-    tick(Tracked(bud), 1 + (8 * input.len() / 5) as u64);
     proof {
         lemma2_to64();
         lemma_no_code_prefix_empty();

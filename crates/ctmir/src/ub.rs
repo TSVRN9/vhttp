@@ -120,7 +120,7 @@ pub open spec fn term_ub(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorKin
                 && (glue_of(m, d.glue) matches Some((j, gb)) && call_ub(m, pol, j, gb, seq![Val::Mut(l)], fr, fuel)),
             _ => false,
         },
-        TerminatorKind::Call { func, args, destination, target: Some(_), .. } => ops_ub(fr, args@) || place_ub(fr, destination)
+        TerminatorKind::Call { func, args, destination, .. } => ops_ub(fr, args@) || place_ub(fr, destination)
             || (callee_of(m, func) matches Some((j, g)) && !is_leaf(m, pol, m.insts@[j as int].key@, g)
                 && (inst_body(m, j) matches Some(cb) && (eval_ops(m, fr, args@, args@.len()) matches Some((vs, _, _))
                     && call_ub(m, pol, j, cb, vs, fr, fuel)))),

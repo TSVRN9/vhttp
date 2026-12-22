@@ -813,6 +813,15 @@ printf 'proof fn lemma_a() requires true {}\nproof fn lemma_b() { /* lemma_a(); 
 expect_fail "proof-callers: a lemma whose only call is commented out" "d::lemma_a: a proof fn with no caller" pck
 printf 'proof fn lemma_a() requires true {}\nproof fn lemma_b() { lemma_a(); }\nproof fn lemma_c() { lemma_b(); }\n' > "$tmp/pc/crates/d/src/lib.rs"
 expect_fail "proof-callers: a listed lemma that has a caller now" "d::lemma_b has a caller now" pck
+# exec-callers (C9, docs/rca/2026-12-22-burst-never-reset.md): an API step called only by its own impl fails unless listed
+# (RecoveryApi::burst_reset: proved, owed by the connection, called by nothing).
+eck() { python3 -I "$root/tools/exec_callers.py" "$tmp/ec"; }
+mkdir -p "$tmp/ec/crates/d/src" "$tmp/ec/tools"
+printf '# demo\n' > "$tmp/ec/tools/exec-uncalled.txt"
+printf 'pub trait Rec {\n    fn reset(&mut self);\n}\nimpl Rec for R {\n    fn reset(&mut self) { self.reset_b() }\n}\nfn on_datagram(r: &mut R) { r.reset(); }\n' > "$tmp/ec/crates/d/src/lib.rs"
+expect_pass "exec-callers: every exec trait method has a caller" eck
+printf 'pub trait Rec {\n    fn reset(&mut self);\n}\nimpl Rec for R {\n    fn reset(&mut self) { self.reset_b() }\n}\nfn on_datagram(r: &mut R) { /* r.reset(); */ }\n' > "$tmp/ec/crates/d/src/lib.rs"
+expect_fail "exec-callers: a step only its own impl names" "d::Rec::reset" eck
 # shell-calls (C9, docs/rca/catalog.md): the plain-Rust adapter crates/os calling a fn with a requires, by path or by
 # method, or implementing a trait with a contract, fails: nothing checks either there. The base has none.
 shc() { "$root/scripts/shell-calls.sh" "$tmp/shc"; }
@@ -2462,8 +2471,7 @@ sed -i 's/"wire"/"wired"/' "$dpn/crates/wire/Cargo.toml"
 expect_fail "deps-gate: a package named other than its dir" "the workspace members ['wired'] are not the crates" "$root/scripts/deps-gate.sh" "$dpn"
 
 # ct-binary (scripts/ct-binary.sh --digests FILE: the real build, dump and checks against a canned digest file): one digest byte
-# changed; an X line (code crypto calls in another rlib; the shipped build has none since crypto's buffers left CapVec, so an
-# nm that lists byteq's push_slice among crypto's imports stands in) that matches, and one byte of it changed; an objdump that
+# changed; one byte of an X line (code crypto calls in another rlib: byteq's wipes) changed; an objdump that
 # lists no function; an objdump that fails; an objdump that lists nothing for byteq's unit; a missing digest file.
 cb() { "$root/scripts/ct-binary.sh" --digests "$tmp/cb/digests.txt"; }
 mkdir -p "$tmp/cb/bin" "$tmp/cb/bad"
@@ -2475,24 +2483,12 @@ c=$(sed -n "${l}s/^\(.\).*/\1/p" "$tmp/cb/digests.txt")
 sed -i "${l}s/^./$r/" "$tmp/cb/digests.txt"
 expect_fail "ct-binary: one digest byte differs" "object code differs from $tmp/cb/digests.txt" cb
 cp "$root/docs/crypto-binary-digests.txt" "$tmp/cb/digests.txt"
-[ "$(grep -c '^X ' "$tmp/cb/digests.txt" || true)" -eq 0 ] || die "ct-binary: docs/crypto-binary-digests.txt has an X line: the synthetic one below would not be the only"
-# The synthetic X line: an nm that adds byteq's CapVec<u8>::push_slice (which libbyteq defines) to crypto's imports. The digests
-# the gate builds under it are the canned file, so the same build must pass against it and fail once an X byte changes.
-mkdir -p "$tmp/cb/nmbin"
-nm_real=$(command -v nm) || die "ct-binary: no nm"
-printf '#!/bin/sh\n"%s" "$@"\ncase "$*" in */crypto-*.rcgu.o) echo "                 U <byteq::capvec::CapVec<u8>>::push_slice" ;; esac\n' "$nm_real" > "$tmp/cb/nmbin/nm"
-chmod +x "$tmp/cb/nmbin/nm"
-env PATH="$tmp/cb/nmbin:$PATH" "$root/scripts/ct-binary.sh" --digests "$tmp/cb/none.txt" > "$tmp/cb/none.log" 2>&1 || true
-cp "$root/target/ct-binary/ct-binary/digests" "$tmp/cb/digests.txt"
-grep -q '^X byteq [0-9a-f]\{64\} <byteq::capvec::CapVec<u8>>::push_slice$' "$tmp/cb/digests.txt" ||
-    die "ct-binary: the synthetic import produced no X line for byteq's push_slice"
-cbx() { env PATH="$tmp/cb/nmbin:$PATH" "$@"; }
-expect_pass "ct-binary: a synthetic X line (byteq's push_slice) as a canned file" cbx "$root/scripts/ct-binary.sh" --digests "$tmp/cb/digests.txt"
-l=$(grep -n -m1 '^X byteq [0-9a-f]\{64\} <byteq::capvec::CapVec<u8>>::push_slice$' "$tmp/cb/digests.txt" | cut -d: -f1)
+l=$(grep -n -m1 '^X byteq [0-9a-f]\{64\} byteq::wipe::' "$tmp/cb/digests.txt" | cut -d: -f1)
 c=$(sed -n "${l}s/^X byteq \(.\).*/\1/p" "$tmp/cb/digests.txt")
+[ -n "$c" ] || die "ct-binary: docs/crypto-binary-digests.txt has no X line for byteq's wipes"
 [ "$c" = 0 ] && r=1 || r=0
 sed -i "${l}s/^X byteq ./X byteq $r/" "$tmp/cb/digests.txt"
-expect_fail "ct-binary: the X digest of byteq's push_slice differs" "object code differs from $tmp/cb/digests.txt" cbx "$root/scripts/ct-binary.sh" --digests "$tmp/cb/digests.txt"
+expect_fail "ct-binary: the X digest of a byteq wipe differs" "object code differs from $tmp/cb/digests.txt" cb
 # shellcheck disable=SC2016 # the $ is for the stub script written here
 printf '#!/bin/sh\n[ "${1-}" = --version ] && echo "GNU objdump fake" || true\n' > "$tmp/cb/bin/objdump"; chmod +x "$tmp/cb/bin/objdump"
 expect_fail "ct-binary: objdump lists no function" "no function in the disassembly" env PATH="$tmp/cb/bin:$PATH" "$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt"
@@ -2552,7 +2548,7 @@ expect_fail "ct-binary: an imported constant is defined nowhere" "has no definit
 # An objdump that lists nothing for byteq's unit (nm and objdump disagree on a cross-crate callee): the X line fails closed.
 od=$(command -v objdump) || die "ct-binary: no objdump"
 printf '#!/bin/sh\ncase "$*" in */dep/byteq/*) exit 0 ;; esac\nexec "%s" "$@"\n' "$od" > "$tmp/cb/bin/objdump"
-expect_fail "ct-binary: byteq's push_slice missing from its unit's dump" "is not one function in the disassembly of byteq's unit" env PATH="$tmp/cb/bin:$tmp/cb/nmbin:$PATH" "$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt"
+expect_fail "ct-binary: byteq's wipes missing from their unit's dump" "is not one function in the disassembly of byteq's unit" env PATH="$tmp/cb/bin:$PATH" "$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt"
 rm "$tmp/cb/digests.txt"
 expect_fail "ct-binary: missing digest file" "ct-binary: no $tmp/cb/digests.txt" cb
 expect_fail "ct-binary: --digests without a file" "usage: ct-binary.sh" "$root/scripts/ct-binary.sh" --digests
