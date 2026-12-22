@@ -1,5 +1,6 @@
 //! The source of data/cover-*.json (tests/cover.rs): a binary crate named `os`, dumped by tools/ct-driver at opt-level 3 with
-//! `-Zinline-mir=no` (CT_CRATES=os CT_OUT=DIR ct-driver rustc --crate-name os --crate-type bin). `main` calls a fn in the model, one outside it (a pointer's address), and one that is reached only through that
+//! `-Zinline-mir=no` (CT_CRATES=os CT_OUT=DIR ct-driver rustc --crate-name os --crate-type bin). `main` calls a fn in the model, one
+//! outside it (a pointer's address), and one that is reached only through that
 //! one; `idle` is called by nobody. cover-more.json is the same with `--cfg more`: `on` takes an address too.
 #[inline(never)]
 fn inside(a: u32) -> u32 { a ^ 7 }

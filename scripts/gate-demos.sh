@@ -3336,6 +3336,14 @@ expect_pass "ct-check forward stage" fws base
 expect_fail "ct-check forward stage: a swapped argument" "forward: the adapters do not do what fwd-expected.txt says" fws swapped
 expect_fail "ct-check forward stage: a body outside the model" "a body the forwarding model does not read" fws closure
 expect_fail "ct-check forward stage: no dump" "forward: ct-front fwd= failed" fws nosuch
+# The coverage report (ct-lib.sh cover_stage, ct-front cover=, crates/ctmir/src/cover.rs) over the dumps of ctmir's own tests: as
+# reviewed, a fn that left the model, a dump that is not the binary's.
+echo 'translate-crate os' > "$tmp/stg/cover-manifest.txt"
+# shellcheck disable=SC2329 # invoked by expect_pass and expect_fail
+cvs() { stg cover_stage "$ctf_dir/release/ct-front" "$fwx/cover-expected.txt" "$tmp/stg/cover.txt" "$fwx/$1.json" "$tmp/stg/cover-manifest.txt"; }
+expect_pass "ct-check cover stage" cvs cover-base
+expect_fail "ct-check cover stage: a fn that left the model" "cover: the fns outside the MIR model are not the ones cover-expected.txt names" cvs cover-more
+expect_fail "ct-check cover stage: not the binary's dump" "cover: ct-front cover= failed" cvs fwd-base
 fresh taint
 expect_pass "taint" tf
 sed -i '/^exclude ct_taint::decode /d' "$tmp/taint/taint.txt"

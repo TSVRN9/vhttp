@@ -8,7 +8,7 @@
 # the shipped build's claims (`ct-front claim`, decided in verified code, ctmir::claim: the selftests, the step bounds, the CT
 # roots of crypto and of the glue crates, E9 over the real tree, the secret-reach check, their pins under tools/ct-driver and
 # the coverage join); what every fn of the unverified adapters (crates/os, tools/ct-front) does against
-# tools/ct-driver/expected-forward.txt (ctmir::fwd); the fixtures' step bounds against their expected-cost.txt; the relative-cost fixtures
+# tools/ct-driver/expected-forward.txt (ctmir::fwd); the fns of the binary outside the MIR model, tools/ct-driver/expected-cover.txt (ctmir::cover); the fixtures' step bounds against their expected-cost.txt; the relative-cost fixtures
 # (tools/ct-fixtures/rel) against expected-cost-rel.txt; every shipped fn that takes the Budget against
 # tools/ct-driver/expected-budget.txt; the negative control (--cfg ct_negative; exactly its one reject); and
 # the semconf conformance check: its native vectors (tools/ct-fixtures/semconf) are regenerated and diffed against
@@ -268,7 +268,7 @@ forward_stage "$front_bin" "$ct/expected-forward.txt" "$CT_OUT/forward.txt" "$sh
     "$CT_OUT/front/mir-ct_front-bin.json"
 
 # Every fn the server's binary may run is in the MIR model or named in expected-cover.txt.
-cover_stage "$front_bin" "$ct/expected-cover.txt" "$CT_OUT/cover.txt" "$shp/mir-os-bin.json" "$pm"
+cover_stage "$front_bin" "$ct/expected-cover.txt" "$CT_OUT/cover.txt" "$shp/mir-os-bin.json" "$pm" "$ct/manifest-cover.txt"
 
 # The fixtures' step bounds.
 r=$CT_OUT/fixtures/cost-ct_fixtures.txt

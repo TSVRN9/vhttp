@@ -527,8 +527,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             lemma_ledger_end(self.s.mem_len(), self.mem_len());
         }
-        let e: [u8; 0] = [];
-        self.s.close(H3_NO_ERROR, true, &e, now, Tracked(b));
+        let e: &[u8] = &[];
+        self.s.close(H3_NO_ERROR, true, e, now, Tracked(b));
         proof {
             assert(e@ =~= Seq::<u8>::empty());
             let c = self.view().h3s.conn;

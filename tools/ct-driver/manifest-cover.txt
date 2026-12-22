@@ -1,0 +1,6 @@
+# For the coverage report (`ct-front cover=`) beside manifest-parsers.txt: the library crates' MIR is read too, not modelled by
+# a table, so a fn of ours is outside the model only for what it or its callees do. Nothing here is trusted.
+translate-crate core
+translate-crate alloc
+translate-crate vstd
+translate-crate verus_builtin

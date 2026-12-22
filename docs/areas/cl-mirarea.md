@@ -13,9 +13,18 @@ cl-taintsem's, the cost relation's payments are cl-costtls's.)
 - 160 of the 845 budgeted fns of `expected-budget.txt` have a proved MIR cost. ct-check does not translate `core`, `alloc` and
   `vstd` bodies yet: it would show more fns whose work no tick pays than its cap of 3. cl-costmaster pays them; then the three
   `translate-crate` lines go in.
-- A first look at every body of the binary's dump (17,975, on the later branch): of our own fns that are called, 32 stay outside
-  the model: `crates/os`, `crates/loader` and what calls them, and two loops over a `Vec` by value in `quic::conn::rx`. Below
-  them std's `Vec` of values that own memory is outside: its bodies use raw pointers.
+- `tools/ct-driver/expected-cover.txt` names every fn the shipped binary may run that is outside the MIR model, 607 instances;
+  `ctmir::cover::covers` proves that nothing else is, and ct-check fails on any difference. 47 are ours: `os::Os`'s system calls
+  and what ends the process (expected-forward.txt says what they do); `loader`'s start-up fns; `quic::path`, `quic::smallq` and
+  loader's wipes, which write `v[i]` of a `Vec` of our own type; two loops over a `Vec` by value in `quic::conn::rx`;
+  `tls::negotiate::negotiate_ch_b`; the budget's two markers. The rest is std's.
+
+## Open: rules that would widen the MIR model
+
+`v[i] = x` on a `Vec`, `mem::swap` and a bare panic are std bodies made of raw pointers. Specs that read them as what they do exist
+(branch wip-mirarea-div: `at.rs`, `swap.rs`, `stop.rs`, and `Vec`'s `new`, `len`, `index`, `as_slice` at any element) and bring in
+about 90 fns of ours. Each is a new trusted rule of the model, and TRUSTED.md only shrinks: they are in no offer until the owner
+decides. Without them those fns stay named in expected-cover.txt.
 
 ## The decision on `Box`
 
@@ -33,7 +42,7 @@ docs/rca/2026-12-22-box-two-names.md).
 1. Done: UB guards on bounded roots; the fuzz.
 2. std bodies translated; a std row and an instance at other generic arguments told apart; tuple constants.
 3. `Box`, with recursive types (`byteq::avl::Node`).
-4. A verified report naming every shipped fn as inside the model or outside it with every reason, pinned, only shrinking.
+4. Done: the verified report (`ctmir::cover`). Left: shrink it without a new trusted rule.
 5. The std rows' semantics (cth-std-rows): fewer rows, each checked against its body where the model can read it.
 6. Done: the forwarder check (`ctmir::fwd`): every fn of `crates/os` and `tools/ct-front` makes exactly the calls, with the
    arguments and the result, that `tools/ct-driver/expected-forward.txt` lists. It prints a body's whole behaviour and compares
@@ -44,4 +53,4 @@ docs/rca/2026-12-22-box-two-names.md).
 8. cat-C14 and mem-binary-ct as far as MIR goes; the x86 sessions take the binary.
 
 **Scripts.** A check that a claim rests on is written and proved in Verus (owner, 2026-12-22). `ct-zarr.py` and `sem-fuzz.sh` are
-diagnostics; the pinned verdicts and the coverage count of `ct-check.sh` become the verified report of item 4.
+diagnostics; the coverage report is proved (item 4).
