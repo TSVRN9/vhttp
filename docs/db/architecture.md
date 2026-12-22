@@ -137,10 +137,16 @@ that it gives (`layout::stores`); a statement that fails for a reason of its own
   PostgreSQL: `sem` gives the statement's effect whole, so there is nothing half done to protect the client from.
 - *When the store fails in a statement the transaction is rolled back*, and the connection refuses all but ROLLBACK and COMMIT (which answers
   that it was rolled back). Else the client's next statement would run by itself, outside the transaction it was meant for.
-- *A transaction that wrote commits only if none other has committed since it began.* The key-value layer would let more pass. But that the
+- *A transaction that others overtook is run again* (`dbkv::again`, T4). The key-value layer would let more pass without that. But that the
   tables stay tables (`is_rel`) when two transactions that read apart are put one after the other is a fact about what the executor
   reads, which its contract does not state. Stating it (the executor's result depends on the map only at the keys it read) would lift this.
 - *Every COMMIT is synced.* `commit_lazy` then `sync`, so an answer `done` is on disk.
+- *What is kept for running again has a limit* (`Sql::set_limit`, 64 MiB at first), counted by `weight` from the statements and their answers, and proved to be what is kept. A transaction that
+  wrote nothing is never run again, so past the limit it drops what it kept and reads on; if it then writes it gets `Limit`. `BEGIN READ ONLY` would say the same in the
+  grammar; the limit needs no new statement and bounds writers too. Conflicting at COMMIT instead would tell the client late, and make `Conflict` mean two things.
+- *It is run again once.* The database is one caller's during COMMIT, so nothing can overtake the second run, and there is no third. `priced` has the work.
+- *An entry too long is found at the end of the statement* (`SqlMap::finish`): it is then one of the database that the statement makes by `sem`, so the error has a cause that can be said without the
+  executor (`rel::too_long`), and the executor's contract stays as it is.
 
 ### checked-api
 

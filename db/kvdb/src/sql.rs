@@ -289,6 +289,8 @@ pub struct SqlMap<'a, S: VersionedStore> {
     why: Option<DbError>,
     /// The keys of the entries that are too long for the store.
     long: Batch,
+    /// What `t` saw when the statement began.
+    #[allow(dead_code)]
     was: Ghost<KvMap>,
 }
 

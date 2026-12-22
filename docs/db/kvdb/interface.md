@@ -14,6 +14,12 @@
   either `open` returns.
 - `lives::theorem_lives`: the claim over any number of lives; `example.rs` is a program over three.
 - `session::Sql`: the SQL database. `create`, `open`, `connect`, `run(connection, text, parameters)`; `Sql::theorem` is the claim.
+  How to use it, with a program: `../README.md`.
+  - `set_limit(connection, bytes)`: how much a transaction may keep for its COMMIT (`weight`), 64 MiB at first. One that only read passes it freely and then keeps nothing; one that wrote gets
+    `Fail::Limit` exactly when statement and answer would pass it. `false`, and no change, if the open transaction keeps more already.
+  - What an error means is `Sql::because`: `Full` (no page or no number left), `TooBig` (`rel::too_long`: the statement as `sem` has it makes a database with an entry too long for the store;
+    for a COMMIT `rel::some_too_long`; or `refused`: the writes do not fit), all others the device. `Conflict` only if the transaction wrote (`script::did_write`) and an answer changed.
+  - What a call costs is `priced`: each statement at most `text::costs`, a COMMIT each of its statements once more and nothing if it only read.
 - When a commit returns `Full`: close the database, `FileDisk::grow`, open again (`../pager/interface.md`, "A longer file").
 - `sql::SqlMap::new(&mut db, t)`: transaction `t` as `db_query::map::OrderedMap`.
 

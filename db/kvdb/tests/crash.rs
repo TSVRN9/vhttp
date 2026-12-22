@@ -403,21 +403,42 @@ fn what_a_transaction_keeps_is_limited() {
     let text = "SELECT id, v FROM t";
     // the text, no parameters, two names, two rows of an integer and a string
     let one = HEAD + text.len() + CELL + (CELL + 2) + (CELL + 1) + 2 * 3 * CELL + 3 + 5;
-    for (limit, last) in [(3 * one, "1,one;2,three"), (3 * one - 1, "limit")] {
+    let write = "UPDATE t SET v = v WHERE id = 1";
+    let two = 2 * one + HEAD + write.len() + CELL;
+    for (limit, last) in [(two, "1"), (two - 1, "limit")] {
         assert!(db.set_limit(a, limit));
         assert_eq!(ask(&mut db, a, "BEGIN"), "done");
         assert_eq!(ask(&mut db, a, text), "1,one;2,three");
         assert_eq!(ask(&mut db, a, text), "1,one;2,three");
         // not below what is kept already
         assert!(!db.set_limit(a, 2 * one - 1));
-        assert_eq!(ask(&mut db, a, text), last);
+        assert_eq!(ask(&mut db, a, write), last);
         if last == "limit" {
             assert_eq!(ask(&mut db, a, text), "rolled back");
         }
         assert_eq!(ask(&mut db, a, "ROLLBACK"), "done");
+        // one that only reads goes on past the limit and keeps nothing from then on; what others commit does not disturb it
+        assert_eq!(ask(&mut db, a, "BEGIN"), "done");
+        for _ in 0..9 {
+            assert_eq!(ask(&mut db, a, text), "1,one;2,three");
+        }
+        assert_eq!(ask(&mut db, b, write), "1");
+        assert_eq!(ask(&mut db, a, "COMMIT"), "done");
+        // but then it cannot write any more
+        assert_eq!(ask(&mut db, a, "BEGIN"), "done");
+        for _ in 0..3 {
+            assert_eq!(ask(&mut db, a, text), "1,one;2,three");
+        }
+        assert_eq!(ask(&mut db, a, write), "limit");
+        assert_eq!(ask(&mut db, a, text), "rolled back");
+        assert_eq!(ask(&mut db, a, "ROLLBACK"), "done");
         // nothing is kept outside a transaction, and each connection has its own limit
         assert!(db.set_limit(a, 0));
         assert_eq!(ask(&mut db, a, text), "1,one;2,three");
+        assert_eq!(ask(&mut db, a, write), "1");
+        assert_eq!(ask(&mut db, a, "BEGIN"), "done");
+        assert_eq!(ask(&mut db, a, text), "1,one;2,three");
+        assert_eq!(ask(&mut db, a, "COMMIT"), "done");
         assert_eq!(ask(&mut db, b, "BEGIN"), "done");
         for _ in 0..9 {
             assert_eq!(ask(&mut db, b, text), "1,one;2,three");
@@ -425,6 +446,29 @@ fn what_a_transaction_keeps_is_limited() {
         assert_eq!(ask(&mut db, b, "COMMIT"), "done");
     }
     assert!(!db.set_limit(2, 1000));
+}
+
+/// The statement that would make an entry too long is refused, alone, in a transaction, and when a COMMIT runs it again; what
+/// was too long for a moment inside a statement is no reason.
+#[test]
+fn too_big_is_said_of_the_statement() {
+    let mut db = Sql::create(Sim(Machine::new(401, 7)), 200).unwrap_or_else(|e| panic!("{e:?}"));
+    let (a, b) = (db.connect(), db.connect());
+    let long = "x".repeat(600);
+    assert_eq!(ask(&mut db, a, "CREATE TABLE t (k TEXT PRIMARY KEY, v TEXT)"), "done");
+    assert_eq!(ask(&mut db, a, "INSERT INTO t VALUES ('a', 'x')"), "1");
+    let put = format!("INSERT INTO t VALUES ('{long}', 'y')");
+    assert_eq!(ask(&mut db, a, &put), "TooBig");
+    assert_eq!(ask(&mut db, a, "SELECT COUNT(*) FROM t"), "1");
+    assert_eq!(ask(&mut db, a, "BEGIN"), "done");
+    assert_eq!(ask(&mut db, a, &put), "TooBig");
+    assert_eq!(ask(&mut db, a, "COMMIT"), "rolled back");
+    // the review's case (U1): the COMMIT meets it
+    assert_eq!(ask(&mut db, a, "BEGIN"), "done");
+    assert_eq!(ask(&mut db, a, "UPDATE t SET k = v WHERE k = 'a'"), "1");
+    assert_eq!(ask(&mut db, b, &format!("UPDATE t SET v = '{long}' WHERE k = 'a'")), "1");
+    assert_eq!(ask(&mut db, a, "COMMIT"), "TooBig");
+    assert_eq!(ask(&mut db, a, "SELECT k FROM t"), "a");
 }
 
 #[test]

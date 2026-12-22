@@ -27,7 +27,7 @@ fn run(db: &mut Sql<FileDisk>, c: usize, sql: &str, params: Vec<Value>) -> Resul
         Fail::Store(DbError::Conflict) => "conflict".into(),
         Fail::Store(DbError::Full) => "no room: close the database, make the file longer, open it again".into(),
         Fail::Store(e) => format!("the store: {e:?}"),
-        Fail::Limit => "the transaction read more than it may keep".into(),
+        Fail::Limit => "the transaction would keep more than it may".into(),
         Fail::RolledBack => "an earlier error ended this transaction: send ROLLBACK".into(),
         Fail::Closed => "the device failed earlier: open the database again".into(),
         Fail::NoConn => "no such connection".into(),
@@ -94,7 +94,8 @@ fn main() -> Result<(), String> {
 - **An error of SQL** changes nothing, and an open transaction goes on. An error of the store ends the transaction.
 - **A conflict** is met by running the transaction again, as `pay` does. A transaction that wrote nothing never has one.
 - **What a transaction keeps.** It holds its statements and a copy of their answers in memory until it ends, 64 MiB at most; `Sql::set_limit` sets another
-  limit. The statement that would pass it fails with `Fail::Limit`, and the transaction is rolled back. So send ROLLBACK or COMMIT when done.
+  limit. A transaction that only read may go on reading past the limit and then keeps nothing. One that has written, or writes after that, gets
+  `Fail::Limit` and is rolled back. A limit of 0 is for a transaction that only reads. Send ROLLBACK or COMMIT when done.
 - **A longer file.** After `Full`: drop the database, `FileDisk::grow(&path, blocks)`, open again.
 - **After `Io`** the database is dead. Open it again to see whether the last commit is in it: it is there whole or not at all.
 - **Keys and values without SQL:** `dbkv::api`. **From many threads:** `db_guard::Db`, keys and values only.
@@ -111,7 +112,9 @@ Proved for the code that runs, by Verus, from the premises below:
 - **The right answer.** Each statement does what `query/semantics.md` and `db/query/src/sem.rs` say, on the data its transaction sees: the same
   rows in the same order, or the same error. The indexes and the plan show in no answer.
 - **Errors mean what they say.** `Conflict`: the transaction wrote, and one of its answers would now be another. `Full`: there were no more free pages than the
-  transaction may need, or 2^64 transactions were made. `Limit`: exactly when it would keep more than the limit. `Io`, `Read` and `Corrupt`: only if the device may fail.
+  transaction may need, or 2^64 transactions were made. `TooBig`: a statement, which is one of
+  the transaction's, would make an entry (a row, a schema, a key of an index) longer than the store takes, or the whole transaction does not fit the log. `Limit`: it has written
+  and would keep more than the limit. `Io`, `Read` and `Corrupt`: only if the device may fail.
 - **Known work.** How many entries a statement reads and writes and how many rows it compares is bounded by a formula of its text and the data (`dbkv::text::costs`).
   A COMMIT runs each statement once more at most, only if the transaction wrote, and never a third time.
 - **No panic, no endless loop** (memory that runs out ends the process, which counts as a crash), and any file at all can be given to `dbkv::db::open` or `dbkv::api::open`: the answer is a whole database or an error.
@@ -133,7 +136,6 @@ What else the owner may have to add to that list is in `open-questions.md`.
 - **An old block that comes back**, or a flush that a drive acknowledged and lost: not always noticed (`open-questions.md`, 4).
 - **`Sql::open` on a file that another program made** or that holds keys and values without tables: its pages are checked, its tables are not. Use it on files that
   `Sql::create` made.
-- **`TooBig`** comes when a row, a key or a transaction is too large, but for SQL the proof does not say which one it was (`reviews/second.md`, U1).
 - **Time.** The bounds count entries, not pages or seconds. One case known to be slow is a check of UNIQUE that passes many entries deleted in the same transaction (U2). A
   transaction can conflict again and again.
 - **Memory** besides what a transaction keeps for its COMMIT: the rows of one answer and of a sort are held in memory, and so is what was changed since the oldest open
