@@ -22,6 +22,8 @@ use crate::handshake::*;
 #[allow(unused_imports)]
 use crate::hkdf_label::*;
 #[allow(unused_imports)]
+use crate::label_block::*;
+#[allow(unused_imports)]
 use crate::pl::*;
 #[allow(unused_imports)]
 use crypto::hmac::*;
@@ -916,7 +918,10 @@ fn flight_mid_b(
     let _ = hash.absorb_b(sh.as_slice(), Tracked(b));
     let th1 = snap_b(hash, Tracked(b));
     tick(Tracked(b), 6 * K_KDF);
-    let hs = handshake_secrets(z, &th1);
+    let (hs, Ghost(w)) = handshake_secrets(z, &th1);
+    assert(w <= 6 * K_KDF) by {
+        assert(2 * c_hmac_1() + 3 * c_label_1() + c_empty() + 96 <= 6 * K_KDF) by (compute);
+    }
     let ee = ser_ee_b(local_tp, Tracked(b));
     proof {
         reveal(spec_encrypted_extensions_bytes);
@@ -979,7 +984,10 @@ fn flight_tail_b(
     let _ = hash.absorb_b(cv.as_slice(), Tracked(b));
     let th3 = snap_b(hash, Tracked(b));
     tick(Tracked(b), 3 * K_KDF);
-    let sfin = verify_data(&hs.server, &th3);
+    let (sfin, Ghost(w0)) = verify_data(&hs.server, &th3);
+    assert(w0 <= 3 * K_KDF) by {
+        assert(c_label_1() + c_hmac_1() + 32 <= 3 * K_KDF) by (compute);
+    }
     let fin = ser_36_b(HT_FINISHED, &sfin, Tracked(b));
     proof {
         reveal(spec_finished_bytes);
@@ -988,10 +996,14 @@ fn flight_tail_b(
     let _ = hash.absorb_b(fin.as_slice(), Tracked(b));
     let th4 = snap_b(hash, Tracked(b));
     tick(Tracked(b), 7 * K_KDF);
-    let mut master = master_secret(&hs.hs);
+    let (mut master, Ghost(w1)) = master_secret(&hs.hs);
     let ghost master_v = master@;
-    let (c_ap, s_ap) = app_secrets(&master, &th4);
-    let cfin = verify_data(&hs.client, &th4);
+    let (c_ap, s_ap, Ghost(w2)) = app_secrets(&master, &th4);
+    let (cfin, Ghost(w3)) = verify_data(&hs.client, &th4);
+    assert(w1 + w2 + w3 + 32 <= 7 * K_KDF) by {
+        assert((c_empty() + c_label_1() + c_hmac_1() + 64) + 2 * c_label_1() + (c_label_1() + c_hmac_1() + 32) + 32 <= 7
+            * K_KDF) by (compute);
+    }
     let data = concat4_b(ee.as_slice(), cert, cv.as_slice(), fin.as_slice(), Tracked(b));
     wipe32(&mut master);
     assert(master@ == zeroed(32));

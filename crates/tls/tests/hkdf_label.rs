@@ -46,7 +46,7 @@ fn fixed_blocks_are_the_general_forms() {
         }
         assert_eq!(extract_1(&msg[..k], &msg[..20]).0, hkdf_extract(&msg[..k], &msg[..20]), "salt {k}");
     }
-    assert_eq!(sha256_empty(), sha256(b""));
+    assert_eq!(sha256_empty().0, sha256(b""));
 }
 
 /// `label_1`'s fixed blocks against the general expansion and RFC 9001 A.1's client packet keys.
@@ -79,7 +79,7 @@ fn expand_label_rfc8448_s5() {
 fn derive_secret_derived() {
     let s = s32("33ad0a1c607ec03b09e6cd9893680ce210adf300aa1f2660e1b22e10f170f92a");
     assert_eq!(
-        derive_secret(&s, b"derived", &sha256(b"")),
+        derive_secret(&s, b"derived", &sha256(b"")).0,
         s32("6f2615a108c702c5678f54fc9dbab69716c076189c48250cebeac3576c3611ba")
     );
 }

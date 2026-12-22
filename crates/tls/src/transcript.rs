@@ -551,8 +551,8 @@ impl Sha256Stream {
     {
         hide(sha256_compress);
         hide(sha256_blocks);
-        // 64 bytes zero-initialised, 64 copied, 64 compressed
-        tick(Tracked(bud), 192);
+        // 64 bytes zero-initialised and 64 compressed; the copy ticks in its loop
+        tick(Tracked(bud), 128);
         let mut blk = [0u8; 64];
         let mut j: usize = 0;
         while j < 64
@@ -561,8 +561,11 @@ impl Sha256Stream {
                 s@.len() == s.len(),
                 i + 64 <= s@.len(),
                 forall|k: int| 0 <= k < j ==> blk@[k] == s@[i + k],
+                old(bud).n() >= 192,
+                old(bud).n() - bud.n() == 128 + j,
             decreases 64 - j,
         {
+            tick(Tracked(bud), 1);
             blk[j] = s[i + j];
             j += 1;
         }

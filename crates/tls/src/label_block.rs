@@ -326,10 +326,16 @@ pub fn extract_1(salt: &[u8], ikm: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
     hmac_1(salt, ikm)
 }
 
-/// SHA-256 of the empty string (Derive-Secret's "" transcript): one block.
-pub fn sha256_empty() -> (r: [u8; 32])
+/// `sha256_empty`'s work: the block's 64, `sha256_block`, `words_be`'s zero-init and steps.
+pub open spec fn c_empty() -> nat {
+    64 + c_compress() + 32 + 8
+}
+
+/// SHA-256 of the empty string (Derive-Secret's "" transcript): one block. With its work.
+pub fn sha256_empty() -> (r: ([u8; 32], Ghost<nat>))
     ensures
-        r@ == spec_sha256(seq![]),
+        r.0@ == spec_sha256(seq![]),
+        r.1@ == c_empty(),
 {
     hide(sha256_compress);
     let mut b = [0u8; 64];
@@ -342,7 +348,7 @@ pub fn sha256_empty() -> (r: [u8; 32])
         assert(sha256_pad(seq![]) =~= b@);
         lemma_blocks_one(SHA256_H0@, b@);
     }
-    words_be(&h)
+    (words_be(&h), Ghost(c_empty()))
 }
 
 } // verus!
