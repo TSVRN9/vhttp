@@ -7,6 +7,30 @@ Nothing outside `docs/db/reviews` is changed here. Each finding has a run and th
 in what it covers. What it does not cover is larger than its prose suggests: whether a database can be opened at all, what is known
 once a call has failed, and anything after SQL ran. How it was checked is at the end.
 
+## Where each finding stands
+
+Against `phase-db-lead` at `e59c4cf0` and the other branches' tips (`api.md`, `exec.md`, `open.md`, `onefile.md`). The text below is as written at `a932c653`.
+
+| | stands? | |
+|---|---|---|
+| K1 | half | `phase-db-open`: `open` fails only for a reason. `begin`, `commit` and reads may still fail for none |
+| K2 | yes | exec X2 |
+| K3 | closed on the lead | `NotOpened` gives the devices and the past, none worse. Not on `phase-db-open` or `phase-db-onefile`: do not lose it in the merge |
+| K4 | closed by one-file | `theorem` there speaks of the device, dead or not. Yes on the lead |
+| K5 | closed on the lead | `possible`, and `reopens` with an outcome |
+| K6 | half | `Err` of `open` says what became of the devices; `Ok` does not. Yes in one-file too: onefile F1 |
+| K7 | yes | 1 to 5 are asked in `open-questions.md`; 6 to 8 are neither there nor in `TRUSTED.md` |
+| K8 | mostly | page reads of `get`, `seek`, `scan` and pages changed per write are counted in the pager; nothing above it, nothing on `commit` |
+| K9, K10 | yes | |
+| K11 | mostly closed | `TRUSTED.md` lists `dbkv::db` and `lives`; one-file shortens the chain |
+| K12 | new | |
+
+`spec.md` against the same: S1 proved (`lives::theorem_lives`, any number of lives, and `example::three_lives` runs it; a crash inside `create` is not covered), S2, S3, S6 and S7
+closed, S4 asked of the owner, S5 corrected in words and closed by `phase-db-open`, S8 closed but for reads that may return `Conflict` or `Full`.
+
+**What the lead must bring together**, in the order of what is lost if forgotten: `NotOpened` (lead) with the checked `open` (open) on one device (onefile); `api::open` on the
+checked one; `faulty` in the trait `Kv`; the committed state in `past` (`api.md` A1).
+
 ## Findings
 
 ### K1. High: "can be opened" is not claimed. An `open` that always fails satisfies every statement
@@ -144,6 +168,13 @@ Owner: `phase-db-lead`.
 through nine closed functions (`TxnDb::store`, `Mvcc::kv`, `TreeKv::devices`, `Pager`, `Vol`, `Duo::now`, `Wal::disk`, `Log::disk`, `PageStore::disk`), so
 that they mean what their names say is itself read in the code. `recovers_to` may stay opaque: it is used only between `theorem` and `open`,
 if K5 is stated. Owner: `phase-db-lead`; one-file removes most of the chain.
+
+### K12. Medium: `seek` past a transaction's own deletes costs a descent for each
+
+`seek_over` starts at the asked key and, for each entry the transaction deleted, asks the store again: `k` deletes, `k` descents, for one
+answer. Run: take the first entry and delete it, `n` times in one transaction (a queue; `DROP TABLE`, `exec.md` X3): 2000 small rows take 34 s,
+quadratic in `n`. T5 as written ("O(d + log n)") does not hold of a `seek` that returns one entry. Do: walk store and write set side by side with one cursor,
+which costs a descent per leaf; at least say `O(k log n)` in the `ensures`. Owner: `phase-db-lead`.
 
 ## A reader with only TRUSTED.md
 

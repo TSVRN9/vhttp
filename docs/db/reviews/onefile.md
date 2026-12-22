@@ -1,0 +1,53 @@
+# Review of phase-db-onefile: one device
+
+At `7dc9f423`: `disk/src/{part,log,page,wal}.rs`, `pager/src/{duo,vol,pager,kv}.rs`, `kvdb/src/db.rs`. It builds, its tests pass, and it verifies on one seed.
+Worst first; the owner is `phase-db-onefile` unless said.
+
+**Verdict.** Right, and it makes the claim easier to read: the past is `device(d).trace`, the premise's own record, not a list the code
+keeps. `Part` with `steps` and `lemma_apart` is the known way (GoTxn's shared disk). It closes K7.5 (two files that do not belong
+together) and **K4**: `theorem` now speaks of `device(d).media`, dead or not.
+
+## Findings
+
+### F1. Medium: `open` and `create` still do not say that the database is on the device they were given (K6)
+
+`open`'s clause about crashes is over `dev@.trace.len() <= k < device(&d).trace.len()`. Nothing says that `device(&d).trace` begins with `dev@.trace`, nor even that
+it is longer. Run (from the statement): an `open` that returns a database on another device whose trace is
+short: the range is empty, and the clause holds of nothing. The code cannot do that, but this is where one device should have paid: `dev@.trace.is_prefix_of(device(&d).trace)`, and the same for
+every call from `a` to `b`. `disk::steps` has it below; `TreeKv` and `Kv` keep only `hist()`. `api`'s `threads.md` asks for the same.
+
+Do: the prefix in `Duo`, `Vol`, `Pager`, `TreeKv` and `db::open`, `db::create`.
+
+### F2. Medium: `Err` is still silent (K1, K3)
+
+`Duo::open` gives the device back with an exact clause (`steps` on `Err`, `Io ==> faulty`, `Corrupt ==> faulty` for a file that was good). `Vol::open` drops both:
+`Err((WalError::Corrupt, _)) => return Err(DbError::Corrupt)`. So the run of K3 stands on this branch (power fails, `open` fails with `EIO`, power
+fails again: nothing is claimed). And `dbkv::db::open` that always returns `Err(Corrupt)` verifies. The lead has the answer for two devices (`NotOpened`), `phase-db-open` for `Err ==> faulty`: both
+are lost if this branch wins the merge of `vol.rs`.
+
+Also `create`: `Err` says nothing. That is fair for the contents and not for the reason (`log >= n` gives `Full`).
+
+### F3. Low: the header is one block that nothing repairs, and it is rewritten at each `open`
+
+Block 0 holds the log's length, the only thing needed to find the rest. It is written at `create`, and **again at each `open`** with the same bytes
+(`find_head` calls `put_head`). By the premise that is safe: a crash leaves each byte old or new, and they are equal. On a drive that can lose a
+sector while rewriting it (named in `TRUSTED.md`, premise 3) each `open` puts the whole database at stake. The reason in the code, "the read may have
+mended what the medium has lost", is a fair one too. Do: a second copy, written after the first is flushed (`block-loss-premise`), before the
+format is called stable.
+
+### F4. Low: nobody can say "not worse than nothing" (S2, S3 of the lead)
+
+`phase-db-lead` has since proved that each recorded moment has an outcome (`possible`), and changed `steps`. This branch has its own `steps` users.
+Until merged, `reopens` can hold here of an image without outcomes, as far as a reader can see (K5).
+
+### F5. Low: `create` with no room
+
+`create(dev, log)` takes any `log` below the number of blocks. Runs, log of 5 blocks: a device of 6 or 7 blocks gives `Err(Full)` after
+the header is written. Opened after that, against the contract, the one of 6 panics and the one of 7 returns `Ok`. The checked `open` of
+`phase-db-open` ends that. Do: refuse before the first write; write the header last, as `pager/interface.md` says it is ("last thing in `create`": it is
+written before the first commit).
+
+## Mutants
+
+One at a time, one seed. Five fail a proof: pages that begin one block early, on the log; a header not flushed at `create`, or not written; no flush before the header
+is read; a checkpoint that does not flush. One verifies: F2.
