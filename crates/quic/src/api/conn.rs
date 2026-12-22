@@ -1064,8 +1064,11 @@ pub open spec fn conn_sat_open(w: SatOpen) -> bool {
 /// `sat_ConnApi_open`'s stream ops (split from it for the rlimit): the streams `on_peer_params` installs from `tp` and
 /// `tp_peer`, then the trace's STREAM frame, release, poll, delivery, flush, reset and STOP_SENDING.
 #[cfg(verus_keep_ghost)]
-fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: Ghost<SatOpenParts>)
+fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams, Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<
+    SatOpenParts,
+>)
     requires
+        old(bud).n() >= crate::streams::c_stop_sending(),
         local_tp_ok(tp@),
         peer_tp_wf(tp_peer@),
         tp.initial_max_data == 1024,
@@ -1127,7 +1130,7 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
     let ghost s4 = s;
     s.reset(0, 0);
     let ghost s5 = s;
-    s.stop_sending(0, 0);
+    s.stop_sending(0, 0, Tracked(bud));
     let ghost s6 = s;
     proof {
         lemma_sat_ev_caps(s0, s1, s2, se, s3, ev0, ev@, evb0, evb@);
@@ -1141,7 +1144,9 @@ fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: 
 /// `verus_keep_ghost`. Every call in it is total and terminating, so its ensures is reached. It holds no `[T; 0]`
 /// local (scripts/ct-zarr.py).
 #[cfg(verus_keep_ghost)]
-pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
+pub fn sat_ConnApi_open(Tracked(bud): Tracked<&mut Budget>) -> (r: Ghost<SatOpen>)
+    requires
+        old(bud).n() >= crate::streams::c_stop_sending(),
     ensures
         conn_sat_open(r@),
 {
@@ -1233,7 +1238,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         crate::handshake::lemma_local_tp_streams(tp@);
         assert(peer_tp_wf(tp_peer@));
     }
-    let Ghost(p) = sat_open_streams_run(&tp, &tp_peer);
+    let Ghost(p) = sat_open_streams_run(&tp, &tp_peer, Tracked(bud));
     let ghost (s0, s1, s2, se, s3, s4, s5, s6, ev1, evb) = (p.s0, p.s1, p.s2, p.se, p.s3, p.s4, p.s5, p.s6, p.ev1, p.evb);
     let ghost zp = SpecConn {
         now: 0,

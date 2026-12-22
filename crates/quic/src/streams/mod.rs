@@ -106,6 +106,7 @@ pub use release::*;
 pub use take::*;
 pub use evq::*;
 mod send;
+pub use send::*;
 mod test_support;
 
 verus! {

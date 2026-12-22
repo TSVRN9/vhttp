@@ -2,6 +2,11 @@ use super::*;
 
 verus! {
 
+/// `stop_sending`: the lookup, the entry read, taken and put back, and the part's stop.
+pub open spec fn c_stop_sending() -> nat {
+    c_find() + 3 * c_swap() + 1
+}
+
 impl Streams {
     /// How many more bytes `write` accepts on stream `id`: the most `d` that keeps the send queues'
     /// reservations within `MAX_SEND_BUFFER` (`id`'s part's `room_spec`, the other parts' reservations
@@ -422,12 +427,14 @@ impl Streams {
     /// The application stops reading stream `id` with error `code`: STOP_SENDING is queued if
     /// the receiving part exists and data may still arrive. No MAX_STREAM_DATA is sent for it
     /// afterwards; its `Data`/`Reset` events still come, up to the terminal one.
-    pub fn stop_sending(&mut self, id: u64, code: u64)
+    pub fn stop_sending(&mut self, id: u64, code: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             !old(self).failed_spec(),
             code <= VARINT_MAX,
+            old(bud).n() >= c_stop_sending(),
         ensures
+            old(bud).n() - final(bud).n() <= c_stop_sending(),
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             Self::stop_sending_ensures(*old(self), *final(self), id, code),
@@ -442,9 +449,9 @@ impl Streams {
                 assert(s0.rtr@.contains_key(id));
             }
         }
-        let (found, Ghost(i), _) = self.find(id);
+        let (found, Ghost(i)) = self.find_b(id, Tracked(bud));
         if found {
-            self.stop_sending_at(id, code, Ghost(i));
+            self.stop_sending_at(id, code, Ghost(i), Tracked(bud));
         } else {
             proof {
                 lemma_kept_of_flights(s0, *self);
@@ -455,14 +462,16 @@ impl Streams {
 
     /// `stop_sending` on stream `id`'s entry `i` (split out for the rlimit).
     #[verifier::spinoff_prover]
-    fn stop_sending_at(&mut self, id: u64, code: u64, Ghost(i): Ghost<usize>)
+    fn stop_sending_at(&mut self, id: u64, code: u64, Ghost(i): Ghost<usize>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             !old(self).failed_spec(),
             code <= VARINT_MAX,
             i < old(self).entries@.len(),
             old(self).entries@[i as int].id == id,
+            old(bud).n() >= 3 * c_swap() + 1,
         ensures
+            old(bud).n() - final(bud).n() <= 3 * c_swap() + 1,
             // QS-4b (QS4-R3): the advertised stream windows unchanged.
             inits_kept(*old(self), *final(self)),
             Self::stop_sending_ensures(*old(self), *final(self), id, code),
@@ -479,11 +488,12 @@ impl Streams {
             assert(entry_ok(s0.entries@[i as int], s0.rx_bidi, s0.rx_uni));
             lemma_entries_bound(s0);
         }
-        if self.entry(id, Ghost(i)).0.recv.is_some() {
+        if let Some(_) = &self.entry_b(id, Ghost(i), Tracked(bud)).recv {
             let mut e = Entry { id: id, recv: None, send: None, queued: false, released: false };
-            let _ = self.entries.em_swap(id, Ghost(i), &mut e);
+            self.entries.em_swap_b(id, Ghost(i), &mut e, Tracked(bud));
             let ghost e0 = e;
             if let Some(mut r) = e.recv.take() {
+                tick(Tracked(bud), 1);
                 let _ = r.stop(code);
                 proof {
                     lemma_ctl(e0.recv->0, r, SpecRecvIn::Stop);
@@ -492,7 +502,7 @@ impl Streams {
                 e.recv = Some(r);
             }
             let ghost ne = e;
-            let _ = self.entries.em_swap(id, Ghost(i), &mut e);
+            self.entries.em_swap_b(id, Ghost(i), &mut e, Tracked(bud));
             proof {
                 assert(self.entries@ == s0.entries@.update(i as int, ne));
                 lemma_swap(s0, *self, i as int, ne);

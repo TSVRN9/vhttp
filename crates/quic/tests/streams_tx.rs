@@ -232,7 +232,7 @@ fn app_reset_and_stop() {
     assert_eq!(s.on_frame(&S(0, 0, b"GET", false), &mut ev).0, Ok(()));
     s.on_polled_all(&ev);
     s.reset(0, 0x10c);
-    s.stop_sending(0, 0x10c);
+    s.stop_sending(0, 0x10c, Tracked::assume_new());
     assert_eq!(
         poll(&mut s, 1200),
         vec![
