@@ -1,5 +1,9 @@
 //! The MUSTs of RFC 9110 that do not bind this server (docs/conventions.md, "RFC annotations"): an origin server over HTTP/3
 //! whose handler is `StaticHandler` (handler.rs). A handler of the user's own answers for the ones about its responses.
+//!
+//! When another handler ships, every exception that names `StaticHandler` must be looked at again, and so must those that rest
+//! on it without the name: "the handler", `RESPONSE_BODY`, Range, the modification date. Some hold only while a gap is open:
+//! carryover rows rfcgap-preconditions, rfcgap-method-semantics and rfcgap-date list the sections to replace when they close.
 
 // Another role.
 //= https://www.rfc-editor.org/rfc/rfc9110#section-10.1.1

@@ -33,6 +33,8 @@ root quictls::keys::next_secret
 root quictls::keys::next_keys
 root quic::pkt_ct::seal_ct
 root quic::pkt_ct::open_ct
+# open_ct under key update: the Key Phase bit, the packet number and the keys they select are secret (RFC 9001 §6.3).
+root quic::pkt_ct::open_ct_kp
 # The packet number length sent is 4 bytes, a constant (RFC 9001 §9.5): whether they cover the range, and the padding to a
 # minimum span.
 root quic::pn::pn_fits

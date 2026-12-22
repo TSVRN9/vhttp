@@ -365,6 +365,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     //# *  If the packet is from a previously installed encryption level, it
     //# MUST NOT contain data that extends past the end of previously
     //# received data in that flow.
+    // scope: When an endpoint receives a QUIC packet containing a CRYPTO frame from the network: run after a datagram whose CRYPTO frames were received.
     /// §4.1.3 on Initial once TLS has left it: data past what it had then closes with PROTOCOL_VIOLATION.
     #[verifier::spinoff_prover]
     pub(super) fn superseded(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (cont: bool)

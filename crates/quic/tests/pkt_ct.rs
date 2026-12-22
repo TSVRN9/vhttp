@@ -30,6 +30,32 @@ fn seal_open_ct_every_pn_len() {
     }
 }
 
+/// `open_ct_kp`: phase 0's keys CLIENT's, the next ones SERVER's and the previous ones CLIENT's with key and iv bytes
+/// flipped, all under CLIENT's header protection key; packets of phase 1 name the next keys, or the previous ones below `lim`.
+#[test]
+fn open_ct_kp_vectors() {
+    let next = PacketKeys { hp: CLIENT.hp, ..SERVER };
+    let prev = PacketKeys { key: CLIENT.key.map(|b| !b), iv: CLIENT.iv.map(|b| !b), hp: CLIENT.hp };
+    let seal = |k: &PacketKeys, b0: u8| seal_ct(k, 2, 2, &[b0, 0xaa], &[0x01], 22).0;
+    let open = |pkt: &[u8], phase: bool, lim: u64| open_ct_kp(pkt, 2, &CLIENT, &next, &prev, phase, lim, Some(1)).0;
+    let (cur0, next1, prev1) = (seal(&CLIENT, 0x40), seal(&next, 0x44), seal(&prev, 0x44));
+    assert_eq!(cur0, hex("47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2d"));
+    assert_eq!(next1, hex("58aaeadc3eba59fdd43860794382e73597a4a526920b"));
+    assert_eq!(prev1, hex("49aa27b33e1f192ad683341e5850a819ae13a0798171"));
+    let pt = vec![1, 0, 0];
+    assert_eq!(open(&cur0, false, 0), Some((2, 0x41, pt.clone(), 0)));
+    assert_eq!(open(&cur0, false, u64::MAX), Some((2, 0x41, pt.clone(), 0)));
+    assert_eq!(open(&next1, false, 0), Some((2, 0x45, pt.clone(), 1)));
+    assert_eq!(open(&next1, false, 2), Some((2, 0x45, pt.clone(), 1)));
+    assert_eq!(open(&prev1, false, 3), Some((2, 0x45, pt.clone(), 2)));
+    assert_eq!(open(&prev1, false, u64::MAX), Some((2, 0x45, pt, 2)));
+    // the keys named are not the ones it was sealed with
+    assert_eq!(open(&next1, false, 3), None);
+    assert_eq!(open(&prev1, false, 2), None);
+    assert_eq!(open(&next1, true, 0), None);
+    assert_eq!(open(&cur0, true, 0), None);
+}
+
 #[test]
 fn reset_scan_vectors() {
     let t1 = hex("00112233445566778899aabbccddeeff");

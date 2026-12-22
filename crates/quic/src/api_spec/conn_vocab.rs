@@ -65,6 +65,7 @@ use crate::amp::*;
 #[allow(unused_imports)]
 use wire::varint::*;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::api_spec::p4d::pn_cap;
 
 verus! {
