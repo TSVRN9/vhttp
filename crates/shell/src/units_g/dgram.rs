@@ -64,6 +64,43 @@ proof fn lemma_full(a: [Option<Addr>; MAX_PATHS], s: SpecSlot, from: Addr)
     }
 }
 
+/// `deliver`'s end: the tail's first view `s1` is the datagram delivered to slot `c` on path `p`.
+#[verifier::spinoff_prover]
+proof fn lemma_delivered(v0: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, p: PathId, now: u64, r: SpecRand, s1: SpecServer, ev: Seq<AppEvent>)
+    requires
+        v0.slots.dom().finite(),
+        v0.slots.dom().len() <= MAX_CONNS,
+        v0.slots.contains_key(c),
+        route_spec(v0.route, d) == quic::route::SpecRoute::Existing(c),
+        p < MAX_PATHS,
+        v0.slots[c].addrs.contains_key(p) ==> v0.slots[c].addrs[p] == from,
+        s1.slots.dom() == v0.slots.dom().insert(c),
+        s1.slots[c].addrs == v0.slots[c].addrs.insert(p, from),
+        s1.slots[c].started == v0.slots[c].started,
+        receive_step(v0.slots[c].q, d, p, now, r, s1.slots[c].q, ev),
+        units_frame(v0, s1, Some(c)),
+        s1.route == v0.route,
+        s1.hist == v0.hist.push(Ev::Recv { now, from, bytes: d }),
+    ensures
+        dispatch_ok(v0, d, from, now, r, s1),
+        admitted_ok(v0, s1),
+{
+    assert(path_of(v0.slots[c], from, p, s1.slots[c]));
+    assert(delivered(v0, c, d, from, now, r, s1));
+    assert(s1.slots.dom() =~= v0.slots.dom());
+}
+
+/// The slot's path table with path `p` recorded at `from`.
+proof fn lemma_addrs_set(a: [Option<Addr>; MAX_PATHS], z: [Option<Addr>; MAX_PATHS], m: Map<PathId, Addr>, p: PathId, from: Addr)
+    requires
+        addrs_ok(a, m),
+        p < MAX_PATHS,
+        z@ == a@.update(p as int, Some(from)),
+    ensures
+        addrs_ok(z, m.insert(p, from)),
+{
+}
+
 /// `finish`'s premises once slot `c` has taken a datagram (`deliver`): the keys it may route by, and its handshake's
 /// deadline.
 #[verifier::spinoff_prover]
@@ -422,17 +459,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             assert(receive_step(q0, d@, p as u64, now, qs_rand(rr), g.q.view(), ev@));
             S::lemma_paths(q0, g.q.view(), p as u64);
-            assert forall|x: PathId| #[trigger] sl.addrs.contains_key(x) <==> (x < MAX_PATHS && g.addrs@[x as int] is Some) by {
-                if x != p as u64 && x < MAX_PATHS {
-                    assert(g.addrs@[x as int] == a0@[x as int]);
-                }
-            }
-            assert forall|x: PathId| #[trigger] sl.addrs.contains_key(x) implies g.addrs@[x as int] == Some(sl.addrs[x]) by {
-                if x != p as u64 {
-                    assert(g.addrs@[x as int] == a0@[x as int]);
-                }
-            }
-            assert(addrs_ok(g.addrs, sl.addrs));
+            lemma_addrs_set(a0, g.addrs, s0.addrs, p as u64, from);
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(handshakes(v0).contains(cc) == g.hshake);
         }
@@ -461,11 +488,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
             let s1 = r.2@[0];
-            assert(path_of(s0, from, p as u64, s1.slots[cc]));
-            assert(receive_step(s0.q, d@, p as u64, now, rand_of(rnd@), s1.slots[cc].q, ev@));
-            assert(delivered(v0, cc, d@, from, now, rand_of(rnd@), s1));
-            assert(s1.slots.dom() =~= v0.slots.dom());
-            assert(admitted_ok(v0, s1));
+            lemma_delivered(v0, cc, d@, from, p as u64, now, rand_of(rnd@), s1, ev@);
         }
         r
     }

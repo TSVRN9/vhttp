@@ -454,6 +454,94 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         (k, Ghost(chain), Ghost(paths), Ghost(h))
     }
 
+    /// `lemma_transmit_end`'s view: its counts, its frame and the handshakes left.
+    #[verifier::spinoff_prover]
+    proof fn lemma_transmit_view(
+        &self,
+        a: Self,
+        slot: ConnId,
+        x: Option<SlotG<S>>,
+        chain: Seq<SpecQuicServer>,
+        paths: Seq<PathId>,
+        now: u64,
+        k: nat,
+        i1: Seq<u32>,
+        gh0: bool,
+    )
+        requires
+            a.inv(),
+            a.v@.slots.contains_key(slot),
+            self.slots@ == a.slots@.update(slot as int, x),
+            self.cfg == a.cfg && self.tp == a.tp && self.names == a.names && self.adm == a.adm,
+            self.route == a.route,
+            self.free == a.free,
+            x matches Some(g) && slot_base(g, self.v@.slots[slot]) && g.hshake == !self.v@.slots[slot].q.v_conn_spec().v_live(
+                PacketKind::OneRtt,
+            ),
+            self.v@ == (SpecServer {
+                slots: a.v@.slots.insert(slot, SpecSlot { q: chain.last(), mem: self.v@.slots[slot].mem, ..a.v@.slots[slot] }),
+                timers: timers_at(a.v@.timers, self.timers.view(), slot),
+                backlog: ring_view(self.backlog.items()),
+                hist: self.v@.hist,
+                ..a.v@
+            }),
+            self.v@.slots[slot].mem <= quictls::api::mem_qs(),
+            sends_chain(a.v@, slot, now, self.v@, chain, paths),
+            self.v@.hist.len() == a.v@.hist.len() + k,
+            k <= MAX_POLLS,
+            self.v@.hist.take(a.v@.hist.len() as int) == a.v@.hist,
+            self.timers.wf() && self.timers.cap() == MAX_CONNS,
+            qs_next_timeout_kp(chain.last(), idx_of(self.timers.view(), slot as u32)),
+            forall|s: u32|
+                s != slot as u32 ==> (#[trigger] self.timers.view().contains_key(s) <==> a.timers.view().contains_key(s)),
+            forall|s: u32|
+                s != slot as u32 && #[trigger] a.timers.view().contains_key(s) ==> self.timers.view()[s]
+                    == a.timers.view()[s],
+            self.backlog.wf() && self.backlog.cap() == MAX_CONNS,
+            i1 == a.backlog.items(),
+            self.backlog.items() == i1 || self.backlog.items() == i1.push(slot as u32),
+            chain.last().v_conn_spec().v_phase_spec() is Closed ==> self.backlog.items().contains(slot as u32),
+            S::cid_routed(chain.last()) == S::cid_routed(a.v@.slots[slot].q),
+            S::cid_clean(chain.last()) == S::cid_clean(a.v@.slots[slot].q),
+            no_adds(qlog(chain.last())),
+            hs_slot_ok(self.v@.slots[slot], slot, self.v@.timers),
+            gh0 == handshakes(a.v@).contains(slot),
+            self.hs as int == a.hs as int - (if gh0 { 1int } else { 0int }) + (if !chain.last().v_conn_spec().v_live(
+                PacketKind::OneRtt,
+            ) { 1int } else { 0int }),
+        ensures
+            units_inv(self.v@),
+            self.v@.slots.dom() == a.v@.slots.dom(),
+            self.v@.slots.dom().finite(),
+            units_frame(a.v@, self.v@, Some(slot)),
+            self.hs == handshakes(self.v@).len(),
+    {
+        let v0 = a.v@;
+        let w = self.v@;
+        let base = w;
+        a.backlog.lemma_unique();
+        lemma_timers_at(a.timers.view(), v0.timers, self.timers.view(), slot);
+        lemma_ring(v0.backlog, a.backlog.items(), self.backlog.items(), slot as u32, false, w.slots);
+        lemma_theorem_mem_values();
+        assert(w.slots.dom() =~= v0.slots.dom());
+        assert(w.slots.dom() =~= v0.slots.dom().insert(slot));
+        assert(base_ok(v0, base, slot));
+        let qs = seq![chain.last()];
+        let ts = seq![w.route];
+        assert(tail_views(base, slot, qs, ts, false, w.route).last() =~= w) by {
+            assert(w.slots.insert(slot, SpecSlot { q: chain.last(), ..w.slots[slot] }) =~= w.slots);
+        }
+        lemma_tail_end(v0, base, slot, qs, ts, false, w.route);
+        let h0 = handshakes(v0);
+        assert(h0.finite()) by {
+            vstd::set_lib::lemma_len_subset(h0, v0.slots.dom());
+        }
+        if !chain.last().v_conn_spec().v_live(PacketKind::OneRtt) {
+            assert(h0.insert(slot) =~= h0.remove(slot).insert(slot));
+        }
+        assert(self.hs == handshakes(w).len());
+    }
+
     proof fn lemma_transmit_end(
         &self,
         a: Self,
@@ -515,28 +603,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     {
         let v0 = a.v@;
         let w = self.v@;
-        let base = w;
-        a.backlog.lemma_unique();
-        lemma_timers_at(a.timers.view(), v0.timers, self.timers.view(), slot);
-        lemma_ring(v0.backlog, a.backlog.items(), self.backlog.items(), slot as u32, false, w.slots);
+        self.lemma_transmit_view(a, slot, x, chain, paths, now, k, i1, gh0);
         lemma_theorem_mem_values();
-        assert(w.slots.dom() =~= v0.slots.dom());
-        assert(w.slots.dom() =~= v0.slots.dom().insert(slot));
-        assert(base_ok(v0, base, slot));
-        let qs = seq![chain.last()];
-        let ts = seq![w.route];
-        assert(tail_views(base, slot, qs, ts, false, w.route).last() =~= w) by {
-            assert(w.slots.insert(slot, SpecSlot { q: chain.last(), ..w.slots[slot] }) =~= w.slots);
-        }
-        lemma_tail_end(v0, base, slot, qs, ts, false, w.route);
-        let h0 = handshakes(v0);
-        assert(h0.finite()) by {
-            vstd::set_lib::lemma_len_subset(h0, v0.slots.dom());
-        }
-        if !chain.last().v_conn_spec().v_live(PacketKind::OneRtt) {
-            assert(h0.insert(slot) =~= h0.remove(slot).insert(slot));
-        }
-        assert(self.hs == handshakes(w).len());
         assert(sent_ok(v0, slot, now, w));
         assert(self.free_ok());
         assert(self.tables_ok());

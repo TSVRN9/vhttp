@@ -319,6 +319,36 @@ proof fn lemma_count(v: SpecServer, w: SpecServer, c: ConnId, now: bool)
     }
 }
 
+/// `finish`'s premises once slot `c`'s timeout has run (`timer_unit`): the keys it may route by, and its handshake's
+/// deadline.
+#[verifier::spinoff_prover]
+proof fn lemma_timed_pre<'a, S: QsNeeds<'a>>(v0: SpecServer, c: ConnId, now: u64, q: SpecQuicServer, ev: Seq<AppEvent>, pool: Seq<u8>)
+    requires
+        units_inv(v0),
+        routes_ok::<S>(v0.slots, v0.route),
+        v0.slots.dom().finite(),
+        v0.slots.dom().len() <= MAX_CONNS,
+        v0.slots.contains_key(c),
+        timeout_step(v0.slots[c].q, now, rand_of(pool).conn, q, ev),
+        pool.len() == RAND_POOL,
+        fresh_pool(pool, v0.route, None),
+    ensures
+        tail_pre::<S>(v0.route, c, q, part_ranges(rand_of(pool).conn)),
+        hs_at(SpecSlot { q, ..v0.slots[c] }),
+{
+    let q0 = v0.slots[c].q;
+    let r = rand_of(pool).conn;
+    let ks = part_ranges(r);
+    quictls::api::lemma_hs_dl(q0, q);
+    lemma_slot_hs(v0, c, q);
+    S::lemma_routed(q0, q, arbitrary(), arbitrary(), arbitrary(), now, arbitrary(), r, ev, arbitrary(), arbitrary(),
+        arbitrary(), arbitrary());
+    S::lemma_issues(q0, q, arbitrary(), arbitrary(), now, arbitrary(), r, ev, arbitrary(), arbitrary(), arbitrary(),
+        arbitrary());
+    lemma_ks_pool(pool, v0.route, None, ks);
+    lemma_pre_slot::<S>(v0, c, q, ks);
+}
+
 /// The timer unit's step (`unit_step`'s `Timer` arm) from its main step's view `s1`.
 proof fn lemma_timer_end(v0: SpecServer, s1: SpecServer, cc: ConnId, now: u64, rs: SpecRand, ev: Seq<AppEvent>)
     requires
@@ -1074,18 +1104,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         assert(draw@ == zeroed(129));
         let ghost ks = part_ranges(rand_of(rnd@).conn);
         proof {
-            assert(timeout_step(q0, now, rr@, g.q.view(), ev@));
-            quictls::api::lemma_hs_dl(q0, g.q.view());
-            lemma_slot_hs(v0, cc, g.q.view());
-            assert(tail_pre::<S>(v0.route, cc, g.q.view(), ks)) by {
-                assert(rr@ == rand_of(rnd@).conn);
-                S::lemma_routed(q0, g.q.view(), arbitrary(), arbitrary(), arbitrary(), now, arbitrary(), rr@, ev@,
-                    arbitrary(), arbitrary(), arbitrary(), arbitrary());
-                S::lemma_issues(q0, g.q.view(), arbitrary(), arbitrary(), now, arbitrary(), rr@, ev@, arbitrary(),
-                    arbitrary(), arbitrary(), arbitrary());
-                lemma_ks_pool(rnd@, v0.route, None, ks);
-                lemma_pre_slot::<S>(v0, cc, g.q.view(), ks);
-            }
+            lemma_timed_pre::<S>(v0, cc, now, g.q.view(), ev@, rnd@);
         }
         let ghost base0 = SpecServer {
             slots: v0.slots.insert(cc, SpecSlot { q: g.q.view(), mem: g.q.mem_len(), ..v0.slots[cc] }),
