@@ -110,9 +110,14 @@ impl<S: VersionedStore> TxnDb<S> {
         self.m@.vers.last()
     }
 
+    /// The layer below, for whoever must tie `hist` to the devices.
+    pub closed spec fn store(&self) -> S {
+        self.store
+    }
+
     /// What a crash recovers, for every moment so far: the store's own record.
-    pub closed spec fn hist(&self) -> History<KvMap> {
-        self.store.hist()
+    pub open spec fn hist(&self) -> History<KvMap> {
+        self.store().hist()
     }
 
     /// The store failed: only `abort` may be called, until the database is opened again.
@@ -262,6 +267,7 @@ impl<S: VersionedStore> TxnDb<S> {
         ensures
             well_formed(self.history()),
             strictly_serializable(self.history(), self.init(), self.state()),
+            self.store().inv(),
             self.hist().len() > 0,
             forall|r: Option<KvMap>| #[trigger]
                 self.hist().last().contains(r) ==> r is Some && crash_consistent(self.history(), self.init(), self.state(), r->0),
@@ -291,6 +297,7 @@ impl<S: VersionedStore> TxnDb<S> {
             r.init() == store.view().at(store.view().latest() as int),
             r.state() == r.init(),
             r.hist() == store.hist(),
+            r.store().inv(),
     {
         let mut store = store;
         proof {

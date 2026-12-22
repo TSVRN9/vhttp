@@ -41,7 +41,8 @@ All calls need `inv()`, all but `abort` need `!dead()`, and those on `t` need `a
 Any other error from a commit left no trace of `t`, which has ended. A failed read ends nothing.
 
 `TxnDb::theorem(&self)`: `strictly_serializable(history(), init(), state())`, and every state a crash now recovers is
-`crash_consistent` with the history. `crash_safe` in the ensures of a mutating call covers a crash inside it.
+`crash_consistent` with the history. `hist()` is by definition `store().hist()`, and `Mvcc`'s is `kv().hist()`; `store()`, `kv()`
+and `Mvcc::lemma_kv` let the layer above carry the claim down to the devices. `crash_safe` in the ensures of a mutating call covers a crash inside it.
 
 ## Notes for the other layers
 
