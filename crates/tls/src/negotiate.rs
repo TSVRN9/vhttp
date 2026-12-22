@@ -450,6 +450,97 @@ pub open spec fn solicited(b: Seq<u8>, x: Seq<SpecExt>) -> bool {
     rfc_ext_list(b) matches Some(l) && forall|i: int| 0 <= i < l.len() ==> spec_find(x, (#[trigger] l[i]).ty) is Some
 }
 
+/// `theorem_no_unsolicited`'s ServerHello (split from it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_sh_solicited(x: Seq<SpecExt>)
+    requires
+        spec_find(x, EXT_KEY_SHARE) is Some,
+        spec_find(x, EXT_SUPPORTED_VERSIONS) is Some,
+    ensures
+        forall|random: Seq<u8>, sid: Seq<u8>, g: u16, kx: Seq<u8>| kx.len() <= 1024 ==> {
+            &&& #[trigger] spec_server_hello_bytes(random, sid, g, kx) == spec_hs_bytes(
+                HT_SERVER_HELLO,
+                spec_hello_body_bytes(random, sid, sh_ext_block(g, kx)),
+            )
+            &&& solicited(sh_ext_block(g, kx), x)
+        },
+{
+    let v = SpecExt { ty: EXT_SUPPORTED_VERSIONS, data: spec_be_bytes(TLS13 as nat, 2) };
+    lemma_be_roundtrip(TLS13 as nat, 2, Seq::empty());
+    assert forall|random: Seq<u8>, sid: Seq<u8>, g: u16, kx: Seq<u8>| kx.len() <= 1024 implies {
+        &&& #[trigger] spec_server_hello_bytes(random, sid, g, kx) == spec_hs_bytes(
+            HT_SERVER_HELLO,
+            spec_hello_body_bytes(random, sid, sh_ext_block(g, kx)),
+        )
+        &&& solicited(sh_ext_block(g, kx), x)
+    } by {
+        lemma_be_roundtrip(g as nat, 2, Seq::empty());
+        lemma_be_roundtrip(kx.len(), 2, Seq::empty());
+        lemma_ext_list_two(
+            SpecExt { ty: EXT_KEY_SHARE, data: spec_be_bytes(g as nat, 2) + spec_vec_bytes(0xffff, kx) },
+            v,
+        );
+    }
+}
+
+/// `theorem_no_unsolicited`'s HelloRetryRequest.
+#[verifier::spinoff_prover]
+proof fn lemma_hrr_solicited(x: Seq<SpecExt>)
+    requires
+        spec_find(x, EXT_KEY_SHARE) is Some,
+        spec_find(x, EXT_SUPPORTED_VERSIONS) is Some,
+    ensures
+        forall|sid: Seq<u8>, g: u16| {
+            &&& #[trigger] spec_hello_retry_request_bytes(sid, g) == spec_hs_bytes(
+                HT_SERVER_HELLO,
+                spec_hello_body_bytes(HRR_RANDOM@, sid, hrr_ext_block(g)),
+            )
+            &&& solicited(hrr_ext_block(g), x)
+        },
+{
+    let v = SpecExt { ty: EXT_SUPPORTED_VERSIONS, data: spec_be_bytes(TLS13 as nat, 2) };
+    lemma_be_roundtrip(TLS13 as nat, 2, Seq::empty());
+    assert forall|sid: Seq<u8>, g: u16| {
+        &&& #[trigger] spec_hello_retry_request_bytes(sid, g) == spec_hs_bytes(
+            HT_SERVER_HELLO,
+            spec_hello_body_bytes(HRR_RANDOM@, sid, hrr_ext_block(g)),
+        )
+        &&& solicited(hrr_ext_block(g), x)
+    } by {
+        lemma_be_roundtrip(g as nat, 2, Seq::empty());
+        lemma_ext_list_two(SpecExt { ty: EXT_KEY_SHARE, data: spec_be_bytes(g as nat, 2) }, v);
+    }
+}
+
+/// `theorem_no_unsolicited`'s EncryptedExtensions.
+#[verifier::spinoff_prover]
+proof fn lemma_ee_solicited(x: Seq<SpecExt>)
+    requires
+        spec_find(x, EXT_ALPN) is Some,
+        spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) is Some,
+    ensures
+        forall|tp: Seq<u8>| tp.len() <= 0xffff ==> {
+            &&& #[trigger] spec_encrypted_extensions_bytes(tp) == spec_hs_bytes(
+                HT_ENCRYPTED_EXTENSIONS,
+                spec_vec_bytes(0xffff, ee_ext_block(tp)),
+            )
+            &&& solicited(ee_ext_block(tp), x)
+        },
+{
+    let a = SpecExt { ty: EXT_ALPN, data: spec_vec_bytes(0xffff, spec_vec_bytes(255, H3_ALPN@)) };
+    lemma_be_roundtrip(H3_ALPN@.len(), 1, Seq::empty());
+    lemma_be_roundtrip(spec_vec_bytes(255, H3_ALPN@).len(), 2, Seq::empty());
+    assert forall|tp: Seq<u8>| tp.len() <= 0xffff implies {
+        &&& #[trigger] spec_encrypted_extensions_bytes(tp) == spec_hs_bytes(
+            HT_ENCRYPTED_EXTENSIONS,
+            spec_vec_bytes(0xffff, ee_ext_block(tp)),
+        )
+        &&& solicited(ee_ext_block(tp), x)
+    } by {
+        lemma_ext_list_two(a, SpecExt { ty: EXT_QUIC_TRANSPORT_PARAMETERS, data: tp });
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc8446#section-4.2
 //# Implementations MUST NOT send extension responses if the remote
 //# endpoint did not send the corresponding extension requests, with the
@@ -506,44 +597,9 @@ pub proof fn theorem_no_unsolicited(body: Seq<u8>, cfg: Seq<SpecCertChain>, h: b
     let ch = rfc_client_hello(body)->Ok_0;
     assert(ch.groups is Some);
     let x = rfc_ch_exts(rfc_ch_fields(body)->0);
-    let v = SpecExt { ty: EXT_SUPPORTED_VERSIONS, data: spec_be_bytes(TLS13 as nat, 2) };
-    lemma_be_roundtrip(TLS13 as nat, 2, Seq::empty());
-    assert forall|random: Seq<u8>, sid: Seq<u8>, g: u16, kx: Seq<u8>| kx.len() <= 1024 implies {
-        &&& #[trigger] spec_server_hello_bytes(random, sid, g, kx) == spec_hs_bytes(
-            HT_SERVER_HELLO,
-            spec_hello_body_bytes(random, sid, sh_ext_block(g, kx)),
-        )
-        &&& solicited(sh_ext_block(g, kx), x)
-    } by {
-        lemma_be_roundtrip(g as nat, 2, Seq::empty());
-        lemma_be_roundtrip(kx.len(), 2, Seq::empty());
-        lemma_ext_list_two(
-            SpecExt { ty: EXT_KEY_SHARE, data: spec_be_bytes(g as nat, 2) + spec_vec_bytes(0xffff, kx) },
-            v,
-        );
-    }
-    assert forall|sid: Seq<u8>, g: u16| {
-        &&& #[trigger] spec_hello_retry_request_bytes(sid, g) == spec_hs_bytes(
-            HT_SERVER_HELLO,
-            spec_hello_body_bytes(HRR_RANDOM@, sid, hrr_ext_block(g)),
-        )
-        &&& solicited(hrr_ext_block(g), x)
-    } by {
-        lemma_be_roundtrip(g as nat, 2, Seq::empty());
-        lemma_ext_list_two(SpecExt { ty: EXT_KEY_SHARE, data: spec_be_bytes(g as nat, 2) }, v);
-    }
-    let a = SpecExt { ty: EXT_ALPN, data: spec_vec_bytes(0xffff, spec_vec_bytes(255, H3_ALPN@)) };
-    lemma_be_roundtrip(H3_ALPN@.len(), 1, Seq::empty());
-    lemma_be_roundtrip(spec_vec_bytes(255, H3_ALPN@).len(), 2, Seq::empty());
-    assert forall|tp: Seq<u8>| tp.len() <= 0xffff implies {
-        &&& #[trigger] spec_encrypted_extensions_bytes(tp) == spec_hs_bytes(
-            HT_ENCRYPTED_EXTENSIONS,
-            spec_vec_bytes(0xffff, ee_ext_block(tp)),
-        )
-        &&& solicited(ee_ext_block(tp), x)
-    } by {
-        lemma_ext_list_two(a, SpecExt { ty: EXT_QUIC_TRANSPORT_PARAMETERS, data: tp });
-    }
+    lemma_sh_solicited(x);
+    lemma_hrr_solicited(x);
+    lemma_ee_solicited(x);
 }
 
 // =============================================================================
