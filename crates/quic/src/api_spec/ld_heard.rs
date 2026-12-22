@@ -2,7 +2,11 @@
 //! ACK frame's steps are that frame's (RFC 9002 A.7).
 use super::ld_run::*;
 use crate::ack::{ack_contains, SpecAck};
-use crate::api::recovery::sp;
+use crate::api::recovery::{sp, AckTp};
+use crate::api_spec::conn_api::SpecRecovery;
+use crate::conn::{lemma_rx_rec_steps_unfold, rx_frame, rx_rec_chain, rx_rec_ev_ok, rx_rec_steps, RecSt, RxRecEv, RxRecReq};
+use crate::datagram::{PathId, SpecPlain};
+use crate::frame::SpecFrame;
 use crate::payload::PacketKind;
 use vstd::prelude::*;
 
@@ -41,6 +45,126 @@ pub proof fn lemma_ld_ack(o: LdRun, m: LdRun, n: LdRun, k: PacketKind, a: SpecAc
     reveal(LdRun::grew);
     let i = o.steps.len() as int;
     assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
+}
+
+/// Frame `j` of packet `i` is an ACK frame that causes `act` at some time.
+pub open spec fn ack_causes(packets: Seq<SpecPlain>, i: nat, j: nat, act: LdAct) -> bool {
+    rx_frame(packets, i, j) matches Some(SpecFrame::Ack(a)) && exists|now: u64, q: PathId, mad: u64| #[trigger]
+        caused(LdCause::Ack { k: packets[i as int].kind, a, now, q, mad }, act)
+}
+
+/// A step that the datagram `packets` may make loss recovery take: a path's start or restart, the Initial space's discard,
+/// a new burst allowance, or one that an ACK frame of it causes.
+pub open spec fn heard(packets: Seq<SpecPlain>, act: LdAct) -> bool {
+    ||| act is Path || act is Reset || act is Burst
+    ||| act == LdAct::Discard { k: PacketKind::Initial }
+    ||| exists|i: nat, j: nat| #[trigger] ack_causes(packets, i, j, act)
+}
+
+/// The history went on from `o` to `n` by steps heard in `packets` and no other.
+pub open spec fn all_heard(o: LdRun, n: LdRun, packets: Seq<SpecPlain>) -> bool {
+    &&& n.grew(o)
+    &&& forall|i: int| o.steps.len() <= i < n.steps.len() ==> heard(packets, (#[trigger] n.steps[i]).act)
+}
+
+proof fn lemma_heard_cat(a: LdRun, b: LdRun, c: LdRun, packets: Seq<SpecPlain>)
+    requires
+        all_heard(a, b, packets),
+        all_heard(b, c, packets),
+    ensures
+        all_heard(a, c, packets),
+{
+    reveal(LdRun::grew);
+    lemma_grew_trans(a, b, c);
+    assert forall|i: int| a.steps.len() <= i < c.steps.len() implies heard(packets, (#[trigger] c.steps[i]).act) by {
+        if i < b.steps.len() {
+            assert(c.steps.subrange(0, b.steps.len() as int)[i] == b.steps[i]);
+        }
+    }
+}
+
+proof fn lemma_heard_one(o: LdRun, n: LdRun, act: LdAct, packets: Seq<SpecPlain>)
+    requires
+        did_one(o, n, act),
+        heard(packets, act),
+    ensures
+        all_heard(o, n, packets),
+{
+    reveal(LdRun::grew);
+    assert(n.steps.subrange(0, o.steps.len() as int) =~= o.steps);
+}
+
+proof fn lemma_heard_ev(o: RecSt, n: RecSt, e: RxRecEv, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp)
+    requires
+        rx_rec_ev_ok(o, n, e, path, packets, now, tp),
+    ensures
+        all_heard(o.ld, n.ld, packets),
+{
+    let act = n.ld.steps.last().act;
+    match e {
+        RxRecEv::Ack(i, j) => {
+            reveal(ld_ack);
+            reveal(ld_by);
+            let a = rx_frame(packets, i, j)->0->Ack_0;
+            let k = packets[i as int].kind;
+            let t = if now > o.ld.last().clock { now } else { o.ld.last().clock };
+            let q = choose|q: u64| #[trigger] ld_by(o.ld, n.ld, LdCause::Ack { k, a, now: t, q, mad: tp.mad });
+            assert forall|x: int| o.ld.steps.len() <= x < n.ld.steps.len() implies heard(packets, (#[trigger] n.ld.steps[x]).act) by {
+                assert(caused(LdCause::Ack { k, a, now: t, q, mad: tp.mad }, n.ld.steps[x].act));
+                assert(ack_causes(packets, i, j, n.ld.steps[x].act));
+            }
+        },
+        _ => {
+            assert(did_one(o.ld, n.ld, act));
+            lemma_heard_one(o.ld, n.ld, act, packets);
+        },
+    }
+}
+
+proof fn lemma_heard_chain(o: RecSt, n: RecSt, evs: Seq<RxRecEv>, t: Seq<RecSt>, path: PathId, packets: Seq<SpecPlain>, now: u64, tp: AckTp, req: RxRecReq, x: int)
+    requires
+        rx_rec_chain(o, n, evs, t, path, packets, now, tp, req),
+        0 <= x <= evs.len(),
+    ensures
+        all_heard(o.ld, t[x].ld, packets),
+    decreases x,
+{
+    if x > 0 {
+        lemma_heard_chain(o, n, evs, t, path, packets, now, tp, req, x - 1);
+        lemma_heard_ev(t[x - 1], t[x], evs[x - 1], path, packets, now, tp);
+        lemma_heard_cat(o.ld, t[x - 1].ld, t[x].ld, packets);
+    } else {
+        lemma_grew_refl(o.ld);
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-2
+//# Packets are considered in flight when they are ack-eliciting or
+//# contain a PADDING frame, and they have been sent but are not
+//# acknowledged, declared lost, or discarded along with old keys.
+/// Whatever a received datagram makes loss recovery do, a frame of it asked for: a packet is acknowledged only by an ACK
+/// frame of its space that names its range, and one is declared lost only on such a frame.
+pub proof fn theorem_heard_rfc9002_2(
+    o: SpecRecovery,
+    n: SpecRecovery,
+    ol: LdRun,
+    nl: LdRun,
+    path: PathId,
+    packets: Seq<SpecPlain>,
+    now: u64,
+    tp: AckTp,
+    req: RxRecReq,
+)
+    requires
+        rx_rec_steps(Some(o), Some(n), ol, nl, path, packets, now, tp, req),
+    ensures
+        all_heard(ol, nl, packets),
+{
+    lemma_rx_rec_steps_unfold(Some(o), Some(n), ol, nl, path, packets, now, tp, req);
+    let (a, b) = (RecSt { v: o, ld: ol }, RecSt { v: n, ld: nl });
+    let (evs, t) = choose|evs: Seq<RxRecEv>, t: Seq<RecSt>| #[trigger] rx_rec_chain(a, b, evs, t, path, packets, now, tp, req);
+    lemma_heard_chain(a, b, evs, t, path, packets, now, tp, req, evs.len() as int);
+    assert(t[evs.len() as int] == b);
 }
 
 } // verus!
