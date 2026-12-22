@@ -50,6 +50,8 @@ verus! {
 // The history (§5.3)
 // =====================================================================================================================
 
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use loader::load::names::{covers, spec_names};
 pub use loader::Addr;
 
 /// What the server runs with: the certificate chains `build_config` checked, our transport parameters (what each
@@ -544,6 +546,23 @@ pub open spec fn shell_sent(a: SpecQuicServer, b: SpecQuicServer) -> bool {
         send_body_step(a, id, data, fin, b, ev, r)
 }
 
+/// The names of the certificate the server proves itself with (`loader::load::names`).
+pub open spec fn cert_names(cfg: SpecConfig) -> Seq<Seq<u8>> {
+    spec_names(cfg.chains[0].der[0])
+}
+
+/// The shell's own call from `a` to `b`, a response judged: a request whose authority `names` do not cover is answered
+/// 421 (RFC 9110 §7.4, §15.5.20), whatever the handler. The other calls are the CID poll and the retire.
+pub open spec fn authority_judged(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
+    ||| qs_retire_step(a, b)
+    ||| exists|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|
+        #[trigger] respond_step(a, id, resp, fin, b, ev, r) && h3s_next_req(a.h3s, id) && a.h3s.held.contains_key(id) && (covers(
+            names,
+            a.h3s.held[id].authority,
+        ) || resp.status == 421)
+}
+
 /// `Unit::Slot { c }`: slot `c` moved by one of the shell's own calls, its paths and start kept, the table by its CID
 /// poll (`route_by_poll`); or removed, only when droppable, with its timer and its table entries
 /// (`route_step_remove_conn`). Every other slot is framed; the history does not move.
@@ -555,6 +574,7 @@ pub open spec fn slot_step(old: SpecServer, c: ConnId, new: SpecServer) -> bool 
         &&& new.slots[c].addrs == old.slots[c].addrs
         &&& new.slots[c].started == old.slots[c].started
         &&& shell_moved(old.slots[c].q, new.slots[c].q)
+        &&& authority_judged(cert_names(old.cfg), old.slots[c].q, new.slots[c].q)
         &&& route_by_poll(old.slots[c].q, new.slots[c].q, c, old.route, new.route)
     } else {
         &&& slot_droppable(old.slots[c].q)
