@@ -91,13 +91,13 @@ fn local_tp_rules() {
     assert!(!is_local_tp_ok(&TransportParams { original_destination_connection_id: Some(vec![0; 21]), ..ltp() }));
     assert!(is_local_tp_ok(&ltp()));
     assert!(!is_local_tp_ok(&TransportParams { initial_max_streams_uni: 2, ..ltp() }));
-    assert!(!is_local_tp_ok(&TransportParams { initial_max_streams_uni: 101, ..ltp() }));
+    assert!(!is_local_tp_ok(&TransportParams { initial_max_streams_uni: 9, ..ltp() }));
     assert!(!is_local_tp_ok(&TransportParams { initial_max_streams_bidi: 101, ..ltp() }));
     assert!(!is_local_tp_ok(&TransportParams { active_connection_id_limit: 9, ..ltp() }));
     assert!(!is_local_tp_ok(&TransportParams { disable_active_migration: false, ..ltp() }));
     // The edges are accepted.
     assert!(is_local_tp_ok(&TransportParams {
-        initial_max_streams_uni: 100,
+        initial_max_streams_uni: 8,
         initial_max_streams_bidi: 100,
         active_connection_id_limit: 8,
         initial_max_stream_data_bidi_local: 0x1_0000,

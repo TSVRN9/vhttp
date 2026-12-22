@@ -172,8 +172,6 @@ mod crates/h3/src/api_spec/mod.rs pub h3_height ;
 mod crates/h3/src/api_spec/mod.rs pub h3_step ;
 mod crates/h3/src/api_spec/mod.rs pub h3_view ;
 mod crates/h3/src/api_spec/mod.rs pub h3_vocab ;
-attr crates/h3/src/conn/mem.rs # [ cfg ( test ) ]
-mod crates/h3/src/conn/mem.rs tests {
 mod crates/h3/src/conn/mod.rs outs ;
 mod crates/h3/src/conn/mod.rs pub spec_control ;
 mod crates/h3/src/conn/mod.rs pub spec_responses ;
@@ -282,6 +280,7 @@ mod crates/quic/src/api_spec/conn_vocab.rs pub trans ;
 mod crates/quic/src/api_spec/conn_vocab.rs pub unfold ;
 mod crates/quic/src/api_spec/mod.rs pub cid_hist ;
 mod crates/quic/src/api_spec/mod.rs pub conn_api ;
+mod crates/quic/src/api_spec/mod.rs pub crypto_log ;
 mod crates/quic/src/api_spec/mod.rs pub conn_ended ;
 mod crates/quic/src/api_spec/mod.rs pub conn_paths ;
 mod crates/quic/src/api_spec/mod.rs pub conn_events ;

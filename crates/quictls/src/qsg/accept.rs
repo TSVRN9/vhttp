@@ -168,6 +168,7 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
         qsg_core_ok(v),
 {
     reveal(qsg_log_ok);
+    reveal(qsg_new_data_ok);
     reveal(qsg_init_ok);
     reveal(qsg_fed_ok);
     reveal(qsg_phase_ok);

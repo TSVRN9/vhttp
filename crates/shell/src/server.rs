@@ -24,6 +24,8 @@ use crate::theorem::*;
 use quictls::api_spec::qs_view::SpecRand;
 use crate::units::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::cost::mem_shipped;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::wake::*;
 use byteq::budget::{mint, Budget};
 #[allow(unused_imports)]
@@ -135,6 +137,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
                         && s.cfg_spec().retry_key == p.subrange(16, 48)
                 &&& server_ok(s.hist(), s.cfg_spec())
                 &&& s.mem_len() <= MEM_TOTAL()
+                &&& mem_shipped(s.view(), s.mem_len())
                 &&& s.last_used() == 0
                 &&& timers_armed(s.view())
                 &&& s.cfg_spec().chains == config_of(
@@ -217,6 +220,7 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.cfg_spec() == s.cfg_spec(),
             turn_events_ok(s.hist(), r.hist(), s.now_spec()),
             r.mem_len() <= MEM_TOTAL(),
+            mem_shipped(r.view(), r.mem_len()),
             r.last_used() <= x_turn(turn_in(s.hist(), r.hist()), turn_out(s.hist(), r.hist()), s.size()),
             r.last_used() <= X_TURN(),
             // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
