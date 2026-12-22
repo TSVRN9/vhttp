@@ -2076,6 +2076,7 @@ impl Connection {
         reveal(parts::wf_parts);
         reveal(Connection::tx_frame);
         reveal(Connection::path_rules);
+        Connection::lemma_ended_same(o, c);
         Connection::lemma_stx_cut(o, c);
         Connection::lemma_probes_out_shut(c);
     }
