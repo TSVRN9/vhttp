@@ -137,7 +137,7 @@ proof fn lemma_run_push_t2(run: Seq<SpecServer>, new: SpecServer)
 
 /// C34: a connection moved by one of its relations keeps every answerable request held (each relation
 /// states it of its result, or moves only the connection: `transmit_step`, `qs_poll_cids_step`).
-proof fn lemma_moved_held(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
+pub proof fn lemma_moved_held(names: Seq<Seq<u8>>, a: SpecQuicServer, b: SpecQuicServer)
     requires
         conn_moved(names, a, b),
         h3s_held_ok(a.h3s),
@@ -200,7 +200,7 @@ proof fn lemma_run_push_req(run: Seq<SpecServer>, u: Unit, new: SpecServer)
 }
 
 /// A connection moved by one of its relations has said on each request stream only what the bytes heard there ask for.
-proof fn lemma_moved_answered(cfg: SpecConfig, a: SpecQuicServer, b: SpecQuicServer)
+pub proof fn lemma_moved_answered(cfg: SpecConfig, a: SpecQuicServer, b: SpecQuicServer)
     requires
         conn_moved(cert_names(cfg), a, b),
         conn_replied(cfg, a.h3s),
@@ -412,6 +412,7 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
         assert(slots_held(run[units.len() as int]));
     }
     crate::reads::lemma_run_push_reads(run, units, u, new);
+    crate::said::lemma_wire_ok(run.push(new), units.push(u));
 }
 
 /// A step keeps what a stopping server told its clients (`told_kept`), slot by slot: each connection moved by a relation

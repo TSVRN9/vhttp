@@ -66,10 +66,10 @@ pub open spec fn write_of(id: u64, data: Seq<u8>, r: Result<usize, ()>) -> Optio
     }
 }
 
-/// A `stream_write` that wrote bytes or a FIN on request stream `id` wrote on one not reset (RFC 9000 §3.1: nothing is
+/// A `stream_write` that wrote bytes or a FIN on stream `id` wrote on one not reset (RFC 9000 §3.1: nothing is
 /// sent after the reset).
 pub open spec fn write_open(s: Option<Streams>, id: u64, len: nat, fin: bool, r: Result<usize, ()>) -> bool {
-    (r matches Ok(n) && (n > 0 || (fin && n == len)) && id % 4 == 0) ==> match s {
+    (r matches Ok(n) && (n > 0 || (fin && n == len))) ==> match s {
         Some(s0) => !s0.send_reset(id),
         None => true,
     }

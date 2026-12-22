@@ -16,6 +16,7 @@ the RFCs, with none of their MUSTs left open.
 | cookies in trailers | `RequestEnd`'s trailers have their cookie lines joined as a head's are (`SecTrailers`), RFC 9114 §4.2.1 |
 | clause A, the bytes written | what the transport was given on a request stream is a prefix of what h3 emitted, the rest queued, FIN last (`h3s_bytes_ok`); over a run each stream holds one whole response (`answers_ok`) |
 | clause A, our own streams | the control stream holds our SETTINGS once h3 started, then GOAWAY frames only, their identifiers never increasing; no other stream of ours holds a byte (`control_ok`, `conn_own_ok`, in `answers_ok`; quic `h3s_own.rs`) |
+| clause A, the frames sent | every STREAM frame of every datagram a run sends is a piece, at its offset, of what h3 emitted on its stream: a request's (the one response it is owed) or our control stream; it holds bytes or ends a request stream after all of them (`wire_ok`, shell `said.rs`; quictls `said.rs`, quic `h3s_said.rs`) |
 | MC-12, MC-13, MC-27, MC-28 | closed |
 | MC-21 | its parts are done: received bytes tied to the frames (A1), SETTINGS owed (`conn_own_ok`), the exact response (`reply_to`, httpgapsh); an HTTP/3 error's close and code are session closes's (its S3) |
 
