@@ -916,6 +916,38 @@ proof fn lemma_tail_buf(m: Seq<u8>, nb: int, r: int, buf: Seq<u8>, n: int, bits:
     lemma_i2osp_be8(bits);
 }
 
+/// `lemma_tail_buf` from `sha256_cat`'s nine writes to the copied tail `b` (split from it for the rlimit, in proof
+/// code: the exec steps are pinned).
+#[verifier::spinoff_prover]
+proof fn lemma_tail_lay(prefix: Seq<u8>, msg: Seq<u8>, nb: int, off: int, r: int, b: Seq<u8>, buf: Seq<u8>, n: int, bits: u64)
+    requires
+        0 <= nb,
+        0 <= off,
+        0 <= r < 64,
+        msg.len() == off + r,
+        prefix.len() + off == 64 * nb,
+        n == if r < 56 {
+            64int
+        } else {
+            128int
+        },
+        bits as nat == (prefix.len() + msg.len()) * 8,
+        b.len() == 128,
+        forall|j: int| 0 <= j < r ==> b[j] == msg[off + j],
+        forall|j: int| r <= j < 128 ==> b[j] == 0u8,
+        buf == b.update(r, 0x80u8).update(n - 8, (bits >> 56) as u8).update(n - 7, (bits >> 48) as u8).update(
+            n - 6, (bits >> 40) as u8).update(n - 5, (bits >> 32) as u8).update(n - 4, (bits >> 24) as u8).update(
+            n - 3, (bits >> 16) as u8).update(n - 2, (bits >> 8) as u8).update(n - 1, bits as u8),
+    ensures
+        sha256_pad(prefix + msg).skip(64 * nb) == buf.take(n),
+{
+    let m = prefix + msg;
+    assert forall|j: int| 0 <= j < r implies buf[j] == m[64 * nb + j] by {
+        assert(b[j] == msg[off + j]);
+    }
+    lemma_tail_buf(m, nb, r, buf, n, bits);
+}
+
 /// The blocks of the final buffer's first n bytes: one compress (n = 64) or two (n = 128).
 proof fn lemma_tail_blocks(h: Seq<u32>, buf: Seq<u8>, n: int)
     requires
@@ -1005,89 +1037,6 @@ proof fn lemma_sha256_cat_work(plen: nat, mlen: nat, off: nat, full: nat, r: nat
     ;
 }
 
-/// FIPS 180-4 §5.1.1, §6.2: the last block or two of `m`, whose first `plen` octets came before `msg` and whose first
-/// `plen + off` are already in `h` (split from `sha256_cat` for the rlimit). `h` is wiped once the digest is out.
-#[verifier::spinoff_prover]
-#[ct::secret(h, msg)] #[ct::public(off, plen)]
-fn sha256_tail(h: &mut [u32; 8], msg: &[u8], off: usize, plen: usize, Ghost(m): Ghost<Seq<u8>>, Ghost(nb): Ghost<int>) -> (res: ([u8; 32], Ghost<nat>))
-    requires
-        off <= msg@.len(),
-        msg@.len() - off < 64,
-        plen + msg@.len() < 0x2000_0000_0000_0000,
-        m.len() == plen + msg@.len(),
-        m.skip(plen as int) == msg@,
-        0 <= nb,
-        plen + off == 64 * nb,
-    ensures
-        res.0@ == sha256_words_be(sha256_blocks(old(h)@, sha256_pad(m).skip(64 * nb))),
-        res.1@ == (msg@.len() - off) + (if msg@.len() - off < 56 { 1nat } else { 2nat }) * c_compress() + 8,
-{
-    hide(sha256_compress);
-    hide(sha256_pad);
-    // FIPS 180-4 §5.1.1: the last r bytes, 0x80, zeros, then the bit length in one or two blocks.
-    let r = msg.len() - off;
-    let mut buf = [0u8; 128];
-    let mut i: usize = 0;
-    let ghost mut work: nat = 0;
-    while i < r
-        invariant
-            work == i,
-            m.len() == plen + msg@.len(),
-            off + r == msg.len(),
-            r < 64,
-            i <= r,
-            forall|j: int| 0 <= j < i ==> buf@[j] == msg@[off + j],
-            forall|j: int| i <= j < 128 ==> buf@[j] == 0u8,
-        decreases r - i,
-    {
-        buf[i] = msg[off + i];
-        i += 1;
-        proof {
-            work = work + 1;
-        }
-    }
-    buf[r] = 0x80;
-    let n: usize = if r < 56 {
-        64
-    } else {
-        128
-    };
-    let bits: u64 = (plen as u64 + msg.len() as u64) * 8;
-    buf[n - 8] = (bits >> 56) as u8;
-    buf[n - 7] = (bits >> 48) as u8;
-    buf[n - 6] = (bits >> 40) as u8;
-    buf[n - 5] = (bits >> 32) as u8;
-    buf[n - 4] = (bits >> 24) as u8;
-    buf[n - 3] = (bits >> 16) as u8;
-    buf[n - 2] = (bits >> 8) as u8;
-    buf[n - 1] = bits as u8;
-    proof {
-        assert(bits as nat == 8 * m.len());
-        assert forall|j: int| 0 <= j < r implies buf@[j] == m[64 * nb + j] by {
-            assert(m.skip(plen as int)[off + j] == msg@[off + j]);
-        }
-        lemma_tail_buf(m, nb, r as int, buf@, n as int, bits);
-    }
-    proof {
-        lemma_tail_blocks(h@, buf@, n as int);
-    }
-    let Ghost(wt0) = compress(h, buf.as_slice(), 0);
-    let mut wt1: Ghost<nat> = Ghost(0);
-    if n == 128 {
-        wt1 = compress(h, buf.as_slice(), 64);
-    }
-    assert(h@ == sha256_blocks(old(h)@, sha256_pad(m).skip(64 * nb)));
-    let (d, Ghost(ww)) = words_be(h);
-    proof {
-        work = work + wt0 + (if n == 128 { wt1@ } else { 0 }) + ww;
-    }
-    // The message's tail and the digest's words, secret when HMAC calls this (tr-43).
-    wipe128(&mut buf);
-    wipe_u32x8(h);
-    assert(buf@ == zeroed(128) && (forall|i: int| 0 <= i < 8 ==> h@[i] == 0));
-    (d, Ghost(work))
-}
-
 // FIPS 180-4 §5.1.1, §6.2: SHA-256 of prefix || msg, where prefix is empty or one block
 // (HMAC's padded key).
 #[verifier::spinoff_prover]
@@ -1102,9 +1051,7 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
 {
     // Keeps Z3 from unfolding the 64-round sha256_compress body, which only compress's ensures needs.
     hide(sha256_compress);
-    // Likewise sha256_pad's Seq concatenations: the lemmas state what the body needs. Without this the
-    // query cost swings past --rlimit 4 when an unrelated change reorders the crate's SMT context.
-    hide(sha256_pad);
+    // One hide only: a second one costs more than sha256_pad's body does (5.1M against 4.6M on five seeds).
     let ghost m = prefix@ + msg@;
     let ghost pad = sha256_pad(m);
     let ghost target = sha256_blocks(SHA256_H0@, pad);
@@ -1164,15 +1111,66 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
             full = full + 1;
         }
     }
-    proof {
-        assert(m.skip(prefix@.len() as int) =~= msg@);
+    // FIPS 180-4 §5.1.1: the last r bytes, 0x80, zeros, then the bit length in one or two blocks.
+    let r = msg.len() - off;
+    let mut buf = [0u8; 128];
+    let mut i: usize = 0;
+    while i < r
+        invariant
+            off == 64 * full,
+            work == pc + full * 129 + i,
+            off + r == msg.len(),
+            r < 64,
+            i <= r,
+            forall|j: int| 0 <= j < i ==> buf@[j] == msg@[off + j],
+            forall|j: int| i <= j < 128 ==> buf@[j] == 0u8,
+        decreases r - i,
+    {
+        buf[i] = msg[off + i];
+        i += 1;
+        proof {
+            work = work + 1;
+        }
     }
-    let (d, Ghost(wt)) = sha256_tail(&mut h, msg, off, prefix.len(), Ghost(m), Ghost(nb));
+    let ghost b1 = buf@;
+    buf[r] = 0x80;
+    let n: usize = if r < 56 {
+        64
+    } else {
+        128
+    };
+    let bits: u64 = (prefix.len() as u64 + msg.len() as u64) * 8;
+    buf[n - 8] = (bits >> 56) as u8;
+    buf[n - 7] = (bits >> 48) as u8;
+    buf[n - 6] = (bits >> 40) as u8;
+    buf[n - 5] = (bits >> 32) as u8;
+    buf[n - 4] = (bits >> 24) as u8;
+    buf[n - 3] = (bits >> 16) as u8;
+    buf[n - 2] = (bits >> 8) as u8;
+    buf[n - 1] = bits as u8;
     proof {
-        let r = (msg.len() - off) as nat;
-        lemma_sha256_cat_work(prefix@.len(), msg@.len(), off as nat, full, r, if r < 56 { 64 } else { 128 }, pc, work + r, c_compress(), c_compress(), 8);
+        lemma_tail_lay(prefix@, msg@, nb, off as int, r as int, b1, buf@, n as int, bits);
     }
-    (d, Ghost(work + wt))
+    let ghost h0 = h@;
+    proof {
+        lemma_tail_blocks(h0, buf@, n as int);
+    }
+    let Ghost(wt0) = compress(&mut h, buf.as_slice(), 0);
+    let mut wt1: Ghost<nat> = Ghost(0);
+    if n == 128 {
+        wt1 = compress(&mut h, buf.as_slice(), 64);
+    }
+    assert(h@ == target);
+    let (d, Ghost(ww)) = words_be(&h);
+    proof {
+        lemma_sha256_cat_work(prefix@.len(), msg@.len(), off as nat, full, r as nat, n as nat, pc, work, wt0, wt1@, ww);
+        work = work + wt0 + (if n == 128 { wt1@ } else { 0 }) + ww;
+    }
+    // The message's tail and the digest's words, secret when HMAC calls this (tr-43).
+    wipe128(&mut buf);
+    wipe_u32x8(&mut h);
+    assert(buf@ == zeroed(128) && (forall|i: int| 0 <= i < 8 ==> h@[i] == 0));
+    (d, Ghost(work))
 }
 
 /// FIPS 180-4 §6.2.2: compress one 64-byte block into `h` (the streaming transcript's step).
