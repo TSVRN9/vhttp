@@ -32,6 +32,7 @@ docs/crypto-binary-audit.md	a03e13e79ad25becfbe733a9016b13268cf56c9339cebd7a1163
 docs/crypto-binary-audit.md	a247bd0fc9216f57f9ba2fe5fc376e88	a commit or a digest
 docs/crypto-binary-audit.md	ac3da89193f17624eec8a339129c9c94	a commit or a digest
 docs/crypto-binary-audit.md	b69bba16ab7090feaaf2d1bf9bf1c888	a commit or a digest
+docs/crypto-binary-audit.md	b118c6908c8b521d8e22e3d9d9df369c	a commit or a digest
 docs/crypto-binary-audit.md	and/not/or	x86-64 instructions, or a digest line's sizes
 docs/crypto-binary-audit.md	and/or	x86-64 instructions, or a digest line's sizes
 docs/crypto-binary-audit.md	c_ecdsa_init/attempt	two fn names written as one
