@@ -1,8 +1,10 @@
 //! RFC 9001 §5.5, §6.1, §6.4: the order of keys over packet numbers, by induction over a connection's key-phase steps
 //! (`KeyPhaseApi`'s: `kp_rx_step`, `kp_tx_step`, `rotated` at `may_initiate`, `kp_timeout_step`). `KpHist` is the key
 //! state with the history the RFC speaks of: every phase's keys so far, and which phase each packet number was opened
-//! under or protected with. `lemma_kp_init` starts it and `lemma_kp_order` is its step. No contract of the server uses
-//! it: that `QuicServerG`'s steps meet `kp_ev_ok` (the packet number premise too) is carryover req-4d.
+//! under or protected with. `lemma_kp_init` starts it and `lemma_kp_order` is its step. `kp_reach`
+//! is any run of steps (`lemma_kp_reach_ok`): `lemma_rx_reach` splits a received datagram into its opens and
+//! `lemma_tx_reach` a sent one into its seals, so a server step carries the history. That `QuicServerG`'s run does is
+//! carryover req-4d.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -215,6 +217,455 @@ pub proof fn lemma_kp_order_rejects(cur: SpecKeyPair, next: SpecKeyPair, nn: Spe
     lemma_kp_order(h2, e2, nn, 0, 1);
     let h3 = kp_hist_next(h2, e2, nn, 0, 1);
     assert(key_sel(h3.k, !h3.k.phase, 4) is Prev);
+}
+
+// ---- over whole server steps --------------------------------------------------------------------------------------
+
+/// One event with the inputs its step reads.
+pub struct KpAt {
+    pub e: KpEv,
+    pub nn: SpecKeyPair,
+    pub now: u64,
+    pub pto: u64,
+}
+
+/// The history after the events `es`.
+pub open spec fn kp_hist_from(h: KpHist, es: Seq<KpAt>) -> KpHist
+    decreases es.len(),
+{
+    if es.len() == 0 {
+        h
+    } else {
+        let x = es.last();
+        kp_hist_next(kp_hist_from(h, es.drop_last()), x.e, x.nn, x.now, x.pto)
+    }
+}
+
+/// Each of `es` is a step the connection may take where it is taken (`kp_ev_ok`), and opens its packet in key order
+/// (`rx_key_ordered`).
+pub open spec fn kp_evs_ok(h: KpHist, es: Seq<KpAt>) -> bool {
+    forall|i: int| #![trigger es[i]] 0 <= i < es.len() ==> {
+        &&& kp_ev_ok(kp_hist_from(h, es.take(i)), es[i].e, es[i].now)
+        &&& rx_key_ordered(kp_hist_from(h, es.take(i)), es[i].e)
+    }
+}
+
+/// `n` is `h` some events later.
+pub open spec fn kp_reach(h: KpHist, n: KpHist) -> bool {
+    exists|es: Seq<KpAt>| #[trigger] kp_evs_ok(h, es) && n == kp_hist_from(h, es)
+}
+
+/// `n` extends `h`, and receive keys `h` held and `n` does not went only after a packet of a newer phase was opened
+/// (RFC 9001 §6.1).
+pub open spec fn kp_ext(h: KpHist, n: KpHist) -> bool {
+    &&& h.rx.subset_of(n.rx) && h.tx.subset_of(n.tx) && h.keys.is_prefix_of(n.keys)
+    &&& forall|i: int| 0 <= i && #[trigger] rx_held(h, i) && !rx_held(n, i) ==> exists|a: (u64, int)| #[trigger]
+        n.rx.contains(a) && a.1 > i
+}
+
+pub proof fn lemma_kp_reach_refl(h: KpHist)
+    ensures
+        kp_reach(h, h),
+{
+    let es = Seq::<KpAt>::empty();
+    assert(kp_evs_ok(h, es) && h == kp_hist_from(h, es));
+}
+
+/// One more event.
+pub proof fn lemma_kp_reach_step(h: KpHist, m: KpHist, x: KpAt)
+    requires
+        kp_reach(h, m),
+        kp_hist_ok(m),
+        kp_ev_ok(m, x.e, x.now),
+    ensures
+        kp_reach(h, kp_hist_next(m, x.e, x.nn, x.now, x.pto)),
+        kp_hist_ok(kp_hist_next(m, x.e, x.nn, x.now, x.pto)),
+{
+    hide(kp_hist_next);
+    hide(kp_ev_ok);
+    hide(kp_hist_ok);
+    hide(rx_key_ordered);
+    let es = choose|es: Seq<KpAt>| #[trigger] kp_evs_ok(h, es) && m == kp_hist_from(h, es);
+    let e2 = es.push(x);
+    lemma_kp_order(m, x.e, x.nn, x.now, x.pto);
+    assert(e2.drop_last() =~= es);
+    assert(kp_evs_ok(h, e2)) by {
+        assert forall|i: int| #![trigger e2[i]] 0 <= i < e2.len() implies kp_ev_ok(kp_hist_from(h, e2.take(i)), e2[i].e, e2[i].now)
+            && rx_key_ordered(kp_hist_from(h, e2.take(i)), e2[i].e) by {
+            if i < es.len() {
+                assert(e2.take(i) =~= es.take(i));
+                assert(e2[i] == es[i]);
+            } else {
+                assert(e2.take(i) =~= es);
+            }
+        }
+    }
+}
+
+/// Steps after steps.
+pub proof fn lemma_kp_reach_trans(a: KpHist, b: KpHist, c: KpHist)
+    requires
+        kp_hist_ok(a),
+        kp_reach(a, b),
+        kp_reach(b, c),
+    ensures
+        kp_reach(a, c),
+{
+    lemma_kp_reach_ok(a, b);
+    let es = choose|es: Seq<KpAt>| #[trigger] kp_evs_ok(b, es) && c == kp_hist_from(b, es);
+    lemma_kp_trans_from(a, b, es);
+}
+
+proof fn lemma_kp_trans_from(a: KpHist, b: KpHist, es: Seq<KpAt>)
+    requires
+        kp_reach(a, b),
+        kp_hist_ok(b),
+        kp_evs_ok(b, es),
+    ensures
+        kp_reach(a, kp_hist_from(b, es)),
+        kp_hist_ok(kp_hist_from(b, es)),
+    decreases es.len(),
+{
+    hide(kp_hist_next);
+    hide(kp_ev_ok);
+    hide(kp_hist_ok);
+    hide(kp_reach);
+    hide(rx_key_ordered);
+    if es.len() > 0 {
+        let e0 = es.drop_last();
+        let i = es.len() - 1;
+        lemma_kp_evs_prefix(b, es);
+        lemma_kp_trans_from(a, b, e0);
+        assert(es.take(i) =~= e0);
+        assert(es[i] == es.last());
+        lemma_kp_reach_step(a, kp_hist_from(b, e0), es.last());
+    }
+}
+
+proof fn lemma_kp_evs_prefix(h: KpHist, es: Seq<KpAt>)
+    requires
+        kp_evs_ok(h, es),
+        es.len() > 0,
+    ensures
+        kp_evs_ok(h, es.drop_last()),
+{
+    let e0 = es.drop_last();
+    assert forall|i: int| #![trigger e0[i]] 0 <= i < e0.len() implies kp_ev_ok(kp_hist_from(h, e0.take(i)), e0[i].e, e0[i].now)
+        && rx_key_ordered(kp_hist_from(h, e0.take(i)), e0[i].e) by {
+        assert(es[i] == e0[i]);
+        assert(e0.take(i) =~= es.take(i));
+    }
+}
+
+/// RFC 9001 §5.5, §6.1, §6.4 over any run of steps: the history stays ordered and only grows, and old receive keys are
+/// kept until a packet of a newer phase was opened.
+pub proof fn lemma_kp_reach_ok(h: KpHist, n: KpHist)
+    requires
+        kp_hist_ok(h),
+        kp_reach(h, n),
+    ensures
+        kp_hist_ok(n),
+        kp_ext(h, n),
+{
+    let es = choose|es: Seq<KpAt>| #[trigger] kp_evs_ok(h, es) && n == kp_hist_from(h, es);
+    lemma_kp_from_ok(h, es);
+}
+
+proof fn lemma_kp_from_ok(h: KpHist, es: Seq<KpAt>)
+    requires
+        kp_hist_ok(h),
+        kp_evs_ok(h, es),
+    ensures
+        kp_hist_ok(kp_hist_from(h, es)),
+        kp_ext(h, kp_hist_from(h, es)),
+    decreases es.len(),
+{
+    hide(kp_hist_next);
+    hide(kp_ev_ok);
+    hide(kp_hist_ok);
+    hide(rx_key_ordered);
+    if es.len() > 0 {
+        let e0 = es.drop_last();
+        let i = es.len() - 1;
+        let x = es.last();
+        lemma_kp_evs_prefix(h, es);
+        lemma_kp_from_ok(h, e0);
+        assert(es.take(i) =~= e0);
+        assert(es[i] == x);
+        let m = kp_hist_from(h, e0);
+        let n = kp_hist_next(m, x.e, x.nn, x.now, x.pto);
+        lemma_kp_order(m, x.e, x.nn, x.now, x.pto);
+        assert forall|j: int| 0 <= j && #[trigger] rx_held(h, j) && !rx_held(n, j) implies exists|a: (u64, int)| #[trigger]
+            n.rx.contains(a) && a.1 > j by {
+            if rx_held(m, j) {
+            } else {
+                let a = choose|a: (u64, int)| #[trigger] m.rx.contains(a) && a.1 > j;
+                assert(n.rx.contains(a));
+            }
+        }
+    }
+}
+
+/// `h` is a history of `kp`; none before the 1-RTT keys are installed.
+pub open spec fn kp_hist_of(kp: Option<SpecKeyPhase>, h: KpHist) -> bool {
+    kp matches Some(k) ==> h.k == k && kp_hist_ok(h)
+}
+
+/// Every packet number protected so far is below `next`.
+pub open spec fn tx_below(h: KpHist, next: u64) -> bool {
+    forall|a: (u64, int)| #[trigger] h.tx.contains(a) ==> a.0 < next
+}
+
+/// One packet of the receive walk is at most one `Rx` event.
+proof fn lemma_unprotect_reach(
+    b: Seq<u8>,
+    keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    largest: Seq<Option<u64>>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+    h: KpHist,
+) -> (n: KpHist)
+    requires
+        kp is Some,
+        kp_hist_of(kp, h),
+    ensures
+        rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).1 is Some,
+        kp_hist_of(rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).1, n),
+        kp_reach(h, n),
+        n.tx == h.tx,
+{
+    hide(crate::header::rfc_header);
+    hide(rfc_open_1rtt);
+    hide(crate::protect::rfc_open);
+    hide(kp_rx_next);
+    hide(kp_reach);
+    hide(kp_hist_ok);
+    let k1 = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto).1;
+    lemma_kp_reach_refl(h);
+    if k1 == kp {
+        return h;
+    }
+    match crate::header::rfc_header(b, crate::cid::LOCAL_CID_LEN as nat) {
+        Some(crate::header::SpecHeader::Short { dcid, pn_offset }) => {
+            let r = rfc_open_1rtt(b, pn_offset, h.k, largest[2]);
+            assert(k1 == Some(kp_rx_next(h.k, r, nn, now, pto)));
+            let x = KpAt { e: KpEv::Rx(r), nn, now, pto };
+            lemma_open_sel(b, pn_offset, h, largest[2], now);
+            lemma_kp_reach_step(h, h, x);
+            let n = kp_hist_next(h, x.e, nn, now, pto);
+            lemma_rx_next_k(h, r, nn, now, pto);
+            n
+        },
+        _ => {
+            assert(false);
+            h
+        },
+    }
+}
+
+/// The keys `rfc_open_1rtt` opened a packet with are `key_sel`'s for its packet number.
+proof fn lemma_open_sel(pkt: Seq<u8>, o: nat, h: KpHist, largest: Option<u64>, now: u64)
+    ensures
+        kp_ev_ok(h, KpEv::Rx(rfc_open_1rtt(pkt, o, h.k, largest)), now),
+{
+    hide(unmasked);
+    hide(crate::pn::rfc_decode_pn);
+    if let Some((pn, _, sel)) = rfc_open_1rtt(pkt, o, h.k, largest) {
+        let hp = h.k.cur.rx.hp;
+        let bit = kp_bit(pkt, o, hp);
+        assert(sel == key_sel(h.k, bit, kp_pn(pkt, o, hp, largest)));
+        assert(pn == kp_pn(pkt, o, hp, largest));
+    }
+}
+
+proof fn lemma_rx_next_k(
+    h: KpHist,
+    r: Option<(u64, Result<Seq<SpecFrame>, u64>, KeySel)>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+)
+    ensures
+        kp_hist_next(h, KpEv::Rx(r), nn, now, pto).k == kp_rx_next(h.k, r, nn, now, pto),
+        kp_hist_next(h, KpEv::Rx(r), nn, now, pto).tx == h.tx,
+{
+}
+
+proof fn lemma_walk_reach(
+    d: Seq<u8>,
+    off: nat,
+    keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    largest: Seq<Option<u64>>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+    h: KpHist,
+) -> (n: KpHist)
+    requires
+        kp is Some,
+        kp_hist_of(kp, h),
+    ensures
+        open_from_kp(d, off, keys, kp, f, largest, nn, now, pto).2 is Some,
+        kp_hist_of(open_from_kp(d, off, keys, kp, f, largest, nn, now, pto).2, n),
+        kp_reach(h, n),
+        n.tx == h.tx,
+    decreases d.len() - off,
+{
+    hide(rfc_unprotect_kp);
+    hide(kp_reach);
+    hide(kp_hist_ok);
+    if off >= d.len() || rx_over(kp, f) {
+        lemma_kp_reach_refl(h);
+        h
+    } else {
+        let b = d.skip(off as int);
+        let u = rfc_unprotect_kp(b, keys, kp, f, largest, nn, now, pto);
+        let m = lemma_unprotect_reach(b, keys, kp, f, largest, nn, now, pto, h);
+        if let Ok((p, l)) = u.0 {
+            if !(l == 0 || off + l > d.len()) {
+                let n = lemma_walk_reach(d, off + l, keys, u.1, u.2, largest, nn, now, pto, m);
+                lemma_kp_reach_trans(h, m, n);
+                return n;
+            }
+        }
+        m
+    }
+}
+
+/// A received datagram: the key phase after it is that of a history reached by the opens of its 1-RTT packets.
+pub proof fn lemma_rx_reach(
+    d: Seq<u8>,
+    keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    largest: Seq<Option<u64>>,
+    nn: SpecKeyPair,
+    now: u64,
+    pto: u64,
+    h: KpHist,
+) -> (n: KpHist)
+    requires
+        kp is Some,
+        kp_hist_of(kp, h),
+    ensures
+        rfc_open_datagram_kp(d, keys, kp, f, largest, nn, now, pto).1 is Some,
+        kp_hist_of(rfc_open_datagram_kp(d, keys, kp, f, largest, nn, now, pto).1, n),
+        kp_reach(h, n),
+        n.tx == h.tx,
+{
+    hide(open_from_kp);
+    hide(rfc_unprotect_kp);
+    hide(kp_reach);
+    hide(kp_hist_ok);
+    lemma_kp_reach_refl(h);
+    if d.len() > crate::aead::MAX_UDP_PAYLOAD {
+        h
+    } else {
+        lemma_walk_reach(d, 0, keys, kp, f, largest, nn, now, pto, h)
+    }
+}
+
+/// The 1-RTT packets of `ps` take increasing numbers from `lo` up and below `hi`.
+pub open spec fn pns_1rtt_in(ps: Seq<SpecOutPacket>, lo: u64, hi: u64) -> bool {
+    &&& forall|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt ==> lo <= ps[i].pn < hi
+    &&& forall|i: int, j: int| 0 <= i < j < ps.len() && (#[trigger] ps[i]).kind is OneRtt && (#[trigger] ps[j]).kind is OneRtt
+        ==> ps[i].pn < ps[j].pn
+}
+
+/// Protecting `ps` is one `Tx` event per 1-RTT packet that is protected, each under the current phase's keys.
+proof fn lemma_protect_keyed_reach(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>, h: KpHist, lo: u64, hi: u64) -> (n: KpHist)
+    requires
+        kp_hist_ok(h),
+        tx_below(h, lo),
+        lo <= hi,
+        pns_1rtt_in(ps, lo, hi),
+    ensures
+        kp_hist_of(Some(protect_keyed_kp(ps, keys, h.k).1), n),
+        kp_reach(h, n),
+        tx_below(n, hi),
+        n.rx == h.rx && n.keys == h.keys,
+        // What was protected, and under which keys: the last phase's.
+        forall|a: (u64, int)| #[trigger] n.tx.contains(a) ==> h.tx.contains(a) || a.1 == h.keys.len() - 1 && exists|i: int|
+            0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt && ps[i].pn == a.0,
+    decreases ps.len(),
+{
+    hide(kp_reach);
+    hide(kp_hist_ok);
+    hide(kp_tx_next);
+    hide(crate::protect::rfc_protect);
+    hide(rfc_protect_kp);
+    if ps.len() == 0 {
+        lemma_kp_reach_refl(h);
+        return h;
+    }
+    let p = ps.last();
+    let l = ps.len() - 1;
+    let p0 = ps.drop_last();
+    assert(ps[l] == p);
+    assert forall|i: int| 0 <= i < p0.len() implies #[trigger] p0[i] == ps[i] by {}
+    if p.kind is OneRtt {
+        assert(pns_1rtt_in(p0, lo, p.pn));
+        let m = lemma_protect_keyed_reach(p0, keys, h, lo, p.pn);
+        if keys[crate::protect::space_idx(p.kind)] is Some && m.k.sent + 1 < conf_limit() {
+            let x = KpAt { e: KpEv::Tx(p), nn: h.k.next, now: 0, pto: 0 };
+            assert(kp_ev_ok(m, x.e, 0));
+            lemma_kp_reach_step(h, m, x);
+            let n = kp_hist_next(m, x.e, x.nn, 0, 0);
+            assert forall|a: (u64, int)| #[trigger] n.tx.contains(a) implies h.tx.contains(a) || a.1 == h.keys.len() - 1
+                && exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt && ps[i].pn == a.0 by {
+                if a == (p.pn, h.keys.len() - 1) {
+                    assert(ps[l].kind is OneRtt && ps[l].pn == a.0);
+                } else {
+                    assert(m.tx.contains(a));
+                }
+            }
+            n
+        } else {
+            m
+        }
+    } else {
+        assert(pns_1rtt_in(p0, lo, hi));
+        lemma_protect_keyed_reach(p0, keys, h, lo, hi)
+    }
+}
+
+/// A sent datagram: its 1-RTT packets go under the current phase's send keys, above every number protected before.
+pub proof fn lemma_tx_reach(
+    d: crate::datagram::SpecOutDatagram,
+    keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    h: KpHist,
+    lo: u64,
+    hi: u64,
+) -> (n: KpHist)
+    requires
+        kp is Some,
+        kp_hist_of(kp, h),
+        tx_below(h, lo),
+        lo <= hi,
+        pns_1rtt_in(d.packets, lo, hi),
+    ensures
+        rfc_protect_datagram_kp(d, keys, kp).1 is Some,
+        kp_hist_of(rfc_protect_datagram_kp(d, keys, kp).1, n),
+        kp_reach(h, n),
+        tx_below(n, hi),
+        n.rx == h.rx && n.keys == h.keys,
+{
+    hide(kp_reach);
+    hide(kp_hist_ok);
+    hide(protect_keyed_kp);
+    lemma_kp_reach_refl(h);
+    let m = lemma_protect_keyed_reach(d.packets, keys, h, lo, hi);
+    if rfc_protect_datagram_kp(d, keys, kp).1 == kp {
+        h
+    } else {
+        m
+    }
 }
 
 } // verus!
