@@ -200,10 +200,9 @@ pub fn initial_keys_w(dcid: &[u8]) -> (r: (KeyPair, Ghost<nat>))
         lemma_expand_consts();
     }
     let (init, Ghost(wx)) = hkdf_extract_work(&INITIAL_SALT, dcid);
-    let e: Vec<u8> = Vec::new();
-    assert(e@ =~= Seq::<u8>::empty());
-    let (c, Ghost(wc)) = hkdf_expand_label_32_w(&init, &LABEL_CLIENT_IN, e.as_slice());
-    let (s, Ghost(ws)) = hkdf_expand_label_32_w(&init, &LABEL_SERVER_IN, e.as_slice());
+    let (c, Ghost(wc)) = label_1(&init, &LABEL_CLIENT_IN, 32);
+    let (s, Ghost(ws)) = label_1(&init, &LABEL_SERVER_IN, 32);
+    assert(c@.take(32) =~= c@ && s@.take(32) =~= s@);
     let (rx, Ghost(wr)) = packet_keys_w(&c);
     let (tx, Ghost(wt)) = packet_keys_w(&s);
     (KeyPair { rx, tx }, Ghost(wx + wc + ws + wr + wt))

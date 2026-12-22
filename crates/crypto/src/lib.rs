@@ -19,6 +19,7 @@ pub mod gcm;
 pub mod gcm_sel;
 pub mod hkdf;
 pub mod hmac;
+pub mod hmac_fix;
 mod mont;
 pub mod p256;
 pub mod rsa;
