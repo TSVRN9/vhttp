@@ -3,12 +3,22 @@
 //! only its cost: the server's guarantee covers what it does with whatever response the handler returns.
 use vstd::prelude::*;
 
-use byteq::budget::Budget;
+use byteq::budget::{tick, Budget};
+#[cfg(verus_keep_ghost)]  // the bound on a section's lines, read by the cost proof only
+use byteq::chunks::MAX_LINES;
 use h3::head::SecRequest;
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use h3::conn::lit_head_method;
 use h3::message::Response;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use h3::message::{count_name, find_name, lit_connect, lit_cookie, lit_method, lookup, request_headers, rfc_validate_request};
+#[allow(unused_imports)]
+use h3::message::{SpecRequest, SpecRequestHead, SpecResponse};
 use h3::qpack::field_section::FieldLine;
+use h3::qpack::section::Section;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use loader::load::names::{covers, lemma_covers_len};
+use loader::load::names::{Names, MAX_AUTHORITY};
 use vstd::slice::slice_to_vec;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use h3::conn::spec_responses::{fields_size, resp_fields};
@@ -61,8 +71,429 @@ pub const CT_NAME: &'static [u8; 12] = b"content-type";
 
 pub const CT_VALUE: &'static [u8; 10] = b"text/plain";
 
-/// The verified default handler (§9.2): the fixed response, whatever the request, without its content for a HEAD
-/// request (RFC 9110 §9.3.2); it ticks nothing, so costs at most `c_resp()`.
+/// The methods RFC 9110 §9.3 defines, in its order. `StaticHandler` serves the first two.
+pub const M_GET: &'static [u8; 3] = b"GET";
+
+pub const M_HEAD: &'static [u8; 4] = b"HEAD";
+
+pub const M_POST: &'static [u8; 4] = b"POST";
+
+pub const M_PUT: &'static [u8; 3] = b"PUT";
+
+pub const M_DELETE: &'static [u8; 6] = b"DELETE";
+
+pub const M_CONNECT: &'static [u8; 7] = b"CONNECT";
+
+pub const M_OPTIONS: &'static [u8; 7] = b"OPTIONS";
+
+pub const M_TRACE: &'static [u8; 5] = b"TRACE";
+
+pub const ALLOW_NAME: &'static [u8; 5] = b"allow";
+
+//= https://www.rfc-editor.org/rfc/rfc9110#section-5.6.1.1
+//# In any production that uses the list construct, a sender MUST NOT generate empty list elements.
+/// The methods `served_method` holds of (RFC 9110 §10.2.1: `Allow = #method`).
+pub const ALLOW_VALUE: &'static [u8; 9] = b"GET, HEAD";
+
+pub const IF_MATCH: &'static [u8; 8] = b"if-match";
+
+pub const IF_NONE_MATCH: &'static [u8; 13] = b"if-none-match";
+
+pub const STAR: &'static [u8; 1] = b"*";
+
+pub open spec fn served_method(m: Seq<u8>) -> bool {
+    m == M_GET@ || m == M_HEAD@
+}
+
+/// The methods RFC 9110 §9.3 defines (method names are case-sensitive, §9.1).
+pub open spec fn rfc_method_known(m: Seq<u8>) -> bool {
+    served_method(m) || m == M_POST@ || m == M_PUT@ || m == M_DELETE@ || m == M_CONNECT@ || m == M_OPTIONS@ || m == M_TRACE@
+}
+
+/// The values of the field lines named `n`, in order; joined by commas they are the field's value (RFC 9110 §5.3).
+pub open spec fn field_values(h: Seq<(Seq<u8>, Seq<u8>)>, n: Seq<u8>) -> Seq<Seq<u8>>
+    decreases h.len(),
+{
+    if h.len() == 0 {
+        Seq::empty()
+    } else {
+        let v = field_values(h.drop_last(), n);
+        if h.last().0 == n {
+            v.push(h.last().1)
+        } else {
+            v
+        }
+    }
+}
+
+/// The field's value is `*`: one line, and that its value.
+pub open spec fn is_star(v: Seq<Seq<u8>>) -> bool {
+    v.len() == 1 && v[0] == STAR@
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9110#section-13.2.2
+//# A recipient cache or origin server MUST evaluate the request
+//# preconditions defined by this specification in the following order:
+//= https://www.rfc-editor.org/rfc/rfc9110#section-13.1.1
+//# When an origin server receives a request that selects a representation
+//# and that request includes an If-Match header field, the origin server
+//# MUST evaluate the If-Match condition per Section 13.2 prior to
+//# performing the method.
+//= https://www.rfc-editor.org/rfc/rfc9110#section-13.1.1
+//# An origin server MUST use the strong comparison function when
+//# comparing entity tags for If-Match (Section 8.8.3.2), since the
+//# client intends this precondition to prevent the method from being
+//# applied if there have been any changes to the representation data.
+//= https://www.rfc-editor.org/rfc/rfc9110#section-13.1.2
+//# When an origin server receives a request that selects a representation
+//# and that request includes an If-None-Match header field, the origin
+//# server MUST evaluate the If-None-Match condition per Section 13.2
+//# prior to performing the method.
+//= https://www.rfc-editor.org/rfc/rfc9110#section-13.1.2
+//# A recipient MUST use the weak comparison function when comparing
+//# entity tags for If-None-Match (Section 8.8.3.2), since weak entity
+//# tags can be used for cache validation even if there have been changes
+//# to the representation data.
+/// The status a GET or HEAD of a representation that exists and has neither an entity tag nor a modification date
+/// gets from its preconditions (RFC 9110 §13.2.2). Step 1: If-Match is true for `*` alone, for no listed tag matches
+/// by any comparison, and a false one is a 412. Steps 2, 4 and 5 (the date conditions, If-Range) are ignored for want
+/// of a date and of Range support. Step 3: If-None-Match is false for `*` alone, which is a 304 for GET and HEAD.
+pub open spec fn rfc_precondition(h: Seq<(Seq<u8>, Seq<u8>)>) -> u16 {
+    let im = field_values(h, IF_MATCH@);
+    let inm = field_values(h, IF_NONE_MATCH@);
+    if im.len() > 0 && !is_star(im) {
+        412
+    } else if is_star(inm) {
+        304
+    } else {
+        200
+    }
+}
+
+/// `StaticHandler`'s status: 501 for a method RFC 9110 §9.3 does not define, 405 for one it defines and the
+/// representation does not support (both before any precondition, §13.2.1), else the preconditions'.
+pub open spec fn static_status(q: SpecRequest) -> u16 {
+    if !rfc_method_known(q.method) {
+        501
+    } else if !served_method(q.method) {
+        405
+    } else {
+        rfc_precondition(q.headers)
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9110#section-15.4.5
+//# The server generating a 304 response MUST generate any of the following header fields that would have been
+//# sent in a 200 (OK) response to the same request:
+//= https://www.rfc-editor.org/rfc/rfc9110#section-8.6
+//# A server MAY send a Content-Length header field in a 304 (Not Modified) response to a conditional GET
+//# request (Section 15.4.5); a server MUST NOT send Content-Length in such a response unless its field value
+//# equals the decimal number of octets that would have been sent in the content of a 200 (OK) response to the
+//# same request.
+//= https://www.rfc-editor.org/rfc/rfc9110#section-10.2.1
+//# An origin server MUST generate an Allow header field in a 405 (Method Not Allowed) response and MAY do so in
+//# any other response.
+//= https://www.rfc-editor.org/rfc/rfc9110#section-15.5.6
+//# The origin server MUST generate an Allow header field in a 405 response containing a list of the target
+//# resource's currently supported methods.
+/// `StaticHandler`'s response: a 200 describes its content, a 405 lists the methods, the others carry the status alone
+/// (a 304 would carry of the 200's fields only those of RFC 9110 §15.4.5, and the 200 has none of them).
+pub open spec fn static_response(q: SpecRequest) -> SpecResponse {
+    let status = static_status(q);
+    SpecResponse {
+        status,
+        headers: if status == 200 {
+            seq![(CT_NAME@, CT_VALUE@)]
+        } else if status == 405 {
+            seq![(ALLOW_NAME@, ALLOW_VALUE@)]
+        } else {
+            Seq::empty()
+        },
+        // ruling REJ-R1: a HEAD response has GET's status and headers and no content (RFC 9110 §9.3.2).
+        body: if status == 200 && q.method != lit_head_method() {
+            RESPONSE_BODY@
+        } else {
+            Seq::empty()
+        },
+    }
+}
+
+/// Line `l`'s name is `lit`, at most a unit per byte of `lit` and one.
+fn name_is(sec: &Section, l: usize, lit: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        sec.wf(),
+        l < sec@.len(),
+        old(b).n() > lit@.len(),
+    ensures
+        r == (sec@[l as int].0 == lit@),
+        old(b).n() - final(b).n() <= lit@.len() + 1,
+{
+    tick(Tracked(b), 1);
+    let ghost n = sec@[l as int].0;
+    if sec.name_len(l) != lit.len() {
+        return false;
+    }
+    let mut j: usize = 0;
+    while j < lit.len()
+        invariant
+            sec.wf(),
+            l < sec@.len(),
+            n == sec@[l as int].0,
+            n.len() == lit@.len(),
+            j <= lit@.len(),
+            forall|k: int| 0 <= k < j ==> n[k] == lit@[k],
+            b.n() >= lit@.len() - j,
+            old(b).n() - b.n() <= j + 1,
+        decreases lit@.len() - j,
+    {
+        tick(Tracked(b), 1);
+        let p = sec.name_piece(l, j);
+        assert(p@[0] == n[j as int]);
+        if p[0] != lit[j] {
+            return false;
+        }
+        j += 1;
+    }
+    assert(n =~= lit@);
+    true
+}
+
+/// Line `l`'s value is `lit`, at most a unit per byte of `lit` and one.
+fn value_is(sec: &Section, l: usize, lit: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        sec.wf(),
+        l < sec@.len(),
+        old(b).n() > lit@.len(),
+    ensures
+        r == (sec@[l as int].1 == lit@),
+        old(b).n() - final(b).n() <= lit@.len() + 1,
+{
+    tick(Tracked(b), 1);
+    let ghost v = sec@[l as int].1;
+    if sec.value_len(l) != lit.len() {
+        return false;
+    }
+    let mut j: usize = 0;
+    while j < lit.len()
+        invariant
+            sec.wf(),
+            l < sec@.len(),
+            v == sec@[l as int].1,
+            v.len() == lit@.len(),
+            j <= lit@.len(),
+            forall|k: int| 0 <= k < j ==> v[k] == lit@[k],
+            b.n() >= lit@.len() - j,
+            old(b).n() - b.n() <= j + 1,
+        decreases lit@.len() - j,
+    {
+        tick(Tracked(b), 1);
+        if sec.value_byte(l, j) != lit[j] {
+            return false;
+        }
+        j += 1;
+    }
+    assert(v =~= lit@);
+    true
+}
+
+/// `rfc_method_known`.
+fn method_known(req: &SecRequest, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        req.wf(),
+        old(b).n() >= 64,
+    ensures
+        r == rfc_method_known(req@.method),
+        old(b).n() - final(b).n() <= 64,
+{
+    let s = req.section();
+    let l = req.method_line();
+    value_is(s, l, M_GET.as_slice(), Tracked(b)) || value_is(s, l, M_HEAD.as_slice(), Tracked(b))
+        || value_is(s, l, M_POST.as_slice(), Tracked(b)) || value_is(s, l, M_PUT.as_slice(), Tracked(b))
+        || value_is(s, l, M_DELETE.as_slice(), Tracked(b)) || value_is(s, l, M_CONNECT.as_slice(), Tracked(b))
+        || value_is(s, l, M_OPTIONS.as_slice(), Tracked(b)) || value_is(s, l, M_TRACE.as_slice(), Tracked(b))
+}
+
+/// `served_method`.
+fn method_served(req: &SecRequest, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        req.wf(),
+        old(b).n() >= 16,
+    ensures
+        r == served_method(req@.method),
+        old(b).n() - final(b).n() <= 16,
+{
+    let s = req.section();
+    let l = req.method_line();
+    value_is(s, l, M_GET.as_slice(), Tracked(b)) || value_is(s, l, M_HEAD.as_slice(), Tracked(b))
+}
+
+/// A name on two lines counts twice.
+proof fn lemma_one_line(f: Seq<(Seq<u8>, Seq<u8>)>, n: Seq<u8>, i: int)
+    requires
+        0 <= i < f.len(),
+        f[i].0 == n,
+    ensures
+        count_name(f, n) >= 1,
+        count_name(f, n) <= 1 ==> lookup(f, n) == Some(f[i].1),
+    decreases f.len(),
+{
+    h3::req_fold::lemma_find(f, n);
+    let p = f.drop_last();
+    if i < p.len() {
+        assert(p[i] == f[i]);
+        lemma_one_line(p, n, i);
+    }
+    let k = find_name(f, n)->Some_0;
+    if k != i && count_name(f, n) <= 1 {
+        if k < p.len() {
+            assert(p[k] == f[k]);
+            lemma_one_line(p, n, k);
+        }
+    }
+}
+
+proof fn lemma_headers_len(f: Seq<(Seq<u8>, Seq<u8>)>)
+    ensures
+        request_headers(f).len() <= f.len(),
+    decreases f.len(),
+{
+    if f.len() > 0 {
+        lemma_headers_len(f.drop_last());
+    }
+}
+
+/// A request other than CONNECT has at most `MAX_LINES` headers. `l` is its method's line.
+proof fn lemma_header_count(req: &SecRequest, l: int)
+    requires
+        req.wf(),
+        served_method(req@.method),
+        0 <= l < req.lines().len() <= MAX_LINES,
+        req.lines()[l].0 == lit_method(),
+        req.lines()[l].1 == req@.method,
+    ensures
+        req@.headers.len() <= MAX_LINES,
+{
+    let f = req.lines();
+    req.lemma_wf();
+    lemma_one_line(f, lit_method(), l);
+    assert(req@.method != lit_connect()) by {
+        assert(M_GET@.len() != lit_connect().len() && M_HEAD@.len() != lit_connect().len());
+    }
+    assert(req.head() == SpecRequestHead::Request(req@));
+    lemma_headers_len(f);
+}
+
+/// What `precondition` keeps of the lines named `n` read so far: how many, and whether they are `*` alone.
+pub open spec fn seen_ok(v: Seq<Seq<u8>>, any: bool, star: bool) -> bool {
+    any == (v.len() > 0) && star == is_star(v)
+}
+
+/// `rfc_precondition` in one pass over the header lines, at most 25 units each.
+fn precondition(req: &SecRequest, Tracked(b): Tracked<&mut Budget>) -> (r: u16)
+    requires
+        req.wf(),
+        served_method(req@.method),
+        old(b).n() >= 25 * MAX_LINES,
+    ensures
+        r == rfc_precondition(req@.headers),
+        old(b).n() - final(b).n() <= 25 * MAX_LINES,
+{
+    let s = req.section();
+    let l = req.method_line();
+    let n = req.header_count();
+    let ghost h = req@.headers;
+    proof {
+        s.lemma_wf();
+        lemma_header_count(req, l as int);
+    }
+    let (mut im, mut im_star, mut inm, mut inm_star) = (false, false, false, false);
+    let mut i: usize = 0;
+    proof {
+        assert(h.take(0) =~= Seq::<(Seq<u8>, Seq<u8>)>::empty());
+    }
+    while i < n
+        invariant
+            req.wf(),
+            s.wf(),
+            s@ == req.lines(),
+            h == req@.headers,
+            n == h.len(),
+            n <= MAX_LINES,
+            i <= n,
+            seen_ok(field_values(h.take(i as int), IF_MATCH@), im, im_star),
+            seen_ok(field_values(h.take(i as int), IF_NONE_MATCH@), inm, inm_star),
+            b.n() >= 25 * (MAX_LINES - i),
+            old(b).n() - b.n() <= 25 * i,
+        decreases n - i,
+    {
+        let l = req.header_line(i);
+        proof {
+            assert(h.take(i + 1).drop_last() =~= h.take(i as int));
+            assert(h.take(i + 1).last() == h[i as int]);
+            assert(IF_MATCH@.len() != lit_cookie().len() && IF_NONE_MATCH@.len() != lit_cookie().len());
+            assert(IF_MATCH@.len() != IF_NONE_MATCH@.len());
+        }
+        if name_is(s, l, IF_MATCH.as_slice(), Tracked(b)) {
+            im_star = !im && value_is(s, l, STAR.as_slice(), Tracked(b));
+            im = true;
+        } else if name_is(s, l, IF_NONE_MATCH.as_slice(), Tracked(b)) {
+            inm_star = !inm && value_is(s, l, STAR.as_slice(), Tracked(b));
+            inm = true;
+        }
+        i += 1;
+    }
+    proof {
+        assert(h.take(n as int) =~= h);
+    }
+    if im && !im_star {
+        412
+    } else if inm_star {
+        304
+    } else {
+        200
+    }
+}
+
+/// `status` with one header line and the body, at most `RESP_MAX`.
+fn reply(status: u16, name: &[u8], value: &[u8], body: Vec<u8>) -> (r: Response)
+    requires
+        name@.len() + value@.len() + body@.len() <= 128,
+    ensures
+        r@ == (SpecResponse { status, headers: seq![(name@, value@)], body: body@ }),
+        resp_size(r) <= RESP_MAX,
+{
+    let mut headers = Vec::new();
+    headers.push(FieldLine { name: slice_to_vec(name), value: slice_to_vec(value) });
+    let r = Response { status, headers, body };
+    proof {
+        assert(r@.headers =~= seq![(name@, value@)]);
+        let f = resp_fields(r@);
+        assert(f.len() == 2);
+        assert(f.drop_last().drop_last() =~= Seq::<(Seq<u8>, Seq<u8>)>::empty());
+        reveal_with_fuel(fields_size, 3);
+    }
+    r
+}
+
+/// `status` alone.
+fn reply_bare(status: u16) -> (r: Response)
+    ensures
+        r@ == (SpecResponse { status, headers: Seq::empty(), body: Seq::empty() }),
+        resp_size(r) <= RESP_MAX,
+{
+    let r = Response { status, headers: Vec::new(), body: Vec::new() };
+    proof {
+        assert(r@.headers =~= Seq::empty());
+        assert(r@.body =~= Seq::empty());
+        let f = resp_fields(r@);
+        assert(f.len() == 1);
+        assert(f.drop_last() =~= Seq::<(Seq<u8>, Seq<u8>)>::empty());
+        reveal_with_fuel(fields_size, 2);
+    }
+    r
+}
+
+/// The verified default handler (§9.2): one fixed representation, whatever the target, for GET and HEAD.
 pub struct StaticHandler;
 
 impl Handler for StaticHandler {
@@ -153,29 +584,145 @@ impl Handler for StaticHandler {
     //# All general-purpose servers MUST support the methods GET and HEAD.
     //= https://www.rfc-editor.org/rfc/rfc9110#section-9.3.2
     //# The HEAD method is identical to GET except that the server MUST NOT send content in the response.
-    /// The response reads nothing of the request but whether its method is HEAD, so every field the rules above have a
-    /// server ignore is ignored.
+    //= https://www.rfc-editor.org/rfc/rfc9110#section-2.4
+    //# A recipient MUST interpret a received protocol element according to
+    //# the semantics defined for it by this specification, including
+    //# extensions to this specification, unless the recipient has determined
+    //# (through experience or configuration) that the sender incorrectly
+    //# implements what is implied by those semantics.
+    //= https://www.rfc-editor.org/rfc/rfc9110#section-13.2.1
+    //# Except when excluded below, a recipient cache or origin server MUST
+    //# evaluate received request preconditions after it has successfully
+    //# performed its normal request checks and just before it would process
+    //# the request content (if any) or perform the action associated with the
+    //# request method.
+    //= https://www.rfc-editor.org/rfc/rfc9110#section-13.1.1
+    //# An origin server that evaluates an If-Match condition MUST NOT perform
+    //# the requested method if the condition evaluates to false.
+    //= https://www.rfc-editor.org/rfc/rfc9110#section-13.1.2
+    //# An origin server that evaluates an If-None-Match condition MUST NOT
+    //# perform the requested method if the condition evaluates to false;
+    //# instead, the origin server MUST respond with either a) the 304 (Not
+    //# Modified) status code if the request method is GET or HEAD or b) the
+    //# 412 (Precondition Failed) status code for all other request methods.
+    /// The response is a function of the method, If-Match and If-None-Match alone (`static_response`), so every field
+    /// the rules above have a server ignore is ignored.
     fn respond(&mut self, req: &SecRequest, Tracked(b): Tracked<&mut Budget>) -> (r: Response)
         ensures
-            r.status == 200,
-            r.headers@.len() == 1,
-            r.headers@[0].name@ == CT_NAME@,
-            r.headers@[0].value@ == CT_VALUE@,
-            // ruling REJ-R1: a HEAD response has GET's status and headers and no content (RFC 9110 §9.3.2).
-            r.body@ == (if req@.method == lit_head_method() { Seq::<u8>::empty() } else { RESPONSE_BODY@ }),
+            r@ == static_response(req@),
     {
-        let mut headers = Vec::new();
-        headers.push(FieldLine { name: slice_to_vec(CT_NAME.as_slice()), value: slice_to_vec(CT_VALUE.as_slice()) });
-        let body = if req.is_head_method() { Vec::new() } else { slice_to_vec(RESPONSE_BODY.as_slice()) };
-        let r = Response { status: 200, headers, body };
-        proof {
-            let f = resp_fields(r@);
-            assert(f.len() == 2);
-            assert(f.drop_last().drop_last() =~= Seq::<(Seq<u8>, Seq<u8>)>::empty());
-            reveal_with_fuel(fields_size, 3);
-            assert(fields_size(f) == 42 + 54);
+        if !method_known(req, Tracked(b)) {
+            return reply_bare(501);
         }
-        r
+        if !method_served(req, Tracked(b)) {
+            return reply(405, ALLOW_NAME.as_slice(), ALLOW_VALUE.as_slice(), Vec::new());
+        }
+        let status = precondition(req, Tracked(b));
+        if status != 200 {
+            return reply_bare(status);
+        }
+        let body = if req.is_head_method() { Vec::new() } else { slice_to_vec(RESPONSE_BODY.as_slice()) };
+        reply(200, CT_NAME.as_slice(), CT_VALUE.as_slice(), body)
+    }
+}
+
+/// What judging a request's authority may tick: its copy, and the lookup (`Names::covers`).
+pub open spec fn c_authority() -> nat {
+    0x8000
+}
+
+/// The response to `q` of a server whose certificate names `names`: 421 (RFC 9110 §15.5.20) for an authority they do not
+/// cover, else the handler's.
+pub open spec fn spec_answer(names: Seq<Seq<u8>>, q: SpecRequest) -> SpecResponse {
+    if covers(names, q.authority) {
+        static_response(q)
+    } else {
+        SpecResponse { status: 421, headers: Seq::empty(), body: Seq::empty() }
+    }
+}
+
+/// `names` cover `req`'s authority.
+fn authority_covered(names: &Names, req: &SecRequest, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        names.wf(),
+        req.wf(),
+        old(b).n() >= c_authority(),
+    ensures
+        r == covers(names@, req@.authority),
+        old(b).n() - final(b).n() <= c_authority(),
+{
+    let l = match req.authority_line() {
+        Some(l) => l,
+        None => {
+            proof {
+                lemma_covers_len(names@, req@.authority);
+            }
+            return false;
+        },
+    };
+    let s = req.section();
+    proof {
+        s.lemma_wf();
+    }
+    let n = s.value_len(l);
+    if n > MAX_AUTHORITY {
+        proof {
+            lemma_covers_len(names@, req@.authority);
+        }
+        return false;
+    }
+    let mut a: Vec<u8> = Vec::with_capacity(n);
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            req.wf(),
+            s.wf(),
+            s@ == req.lines(),
+            l < s@.len(),
+            s@[l as int].1 == req@.authority,
+            n == req@.authority.len(),
+            n <= MAX_AUTHORITY,
+            i <= n,
+            a@ == req@.authority.take(i as int),
+            b.n() >= c_authority() - i,
+            old(b).n() - b.n() <= i,
+        decreases n - i,
+    {
+        tick(Tracked(b), 1);
+        a.push(s.value_byte(l, i));
+        proof {
+            assert(a@ =~= req@.authority.take(i + 1));
+        }
+        i += 1;
+    }
+    proof {
+        assert(a@ =~= req@.authority);
+    }
+    tick(Tracked(b), 0x4000);
+    let (r, _) = names.covers(a.as_slice());
+    r
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9110#section-7.4
+//# In particular, a request for an "https" resource MUST be rejected
+//# unless it has been received over a connection that has been secured
+//# via a certificate valid for that target URI's origin, as defined by
+//# Section 4.2.2.
+/// The answer to `req`: the authority is judged before the handler sees the request.
+pub fn answer(handler: &mut StaticHandler, names: &Names, req: &SecRequest, Tracked(b): Tracked<&mut Budget>) -> (r: Response)
+    requires
+        names.wf(),
+        req.wf(),
+        old(b).n() >= c_authority() + c_resp(),
+    ensures
+        r@ == spec_answer(names@, req@),
+        old(b).n() - final(b).n() <= c_authority() + c_resp(),
+        resp_size(r) <= RESP_MAX,
+{
+    if authority_covered(names, req, Tracked(b)) {
+        handler.respond(req, Tracked(b))
+    } else {
+        reply_bare(421)
     }
 }
 
