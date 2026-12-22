@@ -26,7 +26,7 @@ use crate::compose::slot_tail;
 use crate::io::rand_of;
 use crate::io::{Io, RAND_POOL};
 #[cfg(verus_keep_ghost)]
-use loader::load::config_of;
+use loader::load::{args::files_of, config_of};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use loader::load::c_load;
 use loader::load::load;
@@ -1478,12 +1478,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         crate::cost::theorem_mem_shipped(self.v@, self.tables_mem_spec());
     }
 
-    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], rkey: &[u8; 32], cfg: &'a mut Option<ServerConfig>) -> (r: Result<
+    fn boot(args: &[Vec<u8>], cert: &[u8], key: &[u8], sip: &[u8; 16], rkey: &[u8; 32], cfg: &'a mut Option<ServerConfig>) -> (r: Result<
         Self,
         LoadErr,
     >) {
-        let Tracked(mut lb) = mint(Ghost(c_load(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@))));
-        let (res, _) = load(args, files, Tracked(&mut lb));
+        let Tracked(mut lb) = mint(Ghost(c_load(args@.map_values(|v: Vec<u8>| v@), files_of(args@.map_values(|v: Vec<u8>| v@), cert@, key@))));
+        let (res, _) = load(args, cert, key, Tracked(&mut lb));
         let l = match res {
             Ok(l) => l,
             Err(e) => {
@@ -1504,7 +1504,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         };
         let tp = local_tp();
         let Tracked(mut bb) = mint(Ghost(quic::api::cost::x_route_op(0) + MAX_CONNS as nat));
-        let route = R::new(key, Tracked(&mut bb));
+        let route = R::new(sip, Tracked(&mut bb));
         // at its full length from the start: no push moves the table
         let mut slots: Vec<Option<SlotG<S>>> = Vec::with_capacity(MAX_CONNS);
         let mut free = IdRing::new(MAX_CONNS);

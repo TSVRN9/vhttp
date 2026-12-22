@@ -549,10 +549,9 @@ impl Rig {
     /// The server booted on these PEM bytes; `None` when the verified loader refuses them.
     fn with(cert: &[u8], key: &[u8]) -> Option<Rig> {
         let args = vec![b"--cert".to_vec(), b"cert.pem".to_vec(), b"--key".to_vec(), b"key.pem".to_vec(), b"127.0.0.1:4433".to_vec()];
-        let files = vec![vec![], cert.to_vec(), vec![], key.to_vec(), vec![]];
         let cfg: &'static mut Option<shell::server::ServerConfig> = Box::leak(Box::new(None));
         let mut io = MockIo { inq: VecDeque::new(), out: Vec::new(), now: 0, draws: 0, idle: 0, down: false, waits: Vec::new(), stop: false, until: None };
-        let s = Server::boot(&args, &files, true, &mut io, cfg).ok()?;
+        let s = Server::boot(&args, cert, key, true, &mut io, cfg).ok()?;
         Some(Rig { s: Some(s), io })
     }
 

@@ -22,7 +22,7 @@ use crate::units_g::qsg_needs::ShippedUnits;
 use byteq::budget::mint;
 use loader::load::args::args;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use loader::load::args::{lemma_args_in, spec_args};
+use loader::load::args::{files_of, lemma_args_in, spec_args};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use loader::load::{allowed_load_err, config_of, spec_listen, tot};
 use loader::load::{listen, LoadErr};
@@ -124,18 +124,6 @@ pub open spec fn signal_calls(fd: i32, acts: (u64, u64)) -> Seq<Call> {
     ]
 }
 
-/// The files as the loader takes them: one for each argument, empty but for the two the arguments name.
-pub open spec fn files_ok(argv: Strs, files: Strs, cert: Strs, key: Strs) -> bool {
-    &&& files.len() == argv.len()
-    &&& spec_args(argv) matches Some(a) && forall|i: int| 0 <= i < files.len() ==> #[trigger] files[i] == if i == a.cert {
-        joined(cert)
-    } else if i == a.key {
-        joined(key)
-    } else {
-        Seq::empty()
-    }
-}
-
 /// **What a start-up that serves did**: the certificate file read whole, then the key file, then the socket at the
 /// address the arguments name, then the stop signals, and no other call. So the two files are all it opens, the DF bit is asked for on every
 /// path (RFC 9000 §14), and no option asks the kernel for ICMP errors.
@@ -156,7 +144,7 @@ pub open spec fn started_by(
     key: Strs,
     acts: (u64, u64),
 ) -> bool {
-    &&& files_ok(argv, files, cert, key)
+    &&& files == files_of(argv, joined(cert), joined(key))
     &&& spec_args(argv) matches Some(a) && spec_listen(argv, a) matches Some(at) && calls == file_calls(argv[a.cert], cfd, cert)
         + file_calls(argv[a.key], kfd, key) + socket_calls(sock, at) + signal_calls(sig, acts)
 }
@@ -431,6 +419,17 @@ pub proof fn lemma_allowed_start_err_rejects(argv: Strs, calls: Seq<Call>)
 // Start-up
 // =====================================================================================================================
 
+/// `read_file` of the key file. What the reads made in here return is secret: the policy of `ctmir::leak_xd::x_secrets`
+/// names this fn.
+fn read_key<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Option<i64>>, Ghost<(i32, Strs)>))
+    ensures
+        r.0 matches Ok(b) ==> b@ == joined(r.1@.1) && final(h).log() == old(h).log() + file_calls(path@, r.1@.0, r.1@.1),
+        r.0 matches Err(e) ==> old(h).log().len() <= final(h).log().len() && final(h).log().take(old(h).log().len() as int)
+            == old(h).log() && allowed_file_err(path@, final(h).log().skip(old(h).log().len() as int), e),
+{
+    read_file(h, path)
+}
+
 /// The whole file at `path`: exactly the bytes the reads returned up to the one that returned none.
 fn read_file<S: Sys>(h: &mut Rec<S>, path: &Vec<u8>) -> (r: (Result<Vec<u8>, Option<i64>>, Ghost<(i32, Strs)>))
     ensures
@@ -688,11 +687,11 @@ proof fn lemma_prefix(l0: Seq<Call>, f: Seq<Call>, l: Seq<Call>)
     assert(l.skip(l0.len() as int).skip(f.len() as int) =~= l.skip((l0.len() + f.len()) as int));
 }
 
-/// Reads the two files the arguments name and makes the socket (`started`): the files, one per argument, the
-/// socket, the signals' descriptor, and the calls made.
-pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec<u8>>, i32, i32, Ghost<Seq<Call>>), Refusal>)
+/// Reads the two files the arguments name and makes the socket (`started`): the certificate file, the key file,
+/// the socket, the signals' descriptor, and the calls made.
+pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<u8>, Vec<u8>, i32, i32, Ghost<Seq<Call>>), Refusal>)
     ensures
-        r matches Ok(x) ==> final(h).log() == old(h).log() + x.3@ && started(strs(argv@), strs(x.0@), x.1, x.2, x.3@),
+        r matches Ok(x) ==> final(h).log() == old(h).log() + x.4@ && started(strs(argv@), files_of(strs(argv@), x.0@, x.1@), x.2, x.3, x.4@),
         r matches Err(e) ==> old(h).log().len() <= final(h).log().len() && final(h).log().take(old(h).log().len() as int)
             == old(h).log() && allowed_start_err(
             strs(argv@),
@@ -715,7 +714,6 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
             return Err(Refusal::Load(LoadErr::Address));
         },
     };
-    let n = argv.len();
     proof {
         lemma_args_in(sa);
     }
@@ -731,7 +729,7 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
         },
     };
     let ghost l1 = h.log();
-    let (key, Ghost(kg)) = read_file(h, &argv[a.key]);
+    let (key, Ghost(kg)) = read_key(h, &argv[a.key]);
     let key = match key {
         Ok(b) => b,
         Err(r) => {
@@ -780,54 +778,18 @@ pub fn start<S: Sys>(h: &mut Rec<S>, argv: &Vec<Vec<u8>>) -> (r: Result<(Vec<Vec
             return Err(e);
         },
     };
-    let ghost (cb, kb) = (cert@, key@);
-    let mut cert = Some(cert);
-    let mut key = Some(key);
-    let mut files: Vec<Vec<u8>> = Vec::with_capacity(n);
-    let mut i: usize = 0;
-    while i < n
-        invariant
-            i <= n,
-            files@.len() == i,
-            i <= a.cert ==> (cert matches Some(b) && b@ == cb),
-            i <= a.key ==> (key matches Some(b) && b@ == kb),
-            forall|j: int| 0 <= j < i ==> (#[trigger] files@[j])@ == if j == a.cert {
-                cb
-            } else if j == a.key {
-                kb
-            } else {
-                Seq::<u8>::empty()
-            },
-        decreases n - i,
-    {
-        let f = if i == a.cert {
-            cert.take()
-        } else if i == a.key {
-            key.take()
-        } else {
-            None
-        };
-        files.push(
-            match f {
-                Some(b) => b,
-                None => Vec::new(),
-            },
-        );
-        i += 1;
-    }
     let ghost calls = file_calls(argv@[a.cert as int]@, cg.0, cg.1) + file_calls(argv@[a.key as int]@, kg.0, kg.1) + socket_calls(
         sock,
         at,
     ) + signal_calls(sig, acts);
     proof {
         assert(h.log() =~= l0 + calls);
-        assert(files_ok(sa, strs(files@), cg.1, kg.1));
         assert(sa[a@.cert] == argv@[a.cert as int]@ && sa[a@.key] == argv@[a.key as int]@);
-        assert(started_by(sa, strs(files@), sock, sig, calls, cg.0, cg.1, kg.0, kg.1, acts));
-        assert(started(strs(argv@), strs(files@), sock, sig, calls));
+        assert(started_by(sa, files_of(sa, cert@, key@), sock, sig, calls, cg.0, cg.1, kg.0, kg.1, acts));
+        assert(started(sa, files_of(sa, cert@, key@), sock, sig, calls));
         assert(h.log() == old(h).log() + calls);
     }
-    Ok((files, sock, sig, Ghost(calls)))
+    Ok((cert, key, sock, sig, Ghost(calls)))
 }
 
 // =====================================================================================================================
@@ -1346,7 +1308,7 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
     proof {
         assert(l0 =~= seq![Call::Args(sa)]);
     }
-    let (mut files, sock, sig, Ghost(calls)) = match start(&mut h, &argv) {
+    let (cert, mut key, sock, sig, Ghost(calls)) = match start(&mut h, &argv) {
         Ok(x) => x,
         Err(e) => {
             let ghost l1 = h.log();
@@ -1360,7 +1322,7 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
             return (1, Ghost(l));
         },
     };
-    let ghost b = Began { argv: sa, files: strs(files@), calls, loaded: false };
+    let ghost b = Began { argv: sa, files: files_of(sa, cert@, key@), calls, loaded: false };
     proof {
         assert(h.log() =~= b.log());
         assert(b.ok(sock, sig));
@@ -1368,9 +1330,9 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
     }
     let mut io = Host { t: Turns::begin(h, sock, sig, Ghost(b)), until: None };
     let mut cfg: Option<ServerConfig> = None;
-    let booted = Server::<ShippedUnits<'_>>::boot(argv.as_slice(), files.as_slice(), true, &mut io, &mut cfg);
+    let booted = Server::<ShippedUnits<'_>>::boot(argv.as_slice(), cert.as_slice(), key.as_slice(), true, &mut io, &mut cfg);
     // the key file's octets are done with (tr-43): the configuration has its own key
-    let _ = loader::load::forget_files(&mut files);
+    let _ = loader::load::pem::forget(&mut key);
     let ghost (sock, sig) = (io.t.sock(), io.t.sig());
     let _ = io.t.history();
     match booted {
