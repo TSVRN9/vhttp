@@ -7,6 +7,10 @@ translate-crate wire
 # byteq: h3 calls CapVec from 9b3 on; built with -Zalways-encode-mir (.cargo/shipped.toml) and dumped so its bodies resolve.
 translate-crate byteq
 translate-crate vest_lib
+# h3, quic and quictls: quic and shell call their fns (`h3::frame::put_varint_c`), whose bodies rustc encodes only with the flag.
+translate-crate h3
+translate-crate quic
+translate-crate quictls
 # vest_lib's Ghost fallback returns a ghost value: a call that returns () and does nothing.
 ghost vest_lib::prelude::Ghost::assume_new_fallback
 # CT roots outside crypto (9t3): tls's Finished compare and key-schedule glue, quictls's packet keys, quic's packet
