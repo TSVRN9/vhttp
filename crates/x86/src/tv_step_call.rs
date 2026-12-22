@@ -124,9 +124,6 @@ proof fn lemma_exec_call(fs: u64, t: Target, s: MState, x: u64, rl: Seq<Leak>)
         &&& data_operands(i, s) == if t is Ind { seq![x] } else { seq![] }
     }),
 {
-    hide(read_opnd);
-    hide(writable);
-    hide(put_bytes);
     let ad = wrap(s.gpr[4] - 8);
     assert(s.gpr.update(4, ad).update(4, ad) =~= s.gpr.update(4, ad));
 }
@@ -198,10 +195,6 @@ pub fn sym_call(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut M
             &&& crate::tv_step::transfers(gs@, fs@, old(a).ns@, *old(m), final(a).ns@, *final(m), stk, Instr::Call { t }, l as nat, go, ls@)
         },
 {
-    hide(op_val);
-    hide(crate::tv_step::transfers);
-    hide(targets);
-    hide(pushed);
     let ghost (a0, m0) = (*a, *m);
     let (c, x, ad) = match target(a, stk, gs, fs, m, t, l) { Some(x) => x, None => return None };
     let ghost a1 = *a;
@@ -264,12 +257,6 @@ proof fn lemma_call_eff(gs: Seq<Rg>, fs: Seq<Fact>, a0: Arena, a1: Arena, a2: Ar
         q.gs == gs, facts_ok(a0.ns@, q, fs), pre(a0.ns@, q, lay, s0, m0, stk, s),
     ensures eff_at(a.ns@, m, Instr::Call { t }, l as nat, Go::On, Some(v), ev, q, lay, s0, s),
 {
-    hide(mrel);
-    hide(read_opnd);
-    hide(writable);
-    hide(put_bytes);
-    hide(exec_instr);
-    hide(data_operands);
     let s1 = at_rip(s, wrap(s.rip + l));
     lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
     assert(target_at(a1.ns@, q, lay, t, l, c, x, ad, s1));

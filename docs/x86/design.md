@@ -210,7 +210,7 @@ a type it cannot place is refused. The Rust ABI is not stable, and it need not b
   conclusion, `exit_rel`. A row under a wrong mode is a true statement about calls that do not happen, and the code will
   normally not meet it, since it reads its arguments elsewhere.
 - **A caller cannot use such a row.** `tv` must prove `entry_rel` of the callee from the caller's machine state at each
-  CALL, by the same `pass_mode`. This is an obligation of `cert_ok`, which is not written yet. LLVM changes the convention
+  CALL, by the same `pass_mode`. `tv_callee::enter_row` checks it, register by register. LLVM changes the convention
   of some internal functions (it drops dead arguments, passes `&u64` by value); their rows then fail.
 - **No caller is checked for a root.** Exported roots called from C (`main`) follow the psABI itself.
 
@@ -239,8 +239,12 @@ allocations, and the owner has rejected a premise on allocator history (CTP6-R3)
 - **The observable** is the sequence of exchanges with the kernel: call number, scalar arguments and bytes sent; result and
   bytes received (`sys::io_abs`). Calls that only manage memory are left out.
 - **The claim** (`same_io`), for any environment that answers as the kernel did: with its objects at some placement, the MIR run makes every exchange the
-  machine makes and the machine makes every one of the MIR run's. It needs no return, so it covers a server that loops for ever.
-- **Not claimed**: leakage, and anything after undefined behaviour.
+  machine makes and the machine makes every one of the MIR run's. It needs no return, so it covers a server that loops for ever. After a panic of the MIR run
+  the machine may only write to stderr and exit with 101 (`dying`).
+- **The placement is chosen for the proof**, after the machine's run. What it may not do is excuse the machine. An earlier version let it: a function at
+  address 0 made the MIR run undefined before its first exchange, and a made-up failed allocation ended it in a panic, after which everything was allowed.
+  `honest` and `dying` close the two.
+- **Not claimed**: leakage, what a panic writes, and anything after undefined behaviour unless `defined` holds (`theorem_exact`).
 
 **A row for a single function with effects** is `eff_abi::eff_refines`, on `sem_eff::Mem`; `Val` holds no raw pointer, `Box` or `Vec`, so `abi`'s relations do not do.
 `eff_whole::theorem_main` derives the claim about the program from the row of `rt_start`, so there is one kind of row. No row is proved yet.
@@ -251,6 +255,9 @@ allocations, and the owner has rejected a premise on allocator history (CTP6-R3)
 - **The callee sees the objects its arguments lead to.** Entry relates their bytes; exit relates those that live, keeps them where they were, and
   lets the machine write only what `may` lists. The caller keeps its knowledge of the rest.
 - **The allocator** is part of the relation: a live heap object is a live block of `heap::model`, and bytes the allocator may write (`loose`) belong to no other object.
+- **MIR's address space is divided**: a heap block's MIR address is computed from its place in the allocator (`mir_at`), from `2^62` up; every other live object
+  ends at or below `top`, and a row says how many bytes above it its locals take (`hid`). So a new object always has room (`eff_place::thm_block_room`,
+  `lemma_local_room`). A bound on the bytes in use would not give that: the free ones may be in pieces.
 - **Environments join.** The claim says "for some places of the new objects". Each question a run asks its environment is new, because the shape of memory
   grows, so the places of successive calls join into one environment (`sem_eff_same::thm_same`, `joined`).
 - **A call in a run is the callee's run alone** (`sem_eff_nest::thm_nested`), which is what a CALL rule needs.
@@ -345,10 +352,9 @@ As built for `fn_refines` rows. `eff` rows are refused.
 
 - **Every row of today's executable.** It imports from glibc, so `elf::loaded` holds of no state and no entry exists
   (`sat_row`, `mem_img::img_ok`). Rows can be accepted once the build has no libc (D8, `cl-x86-rt`). The tests drop those relocations.
-- **Census** (`tests/tv_survey.rs`, over the 1822 function symbols of the shipped `.text`, with every local's layout in the dump): 1047 have a
-  signature `tv_entry` does not take (525 of them `&mut` to a struct and no result, mostly drop glue), 759 have no MIR body of that name
-  in a dump (std, core, dependencies), 7 are accepted, 3 loop and need the producer's cuts, 3 stop at an instruction (CALL,
-  a 16-bit rotate, `|` where MIR adds), 2 on the MIR side, 1 (`loader::load::dershape::mask64`) reads bits of a `bool` argument the ABI model leaves open.
+- **Census** (`tests/tv_survey.rs`, over the 851 function symbols of the static executable, each with the MIR body the build itself names; without cuts):
+  13 are accepted, with all they call. 651 stop at a signature: owners of heap memory (`Option<Box<_>>`, `Vec`, trees) and `&mut` to a struct lead. 104 stop on the MIR
+  side, 51 loop and need the producer's cuts, 21 stop at an instruction, a return or a callee without a row. 11 have no MIR body: the assembly and the allocator's shims.
 - **CALL**, direct and through the GOT, unless only panicking paths reach it; a table read whose index may be one of more than 1024 values.
 - **Instructions**, by table (§8.4): IDIV, DIV of one byte, with a divisor that may be 0 or a high half not known to be 0, SHLD, SHRD, ROL and ROR by CL below 8 bytes, BSF, BSR, TZCNT, LOCK, REP, SSE lanes.
 - **MIR**: `/` and `%` of a signed type and of a `u128`, `i128`, results that are not one integer, writes through references. Parameters are integers, `bool`, and shared

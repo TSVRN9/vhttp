@@ -72,14 +72,31 @@ pub proof fn lemma_mul_assoc(u: u64, d: u64, c: u64)
     assert((u * d) * c == u * (d * c)) by (nonlinear_arith);
 }
 
+/// A sum wraps once.
+#[verifier::spinoff_prover]
+pub proof fn lemma_wrap_in(x: int, y: int)
+    ensures wrap(wrap(x) + y) == wrap(x + y), wrap(x + wrap(y)) == wrap(x + y),
+{
+    let m = 0x1_0000_0000_0000_0000int;
+    assert(wrap(x) == x % m && wrap(y) == y % m);
+    vstd::arithmetic::div_mod::lemma_add_mod_noop_right(y, x, m);
+    vstd::arithmetic::div_mod::lemma_add_mod_noop_right(x, y, m);
+}
+
 pub proof fn lemma_add_assoc(u: u64, d: u64, c: u64)
     ensures wrap(wrap(u + d) + c) == wrap(u + wrap(d + c)),
 {
+    hide(wrap);
+    lemma_wrap_in(u + d, c as int);
+    lemma_wrap_in(u as int, d + c);
 }
 
 pub proof fn lemma_add_swap(u: u64, d: u64, c: u64)
     ensures wrap(wrap(u + d) + c) == wrap(wrap(u + c) + d),
 {
+    hide(wrap);
+    lemma_wrap_in(u + d, c as int);
+    lemma_wrap_in(u + c, d as int);
 }
 
 pub proof fn lemma_pow2_u64(k: nat)

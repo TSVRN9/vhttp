@@ -121,7 +121,7 @@ pub fn in_xrgs(a: &Arena, gs: &Vec<Rg>, fs: &Vec<Fact>, at: usize, n: u8) -> (r:
 
 /// The relation after a store of the low `n` bytes of `t` at `at`, inside an exclusive region.
 #[verifier::spinoff_prover]
-proof fn lemma_wr_rel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, m1: MS, stk: u64, s: MState, w: Wr)
+pub proof fn lemma_wr_rel(ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, m: MS, m1: MS, stk: u64, s: MState, w: Wr)
     requires
         rel(ns, q, lay, s0, m, stk, s), ms_in(ns, stk, m), wr_in(ns, w), in_x(q, q.gs, s0, val(ns, q, w.at), w.n),
         m1.g == m.g, m1.fl == m.fl, m1.stk == m.stk, m1.x == m.x, m1.log@ == m.log@.push(w),

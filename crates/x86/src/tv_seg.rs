@@ -29,9 +29,6 @@ proof fn lemma_att_leaf(cx: Cx, cuts: Seq<Cut>, n0: Seq<Node>, facts: Seq<Fact>,
     requires mx_right(cx, cuts, n0, facts, m, l, n1, w),
     ensures att_right(cx, cuts, n0, facts, m, MT::End(l), n1, w),
 {
-    hide(good);
-    hide(at);
-    hide(todo);
     assert forall|q: Rho, z: Fix, lay: Layout, s0: MState, s: MState, r: Rem| #[trigger] at(cx, n0, facts, m, q, z, lay, s0, s) && #[trigger] left_t(cx, n0, q, MT::End(l), r)
         implies good(cx, cuts, n0, q, n1, z, lay, s0, s, r, w) by {
         lemma_end(*cx.x.m, cpol(*cx.x.pol), *cx.b, n0, q, l, r.wt, r.fr, r.tr);
@@ -263,9 +260,6 @@ pub fn segment(cx: &Cx, cuts: &Vec<Cut>, c: usize) -> (r: Option<(Arena, PT)>)
     requires cx_ok(*cx), c < cuts@.len(), cuts_in(cuts@, cx.stk),
     ensures r matches Some((a, w)) ==> ext(cuts@[c as int].a, a) && seg_ok(*cx, cuts@, cuts@[c as int], a.ns@, w),
 {
-    hide(seg_ok);
-    hide(mt_right);
-    hide(att_right);
     let cu = &cuts[c];
     proof { assert(cut_in(cuts@[c as int], cx.stk)); }
     let mut a = arena_clone(&cu.a);

@@ -195,7 +195,6 @@ proof fn lemma_fork(m: MirCrate, pol: Policy, b: Body, bb: nat, ns: Seq<Node>, f
     ensures mt_right(m, pol, b, bb, ns, facts, f, n1, t, lt),
 {
     hide(sframe);
-    hide(todo);
     assert forall|q: Rho, fuel: nat| facts_ok(ns, q, facts) implies
         mt_ok(m, pol, b, n1, q, t, #[trigger] run_block(m, cpol(pol), b, bb, sframe(ns, q, f), fuel), wt_of(fuel, lt)) by {
         let o = run_block(m, cpol(pol), b, bb, sframe(ns, q, f), fuel);
@@ -260,7 +259,7 @@ pub fn spent(fuel: usize, t: &MT) -> (r: usize)
     fuel.saturating_sub(ends(t) / 8)
 }
 
-/// The paths of block `bb` from `f` under `facts`: to a return, or to the head of a block in `stops` (not `bb` itself when `first`).
+/// The paths of block `bb` from `f` under `facts`: to a return, to the head of a block in `stops` (not `bb` itself when `first`), or to a call of a row (`tv_mt::ML`).
 #[verifier::spinoff_prover]
 pub fn mt(x: &Mx, bi: usize, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts: &mut Vec<Fact>, f: SF, bb: usize, first: bool, fuel: usize) -> (r: Option<MT>)
     requires tabs_ok(*x.m, *x.tb), old(a).wf(), sf_in(old(a).ns@, f), facts_in(old(a).ns@, old(facts)@), inst_body(*x.m, bi as nat) == Some(*b),
@@ -272,9 +271,6 @@ pub fn mt(x: &Mx, bi: usize, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts:
         },
     decreases fuel, 1nat, MT::End(ML::Dead), 0nat,
 {
-    hide(mt_right);
-    hide(mt_in);
-    hide(sframe);
     let ghost (a0, f0, fs0) = (*a, f, facts@);
     let f = settle_sf(a, facts, f);
     let ghost f1 = f;

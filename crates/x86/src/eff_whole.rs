@@ -110,6 +110,16 @@ proof fn lemma_made(w: World, kn: Known, r: EffRow, c: ECall, o: EOut, f: MachIo
     }
 }
 
+/// Functions are where they were at the call.
+proof fn lemma_honest(old: Places, me: crate::eff::MirEnv, pl: Places, u: ctmir::sem_eff_same::Upto)
+    requires env_good(env_of(|_h, _c| arbitrary(), old)), agree(u, env_of(me, old), env_of(me, pl)),
+    ensures honest(pl),
+{
+    let d = env_of(|_h, _c| arbitrary(), old);
+    assert(fixed(env_of(me, old), env_of(me, pl)));
+    assert forall|i: ctmir::mir::InstanceDef| 0 < #[trigger] (pl.func)(i) < 0x1_0000_0000_0000_0000 by { assert((d.func)(i) == (env_of(me, pl).func)(i)); }
+}
+
 /// What `lemma_fits` needs of one number of steps, of MIR and of the machine.
 proof fn lemma_one(w: World, t: Boot, kn: Known, r: EffRow, x: Start, c: ECall, me: crate::eff::MirEnv, pl: Places, fuel: nat, f: MachIo)
     requires main_call(w, t, r, x, c), eff_fits(w, kn, r, c, me, pl), no_return(w.m, r.inst as nat), f == mach_io(w.img, x, boot_ret(t, x.base), x.s.gpr[4]),
@@ -136,12 +146,13 @@ proof fn lemma_some(w: World, t: Boot, kn: Known, r: EffRow, x: Start, c: ECall,
 }
 
 proof fn lemma_fits(w: World, t: Boot, kn: Known, r: EffRow, x: Start, c: ECall, me: crate::eff::MirEnv, pl: Places)
-    requires mem_apart(c.mem), main_call(w, t, r, x, c), eff_fits(w, kn, r, c, me, pl), no_return(w.m, r.inst as nat),
+    requires mem_apart(c.mem), env_good(env_of(|_h, _c| arbitrary(), c.pl)), main_call(w, t, r, x, c), eff_fits(w, kn, r, c, me, pl), no_return(w.m, r.inst as nat),
     ensures fits(w.m, r.inst as nat, (x.base + t.recs) as nat, x.s.gpr[6], mach_io(w.img, x, boot_ret(t, x.base), x.s.gpr[4]), me, pl),
 {
     let (i, at, mode, f) = (r.inst as nat, (x.base + t.recs) as nat, x.s.gpr[6], mach_io(w.img, x, boot_ret(t, x.base), x.s.gpr[4]));
     let e = env_of(me, pl);
     lemma_main_out(w, t, r, x, c, me, pl, 0);
+    lemma_honest(c.pl, me, pl, reach(c.mem));
     assert forall|n: nat| exists|fuel: nat| allowed(#[trigger] main_out(w.m, i, e, at, mode, fuel), #[trigger] f(n)) by {
         let fuel = lemma_some(w, t, kn, r, x, c, me, pl, n);
         assert(allowed(main_out(w.m, i, e, at, mode, fuel), f(n)));

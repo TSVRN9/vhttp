@@ -30,7 +30,7 @@ use crate::state::{le_bytes, mapped, state_ok, wrap, writable};
 use crate::step::env_ok;
 use crate::step::{End, Env};
 #[cfg(verus_keep_ghost)]
-use crate::whole::{answers, env_of, mem_apart};
+use crate::whole::{answers, dying, env_of, mem_apart};
 use crate::whole::{MachIo, Places};
 use ctmir::mir::{Body, InstanceDef, MirCrate, RigidTy, Ty};
 #[cfg(verus_keep_ghost)]
@@ -374,14 +374,14 @@ pub open spec fn both_back(w: World, kn: Known, r: EffRow, x: ECall, n: nat, o: 
         && (run_at(w, x.e, x.lay, x.s, n).end matches End::Returned(s2) && exists|l2: Lie| #[trigger] eff_out(w, kn, r, x, bs, mem2, l2, s2))
 }
 
-/// The machine, `n` steps on, is in a run whose MIR ends as `o`: if it has returned, so has MIR; else its exchanges are among MIR's. A panic of MIR's is an end
-/// after which the machine goes on by itself, and does not return.
+/// The machine, `n` steps on, is in a run whose MIR ends as `o`: if it has returned, so has MIR; else its exchanges are among MIR's. After a panic of MIR's
+/// the machine writes to stderr and exits (`whole::dying`), and does not return.
 pub open spec fn follows(w: World, kn: Known, r: EffRow, x: ECall, n: nat, o: EOut) -> bool {
     let io = call_io(w, x)(n);
     if o matches EOut::Stop(Er::Ub(_), _) { true } else if run_at(w, x.e, x.lay, x.s, n).end is Returned { both_back(w, kn, r, x, n, o) } else {
         match o {
             EOut::Ret(_, _, q) | EOut::Exit(q) | EOut::Fuel(q) => prefix(io, io_in(q)),
-            EOut::Stop(Er::Panic, q) => prefix(io, io_in(q)) || prefix(io_in(q), io),
+            EOut::Stop(Er::Panic, q) => prefix(io, io_in(q)) || prefix(io_in(q), io) && dying(io.skip(q.len() as int)),
             EOut::Stop(_, _) => false,
         }
     }

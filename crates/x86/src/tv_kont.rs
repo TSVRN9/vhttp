@@ -109,6 +109,7 @@ pub proof fn lemma_back_under(m: MirCrate, cp: CallPolicy, c: KV, ks: Seq<KV>, g
 }
 
 /// The caller `c` of a body that waits on a call waits too.
+#[verifier::spinoff_prover]
 pub proof fn lemma_calls_under(m: MirCrate, cp: CallPolicy, c: KV, ks: Seq<KV>, j: nat, cf: Frame, w: nat, h: Frame, tr: Seq<Event>, n: nat, fr: Frame, t: Seq<Event>)
     requires calls(m, cp, ks, j, cf, w, h, tr), popped(m, cp, c, h, n, fr, t),
     ensures calls(m, cp, seq![c] + ks, j, cf, w + pw(n), fr, tr + t),
@@ -116,7 +117,10 @@ pub proof fn lemma_calls_under(m: MirCrate, cp: CallPolicy, c: KV, ks: Seq<KV>, 
     let (n1, w2, g, t1, t2) = choose|n1: nat, w2: nat, g: Frame, t1: Seq<Event>, t2: Seq<Event>| pw(n1) + w2 <= w && tr == t1 + t2
         && #[trigger] mrun(m, cp, j, cf, n1, g, t1) && #[trigger] mark(w2, t2) && back(m, cp, ks, g, w2, h, t2);
     lemma_back_under(m, cp, c, ks, g, w2, h, t2, n, fr, t);
-    assert(tr + t =~= t1 + (t2 + t) && mark(w2 + pw(n), t2 + t));
+    let (w3, t3) = ((w2 + pw(n)) as nat, t2 + t);
+    assert(back(m, cp, seq![c] + ks, g, w3, fr, t3) && mark(w3, t3));
+    assert(tr + t =~= t1 + t3);
+    assert(pw(n1) + w3 <= w + pw(n));
 }
 
 /// The call at the end of a block that has `f` fuel.

@@ -83,7 +83,7 @@ proof fn lemma_byte_shift(w: u64, i: nat, k: nat)
 }
 
 /// `n` bytes of a register from byte `i` on.
-proof fn lemma_part(f: spec_fn(int) -> u8, w: u64, o: int, i: nat, n: u8)
+pub proof fn lemma_part(f: spec_fn(int) -> u8, w: u64, o: int, i: nat, n: u8)
     requires n_ok(n), i + n <= 8, forall|k: int| 0 <= k < n ==> #[trigger] f(o + k) == byte_of(w, (i + k) as int),
     ensures rd_le(f, o, n as nat) == (w as nat / pow2(8 * i)) % bmod(n),
 {
@@ -142,7 +142,7 @@ proof fn lemma_shr(v: u64, i: usize)
 }
 
 /// Bytes `i..i + n` of the word `w`.
-fn x_sub(a: &mut Arena, w: usize, i: usize, n: u8) -> (t: usize)
+pub fn x_sub(a: &mut Arena, w: usize, i: usize, n: u8) -> (t: usize)
     requires old(a).wf(), old(a).has(w), n_ok(n), i + n <= 8,
     ensures grew(*old(a), *final(a), t), forall|q: Rho| #[trigger] val(final(a).ns@, q, t) == (val(old(a).ns@, q, w) as nat / pow2(8 * i as nat)) % bmod(n),
 {
@@ -587,7 +587,7 @@ fn x_elems(a: &mut Arena, facts: &Vec<Fact>, n: usize, z: usize, e: &Sh, v: &SV,
 pub open spec fn lifted(ns: Seq<Node>, l: SV, c: CVal) -> bool { sv_in(ns, l) && forall|q: Rho| #[trigger] sval(ns, q, l) == cv(c) }
 
 /// A constant of ints, tuples and ADTs as terms.
-fn lift(a: &mut Arena, c: &CVal) -> (r: Option<SV>)
+pub fn lift(a: &mut Arena, c: &CVal) -> (r: Option<SV>)
     requires old(a).wf(),
     ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(l) ==> lifted(final(a).ns@, l, *c),
     decreases c,
