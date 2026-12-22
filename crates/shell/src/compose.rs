@@ -293,10 +293,8 @@ proof fn lemma_moved_keys(a: SpecQuicServer, b: SpecQuicServer, h: KpHist) -> (n
         quic::api_spec::p4d_order::lemma_kp_reach_refl(h);
         return h;
     }
-    assert(key_carried(a, b)) by {
-        hide(key_carried);
-        quictls::api::lemma_key_step(a, b);
-    }
+    quictls::api::lemma_key_step(a, b);
+    assert(key_carried(a, b));
     choose|n: KpHist| #[trigger] key_moved(a, h, b, n)
 }
 
