@@ -863,10 +863,12 @@ impl<D: Disk> Pager<D> {
                 &&& after_crash(dev@.media, Some(trim(p.pgs())))
                 &&& p.faulty() == dev@.faulty
                 &&& steps(dev@, p.dev(), any())
+                &&& calls(dev@, p.dev()) <= open_calls(p.room().log as int, dev@.blocks() as int)
                 &&& unhurt(dev@, p.dev())
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
+                &&& gave_up(dev@, e.dev@)
                 &&& unhurt(dev@, e.dev@)
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
             },
@@ -891,7 +893,13 @@ impl<D: Disk> Pager<D> {
         }
         let d = match vol.read(0) {
             Ok(d) => d,
-            Err(why) => return Err(NotOpened { why, dev: vol.into_dev() }),
+            Err(why) => {
+                proof {
+                    let cap = vol.cap() as int;
+                    assert(calls(dev@, vol.dev()) <= open_calls(cap, dev@.blocks() as int));
+                }
+                return Err(NotOpened { why, dev: vol.into_dev() });
+            },
         };
         let m1 = Meta {
             head: read_le64(&d, 0, Ghost(m.head)),

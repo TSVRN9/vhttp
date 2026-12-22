@@ -1924,6 +1924,7 @@ impl Log {
             r is Err ==> old(dev)@.faulty,
             part.steps(old(dev)@, final(dev)@, any()),
             final(dev)@.trace.len() > old(dev)@.trace.len(),
+            calls(old(dev)@, final(dev)@) <= 2,
             sure(part.on(old(dev)@)) && (exists|w: Image| #[trigger] part.on(old(dev)@).crash_image(w) && starts(w)) ==> part.steps(
                 old(dev)@,
                 final(dev)@,

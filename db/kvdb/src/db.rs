@@ -14,6 +14,8 @@ use db_txn::store::VersionedStore;
 use dbpager::kv::*;
 #[cfg(verus_only)]
 use dbpager::pager::too_small;
+#[cfg(verus_only)]
+use dbpager::store::{gave_up, open_calls};
 use dbpager::vol::NotOpened;
 #[allow(unused_imports)]
 use dbspec::bytes::*;
@@ -111,10 +113,12 @@ pub fn open_known<D: Disk>(dev: D) -> (r: Result<Db<D>, NotOpened<D>>)
             &&& d.state() == d.init()
             &&& d.waiting() == 0
             &&& steps(dev@, device(&d), any())
+            &&& db_disk::disk::calls(dev@, device(&d)) <= open_calls(d.store().kv().room().log as int, dev@.blocks() as int)
             &&& harmless(dev@, device(&d))
         },
         r matches Err(e) ==> {
             &&& steps(dev@, e.dev@, any())
+            &&& gave_up(dev@, e.dev@)
             &&& harmless(dev@, e.dev@)
             &&& dev@.faulty || dev@.blocks() > usize::MAX
         },

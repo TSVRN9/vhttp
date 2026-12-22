@@ -810,6 +810,7 @@ impl Journal {
         ensures
             part.steps(old(dev)@, final(dev)@, any()),
             final(dev)@.dead ==> r is Err,
+            calls(old(dev)@, final(dev)@) <= 5,
             journal_sure(part.on(old(dev)@)) ==> part.steps(old(dev)@, final(dev)@, journal_reopens(part.on(old(dev)@))),
             r matches Ok((j, recs)) ==> {
                 let rs = recs@.map_values(|x: Vec<u8>| x@);

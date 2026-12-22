@@ -1128,12 +1128,15 @@ impl<D: Disk> Store<D> {
                 &&& d.faulty() == dev@.faulty
                 &&& covers(d.file(), d.synced())
                 &&& steps(dev@, d.dev(), any())
+                &&& 2 <= d.cap() < dev@.blocks()
+                &&& calls(dev@, d.dev()) <= open_calls(d.cap(), dev@.blocks() as int)
                 &&& file_sure(dev@.media) || !dev@.faulty ==> forall|t: Pgs| #[trigger]
                     picks(d.file(), t) ==> after_crash(dev@.media, Some(trim(redo(t, d.synced()))))
                 &&& file_sure(dev@.media) ==> steps(dev@, d.dev(), tame(dev@.media))
             },
             r matches Err((e, d)) ==> {
                 &&& steps(dev@, d@, any())
+                &&& gave_up(dev@, d@)
                 &&& file_sure(dev@.media) ==> steps(dev@, d@, tame(dev@.media))
                 &&& dev@.faulty || !file_sure(dev@.media)
             },
@@ -1168,6 +1171,10 @@ impl<D: Disk> Store<D> {
                 lemma_opens_steps(m0, d0, duo.dev());
             }
         }
+        proof {
+            duo.lemma_quiet();
+            lemma_open_calls(duo.n() as int, d0.blocks() as int);
+        }
         Self::rooted_open(duo, recs, Ghost(d0))
     }
 
@@ -1192,12 +1199,15 @@ impl<D: Disk> Store<D> {
                 &&& d.faulty() == d0.faulty
                 &&& covers(d.file(), d.synced())
                 &&& steps(d0, d.dev(), any())
+                &&& d.duo.n() == duo.n()
+                &&& calls(duo.dev(), d.dev()) <= rooted_calls(duo.n() as int, duo.count() as int)
                 &&& file_sure(d0.media) || !d0.faulty ==> forall|t: Pgs| #[trigger]
                     picks(d.file(), t) ==> after_crash(d0.media, Some(trim(redo(t, d.synced()))))
                 &&& file_sure(d0.media) ==> steps(d0, d.dev(), tame(d0.media))
             },
             r matches Err((e, d)) ==> {
                 &&& steps(d0, d@, any())
+                &&& calls(duo.dev(), d@) <= rooted_calls(duo.n() as int, duo.count() as int)
                 &&& file_sure(d0.media) ==> steps(d0, d@, tame(d0.media))
                 &&& d0.faulty || !file_sure(d0.media)
             },
@@ -1257,6 +1267,11 @@ impl<D: Disk> Store<D> {
             lemma_root_bytes(rs);
             lemma_root_bytes(rs1);
         }
+        proof {
+            o.lemma_quiet();
+            lemma_log_calls(k as int, encode(rs1).len());
+            lemma_table_counts(n0 as int, n as int);
+        }
         let r = duo.turn(&recs);
         let ghost o1 = duo;
         proof {
@@ -1307,12 +1322,15 @@ impl<D: Disk> Store<D> {
                 &&& d.faulty() == d0.faulty
                 &&& covers(d.file(), d.synced())
                 &&& steps(d0, d.dev(), any())
+                &&& d.duo.n() == duo.n()
+                &&& calls(duo.dev(), d.dev()) <= rooted_calls(duo.n() as int, duo.count() as int) - log_calls(duo.n() as int)
                 &&& file_sure(d0.media) || !d0.faulty ==> forall|t: Pgs| #[trigger]
                     picks(d.file(), t) ==> after_crash(d0.media, Some(trim(redo(t, d.synced()))))
                 &&& file_sure(d0.media) ==> steps(d0, d.dev(), tame(d0.media))
             },
             r matches Err((e, d)) ==> {
                 &&& steps(d0, d@, any())
+                &&& calls(duo.dev(), d@) <= rooted_calls(duo.n() as int, duo.count() as int) - log_calls(duo.n() as int)
                 &&& file_sure(d0.media) ==> steps(d0, d@, tame(d0.media))
                 &&& d0.faulty || !file_sure(d0.media)
             },
@@ -1369,6 +1387,10 @@ impl<D: Disk> Store<D> {
             if sure {
                 lemma_same_tables(o, o1, a0, a, r1, n0);
             }
+        }
+        proof {
+            lemma_log_calls(k as int, encode(rs2).len());
+            lemma_table_counts(n0, n as int);
         }
         let r = duo.turn(&recs);
         let ghost o3 = duo;
@@ -1500,6 +1522,59 @@ proof fn lemma_none_rests(t: Tree, f: PagesView, n: int)
         assert(m.lows[p / 508] == blank());
         assert(m.page_ver(p) == 0);
     }
+}
+
+/// The most calls that write the log anew, `n` blocks, whatever is in it.
+pub open spec fn log_calls(n: int) -> int {
+    cap_of(n) + n / 2 / 1361 + 10
+}
+
+proof fn lemma_log_calls(n: int, len: nat)
+    requires
+        len <= DATA * (cap_of(n) + 2),
+        2 <= cap_of(n),
+    ensures
+        chunks_len(len) + n / 2 / 1361 + 8 <= log_calls(n),
+{
+    db_disk::log::lemma_chunks_more(len, (DATA * (cap_of(n) + 2)) as nat);
+}
+
+/// Fewer pages have no more tables.
+proof fn lemma_table_counts(a: int, b: int)
+    requires
+        0 <= a <= b,
+    ensures
+        low_count(a) <= low_count(b),
+        mid_count(a) <= mid_count(b),
+{
+}
+
+/// Those of an open once the log is found: it is written twice, and between them each table of `f` blocks of pages once.
+pub open spec fn rooted_calls(n: int, f: int) -> int {
+    2 * log_calls(n) + low_count(page_count(f)) + mid_count(page_count(f)) + 1
+}
+
+/// The most writes and flushes of an open of `blocks` blocks when the log has room for `cap` of batches: the log is written twice, and
+/// each table once, which is 1 block in 508. No page is among them.
+pub open spec fn open_calls(cap: int, blocks: int) -> int {
+    29 + 2 * (cap + (cap + 5) / 1360) + low_count(page_count(blocks)) + mid_count(page_count(blocks))
+}
+
+/// An open that failed made no more calls than one that finds a log of some size, or found none.
+pub open spec fn gave_up(a: DiskState, b: DiskState) -> bool {
+    calls(a, b) <= 8 || exists|cap: int| 2 <= cap < a.blocks() && calls(a, b) <= #[trigger] open_calls(cap, a.blocks() as int)
+}
+
+proof fn lemma_open_calls(n: int, blocks: int)
+    requires
+        0 <= n < blocks,
+        2 <= cap_of(n),
+    ensures
+        8 + rooted_calls(n, blocks - 1 - n) <= open_calls(cap_of(n), blocks),
+        cap_of(n) < blocks,
+{
+    lemma_more_room(blocks - 1 - n, blocks);
+    lemma_table_counts(page_count(blocks - 1 - n), page_count(blocks));
 }
 
 /// The most calls of a checkpoint of `n` pages when the log has room for `cap` blocks of batches: each page once, its table and that one's

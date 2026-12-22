@@ -731,10 +731,12 @@ impl<D: Disk> TreeKv<D> {
                 &&& k.faulty() == dev@.faulty
                 &&& recovers_to(dev@.media).contains(Some(k.view()))
                 &&& steps(dev@, k.dev(), any())
+                &&& calls(dev@, k.dev()) <= open_calls(k.room().log as int, dev@.blocks() as int)
                 &&& harmless(dev@, k.dev())
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
+                &&& gave_up(dev@, e.dev@)
                 &&& harmless(dev@, e.dev@)
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
             },

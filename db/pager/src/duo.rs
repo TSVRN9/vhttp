@@ -120,6 +120,7 @@ fn put_head<D: Disk>(dev: &mut D, n: u64) -> (r: Result<(), IoError>)
         old(dev)@.ready(),
         n < old(dev)@.blocks(),
     ensures
+        calls(old(dev)@, final(dev)@) <= 2,
         final(dev)@.dead == (r is Err),
         r is Err ==> old(dev)@.faulty,
         r is Ok ==> final(dev)@.media == old(dev)@.media.write(0, stamp(0, head(n))).flushed(),
@@ -217,6 +218,7 @@ fn find_head<D: Disk>(dev: &mut D) -> (r: Result<u64, WalError>)
     requires
         old(dev)@.ready(),
     ensures
+        calls(old(dev)@, final(dev)@) <= 3,
         steps(old(dev)@, final(dev)@, any()),
         duo_sure(old(dev)@.media) ==> steps(old(dev)@, final(dev)@, opens(old(dev)@.media)),
         r matches Ok(n) ==> {
@@ -959,6 +961,7 @@ impl<D: Disk> Duo<D> {
         ensures
             r matches Ok((d, recs)) ==> {
                 &&& steps(dev@, d.dev(), any())
+                &&& calls(dev@, d.dev()) <= 8
                 &&& d.inv()
                 &&& !d.dead()
                 &&& d.log()@.synced == recs@.map_values(|x: Vec<u8>| x@)
@@ -980,6 +983,7 @@ impl<D: Disk> Duo<D> {
             },
             r matches Err((e, d)) ==> {
                 &&& steps(dev@, d@, any())
+                &&& calls(dev@, d@) <= 8
                 &&& !(e is Full)
                 &&& e is Io ==> dev@.faulty
                 &&& e is Corrupt ==> dev@.faulty || !duo_sure(dev@.media)

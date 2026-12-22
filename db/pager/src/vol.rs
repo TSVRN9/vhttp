@@ -489,10 +489,13 @@ impl<D: Disk> Vol<D> {
                 &&& v.faulty() == dev@.faulty
                 &&& !dev@.faulty || file_sure(dev@.media) ==> v.came_from(dev@.media)
                 &&& steps(dev@, v.dev(), any())
+                &&& 2 <= v.cap() < dev@.blocks()
+                &&& calls(dev@, v.dev()) <= open_calls(v.cap() as int, dev@.blocks() as int)
                 &&& file_sure(dev@.media) ==> unhurt(dev@, v.dev())
             },
             r matches Err(e) ==> {
                 &&& steps(dev@, e.dev@, any())
+                &&& gave_up(dev@, e.dev@)
                 &&& file_sure(dev@.media) ==> unhurt(dev@, e.dev@)
                 &&& dev@.faulty || !file_sure(dev@.media) || dev@.blocks() > usize::MAX
             },
