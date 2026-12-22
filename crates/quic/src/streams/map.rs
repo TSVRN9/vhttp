@@ -167,6 +167,8 @@ impl Streams {
         let ghost s0 = *self;
         proof {
             lemma_entries_bound(s0);
+            lemma_entries_room(s0);
+            assert(s0.ids.peer_opened_spec(x % 4 == 0) < s0.ids.peer_limit_spec(x % 4 == 0));
             assert forall|k: int| 0 <= k < s0.entries@.len() implies (#[trigger] s0.entries@[k]).id != x by {
                 assert(created(s0.ids, s0.entries@[k].id));
                 s0.ids.lemma_wf();

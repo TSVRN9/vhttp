@@ -571,6 +571,7 @@ impl Streams {
         let e = Entry { id, recv: None, send: Some(p), queued: false, released: false };
         proof {
             lemma_entries_bound(s0);
+            lemma_entries_room(s0);
         }
         let Ghost(r) = self.entries.em_insert_due_b(e, Tracked(bud));
         if fin {

@@ -3155,6 +3155,41 @@ proof fn lemma_entries_bound(st: Streams)
     assert(st.live_peer_streams(false) <= MAX_LOCAL_STREAMS);
 }
 
+/// A stream the ids still allow has room in the map: the count its kind adds to is under its cap.
+proof fn lemma_entries_room(st: Streams)
+    requires
+        st.wf(),
+    ensures
+        forall|b: bool| #[trigger] st.ids.peer_opened_spec(b) < st.ids.peer_limit_spec(b) ==> st.entries@.len()
+            < max_entries(),
+        st.ids.local_uni_spec().used_spec() < MAX_OWN_UNI ==> st.entries@.len() < max_entries(),
+{
+    reveal(wf_limits);
+    reveal(wf_flow);
+    reveal(wf_send_buf);
+    reveal(wf_entries);
+    let s = st.entries@;
+    st.ids.lemma_wf();
+    lemma_sum_kind_nonneg(s, 4);
+    lemma_sum_kind_nonneg(s, 6);
+    assert(st.ids.peer_side_ok(true));
+    assert(st.ids.peer_side_ok(false));
+    assert forall|k: int| 0 <= k < s.len() implies (#[trigger] s[k]).id % 4 != 1 by {
+        assert(entry_ok(s[k], st.rx_bidi, st.rx_uni));
+    }
+    lemma_len_kinds(s);
+    assert forall|k: int| 0 <= k < s.len() && (#[trigger] s[k]).id % 4 == 3 implies s[k].id / 4
+        < st.ids.local_uni_spec().used_spec() by {
+        assert(created(st.ids, s[k].id));
+    }
+    lemma_sum7_le(s, st.ids.local_uni_spec().used_spec() as nat);
+    lemma_entries_bound(st);
+    assert(sum(s, 4) <= MAX_LOCAL_STREAMS && sum(s, 6) <= MAX_LOCAL_STREAMS);
+    assert(sum(s, 7) <= MAX_OWN_UNI) by {
+        st.ids.lemma_wf();
+    }
+}
+
 /// Entry `i` of `t1` with its sending part's slot reaped (`ne`, all but the slot as before): the entry invariants
 /// hold on, the sums but the reservation and the weight are unchanged, and those two do not grow.
 proof fn lemma_reap_entry(
