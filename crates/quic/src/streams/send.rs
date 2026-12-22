@@ -762,6 +762,7 @@ impl Streams {
             lemma_entries_bound(s0);
         }
         let Ghost(r) = self.entries.em_insert_due_b(e, Tracked(bud));
+        self.ends = Ghost(self.ends@.insert(id, 0));
         if fin {
             self.fins = Ghost(self.fins@.insert(id));
         }

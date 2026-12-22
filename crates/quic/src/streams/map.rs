@@ -82,6 +82,7 @@ impl Streams {
         let e = Entry { id: x, recv: Some(recv), send, queued: false, released: false };
         let (Ghost(r), Ghost(c)) = self.entries.em_insert(e);
         self.rtr = Ghost(self.rtr@.insert(x, Seq::empty()));
+        self.ends = Ghost(if bidi { self.ends@.insert(x, 0) } else { self.ends@ });
         proof {
             lemma_open_one(s0, *self, x, r as int, e);
             lemma_part_push(s0, *self, r as int, e);
@@ -474,6 +475,7 @@ impl Streams {
         tick(Tracked(bud), 2);
         let Ghost(r) = self.entries.em_insert_b(e, Tracked(bud));
         self.rtr = Ghost(self.rtr@.insert(x, Seq::empty()));
+        self.ends = Ghost(if bidi { self.ends@.insert(x, 0) } else { self.ends@ });
         proof {
             lemma_open_one(s0, *self, x, r as int, e);
             lemma_part_push(s0, *self, r as int, e);

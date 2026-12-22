@@ -796,6 +796,7 @@ impl Streams {
             let cs = &mut self.conn_send;
             poll_stream(&mut p, id, cs, room, out, Ghost(s0), Ghost(pre), Ghost(budget));
             e.send = Some(p);
+            self.ends = Ghost(self.ends@.insert(k, p.sent_end_spec() as nat));
         }
         let ghost ne = e;
         let _ = self.entries.em_swap(k, Ghost(i), &mut e);
@@ -2483,6 +2484,7 @@ impl Streams {
             let cs = &mut self.conn_send;
             poll_stream_b(&mut p, id, cs, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud));
             e.send = Some(p);
+            self.ends = Ghost(self.ends@.insert(k, p.sent_end_spec() as nat));
         }
         let ghost ne = e;
         proof {

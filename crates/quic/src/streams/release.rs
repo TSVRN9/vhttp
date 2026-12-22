@@ -85,6 +85,7 @@ impl Streams {
                 assert(s1.is_released(x) == (s0.is_released(x) || x == id));
             }
             assert forall|j: u64| #[trigger] self.send_reset(j) == s0.send_reset(j) by {}
+            lemma_grants_trans(s0, s1, *self);
             lemma_release_post(s0, *self, id);
         }
     }
@@ -172,6 +173,7 @@ impl Streams {
                 assert(s1.is_released(x) == (s0.is_released(x) || x == id));
             }
             assert forall|j: u64| #[trigger] self.send_reset(j) == s0.send_reset(j) by {}
+            lemma_grants_trans(s0, s1, *self);
             lemma_release_post(s0, *self, id);
         }
     }
