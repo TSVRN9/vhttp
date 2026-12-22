@@ -948,6 +948,41 @@ pub proof fn lemma_each_rows(b: SQuery, sc: Scope, args: SArgs, db: SDb)
     hide(first_cost);
     hide(after_widen);
     hide(widened_cost);
+    hide(each_rows);
+    hide(each_cost);
+    lemma_each_answer(b, sc, args, db);
+    lemma_each_price(b, sc, args, db);
+}
+
+/// Its first half.
+proof fn lemma_each_answer(b: SQuery, sc: Scope, args: SArgs, db: SDb)
+    ensures
+        each_rows(b, sc, args, db) == match first_rows(before(b, sc.len()), db) {
+            Err(e) => Err(e),
+            Ok(ws) => match widen(ws, args, sc, db) {
+                Err(e) => Err(e),
+                Ok(src) => after_widen(b, src),
+            },
+        },
+{
+    hide(first_rows);
+    hide(after_widen);
+}
+
+/// Its second half.
+proof fn lemma_each_price(b: SQuery, sc: Scope, args: SArgs, db: SDb)
+    ensures
+        ({
+            let q = before(b, sc.len());
+            each_cost(b, sc, args, db) == match first_rows(q, db) {
+                Err(_) => first_cost(q, db),
+                Ok(ws) => then(first_cost(q, db), widened_cost(b, ws, widen(ws, args, sc, db), widen_cost(ws, args, sc, db))),
+            }
+        }),
+{
+    hide(first_rows);
+    hide(first_cost);
+    hide(widened_cost);
 }
 
 pub proof fn lemma_hidden_last(subs: Seq<SSub>, params: Seq<SVal>, outer: Seq<SLevel>, n: nat, db: SDb)
