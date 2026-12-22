@@ -813,6 +813,7 @@ impl Section {
         let rec = self.recs.get(i);
         proof {
             assert(rec_ok(self.arena@.len(), self.recs@[i as int]));
+            self.arena.lemma_wf();
         }
         if rec.kind == 2 {
             static_entry(rec.sidx as u64).unwrap().1[j]
@@ -898,6 +899,7 @@ impl Section {
         let rec = self.recs.get(i);
         proof {
             assert(rec_ok(self.arena@.len(), self.recs@[i as int]));
+            self.arena.lemma_wf();
         }
         if rec.kind == 0 {
             let s = rec.at as usize;
@@ -939,6 +941,7 @@ impl Section {
         hide(recs_view);
         proof {
             self.lemma_value(i as int);
+            self.arena.lemma_wf();
         }
         let rec = self.recs.get(i);
         if rec.kind == 2 {

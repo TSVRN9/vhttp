@@ -1297,6 +1297,7 @@ impl EntryMap {
                     avl::ht(t0) <= map_ht(),
                     emap_ht1() == map_ht() + 1,
             ;
+            assert(c_ins() == avl::c_split6() * emap_ht1() + avl::c_join() * emap_ht1()) by (compute_only);
         }
         (Ghost(na as usize), Ghost(cs + cj))
     }
@@ -2049,6 +2050,7 @@ impl EntryMap {
                     emap_ht1() == map_ht() + 1,
             ;
             assert(max_entries() == 203) by (compute_only);
+            assert(c_rm_root() == avl::c_join2() * emap_ht1() + 3 * (avl::c_pop() * emap_ht1())) by (compute_only);
         }
         let t2 = avl::join2_b(l, r, Tracked(bud));
         self.t = t2;

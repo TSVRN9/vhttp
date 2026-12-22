@@ -324,6 +324,7 @@ pub(super) fn fill_all(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, s0
         off <= _s,
         _e == off + data@.len(),
         s0 < me2 <= VARINT_MAX,
+        me2 - s0 <= usize::MAX,
         me2 - s0 <= (_e - _s) + 4 * K,
     ensures
         r.0.wf(),
@@ -912,6 +913,7 @@ pub(super) fn gather(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64, 
         mfacts(mp(seq(m)), mp(seq(b)), _s0 as nat, _s as nat, e as nat, lc),
         // `split_frame`'s bound on the chunks the frame meets: the list below is exact for them.
         seq(m).len() <= e - _s,
+        e - _s <= usize::MAX - 1024,
     ensures
         r.0.0.wf(),
         cwf(r.0.0@),
@@ -1660,6 +1662,7 @@ pub(super) fn open_up(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat, S
         _f@ == mp(seq(t)),
         _f@.len() <= VARINT_MAX,
         s < e <= VARINT_MAX,
+        e - s <= usize::MAX - 1024,
     ensures
         r.0.1.wf() && cwf(r.0.1@) && zwf(r.0.2) && cwf(seq(r.0.0)) && cwf(seq(r.0.3)),
         r.0.1.cap() <= (e - s) + 1,
@@ -2033,6 +2036,7 @@ pub(super) fn rebuild(
             (off + data@.len()) as nat,
         ),
         off + data@.len() <= VARINT_MAX,
+        me2 - s0 <= usize::MAX,
         s0 <= (if lo >= off { lo } else { off }) < me2 <= VARINT_MAX,
         crate::avl::wf(a),
         keys_lt(a, s0),
@@ -2108,6 +2112,7 @@ pub(super) fn merge(
         s == (if lo >= off { lo } else { off }),
         e == off + data@.len(),
         s < e <= VARINT_MAX,
+        e - s <= usize::MAX - 1024,
     ensures
         cwf(seq(r.0)),
         crate::avl::wf(r.0),
@@ -2196,6 +2201,7 @@ impl Frags {
             s == (if _lo >= off { _lo } else { off }),
             e == off + data@.len(),
             s < e <= VARINT_MAX,
+            e - s <= usize::MAX - 1024,
             nh == put(old(self).view(), _lo as nat, off as nat, data@).dom().len(),
             nc == runs(put(old(self).view(), _lo as nat, off as nat, data@).dom()),
         ensures
@@ -2226,12 +2232,35 @@ impl Frags {
         Ghost(work)
     }
 
+    /// A frame whose result holds at most `usize::MAX - 1024` bytes brings at most that many, onto fewer runs.
+    pub(super) proof fn lemma_fits(&self, lo: u64, off: u64, d: Seq<u8>)
+        requires
+            self.wf(),
+            put(self.view(), lo as nat, off as nat, d).dom().len() <= usize::MAX - 1024,
+        ensures
+            self.count_spec() < usize::MAX,
+            (off + d.len()) - (if lo >= off { lo } else { off }) <= usize::MAX - 1024,
+    {
+        let s = (if lo >= off { lo } else { off }) as nat;
+        let e = (off + d.len()) as nat;
+        let p = put(self.view(), lo as nat, off as nat, d).dom();
+        assert(p =~= self.view().dom() + Set::range(s, e));
+        vstd::set_lib::lemma_len_subset(self.view().dom(), p);
+        lemma_runs_le_len(self.view().dom());
+        if s < e {
+            vstd::set_lib::range_set_properties::<nat>(s, e);
+            vstd::set_lib::lemma_len_subset(Set::range(s, e), p);
+        }
+    }
+
     /// `insert`, and its cost (D3): the all-held check by the walk, then one split pair, the merge into fresh pieces, and
     /// the joins. The cost is bounded in the spec's form and additively, `112 (h + 1) + 11 d + 1699`.
     pub(super) fn insert_w(&mut self, lo: u64, off: u64, data: &[u8]) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
             off + data@.len() <= VARINT_MAX,
+            // The bytes held after it fit `usize` (so do the list lengths and counts below them).
+            put(old(self).view(), lo as nat, off as nat, data@).dom().len() <= usize::MAX - 1024,
         ensures
             final(self).wf(),
             final(self).view() == put(old(self).view(), lo as nat, off as nat, data@),
@@ -2246,6 +2275,7 @@ impl Frags {
         let ghost h = ht(self.t);
         proof {
             lemma_put_same(self.view(), lo as nat, off as nat, data@);
+            self.lemma_fits(lo, off, data@);
             lemma_ins_cost(h, data@.len(), 0, 0, 0);
         }
         let s = if lo >= off {
@@ -2284,6 +2314,8 @@ impl Frags {
         requires
             old(self).wf(),
             off + data@.len() <= VARINT_MAX,
+            // The bytes held after it fit `usize` (so do the list lengths and counts below them).
+            put(old(self).view(), lo as nat, off as nat, data@).dom().len() <= usize::MAX - 1024,
         ensures
             final(self).wf(),
             final(self).view() == put(old(self).view(), lo as nat, off as nat, data@),
@@ -2308,6 +2340,8 @@ impl Frags {
         requires
             old(self).wf(),
             off + data@.len() <= VARINT_MAX,
+            // The bytes held after it fit `usize` (so do the list lengths and counts below them).
+            put(old(self).view(), lo as nat, off as nat, data@).dom().len() <= usize::MAX - 1024,
         ensures
             final(self).wf(),
             final(self).view() == put(old(self).view(), lo as nat, off as nat, data@),
@@ -2428,6 +2462,7 @@ pub(super) fn fill_all_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, 
         off <= _s,
         _e == off + data@.len(),
         s0 < me2 <= VARINT_MAX,
+        me2 - s0 <= usize::MAX,
         me2 - s0 <= (_e - _s) + 4 * K,
         old(bud).n() >= 2 * (me2 - s0) + 3 * npc(me2 - s0) + 1,
     ensures
@@ -2656,6 +2691,7 @@ pub(super) fn gather_b(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64
         keys_ge(b, e),
         mfacts(mp(seq(m)), mp(seq(b)), _s0 as nat, _s as nat, e as nat, lc),
         seq(m).len() <= e - _s,
+        e - _s <= usize::MAX - 1024,
         old(bud).n() >= 5 * seq(m).len() + 7 * (ht(b) + 1) + 4,
     ensures
         r.0.0.wf(),
@@ -2833,6 +2869,7 @@ pub(super) fn open_up_b(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat,
         _f@ == mp(seq(t)),
         _f@.len() <= VARINT_MAX,
         s < e <= VARINT_MAX,
+        e - s <= usize::MAX - 1024,
         old(bud).n() >= 82 * (ht(t) + 1) + 5 * (e - s) + 6,
     ensures
         r.0.1.wf() && cwf(r.0.1@) && zwf(r.0.2) && cwf(seq(r.0.0)) && cwf(seq(r.0.3)),
@@ -3032,6 +3069,7 @@ pub(super) fn rebuild_b(
             (off + data@.len()) as nat,
         ),
         off + data@.len() <= VARINT_MAX,
+        me2 - s0 <= usize::MAX,
         s0 <= (if lo >= off { lo } else { off }) < me2 <= VARINT_MAX,
         crate::avl::wf(a),
         keys_lt(a, s0),
@@ -3109,6 +3147,7 @@ pub(super) fn merge_b(
         s == (if lo >= off { lo } else { off }),
         e == off + data@.len(),
         s < e <= VARINT_MAX,
+        e - s <= usize::MAX - 1024,
         old(bud).n() >= 108 * (ht(t) + 1) + 9 * data@.len() + 1691,
     ensures
         cwf(seq(r.0)),
@@ -3152,6 +3191,7 @@ impl Frags {
             s == (if _lo >= off { _lo } else { off }),
             e == off + data@.len(),
             s < e <= VARINT_MAX,
+            e - s <= usize::MAX - 1024,
             nh == put(old(self).view(), _lo as nat, off as nat, data@).dom().len(),
             nc == runs(put(old(self).view(), _lo as nat, off as nat, data@).dom()),
             old(bud).n() >= 108 * (ht(old(self).t) + 1) + 9 * data@.len() + 1692,
@@ -3186,6 +3226,8 @@ impl Frags {
         requires
             old(self).wf(),
             off + data@.len() <= VARINT_MAX,
+            // The bytes held after it fit `usize` (so do the list lengths and counts below them).
+            put(old(self).view(), lo as nat, off as nat, data@).dom().len() <= usize::MAX - 1024,
             old(bud).n() >= 112 * (ht(old(self).t) + 1) + 11 * data@.len() + 1699,
         ensures
             final(self).wf(),
@@ -3200,6 +3242,7 @@ impl Frags {
         let ghost h = ht(self.t);
         proof {
             lemma_put_same(self.view(), lo as nat, off as nat, data@);
+            self.lemma_fits(lo, off, data@);
             lemma_ins_cost(h, data@.len(), 0, 0, 0);
         }
         tick(Tracked(bud), 1);
@@ -3235,6 +3278,8 @@ impl Frags {
         requires
             old(self).wf(),
             off + data@.len() <= VARINT_MAX,
+            // The bytes held after it fit `usize` (so do the list lengths and counts below them).
+            put(old(self).view(), lo as nat, off as nat, data@).dom().len() <= usize::MAX - 1024,
             old(bud).n() >= 11 * data@.len() + 15923,
         ensures
             final(self).wf(),

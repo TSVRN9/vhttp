@@ -698,10 +698,13 @@ proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
         conn_sat_open_inv(w),
 {
     lemma_sat_open_inv_a(w, p);
-    lemma_sat_open_inv_b(w, p);
+    lemma_sat_open_inv_ze(w, p);
+    lemma_sat_open_inv_zb(w, p);
+    lemma_sat_open_inv_zw(w, p);
+    lemma_sat_open_inv_c(w, p);
 }
 
-/// `lemma_sat_open_inv`'s first seven views (split for the rlimit: one seed in five ran out at fourteen).
+/// `lemma_sat_open_inv`'s first seven views (split for the rlimit: it ran out at fourteen, and the last seven at seven).
 proof fn lemma_sat_open_inv_a(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
@@ -726,15 +729,52 @@ proof fn lemma_sat_open_inv_a(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv1(w.zr, tp);
 }
 
-/// `lemma_sat_open_inv`'s last seven views.
-proof fn lemma_sat_open_inv_b(w: SatOpen, p: SatOpenParts)
+/// `lemma_sat_open_inv` at `ze`.
+proof fn lemma_sat_open_inv_ze(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_base(w, p),
     ensures
         conn_inv(w.ze),
+{
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    let tp = w.tp;
+    lemma_sat_open_inv1(w.ze, tp);
+}
+
+/// `lemma_sat_open_inv` at `zb`.
+proof fn lemma_sat_open_inv_zb(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
         conn_inv(w.zb),
+{
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    let tp = w.tp;
+    lemma_sat_open_inv1(w.zb, tp);
+}
+
+/// `lemma_sat_open_inv` at `zw` and `zt`.
+proof fn lemma_sat_open_inv_zw(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
         conn_inv(w.zw),
         conn_inv(w.zt),
+{
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, p);
+    let tp = w.tp;
+    lemma_sat_open_inv1(w.zw, tp);
+    lemma_sat_open_inv1(w.zt, tp);
+}
+
+/// `lemma_sat_open_inv`'s last three views.
+proof fn lemma_sat_open_inv_c(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
         conn_inv(w.zu),
         conn_inv(w.zc),
         conn_inv(w.za),
@@ -742,10 +782,6 @@ proof fn lemma_sat_open_inv_b(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_limits(w, p);
     lemma_sat_ev_data(w.tp, p);
     let tp = w.tp;
-    lemma_sat_open_inv1(w.ze, tp);
-    lemma_sat_open_inv1(w.zb, tp);
-    lemma_sat_open_inv1(w.zw, tp);
-    lemma_sat_open_inv1(w.zt, tp);
     lemma_sat_open_inv1(w.zu, tp);
     lemma_sat_open_inv1(w.zc, tp);
     lemma_sat_open_inv1(w.za, tp);

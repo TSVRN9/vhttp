@@ -139,6 +139,7 @@ impl Recovery {
         }
     }
 
+    #[verifier::spinoff_prover]
     pub fn on_pto_fired(&mut self, k: PacketKind, others: [bool; 3], Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf_r(),

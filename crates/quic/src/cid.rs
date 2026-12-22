@@ -616,6 +616,28 @@ impl LocalCids {
             assert(self.active_spec()[i as int].0 == seq);
             return Err(PROTOCOL_VIOLATION);
         }
+        let c = self.retire_at(i, seq);
+        Ok(Some(c))
+    }
+
+    /// `on_retire`'s removal of the active CID at `i`, numbered `seq` (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    fn retire_at(&mut self, i: usize, seq: u64) -> (r: [u8; 8])
+        requires
+            old(self).wf(),
+            i < old(self).active_spec().len(),
+            old(self).active_spec()[i as int].0 == seq,
+        ensures
+            final(self).wf(),
+            old(self).active_spec()[i as int].1 == r,
+            final(self).active_spec() == old(self).active_spec().remove(i as int),
+            !local_has_seq(final(self).active_spec(), seq),
+            forall|x: u64|
+                #[trigger] final(self).pending_spec().contains(x) <==> old(self).pending_spec().contains(x) && x != seq,
+            final(self).ever_spec() == old(self).ever_spec(),
+            final(self).next_seq_spec() == old(self).next_seq_spec(),
+            final(self).max_sent_spec() == old(self).max_sent_spec(),
+    {
         proof {
             assert forall|j: int|
                 0 <= j < self.active@.len() && (#[trigger] self.active@[j]).0 == seq implies j
@@ -654,7 +676,7 @@ impl LocalCids {
             assert(old(self).active_spec()[i as int].1 == e.1);
             assert(self.active_spec() == old(self).active_spec().remove(i as int));
         }
-        Ok(Some(e.1))
+        e.1
     }
 
     /// Removes `seq` from `pending` (after `active.remove(i)` with `active[i].0 == seq`).

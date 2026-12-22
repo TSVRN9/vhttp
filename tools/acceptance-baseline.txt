@@ -39,8 +39,6 @@ tls::build_flight
 tls::negotiate
 tls::parse_finished
 tls::sign_cv
-wire::QuicVarInt as Parser::parse
-wire::QuicVarInt as Prepare::prepare
 quic::RecvStream::on_reset_b split-of quic::RecvStream::on_reset
 quic::SendStream::write_b split-of quic::SendStream::write
 h3::RequestStream::on_data_b split-of h3::RequestStream::on_data

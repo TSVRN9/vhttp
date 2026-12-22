@@ -241,6 +241,7 @@ pub proof fn lemma_tok_remove(
     }
 }
 
+#[verifier::spinoff_prover]
 pub proof fn lemma_tbc_push(
     t: T3<[u8; 16]>,
     t2: T3<[u8; 16]>,
@@ -263,11 +264,10 @@ pub proof fn lemma_tbc_push(
     ensures
         tbc_idx(t2, key, s.push((arr@, c))),
 {
-    reveal(cid_idx);
-    reveal(tok_idx);
+    hide(tkey);
+    hide(find_key);
+    hide(count_of);
     reveal(tbc_idx);
-    reveal(set_ok);
-    reveal(conns_ok);
     let s2 = s.push((arr@, c));
     assert forall|c2: u64, a: u64, b: u64| #[trigger]
         g3(t2, c2, a, b) matches Some(arr2) ==> tkey(key, arr2@).1 == a && tkey(key, arr2@).2 == b && find_key(s2, arr2@) == Some(

@@ -369,6 +369,7 @@ impl Reassembly {
     {
         hide(rfc_contiguous);
         hide(from);
+        self.r.lemma_wf();
     }
 
     pub proof fn lemma_new_tight(&self)

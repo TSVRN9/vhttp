@@ -1971,9 +1971,14 @@ impl SendStream {
             assert(s0.lost@[0] == (s, e));
             lemma_piece_space(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), ab, s0.sent_end, end);
         }
+        let bs = self.buf.as_slice();
+        proof {
+            // a slice's length is a `usize`, so the casts below are exact
+            assert(bs.len() == bs@.len());
+        }
         let data = slice_to_vec(
             slice_subrange(
-                self.buf.as_slice(),
+                bs,
                 (s - self.acked_base) as usize,
                 (end - self.acked_base) as usize,
             ),
@@ -2109,9 +2114,14 @@ impl SendStream {
         }
         let ghost aw = self.all_written@;
         let ghost old_state = self.state;
+        let bs = self.buf.as_slice();
+        proof {
+            // a slice's length is a `usize`, so the casts below are exact
+            assert(bs.len() == bs@.len());
+        }
         let data = slice_to_vec(
             slice_subrange(
-                self.buf.as_slice(),
+                bs,
                 (off - self.acked_base) as usize,
                 (end - self.acked_base) as usize,
             ),
@@ -3516,9 +3526,14 @@ impl SendStream {
             assert(s < e);
             lemma_piece_space(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), ab, s0.sent_end, end);
         }
+        let bs = self.buf.as_slice();
+        proof {
+            // a slice's length is a `usize`, so the casts below are exact
+            assert(bs.len() == bs@.len());
+        }
         let data = slice_to_vec(
             slice_subrange(
-                self.buf.as_slice(),
+                bs,
                 (s - self.acked_base) as usize,
                 (end - self.acked_base) as usize,
             ),
@@ -3643,9 +3658,14 @@ impl SendStream {
         }
         let ghost aw = self.all_written@;
         let ghost old_state = self.state;
+        let bs = self.buf.as_slice();
+        proof {
+            // a slice's length is a `usize`, so the casts below are exact
+            assert(bs.len() == bs@.len());
+        }
         let data = slice_to_vec(
             slice_subrange(
-                self.buf.as_slice(),
+                bs,
                 (off - self.acked_base) as usize,
                 (end - self.acked_base) as usize,
             ),

@@ -720,6 +720,9 @@ impl CryptoStream {
             }
             (r, Ghost(work))
         } else {
+            proof {
+                self.lemma_core();
+            }
             let ((h, _), Ghost(cw)) = self.st.after_insert_c(self.contig, offset, data);
             proof {
                 work = work + cw;
@@ -767,6 +770,9 @@ impl CryptoStream {
         hide(above);
         let ghost a = *self;
         let ghost mut work: nat = 0;
+        proof {
+            self.lemma_core();
+        }
         let ((h, c), Ghost(cw)) = self.st.after_insert_c(self.contig, offset, data);
         proof {
             work = work + cw;
@@ -927,7 +933,11 @@ impl CryptoStream {
             self.wf(),
         ensures
             r == crypto_contiguous(*self) - self.base_spec(),
+            r <= MAX_CRYPTO_HELD,
     {
+        proof {
+            self.lemma_core();
+        }
         self.contig - self.base
     }
 
@@ -1643,6 +1653,9 @@ impl CryptoStream {
         if offset > self.contig {
             self.on_ooo_b(offset, data, Tracked(bud))
         } else {
+            proof {
+                self.lemma_core();
+            }
             let (h, _) = self.st.after_insert_c_b(self.contig, offset, data, Tracked(bud));
             proof {
                 lemma_held_after(a, offset, data@);
@@ -1682,6 +1695,9 @@ impl CryptoStream {
         hide(runs);
         hide(above);
         let ghost a = *self;
+        proof {
+            self.lemma_core();
+        }
         let (h, c) = self.st.after_insert_c_b(self.contig, offset, data, Tracked(bud));
         proof {
             lemma_ooo_count(a, offset, data@);

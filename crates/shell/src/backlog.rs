@@ -144,10 +144,12 @@ impl IdRing {
             unique_lt(v0, self.buf@.len(), slot);
         }
         let c = self.buf.len();
-        let t = if self.head + self.n < c {
+        // `head + n` can pass `usize::MAX` where usize is 32 bits, so the room before the wrap is compared instead
+        let room = c - self.head;
+        let t = if self.n < room {
             self.head + self.n
         } else {
-            self.head + self.n - c
+            self.n - room
         };
         assert(t == self.ix(self.n as int));
         self.buf.set(t, slot);

@@ -485,6 +485,7 @@ impl RecvPns {
 
     // O(ranges) insert, with ranges <= 32 (MAX_ACK_RANGES).
     /// Records `pn`, processed at `now`.
+    #[verifier::spinoff_prover]
     pub fn on_packet(&mut self, pn: u64, ack_eliciting: bool, now: u64)
         requires
             old(self).wf(),
@@ -527,6 +528,8 @@ impl RecvPns {
             }) && final(self).unreported() == old(self).unreported().insert(pn),
             final(self).has_new_spec(),
     {
+        hide(ranges_wf);
+        hide(in_ranges);
         let ghost s1 = self.seen@.insert(pn);
         let ghost u1 = if ack_eliciting {
             self.unreported@.insert(pn)
@@ -709,6 +712,8 @@ impl RecvPns {
         hide(rfc_ack_ranges_valid);
         hide(ack_encodable);
         hide(ack_contains);
+        hide(ack_delay_field);
+        hide(spec_pairs_bytes);
         hide(RecvPns::wf);
         proof {
             self.lemma_build_facts();
@@ -726,6 +731,9 @@ impl RecvPns {
             lemma_ack_len(r, 0, delay);
             lemma_full_ack_fits(r, 0, delay);
             assert(ack_pairs(r).take(0) =~= Seq::<(u64, u64)>::empty());
+            assert(spec_pairs_bytes(ack_pairs(r).take(0)).len() == 0) by {
+                reveal(spec_pairs_bytes);
+            }
         }
         let base: usize = 2 + varint_len(hi0) + varint_len(delay) + varint_len(first);
         if base > max_len {
@@ -1586,6 +1594,20 @@ proof fn lemma_walk(r: Seq<(u64, u64)>, k: nat)
     }
 }
 
+/// Pair `i` of `r`'s ACK encoding, without the casts.
+proof fn lemma_pair_gap(r: Seq<(u64, u64)>, i: int)
+    requires
+        ranges_ok(r),
+        0 <= i < r.len() - 1,
+    ensures
+        ack_pairs(r).len() == r.len() - 1,
+        ack_pairs(r)[i].0 == r[i].0 - r[i + 1].1 - 2,
+        ack_pairs(r)[i].1 == r[i + 1].1 - r[i + 1].0,
+{
+    assert(r[i + 1].1 + 1 < r[i].0);
+    assert(r[i + 1].0 <= r[i + 1].1);
+}
+
 /// Range `i` of `build_ack`'s frame is range `i + 1` of `r`. Its own Z3 process: in the module's shared one it was
 /// seed-fragile (0.36M to over 12M across seeds once an unrelated module joined the crate; RCA
 /// 2026-11-16-smt-order-fragility's class).
@@ -1598,14 +1620,19 @@ proof fn lemma_ack_range_is(r: Seq<(u64, u64)>, k: nat, delay: u64, i: int)
     ensures
         ack_range(ack_of(r, k, delay), i) == (r[i + 1].0 as int, r[i + 1].1 as int),
 {
+    hide(ranges_ok);
+    hide(ack_pairs);
+    hide(rfc_ack_ranges_from);
     let a = ack_of(r, k, delay);
     let g = ack_pairs(r);
     lemma_walk(r, i as nat);
+    lemma_pair_gap(r, i);
+    assert(r[0].0 <= r[0].1) by {
+        reveal(ranges_ok);
+    }
     assert(a.ranges.take(i) =~= g.take(i));
     assert(a.ranges[i] == g[i]);
     // Each step of the arithmetic, so no step is left to the solver's search.
-    assert(r[0].0 <= r[0].1 && r[i + 1].0 <= r[i + 1].1);
-    assert(r[i + 1].1 + 1 < r[i].0);
     assert(a.largest - a.first_range == r[0].0);
     assert(spec_ack_smallest(a.largest - a.first_range, a.ranges.take(i)) == r[i].0);
     assert(g[i].0 == r[i].0 - r[i + 1].1 - 2);

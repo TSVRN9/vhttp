@@ -255,6 +255,9 @@ impl Connection {
         //= reason=client-only
         //# A client MUST NOT send 0-RTT packets once it starts processing 1-RTT
         //# packets from the server.
+        proof {
+            self.recv(k).lemma_wf();
+        }
         match self.recv_ref(k).build_ack(now, self.local_tp.ack_delay_exponent, room) {
             None => (fs, room),
             // Every range or none, so an ACK reports every packet number not yet reported.

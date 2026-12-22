@@ -1,4 +1,3 @@
-use vest_lib::core::exec::{Parser, Prepare, SerializerExt};
 use wire::varint::*;
 
 // RFC 9000 Appendix A.1. A trailing 0xAA byte checks that it isn't consumed.
@@ -18,13 +17,13 @@ fn rfc_a1_samples() {
 
 #[test]
 fn minimal_rejects_overlong() {
-    assert!(QuicVarInt::<true>.parse(&&[0x40u8, 0x25][..]).is_err());
+    assert!(QuicVarInt::<true>.parse(&[0x40u8, 0x25]).is_none());
 }
 
 #[test]
 fn rejects_truncated() {
     for b in [&[][..], &[0x40][..], &[0x80, 0, 0][..], &[0xc0, 0, 0, 0, 0, 0, 0][..]] {
-        assert!(QuicVarInt::<false>.parse(&b).is_err());
+        assert!(QuicVarInt::<false>.parse(b).is_none());
     }
 }
 
@@ -41,14 +40,14 @@ fn boundaries_roundtrip() {
         (VARINT_MAX, 8),
     ] {
         let mut out = Vec::new();
-        QuicVarInt::<true>.serialize_with_vec(&v, &mut out);
+        QuicVarInt::<true>.serialize_into(v, &mut out);
         assert_eq!(out.len(), len);
-        assert_eq!(QuicVarInt::<true>.parse(&out.as_slice()).unwrap(), (len, v));
+        assert_eq!(QuicVarInt::<true>.parse(&out).unwrap(), (len, v));
     }
 }
 
 #[test]
 fn prepare_rejects_out_of_range() {
-    assert!(QuicVarInt::<true>.prepare(&(VARINT_MAX + 1)).is_err());
-    assert_eq!(QuicVarInt::<true>.prepare(&VARINT_MAX).unwrap(), 8);
+    assert!(QuicVarInt::<true>.prepare(VARINT_MAX + 1).is_none());
+    assert_eq!(QuicVarInt::<true>.prepare(VARINT_MAX).unwrap(), 8);
 }

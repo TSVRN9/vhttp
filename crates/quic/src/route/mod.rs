@@ -1251,7 +1251,16 @@ pub fn route(datagram: &[u8], table: &CidTable) -> (r: Route)
         return Route::NewInitial;
     }
     if let Some(Header::UnsupportedVersion { .. }) = &h {
+        proof {
+            let sh = rfc_header(datagram@, LOCAL_CID_LEN as nat);
+            assert(sh matches Some(SpecHeader::UnsupportedVersion { .. }));
+            assert(header_owner(sh, table@) is None);
+            assert(reset_of(datagram@, table@) is None);
+            assert(!opens_connection(datagram@, sh, table@));
+        }
         if let Some(v) = version_negotiation(datagram) {
+            assert(v.deep_view() =~= v@);
+            assert(rfc_version_negotiation(datagram@) == Some(v@));
             return Route::VersionNegotiation(v);
         }
     }

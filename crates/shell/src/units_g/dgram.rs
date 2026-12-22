@@ -51,6 +51,34 @@ proof fn lemma_full(a: [Option<Addr>; MAX_PATHS], s: SpecSlot, from: Addr)
     }
 }
 
+/// The free ring's head popped for slot `c`: the ring holds exactly the slots not taken, `c` now among the taken.
+proof fn lemma_free_pop(f0: Seq<u32>, f1: Seq<u32>, taken: Set<ConnId>, c: ConnId)
+    requires
+        f0.len() > 0,
+        f1 == f0.drop_first(),
+        c < MAX_CONNS,
+        f0[0] == c as u32,
+        forall|i: int, j: int| 0 <= i < j < f0.len() ==> f0[i] != f0[j],
+        forall|d: ConnId| d < MAX_CONNS ==> (#[trigger] f0.contains(d as u32) <==> !taken.contains(d)),
+    ensures
+        forall|d: ConnId| d < MAX_CONNS ==> (#[trigger] f1.contains(d as u32) <==> !(taken.contains(d) || d == c)),
+{
+    assert forall|d: ConnId| d < MAX_CONNS implies (#[trigger] f1.contains(d as u32) <==> !(taken.contains(d) || d == c)) by {
+        if f1.contains(d as u32) {
+            let k = choose|k: int| 0 <= k < f1.len() && f1[k] == d as u32;
+            assert(f0[k + 1] == d as u32);
+            assert(f0.contains(d as u32));
+            assert(f0[0] != f0[k + 1]);
+        }
+        if !(taken.contains(d) || d == c) {
+            assert(f0.contains(d as u32));
+            let k = choose|k: int| 0 <= k < f0.len() && f0[k] == d as u32;
+            assert(k != 0);
+            assert(f1[k - 1] == d as u32);
+        }
+    }
+}
+
 /// The last 16 bytes of `d` (a reset candidate's token, RFC 9000 §10.3.1).
 fn last16(d: &[u8]) -> (r: [u8; 16])
     requires
@@ -438,24 +466,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(a.free.items().contains(cc as u32));
             assert(!v0.slots.contains_key(cc));
             assert(!self.free.items().contains(s));
-            let f0 = a.free.items();
-            let f1 = self.free.items();
-            assert(f1 == f0.drop_first());
-            assert forall|d: ConnId| d < MAX_CONNS implies (#[trigger] f1.contains(d as u32) <==> !(v0.slots.contains_key(d)
-                || d == cc)) by {
-                if f1.contains(d as u32) {
-                    let k = choose|k: int| 0 <= k < f1.len() && f1[k] == d as u32;
-                    assert(f0[k + 1] == d as u32);
-                    assert(f0.contains(d as u32));
-                    assert(f0[0] != f0[k + 1]);
-                }
-                if !(v0.slots.contains_key(d) || d == cc) {
-                    assert(f0.contains(d as u32));
-                    let k = choose|k: int| 0 <= k < f0.len() && f0[k] == d as u32;
-                    assert(k != 0);
-                    assert(f1[k - 1] == d as u32);
-                }
-            }
+            lemma_free_pop(a.free.items(), self.free.items(), v0.slots.dom(), cc);
         }
         let rr = pool_rand(rnd);
         proof {

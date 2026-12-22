@@ -1100,6 +1100,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.emitted = Ghost(|j: u64| e0(j) + writes_on(outs_view(outs@), j));
         if outs.len() == 1 {
             let mut outs = outs;
+            proof {
+                // the one write, within `h3_ctrl_write_max` (`shutdown`'s ensures)
+                assert(outs_view(outs@)[0] == outs@[0]@);
+            }
             let o = outs.replace(0, Output::CloseConnection { code: 0 });
             match o {
                 Output::StreamWrite { stream_id, data, fin } => {

@@ -285,6 +285,23 @@ proof fn lemma_frames_rt(pre: Seq<u8>, fs: Seq<SpecFrame>, k: PacketKind)
         }
         lemma_frames_rt(pre + fb, rest, k);
         assert(b =~= (pre + fb) + tail);
+        // one unfolding of `rfc_frames` at `pre.len()`: `f`, then the rest from the end of `f`'s bytes
+        let n = spec_varint(spec_frame_type(f)).len();
+        assert(pre.len() + n + (fb.len() - n) == (pre + fb).len());
+        assert(rfc_frames(b, (pre + fb).len() as int, k) == Ok::<Seq<SpecFrame>, u64>(non_padding(rest)));
+        let c = b.skip(pre.len() as int);
+        let ty = spec_frame_type(f);
+        assert(rfc_frame_type(c) == Ok::<(u64, nat), u64>((ty, n)));
+        assert(rfc_frame_body(ty, c.skip(n as int)) == Ok::<(SpecFrame, nat), u64>((f, (fb.len() - n) as nat)));
+        theorem_serialize_matches_rfc(ty);
+        assert(pre.len() < b.len());
+        assert(rfc_frames(b, pre.len() as int, k) == Ok::<Seq<SpecFrame>, u64>(
+            if f is Padding {
+                non_padding(rest)
+            } else {
+                seq![f] + non_padding(rest)
+            },
+        ));
     }
 }
 

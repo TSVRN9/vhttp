@@ -1199,6 +1199,10 @@ pub proof fn lemma_unfold_v_crypto_held_ok(c: SpecConn)
                     && c.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + crate::aead::MAX_UDP_PAYLOAD
         }),
 {
+    hide(SpecConn::v_crypto_held);
+    hide(SpecConn::v_crypto_base_spec);
+    hide(SpecConn::v_crypto_contiguous_spec);
+    hide(SpecConn::v_crypto_load);
 }
 
 /// `v_crypto_read_bytes`'s body.

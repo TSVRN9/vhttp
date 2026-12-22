@@ -144,6 +144,7 @@ impl Connection {
             self.wf(),
         ensures
             r == self.crypto_contiguous_spec(level) - self.crypto_base_spec(level),
+            r <= crate::crypto_stream::MAX_CRYPTO_HELD,
     {
         proof { reveal(parts::wf_parts); }
         proof {

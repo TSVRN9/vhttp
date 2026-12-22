@@ -682,6 +682,7 @@ pub trait ConnApi: Sized {
             old(b).n() >= x_conn(0),
         ensures
             r == self.view().v_crypto_contiguous_spec(level) - self.view().v_crypto_base_spec(level),
+            r <= crate::crypto_stream::MAX_CRYPTO_HELD,
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 

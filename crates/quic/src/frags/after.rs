@@ -51,6 +51,7 @@ impl Frags {
         requires
             self.wf(),
             off + data@.len() <= VARINT_MAX,
+            self.count_spec() < usize::MAX,
         ensures
             r.0.0 == put(self.view(), lo as nat, off as nat, data@).dom().len(),
             r.0.1 == runs(put(self.view(), lo as nat, off as nat, data@).dom()),
@@ -137,6 +138,7 @@ impl Frags {
         requires
             self.wf(),
             off + data@.len() <= VARINT_MAX,
+            self.count_spec() < usize::MAX,
         ensures
             r.0.0 == put(self.view(), lo as nat, off as nat, data@).dom().len(),
             r.0.1 == runs(put(self.view(), lo as nat, off as nat, data@).dom()),
@@ -156,6 +158,7 @@ impl Frags {
         requires
             self.wf(),
             off + data@.len() <= VARINT_MAX,
+            self.count_spec() < usize::MAX,
         ensures
             r.0 == put(self.view(), lo as nat, off as nat, data@).dom().len(),
             r.1 == runs(put(self.view(), lo as nat, off as nat, data@).dom()),
@@ -588,6 +591,7 @@ impl Frags {
         requires
             self.wf(),
             off + data@.len() <= VARINT_MAX,
+            self.count_spec() < usize::MAX,
             old(bud).n() >= c_walk() * (2 * (ht(self.t) + 1) + self.m_len(lo, off, data@) + 2),
         ensures
             r.0 == put(self.view(), lo as nat, off as nat, data@).dom().len(),
@@ -641,6 +645,7 @@ impl Frags {
         requires
             self.wf(),
             off + data@.len() <= VARINT_MAX,
+            self.count_spec() < usize::MAX,
             old(bud).n() >= 2 * data@.len() + 514,
         ensures
             r.0 == put(self.view(), lo as nat, off as nat, data@).dom().len(),
