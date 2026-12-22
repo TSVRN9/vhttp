@@ -306,6 +306,14 @@ impl<L: Disk, P: Disk> Database<L, P> {
         }
     }
 
+    /// Whether no call has panicked.
+    pub(crate) fn is_whole(&self) -> (r: bool)
+        ensures
+            r == self.whole(),
+    {
+        self.db.is_some()
+    }
+
     pub fn is_closed(&self) -> (r: bool)
         ensures
             r == self.closed(),
