@@ -1,8 +1,10 @@
 //! The datagram unit (T1, T6; UNITS-2): the route over the table as it was decides the branch (`dispatch_ok`):
 //! delivered to its connection on its path (a new one recorded, or dropped when every path holds another address,
-//! aud-s6), a new connection accepted (or refused under `allowed_refuse_err` or the connection's own refusal), a
-//! Version Negotiation answer sent, a reset candidate handed to its connection, or nothing.
+//! aud-s6), a client Initial by its admission (`initial_ok`: a new connection, a Retry sent, or nothing), a Version
+//! Negotiation answer sent, a reset candidate handed to its connection, or nothing.
+use vstd::array::array_as_slice;
 use vstd::prelude::*;
+use vstd::slice::{slice_subrange, slice_to_vec};
 
 use super::costs::*;
 use super::events::*;
@@ -20,13 +22,20 @@ use super::draw::*;
 use super::routes::*;
 #[cfg(verus_keep_ghost)]
 use super::tail_view::lemma_slot_hs;
-use byteq::budget::Budget;
+use byteq::budget::{tick, Budget};
+use byteq::capvec::CapVec;
+use quic::admission::{initial_parts, retry_params, InitialParts};
+use quic::api::p10a::AdmissionApi;
+use quic::api_spec::p10a::{Admission, Token};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::p10a::{initial_of, token_check, token_view, tp_for};
 use quic::h3s_event::AppEvent;
 use quic::api::route::RouteApi;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::route_spec;
 use quic::path::MAX_PATHS;
 use quic::route::{ConnId, Route, MAX_CONNS};
+use quic::tp::TransportParams;
 use quictls::api::QuicServerApi;
 #[cfg(verus_keep_ghost)]
 use quictls::api::qs_rand;
@@ -112,6 +121,54 @@ fn last16(d: &[u8]) -> (r: [u8; 16])
     r
 }
 
+/// The transport parameters `tp`, or `d` when there are none.
+pub open spec fn tp_or(tp: Option<TransportParams>, d: TransportParams) -> TransportParams {
+    match tp {
+        Some(t) => t,
+        None => d,
+    }
+}
+
+/// `open`'s calls: the draw, `accept` on the datagram, and `finish`.
+pub open spec fn x_open(d: nat) -> nat {
+    x_q(d + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_draw() + x_finish()
+}
+
+/// The token check and the admission for client Initial `d` (`initial_adm`, `token_of`).
+#[verifier::spinoff_prover]
+fn gate<'a, S: QsNeeds<'a>, R: RouteApi>(
+    u: &UnitsG<'a, S, R>,
+    p: &InitialParts,
+    Ghost(d): Ghost<Seq<u8>>,
+    from: &Addr,
+    now: u64,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: (Admission, Token<Vec<u8>>))
+    requires
+        u.inv(),
+        d.len() <= MAX_RECV,
+        p.token@.len() <= d.len(),
+        initial_of(d) == Some((p.dcid@, p.scid@, p.token@)),
+        old(b).n() >= x_adm(d.len()),
+    ensures
+        r.0 == initial_adm(u.v@, d, *from, now),
+        token_view(r.1) == token_of(u.v@, d, *from, now),
+        old(b).n() - final(b).n() <= quic::api::cost::x_conn(d.len() + 19),
+{
+    hide(token_check);
+    let ghost v0 = u.v@;
+    proof {
+        quic::api::cost::lemma_conn_cost_values();
+    }
+    let live = MAX_CONNS - u.free.count();
+    let (tok, addr) = (p.token.as_slice(), from.b.as_slice());
+    proof {
+        assert(live == v0.slots.dom().len());
+        assert(addr@ == from.b@);
+    }
+    u.adm.decide(u.hs as u64, live as u64, MAX_CONNS as u64, tok, addr, now, Tracked(b))
+}
+
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// `Units::on_datagram`.
     pub fn datagram<I: Io>(
@@ -163,7 +220,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                     self.no_slot(Ghost(recv))
                 }
             },
-            Route::NewInitial => self.initial(d, from, now, rnd, Tracked(b)),
+            Route::NewInitial => self.initial(d, from, now, rnd, io, Tracked(b)),
             Route::VersionNegotiation(v) => {
                 let ok = io.send(v.as_slice(), from);
                 let ghost h = recv.push(Ev::Sent { now, to: from, bytes: v@, ok });
@@ -209,7 +266,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             c < MAX_CONNS,
             a.slots@[c as int] == Some(g),
             old(self).slots@ == a.slots@.update(c as int, None),
-            old(self).cfg == a.cfg && old(self).tp == a.tp && old(self).route == a.route && old(self).timers == a.timers,
+            old(self).cfg == a.cfg && old(self).tp == a.tp && old(self).names == a.names && old(self).adm == a.adm && old(self).route == a.route && old(self).timers == a.timers,
             old(self).v == a.v && old(self).backlog == a.backlog && old(self).free == a.free && old(self).hs == a.hs,
             route_spec(a.v@.route, d@) == quic::route::SpecRoute::Existing(c as u64),
             d@.len() <= MAX_RECV,
@@ -283,7 +340,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             assert(a.inv() && c < MAX_CONNS);
             assert(self.slots@ == a.slots@.update(c as int, None));
-            assert(self.cfg == a.cfg && self.tp == a.tp && self.route == a.route && self.timers == a.timers);
+            assert(self.cfg == a.cfg && self.tp == a.tp && self.names == a.names && self.adm == a.adm && self.route == a.route && self.timers == a.timers);
             assert(self.v == a.v);
             assert(self.backlog.wf() && self.backlog.cap() == MAX_CONNS && self.backlog.items() == a.backlog.items());
             assert(self.free.wf() && self.free.cap() == MAX_CONNS);
@@ -403,16 +460,23 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
     }
 
-    /// A client Initial (RFC 9000 §5.2.2): refused when every slot is taken or the handshakes are at
-    /// `RETRY_THRESHOLD` (`allowed_refuse_err`), or when the connection refuses it; else accepted into a free slot on
-    /// path 0.
-    fn initial(&mut self, d: &[u8], from: Addr, now: u64, rnd: &mut [u8; RAND_POOL], Tracked(b): Tracked<&mut Budget>) -> (r:
-        UnitOut)
+    /// A client Initial that matches no connection: its token checked and the admission decided (`initial_adm`,
+    /// `AdmissionApi::decide`) before any connection is made; then nothing, a Retry, or `open`.
+    #[verifier::spinoff_prover]
+    fn initial<I: Io>(
+        &mut self,
+        d: &[u8],
+        from: Addr,
+        now: u64,
+        rnd: &mut [u8; RAND_POOL],
+        io: &mut I,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: UnitOut)
         requires
             old(self).inv(),
             route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::NewInitial,
             d@.len() <= MAX_RECV,
-            old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + quictls::api::mem_qs() + x_draw() + x_finish(),
+            old(b).n() >= x_adm(d@.len() as nat) + x_open(d@.len() as nat),
         ensures
             final(self).inv(),
             drawn_pool(final(rnd)@, old(rnd)@),
@@ -423,25 +487,197 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             ),
             admitted_ok(old(self).v@, r.2@[0]),
             unit_end(old(self).v@, r, final(self).v@),
-            old(b).n() - final(b).n() <= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat)
-                + quictls::api::mem_qs() + x_draw() + x_finish(),
+            old(b).n() - final(b).n() <= x_adm(d@.len() as nat) + x_open(d@.len() as nat),
+    {
+        proof {
+            lemma_drawn_refl(rnd@);
+            lemma_od_fresh(d@, self.v@.route);
+            quic::api::cost::lemma_conn_cost_values();
+        }
+        let p = match initial_parts(d) {
+            Some(p) => p,
+            None => {
+                proof {
+                    assert(false);
+                }
+                return self.no_slot(Ghost(self.v@.hist));
+            },
+        };
+        let (a, t) = gate(self, &p, Ghost(d@), &from, now, Tracked(b));
+        match a {
+            Admission::Refuse => self.nothing(Ghost(d@), from, now, Ghost(rand_of(rnd@))),
+            Admission::Retry => self.retry(&p, Ghost(d@), from, now, rnd, io, Tracked(b)),
+            Admission::New => {
+                if self.hs >= RETRY_THRESHOLD {
+                    return self.nothing(Ghost(d@), from, now, Ghost(rand_of(rnd@)));
+                }
+                match t {
+                    Token::Valid(o) => {
+                        let tp = retry_params(&self.tp, o);
+                        self.open_conn(d, p.dcid, from, now, rnd, Some(tp), Tracked(b))
+                    },
+                    _ => self.open_conn(d, p.dcid, from, now, rnd, None, Tracked(b)),
+                }
+            },
+        }
+    }
+
+    /// Client Initial `d` answered with nothing: refused by its admission (`initial_ok`), or under `allowed_refuse_err`.
+    #[verifier::spinoff_prover]
+    fn nothing(&mut self, Ghost(d): Ghost<Seq<u8>>, from: Addr, now: u64, Ghost(rnd): Ghost<SpecRand>) -> (r: UnitOut)
+        requires
+            old(self).inv(),
+            route_spec(old(self).v@.route, d) == quic::route::SpecRoute::NewInitial,
+            ({
+                let a = initial_adm(old(self).v@, d, from, now);
+                a is Refuse || a is New && old(self).hs >= RETRY_THRESHOLD
+            }),
+        ensures
+            final(self).inv(),
+            dispatch_ok(old(self).v@, d, from, now, rnd, r.2@[0]),
+            admitted_ok(old(self).v@, r.2@[0]),
+            unit_end(old(self).v@, r, final(self).v@),
+    {
+        let ghost v0 = self.v@;
+        let ghost recv = v0.hist.push(Ev::Recv { now, from, bytes: d });
+        proof {
+            assert(recv.take(v0.hist.len() as int) =~= v0.hist);
+            lemma_od_fresh(d, v0.route);
+        }
+        self.no_slot(Ghost(recv))
+    }
+
+    /// The Retry for client Initial `d` (RFC 9000 §8.1.2, §17.2.5): a fresh CID drawn as its Source Connection ID, the
+    /// packet built and sent (`retry_sent`), no state kept.
+    #[verifier::spinoff_prover]
+    fn retry<I: Io>(
+        &mut self,
+        p: &InitialParts,
+        Ghost(d): Ghost<Seq<u8>>,
+        from: Addr,
+        now: u64,
+        rnd: &mut [u8; RAND_POOL],
+        io: &mut I,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: UnitOut)
+        requires
+            old(self).inv(),
+            route_spec(old(self).v@.route, d) == quic::route::SpecRoute::NewInitial,
+            d.len() <= MAX_RECV,
+            initial_of(d) == Some((p.dcid@, p.scid@, p.token@)),
+            p.dcid@.len() <= 20 && p.scid@.len() <= 20,
+            initial_adm(old(self).v@, d, from, now) is Retry,
+            old(b).n() >= x_draw() + quic::api::cost::x_conn(256) + 0x100,
+        ensures
+            final(self).inv(),
+            drawn_pool(final(rnd)@, old(rnd)@),
+            dispatch_ok(old(self).v@, d, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
+                old(self).v@,
+                Unit::Dropped { d, from, now, pool: old(rnd)@ },
+                r.2@[0],
+            ),
+            admitted_ok(old(self).v@, r.2@[0]),
+            unit_end(old(self).v@, r, final(self).v@),
+            old(b).n() - final(b).n() <= x_draw() + quic::api::cost::x_conn(256) + 0x100,
+    {
+        let ghost v0 = self.v@;
+        let ghost p0 = rnd@;
+        let ghost recv = v0.hist.push(Ev::Recv { now, from, bytes: d });
+        proof {
+            assert(recv.take(v0.hist.len() as int) =~= v0.hist);
+            self.route.lemma_wf();
+            lemma_od_fresh(d, v0.route);
+        }
+        let od = Some(slice_to_vec(p.dcid.as_slice()));
+        if !draw(rnd, &self.route, &od, Tracked(b)) {
+            let r = self.no_slot(Ghost(recv));
+            proof {
+                assert(draw_od(v0.route, d) == od_view(od));
+                assert(starved(p0, v0.route, draw_od(v0.route, d)));
+                assert(unit_step(v0, Unit::Dropped { d, from, now, pool: p0 }, r.2@[0]));
+            }
+            return r;
+        }
+        let scid = slice_subrange(array_as_slice(rnd), 0, 8);
+        let ghost rs = rand_of(rnd@);
+        proof {
+            assert(scid@ =~= retry_scid(rs));
+            assert(scid@ =~= cand(rnd@, 0));
+        }
+        let n = 65 + p.scid.len() + 8 + p.dcid.len() + 19;
+        tick(Tracked(b), (n + 1) as u64);
+        let mut out: CapVec<u8> = CapVec::new(n);
+        // the last time whose expiry a u64 holds (`retry_stamp`)
+        let at = if now <= u64::MAX - 10_000_000 {
+            now
+        } else {
+            u64::MAX - 10_000_000
+        };
+        self.adm.retry(p.scid.as_slice(), scid, p.dcid.as_slice(), from.b.as_slice(), at, &mut out, Tracked(b));
+        proof {
+            out.lemma_wf();
+            assert(Seq::<u8>::empty() + out@ =~= out@);
+        }
+        let pkt = out.as_slice();
+        let ok = io.send(pkt, from);
+        let ghost h = recv.push(Ev::Sent { now, to: from, bytes: pkt@, ok });
+        proof {
+            assert(h.take(v0.hist.len() as int) =~= v0.hist);
+            assert(h.take(recv.len() as int) =~= recv);
+        }
+        let r = self.no_slot(Ghost(h));
+        proof {
+            assert(retry_sent(v0, d, from, now, rs, r.2@[0]));
+        }
+        r
+    }
+
+    /// A new connection for client Initial `d` (`dcid` its DCID) on path 0 in a free slot, with parameters `tp` (after a
+    /// Retry; `None`: the server's own), or nothing when the connection refuses it.
+    #[verifier::spinoff_prover]
+    fn open_conn(
+        &mut self,
+        d: &[u8],
+        dcid: Vec<u8>,
+        from: Addr,
+        now: u64,
+        rnd: &mut [u8; RAND_POOL],
+        tp: Option<TransportParams>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: UnitOut)
+        requires
+            old(self).inv(),
+            route_spec(old(self).v@.route, d@) == quic::route::SpecRoute::NewInitial,
+            initial_od(d@) == Some(dcid@),
+            initial_adm(old(self).v@, d@, from, now) is New,
+            old(self).hs < RETRY_THRESHOLD,
+            tp_for(
+                tp_or(tp, old(self).tp),
+                old(self).tp,
+                token_od(old(self).v@, d@, from, now),
+            ),
+            d@.len() <= MAX_RECV,
+            old(b).n() >= x_open(d@.len() as nat),
+        ensures
+            final(self).inv(),
+            drawn_pool(final(rnd)@, old(rnd)@),
+            dispatch_ok(old(self).v@, d@, from, now, rand_of(final(rnd)@), r.2@[0]) || unit_ok(
+                old(self).v@,
+                Unit::Dropped { d: d@, from, now, pool: old(rnd)@ },
+                r.2@[0],
+            ),
+            admitted_ok(old(self).v@, r.2@[0]),
+            unit_end(old(self).v@, r, final(self).v@),
+            old(b).n() - final(b).n() <= x_open(d@.len() as nat),
     {
         let ghost a = *self;
         let ghost v0 = self.v@;
+        let ghost tpg = tp_or(tp, self.tp);
         let ghost recv = v0.hist.push(Ev::Recv { now, from, bytes: d@ });
         proof {
             assert(recv.take(v0.hist.len() as int) =~= v0.hist);
         }
-        proof {
-            lemma_drawn_refl(rnd@);
-        }
-        if self.free.is_empty() || self.hs >= RETRY_THRESHOLD {
-            proof {
-                assert(allowed_refuse_err(v0));
-            }
-            return self.no_slot(Ghost(recv));
-        }
-        let od = quic::pipeline::initial_dcid(d);
+        let od = Some(dcid);
         let ghost p0 = rnd@;
         proof {
             a.route.lemma_wf();
@@ -461,7 +697,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             lemma_q_le(d@.len() as nat, d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat, 0);
         }
-        let (qo, ev) = S::accept(self.cfg, d, 0, now, &rr, &self.tp, Tracked(b));
+        let tpr = match &tp {
+            Some(t) => t,
+            None => &self.tp,
+        };
+        let (qo, ev) = S::accept(self.cfg, d, 0, now, &rr, tpr, Tracked(b));
         match qo {
             None => {
                 proof {
@@ -471,11 +711,11 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 drop_events(ev, QS_EV_CAP, Tracked(b));
                 self.give_back(c, Ghost(a), Tracked(b));
                 proof {
-                    assert(accepted_ok(d@, 0, now, rand_of(rnd@), v0.cfg.params, None, ev@));
+                    assert(accepted_ok(d@, 0, now, rand_of(rnd@), tpg, None, ev@));
                 }
                 self.no_slot(Ghost(recv))
             },
-            Some(q) => self.seat(c, q, ev, d, from, now, Ghost(rnd@), Ghost(a), Tracked(b)),
+            Some(q) => self.seat(c, q, ev, d, from, now, Ghost(rnd@), Ghost(tpg), Ghost(a), Tracked(b)),
         }
     }
 
@@ -485,7 +725,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& c < MAX_CONNS
         &&& !a.v@.slots.contains_key(c)
         &&& self.slots@ == a.slots@
-        &&& self.cfg == a.cfg && self.tp == a.tp
+        &&& self.cfg == a.cfg && self.tp == a.tp && self.names == a.names && self.adm == a.adm
         &&& self.route == a.route && self.timers == a.timers && self.backlog == a.backlog
         &&& self.hs == a.hs && self.v == a.v
         &&& self.free.wf() && self.free.cap() == MAX_CONNS
@@ -571,11 +811,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &mut self,
         c: usize,
         q: S,
-        ev: byteq::capvec::CapVec<AppEvent>,
+        ev: CapVec<AppEvent>,
         d: &[u8],
         from: Addr,
         now: u64,
         Ghost(pool): Ghost<Seq<u8>>,
+        Ghost(tpg): Ghost<TransportParams>,
         Ghost(a): Ghost<Self>,
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: UnitOut)
@@ -583,10 +824,12 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).reserved(a, c as u64),
             a.hs < RETRY_THRESHOLD,
             route_spec(a.v@.route, d@) == quic::route::SpecRoute::NewInitial,
+            initial_adm(a.v@, d@, from, now) is New,
+            tp_for(tpg, a.tp, token_od(a.v@, d@, from, now)),
             q.wf(),
             ev.wf(),
             ev.cap() <= quictls::api_spec::qs_step::qs_ev_cap(),
-            accepted_ok(d@, 0, now, rand_of(pool), a.tp, Some(q.view()), ev@),
+            accepted_ok(d@, 0, now, rand_of(pool), tpg, Some(q.view()), ev@),
             pool.len() == RAND_POOL,
             fresh_pool(pool, a.v@.route, draw_od(a.v@.route, d@)),
             old(b).n() >= x_finish(),
@@ -613,13 +856,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             assert(addrs_ok(g.addrs, sl.addrs));
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(!handshakes(v0).contains(cc));
-            lemma_new_pre::<S>(v0, cc, g.q.view(), d@, now, pool, a.tp, ev@);
+            lemma_new_pre::<S>(v0, cc, g.q.view(), d@, now, pool, tpg, ev@);
             assert(self.slots@ =~= a.slots@.update(c as int, None));
         }
         let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
             let s1 = r.2@[0];
-            assert(accepted_ok(d@, 0, now, rand_of(pool), v0.cfg.params, Some(s1.slots[cc].q), ev@));
+            assert(accepted_ok(d@, 0, now, rand_of(pool), tpg, Some(s1.slots[cc].q), ev@));
+            assert(accepted(v0, d@, from, now, rand_of(pool), s1));
             assert(admitted_ok(v0, s1));
         }
         r

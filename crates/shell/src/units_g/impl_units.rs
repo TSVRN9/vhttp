@@ -44,6 +44,7 @@ use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use crate::units::*;
 use byteq::budget::{mint, tick, Budget};
 use byteq::capvec::CapVec;
+use quic::admission::RetryKey;
 use quic::api::route::RouteApi;
 #[cfg(verus_keep_ghost)]
 use quic::api::route::route_size;
@@ -222,7 +223,7 @@ pub open spec fn holed_tables<'a, S: QsNeeds<'a>, R: RouteApi>(
     &&& a.inv()
     &&& c < MAX_CONNS
     &&& z.slots@ == a.slots@.update(c as int, None)
-    &&& z.cfg == a.cfg && z.tp == a.tp
+    &&& z.cfg == a.cfg && z.tp == a.tp && z.names == a.names && z.adm == a.adm
     &&& z.timers == a.timers
     &&& z.v == a.v
     &&& z.backlog.wf() && z.backlog.cap() == MAX_CONNS
@@ -389,6 +390,26 @@ pub open spec fn unit_end(old: SpecServer, r: UnitOut, new: SpecServer) -> bool 
     &&& unit_frame(old, new, r.0)
 }
 
+/// Whether the backlog unit drops connection `q` (N3). N8: a drained connection is droppable, so it does.
+fn droppable<'a, S: QsNeeds<'a>>(q: &S, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        q.wf(),
+        old(b).n() >= x_q(0),
+    ensures
+        r == slot_droppable(q.view()),
+        drained(q.view()) ==> r,
+        old(b).n() - final(b).n() <= x_q(0),
+{
+    proof {
+        q.lemma_wf();
+        lemma_q_le(0, 0, q.mem_len());
+        if drained(q.view()) {
+            quictls::api::lemma_drained_droppable(q.view());
+        }
+    }
+    q.is_droppable(Tracked(b))
+}
+
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     /// Slot `c`'s entry out of the table, a hole left: one move in a table made at its full length at boot (nothing
     /// shifts, nothing grows).
@@ -399,7 +420,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         ensures
             r == old(self).slots@[c as int],
             final(self).slots@ == old(self).slots@.update(c as int, None),
-            final(self).cfg == old(self).cfg && final(self).tp == old(self).tp && final(self).free == old(self).free,
+            final(self).cfg == old(self).cfg && final(self).tp == old(self).tp && final(self).names == old(self).names && final(self).adm == old(self).adm && final(self).free == old(self).free,
             final(self).route == old(self).route && final(self).timers == old(self).timers,
             final(self).backlog == old(self).backlog && final(self).hs == old(self).hs && final(self).v == old(self).v,
             final(self).handler == old(self).handler,
@@ -418,7 +439,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(b).n() >= 1,
         ensures
             final(self).slots@ == old(self).slots@.update(c as int, x),
-            final(self).cfg == old(self).cfg && final(self).tp == old(self).tp && final(self).free == old(self).free,
+            final(self).cfg == old(self).cfg && final(self).tp == old(self).tp && final(self).names == old(self).names && final(self).adm == old(self).adm && final(self).free == old(self).free,
             final(self).route == old(self).route && final(self).timers == old(self).timers,
             final(self).backlog == old(self).backlog && final(self).hs == old(self).hs && final(self).v == old(self).v,
             final(self).handler == old(self).handler,
@@ -481,25 +502,14 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_ev_drop_values();
         }
         drop_events(ev, QS_EV_CAP, Tracked(b));
-        let (Ghost(qs), Ghost(ts)) = tail(&mut g.q, &mut self.route, &mut self.handler, c as u64, Ghost(ks), Tracked(b));
+        let (Ghost(qs), Ghost(ts)) = tail(&mut g.q, &mut self.route, &mut self.handler, &self.names, c as u64, Ghost(ks), Tracked(b));
         proof {
             g.q.lemma_wf();
             lemma_q_le(0, 0, g.q.mem_len());
         }
-        let mut kept = true;
-        if pumped {
-            proof {
-                // N8: a drained connection is droppable, so the backlog unit drops it
-                if drained(g.q.view()) {
-                    quictls::api::lemma_drained_droppable(g.q.view());
-                }
-            }
-            if g.q.is_droppable(Tracked(b)) {
-                kept = false;
-            }
-        }
+        let kept = !pumped || !droppable(&g.q, Tracked(b));
         proof {
-            lemma_chain_hs(qs, ts, cc);
+            lemma_chain_hs(a.names@, qs, ts, cc);
         }
         if kept {
             self.finish_kept(c, g, pumped, Ghost(a), Ghost(base0), Ghost(qs), Ghost(ts), Tracked(b))
@@ -528,7 +538,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& g.q.view() == qs.last()
         &&& addrs_ok(g.addrs, base0.slots[c as u64].addrs)
         &&& S::qs_paths(qs.last()).subset_of(base0.slots[c as u64].addrs.dom())
-        &&& tail_chain(qs, ts, c as u64)
+        &&& tail_chain(a.names@, qs, ts, c as u64)
         &&& qs[0] == base0.slots[c as u64].q
         &&& ts[0] == a.v@.route
         &&& tail_post::<S>(a.v@.route, c as u64, qs.last(), ts.last())
@@ -650,7 +660,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             final(self).slots == old(self).slots,
             final(self).backlog == old(self).backlog,
             final(self).v == old(self).v,
-            final(self).cfg == old(self).cfg && final(self).tp == old(self).tp,
+            final(self).cfg == old(self).cfg && final(self).tp == old(self).tp && final(self).names == old(self).names && final(self).adm == old(self).adm,
             old(b).n() - final(b).n() <= quic::api::route::x_route_remove(crate::cost::ROUTE_N as nat) + x_tm() + x_q(0),
     {
         proof {
@@ -713,8 +723,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& base0.size == base0.slots.dom().len()
         &&& base0.slots.dom().len() <= MAX_CONNS
         &&& self.slots@ == a.slots@.update(c as int, None)
-        &&& self.cfg == a.cfg && self.tp == a.tp
-        &&& tail_chain(qs, ts, c as u64)
+        &&& self.cfg == a.cfg && self.names == a.names && self.tp == a.tp && self.adm == a.adm
+        &&& tail_chain(a.names@, qs, ts, c as u64)
         &&& ts[0] == a.v@.route
         &&& qs[0] == base0.slots[c as u64].q
         &&& self.route.wf()
@@ -863,9 +873,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             base0.size == base0.slots.dom().len(),
             base0.slots.dom().len() <= MAX_CONNS,
             self.slots@ == a.slots@.update(c as int, x),
-            self.cfg == a.cfg && self.tp == a.tp,
+            self.cfg == a.cfg && self.tp == a.tp && self.names == a.names && self.adm == a.adm,
             // the tail
-            tail_chain(qs, ts, c as u64),
+            tail_chain(a.names@, qs, ts, c as u64),
             ts[0] == a.v@.route,
             self.route.wf(),
             tail_post::<S>(a.v@.route, c as u64, qs.last(), ts.last()),
@@ -957,7 +967,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     }
 
     /// A unit that leaves every slot: only the history moves (a datagram dropped, refused, or answered with Version
-    /// Negotiation).
+    /// Negotiation or a Retry).
     pub(crate) fn no_slot(&mut self, Ghost(h): Ghost<Seq<Ev>>) -> (r: UnitOut)
         requires
             old(self).inv(),
@@ -1217,9 +1227,13 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
         crate::cost::lemma_mem_sum(self.v@, self.tables_mem_spec());
     }
 
-    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16], cfg: &'a mut Option<ServerConfig>) -> (r: Option<
-        Self,
-    >) {
+    fn boot(
+        args: &[Vec<u8>],
+        files: &[Vec<u8>],
+        key: &[u8; 16],
+        rkey: [u8; 32],
+        cfg: &'a mut Option<ServerConfig>,
+    ) -> (r: Option<Self>) {
         let (res, _) = load(args, files);
         let l = match res {
             Ok(l) => l,
@@ -1264,7 +1278,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             }
             i += 1;
         }
-        let spec_cfg = Ghost(SpecConfig { chains, params: tp, tp: Seq::empty() });
+        let spec_cfg = Ghost(SpecConfig { chains, params: tp, tp: Seq::empty(), retry_key: rkey@ });
         let ghost v = SpecServer {
             cfg: spec_cfg@,
             slots: Map::empty(),
@@ -1285,6 +1299,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             backlog: IdRing::new(MAX_CONNS),
             hs: 0,
             handler: StaticHandler,
+            adm: RetryKey::new(rkey),
+            names: l.names,
             v: Ghost(v),
         };
         proof {
