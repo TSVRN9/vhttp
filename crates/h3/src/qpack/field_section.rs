@@ -2657,6 +2657,8 @@ fn section_start_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u
     Some(c + c2)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9204#section-4.5.1.2
+//# The value of Base MUST NOT be negative.
 /// `decode_field_section_bounded` on the Budget API.
 pub fn decode_field_section_bounded_b(b: &[u8], budget: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
     Vec<FieldLine>,

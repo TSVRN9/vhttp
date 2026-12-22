@@ -1120,6 +1120,13 @@ fn feed_bit_b(
     (ok, sym)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc7541#section-5.2
+//# A padding strictly longer than 7 bits MUST be treated as a decoding error.
+//= https://www.rfc-editor.org/rfc/rfc7541#section-5.2
+//# A padding not corresponding to the most significant bits of the code for the EOS symbol MUST be treated as a
+//# decoding error.
+//= https://www.rfc-editor.org/rfc/rfc7541#section-5.2
+//# A Huffman-encoded string literal containing the EOS symbol MUST be treated as a decoding error.
 /// `huffman_decode` on the Budget API (FD-7): the same decode, its cost taken from the budget.
 pub fn huffman_decode_w_b(input: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
     requires

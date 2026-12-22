@@ -25,7 +25,9 @@ PATH="$VERUS_HOME:$PATH"
 # Seed gate (C11, RCA docs/rca/2026-11-16-smt-order-fragility.md): h3 verified whole under Z3 seeds 0..4, every fn passing
 # each seed under its cap or ceiling, so no proof rests on one solver path (9b4 extends it to every crate).
 "$root/scripts/rlimit-seeds.sh" h3 5 || exit 1
-(cd "$root" && duvet report)
+# Unannotated-MUST gate (req-duvet, scripts/duvet.sh): duvet report, failing on a MUST with neither a citation nor an exception
+# that the shrinking tools/duvet-open.txt does not list (docs/conventions.md, "RFC annotations").
+"$root/scripts/duvet.sh" || exit 1
 # Constant-time check; its crypto report is read by the declassify gate, so pin where it goes.
 export CT_TARGET_DIR="${CT_TARGET_DIR:-$root/target/ct}"
 export CT_OUT="${CT_OUT:-$CT_TARGET_DIR/out}"

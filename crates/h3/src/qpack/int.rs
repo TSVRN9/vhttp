@@ -536,6 +536,9 @@ pub fn parse_prefix_int(n: u8, buf: &[u8]) -> (r: (PrefixInt, Ghost<nat>))
     (PrefixInt::Incomplete, Ghost(work))
 }
 
+//= https://www.rfc-editor.org/rfc/rfc7541#section-5.1
+//# Integer encodings that exceed implementation limits -- in value or octet length -- MUST be treated as decoding
+//# errors.
 /// `parse_prefix_int` on the Budget API (FD-7): the same decode, its cost taken from the budget.
 pub fn parse_prefix_int_w_b(n: u8, buf: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: PrefixInt)
     requires
