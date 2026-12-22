@@ -49,8 +49,8 @@ pub proof fn lemma_cost_floor(ns: nat, d: nat, n: nat)
     lemma_h3s_cost_values();
     lemma_h3_cost_values();
     lemma_qs_cost_values();
-    lemma_cost_log2_mono(ns, 0x164_0000);
-    assert(cost_log2(0x164_0000) == 24) by (compute);
+    lemma_cost_log2_mono(ns, 0xce_0000);
+    assert(cost_log2(0xce_0000) == 23) by (compute);
 }
 
 /// `x_h3s_pump(load, ns)`'s bound at the glue's largest size.

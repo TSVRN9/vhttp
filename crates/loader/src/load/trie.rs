@@ -486,3 +486,5 @@ proof fn lemma_off(nodes: Seq<Node>, p: Seq<bool>, i: int)
 }
 
 } // verus!
+
+const _: () = assert!(core::mem::size_of::<Node>() <= 12); // `Trie::mem`

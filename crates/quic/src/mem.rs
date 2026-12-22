@@ -9,6 +9,9 @@ verus! {
 /// A CRYPTO store's tree node (`avl::Node<CapVec<u8>>`), its chunk's buffer not included.
 pub const CHUNK_NODE_BYTES: usize = 64;
 
+/// A slot of a `SmallQ<u64>`: the ring is made whole, so it takes its capacity in slots, however few it holds.
+pub const U64_SLOT_BYTES: usize = 16;
+
 /// `f` summed over `s`: a component's bytes over its elements (a vector's or a tree's).
 pub open spec fn sum_of<T>(s: Seq<T>, f: spec_fn(T) -> nat) -> nat
     decreases s.len(),
@@ -85,3 +88,4 @@ pub proof fn lemma_chunk_bytes_skip(s: Seq<(u64, CapVec<u8>)>, n: int)
 
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<CapVec<u8>>>() <= CHUNK_NODE_BYTES);
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<u64>>() <= U64_NODE_BYTES);
+const _: () = assert!(core::mem::size_of::<Option<u64>>() <= U64_SLOT_BYTES);

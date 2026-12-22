@@ -1135,8 +1135,6 @@ proof fn lemma_held_after(a: CryptoStream, off: u64, d: Seq<u8>)
     ensures
         put(a.st.view(), a.contig as nat, off as nat, d).dom().len() == held_after(a, off, Seq::new(d.len(), |_i: int| 0u8)),
 {
-    hide(rfc_received);
-    hide(rfc_contiguous);
     let z = Seq::new(d.len(), |_i: int| 0u8);
     let m = rfc_received(a.ins@);
     let mz = rfc_received(a.ins@.push((off as nat, z)));
@@ -1231,9 +1229,6 @@ proof fn lemma_ooo_count(a: CryptoStream, off: u64, d: Seq<u8>)
             a.contig as nat,
         ),
 {
-    hide(put);
-    hide(rfc_received);
-    hide(rfc_contiguous);
     let m2 = rfc_received(a.ins@.push((off as nat, d)));
     let pm = put(a.st.view(), a.contig as nat, off as nat, d);
     lemma_put_dom(a, off, d);
@@ -1433,8 +1428,6 @@ proof fn lemma_fill_core(a: CryptoStream, b: CryptoStream, off: u64, d: Seq<u8>)
         forall|p: nat| #[trigger] b.st.view().contains_key(p) <==> rfc_received(b.ins@).contains_key(p) && p >= b.base,
         forall|p: nat| #[trigger] b.st.view().contains_key(p) ==> b.st.view()[p] == rfc_received(b.ins@)[p],
 {
-    hide(rfc_received);
-    hide(rfc_contiguous);
     let m = rfc_received(a.ins@);
     let m2 = rfc_received(b.ins@);
     let r = b.contig as nat;
@@ -1686,14 +1679,6 @@ impl CryptoStream {
             r is Ok ==> stepped(*final(self), *old(self), offset, data@),
             old(bud).n() - final(bud).n() <= 13 * data@.len() + 16437,
     {
-        hide(rfc_received);
-        hide(rfc_contiguous);
-        hide(put);
-        hide(ooo_held);
-        hide(ooo_runs);
-        hide(ooo_received);
-        hide(runs);
-        hide(above);
         let ghost a = *self;
         let (h, c) = self.st.after_insert_c_b(self.contig, offset, data, Tracked(bud));
         proof {

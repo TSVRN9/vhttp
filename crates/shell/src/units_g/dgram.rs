@@ -45,7 +45,7 @@ use quic::datagram::PathId;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_step::{accepted_ok, receive_step};
 #[allow(unused_imports)]
-use quictls::api_spec::qs_view::SpecRand;
+use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 
 verus! {
 
@@ -62,6 +62,80 @@ proof fn lemma_full(a: [Option<Addr>; MAX_PATHS], s: SpecSlot, from: Addr)
         assert(s.addrs.contains_key(p));
         assert(a@[p as int] == Some(s.addrs[p]));
     }
+}
+
+/// `deliver`'s end: the tail's first view `s1` is the datagram delivered to slot `c` on path `p`.
+#[verifier::spinoff_prover]
+proof fn lemma_delivered(v0: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, p: PathId, now: u64, r: SpecRand, s1: SpecServer, ev: Seq<AppEvent>)
+    requires
+        v0.slots.dom().finite(),
+        v0.slots.dom().len() <= MAX_CONNS,
+        v0.slots.contains_key(c),
+        route_spec(v0.route, d) == quic::route::SpecRoute::Existing(c),
+        p < MAX_PATHS,
+        v0.slots[c].addrs.contains_key(p) ==> v0.slots[c].addrs[p] == from,
+        s1.slots.dom() == v0.slots.dom().insert(c),
+        s1.slots[c].addrs == v0.slots[c].addrs.insert(p, from),
+        s1.slots[c].started == v0.slots[c].started,
+        receive_step(v0.slots[c].q, d, p, now, r, s1.slots[c].q, ev),
+        units_frame(v0, s1, Some(c)),
+        s1.route == v0.route,
+        s1.hist == v0.hist.push(Ev::Recv { now, from, bytes: d }),
+    ensures
+        dispatch_ok(v0, d, from, now, r, s1),
+        admitted_ok(v0, s1),
+{
+    assert(path_of(v0.slots[c], from, p, s1.slots[c]));
+    assert(delivered(v0, c, d, from, now, r, s1));
+    assert(s1.slots.dom() =~= v0.slots.dom());
+}
+
+/// The slot's path table with path `p` recorded at `from`.
+proof fn lemma_addrs_set(a: [Option<Addr>; MAX_PATHS], z: [Option<Addr>; MAX_PATHS], m: Map<PathId, Addr>, p: PathId, from: Addr)
+    requires
+        addrs_ok(a, m),
+        p < MAX_PATHS,
+        z@ == a@.update(p as int, Some(from)),
+    ensures
+        addrs_ok(z, m.insert(p, from)),
+{
+}
+
+/// `finish`'s premises once slot `c` has taken a datagram (`deliver`): the keys it may route by, and its handshake's
+/// deadline.
+#[verifier::spinoff_prover]
+proof fn lemma_received_pre<'a, S: QsNeeds<'a>>(
+    v0: SpecServer,
+    c: ConnId,
+    d: Seq<u8>,
+    p: PathId,
+    now: u64,
+    r: SpecRand,
+    q: SpecQuicServer,
+    ev: Seq<AppEvent>,
+    pool: Seq<u8>,
+)
+    requires
+        units_inv(v0),
+        routes_ok::<S>(v0.slots, v0.route),
+        v0.slots.dom().finite(),
+        v0.slots.dom().len() <= MAX_CONNS,
+        v0.slots.contains_key(c),
+        receive_step(v0.slots[c].q, d, p, now, r, q, ev),
+        r == rand_of(pool),
+        pool.len() == RAND_POOL,
+        fresh_pool(pool, v0.route, None),
+    ensures
+        tail_pre::<S>(v0.route, c, q, rand_ranges(r)),
+        hs_at(SpecSlot { q, ..v0.slots[c] }),
+{
+    let q0 = v0.slots[c].q;
+    quictls::api::lemma_hs_dl(q0, q);
+    lemma_slot_hs(v0, c, q);
+    S::lemma_routed(q0, q, arbitrary(), d, p, now, r, arbitrary(), ev, arbitrary(), arbitrary(), arbitrary(), arbitrary());
+    S::lemma_issues(q0, q, d, p, now, r, arbitrary(), ev, arbitrary(), arbitrary(), arbitrary(), arbitrary());
+    lemma_ks_pool(pool, v0.route, None, rand_ranges(r));
+    lemma_pre_slot::<S>(v0, c, q, rand_ranges(r));
 }
 
 /// `finish`'s premise on the keys a new connection may route by: the pool's ranges and the client's own DCID (N9, N11).
@@ -219,7 +293,47 @@ proof fn lemma_dcid_room(d: nat)
 }
 
 impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
+    /// A datagram for no slot: dropped, a stale route's, or answered with Version Negotiation (`h`'s last event).
+    #[verifier::spinoff_prover]
+    fn undelivered(&mut self, Ghost(d): Ghost<Seq<u8>>, Ghost(from): Ghost<Addr>, Ghost(now): Ghost<u64>, Ghost(h): Ghost<Seq<Ev>>) -> (r:
+        UnitOut)
+        requires
+            old(self).inv(),
+            ({
+                let recv = old(self).v@.hist.push(Ev::Recv { now, from, bytes: d });
+                match route_spec(old(self).v@.route, d) {
+                    quic::route::SpecRoute::Drop => h == recv,
+                    quic::route::SpecRoute::Existing(c) | quic::route::SpecRoute::Reset(c) => h == recv && !(c < MAX_CONNS
+                        && old(self).slots@[c as int] is Some),
+                    quic::route::SpecRoute::VersionNegotiation(v) => exists|ok: bool| h == #[trigger] recv.push(
+                        Ev::Sent { now, to: from, bytes: v, ok },
+                    ),
+                    quic::route::SpecRoute::NewInitial => false,
+                }
+            }),
+        ensures
+            final(self).inv(),
+            forall|rnd: SpecRand| #[trigger] dispatch_ok(old(self).v@, d, from, now, rnd, r.2@[0]),
+            admitted_ok(old(self).v@, r.2@[0]),
+            unit_end(old(self).v@, r, final(self).v@),
+    {
+        let ghost v0 = self.v@;
+        let ghost recv = v0.hist.push(Ev::Recv { now, from, bytes: d });
+        proof {
+            assert(recv.take(v0.hist.len() as int) =~= v0.hist);
+            assert(h.take(v0.hist.len() as int) =~= v0.hist);
+            assert(h.take(recv.len() as int) =~= recv);
+            if let quic::route::SpecRoute::Existing(c) | quic::route::SpecRoute::Reset(c) = route_spec(v0.route, d) {
+                if v0.slots.contains_key(c) {
+                    assert(self.slots@[c as int] is Some);
+                }
+            }
+        }
+        self.no_slot(Ghost(h))
+    }
+
     /// `Units::on_datagram`.
+    #[verifier::spinoff_prover]
     pub fn datagram<I: Io>(
         &mut self,
         d: &[u8],
@@ -253,7 +367,6 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             lemma_unit_covers(d@.len() as nat, v0.size);
             self.route.lemma_wf();
             lemma_route_size(self.route.view());
-            assert(recv.take(v0.hist.len() as int) =~= v0.hist);
         }
         let rt = self.route.lookup(d, Tracked(b));
         match rt {
@@ -261,37 +374,22 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 if c < MAX_CONNS as u64 && self.slots[c as usize].is_some() {
                     self.existing(c as usize, d, from, now, rnd, Tracked(b))
                 } else {
-                    proof {
-                        if v0.slots.contains_key(c) {
-                            assert(self.slots@[c as int] is Some);
-                        }
-                    }
-                    self.no_slot(Ghost(recv))
+                    self.undelivered(Ghost(d@), Ghost(from), Ghost(now), Ghost(recv))
                 }
             },
             Route::NewInitial => self.initial(d, from, now, rnd, io, Tracked(b)),
             Route::VersionNegotiation(v) => {
                 let ok = io.send(v.as_slice(), from);
-                let ghost h = recv.push(Ev::Sent { now, to: from, bytes: v@, ok });
-                proof {
-                    assert(h.take(v0.hist.len() as int) =~= v0.hist);
-                    assert(h.take(recv.len() as int) =~= recv);
-                }
-                self.no_slot(Ghost(h))
+                self.undelivered(Ghost(d@), Ghost(from), Ghost(now), Ghost(recv.push(Ev::Sent { now, to: from, bytes: v@, ok })))
             },
             Route::Reset(c) => {
                 if c < MAX_CONNS as u64 && self.slots[c as usize].is_some() {
                     self.reset(c as usize, d, from, now, Tracked(b))
                 } else {
-                    proof {
-                        if v0.slots.contains_key(c) {
-                            assert(self.slots@[c as int] is Some);
-                        }
-                    }
-                    self.no_slot(Ghost(recv))
+                    self.undelivered(Ghost(d@), Ghost(from), Ghost(now), Ghost(recv))
                 }
             },
-            Route::Drop => self.no_slot(Ghost(recv)),
+            Route::Drop => self.undelivered(Ghost(d@), Ghost(from), Ghost(now), Ghost(recv)),
         }
     }
 
@@ -352,18 +450,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ev = g.q.receive(d, p as u64, now, &rr, Tracked(b));
         let ghost ks = rand_ranges(rand_of(rnd@));
         proof {
-            assert(receive_step(q0, d@, p as u64, now, qs_rand(rr), g.q.view(), ev@));
-            quictls::api::lemma_hs_dl(q0, g.q.view());
-            lemma_slot_hs(v0, cc, g.q.view());
-            assert(tail_pre::<S>(v0.route, cc, g.q.view(), ks)) by {
-                assert(q0 == v0.slots[cc].q);
-                S::lemma_routed(q0, g.q.view(), arbitrary(), d@, p as u64, now, qs_rand(rr), arbitrary(), ev@,
-                    arbitrary(), arbitrary(), arbitrary(), arbitrary());
-                S::lemma_issues(q0, g.q.view(), d@, p as u64, now, qs_rand(rr), arbitrary(), ev@, arbitrary(),
-                    arbitrary(), arbitrary(), arbitrary());
-                lemma_ks_pool(rnd@, v0.route, None, ks);
-                lemma_pre_slot::<S>(v0, cc, g.q.view(), ks);
-            }
+            lemma_received_pre::<S>(v0, cc, d@, p as u64, now, qs_rand(rr), g.q.view(), ev@, rnd@);
         }
         let ghost a0 = g.addrs;
         g.addrs[p] = Some(from);
@@ -372,17 +459,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         proof {
             assert(receive_step(q0, d@, p as u64, now, qs_rand(rr), g.q.view(), ev@));
             S::lemma_paths(q0, g.q.view(), p as u64);
-            assert forall|x: PathId| #[trigger] sl.addrs.contains_key(x) <==> (x < MAX_PATHS && g.addrs@[x as int] is Some) by {
-                if x != p as u64 && x < MAX_PATHS {
-                    assert(g.addrs@[x as int] == a0@[x as int]);
-                }
-            }
-            assert forall|x: PathId| #[trigger] sl.addrs.contains_key(x) implies g.addrs@[x as int] == Some(sl.addrs[x]) by {
-                if x != p as u64 {
-                    assert(g.addrs@[x as int] == a0@[x as int]);
-                }
-            }
-            assert(addrs_ok(g.addrs, sl.addrs));
+            lemma_addrs_set(a0, g.addrs, s0.addrs, p as u64, from);
             assert(base0.slots.dom() =~= v0.slots.dom().insert(cc));
             assert(handshakes(v0).contains(cc) == g.hshake);
         }
@@ -411,11 +488,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let r = self.finish(c, g, false, ev, Ghost(a), Ghost(base0), Ghost(ks), Tracked(b));
         proof {
             let s1 = r.2@[0];
-            assert(path_of(s0, from, p as u64, s1.slots[cc]));
-            assert(receive_step(s0.q, d@, p as u64, now, rand_of(rnd@), s1.slots[cc].q, ev@));
-            assert(delivered(v0, cc, d@, from, now, rand_of(rnd@), s1));
-            assert(s1.slots.dom() =~= v0.slots.dom());
-            assert(admitted_ok(v0, s1));
+            lemma_delivered(v0, cc, d@, from, p as u64, now, rand_of(rnd@), s1, ev@);
         }
         r
     }

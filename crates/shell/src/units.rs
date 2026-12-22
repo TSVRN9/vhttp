@@ -168,6 +168,8 @@ pub trait Units<'a>: Sized + private::Sealed {
             self.view().slots.dom().finite(),
             self.mem_len() == slots_mem(self.view().slots) + self.tables_mem(),
             self.tables_mem() <= mem_tables(),
+            // the same in numbers, each connection's share included
+            crate::cost::mem_shipped(self.view(), self.mem_len()),
             // every slot's timer is its connection's next timeout
             timers_armed(self.view()),
     ;
@@ -433,6 +435,7 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
         lemma_unfold_v_hs_dl_spec(q.h3s.conn);
     }
     assert(units_inv(t));
+    reveal(sends_chain);
     assert(sends_chain(t, c, 9, t, seq![q, q], Seq::empty()));
     assert(t.hist.take(t.hist.len() as int) =~= t.hist);
     assert(sent_ok(t, c, 9, t));

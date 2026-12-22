@@ -108,6 +108,7 @@ impl Connection {
         &&& self.wf_pn()
         &&& self.wf_log_paths()
         &&& self.wf_epoch()
+        &&& self.wf_written()
         &&& self.wf_pieces()
         &&& self.wf_hist()
         &&& self.wf_solo()
@@ -1867,6 +1868,52 @@ impl Connection {
         self.migrate_to(path, now, rand);
     }
 
+    /// The connection's paths that carry one CID agree on whether the peer has used it (`wf_dcids`).
+    #[verifier::spinoff_prover]
+    proof fn lemma_dcid_used(&self, path: PathId)
+        requires
+            self.wf(),
+            self.paths.has(path),
+        ensures
+            self.paths.path(path).dcid is Some ==> forall|q: PathId|
+                #[trigger] self.paths.has(q) && q != path && self.paths.path(q).dcid == self.paths.path(path).dcid
+                    ==> self.paths.path(q).peer_used == self.paths.path(path).peer_used,
+    {
+        reveal(parts::wf_dcids);
+    }
+
+    /// `migrate_to`'s move: `path` active, nothing else changed.
+    #[verifier::spinoff_prover]
+    fn go_active(&mut self, path: PathId)
+        requires
+            old(self).wf(),
+            old(self).paths.has(path),
+            old(self).paths.path(path).dcid is Some,
+        ensures
+            final(self).wf(),
+            *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
+            final(self).paths.active_spec() == path,
+            forall|q: PathId| #[trigger] final(self).paths.has(q) == old(self).paths.has(q),
+            forall|q: PathId| #[trigger] final(self).paths.path(q) == old(self).paths.path(q),
+            Connection::n9_kept(*old(self), *final(self)),
+            final(self).amp_grew(*old(self)),
+            final(self).frames_kept(*old(self)),
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::rx_quiet(*old(self), *final(self)),
+    {
+        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+        let ghost s0 = *self;
+        self.paths.set_active(path);
+        proof {
+            self.lemma_active_set(s0, path);
+            self.lemma_grew_same(s0);
+            assert forall|q: PathId| #[trigger] self.paths.state_spec(q) == s0.paths.state_spec(q) by {
+                assert(self.paths.path(q) == s0.paths.path(q));
+            }
+            reveal(Connection::rx_quiet);
+        }
+    }
+
     /// `migrate` to a path that holds a DCID and has not failed its MTU check: made active, with the challenges §9.3
     /// asks for (split from `migrate` for the rlimit).
     #[verifier::spinoff_prover]
@@ -1899,20 +1946,10 @@ impl Connection {
     {
         // `rx_quiet` passes through as an atom (rlimit): `lemma_rx_quiet_trans` composes it.
         hide(Connection::rx_quiet);
-        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
-        let old_path = self.paths.active();
         let ghost s0 = *self;
-        self.paths.set_active(path);
-        proof {
-            self.lemma_active_set(s0, path);
-            self.lemma_grew_same(s0);
-            assert(Connection::rx_quiet(s0, *self)) by {
-                reveal(Connection::rx_quiet);
-                assert forall|q: PathId| #[trigger] self.paths.state_spec(q) == s0.paths.state_spec(q) by {
-                    assert(self.paths.path(q) == s0.paths.path(q));
-                }
-            }
-        }
+        proof { reveal(parts::wf_parts); }
+        let old_path = self.paths.active();
+        self.go_active(path);
         let ghost s1 = *self;
         // §9, §9.3: not if validation is already underway (preflight M9).
         if matches!(self.paths.state(path), PathState::Unvalidated) {
@@ -1937,13 +1974,7 @@ impl Connection {
         proof {
             Connection::lemma_rx_quiet_trans(s0, s2, *self);
             self.lemma_grew_trans(s2, s0);
-            assert(self.paths.has(path));
-            assert forall|q: PathId|
-                #[trigger] self.paths.has(q) && q != path && self.paths.path(q).dcid
-                    == self.paths.path(path).dcid && self.paths.path(path).dcid is Some implies self.paths.path(q).peer_used
-                == self.paths.path(path).peer_used by {
-                assert(self.paths.has(path));
-            }
+            self.lemma_dcid_used(path);
         }
     }
 
@@ -2014,6 +2045,7 @@ impl Connection {
             o.wf_ev(),
             o.wf_cidq(),
             c.streams == o.streams,
+            c.dead == o.dead,
             c.events == o.events,
             c.peer_tp == o.peer_tp,
             c.cid_updates == o.cid_updates,

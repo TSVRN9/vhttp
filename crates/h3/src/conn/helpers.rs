@@ -172,8 +172,6 @@ pub(crate) proof fn lemma_write_wire(enc: Seq<u8>, data: Seq<u8>, r: SpecRespons
     ensures
         response_wire(data, r),
 {
-    hide(rfc_decode_field_section);
-    hide(body_frames);
     lemma_frame_len(FRAME_HEADERS, enc);
     lemma_body_frames_len(r.body);
     let b = body_frames(r.body);
@@ -752,10 +750,6 @@ pub(crate) fn write_response_b(id: u64, r: &Response, peer: Option<u64>, fin: bo
         !ok ==> !fits_peer(peer, fields_size(resp_fields(r@))) || h3_resp_too_long(r@),
         old(bud).n() - final(bud).n() <= c_wr(fields_size(resp_fields(r@)) as nat, r@.body.len()),
 {
-    hide(response_wire);
-    hide(one_response_f);
-    hide(rfc_decode_field_section);
-    hide(rfc_frame_header);
     let ghost o0 = out@;
     proof {
         lemma_resp_fields_size(r@);

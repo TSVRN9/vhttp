@@ -178,7 +178,6 @@ proof fn lemma_token_parts(key: Seq<u8>, tok: Seq<u8>, e: u64, a: Seq<u8>, o: Se
     ensures
         parts(tok, e, a, o, spec_hmac_sha256(key, retry_mac_input(e, a, o))),
 {
-    hide(spec_hmac_sha256);
     let m = retry_mac_input(e, a, o);
     lemma_mac_len(key, m);
     lemma_parts(tok, e, a, o, spec_hmac_sha256(key, m));

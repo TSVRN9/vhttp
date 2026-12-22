@@ -764,8 +764,8 @@ impl SectionDec {
     spec fn wf_sec(&self) -> bool {
         &&& self.sec.wf()
         &&& self.at <= self.alen()
-        &&& self.at + self.left <= MAX_FIELD_SECTION_SIZE
-        &&& 32 * self.rlen() + self.left <= MAX_FIELD_SECTION_SIZE
+        // What the completed lines took: their stored bytes and 32 a line.
+        &&& self.at + 32 * self.rlen() + self.left <= MAX_FIELD_SECTION_SIZE
         &&& opt_idx(self.cl_line) == find_name(self.sec@, lit_content_length())
         &&& opt_idx(self.auth_line) == find_name(self.sec@, lit_authority())
     }
@@ -827,6 +827,7 @@ impl SectionDec {
             self.wf(),
         ensures
             self.bytes() <= section_bytes_max(),
+            self.bytes() + LINE_SPARE * self@.lines.len() <= section_bytes_max(),
             self@.lines.len() <= MAX_LINES,
             forall|i: int| 0 <= i < self@.lines.len() ==> line_sum_ok(self@.lines, i, #[trigger] self.sum_at(i)),
     {
@@ -1262,6 +1263,7 @@ impl SectionDec {
             rec.class == name_class(x.0),
             cl == rfc_content_length(old(self).sec@.push(x)),
             old(self).rlen() < MAX_LINES,
+            sec_fits(old(self).alen(), old(self).rlen() + 1),
             old(bud).n() >= c_rec(),
         ensures
             final(self).sec.wf(),
@@ -1327,7 +1329,7 @@ impl SectionDec {
         let ghost a = self.sec.arena@;
         let ghost f = self.sec@;
         proof {
-            assert(32 * (f.len() + 1) + (self.left - fls) <= MAX_FIELD_SECTION_SIZE);
+            assert(self.alen() + 32 * (f.len() + 1) + (self.left - fls) <= MAX_FIELD_SECTION_SIZE);
         }
         self.add_line_b(rec, cl, Ghost(x), Tracked(bud));
         proof {
@@ -1368,12 +1370,6 @@ impl SectionDec {
             r.1 == rfc_content_length(self.sec@.push(spec_static_entry(i as nat)->Some_0)),
             r.0.class == name_class(spec_static_entry(i as nat)->Some_0.0),
     {
-        hide(spec_static_entry);
-        hide(line_sum_ok);
-        hide(lookup);
-        hide(find_name);
-        hide(rfc_content_length);
-        hide(va_ok);
         let (_n, v) = static_entry(i as u64).unwrap();
         let ghost x = spec_static_entry(i as nat)->Some_0;
         let ss = static_sum(i);
@@ -2380,8 +2376,6 @@ impl SectionDec {
                 self@ == #[trigger] sec_run(sec_init(), p) ==> rfc_decode_field_section(p) == Err::<Fields, u64>(c),
             old(b).n() - final(b).n() <= c_section_drop(),
     {
-        hide(rfc_decode_field_section);
-        hide(rfc_decode_field_section_bounded);
         proof {
             assert forall|p: Seq<u8>| self@ == #[trigger] sec_run(sec_init(), p) implies sec_result(self@)
                 == rfc_decode_field_section_bounded(p, MAX_FIELD_SECTION_SIZE) && (sec_result(self@) matches Ok(f)

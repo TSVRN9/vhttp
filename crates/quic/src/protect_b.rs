@@ -290,9 +290,6 @@ pub fn protect_datagram_w(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mu
             ==> final(out)@.len() == old(out)@.len() + out_datagram_len(d@),
         old(bud).n() - final(bud).n() <= c_protect_byte() * out_datagram_len(d@),
 {
-    hide(rfc_protect);
-    hide(has_eliciting_initial);
-    hide(all_keyed);
     let ghost kd = keys.deep_view();
     let ghost ps = d@.packets;
     let ghost start = out@;
@@ -322,8 +319,6 @@ pub(crate) proof fn lemma_kept_step(ps: Seq<SpecOutPacket>, kd: Seq<Option<SpecK
         packets_len(ps.take(i + 1)) <= packets_len(ps),
         packets_len(ps.take(i + 1)) == packets_len(ps.take(i)) + out_packet_len(ps[i]),
 {
-    hide(rfc_protect);
-    hide(protect_ok);
     assert(ps.take(i + 1).drop_last() =~= ps.take(i));
     let q = ps.take(i);
     assert forall|j: int| 0 <= j < q.len() implies protect_ok(#[trigger] q[j]) by {
@@ -420,9 +415,6 @@ pub fn protect_datagram_b(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mu
             ==> final(out)@.len() == old(out)@.len() + out_datagram_len(d@),
         old(bud).n() - final(bud).n() <= x_protect_datagram(d@),
 {
-    hide(rfc_protect_datagram);
-    hide(all_keyed);
-    hide(kept_eliciting_initial);
     protect_datagram_w(d, keys, out, Tracked(bud));
 }
 
