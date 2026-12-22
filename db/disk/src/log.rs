@@ -84,6 +84,40 @@ pub open spec fn good(img: Image) -> bool {
     exists|t: int| good_to(img, t)
 }
 
+/// Recovery that succeeds yields something.
+pub proof fn lemma_good_holds(img: Image) -> (pages: Seq<Seq<u8>>)
+    requires
+        good(img),
+    ensures
+        holds(img, pages),
+{
+    let t = choose|t: int| good_to(img, t);
+    let n = lemma_first_unset(img, t);
+    let pages = Seq::new(n as nat, |i: int| choose|p: Seq<u8>| #[trigger] has_page(img[i + 1], p));
+    assert forall|i: int| 0 <= i <= pages.len() implies has_page(#[trigger] img[i], page_at(pages, i)) by {
+        assert(valid(img[i]));
+    }
+    pages
+}
+
+proof fn lemma_first_unset(img: Image, t: int) -> (n: int)
+    requires
+        0 <= t < img.len(),
+        unset(img[t]),
+    ensures
+        0 <= n <= t,
+        unset(img[n]),
+        forall|i: int| 0 <= i < n ==> !unset(#[trigger] img[i]),
+    decreases t,
+{
+    if exists|i: int| 0 <= i < t && unset(#[trigger] img[i]) {
+        let i = choose|i: int| 0 <= i < t && unset(#[trigger] img[i]);
+        lemma_first_unset(img, i)
+    } else {
+        t
+    }
+}
+
 /// Recovery of `img` succeeds and yields `a` or `b`.
 pub open spec fn yields(img: Image, a: Seq<Seq<u8>>, b: Seq<Seq<u8>>) -> bool {
     &&& good(img)
@@ -781,6 +815,7 @@ fn visit<D: Disk>(dev: &mut D, crc: &Crc, head: &Vec<u8>, i: u64, Ghost(m0): Gho
                 assert(w.crash_image(img));
                 lemma_scanning(w, base, i + 1, img);
             }
+            lemma_image_write(d1.media, i as int, last@, dev@.media);
             lemma_steps_one(d1, dev@, q);
         }
     }
@@ -821,9 +856,11 @@ impl<D: Disk> Log<D> {
             self.inv(),
             !self.disk().dead,
         ensures
+            self.disk().media.some_image(),
             clean(self.disk().media, self@),
             forall|img: Image| #[trigger] self.disk().media.crash_image(img) ==> yields(img, self@, self@),
     {
+        lemma_cur_image(self.disk().media);
         assert forall|img: Image| #[trigger] self.disk().media.crash_image(img) implies yields(img, self@, self@) by {
             lemma_clean(self.disk().media, self@, img);
         }
@@ -923,6 +960,7 @@ impl<D: Disk> Log<D> {
                     lemma_cur_image(d0.media);
                 }
             }
+            lemma_image_flush(d0.media, disk@.media);
             lemma_steps_one(d0, disk@, q);
             lemma_flushed(d0.media);
         }
@@ -998,6 +1036,7 @@ impl<D: Disk> Log<D> {
                             assert(d2.media.crash_image(img));
                             lemma_scanning(d2.media, base, i + 1, img);
                         }
+                        lemma_image_flush(d2.media, disk@.media);
                         lemma_steps_one(d2, disk@, q);
                         lemma_steps_trans(d0, d2, disk@, q);
                         lemma_scanned_last(base, pages0, pages, i as int, pv);
@@ -1115,8 +1154,7 @@ impl<D: Disk> Log<D> {
                     assert(w.crash_image(img));
                     lemma_clean(w, a, img);
                 }
-                lemma_steps_one(d1, self.dev@, q);
-                lemma_steps_trans(d0, d1, self.dev@, q);
+                lemma_steps_write(d0, d1, self.dev@, at + 1, x@, q);
             }
             if r.is_err() {
                 self.failed = true;
@@ -1143,16 +1181,10 @@ impl<D: Disk> Log<D> {
         let r = self.dev.flush();
         proof {
             lemma_flushed(d2.media);
-            assert forall|img: Image| #[trigger] self.dev@.media.crash_image(img) implies q(img) by {
-                if r is Ok {
-                    lemma_flushed_image(d2.media, img);
-                    lemma_cur_image(d2.media);
-                }
-                assert(d2.media.crash_image(img));
+            assert forall|img: Image| #[trigger] d2.media.crash_image(img) implies q(img) by {
                 lemma_clean(d2.media, a, img);
             }
-            lemma_steps_one(d2, self.dev@, q);
-            lemma_steps_trans(d0, d2, self.dev@, q);
+            lemma_steps_flush(d0, d2, self.dev@, q);
         }
         if r.is_err() {
             self.failed = true;
@@ -1178,8 +1210,7 @@ impl<D: Disk> Log<D> {
             assert forall|img: Image| #[trigger] self.dev@.media.crash_image(img) implies q(img) by {
                 assert(w.crash_image(img));
             }
-            lemma_steps_one(d3, self.dev@, q);
-            lemma_steps_trans(d0, d3, self.dev@, q);
+            lemma_steps_write(d0, d3, self.dev@, n as int, self.last@, q);
         }
         if r.is_err() {
             self.failed = true;
@@ -1189,15 +1220,10 @@ impl<D: Disk> Log<D> {
         let r = self.dev.flush();
         proof {
             lemma_flushed(d4.media);
-            assert forall|img: Image| #[trigger] self.dev@.media.crash_image(img) implies q(img) by {
-                if r is Ok {
-                    lemma_flushed_image(d4.media, img);
-                    lemma_cur_image(d4.media);
-                }
+            assert forall|img: Image| #[trigger] d4.media.crash_image(img) implies q(img) by {
                 assert(w.crash_image(img));
             }
-            lemma_steps_one(d4, self.dev@, q);
-            lemma_steps_trans(d0, d4, self.dev@, q);
+            lemma_steps_flush(d0, d4, self.dev@, q);
         }
         if r.is_err() {
             self.failed = true;
@@ -1250,6 +1276,7 @@ impl<D: Disk> Log<D> {
             assert forall|img: Image| #[trigger] self.dev@.media.crash_image(img) implies q(img) by {
                 assert(w.crash_image(img));
             }
+            lemma_image_write(d0.media, 0, x@, self.dev@.media);
             lemma_steps_one(d0, self.dev@, q);
         }
         if r.is_err() {
@@ -1260,15 +1287,10 @@ impl<D: Disk> Log<D> {
         let r = self.dev.flush();
         proof {
             lemma_flushed(d1.media);
-            assert forall|img: Image| #[trigger] self.dev@.media.crash_image(img) implies q(img) by {
-                if r is Ok {
-                    lemma_flushed_image(d1.media, img);
-                    lemma_cur_image(d1.media);
-                }
+            assert forall|img: Image| #[trigger] d1.media.crash_image(img) implies q(img) by {
                 assert(w.crash_image(img));
             }
-            lemma_steps_one(d1, self.dev@, q);
-            lemma_steps_trans(d0, d1, self.dev@, q);
+            lemma_steps_flush(d0, d1, self.dev@, q);
         }
         if r.is_err() {
             self.failed = true;

@@ -63,11 +63,32 @@ pub open spec fn put_all(s: Pgs, ws: Seq<(u64, Vec<u8>)>) -> Pgs {
 
 /// Whatever the crash leaves of the file at `m`, `rs` done over it gives `s`.
 pub open spec fn file_gives(m: Media, rs: Records, s: Pgs) -> bool {
-    forall|f: Image| #[trigger] m.crash_image(f) ==> redo(pages_of(f), rs) == s
+    m.some_image() && forall|f: Image| #[trigger] m.crash_image(f) ==> redo(pages_of(f), rs) == s
 }
 
 pub open spec fn log_gives(m: Media, a: Records, b: Records) -> bool {
-    forall|l: Image| #[trigger] m.crash_image(l) ==> wal_yields(l, a, b)
+    m.some_image() && forall|l: Image| #[trigger] m.crash_image(l) ==> wal_yields(l, a, b)
+}
+
+/// A crash at any moment has an outcome.
+pub proof fn lemma_possible(m: Moment)
+    requires
+        m.log.some_image(),
+        m.file.some_image(),
+    ensures
+        possible(outcomes(m)),
+{
+    let l = choose|l: Image| #[trigger] m.log.crash_image(l);
+    let f = choose|f: Image| #[trigger] m.file.crash_image(f);
+    if wal_good(l) {
+        let rs = lemma_good_recovers(l);
+        let s = redo(pages_of(f), rs);
+        assert(rec(l, f, Some(s)));
+        assert(outcomes(m).contains(Some(s)));
+    } else {
+        assert(rec(l, f, None));
+        assert(outcomes(m).contains(None));
+    }
 }
 
 proof fn lemma_moment(m: Moment, a: Records, b: Records, s: Pgs, t: Pgs)
@@ -76,13 +97,16 @@ proof fn lemma_moment(m: Moment, a: Records, b: Records, s: Pgs, t: Pgs)
         file_gives(m.file, a, s),
         file_gives(m.file, b, t),
     ensures
+        possible(outcomes(m)),
         forall|r: Option<Pgs>| #[trigger] outcomes(m).contains(r) ==> r == Some(s) || r == Some(t),
 {
+    lemma_possible(m);
 }
 
 /// Pages the log does not cover are settled, so any image of the file will do.
 proof fn lemma_file_gives(m: Media, v: PagesView, skip: int, rs: Records)
     requires
+        m.some_image(),
         forall|f: Image| #[trigger] m.crash_image(f) ==> keeps(v, skip, f),
         covers(v, rs),
         0 <= skip < v.pages.len() ==> top(rs, skip) is Some,
@@ -111,6 +135,7 @@ proof fn lemma_step_media(a: DiskState, b: DiskState, p: spec_fn(Image) -> bool,
         0 <= j < since(a, b).len(),
         j < b.trace.len() - a.trace.len(),
     ensures
+        since(a, b)[j].some_image(),
         forall|img: Image| #[trigger] since(a, b)[j].crash_image(img) ==> p(img),
 {
     assert(since(a, b)[j] == b.trace[a.trace.len() + j]);
@@ -138,8 +163,8 @@ proof fn lemma_log_moved(
 {
     let q = log_moved(past, d0, d1, file);
     let (h0, h1) = (hist_of(past), hist_of(q));
-    assert forall|k: int, r: Option<Pgs>| h0.len() <= k < h1.len() && #[trigger] h1[k].contains(r) implies r == Some(s) || r
-        == Some(t) by {
+    assert forall|k: int| h0.len() <= k < h1.len() implies possible(#[trigger] h1[k]) && forall|r: Option<Pgs>| #[trigger]
+        h1[k].contains(r) ==> r == Some(s) || r == Some(t) by {
         let j = k - past.len();
         let m = q[k];
         assert(m == Moment { log: since(d0, d1)[j], file });
@@ -151,7 +176,7 @@ proof fn lemma_log_moved(
             assert(log_gives(m.log, a, b));
         }
         lemma_moment(m, a, b, s, t);
-        assert(outcomes(m).contains(r));
+        assert(h1[k] == outcomes(m));
     }
 }
 
@@ -170,7 +195,8 @@ proof fn lemma_file_moved(past: Seq<Moment>, log: Media, d0: DiskState, d1: Disk
 {
     let q = file_moved(past, log, d0, d1);
     let (h0, h1) = (hist_of(past), hist_of(q));
-    assert forall|k: int, r: Option<Pgs>| h0.len() <= k < h1.len() && #[trigger] h1[k].contains(r) implies r == Some(s) by {
+    assert forall|k: int| h0.len() <= k < h1.len() implies possible(#[trigger] h1[k]) && forall|r: Option<Pgs>| #[trigger]
+        h1[k].contains(r) ==> r == Some(s) by {
         let j = k - past.len();
         let m = q[k];
         assert(m == Moment { log, file: since(d0, d1)[j] });
@@ -181,7 +207,7 @@ proof fn lemma_file_moved(past: Seq<Moment>, log: Media, d0: DiskState, d1: Disk
             assert(m.file == d1.media);
         }
         lemma_moment(m, rs, rs, s, s);
-        assert(outcomes(m).contains(r));
+        assert(h1[k] == outcomes(m));
     }
 }
 
@@ -388,6 +414,8 @@ impl<L: Disk, P: Disk> Vol<L, P> {
         let rs = self.duo.log()@.synced;
         lemma_moment(self.duo.now(), rs, rs, self.pgs(), self.pgs());
         assert(self.hist().last() == outcomes(self.past().last()));
+        let r = choose|r: Option<Pgs>| #[trigger] outcomes(self.duo.now()).contains(r);
+        assert(r == Some(self.pgs()));
     }
 
     /// A new volume of `file`'s size in which nothing is stored. Nothing is promised about a crash before it returns.

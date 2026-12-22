@@ -48,6 +48,7 @@ pub struct TxnDb<S: VersionedStore> {
 pub open spec fn crash_safe<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>) -> bool {
     &&& a.hist().len() <= b.hist().len()
     &&& forall|k: int| 0 <= k < a.hist().len() ==> #[trigger] b.hist()[k] == a.hist()[k]
+    &&& forall|k: int| a.hist().len() <= k < b.hist().len() ==> possible(#[trigger] b.hist()[k])
     &&& forall|k: int, r: Option<KvMap>|
         a.hist().len() <= k < b.hist().len() && #[trigger] b.hist()[k].contains(r) ==> r is Some && (crash_consistent(
             a.history(),
@@ -61,6 +62,7 @@ pub open spec fn crash_safe<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>) -> bo
 pub open spec fn crash_safe_commit<S: VersionedStore>(a: &TxnDb<S>, b: &TxnDb<S>, t: nat) -> bool {
     &&& a.hist().len() <= b.hist().len()
     &&& forall|k: int| 0 <= k < a.hist().len() ==> #[trigger] b.hist()[k] == a.hist()[k]
+    &&& forall|k: int| a.hist().len() <= k < b.hist().len() ==> possible(#[trigger] b.hist()[k])
     &&& forall|k: int, r: Option<KvMap>|
         a.hist().len() <= k < b.hist().len() && #[trigger] b.hist()[k].contains(r) ==> r is Some && (crash_consistent(
             a.history(),
@@ -278,6 +280,7 @@ impl<S: VersionedStore> TxnDb<S> {
             strictly_serializable(self.history(), self.init(), self.state()),
             self.store().inv(),
             self.hist().len() > 0,
+            possible(self.hist().last()),
             forall|r: Option<KvMap>| #[trigger]
                 self.hist().last().contains(r) ==> r is Some && crash_consistent(self.history(), self.init(), self.state(), r->0),
     {
