@@ -127,6 +127,33 @@ pub open spec fn crash_consistent(h: Seq<Event>, s0: KvMap, s1: KvMap) -> bool {
         }
 }
 
+/// The calls `c` read `k`, or a range `k` lies in.
+pub open spec fn observes(c: Seq<TxEv>, k: Bytes) -> bool {
+    exists|i: int|
+        0 <= i < c.len() && match #[trigger] c[i] {
+            TxEv::Get(j, _) => j == k,
+            TxEv::Scan(lo, hi, _) => in_range(k, lo, hi),
+            TxEv::Write(_) => false,
+        }
+}
+
+/// The calls `c` stored or deleted `k`.
+pub open spec fn wrote(c: Seq<TxEv>, k: Bytes) -> bool {
+    exists|i: int| 0 <= i < c.len() && (#[trigger] c[i] matches TxEv::Write(w) && w.0 == k)
+}
+
+/// `u` committed after `t` began.
+pub open spec fn overlaps(h: Seq<Event>, t: nat, u: nat) -> bool {
+    exists|i: int, j: int|
+        0 <= i < j < h.len() && #[trigger] h[i] == (Event::Begin { t }) && #[trigger] h[j] == (Event::Commit { t: u })
+}
+
+/// The one good reason for a conflict: a transaction that committed after `t` began wrote a key `t` observed.
+pub open spec fn overtaken(h: Seq<Event>, t: nat) -> bool {
+    exists|u: nat, k: Bytes|
+        #[trigger] overlaps(h, t, u) && observes(calls(h, t), k) && #[trigger] wrote(calls(h, u), k)
+}
+
 pub ghost enum Status {
     Unborn,
     Active,
