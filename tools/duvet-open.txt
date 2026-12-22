@@ -50,7 +50,6 @@ rfc8446#appendix-D.5	5,9,10
 rfc8446#appendix-E.1	1,2
 rfc8446#appendix-E.5	1,2
 rfc9000#section-2.2	2
-rfc9000#section-4.2	1
 rfc9000#section-5.2.1	1
 rfc9000#section-6.2	1,2,3
 rfc9000#section-8	1
@@ -62,7 +61,6 @@ rfc9000#section-9.6.2	1,2,3,4
 rfc9000#section-9.6.3	1,2
 rfc9000#section-12.2	4
 rfc9000#section-12.5	2
-rfc9000#section-13.1	1
 rfc9000#section-13.3	1,2,3,4
 rfc9000#section-14	2,3
 rfc9000#section-17.2.2	1
@@ -84,7 +82,6 @@ rfc9000#section-22.3	1,2
 rfc9000#section-22.4	1
 rfc9000#section-22.5	1
 rfc9001#section-4	1
-rfc9001#section-4.1.2	1
 rfc9001#section-4.2	1
 rfc9001#section-4.4	1
 rfc9001#section-4.6.1	1,2
@@ -95,7 +92,6 @@ rfc9001#section-4.9.1	2
 rfc9001#section-5.1	1
 rfc9001#section-5.3	1,2,3
 rfc9001#section-5.5	2
-rfc9001#section-5.7	3
 rfc9001#section-6.2	2
 rfc9001#section-6.3	1,2
 rfc9001#section-6.6	7,8
@@ -110,7 +106,6 @@ rfc9002#section-6.1.2	1
 rfc9002#section-6.2.1	2,3
 rfc9002#section-6.2.2	1
 rfc9002#section-6.2.2.1	2,3
-rfc9002#section-6.2.4	1
 rfc9002#section-7	1
 rfc9002#section-7.6.2	1
 rfc9110#section-10.1.1	5
