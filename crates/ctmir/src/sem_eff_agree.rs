@@ -185,9 +185,12 @@ pub open spec fn rep(m: MirCrate, mem: Mem, am: AMap, v: Val, t: Ty, bs: Seq<AB>
     }
 }
 
-/// Metadata `d` of a pointer to a `q` that holds `v`: none, or the length of a slice.
+/// Metadata `d` of a pointer to a `q` that holds `v`: none, or the length of a slice. An array has its type's length.
 pub open spec fn meta_ok(m: MirCrate, q: Ty, v: Val, d: Option<PV>) -> bool {
-    d matches Some(c) ==> rigid(m, q) is Some && rigid(m, q)->Some_0 is Slice && (v matches Val::Arr(vs) ==> vs.len() == c.addr)
+    match d {
+        Some(c) => rigid(m, q) is Some && rigid(m, q)->Some_0 is Slice && (v matches Val::Arr(vs) ==> vs.len() == c.addr),
+        None => arr_len(m, q) is Some ==> (v matches Val::Arr(vs) ==> arr_len(m, q) == Some(vs.len())),
+    }
 }
 
 /// `rep` of a part: a value of type `t` at `off`.
@@ -284,14 +287,23 @@ pub open spec fn plain_term(m: MirCrate, pol: CallPolicy, b: Body, t: Terminator
     }
 }
 
-/// A shared reference is made only to memory without `UnsafeCell`, and a cast to a subtype keeps the type.
-pub open spec fn plain_stmt(m: MirCrate, b: Body, s: Statement) -> bool {
-    match s.kind {
-        StatementKind::Assign(_, Rvalue::Ref(_, BorrowKind::Shared, p)) => place_ty(m, b, p) matches Some(t) ==> frozen(m, t, tfuel(m)),
-        StatementKind::Assign(_, Rvalue::Cast(CastKind::Subtype, x, to)) => op_ty(m, b, x) == Some(to),
+/// The two reference types have one mutability.
+pub open spec fn same_mut(m: MirCrate, t: Ty, u: Ty) -> bool {
+    match (rigid(m, t), rigid(m, u)) { (Some(RigidTy::Ref(_, _, a)), Some(RigidTy::Ref(_, _, c))) => a == c, _ => false }
+}
+
+/// A shared reference is made only to memory without `UnsafeCell`, a cast to a subtype keeps the type, and an unsizing
+/// the mutability (rustc reborrows a `&mut` first).
+pub open spec fn plain_rv(m: MirCrate, b: Body, rv: Rvalue) -> bool {
+    match rv {
+        Rvalue::Ref(_, BorrowKind::Shared, p) => place_ty(m, b, p) matches Some(t) ==> frozen(m, t, tfuel(m)),
+        Rvalue::Cast(CastKind::Subtype, x, to) => op_ty(m, b, x) == Some(to),
+        Rvalue::Cast(CastKind::PointerCoercion(PointerCoercion::Unsize), x, to) => op_ty(m, b, x) matches Some(t) ==> same_mut(m, t, to),
         _ => true,
     }
 }
+
+pub open spec fn plain_stmt(m: MirCrate, b: Body, s: Statement) -> bool { match s.kind { StatementKind::Assign(_, rv) => plain_rv(m, b, rv), _ => true } }
 
 /// `sem`'s closed set `s` with reachable blocks `rs`, where every block is plain.
 pub open spec fn plain(m: MirCrate, pol: CallPolicy, s: Set<nat>, rs: spec_fn(nat) -> Set<nat>) -> bool {

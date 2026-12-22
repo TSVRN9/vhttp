@@ -470,7 +470,7 @@ fn x_agg_of(c: &Cx, ak: &AggregateKind, dt: Ty) -> (r: bool)
     match x_rigid(c, dt) {
         Some(RigidTy::Tuple(_)) => matches!(ak, AggregateKind::Tuple),
         Some(RigidTy::Closure(_, _)) => matches!(ak, AggregateKind::Closure(_, _)),
-        Some(RigidTy::Adt(_, _)) => matches!(ak, AggregateKind::Adt(_, _, _, _, _)),
+        Some(RigidTy::Adt(_, _)) => matches!(ak, AggregateKind::Adt(_, _, _, _, _)) && !x_is_union(c, dt),
         _ => false,
     }
 }

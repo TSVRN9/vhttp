@@ -405,7 +405,7 @@ fn x_one_var(c: &Cx, t: Ty) -> (r: bool)
     }
 }
 
-fn x_is_union(c: &Cx, t: Ty) -> (r: bool)
+pub fn x_is_union(c: &Cx, t: Ty) -> (r: bool)
     requires cx_ok(*c),
     ensures r == is_union(*c.m, t),
 {
