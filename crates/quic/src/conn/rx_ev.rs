@@ -855,6 +855,27 @@ impl Connection {
         }
     }
 
+    /// `lemma_one_taken` of a packet whose recovery events are known (split from `on_counted_one_b` for the rlimit).
+    #[verifier::spinoff_prover]
+    pub(super) proof fn lemma_one_got(o: Connection, b: Connection, m: Connection, c: Connection, path: PathId, len: usize, first: Seq<u8>, p: PlainPacket, r: Result<(), u64>, res: Option<bool>, evs: Seq<RxRecEv>, cx: RxCx, i: int)
+        requires
+            p@.dcid == first && o.gate_spec(path, len, &p),
+            b.rxq() == o.rxq(),
+            Connection::packet_judged(b, m, p@, r),
+            r is Err && (m.phase_spec() is Open || m.phase_spec() is Closing) ==> c.phase_spec() is Closing,
+            r matches Err(e) ==> c.phase_spec() is Closing ==> c.close_spec() == Some((false, e, Seq::<u8>::empty())),
+            r is Ok ==> c == m,
+            res is Some <==> r is Ok && m.phase_spec() is Open,
+            res is None ==> !(c.phase_spec() is Open),
+            Connection::rx_one_work(o, c, evs, cx, i),
+            cx.packets[i] == p@,
+        ensures
+            Connection::one_judged(o, c, path, len, first, p@, res),
+    {
+        Connection::lemma_got_one(o, c, evs, cx, i);
+        Connection::lemma_one_taken(o, b, m, c, path, len, first, p, r, res);
+    }
+
     /// The path's admission records none.
     pub(super) proof fn lemma_got_no(a: Connection, b: Connection, evs: Seq<RxRecEv>, cx: RxCx)
         requires

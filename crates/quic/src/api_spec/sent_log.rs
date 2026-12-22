@@ -30,7 +30,7 @@ pub open spec fn pns_once(v: SpecConn) -> bool {
 
 /// While the streams are there, every byte of stream data ever sent is within the client's credit: its transport parameters
 /// (§18.2) and the MAX_DATA, MAX_STREAM_DATA and MAX_STREAMS frames received (`Streams::grants_spec`; that they were received
-/// is `credit::lemma_credit_dgram`). Streams since removed count (§19.9).
+/// is `credit::credit_ok`). Streams since removed count (§19.9).
 #[verifier::opaque]
 pub open spec fn sent_within(v: SpecConn) -> bool {
     v.streams.streams matches Some(s) ==> {

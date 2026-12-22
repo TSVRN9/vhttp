@@ -6,6 +6,9 @@
 use vstd::prelude::*;
 
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::grants::*;
+#[cfg(verus_keep_ghost)]
 use crate::codes::*;
 #[allow(unused_imports)]
 use crate::frame::SpecFrame;
@@ -153,6 +156,8 @@ pub open spec fn streams_tied(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t
     &&& forall|j: u64| j % 2 == 0 ==> #[trigger] t.rx_spec(j).limit == stream_limit(p, s, j)
     &&& forall|b: bool| #[trigger] t.peer_limit(b) == streams_limit(p, s, b)
     &&& own_seen_made(s, t)
+    // §4: the credit we send by is the client's frames', every one of them and no other.
+    &&& t.grants_spec().fs == credits(g)
 }
 
 /// `stream_stop` is the RFC's: it stops only for `stream_may`'s reasons, with their code, and for each of `stream_must`'s.
@@ -278,11 +283,13 @@ pub proof fn lemma_tied_new(p: SpecTp, t: Streams)
         t.conn_recv_spec().limit_spec() == p.initial_max_data,
         t.peer_limit(true) == p.initial_max_streams_bidi,
         t.peer_limit(false) == p.initial_max_streams_uni,
+        t.grants_spec().fs.len() == 0,
     ensures
         streams_tied(p, Seq::empty(), Seq::empty(), t),
 {
     reveal(streams_tied);
     lemma_credit_none(t);
+    assert(t.grants_spec().fs =~= credits(Seq::empty()));
 }
 
 /// The tie holds of the next frame's judge once `f`, which broke no rule, is received.
@@ -342,6 +349,7 @@ pub proof fn lemma_tied_kept(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t:
         streams_tied(p, g, s, t),
         t2.wf(),
         judges_kept(t, t2),
+        t2.grants_spec().fs == t.grants_spec().fs,
     ensures
         streams_tied(p, g, s, t2),
 {
@@ -438,6 +446,7 @@ pub proof fn lemma_tied_sent(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>, t:
         t2.wf(),
         credits_sent(t, t2, fs),
         own_seen_made(fs, t2),
+        t2.grants_spec().fs == t.grants_spec().fs,
     ensures
         streams_tied(p, g, s + fs, t2),
 {

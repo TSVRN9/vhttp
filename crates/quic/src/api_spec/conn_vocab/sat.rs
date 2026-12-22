@@ -221,6 +221,8 @@ proof fn lemma_sat_inv(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
     lemma_sat_crypto(zc);
     crate::rfc_conn::lemma_lawful_new(z);
     crate::rfc_conn::lemma_lawful_new(zc);
+    crate::api_spec::credit::lemma_credit_new(z);
+    crate::api_spec::credit::lemma_credit_new(zc);
     super::trans::lemma_v_pto_pos(z);
     super::trans::lemma_v_pto_pos(zc);
 }
@@ -875,8 +877,12 @@ proof fn lemma_sat_open_tied(w: SatOpen, p: SatOpenParts)
     lemma_same_pns_tied(w.zw, w.zt);
     lemma_same_pns_tied(w.zt, w.zu);
     lemma_lawful_new(w.zx);
+    crate::api_spec::credit::lemma_credit_new(w.zx);
     lemma_lawful_same(w.zu, w.zc);
     lemma_lawful_same(w.zu, w.za);
+    assert(w.zu.rx_log.take(w.zu.rx_log.len() as int) =~= w.zu.rx_log);
+    crate::api_spec::credit::lemma_credit_same(w.zu, w.zc);
+    crate::api_spec::credit::lemma_credit_same(w.zu, w.za);
 }
 
 #[verifier::spinoff_prover]
@@ -889,6 +895,7 @@ proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
     reveal(conn_sat_open_inv);
     lemma_sat_open_inv_a(w, p);
     lemma_sat_open_inv_b(w, p);
+    lemma_sat_open_inv_c(w, p);
 }
 
 /// `lemma_sat_open_inv`'s first seven views (split for the rlimit: one seed in five ran out at fourteen).
@@ -940,6 +947,24 @@ proof fn lemma_sat_open_inv_b(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv1(w.zb, tp);
     lemma_sat_open_inv1(w.zw, tp);
     lemma_sat_open_inv1(w.zt, tp);
+}
+
+/// The last three.
+proof fn lemma_sat_open_inv_c(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_inv(w.zu),
+        conn_inv(w.zc),
+        conn_inv(w.za),
+{
+    lemma_sat_open_limits(w, p);
+    lemma_sat_ev_data(w.tp, w.tp_peer, p);
+    lemma_sat_open_tied(w, p);
+    let tp = w.tp;
+    lemma_sat_open_inv1(w.zu, tp);
+    lemma_sat_open_inv1(w.zc, tp);
+    lemma_sat_open_inv1(w.za, tp);
 }
 
 proof fn lemma_sat_open_evidence(w: SatOpen, p: SatOpenParts)

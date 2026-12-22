@@ -281,6 +281,11 @@ pub open spec fn conn_credit_kept(old: SpecConn, new: SpecConn) -> bool {
     }
 }
 
+/// The client's transport parameters, once known, stand: what it lets us send starts from them (§18.2).
+pub open spec fn conn_tp_kept(old: SpecConn, new: SpecConn) -> bool {
+    old.hs.peer_tp is Some ==> new.hs.peer_tp == old.hs.peer_tp
+}
+
 /// What a received frame is judged by stands while the streams exist (`judges_kept`): every op but `on_datagram`, whose
 /// frames move it (`conn_frames_judged`), and `poll_transmit`, whose limits sent do (`conn_credits_sent`). Streams it
 /// makes judge as if nothing was received or sent (`streams_tied`).

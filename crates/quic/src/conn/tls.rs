@@ -325,6 +325,7 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             conn_credit_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_tp_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -385,6 +386,7 @@ impl Connection {
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
             drained_kept(*final(self), *old(self)),
             Connection::streams_opened(*old(self), *final(self)),
+            old(self).peer_tp is Some ==> final(self).peer_tp == old(self).peer_tp,
     {
         if now > self.now {
             proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -723,6 +725,7 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_judges_kept(old(self).view_spec(), final(self).view_spec()),
             conn_credit_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_tp_kept(old(self).view_spec(), final(self).view_spec()),
             // N9: the CIDs issued are `rand`'s.
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
             // §8.2.1: the challenges started carry `rand`'s data.

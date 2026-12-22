@@ -68,6 +68,32 @@ pub open spec fn granted(fs: Seq<SpecFrame>, f: SpecFrame) -> Seq<SpecFrame> {
     }
 }
 
+/// The credit frames of `g`, in order.
+pub open spec fn credits(g: Seq<SpecFrame>) -> Seq<SpecFrame>
+    decreases g.len(),
+{
+    if g.len() == 0 {
+        Seq::empty()
+    } else {
+        granted(credits(g.drop_last()), g.last())
+    }
+}
+
+/// Only credit frames move a limit: over the frames received or over the credit frames among them, it is the same.
+pub proof fn lemma_credits_limits(g: Seq<SpecFrame>, id: u64, b: bool, m: u64)
+    ensures
+        rfc_max_data(credits(g), m) == rfc_max_data(g, m),
+        rfc_max_stream_data(credits(g), id, m) == rfc_max_stream_data(g, id, m),
+        rfc_max_streams(credits(g), b, m) == rfc_max_streams(g, b, m),
+    decreases g.len(),
+{
+    if g.len() > 0 {
+        let c = credits(g.drop_last());
+        lemma_credits_limits(g.drop_last(), id, b, m);
+        assert(c.push(g.last()).drop_last() =~= c);
+    }
+}
+
 /// No frame of `fs` names stream `id`: its limit is the initial one.
 pub proof fn lemma_grants_none(fs: Seq<SpecFrame>, id: u64, m: u64)
     requires

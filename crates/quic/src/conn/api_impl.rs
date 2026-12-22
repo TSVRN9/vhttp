@@ -85,6 +85,8 @@ impl ConnApi for Connection {
             } else {
                 reveal(crate::rfc_conn::conn_rx_logged);
                 lemma_lawful_same(o.view_spec(), self.view_spec());
+            assert(self.view_spec().rx_log.take(o.view_spec().rx_log.len() as int) =~= o.view_spec().rx_log);
+            crate::api_spec::credit::lemma_credit_same(o.view_spec(), self.view_spec());
             }
             lemma_step_on_datagram(o, *self, path, datagram_len, pk, er, now, rand, Ghost(0));
         }
@@ -160,6 +162,8 @@ impl ConnApi for Connection {
             lemma_bridge_crypto_held();
             self.lemma_rx_ok();
             lemma_lawful_same(o.view_spec(), self.view_spec());
+            assert(self.view_spec().rx_log.take(o.view_spec().rx_log.len() as int) =~= o.view_spec().rx_log);
+            crate::api_spec::credit::lemma_credit_same(o.view_spec(), self.view_spec());
         }
     }
 

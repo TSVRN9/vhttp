@@ -1,260 +1,234 @@
-//! The credit a datagram gives us (RFC 9000 §4.1, §4.6): `dgram_fx`'s chain of frames, read for the credit alone. Every credit
-//! frame counted was in a packet the client sent, so no send limit is above what the client allowed. Spec and proof only.
+//! Flow control of what we send (RFC 9000 §4), over the packets received (`SpecConn::rx_log`), the datagrams sent
+//! (`SpecConn::out_log`) and the client's transport parameters only.
+#![allow(unused_imports)]
 use vstd::prelude::*;
 
-use super::conn_view::*;
 #[cfg(verus_keep_ghost)]
-use super::frame_fx::*;
+use crate::api_spec::conn_view::{RxPkt, SpecConn};
 #[cfg(verus_keep_ghost)]
-use super::grants::*;
+use crate::api_spec::grants::*;
 #[cfg(verus_keep_ghost)]
-use crate::datagram::PathId;
-use crate::datagram::SpecPlain;
+use crate::api_spec::p9c::{close_carries, close_frame_spec};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::sent_log::sent_within;
+#[cfg(verus_keep_ghost)]
+use crate::conn::{conn_peer_inv, conn_tp_kept, packets_frames, rxq_of};
+#[cfg(verus_keep_ghost)]
+use crate::datagram::{SpecOutDatagram, SpecOutPacket};
 use crate::frame::SpecFrame;
-use crate::streams::Grants;
+use crate::lifecycle::Phase;
 #[cfg(verus_keep_ghost)]
-use crate::streams::{ends_up, grants_after, is_stream_layer_frame};
+use crate::rfc_close::streams_tied;
+#[cfg(verus_keep_ghost)]
+use crate::rfc_conn::{ends_of, frames_of, lemma_rx_cat, log_frames, no_stream_frame, q_tied, rx_of};
+#[cfg(verus_keep_ghost)]
+use crate::streams::{grants_from, is_stream_layer_frame, tx_init};
+#[cfg(verus_keep_ghost)]
+use crate::tp::SpecTp;
 
 verus! {
 
-/// The frames of the packets `ps`, in order.
-pub open spec fn frames_of(ps: Seq<SpecPlain>) -> Seq<SpecFrame>
-    decreases ps.len(),
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
+//# Senders MUST NOT send data in excess of either limit.
+/// The frames `s` sent are within the credit of a client with the transport parameters `p` whose frames were `g`: each
+/// stream's data, all streams' together (§19.9: those since ended included), and the streams we opened (§4.6).
+pub open spec fn within_credit(p: SpecTp, g: Seq<SpecFrame>, s: Seq<SpecFrame>) -> bool {
+    &&& rfc_high_all(s) <= rfc_max_data(g, p.initial_max_data)
+    &&& forall|id: u64| #[trigger] rfc_high(s, id) > 0 ==> {
+        &&& rfc_high(s, id) <= rfc_max_stream_data(g, id, tx_init(id, p.initial_max_stream_data_bidi_local, p.initial_max_stream_data_uni))
+        &&& id % 4 == 3 ==> id / 4 < rfc_max_streams(g, false, p.initial_max_streams_uni)
+        &&& id % 4 == 0 || id % 4 == 3
+    }
+}
+
+/// `s` carries no stream's data.
+pub open spec fn no_data(s: Seq<SpecFrame>) -> bool {
+    rfc_high_all(s) == 0 && forall|id: u64| #[trigger] rfc_high(s, id) == 0
+}
+
+/// Everything ever sent is within the client's credit; before its transport parameters are known, no data was sent.
+#[verifier::opaque]
+pub open spec fn credit_ok(v: SpecConn) -> bool {
+    match v.hs.peer_tp {
+        Some(p) => within_credit(p@, frames_of(rx_of(v.rx_log)), log_frames(v.out_log)),
+        None => no_data(log_frames(v.out_log)),
+    }
+}
+
+/// More frames received only raise the limits.
+proof fn lemma_limits_more(g: Seq<SpecFrame>, a: Seq<SpecFrame>, id: u64, b: bool, m: u64)
+    ensures
+        rfc_max_data(g, m) <= rfc_max_data(g + a, m),
+        rfc_max_stream_data(g, id, m) <= rfc_max_stream_data(g + a, id, m),
+        rfc_max_streams(g, b, m) <= rfc_max_streams(g + a, b, m),
+    decreases a.len(),
 {
-    if ps.len() == 0 {
-        Seq::empty()
+    if a.len() == 0 {
+        assert(g + a =~= g);
     } else {
-        frames_of(ps.drop_last()) + ps.last().frames
+        lemma_limits_more(g, a.drop_last(), id, b, m);
+        assert((g + a).drop_last() =~= g + a.drop_last());
+        assert((g + a).last() == a.last());
     }
 }
 
-/// `g1` is `g0` with credit frames out of `fs`.
-pub open spec fn grants_grew(g0: Grants, g1: Grants, fs: Seq<SpecFrame>) -> bool {
-    &&& g1 == (Grants { fs: g1.fs, ..g0 })
-    &&& forall|i: int| 0 <= i < g1.fs.len() ==> g0.fs.contains(#[trigger] g1.fs[i]) || fs.contains(g1.fs[i])
-}
-
-/// From `a` to `b`, only frames of `fs` gave credit, and no byte sent is forgotten.
-pub open spec fn credit_rx(a: SpecConn, b: SpecConn, fs: Seq<SpecFrame>) -> bool {
-    b.streams.streams matches Some(s1) ==> (a.streams.streams matches Some(s0) && ends_up(s0, s1) && grants_grew(
-        s0.grants_spec(),
-        s1.grants_spec(),
-        fs,
-    ))
-}
-
-proof fn lemma_credit_still(a: SpecConn, b: SpecConn, fs: Seq<SpecFrame>)
+/// Frames that carry no stream's data add none.
+proof fn lemma_no_data_more(s: Seq<SpecFrame>, a: Seq<SpecFrame>)
     requires
-        streams_still(a, b),
+        forall|i: int| 0 <= i < a.len() ==> !(#[trigger] a[i] is Stream) && !(a[i] is ResetStream),
     ensures
-        credit_rx(a, b, fs),
+        rfc_high_all(s + a) == rfc_high_all(s),
+        forall|id: u64| #[trigger] rfc_high(s + a, id) == rfc_high(s, id),
+    decreases a.len(),
 {
-}
-
-proof fn lemma_credit_trans(a: SpecConn, b: SpecConn, c: SpecConn, f1: Seq<SpecFrame>, f2: Seq<SpecFrame>, fs: Seq<SpecFrame>)
-    requires
-        credit_rx(a, b, f1),
-        credit_rx(b, c, f2),
-        forall|x: SpecFrame| #[trigger] f1.contains(x) ==> fs.contains(x),
-        forall|x: SpecFrame| #[trigger] f2.contains(x) ==> fs.contains(x),
-    ensures
-        credit_rx(a, c, fs),
-{
-    if let Some(s2) = c.streams.streams {
-        let (s0, s1) = (a.streams.streams->0, b.streams.streams->0);
-        crate::streams::lemma_ends_up_trans(s0, s1, s2);
-        let (g0, g1, g2) = (s0.grants_spec(), s1.grants_spec(), s2.grants_spec());
-        assert forall|i: int| 0 <= i < g2.fs.len() implies g0.fs.contains(#[trigger] g2.fs[i]) || fs.contains(g2.fs[i]) by {
-            if g1.fs.contains(g2.fs[i]) {
-                let k = g1.fs.index_of(g2.fs[i]);
-                assert(g0.fs.contains(g1.fs[k]) || f1.contains(g1.fs[k]));
-            } else {
-                assert(f2.contains(g2.fs[i]));
-            }
+    if a.len() == 0 {
+        assert(s + a =~= s);
+    } else {
+        let q = a.drop_last();
+        lemma_no_data_more(s, q);
+        assert((s + a).drop_last() =~= s + q);
+        assert((s + a).last() == a[a.len() - 1]);
+        assert forall|id: u64| #[trigger] rfc_high(s + a, id) == rfc_high(s, id) by {
+            assert(rfc_high(s + q, id) == rfc_high(s, id));
         }
     }
 }
 
-proof fn lemma_credit_frame(a: SpecConn, b: SpecConn, path: PathId, dcid: Seq<u8>, f: SpecFrame)
+proof fn lemma_no_data(s: Seq<SpecFrame>)
     requires
-        frame_fx(a, b, path, dcid, f),
+        no_stream_frame(s),
     ensures
-        credit_rx(a, b, seq![f]),
+        no_data(s),
 {
-    reveal(frame_fx);
-    if is_stream_layer_frame(f) {
-        let (g0, g1) = (a.streams.streams->0.grants_spec(), b.streams.streams->0.grants_spec());
-        assert(g1 == grants_after(g0, f));
-        assert forall|i: int| 0 <= i < g1.fs.len() implies g0.fs.contains(#[trigger] g1.fs[i]) || seq![f].contains(g1.fs[i]) by {
-            if i < g0.fs.len() {
-                assert(g0.fs[i] == g1.fs[i]);
-            } else {
-                assert(seq![f][0] == g1.fs[i]);
-            }
+    let e = Seq::<SpecFrame>::empty();
+    assert forall|i: int| 0 <= i < s.len() implies !(#[trigger] s[i] is Stream) && !(s[i] is ResetStream) by {
+        assert(!is_stream_layer_frame(s[i]));
+    }
+    lemma_no_data_more(e, s);
+    assert(e + s =~= s);
+    assert(forall|id: u64| rfc_high(e, id) == 0);
+}
+
+/// Nothing sent yet.
+pub proof fn lemma_credit_new(v: SpecConn)
+    requires
+        v.out_log.len() == 0,
+    ensures
+        credit_ok(v),
+{
+    reveal(credit_ok);
+    let s = log_frames(v.out_log);
+    assert(no_stream_frame(s));
+    lemma_no_data(s);
+    assert(forall|id: u64| #[trigger] rfc_high(s, id) == 0);
+}
+
+/// A step that sends nothing.
+pub proof fn lemma_credit_same(old: SpecConn, new: SpecConn)
+    requires
+        credit_ok(old),
+        new.out_log == old.out_log,
+        old.rx_log.len() <= new.rx_log.len() && new.rx_log.take(old.rx_log.len() as int) == old.rx_log,
+        conn_tp_kept(old, new),
+    ensures
+        credit_ok(new),
+{
+    reveal(credit_ok);
+    let s = log_frames(new.out_log);
+    if let Some(p) = old.hs.peer_tp {
+        let tail = new.rx_log.skip(old.rx_log.len() as int);
+        let (g, a) = (frames_of(rx_of(old.rx_log)), frames_of(rx_of(tail)));
+        assert(old.rx_log + tail =~= new.rx_log);
+        lemma_rx_cat(old.rx_log, tail);
+        assert(frames_of(rx_of(new.rx_log)) =~= g + a);
+        lemma_limits_more(g, a, 0, false, p@.initial_max_data);
+        assert forall|id: u64| #[trigger] rfc_high(s, id) > 0 implies {
+            &&& rfc_high(s, id) <= rfc_max_stream_data(g + a, id, tx_init(id, p@.initial_max_stream_data_bidi_local, p@.initial_max_stream_data_uni))
+            &&& id % 4 == 3 ==> id / 4 < rfc_max_streams(g + a, false, p@.initial_max_streams_uni)
+            &&& id % 4 == 0 || id % 4 == 3
+        } by {
+            lemma_limits_more(g, a, id, false, tx_init(id, p@.initial_max_stream_data_bidi_local, p@.initial_max_stream_data_uni));
+            lemma_limits_more(g, a, id, false, p@.initial_max_streams_uni);
         }
+    } else {
+        assert(forall|id: u64| #[trigger] rfc_high(s, id) == 0);
     }
 }
 
-proof fn lemma_credit_frames(a: SpecConn, b: SpecConn, path: PathId, dcid: Seq<u8>, fs: Seq<SpecFrame>)
+/// An open connection sends by the credit its streams count, which is that of the frames received (`streams_tied`).
+pub proof fn lemma_credit_open(v: SpecConn)
     requires
-        frames_fx(a, b, path, dcid, fs),
+        q_tied(ends_of(v), rx_of(v.rx_log), v.out_log, rxq_of(v)),
+        sent_within(v),
+        conn_peer_inv(v),
     ensures
-        credit_rx(a, b, fs),
-    decreases fs.len(),
+        credit_ok(v),
 {
-    reveal(frames_fx);
-    if fs.len() > 0 {
-        let p = fs.drop_last();
-        let m = choose|m: SpecConn| frames_fx(a, m, path, dcid, p) && #[trigger] frame_fx(m, b, path, dcid, fs.last());
-        lemma_credit_frames(a, m, path, dcid, p);
-        lemma_credit_frame(m, b, path, dcid, fs.last());
-        assert forall|x: SpecFrame| #[trigger] p.contains(x) implies fs.contains(x) by {
-            assert(fs[p.index_of(x)] == x);
+    reveal(credit_ok);
+    reveal(q_tied);
+    let (g, s) = (frames_of(rx_of(v.rx_log)), log_frames(v.out_log));
+    if let Some(t) = v.streams.streams {
+        reveal(streams_tied);
+        reveal(sent_within);
+        let (p, c) = (v.hs.peer_tp->0@, t.grants_spec());
+        lemma_credits_limits(g, 0, false, p.initial_max_data);
+        assert forall|id: u64| #[trigger] rfc_high(s, id) > 0 implies {
+            &&& rfc_high(s, id) <= rfc_max_stream_data(g, id, tx_init(id, p.initial_max_stream_data_bidi_local, p.initial_max_stream_data_uni))
+            &&& id % 4 == 3 ==> id / 4 < rfc_max_streams(g, false, p.initial_max_streams_uni)
+            &&& id % 4 == 0 || id % 4 == 3
+        } by {
+            lemma_credits_limits(g, id, false, tx_init(id, p.initial_max_stream_data_bidi_local, p.initial_max_stream_data_uni));
+            lemma_credits_limits(g, id, false, p.initial_max_streams_uni);
         }
-        assert forall|x: SpecFrame| #[trigger] seq![fs.last()].contains(x) implies fs.contains(x) by {
-            assert(fs[fs.len() - 1] == x);
-        }
-        lemma_credit_trans(a, m, b, p, seq![fs.last()], fs);
+    } else {
+        lemma_no_data(s);
+        assert(forall|id: u64| #[trigger] rfc_high(s, id) == 0);
     }
 }
 
-proof fn lemma_credit_one(a: SpecConn, b: SpecConn, path: PathId, len: usize, first: Seq<u8>, p: SpecPlain)
+proof fn lemma_close_frames(ps: Seq<SpecOutPacket>, c: (bool, u64, Seq<u8>))
     requires
-        one_fx(a, b, path, len, first, p),
+        forall|i: int, j: int|
+            0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> #[trigger] ps[i].frames[j] == close_frame_spec(c.0, c.1, c.2, ps[i].kind),
     ensures
-        credit_rx(a, b, p.frames),
-{
-    reveal(one_fx);
-    if b != a {
-        let m = choose|m: SpecConn| path_only(a, m) && #[trigger] packet_fx(m, b, path, p);
-        reveal(packet_fx);
-        reveal(packet_recorded);
-        let n = choose|n: SpecConn| #[trigger] frames_done(m, n, path, p.dcid, p.frames) && if n.lc.lc.phase_spec() is Open {
-            packet_recorded(n, b, p)
-        } else {
-            b == n
-        };
-        reveal(frames_done);
-        let k = choose|k: int| 0 <= k <= p.frames.len() && #[trigger] frames_fx(m, n, path, p.dcid, p.frames.take(k))
-            && (n.lc.lc.phase_spec() is Open ==> k == p.frames.len());
-        let t = p.frames.take(k);
-        lemma_credit_frames(m, n, path, p.dcid, t);
-        assert forall|x: SpecFrame| #[trigger] t.contains(x) implies p.frames.contains(x) by {
-            assert(p.frames[t.index_of(x)] == x);
-        }
-        lemma_credit_trans(m, n, n, t, t, p.frames);
-        assert(credit_rx(m, n, p.frames));
-    }
-}
-
-proof fn lemma_credit_pkts(a: SpecConn, b: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>)
-    requires
-        pkts_fx(a, b, path, len, first, ps),
-    ensures
-        credit_rx(a, b, frames_of(ps)),
+        forall|i: int| 0 <= i < packets_frames(ps).len() ==> !(#[trigger] packets_frames(ps)[i] is Stream) && !(packets_frames(ps)[i] is ResetStream),
     decreases ps.len(),
 {
-    reveal(pkts_fx);
     if ps.len() > 0 {
         let q = ps.drop_last();
-        let m = choose|m: SpecConn| pkts_fx(a, m, path, len, first, q) && #[trigger] one_fx(m, b, path, len, first, ps.last());
-        lemma_credit_pkts(a, m, path, len, first, q);
-        lemma_credit_one(m, b, path, len, first, ps.last());
-        lemma_in_cat(frames_of(q), ps.last().frames);
-        lemma_credit_trans(a, m, b, frames_of(q), ps.last().frames, frames_of(ps));
-    }
-}
-
-proof fn lemma_in_cat(a: Seq<SpecFrame>, b: Seq<SpecFrame>)
-    ensures
-        forall|x: SpecFrame| #[trigger] a.contains(x) ==> (a + b).contains(x),
-        forall|x: SpecFrame| #[trigger] b.contains(x) ==> (a + b).contains(x),
-{
-    assert forall|x: SpecFrame| #[trigger] a.contains(x) implies (a + b).contains(x) by {
-        assert((a + b)[a.index_of(x)] == x);
-    }
-    assert forall|x: SpecFrame| #[trigger] b.contains(x) implies (a + b).contains(x) by {
-        assert((a + b)[a.len() + b.index_of(x)] == x);
-    }
-}
-
-proof fn lemma_frames_take(ps: Seq<SpecPlain>, n: int)
-    requires
-        0 <= n <= ps.len(),
-    ensures
-        forall|x: SpecFrame| #[trigger] frames_of(ps.take(n)).contains(x) ==> frames_of(ps).contains(x),
-    decreases ps.len(),
-{
-    if n < ps.len() {
-        let q = ps.drop_last();
-        lemma_frames_take(q, n);
-        assert(q.take(n) =~= ps.take(n));
-        lemma_in_cat(frames_of(q), ps.last().frames);
-    } else {
-        assert(ps.take(n) =~= ps);
-    }
-}
-
-/// `on_datagram`: only the credit frames of the packets handed over give credit, and no byte sent is forgotten.
-pub proof fn lemma_credit_dgram(old: SpecConn, new: SpecConn, path: PathId, len: usize, packets: Seq<SpecPlain>)
-    requires
-        dgram_fx(old, new, path, len, packets),
-    ensures
-        credit_rx(old, new, frames_of(packets)),
-{
-    reveal(dgram_fx);
-    if new.streams.streams is Some && old.lc.lc.phase_spec() is Open && packets.len() > 0 {
-        let (a, l) = choose|a: SpecConn, l: Seq<RxPkt>| path_only(old, a) && #[trigger] pkts_done(a, SpecConn { rx_log: l, ..new }, path, len, packets);
-        let new = SpecConn { rx_log: l, ..new };
-        reveal(pkts_done);
-        let n = choose|n: int| 0 <= n <= packets.len() && #[trigger] pkts_fx(a, new, path, len, packets[0].dcid, packets.take(n)) && (n
-            == packets.len() || !(new.lc.lc.phase_spec() is Open) || !new.paths.paths.has(path) && no_slot(new.paths.paths, path));
-        lemma_credit_pkts(a, new, path, len, packets[0].dcid, packets.take(n));
-        lemma_frames_take(packets, n);
-        lemma_credit_trans(a, new, new, frames_of(packets.take(n)), frames_of(packets.take(n)), frames_of(packets));
-    }
-}
-
-/// Every credit frame of `fs` is in `gs`: no limit `fs` gives is above `gs`'s.
-pub proof fn lemma_limits_mono(fs: Seq<SpecFrame>, gs: Seq<SpecFrame>, id: u64, b: bool, m: u64)
-    requires
-        forall|i: int| 0 <= i < fs.len() ==> gs.contains(#[trigger] fs[i]),
-    ensures
-        rfc_max_data(fs, m) <= rfc_max_data(gs, m),
-        rfc_max_stream_data(fs, id, m) <= rfc_max_stream_data(gs, id, m),
-        rfc_max_streams(fs, b, m) <= rfc_max_streams(gs, b, m),
-    decreases fs.len(),
-{
-    if fs.len() == 0 {
-        lemma_limits_ge(gs, id, b, m, 0);
-    } else {
-        let q = fs.drop_last();
-        assert forall|i: int| 0 <= i < q.len() implies gs.contains(#[trigger] q[i]) by {
-            assert(q[i] == fs[i]);
+        assert forall|i: int, j: int| 0 <= i < q.len() && 0 <= j < q[i].frames.len() implies #[trigger] q[i].frames[j]
+            == close_frame_spec(c.0, c.1, c.2, q[i].kind) by {
+            assert(ps[i].frames[j] == close_frame_spec(c.0, c.1, c.2, ps[i].kind));
         }
-        lemma_limits_mono(q, gs, id, b, m);
-        assert(gs.contains(fs[fs.len() - 1]));
-        lemma_limits_ge(gs, id, b, m, gs.index_of(fs.last()));
+        lemma_close_frames(q, c);
+        let (a, b) = (packets_frames(q), ps.last().frames);
+        assert forall|i: int| 0 <= i < packets_frames(ps).len() implies !(#[trigger] packets_frames(ps)[i] is Stream) && !(packets_frames(ps)[i] is ResetStream) by {
+            if i < a.len() {
+                assert(packets_frames(ps)[i] == a[i]);
+            } else {
+                assert(packets_frames(ps)[i] == ps[ps.len() - 1].frames[i - a.len()]);
+            }
+        }
     }
 }
 
-/// A limit is at least the initial one and any frame's.
-proof fn lemma_limits_ge(gs: Seq<SpecFrame>, id: u64, b: bool, m: u64, k: int)
+/// A closing connection sends its close alone (§10.2.1).
+pub proof fn lemma_credit_close(old: SpecConn, new: SpecConn, d: SpecOutDatagram)
+    requires
+        credit_ok(old),
+        close_carries(old, d),
+        new.out_log == old.out_log.push(d),
+        new.rx_log == old.rx_log,
+        new.hs.peer_tp == old.hs.peer_tp,
     ensures
-        rfc_max_data(gs, m) >= m,
-        rfc_max_stream_data(gs, id, m) >= m,
-        rfc_max_streams(gs, b, m) >= m,
-        0 <= k < gs.len() ==> match gs[k] {
-            SpecFrame::MaxData(x) => rfc_max_data(gs, m) >= x,
-            SpecFrame::MaxStreamData { stream_id, max } => stream_id == id ==> rfc_max_stream_data(gs, id, m) >= max,
-            SpecFrame::MaxStreams { bidi, max } => bidi == b ==> rfc_max_streams(gs, b, m) >= max,
-            _ => true,
-        },
-    decreases gs.len(),
+        credit_ok(new),
 {
-    if gs.len() > 0 {
-        lemma_limits_ge(gs.drop_last(), id, b, m, k);
-    }
+    reveal(credit_ok);
+    let (s, a) = (log_frames(old.out_log), packets_frames(d.packets));
+    assert(new.out_log.drop_last() =~= old.out_log);
+    lemma_close_frames(d.packets, old.v_close_spec()->0);
+    lemma_no_data_more(s, a);
+    assert(log_frames(new.out_log) == s + a);
 }
 
 } // verus!

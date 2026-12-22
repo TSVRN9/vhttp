@@ -240,6 +240,7 @@ pub open spec fn streams_move(s: Streams, f: SpecFrame, s2: Streams) -> bool {
     &&& crate::streams::peer_limits_kept(s, s2)
     &&& forall|j: u64| #[trigger] s2.rx_window(j) == s.rx_window(j)
     &&& crate::streams::local_uni_kept(s, s2)
+    &&& s2.grants_spec() == crate::streams::grants_after(s.grants_spec(), f)
     &&& s2.wf()
 }
 
