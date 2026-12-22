@@ -289,7 +289,7 @@ pub proof fn lemma_get(m: MirCrate, w: Wit, e: EEnv, mem: Mem, pl: Pl)
 }
 
 pub proof fn lemma_set(m: MirCrate, w: Wit, e: EEnv, mem: Mem, pl: Pl, bs: Seq<AB>)
-    requires minv(m, w, mem), bg(m, w, pl.ty, bs),
+    requires minv(m, w, mem), bg(m, w, pl.ty, bs), pl.meta is None,
     ensures nu(set(m, e, mem, pl, bs)), set(m, e, mem, pl, bs) matches Ok(m1) ==> minv(m, w, m1) && m1.objs.len() == mem.objs.len(),
 {
     lemma_store(m, w, e.strict, mem, pl.p, bs, szal(m, pl.ty)->Some_0.1);

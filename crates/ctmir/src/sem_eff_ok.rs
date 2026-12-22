@@ -385,8 +385,8 @@ pub open spec fn rval_st(m: MirCrate, w: Wit, b: Body, rv: Rvalue, dt: Ty) -> bo
 
 pub open spec fn stmt_st(m: MirCrate, w: Wit, b: Body, s: StatementKind) -> bool {
     match s {
-        StatementKind::Assign(p, rv) => place_st(m, w, b, p) matches Some(q) && szal(m, q.ty) is Some && rval_st(m, w, b, rv, q.ty),
-        StatementKind::SetDiscriminant { place, variant_index } => place_st(m, w, b, place) matches Some(q) && szal(m, q.ty) is Some && act_st(m, q.ty)
+        StatementKind::Assign(p, rv) => place_st(m, w, b, p) matches Some(q) && !q.meta && szal(m, q.ty) is Some && rval_st(m, w, b, rv, q.ty),
+        StatementKind::SetDiscriminant { place, variant_index } => place_st(m, w, b, place) matches Some(q) && !q.meta && szal(m, q.ty) is Some && act_st(m, q.ty)
             && variant_index < adt_row(m, q.ty)->Some_0.variants@.len(),
         StatementKind::StorageLive(x) | StatementKind::StorageDead(x) => x < b.locals@.len(),
         StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => oper_st(m, w, b, x) is Some,
@@ -488,7 +488,7 @@ pub open spec fn term_st(m: MirCrate, w: Wit, b: Body, j: nat, t: TerminatorKind
         TerminatorKind::Drop { place, target, .. } => rb(w, j, target as nat) && (place_st(m, w, b, place) matches Some(q) && drop_st(m, w, q)),
         TerminatorKind::Call { func, args, destination, target, .. } => (target matches Some(k) ==> rb(w, j, k as nat))
             && match (oper_st(m, w, b, func), opers_st(m, w, b, args@, args@.len()), place_st(m, w, b, destination)) {
-                (Some(f), Some(ts), Some(q)) => call_st(m, w, f, ts, q.ty, target is Some),
+                (Some(f), Some(ts), Some(q)) => !q.meta && call_st(m, w, f, ts, q.ty, target is Some),
                 _ => false,
             },
         TerminatorKind::Assert { cond, target, .. } => rb(w, j, target as nat) && (oper_st(m, w, b, cond) matches Some(t) && (sz(m, t) matches Some(n) && n <= 16)),

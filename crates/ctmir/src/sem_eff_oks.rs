@@ -30,7 +30,7 @@ verus! {
 
 /// A step of a frame of `b` keeps the memory clean and, of the frame, all but its locals.
 pub open spec fn sk(m: MirCrate, w: Wit, b: Body, mem: Mem, fr: EFr, r: Result<(Mem, EFr), Er>) -> bool {
-    nu(r) && (r matches Ok((m1, f1)) ==> minv(m, w, m1) && m1.objs.len() >= mem.objs.len() && lg(m, b, m1, f1.locs) && f1.inst == fr.inst && f1.next == fr.next && f1.bb == fr.bb)
+    nu(r) && (r matches Ok((m1, f1)) ==> minv(m, w, m1) && m1.objs.len() >= mem.objs.len() && lg(m, b, m1, f1.locs) && f1.inst == fr.inst && f1.next == fr.next && f1.bb == fr.bb && f1.dest == fr.dest)
 }
 
 proof fn lemma_live(m: MirCrate, w: Wit, e: EEnv, b: Body, mem: Mem, fr: EFr, x: nat)
@@ -56,7 +56,7 @@ proof fn lemma_assign(m: MirCrate, w: Wit, e: EEnv, b: Body, mem: Mem, fr: EFr, 
 
 proof fn lemma_set_discr(m: MirCrate, w: Wit, e: EEnv, b: Body, mem: Mem, fr: EFr, p: Place, k: nat)
     requires nd_ok(m, w), minv(m, w, mem), lg(m, b, mem, fr.locs),
-        place_st(m, w, b, p) matches Some(q) && szal(m, q.ty) is Some && act_st(m, q.ty) && k < adt_row(m, q.ty)->Some_0.variants@.len(),
+        place_st(m, w, b, p) matches Some(q) && !q.meta && szal(m, q.ty) is Some && act_st(m, q.ty) && k < adt_row(m, q.ty)->Some_0.variants@.len(),
     ensures nu(set_discr(m, e, b, mem, fr, p, k)), set_discr(m, e, b, mem, fr, p, k) matches Ok(m1) ==> minv(m, w, m1) && m1.objs.len() == mem.objs.len(),
 {
     lemma_place(m, w, e, b, mem, fr, p);
@@ -90,6 +90,13 @@ pub proof fn lemma_stmt(m: MirCrate, w: Wit, e: EEnv, b: Body, mem: Mem, fr: EFr
     requires nd_ok(m, w), minv(m, w, mem), lg(m, b, mem, fr.locs), sig_st(m, w, b), stmt_st(m, w, b, s),
     ensures sk(m, w, b, mem, fr, stmt(m, e, b, mem, fr, s)),
 {
+    hide(rval_st);
+    hide(copy_no);
+    hide(set_discr);
+    hide(assign);
+    hide(live);
+    hide(nd_ok);
+    hide(sig_st);
     match s {
         StatementKind::Assign(p, rv) => { lemma_assign(m, w, e, b, mem, fr, p, rv); },
         StatementKind::SetDiscriminant { place, variant_index } => { lemma_set_discr(m, w, e, b, mem, fr, place, variant_index as nat); },
@@ -117,8 +124,11 @@ pub proof fn lemma_stmts(m: MirCrate, w: Wit, e: EEnv, b: Body, mem: Mem, fr: EF
 
 pub open spec fn body_at(m: MirCrate, j: nat) -> Body { m.insts@[j as int].body->Some_0 }
 
+/// A result goes to a sized place.
+pub open spec fn thin(d: Option<Pl>) -> bool { d matches Some(p) ==> p.meta is None }
+
 /// A frame of an instance of the witness, at a reachable block.
-pub open spec fn fok(m: MirCrate, w: Wit, mem: Mem, f: EFr) -> bool { on(w.s@, f.inst) && rb(w, f.inst, f.bb) && lg(m, body_at(m, f.inst), mem, f.locs) }
+pub open spec fn fok(m: MirCrate, w: Wit, mem: Mem, f: EFr) -> bool { on(w.s@, f.inst) && rb(w, f.inst, f.bb) && lg(m, body_at(m, f.inst), mem, f.locs) && thin(f.dest) }
 
 /// Frame `i` returns to a reachable block of the frame below it.
 pub open spec fn link(w: Wit, stk: Seq<EFr>, i: int) -> bool { stk[i].next matches Some(k) ==> rb(w, stk[i - 1].inst, k) }
@@ -218,7 +228,7 @@ proof fn lemma_new_locals(m: MirCrate, w: Wit, e: EEnv, mem: Mem, b: Body, args:
 }
 
 pub proof fn lemma_enter(m: MirCrate, w: Wit, e: EEnv, mem: Mem, j: nat, vs: Seq<EV>, dest: Option<Pl>, next: Option<nat>)
-    requires nd_ok(m, w), minv(m, w, mem), on(w.s@, j), fn_ok(m, w, j), cls(m, w, vs),
+    requires nd_ok(m, w), minv(m, w, mem), on(w.s@, j), fn_ok(m, w, j), cls(m, w, vs), thin(dest),
     ensures nu(enter(m, e, mem, j, body_at(m, j), vs, dest, next)),
         enter(m, e, mem, j, body_at(m, j), vs, dest, next) matches Ok((m1, f)) ==> minv(m, w, m1) && m1.objs.len() >= mem.objs.len() && fok(m, w, m1, f) && f.inst == j && f.next == next,
 {
@@ -236,7 +246,7 @@ pub proof fn lemma_enter(m: MirCrate, w: Wit, e: EEnv, mem: Mem, j: nat, vs: Seq
 
 /// A call of an instance of the witness.
 proof fn lemma_call_fn(m: MirCrate, w: Wit, e: EEnv, c: Cfg, mem: Mem, fr: EFr, t: Tgt, dest: Option<Pl>, next: Option<nat>)
-    requires crate::sem_eff_ok::closed(m, w), c.stk.len() > 0, ci(m, w, mem, top(c, fr)), on(w.s@, t.j), cls(m, w, t.vs), next matches Some(k) ==> rb(w, fr.inst, k),
+    requires crate::sem_eff_ok::closed(m, w), c.stk.len() > 0, ci(m, w, mem, top(c, fr)), on(w.s@, t.j), cls(m, w, t.vs), thin(dest), next matches Some(k) ==> rb(w, fr.inst, k),
     ensures sg(m, w, call(m, e, c, mem, fr, t, dest, next)),
 {
     assert(fn_ok(m, w, t.j));
@@ -252,7 +262,7 @@ proof fn lemma_call_fn(m: MirCrate, w: Wit, e: EEnv, c: Cfg, mem: Mem, fr: EFr, 
 /// A leaf call.
 proof fn lemma_call_leaf(m: MirCrate, w: Wit, e: EEnv, c: Cfg, mem: Mem, fr: EFr, t: Tgt, l: Leaf, ts: Seq<Ty>, d: Pl, next: Option<nat>)
     requires nd_ok(m, w), c.stk.len() > 0, ci(m, w, mem, top(c, fr)), t.j < m.insts@.len(), leaf_of(m.insts@[t.j as int]) == Some(l), vgs(m, w, t.vs, ts),
-        leaf_st(m, w, l, ty_arg(t.g), ts, d.ty), next matches Some(k) ==> rb(w, fr.inst, k),
+        leaf_st(m, w, l, ty_arg(t.g), ts, d.ty), d.meta is None, next matches Some(k) ==> rb(w, fr.inst, k),
     ensures sg(m, w, call(m, e, c, mem, fr, t, Some(d), next)),
 {
     lemma_leaf(m, w, e, mem, c.io, l, t.g, t.vs, ts, d.ty);
@@ -304,7 +314,7 @@ proof fn lemma_untuple(m: MirCrate, w: Wit, x: Inst, vs: Seq<EV>, ts: Seq<Ty>)
 
 /// A call of a function item.
 proof fn lemma_call_def(m: MirCrate, w: Wit, e: EEnv, c: Cfg, mem: Mem, fr: EFr, f: EV, vs: Seq<EV>, ts: Seq<Ty>, d: Pl, next: Option<nat>)
-    requires crate::sem_eff_ok::closed(m, w), c.stk.len() > 0, ci(m, w, mem, top(c, fr)), vgs(m, w, vs, ts), call_st(m, w, f.ty, ts, d.ty, next is Some),
+    requires crate::sem_eff_ok::closed(m, w), c.stk.len() > 0, ci(m, w, mem, top(c, fr)), vgs(m, w, vs, ts), call_st(m, w, f.ty, ts, d.ty, next is Some), d.meta is None,
         next matches Some(k) ==> rb(w, fr.inst, k), rigid(m, f.ty) matches Some(RigidTy::FnDef(_, _)),
     ensures nu(target_of(m, e, mem, f, vs)), target_of(m, e, mem, f, vs) matches Ok(t) ==> sg(m, w, call(m, e, c, mem, fr, t, Some(d), next)),
 {
@@ -341,7 +351,7 @@ proof fn lemma_inst_idx(m: MirCrate, id: usize)
 
 /// A call through a fn pointer.
 proof fn lemma_call_ptr(m: MirCrate, w: Wit, e: EEnv, c: Cfg, mem: Mem, fr: EFr, f: EV, vs: Seq<EV>, ts: Seq<Ty>, d: Pl, next: Option<nat>)
-    requires crate::sem_eff_ok::closed(m, w), c.stk.len() > 0, ci(m, w, mem, top(c, fr)), vgs(m, w, vs, ts), call_st(m, w, f.ty, ts, d.ty, next is Some), cl(m, w, f.bs),
+    requires crate::sem_eff_ok::closed(m, w), c.stk.len() > 0, ci(m, w, mem, top(c, fr)), vgs(m, w, vs, ts), call_st(m, w, f.ty, ts, d.ty, next is Some), d.meta is None, cl(m, w, f.bs),
         next matches Some(k) ==> rb(w, fr.inst, k), rigid(m, f.ty) matches Some(RigidTy::FnPtr(_)),
     ensures nu(target_of(m, e, mem, f, vs)), target_of(m, e, mem, f, vs) matches Ok(t) ==> sg(m, w, call(m, e, c, mem, fr, t, Some(d), next)),
 {
@@ -425,7 +435,7 @@ pub open spec fn ret_to(m: MirCrate, e: EEnv, c: Cfg, t0: Ty, bs: Seq<AB>, m1: M
 }
 
 proof fn lemma_ret_to(m: MirCrate, w: Wit, e: EEnv, c: Cfg, t0: Ty, bs: Seq<AB>, mem: Mem, m1: Mem, fr: EFr)
-    requires c.stk.len() > 1, ci(m, w, mem, top(c, fr)), minv(m, w, m1), m1.objs.len() == mem.objs.len(), bg(m, w, t0, bs),
+    requires c.stk.len() > 1, ci(m, w, mem, top(c, fr)), minv(m, w, m1), m1.objs.len() == mem.objs.len(), bg(m, w, t0, bs), thin(fr.dest),
     ensures sg(m, w, ret_to(m, e, c, t0, bs, m1, fr)),
 {
     if let Some(d) = fr.dest { if d.ty == t0 { lemma_set(m, w, e, m1, d, bs); } }
@@ -482,19 +492,37 @@ proof fn lemma_term_drop(m: MirCrate, w: Wit, e: EEnv, c: Cfg, mem: Mem, fr: EFr
     }
 }
 
+/// What a call evaluates.
+proof fn lemma_operands(m: MirCrate, w: Wit, e: EEnv, b: Body, mem: Mem, fr: EFr, func: Operand, args: Seq<Operand>, dest: Place)
+    requires nd_ok(m, w), minv(m, w, mem), lg(m, b, mem, fr.locs), oper_st(m, w, b, func) is Some, opers_st(m, w, b, args, args.len()) is Some, place_st(m, w, b, dest) is Some,
+    ensures nu(oper(m, e, b, mem, fr, func)), oper(m, e, b, mem, fr, func) matches Ok(f) ==> f.ty == oper_st(m, w, b, func)->Some_0 && cl(m, w, f.bs),
+        nu(opers(m, e, b, mem, fr, args, args.len())), opers(m, e, b, mem, fr, args, args.len()) matches Ok(vs) ==> vgs(m, w, vs, opers_st(m, w, b, args, args.len())->Some_0),
+        nu(place(m, e, b, mem, fr, dest)), place(m, e, b, mem, fr, dest) matches Ok(d) ==> d.ty == place_st(m, w, b, dest)->Some_0.ty && (d.meta is Some) == place_st(m, w, b, dest)->Some_0.meta,
+{
+    lemma_oper(m, w, e, b, mem, fr, func);
+    lemma_opers(m, w, e, b, mem, fr, args, args.len());
+    lemma_place(m, w, e, b, mem, fr, dest);
+}
+
+/// A call of a value.
+proof fn lemma_call_any(m: MirCrate, w: Wit, e: EEnv, c: Cfg, mem: Mem, fr: EFr, f: EV, vs: Seq<EV>, ts: Seq<Ty>, d: Pl, next: Option<nat>)
+    requires crate::sem_eff_ok::closed(m, w), c.stk.len() > 0, ci(m, w, mem, top(c, fr)), vgs(m, w, vs, ts), call_st(m, w, f.ty, ts, d.ty, next is Some), d.meta is None, cl(m, w, f.bs),
+        next matches Some(k) ==> rb(w, fr.inst, k),
+    ensures nu(target_of(m, e, mem, f, vs)), target_of(m, e, mem, f, vs) matches Ok(t) ==> sg(m, w, call(m, e, c, mem, fr, t, Some(d), next)),
+{
+    if rigid(m, f.ty)->Some_0 is FnDef { lemma_call_def(m, w, e, c, mem, fr, f, vs, ts, d, next); } else { lemma_call_ptr(m, w, e, c, mem, fr, f, vs, ts, d, next); }
+}
+
 proof fn lemma_term_call(m: MirCrate, w: Wit, e: EEnv, c: Cfg, mem: Mem, fr: EFr, t: TerminatorKind)
     requires crate::sem_eff_ok::closed(m, w), c.stk.len() > 0, ci(m, w, mem, top(c, fr)), lg(m, body_at(m, fr.inst), mem, fr.locs), t is Call, term_st(m, w, body_at(m, fr.inst), fr.inst, t),
     ensures sg(m, w, term(m, e, c, body_at(m, fr.inst), mem, fr, t)),
 {
     let b = body_at(m, fr.inst);
     if let TerminatorKind::Call { func, args, destination, target, .. } = t {
-        lemma_oper(m, w, e, b, mem, fr, func);
-        lemma_opers(m, w, e, b, mem, fr, args@, args@.len());
-        lemma_place(m, w, e, b, mem, fr, destination);
+        let next = match target { Some(k) => Some(k as nat), None => None };
+        lemma_operands(m, w, e, b, mem, fr, func, args@, destination);
         if let (Ok(f), Ok(vs), Ok(d)) = (oper(m, e, b, mem, fr, func), opers(m, e, b, mem, fr, args@, args@.len()), place(m, e, b, mem, fr, destination)) {
-            let next = match target { Some(k) => Some(k as nat), None => None };
-            let ts = opers_st(m, w, b, args@, args@.len())->Some_0;
-            if rigid(m, f.ty)->Some_0 is FnDef { lemma_call_def(m, w, e, c, mem, fr, f, vs, ts, d, next); } else { lemma_call_ptr(m, w, e, c, mem, fr, f, vs, ts, d, next); }
+            lemma_call_any(m, w, e, c, mem, fr, f, vs, opers_st(m, w, b, args@, args@.len())->Some_0, d, next);
         }
     }
 }

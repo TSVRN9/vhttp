@@ -36,7 +36,7 @@ pub enum Why {
     /// An operand; `Global`: a constant that points at a `TypeId` or a static without a value.
     Global(Ty), Const(Ty), Checks, Oper,
     /// An rvalue, by its operand's or its destination's type.
-    Use(Ty), Binary(Ty), Unary(Ty), IntCast(Ty), PtrCast(Ty), Transmute(Ty), Reify(Ty), Unsize(Ty, Ty), Cast(Ty), Aggregate(Ty), Repeat(Ty), Borrow(Ty), Address(Ty),
+    Use(Ty), Wide(Ty), Binary(Ty), Unary(Ty), IntCast(Ty), PtrCast(Ty), Transmute(Ty), Reify(Ty), Unsize(Ty, Ty), Cast(Ty), Aggregate(Ty), Repeat(Ty), Borrow(Ty), Address(Ty),
     Len(Ty), Discriminant(Ty), ThreadLocal, Rvalue,
     Stmt, SetDiscr(Ty), Copy(Ty),
     /// A call of an instance without a body; of a leaf at types it does not take; one that the dump does not resolve.
@@ -913,10 +913,10 @@ pub fn x_stmt(cx: &Cx, b: &Body, s: &StatementKind) -> (r: Result<(), Why>)
     ensures r is Ok ==> stmt_st(*cx.m, *cx.w, *b, *s),
 {
     match s {
-        StatementKind::Assign(p, rv) => { let q = x_place(cx, b, p)?; if x_szal(cx, q.ty).is_none() { Err(Why::Local(q.ty)) } else { x_rval(cx, b, rv, q.ty) } },
+        StatementKind::Assign(p, rv) => { let q = x_place(cx, b, p)?; if x_szal(cx, q.ty).is_none() { Err(Why::Local(q.ty)) } else if q.meta { Err(Why::Wide(q.ty)) } else { x_rval(cx, b, rv, q.ty) } },
         StatementKind::SetDiscriminant { place, variant_index } => {
             let q = x_place(cx, b, place)?;
-            yes(x_szal(cx, q.ty).is_some() && x_act_st(cx, q.ty) && match t_adt_row(cx.m, cx.tb, q.ty) { Some(row) => *variant_index < row.variants.len(), None => false }, Why::SetDiscr(q.ty))
+            yes(!q.meta && x_szal(cx, q.ty).is_some() && x_act_st(cx, q.ty) && match t_adt_row(cx.m, cx.tb, q.ty) { Some(row) => *variant_index < row.variants.len(), None => false }, Why::SetDiscr(q.ty))
         },
         StatementKind::StorageLive(x) | StatementKind::StorageDead(x) => yes(*x < b.locals.len(), Why::Stmt),
         StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => { let _ = x_oper(cx, b, x)?; Ok(()) },
@@ -1184,6 +1184,7 @@ pub fn x_term(cx: &Cx, b: &Body, j: usize, t: &TerminatorKind) -> (r: Result<(),
             let f = x_oper(cx, b, func)?;
             let ts = x_opers(cx, b, args)?;
             let q = x_place(cx, b, destination)?;
+            if q.meta { return Err(Why::Wide(q.ty)); }
             x_call(cx, f, ts, q.ty, target.is_some())
         },
         TerminatorKind::Assert { cond, target, .. } => if !x_rb(w, j, *target) { Err(Why::Block) } else { x_small(cx, b, cond) },

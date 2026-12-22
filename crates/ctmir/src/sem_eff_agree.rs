@@ -326,17 +326,20 @@ pub open spec fn mem_ok(m: MirCrate, e: EEnv, mem: Mem) -> bool {
     &&& forall|j: int| 0 <= j < mem.log.len() ==> m.allocs@.len() <= (#[trigger] mem.log[j]).id < mem.objs.len()
 }
 
-/// A `&mut` argument points to `r`, which holds the slot `v`; any other argument holds `v`.
-pub open spec fn arg_rep(m: MirCrate, mem: Mem, x: EV, t: Ty, v: Val, slot: Val, r: Option<Rg>) -> bool {
-    let am = AMap { locals: seq![], slots: seq![] };
-    x.ty == t && if is_mut_ref(m, t) {
-        match (r, split_ptr(x.bs), pointee(m, t)) {
-            (Some(r), Ok((p, d)), Some(q)) => r.var is None && r.id < mem.objs.len() && p == rg_pv(mem, r) && r.ty == q && seen_at(m, r, q, d)
-                && slot_rep(m, mem, am, slot, r),
+/// No frame: a value that holds under it has no location.
+pub open spec fn am0() -> AMap { AMap { locals: seq![], slots: seq![] } }
+
+/// The bytes `bs` of a `&mut` argument point to `r`, which holds the slot `v`; those of any other argument hold `v`.
+pub open spec fn arg_in(m: MirCrate, mem: Mem, bs: Seq<AB>, t: Ty, v: Val, slot: Val, r: Option<Rg>) -> bool {
+    if is_mut_ref(m, t) {
+        match (r, split_ptr(bs), pointee(m, t)) {
+            (Some(r), Ok((p, d)), Some(q)) => r.var is None && r.id < mem.objs.len() && p == rg_pv(mem, r) && seen_at(m, r, q, d) && slot_rep(m, mem, am0(), slot, r),
             _ => false,
         }
-    } else { r is None && rep(m, mem, am, v, t, x.bs, yes(x.bs.len())) }
+    } else { r is None && rep(m, mem, am0(), v, t, bs, yes(bs.len())) }
 }
+
+pub open spec fn arg_rep(m: MirCrate, mem: Mem, x: EV, t: Ty, v: Val, slot: Val, r: Option<Rg>) -> bool { x.ty == t && arg_in(m, mem, x.bs, t, v, slot, r) }
 
 /// The region `r` holds `v`.
 pub open spec fn slot_rep(m: MirCrate, mem: Mem, am: AMap, v: Val, r: Rg) -> bool {
@@ -355,7 +358,7 @@ pub open spec fn args_rep(m: MirCrate, mem: Mem, b: Body, vs: Seq<EV>, args: Seq
 /// made no system call; or it is undefined, the environment gave an unusable address, or a construct has no semantics
 /// (which `sem_eff_ok` excludes from the bodies alone). Not a panic, and not a run without end.
 pub open spec fn ends(m: MirCrate, b: Body, fr: Frame, rs: Seq<Option<Rg>>, io: Io, o: EOut) -> bool {
-    let am = AMap { locals: seq![], slots: seq![] };
+    let am = am0();
     match o {
         EOut::Ret(bs, m2, io2) => {
             &&& io2 == io

@@ -161,6 +161,7 @@ fn label(cx: &Cx, w: &Why) -> (String, String) {
         Why::Checks => ("RuntimeChecks", vec![]),
         Why::Oper => ("another operand", vec![]),
         Why::Use(t) => ("an assignment between two types", vec![t]),
+        Why::Wide(t) => ("an assignment to an unsized place", vec![t]),
         Why::Binary(t) => ("a binary operator", vec![t]),
         Why::Unary(t) => ("a unary operator", vec![t]),
         Why::IntCast(t) => ("an integer cast", vec![t]),
