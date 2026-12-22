@@ -158,6 +158,8 @@ quic::lemma_gc_one
 quic::lemma_h3s_composes_refeed
 quic::lemma_held_le_backlog
 quic::lemma_ins_step
+quic::lemma_ledger_append
+quic::lemma_ledger_same
 quic::lemma_long_header_out
 quic::lemma_long_header_parses
 quic::lemma_order_set
@@ -209,10 +211,12 @@ quic::lemma_sat_rx_quiet
 quic::lemma_sat_teardown
 quic::lemma_sat_timers
 quic::lemma_sat_tls
+quic::lemma_sat_took
 quic::lemma_shut_wf
 quic::lemma_slot_next
 quic::lemma_step_free_teardown
 quic::lemma_step_on_tls_alert
+quic::lemma_taken_none
 quic::lemma_v_pto_pos
 quic::lemma_victim
 quic::path::Paths::lemma_budget_open
