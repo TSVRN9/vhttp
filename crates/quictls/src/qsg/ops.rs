@@ -4,6 +4,8 @@
 #![allow(unused_imports)]
 use vstd::prelude::*;
 #[allow(unused_imports)]
+use crate::api_spec::qs_gen::*;
+#[allow(unused_imports)]
 use crate::api_spec::qs_kp::*;
 #[allow(unused_imports)]
 use quic::api::p4d::{H3sKpApi, KeyPhaseApi};
@@ -293,6 +295,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 k.lemma_wf();
             }
             let u = SpecQuicServer { kp: v1.kp, ..m };
+            lemma_gen_moved(m.log, m.kp, v1.kp, m.sec);
             assert(kp_pre(u));
         }
         self.settle_keys(Ghost(m), Tracked(b));
@@ -403,6 +406,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             self.s.lemma_wf();
             let v = self.view();
             assert(qs_kp_timeout(v0, v, now));
+            lemma_gen_moved(v1.log, v1.kp, v.kp, v1.sec);
             assert(kp_pre(v));
             lemma_kp_inv_of(v);
             lemma_timeout_composes(v0, now, rand@, v, ev@);

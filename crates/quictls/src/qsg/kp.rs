@@ -7,6 +7,8 @@ use vstd::prelude::*;
 use super::cost::*;
 use super::inv::*;
 use super::*;
+use crate::api_spec::qs_gen::*;
+#[allow(unused_imports)]
 use crate::api_spec::qs_held::*;
 use crate::api_spec::qs_kp::*;
 use crate::api_spec::qs_view::*;
@@ -59,6 +61,7 @@ pub open spec fn kp_ok(v: SpecQuicServer) -> bool {
         k.cur,
     )
     &&& held_ok(v.log, v.keys, v.tls.cfg, v.tls.tp)
+    &&& gen_ok(v.log, v.kp, v.sec)
     &&& v.v_conn_spec().v_phase_spec() is Open && v.kp is None ==> !installed(v.log, Level::OneRtt)
 }
 
@@ -120,6 +123,9 @@ pub proof fn lemma_kp_logged(o: SpecQuicServer, n: SpecQuicServer, e: TlsCall)
         kp_step(o, n),
 {
     lemma_other_kept(o.log, e, o.keys, o.tls.cfg, o.tls.tp);
+    if gen_ok(o.log, o.kp, o.sec) {
+        lemma_gen_ext(o.log, n.log, o.kp, o.sec);
+    }
     lemma_frames_refl(o.h3s.conn);
 }
 
@@ -483,17 +489,7 @@ pub proof fn lemma_keys_hp(s: (Seq<u8>, Seq<u8>), a: SpecKeyPair, b: SpecKeyPair
     reveal(keys_of_sec);
 }
 
-/// `b` is `a`, or one rotation on: the keys and the secrets one phase on.
-pub open spec fn kp_shifted(a: Option<SpecKeyPhase>, b: Option<SpecKeyPhase>, nn: SpecKeyPair) -> bool {
-    match a {
-        None => b is None,
-        Some(a) => b matches Some(b) && {
-            ||| b.phase == a.phase && b.cur == a.cur && b.next == a.next
-            ||| b.phase != a.phase && b.cur == a.next && b.next == nn
-        },
-    }
-}
-
+/// A step of the key phase keeps `kp_ok`.
 pub proof fn lemma_moved_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyPair)
     requires
         kp_ok(s0),
@@ -513,6 +509,7 @@ pub proof fn lemma_moved_ok(s0: SpecQuicServer, s1: SpecQuicServer, nn: SpecKeyP
         lemma_keys_hp(sec, a.cur, s0.keys[2]->Some_0);
         lemma_keys_hp(sec_next(sec), a.cur, b.cur);
     }
+    lemma_gen_moved(s0.log, s0.kp, s1.kp, s0.sec);
 }
 
 /// Each packet of a datagram takes at least a byte.

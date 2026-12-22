@@ -448,6 +448,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 lemma_held_forget(v.log, kg, v.keys, v0.tls.cfg, v0.tls.tp);
                 if l is OneRtt && v0.kp is None {
                     assert(v.kp == Some(kp_at_install(v.keys[2]->Some_0, v.sec->Some_0)));
+                    crate::api_spec::qs_gen::lemma_gen_install(v.log, v.keys[2]->Some_0, v.sec->Some_0);
+                } else if v0.kp is Some {
+                    crate::api_spec::qs_gen::lemma_gen_ext(v0.log, v.log, v0.kp, v0.sec);
                 }
                 assert(v.failed_lh == v0.failed_lh);
                 assert(v.h3s == v0.h3s);

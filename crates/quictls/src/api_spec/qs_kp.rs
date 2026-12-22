@@ -9,6 +9,7 @@
 use vstd::prelude::*;
 
 use super::qs_ensures::*;
+use super::qs_gen::*;
 use super::qs_held::*;
 use super::qs_step::*;
 use super::qs_view::*;
@@ -113,6 +114,8 @@ pub open spec fn qs_kp_inv(v: SpecQuicServer) -> bool {
     &&& v.kp matches Some(k) ==> k.sent < conf_limit()
     // the keys held are those of the secrets TLS gave, each level's installed once
     &&& held_ok(v.log, v.keys, v.tls.cfg, v.tls.tp)
+    // and are the secrets' after the key updates so far (RFC 9001 §6.1)
+    &&& gen_ok(v.log, v.kp, v.sec)
     // an open connection keeps the 1-RTT keys it was given
     &&& v.h3s.conn.v_phase_spec() is Open && v.kp is None ==> !installed(v.log, Level::OneRtt)
 }

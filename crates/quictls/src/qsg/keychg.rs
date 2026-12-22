@@ -162,6 +162,35 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         self.tls.pending(l) || e > f
     }
 
+    /// The key change past `lower`, whose bytes TLS has all read, in the log.
+    fn log_change(&mut self, lower: Level, Ghost(dv): Ghost<Seq<SpecTlsEvent>>)
+        requires
+            qsg_batch_ok(old(self).view()),
+            crate::api_spec::qs_tls::told_at(old(self).view(), dv, 0),
+        ensures
+            final(self).s == old(self).s,
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
+            final(self).keys == old(self).keys,
+            final(self).view() == (SpecQuicServer { log: final(self).view().log, ..old(self).view() }),
+            qsg_batch_ok(final(self).view()),
+            crate::api_spec::qs_tls::told_at(final(self).view(), dv, 0),
+            kp_step(old(self).view(), final(self).view()),
+            forall|t: SpecTls, x: Seq<SpecTlsEvent>| #[trigger]
+                secrets_new(old(self).view().log, t, x) ==> secrets_new(final(self).view().log, t, x),
+    {
+        let ghost va = self.view();
+        let ghost e = TlsCall::KeyChange { lower, unread: 0 };
+        self.log = Ghost(self.log@.push(e));
+        proof {
+            lemma_log_key_change(va.log, lower);
+            crate::api_spec::qs_tls::lemma_told_change(va, self.view(), dv, 0, lower);
+            lemma_kp_logged(va, self.view(), e);
+            lemma_other_kept(va.log, e, va.keys, va.tls.cfg, va.tls.tp);
+        }
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
     //# When TLS
     //# provides keys for a higher encryption level, if there is data from
@@ -243,30 +272,15 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_kp_same(v0, v0);
         }
         if to_hs || done {
+            self.log_change(Level::Initial, Ghost(tls_events(ev@)));
             proof {
-                lemma_log_key_change(self.log@, Level::Initial);
-            }
-            let ghost va = self.view();
-            self.log = Ghost(self.log@.push(TlsCall::KeyChange { lower: Level::Initial, unread: 0 }));
-            proof {
-                let e = TlsCall::KeyChange { lower: Level::Initial, unread: 0 };
-                crate::api_spec::qs_tls::lemma_told_change(va, self.view(), tls_events(ev@), 0, Level::Initial);
-                lemma_kp_logged(va, self.view(), e);
-                lemma_other_kept(va.log, e, va.keys, va.tls.cfg, va.tls.tp);
-                lemma_kp_step_trans(v0, va, self.view());
+                lemma_kp_step_trans(v0, v0, self.view());
             }
         }
         if done {
-            proof {
-                lemma_log_key_change(self.log@, Level::Handshake);
-            }
             let ghost va = self.view();
-            self.log = Ghost(self.log@.push(TlsCall::KeyChange { lower: Level::Handshake, unread: 0 }));
+            self.log_change(Level::Handshake, Ghost(tls_events(ev@)));
             proof {
-                let e = TlsCall::KeyChange { lower: Level::Handshake, unread: 0 };
-                crate::api_spec::qs_tls::lemma_told_change(va, self.view(), tls_events(ev@), 0, Level::Handshake);
-                lemma_kp_logged(va, self.view(), e);
-                lemma_other_kept(va.log, e, va.keys, va.tls.cfg, va.tls.tp);
                 lemma_kp_step_trans(v0, va, self.view());
             }
         }
