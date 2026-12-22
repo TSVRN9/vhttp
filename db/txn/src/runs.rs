@@ -36,52 +36,56 @@ spec fn fit<T>(runs: Seq<Vec<T>>, starts: Seq<usize>, all: Seq<T>) -> bool {
     &&& forall|r: int| 0 <= r < runs.len() ==> (#[trigger] runs[r])@.len() > 0
 }
 
-/// Cutting run `r` at `at`.
+/// `b` is `a` with run `r` cut in two at `at`.
+spec fn cut<T>(a: Seq<Vec<T>>, sa: Seq<usize>, b: Seq<Vec<T>>, sb: Seq<usize>, all: Seq<T>, r: int, at: int) -> bool {
+    &&& joined(a, sa, all)
+    &&& 0 <= r < a.len()
+    &&& 0 <= at <= a[r]@.len()
+    &&& b.len() == a.len() + 1 == sb.len()
+    &&& forall|s: int| 0 <= s < r ==> #[trigger] b[s] == a[s]
+    &&& forall|s: int| 0 <= s <= r ==> #[trigger] sb[s] == sa[s]
+    &&& b[r]@ == a[r]@.take(at)
+    &&& b[r + 1]@ == a[r]@.skip(at)
+    &&& sb[r + 1] == sa[r] + at
+    &&& forall|s: int| r + 1 < s < b.len() ==> #[trigger] b[s] == a[s - 1]
+    &&& forall|s: int| r + 1 < s < b.len() ==> #[trigger] sb[s] == sa[s - 1]
+}
+
 proof fn lemma_cut<T>(a: Seq<Vec<T>>, sa: Seq<usize>, b: Seq<Vec<T>>, sb: Seq<usize>, all: Seq<T>, r: int, at: int)
     requires
-        joined(a, sa, all),
-        0 <= r < a.len(),
-        0 <= at <= a[r]@.len(),
-        b.len() == a.len() + 1 == sb.len(),
-        forall|s: int| 0 <= s < r ==> #[trigger] b[s] == a[s],
-        forall|s: int| 0 <= s <= r ==> #[trigger] sb[s] == sa[s],
-        b[r]@ == a[r]@.take(at),
-        b[r + 1]@ == a[r]@.skip(at),
-        sb[r + 1] == sa[r] + at,
-        forall|s: int| r + 1 < s < b.len() ==> #[trigger] b[s] == a[s - 1],
-        forall|s: int| r + 1 < s < b.len() ==> #[trigger] sb[s] == sa[s - 1],
+        cut(a, sa, b, sb, all, r, at),
     ensures
         joined(b, sb, all),
 {
     lemma_cut_holds(a, sa, b, sb, all, r, at);
+    lemma_cut_order(a, sa, b, sb, all, r, at);
     let n = all.len() as int;
     let old = |s: int| if s <= r { s } else { s - 1 };
     assert forall|s: int| 0 <= s < b.len() implies #[trigger] sb[s] + b[s]@.len() <= n by {
         assert(sa[old(s)] + a[old(s)]@.len() <= n);
-    }
-    assert forall|s: int, t: int| 0 <= s < t < b.len() implies #[trigger] sb[s] + b[s]@.len() <= #[trigger] sb[t] by {
-        if old(s) < old(t) {
-            assert(sa[old(s)] + a[old(s)]@.len() <= sa[old(t)]);
-        }
     }
     assert forall|s: int| 0 <= s < b.len() implies #[trigger] next(sb, n, s) == sb[s] + b[s]@.len() by {
         assert(next(sa, n, old(s)) == sa[old(s)] + a[old(s)]@.len());
     }
 }
 
+proof fn lemma_cut_order<T>(a: Seq<Vec<T>>, sa: Seq<usize>, b: Seq<Vec<T>>, sb: Seq<usize>, all: Seq<T>, r: int, at: int)
+    requires
+        cut(a, sa, b, sb, all, r, at),
+    ensures
+        forall|s: int, t: int| 0 <= s < t < b.len() ==> #[trigger] sb[s] + b[s]@.len() <= #[trigger] sb[t],
+{
+    let old = |s: int| if s <= r { s } else { s - 1 };
+    assert forall|s: int, t: int| 0 <= s < t < b.len() implies #[trigger] sb[s] + b[s]@.len() <= #[trigger] sb[t] by {
+        if old(s) < old(t) {
+            assert(sa[old(s)] + a[old(s)]@.len() <= sa[old(t)]);
+        }
+    }
+}
+
 proof fn lemma_cut_holds<T>(a: Seq<Vec<T>>, sa: Seq<usize>, b: Seq<Vec<T>>, sb: Seq<usize>, all: Seq<T>, r: int, at: int)
     requires
-        joined(a, sa, all),
-        0 <= r < a.len(),
-        0 <= at <= a[r]@.len(),
-        b.len() == a.len() + 1 == sb.len(),
-        forall|s: int| 0 <= s < r ==> #[trigger] b[s] == a[s],
-        forall|s: int| 0 <= s <= r ==> #[trigger] sb[s] == sa[s],
-        b[r]@ == a[r]@.take(at),
-        b[r + 1]@ == a[r]@.skip(at),
-        sb[r + 1] == sa[r] + at,
-        forall|s: int| r + 1 < s < b.len() ==> #[trigger] b[s] == a[s - 1],
-        forall|s: int| r + 1 < s < b.len() ==> #[trigger] sb[s] == sa[s - 1],
+        cut(a, sa, b, sb, all, r, at),
     ensures
         forall|s: int, j: int| 0 <= s < b.len() && 0 <= j < b[s]@.len() ==> #[trigger] b[s]@[j] == all[sb[s] + j],
 {
