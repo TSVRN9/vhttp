@@ -1945,10 +1945,11 @@ expect_fail "declassify-gate: no arguments" "usage: declassify-gate.sh" "$root/s
 
 # deps gate (scripts/deps-gate.sh ROOT META): a fake root with crates crypto and wire and a canned `cargo metadata`; dependencies of
 # each kind added, removed, doubled or under another target, bad allow-lists, empty and missing metadata, a failing cargo; then
-# Cargo.lock against the pins: a version bump, another source or checksum, a package added, removed or without a source.
+# Cargo.lock against the pins: a version bump, another source or checksum, a package added, removed or without a source;
+# and the CT tools' locks (tools/ct-front, tools/ct-driver), a subset of the pins.
 dpr=$tmp/dp/root; dpm=$tmp/dp/meta.json; dpi=registry+https://github.com/rust-lang/crates.io-index
 dpg() { "$root/scripts/deps-gate.sh" "$dpr" "$dpm"; }
-mkdir -p "$dpr/crates/crypto" "$dpr/crates/wire" "$dpr/tools"
+mkdir -p "$dpr/crates/crypto" "$dpr/crates/wire" "$dpr/tools/ct-front" "$dpr/tools/ct-driver"
 : > "$dpr/crates/crypto/Cargo.toml"; : > "$dpr/crates/wire/Cargo.toml"
 # dpmeta EDGE ..: canned metadata of the good root plus each `CRATE KIND[@TARGET] NAME VERSION` edge, less each `-CRATE KIND NAME VERSION`.
 dpmeta() {
@@ -1975,7 +1976,7 @@ dpallow() {
     printf '%s\n' 'crypto: vstd@0.1.0' 'crypto dev: aes@0.9.3' 'wire: vest_lib@0.2.2 vstd@0.1.0' 'wire build: cc@1.6.0' \
         "pin aes 0.9.3 $dpi a1" "pin cc 1.6.0 $dpi c1" "pin inout 0.2.5 $dpi i1" "pin vest_lib 0.2.2 $dpi e1" "pin vstd 0.1.0 $dpi f1" "$@" > "$dpr/tools/deps-allow.txt"
 }
-# dplock: a Cargo.lock that matches the good allow-list; inout is transitive only.
+# dplock: a Cargo.lock that matches the good allow-list (inout is transitive only), and the tools' locks: ct-front has crypto and vstd.
 dplock() {
     printf 'version = 4\n' > "$dpr/Cargo.lock"
     for p in crypto wire; do printf '\n[[package]]\nname = "%s"\nversion = "0.1.0"\n' "$p" >> "$dpr/Cargo.lock"; done
@@ -1983,6 +1984,8 @@ dplock() {
         set -- $p
         printf '\n[[package]]\nname = "%s"\nversion = "%s"\nsource = "%s"\nchecksum = "%s"\n' "$1" "$2" "$dpi" "$3" >> "$dpr/Cargo.lock"
     done
+    printf 'version = 4\n\n[[package]]\nname = "ct-driver"\nversion = "0.1.0"\n' > "$dpr/tools/ct-driver/Cargo.lock"
+    printf 'version = 4\n\n[[package]]\nname = "ct-front"\nversion = "0.1.0"\n\n[[package]]\nname = "crypto"\nversion = "0.1.0"\n\n[[package]]\nname = "vstd"\nversion = "0.1.0"\nsource = "%s"\nchecksum = "f1"\n' "$dpi" > "$dpr/tools/ct-front/Cargo.lock"
 }
 dpallow; dpmeta; dplock
 expect_pass "deps-gate" dpg
@@ -2026,7 +2029,7 @@ expect_fail "deps-gate: a coordinated version bump of a direct dep" "crate wire:
 dpmeta "-crypto dev aes 0.9.3" "crypto dev aes 0.9.4"; dplock; sed -i 's/"0.9.3"/"0.9.4"/' "$dpr/Cargo.lock"
 expect_fail "deps-gate: a coordinated version bump of a dev-dependency" "crate crypto: dev deps 'aes@0.9.4' differ" dpg
 dpmeta; dplock; sed -i 's/"0.2.5"/"0.2.6"/' "$dpr/Cargo.lock"
-expect_fail "deps-gate: a version bump of a transitive dep" "pins inout 0.2.5 from $dpi, which is not in Cargo.lock" dpg
+expect_fail "deps-gate: a version bump of a transitive dep" "Cargo.lock has inout 0.2.6 from $dpi, which tools/deps-allow.txt does not pin" dpg
 dplock; sed -i 's/"i1"/"i2"/' "$dpr/Cargo.lock"
 expect_fail "deps-gate: another checksum" "inout 0.2.5: checksum i2 in Cargo.lock differs from the pinned i1" dpg
 dplock; sed -i '/^checksum = "i1"/d' "$dpr/Cargo.lock"
@@ -2047,6 +2050,18 @@ dpallow; sed -i 's|"source": "registry[^"]*"|"source": null|' "$dpm"
 expect_fail "deps-gate: cargo resolves a package from another source" "from None, which tools/deps-allow.txt does not pin" dpg
 dpmeta; rm "$dpr/Cargo.lock"
 expect_fail "deps-gate: no Cargo.lock" "cannot read the packages of" dpg
+dplock; sed -i '/^name = "vstd"/,/^source/s/"0.1.0"/"0.1.1"/' "$dpr/tools/ct-front/Cargo.lock"
+expect_fail "deps-gate: a version bump in ct-front's lock" "tools/ct-front/Cargo.lock has vstd 0.1.1" dpg
+dplock; sed -i 's/"f1"/"f2"/' "$dpr/tools/ct-front/Cargo.lock"
+expect_fail "deps-gate: another checksum in ct-front's lock" "vstd 0.1.0: checksum f2 in tools/ct-front/Cargo.lock differs from the pinned f1" dpg
+dplock; sed -i 's/"crypto"/"sneaky"/' "$dpr/tools/ct-front/Cargo.lock"
+expect_fail "deps-gate: a path package in ct-front's lock" "tools/ct-front/Cargo.lock has sneaky 0.1.0 without a source" dpg
+dplock; printf '\n[[package]]\nname = "sneaky"\nversion = "1.0.0"\nsource = "%s"\nchecksum = "s1"\n' "$dpi" >> "$dpr/tools/ct-driver/Cargo.lock"
+expect_fail "deps-gate: a package without a pin in ct-driver's lock" "tools/ct-driver/Cargo.lock has sneaky 1.0.0" dpg
+for t in ct-front ct-driver; do
+    dplock; rm "$dpr/tools/$t/Cargo.lock"
+    expect_fail "deps-gate: no lock for $t" "cannot read the packages of $dpr/tools/$t/Cargo.lock" dpg
+done
 dplock
 mkdir "$dpr/crates/extra"; : > "$dpr/crates/extra/Cargo.toml"
 expect_fail "deps-gate: a crate outside the workspace" "are not the crates under crates/" dpg

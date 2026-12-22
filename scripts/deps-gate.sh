@@ -3,12 +3,16 @@ set -eu
 set -o pipefail
 # deps-gate.sh [ROOT [META]]: the direct dependencies of every crate under ROOT/crates equal its lines in tools/deps-allow.txt:
 # `CRATE: DEP ..` (normal, required), `CRATE dev: DEP ..` and `CRATE build: DEP ..` (each required iff there are such
-# dependencies), sorted. A DEP is NAME for a workspace crate and NAME@VERSION for any other package. They are read from `cargo metadata --all-features --locked`, so a dependency of any target and an
-# optional one count. A line for a crate that does not exist, a second line for the same crate and kind, and a line of
-# any other form fail. The `pin NAME VERSION SOURCE CHECKSUM` lines equal the packages of ROOT/Cargo.lock that are not workspace
-# crates, transitive ones included (CHECKSUM is `-` for a git package; a package without a source that is no
-# workspace crate is refused), and every such package cargo resolves has its pinned source, so a version bump edits this list. META is a file with canned `cargo metadata` output; without it the script runs cargo in ROOT.
-# Empty or failed metadata is a failure.
+# dependencies), sorted. A DEP is NAME for a workspace crate and NAME@VERSION for any other package. They are read from
+# `cargo metadata --all-features --locked`, so a dependency of any target and an optional one count. A line for a crate
+# that does not exist, a second line for the same crate and kind, and a line of any other form fail.
+# The `pin NAME VERSION SOURCE CHECKSUM` lines equal the packages with a source in ROOT/Cargo.lock, transitive ones included
+# (CHECKSUM is `-` for a git package), and every such package cargo resolves has its pinned source, so a version bump
+# edits this list. Every package with a source in the CT tools' own locks (tools/ct-front/Cargo.lock and
+# tools/ct-driver/Cargo.lock) equals a pin too. A package without a source must be a crate under crates/, or the tool
+# itself in its own lock. A missing or unreadable lock fails.
+# Not covered: the locks under tools/ct-fixtures and tools/gate-demos. They are test inputs, and some have drifted from the pins.
+# META is a file with canned `cargo metadata` output; without it the script runs cargo in ROOT. Empty or failed metadata fails.
 root=${1:-$(cd "$(dirname "$0")/.." && pwd)}
 allow=$root/tools/deps-allow.txt
 fail() { echo "deps-gate: $*" >&2; exit 1; }
@@ -68,24 +72,35 @@ for c in crates:
         if sorted(names) != w:
             fail("crate %s: %s deps %r differ from tools/deps-allow.txt %r" % (c, kind, " ".join(sorted(names)), " ".join(w)))
 
-try:
-    lock = tomllib.load(open(root + "/Cargo.lock", "rb"))["package"]
-except (OSError, ValueError, KeyError) as e:
-    fail("cannot read the packages of %s/Cargo.lock: %r" % (root, e))
-locked = {}
-for p in lock:
-    if "source" not in p:
-        if p["name"] not in members or p["version"] != pkgs[members[p["name"]]]["version"]:
-            fail("Cargo.lock has %s %s without a source, which is not a crate under crates/" % (p["name"], p["version"]))
-        continue
-    locked[p["name"], p["version"], p["source"]] = p.get("checksum", "-")
-for k in sorted(locked.keys() | pins.keys()):
-    if k not in pins:
-        fail("Cargo.lock has %s %s from %s, which tools/deps-allow.txt does not pin" % k)
+def read_lock(rel, own=None):
+    """(name, version, source) -> checksum of the packages with a source in ROOT/rel; own is the tool the lock belongs to."""
+    try:
+        lock = tomllib.load(open("%s/%s" % (root, rel), "rb"))["package"]
+    except (OSError, ValueError, KeyError) as e:
+        fail("cannot read the packages of %s/%s: %r" % (root, rel, e))
+    out = {}
+    for p in lock:
+        if "source" in p:
+            out[p["name"], p["version"], p["source"]] = p.get("checksum", "-")
+        elif p["name"] != own and (p["name"] not in members or p["version"] != pkgs[members[p["name"]]]["version"]):
+            fail("%s has %s %s without a source, which is not a crate under crates/" % (rel, p["name"], p["version"]))
+    return out
+
+def check_pinned(rel, locked):
+    for k in sorted(locked):
+        if k not in pins:
+            fail("%s has %s %s from %s, which tools/deps-allow.txt does not pin" % ((rel,) + k))
+        if locked[k] != pins[k]:
+            fail("%s %s: checksum %s in %s differs from the pinned %s" % (k[0], k[1], locked[k], rel, pins[k]))
+
+locked = read_lock("Cargo.lock")
+check_pinned("Cargo.lock", locked)
+for k in sorted(pins):
     if k not in locked:
         fail("tools/deps-allow.txt pins %s %s from %s, which is not in Cargo.lock" % k)
-    if locked[k] != pins[k]:
-        fail("%s %s: checksum %s in Cargo.lock differs from the pinned %s" % (k[0], k[1], locked[k], pins[k]))
+for tool in ("ct-front", "ct-driver"):
+    rel = "tools/%s/Cargo.lock" % tool
+    check_pinned(rel, read_lock(rel, tool))
 for i, p in pkgs.items():
     if i not in members.values() and (p["name"], p["version"], p["source"]) not in pins:
         fail("cargo resolves %s %s from %s, which tools/deps-allow.txt does not pin" % (p["name"], p["version"], p["source"]))
