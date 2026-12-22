@@ -253,7 +253,11 @@ allocations, and the owner has rejected a premise on allocator history (CTP6-R3)
   value by the address of the caller's variable and builds a result where the caller wants it, while MIR has both objects alive and apart; and a constant may
   have several copies, or be merged with another. Addresses agree modulo 4096, for code that tests alignment.
 - **The callee sees the objects its arguments lead to.** Entry relates their bytes; exit relates those that live, keeps them where they were, and
-  lets the machine write only what `may` lists. The caller keeps its knowledge of the rest.
+  lets the machine write only what `may` lists. The rest is as it was, in the machine and in MIR (`unseen`), so the caller keeps its knowledge.
+  `eff_place::thm_good_after` gives it the hypotheses on MIR's memory again.
+- **What LLVM does to a signature it sees all callers of** is data of the row (`Pass`, `gives`): an argument that is not set, a copy that the callee only reads,
+  a result that nobody gets. **What a call takes of stack and of MIR's address space is a function of its arguments** (`need`), for 102 functions of the image
+  call themselves, and their need grows with the tree.
 - **The allocator** is part of the relation: a live heap object is a live block of `heap::model`, and bytes the allocator may write (`loose`) belong to no other object.
 - **MIR's address space is divided**: a heap block's MIR address is computed from its place in the allocator (`mir_at`), from `2^62` up; every other live object
   ends at or below `top`, and a row says how many bytes above it its locals take (`hid`). So a new object always has room (`eff_place::thm_block_room`,
@@ -261,8 +265,9 @@ allocations, and the owner has rejected a premise on allocator history (CTP6-R3)
 - **Environments join.** The claim says "for some places of the new objects". Each question a run asks its environment is new, because the shape of memory
   grows, so the places of successive calls join into one environment (`sem_eff_same::thm_same`, `joined`).
 - **A call in a run is the callee's run alone** (`sem_eff_nest::thm_nested`), which is what a CALL rule needs.
-- **Refused, and a finding when it happens**: a pointer to an object the machine does not have, a part of a pointer copied by itself, an argument that LLVM
-  removed from the signature.
+- **Refused, and a finding when it happens**: a pointer to an object the machine does not have; a part of a pointer copied by itself; a field passed instead
+  of the reference to its struct; an address passed as an integer, which is MIR's address there (`rt_sys6` takes such, and its call is an event and no row);
+  a block whose allocation LLVM removed and that is never freed; two copies of one constant at different offsets in a page.
 
 The MIR semantics must also grow to what these functions use: raw pointers, `Rc`/`Box` graphs, trait objects, drop glue and
 the bodies of `core` and `alloc`. Functions of theirs that Verus gives a spec to would then be checked against their MIR, so
