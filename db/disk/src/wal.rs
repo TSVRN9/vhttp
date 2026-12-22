@@ -734,13 +734,15 @@ impl Wal {
             recovers(img.update(self.hinge(), x), self@.synced),
             wal_turns(img.update(self.hinge(), x), self@.synced, self@.synced, self.gen()),
     {
+        hide(encode);
+        hide(flat);
+        hide(good_to);
+        hide(holds);
+        hide(wal_turns);
         self.log.lemma_lost(d, img, x);
         let j = img.update(self.hinge(), x);
-        lemma_begins(j, self.log@);
-        assert forall|ps: Seq<Seq<u8>>| #[trigger] holds(j, ps) && ps.len() > 0 implies tells(ps) by {
-            assert(stores(ps, self.synced@));
-        }
-        lemma_yields(img.update(self.hinge(), x), self.log@, self.log@, self.synced@, self.synced@);
+        lemma_turns(j, self.log@, self.log@, self.synced@, self.synced@, self.gen());
+        assert(recovers(j, self.synced@));
     }
 
     /// Makes the part an empty log. A crash before it returns can leave the log that was there; if there was none, no log at all.

@@ -1789,6 +1789,7 @@ impl Log {
             has_page(place(self@, self.hinge()), x, page_at(self@, self.hinge())),
         ensures
             0 <= self.hinge() < self@.len(),
+            self@.len() < self.part().n,
             holds(img.update(self.hinge(), x), self@),
             yields(img.update(self.hinge(), x), self@, self@),
     {

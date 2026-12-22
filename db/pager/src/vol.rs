@@ -388,6 +388,11 @@ impl<D: Disk> Vol<D> {
         ensures
             durable(self.hist(), trim(self.safe())),
     {
+        hide(rec);
+        hide(file_ok);
+        hide(covers);
+        hide(redo);
+        hide(trim);
         self.store.lemma_dev();
         self.store.lemma_file();
         self.store.lemma_quiet();
