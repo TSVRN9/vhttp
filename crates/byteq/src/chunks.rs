@@ -77,53 +77,6 @@ impl<T: Elem> Chunks<T> {
         assert(self.chunk_ok(j));
     }
 
-    /// One push: `n` is `o` with `x` at the end of chunk `o.len / CHUNK`, which is new when `o.len % CHUNK == 0`.
-    proof fn lemma_pushed(o: Chunks<T>, n: Chunks<T>, x: T)
-        requires
-            o.wf(),
-            o.len < MAX_LINES,
-            n.len == o.len + 1,
-            n.outer.wf(),
-            n.outer.cap() == MAX_CHUNKS,
-            n.outer@.len() == o.len / CHUNK + 1,
-            forall|j: int| 0 <= j < o.len / CHUNK ==> n.outer@[j] == #[trigger] o.outer@[j],
-            n.outer@[(o.len / CHUNK) as int].wf(),
-            n.outer@[(o.len / CHUNK) as int].cap() == CHUNK,
-            o.len % CHUNK == 0 ==> n.outer@[(o.len / CHUNK) as int]@ == Seq::<T>::empty().push(x),
-            o.len % CHUNK != 0 ==> n.outer@[(o.len / CHUNK) as int]@ == o.outer@[(o.len / CHUNK) as int]@.push(x),
-        ensures
-            n.wf(),
-            n@ == o@.push(x),
-    {
-        let q = (o.len / CHUNK) as int;
-        assert forall|j: int| 0 <= j < n.outer@.len() implies #[trigger] n.chunk_ok(j) by {
-            if j < o.outer@.len() {
-                assert(o.chunk_ok(j));
-            }
-            if j < q {
-                assert(n.outer@[j] == o.outer@[j]);
-            }
-        }
-        assert forall|i: int| 0 <= i < n.len implies #[trigger] n@[i] == o@.push(x)[i] by {
-            let j = i / (CHUNK as int);
-            n.lemma_at(i);
-            if i < o.len {
-                o.lemma_at(i);
-                if j < q {
-                    assert(n.outer@[j] == o.outer@[j]);
-                } else {
-                    assert(j == q && o.len % CHUNK != 0);
-                }
-            } else {
-                assert(j == q && i % (CHUNK as int) == o.len % CHUNK);
-                if o.len % CHUNK != 0 {
-                    assert(o.chunk_ok(q));
-                }
-            }
-        }
-        assert(n@ =~= o@.push(x));
-    }
-
     /// No allocation.
     pub fn new() -> (r: Chunks<T>)
         ensures
@@ -457,6 +410,54 @@ pub proof fn lemma_chunks_cost(l0: nat, l1: nat)
 // the `Ghost<nat>`. The old fns stay for the callers that have not converted.
 
 impl<T: Elem> Chunks<T> {
+    /// `push_w_b`'s step from `o` to `c` (split from it for the rlimit): the last chunk gained `x`, or is new and holds
+    /// only `x`, and the chunks before it are `o`'s.
+    #[verifier::spinoff_prover]
+    proof fn lemma_pushed(o: Self, c: Self, x: T)
+        requires
+            o.wf(),
+            o.len < MAX_LINES,
+            c.len == o.len + 1,
+            c.outer.wf(),
+            c.outer.cap() == MAX_CHUNKS,
+            c.outer@.len() > 0,
+            ({
+                let k = c.outer@.len() - 1;
+                let b = c.outer@[k];
+                &&& CHUNK * k <= o.len < CHUNK * (k + 1)
+                &&& forall|j: int| 0 <= j < k ==> #[trigger] c.outer@[j] == o.outer@[j]
+                &&& b.wf()
+                &&& b.cap() == CHUNK
+                &&& b@ == if o.len == CHUNK * k {
+                    Seq::<T>::empty()
+                } else {
+                    o.outer@[k]@
+                }.push(x)
+            }),
+        ensures
+            c.wf(),
+            c@ == o@.push(x),
+    {
+        let l = o.len as int;
+        let k = c.outer@.len() - 1;
+        assert forall|j: int| 0 <= j < c.outer@.len() implies #[trigger] c.chunk_ok(j) by {
+            if j < o.outer@.len() {
+                assert(o.chunk_ok(j));
+            }
+        }
+        assert forall|i: int| 0 <= i < l + 1 implies #[trigger] c@[i] == o@.push(x)[i] by {
+            let j = i / (CHUNK as int);
+            if i < l {
+                o.lemma_at(i);
+                assert(j < k ==> c.outer@[j] == o.outer@[j]);
+            } else {
+                assert(j == k);
+                assert(l != CHUNK * k ==> o.chunk_ok(k));
+            }
+        }
+        assert(c@ =~= o@.push(x));
+    }
+
     /// `push_w` on the budget.
     pub fn push_w_b(&mut self, x: T, Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -493,11 +494,9 @@ impl<T: Elem> Chunks<T> {
                 assert(old(self).chunk_ok(o.len() - 1));
             }
             c.push(x);
-            let ghost c1 = c;
             self.outer.push(c);
             self.len = self.len + 1;
             proof {
-                assert(self.outer@ =~= o.update(o.len() - 1, c1));
                 Self::lemma_pushed(*old(self), *self, x);
             }
         }
