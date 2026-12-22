@@ -1219,10 +1219,10 @@ pub proof fn theorem_lowers_in_subset(m: MirCrate, pol: Policy, root: Seq<u8>, p
     theorem_from_in_subset(m, pol, infos[0].inst as nat, p, infos, g);
 }
 
-/// The same from any instance.
-pub proof fn theorem_from_in_subset(m: MirCrate, pol: Policy, j0: nat, p: c::Program, infos: Seq<FnInfo>, g: int)
-    requires lowers_at(m, pol, j0, p, infos), 0 <= g < infos.len(),
-    ensures in_subset(m, cpol(pol), infos[g].inst as nat),
+/// The translated fns' instances and their reachable blocks are a closed set.
+pub proof fn lemma_from_closed(m: MirCrate, pol: Policy, j0: nat, p: c::Program, infos: Seq<FnInfo>) -> (rf: spec_fn(nat) -> Set<nat>)
+    requires lowers_at(m, pol, j0, p, infos),
+    ensures closed(m, cpol(pol), ord_set(ords(infos)), rf), forall|j: nat| #[trigger] ord_set(ords(infos)).contains(j) <==> exists|k: int| 0 <= k < infos.len() && #[trigger] ords(infos)[k] == j,
 {
     let rs = choose|rs: Seq<Seq<bool>>| lowers_from(m, pol, j0, p, infos, rs);
     let ord = ords(infos);
@@ -1230,16 +1230,27 @@ pub proof fn theorem_from_in_subset(m: MirCrate, pol: Policy, j0: nat, p: c::Pro
     let rf = |j: nat| marks(rs[idx_of(infos, j)]);
     let w = ord.map_values(|x: usize| x as nat);
     w.to_set_ensures();
+    assert forall|j: nat| #[trigger] s.contains(j) <==> exists|k: int| 0 <= k < infos.len() && #[trigger] ord[k] == j by {
+        if s.contains(j) { let k = choose|k: int| 0 <= k < w.len() && w[k] == j; assert(ord[k] == j); }
+        if exists|k: int| 0 <= k < infos.len() && #[trigger] ord[k] == j { let k = choose|k: int| 0 <= k < infos.len() && #[trigger] ord[k] == j; assert(w[k] == j); }
+    }
     assert forall|j: nat| #[trigger] s.contains(j) implies body_in(m, cpol(pol), s, rf, j) by {
-        let k = choose|k: int| 0 <= k < w.len() && w[k] == j;
+        let k = choose|k: int| 0 <= k < infos.len() && #[trigger] ord[k] == j;
         assert(infos[k].inst as nat == j);
         let h = idx_of(infos, j);
         assert(lowers_body(m, pol, ord, infos[h].inst as nat, p.fns@[h], rs[h]));
         lemma_body_in(m, pol, ord, j, p.fns@[h], rs[h], rf);
     };
-    assert(closed(m, cpol(pol), s, rf));
-    assert(w[g] == infos[g].inst as nat);
-    assert(s.contains(infos[g].inst as nat));
+    rf
+}
+
+/// The same from any instance.
+pub proof fn theorem_from_in_subset(m: MirCrate, pol: Policy, j0: nat, p: c::Program, infos: Seq<FnInfo>, g: int)
+    requires lowers_at(m, pol, j0, p, infos), 0 <= g < infos.len(),
+    ensures in_subset(m, cpol(pol), infos[g].inst as nat),
+{
+    let rf = lemma_from_closed(m, pol, j0, p, infos);
+    assert(ords(infos)[g] == infos[g].inst);
 }
 
 } // verus!

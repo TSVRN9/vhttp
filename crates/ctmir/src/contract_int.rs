@@ -69,7 +69,12 @@ impl Num for bool {
 
 /// `insts[i]` takes one integer and returns one, of the types `A` and `R`.
 pub open spec fn int1<A: Num, R: Num>(m: MirCrate, i: nat) -> bool {
-    inst_body(m, i) matches Some(b) && b.arg_count == 1 && b.locals@.len() > 1 && prim(m, b.locals@[1].ty) == Some(A::cty()) && prim(m, b.locals@[0].ty) == Some(R::cty())
+    int_fn(m, i, A::cty(), R::cty())
+}
+
+/// The same, the types given.
+pub open spec fn int_fn(m: MirCrate, i: nat, a: CTy, r: CTy) -> bool {
+    inst_body(m, i) matches Some(b) && b.arg_count == 1 && b.locals@.len() > 1 && prim(m, b.locals@[1].ty) == Some(a) && prim(m, b.locals@[0].ty) == Some(r)
 }
 
 /// The argument, as `sem_eff` has it.
@@ -94,7 +99,7 @@ proof fn lemma_mem0(m: MirCrate, e: EEnv)
     }
 }
 
-proof fn lemma_arg<A: Num>(m: MirCrate, k: Both, i: nat, e: EEnv, a: A, slot: Val)
+pub proof fn lemma_arg<A: Num>(m: MirCrate, k: Both, i: nat, e: EEnv, a: A, slot: Val)
     requires inst_body(m, i) matches Some(b) && b.arg_count == 1 && b.locals@.len() > 1 && prim(m, b.locals@[1].ty) == Some(A::cty()),
     ensures
         cls(m, k.w, int_arg(m, i, a)), no_gd(int_arg(m, i, a)[0].bs), a.foot(m, at0(m, e), int_arg(m, i, a)[0]) == no_foot(), typed(m, i, int_arg(m, i, a)), a.holds(m, at0(m, e), int_arg(m, i, a)[0]),
