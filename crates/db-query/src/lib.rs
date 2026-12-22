@@ -2,6 +2,7 @@
 pub mod agg;
 pub mod ast;
 pub mod bind;
+pub mod change;
 pub mod codec;
 pub mod dml;
 pub mod eval;
