@@ -1,0 +1,831 @@
+//! Name resolution and type checking, proved equal to `sem::bind_*`.
+use crate::ast::*;
+use crate::eval::*;
+use crate::lex::same;
+use crate::schema::*;
+use crate::sem::*;
+use crate::val::*;
+use vstd::prelude::*;
+
+verus! {
+
+pub struct Agg {
+    pub f: AggFn,
+    pub arg: XExpr,
+}
+
+pub open spec fn aggsv(s: Seq<Agg>) -> Seq<SAgg> {
+    s.map_values(|a: Agg| SAgg { f: a.f, arg: rv(a.arg) })
+}
+
+/// `sem::Cx`.
+#[derive(Clone, Copy)]
+pub struct Env<'a> {
+    pub scope: &'a Vec<ScopeCol>,
+    pub params: &'a Vec<Value>,
+    pub group: Option<&'a Vec<usize>>,
+}
+
+impl<'a> View for Env<'a> {
+    type V = Cx;
+
+    open spec fn view(&self) -> Cx {
+        Cx {
+            scope: scopev(self.scope@),
+            params: vals(self.params@),
+            group: match self.group {
+                Some(g) => Some(g@),
+                None => None,
+            },
+        }
+    }
+}
+
+/// An expression with its type; the aggregates are kept apart, in a list that grows.
+pub type Typed = (XExpr, OTy);
+
+pub open spec fn boundv(r: Result<Typed, SqlErr>, aggs: Seq<Agg>) -> Res<Bound> {
+    match r {
+        Ok(t) => Ok(Bound { e: rv(t.0), ty: t.1, aggs: aggsv(aggs) }),
+        Err(e) => Err(e),
+    }
+}
+
+fn fits_exec(t: OTy, want: Ty) -> (r: bool)
+    ensures
+        r == fits(t, want),
+{
+    match t {
+        None => true,
+        Some(x) => x == want,
+    }
+}
+
+fn bin_ty_exec(o: BinOp, a: OTy, b: OTy) -> (r: Result<Ty, SqlErr>)
+    ensures
+        r == bin_ty(o, a, b),
+{
+    if matches!(o, BinOp::And | BinOp::Or) {
+        if fits_exec(a, Ty::Bool) && fits_exec(b, Ty::Bool) {
+            Ok(Ty::Bool)
+        } else {
+            Err(SqlErr::WrongType)
+        }
+    } else if is_arith_exec(o) {
+        if fits_exec(a, Ty::Int) && fits_exec(b, Ty::Int) {
+            Ok(Ty::Int)
+        } else {
+            Err(SqlErr::WrongType)
+        }
+    } else {
+        match (a, b) {
+            (Some(x), Some(y)) => if x == y {
+                Ok(Ty::Bool)
+            } else {
+                Err(SqlErr::WrongType)
+            },
+            _ => Ok(Ty::Bool),
+        }
+    }
+}
+
+fn agg_ty_exec(f: AggFn, arg: OTy) -> (r: Result<OTy, SqlErr>)
+    ensures
+        r == agg_ty(f, arg),
+{
+    match f {
+        AggFn::Count => Ok(Some(Ty::Int)),
+        AggFn::Sum => if fits_exec(arg, Ty::Int) {
+            Ok(Some(Ty::Int))
+        } else {
+            Err(SqlErr::WrongType)
+        },
+        _ => Ok(arg),
+    }
+}
+
+fn b_agg_exec(cx: &Env, f: AggFn, arg: XExpr, ty: OTy, aggs: &mut Vec<Agg>) -> (r: Result<Typed, SqlErr>)
+    ensures
+        boundv(r, final(aggs)@) == b_agg(cx@, f, rv(arg), ty, aggsv(old(aggs)@)),
+{
+    match cx.group {
+        None => Err(SqlErr::Aggregate),
+        Some(g) => {
+            if g.len() >= MAX_COLS || aggs.len() >= MAX_COLS - g.len() {
+                return Err(SqlErr::TooMany);
+            }
+            let i = g.len() + aggs.len();
+            let ghost prev = aggs@;
+            aggs.push(Agg { f, arg });
+            assert(aggsv(aggs@) =~= aggsv(prev).push(SAgg { f, arg: rv(arg) }));
+            let e: XExpr = RExpr::Col(i);
+            Ok((e, ty))
+        },
+    }
+}
+
+fn b_lit_exec(v: Value, aggs: &Vec<Agg>) -> (r: Result<Typed, SqlErr>)
+    ensures
+        boundv(r, aggs@) == b_lit(v@, aggsv(aggs@)),
+{
+    let t = ty_of_exec(&v);
+    Ok((RExpr::Lit(v), t))
+}
+
+fn bind_col(q: &Option<Vec<u8>>, c: &Vec<u8>, cx: &Env, aggs: &Vec<Agg>) -> (r: Result<Typed, SqlErr>)
+    ensures
+        boundv(r, aggs@) == bind(Expr::Col(oname(*q), c@), cx@, aggsv(aggs@)),
+{
+    match resolve_exec(cx.scope, q.as_ref(), c) {
+        Err(e) => Err(e),
+        Ok(i) => {
+            let ty = cx.scope[i].ty;
+            assert(cx@.scope[i as int] == cx.scope@[i as int]@);
+            match cx.group {
+                None => Ok((RExpr::Col(i), Some(ty))),
+                Some(g) => {
+                    let p = pos_of_exec(g, i);
+                    if p < g.len() {
+                        Ok((RExpr::Col(p), Some(ty)))
+                    } else {
+                        Err(SqlErr::NotGrouped)
+                    }
+                },
+            }
+        },
+    }
+}
+
+/// Binds `e`; the aggregates it finds are appended to `aggs`.
+pub fn bind_exec(e: &PExpr, cx: &Env, aggs: &mut Vec<Agg>) -> (r: Result<Typed, SqlErr>)
+    ensures
+        boundv(r, final(aggs)@) == bind(ev(*e), cx@, aggsv(old(aggs)@)),
+    decreases e,
+{
+    proof {
+        reveal_with_fuel(ev, 2);
+        reveal_with_fuel(rv, 3);
+    }
+    match e {
+        Expr::Num(n) => if *n <= i64::MAX as u64 {
+            b_lit_exec(Val::Int(*n as i64), aggs)
+        } else {
+            Err(SqlErr::OutOfRange)
+        },
+        Expr::Str(t) => b_lit_exec(Val::Text(copy_bytes(t.as_slice())), aggs),
+        Expr::Null => b_lit_exec(Val::Null, aggs),
+        Expr::Bool(b) => b_lit_exec(Val::Bool(*b), aggs),
+        Expr::Param(n) => if 1 <= *n && *n <= cx.params.len() as u64 {
+            let i = (*n - 1) as usize;
+            assert(cx@.params[i as int] == cx.params@[i as int]@);
+            b_lit_exec(cx.params[i].copy(), aggs)
+        } else {
+            Err(SqlErr::NoSuchParam)
+        },
+        Expr::Col(q, c) => bind_col(q, c, cx, aggs),
+        Expr::Paren(x) => bind_exec(x, cx, aggs),
+        Expr::Not(x) => match bind_exec(x, cx, aggs) {
+            Err(e) => Err(e),
+            Ok((b, t)) => if fits_exec(t, Ty::Bool) {
+                Ok((RExpr::Not(Box::new(b)), Some(Ty::Bool)))
+            } else {
+                Err(SqlErr::WrongType)
+            },
+        },
+        Expr::Neg(x) => {
+            if let Expr::Num(n) = &**x {
+                if *n == 0x8000_0000_0000_0000 {
+                    return b_lit_exec(Val::Int(i64::MIN), aggs);
+                }
+            }
+            match bind_exec(x, cx, aggs) {
+                Err(e) => Err(e),
+                Ok((b, t)) => if fits_exec(t, Ty::Int) {
+                    Ok((RExpr::Neg(Box::new(b)), Some(Ty::Int)))
+                } else {
+                    Err(SqlErr::WrongType)
+                },
+            }
+        },
+        Expr::IsNull(x, not) => match bind_exec(x, cx, aggs) {
+            Err(e) => Err(e),
+            Ok((b, _)) => {
+                let i = RExpr::IsNull(Box::new(b));
+                if *not {
+                    Ok((RExpr::Not(Box::new(i)), Some(Ty::Bool)))
+                } else {
+                    Ok((i, Some(Ty::Bool)))
+                }
+            },
+        },
+        Expr::Bin(o, l, r) => match bind_exec(l, cx, aggs) {
+            Err(e) => Err(e),
+            Ok((a, s)) => match bind_exec(r, cx, aggs) {
+                Err(e) => Err(e),
+                Ok((b, t)) => match bin_ty_exec(*o, s, t) {
+                    Err(e) => Err(e),
+                    Ok(t) => Ok((RExpr::Bin(*o, Box::new(a), Box::new(b)), Some(t))),
+                },
+            },
+        },
+        Expr::CountStar => b_agg_exec(cx, AggFn::Count, RExpr::Lit(Val::Bool(true)), Some(Ty::Int), aggs),
+        Expr::Agg(f, x) => {
+            let inner = Env { scope: cx.scope, params: cx.params, group: None };
+            let mut none: Vec<Agg> = Vec::new();
+            assert(aggsv(none@) =~= Seq::empty());
+            match bind_exec(x, &inner, &mut none) {
+                Err(e) => Err(e),
+                Ok((b, t)) => match agg_ty_exec(*f, t) {
+                    Err(e) => Err(e),
+                    Ok(t) => b_agg_exec(cx, *f, b, t, aggs),
+                },
+            }
+        },
+    }
+}
+
+pub fn bind_as_exec(e: &PExpr, cx: &Env, aggs: &mut Vec<Agg>, want: Ty) -> (r: Result<Typed, SqlErr>)
+    ensures
+        boundv(r, final(aggs)@) == bind_as(ev(*e), cx@, aggsv(old(aggs)@), want),
+{
+    match bind_exec(e, cx, aggs) {
+        Err(e) => Err(e),
+        Ok((b, t)) => if fits_exec(t, want) {
+            Ok((b, t))
+        } else {
+            Err(SqlErr::WrongType)
+        },
+    }
+}
+
+pub fn bind_cond_exec(w: &Option<PExpr>, cx: &Env, aggs: &mut Vec<Agg>) -> (r: Result<Typed, SqlErr>)
+    ensures
+        boundv(r, final(aggs)@) == bind_cond(oev(*w), cx@, aggsv(old(aggs)@)),
+{
+    match w {
+        None => Ok((RExpr::Lit(Val::Bool(true)), Some(Ty::Bool))),
+        Some(e) => bind_as_exec(e, cx, aggs, Ty::Bool),
+    }
+}
+
+/// `bind_cond` where no aggregate can be.
+pub fn bind_plain(w: &Option<PExpr>, cx: &Env) -> (r: Result<XExpr, SqlErr>)
+    requires
+        cx.group is None,
+    ensures
+        match r {
+            Ok(e) => bind_cond(oev(*w), cx@, Seq::empty()) matches Ok(b) && b.e == rv(e),
+            Err(e) => bind_cond(oev(*w), cx@, Seq::empty()) == Err::<Bound, SqlErr>(e),
+        },
+{
+    let mut none: Vec<Agg> = Vec::new();
+    assert(aggsv(none@) =~= Seq::empty());
+    match bind_cond_exec(w, cx, &mut none) {
+        Ok((e, _)) => Ok(e),
+        Err(e) => Err(e),
+    }
+}
+
+fn has_agg_exec(e: &PExpr) -> (r: bool)
+    ensures
+        r == has_agg(ev(*e)),
+    decreases e,
+{
+    match e {
+        Expr::CountStar | Expr::Agg(_, _) => true,
+        Expr::Paren(x) | Expr::Not(x) | Expr::Neg(x) | Expr::IsNull(x, _) => has_agg_exec(x),
+        Expr::Bin(_, l, r) => has_agg_exec(l) || has_agg_exec(r),
+        _ => false,
+    }
+}
+
+// ---- FROM ----
+
+pub struct From {
+    pub tables: Vec<Vec<u8>>,
+    pub known: Vec<Vec<u8>>,
+    pub scope: Vec<ScopeCol>,
+    pub on: XExpr,
+}
+
+impl View for From {
+    type V = SFrom;
+
+    open spec fn view(&self) -> SFrom {
+        SFrom { tables: names(self.tables@), known: names(self.known@), scope: scopev(self.scope@), on: rv(self.on) }
+    }
+}
+
+pub fn from0_exec() -> (r: From)
+    ensures
+        r@ == from0(),
+{
+    let r = From { tables: Vec::new(), known: Vec::new(), scope: Vec::new(), on: RExpr::Lit(Val::Bool(true)) };
+    assert(r@.tables =~= Seq::empty());
+    assert(r@.known =~= Seq::empty());
+    assert(r@.scope =~= Seq::empty());
+    r
+}
+
+fn has_name(ns: &Vec<Vec<u8>>, n: &Vec<u8>) -> (r: bool)
+    ensures
+        r == names(ns@).contains(n@),
+{
+    let mut i = 0;
+    while i < ns.len()
+        invariant
+            i <= ns@.len(),
+            forall|j: int| 0 <= j < i ==> names(ns@)[j] != n@,
+        decreases ns@.len() - i,
+    {
+        if same(ns[i].as_slice(), n.as_slice()) {
+            assert(names(ns@)[i as int] == n@);
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// `sem::add_table`, the table being there with the schema `sc`.
+pub fn add_table_exec(f: From, t: &TableRef, on: &Option<PExpr>, params: &Vec<Value>, sc: &Schema, Ghost(db): Ghost<SDb>) -> (r:
+    Result<From, SqlErr>)
+    requires
+        db.dom().contains(t.table@),
+        db[t.table@].schema == sc@,
+    ensures
+        match r {
+            Ok(g) => add_table(f@, t@, oev(*on), vals(params@), db) == Ok::<SFrom, SqlErr>(g@),
+            Err(e) => add_table(f@, t@, oev(*on), vals(params@), db) == Err::<SFrom, SqlErr>(e),
+        },
+{
+    let n = match &t.alias {
+        Some(a) => a,
+        None => &t.table,
+    };
+    if has_name(&f.known, n) {
+        return Err(SqlErr::DuplicateTable);
+    }
+    if f.tables.len() >= MAX_JOIN {
+        return Err(SqlErr::TooMany);
+    }
+    let From { mut tables, mut known, mut scope, on: before } = f;
+    push_scope(&mut scope, n, &sc.cols);
+    let env = Env { scope: &scope, params, group: None };
+    match bind_plain(on, &env) {
+        Err(e) => Err(e),
+        Ok(b) => {
+            let ghost (t0, k0) = (tables@, known@);
+            tables.push(copy_bytes(t.table.as_slice()));
+            known.push(copy_bytes(n.as_slice()));
+            assert(names(tables@) =~= names(t0).push(t.table@));
+            assert(names(known@) =~= names(k0).push(n@));
+            let on = if on.is_none() {
+                before
+            } else {
+                RExpr::Bin(BinOp::And, Box::new(before), Box::new(b))
+            };
+            Ok(From { tables, known, scope, on })
+        },
+    }
+}
+
+// ---- the rest of SELECT ----
+
+pub open spec fn refsv(s: Seq<ColRef>) -> Seq<SColRef> {
+    s.map_values(|x: ColRef| x@)
+}
+
+pub open spec fn itemsv(s: Seq<Item>) -> Seq<SItem> {
+    s.map_values(|x: Item| x@)
+}
+
+pub open spec fn orderv(s: Seq<OrderItem>) -> Seq<SOrderItem> {
+    s.map_values(|x: OrderItem| x@)
+}
+
+proof fn lemma_bind_group_err(g: Seq<SColRef>, sc: Scope, i: int)
+    requires
+        0 < i <= g.len(),
+        bind_group(g.take(i), sc) is Err,
+    ensures
+        bind_group(g, sc) == bind_group(g.take(i), sc),
+    decreases g.len(),
+{
+    if i == g.len() {
+        assert(g.take(i) =~= g);
+    } else {
+        assert(g.drop_last().take(i) =~= g.take(i));
+        lemma_bind_group_err(g.drop_last(), sc, i);
+    }
+}
+
+fn bind_group_exec(g: &Vec<ColRef>, sc: &Vec<ScopeCol>) -> (r: Result<Vec<usize>, SqlErr>)
+    ensures
+        match r {
+            Ok(v) => bind_group(refsv(g@), scopev(sc@)) == Ok::<Seq<usize>, SqlErr>(v@),
+            Err(e) => bind_group(refsv(g@), scopev(sc@)) == Err::<Seq<usize>, SqlErr>(e),
+        },
+{
+    let ghost w = refsv(g@);
+    let mut out: Vec<usize> = Vec::new();
+    let mut i = 0;
+    assert(w.take(0) =~= Seq::empty());
+    while i < g.len()
+        invariant
+            i <= g@.len(),
+            w == refsv(g@),
+            bind_group(w.take(i as int), scopev(sc@)) == Ok::<Seq<usize>, SqlErr>(out@),
+        decreases g@.len() - i,
+    {
+        assert(w.take(i + 1).drop_last() =~= w.take(i as int));
+        assert(w.take(i + 1).last() == g@[i as int]@);
+        match resolve_exec(sc, g[i].table.as_ref(), &g[i].name) {
+            Err(e) => {
+                proof {
+                    lemma_bind_group_err(w, scopev(sc@), i + 1);
+                }
+                return Err(e);
+            },
+            Ok(c) => out.push(c),
+        }
+        i += 1;
+    }
+    assert(w.take(i as int) =~= w);
+    Ok(out)
+}
+
+fn is_grouped_exec(q: &Select) -> (r: bool)
+    ensures
+        r == is_grouped(q@),
+{
+    if q.group.len() > 0 || q.having.is_some() {
+        return true;
+    }
+    let mut i = 0;
+    while i < q.items.len()
+        invariant
+            i <= q.items@.len(),
+            forall|j: int| 0 <= j < i ==> !has_agg((#[trigger] q@.items[j]).e),
+        decreases q.items@.len() - i,
+    {
+        assert(q@.items[i as int].e == ev(q.items@[i as int].e));
+        if has_agg_exec(&q.items[i].e) {
+            return true;
+        }
+        i += 1;
+    }
+    let mut i = 0;
+    while i < q.order.len()
+        invariant
+            i <= q.order@.len(),
+            forall|j: int| 0 <= j < i ==> !has_agg((#[trigger] q@.order[j]).e),
+        decreases q.order@.len() - i,
+    {
+        assert(q@.order[i as int].e == ev(q.order@[i as int].e));
+        if has_agg_exec(&q.order[i].e) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// `sem::SOutList`, without its aggregates.
+pub struct OutList {
+    pub es: Vec<XExpr>,
+    pub names: Vec<Vec<u8>>,
+}
+
+impl OutList {
+    pub open spec fn with(&self, aggs: Seq<Agg>) -> SOutList {
+        SOutList { es: rvs(self.es@), names: names(self.names@), aggs: aggsv(aggs) }
+    }
+}
+
+fn order_expr_exec<'a>(e: &'a PExpr, items: &'a Vec<Item>) -> (r: &'a PExpr)
+    ensures
+        ev(*r) == order_expr(ev(*e), itemsv(items@)),
+{
+    match e {
+        Expr::Col(None, n) => {
+            let ghost w = itemsv(items@);
+            let mut i = 0;
+            while i < items.len()
+                invariant
+                    i <= items@.len(),
+                    w == itemsv(items@),
+                    ev(*e) == Expr::<Name>::Col(None, n@),
+                    find_alias(w, n@, 0) == find_alias(w, n@, i as int),
+                decreases items@.len() - i,
+            {
+                assert(w[i as int] == items@[i as int]@);
+                if let Some(a) = &items[i].alias {
+                    if same(a.as_slice(), n.as_slice()) {
+                        return &items[i].e;
+                    }
+                }
+                i += 1;
+            }
+            e
+        },
+        _ => e,
+    }
+}
+
+fn bind_order_exec(o: &Vec<OrderItem>, items: &Vec<Item>, cx: &Env, l: &mut OutList, aggs: &mut Vec<Agg>) -> (r: Result<
+    (),
+    SqlErr,
+>)
+    ensures
+        match r {
+            Ok(_) => bind_order(orderv(o@), itemsv(items@), cx@, old(l).with(old(aggs)@)) == Ok::<SOutList, SqlErr>(
+                final(l).with(final(aggs)@),
+            ) && final(l).es@.len() == old(l).es@.len() + o@.len(),
+            Err(e) => bind_order(orderv(o@), itemsv(items@), cx@, old(l).with(old(aggs)@)) == Err::<SOutList, SqlErr>(e),
+        },
+{
+    let ghost w = orderv(o@);
+    let ghost want = bind_order(w, itemsv(items@), cx@, l.with(aggs@));
+    let mut i = 0;
+    assert(w.skip(0) =~= w);
+    while i < o.len()
+        invariant
+            i <= o@.len(),
+            w == orderv(o@),
+            want == bind_order(w, itemsv(items@), cx@, old(l).with(old(aggs)@)),
+            l.es@.len() == old(l).es@.len() + i,
+            want == bind_order(w.skip(i as int), itemsv(items@), cx@, l.with(aggs@)),
+        decreases o@.len() - i,
+    {
+        assert(w.skip(i as int).skip(1) =~= w.skip(i + 1));
+        assert(w.skip(i as int)[0] == o@[i as int]@);
+        let (b, _) = bind_exec(order_expr_exec(&o[i].e, items), cx, aggs)?;
+        let ghost prev = l.es@;
+        l.es.push(b);
+        assert(rvs(l.es@) =~= rvs(prev).push(rv(b)));
+        i += 1;
+    }
+    Ok(())
+}
+
+fn item_name_exec(i: &Item) -> (r: Vec<u8>)
+    ensures
+        r@ == item_name(i@),
+{
+    match &i.alias {
+        Some(a) => copy_bytes(a.as_slice()),
+        None => match &i.e {
+            Expr::Col(_, c) => copy_bytes(c.as_slice()),
+            _ => copy_bytes(b"?column?"),
+        },
+    }
+}
+
+fn bind_items_exec(items: &Vec<Item>, cx: &Env, l: &mut OutList, aggs: &mut Vec<Agg>) -> (r: Result<(), SqlErr>)
+    ensures
+        match r {
+            Ok(_) => bind_items(itemsv(items@), cx@, old(l).with(old(aggs)@)) == Ok::<SOutList, SqlErr>(
+                final(l).with(final(aggs)@),
+            ) && final(l).es@.len() == old(l).es@.len() + items@.len(),
+            Err(e) => bind_items(itemsv(items@), cx@, old(l).with(old(aggs)@)) == Err::<SOutList, SqlErr>(e),
+        },
+{
+    let ghost w = itemsv(items@);
+    let ghost want = bind_items(w, cx@, l.with(aggs@));
+    let mut i = 0;
+    assert(w.skip(0) =~= w);
+    while i < items.len()
+        invariant
+            i <= items@.len(),
+            w == itemsv(items@),
+            want == bind_items(w, cx@, old(l).with(old(aggs)@)),
+            l.es@.len() == old(l).es@.len() + i,
+            want == bind_items(w.skip(i as int), cx@, l.with(aggs@)),
+        decreases items@.len() - i,
+    {
+        assert(w.skip(i as int).skip(1) =~= w.skip(i + 1));
+        assert(w.skip(i as int)[0] == items@[i as int]@);
+        let (b, _) = bind_exec(&items[i].e, cx, aggs)?;
+        let ghost (e0, n0) = (l.es@, l.names@);
+        l.es.push(b);
+        l.names.push(item_name_exec(&items[i]));
+        assert(rvs(l.es@) =~= rvs(e0).push(rv(b)));
+        assert(names(l.names@) =~= names(n0).push(item_name(items@[i as int]@)));
+        i += 1;
+    }
+    Ok(())
+}
+
+fn star_exec(sc: &Vec<ScopeCol>, l: &mut OutList, Ghost(aggs): Ghost<Seq<Agg>>)
+    ensures
+        final(l).with(aggs) == star_items(scopev(sc@), old(l).with(aggs)),
+        final(l).es@.len() == old(l).es@.len() + sc@.len(),
+{
+    let ghost e0 = rvs(l.es@);
+    let ghost n0 = names(l.names@);
+    let mut i = 0;
+    while i < sc.len()
+        invariant
+            i <= sc@.len(),
+            l.es@.len() == e0.len() + i,
+            l.names@.len() == n0.len() + i,
+            forall|j: int| 0 <= j < e0.len() ==> rv(#[trigger] l.es@[j]) == e0[j],
+            forall|j: int| 0 <= j < n0.len() ==> (#[trigger] l.names@[j])@ == n0[j],
+            forall|j: int| e0.len() <= j < l.es@.len() ==> rv(#[trigger] l.es@[j]) == RExpr::<Seq<u8>>::Col((j - e0.len()) as usize),
+            forall|j: int| n0.len() <= j < l.names@.len() ==> (#[trigger] l.names@[j])@ == sc@[j - n0.len()].name@,
+        decreases sc@.len() - i,
+    {
+        l.es.push(RExpr::Col(i));
+        l.names.push(copy_bytes(sc[i].name.as_slice()));
+        i += 1;
+    }
+    proof {
+        let s = scopev(sc@);
+        assert(rvs(l.es@) =~= e0 + Seq::new(s.len(), |i: int| RExpr::Col(i as usize)));
+        assert(names(l.names@) =~= n0 + s.map_values(|c: SScopeCol| c.col.name));
+    }
+}
+
+fn limit_val_exec(e: &PExpr, params: &Vec<Value>) -> (r: Result<u64, SqlErr>)
+    ensures
+        match r {
+            Ok(n) => limit_val(ev(*e), vals(params@)) == Ok::<nat, SqlErr>(n as nat),
+            Err(x) => limit_val(ev(*e), vals(params@)) == Err::<nat, SqlErr>(x),
+        },
+{
+    match e {
+        Expr::Num(n) => Ok(*n),
+        Expr::Param(n) => if 1 <= *n && *n <= params.len() as u64 {
+            let i = (*n - 1) as usize;
+            assert(vals(params@)[i as int] == params@[i as int]@);
+            match &params[i] {
+                Val::Int(i) => if *i >= 0 {
+                    Ok(*i as u64)
+                } else {
+                    Err(SqlErr::OutOfRange)
+                },
+                _ => Err(SqlErr::WrongType),
+            }
+        } else {
+            Err(SqlErr::NoSuchParam)
+        },
+        _ => Err(SqlErr::WrongType),
+    }
+}
+
+pub struct Window {
+    pub skip: u64,
+    pub take: Option<u64>,
+}
+
+impl View for Window {
+    type V = SWindow;
+
+    open spec fn view(&self) -> SWindow {
+        SWindow {
+            skip: self.skip as nat,
+            take: match self.take {
+                Some(n) => Some(n as nat),
+                None => None,
+            },
+        }
+    }
+}
+
+pub open spec fn limitv(l: Option<LimitC>) -> Option<SLimitC> {
+    match l {
+        Some(t) => Some(t@),
+        None => None,
+    }
+}
+
+fn bind_limit_exec(l: &Option<LimitC>, params: &Vec<Value>) -> (r: Result<Window, SqlErr>)
+    ensures
+        match r {
+            Ok(w) => bind_limit(limitv(*l), vals(params@)) == Ok::<SWindow, SqlErr>(w@),
+            Err(e) => bind_limit(limitv(*l), vals(params@)) == Err::<SWindow, SqlErr>(e),
+        },
+{
+    match l {
+        None => Ok(Window { skip: 0, take: None }),
+        Some(l) => match limit_val_exec(&l.n, params) {
+            Err(e) => Err(e),
+            Ok(n) => match &l.off {
+                None => Ok(Window { skip: 0, take: Some(n) }),
+                Some(o) => match limit_val_exec(o, params) {
+                    Err(e) => Err(e),
+                    Ok(m) => Ok(Window { skip: m, take: Some(n) }),
+                },
+            },
+        },
+    }
+}
+
+pub struct Query {
+    pub tables: Vec<Vec<u8>>,
+    pub pred: XExpr,
+    pub group: Option<(Vec<usize>, Vec<Agg>)>,
+    pub having: XExpr,
+    pub out: Vec<XExpr>,
+    pub desc: Vec<bool>,
+    pub names: Vec<Vec<u8>>,
+    pub win: Window,
+}
+
+impl View for Query {
+    type V = SQuery;
+
+    open spec fn view(&self) -> SQuery {
+        SQuery {
+            tables: names(self.tables@),
+            pred: rv(self.pred),
+            group: match self.group {
+                Some(g) => Some((g.0@, aggsv(g.1@))),
+                None => None,
+            },
+            having: rv(self.having),
+            out: rvs(self.out@),
+            desc: self.desc@,
+            names: names(self.names@),
+            win: self.win@,
+        }
+    }
+}
+
+fn desc_exec(o: &Vec<OrderItem>) -> (r: Vec<bool>)
+    ensures
+        r@ == desc_of(orderv(o@)),
+{
+    let mut out: Vec<bool> = Vec::new();
+    let mut i = 0;
+    while i < o.len()
+        invariant
+            i <= o@.len(),
+            out@.len() == i,
+            forall|j: int| 0 <= j < i ==> out@[j] == desc_of(orderv(o@))[j],
+        decreases o@.len() - i,
+    {
+        out.push(
+            match o[i].dir {
+                Some(d) => d,
+                None => false,
+            },
+        );
+        i += 1;
+    }
+    assert(out@ =~= desc_of(orderv(o@)));
+    out
+}
+
+/// `sem::bind_select` after its FROM clause.
+pub fn bind_select_exec(q: &Select, f: From, params: &Vec<Value>, Ghost(db): Ghost<SDb>) -> (r: Result<Query, SqlErr>)
+    requires
+        bind_from(q@, vals(params@), db) == Ok::<SFrom, SqlErr>(f@),
+    ensures
+        match r {
+            Ok(b) => bind_select(q@, vals(params@), db) == Ok::<SQuery, SqlErr>(b@) && b.desc@.len() <= b.out@.len(),
+            Err(e) => bind_select(q@, vals(params@), db) == Err::<SQuery, SqlErr>(e),
+        },
+{
+    let plain = Env { scope: &f.scope, params, group: None };
+    let w = bind_plain(&q.wher, &plain)?;
+    let g = bind_group_exec(&q.group, &f.scope)?;
+    let grouped = is_grouped_exec(q);
+    let cx = Env { scope: &f.scope, params, group: if grouped { Some(&g) } else { None } };
+    let mut aggs: Vec<Agg> = Vec::new();
+    assert(aggsv(aggs@) =~= Seq::empty());
+    let (h, _) = bind_cond_exec(&q.having, &cx, &mut aggs)?;
+    let mut l = OutList { es: Vec::new(), names: Vec::new() };
+    assert(rvs(l.es@) =~= Seq::empty());
+    assert(names(l.names@) =~= Seq::empty());
+    bind_order_exec(&q.order, &q.items, &cx, &mut l, &mut aggs)?;
+    if q.items.len() == 0 {
+        if q.from.is_none() {
+            return Err(SqlErr::NoSuchTable);
+        }
+        if grouped {
+            return Err(SqlErr::NotGrouped);
+        }
+        star_exec(&f.scope, &mut l, Ghost(aggs@));
+    } else {
+        bind_items_exec(&q.items, &cx, &mut l, &mut aggs)?;
+    }
+    let win = bind_limit_exec(&q.limit, params)?;
+    let desc = desc_exec(&q.order);
+    let group = if grouped { Some((g, aggs)) } else { None };
+    let From { tables, known: _, scope: _, on } = f;
+    let b = Query {
+        tables,
+        pred: RExpr::Bin(BinOp::And, Box::new(on), Box::new(w)),
+        group,
+        having: h,
+        out: l.es,
+        desc,
+        names: l.names,
+        win,
+    };
+    Ok(b)
+}
+
+} // verus!
