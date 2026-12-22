@@ -1059,11 +1059,11 @@ fn dnar(i: Instr, p: &PremX, dl: &Option<LFX>, j2: &Option<J2>, rows: &Vec<Row>,
 }
 
 /// `facts_of`'s order: 0 for two terms or fewer with unit coefficients (after the gcd), 1 for other two-term rows,
-/// 2 for the rest.
-fn fact_rank(ts: &Vec<(EV, i128)>, g: i128) -> usize
+/// 2 for the rest, 3 for those of them against a window's end (`x + y <= 2^47`, where `x + y <= L0` says more).
+fn fact_rank(ts: &Vec<(EV, i128)>, g: i128, c: i128) -> usize
     requires g > 0,
 {
-    if ts.len() > 2 { return 2; }
+    if ts.len() > 2 { return if c > -0x1_0000_0000 { 2 } else { 3 }; }
     let mut k = 0;
     while k < ts.len()
         invariant k <= ts.len(), g > 0,
@@ -1079,27 +1079,25 @@ fn fact_rank(ts: &Vec<(EV, i128)>, g: i128) -> usize
 /// `r14` alone, which filled FCAP ahead of the loop's `L0 = 8·r15`).
 const SLOPES: usize = 4;
 
-/// `ts + c <= 0` follows from a definition of `ds` (an equality, both its variables in `ts`) and one row of `fs` or the
-/// windows' box: `L3 - 16·s <= 16·p - 16` from `L3 = 16·s` and `p >= 1`. A projection makes many such.
-fn loose(bw: &Vec<Row>, fs: &Vec<GF>, ds: &Vec<GF>, ts: &Vec<(EV, i128)>, c: i128) -> bool {
+/// `ts + c <= 0` follows from one row of `fs` that shares its first variable, and one more row of `fs` or the windows'
+/// box: `L3 - 16·s <= 16·p - 16` from `L3 = 16·s` and `p >= 1`, `x <= z` from `x <= y` and `y <= z`. A projection makes
+/// many such, and makes them again when the variable between dies.
+fn loose(bw: &Vec<Row>, fs: &Vec<GF>, ts: &Vec<(EV, i128)>, c: i128) -> bool {
+    if ts.len() == 0 { return false; }
+    let (v, a) = ts[0];
     let mut k = 0;
-    while k < ds.len()
-        invariant k <= ds.len(),
-        decreases ds.len() - k,
+    while k < fs.len()
+        invariant k <= fs.len(),
+        decreases fs.len() - k,
     {
-        let d = &ds[k];
-        if d.ts.len() == 2 {
-            let (x, y) = (ev_ix(ts, EV::Post(d.ts[0].0)), ev_ix(ts, EV::Post(d.ts[1].0)));
-            if let (Some(x), Some(_)) = (x, y) {
-                let (a, p) = (if x < ts.len() { ts[x].1 } else { 0 }, d.ts[0].1);
-                if p != 0 && p > -LIM && a > -LIM && a < LIM && a % p == 0 {
-                    let q = a / p;
-                    if q > -LIM && q < LIM {
-                        if let (Some(r), Some(m)) = (ev_comb(ts, 1, &post_of(&d.ts), -q), d.c.checked_mul(-q)) {
-                            if let Some(rc) = c.checked_add(m) {
-                                if r.len() < ts.len() && (if r.len() == 0 { rc <= 0 } else { dominated(bw, &r, rc) || boxed(bw, &r, rc, true, 1) || one_row(fs, &r, rc) }) { return true; }
-                            }
-                        }
+        let d = post_of(&fs[k].ts);
+        let p = crate::infer_gfm::coef(&d, v);
+        if p != 0 && p > -LIM && p < LIM && a > -LIM && a < LIM && (p > 0) == (a > 0) && a % p == 0 {
+            let q = a / p;
+            if q >= 1 && q < LIM {
+                if let (Some(r), Some(m)) = (ev_comb(ts, 1, &d, -q), fs[k].c.checked_mul(-q)) {
+                    if let Some(rc) = c.checked_add(m) {
+                        if (if r.len() == 0 { rc <= 0 } else { dominated(bw, &r, rc) || boxed(bw, &r, rc, true, 1) || one_row(fs, &r, rc) }) { return true; }
                     }
                 }
             }
@@ -1155,13 +1153,13 @@ fn same_vars(fs: &Vec<GF>, ts: &Vec<(Var, i128)>) -> usize {
 
 /// `facts_of`'s rows in rank order (INF-4), at most `lim` per set of variables, while `fs` is below FCAP (`pts`: `boxed`'s).
 fn facts_pass(e: &Edge, bw: &Vec<Row>, rk: &Vec<usize>, fs: &mut Vec<GF>, cap: usize, lim: usize, pts: bool,
-    tight: Option<&Vec<GF>>)
+    tight: bool)
     requires rk.len() == e.rows.len(),
 {
     let mut pass: usize = 0;
-    while pass < 3
+    while pass < 4
         invariant rk.len() == e.rows.len(),
-        decreases 3 - pass,
+        decreases 4 - pass,
     {
     let mut k = 0;
     while k < e.rows.len() && fs.len() < cap
@@ -1175,8 +1173,8 @@ fn facts_pass(e: &Edge, bw: &Vec<Row>, rk: &Vec<usize>, fs: &mut Vec<GF>, cap: u
             match var_of(&r.ts, g) {
                 Some(ts) => {
                     let pt = post_of(&ts);
-                    if pt.len() > 0 && !dominated(bw, &pt, c) && !boxed(bw, &pt, c, pts, if tight.is_some() { 2 } else { 3 }) && !has_fact(fs, &ts, c) && same_vars(fs, &ts) < lim
-                        && !(match tight { Some(ds) => loose(bw, fs, ds, &pt, c), None => false }) {
+                    if pt.len() > 0 && !dominated(bw, &pt, c) && !boxed(bw, &pt, c, pts, if tight { 2 } else { 3 }) && !has_fact(fs, &ts, c) && same_vars(fs, &ts) < lim
+                        && !(tight && loose(bw, fs, &pt, c)) {
                         fs.push(GF { ts, c });
                     }
                 },
@@ -1425,41 +1423,32 @@ fn facts_of(e: &Edge, bw: &Vec<Row>) -> GRel {
     {
         let g = ts_gcd(&e.rows[k].ts);
         rl.push(if g > 0 && len_pair(&e.rows[k].ts) { 0 } else { 3 });
-        rk.push(if g > 0 { fact_rank(&e.rows[k].ts, g) } else { 3 });
+        rk.push(if g > 0 { fact_rank(&e.rows[k].ts, g, e.rows[k].c) } else { 3 });
         r0.push(if g > 0 { 0 } else { 3 });
         k += 1;
     }
     // a box-implied row over a point window stays while it fits: the first visit of a loop head has point windows,
     // and the join with the next visit needs its link (der_shape_into; RCA 2026-12-19-ctasm-boxed-join)
     let mut zs = zone_pass(e, &rl);
-    let mut ds: Vec<GF> = Vec::new();
-    def_pass(e, &mut ds);
-    let mut k = 0;
-    while k < ds.len()
-        invariant k <= ds.len(),
-        decreases ds.len() - k,
-    {
-        if !has_fact(&zs, &ds[k].ts, ds[k].c) { zs.push(clone_gf(&ds[k])); }
-        k += 1;
-    }
+    def_pass(e, &mut zs);
     // the zone and the definitions are bounded by the views and the live variables: `FCAP` is for the rest
     let cap = if zs.len() < usize::MAX - FCAP { zs.len() + FCAP } else { FCAP };
     fs = clone_fs(&zs);
-    facts_pass(e, bw, &r0, &mut fs, cap, usize::MAX, false, None);
+    facts_pass(e, bw, &r0, &mut fs, cap, usize::MAX, false, false);
     if fs.len() >= cap {
         fs = clone_fs(&zs);
-        facts_pass(e, bw, &r0, &mut fs, cap, usize::MAX, true, None);
+        facts_pass(e, bw, &r0, &mut fs, cap, usize::MAX, true, false);
     }
     if fs.len() >= cap {
         // INF-4: at the cap, unit two-term facts first, then other two-term ones, then the rest, so `FCAP` drops the
         // denser and scaled combinations a projection makes, not the bounds and equalities they came from
         // (open_ct_into: `offset + 16 <= len` and `rdx = slot` lost on the way to encrypt_rk); NUMB5: and at most
         // SLOPES rows per set of variables. Below the cap the rows keep their order (the `elem_pair_loop` witness
-        // needs it). Rows the windows give (`-16·i - p <= 0`), or a definition and one
-        // row more (`loose`), come last, with what room is left.
+        // needs it). Rows the windows give (`-16·i - p <= 0`), or two kept
+        // rows (`loose`), come last, with what room is left.
         fs = zs;
-        facts_pass(e, bw, &rk, &mut fs, cap, SLOPES, true, Some(&ds));
-        facts_pass(e, bw, &rk, &mut fs, cap, SLOPES, true, None);
+        facts_pass(e, bw, &rk, &mut fs, cap, SLOPES, true, true);
+        facts_pass(e, bw, &rk, &mut fs, cap, SLOPES, true, false);
     }
     let mut cs: Vec<GC> = Vec::new();
     let mut k = 0;
@@ -2100,6 +2089,9 @@ fn join_facts(x: &GRel, cx: &Vec<(Var, Var, i128)>, y: &GRel, ry: &Vec<Row>, cy:
     c: &AbsState, b: &AbsState, j: &AbsState, wj: &Vec<Row>, cap: usize, out: &mut GRel, fuel: &mut u64)
     requires c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
 {
+    // each fact's names, then those the other side entails: what the kept ones give (`loose`) last, and before that
+    // the sums against a window's end (`fact_rank`'s 3), so the cap drops what is found again
+    let mut cand: Vec<GF> = Vec::new();
     let mut k = 0;
     while k < x.fs.len()
         invariant k <= x.fs.len(), c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
@@ -2108,21 +2100,44 @@ fn join_facts(x: &GRel, cx: &Vec<(Var, Var, i128)>, y: &GRel, ry: &Vec<Row>, cy:
         if zone_of(&x.fs[k]).is_none() {
             let fs = forms(&x.fs[k], cx, cj, c, b, j);
             let mut q = 0;
-            while q < fs.len() && out.fs.len() < cap
+            while q < fs.len()
                 invariant q <= fs.len(), c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
                 decreases fs.len() - q,
             {
                 let f = &fs[q];
                 // a bound the joined window states is no fact of its own
-                if !(f.ts.len() == 1 && dominated(wj, &post_of(&f.ts), f.c)) && !has_fact(&out.fs, &f.ts, f.c) && tgt_ok_x(c, j, &f.ts) && tgt_ok_x(b, j, &f.ts) {
-                    // INF-5: a fact the other side holds as strongly needs no search
-                    let held = has_fact(&y.fs, &f.ts, f.c) || by_class(ry, cy, f);
-                    if held || ent(ry, f, fuel) { out.fs.push(clone_gf(f)); }
+                if !(f.ts.len() == 1 && dominated(wj, &post_of(&f.ts), f.c)) && !has_fact(&cand, &f.ts, f.c) && tgt_ok_x(c, j, &f.ts) && tgt_ok_x(b, j, &f.ts) {
+                    cand.push(clone_gf(f));
                 }
                 q += 1;
             }
         }
         k += 1;
+    }
+    let mut pass: usize = 0;
+    while pass < 3
+        decreases 3 - pass,
+    {
+        let mut late: Vec<GF> = Vec::new();
+        let mut k = 0;
+        while k < cand.len() && out.fs.len() < cap
+            invariant k <= cand.len(),
+            decreases cand.len() - k,
+        {
+            let f = &cand[k];
+            if !has_fact(&out.fs, &f.ts, f.c) {
+                if (pass == 0 && f.ts.len() > 1 && f.c <= -0x1_0000_0000) || (pass < 2 && loose(wj, &out.fs, &post_of(&f.ts), f.c)) {
+                    late.push(clone_gf(f));
+                } else {
+                    // INF-5: a fact the other side holds as strongly needs no search
+                    let held = has_fact(&y.fs, &f.ts, f.c) || by_class(ry, cy, f);
+                    if held || ent(ry, f, fuel) { out.fs.push(clone_gf(f)); }
+                }
+            }
+            k += 1;
+        }
+        cand = late;
+        pass += 1;
     }
 }
 
