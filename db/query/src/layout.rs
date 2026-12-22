@@ -427,12 +427,12 @@ pub proof fn lemma_insert_ok(t: STable, r: SRow)
     }
 }
 
-proof fn lemma_put_known(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow, p: int, b: Bytes)
+#[verifier::spinoff_prover]
+proof fn lemma_put_known(db: SDb, n: Name, r: SRow, p: int, b: Bytes)
     requires
-        stores_rows(m, db),
         db.dom().contains(n),
         0 <= p <= db[n].rows.len(),
-        b == row_key(n, key_of(db[n].schema, r)) || m.dom().contains(b),
+        b == row_key(n, key_of(db[n].schema, r)) || known_key(db, b),
     ensures
         known_key(with_rows(db, n, db[n].rows.insert(p, r)), b),
 {
@@ -444,7 +444,6 @@ proof fn lemma_put_known(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow, p: int
     if b == key {
         assert(row_at(d2, n, p) && b == key_at(d2, n, p));
     } else {
-        assert(m.dom().contains(b) && known_key(db, b));
         if exists|x: Name| #[trigger] db.dom().contains(x) && b == cat_key(x) {
             let x = choose|x: Name| #[trigger] db.dom().contains(x) && b == cat_key(x);
             assert(d2.dom().contains(x));
@@ -466,6 +465,7 @@ proof fn lemma_put_known(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow, p: int
 }
 
 /// `m` with the row `r` holds `db` with the row `r`.
+#[verifier::spinoff_prover]
 pub proof fn lemma_put_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
     requires
         stores_rows(m, db),
@@ -478,6 +478,10 @@ pub proof fn lemma_put_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
             with_rows(db, n, insert_key(db[n].schema, db[n].rows, r)),
         ),
 {
+    hide(schema_wf);
+    hide(row_ok);
+    hide(schema_row);
+    hide(known_key);
     let sc = db[n].schema;
     let s = db[n].rows;
     let k = key_of(sc, r);
@@ -514,7 +518,10 @@ pub proof fn lemma_put_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
         }
     }
     assert forall|b: Bytes| #[trigger] m2.dom().contains(b) implies known_key(d2, b) by {
-        lemma_put_known(m, db, n, r, p, b);
+        if b != key {
+            assert(m.dom().contains(b));
+        }
+        lemma_put_known(db, n, r, p, b);
     }
 }
 
@@ -611,6 +618,7 @@ pub proof fn lemma_del_row(m: Map<Bytes, Bytes>, db: SDb, n: Name, r: SRow)
 
 // ---- changing the catalog ----
 
+#[verifier::spinoff_prover]
 pub proof fn lemma_put_table(m: Map<Bytes, Bytes>, db: SDb, n: Name, sc: SSchema)
     requires
         stores_rows(m, db),
@@ -620,6 +628,9 @@ pub proof fn lemma_put_table(m: Map<Bytes, Bytes>, db: SDb, n: Name, sc: SSchema
     ensures
         stores_rows(m.insert(cat_key(n), enc_vals(schema_row(sc))), db.insert(n, STable { schema: sc, rows: Seq::empty() })),
 {
+    hide(schema_wf);
+    hide(row_ok);
+    hide(schema_row);
     let d2 = db.insert(n, STable { schema: sc, rows: Seq::empty() });
     let m2 = m.insert(cat_key(n), enc_vals(schema_row(sc)));
     lemma_cat_key(n);
@@ -654,6 +665,7 @@ pub proof fn lemma_put_table(m: Map<Bytes, Bytes>, db: SDb, n: Name, sc: SSchema
     }
 }
 
+#[verifier::spinoff_prover]
 pub proof fn lemma_del_table(m: Map<Bytes, Bytes>, db: SDb, n: Name)
     requires
         stores_rows(m, db),
