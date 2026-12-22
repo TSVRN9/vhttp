@@ -937,16 +937,10 @@ impl Connection {
                 lemma_polled_from(s0, self.streams->0, old(self).polled@, self.polled@, frames_view(fs@.skip(out0.len() as int)));
             }
             Connection::lemma_ev_tx(*old(self), *self);
-            let (v0, v1) = (frames_view(out0), frames_view(fs@));
-            assert(no_new_id(v1.skip(v0.len() as int))) by {
-                if old(self).streams is Some {
-                    lemma_polled_no_id(s0, out0, fs@);
-                }
+            if old(self).streams is Some {
+                lemma_polled_no_id(s0, out0, fs@);
+                lemma_polled_ids(frames_view(out0), frames_view(fs@));
             }
-            lemma_ids_none(v1.skip(v0.len() as int));
-            lemma_ids_cat(v0, v1.skip(v0.len() as int));
-            assert(v0 + v1.skip(v0.len() as int) =~= v1);
-            assert(ids_of(v0) + ids_of(v1.skip(v0.len() as int)) =~= ids_of(v0));
         }
     }
 

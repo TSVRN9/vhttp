@@ -119,10 +119,12 @@ pub struct SpecCids {
     pub dirty_g: nat,
 }
 
-/// A packet processed: the path its datagram came on, the time given with it, and what it held.
+/// A packet processed: the path its datagram came on, the time given with it, how many datagrams had been sent
+/// (`out_log`), and what it held.
 pub ghost struct RxPkt {
     pub path: PathId,
     pub now: u64,
+    pub sent: nat,
     pub p: SpecPlain,
 }
 

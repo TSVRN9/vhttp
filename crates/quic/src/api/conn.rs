@@ -1295,7 +1295,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     let ghost zs = SpecConn {
         paths: SpecPaths { paths, ..zy.paths },
         streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },
-        rx_log: zy.rx_log.push(crate::api_spec::conn_view::RxPkt { path: 0, now: 0, p: pkt }),
+        rx_log: zy.rx_log.push(crate::api_spec::conn_view::RxPkt { path: 0, now: 0, sent: zy.out_log.len(), p: pkt }),
         ..zy
     };
     let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, rs: Some(sat_v2()), ..zs };

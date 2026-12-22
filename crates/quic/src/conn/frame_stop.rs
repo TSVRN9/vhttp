@@ -372,7 +372,7 @@ pub open spec fn packet_stops(v: SpecConn, path: PathId, len: usize, first: Seq<
         Phase::Closing => v2.v_close_spec() matches Some((app, c, why)) && !app && why == Seq::<u8>::empty()
             && frames_end(rxq_of(v), p.kind, p.dcid, p.frames, Some(c)),
         Phase::Open => !v.v_has_path(path) && !v2.v_has_path(path) && rxq_of(v2) == rxq_of(v),
-        _ => frames_end(rxq_of(v), p.kind, p.dcid, p.frames, None),
+        _ => v2.v_close_spec() is None && frames_end(rxq_of(v), p.kind, p.dcid, p.frames, None),
     }
 }
 
@@ -396,16 +396,21 @@ pub open spec fn conn_counted(old: SpecConn, path: PathId, len: usize, v0: SpecC
     &&& forall|p: SpecPlain| #[trigger] v0.v_gate_spec(path, len, p) == old.v_gate_spec(path, len, p)
 }
 
+/// The connection closed with `err`, the packet pipeline's error.
+pub open spec fn ended_by(new: SpecConn, err: Option<u64>) -> bool {
+    new.v_phase_spec() is Closing && (err matches Some(c) && new.v_close_spec() == Some((false, c, Seq::<u8>::empty())))
+}
+
 /// The first `n` packets ran from `v0` to `v`; packet `n` stopped the datagram, or there is none and the connection is
 /// open but for the pipeline's own error (`conn_error_ends`).
-pub open spec fn packets_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, n: int, v: SpecConn, new: SpecConn) -> bool {
+pub open spec fn packets_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, n: int, v: SpecConn, new: SpecConn, err: Option<u64>) -> bool {
     &&& 0 <= n <= ps.len()
     &&& packets_run(v0, path, len, ps[0].dcid, ps.take(n), v)
     &&& v.v_phase_spec() is Open
     &&& if n < ps.len() {
         packet_stops(v, path, len, ps[0].dcid, ps[n], new)
     } else {
-        new.v_phase_spec() is Open ==> rxq_of(new) == rxq_of(v)
+        if new.v_phase_spec() is Open { rxq_of(new) == rxq_of(v) } else { ended_by(new, err) }
     }
 }
 
@@ -418,10 +423,11 @@ pub open spec fn packets_from(v0: SpecConn, path: PathId, len: usize, ps: Seq<Sp
 /// `frame_stop` in the state the frames before it left (`frame_moves`), and the first to break a rule closes the
 /// connection with that rule's code. A datagram without packets leaves what the next frame is judged by.
 #[verifier::opaque]
-pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>) -> bool {
+pub open spec fn conn_frames_judged(old: SpecConn, new: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, err: Option<u64>) -> bool {
     &&& old.v_phase_spec() is Open && ps.len() > 0 ==> exists|v0: SpecConn, n: int, v: SpecConn| conn_counted(old, path, len, v0)
-        && #[trigger] packets_from(v0, path, len, ps, n, v, new)
+        && #[trigger] packets_from(v0, path, len, ps, n, v, new, err)
     &&& new.v_phase_spec() is Open && ps.len() == 0 ==> rxq_of(new) == rxq_of(old)
+    &&& old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) && ps.len() == 0 ==> ended_by(new, err)
 }
 
 pub proof fn lemma_packets_none(v: SpecConn, path: PathId, len: usize, first: Seq<u8>, ps: Seq<SpecPlain>)
@@ -446,23 +452,23 @@ pub proof fn lemma_packets_next(v: SpecConn, path: PathId, len: usize, first: Se
     assert(packet_runs(m, path, len, first, a.last(), v2));
 }
 
-pub proof fn lemma_frames_judged(old: SpecConn, new: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, v0: SpecConn, n: int, v: SpecConn)
+pub proof fn lemma_frames_judged(old: SpecConn, new: SpecConn, path: PathId, len: usize, ps: Seq<SpecPlain>, v0: SpecConn, n: int, v: SpecConn, err: Option<u64>)
     requires
         ps.len() > 0,
         conn_counted(old, path, len, v0),
-        packets_from(v0, path, len, ps, n, v, new),
+        packets_from(v0, path, len, ps, n, v, new, err),
     ensures
-        conn_frames_judged(old, new, path, len, ps),
+        conn_frames_judged(old, new, path, len, ps, err),
 {
     reveal(conn_frames_judged);
 }
 
 /// A datagram without packets has no frame to judge.
-pub proof fn lemma_judged_empty(old: SpecConn, new: SpecConn, path: PathId, len: usize)
+pub proof fn lemma_judged_empty(old: SpecConn, new: SpecConn, path: PathId, len: usize, err: Option<u64>)
     requires
-        new.v_phase_spec() is Open ==> rxq_of(new) == rxq_of(old),
+        if new.v_phase_spec() is Open { rxq_of(new) == rxq_of(old) } else { old.v_phase_spec() is Open ==> ended_by(new, err) },
     ensures
-        conn_frames_judged(old, new, path, len, Seq::empty()),
+        conn_frames_judged(old, new, path, len, Seq::empty(), err),
 {
     reveal(conn_frames_judged);
 }
@@ -477,9 +483,9 @@ pub proof fn lemma_judged_one(old: SpecConn, new: SpecConn, path: PathId, len: u
         p.frames.len() == 1,
         frame_runs(rxq_of(old), p.kind, p.dcid, p.frames[0], rxq_of(new)),
     ensures
-        conn_frames_judged(old, new, path, len, seq![p]),
+        conn_frames_judged(old, new, path, len, seq![p], None),
         conn_counted(old, path, len, old),
-        packets_from(old, path, len, seq![p], 1, new, new),
+        packets_from(old, path, len, seq![p], 1, new, new, None),
         packet_runs(old, path, len, p.dcid, p, new),
 {
     let (q, q2, ps) = (rxq_of(old), rxq_of(new), seq![p]);
@@ -492,8 +498,8 @@ pub proof fn lemma_judged_one(old: SpecConn, new: SpecConn, path: PathId, len: u
         assert(packet_settles(p.kind, q2, q2));
     }
     lemma_packets_next(old, path, len, p.dcid, ps, 0, old, new);
-    assert(packets_from(old, path, len, ps, 1, new, new));
-    lemma_frames_judged(old, new, path, len, ps, old, 1, new);
+    assert(packets_from(old, path, len, ps, 1, new, new, None));
+    lemma_frames_judged(old, new, path, len, ps, old, 1, new, None);
 }
 
 /// `r` is the verdict `x`.
@@ -554,7 +560,7 @@ impl Connection {
         &&& r is Err ==> c.phase_spec() is Open || c.phase_spec() is Closing
         &&& r is Err ==> past_floor(o.rxq(), k, f)
         &&& r is Ok && c.phase_spec() is Open ==> frame_moves(o.rxq(), k, f, c.rxq())
-        &&& r is Ok && !(c.phase_spec() is Open) ==> f is ConnectionClose || f is NewConnectionId
+        &&& r is Ok && !(c.phase_spec() is Open) ==> (f is ConnectionClose || f is NewConnectionId) && c.close_spec() is None
     }
 
     /// A frame that breaks no rule and moves at most the peer's connection IDs in use, and only for a PATH_RESPONSE.
@@ -563,7 +569,7 @@ impl Connection {
             crate::frame::frame_wf(f),
             r is Ok,
             f is Padding || f is Ping || f is HandshakeDone || f is PathResponse || f is ConnectionClose,
-            f is ConnectionClose ==> !(c.phase_spec() is Open),
+            f is ConnectionClose ==> !(c.phase_spec() is Open) && c.close_spec() is None,
             f is PathResponse ==> peer_uses(o.peer_cids, c.peer_cids),
             !(f is ConnectionClose) ==> c.phase_spec() is Open && c.rxq() == (RxQ { peer_cids: c.peer_cids, ..o.rxq() })
                 && (f is PathResponse || c.peer_cids == o.peer_cids),
@@ -631,7 +637,7 @@ impl Connection {
         &&& r matches Err(e) ==> frames_end(o.rxq(), k, dcid, fs, Some(e))
         &&& r is Err ==> c.phase_spec() is Open || c.phase_spec() is Closing
         &&& r is Ok && c.phase_spec() is Open ==> frames_run(o.rxq(), k, dcid, fs, c.rxq())
-        &&& r is Ok && !(c.phase_spec() is Open) ==> frames_end(o.rxq(), k, dcid, fs, None)
+        &&& r is Ok && !(c.phase_spec() is Open) ==> frames_end(o.rxq(), k, dcid, fs, None) && c.close_spec() is None
     }
 
     /// Frame `n` ran after the first `n` did (one turn of `on_frames_b`).
@@ -675,7 +681,7 @@ impl Connection {
         &&& r is Err ==> c.phase_spec() is Open || c.phase_spec() is Closing
         &&& r is Ok && c.phase_spec() is Open ==> exists|m: RxQ| #[trigger] frames_run(o.rxq(), p.kind, p.dcid, p.frames, m)
             && packet_settles(p.kind, m, c.rxq())
-        &&& r is Ok && !(c.phase_spec() is Open) ==> !(c.phase_spec() is Closing) && frames_end(o.rxq(), p.kind, p.dcid, p.frames, None)
+        &&& r is Ok && !(c.phase_spec() is Open) ==> !(c.phase_spec() is Closing) && c.close_spec() is None && frames_end(o.rxq(), p.kind, p.dcid, p.frames, None)
     }
 
     pub(super) proof fn lemma_packet_judged(o: Connection, m: Connection, c: Connection, p: SpecPlain, r: Result<(), u64>, res: Result<(), u64>)
@@ -790,19 +796,25 @@ impl Connection {
         assert(ps.take(ps.len() as int) =~= ps);
     }
 
+    /// `ended_by` on the connection.
+    pub(super) open(super) spec fn err_ended(c: Connection, err: Option<u64>) -> bool {
+        c.phase_spec() is Closing && (err matches Some(e) && c.close_spec() == Some((false, e, Seq::<u8>::empty())))
+    }
+
     /// The datagram, from its count on: `m` after the packets, `c` after the pipeline's error.
-    pub(super) proof fn lemma_dgram_judged(o: Connection, m: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, r: Option<bool>)
+    pub(super) proof fn lemma_dgram_judged(o: Connection, m: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, r: Option<bool>, err: Option<u64>)
         requires
             o.phase_spec() is Open,
             ps.len() > 0,
             Connection::pkts_judged(o, m, path, len, ps[0].dcid, ps, r),
             r is None ==> c == m,
-            r is Some ==> m.phase_spec() is Open && (c.phase_spec() is Open ==> c.rxq() == m.rxq()),
+            r is Some ==> m.phase_spec() is Open && (if c.phase_spec() is Open { c.rxq() == m.rxq() } else { Connection::err_ended(c, err) }),
         ensures
-            conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps),
+            conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, err),
     {
         reveal(Connection::pkts_judged);
         super::bridge::lemma_bridge_phase_spec();
+        super::bridge::lemma_bridge_close_spec();
         let f = ps[0].dcid;
         let (n, v) = if r is Some {
             m.lemma_rxq();
@@ -813,22 +825,23 @@ impl Connection {
             choose|n: int, v: SpecConn| 0 <= n < ps.len() && packets_run(o.view_spec(), path, len, f, ps.take(n), v)
                 && v.v_phase_spec() is Open && #[trigger] packet_stops(v, path, len, f, ps[n], c.view_spec())
         };
-        assert(packets_from(o.view_spec(), path, len, ps, n, v, c.view_spec()));
-        lemma_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, o.view_spec(), n, v);
+        assert(packets_from(o.view_spec(), path, len, ps, n, v, c.view_spec(), err));
+        lemma_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, o.view_spec(), n, v, err);
     }
 
     /// A datagram without packets, whose error, if any, left the connection open or closed it.
-    pub(super) proof fn lemma_dgram_empty(o: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>)
+    pub(super) proof fn lemma_dgram_empty(o: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, err: Option<u64>)
         requires
             ps.len() == 0,
-            c.phase_spec() is Open ==> c.rxq() == o.rxq(),
+            if c.phase_spec() is Open { c.rxq() == o.rxq() } else { Connection::err_ended(c, err) },
         ensures
-            conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps),
+            conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, err),
     {
         super::bridge::lemma_bridge_phase_spec();
+        super::bridge::lemma_bridge_close_spec();
         o.lemma_rxq();
         c.lemma_rxq();
-        lemma_judged_empty(o.view_spec(), c.view_spec(), path, len);
+        lemma_judged_empty(o.view_spec(), c.view_spec(), path, len, err);
         assert(ps =~= Seq::<SpecPlain>::empty());
     }
 
@@ -848,15 +861,15 @@ impl Connection {
     }
 
     /// The count before the packets changes neither what is taken nor what it is judged by.
-    pub(super) proof fn lemma_judged_counted(o: Connection, s: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>)
+    pub(super) proof fn lemma_judged_counted(o: Connection, s: Connection, c: Connection, path: PathId, len: usize, ps: Seq<SpecPlain>, err: Option<u64>)
         requires
             s.rxq() == o.rxq(),
             s.phase_spec() == o.phase_spec(),
             s.paths.has(path) == o.paths.has(path),
             forall|h: SpecPlain| #[trigger] s.view_spec().v_gate_spec(path, len, h) == o.view_spec().v_gate_spec(path, len, h),
-            conn_frames_judged(s.view_spec(), c.view_spec(), path, len, ps),
+            conn_frames_judged(s.view_spec(), c.view_spec(), path, len, ps, err),
         ensures
-            conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps),
+            conn_frames_judged(o.view_spec(), c.view_spec(), path, len, ps, err),
     {
         reveal(conn_frames_judged);
         super::bridge::lemma_bridge_phase_spec();
@@ -865,7 +878,7 @@ impl Connection {
         s.lemma_rxq();
         if o.phase_spec() is Open && ps.len() > 0 {
             let (v0, n, v) = choose|v0: SpecConn, n: int, v: SpecConn| conn_counted(s.view_spec(), path, len, v0)
-                && #[trigger] packets_from(v0, path, len, ps, n, v, c.view_spec());
+                && #[trigger] packets_from(v0, path, len, ps, n, v, c.view_spec(), err);
             assert(conn_counted(o.view_spec(), path, len, v0));
         }
     }

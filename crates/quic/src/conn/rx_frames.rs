@@ -273,6 +273,10 @@ impl Connection {
                 }
                 proof {
                     self.lemma_after_new_cid(s0);
+                    assert(s0.phase_spec() is Open ==> s0.close_spec() is None) by {
+                        reveal(parts::wf_parts);
+                        s0.lc.lemma_open_no_close();
+                    }
                 }
                 let ghost s1 = *self;
                 self.rewrite_stale(rand);

@@ -304,6 +304,21 @@ pub(super) proof fn lemma_ids_out_refl(s: Seq<(u64, Seq<u8>)>, f: Seq<SpecFrame>
     assert(ids_of(f) + t =~= ids_of(f));
 }
 
+/// The frames polled issue no connection ID, so the frames so far issue the same ones.
+pub(super) proof fn lemma_polled_ids(v0: Seq<SpecFrame>, v1: Seq<SpecFrame>)
+    requires
+        extends(v0, v1),
+        no_new_id(v1.skip(v0.len() as int)),
+    ensures
+        ids_of(v1) == ids_of(v0),
+{
+    let b = v1.skip(v0.len() as int);
+    lemma_ids_none(b);
+    lemma_ids_cat(v0, b);
+    assert(v0 + b =~= v1);
+    assert(ids_of(v0) + ids_of(b) =~= ids_of(v0));
+}
+
 /// No frame a stream poll returns is a NEW_CONNECTION_ID.
 pub(super) proof fn lemma_polled_no_id(s0: Streams, out0: Seq<Frame>, out1: Seq<Frame>)
     requires

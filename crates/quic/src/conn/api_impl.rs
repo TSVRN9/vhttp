@@ -15,7 +15,7 @@ use crate::api_spec::conn_api::next_timeout_ok;
 #[cfg(verus_keep_ghost)]
 use crate::protect::{error_view, plains_view};
 #[cfg(verus_keep_ghost)]
-use crate::rfc_conn::{conn_tied, lemma_same_pns_tied, lemma_dgram_tied, lemma_new_tied, lemma_op_tied, lemma_sent_tied, lemma_still_tied, lemma_unsent_tied};
+use crate::rfc_conn::{conn_tied, lemma_same_pns_tied, lemma_dgram_tied, lemma_lawful_same, lemma_new_tied, lemma_op_tied, lemma_sent_tied, lemma_still_tied, lemma_unsent_tied};
 
 verus! {
 
@@ -73,11 +73,15 @@ impl ConnApi for Connection {
         proof {
             lemma_close_refused(o, *self, crate::protect::plains_view(pk@), error_code(er));
             lemma_error_ends(*self, path, datagram_len, crate::protect::plains_view(pk@), er);
-            lemma_step_on_datagram(o, *self, path, datagram_len, pk, er, now, rand, Ghost(0));
             self.lemma_rx_ok();
+            reveal(crate::rfc_conn::conn_frames_lawful);
             if o.view_spec().v_phase_spec() is Open {
-                let _ = lemma_dgram_tied(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@));
+                let _ = lemma_dgram_tied(o.view_spec(), self.view_spec(), path, datagram_len, now, plains_view(pk@), error_code(er));
+            } else {
+                reveal(crate::rfc_conn::conn_rx_logged);
+                lemma_lawful_same(o.view_spec(), self.view_spec());
             }
+            lemma_step_on_datagram(o, *self, path, datagram_len, pk, er, now, rand, Ghost(0));
         }
     }
 
@@ -147,6 +151,8 @@ impl ConnApi for Connection {
             lemma_bridge_crypto_kept();
             lemma_bridge_crypto_drained();
             lemma_bridge_crypto_held();
+            self.lemma_rx_ok();
+            lemma_lawful_same(o.view_spec(), self.view_spec());
         }
     }
 
@@ -224,7 +230,7 @@ impl ConnApi for Connection {
         proof { lemma_api_costs(); lemma_bridge_updates_spec(); }
         let ghost o = *self;
         let r = self.poll_cid_updates_b(Tracked(b));
-        proof { lemma_bridge_phase_spec(); self.lemma_rx_ok(); lemma_still_tied(o.view_spec(), self.view_spec()); }
+        proof { lemma_bridge_phase_spec(); lemma_bridge_close_spec(); self.lemma_rx_ok(); lemma_still_tied(o.view_spec(), self.view_spec()); }
         r
     }
 
