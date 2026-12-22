@@ -31,6 +31,12 @@ use quic::route::ConnId;
 use quictls::api_spec::qs_step::{pump_step, timeout_step};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::p10a::hs_deadline;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_hs_dl_spec;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quictls::api::hs_open;
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::SpecQuicServer;
 
@@ -47,6 +53,20 @@ pub open spec fn units_inv(s: SpecServer) -> bool {
     &&& forall|i: int| 0 <= i < s.backlog.len() ==> s.slots.contains_key(#[trigger] s.backlog[i])
     &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) && s.slots[c].q.v_conn_spec().v_phase_spec() is Closed
         ==> s.backlog.contains(c)
+    &&& hs_armed(s.slots, s.timers)
+}
+
+/// The handshake deadline (docs/rca/2026-12-22-handshake-no-deadline.md), per slot: it is `hs_deadline` of the slot's
+/// start, and the slot's timer is set no later while the handshake is unfinished, so the timer unit that ends it
+/// (`hs_ended`) is due by then.
+#[verifier::opaque]
+pub open spec fn hs_armed(slots: Map<ConnId, SpecSlot>, timers: Map<ConnId, u64>) -> bool {
+    forall|c: ConnId| #[trigger] slots.contains_key(c) ==> hs_slot_ok(slots[c], c, timers)
+}
+
+pub open spec fn hs_slot_ok(s: SpecSlot, c: ConnId, timers: Map<ConnId, u64>) -> bool {
+    &&& hs_at(s)
+    &&& hs_open(s.q) ==> timers.contains_key(c) && timers[c] <= hs_deadline(s.started)
 }
 
 /// The view `boot` leaves: the history `[Start { cfg }]`, no slot, the clock at 0 (`lemma_server_ok_boot`'s start).
@@ -289,6 +309,21 @@ pub open spec fn sat_boot_view(cfg: SpecConfig, route: quic::route::SpecTable) -
     }
 }
 
+/// `q` with the handshake deadline of a connection accepted at 0.
+pub open spec fn sat_hs(q: SpecQuicServer) -> SpecQuicServer {
+    let conn = q.h3s.conn;
+    SpecQuicServer {
+        h3s: quic::api_spec::h3s_view::SpecH3Server {
+            conn: quic::api_spec::conn_view::SpecConn {
+                hs: quic::api_spec::conn_view::SpecHs { hs_dl: hs_deadline(0), ..conn.hs },
+                ..conn
+            },
+            ..q.h3s
+        },
+        ..q
+    }
+}
+
 /// `Units` is satisfiable (design §7.3): a view meeting the invariants `wf` exports (`units_inv`) and `boot`'s
 /// ensures; and for `record`, `on_datagram`, `transmit`, `deadline` and `has_backlog`, an input and a result meeting
 /// the ensures (the cost clauses by spending nothing). `on_timer` and `pump` are met by every slot step of
@@ -304,7 +339,7 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
             let rnd = Seq::new(RAND_POOL as nat, |i: int| 0u8);
             let s2 = SpecServer { hist: s0.hist.push(Ev::Recv { now: 0, from, bytes: Seq::empty() }), ..s0 };
             let t = SpecServer {
-                slots: Map::empty().insert(c, SpecSlot { q, mem: 0, addrs: Map::empty(), started: 0 }),
+                slots: Map::empty().insert(c, SpecSlot { q: sat_hs(q), mem: 0, addrs: Map::empty(), started: 0 }),
                 timers: Map::empty().insert(c, 5),
                 backlog: seq![c],
                 ..s0
@@ -322,15 +357,15 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
             &&& t.backlog.len() > 0
             &&& slot_tail(c, seq![t]) && seq![t].last() == t
             &&& forall|q1: SpecQuicServer, ev: Seq<AppEvent>| #[trigger]
-                timeout_step(q, 5, rand_of(rnd).conn, q1, ev) ==> {
-                    let t1 = SpecServer { slots: t.slots.insert(c, SpecSlot { q: q1, ..t.slots[c] }), ..t };
+                timeout_step(sat_hs(q), 5, rand_of(rnd).conn, q1, ev) ==> {
+                    let t1 = sat_moved(t, c, q1);
                     unit_ok(t, Unit::Timer { now: 5, rnd: rand_of(rnd) }, t1) && unit_frame(t, t1, Some(c)) && units_inv(
                         t1,
                     )
                 }
             &&& forall|q1: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat)| #[trigger]
-                pump_step(q, 5, rand_of(rnd), q1, ev, prog) ==> {
-                    let t1 = SpecServer { slots: t.slots.insert(c, SpecSlot { q: q1, ..t.slots[c] }), ..t };
+                pump_step(sat_hs(q), 5, rand_of(rnd), q1, ev, prog) ==> {
+                    let t1 = sat_moved(t, c, q1);
                     unit_ok(t, Unit::Pump { now: 5, rnd: rand_of(rnd) }, t1) && unit_frame(t, t1, Some(c)) && units_inv(t1)
                 }
         }),
@@ -340,6 +375,7 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
     let s1 = SpecServer { hist: s0.hist.push(e), last_now: 7, ..s0 };
     let rnd = Seq::new(RAND_POOL as nat, |i: int| 0u8);
     let s2 = SpecServer { hist: s0.hist.push(Ev::Recv { now: 0, from, bytes: Seq::empty() }), ..s0 };
+    let q = sat_hs(q);
     let slot = SpecSlot { q, mem: 0, addrs: Map::empty(), started: 0 };
     let t = SpecServer {
         slots: Map::empty().insert(c, slot),
@@ -357,6 +393,9 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
     assert(route_spec(route, Seq::empty()) == quic::route::SpecRoute::Drop) by {
         reveal_with_fuel(quic::header::rfc_header, 1);
     }
+    assert(hs_armed(s0.slots, s0.timers)) by {
+        reveal(hs_armed);
+    }
     assert(units_inv(s0));
     assert(booted(s0));
     assert(observe_ok(s0, e, s1));
@@ -371,6 +410,10 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
     assert(mem_ok(t));
     assert(t.backlog[0] == c);
     assert(t.backlog.contains(c));
+    assert(hs_armed(t.slots, t.timers)) by {
+        reveal(hs_armed);
+        lemma_unfold_v_hs_dl_spec(q.h3s.conn);
+    }
     assert(units_inv(t));
     assert(sends_chain(t, c, 9, t, seq![q, q], Seq::empty()));
     assert(t.hist.take(t.hist.len() as int) =~= t.hist);
@@ -386,22 +429,47 @@ pub proof fn sat_Units(cfg: SpecConfig, route: quic::route::SpecTable, from: Add
     assert(t.slots[c] == slot);
     assert forall|q1: SpecQuicServer, ev: Seq<AppEvent>| #[trigger]
         timeout_step(q, 5, rand_of(rnd).conn, q1, ev) implies {
-        let t1 = SpecServer { slots: t.slots.insert(c, SpecSlot { q: q1, ..t.slots[c] }), ..t };
+        let t1 = sat_moved(t, c, q1);
         unit_ok(t, Unit::Timer { now: 5, rnd: rand_of(rnd) }, t1) && unit_frame(t, t1, Some(c)) && units_inv(t1)
     } by {
         sat_Units_timer(t, c, q1, 5, rnd, ev);
     }
     assert forall|q1: SpecQuicServer, ev: Seq<AppEvent>, prog: (nat, nat, nat)| #[trigger]
         pump_step(q, 5, rand_of(rnd), q1, ev, prog) implies {
-        let t1 = SpecServer { slots: t.slots.insert(c, SpecSlot { q: q1, ..t.slots[c] }), ..t };
+        let t1 = sat_moved(t, c, q1);
         unit_ok(t, Unit::Pump { now: 5, rnd: rand_of(rnd) }, t1) && unit_frame(t, t1, Some(c)) && units_inv(t1)
     } by {
         sat_Units_pump(t, q1, 5, rnd, ev, prog);
     }
 }
 
+/// `s` after a step moved slot `c`'s connection to `q1` and set its timer by the slot's handshake deadline, as `settle`
+/// does.
+pub open spec fn sat_moved(s: SpecServer, c: ConnId, q1: SpecQuicServer) -> SpecServer {
+    SpecServer {
+        slots: s.slots.insert(c, SpecSlot { q: q1, ..s.slots[c] }),
+        timers: s.timers.insert(c, hs_deadline(s.slots[c].started)),
+        ..s
+    }
+}
+
+proof fn lemma_sat_moved(s: SpecServer, c: ConnId, q1: SpecQuicServer)
+    requires
+        hs_armed(s.slots, s.timers),
+        s.slots.contains_key(c),
+        quictls::api::hs_dl_kept(s.slots[c].q, q1),
+    ensures
+        hs_armed(sat_moved(s, c, q1).slots, sat_moved(s, c, q1).timers),
+{
+    reveal(hs_armed);
+    let t = sat_moved(s, c, q1);
+    assert forall|d: ConnId| #[trigger] t.slots.contains_key(d) implies hs_slot_ok(t.slots[d], d, t.timers) by {
+        assert(s.slots.contains_key(d));
+    }
+}
+
 /// `on_timer`'s contract is met wherever its slot step is (`timeout_step`, `QuicServerApi::on_timeout`'s relation):
-/// the slot `c` due at `now` moves from `q0` to `q1`, nothing else.
+/// the slot `c` due at `now` moves from `q0` to `q1`, its timer set again, nothing else.
 #[allow(non_snake_case)]
 pub proof fn sat_Units_timer(
     s: SpecServer,
@@ -420,16 +488,17 @@ pub proof fn sat_Units_timer(
         q1.v_conn_spec().v_phase_spec() is Closed ==> s.backlog.contains(c),
     ensures
         ({
-            let s2 = SpecServer { slots: s.slots.insert(c, SpecSlot { q: q1, ..s.slots[c] }), ..s };
+            let s2 = sat_moved(s, c, q1);
             &&& timer_due(s, now)
             &&& unit_ok(s, Unit::Timer { now, rnd: rand_of(rnd) }, s2)
             &&& unit_frame(s, s2, Some(c))
             &&& units_inv(s2)
         }),
 {
-    let s2 = SpecServer { slots: s.slots.insert(c, SpecSlot { q: q1, ..s.slots[c] }), ..s };
+    let s2 = sat_moved(s, c, q1);
     assert(s2.slots.dom() =~= s.slots.dom());
     assert(s2.slots[c].q == q1);
+    quictls::api::lemma_hs_dl(s.slots[c].q, q1);
     assert(timer_due(s, now));
     assert(timeout_step(s.slots[c].q, now, rand_of(rnd).conn, s2.slots[c].q, ev));
     assert(units_frame(s, s2, Some(c)));
@@ -439,7 +508,7 @@ pub proof fn sat_Units_timer(
         == s.hist);
     assert(exists|c2: ConnId, ev2: Seq<AppEvent>|
         s.timers.contains_key(c2) && s.timers[c2] <= now && s.slots.contains_key(c2) && s2.slots.contains_key(c2)
-            && #[trigger] timeout_step(s.slots[c2].q, now, rs.conn, s2.slots[c2].q, ev2) && units_frame(
+            && s2.slots[c2].started == s.slots[c2].started && #[trigger] timeout_step(s.slots[c2].q, now, rs.conn, s2.slots[c2].q, ev2) && units_frame(
             s,
             s2,
             Some(c2),
@@ -450,6 +519,7 @@ pub proof fn sat_Units_timer(
     assert(admitted_ok(s, s2));
     assert(unit_frame(s, s2, Some(c)));
     assert(mem_ok(s2));
+    lemma_sat_moved(s, c, q1);
     assert(units_inv(s2));
 }
 
@@ -471,7 +541,7 @@ pub proof fn sat_Units_pump(
     ensures
         ({
             let c = s.backlog[0];
-            let s2 = SpecServer { slots: s.slots.insert(c, SpecSlot { q: q1, ..s.slots[c] }), ..s };
+            let s2 = sat_moved(s, c, q1);
             &&& unit_ok(s, Unit::Pump { now, rnd: rand_of(rnd) }, s2)
             &&& unit_frame(s, s2, Some(c))
             &&& units_inv(s2)
@@ -480,9 +550,10 @@ pub proof fn sat_Units_pump(
     let c = s.backlog[0];
     assert(s.slots.contains_key(c));
     assert(s.backlog.contains(c));
-    let s2 = SpecServer { slots: s.slots.insert(c, SpecSlot { q: q1, ..s.slots[c] }), ..s };
+    let s2 = sat_moved(s, c, q1);
     assert(s2.slots.dom() =~= s.slots.dom());
     assert(s2.slots[c].q == q1);
+    quictls::api::lemma_hs_dl(s.slots[c].q, q1);
     assert(pump_step(s.slots[c].q, now, rand_of(rnd), s2.slots[c].q, ev, prog));
     assert(units_frame(s, s2, Some(c)));
     let u = Unit::Pump { now, rnd: rand_of(rnd) };
@@ -491,6 +562,7 @@ pub proof fn sat_Units_pump(
     assert(admitted_ok(s, s2));
     assert(unit_frame(s, s2, Some(c)));
     assert(mem_ok(s2));
+    lemma_sat_moved(s, c, q1);
     assert(units_inv(s2));
 }
 

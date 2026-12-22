@@ -63,7 +63,7 @@ impl DeepView for PacketKeys {
 
 /// The keys of one packet number space: `rx` removes protection, `tx` applies it.
 #[derive(Clone, Copy)]
-#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
+#[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub struct KeyPair {
     pub rx: PacketKeys,
     pub tx: PacketKeys,
@@ -334,5 +334,13 @@ impl core::fmt::Debug for PacketKeys {
             .field("iv", &format_args!("<{} bytes redacted>", self.iv.len()))
             .field("hp", &format_args!("<{} bytes redacted>", self.hp.len()))
             .finish()
+    }
+}
+
+/// Test builds only: the two keys' redacted forms.
+#[cfg(feature = "test-support")]
+impl core::fmt::Debug for KeyPair {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("KeyPair").field("rx", &self.rx).field("tx", &self.tx).finish()
     }
 }

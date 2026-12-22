@@ -219,6 +219,7 @@ pub open spec fn holed<'a, S: QsNeeds<'a>, R: RouteApi>(
     &&& S::qs_paths(g.q.view()).subset_of(base0.slots[c].addrs.dom())
     &&& base0.cfg == a.v@.cfg && base0.last_now == a.v@.last_now
     &&& base0.slots.contains_key(c)
+    &&& base0.slots[c].q == g.q.view() && hs_at(base0.slots[c])
     &&& base0.slots.dom() == a.v@.slots.dom().insert(c)
     &&& forall|d: ConnId| d != c && #[trigger] a.v@.slots.contains_key(d) ==> base0.slots[d] == a.v@.slots[d]
     &&& base0.timers == a.v@.timers && base0.route == a.v@.route && base0.backlog == a.v@.backlog
@@ -249,6 +250,7 @@ proof fn lemma_timer_end(v0: SpecServer, s1: SpecServer, cc: ConnId, now: u64, r
         s1.slots.dom() == v0.slots.dom().insert(cc),
         timeout_step(v0.slots[cc].q, now, rs.conn, s1.slots[cc].q, ev),
         units_frame(v0, s1, Some(cc)),
+        s1.slots[cc].started == v0.slots[cc].started,
         s1.hist == v0.hist,
         s1.route == v0.route,
     ensures
@@ -285,6 +287,7 @@ proof fn lemma_pump_end(
         s1.slots.dom() == v0.slots.dom().insert(cc),
         pump_step(v0.slots[cc].q, now, rs, s1.slots[cc].q, ev, prog),
         units_frame(v0, s1, Some(cc)),
+        s1.slots[cc].started == v0.slots[cc].started,
         s1.hist == v0.hist,
         s1.route == v0.route,
     ensures
@@ -436,6 +439,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             backlog: ring_view(self.backlog.items()),
             ..base0
         };
+        proof {
+            lemma_chain_hs(qs, ts, cc);
+        }
         self.put_back(c, x, pumped, kept, Ghost(a), Ghost(base0), Ghost(base), Ghost(qs), Ghost(ts), Ghost(td), Ghost(i1), Ghost(gh0), Tracked(b))
     }
 
@@ -555,6 +561,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             &&& slot_base(g, base.slots[c as u64])
             &&& g.hshake == !qs.last().v_conn_spec().v_live(PacketKind::OneRtt)
         }
+        &&& kept ==> hs_slot_ok(base.slots[c as u64], c as u64, base.timers)
         &&& kept ==> self.route.view() == ts.last()
         &&& !kept ==> td == self.route.view() && quic::api::route::route_step_remove_conn(ts.last(), td, c as u64)
             && slot_droppable(qs.last())
@@ -686,6 +693,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
                 &&& slot_base(g, base.slots[c as u64])
                 &&& g.hshake == !qs.last().v_conn_spec().v_live(PacketKind::OneRtt)
             },
+            kept ==> hs_slot_ok(base.slots[c as u64], c as u64, base.timers),
             kept ==> self.route.view() == ts.last(),
             !kept ==> td == self.route.view() && quic::api::route::route_step_remove_conn(ts.last(), td, c as u64)
                 && slot_droppable(qs.last()),
@@ -870,6 +878,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost ks = part_ranges(rand_of(rnd@).conn);
         proof {
             assert(timeout_step(q0, now, rr@, g.q.view(), ev@));
+            quictls::api::lemma_hs_dl(q0, g.q.view());
+            lemma_slot_hs(v0, cc, g.q.view());
             assert(tail_pre::<S>(v0.route, cc, g.q.view(), ks)) by {
                 assert(rr@ == rand_of(rnd@).conn);
                 S::lemma_routed(q0, g.q.view(), arbitrary(), arbitrary(), arbitrary(), now, arbitrary(), rr@, ev@,
@@ -960,6 +970,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let ghost ks = rand_ranges(rand_of(rnd@));
         proof {
             assert(pump_step(q0, now, qs_rand(rr), g.q.view(), ev@, prog));
+            quictls::api::lemma_hs_dl(q0, g.q.view());
+            lemma_slot_hs(v0, cc, g.q.view());
             assert(tail_pre::<S>(v0.route, cc, g.q.view(), ks)) by {
                 S::lemma_routed(q0, g.q.view(), arbitrary(), arbitrary(), arbitrary(), now, qs_rand(rr), arbitrary(), ev@,
                     prog, arbitrary(), arbitrary(), arbitrary());
@@ -1100,6 +1112,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> Units<'a> for UnitsG<'a, S, R> {
             assert(u.slots_ok(None));
             assert(u.free_ok());
             assert(u.tables_ok());
+            reveal(hs_armed);
             assert(u.view_ok());
             lemma_routes_boot::<S>(v.route);
         }
