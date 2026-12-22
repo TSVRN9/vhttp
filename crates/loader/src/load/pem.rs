@@ -4,6 +4,7 @@
 //! Inside a block (§3) the lines are base64 text (§4 of RFC 4648 via `load::b64`) up to the matching
 //! `-----END <label>-----`. Each octet is read a bounded number of times (O(d)).
 use crate::load::b64::*;
+use crate::load::octets::Octets;
 use crate::load::pemshape::*;
 use byteq::budget::{tick, Budget};
 use byteq::wipe::*;
@@ -17,8 +18,8 @@ pub struct SpecPemBlock {
 }
 
 pub struct PemBlock {
-    pub label: Vec<u8>,
-    pub der: Vec<u8>,
+    pub label: Octets,
+    pub der: Octets,
 }
 
 impl View for PemBlock {
@@ -939,10 +940,35 @@ pub fn forget_blocks(bs: &mut Vec<PemBlock>, Tracked(bud): Tracked<&mut Budget>)
             lemma_out_size_upto(sb, i + 1);
         }
         tick(Tracked(bud), 1);
-        forget(&mut bs[i].der, Tracked(bud));
+        bs[i].der.forget(Tracked(bud));
         i += 1;
     }
     assert(sb.take(sb.len() as int) =~= sb);
+}
+
+/// The blocks let go, one unit each.
+pub fn free_blocks(bs: Vec<PemBlock>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(bud).n() >= bs@.len(),
+    ensures
+        old(bud).n() - final(bud).n() == bs@.len(),
+{
+    let ghost b0 = bud.n();
+    let mut v = bs;
+    while v.len() > 0
+        invariant
+            b0 == old(bud).n(),
+            b0 >= bs@.len(),
+            v@.len() <= bs@.len(),
+            b0 - bud.n() == bs@.len() - v@.len(),
+        decreases v@.len(),
+    {
+        tick(Tracked(bud), 1);
+        if let Some(x) = v.pop() {
+            x.label.free();
+            x.der.free();
+        }
+    }
 }
 
 /// What a line is to the scan.
@@ -1029,7 +1055,7 @@ pub fn pem(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<PemBl
         },
         match r {
             None => true,
-            Some(v) => pem_out_size(v.deep_view()) <= b@.len(),
+            Some(v) => pem_out_size(v.deep_view()) + v@.len() <= b@.len(),
         },
         0 <= old(bud).n() - final(bud).n() <= 12 * b@.len(),
 {
@@ -1066,8 +1092,8 @@ pub fn pem(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<PemBl
             b0 >= 12 * b@.len(),
             0 <= b0 - bud.n(),
             b0 - bud.n() + 3 * (rs@.len() + tlen(rs@)) <= len + 10 * i,
-            pem_out_size(blocks.deep_view()) + (if inside {
-                1 + label@.len() + tlen(rs@)
+            pem_out_size(blocks.deep_view()) + blocks@.len() + (if inside {
+                2 + label@.len() + tlen(rs@)
             } else {
                 0
             }) <= i,
@@ -1099,12 +1125,13 @@ pub fn pem(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<PemBl
                 match d {
                     None => {
                         forget_blocks(&mut blocks, Tracked(bud));
+                        free_blocks(blocks, Tracked(bud));
                         return None;
                     },
                     Some(d) => {
                         let ghost old_blocks = blocks.deep_view();
                         let ghost sb = SpecPemBlock { label: label@, der: d@ };
-                        blocks.push(PemBlock { label, der: d });
+                        blocks.push(PemBlock { label: Octets::of(label), der: Octets::of(d) });
                         label = Vec::new();
                         proof {
                             assert(blocks.deep_view() =~= old_blocks.push(sb));
@@ -1125,6 +1152,7 @@ pub fn pem(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<PemBl
             },
             PemLine::Bad => {
                 forget_blocks(&mut blocks, Tracked(bud));
+                free_blocks(blocks, Tracked(bud));
                 return None;
             },
         }
@@ -1132,6 +1160,7 @@ pub fn pem(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<PemBl
     }
     if inside {
         forget_blocks(&mut blocks, Tracked(bud));
+        free_blocks(blocks, Tracked(bud));
         None
     } else {
         Some(blocks)

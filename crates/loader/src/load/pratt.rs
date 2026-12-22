@@ -1316,6 +1316,35 @@ proof fn lemma_factors_size_nonneg(fs: Seq<Factor>)
 }
 
 /// kp and kq are within the certificate's size.
+/// A node and a factor each count in the size.
+pub proof fn lemma_kc_counts(c: &KeyCert)
+    ensures
+        c.nodes@.len() + c.fs@.len() <= kc_size(*c),
+{
+    lemma_nodes_count(c.nodes@);
+    lemma_factors_count(c.fs@);
+}
+
+proof fn lemma_nodes_count(ns: Seq<Node>)
+    ensures
+        ns.len() <= nodes_size(ns),
+    decreases ns.len(),
+{
+    if ns.len() > 0 {
+        lemma_nodes_count(ns.drop_last());
+    }
+}
+
+proof fn lemma_factors_count(fs: Seq<Factor>)
+    ensures
+        fs.len() <= factors_size(fs),
+    decreases fs.len(),
+{
+    if fs.len() > 0 {
+        lemma_factors_count(fs.drop_last());
+    }
+}
+
 pub proof fn lemma_kc_pq_le(c: &KeyCert)
     ensures
         c.kp@.len() + c.kq@.len() <= kc_size(*c),
@@ -1458,6 +1487,40 @@ fn forget_factors(fs: &mut Vec<Factor>, Tracked(bud): Tracked<&mut Budget>)
         i += 1;
     }
     assert(s.take(s.len() as int) =~= s);
+}
+
+/// `forget_cert`'s certificate let go, one unit per node and factor.
+pub fn free_cert(c: KeyCert, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(bud).n() >= c.nodes@.len() + c.fs@.len(),
+    ensures
+        old(bud).n() - final(bud).n() == c.nodes@.len() + c.fs@.len(),
+{
+    let ghost b0 = bud.n();
+    let mut ns = c.nodes;
+    while ns.len() > 0
+        invariant
+            b0 == old(bud).n(),
+            b0 >= c.nodes@.len() + c.fs@.len(),
+            ns@.len() <= c.nodes@.len(),
+            b0 - bud.n() == c.nodes@.len() - ns@.len(),
+        decreases ns@.len(),
+    {
+        tick(Tracked(bud), 1);
+        let _x = ns.pop();
+    }
+    let mut fs = c.fs;
+    while fs.len() > 0
+        invariant
+            b0 == old(bud).n(),
+            b0 >= c.nodes@.len() + c.fs@.len(),
+            fs@.len() <= c.fs@.len(),
+            b0 - bud.n() == c.nodes@.len() + c.fs@.len() - fs@.len(),
+        decreases fs@.len(),
+    {
+        tick(Tracked(bud), 1);
+        let _x = fs.pop();
+    }
 }
 
 proof fn lemma_nodes_size(ns: Seq<Node>, nq: Seq<(u64, u64)>, na: Seq<(u64, u64)>)

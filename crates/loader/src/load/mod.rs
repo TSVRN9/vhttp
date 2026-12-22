@@ -13,6 +13,7 @@ pub mod der;
 pub mod dershape;
 pub mod fixw;
 pub mod names;
+pub mod octets;
 pub mod pem;
 pub mod pemshape;
 pub mod pkcs8;
@@ -29,6 +30,7 @@ use crate::load::der::*;
 use crate::load::names::{names, Names, NAMES_MEM};
 #[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
 use crate::load::names::spec_names;
+use crate::load::octets::Octets;
 use crate::load::pem::*;
 use crate::load::pkcs8::*;
 use crate::load::pratt::*;
@@ -650,7 +652,7 @@ proof fn lemma_c_key_lb(m: nat)
 
 /// `rsa_front`'s work on a PRIVATE KEY block of `a` octets and an RSA KEY CERTIFICATE of `c`.
 spec fn c_rsa_front(a: nat, c: nat) -> nat {
-    30 * c + 64 * (a + c) * (a + c)
+    31 * c + 64 * (a + c) * (a + c)
 }
 
 /// `rsa_primes_x`'s work, as `c_rsa_front`'s.
@@ -661,7 +663,7 @@ spec fn c_rsa_primes(c: nat, a: nat) -> nat {
 /// `c_rsa_front` pays `key_cert` and the certificate's wipe.
 proof fn lemma_c_rsa_front(a: nat, c: nat)
     ensures
-        c_rsa_front(a, c) >= 30 * c,
+        c_rsa_front(a, c) >= 31 * c,
 {
     assert(64 * (a + c) * (a + c) >= 0) by (nonlinear_arith);
 }
@@ -672,7 +674,7 @@ proof fn lemma_c_key_rsa(a: nat, c: nat, w0: nat, w1: nat, wp: nat, wx: nat)
         w0 <= 26 * a + 24,
         w1 <= c_rsa_front(a, c),
         wp <= c_rsa_primes(c, a),
-        wx <= 3 * a + c,
+        wx <= 3 * a + 2 * c,
     ensures
         w0 + w1 + wp + wx <= c_key(a + c),
 {
@@ -693,7 +695,7 @@ proof fn lemma_rsa_arith_bound(n: Seq<u8>, e: Seq<u8>, d: Seq<u8>, p: Seq<u8>, q
         kc_size(*kc) <= cb,
     ensures
         kc_size(*kc) >= 0,
-        30 * cb + c_rsa_arith_ok(n.len(), e.len(), d.len(), p.len(), q.len(), kc.kp@.len(), kc.kq@.len()) <= c_rsa_front(a, cb),
+        31 * cb + c_rsa_arith_ok(n.len(), e.len(), d.len(), p.len(), q.len(), kc.kp@.len(), kc.kq@.len()) <= c_rsa_front(a, cb),
 {
     lemma_kc_pq_le(kc);
     lemma_c_rsa_arith_ok(n.len(), e.len(), d.len(), p.len(), q.len(), kc.kp@.len(), kc.kq@.len());
@@ -775,13 +777,14 @@ fn cross_eq(a: &[u8], s1: usize, e1: usize, b: &[u8], s2: usize, e2: usize, Trac
     true
 }
 
-/// `b == l` for a label constant, at most |l| units.
-fn label_is(b: &Vec<u8>, l: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: bool)
+/// `b == l` for a label constant, at most |l| units and |b|.
+fn label_is(b: &Octets, l: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: bool)
     requires
         old(bu).n() >= l@.len(),
     ensures
         r == (b@ == l@),
         0 <= old(bu).n() - final(bu).n() <= l@.len(),
+        old(bu).n() - final(bu).n() <= b@.len(),
 {
     let r = bytes_eq(b.as_slice(), 0, b.len(), l, Tracked(bu));
     proof {
@@ -866,6 +869,28 @@ fn listen_x(argv: &[Vec<u8>], a: &Args, Tracked(bu): Tracked<&mut Budget>) -> (r
     }
 }
 
+/// A refused chain let go, one unit per certificate.
+fn free_chain(c: Vec<Vec<u8>>, Tracked(bu): Tracked<&mut Budget>)
+    requires
+        old(bu).n() >= c@.len(),
+    ensures
+        old(bu).n() - final(bu).n() == c@.len(),
+{
+    let ghost b0 = bu.n();
+    let mut v = c;
+    while v.len() > 0
+        invariant
+            b0 == old(bu).n(),
+            b0 >= c@.len(),
+            v@.len() <= c@.len(),
+            b0 - bu.n() == c@.len() - v@.len(),
+        decreases v@.len(),
+    {
+        tick(Tracked(bu), 1);
+        let _x = v.pop();
+    }
+}
+
 fn certs_x(f: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Vec<Vec<u8>>>)
     requires
         old(bu).n() >= 24 * f@.len(),
@@ -911,7 +936,7 @@ fn certs_x(f: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Vec<Vec<u8
             pem_out_size(sb) <= f@.len(),
             0 <= old(bu).n() - b1 <= 12 * f@.len(),
             b1 >= 12 * f@.len(),
-            0 <= b1 - bu.n() <= 12 * pem_out_size(sb.take(i as int)),
+            0 <= b1 - bu.n() <= pem_out_size(sb.take(i as int)),
         decreases bs@.len() - i,
     {
         proof {
@@ -925,13 +950,13 @@ fn certs_x(f: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Vec<Vec<u8
             proof {
                 reveal(spec_certs);
                 assert(sb[i as int].label != l_cert());
+                lemma_tot_der(sb);
             }
+            free_blocks(bs, Tracked(bu));
+            free_chain(out, Tracked(bu));
             return None;
         }
-        if bs[i].der.len() > 0 {
-            tick(Tracked(bu), bs[i].der.len() as u64);
-        }
-        out.push(bs[i].der.clone());
+        out.push(bs[i].der.copied(Tracked(bu)));
         proof {
             assert(bs@[i as int].der@ == sb[i as int].der);
         }
@@ -946,6 +971,7 @@ fn certs_x(f: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<Vec<Vec<u8
         assert(sb.take(bs@.len() as int) =~= sb);
         lemma_tot_der(sb);
     }
+    free_blocks(bs, Tracked(bu));
     Some(out)
 }
 
@@ -980,10 +1006,7 @@ fn keyfile_x(f: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<(Vec<u8>
         if !is_k {
             None
         } else if bs.len() == 1 {
-            if bs[0].der.len() > 0 {
-                tick(Tracked(bu), bs[0].der.len() as u64);
-            }
-            Some((bs[0].der.clone(), None))
+            Some((bs[0].der.copied(Tracked(bu)), None))
         } else {
             proof {
                 assert(sb[1] == bs@[1]@);
@@ -993,18 +1016,13 @@ fn keyfile_x(f: &[u8], Tracked(bu): Tracked<&mut Budget>) -> (r: Option<(Vec<u8>
             if !is_r {
                 None
             } else {
-                if bs[0].der.len() > 0 {
-                    tick(Tracked(bu), bs[0].der.len() as u64);
-                }
-                if bs[1].der.len() > 0 {
-                    tick(Tracked(bu), bs[1].der.len() as u64);
-                }
-                Some((bs[0].der.clone(), Some(bs[1].der.clone())))
+                Some((bs[0].der.copied(Tracked(bu)), Some(bs[1].der.copied(Tracked(bu)))))
             }
         }
     };
     // the blocks' octets are the key's (tr-43): the copies picked are the loader's own to forget
     forget_blocks(&mut bs, Tracked(bu));
+    free_blocks(bs, Tracked(bu));
     r
 }
 
@@ -1046,12 +1064,16 @@ fn forget3(mut d: Vec<u8>, mut p: Vec<u8>, mut q: Vec<u8>, Tracked(bu): Tracked<
 /// A refused key's certificate zeroed and freed (tr-43), moved in as `forget3`'s are.
 fn forget_kc(mut c: KeyCert, Tracked(bu): Tracked<&mut Budget>)
     requires
-        old(bu).n() >= kc_size(c),
+        old(bu).n() >= 2 * kc_size(c),
     ensures
-        old(bu).n() - final(bu).n() == kc_size(c),
+        0 <= old(bu).n() - final(bu).n() <= 2 * kc_size(c),
 {
+    proof {
+        lemma_kc_counts(&c);
+    }
     forget_cert(&mut c, Tracked(bu));
     assert(c.kp@ == zeroed(c.kp@.len()) && c.kq@ == zeroed(c.kq@.len()));
+    free_cert(c, Tracked(bu));
 }
 
 /// The parts of a key `rsa_arith` takes: none longer than n, and n of at most `RSA_PART` octets.
@@ -1225,7 +1247,7 @@ fn key_rsa(
             26 * kd.len() + 24,
             c_rsa_front(kd.len(), c@.len()),
             c_rsa_primes(c@.len(), kd.len()),
-            3 * kd.len() + c@.len(),
+            3 * kd.len() + 2 * c@.len(),
         );
     }
     let mut kcert = match rsa_front(&n, &e, &d, &p, &q, c, Ghost(kd), Tracked(bu)) {
@@ -1237,7 +1259,11 @@ fn key_rsa(
     };
     let primes = rsa_primes_x(&kcert, &p, &q, Ghost(c@), Ghost(kd.len()), Tracked(bu));
     // the certificate names p and q; it is done with (tr-43)
+    proof {
+        lemma_kc_counts(&kcert);
+    }
     forget_cert(&mut kcert, Tracked(bu));
+    free_cert(kcert, Tracked(bu));
     if !primes {
         forget3(d, p, q, Tracked(bu));
         return Err(LoadErr::RsaPrimality);
@@ -1712,7 +1738,7 @@ pub open spec fn c_pre(sa: Seq<Seq<u8>>, sf: Seq<Seq<u8>>, fc: nat, fk: nat) -> 
     c_front(sa, fc) + 17 * fk + 30 + c_key(2 * tot(sf))
 }
 
-/// What `c_pre` leaves pays `chain_x`, `names`, `build_config` and a refused key's wipe: `n` certificates of `t` octets.
+/// What `c_pre` leaves pays `chain_x`, `names`, `build_config` and a refused key's wipe and chain's frees: `n` certificates of `t` octets.
 proof fn lemma_c_load_end(sa: Seq<Seq<u8>>, sf: Seq<Seq<u8>>, fc: nat, fk: nat, n: nat, t: nat)
     requires
         fc <= tot(sf),
@@ -1721,16 +1747,17 @@ proof fn lemma_c_load_end(sa: Seq<Seq<u8>>, sf: Seq<Seq<u8>>, fc: nat, fk: nat, 
         t <= tot(sf),
     ensures
         c_load(sa, sf) - c_pre(sa, sf, fc, fk) >= 710 * n + 164 * t + 1 + c_build_config(cfg_cand(sa, sf)) + 2 * fk,
+        c_load(sa, sf) - c_pre(sa, sf, fc, fk) >= 711 * n + 145 * t + 2 * fk,
 {
 }
 
-/// `c_load` pays `c_pre`, whichever files are read.
+/// `c_load` pays `c_pre`, whichever files are read, and a refused chain's frees.
 proof fn lemma_c_load(sa: Seq<Seq<u8>>, sf: Seq<Seq<u8>>, fc: nat, fk: nat)
     requires
         fc <= tot(sf),
         fk <= tot(sf),
     ensures
-        c_load(sa, sf) >= c_pre(sa, sf, fc, fk),
+        c_load(sa, sf) >= c_pre(sa, sf, fc, fk) + fc,
 {
 }
 
@@ -1904,7 +1931,10 @@ fn load_back(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: 
         lemma_c_load(sa, sf, fc, fk);
     }
     let (mut kd, mut kc) = match keyfile_x(files[a.key].as_slice(), Tracked(bu)) {
-        None => return Err(LoadErr::KeyFile),
+        None => {
+            free_chain(chain, Tracked(bu));
+            return Err(LoadErr::KeyFile);
+        },
         Some(x) => x,
     };
     let ghost kdv = kd@;
@@ -1920,7 +1950,10 @@ fn load_back(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: 
     }
     assert(kd@ == zeroed(kdv.len()));
     let (key, pk) = match ky {
-        Err(e) => return Err(e),
+        Err(e) => {
+            free_chain(chain, Tracked(bu));
+            return Err(e);
+        },
         Ok(x) => x,
     };
     load_end(argv, files, a, listen, chain, key, pk, Ghost(kdv), Ghost(kcv), Tracked(bu))
@@ -2067,6 +2100,7 @@ fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: V
         Err(e) => {
             // a refused key is not used: its secret parts are wiped (tr-43)
             key_drop(key, Tracked(bu));
+            free_chain(chain, Tracked(bu));
             return Err(e);
         },
         Ok(s) => s,
