@@ -748,7 +748,7 @@ Secret labels are from `ct::secret`. Jump classes: **len** public length or boun
 | `aes128_gcm_open#1` | 16-byte compare mask, once | Yes |
 | `p256_public_key#1`, `p256_ecdh#1`, `p256_ecdsa_sign#1`, `#2` | `d == 0` and `d >= n` separately | No, finer than one bit: **F1** |
 | `p256_ecdh#2`, `p256_ecdsa_sign#3`, `#4` | `q.inf`; `r == 0`; `s == 0` | Yes |
-| `fe_from_be#1`, `sec1_decode_exec#1` | Peer coordinate range; on-curve limbs with early exit, finer than one bit but all public | Yes (peer is public) |
+| `fe_from_be`, `sec1_decode_exec` (no declassify since the checker labels a fn per call context: plain branches on public data) | Peer coordinate range; on-curve limbs with early exit, finer than one bit but all public | Yes (peer is public) |
 
 ### Outside crates/crypto, spot-checked
 
@@ -895,6 +895,7 @@ F crypto::sha256::sha256_cat insns=245 jcc=9
 ```
 
 - **2026-12-22, batch 8 on phase-cl-batch8 (cl-retry, cl-declassreq and cl-quicct merged after the cl-zeroise record), rustc 1.98.1, GNU objdump 2.47.20260726.** Dependent extended: quic (`quic::admission`, the Retry token's MAC), 1 `U` line (`U quic crypto::hmac::hmac_sha256_work`), no `D` line, digests and shapes unchanged: cl-declassreq's `ct::declassify` requirements are proof code. Protocol step 2: the line is `U`, a call (the dependents' `D` check passes, so no `crypto::` symbol is defined in libquic and nothing was inlined); no crypto symbol changed, so no symbol read is due.
+- **2026-12-22, batch 11 on phase-cl-batch11 (cl-zeroise2 merged, 38646b8f), rustc 1.98.1, GNU objdump 2.47.20260726.** No crypto source changed; `crates/byteq/src/wipe.rs` gained `wipe12`, `wipe96`, `wipe129` and `wipe579`, and `wipe16` and `wipe32` write their zeros out. One line of the digests file changed: `X byteq ... byteq::wipe::wipe_prefix`. Read whole (update protocol step 2) and compared with the same symbol's dump in the build of 9db339b4, whose digests were the tracked ones: all 38 instructions and their operands are equal, the `cmovb` and the `cmovne` and the five conditional jumps on the public count and length among them. The one difference is a relocation's name, the counter of the `Lanon` constant `panic_bounds_check` is given (64, now 65: the new fns add constants to byteq's unit). `wipe_prefix`'s source did not change either. The other `X` lines, `wipe16`'s and `wipe32`'s included, and all of crypto's lines are equal. Whole-dump md5 (recipe's command on the gate's units): `ac3da89193f17624eec8a339129c9c94`, the cl-zeroise record's. **Clean.** Timing: not re-run (step 4a).
 
 ## Method notes
 

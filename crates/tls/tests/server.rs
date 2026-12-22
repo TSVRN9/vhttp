@@ -174,6 +174,39 @@ fn hrr_then_ch2() {
     assert!(hs.is_complete());
 }
 
+/// `tp_held` shows the parameters' bytes as they arrive, only ever appended to, whole before `PeerParams`; and
+/// ClientHello1's through ClientHello2.
+#[test]
+fn tp_held_grows() {
+    use tls::api::TlsApi;
+    let cfg = ecdsa_cfg();
+    let want = a2_tp();
+    let ch = direct_ch();
+    let mut hs = ServerHandshake::new(&cfg, TP.to_vec());
+    let mut have: Option<usize> = None;
+    for (i, x) in ch.iter().enumerate() {
+        assert_eq!(feed(&mut hs, Level::Initial, &[*x]).0, Ok(()));
+        let held = TlsApi::tp_held(&hs).map(|(t, n)| (t.to_vec(), n));
+        if i + 1 == ch.len() {
+            assert_eq!(held, None);
+        } else if let Some((t, n)) = held {
+            assert_eq!(n, want.len());
+            assert_eq!(t, want[..t.len()]);
+            assert!(t.len() <= have.unwrap_or(0) + 1);
+            have = Some(t.len());
+        } else {
+            assert_eq!(have, None);
+        }
+    }
+    // The extension is the ClientHello's last, so its last byte came with `PeerParams`.
+    assert_eq!(have, Some(want.len() - 1));
+    let mut hs = after_hrr(&cfg);
+    for x in &ch[..ch.len() - 1] {
+        assert_eq!(TlsApi::tp_held(&hs), Some((&want[..], want.len())));
+        assert_eq!(feed(&mut hs, Level::Initial, &[*x]).0, Ok(()));
+    }
+}
+
 fn bad_ch2s() -> Vec<Vec<u8>> {
     let (_, exts) = split_ch(&direct_ch());
     let mut random = direct_ch();

@@ -169,6 +169,31 @@ impl Frags {
     }
 }
 
+/// `walk_run`'s result and the calls it makes, one per node it visits and one per empty child it reaches: its cost, exactly.
+pub(super) open spec fn run_walk(t: Tree<CapVec<u8>>, s: u64, c: nat) -> (nat, bool, nat)
+    decreases t,
+{
+    match t {
+        None => (c, false, 1),
+        Some(b) => if b.key < s {
+            let r = run_walk(b.right, s, c);
+            (r.0, r.1, 1 + r.2)
+        } else {
+            let l = if b.key > s {
+                run_walk(b.left, s, c)
+            } else {
+                (c, false, 0)
+            };
+            if l.1 || b.key != l.0 {
+                (l.0, true, 1 + l.2)
+            } else {
+                let r = run_walk(b.right, s, b.key as nat + b.val@.len());
+                (r.0, r.1, 1 + l.2 + r.2)
+            }
+        },
+    }
+}
+
 /// The in-order walk from `c` (no chunk at or past `s` starts below `c`) through the chunks starting where the bytes
 /// so far end: their end `r`, and whether a chunk past `r` was met (the walk stops there). It enters a subtree only
 /// if it can hold a key in `[s, r]`, so it costs at most `vis(t, s, r)`.
@@ -185,6 +210,7 @@ pub(super) fn walk_run(t: &Tree<CapVec<u8>>, s: u64, c: u64) -> (r: (u64, bool, 
         !r.1 ==> upto(mp(seq(*t)), s as nat, r.0 as nat),
         r.1 ==> mp(seq(*t)).len() > 0 && mp(seq(*t)).last().0 > r.0,
         r.2@ <= vis(*t, s, r.0),
+        (r.0 as nat, r.1, r.2@) == run_walk(*t, s, c as nat),
     decreases *t,
 {
     let ghost mut work: nat = 1;
@@ -425,7 +451,9 @@ pub(super) fn walk_run_b(t: &Tree<CapVec<u8>>, s: u64, c: u64, Ghost(lim): Ghost
         !r.1 ==> upto(mp(seq(*t)), s as nat, r.0 as nat),
         r.1 ==> mp(seq(*t)).len() > 0 && mp(seq(*t)).last().0 > r.0,
         old(bud).n() - final(bud).n() <= vis(*t, s, r.0),
-    decreases *t,
+        (r.0 as nat, r.1, (old(bud).n() - final(bud).n()) as nat) == run_walk(*t, s, c as nat),
+        final(bud).n() < old(bud).n(),
+    decreases old(bud).n(),
 {
     tick(Tracked(bud), 1);
     let ghost n0 = bud.n();

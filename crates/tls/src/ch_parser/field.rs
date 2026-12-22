@@ -143,6 +143,20 @@ impl XChS {
         }
     }
 
+    /// A keeping parse's transport parameters so far.
+    pub fn held<'k>(&self, kept: &'k ChKept) -> (r: Option<(&'k [u8], usize)>)
+        requires self.wf(), kept.wf(), self.wf_c(kept), self.keeps,
+        ensures
+            r is Some == crate::tp_held::rw_held(self@.xb.w) is Some,
+            r matches Some((t, n)) ==> crate::tp_held::rw_held(self@.xb.w) == Some((t@, n as nat)),
+    {
+        if self.ph < 4 {
+            None
+        } else {
+            self.xw.held(kept)
+        }
+    }
+
     pub proof fn lemma_xl(&self)
         requires self.wf(),
         ensures

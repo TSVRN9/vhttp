@@ -934,6 +934,34 @@ impl<'a> ServerHandshake<'a> {
         }
     }
 
+    /// The client's transport parameters so far (`tp_held::hs_held`) and their declared length: a slice of the
+    /// parser's kept bytes, found in constant time.
+    pub fn tp_held(&self) -> (r: Option<(&[u8], usize)>)
+        requires
+            self.wf(),
+        ensures
+            r is Some == crate::tp_held::hs_held(self@) is Some,
+            r matches Some((t, n)) ==> crate::tp_held::hs_held(self@) == Some((t@, n as nat)) && t@.len() <= n <= 0xffff,
+    {
+        hide(rfc_client_hello);
+        hide(ch_run);
+        proof {
+            reveal(ServerHandshake::phase_ok);
+            reveal(ServerHandshake::hrr_ok);
+            reveal(mach_f);
+            let b = if self.phase is Start { body_of(self.rd_i@) } else { self.b1@ };
+            crate::tp_held::lemma_run_tab(self.tab(), tab_of(Seq::empty()), b);
+            crate::tp_held::lemma_ch_held_len(b);
+            if self.phase is HrrSent {
+                crate::tp_held::lemma_held_ok(b);
+            }
+        }
+        match self.phase {
+            SpecPhase::Start | SpecPhase::HrrSent => self.p1.held(),
+            _ => None,
+        }
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc8446#appendix-E.5
     //# In order to allow applications to implement this kind of
     //# processing, TLS implementations MUST provide a way for the
@@ -2767,6 +2795,10 @@ impl<'a> crate::api::TlsApi<'a> for ServerHandshake<'a> {
 
     fn pending(&self, level: Level) -> (r: bool) {
         ServerHandshake::pending(self, level)
+    }
+
+    fn tp_held(&self) -> (r: Option<(&[u8], usize)>) {
+        ServerHandshake::tp_held(self)
     }
 
     fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {
