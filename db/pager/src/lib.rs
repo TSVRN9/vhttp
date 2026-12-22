@@ -2,10 +2,12 @@
 //! what a crash in each call leaves; `pager`, one page transaction at a time with allocation; `redo`, what a log record does to
 //! the pages; `vol`, atomic batches of page writes with recovery; `fmt`, numbers in pages; `check`,
 //! what `open` looks at when it may assume nothing of the file.
+pub mod cache;
 pub mod check;
 pub mod duo;
 pub mod fmt;
 pub mod kv;
 pub mod pager;
 pub mod redo;
+pub mod table;
 pub mod vol;

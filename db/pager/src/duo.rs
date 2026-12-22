@@ -7,6 +7,9 @@ use crate::fmt::{le64, lemma_le64_inj, zeros};
 use crate::redo::Pgs;
 use db_disk::crc::*;
 use db_disk::disk::*;
+#[allow(unused_imports)]
+#[cfg(verus_only)]
+use db_disk::log::DATA;
 use db_disk::page::*;
 use db_disk::part::*;
 #[allow(unused_imports)]
@@ -472,6 +475,17 @@ impl<D: Disk> Duo<D> {
                 assert(self.file.part().on(d).crash_image(file_of(self.n(), img)));
             }
         }
+    }
+
+    /// The records in the log fit in its blocks.
+    pub proof fn lemma_size(&self)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            encode(self.log()@.synced).len() <= DATA * (self.n() - 1),
+    {
+        self.log.lemma_size(self.dev@);
     }
 
     /// After a step of the log.

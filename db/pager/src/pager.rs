@@ -2,6 +2,7 @@
 //! head of the free list, the high-water mark and the root; a free page holds the number of the next one (0: none).
 use crate::fmt::*;
 use crate::redo::*;
+use crate::table::*;
 use crate::vol::*;
 use db_disk::disk::*;
 use db_disk::page::PAGE;
@@ -200,9 +201,8 @@ pub proof fn lemma_used_map(w: Pgs, m: Meta, fl: Seq<u64>)
 
 pub struct Pager<D: Disk> {
     vol: Vol<D>,
-    /// This transaction's pages, by number, and the list of those numbers.
-    dirty: Vec<Option<Vec<u8>>>,
-    ids: Vec<u64>,
+    /// This transaction's pages.
+    dirty: Table,
     /// The allocator now, and as committed.
     m: Meta,
     m0: Meta,
@@ -214,24 +214,18 @@ pub struct Pager<D: Disk> {
     w0: Ghost<nat>,
 }
 
-pub open spec fn working(s: Pgs, dirty: Seq<Option<Vec<u8>>>) -> Pgs {
-    Seq::new(s.len(), |b: int| or(opt(dirty[b]), s[b]))
-}
-
-pub open spec fn listed(dirty: Seq<Option<Vec<u8>>>, ids: Seq<u64>) -> bool {
-    &&& forall|i: int, j: int| #![trigger ids[i], ids[j]] 0 <= i < j < ids.len() ==> ids[i] != ids[j]
-    &&& forall|i: int| 0 <= i < ids.len() ==> #[trigger] ids[i] < dirty.len() && dirty[ids[i] as int] is Some
-    &&& forall|b: int| 0 <= b < dirty.len() && #[trigger] dirty[b] is Some ==> ids.contains(b as u64)
-    &&& forall|b: int| 0 <= b < dirty.len() ==> (#[trigger] dirty[b] matches Some(d) ==> d@.len() == PAGE)
+/// `s` under the pages `dirty`.
+pub open spec fn working(s: Pgs, dirty: Map<u64, Seq<u8>>) -> Pgs {
+    Seq::new(s.len(), |b: int| or(at(dirty, b), s[b]))
 }
 
 impl<D: Disk> Pager<D> {
     pub closed spec fn inv(&self) -> bool {
         &&& self.vol.inv()
-        &&& self.vol.pgs().len() <= u64::MAX
-        &&& self.dirty@.len() == self.vol.pgs().len()
-        &&& listed(self.dirty@, self.ids@)
-        &&& self.ids@.len() + self.w0@ <= self.w@
+        &&& self.vol.pgs().len() < usize::MAX
+        &&& self.dirty.inv()
+        &&& paged(self.dirty@, self.vol.pgs().len())
+        &&& self.dirty@.len() + self.w0@ <= self.w@
         &&& !self.dead() ==> {
             &&& alloc_ok(self.now(), self.m, self.fl@)
             &&& formed(self.vol.pgs(), self.m0, self.fl0@)
@@ -262,7 +256,7 @@ impl<D: Disk> Pager<D> {
 
     /// No transaction is under way: everything is as committed.
     pub closed spec fn clean(&self) -> bool {
-        self.ids@.len() == 0 && self.m == self.m0 && self.fl@ == self.fl0@
+        self.dirty@.len() == 0 && self.m == self.m0 && self.fl@ == self.fl0@
     }
 
     pub closed spec fn meta(&self) -> Meta {
@@ -288,7 +282,7 @@ impl<D: Disk> Pager<D> {
 
     /// Pages this transaction has changed.
     pub closed spec fn pending(&self) -> nat {
-        self.ids@.len()
+        self.dirty@.len()
     }
 
     /// Each call changes at most one page.
@@ -299,6 +293,27 @@ impl<D: Disk> Pager<D> {
             self.writes_before() + self.pending() <= self.ghost_writes(),
             self.clean() ==> self.pending() == 0,
     {
+    }
+
+    /// Pages in memory besides the cache's `SETS * WAYS`: those the log holds, and those this transaction has changed.
+    pub closed spec fn held(&self) -> nat {
+        self.vol.held() + self.pending()
+    }
+
+    /// Memory does not grow with the file: it is what the log has blocks and the transaction has pages.
+    pub proof fn lemma_held(&self)
+        requires
+            self.inv(),
+            !self.dead(),
+        ensures
+            self.held() <= self.log_blocks() + self.pending(),
+    {
+        self.vol.lemma_held();
+    }
+
+    /// Blocks the empty log has room for. The same over a store's whole life.
+    pub closed spec fn log_blocks(&self) -> nat {
+        self.vol.cap()
     }
 
     /// The device. Its `trace` is the past: every state it was in.
@@ -361,7 +376,7 @@ impl<D: Disk> Pager<D> {
             self.now() == self.pgs(),
             self.pgs().len() <= u64::MAX,
     {
-        lemma_none_listed(self.dirty@, self.ids@);
+        lemma_no_dirty(self.dirty@);
     }
 
     pub fn root(&self) -> (r: u64)
@@ -410,10 +425,8 @@ impl<D: Disk> Pager<D> {
             r matches Err(e) ==> e is Read || e is Corrupt,
             self.now()[id as int] is Some && r is Err ==> self.faulty(),
     {
-        let _n = self.dirty.len();
-        assert(id < _n);
-        assert(self.now()[id as int] == or(opt(self.dirty@[id as int]), self.pgs()[id as int]));
-        if let Some(d) = &self.dirty[id as usize] {
+        assert(self.now()[id as int] == or(at(self.dirty@, id as int), self.pgs()[id as int]));
+        if let Some(d) = self.dirty.get(id) {
             return Ok(copy(d));
         }
         self.vol.read(id)
@@ -421,40 +434,23 @@ impl<D: Disk> Pager<D> {
 
     fn put(&mut self, id: u64, d: Vec<u8>)
         requires
-            listed(old(self).dirty@, old(self).ids@),
-            old(self).dirty@.len() == old(self).vol.pgs().len(),
-            old(self).dirty@.len() <= u64::MAX,
-            id < old(self).dirty@.len(),
+            old(self).dirty.inv(),
+            paged(old(self).dirty@, old(self).vol.pgs().len()),
+            old(self).vol.pgs().len() < usize::MAX,
+            id < old(self).vol.pgs().len(),
             d@.len() == PAGE,
         ensures
-            listed(final(self).dirty@, final(self).ids@),
-            final(self).dirty@.len() == old(self).dirty@.len(),
+            final(self).dirty.inv(),
+            paged(final(self).dirty@, old(self).vol.pgs().len()),
             final(self).now() == old(self).now().update(id as int, Some(d@)),
-            final(self).ids@.len() <= old(self).ids@.len() + 1,
-            *final(self) == (Pager { dirty: final(self).dirty, ids: final(self).ids, ..*old(self) }),
+            final(self).dirty@.len() <= old(self).dirty@.len() + 1,
+            *final(self) == (Pager { dirty: final(self).dirty, ..*old(self) }),
     {
-        let ghost (d0, i0) = (self.dirty@, self.ids@);
-        if self.dirty[id as usize].is_none() {
-            self.ids.push(id);
-        }
-        self.dirty.set(id as usize, Some(d));
         proof {
-            let (d1, i1) = (self.dirty@, self.ids@);
-            assert forall|b: int| 0 <= b < d1.len() && #[trigger] d1[b] is Some implies i1.contains(b as u64) by {
-                if b == id {
-                    if d0[b] is None {
-                        assert(i1.last() == id);
-                    }
-                } else {
-                    assert(d0[b] is Some);
-                }
-                if d0[b] is Some {
-                    let k = choose|k: int| 0 <= k < i0.len() && i0[k] == b as u64;
-                    assert(i1[k] == b as u64);
-                }
-            }
-            assert(self.now() =~= old(self).now().update(id as int, Some(d@)));
+            lemma_fewer(self.dirty@, self.vol.pgs().len());
         }
+        self.dirty.set(id, d);
+        assert(self.now() =~= old(self).now().update(id as int, Some(d@)));
     }
 
     /// Drops the transaction: everything is as committed again.
@@ -471,36 +467,12 @@ impl<D: Disk> Pager<D> {
             final(self).ghost_writes() == old(self).ghost_writes(),
             final(self).faulty() == old(self).faulty(),
     {
-        let ghost v = self.vol;
-        while self.ids.len() > 0
-            invariant
-                self.vol == v,
-                self.m0 == old(self).m0,
-                self.fl0 == old(self).fl0,
-                self.dirty@.len() == old(self).dirty@.len(),
-                self.dirty@.len() <= u64::MAX,
-                listed(self.dirty@, self.ids@),
-            ensures
-                self.ids@.len() == 0,
-            decreases self.ids@.len(),
-        {
-            let ghost (d0, i0) = (self.dirty@, self.ids@);
-            let id = match self.ids.pop() {
-                Some(id) => id,
-                None => break,
-            };
-            proof {
-                lemma_unlist(d0, i0);
-            }
-            let _n = self.dirty.len();
-            assert(id < _n);
-            self.dirty.set(id as usize, None);
-        }
+        self.dirty = Table::new();
         self.m = self.m0;
         self.fl = Ghost(self.fl0@);
         self.w0 = Ghost(self.w@);
         proof {
-            lemma_none_listed(self.dirty@, self.ids@);
+            lemma_no_dirty(self.dirty@);
         }
     }
 
@@ -543,54 +515,19 @@ impl<D: Disk> Pager<D> {
             lemma_formed(o.now(), o.m, o.fl@);
         }
         let ghost d1 = self.dirty@;
-        let mut ws: Vec<(u64, Vec<u8>)> = Vec::with_capacity(self.ids.len());
-        while self.ids.len() > 0
-            invariant
-                *self == (Pager { dirty: self.dirty, ids: self.ids, ..o }),
-                listed(self.dirty@, self.ids@),
-                self.dirty@.len() == d1.len(),
-                d1.len() <= u64::MAX,
-                forall|j: int| 0 <= j < ws@.len() ==> (#[trigger] ws@[j]).0 < d1.len() && ws@[j].1@.len() == PAGE,
-                forall|b: int| 0 <= b < d1.len() ==> or(#[trigger] last_write(ws@, b), opt(self.dirty@[b])) == opt(d1[b]),
-                forall|b: int| 0 <= b < d1.len() && #[trigger] self.dirty@[b] is Some ==> last_write(ws@, b) is None,
-            ensures
-                self.ids@.len() == 0,
-            decreases self.ids@.len(),
-        {
-            let ghost (e0, i0, w0) = (self.dirty@, self.ids@, ws@);
-            let id = match self.ids.pop() {
-                Some(id) => id,
-                None => break,
-            };
-            proof {
-                lemma_unlist(e0, i0);
-            }
-            let mut x: Option<Vec<u8>> = None;
-            self.dirty.set_and_swap(id as usize, &mut x);
-            if let Some(d) = x {
-                ws.push((id, d));
-                proof {
-                    assert(ws@.drop_last() =~= w0);
-                    assert forall|b: int| 0 <= b < d1.len() implies or(#[trigger] last_write(ws@, b), opt(self.dirty@[b])) == opt(d1[b]) by {
-                        assert(or(last_write(w0, b), opt(e0[b])) == opt(d1[b]));
-                    }
-                    assert forall|b: int| 0 <= b < d1.len() && #[trigger] self.dirty@[b] is Some implies last_write(ws@, b) is None by {
-                        assert(e0[b] is Some);
-                    }
-                }
-            }
-        }
+        let ws = self.dirty.drain();
         proof {
-            lemma_none_listed(self.dirty@, self.ids@);
-            assert(put_all(o.pgs(), ws@) =~= t) by {
-                assert(working(o.pgs(), d1) == t);
-                assert forall|b: int| 0 <= b < d1.len() implies or(#[trigger] last_write(ws@, b), o.pgs()[b]) == t[b] by {
-                    assert(or(last_write(ws@, b), opt(self.dirty@[b])) == opt(d1[b]));
-                    assert(working(o.pgs(), d1)[b] == or(opt(d1[b]), o.pgs()[b]));
-                }
+            assert(working(o.pgs(), d1) == t);
+            assert forall|b: int| 0 <= b < t.len() implies or(#[trigger] last_write(ws@, b), o.pgs()[b]) == t[b] by {
+                lemma_drained(ws@, d1, b);
+                assert(working(o.pgs(), d1)[b] == or(at(d1, b), o.pgs()[b]));
             }
+            assert(put_all(o.pgs(), ws@) =~= t);
         }
         self.w0 = Ghost(self.w@);
+        proof {
+            lemma_no_dirty(self.dirty@);
+        }
         match self.vol.commit(ws) {
             Ok(_) => {
                 self.m0 = self.m;
@@ -625,8 +562,7 @@ impl<D: Disk> Pager<D> {
         let n = vol.len();
         let p = Pager {
             vol,
-            dirty: nones(n),
-            ids: Vec::new(),
+            dirty: Table::new(),
             m,
             m0: m,
             fl: Ghost(fl),
@@ -636,7 +572,7 @@ impl<D: Disk> Pager<D> {
             w0: Ghost(0),
         };
         proof {
-            lemma_none_listed(p.dirty@, p.ids@);
+            lemma_no_dirty(p.dirty@);
         }
         p
     }
@@ -780,47 +716,44 @@ pub open spec fn is_formed(s: Pgs) -> bool {
     exists|m: Meta, fl: Seq<u64>| #[trigger] formed(s, m, fl)
 }
 
-proof fn lemma_unlist(d0: Seq<Option<Vec<u8>>>, i0: Seq<u64>)
+proof fn lemma_no_dirty(m: Map<u64, Seq<u8>>)
     requires
-        listed(d0, i0),
-        i0.len() > 0,
-        d0.len() <= u64::MAX,
+        m.len() == 0,
     ensures
-        i0.last() < d0.len(),
-        d0[i0.last() as int] is Some,
-        listed(d0.update(i0.last() as int, None), i0.drop_last()),
+        forall|s: Pgs| #[trigger] working(s, m) == s,
 {
-    let id = i0.last();
-    let (d1, i1) = (d0.update(id as int, None), i0.drop_last());
-    assert(i0[i0.len() - 1] == id);
-    assert forall|i: int| 0 <= i < i1.len() implies #[trigger] i1[i] < d1.len() && d1[i1[i] as int] is Some by {
-        assert(i0[i] == i1[i]);
-        assert(i0[i] != i0[i0.len() - 1]);
-    }
-    assert forall|b: int| 0 <= b < d1.len() && #[trigger] d1[b] is Some implies i1.contains(b as u64) by {
-        assert(b != id);
-        assert(d0[b] is Some);
-        assert(i0.contains(b as u64));
-        let k = choose|k: int| 0 <= k < i0.len() && i0[k] == b as u64;
-        assert(i1[k] == b as u64);
+    assert(m.dom() =~= Set::empty());
+    assert forall|s: Pgs| #[trigger] working(s, m) == s by {
+        assert(working(s, m) =~= s);
     }
 }
 
-proof fn lemma_none_listed(d: Seq<Option<Vec<u8>>>, i: Seq<u64>)
+/// A list of the pages writes what they are.
+proof fn lemma_drained(ws: Seq<(u64, Vec<u8>)>, m: Map<u64, Seq<u8>>, b: int)
     requires
-        listed(d, i),
-        i.len() == 0,
+        lists(ws, m),
+        0 <= b <= u64::MAX,
     ensures
-        forall|b: int| 0 <= b < d.len() ==> #[trigger] d[b] is None,
-        forall|s: Pgs| s.len() == d.len() ==> #[trigger] working(s, d) == s,
+        last_write(ws, b) == at(m, b),
 {
-    assert forall|b: int| 0 <= b < d.len() implies #[trigger] d[b] is None by {
-        if d[b] is Some {
-            assert(i.contains(b as u64));
-        }
+    if last_write(ws, b) is Some {
+        lemma_last_write(ws, b);
+    } else if m.contains_key(b as u64) {
+        let j = choose|j: int| 0 <= j < ws.len() && (#[trigger] ws[j]).0 == b as u64;
+        lemma_written(ws, j);
     }
-    assert forall|s: Pgs| s.len() == d.len() implies #[trigger] working(s, d) == s by {
-        assert(working(s, d) =~= s);
+}
+
+proof fn lemma_written(ws: Seq<(u64, Vec<u8>)>, j: int)
+    requires
+        0 <= j < ws.len(),
+    ensures
+        last_write(ws, ws[j].0 as int) is Some,
+    decreases ws.len(),
+{
+    if ws.last().0 != ws[j].0 {
+        assert(ws.drop_last()[j] == ws[j]);
+        lemma_written(ws.drop_last(), j);
     }
 }
 

@@ -92,6 +92,23 @@ pub open spec fn wal_reopens(m: Media) -> spec_fn(Image) -> bool {
 
 // --- format lemmas ---
 
+proof fn lemma_flat_len(ps: Seq<Seq<u8>>)
+    requires
+        forall|i: int| 0 <= i < ps.len() ==> (#[trigger] ps[i]).len() <= DATA,
+    ensures
+        flat(ps).len() <= DATA * ps.len(),
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        let t = ps.drop_last();
+        assert forall|i: int| 0 <= i < t.len() implies (#[trigger] t[i]).len() <= DATA by {
+            assert(t[i] == ps[i]);
+        }
+        lemma_flat_len(t);
+        assert(ps[ps.len() - 1].len() <= DATA);
+    }
+}
+
 proof fn lemma_flat_add(a: Seq<Seq<u8>>, b: Seq<Seq<u8>>)
     ensures
         flat(a + b) == flat(a) + flat(b),
@@ -481,6 +498,18 @@ impl Wal {
         &&& n <= u32::MAX
         &&& encode(self@.buffered).len() + 4 + n + DATA <= usize::MAX
         &&& chunks_len(encode(self@.buffered).len() + 4 + n) <= self.room()
+    }
+
+    /// The records that are durable fit in the blocks of the log.
+    pub proof fn lemma_size(&self, d: DiskState)
+        requires
+            self.inv(d),
+            !d.dead,
+        ensures
+            encode(self@.synced).len() <= DATA * (self.part().n - 1),
+    {
+        self.log.lemma_sizes(d);
+        lemma_flat_len(self.log@);
     }
 
     /// Between operations a crash loses the buffered records and nothing else.

@@ -924,6 +924,17 @@ impl Log {
         self.part().n - 1 - self@.len()
     }
 
+    /// What the log holds is in blocks it has.
+    pub proof fn lemma_sizes(&self, d: DiskState)
+        requires
+            self.inv(d),
+            !d.dead,
+        ensures
+            self.room() >= 0,
+            forall|i: int| 0 <= i < self@.len() ==> (#[trigger] self@[i]).len() <= DATA,
+    {
+    }
+
     /// Between operations a crash changes nothing.
     pub proof fn lemma_quiet(&self, d: DiskState)
         requires
