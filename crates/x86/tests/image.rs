@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use x86::alloc::{check_alloc, AllocTab};
 use x86::decode::decode;
-use x86::elf::{read_elf, Image};
+use x86::elf::{read_elf, Image, Rel, RelKind};
 use x86::isa::Instr;
 use x86::mem::{check_mem, MemTab};
 use x86::rt_boot::Boot;
@@ -28,10 +28,7 @@ fn image() -> Option<(Image, BTreeMap<String, u64>)> {
 }
 
 fn boot(s: &BTreeMap<String, u64>) -> Boot {
-    Boot {
-        start: s["_start"], main: s["rt_start"], reloc: s["rt_reloc"], rlo: s["__rela_lo"], rhi: s["__rela_hi"],
-        plo: s["__relro_lo"], phi: s["__relro_hi"],
-    }
+    Boot { start: s["_start"], main: s["rt_start"] }
 }
 
 #[test]
@@ -41,6 +38,8 @@ fn the_static_executable_passes_the_proved_checks() {
     assert!(check_alloc(&img, &AllocTab { alloc: s["rt_alloc"], free: s["rt_free"] }), "allocator");
     assert!(check_sys(&img, s["rt_sys6"], s["rt_exit"]), "system-call wrappers");
     assert!(check_boot(&img, &boot(&s)), "start-up");
+    // linked for fixed addresses, one segment per permission: code, constants (those that hold addresses too), and data
+    assert!(img.fixed && img.segs.iter().map(|g| (g.r, g.w, g.x)).eq([(true, false, false), (true, false, true), (true, true, false)]));
 }
 
 /// One wrong byte or address, and each check says no.
@@ -51,20 +50,22 @@ fn the_checks_refuse_a_changed_image() {
         let k = img.segs.iter().position(|g| g.vaddr <= a && a - g.vaddr < g.data.len() as u64).unwrap();
         (k, (a - img.segs[k].vaddr) as usize)
     };
-    // the UD2 after exit_group, the one after `_start`'s mprotect, the immediate of its `and`, and a relocation's offset
-    for (name, o) in [("rt_exit", 7), ("_start", 0x63), ("_start", 0x30), ("__rela_lo", 0)] {
+    // the UD2 after exit_group, `_start`'s first byte, its SETDOITM, its XOR and the UD2 after its CALL
+    for (name, o) in [("rt_exit", 7), ("_start", 0), ("_start", 3), ("_start", 8), ("_start", 0x16)] {
         let (k, i) = at(&img, s[name] + o);
         img.segs[k].data[i] ^= 1;
         assert!(!(check_sys(&img, s["rt_sys6"], s["rt_exit"]) && check_boot(&img, &boot(&s))), "{name}+{o:#x}");
         img.segs[k].data[i] ^= 1;
     }
     assert!(!check_boot(&img, &Boot { main: s["rt_exit"], ..boot(&s) }));
-    assert!(!check_boot(&img, &Boot { rhi: s["__rela_hi"] - 24, ..boot(&s) }));
     img.relro_hi += 4096;
+    assert!(!check_boot(&img, &boot(&s)));
+    img.relro_hi -= 4096;
+    img.rels.push(Rel { off: s["rt_start"], kind: RelKind::Relative, sym: vec![], addend: 0 });
     assert!(!check_boot(&img, &boot(&s)));
 }
 
-/// SYSCALL is an instruction of the code three times: in `rt_sys6`, in `rt_exit` with a UD2 behind it, in `_start`. The
+/// SYSCALL is an instruction of the code twice: in `rt_sys6`, and in `rt_exit` with a UD2 behind it. The
 /// bytes 0F 05 anywhere else must lie inside an instruction of the function there, decoded from its start.
 #[test]
 fn only_the_wrappers_enter_the_kernel() {
@@ -91,5 +92,5 @@ fn only_the_wrappers_enter_the_kernel() {
     }
     found.sort();
     let names: Vec<_> = found.iter().map(|f| f.0.as_str()).collect();
-    assert_eq!(names, ["_start", "rt_exit", "rt_sys6"], "{found:x?}");
+    assert_eq!(names, ["rt_exit", "rt_sys6"], "{found:x?}");
 }

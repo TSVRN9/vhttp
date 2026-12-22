@@ -54,7 +54,6 @@ pub mod refine;
 pub mod rt_code;
 pub mod rt_run;
 pub mod rt_boot;
-pub mod rt_boot_mem;
 pub mod rt_boot_x;
 pub mod rt_more;
 pub mod rt_sys;

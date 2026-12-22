@@ -18,7 +18,8 @@ pub enum RelKind { Relative, GlobDat, JumpSlot, Irelative }
 /// A dynamic relocation: the slot's vaddr, its kind, the symbol name (empty for `Relative`) and the addend.
 pub struct Rel { pub off: u64, pub kind: RelKind, pub sym: Vec<u8>, pub addend: i64 }
 
-pub struct Image { pub segs: Vec<Seg>, pub syms: Vec<Sym>, pub rels: Vec<Rel>, pub relro_lo: u64, pub relro_hi: u64 }
+/// `fixed`: the file is `ET_EXEC`, linked for the addresses in it; else `ET_DYN`, which runs at any base.
+pub struct Image { pub fixed: bool, pub segs: Vec<Seg>, pub syms: Vec<Sym>, pub rels: Vec<Rel>, pub relro_lo: u64, pub relro_hi: u64 }
 
 // ---- views (the Vec fields as sequences) ----
 
@@ -43,12 +44,12 @@ pub open spec fn two64() -> int { 0x1_0000_0000_0000_0000 }
 
 // ---- file header (gABI "ELF Header", x86-64 psABI §4.1) ----
 
-/// ELF64 (EI_CLASS 2), little-endian (EI_DATA 1), EV_CURRENT, `ET_DYN` (3), `EM_X86_64` (62), 64-byte header,
-/// 56-byte program headers, 64-byte section headers, both tables inside the file.
+/// ELF64 (EI_CLASS 2), little-endian (EI_DATA 1), EV_CURRENT, `ET_DYN` (3) or `ET_EXEC` (2), `EM_X86_64` (62), 64-byte
+/// header, 56-byte program headers, 64-byte section headers, both tables inside the file.
 pub open spec fn hdr_ok(b: Seq<u8>) -> bool {
     &&& b.len() >= 64
     &&& b[0] == 0x7fu8 && b[1] == 0x45u8 && b[2] == 0x4cu8 && b[3] == 0x46u8 && b[4] == 2u8 && b[5] == 1u8 && b[6] == 1u8
-    &&& le2(b, 16) == 3 && le2(b, 18) == 62 && le4(b, 20) == 1
+    &&& (le2(b, 16) == 3 || le2(b, 16) == 2) && le2(b, 18) == 62 && le4(b, 20) == 1
     &&& le2(b, 52) == 64 && le2(b, 54) == 56 && le2(b, 58) == 64
     &&& le8(b, 32) + 56 * le2(b, 56) <= b.len()
     &&& le8(b, 40) + 64 * le2(b, 60) <= b.len()
@@ -297,7 +298,7 @@ pub open spec fn rel_in_segs(segs: Seq<Seg>, r: Rel) -> bool {
         && r.off as int + 8 <= segs[k].vaddr as int + segs[k].memsz as int
 }
 
-/// `img` is what the file `b` holds: `b` is the ELF64 little-endian x86-64 `ET_DYN` file whose `PT_LOAD` program headers give `img.segs` (file bytes,
+/// `img` is what the file `b` holds: `b` is the ELF64 little-endian x86-64 file, `ET_EXEC` if `img.fixed` and else `ET_DYN`, whose `PT_LOAD` program headers give `img.segs` (file bytes,
 /// zero fill to `memsz`, R/W/X), whose single `SHT_SYMTAB`'s defined `STT_FUNC` entries are `img.syms` in table
 /// order, whose allocated `SHT_RELA` sections' entries (types RELATIVE, GLOB_DAT, JUMP_SLOT, IRELATIVE only) are
 /// `img.rels` in table order, and whose `PT_GNU_RELRO` (at most one) is `[relro_lo, relro_hi)` (0, 0 if absent).
@@ -305,7 +306,7 @@ pub open spec fn rel_in_segs(segs: Seq<Seg>, r: Rel) -> bool {
 /// section headers, not `PT_DYNAMIC`: what the start-up code applies is proved against `loaded`, not assumed.
 /// ELF gABI ch. 4 and 5, x86-64 psABI §4.4. Every offset and size is inside the file.
 pub open spec fn elf_image(b: Seq<u8>, img: Image) -> bool {
-    &&& hdr_ok(b)
+    &&& hdr_ok(b) && img.fixed == (le2(b, 16) == 2)
     &&& forall|i: int| 0 <= i < phnum(b) ==> #[trigger] ph_ok(b, i)
     &&& relro_cnt(b, phnum(b) as nat) <= 1
     &&& img.relro_lo as int == relro_lo(b, phnum(b) as nat) && img.relro_hi as int == relro_hi(b, phnum(b) as nat)
@@ -378,13 +379,15 @@ pub open spec fn seg_loadable(g: Seg, base: u64) -> bool {
     base + g.vaddr + g.memsz <= two64() && g.r && !(g.w && g.x)
 }
 
-/// `s` holds `img` at `base`, relocated: every segment's memory is mapped at `base + vaddr`; an address is in `s.wr`
+/// `s` holds `img` at `base`, which is 0 for an `ET_EXEC` file (gABI "Program Header": its `p_vaddr` are the addresses in
+/// memory), relocated: every segment's memory is mapped at `base + vaddr`; an address is in `s.wr`
 /// iff its segment is writable and it is outside RELRO; every byte that is not writable is the file's (zero past the
 /// file data) with each `Relative` slot holding `base + addend`. The bytes of a segment that stays writable are
 /// unconstrained: code that ran earlier may have changed them. Nothing is said of addresses outside the segments,
 /// where the stack and the heap are. False for a relocation of another kind (it would run code of another file), for a
 /// segment that is not `seg_loadable`, and for segments that overlap.
 pub open spec fn loaded(img: Image, base: u64, s: MState) -> bool {
+    &&& img.fixed ==> base == 0
     &&& forall|k: int| 0 <= k < img.rels@.len() ==> (#[trigger] img.rels@[k]).kind is Relative
     &&& forall|k: int| 0 <= k < img.segs@.len() ==> seg_loadable(#[trigger] img.segs@[k], base)
     &&& forall|j: int, k: int| 0 <= j < k < img.segs@.len() ==> {
@@ -442,7 +445,7 @@ pub fn witness_elf_loaded() -> (img: Image)
     segs.push(Seg { vaddr: 0x3000, data: Vec::new(), memsz: 4, r: true, w: true, x: false });
     let mut rels: Vec<Rel> = Vec::new();
     rels.push(Rel { off: 0x1008, kind: RelKind::Relative, sym: Vec::new(), addend: 0x1000 });
-    let img = Image { segs, syms: Vec::new(), rels, relro_lo: 0, relro_hi: 0 };
+    let img = Image { fixed: false, segs, syms: Vec::new(), rels, relro_lo: 0, relro_hi: 0 };
     proof {
         broadcast use vstd::set_lib::range_set_properties;
         broadcast use vstd::set::group_set_lemmas;

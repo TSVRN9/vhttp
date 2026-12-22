@@ -82,22 +82,3 @@ rt_exit:
     ud2
     .size rt_exit, . - rt_exit
     .fill 15, 1, 0xcc
-
-# void rt_reloc(base, lo, hi): applies the RELATIVE relocations of the table [lo, hi). x86::rt_sys::reloc_code
-    .balign 16
-    .globl rt_reloc
-    .type rt_reloc, @function
-rt_reloc:
-.Lreloc:
-    cmp %rdx,%rsi
-    je 3f
-    mov (%rsi),%rax
-    mov 16(%rsi),%rcx
-    add %rdi,%rax
-    add %rdi,%rcx
-    mov %rcx,(%rax)
-    add $24,%rsi
-    jmp .Lreloc
-3: ret
-    .size rt_reloc, . - rt_reloc
-    .fill 15, 1, 0xcc

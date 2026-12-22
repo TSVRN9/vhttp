@@ -353,7 +353,7 @@ pub fn witness_entry() {
         ],
         adts: Vec::new(), consts: Vec::new(), layouts: Vec::new(), allocs: Vec::new(), spans: Vec::new(),
     };
-    let img = Image { segs: Vec::new(), syms: Vec::new(), rels: Vec::new(), relro_lo: 0, relro_hi: 0 };
+    let img = Image { fixed: false, segs: Vec::new(), syms: Vec::new(), rels: Vec::new(), relro_lo: 0, relro_hi: 0 };
     proof {
         lemma_witness(World { img, mem: arbitrary(), m, cp: arbitrary() });
     }

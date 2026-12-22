@@ -98,7 +98,8 @@ is on.
 DOITM, or the CPU does not enumerate it".
 
 - **Start-up still checks the mode where the control exists** (`cl-x86-doit`): it executes SETDOITM and reads the result with
-  RDDOITM. Reading 1 proves the mode is on for the process, and the condition is then checked, not assumed.
+  RDDOITM. Reading 1 proves the mode is on at that moment. For the rest of the run the condition is assumed, here too: the
+  model promises nothing of the mode across a system call.
 - **Elsewhere the condition is assumed.** Both instructions are NOPs there, and user code cannot see the mode.
 - `TRUSTED.md` gets the condition when the model is proved (`cl-x86-land`), not before.
 
@@ -149,8 +150,10 @@ not see, and that differs from host to host.
   P-OS at the C ABI would have added glibc's wrappers, its `malloc` and the dynamic loader to what is trusted.
   - **It is feasible because std is used in one place.** Only `crates/os` (199 lines) uses std's files, sockets, clock and
     environment. The verified crates take only `fmt` and `mem` from it outside tests, which `core` has.
-  - **Position-independent still**, so address randomisation stays. Our `_start` applies the relocations. `loaded` is what
-    it establishes, and it is proved against `run` from the state the kernel hands over.
+  - **At fixed addresses** (coordinator, 2026-12-22, replacing "position-independent still"). The linker fills in every
+    address, so there is nothing to relocate and constants that hold addresses are never writable. That needs no promise about
+    mprotect. Address randomisation of the image is lost; `docs/x86/runtime.md` §4 says what that leaves. `_start` is proved
+    against `run` from the state the kernel hands over to a `loaded` one.
   - **The clock** is read by the system call, not through the kernel's vDSO, which is code outside the image.
   - **Panics abort**: `panic = "abort"`, with a handler that exits. The unwinder, landing pads and backtrace code go.
   - `core` and `alloc` are built from source (`-Zbuild-std`), so that their MIR is in the dump.
@@ -408,7 +411,7 @@ only: it needs no MIR and says nothing of results. The two phases complement eac
 | Microarchitecture below the leakage model | speculation, frequency scaling, contention (as today) |
 | `elf_image`, `loaded`, `mem`'s contracts and the ABI relations as statements | part of what the claim means |
 | The system call contracts (`sys`) | P-OS, read at the SYSCALL instruction (D8). No libc, dynamic loader or unwinder |
-| The constant-time mode DOITM, on hosts where start-up cannot check it | P-CPU's condition, by the owner's ruling (D9) |
+| The constant-time mode DOITM, after start-up's check, and on hosts that have none | P-CPU's condition, by the owner's ruling (D9) |
 | The MIR channel, `ctmir::sem` | the claim meets the source proofs at MIR |
 | **The checker's own executable** | rustc and LLVM compile it, as they do Verus and Z3 |
 
