@@ -49,7 +49,11 @@ fn all() {
     }
     let man = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/ct-driver/manifest.txt");
     let pol = parse_manifests(&vec![std::fs::read(man).unwrap()]).ok().expect("policy");
-    for d in ds.split(',') {
+    // one thread for a dump, at most `TV_JOBS` (default 4) at a time, the largest first
+    let mut ds: Vec<&str> = ds.split(',').collect();
+    ds.sort_by_key(|d| std::fs::metadata(d).map_or(0, |m| m.len()));
+    let (ds, best) = (std::sync::Mutex::new(ds), std::sync::Mutex::new(best));
+    let work = || while let Some(d) = { let d = ds.lock().unwrap().pop(); d } {
         let Some(j) = parse(&std::fs::read(d).unwrap()) else { continue };
         let Some(m) = decode(j) else { println!("{d}: no decode"); continue };
         let Some(tb) = tabs(&m) else { println!("{d}: no tabs"); continue };
@@ -58,13 +62,19 @@ fn all() {
             let Some(ats) = syms.get(&canon(&name)) else { continue };
             let Some(b) = t_inst_body(&m, &tb, i) else { continue };
             for &(at, size) in ats {
+                let t0 = std::time::Instant::now();
                 let (rank, why, more) = one(&img, &m, &tb, &pol, i, b, at, size);
+                if t0.elapsed().as_secs() >= 5 { println!("SLOW {:?} {at:#x} {name}: {why}", t0.elapsed()); }
+                let mut best = best.lock().unwrap();
                 if best.get(&at).map_or(true, |x| x.0 < rank) {
                     best.insert(at, (rank, why, format!("{name} ({size:#x} bytes) {more}")));
                 }
             }
         }
-    }
+    };
+    let jobs = std::env::var("TV_JOBS").ok().and_then(|n| n.parse().ok()).unwrap_or(4);
+    std::thread::scope(|s| for _ in 0..jobs { std::thread::Builder::new().stack_size(4 << 30).spawn_scoped(s, &work).unwrap(); });
+    let best = best.into_inner().unwrap();
     let mut tally: BTreeMap<String, usize> = BTreeMap::new();
     for (at, (_, why, line)) in &best {
         println!("{why}: {at:#x} {line}");

@@ -32,7 +32,7 @@ proof fn lemma_low_and(y: u64, k: u64, n: u8)
     }
 }
 
-fn cst(a: &Arena, t: usize) -> (r: Option<u64>)
+pub fn cst(a: &Arena, t: usize) -> (r: Option<u64>)
     requires a.wf(), a.has(t),
     ensures r matches Some(c) ==> forall|q: Rho| #[trigger] val(a.ns@, q, t) == c,
 {

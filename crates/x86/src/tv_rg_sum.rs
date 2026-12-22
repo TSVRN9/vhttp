@@ -232,6 +232,101 @@ fn at_least(a: &Arena, fs: &Vec<Fact>, v: usize) -> (r: u64)
     lo
 }
 
+/// The `C` of a fact `len - y >= C`, `len` the variable `v`, and `y`.
+fn gap_of(a: &Arena, f: Fact, v: usize) -> (r: Option<(usize, u64)>)
+    requires a.wf(), a.has(f.t),
+    ensures r matches Some((y, c)) ==> a.has(y) && forall|q: Rho| q.vars.len() > v && val(a.ns@, q, f.t) == f.v ==> c <= op_val(Op::Sub, q.vars[v as int], #[trigger] val(a.ns@, q, y)),
+{
+    proof { assert(node_ok(a.ns@[f.t as int], f.t as int)); }
+    if f.v != 0 { return None; }
+    if let Node::Bin(Op::Lt, x, z) = a.ns[f.t] {
+        proof { lemma_node_bin(*a, f.t, Op::Lt, x, z); assert(node_ok(a.ns@[x as int], x as int)); }
+        if let (Node::Bin(Op::Sub, u, y), Node::Const(c)) = (a.ns[x], a.ns[z]) {
+            proof { lemma_node_bin(*a, x, Op::Sub, u, y); }
+            if let Node::Var(w) = a.ns[u] {
+                if w == v { return Some((y, c)); }
+            }
+        }
+    }
+    None
+}
+
+proof fn lemma_gap(p: u64, len: u64, rest: int, c: u64, mc: u64, d: u64, n: u8, e: u64, big: u64, at: u64)
+    requires
+        p + len <= 0x1_0000_0000_0000_0000, at == wrap(p + rest + c), e == wrap(rest + mc), d == wrap(c - mc), e < len, big <= op_val(Op::Sub, len, e), d + n <= big, n >= 1,
+    ensures p <= at, at + n <= p + len,
+{
+    let m = 0x1_0000_0000_0000_0000int;
+    vstd::arithmetic::div_mod::lemma_small_mod((len - e) as nat, m as nat);
+    assert(at == p + e + d) by {
+        vstd::arithmetic::div_mod::lemma_add_mod_noop(rest + mc, c - mc, m);
+        assert(wrap(e + d) == wrap(rest + c));
+        vstd::arithmetic::div_mod::lemma_add_mod_noop_right(p as int, rest + c, m);
+        vstd::arithmetic::div_mod::lemma_add_mod_noop_right(p as int, e + d, m);
+        vstd::arithmetic::div_mod::lemma_small_mod((p + e + d) as nat, m as nat);
+    }
+}
+
+/// An access at an index and a constant `d`: the facts bound the index by the length, and keep the length `d + n` over it.
+#[verifier::spinoff_prover]
+fn in_diff(a: &Arena, fs: &Vec<Fact>, g: Rg, r: usize, at: usize, s: &Sum, n: u8) -> (ok: bool)
+    requires
+        a.wf(), a.has(at), facts_in(a.ns@, fs@), r < 16, g.p < 16, g.len == RLen::Reg(r), g.w == 1, n_ok(n),
+        forall|q: Rho, lay: Layout, s0: MState| #[trigger] pin(q, lay, s0) ==> val(a.ns@, q, at) == wrap(s0.gpr[g.p as int] + add_up(a.ns@, q, s.ts@) + s.c),
+    ensures ok ==> forall|q: Rho, lay: Layout, s0: MState|
+        #![trigger pin(q, lay, s0), val(a.ns@, q, at)]
+        pin(q, lay, s0) && rg_ok(g, lay, s0) && facts_ok(a.ns@, q, fs@) ==> inside(q, g, s0, val(a.ns@, q, at), n),
+{
+    hide(rg_ok);
+    hide(op_val);
+    let mut j: usize = 0;
+    while j < fs.len()
+        invariant
+            a.wf(), a.has(at), facts_in(a.ns@, fs@), r < 16, g.p < 16, g.len == RLen::Reg(r), g.w == 1, n_ok(n),
+            forall|q: Rho, lay: Layout, s0: MState| #[trigger] pin(q, lay, s0) ==> val(a.ns@, q, at) == wrap(s0.gpr[g.p as int] + add_up(a.ns@, q, s.ts@) + s.c),
+        decreases fs@.len() - j,
+    {
+        proof { assert(a.has(fs@[j as int].t)); }
+        if let Some((y, big)) = gap_of(a, fs[j], V_GPR + r) {
+            let m = flat(a, y, 16);
+            let (mc, mts) = (m.c, m.ts);
+            let d = s.c.wrapping_sub(mc);
+            if d <= big && n as u64 <= big - d && same_terms(&s.ts, mts) {
+                let mut k: usize = 0;
+                while k < fs.len()
+                    invariant
+                        a.wf(), a.has(at), a.has(y), facts_in(a.ns@, fs@), r < 16, g.p < 16, g.len == RLen::Reg(r), g.w == 1, n_ok(n), j < fs@.len(), d + n <= big, d == wrap(s.c - mc),
+                        forall|q: Rho, lay: Layout, s0: MState| #[trigger] pin(q, lay, s0) ==> val(a.ns@, q, at) == wrap(s0.gpr[g.p as int] + add_up(a.ns@, q, s.ts@) + s.c),
+                        forall|q: Rho| #[trigger] val(a.ns@, q, y) == wrap(add_up(a.ns@, q, s.ts@) + mc),
+                        forall|q: Rho| q.vars.len() > V_GPR + r && val(a.ns@, q, fs@[j as int].t) == fs@[j as int].v ==> big <= op_val(Op::Sub, q.vars[V_GPR + r], #[trigger] val(a.ns@, q, y)),
+                    decreases fs@.len() - k,
+                {
+                    proof { assert(a.has(fs@[k as int].t)); }
+                    if let Some(e) = bound_of(a, fs[k], r) {
+                        if e == y {
+                            proof {
+                                assert forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(a.ns@, q, at)]
+                                    pin(q, lay, s0) && rg_ok(g, lay, s0) && facts_ok(a.ns@, q, fs@) implies inside(q, g, s0, val(a.ns@, q, at), n) by {
+                                    let (p, len) = (s0.gpr[g.p as int], s0.gpr[r as int]);
+                                    assert(p + rg_len(g, s0) * g.w <= 0x1_0000_0000_0000_0000 && rg_len(g, s0) == len) by { reveal(rg_ok); }
+                                    assert(q.vars[V_GPR + r as int] == len);
+                                    assert(val(a.ns@, q, fs@[k as int].t) == fs@[k as int].v);
+                                    assert(val(a.ns@, q, fs@[j as int].t) == fs@[j as int].v);
+                                    lemma_gap(p, len, add_up(a.ns@, q, s.ts@), s.c, mc, d, n, val(a.ns@, q, y), big, val(a.ns@, q, at));
+                                }
+                            }
+                            return true;
+                        }
+                    }
+                    k += 1;
+                }
+            }
+        }
+        j += 1;
+    }
+    false
+}
+
 /// `tv_step_rg::in_rg` for these accesses.
 #[verifier::spinoff_prover]
 pub fn in_sum(a: &Arena, fs: &Vec<Fact>, g: Rg, at: usize, n: u8) -> (r: bool)
@@ -270,7 +365,9 @@ pub fn in_sum(a: &Arena, fs: &Vec<Fact>, g: Rg, at: usize, n: u8) -> (r: bool)
         }
         return true;
     }
-    if g.w != 1 || n != 1 { return false; }
+    if g.w != 1 { return false; }
+    if in_diff(a, fs, g, r, at, &s, n) { return true; }
+    if n != 1 { return false; }
     let mut k: usize = 0;
     while k < fs.len()
         invariant
