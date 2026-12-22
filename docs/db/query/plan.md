@@ -21,6 +21,5 @@ What `db/query` still needs before an ordinary application can use it, in the or
 Waits for `phase-db-cursor`: a read counts the deleted entries it passes over, and the stretches of keys that a scan searches are bounded for a
 whole statement. Neither is stated today.
 
-The files of other sessions (`store.rs`, `map.rs`, `db/kvdb`, `db/cli`) are left alone; what a piece needs there is written here.
-
-- `db/cli/src/shell.rs` lists every `SqlErr`, so a new error (8, 11) needs a line in it.
+File ownership is a courtesy (the owner, 2026-12-22): a piece edits `store.rs`, `map.rs`, `db/kvdb` or `db/cli` where it needs to, and its commit says so.
+A new error (8, 11) needs a line in `db/cli/src/shell.rs`, which lists every `SqlErr`.
