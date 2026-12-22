@@ -1741,14 +1741,11 @@ fn factor_cheap_x(
     let e_ok = (e >= 1) & (e <= 4096);
     let (r_small, Ghost(w1)) = lt(fr, &two);
     let r_big = !r_small;
-    // c r in a stack buffer of the longest product, 512 + 512 octets (no allocation, CTASM-R17)
-    let mut cr = [0u8; 1024];
-    let mut sx = [0u8; 1024];
-    let mut tx = [0u8; 1024];
-    let mut tpx = [0u8; 1024];
+    // c r in the product's stack buffers (no allocation, CTASM-R17)
+    let mut pb = Prod { acc: [0u8; PW], s: [0u8; PW], t: [0u8; PW], tp: [0u8; PW] };
     let lcr = fc.len() + fr.len();
-    let Ghost(w2) = mul_into(fc, fr, &mut cr, &mut sx, &mut tx, &mut tpx);
-    let (cof, Ghost(w3)) = eqv(vstd::slice::slice_subrange(&cr, 0, lcr), qm1);
+    let Ghost(w2) = mul_into(fc, fr, &mut pb);
+    let (cof, Ghost(w3)) = eqv(vstd::slice::slice_subrange(&pb.acc, 0, lcr), qm1);
     let (r2, Ghost(w4)) = eqv(fr, &two);
     let (rl, Ghost(w5)) = listed_in(oct, nq, i, fr);
     let src = r2 | rl;
@@ -1874,16 +1871,13 @@ fn prod_eq(oct: &[u8], es: &[u16], fr: &[(u64, u64)], f0: usize, f1: usize, t: &
         assert(p >= 256);
         assert(prod_pre(fsn, 0) == 1);
     }
-    // the running product, r^e and their scratch in stack buffers of the largest w, 512, and the longest product,
-    // 1024 (no allocation, CTASM-R17)
+    // the running product, r^e and their scratch in stack buffers of the largest w, 512, and the product's
+    // buffers (no allocation, CTASM-R17)
     let mut acc = [0u8; 512];
     let mut pw = [0u8; 512];
     let mut sq = [0u8; 512];
     let mut mb = [0u8; 512];
-    let mut m = [0u8; 1024];
-    let mut s = [0u8; 1024];
-    let mut tt = [0u8; 1024];
-    let mut tp = [0u8; 1024];
+    let mut pb = Prod { acc: [0u8; PW], s: [0u8; PW], t: [0u8; PW], tp: [0u8; PW] };
     let Ghost(w0) = pad_into(&one, w, &mut acc);
     proof { work = work + w0; }
     let mut ov = false;
@@ -1906,10 +1900,6 @@ fn prod_eq(oct: &[u8], es: &[u16], fr: &[(u64, u64)], f0: usize, f1: usize, t: &
             pw@.len() == 512,
             sq@.len() == 512,
             mb@.len() == 512,
-            m@.len() == 1024,
-            s@.len() == 1024,
-            tt@.len() == 1024,
-            tp@.len() == 1024,
             work == c_pad(1, w as nat) + c_prod_loop(r_lens(fv), w as nat, f0 as nat, k as nat),
             z == (prod_pre(fsn, (k - f0) as nat) == 0),
             (!z && ov) ==> prod_pre(fsn, (k - f0) as nat) >= p,
@@ -1924,16 +1914,13 @@ fn prod_eq(oct: &[u8], es: &[u16], fr: &[(u64, u64)], f0: usize, f1: usize, t: &
             &mut pw,
             &mut sq,
             &mut mb,
-            &mut m,
-            &mut s,
-            &mut tt,
-            &mut tp,
+            &mut pb,
         );
         let pws = vstd::slice::slice_subrange(&pw, 0, w);
         let (pz, Ghost(w2)) = is_zero(pws);
         let zp = !pov & pz;
         let ghost a0 = acc@.subrange(0, w as int);
-        let (mov, Ghost(w3)) = crate::load::fixw::mul_w_io(&mut acc, w, pws, &mut m, &mut s, &mut tt, &mut tp);
+        let (mov, Ghost(w3)) = crate::load::fixw::mul_w_io(&mut acc, w, pws, &mut pb);
         proof {
             let i = (k - f0) as nat;
             assert(fsn[i as int] == (os2ip(r@), e as nat));

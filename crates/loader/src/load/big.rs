@@ -756,35 +756,36 @@ proof fn lemma_mul_lt(a: int, b: int, x: int, y: int)
     ;
 }
 
-/// Octet j of `mul_into`: `acc * 256 + a * bj` in `la + j + 1` octets. Its own function, so the loop over b holds one copy
+/// A product's width at most: `kp * p + 1` of `rsa_arith_ok` (1024 + 512 + 1 octets).
+pub const PW: usize = 1537;
+
+/// A product and its scratch. One argument for the four buffers, their widths in the type: eight words of slices went on
+/// the stack, where LLVM copied them on to the next call by pairs in SSE registers, whose values CT-ASM does not follow.
+pub struct Prod {
+    pub acc: [u8; PW],
+    pub s: [u8; PW],
+    pub t: [u8; PW],
+    pub tp: [u8; PW],
+}
+
+/// Octet j of `mul_into`: `pb.acc * 256 + a * bj` in `la + j + 1` octets. Its own function, so the loop over b holds one copy
 /// of it (LLVM unrolled the loop with the row in it, and CT-ASM bounds every copy).
-#[ct::secret(a, bj, acc, s, t, tp)] #[ct::public(j)]
+#[ct::secret(a, bj, pb)] #[ct::public(j)]
 #[inline(never)]
-fn mul_row_into(a: &[u8], bj: u8, j: usize, acc: &mut [u8], s: &mut [u8], t: &mut [u8], tp: &mut [u8], Ghost(b): Ghost<Seq<u8>>) -> (r: Ghost<nat>)
+fn mul_row_into(a: &[u8], bj: u8, j: usize, pb: &mut Prod, Ghost(b): Ghost<Seq<u8>>) -> (r: Ghost<nat>)
     requires
         j < b.len(),
         bj == b[j as int],
-        a@.len() + b.len() <= old(acc)@.len(),
-        a@.len() + b.len() <= old(s)@.len(),
-        a@.len() + b.len() <= old(t)@.len(),
-        a@.len() + b.len() <= old(tp)@.len(),
-        os2ip(old(acc)@.subrange(0, a@.len() + j)) == os2ip(a@) * os2ip(b.subrange(0, j as int)),
+        a@.len() + b.len() <= PW,
+        os2ip(old(pb).acc@.subrange(0, a@.len() + j)) == os2ip(a@) * os2ip(b.subrange(0, j as int)),
     ensures
-        final(acc)@.len() == old(acc)@.len(),
-        final(s)@.len() == old(s)@.len(),
-        final(t)@.len() == old(t)@.len(),
-        final(tp)@.len() == old(tp)@.len(),
-        os2ip(final(acc)@.subrange(0, a@.len() + j + 1)) == os2ip(a@) * os2ip(b.subrange(0, j + 1)),
+        os2ip(final(pb).acc@.subrange(0, a@.len() + j + 1)) == os2ip(a@) * os2ip(b.subrange(0, j + 1)),
         r@ + 1 == c_mul_row(a@.len(), j as nat),
 {
     let la = a.len();
-    let al = acc.len();
-    proof {
-        assert(la + j + 1 <= al);
-    }
-    let Ghost(w1) = shl8_into(vstd::slice::slice_subrange(acc, 0, la + j), s);
-    let Ghost(w2) = mul_small_into(a, bj, t);
-    let Ghost(w3) = pad_into(vstd::slice::slice_subrange(t, 0, la + 1), la + j + 1, tp);
+    let Ghost(w1) = shl8_into(vstd::slice::slice_subrange(&pb.acc, 0, la + j), &mut pb.s);
+    let Ghost(w2) = mul_small_into(a, bj, &mut pb.t);
+    let Ghost(w3) = pad_into(vstd::slice::slice_subrange(&pb.t, 0, la + 1), la + j + 1, &mut pb.tp);
     proof {
         let bj = b.subrange(0, j + 1);
         assert(bj.drop_last() =~= b.subrange(0, j as int));
@@ -799,38 +800,30 @@ fn mul_row_into(a: &[u8], bj: u8, j: usize, acc: &mut [u8], s: &mut [u8], t: &mu
         lemma_pow_adds(256, la as nat, (j + 1) as nat);
     }
     let Ghost(w4) = add_w_into(
-        vstd::slice::slice_subrange(s, 0, la + j + 1),
-        vstd::slice::slice_subrange(tp, 0, la + j + 1),
-        acc,
+        vstd::slice::slice_subrange(&pb.s, 0, la + j + 1),
+        vstd::slice::slice_subrange(&pb.tp, 0, la + j + 1),
+        &mut pb.acc,
     );
     Ghost(w1 + w2 + w3 + w4)
 }
 
-/// `a * b` into `acc[..a.len() + b.len()]` (Horner over b's octets); `s`, `t` and `tp` hold each row's shifted
-/// accumulator, product and padded product. The rest of every buffer is unchanged (no allocation, CTASM-R17).
-#[ct::secret(a, b, acc, s, t, tp)]
+/// `a * b` into `pb.acc[..a.len() + b.len()]` (Horner over b's octets); `pb.s`, `pb.t` and `pb.tp` hold each row's
+/// shifted accumulator, product and padded product (no allocation, CTASM-R17).
+#[ct::secret(a, b, pb)]
 #[inline(never)]
-pub fn mul_into(a: &[u8], b: &[u8], acc: &mut [u8], s: &mut [u8], t: &mut [u8], tp: &mut [u8]) -> (r: Ghost<nat>)
+pub fn mul_into(a: &[u8], b: &[u8], pb: &mut Prod) -> (r: Ghost<nat>)
     requires
-        a@.len() + b@.len() <= old(acc)@.len(),
-        a@.len() + b@.len() <= old(s)@.len(),
-        a@.len() + b@.len() <= old(t)@.len(),
-        a@.len() + b@.len() <= old(tp)@.len(),
+        a@.len() + b@.len() <= PW,
     ensures
-        final(acc)@.len() == old(acc)@.len(),
-        final(s)@.len() == old(s)@.len(),
-        final(t)@.len() == old(t)@.len(),
-        final(tp)@.len() == old(tp)@.len(),
-        os2ip(final(acc)@.subrange(0, (a@.len() + b@.len()) as int)) == os2ip(a@) * os2ip(b@),
+        os2ip(final(pb).acc@.subrange(0, (a@.len() + b@.len()) as int)) == os2ip(a@) * os2ip(b@),
         r@ == c_mul(a@.len(), b@.len()),
 {
     let ghost mut work: nat = 0;
     let la = a.len();
-    let al = acc.len();
-    zero_to(acc, la);
+    zero_to(&mut pb.acc, la);
     proof {
         work = work + la as nat;
-        let z = acc@.subrange(0, la as int);
+        let z = pb.acc@.subrange(0, la as int);
         assert forall|q: int| 0 <= q < z.len() implies z[q] == 0 by {}
         lemma_os2ip_zero(z);
         assert(b@.subrange(0, 0) =~= Seq::<u8>::empty());
@@ -840,21 +833,13 @@ pub fn mul_into(a: &[u8], b: &[u8], acc: &mut [u8], s: &mut [u8], t: &mut [u8], 
     while j < b.len()
         invariant
             la == a@.len(),
-            al == acc@.len(),
-            la + b@.len() <= acc@.len(),
-            la + b@.len() <= s@.len(),
-            la + b@.len() <= t@.len(),
-            la + b@.len() <= tp@.len(),
-            acc@.len() == old(acc)@.len(),
-            s@.len() == old(s)@.len(),
-            t@.len() == old(t)@.len(),
-            tp@.len() == old(tp)@.len(),
+            la + b@.len() <= PW,
             j <= b@.len(),
-            os2ip(acc@.subrange(0, la + j)) == os2ip(a@) * os2ip(b@.subrange(0, j as int)),
+            os2ip(pb.acc@.subrange(0, la + j)) == os2ip(a@) * os2ip(b@.subrange(0, j as int)),
             work == la + c_mul_upto(la as nat, j as nat),
         decreases b@.len() - j,
     {
-        let Ghost(w1) = mul_row_into(a, b[j], j, acc, s, t, tp, Ghost(b@));
+        let Ghost(w1) = mul_row_into(a, b[j], j, pb, Ghost(b@));
         proof {
             assert(c_mul_upto(la as nat, (j + 1) as nat) == c_mul_upto(la as nat, j as nat) + c_mul_row(la as nat, j as nat));
             work = work + 1 + w1;
