@@ -697,7 +697,7 @@ fn huffman_bytewise() {
 #[ignore = "9b5 Task 10: the request stream decodes the whole HEADERS frame in the completing call"]
 fn static_lines_bytewise() {
     // `age: 0` (static 2, an indexed line 0xC2), the smallest entry (36 against the budget): 1,815 lines fit the
-    // decoded budget, 2,048 lines (the most a section can charge, F14) end in H3_EXCESSIVE_LOAD (RFC 9114 §4.2.2).
+    // decoded budget, 2,048 lines (the most a section can charge, F14) are too large a header section (RFC 9114 §4.2.2).
     assert_eq!(h3::qpack::static_table::static_entry(2), Some((&b"age"[..], &b"0"[..])));
     let fit = (h3::limits::MAX_FIELD_SECTION_SIZE as usize - PSEUDO_SIZE) / 36;
     let mut fails = Vec::new();
@@ -709,7 +709,7 @@ fn static_lines_bytewise() {
         if n == fit {
             assert_eq!((res, head_fields(&ev)), (Ok(()), vec![(b"age".to_vec(), 1); n]));
         } else {
-            assert_eq!(res, Err(h3::request::ReqError::Stream(h3::codes::H3_EXCESSIVE_LOAD)));
+            assert_eq!(res, Err(h3::request::ReqError::HeadTooLarge));
         }
         report("static_lines_bytewise", n, &r);
         fails.extend(per_call_ok("static_lines_bytewise", n, &r.0, true, H3_F));

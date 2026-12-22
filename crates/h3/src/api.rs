@@ -69,8 +69,8 @@ pub open spec fn h3_has_head(s: Seq<SpecReqEvent>) -> bool {
 /// `on_stop_sending` or `start` while this holds of its view: the connection closed; `y` is our control stream with its
 /// preamble written (one preamble over the connection's life, RFC 9114 §6.2.1); `y` is neither the control stream nor
 /// a request stream; or `y` is a request stream h3 tracks that is no longer received (answered, finished or
-/// abandoned) or whose head arrived (handed to the application, or answered: h3 answers only at a head, RFC 9114
-/// §4.1's one request per stream).
+/// abandoned) or whose head arrived (handed to the application, or answered: h3 answers only at a header
+/// section, RFC 9114 §4.1's one request per stream).
 pub open spec fn h3_quiet(v: SpecH3, y: u64) -> bool {
     ||| v.v_closed()
     ||| (y == 3 && v.v_ctrl_bytes().len() > 0)
@@ -145,7 +145,7 @@ pub open spec fn h3_ctrl_write_max() -> int {
     64
 }
 
-/// The most bytes a response h3 answers itself carries (`on_stream_data`'s 501 and 421): `h3_resp_write_max` of an
+/// The most bytes a response h3 answers itself carries (`on_stream_data`'s 501, 421 and 431): `h3_resp_write_max` of an
 /// empty response, whose one `:status` line has size 42.
 pub open spec fn h3_answer_write_max() -> int {
     76

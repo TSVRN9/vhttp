@@ -173,7 +173,7 @@ impl HeadDec for HdrDec {
             },
             Err(BoundedError::OverBudget) => {
                 idx.discard(Tracked(bud));
-                Err(ReqError::Stream(H3_EXCESSIVE_LOAD))
+                Err(ReqError::HeadTooLarge)
             },
             Ok(sec) => {
                 let cl = sec.content_length();

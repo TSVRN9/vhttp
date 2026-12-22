@@ -214,15 +214,21 @@ pub(super) proof fn lemma_req_concat(a: Seq<SpecOutput>, b: Seq<SpecOutput>, clo
     }
 }
 
-pub(super) proof fn lemma_err_outs_shape(id: u64, e: Option<ReqError>, cx: Ctx)
+pub(super) proof fn lemma_err_outs_shape(id: u64, e: Option<ReqError>, cx: Ctx, o: Seq<SpecOutput>)
     requires
         id % 4 == 0,
+        err_outs(id, e, cx, o),
     ensures
-        req_only(err_outs(id, e, cx)),
-        outs_ok(err_outs(id, e, cx), e matches Some(ReqError::Connection(_))),
-        !has_request(err_outs(id, e, cx)),
-        !head_req(err_outs(id, e, cx)),
+        req_only(o),
+        outs_ok(o, e matches Some(ReqError::Connection(_))),
+        !has_request(o),
+        !head_req(o),
 {
+    if e == Some(ReqError::HeadTooLarge) {
+        lemma_answered_shape(id, 431, cx, o);
+        lemma_req_concat(o, Seq::empty(), false);
+        assert(o + Seq::<SpecOutput>::empty() =~= o);
+    }
     if let Some(ReqError::Stream(c)) = e {
         let a = if cx.send_open {
             seq![SpecOutput::ResetStream { stream_id: id, code: c }]
@@ -238,7 +244,6 @@ pub(super) proof fn lemma_err_outs_shape(id: u64, e: Option<ReqError>, cx: Ctx)
             }
         }
     }
-    let o = err_outs(id, e, cx);
     assert(!has_request(o));
     if head_req(o) {
         let i = choose|i: int| 0 <= i < o.len() && is_head_request(#[trigger] o[i]);
@@ -269,7 +274,7 @@ pub(super) proof fn lemma_added_kept(a0: Seq<SpecOutput>, a1: Seq<SpecOutput>)
 }
 
 
-/// Outputs what the request machine's error means (`err_outs`); `true` for a connection error.
+/// Outputs what the request machine's error means (`err_outs`), a 431 aside; `true` for a connection error.
 pub(super) fn push_err(
     id: u64,
     res: &Result<(), ReqError>,
@@ -281,6 +286,7 @@ pub(super) fn push_err(
     requires
         cx.send_open == send_open,
         cx.fin == fin,
+        !(*res matches Err(ReqError::HeadTooLarge)),
         old(out).wf(),
         old(out)@.len() + 2 <= old(out).cap(),
     ensures
@@ -288,7 +294,7 @@ pub(super) fn push_err(
         final(out).cap() == old(out).cap(),
         final(out)@.len() <= old(out)@.len() + 2,
         extends(old(out)@, final(out)@),
-        added(old(out)@, final(out)@) == err_outs(id, request::err_of(*res), cx),
+        err_outs(id, request::err_of(*res), cx, added(old(out)@, final(out)@)),
         closing == (*res matches Err(ReqError::Connection(_))),
 {
     let ghost o0 = out@;
@@ -301,7 +307,7 @@ pub(super) fn push_err(
             out.push(w);
             proof {
                 lemma_added_push(o0, o0, w);
-                assert(added(o0, out@) =~= err_outs(id, request::err_of(*res), cx));
+                assert(added(o0, out@) =~= seq![w@]);
             }
             true
         },
@@ -318,10 +324,12 @@ pub(super) fn push_err(
             stop(id, *c, fin, out);
             proof {
                 lemma_added_trans(o0, o1, out@);
-                assert(added(o0, out@) =~= err_outs(id, request::err_of(*res), cx));
+                assert(added(o0, out@) =~= abort_outs(id, *c, cx));
             }
             false
         },
+        // A header section over our limit is answered, not reset (`fed_tail_b`).
+        Err(ReqError::HeadTooLarge) => false,
         Ok(()) => false,
     }
 }
@@ -570,7 +578,7 @@ pub(super) proof fn lemma_new_done(
 /// `answer_frame` on the Budget API.
 pub(super) fn answer_frame_b(status: u16, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>)
     requires
-        status == 501 || status == 421,
+        status == 501 || status == 421 || status == 431,
         old(bud).n() >= 21,
     ensures
         response_wire(r@, empty_response(status)),
@@ -582,6 +590,14 @@ pub(super) fn answer_frame_b(status: u16, Tracked(bud): Tracked<&mut Budget>) ->
         let _ = d.push_slice_b(&ANSWER_421, Tracked(bud));
         proof {
             lemma_answer_421();
+        }
+        d.into_vec()
+    } else if status == 431 {
+        // As the 501's.
+        let mut d: CapVec<u8> = CapVec::with_slots_b(10, Tracked(bud));
+        let _ = d.push_slice_b(&ANSWER_431, Tracked(bud));
+        proof {
+            lemma_answer_431();
         }
         d.into_vec()
     } else {
@@ -608,7 +624,7 @@ pub(super) fn answer_b(
         old(bud).n() >= c_ans(),
         old(e).id % 4 == 0,
         old(e).stream.wf(),
-        status == 501 || status == 421,
+        status == 501 || status == 421 || status == 431,
         old(out).wf(),
         old(out)@.len() + 2 <= old(out).cap(),
     ensures
@@ -693,6 +709,21 @@ pub(super) open spec fn dlv_inv(
 ) -> bool {
     forall|x: Seq<SpecOutput>| #[trigger]
         req_outs(id, rest, tr, err, cx, x) ==> req_outs(id, ev, tr0, err, cx, added(o0, o1) + x)
+}
+
+/// The outputs so far followed by the error's, whichever of `err_outs` they are, make up the call's `req_outs` for its
+/// events `ev` from the held trailers `tr0`: `dlv_inv` with no event left to deliver.
+pub(super) open spec fn owes_err(
+    id: u64,
+    ev: Seq<SpecReqEvent>,
+    tr0: Fields,
+    err: Option<ReqError>,
+    cx: Ctx,
+    o0: Seq<Output>,
+    o1: Seq<Output>,
+) -> bool {
+    forall|x: Seq<SpecOutput>| #[trigger]
+        err_outs(id, err, cx, x) ==> req_outs(id, ev, tr0, err, cx, added(o0, o1) + x)
 }
 
 /// The next event, delivered as `w`, moves `dlv_inv` past it.
@@ -1018,7 +1049,7 @@ pub(super) open spec fn c_dlh() -> nat {
 
 /// Outputs what one call's `ReqOut` means, in order (its events `ro.events()`): the head (or the connection's own
 /// answer to it, `true`, after which everything else of the call is dropped), the content, the trailers (held), the
-/// end (with the held trailers). Otherwise (`false`) the outputs followed by the error's are `req_outs`. O(1).
+/// end (with the held trailers). Otherwise (`false`) the outputs followed by the error's are `req_outs` (`owes_err`). O(1).
 #[verifier::spinoff_prover]
 pub(super) fn deliver_b(
     e: &mut ReqEntry,
@@ -1050,14 +1081,7 @@ pub(super) fn deliver_b(
         req_only(added(old(out)@, final(out)@)),
         no_close(added(old(out)@, final(out)@)),
         r ==> req_outs(old(e).id, ro.events(), tr_view(old(e).trailers), err, cx, added(old(out)@, final(out)@)),
-        !r ==> req_outs(
-            old(e).id,
-            ro.events(),
-            tr_view(old(e).trailers),
-            err,
-            cx,
-            added(old(out)@, final(out)@) + err_outs(old(e).id, err, cx),
-        ),
+        !r ==> owes_err(old(e).id, ro.events(), tr_view(old(e).trailers), err, cx, old(out)@, final(out)@),
         r == !no_internal(ro.events()),
         final(e).head == (old(e).head || has_request(added(old(out)@, final(out)@))),
         final(e).is_head == (old(e).is_head || head_req(added(old(out)@, final(out)@))),
@@ -1071,6 +1095,7 @@ pub(super) fn deliver_b(
 {
     hide(req_outs);
     hide(err_outs);
+    hide(owes_err);
     hide(dlv_inv);
     hide(req_only);
     hide(no_close);
@@ -1147,7 +1172,7 @@ fn dlv_tail_b(
         extends(o0, final(out)@),
         req_only(added(o0, final(out)@)),
         no_close(added(o0, final(out)@)),
-        req_outs(old(e).id, ev, tr0, err, cx, added(o0, final(out)@) + err_outs(old(e).id, err, cx)),
+        owes_err(old(e).id, ev, tr0, err, cx, o0, final(out)@),
         has_request(added(o0, final(out)@)) == has_request(added(o0, old(out)@)),
         head_req(added(o0, final(out)@)) == head_req(added(o0, old(out)@)),
         final(e).trailers matches Some(s) ==> s.wf() && (old(e).trailers is Some || trailers is Some),
@@ -1238,7 +1263,16 @@ fn dlv_tail_b(
     }
     proof {
         assert(rest =~= Seq::<SpecReqEvent>::empty());
-        assert(req_outs(id, rest, trc, err, cx, err_outs(id, err, cx)));
+        assert forall|x: Seq<SpecOutput>| #[trigger] err_outs(id, err, cx, x) implies req_outs(
+            id,
+            ev,
+            tr0,
+            err,
+            cx,
+            added(o0, out@) + x,
+        ) by {
+            assert(req_outs(id, rest, trc, err, cx, x));
+        }
     }
 }
 
@@ -1294,7 +1328,7 @@ pub(super) fn feed_req_b(
         }
         return false;
     }
-    fed_tail_b(e, &res, fin, Ghost(e0), Ghost(oc0), Ghost(data@), Ghost(peer), Ghost(evs), Ghost(err), Ghost(cx), out, Tracked(bud))
+    fed_tail_b(e, &res, fin, peer, Ghost(e0), Ghost(oc0), Ghost(data@), Ghost(evs), Ghost(err), Ghost(cx), out, Tracked(bud))
 }
 
 /// `feed_req_b` past a delivery the connection did not answer: outputs the error (`push_err`), updates the entry's
@@ -1303,10 +1337,10 @@ fn fed_tail_b(
     e: &mut ReqEntry,
     res: &Result<(), ReqError>,
     fin: bool,
+    peer: Option<u64>,
     Ghost(e0): Ghost<ReqEntry>,
     Ghost(oc0): Ghost<CapVec<Output>>,
     Ghost(data): Ghost<Seq<u8>>,
-    Ghost(peer): Ghost<Option<u64>>,
     Ghost(evs): Ghost<Seq<SpecReqEvent>>,
     Ghost(err): Ghost<Option<ReqError>>,
     Ghost(cx): Ghost<Ctx>,
@@ -1314,7 +1348,7 @@ fn fed_tail_b(
     Tracked(bud): Tracked<&mut Budget>,
 ) -> (closing: bool)
     requires
-        old(bud).n() >= 2,
+        old(bud).n() >= c_ans() + 2,
         e0.id % 4 == 0,
         old(e).id == e0.id,
         old(e).stream.wf(),
@@ -1338,7 +1372,7 @@ fn fed_tail_b(
         err == req_err(old(e).stream.all(), fin),
         err == request::err_of(*res),
         cx == (Ctx { fin, peer, send_open: e0.send_open }),
-        req_outs(e0.id, evs, tr_view(e0.trailers), err, cx, added(oc0@, old(out)@) + err_outs(e0.id, err, cx)),
+        owes_err(e0.id, evs, tr_view(e0.trailers), err, cx, oc0@, old(out)@),
         req_only(added(oc0@, old(out)@)),
         no_close(added(oc0@, old(out)@)),
         no_internal(evs),
@@ -1348,7 +1382,7 @@ fn fed_tail_b(
         fed_ok(e0, *final(e), oc0, *final(out), data, fin, peer, closing),
         final(e).id == e0.id,
         req_entry_ok(*final(e)),
-        old(bud).n() - final(bud).n() <= 2,
+        old(bud).n() - final(bud).n() <= c_ans() + 2,
 {
     hide(request::rfc_req);
     hide(request::rfc_request_stream);
@@ -1359,9 +1393,21 @@ fn fed_tail_b(
     hide(outs_ok);
     hide(req_only);
     let ghost o2 = out@;
-    let closing = push_err(e.id, res, e.send_open, fin, Ghost(cx), out);
     // `push_err`'s outputs, at most 2.
     tick(Tracked(bud), 2);
+    //= https://www.rfc-editor.org/rfc/rfc9110#section-5.4
+    //# A server that receives a request header field line, field value, or set of fields larger than it wishes to
+    //# process MUST respond with an appropriate 4xx (Client Error) status code.
+    // As hyperium h3 does (quiche closes the connection): a 431, then the rest of the request is not read.
+    let closing = if let Err(ReqError::HeadTooLarge) = res {
+        answer_b(e, 431, fin, peer, out, Tracked(bud));
+        proof {
+            reveal(err_outs);
+        }
+        false
+    } else {
+        push_err(e.id, res, e.send_open, fin, Ghost(cx), out)
+    };
     match res {
         Err(_) => {
             e.rx_open = false;
@@ -1456,11 +1502,11 @@ proof fn lemma_fed_err(
         request::concat_bodies(e1.ev@) == request::rfc_request_stream(e1.stream.all(), fin).0,
         err == req_err(e1.stream.all(), fin),
         cx == (Ctx { fin, peer, send_open: e0.send_open }),
-        req_outs(e0.id, evs, tr_view(e0.trailers), err, cx, added(oc0@, o2) + err_outs(e0.id, err, cx)),
+        owes_err(e0.id, evs, tr_view(e0.trailers), err, cx, oc0@, o2),
         req_only(added(oc0@, o2)),
         no_close(added(oc0@, o2)),
         no_internal(evs),
-        added(o2, oc1@) == err_outs(e0.id, err, cx),
+        err_outs(e0.id, err, cx, added(o2, oc1@)),
         closing == (err matches Some(ReqError::Connection(_))),
         e1.resp_open == e0.resp_open,
         e1.no_content == e0.no_content,
@@ -1473,16 +1519,16 @@ proof fn lemma_fed_err(
         fed_ok(e0, e1, oc0, oc1, data, fin, peer, closing),
 {
     lemma_added_trans(oc0@, o2, oc1@);
-    lemma_err_outs_shape(e0.id, err, cx);
+    lemma_err_outs_shape(e0.id, err, cx, added(o2, oc1@));
     lemma_req_concat(added(oc0@, o2), added(o2, oc1@), closing);
     lemma_has_request_concat(added(oc0@, o2), added(o2, oc1@));
     lemma_head_req_concat(added(oc0@, o2), added(o2, oc1@));
     reveal(fed_ok);
 }
 
-/// `feed_req_b`'s cost: the machine's (`c_rq_byte` per byte, `c_rq_call`), `deliver_b`'s and the error's 2 outputs.
+/// `feed_req_b`'s cost: the machine's (`c_rq_byte` per byte, `c_rq_call`), `deliver_b`'s and the error's 2 outputs or 431.
 pub(super) open spec fn c_fr(d: nat) -> nat {
-    req_stream::c_rq_byte() * d + req_stream::c_rq_call() + c_dlv() + 2
+    req_stream::c_rq_byte() * d + req_stream::c_rq_call() + c_dlv() + c_ans() + 2
 }
 
 /// What `feed_req_b` ensures of the entry (`e0` to `e1`) and the outputs (`o0` to `o1`), its cost aside: the machine fed

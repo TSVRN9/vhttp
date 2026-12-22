@@ -217,11 +217,11 @@ fn decoded_budget() {
     // Static entry 31 is accept-encoding: gzip, deflate, br (15 + 17 + 32 = 64 bytes decoded).
     let mut p = vec![0x00u8, 0x00];
     p.extend(std::iter::repeat(0xc0u8 | 31).take(2000));
-    assert_eq!(run(&frame(0x01, &p), false).0, Err(ReqError::Stream(H3_EXCESSIVE_LOAD)));
+    assert_eq!(run(&frame(0x01, &p), false).0, Err(ReqError::HeadTooLarge));
     // A HEADERS frame announcing more than MAX_FIELD_SECTION_SIZE: rejected from its header.
     let mut h = Vec::new();
     serialize_frame_header(0x01, 32769, &mut h);
-    assert_eq!(run(&h, false).0, Err(ReqError::Stream(H3_EXCESSIVE_LOAD)));
+    assert_eq!(run(&h, false).0, Err(ReqError::HeadTooLarge));
     // Exact boundary: a valid request whose Σ(name + value + 32) is exactly 32768 is accepted;
     // one more line is over the budget.
     let mut f = vec![
@@ -236,7 +236,11 @@ fn decoded_budget() {
     assert_eq!(size(&f), 32768);
     assert_eq!(run(&headers(&f), true), (Ok(()), get_events()));
     f.push(fl("x", ""));
-    assert_eq!(run(&headers(&f), true).0, Err(ReqError::Stream(H3_EXCESSIVE_LOAD)));
+    assert_eq!(run(&headers(&f), true).0, Err(ReqError::HeadTooLarge));
+    // A trailer section over the budget, decoded or announced, is a stream error: its request was delivered.
+    let ok = headers(&f[..4]);
+    assert_eq!(run(&cat(&[&ok, &frame(0x01, &p)]), false).0, Err(ReqError::Stream(H3_EXCESSIVE_LOAD)));
+    assert_eq!(run(&cat(&[&ok, &h]), false).0, Err(ReqError::Stream(H3_EXCESSIVE_LOAD)));
 }
 
 #[test]
