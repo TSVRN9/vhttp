@@ -51,7 +51,7 @@ use quic::api_spec::p4d::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p4d_pipe::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::h3s_ensures::{h3s_talked, v_fed, v_one_call};
+use quic::api_spec::h3s_ensures::{h3s_own_kept, h3s_talked, v_fed, v_one_call};
 use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
 use quic::h3_server_api::h3s_start_ok;
@@ -397,6 +397,7 @@ pub open spec fn drain_post(v0: SpecQuicServer, va: SpecQuicServer, drained: boo
     &&& drained == (!(v0.h3s.conn.v_phase_spec() is Open) && !h3_droppable(v0.h3s.h3))
     &&& drained ==> h3_step_drain(v0.h3s.h3, va.h3s.h3) && va == (SpecQuicServer { h3s: va.h3s, ..v0 })
         && va.h3s.conn == v0.h3s.conn && va.h3s.emitted == v0.h3s.emitted && va.h3s.heard == v0.h3s.heard
+        && va.h3s.started == v0.h3s.started
     &&& !drained ==> va == v0
 }
 
@@ -406,6 +407,21 @@ pub open spec fn step_post(va: SpecQuicServer, v1: SpecQuicServer) -> bool {
     &&& conn_step_backlog_step(va.h3s.conn, v1.h3s.conn)
     &&& h3s_conn_only(va.h3s, v1.h3s)
     &&& v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, kp: v1.kp, sec: v1.sec, ..va })
+}
+
+/// Up to `v1` nothing was heard or emitted, on our control stream too.
+proof fn lemma_front_silent(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, drained: bool)
+    requires
+        drain_post(v0, va, drained),
+        step_post(va, v1),
+    ensures
+        v1.h3s.emitted == v0.h3s.emitted,
+        v1.h3s.heard == v0.h3s.heard,
+        v1.h3s.started == v0.h3s.started,
+        v1.h3s.h3.v_ctrl_bytes() == v0.h3s.h3.v_ctrl_bytes(),
+{
+    reveal(drain_post);
+    reveal(step_post);
 }
 
 /// `pump_crypto`'s outcome from `v1`.
@@ -502,30 +518,82 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
         kp_ok(v3),
         kp_step(v3, v4),
         h3s_talked(v0.h3s.emitted, v0.h3s.heard, v4.h3s.emitted, v4.h3s.heard),
+        h3s_own_kept(v0.h3s, v4.h3s),
     ensures
         pump_step(v0, now, r, v4, ev, pump_prog(va, v1, v2, drained)),
 {
+    hide(pump_mid);
     reveal(drain_post);
     reveal(step_post);
     reveal(crypto_post);
     reveal(refeed_post2);
     reveal(pump_step);
-    lemma_settle_meas(v3, v4, ev);
-    lemma_kept_elim(v1.h3s.conn, va.h3s.conn);
-    reveal(conn_rec_kept);
     assert(v4.h3s.conn.v_phase_spec() is Open ==> v2.h3s.conn.v_phase_spec() is Open);
     lemma_pump_progress(v0, va, v1, v2, v4, drained);
-    lemma_pump_measure(v0, va, v1, v2, v3, v4, drained, refed);
+    lemma_pump_measured(v0, va, v1, v2, v3, v4, drained, refed, ev);
     super::paths::lemma_pump_paths(v0, va, v1, v2, v3, v4, drained, refed, ev);
     crate::cids::lemma_settle_cids(v3, v4, Seq::empty(), ev);
     lemma_cids_by_trans(v0.h3s.conn, v3.h3s.conn, v4.h3s.conn, qs_rand_cids(r));
+    lemma_pump_mid(v0, va, v1, v2, v3, v4, drained, now, r, ev);
+    lemma_pump_kp(v0, v2, v3, v4, was, now, r);
+}
+
+/// `lemma_pump_measure`, from the steps' outcomes.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_measured(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer,
+    v3: SpecQuicServer, v4: SpecQuicServer, drained: bool, refed: bool, ev: Seq<AppEvent>)
+    requires
+        drain_post(v0, va, drained),
+        step_post(va, v1),
+        crypto_post(v1, v2),
+        refeed_post2(v2, v3, refed),
+        qs_ensures_settle(v3, v4, Seq::empty(), ev),
+        h3_load_ok(v0.h3s.h3),
+        h3_load_ok(v1.h3s.h3),
+        h3_load_ok(v2.h3s.h3),
+        h3_load_ok(v4.h3s.h3),
+    ensures
+        v0.v_has_backlog_spec() ==> v4.v_backlog_measure() < v0.v_backlog_measure(),
+        v4.v_backlog_measure() <= v0.v_backlog_measure(),
+{
+    reveal(drain_post);
+    reveal(step_post);
+    reveal(crypto_post);
+    reveal(refeed_post2);
+    lemma_settle_meas(v3, v4, ev);
+    lemma_kept_elim(v1.h3s.conn, va.h3s.conn);
+    reveal(conn_rec_kept);
+    lemma_pump_measure(v0, va, v1, v2, v3, v4, drained, refed);
+}
+
+/// `pump_step`'s acceptance clause: the steps of an open connection's pump.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_mid(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer,
+    v4: SpecQuicServer, drained: bool, now: u64, r: SpecRand, ev: Seq<AppEvent>)
+    requires
+        drain_post(v0, va, drained),
+        step_post(va, v1),
+        crypto_post(v1, v2),
+        pump_feed(v1, v2, now, r),
+        pump_refeed(v2, v3, now, r),
+        kp_ok(v0),
+        kp_step(va, v1),
+        kp_step(v1, v2),
+        qs_ensures_settle(v3, v4, Seq::empty(), ev),
+        kp_ok(v3),
+        kp_step(v3, v4),
+    ensures
+        v0.h3s.conn.v_phase_spec() is Open ==> pump_mid(v0, now, r, v4, ev, v1, v2, v3),
+{
+    reveal(drain_post);
+    reveal(step_post);
+    reveal(crypto_post);
     if v0.h3s.conn.v_phase_spec() is Open {
         lemma_kp_step_glue(v0, v1);
         lemma_kp_step_glue(v1, v2);
         lemma_kp_step_glue(v3, v4);
         assert(pump_mid(v0, now, r, v4, ev, v1, v2, v3));
     }
-    lemma_pump_kp(v0, v2, v3, v4, was, now, r);
 }
 
 /// `pump_refeed`'s key phase from `v2` to `v3`: `pump_refeed_kp`, refed when `was` (1-RTT complete before the CRYPTO
@@ -1075,10 +1143,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ev = self.settle(Tracked(b));
         proof {
             self.s.lemma_wf();
-            assert(gs@.1.h3s.emitted == v0.h3s.emitted && gs@.1.h3s.heard == v0.h3s.heard) by {
-                reveal(drain_post);
-                reveal(step_post);
-            }
+            lemma_front_silent(v0, gs@.0, gs@.1, drained);
             crate::talked::lemma_quiet_backlog(v0, gs@.1, v2, v3, self.view(), now, qs_rand(*r), ev@);
             lemma_pump_post(v0, gs@.0, gs@.1, v2, v3, self.view(), drained, refed, was, now, qs_rand(*r), ev@);
         }

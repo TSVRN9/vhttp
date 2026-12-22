@@ -26,7 +26,7 @@ use quic::api_spec::conn_step::{conn_step_on_reset_candidate, conn_step_on_timeo
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::h3s_compose::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::h3s_ensures::{h3s_answers, h3s_talk_one, h3s_talked};
+use quic::api_spec::h3s_ensures::{h3s_answers, h3s_own_kept, h3s_own_ok, h3s_talk_one, h3s_talked};
 use quic::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p4d_pipe::*;
@@ -39,6 +39,8 @@ use quic::h3_server_api::h3s_start_ok;
 use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]  // proof fns: erased in a plain build
 use quic::h3s_ans::{lemma_talked_refl, lemma_talked_trans};
+#[cfg(verus_keep_ghost)]  // proof fns: erased in a plain build
+use quic::h3s_own::{lemma_own_fresh, lemma_own_pump, lemma_own_respond, lemma_own_same};
 use quic::payload::PacketKind;
 use quic::route::CidUpdate;
 use tls::flight::Level;
@@ -57,15 +59,18 @@ pub open spec fn said(ans: spec_fn(SpecRequest) -> SpecResponse, hd: Seq<u8>, em
     ||| rfc_request_head(hd) matches Some(q) && response_wire(em, ans(q))
 }
 
-/// `said` of every request stream of the connection.
+/// `said` of every request stream of the connection; and of our own streams, the control stream holds what h3 says it wrote
+/// there (SETTINGS and GOAWAY frames, `h3::api::h3_ctrl_ok`), any other nothing (`h3s_own_ok`).
 #[verifier::opaque]
 pub open spec fn answered(ans: spec_fn(SpecRequest) -> SpecResponse, v: SpecH3Server) -> bool {
-    forall|x: u64| x % 4 == 0 ==> #[trigger] said(ans, v.v_heard(x), v.v_emitted(x))
+    &&& forall|x: u64| x % 4 == 0 ==> #[trigger] said(ans, v.v_heard(x), v.v_emitted(x))
+    &&& h3s_own_ok(v)
 }
 
 /// The glue's part of a step in which the application answers nothing.
 pub open spec fn h3s_quiet(o: SpecH3Server, n: SpecH3Server) -> bool {
-    h3s_talked(o.emitted, o.heard, n.emitted, n.heard)
+    &&& h3s_talked(o.emitted, o.heard, n.emitted, n.heard)
+    &&& h3s_own_kept(o, n)
 }
 
 proof fn lemma_quiet_trans(a: SpecH3Server, b: SpecH3Server, c: SpecH3Server)
@@ -78,15 +83,18 @@ proof fn lemma_quiet_trans(a: SpecH3Server, b: SpecH3Server, c: SpecH3Server)
     lemma_talked_trans(a.emitted, a.heard, b.emitted, b.heard, c.emitted, c.heard);
 }
 
-/// A step of the connection alone.
+/// A step of the connection alone, or one that lets go of h3's streams under a closed connection.
 proof fn lemma_quiet_conn(o: SpecH3Server, n: SpecH3Server)
     requires
+        n.started == o.started,
+        n.h3.v_ctrl_bytes() == o.h3.v_ctrl_bytes(),
         n.emitted == o.emitted,
         n.heard == o.heard,
     ensures
         h3s_quiet(o, n),
 {
     lemma_talked_refl(o.emitted, o.heard);
+    lemma_own_same(o, n);
 }
 
 /// A step of the connection alone, then h3's pump.
@@ -97,6 +105,7 @@ pub proof fn lemma_quiet_pump(o: SpecH3Server, m: SpecH3Server, n: SpecH3Server,
     ensures
         h3s_quiet(o, n),
 {
+    lemma_own_pump(m, n, Seq::empty(), ev);
     reveal(h3s_step_pump);
 }
 
@@ -109,6 +118,7 @@ proof fn lemma_quiet_settle(o: SpecQuicServer, n: SpecQuicServer, a0: Seq<AppEve
 {
     let m = choose|m: SpecH3Server| #[trigger] h3s_step_pump(o.h3s, m, a0, a1) && h3s_start_ok(o.h3s, m) && (n.h3s == m
         || !(m.conn.v_phase_spec() is Open) && conn_step_crypto_drop(m.conn, n.h3s.conn) && h3s_conn_only(m, n.h3s));
+    lemma_own_pump(o.h3s, m, a0, a1);
     reveal(h3s_step_pump);
 }
 
@@ -184,6 +194,7 @@ proof fn lemma_quiet_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: 
     reveal(h3s_step_on_timeout);
     let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(old.h3s.conn, m.conn, now, rand)
         && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    lemma_own_pump(m, new.h3s, Seq::empty(), ev);
     reveal(h3s_step_pump);
 }
 
@@ -195,13 +206,16 @@ pub proof fn lemma_quiet_backlog(v0: SpecQuicServer, v1: SpecQuicServer, v2: Spe
     requires
         v1.h3s.emitted == v0.h3s.emitted,
         v1.h3s.heard == v0.h3s.heard,
+        v1.h3s.started == v0.h3s.started,
+        v1.h3s.h3.v_ctrl_bytes() == v0.h3s.h3.v_ctrl_bytes(),
         pump_feed(v1, v2, now, r),
         pump_refeed(v2, v3, now, r),
         qs_ensures_settle(v3, v4, Seq::empty(), ev),
     ensures
         h3s_quiet(v0.h3s, v4.h3s),
 {
-    assert(v2.h3s.emitted == v1.h3s.emitted && v2.h3s.heard == v1.h3s.heard) by {
+    assert(v2.h3s.emitted == v1.h3s.emitted && v2.h3s.heard == v1.h3s.heard && v2.h3s.h3 == v1.h3s.h3 && v2.h3s.started
+        == v1.h3s.started) by {
         reveal(pump_feed);
     }
     lemma_quiet_conn(v0.h3s, v2.h3s);
@@ -254,6 +268,7 @@ pub proof fn lemma_answered_respond(ans: spec_fn(SpecRequest) -> SpecResponse, o
         answered(ans, new.h3s),
 {
     reveal(respond_step);
+    lemma_own_respond(old.h3s, new.h3s, id, ans(old.h3s.held[id]), true, Seq::empty(), ev, r);
     reveal(h3s_step_send_response);
     reveal(answered);
     let (o, n) = (old.h3s, new.h3s);
@@ -296,6 +311,7 @@ pub proof fn lemma_answered_accept(ans: spec_fn(SpecRequest) -> SpecResponse, d:
     lemma_quiet_settle(s2, q, Seq::empty(), ev);
     lemma_quiet_trans(s1.h3s, s2.h3s, q.h3s);
     reveal(answered);
+    lemma_own_fresh(s1.h3s);
     lemma_answered_quiet(ans, s1.h3s, q.h3s);
 }
 
@@ -323,8 +339,8 @@ pub proof fn lemma_answered_step(ans: spec_fn(SpecRequest) -> SpecResponse, old:
     if h3s_quiet(o, n) {
         lemma_answered_quiet(ans, o, n);
     }
-    assert(n.emitted == o.emitted && n.heard == o.heard ==> h3s_quiet(o, n)) by {
-        lemma_talked_refl(o.emitted, o.heard);
+    if n.emitted == o.emitted && n.heard == o.heard && n.h3 == o.h3 && n.started == o.started {
+        lemma_quiet_conn(o, n);
     }
     assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
         receive_step(old, d, path, now, r, new, ev) implies h3s_quiet(o, n) by {

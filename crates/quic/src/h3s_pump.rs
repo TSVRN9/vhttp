@@ -1186,26 +1186,32 @@ pub proof fn lemma_closed_iff(h0: SpecH3, h1: SpecH3, o1: Seq<Output>)
 /// `v_one_call`, from h3's own ensures for each event kind (one event, the call's outputs).
 pub proof fn lemma_one_call_data(h0: SpecH3, h1: SpecH3, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>)
     requires
+        h3::api::h3_writes_new(h0, h1, outs_view(o1)),
         h3_step_on_stream_data(h0, h1, id, data, fin, Seq::empty(), o1),
     ensures
         v_one_call(h0, h1, SpecStreamEvent::Data { id, data, fin }, Seq::empty(), o1),
 {
+    h3::api_spec::h3_codes::lemma_added_empty(o1);
 }
 
 pub proof fn lemma_one_call_reset(h0: SpecH3, h1: SpecH3, id: u64, code: u64, o1: Seq<Output>)
     requires
+        h3::api::h3_writes_new(h0, h1, outs_view(o1)),
         h3_step_on_stream_reset(h0, h1, id, code, Seq::empty(), o1),
     ensures
         v_one_call(h0, h1, SpecStreamEvent::Reset { id, code }, Seq::empty(), o1),
 {
+    h3::api_spec::h3_codes::lemma_added_empty(o1);
 }
 
 pub proof fn lemma_one_call_stop(h0: SpecH3, h1: SpecH3, id: u64, code: u64, o1: Seq<Output>)
     requires
+        h3::api::h3_writes_new(h0, h1, outs_view(o1)),
         h3_step_on_stop_sending(h0, h1, id, code, Seq::empty(), o1),
     ensures
         v_one_call(h0, h1, SpecStreamEvent::StopSending { id, code }, Seq::empty(), o1),
 {
+    h3::api_spec::h3_codes::lemma_added_empty(o1);
 }
 
 /// A skipped call (h3 closed, or a STOP_SENDING h3 has no state for) meets `v_one_call` with h3 unchanged.

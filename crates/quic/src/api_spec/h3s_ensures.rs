@@ -80,6 +80,7 @@ pub open spec fn v_one_call(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, o0: Seq<
     // A closed h3 processes nothing (RFC 9114 gives no obligation after close).
     &&& h0.v_closed() ==> h1 == h0
     &&& h3s_h3_grew(h0, h1)
+    &&& h3s_own_writes(added(o0, o1))
     &&& match e {
         SpecStreamEvent::Data { id, data, fin } => {
             &&& v_step(h0, h1, o0, o1)
@@ -119,6 +120,37 @@ pub open spec fn v_fed(h0: SpecH3, evs: Seq<SpecStreamEvent>, h1: SpecH3) -> boo
         exists|hm: SpecH3, o0: Seq<Output>, o1: Seq<Output>|
             #[trigger] v_one_call(hm, h1, evs.last(), o0, o1) && v_fed(h0, evs.drop_last(), hm)
     }
+}
+
+/// Every write of `o` is on a request stream or on our control stream: the server opens no other (RFC 9114 §6.2, RFC 9204
+/// §4.2).
+pub open spec fn h3s_own_writes(o: Seq<SpecOutput>) -> bool {
+    forall|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite ==> o[i]->StreamWrite_stream_id % 4 == 0
+        || o[i]->StreamWrite_stream_id == 3
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
+//# Each side MUST initiate a single control stream at the beginning of
+//# the connection and send its SETTINGS frame as the first frame on this
+//# stream.
+/// The streams that carry no response, with `em` the bytes h3 emitted on each stream: our control stream holds exactly what
+/// h3 says it wrote there (its form is `h3::api::h3_ctrl_ok`: SETTINGS, then GOAWAY frames only), and no other holds
+/// anything.
+#[verifier::opaque]
+pub open spec fn h3s_own_at(h: SpecH3, em: spec_fn(u64) -> Seq<u8>) -> bool {
+    &&& em(3) == h.v_ctrl_bytes()
+    &&& forall|x: u64| x % 4 != 0 && x != 3 ==> (#[trigger] em(x)).len() == 0
+}
+
+/// `h3s_own_at` of the glue, and once h3 started its SETTINGS are among those bytes: it starts by writing them.
+pub open spec fn h3s_own_ok(v: SpecH3Server) -> bool {
+    &&& h3s_own_at(v.h3, v.emitted)
+    &&& v.started ==> v.h3.v_ctrl_bytes().len() > 0
+}
+
+/// A step keeps `h3s_own_ok`.
+pub open spec fn h3s_own_kept(o: SpecH3Server, n: SpecH3Server) -> bool {
+    h3s_own_ok(o) ==> h3s_own_ok(n)
 }
 
 /// `a`'s writes are what was emitted between `m0` and `m1`, on every stream.

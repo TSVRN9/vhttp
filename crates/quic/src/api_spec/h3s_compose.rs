@@ -287,6 +287,8 @@ pub open spec fn h3s_step_shutdown(old: SpecH3Server, new: SpecH3Server, a0: Seq
     &&& new.h3.v_highest_accepted() == old.h3.v_highest_accepted()
     &&& h3s_h3_grew(old.h3, new.h3)
     &&& new.started ==> h3s_h3_told(new.h3)
+    // What h3 wrote on our control stream was emitted there, nothing else.
+    &&& h3s_own_kept(old, new)
     &&& old.started && !h3s_h3_told(old.h3) ==> {
         let id = goaway_id(old.h3.v_highest_accepted(), Seq::empty());
         &&& new.h3.v_goaways() == seq![id as u64]
