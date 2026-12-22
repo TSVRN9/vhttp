@@ -228,11 +228,9 @@ tls::lemma_ch_err_rule
 tls::lemma_client_hello_ok
 tls::lemma_cv_len
 tls::lemma_ee_len
-tls::lemma_ext_len
 tls::lemma_fin_len
 tls::lemma_finished_err_rule
 tls::lemma_hs_len
 tls::lemma_key_share_list_lens
 tls::lemma_sh_len
 tls::lemma_sig_facts
-tls::lemma_vlen
