@@ -33,7 +33,8 @@ use quic::h3_server_api::h3s_held_ok;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::p10a::hs_deadline;
 #[cfg(verus_keep_ghost)]
-use quictls::api::{hs_dl_kept, hs_open};
+use quictls::api::{hs_dl_kept, hs_open, key_carried, key_hist_ok, key_moved, key_started, kp_installed};
+use quic::api_spec::p4d_order::KpHist;
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 
@@ -276,6 +277,111 @@ pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Un
     lemma_run_push_t2(run, new);
     lemma_run_push_req(run, u, new);
     lemma_run_push_hs(run, units, u, new);
+    lemma_run_push_keys(run, u, new);
+}
+
+/// The 1-RTT keys: a connection moved by one of its relations carries its key history (`lemma_key_step`).
+proof fn lemma_moved_keys(a: SpecQuicServer, b: SpecQuicServer, h: KpHist) -> (n: KpHist)
+    requires
+        conn_moved(a, b),
+        key_hist_ok(a, h),
+    ensures
+        key_moved(a, h, b, n),
+        key_hist_ok(b, n),
+{
+    if a == b {
+        quic::api_spec::p4d_order::lemma_kp_reach_refl(h);
+        return h;
+    }
+    assert(key_carried(a, b)) by {
+        hide(key_carried);
+        quictls::api::lemma_key_step(a, b);
+    }
+    choose|n: KpHist| #[trigger] key_moved(a, h, b, n)
+}
+
+/// A slot a unit creates has a key history (`dispatch_ok`'s NewInitial: `accepted_ok`).
+proof fn lemma_new_slot_keys(old: SpecServer, u: Unit, new: SpecServer, c: ConnId)
+    requires
+        unit_ok(old, u, new),
+        new.slots.contains_key(c),
+        !old.slots.contains_key(c),
+    ensures
+        key_started(new.slots[c].q),
+{
+    hide(key_started);
+    quictls::api::lemma_key_step(new.slots[c].q, new.slots[c].q);
+    match u {
+        Unit::Datagram { d, from, now, rnd } => {
+            assert(dispatch_ok(old, d, from, now, rnd, new));
+        },
+        _ => {},
+    }
+}
+
+/// One step appended to a run meeting `keys_ok` meets it.
+proof fn lemma_run_push_keys(run: Seq<SpecServer>, u: Unit, new: SpecServer)
+    requires
+        run.len() > 0,
+        keys_ok(run),
+        step_ok(run.last(), u, new),
+    ensures
+        keys_ok(run.push(new)),
+{
+    reveal(keys_ok);
+    let old = run.last();
+    let r2 = run.push(new);
+    assert forall|c: ConnId| exists|hs: Seq<KpHist>| #[trigger] conn_keys(r2, c, hs) by {
+        let hs = choose|hs: Seq<KpHist>| #[trigger] conn_keys(run, c, hs);
+        assert(old.slots.contains_key(c) ==> key_hist_ok(old.slots[c].q, hs[run.len() - 1]));
+        let n = if !new.slots.contains_key(c) {
+            arbitrary()
+        } else if old.slots.contains_key(c) {
+            assert(conn_moved(old.slots[c].q, new.slots[c].q));
+            lemma_moved_keys(old.slots[c].q, new.slots[c].q, hs[run.len() - 1])
+        } else {
+            lemma_new_slot_keys(old, u, new, c);
+            choose|n: KpHist| #[trigger] key_hist_ok(new.slots[c].q, n) && (new.slots[c].q.kp is Some ==> kp_installed(n))
+        };
+        lemma_conn_keys_push(run, new, c, hs, n);
+    }
+}
+
+proof fn lemma_conn_keys_push(run: Seq<SpecServer>, new: SpecServer, c: ConnId, hs: Seq<KpHist>, n: KpHist)
+    requires
+        run.len() > 0,
+        conn_keys(run, c, hs),
+        new.slots.contains_key(c) ==> key_hist_ok(new.slots[c].q, n),
+        new.slots.contains_key(c) ==> if run.last().slots.contains_key(c) {
+            key_moved(run.last().slots[c].q, hs.last(), new.slots[c].q, n)
+        } else {
+            new.slots[c].q.kp is Some ==> kp_installed(n)
+        },
+    ensures
+        conn_keys(run.push(new), c, hs.push(n)),
+{
+    hide(key_hist_ok);
+    hide(key_moved);
+    hide(kp_installed);
+    let (r2, h2) = (run.push(new), hs.push(n));
+    assert forall|i: int| #![trigger h2[i]] 0 <= i < r2.len() && r2[i].slots.contains_key(c) implies key_hist_ok(
+        r2[i].slots[c].q, h2[i]) by {
+        if i < run.len() {
+            assert(h2[i] == hs[i]);
+        }
+    }
+    assert forall|i: int|
+        #![trigger h2[i + 1]]
+        0 <= i < r2.len() - 1 && r2[i + 1].slots.contains_key(c) implies if r2[i].slots.contains_key(c) {
+            key_moved(r2[i].slots[c].q, h2[i], r2[i + 1].slots[c].q, h2[i + 1])
+        } else {
+            r2[i + 1].slots[c].q.kp is Some ==> kp_installed(h2[i + 1])
+        } by {
+        assert(h2[i] == hs[i]);
+        if i + 1 < run.len() {
+            assert(h2[i + 1] == hs[i + 1]);
+        }
+    }
 }
 
 /// `explained` after one step.

@@ -20,7 +20,8 @@ use quic::api::route::{route_step_apply, route_step_remove_conn};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p10a::hs_deadline;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quictls::api::{hs_dl_kept, hs_open};
+use quictls::api::{hs_dl_kept, hs_open, key_carried, key_hist_ok, key_moved, key_started, kp_installed};
+use quic::api_spec::p4d_order::KpHist;
 #[allow(unused_imports)]
 use quic::datagram::{PathId, MAX_DATAGRAM};
 use quic::h3_server_api::SendError;
@@ -252,6 +253,7 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
                 Seq::empty(),
                 ev,
             ) && h3s_held_ok(new.slots[c].q.h3s) && hs_dl_kept(old.slots[c].q, new.slots[c].q)
+                && key_carried(old.slots[c].q, new.slots[c].q)
         } else {
             units_frame(old, new, None) && new.slots == old.slots
         },
@@ -543,7 +545,7 @@ pub open spec fn conn_moved(a: SpecQuicServer, b: SpecQuicServer) -> bool {
         send_body_step(a, id, data, fin, b, ev, r)
     ||| exists|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
         quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(a, b, tail, now, Seq::empty(), ev)
-        && h3s_held_ok(b.h3s) && hs_dl_kept(a, b)
+        && h3s_held_ok(b.h3s) && hs_dl_kept(a, b) && key_carried(a, b)
     ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
     ||| qs_retire_step(a, b)
 }
@@ -583,6 +585,33 @@ pub open spec fn server_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     &&& admission_ok(run, units)  // T6
     &&& requests_ok(run)  // C34
     &&& handshakes_ok(run, units)  // the handshake deadline
+    &&& keys_ok(run)  // the 1-RTT keys
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.4
+//# Packets with higher packet numbers MUST be protected with either the
+//# same or newer packet protection keys than packets with lower packet
+//# numbers.
+/// The 1-RTT keys over the run: every connection has one history of its key phase (`KpHist`: the keys in order, and for
+/// each packet number sealed or opened, the key it went with) that every view's key phase is at the end of. Between two
+/// views the history grows by seals, opens and key updates only (`key_moved`, `kp_reach`), or starts at the keys' install.
+/// `kp_hist_ok` of it gives §6.4's order over the connection's whole life, and no nonce used twice under one key.
+#[verifier::opaque]
+pub open spec fn keys_ok(run: Seq<SpecServer>) -> bool {
+    forall|c: ConnId| exists|hs: Seq<KpHist>| #[trigger] conn_keys(run, c, hs)
+}
+
+/// `hs[i]` is connection `c`'s key history at view `i`.
+pub open spec fn conn_keys(run: Seq<SpecServer>, c: ConnId, hs: Seq<KpHist>) -> bool {
+    &&& hs.len() == run.len()
+    &&& forall|i: int| #![trigger hs[i]] 0 <= i < run.len() && run[i].slots.contains_key(c) ==> key_hist_ok(run[i].slots[c].q, hs[i])
+    &&& forall|i: int|
+        #![trigger hs[i + 1]]
+        0 <= i < run.len() - 1 && run[i + 1].slots.contains_key(c) ==> if run[i].slots.contains_key(c) {
+            key_moved(run[i].slots[c].q, hs[i], run[i + 1].slots[c].q, hs[i + 1])
+        } else {
+            run[i + 1].slots[c].q.kp is Some ==> kp_installed(hs[i + 1])
+        }
 }
 
 /// C34 (ruling COORD-R6), per view: every request a connection's h3 lets the application answer is held for it
@@ -647,6 +676,19 @@ pub broadcast proof fn reveal_server_ok(h: Seq<Ev>, cfg: SpecConfig)
 {
 }
 
+/// No connection, no key: `keys_ok` where the run starts.
+proof fn lemma_keys_boot(s0: SpecServer)
+    requires
+        s0.slots == Map::<ConnId, SpecSlot>::empty(),
+    ensures
+        keys_ok(seq![s0]),
+{
+    reveal(keys_ok);
+    assert forall|c: ConnId| exists|hs: Seq<KpHist>| #[trigger] conn_keys(seq![s0], c, hs) by {
+        assert(conn_keys(seq![s0], c, seq![arbitrary::<KpHist>()]));
+    }
+}
+
 /// `server_ok` holds of the history `boot` leaves (`[Start { cfg }]`), with the one-view run and no unit: `run_ok`
 /// and T1-T6 are satisfiable where Task 22's `boot` and Task 23's induction start.
 pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
@@ -659,6 +701,7 @@ pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
 {
     let run = seq![s0];
     let units = Seq::<Unit>::empty();
+    lemma_keys_boot(s0);
     reveal(route_ok);
     reveal(conn_ok);
     reveal(admission_ok);
@@ -703,6 +746,7 @@ pub proof fn lemma_boot_run(cfg: SpecConfig, s0: SpecServer)
     ensures
         server_ok_run(s0.hist, cfg, seq![s0], Seq::<Unit>::empty()),
 {
+    lemma_keys_boot(s0);
     reveal(route_ok);
     reveal(conn_ok);
     reveal(admission_ok);

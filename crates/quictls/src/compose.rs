@@ -63,6 +63,7 @@ pub proof fn lemma_transmit_composes(
     requires
         tx_pre(old, m, now),
         qs_tx_kp(m, now, new, r, out),
+        quic::api_spec::p4d_pipe::pn_inv(new.v_conn_spec()),
     ensures
         transmit_step(old, now, new, r, out),
 {

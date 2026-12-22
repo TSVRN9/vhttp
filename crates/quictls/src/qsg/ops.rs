@@ -326,6 +326,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost m = self.view();
         let (r, out) = self.seal(now, Tracked(b));
         proof {
+            self.s.lemma_wf();
             lemma_transmit_composes(v0, now, m, self.view(), r, out@);
         }
         (r, out)

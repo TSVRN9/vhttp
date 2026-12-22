@@ -49,6 +49,13 @@ pub open spec fn conn_issued_by(o: SpecConn, n: SpecConn, ks: Seq<Seq<u8>>) -> b
     &&& n.cids.dirty_g == o.cids.dirty_g
     // The handshake deadline: accept's, never refreshed.
     &&& n.hs.hs_dl == o.hs.hs_dl
+    &&& log_grown(o.v_out_log(), n.v_out_log())
+}
+
+/// The log of datagrams sent only grows.
+pub open spec fn log_grown(o: Seq<SpecOutDatagram>, n: Seq<SpecOutDatagram>) -> bool {
+    &&& o.len() <= n.len()
+    &&& forall|i: int| 0 <= i < o.len() ==> #[trigger] n[i] == o[i]
 }
 
 /// N9's invariant over the view (`ConnApi::lemma_wf`'s `conn_inv`): the log's `Add`s are the original DCID's while
@@ -228,7 +235,8 @@ pub proof fn lemma_cids_inv_empty(v: SpecConn)
 }
 
 /// N9's fields as an op that issues nothing and polls nothing leaves them, and the handshake deadline, which no op
-/// moves (carried here so the glue's relations bring it to the server's slots).
+/// moves, and the log of datagrams sent, which only grows (carried here so the glue's relations bring them to the server's
+/// slots).
 pub open spec fn cids_kept(o: SpecConn, n: SpecConn) -> bool {
     &&& n.cids.cid_updates == o.cids.cid_updates
     &&& n.cids.issued_g == o.cids.issued_g
@@ -237,6 +245,7 @@ pub open spec fn cids_kept(o: SpecConn, n: SpecConn) -> bool {
     &&& n.cids.routed_g == o.cids.routed_g
     &&& n.cids.dirty_g == o.cids.dirty_g
     &&& n.hs.hs_dl == o.hs.hs_dl
+    &&& log_grown(o.v_out_log(), n.v_out_log())
 }
 
 /// N9's step for a run of connection calls with no poll among them: N9's fields kept, or the CIDs issued grown by
@@ -368,11 +377,13 @@ impl Connection {
             c0.wf(),
             c1.wf(),
             Connection::n9_from(c0, c1, ks),
+            c1.out_log() == c0.out_log(),
         ensures
             conn_issued_by(c0.view_spec(), c1.view_spec(), ks),
     {
         c0.lemma_cids_inv();
         c1.lemma_cids_inv();
+        super::bridge::lemma_bridge_out_log();
     }
 
     /// `wf` gives N9's view invariant.

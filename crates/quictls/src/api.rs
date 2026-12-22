@@ -23,6 +23,8 @@ use crate::glue::{Rand, TlsCall};
 pub use crate::cids::{lemma_hs_dl, lemma_hs_timeout, lemma_issues, lemma_routed, polled_out, qs_clean, qs_routed, routed_kept};
 #[cfg(verus_keep_ghost)]  // the handshake deadline
 pub use crate::cids::{hs_dl_kept, hs_open};
+#[cfg(verus_keep_ghost)]
+pub use crate::keys_run::{key_carried, key_hist_ok, key_moved, key_started, kp_installed, lemma_key_step};
 use byteq::budget::Budget;
 use byteq::capvec::CapVec;
 use h3::message::{Response, SpecResponse};

@@ -41,7 +41,7 @@ use quic::conn::{
     lemma_cids_by_log, lemma_cids_by_mono, lemma_cids_by_trans, rand_cids, v_cids_inv,
 };
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::conn::{lemma_fold_tokens, log_fresh, route_fold, route_valid};
+use quic::conn::{lemma_fold_tokens, log_fresh, log_grown, route_fold, route_valid};
 use quic::datagram::PathId;
 use quic::h3_server_api::SendError;
 use quic::payload::PacketKind;
@@ -545,6 +545,8 @@ pub open spec fn qs_clean(v: SpecQuicServer) -> bool {
 pub open spec fn routed_kept(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     &&& qs_routed(b) == qs_routed(a) && qs_clean(b) == qs_clean(a)
     &&& b.h3s.conn.hs.hs_dl == a.h3s.conn.hs.hs_dl
+    // Nothing sent leaves the log.
+    &&& log_grown(a.v_conn_spec().v_out_log(), b.v_conn_spec().v_out_log())
 }
 
 /// N11: a poll's updates are the log, then token updates only.

@@ -1,0 +1,649 @@
+//! RFC 9001 §5.5, §6.1, §6.4 over a connection's life: every `QuicServerApi` step carries the key phase's history
+//! (`KpHist`, quic's api_spec/p4d_order.rs) to one some opens, seals and updates later. `lemma_key_step` is the step the
+//! shell's run composes (`keys_ok`); the history itself is existential, nothing computes it.
+#![allow(unused_imports)]  // the lemmas are erased in a plain build
+use vstd::prelude::*;
+
+use crate::api::{qs_poll_cids_step, qs_reset_step, qs_retire_step};
+use crate::api_spec::qs_ensures::*;
+use crate::api_spec::qs_kp::*;
+use crate::api_spec::qs_step::*;
+use crate::api_spec::qs_view::*;
+use h3::message::SpecResponse;
+use quic::aead::SpecKeyPair;
+use quic::api_spec::conn_step::*;
+use quic::api_spec::conn_view::SpecConn;
+use quic::api_spec::conn_vocab::*;
+use quic::api_spec::h3s_compose::*;
+use quic::api_spec::h3s_view::SpecH3Server;
+use quic::api_spec::p4d::*;
+use quic::api_spec::p4d_order::*;
+use quic::api_spec::p4d_pipe::*;
+use quic::conn::{log_grown, log_pns, packets_pns, pns_ok};
+use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
+use quic::h3_server_api::SendError;
+use quic::h3s_event::AppEvent;
+use quic::payload::PacketKind;
+use quic::route::CidUpdate;
+use quic::tp::TransportParams;
+
+verus! {
+
+/// Every packet number the history protected is a 1-RTT packet's of the log.
+pub open spec fn tx_logged(h: KpHist, log: Seq<SpecOutDatagram>) -> bool {
+    forall|a: (u64, int)| #[trigger] h.tx.contains(a) ==> log_pns(log, PacketKind::OneRtt).contains(a.0)
+}
+
+/// `h` is a history of `v`'s key phase, once it is installed.
+pub open spec fn key_hist_ok(v: SpecQuicServer, h: KpHist) -> bool {
+    v.kp is Some ==> kp_hist_of(v.kp, h) && tx_logged(h, v.v_conn_spec().v_out_log())
+}
+
+/// `n` starts at an install of the 1-RTT keys.
+pub open spec fn kp_installed(n: KpHist) -> bool {
+    exists|cur: SpecKeyPair, next: SpecKeyPair| kp_reach(#[trigger] kp_hist_init(cur, next), n)
+}
+
+/// `n` is `b`'s history after a step from `a`, whose history is `h`: `h` some events later, or, where the step installed the
+/// keys, one that starts there.
+pub open spec fn key_moved(a: SpecQuicServer, h: KpHist, b: SpecQuicServer, n: KpHist) -> bool {
+    &&& key_hist_ok(b, n)
+    &&& b.kp is Some ==> (a.kp is Some && kp_reach(h, n)) || kp_installed(n)
+}
+
+/// The key phase of an accepted connection has a history that starts at an install, with nothing sealed.
+pub open spec fn key_started(b: SpecQuicServer) -> bool {
+    exists|n: KpHist| #[trigger] key_hist_ok(b, n) && (b.kp is Some ==> kp_installed(n))
+}
+
+/// The step carries any history of `a`'s to one of `b`'s.
+pub open spec fn key_carried(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    forall|h: KpHist| #[trigger] key_hist_ok(a, h) ==> exists|n: KpHist| #[trigger] key_moved(a, h, b, n)
+}
+
+proof fn lemma_log_pns_grown(a: Seq<SpecOutDatagram>, b: Seq<SpecOutDatagram>, k: PacketKind)
+    requires
+        log_grown(a, b),
+    ensures
+        forall|x: u64| #[trigger] log_pns(a, k).contains(x) ==> log_pns(b, k).contains(x),
+    decreases b.len(),
+{
+    if a.len() < b.len() {
+        let b0 = b.drop_last();
+        assert(log_grown(a, b0)) by {
+            assert forall|i: int| 0 <= i < a.len() implies #[trigger] b0[i] == a[i] by {
+                assert(b[i] == a[i]);
+            }
+        }
+        lemma_log_pns_grown(a, b0, k);
+        let (p, q) = (log_pns(b0, k), packets_pns(b.last().packets, k));
+        assert forall|x: u64| #[trigger] p.contains(x) implies log_pns(b, k).contains(x) by {
+            let i = choose|i: int| 0 <= i < p.len() && p[i] == x;
+            assert((p + q)[i] == x);
+        }
+    } else {
+        assert(a =~= b);
+    }
+}
+
+/// `n` is a history of `b` after steps from `a`, whose history is `h`, that open packets and seal none.
+spec fn rx_moved(a: Option<SpecKeyPhase>, h: KpHist, b: Option<SpecKeyPhase>, n: KpHist) -> bool {
+    b is Some ==> {
+        &&& kp_hist_of(b, n)
+        &&& n.tx.subset_of(h.tx)
+        &&& (a is Some && kp_reach(h, n)) || kp_installed(n)
+    }
+}
+
+/// Composes: `h` to `m` to `n`.
+proof fn lemma_rx_trans(a: Option<SpecKeyPhase>, h: KpHist, b: Option<SpecKeyPhase>, m: KpHist, c: Option<SpecKeyPhase>, n: KpHist)
+    requires
+        kp_hist_of(a, h),
+        rx_moved(a, h, b, m),
+        rx_moved(b, m, c, n),
+        n.tx.subset_of(m.tx),
+        m.tx.subset_of(h.tx),
+    ensures
+        rx_moved(a, h, c, n),
+{
+    hide(kp_reach);
+    hide(kp_hist_ok);
+    if c is Some && !kp_installed(n) {
+        if a is Some && kp_reach(h, m) {
+            lemma_kp_reach_trans(h, m, n);
+        } else {
+            let (cur, next) = choose|cur: SpecKeyPair, next: SpecKeyPair| kp_reach(#[trigger] kp_hist_init(cur, next), m);
+            lemma_kp_init(cur, next);
+            lemma_kp_reach_trans(kp_hist_init(cur, next), m, n);
+        }
+    }
+}
+
+/// A step that opens and seals nothing (`qs_kp_glue`).
+proof fn lemma_glue_moved(a: SpecQuicServer, b: SpecQuicServer, h: KpHist) -> (n: KpHist)
+    requires
+        kp_hist_of(a.kp, h),
+        qs_kp_glue(a, b),
+    ensures
+        rx_moved(a.kp, h, b.kp, n),
+        n.tx.subset_of(h.tx),
+{
+    hide(kp_reach);
+    hide(kp_hist_ok);
+    if a.kp is None && b.kp is Some {
+        let cur = b.keys[2]->Some_0;
+        let next = keys_of_sec(b.sec->Some_0, cur);
+        let i = kp_hist_init(cur, next);
+        lemma_kp_init(cur, next);
+        lemma_kp_reach_refl(i);
+        i
+    } else {
+        lemma_kp_reach_refl(h);
+        h
+    }
+}
+
+/// A datagram opened: each 1-RTT packet of it one event.
+proof fn lemma_open_moved(
+    c: SpecConn,
+    keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    nn: SpecKeyPair,
+    d: Seq<u8>,
+    now: u64,
+    h: KpHist,
+) -> (n: KpHist)
+    requires
+        kp_hist_of(kp, h),
+    ensures
+        rx_moved(kp, h, rx_of_kp(c, keys, kp, f, nn, d, now).1, n),
+        n.tx.subset_of(h.tx),
+{
+    hide(kp_reach);
+    hide(kp_hist_ok);
+    hide(rfc_open_datagram_kp);
+    let k = rx_keys(keys, c.v_live(PacketKind::OneRtt));
+    if kp is Some {
+        lemma_rx_reach(d, k, kp, f, largest3(c), nn, now, c.v_pto_spec(), h)
+    } else {
+        crate::qsg::kp::lemma_rx_moved(d, k, kp, f, largest3(c), nn, now, c.v_pto_spec());
+        h
+    }
+}
+
+/// The refeed of a datagram.
+proof fn lemma_refeed_moved(
+    o: SpecH3Server,
+    keys: Seq<Option<SpecKeyPair>>,
+    kp: Option<SpecKeyPhase>,
+    f: nat,
+    nn: SpecKeyPair,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    s: SpecH3Server,
+    kp1: Option<SpecKeyPhase>,
+    f1: nat,
+    h: KpHist,
+) -> (n: KpHist)
+    requires
+        kp_hist_of(kp, h),
+        h3s_step_refeed_kp(o, keys, kp, f, nn, d, path, now, rand, s, kp1, f1),
+    ensures
+        rx_moved(kp, h, kp1, n),
+        n.tx.subset_of(h.tx),
+{
+    hide(kp_reach);
+    hide(kp_hist_ok);
+    hide(rx_of_kp);
+    reveal(h3s_step_refeed_kp);
+    lemma_kp_reach_refl(h);
+    if kp1 == kp {
+        h
+    } else {
+        lemma_open_moved(o.conn, seq![None, None, keys[2]], kp, f, nn, d, now, h)
+    }
+}
+
+/// A step that only opens, over the whole log: its history is `a`'s some opens and updates later.
+proof fn lemma_moved_of(a: SpecQuicServer, h: KpHist, b: SpecQuicServer, n: KpHist)
+    requires
+        key_hist_ok(a, h),
+        a.kp is Some || h.tx == Set::<(u64, int)>::empty(),
+        rx_moved(a.kp, h, b.kp, n),
+        log_grown(a.v_conn_spec().v_out_log(), b.v_conn_spec().v_out_log()),
+    ensures
+        key_moved(a, h, b, n),
+{
+    lemma_log_pns_grown(a.v_conn_spec().v_out_log(), b.v_conn_spec().v_out_log(), PacketKind::OneRtt);
+}
+
+/// `h`, or an empty one while no 1-RTT key is installed.
+spec fn start_of(a: SpecQuicServer, h: KpHist) -> KpHist {
+    if a.kp is Some {
+        h
+    } else {
+        KpHist { tx: Set::empty(), ..h }
+    }
+}
+
+/// `receive`: the pipeline, TLS's step, the refeed, `settle`.
+#[verifier::spinoff_prover]
+proof fn lemma_receive_moved(old: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand, new: SpecQuicServer,
+    ev: Seq<AppEvent>, h: KpHist) -> (n: KpHist)
+    requires
+        receive_step(old, d, path, now, r, new, ev),
+        key_hist_ok(old, h),
+    ensures
+        key_moved(old, h, new, n),
+{
+    hide(kp_reach);
+    hide(kp_hist_ok);
+    hide(kp_installed);
+    hide(rx_of_kp);
+    hide(qs_ensures_receive);
+    hide(qs_ensures_tls_step);
+    hide(qs_ensures_settle);
+    hide(qs_ensures_feed);
+    crate::cids::lemma_issues_receive(old, d, path, now, r, new, ev);
+    reveal(receive_step);
+    let (s1, s2, s2b, s3, s3c) = choose|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer,
+        s3c: SpecQuicServer| #[trigger] receive_mid_kp(old, d, path, now, r, new, ev, s1, s2, s2b, s3, s3c);
+    let h0 = start_of(old, h);
+    assert(s1.kp == rx_of_kp(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now).1) by {
+        reveal(h3s_step_receive_kp);
+    }
+    let h1 = lemma_open_moved(old.h3s.conn, old.keys, old.kp, old.failed_lh, qs_nn(old), d, now, h0);
+    let h2 = lemma_glue_moved(s1, s2, h1);
+    lemma_rx_trans(old.kp, h0, s1.kp, h1, s2.kp, h2);
+    let h3 = if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
+        let hb = lemma_refeed_moved(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), d, path, now, r.refeed, s2b.h3s,
+            s2b.kp, s2b.failed_lh, h2);
+        lemma_rx_trans(old.kp, h0, s2.kp, h2, s2b.kp, hb);
+        let hc = lemma_glue_moved(s2b, s3, hb);
+        lemma_rx_trans(old.kp, h0, s2b.kp, hb, s3.kp, hc);
+        hc
+    } else {
+        h2
+    };
+    let n = lemma_glue_moved(s3c, new, h3);
+    lemma_rx_trans(old.kp, h0, s3.kp, h3, new.kp, n);
+    lemma_moved_of(old, h0, new, n);
+    n
+}
+
+/// `accept`: no 1-RTT packet opened or sealed yet; TLS's step may have installed the 1-RTT keys.
+proof fn lemma_accept_started(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, new: SpecQuicServer,
+    ev: Seq<AppEvent>)
+    requires
+        accepted_ok(d, path, now, r, tp, Some(new), ev),
+    ensures
+        key_started(new),
+{
+    hide(kp_reach);
+    hide(kp_hist_ok);
+    hide(kp_installed);
+    hide(accept_mid);
+    hide(qs_ensures_accept);
+    reveal(accepted_ok);
+    reveal(accept_mid_kp);
+    let (k, c, s1, s2) = choose|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer| #[trigger]
+        accept_mid_kp(d, path, now, r, tp, new, ev, k, c, s1, s2);
+    let h0 = kp_hist_init(arbitrary(), arbitrary());
+    let h1 = lemma_glue_moved(s1, s2, h0);
+    let n = lemma_glue_moved(s2, new, h1);
+    lemma_rx_trans(s1.kp, h0, s2.kp, h1, new.kp, n);
+    assert(key_hist_ok(new, n));
+}
+
+/// `pump_backlog`: only the stash's refeed opens packets.
+#[verifier::spinoff_prover]
+proof fn lemma_pump_moved(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQuicServer, ev: Seq<AppEvent>,
+    p: (nat, nat, nat), h: KpHist) -> (n: KpHist)
+    requires
+        pump_step(old, now, r, new, ev, p),
+        key_hist_ok(old, h),
+    ensures
+        key_moved(old, h, new, n),
+{
+    hide(kp_reach);
+    hide(kp_hist_ok);
+    hide(kp_installed);
+    reveal(pump_step);
+    crate::cids::lemma_issues_of(old, new, qs_rand_cids(r), qs_rand_cids(r));
+    let (s2, s2b, s3, s3c) = choose|s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer, s3c: SpecQuicServer|
+        #[trigger] pump_mid_kp(old, now, r, new, s2, s2b, s3, s3c);
+    let h0 = start_of(old, h);
+    let h2 = lemma_glue_moved(old, s2, h0);
+    let h3 = if pump_refeeds(old, s2) {
+        let hb = lemma_refeed_moved(s2.h3s, s2.keys, s2.kp, s2.failed_lh, qs_nn(s2), old.stash->Some_0.0,
+            old.stash->Some_0.1, now, r.refeed, s2b.h3s, s2b.kp, s2b.failed_lh, h2);
+        lemma_rx_trans(old.kp, h0, s2.kp, h2, s2b.kp, hb);
+        let hc = lemma_glue_moved(s2b, s3, hb);
+        lemma_rx_trans(old.kp, h0, s2b.kp, hb, s3.kp, hc);
+        hc
+    } else {
+        h2
+    };
+    let n = lemma_glue_moved(s3c, new, h3);
+    lemma_rx_trans(old.kp, h0, s3.kp, h3, new.kp, n);
+    lemma_moved_of(old, h0, new, n);
+    n
+}
+
+/// `on_timeout`: the previous receive keys may go (§6.5).
+proof fn lemma_timeout_moved(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>, h: KpHist)
+    -> (n: KpHist)
+    requires
+        timeout_step(old, now, rand, new, ev),
+        key_hist_ok(old, h),
+    ensures
+        key_moved(old, h, new, n),
+{
+    hide(kp_reach);
+    hide(kp_hist_ok);
+    crate::cids::lemma_issues_timeout(old, now, rand, new, ev);
+    reveal(timeout_step);
+    lemma_log_pns_grown(old.v_conn_spec().v_out_log(), new.v_conn_spec().v_out_log(), PacketKind::OneRtt);
+    if old.kp is Some {
+        let x = KpAt { e: KpEv::Timeout, nn: h.k.next, now, pto: 0 };
+        lemma_kp_reach_refl(h);
+        lemma_kp_reach_step(h, h, x);
+        kp_hist_next(h, x.e, x.nn, x.now, x.pto)
+    } else {
+        h
+    }
+}
+
+/// The key phase kept, or forgotten with the 1-RTT keys (`qs_h3s_only`).
+proof fn lemma_kept_moved(a: SpecQuicServer, h: KpHist, b: SpecQuicServer)
+    requires
+        key_hist_ok(a, h),
+        qs_h3s_only(a, b),
+        log_grown(a.v_conn_spec().v_out_log(), b.v_conn_spec().v_out_log()),
+    ensures
+        key_moved(a, h, b, h),
+{
+    lemma_log_pns_grown(a.v_conn_spec().v_out_log(), b.v_conn_spec().v_out_log(), PacketKind::OneRtt);
+    lemma_kp_reach_refl(h);
+}
+
+/// `packets_pns` in order and from `lo` on: so are the packets' own numbers.
+proof fn lemma_pns_1rtt(ps: Seq<SpecOutPacket>, lo: u64, hi: u64)
+    requires
+        pns_ok(packets_pns(ps, PacketKind::OneRtt), hi),
+        forall|j: int| 0 <= j < packets_pns(ps, PacketKind::OneRtt).len() ==> lo <= #[trigger] packets_pns(ps, PacketKind::OneRtt)[j],
+    ensures
+        pns_1rtt_in(ps, lo, hi),
+        forall|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt ==> packets_pns(ps, PacketKind::OneRtt).contains(ps[i].pn),
+    decreases ps.len(),
+{
+    if ps.len() > 0 {
+        let p0 = ps.drop_last();
+        let l = ps.len() - 1;
+        let s = packets_pns(ps, PacketKind::OneRtt);
+        let s0 = packets_pns(p0, PacketKind::OneRtt);
+        assert forall|j: int| 0 <= j < s0.len() implies #[trigger] s0[j] == s[j] by {}
+        lemma_pns_1rtt(p0, lo, hi);
+        if ps[l].kind is OneRtt {
+            assert(s[s0.len() as int] == ps[l].pn);
+        }
+        assert forall|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt implies s.contains(ps[i].pn) by {
+            if i < l {
+                assert(p0[i] == ps[i]);
+                let j = choose|j: int| 0 <= j < s0.len() && s0[j] == ps[i].pn;
+                assert(s[j] == ps[i].pn);
+            }
+        }
+        assert forall|i: int, j: int| 0 <= i < j < ps.len() && (#[trigger] ps[i]).kind is OneRtt && (#[trigger] ps[j]).kind
+            is OneRtt implies ps[i].pn < ps[j].pn by {
+            assert(p0[i] == ps[i]);
+            if j < l {
+                assert(p0[j] == ps[j]);
+            } else {
+                let x = choose|x: int| 0 <= x < s0.len() && s0[x] == ps[i].pn;
+                assert(s[x] < s[s0.len() as int]);
+            }
+        }
+        assert forall|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt implies lo <= ps[i].pn < hi by {
+            let x = choose|x: int| 0 <= x < s.len() && s[x] == ps[i].pn;
+        }
+    }
+}
+
+/// Our own key update, when due and permitted (`qs_initiate`).
+proof fn lemma_initiate_moved(old: SpecQuicServer, now: u64, h: KpHist) -> (n: KpHist)
+    requires
+        key_hist_ok(old, h),
+    ensures
+        key_moved(old, h, qs_initiate(old, now), n),
+        n.tx == h.tx,
+{
+    hide(kp_reach);
+    hide(kp_hist_ok);
+    lemma_kp_reach_refl(h);
+    if old.kp is Some && ku_due(old.kp->Some_0) && qs_may(old, old.kp->Some_0, now) {
+        let e = KpEv::Initiate {
+            confirmed: old.h3s.conn.v_live(PacketKind::OneRtt),
+            acked: old.h3s.conn.v_sent(PacketKind::OneRtt).largest_acked,
+        };
+        let x = KpAt { e, nn: qs_nn(old), now, pto: old.h3s.conn.v_pto_spec() };
+        lemma_kp_reach_step(h, h, x);
+        kp_hist_next(h, x.e, x.nn, x.now, x.pto)
+    } else {
+        h
+    }
+}
+
+/// `transmit`: our key update when due, then the datagram's seals, each above every packet number sealed before.
+#[verifier::spinoff_prover]
+proof fn lemma_transmit_moved(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>, h: KpHist) -> (n: KpHist)
+    requires
+        transmit_step(old, now, new, p, o),
+        key_hist_ok(old, h),
+    ensures
+        key_moved(old, h, new, n),
+{
+    hide(kp_reach);
+    hide(kp_hist_ok);
+    hide(qs_initiate);
+    hide(rfc_protect_datagram_kp);
+    reveal(transmit_step);
+    let i = qs_initiate(old, now);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    crate::qsg::kp::lemma_aead_close_kept(i, m, now);
+    reveal(qs_tx_kp);
+    let h1 = lemma_initiate_moved(old, now, h);
+    assert(m.kp == i.kp);
+    let (l0, l1) = (old.v_conn_spec().v_out_log(), new.v_conn_spec().v_out_log());
+    assert(m.v_conn_spec().v_out_log() == l0) by {
+        lemma_initiate_conn(old, now);
+        lemma_close_log(i, m, now);
+    }
+    if m.kp is None {
+        return h1;
+    }
+    if p is None {
+        lemma_reach_from(old, h, i, h1, new, h1);
+        return h1;
+    }
+    let d = l1.last();
+    let hi = new.v_conn_spec().v_sent(PacketKind::OneRtt).next_pn_spec();
+    let (a, b) = (log_pns(l0, PacketKind::OneRtt), packets_pns(d.packets, PacketKind::OneRtt));
+    assert(l1.drop_last() =~= l0);
+    assert(pns_ok(a + b, hi)) by {
+        reveal(pn_inv);
+    }
+    let lo = if b.len() > 0 { b[0] } else { hi };
+    assert forall|j: int| 0 <= j < b.len() implies lo <= #[trigger] b[j] && b[j] < hi by {
+        assert((a + b)[a.len() + j] == b[j]);
+        assert((a + b)[a.len() as int] == b[0]);
+    }
+    assert(pns_ok(b, hi)) by {
+        assert forall|x: int, y: int| 0 <= x < y < b.len() implies #[trigger] b[x] < #[trigger] b[y] by {
+            assert((a + b)[a.len() + x] == b[x] && (a + b)[a.len() + y] == b[y]);
+        }
+    }
+    assert(tx_below(h1, lo)) by {
+        assert forall|t: (u64, int)| #[trigger] h1.tx.contains(t) implies t.0 < lo by {
+            assert(a.contains(t.0));
+            let x = choose|x: int| 0 <= x < a.len() && a[x] == t.0;
+            assert((a + b)[x] == t.0);
+            if b.len() > 0 {
+                assert((a + b)[a.len() as int] == b[0]);
+            }
+        }
+    }
+    lemma_pns_1rtt(d.packets, lo, hi);
+    let n = lemma_tx_reach(d, m.keys, m.kp, h1, lo, hi);
+    assert(tx_logged(n, l1)) by {
+        assert forall|t: (u64, int)| #[trigger] n.tx.contains(t) implies log_pns(l1, PacketKind::OneRtt).contains(t.0) by {
+            if h1.tx.contains(t) {
+                assert(a.contains(t.0));
+                let x = choose|x: int| 0 <= x < a.len() && a[x] == t.0;
+                assert((a + b)[x] == t.0);
+            } else {
+                assert(b.contains(t.0));
+                let y = choose|y: int| 0 <= y < b.len() && b[y] == t.0;
+                assert((a + b)[a.len() + y] == t.0);
+            }
+        }
+    }
+    lemma_reach_from(old, h, i, h1, new, n);
+    n
+}
+
+/// `h` to `h1` by our update, `h1` to `n` by the seals.
+proof fn lemma_reach_from(old: SpecQuicServer, h: KpHist, i: SpecQuicServer, h1: KpHist, new: SpecQuicServer, n: KpHist)
+    requires
+        key_hist_ok(old, h),
+        key_moved(old, h, i, h1),
+        old.kp is Some,
+        i.kp is Some,
+        new.kp is Some ==> kp_hist_of(new.kp, n) && tx_logged(n, new.v_conn_spec().v_out_log()),
+        n == h1 || kp_reach(h1, n),
+    ensures
+        key_moved(old, h, new, n),
+{
+    hide(kp_reach);
+    hide(kp_hist_ok);
+    if new.kp is Some && n != h1 {
+        if kp_reach(h, h1) {
+            lemma_kp_reach_trans(h, h1, n);
+        } else {
+            let (cur, next) = choose|cur: SpecKeyPair, next: SpecKeyPair| kp_reach(#[trigger] kp_hist_init(cur, next), h1);
+            lemma_kp_init(cur, next);
+            lemma_kp_reach_trans(kp_hist_init(cur, next), h1, n);
+        }
+    }
+}
+
+proof fn lemma_initiate_conn(old: SpecQuicServer, now: u64)
+    ensures
+        qs_initiate(old, now).h3s == old.h3s,
+        (qs_initiate(old, now).kp is Some) == (old.kp is Some),
+{
+}
+
+proof fn lemma_close_log(i: SpecQuicServer, m: SpecQuicServer, now: u64)
+    requires
+        qs_aead_close(i, m, now),
+    ensures
+        m.v_conn_spec().v_out_log() == i.v_conn_spec().v_out_log(),
+{
+}
+
+/// Every `QuicServerApi` step carries the key phase's history (RFC 9001 §5.5, §6.1, §6.4 over the connection's life).
+pub proof fn lemma_key_step(old: SpecQuicServer, new: SpecQuicServer)
+    ensures
+        forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, ev: Seq<AppEvent>| #[trigger]
+            accepted_ok(d, path, now, r, tp, Some(new), ev) ==> key_started(new),
+        forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
+            receive_step(old, d, path, now, r, new, ev) ==> key_carried(old, new),
+        forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger]
+            timeout_step(old, now, rand, new, ev) ==> key_carried(old, new),
+        forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
+            pump_step(old, now, r, new, ev, p) ==> key_carried(old, new),
+        forall|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
+            qs_reset_step(old, d, now, new, ev) ==> key_carried(old, new),
+        forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger]
+            transmit_step(old, now, new, p, o) ==> key_carried(old, new),
+        forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> key_carried(old, new),
+        qs_retire_step(old, new) ==> key_carried(old, new),
+        forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+            respond_step(old, id, resp, fin, new, e, x) ==> key_carried(old, new),
+        forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
+            send_body_step(old, id, data, fin, new, e, x) ==> key_carried(old, new),
+{
+    hide(key_moved);
+    hide(key_hist_ok);
+    assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams, ev: Seq<AppEvent>| #[trigger]
+        accepted_ok(d, path, now, r, tp, Some(new), ev) implies key_started(new) by {
+        lemma_accept_started(d, path, now, r, tp, new, ev);
+    }
+    assert forall|d: Seq<u8>, path: PathId, now: u64, r: SpecRand, ev: Seq<AppEvent>| #[trigger]
+        receive_step(old, d, path, now, r, new, ev) implies key_carried(old, new) by {
+        assert forall|h: KpHist| #[trigger] key_hist_ok(old, h) implies exists|n: KpHist| #[trigger] key_moved(old, h, new, n) by {
+            let n = lemma_receive_moved(old, d, path, now, r, new, ev, h);
+        }
+    }
+    assert forall|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger]
+        timeout_step(old, now, rand, new, ev) implies key_carried(old, new) by {
+        assert forall|h: KpHist| #[trigger] key_hist_ok(old, h) implies exists|n: KpHist| #[trigger] key_moved(old, h, new, n) by {
+            let n = lemma_timeout_moved(old, now, rand, new, ev, h);
+        }
+    }
+    assert forall|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger]
+        pump_step(old, now, r, new, ev, p) implies key_carried(old, new) by {
+        assert forall|h: KpHist| #[trigger] key_hist_ok(old, h) implies exists|n: KpHist| #[trigger] key_moved(old, h, new, n) by {
+            let n = lemma_pump_moved(old, now, r, new, ev, p, h);
+        }
+    }
+    assert forall|now: u64, p: Option<PathId>, o: Seq<u8>| #[trigger]
+        transmit_step(old, now, new, p, o) implies key_carried(old, new) by {
+        assert forall|h: KpHist| #[trigger] key_hist_ok(old, h) implies exists|n: KpHist| #[trigger] key_moved(old, h, new, n) by {
+            let n = lemma_transmit_moved(old, now, new, p, o, h);
+        }
+    }
+    assert forall|d: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
+        qs_reset_step(old, d, now, new, ev) implies key_carried(old, new) by {
+        crate::cids::lemma_issues_reset(old, d, now, new, ev);
+        reveal(qs_reset_step);
+        lemma_kept_carried(old, new);
+    }
+    assert forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) implies key_carried(old, new) by {
+        lemma_kept_carried(old, new);
+    }
+    if qs_retire_step(old, new) {
+        crate::cids::lemma_issues_retire(old, new);
+        lemma_kept_carried(old, new);
+    }
+    assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+        respond_step(old, id, resp, fin, new, e, x) implies key_carried(old, new) by {
+        crate::cids::lemma_issues_respond(old, id, resp, fin, new, e, x);
+        reveal(respond_step);
+        lemma_kept_carried(old, new);
+    }
+    assert forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
+        send_body_step(old, id, data, fin, new, e, x) implies key_carried(old, new) by {
+        crate::cids::lemma_issues_body(old, id, data, fin, new, e, x);
+        reveal(send_body_step);
+        lemma_kept_carried(old, new);
+    }
+}
+
+proof fn lemma_kept_carried(a: SpecQuicServer, b: SpecQuicServer)
+    requires
+        qs_h3s_only(a, b),
+        log_grown(a.v_conn_spec().v_out_log(), b.v_conn_spec().v_out_log()),
+    ensures
+        key_carried(a, b),
+{
+    assert forall|h: KpHist| #[trigger] key_hist_ok(a, h) implies exists|n: KpHist| #[trigger] key_moved(a, h, b, n) by {
+        lemma_kept_moved(a, h, b);
+    }
+}
+
+} // verus!
