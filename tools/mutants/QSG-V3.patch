@@ -2,10 +2,10 @@ diff --git a/crates/quictls/src/api_spec/qs_ensures.rs b/crates/quictls/src/api_
 index 510b3ba9..c7f71146 100644
 --- a/crates/quictls/src/api_spec/qs_ensures.rs
 +++ b/crates/quictls/src/api_spec/qs_ensures.rs
-@@ -229,7 +229,6 @@ pub proof fn lemma_v_tp_refusal_rejects(c: SpecConn)
+@@ -229,7 +229,6 @@ pub proof fn lemma_allowed_qs_tp_err_rejects(c: SpecConn)
  /// transport parameters or the stream table they install. That is our own state, not the peer's input: TLS delivers
  /// `PeerParams` in the call that leaves its ClientHello phases, before any `Complete` (ruling QT2-R1).
- pub open spec fn v_complete_refusal(c: SpecConn) -> bool {
+ pub open spec fn allowed_qs_complete_err(c: SpecConn) -> bool {
 -    &&& !c.v_live(PacketKind::OneRtt)
      &&& !(c.v_peer_tp_known_spec()
          && c.v_streams_known_spec())

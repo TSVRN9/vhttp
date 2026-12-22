@@ -2,7 +2,7 @@ diff --git a/crates/quictls/src/api_spec/qs_ensures.rs b/crates/quictls/src/api_
 index 510b3ba9..1595e5f5 100644
 --- a/crates/quictls/src/api_spec/qs_ensures.rs
 +++ b/crates/quictls/src/api_spec/qs_ensures.rs
-@@ -305,8 +305,7 @@ pub open spec fn v_feed_refusal(
+@@ -305,8 +305,7 @@ pub open spec fn allowed_qs_feed_err(
  ) -> bool {
      let step = spec_on_crypto(cfg, tp, s.tls.hs, l, data, rand);
      match step.1 {
@@ -10,5 +10,5 @@ index 510b3ba9..1595e5f5 100644
 -            && allowed_tls_err(cfg, tp, s.tls.hs, l, data, rand, e),
 +        Err(e) => allowed_tls_err(cfg, tp, s.tls.hs, l, data, rand, e),
          Ok(evs) => h == step.0
-             && v_apply_refusal(SpecQuicServer { tls: SpecTls { hs: h, ..s.tls }, ..s }, evs, code),
+             && allowed_qs_apply_err(SpecQuicServer { tls: SpecTls { hs: h, ..s.tls }, ..s }, evs, code),
      }

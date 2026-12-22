@@ -263,7 +263,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 > old(self).view().init_end,
             // Acceptance (rule 5) and its converse (rule 6).
             !cont && old(self).view().h3s.conn.v_phase_spec() is Open ==> {
-                &&& v_superseded_refusal(old(self).view())
+                &&& allowed_qs_superseded_err(old(self).view())
                 &&& final(self).view().h3s.conn.v_phase_spec() is Closing
                 &&& final(self).view().h3s.conn.v_close_spec() == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty()))
             },
