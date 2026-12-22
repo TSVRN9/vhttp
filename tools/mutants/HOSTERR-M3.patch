@@ -2,7 +2,7 @@ diff --git a/crates/shell/src/host.rs b/crates/shell/src/host.rs
 index 1fe09c1f9..6825ebb09 100644
 --- a/crates/shell/src/host.rs
 +++ b/crates/shell/src/host.rs
-@@ -337,7 +337,7 @@ pub open spec fn allowed_socket_err(last: Call, e: Refusal) -> bool {
+@@ -353,7 +353,7 @@ pub open spec fn allowed_socket_err(last: Call, e: Refusal) -> bool {
  pub open spec fn allowed_signal_err(last: Call, e: Refusal) -> bool {
      e matches Refusal::Signals(r) && match last {
          Call::SigAction { r: got, .. } => got.0 == r && r != 0,
