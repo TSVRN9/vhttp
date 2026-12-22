@@ -2568,6 +2568,24 @@ impl<S: VersionedStore> TxnDb<S> {
         self.store.keep(pages)
     }
 
+    /// `Kv::scrubbed`.
+    pub open spec fn scrubbed(&self, from: u64, s: Scrub) -> bool {
+        self.store().scrubbed(from, s)
+    }
+
+    /// `Kv::check`.
+    pub fn check(&self, from: u64, n: u64) -> (r: Scrub)
+        requires
+            self.inv(),
+            !self.dead(),
+            self.lent() is None,
+        ensures
+            self.scrubbed(from, r),
+            r.bad@.len() > 0 ==> self.faulty(),
+    {
+        self.store.check(from, n)
+    }
+
     pub fn is_lent(&self) -> (r: bool)
         ensures
             r == (self.lent() is Some),

@@ -20,6 +20,11 @@ exactly when and that nothing changed. A verified caller loses nothing: everythi
 
 `open_own` is `db::open_known`, in a time that does not grow with the file. The caller vouches that `create` made the file and only this program changed it since; Rust does not check that.
 What is noticed all the same, when a page or a table is read: a checksum that is wrong, and a version that is not the one its table says. Then the call says `Read` or `Corrupt`.
+
+`check(from, n)` is one step of a scrub of an open database: it reads the next `n` pages in use from the device, not from memory, and the tables with their versions, and names each
+that is unreadable or wrong (`dbspec::seams::Damage`). Begin with 0 and go on with `next`; between two steps anything else may be done. Proved: each page of the step is in the list or was found
+as it was committed (`Pager::scrubbed`), and the list is empty on a device that does not fail. This holds for each step and the state it met; no theorem joins the steps of a scrub during which others commit.
+Not read: the header, the tables of the tables, and the log. So the pages that the log still has, `logged` of them, are known to be right in memory only.
 Not noticed: damage to what nobody reads, until somebody does; a file forged with good checksums. That old blocks are refused is tested (`db-stress --lies`), and proved only of single
 ones (`disk/design.md`). `Sql::open` is this one, because it always asked for the same; `Sql::open_checked` reads every page first. `Database::open` asks for nothing, so it stays the one that checks.
 `Database::theorem` is `db::theorem` without a precondition to check: any handle that is `whole()` has it.

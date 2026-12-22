@@ -144,7 +144,7 @@ What else the owner may have to add to that list is in `open-questions.md`.
 - **Everything old at once.** One old or lost block is noticed, but if the drive returns the whole file as it was some time ago, that is a database, of then
   (`open-questions.md`, 4).
 - **That an open finds damage.** `Sql::open` takes the time the log needs, not the file, and looks at no page; a damaged one is `Read` or `Corrupt` when a statement reads it.
-  `Sql::open_checked` reads and rewrites every page first. `dbkv::api::Database::open` does so too, `open_own` does not.
+  `Sql::check` (`.check` in the shell) reads the pages of an open database and names the damaged ones. `Sql::open_checked` reads and rewrites every page first. `dbkv::api::Database::open` does so too, `open_own` does not.
 - **`Sql::open` on a file that another program made** or that holds keys and values without tables: nothing says that it holds tables. Use it on files that
   `Sql::create` made.
 - **Time.** The bounds count entries, not pages or seconds. A

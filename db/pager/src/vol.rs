@@ -968,8 +968,8 @@ impl<D: Disk> Vol<D> {
 
     /// Reads pages `lo..hi` from the device, not from memory, and the tables that begin among them (that of `lo` too). `bad` are those
     /// that are not as they were committed. A page the log has is not looked at: its place in the file does not count, and a checkpoint
-    /// writes it.
-    pub fn check(&self, lo: u64, hi: u64) -> (r: (Vec<Damage>, Ghost<Map<u64, Seq<u8>>>))
+    /// writes it. The number is how many those are.
+    pub fn check(&self, lo: u64, hi: u64) -> (r: (Vec<Damage>, u64, Ghost<Map<u64, Seq<u8>>>))
         requires
             self.inv(),
             !self.dead(),
@@ -977,12 +977,14 @@ impl<D: Disk> Vol<D> {
             lo <= hi <= self.pgs().len(),
             stored_from(self.pgs(), lo as int, hi as int),
         ensures
-            checked(self.pgs(), lo as int, hi as int, r.0@, r.1@),
+            checked(self.pgs(), lo as int, hi as int, r.0@, r.2@),
             r.0@.len() > 0 ==> self.faulty(),
+            r.1 <= hi - lo,
     {
         let mut bad: Vec<Damage> = Vec::new();
         let ghost mut got: Map<u64, Seq<u8>> = Map::empty();
         let mut p = lo;
+        let mut logged: u64 = 0;
         proof {
             self.lemma_store_count();
         }
@@ -996,6 +998,7 @@ impl<D: Disk> Vol<D> {
                 stored_from(self.pgs(), lo as int, hi as int),
                 checked(self.pgs(), lo as int, p as int, bad@, got),
                 bad@.len() > 0 ==> self.faulty(),
+                logged <= p - lo,
             decreases hi - p,
         {
             let ghost (b0, g0) = (bad@, got);
@@ -1005,6 +1008,7 @@ impl<D: Disk> Vol<D> {
                 }
             }
             if let Some(d) = self.over.get(p) {
+                logged += 1;
                 proof {
                     self.lemma_in_log(p);
                     got = got.insert(p, d@);
@@ -1031,7 +1035,7 @@ impl<D: Disk> Vol<D> {
             }
             p += 1;
         }
-        (bad, Ghost(got))
+        (bad, logged, Ghost(got))
     }
 
     proof fn lemma_store_count(&self)

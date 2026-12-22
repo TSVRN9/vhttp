@@ -1471,6 +1471,20 @@ impl<D: Disk> Sql<D> {
         assert(conn_ok(&self.db, self.log@, self.conns@[c]));
     }
 
+    /// One step of a scrub (`Database::check`). `None`: the device failed before.
+    pub fn check(&self, from: u64, n: u64) -> (r: Option<Scrub>)
+        requires
+            self.inv(),
+        ensures
+            r is None == self.dead(),
+            r matches Some(s) ==> self.db().scrubbed(from, s) && (s.bad@.len() > 0 ==> self.db().faulty()),
+    {
+        if self.db.is_dead() {
+            return None;
+        }
+        Some(self.db.check(from, n))
+    }
+
     /// Keeps about `pages` pages of 4 KiB in memory from now on, instead of the 8 MiB there are at the start. It changes no answer, only the time they take.
     pub fn set_cache(&self, pages: usize) {
         self.db.keep(pages)

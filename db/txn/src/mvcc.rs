@@ -1156,6 +1156,14 @@ impl<K: Kv> VersionedStore for Mvcc<K> {
         r
     }
 
+    closed spec fn scrubbed(&self, from: u64, s: Scrub) -> bool {
+        self.kv.scrubbed(from, s)
+    }
+
+    fn check(&self, from: u64, n: u64) -> (r: Scrub) {
+        self.kv.check(from, n)
+    }
+
     fn keep(&self, pages: usize) {
         self.kv.keep(pages)
     }

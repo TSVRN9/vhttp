@@ -78,6 +78,14 @@ impl Kv for MemKv {
         false
     }
 
+    closed spec fn scrubbed(&self, from: u64, s: Scrub) -> bool {
+        s.next is None && s.bad@.len() == 0
+    }
+
+    fn check(&self, from: u64, n: u64) -> (r: Scrub) {
+        Scrub { next: None, bad: Vec::new(), logged: 0, got: Ghost(Map::empty()) }
+    }
+
     fn keep(&self, pages: usize) {
     }
 

@@ -54,6 +54,13 @@ fn a_database_that_stays() {
 }
 
 #[test]
+fn a_scrub() {
+    let d = Dir::new("scrub");
+    let (out, err, rc) = d.sh(&["d"], "CREATE TABLE t (a INT PRIMARY KEY);\nINSERT INTO t VALUES (1);\n.check\n");
+    assert!(out.starts_with("ok") && err.is_empty() && rc == 0, "{out} {err} {rc}");
+}
+
+#[test]
 fn a_backup_and_a_smaller_file() {
     let d = Dir::new("backup");
     let row = |i: u32| format!("INSERT INTO t VALUES ({i}, '{}');\n", "x".repeat(900));
