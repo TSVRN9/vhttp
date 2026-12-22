@@ -35,7 +35,7 @@ of them, for each row. An UPDATE takes all old rows out before it puts the new o
 
 | rows | 2000 | 4000 | 8000 |
 |---|---|---|---|
-| `UPDATE t SET u = u - 160000` or the like (down) | 1.9 s | 8.7 s | **32 s** |
+| `UPDATE t SET u = u - 10 * rows` (down; the constant written out) | 1.9 s | 8.7 s | **32 s** |
 | the same up | 0.24 s | 0.57 s | 1.2 s |
 | down, without UNIQUE | 0.07 s | 0.18 s | 0.62 s |
 | `BEGIN; DELETE FROM t;` then each INSERT of 500 rows with smaller `u` | 0.54 s | 1.2 s | 2.6 s |
@@ -114,7 +114,7 @@ Two connections; A's transaction, what B commits inside it, A's COMMIT. All as s
 | a value changed and changed back; NULL set to NULL; an index made meanwhile | `Done` |
 | the table dropped meanwhile | `Conflict` |
 
-- `db-stress`, seeds 900000 to 900059, 2000 steps each, 519 power cuts and 132 in recovery: 0 differences.
+- `db-stress`, seeds 900000 to 900059, 2000 steps each, 519 power cuts and 132 in recovery: 0 differences. The same for 910000 to 910059 on `phase-db-cursor`.
 - Savepoints, by reading: `Undo(n)` keeps what was read in the read set; a second `undo` without a new savepoint goes to the same place; `wrote` leaves out what was taken back, so a `Conflict` is never blamed on it.
 - No starvation inside COMMIT: `run` has the database to itself, so running again ends in an answer. Across retries progress is not claimed, and `architecture.md` says so.
 - A crash while COMMIT runs statements again: they run in a transaction that has not committed, `crash_safe` covers it.
