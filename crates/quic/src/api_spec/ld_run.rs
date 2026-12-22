@@ -15,6 +15,8 @@ use crate::datagram::PathId;
 use crate::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use crate::recovery::sat_add;
+#[cfg(verus_keep_ghost)]
+use crate::rec_link::store_link;
 use vstd::prelude::*;
 
 verus! {
@@ -346,6 +348,14 @@ pub open spec fn ready(s: Seq<LdStep>, act: LdAct) -> bool {
     }
 }
 
+/// The recovery's counters are of the packets in flight and of those detected and not processed yet: a path's bytes in
+/// flight are their bytes.
+#[verifier::opaque]
+pub open spec fn ld_fit(s: LdState) -> bool {
+    &&& rec_inv(s.v)
+    &&& forall|k: PacketKind| store_link(s.v, k, #[trigger] s.fl[sp(k)])
+}
+
 /// `act`'s step moves both facts as it says.
 pub proof fn lemma_facts_then(r: LdRun, act: LdAct, to: LdState)
     ensures
@@ -361,6 +371,7 @@ pub proof fn lemma_facts_then(r: LdRun, act: LdAct, to: LdState)
 #[verifier::opaque]
 pub open spec fn ld_ok(r: LdRun) -> bool {
     forall|i: int| 0 <= i < r.steps.len() ==> ready(r.steps.take(i), (#[trigger] r.steps[i]).act) && ld_step(r.at(i), r.steps[i].act, r.steps[i].to)
+        && ld_fit(r.steps[i].to)
 }
 
 /// What makes the recovery take steps.
@@ -461,6 +472,7 @@ pub proof fn lemma_ld_then(r: LdRun, act: LdAct, to: LdState)
         ld_ok(r),
         ready(r.steps, act),
         ld_step(r.last(), act, to),
+        ld_fit(to),
     ensures
         ld_ok(r.then(act, to)),
         r.then(act, to).last() == to,
@@ -469,7 +481,8 @@ pub proof fn lemma_ld_then(r: LdRun, act: LdAct, to: LdState)
     reveal(ld_ok);
     reveal(LdRun::grew);
     let n = r.then(act, to);
-    assert forall|i: int| 0 <= i < n.steps.len() implies ready(n.steps.take(i), (#[trigger] n.steps[i]).act) && ld_step(n.at(i), n.steps[i].act, n.steps[i].to) by {
+    assert forall|i: int| 0 <= i < n.steps.len() implies ready(n.steps.take(i), (#[trigger] n.steps[i]).act) && ld_step(n.at(i), n.steps[i].act, n.steps[i].to)
+        && ld_fit(n.steps[i].to) by {
         assert(n.at(i) == r.at(i));
         assert(n.steps.take(i) =~= r.steps.take(i));
         if i < r.steps.len() {
@@ -587,6 +600,27 @@ pub open spec fn sat_ld3() -> LdRun {
     sat_ld2().then(LdAct::Pump { mad: 0, now: 0 }, LdState { v: sat_d3(), ..sat_numbered() })
 }
 
+#[verifier::spinoff_prover]
+proof fn lemma_sat_fit()
+    ensures
+        ld_fit(ld_init(0)),
+        ld_fit(sat_numbered()),
+        ld_fit(sat_ld1().last()),
+        ld_fit(sat_ld2().last()),
+        ld_fit(sat_ld3().last()),
+{
+    reveal(ld_fit);
+    reveal(sat_d2);
+    reveal(sat_d3);
+    lemma_sat_rec_chain();
+    sat_RecoveryApi();
+    reveal_with_fuel(bytes_on, 2);
+    let e = Seq::<SpecRecord>::empty();
+    assert(seq![sat_rec()].skip(1) =~= e);
+    assert(sat_d2().cc.dom() =~= sat_v1().cc.dom());
+    assert(sat_v1().cc.dom() =~= rec_init(0).cc.dom());
+}
+
 pub proof fn lemma_sat_ld()
     ensures
         ld_ok(sat_ld0()) && ld_ok(sat_ld1()) && ld_ok(sat_ld2()) && ld_ok(sat_ld3()),
@@ -615,6 +649,7 @@ pub proof fn lemma_sat_ld()
     let k = PacketKind::Initial;
     let e = Seq::<SpecRecord>::empty();
     lemma_sat_rec_chain();
+    lemma_sat_fit();
     lemma_ld_init(0);
     let (a, n) = (ld_init(0), sat_numbered());
     assert(a.next.update(0, 1) =~= n.next);
