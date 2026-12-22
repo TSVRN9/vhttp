@@ -149,7 +149,7 @@ Proved for the code that runs, by Verus, from the premises below:
 
 - **The drive.** What was flushed stays (if a drive breaks that for one block, an old page is refused rather than returned: `disk/design.md`). A crash leaves of each byte written since the last flush an old or a new value, in any mixture, and all other bytes alone. A read
   gives back what is there or fails, except for damage of up to 4 bytes in a row in a block, which is noticed. Not assumed: that a block is written in one piece, or in order.
-- **Nobody else writes the file** while it is open.
+- **Nobody else writes the file** while it is open. `db-disk-file` locks it, so a second program that uses `db-disk-file` is refused; one that ignores locks (`cp`, an editor, another library) is not.
 - **`db-disk-file`** does with the file what its contract says. It is plain Rust, about reading, writing and flushing.
 - **Verus, the Rust compiler, the processor and the memory** work, and the specifications say what you want. `TRUSTED.md` lists which to read.
 
@@ -168,6 +168,8 @@ What else the owner may have to add to that list is in `open-questions.md`.
   transaction can conflict again and again.
 - **Memory** besides what a transaction keeps for its COMMIT: the rows of one answer and of a sort are held in memory, and so is what was changed since the oldest open
   transaction began.
+- **That a call that refuses had to.** What an answer says is proved, and so is the cause of each error of a store and of a statement. But that a `reader` which says `Closed` or `ReadOnly` was closed, or was asked to write, is only tested, and so is
+  that a `session` which says `Closed` was; and that `end` gives back what a reader held.
 - **`db-guard`**, `dbsh` and what gives a backup its size and name are plain Rust around the verified calls.
 
 ## More

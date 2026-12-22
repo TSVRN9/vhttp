@@ -18,10 +18,10 @@ Judged as someone choosing a database would. In this order; each line is true wh
 | SQL from many threads: snapshots that read beside each other and beside whoever writes (`kvdb/threads.md`, "SQL") | *done* |
 | SQL commits that share flushes, and flush while others read; `Told::safe` says what no crash takes back (`kvdb/threads.md`, "SQL") | *done* |
 | a full or failed database goes on without a restart of the program, with its sessions (`db_guard::sql::Sql::reopen`) | *done* |
-| a file that grows by itself, and is made, opened and refused in one place (`db_guard::file::SqlFile`) | *done* |
+| a file that grows by itself, and is made, opened and refused in one place (`db_guard::file::SqlFile`) | *done*, and attacked (`reviews/file.md`) |
 | throughput against SQLite, one thread and many (`bench.md`) | *done* |
 | a file from anywhere as a SQL database, or a refusal (`dbkv::session::adopt`, below) | *done* |
-| what a reader of `README.md` could believe that `dbkv::db::theorem` does not say (below) | in work |
+| what a reader of `README.md` could believe that `dbkv::db::theorem` does not say (below) | *done* |
 
 **State** (whoever picks this up): a commit with a line `Ready: <sha>` passed the gate on five seeds; what is after it may not have. Last: `2b9c76f0`.  Verify whole crates after a change to a trait of `dbspec::seams` or `db_txn::store`, not only the modules touched.
 
@@ -38,7 +38,8 @@ Found by reading each sentence of `README.md` and asking which `ensures` it is:
 
 - *"`run` returns when all that its answer rests on is on the drive"*: false after a lazy BEGIN, found by a review of the threads and fixed. `sync` and `depart` promised that everything in the log they returned was safe,
   not that this log had what was committed before. No theorem spoke of a crash while a shared flush is out. All three are contracts now (`kvdb/threads.md`, "SQL").
-- Still said by no contract: that a `Reader` answers at all, and does not say `Closed` or `ReadOnly` to a good SELECT; that `end` ends anything.
+- Said by no contract, and said so in the README now: that a `Reader` answers at all, and does not say `Closed` or `ReadOnly` to a good SELECT; that `end` ends anything. `Closed` depends on who else has the handle; for `ReadOnly` the map of a statement
+  (`db_query::map`) would have to say which calls it got, for a mistake that any test would show.
 
 ## A SQL file that nobody vouches for
 
