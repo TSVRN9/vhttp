@@ -68,6 +68,16 @@ pub open spec fn v_peer_room(v: SpecConn, b: bool) -> Set<u64> {
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+//# An endpoint in the closing
+//# state sends a packet containing a CONNECTION_CLOSE frame in response
+//# to any incoming packet that it attributes to the connection.
+/// The first error wins (RFC 9000 §10.2, §11.1): a connection out of Open never returns to it, and keeps the close it
+/// recorded, so every CONNECTION_CLOSE it sends (`close_tx_ok`) carries the code it closed with.
+pub open spec fn conn_close_kept(old: SpecConn, new: SpecConn) -> bool {
+    !(old.v_phase_spec() is Open) ==> !(new.v_phase_spec() is Open) && new.v_close_spec() == old.v_close_spec()
+}
+
 /// H34F-R7 (no revival, RFC 9000 §10: a closed connection's streams end with it): the phase never returns to Open,
 /// streams that go away leave the phase out of Open (a close), and streams appear only while Open. The phase is the
 /// marker, not `dead`: the teardown reaps `dead` to `None` (`drop_dead`, from `backlog_step` and `free_teardown`), so
@@ -76,6 +86,7 @@ pub open spec fn conn_no_revival(old: SpecConn, new: SpecConn) -> bool {
     &&& new.v_phase_spec() is Open ==> old.v_phase_spec() is Open
     &&& old.streams.streams is Some && new.streams.streams is None ==> !(new.v_phase_spec() is Open)
     &&& old.streams.streams is None && new.streams.streams is Some ==> old.v_phase_spec() is Open
+    &&& conn_close_kept(old, new)
 }
 
 /// QS-4's relation for one connection op from `old` to `new` (every op but `poll_stream_events`, whose own relation
@@ -430,10 +441,11 @@ impl Connection {
     }
 
     /// H34F-R7 at the connection (`conn_no_revival` over the view): the phase never returns to Open, and streams that
-    /// go away leave the phase out of Open (a close, RFC 9000 §10).
+    /// go away leave the phase out of Open (a close, RFC 9000 §10); the recorded close stays (`conn_close_kept`).
     pub open(super) spec fn no_revival(o: Connection, c: Connection) -> bool {
         &&& c.phase_spec() is Open ==> o.phase_spec() is Open
         &&& o.streams is Some && c.streams is None ==> !(c.phase_spec() is Open)
+        &&& !(o.phase_spec() is Open) ==> c.close_spec() == o.close_spec()
     }
 
     /// `no_revival` is `conn_no_revival` over the view: streams appear only while Open (`wf_streams`).
@@ -447,6 +459,7 @@ impl Connection {
         reveal(parts::wf_streams);
         assert(c.wf_streams());
         super::bridge::lemma_bridge_phase_spec();
+        super::bridge::lemma_bridge_close_spec();
     }
 
     /// `ConnApi`'s `conn_peer_inv` from `wf` (`wf_streams`).

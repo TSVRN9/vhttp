@@ -1,3 +1,5 @@
 # fixture registry
 D1	quic	conn	demo_close	-	postcondition not satisfied.*close_spec	gate-demos
 D2	quic	conn	demo_map	-	postcondition not satisfied.*close_spec	gate-demos
+D3	quic	conn	demo_match	-	postcondition not satisfied.*close_spec	gate-demos
+D4	quic	conn	Conn::demo_literal	-	postcondition not satisfied.*close_spec	gate-demos

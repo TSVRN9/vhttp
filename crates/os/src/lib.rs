@@ -13,7 +13,7 @@ use shell::units::Units;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Read;
-use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, UdpSocket};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -49,8 +49,8 @@ pub fn socket_of(a: Addr) -> SocketAddr {
         b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15], b[16],
     ]);
     match (b[0], ip.to_ipv4_mapped()) {
-        (4, Some(v4)) => SocketAddr::V4(SocketAddrV4::new(v4, port)),
-        _ => SocketAddr::V6(SocketAddrV6::new(ip, port, 0, 0)),
+        (4, Some(v4)) => SocketAddr::from((v4, port)),
+        _ => SocketAddr::from((ip, port)),
     }
 }
 
@@ -58,9 +58,9 @@ pub fn socket_of(a: Addr) -> SocketAddr {
 /// IPv4: `IP_PMTUDISC_PROBE`. IPv6: `IPV6_PMTUDISC_PROBE` and `IPV6_DONTFRAG`, and `IP_PMTUDISC_PROBE` too, which the
 /// kernel applies to a dual-stack socket's v4-mapped peers (quinn-udp sets the same three). Every option is tried;
 /// the result, `true` when all were set, is recorded in the history (`Ev::DfRequested`).
-fn request_df(sock: &UdpSocket, v6: bool) -> bool {
+fn request_df(sock: &UdpSocket, ipv6: bool) -> bool {
     let v4 = set_opt(sock, libc::IPPROTO_IP, libc::IP_MTU_DISCOVER, libc::IP_PMTUDISC_PROBE);
-    if v6 {
+    if ipv6 {
         set_opt(sock, libc::IPPROTO_IPV6, libc::IPV6_MTU_DISCOVER, libc::IPV6_PMTUDISC_PROBE)
             & set_opt(sock, libc::IPPROTO_IPV6, libc::IPV6_DONTFRAG, 1)
             & v4
@@ -98,12 +98,12 @@ impl OsIo {
 impl Io for OsIo {
     fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> Option<(usize, Addr)> {
         // a zero timeout is an error for std, so the wait is at least 1 µs
-        let wait = match wait_until {
+        let limit = match wait_until {
             Some(t) => Some(Duration::from_micros(t.saturating_sub(self.clock()).max(1))),
             // not the literal `None`: rustc folds it to a constant with unset bytes, which the forwarder check does not read
             None => Option::default(),
         };
-        match self.sock.set_read_timeout(wait) {
+        match self.sock.set_read_timeout(limit) {
             Ok(()) => match self.sock.recv_from(buf) {
                 Ok((n, from)) => Some((n, addr_of(from))),
                 Err(_) => None,
