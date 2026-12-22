@@ -101,7 +101,7 @@ pub proof fn lemma_x_run_stop(h: Seq<Ev>)
 
 /// One more step of the stop, from history `h0` to `h1`: its unit and its sends' bound is its sends' share of `x_run` and
 /// one `x_idle`.
-pub proof fn lemma_part_run(h0: Seq<Ev>, h1: Seq<Ev>, n: nat, parts: nat, spent: nat, used: nat)
+pub proof fn lemma_part_spent(h0: Seq<Ev>, h1: Seq<Ev>, n: nat, parts: nat, spent: nat, used: nat)
     requires
         h1.len() >= h0.len(),
         h1.take(h0.len() as int) == h0,
