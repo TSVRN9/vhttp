@@ -7,6 +7,7 @@ pub mod conns;
 pub mod cost;
 pub mod frames;
 pub mod keys;
+pub mod runs;
 pub mod silent;
 
 #[cfg(verus_keep_ghost)]
@@ -48,7 +49,8 @@ use quictls::api_spec::qs_view::*;
 
 verus! {
 
-/// Every open finding, called: each branch is the finding's own premise, so none is vacuous for want of a caller.
+/// Every open finding, called: each branch is the finding's own premise, so none is vacuous for want of a caller. The
+/// good run (`runs`) is called here too.
 pub proof fn lemma_open_findings(
     h: Seq<Ev>,
     cfg: SpecConfig,
@@ -83,6 +85,7 @@ pub proof fn lemma_open_findings(
         let _ = silent::lemma_stop_dead(v, run, units, g);
     }
     silent::lemma_time_is_free(cfg, from);
+    runs::lemma_good_vn(cfg, now, d, from, true);
     frames::lemma_clock_runs_back(cfg, from);
     if route_spec(v.route, d) is NewInitial && v.slots == Map::<ConnId, SpecSlot>::empty() {
         frames::lemma_every_initial_refused(v, d, from, now, rnd);

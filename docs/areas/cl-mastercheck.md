@@ -52,6 +52,23 @@ Read, not yet lemmas:
 - MC-24, outside the proof (`crates/os`): the IPv6 scope id is dropped, so a link-local client cannot be answered; the log
   writes to stderr and blocks when the pipe is full; a failing `recv_from` returns `None` at once, so the loop may spin.
 - MC-25, load: 102 connections and no Retry, so 64 spoofed Initials (`RETRY_THRESHOLD`) refuse everyone else.
+- MC-26, witnesses: no lemma shows that `accepted_ok(.., Some(q), ..)` holds of anything (`sat_qs_accept` refuses, and
+  `sat_qs_receive` holds no key), so a contradiction in the accepting branch would go unseen by the proof. What says it
+  can be met is the shipped server run by rustls in `respond_g.rs`: a run, not a proof.
+
+## Witnesses (`crates/shell/src/critic/runs.rs`)
+
+| Run | Verdict | Lemma |
+|-----|---------|-------|
+| Boot, clock, pool, a 1200-byte datagram of an unknown version, its Version Negotiation answer; every byte given | accepted | `lemma_good_vn` |
+| The server sends before it received anything | rejected | `lemma_unprompted_send_rejects` |
+| That answer with any other byte, or to any other address | rejected | `lemma_wrong_vn_rejects` |
+| A second answer to that datagram | rejected | `lemma_vn_twice_rejects` |
+| Two starts in one history | rejected | `lemma_second_start_rejects` |
+
+The rejections are instances of `lemma_sent_before_a_client`: until a datagram that can open a connection comes, nothing
+but such an answer is sent. After one has come, no rejection is proved yet. The handshake, GET, response and close run is
+still to do; it needs MC-26's witness first.
 
 ## Plan
 
