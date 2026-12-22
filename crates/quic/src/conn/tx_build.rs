@@ -1474,15 +1474,7 @@ impl Connection {
             Connection::streams_tx(*old(self), *final(self)),
     {
         // The streams' relation passes through unopened (rlimit).
-        hide(Connection::streams_tx);
         // Passed to `lemma_added` and `lemma_none_added`, which open them (rlimit).
-        hide(Connection::built_ok);
-        hide(Connection::probe_ready);
-        hide(Connection::stream_fits);
-        hide(Connection::room_after);
-        hide(n_elic);
-        hide(out_packet_sized);
-        hide(packets_len);
         proof { Connection::lemma_tx_frame_refl(*old(self)); }
         let ghost s = d@.packets;
         proof {

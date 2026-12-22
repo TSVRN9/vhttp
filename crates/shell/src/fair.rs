@@ -22,8 +22,6 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::compose::{all_sent, dispatch_hist, explained, extends, slot_tail};
 #[cfg(verus_keep_ghost)]
-use crate::requests::{at_rest, rested};
-#[cfg(verus_keep_ghost)]
 use crate::wake::{timers_armed, woke_ok};
 #[cfg(verus_keep_ghost)]
 use crate::wire::reads_of;
@@ -31,6 +29,8 @@ use crate::wire::reads_of;
 use crate::theorem::{sent_ok, starved, turn_events_ok, units_frame};
 #[allow(unused_imports)]
 use crate::theorem::{Ev, SpecServer, SpecSlot, Unit};
+#[cfg(verus_keep_ghost)]
+use crate::requests::{at_rest, rested};
 #[allow(unused_imports)]
 use crate::wire::Ask;
 #[cfg(verus_keep_ghost)]

@@ -663,8 +663,8 @@ fn wait_turn<'a, U: Units<'a>, I: Io>(
 ) -> (r: (Option<(usize, Addr)>, Ghost<Option<Ask>>))
     requires
         u.wf(),
-        rested(u.view()),
         last_now == u.view().last_now,
+        rested(u.view()),
         held matches Some((len, _)) ==> len <= MAX_RECV,
     ensures
         r.1@ matches Some(a) ==> a.after == old(io).seen().reads.len(),
