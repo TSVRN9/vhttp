@@ -45,10 +45,10 @@ verus! {
 
 /// Every cut's segment is checked: `p` has its tree, over an arena that extends the cut's.
 pub open spec fn segs_ok(m: MirCrate, pol: Policy, b: Body, cx: Cx, cuts: Seq<Cut>, p: Prog) -> bool {
-    p.cuts.len() == cuts.len() && forall|c: int| 0 <= c < cuts.len() ==> seg_at(m, pol, b, cx, cuts, p, #[trigger] p.cuts[c], c)
+    p.cuts.len() == cuts.len() && forall|c: int| 0 <= c < cuts.len() ==> seg_at(m, pol, b, cx, cuts, #[trigger] p.cuts[c], c)
 }
 
-pub open spec fn seg_at(m: MirCrate, pol: Policy, b: Body, cx: Cx, cuts: Seq<Cut>, p: Prog, pc: PCut, c: int) -> bool {
+pub open spec fn seg_at(m: MirCrate, pol: Policy, b: Body, cx: Cx, cuts: Seq<Cut>, pc: PCut, c: int) -> bool {
     ext(cuts[c].a, pc.a) && seg_ok(m, pol, b, cx, cuts, cuts[c], pc.a.ns@, pc.t)
 }
 
@@ -93,7 +93,7 @@ proof fn lemma_follow(m: MirCrate, pol: Policy, b: Body, cx: Cx, cuts: Seq<Cut>,
     hide(pend);
     let cu = cuts[c as int];
     let (ns, w) = (p.cuts[c as int].a.ns@, p.cuts[c as int].t);
-    assert(seg_at(m, pol, b, cx, cuts, p, p.cuts[c as int], c as int));
+    assert(seg_at(m, pol, b, cx, cuts, p.cuts[c as int], c as int));
     assert(f0 == sframe(cu.a.ns@, q, cu.f));
     let (ev, ls, en) = pend(ns, q, w);
     assert(seg_end(z, cx, m, pol, b, cuts, q, ns, lay, s0, s, fuel, fr, tr, ev, ls, en));
@@ -320,6 +320,327 @@ proof fn lemma_refines(w: World, r: Row, f: Option<LeakFn>)
             Out::Unsup => false,
             Out::Panic | Out::Fuel => true,
         } by { assert(call_ok(w, r, f, e, lay, a, sl, s, fuel)); }
+}
+
+// ---- the check ----
+
+fn arena_ok(a: &Arena) -> (r: bool)
+    ensures r ==> a.wf(),
+{
+    let mut k: usize = 0;
+    while k < a.ns.len()
+        invariant k <= a.ns@.len(), forall|i: int| 0 <= i < k ==> node_ok(#[trigger] a.ns@[i], i),
+        decreases a.ns@.len() - k,
+    {
+        let ok = match a.ns[k] { Node::Bin(_, x, y) => x < k && y < k, Node::Low(_, x) | Node::Load(_, x) => x < k, _ => true };
+        if !ok { return false; }
+        k += 1;
+    }
+    true
+}
+
+fn ms_ok(n: usize, stk: u64, m: &MS, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
+    requires n == ns.len(),
+    ensures r ==> ms_in(ns, stk, *m),
+{
+    if m.g.len() != 16 { return false; }
+    let mut k: usize = 0;
+    while k < 16
+        invariant k <= 16, m.g@.len() == 16, n == ns.len(), forall|i: int| 0 <= i < k ==> #[trigger] m.g@[i] < ns.len(),
+        decreases 16 - k,
+    {
+        if m.g[k] >= n { return false; }
+        k += 1;
+    }
+    let mut k: usize = 0;
+    while k < m.stk.len()
+        invariant k <= m.stk@.len(), n == ns.len(), forall|i: int| 0 <= i < k ==> slot_in(ns, stk, #[trigger] m.stk@[i]),
+        decreases m.stk@.len() - k,
+    {
+        let x = &m.stk[k];
+        if !((x.n == 1 || x.n == 2 || x.n == 4 || x.n == 8) && x.n as u64 <= x.off && x.off <= stk && x.t < n) { return false; }
+        k += 1;
+    }
+    true
+}
+
+fn sv_ok(n: usize, v: &SV, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
+    requires n == ns.len(),
+    ensures r ==> sv_in(ns, *v),
+    decreases v,
+{
+    match v {
+        SV::Int(i) => *i < n,
+        SV::Tup(vs) | SV::Adt(_, vs) => svs_ok(n, vs, Ghost(ns)),
+        SV::Shr(b) => sv_ok(n, b, Ghost(ns)),
+        _ => false,
+    }
+}
+
+fn svs_ok(n: usize, vs: &Vec<SV>, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
+    requires n == ns.len(),
+    ensures r ==> svs_in(ns, vs@),
+    decreases vs,
+{
+    let mut k: usize = 0;
+    while k < vs.len()
+        invariant k <= vs@.len(), n == ns.len(), forall|i: int| 0 <= i < k ==> sv_in(ns, #[trigger] vs@[i]),
+        decreases vs@.len() - k,
+    {
+        if !sv_ok(n, &vs[k], Ghost(ns)) { return false; }
+        k += 1;
+    }
+    true
+}
+
+fn facts_ok_x(n: usize, fs: &Vec<Fact>, Ghost(ns): Ghost<Seq<Node>>) -> (r: bool)
+    requires n == ns.len(),
+    ensures r ==> facts_in(ns, fs@),
+{
+    let mut k: usize = 0;
+    while k < fs.len()
+        invariant k <= fs@.len(), n == ns.len(), forall|i: int| 0 <= i < k ==> (#[trigger] fs@[i]).t < ns.len(),
+        decreases fs@.len() - k,
+    {
+        if fs[k].t >= n { return false; }
+        k += 1;
+    }
+    true
+}
+
+/// The producer's cut is well-formed.
+fn cut_in_x(c: &Cut, stk: u64) -> (r: bool)
+    ensures r ==> cut_in(*c, stk),
+{
+    let n = c.a.ns.len();
+    let ghost ns = c.a.ns@;
+    arena_ok(&c.a) && ms_ok(n, stk, &c.m, Ghost(ns)) && svs_ok(n, &c.f.locals, Ghost(ns)) && svs_ok(n, &c.f.slots, Ghost(ns)) && facts_ok_x(n, &c.facts, Ghost(ns))
+        && c.fl.len() >= V_CUT && c.fl.len() - V_CUT == c.src.len()
+}
+
+/// The entry cut and what is known of the ABI.
+fn cut0(m: &MirCrate, tb: &Tabs, r: &Row) -> (o: Option<(Cut, RK, Ghost<En>)>)
+    requires tabs_ok(*m, *tb),
+    ensures
+        o matches Some((c, rk, en)) ==> cut_in(c, r.stk) && cut0_ok(*m, *r, c) && fl0(c.fl@) && c.fl@[0]
+            && en_ok(*m, r.inst as nat, en@) && ex_ok(*m, r.inst as nat, rk),
+{
+    let en = match entry_of(m, tb, r.inst) { Some(en) => en, None => return None };
+    let ghost en0 = en;
+    let En { a, args, facts, rk } = en;
+    let mut a = a;
+    let ghost a0 = a;
+    let f = match sym_entry(m, tb, r.inst, &mut a, args) { Some(f) => f, None => return None };
+    let ghost a1 = a;
+    let mut g: Vec<usize> = Vec::new();
+    let mut fl: Vec<bool> = Vec::new();
+    let mut k: usize = 0;
+    while k < 16
+        invariant
+            k <= 16, g@.len() == k, a.wf(), ext(a1, a),
+            forall|i: int| 0 <= i < k ==> #[trigger] g@[i] < a.ns@.len(),
+            forall|i: int, q: Rho| 0 <= i < k ==> #[trigger] val(a.ns@, q, g@[i]) == val1(q, reg_var(i)),
+        decreases 16 - k,
+    {
+        let ghost a2 = a;
+        let v = if k == 4 { V_RSP } else { V_GPR + k };
+        let t = intern(&mut a, Node::Var(v));
+        proof {
+            assert forall|i: int, q: Rho| 0 <= i < k implies #[trigger] val(a.ns@, q, g@[i]) == val1(q, reg_var(i)) by { lemma_ext_val(a2, a, q, g@[i]); assert(val(a2.ns@, q, g@[i]) == val1(q, reg_var(i))); }
+            lemma_ext_trans(a1, a2, a);
+        }
+        g.push(t);
+        k += 1;
+    }
+    let mut k: usize = 0;
+    while k < V_CUT
+        invariant k <= V_CUT, fl@.len() == k, forall|i: int| 0 <= i < k ==> #[trigger] fl@[i] == (i < 4),
+        decreases V_CUT - k,
+    {
+        fl.push(k < 4);
+        k += 1;
+    }
+    let m0 = MS { g, fl: SFl { cf: None, zf: None, sf: None, of: None, lt: None }, stk: Vec::new(), pc: r.sym };
+    let c = Cut { a, m: m0, f, bb: 0, facts, src: Vec::new(), fl };
+    proof {
+        lemma_ext_trans(a0, a1, a);
+        lemma_facts_ext(a0, a, facts@);
+        lemma_sframe_ext(a1, a, f);
+        lemma_cut0(*m, *r, en0, c, a1);
+    }
+    Some((c, rk, Ghost(en0)))
+}
+
+pub open spec fn reg_var(i: int) -> int { if i == 4 { V_RSP as int } else { V_GPR + i } }
+
+pub open spec fn val1(q: Rho, v: int) -> u64 { if v < q.vars.len() { q.vars[v] } else { 0 } }
+
+proof fn lemma_cut0(m: MirCrate, r: Row, en: En, c: Cut, a1: Arena)
+    requires
+        en_ok(m, r.inst as nat, en), ext(en.a, c.a), ext(a1, c.a), facts_in(en.a.ns@, en.facts@), c.facts@ == en.facts@,
+        c.bb == 0, c.src@.len() == 0, c.m.pc == r.sym, c.m.stk@.len() == 0, c.m.g@.len() == 16, sf_in(a1.ns@, c.f),
+        c.m.fl == (SFl { cf: None, zf: None, sf: None, of: None, lt: None }),
+        forall|i: int, q: Rho| 0 <= i < 16 ==> #[trigger] val(c.a.ns@, q, c.m.g@[i]) == val1(q, reg_var(i)),
+        forall|q: Rho, sl: Seq<Val>| sl.len() == en.args@.len() && (forall|k: int| 0 <= k < sl.len() ==> sl[k] is Unit) ==>
+            sframe(a1.ns@, q, c.f) == #[trigger] mir_entry(m, r.inst as nat, svals(en.a.ns@, q, en.args@), sl),
+    ensures cut0_ok(m, r, c),
+{
+    lemma_facts_ext(en.a, c.a, en.facts@);
+    lemma_sframe_ext(a1, c.a, c.f);
+    assert forall|w: World, e: Env, lay: Layout, a: Seq<Val>, sl: Seq<Val>, s: MState, q: Rho|
+        w.m == m && #[trigger] entry(w, r, e, lay, a, sl, s) && #[trigger] pin(q, lay, s) && q.vars.len() == V_CUT
+            implies at_cut(c, q, lay, s, mir_entry(m, r.inst as nat, a, sl), s) by {
+        assert(a == svals(en.a.ns@, q, en.args@));
+        assert(facts_ok(c.a.ns@, q, en.facts@));
+        assert(sframe(a1.ns@, q, c.f) == mir_entry(m, r.inst as nat, a, sl));
+        assert(sframe(c.a.ns@, q, c.f) == sframe(a1.ns@, q, c.f));
+        assert forall|i: int| 0 <= i < 16 implies s.gpr[i] == val(c.a.ns@, q, #[trigger] c.m.g@[i]) by {
+            assert(q.vars[V_GPR + i] == s.gpr[i]);
+        }
+        assert(mrel(c.a.ns@, q, lay, s, c.m, s));
+    }
+}
+
+/// The `n` bytes of an executable segment at `sym`.
+fn code_at(img: &Image, sym: u64, n: u64) -> (r: Option<Vec<u8>>) {
+    let mut k: usize = 0;
+    while k < img.segs.len()
+        decreases img.segs@.len() - k,
+    {
+        let g = &img.segs[k];
+        if g.x && g.vaddr <= sym && sym - g.vaddr <= g.data.len() as u64 && n <= g.data.len() as u64 - (sym - g.vaddr) {
+            let o = (sym - g.vaddr) as usize;
+            let mut v: Vec<u8> = Vec::new();
+            let mut i: usize = 0;
+            while i < n as usize
+                invariant i <= n, o + n <= g.data@.len(), g.data@.len() <= usize::MAX,
+                decreases n - i,
+            {
+                v.push(g.data[o + i]);
+                i += 1;
+            }
+            return Some(v);
+        }
+        k += 1;
+    }
+    None
+}
+
+/// The cuts past the entry's, and the length of the code (15 bytes past the last instruction's start at least).
+pub struct Cert { pub cuts: Vec<Cut>, pub len: u64 }
+
+fn vclone(v: &Vec<bool>) -> (r: Vec<bool>)
+    ensures r@ == v@,
+{
+    let mut r: Vec<bool> = Vec::new();
+    let mut k: usize = 0;
+    while k < v.len()
+        invariant k <= v@.len(), r@ =~= v@.take(k as int),
+        decreases v@.len() - k,
+    {
+        r.push(v[k]);
+        k += 1;
+    }
+    r
+}
+
+pub open spec fn cuts_ok(cuts: Seq<Cut>, stk: u64) -> bool { cuts.len() > 0 && cuts_in(cuts, stk) }
+
+fn all_cuts(c0: Cut, cert: Vec<Cut>, stk: u64) -> (r: Option<Vec<Cut>>)
+    requires cut_in(c0, stk),
+    ensures r matches Some(cuts) ==> cuts_ok(cuts@, stk) && cuts@[0] == c0,
+{
+    let mut cuts: Vec<Cut> = Vec::new();
+    cuts.push(c0);
+    let mut rest = cert;
+    while rest.len() > 0
+        invariant cuts@.len() >= 1, cuts@[0] == c0, cut_in(c0, stk), forall|j: int| 0 <= j < cuts@.len() ==> cut_in(#[trigger] cuts@[j], stk),
+        decreases rest@.len(),
+    {
+        let c = match rest.pop() { Some(c) => c, None => return None };
+        if !cut_in_x(&c, stk) { return None; }
+        cuts.push(c);
+    }
+    Some(cuts)
+}
+
+fn all_fls(cuts: &Vec<Cut>) -> (fls: Vec<Vec<bool>>)
+    ensures views(fls@) == fls_of(cuts@),
+{
+    let mut fls: Vec<Vec<bool>> = Vec::new();
+    let mut k: usize = 0;
+    while k < cuts.len()
+        invariant k <= cuts@.len(), fls@.len() == k, forall|j: int| 0 <= j < k ==> (#[trigger] fls@[j])@ == cuts@[j].fl@,
+        decreases cuts@.len() - k,
+    {
+        fls.push(vclone(&cuts[k].fl));
+        k += 1;
+    }
+    proof { assert(views(fls@) =~= fls_of(cuts@)); }
+    fls
+}
+
+/// Whether cut `k`'s tree `t` leaks only what the interpreter can evaluate.
+fn cut_pub_x(cuts: &Vec<Cut>, fls: &Vec<Vec<bool>>, k: usize, a: &Arena, t: &PT, Ghost(stk): Ghost<u64>) -> (r: bool)
+    requires views(fls@) == fls_of(cuts@), k < cuts@.len(), cut_in(cuts@[k as int], stk),
+    ensures r ==> cut_pub(cuts@, PCut { a: *a, t: *t }, k as int),
+{
+    let mut bd: Vec<usize> = Vec::new();
+    proof { assert(bd@ =~= seq![]); }
+    cuts[k].fl[0] && pt_pub_x(a, fls, &cuts[k].fl, &mut bd, false, t)
+}
+
+/// The trees of all cuts.
+fn trees(x: &Mx, b: &Body, cx: &Cx, cuts: &Vec<Cut>) -> (o: Option<(bool, Ghost<Prog>)>)
+    requires tabs_ok(*x.m, *x.tb), cuts_ok(cuts@, cx.stk),
+    ensures o matches Some((pb, p)) ==> segs_ok(*x.m, *x.pol, *b, *cx, cuts@, p@) && (pb ==> all_pub(cuts@, p@)),
+{
+    let fls = all_fls(cuts);
+    let mut pb = true;
+    let ghost mut pcs: Seq<PCut> = seq![];
+    let mut k: usize = 0;
+    while k < cuts.len()
+        invariant
+            k <= cuts@.len(), pcs.len() == k, tabs_ok(*x.m, *x.tb), views(fls@) == fls_of(cuts@), cuts_ok(cuts@, cx.stk),
+            forall|j: int| 0 <= j < k ==> seg_at(*x.m, *x.pol, *b, *cx, cuts@, #[trigger] pcs[j], j),
+            pb ==> forall|j: int| 0 <= j < k ==> cut_pub(cuts@, #[trigger] pcs[j], j),
+        decreases cuts@.len() - k,
+    {
+        let (a, t) = match segment(x, b, cx, cuts, k) { Some(y) => y, None => return None };
+        proof { assert(cut_in(cuts@[k as int], cx.stk)); }
+        if pb { pb = cut_pub_x(cuts, &fls, k, &a, &t, Ghost(cx.stk)); }
+        proof {
+            let pc = PCut { a, t };
+            assert(seg_at(*x.m, *x.pol, *b, *cx, cuts@, pc, k as int));
+            pcs = pcs.push(pc);
+        }
+        k += 1;
+    }
+    Some((pb, Ghost(Prog { cuts: pcs })))
+}
+
+/// **The check of one row**: `Some(pb)` if it refines its body; its leakage is `leak_p` of the trees if `pb`.
+pub fn check_fn(img: &Image, m: &MirCrate, tb: &Tabs, pol: &Policy, r: &Row, cert: Cert) -> (o: Option<(bool, Ghost<Prog>)>)
+    requires tabs_ok(*m, *tb),
+    ensures
+        o matches Some((pb, p)) ==> forall|w: World| w.img == *img && w.m == *m && w.cp == cpol(*pol) ==> #[trigger] fn_refines(w, *r, leak_o(p@, pb)) && entry_sat(w, *r),
+{
+    let b = match t_inst_body(m, tb, r.inst) { Some(b) => b, None => return None };
+    if !sat_row(img, m, tb, pol, r) { return None; }
+    let (c0, rk, en) = match cut0(m, tb, r) { Some(x) => x, None => return None };
+    let code = match code_at(img, r.sym, cert.len) { Some(v) => v, None => return None };
+    if !holds_x(img, r.sym, code.as_slice()) { return None; }
+    let cx = Cx { code, sym: r.sym, stk: r.stk, rk };
+    let cuts = match all_cuts(c0, cert.cuts, r.stk) { Some(c) => c, None => return None };
+    let x = Mx { m, tb, pol };
+    let (pb, p) = match trees(&x, b, &cx, &cuts) { Some(y) => y, None => return None };
+    proof {
+        assert forall|w: World| w.img == *img && w.m == *m && w.cp == cpol(*pol) implies #[trigger] fn_refines(w, *r, leak_o(p@, pb)) && entry_sat(w, *r) by {
+            assert(row_facts(w, *r, *pol, *b, cx, cuts@, p@, pb, en@));
+            lemma_claim(w, *r, *pol, *b, cx, cuts@, p@, pb, en@);
+        }
+    }
+    Some((pb, p))
 }
 
 } // verus!
