@@ -1,13 +1,21 @@
 byteq: vstd
+byteq dev: byteq
 crypto: byteq vstd
+crypto dev: aes aes-gcm hkdf hmac p256 primeorder rsa sha2
 ctcore: vstd
 ctmir: ctcore vstd
 h3: byteq vstd wire
+h3 dev: h3
 quic: byteq crypto h3 vest_lib vstd wire
+quic dev: quic
 quictls: byteq crypto h3 quic tls vstd
+quictls dev: quictls ring rustls
 tls: byteq crypto vstd
+tls dev: ring rustls tls
 wire: byteq vest_lib vstd
 loader: crypto tls vstd
 shell: byteq crypto h3 loader quic quictls tls vstd
+shell dev: h3 quic ring rustls tls
 os: libc loader shell
+os dev: textgate
 textgate: vstd

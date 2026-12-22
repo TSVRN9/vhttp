@@ -45,7 +45,7 @@ decl=$("$root/scripts/declassify-gate.sh" "$root" "$CT_OUT/crypto/report-crypto.
 echo "$decl"
 d=$(printf '%s\n' "$decl" | sed -n 's/^declassify-gate: \([0-9]*\) declassify sites accounted$/\1/p')
 [ -n "$d" ] || { echo "verify.sh: no count in declassify-gate's output" >&2; exit 1; }
-# Deps gate (scripts/deps-gate.sh): every crate's normal depth-1 dependencies equal its line in tools/deps-allow.txt.
+# Deps gate (scripts/deps-gate.sh): every crate's direct dependencies (normal, dev, build) equal its lines in tools/deps-allow.txt.
 "$root/scripts/deps-gate.sh" "$root" || exit 1
 cd "$root"
 # Cost-charge gate (9b1 D6a, scripts/cost-charge.sh): every `while` in byteq's avl.rs and quic's frags.rs names the ghost `work`
