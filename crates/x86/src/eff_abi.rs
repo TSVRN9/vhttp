@@ -80,24 +80,28 @@ pub open spec fn ptr_rep(kn: Known, mem: Mem, l: Lie, p: PV, x: nat) -> bool {
     }
 }
 
-/// The pointer that the aligned word around byte `i` holds whole.
-pub open spec fn word_at(bs: Seq<AB>, i: int) -> Option<PV> {
-    let j = i - i % 8;
+/// Where the aligned word around byte `i` begins, if byte 0 has the address `ph`. An object at an address that is no multiple of 8 has its words elsewhere than
+/// at every eighth byte; MIR's address and the machine's are equal modulo 8, so both sides mean the same words.
+pub open spec fn word_of(ph: nat, i: int) -> int { i - (ph + i) % 8 }
+
+/// The pointer that this word holds whole.
+pub open spec fn word_at(bs: Seq<AB>, ph: nat, i: int) -> Option<PV> {
+    let j = word_of(ph, i);
     if 0 <= j && j + 8 <= bs.len() { match dec_pv(bs.subrange(j, j + 8)) { Some(p) => if p.prov is Some { Some(p) } else { None }, None => None } } else { None }
 }
 
 /// Byte `i` of `bs` is what `rd` reads there: any byte for an uninitialised one; a pointer counts by the word. Of a part of a pointer nothing is
 /// claimed, so a write may cut one in two, and a row that uses what is left is not accepted.
-pub open spec fn byte_rep(kn: Known, mem: Mem, l: Lie, bs: Seq<AB>, i: int, rd: spec_fn(int) -> u8) -> bool {
+pub open spec fn byte_rep(kn: Known, mem: Mem, l: Lie, bs: Seq<AB>, ph: nat, i: int, rd: spec_fn(int) -> u8) -> bool {
     match bs[i] {
         AB::Un => true,
         AB::By(v, None) => rd(i) == v,
-        AB::By(_, Some(_)) => word_at(bs, i) matches Some(p) ==> ptr_rep(kn, mem, l, p, rd_le(rd, i - i % 8, 8)),
+        AB::By(_, Some(_)) => word_at(bs, ph, i) matches Some(p) ==> ptr_rep(kn, mem, l, p, rd_le(rd, word_of(ph, i), 8)),
     }
 }
 
-pub open spec fn bytes_rep(kn: Known, mem: Mem, l: Lie, bs: Seq<AB>, rd: spec_fn(int) -> u8) -> bool {
-    forall|i: int| 0 <= i < bs.len() ==> #[trigger] byte_rep(kn, mem, l, bs, i, rd)
+pub open spec fn bytes_rep(kn: Known, mem: Mem, l: Lie, bs: Seq<AB>, ph: nat, rd: spec_fn(int) -> u8) -> bool {
+    forall|i: int| 0 <= i < bs.len() ==> #[trigger] byte_rep(kn, mem, l, bs, ph, i, rd)
 }
 
 /// `n` mapped bytes at `a`, not null and without a wrap.
@@ -107,7 +111,7 @@ pub open spec fn there(s: MState, a: int, n: int) -> bool { 0 < a && a + n <= u6
 pub open spec fn obj_rep(kn: Known, mem: Mem, l: Lie, o: Obj, a: nat, s: MState) -> bool {
     &&& a % 4096 == o.addr % 4096
     &&& there(s, a as int, o.size as int)
-    &&& bytes_rep(kn, mem, l, o.bytes, mem_rd(s.mem, a as int))
+    &&& bytes_rep(kn, mem, l, o.bytes, o.addr, mem_rd(s.mem, a as int))
 }
 
 // ---- the allocator ----

@@ -107,7 +107,7 @@ pub open spec fn same_objs(mem: Mem, mem2: Mem) -> bool {
 /// The bytes `hit` of object `j` were written, the others not: on both sides. What is left of a pointer that was cut in two has no meaning.
 pub open spec fn obj_wrote(kn: Known, mem: Mem, l: Lie, mem2: Mem, s: MState, t: MState, j: nat, hit: spec_fn(nat, int) -> bool) -> bool {
     let (o, o2, a) = (mem.objs[j as int], mem2.objs[j as int], (l.at)(j)->Some_0 as int);
-    forall|i: int| 0 <= i < o.size ==> if #[trigger] hit(j, i) { byte_rep(kn, mem, l, o2.bytes, i, mem_rd(t.mem, a)) } else { o2.bytes[i] == o.bytes[i] && t.mem[wrap(a + i)] == s.mem[wrap(a + i)] }
+    forall|i: int| 0 <= i < o.size ==> if #[trigger] hit(j, i) { byte_rep(kn, mem, l, o2.bytes, o.addr, i, mem_rd(t.mem, a)) } else { o2.bytes[i] == o.bytes[i] && t.mem[wrap(a + i)] == s.mem[wrap(a + i)] }
 }
 
 /// The machine wrote what it may, `mem2` has it, and `hit` says which bytes of which object.
@@ -132,29 +132,29 @@ proof fn lemma_ptrs_same(kn: Known, mem: Mem, l: Lie, mem2: Mem)
 proof fn lemma_bytes_wrote(kn: Known, mem: Mem, l: Lie, mem2: Mem, s: MState, t: MState, j: nat, hit: spec_fn(nat, int) -> bool)
     requires
         same_objs(mem, mem2), j < mem.objs.len(), mem.objs[j as int].bytes.len() == mem.objs[j as int].size, obj_wrote(kn, mem, l, mem2, s, t, j, hit),
-        bytes_rep(kn, mem, l, mem.objs[j as int].bytes, mem_rd(s.mem, (l.at)(j)->Some_0 as int)),
-    ensures bytes_rep(kn, mem2, l, mem2.objs[j as int].bytes, mem_rd(t.mem, (l.at)(j)->Some_0 as int)),
+        bytes_rep(kn, mem, l, mem.objs[j as int].bytes, mem.objs[j as int].addr, mem_rd(s.mem, (l.at)(j)->Some_0 as int)),
+    ensures bytes_rep(kn, mem2, l, mem2.objs[j as int].bytes, mem.objs[j as int].addr, mem_rd(t.mem, (l.at)(j)->Some_0 as int)),
 {
     hide(ptr_rep);
     let (bs, bs2, a) = (mem.objs[j as int].bytes, mem2.objs[j as int].bytes, (l.at)(j)->Some_0 as int);
-    let (f, g) = (mem_rd(s.mem, a), mem_rd(t.mem, a));
+    let (f, g, ph) = (mem_rd(s.mem, a), mem_rd(t.mem, a), mem.objs[j as int].addr);
     lemma_ptrs_same(kn, mem, l, mem2);
     assert(bs2.len() == bs.len());
-    assert forall|i: int| 0 <= i < bs2.len() implies #[trigger] byte_rep(kn, mem2, l, bs2, i, g) by {
-        assert(byte_rep(kn, mem, l, bs, i, f));
+    assert forall|i: int| 0 <= i < bs2.len() implies #[trigger] byte_rep(kn, mem2, l, bs2, ph, i, g) by {
+        assert(byte_rep(kn, mem, l, bs, ph, i, f));
         if !hit(j, i) { assert(bs2[i] == bs[i] && g(i) == f(i)); }
-        if !hit(j, i) && (bs2[i] matches AB::By(_, Some(_))) && word_at(bs2, i) is Some {
-            let w = i - i % 8;
+        if !hit(j, i) && (bs2[i] matches AB::By(_, Some(_))) && word_at(bs2, ph, i) is Some {
+            let w = word_of(ph, i);
             let u = bs2.subrange(w, w + 8);
             assert(prov_of(u) is Some && u[0]->By_1 is Some);
             if exists|k: int| w <= k < w + 8 && #[trigger] hit(j, k) {
                 let k = choose|k: int| w <= k < w + 8 && #[trigger] hit(j, k);
-                assert(k - k % 8 == w);
+                assert(word_of(ph, k) == w);
                 assert(bs2.subrange(w, w + 8)[k - w] == bs2[k]);
                 assert(bs2.subrange(w, w + 8)[i - w] == bs2[i]);
-                assert(byte_rep(kn, mem, l, bs2, k, g));
+                assert(byte_rep(kn, mem, l, bs2, ph, k, g));
                 assert(bs2[k] is By && bs2[k]->By_1 is Some);
-                assert(word_at(bs2, k) == word_at(bs2, i));
+                assert(word_at(bs2, ph, k) == word_at(bs2, ph, i));
             } else {
                 assert forall|k: int| w <= k < w + 8 implies bs2[k] == bs[k] && #[trigger] f(k) == g(k) by { assert(!hit(j, k)); }
                 assert(bs2.subrange(w, w + 8) =~= bs.subrange(w, w + 8)) by {

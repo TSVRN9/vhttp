@@ -75,14 +75,14 @@ pub proof fn lemma_target(kn: Known, mem: Mem, l: Lie, s: MState, p: PV, n: nat,
 
 // ---- loads ----
 
-/// **A load.** `x` is the machine's word for `p`. Every byte that is no part of a pointer is the machine's; the whole is represented if it starts on a word of its object.
+/// **A load.** `x` is the machine's word for `p`. Every byte that is no part of a pointer is the machine's; the whole is represented.
 pub proof fn thm_load(kn: Known, mem: Mem, l: Lie, s: MState, strict: bool, p: PV, n: nat, al: nat, x: nat)
     requires mem_rep(kn, mem, l, s), n > 0, ptr_rep(kn, mem, l, p, x), load(strict, mem, p, n, al) is Ok,
     ensures ({
         let (bs, off) = (load(strict, mem, p, n, al)->Ok_0, target(mem, p, n)->Some_0.1);
         &&& bs.len() == n && 0 < x && x + n <= u64::MAX && mapped(s, x as u64, n) && x % 4096 == p.addr % 4096
         &&& forall|i: int| 0 <= i < n ==> (#[trigger] bs[i] matches AB::By(v, None) ==> s.mem[wrap(x + i)] == v)
-        &&& off % 8 == 0 ==> bytes_rep(kn, mem, l, bs, mem_rd(s.mem, x as int))
+        &&& bytes_rep(kn, mem, l, bs, p.addr, mem_rd(s.mem, x as int))
     }),
 {
     hide(mem_rep);
@@ -92,26 +92,38 @@ pub proof fn thm_load(kn: Known, mem: Mem, l: Lie, s: MState, strict: bool, p: P
     let (o, a) = (mem.objs[id as int], base(mem, p, x));
     let (bs, f, g) = (load(strict, mem, p, n, al)->Ok_0, mem_rd(s.mem, a), mem_rd(s.mem, x as int));
     assert(bs == o.bytes.subrange(off as int, (off + n) as int));
-    assert forall|i: int| 0 <= i < n implies (#[trigger] bs[i] matches AB::By(v, None) ==> s.mem[wrap(x + i)] == v) by { assert(byte_rep(kn, mem, l, o.bytes, off + i, f)); }
-    if off % 8 == 0 { lemma_part(kn, mem, l, o.bytes, off as int, n as int, f, g); }
+    assert forall|i: int| 0 <= i < n implies (#[trigger] bs[i] matches AB::By(v, None) ==> s.mem[wrap(x + i)] == v) by { assert(byte_rep(kn, mem, l, o.bytes, o.addr, off + i, f)); }
+    lemma_part(kn, mem, l, o.bytes, o.addr, off as int, n as int, f, g);
 }
 
-/// A part of represented bytes that starts on a word is represented.
-pub proof fn lemma_part(kn: Known, mem: Mem, l: Lie, bs: Seq<AB>, off: int, n: int, f: spec_fn(int) -> u8, g: spec_fn(int) -> u8)
-    requires bytes_rep(kn, mem, l, bs, f), 0 <= off, 0 <= n, off + n <= bs.len(), off % 8 == 0, forall|i: int| 0 <= i < n ==> #[trigger] g(i) == f(off + i),
-    ensures bytes_rep(kn, mem, l, bs.subrange(off, off + n), g),
+/// A part of represented bytes is represented.
+pub proof fn lemma_part(kn: Known, mem: Mem, l: Lie, bs: Seq<AB>, ph: nat, off: int, n: int, f: spec_fn(int) -> u8, g: spec_fn(int) -> u8)
+    requires bytes_rep(kn, mem, l, bs, ph, f), 0 <= off, 0 <= n, off + n <= bs.len(), forall|i: int| 0 <= i < n ==> #[trigger] g(i) == f(off + i),
+    ensures bytes_rep(kn, mem, l, bs.subrange(off, off + n), (ph + off) as nat, g),
 {
     hide(ptr_rep);
     let u = bs.subrange(off, off + n);
-    assert forall|i: int| 0 <= i < u.len() implies #[trigger] byte_rep(kn, mem, l, u, i, g) by {
-        assert(byte_rep(kn, mem, l, bs, off + i, f));
+    assert forall|i: int| 0 <= i < u.len() implies #[trigger] byte_rep(kn, mem, l, u, (ph + off) as nat, i, g) by {
+        assert(byte_rep(kn, mem, l, bs, ph, off + i, f));
         assert(g(i) == f(off + i));
-        if word_at(u, i) is Some {
-            let w = i - i % 8;
-            assert((off + i) % 8 == i % 8);
+        if word_at(u, (ph + off) as nat, i) is Some {
+            let w = word_of((ph + off) as nat, i);
+            assert(word_of(ph, off + i) == off + w);
             assert(u.subrange(w, w + 8) =~= bs.subrange(off + w, off + w + 8));
             lemma_rd_moved(f, g, off, w, 8);
         }
+    }
+}
+
+/// Of the address of byte 0 only its place in a word counts.
+pub proof fn lemma_phase(kn: Known, mem: Mem, l: Lie, bs: Seq<AB>, ph: nat, ph2: nat, f: spec_fn(int) -> u8)
+    requires bytes_rep(kn, mem, l, bs, ph, f), ph % 8 == ph2 % 8,
+    ensures bytes_rep(kn, mem, l, bs, ph2, f),
+{
+    hide(ptr_rep);
+    assert forall|i: int| 0 <= i < bs.len() implies #[trigger] byte_rep(kn, mem, l, bs, ph2, i, f) by {
+        assert(byte_rep(kn, mem, l, bs, ph, i, f));
+        assert(word_of(ph, i) == word_of(ph2, i));
     }
 }
 
@@ -133,7 +145,7 @@ pub open spec fn wrote_at(s: MState, t: MState, x: nat, n: nat) -> bool {
 /// Each of the `n` bytes that MIR has at `p` in `mem2` is the machine's in `t`.
 pub open spec fn put_rep(kn: Known, mem: Mem, l: Lie, mem2: Mem, t: MState, p: PV, n: nat, x: nat) -> bool {
     let (id, off) = target(mem, p, n)->Some_0;
-    forall|i: int| off <= i < off + n ==> #[trigger] byte_rep(kn, mem, l, mem2.objs[id as int].bytes, i, mem_rd(t.mem, base(mem, p, x)))
+    forall|i: int| off <= i < off + n ==> #[trigger] byte_rep(kn, mem, l, mem2.objs[id as int].bytes, mem.objs[id as int].addr, i, mem_rd(t.mem, base(mem, p, x)))
 }
 
 /// The bytes of a store: `n` of object `id` from `d`.
@@ -158,7 +170,7 @@ proof fn lemma_store_obj(kn: Known, mem: Mem, l: Lie, s: MState, t: MState, p: P
     lemma_extent(kn, mem, l, s, id);
     lemma_extent(kn, mem, l, s, j);
     assert(there(s, c, o.size as int));
-    assert forall|i: int| 0 <= i < o.size implies if #[trigger] hit(j, i) { byte_rep(kn, mem, l, mem2.objs[j as int].bytes, i, mem_rd(t.mem, c)) }
+    assert forall|i: int| 0 <= i < o.size implies if #[trigger] hit(j, i) { byte_rep(kn, mem, l, mem2.objs[j as int].bytes, o.addr, i, mem_rd(t.mem, c)) }
         else { mem2.objs[j as int].bytes[i] == o.bytes[i] && t.mem[wrap(c + i)] == s.mem[wrap(c + i)] } by {
         let y = wrap(c + i);
         assert(s.mem.dom().contains(wrap(c as u64 + i)));
@@ -282,7 +294,7 @@ proof fn lemma_push(kn: Known, mem: Mem, l: Lie, o: Obj, s: MState)
     assert forall|j: nat| #[trigger] seen(mem2, l, j) == seen(mem, l, j) by {}
     assert forall|j: nat| #[trigger] is_block(mem2, l, j) == is_block(mem, l, j) by {}
     assert forall|j: nat| #[trigger] frozen(mem2, j) == frozen(mem, j) by {}
-    assert forall|j: nat, a: nat| j < z && #[trigger] obj_rep(kn, mem, l, mem.objs[j as int], a, s) implies obj_rep(kn, mem2, l, mem2.objs[j as int], a, s) by { lemma_rep_ptrs(kn, mem, l, mem2, l, mem.objs[j as int].bytes, mem_rd(s.mem, a as int)); }
+    assert forall|j: nat, a: nat| j < z && #[trigger] obj_rep(kn, mem, l, mem.objs[j as int], a, s) implies obj_rep(kn, mem2, l, mem2.objs[j as int], a, s) by { lemma_rep_ptrs(kn, mem, l, mem2, l, mem.objs[j as int].bytes, mem.objs[j as int].addr, mem_rd(s.mem, a as int)); }
     assert forall|j: nat| #[trigger] seen(mem2, l, j) implies placed(kn, mem2, l, s, j) && extent(mem2, l, j) == extent(mem, l, j) by {
         assert(seen(mem, l, j));
         assert(obj_rep(kn, mem, l, mem.objs[j as int], (l.at)(j)->Some_0, s));
@@ -293,11 +305,11 @@ proof fn lemma_push(kn: Known, mem: Mem, l: Lie, o: Obj, s: MState)
     }
 }
 
-proof fn lemma_rep_ptrs(kn: Known, mem: Mem, l: Lie, mem2: Mem, l2: Lie, bs: Seq<AB>, f: spec_fn(int) -> u8)
-    requires bytes_rep(kn, mem, l, bs, f), ptrs_kept(kn, mem, l, mem2, l2),
-    ensures bytes_rep(kn, mem2, l2, bs, f),
+proof fn lemma_rep_ptrs(kn: Known, mem: Mem, l: Lie, mem2: Mem, l2: Lie, bs: Seq<AB>, ph: nat, f: spec_fn(int) -> u8)
+    requires bytes_rep(kn, mem, l, bs, ph, f), ptrs_kept(kn, mem, l, mem2, l2),
+    ensures bytes_rep(kn, mem2, l2, bs, ph, f),
 {
-    lemma_bytes_kept(kn, mem, l, mem2, l2, bs, f, f);
+    lemma_bytes_kept(kn, mem, l, mem2, l2, bs, ph, f, f);
 }
 
 /// **A new local** is private; `top` moves above it.
@@ -346,7 +358,7 @@ pub proof fn thm_see(kn: Known, mem: Mem, l: Lie, s: MState, k: nat, a: nat)
     assert forall|j: nat| #[trigger] seen(mem, l2, j) == (j == k || seen(mem, l, j)) by {}
     assert forall|j: nat| #[trigger] is_block(mem, l2, j) == is_block(mem, l, j) by {}
     assert forall|j: nat| #[trigger] seen(mem, l2, j) implies placed(kn, mem, l2, s, j) by {
-        if j != k { assert(seen(mem, l, j)); assert(placed(kn, mem, l, s, j)); assert(extent(mem, l2, j) == extent(mem, l, j)); lemma_rep_ptrs(kn, mem, l, mem, l2, mem.objs[j as int].bytes, mem_rd(s.mem, (l.at)(j)->Some_0 as int)); }
+        if j != k { assert(seen(mem, l, j)); assert(placed(kn, mem, l, s, j)); assert(extent(mem, l2, j) == extent(mem, l, j)); lemma_rep_ptrs(kn, mem, l, mem, l2, mem.objs[j as int].bytes, mem.objs[j as int].addr, mem_rd(s.mem, (l.at)(j)->Some_0 as int)); }
     }
     assert forall|i: nat, j: nat| #[trigger] seen(mem, l2, i) && #[trigger] seen(mem, l2, j) && i != j implies off(extent(mem, l2, i), extent(mem, l2, j)) by {
         if i != k { assert(seen(mem, l, i)); assert(extent(mem, l2, i) == extent(mem, l, i)); }
@@ -354,7 +366,7 @@ pub proof fn thm_see(kn: Known, mem: Mem, l: Lie, s: MState, k: nat, a: nat)
     }
     assert forall|j: nat, c: nat| #[trigger] kn.copy.contains((j, c)) implies obj_rep(kn, mem, l2, mem.objs[j as int], c, s) by {
         assert(obj_rep(kn, mem, l, mem.objs[j as int], c, s));
-        lemma_rep_ptrs(kn, mem, l, mem, l2, mem.objs[j as int].bytes, mem_rd(s.mem, c as int));
+        lemma_rep_ptrs(kn, mem, l, mem, l2, mem.objs[j as int].bytes, mem.objs[j as int].addr, mem_rd(s.mem, c as int));
     }
 }
 
@@ -378,12 +390,12 @@ pub proof fn thm_kill(kn: Known, mem: Mem, l: Lie, s: MState, k: nat)
         assert forall|j: nat| #[trigger] is_block(mem2, l, j) == is_block(mem, l, j) by {}
         assert forall|j: nat| #[trigger] seen(mem2, l, j) implies placed(kn, mem2, l, s, j) && extent(mem2, l, j) == extent(mem, l, j) by {
             assert(seen(mem, l, j) && placed(kn, mem, l, s, j));
-            lemma_rep_ptrs(kn, mem, l, mem2, l, mem.objs[j as int].bytes, mem_rd(s.mem, (l.at)(j)->Some_0 as int));
+            lemma_rep_ptrs(kn, mem, l, mem2, l, mem.objs[j as int].bytes, mem.objs[j as int].addr, mem_rd(s.mem, (l.at)(j)->Some_0 as int));
         }
         assert forall|i: nat, j: nat| #[trigger] seen(mem2, l, i) && #[trigger] seen(mem2, l, j) && i != j implies off(extent(mem2, l, i), extent(mem2, l, j)) by { assert(seen(mem, l, i) && seen(mem, l, j)); }
         assert forall|j: nat, c: nat| #[trigger] kn.copy.contains((j, c)) implies frozen(mem2, j) && mem2.objs[j as int].live && obj_rep(kn, mem2, l, mem2.objs[j as int], c, s) by {
             assert(frozen(mem, j) && obj_rep(kn, mem, l, mem.objs[j as int], c, s));
-            lemma_rep_ptrs(kn, mem, l, mem2, l, mem.objs[j as int].bytes, mem_rd(s.mem, c as int));
+            lemma_rep_ptrs(kn, mem, l, mem2, l, mem.objs[j as int].bytes, mem.objs[j as int].addr, mem_rd(s.mem, c as int));
         }
         assert forall|top: int| #[trigger] low(mem, l, top) implies low(mem2, l, top) by {
             assert forall|j: nat| j < mem2.objs.len() && (#[trigger] mem2.objs[j as int]).live && !is_block(mem2, l, j) implies mem2.objs[j as int].addr + mem2.objs[j as int].size <= top by { assert(mem.objs[j as int].live && !is_block(mem, l, j)); }

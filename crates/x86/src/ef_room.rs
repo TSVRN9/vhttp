@@ -4,6 +4,7 @@
 use crate::alloc_rep::view;
 #[cfg(verus_keep_ghost)]
 use crate::eff_abi::*;
+use crate::eff_abi::{Known, Lie};
 use crate::state::MState;
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff::room;
@@ -115,6 +116,18 @@ pub proof fn thm_block_room(mem: Mem, l: Lie, s: MState, hp: u64, top: int, h2: 
             lemma_apart_there(h2, b, a, d, c);
         }
     }
+}
+
+/// A block of the allocator lies from `heap_base` on.
+pub proof fn lemma_block_high(kn: Known, mem: Mem, l: Lie, s: MState, k: nat)
+    requires mem_rep(kn, mem, l, s), l.heap, is_block(mem, l, k),
+    ensures mem.objs[k as int].addr >= heap_base(),
+{
+    let (h, o, c) = (view(s, kn.recs), mem.objs[k as int], (l.block)(k)->Some_0);
+    assert(housed(mem, l, s, kn.recs));
+    assert(live(h, cls(o), c));
+    lemma_in_area(h, cls(o), c);
+    lemma_mir_at(h, cls(o), c);
 }
 
 /// A local has room at any aligned address above `top` where the locals already placed leave it.
