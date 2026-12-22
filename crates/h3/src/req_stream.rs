@@ -48,7 +48,7 @@ pub open spec fn c_hd_drop() -> nat {
 
 /// A decoder's memory: the section under construction and the index.
 pub open spec fn hd_bytes_max() -> nat {
-    section_bytes_max() + index_bytes_max()
+    head_bytes_max()
 }
 
 /// The field-section decoder a request stream feeds a HEADERS payload to, as it arrives (implemented by

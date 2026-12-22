@@ -700,12 +700,12 @@ proof fn lemma_ack_body_parses(a: SpecAck, rest: Seq<u8>)
 // Executable code
 // =============================================================================
 
-/// The varint at offset `off`.
-pub(crate) fn varint_at(b: &[u8], off: usize) -> (r: Option<(usize, u64)>)
+/// The varint at offset `off`, with its cost.
+pub(crate) fn varint_at(b: &[u8], off: usize) -> (r: (Option<(usize, u64)>, Ghost<nat>))
     requires
         off <= b.len(),
     ensures
-        match r {
+        match r.0 {
             Some((n, v)) => {
                 &&& rfc_varint_decode(b@.skip(off as int)) == Some((n as nat, v))
                 &&& 1 <= n <= b.len() - off
@@ -713,6 +713,7 @@ pub(crate) fn varint_at(b: &[u8], off: usize) -> (r: Option<(usize, u64)>)
             },
             None => rfc_varint_decode(b@.skip(off as int)) is None,
         },
+        r.1@ <= c_varint(),
 {
     let t = slice_subrange(b, off, b.len());
     proof {
@@ -720,23 +721,26 @@ pub(crate) fn varint_at(b: &[u8], off: usize) -> (r: Option<(usize, u64)>)
         theorem_matches_rfc(t@);
         lemma_parse_bound::<false>(t@);
     }
-    parse_varint(t)
+    parse_varint_w(t)
 }
 
 /// `count` (Gap, ACK Range Length) pairs from offset `p`, walking down from `s0`, with the offset after them; `None`
-/// when the bytes run out or a computed packet number is negative.
-fn parse_ack_pairs(b: &[u8], p: usize, count: u64, s0: u64) -> (r: Option<(CapVec<(u64, u64)>, usize)>)
+/// when the bytes run out or a computed packet number is negative. Its cost: the buffer's allocation and slots, two
+/// varints and a push per range (at least 2 bytes each), and the buffer's free when it is dropped.
+fn parse_ack_pairs(b: &[u8], p: usize, count: u64, s0: u64) -> (r: (Option<(CapVec<(u64, u64)>, usize)>, Ghost<nat>))
     requires
         p <= b.len(),
     ensures
-        match r {
+        match r.0 {
             Some((v, off)) => {
                 &&& v.wf()
+                &&& 2 * v.cap() <= off - p
+                &&& r.1@ <= 9 * (off - p) + 1
                 &&& rfc_ack_pairs(b@, p as int, count as nat) == Some((v@, off as int))
                 &&& rfc_ack_ranges_from(s0 as int, v@)
                 &&& off <= b.len()
             },
-            None => match rfc_ack_pairs(b@, p as int, count as nat) {
+            None => r.1@ <= 10 * (b.len() - p) + 18 && match rfc_ack_pairs(b@, p as int, count as nat) {
                 None => true,
                 Some((all, q)) => !rfc_ack_ranges_from(s0 as int, all),
             },
@@ -752,6 +756,7 @@ fn parse_ack_pairs(b: &[u8], p: usize, count: u64, s0: u64) -> (r: Option<(CapVe
         room
     };
     let mut ranges: CapVec<(u64, u64)> = CapVec::new(cap);
+    let ghost mut work: nat = cap as nat + 1;
     let mut off: usize = p;
     let mut i: u64 = 0;
     proof {
@@ -767,8 +772,10 @@ fn parse_ack_pairs(b: &[u8], p: usize, count: u64, s0: u64) -> (r: Option<(CapVe
             ranges.cap() == cap,
             cap == count || cap == (b.len() - p) / 2,
             cap <= count,
+            2 * cap <= b.len() - p,
             ranges@.len() == i,
             2 * i <= off - p,
+            work <= cap + 1 + 17 * i,
             rfc_ack_pairs(b@, p as int, count as nat) == (match rfc_ack_pairs(
                 b@,
                 off as int,
@@ -781,22 +788,28 @@ fn parse_ack_pairs(b: &[u8], p: usize, count: u64, s0: u64) -> (r: Option<(CapVe
             smallest as int == spec_ack_smallest(s0 as int, ranges@),
         decreases count - i,
     {
-        let (m1, gap) = match varint_at(b, off) {
+        let (x1, Ghost(w1)) = varint_at(b, off);
+        let (m1, gap) = match x1 {
             Some(x) => x,
             None => {
                 proof {
                     assert(rfc_ack_pairs(b@, off as int, (count - i) as nat) is None);
                 }
-                return None;
+                return (None, Ghost(work + w1 + cap as nat + 1));
             },
         };
-        let (m2, len) = match varint_at(b, off + m1) {
+        let (x2, Ghost(w2)) = varint_at(b, off + m1);
+        proof {
+            // the two varints and the push
+            work = work + w1 + w2 + 1;
+        }
+        let (m2, len) = match x2 {
             Some(x) => x,
             None => {
                 proof {
                     assert(rfc_ack_pairs(b@, off as int, (count - i) as nat) is None);
                 }
-                return None;
+                return (None, Ghost(work + cap as nat + 1));
             },
         };
         let ghost x = (gap, len);
@@ -817,7 +830,7 @@ fn parse_ack_pairs(b: &[u8], p: usize, count: u64, s0: u64) -> (r: Option<(CapVe
                     }
                 }
             }
-            return None;
+            return (None, Ghost(work + cap as nat + 1));
         }
         ranges.push((gap, len));
         assert(ranges@ =~= next);
@@ -828,81 +841,103 @@ fn parse_ack_pairs(b: &[u8], p: usize, count: u64, s0: u64) -> (r: Option<(CapVe
     proof {
         assert(ranges@ + Seq::<(u64, u64)>::empty() =~= ranges@);
     }
-    Some((ranges, off))
+    (Some((ranges, off)), Ghost(work))
 }
 
 /// The three ECN counts from offset `off`, with the offset after them.
-fn parse_ecn_at(b: &[u8], off: usize) -> (r: Option<((u64, u64, u64), usize)>)
+fn parse_ecn_at(b: &[u8], off: usize) -> (r: (Option<((u64, u64, u64), usize)>, Ghost<nat>))
     requires
         off <= b.len(),
     ensures
-        match r {
-            Some((e, q)) => rfc_ecn(b@, off as int) == Some((e, q as int)) && q <= b.len(),
+        match r.0 {
+            Some((e, q)) => rfc_ecn(b@, off as int) == Some((e, q as int)) && off <= q <= b.len(),
             None => rfc_ecn(b@, off as int) is None,
         },
+        r.1@ <= 3 * c_varint(),
 {
-    let (k1, e0) = match varint_at(b, off) {
+    let (x, Ghost(w1)) = varint_at(b, off);
+    let (k1, e0) = match x {
         Some(x) => x,
-        None => return None,
+        None => return (None, Ghost(w1)),
     };
-    let (k2, e1) = match varint_at(b, off + k1) {
+    let (x, Ghost(w2)) = varint_at(b, off + k1);
+    let (k2, e1) = match x {
         Some(x) => x,
-        None => return None,
+        None => return (None, Ghost(w1 + w2)),
     };
-    let (k3, ce) = match varint_at(b, off + k1 + k2) {
+    let (x, Ghost(w3)) = varint_at(b, off + k1 + k2);
+    let (k3, ce) = match x {
         Some(x) => x,
-        None => return None,
+        None => return (None, Ghost(w1 + w2 + w3)),
     };
-    Some(((e0, e1, ce), off + k1 + k2 + k3))
+    (Some(((e0, e1, ce), off + k1 + k2 + k3)), Ghost(w1 + w2 + w3))
+}
+
+/// `parse_ack`'s cost, `n` the bytes consumed (all of them on an error): at most 10 per byte (`parse_ack_pairs`) and seven
+/// varints.
+pub open spec fn c_ack_dec(n: nat) -> nat {
+    10 * n + 80
 }
 
 /// An ACK frame of type `ty` from `b`, which starts after the type, with the bytes consumed.
-pub fn parse_ack(ty: u64, b: &[u8]) -> (r: Result<(AckFrame, usize), u64>)
+pub fn parse_ack(ty: u64, b: &[u8]) -> (r: (Result<(AckFrame, usize), u64>, Ghost<nat>))
     requires
         ty == FRAME_ACK || ty == FRAME_ACK_ECN,
     ensures
-        match r {
+        match r.0 {
             Ok((f, n)) => rfc_ack(ty, b@) == Ok::<(SpecAck, nat), u64>((f@, n as nat)) && n
-                <= b.len(),
-            Err(e) => rfc_ack(ty, b@) == Err::<(SpecAck, nat), u64>(e),
+                <= b.len() && r.1@ <= c_ack_dec(n as nat),
+            Err(e) => rfc_ack(ty, b@) == Err::<(SpecAck, nat), u64>(e) && r.1@ <= c_ack_dec(b@.len()),
         },
-        r matches Err(e) ==> allowed_frame_body_err(ty, b@, e),
+        r.0 matches Err(e) ==> allowed_frame_body_err(ty, b@, e),
 {
     proof {
         assert(b@.skip(0) =~= b@);
     }
-    let (n1, largest) = match varint_at(b, 0) {
+    let (x, Ghost(w1)) = varint_at(b, 0);
+    let (n1, largest) = match x {
         Some(x) => x,
-        None => return Err(FRAME_ENCODING_ERROR),
+        None => return (Err(FRAME_ENCODING_ERROR), Ghost(w1)),
     };
-    let (n2, delay) = match varint_at(b, n1) {
+    let (x, Ghost(w2)) = varint_at(b, n1);
+    let (n2, delay) = match x {
         Some(x) => x,
-        None => return Err(FRAME_ENCODING_ERROR),
+        None => return (Err(FRAME_ENCODING_ERROR), Ghost(w1 + w2)),
     };
-    let (n3, count) = match varint_at(b, n1 + n2) {
+    let (x, Ghost(w3)) = varint_at(b, n1 + n2);
+    let (n3, count) = match x {
         Some(x) => x,
-        None => return Err(FRAME_ENCODING_ERROR),
+        None => return (Err(FRAME_ENCODING_ERROR), Ghost(w1 + w2 + w3)),
     };
-    let (n4, first_range) = match varint_at(b, n1 + n2 + n3) {
+    let (x, Ghost(w4)) = varint_at(b, n1 + n2 + n3);
+    let (n4, first_range) = match x {
         Some(x) => x,
-        None => return Err(FRAME_ENCODING_ERROR),
+        None => return (Err(FRAME_ENCODING_ERROR), Ghost(w1 + w2 + w3 + w4)),
     };
     let p = n1 + n2 + n3 + n4;
+    let ghost wh = w1 + w2 + w3 + w4;
     if first_range > largest {
-        return Err(FRAME_ENCODING_ERROR);
+        return (Err(FRAME_ENCODING_ERROR), Ghost(wh));
     }
-    let (ranges, off) = match parse_ack_pairs(b, p, count, largest - first_range) {
+    let (x, Ghost(wp)) = parse_ack_pairs(b, p, count, largest - first_range);
+    let (ranges, off) = match x {
         Some(x) => x,
-        None => return Err(FRAME_ENCODING_ERROR),
+        None => return (Err(FRAME_ENCODING_ERROR), Ghost(wh + wp)),
     };
+    let ghost nr = ranges.cap();
     let ranges = AckRanges::new(ranges);
     if ty == FRAME_ACK_ECN {
-        match parse_ecn_at(b, off) {
-            Some((e, q)) => Ok((AckFrame { largest, delay, first_range, ranges, ecn: Some(e) }, q)),
-            None => Err(FRAME_ENCODING_ERROR),
+        let (x, Ghost(we)) = parse_ecn_at(b, off);
+        match x {
+            Some((e, q)) => (
+                Ok((AckFrame { largest, delay, first_range, ranges, ecn: Some(e) }, q)),
+                Ghost(wh + wp + we),
+            ),
+            // the ranges dropped: their slots and their free
+            None => (Err(FRAME_ENCODING_ERROR), Ghost(wh + wp + we + nr + 1)),
         }
     } else {
-        Ok((AckFrame { largest, delay, first_range, ranges, ecn: None }, off))
+        (Ok((AckFrame { largest, delay, first_range, ranges, ecn: None }, off)), Ghost(wh + wp))
     }
 }
 

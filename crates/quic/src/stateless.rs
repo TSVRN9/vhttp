@@ -5,6 +5,8 @@ use vstd::prelude::*;
 
 use crate::codes::*;
 use crate::header::*;
+#[cfg(verus_keep_ghost)]
+use crate::protect::lemma_header_bounds;
 use crypto::bytes::copy_at;
 
 verus! {
@@ -78,42 +80,60 @@ pub open spec fn rfc_version_negotiation(d: Seq<u8>) -> Option<Seq<u8>> {
     }
 }
 
-/// The Version Negotiation packet answering `datagram`, if it warrants one.
-pub fn version_negotiation(datagram: &[u8]) -> (r: Option<Vec<u8>>)
+/// The Version Negotiation packet for these connection IDs, created at its final length (design §6.6).
+fn vn_packet(dcid: &[u8], scid: &[u8]) -> (out: Vec<u8>)
+    requires
+        dcid@.len() <= 255,
+        scid@.len() <= 255,
     ensures
-        r.deep_view() == rfc_version_negotiation(datagram@),
-        r matches Some(v) ==> v@.len() <= 521,
+        out@ == spec_vn_bytes(dcid@, scid@),
+        out@.len() == 11 + scid@.len() + dcid@.len(),
+{
+    let sl = scid.len();
+    let dl = dcid.len();
+    let mut out: Vec<u8> = vec![0u8; 11 + sl + dl];
+    out.set(0, 0xc0);
+    out.set(5, sl as u8);
+    copy_at(&mut out, 6, scid);
+    out.set(6 + sl, dl as u8);
+    copy_at(&mut out, 7 + sl, dcid);
+    out.set(10 + sl + dl, 1);
+    proof {
+        assert(QUIC_V1 >> 24u32 == 0 && QUIC_V1 >> 16u32 == 0 && QUIC_V1 >> 8u32 == 0) by (compute_only);
+        assert(out@ =~= spec_vn_bytes(dcid@, scid@));
+    }
+    out
+}
+
+/// The Version Negotiation packet answering `datagram`, if it warrants one, with its cost: the header's parse, the
+/// packet's buffer and its bytes, a constant for a header of an unsupported version.
+pub fn version_negotiation(datagram: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
+    ensures
+        r.0.deep_view() == rfc_version_negotiation(datagram@),
+        r.0 matches Some(v) ==> v@.len() <= 521,
+        rfc_long_header(datagram@) matches Some(SpecHeader::UnsupportedVersion { .. }) ==> r.1@ <= 1552,
+        r.1@ <= c_header(datagram@.len()) + 1040,
 {
     if datagram.len() < MIN_INITIAL_DATAGRAM {
-        return None;
+        return (None, Ghost(0));
     }
-    match parse_long_header(datagram) {
+    proof {
+        lemma_header_bounds(datagram@);
+    }
+    let (h, Ghost(w)) = parse_long_header(datagram);
+    match h {
         Some(Header::UnsupportedVersion { version: _, dcid, scid }) => {
-            // Created at its final length (design §6.6): 6 + |scid| + 1 + |dcid| + 4 bytes.
-            let sl = scid.len();
-            let dl = dcid.len();
             proof {
                 let d = datagram@[5] as int;
-                assert(dl == d);
-                assert(sl == datagram@[6 + d] as int);
-                assert(dl <= 255 && sl <= 255);
+                assert(dcid@.len() == d);
+                assert(scid@.len() == datagram@[6 + d] as int);
             }
-            let mut out: Vec<u8> = vec![0u8; 11 + sl + dl];
-            out.set(0, 0xc0);
-            out.set(5, sl as u8);
-            copy_at(&mut out, 6, scid.as_slice());
-            out.set(6 + sl, dl as u8);
-            copy_at(&mut out, 7 + sl, dcid.as_slice());
-            out.set(10 + sl + dl, 1);
-            proof {
-                assert(QUIC_V1 >> 24u32 == 0 && QUIC_V1 >> 16u32 == 0 && QUIC_V1 >> 8u32 == 0)
-                    by (compute_only);
-                assert(out@ =~= spec_vn_bytes(dcid@, scid@));
-                assert(dcid@.len() == datagram@[5] as int);
-            }
-            Some(out)
+            let ghost n = scid@.len() + dcid@.len();
+            let out = vn_packet(dcid.as_slice(), scid.as_slice());
+            // the buffer made (its bytes and one), the IDs copied, five bytes set, the two IDs freed
+            (Some(out), Ghost(w + (12 + n) + n + 7))
         },
-        _ => None,
+        _ => (None, Ghost(w)),
     }
 }
 

@@ -7,10 +7,10 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The slots: one per stream that can have an entry, 100 peer bidirectional, 100 peer unidirectional and our 3
-/// unidirectional (`max_entries()`, `2 * MAX_LOCAL_STREAMS + MAX_OWN_UNI`, streams.rs): every queued id is a live
+/// The slots: one per stream that can have an entry, 100 peer bidirectional, 8 peer unidirectional and our 3
+/// unidirectional (`max_entries()`, `MAX_LOCAL_STREAMS + MAX_LOCAL_UNI + MAX_OWN_UNI`, streams.rs): every queued id is a live
 /// entry's (`Streams::wf`'s `qinv`).
-pub const IDQ_CAP: usize = 203;
+pub const IDQ_CAP: usize = 111;
 
 pub struct IdQueue {
     q: [u64; IDQ_CAP],

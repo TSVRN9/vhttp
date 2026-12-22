@@ -1569,6 +1569,11 @@ fn schemes_x(chain: &Vec<Vec<u8>>, v: &Vec<CertInfo>) -> (r: (Option<Vec<u16>>, 
     (Some(out), Ghost(work))
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
+//# For maximum compatibility, all implementations SHOULD be prepared to
+//# handle potentially extraneous certificates and arbitrary orderings
+//# from any TLS version, with the exception of the end-entity certificate
+//# which MUST be first.
 /// The chain's checks and its `chain_schemes` (`spec_chain`), at most 710 units per certificate and 145 per octet.
 pub fn chain_x(chain: &Vec<Vec<u8>>, pk: &PubKey) -> (r: (Result<Vec<u16>, LoadErr>, Ghost<nat>))
     requires

@@ -637,7 +637,7 @@ fn g_fn_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, ta
                 g_call_pass(m, Ghost(pol), Ghost(tp), tabs, off, i, b, func, args, destination, tgt, pft, pf, g, ch)?;
             },
             TerminatorKind::Drop { place, .. } => {
-                let d = match &tab.tg[bb] { Tgt::Drop { d } => *d, _ => { proof { assert(false); } None } };
+                let d = match &tab.tg[bb] { Tgt::Drop { d, .. } => *d, _ => { proof { assert(false); } None } };
                 g_drop_pass(m, Ghost(pol), Ghost(tp), tabs, off, i, b, place, d, pft, pf, g, ch)?;
             },
             _ => {},

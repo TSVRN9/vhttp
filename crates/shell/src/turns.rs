@@ -286,10 +286,9 @@ impl<S: Sys> Turns<S> {
         self.note(Ghost(Call::Write { fd: 2, d: d@ }), false);
     }
 
-    /// Ends the process.
-    pub fn exit(&mut self, code: i32) -> !
-    {
-        self.s.exit(code)
+    /// Ends the process with exit code 1. Code 0 comes from `program`'s return alone, so it says `served`.
+    pub fn stop_failed(&mut self) -> ! {
+        self.s.exit(1)
     }
 }
 

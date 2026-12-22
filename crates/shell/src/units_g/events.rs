@@ -39,8 +39,8 @@ pub proof fn lemma_ev_drop_values()
 {
     assert(QS_EV_CAP == qs_ev_cap()) by (compute);
     assert(c_ev_drop() <= 400) by (compute);
-    assert(QS_EV_CAP == 4284) by (compute);
-    assert(4284 * c_ev_drop() <= 4284 * 400) by (nonlinear_arith)
+    assert(QS_EV_CAP == 2352) by (compute);
+    assert(2352 * c_ev_drop() <= 2352 * 400) by (nonlinear_arith)
         requires
             c_ev_drop() <= 400,
     ;

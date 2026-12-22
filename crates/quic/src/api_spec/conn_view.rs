@@ -95,6 +95,8 @@ pub struct SpecCrypto {
     pub crx_1: CryptoStream,
     pub ctx_i: SendStream,
     pub ctx_h: SendStream,
+    /// The CRYPTO bytes TLS may still write, which only `crypto_write` lowers.
+    pub tls_left: nat,
 }
 
 /// The application streams, a closed connection's dead streams, and the stream events not yet polled.
@@ -134,6 +136,8 @@ pub struct SpecConn {
     pub out_log: Seq<SpecOutDatagram>,
     /// The frames polled for the datagram being built (`polled_placed`).
     pub polled: Seq<SpecFrame>,
+    /// The bytes TLS wrote per encryption level (`crypto_log`).
+    pub tls_out: crate::api_spec::crypto_log::SpecTlsOut,
     /// The recovery by its D18 view (`RecSpaces::view`; CONN-IF, ruling QC6A2-R10: `conn_has_backlog` and
     /// `backlog_step`'s progress read its backlog). No frame names it. `Some` on every connection (QC-6b).
     pub rs: Option<SpecRecovery>,

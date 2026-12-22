@@ -254,7 +254,9 @@ proof fn lemma_begun_quiet(b: Began, sock: i32, sig: i32)
 
 /// **The whole life of a process that did not serve** (exit code 1): it made start-up's calls up to the one that failed
 /// (`allowed_start_err`), or all of them and drew its random bytes before the loader refused the files
-/// (`allowed_load_err`); then it wrote one line to the operator, its last call.
+/// (`allowed_load_err`); then it wrote one line to the operator, its last call. Left out, since no code runs after it to
+/// state it: a process whose getrandom failed, at start-up or while it served, writes a line and ends there with exit
+/// code 1 too (`Host::random`, by `Turns::stop_failed`).
 pub open spec fn not_served(l: Seq<Call>) -> bool {
     &&& l.len() > 1
     &&& l.last() is Write && l.last()->Write_fd == 2
@@ -1129,7 +1131,7 @@ impl<S: Sys> Io for Host<S> {
             }
             if r != RAND_CHUNK as i64 {
                 self.t.write(b"server: getrandom failed\n");
-                self.t.exit(1);
+                self.t.stop_failed();
             }
             let ghost at0 = at;
             let ghost j0 = joined(got);
@@ -1374,7 +1376,13 @@ pub fn program<S: Sys>(s: S) -> (r: (i32, Ghost<Seq<Call>>))
             }
             (0, l)
         },
-        Err(e) => {
+        Err(None) => {
+            proof {
+                assert(false);
+            }
+            (1, io.t.history())
+        },
+        Err(Some(e)) => {
             io.t.write(refusal_line(&Refusal::Load(e), &argv).as_slice());
             let ghost l = io.t.log();
             proof {

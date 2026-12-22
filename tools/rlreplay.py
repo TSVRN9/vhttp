@@ -75,7 +75,8 @@ def split(raw, what):
 def names(smt2, query, what):
     """[(module, fn, span)] of the checks in order, from the two comment lines before each check's (push)"""
     ls = [l.strip() for l in smt2.split('\n')]
-    mods = [m[1] for m in (re.fullmatch(r";; MODULE '(?:module )?([^ ',]+)(?:, function .*)?'", l) for l in ls) if m]
+    # Verus calls the crate's root module 'root module' here and '' in its results
+    mods = [m[1] or '' for m in (re.fullmatch(r";; MODULE '(?:root module|(?:module )?([^ ',]+))(?:, function .*)?'", l) for l in ls) if m]
     if len(mods) != 1:
         raise Refuse('%s: %d MODULE lines, not one' % (what, len(mods)))
     # a bit-vector query has a Z3 process to itself: one header, one check and no (push)
@@ -308,4 +309,5 @@ def main():
     ex.shutdown()
 
 
-main()
+if __name__ == "__main__":
+    main()
