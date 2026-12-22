@@ -8,13 +8,33 @@ use super::tx_record::{elic, lemma_n_elic_same, rec_pushed};
 #[cfg(verus_keep_ghost)]
 use super::sizes::built_sizes;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::ld_run::{numbered, LdAct};
+use crate::api_spec::ld_run::{numbered, sents, LdAct};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::ld_sent::{lemma_more_none, lemma_more_step, sent_more};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::p6::has_response;
 
 verus! {
 
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
+
+/// A path datagram's one packet `s[0]`, numbered from `r0` to `r1` and recorded in `r2`.
+proof fn lemma_one_sent(r0: RecSpaces, r1: RecSpaces, r2: RecSpaces, s: Seq<SpecOutPacket>, q: PathId)
+    requires
+        s.len() == 1,
+        elic(s[0]),
+        sents(r1.ld().steps) == sents(r0.ld().steps),
+        rec_pushed(r1, r2, s[0].kind, s[0]),
+        r2.store(s[0].kind).ents().last().1.path == q,
+    ensures
+        sent_more(sents(r0.ld().steps), sents(r2.ld().steps), s, q),
+{
+    let a = sents(r0.ld().steps);
+    lemma_more_none(a, q);
+    assert(s.take(0) =~= Seq::<SpecOutPacket>::empty());
+    lemma_more_step(a, a, sents(r2.ld().steps), s, 0, q);
+    assert(s.take(1) =~= s);
+}
 
 impl Connection {
     pub fn is_live(&self, k: PacketKind) -> (r: bool)
@@ -719,6 +739,7 @@ impl Connection {
         let ghost c1 = *self;
         proof {
             super::tx_record::lemma_built_push_rec(c.rs, c1.rs, d@.packets, 0);
+            lemma_one_sent(s0.rs, c.rs, c1.rs, d@.packets, path_slot(q));
             Connection::lemma_pns_sent(c1, c);
             c1.lemma_one_fresh(s0, d@, w);
             c1.lemma_tx_trans(c, s0, now);
@@ -895,6 +916,7 @@ impl Connection {
         ensures
             Connection::tx_frame(*old(self), *final(self)),
             r is None ==> final(self).now == old(self).now,
+            r is None ==> sents(final(self).rs.ld().steps) == sents(old(self).rs.ld().steps),
             final(self).wf(),
             final(self).settled(),
             final(self).polled@.len() == 0,
@@ -1026,6 +1048,7 @@ impl Connection {
                 &&& r.wf()
                 &&& forall|j: PacketKind| #[trigger] numbered(r.ld().steps, j) == (numbered(old(self).rs.ld().steps, j) || sp(j) == sp(k) && old(self).rs.store(k).next_pn_spec() < next)
                 &&& r.view() == old(self).rs.view()
+                &&& sents(r.ld().steps) == sents(old(self).rs.ld().steps)
                 &&& r.others_same(old(self).rs, k)
                 &&& r.store(k).next_pn_spec() == next
                 &&& r.store(k).ents() == old(self).rs.store(k).ents()
@@ -1070,6 +1093,7 @@ impl Connection {
             // The frame (G2).
             crate::api_spec::conn_step::frame_poll_transmit(old(self).view_spec(), final(self).view_spec()),
             conn_ld_sent(old(self).view_spec(), final(self).view_spec()),
+            crate::api_spec::ld_sent::conn_sent_counted(old(self).view_spec(), final(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
             // N7 (COORD-R3): the paths kept, and a datagram only on one of them.
             conn_paths_kept(old(self).view_spec(), final(self).view_spec()),
             conn_sent_held(old(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
@@ -1149,6 +1173,7 @@ impl Connection {
             final(d)@.packets.len() > old(d)@.packets.len() && *final(n) == *old(n) ==> final(self).acks_due() < old(self).acks_due(),
             final(d)@.packets.len() <= old(d)@.packets.len() + 1,
             final(self).rs_view() == old(self).rs_view(),
+            sents(final(self).rs.ld().steps) == sents(old(self).rs.ld().steps),
             final(self).paths == old(self).paths,
             final(self).out_log() == old(self).out_log(),
             !(k is OneRtt) ==> final(self).polled@.len() == 0,
@@ -1272,6 +1297,7 @@ impl Connection {
         ensures
             self.phase_spec() is Open,
             self.rs_view() == c.rs_view(),
+            sents(self.rs.ld().steps) == sents(c.rs.ld().steps),
             self.unrec(d.packets),
             kinds_to(d.packets, sp(k) + 1),
             n_elic(d.packets) == n_elic(d0.packets) + if eliciting { 1nat } else { 0 },
@@ -1453,6 +1479,7 @@ impl Connection {
             final(d)@.packets.len() > old(d)@.packets.len() && *final(n) == *old(n) ==> final(self).acks_due() < old(self).acks_due(),
             final(d)@.packets.len() <= old(d)@.packets.len() + 1,
             final(self).rs_view() == old(self).rs_view(),
+            sents(final(self).rs.ld().steps) == sents(old(self).rs.ld().steps),
             final(self).paths == old(self).paths,
             final(self).out_log() == old(self).out_log(),
             !(k is OneRtt) ==> final(self).polled@.len() == 0,
@@ -1565,6 +1592,7 @@ impl Connection {
             *final(n) == n_elic(final(d)@.packets),
             final(self).phase_spec() is Open && final(d)@.packets.len() > 0 && *final(n) == 0 ==> final(self).acks_due() < old(self).acks_due(),
             final(self).rs_view() == old(self).rs_view(),
+            sents(final(self).rs.ld().steps) == sents(old(self).rs.ld().steps),
             final(self).paths == old(self).paths,
             final(self).out_log() == old(self).out_log(),
             !(final(self).phase_spec() is Open) ==> final(self).polled@.len() == 0,
@@ -1710,10 +1738,12 @@ impl Connection {
                 &&& final(self).path_rules(o, d@)
                 // COORD-CT121: no packet in flight unrecorded, and the padding counted (RFC 9002 §2, §7, §7.7).
                 &&& Connection::flight_counted(*old(self), *final(self), d@.packets)
+                &&& d@.path == old(self).paths.active_spec()
                 &&& final(self).poll_left() < old(self).poll_left()
             },
             final(self).tx_timers(*old(self), now),
             r is None ==> final(self).acks_later(now),
+            r is None && final(self).phase_spec() is Open ==> sents(final(self).rs.ld().steps) == sents(old(self).rs.ld().steps),
             // QC6CUT5-R1.
             r is None && !old(self).room_short() ==> final(self).probes_out(),
             // ruling POLLC-R1: every owed stream frame that fits went out.
@@ -1884,6 +1914,7 @@ impl Connection {
             // ruling POLLC-R1: every owed stream frame that fits went out.
             r is None ==> final(self).streams_out(),
             r is Some ==> final(self).poll_left() < old(self).poll_left(),
+            Connection::sent_counted(*old(self), *final(self), r),
             r matches Some(d) ==> forall|i: int|
                 0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX,
             final(self).crypto_kept(o),
@@ -1969,6 +2000,7 @@ impl Connection {
             // `polled` starts empty.
             Connection::tx_frame(Connection { polled: Ghost(Seq::empty()), ..*old(self) }, *final(self)),
             Self::poll_transmit_ensures(*old(self), *final(self), now, r),
+            Connection::sent_counted(*old(self), *final(self), r),
             Connection::close_tx(*old(self), r),
             Connection::streams_tx(*old(self), *final(self)),
     {
@@ -2123,6 +2155,7 @@ impl Connection {
             r is None ==> final(self).streams_out(),
             // Every datagram lowers `poll_left`.
             r is Some ==> final(self).poll_left() < old(self).poll_left(),
+            Connection::sent_counted(*old(self), *final(self), r),
             // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.
             r matches Some(d) ==> forall|i: int|
                 0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX,

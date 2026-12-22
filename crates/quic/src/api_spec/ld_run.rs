@@ -358,12 +358,34 @@ pub open spec fn ld_fit(s: LdState) -> bool {
     &&& forall|k: PacketKind| store_link(s.v, k, #[trigger] s.fl[sp(k)])
 }
 
+/// What `act` sent in flight.
+pub open spec fn act_sent(act: LdAct) -> Seq<(PacketKind, SpecRecord)> {
+    match act {
+        LdAct::Sent { k, r, .. } => seq![(k, r)],
+        _ => Seq::empty(),
+    }
+}
+
+/// Every packet the steps `s` sent in flight, in order.
+#[verifier::opaque]
+pub open spec fn sents(s: Seq<LdStep>) -> Seq<(PacketKind, SpecRecord)>
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        Seq::empty()
+    } else {
+        sents(s.drop_last()) + act_sent(s.last().act)
+    }
+}
+
 /// `act`'s step moves both facts as it says.
 pub proof fn lemma_facts_then(r: LdRun, act: LdAct, to: LdState)
     ensures
         forall|k: PacketKind| #[trigger] numbered(r.then(act, to).steps, k) == numbered_by(act, k, numbered(r.steps, k)),
         forall|k: PacketKind| #[trigger] newly(r.then(act, to).steps, k) == newly_by(act, k, newly(r.steps, k)),
+        sents(r.then(act, to).steps) == sents(r.steps) + act_sent(act),
 {
+    reveal_with_fuel(sents, 2);
     reveal_with_fuel(numbered, 2);
     reveal_with_fuel(newly, 2);
     assert(r.then(act, to).steps.drop_last() =~= r.steps);
@@ -617,6 +639,41 @@ pub broadcast proof fn lemma_quiet_chain(o: LdRun, m: LdRun, n: LdRun)
         if i < m.steps.len() {
             assert(n.steps.subrange(0, m.steps.len() as int)[i] == m.steps[i]);
         }
+    }
+}
+
+/// A call that sends nothing leaves the packets sent.
+pub proof fn lemma_quiet_sents(o: LdRun, n: LdRun)
+    requires
+        ld_quiet(o, n),
+    ensures
+        sents(n.steps) == sents(o.steps),
+{
+    reveal(ld_quiet);
+    reveal(LdRun::grew);
+    lemma_none_sent(n.steps, o.steps.len() as int);
+}
+
+proof fn lemma_none_sent(s: Seq<LdStep>, i: int)
+    requires
+        0 <= i <= s.len(),
+        forall|j: int| i <= j < s.len() ==> quiet_act((#[trigger] s[j]).act),
+    ensures
+        sents(s) == sents(s.subrange(0, i)),
+    decreases s.len() - i,
+{
+    if i < s.len() {
+        let t = s.drop_last();
+        assert forall|j: int| i <= j < t.len() implies quiet_act((#[trigger] t[j]).act) by {
+            assert(t[j] == s[j]);
+        }
+        lemma_none_sent(t, i);
+        assert(t.subrange(0, i) =~= s.subrange(0, i));
+        reveal_with_fuel(sents, 2);
+        assert(quiet_act(s[s.len() - 1].act));
+        assert(sents(t) + Seq::<(PacketKind, SpecRecord)>::empty() =~= sents(t));
+    } else {
+        assert(s.subrange(0, i) =~= s);
     }
 }
 

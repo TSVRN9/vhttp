@@ -279,6 +279,7 @@ impl Connection {
             Connection::streams_cut(*old(self), *final(self)),
             // COORD-CT121: numbers taken, no record made.
             forall|k: PacketKind| #[trigger] final(self).rs.store(k).ents() == old(self).rs.store(k).ents(),
+            crate::api_spec::ld_run::sents(final(self).rs.ld().steps) == crate::api_spec::ld_run::sents(old(self).rs.ld().steps),
     {
         proof { reveal(Connection::tx_frame); }
         let ghost c0 = *self;
@@ -306,6 +307,7 @@ impl Connection {
                 self.tx_fixed(c0),
                 forall|i: int| j <= i < s.len() ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() == c0.sent(spaces@[i]).next_pn_spec(),
                 forall|k: PacketKind| #[trigger] self.rs.store(k).ents() == c0.rs.store(k).ents(),
+                crate::api_spec::ld_run::sents(self.rs.ld().steps) == crate::api_spec::ld_run::sents(c0.rs.ld().steps),
             decreases spaces@.len() - j,
         {
             let k = spaces[j];
@@ -361,6 +363,7 @@ impl Connection {
             old(self).spaces_ok(spaces@),
             exists|i: int| 0 <= i < spaces@.len() && old(self).pn_spent(#[trigger] spaces@[i]),
         ensures
+            crate::api_spec::ld_run::sents(final(self).rs.ld().steps) == crate::api_spec::ld_run::sents(old(self).rs.ld().steps),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -429,6 +432,7 @@ impl Connection {
             old(self).polled@.len() == 0,
             old(self).tx_kept(o),
         ensures
+            crate::api_spec::ld_run::sents(final(self).rs.ld().steps) == crate::api_spec::ld_run::sents(old(self).rs.ld().steps),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
@@ -529,6 +533,7 @@ impl Connection {
             old(self).lc.phase_spec() is Closing,
             old(self).lc.may_send_spec(n),
         ensures
+            crate::api_spec::ld_run::sents(final(self).rs.ld().steps) == crate::api_spec::ld_run::sents(old(self).rs.ld().steps),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),

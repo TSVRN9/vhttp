@@ -1881,9 +1881,12 @@ impl RecSpaces {
         ensures
             forall|k: PacketKind| #[trigger] numbered(self.ld().steps, k) == numbered_by(act, k, numbered(o.ld().steps, k)),
             forall|k: PacketKind| #[trigger] newly(self.ld().steps, k) == newly_by(act, k, newly(o.ld().steps, k)),
+            sents(self.ld().steps) == sents(o.ld().steps) + act_sent(act),
+            !(act is Sent) ==> sents(self.ld().steps) == sents(o.ld().steps),
     {
         reveal(RecSpaces::ld_did);
         lemma_facts_then(o.ld(), act, self.ld_state());
+        assert(sents(o.ld().steps) + Seq::<(PacketKind, SpecRecord)>::empty() =~= sents(o.ld().steps));
     }
 
     /// A step taken goes on from the run before it, as a poll's or as a call's that sends nothing.

@@ -35,6 +35,7 @@ pub open spec fn timer_same(v: SpecRecovery, w: SpecRecovery) -> bool {
 /// live (the table is full, so an eviction leaves another record in flight).
 pub open spec fn rs_freed(a: RecSpaces, b: RecSpaces) -> bool {
     &&& crate::api_spec::ld_run::ld_sent(a.ld(), b.ld())
+    &&& crate::api_spec::ld_run::sents(b.ld().steps) == crate::api_spec::ld_run::sents(a.ld().steps)
     &&& timer_same(a.view(), b.view())
     &&& b.view().burst_sent == a.view().burst_sent
     &&& burst_kept(a.view(), b.view())
@@ -521,6 +522,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
     };
     rs.evict_b(k, Tracked(bud));
     proof {
+        rs.lemma_did_facts(r0, crate::api_spec::ld_run::LdAct::Evicted { k });
         let r1 = *rs;
         let r2 = *rs;
         assert forall|k2: PacketKind| #[trigger] r2.store(k2) == r1.store(k2) by {}

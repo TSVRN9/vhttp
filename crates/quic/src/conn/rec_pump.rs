@@ -338,6 +338,7 @@ impl Connection {
         let now = self.rs.clock_val();
         let res = self.rs.pump_b(mad, now, Tracked(bud));
         proof {
+            self.rs.lemma_did_facts(o.rs, crate::api_spec::ld_run::LdAct::Pump { mad, now });
             o.rs.lemma_wf();
             super::rec_room::lemma_pump_acked(o.rs.view(), self.rs.view(), mad, now);
             super::rec_room::lemma_pump_timer(o.rs.view(), self.rs.view(), mad, now);

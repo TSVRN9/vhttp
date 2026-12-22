@@ -6,7 +6,7 @@ use super::tx_record::elic;
 #[cfg(verus_keep_ghost)]
 use crate::api::recovery::sp;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::ld_run::{numbered, LdAct};
+use crate::api_spec::ld_run::{numbered, sents, LdAct};
 
 verus! {
 
@@ -33,6 +33,7 @@ impl Connection {
             forall|j: PacketKind| #[trigger] numbered(final(self).rs.ld().steps, j) == (numbered(old(self).rs.ld().steps, j) || sp(j) == sp(k)),
             // QC6-CUT5: `rs` took the same number; its records are all below it.
             final(self).rs_view() == old(self).rs_view(),
+            sents(final(self).rs.ld().steps) == sents(old(self).rs.ld().steps),
             ({
                 let r = final(self).rs;
                 r.wf() && r.clock() == old(self).rs.clock() && r.others_same(old(self).rs, k)
@@ -1002,6 +1003,8 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         final(rs).store(k).ents() == old(rs).store(k).ents().push(final(rs).store(k).ents().last()),
         final(rs).store(k).ents().last().0 == p@.pn,
         super::sizes::rec_of(final(rs).store(k).ents().last().1, p@),
+        final(rs).store(k).ents().last().1.pn == p@.pn,
+        sents(final(rs).ld().steps) == sents(old(rs).ld().steps).push((k, crate::sent_store::rec_view(final(rs).store(k).ents().last().1))),
         final(rs).store(k).ents().last().1.path == q,
         final(rs).store(k).ents().last().1.path_datagram == pd,
         final(rs).view().cc.dom() == old(rs).view().cc.dom(),
@@ -1052,6 +1055,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
     proof {
         rs.lemma_did_facts(r0, LdAct::Sent { k, r: crate::sent_store::rec_view(SentRecord { acked_before: r0.store(k).mark_next_spec(), ..rec }), probe: !pd && owed });
         assert(rs.store(k).ents().len() > 0);
+        assert(sents(rs.ld().steps) =~= sents(r0.ld().steps).push((k, crate::sent_store::rec_view(rs.store(k).ents().last().1))));
         assert(rs.view().cc.dom() =~= r0.view().cc.dom());
         assert forall|j: PacketKind| #[trigger] rs.store(j).next_pn_spec() == r0.store(j).next_pn_spec()
             && rs.store(j).largest_acked_spec() == r0.store(j).largest_acked_spec() by {
