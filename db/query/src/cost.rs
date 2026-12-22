@@ -1,0 +1,344 @@
+//! What each statement costs: `cost(q, params, db)` bounds the entries read, the calls that write, the comparisons of rows and the
+//! rows and keys in memory, in terms of the rows that the plan touches (`reach::wanted`). `exec::execute_on` is proved to keep it.
+#[cfg(verus_only)]
+use crate::agg::*;
+#[cfg(verus_only)]
+use crate::ast::*;
+#[cfg(verus_only)]
+use crate::meter::*;
+#[cfg(verus_only)]
+use crate::reach::*;
+#[cfg(verus_only)]
+use crate::sem::*;
+#[cfg(verus_only)]
+use crate::sort::*;
+#[cfg(verus_only)]
+use crate::stage::*;
+#[cfg(verus_only)]
+use crate::val::*;
+use vstd::prelude::*;
+
+verus! {
+
+pub open spec fn tables_of(ns: Seq<Name>, db: SDb) -> Seq<STable> {
+    ns.map_values(|n: Name| db[n])
+}
+
+/// Runs a stage over the tables `ts`: the cost of reading them (`scan_cost`).
+pub open spec fn collect_cost(q: SStage, ts: Seq<STable>) -> Cost {
+    scan_cost(q, Ok(Seq::empty()), Seq::empty(), ts)
+}
+
+/// The rows a stage gives; 0 on an error.
+pub open spec fn given(q: SStage, ts: Seq<STable>) -> nat {
+    match collect(q, cross(Seq::empty(), rows_of(ts))) {
+        Ok(v) => v.len(),
+        Err(_) => 0,
+    }
+}
+
+/// The rows a stage has in memory at the end. On an error those kept until then are no more than were read.
+pub open spec fn kept_of(q: SStage, ts: Seq<STable>) -> nat {
+    if collect(q, cross(Seq::empty(), rows_of(ts))) is Ok {
+        given(q, ts)
+    } else {
+        collect_cost(q, ts).reads + 1
+    }
+}
+
+/// A SELECT reads its tables once (`scan_cost`) and keeps the rows that the condition leaves, up to LIMIT unless it sorts or
+/// groups. Grouping sorts those rows and compares neighbours; ORDER BY sorts what is left. Each sort of `n` rows takes at most
+/// `n * lg(n)` comparisons.
+pub open spec fn query_cost(q: SQuery, db: SDb) -> Cost {
+    let ts = tables_of(q.tables, db);
+    match q.group {
+        None => {
+            let st = SStage { pred: q.pred, out: q.out, cap: cap_of(q) };
+            let c = collect_cost(st, ts);
+            Cost { cmps: c.cmps + sort_cost(given(st, ts)), peak: c.peak + 2 * kept_of(st, ts), ..c }
+        },
+        Some((g, aggs)) => {
+            let st = agg_stage(q.pred, g, aggs);
+            let c = collect_cost(st, ts);
+            let n = given(st, ts);
+            let k = group_most(n, g.len() as int);
+            Cost { cmps: c.cmps + group_cost(n, g.len() as int) + sort_cost(k), peak: c.peak + kept_of(st, ts) + 2 * k, ..c }
+        },
+    }
+}
+
+/// `n` rows put in or taken out, with their entries in every index.
+pub open spec fn move_cost(sc: SSchema, n: nat) -> Cost {
+    Cost { writes: n * (1 + sc.idx.len()), ..free_of_charge() }
+}
+
+/// `n` new rows: the key of each is looked up, and it is put in; those before a wrong one are taken out again.
+pub open spec fn insert_cost(sc: SSchema, n: nat) -> Cost {
+    Cost { reads: n, writes: 2 * (n * (1 + sc.idx.len())), ..free_of_charge() }
+}
+
+/// What UPDATE and DELETE read a table with: the new row, if any, and the old.
+pub open spec fn pick_stage(pred: SRExpr, out: Seq<SRExpr>, n: nat) -> SStage {
+    SStage { pred, out: out + Seq::new(n, |i: int| RExpr::Col(i as usize)), cap: None }
+}
+
+/// An UPDATE that changes `n` rows takes them out and puts the new ones in; on a wrong one it does the same backwards.
+pub open spec fn update_cost(t: STable, pred: SRExpr, out: Seq<SRExpr>) -> Cost {
+    let st = pick_stage(pred, out, t.schema.cols.len());
+    let c = collect_cost(st, seq![t]);
+    let n = given(st, seq![t]);
+    Cost { reads: c.reads + n, writes: 4 * (n * (1 + t.schema.idx.len())), peak: c.peak + 2 * kept_of(st, seq![t]), ..c }
+}
+
+pub open spec fn delete_cost(t: STable, pred: SRExpr) -> Cost {
+    let st = pick_stage(pred, Seq::empty(), t.schema.cols.len());
+    let c = collect_cost(st, seq![t]);
+    Cost { writes: given(st, seq![t]) * (1 + t.schema.idx.len()), peak: c.peak + 2 * kept_of(st, seq![t]), ..c }
+}
+
+/// CREATE INDEX and DROP INDEX read the table once and have its entries in memory.
+pub open spec fn index_cost(t: STable) -> Cost {
+    Cost { reads: t.rows.len() + 1, writes: t.rows.len() + 1, cmps: 0, peak: t.rows.len() }
+}
+
+pub open spec fn drop_cost(t: STable) -> Cost {
+    Cost { reads: t.rows.len() + 1, writes: t.rows.len() * (1 + t.schema.idx.len()) + 1, cmps: 0, peak: 1 }
+}
+
+/// The tables of a FROM, whose schemas are read.
+pub open spec fn from_len(q: SSelect) -> nat {
+    if q.from is None {
+        0
+    } else {
+        1 + q.joins.len()
+    }
+}
+
+/// After reading `n` schemas.
+pub open spec fn after(n: nat, c: Cost) -> Cost {
+    Cost { reads: n + c.reads, ..c }
+}
+
+pub open spec fn on_table(db: SDb, n: Name, c: spec_fn(STable) -> Cost) -> Cost {
+    after(1, if db.dom().contains(n) { c(db[n]) } else { free_of_charge() })
+}
+
+/// The cost of a statement on the database `db`.
+pub open spec fn cost(s: SStmt, params: Seq<SVal>, db: SDb) -> Cost {
+    match s {
+        SStmt::Create { name, cols, pk } => Cost { reads: 1, writes: 1, cmps: 0, peak: 0 },
+        SStmt::Drop { name } => on_table(db, name, |t: STable| drop_cost(t)),
+        SStmt::CreateIndex { name, table, cols } => on_table(db, table, |t: STable| index_cost(t)),
+        SStmt::DropIndex { name, table } => on_table(db, table, |t: STable| index_cost(t)),
+        SStmt::Insert { table, cols, rows } => on_table(
+            db,
+            table,
+            |t: STable| Cost { peak: rows.len(), ..insert_cost(t.schema, rows.len()) },
+        ),
+        SStmt::Select(q) => after(
+            from_len(q),
+            match bind_select(q, params, db) {
+                Ok(b) => query_cost(b, db),
+                Err(_) => free_of_charge(),
+            },
+        ),
+        SStmt::Update { table, sets, wher } => on_table(
+            db,
+            table,
+            |t: STable|
+                match bind_update(t, table, sets, wher, params) {
+                    Ok((pred, out)) => update_cost(t, pred, out),
+                    Err(_) => free_of_charge(),
+                },
+        ),
+        SStmt::Delete { table, wher } => on_table(
+            db,
+            table,
+            |t: STable|
+                match bind_cond(wher, Cx { scope: scope_of(table, t.schema.cols), params, group: None }, Seq::empty()) {
+                    Ok(w) => delete_cost(t, w.e),
+                    Err(_) => free_of_charge(),
+                },
+        ),
+        SStmt::Begin | SStmt::Commit | SStmt::Rollback => free_of_charge(),
+    }
+}
+
+// `cost`, one statement at a time, for proofs that need only the case at hand.
+
+pub proof fn lemma_cost_ddl(name: Name, table: Name, cols: Seq<SColDef>, pk: Seq<Name>, ics: Seq<Name>, params: Seq<SVal>, db: SDb)
+    ensures
+        cost(SStmt::Create { name, cols, pk }, params, db) == (Cost { reads: 1, writes: 1, cmps: 0, peak: 0 }),
+        cost(SStmt::Drop { name }, params, db) == after(1, if db.dom().contains(name) { drop_cost(db[name]) } else { free_of_charge() }),
+        cost(SStmt::CreateIndex { name, table, cols: ics }, params, db) == after(
+            1,
+            if db.dom().contains(table) { index_cost(db[table]) } else { free_of_charge() },
+        ),
+        cost(SStmt::DropIndex { name, table }, params, db) == after(
+            1,
+            if db.dom().contains(table) { index_cost(db[table]) } else { free_of_charge() },
+        ),
+{
+}
+
+pub proof fn lemma_cost_insert(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, params: Seq<SVal>, db: SDb)
+    ensures
+        cost(SStmt::Insert { table, cols, rows }, params, db) == after(
+            1,
+            if db.dom().contains(table) { Cost { peak: rows.len(), ..insert_cost(db[table].schema, rows.len()) } } else { free_of_charge() },
+        ),
+{
+}
+
+pub proof fn lemma_cost_select(q: SSelect, params: Seq<SVal>, db: SDb)
+    ensures
+        cost(SStmt::Select(q), params, db) == after(
+            from_len(q),
+            match bind_select(q, params, db) {
+                Ok(b) => query_cost(b, db),
+                Err(_) => free_of_charge(),
+            },
+        ),
+{
+    hide(bind_select);
+    hide(query_cost);
+}
+
+pub proof fn lemma_cost_update(table: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, params: Seq<SVal>, db: SDb)
+    ensures
+        cost(SStmt::Update { table, sets, wher }, params, db) == after(
+            1,
+            if db.dom().contains(table) {
+                match bind_update(db[table], table, sets, wher, params) {
+                    Ok((pred, out)) => update_cost(db[table], pred, out),
+                    Err(_) => free_of_charge(),
+                }
+            } else {
+                free_of_charge()
+            },
+        ),
+{
+    hide(bind_update);
+    hide(update_cost);
+}
+
+pub proof fn lemma_cost_delete(table: Name, wher: Option<SExpr>, params: Seq<SVal>, db: SDb)
+    ensures
+        cost(SStmt::Delete { table, wher }, params, db) == after(
+            1,
+            if db.dom().contains(table) {
+                match bind_cond(wher, Cx { scope: scope_of(table, db[table].schema.cols), params, group: None }, Seq::empty()) {
+                    Ok(w) => delete_cost(db[table], w.e),
+                    Err(_) => free_of_charge(),
+                }
+            } else {
+                free_of_charge()
+            },
+        ),
+{
+    hide(bind_cond);
+    hide(delete_cost);
+}
+
+pub proof fn lemma_cost_txn(params: Seq<SVal>, db: SDb)
+    ensures
+        cost(SStmt::Begin, params, db) == free_of_charge(),
+        cost(SStmt::Commit, params, db) == free_of_charge(),
+        cost(SStmt::Rollback, params, db) == free_of_charge(),
+{
+}
+
+/// What an UPDATE has spent when it read its schema (`b1`), picked its rows (`b2`), and replaced them (`b3`).
+pub proof fn lemma_update_bill(b0: Work, b1: Work, b2: Work, b3: Work, t: STable, pred: SRExpr, out: Seq<SRExpr>, n: nat, ok: bool)
+    requires
+        b1 == (Work { reads: b0.reads + 1, ..b0 }),
+        ({
+            let st = pick_stage(pred, out, t.schema.cols.len());
+            n == given(st, seq![t]) && spent(b1, b2, collect_cost(st, seq![t]), 2 * n, true) && kept_of(st, seq![t]) == n
+        }),
+        spent(b2, b3, Cost { reads: n, writes: 2 * ((n + n) * (1 + t.schema.idx.len())), ..free_of_charge() }, 0, ok),
+    ensures
+        ok ==> b3.held >= 2 * n && spent(b0, Work { held: (b3.held - 2 * n) as nat, ..b3 }, after(1, update_cost(t, pred, out)), 0, true),
+        spent(b0, b3, after(1, update_cost(t, pred, out)), 0, false),
+{
+    hide(given);
+    hide(kept_of);
+    hide(scan_cost);
+    let st = pick_stage(pred, out, t.schema.cols.len());
+    assert(collect_cost(st, seq![t]).writes == 0) by {
+        lemma_scan_most(st, Ok(Seq::empty()), Seq::empty(), seq![t]);
+    }
+    let e = 1 + t.schema.idx.len();
+    assert(2 * ((n + n) * e) == 4 * (n * e)) by (nonlinear_arith);
+}
+
+pub proof fn lemma_delete_bill(b0: Work, b1: Work, b2: Work, b3: Work, t: STable, pred: SRExpr, n: nat, ok: bool)
+    requires
+        b1 == (Work { reads: b0.reads + 1, ..b0 }),
+        ({
+            let st = pick_stage(pred, Seq::empty(), t.schema.cols.len());
+            n == given(st, seq![t]) && spent(b1, b2, collect_cost(st, seq![t]), 2 * n, true) && kept_of(st, seq![t]) == n
+        }),
+        spent(b2, b3, move_cost(t.schema, n), 0, ok),
+    ensures
+        ok ==> b3.held >= 2 * n && spent(b0, Work { held: (b3.held - 2 * n) as nat, ..b3 }, after(1, delete_cost(t, pred)), 0, true),
+        spent(b0, b3, after(1, delete_cost(t, pred)), 0, false),
+{
+    hide(given);
+    hide(kept_of);
+    hide(scan_cost);
+    let st = pick_stage(pred, Seq::empty(), t.schema.cols.len());
+    assert(collect_cost(st, seq![t]).writes == 0) by {
+        lemma_scan_most(st, Ok(Seq::empty()), Seq::empty(), seq![t]);
+    }
+}
+
+/// The same when the condition or a new value fails on some row, or the store does.
+pub proof fn lemma_pick_fails(b0: Work, b1: Work, b2: Work, t: STable, pred: SRExpr, out: Seq<SRExpr>, ok: bool)
+    requires
+        b1 == (Work { reads: b0.reads + 1, ..b0 }),
+        ({
+            let st = pick_stage(pred, out, t.schema.cols.len());
+            let c = collect_cost(st, seq![t]);
+            spent(b1, b2, Cost { peak: c.peak + kept_of(st, seq![t]), ..c }, 0, ok)
+        }),
+    ensures
+        spent(b0, b2, after(1, update_cost(t, pred, out)), 0, ok),
+        out.len() == 0 ==> spent(b0, b2, after(1, delete_cost(t, pred)), 0, ok),
+{
+    hide(given);
+    hide(kept_of);
+    hide(scan_cost);
+    let st = pick_stage(pred, out, t.schema.cols.len());
+    assert(collect_cost(st, seq![t]).writes == 0) by {
+        lemma_scan_most(st, Ok(Seq::empty()), Seq::empty(), seq![t]);
+    }
+    let e = 1 + t.schema.idx.len();
+    assert(given(st, seq![t]) * e >= 0) by (nonlinear_arith);
+    assert(out.len() == 0 ==> out =~= Seq::empty());
+}
+
+/// `query_cost` after the schemas are read.
+pub proof fn lemma_after(b0: Work, b1: Work, b2: Work, n: nat, c: Cost, kept: nat, ok: bool)
+    requires
+        spent(b0, b1, Cost { reads: n, ..free_of_charge() }, 0, true),
+        spent(b1, b2, c, kept, ok),
+    ensures
+        spent(b0, b2, after(n, c), kept, ok),
+{
+}
+
+/// A SELECT costs at most this whatever the plan is: nested loops over whole tables, and one sort of what they give.
+pub proof fn lemma_query_most(q: SQuery, db: SDb)
+    ensures
+        query_cost(q, db).reads <= nested(tables_of(q.tables, db)),
+        query_cost(q, db).writes == 0,
+{
+    let ts = tables_of(q.tables, db);
+    match q.group {
+        None => lemma_scan_most(SStage { pred: q.pred, out: q.out, cap: cap_of(q) }, Ok(Seq::empty()), Seq::empty(), ts),
+        Some((g, aggs)) => lemma_scan_most(agg_stage(q.pred, g, aggs), Ok(Seq::empty()), Seq::empty(), ts),
+    }
+}
+
+} // verus!

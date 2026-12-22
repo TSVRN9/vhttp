@@ -68,8 +68,46 @@ map only.
 
 Nested loops in FROM order, one row per table in memory. For each table, the condition's conjuncts of the form `column op e`, `e` known
 from the tables before, and `column IS [NOT] NULL`, bound the leading columns of the primary key or of an index on both sides (`plan.rs`),
-so a point lookup, a range scan and an index nested-loop join on such a prefix each read only their range. That a row outside the bounds adds nothing is proved; that the bounds
-are used, and so the running time, is not claimed. Sorting, grouping, and the rows an UPDATE or DELETE changes are held in memory.
+so a point lookup, a range scan and an index nested-loop join on such a prefix each read only their range. A row outside the bounds adds
+nothing, and none is read but the one that ends the range. Sorting, grouping, and the rows an UPDATE or DELETE changes are held in memory.
+
+## Cost
+
+`cost::cost(statement, params, db)` is a bound on the work, in the `ensures` of `exec::execute_on` (`paid`). It is not a formula of the
+table's size: `reach::scan_cost` follows the plan, so it counts the rows inside the bounds that the plan gets (`plan::plan`), for the outer
+rows there are, up to the LIMIT. Four numbers:
+
+- **reads**: calls of `get` and `seek`; each gives one entry at most. **writes**: calls of `put` and `delete`.
+- **cmps**: comparisons of two rows (or keys) by sorting and grouping.
+- **peak**: rows and keys in memory at one time, beyond those of the statement itself and, for a SELECT, its result.
+
+With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the logarithm rounded up:
+
+| statement | reads | writes | cmps | peak |
+|---|---|---|---|---|
+| CREATE TABLE | 1 | 1 | | |
+| DROP TABLE of `n` rows | `n + 2` | `n(1 + k) + 1` | | 1 |
+| CREATE INDEX, DROP INDEX | `n + 2` | `n + 1` | | `n` |
+| INSERT of `r` rows | `r + 1` | `2r(1 + k)` | | `r` |
+| scan of a table by the primary key, `w` rows in range | `w + 1` | | | 1 |
+| the same by an index | `2w + 1` | | `w lg(w)` | `w + 1` |
+| SELECT | 1 for each table, and the scans | | the scans' and the sorts' | the scans' and `2h`; `3h` if it groups |
+| UPDATE | `1 + scan + h` | `4h(1 + k)` | the scan's | the scan's and `2h` |
+| DELETE | `1 + scan` | `h(1 + k)` | the scan's | the scan's and `2h` |
+
+- **A join** is nested loops: the scan of an inner table is paid once for each row that the tables before it give. With an index or
+  primary key on the join column that is the matching rows and 1 more; without one it is the whole inner table each time, so two tables cost
+  `n + n m`. That product is in the bound, not hidden: `cost::lemma_query_most` gives it as the most any plan reads. There is no hash or
+  merge join.
+- **A sort** is a merge sort, at most `n lg(n)` comparisons (`sort::sort_cost`), of the `h` rows that are left. GROUP BY sorts them, then
+  compares neighbours (`n` more), then ORDER BY sorts the groups. ORDER BY does not use the order of an index, and with a LIMIT it still sorts
+  all.
+- The factor 2 of INSERT and 4 of UPDATE are for a statement that fails late and undoes its writes.
+
+How it is counted: `meter::Meter` wraps the map and counts the calls in ghost state that only it can change, so no loop can forget one;
+`sort::Tally` does the same for comparisons. The rows in memory are declared (`hold`, `free`) where a vector of rows is made: that ledger is a
+convention of this crate, not forced by the types. Not counted: bytes, the pages below a call, evaluating expressions, and binding names,
+which is quadratic in the number of columns (at most 1000) and tables (at most 64) of a statement, never in rows.
 
 ## Not in it
 

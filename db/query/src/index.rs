@@ -4,10 +4,13 @@ use crate::ast::*;
 use crate::change::at_table;
 #[cfg(verus_only)]
 use crate::codec::*;
+#[cfg(verus_only)]
+use crate::cost::*;
 use crate::entries::*;
 #[cfg(verus_only)]
 use crate::layout::*;
 use crate::map::*;
+use crate::meter::*;
 #[cfg(verus_only)]
 use crate::scan::lemma_scan_start;
 use crate::schema::*;
@@ -23,7 +26,7 @@ use vstd::prelude::*;
 verus! {
 
 /// The entries of all rows in the index `x`, which the table may or may not have.
-fn all_keys<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, x: &Index, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>) -> (r: Result<
+fn all_keys<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, x: &Index, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>) -> (r: Result<
     Vec<Vec<u8>>,
     M::Error,
 >)
@@ -32,6 +35,7 @@ fn all_keys<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, x: &Index, Ghos
         at_table(db, n, sc@, hd@),
         forall|i: int| 0 <= i < x@.cols.len() ==> #[trigger] x@.cols[i] < sc@.cols.len(),
     ensures
+        spent(old(m).work(), final(m).work(), Cost { reads: db[n].rows.len() + 1, ..free_of_charge() }, db[n].rows.len(), r is Ok),
         final(m).base() == old(m).base(),
         match r {
             Ok(ks) => ready(*final(m), db) && final(m).view() == old(m).view() && names(ks@) == rows_keys(n, sc@, x@, db[n].rows),
@@ -44,6 +48,7 @@ fn all_keys<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, x: &Index, Ghos
     hide(ix_key);
     let ghost rs = db[n].rows;
     let ghost view0 = m.view();
+    let ghost b0 = m.work();
     let ghost w = rows_keys(n, sc@, x@, rs);
     let ih = ix_head_exec(hd, &x.name, Ghost(n));
     let mut from = copy_bytes(hd.as_slice());
@@ -62,7 +67,14 @@ fn all_keys<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, x: &Index, Ghos
         assert(scan_at(db, n, row_key(n, Seq::empty()), 0));
     }
     loop
+        invariant_except_break
+            m.work().reads == b0.reads + out@.len(),
         invariant
+            b0 == old(m).work(),
+            m.work().writes == b0.writes,
+            m.work().cmps == b0.cmps,
+            m.work().held == b0.held + out@.len(),
+            b0.peak <= m.work().peak <= most(b0.peak, b0.held + out@.len()),
             ready(*m, db),
             db_wf(db),
             m.base() == old(m).base(),
@@ -80,6 +92,7 @@ fn all_keys<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, x: &Index, Ghos
             m.base() == old(m).base(),
             m.view() == view0,
             out@.len() == rs.len(),
+            m.work().reads == b0.reads + rs.len() + 1,
             forall|i: int| 0 <= i < out@.len() ==> #[trigger] out@[i]@ == w[i],
         decreases rs.len() - out@.len(),
     {
@@ -92,6 +105,7 @@ fn all_keys<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, x: &Index, Ghos
                     lemma_scan_next(db, n, i);
                 }
                 out.push(ix_key_exec(&ih, sc, x, &r, Ghost(n)));
+                m.hold(Ghost(1));
                 from = k;
                 let ghost k0 = from@;
                 from.push(0);
@@ -104,12 +118,13 @@ fn all_keys<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, x: &Index, Ghos
 }
 
 /// Gives the table the index `x`.
-pub fn add_index<M: OrderedMap>(m: &mut M, name: &Vec<u8>, sc: Schema, x: Index, Ghost(db): Ghost<SDb>) -> (r: Result<(), M::Error>)
+pub fn add_index<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema, x: Index, Ghost(db): Ghost<SDb>) -> (r: Result<(), M::Error>)
     requires
         ready(*old(m), db),
         at_table(db, name@, sc@, head(true, name@)),
         idx_wf(sc@.idx.push(x@), sc@.cols.len()),
     ensures
+        spent(old(m).work(), final(m).work(), index_cost(db[name@]), 0, r is Ok),
         final(m).base() == old(m).base(),
         match r {
             Ok(_) => ready(*final(m), with_idx(db, name@, sc@.idx.push(x@))),
@@ -132,16 +147,20 @@ pub fn add_index<M: OrderedMap>(m: &mut M, name: &Vec<u8>, sc: Schema, x: Index,
     let key = head_exec(false, name);
     let val = encode_schema(&sc);
     m.put(key.as_slice(), val.as_slice())?;
-    put_keys(m, &ks)
+    assert(names(ks@).len() == ks@.len());
+    put_keys(m, &ks)?;
+    m.free(Ghost(ks@.len()));
+    Ok(())
 }
 
 /// Takes the `i`-th index from the table.
-pub fn remove_index<M: OrderedMap>(m: &mut M, name: &Vec<u8>, sc: Schema, i: usize, Ghost(db): Ghost<SDb>) -> (r: Result<(), M::Error>)
+pub fn remove_index<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: Schema, i: usize, Ghost(db): Ghost<SDb>) -> (r: Result<(), M::Error>)
     requires
         ready(*old(m), db),
         at_table(db, name@, sc@, head(true, name@)),
         i < sc@.idx.len(),
     ensures
+        spent(old(m).work(), final(m).work(), index_cost(db[name@]), 0, r is Ok),
         final(m).base() == old(m).base(),
         match r {
             Ok(_) => ready(*final(m), with_idx(db, name@, sc@.idx.remove(i as int))),
@@ -166,7 +185,10 @@ pub fn remove_index<M: OrderedMap>(m: &mut M, name: &Vec<u8>, sc: Schema, i: usi
     let key = head_exec(false, name);
     let val = encode_schema(&sc);
     m.put(key.as_slice(), val.as_slice())?;
-    del_keys(m, &ks)
+    assert(names(ks@).len() == ks@.len());
+    del_keys(m, &ks)?;
+    m.free(Ghost(ks@.len()));
+    Ok(())
 }
 
 } // verus!

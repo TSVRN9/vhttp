@@ -6,7 +6,10 @@ use crate::entries::*;
 #[cfg(verus_only)]
 use crate::layout::*;
 use crate::map::*;
+use crate::meter::*;
 use crate::plan::*;
+#[cfg(verus_only)]
+use crate::reach::*;
 use crate::schema::*;
 use crate::sem::*;
 use crate::sort::*;
@@ -119,7 +122,7 @@ proof fn lemma_entry_found(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, f:
 }
 
 /// The next entry of the index at or after `from`: its key, and what it says. `None` when there is none.
-fn next_entry<M: OrderedMap>(m: &mut M, ih: &Vec<u8>, from: &Vec<u8>, Ghost(n): Ghost<Name>, Ghost(x): Ghost<SIndex>, Ghost(db): Ghost<
+fn next_entry<M: OrderedMap>(m: &mut Meter<M>, ih: &Vec<u8>, from: &Vec<u8>, Ghost(n): Ghost<Name>, Ghost(x): Ghost<SIndex>, Ghost(db): Ghost<
     SDb,
 >) -> (r: Result<Option<(Vec<u8>, Row)>, M::Error>)
     requires
@@ -145,6 +148,7 @@ fn next_entry<M: OrderedMap>(m: &mut M, ih: &Vec<u8>, from: &Vec<u8>, Ghost(n): 
             },
             Err(_) => broken(*final(m)),
         },
+        final(m).work() == (Work { reads: old(m).work().reads + 1, ..old(m).work() }),
 {
     hide(stores);
     let ghost f = choose|f: Bytes| from@ == #[trigger] (ih@ + f);
@@ -181,13 +185,18 @@ fn next_entry<M: OrderedMap>(m: &mut M, ih: &Vec<u8>, from: &Vec<u8>, Ghost(n): 
 
 // ---- the primary keys of a range ----
 
-/// `ids` are the rows whose entry is before `from`, except some on which the condition does not hold.
-spec fn read_to(pred: SRExpr, w: SRow, db: SDb, n: Name, x: SIndex, from: Bytes, ids: Seq<int>) -> bool {
-    let rs = db[n].rows;
+/// `ids` are the rows inside the path's bounds whose entry is before `from`; what is ahead is not below the bounds.
+spec fn read_to(p: SPath, db: SDb, n: Name, x: SIndex, from: Bytes, ids: Seq<int>) -> bool {
+    let (sc, rs) = (db[n].schema, db[n].rows);
     &&& ids.no_duplicates()
-    &&& forall|i: int| 0 <= i < ids.len() ==> 0 <= #[trigger] ids[i] < rs.len() && !ahead(db, n, x, from, ids[i])
-    &&& forall|j: int|
-        0 <= j < rs.len() ==> kills(pred, w + #[trigger] rs[j]) || ids.contains(j) || ahead(db, n, x, from, j)
+    &&& forall|i: int| 0 <= i < ids.len() ==> 0 <= #[trigger] ids[i] < rs.len() && !ahead(db, n, x, from, ids[i]) && inside(p, sc, rs[ids[i]])
+    &&& forall|j: int| 0 <= j < rs.len() ==> !inside(p, sc, #[trigger] rs[j]) || ids.contains(j) || ahead(db, n, x, from, j)
+    &&& forall|j: int| 0 <= j < rs.len() && #[trigger] ahead(db, n, x, from, j) ==> row_cmp(p.lo, ix_vals(sc, x, rs[j])) != Ordering::Greater
+}
+
+/// `p` is a path by the index `x` of table `n`.
+pub open spec fn path_at(p: SPath, db: SDb, n: Name, x: SIndex) -> bool {
+    p.ix matches Some(j) && db.dom().contains(n) && 0 <= j < db[n].schema.idx.len() && x == db[n].schema.idx[j]
 }
 
 proof fn lemma_entry_cmp(db: SDb, n: Name, x: SIndex, i: int, j: int)
@@ -219,39 +228,20 @@ proof fn lemma_one_place(sc: SSchema, rs: Seq<SRow>, i: int, j: int)
     }
 }
 
-proof fn lemma_ids_len(s: Seq<int>, n: nat)
-    requires
-        s.no_duplicates(),
-        forall|i: int| 0 <= i < s.len() ==> 0 <= #[trigger] s[i] < n,
-    ensures
-        s.len() <= n,
-{
-    broadcast use Seq::to_set_ensures;
-
-    s.unique_seq_to_set();
-    vstd::set_lib::lemma_int_range(0, n as int);
-    assert(s.to_set().subset_of(vstd::set_lib::set_int_range(0, n as int)));
-    vstd::set_lib::lemma_len_subset(s.to_set(), vstd::set_lib::set_int_range(0, n as int));
-}
-
-proof fn lemma_read_start(pred: SRExpr, w: SRow, db: SDb, n: Name, x: SIndex, lo: SRow)
+proof fn lemma_read_start(p: SPath, db: SDb, n: Name, x: SIndex)
     requires
         db_wf(db),
-        index_at(db, n, x),
-        key_bounds(pred, w, db[n].schema, x.cols, false, lo),
+        path_at(p, db, n, x),
     ensures
-        read_to(pred, w, db, n, x, ix_head(n, x.name) + enc_vals(lo), Seq::empty()),
+        read_to(p, db, n, x, ix_head(n, x.name) + enc_vals(p.lo), Seq::empty()),
 {
     let (sc, rs) = (db[n].schema, db[n].rows);
-    assert(table_wf(db[n]));
-    lemma_index_cols(sc, x);
-    let from = ix_head(n, x.name) + enc_vals(lo);
-    assert forall|j: int| 0 <= j < rs.len() implies kills(pred, w + #[trigger] rs[j]) || ahead(db, n, x, from, j) by {
-        let k = ix_vals(sc, x, rs[j]);
-        lemma_ix_cmp(n, x.name, lo, k);
-        if !ahead(db, n, x, from, j) {
-            lemma_out_of_bounds(pred, w, sc, x.cols, false, lo, rs[j], k);
-        }
+    let from = ix_head(n, x.name) + enc_vals(p.lo);
+    assert forall|j: int| 0 <= j < rs.len() implies (row_cmp(p.lo, ix_vals(sc, x, #[trigger] rs[j])) == Ordering::Greater <==> !ahead(db, n, x, from, j)) by {
+        lemma_ix_cmp(n, x.name, p.lo, ix_vals(sc, x, rs[j]));
+    }
+    assert forall|j: int| 0 <= j < rs.len() && #[trigger] ahead(db, n, x, from, j) implies row_cmp(p.lo, ix_vals(sc, x, rs[j])) != Ordering::Greater by {
+        assert(rs[j] == rs[j]);
     }
 }
 
@@ -269,17 +259,17 @@ pub proof fn lemma_index_cols(sc: SSchema, x: SIndex)
 }
 
 /// The entry of the row `i`, the first at or after `from`, is read.
-proof fn lemma_read_step(pred: SRExpr, w: SRow, db: SDb, n: Name, x: SIndex, from: Bytes, ids: Seq<int>, i: int)
+proof fn lemma_read_step(p: SPath, db: SDb, n: Name, x: SIndex, from: Bytes, ids: Seq<int>, i: int)
     requires
         db_wf(db),
-        index_at(db, n, x),
-        read_to(pred, w, db, n, x, from, ids),
+        path_at(p, db, n, x),
+        read_to(p, db, n, x, from, ids),
         0 <= i < db[n].rows.len(),
         ahead(db, n, x, from, i),
         forall|j: int| 0 <= j < db[n].rows.len() && #[trigger] ahead(db, n, x, from, j) ==> ahead(db, n, x, entry_at(db, n, x, i), j),
+        !past(p.hi, ix_vals(db[n].schema, x, db[n].rows[i])),
     ensures
-        read_to(pred, w, db, n, x, entry_at(db, n, x, i) + seq![0u8], ids.push(i)),
-        ids.len() < db[n].rows.len(),
+        read_to(p, db, n, x, entry_at(db, n, x, i) + seq![0u8], ids.push(i)),
 {
     let (sc, rs) = (db[n].schema, db[n].rows);
     let k = entry_at(db, n, x, i);
@@ -287,7 +277,8 @@ proof fn lemma_read_step(pred: SRExpr, w: SRow, db: SDb, n: Name, x: SIndex, fro
     let ids2 = ids.push(i);
     assert(table_wf(db[n]));
     assert(!ids.contains(i));
-    assert forall|a: int| 0 <= a < ids2.len() implies 0 <= #[trigger] ids2[a] < rs.len() && !ahead(db, n, x, k0, ids2[a]) by {
+    assert(inside(p, sc, rs[i]));
+    assert forall|a: int| 0 <= a < ids2.len() implies 0 <= #[trigger] ids2[a] < rs.len() && !ahead(db, n, x, k0, ids2[a]) && inside(p, sc, rs[ids2[a]]) by {
         let e = entry_at(db, n, x, ids2[a]);
         lemma_next_key(k, e);
         if a < ids.len() {
@@ -299,7 +290,7 @@ proof fn lemma_read_step(pred: SRExpr, w: SRow, db: SDb, n: Name, x: SIndex, fro
             lemma_bytes_eq(k, k);
         }
     }
-    assert forall|j: int| 0 <= j < rs.len() implies kills(pred, w + #[trigger] rs[j]) || ids2.contains(j) || ahead(db, n, x, k0, j) by {
+    assert forall|j: int| 0 <= j < rs.len() implies !inside(p, sc, #[trigger] rs[j]) || ids2.contains(j) || ahead(db, n, x, k0, j) by {
         if ids.contains(j) {
             let a = choose|a: int| 0 <= a < ids.len() && ids[a] == j;
             assert(ids2[a] == j);
@@ -315,79 +306,107 @@ proof fn lemma_read_step(pred: SRExpr, w: SRow, db: SDb, n: Name, x: SIndex, fro
             }
         }
     }
-    lemma_ids_len(ids2, rs.len());
+    assert forall|j: int| 0 <= j < rs.len() && #[trigger] ahead(db, n, x, k0, j) implies row_cmp(p.lo, ix_vals(sc, x, rs[j])) != Ordering::Greater by {
+        let e = entry_at(db, n, x, j);
+        lemma_next_key(k, e);
+        lemma_bytes_trans(from, k, e);
+        assert(ahead(db, n, x, from, j));
+    }
 }
 
-/// All is read: nothing is ahead, or what is ahead is out of bounds.
-spec fn read_all(pred: SRExpr, w: SRow, db: SDb, n: Name, ids: Seq<int>) -> bool {
-    let rs = db[n].rows;
+/// All is read: `ids` are the rows inside.
+spec fn read_all(p: SPath, sc: SSchema, rs: Seq<SRow>, ids: Seq<int>) -> bool {
     &&& ids.no_duplicates()
-    &&& forall|i: int| 0 <= i < ids.len() ==> 0 <= #[trigger] ids[i] < rs.len()
-    &&& forall|j: int| 0 <= j < rs.len() ==> kills(pred, w + #[trigger] rs[j]) || ids.contains(j)
+    &&& forall|i: int| 0 <= i < ids.len() ==> 0 <= #[trigger] ids[i] < rs.len() && inside(p, sc, rs[ids[i]])
+    &&& forall|j: int| 0 <= j < rs.len() ==> !inside(p, sc, #[trigger] rs[j]) || ids.contains(j)
 }
 
-proof fn lemma_read_past(pred: SRExpr, w: SRow, db: SDb, n: Name, x: SIndex, from: Bytes, ids: Seq<int>, i: int, hi: SRow)
+/// What is ahead is past the upper bounds.
+proof fn lemma_read_past(p: SPath, db: SDb, n: Name, x: SIndex, from: Bytes, ids: Seq<int>, i: int)
     requires
         db_wf(db),
-        index_at(db, n, x),
-        read_to(pred, w, db, n, x, from, ids),
+        path_at(p, db, n, x),
+        read_to(p, db, n, x, from, ids),
         0 <= i < db[n].rows.len(),
         forall|j: int| 0 <= j < db[n].rows.len() && #[trigger] ahead(db, n, x, from, j) ==> ahead(db, n, x, entry_at(db, n, x, i), j),
-        key_bounds(pred, w, db[n].schema, x.cols, true, hi),
-        past(hi, ix_vals(db[n].schema, x, db[n].rows[i])),
+        past(p.hi, ix_vals(db[n].schema, x, db[n].rows[i])),
     ensures
-        read_all(pred, w, db, n, ids),
+        read_all(p, db[n].schema, db[n].rows, ids),
 {
     let (sc, rs) = (db[n].schema, db[n].rows);
-    assert(table_wf(db[n]));
-    lemma_index_cols(sc, x);
     let a = ix_vals(sc, x, rs[i]);
-    assert forall|j: int| 0 <= j < rs.len() implies kills(pred, w + #[trigger] rs[j]) || ids.contains(j) by {
+    assert forall|j: int| 0 <= j < rs.len() implies !inside(p, sc, #[trigger] rs[j]) || ids.contains(j) by {
         if ahead(db, n, x, from, j) {
             let b = ix_vals(sc, x, rs[j]);
             assert(ahead(db, n, x, entry_at(db, n, x, i), j));
             lemma_entry_cmp(db, n, x, i, j);
             lemma_row_eq(a, b);
             if a != b {
-                lemma_past_mono(hi, a, b);
+                lemma_past_mono(p.hi, a, b);
             }
-            lemma_out_of_bounds(pred, w, sc, x.cols, true, hi, rs[j], b);
         }
     }
 }
 
-/// `ks` are primary keys of rows, all but some on whose rows the condition does not hold.
-pub open spec fn picks(pred: SRExpr, w: SRow, sc: SSchema, rs: Seq<SRow>, ks: Seq<SRow>) -> bool {
-    &&& ks.no_duplicates()
-    &&& forall|i: int| 0 <= i < ks.len() ==> has_key(sc, rs, #[trigger] ks[i])
-    &&& forall|j: int| 0 <= j < rs.len() ==> kills(pred, w + #[trigger] rs[j]) || ks.contains(key_of(sc, rs[j]))
+/// The primary keys of rows.
+pub open spec fn keys_of(sc: SSchema, rs: Seq<SRow>) -> Seq<SRow> {
+    rs.map_values(|r: SRow| key_of(sc, r))
 }
 
-proof fn lemma_read_picks(pred: SRExpr, w: SRow, db: SDb, n: Name, ids: Seq<int>, ks: Seq<SRow>)
+/// The same elements, once each in `a`.
+spec fn same_ones(a: Seq<SRow>, b: Seq<SRow>) -> bool {
+    &&& a.no_duplicates()
+    &&& forall|i: int| 0 <= i < a.len() ==> b.contains(#[trigger] a[i])
+    &&& forall|i: int| 0 <= i < b.len() ==> a.contains(#[trigger] b[i])
+}
+
+/// The keys read so far are keys of rows that are wanted.
+proof fn lemma_read_keys(p: SPath, sc: SSchema, rs: Seq<SRow>, ids: Seq<int>, ks: Seq<SRow>)
     requires
-        db_wf(db),
-        db.dom().contains(n),
-        read_all(pred, w, db, n, ids),
+        sorted_rows(sc, rs),
+        ids.no_duplicates(),
+        forall|i: int| 0 <= i < ids.len() ==> 0 <= #[trigger] ids[i] < rs.len() && inside(p, sc, rs[ids[i]]),
         ks.len() == ids.len(),
-        forall|i: int| 0 <= i < ks.len() ==> #[trigger] ks[i] == key_of(db[n].schema, db[n].rows[ids[i]]),
+        forall|i: int| 0 <= i < ks.len() ==> #[trigger] ks[i] == key_of(sc, rs[ids[i]]),
     ensures
-        picks(pred, w, db[n].schema, db[n].rows, ks),
+        ks.no_duplicates(),
+        forall|i: int| 0 <= i < ks.len() ==> keys_of(sc, wanted(p, sc, rs)).contains(#[trigger] ks[i]),
+        ks.len() <= wanted(p, sc, rs).len(),
 {
-    let (sc, rs) = (db[n].schema, db[n].rows);
-    assert(table_wf(db[n]));
+    let want = keys_of(sc, wanted(p, sc, rs));
     assert forall|i: int, j: int| 0 <= i < ks.len() && 0 <= j < ks.len() && i != j implies ks[i] != ks[j] by {
         if ks[i] == ks[j] {
             lemma_one_place(sc, rs, ids[i], ids[j]);
         }
     }
-    assert forall|i: int| 0 <= i < ks.len() implies has_key(sc, rs, #[trigger] ks[i]) by {
-        assert(key_of(sc, rs[ids[i]]) == ks[i]);
+    assert forall|i: int| 0 <= i < ks.len() implies want.contains(#[trigger] ks[i]) by {
+        let l = lemma_wanted_has(p, sc, rs, ids[i]);
+        assert(want[l] == ks[i]);
     }
-    assert forall|j: int| 0 <= j < rs.len() implies kills(pred, w + #[trigger] rs[j]) || ks.contains(key_of(sc, rs[j])) by {
-        if ids.contains(j) {
-            let i = choose|i: int| 0 <= i < ids.len() && ids[i] == j;
-            assert(ks[i] == key_of(sc, rs[j]));
-        }
+    broadcast use Seq::to_set_ensures;
+
+    ks.unique_seq_to_set();
+    want.lemma_cardinality_of_set();
+    assert(ks.to_set().subset_of(want.to_set()));
+    vstd::set_lib::lemma_len_subset(ks.to_set(), want.to_set());
+}
+
+proof fn lemma_read_same(p: SPath, sc: SSchema, rs: Seq<SRow>, ids: Seq<int>, ks: Seq<SRow>)
+    requires
+        sorted_rows(sc, rs),
+        read_all(p, sc, rs, ids),
+        ks.len() == ids.len(),
+        forall|i: int| 0 <= i < ks.len() ==> #[trigger] ks[i] == key_of(sc, rs[ids[i]]),
+    ensures
+        same_ones(ks, keys_of(sc, wanted(p, sc, rs))),
+{
+    let want = keys_of(sc, wanted(p, sc, rs));
+    lemma_read_keys(p, sc, rs, ids, ks);
+    assert forall|l: int| 0 <= l < want.len() implies ks.contains(#[trigger] want[l]) by {
+        let j = lemma_wanted_from(p, sc, rs, l);
+        assert(ids.contains(j));
+        let i = choose|i: int| 0 <= i < ids.len() && ids[i] == j;
+        assert(ks[i] == want[l]);
     }
 }
 
@@ -435,84 +454,95 @@ fn entry_past(hi: &Vec<Value>, v: &Row, Ghost(c): Ghost<int>) -> (r: bool)
     past_exec(hi, &cs, v, Ghost(vals(v@)))
 }
 
-/// The primary keys of the rows that an index range leaves.
-pub fn read_index<M: OrderedMap>(
-    m: &mut M,
-    hd: &Vec<u8>,
-    sc: &Schema,
-    j: usize,
-    lo: &Vec<Value>,
-    hi: &Vec<Value>,
-    Ghost(pred): Ghost<SRExpr>,
-    Ghost(w): Ghost<SRow>,
-    Ghost(n): Ghost<Name>,
-    Ghost(db): Ghost<SDb>,
-) -> (r: Result<Vec<Row>, M::Error>)
+/// What reading the entries costs, `k` of them.
+pub open spec fn entries_cost(k: nat) -> Cost {
+    Cost { reads: k + 1, writes: 0, cmps: sort_cost(k), peak: 0 }
+}
+
+/// The primary keys of the rows inside the bounds of the path `p` by an index, in order.
+pub fn read_index<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, p: &Path, j: usize, Ghost(n): Ghost<Name>, Ghost(db): Ghost<
+    SDb,
+>) -> (r: Result<Vec<Row>, M::Error>)
     requires
         ready(*old(m), db),
         db.dom().contains(n),
         db[n].schema == sc@,
         hd@ == head(true, n),
         j < sc@.idx.len(),
-        key_bounds(pred, w, sc@, sc@.idx[j as int].cols, false, vals(lo@)),
-        key_bounds(pred, w, sc@, sc@.idx[j as int].cols, true, vals(hi@)),
+        p.ix == Some(j),
+        p.hi@.len() <= sc@.idx[j as int].cols.len(),
     ensures
         final(m).base() == old(m).base(),
-        match r {
-            Ok(ks) => {
-                &&& ready(*final(m), db)
-                &&& final(m).view() == old(m).view()
-                &&& wide(ks@, sc@.pk.len())
-                &&& picks(pred, w, sc@, db[n].rows, rows(ks@))
-            },
-            Err(_) => broken(*final(m)),
-        },
+        ({
+            let want = wanted(p@, sc@, db[n].rows);
+            &&& spent(old(m).work(), final(m).work(), entries_cost(want.len()), want.len(), r is Ok)
+            &&& match r {
+                Ok(ks) => {
+                    &&& ready(*final(m), db)
+                    &&& final(m).view() == old(m).view()
+                    &&& rows(ks@) == keys_of(sc@, want)
+                },
+                Err(_) => broken(*final(m)),
+            }
+        }),
 {
     hide(stores);
     hide(db_wf);
-    hide(key_bounds);
     hide(read_to);
     hide(read_all);
     hide(ix_vals);
     hide(past);
+    hide(inside);
+    hide(sort_cost);
     let ghost x = sc@.idx[j as int];
     let ghost rs = db[n].rows;
     let ghost view0 = m.view();
+    let ghost w0 = m.work();
+    let ghost want = wanted(p@, sc@, rs);
     let c = sc.idx[j].cols.len();
     assert(x == sc.idx@[j as int]@);
     assert(sc@.idx.contains(x));
     let ih = ix_head_exec(hd, &sc.idx[j].name, Ghost(n));
     let mut from = copy_bytes(ih.as_slice());
-    push_vals(&mut from, lo);
+    push_vals(&mut from, &p.lo);
     let mut out: Vec<Row> = Vec::new();
     let ghost mut ids: Seq<int> = Seq::empty();
     proof {
         assert(db_wf(db)) by {
             reveal(stores);
         }
-        lemma_read_start(pred, w, db, n, x, vals(lo@));
-        assert(hi@.len() <= c) by {
-            reveal(key_bounds);
+        assert(table_wf(db[n])) by {
+            reveal(db_wf);
         }
+        lemma_read_start(p@, db, n, x);
     }
     loop
+        invariant_except_break
+            m.work().reads == w0.reads + ids.len(),
         invariant
             ready(*m, db),
+            w0 == old(m).work(),
             db_wf(db),
+            sorted_rows(sc@, rs),
             m.base() == old(m).base(),
             m.view() == view0,
             index_at(db, n, x),
+            path_at(p@, db, n, x),
             db[n].schema == sc@,
             rs == db[n].rows,
+            want == wanted(p@, sc@, rs),
             c == x.cols.len(),
-            hi@.len() <= c,
+            p.hi@.len() <= c,
             ih@ == ix_head(n, x.name),
             exists|f: Bytes| from@ == #[trigger] (ih@ + f),
-            key_bounds(pred, w, sc@, x.cols, true, vals(hi@)),
             wide(out@, sc@.pk.len()),
-            out@.len() == ids.len() <= rs.len(),
+            out@.len() == ids.len() <= want.len(),
             forall|i: int| 0 <= i < out@.len() ==> vals(#[trigger] out@[i]@) == key_of(sc@, rs[ids[i]]),
-            read_to(pred, w, db, n, x, from@, ids),
+            read_to(p@, db, n, x, from@, ids),
+            m.work().writes == w0.writes,
+            m.work().cmps == w0.cmps,
+            m.work().held == w0.held + ids.len(),
+            w0.peak <= m.work().peak <= most(w0.peak, w0.held + ids.len()),
         ensures
             ready(*m, db),
             m.base() == old(m).base(),
@@ -520,8 +550,13 @@ pub fn read_index<M: OrderedMap>(
             wide(out@, sc@.pk.len()),
             out@.len() == ids.len(),
             forall|i: int| 0 <= i < out@.len() ==> vals(#[trigger] out@[i]@) == key_of(sc@, rs[ids[i]]),
-            read_all(pred, w, db, n, ids),
-        decreases rs.len() - ids.len(),
+            read_all(p@, sc@, rs, ids),
+            m.work().reads == w0.reads + ids.len() + 1,
+            m.work().writes == w0.writes,
+            m.work().cmps == w0.cmps,
+            m.work().held == w0.held + ids.len(),
+            w0.peak <= m.work().peak <= most(w0.peak, w0.held + ids.len()),
+        decreases want.len() - ids.len(),
     {
         match next_entry(m, &ih, &from, Ghost(n), Ghost(x), Ghost(db)) {
             Err(e) => return Err(e),
@@ -545,16 +580,17 @@ pub fn read_index<M: OrderedMap>(
                     assert(vals(v@).skip(c as int) =~= key_of(sc@, rs[i]));
                     assert(vals(v@).len() == c + sc@.pk.len());
                 }
-                if entry_past(hi, &v, Ghost(c as int)) {
+                if entry_past(&p.hi, &v, Ghost(c as int)) {
                     proof {
-                        lemma_read_past(pred, w, db, n, x, from@, ids, i, vals(hi@));
+                        lemma_read_past(p@, db, n, x, from@, ids, i);
                     }
                     break;
                 }
                 proof {
-                    lemma_read_step(pred, w, db, n, x, from@, ids, i);
+                    lemma_read_step(p@, db, n, x, from@, ids, i);
                 }
                 out.push(tail(&v, c));
+                m.hold(Ghost(1));
                 from = k;
                 let ghost k0 = from@;
                 from.push(0);
@@ -563,13 +599,20 @@ pub fn read_index<M: OrderedMap>(
                     let e = enc_vals(ix_vals(sc@, x, rs[i]));
                     assert(from@ =~= ih@ + (e + seq![0u8]));
                     ids = ids.push(i);
+                    reveal(read_to);
+                    lemma_read_keys(p@, sc@, rs, ids, rows(out@));
                 }
             },
         }
     }
     proof {
-        lemma_read_picks(pred, w, db, n, ids, rows(out@));
+        lemma_read_same(p@, sc@, rs, ids, rows(out@));
+        lemma_wanted_sorted(p@, sc@, rs);
     }
+    let mut t = Tally::new();
+    let out = sort_keys(&mut t, out, sc.pk.len(), Ghost(sc@), Ghost(want));
+    m.compared(Ghost(t.n()));
+    assert(rows(out@).len() == out@.len() == want.len());
     Ok(out)
 }
 
@@ -596,14 +639,74 @@ proof fn lemma_order_row(a: SRow, b: SRow, d: Seq<bool>)
     }
 }
 
-proof fn lemma_sorted_picks(pred: SRExpr, w: SRow, sc: SSchema, rs: Seq<SRow>, ks: Seq<SRow>, d: Seq<bool>)
+/// Two rising sequences of the same elements are one.
+proof fn lemma_same_rising(a: Seq<SRow>, b: Seq<SRow>)
     requires
-        picks(pred, w, sc, rs, ks),
+        rising(a),
+        rising(b),
+        forall|i: int| 0 <= i < a.len() ==> b.contains(#[trigger] a[i]),
+        forall|i: int| 0 <= i < b.len() ==> a.contains(#[trigger] b[i]),
+    ensures
+        a == b,
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        if b.len() > 0 {
+            assert(a.contains(b[0]));
+        }
+        assert(a =~= b);
+    } else {
+        let (n, k) = (a.len() - 1, b.len() - 1);
+        assert(b.contains(a[n]));
+        let j = choose|j: int| 0 <= j < b.len() && b[j] == a[n];
+        assert(a.contains(b[k]));
+        let i = choose|i: int| 0 <= i < a.len() && a[i] == b[k];
+        if a[n] != b[k] {
+            assert(row_lt(b[j], b[k]));
+            assert(row_lt(a[i], a[n]));
+            lemma_row_flip(a[n], b[k]);
+        }
+        lemma_rising_shorter(a, b);
+        lemma_rising_shorter(b, a);
+        lemma_same_rising(a.drop_last(), b.drop_last());
+        assert(a =~= a.drop_last().push(a[n]));
+        assert(b =~= b.drop_last().push(b[k]));
+    }
+}
+
+proof fn lemma_rising_shorter(a: Seq<SRow>, b: Seq<SRow>)
+    requires
+        a.len() > 0,
+        b.len() > 0,
+        a.last() == b.last(),
+        rising(a),
+        forall|i: int| 0 <= i < a.len() ==> b.contains(#[trigger] a[i]),
+    ensures
+        rising(a.drop_last()),
+        forall|i: int| 0 <= i < a.len() - 1 ==> b.drop_last().contains(#[trigger] a.drop_last()[i]),
+{
+    let (u, v) = (a.drop_last(), b.drop_last());
+    assert forall|i: int, j: int| 0 <= i < j < u.len() implies row_lt(#[trigger] u[i], #[trigger] u[j]) by {
+        assert(u[i] == a[i] && u[j] == a[j]);
+    }
+    assert forall|i: int| 0 <= i < u.len() implies v.contains(#[trigger] u[i]) by {
+        assert(b.contains(a[i]));
+        let j = choose|j: int| 0 <= j < b.len() && b[j] == a[i];
+        assert(row_lt(a[i], a[a.len() - 1]));
+        lemma_row_eq(a[i], a[i]);
+        assert(j != b.len() - 1);
+        assert(v[j] == u[i]);
+    }
+}
+
+proof fn lemma_sorted_keys(ks: Seq<SRow>, want: Seq<SRow>, d: Seq<bool>)
+    requires
+        same_ones(ks, want),
+        rising(want),
         forall|i: int| 0 <= i < ks.len() ==> (#[trigger] ks[i]).len() == d.len(),
         forall|i: int| 0 <= i < d.len() ==> !#[trigger] d[i],
     ensures
-        picks(pred, w, sc, rs, sort(ks, d)),
-        rising(sort(ks, d)),
+        sort(ks, d) == want,
 {
     broadcast use vstd::seq_lib::group_to_multiset_ensures;
 
@@ -615,30 +718,28 @@ proof fn lemma_sorted_picks(pred: SRExpr, w: SRow, sc: SSchema, rs: Seq<SRow>, k
     }
     ks.lemma_multiset_has_no_duplicates();
     s.lemma_multiset_has_no_duplicates_conv();
-    assert forall|i: int| 0 <= i < s.len() implies has_key(sc, rs, #[trigger] s[i]) && s[i].len() == d.len() by {
+    assert forall|i: int| 0 <= i < s.len() implies want.contains(#[trigger] s[i]) && s[i].len() == d.len() by {
         assert(s.contains(s[i]));
         let j = choose|j: int| 0 <= j < ks.len() && ks[j] == s[i];
-        assert(has_key(sc, rs, ks[j]));
-    }
-    assert forall|j: int| 0 <= j < rs.len() implies kills(pred, w + #[trigger] rs[j]) || s.contains(key_of(sc, rs[j])) by {
-        assert(ks.contains(key_of(sc, rs[j])) ==> s.contains(key_of(sc, rs[j])));
+        assert(want.contains(ks[j]));
     }
     assert forall|i: int, j: int| 0 <= i < j < s.len() implies row_lt(#[trigger] s[i], #[trigger] s[j]) by {
         assert(order_cmp(s[i], s[j], d) != Ordering::Greater);
         lemma_order_row(s[i], s[j], d);
         lemma_row_eq(s[i], s[j]);
     }
+    lemma_same_rising(s, want);
 }
 
-pub fn sort_keys(ks: Vec<Row>, np: usize, Ghost(pred): Ghost<SRExpr>, Ghost(w): Ghost<SRow>, Ghost(sc): Ghost<SSchema>, Ghost(rs): Ghost<
-    Seq<SRow>,
->) -> (r: Vec<Row>)
+fn sort_keys(t: &mut Tally, ks: Vec<Row>, np: usize, Ghost(sc): Ghost<SSchema>, Ghost(want): Ghost<Seq<SRow>>) -> (r: Vec<Row>)
     requires
         wide(ks@, np as nat),
-        picks(pred, w, sc, rs, rows(ks@)),
+        same_ones(rows(ks@), keys_of(sc, want)),
+        sorted_rows(sc, want),
     ensures
-        picks(pred, w, sc, rs, rows(r@)),
-        rising(rows(r@)),
+        rows(r@) == keys_of(sc, want),
+        r@.len() == ks@.len(),
+        old(t).n() <= final(t).n() <= old(t).n() + sort_cost(want.len()),
 {
     let mut desc: Vec<bool> = Vec::new();
     while desc.len() < np
@@ -650,97 +751,15 @@ pub fn sort_keys(ks: Vec<Row>, np: usize, Ghost(pred): Ghost<SRExpr>, Ghost(w): 
         desc.push(false);
     }
     proof {
-        lemma_sorted_picks(pred, w, sc, rs, rows(ks@), desc@);
+        lemma_sorted_keys(rows(ks@), keys_of(sc, want), desc@);
+        lemma_sort(rows(ks@), desc@);
+        assert(rows(ks@).len() == ks@.len());
     }
-    sort_exec(ks, &desc, Ghost(np as nat))
-}
-
-/// The rows from the `i`-th on whose keys are not among `ks[t..]` are ones on which the condition does not hold; and those keys are
-/// of rows from the `i`-th on.
-pub open spec fn todo(pred: SRExpr, w: SRow, sc: SSchema, rs: Seq<SRow>, ks: Seq<SRow>, t: int, i: int) -> bool {
-    &&& 0 <= i <= rs.len()
-    &&& 0 <= t <= ks.len()
-    &&& forall|l: int| t <= l < ks.len() ==> has_place(sc, rs, i, #[trigger] ks[l])
-    &&& forall|j: int| i <= j < rs.len() ==> kills(pred, w + #[trigger] rs[j]) || has_turn(ks, t, key_of(sc, rs[j]))
-}
-
-pub open spec fn has_place(sc: SSchema, rs: Seq<SRow>, i: int, k: SRow) -> bool {
-    exists|j: int| i <= j < rs.len() && key_of(sc, #[trigger] rs[j]) == k
-}
-
-pub open spec fn has_turn(ks: Seq<SRow>, t: int, k: SRow) -> bool {
-    exists|l: int| t <= l < ks.len() && #[trigger] ks[l] == k
-}
-
-pub proof fn lemma_todo_start(pred: SRExpr, w: SRow, sc: SSchema, rs: Seq<SRow>, ks: Seq<SRow>)
-    requires
-        picks(pred, w, sc, rs, ks),
-    ensures
-        todo(pred, w, sc, rs, ks, 0, 0),
-{
-    assert forall|l: int| 0 <= l < ks.len() implies has_place(sc, rs, 0, #[trigger] ks[l]) by {
-        assert(has_key(sc, rs, ks[l]));
-    }
-}
-
-/// The next key is that of the row `j`, and nothing between is wanted.
-pub proof fn lemma_todo_step(pred: SRExpr, w: SRow, sc: SSchema, rs: Seq<SRow>, ks: Seq<SRow>, t: int, i: int) -> (j: int)
-    requires
-        sorted_rows(sc, rs),
-        rising(ks),
-        todo(pred, w, sc, rs, ks, t, i),
-        t < ks.len(),
-    ensures
-        i <= j < rs.len(),
-        key_of(sc, rs[j]) == ks[t],
-        forall|a: int| i <= a < j ==> kills(pred, w + #[trigger] rs[a]),
-        todo(pred, w, sc, rs, ks, t + 1, j + 1),
-{
-    assert(has_place(sc, rs, i, ks[t]));
-    let j = choose|j: int| i <= j < rs.len() && key_of(sc, #[trigger] rs[j]) == ks[t];
-    assert forall|a: int| i <= a < j implies kills(pred, w + #[trigger] rs[a]) by {
-        if has_turn(ks, t, key_of(sc, rs[a])) {
-            let l = choose|l: int| t <= l < ks.len() && #[trigger] ks[l] == key_of(sc, rs[a]);
-            lemma_row_flip(ks[t], ks[l]);
-            assert(row_lt(key_of(sc, rs[a]), key_of(sc, rs[j])));
-            if l > t {
-                assert(row_lt(ks[t], ks[l]));
-            }
-        }
-    }
-    assert forall|l: int| t + 1 <= l < ks.len() implies has_place(sc, rs, j + 1, #[trigger] ks[l]) by {
-        assert(has_place(sc, rs, i, ks[l]));
-        let a = choose|a: int| i <= a < rs.len() && key_of(sc, #[trigger] rs[a]) == ks[l];
-        assert(row_lt(ks[t], ks[l]));
-        lemma_row_flip(ks[t], ks[l]);
-        lemma_row_eq(ks[t], ks[l]);
-        if a < j {
-            assert(row_lt(key_of(sc, rs[a]), key_of(sc, rs[j])));
-        }
-        assert(a >= j + 1);
-    }
-    assert forall|a: int| j + 1 <= a < rs.len() implies kills(pred, w + #[trigger] rs[a]) || has_turn(ks, t + 1, key_of(sc, rs[a])) by {
-        if has_turn(ks, t, key_of(sc, rs[a])) {
-            let l = choose|l: int| t <= l < ks.len() && #[trigger] ks[l] == key_of(sc, rs[a]);
-            if l == t {
-                lemma_one_place(sc, rs, a, j);
-            }
-        }
-    }
-    j
-}
-
-/// No key is left: nor is a row that is wanted.
-pub proof fn lemma_todo_end(pred: SRExpr, w: SRow, sc: SSchema, rs: Seq<SRow>, ks: Seq<SRow>, i: int)
-    requires
-        todo(pred, w, sc, rs, ks, ks.len() as int, i),
-    ensures
-        forall|a: int| i <= a < rs.len() ==> kills(pred, w + #[trigger] rs[a]),
-{
+    sort_exec(t, ks, &desc, Ghost(np as nat))
 }
 
 /// The row whose primary key is `k`.
-pub fn fetch_row<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, k: &Row, Ghost(n): Ghost<Name>, Ghost(j): Ghost<int>, Ghost(db): Ghost<SDb>) -> (r:
+pub fn fetch_row<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, k: &Row, Ghost(n): Ghost<Name>, Ghost(j): Ghost<int>, Ghost(db): Ghost<SDb>) -> (r:
     Result<Row, M::Error>)
     requires
         ready(*old(m), db),
@@ -754,6 +773,7 @@ pub fn fetch_row<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, k: &Row, Ghost(n): Ghos
                 == db[n].schema.cols.len(),
             Err(_) => broken(*final(m)),
         },
+        final(m).work() == (Work { reads: old(m).work().reads + 1, ..old(m).work() }),
 {
     let mut key = copy_bytes(hd.as_slice());
     push_vals(&mut key, k);

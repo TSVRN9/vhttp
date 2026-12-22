@@ -8,6 +8,8 @@ pub mod blind;
 pub mod cases;
 pub mod change;
 pub mod codec;
+#[cfg(verus_only)]
+pub mod cost;
 pub mod dml;
 pub mod entries;
 pub mod eval;
@@ -18,10 +20,13 @@ pub mod ixscan;
 pub mod layout;
 pub mod lex;
 pub mod map;
+pub mod meter;
 pub mod parse_expr;
 pub mod parse_stmt;
 pub mod plan;
 pub mod query;
+#[cfg(verus_only)]
+pub mod reach;
 pub mod refmap;
 pub mod scan;
 pub mod schema;

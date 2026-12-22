@@ -7,6 +7,7 @@ use crate::layout::*;
 #[cfg(verus_only)]
 use crate::lex::same;
 use crate::map::*;
+use crate::meter::*;
 use crate::schema::*;
 use crate::sem::*;
 use crate::sort::*;
@@ -246,6 +247,13 @@ fn decode_fix(v: &Vec<Value>, Ghost(sc): Ghost<SSchema>) -> (r: (Vec<Col>, Vec<u
     (cols, pk)
 }
 
+proof fn lemma_idx_first(s: Seq<SIndex>)
+    ensures
+        s.len() == 0 ==> idx_row(s).len() == 0,
+        s.len() > 0 ==> idx_row(s) == index_row(s[0]) + idx_row(s.skip(1)) && idx_row(s).len() > 0,
+{
+}
+
 /// The indexes, from the value `p` on.
 fn decode_idx(v: &Vec<Value>, p: usize, Ghost(idx): Ghost<Seq<SIndex>>, Ghost(n): Ghost<nat>) -> (r: Vec<Index>)
     requires
@@ -256,6 +264,8 @@ fn decode_idx(v: &Vec<Value>, p: usize, Ghost(idx): Ghost<Seq<SIndex>>, Ghost(n)
     ensures
         idxv(r@) == idx,
 {
+    hide(idx_row);
+    hide(index_row);
     let ghost w = vals(v@);
     let mut out: Vec<Index> = Vec::new();
     let mut p = p;
@@ -274,6 +284,9 @@ fn decode_idx(v: &Vec<Value>, p: usize, Ghost(idx): Ghost<Seq<SIndex>>, Ghost(n)
         let ghost s = idx.skip(out@.len() as int);
         let ghost t = w.skip(p as int);
         let ghost x = idx[out@.len() as int];
+        proof {
+            lemma_idx_first(s);
+        }
         assert(t.len() > 0);
         assert(s[0] == x);
         assert(s.skip(1) =~= idx.skip(out@.len() + 1int));
@@ -283,9 +296,7 @@ fn decode_idx(v: &Vec<Value>, p: usize, Ghost(idx): Ghost<Seq<SIndex>>, Ghost(n)
     }
     proof {
         let s = idx.skip(out@.len() as int);
-        if s.len() > 0 {
-            assert(index_row(s[0]).len() > 0);
-        }
+        lemma_idx_first(s);
         assert(idxv(out@) =~= idx);
     }
     out
@@ -364,10 +375,11 @@ pub fn head_exec(kind: bool, n: &Vec<u8>) -> (r: Vec<u8>)
 }
 
 /// The schema of table `name`, if there is one.
-pub fn load_schema<M: OrderedMap>(m: &mut M, name: &Vec<u8>, Ghost(db): Ghost<SDb>) -> (r: Result<Option<Schema>, M::Error>)
+pub fn load_schema<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, Ghost(db): Ghost<SDb>) -> (r: Result<Option<Schema>, M::Error>)
     requires
         ready(*old(m), db),
     ensures
+        final(m).work() == (Work { reads: old(m).work().reads + 1, ..old(m).work() }),
         final(m).base() == old(m).base(),
         match r {
             Ok(o) => ready(*final(m), db) && final(m).view() == old(m).view() && match o {
@@ -414,12 +426,13 @@ pub fn load_schema<M: OrderedMap>(m: &mut M, name: &Vec<u8>, Ghost(db): Ghost<SD
 }
 
 /// Adds an empty table.
-pub fn create_table<M: OrderedMap>(m: &mut M, name: &Vec<u8>, sc: &Schema, Ghost(db): Ghost<SDb>) -> (r: Result<(), M::Error>)
+pub fn create_table<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, sc: &Schema, Ghost(db): Ghost<SDb>) -> (r: Result<(), M::Error>)
     requires
         ready(*old(m), db),
         !db.dom().contains(name@),
         schema_wf(sc@),
     ensures
+        final(m).work() == (Work { writes: old(m).work().writes + 1, ..old(m).work() }),
         final(m).base() == old(m).base(),
         match r {
             Ok(_) => ready(*final(m), db.insert(name@, STable { schema: sc@, rows: Seq::empty() })),
@@ -435,12 +448,13 @@ pub fn create_table<M: OrderedMap>(m: &mut M, name: &Vec<u8>, sc: &Schema, Ghost
 }
 
 /// Removes an empty table.
-pub fn drop_table<M: OrderedMap>(m: &mut M, name: &Vec<u8>, Ghost(db): Ghost<SDb>) -> (r: Result<(), M::Error>)
+pub fn drop_table<M: OrderedMap>(m: &mut Meter<M>, name: &Vec<u8>, Ghost(db): Ghost<SDb>) -> (r: Result<(), M::Error>)
     requires
         ready(*old(m), db),
         db.dom().contains(name@),
         db[name@].rows.len() == 0,
     ensures
+        final(m).work() == (Work { writes: old(m).work().writes + 1, ..old(m).work() }),
         final(m).base() == old(m).base(),
         match r {
             Ok(_) => ready(*final(m), db.remove(name@)),
@@ -573,13 +587,14 @@ pub proof fn lemma_enc_push(s: SRow, v: SVal)
 }
 
 /// Whether a row with this key (`key == row_key(n, k)`) is in table `n`.
-pub fn has_key_exec<M: OrderedMap>(m: &mut M, key: &Vec<u8>, Ghost(n): Ghost<Name>, Ghost(k): Ghost<SRow>, Ghost(db): Ghost<SDb>) -> (r:
+pub fn has_key_exec<M: OrderedMap>(m: &mut Meter<M>, key: &Vec<u8>, Ghost(n): Ghost<Name>, Ghost(k): Ghost<SRow>, Ghost(db): Ghost<SDb>) -> (r:
     Result<bool, M::Error>)
     requires
         ready(*old(m), db),
         db.dom().contains(n),
         key@ == row_key(n, k),
     ensures
+        final(m).work() == (Work { reads: old(m).work().reads + 1, ..old(m).work() }),
         final(m).base() == old(m).base(),
         match r {
             Ok(b) => ready(*final(m), db) && final(m).view() == old(m).view() && b == has_key(db[n].schema, db[n].rows, k),
@@ -637,8 +652,13 @@ pub proof fn lemma_row_known(m: Map<Bytes, Bytes>, db: SDb, n: Name, s: Bytes) -
     }
 }
 
+/// What it takes to put one row in or out: the row and its entry in each index.
+pub open spec fn row_cost(sc: SSchema) -> Cost {
+    Cost { writes: 1 + sc.idx.len(), ..free_of_charge() }
+}
+
 /// Inserts a row whose key is new, with its index entries.
-pub fn put_row<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, r: &Row, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>) -> (x: Result<
+pub fn put_row<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &Row, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>) -> (x: Result<
     (),
     M::Error,
 >)
@@ -650,6 +670,7 @@ pub fn put_row<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, r: &Row, Gho
         row_ok(sc@, vals(r@)),
         !has_key(sc@, db[n].rows, key_of(sc@, vals(r@))),
     ensures
+        spent(old(m).work(), final(m).work(), row_cost(sc@), 0, x is Ok),
         final(m).base() == old(m).base(),
         match x {
             Ok(_) => ready(*final(m), with_rows(db, n, insert_key(sc@, db[n].rows, vals(r@)))),
@@ -669,11 +690,12 @@ pub fn put_row<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, r: &Row, Gho
     let val = encode(r);
     m.put(key.as_slice(), val.as_slice())?;
     let ks = row_keys_exec(hd, sc, r, Ghost(n));
+    assert(names(ks@).len() == ks@.len());
     put_keys(m, &ks)
 }
 
 /// Takes the row back out: the map holds `db` with it before, `db` after.
-pub fn del_row<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, r: &Row, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>) -> (x: Result<
+pub fn del_row<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, r: &Row, Ghost(n): Ghost<Name>, Ghost(db): Ghost<SDb>) -> (x: Result<
     (),
     M::Error,
 >)
@@ -686,6 +708,7 @@ pub fn del_row<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, r: &Row, Gho
         !has_key(sc@, db[n].rows, key_of(sc@, vals(r@))),
         ready(*old(m), with_rows(db, n, insert_key(sc@, db[n].rows, vals(r@)))),
     ensures
+        spent(old(m).work(), final(m).work(), row_cost(sc@), 0, x is Ok),
         final(m).base() == old(m).base(),
         match x {
             Ok(_) => ready(*final(m), db),
@@ -700,6 +723,7 @@ pub fn del_row<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, r: &Row, Gho
     let key = row_key_exec(hd, sc, r, Ghost(n));
     m.delete(key.as_slice())?;
     let ks = row_keys_exec(hd, sc, r, Ghost(n));
+    assert(names(ks@).len() == ks@.len());
     del_keys(m, &ks)
 }
 
@@ -822,7 +846,7 @@ proof fn lemma_scan_part(m: Map<Bytes, Bytes>, db: SDb, n: Name, from: Bytes)
 }
 
 /// The next row of a scan, with its key; `None` after the last.
-pub fn next_row<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, from: &Vec<u8>, Ghost(n): Ghost<Name>, Ghost(i): Ghost<int>, Ghost(db): Ghost<
+pub fn next_row<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, from: &Vec<u8>, Ghost(n): Ghost<Name>, Ghost(i): Ghost<int>, Ghost(db): Ghost<
     SDb,
 >) -> (r: Result<Option<(Vec<u8>, Row)>, M::Error>)
     requires
@@ -831,6 +855,7 @@ pub fn next_row<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, from: &Vec<u8>, Ghost(n)
         hd@ == head(true, n),
         scan_at(db, n, from@, i),
     ensures
+        final(m).work() == (Work { reads: old(m).work().reads + 1, ..old(m).work() }),
         final(m).base() == old(m).base(),
         match r {
             Ok(o) => ready(*final(m), db) && final(m).view() == old(m).view() && match o {

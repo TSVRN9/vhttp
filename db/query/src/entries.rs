@@ -4,6 +4,7 @@ use crate::codec::*;
 #[cfg(verus_only)]
 use crate::layout::*;
 use crate::map::*;
+use crate::meter::*;
 use crate::schema::*;
 #[cfg(verus_only)]
 use crate::sem::*;
@@ -83,12 +84,13 @@ proof fn lemma_puts_none(m: Map<Bytes, Bytes>)
     assert(dels(m, Seq::empty()) =~= m);
 }
 
-pub fn put_keys<M: OrderedMap>(m: &mut M, ks: &Vec<Vec<u8>>) -> (r: Result<(), M::Error>)
+pub fn put_keys<M: OrderedMap>(m: &mut Meter<M>, ks: &Vec<Vec<u8>>) -> (r: Result<(), M::Error>)
     requires
         old(m).inv(),
         !old(m).failed(),
     ensures
         final(m).inv(),
+        spent(old(m).work(), final(m).work(), Cost { writes: ks@.len(), ..free_of_charge() }, 0, r is Ok),
         final(m).base() == old(m).base(),
         final(m).failed() <==> r is Err,
         r is Ok ==> final(m).view() == puts(old(m).view(), names(ks@)),
@@ -102,6 +104,7 @@ pub fn put_keys<M: OrderedMap>(m: &mut M, ks: &Vec<Vec<u8>>) -> (r: Result<(), M
     }
     while i < ks.len()
         invariant
+            m.work() == (Work { writes: (old(m).work().writes + i) as nat, ..old(m).work() }),
             i <= ks@.len(),
             w == names(ks@),
             none@ == Seq::<u8>::empty(),
@@ -122,12 +125,13 @@ pub fn put_keys<M: OrderedMap>(m: &mut M, ks: &Vec<Vec<u8>>) -> (r: Result<(), M
     Ok(())
 }
 
-pub fn del_keys<M: OrderedMap>(m: &mut M, ks: &Vec<Vec<u8>>) -> (r: Result<(), M::Error>)
+pub fn del_keys<M: OrderedMap>(m: &mut Meter<M>, ks: &Vec<Vec<u8>>) -> (r: Result<(), M::Error>)
     requires
         old(m).inv(),
         !old(m).failed(),
     ensures
         final(m).inv(),
+        spent(old(m).work(), final(m).work(), Cost { writes: ks@.len(), ..free_of_charge() }, 0, r is Ok),
         final(m).base() == old(m).base(),
         final(m).failed() <==> r is Err,
         r is Ok ==> final(m).view() == dels(old(m).view(), names(ks@)),
@@ -140,6 +144,7 @@ pub fn del_keys<M: OrderedMap>(m: &mut M, ks: &Vec<Vec<u8>>) -> (r: Result<(), M
     }
     while i < ks.len()
         invariant
+            m.work() == (Work { writes: (old(m).work().writes + i) as nat, ..old(m).work() }),
             i <= ks@.len(),
             w == names(ks@),
             m.inv(),
