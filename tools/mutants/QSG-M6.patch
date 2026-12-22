@@ -1,5 +1,5 @@
 diff --git a/crates/quictls/src/qsg/feed.rs b/crates/quictls/src/qsg/feed.rs
-index 4b93aa7..8641077 100644
+index 9c7614a8..470bbdc5 100644
 --- a/crates/quictls/src/qsg/feed.rs
 +++ b/crates/quictls/src/qsg/feed.rs
 @@ -530,7 +530,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
@@ -8,6 +8,6 @@ index 4b93aa7..8641077 100644
          let ghost v0 = self.view();
 -        if !was {
 +        if was || !was {
-             self.keys[2] = None;
+             forget_pair(&mut self.keys[2]);
              self.kp = None;
-             self.sec = None;
+             forget_sec(&mut self.sec);
