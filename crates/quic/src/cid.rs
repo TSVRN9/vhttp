@@ -66,6 +66,28 @@ pub open spec fn local_has_seq(a: Seq<LocalEntry>, s: u64) -> bool {
     exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]).0 == s
 }
 
+/// One entry more, of sequence number `n`: no other number's presence changes.
+pub proof fn lemma_has_seq_push(a: Seq<LocalEntry>, b: Seq<LocalEntry>, n: u64)
+    requires
+        b.len() == a.len() + 1,
+        b.drop_last() == a,
+        b.last().0 == n,
+    ensures
+        forall|s: u64| s != n ==> #[trigger] local_has_seq(b, s) == local_has_seq(a, s),
+{
+    assert forall|s: u64| s != n implies #[trigger] local_has_seq(b, s) == local_has_seq(a, s) by {
+        assert(forall|i: int| 0 <= i < a.len() ==> #[trigger] b.drop_last()[i] == b[i]);
+        if local_has_seq(a, s) {
+            let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]).0 == s;
+            assert(b[i].0 == s);
+        }
+        if local_has_seq(b, s) {
+            let i = choose|i: int| 0 <= i < b.len() && (#[trigger] b[i]).0 == s;
+            assert(a[i].0 == s);
+        }
+    }
+}
+
 pub open spec fn local_has_cid(a: Seq<LocalEntry>, c: Seq<u8>) -> bool {
     exists|i: int| 0 <= i < a.len() && (#[trigger] a[i]).1@ == c
 }

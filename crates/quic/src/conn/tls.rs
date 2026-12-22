@@ -470,6 +470,9 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            // §19.16: a new CID takes a sequence number never used.
+            forall|s: u64| s < old(self).local_cids.next_seq_spec() ==> #[trigger] local_has_seq(final(self).local_cids.active_spec(), s)
+                == local_has_seq(old(self).local_cids.active_spec(), s),
             // The frame (G2).
             Connection::moved_cids(*old(self), *final(self)),
             // CONN-IF (G1): no stream state moves.
@@ -505,6 +508,9 @@ impl Connection {
         let mut i: usize = 0;
         while i < 4
             invariant
+                self.local_cids.next_seq_spec() >= old(self).local_cids.next_seq_spec(),
+                forall|s: u64| s < old(self).local_cids.next_seq_spec() ==> #[trigger] local_has_seq(self.local_cids.active_spec(), s)
+                == local_has_seq(old(self).local_cids.active_spec(), s),
                 *self == (Connection { local_cids: self.local_cids, cid_updates: self.cid_updates, issued_g: self.issued_g, ..*old(self) }),
                 i <= 4,
                 issued_from(old(self).issued_g@, self.issued_g@, rand_cids(rand@)),
@@ -521,7 +527,9 @@ impl Connection {
             let ghost l0 = self.cid_updates@;
             let ghost g0 = self.issued_g@;
             let ghost a0 = self.local_cids.active_spec();
+            let ghost n0 = self.local_cids.next_seq_spec();
             if self.local_cids.issue(s, limit) {
+                proof { crate::cid::lemma_has_seq_push(a0, self.local_cids.active_spec(), n0); }
                 self.cid_updates.push(CidUpdate::Add(slice_to_vec(slice_subrange(s, 0, 8))));
                 let ghost x = rand@.subrange(24 * i as int, 24 * i as int + 8);
                 self.issued_g = Ghost(self.issued_g@.push(x));

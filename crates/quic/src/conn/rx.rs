@@ -2,6 +2,12 @@
 
 use super::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::frame_fx::{
+    frame_fx, frames_done, frames_fx, lemma_frames_done, lemma_frames_fx_nil, lemma_frames_fx_push, lemma_marks_refl, lemma_packet_fx,
+    marks_only, packet_fx, packet_recorded,
+};
+
 verus! {
 
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
@@ -1676,6 +1682,8 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_disc(),
         ensures
+            final(self).local_cids == old(self).local_cids,
+            final(self).peer_cids == old(self).peer_cids,
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
             final(self).amp_grew(*old(self)),
@@ -1752,6 +1760,8 @@ impl Connection {
             old(self).crypto_room(frames_crypto(p@.frames)),
             old(bud).n() >= c_unit() * plain_load(p@),
         ensures
+            // Its frames processed, then its record (api_spec/frame_fx.rs).
+            r is Ok ==> packet_fx(old(self).view_spec(), final(self).view_spec(), path, p@),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).settled(),
@@ -1804,12 +1814,14 @@ impl Connection {
             return f;
         }
         if !matches!(self.lc.phase(), Phase::Open) {
+            proof { lemma_packet_fx(old(self).view_spec(), s1.view_spec(), self.view_spec(), path, p@); }
             return Ok(());
         }
         proof { reveal(parts::wf_parts); s1.recv(k).lemma_wf(); }
         self.after_frames_b(k, path, pn, dcid.as_slice(), eliciting, non_probing, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
         proof {
             let e2 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(s1, *self, e, cx, i);
+            lemma_packet_fx(old(self).view_spec(), s1.view_spec(), self.view_spec(), path, p@);
             Connection::lemma_packet_cat(*old(self), s1, *self, e1, e2, cx, i);
             Connection::lemma_rx_cut(s1, *self);
             Connection::lemma_rx_trans(*old(self), s1, *self);
@@ -1879,6 +1891,8 @@ impl Connection {
             dcid@.len() <= MAX_CID_LEN,
             old(bud).n() >= c_after(),
         ensures
+            // The record, and nothing the frames did undone (api_spec/frame_fx.rs).
+            packet_recorded(old(self).view_spec(), final(self).view_spec(), cx.packets[i]),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
             final(self).amp_grew(*old(self)),
@@ -1902,6 +1916,7 @@ impl Connection {
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
         proof { reveal(parts::wf_parts); self.recv(k).lemma_wf(); crate::api::cost::lemma_rec_cost_values(); }
+        proof { lemma_marks_refl(self.peer_cids); }
         self.record_packet(k, pn, eliciting, now);
         let ghost s01 = *self;
         self.burst_reset_b(Tracked(bud));
@@ -1955,6 +1970,10 @@ impl Connection {
             },
             PacketKind::Initial => {},
         }
+        proof {
+            reveal(packet_recorded);
+            crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(self.view_spec(), k);
+        }
     }
 
     #[verifier::spinoff_prover]
@@ -1991,6 +2010,8 @@ impl Connection {
             old(self).live(k),
             old(bud).n() >= c_unit() * frames_load(frames_view(frames@)),
         ensures
+            // Every frame of the packet was processed, in order (api_spec/frame_fx.rs).
+            r is Ok ==> frames_done(old(self).view_spec(), final(self).view_spec(), path, dcid@, frames_view(frames@)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).settled(),
@@ -2020,10 +2041,12 @@ impl Connection {
             Connection::lemma_rx_cut(*old(self), *self);
             Connection::lemma_dgram_frame_refl(*self);
             Connection::lemma_upto_nil(*self, cx, i);
+            lemma_frames_fx_nil(self.view_spec(), path, dcid@);
         }
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
         for f in it: frames
             invariant
+                frames_fx(old(self).view_spec(), self.view_spec(), path, dcid@, frames_view(fs).take(it.index() as int)),
                 Connection::rx_frames_upto(*old(self), *self, evs, cx, i, it.index() as int),
                 old(self).paths.has(path),
                 old(self).slack(path),
@@ -2077,6 +2100,10 @@ impl Connection {
             let r = self.on_frame_b(k, path, dcid, &f, now, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(x));
             proof {
                 Connection::lemma_n9_trans(*old(self), s0, *self, rand_cids(rand@));
+                if r is Ok {
+                    lemma_frames_fx_push(old(self).view_spec(), s0.view_spec(), self.view_spec(), path, dcid@, frames_view(fs).take(x), f@);
+                    assert(frames_view(fs).take(x).push(f@) =~= frames_view(fs).take(x + 1));
+                }
                 Connection::lemma_dgram_frame_trans(*old(self), s0, *self);
                 Connection::lemma_dgram_frame_keys(s0, *self);
                 let e2 = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_frame_work(s0, *self, e, cx, i, x, r is Ok);
@@ -2094,7 +2121,10 @@ impl Connection {
             }
             if !matches!(self.lc.phase(), Phase::Open) {
                 let rr: Result<(), u64> = Ok(());
-                proof { Connection::lemma_frames_false(*old(self), *self, evs, cx, i, rr is Ok); }
+                proof {
+                    Connection::lemma_frames_false(*old(self), *self, evs, cx, i, rr is Ok);
+                    lemma_frames_done(old(self).view_spec(), self.view_spec(), path, dcid@, frames_view(fs), x + 1);
+                }
                 return rr;
             }
         }
@@ -2102,6 +2132,7 @@ impl Connection {
         proof {
             assert(frames_view(fs).take(fs.len() as int) =~= frames_view(fs));
             Connection::lemma_upto_fin(*old(self), *self, evs, cx, i, rr is Ok);
+            lemma_frames_done(old(self).view_spec(), self.view_spec(), path, dcid@, frames_view(fs), fs.len() as int);
         }
         rr
     }
@@ -2143,6 +2174,8 @@ impl Connection {
             old(self).live(k),
             old(bud).n() >= c_unit() * frame_load(f@),
         ensures
+            // What the frame did (api_spec/frame_fx.rs).
+            r is Ok ==> frame_fx(old(self).view_spec(), final(self).view_spec(), path, dcid@, f@),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept_g(*old(self), frame_crypto(f@)),
@@ -2184,6 +2217,7 @@ impl Connection {
         let r = match f {
             Frame::Padding | Frame::Ping => {
                 proof {
+                    reveal(frame_fx);
                     Connection::lemma_still_struct(*old(self), *self, path);
                     Connection::lemma_frame_still(*old(self), *self, cx, i, j, true);
                 }
@@ -2199,12 +2233,12 @@ impl Connection {
             // QC6-CUT5: the ACK runs on `rs` (RFC 9002 A.7; lazy reporting drained by `backlog_step`, ruling L-QC-1).
             // QC6CUT6-R7: a PATH_RESPONSE's §9.4 reset of the validated path's slot on `rs`.
             Frame::Ack(_) | Frame::PathResponse(_) => {
-                let r = self.on_frame_rec_b(k, path, f, now, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(j));
+                let r = self.on_frame_rec_b(k, path, Ghost(dcid@), f, now, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(j));
                 proof { evs = choose|e: Seq<RxRecEv>| #[trigger] Connection::rx_frame_work(*old(self), *self, e, cx, i, j, r is Ok); }
                 r
             },
             Frame::Crypto { offset, data } => {
-                proof { Connection::lemma_room_level(*self, k, data@.len()); }
+                proof { reveal(frame_fx); Connection::lemma_room_level(*self, k, data@.len()); }
                 let r = self.on_crypto_frame_b(k, *offset, data.as_slice(), now, Tracked(bud));
                 proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
                 r
@@ -2215,6 +2249,7 @@ impl Connection {
                 let ghost cs = *self;
                 self.bury_streams();
                 proof {
+                    reveal(frame_fx);
                     Connection::lemma_streams_conn(cs, *self);
                     reveal(Connection::dgram_frame);
                     Connection::lemma_still_struct(*old(self), *self, path);
@@ -2231,17 +2266,17 @@ impl Connection {
             | Frame::DataBlocked(_)
             | Frame::StreamDataBlocked { .. }
             | Frame::StreamsBlocked { .. } => {
-                let r = self.on_stream_frame_b(f, now, Tracked(bud));
+                let r = self.on_stream_frame_b(Ghost(path), Ghost(dcid@), f, now, Tracked(bud));
                 proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
                 r
             },
             Frame::NewConnectionId { .. } | Frame::RetireConnectionId(_) => {
-                let r = self.on_cid_frame(dcid, f, rand);
+                let r = self.on_cid_frame(Ghost(path), dcid, f, rand);
                 proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
                 r
             },
             Frame::PathChallenge(_) => {
-                let r = self.on_path_frame(path, f, now, rand);
+                let r = self.on_path_frame(path, Ghost(dcid@), f, now, rand);
                 proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
                 r
             },
@@ -2262,6 +2297,7 @@ impl Connection {
         &mut self,
         k: PacketKind,
         path: PathId,
+        Ghost(dcid): Ghost<Seq<u8>>,
         f: &Frame,
         now: u64,
         rand: &[u8; RAND_LEN],
@@ -2291,6 +2327,8 @@ impl Connection {
             old(self).live(k),
             old(bud).n() >= c_unit() * frame_load(f@),
         ensures
+            // What the frame did (api_spec/frame_fx.rs).
+            r is Ok ==> frame_fx(old(self).view_spec(), final(self).view_spec(), path, dcid, f@),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept_g(*old(self), frame_crypto(f@)),
@@ -2329,6 +2367,7 @@ impl Connection {
                 }
                 let r = self.on_ack_frame_rs(k, a, now, Tracked(bud));
                 proof {
+                    reveal(frame_fx);
                     reveal(Connection::dgram_frame);
                     Connection::lemma_base_struct(*old(self), *self, path);
                     if r is Ok {
@@ -2349,6 +2388,14 @@ impl Connection {
                 self.on_path_response_rec_b(*d, now, rand, Tracked(bud));
                 proof {
                     Connection::lemma_fixed_frame(*old(self), *self);
+                    assert(frame_fx(old(self).view_spec(), self.view_spec(), path, dcid, f@)) by {
+                        reveal(frame_fx);
+                        assert forall|q: PathId| #[trigger] old(self).paths.has(q) && !(old(self).paths.state_spec(q) is Validated)
+                            && self.paths.state_spec(q) is Validated implies (old(self).paths.path(q).challenge matches Some((x, _, _))
+                            && x@ == d@ && !old(self).paths.path(q).owed) by {
+                            assert(Connection::newly_validated(*old(self), *self, q));
+                        }
+                    }
                     Connection::lemma_base_frames(*old(self), *self, path, 0);
                     if exists|q: PathId| #[trigger] Connection::newly_validated(*old(self), *self, q) {
                         let q = choose|q: PathId| #[trigger] Connection::newly_validated(*old(self), *self, q);

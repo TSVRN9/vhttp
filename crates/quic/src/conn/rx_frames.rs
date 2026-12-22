@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::frame_fx::{frame_fx, lemma_marks_refl, lemma_marks_trans, new_cid_taken};
+
 verus! {
 
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
@@ -43,13 +46,15 @@ impl Connection {
 
     /// NEW_CONNECTION_ID or RETIRE_CONNECTION_ID, in a packet with this DCID.
     #[verifier::spinoff_prover]
-    pub(super) fn on_cid_frame(&mut self, dcid: &[u8], f: &Frame, rand: &[u8; RAND_LEN]) -> (r: Result<(), u64>)
+    pub(super) fn on_cid_frame(&mut self, Ghost(path): Ghost<PathId>, dcid: &[u8], f: &Frame, rand: &[u8; RAND_LEN]) -> (r: Result<(), u64>)
         requires
             old(self).wf(),
             frame_wf(f@),
             f@ is NewConnectionId || f@ is RetireConnectionId,
             dcid@.len() <= MAX_CID_LEN,
         ensures
+            // What the frame did (api_spec/frame_fx.rs).
+            r is Ok ==> frame_fx(old(self).view_spec(), final(self).view_spec(), path, dcid@, f@),
             // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             final(self).amp_grew(*old(self)),
@@ -67,6 +72,7 @@ impl Connection {
         match f {
             Frame::NewConnectionId { seq, retire_prior_to, cid, reset_token } => {
                 let ghost s0 = *self;
+                proof { lemma_marks_refl(s0.peer_cids); }
                 let limit = self.local_tp.active_connection_id_limit;
                 let r = self.peer_cids.on_new_cid(
                     *seq,
@@ -81,12 +87,20 @@ impl Connection {
                 proof {
                     self.lemma_after_new_cid(s0);
                 }
+                let ghost p1 = self.peer_cids;
                 self.rewrite_stale(rand);
+                let ghost p2 = self.peer_cids;
                 self.assign_owed(rand);
+                proof {
+                    reveal(frame_fx);
+                    lemma_marks_trans(p1, p2, self.peer_cids);
+                    assert(new_cid_taken(s0.peer_cids, p1, *seq, *retire_prior_to, cid@, reset_token@));
+                }
                 Ok(())
             },
             Frame::RetireConnectionId(s) => {
                 let ghost a0 = self.local_cids.active_spec();
+                proof { reveal(frame_fx); reveal(parts::wf_parts); self.local_cids.lemma_wf(); }
                 match self.local_cids.on_retire(*s, dcid) {
                 Err(c) => Err(c),
                 Ok(None) => Ok(()),
@@ -270,7 +284,7 @@ impl Connection {
     }
 
     #[verifier::spinoff_prover]
-    pub(super) fn on_stream_frame_b(&mut self, f: &Frame, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+    pub(super) fn on_stream_frame_b(&mut self, Ghost(path): Ghost<PathId>, Ghost(dcid): Ghost<Seq<u8>>, f: &Frame, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires
             old(self).wf(),
             old(self).phase_spec() is Open,
@@ -279,6 +293,8 @@ impl Connection {
             is_stream_layer_frame(f@),
             old(bud).n() >= c_srx(f@),
         ensures
+            // What the frame did (api_spec/frame_fx.rs).
+            r is Ok ==> frame_fx(old(self).view_spec(), final(self).view_spec(), path, dcid, f@),
             // C8: a close carries the error returned (docs/design/rfcq-verus.md).
             final(self).close_carried(r),
             Connection::n9_kept(*old(self), *final(self)),
@@ -338,6 +354,7 @@ impl Connection {
         proof {
             // D10 (b): `post_rest`'s `tx_kept_but`: only reset streams' flights changed, new streams' are empty.
             Connection::lemma_streams_conn(*old(self), *self);
+            reveal(frame_fx);
         }
         Ok(())
     }

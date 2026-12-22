@@ -4,6 +4,8 @@ use super::*;
 #[cfg(verus_keep_ghost)]
 use crate::rec_frames::frame_of_desc;
 use crate::sent::RecFrame;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::frame_fx::{frame_fx, lemma_marks_refl, lemma_marks_trans, marks_only};
 
 verus! {
 
@@ -426,6 +428,8 @@ impl Connection {
             old(self).paths.has(q),
             old(self).may_drop(q),
         ensures
+            // §19.15: only marks of use change (api_spec/frame_fx.rs).
+            marks_only(old(self).peer_cids, final(self).peer_cids),
             final(self).paths.hist_spec() == old(self).paths.hist_spec(),
             Connection::n9_kept(*old(self), *final(self)),
             Connection::moved_dcid(*old(self), *final(self)),
@@ -461,6 +465,7 @@ impl Connection {
         proof { reveal(Connection::moved_dcid); }
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
+        proof { lemma_marks_refl(s0.peer_cids); }
         match self.peer_cids.use_next() {
             None => false,
             Some(c) => {
@@ -490,6 +495,10 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(q),
         ensures
+            final(self).local_cids == old(self).local_cids,
+            forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
+            // §19.15: only marks of use change (api_spec/frame_fx.rs).
+            marks_only(old(self).peer_cids, final(self).peer_cids),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
@@ -503,7 +512,7 @@ impl Connection {
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_parts); lemma_marks_refl(self.peer_cids); }
         if self.paths.dcid(q).is_some() {
             return;
         }
@@ -540,6 +549,8 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            // §19.15: only marks of use change (api_spec/frame_fx.rs).
+            marks_only(old(self).peer_cids, final(self).peer_cids),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
@@ -551,11 +562,12 @@ impl Connection {
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_parts); lemma_marks_refl(self.peer_cids); }
         let n = self.paths.len();
         let mut i: usize = 0;
         while i < n
             invariant
+                marks_only(old(self).peer_cids, self.peer_cids),
                 self.lc == old(self).lc,
                 Connection::n9_kept(*old(self), *self),
                 self.streams == old(self).streams,
@@ -574,7 +586,10 @@ impl Connection {
             if self.paths.dcid(q).is_none() && (self.paths.has_response(q) || self.paths.challenge_owed(q)) {
                 let ghost sq = *self;
                 self.assign_dcid(q, rand);
-                proof { Connection::lemma_rx_quiet_trans(*old(self), sq, *self); }
+                proof {
+                    Connection::lemma_rx_quiet_trans(*old(self), sq, *self);
+                    lemma_marks_trans(old(self).peer_cids, sq.peer_cids, self.peer_cids);
+                }
             }
             i += 1;
         }
@@ -823,6 +838,10 @@ impl Connection {
             old(self).paths.has(path),
             dcid@.len() <= MAX_CID_LEN,
         ensures
+            // Nothing the packet's frames did is undone (api_spec/frame_fx.rs).
+            final(self).local_cids == old(self).local_cids,
+            final(self).peer_cids == old(self).peer_cids,
+            forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
@@ -940,6 +959,8 @@ impl Connection {
             a == old(self).paths.active_spec(),
             !old(self).not_stale(a),
         ensures
+            // §19.15: only marks of use change (api_spec/frame_fx.rs).
+            marks_only(old(self).peer_cids, final(self).peer_cids),
             // C8: a close here is silent (`close_silently`), so it sends no code.
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
@@ -964,6 +985,7 @@ impl Connection {
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
+            lemma_marks_refl(self.peer_cids);
             self.paths.lemma_wf();
             self.peer_cids.lemma_wf();
         }
@@ -1038,6 +1060,8 @@ impl Connection {
             a == old(self).paths.active_spec(),
             old(self).not_stale(a),
         ensures
+            // §19.15: only marks of use change (api_spec/frame_fx.rs).
+            marks_only(old(self).peer_cids, final(self).peer_cids),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
@@ -1057,7 +1081,7 @@ impl Connection {
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_parts); lemma_marks_refl(self.peer_cids); }
         if !self.is_stale(q) {
             return;
         }
@@ -1085,6 +1109,8 @@ impl Connection {
             old(self).wf_rest(),
             old(self).dcids_weak(),
         ensures
+            // §19.15: only marks of use change (api_spec/frame_fx.rs).
+            marks_only(old(self).peer_cids, final(self).peer_cids),
             // C8: a close here is silent (`close_silently`), so it sends no code.
             final(self).phase_spec() is Closing ==> final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
@@ -1098,6 +1124,7 @@ impl Connection {
     {
         proof { reveal(parts::wf_parts); }
         proof {
+            lemma_marks_refl(self.peer_cids);
             self.paths.lemma_wf();
         }
         let a = self.paths.active();
@@ -1110,6 +1137,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
+                marks_only(old(self).peer_cids, self.peer_cids),
                 self.phase_spec() is Closing ==> self.lc == old(self).lc,
                 Connection::n9_kept(*old(self), *self),
                 Connection::rs_kept(*old(self), *self),
@@ -1133,6 +1161,7 @@ impl Connection {
             self.rewrite_path(q, a);
             proof {
                 Connection::lemma_rx_quiet_trans(*old(self), s1, *self);
+                lemma_marks_trans(old(self).peer_cids, s1.peer_cids, self.peer_cids);
                 assert forall|k: int| 0 <= k < i + 1 implies self.not_stale(#[trigger] ids[k]) by {
                     if k < i && ids[k] != q {
                         assert(s1.not_stale(ids[k]));
@@ -1162,6 +1191,7 @@ impl Connection {
     pub(super) fn on_path_frame(
         &mut self,
         path: PathId,
+        Ghost(dcid): Ghost<Seq<u8>>,
         f: &Frame,
         now: u64,
         rand: &[u8; RAND_LEN],
@@ -1175,6 +1205,8 @@ impl Connection {
             // QC6CUT6-R7: on the budgeted chain a PATH_RESPONSE goes through `on_path_response_rec_b`, which resets
             // `rs` (RFC 9000 §9.4); this arm resets only the pre-cutover recovery.
         ensures
+            // What the frame did (api_spec/frame_fx.rs).
+            f@ is PathChallenge ==> frame_fx(old(self).view_spec(), final(self).view_spec(), path, dcid, f@),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
@@ -1196,6 +1228,8 @@ impl Connection {
                 proof {
                     self.lemma_path_edit(s0, path);
                     self.lemma_dcids_same(s0, path);
+                    reveal(frame_fx);
+                    assert(s0.paths.path(path).responses.push(*d).drop_last() =~= s0.paths.path(path).responses);
                 }
             },
             Frame::PathResponse(d) => {
@@ -1227,6 +1261,8 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            // §8.2.3: the path whose outstanding challenge carried this data.
+            forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) ==> (old(self).paths.path(q).challenge matches Some((x, _, _)) && x == data && !old(self).paths.path(q).owed),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             // QC6CUT6-R7: `r` is the path this response newly validated, if any (§9.4's trigger).
@@ -1274,6 +1310,8 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            // §8.2.3: the path whose outstanding challenge carried this data.
+            forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) ==> (old(self).paths.path(q).challenge matches Some((x, _, _)) && x == data && !old(self).paths.path(q).owed),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) <==> r.1 == Some(q),
@@ -1355,6 +1393,8 @@ impl Connection {
             old(self).wf(),
             old(bud).n() >= crate::api::cost::x_rec(0),
         ensures
+            // §8.2.3: the path whose outstanding challenge carried this data.
+            forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) ==> (old(self).paths.path(q).challenge matches Some((x, _, _)) && x == data && !old(self).paths.path(q).owed),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
@@ -1503,6 +1543,10 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(q),
         ensures
+            // Nothing the packet's frames did is undone (api_spec/frame_fx.rs).
+            final(self).local_cids == old(self).local_cids,
+            final(self).peer_cids == old(self).peer_cids,
+            forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -1551,6 +1595,10 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(path),
         ensures
+            // Nothing the packet's frames did is undone (api_spec/frame_fx.rs).
+            final(self).local_cids == old(self).local_cids,
+            marks_only(old(self).peer_cids, final(self).peer_cids),
+            forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
@@ -1567,6 +1615,7 @@ impl Connection {
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
     {
+        proof { lemma_marks_refl(self.peer_cids); }
         if path == self.paths.active() {
             return;
         }
@@ -1589,6 +1638,10 @@ impl Connection {
             old(self).paths.has(path),
             old(self).paths.path(path).dcid is Some,
         ensures
+            // Nothing the packet's frames did is undone (api_spec/frame_fx.rs).
+            final(self).local_cids == old(self).local_cids,
+            final(self).peer_cids == old(self).peer_cids,
+            forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
@@ -1689,6 +1742,10 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(path),
         ensures
+            // Nothing the packet's frames did is undone (api_spec/frame_fx.rs).
+            final(self).local_cids == old(self).local_cids,
+            final(self).peer_cids == old(self).peer_cids,
+            forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
@@ -1742,6 +1799,10 @@ impl Connection {
             old(self).paths.path(path).dcid is Some,
             !old(self).paths.path(path).mtu_failed,
         ensures
+            // Nothing the packet's frames did is undone (api_spec/frame_fx.rs).
+            final(self).local_cids == old(self).local_cids,
+            final(self).peer_cids == old(self).peer_cids,
+            forall|j: PacketKind| #[trigger] final(self).recv(j).received_pns() == old(self).recv(j).received_pns(),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
