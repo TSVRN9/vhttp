@@ -9,7 +9,15 @@ use byteq::budget::{tick, Budget};
 #[allow(unused_imports)]
 use crate::ch_machine::*;
 #[cfg(verus_keep_ghost)]
-use crate::ext::spec_find;
+use crate::ext::{lemma_ext_list_two, rfc_ext_list, spec_ext_bytes, spec_find};
+#[allow(unused_imports)]
+use crate::ext::SpecExt;
+#[cfg(verus_keep_ghost)]
+use crate::handshake::spec_hs_bytes;
+#[cfg(verus_keep_ghost)]
+use crate::pl::{lemma_be_roundtrip, spec_be_bytes, spec_vec_bytes};
+#[cfg(verus_keep_ghost)]
+use crate::server_msgs::*;
 #[allow(unused_imports)]
 use crate::bits::*;
 use vstd::prelude::*;
@@ -421,6 +429,27 @@ pub proof fn theorem_proceed_chain(ch: SpecClientHello, cfg: Seq<SpecCertChain>,
     lemma_scan_chain(cfg, ch, 2, 0);
 }
 
+/// The extension block of a ServerHello, a HelloRetryRequest and an EncryptedExtensions of ours.
+pub open spec fn sh_ext_block(g: u16, kx: Seq<u8>) -> Seq<u8> {
+    spec_sh_key_share_bytes(g, kx) + spec_sh_versions_bytes()
+}
+
+pub open spec fn hrr_ext_block(g: u16) -> Seq<u8> {
+    spec_ext_bytes(EXT_KEY_SHARE, spec_be_bytes(g as nat, 2)) + spec_sh_versions_bytes()
+}
+
+pub open spec fn ee_ext_block(tp: Seq<u8>) -> Seq<u8> {
+    spec_ext_bytes(EXT_ALPN, spec_vec_bytes(0xffff, spec_vec_bytes(255, H3_ALPN@))) + spec_ext_bytes(
+        EXT_QUIC_TRANSPORT_PARAMETERS,
+        tp,
+    )
+}
+
+/// Every extension of the block `b` has the type of one in `x`.
+pub open spec fn solicited(b: Seq<u8>, x: Seq<SpecExt>) -> bool {
+    rfc_ext_list(b) matches Some(l) && forall|i: int| 0 <= i < l.len() ==> spec_find(x, (#[trigger] l[i]).ty) is Some
+}
+
 //= https://www.rfc-editor.org/rfc/rfc8446#section-4.2
 //# Implementations MUST NOT send extension responses if the remote
 //# endpoint did not send the corresponding extension requests, with the
@@ -444,10 +473,71 @@ pub proof fn theorem_no_unsolicited(body: Seq<u8>, cfg: Seq<SpecCertChain>, h: b
             &&& spec_find(x, EXT_SUPPORTED_VERSIONS) is Some
             &&& spec_find(x, EXT_ALPN) is Some
             &&& spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) is Some
+            // The messages that carry extensions, whatever their contents: every extension in their block is one of `x`.
+            &&& forall|random: Seq<u8>, sid: Seq<u8>, g: u16, kx: Seq<u8>| kx.len() <= 1024 ==> {
+                &&& #[trigger] spec_server_hello_bytes(random, sid, g, kx) == spec_hs_bytes(
+                    HT_SERVER_HELLO,
+                    spec_hello_body_bytes(random, sid, sh_ext_block(g, kx)),
+                )
+                &&& solicited(sh_ext_block(g, kx), x)
+            }
+            &&& forall|sid: Seq<u8>, g: u16| {
+                &&& #[trigger] spec_hello_retry_request_bytes(sid, g) == spec_hs_bytes(
+                    HT_SERVER_HELLO,
+                    spec_hello_body_bytes(HRR_RANDOM@, sid, hrr_ext_block(g)),
+                )
+                &&& solicited(hrr_ext_block(g), x)
+            }
+            &&& forall|tp: Seq<u8>| tp.len() <= 0xffff ==> {
+                &&& #[trigger] spec_encrypted_extensions_bytes(tp) == spec_hs_bytes(
+                    HT_ENCRYPTED_EXTENSIONS,
+                    spec_vec_bytes(0xffff, ee_ext_block(tp)),
+                )
+                &&& solicited(ee_ext_block(tp), x)
+            }
         },
 {
     let ch = rfc_client_hello(body)->Ok_0;
     assert(ch.groups is Some);
+    let x = rfc_ch_exts(rfc_ch_fields(body)->0);
+    let v = SpecExt { ty: EXT_SUPPORTED_VERSIONS, data: spec_be_bytes(TLS13 as nat, 2) };
+    lemma_be_roundtrip(TLS13 as nat, 2, Seq::empty());
+    assert forall|random: Seq<u8>, sid: Seq<u8>, g: u16, kx: Seq<u8>| kx.len() <= 1024 implies {
+        &&& #[trigger] spec_server_hello_bytes(random, sid, g, kx) == spec_hs_bytes(
+            HT_SERVER_HELLO,
+            spec_hello_body_bytes(random, sid, sh_ext_block(g, kx)),
+        )
+        &&& solicited(sh_ext_block(g, kx), x)
+    } by {
+        lemma_be_roundtrip(g as nat, 2, Seq::empty());
+        lemma_be_roundtrip(kx.len(), 2, Seq::empty());
+        lemma_ext_list_two(
+            SpecExt { ty: EXT_KEY_SHARE, data: spec_be_bytes(g as nat, 2) + spec_vec_bytes(0xffff, kx) },
+            v,
+        );
+    }
+    assert forall|sid: Seq<u8>, g: u16| {
+        &&& #[trigger] spec_hello_retry_request_bytes(sid, g) == spec_hs_bytes(
+            HT_SERVER_HELLO,
+            spec_hello_body_bytes(HRR_RANDOM@, sid, hrr_ext_block(g)),
+        )
+        &&& solicited(hrr_ext_block(g), x)
+    } by {
+        lemma_be_roundtrip(g as nat, 2, Seq::empty());
+        lemma_ext_list_two(SpecExt { ty: EXT_KEY_SHARE, data: spec_be_bytes(g as nat, 2) }, v);
+    }
+    let a = SpecExt { ty: EXT_ALPN, data: spec_vec_bytes(0xffff, spec_vec_bytes(255, H3_ALPN@)) };
+    lemma_be_roundtrip(H3_ALPN@.len(), 1, Seq::empty());
+    lemma_be_roundtrip(spec_vec_bytes(255, H3_ALPN@).len(), 2, Seq::empty());
+    assert forall|tp: Seq<u8>| tp.len() <= 0xffff implies {
+        &&& #[trigger] spec_encrypted_extensions_bytes(tp) == spec_hs_bytes(
+            HT_ENCRYPTED_EXTENSIONS,
+            spec_vec_bytes(0xffff, ee_ext_block(tp)),
+        )
+        &&& solicited(ee_ext_block(tp), x)
+    } by {
+        lemma_ext_list_two(a, SpecExt { ty: EXT_QUIC_TRANSPORT_PARAMETERS, data: tp });
+    }
 }
 
 // =============================================================================

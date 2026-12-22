@@ -129,6 +129,40 @@ pub open spec fn spec_find(s: Seq<SpecExt>, ty: u16) -> Option<Seq<u8>>
     }
 }
 
+/// The first extension of a block, and the rest.
+proof fn lemma_ext_list_step(a: SpecExt, r: Seq<u8>)
+    requires
+        a.data.len() <= 0xffff,
+        rfc_ext_list(r) is Some,
+    ensures
+        rfc_ext_list(spec_ext_bytes(a.ty, a.data) + r) == Some(seq![a] + rfc_ext_list(r)->0),
+{
+    let v = spec_vec_bytes(0xffff, a.data);
+    let b = spec_ext_bytes(a.ty, a.data) + r;
+    lemma_be_roundtrip(a.ty as nat, 2, v + r);
+    lemma_vec_roundtrip(a.data, r, 0, 0xffff);
+    assert(b =~= spec_be_bytes(a.ty as nat, 2) + (v + r));
+    assert(b.skip(2) =~= v + r);
+}
+
+/// A block of the two extensions `a` and `b` parses to them.
+pub proof fn lemma_ext_list_two(a: SpecExt, b: SpecExt)
+    requires
+        a.data.len() <= 0xffff,
+        b.data.len() <= 0xffff,
+    ensures
+        rfc_ext_list(spec_ext_bytes(a.ty, a.data) + spec_ext_bytes(b.ty, b.data)) == Some(seq![a, b]),
+{
+    let e = Seq::<u8>::empty();
+    let y = spec_ext_bytes(b.ty, b.data);
+    assert(rfc_ext_list(e) == Some(Seq::<SpecExt>::empty()));
+    lemma_ext_list_step(b, e);
+    assert(y + e =~= y);
+    assert(seq![b] + Seq::<SpecExt>::empty() =~= seq![b]);
+    lemma_ext_list_step(a, y);
+    assert(seq![a] + seq![b] =~= seq![a, b]);
+}
+
 /// Every extension `rfc_ext_list` parses has at most 0xffff data bytes (`extension_data<0..2^16-1>`, RFC 8446 §4.2).
 pub proof fn lemma_ext_list_data(b: Seq<u8>)
     ensures
