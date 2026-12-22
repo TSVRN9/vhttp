@@ -314,8 +314,8 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
     }
 
     /// T7: the slot table, the route table, the timer index and the two rings (their `mem_len`, by capacity), our transport
-    /// parameters' buffers, `recv`'s buffer (held by `Server`), and the certificate's names. The configuration (the
-    /// operator's chains and keys) is loaded once at boot and lent: no peer moves it, so it is not in the sum.
+    /// parameters' buffers, `recv`'s buffer (held by `Server`), and the certificate's names and the loaded
+    /// configuration (the operator's chains and keys, `cfg`).
     pub open spec fn tables_mem_spec(&self) -> nat {
         self.slots@.len() * (SLOT_BYTES as nat) + self.route.mem_len() + self.timers.cap() * 16 + self.backlog.cap() * 5 + self.free.cap() * 5
             + self.tp.mem_len() + MAX_RECV as nat + self.names.mem() + self.cfg.mem_len()

@@ -9,6 +9,8 @@ connections, each at most 13,774,848 (13.14 MiB), and slots and tables together 
 follows from the containers' caps: `H3Conn::lemma_mem`, `Connection::lemma_mem`, `lemma_streams_mem_cap` and
 `lemma_h3s_mem_parts` sum them upwards.
 
+Not yet tied to a capacity in that number: quic's small lists that grow by pushes (`mem-pushed-len`, `docs/carryovers.tsv`, open).
+
 Outside the number: memory allocated and freed inside one turn.
 
 `mem_tables` is 10,354,688: the certificate names 6,291,468, the slots' table 1,671,168, the route table and the rings
