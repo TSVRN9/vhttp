@@ -390,6 +390,8 @@ pub open spec fn const_val(c: ConstVal) -> Val
         ConstVal::Unit => Val::Unit,
         ConstVal::Arr(cs) => Val::Arr(Seq::new(cs@.len(), |i: int| if 0 <= i < cs@.len() { const_val(cs@[i]) } else { Val::Unit })),
         ConstVal::Shr(b) => Val::Shr(Box::new(const_val(*b))),
+        ConstVal::Tup(cs) => Val::Tup(Seq::new(cs@.len(), |i: int| if 0 <= i < cs@.len() { const_val(cs@[i]) } else { Val::Unit })),
+        ConstVal::Adt(k, cs) => Val::Adt(k as nat, Seq::new(cs@.len(), |i: int| if 0 <= i < cs@.len() { const_val(cs@[i]) } else { Val::Unit })),
     }
 }
 

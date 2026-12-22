@@ -79,6 +79,8 @@ fn cv(c: &ConstVal) -> String {
         ConstVal::Unit => "unit".into(),
         ConstVal::Arr(cs) => format!("[{}]", cs.iter().map(cv).collect::<Vec<_>>().join(",")),
         ConstVal::Shr(b) => format!("&{}", cv(b)),
+        ConstVal::Tup(cs) => format!("({})", cs.iter().map(cv).collect::<Vec<_>>().join(",")),
+        ConstVal::Adt(k, cs) => format!("Adt{k}({})", cs.iter().map(cv).collect::<Vec<_>>().join(",")),
     }
 }
 

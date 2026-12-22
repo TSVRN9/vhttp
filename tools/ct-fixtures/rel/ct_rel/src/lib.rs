@@ -275,6 +275,51 @@ pub fn rel_mint_loop(n: u64) {
     }
 }
 
+pub enum Lev { A, B, C }
+
+/// 9: constants holding tuples: `(u64, u8)` (not charged) and `Some((Lev::B, 7))` (two temps: `Lev`'s, whose literal
+/// holds the tuple too, and `Some`'s).
+#[inline(never)]
+pub fn rel_tuple_const(b: bool) -> (u64, u8) {
+    if b { (3, 4) } else { (5, 6) }
+}
+
+#[inline(never)]
+pub fn rel_tuple_in_adt(b: bool) -> Option<(Lev, u8)> {
+    if b { Some((Lev::B, 7)) } else { None }
+}
+
+/// 9': an uncharged tuple holding an enum: one literal, no temp.
+#[inline(never)]
+pub fn rel_tuple_of_adt(b: bool) -> (Lev, u8) {
+    if b { (Lev::B, 7) } else { (Lev::C, 8) }
+}
+
+/// 9'': `Some((Lev::B, Lev::C))`: the tuple's two nodes have no temps to go to. Refused.
+#[inline(never)]
+pub fn rel_tuple_two_adts(b: bool) -> Option<(Lev, Lev)> {
+    if b { Some((Lev::B, Lev::C)) } else { None }
+}
+
+pub struct Cnt { pub n: u32, pub g: Ghost<nat> }
+
+/// 10: a constant struct with a `Ghost` field, which is the struct the semantics decodes.
+#[inline(never)]
+pub fn rel_ghost_const() -> Cnt {
+    Cnt { n: 0, g: Ghost(0) }
+}
+
+#[inline(never)]
+pub fn rel_ref_eq(a: &Option<u64>, b: &Option<u64>) -> bool {
+    match (a, b) { (Some(x), Some(y)) => *x == *y, _ => false }
+}
+
+/// 10': `&Some(5)`, a promoted: the semantics decodes no reference to a struct or enum with a size. Refused.
+#[inline(never)]
+pub fn rel_ref_const(a: &Option<u64>) -> bool {
+    rel_ref_eq(a, &Some(5))
+}
+
 /// CT mode (manifest-ct.txt): a tick of a secret amount is refused `SecretTick`.
 #[inline(never)]
 pub fn rel_secret_tick(k: u64)

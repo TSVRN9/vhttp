@@ -22,6 +22,12 @@ cost-root ct_rel::rel_tracked_args
 cost-root ct_rel::rel_held_ref
 cost-root ct_rel::rel_held_tuple
 cost-root ct_rel::rel_held_field
+cost-root ct_rel::rel_tuple_const
+cost-root ct_rel::rel_tuple_in_adt
+cost-root ct_rel::rel_tuple_of_adt
+cost-root ct_rel::rel_tuple_two_adts
+cost-root ct_rel::rel_ghost_const
+cost-root ct_rel::rel_ref_const
 cost-root ct_rel::rel_mint_root
 cost-root ct_rel::rel_mint_twice
 cost-root ct_rel::rel_mint_in_callee
