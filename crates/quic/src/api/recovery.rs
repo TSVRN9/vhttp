@@ -406,21 +406,42 @@ pub open spec fn burst_spent(v: SpecRecovery) -> bool {
     v.burst_sent + MAX_DATAGRAM > BURST
 }
 
-/// The burst gate's liveness: while the limit blocks a packet, a record is in flight, so an ACK or the loss detection
-/// timer is still to come, and each opens a new allowance (docs/design/burst-allowance.md).
+/// A record in flight that the loss detection timer covers: any, but a 1-RTT one only once the handshake completed
+/// (`full`; RFC 9002 §6.2.1: no PTO runs for the application data space before).
+pub open spec fn rec_timed(v: SpecRecovery, k: PacketKind, full: bool) -> bool {
+    rec_flight(v, k) && (full || !(k is OneRtt))
+}
+
+/// The burst gate's liveness: while the limit blocks a packet, a timed record is in flight, so an ACK or the loss
+/// detection timer is still to come, and each opens a new allowance (docs/design/burst-allowance.md). `full`: the
+/// handshake is complete.
 #[verifier::opaque]
-pub open spec fn burst_ok(v: SpecRecovery) -> bool {
-    burst_spent(v) ==> exists|k: PacketKind| #[trigger] rec_flight(v, k)
+pub open spec fn burst_ok(v: SpecRecovery, full: bool) -> bool {
+    burst_spent(v) ==> exists|k: PacketKind| #[trigger] rec_timed(v, k, full)
+}
+
+/// A completed handshake times more records, never fewer.
+pub proof fn lemma_burst_full(v: SpecRecovery, full: bool)
+    requires
+        burst_ok(v, full),
+    ensures
+        burst_ok(v, true),
+{
+    reveal(burst_ok);
+    if burst_spent(v) {
+        let k = choose|k: PacketKind| #[trigger] rec_timed(v, k, full);
+        assert(rec_timed(v, k, true));
+    }
 }
 
 /// From `old` to `new`, the burst gate's liveness is kept.
 pub open spec fn burst_kept(old: SpecRecovery, new: SpecRecovery) -> bool {
-    burst_ok(old) ==> burst_ok(new)
+    forall|full: bool| #[trigger] burst_ok(old, full) ==> burst_ok(new, full)
 }
 
 /// `burst_ok` of the connection view's recovery (`None`: no recovery, no gate).
-pub open spec fn burst_ok_opt(v: Option<SpecRecovery>) -> bool {
-    v matches Some(r) ==> burst_ok(r)
+pub open spec fn burst_ok_opt(v: Option<SpecRecovery>, full: bool) -> bool {
+    v matches Some(r) ==> burst_ok(r, full)
 }
 
 /// An allowance just opened leaves room.
@@ -428,7 +449,7 @@ pub proof fn lemma_burst_open(v: SpecRecovery)
     requires
         v.burst_sent == 0,
     ensures
-        burst_ok(v),
+        forall|full: bool| #[trigger] burst_ok(v, full),
 {
     reveal(burst_ok);
 }
@@ -442,9 +463,16 @@ pub proof fn lemma_burst_flight(old: SpecRecovery, new: SpecRecovery)
         burst_kept(old, new),
 {
     reveal(burst_ok);
+    assert forall|full: bool| #[trigger] burst_ok(old, full) implies burst_ok(new, full) by {
+        if burst_spent(new) {
+            let k = choose|k: PacketKind| #[trigger] rec_timed(old, k, full);
+            assert(rec_timed(new, k, full));
+        }
+    }
 }
 
-/// A packet in flight just sent is a record in flight; an ACK-only one is not counted.
+/// A packet in flight just sent is a record in flight; an ACK-only one is not counted. A 1-RTT packet sent before the
+/// handshake completes (`!full`) is not timed, so it must leave the allowance room.
 pub proof fn lemma_burst_sent(
     old: SpecRecovery,
     new: SpecRecovery,
@@ -455,17 +483,20 @@ pub proof fn lemma_burst_sent(
     size: u64,
     in_flight: bool,
     probe: bool,
+    full: bool,
 )
     requires
+        k is OneRtt && in_flight ==> full || !burst_spent(new),
         old.space_count.len() == 3,
         bl_count(old, k) <= old.space_count[sp(k)],
         rec_step_sent(old, new, k, pn, time, q, size, in_flight, probe),
     ensures
-        burst_kept(old, new),
+        burst_ok(old, full) ==> burst_ok(new, full),
 {
     reveal(burst_ok);
     if in_flight {
         assert(rec_flight(new, k));
+        assert(burst_spent(new) ==> rec_timed(new, k, full));
     } else {
         lemma_burst_flight(old, new);
     }

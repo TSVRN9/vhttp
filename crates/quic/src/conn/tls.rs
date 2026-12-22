@@ -1669,6 +1669,10 @@ impl Connection {
             }
             Connection::lemma_pns_trans(s0, s1, s2);
             assert(self.rs == s2.rs);
+            if s0.burst_live() {
+                assert(s2.burst_live());
+                crate::api::recovery::lemma_burst_full(s2.rs.view(), s2.complete);
+            }
         }
     }
 }

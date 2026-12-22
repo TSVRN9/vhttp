@@ -196,6 +196,7 @@ pub(super) proof fn lemma_bridge_burst_live()
         forall|cn: Connection| #![trigger cn.view_spec().v_burst_live()] #![trigger cn.burst_live()] cn.view_spec().v_burst_live() == cn.burst_live(),
 {
     lemma_bridge_phase_spec();
+    lemma_bridge_live();
     assert forall|cn: Connection| #![trigger cn.view_spec().v_burst_live()] #![trigger cn.burst_live()] cn.view_spec().v_burst_live() == cn.burst_live() by {
         lemma_unfold_v_burst_live(cn.view_spec());
     }

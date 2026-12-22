@@ -69,6 +69,7 @@ pub proof fn lemma_rs_kept_view(o: Connection, c: Connection)
 {
     reveal(conn_rec_kept);
     super::bridge::lemma_bridge_phase_spec();
+    super::bridge::lemma_bridge_live();
     assert(o.view_spec().v_phase_spec() == o.phase_spec());
     assert(c.view_spec().v_phase_spec() == c.phase_spec());
 }
@@ -81,15 +82,21 @@ pub proof fn lemma_rec_kept_refl(z: SpecConn)
     reveal(conn_rec_kept);
 }
 
-/// Views with the same recovery are `conn_rec_kept` (every op of the satisfiability trace but the send and the pump).
+/// Views with the same recovery, the handshake's completion not undone, are `conn_rec_kept` (every op of the satisfiability trace but the send and the pump).
 pub proof fn lemma_rec_kept_same(a: SpecConn, b: SpecConn)
     requires
         a.rs == b.rs,
+        a.live.complete ==> b.live.complete,
         b.v_phase_spec() is Open ==> a.v_phase_spec() is Open,
     ensures
         conn_rec_kept(a, b),
 {
     reveal(conn_rec_kept);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_live(a, PacketKind::OneRtt);
+    crate::api_spec::conn_vocab::unfold::lemma_unfold_v_live(b, PacketKind::OneRtt);
+    if a.v_burst_live() && b.v_phase_spec() is Open && a.rs is Some {
+        crate::api::recovery::lemma_burst_full(a.rs->0, a.live.complete);
+    }
 }
 
 impl Connection {
@@ -130,10 +137,10 @@ impl Connection {
     }
 
     /// The burst gate is live on an Open connection (RFC 9002 §7.7, `burst_ok`): while the limit leaves no room for a
-    /// packet, a record is in flight, so an ACK or a timer that opens a new allowance is still to come. A connection that
+    /// packet, a timed record is in flight, so an ACK or a timer that opens a new allowance is still to come. A connection that
     /// is not Open sends nothing the limit gates.
     pub open spec fn burst_live(&self) -> bool {
-        self.phase_spec() is Open ==> crate::api::recovery::burst_ok_opt(self.rs_view())
+        self.phase_spec() is Open ==> crate::api::recovery::burst_ok_opt(self.rs_view(), self.live(PacketKind::OneRtt))
     }
 
     /// An op leaves the burst gate live.

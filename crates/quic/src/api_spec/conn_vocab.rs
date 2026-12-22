@@ -139,10 +139,10 @@ impl SpecConn {
     }
 
     /// The burst gate is live on an Open connection (RFC 9002 §7.7, `burst_ok`): while the limit leaves no room for a
-    /// packet, a record is in flight, so an ACK or a timer that opens a new allowance is still to come. A connection that
+    /// packet, a timed record is in flight, so an ACK or a timer that opens a new allowance is still to come. A connection that
     /// is not Open sends nothing the limit gates.
     pub open spec fn v_burst_live(&self) -> bool {
-        self.v_phase_spec() is Open ==> crate::api::recovery::burst_ok_opt(self.rs)
+        self.v_phase_spec() is Open ==> crate::api::recovery::burst_ok_opt(self.rs, self.v_live(PacketKind::OneRtt))
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7

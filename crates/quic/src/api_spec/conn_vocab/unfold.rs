@@ -119,7 +119,7 @@ pub proof fn lemma_unfold_v_burst_armed(this: SpecConn, r: Option<u64>)
 pub proof fn lemma_unfold_v_burst_live(this: SpecConn)
     ensures
         this.v_burst_live() == ({
-            this.v_phase_spec() is Open ==> crate::api::recovery::burst_ok_opt(this.rs)
+            this.v_phase_spec() is Open ==> crate::api::recovery::burst_ok_opt(this.rs, this.v_live(PacketKind::OneRtt))
         }),
 {
 }

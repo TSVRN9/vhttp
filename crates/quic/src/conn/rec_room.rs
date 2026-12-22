@@ -427,12 +427,14 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         crate::api::cost::lemma_rec_cost_values();
         crate::sent_store::lemma_st_costs();
     }
-    let k = if !rs.store_empty_core(i) {
-        i
-    } else if !rs.store_empty_core(h) {
-        h
-    } else {
+    // A 1-RTT record first: before the handshake completes it is the one no timer covers (`rec_timed`), so the burst gate
+    // keeps the records it waits for. After, the other two spaces are empty.
+    let k = if !rs.store_empty_core(o) {
         o
+    } else if !rs.store_empty_core(i) {
+        i
+    } else {
+        h
     };
     rs.evict_b(k, Tracked(bud));
     let ghost r1 = *rs;
@@ -454,7 +456,18 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
             r2.lemma_flight_store(i);
             r2.lemma_flight_store(h);
             r2.lemma_flight_store(o);
-            reveal(burst_ok);
+            assert(burst_kept(r0.view(), r2.view())) by {
+                reveal(burst_ok);
+                r0.lemma_flight_store(i);
+                r0.lemma_flight_store(h);
+                r0.lemma_flight_store(o);
+                assert forall|full: bool| #[trigger] burst_ok(r0.view(), full) implies burst_ok(r2.view(), full) by {
+                    if burst_spent(r2.view()) {
+                        let x = choose|x: PacketKind| #[trigger] rec_timed(r0.view(), x, full);
+                        assert(rec_timed(r2.view(), i, full) || rec_timed(r2.view(), h, full) || rec_timed(r2.view(), o, full));
+                    }
+                }
+            }
             assert forall|k2: PacketKind| #[trigger] r2.store(k2).ents().len() > 0 implies r0.store(k2).ents().len() > 0
                 && r2.view().loss_time[sp(k2)] == r0.view().loss_time[sp(k2)] by {
                 if sp(k2) != sp(k) {

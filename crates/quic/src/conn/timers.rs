@@ -271,7 +271,7 @@ impl Connection {
         reveal(crate::api::recovery::burst_ok);
         let v = self.rs.view();
         if self.phase_spec() is Open && self.burst_live() && crate::api::recovery::burst_spent(v) {
-            let k = choose|k: PacketKind| #[trigger] crate::api::recovery::rec_flight(v, k);
+            let k = choose|k: PacketKind| #[trigger] crate::api::recovery::rec_timed(v, k, self.complete);
             self.rs.lemma_flight_store(k);
             assert(self.live(k)) by {
                 match k {
@@ -450,6 +450,8 @@ impl Connection {
             *self == (Connection { rs: self.rs, pend: self.pend, idle: self.idle, ..o }),
             self.idle.last == o.idle.last || now <= self.idle.last,
             now <= t,
+            // A 1-RTT packet sent before the handshake completes leaves the burst allowance room (docs/design/half-rtt.md).
+            k is OneRtt ==> o.complete || !crate::api::recovery::burst_spent(self.rs_view()->0),
             crate::api::recovery::rec_step_sent(o.rs_view()->0, self.rs_view()->0, k, pn, t, q, size, true, probe),
         ensures
             self.tx_timers(o, now),
@@ -463,7 +465,7 @@ impl Connection {
         lemma_pto_max_same(v0, v1, o.paths.ids(), o.peer_mad_spec());
         o.rs.lemma_wf();
         assert(crate::rec_link::store_link(v0, k, crate::sent_store::recs_view(o.rs.store(k).ents())));
-        crate::api::recovery::lemma_burst_sent(v0, v1, k, pn, t, q, size, true, probe);
+        crate::api::recovery::lemma_burst_sent(v0, v1, k, pn, t, q, size, true, probe, o.complete);
         assert(lt_ok(o.rs));
         assert forall|j: PacketKind|
             #[trigger] self.rs_term(j) == o.rs_term(j) || self.rs_term(j) is None || now < self.rs_term(j)->0
