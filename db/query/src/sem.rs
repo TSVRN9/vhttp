@@ -25,7 +25,7 @@ pub enum SqlErr {
     NoSuchColumn,
     AmbiguousColumn,
     DuplicateColumn,
-    /// A table needs exactly one PRIMARY KEY.
+    /// A table needs exactly one PRIMARY KEY, and its columns stay.
     PrimaryKey,
     /// More than `MAX_COLS` columns in a table or in a group's row, or `MAX_JOIN` tables in a FROM clause, or `MAX_NAME` bytes in the
     /// name of a new table or index. Also a comparison that repeats its left operand inside such an operand, see `repeats`.
@@ -140,11 +140,11 @@ pub open spec fn check_row(cols: Seq<SCol>, r: SRow) -> Res<()>
     }
 }
 
-/// Index names differ and are not too long, and each index has columns, all below `n`.
+/// Index names differ and are not too long, and each index has columns, not too many, all below `n`.
 pub open spec fn idx_wf(idx: Seq<SIndex>, n: nat) -> bool {
     &&& forall|i: int| 0 <= i < idx.len() ==> (#[trigger] idx[i]).name.len() <= MAX_NAME
     &&& forall|i: int, j: int| 0 <= i < j < idx.len() ==> (#[trigger] idx[i]).name != (#[trigger] idx[j]).name
-    &&& forall|i: int| 0 <= i < idx.len() ==> 0 < (#[trigger] idx[i]).cols.len() <= n
+    &&& forall|i: int| 0 <= i < idx.len() ==> 0 < (#[trigger] idx[i]).cols.len() <= MAX_COLS
     &&& forall|i: int, k: int| 0 <= i < idx.len() && 0 <= k < idx[i].cols.len() ==> #[trigger] idx[i].cols[k] < n
 }
 
@@ -2757,6 +2757,89 @@ pub open spec fn add_column_sem(table: Name, col: SColDef, db: SDb) -> Res<SDb> 
     }
 }
 
+/// Where the column `n` is, or the number of columns.
+pub open spec fn col_pos(cols: Seq<SCol>, n: Name) -> int
+    decreases cols.len(),
+{
+    if cols.len() == 0 {
+        0
+    } else if cols[0].name == n {
+        0
+    } else {
+        1 + col_pos(cols.skip(1), n)
+    }
+}
+
+/// Column numbers once the column `p` is gone.
+pub open spec fn less_col(cs: Seq<usize>, p: int) -> Seq<usize> {
+    cs.map_values(|c: usize| if c > p { (c - 1) as usize } else { c })
+}
+
+/// The indexes that have not got the column `p`, once it is gone.
+pub open spec fn less_idx(idx: Seq<SIndex>, p: int) -> Seq<SIndex>
+    decreases idx.len(),
+{
+    if idx.len() == 0 {
+        Seq::empty()
+    } else {
+        let l = less_idx(idx.drop_last(), p);
+        let x = idx.last();
+        if x.cols.contains(p as usize) {
+            l
+        } else {
+            l.push(SIndex { cols: less_col(x.cols, p), ..x })
+        }
+    }
+}
+
+/// The table without its column `p`, which is not of the primary key. An index that has it goes too, as in PostgreSQL.
+pub open spec fn less_cols(t: STable, p: int) -> STable {
+    let sc = t.schema;
+    STable {
+        schema: SSchema { cols: sc.cols.remove(p), pk: less_col(sc.pk, p), idx: less_idx(sc.idx, p) },
+        rows: t.rows.map_values(|r: SRow| r.remove(p)),
+    }
+}
+
+pub open spec fn col_named(t: STable, p: int, n: Name) -> STable {
+    let sc = t.schema;
+    STable { schema: SSchema { cols: sc.cols.update(p, SCol { name: n, ..sc.cols[p] }), ..sc }, ..t }
+}
+
+/// ALTER TABLE, but for ADD COLUMN.
+#[verifier::opaque]
+pub open spec fn alter_sem(table: Name, act: SAlter, db: SDb) -> Res<SDb> {
+    if !db.dom().contains(table) {
+        Err(SqlErr::NoSuchTable)
+    } else {
+        let t = db[table];
+        let cols = t.schema.cols;
+        match act {
+            SAlter::RenameTable(n) => if db.dom().contains(n) {
+                Err(SqlErr::TableExists)
+            } else if n.len() > MAX_NAME {
+                Err(SqlErr::TooMany)
+            } else {
+                Ok(db.remove(table).insert(n, t))
+            },
+            SAlter::RenameColumn { word: _, from, to } => if col_pos(cols, from) >= cols.len() {
+                Err(SqlErr::NoSuchColumn)
+            } else if col_pos(cols, to) < cols.len() {
+                Err(SqlErr::DuplicateColumn)
+            } else {
+                Ok(db.insert(table, col_named(t, col_pos(cols, from), to)))
+            },
+            SAlter::DropColumn { word: _, col } => if col_pos(cols, col) >= cols.len() {
+                Err(SqlErr::NoSuchColumn)
+            } else if t.schema.pk.contains(col_pos(cols, col) as usize) {
+                Err(SqlErr::PrimaryKey)
+            } else {
+                Ok(db.insert(table, less_cols(t, col_pos(cols, col))))
+            },
+        }
+    }
+}
+
 /// INSERT, with the number of rows.
 pub open spec fn insert_sem(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, args: SArgs, db: SDb) -> Res<(SDb, nat)> {
     if !db.dom().contains(table) {
@@ -3012,6 +3095,7 @@ pub open spec fn sem_one(s: SStmt, args: SArgs, db: SDb) -> Res<(SDb, SOut)> {
         SStmt::CreateIndex { name, table, cols, uniq } => out_done(create_index_sem(name, table, cols, uniq, db)),
         SStmt::DropIndex { name, table } => out_done(drop_index_sem(name, table, db)),
         SStmt::AddColumn { table, word: _, col } => out_done(add_column_sem(table, col, db)),
+        SStmt::Alter { table, act } => out_done(alter_sem(table, act, db)),
         SStmt::Insert { table, cols, rows } => out_count(insert_sem(table, cols, rows, args, db)),
         SStmt::InsertSelect { table, cols, q } => out_count(insert_select_sem(table, cols, q, args, db)),
         SStmt::Upsert { src, on } => out_count(upsert_sem(*src, on, args, db)),

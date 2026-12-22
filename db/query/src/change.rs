@@ -156,7 +156,7 @@ pub open spec fn all_below(sc: SSchema, s: Seq<SRow>, x: SRow) -> bool {
     forall|i: int| 0 <= i < s.len() ==> row_lt(key_of(sc, #[trigger] s[i]), key_of(sc, x))
 }
 
-proof fn lemma_push_wf(sc: SSchema, s: Seq<SRow>, x: SRow)
+pub proof fn lemma_push_wf(sc: SSchema, s: Seq<SRow>, x: SRow)
     requires
         table_wf(tbl(sc, s)),
         row_ok(sc, x),
@@ -308,7 +308,7 @@ pub proof fn lemma_split(sc: SSchema, rs: Seq<SRow>, pred: SRExpr)
     }
 }
 
-proof fn lemma_wf_part(sc: SSchema, rs: Seq<SRow>)
+pub proof fn lemma_wf_part(sc: SSchema, rs: Seq<SRow>)
     requires
         table_wf(tbl(sc, rs)),
         rs.len() > 0,

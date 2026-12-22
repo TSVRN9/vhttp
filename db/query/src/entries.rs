@@ -560,25 +560,22 @@ pub proof fn lemma_table_idx(db: SDb, n: Name, idx: Seq<SIndex>)
     }
 }
 
-/// Other indexes, the same rows.
-proof fn lemma_set_idx(m: Map<Bytes, Bytes>, db: SDb, n: Name, idx: Seq<SIndex>)
+/// Another schema with the same primary key, the same rows.
+proof fn lemma_set_schema(m: Map<Bytes, Bytes>, db: SDb, n: Name, sc2: SSchema)
     requires
         stores_rows(m, db),
         db.dom().contains(n),
-        idx_wf(idx, db[n].schema.cols.len()),
-        all_uniq(idx, db[n].rows),
+        table_wf(STable { schema: sc2, rows: db[n].rows }),
+        sc2.pk == db[n].schema.pk,
     ensures
         ({
-            let d2 = with_idx(db, n, idx);
-            stores_rows(m.insert(cat_key(n), enc_vals(schema_row(d2[n].schema))), d2)
+            let d2 = db.insert(n, STable { schema: sc2, rows: db[n].rows });
+            stores_rows(m.insert(cat_key(n), enc_vals(schema_row(sc2))), d2)
         }),
 {
-    let d2 = with_idx(db, n, idx);
-    let (sc, sc2) = (db[n].schema, d2[n].schema);
+    let d2 = db.insert(n, STable { schema: sc2, rows: db[n].rows });
     let v = enc_vals(schema_row(sc2));
     let m2 = m.insert(cat_key(n), v);
-    assert(table_wf(db[n]));
-    lemma_table_idx(db, n, idx);
     assert forall|x: Name| #[trigger] d2.dom().contains(x) implies table_wf(d2[x]) && x.len() <= MAX_NAME && has_entry(
         m2,
         cat_key(x),
@@ -614,6 +611,57 @@ proof fn lemma_set_idx(m: Map<Bytes, Bytes>, db: SDb, n: Name, idx: Seq<SIndex>)
             }
         }
     }
+}
+
+/// Other indexes, the same rows.
+proof fn lemma_set_idx(m: Map<Bytes, Bytes>, db: SDb, n: Name, idx: Seq<SIndex>)
+    requires
+        stores_rows(m, db),
+        db.dom().contains(n),
+        idx_wf(idx, db[n].schema.cols.len()),
+        all_uniq(idx, db[n].rows),
+    ensures
+        ({
+            let d2 = with_idx(db, n, idx);
+            stores_rows(m.insert(cat_key(n), enc_vals(schema_row(d2[n].schema))), d2)
+        }),
+{
+    assert(table_wf(db[n]));
+    lemma_table_idx(db, n, idx);
+    lemma_set_schema(m, db, n, with_idx(db, n, idx)[n].schema);
+}
+
+/// The same primary key, indexes and rows: the index entries stay.
+pub proof fn lemma_store_schema(m: Map<Bytes, Bytes>, db: SDb, n: Name, sc2: SSchema)
+    requires
+        stores(m, db),
+        db.dom().contains(n),
+        table_wf(STable { schema: sc2, rows: db[n].rows }),
+        sc2.pk == db[n].schema.pk,
+        sc2.idx == db[n].schema.idx,
+    ensures
+        stores(m.insert(cat_key(n), enc_vals(schema_row(sc2))), db.insert(n, STable { schema: sc2, rows: db[n].rows })),
+{
+    let sc = db[n].schema;
+    let d2 = db.insert(n, STable { schema: sc2, rows: db[n].rows });
+    let v = enc_vals(schema_row(sc2));
+    lemma_set_schema(part(m, 2), db, n, sc2);
+    lemma_tags(n, Seq::empty());
+    lemma_part_change(m, cat_key(n), v);
+    assert forall|x: SIndex, r: SRow| ix_spot(n, sc2, x, r) == #[trigger] ix_spot(n, sc, x, r) by {
+        assert(ix_vals(sc2, x, r) == ix_vals(sc, x, r));
+    }
+    assert forall|b: Spot| ix_known(db, b) <==> #[trigger] ix_known(d2, b) by {
+        if ix_known(db, b) {
+            let (n2, x, r) = choose|n2: Name, x: SIndex, r: SRow| #[trigger] ix_of(db, n2, x, r) && b == ix_spot(n2, db[n2].schema, x, r);
+            assert(ix_of(d2, n2, x, r));
+        }
+        if ix_known(d2, b) {
+            let (n2, x, r) = choose|n2: Name, x: SIndex, r: SRow| #[trigger] ix_of(d2, n2, x, r) && b == ix_spot(n2, d2[n2].schema, x, r);
+            assert(ix_of(db, n2, x, r));
+        }
+    }
+    lemma_spots_ext(part(m, 1), known_spots(db), known_spots(d2));
 }
 
 /// `d2` has the index `x` on table `n` and is `db` otherwise.

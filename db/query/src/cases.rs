@@ -290,6 +290,28 @@ pub proof fn lemma_sem_alter(table: Name, word: bool, col: SColDef, args: SArgs,
     reveal(add_column_sem);
 }
 
+#[verifier::spinoff_prover]
+pub proof fn lemma_sem_reshape(table: Name, act: SAlter, args: SArgs, db: SDb)
+    ensures
+        sem_one(SStmt::Alter { table, act }, args, db) == out_done(alter_sem(table, act, db)),
+{
+    hide(make_schema);
+    hide(make_index);
+    hide(uniq_rows);
+    hide(with_idx);
+    hide(ix_pos);
+    hide(plan_insert);
+    hide(insert_all);
+    hide(comp_rows);
+    hide(plan_select);
+    hide(upsert_sem);
+    hide(bind_update);
+    hide(run_update);
+    hide(bind_cond);
+    hide(collect);
+    hide(with_rows);
+}
+
 pub proof fn lemma_sem_drop_index(name: Name, table: Name, args: SArgs, db: SDb)
     ensures
         sem_one(SStmt::DropIndex { name, table }, args, db) == if !db.dom().contains(table) {

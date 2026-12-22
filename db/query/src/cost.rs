@@ -398,6 +398,21 @@ pub open spec fn on_table(db: SDb, n: Name, c: spec_fn(STable) -> Cost) -> Cost 
     after(1, if db.dom().contains(n) { c(db[n]) } else { free_of_charge() })
 }
 
+/// A table written anew: its rows are read, then taken out with their index entries one by one, and put in again.
+pub open spec fn rebuild_cost(t: STable) -> Cost {
+    let n = t.rows.len();
+    let e = n * (1 + t.schema.idx.len());
+    Cost { reads: n + 2 * e + 2, writes: 2 * e + 2, cmps: 0, peak: n + 1 }
+}
+
+pub open spec fn reshape_cost(t: STable, act: SAlter) -> Cost {
+    match act {
+        SAlter::RenameTable(_) => after(1, rebuild_cost(t)),
+        SAlter::RenameColumn { .. } => Cost { writes: 1, ..free_of_charge() },
+        SAlter::DropColumn { .. } => rebuild_cost(t),
+    }
+}
+
 /// The cost of a statement without subqueries, or once they have been run.
 /// (Opaque, as `sem::sem_one` is not: `lemma_cost_*` say it one kind at a time.)
 #[verifier::opaque]
@@ -408,6 +423,7 @@ pub open spec fn cost_one(s: SStmt, args: SArgs, db: SDb) -> Cost {
         SStmt::CreateIndex { name, table, cols, uniq } => on_table(db, table, |t: STable| new_index_cost(t, uniq)),
         SStmt::DropIndex { name, table } => on_table(db, table, |t: STable| index_cost(t)),
         SStmt::AddColumn { table, word, col } => on_table(db, table, |t: STable| alter_cost(t)),
+        SStmt::Alter { table, act } => on_table(db, table, |t: STable| reshape_cost(t, act)),
         SStmt::Insert { table, cols, rows } => on_table(
             db,
             table,
@@ -483,6 +499,16 @@ pub proof fn lemma_cost_alter(table: Name, word: bool, col: SColDef, args: SArgs
         cost_one(SStmt::AddColumn { table, word, col }, args, db) == after(
             1,
             if db.dom().contains(table) { alter_cost(db[table]) } else { free_of_charge() },
+        ),
+{
+    reveal(cost_one);
+}
+
+pub proof fn lemma_cost_reshape(table: Name, act: SAlter, args: SArgs, db: SDb)
+    ensures
+        cost_one(SStmt::Alter { table, act }, args, db) == after(
+            1,
+            if db.dom().contains(table) { reshape_cost(db[table], act) } else { free_of_charge() },
         ),
 {
     reveal(cost_one);

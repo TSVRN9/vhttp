@@ -310,20 +310,30 @@ setup = [
 
 
 def grow():
-    """The table w gets columns."""
+    """The table w gets columns, loses them, and is called x at times."""
     r = rnd.random()
+    w = "x" if rnd.random() < 0.2 else "w"
+    e = f"e{rnd.randrange(12)}"
+    word = rnd.choice(["", "COLUMN "])
     if r < 0.2:
         d = rnd.choice(["", " DEFAULT NULL", " DEFAULT 'z'", " DEFAULT 'z' NOT NULL", " NOT NULL"])
-        return f"ALTER TABLE w ADD {rnd.choice(['', 'COLUMN '])}e{rnd.randrange(12)} TEXT{d}", True
-    if r < 0.6:
-        return f"INSERT INTO w (a, c) VALUES ({rnd.randrange(99)}, '{rnd.choice('xyz')}')", True
+        return f"ALTER TABLE {w} ADD {word}{e} TEXT{d}", True
+    if r < 0.3:
+        to = rnd.choice([f"e{i}" for i in range(12) if f"e{i}" != e])  # its own name is no error in SQLite
+        return f"ALTER TABLE {w} RENAME {word}{e} TO {to}", True
+    if r < 0.4:
+        return f"ALTER TABLE {w} DROP {word}{rnd.choice([e, e, e, 'a'])}", True
+    if r < 0.45:
+        return f"ALTER TABLE {rnd.choice('wx')} RENAME TO {rnd.choice('wwx')}", True
     if r < 0.7:
-        return f"DELETE FROM w WHERE a < {rnd.randrange(20)}", True
-    return f"SELECT * FROM w WHERE c {rnd.choice('=<>')} 'y' ORDER BY a", True
+        return f"INSERT INTO {w} (a, c) VALUES ({rnd.randrange(99)}, '{rnd.choice('xyz')}')", True
+    if r < 0.75:
+        return f"DELETE FROM {w} WHERE a < {rnd.randrange(20)}", True
+    return f"SELECT * FROM {w} WHERE c {rnd.choice('=<>')} 'y' ORDER BY a", True
 
 
 stmts = [(s, True) for s in setup] + [
-    grow() if rnd.random() < 0.05 else select() if rnd.random() < 0.6 else (change(), True) for _ in range(count)
+    grow() if rnd.random() < 0.08 else select() if rnd.random() < 0.6 else (change(), True) for _ in range(count)
 ]
 ours = subprocess.run([shell], input="\n".join(re.sub("[⟦⟧]", "", s) for s, _ in stmts) + "\n", capture_output=True, text=True, check=True)
 ours = ours.stdout.splitlines()
@@ -377,7 +387,7 @@ for (sql, ordered), got in zip(stmts, ours):
         if got in ("error Unique", "error NotNull"):
             got = want  # which of a row's faults is named first differs
     except sqlite3.OperationalError as e:
-        want = "error IndexExists" if "already exists" in str(e) else "error NoSuchIndex" if "no such index" in str(e) else "error DuplicateColumn" if "duplicate column" in str(e) else "error NotNull" if "NOT NULL" in str(e) else str(e)
+        want = "error TableExists" if "already another table" in str(e) else "error NoSuchTable" if "no such table" in str(e) else "error NoSuchColumn" if "no such column" in str(e) else "error PrimaryKey" if "PRIMARY KEY" in str(e) else "error IndexExists" if "already exists" in str(e) else "error NoSuchIndex" if "no such index" in str(e) else "error DuplicateColumn" if "duplicate column" in str(e) else "error NotNull" if "NOT NULL" in str(e) else str(e)
     kinds[got.split()[0]] = kinds.get(got.split()[0], 0) + 1
     if got != want:
         bad += 1

@@ -35,6 +35,7 @@ pub mod query;
 #[cfg(verus_only)]
 pub mod reach;
 pub mod refmap;
+pub mod reshape;
 pub mod scan;
 pub mod schema;
 pub mod sem;

@@ -249,7 +249,7 @@ proof fn lemma_make_index(sc: SSchema, table: Name, name: Name, cols: Seq<Name>,
                 assert(t[i] == sc.idx[i]);
             }
         }
-        assert forall|i: int| 0 <= i < t.len() implies 0 < (#[trigger] t[i]).cols.len() <= n by {
+        assert forall|i: int| 0 <= i < t.len() implies 0 < (#[trigger] t[i]).cols.len() <= MAX_COLS by {
             if i < sc.idx.len() {
                 assert(t[i] == sc.idx[i]);
             }
@@ -1088,6 +1088,40 @@ fn exec_delete<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, wher: &Option<P
     run_delete(m, table, sc, pred, Ghost(b0), Ghost(db))
 }
 
+#[verifier::spinoff_prover]
+fn exec_reshape<M: OrderedMap>(m: &mut Meter<M>, table: &Vec<u8>, act: &Alter, Ghost(args): Ghost<SArgs>, Ghost(db): Ghost<SDb>) -> (r: Result<
+    Out,
+    DbErr<M::Error>,
+>)
+    requires
+        ready(*old(m), db),
+    ensures
+        final(m).base() == old(m).base(),
+        ran(*old(m), *final(m), db, sem_one(SStmt::Alter { table: table@, act: act@ }, args, db), r),
+        paid(old(m).work(), final(m).work(), cost_one(SStmt::Alter { table: table@, act: act@ }, args, db), r),
+{
+    hide(sem_one);
+    hide(stores);
+    hide(db_wf);
+    hide(schema_wf);
+    hide(reshape_cost);
+    proof {
+        lemma_cost_reshape(table@, act@, args, db);
+        lemma_sem_reshape(table@, act@, args, db);
+        assert(!db.dom().contains(table@) ==> alter_sem(table@, act@, db) == Err::<SDb, SqlErr>(SqlErr::NoSuchTable)) by {
+            reveal(alter_sem);
+        }
+    }
+    let sc = match need_schema(m, table, Ghost(db)) {
+        Ok(x) => x,
+        Err(e) => return Err(e),
+    };
+    match crate::reshape::reshape_exec(m, table, sc, act, Ghost(db)) {
+        Ok(_) => Ok(Out::Done),
+        Err(e) => Err(e),
+    }
+}
+
 // ---- SELECT ----
 
 pub open spec fn tab_names(tabs: Seq<Tab>) -> Seq<Name> {
@@ -1558,6 +1592,18 @@ proof fn lemma_alter_wf(table: Name, word: bool, col: SColDef, args: SArgs, db: 
 }
 
 #[verifier::spinoff_prover]
+proof fn lemma_reshape_wf(table: Name, act: SAlter, args: SArgs, db: SDb)
+    requires
+        db_wf(db),
+    ensures
+        sem_one(SStmt::Alter { table, act }, args, db) matches Ok(w) ==> db_wf(w.0),
+{
+    hide(sem_one);
+    lemma_sem_reshape(table, act, args, db);
+    crate::reshape::lemma_alter_ok(table, act, db);
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_insert_wf(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr>>, args: SArgs, db: SDb)
     requires
         db_wf(db),
@@ -1647,6 +1693,9 @@ proof fn lemma_sem_one_wf(q: SStmt, args: SArgs, db: SDb)
         },
         SStmt::AddColumn { table, word, col } => {
             lemma_alter_wf(table, word, col, args, db);
+        },
+        SStmt::Alter { table, act } => {
+            lemma_reshape_wf(table, act, args, db);
         },
         SStmt::DropIndex { name, table } => {
             lemma_drop_index_wf(name, table, args, db);
@@ -1817,6 +1866,7 @@ fn execute_one<M: OrderedMap>(m: &mut Meter<M>, q: &Stmt, args: Args, Ghost(db):
         Stmt::CreateIndex { name, table, cols, uniq } => exec_create_index(m, name, table, cols, *uniq, Ghost(args@), Ghost(db)),
         Stmt::DropIndex { name, table } => exec_drop_index(m, name, table, Ghost(args@), Ghost(db)),
         Stmt::AddColumn { table, word: _, col } => exec_alter(m, table, Ghost(q@->word), col, Ghost(args@), Ghost(db)),
+        Stmt::Alter { table, act } => exec_reshape(m, table, act, Ghost(args@), Ghost(db)),
         Stmt::Insert { table, cols, rows } => exec_insert(m, table, cols, rows, args, Ghost(db)),
         Stmt::InsertSelect { table, cols, q } => exec_insert_select(m, table, cols, q, args, Ghost(db)),
         Stmt::Upsert { src, on } => crate::upsert::exec_upsert(m, src, on, args, Ghost(db)),

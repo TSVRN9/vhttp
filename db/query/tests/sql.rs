@@ -378,6 +378,46 @@ fn left_join() {
 }
 
 #[test]
+fn rename_and_drop_column() {
+    let mut db = Db::new(&["CREATE TABLE p (a TEXT, b INT DEFAULT 7, c INT, d INT UNIQUE, PRIMARY KEY (c, a))", "CREATE INDEX i ON p (d, b)", "CREATE INDEX j ON p (d, c)"]);
+    db.rows("INSERT INTO p VALUES ('x', 1, 2, 5), ('y', 1, 2, 6), ('x', 2, 1, 7)");
+    // a table by another name, with its rows and indexes
+    db.rows("ALTER TABLE p RENAME TO q");
+    assert_eq!(db.err("SELECT * FROM p"), "table");
+    assert_eq!(db.rows("SELECT * FROM q"), "x,2,1,7;x,1,2,5;y,1,2,6");
+    assert_eq!(db.rows("SELECT a FROM q WHERE d = 6"), "y");
+    assert_eq!(db.err("INSERT INTO q VALUES ('z', 1, 1, 6)"), "unique");
+    // a column by another name
+    db.rows("ALTER TABLE q RENAME COLUMN a TO name");
+    db.rows("ALTER TABLE q RENAME b TO to");
+    assert_eq!(db.rows("SELECT name, to FROM q WHERE c = 1"), "x,2");
+    db.rows("ALTER TABLE q RENAME to TO rename");
+    db.rows("ALTER TABLE q RENAME rename TO b");
+    assert_eq!(db.err("ALTER TABLE q RENAME b TO b"), "duplicate");
+    assert_eq!(db.err("ALTER TABLE q RENAME nope TO x"), "column");
+    // a column less: the index `i` had it and goes too, `j` and the UNIQUE one stay
+    db.rows("ALTER TABLE q DROP COLUMN b");
+    assert_eq!(db.rows("SELECT * FROM q"), "x,1,7;x,2,5;y,2,6");
+    assert_eq!(db.err("DROP INDEX i ON q"), "no index");
+    assert_eq!(db.rows("SELECT name FROM q WHERE d = 5 AND c = 2"), "x");
+    assert_eq!(db.err("INSERT INTO q VALUES ('z', 1, 6)"), "unique");
+    db.rows("DROP INDEX j ON q");
+    db.rows("INSERT INTO q VALUES ('z', 1, 8)");
+    assert_eq!(db.rows("SELECT name FROM q WHERE c = 1"), "x;z");
+    // what is UNIQUE is so no more without its column
+    db.rows("ALTER TABLE q DROP d");
+    assert_eq!(db.rows("SELECT * FROM q"), "x,1;z,1;x,2;y,2");
+    assert_eq!(db.err("ALTER TABLE q DROP c"), "primary key");
+    assert_eq!(db.err("ALTER TABLE q DROP nope"), "column");
+    assert_eq!(db.err("ALTER TABLE nope DROP c"), "table");
+    db.rows("CREATE TABLE p (a INT PRIMARY KEY)");
+    assert_eq!(db.err("ALTER TABLE p RENAME TO q"), "other");
+    assert_eq!(db.err("ALTER TABLE p RENAME TO p"), "other");
+    assert_eq!(db.err("ALTER TABLE p RENAME TO"), "syntax");
+    assert_eq!(db.err("ALTER TABLE p DROP TO x"), "syntax");
+}
+
+#[test]
 fn right_and_full_join() {
     let mut db = Db::new(T);
     db.rows("CREATE TABLE u (k INT PRIMARY KEY, t INT, s TEXT)");

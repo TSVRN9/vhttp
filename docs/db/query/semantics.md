@@ -11,7 +11,7 @@ used by ORDER BY, MIN/MAX, GROUP BY and primary keys. Comparison operators in ex
 
 ## Statements
 
-`CREATE TABLE` (with `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `DEFAULT`), `DROP TABLE`, `ALTER TABLE t ADD [COLUMN] c`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `INSERT .. SELECT`, both with `ON CONFLICT [(cols)] DO NOTHING` or `DO UPDATE SET .. [WHERE ..]`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `{LEFT | RIGHT | FULL} [OUTER] JOIN .. ON`, `WHERE`,
+`CREATE TABLE` (with `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `DEFAULT`), `DROP TABLE`, `ALTER TABLE t ADD [COLUMN] c`, `.. RENAME TO u`, `.. RENAME [COLUMN] a TO b`, `.. DROP [COLUMN] a`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `INSERT .. SELECT`, both with `ON CONFLICT [(cols)] DO NOTHING` or `DO UPDATE SET .. [WHERE ..]`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `{LEFT | RIGHT | FULL} [OUTER] JOIN .. ON`, `WHERE`,
 `GROUP BY`, `HAVING`, `COUNT/SUM/AVG/MIN/MAX`, `COUNT/SUM/AVG(DISTINCT x)`, `ORDER BY`, `LIMIT .. OFFSET`; expressions have `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE`,
 `CASE` in both forms, `SELECT DISTINCT`, `UNION [ALL]`, `COALESCE`, `ABS`, `LENGTH`, `LOWER`, `UPPER`; parameters are `$1`, `$2`, ... The grammar is a printer
 (`y_*`: the tokens a tree stands for) with conditions (`wf_*`: precedence, nesting at most 200). `parse` finds the tree of a
@@ -49,6 +49,9 @@ text or shows there is none, and no text has two (`lemma_unambiguous`).
 | Rows that have a NULL in the columns of a UNIQUE index do not clash | the SQL standard, PostgreSQL, SQLite |
 | `UNIQUE` in CREATE TABLE is a UNIQUE index named `unique_1`, `unique_2`, ..: first those of columns, then those of the table | an index is what enforces it in every engine; so there is one mechanism, `DROP INDEX` lifts it, and the names are fixed by the statement |
 | A `DEFAULT` is a literal, checked for its type by CREATE TABLE, one per column, before, between or after the other constraints | SQLite's rule but for the parentheses; nothing is evaluated later. It is kept in the schema's row in place of the NOT NULL flag, which moves into the type code (`layout::col_code`), so a table without one is stored as before there was any. `VALUES (DEFAULT)` is not there: leave the column out |
+| `DROP COLUMN` takes the indexes and UNIQUEs that have the column with it (`sem::less_cols`); a column of the primary key stays (`PrimaryKey`) | PostgreSQL's rule. SQLite refuses if there is an index, but then an index that is not UNIQUE would change what a statement does, and `blind::lemma_indexes_do_not_show` says none does |
+| `RENAME TO` and `DROP COLUMN` write the table anew (`reshape::rebuild`); `RENAME COLUMN` writes the schema only | a table's name is in each of its keys. A number in its place would make renaming one write, and is a new format; it is worth that only once something else needs one |
+| RENAME and TO are no keywords | a column can be called `to`. `RENAME to TO b` has a name more than `RENAME TO b` |
 | `ALTER TABLE .. ADD COLUMN` writes every row again with the DEFAULT (`alter.rs`); a new column can be neither PRIMARY KEY nor UNIQUE (error `Unique`; add a UNIQUE index after), and NOT NULL without a DEFAULT only if the table is empty | SQLite's rules. SQLite leaves the rows short and fills them in when they are read: that is faster, but then the bytes of a row no longer follow from the database alone (`layout::stores`) |
 | Uniqueness is checked at the end of an UPDATE | the SQL standard; `SET id = id + 1` works (it fails in SQLite, depending on row order) |
 | Without ORDER BY, LIMIT stops the query early, so an error in a later row is not reported | what engines do; stated in the semantics, not left to the executor |
@@ -155,6 +158,9 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
 | DROP TABLE of `n` rows | `n(1 + k) + 2` | `n(1 + k) + 1` | | 1 |
 | CREATE INDEX, DROP INDEX | `2n + 2` | `n + 1` | | `n` |
 | ALTER TABLE ADD COLUMN | `n + 2` | `n + 1` | | `n` |
+| ALTER TABLE RENAME COLUMN | 1 | 1 | | |
+| ALTER TABLE DROP COLUMN | `n + 2n(1 + k) + 3` | `2n(1 + k) + 2` | | `n + 1` |
+| ALTER TABLE RENAME TO | 1 more | the same | | the same |
 | CREATE UNIQUE INDEX | `3n + 3` | `n + 1` | `n lg(n) + n` | `n` |
 | INSERT of `r` rows | `1 + r + 3rk` | `2r(1 + k)` | | `r` |
 | INSERT .. SELECT of `r` rows | the SELECT, and as above | as above | the SELECT's | the SELECT's and `r` |
@@ -209,7 +215,7 @@ The most used first:
 2. **`INTERSECT` and `EXCEPT`**.
 3. **`CHECK` and foreign keys**: a CHECK needs an expression in the stored schema, that is a codec for `RExpr`; a foreign key needs a read of the
    other table for each row written, and a refusal proved exact as for UNIQUE.
-4. The other forms of `ALTER TABLE` (`RENAME`, `DROP COLUMN`), `JOIN .. USING`, `NATURAL JOIN`.
+4. The other forms of `ALTER TABLE` (a column's type, its DEFAULT, constraints), `JOIN .. USING`, `NATURAL JOIN`.
 5. Decimals, floating point, dates and other functions: there is no type for their results.
 
 Limits: an expression tree of height 200, so about as many items in one IN list, 1000 columns, 64 tables in a FROM clause, 64 bytes in the
