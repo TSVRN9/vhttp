@@ -1,5 +1,9 @@
 //! The query layer of the verified database: a SQL subset over an abstract ordered map (docs/db/query/interface.md).
+pub mod ast;
 pub mod codec;
+pub mod grammar;
 pub mod map;
+pub mod parse_expr;
 pub mod refmap;
+pub mod syn;
 pub mod val;
