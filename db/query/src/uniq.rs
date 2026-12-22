@@ -374,6 +374,9 @@ proof fn lemma_long_back(m: Map<Bytes, Bytes>, db: SDb, n: Name, x: SIndex, r: S
     hide(whole);
     hide(ix_cols);
     hide(index_at);
+    hide(clashes);
+    hide(enc_vals);
+    hide(key_of);
     hide(clash);
     let c = enc_vals(ix_cols(x, r));
     lemma_long_key(ix_head(n, x.name), c, s);

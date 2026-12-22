@@ -71,6 +71,10 @@ fn counted<M: OrderedMap>(m: &mut M, q: &Stmt, params: &Vec<Value>, Ghost(db): G
         ran(*old(m), *final(m), db, sem(q@, vals(params@), db), r),
         within(old(toll)@, final(toll)@, 1, cost(q@, vals(params@), db)),
 {
+    hide(db_wf);
+    hide(db_query::layout::stores);
+    hide(sem);
+    hide(cost);
     let mut c = Meter::new(m);
     proof {
         c.lemma_map();
@@ -85,14 +89,14 @@ fn counted<M: OrderedMap>(m: &mut M, q: &Stmt, params: &Vec<Value>, Ghost(db): G
     r
 }
 
-/// Runs a statement in the open transaction `t`, which holds a SQL database. With `goes_on` the transaction goes on after an
+/// Runs a statement in the open transaction `t`, which holds a SQL database. With `go_on` the transaction goes on after an
 /// error of SQL: then the store forgets what the statement wrote, and a transaction that only failed is one that only read.
 pub fn statement<S: VersionedStore>(
     db: &mut TxnDb<S>,
     t: u64,
     q: &Option<Stmt>,
     params: &Vec<Value>,
-    goes_on: bool,
+    go_on: bool,
     Ghost(sql): Ghost<Seq<u8>>,
     toll: &mut Ghost<Toll>,
 ) -> (r: Result<Out, DbErr<dbspec::seams::DbError>>)
@@ -114,7 +118,7 @@ pub fn statement<S: VersionedStore>(
             match r {
                 Ok(o) => is_rel(e) && means(sql, vals(params@), d) == Ok::<(SDb, SOut), SqlErr>((rel(e), o@)) && (over_long(rel(e))
                     ==> over_long(d)),
-                Err(DbErr::Sql(x)) => is_rel(e) && rel(e) == d && (goes_on ==> e == old(db).seen(t as nat)) && means(sql, vals(params@), d) == Err::<(SDb, SOut), SqlErr>(x),
+                Err(DbErr::Sql(x)) => is_rel(e) && rel(e) == d && (go_on ==> e == old(db).seen(t as nat)) && means(sql, vals(params@), d) == Err::<(SDb, SOut), SqlErr>(x),
                 Err(DbErr::Store(e)) => e is TooBig && too_long(sql, vals(params@), d) || (e is Read || e is Corrupt) && old(db).faulty(),
             }
         }),
@@ -129,7 +133,7 @@ pub fn statement<S: VersionedStore>(
         None => return Err(DbErr::Sql(SqlErr::Syntax)),
         Some(q) => q,
     };
-    if goes_on {
+    if go_on {
         db.savepoint(t);
         proof {
             lemma_rest(old(db), db, t as nat);
@@ -168,7 +172,7 @@ pub fn statement<S: VersionedStore>(
             return Err(DbErr::Store(dbspec::seams::DbError::TooBig));
         }
     }
-    if goes_on && matches!(r, Err(DbErr::Sql(_))) {
+    if go_on && matches!(r, Err(DbErr::Sql(_))) {
         let ghost b = *db;
         db.undo(t);
         proof {

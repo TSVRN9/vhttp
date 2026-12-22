@@ -1,5 +1,6 @@
 //! Name resolution and type checking, proved equal to `sem::bind_*`.
 use crate::ast::*;
+use crate::dml::copy_expr;
 use crate::eval::*;
 use crate::lex::same;
 use crate::schema::*;
@@ -77,6 +78,14 @@ fn bin_ty_exec(o: BinOp, a: OTy, b: OTy) -> (r: Result<Ty, SqlErr>)
         } else {
             Err(SqlErr::WrongType)
         }
+    } else if matches!(o, BinOp::Like) {
+        if fits_exec(a, Ty::Text) && fits_exec(b, Ty::Text) {
+            Ok(Ty::Bool)
+        } else {
+            Err(SqlErr::WrongType)
+        }
+    } else if matches!(o, BinOp::Comma | BinOp::Then | BinOp::When | BinOp::Else) {
+        Err(SqlErr::Syntax)
     } else {
         match (a, b) {
             (Some(x), Some(y)) => if x == y {
@@ -94,7 +103,7 @@ fn agg_ty_exec(f: AggFn, arg: OTy) -> (r: Result<OTy, SqlErr>)
         r == agg_ty(f, arg),
 {
     match f {
-        AggFn::Count => Ok(Some(Ty::Int)),
+        AggFn::Count | AggFn::CountDistinct => Ok(Some(Ty::Int)),
         AggFn::Sum => if fits_exec(arg, Ty::Int) {
             Ok(Some(Ty::Int))
         } else {
@@ -156,11 +165,275 @@ fn bind_col(q: &Option<Vec<u8>>, c: &Vec<u8>, cx: &Env, Ghost(aggs): Ghost<Seq<A
     }
 }
 
+fn same_ty_exec(a: OTy, b: OTy) -> (r: bool)
+    ensures
+        r == same_ty(a, b),
+{
+    match (a, b) {
+        (Some(x), Some(y)) => x == y,
+        _ => true,
+    }
+}
+
+/// What `t` stands for next to the aggregates `aggs`.
+pub open spec fn tb(t: Typed, aggs: Seq<Agg>) -> Bound {
+    Bound { e: rv(t.0), ty: t.1, aggs: aggsv(aggs) }
+}
+
+fn b_bin_exec(o: BinOp, a: Typed, b: Typed, Ghost(x): Ghost<Seq<Agg>>, Ghost(aggs): Ghost<Seq<Agg>>) -> (r: Result<Typed, SqlErr>)
+    ensures
+        boundv(r, aggs) == b_bin(o, tb(a, x), tb(b, aggs)),
+{
+    match bin_ty_exec(o, a.1, b.1) {
+        Err(e) => Err(e),
+        Ok(t) => Ok((RExpr::Bin(o, Box::new(a.0), Box::new(b.0)), Some(t))),
+    }
+}
+
+fn b_not_exec(not: bool, e: XExpr) -> (r: XExpr)
+    ensures
+        rv(r) == b_not(not, rv(e)),
+{
+    if not {
+        RExpr::Not(Box::new(e))
+    } else {
+        e
+    }
+}
+
+fn repeats_exec(e: &PExpr) -> (r: bool)
+    ensures
+        r == repeats(ev(*e)),
+    decreases e,
+{
+    match e {
+        Expr::In(_, _, _) | Expr::Between(_, _, _, _) => true,
+        Expr::Case(b, x) => *b || repeats_exec(x),
+        Expr::Paren(x) | Expr::Not(x) | Expr::Neg(x) | Expr::IsNull(x, _) | Expr::Call(_, x) => repeats_exec(x),
+        Expr::Bin(_, l, r) | Expr::NotLike(l, r) => repeats_exec(l) || repeats_exec(r),
+        _ => false,
+    }
+}
+
+fn fun_of_exec(f: &Vec<u8>) -> (r: Option<Fun>)
+    ensures
+        r == fun_of(f@),
+{
+    if same(f.as_slice(), b"abs") {
+        Some(Fun::Abs)
+    } else if same(f.as_slice(), b"length") {
+        Some(Fun::Length)
+    } else if same(f.as_slice(), b"lower") {
+        Some(Fun::Lower)
+    } else if same(f.as_slice(), b"upper") {
+        Some(Fun::Upper)
+    } else {
+        None
+    }
+}
+
+fn b_fun_exec(f: Fun, b: Typed, Ghost(aggs): Ghost<Seq<Agg>>) -> (r: Result<Typed, SqlErr>)
+    ensures
+        boundv(r, aggs) == b_fun(f, tb(b, aggs)),
+{
+    let (from, to) = match f {
+        Fun::Abs => (Ty::Int, Ty::Int),
+        Fun::Length => (Ty::Text, Ty::Int),
+        _ => (Ty::Text, Ty::Text),
+    };
+    if fits_exec(b.1, from) {
+        Ok((RExpr::Fun(f, Box::new(b.0)), Some(to)))
+    } else {
+        Err(SqlErr::WrongType)
+    }
+}
+
+fn b_coalesce_exec(a: Typed, b: Typed, Ghost(x): Ghost<Seq<Agg>>, Ghost(aggs): Ghost<Seq<Agg>>) -> (r: Result<Typed, SqlErr>)
+    ensures
+        boundv(r, aggs) == b_coalesce(tb(a, x), tb(b, aggs)),
+{
+    if same_ty_exec(a.1, b.1) {
+        Ok((RExpr::Coalesce(Box::new(a.0), Box::new(b.0)), if a.1.is_none() { b.1 } else { a.1 }))
+    } else {
+        Err(SqlErr::WrongType)
+    }
+}
+
+pub open spec fn otv(x: Option<&Typed>) -> Option<(SRExpr, OTy)> {
+    match x {
+        Some(t) => Some((rv(t.0), t.1)),
+        None => None,
+    }
+}
+
+fn b_when_exec(x: Option<&Typed>, c: Typed, Ghost(aggs): Ghost<Seq<Agg>>) -> (r: Result<Typed, SqlErr>)
+    ensures
+        boundv(r, aggs) == b_when(otv(x), tb(c, aggs)),
+{
+    match x {
+        Some(t) => b_bin_exec(BinOp::Eq, (copy_expr(&t.0), t.1), c, Ghost(aggs), Ghost(aggs)),
+        None => if fits_exec(c.1, Ty::Bool) {
+            Ok(c)
+        } else {
+            Err(SqlErr::WrongType)
+        },
+    }
+}
+
+fn b_if_exec(c: XExpr, v: Typed, els: Typed, Ghost(x): Ghost<Seq<Agg>>, Ghost(aggs): Ghost<Seq<Agg>>) -> (r: Result<Typed, SqlErr>)
+    ensures
+        boundv(r, aggs) == b_if(rv(c), tb(v, aggs), tb(els, x)),
+{
+    if same_ty_exec(v.1, els.1) {
+        Ok((RExpr::If(Box::new(c), Box::new(v.0), Box::new(els.0)), if v.1.is_none() { els.1 } else { v.1 }))
+    } else {
+        Err(SqlErr::WrongType)
+    }
+}
+
+fn bind_in_exec(x: &Typed, l: &PExpr, cx: &Env, aggs: &mut Vec<Agg>) -> (r: Result<Typed, SqlErr>)
+    ensures
+        boundv(r, final(aggs)@) == bind_in(rv(x.0), x.1, ev(*l), cx@, aggsv(old(aggs)@)),
+    decreases l, 9int,
+{
+    let ghost g0 = aggs@;
+    match l {
+        Expr::Bin(BinOp::Comma, s, last) => match bind_in_exec(x, s, cx, aggs) {
+            Err(e) => Err(e),
+            Ok(a) => {
+                let ghost g1 = aggs@;
+                match bind_exec(last, cx, aggs) {
+                    Err(e) => Err(e),
+                    Ok(b) => match b_bin_exec(BinOp::Eq, (copy_expr(&x.0), x.1), b, Ghost(g0), Ghost(aggs@)) {
+                        Err(e) => Err(e),
+                        Ok(b) => b_bin_exec(BinOp::Or, a, b, Ghost(g1), Ghost(aggs@)),
+                    },
+                }
+            },
+        },
+        _ => match bind_exec(l, cx, aggs) {
+            Err(e) => Err(e),
+            Ok(b) => b_bin_exec(BinOp::Eq, (copy_expr(&x.0), x.1), b, Ghost(g0), Ghost(aggs@)),
+        },
+    }
+}
+
+fn bind_coalesce_exec(l: &PExpr, cx: &Env, aggs: &mut Vec<Agg>) -> (r: Result<Typed, SqlErr>)
+    ensures
+        boundv(r, final(aggs)@) == bind_coalesce(ev(*l), cx@, aggsv(old(aggs)@)),
+    decreases l, 9int,
+{
+    match l {
+        Expr::Bin(BinOp::Comma, s, last) => match bind_coalesce_exec(s, cx, aggs) {
+            Err(e) => Err(e),
+            Ok(a) => {
+                let ghost g1 = aggs@;
+                match bind_exec(last, cx, aggs) {
+                    Err(e) => Err(e),
+                    Ok(b) => b_coalesce_exec(a, b, Ghost(g1), Ghost(aggs@)),
+                }
+            },
+        },
+        _ => bind_exec(l, cx, aggs),
+    }
+}
+
+/// `CASE x` compares: the left end of the body.
+fn case_of_exec(b: &PExpr) -> (r: &PExpr)
+    ensures
+        ev(*r) == case_of(ev(*b)),
+        *r == *b || is_smaller_than(*r, *b),
+    decreases b,
+{
+    match b {
+        Expr::Bin(BinOp::When, l, _) => case_of_exec(l),
+        _ => b,
+    }
+}
+
+fn bind_case_exec(arms: &PExpr, x: Option<&Typed>, cx: &Env, els: Typed, aggs: &mut Vec<Agg>) -> (r: Result<Typed, SqlErr>)
+    ensures
+        boundv(r, final(aggs)@) == bind_case(ev(*arms), otv(x), cx@, tb(els, old(aggs)@)),
+    decreases arms, 9int,
+{
+    proof {
+        reveal_with_fuel(ev, 3);
+    }
+    let ghost g0 = aggs@;
+    let (before, arm): (Option<&PExpr>, &PExpr) = match arms {
+        Expr::Bin(BinOp::When, l, r) => (Some(&**l), &**r),
+        _ => (None, arms),
+    };
+    match arm {
+        Expr::Bin(BinOp::Then, c, v) => {
+            let v = bind_exec(v, cx, aggs)?;
+            let c = bind_exec(c, cx, aggs)?;
+            let c = b_when_exec(x, c, Ghost(aggs@))?;
+            let r = b_if_exec(c.0, v, els, Ghost(g0), Ghost(aggs@))?;
+            match before {
+                Some(l) => if x.is_some() && !matches!(l, Expr::Bin(BinOp::When, _, _)) {
+                    Ok(r)
+                } else {
+                    bind_case_exec(l, x, cx, r, aggs)
+                },
+                None => if x.is_some() {
+                    Err(SqlErr::Syntax)
+                } else {
+                    Ok(r)
+                },
+            }
+        },
+        _ => Err(SqlErr::Syntax),
+    }
+}
+
+/// `body` of `CASE body END`, or of `CASE WHEN body END`.
+fn bind_whole_case(of: bool, b: &Box<PExpr>, cx: &Env, aggs: &mut Vec<Agg>) -> (r: Result<Typed, SqlErr>)
+    ensures
+        boundv(r, final(aggs)@) == bind(Expr::Case(of, Box::new(ev(**b))), cx@, aggsv(old(aggs)@)),
+    decreases **b, 10int,
+{
+    proof {
+        reveal_with_fuel(ev, 2);
+    }
+    let (els, arms): (Typed, &PExpr) = match &**b {
+        Expr::Bin(BinOp::Else, l, e) => (bind_exec(e, cx, aggs)?, &**l),
+        x => ((RExpr::Lit(Val::Null), None), x),
+    };
+    if !of {
+        return bind_case_exec(arms, None, cx, els, aggs);
+    }
+    let x = case_of_exec(arms);
+    if repeats_exec(x) {
+        return Err(SqlErr::TooMany);
+    }
+    let x = bind_exec(x, cx, aggs)?;
+    bind_case_exec(arms, Some(&x), cx, els, aggs)
+}
+
+/// Binds the operand of a comparison that repeats it.
+fn bind_operand(x: &PExpr, cx: &Env, aggs: &mut Vec<Agg>) -> (r: Result<Typed, SqlErr>)
+    ensures
+        boundv(r, final(aggs)@) == if repeats(ev(*x)) {
+            Err(SqlErr::TooMany)
+        } else {
+            bind(ev(*x), cx@, aggsv(old(aggs)@))
+        },
+    decreases x, 9int,
+{
+    if repeats_exec(x) {
+        Err(SqlErr::TooMany)
+    } else {
+        bind_exec(x, cx, aggs)
+    }
+}
+
 /// Binds `e`; the aggregates it finds are appended to `aggs`.
+#[verifier::spinoff_prover]
 pub fn bind_exec(e: &PExpr, cx: &Env, aggs: &mut Vec<Agg>) -> (r: Result<Typed, SqlErr>)
     ensures
         boundv(r, final(aggs)@) == bind(ev(*e), cx@, aggsv(old(aggs)@)),
-    decreases e,
+    decreases e, 5int,
 {
     proof {
         reveal_with_fuel(ev, 2);
@@ -218,15 +491,11 @@ pub fn bind_exec(e: &PExpr, cx: &Env, aggs: &mut Vec<Agg>) -> (r: Result<Typed, 
                 }
             },
         },
-        Expr::Bin(o, l, r) => match bind_exec(l, cx, aggs) {
-            Err(e) => Err(e),
-            Ok((a, s)) => match bind_exec(r, cx, aggs) {
-                Err(e) => Err(e),
-                Ok((b, t)) => match bin_ty_exec(*o, s, t) {
-                    Err(e) => Err(e),
-                    Ok(t) => Ok((RExpr::Bin(*o, Box::new(a), Box::new(b)), Some(t))),
-                },
-            },
+        Expr::Bin(o, l, r) => {
+            let a = bind_exec(l, cx, aggs)?;
+            let ghost g = aggs@;
+            let b = bind_exec(r, cx, aggs)?;
+            b_bin_exec(*o, a, b, Ghost(g), Ghost(aggs@))
         },
         Expr::CountStar => b_agg_exec(cx, AggFn::Count, RExpr::Lit(Val::Bool(true)), Some(Ty::Int), aggs),
         Expr::Agg(f, x) => {
@@ -241,6 +510,78 @@ pub fn bind_exec(e: &PExpr, cx: &Env, aggs: &mut Vec<Agg>) -> (r: Result<Typed, 
                 },
             }
         },
+        _ => bind_more(e, cx, aggs),
+    }
+}
+
+#[verifier::spinoff_prover]
+fn bind_between(e: &PExpr, cx: &Env, aggs: &mut Vec<Agg>) -> (r: Result<Typed, SqlErr>)
+    requires
+        e is Between,
+    ensures
+        boundv(r, final(aggs)@) == bind(ev(*e), cx@, aggsv(old(aggs)@)),
+    decreases e, 3int,
+{
+    hide(b_bin);
+    hide(repeats);
+    match e {
+        Expr::Between(x, not, l, r) => {
+            let x = bind_operand(x, cx, aggs)?;
+            let ghost g = aggs@;
+            let a = bind_exec(l, cx, aggs)?;
+            let ghost h = aggs@;
+            let b = bind_exec(r, cx, aggs)?;
+            let y = (copy_expr(&x.0), x.1);
+            let p = b_bin_exec(BinOp::Ge, x, a, Ghost(g), Ghost(h));
+            let q = b_bin_exec(BinOp::Le, y, b, Ghost(g), Ghost(aggs@));
+            match (p, q) {
+                (Err(e), _) => Err(e),
+                (_, Err(e)) => Err(e),
+                (Ok(p), Ok(q)) => Ok((b_not_exec(*not, RExpr::Bin(BinOp::And, Box::new(p.0), Box::new(q.0))), Some(Ty::Bool))),
+            }
+        },
+        _ => Err(SqlErr::Syntax),
+    }
+}
+
+/// The comparisons that are not a `Bin`, CASE and functions.
+#[verifier::spinoff_prover]
+fn bind_more(e: &PExpr, cx: &Env, aggs: &mut Vec<Agg>) -> (r: Result<Typed, SqlErr>)
+    requires
+        e is NotLike || e is In || e is Between || e is Case || e is Call,
+    ensures
+        boundv(r, final(aggs)@) == bind(ev(*e), cx@, aggsv(old(aggs)@)),
+    decreases e, 4int,
+{
+    hide(b_bin);
+    hide(repeats);
+    match e {
+        Expr::NotLike(l, r) => {
+            let a = bind_exec(l, cx, aggs)?;
+            let ghost g = aggs@;
+            let b = bind_exec(r, cx, aggs)?;
+            let x = b_bin_exec(BinOp::Like, a, b, Ghost(g), Ghost(aggs@))?;
+            Ok((b_not_exec(true, x.0), x.1))
+        },
+        Expr::In(x, not, l) => {
+            let a = bind_operand(x, cx, aggs)?;
+            let b = bind_in_exec(&a, l, cx, aggs)?;
+            Ok((b_not_exec(*not, b.0), b.1))
+        },
+        Expr::Between(_, _, _, _) => bind_between(e, cx, aggs),
+        Expr::Case(of, b) => bind_whole_case(*of, b, cx, aggs),
+        Expr::Call(f, x) => if same(f.as_slice(), b"coalesce") {
+            bind_coalesce_exec(x, cx, aggs)
+        } else {
+            match fun_of_exec(f) {
+                None => Err(SqlErr::Syntax),
+                Some(f) => {
+                    let b = bind_exec(x, cx, aggs)?;
+                    b_fun_exec(f, b, Ghost(aggs@))
+                },
+            }
+        },
+        _ => Err(SqlErr::Syntax),
     }
 }
 
@@ -293,26 +634,56 @@ fn has_agg_exec(e: &PExpr) -> (r: bool)
 {
     match e {
         Expr::CountStar | Expr::Agg(_, _) => true,
-        Expr::Paren(x) | Expr::Not(x) | Expr::Neg(x) | Expr::IsNull(x, _) => has_agg_exec(x),
-        Expr::Bin(_, l, r) => has_agg_exec(l) || has_agg_exec(r),
+        Expr::Paren(x) | Expr::Not(x) | Expr::Neg(x) | Expr::IsNull(x, _) | Expr::Case(_, x) | Expr::Call(_, x) => has_agg_exec(x),
+        Expr::Bin(_, l, r) | Expr::NotLike(l, r) | Expr::In(l, _, r) => has_agg_exec(l) || has_agg_exec(r),
+        Expr::Between(x, _, a, b) => has_agg_exec(x) || has_agg_exec(a) || has_agg_exec(b),
         _ => false,
     }
 }
 
 // ---- FROM ----
 
+pub struct Step {
+    pub table: Vec<u8>,
+    pub width: usize,
+    pub to: usize,
+    pub on: XExpr,
+    pub left: bool,
+}
+
+impl View for Step {
+    type V = SStep;
+
+    open spec fn view(&self) -> SStep {
+        SStep { table: self.table@, width: self.width, to: self.to, on: rv(self.on), left: self.left }
+    }
+}
+
+pub open spec fn stepsv(s: Seq<Step>) -> Seq<SStep> {
+    s.map_values(|x: Step| x@)
+}
+
 pub struct From {
     pub tables: Vec<Vec<u8>>,
+    pub base: usize,
+    pub on: XExpr,
+    pub steps: Vec<Step>,
     pub known: Vec<Vec<u8>>,
     pub scope: Vec<ScopeCol>,
-    pub on: XExpr,
 }
 
 impl View for From {
     type V = SFrom;
 
     open spec fn view(&self) -> SFrom {
-        SFrom { tables: names(self.tables@), known: names(self.known@), scope: scopev(self.scope@), on: rv(self.on) }
+        SFrom {
+            tables: names(self.tables@),
+            base: self.base,
+            on: rv(self.on),
+            steps: stepsv(self.steps@),
+            known: names(self.known@),
+            scope: scopev(self.scope@),
+        }
     }
 }
 
@@ -320,8 +691,9 @@ pub fn from0_exec() -> (r: From)
     ensures
         r@ == from0(),
 {
-    let r = From { tables: Vec::new(), known: Vec::new(), scope: Vec::new(), on: RExpr::Lit(Val::Bool(true)) };
+    let r = From { tables: Vec::new(), base: 0, on: RExpr::Lit(Val::Bool(true)), steps: Vec::new(), known: Vec::new(), scope: Vec::new() };
     assert(r@.tables =~= Seq::empty());
+    assert(r@.steps =~= Seq::empty());
     assert(r@.known =~= Seq::empty());
     assert(r@.scope =~= Seq::empty());
     r
@@ -348,19 +720,19 @@ fn has_name(ns: &Vec<Vec<u8>>, n: &Vec<u8>) -> (r: bool)
 }
 
 /// `sem::add_table`, the table being there with the schema `sc`.
-pub fn add_table_exec(f: From, t: &TableRef, on: &Option<PExpr>, params: &Vec<Value>, sc: &Schema, Ghost(db): Ghost<SDb>) -> (r:
+#[verifier::spinoff_prover]
+pub fn add_table_exec(f: From, t: &TableRef, on: &Option<PExpr>, left: bool, params: &Vec<Value>, sc: &Schema, Ghost(db): Ghost<SDb>) -> (r:
     Result<From, SqlErr>)
     requires
         db.dom().contains(t.table@),
         db[t.table@].schema == sc@,
     ensures
         match r {
-            Ok(g) => add_table(f@, t@, oev(*on), vals(params@), db) == Ok::<SFrom, SqlErr>(g@) && g@.tables == f@.tables.push(
-                t.table@,
-            ),
-            Err(e) => add_table(f@, t@, oev(*on), vals(params@), db) == Err::<SFrom, SqlErr>(e),
+            Ok(g) => add_table(f@, t@, oev(*on), left, vals(params@), db) == Ok::<SFrom, SqlErr>(g@) && added(f, g, t.table@, left),
+            Err(e) => add_table(f@, t@, oev(*on), left, vals(params@), db) == Err::<SFrom, SqlErr>(e),
         },
 {
+    hide(bind_cond);
     let n = match &t.alias {
         Some(a) => a,
         None => &t.table,
@@ -368,27 +740,50 @@ pub fn add_table_exec(f: From, t: &TableRef, on: &Option<PExpr>, params: &Vec<Va
     if has_name(&f.known, n) {
         return Err(SqlErr::DuplicateTable);
     }
-    if f.tables.len() >= MAX_JOIN {
+    if f.known.len() >= MAX_JOIN {
         return Err(SqlErr::TooMany);
     }
-    let From { mut tables, mut known, mut scope, on: before } = f;
+    let From { mut tables, base, on: before, mut steps, mut known, mut scope } = f;
     push_scope(&mut scope, n, &sc.cols);
     let env = Env { scope: &scope, params, group: None };
-    match bind_plain(on, &env) {
-        Err(e) => Err(e),
-        Ok(b) => {
-            let ghost (t0, k0) = (tables@, known@);
-            tables.push(copy_bytes(t.table.as_slice()));
-            known.push(copy_bytes(n.as_slice()));
-            assert(names(tables@) =~= names(t0).push(t.table@));
-            assert(names(known@) =~= names(k0).push(n@));
-            let on = if on.is_none() {
-                before
-            } else {
-                RExpr::Bin(BinOp::And, Box::new(before), Box::new(b))
-            };
-            Ok(From { tables, known, scope, on })
-        },
+    let b = bind_plain(on, &env)?;
+    let ghost k0 = known@;
+    assert(stepsv(steps@).len() == steps@.len());
+    known.push(copy_bytes(n.as_slice()));
+    assert(names(known@) =~= names(k0).push(n@));
+    let to = scope.len();
+    if left || steps.len() > 0 {
+        let ghost s0 = steps@;
+        steps.push(Step { table: copy_bytes(t.table.as_slice()), width: sc.cols.len(), to, on: b, left });
+        assert(steps@.drop_last() =~= s0);
+        assert(stepsv(steps@) =~= stepsv(s0).push(steps@.last()@));
+        assert(scopev(scope@).len() == to);
+        assert(sc@.cols.len() == sc.cols@.len());
+        Ok(From { tables, base, on: before, steps, known, scope })
+    } else {
+        let ghost t0 = tables@;
+        tables.push(copy_bytes(t.table.as_slice()));
+        assert(names(tables@) =~= names(t0).push(t.table@));
+        assert(scopev(scope@).len() == to);
+        assert(stepsv(steps@).len() == 0);
+        let on = if on.is_none() {
+            before
+        } else {
+            RExpr::Bin(BinOp::And, Box::new(before), Box::new(b))
+        };
+        Ok(From { tables, base: to, on, steps, known, scope })
+    }
+}
+
+/// Where `add_table` puts the table `n`.
+pub open spec fn added(f: From, g: From, n: Name, left: bool) -> bool {
+    if left || f.steps@.len() > 0 {
+        &&& g@.tables == f@.tables
+        &&& g.steps@.len() == f.steps@.len() + 1
+        &&& g.steps@.drop_last() == f.steps@
+        &&& g.steps@.last().table@ == n
+    } else {
+        g@.tables == f@.tables.push(n) && g.steps@ == f.steps@
     }
 }
 
@@ -726,12 +1121,16 @@ fn bind_limit_exec(l: &Option<LimitC>, params: &Vec<Value>) -> (r: Result<Window
 
 pub struct Query {
     pub tables: Vec<Vec<u8>>,
+    pub base: usize,
+    pub on: XExpr,
+    pub steps: Vec<Step>,
     pub pred: XExpr,
     pub group: Option<(Vec<usize>, Vec<Agg>)>,
     pub having: XExpr,
     pub out: Vec<XExpr>,
     pub desc: Vec<bool>,
     pub names: Vec<Vec<u8>>,
+    pub distinct: bool,
     pub win: Window,
 }
 
@@ -741,6 +1140,9 @@ impl View for Query {
     open spec fn view(&self) -> SQuery {
         SQuery {
             tables: names(self.tables@),
+            base: self.base,
+            on: rv(self.on),
+            steps: stepsv(self.steps@),
             pred: rv(self.pred),
             group: match self.group {
                 Some(g) => Some((g.0@, aggsv(g.1@))),
@@ -750,9 +1152,80 @@ impl View for Query {
             out: rvs(self.out@),
             desc: self.desc@,
             names: names(self.names@),
+            distinct: self.distinct,
             win: self.win@,
         }
     }
+}
+
+fn same_val(a: &Value, b: &Value) -> (r: bool)
+    ensures
+        r == (a@ == b@),
+{
+    proof {
+        lemma_val_eq(a@, b@);
+    }
+    matches!(val_cmp_exec(a, b), core::cmp::Ordering::Equal)
+}
+
+fn same_expr(a: &XExpr, b: &XExpr) -> (r: bool)
+    ensures
+        r == (rv(*a) == rv(*b)),
+    decreases a,
+{
+    match (a, b) {
+        (RExpr::Lit(x), RExpr::Lit(y)) => same_val(x, y),
+        (RExpr::Col(x), RExpr::Col(y)) => *x == *y,
+        (RExpr::Not(x), RExpr::Not(y)) => same_expr(x, y),
+        (RExpr::Neg(x), RExpr::Neg(y)) => same_expr(x, y),
+        (RExpr::IsNull(x), RExpr::IsNull(y)) => same_expr(x, y),
+        (RExpr::Bin(o, x, u), RExpr::Bin(p, y, v)) => *o == *p && same_expr(x, y) && same_expr(u, v),
+        (RExpr::If(c, x, u), RExpr::If(d, y, v)) => same_expr(c, d) && same_expr(x, y) && same_expr(u, v),
+        (RExpr::Coalesce(x, u), RExpr::Coalesce(y, v)) => same_expr(x, y) && same_expr(u, v),
+        (RExpr::Fun(f, x), RExpr::Fun(g, y)) => *f == *g && same_expr(x, y),
+        _ => false,
+    }
+}
+
+fn order_listed_exec(es: &Vec<XExpr>, k: usize) -> (r: bool)
+    requires
+        k <= es@.len(),
+    ensures
+        r == order_listed(rvs(es@), k as int),
+{
+    let ghost s = rvs(es@);
+    let mut i = 0;
+    while i < k
+        invariant
+            i <= k <= es@.len(),
+            s == rvs(es@),
+            forall|x: int| 0 <= x < i ==> #[trigger] s.skip(k as int).contains(s[x]),
+        decreases k - i,
+    {
+        let mut j = k;
+        let mut found = false;
+        while j < es.len() && !found
+            invariant
+                i < k <= j <= es@.len(),
+                s == rvs(es@),
+                found ==> s.skip(k as int).contains(s[i as int]),
+                !found ==> forall|x: int| k <= x < j ==> s[x] != s[i as int],
+            decreases es@.len() - j + if found { 0int } else { 1 },
+        {
+            if same_expr(&es[i], &es[j]) {
+                found = true;
+                assert(s.skip(k as int)[j - k] == s[i as int]);
+            } else {
+                j += 1;
+            }
+        }
+        if !found {
+            assert(!s.skip(k as int).contains(s[i as int]));
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 fn desc_exec(o: &Vec<OrderItem>) -> (r: Vec<bool>)
@@ -781,12 +1254,90 @@ fn desc_exec(o: &Vec<OrderItem>) -> (r: Vec<bool>)
 }
 
 /// `sem::bind_select` after its FROM clause.
+/// `sem::early`
+fn early_exec(e: &XExpr, n: usize) -> (r: XExpr)
+    ensures
+        rv(r) == early(rv(*e), n),
+    decreases e,
+{
+    match e {
+        RExpr::Bin(BinOp::And, l, r) => RExpr::Bin(BinOp::And, Box::new(early_exec(l, n)), Box::new(early_exec(r, n))),
+        _ => if crate::plan::cols_below_exec(e, n) {
+            crate::dml::copy_expr(e)
+        } else {
+            RExpr::Lit(Val::Bool(true))
+        },
+    }
+}
+
+/// The steps with what they take over from WHERE (`sem::step_with`).
+fn steps_with(steps: Vec<Step>, w: &XExpr) -> (r: Vec<Step>)
+    ensures
+        stepsv(r@) == stepsv(steps@).map_values(|s: SStep| step_with(s, rv(*w))),
+{
+    let ghost all = steps@;
+    let mut steps = steps;
+    let mut out: Vec<Step> = Vec::new();
+    let mut i = 0;
+    let n = steps.len();
+    while i < n
+        invariant
+            i <= n == all.len(),
+            steps@ == all.skip(i as int),
+            out@.len() == i,
+            forall|j: int| 0 <= j < i ==> (#[trigger] out@[j])@ == step_with(all[j]@, rv(*w)),
+        decreases n - i,
+    {
+        let s = steps.remove(0);
+        assert(s == all[i as int]);
+        assert(steps@ =~= all.skip(i + 1));
+        out.push(
+            if s.left {
+                s
+            } else {
+                let e = early_exec(w, s.to);
+                Step { on: RExpr::Bin(BinOp::And, Box::new(s.on), Box::new(e)), ..s }
+            },
+        );
+        i += 1;
+    }
+    assert(stepsv(out@) =~= stepsv(all).map_values(|s: SStep| step_with(s, rv(*w))));
+    out
+}
+
+/// The parts of a query that come from FROM and WHERE: `on`, `steps` and `pred`.
+fn split_where(on: XExpr, base: usize, steps: Vec<Step>, w: XExpr) -> (r: (XExpr, Vec<Step>, XExpr))
+    ensures
+        rv(r.0) == RExpr::Bin(BinOp::And, Box::new(rv(on)), Box::new(early(rv(w), base))),
+        stepsv(r.1@) == stepsv(steps@).map_values(|s: SStep| step_with(s, rv(w))),
+        rv(r.2) == if steps@.len() == 0 {
+            RExpr::Bin(BinOp::And, Box::new(rv(on)), Box::new(rv(w)))
+        } else {
+            rv(w)
+        },
+{
+    let first = RExpr::Bin(BinOp::And, Box::new(crate::dml::copy_expr(&on)), Box::new(early_exec(&w, base)));
+    let none = steps.len() == 0;
+    let steps = steps_with(steps, &w);
+    let pred = if none {
+        RExpr::Bin(BinOp::And, Box::new(on), Box::new(w))
+    } else {
+        w
+    };
+    (first, steps, pred)
+}
+
+/// The steps of a query read the tables that those of its FROM do.
+pub open spec fn same_steps(a: Seq<SStep>, b: Seq<SStep>) -> bool {
+    a.len() == b.len() && forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]).table == b[i].table
+}
+
 pub fn bind_select_exec(q: &Select, f: From, params: &Vec<Value>, Ghost(db): Ghost<SDb>) -> (r: Result<Query, SqlErr>)
     requires
         bind_from(q@, vals(params@), db) == Ok::<SFrom, SqlErr>(f@),
     ensures
         match r {
-            Ok(b) => bind_select(q@, vals(params@), db) == Ok::<SQuery, SqlErr>(b@) && b.desc@.len() <= b.out@.len() && b@.tables == f@.tables,
+            Ok(b) => bind_select(q@, vals(params@), db) == Ok::<SQuery, SqlErr>(b@) && b.desc@.len() <= b.out@.len() && b@.tables == f@.tables && same_steps(b@.steps, f@.steps),
             Err(e) => bind_select(q@, vals(params@), db) == Err::<SQuery, SqlErr>(e),
         },
 {
@@ -815,16 +1366,24 @@ pub fn bind_select_exec(q: &Select, f: From, params: &Vec<Value>, Ghost(db): Gho
     }
     let win = bind_limit_exec(&q.limit, params)?;
     let desc = desc_exec(&q.order);
+    if q.distinct && !order_listed_exec(&l.es, q.order.len()) {
+        return Err(SqlErr::NotGrouped);
+    }
     let group = if grouped { Some((g, aggs)) } else { None };
-    let From { tables, known: _, scope: _, on } = f;
+    let From { tables, base, on, steps, known: _, scope: _ } = f;
+    let (on, steps, pred) = split_where(on, base, steps, w);
     let b = Query {
         tables,
-        pred: RExpr::Bin(BinOp::And, Box::new(on), Box::new(w)),
+        base,
+        on,
+        steps,
+        pred,
         group,
         having: h,
         out: l.es,
         desc,
         names: l.names,
+        distinct: q.distinct,
         win,
     };
     Ok(b)

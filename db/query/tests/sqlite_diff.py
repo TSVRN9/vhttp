@@ -14,7 +14,7 @@ rnd = random.Random(seed)
 COLS = {"t": ["a", "b", "c"], "u": ["a", "d"], "v": ["a", "d", "c"]}  # c is TEXT, the rest INT
 
 
-TEXTS = ["", "a", "ab", "b", "c"]
+TEXTS = ["", "a", "ab", "b", "c", "A", "\u00e9a"]
 # entries longer than a key: they agree up to the cut (`slots::CUT`) or differ near it
 LONG = ["b" * n + t for n in (225, 232, 600) for t in ("", "a", "b", "c")]
 
@@ -24,7 +24,7 @@ def text():
 
 
 def num(cols, depth=2):
-    k = rnd.randrange(7 if depth else 3)
+    k = rnd.randrange(8 if depth else 3)
     if k == 0:
         return str(rnd.randrange(-3, 7))
     if k == 1 or k == 2:
@@ -33,11 +33,42 @@ def num(cols, depth=2):
         return "(" + num(cols, depth - 1) + ")"
     if k == 4:
         return "- " + num(cols, depth - 1)
+    if k == 5:
+        return few(cols, depth)
     return f"({num(cols, depth - 1)} {rnd.choice(['+', '-', '*'])} {num(cols, depth - 1)})"
 
 
+def few(cols, depth):
+    a, b, c = (num(cols, depth - 1) for _ in range(3))
+    return rnd.choice([
+        f"ABS({a})", f"COALESCE({a}, {b})", f"COALESCE({a}, {b}, {c})", f"LENGTH('{text()}')",
+        f"CASE WHEN {a} < {b} THEN {c} END", f"CASE WHEN {a} IS NULL THEN {b} WHEN {b} > 1 THEN {c} ELSE {a} END",
+        f"CASE {rnd.choice(cols)} WHEN 1 THEN {a} WHEN {b} THEN {c} ELSE 7 END",
+    ])
+
+
+def operand(cols):
+    """Of IN and BETWEEN: it cannot be a `CASE e WHEN` (`sem::repeats`)."""
+    while True:
+        e = num(cols, 1)
+        if "CASE" not in e:
+            return e
+
+
+def pattern():
+    return "".join(rnd.choice(["%", "_", "a", "b", "B", "\u00e9"]) for _ in range(rnd.randrange(4)))
+
+
 def cond(cols, texts, depth=3):
-    k = rnd.randrange(8 if depth else 4)
+    k = rnd.randrange(9 if depth else 4)
+    if k == 8:
+        no = rnd.choice(["", "NOT "])
+        if texts and rnd.random() < 0.5:
+            t = rnd.choice(texts)
+            return f"{rnd.choice([t, f'LOWER({t})', f'UPPER({t})'])} {no}LIKE '{pattern()}'"
+        if rnd.random() < 0.5:
+            return f"{operand(cols)} {no}BETWEEN {num(cols, 1)} AND {num(cols, 1)}"
+        return f"{operand(cols)} {no}IN ({', '.join(rnd.choice([value(), num(cols, 1)]) for _ in range(rnd.randrange(1, 4)))})"
     if k < 3:
         return f"{num(cols, 1)} {rnd.choice(['=', '<>', '!=', '<', '<=', '>', '>='])} {num(cols, 1)}"
     if k == 3:
@@ -60,7 +91,7 @@ def value():
 
 
 def select():
-    k = rnd.randrange(6)
+    k = rnd.randrange(8)
     lim = f" LIMIT {rnd.randrange(5)}" + (f" OFFSET {rnd.randrange(4)}" if rnd.random() < 0.5 else "")
     if k == 0:  # ordered by the whole key, so that the order is fixed
         d = rnd.choice(["", " ASC", " DESC"])
@@ -71,11 +102,29 @@ def select():
         return f"SELECT x.a, b, y.a AS k, d, {num(c)} FROM t x JOIN u AS y ON {cond(c, ['c'], 1)}{w}", False
     if k == 2:
         c = ["t.a", "b", "u.a", "d"]
-        return f"SELECT COUNT(*), COUNT(b), SUM({num(c, 1)}), MIN(c), MAX(d) FROM t, u{where(c, ['c'])}", True
+        return f"SELECT COUNT(*), COUNT(b), COUNT(DISTINCT d), SUM({num(c, 1)}), MIN(c), MAX(d) FROM t, u{where(c, ['c'])}", True
     if k == 3:
-        h = f" HAVING {rnd.choice(['COUNT(*) > 1', 'SUM(a) < 5', 'MIN(a) >= 0', 'b IS NOT NULL'])}" if rnd.random() < 0.6 else ""
-        return f"SELECT b, COUNT(*) AS n, SUM(a + 1) FROM t{where(['a', 'b'], ['c'])} GROUP BY b{h} ORDER BY n DESC, b{lim}", True
+        h = f" HAVING {rnd.choice(['COUNT(*) > 1', 'SUM(a) < 5', 'COUNT(DISTINCT c) > 1', 'MIN(a) >= 0', 'b IS NOT NULL'])}" if rnd.random() < 0.6 else ""
+        return f"SELECT b, COUNT(*) AS n, SUM(a + 1), COUNT(DISTINCT c) FROM t{where(['a', 'b'], ['c'])} GROUP BY b{h} ORDER BY n DESC, b{lim}", True
+    if k > 5:
+        c = ["x.a", "x.b", "y.a", "d"]
+        on = rnd.choice(["y.a = x.b", "y.a = x.a", cond(c, ["x.c"], 1)])
+        kind = rnd.choice(["LEFT", "LEFT OUTER"])
+        w = where(c + ["y.a", "d"], ["c"])
+        if k == 6:
+            return f"SELECT x.a, b, c, y.a, d FROM t x {kind} JOIN u y ON {on}{w}", False
+        d = c + ["z.a", "z.b"]
+        j = rnd.choice(["JOIN", "INNER JOIN", kind + " JOIN"])
+        if rnd.random() < 0.3:
+            return f"SELECT x.a, COUNT(y.a), COUNT(*), SUM(d) FROM t x {kind} JOIN u y ON {on}{w} GROUP BY x.a ORDER BY x.a{lim}", True
+        return f"SELECT x.a, y.a, d, z.a FROM t x {kind} JOIN u y ON {on} {j} t z ON {rnd.choice(['z.a = d', 'z.b = y.a', cond(d, ['x.c', 'z.c'], 1)])}{where(d, ['x.c'])}", False
     if k == 5:
+        if rnd.random() < 0.6:
+            es = rnd.choice([["b", "c"], ["b"], ["c", "b"], ["a % 3", "c"]])
+            keys = ", ".join(e + rnd.choice(["", " DESC"]) for e in rnd.sample(es, len(es)))
+            return f"SELECT DISTINCT {', '.join(es)} FROM t{where(['a', 'b'], ['c'])} ORDER BY {keys}{lim}", True
+        if rnd.random() < 0.5:
+            return f"SELECT DISTINCT COUNT(*), MAX(c) FROM t{where(['a', 'b'], ['c'])} GROUP BY b", False
         return f"SELECT * FROM v{where(['a', 'd'], ['c'])} ORDER BY a", True
     c = ["p.a", "q.a", "p.b", "q.b"]
     return f"SELECT p.a, q.a, q.c FROM t p, t q WHERE p.a = q.b AND {cond(c, ['p.c', 'q.c'], 2)}", False
@@ -103,6 +152,8 @@ def change():
         rows = ", ".join(f"({value()}, {value()}, '{text()}')" for _ in range(rnd.randrange(1, 4)))
         return f"INSERT INTO t VALUES {rows}"
     if k == 3:
+        if rnd.random() < 0.4:
+            return f"INSERT INTO u (a) VALUES ({value()})"
         return f"INSERT INTO u (d, a) VALUES ({value()}, {value()})"
     if k == 4:
         return f"DELETE FROM {rnd.choice('tuv')} WHERE a = {rnd.randrange(-2, 7)} OR a > {rnd.randrange(3, 9)}"
@@ -111,14 +162,34 @@ def change():
 
 setup = [
     "CREATE TABLE t (a INT NOT NULL, b INT, c TEXT, PRIMARY KEY (a))",
-    "CREATE TABLE u (a INT NOT NULL PRIMARY KEY, d INT)",
+    "CREATE TABLE u (a INT NOT NULL PRIMARY KEY, d INT DEFAULT -2)",
     "CREATE TABLE v (a INT NOT NULL PRIMARY KEY, d INT, c TEXT, UNIQUE (d, c))",
+    "CREATE TABLE w (a INT NOT NULL PRIMARY KEY, c TEXT)",
+    "CREATE INDEX w_c ON w (c)",
 ]
-stmts = [(s, True) for s in setup] + [select() if rnd.random() < 0.6 else (change(), True) for _ in range(count)]
+
+
+def grow():
+    """The table w gets columns."""
+    r = rnd.random()
+    if r < 0.2:
+        d = rnd.choice(["", " DEFAULT NULL", " DEFAULT 'z'", " DEFAULT 'z' NOT NULL", " NOT NULL"])
+        return f"ALTER TABLE w ADD {rnd.choice(['', 'COLUMN '])}e{rnd.randrange(12)} TEXT{d}", True
+    if r < 0.6:
+        return f"INSERT INTO w (a, c) VALUES ({rnd.randrange(99)}, '{rnd.choice('xyz')}')", True
+    if r < 0.7:
+        return f"DELETE FROM w WHERE a < {rnd.randrange(20)}", True
+    return f"SELECT * FROM w WHERE c {rnd.choice('=<>')} 'y' ORDER BY a", True
+
+
+stmts = [(s, True) for s in setup] + [
+    grow() if rnd.random() < 0.05 else select() if rnd.random() < 0.6 else (change(), True) for _ in range(count)
+]
 ours = subprocess.run([shell], input="\n".join(s for s, _ in stmts) + "\n", capture_output=True, text=True, check=True)
 ours = ours.stdout.splitlines()
 assert len(ours) == len(stmts), (len(ours), len(stmts))
 db = sqlite3.connect(":memory:", isolation_level=None)
+db.execute("PRAGMA case_sensitive_like = ON")
 SAME = {setup[2]: "CREATE TABLE v (a INT NOT NULL PRIMARY KEY, d INT, c TEXT); CREATE UNIQUE INDEX unique_1 ON v (d, c)"}
 
 
@@ -153,19 +224,19 @@ for (sql, ordered), got in zip(stmts, ours):
             assert got == "done"
             continue
         cur = run(sql.split(" ON ")[0] if sql.startswith("DROP") else sql)
-        if cur.description:
+        if cur.description and not sql.startswith("ALTER"):
             rows = [",".join(map(show, r)) for r in cur.fetchall()]
             want = "rows " + ";".join(rows if ordered else sorted(rows))
             if not ordered and got.startswith("rows "):
                 got = "rows " + ";".join(sorted(got[5:].split(";"))) if got[5:] else got
         else:
-            want = "done" if sql.startswith(("CREATE", "DROP")) else f"count {cur.rowcount}"
+            want = "done" if sql.startswith(("CREATE", "DROP", "ALTER")) else f"count {cur.rowcount}"
     except sqlite3.IntegrityError as e:
         want = "error Unique" if "UNIQUE" in str(e) else "error NotNull"
         if got in ("error Unique", "error NotNull"):
             got = want  # which of a row's faults is named first differs
     except sqlite3.OperationalError as e:
-        want = "error IndexExists" if "already exists" in str(e) else "error NoSuchIndex" if "no such index" in str(e) else str(e)
+        want = "error IndexExists" if "already exists" in str(e) else "error NoSuchIndex" if "no such index" in str(e) else "error DuplicateColumn" if "duplicate column" in str(e) else "error NotNull" if "NOT NULL" in str(e) else str(e)
     kinds[got.split()[0]] = kinds.get(got.split()[0], 0) + 1
     if got != want:
         bad += 1

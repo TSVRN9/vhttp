@@ -30,15 +30,25 @@ pub open spec fn op_tok(o: BinOp) -> K {
         BinOp::Mul => K::Star,
         BinOp::Div => K::Slash,
         BinOp::Rem => K::Percent,
+        BinOp::Like => K::Like,
+        BinOp::Comma => K::Comma,
+        BinOp::Then => K::Then,
+        BinOp::When => K::When,
+        BinOp::Else => K::Else,
     }
 }
 
-/// Precedence, loosest first: OR, AND, NOT, comparison and IS, + -, * / %, unary minus.
+/// Precedence, loosest first: OR, AND, NOT, comparison (LIKE, IN, BETWEEN and IS as well), + -, * / %, unary minus. Below 1 are
+/// those that are no operators of an expression: the comma of a list, and THEN, WHEN and ELSE.
 pub open spec fn prec(o: BinOp) -> int {
     match o {
+        BinOp::Else => -3,
+        BinOp::When => -2,
+        BinOp::Then => -1,
+        BinOp::Comma => 0,
         BinOp::Or => 1,
         BinOp::And => 2,
-        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 4,
+        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Like => 4,
         BinOp::Add | BinOp::Sub => 5,
         BinOp::Mul | BinOp::Div | BinOp::Rem => 6,
     }
@@ -48,7 +58,7 @@ pub open spec fn level(e: SExpr) -> int {
     match e {
         Expr::Bin(o, _, _) => prec(o),
         Expr::Not(_) => 3,
-        Expr::IsNull(_, _) => 4,
+        Expr::IsNull(_, _) | Expr::NotLike(_, _) | Expr::In(_, _, _) | Expr::Between(_, _, _, _) => 4,
         Expr::Neg(_) => 7,
         _ => 8,
     }
@@ -60,6 +70,16 @@ pub open spec fn agg_tok(f: AggFn) -> K {
         AggFn::Sum => K::Sum,
         AggFn::Min => K::Min,
         AggFn::Max => K::Max,
+        AggFn::CountDistinct => K::Count,
+    }
+}
+
+/// The tokens of an aggregate before its argument.
+pub open spec fn y_agg(f: AggFn) -> Seq<STok> {
+    if f == AggFn::CountDistinct {
+        seq![Tok::K(K::Count), Tok::K(K::LParen), Tok::K(K::Distinct)]
+    } else {
+        seq![Tok::K(agg_tok(f)), Tok::K(K::LParen)]
     }
 }
 
@@ -67,6 +87,14 @@ pub open spec fn y_col(q: Option<Name>, c: Name) -> Seq<STok> {
     match q {
         Some(t) => seq![Tok::Id(t), Tok::K(K::Dot), Tok::Id(c)],
         None => seq![Tok::Id(c)],
+    }
+}
+
+pub open spec fn y_not(n: bool) -> Seq<STok> {
+    if n {
+        k(K::Not)
+    } else {
+        Seq::empty()
     }
 }
 
@@ -87,8 +115,13 @@ pub open spec fn y_expr(e: SExpr) -> Seq<STok>
             seq![Tok::K(K::Is), Tok::K(K::Null)]
         },
         Expr::Bin(o, l, r) => y_expr(*l) + k(op_tok(o)) + y_expr(*r),
+        Expr::NotLike(l, r) => y_expr(*l) + (seq![Tok::K(K::Not), Tok::K(K::Like)] + y_expr(*r)),
+        Expr::In(x, n, l) => y_expr(*x) + (y_not(n) + (seq![Tok::K(K::In), Tok::K(K::LParen)] + (y_expr(*l) + k(K::RParen)))),
+        Expr::Between(x, n, a, b) => y_expr(*x) + (y_not(n) + (k(K::Between) + (y_expr(*a) + (k(K::And) + y_expr(*b))))),
+        Expr::Case(s, x) => (if s { k(K::Case) } else { seq![Tok::K(K::Case), Tok::K(K::When)] }) + y_expr(*x) + k(K::End),
+        Expr::Call(f, x) => seq![Tok::Id(f), Tok::K(K::LParen)] + y_expr(*x) + k(K::RParen),
         Expr::CountStar => seq![Tok::K(K::Count), Tok::K(K::LParen), Tok::K(K::Star), Tok::K(K::RParen)],
-        Expr::Agg(f, x) => seq![Tok::K(agg_tok(f)), Tok::K(K::LParen)] + y_expr(*x) + k(K::RParen),
+        Expr::Agg(f, x) => y_agg(f) + y_expr(*x) + k(K::RParen),
     }
 }
 
@@ -97,13 +130,26 @@ pub open spec fn prec_ok(e: SExpr) -> bool
     decreases e,
 {
     match e {
-        Expr::Paren(x) => prec_ok(*x),
+        Expr::Paren(x) => prec_ok(*x) && level(*x) >= 1,
         Expr::Not(x) => prec_ok(*x) && level(*x) >= 3,
         Expr::Neg(x) => prec_ok(*x) && level(*x) >= 7,
         Expr::IsNull(x, _) => prec_ok(*x) && level(*x) >= 4,
         Expr::Bin(o, l, r) => prec_ok(*l) && prec_ok(*r) && level(*l) >= prec(o) && level(*r) > prec(o),
-        Expr::Agg(_, x) => prec_ok(*x),
+        Expr::NotLike(l, r) => prec_ok(*l) && prec_ok(*r) && level(*l) >= 4 && level(*r) > 4,
+        Expr::In(x, _, l) => prec_ok(*x) && prec_ok(*l) && level(*x) >= 4 && level(*l) >= 0,
+        Expr::Between(x, _, a, b) => prec_ok(*x) && prec_ok(*a) && prec_ok(*b) && level(*x) >= 4 && level(*a) > 4 && level(*b) > 4,
+        Expr::Case(_, x) => prec_ok(*x),
+        Expr::Call(_, x) => prec_ok(*x) && level(*x) >= 0,
+        Expr::Agg(_, x) => prec_ok(*x) && level(*x) >= 1,
         _ => true,
+    }
+}
+
+pub open spec fn larger(a: nat, b: nat) -> nat {
+    if a >= b {
+        a
+    } else {
+        b
     }
 }
 
@@ -111,14 +157,16 @@ pub open spec fn height(e: SExpr) -> nat
     decreases e,
 {
     match e {
-        Expr::Paren(x) | Expr::Not(x) | Expr::Neg(x) | Expr::IsNull(x, _) | Expr::Agg(_, x) => height(*x) + 1,
-        Expr::Bin(_, l, r) => if height(*l) >= height(*r) { height(*l) + 1 } else { height(*r) + 1 },
+        Expr::Paren(x) | Expr::Not(x) | Expr::Neg(x) | Expr::IsNull(x, _) | Expr::Agg(_, x) | Expr::Case(_, x) | Expr::Call(_, x) =>
+            height(*x) + 1,
+        Expr::Bin(_, l, r) | Expr::NotLike(l, r) | Expr::In(l, _, r) => larger(height(*l), height(*r)) + 1,
+        Expr::Between(x, _, a, b) => larger(height(*x), larger(height(*a), height(*b))) + 1,
         _ => 1,
     }
 }
 
 pub open spec fn wf_expr(e: SExpr) -> bool {
-    prec_ok(e) && height(e) <= MAX_DEPTH
+    prec_ok(e) && level(e) >= 1 && height(e) <= MAX_DEPTH
 }
 
 /// A comma-separated list.
@@ -209,8 +257,22 @@ pub open spec fn wf_tabcon(c: STabCon) -> bool {
     }
 }
 
+pub open spec fn y_lit(l: Lit<Name>) -> Seq<STok> {
+    match l {
+        Lit::Null => k(K::Null),
+        Lit::Bool(b) => k(if b { K::True } else { K::False }),
+        Lit::Num(n) => seq![Tok::Num(n)],
+        Lit::Neg(n) => seq![Tok::K(K::Minus), Tok::Num(n)],
+        Lit::Str(s) => seq![Tok::Str(s)],
+    }
+}
+
+pub open spec fn y_def(d: SDef) -> Seq<STok> {
+    y_lit(d.lit) + y_cat(d.cons, |x: ColCon| y_con(x))
+}
+
 pub open spec fn y_coldef(c: SColDef) -> Seq<STok> {
-    seq![Tok::Id(c.name), Tok::K(ty_tok(c.ty))] + y_cat(c.cons, |x: ColCon| y_con(x))
+    seq![Tok::Id(c.name), Tok::K(ty_tok(c.ty))] + (y_cat(c.cons, |x: ColCon| y_con(x)) + y_opt(k(K::Default), c.def, |d: SDef| y_def(d)))
 }
 
 pub open spec fn y_colref(c: SColRef) -> Seq<STok> {
@@ -234,11 +296,27 @@ pub open spec fn wf_tref(t: STableRef) -> bool {
     t.alias is None ==> !t.with_as
 }
 
-pub open spec fn y_join(j: SJoinItem) -> Seq<STok> {
-    match j.on {
-        Some(e) => k(K::Join) + y_tref(j.t) + k(K::On) + y_expr(e),
-        None => k(K::Comma) + y_tref(j.t),
+pub open spec fn y_kind(j: JoinKind) -> Seq<STok> {
+    match j {
+        JoinKind::Comma => k(K::Comma),
+        JoinKind::Cross => seq![Tok::K(K::Cross), Tok::K(K::Join)],
+        JoinKind::Plain => k(K::Join),
+        JoinKind::Inner => seq![Tok::K(K::Inner), Tok::K(K::Join)],
+        JoinKind::Left => seq![Tok::K(K::Left), Tok::K(K::Join)],
+        JoinKind::LeftOuter => seq![Tok::K(K::Left), Tok::K(K::Outer), Tok::K(K::Join)],
     }
+}
+
+/// `, t` or `CROSS JOIN t` have no ON; the others must have it.
+pub open spec fn has_on(j: JoinKind) -> bool {
+    !(j is Comma || j is Cross)
+}
+
+pub open spec fn y_join(j: SJoinItem) -> Seq<STok> {
+    y_kind(j.kind) + (y_tref(j.t) + match j.on {
+        Some(e) => k(K::On) + y_expr(e),
+        None => Seq::empty(),
+    })
 }
 
 pub open spec fn wf_opt(o: Option<SExpr>) -> bool {
@@ -246,7 +324,7 @@ pub open spec fn wf_opt(o: Option<SExpr>) -> bool {
 }
 
 pub open spec fn wf_join(j: SJoinItem) -> bool {
-    wf_tref(j.t) && wf_opt(j.on)
+    wf_tref(j.t) && wf_opt(j.on) && (j.on is Some <==> has_on(j.kind))
 }
 
 pub open spec fn y_order(o: SOrderItem) -> Seq<STok> {
@@ -293,9 +371,17 @@ pub open spec fn y_items(s: Seq<SItem>) -> Seq<STok> {
     }
 }
 
-/// `SELECT items [FROM t {, t | JOIN t ON e}] [WHERE e] [GROUP BY cols] [HAVING e] [ORDER BY keys] [LIMIT n [OFFSET m]]`
+pub open spec fn y_distinct(d: bool) -> Seq<STok> {
+    if d {
+        k(K::Distinct)
+    } else {
+        Seq::empty()
+    }
+}
+
+/// `SELECT [DISTINCT] items [FROM t {, t | CROSS JOIN t | [INNER | LEFT [OUTER]] JOIN t ON e}] [WHERE e] [GROUP BY cols] [HAVING e] [ORDER BY keys] [LIMIT n [OFFSET m]]`
 pub open spec fn y_select(s: SSelect) -> Seq<STok> {
-    k(K::Select) + (y_items(s.items) + (y_opt(k(K::From), s.from, |t: STableRef| y_tref(t)) + (y_cat(
+    k(K::Select) + (y_distinct(s.distinct) + (y_items(s.items) + (y_opt(k(K::From), s.from, |t: STableRef| y_tref(t)) + (y_cat(
         s.joins,
         |j: SJoinItem| y_join(j),
     ) + (y_where(s.wher) + (y_optl(seq![Tok::K(K::Group), Tok::K(K::By)], s.group, |c: SColRef| y_colref(c)) + (y_opt(
@@ -306,7 +392,7 @@ pub open spec fn y_select(s: SSelect) -> Seq<STok> {
         k(K::Limit),
         s.limit,
         |l: SLimitC| y_limit(l),
-    ))))))))
+    )))))))))
 }
 
 pub open spec fn wf_select(s: SSelect) -> bool {
@@ -344,6 +430,11 @@ pub open spec fn y_stmt(s: SStmt) -> Seq<STok> {
             Tok::K(K::On),
             Tok::Id(table),
         ],
+        SStmt::AddColumn { table, word, col } => (seq![Tok::K(K::Alter), Tok::K(K::Table), Tok::Id(table), Tok::K(K::AddColumn)] + (if word {
+            k(K::Column)
+        } else {
+            Seq::empty()
+        })) + y_coldef(col),
         SStmt::Insert { table, cols, rows } => seq![Tok::K(K::Insert), Tok::K(K::Into), Tok::Id(table)] + ((if cols.len() == 0 {
             Seq::empty()
         } else {

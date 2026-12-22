@@ -42,12 +42,288 @@ fn same_ord(a: Ordering, b: Ordering) -> (r: bool)
     )
 }
 
+// ---- COUNT(DISTINCT) ----
+
+/// As a set the values do not depend on their order.
+proof fn lemma_distinct_set(vs: Seq<SVal>)
+    ensures
+        vs.to_set().finite(),
+        count_distinct(vs) == vs.to_set().remove(Val::Null).len(),
+    decreases vs.len(),
+{
+    broadcast use Seq::to_set_ensures;
+
+    if vs.len() == 0 {
+        assert(vs.to_set().remove(Val::Null) =~= Set::empty());
+    } else {
+        let (u, x) = (vs.drop_last(), vs.last());
+        lemma_distinct_set(u);
+        assert(vs =~= u.push(x));
+        assert(vs.to_set() =~= u.to_set().insert(x)) by {
+            assert forall|y: SVal| vs.contains(y) <==> u.contains(y) || y == x by {
+                if u.contains(y) {
+                    let i = choose|i: int| 0 <= i < u.len() && u[i] == y;
+                    assert(vs[i] == y);
+                }
+                assert(vs[vs.len() - 1] == x);
+                if vs.contains(y) {
+                    let i = choose|i: int| 0 <= i < vs.len() && vs[i] == y;
+                    if i < u.len() {
+                        assert(u[i] == y);
+                    }
+                }
+            }
+        }
+        if x is Null {
+            assert(vs.to_set().remove(Val::Null) =~= u.to_set().remove(Val::Null));
+        } else if u.contains(x) {
+            assert(vs.to_set() =~= u.to_set());
+        } else {
+            assert(vs.to_set().remove(Val::Null) =~= u.to_set().remove(Val::Null).insert(x));
+        }
+    }
+}
+
+/// Rows of one value.
+spec fn singles(vs: Seq<SVal>) -> Seq<SRow> {
+    vs.map_values(|v: SVal| seq![v])
+}
+
+proof fn lemma_sorted_distinct(vs: Seq<SVal>, d: Seq<bool>)
+    ensures
+        count_distinct(column(sort(singles(vs), d), 0)) == count_distinct(vs),
+{
+    broadcast use {vstd::seq_lib::group_to_multiset_ensures, Seq::to_set_ensures};
+
+    let (a, b) = (singles(vs), sort(singles(vs), d));
+    let us = column(b, 0);
+    lemma_sort(a, d);
+    assert forall|x: SVal| us.contains(x) <==> vs.contains(x) by {
+        if us.contains(x) {
+            let i = choose|i: int| 0 <= i < us.len() && us[i] == x;
+            assert(b.contains(b[i]));
+            assert(a.to_multiset().count(b[i]) > 0);
+            assert(a.contains(b[i]));
+            let j = choose|j: int| 0 <= j < a.len() && a[j] == b[i];
+            assert(a[j][0] == vs[j]);
+        }
+        if vs.contains(x) {
+            let j = choose|j: int| 0 <= j < vs.len() && vs[j] == x;
+            assert(a[j] == seq![x]);
+            assert(a.contains(a[j]));
+            assert(b.to_multiset().count(a[j]) > 0);
+            assert(b.contains(a[j]));
+            let i = choose|i: int| 0 <= i < b.len() && b[i] == a[j];
+            assert(us[i] == x);
+        }
+    }
+    assert(us.to_set() =~= vs.to_set());
+    lemma_distinct_set(us);
+    lemma_distinct_set(vs);
+}
+
+/// In sorted rows a value is new unless the row before has it.
+proof fn lemma_new_value(b: Seq<SRow>, d: Seq<bool>, i: int)
+    requires
+        ordered(b, d),
+        d == seq![false],
+        0 < i < b.len(),
+    ensures
+        column(b.take(i), 0).contains(b[i][0]) <==> b[i - 1][0] == b[i][0],
+{
+    let c = column(b.take(i), 0);
+    let x = b[i][0];
+    assert(c[i - 1] == b[i - 1][0]);
+    if c.contains(x) {
+        let j = choose|j: int| 0 <= j < c.len() && c[j] == x;
+        assert(c[j] == b[j][0]);
+        if j < i - 1 {
+            let y = b[i - 1][0];
+            assert(order_cmp(b[j], b[i - 1], d) != Ordering::Greater);
+            assert(order_cmp(b[i - 1], b[i], d) != Ordering::Greater);
+            lemma_val_flip(x, y);
+            lemma_val_eq(x, y);
+        }
+    }
+}
+
+/// `sem::count_distinct` of the column, by a sort of a copy.
+fn distinct_values(t: &mut Tally, rs: &Vec<Row>, lo: usize, hi: usize, c: usize, Ghost(w): Ghost<nat>) -> (r: usize)
+    requires
+        lo <= hi <= rs@.len(),
+        wide(rs@, w),
+        c < w,
+    ensures
+        r == count_distinct(column(rows(rs@).skip(lo as int).take(hi - lo), c as int)),
+        old(t).n() <= final(t).n() <= old(t).n() + sort_cost((hi - lo) as nat) + (hi - lo),
+{
+    let ghost vs = column(rows(rs@).skip(lo as int).take(hi - lo), c as int);
+    let mut one: Vec<Row> = Vec::new();
+    let mut i = lo;
+    while i < hi
+        invariant
+            lo <= i <= hi <= rs@.len(),
+            wide(rs@, w),
+            c < w,
+            wide(one@, 1),
+            one@.len() == i - lo,
+            vs == column(rows(rs@).skip(lo as int).take(hi - lo), c as int),
+            forall|j: int| 0 <= j < i - lo ==> #[trigger] one@[j]@[0]@ == vs[j],
+        decreases hi - i,
+    {
+        assert(rs@[i as int]@.len() == w);
+        assert(vs[i - lo] == rs@[i as int]@[c as int]@);
+        let mut r: Row = Vec::new();
+        r.push(rs[i][c].copy());
+        one.push(r);
+        i += 1;
+    }
+    assert(rows(one@) =~= singles(vs)) by {
+        assert forall|j: int| 0 <= j < vs.len() implies rows(one@)[j] == singles(vs)[j] by {
+            assert(one@[j]@.len() == 1);
+            assert(rows(one@)[j] =~= seq![vs[j]]);
+        }
+    }
+    let mut desc: Vec<bool> = Vec::new();
+    desc.push(false);
+    let ghost d = desc@;
+    assert(d =~= seq![false]);
+    let s = sort_exec(t, one, &desc, Ghost(1));
+    let ghost b = rows(s@);
+    proof {
+        lemma_sort(singles(vs), d);
+        lemma_sorted_distinct(vs, d);
+    }
+    let ghost t0 = t.n();
+    let mut n = 0;
+    let mut i = 0;
+    assert(column(b.take(0), 0) =~= Seq::empty());
+    while i < s.len()
+        invariant
+            i <= s@.len(),
+            n <= i,
+            wide(s@, 1),
+            b == rows(s@),
+            d == seq![false],
+            ordered(b, d),
+            n == count_distinct(column(b.take(i as int), 0)),
+            t0 <= t.n() <= t0 + i,
+        decreases s@.len() - i,
+    {
+        assert(s@[i as int]@.len() == 1);
+        proof {
+            lemma_column_take(b, i as int, 0);
+            assert(b[i as int] == vals(s@[i as int]@));
+            if i > 0 {
+                assert(s@[i - 1]@.len() == 1);
+                assert(b[i - 1] == vals(s@[i - 1]@));
+                lemma_new_value(b, d, i as int);
+                assert(b[i as int].take(1) =~= seq![b[i as int][0]]);
+                assert(b[i - 1].take(1) =~= seq![b[i - 1][0]]);
+                assert(b[i as int].take(1)[0] == b[i as int][0]);
+                assert(b[i - 1].take(1)[0] == b[i - 1][0]);
+            } else {
+                assert(column(b.take(0), 0) =~= Seq::empty());
+            }
+        }
+        if !matches!(s[i][0], Val::Null) && (i == 0 || !t.same_key(&s[i], &s[i - 1], 1)) {
+            n += 1;
+        }
+        i += 1;
+    }
+    assert(b.take(i as int) =~= b);
+    n
+}
+
+/// What the sorts for COUNT(DISTINCT) take over `n` rows.
+pub open spec fn aggs_cost(fns: Seq<AggFn>, n: nat) -> nat
+    decreases fns.len(),
+{
+    if fns.len() == 0 {
+        0
+    } else {
+        aggs_cost(fns.drop_last(), n) + if fns.last() == AggFn::CountDistinct {
+            sort_cost(n) + n
+        } else {
+            0
+        }
+    }
+}
+
+/// The rows these sorts copy, one sort at a time.
+pub open spec fn aggs_held(fns: Seq<AggFn>, n: nat) -> nat {
+    if fns.contains(AggFn::CountDistinct) {
+        n
+    } else {
+        0
+    }
+}
+
+proof fn lemma_aggs_take(fns: Seq<AggFn>, n: nat, i: int)
+    requires
+        0 <= i <= fns.len(),
+    ensures
+        aggs_cost(fns.take(i), n) <= aggs_cost(fns, n),
+    decreases fns.len(),
+{
+    if i == fns.len() {
+        assert(fns.take(i) =~= fns);
+    } else {
+        assert(fns.drop_last().take(i) =~= fns.take(i));
+        lemma_aggs_take(fns.drop_last(), n, i);
+    }
+}
+
+/// Sorting the groups one by one is no more than sorting all rows.
+proof fn lemma_aggs_add(fns: Seq<AggFn>, a: nat, b: nat)
+    ensures
+        aggs_cost(fns, a) + aggs_cost(fns, b) <= aggs_cost(fns, a + b),
+    decreases fns.len(),
+{
+    if fns.len() > 0 {
+        lemma_aggs_add(fns.drop_last(), a, b);
+        lemma_sort_cost_add(a, b);
+    }
+}
+
+fn count_out(n: usize) -> (r: Result<Value, SqlErr>)
+    ensures
+        resv(r) == in_i64(n as int),
+{
+    if n as u64 <= i64::MAX as u64 {
+        Ok(Val::Int(n as i64))
+    } else {
+        Err(SqlErr::OutOfRange)
+    }
+}
+
+/// `f` over column `c` of the rows `lo..hi`; `t` counts what `aggs_cost` says.
+fn agg_exec(t: &mut Tally, f: AggFn, rs: &Vec<Row>, lo: usize, hi: usize, c: usize, Ghost(w): Ghost<nat>) -> (r: Result<Value, SqlErr>)
+    requires
+        lo <= hi <= rs@.len(),
+        wide(rs@, w),
+        c < w,
+    ensures
+        resv(r) == aggregate(f, column(rows(rs@).skip(lo as int).take(hi - lo), c as int)),
+        old(t).n() <= final(t).n() <= old(t).n() + if f == AggFn::CountDistinct {
+            sort_cost((hi - lo) as nat) + (hi - lo)
+        } else {
+            0
+        },
+{
+    match f {
+        AggFn::CountDistinct => count_out(distinct_values(t, rs, lo, hi, c, Ghost(w))),
+        _ => aggregate_exec(f, rs, lo, hi, c, Ghost(w)),
+    }
+}
+
 /// `f` over column `c` of the rows `lo..hi`.
 fn aggregate_exec(f: AggFn, rs: &Vec<Row>, lo: usize, hi: usize, c: usize, Ghost(w): Ghost<nat>) -> (r: Result<Value, SqlErr>)
     requires
         lo <= hi <= rs@.len(),
         wide(rs@, w),
         c < w,
+        f != AggFn::CountDistinct,
     ensures
         resv(r) == aggregate(f, column(rows(rs@).skip(lo as int).take(hi - lo), c as int)),
 {
@@ -149,7 +425,7 @@ proof fn lemma_agg_cols_err(key: SRow, rs: Seq<SRow>, ng: int, fns: Seq<AggFn>, 
 }
 
 /// The group's row for the rows `lo..hi`; its key is the first `ng` columns of row `lo`.
-fn agg_row_exec(rs: &Vec<Row>, lo: usize, hi: usize, ng: usize, fns: &Vec<AggFn>) -> (r: Result<Row, SqlErr>)
+fn agg_row_exec(c: &mut Tally, rs: &Vec<Row>, lo: usize, hi: usize, ng: usize, fns: &Vec<AggFn>) -> (r: Result<Row, SqlErr>)
     requires
         lo <= hi <= rs@.len(),
         ng > 0 ==> lo < hi,
@@ -166,6 +442,7 @@ fn agg_row_exec(rs: &Vec<Row>, lo: usize, hi: usize, ng: usize, fns: &Vec<AggFn>
             fns@,
         ),
         r matches Ok(x) ==> x@.len() == ng + fns@.len(),
+        old(c).n() <= final(c).n() <= old(c).n() + aggs_cost(fns@, (hi - lo) as nat),
 {
     let ghost g = rows(rs@).skip(lo as int).take(hi - lo);
     let ghost key = if ng == 0 {
@@ -206,6 +483,7 @@ fn agg_row_exec(rs: &Vec<Row>, lo: usize, hi: usize, ng: usize, fns: &Vec<AggFn>
                 rows(rs@)[lo as int].take(ng as int)
             },
             out@.len() == ng + k,
+            old(c).n() <= c.n() <= old(c).n() + aggs_cost(fns@.take(k as int), (hi - lo) as nat),
             agg_cols(key, g, ng as int, fns@.take(k as int)) == Ok::<SRow, SqlErr>(vals(out@)),
         decreases fns@.len() - k,
     {
@@ -213,12 +491,13 @@ fn agg_row_exec(rs: &Vec<Row>, lo: usize, hi: usize, ng: usize, fns: &Vec<AggFn>
             let t = fns@.take(k + 1);
             assert(t.drop_last() =~= fns@.take(k as int));
             assert(t.last() == fns@[k as int]);
+            lemma_aggs_take(fns@, (hi - lo) as nat, k + 1);
             if lo < hi {
                 assert(rs@[lo as int]@.len() == w);
             }
         }
         // ng + k is out.len()
-        match aggregate_exec(fns[k], rs, lo, hi, out.len(), Ghost(w)) {
+        match agg_exec(c, fns[k], rs, lo, hi, out.len(), Ghost(w)) {
             Ok(v) => {
                 let ghost prev = out@;
                 out.push(v);
@@ -276,7 +555,7 @@ fn groups_exec(c: &mut Tally, rs: &Vec<Row>, ng: usize, fns: &Vec<AggFn>) -> (r:
         ng > 0,
         wide(rs@, ng as nat + fns@.len()),
     ensures
-        old(c).n() <= final(c).n() <= old(c).n() + rs@.len(),
+        old(c).n() <= final(c).n() <= old(c).n() + rs@.len() + aggs_cost(fns@, rs@.len()),
         r matches Ok(v) ==> v@.len() <= rs@.len(),
         match r {
             Ok(v) => groups(Seq::empty(), rows(rs@), ng as int, fns@) == Ok::<Seq<SRow>, SqlErr>(rows(v@)) && wide(
@@ -301,7 +580,7 @@ fn groups_exec(c: &mut Tally, rs: &Vec<Row>, ng: usize, fns: &Vec<AggFn>) -> (r:
             wide(rs@, w),
             wide(out@, w),
             out@.len() <= lo,
-            old(c).n() <= c.n() <= old(c).n() + lo,
+            old(c).n() <= c.n() <= old(c).n() + lo + aggs_cost(fns@, lo as nat),
             groups(rows(out@), s.skip(lo as int), ng as int, fns@) == groups(Seq::empty(), s, ng as int, fns@),
         decreases rs@.len() - lo,
     {
@@ -310,10 +589,11 @@ fn groups_exec(c: &mut Tally, rs: &Vec<Row>, ng: usize, fns: &Vec<AggFn>) -> (r:
         assert(t[0] == vals(rs@[lo as int]@));
         assert(rs@[lo as int]@.len() == w);
         let mut hi = lo + 1;
+        let ghost before = aggs_cost(fns@, lo as nat);
         assert(t.skip(1) =~= s.skip(hi as int));
         while hi < rs.len()
             invariant_except_break
-                c.n() <= old(c).n() + hi - 1,
+                c.n() <= old(c).n() + hi - 1 + before,
             invariant
                 lo < hi <= rs@.len(),
                 old(c).n() <= c.n(),
@@ -326,7 +606,7 @@ fn groups_exec(c: &mut Tally, rs: &Vec<Row>, ng: usize, fns: &Vec<AggFn>) -> (r:
                 forall|j: int| 0 <= j < rs@.len() ==> (#[trigger] rs@[j])@.len() == w,
             ensures
                 run_len(s.skip(hi as int), key, ng as int) == 0,
-                old(c).n() <= c.n() <= old(c).n() + hi,
+                old(c).n() <= c.n() <= old(c).n() + hi + before,
             decreases rs@.len() - hi,
         {
             assert(s.skip(hi as int).skip(1) =~= s.skip(hi + 1));
@@ -337,7 +617,11 @@ fn groups_exec(c: &mut Tally, rs: &Vec<Row>, ng: usize, fns: &Vec<AggFn>) -> (r:
             hi += 1;
         }
         assert(t.skip(hi - lo) =~= s.skip(hi as int));
-        match agg_row_exec(rs, lo, hi, ng, fns) {
+        proof {
+            lemma_aggs_add(fns@, lo as nat, (hi - lo) as nat);
+            lemma_aggs_add(fns@, hi as nat, (rs@.len() - hi) as nat);
+        }
+        match agg_row_exec(c, rs, lo, hi, ng, fns) {
             Ok(x) => {
                 let ghost prev = out@;
                 out.push(x);
@@ -359,6 +643,15 @@ pub open spec fn group_cost(n: nat, ng: int) -> nat {
     }
 }
 
+pub proof fn lemma_group_cost_up(a: nat, b: nat, ng: int)
+    requires
+        a <= b,
+    ensures
+        group_cost(a, ng) <= group_cost(b, ng),
+{
+    lemma_sort_cost_up(a, b);
+}
+
 /// Without GROUP BY there is one group.
 pub open spec fn group_most(n: nat, ng: int) -> nat {
     if ng == 0 {
@@ -372,7 +665,7 @@ pub fn group_rows_exec(c: &mut Tally, rs: Vec<Row>, ng: usize, fns: &Vec<AggFn>)
     requires
         wide(rs@, ng as nat + fns@.len()),
     ensures
-        old(c).n() <= final(c).n() <= old(c).n() + group_cost(rs@.len(), ng as int),
+        old(c).n() <= final(c).n() <= old(c).n() + group_cost(rs@.len(), ng as int) + aggs_cost(fns@, rs@.len()),
         r matches Ok(v) ==> v@.len() <= group_most(rs@.len(), ng as int),
         match r {
             Ok(v) => group_rows(rows(rs@), ng as int, fns@) == Ok::<Seq<SRow>, SqlErr>(rows(v@)) && wide(v@, ng as nat + fns@.len()),
@@ -382,7 +675,7 @@ pub fn group_rows_exec(c: &mut Tally, rs: Vec<Row>, ng: usize, fns: &Vec<AggFn>)
     if ng == 0 {
         let n = rs.len();
         assert(rows(rs@).skip(0).take(n as int) =~= rows(rs@));
-        match agg_row_exec(&rs, 0, n, 0, fns) {
+        match agg_row_exec(c, &rs, 0, n, 0, fns) {
             Ok(x) => {
                 let mut out: Vec<Row> = Vec::new();
                 out.push(x);

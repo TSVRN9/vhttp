@@ -14,7 +14,7 @@ verus! {
 
 #[derive(PartialEq, Eq, Structural, Clone, Copy)]
 pub enum SqlErr {
-    /// Not a statement of the grammar.
+    /// Not a statement of the grammar, or a call of a function that there is not.
     Syntax,
     NoSuchTable,
     TableExists,
@@ -26,7 +26,7 @@ pub enum SqlErr {
     /// A table needs exactly one PRIMARY KEY.
     PrimaryKey,
     /// More than `MAX_COLS` columns in a table or in a group's row, or `MAX_JOIN` tables in a FROM clause, or `MAX_NAME` bytes in the
-    /// name of a new table or index.
+    /// name of a new table or index. Also a comparison that repeats its left operand inside such an operand, see `repeats`.
     TooMany,
     WrongType,
     /// A VALUES row of the wrong length.
@@ -41,7 +41,8 @@ pub enum SqlErr {
     Unique,
     /// An aggregate in WHERE, ON, VALUES, SET, or another aggregate.
     Aggregate,
-    /// A column that is neither in GROUP BY nor inside an aggregate, in a grouped query.
+    /// A column that is neither in GROUP BY nor inside an aggregate, in a grouped query; or an ORDER BY key that a SELECT DISTINCT
+    /// does not select.
     NotGrouped,
     /// BEGIN, COMMIT and ROLLBACK belong to the layer that owns transactions.
     TxnControl,
@@ -66,6 +67,8 @@ pub ghost struct SCol {
     pub ty: Ty,
     /// Set for primary-key columns too.
     pub not_null: bool,
+    /// What INSERT takes for a column it does not name.
+    pub default: SVal,
 }
 
 /// A secondary index: column numbers, most significant first. Its name is the table's own, as in MySQL. A UNIQUE one restricts the
@@ -204,6 +207,17 @@ pub enum RExpr<T> {
     Neg(Box<RExpr<T>>),
     IsNull(Box<RExpr<T>>),
     Bin(BinOp, Box<RExpr<T>>, Box<RExpr<T>>),
+    /// The second if the first is true, else the third.
+    If(Box<RExpr<T>>, Box<RExpr<T>>, Box<RExpr<T>>),
+    /// The first if it is not NULL, else the second.
+    Coalesce(Box<RExpr<T>>, Box<RExpr<T>>),
+    Fun(Fun, Box<RExpr<T>>),
+}
+
+/// Functions of one argument: NULL for NULL.
+#[derive(PartialEq, Eq, Structural, Clone, Copy)]
+pub enum Fun {
+    Abs, Length, Lower, Upper,
 }
 
 pub type SRExpr = RExpr<Seq<u8>>;
@@ -263,6 +277,78 @@ pub open spec fn cmp_holds(o: BinOp, c: Ordering) -> bool {
     }
 }
 
+/// A byte that goes on with a character of UTF-8.
+pub open spec fn goes_on(b: u8) -> bool {
+    0x80 <= b <= 0xbf
+}
+
+/// `t` without the rest of a character, whose first byte is off already.
+pub open spec fn skip_rest(t: Seq<u8>) -> Seq<u8>
+    decreases t.len(),
+{
+    if t.len() > 0 && goes_on(t[0]) {
+        skip_rest(t.skip(1))
+    } else {
+        t
+    }
+}
+
+/// `t LIKE p`: in `p`, `%` is any text, `_` one character, and any other byte itself.
+pub open spec fn like(t: Seq<u8>, p: Seq<u8>) -> bool
+    decreases p.len(), t.len(),
+{
+    if p.len() == 0 {
+        t.len() == 0
+    } else if p[0] == 37 {
+        like(t, p.skip(1)) || (t.len() > 0 && like(t.skip(1), p))
+    } else if t.len() == 0 {
+        false
+    } else if p[0] == 95 {
+        like(skip_rest(t.skip(1)), p.skip(1))
+    } else {
+        t[0] == p[0] && like(t.skip(1), p.skip(1))
+    }
+}
+
+/// The number of characters of a text in UTF-8.
+pub open spec fn chars(t: Seq<u8>) -> nat
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        0
+    } else {
+        chars(t.drop_last()) + if goes_on(t.last()) { 0nat } else { 1 }
+    }
+}
+
+/// Only the letters of ASCII have a case.
+pub open spec fn lower(b: u8) -> u8 {
+    if 65 <= b <= 90 {
+        (b + 32) as u8
+    } else {
+        b
+    }
+}
+
+pub open spec fn upper(b: u8) -> u8 {
+    if 97 <= b <= 122 {
+        (b - 32) as u8
+    } else {
+        b
+    }
+}
+
+pub open spec fn fun_op(f: Fun, a: SVal) -> Res<SVal> {
+    match (f, a) {
+        (_, Val::Null) => Ok(Val::Null),
+        (Fun::Abs, Val::Int(i)) => in_i64(abs(i as int)),
+        (Fun::Length, Val::Text(t)) => in_i64(chars(t) as int),
+        (Fun::Lower, Val::Text(t)) => Ok(Val::Text(t.map_values(|b: u8| lower(b)))),
+        (Fun::Upper, Val::Text(t)) => Ok(Val::Text(t.map_values(|b: u8| upper(b)))),
+        _ => Err(SqlErr::WrongType),
+    }
+}
+
 /// Comparison and arithmetic. A NULL operand gives NULL.
 pub open spec fn strict_op(o: BinOp, a: SVal, b: SVal) -> Res<SVal> {
     if a is Null || b is Null {
@@ -270,6 +356,11 @@ pub open spec fn strict_op(o: BinOp, a: SVal, b: SVal) -> Res<SVal> {
     } else if is_arith(o) {
         match (a, b) {
             (Val::Int(x), Val::Int(y)) => arith(o, x as int, y as int),
+            _ => Err(SqlErr::WrongType),
+        }
+    } else if o is Like {
+        match (a, b) {
+            (Val::Text(t), Val::Text(p)) => Ok(Val::Bool(like(t, p))),
             _ => Err(SqlErr::WrongType),
         }
     } else if ty_of(a) == ty_of(b) {
@@ -354,6 +445,20 @@ pub open spec fn eval(e: SRExpr, row: SRow) -> Res<SVal>
             Err(e) => Err(e),
         },
         RExpr::Bin(o, l, r) => bin_op(o, eval(*l, row), eval(*r, row)),
+        RExpr::If(c, a, b) => match eval(*c, row) {
+            Err(e) => Err(e),
+            Ok(Val::Bool(true)) => eval(*a, row),
+            Ok(Val::Bool(false)) | Ok(Val::Null) => eval(*b, row),
+            Ok(_) => Err(SqlErr::WrongType),
+        },
+        RExpr::Coalesce(a, b) => match eval(*a, row) {
+            Ok(Val::Null) => eval(*b, row),
+            r => r,
+        },
+        RExpr::Fun(f, x) => match eval(*x, row) {
+            Ok(v) => fun_op(f, v),
+            Err(e) => Err(e),
+        },
     }
 }
 
@@ -562,6 +667,21 @@ pub open spec fn best(vs: Seq<SVal>, want: Ordering) -> SVal
     }
 }
 
+/// How many different values there are, NULL left out: each counts where it comes first.
+pub open spec fn count_distinct(vs: Seq<SVal>) -> nat
+    decreases vs.len(),
+{
+    if vs.len() == 0 {
+        0
+    } else {
+        count_distinct(vs.drop_last()) + if vs.last() is Null || vs.drop_last().contains(vs.last()) {
+            0nat
+        } else {
+            1
+        }
+    }
+}
+
 /// SUM, MIN and MAX of no value but NULLs are NULL; COUNT is 0. SUM fails only when the total itself does not fit.
 pub open spec fn aggregate(f: AggFn, vs: Seq<SVal>) -> Res<SVal> {
     match f {
@@ -573,6 +693,7 @@ pub open spec fn aggregate(f: AggFn, vs: Seq<SVal>) -> Res<SVal> {
         },
         AggFn::Min => Ok(best(vs, Ordering::Less)),
         AggFn::Max => Ok(best(vs, Ordering::Greater)),
+        AggFn::CountDistinct => in_i64(count_distinct(vs) as int),
     }
 }
 
@@ -753,6 +874,14 @@ pub open spec fn bin_ty(o: BinOp, a: OTy, b: OTy) -> Res<Ty> {
         } else {
             Err(SqlErr::WrongType)
         }
+    } else if o is Like {
+        if fits(a, Ty::Text) && fits(b, Ty::Text) {
+            Ok(Ty::Bool)
+        } else {
+            Err(SqlErr::WrongType)
+        }
+    } else if is_sep(o) {
+        Err(SqlErr::Syntax)
     } else if same_ty(a, b) {
         Ok(Ty::Bool)
     } else {
@@ -760,9 +889,119 @@ pub open spec fn bin_ty(o: BinOp, a: OTy, b: OTy) -> Res<Ty> {
     }
 }
 
+/// No operator: it stands where it separates something, or the text is no statement.
+pub open spec fn is_sep(o: BinOp) -> bool {
+    o is Comma || o is Then || o is When || o is Else
+}
+
+pub open spec fn b_bin(o: BinOp, a: Bound, b: Bound) -> Res<Bound> {
+    match bin_ty(o, a.ty, b.ty) {
+        Err(e) => Err(e),
+        Ok(t) => Ok(Bound { e: RExpr::Bin(o, Box::new(a.e), Box::new(b.e)), ty: Some(t), aggs: b.aggs }),
+    }
+}
+
+pub open spec fn b_not(not: bool, e: SRExpr) -> SRExpr {
+    if not {
+        RExpr::Not(Box::new(e))
+    } else {
+        e
+    }
+}
+
+/// Holds an IN, a BETWEEN or a `CASE e WHEN`. They compare one operand several times, and stand for an expression that has it as
+/// often. None can be in the operand of another, so that this expression does not get much longer than the text.
+pub open spec fn repeats(e: SExpr) -> bool
+    decreases e,
+{
+    match e {
+        Expr::In(_, _, _) | Expr::Between(_, _, _, _) => true,
+        Expr::Case(b, x) => b || repeats(*x),
+        Expr::Paren(x) | Expr::Not(x) | Expr::Neg(x) | Expr::IsNull(x, _) | Expr::Call(_, x) => repeats(*x),
+        Expr::Bin(_, l, r) | Expr::NotLike(l, r) => repeats(*l) || repeats(*r),
+        _ => false,
+    }
+}
+
+pub open spec fn fun_of(f: Name) -> Option<Fun> {
+    if f == b"abs"@ {
+        Some(Fun::Abs)
+    } else if f == b"length"@ {
+        Some(Fun::Length)
+    } else if f == b"lower"@ {
+        Some(Fun::Lower)
+    } else if f == b"upper"@ {
+        Some(Fun::Upper)
+    } else {
+        None
+    }
+}
+
+/// The type of the argument and that of the result.
+pub open spec fn fun_ty(f: Fun) -> (Ty, Ty) {
+    match f {
+        Fun::Abs => (Ty::Int, Ty::Int),
+        Fun::Length => (Ty::Text, Ty::Int),
+        _ => (Ty::Text, Ty::Text),
+    }
+}
+
+pub open spec fn b_fun(f: Fun, b: Bound) -> Res<Bound> {
+    if fits(b.ty, fun_ty(f).0) {
+        Ok(Bound { e: RExpr::Fun(f, Box::new(b.e)), ty: Some(fun_ty(f).1), aggs: b.aggs })
+    } else {
+        Err(SqlErr::WrongType)
+    }
+}
+
+/// The common type of two values, one of which is the result.
+pub open spec fn b_coalesce(a: Bound, b: Bound) -> Res<Bound> {
+    if same_ty(a.ty, b.ty) {
+        Ok(Bound { e: RExpr::Coalesce(Box::new(a.e), Box::new(b.e)), ty: if a.ty is None { b.ty } else { a.ty }, aggs: b.aggs })
+    } else {
+        Err(SqlErr::WrongType)
+    }
+}
+
+/// `c` if there is no `x`, else `x = c`.
+pub open spec fn b_when(x: Option<(SRExpr, OTy)>, c: Bound) -> Res<Bound> {
+    match x {
+        Some((e, ty)) => b_bin(BinOp::Eq, Bound { e, ty, aggs: c.aggs }, c),
+        None => if fits(c.ty, Ty::Bool) {
+            Ok(c)
+        } else {
+            Err(SqlErr::WrongType)
+        },
+    }
+}
+
+pub open spec fn b_if(c: SRExpr, v: Bound, els: Bound) -> Res<Bound> {
+    if same_ty(v.ty, els.ty) {
+        Ok(
+            Bound {
+                e: RExpr::If(Box::new(c), Box::new(v.e), Box::new(els.e)),
+                ty: if v.ty is None { els.ty } else { v.ty },
+                aggs: v.aggs,
+            },
+        )
+    } else {
+        Err(SqlErr::WrongType)
+    }
+}
+
+/// What stands between CASE and the first WHEN: the left end of the body.
+pub open spec fn case_of(b: SExpr) -> SExpr
+    decreases b,
+{
+    match b {
+        Expr::Bin(BinOp::When, l, _) => case_of(*l),
+        _ => b,
+    }
+}
+
 pub open spec fn agg_ty(f: AggFn, arg: OTy) -> Res<OTy> {
     match f {
-        AggFn::Count => Ok(Some(Ty::Int)),
+        AggFn::Count | AggFn::CountDistinct => Ok(Some(Ty::Int)),
         AggFn::Sum => if fits(arg, Ty::Int) {
             Ok(Some(Ty::Int))
         } else {
@@ -784,9 +1023,29 @@ pub open spec fn b_agg(cx: Cx, f: AggFn, arg: SRExpr, ty: OTy, aggs: Seq<SAgg>) 
     }
 }
 
+pub proof fn lemma_case_of(b: SExpr)
+    ensures
+        case_of(b) == b || is_smaller_than(case_of(b), b),
+    decreases b,
+{
+    if let Expr::Bin(BinOp::When, l, _) = b {
+        lemma_case_of(*l);
+    }
+}
+
+#[via_fn]
+proof fn bind_smaller(e: SExpr, cx: Cx, aggs: Seq<SAgg>) {
+    if let Expr::Case(_, b) = e {
+        lemma_case_of(*b);
+        if let Expr::Bin(BinOp::Else, l, _) = *b {
+            lemma_case_of(*l);
+        }
+    }
+}
+
 /// Binds `e`; `aggs` are the aggregates found before.
 pub open spec fn bind(e: SExpr, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound>
-    decreases e,
+    decreases e, 0int via bind_smaller
 {
     match e {
         Expr::Num(n) => if n <= i64::MAX {
@@ -846,11 +1105,93 @@ pub open spec fn bind(e: SExpr, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound>
             Err(e) => Err(e),
             Ok(a) => match bind(*r, cx, a.aggs) {
                 Err(e) => Err(e),
-                Ok(b) => match bin_ty(o, a.ty, b.ty) {
+                Ok(b) => b_bin(o, a, b),
+            },
+        },
+        Expr::NotLike(l, r) => match bind(*l, cx, aggs) {
+            Err(e) => Err(e),
+            Ok(a) => match bind(*r, cx, a.aggs) {
+                Err(e) => Err(e),
+                Ok(b) => match b_bin(BinOp::Like, a, b) {
                     Err(e) => Err(e),
-                    Ok(t) => Ok(Bound { e: RExpr::Bin(o, Box::new(a.e), Box::new(b.e)), ty: Some(t), aggs: b.aggs }),
+                    Ok(x) => Ok(Bound { e: b_not(true, x.e), ..x }),
                 },
             },
+        },
+        // x IN (a, b) is x = a OR x = b
+        Expr::In(x, not, l) => if repeats(*x) {
+            Err(SqlErr::TooMany)
+        } else {
+            match bind(*x, cx, aggs) {
+                Err(e) => Err(e),
+                Ok(a) => match bind_in(a.e, a.ty, *l, cx, a.aggs) {
+                    Err(e) => Err(e),
+                    Ok(b) => Ok(Bound { e: b_not(not, b.e), ..b }),
+                },
+            }
+        },
+        // x BETWEEN a AND b is x >= a AND x <= b
+        Expr::Between(x, not, l, r) => if repeats(*x) {
+            Err(SqlErr::TooMany)
+        } else {
+            match bind(*x, cx, aggs) {
+                Err(e) => Err(e),
+                Ok(x) => match bind(*l, cx, x.aggs) {
+                    Err(e) => Err(e),
+                    Ok(a) => match bind(*r, cx, a.aggs) {
+                        Err(e) => Err(e),
+                        Ok(b) => match (b_bin(BinOp::Ge, x, a), b_bin(BinOp::Le, x, b)) {
+                            (Err(e), _) => Err(e),
+                            (_, Err(e)) => Err(e),
+                            (Ok(p), Ok(q)) => Ok(
+                                Bound {
+                                    e: b_not(not, RExpr::Bin(BinOp::And, Box::new(p.e), Box::new(q.e))),
+                                    ty: Some(Ty::Bool),
+                                    aggs: b.aggs,
+                                },
+                            ),
+                        },
+                    },
+                },
+            }
+        },
+        // the parts are bound from the last to the first; without ELSE it is ELSE NULL
+        Expr::Case(of, b) => {
+            let els = match *b {
+                Expr::Bin(BinOp::Else, _, e) => bind(*e, cx, aggs),
+                _ => b_lit(Val::Null, aggs),
+            };
+            let arms = match *b {
+                Expr::Bin(BinOp::Else, l, _) => *l,
+                _ => *b,
+            };
+            match els {
+                Err(e) => Err(e),
+                Ok(els) => if of {
+                    let x = case_of(arms);
+                    if repeats(x) {
+                        Err(SqlErr::TooMany)
+                    } else {
+                        match bind(x, cx, els.aggs) {
+                            Err(e) => Err(e),
+                            Ok(x) => bind_case(arms, Some((x.e, x.ty)), cx, Bound { aggs: x.aggs, ..els }),
+                        }
+                    }
+                } else {
+                    bind_case(arms, None, cx, els)
+                },
+            }
+        },
+        Expr::Call(f, x) => if f == b"coalesce"@ {
+            bind_coalesce(*x, cx, aggs)
+        } else {
+            match fun_of(f) {
+                None => Err(SqlErr::Syntax),
+                Some(f) => match bind(*x, cx, aggs) {
+                    Err(e) => Err(e),
+                    Ok(b) => b_fun(f, b),
+                },
+            }
         },
         Expr::CountStar => b_agg(cx, AggFn::Count, RExpr::Lit(Val::Bool(true)), Some(Ty::Int), aggs),
         Expr::Agg(f, x) => match bind(*x, Cx { group: None, ..cx }, Seq::empty()) {
@@ -860,6 +1201,76 @@ pub open spec fn bind(e: SExpr, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound>
                 Ok(t) => b_agg(cx, f, b.e, t, aggs),
             },
         },
+    }
+}
+
+/// `x = a OR x = b ..` for the list `l`.
+pub open spec fn bind_in(x: SRExpr, ty: OTy, l: SExpr, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound>
+    decreases l, 1int,
+{
+    match l {
+        Expr::Bin(BinOp::Comma, s, last) => match bind_in(x, ty, *s, cx, aggs) {
+            Err(e) => Err(e),
+            Ok(a) => match bind(*last, cx, a.aggs) {
+                Err(e) => Err(e),
+                Ok(b) => match b_bin(BinOp::Eq, Bound { e: x, ty, aggs }, b) {
+                    Err(e) => Err(e),
+                    Ok(b) => b_bin(BinOp::Or, a, b),
+                },
+            },
+        },
+        _ => match bind(l, cx, aggs) {
+            Err(e) => Err(e),
+            Ok(b) => b_bin(BinOp::Eq, Bound { e: x, ty, aggs }, b),
+        },
+    }
+}
+
+pub open spec fn bind_coalesce(l: SExpr, cx: Cx, aggs: Seq<SAgg>) -> Res<Bound>
+    decreases l, 1int,
+{
+    match l {
+        Expr::Bin(BinOp::Comma, s, last) => match bind_coalesce(*s, cx, aggs) {
+            Err(e) => Err(e),
+            Ok(a) => match bind(*last, cx, a.aggs) {
+                Err(e) => Err(e),
+                Ok(b) => b_coalesce(a, b),
+            },
+        },
+        _ => bind(l, cx, aggs),
+    }
+}
+
+/// The arms `c THEN v WHEN ..`, `els` if none of them is taken. `x` is what `CASE x` compares, and the arms begin after it.
+pub open spec fn bind_case(arms: SExpr, x: Option<(SRExpr, OTy)>, cx: Cx, els: Bound) -> Res<Bound>
+    decreases arms, 1int,
+{
+    let (before, arm) = match arms {
+        Expr::Bin(BinOp::When, l, r) => (Some(l), *r),
+        _ => (None, arms),
+    };
+    match arm {
+        Expr::Bin(BinOp::Then, c, v) => match bind(*v, cx, els.aggs) {
+            Err(e) => Err(e),
+            Ok(v) => match bind(*c, cx, v.aggs) {
+                Err(e) => Err(e),
+                Ok(c) => match b_when(x, c) {
+                    Err(e) => Err(e),
+                    Ok(c) => match b_if(c.e, Bound { aggs: c.aggs, ..v }, els) {
+                        Err(e) => Err(e),
+                        Ok(r) => match before {
+                            Some(l) => if x is Some && !(*l matches Expr::Bin(BinOp::When, _, _)) {
+                                Ok(r)
+                            } else {
+                                bind_case(*l, x, cx, r)
+                            },
+                            None => if x is Some { Err(SqlErr::Syntax) } else { Ok(r) },
+                        },
+                    },
+                },
+            },
+        },
+        _ => Err(SqlErr::Syntax),
     }
 }
 
@@ -892,8 +1303,9 @@ pub open spec fn has_agg(e: SExpr) -> bool
 {
     match e {
         Expr::CountStar | Expr::Agg(_, _) => true,
-        Expr::Paren(x) | Expr::Not(x) | Expr::Neg(x) | Expr::IsNull(x, _) => has_agg(*x),
-        Expr::Bin(_, l, r) => has_agg(*l) || has_agg(*r),
+        Expr::Paren(x) | Expr::Not(x) | Expr::Neg(x) | Expr::IsNull(x, _) | Expr::Case(_, x) | Expr::Call(_, x) => has_agg(*x),
+        Expr::Bin(_, l, r) | Expr::NotLike(l, r) | Expr::In(l, _, r) => has_agg(*l) || has_agg(*r),
+        Expr::Between(x, _, a, b) => has_agg(*x) || has_agg(*a) || has_agg(*b),
         _ => false,
     }
 }
@@ -911,41 +1323,73 @@ pub open spec fn scope_of(t: Name, cols: Seq<SCol>) -> Scope {
     cols.map_values(|c: SCol| SScopeCol { table: t, col: c })
 }
 
-/// FROM: the tables, the columns they bring into scope, and the ON conditions so far.
+/// A table that is joined to the rows of those before it.
+pub ghost struct SStep {
+    pub table: Name,
+    /// The number of its columns, and with those of the tables before it.
+    pub width: usize,
+    pub to: usize,
+    pub on: SRExpr,
+    /// LEFT JOIN: a row without a partner stays, with NULLs for the columns of this table.
+    pub left: bool,
+}
+
+/// FROM: the tables before the first LEFT JOIN, their `base` columns and ON conditions; the tables from there on, one step for
+/// each; and all the names and columns in scope.
 pub ghost struct SFrom {
     pub tables: Seq<Name>,
+    pub base: usize,
+    pub on: SRExpr,
+    pub steps: Seq<SStep>,
     pub known: Seq<Name>,
     pub scope: Scope,
-    pub on: SRExpr,
 }
 
 pub open spec fn from0() -> SFrom {
-    SFrom { tables: Seq::empty(), known: Seq::empty(), scope: Seq::empty(), on: always() }
+    SFrom { tables: Seq::empty(), base: 0, on: always(), steps: Seq::empty(), known: Seq::empty(), scope: Seq::empty() }
 }
 
 /// Adds a table; its ON sees it and the tables before it.
-pub open spec fn add_table(f: SFrom, t: STableRef, on: Option<SExpr>, params: Seq<SVal>, db: SDb) -> Res<SFrom> {
+pub open spec fn add_table(f: SFrom, t: STableRef, on: Option<SExpr>, left: bool, params: Seq<SVal>, db: SDb) -> Res<SFrom> {
     let n = known_as(t);
     if !db.dom().contains(t.table) {
         Err(SqlErr::NoSuchTable)
     } else if f.known.contains(n) {
         Err(SqlErr::DuplicateTable)
-    } else if f.tables.len() >= MAX_JOIN {
+    } else if f.known.len() >= MAX_JOIN {
         Err(SqlErr::TooMany)
     } else {
         let scope = f.scope + scope_of(n, db[t.table].schema.cols);
         match bind_cond(on, Cx { scope, params, group: None }, Seq::empty()) {
             Err(e) => Err(e),
-            Ok(b) => Ok(
-                SFrom {
-                    tables: f.tables.push(t.table),
-                    known: f.known.push(n),
-                    scope,
-                    on: if on is None { f.on } else { RExpr::Bin(BinOp::And, Box::new(f.on), Box::new(b.e)) },
-                },
-            ),
+            Ok(b) => {
+                let g = SFrom { known: f.known.push(n), scope, ..f };
+                Ok(
+                    if left || f.steps.len() > 0 {
+                        let s = SStep {
+                            table: t.table,
+                            width: db[t.table].schema.cols.len() as usize,
+                            to: scope.len() as usize,
+                            on: b.e,
+                            left,
+                        };
+                        SFrom { steps: f.steps.push(s), ..g }
+                    } else {
+                        SFrom {
+                            tables: f.tables.push(t.table),
+                            base: scope.len() as usize,
+                            on: if on is None { f.on } else { RExpr::Bin(BinOp::And, Box::new(f.on), Box::new(b.e)) },
+                            ..g
+                        }
+                    },
+                )
+            },
         }
     }
+}
+
+pub open spec fn is_left(j: JoinKind) -> bool {
+    j is Left || j is LeftOuter
 }
 
 pub open spec fn add_joins(f: SFrom, js: Seq<SJoinItem>, params: Seq<SVal>, db: SDb) -> Res<SFrom>
@@ -954,7 +1398,7 @@ pub open spec fn add_joins(f: SFrom, js: Seq<SJoinItem>, params: Seq<SVal>, db: 
     if js.len() == 0 {
         Ok(f)
     } else {
-        match add_table(f, js[0].t, js[0].on, params, db) {
+        match add_table(f, js[0].t, js[0].on, is_left(js[0].kind), params, db) {
             Err(e) => Err(e),
             Ok(g) => add_joins(g, js.skip(1), params, db),
         }
@@ -964,7 +1408,7 @@ pub open spec fn add_joins(f: SFrom, js: Seq<SJoinItem>, params: Seq<SVal>, db: 
 pub open spec fn bind_from(q: SSelect, params: Seq<SVal>, db: SDb) -> Res<SFrom> {
     match q.from {
         None => Ok(from0()),
-        Some(t) => match add_table(from0(), t, None, params, db) {
+        Some(t) => match add_table(from0(), t, None, false, params, db) {
             Err(e) => Err(e),
             Ok(f) => add_joins(f, q.joins, params, db),
         },
@@ -1118,11 +1562,52 @@ pub open spec fn bind_limit(l: Option<SLimitC>, params: Seq<SVal>) -> Res<SWindo
     }
 }
 
+/// The conjuncts of `e` that need only the first `n` columns.
+pub open spec fn early(e: SRExpr, n: usize) -> SRExpr
+    decreases e,
+{
+    match e {
+        RExpr::Bin(BinOp::And, l, r) => RExpr::Bin(BinOp::And, Box::new(early(*l, n)), Box::new(early(*r, n))),
+        _ => if cols_below(e, n as int) {
+            e
+        } else {
+            always()
+        },
+    }
+}
+
+/// Every column of `e` is below `n`.
+pub open spec fn cols_below(e: SRExpr, n: int) -> bool
+    decreases e,
+{
+    match e {
+        RExpr::Lit(_) => true,
+        RExpr::Col(i) => i < n,
+        RExpr::Not(x) | RExpr::Neg(x) | RExpr::IsNull(x) | RExpr::Fun(_, x) => cols_below(*x, n),
+        RExpr::Bin(_, l, r) | RExpr::Coalesce(l, r) => cols_below(*l, n) && cols_below(*r, n),
+        RExpr::If(c, l, r) => cols_below(*c, n) && cols_below(*l, n) && cols_below(*r, n),
+    }
+}
+
+/// A row that WHERE takes out in the end need not be joined first: an inner join also tests the conjuncts of WHERE that it can. A
+/// LEFT JOIN does not, because there a condition decides who is a partner, not which rows stay.
+pub open spec fn step_with(s: SStep, w: SRExpr) -> SStep {
+    if s.left {
+        s
+    } else {
+        SStep { on: RExpr::Bin(BinOp::And, Box::new(s.on), Box::new(early(w, s.to))), ..s }
+    }
+}
+
 /// A bound SELECT.
 pub ghost struct SQuery {
-    /// The tables whose cross product is the source.
+    /// The tables whose cross product is the source, or, if there are `steps`, what these start with.
     pub tables: Seq<Name>,
-    /// ON and WHERE.
+    /// The number of their columns, and the condition they must meet before the steps.
+    pub base: usize,
+    pub on: SRExpr,
+    pub steps: Seq<SStep>,
+    /// What a source row must meet: WHERE, and if there are no steps ON as well.
     pub pred: SRExpr,
     /// GROUP BY columns and aggregates; `None` when the query is not grouped.
     pub group: Option<(Seq<usize>, Seq<SAgg>)>,
@@ -1132,7 +1617,15 @@ pub ghost struct SQuery {
     pub out: Seq<SRExpr>,
     pub desc: Seq<bool>,
     pub names: Seq<Name>,
+    /// No two equal rows.
+    pub distinct: bool,
     pub win: SWindow,
+}
+
+/// With DISTINCT, only what is selected can order the result: the first `k` of `es` are the ORDER BY keys, the others the
+/// select list. So rows that agree in the list agree in the keys.
+pub open spec fn order_listed(es: Seq<SRExpr>, k: int) -> bool {
+    forall|i: int| 0 <= i < k ==> #[trigger] es.skip(k).contains(es[i])
 }
 
 pub open spec fn desc_of(o: Seq<SOrderItem>) -> Seq<bool> {
@@ -1167,18 +1660,28 @@ pub open spec fn bind_select(q: SSelect, params: Seq<SVal>, db: SDb) -> Res<SQue
                                 Err(e) => Err(e),
                                 Ok(l) => match bind_limit(q.limit, params) {
                                     Err(e) => Err(e),
-                                    Ok(win) => Ok(
+                                    Ok(win) => if q.distinct && !order_listed(l.es, q.order.len() as int) {
+                                        Err(SqlErr::NotGrouped)
+                                    } else { Ok(
                                         SQuery {
                                             tables: f.tables,
-                                            pred: RExpr::Bin(BinOp::And, Box::new(f.on), Box::new(w.e)),
+                                            base: f.base,
+                                            on: RExpr::Bin(BinOp::And, Box::new(f.on), Box::new(early(w.e, f.base))),
+                                            steps: f.steps.map_values(|s: SStep| step_with(s, w.e)),
+                                            pred: if f.steps.len() == 0 {
+                                                RExpr::Bin(BinOp::And, Box::new(f.on), Box::new(w.e))
+                                            } else {
+                                                w.e
+                                            },
                                             group: if grouped { Some((g, l.aggs)) } else { None },
                                             having: h.e,
                                             out: l.es,
                                             desc: desc_of(q.order),
                                             names: l.names,
+                                            distinct: q.distinct,
                                             win,
                                         },
-                                    ),
+                                    ) },
                                 },
                             },
                         },
@@ -1189,10 +1692,10 @@ pub open spec fn bind_select(q: SSelect, params: Seq<SVal>, db: SDb) -> Res<SQue
     }
 }
 
-/// Without ORDER BY, LIMIT ends the query as soon as it has its rows.
+/// Without ORDER BY and DISTINCT, LIMIT ends the query as soon as it has its rows.
 pub open spec fn cap_of(q: SQuery) -> Option<nat> {
     match q.win.take {
-        Some(n) => if q.desc.len() == 0 {
+        Some(n) => if q.desc.len() == 0 && !q.distinct {
             Some(q.win.skip + n)
         } else {
             None
@@ -1227,22 +1730,130 @@ pub open spec fn agg_stage(pred: SRExpr, g: Seq<usize>, aggs: Seq<SAgg>) -> SSta
     SStage { pred, out: g.map_values(|i: usize| RExpr::Col(i)) + aggs.map_values(|a: SAgg| a.arg), cap: None }
 }
 
-pub open spec fn run_query(q: SQuery, db: SDb) -> Acc {
-    let src = cross(Seq::empty(), q.tables.map_values(|n: Name| db[n].rows));
-    let last = SStage { pred: q.having, out: q.out, cap: cap_of(q) };
-    let r = match q.group {
-        None => collect(SStage { pred: q.pred, ..last }, src),
-        Some((g, aggs)) => match collect(agg_stage(q.pred, g, aggs), src) {
+/// With DISTINCT the rows are grouped by all they have, so they come in their own order unless ORDER BY gives another.
+pub open spec fn unrepeated(rs: Seq<SRow>, q: SQuery) -> Res<Seq<SRow>> {
+    if q.distinct && q.out.len() > 0 {
+        group_rows(rs, q.out.len() as int, Seq::empty())
+    } else {
+        Ok(rs)
+    }
+}
+
+/// What the first pass computes on each source row that ON and WHERE leave.
+pub open spec fn first_stage(q: SQuery) -> SStage {
+    match q.group {
+        None => SStage { pred: q.pred, out: q.out, cap: cap_of(q) },
+        Some((g, aggs)) => agg_stage(q.pred, g, aggs),
+    }
+}
+
+/// Of a grouped query, `rs` being what the first pass gave: the groups that HAVING leaves.
+pub open spec fn grouped(rs: Seq<SRow>, q: SQuery) -> Acc {
+    match q.group {
+        None => Ok(rs),
+        Some((g, aggs)) => match group_rows(rs, g.len() as int, aggs.map_values(|a: SAgg| a.f)) {
             Err(e) => Err(e),
-            Ok(rs) => match group_rows(rs, g.len() as int, aggs.map_values(|a: SAgg| a.f)) {
-                Err(e) => Err(e),
-                Ok(gs) => collect(last, gs),
-            },
+            Ok(gs) => collect(SStage { pred: q.having, out: q.out, cap: cap_of(q) }, gs),
         },
-    };
-    match r {
+    }
+}
+
+/// From what the first pass gave to the result.
+pub open spec fn end_query(rs: Seq<SRow>, q: SQuery) -> Res<Seq<SRow>> {
+    match grouped(rs, q) {
         Err(e) => Err(e),
-        Ok(rs) => Ok(finish(rs, q)),
+        Ok(rs) => match unrepeated(rs, q) {
+            Err(e) => Err(e),
+            Ok(rs) => Ok(finish(rs, q)),
+        },
+    }
+}
+
+/// The first `n` columns as they are.
+pub open spec fn own_cols(n: nat) -> Seq<SRExpr> {
+    Seq::new(n, |i: int| RExpr::Col(i as usize))
+}
+
+pub open spec fn nulls(n: nat) -> SRow {
+    Seq::new(n, |i: int| Val::Null)
+}
+
+pub open spec fn step_stage(s: SStep) -> SStage {
+    SStage { pred: s.on, out: own_cols(s.to as nat), cap: None }
+}
+
+/// The row `w` with each of its partners in the table of the step; in a LEFT JOIN with NULLs if it has none.
+pub open spec fn mates(w: SRow, s: SStep, db: SDb) -> Acc {
+    match collect(step_stage(s), cross(w, seq![db[s.table].rows])) {
+        Err(e) => Err(e),
+        Ok(m) => if s.left && m.len() == 0 {
+            Ok(seq![w + nulls(s.width as nat)])
+        } else {
+            Ok(m)
+        },
+    }
+}
+
+pub open spec fn join_rows(ws: Seq<SRow>, s: SStep, db: SDb) -> Acc
+    decreases ws.len(),
+{
+    if ws.len() == 0 {
+        Ok(Seq::empty())
+    } else {
+        match join_rows(ws.drop_last(), s, db) {
+            Err(e) => Err(e),
+            Ok(a) => match mates(ws.last(), s, db) {
+                Err(e) => Err(e),
+                Ok(m) => Ok(a + m),
+            },
+        }
+    }
+}
+
+pub open spec fn join_steps(ws: Seq<SRow>, steps: Seq<SStep>, db: SDb) -> Acc
+    decreases steps.len(),
+{
+    if steps.len() == 0 {
+        Ok(ws)
+    } else {
+        match join_rows(ws, steps[0], db) {
+            Err(e) => Err(e),
+            Ok(r) => join_steps(r, steps.skip(1), db),
+        }
+    }
+}
+
+pub open spec fn base_stage(q: SQuery) -> SStage {
+    SStage { pred: q.on, out: own_cols(q.base as nat), cap: None }
+}
+
+pub open spec fn product(q: SQuery, db: SDb) -> Seq<SRow> {
+    cross(Seq::empty(), q.tables.map_values(|n: Name| db[n].rows))
+}
+
+/// The rows that FROM gives. Without a LEFT JOIN it is the cross product, and ON is a part of WHERE.
+pub open spec fn source(q: SQuery, db: SDb) -> Acc {
+    if q.steps.len() == 0 {
+        Ok(product(q, db))
+    } else {
+        match collect(base_stage(q), product(q, db)) {
+            Err(e) => Err(e),
+            Ok(ws) => join_steps(ws, q.steps, db),
+        }
+    }
+}
+
+pub open spec fn first_rows(q: SQuery, db: SDb) -> Acc {
+    match source(q, db) {
+        Err(e) => Err(e),
+        Ok(src) => collect(first_stage(q), src),
+    }
+}
+
+pub open spec fn run_query(q: SQuery, db: SDb) -> Acc {
+    match first_rows(q, db) {
+        Err(e) => Err(e),
+        Ok(rs) => end_query(rs, q),
     }
 }
 
@@ -1390,7 +2001,7 @@ pub open spec fn plan_insert(t: STable, name: Name, cols: Seq<Name>, rows: Seq<S
         Err(e) => Err(e),
         Ok(cs) => match bind_rows(rows, cs, tc, Cx { scope: Seq::empty(), params, group: None }) {
             Err(e) => Err(e),
-            Ok(rs) => eval_rows(rs.map_values(|es: Seq<SRExpr>| place(cs, es, tc.len(), |j: int| RExpr::Lit(Val::Null)))),
+            Ok(rs) => eval_rows(rs.map_values(|es: Seq<SRExpr>| place(cs, es, tc.len(), |j: int| RExpr::Lit(tc[j].default)))),
         },
     }
 }
@@ -1446,7 +2057,7 @@ pub open spec fn col_pks(cols: Seq<SColDef>) -> Seq<Name>
         Seq::empty()
     } else {
         let s = col_pks(cols.drop_last());
-        if cols.last().cons.contains(ColCon::PrimaryKey) {
+        if has_con(cols.last(), ColCon::PrimaryKey) {
             s.push(cols.last().name)
         } else {
             s
@@ -1458,8 +2069,51 @@ pub open spec fn distinct_names(cols: Seq<SColDef>) -> bool {
     forall|i: int, j: int| 0 <= i < j < cols.len() ==> (#[trigger] cols[i]).name != (#[trigger] cols[j]).name
 }
 
-pub open spec fn plain_cols(cols: Seq<SColDef>) -> Seq<SCol> {
-    cols.map_values(|c: SColDef| SCol { name: c.name, ty: c.ty, not_null: c.cons.contains(ColCon::NotNull) })
+/// The constraints of a column, those after its DEFAULT too.
+pub open spec fn has_con(c: SColDef, x: ColCon) -> bool {
+    c.cons.contains(x) || (c.def matches Some(d) && d.cons.contains(x))
+}
+
+/// The value of a literal for a column of type `t`.
+pub open spec fn lit_val(l: Lit<Name>, t: Ty) -> Res<SVal> {
+    let v: SVal = match l {
+        Lit::Null => Val::Null,
+        Lit::Bool(b) => Val::Bool(b),
+        Lit::Num(n) => Val::Int(n as i64),
+        Lit::Neg(n) => Val::Int((-(n as int)) as i64),
+        Lit::Str(s) => Val::Text(s),
+    };
+    if ty_of(v) is Some && ty_of(v) != Some(t) {
+        Err(SqlErr::WrongType)
+    } else if (l matches Lit::Num(n) && n > i64::MAX) || (l matches Lit::Neg(n) && n > i64::MAX + 1) {
+        Err(SqlErr::OutOfRange)
+    } else {
+        Ok(v)
+    }
+}
+
+/// The DEFAULT of each column, NULL without one.
+pub open spec fn defaults(cols: Seq<SColDef>) -> Res<Seq<SVal>>
+    decreases cols.len(),
+{
+    if cols.len() == 0 {
+        Ok(Seq::empty())
+    } else {
+        match defaults(cols.drop_last()) {
+            Err(e) => Err(e),
+            Ok(s) => match cols.last().def {
+                None => Ok(s.push(Val::Null)),
+                Some(d) => match lit_val(d.lit, cols.last().ty) {
+                    Err(e) => Err(e),
+                    Ok(v) => Ok(s.push(v)),
+                },
+            },
+        }
+    }
+}
+
+pub open spec fn plain_cols(cols: Seq<SColDef>, ds: Seq<SVal>) -> Seq<SCol> {
+    Seq::new(cols.len(), |i: int| SCol { name: cols[i].name, ty: cols[i].ty, not_null: has_con(cols[i], ColCon::NotNull), default: ds[i] })
 }
 
 /// The names in the PRIMARY KEY clauses.
@@ -1487,20 +2141,24 @@ pub open spec fn make_base(cols: Seq<SColDef>, pks: Seq<Seq<Name>>) -> Res<SSche
     } else if own.len() + pks.len() != 1 || (pks.len() == 1 && pks[0].len() == 0) {
         Err(SqlErr::PrimaryKey)
     } else {
-        let pc = plain_cols(cols);
-        match bind_cols(scope_of(Seq::empty(), pc), if pks.len() > 0 { pks[0] } else { own }) {
+        match defaults(cols) {
             Err(e) => Err(e),
-            Ok(k) => Ok(
-                SSchema {
-                    cols: Seq::new(
-                        pc.len(),
-                        |i: int| SCol { not_null: pc[i].not_null || pos_of(k, i as usize) < k.len(), ..pc[i] },
-                    ),
-                    pk: k,
-                    idx: Seq::empty(),
-                },
-            ),
+            Ok(ds) => key_cols(plain_cols(cols, ds), if pks.len() > 0 { pks[0] } else { own }),
         }
+    }
+}
+
+/// The schema with the primary key `key`: its columns are NOT NULL.
+pub open spec fn key_cols(pc: Seq<SCol>, key: Seq<Name>) -> Res<SSchema> {
+    match bind_cols(scope_of(Seq::empty(), pc), key) {
+        Err(e) => Err(e),
+        Ok(k) => Ok(
+            SSchema {
+                cols: Seq::new(pc.len(), |i: int| SCol { not_null: pc[i].not_null || pos_of(k, i as usize) < k.len(), ..pc[i] }),
+                pk: k,
+                idx: Seq::empty(),
+            },
+        ),
     }
 }
 
@@ -1512,7 +2170,7 @@ pub open spec fn col_uniqs(cols: Seq<SColDef>) -> Seq<Seq<Name>>
         Seq::empty()
     } else {
         let s = col_uniqs(cols.drop_last());
-        if cols.last().cons.contains(ColCon::Unique) {
+        if has_con(cols.last(), ColCon::Unique) {
             s.push(seq![cols.last().name])
         } else {
             s
@@ -1625,6 +2283,36 @@ pub open spec fn with_idx(db: SDb, n: Name, idx: Seq<SIndex>) -> SDb {
     db.insert(n, STable { schema: SSchema { idx, ..db[n].schema }, rows: db[n].rows })
 }
 
+// ==== ALTER TABLE ====
+
+/// The column that `ALTER TABLE .. ADD COLUMN` gives a table with the columns `cols`. It can be neither PRIMARY KEY nor UNIQUE.
+pub open spec fn new_col(cols: Seq<SCol>, c: SColDef) -> Res<SCol> {
+    if cols.len() >= MAX_COLS {
+        Err(SqlErr::TooMany)
+    } else if exists|i: int| 0 <= i < cols.len() && (#[trigger] cols[i]).name == c.name {
+        Err(SqlErr::DuplicateColumn)
+    } else if has_con(c, ColCon::PrimaryKey) {
+        Err(SqlErr::PrimaryKey)
+    } else if has_con(c, ColCon::Unique) {
+        Err(SqlErr::Unique)
+    } else {
+        match defaults(seq![c]) {
+            Err(e) => Err(e),
+            Ok(d) => Ok(SCol { name: c.name, ty: c.ty, not_null: has_con(c, ColCon::NotNull), default: d[0] }),
+        }
+    }
+}
+
+/// The rows there are can have the DEFAULT of `c`.
+pub open spec fn can_fill(t: STable, c: SCol) -> bool {
+    t.rows.len() == 0 || !(c.not_null && c.default is Null)
+}
+
+/// The table with the column `c` after its own; every row there is gets the DEFAULT.
+pub open spec fn more_cols(t: STable, c: SCol) -> STable {
+    STable { schema: SSchema { cols: t.schema.cols.push(c), ..t.schema }, rows: t.rows.map_values(|r: SRow| r.push(c.default)) }
+}
+
 /// The meaning of a statement. An error changes nothing.
 pub open spec fn sem(s: SStmt, params: Seq<SVal>, db: SDb) -> Res<(SDb, SOut)> {
     match s {
@@ -1664,6 +2352,18 @@ pub open spec fn sem(s: SStmt, params: Seq<SVal>, db: SDb) -> Res<(SDb, SOut)> {
                 Err(SqlErr::NoSuchIndex)
             } else {
                 Ok((with_idx(db, table, idx.remove(i)), SOut::Done))
+            }
+        },
+        SStmt::AddColumn { table, word, col } => if !db.dom().contains(table) {
+            Err(SqlErr::NoSuchTable)
+        } else {
+            match new_col(db[table].schema.cols, col) {
+                Err(e) => Err(e),
+                Ok(c) => if can_fill(db[table], c) {
+                    Ok((db.insert(table, more_cols(db[table], c)), SOut::Done))
+                } else {
+                    Err(SqlErr::NotNull)
+                },
             }
         },
         SStmt::Insert { table, cols, rows } => if !db.dom().contains(table) {

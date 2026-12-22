@@ -45,6 +45,49 @@ fn ty_code_exec(t: Ty) -> (r: i64)
     }
 }
 
+/// `col_code` and `col_rest`
+fn encode_col(c: &Col) -> (r: (Value, Value))
+    ensures
+        r.0@ == Val::<Seq<u8>>::Int(col_code(c@)),
+        r.1@ == col_rest(c@),
+{
+    let t = ty_code_exec(c.ty);
+    match &c.default {
+        Val::Null => (Val::Int(t), Val::Bool(c.not_null)),
+        d => (Val::Int(if c.not_null { 20 + t } else { 10 + t }), d.copy()),
+    }
+}
+
+/// The type, NOT NULL and DEFAULT of the column `c`.
+fn decode_col(code: &Value, rest: &Value, Ghost(c): Ghost<SCol>) -> (r: (Ty, bool, Value))
+    requires
+        code@ == Val::<Seq<u8>>::Int(col_code(c)),
+        rest@ == col_rest(c),
+    ensures
+        r.0 == c.ty,
+        r.1 == c.not_null,
+        r.2@ == c.default,
+{
+    let n = match code {
+        Val::Int(n) => *n,
+        _ => 0,
+    };
+    let ty = match n % 10 {
+        0 => Ty::Bool,
+        1 => Ty::Int,
+        _ => Ty::Text,
+    };
+    if n >= 10 {
+        (ty, n >= 20, rest.copy())
+    } else {
+        let not_null = match rest {
+            Val::Bool(b) => *b,
+            _ => false,
+        };
+        (ty, not_null, Val::Null)
+    }
+}
+
 /// Appends the row of an index.
 fn push_index(v: &mut Vec<Value>, x: &Index)
     requires
@@ -141,8 +184,9 @@ fn encode_fix(sc: &Schema) -> (v: Vec<Value>)
         let c = &sc.cols[j];
         assert(sc@.cols[j as int] == c@);
         v.push(Val::Text(copy_bytes(c.name.as_slice())));
-        v.push(Val::Int(ty_code_exec(c.ty)));
-        v.push(Val::Bool(c.not_null));
+        let (code, rest) = encode_col(c);
+        v.push(code);
+        v.push(rest);
         j += 1;
     }
     v.push(Val::Int(sc.pk.len() as i64));
@@ -217,16 +261,8 @@ fn decode_fix(v: &Vec<Value>, Ghost(sc): Ghost<SSchema>) -> (r: (Vec<Col>, Vec<u
             Val::Text(t) => copy_bytes(t.as_slice()),
             _ => Vec::new(),
         };
-        let ty = match &v[2 + 3 * j] {
-            Val::Int(0) => Ty::Bool,
-            Val::Int(1) => Ty::Int,
-            _ => Ty::Text,
-        };
-        let not_null = match &v[3 + 3 * j] {
-            Val::Bool(b) => *b,
-            _ => false,
-        };
-        cols.push(Col { name, ty, not_null });
+        let (ty, not_null, default) = decode_col(&v[2 + 3 * j], &v[3 + 3 * j], Ghost(sc.cols[j as int]));
+        cols.push(Col { name, ty, not_null, default });
         j += 1;
     }
     assert(v@[1 + 3 * n]@ == schema_val(sc, 1 + 3 * n));

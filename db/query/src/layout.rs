@@ -41,7 +41,28 @@ pub open spec fn ty_code(t: Ty) -> i64 {
     }
 }
 
-/// The first values of a schema's row: the number of columns; the name, type and NOT NULL of each; the length of the primary
+/// The type of a column, 10 more if it has a DEFAULT, and 20 more if it is NOT NULL as well.
+pub open spec fn col_code(c: SCol) -> i64 {
+    match c.default {
+        Val::Null => ty_code(c.ty),
+        _ => if c.not_null {
+            (20 + ty_code(c.ty)) as i64
+        } else {
+            (10 + ty_code(c.ty)) as i64
+        },
+    }
+}
+
+/// The DEFAULT if there is one, else whether the column is NOT NULL: so a schema without DEFAULT has the bytes that it had before
+/// there was any, and the row has three values for a column.
+pub open spec fn col_rest(c: SCol) -> SVal {
+    match c.default {
+        Val::Null => Val::Bool(c.not_null),
+        d => d,
+    }
+}
+
+/// The first values of a schema's row: the number of columns; the name, `col_code` and `col_rest` of each; the length of the primary
 /// key; its column numbers.
 pub open spec fn schema_val(sc: SSchema, i: int) -> SVal {
     let n = sc.cols.len();
@@ -52,9 +73,9 @@ pub open spec fn schema_val(sc: SSchema, i: int) -> SVal {
         if (i - 1) % 3 == 0 {
             Val::Text(c.name)
         } else if (i - 1) % 3 == 1 {
-            Val::Int(ty_code(c.ty))
+            Val::Int(col_code(c))
         } else {
-            Val::Bool(c.not_null)
+            col_rest(c)
         }
     } else if i == 3 * n + 1 {
         Val::Int(sc.pk.len() as i64)

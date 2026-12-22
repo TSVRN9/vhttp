@@ -13,12 +13,18 @@ verus! {
 pub open spec fn kw(w: Seq<u8>) -> Option<K> {
     if w == b"and"@ {
         Some(K::And)
+    } else if w == b"add"@ {
+        Some(K::AddColumn)
+    } else if w == b"alter"@ {
+        Some(K::Alter)
     } else if w == b"as"@ {
         Some(K::As)
     } else if w == b"asc"@ {
         Some(K::Asc)
     } else if w == b"begin"@ {
         Some(K::Begin)
+    } else if w == b"between"@ {
+        Some(K::Between)
     } else if w == b"bigint"@ {
         Some(K::Integer)
     } else if w == b"bool"@ {
@@ -27,18 +33,32 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Boolean)
     } else if w == b"by"@ {
         Some(K::By)
+    } else if w == b"case"@ {
+        Some(K::Case)
+    } else if w == b"column"@ {
+        Some(K::Column)
     } else if w == b"commit"@ {
         Some(K::Commit)
     } else if w == b"count"@ {
         Some(K::Count)
     } else if w == b"create"@ {
         Some(K::Create)
+    } else if w == b"cross"@ {
+        Some(K::Cross)
+    } else if w == b"default"@ {
+        Some(K::Default)
     } else if w == b"delete"@ {
         Some(K::Delete)
     } else if w == b"desc"@ {
         Some(K::Desc)
+    } else if w == b"distinct"@ {
+        Some(K::Distinct)
     } else if w == b"drop"@ {
         Some(K::Drop)
+    } else if w == b"else"@ {
+        Some(K::Else)
+    } else if w == b"end"@ {
+        Some(K::End)
     } else if w == b"false"@ {
         Some(K::False)
     } else if w == b"from"@ {
@@ -47,8 +67,12 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Group)
     } else if w == b"having"@ {
         Some(K::Having)
+    } else if w == b"in"@ {
+        Some(K::In)
     } else if w == b"index"@ {
         Some(K::Index)
+    } else if w == b"inner"@ {
+        Some(K::Inner)
     } else if w == b"insert"@ {
         Some(K::Insert)
     } else if w == b"int"@ {
@@ -63,6 +87,10 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Join)
     } else if w == b"key"@ {
         Some(K::Key)
+    } else if w == b"left"@ {
+        Some(K::Left)
+    } else if w == b"like"@ {
+        Some(K::Like)
     } else if w == b"limit"@ {
         Some(K::Limit)
     } else if w == b"max"@ {
@@ -81,6 +109,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Or)
     } else if w == b"order"@ {
         Some(K::Order)
+    } else if w == b"outer"@ {
+        Some(K::Outer)
     } else if w == b"primary"@ {
         Some(K::Primary)
     } else if w == b"rollback"@ {
@@ -95,6 +125,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Table)
     } else if w == b"text"@ {
         Some(K::Text)
+    } else if w == b"then"@ {
+        Some(K::Then)
     } else if w == b"true"@ {
         Some(K::True)
     } else if w == b"unique"@ {
@@ -103,6 +135,8 @@ pub open spec fn kw(w: Seq<u8>) -> Option<K> {
         Some(K::Update)
     } else if w == b"values"@ {
         Some(K::Values)
+    } else if w == b"when"@ {
+        Some(K::When)
     } else if w == b"where"@ {
         Some(K::Where)
     } else {
@@ -337,12 +371,18 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
 {
     if same(s, b"and") {
         Some(K::And)
+    } else if same(s, b"add") {
+        Some(K::AddColumn)
+    } else if same(s, b"alter") {
+        Some(K::Alter)
     } else if same(s, b"as") {
         Some(K::As)
     } else if same(s, b"asc") {
         Some(K::Asc)
     } else if same(s, b"begin") {
         Some(K::Begin)
+    } else if same(s, b"between") {
+        Some(K::Between)
     } else if same(s, b"bigint") {
         Some(K::Integer)
     } else if same(s, b"bool") {
@@ -351,18 +391,32 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Boolean)
     } else if same(s, b"by") {
         Some(K::By)
+    } else if same(s, b"case") {
+        Some(K::Case)
+    } else if same(s, b"column") {
+        Some(K::Column)
     } else if same(s, b"commit") {
         Some(K::Commit)
     } else if same(s, b"count") {
         Some(K::Count)
     } else if same(s, b"create") {
         Some(K::Create)
+    } else if same(s, b"cross") {
+        Some(K::Cross)
+    } else if same(s, b"default") {
+        Some(K::Default)
     } else if same(s, b"delete") {
         Some(K::Delete)
     } else if same(s, b"desc") {
         Some(K::Desc)
+    } else if same(s, b"distinct") {
+        Some(K::Distinct)
     } else if same(s, b"drop") {
         Some(K::Drop)
+    } else if same(s, b"else") {
+        Some(K::Else)
+    } else if same(s, b"end") {
+        Some(K::End)
     } else if same(s, b"false") {
         Some(K::False)
     } else if same(s, b"from") {
@@ -371,8 +425,12 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Group)
     } else if same(s, b"having") {
         Some(K::Having)
+    } else if same(s, b"in") {
+        Some(K::In)
     } else if same(s, b"index") {
         Some(K::Index)
+    } else if same(s, b"inner") {
+        Some(K::Inner)
     } else if same(s, b"insert") {
         Some(K::Insert)
     } else if same(s, b"int") {
@@ -387,6 +445,10 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Join)
     } else if same(s, b"key") {
         Some(K::Key)
+    } else if same(s, b"left") {
+        Some(K::Left)
+    } else if same(s, b"like") {
+        Some(K::Like)
     } else if same(s, b"limit") {
         Some(K::Limit)
     } else if same(s, b"max") {
@@ -405,6 +467,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Or)
     } else if same(s, b"order") {
         Some(K::Order)
+    } else if same(s, b"outer") {
+        Some(K::Outer)
     } else if same(s, b"primary") {
         Some(K::Primary)
     } else if same(s, b"rollback") {
@@ -419,6 +483,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Table)
     } else if same(s, b"text") {
         Some(K::Text)
+    } else if same(s, b"then") {
+        Some(K::Then)
     } else if same(s, b"true") {
         Some(K::True)
     } else if same(s, b"unique") {
@@ -427,6 +493,8 @@ fn kw_exec(s: &[u8]) -> (r: Option<K>)
         Some(K::Update)
     } else if same(s, b"values") {
         Some(K::Values)
+    } else if same(s, b"when") {
+        Some(K::When)
     } else if same(s, b"where") {
         Some(K::Where)
     } else {

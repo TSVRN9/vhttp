@@ -11,8 +11,9 @@ used by ORDER BY, MIN/MAX, GROUP BY and primary keys. Comparison operators in ex
 
 ## Statements
 
-`CREATE TABLE`, `DROP TABLE`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma or `JOIN .. ON`), `WHERE`,
-`GROUP BY`, `HAVING`, `COUNT/SUM/MIN/MAX`, `ORDER BY`, `LIMIT .. OFFSET`; parameters are `$1`, `$2`, ... The grammar is a printer
+`CREATE TABLE` (with `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `DEFAULT`), `DROP TABLE`, `ALTER TABLE t ADD [COLUMN] c`, `CREATE [UNIQUE] INDEX i ON t (cols)`, `DROP INDEX i ON t`, `INSERT .. VALUES`, `SELECT`, `UPDATE`, `DELETE`; `SELECT` has inner joins (comma, `[INNER] JOIN .. ON`, `CROSS JOIN`), `LEFT [OUTER] JOIN .. ON`, `WHERE`,
+`GROUP BY`, `HAVING`, `COUNT/SUM/MIN/MAX`, `COUNT(DISTINCT x)`, `ORDER BY`, `LIMIT .. OFFSET`; expressions have `[NOT] BETWEEN`, `[NOT] IN (list)`, `[NOT] LIKE`,
+`CASE` in both forms, `SELECT DISTINCT`, `COALESCE`, `ABS`, `LENGTH`, `LOWER`, `UPPER`; parameters are `$1`, `$2`, ... The grammar is a printer
 (`y_*`: the tokens a tree stands for) with conditions (`wf_*`: precedence, nesting at most 200). `parse` finds the tree of a
 text or shows there is none, and no text has two (`lemma_unambiguous`).
 
@@ -24,12 +25,21 @@ text or shows there is none, and no text has two (`lemma_unambiguous`).
 | Errors, not NULL or wrap-around, for overflow and division by zero | PostgreSQL's rule; nothing is lost silently |
 | `FALSE AND error` is FALSE, `TRUE OR error` is TRUE, in either order | conjuncts can be reordered and used to narrow scans without changing a result; standard SQL leaves this open |
 | The conjuncts of a condition count one by one: a row is out as soon as one is FALSE or NULL, even if another fails (`holds`) | PostgreSQL's list of quals; without it a scan by an index on `n` for `n > 0` could not skip the rows whose `n` is NULL. A NULL inside `OR` or `NOT`, or in a SELECT list, still meets the error |
+| `x BETWEEN a AND b` is `x >= a AND x <= b`, `x IN (a, b)` is `x = a OR x = b`, `CASE x WHEN a` is `CASE WHEN x = a`, also in the result of binding | the standard's definitions; so BETWEEN bounds a scan of an index with nothing more to prove. IN does not: it reads the table, or what another conjunct leaves |
+| The operand `x` of these three cannot hold one of them (`SqlErr::TooMany`) | it is copied for each `a`, and copies of copies would let a short text ask for exponential work (`sem::repeats`) |
+| DISTINCT groups the result rows by all they have (`sem::unrepeated`), so without ORDER BY they come sorted; an ORDER BY key must be one of the selected expressions (`SqlErr::NotGrouped`) | nothing new to trust or to run; the standard's rule, as in PostgreSQL. SQLite takes the key of some row |
+| Without a LEFT JOIN, FROM is the cross product and ON a part of WHERE. From the first LEFT JOIN on, tables are joined one by one, in the order written (`sem::join_steps`) | the first form leaves the most freedom to the scan; the second says plainly which row is without a partner |
+| With a LEFT JOIN, the conjuncts of WHERE that need only the tables so far are also tested before it and in the inner joins after it (`sem::early`) | such a row would go anyway, so `WHERE a.id = 5` reads one row of `a`. It shows only in errors: ON is not evaluated for a row that WHERE has taken out, and an error in such a conjunct counts before joining. Standard SQL leaves that open |
+| LIKE is case-sensitive, has no escape character, and `_` is one UTF-8 character | the standard, PostgreSQL's case rule; SQLite ignores case by default |
+| Functions are no keywords, an unknown one is `SqlErr::Syntax`; `LOWER` and `UPPER` change ASCII letters only | `length` can still name a column; no tables of Unicode to trust, as in SQLite |
 | Index names are the table's own, so `DROP INDEX` names the table | MySQL and SQL Server; no second name space, and a table's schema holds all about it |
 | Only `CREATE INDEX` and `DROP INDEX` look at the indexes, but for what is UNIQUE | `blind::lemma_indexes_do_not_show`: on databases with the same rows and the same UNIQUE columns, whatever other indexes they have, any other statement has the same result, errors and row order included |
 | Rows come in primary-key order, ORDER BY is stable, groups come in key order, the error reported is fixed | the meaning is a function, so "exactly what the semantics says" is an equality |
 | Every table has a primary key, which is NOT NULL | the row's key in the map; there are no hidden row ids |
 | Rows that have a NULL in the columns of a UNIQUE index do not clash | the SQL standard, PostgreSQL, SQLite |
 | `UNIQUE` in CREATE TABLE is a UNIQUE index named `unique_1`, `unique_2`, ..: first those of columns, then those of the table | an index is what enforces it in every engine; so there is one mechanism, `DROP INDEX` lifts it, and the names are fixed by the statement |
+| A `DEFAULT` is a literal, checked for its type by CREATE TABLE, one per column, before, between or after the other constraints | SQLite's rule but for the parentheses; nothing is evaluated later. It is kept in the schema's row in place of the NOT NULL flag, which moves into the type code (`layout::col_code`), so a table without one is stored as before there was any. `VALUES (DEFAULT)` is not there: leave the column out |
+| `ALTER TABLE .. ADD COLUMN` writes every row again with the DEFAULT (`alter.rs`); a new column can be neither PRIMARY KEY nor UNIQUE (error `Unique`; add a UNIQUE index after), and NOT NULL without a DEFAULT only if the table is empty | SQLite's rules. SQLite leaves the rows short and fills them in when they are read: that is faster, but then the bytes of a row no longer follow from the database alone (`layout::stores`) |
 | Uniqueness is checked at the end of an UPDATE | the SQL standard; `SET id = id + 1` works (it fails in SQLite, depending on row order) |
 | Without ORDER BY, LIMIT stops the query early, so an error in a later row is not reported | what engines do; stated in the semantics, not left to the executor |
 | SUM fails only if the total does not fit | independent of row order |
@@ -103,11 +113,12 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
 | CREATE TABLE | 1 | 1 | | |
 | DROP TABLE of `n` rows | `n(1 + k) + 2` | `n(1 + k) + 1` | | 1 |
 | CREATE INDEX, DROP INDEX | `2n + 2` | `n + 1` | | `n` |
+| ALTER TABLE ADD COLUMN | `n + 2` | `n + 1` | | `n` |
 | CREATE UNIQUE INDEX | `3n + 3` | `n + 1` | `n lg(n) + n` | `n` |
 | INSERT of `r` rows | `1 + r + 3rk` | `2r(1 + k)` | | `r` |
 | scan of a table by the primary key, `w` rows in range | `w + 1` | | | 1 |
 | the same by an index, `e` entries in range | `e + 1 + w` | | `w lg(w)` | `e + 1` |
-| SELECT | 1 for each table, and the scans | | the scans' and the sorts' | the scans' and `2h`; `3h` if it groups |
+| SELECT | 1 for each table, and the scans | | the scans' and the sorts' | the scans' and `2h`; `3h` if it groups, `4h` with a `COUNT(DISTINCT)` |
 | UPDATE | `1 + scan + h + 5hk` | `4h(1 + k)` | the scan's | the scan's and `2h` |
 | DELETE | `1 + scan + hk` | `h(1 + k)` | the scan's | the scan's and `2h` |
 
@@ -118,17 +129,31 @@ With `k` indexes on the table, `h` rows that the condition picks, `lg(n)` the lo
   primary key on the join column that is the matching rows and 1 more; without one it is the whole inner table each time, so two tables cost
   `n + n m`. That product is in the bound, not hidden: `cost::lemma_query_most` gives it as the most any plan reads. There is no hash or
   merge join.
+- **From the first LEFT JOIN on** (`join.rs`) each step reads its table by one such scan for each row before it, by an index if ON allows one, and
+  the rows so far and those the step makes are both in memory (`cost::steps_cost`); without a LEFT JOIN no product is ever held.
+  `cost::lemma_mates_most`: a step over `n` rows and a table of `m` reads at most `n (2m + 1)`.
 - **A sort** is a merge sort, at most `n lg(n)` comparisons (`sort::sort_cost`), of the `h` rows that are left. GROUP BY sorts them, then
-  compares neighbours (`n` more), then ORDER BY sorts the groups. ORDER BY does not use the order of an index, and with a LIMIT it still sorts
+  compares neighbours (`n` more), each `COUNT(DISTINCT x)` sorts a copy of its column group by group (`agg::aggs_cost`: at most `n lg(n) + n` more), DISTINCT groups the result rows, then ORDER BY sorts the groups. ORDER BY does not use the order of an index, and with a LIMIT it still sorts
   all.
 - The factor 2 of INSERT and 4 of UPDATE are for a statement that fails late and undoes its writes.
 
 How it is counted: `meter::Meter` wraps the map and counts the calls in ghost state that only it can change, so no loop can forget one;
 `sort::Tally` does the same for comparisons. The rows in memory are declared (`hold`, `free`) where a vector of rows is made: that ledger is a
-convention of this crate, not forced by the types. Not counted: bytes, the pages below a call, evaluating expressions, and binding names,
+convention of this crate, not forced by the types. Not counted: bytes, the pages below a call, evaluating expressions (LIKE takes the length of the text times that of the pattern), and binding names,
 which is quadratic in the number of columns (at most 1000) and tables (at most 64) of a statement, never in rows.
 
 ## Not in it
 
-`DEFAULT`, `CHECK`, foreign keys, `ALTER`, subqueries, outer joins, `UNION`, `DISTINCT`, `IN`, `BETWEEN`, `LIKE`, `CASE`,
-functions, `AVG`, floating point, dates. Limits: 1000 columns, 64 tables in a FROM clause, 64 bytes in the name of a table or index.
+The most used first:
+
+1. **Subqueries** (`x IN (SELECT ..)`, `EXISTS`, a query as a value). An expression would then hold a query and a query holds expressions, so
+   `y_expr`/`y_select`, both parsing directions (`parse_expr`, `parse_stmt`) and the binder become one recursion over both, with one depth. A
+   query that does not use the outer row can be run once before the statement, and its rows held: the cost is then the sum. One that does is run per row.
+2. **`UNION [ALL]`**: two results of the same width and types, one after the other; without ALL grouped by the whole row, as DISTINCT is.
+3. **`CHECK` and foreign keys**: a CHECK needs an expression in the stored schema, that is a codec for `RExpr`; a foreign key needs a read of the
+   other table for each row written, and a refusal proved exact as for UNIQUE.
+4. The other forms of `ALTER TABLE` (`RENAME`, `DROP COLUMN`), `RIGHT` and `FULL JOIN`, `SUM(DISTINCT)`, `INSERT .. SELECT`, upserts.
+5. `AVG`, floating point, dates and other functions: there is no type for their results.
+
+Limits: an expression tree of height 200, so about as many items in one IN list, 1000 columns, 64 tables in a FROM clause, 64 bytes in the
+name of a table or index.

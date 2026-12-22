@@ -281,3 +281,132 @@ fn unique_constraints() {
     assert_eq!(db.err("CREATE TABLE u (a INT, PRIMARY KEY (a), PRIMARY KEY (a))"), "primary key");
     assert_eq!(db.err("CREATE TABLE u (a INT PRIMARY KEY, UNIQUE (b))"), "column");
 }
+
+#[test]
+fn comparisons_that_are_no_operator() {
+    let mut db = Db::new(T);
+    assert_eq!(db.rows("SELECT id FROM t WHERE n BETWEEN 10 AND 15 OR id IN (3, 7)"), "1;3");
+    assert_eq!(db.rows("SELECT id FROM t WHERE n NOT BETWEEN 10 AND 15 AND id NOT IN (3, 7)"), "2");
+    // a NULL in the list: not TRUE for what is not in it
+    assert_eq!(db.rows("SELECT id FROM t WHERE id NOT IN (3, NULL)"), "");
+    assert_eq!(db.rows("SELECT id IN (3, NULL) FROM t"), "null;null;true");
+    assert_eq!(db.rows("SELECT 'a_%' LIKE 'a__', 'abc' LIKE 'A%', 'abc' LIKE '%c', '' LIKE '%', '' LIKE '_', NULL LIKE 'a'"), "true,false,true,true,false,null");
+    assert_eq!(db.rows("SELECT 'a' NOT LIKE 'b' AND 1 IN (1) AND 2 BETWEEN 1 AND 2 = TRUE"), "true");
+    assert_eq!(db.err("SELECT 1 IN ('a')"), "type");
+    assert_eq!(db.err("SELECT 1 LIKE '1'"), "type");
+    assert_eq!(db.err("SELECT 1 IN ()"), "syntax");
+    assert_eq!(db.err("SELECT 1 BETWEEN 2"), "syntax");
+    assert_eq!(db.err("SELECT 1 IN (1) IN (TRUE)"), "too many");
+    assert_eq!(db.err("SELECT 1, 2 THEN 3"), "syntax");
+}
+
+#[test]
+fn add_column() {
+    let mut db = Db::new(&[]);
+    db.rows("CREATE TABLE a (id INT PRIMARY KEY, s TEXT UNIQUE)");
+    db.rows("CREATE TABLE b (id INT PRIMARY KEY)");
+    db.rows("INSERT INTO b VALUES (7)");
+    db.rows("INSERT INTO a VALUES (1, 'x'), (2, NULL)");
+    db.rows("ALTER TABLE a ADD COLUMN n INT NOT NULL DEFAULT 5");
+    db.rows("ALTER TABLE a ADD t TEXT");
+    db.rows("INSERT INTO a (id, s) VALUES (3, 'y')");
+    assert_eq!(db.rows("SELECT * FROM a"), "1,x,5,null;2,null,5,null;3,y,5,null");
+    assert_eq!(db.err("INSERT INTO a (id, s) VALUES (4, 'x')"), "unique");
+    db.rows("CREATE INDEX a_n ON a (n)");
+    db.rows("UPDATE a SET n = 6 WHERE id = 2");
+    assert_eq!(db.rows("SELECT id FROM a WHERE n = 5"), "1;3");
+    assert_eq!(db.rows("SELECT * FROM b"), "7");
+    assert_eq!(db.err("ALTER TABLE a ADD COLUMN n INT"), "duplicate");
+    assert_eq!(db.err("ALTER TABLE a ADD COLUMN m INT NOT NULL"), "not null");
+    db.rows("CREATE TABLE c (id INT PRIMARY KEY)");
+    db.rows("ALTER TABLE c ADD COLUMN m INT NOT NULL");
+    assert_eq!(db.err("INSERT INTO c (id) VALUES (1)"), "not null");
+    assert_eq!(db.err("ALTER TABLE a ADD COLUMN m INT UNIQUE"), "unique");
+    assert_eq!(db.err("ALTER TABLE a ADD COLUMN m INT DEFAULT 'q'"), "type");
+    assert_eq!(db.err("ALTER TABLE z ADD COLUMN m INT"), "table");
+}
+
+#[test]
+fn count_distinct() {
+    let mut db = Db::new(&[]);
+    db.rows("CREATE TABLE d (id INT PRIMARY KEY, g INT, s TEXT)");
+    assert_eq!(db.rows("SELECT COUNT(DISTINCT s), COUNT(s) FROM d"), "0,0");
+    db.rows("INSERT INTO d VALUES (1, 1, 'a'), (2, 1, 'a'), (3, 1, NULL), (4, 2, 'b'), (5, 2, 'a'), (6, 3, NULL)");
+    assert_eq!(db.rows("SELECT COUNT(DISTINCT s), COUNT(s), COUNT(*), count(distinct g + 1) FROM d"), "2,4,6,3");
+    assert_eq!(db.rows("SELECT g, COUNT(DISTINCT s) FROM d GROUP BY g ORDER BY g"), "1,1;2,2;3,0");
+    assert_eq!(db.rows("SELECT g FROM d GROUP BY g HAVING COUNT(DISTINCT s) > 1"), "2");
+    assert_eq!(db.err("SELECT SUM(DISTINCT g) FROM d"), "syntax");
+}
+
+#[test]
+fn default() {
+    let mut db = Db::new(&[]);
+    db.rows("CREATE TABLE d (id INT PRIMARY KEY, n INT NOT NULL DEFAULT -1, s TEXT DEFAULT 'x' NOT NULL, b BOOL DEFAULT TRUE, z INT DEFAULT NULL UNIQUE)");
+    db.rows("INSERT INTO d (id) VALUES (1), (2)");
+    db.rows("INSERT INTO d (id, s, b) VALUES (3, 'y', NULL)");
+    assert_eq!(db.rows("SELECT * FROM d"), "1,-1,x,true,null;2,-1,x,true,null;3,-1,y,null,null");
+    assert_eq!(db.err("INSERT INTO d (id, n) VALUES (4, NULL)"), "not null");
+    assert_eq!(db.err("CREATE TABLE e (id INT PRIMARY KEY DEFAULT 'a')"), "type");
+    assert_eq!(db.err("CREATE TABLE e (id INT PRIMARY KEY DEFAULT 9223372036854775808)"), "range");
+    db.rows("CREATE TABLE e (id INT DEFAULT -9223372036854775808 PRIMARY KEY, n INT)");
+    db.rows("INSERT INTO e (n) VALUES (1)");
+    assert_eq!(db.rows("SELECT * FROM e"), "-9223372036854775808,1");
+    assert_eq!(db.err("CREATE TABLE f (id INT PRIMARY KEY DEFAULT 1 DEFAULT 2)"), "syntax");
+    assert_eq!(db.err("CREATE TABLE f (id INT PRIMARY KEY DEFAULT 1 + 1)"), "syntax");
+}
+
+#[test]
+fn left_join() {
+    let mut db = Db::new(T);
+    db.rows("CREATE TABLE u (k INT PRIMARY KEY, t INT, s TEXT)");
+    db.rows("INSERT INTO u VALUES (1, 1, 'a'), (2, 1, 'b'), (3, 2, 'c'), (4, NULL, 'd')");
+    assert_eq!(db.rows("SELECT t.id, s FROM t LEFT JOIN u ON u.t = t.id"), "1,a;1,b;2,c;3,null");
+    assert_eq!(db.rows("SELECT * FROM t LEFT OUTER JOIN u ON u.t = t.id AND s = 'b'"), "1,10,2,1,b;2,20,null,null,null;3,null,null,null,null");
+    // ON decides who is a partner, WHERE which rows stay
+    assert_eq!(db.rows("SELECT t.id, s FROM t LEFT JOIN u ON u.t = t.id AND t.id = 2"), "1,null;2,c;3,null");
+    assert_eq!(db.rows("SELECT t.id, s FROM t LEFT JOIN u ON u.t = t.id WHERE t.id = 2"), "2,c");
+    assert_eq!(db.rows("SELECT t.id FROM t LEFT JOIN u ON u.t = t.id WHERE u.k IS NULL"), "3");
+    assert_eq!(db.rows("SELECT t.id, COUNT(u.k) FROM t LEFT JOIN u ON u.t = t.id GROUP BY t.id"), "1,2;2,1;3,0");
+    // tables after it
+    assert_eq!(db.rows("SELECT t.id, s, x.id FROM t LEFT JOIN u ON u.t = t.id JOIN t x ON x.id = u.k"), "1,a,1;1,b,2;2,c,3");
+    assert_eq!(db.rows("SELECT u.k, t.id, x.n FROM u LEFT JOIN t ON t.id = u.t LEFT JOIN t x ON x.id = t.id + 1"), "1,1,20;2,1,20;3,2,null;4,null,null");
+    assert_eq!(db.rows("SELECT COUNT(*) FROM t CROSS JOIN u INNER JOIN t x ON x.id = t.id"), "12");
+    assert_eq!(db.rows("SELECT t.id FROM t LEFT JOIN u ON u.k > 9 ORDER BY t.id DESC LIMIT 2"), "3;2");
+    assert_eq!(db.err("SELECT 1 FROM t LEFT JOIN u"), "syntax");
+    assert_eq!(db.err("SELECT 1 FROM t CROSS JOIN u ON 1 = 1"), "syntax");
+    assert_eq!(db.err("SELECT 1 FROM t LEFT JOIN u ON x.n = 1 JOIN t x ON 1 = 1"), "column");
+}
+
+#[test]
+fn distinct() {
+    let mut db = Db::new(T);
+    db.rows("INSERT INTO t VALUES (4, 10), (5, NULL)");
+    assert_eq!(db.rows("SELECT DISTINCT n FROM t"), "null;10;20");
+    assert_eq!(db.rows("SELECT DISTINCT n FROM t ORDER BY n DESC LIMIT 1"), "20");
+    assert_eq!(db.rows("SELECT DISTINCT n AS k, 1 FROM t ORDER BY k LIMIT 1 OFFSET 1"), "10,1");
+    assert_eq!(db.rows("SELECT DISTINCT * FROM t WHERE id > 3 ORDER BY id DESC"), "5,null;4,10");
+    assert_eq!(db.rows("SELECT DISTINCT COUNT(*) FROM t GROUP BY n"), "1;2");
+    assert_eq!(db.rows("SELECT DISTINCT n FROM t WHERE id > 9"), "");
+    assert_eq!(db.err("SELECT DISTINCT n FROM t ORDER BY id"), "not grouped");
+}
+
+#[test]
+fn case_and_functions() {
+    let mut db = Db::new(T);
+    assert_eq!(db.rows("SELECT CASE WHEN n > 10 THEN 'big' WHEN n IS NULL THEN 'none' ELSE 'small' END FROM t"), "small;big;none");
+    assert_eq!(db.rows("SELECT CASE id WHEN 1 THEN 10 WHEN 2 THEN 20 END FROM t"), "10;20;null");
+    // only the arm that is taken counts
+    assert_eq!(db.rows("SELECT CASE WHEN id = 3 THEN 0 ELSE 6 / (id - 3) END FROM t"), "-3;-6;0");
+    assert_eq!(db.rows("SELECT COALESCE(n, id / 0) FROM t WHERE n > 0"), "10;20");
+    assert_eq!(db.rows("SELECT COALESCE(n, id, 1 / 0), ABS(0 - id) FROM t WHERE id = 3"), "3,3");
+    assert_eq!(db.rows("SELECT LENGTH('h\u{e9}'), LOWER('A\u{c9}'), UPPER('b')"), "2,a\u{c9},B");
+    assert_eq!(db.rows("SELECT SUM(CASE WHEN n > 10 THEN 1 ELSE 0 END), CASE WHEN COUNT(*) > 2 THEN MAX(id) END FROM t"), "1,3");
+    assert_eq!(db.err("SELECT ABS(-9223372036854775808)"), "range");
+    assert_eq!(db.err("SELECT CASE WHEN TRUE THEN 1 ELSE 'a' END"), "type");
+    assert_eq!(db.err("SELECT CASE WHEN 1 THEN 1 END"), "type");
+    assert_eq!(db.err("SELECT CASE 1 ELSE 2 END"), "syntax");
+    assert_eq!(db.err("SELECT nosuch(1)"), "syntax");
+    // a function's name can still be a column's
+    db.rows("CREATE TABLE u (length INT PRIMARY KEY)");
+    assert_eq!(db.rows("SELECT length FROM u"), "");
+}

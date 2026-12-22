@@ -862,6 +862,43 @@ fn take_slot(out: &mut Vec<Row>, vs: &Vec<Row>, p: &Path, c: usize, Ghost(db): G
     Ghost(got)
 }
 
+proof fn lemma_picked_len(p: SPath, sc: SSchema, rs: Seq<SRow>, ids: Seq<int>, got: Seq<int>)
+    requires
+        picked(p, sc, rs, ids, got),
+    ensures
+        got.len() <= ids.len(),
+{
+}
+
+/// All entries are read, and `out` has the primary keys of the rows `got`: these are the keys of the rows wanted, in some order.
+proof fn lemma_read_end(p: SPath, sc: SSchema, rs: Seq<SRow>, got: Seq<int>, out: Seq<Row>)
+    requires
+        sorted_rows(sc, rs),
+        read_all(p, sc, rs, got),
+        out.len() == got.len(),
+        forall|i: int| 0 <= i < out.len() ==> vals(#[trigger] out[i]@) == key_of(sc, rs[got[i]]),
+    ensures
+        same_ones(rows(out), keys_of(sc, wanted(p, sc, rs))),
+        sorted_rows(sc, wanted(p, sc, rs)),
+{
+    let ks = rows(out);
+    assert forall|i: int| 0 <= i < ks.len() implies #[trigger] ks[i] == key_of(sc, rs[got[i]]) by {
+        assert(ks[i] == vals(out[i]@));
+    }
+    lemma_read_same(p, sc, rs, got, ks);
+    lemma_wanted_sorted(p, sc, rs);
+}
+
+proof fn lemma_same_len(out: Seq<Row>, sc: SSchema, want: Seq<SRow>)
+    requires
+        rows(out) == keys_of(sc, want),
+    ensures
+        out.len() == want.len(),
+{
+    assert(rows(out).len() == out.len());
+    assert(keys_of(sc, want).len() == want.len());
+}
+
 /// The primary keys of the rows inside the bounds of the path `p` by an index, in order.
 #[verifier::spinoff_prover]
 pub fn read_index<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, p: &Path, j: usize, Ghost(n): Ghost<Name>, Ghost(db): Ghost<
@@ -903,6 +940,9 @@ pub fn read_index<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, p:
     hide(reached);
     hide(wanted);
     hide(sort_cost);
+    hide(same_ones);
+    hide(keys_of);
+    hide(sorted_rows);
     let ghost x = sc@.idx[j as int];
     let ghost rs = db[n].rows;
     let ghost view0 = m.view();
@@ -984,6 +1024,7 @@ pub fn read_index<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, p:
             cur.to() == cap(ih@ + stop@),
             wide(out@, sc@.pk.len()),
             out@.len() == got.len(),
+            out@.len() <= ids.len(),
             ids.len() <= far,
             forall|i: int| 0 <= i < out@.len() ==> vals(#[trigger] out@[i]@) == key_of(sc@, rs[got[i]]),
             picked(p@, sc@, rs, ids, got),
@@ -1018,22 +1059,22 @@ pub fn read_index<M: OrderedMap>(m: &mut Meter<M>, hd: &Vec<u8>, sc: &Schema, p:
                     assert(cur.at() =~= ih@ + (s + seq![0u8]));
                     ids = ids + at;
                     got = got2;
+                    lemma_picked_len(p@, sc@, rs, ids, got);
                 }
             },
         }
     }
     proof {
-        reveal(read_all);
-        reveal(picked);
-        lemma_read_same(p@, sc@, rs, got, rows(out@));
-        lemma_read_keys(p@, sc@, rs, got, rows(out@));
-        lemma_wanted_sorted(p@, sc@, rs);
+        lemma_read_end(p@, sc@, rs, got, out@);
+        assert(out@.len() <= ids.len());
     }
     m.free(Ghost((ids.len() - out@.len()) as nat));
     let mut t = Tally::new();
     let out = sort_keys(&mut t, out, sc.pk.len(), Ghost(sc@), Ghost(want));
     m.compared(Ghost(t.n()));
-    assert(rows(out@).len() == out@.len() == want.len());
+    proof {
+        lemma_same_len(out@, sc@, want);
+    }
     Ok(out)
 }
 

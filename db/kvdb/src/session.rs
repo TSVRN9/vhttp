@@ -760,14 +760,14 @@ impl<D: Disk> Sql<D> {
     }
 
     /// Runs a statement in `t`.
-    fn step(&mut self, c: usize, t: u64, q: Option<Stmt>, params: &Vec<Value>, goes_on: bool, sql: &[u8]) -> (r: Result<Out, Fail>)
+    fn step(&mut self, c: usize, t: u64, q: Option<Stmt>, params: &Vec<Value>, go_on: bool, sql: &[u8]) -> (r: Result<Out, Fail>)
         requires
             old(self).core(),
             !old(self).db.dead(),
             c < old(self).conns@.len(),
             old(self).conns@[c as int].state == State::Open(t),
             reads_as(sql@, q),
-            if goes_on {
+            if go_on {
                 rests(old(self).conns@[c as int])
             } else {
                 old(self).conns@[c as int].said is None
@@ -775,7 +775,7 @@ impl<D: Disk> Sql<D> {
         ensures
             final(self).core(),
             Self::aside(old(self), final(self), c as int),
-            goes_on ==> rests(final(self).conns@[c as int]),
+            go_on ==> rests(final(self).conns@[c as int]),
             final(self).conns@[c as int].state is Open ==> final(self).db.newest(t as nat) == old(self).db.newest(t as nat),
             Self::quiet(old(self), final(self)),
             Self::rest_kept(old(self), final(self), c as int),
@@ -804,7 +804,7 @@ impl<D: Disk> Sql<D> {
                     },
                     Err(Fail::Limit) => {
                         let s = x.script@.push(Said { sql: sql@, params: vals(params@), out: answer(want) });
-                        y.state is Failed && goes_on && weight(s) > x.limit && did_write(s)
+                        y.state is Failed && go_on && weight(s) > x.limit && did_write(s)
                     },
                     Err(Fail::Store(e)) => y.state is Failed && {
                         ||| e is TooBig && too_long(sql@, vals(params@), d)
@@ -820,7 +820,7 @@ impl<D: Disk> Sql<D> {
         proof {
             assert(conn_ok(&self.db, self.log@, x));
         }
-        let r = statement(&mut self.db, t, &q, params, goes_on, Ghost(sql@), &mut self.toll);
+        let r = statement(&mut self.db, t, &q, params, go_on, Ghost(sql@), &mut self.toll);
         proof {
             assert forall|u: nat| #[trigger] a.db.active(u) && u != t implies self.db.active(u) && calls(self.db.history(), u)
                 == calls(a.db.history(), u) && self.db.snapshot(u) == a.db.snapshot(u) by {
@@ -838,7 +838,7 @@ impl<D: Disk> Sql<D> {
         let e = match r {
             Ok(o) => {
                 let room = self.left_for(c, sql, params, Ok(&o), Ghost(y));
-                if room.is_some() || !goes_on || !(self.conns[c].wrote || matches!(o, Out::Done | Out::Count(_))) {
+                if room.is_some() || !go_on || !(self.conns[c].wrote || matches!(o, Out::Done | Out::Count(_))) {
                     self.note(c, sql, params, Ok(&o), room, Ghost(y));
                     proof {
                         lemma_run_say(s0, x.script@, d, sql@, vals(params@), want, rel(self.db.seen(t as nat)));
@@ -850,7 +850,7 @@ impl<D: Disk> Sql<D> {
             },
             Err(DbErr::Sql(e)) => {
                 let room = self.left_for(c, sql, params, Err(e), Ghost(y));
-                if room.is_some() || !goes_on || !self.conns[c].wrote {
+                if room.is_some() || !go_on || !self.conns[c].wrote {
                     self.note(c, sql, params, Err(e), room, Ghost(y));
                     proof {
                         lemma_run_say(s0, x.script@, d, sql@, vals(params@), want, d);
