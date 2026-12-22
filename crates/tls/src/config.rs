@@ -8,6 +8,7 @@ use crate::server_msgs::*;
 use crate::ch_machine::*;
 #[allow(unused_imports)]
 use crypto::p256::*;
+use byteq::wipe::*;
 use crypto::rsa::*;
 use vstd::prelude::*;
 
@@ -35,6 +36,40 @@ impl View for RsaKey {
 
     open spec fn view(&self) -> SpecRsaKey {
         SpecRsaKey(self.0@)
+    }
+}
+
+impl SigningKey {
+    /// The secret octets held behind a pointer (an RSA key's d, p and q): `wipe`'s work.
+    pub open spec fn octets(&self) -> nat {
+        match self {
+            SigningKey::EcdsaP256(_) => 0,
+            SigningKey::Rsa(k) => k.0.d@.len() + k.0.p@.len() + k.0.q@.len(),
+        }
+    }
+
+    /// The private octets zeroed (tr-43), for a key that is not used after all. No `Drop` can do an RSA key's: vstd does
+    /// not say of `Vec`'s methods what a verified `Drop` needs (`byteq::wipe`).
+    pub fn wipe(&mut self) -> (w: Ghost<nat>)
+        ensures
+            *final(self) matches SigningKey::EcdsaP256(d) ==> d@ == zeroed(32),
+            *final(self) matches SigningKey::Rsa(k) ==> k.0.d@ == zeroed(k.0.d@.len()) && k.0.p@ == zeroed(k.0.p@.len())
+                && k.0.q@ == zeroed(k.0.q@.len()),
+            w@ == old(self).octets(),
+    {
+        match self {
+            SigningKey::EcdsaP256(d) => {
+                wipe32(d);
+                Ghost(0)
+            },
+            SigningKey::Rsa(k) => {
+                let (nd, np, nq) = (k.0.d.len(), k.0.p.len(), k.0.q.len());
+                let Ghost(w0) = wipe_prefix(&mut k.0.d, nd);
+                let Ghost(w1) = wipe_prefix(&mut k.0.p, np);
+                let Ghost(w2) = wipe_prefix(&mut k.0.q, nq);
+                Ghost(w0 + w1 + w2)
+            },
+        }
     }
 }
 

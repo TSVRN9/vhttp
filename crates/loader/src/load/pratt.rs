@@ -28,6 +28,9 @@ use vstd::arithmetic::div_mod::*;
 use vstd::arithmetic::mul::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::power::*;
+use crate::load::pem::forget;
+#[allow(unused_imports)]
+use byteq::wipe::*;
 use vstd::prelude::*;
 
 verus! {
@@ -1292,6 +1295,97 @@ pub proof fn lemma_kc_pq_le(c: &KeyCert)
 {
     lemma_nodes_size_nonneg(c.nodes@);
     lemma_factors_size_nonneg(c.fs@);
+}
+
+/// The certificate forgotten (tr-43): kp and kq, and every node's and factor's octets, which name p and q. One unit per
+/// octet, per node and per factor, at most the certificate's size.
+pub fn forget_cert(c: &mut KeyCert) -> (w: Ghost<nat>)
+    ensures
+        final(c).kp@ == zeroed(old(c).kp@.len()),
+        final(c).kq@ == zeroed(old(c).kq@.len()),
+        forall|i: int| 0 <= i < final(c).nodes@.len() ==> (#[trigger] final(c).nodes@[i]).q@ == zeroed(
+            final(c).nodes@[i].q@.len(),
+        ) && final(c).nodes@[i].a@ == zeroed(final(c).nodes@[i].a@.len()),
+        forall|i: int| 0 <= i < final(c).fs@.len() ==> (#[trigger] final(c).fs@[i]).r@ == zeroed(
+            final(c).fs@[i].r@.len(),
+        ) && final(c).fs@[i].c@ == zeroed(final(c).fs@[i].c@.len()),
+        final(c).nodes@.len() == old(c).nodes@.len(),
+        final(c).fs@.len() == old(c).fs@.len(),
+        w@ == kc_size(*old(c)),
+{
+    let Ghost(w0) = forget(&mut c.kp);
+    let Ghost(w1) = forget(&mut c.kq);
+    let Ghost(w2) = forget_nodes(&mut c.nodes);
+    let Ghost(w3) = forget_factors(&mut c.fs);
+    Ghost(w0 + w1 + w2 + w3)
+}
+
+/// `forget_cert`'s nodes.
+fn forget_nodes(ns: &mut Vec<Node>) -> (w: Ghost<nat>)
+    ensures
+        final(ns)@.len() == old(ns)@.len(),
+        forall|i: int| 0 <= i < final(ns)@.len() ==> (#[trigger] final(ns)@[i]).q@ == zeroed(final(ns)@[i].q@.len())
+            && final(ns)@[i].a@ == zeroed(final(ns)@[i].a@.len()),
+        w@ == nodes_size(old(ns)@),
+{
+    let ghost s = ns@;
+    let ghost mut work: nat = 0;
+    let mut i: usize = 0;
+    while i < ns.len()
+        invariant
+            i <= ns@.len(),
+            ns@.len() == s.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] ns@[j]).q@ == zeroed(ns@[j].q@.len()) && ns@[j].a@ == zeroed(
+                ns@[j].a@.len(),
+            ),
+            forall|j: int| i <= j < ns@.len() ==> #[trigger] ns@[j] == s[j],
+            work == nodes_size(s.take(i as int)),
+        decreases ns@.len() - i,
+    {
+        let Ghost(w0) = forget(&mut ns[i].q);
+        let Ghost(w1) = forget(&mut ns[i].a);
+        proof {
+            assert(s.take(i + 1).drop_last() =~= s.take(i as int));
+            work = work + 1 + w0 + w1;
+        }
+        i += 1;
+    }
+    assert(s.take(s.len() as int) =~= s);
+    Ghost(work)
+}
+
+/// `forget_cert`'s factors.
+fn forget_factors(fs: &mut Vec<Factor>) -> (w: Ghost<nat>)
+    ensures
+        final(fs)@.len() == old(fs)@.len(),
+        forall|i: int| 0 <= i < final(fs)@.len() ==> (#[trigger] final(fs)@[i]).r@ == zeroed(final(fs)@[i].r@.len())
+            && final(fs)@[i].c@ == zeroed(final(fs)@[i].c@.len()),
+        w@ == factors_size(old(fs)@),
+{
+    let ghost s = fs@;
+    let ghost mut work: nat = 0;
+    let mut i: usize = 0;
+    while i < fs.len()
+        invariant
+            i <= fs@.len(),
+            fs@.len() == s.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] fs@[j]).r@ == zeroed(fs@[j].r@.len()) && fs@[j].c@ == zeroed(
+                fs@[j].c@.len(),
+            ),
+            forall|j: int| i <= j < fs@.len() ==> #[trigger] fs@[j] == s[j],
+            work == factors_size(s.take(i as int)),
+        decreases fs@.len() - i,
+    {
+        let Ghost(w0) = forget(&mut fs[i].r);
+        let Ghost(w1) = forget(&mut fs[i].c);
+        proof {
+            assert(s.take(i + 1).drop_last() =~= s.take(i as int));
+            work = work + 1 + w0 + w1;
+        }
+        i += 1;
+    }
+    assert(s.take(s.len() as int) =~= s);
+    Ghost(work)
 }
 
 proof fn lemma_nodes_size(ns: Seq<Node>, nq: Seq<(u64, u64)>, na: Seq<(u64, u64)>)
