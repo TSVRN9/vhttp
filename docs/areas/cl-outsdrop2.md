@@ -83,8 +83,9 @@ What E6 asks (docs/master-theorem.md): no connection is passed over for ever. Th
 - For that the shell's calls after a unit run in another order: `retire` first, then the CID poll. Discarding the Initial keys gives up the
   original DCID; polled before, that update stayed in the log and cost the closed slot one more visit.
 - The bound is in turns. What a turn costs is `x_turn` (rule 7), so in work a window of 204 turns is at most `204 * X_TURN`, or `409 * X_TURN`
-  while the server stops (`few_asides`). In time it is nothing: `Io` promises no speed.
+  while the server stops (`few_asides`); each bad draw adds a round. In time it is nothing: `Io` promises no speed.
 - **Asides are bounded by the turns** (`waits::few_asides`): `crate::run` makes a turn between any two (`fair::asides_apart`), so any
-  stretch of the run is at most `2 * turns + 1` steps; a turn and a `part` cost at most `X_TURN` each, `stop` serves nobody.
+  stretch of the run is at most `2 * turns + 1` steps; a turn and a `part` cost at most `X_TURN` each, `stop`, once in a run,
+  has no cost bound of its own.
 - Left out, and named in the statement: output, whose clause is E1.
 - What is left out: the kernel's own queue of datagrams, where the kernel decides, and the clock's last value (2^64 - 1 microseconds).
