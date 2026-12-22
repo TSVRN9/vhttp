@@ -303,6 +303,29 @@ pub proof fn lemma_gctr_prefix(key: Seq<u8>, icb: Seq<u8>, a: Seq<u8>, b: Seq<u8
     }
 }
 
+/// The bytes `aes128_gcm_seal_sel`'s two loops wrote, as its contract says them (split for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_seal_bytes(out: Seq<u8>, w: Seq<u8>, ys: Seq<u8>, t: Seq<u8>, n: nat, s: int)
+    requires
+        0 <= s <= w.len(),
+        n == w.len() - s,
+        n <= ys.len(),
+        t.len() == 16,
+        out.len() == w.len() + 16,
+        forall|k: int| 0 <= k < w.len() ==> #[trigger] out[k] == if k < s { w[k] } else { ys[k - s] },
+        forall|k: int| 0 <= k < 16 ==> #[trigger] out[w.len() + k] == t[k],
+    ensures
+        out == w.take(s) + (ys.take(n as int) + t),
+{
+    let want = w.take(s) + (ys.take(n as int) + t);
+    assert forall|k: int| 0 <= k < out.len() implies #[trigger] out[k] == want[k] by {
+        if k >= w.len() {
+            assert(out[w.len() + (k - w.len())] == t[k - w.len()]);
+        }
+    }
+    assert(out =~= want);
+}
+
 /// SP 800-38D §7.1 at the secret split `s = lo + 1 + d` of `w`: `w[..s]` is the associated data, `w[s..]` the
 /// plaintext, and the result is `w[..s]` then C || T. All four candidate tags are computed at their public splits
 /// over the one GCTR output, and the one for `d` is selected.
@@ -401,17 +424,7 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
     proof {
         // one unit per iteration of the two loops above: e, then 16
         work = (work + e + 16) as nat;
-        assert(c.len() == e - s);
-        let want = w@.take(s as int) + (c + t@);
-        assert forall|k: int| 0 <= k < e + 16 implies #[trigger] out@[k] == want[k] by {
-            if k < s {
-            } else if k < e {
-                assert(y@.take(pt.len() as int)[k - s] == y@[k - s]);
-            } else {
-                assert(out@[e + (k - e)] == t@[k - e]);
-            }
-        }
-        assert(out@ =~= want);
+        lemma_seal_bytes(out@, w@, ys@, t@, pt.len(), s as int);
     }
     (out, Ghost(work))
 }

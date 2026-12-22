@@ -505,25 +505,54 @@ proof fn lemma_sub_chain(
     assert(w * w * w * w * w == 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000);
 }
 
-// The masked select takes the difference when it does not borrow (split from mont_mul for the rlimit).
+// The masked select takes the difference `d` when the subtraction does not borrow (split from mont_mul for the rlimit).
 #[verifier::spinoff_prover]
-proof fn lemma_mont_sel(t: [u64; 5], m: [u64; 4], d: [u64; 5], e4: u64, r: [u64; 4])
+proof fn lemma_mont_sel(t: [u64; 5], m: [u64; 4], d: [u64; 5], e: [u64; 5], r: [u64; 4])
     requires
-        e4 <= 1,
+        e[4] <= 1,
         0 < v4(m),
         v5(t) < 2 * v4(m),
-        v5(d) - e4 * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 == v5(t) - v4(m),
-        r[0] == (if e4 == 1 { t[0] } else { d[0] }),
-        r[1] == (if e4 == 1 { t[1] } else { d[1] }),
-        r[2] == (if e4 == 1 { t[2] } else { d[2] }),
-        r[3] == (if e4 == 1 { t[3] } else { d[3] }),
+        d[0] - e[0] * 0x1_0000_0000_0000_0000 == t[0] - m[0],
+        d[1] - e[1] * 0x1_0000_0000_0000_0000 == t[1] - m[1] - e[0],
+        d[2] - e[2] * 0x1_0000_0000_0000_0000 == t[2] - m[2] - e[1],
+        d[3] - e[3] * 0x1_0000_0000_0000_0000 == t[3] - m[3] - e[2],
+        d[4] - e[4] * 0x1_0000_0000_0000_0000 == t[4] - e[3],
+        r[0] == (t[0] & 0u64.wrapping_sub(e[4])) | (d[0] & !0u64.wrapping_sub(e[4])),
+        r[1] == (t[1] & 0u64.wrapping_sub(e[4])) | (d[1] & !0u64.wrapping_sub(e[4])),
+        r[2] == (t[2] & 0u64.wrapping_sub(e[4])) | (d[2] & !0u64.wrapping_sub(e[4])),
+        r[3] == (t[3] & 0u64.wrapping_sub(e[4])) | (d[3] & !0u64.wrapping_sub(e[4])),
     ensures
         0 <= v4(r) < v4(m),
         v4(r) == v5(t) || v4(r) == v5(t) - v4(m),
 {
+    lemma_sub_chain(
+        t[0] as int,
+        t[1] as int,
+        t[2] as int,
+        t[3] as int,
+        t[4] as int,
+        m[0] as int,
+        m[1] as int,
+        m[2] as int,
+        m[3] as int,
+        d[0] as int,
+        d[1] as int,
+        d[2] as int,
+        d[3] as int,
+        d[4] as int,
+        e[0] as int,
+        e[1] as int,
+        e[2] as int,
+        e[3] as int,
+        e[4] as int,
+    );
+    bv_sel(t[0], d[0], e[4]);
+    bv_sel(t[1], d[1], e[4]);
+    bv_sel(t[2], d[2], e[4]);
+    bv_sel(t[3], d[3], e[4]);
     lemma_v4_bound(m);
     lemma_v4_bound(r);
-    if e4 == 1 {
+    if e[4] == 1 {
         assert(v5(t) < v4(m));
         assert(t[4] == 0);
         assert(v4(r) == v5(t));
@@ -560,33 +589,6 @@ pub(crate) fn mont_mul(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4], mp: u64) -> (r:
     let (d2, e2) = sbb(t[2], m[2], e1);
     let (d3, e3) = sbb(t[3], m[3], e2);
     let (d4, e4) = sbb(t[4], 0, e3);
-    proof {
-        lemma_sub_chain(
-            t[0] as int,
-            t[1] as int,
-            t[2] as int,
-            t[3] as int,
-            t[4] as int,
-            m[0] as int,
-            m[1] as int,
-            m[2] as int,
-            m[3] as int,
-            d0 as int,
-            d1 as int,
-            d2 as int,
-            d3 as int,
-            d4 as int,
-            e0 as int,
-            e1 as int,
-            e2 as int,
-            e3 as int,
-            e4 as int,
-        );
-        bv_sel(t[0], d0, e4);
-        bv_sel(t[1], d1, e4);
-        bv_sel(t[2], d2, e4);
-        bv_sel(t[3], d3, e4);
-    }
     let mask = 0u64.wrapping_sub(e4);
     let r = [
         (t[0] & mask) | (d0 & !mask),
@@ -595,7 +597,7 @@ pub(crate) fn mont_mul(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4], mp: u64) -> (r:
         (t[3] & mask) | (d3 & !mask),
     ];
     proof {
-        lemma_mont_sel(t, *m, [d0, d1, d2, d3, d4], e4, r);
+        lemma_mont_sel(t, *m, [d0, d1, d2, d3, d4], [e0, e1, e2, e3, e4], r);
         lemma_mont_final(v5(t), v4(*a) * v4(*b), qq, v4(*m), v4(r));
     }
     r
