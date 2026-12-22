@@ -183,6 +183,10 @@ pub open spec fn dsz(m: MirCrate, mem: Mem, t: Ty, meta: Option<PV>, fuel: nat) 
 
 pub open spec fn is_enum(m: MirCrate, t: Ty) -> bool { rigid(m, t) is Some && rigid(m, t)->Some_0 is Adt && (adt_row(m, t) matches Some(a) && a.kind is Enum) }
 
+/// The layout has no room for variant `k`: another is its only inhabited one, or none is. No value is of that variant
+/// (Reference, "Behavior considered undefined": an invalid value, such as one of an uninhabited type).
+pub open spec fn absent(l: LayoutShape, k: nat) -> bool { match l.variants { VariantsShape::Single { index } => index != k, VariantsShape::Empty => true, _ => false } }
+
 /// Where field `i` of `pl` is. The tail of an unsized struct keeps the metadata; its offset is the layout's, rounded up
 /// to the alignment a vtable gives it.
 pub open spec fn fld_pl(m: MirCrate, mem: Mem, pl: Pl, i: nat, ft: Ty) -> Result<Pl, Er> {
@@ -205,7 +209,8 @@ pub open spec fn fld_pl(m: MirCrate, mem: Mem, pl: Pl, i: nat, ft: Ty) -> Result
                     },
                     Err(r) => Err(r),
                 } },
-                _ => Err(Er::Unsup),
+                // a field of a variant no value holds
+                _ => if pl.var matches Some(k) && absent(l, k) { Err(Er::Ub(Uk::Invalid)) } else { Err(Er::Unsup) },
             }
         },
         None => Err(Er::Unsup),
@@ -323,6 +328,12 @@ pub open spec fn const_ev(m: MirCrate, e: EEnv, c: ConstOperand) -> Result<EV, E
     }
 }
 
+/// `bool`'s row in `tys`.
+pub open spec fn bool_ty(m: MirCrate) -> Option<Ty> { match find(m.tys@, |r: TyRow| r.kind == TyKind::RigidTy(RigidTy::Bool)) { Some(k) => Some(m.tys@[k as int].id), None => None } }
+
+/// `RuntimeChecks::UbChecks`.
+pub open spec fn ub_checks(j: Json) -> bool { j matches Json::Str(s) && s@ == b"UbChecks"@ }
+
 /// `Copy` and `Move` both read the place; a moved-from place keeps its bytes. `RuntimeChecks(UbChecks)` is false: the
 /// shipped build has no debug assertions.
 pub open spec fn oper(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, x: Operand) -> Result<EV, Er> {
@@ -330,6 +341,7 @@ pub open spec fn oper(m: MirCrate, e: EEnv, b: Body, mem: Mem, fr: EFr, x: Opera
         Operand::Copy(p) => match place(m, e, b, mem, fr, p) { Ok(pl) => get(m, e, mem, pl), Err(r) => Err(r) },
         Operand::Move(p) => match place(m, e, b, mem, fr, p) { Ok(pl) => get(m, e, mem, pl), Err(r) => Err(r) },
         Operand::Constant(c) => const_ev(m, e, c),
+        Operand::RuntimeChecks(j) => match bool_ty(m) { Some(t) => if ub_checks(j) { Ok(EV { ty: t, bs: enc(0, 1, None) }) } else { Err(Er::Unsup) }, None => Err(Er::Unsup) },
         _ => Err(Er::Unsup),
     }
 }
@@ -571,7 +583,7 @@ pub open spec fn ragg(m: MirCrate, ak: AggregateKind, vs: Seq<EV>, dt: Ty) -> Re
                     Some(os) => if os.len() == vs.len() && typed(m, dt, k as nat, vs) && agg_of(m, ak, dt) {
                         match build(os, vs, n, vs.len()) { Ok(x) => set_tag(m, dt, k as nat, x), Err(r) => Err(r) }
                     } else { Err(Er::Unsup) },
-                    None => Err(Er::Unsup),
+                    None => if absent(l, k as nat) { Err(Er::Ub(Uk::Invalid)) } else { Err(Er::Unsup) },
                 },
             },
             AggregateKind::RawPtr(_, _) => if vs.len() == 2 && vs[0].bs.len() == 8 && 8 + vs[1].bs.len() == n { Ok(vs[0].bs + vs[1].bs) } else { Err(Er::Unsup) },
