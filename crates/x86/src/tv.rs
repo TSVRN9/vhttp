@@ -2,11 +2,9 @@
 //! the machine code meet and what relates them there (`tv_cut::Cut`); the checker accepts only if every path between two points
 //! keeps the relation (`tv_fun::check_fn`), and one proof turns accepted certificates into `refine::fn_refines`. Row `k`'s check uses
 //! the other rows' claims at less MIR fuel, for the calls it makes, and the soundness proof is one induction on MIR fuel over the whole
-//! table. An `eff` row is refused.
+//! table. An `eff` row is refused: it has no claim (`whole::main_refines` states the one of the whole program).
 use crate::abi::World;
 use crate::elf::Image;
-#[cfg(verus_keep_ghost)]
-use crate::eff::{eff_refines, eff_sat};
 #[cfg(verus_keep_ghost)]
 use crate::mem::mem_ok;
 use crate::mem::{check_mem, MemTab};
@@ -35,9 +33,9 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The claim of row `r`'s kind, and that it is not vacuous.
+/// The claim of row `r`, and that it is not vacuous.
 pub open spec fn row_ok(w: World, r: Row, f: Option<LeakFn>) -> bool {
-    if r.eff { eff_refines(w, r) && eff_sat(w, r) } else { fn_refines(w, r, f) && entry_sat(w, r) }
+    !r.eff && fn_refines(w, r, f) && entry_sat(w, r)
 }
 
 /// Every row's claim at every fuel, by induction on it: row `k`'s follows from all rows' at less.

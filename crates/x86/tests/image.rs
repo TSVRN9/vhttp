@@ -38,7 +38,7 @@ fn the_static_executable_passes_the_proved_checks() {
     assert!(check_mem(&img, &MemTab { memcpy: s["memcpy"], memmove: s["memmove"], memset: s["memset"], bcmp: s["bcmp"] }), "byte routines");
     assert!(check_alloc(&img, &AllocTab { alloc: s["rt_alloc"], free: s["rt_free"] }), "allocator");
     assert!(check_sys(&img, s["rt_sys6"], s["rt_exit"]), "system-call wrappers");
-    // start-up, and so the whole program once `main` has its row
+    // start-up, and so the whole program once `rt_start` has its row
     assert!(check_start(&img, &boot(&s)), "start-up");
     // linked for fixed addresses, one segment per permission: code, constants (those that hold addresses too), and data
     assert!(img.fixed && img.segs.iter().map(|g| (g.r, g.w, g.x)).eq([(true, false, false), (true, false, true), (true, true, false)]));

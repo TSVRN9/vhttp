@@ -79,7 +79,7 @@ proof fn lemma_main(img: Image, t: Boot, main: u64, base: u64, fs: u64, e: Env, 
 
 /// The push changes 8 mapped bytes.
 #[verifier::spinoff_prover]
-proof fn lemma_push(s: MState, r: u64, v: u64)
+pub proof fn lemma_push(s: MState, r: u64, v: u64)
     requires r + 8 <= u64::MAX, forall|a: u64| r <= a < r + 8 ==> #[trigger] s.mem.dom().contains(a),
     ensures ({
         let m = put_bytes(s.mem, r, 8, v as nat);
