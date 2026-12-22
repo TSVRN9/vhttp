@@ -163,6 +163,7 @@ pub mod tv_glue;
 pub mod rt_glue_at;
 pub mod rt_glue;
 pub mod rt_glue_end;
+pub mod rt_seg;
 pub mod rt_glue6;
 pub mod rt_boot_main;
 pub mod tv_zbit;
