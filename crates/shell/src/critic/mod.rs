@@ -18,6 +18,7 @@ pub mod master_runs;
 pub mod random;
 pub mod runs;
 pub mod silent;
+pub mod timers;
 
 #[cfg(verus_keep_ghost)]
 use loader::load::names::covers;

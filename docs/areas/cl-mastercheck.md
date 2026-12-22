@@ -62,7 +62,7 @@ Read, not yet lemmas:
 
 ## Findings against `master::master` (statement at 3b41c653; `turn` ensures its clauses T1, F and G)
 
-Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `critic/acts.rs`):
+Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `critic/acts.rs`, `critic/timers.rs`):
 
 | id | What the statement allows | Lemma | RFC |
 |----|---------------------------|-------|-----|
@@ -71,6 +71,11 @@ Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`
 | MM-14 | A packet may be opened before it came: nothing ties `Opened`'s datagram to its act's turn, so a round trip may be measured shorter than any real one. | `acts::lemma_opened_early` | 9002 §5.1 |
 | MM-20 | The first NEW_CONNECTION_ID may bear any sequence number, 0 too; they need not go up by 1. | `lemma_any_sequence_number` | 9000 §5.1.1 |
 | MM-23 | Too strict: a connection whose first packet is refused cannot send its close to a client with a connection ID. | `lemma_refused_birth_mute` | 9000 §7.2, §12.4 |
+| MM-24 | The 1-RTT probe timeout may expire before the handshake is confirmed (`due_at` has the guard, `act_ok` has not), and nor does `act_ok` ask that the amplification limit leaves something to send. | `timers::lemma_pto_unconfirmed` | 9002 §6.2.1, §6.2.2.1 |
+| MM-25 | A PTO counts, and wakes the server, while a packet waits for its loss time; then no PTO timer may be set, in any space. | `timers::lemma_pto_beside_loss` | 9002 §6.2.1 |
+| MM-26 | Too strict: the backoff stays when keys are discarded. Our server resets it (`rec_step_discard`), so its next probe is refused. | `timers::lemma_backoff_outlives_keys` | 9002 §6.2.2, A.11 |
+| MM-27 | Too strict: after a move, the PTO of a packet sent to the old address is by the old path's round trip; ours uses the active path's (`LdEnv::active`), so it wakes too late for the statement. | `timers::lemma_pto_of_old_path` | 9002 A.8, 9000 §9.4 |
+| MM-28 | A burst has no limit but the window's: `burst` only excuses a sleep (`may_go`). | `timers::lemma_burst_unlimited` | 9002 §7.7 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
 `received_ok` cannot oblige the server to take it. MM-17, what is left: one draw may be every challenge to one address, so an
