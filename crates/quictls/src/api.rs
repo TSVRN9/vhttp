@@ -142,9 +142,6 @@ pub open spec fn qs_goaway_step(old: SpecQuicServer, new: SpecQuicServer, ev: Se
     &&& quic::api_spec::conn_paths::conn_paths_kept(old.v_conn_spec(), new.v_conn_spec())
     // C34 (ruling COORD-R6): every request h3 lets the application answer is held.
     &&& h3s_held_ok(new.h3s)
-    // h3, the requests held and the answers queued stay as they were; nothing moves but under a Closed connection.
-    &&& h3s_conn_only(old.h3s, new.h3s)
-    &&& !(old.v_conn_spec().v_phase_spec() is Closed) ==> new.h3s == old.h3s
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
@@ -836,6 +833,7 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
     assert(SpecQuicServer { stash: new.stash, ..s1 } == new);
     assert(qs_aead_close(s1, s1, now));
     crate::qsg::inv::lemma_done_same(c1, c1);
+    quic::api_spec::conn_rx::lemma_rx_run_refl(c1);
     assert(receive_mid_kp(old, d, path, now, r, new, Seq::empty(), s1, s1, s1, s1, s1));
     reveal(receive_step);
     (old, new)

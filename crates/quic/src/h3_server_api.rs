@@ -1280,6 +1280,7 @@ pub proof fn sat_h3s_pump(c: SpecConn) -> (r: SpecH3Server)
         h3s_inv(r),
         h3s_step_pump(r, r, Seq::empty(), Seq::empty()),
 {
+    crate::api_spec::conn_rx::lemma_rx_run_refl(c);
     reveal(h3s_step_pump);
     reveal(crate::api_spec::h3s_ensures::h3s_talked);
     reveal(h3s_pump_emits);
@@ -1357,6 +1358,7 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
         h3s_step_send_response(r, r, id, resp, fin, Seq::empty(), Seq::empty(), Err(SendError::Busy)),
         allowed_h3s_send_err(r, id, resp, fin, SendError::Busy),
 {
+    crate::api_spec::conn_rx::lemma_rx_run_refl(c);
     reveal(h3s_step_send_response);
     let p = SpecPending { id: 3, data: Seq::empty(), off: 0, fin: false };
     sat_h3s_fresh(c);
@@ -1382,6 +1384,7 @@ pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -
         h3s_step_send_body(r, r, id, data, fin, Seq::empty(), Seq::empty(), Err(SendError::Busy)),
         allowed_h3s_body_err(r, id, data, SendError::Busy),
 {
+    crate::api_spec::conn_rx::lemma_rx_run_refl(c);
     reveal(h3s_step_send_body);
     let p = SpecPending { id: 3, data: Seq::empty(), off: 0, fin: false };
     sat_h3s_fresh(c);

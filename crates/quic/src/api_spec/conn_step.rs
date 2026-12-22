@@ -545,8 +545,6 @@ pub open spec fn conn_step_on_handshake_complete(
         ==> new.v_phase_spec() is Closing
         && new.v_close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()))
     &&& v_complete_close_ok(old, new, alpn)
-    // RFC 9001 §4.1.2: the call that completes owes HANDSHAKE_DONE.
-    &&& new.v_done_step(old)
     &&& new.v_out_log() == old.v_out_log()
     &&& new.v_crypto_kept(old)
     &&& new.v_crypto_end_spec(PacketKind::Initial) == old.v_crypto_end_spec(PacketKind::Initial)

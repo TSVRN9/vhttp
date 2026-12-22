@@ -20,6 +20,8 @@ use quic::conn::{rand_cids, v_rec_backlog, v_rec_measure};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_paths::{conn_paths, conn_paths_kept};
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_rx::conn_rx_run;
+#[cfg(verus_keep_ghost)]
 use h3::api::{h3_droppable, h3_load};
 #[cfg(verus_keep_ghost)]
 use h3::limits::{H3_MAX_PEER_STREAMS, H3_MAX_PEER_UNI};
@@ -162,6 +164,14 @@ pub open spec fn h3s_moved(o: SpecH3Server, n: SpecH3Server) -> SpecH3Server {
     SpecH3Server { conn: n.conn, ..o }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+//# The server MUST send a HANDSHAKE_DONE
+//# frame as soon as the handshake is complete.
+/// From `o`: 1-RTT is live only because it was, HANDSHAKE_DONE's state untouched, or HANDSHAKE_DONE is owed.
+pub open spec fn v_done_step(c: SpecConn, o: SpecConn) -> bool {
+    c.v_live(PacketKind::OneRtt) ==> (o.v_live(PacketKind::OneRtt) && c.v_done_state() == o.v_done_state()) || c.v_done_state() is Pending
+}
+
 /// quictls's `fed_kept`, over the view.
 pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& c.v_phase_spec() is Open ==> o.v_phase_spec() is Open && v_drained_kept(c, o)
@@ -177,7 +187,9 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     // N7 (COORD-R3): nor move a path in or out.
     &&& conn_paths_kept(o, c)
     // RFC 9001 §4.1.2: the call that completes the handshake owes HANDSHAKE_DONE.
-    &&& c.v_done_step(o)
+    &&& v_done_step(c, o)
+    // Master clause A1: no frame received, and what was read of each stream is still read (qsg/reads.rs).
+    &&& conn_rx_run(o, c, Seq::empty())
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-5.7

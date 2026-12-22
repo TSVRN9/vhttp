@@ -259,7 +259,7 @@ proof fn lemma_sat_took(o: SpecConn, n: SpecConn, path: u64, packets: Seq<SpecPl
 
 /// The witness's datagram, its one 1-RTT packet taken: its number recorded, its STREAM frame its stream's
 /// (`v_dgram_took`), one recovery event, the new burst allowance (`rx_rec_steps`, `rx_burst_step`).
-proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, mad: crate::api::recovery::AckTp)
+proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, tp: crate::api::recovery::AckTp)
     requires
         p.kind is OneRtt,
         p.pn == 0,
@@ -278,7 +278,7 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, ma
         n.rs == Some(sat_v1r()),
     ensures
         exists|took: Seq<bool>| took.len() == 1 && #[trigger] n.v_dgram_took(o, 0, seq![p], took),
-        crate::conn::rx_rec_steps(o.rs, n.rs, 0, seq![p], now, mad, n.v_rx_rec_req(o, 0)),
+        crate::conn::rx_rec_steps(o.rs, n.rs, 0, seq![p], now, tp, n.v_rx_rec_req(o, 0)),
         crate::conn::rx_burst_step(o.rs, n.rs, n.v_rx_rec_req(o, 0)),
 {
     let ps = seq![p];
@@ -335,7 +335,7 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, ma
     assert((req.recorded)((PacketKind::OneRtt, 0u64)));
     assert(evs[0] == e);
     assert(evs.contains(e));
-    assert(crate::conn::rx_rec_ev_ok(t[0], t[1], evs[0], 0, ps, now, mad));
+    assert(crate::conn::rx_rec_ev_ok(t[0], t[1], evs[0], 0, ps, now, tp));
     assert(crate::conn::rx_rec_complete(evs, 0, ps, req)) by {
         assert forall|k: PacketKind, pn: u64| #[trigger] (req.recorded)((k, pn)) implies exists|i: int|
             {
@@ -349,7 +349,7 @@ proof fn lemma_sat_took_one(o: SpecConn, n: SpecConn, p: SpecPlain, now: u64, ma
             assert(ps[0].kind == k && ps[0].pn == pn);
         }
     }
-    assert(crate::conn::rx_rec_chain(sat_v1(), sat_v1r(), evs, t, 0, ps, now, mad, req));
+    assert(crate::conn::rx_rec_chain(sat_v1(), sat_v1r(), evs, t, 0, ps, now, tp, req));
     reveal(crate::conn::rx_rec_steps);
 }
 
@@ -1392,6 +1392,20 @@ proof fn lemma_sat_open_close(w: SatOpen, p: SatOpenParts)
     }
 }
 
+/// `conn_sat_open`'s last view answers every op (split from `lemma_sat_open` for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_sat_open_last(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        conn_sat_open_at(w.zu, w.tp_peer),
+{
+    lemma_sat_open_inv(w, p);
+    lemma_sat_open_limits(w, p);
+    assert(sat_open_ready(w.zu, w.tp_peer));
+    lemma_sat_open_at(w.zu, w.tp_peer);
+}
+
 /// Every conjunct of `conn_sat_open`.
 pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
     requires
@@ -1399,6 +1413,7 @@ pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
     ensures
         conn_sat_open(w),
 {
+    hide(conn_sat_open_at);
     lemma_sat_open_evidence(w, p);
     lemma_sat_open_inv(w, p);
     lemma_sat_open_hs(w, p);
@@ -1407,8 +1422,7 @@ pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_app(w, p);
     lemma_sat_open_close(w, p);
     lemma_sat_open_limits(w, p);
-    assert(sat_open_ready(w.zu, w.tp_peer));
-    lemma_sat_open_at(w.zu, w.tp_peer);
+    lemma_sat_open_last(w, p);
 }
 
 /// `sat_probe_paths_ok`'s witness, built by `Paths`' own ops (as `sat_ConnApi_open`). Never called; compiled only

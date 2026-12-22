@@ -2055,6 +2055,7 @@ impl Connection {
         //= https://www.rfc-editor.org/rfc/rfc9001#section-4.9.1
         //# Handshake packet and a server MUST discard Initial keys when it first
         //# successfully processes a Handshake packet.
+        // `live_i` too: the discard is owed however the path was validated.
         if matches!(k, PacketKind::Handshake) && (self.live_i || !matches!(self.paths.state(self.hs_path), PathState::Validated)) {
             self.validate_hs_path_b(Tracked(bud));
         }

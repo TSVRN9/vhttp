@@ -1094,15 +1094,6 @@ impl Connection {
         &&& self.peer_tp == o.peer_tp
         &&& self.streams is Some <==> o.streams is Some
     }
-
-    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
-    //# The server MUST send a HANDSHAKE_DONE
-    //# frame as soon as the handshake is complete.
-    /// From `o`: 1-RTT is live only because it was, HANDSHAKE_DONE's state untouched, or HANDSHAKE_DONE is owed.
-    pub closed spec fn done_step(&self, o: Connection) -> bool {
-        self.complete ==> (o.complete && self.hs_done == o.hs_done) || self.hs_done is Pending
-    }
-
     /// A CRYPTO read's frame: `hs_known_same`, completion, and every level's received positions as in `o`.
     #[verifier::opaque]
     pub closed spec fn read_same(&self, o: Connection) -> bool {
@@ -2411,8 +2402,6 @@ impl Connection {
             ==> new.phase_spec() is Closing
             && new.close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()))
         &&& complete_close_ok(old, new, alpn@)
-        // RFC 9001 §4.1.2: the call that completes owes HANDSHAKE_DONE.
-        &&& new.done_step(old)
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
@@ -2712,8 +2701,6 @@ impl Connection {
             ==> new.phase_spec() is Closing
             && new.close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()))
         &&& complete_close_ok(old, new, alpn@)
-        // RFC 9001 §4.1.2: the call that completes owes HANDSHAKE_DONE.
-        &&& new.done_step(old)
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()

@@ -41,6 +41,8 @@ use quic::api_spec::conn_vocab::trans::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::unfold::*;
 #[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_rx::{conn_rx_run, lemma_rx_run_op, lemma_rx_run_same};
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_step::*;
 #[cfg(verus_keep_ghost)]
 use quic::api::conn::conn_inv;
@@ -74,7 +76,8 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         c.streams.events == o.streams.events,
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
-        c.v_done_step(o),
+        conn_rx_run(o, c, Seq::empty()),
+        v_done_step(c, o),
     ensures
         v_fed_kept(c, o),
 {
@@ -92,6 +95,8 @@ pub proof fn lemma_fed_kept_sent(c: SpecConn, o: SpecConn)
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
         c.streams.events == o.streams.events,
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
+        conn_rx_run(o, c, Seq::empty()),
+        v_done_step(c, o),
     ensures
         v_fed_kept(c, o),
 {
@@ -108,7 +113,8 @@ pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
         conn_rec_kept(o, c),
         c.streams.events == o.streams.events,
         quic::api_spec::conn_paths::conn_paths_kept(o, c),
-        c.v_done_step(o),
+        conn_rx_run(o, c, Seq::empty()),
+        v_done_step(c, o),
     ensures
         v_fed_kept(c, o),
 {
@@ -138,6 +144,7 @@ pub proof fn lemma_close_step(o: SpecConn, c: SpecConn, code: u64, now: u64)
     lemma_unfold_v_events_spec(c);
     lemma_unfold_v_events_spec(o);
     lemma_done_same(c, o);
+    reveal(conn_rx_run);
     lemma_fed_kept_of(c, o);
     lemma_kept_elim(c, o);
 }
@@ -253,6 +260,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
             lemma_done_same(self.view().h3s.conn, v0.h3s.conn);
+            lemma_rx_run_same(v0.h3s.conn, self.view().h3s.conn);
             lemma_fed_kept_sent(self.view().h3s.conn, v0.h3s.conn);
             lemma_batch_sent(v0, self.view());
         }
@@ -340,6 +348,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 proof {
                     let c = self.view().h3s.conn;
                     lemma_done_same(c, c0);
+                    lemma_rx_run_op(c0, c, None, None, None);
                     lemma_fed_kept_base(c, c0);
                     lemma_batch_kept_base(v0, self.view());
                 }
@@ -525,6 +534,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
             lemma_cost_floor(self.s.mem_len(), 0, 0);
+            lemma_rx_run_op(v0.h3s.conn, self.view().h3s.conn, None, None, None);
             lemma_fed_kept_of(self.view().h3s.conn, v0.h3s.conn);
             lemma_kept_elim(self.view().h3s.conn, v0.h3s.conn);
             lemma_batch_kept(v0, self.view());

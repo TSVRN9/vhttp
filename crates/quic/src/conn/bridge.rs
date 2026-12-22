@@ -853,17 +853,6 @@ pub(super) proof fn lemma_bridge_done_state()
     }
 }
 
-/// `v_done_step` is `done_step` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_done_step()
-    ensures
-        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_done_step(o.view_spec())] #![trigger cn.done_step(o)] cn.view_spec().v_done_step(o.view_spec()) == cn.done_step(o),
-{
-    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_done_step(o.view_spec())] #![trigger cn.done_step(o)] cn.view_spec().v_done_step(o.view_spec()) == cn.done_step(o) by {
-        lemma_unfold_v_done_step(cn.view_spec(), o.view_spec());
-    }
-}
-
 /// `v_drained_kept` is `drained_kept` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_drained_kept()
@@ -1449,8 +1438,8 @@ pub(super) proof fn lemma_bridge_transmit_ok()
     lemma_bridge_sent();
     lemma_bridge_recv();
     lemma_bridge_live();
-    lemma_bridge_tls_out();
     lemma_bridge_streams_view();
+    lemma_bridge_tls_out();
     assert forall|o: Connection, c: Connection, d: SpecOutDatagram| #![trigger v_transmit_ok(o.view_spec(), c.view_spec(), d)] #![trigger super::tx_spec::transmit_ok(o, c, d)] v_transmit_ok(o.view_spec(), c.view_spec(), d) == super::tx_spec::transmit_ok(o, c, d) by {
         lemma_unfold_v_transmit_ok(o.view_spec(), c.view_spec(), d);
     }
@@ -1702,7 +1691,6 @@ pub(super) proof fn lemma_step_on_handshake_complete(old: Connection, new: Conne
     lemma_bridge_live();
     lemma_bridge_close_spec();
     lemma_bridge_complete_close_ok();
-    lemma_bridge_done_step();
     lemma_bridge_out_log();
     lemma_bridge_crypto_kept();
     lemma_bridge_crypto_end_spec();

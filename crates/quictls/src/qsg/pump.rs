@@ -514,6 +514,8 @@ pub proof fn lemma_pump_post(v0: SpecQuicServer, va: SpecQuicServer, v1: SpecQui
     lemma_kept_elim(v1.h3s.conn, va.h3s.conn);
     reveal(conn_rec_kept);
     assert(v4.h3s.conn.v_phase_spec() is Open ==> v2.h3s.conn.v_phase_spec() is Open);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(v1.h3s.conn);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec(va.h3s.conn);
     lemma_pump_progress(v0, va, v1, v2, v4, drained);
     lemma_pump_measure(v0, va, v1, v2, v3, v4, drained, refed);
     super::paths::lemma_pump_paths(v0, va, v1, v2, v3, v4, drained, refed, ev);

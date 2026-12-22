@@ -440,14 +440,6 @@ impl SpecConn {
         self.hs.hs_done
     }
 
-    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
-    //# The server MUST send a HANDSHAKE_DONE
-    //# frame as soon as the handshake is complete.
-    /// From `o`: 1-RTT is live only because it was, HANDSHAKE_DONE's state untouched, or HANDSHAKE_DONE is owed.
-    pub closed spec fn v_done_step(&self, o: SpecConn) -> bool {
-        self.live.complete ==> (o.live.complete && self.hs.hs_done == o.hs.hs_done) || self.hs.hs_done is Pending
-    }
-
     pub closed spec fn v_events_spec(&self) -> Seq<StreamEvent> {
         self.streams.events
     }
@@ -1198,13 +1190,13 @@ pub open spec fn v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutDatagram) -> 
     &&& forall|i: int, j: int|
         0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
             is HandshakeDone ==> c.v_live(PacketKind::OneRtt)
+    // Master clause A: every STREAM frame carries what the application wrote there (RFC 9000 §2.2).
+    &&& forall|i: int, j: int|
+        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(o.v_streams_view(), #[trigger] d.packets[i].frames[j])
     // RFC 9001 §4.9.1: each packet is of a space live before the send (a discarded one sends nothing).
     &&& forall|i: int| 0 <= i < d.packets.len() ==> o.v_live((#[trigger] d.packets[i]).kind)
     // RFC 9001 §4, §4.9: CRYPTO data at the level TLS wrote it.
     &&& dgram_crypto(d, c.v_tls_out())
-    // Master clause A: every STREAM frame carries what the application wrote there (RFC 9000 §2.2).
-    &&& forall|i: int, j: int|
-        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(o.v_streams_view(), #[trigger] d.packets[i].frames[j])
 }
 
 } // verus!

@@ -549,16 +549,6 @@ pub proof fn lemma_unfold_v_done_state(this: SpecConn)
 {
 }
 
-/// `v_done_step`'s body.
-#[verifier::spinoff_prover]
-pub proof fn lemma_unfold_v_done_step(this: SpecConn, o: SpecConn)
-    ensures
-        this.v_done_step(o) == ({
-            this.live.complete ==> (o.live.complete && this.hs.hs_done == o.hs.hs_done) || this.hs.hs_done is Pending
-        }),
-{
-}
-
 /// `v_events_spec`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_events_spec(this: SpecConn)
@@ -1573,10 +1563,10 @@ pub proof fn lemma_unfold_v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutData
             &&& forall|i: int, j: int|
                 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
                     is HandshakeDone ==> c.v_live(PacketKind::OneRtt)
-            &&& forall|i: int| 0 <= i < d.packets.len() ==> o.v_live((#[trigger] d.packets[i]).kind)
-            &&& dgram_crypto(d, c.v_tls_out())
             &&& forall|i: int, j: int|
                 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> frame_written(o.v_streams_view(), #[trigger] d.packets[i].frames[j])
+            &&& forall|i: int| 0 <= i < d.packets.len() ==> o.v_live((#[trigger] d.packets[i]).kind)
+            &&& dgram_crypto(d, c.v_tls_out())
         }),
 {
 }
