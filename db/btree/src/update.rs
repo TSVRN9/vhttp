@@ -883,6 +883,916 @@ fn update_leaf<S: PageTxn>(store: &mut S, id: u64, mut c: Cells, key: &[u8], val
     finish(store, id, true, c, prev, Ghost(x), Ghost(x.t.kids))
 }
 
+// Children of an inner node.
+
+/// The parent's cells for the trees that stand in one child's place.
+pub open spec fn cells_for(id: u64, out: Out, lo: Bytes) -> Seq<CellV> {
+    match out {
+        Out::One(_) => seq![CellV { k: lo, v: ptr(id) }],
+        Out::Two { k, id: id2, m } => seq![CellV { k: lo, v: ptr(id) }, CellV { k: k@, v: ptr(id2) }],
+    }
+}
+
+proof fn lemma_grown_fwf(ts: Seq<Tree>, id: u64, out: Out, h: nat, lo: Bytes, hi: Option<Bytes>)
+    requires
+        grown(ts, id, out, h, lo, hi),
+        out is One ==> size(ts[0].cells) >= MIN_FILL,
+        lo.len() <= MAX_KEY,
+        hi matches Some(x) ==> lex_lt(lo, x),
+    ensures
+        fwf(cells_for(id, out, lo), ts, h, lo, hi),
+{
+    let g = cells_for(id, out, lo);
+    lemma_le_len(id as nat, 8);
+    match out {
+        Out::One(_) => {
+            lemma_wf(ts[0], h, lo, hi, false);
+            lemma_wf(ts[0], h, lo, hi, true);
+            assert(kid_ok(g, ts, 0, h, hi));
+        },
+        Out::Two { k, id: id2, m } => {
+            lemma_le_len(id2 as nat, 8);
+            assert(kid_ok(g, ts, 0, h, hi));
+            assert(kid_ok(g, ts, 1, h, hi));
+            assert forall|i: int| 0 <= i < g.len() implies #[trigger] kid_ok(g, ts, i, h, hi) by {
+                assert(i == 0 || i == 1);
+            }
+        },
+    }
+}
+
+/// The job of child `i`.
+pub open spec fn kid_job(x: Job, i: int) -> Job {
+    Job { t: x.t.kids[i], h: (x.h - 1) as nat, lo: x.t.cells[i].k, hi: end(x.t.cells, i, x.hi), ..x }
+}
+
+proof fn lemma_kid_job(x: Job, i: int)
+    requires
+        x.ok(),
+        !x.t.leaf,
+        0 <= i < x.t.cells.len(),
+        lex_le(x.t.cells[i].k, x.key),
+        i + 1 < x.t.cells.len() ==> lex_lt(x.key, x.t.cells[i + 1].k),
+    ensures
+        x.h > 0,
+        x.t.kids.len() == x.t.cells.len(),
+        fwf(x.t.cells, x.t.kids, (x.h - 1) as nat, x.lo, x.hi),
+        kid_job(x, i).ok(),
+        wf(x.t.kids[i], (x.h - 1) as nat, x.t.cells[i].k, end(x.t.cells, i, x.hi), true),
+        x.t.cells[i].v == ptr(x.t.kids[i].id),
+        kid_job(x, i).hi matches Some(e) ==> lex_lt(x.t.cells[i].k, e),
+{
+    let (c, kids, g) = (x.t.cells, x.t.kids, (x.h - 1) as nat);
+    lemma_wf(x.t, x.h, x.lo, x.hi, false);
+    assert(kid_ok(c, kids, i, g, x.hi));
+    assert(cell_ok(false, c[i]));
+    let t = kids[i];
+    lemma_wf(t, g, c[i].k, end(c, i, x.hi), true);
+    lemma_wf(t, g, c[i].k, end(c, i, x.hi), false);
+    assert(stored(t, x.p));
+    if !t.leaf && t.cells.len() < 2 {
+        assert(cell_ok(false, t.cells[0]));
+        assert(t.cells =~= seq![t.cells[0]]);
+        lemma_size_one(t.cells[0]);
+    }
+    if c[i].k != x.key {
+        if let Some(e) = end(c, i, x.hi) {
+            lemma_lex_trans(c[i].k, x.key, e);
+        }
+    }
+}
+
+/// Child `i` went through its job: what that means for the parent.
+proof fn lemma_kid_done(x: Job, i: int, p1: Pages, up: Up)
+    requires
+        x.ok(),
+        !x.t.leaf,
+        0 <= i < x.t.cells.len(),
+        lex_le(x.t.cells[i].k, x.key),
+        i + 1 < x.t.cells.len() ==> lex_lt(x.key, x.t.cells[i + 1].k),
+        kid_job(x, i).done(p1, up),
+    ensures
+        ({
+            let kids = splice(x.t.kids, i, i + 1, up.ts@);
+            &&& fstored(kids, p1)
+            &&& step(x.p, p1, fof(x.t.kids), fof(kids))
+            &&& forall|k: Bytes, v: Bytes| #[trigger] fhas_kv(kids, k, v) <==> x.after(k, v)
+            &&& x.was(up.prev)
+        }),
+{
+    let y = kid_job(x, i);
+    let (c, kids, g) = (x.t.cells, x.t.kids, (x.h - 1) as nat);
+    let ts = up.ts@;
+    let n = splice(kids, i, i + 1, ts);
+    lemma_kid_job(x, i);
+    let w = kids.subrange(i, i + 1);
+    assert(w =~= seq![kids[i]]);
+    let (a, b) = (of(kids[i]), fof(w));
+    assert forall|q: u64| #[trigger] b(q) <==> a(q) by {
+        if a(q) {
+            assert(has(w[0], q));
+        }
+    }
+    lemma_step_ext(x.p, p1, a, fof(ts), b, fof(ts));
+    lemma_splice_stored(kids, i, i + 1, ts, x.p, p1);
+    assert forall|m: int, v: Bytes| 0 <= m < kids.len() && #[trigger] has_kv(kids[m], x.key, v) implies m == i by {
+        lemma_kid_only(c, kids, g, x.lo, x.hi, i, m, x.key, v);
+    }
+    assert forall|k: Bytes, v: Bytes| #[trigger] fhas_kv(n, k, v) <==> x.after(k, v) by {
+        lemma_splice_kv(kids, i, i + 1, ts, k, v);
+        assert(fhas_kv(ts, k, v) <==> y.after(k, v));
+        if k != x.key && has_kv(x.t, k, v) {
+            let m = choose|m: int| 0 <= m < kids.len() && has_kv(#[trigger] kids[m], k, v);
+            assert(m == i || !(i <= m < i + 1));
+        }
+        if k != x.key && fhas_kv(n, k, v) {
+            if fhas_kv(ts, k, v) {
+                assert(has_kv(kids[i], k, v));
+            }
+        }
+    }
+    match up.prev {
+        Some(o) => {
+            assert(has_kv(kids[i], x.key, o@));
+        },
+        None => {
+            assert forall|v: Bytes| !#[trigger] has_kv(x.t, x.key, v) by {
+                if has_kv(x.t, x.key, v) {
+                    let m = choose|m: int| 0 <= m < kids.len() && has_kv(#[trigger] kids[m], x.key, v);
+                    assert(has_kv(kids[m], x.key, v));
+                    assert(!has_kv(y.t, y.key, v));
+                }
+            }
+        },
+    }
+}
+
+/// Neighbours `l` and `l + 1` as one node's contents with two pages.
+proof fn lemma_pair_stored(kids: Seq<Tree>, l: int, p: Pages)
+    requires
+        fstored(kids, p),
+        0 <= l,
+        l + 1 < kids.len(),
+    ensures
+        ({
+            let (a, b) = (kids[l], kids[l + 1]);
+            let j = a.kids + b.kids;
+            &&& fstored(j, p)
+            &&& a.id != b.id
+            &&& !fhas(j, a.id)
+            &&& !fhas(j, b.id)
+            &&& p.contains_key(a.id)
+            &&& p.contains_key(b.id)
+            &&& forall|x: u64| fof(kids.subrange(l, l + 2))(x) <==> #[trigger] owner(a.id, Some(b.id), j)(x)
+        }),
+{
+    let (a, b) = (kids[l], kids[l + 1]);
+    let j = a.kids + b.kids;
+    let n = a.kids.len() as int;
+    assert(stored(a, p) && stored(b, p));
+    assert forall|x: u64| !(#[trigger] has(a, x) && has(b, x)) by {
+        assert(!(has(kids[l], x) && has(kids[l + 1], x)));
+    }
+    lemma_has(a, a.id);
+    lemma_has(b, b.id);
+    lemma_has(a, b.id);
+    lemma_has(b, a.id);
+    lemma_fhas_cut(a.kids, b.kids, a.id);
+    lemma_fhas_cut(a.kids, b.kids, b.id);
+    assert forall|i: int| 0 <= i < j.len() implies stored(#[trigger] j[i], p) by {
+        if i < n {
+            assert(stored(a.kids[i], p));
+        } else {
+            assert(stored(b.kids[i - n], p));
+        }
+    }
+    assert forall|i: int, m: int, x: u64| #![trigger has(j[i], x), has(j[m], x)] 0 <= i < m < j.len() implies !(has(j[i], x)
+        && has(j[m], x)) by {
+        if has(j[i], x) && has(j[m], x) {
+            if m < n {
+                assert(has(a.kids[i], x) && has(a.kids[m], x));
+            } else if i >= n {
+                assert(has(b.kids[i - n], x) && has(b.kids[m - n], x));
+            } else {
+                assert(has(a.kids[i], x) && has(b.kids[m - n], x));
+                assert(has(a, x) && has(b, x));
+            }
+        }
+    }
+    let w = kids.subrange(l, l + 2);
+    assert forall|x: u64| fof(w)(x) <==> #[trigger] owner(a.id, Some(b.id), j)(x) by {
+        lemma_fhas2(w, x);
+        lemma_has(a, x);
+        lemma_has(b, x);
+        lemma_fhas_cut(a.kids, b.kids, x);
+    }
+}
+
+proof fn lemma_pair_kv(w: Seq<Tree>, k: Bytes, v: Bytes)
+    requires
+        w.len() == 2,
+        w[0].leaf == w[1].leaf,
+    ensures
+        fhas_kv(w, k, v) <==> nhas_kv(w[0].leaf, w[0].cells + w[1].cells, w[0].kids + w[1].kids, k, v),
+{
+    let (a, b) = (w[0], w[1]);
+    if a.leaf {
+        let c = a.cells + b.cells;
+        let n = a.cells.len() as int;
+        if fhas_kv(w, k, v) {
+            let q = choose|q: int| 0 <= q < w.len() && has_kv(#[trigger] w[q], k, v);
+            let i = choose|i: int| 0 <= i < w[q].cells.len() && #[trigger] w[q].cells[i] == (CellV { k, v });
+            assert(c[if q == 0 { i } else { i + n }] == (CellV { k, v }));
+        }
+        if has_cell(c, k, v) {
+            let i = choose|i: int| 0 <= i < c.len() && #[trigger] c[i] == (CellV { k, v });
+            if i < n {
+                assert(a.cells[i] == c[i]);
+                assert(has_kv(w[0], k, v));
+            } else {
+                assert(b.cells[i - n] == c[i]);
+                assert(has_kv(w[1], k, v));
+            }
+        }
+    } else {
+        let c = a.kids + b.kids;
+        let n = a.kids.len() as int;
+        if fhas_kv(w, k, v) {
+            let q = choose|q: int| 0 <= q < w.len() && has_kv(#[trigger] w[q], k, v);
+            let i = choose|i: int| 0 <= i < w[q].kids.len() && has_kv(#[trigger] w[q].kids[i], k, v);
+            let m = if q == 0 { i } else { i + n };
+            assert(c[m] == w[q].kids[i]);
+        }
+        if fhas_kv(c, k, v) {
+            let i = choose|i: int| 0 <= i < c.len() && has_kv(#[trigger] c[i], k, v);
+            if i < n {
+                assert(a.kids[i] == c[i]);
+                assert(has_kv(w[0], k, v));
+            } else {
+                assert(b.kids[i - n] == c[i]);
+                assert(has_kv(w[1], k, v));
+            }
+        }
+    }
+}
+
+proof fn lemma_pair_done_kv(kids: Seq<Tree>, l: int, out: Out, k: Bytes, v: Bytes)
+    requires
+        0 <= l,
+        l + 1 < kids.len(),
+        kids[l].leaf == kids[l + 1].leaf,
+        ({
+            let (a, b) = (kids[l], kids[l + 1]);
+            &&& !a.leaf ==> a.kids.len() == a.cells.len() && b.kids.len() == b.cells.len()
+            &&& out matches Out::Two { k, id, m } ==> 0 < m@ < a.cells.len() + b.cells.len()
+        }),
+    ensures
+        ({
+            let (a, b) = (kids[l], kids[l + 1]);
+            let ts = trees(a.id, a.leaf, a.cells + b.cells, a.kids + b.kids, out);
+            fhas_kv(splice(kids, l, l + 2, ts), k, v) <==> fhas_kv(kids, k, v)
+        }),
+{
+    let (a, b) = (kids[l], kids[l + 1]);
+    let (c, j) = (a.cells + b.cells, a.kids + b.kids);
+    let ts = trees(a.id, a.leaf, c, j, out);
+    let w = kids.subrange(l, l + 2);
+    assert(splice(kids, l, l + 2, w) =~= kids);
+    lemma_splice_kv(kids, l, l + 2, ts, k, v);
+    lemma_splice_kv(kids, l, l + 2, w, k, v);
+    lemma_pair_kv(w, k, v);
+    lemma_emit_kv(a.id, a.leaf, c, j, out, k, v);
+}
+
+/// The pair `l`, `l + 1` of `kids` went out as `out`: pages and meaning.
+proof fn lemma_pair_done(kids: Seq<Tree>, l: int, out: Out, p1: Pages, p2: Pages)
+    requires
+        fstored(kids, p1),
+        0 <= l,
+        l + 1 < kids.len(),
+        kids[l].leaf == kids[l + 1].leaf,
+        ({
+            let (a, b) = (kids[l], kids[l + 1]);
+            &&& if a.leaf { a.kids.len() == 0 && b.kids.len() == 0 } else {
+                a.kids.len() == a.cells.len() && b.kids.len() == b.cells.len()
+            }
+            &&& emitted(p1, p2, a.id, Some(b.id), a.leaf, a.cells + b.cells, out)
+        }),
+    ensures
+        ({
+            let (a, b) = (kids[l], kids[l + 1]);
+            let ts = trees(a.id, a.leaf, a.cells + b.cells, a.kids + b.kids, out);
+            let new = splice(kids, l, l + 2, ts);
+            &&& fstored(new, p2)
+            &&& step(p1, p2, fof(kids), fof(new))
+            &&& forall|k: Bytes, v: Bytes| #[trigger] fhas_kv(new, k, v) <==> fhas_kv(kids, k, v)
+        }),
+{
+    let (a, b) = (kids[l], kids[l + 1]);
+    let (c, j) = (a.cells + b.cells, a.kids + b.kids);
+    let ts = trees(a.id, a.leaf, c, j, out);
+    let w = kids.subrange(l, l + 2);
+    let new = splice(kids, l, l + 2, ts);
+    lemma_pair_stored(kids, l, p1);
+    lemma_emit_stored(a.id, Some(b.id), a.leaf, c, j, out, p1, p2);
+    let o = owner(a.id, Some(b.id), j);
+    let f = fof(w);
+    assert forall|x: u64| #[trigger] f(x) <==> o(x) by {}
+    lemma_step_ext(p1, p2, o, fof(ts), f, fof(ts));
+    lemma_splice_stored(kids, l, l + 2, ts, p1, p2);
+    assert forall|k: Bytes, v: Bytes| #[trigger] fhas_kv(new, k, v) <==> fhas_kv(kids, k, v) by {
+        lemma_pair_done_kv(kids, l, out, k, v);
+    }
+}
+
+/// The pair's joined contents, and what they become in the parent.
+proof fn lemma_pair_join(c: Seq<CellV>, kids0: Seq<Tree>, i: int, u: Tree, l: int, h: nat, lo: Bytes, hi: Option<Bytes>)
+    requires
+        fwf(c, kids0, h, lo, hi),
+        0 <= i < c.len(),
+        l == i || l + 1 == i,
+        0 <= l,
+        l + 1 < c.len(),
+        u.id == kids0[i].id,
+        wf(u, h, c[i].k, end(c, i, hi), false),
+        size(u.cells) < MIN_FILL,
+    ensures
+        ({
+            let kids = splice(kids0, i, i + 1, seq![u]);
+            let (a, b) = (kids[l], kids[l + 1]);
+            &&& kids.len() == c.len()
+            &&& kids0.len() == c.len()
+            &&& size(a.cells) <= CAP
+            &&& size(b.cells) <= CAP
+            &&& MIN_FILL <= size(a.cells + b.cells) <= CAP + MAX_CELL
+            &&& forall|m: int| 0 <= m < (a.cells + b.cells).len() ==> csz(#[trigger] (a.cells + b.cells)[m]) <= MAX_CELL
+            &&& i == l ==> a == u
+            &&& i == l + 1 ==> b == u
+            &&& a.leaf == (h == 0)
+            &&& b.leaf == (h == 0)
+            &&& c[l].v == ptr(a.id)
+            &&& c[l + 1].v == ptr(b.id)
+            &&& nwf(a.leaf, a.cells + b.cells, a.kids + b.kids, h, c[l].k, end(c, l + 1, hi))
+            &&& size(a.cells + b.cells) == size(a.cells) + size(b.cells)
+            &&& c[l].k.len() <= MAX_KEY
+            &&& end(c, l + 1, hi) matches Some(e) ==> lex_lt(c[l].k, e)
+            &&& if a.leaf { a.kids.len() == 0 && b.kids.len() == 0 } else {
+                a.kids.len() == a.cells.len() && b.kids.len() == b.cells.len()
+            }
+        }),
+{
+    let kids = splice(kids0, i, i + 1, seq![u]);
+    lemma_splice_index(kids0, i, i + 1, seq![u]);
+    let (a, b) = (kids[l], kids[l + 1]);
+    let e = end(c, l + 1, hi);
+    assert(kid_ok(c, kids0, l, h, hi));
+    assert(kid_ok(c, kids0, l + 1, h, hi));
+    let r = l + 1;
+    lemma_wf(a, h, c[l].k, Some(c[r].k), l != i);
+    lemma_wf(b, h, c[r].k, e, r != i);
+    assert(cell_ok(false, c[l]));
+    assert(lex_lt(c[l].k, c[r].k));
+    assert(in_range(c[r].k, lo, hi));
+    if l + 2 < c.len() {
+        assert(lex_lt(c[r].k, c[l + 2].k));
+        lemma_lex_trans(c[l].k, c[r].k, c[l + 2].k);
+    } else if let Some(x) = hi {
+        lemma_lex_trans(c[l].k, c[r].k, x);
+    }
+    lemma_join(a.leaf, a.cells, a.kids, b.cells, b.kids, h, c[l].k, c[r].k, e);
+    lemma_size_add(a.cells, b.cells);
+    let j = a.cells + b.cells;
+    assert forall|m: int| 0 <= m < j.len() implies csz(#[trigger] j[m]) <= MAX_CELL by {
+        assert(cell_ok(a.leaf, j[m]));
+    }
+}
+
+/// The pair went out: the parent's cells and children.
+proof fn lemma_pair_parent(c: Seq<CellV>, kids0: Seq<Tree>, i: int, u: Tree, l: int, h: nat, lo: Bytes, hi: Option<Bytes>, out: Out, p1: Pages, p2: Pages)
+    requires
+        fwf(c, kids0, h, lo, hi),
+        0 <= i < c.len(),
+        l == i || l + 1 == i,
+        0 <= l,
+        l + 1 < c.len(),
+        u.id == kids0[i].id,
+        wf(u, h, c[i].k, end(c, i, hi), false),
+        size(u.cells) < MIN_FILL,
+        ({
+            let kids = splice(kids0, i, i + 1, seq![u]);
+            let (a, b) = (kids[l], kids[l + 1]);
+            emitted(p1, p2, a.id, Some(b.id), a.leaf, a.cells + b.cells, out)
+        }),
+    ensures
+        ({
+            let kids = splice(kids0, i, i + 1, seq![u]);
+            let (a, b) = (kids[l], kids[l + 1]);
+            let ts = trees(a.id, a.leaf, a.cells + b.cells, a.kids + b.kids, out);
+            fwf(splice(c, l, l + 2, cells_for(a.id, out, c[l].k)), splice(kids, l, l + 2, ts), h, lo, hi)
+        }),
+{
+    hide(fwf);
+    hide(nwf);
+    hide(wf);
+    hide(emitted);
+    let kids = splice(kids0, i, i + 1, seq![u]);
+    let (a, b) = (kids[l], kids[l + 1]);
+    let (j, k) = (a.cells + b.cells, a.kids + b.kids);
+    let ts = trees(a.id, a.leaf, j, k, out);
+    let e = end(c, l + 1, hi);
+    lemma_pair_join(c, kids0, i, u, l, h, lo, hi);
+    lemma_emit_shape(a.id, a.leaf, j, k, out, h, c[l].k, e, p1, p2, Some(b.id));
+    lemma_grown_fwf(ts, a.id, out, h, c[l].k, e);
+    lemma_splice_fwf(c, kids0, l, l + 2, cells_for(a.id, out, c[l].k), ts, h, lo, hi);
+    lemma_splice_index(kids0, i, i + 1, seq![u]);
+    assert(splice(kids0, l, l + 2, ts) =~= splice(kids, l, l + 2, ts));
+}
+
+proof fn lemma_two_key(id: u64, leaf: bool, c: Seq<CellV>, kids: Seq<Tree>, out: Out, h: nat, lo: Bytes, hi: Option<Bytes>, p0: Pages, p1: Pages, spare: u64)
+    requires
+        nwf(leaf, c, kids, h, lo, hi),
+        emitted(p0, p1, id, Some(spare), leaf, c, out),
+    ensures
+        out matches Out::Two { k, id: id2, m } ==> id2 == spare && k@.len() <= MAX_KEY,
+{
+    if out is Two {
+        assert(cell_ok(leaf, c[out->m@]));
+    }
+}
+
+/// The parent's cells `l`, `l + 1` after their children went out as `out`.
+fn relink(c: &mut Cells, l: usize, out: Out, Ghost(idl): Ghost<u64>, Ghost(idr): Ghost<u64>)
+    requires
+        l + 1 < old(c)@.len(),
+        old(c)@[l as int].v == ptr(idl),
+        old(c)@[l + 1].v == ptr(idr),
+        out matches Out::Two { k, id, m } ==> id == idr && k@.len() <= MAX_KEY,
+    ensures
+        final(c)@ == splice(old(c)@, l as int, l + 2, cells_for(idl, out, old(c)@[l as int].k)),
+        size(final(c)@) <= size(old(c)@) + MAX_CELL,
+{
+    let ghost c0 = c@;
+    let ghost g = cells_for(idl, out, c0[l as int].k);
+    let ghost (x, y) = (c0[l as int], c0[l + 1]);
+    proof {
+        lemma_size_splice(c0, l as int, l + 2, g);
+        assert(c0.subrange(l as int, l + 2) =~= seq![x] + seq![y]);
+        lemma_size_add(seq![x], seq![y]);
+        lemma_size_one(x);
+        lemma_size_one(y);
+        assert(g[0] == x);
+    }
+    assert(l + 1 < c.v.len());
+    let cell = c.remove(l + 1);
+    match out {
+        Out::One(_) => {
+            assert(g =~= seq![x]);
+            assert(c@ =~= splice(c0, l as int, l + 2, g));
+        },
+        Out::Two { k, id: _, m: _ } => {
+            let cell = Cell { k, v: cell.v };
+            proof {
+                lemma_le_len(idr as nat, 8);
+                assert(cell@ == g[1]);
+                assert(g =~= seq![x] + seq![g[1]]);
+                lemma_size_add(seq![x], seq![g[1]]);
+                lemma_size_one(g[1]);
+            }
+            c.insert(l + 1, cell);
+            assert(c@ =~= splice(c0, l as int, l + 2, g));
+        },
+    }
+}
+
+/// Reads page `id`, which holds `s`, and puts its cells before (`left`) or after `cc`.
+fn read_join<S: PageTxn>(store: &mut S, id: u64, left: bool, cc: Cells, Ghost(s): Ghost<Tree>) -> (r: Result<Cells, S::Err>)
+    requires
+        old(store).wf(),
+        stored(s, old(store).pages()),
+        size(s.cells) <= CAP,
+        id == s.id,
+    ensures
+        final(store).wf(),
+        final(store).pages() == old(store).pages(),
+        final(store).reads() == old(store).reads() + 1,
+        final(store).writes() == old(store).writes(),
+        r matches Ok(j) ==> j@ == if left { s.cells + cc@ } else { cc@ + s.cells },
+{
+    let page = store.read(id)?;
+    let (_, mut x) = decode(&page, Ghost(s.leaf), Ghost(s.cells));
+    if left {
+        x.append(cc);
+        Ok(x)
+    } else {
+        let mut y = cc;
+        y.append(x);
+        Ok(y)
+    }
+}
+
+/// Joins the underfull child `i` (contents `cc`) with a neighbour, and writes the result out as one page or two.
+fn rebalance<S: PageTxn>(
+    store: &mut S,
+    c: &mut Cells,
+    i: usize,
+    cc: Cells,
+    leaf: bool,
+    Ghost(kids0): Ghost<Seq<Tree>>,
+    Ghost(u): Ghost<Tree>,
+    Ghost(h): Ghost<nat>,
+    Ghost(lo): Ghost<Bytes>,
+    Ghost(hi): Ghost<Option<Bytes>>,
+) -> (r: Result<Ghost<Seq<Tree>>, S::Err>)
+    requires
+        old(store).wf(),
+        fwf(old(c)@, kids0, h, lo, hi),
+        i < old(c)@.len(),
+        old(c)@.len() >= 2,
+        u.id == kids0[i as int].id,
+        wf(u, h, old(c)@[i as int].k, end(old(c)@, i as int, hi), false),
+        cc@ == u.cells,
+        size(cc@) < MIN_FILL,
+        leaf == (h == 0),
+        fstored(splice(kids0, i as int, i + 1, seq![u]), old(store).pages()),
+    ensures
+        final(store).wf(),
+        final(store).reads() <= old(store).reads() + 1,
+        final(store).writes() <= old(store).writes() + 2,
+        r is Err ==> kept(old(store).pages(), final(store).pages(), fof(splice(kids0, i as int, i + 1, seq![u]))),
+        r matches Ok(kids) ==> {
+            let k1 = splice(kids0, i as int, i + 1, seq![u]);
+            &&& fwf(final(c)@, kids@, h, lo, hi)
+            &&& size(final(c)@) <= size(old(c)@) + MAX_CELL
+            &&& fstored(kids@, final(store).pages())
+            &&& step(old(store).pages(), final(store).pages(), fof(k1), fof(kids@))
+            &&& forall|k: Bytes, v: Bytes| #[trigger] fhas_kv(kids@, k, v) <==> fhas_kv(k1, k, v)
+        },
+{
+    hide(fwf);
+    hide(nwf);
+    hide(wf);
+    hide(emitted);
+    let ghost p1 = store.pages();
+    let ghost c0 = c@;
+    let ghost kids = splice(kids0, i as int, i + 1, seq![u]);
+    let l: usize = if i > 0 { i - 1 } else { 0 };
+    let r = l + 1;
+    let ghost (a, b) = (kids[l as int], kids[r as int]);
+    let ghost j = a.cells + b.cells;
+    proof {
+        lemma_pair_join(c0, kids0, i as int, u, l as int, h, lo, hi);
+        lemma_pair_stored(kids, l as int, p1);
+        assert(c0[l as int] == c.v@[l as int]@);
+        assert(c0[r as int] == c.v@[r as int]@);
+        assert(stored(a, p1) && stored(b, p1));
+    }
+    let idl = ptr_get(&c.v[l].v, Ghost(a.id));
+    let idr = ptr_get(&c.v[r].v, Ghost(b.id));
+    let joined = if i > 0 {
+        read_join(store, idl, true, cc, Ghost(a))?
+    } else {
+        read_join(store, idr, false, cc, Ghost(b))?
+    };
+    let out = match emit(store, idl, Some(idr), leaf, joined) {
+        Err(e) => {
+            proof {
+                let (f, g) = (owner(idl, Some(idr), Seq::empty()), fof(kids));
+                lemma_has(a, a.id);
+                lemma_has(b, b.id);
+                assert(has(kids[l as int], a.id));
+                assert(has(kids[r as int], b.id));
+                assert forall|x: u64| #[trigger] f(x) implies g(x) by {}
+            }
+            return Err(e);
+        },
+        Ok(out) => out,
+    };
+    let ghost new = splice(kids, l as int, l + 2, trees(a.id, a.leaf, j, a.kids + b.kids, out));
+    proof {
+        lemma_pair_done(kids, l as int, out, p1, store.pages());
+        lemma_pair_parent(c0, kids0, i as int, u, l as int, h, lo, hi, out, p1, store.pages());
+        lemma_two_key(a.id, a.leaf, j, a.kids + b.kids, out, h, c0[l as int].k, end(c0, l + 1, hi), p1, store.pages(), b.id);
+    }
+    relink(c, l, out, Ghost(a.id), Ghost(b.id));
+    Ok(Ghost(new))
+}
+
+proof fn lemma_in_place_wf(x: Job, i: int, p1: Pages, kup: Up)
+    requires
+        x.ok(),
+        !x.t.leaf,
+        0 <= i < x.t.cells.len(),
+        lex_le(x.t.cells[i].k, x.key),
+        i + 1 < x.t.cells.len() ==> lex_lt(x.key, x.t.cells[i + 1].k),
+        kid_job(x, i).done(p1, kup),
+        kup.out == Out::One(None),
+    ensures
+        wf(Tree { kids: splice(x.t.kids, i, i + 1, kup.ts@), ..x.t }, x.h, x.lo, x.hi, false),
+{
+    hide(stored);
+    let (c, g) = (x.t.cells, (x.h - 1) as nat);
+    let t = Tree { kids: splice(x.t.kids, i, i + 1, kup.ts@), ..x.t };
+    let u = kup.ts@[0];
+    let (lo, hi) = (c[i].k, end(c, i, x.hi));
+    let gc = cells_for(u.id, kup.out, lo);
+    lemma_kid_job(x, i);
+    lemma_wf(x.t.kids[i], g, lo, hi, true);
+    lemma_grown_fwf(kup.ts@, u.id, kup.out, g, lo, hi);
+    lemma_splice_fwf(c, x.t.kids, i, i + 1, gc, kup.ts@, g, x.lo, x.hi);
+    assert(gc[0] == c[i]);
+    assert(splice(c, i, i + 1, gc) =~= c);
+    lemma_wf(x.t, x.h, x.lo, x.hi, false);
+    lemma_wf(t, x.h, x.lo, x.hi, false);
+}
+
+proof fn lemma_in_place_stored(x: Job, kids: Seq<Tree>, p1: Pages)
+    requires
+        stored(x.t, x.p),
+        fstored(kids, p1),
+        step(x.p, p1, fof(x.t.kids), fof(kids)),
+    ensures
+        ({
+            let ts = seq![Tree { kids, ..x.t }];
+            fstored(ts, p1) && step(x.p, p1, of(x.t), fof(ts))
+        }),
+{
+    let t = Tree { kids, ..x.t };
+    let ts = seq![t];
+    lemma_step_node(x.t, kids, x.p, p1);
+    assert(stored(t, p1));
+    let (a, b) = (owner(x.t.id, None, kids), fof(ts));
+    assert forall|q: u64| #[trigger] b(q) <==> a(q) by {
+        lemma_has(t, q);
+        if has(t, q) {
+            assert(has(ts[0], q));
+        }
+    }
+    lemma_step_ext(x.p, p1, of(x.t), a, of(x.t), b);
+}
+
+/// The child was rewritten in its own page, and is full: the node's page stands.
+proof fn lemma_kid_in_place(x: Job, i: int, p1: Pages, kup: Up, up: Up)
+    requires
+        x.ok(),
+        !x.t.leaf,
+        0 <= i < x.t.cells.len(),
+        lex_le(x.t.cells[i].k, x.key),
+        i + 1 < x.t.cells.len() ==> lex_lt(x.key, x.t.cells[i + 1].k),
+        kid_job(x, i).done(p1, kup),
+        kup.out == Out::One(None),
+        up.prev == kup.prev,
+        !up.leaf,
+        up.out == Out::One(None),
+        up.ts@ == seq![Tree { kids: splice(x.t.kids, i, i + 1, kup.ts@), ..x.t }],
+    ensures
+        x.done(p1, up),
+{
+    let kids = splice(x.t.kids, i, i + 1, kup.ts@);
+    let t = up.ts@[0];
+    lemma_kid_done(x, i, p1, kup);
+    lemma_in_place_wf(x, i, p1, kup);
+    lemma_in_place_stored(x, kids, p1);
+    let ts = up.ts@;
+    assert(ts =~= seq![t]);
+    assert forall|k: Bytes, v: Bytes| #[trigger] fhas_kv(ts, k, v) <==> x.after(k, v) by {
+        assert(fhas_kv(kids, k, v) <==> x.after(k, v));
+        assert(has_kv(t, k, v) <==> fhas_kv(kids, k, v));
+        if has_kv(t, k, v) {
+            assert(has_kv(ts[0], k, v));
+        }
+    }
+}
+
+/// Where the update of an inner node stands once child `i` is done.
+pub open spec fn mid(x: Job, i: int, p1: Pages, kup: Up) -> bool {
+    &&& x.ok()
+    &&& !x.t.leaf
+    &&& 0 <= i < x.t.cells.len()
+    &&& lex_le(x.t.cells[i].k, x.key)
+    &&& i + 1 < x.t.cells.len() ==> lex_lt(x.key, x.t.cells[i + 1].k)
+    &&& kid_job(x, i).done(p1, kup)
+}
+
+/// The child is underfull: join it with a neighbour, then write this node.
+fn kid_under<S: PageTxn>(
+    store: &mut S,
+    id: u64,
+    mut c: Cells,
+    i: usize,
+    prev: Option<Vec<u8>>,
+    kleaf: bool,
+    cc: Cells,
+    Ghost(x): Ghost<Job>,
+    Ghost(kup): Ghost<Up>,
+) -> (r: Result<Up, S::Err>)
+    requires
+        old(store).wf(),
+        mid(x, i as int, old(store).pages(), kup),
+        id == x.t.id,
+        c@ == x.t.cells,
+        kup.out == Out::One(Some(cc)),
+        kup.prev == prev,
+        kup.leaf == kleaf,
+    ensures
+        final(store).wf(),
+        final(store).reads() <= old(store).reads() + 1,
+        final(store).writes() <= old(store).writes() + 5,
+        r matches Ok(up) ==> x.done(final(store).pages(), up),
+        r is Err ==> kept(x.p, final(store).pages(), of(x.t)),
+{
+    let ghost p1 = store.pages();
+    let ghost g = (x.h - 1) as nat;
+    let ghost u = kup.ts@[0];
+    let ghost kids0 = x.t.kids;
+    let ghost kids1 = splice(kids0, i as int, i + 1, seq![u]);
+    let ghost y = kid_job(x, i as int);
+    proof {
+        assert(kup.ts@ =~= seq![u]);
+        lemma_wf(x.t, x.h, x.lo, x.hi, false);
+        lemma_kid_job(x, i as int);
+        lemma_kid_done(x, i as int, p1, kup);
+        lemma_wf(kids0[i as int], g, y.lo, y.hi, true);
+    }
+    match rebalance(store, &mut c, i, cc, kleaf, Ghost(kids0), Ghost(u), Ghost(g), Ghost(x.lo), Ghost(x.hi)) {
+        Err(e) => {
+            proof {
+                lemma_step_node(x.t, kids1, x.p, p1);
+                lemma_kept_trans(x.p, p1, store.pages(), of(x.t), owner(x.t.id, None, kids1), fof(kids1));
+            }
+            Err(e)
+        },
+        Ok(k2) => {
+            let ghost kids2 = k2@;
+            proof {
+                lemma_step_trans(x.p, p1, store.pages(), fof(kids0), fof(kids1), fof(kids2));
+                assert forall|k: Bytes, v: Bytes| #[trigger] nhas_kv(false, c@, kids2, k, v) <==> x.after(k, v) by {
+                    assert(fhas_kv(kids2, k, v) <==> fhas_kv(kids1, k, v));
+                }
+            }
+            finish(store, id, false, c, prev, Ghost(x), Ghost(kids2))
+        },
+    }
+}
+
+proof fn lemma_cut_parent(x: Job, i: int, p1: Pages, kup: Up, cell: CellV)
+    requires
+        mid(x, i, p1, kup),
+        kup.out matches Out::Two { k, id, m } && cell == (CellV { k: k@, v: ptr(id) }),
+    ensures
+        nwf(false, x.t.cells.insert(i + 1, cell), splice(x.t.kids, i, i + 1, kup.ts@), x.h, x.lo, x.hi),
+        size(x.t.cells.insert(i + 1, cell)) <= CAP + MAX_CELL,
+{
+    hide(stored);
+    hide(has_kv);
+    let g = (x.h - 1) as nat;
+    let c = x.t.cells;
+    let kids = x.t.kids;
+    let ts = kup.ts@;
+    let y = kid_job(x, i);
+    let gc = cells_for(y.t.id, kup.out, y.lo);
+    lemma_wf(x.t, x.h, x.lo, x.hi, false);
+    lemma_kid_job(x, i);
+    assert(cell_ok(false, c[i]));
+    lemma_grown_fwf(ts, y.t.id, kup.out, g, y.lo, y.hi);
+    assert(cell_ok(false, gc[1]));
+    lemma_splice_fwf(c, kids, i, i + 1, gc, ts, g, x.lo, x.hi);
+    assert(gc[0] == c[i]);
+    assert(gc[1] == cell);
+    assert(gc =~= seq![c[i]] + seq![cell]);
+    lemma_size_splice(c, i, i + 1, gc);
+    assert(c.subrange(i, i + 1) =~= seq![c[i]]);
+    lemma_size_add(seq![c[i]], seq![cell]);
+    lemma_size_one(cell);
+    assert(c.insert(i + 1, cell) =~= splice(c, i, i + 1, gc));
+}
+
+/// The child was cut in two: a cell for the new page, then write this node.
+fn kid_cut<S: PageTxn>(
+    store: &mut S,
+    id: u64,
+    mut c: Cells,
+    i: usize,
+    prev: Option<Vec<u8>>,
+    k: Vec<u8>,
+    id2: u64,
+    Ghost(x): Ghost<Job>,
+    Ghost(kup): Ghost<Up>,
+) -> (r: Result<Up, S::Err>)
+    requires
+        old(store).wf(),
+        mid(x, i as int, old(store).pages(), kup),
+        id == x.t.id,
+        c@ == x.t.cells,
+        kup.out matches Out::Two { k: k1, id: id1, m } && k1 == k && id1 == id2,
+        kup.prev == prev,
+    ensures
+        final(store).wf(),
+        final(store).reads() <= old(store).reads() + 1,
+        final(store).writes() <= old(store).writes() + 5,
+        r matches Ok(up) ==> x.done(final(store).pages(), up),
+        r is Err ==> kept(x.p, final(store).pages(), of(x.t)),
+{
+    let ghost p1 = store.pages();
+    let ghost kids1 = splice(x.t.kids, i as int, i + 1, kup.ts@);
+    let cell = Cell { k, v: ptr_of(id2) };
+    proof {
+        lemma_kid_done(x, i as int, p1, kup);
+        lemma_cut_parent(x, i as int, p1, kup, cell@);
+    }
+    assert(i < c.v.len());
+    c.insert(i + 1, cell);
+    proof {
+        assert forall|k: Bytes, v: Bytes| #[trigger] nhas_kv(false, c@, kids1, k, v) <==> x.after(k, v) by {
+            assert(fhas_kv(kids1, k, v) <==> x.after(k, v));
+        }
+    }
+    finish(store, id, false, c, prev, Ghost(x), Ghost(kids1))
+}
+
+/// Puts (`Some`) or deletes (`None`) `key` in the tree at page `id`.
+pub fn update<S: PageTxn>(store: &mut S, id: u64, key: &[u8], val: Option<Vec<u8>>, Ghost(x): Ghost<Job>) -> (r: Result<
+    Up,
+    S::Err,
+>)
+    requires
+        old(store).wf(),
+        x.ok(),
+        id == x.t.id,
+        x.p == old(store).pages(),
+        x.key == key@,
+        x.val == opt(val),
+    ensures
+        final(store).wf(),
+        final(store).reads() <= old(store).reads() + 2 * x.h + 1,
+        final(store).writes() <= old(store).writes() + 5 * x.h + 3,
+        r matches Ok(up) ==> x.done(final(store).pages(), up),
+        r is Err ==> kept(x.p, final(store).pages(), of(x.t)),
+    decreases x.h,
+{
+    let ghost c0 = x.t.cells;
+    proof {
+        lemma_wf(x.t, x.h, x.lo, x.hi, false);
+    }
+    let page = store.read(id)?;
+    let (leaf, mut c) = decode(&page, Ghost(x.t.leaf), Ghost(c0));
+    if leaf {
+        return update_leaf(store, id, c, key, val, Ghost(x));
+    }
+    let n = c.find(key);
+    proof {
+        assert(c0[0].k == x.lo);
+        if n == 0 {
+            lemma_lex_irrefl(x.key);
+            if x.lo != x.key {
+                lemma_lex_trans(x.key, x.lo, x.key);
+            }
+        }
+    }
+    let i = n - 1;
+    let ghost kids0 = x.t.kids;
+    let ghost g = (x.h - 1) as nat;
+    let ghost y = kid_job(x, i as int);
+    proof {
+        lemma_kid_job(x, i as int);
+        assert(c0[i as int] == c.v@[i as int]@);
+    }
+    let kid = ptr_get(&c.v[i].v, Ghost(kids0[i as int].id));
+    let Up { prev, leaf: kleaf, out, ts } = match update(store, kid, key, val, Ghost(y)) {
+        Err(e) => {
+            proof {
+                let (a, b) = (of(y.t), of(x.t));
+                assert forall|q: u64| #[trigger] a(q) implies b(q) by {
+                    assert(has(kids0[i as int], q));
+                }
+            }
+            return Err(e);
+        },
+        Ok(up) => up,
+    };
+    let ghost p1 = store.pages();
+    let ghost kup = Up { prev, leaf: kleaf, out, ts };
+    let ghost kids1 = splice(kids0, i as int, i + 1, ts@);
+    proof {
+        lemma_kid_done(x, i as int, p1, kup);
+    }
+    match out {
+        Out::One(None) => {
+            let ghost nt = seq![Tree { kids: kids1, ..x.t }];
+            let up = Up { prev, leaf: false, out: Out::One(None), ts: Ghost(nt) };
+            proof {
+                lemma_kid_in_place(x, i as int, p1, kup, up);
+            }
+            Ok(up)
+        },
+        Out::One(Some(cc)) => {
+            kid_under(store, id, c, i, prev, kleaf, cc, Ghost(x), Ghost(kup))
+        },
+        Out::Two { k, id: id2, m } => {
+            kid_cut(store, id, c, i, prev, k, id2, Ghost(x), Ghost(kup))
+        },
+    }
+}
+
 pub open spec fn opt(v: Option<Vec<u8>>) -> Option<Bytes> {
     match v {
         Some(b) => Some(b@),
