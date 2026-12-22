@@ -165,6 +165,16 @@ pub trait KvTxn: Sized {
             r matches Ok(s) ==> is_scan(pairs_view(s@), old(self).view(), lo@, opt_view(hi)),
     ;
 
+    /// The first entry at or after `from`.
+    fn seek(&mut self, from: &[u8]) -> (r: Result<Option<(Vec<u8>, Vec<u8>)>, DbError>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).view() == old(self).view(),
+            r matches Ok(o) ==> is_seek(pair_view(o), old(self).view(), from@),
+    ;
+
     /// `Some(v)` puts, `None` deletes.
     fn write(&mut self, k: Vec<u8>, v: Option<Vec<u8>>) -> (r: Result<(), DbError>)
         requires
