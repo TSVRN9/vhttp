@@ -444,6 +444,20 @@ pub proof fn lemma_unfold_v_crypto_td_total(this: SpecConn)
 {
 }
 
+/// `v_crypto_written_spec`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_crypto_written_spec(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_crypto_written_spec(k) == ({
+            match k {
+                PacketKind::Initial => this.crypto.ctx_i.all_written(),
+                PacketKind::Handshake => this.crypto.ctx_h.all_written(),
+                PacketKind::OneRtt => Seq::empty(),
+            }
+        }),
+{
+}
+
 /// `v_ctx_weight`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_ctx_weight(this: SpecConn)

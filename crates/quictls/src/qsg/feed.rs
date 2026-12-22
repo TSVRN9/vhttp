@@ -618,6 +618,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             feed_tls_post(v0, final(self).view(), l, data, r.tls@, was, ok),
+            // Every byte TLS sent is queued, in order (`batch_sent`).
+            ok ==> batch_sent(final(self).view().h3s.conn, v0.h3s.conn, tls_events(ev@)),
             old(b).n() - final(b).n() <= x_apply(EV_CAP as nat, send_max(l)),
     {
         let ghost v1 = self.view();
@@ -662,6 +664,12 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             feed_tls_post(old(self).view(), final(self).view(), l, data@, r.tls@, was, ok),
+            // Every byte TLS sent in answer is queued, in order (`batch_sent`).
+            ok ==> batch_sent(
+                final(self).view().h3s.conn,
+                old(self).view().h3s.conn,
+                spec_on_crypto(old(self).view().tls.cfg, old(self).view().tls.tp, old(self).view().tls.hs, l, data@, r.tls@).1->Ok_0,
+            ),
             old(b).n() - final(b).n() <= x_feed_tls(l, data@.len() as nat),
     {
         let ghost v0 = self.view();

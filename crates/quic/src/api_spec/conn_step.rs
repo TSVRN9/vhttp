@@ -296,6 +296,15 @@ pub open spec fn conn_step_crypto_write(old: SpecConn, new: SpecConn, level: Pac
     &&& new.v_out_log() == old.v_out_log()
     &&& new.v_crypto_kept_sent(old)
     &&& new.v_tls_left_spec() == old.v_tls_left_spec() - data.len()
+    // No silent drop: an open connection queues all of `data` on a live level. Otherwise nothing is queued and nothing
+    // is owed: a closed connection sends CONNECTION_CLOSE alone (RFC 9000 §10.2) and a discarded level has no keys to
+    // send CRYPTO with (RFC 9001 §4.9). The other level's bytes stay.
+    &&& new.v_crypto_written_spec(level) == if old.v_phase_spec() is Open && old.v_live(level) {
+        old.v_crypto_written_spec(level) + data
+    } else {
+        old.v_crypto_written_spec(level)
+    }
+    &&& forall|k: PacketKind| k != level ==> #[trigger] new.v_crypto_written_spec(k) == old.v_crypto_written_spec(k)
     &&& new.v_crypto_end_spec(PacketKind::Initial) == old.v_crypto_end_spec(PacketKind::Initial)
     &&& new.v_phase_spec() == old.v_phase_spec()
     &&& v_drained_kept(new, old)

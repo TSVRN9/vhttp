@@ -6,11 +6,13 @@ verus! {
 
 broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
-/// A discarded space's CRYPTO send context was retired at its discard: terminal, its sets moved to its slot.
+/// A discarded space's CRYPTO send context was retired at its discard: terminal, its sets moved to its slot. A live one
+/// was never reset and has no FIN (CRYPTO has neither, RFC 9000 §19.6), so it takes every write that fits.
 /// Opaque: `wf` carries it as one atom; `lemma_ctx_done` states it.
 #[verifier::opaque]
 pub open spec fn ctx_done(c: SendStream, live: bool) -> bool {
-    !live ==> (c.state() is ResetRecvd || c.state() is DataRecvd) && c.ranges_held() == 0
+    &&& !live ==> (c.state() is ResetRecvd || c.state() is DataRecvd) && c.ranges_held() == 0
+    &&& live ==> c.reset_spec() is None && !c.fin_written_spec()
 }
 
 /// Both contexts' `ctx_done`, unfolded.
@@ -21,10 +23,10 @@ pub(super) proof fn lemma_ctx_both(c: Connection)
             && c.ctx_h.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP
             && c.ctx_i.all_written().len() + c.ctx_h.all_written().len() + c.tls_left@
                 <= crate::send_stream::CRYPTO_SEND_CAP),
-        ctx_done(c.ctx_i, c.live_i) == (!c.live_i ==> (c.ctx_i.state() is ResetRecvd || c.ctx_i.state() is DataRecvd)
-            && c.ctx_i.ranges_held() == 0),
-        ctx_done(c.ctx_h, c.live_h) == (!c.live_h ==> (c.ctx_h.state() is ResetRecvd || c.ctx_h.state() is DataRecvd)
-            && c.ctx_h.ranges_held() == 0),
+        ctx_done(c.ctx_i, c.live_i) == ((!c.live_i ==> (c.ctx_i.state() is ResetRecvd || c.ctx_i.state() is DataRecvd)
+            && c.ctx_i.ranges_held() == 0) && (c.live_i ==> c.ctx_i.reset_spec() is None && !c.ctx_i.fin_written_spec())),
+        ctx_done(c.ctx_h, c.live_h) == ((!c.live_h ==> (c.ctx_h.state() is ResetRecvd || c.ctx_h.state() is DataRecvd)
+            && c.ctx_h.ranges_held() == 0) && (c.live_h ==> c.ctx_h.reset_spec() is None && !c.ctx_h.fin_written_spec())),
 {
     reveal(ctx_done);
     reveal(ctxs_done);
@@ -42,7 +44,8 @@ pub open spec fn ctxs_done(ci: SendStream, li: bool, ch: SendStream, lh: bool, l
 
 pub proof fn lemma_ctx_done(c: SendStream, live: bool)
     ensures
-        ctx_done(c, live) == (!live ==> (c.state() is ResetRecvd || c.state() is DataRecvd) && c.ranges_held() == 0),
+        ctx_done(c, live) == ((!live ==> (c.state() is ResetRecvd || c.state() is DataRecvd) && c.ranges_held() == 0) && (live
+            ==> c.reset_spec() is None && !c.fin_written_spec())),
 {
     reveal(ctx_done);
 }

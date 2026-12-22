@@ -370,6 +370,15 @@ impl SpecConn {
         self.crypto.crx_i.td_nodes() + self.crypto.crx_h.td_nodes() + self.crypto.crx_1.td_nodes()
     }
 
+    /// Every byte ever queued for level `k`'s CRYPTO stream, in order (RFC 9000 §19.6); 1-RTT's queues none.
+    pub closed spec fn v_crypto_written_spec(&self, k: PacketKind) -> Seq<u8> {
+        match k {
+            PacketKind::Initial => self.crypto.ctx_i.all_written(),
+            PacketKind::Handshake => self.crypto.ctx_h.all_written(),
+            PacketKind::OneRtt => Seq::empty(),
+        }
+    }
+
     pub closed spec fn v_ctx_weight(&self) -> nat {
         2 * self.crypto.ctx_i.ranges_held() + self.crypto.ctx_i.td_nodes() + 2 * self.crypto.ctx_h.ranges_held() + self.crypto.ctx_h.td_nodes()
     }

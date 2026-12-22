@@ -746,6 +746,17 @@ pub(super) proof fn lemma_bridge_crypto_td_total()
     }
 }
 
+/// `v_crypto_written_spec` is `crypto_written_spec` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_crypto_written_spec()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_crypto_written_spec(k)] #![trigger cn.crypto_written_spec(k)] cn.view_spec().v_crypto_written_spec(k) == cn.crypto_written_spec(k),
+{
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_crypto_written_spec(k)] #![trigger cn.crypto_written_spec(k)] cn.view_spec().v_crypto_written_spec(k) == cn.crypto_written_spec(k) by {
+        lemma_unfold_v_crypto_written_spec(cn.view_spec(), k);
+    }
+}
+
 /// `v_ctx_weight` is `ctx_weight` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_ctx_weight()
@@ -1439,8 +1450,10 @@ pub(super) proof fn lemma_step_crypto_write(old: Connection, new: Connection, le
     lemma_bridge_out_log();
     lemma_bridge_crypto_kept_sent();
     lemma_bridge_tls_left_spec();
-    lemma_bridge_crypto_end_spec();
+    lemma_bridge_crypto_written_spec();
     lemma_bridge_phase_spec();
+    lemma_bridge_live();
+    lemma_bridge_crypto_end_spec();
     lemma_bridge_drained_kept();
     lemma_bridge_crypto_flushed();
     lemma_bridge_hs_known_same();

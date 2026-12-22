@@ -792,6 +792,15 @@ impl Connection {
         self.tls_left@
     }
 
+    /// Every byte ever queued for level `k`'s CRYPTO stream, in order (RFC 9000 §19.6); 1-RTT's queues none.
+    pub closed spec fn crypto_written_spec(&self, k: PacketKind) -> Seq<u8> {
+        match k {
+            PacketKind::Initial => self.ctx_i.all_written(),
+            PacketKind::Handshake => self.ctx_h.all_written(),
+            PacketKind::OneRtt => Seq::empty(),
+        }
+    }
+
     /// `crypto_kept` past a write (`crypto_write`): all of it but the bytes TLS may still write, which a write spends.
     pub closed spec fn crypto_kept_sent(&self, o: Connection) -> bool {
         &&& self.crypto_recv_kept(o, None, 0)
@@ -2332,6 +2341,15 @@ impl Connection {
         &&& new.out_log() == old.out_log()
         &&& new.crypto_kept_sent(old)
         &&& new.tls_left_spec() == old.tls_left_spec() - data@.len()
+        // No silent drop: an open connection queues all of `data` on a live level. Otherwise nothing is queued and nothing
+        // is owed: a closed connection sends CONNECTION_CLOSE alone (RFC 9000 §10.2) and a discarded level has no keys to
+        // send CRYPTO with (RFC 9001 §4.9). The other level's bytes stay.
+        &&& new.crypto_written_spec(level) == if old.phase_spec() is Open && old.live(level) {
+            old.crypto_written_spec(level) + data@
+        } else {
+            old.crypto_written_spec(level)
+        }
+        &&& forall|k: PacketKind| k != level ==> #[trigger] new.crypto_written_spec(k) == old.crypto_written_spec(k)
         &&& new.crypto_end_spec(PacketKind::Initial) == old.crypto_end_spec(PacketKind::Initial)
         &&& new.phase_spec() == old.phase_spec()
         &&& drained_kept(new, old)

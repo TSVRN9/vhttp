@@ -23,6 +23,8 @@ use super::inv::*;
 use super::*;
 use crate::api_spec::qs_ensures::*;
 use crate::glue::Rand;
+#[cfg(verus_keep_ghost)]
+use crate::glue::level_kind;
 use byteq::budget::Budget;
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
@@ -58,6 +60,94 @@ pub open spec fn send_len(e: SpecTlsEvent) -> nat {
     match e {
         SpecTlsEvent::Send { data, .. } => data.len(),
         _ => 0,
+    }
+}
+
+/// The bytes a batch sends at level `k`: its `Send` events' data there, in order.
+pub open spec fn tls_sent(dv: Seq<SpecTlsEvent>, k: PacketKind) -> Seq<u8>
+    decreases dv.len(),
+{
+    if dv.len() == 0 {
+        Seq::empty()
+    } else {
+        tls_sent(dv.drop_last(), k) + match dv.last() {
+            SpecTlsEvent::Send { level, data } if level_kind(level) == k => data,
+            _ => Seq::empty(),
+        }
+    }
+}
+
+/// From `o`, the events `dv` reached the CRYPTO queues: each level live at the end holds what it held, then the batch's
+/// bytes there in order, none missing. Nothing is said of a level discarded since (`Complete` discards both): its keys
+/// are gone, so it sends no CRYPTO (RFC 9001 §4.9).
+#[verifier::opaque]
+pub open spec fn batch_sent(c: SpecConn, o: SpecConn, dv: Seq<SpecTlsEvent>) -> bool {
+    forall|k: PacketKind| #[trigger] c.v_live(k) && !(k is OneRtt) ==> o.v_live(k) && c.v_crypto_written_spec(k)
+        == o.v_crypto_written_spec(k) + tls_sent(dv, k)
+}
+
+/// `batch_sent` of no event.
+pub proof fn lemma_sent_none(c: SpecConn, dv: Seq<SpecTlsEvent>)
+    ensures
+        batch_sent(c, c, dv.take(0)),
+{
+    reveal(batch_sent);
+    assert forall|k: PacketKind| #[trigger] c.v_crypto_written_spec(k) == c.v_crypto_written_spec(k) + tls_sent(dv.take(0), k) by {
+        assert(c.v_crypto_written_spec(k) + Seq::<u8>::empty() =~= c.v_crypto_written_spec(k));
+    }
+}
+
+/// `batch_sent` past the event at `i`, a `Send` that the open connection queued (`conn_step_crypto_write`).
+pub proof fn lemma_sent_send(c: SpecConn, b: SpecConn, o: SpecConn, dv: Seq<SpecTlsEvent>, i: int, l: Level, data: Seq<u8>)
+    requires
+        0 <= i < dv.len(),
+        dv[i] == (SpecTlsEvent::Send { level: l, data }),
+        batch_sent(b, o, dv.take(i)),
+        c.live == b.live,
+        written_by(c, b, level_kind(l), data),
+    ensures
+        batch_sent(c, o, dv.take(i + 1)),
+{
+    reveal(batch_sent);
+    assert(dv.take(i + 1).drop_last() =~= dv.take(i));
+    assert(dv.take(i + 1).last() == dv[i]);
+    assert forall|k: PacketKind| #[trigger] c.v_live(k) && !(k is OneRtt) implies o.v_live(k) && c.v_crypto_written_spec(k)
+        == o.v_crypto_written_spec(k) + tls_sent(dv.take(i + 1), k) by {
+        lemma_unfold_v_live(c, k);
+        lemma_unfold_v_live(b, k);
+        assert(b.v_crypto_written_spec(k) == o.v_crypto_written_spec(k) + tls_sent(dv.take(i), k));
+        if k == level_kind(l) {
+            assert(o.v_crypto_written_spec(k) + tls_sent(dv.take(i), k) + data =~= o.v_crypto_written_spec(k) + (tls_sent(
+                dv.take(i),
+                k,
+            ) + data));
+        } else {
+            assert(tls_sent(dv.take(i), k) + Seq::<u8>::empty() =~= tls_sent(dv.take(i), k));
+        }
+    }
+}
+
+/// `batch_sent` past the event at `i`, no `Send`: the queues stay wherever the level is live still.
+pub proof fn lemma_sent_other(c: SpecConn, b: SpecConn, o: SpecConn, dv: Seq<SpecTlsEvent>, i: int)
+    requires
+        0 <= i < dv.len(),
+        !(dv[i] is Send),
+        batch_sent(b, o, dv.take(i)),
+        c.live == b.live && c.crypto == b.crypto || !c.v_live(PacketKind::Initial) && !c.v_live(PacketKind::Handshake),
+    ensures
+        batch_sent(c, o, dv.take(i + 1)),
+{
+    reveal(batch_sent);
+    assert(dv.take(i + 1).drop_last() =~= dv.take(i));
+    assert(dv.take(i + 1).last() == dv[i]);
+    assert forall|k: PacketKind| #[trigger] c.v_live(k) && !(k is OneRtt) implies o.v_live(k) && c.v_crypto_written_spec(k)
+        == o.v_crypto_written_spec(k) + tls_sent(dv.take(i + 1), k) by {
+        lemma_unfold_v_live(c, k);
+        lemma_unfold_v_live(b, k);
+        lemma_unfold_v_crypto_written_spec(c, k);
+        lemma_unfold_v_crypto_written_spec(b, k);
+        assert(b.v_crypto_written_spec(k) == o.v_crypto_written_spec(k) + tls_sent(dv.take(i), k));
+        assert(tls_sent(dv.take(i), k) + Seq::<u8>::empty() =~= tls_sent(dv.take(i), k));
     }
 }
 
@@ -115,6 +205,8 @@ pub open spec fn apply_inv(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTls
     &&& c.v_out_log() == o.v_out_log()
     // The events applied took no more than their bytes of the room TLS has.
     &&& c.v_tls_left_spec() + tls_send_bytes(dv.take(i)) >= o.v_tls_left_spec()
+    // Each of them queued in order.
+    &&& batch_sent(c, o, dv.take(i))
     &&& (v_spec_key_events(dv).0 || v_spec_key_events(dv).1) ==> c.v_crypto_end_spec(PacketKind::Initial)
         <= c.v_crypto_base_spec(PacketKind::Initial) && c.v_crypto_end_spec(PacketKind::Initial) <= v.fed_i
     &&& no_pp_before(dv, i) ==> (c.v_peer_tp_known_spec() ==> o.v_peer_tp_known_spec())
@@ -285,6 +377,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             lemma_sent_elim(c, c0);
             lemma_fed_kept_trans(c, c0, s.h3s.conn);
             lemma_hs_known_ids(c, c0);
+            lemma_sent_send(c, c0, s.h3s.conn, dv, i, l, data@);
             assert(no_pp_before(dv, i + 1) == no_pp_before(dv, i)) by {
                 if no_pp_before(dv, i) {
                     assert forall|j: int| 0 <= j < i + 1 implies !(#[trigger] dv[j] is PeerParams) by {}
@@ -327,6 +420,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             reveal(apply_inv);
             lemma_kp_step_trans(s, v0, self.view());
+            lemma_sent_other(self.view().h3s.conn, v0.h3s.conn, s.h3s.conn, dv, i);
             assert(no_pp_before(dv, i + 1) == no_pp_before(dv, i)) by {
                 if no_pp_before(dv, i) {
                     assert forall|j: int| 0 <= j < i + 1 implies !(#[trigger] dv[j] is PeerParams) by {}
@@ -387,6 +481,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             assert(!no_pp_before(dv, i + 1)) by {
                 assert(0 <= i < i + 1 && dv[i] is PeerParams);
             }
+            if ok {
+                lemma_sent_other(c, c0, s.h3s.conn, dv, i);
+            }
             if !ok {
                 lemma_unfold_v_client_scid_spec(c0);
                 lemma_unfold_v_client_scid_spec(s.h3s.conn);
@@ -437,6 +534,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             let c = self.view().h3s.conn;
             self.s.lemma_wf();
             lemma_kept_elim(c, c0);
+            // Complete: neither handshake level is live (`conn_inv`).
+            assert(c.v_live(PacketKind::OneRtt));
+            lemma_sent_other(c, c0, s.h3s.conn, dv, i);
             lemma_fed_kept_trans(c, c0, s.h3s.conn);
             assert(no_pp_before(dv, i + 1) == no_pp_before(dv, i)) by {
                 if no_pp_before(dv, i) {
@@ -527,6 +627,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             ok == (final(self).view().h3s.conn.v_phase_spec() is Open),
+            // No silent drop: the batch's `Send` bytes are queued, in order. A stop closed the connection, which sends no
+            // more CRYPTO.
+            ok ==> batch_sent(final(self).view().h3s.conn, old(self).view().h3s.conn, tls_events(ev@)),
             // Acceptance (the 9c lift): a stop only for a refusal `allowed_qs_apply_err` names, with its code.
             !ok ==> final(self).view().h3s.conn.v_phase_spec() is Closing && (final(self).view().h3s.conn.v_close_spec()
                 matches Some((false, code, why)) && why == Seq::<u8>::empty() && allowed_qs_apply_err(
@@ -557,6 +660,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }
             lemma_unfold_v_client_scid_spec(s1.h3s.conn);
             reveal(apply_inv);
+            lemma_sent_none(s1.h3s.conn, dv);
             assert(apply_inv(s1, s1, dv, 0));
             lemma_send_le(dv, 0);
         }
