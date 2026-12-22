@@ -79,7 +79,7 @@ contract and the rewrite-rule interface, frozen as stubs in `tv_*.rs`, one file 
 | cl-x86-diff | differential test: each form's bytes run natively and through `step_x` on random and edge states; flags the model calls undefined are skipped. Also: decode all of the shipped `.text` | every `Instr` form covered, under a minute, in `scripts/verify.sh` |
 | cl-x86-mir | `eff::eff_run`: `ctmir::sem` with an environment and a heap, for the whole program: raw pointers, heap graphs, trait objects, drop glue, bodies of `core` and `alloc` | the stub is filled; every function reachable from `main` outside panic paths has a MIR body in its subset |
 | cl-x86-rt | the static executable without libc (design D8): `_start` with relocation, system-call wrappers, allocator, panic handler, `crates/os` off std, `core` and `alloc` built from source | `nm -uD` lists nothing; the server passes its interop and load tests; a contract for the allocator's entry points like `mem`'s, given to `tv` |
-| cl-x86-doit | SETDOITM and RDDOITM (design D9): instruction forms, one state bit, the start-up check, the option to refuse | start-up proves the mode on when RDDOITM reads 1, else logs P-CPU's condition |
+| cl-x86-doit | the constant-time mode DOITM (design D9): an owner decision first, then what it asks for, such as the forms SETDOITM and RDDOITM and a start-up check | the owner has decided and the decision is carried out |
 | cl-x86-live | checking and proving `eff_refines` for functions that loop for ever: a measure between exchanges | `check_table` accepts `main`'s row |
 | cl-x86-land | the producer, the gate on the shipped executable, the `TRUSTED.md` rows of design §12, ctasm moved onto this crate | gate in `scripts/verify.sh`; rows changed by the merge |
 

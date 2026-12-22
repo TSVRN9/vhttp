@@ -29,9 +29,13 @@ status flags (§3.4.3.1), the direction flag DF (§3.4.3.2), the mapped bytes `m
   thread would end this phase's claim.
 - **D1, undefined flags.** A flag the SDM calls undefined is `None`, and reading one faults. The alternative, an arbitrary
   value, would need nondeterministic steps. LLVM does not read them, and a function that did would be rejected.
-- **D2, undefined results.** BSF and BSR on zero leave the destination undefined (SDM Vol. 2): that also faults. BSF and
-  TZCNT agree on every other source, so whether the CPU decodes `F3 0F BC` as TZCNT matters only at zero, which TZCNT
-  defines. The model reads it as TZCNT, so CPUs without BMI1 are outside the claim.
+- **D2, undefined results.** BSF and BSR on zero leave the destination undefined (SDM Vol. 2): that also faults.
+  `F3 0F BC` is TZCNT on a CPU with BMI1 and BSF on one without. The model covers both, so the claim has no condition on
+  BMI1: it gives only what the two agree on (`grp_flag`).
+  - Source zero: TZCNT defines the result, BSF does not, so the step faults.
+  - Nonzero source: the same result, but different flags. BSF clears ZF; TZCNT sets it when the result is zero, that is
+    when bit 0 of the source is set. So ZF is clear for a nonzero result and undefined for a zero one. BSF leaves CF
+    undefined, and both leave OF, SF, AF and PF so: all five are undefined.
 - **Not modelled**, because nothing in the subset sets or reads it: MXCSR, x87, YMM/ZMM, segment
   registers other than the FS base, control registers. An instruction that touches one does not decode.
 - **DF is state.** STD and CLD set it, REP runs downwards when it is set, and the psABI wants it clear at every call and
@@ -88,12 +92,14 @@ Two changes to that list, announced in Intel document
 By §3.1.1-3.1.2 of the same document, CPUs that enumerate the mode "DOITM" give these timings in user code only while it
 is on.
 
-- **D9, the mode is checked where the CPU allows it.** Start-up code executes SETDOITM and reads the result with RDDOITM
-  (`cl-x86-doit`). Reading 1 proves the mode is on for the process, and nothing about it is assumed.
-- Where the CPU or kernel does not offer that control, both instructions are NOPs and user code cannot see the mode. For
-  those hosts P-CPU names the condition: "the kernel enabled DOITM, or the CPU does not enumerate it". The server logs
-  which case holds. Refusing to start would leave less trusted, but also no server on the hardware in use today; it is
-  therefore a start-up option, not the default.
+**D9, open question for the owner** (`cl-x86-doit`): what the claim says about this mode. A condition on the host would
+change premise P-CPU, so none is adopted here, and `TRUSTED.md` is not to state one before the owner decides. Until then the
+leakage model has this gap: it takes the list's timings as given, whether the mode is on or not. The options:
+
+- **Check it at start-up** with SETDOITM and RDDOITM. Reading 1 proves the mode is on for the process. Where the CPU or kernel
+  does not offer that control, both instructions are NOPs and user code cannot see the mode.
+- **For those hosts, refuse to start.** This trusts least, but rules out most hardware in use today.
+- **For those hosts, state a condition in P-CPU**: "the kernel enabled DOITM, or the CPU does not enumerate it".
 
 How each event of `ctcore::sem::Event` maps to the machine trace:
 
@@ -137,7 +143,7 @@ not see, and that differs from host to host.
     all in std, which D8 removes.
   - `compiler-builtins`' own versions are not used: they are `asm!` with STD, REP MOVSQ and REP STOS, so they would leak
     the data they move, and MIR has no semantics for them (`ctmir::sem` says `Unsup`).
-- **D8, no libc: P-OS is read at the SYSCALL instruction** (`sys`, tasks `cl-x86-sys` and `cl-x86-rt`). The executable is
+- **D8, no libc: P-OS is read at the SYSCALL instruction** (accepted by the coordinator as a narrowing; `sys`, tasks `cl-x86-sys` and `cl-x86-rt`). The executable is
   static, and the system calls, the allocator and the start-up code are ours and get rows like all other code. Reading
   P-OS at the C ABI would have added glibc's wrappers, its `malloc` and the dynamic loader to what is trusted.
   - **It is feasible because std is used in one place.** Only `crates/os` (199 lines) uses std's files, sockets, clock and
@@ -345,7 +351,7 @@ only: it needs no MIR and says nothing of results. The two phases complement eac
 | Microarchitecture below the leakage model | speculation, frequency scaling, contention (as today) |
 | `elf_image`, `loaded`, `mem`'s contracts and the ABI relations as statements | part of what the claim means |
 | The system call contracts (`sys`) | P-OS, read at the SYSCALL instruction (D8). No libc, dynamic loader or unwinder |
-| The timing mode, on hosts where user code cannot check it | P-CPU's named condition (D9) |
+| Whether the CPU's constant-time mode is on | open question for the owner (D9); no premise states it yet |
 | The MIR channel, `ctmir::sem` | the claim meets the source proofs at MIR |
 | **The checker's own executable** | rustc and LLVM compile it, as they do Verus and Z3 |
 
