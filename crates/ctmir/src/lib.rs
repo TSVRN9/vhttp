@@ -75,3 +75,4 @@ pub mod total;
 pub mod claim_text;
 pub mod claim;
 pub mod front;
+pub mod fmain;

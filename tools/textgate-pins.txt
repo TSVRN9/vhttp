@@ -145,6 +145,7 @@ mod crates/ctmir/src/lib.rs pub total ;
 mod crates/ctmir/src/lib.rs pub claim_text ;
 mod crates/ctmir/src/lib.rs pub claim ;
 mod crates/ctmir/src/lib.rs pub front ;
+mod crates/ctmir/src/lib.rs pub fmain ;
 macro crates/ctmir/src/schema.rs macro_rules
 mod crates/h3/src/api_spec/mod.rs pub h3_codes ;
 mod crates/h3/src/api_spec/mod.rs pub h3_glue ;
