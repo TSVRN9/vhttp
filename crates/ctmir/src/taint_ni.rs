@@ -2,8 +2,11 @@
 //! leakage traces for runs that differ only in the sources. `taint_ni` below is the statement; it is NOT proved here yet
 //! (a spec fn claims nothing: the row stays open until a proof fn ensures it).
 //!
-//! **The runs.** `nrun` is `sem::mir_run`'s run of `insts[i]` with three observations added; its values, places, operands,
-//! statements, leaf calls, argument passing and write-back are `sem`'s own fns, called here:
+//! **The runs.** `nrun` is written after `sem::mir_run`'s run of `insts[i]`: its values, places, operands, statements, leaf
+//! calls, argument passing and a call's write-back are `sem`'s own fns, called here. It differs from `mir_run` in a drop:
+//! `sem::drop_step` keeps what the glue leaves in the dropped place, `ndrop` keeps the caller's frame. No lemma ties the two
+//! yet; missing is the link: a completed `mir_run` whose states fit their types and that meets no UB is an `nrun` in the
+//! world that changes nothing, with the same events apart from the releases and the unfollowed callees' events. `nrun` adds:
 //! - a *world* (`World`) picks what a `source` node holds: each value written to one, at its fn's entry, by an assignment
 //!   or by a call, becomes `w.src(i, l, v)`. Two runs that differ only in the sources are two worlds (`worlds`: values of
 //!   one shape, `ctcore::ct::shape_eq`, since a buffer's length is public, spec D7);
@@ -17,6 +20,12 @@
 //!
 //! **The claim** (`ni_run`): two such runs of a followed fn, from frames that agree by the tables (`agree`), have equal
 //! traces, or traces that first differ at two different releases (`ctcore::ct::diverge`, as `pipeline::ct_out`).
+//!
+//! **The runs it leaves out.** Where `nrun` is `None`, `ni_run` says nothing: a run that executes a block outside `sem`'s
+//! subset (`block_ok`: a raw pointer, a union, a transmute, a `copy_nonoverlapping`), or in which a local holds a `&mut`
+//! inside a struct, a tuple or a closure (`fit` and `args_ok` ask `mut_free`). The check's rules for those have no theorem
+//! here. The fixtures `ct_taint::drop_orig` and `ct_taint::drop_back` are such runs (`OnDrop` and `TagDrop` hold a `&mut`): so
+//! `taint_ni`, once proved, would still not catch the hole in the drop rules that docs/rca/2026-12-22-taint-drop-back.md fixed.
 //!
 //! **What it assumes beside the tables** (`sem_sites`, `anns_ok`, `lens_ok`), each a static test over the dump that no check makes
 //! yet:

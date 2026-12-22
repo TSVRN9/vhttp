@@ -20,6 +20,10 @@
   uninitialized. The alias rules take both bits on to the borrowed local. `drop_pass` and `k_drop_pass` are verified against
   the rules. Gate demos: scripts/gate-demos.sh "taint: a secret a Drop impl originates ..." and "taint: a secret tag a Drop
   impl writes ..." (fixtures `ct_taint::drop_orig`, `ct_taint::drop_back`).
+- **Class status**: open, carryover sc-ct-taint-sem. This instance is fixed; the two gate demos are tests of it, not a proof
+  of the class: a rule missing from `t_closed` or `k_closed` still closes trivially. The noninterference theorem
+  (taint_ni.rs) is to catch one, but is stated only, and does not yet reach a drop of a value holding a `&mut`: `sem`'s runs
+  leave out a `&mut` inside a struct, and both fixtures' guards are such structs, so it would not have caught this one.
 - **Evidence**: on one fixture dump, the checker before the fix exits 0 on both fixtures, and after it exits 3 with `fail
   unlisted` for each. On the shipped dumps the two checkers' reports are byte-identical (exit 0, the same
   tools/ct-driver/taint.txt), so no shipped verdict was wrong. A first cut of the fix without `dfree` failed 11 shipped
