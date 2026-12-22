@@ -180,6 +180,66 @@ proof fn lemma_and_step_imm(e: Env, f: Frame, pc: u64, s: MState, i: Instr, n: n
     lemma_and_val_imm(i, s1_alu_mov(s, n), t, d, k);
 }
 
+/// What 32-bit `and $k, d` writes.
+#[verifier::spinoff_prover]
+proof fn lemma_and_val32(i: Instr, u: MState, t: MState, d: Gpr, k: i64)
+    requires i == (Instr::Alu { op: Alu::And, w: Width::W4, dst: Opnd::Reg(d), src: Opnd::Imm(k) }), u.gpr.len() == 16,
+        crate::sem_alu::alu_exec(i, u) matches Some((t2, _)) && t2 == t,
+    ensures t.gpr[gi(d)] == u.gpr[gi(d)] & low32(k),
+{
+    hide(crate::sem_alu::alu_flags);
+    lemma_gpr_of(d);
+    let (a1, m) = (u.gpr[gi(d)], low32(k));
+    let al = (a1 as nat % 0x1_0000_0000nat) as u64;
+    assert(al == a1 % 0x1_0000_0000u64);
+    assert(al & m == a1 & m && a1 & m <= m) by (bit_vector) requires al == a1 % 0x1_0000_0000u64, m < 0x1_0000_0000u64;
+    lemma_small_mod((a1 & m) as nat, 0x1_0000_0000nat);
+}
+
+/// What 32-bit `mov y, d` writes.
+#[verifier::spinoff_prover]
+proof fn lemma_mov_val32(i: Instr, u: MState, t: MState, d: Gpr, y: Gpr)
+    requires i == (Instr::Mov { w: Width::W4, dst: Opnd::Reg(d), src: Opnd::Reg(y) }), u.gpr.len() == 16,
+        crate::sem_mov::mov_exec(i, u) matches Some((t2, _)) && t2 == t,
+    ensures t.gpr[gi(d)] == u.gpr[gi(y)] & 0xffff_ffff,
+{
+    lemma_gpr_of(d);
+    lemma_gpr_of(y);
+    let a1 = u.gpr[gi(y)];
+    let al = (a1 as nat % 0x1_0000_0000nat) as u64;
+    assert(al == a1 % 0x1_0000_0000u64);
+    assert(al == a1 & 0xffff_ffff) by (bit_vector) requires al == a1 % 0x1_0000_0000u64;
+    lemma_small_mod(al as nat, 0x1_0000_0000nat);
+}
+
+/// What a step of 32-bit `and $k, d` or `mov y, d` writes (AND-32).
+#[verifier::spinoff_prover]
+proof fn lemma_and_step32(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, t: MState, d: Gpr, x: Gpr, m: u64)
+    requires at_pc(e, f, pc, s), crate::judge::insn_at(e.img, pc) == Some((i, n)), s.gpr.len() == 16, andk(i, a) == Some((d, x, m)),
+        i matches Instr::Alu { w, .. } ==> w == Width::W4,
+        crate::sem::step(crate::theorem::ctx_of(e.img, e.seed, f.b), s) matches crate::sem::StepOut::Next(t1, _) && t1 == t,
+    ensures t.gpr[gi(d)] == s.gpr[gi(x)] & m,
+{
+    hide(crate::sem::step);
+    hide(at_pc);
+    hide(crate::sem::exec_ctl);
+    hide(crate::sem::exec_shift);
+    hide(crate::sem::exec_arith);
+    hide(crate::sem::exec_flag);
+    hide(crate::sem::exec_sse);
+    hide(crate::sem::exec_str);
+    hide(crate::sem_alu::alu_exec);
+    hide(crate::sem_mov::mov_exec);
+    hide(low32);
+    hide(andm);
+    assert(alu_cls(i));
+    lemma_exec_alu(e, f, pc, s, i, n, t);
+    match i {
+        Instr::Alu { src: Opnd::Imm(k), .. } => lemma_and_val32(i, s1_alu_mov(s, n), t, d, k),
+        _ => lemma_mov_val32(i, s1_alu_mov(s, n), t, d, x),
+    }
+}
+
 /// The values an AND-EFF step reads and writes: `Post(d)` is `Pre(x) & m`, both registers' own values.
 #[verifier::spinoff_prover]
 proof fn lemma_and_regs(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr, n: nat, succ: Seq<(u64, AbsSt)>, t: MState, j: int,
@@ -196,6 +256,15 @@ proof fn lemma_and_regs(e: Env, f: Frame, pc: u64, a: AbsSt, s: MState, i: Instr
     hide(rep);
     let b = succ[j].1;
     crate::gdom_eff::lemma_ctx_parts(e, f, pc, a, s, i, n, succ, t, j);
+    if i is Mov || i->Alu_w == Width::W4 {
+        lemma_and_step32(e, f, pc, a, s, i, n, t, d, x, m);
+        lemma_gpr_of(d);
+        lemma_gpr_of(x);
+        assert(val_ok(f, a.gpr[gi(x)], s.gpr[gi(x)]));
+        crate::sound_rel_ref::lemma_val_g(e, f, a, s, x);
+        lemma_uv_rep(f, b.gpr[gi(d)], t.gpr[gi(d)]);
+        return;
+    }
     if let Instr::Alu { src: Opnd::Imm(k), .. } = i {
         lemma_and_step_imm(e, f, pc, s, i, n, t, d, k);
         lemma_gpr_of(d);

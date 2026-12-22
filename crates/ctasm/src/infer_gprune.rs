@@ -219,13 +219,22 @@ pub fn prune(p: &PremX, a: &AbsState, b: &AbsState, blo: usize, bhi: usize, d: &
         pass.push(k < npre && (k < blo || k >= bhi) && passes(p, &live, &p.pi[k].ts));
         k += 1;
     }
+    // a residue the step gives (`and $7`) snaps with the entry's own (`pair_snaps`): those stay in the system
+    let mut res = false;
+    let mut k = ncong;
+    while k < p.pc.len()
+        decreases p.pc.len() - k,
+    {
+        if p.pc[k].t < 64 { res = true; }
+        k += 1;
+    }
     let mut passc: Vec<bool> = Vec::new();
     let mut k = 0;
     while k < p.pc.len()
         invariant k <= p.pc.len(),
         decreases p.pc.len() - k,
     {
-        passc.push(k < ncong && passes(p, &live, &p.pc[k].ts));
+        passc.push(k < ncong && !(res && p.pc[k].t < 64) && passes(p, &live, &p.pc[k].ts));
         k += 1;
     }
     let mut k = 0;

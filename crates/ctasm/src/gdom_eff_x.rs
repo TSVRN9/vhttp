@@ -245,6 +245,15 @@ fn kpt_x(v: AbsVal) -> (r: bool)
     eq_kind(v.kind, Kind::Num) && 0 <= v.range.lo && v.range.lo == v.range.hi && v.range.hi <= 0xffff_ffff_ffff_ffff
 }
 
+/// `low32`: of `k + 2^64`, which is not negative.
+fn low32_x(k: i64) -> (r: u64)
+    ensures r == low32(k),
+{
+    let z: i128 = k as i128 + 0x1_0000_0000i128 * 0x1_0000_0000i128;
+    proof { vstd::arithmetic::div_mod::lemma_mod_multiples_vanish(0x1_0000_0000int, k as int, 0x1_0000_0000int); }
+    (z % 0x1_0000_0000) as u64
+}
+
 /// `andk`.
 fn andk_x(i: Instr, a: &AbsState) -> (r: Option<(Gpr, Gpr, u64)>)
     requires a.gpr@.len() == 16,
@@ -257,6 +266,9 @@ fn andk_x(i: Instr, a: &AbsState) -> (r: Option<(Gpr, Gpr, u64)>)
             else { None },
         Instr::Alu { op: Alu::And, w: Width::W8, dst: Opnd::Reg(d), src: Opnd::Imm(k) } =>
             if k < 0 { Some((d, d, (k as i128 + 0x1_0000_0000_0000_0000) as u64)) } else { None },
+        Instr::Alu { op: Alu::And, w: Width::W4, dst: Opnd::Reg(d), src: Opnd::Imm(k) } =>
+            if andm_x(i).is_none() { Some((d, d, low32_x(k))) } else { None },
+        Instr::Mov { w: Width::W4, dst: Opnd::Reg(d), src: Opnd::Reg(y) } => Some((d, y, 0xffff_ffff)),
         _ => None,
     }
 }

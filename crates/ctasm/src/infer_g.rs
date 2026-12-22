@@ -923,8 +923,28 @@ fn edge(img: &Image, seed: &Seed, d: u64, i: Instr, pc: u64, n: u64, a: &AbsStat
         }
     }
     let (ws, nb) = if s.dead.is_none() { dnar(i, &p, &dl, &j2, &s.ri, b, ws, nb) } else { (ws, nb) };
-    if s.dead.is_none() { csingles(&mut s.rc); star(&mut s); *fuel = s.fuel; }
+    if s.dead.is_none() {
+        csingles(&mut s.rc);
+        let ri = if j2.is_some() { cat_rows(&s.ri, &Vec::new()) } else { Vec::new() };
+        star(&mut s);
+        // `EdgeWit::Dead` has no j2: an edge dead by its row stays, with the rows that contradict each other
+        if match &s.dead { Some(r) => names_ix(&r.li, p.pi.len()), None => false } { s.dead = None; s.ri = ri; }
+        *fuel = s.fuel;
+    }
     Some(Edge { p, rows: s.ri, crs: s.rc, dead: s.dead, d: dl, j2, js, ws, nb })
+}
+
+/// `li` uses premise `n`.
+fn names_ix(li: &Vec<(u64, i128)>, n: usize) -> bool {
+    let mut k = 0;
+    while k < li.len()
+        invariant k <= li.len(),
+        decreases li.len() - k,
+    {
+        if li[k].0 == n as u64 { return true; }
+        k += 1;
+    }
+    false
 }
 
 /// `nar_ok` may narrow `v`'s window directly: a pointer into the image or one view (PTR-NARROW).
@@ -2904,6 +2924,107 @@ fn pair_snap(rows: &Vec<Row>, ts: &Vec<(EV, i128)>, r: i128, cw: CWit) -> Option
     }
 }
 
+/// A residue congruence `star` leaves in other names than its rows: modulus under 2^64, two terms or more, over `Post`.
+fn residue(cr: &CRow) -> bool { cr.t >= 1 && cr.t < 64 && cr.ts.len() >= 2 && cr.ts.len() <= 8 && !has_pre(&cr.ts) }
+
+/// The equality that lets a congruence drop `v`: `v` itself at a point window, else `v - y` for its longest-lived equal `y`.
+fn name_of(v: Var, rows: &Vec<Row>, es: &Vec<(Var, Var, i128, usize, usize)>) -> Option<Snap> {
+    let mut ts: Vec<(EV, i128)> = Vec::new();
+    ts.push((EV::Post(v), 1));
+    if let Some(j) = snap_of(rows, &ts, 0, 0, CWit { kc: Vec::new(), ke: Vec::new() }, true) { if j.lo2 == j.hi2 { return Some(j); } }
+    let mut best: Option<Var> = None;
+    let mut k = 0;
+    while k < es.len()
+        invariant k <= es.len(),
+        decreases es.len() - k,
+    {
+        if crate::rel_x::eq_var(es[k].0, v) && match best { Some(b) => crate::infer_gfm::longer(es[k].1, b), None => true } { best = Some(es[k].1); }
+        k += 1;
+    }
+    match best {
+        Some(y) => { ts.push((EV::Post(y), -1)); snap_of(rows, &ts, 0, 0, CWit { kc: Vec::new(), ke: Vec::new() }, true) },
+        None => None,
+    }
+}
+
+/// `name_of`'s snaps (at modulus 1: any form its bounds pin is an equality) for the variables of the residue congruences:
+/// `star` names the rows' classes anew and a congruence takes an equality alone, so without these a tail's
+/// `r8 - r7 ≡ 0 (mod 8)` and `r2 + r8 - r6 <= 7` do not meet (memcpy_tail).
+fn name_snaps(rc: &Vec<CRow>, rows: &Vec<Row>, js: &mut Vec<Snap>)
+    requires old(js).len() <= 48,
+    ensures final(js).len() <= 48,
+{
+    let mut es: Option<Vec<(Var, Var, i128, usize, usize)>> = None;
+    let mut k = 0;
+    while k < rc.len() && js.len() < 48
+        invariant k <= rc.len(), js.len() <= 48,
+        decreases rc.len() - k,
+    {
+        if residue(&rc[k]) {
+            if es.is_none() { es = Some(crate::infer_gfm::eq_pairs(rows)); }
+            let mut x = 0;
+            while x < rc[k].ts.len() && js.len() < 48
+                invariant k < rc.len(), x <= rc[k as int].ts.len(), js.len() <= 48,
+                decreases rc[k as int].ts.len() - x,
+            {
+                if let (EV::Post(v), Some(e)) = (rc[k].ts[x].0, &es) {
+                    if let Some(j) = name_of(v, rows, e) { if j.lo2 == j.hi2 && !has_snap(js, &j.ts) { js.push(j); } }
+                }
+                x += 1;
+            }
+        }
+        k += 1;
+    }
+}
+
+/// `js` has a point on exactly `ts`.
+fn has_snap(js: &Vec<Snap>, ts: &Vec<(EV, i128)>) -> bool {
+    let mut k = 0;
+    while k < js.len()
+        invariant k <= js.len(),
+        decreases js.len() - k,
+    {
+        if js[k].lo2 == js[k].hi2 && scale_of(&js[k].ts, ts) == 1 { return true; }
+        k += 1;
+    }
+    false
+}
+
+/// Each residue congruence below `n` again in the names the equalities from `n` on give (`name_snaps`).
+fn rename_crows(rc: &mut Vec<CRow>, n: usize) {
+    let end = rc.len();
+    let mut out: Vec<CRow> = Vec::new();
+    let mut k = 0;
+    while k < n && k < rc.len() && n < end
+        invariant k <= n, end == rc.len(),
+        decreases n - k,
+    {
+        if residue(&rc[k]) {
+            let mut c = clone_crow(&rc[k]);
+            let mut hit = false;
+            let mut z = n;
+            while z < end
+                invariant n <= z <= end, end == rc.len(),
+                decreases end - z,
+            {
+                let e = &rc[z];
+                let v: Option<Var> = if e.t != 64 { None } else if e.ts.len() == 1 && e.ts[0].1 == 1 { match e.ts[0].0 { EV::Post(v) => Some(v), _ => None } }
+                    else if e.ts.len() == 2 { match crate::infer_gfm::diff_of(&Row { ts: clone_ts(&e.ts), c: 0, li: Vec::new(), le: Vec::new() }) {
+                        Some((x, y, _)) => if crate::infer_gfm::longer(y, x) { Some(x) } else { None }, None => None } }
+                    else { None };
+                if let Some(v) = v {
+                    let a = coef(&c.ts, EV::Post(v));
+                    if a != 0 { if let Some(c2) = crow_sub2(&c, a, e) { c = c2; hit = true; } }
+                }
+                z += 1;
+            }
+            if hit && c.ts.len() > 0 { out.push(c); }
+        }
+        k += 1;
+    }
+    rc.append(&mut out);
+}
+
 /// J's snaps on an edge whose projected rows and congruence rows are `s`'s, successor `b`: each congruence over
 /// `Post` alone, and each point window of an unsigned number (its equality). `p` gains their premises, `s` their
 /// rows (an empty window its contradiction); `ws` narrow `b`'s windows to the snapped ones (`nb`).
@@ -2944,10 +3065,11 @@ fn jsnap(p: PremX, s: &mut Sys, b: &AbsState) -> (PremX, Vec<Snap>, Vec<Narrow>,
         }
         k += 1;
     }
+    name_snaps(&s.rc, &s.ri, &mut js);
     if js.len() == 0 {
         let mut ws: Vec<Narrow> = Vec::new();
         sig_narrows(&s.ri, b, &mut ws);
-    top_narrows(&s.ri, b, &mut ws);
+        top_narrows(&s.ri, b, &mut ws);
         let nb = if ws.len() == 0 { nb0 } else { wnar_x(b, &ws) };
         return (p, js, ws, nb);
     }
@@ -2956,6 +3078,7 @@ fn jsnap(p: PremX, s: &mut Sys, b: &AbsState) -> (PremX, Vec<Snap>, Vec<Narrow>,
     if np > LIM as u64 || ne > LIM as u64 { return (p, Vec::new(), Vec::new(), nb0); }
     let q = match jprem_x(clone_prem(&p), &js) { Some(q) => q, None => { return (p, Vec::new(), Vec::new(), nb0); } };
     let mut ws: Vec<Narrow> = Vec::new();
+    let nrc = s.rc.len();
     let mut x: usize = 0;
     while x < js.len()
         invariant x <= js.len(), np <= LIM as u64, ne <= LIM as u64, nj == js.len(), js.len() <= 48, b.gpr.len() == 16,
@@ -3001,6 +3124,7 @@ fn jsnap(p: PremX, s: &mut Sys, b: &AbsState) -> (PremX, Vec<Snap>, Vec<Narrow>,
         }
         x += 1;
     }
+    rename_crows(&mut s.rc, nrc);
     sig_narrows(&s.ri, b, &mut ws);
     top_narrows(&s.ri, b, &mut ws);
     let nb = wnar_x(b, &ws);
@@ -3121,8 +3245,13 @@ fn top_narrows(rows: &Vec<Row>, b: &AbsState, ws: &mut Vec<Narrow>) {
                         n += 1;
                     }
                     if h <= hi && hi < LIM && hi < v.range.hi && v.range.lo <= hi {
-                        if let Some(fh) = fwit_of(&li, &le, 1) {
-                            ws.push(Narrow { r, lo: v.range.lo, hi, fl: FWit { li: Vec::new(), le: Vec::new(), mu: 1 }, fh });
+                        // `nar_ok` spares only the upper end a witness
+                        let mut ts: Vec<(EV, i128)> = Vec::new();
+                        ts.push((EV::Post(Var::G(r)), 1));
+                        if let (Some(fh), Some((lo, ll, el))) = (fwit_of(&li, &le, 1), bound_of(rows, &ts, false)) {
+                            if v.range.lo <= lo && lo <= hi {
+                                if let Some(fl) = fwit_of(&ll, &el, 1) { ws.push(Narrow { r, lo, hi, fl, fh }); }
+                            }
                         }
                     }
                 }
@@ -3422,7 +3551,8 @@ fn pair_snaps(s0: &Sys) -> Vec<Snap> {
                 decreases his.len() - h,
             {
                 let (d, hi, lh, eh) = (&his[h].0, his[h].1, &his[h].2, &his[h].3);
-                match ev_comb(d, -1, d, 0) {
+                // two bounds of one form give its point once: the eight are for eight forms
+                match if has_snap(&js, d) { None } else { ev_comb(d, -1, d, 0) } {
                     Some(nd) => {
                         let los = pair_bound(&s0.ri, &nd, 0, &mut budget);
                         let mut l = 0;
