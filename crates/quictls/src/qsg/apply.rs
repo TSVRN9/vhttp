@@ -58,7 +58,7 @@ use quic::conn::reason_cap;
 #[cfg(verus_keep_ghost)]
 use quic::conn::conn_rec_kept;
 #[cfg(verus_keep_ghost)]
-use tls::server::spec_rank;
+use tls::server::{secrets_of_flight, spec_rank};
 
 verus! {
 

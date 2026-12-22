@@ -31,6 +31,7 @@ use quic::codes::PROTOCOL_VIOLATION;
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use tls::api::tls_events;
+use tls::api_spec::SpecTls;
 use tls::flight::{SpecTlsEvent, TlsEvent};
 #[cfg(verus_keep_ghost)]
 use tls::server::{spec_reader, spec_secrets_level};
