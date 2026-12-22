@@ -2908,6 +2908,9 @@ corepo co1; sed -i '/^a\t/d' "$tmp/co1/$cot"; gitc co1 commit -qam "delete row a
 expect_fail "carryovers: main, a row deleted across two commits" "a was removed" co co1
 corepo co1; gitc co1 checkout -qb feat; gitc co1 commit -q --allow-empty -m feat; sed -i '/^a\t/d' "$tmp/co1/$cot"
 expect_fail "carryovers: a branch deleting a row of the merge-base" "a was removed (a floor line once present stays) against the merge-base" co co1
+corepo co1; cp "$tmp/co1/$cot" "$tmp/co.tsv"; gitc co1 checkout -qb feat; printf 'brief\t2\topen\t-\tdemo:9\tnever done\n' >> "$tmp/co1/$cot"; gitc co1 commit -qam add
+cp "$tmp/co.tsv" "$tmp/co1/$cot"; gitc co1 commit -qam drop
+expect_fail "carryovers: a row one branch adds and deletes" "brief was removed" co co1
 corepo co1; sed -i 's/^a\t2\topen\t-/a\t2\tclosed\tdoc:TRUSTED.md/' "$tmp/co1/$cot"; gitc co1 commit -qam "close row a"
 expect_pass "carryovers: main, a row closed rather than deleted" co co1
 corepo co1; : > "$tmp/co1/$cot"
