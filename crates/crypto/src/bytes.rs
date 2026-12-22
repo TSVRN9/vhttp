@@ -226,6 +226,29 @@ pub fn byte_at(s: &[u8], i: usize) -> (b: u8)
     s[i]
 }
 
+/// s[i], or 0 past s's end, out of line for `byte_at`'s reason.
+#[ct::secret(s)] #[ct::public(i)]
+#[inline(never)]
+pub fn byte_or0(s: &[u8], i: usize) -> (b: u8)
+    ensures
+        b == if i < s@.len() { s@[i as int] } else { 0u8 },
+{
+    if i < s.len() { s[i] } else { 0u8 }
+}
+
+/// s[i] := b, out of line, as `byte_at` reads: the bounds compare and the store share one index register. Inlined into a
+/// loop at an offset, LLVM compares the counter with the length less the offset, a relation CT-ASM does not carry.
+#[ct::secret(s, b)] #[ct::public(i)]
+#[inline(never)]
+pub fn byte_put(s: &mut [u8], i: usize, b: u8)
+    requires
+        i < old(s)@.len(),
+    ensures
+        final(s)@ == old(s)@.update(i as int, b),
+{
+    s[i] = b;
+}
+
 /// dst[at..at + src.len()] := src, the rest unchanged: the in-place write into crypto's buffers, each made at its final
 /// length (ruling 12: `vec![0u8; n]`, or a caller's buffer for an `_into` root), at a public offset.
 #[ct::secret(dst, src)] #[ct::public(at)]
@@ -239,11 +262,6 @@ pub fn copy_at(dst: &mut [u8], at: usize, src: &[u8]) -> (w: Ghost<nat>)
     // dst's length is a usize
     let _dl = dst.len();
     let end = at + src.len();
-    // Dead by the requires. In the object code it states at + src.len() <= dst.len() as one sum, and the loop runs on
-    // the store's own index k (a loop on j stores through dst + at and compares at + j: CT-ASM bounds neither).
-    if end > _dl {
-        return Ghost(0);
-    }
     let ghost mut work: nat = 0;
     let mut k: usize = at;
     while k < end
@@ -257,7 +275,8 @@ pub fn copy_at(dst: &mut [u8], at: usize, src: &[u8]) -> (w: Ghost<nat>)
             forall|x: int| 0 <= x < dst@.len() && !(at <= x < k) ==> #[trigger] dst@[x] == old(dst)@[x],
         decreases end - k,
     {
-        dst[k] = byte_at(src, k - at);
+        // both out of line, each with its own bounds compare: CT-ASM needs no relation of k, dst's length and src's
+        byte_put(dst, k, byte_at(src, k - at));
         k += 1;
         proof { work = work + 1; }
     }

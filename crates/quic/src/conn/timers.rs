@@ -4,7 +4,7 @@ use super::*;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 impl Connection {
     /// `on_timeout_body_b`'s frame from its steps': the stamp `o` to `s1`, `timeout_phase` to `s2`, `fail_paths` (or
@@ -45,9 +45,10 @@ impl Connection {
     {
     }
 
-    /// Sending on the handshake path is blocked by §8.1 (RFC 9002 §6.2.2.1: no PTO then).
+    /// Sending on the active path, the one a probe goes on, is blocked by §8.1 (RFC 9002 §6.2.2.1: no PTO then;
+    /// `api_spec::p6::amp_blocked_active`).
     pub(super) open(super) spec fn amp_blocked_spec(&self) -> bool {
-        !(self.paths.state_spec(self.hs_path) is Validated) && self.paths.budget_spec(self.hs_path) == 0
+        !(self.paths.state_spec(self.paths.active_spec()) is Validated) && self.paths.budget_spec(self.paths.active_spec()) == 0
     }
 
     /// §10.1's deadline: `effective_idle_us` after `idle.last`.
@@ -69,12 +70,23 @@ impl Connection {
         }
     }
 
+    /// The handshake's deadline, `hs_deadline` of the accept time, for the connection's life.
+    pub open(super) spec fn hs_dl_spec(&self) -> u64 {
+        self.hs_dl
+    }
+
+    /// When the handshake must have completed; none once it has.
+    pub(super) open(super) spec fn hs_term(&self) -> Option<u64> {
+        if self.complete {
+            None
+        } else {
+            Some(self.hs_dl)
+        }
+    }
+
     /// The frame room `room_for` gives a packet of space `k` in `left` bytes.
     pub(super) open(super) spec fn room_spec(&self, k: PacketKind, left: nat) -> Option<nat> {
-        let pn = self.sent(k).next_pn_spec();
-        let la = self.sent(k).largest_acked_spec();
-        let n: nat = if pn_len_ok(pn, la, 1) { 1 } else if pn_len_ok(pn, la, 2) { 2 } else if pn_len_ok(pn, la, 3) { 3 } else { 4 };
-        let need = self.header_bytes_spec(k) + n + AEAD_TAG_LEN + 3;
+        let need = self.header_bytes_spec(k) + 4 + AEAD_TAG_LEN + 3;
         if left < need { None } else { Some((left - need) as nat) }
     }
 
@@ -232,6 +244,7 @@ impl Connection {
         match self.lc.phase_spec() {
             Phase::Open => {
                 &&& covers(r, self.idle_term())
+                &&& covers(r, self.hs_term())
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.ack_term(k))
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.rs_term(k))
                 &&& forall|q: PathId|
@@ -267,6 +280,7 @@ impl Connection {
     pub(super) open(super) spec fn clocks_kept(&self, o: Connection) -> bool {
         &&& self.now == o.now
         &&& self.idle == o.idle
+        &&& self.hs_dl == o.hs_dl
         &&& self.local_tp == o.local_tp
         &&& self.peer_tp == o.peer_tp
         &&& self.hs_path == o.hs_path
@@ -489,6 +503,7 @@ impl Connection {
         match self.lc.phase_spec() {
             Phase::Open => {
                 &&& later(self.idle_term(), now)
+                &&& later(self.hs_term(), now)
                 &&& forall|k: PacketKind| later(#[trigger] self.rs_term(k), now)
                 &&& forall|q: PathId|
                     #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> now < expiry(
@@ -641,10 +656,11 @@ impl Connection {
             s3.lc == s5.lc,
             s3.paths == s5.paths,
             s3.idle == s2.idle,
+            s3.hs_term() == s2.hs_term(),
             s3.local_tp == s2.local_tp,
             s3.peer_tp == s2.peer_tp,
             s3.pto_grown(s2),
-            s2.lc.phase_spec() is Open ==> later(s2.idle_term(), t),
+            s2.lc.phase_spec() is Open ==> later(s2.idle_term(), t) && later(s2.hs_term(), t),
             s5.lc == s2.lc || s5.lc.phase_spec() is Closed,
             pto0 == s2.pto_spec(),
             forall|q: PathId| #[trigger] s5.paths.has(q) && timed(s5.paths.path(q)) ==> t < expiry(s5.paths.path(q), pto0),
@@ -691,6 +707,16 @@ impl Connection {
         }
     }
 
+    /// A deadline that ends the connection has passed at `t`: the idle timeout (§10.1), the handshake's (`hs_dl`) while
+    /// it is not complete, or the closing or draining period's end (§10.2).
+    pub open(super) spec fn deadline_passed(&self, t: u64) -> bool {
+        match self.lc.phase_spec() {
+            Phase::Open => (self.idle_term() is Some && t >= self.idle_term()->0) || (!self.complete && t >= self.hs_dl),
+            Phase::Closing | Phase::Draining => self.lc.deadline_spec() is Some && t >= self.lc.deadline_spec()->0,
+            Phase::Closed => false,
+        }
+    }
+
     /// What `on_timeout(now, ..)` guarantees of `self`, from `o`.
     pub open(super) spec fn timed_out(&self, o: Connection, now: u64) -> bool {
         // P15 (§9.3.2, §14.2), in every phase: the active path's challenge expired, so the active path
@@ -701,9 +727,19 @@ impl Connection {
         // §10.1.
         &&& o.lc.phase_spec() is Open && o.idle_term() is Some && now >= o.idle_term()->0 ==> !(
         self.lc.phase_spec() is Open)
+        // An unfinished handshake ends at its deadline, whatever the client sent meanwhile.
+        &&& o.lc.phase_spec() is Open && !o.complete && now >= o.hs_dl ==> self.lc.phase_spec() is Closed
         // §10.2.
         &&& (o.lc.phase_spec() is Closing || o.lc.phase_spec() is Draining) && o.lc.deadline_spec() is Some
             && now >= o.lc.deadline_spec()->0 ==> self.lc.phase_spec() is Closed
+        // §9.3.2: the active path moves only when its validation failed, to the most recent usable path.
+        &&& self.paths.active_spec() != o.paths.active_spec() ==> expired(o.paths.path(o.paths.active_spec()), self.now, o.pto_spec())
+            && crate::api_spec::p10a::fallback_target(self.paths.hist_spec(), self.paths) == Some(self.paths.active_spec())
+        // §9.3.2, §10.1, §10.2: it closes only at a deadline, or when that validation failed and nothing is left to
+        // revert to.
+        &&& self.lc.phase_spec() is Closed && !(o.lc.phase_spec() is Closed) ==> o.deadline_passed(self.now) || (
+            expired(o.paths.path(o.paths.active_spec()), self.now, o.pto_spec())
+            && crate::api_spec::p10a::no_fallback(self.paths, self.peer_cids.entries()))
     }
 
     #[verifier::spinoff_prover]
@@ -774,11 +810,14 @@ impl Connection {
         if !self.is_live(k) {
             return None;
         }
-        let h = self.hs_path;
-        if !matches!(self.paths.state(h), PathState::Validated) && self.paths.budget(h) == 0 {
+        let a = self.paths.active();
+        proof {
+            self.paths.lemma_wf();
+            assert(self.paths.ids().contains(a));
+        }
+        if !matches!(self.paths.state(a), PathState::Validated) && self.paths.budget(a) == 0 {
             return None;
         }
-        let a = self.paths.active();
         proof {
             self.paths.lemma_wf();
             self.rs.lemma_wf();
@@ -800,7 +839,9 @@ impl Connection {
             self.rec_armed(r),
     {
         proof { reveal(parts::wf_parts); }
-        let m0 = self.idle_deadline();
+        let mi = self.idle_deadline();
+        // The handshake's deadline, before it completes.
+        let m0 = earlier(mi, if self.complete { None } else { Some(self.hs_dl) });
         let m1 = earlier(m0, self.ack_deadline_of(PacketKind::Initial));
         let m2 = earlier(m1, self.ack_deadline_of(PacketKind::Handshake));
         let m3 = earlier(m2, self.ack_deadline_of(PacketKind::OneRtt));
@@ -819,7 +860,9 @@ impl Connection {
             lemma_covers_chain(m7, m3, m2);
             lemma_covers_chain(m7, m2, m1);
             lemma_covers_chain(m7, m1, m0);
+            lemma_covers_chain(m7, m0, mi);
             assert(covers(m7, self.idle_term()));
+            assert(covers(m7, self.hs_term()));
             assert forall|k: PacketKind| covers(m7, #[trigger] self.ack_term(k)) by {
                 match k {
                     PacketKind::Initial => lemma_covers_chain(m7, m1, self.ack_term(k)),
@@ -922,7 +965,7 @@ impl Connection {
             final(self).frames_kept(*old(self)),
             *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
-            expired(old(self).paths.path(old(self).paths.active_spec()), now, pto0) ==> active_failed,
+            active_failed == expired(old(self).paths.path(old(self).paths.active_spec()), now, pto0),
             forall|q: PathId|
                 #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> now < expiry(
                     final(self).paths.path(q),
@@ -942,12 +985,13 @@ impl Connection {
                 self.paths.active_spec() == a,
                 a == s.paths.active_spec(),
                 !active_failed ==> self.paths.path(a) == s.paths.path(a),
+                active_failed ==> expired(s.paths.path(a), now, pto0),
             ensures
                 self.wf(),
                 self.frames_kept(s),
                 *self == (Connection { paths: self.paths, ..s }),
                 self.paths.active_spec() == a,
-                expired(s.paths.path(a), now, pto0) ==> active_failed,
+                active_failed == expired(s.paths.path(a), now, pto0),
                 forall|q: PathId|
                     #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> now < expiry(
                         self.paths.path(q),
@@ -1012,6 +1056,19 @@ impl Connection {
         self.lemma_wf_of_weak();
     }
 
+    /// What reverting after a failed validation did, read off the state it left: a new active path is the most recent
+    /// usable one, and the connection closed only when `no_fallback`.
+    pub(super) open(super) spec fn reverted(o: Connection, c: Connection) -> bool {
+        &&& c.paths.active_spec() != o.paths.active_spec() ==> crate::api_spec::p10a::fallback_target(
+            c.paths.hist_spec(),
+            c.paths,
+        ) == Some(c.paths.active_spec())
+        &&& c.lc.phase_spec() is Closed && !(o.lc.phase_spec() is Closed) ==> crate::api_spec::p10a::no_fallback(
+            c.paths,
+            c.peer_cids.entries(),
+        )
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.3.2
     //# To protect the connection from failing due to such a spurious
     //# migration, an endpoint MUST revert to using the last validated peer
@@ -1023,10 +1080,8 @@ impl Connection {
     //# state.
     // Both in every phase but Closed (`on_timeout`); `next_timeout` wakes for them in Closing and
     // Draining too.
-    // Only two validated paths are remembered, so after 0→1→2 with both 1 and 2 failing the connection closes although 0
-    // might still work (liveness only): carryover sc-cf-validated-history.
-    /// The active path is no longer usable: back to the last validated one, which `Paths::wf` makes
-    /// usable. It takes an unused CID if it has lost its own, so `wf_dcids` holds; with none left,
+    /// The active path is no longer usable: back to the most recently validated path that is
+    /// (`fallback_target` over the whole history: after 0→1→2 with 2 and then 1 failing, path 0). It takes an unused CID if it has lost its own, so `wf_dcids` holds; with none left,
     /// or no such path, the connection closes silently.
     #[verifier::spinoff_prover]
     pub(super) fn fall_back(&mut self)
@@ -1042,6 +1097,15 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).frames_kept(*old(self)),
             final(self).lc == old(self).lc || final(self).lc.phase_spec() is Closed,
+            match crate::api_spec::p10a::fallback_target(old(self).paths.hist_spec(), old(self).paths) {
+                // The MUST: back to `v`; closed only when `v` has no connection ID and none is unused.
+                Some(v) => (final(self).paths.active_spec() == v && final(self).lc == old(self).lc) || (
+                final(self).lc.phase_spec() is Closed && old(self).paths.path(v).dcid is None && forall|i: int|
+                    0 <= i < old(self).peer_cids.entries().len() ==> (#[trigger] old(self).peer_cids.entries()[i]).3),
+                None => final(self).lc.phase_spec() is Closed && forall|q: PathId| #[trigger] old(self).paths.has(q)
+                    ==> !usable(old(self).paths.path(q)),
+            },
+            Connection::reverted(*old(self), *final(self)),
             usable(final(self).paths.path(final(self).paths.active_spec())) || final(self).lc.phase_spec() is Closed,
             final(self).clocks_kept(*old(self)),
             forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
@@ -1051,6 +1115,7 @@ impl Connection {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
+            self.paths.lemma_fallback();
         }
         let v = match self.paths.last_validated() {
             Some(v) => v,
@@ -1113,6 +1178,10 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).frames_kept(*old(self)),
             final(self).lc == old(self).lc || final(self).lc.phase_spec() is Closed,
+            (final(self).paths.active_spec() == v && final(self).lc == old(self).lc) || (
+            final(self).lc.phase_spec() is Closed && old(self).paths.path(v).dcid is None && forall|i: int|
+                0 <= i < old(self).peer_cids.entries().len() ==> (#[trigger] old(self).peer_cids.entries()[i]).3),
+            Connection::reverted(*old(self), *final(self)),
             usable(final(self).paths.path(final(self).paths.active_spec())) || final(self).lc.phase_spec() is Closed,
             final(self).clocks_kept(*old(self)),
             forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
@@ -1131,8 +1200,12 @@ impl Connection {
             }
             let ghost s0 = *self;
             if !self.fresh_dcid(v) {
-                proof { assert(*self == s0); }
+                proof {
+                    assert(*self == s0);
+                    s0.paths.lemma_fallback();
+                }
                 self.close_bury();
+                proof { reveal(Connection::moved_phase); }
                 return;
             }
             proof {
@@ -1142,6 +1215,7 @@ impl Connection {
         let ghost s1 = *self;
         self.paths.set_active(v);
         proof {
+            self.paths.lemma_fallback();
             self.lemma_active_set(s1, v);
         }
     }
@@ -1164,7 +1238,10 @@ impl Connection {
             final(self).clocks_kept(*old(self)),
             final(self).crypto_same(*old(self)),
             final(self).lc == old(self).lc || final(self).lc.phase_spec() is Closed,
-            final(self).lc.phase_spec() is Open ==> later(final(self).idle_term(), t),
+            // It closes at a deadline only.
+            final(self).lc.phase_spec() is Closed && !(old(self).lc.phase_spec() is Closed) ==> old(self).deadline_passed(t),
+            final(self).lc.phase_spec() is Open ==> later(final(self).idle_term(), t) && later(final(self).hs_term(), t),
+            old(self).lc.phase_spec() is Open && !old(self).complete && t >= old(self).hs_dl ==> final(self).lc.phase_spec() is Closed,
             !(final(self).lc.phase_spec() is Open) ==> final(self).lc.phase_spec() is Closed || later(final(self).lc.deadline_spec(), t),
             (old(self).lc.phase_spec() is Closing || old(self).lc.phase_spec() is Draining) && (old(self).lc.deadline_spec() matches Some(d) && t >= d) ==> final(self).lc.phase_spec() is Closed,
             old(self).lc.phase_spec() is Open && old(self).idle_term() is Some && t >= old(self).idle_term()->0 ==> !(final(self).lc.phase_spec() is Open),
@@ -1187,10 +1264,14 @@ impl Connection {
         //# increase the idle timeout period to be at least three times the
         //# current Probe Timeout (PTO).
         if matches!(self.lc.phase(), Phase::Open) {
-            if let Some(d) = self.idle_deadline() {
-                if t >= d {
-                    self.close_bury();
-                }
+            // The handshake's deadline, which no packet moves.
+            let hs_over = !self.complete && t >= self.hs_dl;
+            let idle_over = match self.idle_deadline() {
+                Some(d) => t >= d,
+                None => false,
+            };
+            if hs_over || idle_over {
+                self.close_bury();
             }
         }
         proof {
@@ -1214,6 +1295,10 @@ impl Connection {
             final(self).clocks_kept(*old(self)),
             final(self).crypto_same(*old(self)),
             final(self).lc == old(self).lc || final(self).lc.phase_spec() is Closed,
+            Connection::reverted(*old(self), *final(self)),
+            // Only the active path's failed validation moves it or closes.
+            final(self).paths.active_spec() != old(self).paths.active_spec() || final(self).lc != old(self).lc
+                ==> expired(old(self).paths.path(old(self).paths.active_spec()), t, pto0),
             expired(old(self).paths.path(old(self).paths.active_spec()), t, pto0) ==> usable(
                 final(self).paths.path(final(self).paths.active_spec()),
             ) || final(self).lc.phase_spec() is Closed,
@@ -1344,6 +1429,7 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
         forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] final(r).store(k2)
             == old(r).store(k2) && final(r).view().loss_time[crate::api::recovery::sp(k2)] == old(r).view().loss_time[crate::api::recovery::sp(k2)],
         lt_ok(*old(r)) ==> lt_ok(*final(r)),
+        super::sizes::rs_sub(*old(r), *final(r)),
         // QC6CUT6-R6: the PTO's inputs (RFC 9002 §6.2.1) are not the loss pass's.
         final(r).view().rtt == old(r).view().rtt,
         final(r).view().pto_count == old(r).view().pto_count,
@@ -1391,10 +1477,14 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
             assert(crate::recovery::spaces::loss_time_of(r.store(k), delay) matches Some(x) ==> t < x || x == u64::MAX);
             assert(r.view().loss_time == r0.view().loss_time);
             assert(forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r.store(k2) == r0.store(k2));
+            super::sizes::lemma_sub_skip(r0.store(k).ents(), n);
         }
     }
     let ghost r1 = *r;
     proof {
+        if r1 == r00 {
+            super::sizes::lemma_sub_refl(r00.store(k).ents());
+        }
         assert(crate::recovery::spaces::loss_time_of(r1.store(k), delay) matches Some(x) ==> t < x || x == u64::MAX);
         assert(r1.view().loss_time == r00.view().loss_time);
         assert(forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r1.store(k2) == r00.store(k2));
@@ -1416,6 +1506,7 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
                 assert(r.store(k2) == r00.store(k2));
             }
         }
+        super::sizes::lemma_rs_sub_step(r00, *r, k);
     }
 }
 
@@ -1468,6 +1559,7 @@ fn rs_timeout_r(
         later(rterm(final(r).view(), lh, blocked, a, mad, PacketKind::Handshake), t),
         later(rterm(final(r).view(), lo, blocked, a, mad, PacketKind::OneRtt), t),
         lt_ok(*old(r)) ==> lt_ok(*final(r)),
+        super::sizes::rs_sub(*old(r), *final(r)),
         forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
         // QC6CUT6-R6: a PTO only backs off (§6.2.1); the RTT estimates stay.
         final(r).view().rtt == old(r).view().rtt,
@@ -1527,6 +1619,10 @@ fn rs_timeout_r(
         lemma_rterm_fired(v, r.view(), lo, blocked, a, mad, o, t, ei, eh, eo, eo);
         assert(r.view().loss_time == rv.view().loss_time);
         assert forall|k2: PacketKind| #[trigger] r.store(k2) == rv.store(k2) by {}
+        super::sizes::lemma_rs_sub_eq(rv, *r);
+        super::sizes::lemma_rs_sub_trans(*old(r), r0, r1);
+        super::sizes::lemma_rs_sub_trans(*old(r), r1, rv);
+        super::sizes::lemma_rs_sub_trans(*old(r), rv, *r);
         if lt_ok(*old(r)) {
             assert forall|k2: PacketKind| #[trigger] r.store(k2).ents().len() == 0 implies r.view().loss_time[
                 crate::api::recovery::sp(k2)] is None by {
@@ -1621,9 +1717,12 @@ impl Connection {
         let li = self.is_live(PacketKind::Initial);
         let lh = self.is_live(PacketKind::Handshake);
         let lo = self.is_live(PacketKind::OneRtt);
-        let hp = self.hs_path;
-        let blocked = !matches!(self.paths.state(hp), PathState::Validated) && self.paths.budget(hp) == 0;
         let a = self.paths.active();
+        proof {
+            self.paths.lemma_wf();
+            assert(self.paths.ids().contains(a));
+        }
+        let blocked = !matches!(self.paths.state(a), PathState::Validated) && self.paths.budget(a) == 0;
         let mad = self.peer_mad();
         proof {
             self.paths.lemma_wf();
@@ -1635,6 +1734,7 @@ impl Connection {
         }
         rs_timeout_r(&mut self.rs, t, li, lh, lo, blocked, a, mad, Tracked(bud));
         proof {
+            super::sizes::lemma_sizes_ok_sub(c0.out_log@, c0.rs, self.rs);
             Connection::lemma_rs_conn(c0, *self);
             assert forall|k: PacketKind| later(#[trigger] self.rs_term(k), t) by {
                 self.lemma_rs_term_is(k);
@@ -1717,7 +1817,7 @@ impl Connection {
             Connection::moved_paths(s2, *old(self)) || *old(self) == s2,
             old(self).frames_kept(s2),
             old(self).clocks_kept(s2),
-            s2.lc.phase_spec() is Open ==> later(s2.idle_term(), t),
+            s2.lc.phase_spec() is Open ==> later(s2.idle_term(), t) && later(s2.hs_term(), t),
             old(self).lc == s2.lc || old(self).lc.phase_spec() is Closed,
             pto0 == s2.pto_spec(),
             forall|q: PathId| #[trigger] old(self).paths.has(q) && timed(old(self).paths.path(q)) ==> t < expiry(old(self).paths.path(q), pto0),
@@ -1749,6 +1849,38 @@ impl Connection {
         }
     }
 
+    /// `timed_out` over `on_timeout_body_b`'s steps: the clock set (`s1`), the deadlines (`s2`), the paths (`s5`), the rest.
+    proof fn lemma_timed_out(o: Connection, s1: Connection, s2: Connection, s5: Connection, c: Connection, now: u64)
+        requires
+            now <= s1.now,
+            s1.paths == o.paths,
+            s1.lc == o.lc,
+            s1.complete == o.complete,
+            s1.hs_dl == o.hs_dl,
+            s1.idle_term() == o.idle_term(),
+            s1.pto_spec() == o.pto_spec(),
+            s2.paths == s1.paths,
+            s2.lc == s1.lc || s2.lc.phase_spec() is Closed,
+            s2.lc.phase_spec() is Closed && !(s1.lc.phase_spec() is Closed) ==> s1.deadline_passed(s1.now),
+            s1.lc.phase_spec() is Open && !s1.complete && s1.now >= s1.hs_dl ==> s2.lc.phase_spec() is Closed,
+            (s1.lc.phase_spec() is Closing || s1.lc.phase_spec() is Draining) && (s1.lc.deadline_spec() matches Some(d) && s1.now >= d) ==> s2.lc.phase_spec() is Closed,
+            s1.lc.phase_spec() is Open && s1.idle_term() is Some && s1.now >= s1.idle_term()->0 ==> !(s2.lc.phase_spec() is Open),
+            s2.lc.phase_spec() is Closed ==> s5.lc == s2.lc && s5.paths == s2.paths,
+            !(s2.lc.phase_spec() is Closed) ==> {
+                &&& s5.lc == s2.lc || s5.lc.phase_spec() is Closed
+                &&& Connection::reverted(s2, s5)
+                &&& s5.paths.active_spec() != s2.paths.active_spec() || s5.lc != s2.lc ==> expired(s2.paths.path(s2.paths.active_spec()), s1.now, s1.pto_spec())
+                &&& expired(s2.paths.path(s2.paths.active_spec()), s1.now, s1.pto_spec()) ==> usable(s5.paths.path(s5.paths.active_spec())) || s5.lc.phase_spec() is Closed
+            },
+            c.lc == s5.lc,
+            c.paths == s5.paths,
+            c.peer_cids == s5.peer_cids || s5.lc.phase_spec() is Open,
+            c.now == s1.now,
+        ensures
+            c.timed_out(o, now),
+    {
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn on_timeout_body_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -1775,6 +1907,9 @@ impl Connection {
             // N9: the CIDs issued are `rand`'s.
             Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
     {
+        hide(Connection::timed_out);
+        hide(Connection::reverted);
+        hide(Connection::deadline_passed);
         let ghost o = *self;
         if now > self.now {
             self.now = now;
@@ -1806,6 +1941,7 @@ impl Connection {
             if !(s5.lc.phase_spec() is Open) {
                 assert(Connection::moved_open(s5, *self)) by { reveal(Connection::moved_open); }
             }
+            assert(self.timed_out(o, now)) by { Connection::lemma_timed_out(o, s1, s2, s5, *self, now); }
             Connection::lemma_timeout_frame(o, s1, s2, s5, *self);
         }
     }

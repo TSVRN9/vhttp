@@ -2191,6 +2191,8 @@ fn lucas_factors(
         r.0 == (forall|k: int| f0 <= k < f1 ==> factor_ok(qs@, a@, prev, #[trigger] fv[k])),
         r.1@ == c_lucas_factors(sh, i as nat, qs@.len(), qm1@.len(), a@.len(), f0 as nat, f1 as nat),
 {
+    hide(factor_ok);
+    hide(c_lucas_step);
     let ghost mut work: nat = 0;
     let mut ok = true;
     let mut k = f0;

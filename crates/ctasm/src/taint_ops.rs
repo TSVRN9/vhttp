@@ -438,6 +438,7 @@ pub fn eq_cmp(a: Option<CmpFact>, b: Option<CmpFact>) -> (r: bool)
             eq_gpr(a1, a2) && o1 == o2 && x1 == x2,
         (Some(CmpFact::Car { a: a1, b: b1, sub: x1 }), Some(CmpFact::Car { a: a2, b: b2, sub: x2 })) =>
             eq_gpr(a1, a2) && eq_opnd(b1, b2) && x1 == x2,
+        (Some(CmpFact::SlotImm { o: o1, k: k1 }), Some(CmpFact::SlotImm { o: o2, k: k2 })) => o1 == o2 && k1 == k2,
         _ => false,
     }
 }
@@ -455,7 +456,7 @@ pub broadcast proof fn lemma_view_mem_len(a: &AbsState)
 pub fn clone_vec<T: Copy>(v: &Vec<T>) -> (r: Vec<T>)
     ensures r@ == v@,
 {
-    let mut r: Vec<T> = Vec::new();
+    let mut r: Vec<T> = Vec::with_capacity(v.len());
     let mut i = 0;
     while i < v.len()
         invariant i <= v.len(), r@ == v@.take(i as int),

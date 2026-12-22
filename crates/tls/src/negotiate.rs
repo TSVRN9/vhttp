@@ -624,7 +624,7 @@ pub fn negotiate(ch: &ClientHello, cfg: &ServerConfig, after_hrr: bool) -> (r: R
 // Negotiation from the parser's summaries (9b5 P5, D10): O(MAX_CHAINS), no pass over the ClientHello
 // =============================================================================
 
-/// The summaries a parsed ClientHello gives negotiation (`theorem_ch_masks`), over the configuration's table `d`.
+/// The summaries a parsed ClientHello gives negotiation (`theorem_ch_masks_any`), over the configuration's table `d`.
 pub open spec fn sums_ok(
     ch: SpecClientHello,
     d: Seq<u16>,

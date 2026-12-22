@@ -82,9 +82,9 @@ fn stmts_tiny() {
     assert_eq!(show(&fr.locals[6]), "1"); // 1 < 4
 }
 
-/// An out-of-bounds `Index` is a panic (`proj_step`'s bound), not a read.
+/// An out-of-bounds `Index` has no value (`proj_step`'s bound): it is not a read.
 #[test]
-fn index_oob_panics() {
+fn index_oob_no_value() {
     let m = dec(TINY);
     let tb = tabs(&m).unwrap();
     let mut fr = entry(&m, &tb);
@@ -136,6 +136,7 @@ fn done(e: Ev) -> (String, u64) {
     match e {
         Ev::Done(fr, n) => (show(&fr.locals[0]), n),
         Ev::Panic => ("panic".into(), 0),
+        Ev::Stuck => ("stuck".into(), 0),
         Ev::Fuel => ("fuel".into(), 0),
         Ev::GaveUp => ("gave up".into(), 0),
     }
@@ -170,7 +171,9 @@ fn eval_panic() {
 /// file of more crypto vectors (the RSA spike vector, `CT_PROBE_EXTRA_STEPS` its core step count).
 /// Each runs on `mir_eval`, and its steps must equal the deleted core interpreter's for the same
 /// vector (recorded at 65500e1; p256_public_key re-pinned by Task 16 (FD-6): GhostNew row deleted, body translated, each
-/// `Ghost::assume_new_fallback` call now runs its one-block body; sha256 re-pinned by SHA-BLK (+16-step block loads) and SHA-BLK2 (block-index loop, fixed-count tail copy)). Arguments are shaped
+/// `Ghost::assume_new_fallback` call now runs its one-block body; sha256 re-pinned by SHA-BLK (+16-step block loads) and
+/// SHA-BLK2 (block-index loop, fixed-count tail copy); both re-pinned by tr-43, whose byteq::wipe calls run byteq's
+/// bodies). Arguments are shaped
 /// by hand: a non-`Shr` value at a `&` parameter is wrapped in `Shr`.
 #[test]
 #[ignore]
@@ -204,6 +207,7 @@ fn eval_probe() {
         let (kind, n, ret) = match &e {
             Ev::Done(fr, n) => ("Done", *n, show(&fr.locals[0])),
             Ev::Panic => ("Panic", 0, String::new()),
+            Ev::Stuck => ("Stuck", 0, String::new()),
             Ev::Fuel => ("Fuel", 0, String::new()),
             Ev::GaveUp => ("GaveUp", 0, String::new()),
         };

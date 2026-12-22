@@ -20,9 +20,11 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The register a fact compares (the one its refinement always cuts).
+/// The register a fact compares (the one its refinement always cuts); `rsp`, whose range no refinement empties, for a
+/// slot compared with an immediate, so such a fact decides no condition (`dead`).
 pub open spec fn fact_reg(c: CmpFact) -> Gpr {
-    match c { CmpFact::Cmp { a, .. } | CmpFact::Test { a, .. } | CmpFact::Res { a, .. } | CmpFact::Slot { a, .. } | CmpFact::Car { a, .. } => a }
+    match c { CmpFact::Cmp { a, .. } | CmpFact::Test { a, .. } | CmpFact::Res { a, .. } | CmpFact::Slot { a, .. } | CmpFact::Car { a, .. } => a,
+        CmpFact::SlotImm { .. } => Gpr::Rsp }
 }
 
 /// The fact names register `r`.
@@ -35,7 +37,7 @@ pub open spec fn keeps(i: Instr, c: CmpFact) -> bool {
     match i {
         Instr::Mov { dst: Opnd::Reg(r), .. } | Instr::Setcc { dst: Opnd::Reg(r), .. } => !names(c, r),
         Instr::Movx { dst: r, .. } | Instr::Lea { dst: r, .. } | Instr::Cmov { dst: r, .. } => !names(c, r),
-        Instr::Mov { dst: Opnd::Mem(_), .. } | Instr::Setcc { dst: Opnd::Mem(_), .. } => !(c is Slot),
+        Instr::Mov { dst: Opnd::Mem(_), .. } | Instr::Setcc { dst: Opnd::Mem(_), .. } => !(c is Slot || c is SlotImm),
         _ => false,
     }
 }
@@ -59,7 +61,7 @@ pub open spec fn sh_nz(w: Width, c: Count) -> bool {
 /// The fact `i` sets beyond `post_alu`'s `fact`: a 64-bit ADD or SUB of a register and another register or an
 /// immediate into it (`Car`: ZF and CF, C1); a 32- or 64-bit ADD, SUB, AND, OR, XOR, INC, DEC or NEG, or SHL or
 /// SHR by a nonzero constant count, into a register (`Res`: ZF is the result's), or a 64-bit `cmp` of a register
-/// with an exact stack slot (`Slot`).
+/// with an exact stack slot (`Slot`), or of such a slot with an immediate (`SlotImm`).
 pub open spec fn gen(e: Env, a: AbsSt, i: Instr, next: u64) -> Option<CmpFact> {
     match i {
         Instr::Alu { op, w, dst: Opnd::Reg(r), src } =>
@@ -72,6 +74,10 @@ pub open spec fn gen(e: Env, a: AbsSt, i: Instr, next: u64) -> Option<CmpFact> {
                     Opnd::Mem(m) => match slot_off(e, a, m, next) { Some(o) => Some(CmpFact::Slot { a: r, o, swap: false }), None => None },
                     _ => None,
                 }
+            } else { None },
+        Instr::Alu { op, w, dst: Opnd::Mem(m), src: Opnd::Imm(k) } =>
+            if op is Cmp && w == Width::W8 {
+                match slot_off(e, a, m, next) { Some(o) => Some(CmpFact::SlotImm { o, k }), None => None }
             } else { None },
         Instr::Alu { op, w, dst: Opnd::Mem(m), src: Opnd::Reg(x) } =>
             if op is Cmp && w == Width::W8 {

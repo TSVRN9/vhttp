@@ -232,6 +232,28 @@ fn refine_slot_x(a: &AbsState, x: Gpr, o: i128, swap: bool, rel: Rel) -> (r: Abs
     b
 }
 
+/// `refine_simm`.
+fn refine_simm_x(a: &AbsState, o: i128, k: i64, rel: Rel) -> (r: AbsState)
+    requires wf(a@), ranges_ok(a@),
+    ensures r@ == refine_simm(a@, o, k, rel), wf(r@),
+{
+    proof { reveal(refine_simm); }
+    let mut b = clone_state(a);
+    if let Some(v) = slot_at_x(&a.stk, o) {
+        proof { lemma_slot_vok(a@.stk, o as int); }
+        if let Kind::Ptr(Region::Len(j)) = v.kind {
+            let vy = nvw_x(&a.lens, v, Width::W8);
+            if j < a.lens.len() as u64 && fits_x(Width::W8, vy) {
+                let rg = cut_imm_x(vy.range, rel, imm_mod_x(k, Width::W8));
+                let c = len_cut_x(b.lens[j as usize], v.range, rg);
+                b.lens.set(j as usize, c);
+                proof { assert(b@ =~= refine_simm(a@, o, k, rel)); }
+            }
+        }
+    }
+    b
+}
+
 /// `refine`, exactly.
 pub fn refine_x(a: &AbsState, c: Cond, taken: bool) -> (r: AbsState)
     requires wf(a@), ranges_ok(a@),
@@ -244,6 +266,7 @@ pub fn refine_x(a: &AbsState, c: Cond, taken: bool) -> (r: AbsState)
         Some(CmpFact::Test { w, a: x }) | Some(CmpFact::Res { w, a: x }) => refine_test_x(a, w, x, rel),
         Some(CmpFact::Slot { a: x, o, swap }) => refine_slot_x(a, x, o, swap, rel),
         Some(CmpFact::Car { a: x, .. }) => refine_test_x(a, Width::W8, x, rel),
+        Some(CmpFact::SlotImm { o, k }) => refine_simm_x(a, o, k, rel),
         _ => clone_state(a),
     }
 }

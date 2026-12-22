@@ -13,6 +13,8 @@ pub const LABEL_SERVER_IN: [u8; 9] = *b"server in";
 pub const LABEL_QUIC_KEY: [u8; 8] = *b"quic key";
 pub const LABEL_QUIC_IV: [u8; 7] = *b"quic iv";
 pub const LABEL_QUIC_HP: [u8; 7] = *b"quic hp";
+// RFC 9001 §6.1: the next generation of secrets
+pub const LABEL_QUIC_KU: [u8; 7] = *b"quic ku";
 
 // RFC 9001 §5.2: initial_salt = 0x38762cf7f55934b34d179ae6a4c80cadccbb7f0a
 pub const INITIAL_SALT: [u8; 20] = [
@@ -110,7 +112,9 @@ proof fn lemma_expand_consts()
         c_expand_label(7, 0, 12) + 12 <= 1360,
         c_expand_label(7, 0, 16) + 16 <= 1360,
         c_expand_label(9, 0, 32) + 32 <= 1400,
+        c_expand_label(7, 0, 32) + 32 <= 1400,
 {
+    assert(c_expand_label(7, 0, 32) + 32 <= 1400) by (compute);
     assert(c_expand_label(8, 0, 16) == 1343) by (compute);
     assert(c_expand_label(7, 0, 12) == 1332) by (compute);
     assert(c_expand_label(7, 0, 16) == 1336) by (compute);
@@ -174,6 +178,8 @@ pub fn initial_keys_w(dcid: &[u8]) -> (r: (KeyPair, Ghost<nat>))
 }
 
 /// `packet_keys` on the budget (AEAD-COST).
+#[ct::secret(secret)]
+#[inline(never)]
 pub fn packet_keys_b(secret: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (r: PacketKeys)
     requires
         old(bud).n() >= x_packet_keys(),
@@ -187,7 +193,81 @@ pub fn packet_keys_b(secret: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (
     r
 }
 
+/// A level's key pair from the traffic secrets TLS hands over, the server's view (a CT root): it receives under the
+/// client's secret and sends under its own. `QuicServerG` installs the result.
+#[ct::secret(client, server)]
+#[inline(never)]
+pub fn key_pair_b(client: &[u8; 32], server: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (r: KeyPair)
+    requires
+        old(bud).n() >= 2 * x_packet_keys(),
+    ensures
+        r@ == (SpecKeyPair { rx: rfc_packet_keys(client@), tx: rfc_packet_keys(server@) }),
+        old(bud).n() - final(bud).n() <= 2 * x_packet_keys(),
+{
+    let rx = packet_keys_b(client, Tracked(bud));
+    let tx = packet_keys_b(server, Tracked(bud));
+    KeyPair { rx, tx }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# secret_<n+1> = HKDF-Expand-Label(secret_<n>, "quic ku",
+//#                                  "", Hash.length)
+/// The next generation of a 1-RTT secret (RFC 9001 §6.1).
+pub open spec fn rfc_next_secret(s: Seq<u8>) -> Seq<u8> {
+    spec_hkdf_expand_label(s, LABEL_QUIC_KU@, seq![], 32)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# The header protection key is not updated.
+/// The packet keys of an updated `secret`: its key and IV, and the header protection key `hp` kept (RFC 9001 §6.1).
+pub open spec fn rfc_next_keys(secret: Seq<u8>, hp: Seq<u8>) -> SpecKeys {
+    SpecKeys { hp, ..rfc_packet_keys(secret) }
+}
+
+/// `next_secret`'s work: one HKDF-Expand-Label of one 32-octet block and its copy.
+pub open spec fn x_next_secret() -> nat {
+    1400
+}
+
+/// `rfc_next_secret` on the budget.
+#[ct::secret(s)]
+#[inline(never)]
+pub fn next_secret(s: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (r: [u8; 32])
+    requires
+        old(bud).n() >= x_next_secret(),
+    ensures
+        r@ == rfc_next_secret(s@),
+        old(bud).n() - final(bud).n() <= x_next_secret(),
+{
+    hide(spec_hkdf_expand_label);
+    hide(c_expand_label);
+    proof {
+        lemma_expand_consts();
+    }
+    let e: Vec<u8> = Vec::new();
+    assert(e@ =~= Seq::<u8>::empty());
+    let (r, Ghost(w)) = hkdf_expand_label_32_w(s, &LABEL_QUIC_KU, e.as_slice());
+    tick(Tracked(bud), 1400);
+    r
+}
+
+/// `rfc_next_keys` on the budget: `packet_keys`' key and IV, the header protection key `hp` kept.
+#[ct::secret(secret, hp)]
+#[inline(never)]
+pub fn next_keys(secret: &[u8; 32], hp: &[u8; 16], Tracked(bud): Tracked<&mut Budget>) -> (r: PacketKeys)
+    requires
+        old(bud).n() >= x_packet_keys(),
+    ensures
+        r@ == rfc_next_keys(secret@, hp@),
+        old(bud).n() - final(bud).n() <= x_packet_keys(),
+{
+    let k = packet_keys_b(secret, Tracked(bud));
+    PacketKeys { key: k.key, iv: k.iv, hp: *hp }
+}
+
 /// `initial_keys` on the budget (AEAD-COST).
+#[ct::secret(dcid)]
+#[inline(never)]
 pub fn initial_keys_b(dcid: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: KeyPair)
     requires
         dcid@.len() <= quic::codes::MAX_CID_LEN,

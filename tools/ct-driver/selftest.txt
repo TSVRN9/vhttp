@@ -76,9 +76,9 @@ h3::frame::parse_exact_varint 0400 => (None,())
 h3::frame::settings_ok [(0x6u64,0x400u64)] [0x6u64] => (true,())
 h3::frame::settings_ok [(0x6u64,0x1u64),(0x6u64,0x2u64)] [0x6u64,0x6u64] => (false,())
 # RFC 7541 C.1.2: 1337 with a 5-bit prefix (rfc7541_c1 in crates/h3/tests/qpack_int.rs)
-h3::qpack::int::parse_prefix_int 0x5u8 1f9a0a => #1(0x539u64,0x3usize)
+h3::qpack::int::parse_prefix_int 0x5u8 1f9a0a => (#1(0x539u64,0x3usize),())
 # RFC 7541 C.4.1: www.example.com (rfc7541_c4_strings in crates/h3/tests/huffman.rs)
-h3::qpack::huffman::huffman_decode f1e3c2e5f23a6ba0ab90f4ff => Some(7777772e6578616d706c652e636f6d)
+h3::qpack::huffman::huffman_decode f1e3c2e5f23a6ba0ab90f4ff => (Some(7777772e6578616d706c652e636f6d),())
 # RFC 9204 B.1: :path /index.html (rfc9204_b1 in crates/h3/tests/field_section.rs); with no
 # budget left it is OverBudget, dropping the scanned Option<Vec<u8>> (decoded_budget in
 # crates/h3/tests/request.rs); the Ghost cost after the result is `()`
@@ -87,9 +87,9 @@ h3::qpack::field_section::decode_field_line_bounded 510b2f696e6465782e68746d6c 0
 # Request-stream frame rules, niche-encoded Option<ReqError> constants: SETTINGS => H3_FRAME_UNEXPECTED
 # (frame_order), HEADERS over MAX_FIELD_SECTION_SIZE => H3_EXCESSIVE_LOAD (decoded_budget), a
 # small HEADERS frame is accepted (simple_get), all in crates/h3/tests/request.rs
-h3::request::req_header_error #0() 0x4u64 0x0u64 => Some(#0(0x105u64))
-h3::request::req_header_error #0() 0x1u64 0x10001u64 => Some(#1(0x107u64))
-h3::request::req_header_error #0() 0x1u64 0x10u64 => None
+h3::request::req_header_error #0() 0x4u64 0x0u64 => #1(#0(0x105u64))
+h3::request::req_header_error #0() 0x1u64 0x10001u64 => #1(#1(0x107u64))
+h3::request::req_header_error #0() 0x1u64 0x10u64 => #0(())
 # RESET_STREAM 04 04 07 5234: final size 0x1234 at offset 3 (small_frames in crates/quic/tests/frame.rs)
 quic::frame::vint_at 0404075234 0x3usize => Some((0x1234u64,0x5usize))
 # CONNECTION_CLOSE reason "hi"; a reason length past the end => FRAME_ENCODING_ERROR (close_frames, same file)
@@ -104,10 +104,10 @@ wire::varint::exec_min_len 0x25u64 => 0x1usize
 # the whole buffer, a 1-byte type 4
 wire::varint::parse_varint 0400 => Some((0x1usize,0x4u64))
 # the same test's parse_frame_header([04 00]) == Complete { ty: 4, len: 0, hdr_len: 2 }
-h3::frame::parse_frame_header 0400 => #1(0x4u64,0x0u64,0x2usize)
+h3::frame::parse_frame_header 0400 => (#1(0x4u64,0x0u64,0x2usize),())
 # hand-traced (no public test shows this state): rfc7541_c4_strings in crates/h3/tests/huffman.rs, www.example.com = f1 e3 ..: the 7th bit of f1 completes
 # 'w' (code 1111000): the state after bits 111100 is acc 0x3c, len 6, not all ones; bit 0 completes 0x77 (returned for
-# huffman_decode_w to append; the three Ghost arguments are `()`) and resets it
+# huffman_decode to append; the three Ghost arguments are `()`) and resets it
 h3::qpack::huffman::feed_bit mut:0x3cu32 mut:0x6u32 mut:false false () () () => (true,Some(0x77u8),()) 0x0u32 0x0u32 true
 # hand-traced (no public test shows this state): the same decode at 'w', the lookup of the completed code (acc 0x78, len 7) hits 'w'
 h3::qpack::huffman::lookup 0x78u32 0x7u32 => Some(0x77u8)
@@ -138,12 +138,14 @@ quic::pkt_ct::open_ct_into 47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2c 0x2usize
 # header protection: RFC 9001 A.2's client sample under A.1's client hp key gives the mask 437b9aec36 (a2_mask in
 # crates/quic/tests/hp.rs)
 quic::hp::hp_mask 9f50449e04a0e810283a1e9933adedd2 d1b1c98dd7689fb8ec11d242b123dc9b => (437b9aec36,())
-# the packet number length on send: RFC 9000 A.2's two examples, no length for 2^31 unacknowledged, and 256 with nothing
-# acknowledged (a2_encode in crates/quic/tests/pn.rs)
-quic::pn::pn_len_sel 0xac5c02u64 true 0xabe8b3u64 => 0x2u8
-quic::pn::pn_len_sel 0xace8feu64 true 0xabe8b3u64 => 0x3u8
-quic::pn::pn_len_sel 0x80000000u64 true 0x0u64 => 0x0u8
-quic::pn::pn_len_sel 0x100u64 false 0x0u64 => 0x2u8
+# whether a 4-byte packet number covers the range: RFC 9000 A.2's first example, 2^31 - 1 and 2^31 unacknowledged, and
+# 2^32 with nothing acknowledged (a2_encode in crates/quic/tests/pn.rs); then the padding (pad_to_edges)
+quic::pn::pn_fits 0xac5c02u64 true 0xabe8b3u64 => true
+quic::pn::pn_fits 0x7fffffffu64 true 0x0u64 => true
+quic::pn::pn_fits 0x80000000u64 true 0x0u64 => false
+quic::pn::pn_fits 0x100000000u64 false 0x0u64 => false
+quic::pn::pad_to 0x1u8 0x1usize 0x0usize 0x4usize => 0x2usize
+quic::pn::pad_to 0x4u8 0x64usize 0x3usize 0x30usize => 0x3usize
 # reset-token scan: the 8-entry tables, entries 0 and 1 filled, only entry 1 live (reset_scan_vectors in crates/quic/tests/pkt_ct.rs)
 quic::cid::reset_scan 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403020100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 0001000000000000 0f0e0d0c0b0a09080706050403020100 => true
 quic::cid::reset_scan 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403020100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 0001000000000000 00112233445566778899aabbccddeeff => false
@@ -151,11 +153,21 @@ quic::cid::reset_scan 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403
 # ct_eq_token test in crates/quic/src/route/mod.rs
 quic::route::ct_eq_token 00112233445566778899aabbccddeeff 00112233445566778899aabbccddeeff => true
 quic::route::ct_eq_token 00112233445566778899aabbccddeeff 00112233445566778899aabbccddeefe => false
+# mac_eq (private): equal, last byte and first byte one bit different, by hand from its ensures r == (a@ == b@), and the
+# mac_eq test in crates/quic/src/admission.rs
+quic::admission::mac_eq 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f => true
+quic::admission::mac_eq 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1e => false
+quic::admission::mac_eq 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f 800102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f => false
 # RFC 9001 A.1: the client Initial secret's packet keys, and the Initial keys for DCID 8394c8f03e515708 (rx the client's,
 # tx the server's) (crates/quictls/tests/keys.rs a1_keys, a1_packet_keys)
 quictls::keys::packet_keys c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea => #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2)
 quictls::keys::packet_keys_into c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea mut:#0(00000000000000000000000000000000,000000000000000000000000,00000000000000000000000000000000) => () #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2)
 quictls::keys::initial_keys 8394c8f03e515708 => #0(#0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2),#0(cf3a5331653c364c88f0f379b6067e37,0ac1493ca1905853b0bba03e,c206b8d9b9f0f37644430b490eeaa314))
+quictls::keys::packet_keys_b c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea () => #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2)
+quictls::keys::initial_keys_b 8394c8f03e515708 () => #0(#0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2),#0(cf3a5331653c364c88f0f379b6067e37,0ac1493ca1905853b0bba03e,c206b8d9b9f0f37644430b490eeaa314))
+quictls::keys::key_pair_b c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea 3c199828fd139efd216c155ad844cc81fb82fa8d7446fa7d78be803acdda951b () => #0(#0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2),#0(cf3a5331653c364c88f0f379b6067e37,0ac1493ca1905853b0bba03e,c206b8d9b9f0f37644430b490eeaa314))
+quictls::keys::next_secret c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea () => 4428ffa195ad665b9ebf9456945b99e8ff848512cab93d0426436409047d666c
+quictls::keys::next_keys c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea 000102030405060708090a0b0c0d0e0f () => #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,000102030405060708090a0b0c0d0e0f)
 # RFC 8448 §3 and §5 (crates/tls/tests/schedule.rs rfc8448_s3, early_secret_constant; crates/tls/tests/hkdf_label.rs
 # expand_label_rfc8448_s5, derive_secret_derived)
 tls::hkdf_label::hkdf_expand_label_into 3403e781e2af7b6508da28574f6e95a1abf162de83a97927c37672a4a0cef8a1 6b6579 - mut:00000000000000000000000000000000 => () 4646bfac1712c426cd78d8a24a8a6f6b

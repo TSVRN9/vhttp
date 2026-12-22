@@ -1,4 +1,4 @@
-//! Debug dump for infer (not a guarantee): `CT_DUMP=1` prints the state and gdom facts where a rule fails, `CT_DUMPAT=<hex pc,..>` at each visit (ctx_measure).
+//! Debug dump for infer (not a guarantee): `CT_DUMP=1` prints the state and gdom facts where a rule fails, `CT_DUMPAT=<hex pc,..>` at each visit (ctx_measure), `CT_STAT=1` each phase's cost.
 use crate::taint::*;
 use crate::gdom::*;
 use crate::rel::Var;
@@ -18,4 +18,9 @@ pub fn dump(pc: u64, a: &AbsState, g: &GRel) {
     for (i, l) in a.lens.iter().enumerate() { eprintln!("  len{} {:?}", i, l); }
     for f in g.fs.iter() { eprintln!("  F {} + {} <= 0", f.ts.iter().map(|(v, c)| format!("{}*{}", c, vs(v))).collect::<Vec<_>>().join(" + "), f.c); }
     for f in g.cs.iter() { eprintln!("  C {} == {} mod 2^{}", f.ts.iter().map(|(v, c)| format!("{}*{}", c, vs(v))).collect::<Vec<_>>().join(" + "), f.r, f.t); }
+}
+/// `CT_STAT=1`: a phase's entries and the row operations it spent.
+pub fn stat(what: &str, st: &crate::infer_g::GSt, used: u64) {
+    if std::env::var("CT_STAT").is_err() { return; }
+    eprintln!("STAT {} entries {} facts {} congs {} fuel {}", what, st.at.len(), st.gs.iter().map(|g| g.fs.len()).sum::<usize>(), st.gs.iter().map(|g| g.cs.len()).sum::<usize>(), used);
 }

@@ -47,4 +47,10 @@ impl Connection {
     pub fn path_budget(&self, q: PathId) -> Option<u64> {
         self.paths.index(q).map(|_| self.paths.budget(q))
     }
+
+    /// Test support: the bytes path `q`'s congestion window and the burst limit leave (RFC 9002 §7, §7.7).
+    #[doc(hidden)]
+    pub fn send_room(&self, q: PathId, bud: Tracked<&mut Budget>) -> u64 {
+        self.rs.rec().window_room(q, bud)
+    }
 }

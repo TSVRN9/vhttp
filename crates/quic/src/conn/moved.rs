@@ -83,10 +83,13 @@ impl Connection {
     /// `poll_transmit_b`'s frame (G2): the fields a send never writes (ConnApi's `frame_poll_transmit`).
     #[verifier::opaque]
     pub(super) open(super) spec fn tx_frame(o: Connection, c: Connection) -> bool {
+        // the clock does not go back
+        &&& o.now <= c.now
         &&& c.hs_path == o.hs_path
         &&& c.ids == o.ids
         &&& c.local_tp == o.local_tp
         &&& c.peer_tp == o.peer_tp
+        &&& c.hs_dl == o.hs_dl
         &&& c.chal_used == o.chal_used
         &&& c.spin == o.spin
         &&& c.live_i == o.live_i
@@ -129,6 +132,7 @@ impl Connection {
         &&& c.local_tp == o.local_tp
         &&& c.peer_tp == o.peer_tp
         &&& c.complete == o.complete
+        &&& c.hs_dl == o.hs_dl
         &&& c.tokens_registered == o.tokens_registered
         &&& c.out_log == o.out_log
         &&& c.polled == o.polled

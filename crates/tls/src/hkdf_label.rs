@@ -12,6 +12,7 @@ use crate::codes::*;
 use crate::pl::*;
 use crypto::hkdf::*;
 use crypto::bytes::copy_at;
+use byteq::wipe::*;
 use vstd::prelude::*;
 
 verus! {

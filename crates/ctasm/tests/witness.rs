@@ -597,3 +597,34 @@ fn len_num_loop() {
     assert!(accepts_g(&code, &sd));
     assert!(!accepts(&ctl, &sd));
 }
+
+/// `SlotImm`: a length left in its stack slot and compared there with an immediate (`cmpq $0, len; je`, seal_ct_into's
+/// frames) bounds the view, so the fall-through reads byte 0, and `cmpq $2, len; jb` byte 1. Controls: the branch turned
+/// round (the empty slice is read), and a read one byte past what each compare gives.
+#[test]
+fn slot_imm() {
+    // mov 8(%rsp),%rdx; cmpq $0,16(%rsp); je 1f; movzbl (%rdx),%eax; nop; 1: ret
+    let code = [
+        0x48, 0x8b, 0x54, 0x24, 0x08, 0x48, 0x83, 0x7c, 0x24, 0x10, 0x00, 0x74, 0x04, 0x0f, 0xb6, 0x02, 0x90, 0xc3,
+    ];
+    // the same with jne
+    let mut turned = code;
+    turned[11] = 0x75;
+    // the same reading 1(%rdx)
+    let mut past = code;
+    past[15..17].copy_from_slice(&[0x42, 0x01]);
+    // cmpq $2,16(%rsp); jb 1f; movzbl 1(%rdx),%eax
+    let mut two = past;
+    two[10] = 0x02;
+    two[11] = 0x72;
+    // the same reading 2(%rdx)
+    let mut two_past = two;
+    two_past[16] = 0x02;
+    let mut sd = seed(vec![ArgView { ptr: Loc::Stack(8), len: ViewLen::At(Loc::Stack(16), 1), secret: false, writable: false }]);
+    sd.stack_args = 2;
+    assert!(accepts(&code, &sd));
+    assert!(accepts(&two, &sd));
+    assert!(!accepts(&turned, &sd));
+    assert!(!accepts(&past, &sd));
+    assert!(!accepts(&two_past, &sd));
+}

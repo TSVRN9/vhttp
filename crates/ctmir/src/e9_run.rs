@@ -327,13 +327,6 @@ pub open spec fn roots_pre(ds: Seq<Dump9>, x: nat, succ: Seq<Vec<usize>>, stubs:
     &&& forall|k: int| 0 <= k < n && !bad[k] ==> local_ok(ds, x, k as nat)
 }
 
-proof fn lemma_not_stub(ds: Seq<Dump9>, x: nat, succ: Seq<Vec<usize>>, stubs: Seq<bool>, bad: Seq<bool>, why: Seq<Option<&'static [u8]>>, k: int)
-    requires roots_pre(ds, x, succ, stubs, bad, why), 0 <= k < stubs.len(), !stubs[k],
-    ensures !stub(ds, x, k as nat),
-{
-    reveal(roots_pre);
-}
-
 /// A report reason: at least two bytes, no `\n`, not ending in `ok`.
 fn why_ok(w: &[u8]) -> (r: bool)
     ensures r ==> no_nl(w@) && w@.len() >= 2 && !(w@[w@.len() - 2] == 111u8 && w@[w@.len() - 1] == 107u8),

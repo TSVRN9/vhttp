@@ -729,7 +729,14 @@ pub fn parse_client_hello(body: &[u8]) -> (r: Result<ClientHello, u64>)
     ensures
         rfc_client_hello(body@) matches Ok(s) ==> r matches Ok(c) && c@ == s,
         rfc_client_hello(body@) matches Err(e) ==> r == Err::<ClientHello, u64>(e),
+        // P3: every refusal is one a rule of the RFC asks for.
+        r matches Err(e) ==> ch_err_rule(body@, e),
 {
+    proof {
+        if let Err(e) = rfc_client_hello(body@) {
+            lemma_ch_err_rule(body@, e);
+        }
+    }
     // 1
     let f = match parse_ch_fields(body) {
         Some(f) => f,

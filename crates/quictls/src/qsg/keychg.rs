@@ -2,6 +2,14 @@
 //! applied if they give keys above a level with data TLS has not consumed.
 #![allow(unused_imports)]
 use vstd::prelude::*;
+#[allow(unused_imports)]
+use crate::api_spec::qs_kp::*;
+#[allow(unused_imports)]
+use quic::api::p4d::H3sKpApi;
+#[cfg(verus_keep_ghost)]
+use quic::api::p4d::opt_kp_wf;
+#[allow(unused_imports)]
+use super::kp::*;
 #[cfg(verus_keep_ghost)]
 use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
 #[cfg(verus_keep_ghost)]
@@ -116,7 +124,7 @@ pub proof fn lemma_consumed_initial(v: SpecQuicServer)
     }
 }
 
-impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C, T, H, S> {
+impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T, H, S> {
     /// RFC 9001 §4.1.3's unconsumed data at `l` (space `k`): TLS's reader, or bytes past what TLS was handed.
     fn unconsumed(&self, l: Level, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
@@ -172,6 +180,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).s.wf(),
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
+            opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
             final(self).keys == old(self).keys,
             final(self).view() == (SpecQuicServer {
                 h3s: final(self).view().h3s,
@@ -192,11 +201,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             !ok ==> !(final(self).view().h3s.conn.v_phase_spec() is Open),
             // Acceptance (rule 5) and its converse (rule 6: RFC 9001 §4.1.3's MUST).
             !ok && old(self).view().h3s.conn.v_phase_spec() is Open ==> {
-                &&& v_key_changes_refusal(old(self).view(), tls_events(ev@))
+                &&& allowed_qs_key_changes_err(old(self).view(), tls_events(ev@))
                 &&& final(self).view().h3s.conn.v_phase_spec() is Closing
                 &&& final(self).view().h3s.conn.v_close_spec() == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty()))
             },
-            old(self).view().h3s.conn.v_phase_spec() is Open && v_key_changes_refusal(old(self).view(), tls_events(ev@))
+            old(self).view().h3s.conn.v_phase_spec() is Open && allowed_qs_key_changes_err(old(self).view(), tls_events(ev@))
                 ==> !ok,
             old(b).n() - final(b).n() <= 2 * k_h3s() + k_bytes(0),
     {

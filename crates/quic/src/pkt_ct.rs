@@ -159,7 +159,7 @@ pub fn seal_ct_into(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u
     hide(rfc_nonce);
     let o = hdr.len();
     let l = t - 16 - o;
-    let fl = frames.len();
+    let ghost fl = frames@.len();
     let d = pn_len - 1;
     let q = [
         ((pn >> 24u64) & 0xffu64) as u8,
@@ -190,39 +190,48 @@ pub fn seal_ct_into(k: &PacketKeys, pn: u64, pn_len: u8, hdr: &[u8], frames: &[u
         decreases o - i,
     {
         let ghost w0 = w@;
-        w[i] = hdr[i];
+        w[i] = byte_at(hdr, i); // out of line: vectorised, its tail's bound is a relation the CT-ASM judge loses
         i += 1;
         assert(w@.take(i as int) =~= hd.take(i as int)) by {
             assert(w0.take(i - 1) == hd.take(i - 1));
             assert forall|x: int| 0 <= x < i - 1 implies w@[x] == w0.take(i - 1)[x] by {}
         }
     }
-    // the packet number field, the frames and the padding, under masks among the four candidate lengths
+    // the packet number field, the frames and the padding, under masks among the four candidate lengths: octet `j` is
+    // octet `4 - pn_len + j` of `q`, the frames and zeros in one run, one of the four from `j` on, which `v0..v3` hold
+    let m = masks4(pn_len);
+    let (mut v0, mut v1, mut v2, mut v3) = (q[0], q[1], q[2], q[3]);
     let mut j: usize = 0;
     while j < l
         invariant
+            sel_masks(m@, pn_len),
             1 <= o == hdr@.len(),
             o + 20 <= t <= MAX_UDP_PAYLOAD,
             l == t - 16 - o,
-            fl == frames@.len(),
             1 <= pn_len <= 4,
             j <= l,
             w@.len() == o + l,
             w@.take(o as int) == hd,
+            q@.len() == 4,
+            v0 == region_at(q@, 4, frames@, j as int),
+            v1 == region_at(q@, 4, frames@, j + 1),
+            v2 == region_at(q@, 4, frames@, j + 2),
+            v3 == region_at(q@, 4, frames@, j + 3),
             forall|x: int| 0 <= x < j ==> #[trigger] w@[o + x] == region_at(q@, pn_len as int, frames@, x),
         decreases l - j,
     {
-        let a1 = if j < 1 { q[3] } else if j - 1 < fl { frames[j - 1] } else { 0u8 };
-        let a2 = if j < 2 { q[2 + j] } else if j - 2 < fl { frames[j - 2] } else { 0u8 };
-        let a3 = if j < 3 { q[1 + j] } else if j - 3 < fl { frames[j - 3] } else { 0u8 };
-        let a4 = if j < 4 { q[j] } else if j - 4 < fl { frames[j - 4] } else { 0u8 };
-        let b = pick4(pn_len, a1 as u64, a2 as u64, a3 as u64, a4 as u64) as u8;
+        let b = pick4m(&m, Ghost(pn_len), v3 as u64, v2 as u64, v1 as u64, v0 as u64) as u8;
         let ghost w0 = w@;
-        w[o + j] = b;
+        byte_put(w, o + j, b);
         proof {
             assert(w@.take(o as int) =~= w0.take(o as int));
+            assert(b == region_at(q@, 4, frames@, 4 - pn_len + j));
             assert(w@[o + j] == region_at(q@, pn_len as int, frames@, j as int));
         }
+        v0 = v1;
+        v1 = v2;
+        v2 = v3;
+        v3 = byte_or0(frames, j);
         j += 1;
     }
     let ghost h = hd + pn_be(pn, n);

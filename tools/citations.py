@@ -1,8 +1,10 @@
 # citations.py: the citation gate (C1: an RFC-derived rule or close code with no RFC citation). Run as python3 -I.
 #   cite ROOT        every allowed_*err / *_allowed_err spec fn and every exec fn that pins a close code carries, in the
 #                    contiguous comment block above it (doc comment and attributes included), a
-#                    `//= https://www.rfc-editor.org/rfc/rfcN#section` line followed by a `//#` quote line. The quote text
-#                    is checked against the RFC by scripts/check-quotes.sh.
+#                    `//= https://www.rfc-editor.org/rfc/rfcN#section` line, no `type=exception` one, followed by a `//#`
+#                    quote that states a rule on failure: a BCP 14 keyword, an error code's name, or a word of RULE below
+#                    (aud-s1: any pair used to pass). The quote text is checked against the RFC by scripts/check-quotes.sh;
+#                    whether it is the rule this fn implements is review's to judge.
 #   closes ROOT TSV  every exec fn that pins a close code is the fn column (crate module fn) of some row of TSV.
 # A close-code fn is an exec fn (tools/acceptance.py's scanner) whose ensures contain `close_spec() == Some((app, code, reason))`
 # with anything but a bare parameter name in `code` (a literal, a codes.rs constant, a call to a mapping spec fn such as
@@ -10,6 +12,7 @@
 # that no other part of the ensures mentions (it echoes the stored code), pins nothing here (callers do).
 # Fails closed: no allowed predicate, no close-code fn, no codes.rs constant or an unreadable input is an error.
 import importlib.util
+import itertools
 import os
 import re
 import sys
@@ -99,6 +102,7 @@ def scan(root):
 
 
 CITE = re.compile(r'^\s*//= https://www\.rfc-editor\.org/rfc/rfc\d+#\S+\s*$')
+RULE = re.compile(r'\b(?:MUST|REQUIRED|SHALL|SHOULD|RECOMMENDED|MAY|OPTIONAL|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|errors?|alerts?|malformed)\b')
 
 
 def cited(f, ln):
@@ -109,15 +113,17 @@ def cited(f, ln):
     blk.reverse()
     for n, l in enumerate(blk):
         if CITE.match(l):
-            rest = [x for x in blk[n + 1:] if not re.match(r'\s*//= \w+=', x)]
-            if rest and re.match(r'\s*//#', rest[0]):
+            rest = blk[n + 1:]
+            notes = list(itertools.takewhile(lambda x: re.match(r'\s*//= \w+=', x), rest))
+            quote = itertools.takewhile(lambda x: re.match(r'\s*//#', x), rest[len(notes):])
+            if not any('type=exception' in x for x in notes) and RULE.search(' '.join(x.strip()[3:] for x in quote)):
                 return True
     return False
 
 
 def cite(root):
     preds, closes = scan(root)
-    bad = ['%s:%d: %s has no `//= https://www.rfc-editor.org/rfc/..#..` citation with a `//#` quote in the comment block above it'
+    bad = ['%s:%d: %s has no `//= https://www.rfc-editor.org/rfc/..#..` citation with a `//#` quote of a rule on failure in the comment block above it'
            % (os.path.relpath(f, root), ln, n) for f, ln, n in preds + closes if not cited(f, ln)]
     if bad:
         die('\n'.join(bad))
@@ -136,9 +142,12 @@ def rows(root, tsv):
         segs = k.split('::')
         i = next((j for j in range(1, len(segs)) if segs[j][:1].isupper()), None)
         return '::'.join([segs[0]] + segs[i:]) if i is not None else segs[0] + '::' + segs[-1]
-    have |= {short(h) for h in have}
+    n = {}
+    for p in {p for _, _, p in closes}:
+        n[short(p)] = n.get(short(p), 0) + 1
+    have |= {short(h) for h in have if n.get(short(h), 0) < 2}  # one row cannot name two close-code fns of one name
     bad = ['%s:%d: close-code fn %s has no row in tools/mutants.tsv (crate module fn); add a delete-the-close or wrong-code mutant'
-           % (os.path.relpath(f, root), ln, p) for f, ln, p in closes if p not in have and short(p) not in have]
+           % (os.path.relpath(f, root), ln, p) for f, ln, p in closes if p not in have and (n[short(p)] > 1 or short(p) not in have)]
     if bad:
         die('\n'.join(bad))
     print('citations: %d close-code fns, each named by a mutant row' % len(closes))

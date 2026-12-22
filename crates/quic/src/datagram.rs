@@ -277,8 +277,8 @@ pub open spec fn out_packet_sized(p: SpecOutPacket) -> bool {
 /// no Source Connection ID in a short header.
 pub open spec fn out_packet_wf(p: SpecOutPacket, largest_acked: Option<u64>) -> bool {
     &&& out_packet_sized(p)
-    &&& pn_len_ok(p.pn, largest_acked, p.pn_len as nat)
-    &&& forall|m: nat| 1 <= m < p.pn_len ==> !pn_len_ok(p.pn, largest_acked, m)
+    &&& p.pn_len == 4
+    &&& pn_len_ok(p.pn, largest_acked, 4)
     &&& p.pn_len + plaintext_len(p) >= MIN_PN_AND_PAYLOAD
     &&& p.kind is OneRtt ==> p.scid.len() == 0
 }
@@ -562,10 +562,8 @@ pub fn add_sample_padding(p: &mut OutPacket)
         final(p)@.pn_len + plaintext_len(final(p)@) >= MIN_PN_AND_PAYLOAD,
 {
     let f = frames_byte_len(&p.frames, p.kind);
-    let used = p.pn_len as usize + f + p.padding;
-    if used < MIN_PN_AND_PAYLOAD {
-        p.padding = MIN_PN_AND_PAYLOAD - p.pn_len as usize - f;
-    }
+    // the CT root `pad_to`: no branch on the packet number length (RFC 9001 §9.5)
+    p.padding = pad_to(p.pn_len, f, p.padding, MIN_PN_AND_PAYLOAD);
 }
 
 proof fn lemma_take_step(s: Seq<SpecOutPacket>, j: int)
@@ -731,6 +729,134 @@ pub fn pad_datagram(d: &mut OutDatagram, target: usize)
         assert(d.packets@ =~= ps0.update(i as int, p));
         assert(d@.packets =~= pad_result(s, i as int, target as nat));
         assert(d@.packets[i as int].padding - s[i as int].padding == x);
+    }
+}
+
+/// A long header whose Length already takes two bytes grows by exactly the padding added.
+pub proof fn lemma_long_pad_len(p: SpecOutPacket, x: nat)
+    requires
+        is_long(p),
+        64 <= length_field(p),
+        length_field(p) + x < 16384,
+    ensures
+        out_packet_len(padded(p, x)) == out_packet_len(p) + x,
+        length_field(padded(p, x)) == length_field(p) + x,
+{
+    assert(rfc_varint_min_len(length_field(p) as u64) == 2);
+    assert(rfc_varint_min_len(length_field(padded(p, x)) as u64) == 2);
+}
+
+/// Packet 0 padded by `x`, with its length grown by `x`, grows the sequence's length by `x`.
+proof fn lemma_len_pad0(s: Seq<SpecOutPacket>, x: nat)
+    requires
+        s.len() >= 1,
+        out_packet_len(padded(s[0], x)) == out_packet_len(s[0]) + x,
+    ensures
+        packets_len(s.update(0, padded(s[0], x))) == packets_len(s) + x,
+    decreases s.len(),
+{
+    let t = s.update(0, padded(s[0], x));
+    if s.len() == 1 {
+        assert(t.drop_last() =~= s.drop_last());
+    } else {
+        assert(t.drop_last() =~= s.drop_last().update(0, padded(s.drop_last()[0], x)));
+        lemma_len_pad0(s.drop_last(), x);
+    }
+}
+
+/// Ruling P6F2-R1: pads a long-header packet so its Length is at least 64, which takes the 2-byte varint, so the
+/// 1200-byte padding `pad_first` adds later grows the packet by exactly its own size and can fill any gap.
+pub fn add_len_padding(p: &mut OutPacket)
+    requires
+        out_packet_sized(old(p)@),
+        is_long(old(p)@),
+    ensures
+        final(p)@ == padded(old(p)@, (final(p)@.padding - old(p)@.padding) as nat),
+        final(p)@.padding >= old(p)@.padding,
+        length_field(final(p)@) >= 64,
+        length_field(old(p)@) >= 64 ==> final(p)@ == old(p)@,
+        length_field(old(p)@) < 64 ==> out_packet_len(final(p)@) <= 114,
+        out_packet_sized(final(p)@),
+        forall|la: Option<u64>| #[trigger] out_packet_wf(old(p)@, la) ==> out_packet_wf(final(p)@, la),
+{
+    let f = frames_byte_len(&p.frames, p.kind);
+    // the CT root `pad_to`: Length is at least 64 when the packet number, frames and padding span 64 less the tag
+    p.padding = pad_to(p.pn_len, f, p.padding, 64 - AEAD_TAG_LEN);
+    proof {
+        assert(rfc_varint_min_len(64u64) == 2);
+    }
+}
+
+/// Ruling P6F2-R1: pads packet 0, a long header with a 2-byte Length, by the gap to `target`, so the
+/// datagram is exactly `target` bytes; returns the padding added.
+#[verifier::spinoff_prover]
+pub fn pad_first(d: &mut OutDatagram, target: usize) -> (x: usize)
+    requires
+        1 <= old(d)@.packets.len() <= 3,
+        out_datagram_sized(old(d)@),
+        out_datagram_len(old(d)@) <= target,
+        target <= MAX_DATAGRAM,
+        is_long(old(d)@.packets[0]),
+        length_field(old(d)@.packets[0]) >= 64,
+    ensures
+        x == target - out_datagram_len(old(d)@),
+        final(d)@.path == old(d)@.path,
+        final(d)@.packets == old(d)@.packets.update(0, padded(old(d)@.packets[0], x as nat)),
+        out_packet_len(final(d)@.packets[0]) == out_packet_len(old(d)@.packets[0]) + x,
+        out_datagram_len(final(d)@) == target,
+        out_datagram_sized(final(d)@),
+        forall|la: Option<u64>|
+            #[trigger] out_packet_wf(old(d)@.packets[0], la) ==> out_packet_wf(final(d)@.packets[0], la),
+{
+    let ghost s = old(d)@.packets;
+    let total = datagram_len(d);
+    let x = target - total;
+    proof {
+        lemma_overhead(s[0]);
+        assert(out_packet_len(s[0]) <= packets_len(s)) by {
+            lemma_packets_ge_first(s);
+        }
+        lemma_long_pad_len(s[0], x as nat);
+        lemma_len_pad0(s, x as nat);
+    }
+    // In place (no front shift): swap packet 0 out for an empty placeholder, pad it, swap it back.
+    let mut p = OutPacket {
+        kind: PacketKind::Initial,
+        dcid: Vec::new(),
+        scid: Vec::new(),
+        pn: 0,
+        pn_len: 1,
+        frames: Vec::new(),
+        padding: 0,
+        spin: false,
+    };
+    d.packets.set_and_swap(0, &mut p);
+    p.padding = p.padding + x;
+    d.packets.set_and_swap(0, &mut p);
+    proof {
+        assert(d.packets@[0]@ == padded(s[0], x as nat));
+        assert(d@.packets =~= s.update(0, padded(s[0], x as nat)));
+        assert forall|i: int| 0 <= i < d@.packets.len() implies out_packet_sized(#[trigger] d@.packets[i]) by {
+            if i > 0 {
+                assert(d@.packets[i] == s[i]);
+            }
+        }
+    }
+    x
+}
+
+/// The first packet's length is part of the whole's.
+proof fn lemma_packets_ge_first(s: Seq<SpecOutPacket>)
+    requires
+        s.len() >= 1,
+    ensures
+        out_packet_len(s[0]) <= packets_len(s),
+    decreases s.len(),
+{
+    if s.len() > 1 {
+        lemma_packets_ge_first(s.drop_last());
+    } else {
+        assert(s.drop_last().len() == 0);
     }
 }
 

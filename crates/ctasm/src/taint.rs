@@ -40,15 +40,16 @@ pub enum FlagT { Pub, Sec, Undef }
 /// offset no public interval covers is secret. Intervals may overlap and need not be sorted.
 pub struct RegionTaint { pub region: Region, pub ivs: Vec<(i128, i128, bool)> }
 
-/// What set the flags, while neither they nor the registers named (nor, for `Slot`, memory) have changed since:
+/// What set the flags, while neither they nor the registers named (nor, for `Slot` and `SlotImm`, memory) have changed since:
 /// `cmp a, b` (`b` a register or an immediate) or `test a, a` at width `w`; `Res`: an ALU, INC, DEC or NEG result
 /// now in `a` (ZF is `a == 0` at width `w`); `Slot`: a 64-bit `cmp a, [o]` (`swap`: `cmp [o], a`) against the
 /// 8-byte stack slot at offset `o` (§15.2 N1); `Car`: a 64-bit `add a, b` (`sub`: `sub a, b`), `b` a register or an
 /// immediate, the result now in `a`: ZF as `Res`, CF the carry (C1, SDM ADD, SUB: `a < b` after `add`, `a + b >= 2^64`
-/// after `sub`, on the current values). A `jcc`, `cmovcc` or `setcc` on those flags refines the named ranges.
+/// after `sub`, on the current values); `SlotImm`: a 64-bit `cmp [o], k` of the 8-byte stack slot at offset `o`
+/// with an immediate, which refines a view's length the slot holds. A `jcc`, `cmovcc` or `setcc` on those flags refines the named ranges.
 #[derive(PartialEq, Eq, Clone, Copy)]
 pub enum CmpFact { Cmp { w: Width, a: Gpr, b: Opnd }, Test { w: Width, a: Gpr }, Res { w: Width, a: Gpr }, Slot { a: Gpr, o: i128, swap: bool },
-    Car { a: Gpr, b: Opnd, sub: bool } }
+    Car { a: Gpr, b: Opnd, sub: bool }, SlotImm { o: i128, k: i64 } }
 
 /// The abstract state at one pc: 16 GPRs, 6 flags (cf pf af zf sf of), 16 XMM registers' lane masks (bit `k` is
 /// byte `k`), the region maps, the stack slots (an 8-byte value at a stack offset, with its kind and range: spilled

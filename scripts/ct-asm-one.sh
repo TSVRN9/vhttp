@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/bash --posix
 # ct-asm-one.sh [-b] [root..]: the CT-ASM asm step on single roots, for iterating on a stop (a dev tool, no guarantee:
 # ct-check.sh is the gate). -b first rebuilds ct-front and the shipped build with fresh MIR dumps (about 1 min); without
 # it the last build is reused. Each root (default: every tools/ct-asm-pending.txt root) prints its report line, about
@@ -8,6 +8,7 @@ set -eu
 set -o pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
+front=${CT_FRONT:-$root/target/ct/front/release/ct-front}
 o=${CT_ONE:-$root/target/ct/one}
 crates=byteq,crypto,h3,loader,os,quic,quictls,shell,tls,wire
 mkdir -p "$o"
@@ -32,7 +33,7 @@ for r in $roots; do
     { grep -v '^root' tools/ct-driver/manifest.txt; grep -x "root $r" tools/ct-driver/manifest.txt || true; } > "$o/cm-$n.txt"
     { grep -v '^root' tools/ct-driver/manifest-parsers.txt; grep -x "root $r" tools/ct-driver/manifest-parsers.txt || true; } > "$o/pm-$n.txt"
     rm -f "$o/r-$n.txt"
-    (cd "$o/dumps" && ulimit -v 6291456 && "$root/target/ct/front/release/ct-front" "asm=$bin" mir-crypto.json "$o/r-$n.txt" \
-        mir-tls.json mir-quictls.json mir-quic.json mir-loader.json -- "$o/cm-$n.txt" "$o/pm-$n.txt") 2> "$o/e-$n.txt" || true
+    (cd "$o/dumps" && ulimit -v 6291456 && GLIBC_TUNABLES=glibc.malloc.tcache_count=65000 "$front" "asm=$bin,$o/cm-$n.txt,$o/pm-$n.txt" mir-crypto.json "$o/r-$n.txt" \
+        mir-tls.json mir-quictls.json mir-quic.json mir-loader.json) 2> "$o/e-$n.txt" || true
     if [ -s "$o/r-$n.txt" ]; then sed 's/rule fails at pc 0x0*/@/g' "$o/r-$n.txt"; else echo "error $r: $(tail -n 1 "$o/e-$n.txt")"; fi
 done

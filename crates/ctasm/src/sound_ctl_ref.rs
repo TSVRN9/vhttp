@@ -305,6 +305,42 @@ pub proof fn lemma_refine_slot_ctl(e: Env, f: Frame, a: AbsSt, s: MState, c: Con
     }
 }
 
+/// `refine` after `cmp [o], k`: the slot inside the stack holds the length-relative value its claim describes, so the
+/// cut of its reading holds of it and the length range cut from that holds of the length.
+pub proof fn lemma_refine_simm_ctl(e: Env, f: Frame, a: AbsSt, s: MState, c: Cond, taken: bool, o: i128, k: i64)
+    requires
+        wf(a), s.gpr.len() == 16, ref_ok_ctl(f, a, a, s), a.cmp == Some(CmpFact::SlotImm { o, k }),
+        forall|j: int| 0 <= j < a.stk.len() ==> slot_ok(e, f, #[trigger] a.stk[j], s),
+        cmp_ok(e, f, a.cmp, s), cond(c, s.flags) == Some(taken),
+    ensures ref_ok_ctl(f, a, refine_simm(a, o, k, rel_of(c, taken)), s),
+{
+    reveal(refine_simm);
+    reveal(slot_cmp);
+    lemma_mem_st(s, addr(f, Region::Stack, o as int));
+    let rel = rel_of(c, taken);
+    if let Some(v) = slot_at(a.stk, o as int) {
+        if let Kind::Ptr(Region::Len(vk)) = v.kind {
+            let vy = nvw(a.lens, v, Width::W8);
+            if vk < a.lens.len() && fits(Width::W8, vy) {
+                let j = lemma_slot_at(a.stk, o as int);
+                assert(slot_ok(e, f, a.stk[j], s));
+                let y = read64(s, addr(f, Region::Stack, o as int))->Some_0;
+                let kk = k as int % wmod(Width::W8) as int;
+                lemma_nvw(f, a.lens, v, y, Width::W8);
+                lemma_fits_ctl(f, Width::W8, vy, y);
+                lemma_rel_cmp_ctl(s.flags, c, taken, y as int, kk);
+                lemma_cut_imm_ctl(f, vy.range, rel, kk, y as int);
+                let rg = cut_imm(vy.range, rel, kk);
+                reveal(lens_ok);
+                let d = choose|z: int| #[trigger] ptr_off(f, Region::Len(vk), z, y) && v.range.lo <= z <= v.range.hi
+                    && lt_ok(f, v.range.lt, z);
+                lemma_len_cut(a.lens[vk as int], v.range, rg, f.views[vk as int].1 as int, d, y as int);
+                assert(lens_ok(f, refine_simm(a, o, k, rel).lens));
+            }
+        }
+    }
+}
+
 /// The refined register claims and length ranges describe the same registers and lengths.
 pub proof fn lemma_refine_vals_ctl(e: Env, f: Frame, a: AbsSt, s: MState, c: Cond, taken: bool)
     requires wf(a), s.gpr.len() == 16, lens_ok(f, a.lens), forall|k: int| 0 <= k < 16 ==> val_ok(f, #[trigger] a.gpr[k], s.gpr[k]),
@@ -319,6 +355,7 @@ pub proof fn lemma_refine_vals_ctl(e: Env, f: Frame, a: AbsSt, s: MState, c: Con
         Some(CmpFact::Test { w, a: x }) | Some(CmpFact::Res { w, a: x }) => lemma_refine_test_ctl(e, f, a, s, c, taken, w, x),
         Some(CmpFact::Slot { a: x, o, swap }) => lemma_refine_slot_ctl(e, f, a, s, c, taken, x, o, swap),
         Some(CmpFact::Car { a: x, .. }) => lemma_refine_test_ctl(e, f, a, s, c, taken, Width::W8, x),
+        Some(CmpFact::SlotImm { o, k }) => lemma_refine_simm_ctl(e, f, a, s, c, taken, o, k),
         _ => {},
     }
 }

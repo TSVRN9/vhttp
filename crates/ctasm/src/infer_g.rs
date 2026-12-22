@@ -39,7 +39,10 @@ pub const WCAP: usize = 96;
 /// Facts kept per entry (INF-5: 64, was 256; with NUMB2's unpivoted points entries filled 256 and gjoin's searches
 /// spent open_ct_into's fuel; `facts_of` keeps the best-ranked ones).
 pub const FCAP: usize = 64;
-pub const GW: u64 = 6;
+/// Joins of an entry before a join drops the facts whose constant it would loosen: `r <= L + c` with `r` a loop's counter
+/// loosened once per iteration up to the sixth, and each time every callee below was walked again
+/// (docs/rca/2026-12-22-ctasm-creeping-bounds.md).
+pub const GW: u64 = 2;
 /// Rounds `emit` may take: a dropped fact reaches the entries that lean on it one backward jump a round.
 pub const EROUNDS: u64 = 256;
 /// Row operations per root (`infer_gfm`'s fuel): the gdom attempt's cost bound. 300M (INF-3): above the 217M the p256
@@ -83,7 +86,7 @@ fn gnone() -> GRel { GRel { fs: Vec::new(), cs: Vec::new() } }
 /// `ts` over `Post`, zero terms dropped and a variable named twice summed (`add %r9,%r9`'s no-wrap fact `r9 + r9 <= ..`:
 /// a row matches a target by one term a variable, so emission found no witness and cut the fact).
 fn post_of(ts: &Vec<(Var, i128)>) -> Vec<(EV, i128)> {
-    let mut out: Vec<(EV, i128)> = Vec::new();
+    let mut out: Vec<(EV, i128)> = Vec::with_capacity(ts.len());
     let mut k = 0;
     while k < ts.len()
         invariant k <= ts.len(),
@@ -99,7 +102,7 @@ fn post_of(ts: &Vec<(Var, i128)>) -> Vec<(EV, i128)> {
 fn var_of(ts: &Vec<(EV, i128)>, g: i128) -> Option<Vec<(Var, i128)>>
     requires g > 0,
 {
-    let mut out: Vec<(Var, i128)> = Vec::new();
+    let mut out: Vec<(Var, i128)> = Vec::with_capacity(ts.len());
     let mut k = 0;
     while k < ts.len()
         invariant k <= ts.len(), g > 0,
@@ -1075,7 +1078,7 @@ fn facts_pass(e: &Edge, bw: &Vec<Row>, rk: &Vec<usize>, fs: &mut Vec<GF>, lim: u
             match var_of(&r.ts, g) {
                 Some(ts) => {
                     let pt = post_of(&ts);
-                    if pt.len() > 0 && !dominated(bw, &pt, c) && !boxed(bw, &pt, c, pts) && !has_fact(fs, &ts, c) && same_vars(fs, &ts) < lim {
+                    if pt.len() > 0 && !has_fact(fs, &ts, c) && same_vars(fs, &ts) < lim && !dominated(bw, &pt, c) && !boxed(bw, &pt, c, pts) {
                         fs.push(GF { ts, c });
                     }
                 },
@@ -2461,6 +2464,29 @@ fn zmod(ts: &Vec<(EV, i128)>, m: i128) -> bool {
     true
 }
 
+/// `x - y` is zero (`m == 0`) or has every coefficient a multiple of `m`: `ev_comb`'s answer without the sum (most
+/// pairs `pair_bound` tries fail here).
+fn sub_zero(x: &Vec<(EV, i128)>, y: &Vec<(EV, i128)>, m: i128) -> bool {
+    if m < 0 { return false; }
+    let mut k = 0;
+    while k < x.len()
+        invariant k <= x.len(), m >= 0,
+        decreases x.len() - k,
+    {
+        match x[k].1.checked_sub(coef(y, x[k].0)) { Some(d) => if d != 0 && (m == 0 || d % m != 0) { return false; }, None => return false }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < y.len()
+        invariant k <= y.len(), m >= 0,
+        decreases y.len() - k,
+    {
+        if y[k].1 != 0 && (m == 0 || y[k].1 % m != 0) && coef(x, y[k].0) == 0 { return false; }
+        k += 1;
+    }
+    true
+}
+
 /// `x` and `y` share a variable.
 fn meets(x: &Vec<(EV, i128)>, y: &Vec<(EV, i128)>) -> bool {
     let mut k = 0;
@@ -2499,20 +2525,14 @@ fn pair_bound(rows: &Vec<Row>, g: &Vec<(EV, i128)>, m: i128, budget: &mut u64) -
                             *budget = *budget - 1;
                             let rb = &rows[bb];
                             if meets(&rb.ts, &rr) && -CLIM < rb.c && rb.c < CLIM {
-                                match ev_comb(&rr, 1, &rb.ts, -1) {
-                                    Some(r2) => {
-                                        let ok2 = if m == 0 { r2.len() == 0 } else { zmod(&r2, m) };
-                                        if ok2 {
-                                            match (ev_comb(&ra.ts, 1, &rb.ts, 1), ix_comb(&ra.li, 1, &rb.li, 1), ix_comb(&ra.le, 1, &rb.le, 1)) {
-                                                (Some(d), Some(li), Some(le)) => match ra.c.checked_add(rb.c) {
-                                                    Some(c) => { if d.len() > 0 && c > i128::MIN { out.push((d, -c, li, le)); } },
-                                                    None => {},
-                                                },
-                                                _ => {},
-                                            }
-                                        }
-                                    },
-                                    None => {},
+                                if sub_zero(&rr, &rb.ts, m) {
+                                    match (ev_comb(&ra.ts, 1, &rb.ts, 1), ix_comb(&ra.li, 1, &rb.li, 1), ix_comb(&ra.le, 1, &rb.le, 1)) {
+                                        (Some(d), Some(li), Some(le)) => match ra.c.checked_add(rb.c) {
+                                            Some(c) => { if d.len() > 0 && c > i128::MIN { out.push((d, -c, li, le)); } },
+                                            None => {},
+                                        },
+                                        _ => {},
+                                    }
                                 }
                             }
                             bb += 1;
@@ -2720,7 +2740,8 @@ fn keep_ok(f: &GRel, b: &AbsState, c: &AbsState) -> GRel {
 }
 
 /// Record successor `b` (facts `f`) at `pc`: covered, joined into an entry, or a new entry; the changed entry is queued.
-fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, f: GRel) {
+/// Over a backward jump, `end_lp` is the address after it: `[pc, end_lp)` is the loop (else it is `pc`).
+fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, end_lp: u64, b: AbsState, f: GRel) {
     let b = crate::infer_norm::live_x(b);
     let lb = crate::infer::lower_bound(&st.at, pc);
     let mut k = lb;
@@ -2743,7 +2764,9 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
             let mut j = join_x(&st.at[k].1, &s, dd >= 3);
             if dd >= 3 {
                 let jn = join_x(&st.at[k].1, &s, false);
+                let w = clone_state(&j);
                 j = crate::infer::thr_ctx_x(img, &mut st.cache, pc, &s, &jn, j);
+                if pc < end_lp { j = crate::infer::loop_pull(&crate::infer::loop_consts(img, pc, end_lp), &jn, &w, j); }
             }
             j = crate::infer_norm::wide_x(j);
             j.rel = none();
@@ -2763,7 +2786,10 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
                 let gc = clone_grel(&g);
                 st.at.set(k, (pc, j));
                 st.gs.set(k, g);
-                if !same { st.work.push((pc, c, gc)); }
+                if !same {
+                    unqueue(&mut st.work, pc, &c);
+                    st.work.push((pc, c, gc));
+                }
                 return;
             }
         }
@@ -2782,6 +2808,18 @@ fn absorb(img: &Image, seed: &Seed, d: u64, st: &mut GSt, pc: u64, b: AbsState, 
         st.at.insert(end, (pc, s));
         st.gs.insert(end, g);
         st.work.push((pc, c, gc));
+    }
+}
+
+/// Drops the queued older states of the entry at `pc` that is now `c`: the queue holds the entry once, as it stands.
+fn unqueue(w: &mut Vec<(u64, AbsState, GRel)>, pc: u64, c: &AbsState) {
+    let mut k = w.len();
+    while k > 0
+        invariant k <= w.len(),
+        decreases k,
+    {
+        k -= 1;
+        if w[k].0 == pc && crate::infer_call::chain_eq(&w[k].1, c) { w.remove(k); }
     }
 }
 
@@ -2912,6 +2950,7 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
             decreases succ.len() - j,
         {
             let b = &succ[j].1;
+            let end_lp = if succ[j].0 <= pc && matches!(i, Instr::Jcc { .. } | Instr::Jmp { .. }) { pc + n as u64 } else { succ[j].0 };
             let mut fz = st.fuel;
             let e = edge(img, seed, d, i, pc, n as u64, &s, &ga, j, b, &mut fz);
             st.fuel = fz;
@@ -2938,7 +2977,7 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
                             let w = wins(&nb);
                             let mut f = facts_of(&e, &w);
                             if matches!(i, Instr::Jcc { .. }) { view_links(&cat_rows(&rows_of(&f), &w), nb.lens.len(), &mut f); }
-                            absorb(img, seed, d, &mut st, succ[j].0, nb, f);
+                            absorb(img, seed, d, &mut st, succ[j].0, end_lp, nb, f);
                             if !nar { left = 0; }
                             else if let Some(t) = tgt_of(&st.at, succ[j].0, &e.nb) {
                                 let (_, nb, _) = pick(&e.ws, &e.rows, &e.nb, b, &st.at[t].1);
@@ -2947,12 +2986,14 @@ fn run(img: &Image, sym: u64, seed: &Seed, fuel: u64, d: u64, caps: bool, used: 
                         }
                     }
                 },
-                None => absorb(img, seed, d, &mut st, succ[j].0, clone_state(b), gnone()),
+                None => absorb(img, seed, d, &mut st, succ[j].0, end_lp, clone_state(b), gnone()),
             }
             j += 1;
         }
     }
     if st.used { *used = true; }
+    #[cfg(not(verus_keep_ghost))]
+    crate::gdbg::stat("run", &st, GFUEL - st.fuel);
     Ok((st, need, fuel))
 }
 
@@ -3428,7 +3469,17 @@ pub fn ginfer(img: &Image, sym: u64, seed: &Seed, fuel: u64) -> Result<Cert, Vec
 /// entry's facts lean on narrowed windows that the edges' snaps do not see, so a root that fails with them is
 /// inferred again without when it used them (`used`).
 fn ginfer1(img: &Image, sym: u64, seed: &Seed, fuel: u64, caps: bool, used: &mut bool) -> Result<Cert, Vec<u8>> {
-    let (_, need, left) = match run(img, sym, seed, fuel, MAX_STACK as u64 + 128, caps, used) { Ok(x) => x, Err(e) => { return Err(e); } };
+    let (mut st, need, left) = match run(img, sym, seed, fuel, MAX_STACK as u64 + 128, caps, used) { Ok(x) => x, Err(e) => { return Err(e); } };
+    // The depth bounds the stack accesses and shapes no state, so the fixpoint of the deepest stack is as a rule the one
+    // of the stack it needs: its witnesses are made at that depth, and only where they fail is it run again.
+    st.fuel = GFUEL;
+    if let Ok((g, g0)) = emit(img, sym, seed, need, &mut st) {
+        if st.used { *used = true; }
+        #[cfg(not(verus_keep_ghost))]
+        crate::gdbg::stat("emit at once", &st, GFUEL - st.fuel);
+        return Ok(Cert { at: st.at, depth: need, g, g0: Some(g0) });
+    }
+    if st.fuel == 0 { if st.used { *used = true; } return Err(cat(b"gdom fuel (witnesses)", b"")); }
     match run(img, sym, seed, left, need, caps, used) {
         Ok((mut st, need2, _)) => {
             let depth = if need2 > need { need2 } else { need };
@@ -3437,6 +3488,8 @@ fn ginfer1(img: &Image, sym: u64, seed: &Seed, fuel: u64, caps: bool, used: &mut
             st.fuel = GFUEL;
             let r = emit(img, sym, seed, depth, &mut st);
             if st.used { *used = true; }
+            #[cfg(not(verus_keep_ghost))]
+            crate::gdbg::stat("emit", &st, GFUEL - st.fuel);
             let (g, g0) = match r { Ok(x) => x, Err(e) => { return Err(e); } };
             Ok(Cert { at: st.at, depth, g, g0: Some(g0) })
         },

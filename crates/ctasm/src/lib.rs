@@ -141,3 +141,5 @@ pub mod gdbg;
 pub mod infer_gprune;
 pub mod pipeline;
 pub mod pipeline_x;
+// ct-front's command line, last so that its axioms' ids do not move the proofs above
+pub mod front;

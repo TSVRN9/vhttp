@@ -896,20 +896,6 @@ proof fn lemma_desc_pieces_empty()
     reveal(bl_pieces_s);
 }
 
-/// QC6A-R2, R5 (RFC 9002 A.10: one space per `on_timeout` call): one space's loss pass (`on_lost_b`, `loss_time_b` and
-/// a `loss_delay`) and a PTO (`pto_period`, `probe_ok`, `on_pto_fired_b`, a `loss_delay`) cost at most `0x8000`, an
-/// eighth of `x_conn(0)`, which leaves the rest of the call its timers and paths.
-pub proof fn lemma_timeout_room()
-    ensures
-        (c_st_lost() + x_rec(0)) + (c_st_first() + x_rec(0)) + x_rec(0) + 4 * x_rec(0) <= 0x8000,
-        x_conn(0) == 0x4_0000,
-{
-    lemma_rec_cost_values();
-    lemma_conn_cost_values();
-    assert(c_st_lost() == 1408) by (compute);
-    assert(c_st_first() == 22) by (compute);
-}
-
 // =====================================================================================================================
 // The per-space workers: one store and the recovery state, borrowed apart
 // =====================================================================================================================
@@ -1506,6 +1492,7 @@ impl RecSpaces {
             forall|k: PacketKind| self.view().space_gen[sp(k)] > 0 ==> (#[trigger] self.store(k)).ents().len() == 0,
     {
         self.rec.lemma_wf_r();
+        self.rec.lemma_api_wf();
         assert forall|k: PacketKind| #[trigger] self.store(k).wf() by {
             match k {
                 PacketKind::Initial => {},
@@ -2580,18 +2567,20 @@ impl RecSpaces {
         }
     }
 
-    /// Whether space `k` owes a probe, and whether a record can be taken (`Recovery::probe_state_core`).
-    pub fn probe_state_core(&self, k: PacketKind) -> (r: (bool, bool))
+    /// Whether space `k` owes a probe, and whether a record can be taken once `n` more are
+    /// (`Recovery::probe_state_core`).
+    pub fn probe_state_core(&self, k: PacketKind, n: u64) -> (r: (bool, bool))
         requires
             self.wf(),
+            n <= 3,
         ensures
             r.0 == (self.view().probes_owed[sp(k)] > 0),
-            r.1 == (self.view().records_total < MAX_RECORDS),
+            r.1 == (self.view().records_total + n < if r.0 { MAX_RECORDS } else { N_DATA }),
     {
-        self.rec.probe_state_core(k)
+        self.rec.probe_state_core(k, n)
     }
 
-    /// The recovery state, for its `&self` queries (`send_room`, `probe_ok`, `loss_delay`, `pto_period`,
+    /// The recovery state, for its `&self` queries (`window_room`, `probe_ok`, `loss_delay`, `pto_period`,
     /// `has_backlog`).
     pub fn rec(&self) -> (r: &Recovery)
         ensures

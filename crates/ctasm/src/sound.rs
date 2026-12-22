@@ -221,9 +221,13 @@ pub open spec fn cmp_ok(e: Env, f: Frame, c: Option<CmpFact>, s: MState) -> bool
         Some(CmpFact::Test { w, a }) | Some(CmpFact::Res { w, a }) =>
             s.flags.zf == Some(s.gpr[gpr_index(a) as int] as int % wmod(w) as int == 0),
         Some(CmpFact::Slot { a, o, swap }) => slot_cmp(e, f, o as int, swap, s.gpr[gpr_index(a) as int], s.flags, s.mem),
+        Some(CmpFact::SlotImm { o, k }) => slot_cmp(e, f, o as int, true, imm64(k), s.flags, s.mem),
         Some(CmpFact::Car { a, b, sub }) => car_ok(sub, s.gpr[gpr_index(a) as int], opv(b, s.gpr), s.flags),
     }
 }
+
+/// An immediate's 64-bit value.
+pub open spec fn imm64(k: i64) -> u64 { (k as int % wmod(Width::W8) as int) as u64 }
 
 /// A carry fact's second operand: a register's value or an immediate's 64-bit value.
 pub open spec fn opv(b: Opnd, g: Seq<u64>) -> Option<int> {

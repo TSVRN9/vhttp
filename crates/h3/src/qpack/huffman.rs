@@ -692,7 +692,7 @@ proof fn lemma_encode_len(s: Seq<u8>)
     }
 }
 
-/// A Huffman string of `len` bytes decodes to at most `8·len/5` bytes: `huffman_decode_w`'s capacity.
+/// A Huffman string of `len` bytes decodes to at most `8·len/5` bytes: `huffman_decode`'s capacity.
 pub proof fn lemma_decoded_len(input: Seq<u8>, s: Seq<u8>)
     requires
         rfc_huffman_decodes(input, s),
@@ -867,12 +867,12 @@ fn feed_bit(
     (ok, sym, Ghost(1))
 }
 
-/// `huffman_decode_w`'s charge where it returns `None`: the free of `out`.
+/// `huffman_decode`'s charge where it returns `None`: the free of `out`.
 spec fn c_hfree() -> nat {
     1
 }
 
-/// The cost constant of `huffman_decode_w`: per input byte, its read and 8 bit steps of at most 3 units, and `out`'s
+/// The cost constant of `huffman_decode`: per input byte, its read and 8 bit steps of at most 3 units, and `out`'s
 /// zero-fill (`CapVec::new` of `8·len/5` bytes, ruling R8: at most 2 per input byte).
 #[verifier::inline]
 pub open spec fn c_huff() -> nat {
@@ -881,9 +881,9 @@ pub open spec fn c_huff() -> nat {
 
 /// Decodes a Huffman-coded string literal (RFC 7541 §5.2); `None` on any decoding error. The output is created at its
 /// most, `8·len/5` bytes (every code is at least 5 bits), so no push reallocates.
-// One bit per step with a per-length window lookup, a constant factor over a nibble or byte state table
-// (carryover cat-C15-stream-parse's rewrite).
-pub fn huffman_decode_w(input: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
+// One bit per step with a per-length window lookup, a constant factor over a nibble or byte state table. Off the
+// server's path: `SectionDec` decodes Huffman per byte as the bytes arrive.
+pub fn huffman_decode(input: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
     requires
         input@.len() <= usize::MAX / 8,
     ensures
@@ -1120,7 +1120,14 @@ fn feed_bit_b(
     (ok, sym)
 }
 
-/// `huffman_decode_w` on the Budget API (FD-7): the same decode, its cost taken from the budget.
+//= https://www.rfc-editor.org/rfc/rfc7541#section-5.2
+//# A padding strictly longer than 7 bits MUST be treated as a decoding error.
+//= https://www.rfc-editor.org/rfc/rfc7541#section-5.2
+//# A padding not corresponding to the most significant bits of the code for the EOS symbol MUST be treated as a
+//# decoding error.
+//= https://www.rfc-editor.org/rfc/rfc7541#section-5.2
+//# A Huffman-encoded string literal containing the EOS symbol MUST be treated as a decoding error.
+/// `huffman_decode` on the Budget API (FD-7): the same decode, its cost taken from the budget.
 pub fn huffman_decode_w_b(input: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
     requires
         input@.len() <= usize::MAX / 8,
@@ -1244,16 +1251,6 @@ pub fn huffman_decode_w_b(input: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (
         tick(Tracked(bud), 1);  // c_hfree()
         None
     }
-}
-
-pub fn huffman_decode(input: &[u8]) -> (r: Option<Vec<u8>>)
-    requires
-        input@.len() <= usize::MAX / 8,
-    ensures
-        r matches Some(s) ==> rfc_huffman_decodes(input@, s@),
-        r is None ==> forall|s: Seq<u8>| !rfc_huffman_decodes(input@, s),
-{
-    huffman_decode_w(input).0
 }
 
 // =============================================================================

@@ -29,6 +29,17 @@ verus! {
 /// `finish` leave room for one within `x_pump`.
 pub const RESP_PER_UNIT: u64 = 1;
 
+/// What the shell's own table work in one unit ticks at most: the slot taken out and put back, a ring pop and two pushes
+/// (one unit each, exact in their ensures) and the path scan (`PATH_SCAN`). It fits the slack between a connection
+/// call's stated cost and its share `x_q` (`lemma_q_le`), so no share grew for it.
+pub const SHELL_OPS: u64 = 0x100;
+
+/// What one scan of a slot's path addresses ticks at most (`impl_units::path_for`): `ADDR_CMP` per path.
+pub const PATH_SCAN: u64 = 80;
+
+/// One address comparison: 19 bytes and the step.
+pub const ADDR_CMP: u64 = 20;
+
 /// The bytes one `poll_cid_updates` is charged for at `UPDATES_CAP` updates.
 pub open spec fn poll_bytes() -> nat {
     UPDATES_CAP as nat * (MAX_CID_LEN as nat + 16)
@@ -73,10 +84,11 @@ pub proof fn lemma_envelope_values()
         x_q(0) == 0x200_0000 + 0x20_0000_0000 + 0x1_0000 * 25,
         x_rt() == 0x400 * 20 * 34 + 0x1_0000,
         super::draw::x_draw() == 24 * x_rt(),
-        x_tm() <= 9,
+        2 <= x_tm() <= 9,
         c_resp() == 0x1_0000,
         x_tail() <= 910_000_000_000,
         x_finish() <= 1_600_000_000_000,
+        quic::api::route::x_route_remove(ROUTE_N as nat) == 14 * x_rt(),
 {
     quictls::api::lemma_qs_cost_values();
     quic::api::cost::lemma_conn_cost_values();
@@ -102,7 +114,7 @@ pub proof fn lemma_q_mono(d: nat, m: nat)
         m <= quictls::api::mem_qs(),
     ensures
         quictls::api::x_qs_bytes(d, m) <= x_q(d),
-        quictls::api::x_qs_call(m) <= x_q(0),
+        quictls::api::x_qs_call(m) + SHELL_OPS <= x_q(0),
 {
     h3::api_spec::h3_height::lemma_cost_log2_mono(m, quictls::api::mem_qs());
     quictls::api::lemma_qs_cost_values();
@@ -183,10 +195,18 @@ pub proof fn lemma_q_le(d1: nat, d2: nat, m: nat)
         m <= quictls::api::mem_qs(),
     ensures
         quictls::api::x_qs_bytes(d1, m) <= x_q(d2),
-        quictls::api::x_qs_call(m) <= x_q(0),
+        d1 < d2 ==> quictls::api::x_qs_bytes(d1, m) + SHELL_OPS <= x_q(d2),
+        quictls::api::x_qs_call(m) + SHELL_OPS <= x_q(0),
 {
     lemma_q_mono(d1, m);
+    quictls::api::lemma_qs_cost_values();
     let a = quictls::api::c_qs_byte();
+    if d1 < d2 {
+        assert(a * (d1 + 1) + a <= a * (d2 + 1)) by (nonlinear_arith)
+            requires
+                d1 < d2,
+        ;
+    }
     assert(a * (d1 + 1) <= a * (d2 + 1)) by (nonlinear_arith)
         requires
             d1 <= d2,

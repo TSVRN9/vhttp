@@ -60,7 +60,7 @@ fn push_c(v: &mut Vec<LCX>, c: LCX)
 fn one_x(p: EV, x: i128) -> (r: Vec<(EV, i128)>)
     ensures etsv(r@) == seq![(p, x as int)],
 {
-    let mut r = Vec::new();
+    let mut r = Vec::with_capacity(1);
     r.push((p, x));
     proof { assert(etsv(r@) =~= seq![(p, x as int)]); }
     r
@@ -69,7 +69,7 @@ fn one_x(p: EV, x: i128) -> (r: Vec<(EV, i128)>)
 fn two_x(p: EV, x: i128, q: EV, y: i128) -> (r: Vec<(EV, i128)>)
     ensures etsv(r@) == seq![(p, x as int), (q, y as int)],
 {
-    let mut r = Vec::new();
+    let mut r = Vec::with_capacity(2);
     r.push((p, x));
     r.push((q, y));
     proof { assert(etsv(r@) =~= seq![(p, x as int), (q, y as int)]); }
@@ -87,7 +87,7 @@ fn d2_x(p: EV, q: EV) -> (r: Vec<(EV, i128)>)
 fn aff_ts_x(d: Gpr, x: Aff) -> (r: Vec<(EV, i128)>)
     ensures etsv(r@) == aff_eq(d, x).ts,
 {
-    let mut r = Vec::new();
+    let mut r = Vec::with_capacity(3);
     r.push((EV::Post(Var::G(d)), 1i128));
     r.push((EV::Pre(Var::G(x.y)), -(x.sy as i128)));
     r.push((EV::Pre(Var::G(x.z)), -(x.sz as i128)));

@@ -58,7 +58,7 @@ fn push_lf(out: &mut Vec<LFX>, ts: Vec<(EV, i128)>, c: i128)
 fn t1(x: EV, k: i128) -> (r: Vec<(EV, i128)>)
     ensures etsv(r@) == seq![(x, k as int)],
 {
-    let mut v = Vec::new();
+    let mut v = Vec::with_capacity(1);
     v.push((x, k));
     proof { assert(etsv(v@) =~= seq![(x, k as int)]); }
     v
@@ -67,7 +67,7 @@ fn t1(x: EV, k: i128) -> (r: Vec<(EV, i128)>)
 fn t2(x: EV, a: i128, y: EV, b: i128) -> (r: Vec<(EV, i128)>)
     ensures etsv(r@) == seq![(x, a as int), (y, b as int)],
 {
-    let mut v = Vec::new();
+    let mut v = Vec::with_capacity(2);
     v.push((x, a));
     v.push((y, b));
     proof { assert(etsv(v@) =~= seq![(x, a as int), (y, b as int)]); }
@@ -327,7 +327,7 @@ pub fn p_bound_x(a: &AbsState, b: &AbsState) -> (r: Option<PremX>)
 fn pre_ts_x(ts: &Vec<(Var, i128)>) -> (r: Vec<(EV, i128)>)
     ensures etsv(r@) == pre_ts(tsv(ts@)),
 {
-    let mut r: Vec<(EV, i128)> = Vec::new();
+    let mut r: Vec<(EV, i128)> = Vec::with_capacity(ts.len());
     let mut q: usize = 0;
     while q < ts.len()
         invariant 0 <= q <= ts@.len(), r@.len() == q,

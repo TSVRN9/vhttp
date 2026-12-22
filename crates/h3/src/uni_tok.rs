@@ -67,7 +67,7 @@ pub open spec fn views(s: Seq<UniTokEvent>) -> Seq<SpecUniEvent> {
 pub const UNI_BUF_CAP: usize = 1040;
 
 /// The token queue's capacity (a ByteQueue of `2 * 24` bytes): a type varint (under 8 bytes), a frame header (16)
-/// with a GOAWAY or MAX_PUSH_ID payload (at most 8), or a QPACK instruction (at most 11).
+/// with a CANCEL_PUSH, GOAWAY or MAX_PUSH_ID payload (at most 8), or a QPACK instruction (at most 11).
 pub const UNI_TOK_CAP: usize = 24;
 
 /// The control buffer between steps: an incomplete frame header, or an incomplete frame that passed its header
@@ -207,8 +207,8 @@ proof fn lemma_views_split(s1: Seq<UniTokEvent>, s2: Seq<UniTokEvent>, a: int)
 /// One peer-initiated unidirectional stream.
 pub struct UniTok {
     kind: UniKind,
-    /// Received bytes not yet consumed: part of the type varint, or one incomplete frame header (with a GOAWAY or
-    /// MAX_PUSH_ID payload) or QPACK instruction. A SETTINGS frame holds only its header here: its payload is folded
+    /// Received bytes not yet consumed: part of the type varint, or one incomplete frame header (with a CANCEL_PUSH,
+    /// GOAWAY or MAX_PUSH_ID payload) or QPACK instruction. A SETTINGS frame holds only its header here: its payload is folded
     /// as it arrives (`sets`). Capacity `UNI_TOK_CAP`.
     buf: ByteQueue,
     ctrl: CtrlState,
@@ -283,19 +283,6 @@ impl UniTok {
         &&& self.buf.wf()
         &&& self.kind == kind_of_bytes(self.all@)
         &&& !self.done ==> wf_live(*self)
-    }
-
-    /// The stream's memory is a constant while it takes data (`uni_bytes_max()`).
-    pub proof fn lemma_bytes(&self)
-        requires
-            self.wf(),
-            !self.done(),
-        ensures
-            self.bytes() <= uni_bytes_max(),
-    {
-        self.buf.lemma_wf();
-        lemma_wf_unfold(*self);
-        self.sets.lemma_bytes();
     }
 
     /// The memory facts every call keeps, an error included (F-H3 cutover: a connection keeps a failed stream until
@@ -864,8 +851,8 @@ spec fn consumed(
 }
 
 /// The control stream's token state, by mode. Between frames (no SETTINGS payload under way) the token queue holds an
-/// incomplete header, or the incomplete frame of a GOAWAY or MAX_PUSH_ID whose header passed its checks (the other
-/// types leave the queue at their header: SETTINGS into payload mode, the rest into `skip`), and a SETTINGS pair
+/// incomplete header, or the incomplete frame of a CANCEL_PUSH, GOAWAY or MAX_PUSH_ID whose header passed its checks
+/// (the other types leave the queue at their header: SETTINGS into payload mode, the rest into `skip`), and a SETTINGS pair
 /// machine that has not been started is fresh. In payload mode the queue holds exactly the SETTINGS header, and
 /// `sets` has folded the `pay` bytes that arrived.
 spec fn ctl_rep(s: UniTok) -> bool {
@@ -873,7 +860,7 @@ spec fn ctl_rep(s: UniTok) -> bool {
         &&& s.buf@.len() < UNI_TOK_CAP
         &&& !s.ctrl.settings ==> s.sets@ == set_init() && s.sets.used() == 0
         &&& match rfc_frame_header(s.buf@) {
-            Some((_, ty, _)) => ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID,
+            Some((_, ty, _)) => ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID,
             None => true,
         }
     } else {
@@ -1462,7 +1449,8 @@ proof fn lemma_wf_ctl(s: UniTok)
         held(s) == s.buf@,
         s.buf@.len() < UNI_TOK_CAP,
         !s.ctrl.settings ==> s.sets@ == set_init() && s.sets.used() == 0,
-        rfc_frame_header(s.buf@) matches Some((_, ty, _)) ==> ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID,
+        rfc_frame_header(s.buf@) matches Some((_, ty, _)) ==> ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty
+            == FRAME_MAX_PUSH_ID,
         split_ok(s.all@, s.seen0@, s.emitted@, s.kind, s.ctrl, s.skip, s.buf@),
         s.skip > 0 ==> s.buf@.len() == 0,
 {
@@ -1472,8 +1460,8 @@ proof fn lemma_wf_ctl(s: UniTok)
     reveal(live);
 }
 
-/// A byte that leaves the control stream still waiting: an incomplete header, or the incomplete frame of a GOAWAY or
-/// MAX_PUSH_ID.
+/// A byte that leaves the control stream still waiting: an incomplete header, or the incomplete frame of a CANCEL_PUSH,
+/// GOAWAY or MAX_PUSH_ID.
 proof fn lemma_ctl_wait(s0: UniTok, s1: UniTok, c: u8, e: Seq<UniTokEvent>)
     requires
         wf_live(s0),
@@ -1492,8 +1480,8 @@ proof fn lemma_ctl_wait(s0: UniTok, s1: UniTok, c: u8, e: Seq<UniTokEvent>)
         s1.buf@ == s0.buf@.push(c),
         s1.buf.wf(),
         s1.buf.cap() == UNI_TOK_CAP,
-        rfc_frame_header(s1.buf@) matches Some((h, ty, len)) ==> (ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID)
-            && rfc_control_header_error(s1.ctrl, ty, len) is None && s1.buf@.len() < h + len,
+        rfc_frame_header(s1.buf@) matches Some((h, ty, len)) ==> (ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty
+            == FRAME_MAX_PUSH_ID) && rfc_control_header_error(s1.ctrl, ty, len) is None && s1.buf@.len() < h + len,
         s1.buf@.len() < UNI_TOK_CAP,
     ensures
         byte_ok(s0, s1, c, e, e, Ok(())),
@@ -2270,8 +2258,8 @@ spec fn pushed(s0: UniTok, s1: UniTok, c: u8, h: nat, ty: u64, len: u64) -> bool
 impl UniTok {
     /// One byte `c` of a control stream between frames (no SETTINGS payload under way, nothing to skip): it joins the
     /// token queue, and the frame header is parsed when it completes. A complete header decides the frame: an error; a
-    /// SETTINGS frame starts its payload (`rem`, folded by `set_byte_b`) or, with no payload, completes; a GOAWAY or
-    /// MAX_PUSH_ID frame waits for its payload (at most 8 bytes) and then completes; any other frame's payload is
+    /// SETTINGS frame starts its payload (`rem`, folded by `set_byte_b`) or, with no payload, completes; a CANCEL_PUSH,
+    /// GOAWAY or MAX_PUSH_ID frame waits for its payload (at most 8 bytes) and then completes; any other frame's payload is
     /// skipped. At most one event.
     #[verifier::spinoff_prover]
     fn ctl_tok_b(&mut self, c: u8, events: &mut CapVec<UniTokEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
@@ -2358,7 +2346,7 @@ impl UniTok {
         if ty == FRAME_SETTINGS {
             return self.ctl_settings_b(c, ty, len, hdr_len, Ghost(s0), events, Tracked(bud));
         }
-        if ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID {
+        if ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID {
             return self.ctl_small_b(c, ty, len, hdr_len, Ghost(s0), events, Tracked(bud));
         }
         // Any other frame: its payload is skipped as it arrives.
@@ -2415,7 +2403,8 @@ impl UniTok {
         proof {
             lemma_wf_ctl(s0);
             assert(e0.take(e0.len() as int) =~= e0);
-            // a SETTINGS header completes where it ends: an earlier complete header was GOAWAY or MAX_PUSH_ID
+            // a SETTINGS header completes where it ends: an earlier complete header was CANCEL_PUSH,
+            // GOAWAY or MAX_PUSH_ID
             if rfc_frame_header(s0.buf@) is Some {
                 lemma_frame_header_prefix(s0.buf@, seq![c]);
                 assert(b2 =~= s0.buf@ + seq![c]);
@@ -2460,14 +2449,14 @@ impl UniTok {
         Ok(())
     }
 
-    /// A complete header of type GOAWAY or MAX_PUSH_ID (`pushed`): the frame completes with its payload (at most 8
-    /// bytes), which is parsed and applied, one event.
+    /// A complete header of type CANCEL_PUSH, GOAWAY or MAX_PUSH_ID (`pushed`): the frame completes with its payload
+    /// (at most 8 bytes), which is parsed and applied: an error (every CANCEL_PUSH) or one event.
     #[verifier::spinoff_prover]
     fn ctl_small_b(&mut self, c: u8, ty: u64, len: u64, hdr_len: usize, Ghost(s0): Ghost<UniTok>, events: &mut CapVec<UniTokEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires
             old(bud).n() >= c_uni() - 22,
             pushed(s0, *old(self), c, hdr_len as nat, ty, len),
-            ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID,
+            ty == FRAME_CANCEL_PUSH || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID,
             old(events).wf(),
             old(events)@.len() < old(events).cap(),
         ensures
@@ -2552,6 +2541,8 @@ impl UniTok {
                 events.push(UniTokEvent::PeerMaxPushId(id));
                 false
             },
+            // We promised no push, so its push ID was never mentioned (RFC 9114 §7.2.3).
+            Frame::CancelPush(_) => true,
             _ => {
                 proof {
                     reveal(rfc_frame_payload);

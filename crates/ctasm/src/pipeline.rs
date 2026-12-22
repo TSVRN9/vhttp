@@ -1,7 +1,8 @@
 //! The pipeline (docs/design/ct-asm.md §4, §10, CTASM-R15): the executable's bytes, the MIR dumps and the CT
 //! manifests in, the report out, with `asm_report_sound` in its ensures. The dumps and manifests are read with
 //! ctmir's verified parser, schema decoder and policy parser, so a root and its declared labels here are exactly
-//! ct-check's (`ctmir::pipeline::declared`, CTASM-R12). `ct-front asm=<elf>` (the existing I/O shell) calls it.
+//! ct-check's (`ctmir::pipeline::declared`, CTASM-R12). `ct-front asm=<elf>` (the existing I/O shell) runs
+//! `ctasm::front`, whose verified main calls it.
 //!
 //! Report lines:
 //! ```text

@@ -73,8 +73,22 @@ fn fill_local_tp_sets_ids() {
     assert!(is_local_tp_ok(&r));
 }
 
+/// After a Retry (§7.3) the caller names the original DCID; the Initial's DCID is then the Retry's SCID.
+#[test]
+fn fill_local_tp_after_retry() {
+    let tp = TransportParams { original_destination_connection_id: Some(vec![0xd0; 18]), ..ltp() };
+    assert!(is_local_tp_ok(&tp));
+    let r = ids().fill_local_tp(&tp, [0x11; 16]);
+    assert_eq!(r.original_destination_connection_id, Some(vec![0xd0; 18]));
+    assert_eq!(r.retry_source_connection_id, Some(S1.to_vec()));
+    assert_eq!(r.initial_source_connection_id, Some(L.to_vec()));
+    assert_eq!(ids().fill_local_tp(&ltp(), [0x11; 16]).retry_source_connection_id, None);
+}
+
 #[test]
 fn local_tp_rules() {
+    assert!(is_local_tp_ok(&TransportParams { original_destination_connection_id: Some(vec![0; 20]), ..ltp() }));
+    assert!(!is_local_tp_ok(&TransportParams { original_destination_connection_id: Some(vec![0; 21]), ..ltp() }));
     assert!(is_local_tp_ok(&ltp()));
     assert!(!is_local_tp_ok(&TransportParams { initial_max_streams_uni: 2, ..ltp() }));
     assert!(!is_local_tp_ok(&TransportParams { initial_max_streams_uni: 101, ..ltp() }));

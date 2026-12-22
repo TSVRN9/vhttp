@@ -3,7 +3,7 @@ byteq 9
 crypto 85
 ctasm 1
 ctcore 73
-ctmir 51
+ctmir 72
 h3 122
 loader 6
 os 1

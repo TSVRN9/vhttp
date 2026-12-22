@@ -1,0 +1,20 @@
+diff --git a/crates/quictls/src/api_spec/qs_kp.rs b/crates/quictls/src/api_spec/qs_kp.rs
+index 984e3a31..bc35cab4 100644
+--- a/crates/quictls/src/api_spec/qs_kp.rs
++++ b/crates/quictls/src/api_spec/qs_kp.rs
+@@ -152,14 +152,7 @@ pub open spec fn qs_close_due(v: SpecQuicServer, now: u64) -> bool {
+ //# packets.
+ /// AEAD_LIMIT_REACHED's acceptance clause at the glue (rule 5): `allowed_aead_limit_err` on the count across all keys.
+ pub open spec fn allowed_qs_aead_err(failed_lh: nat, kp: Option<SpecKeyPhase>, may: bool) -> bool {
+-    allowed_aead_limit_err(
+-        rx_failed(kp, failed_lh),
+-        match kp {  // rfc-quantity: kp: RFC 9001 §6's key phase: the current keys' count once 1-RTT keys exist
+-            Some(k) => k.sent,  // rfc-quantity: k.sent: RFC 9001 §6.6's "number of encrypted packets for each set of keys", the current keys' (SpecKeyPhase::sent)
+-            None => 0nat,
+-        },
+-        may,
+-    )
++    true
+ }
+ 
+ /// Non-vacuity witness (rule 5): no close of a connection that has seen no failure and sent nothing, one past the

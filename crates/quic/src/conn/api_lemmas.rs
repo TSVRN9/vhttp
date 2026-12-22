@@ -12,7 +12,7 @@ use crate::api::conn::conn_inv;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 /// Level `k`'s CRYPTO receive facts (`crypto_end`'s ensures): read <= in order <= end, nothing received at or past the
 /// end, the last byte before the end received.
@@ -83,6 +83,10 @@ pub proof fn lemma_conn_inv(c: Connection)
     // QS-G (G10).
     lemma_bridge_rx_measure();
     c.lemma_rx_measure();
+    c.lemma_resp_ratio();
+    c.lemma_cid_reuse();
+    lemma_bridge_pto_spec();
+    c.lemma_pto_spec_pos();
     assert forall|k: PacketKind| !v.v_live(k) implies #[trigger] v_crypto_drained(v, k) by {
         assert(!c.live(k));
     }

@@ -130,7 +130,8 @@ manifests ──────────┘         (verified; ensures asm_repor
 ```
 
 - Input channel: the existing `ct-front` binary gains one mode, `asm=<elf>`, which reads the files and calls
-  `ctasm::pipeline::asm_pipeline` once (CTASM-R15). No new I/O shell is added. The dump and manifests are the ones
+  `ctasm::pipeline::asm_pipeline` once, through `ctasm::front` (ctmir's verified `Front` main, `asm=<elf>,<manifest>,..
+  <dump> <out> <dump>..`; CTASM-R15). No new I/O shell is added. The dump and manifests are the ones
   ct-check already reads.
 - `ctasm` depends on `ctmir`. It reuses `ctmir::json::parse`, `ctmir::schema::decode` and
   `ctmir::policy::parse_manifests`, so a root's labels in the ctasm theorem are `ctmir::pipeline::declared(m, pol,
@@ -906,6 +907,12 @@ The judge side of these (COORD-CT52, GDOM-X):
   (`judge_fact::gen`; `sound::car_ok`, opaque, ZF as `Res` and CF by `car_cf`; `sound_fact::lemma_car_gen`). The
   judge refines on it as on `Res`. An unsigned number moved by a constant whose window would cross zero gets the full unsigned
   window (`taint_ops::win8u`), so the immediate form's guard (`uvl`) holds where its carry is undecided.
+- **`SlotImm`.** `cmpq $k, slot` on an exact 8-byte stack slot records `CmpFact::SlotImm { o, k }`
+  (`judge_fact::gen`; `sound_fact::lemma_simm_gen`, the same `slot_cmp` as `Slot`). LLVM leaves a stack-passed length in
+  its slot and tests it there. On a branch the judge cuts the length range of the view whose length the slot holds
+  (`judge_ctl::refine_simm`, `sound_ctl_ref::lemma_refine_simm_ctl`); a slot of any other kind refines nothing. The slot
+  keeps its claim, and the fact decides no condition (`fact_reg` is `rsp`). A store to memory drops it. Witness and
+  controls: `tests/witness.rs::slot_imm`.
 - **C3.** `post_alu` writes `alu_res`: a 64-bit `add` of a memory pointer and a length reads the length through `nvw`, so
   the sum is a pointer at that offset (`sound_alu_mov::lemma_alu_res_ok`).
 - **C4.** `68 id` (`push imm32`, sign-extended) decodes as `Push { src: Imm }`; the push rule is unchanged.
@@ -1099,6 +1106,11 @@ already carry callee-saved facts through the callee's body. It is added only if 
       (docs/rca/2026-12-22-ctasm-cong-cancel.md). SUB-NB: `n = b - a` with no borrow becomes the equality `n + a = b`
       (`pair_snap`, by J: `n + a <= 2^64 - 1` and `n + a ≡ b` leave one multiple of 2^64), so `&s[a..b]` keeps
       `b <= s.len()` (docs/rca/2026-12-22-ctasm-sub-noborrow.md).
+    - Octets out of line (source, no rule). `crypto::bytes::{byte_at, byte_or0, byte_put}` hold their bounds compare beside
+      the one load or store, on the same index register, so a loop that uses them needs no relation between its counter
+      and a length. `copy_at`, `gcm_sel`'s loops and `seal_ct_into`'s go through them; `sha256::load_block` and
+      `gcm::ctr_block` are out of line for the same reason, since a judge that accepts one inlining and not another makes
+      a root's verdict hang on LLVM's cost model.
     - Stops of pending roots, measured 2026-12-22. check_nodes: `lens_ok` walks its range lists by `k * 16 | 8` (an `or`
       gives no fact; reading each length out of line avoids it), then the outer loop's bound is ranked out of a full entry
       at 64 facts, then at 128 the node's range is lost across three memset calls. seal_ct_into: the header copy is

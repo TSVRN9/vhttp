@@ -49,7 +49,10 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         keys: &[Option<KeyPair>; 3],
         Tracked(b): Tracked<&mut Budget>,
     ) -> (r: Option<Self>) {
-        H3ServerG::<C, H>::accept(d, path, now, rand, tp, keys, Tracked(b))
+        match H3ServerG::<C, H>::accept(d, path, now, rand, tp, keys, Tracked(b)) {
+            Some((s, _)) => Some(s),
+            None => None,
+        }
     }
 
     fn receive(

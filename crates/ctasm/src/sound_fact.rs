@@ -54,7 +54,7 @@ verus! {
 pub open spec fn kept_by(c: CmpFact, s: MState, t: MState) -> bool {
     &&& t.flags == s.flags
     &&& forall|r: Gpr| #[trigger] names(c, r) ==> t.gpr[gpr_index(r) as int] == s.gpr[gpr_index(r) as int]
-    &&& c is Slot ==> t.mem == s.mem
+    &&& (c is Slot || c is SlotImm) ==> t.mem == s.mem
 }
 
 /// §15.4 `lemma_cmp_keep`: a step that writes neither the flags nor the fact's operands keeps `cmp_ok`.
@@ -443,6 +443,25 @@ pub proof fn lemma_slot_gen(e: Env, f: Frame, ctx: Ctx, a: AbsSt, i: Instr, nx: 
     assert(t.mem == s.mem && t.gpr == s.gpr);
 }
 
+/// The slot-immediate fact: a 64-bit `cmp` of the exact stack slot `o` with `k` leaves `slot_cmp` against `k`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_simm_gen(e: Env, f: Frame, ctx: Ctx, a: AbsSt, i: Instr, nx: u64, s: MState, o: i128, k: i64)
+    requires
+        desc(e, f, a, s), rel_ok(e, f, a, s), s.rip == wrap(f.b + nx), gen(e, a, i, nx) == Some(CmpFact::SlotImm { o, k }),
+        exec_instr(ctx, i, s) is Some,
+    ensures cmp_ok(e, f, Some(CmpFact::SlotImm { o, k }), exec_instr(ctx, i, s)->Some_0.0),
+{
+    hide(desc);
+    reveal(slot_cmp);
+    let m: Mem = match i { Instr::Alu { dst: Opnd::Mem(m), .. } => m, _ => arbitrary() };
+    lemma_slot_read(e, f, a, s, m, nx, o);
+    let t = exec_instr(ctx, i, s)->Some_0.0;
+    assert(exec_instr(ctx, i, s) == alu_exec(i, s));
+    let y = read64(mem_st(s.mem), addr(f, Region::Stack, o as int))->Some_0;
+    lemma_flags_cmp_alu_mov(Width::W8, y, imm64(k));
+    assert(t.mem == s.mem && t.gpr == s.gpr);
+}
+
 // ---- CMOVcc and SETcc ----
 
 /// §15.4 `lemma_cmov_ref`: CMOVcc's result is described by the join of the two refined operands.
@@ -530,6 +549,7 @@ pub proof fn lemma_fin_cmp(e: Env, f: Frame, ctx: Ctx, i: Instr, nx: u64, a: Abs
         match gen(e, a, i, nx) {
             Some(CmpFact::Res { w, a: r }) => lemma_res_flags(e, f, ctx, a, i, nx, s, w, r),
             Some(CmpFact::Slot { a: x, o, swap }) => lemma_slot_gen(e, f, ctx, a, i, nx, s, x, o, swap),
+            Some(CmpFact::SlotImm { o, k }) => lemma_simm_gen(e, f, ctx, a, i, nx, s, o, k),
             Some(CmpFact::Car { a: r, b, sub }) => lemma_car_gen(e, f, ctx, a, i, nx, s, r, b, sub),
             Some(_) => {
                 assert(false) by { assert(gen(e, a, i, nx) is None || gen(e, a, i, nx)->Some_0 is Res || gen(e, a, i, nx)->Some_0 is Slot); }

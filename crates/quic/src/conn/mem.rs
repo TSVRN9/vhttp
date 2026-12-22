@@ -31,9 +31,11 @@ pub open spec fn opt_len(o: Option<Seq<u8>>) -> nat {
     }
 }
 
-/// Transport parameters: their two CID buffers (the reset token is inline).
+/// Transport parameters: their three CID buffers (the reset token is inline).
 pub open spec fn tp_bytes(t: SpecTp) -> nat {
-    opt_len(t.original_destination_connection_id) + opt_len(t.initial_source_connection_id)
+    opt_len(t.original_destination_connection_id) + opt_len(t.initial_source_connection_id) + opt_len(
+        t.retry_source_connection_id,
+    )
 }
 
 pub open spec fn local_cids_bytes(l: LocalCids) -> nat {
@@ -66,6 +68,7 @@ impl Connection {
             paths,
             lc,
             idle: _,
+            hs_dl: _,
             recv_i,
             recv_h,
             recv_1,
@@ -129,7 +132,7 @@ impl Connection {
 /// The small tables' most: handshake CIDs, transport parameters, paths, close reason, ACK ranges, CIDs both ways,
 /// the CID update payloads and the registered tokens.
 pub open spec fn small_mem() -> nat {
-    2 * (MAX_CID_LEN as nat) + 2 * 2 * (MAX_CID_LEN as nat) + crate::path::paths_mem() + 64 + 3 * (RANGE_BYTES as nat)
+    2 * (MAX_CID_LEN as nat) + (3 + 2) * (MAX_CID_LEN as nat) + crate::path::paths_mem() + 64 + 3 * (RANGE_BYTES as nat)
         * (MAX_ACK_RANGES as nat) + (LOCAL_ENTRY_BYTES as nat) * (ISSUE_CAP_ACTIVE as nat) + (EVER_ENTRY_BYTES as nat)
         * (ISSUE_CAP_LIFETIME as nat) + 8 * (ISSUE_CAP_LIFETIME as nat) + (PEER_CID_CAP as nat) * (PEER_ENTRY_BYTES
         as nat + MAX_CID_LEN as nat) + 8 * 2 * (PEER_CID_CAP as nat) + (CID_UPDATES_CAP as nat) * (MAX_CID_LEN as nat)
@@ -160,7 +163,7 @@ impl Connection {
             self.wf(),
         ensures
             self.ids@.odcid.len() + self.ids@.client_scid.len() <= 2 * (MAX_CID_LEN as nat),
-            tp_bytes(self.local_tp@) <= 2 * (MAX_CID_LEN as nat),
+            tp_bytes(self.local_tp@) <= 3 * (MAX_CID_LEN as nat),
             (match self.peer_tp {
                 Some(t) => tp_bytes(t@),
                 None => 0,
@@ -247,10 +250,10 @@ impl Connection {
     {
         reveal(parts::wf_streams);
         if let Some(s) = self.streams {
-            s.lemma_heap_bytes();
+            Streams::lemma_heap_bytes(&s);
         }
         if let Some(d) = self.dead {
-            d.lemma_heap_bytes();
+            DeadStreams::lemma_heap_bytes(&d);
         }
     }
 
@@ -305,11 +308,11 @@ pub proof fn lemma_conn_mem_sum()
     ensures
         conn_mem_sum() <= crate::api::cost::conn_mem_cap(),
 {
-    assert(small_mem() == 4928) by (compute_only);
+    assert(small_mem() == 4948) by (compute_only);
     assert(ctx_mem() == 303424) by (compute_only);
     assert(crate::recovery::spaces::rec_spaces_mem() == 655360) by (compute_only);
     assert(CID_UPDATES_CAP == 34) by (compute_only);
-    assert(conn_mem_sum() == 2455965 + 2488616 + 0x10_0000) by (compute_only);
+    assert(conn_mem_sum() == 2455985 + 2488616 + 0x10_0000) by (compute_only);
     crate::api::cost::lemma_conn_cost_values();
 }
 

@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # stub-gate.sh [--strict] [ROOT]: rule 8's stub gate (docs/rca/2026-12-09-placeholder-vacuous-guarantee.md). Every
@@ -31,10 +31,12 @@ list=$(printf '%s\n' "$hits" | while IFS= read -r h; do
     if [ -z "$id" ]; then echo "BAD $f:$n: not \`// SC-STUB: <carryover id>\` alone on its line"; continue; fi
     awk -F '\t' -v id="$id" '$1 == id && $3 == "open" { ok = 1 } END { exit !ok }' "$rows" \
         || { echo "BAD $f:$n: $id is no open row of docs/carryovers.tsv"; continue; }
-    sed -n "$((n + 1))p" "$root/$f" | grep -q '\bfn\b' || { echo "BAD $f:$n: the next line is no fn"; continue; }
+    sed -n "$((n + 1))p" "$root/$f" | grep '\bfn\b' > /dev/null || { echo "BAD $f:$n: the next line is no fn"; continue; }
     echo "STUB $f:$n: $id"
 done)
-printf '%s\n' "$list" | grep -q '^BAD ' && bad=1
+case "
+$list" in *"
+BAD "*) bad=1 ;; esac
 printf '%s\n' "$list" >&2
 [ "$bad" -eq 0 ] || fail "malformed SC-STUB markers (above)"
 n=$(printf '%s\n' "$list" | grep -c '^STUB ')

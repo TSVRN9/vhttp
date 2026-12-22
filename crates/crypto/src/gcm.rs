@@ -5,6 +5,7 @@ use crate::aes::*;
 use crate::bytes::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::div_mod::*;
+use byteq::wipe::*;
 use vstd::prelude::*;
 
 verus! {
@@ -198,6 +199,8 @@ proof fn bv_shr_zero() by (bit_vector)
 }
 
 // SP 800-38D §6.1: a 16-byte block as a 128-bit big-endian integer.
+// Not inlined: its bounds compare sits beside its loads (CT-ASM), not in the caller's loop counter.
+#[inline(never)]
 #[ct::secret(src)] #[ct::public(off)]
 fn load_be128(src: &[u8], off: usize) -> (r: (u128, Ghost<nat>))
     requires
@@ -413,7 +416,7 @@ fn ghash_padded(
                 forall|k: int| j <= k < 16 ==> buf@[k] == 0u8,
             decreases r - j,
         {
-            buf[j] = data[i + j];
+            buf[j] = byte_at(data, i + j);
             j += 1;
             proof {
                 work = work + 1;
@@ -447,6 +450,8 @@ fn ghash_padded(
 }
 
 // SP 800-38D §6.5, §7.1 step 2: the counter block nonce || [c]_32.
+// Not inlined: hoisted out of `gctr_write`'s loop, the nonce's last word was read by `movss`, which CT-ASM does not decode.
+#[inline(never)]
 #[ct::secret(nonce)] #[ct::public(c)]
 fn ctr_block(nonce: &[u8], c: u32) -> (r: ([u8; 16], Ghost<nat>))
     requires
@@ -663,7 +668,7 @@ pub(crate) fn gctr_write(
                 forall|k: int| 0 <= k < j ==> #[trigger] blk@[k] == x@[off + k] ^ ks@[k],
             decreases n - j,
         {
-            blk[j] = x[off + j] ^ ks[j];
+            blk[j] = byte_at(x, off + j) ^ ks[j];
             j += 1;
         }
         let ghost o = out@;
@@ -746,7 +751,7 @@ pub(crate) fn gctr_write_vec(
                 forall|k: int| 0 <= k < j ==> #[trigger] blk@[k] == x@[off + k] ^ ks@[k],
             decreases n - j,
         {
-            blk[j] = x[off + j] ^ ks[j];
+            blk[j] = byte_at(x, off + j) ^ ks[j];
             j += 1;
         }
         let ghost o = out@;
@@ -927,7 +932,7 @@ pub(crate) fn gcm_tag_exec(
     // SP 800-38D §7.1 step 1: H = CIPH_K(0^128).
     let zero = [0u8; 16];
     assert(zero@ =~= Seq::new(16, |i: int| 0u8));
-    let (hb, Ghost(w1)) = encrypt_rk(rk, Ghost(key), &zero);
+    let (mut hb, Ghost(w1)) = encrypt_rk(rk, Ghost(key), &zero);
     let (h, Ghost(w2)) = load_be128(hb.as_slice(), 0);
     assert(hb@.subrange(0, 16) =~= hb@);
     let ghost pa = aad@ + zero_pad16(aad@);
@@ -979,7 +984,7 @@ pub(crate) fn gcm_tag_exec(
     let (y, Ghost(w6)) = gf128_mul_exec(y ^ lbv, h);
     // SP 800-38D §7.1 step 6: T = GCTR_K(J0, S), one full block.
     let (cb, Ghost(w7)) = ctr_block(nonce, 1);
-    let (ks, Ghost(w8)) = encrypt_rk(rk, Ghost(key), &cb);
+    let (mut ks, Ghost(w8)) = encrypt_rk(rk, Ghost(key), &cb);
     let yb = store_be128(y);
     let ghost mut work: nat = w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8;
     let mut t = [0u8; 16];
@@ -1000,6 +1005,10 @@ pub(crate) fn gcm_tag_exec(
     proof {
         lemma_tag_gctr(key, nonce@, y, yb@, ks@, t@);
     }
+    // H and E_K(J0): the authentication key and the tag's mask (tr-43)
+    wipe16(&mut hb);
+    wipe16(&mut ks);
+    assert(hb@ == zeroed(16) && ks@ == zeroed(16));
     (t, Ghost(work))
 }
 
@@ -1011,12 +1020,14 @@ proof fn bv_ctacc(acc: u8, a: u8, b: u8) by (bit_vector)
 }
 
 /// SP 800-38D §7.2 step 8: whether the 16 bytes of `ct` at `n` differ from the tag `t`, all 16 compared, no early
-/// exit. The one tag compare of every GCM open in this crate.
+/// exit. The one tag compare of every GCM open in this crate. It releases the verdict, so the caller proves first that
+/// the verdict is its own outcome (`ct::outcome`).
 #[inline(never)]
 #[ct::secret(t, ct)] #[ct::public(n)]
 pub(crate) fn tag_ne(t: &[u8; 16], ct: &[u8], n: usize) -> (r: (bool, Ghost<nat>))
     requires
         n + 16 <= ct@.len(),
+        crate::ct::released(ct@.subrange(n as int, n + 16) != t@),
     ensures
         r.0 == (ct@.subrange(n as int, n + 16) != t@),
         r.1@ == 16,
@@ -1110,6 +1121,9 @@ pub fn aes128_gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> (r: V
     // SP 800-38D §7.1 steps 4-7: the tag over A and C; the output is C || T.
     let cs = vstd::slice::slice_subrange(out.as_slice(), 0, pt.len());
     let (t, _) = gcm_tag_exec(&rk, Ghost(key@), nonce, aad, cs);
+    // the key schedule holds the key (tr-43)
+    wipe176(&mut rk);
+    assert(rk@ == zeroed(176));
     copy_at_vec(&mut out, pt.len(), t.as_slice());
     proof {
         lemma_seal_layout(c, z, o1, t@, out@);
@@ -1143,7 +1157,13 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: O
     let (t, _) = gcm_tag_exec(&rk, Ghost(key@), nonce, aad, c);
     assert(t@ == gcm_tag(key@, nonce@, aad@, ct@.subrange(0, ct.len() - 16)));
     // SP 800-38D §7.2 step 8: compare T with T'.
-    if tag_ne(&t, ct, n).0 {
+    proof {
+        crate::ct::outcome(crate::ct::Site::GcmOpen { key, nonce, aad, ct });
+    }
+    let (ne, _) = tag_ne(&t, ct, n);
+    if ne {
+        wipe176(&mut rk);
+        assert(rk@ == zeroed(176));
         return None;
     }
     // SP 800-38D §7.2 step 4: P = GCTR_K(inc32(J0), C), only after the tag matched.
@@ -1152,6 +1172,8 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: O
         lemma_j0(nonce@);
     }
     gctr_write_vec(&rk, Ghost(key@), nonce, 2, c, &mut out);
+    wipe176(&mut rk);
+    assert(rk@ == zeroed(176));
     assert(out@ =~= gctr(key@, inc32(gcm_j0(nonce@)), c@));
     Some(out)
 }

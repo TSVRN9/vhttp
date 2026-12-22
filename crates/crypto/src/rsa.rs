@@ -5,6 +5,7 @@
 use crate::bytes::*;
 #[allow(unused_imports)]
 use crate::sha256::*;
+use byteq::wipe::*;
 use vstd::prelude::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::power::*;
@@ -1133,6 +1134,9 @@ pub fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize, out: &mut [u8]) -> (w: Gh
         lemma_to_mont(limbs(x@, nn), aa, limbs(r2@, nn), rr, ri, mm);
     }
     let (rp, Ghost(w11)) = mod_pow_ct(&x, ds, k, &m, mp, &one, nl, Ghost(ri));
+    // the padded copy of d (tr-43); the caller owns d
+    wipe512(&mut d_be);
+    assert(d_be@ == zeroed(512));
     let (s, Ghost(w12)) = mont_mul_n(&rp, &unit, &m, mp, nl);
     proof {
         lemma_limbs_bound(s@, nn);

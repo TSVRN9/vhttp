@@ -649,8 +649,13 @@ pub fn parse_finished(body: &[u8]) -> (r: Result<[u8; 32], u64>)
             Ok(a) => rfc_finished(body@) == Ok::<Seq<u8>, u64>(a@),
             Err(e) => rfc_finished(body@) == Err::<Seq<u8>, u64>(e),
         },
+        // P3: only a verify_data that is not `Hash.length` bytes is refused, with decode_error.
+        r matches Err(e) ==> e == ALERT_DECODE_ERROR && body@.len() != 32,
 {
     if body.len() != 32 {
+        proof {
+            lemma_finished_err_rule(body@, ALERT_DECODE_ERROR);
+        }
         return Err(ALERT_DECODE_ERROR);
     }
     let mut a = [0u8; 32];

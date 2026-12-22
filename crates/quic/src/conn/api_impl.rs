@@ -67,7 +67,7 @@ impl ConnApi for Connection {
         let ghost er = error;
         proof { Connection::lemma_room_view(*self, crate::crypto_count::plains_crypto(crate::protect::plains_view(packets@))); }
         self.on_datagram_b(path, datagram_len, packets, error, now, rand, Tracked(b));
-        proof { lemma_step_on_datagram(o, *self, path, datagram_len, pk, er, now, rand, Ghost(0)); }
+        proof { lemma_step_on_datagram(o, *self, path, datagram_len, pk, er, now, rand, Ghost(0)); lemma_close_refused(o, *self, crate::protect::plains_view(pk@), error_code(er)); }
     }
 
     fn poll_transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<OutDatagram>) {
@@ -316,6 +316,23 @@ impl ConnApi for Connection {
     fn has_stream_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         proof { lemma_bridge_stream_backlog(); }
         Connection::has_stream_backlog(self)
+    }
+}
+
+/// P4D-PIPE: the key phase's reads (`ConnKpApi`); here because `ConnApi::view` is closed in this module.
+impl crate::api::p4d::ConnKpApi for Connection {
+    fn largest_acked_1rtt(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {
+        proof {
+            lemma_bridge_sent();
+        }
+        self.rs.largest_acked_core(PacketKind::OneRtt)
+    }
+
+    fn pto(&self, Tracked(b): Tracked<&mut Budget>) -> (r: u64) {
+        proof {
+            lemma_bridge_pto_spec();
+        }
+        Connection::pto(self)
     }
 }
 

@@ -77,9 +77,12 @@ fn ix_add(out: &mut Vec<(u64, i128)>, v: u64, a: i128) -> bool {
     true
 }
 
+/// A sum's room: the length of both sides.
+fn cap2(a: usize, b: usize) -> usize { if a <= 4096 && b <= 4096 { a + b } else { 0 } }
+
 /// `kx·x + ky·y`, zero terms dropped, every coefficient small.
 pub fn ev_comb(x: &Vec<(EV, i128)>, kx: i128, y: &Vec<(EV, i128)>, ky: i128) -> Option<Vec<(EV, i128)>> {
-    let mut acc: Vec<(EV, i128)> = Vec::new();
+    let mut acc: Vec<(EV, i128)> = Vec::with_capacity(cap2(x.len(), y.len()));
     let mut k = 0;
     while k < x.len()
         invariant k <= x.len(),
@@ -98,13 +101,24 @@ pub fn ev_comb(x: &Vec<(EV, i128)>, kx: i128, y: &Vec<(EV, i128)>, ky: i128) -> 
         if !ev_add(&mut acc, y[k].0, p) { return None; }
         k += 1;
     }
-    let mut out: Vec<(EV, i128)> = Vec::new();
+    // most sums cancel nothing: `acc` is the answer then (the allocations are half of infer's time)
+    let mut zero = false;
     let mut k = 0;
     while k < acc.len()
         invariant k <= acc.len(),
         decreases acc.len() - k,
     {
         if !sm(acc[k].1) { return None; }
+        if acc[k].1 == 0 { zero = true; }
+        k += 1;
+    }
+    if !zero { return Some(acc); }
+    let mut out: Vec<(EV, i128)> = Vec::with_capacity(acc.len());
+    let mut k = 0;
+    while k < acc.len()
+        invariant k <= acc.len(),
+        decreases acc.len() - k,
+    {
         if acc[k].1 != 0 { out.push(acc[k]); }
         k += 1;
     }
@@ -112,7 +126,7 @@ pub fn ev_comb(x: &Vec<(EV, i128)>, kx: i128, y: &Vec<(EV, i128)>, ky: i128) -> 
 }
 
 pub fn ix_comb(x: &Vec<(u64, i128)>, kx: i128, y: &Vec<(u64, i128)>, ky: i128) -> Option<Vec<(u64, i128)>> {
-    let mut acc: Vec<(u64, i128)> = Vec::new();
+    let mut acc: Vec<(u64, i128)> = Vec::with_capacity(cap2(x.len(), y.len()));
     let mut k = 0;
     while k < x.len()
         invariant k <= x.len(),
@@ -131,13 +145,24 @@ pub fn ix_comb(x: &Vec<(u64, i128)>, kx: i128, y: &Vec<(u64, i128)>, ky: i128) -
         if !ix_add(&mut acc, y[k].0, p) { return None; }
         k += 1;
     }
-    let mut out: Vec<(u64, i128)> = Vec::new();
+    // most sums cancel nothing: `acc` is the answer then (the allocations are half of infer's time)
+    let mut zero = false;
     let mut k = 0;
     while k < acc.len()
         invariant k <= acc.len(),
         decreases acc.len() - k,
     {
         if !sm(acc[k].1) { return None; }
+        if acc[k].1 == 0 { zero = true; }
+        k += 1;
+    }
+    if !zero { return Some(acc); }
+    let mut out: Vec<(u64, i128)> = Vec::with_capacity(acc.len());
+    let mut k = 0;
+    while k < acc.len()
+        invariant k <= acc.len(),
+        decreases acc.len() - k,
+    {
         if acc[k].1 != 0 { out.push(acc[k]); }
         k += 1;
     }
@@ -206,7 +231,7 @@ fn ix_gcd(g: i128, ts: &Vec<(u64, i128)>) -> i128 {
 fn ev_div(ts: &Vec<(EV, i128)>, g: i128) -> Vec<(EV, i128)>
     requires g > 0,
 {
-    let mut out: Vec<(EV, i128)> = Vec::new();
+    let mut out: Vec<(EV, i128)> = Vec::with_capacity(ts.len());
     let mut k = 0;
     while k < ts.len()
         invariant k <= ts.len(), g > 0,
@@ -221,7 +246,7 @@ fn ev_div(ts: &Vec<(EV, i128)>, g: i128) -> Vec<(EV, i128)>
 fn ix_div(ts: &Vec<(u64, i128)>, g: i128) -> Vec<(u64, i128)>
     requires g > 0,
 {
-    let mut out: Vec<(u64, i128)> = Vec::new();
+    let mut out: Vec<(u64, i128)> = Vec::with_capacity(ts.len());
     let mut k = 0;
     while k < ts.len()
         invariant k <= ts.len(), g > 0,
@@ -281,7 +306,7 @@ pub struct Sys { pub ri: Vec<Row>, pub re: Vec<Row>, pub rc: Vec<CRow>, pub dead
 /// `ts` with each variable once and no zero term (NUMB5: `add %r15,%r15`'s effect names `Pre(r15)` twice, and `coef`
 /// reads only the first, so the elimination dropped every `r15` fact).
 fn merge_ts(ts: &Vec<(EV, i128)>) -> Option<Vec<(EV, i128)>> {
-    let mut m: Vec<(EV, i128)> = Vec::new();
+    let mut m: Vec<(EV, i128)> = Vec::with_capacity(ts.len());
     let mut k = 0;
     while k < ts.len()
         invariant k <= ts.len(),
@@ -290,23 +315,30 @@ fn merge_ts(ts: &Vec<(EV, i128)>) -> Option<Vec<(EV, i128)>> {
         if !ev_add(&mut m, ts[k].0, ts[k].1) { return None; }
         k += 1;
     }
-    let mut out: Vec<(EV, i128)> = Vec::new();
+    let mut zero = false;
     let mut k = 0;
     while k < m.len()
         invariant k <= m.len(),
         decreases m.len() - k,
     {
-        if m[k].1 != 0 {
-            if !sm(m[k].1) { return None; }
-            out.push(m[k]);
-        }
+        if m[k].1 == 0 { zero = true; } else if !sm(m[k].1) { return None; }
+        k += 1;
+    }
+    if !zero { return Some(m); }
+    let mut out: Vec<(EV, i128)> = Vec::with_capacity(m.len());
+    let mut k = 0;
+    while k < m.len()
+        invariant k <= m.len(),
+        decreases m.len() - k,
+    {
+        if m[k].1 != 0 { out.push(m[k]); }
         k += 1;
     }
     Some(out)
 }
 
 fn unit(k: usize) -> Vec<(u64, i128)> {
-    let mut v: Vec<(u64, i128)> = Vec::new();
+    let mut v: Vec<(u64, i128)> = Vec::with_capacity(1);
     v.push((k as u64, 1));
     v
 }
@@ -425,30 +457,10 @@ fn crow_sub(cr: &CRow, q: i128, e: &Row) -> Option<CRow> {
     Some(CRow { ts, r, t: cr.t, kc: clone_ix(&cr.kc), ke })
 }
 
-/// Eliminates `v` by the equality row `e` (its coefficient `b` on `v`, removed from the system).
-fn pivot(s: &mut Sys, e: &Row, v: EV) {
+/// `pivot` on the equality rows.
+fn pivot_re(s: &mut Sys, e: &Row, v: EV) {
     let b = coef(&e.ts, v);
     if b == 0 || b == i128::MIN { return; }
-    let ab = if b < 0 { -b } else { b };
-    let mut old = Vec::new();
-    std::mem::swap(&mut old, &mut s.ri);
-    while old.len() > 0
-        invariant b != 0, b != i128::MIN,
-        decreases old.len(),
-    {
-        let r = match old.pop() { Some(r) => r, None => break };
-        if s.fuel > 0 { s.fuel = s.fuel - 1; }
-        let a = coef(&r.ts, v);
-        if a == 0 {
-            s.ri.push(r);
-        } else if s.fuel > 0 {
-            s.fuel = s.fuel - 1;
-            let m = if b > 0 { if a == i128::MIN { 0 } else { -a } } else { a };
-            if m != 0 {
-                match row_comb(&r, ab, e, m) { Some(n) => keep(&mut s.ri, &mut s.dead, n), None => {} }
-            }
-        }
-    }
     let mut old = Vec::new();
     std::mem::swap(&mut old, &mut s.re);
     while old.len() > 0
@@ -470,7 +482,34 @@ fn pivot(s: &mut Sys, e: &Row, v: EV) {
             }
         }
     }
-    let mut old = Vec::new();
+}
+
+/// Eliminates `v` by the equality row `e` (its coefficient `b` on `v`, removed from the system).
+fn pivot(s: &mut Sys, e: &Row, v: EV) {
+    let b = coef(&e.ts, v);
+    if b == 0 || b == i128::MIN { return; }
+    let ab = if b < 0 { -b } else { b };
+    let mut old = Vec::with_capacity(s.ri.len());
+    std::mem::swap(&mut old, &mut s.ri);
+    while old.len() > 0
+        invariant b != 0, b != i128::MIN,
+        decreases old.len(),
+    {
+        let r = match old.pop() { Some(r) => r, None => break };
+        if s.fuel > 0 { s.fuel = s.fuel - 1; }
+        let a = coef(&r.ts, v);
+        if a == 0 {
+            s.ri.push(r);
+        } else if s.fuel > 0 {
+            s.fuel = s.fuel - 1;
+            let m = if b > 0 { if a == i128::MIN { 0 } else { -a } } else { a };
+            if m != 0 {
+                match row_comb(&r, ab, e, m) { Some(n) => keep(&mut s.ri, &mut s.dead, n), None => {} }
+            }
+        }
+    }
+    pivot_re(s, e, v);
+    let mut old = Vec::with_capacity(s.rc.len());
     std::mem::swap(&mut old, &mut s.rc);
     while old.len() > 0
         invariant b != 0, b != i128::MIN,
@@ -533,7 +572,7 @@ fn cpivot(s: &mut Sys, v: EV) {
     if best == s.rc.len() { cdrop(s, v); return; }
     let e = s.rc.remove(best);
     let b = coef(&e.ts, v);
-    let mut old = Vec::new();
+    let mut old = Vec::with_capacity(s.rc.len());
     std::mem::swap(&mut old, &mut s.rc);
     while old.len() > 0
         decreases old.len(),
@@ -553,14 +592,15 @@ fn cpivot(s: &mut Sys, v: EV) {
 /// `2^min(t, z)` (`a·v` is a multiple of it; `cwit_ok` accepts the same row for that modulus). memcpy's
 /// `rdi' = rdi + 8·rcx` then leaves `rdi' ≡ rdi (mod 8)` once `rcx` is gone.
 fn cdrop(s: &mut Sys, v: EV) {
-    let mut old = Vec::new();
+    let mut old = Vec::with_capacity(s.rc.len());
     std::mem::swap(&mut old, &mut s.rc);
     let mut q = 0;
     while q < old.len()
         invariant q <= old.len(),
         decreases old.len() - q,
     {
-        let r = clone_crow(&old[q]);
+        let mut r = CRow { ts: Vec::new(), r: 0, t: 0, kc: Vec::new(), ke: Vec::new() };
+        core::mem::swap(&mut old[q], &mut r);
         q += 1;
         let a = coef(&r.ts, v);
         if a == 0 {
@@ -597,7 +637,7 @@ fn cdrop(s: &mut Sys, v: EV) {
 pub fn fm(s: &mut Sys, v: EV, cap: usize) {
     let mut pos: Vec<Row> = Vec::new();
     let mut neg: Vec<Row> = Vec::new();
-    let mut old = Vec::new();
+    let mut old = Vec::with_capacity(s.ri.len());
     std::mem::swap(&mut old, &mut s.ri);
     while old.len() > 0
         decreases old.len(),
@@ -627,7 +667,7 @@ pub fn fm(s: &mut Sys, v: EV, cap: usize) {
         }
         x += 1;
     }
-    let mut old = Vec::new();
+    let mut old = Vec::with_capacity(s.rc.len());
     std::mem::swap(&mut old, &mut s.rc);
     while old.len() > 0
         decreases old.len(),
@@ -854,18 +894,265 @@ fn fm_cost(s: &Sys, v: EV) -> u64 {
     match p.checked_mul(n) { Some(x) => x, None => u64::MAX }
 }
 
+// ---- the frame equalities at once ----
+
+/// `Pre(v)` becomes `post`: the frame equality `ix`, whose coefficient on `Pre(v)` is `q` (1 or -1).
+struct Ren { pre: EV, post: EV, ix: u64, q: i128 }
+
+/// `r` as a frame equality `Post(v) = Pre(v)` straight from the premises.
+fn ren_of(r: &Row) -> Option<Ren> {
+    if r.ts.len() != 2 || r.c != 0 || r.li.len() != 0 || r.le.len() != 1 || r.le[0].1 != 1 { return None; }
+    let ((x, a), (y, b)) = (r.ts[0], r.ts[1]);
+    if !((a == 1 && b == -1) || (a == -1 && b == 1)) { return None; }
+    match (x, y) {
+        (EV::Pre(v), EV::Post(w)) => if eq_var(v, w) { Some(Ren { pre: x, post: y, ix: r.le[0].0, q: a }) } else { None },
+        (EV::Post(w), EV::Pre(v)) => if eq_var(v, w) { Some(Ren { pre: y, post: x, ix: r.le[0].0, q: b }) } else { None },
+        _ => None,
+    }
+}
+
+fn ren_ix(m: &Vec<Ren>, v: EV) -> (r: usize)
+    ensures r <= m.len(),
+{
+    let mut k = 0;
+    while k < m.len()
+        invariant k <= m.len(),
+        decreases m.len() - k,
+    {
+        if eq_ev(m[k].pre, v) { return k; }
+        k += 1;
+    }
+    m.len()
+}
+
+/// `ts` with every variable of `m` renamed, the frame equalities that takes added to `le`: None when it names none of
+/// them, `Some(None)` when a number is too large.
+fn ren_ts(m: &Vec<Ren>, ts: &Vec<(EV, i128)>, le: &Vec<(u64, i128)>) -> Option<Option<(Vec<(EV, i128)>, Vec<(u64, i128)>)>> {
+    let mut hit = false;
+    let mut k = 0;
+    while k < ts.len() && !hit
+        invariant k <= ts.len(),
+        decreases ts.len() - k,
+    {
+        if is_pre(ts[k].0) && ren_ix(m, ts[k].0) < m.len() { hit = true; }
+        k += 1;
+    }
+    if !hit { return None; }
+    let mut out: Vec<(EV, i128)> = Vec::with_capacity(ts.len());
+    let mut l2: Vec<(u64, i128)> = Vec::with_capacity(cap2(le.len(), ts.len()));
+    let mut k = 0;
+    while k < le.len()
+        invariant k <= le.len(),
+        decreases le.len() - k,
+    {
+        l2.push(le[k]);
+        k += 1;
+    }
+    let mut k = 0;
+    while k < ts.len()
+        invariant k <= ts.len(),
+        decreases ts.len() - k,
+    {
+        let (v, a) = ts[k];
+        if !(is_pre(v) && ren_ix(m, v) < m.len()) && !ev_add(&mut out, v, a) { return Some(None); }
+        k += 1;
+    }
+    // the renamed terms last, in the pivots' order, as pivoting leaves them
+    let mut x = 0;
+    while x < m.len()
+        invariant x <= m.len(),
+        decreases m.len() - x,
+    {
+        let a = coef(ts, m[x].pre);
+        if a != 0 {
+            if a == i128::MIN || !sm(a) || !ev_add(&mut out, m[x].post, a) { return Some(None); }
+            // the row plus `-a·q` times `q·Pre(v) - q·Post(v) == 0`
+            if !ix_add(&mut l2, m[x].ix, if m[x].q == 1 { -a } else { a }) { return Some(None); }
+        }
+        x += 1;
+    }
+    match (ev_comb(&out, 1, &Vec::new(), 1), ix_comb(&l2, 1, &Vec::new(), 1)) { (Some(o), Some(l)) => Some(Some((o, l))), _ => Some(None) }
+}
+
+/// The pivots on the frame equalities `m`, in one pass over the inequality and congruence rows (`pivot_re` did the
+/// equalities): pivoting one by one read every row once per variable, nearly all of an edge's work
+/// (docs/rca/2026-12-22-ctasm-frame-pivots.md). Each pivot turns the rows' order around, and the caps on facts keep the
+/// first ones, so the order is the one `m.len()` pivots leave.
+fn rename(s: &mut Sys, m: &mut Vec<Ren>) {
+    if m.len() == 0 { return; }
+    // the rows naming each variable, so that a pivot visits those alone
+    let n = s.ri.len();
+    let mut at: Vec<Vec<usize>> = Vec::with_capacity(m.len());
+    let mut x = 0;
+    while x < m.len()
+        invariant x <= m.len(), at.len() == x,
+        decreases m.len() - x,
+    { at.push(Vec::new()); x += 1; }
+    let mut k = 0;
+    while k < s.ri.len()
+        invariant k <= s.ri.len(), at.len() == m.len(),
+        decreases s.ri.len() - k,
+    {
+        if s.fuel > 0 { s.fuel = s.fuel - 1; }
+        let ts = &s.ri[k].ts;
+        let mut q = 0;
+        while q < ts.len()
+            invariant q <= ts.len(), at.len() == m.len(),
+            decreases ts.len() - q,
+        {
+            if is_pre(ts[q].0) {
+                let x = ren_ix(m, ts[q].0);
+                if x < m.len() {
+                    let mut l = Vec::new();
+                    std::mem::swap(&mut l, &mut at[x]);
+                    l.push(k);
+                    std::mem::swap(&mut l, &mut at[x]);
+                }
+            }
+            q += 1;
+        }
+        k += 1;
+    }
+    // pivot `x` reads the rows backwards for even `x`; a row with no term is gone
+    let mut x = 0;
+    while x < m.len()
+        invariant x <= m.len(), at.len() == m.len(),
+        decreases m.len() - x,
+    {
+        let back = x % 2 == 0;
+        let l = &at[x];
+        let mut q = 0;
+        while q < l.len()
+            invariant q <= l.len(), x < m.len(),
+            decreases l.len() - q,
+        {
+            let k = if back { l[l.len() - 1 - q] } else { l[q] };
+            q += 1;
+            if k < s.ri.len() && s.ri[k].ts.len() > 0 {
+                if s.fuel > 0 { s.fuel = s.fuel - 1; }
+                let mut r = Row { ts: Vec::new(), c: 0, li: Vec::new(), le: Vec::new() };
+                core::mem::swap(&mut s.ri[k], &mut r);
+                if let Some(r) = ren_row(&m[x], r) { ren_put(&mut s.ri, &mut s.dead, r, k, back); }
+            }
+        }
+        x += 1;
+    }
+    let mut old = Vec::with_capacity(n);
+    std::mem::swap(&mut old, &mut s.ri);
+    while old.len() > 0
+        decreases old.len(),
+    {
+        match old.pop() { Some(r) => if r.ts.len() > 0 { s.ri.push(r); }, None => break }
+    }
+    let mut old = Vec::with_capacity(s.rc.len());
+    std::mem::swap(&mut old, &mut s.rc);
+    while old.len() > 0
+        decreases old.len(),
+    {
+        let r = match old.pop() { Some(r) => r, None => break };
+        if s.fuel > 0 { s.fuel = s.fuel - 1; }
+        match ren_ts(m, &r.ts, &r.ke) {
+            None => s.rc.push(r),
+            Some(Some((ts, ke))) => s.rc.push(CRow { ts, r: r.r, t: r.t, kc: r.kc, ke }),
+            Some(None) => {},
+        }
+    }
+    if m.len() % 2 == 0 {
+        turn(&mut s.ri);
+        turn(&mut s.rc);
+    }
+    m.truncate(0);
+}
+
+/// `r` with `f.pre` renamed: its new term last, as `ev_comb` puts it.
+fn ren_row(f: &Ren, r: Row) -> Option<Row> {
+    let mut r = r;
+    let a = coef(&r.ts, f.pre);
+    if a == i128::MIN || !sm(a) { return None; }
+    let mut ts: Vec<(EV, i128)> = Vec::with_capacity(r.ts.len());
+    let mut k = 0;
+    while k < r.ts.len()
+        invariant k <= r.ts.len(),
+        decreases r.ts.len() - k,
+    {
+        if !eq_ev(r.ts[k].0, f.pre) { ts.push(r.ts[k]); }
+        k += 1;
+    }
+    if !ev_add(&mut ts, f.post, a) { return None; }
+    // the row plus `-a·q` times `q·Pre(v) - q·Post(v) == 0`
+    if !ix_add(&mut r.le, f.ix, if f.q == 1 { -a } else { a }) { return None; }
+    match ev_comb(&ts, 1, &Vec::new(), 1) { Some(ts) => Some(Row { ts, c: r.c, li: r.li, le: r.le }), None => None }
+}
+
+/// `keep` in place `k`: against the rows a pivot reading backwards (`back`) or forwards has already put out.
+fn ren_put(rs: &mut Vec<Row>, dead: &mut Option<Row>, r: Row, k: usize, back: bool) {
+    let n = rs.len();
+    if k >= n { return; }
+    if r.ts.len() == 0 {
+        let mut none = Vec::new();
+        keep(&mut none, dead, r);
+        return;
+    }
+    let mut j = 0;
+    let lim = if back { n - 1 - k } else { k };
+    while j < lim
+        invariant j <= lim, lim < n, rs.len() == n,
+        decreases lim - j,
+    {
+        let q = if back { n - 1 - j } else { j };
+        if rs[q].ts.len() == r.ts.len() && scale_of(&rs[q].ts, &r.ts) == 1 {
+            if r.c > rs[q].c || (r.c == rs[q].c && uses_goal(&r.li) && !uses_goal(&rs[q].li)) { rs.set(q, r); }
+            return;
+        }
+        j += 1;
+    }
+    rs.set(k, r);
+}
+
+/// `v` in reverse order.
+fn turn<T>(v: &mut Vec<T>) {
+    let mut out: Vec<T> = Vec::with_capacity(v.len());
+    while v.len() > 0
+        decreases v.len(),
+    {
+        match v.pop() { Some(x) => out.push(x), None => break }
+    }
+    std::mem::swap(&mut out, v);
+}
+
+/// An equality names `v` and nothing else (`take_eq` may turn it into inequality rows).
+fn point_eq(s: &Sys, v: EV) -> bool {
+    let mut k = 0;
+    while k < s.re.len()
+        invariant k <= s.re.len(),
+        decreases s.re.len() - k,
+    {
+        if coef(&s.re[k].ts, v) != 0 && nz(&s.re[k].ts) < 2 { return true; }
+        k += 1;
+    }
+    false
+}
+
 /// Eliminates every `Pre` variable: by an equality where one names it, else by Fourier-Motzkin, cheapest first.
 pub fn project(s: &mut Sys, cap: usize) {
     let vs = pre_vars(s);
-    // the equalities first
+    // the equalities first, those on frame equalities put off (`m`) until a pivot that is none
+    let mut m: Vec<Ren> = Vec::new();
     let mut k = 0;
     while k < vs.len()
         invariant k <= vs.len(),
         decreases vs.len() - k,
     {
-        match take_eq(s, vs[k]) { Some(e) => pivot(s, &e, vs[k]), None => {} }
+        if point_eq(s, vs[k]) { rename(s, &mut m); }
+        if let Some(e) = take_eq(s, vs[k]) {
+            match ren_of(&e) {
+                Some(f) => if eq_ev(f.pre, vs[k]) { pivot_re(s, &e, vs[k]); m.push(f); },
+                None => { rename(s, &mut m); pivot(s, &e, vs[k]); },
+            }
+        }
         k += 1;
     }
+    rename(s, &mut m);
     let mut left = pre_vars(s);
     while left.len() > 0
         decreases left.len(),
@@ -899,7 +1186,7 @@ pub fn project(s: &mut Sys, cap: usize) {
             keep(&mut s.ri, &mut s.dead, r);
         }
     }
-    let mut old = Vec::new();
+    let mut old = Vec::with_capacity(s.ri.len());
     std::mem::swap(&mut old, &mut s.ri);
     while old.len() > 0
         decreases old.len(),
@@ -907,7 +1194,7 @@ pub fn project(s: &mut Sys, cap: usize) {
         let r = match old.pop() { Some(r) => r, None => break };
         if !has_pre(&r.ts) { s.ri.push(r); }
     }
-    let mut old = Vec::new();
+    let mut old = Vec::with_capacity(s.rc.len());
     std::mem::swap(&mut old, &mut s.rc);
     while old.len() > 0
         decreases old.len(),
@@ -1103,13 +1390,14 @@ pub fn chain(rows: &Vec<Row>, res: &Vec<(EV, i128)>, need: i128, depth: u64, fue
 /// `μ·g` and strong enough, else Fourier-Motzkin over `rows`' component of `g` and `g`'s negation
 /// `-g.ts + 1 - g.c <= 0` (provenance `GOAL`) down to `0 < C`.
 pub fn wit(rows: &Vec<Row>, g: &Vec<(EV, i128)>, gc: i128, cap: usize, fuel: &mut u64) -> Option<(Vec<(u64, i128)>, Vec<(u64, i128)>, i128)> {
-    if *fuel < rows.len() as u64 { *fuel = 0; return None; }
-    *fuel = *fuel - rows.len() as u64;
+    // the scan pays per row it reads: most facts of an entry are a row of the edge as they stand, found early
     let mut k = 0;
     while k < rows.len()
         invariant k <= rows.len(),
         decreases rows.len() - k,
     {
+        if *fuel == 0 { return None; }
+        *fuel = *fuel - 1;
         let mu = scale_of(&rows[k].ts, g);
         if mu >= 1 {
             match (mu.checked_mul(gc), rows[k].c.checked_add(mu - 1)) {

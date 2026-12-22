@@ -81,6 +81,8 @@ pub open spec fn pump_kept(c1: SpecConn, c0: SpecConn) -> bool {
     &&& crate::api_spec::conn_paths::conn_paths_kept(c0, c1)
     // N9 (SCT-R10): no call the pump makes touches the CIDs.
     &&& c1.cids == c0.cids
+    // The handshake deadline stays accept's.
+    &&& c1.hs.hs_dl == c0.hs.hs_dl
 }
 
 pub proof fn lemma_pump_kept_refl(c: SpecConn)
@@ -117,6 +119,7 @@ pub proof fn lemma_pump_kept_ensures(c1: SpecConn, c0: SpecConn)
         conn_rec_kept(c0, c1),
         crate::api_spec::conn_paths::conn_paths_kept(c0, c1),
         c1.cids == c0.cids,
+        c1.hs.hs_dl == c0.hs.hs_dl,
 {
     lemma_keeps_later_crypto_kept(c1, c0);
     lemma_keeps_later_live_drained(c1, c0);
@@ -1774,12 +1777,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             proof {
                 lemma_pump_kept_trans(self.conn.view(), c0, old(self).conn.view());
                 lemma_app_trans(a0, a1, app@);
-                assert(rest.take(k as int + 1).drop_last() =~= rest.take(k as int));
-                assert(rest.take(k as int + 1).last() == rest[k as int]);
+                assert(rest.take(k as int + 1) =~= rest.take(k as int).push(rest[k as int]));
                 let hm = h_cur;
                 let (o0, o1) = choose|o0: Seq<Output>, o1: Seq<Output>|
                     #[trigger] v_one_call(hm, self.h3.view(), rest[k as int], o0, o1);
-                assert(v_one_call(self.h3.view(), self.h3.view(), rest[k as int], o0, o1) || true);
+                crate::h3_server_compose::lemma_h3s_fed_push(
+                    h_start, rest.take(k as int), hm, rest[k as int], self.h3.view(), o0, o1,
+                );
             }
             let ghost h_new = self.h3.view();
             let ghost bq = b.n();

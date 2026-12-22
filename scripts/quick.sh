@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash --posix
 set -eu
 set -o pipefail
 # quick.sh [TARGET..]: the inner loop. NOT a gate: it never prints verify.sh's line and vouches for no commit; only a clean
@@ -12,7 +12,9 @@ set -o pipefail
 #                                 ct-check's report, so it is NOT REACHED when ct-check fails), the end prints each gate as passed,
 #                                 FAILED or NOT REACHED (scripts/quick-lib.sh), and a failed or unreached gate makes the exit non-zero.
 #   quick.sh CRATE[/MOD[/FN]]..   Verus only, on each target: a whole crate, one module (--verify-only-module, e.g. quic/frags)
-#                                 or one fn in it (--verify-function, e.g. quic/conn/Connection::accept).
+#                                 or one fn in it (--verify-function, e.g. quic/conn/Connection::accept). A module or fn
+#                                 run also passes --no-lifetime (no borrow check of proof code; the whole-crate run does it).
+#   Verus loads the whole crate per run, so check a module in one run, not fn by fn.
 root=$(cd "$(dirname "$0")/.." && pwd)
 tools=$root/tools
 verus_ver=$(sed -n 's/^version //p' "$tools/verus-pin.txt")
@@ -30,9 +32,16 @@ tdir=$(cargo metadata --no-deps --format-version 1 | python3 -I -c 'import json,
 # verus CRATE [MOD [FN]]: cargo does not fingerprint verus args, so the crate is cleaned first (else a cached crate verifies nothing).
 verus() {
     b=$out/$(printf '%s' "$*" | tr ' :' '._')
-    # the plain build first: Verus sets cfg(verus_keep_ghost), so a crate can verify and still fail the shipped compile
-    # (docs/rca/2026-12-03-ghost-only-imports.md)
-    cargo build -q -p "$1" > "$b.plain.log" 2>&1 || { cat "$b.plain.log" >&2; echo "quick: plain cargo build -p $1 failed" >&2; return 1; }
+    # the plain build too: Verus sets cfg(verus_keep_ghost), so a crate can verify and still fail the shipped compile
+    # (docs/rca/2026-12-03-ghost-only-imports.md). It runs beside Verus (its own target dir); its failure fails the target.
+    cargo build -q -p "$1" > "$b.plain.log" 2>&1 &
+    plain=$!
+    r=0
+    verus_run "$@" || r=$?
+    wait "$plain" || { cat "$b.plain.log" >&2; echo "quick: plain cargo build -p $1 failed" >&2; return 1; }
+    return $r
+}
+verus_run() {
     cargo clean -q -p "$1" --target-dir "$tdir/verus-partial" || return 1
     case $# in
         1) a= ;;
@@ -41,11 +50,17 @@ verus() {
     esac
     # shellcheck disable=SC2086 # $a is a word list
     vf=$("$root/scripts/verus-features.sh" "$1") || { echo "quick: verus-features.sh $1 failed" >&2; return 1; }
-    # shellcheck disable=SC2086
-    (cd "crates/$1" && cargo verus focus $vf -- --rlimit 4 --no-cheating $a --output-json --time-expanded) > "$b.json" 2> "$b.log" || { cat "$b.log" >&2; return 1; }
+    nl='' pre=${LD_PRELOAD:-}
+    if [ $# -gt 1 ]; then
+        nl=--no-lifetime
+        # tcmalloc: about 10-20% less CPU on a loading-dominated run
+        [ ! -e /usr/lib64/libtcmalloc_minimal.so.4 ] || pre=/usr/lib64/libtcmalloc_minimal.so.4
+    fi
+    # shellcheck disable=SC2086 # $vf, $nl and $a are word lists
+    (cd "crates/$1" && LD_PRELOAD=$pre cargo verus focus $vf -- --rlimit 4 --no-cheating $nl $a --output-json --time-expanded) > "$b.json" 2> "$b.log" || { cat "$b.log" >&2; return 1; }
     if [ $# -eq 1 ]; then
-        case $1 in quic|quictls|byteq|shell|loader) lim="--max 8000000" ;; *) lim= ;; esac
-        # shellcheck disable=SC2086
+        case $1 in quic|quictls|byteq|shell|loader|textgate) lim="--max 8000000" ;; *) lim= ;; esac
+        # shellcheck disable=SC2086 # $lim is an option and its value, or empty
         python3 -I "$tools/rl.py" --gate "$1" --pin "$tools/verus-pin.txt" $lim "$b.json"
     else
         python3 -I "$tools/quick.py" check "$b" "$@"
@@ -56,7 +71,7 @@ if [ $# -gt 0 ]; then
     for t in "$@"; do
         # CRATE/MOD/FN into words (MOD and FN keep their ::)
         IFS=/
-        # shellcheck disable=SC2086
+        # shellcheck disable=SC2086 # split at IFS on purpose
         set -- $t
         unset IFS
         [ $# -le 3 ] && [ -n "${1-}" ] && [ -d "crates/$1" ] || fail "bad target $t (targets are CRATE, CRATE/MOD or CRATE/MOD/FN)"
@@ -84,17 +99,18 @@ for c in $crates; do
     case $c in os) ;; *) step "verus $c" verus "$c" ;; esac
 done
 if [ -n "$crates" ]; then
+    # shellcheck disable=SC2086 # $crates is a word list
     pk=$(printf ' -p %s' $crates)
-    # shellcheck disable=SC2086
+    # shellcheck disable=SC2086 # $pk is a list of -p options
     step "tests$pk" "$root/scripts/test-gate.sh" "$root" "$out/cargo-test.log" $pk
 fi
-step duvet duvet report
+step duvet "$root/scripts/duvet.sh"
 step deps "$root/scripts/deps-gate.sh" "$root"
-step escape "$root/scripts/escape-gate.sh" "$root"
 step cost-charge "$root/scripts/cost-charge.sh" "$root"
 step quotes "$root/scripts/check-quotes.sh"
-step conflict-markers "$root/scripts/conflict-markers.sh" "$root"
+step textgate "$root/scripts/textgate.sh" "$root"
 step proof-callers "$root/scripts/proof-callers.sh" "$root"
+step shell-calls "$root/scripts/shell-calls.sh" "$root"
 step gates-wired "$root/scripts/gates-wired.sh" "$root"
 step stub-gate "$root/scripts/stub-gate.sh" "$root"  # lists SC-STUB markers off main; verify.sh fails on any
 step acceptance "$root/scripts/acceptance.sh"
@@ -110,12 +126,14 @@ step rfc-quantity "$root/scripts/rfc-quantity.sh"
 step mutants-check "$root/scripts/mutants.sh" check
 step carryovers "$root/scripts/carryovers.sh" "$root"
 step requirements "$root/scripts/requirements.sh" "$root"
+step doclint python3 -I "$tools/doclint.py" "$root"
 step lint "$root/scripts/lint-scripts.sh"
 if has ct; then
     export CT_TARGET_DIR="${CT_TARGET_DIR:-$root/target/ct}"
     export CT_OUT="${CT_OUT:-$CT_TARGET_DIR/out}"
     mkdir -p "$CT_OUT"
-    step ct-check sh -c '"$1/scripts/ct-check.sh" > "$2/ct-check.log" || { cat "$2/ct-check.log"; exit 1; }' - "$root" "$CT_OUT"
+    ct_check() { "$root/scripts/ct-check.sh" > "$CT_OUT/ct-check.log" || { cat "$CT_OUT/ct-check.log"; return 1; }; }
+    step ct-check ct_check
     stepd ct-check declassify "$root/scripts/declassify-gate.sh" "$root" "$CT_OUT/crypto/report-crypto.txt" "$CT_OUT/gate"
 fi
 if has binary; then step ct-binary "$root/scripts/ct-binary.sh"; fi

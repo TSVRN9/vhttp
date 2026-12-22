@@ -27,7 +27,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | 4a | TLS 1.3 message codecs | merged | - | `2026-10-28-phase-4a-tls-codecs.md`; 204a1cd |
 | 4b | TLS 1.3 server handshake | merged | - | `2026-10-28-phase-4b-tls-handshake.md`; 1f49e01 |
 | 4c | QUIC-TLS glue, shell, first interop | merged | - | `2026-11-05-phase-4c-quic-tls-glue.md`; 362cea1, quiche 3f86b38 |
-| 4d | QUIC key update and AEAD limits | unplanned | 8 | none; `2026-11-05-phase-4c-quic-tls-glue.md:674-679` |
+| 4d | QUIC key update and AEAD limits | in progress | 8 | `phase-p4d-fill2`: KeyPhaseApi filled, ACK scan charged, `next_secret`/`next_keys`, mutant rows; `phase-p4d-if3`: QuicServer-level key-phase interface (specs, 7 SC-STUB); next: fills P4D-PIPE (quic) and P4D-QSG (quictls) in parallel |
 | 5a | verified SHA-256, HMAC, HKDF | merged | - | `2026-10-28-phase-5a-hash-kdf.md`; 2c51c3a |
 | 5b | verified AES-128 and GCM | merged | - | `2026-10-28-phase-5b-aes-gcm.md`; 95a560d |
 | 5c | verified P-256, ECDH, ECDSA | merged | - | `2026-10-28-phase-5c-p256.md`; ce000b2 |
@@ -64,6 +64,19 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | 9t7 | ct-front's `main` and ct-check.sh's decisions in verified code | unplanned | 7 | none; review I3 of 9r3 Task 5 (TRUSTED.md `:46`) |
 | 9t8 | vest_lib's escapes verified in-tree | unplanned | 7 | none; controller ruling, 9r3 Task 5 fix round 1 (TRUSTED.md `:28`) |
 | 9t9 | crypto trust items proved: declassified outcomes, constants | unplanned | 7 | none; review I3 and controller ruling, 9r3 Task 5 fix round 1 (TRUSTED.md `:52-58`, `:66`, `:69`) |
+| conn-if2 | spec-only conn interfaces for phases 6, 10a, 4d and 9c (13 SC-STUB contracts; the fills close them) | merged | 5 | none; ledger COORD-CT117, `.superpowers/sdd/2026-11-21-scaffold/conn-if2.md`; merged c17dd368 into phase-srv-int (stubs: main takes it only after the fills close them) |
+| p6-fill | phase 6 fills: active-path amp blocking, RFC 9000 §9.4 RTT half, RFC 9002 row citations; bind-path-amp, bind-sent-size (RCA 2026-12-20) and req-6's rows 5.1, 6.2.4, 7, 7.7 left open | merged | 5 | none; merged 85afd87d into phase-srv-int; `.superpowers/sdd/2026-11-21-scaffold/P6-FILL-report.md`; branch phase-p6-fill |
+| p6-ack | sc-cf-ack-process: every incoming ACK range processed (MAX_ACK_RANGES_IN removed; the range walk charged to the frame's bytes), completeness of the range walk proved, the receive side's forgetting cited sound | merged | 6 | none; ff2e7e60 for phase-srv-int; `.superpowers/sdd/2026-11-21-scaffold/P6-ACK-report.md`; branch phase-p6-ack |
+| p6-fill6 | bind-sent-size steps A and B: every `rs` mutator keeps `parts::sizes_ok` (`sizes::rs_sub`), `built_sizes` threaded through the build chain to `commit_datagram`, `build_close`'s send split out (`send_close`); finished by p6-sent | merged | 5 | none; `.superpowers/sdd/2026-11-21-scaffold/P6-FILL-6-report.md`; branch phase-p6-fill6 ad409d90 |
+| p6-sent | bind-sent-size closed: a datagram's packets are recorded in one pass once it is padded (`record_built_b`, `conn/tx_record.rs`, ruling COORD-CT121), so every packet in flight is recorded at its length on the wire and the padding is inside `bytes_in_flight` and the window and burst checks (`flight_counted`); the grow layer deleted | merged | 5 | none; `docs/rca/2026-12-20-sent-size-before-padding.md`; branch phase-p6-sent deb81dd5 |
+| bind-path-amp | bind-path-amp closed: PATH_CHALLENGE and PATH_RESPONSE datagrams recorded, counted in `bytes_in_flight` and held to their path's window and the burst limit (`path_counted`, `conn/tx_record.rs`); a path's owed responses share one datagram, and `conn_inv` holds `resp_ratio_ok` (19:1 at most, was 77:1); RFC 9002 rows 7 and 7.7 cite it | merged | 5 | none; `docs/rca/2026-12-21-path-datagrams-uncounted.md`; branch phase-bind-path-amp 2d347bea |
+| req6-lift | req-6 closed: `rs_on_ack` exact at the store (`ack_exact`, `conn/ack_exact.rs`, ruling P6ACK-R2); RFC 9002 rows 5.1 (a sampled record is ack-eliciting, `rec_of`) and 6.2.4 (an owed probe is spent only on an ack-eliciting packet of its space, `probe_in`) cite proofs | merged | 5 | `6fbc8094` |
+| p4d-if3 | spec-only QuicServer key-phase seam for 4d (receive walk, datagram seal, ConnKpApi, H3sKpApi, qs_kp; 7 SC-STUB bind-4d) | merged | 8 | none; ledger P4D-IF3-R1..R10, `.superpowers/sdd/2026-11-21-scaffold/P4D-IF3-report.md`; merged 3c9cffd4 into phase-srv-int (stubs: main takes it only after the fills close them) |
+| p4d-pipe | 4d quic fill, parts 1-2: `ConnKpApi for Connection`; the receive walk `open_datagram_kp_b` and the seal `protect_datagram_kp_b` (protect_kp.rs); walk and seal lemmas in p4d_pipe.rs; `KeyPhaseApi::failed`/`sent`; mutants P4D-M3, P4D-M4 | merged | 8 | none (`h3s_kp.rs` is row p4d-h3skp); ledger P4D-PIPE-R1..R3, P4D-PIPE2-R1..R3, `.superpowers/sdd/2026-11-21-scaffold/P4D-PIPE-report.md`, `P4D-PIPE-2-report.md`; on phase-p4d-pipe2 from 222f465e (the merge commit replaces it) |
+| p4d-h3skp | 4d quic fill, part 3: `impl H3sKpApi for H3ServerG` (h3s_kp.rs: accept_kp, receive_kp, refeed_kp, protect_kp, kp_inputs; the 5 SC-STUB bind-4d closed), sharing `receive_rx`/`refeed_rx` with today's `receive`/`refeed` | merged | 8 | P4D-QSG (quictls), which also calls `lemma_rx_kp_none` and `lemma_protect_kp_len`; `.superpowers/sdd/2026-11-21-scaffold/P4D-H3SKP-2-report.md`; on phase-p4d-h3skp2 from 9871f150 (the merge commit replaces it) |
+| p4d-h3skp2 | 4d quic fill, part 3, second run: the branch that filled p4d-h3skp's five stubs (the first run ended with a design only) | merged | 8 | `d5192809`; ledger COORD-CT120a, `.superpowers/sdd/2026-11-21-scaffold/P4D-H3SKP-2-report.md` |
+| p4d-qsg | 4d quictls fill: `QuicServerG` with the key phase (`qsg/kp.rs`, `receive`/`accept`/`transmit`/timers/`pump_backlog` over `H3sKpApi`, AEAD_LIMIT_REACHED), `KeyPhaseApi::phase`; the 4d step relations swapped in | merged | 8 | `b2dfe707`; `pump_step` states nothing about the key phase beyond `qs_inv` (named gap QT-*: the composition of the CRYPTO feed, the stash's refeed and `backlog_step`); `lemma_ku_err_closes` after 9c; `.superpowers/sdd/2026-11-21-scaffold/P4D-QSG-report.md` |
+| cl-uncalled-h3 | sc-proof-uncalled for `crates/h3`: 12 of its 15 parked proof fns called where they carry a guarantee (`H3Api::lemma_wf` states `h3_ctrl_ok`, `SectionDec::finish` the unlimited decoder's result) or deleted as redundant; `lemma_h3_drain_live`, `lemma_send_open_kept` and `sat_H3Api` stay listed with their reasons; MAX_UNCALLED 218 | merged | 8 | `4a7da1dc` |
 | 10a | admission and bounds | unplanned | 6 | none; audit F2, F10, F14, F15 |
 | ctasm | machine-code CT checker in Verus: the shipped executable's leakage proved per root, ct-binary's digest, rule and hand-audit regime retired (`docs/design/ct-asm.md`) | planned | 10 (before 11: the final guarantee needs it; not a blocker of phase-sc's merge into main, which keeps today's regime) | `2026-12-09-ct-asm.md` |
 | 11 | composed end-to-end theorem | unplanned | 10 | none; audit F8 |
@@ -71,6 +84,49 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | t1 | toolchain upgrade procedure (design only) | unplanned | - | none; audit F12 |
 | q1 | scripts/quick.sh, a scoped inner-loop check (owner request 2026-11-10) | merged | - | none (owner request); ef028ea |
 | q2 | mutants.sh run in parallel worktrees (owner request 2026-11-10) | merged | - | none (owner request); 8f50ea8 |
+| cl-uncalled-crypto | sc-proof-uncalled, crates/crypto and crates/loader: of their 13 parked proof fns, 2 called (`lemma_b_range`, `lemma_config_wf`), 10 deleted as restatements, `lemma_n_prime` kept with its reason; MAX_UNCALLED 230 to 218 | merged | 8 | `6294a664`; branch `phase-cl-uncalled-crypto`; sc-proof-uncalled stays open (other crates' parked lines) |
+| cl-unc-ctcore | sc-proof-uncalled for `crates/ctcore`, first item: two parked proof fns called | merged | 8 | `d37e5e98` |
+| cl-tlsrlimit | rlimit: `tls::ch_raw::lemma_rw_entry` split under the cap on seeds 0-4 | merged | 8 | `7b60a624` |
+| rlimit-seeds | rlimit: `push_w_b` and `add_built_b` split under the cap on seeds 0-4 | merged | 8 | `521f1f31` |
+| cl-tlsscope | rca-rfc-scope (C20): `TlsApi::on_crypto` also ensures its alert is one an RFC rule, transcribed with its scope, allows | merged | 8 | `c9de40f1` |
+| cl-busy | mem-busy: the shell's response ordering after a `Busy` refusal is proved (`h3s_next_req`, `shell_answered`) | merged | 8 | `8b812db0` |
+| cl-vest | `crates/h3` no longer imports vest_lib; deps-allow narrowed | merged | 8 | `71c0610a` |
+| cl-shellcost | shell ring, slot and `path_for` costs charged and proved (cost sweep S3-S5) and the event-list drop (S7) | merged | 8 | `99dd7b5f` |
+| cl-streamfc | STREAM flow control and final size both ways at RecvStream, Streams and Connection (RFC 9000 §4, §4.5; closes `mem-stream-fc`) | merged | 8 | `a16f359b` |
+| cl-decodecrate | tr-45: `decode_crate` is functional and the dump's bytes determine the crate (`theorem_dump_crate`) | merged | 8 | `db3fbc42` |
+| cl-fuelmono | tr-49-fuel: `mir_run` fuel monotonicity; `ct_mir` over two independent fuels | merged | 8 | `2323cb33` |
+| cl-unc-quic | sc-proof-uncalled for `crates/quic` | merged | 8 | `753ab744` |
+| cl-unc-tls | sc-proof-uncalled for `crates/tls`, quictls and shell | merged | 8 | `b8546607` |
+| cl-unc-ctmir | sc-proof-uncalled for ctmir and loader (19 relabelled `fact_*` rows kept parked until each is instantiated) | merged | 8 | `f3a136ae`, `dae78e22` (sc-proof-uncalled for ctmir: the other 21 semantic facts called on a built crate) |
+| cl-stuck | tr-49-stuck (part): bounded roots never run out of fuel above their bound (`total_mir`) | merged | 8 | `faa3286b`, `489890c1`, `c147a7e1` (a typed body is Stuck only on UB); (tr-49-stuck (part): `Out::Panic` split into `Panic` and `Stuck`) |
+| cl-rfcqverus | sc-rfcq (pilot): `allowed_ack_largest_err` checked by Verus through `ConnApi::on_datagram`; design in docs/design/rfcq-verus.md | merged | 8 | `7bbcf7f0`, `82f8fc8a` (RFCQ-M1's regex, design note) |
+| cl-decodecost | tr-51 (h3 part): every frame and field-section decoder states its cost | merged | 8 | `8842016f` |
+| cl-duvet | Phase 7 exit (part): duvet annotations; mem-naming and mem-duvet-7541 closed | merged | 8 | `f91a3914` |
+| cl-x86-inventory | inventory of the shipped x86-64 code (docs/x86/inventory.md) | merged | 8 | `0a7e2db5` |
+| cl-hsdeadline | aud-F2: a handshake deadline set at accept and never refreshed, with a proved close | merged | 8 | `e8bc858e` |
+| cl-evidence | carryovers: `commit:` evidence must be an ancestor of HEAD; aud-F6 reopened; quictls refusal witnesses restored | merged | 8 | `f8ccb577` |
+| cl-ctfront | tr-46: ct-front's decisions and the shipped build's claims in verified code (`ctmir::front`, `ctmir::claim`) | merged | 8 | `0850fb3a` |
+| cl-cryptotr | tr-52-58, tr-67, tr-70: outcome declassifies proved the return; SHA-256 constants and P256_P derived | merged | 8 | `bf55e200` |
+| cl-textgate | the conflict-marker, escape and pin gates decided by a verified crate (`textgate`); no derived Debug on a type holding a key or reset token (cat-C17) | merged | 8 | `d5f05977` |
+| cl-accept-h3 | cat-C5 and cat-C7, h3 parts: every h3 error site carries an `allowed_*err` clause, and each violation RFC 9114/9204 says MUST close closes with its code | merged | 8 | `920d2964` |
+| cl-accept-quictls | cat-C5 and cat-C6, quictls parts: every refusal predicate has a proved non-vacuity witness and a mutant; pump_backlog's contract names its steps, so each close carries its step's code | merged | 8 | `66be3105`, `8642692a` (the refusal predicates are `allowed_qs_*_err`, read by the acceptance and rfc-quantity gates) |
+| cl-digestkey | aud-F16 part: ct-binary keys imported anonymous constants by content (section, size, bytes, relocations) in place of LLVM's module-hash suffix | merged | 8 | `ae036546` |
+| cl-shellcheck | every gate runs under `#!/bin/bash --posix` and passes the pinned ShellCheck (0.11.0), both in lint-scripts.sh | merged | 8 | `6e66281c` |
+| cl-e2e | tr-38: RFC 9000 §9.5 proved over `out_log`'s history of sends, a conjunct of `conn_inv`, for each CID the peer issued once; its TRUSTED.md row deleted | merged | 8 | `4fb83d73` |
+| cl-shellrows | tr-66, aud-F14, aud-s3, req-10a: every timer proved armed and a due one moved past the clock (`shell::wake`); `scripts/shell-calls.sh` scans crates/os's calls | merged | 8 | `42890082` |
+| cl-kpclose | qt-pump-kp: `pump_step` states the key phase across a pump; RFC 9001 §6.1's MUST retain old keys until a packet under the new ones is opened (RCA old-keys-dropped-early) | merged | 8 | `ae8f97c1` |
+| cl-depsgate | x-dep-bump, x-dev-deps: deps-gate allow-lists dev- and build-dependencies and pins version, source and checksum of every package in Cargo.lock and the CT tools' locks | merged | 8 | `296400a9` |
+| cl-zeroise | tr-43 (part): `byteq::wipe` zeroes crypto's and tls's named secret buffers, each write's effect proved | merged | 8 | `6c5bcb2b` |
+| cl-taint | sc-ct-taint (part): writes through a punned pointer into a buffer's length are checked (`taint::pun_ok`), and a root's Vec lengths follow from ct-check's `shape_eq`; the three sc-ct-taint rows stay open | merged | 8 | `44432190` |
+| cl-seedfast | the seed gate shares one Verus front-end run between its seeds (`tools/rlreplay.py`); a seed that does not replay exactly gets its own Verus run | merged | 8 | `51ddd01b` |
+| cl-gatebits | sc-mutant-compile, r9a2-plan-mut, cat-C4, cat-C2, aud-s1: `mutants.sh check` type-checks patches, planned mutants tied to the registry, the missing gate demos, a doclint gate, quotes and citations must state a rule | merged | 8 | `ab8df19c` |
+| cl-quicct | tr-42 (part): every packet number is sent in 4 bytes, so nothing depends on its length; the packet assembly and quictls's key handling are CT roots | merged | 8 | `08c4058c`, `61e4a5e4` |
+| cl-callersfix | proof-callers resolves each call to its definition (RCA callers-bare-names); 43 uncalled proof fns deleted | merged | 8 | `be90b507` |
+| cl-ctfrontio | ct-front's `main` is the verified `ctmir::fmain::main_x`; the std forwarding stays open (ct-front-os-forward) | merged | 8 | `07d9e2a8` |
+| cl-pathevict | sc-cf-validated-history closed: path eviction and validated-path history proved (`PathEvictApi`, not wired; sc-cf-path-evict, aud-s6 stay open) | merged | 8 | `953609bb` |
+| cl-retry | the Retry token (`quic::admission`): keyed MAC over an injective encoding, compared in constant time; its transport parameter read back only from our own parameters | merged | 8 | `b5170a89` |
+| cl-smalltests | tests only: h3 and quic operation-count ratios, and RCA burst-never-reset (its row stays open for cl-burst) | merged | 8 | `44375727` |
+| cl-declassreq | every `ct::declassify` requires its bit released: a function of the fn's proved outcome (`ct::outcome`) or a row only (`ct::row_only`) | merged | 8 | `163b2d65` |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.
@@ -181,6 +237,8 @@ Each is its own sub-phase with a plan, after 9c (Phase 9 spec `:270-276`).
 - Scope: RFC 9001 §5.3 (third MUST), §5.5, §6.1-§6.4, §6.6; 7 requirements rows (20 MUSTs).
 - Sources: `docs/requirements.md:19`; 4c plan `:674-679`; 3e plan `:444`.
 - Carryovers: `bind-4d`, `req-4d`.
+- Interface: `crates/quic/src/api_spec/p4d_pipe.rs`, `crates/quic/src/api/p4d.rs` (`ConnKpApi`, `H3sKpApi`),
+  `crates/quictls/src/api_spec/qs_kp.rs` (P4D-IF3); the 7 stubs are filled (P4D-PIPE, P4D-H3SKP); fill P4D-QSG closes both rows.
 
 ### 7: full conformance and browsers
 

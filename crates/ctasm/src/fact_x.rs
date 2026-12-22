@@ -31,7 +31,8 @@ verus! {
 fn fact_reg_x(c: CmpFact) -> (r: Gpr)
     ensures r == fact_reg(c),
 {
-    match c { CmpFact::Cmp { a, .. } | CmpFact::Test { a, .. } | CmpFact::Res { a, .. } | CmpFact::Slot { a, .. } | CmpFact::Car { a, .. } => a }
+    match c { CmpFact::Cmp { a, .. } | CmpFact::Test { a, .. } | CmpFact::Res { a, .. } | CmpFact::Slot { a, .. } | CmpFact::Car { a, .. } => a,
+        CmpFact::SlotImm { .. } => Gpr::Rsp }
 }
 
 fn names_x(c: CmpFact, r: Gpr) -> (b: bool)
@@ -49,7 +50,7 @@ fn keeps_x(i: Instr, c: CmpFact) -> (b: bool)
     match i {
         Instr::Mov { dst: Opnd::Reg(r), .. } | Instr::Setcc { dst: Opnd::Reg(r), .. } => !names_x(c, r),
         Instr::Movx { dst: r, .. } | Instr::Lea { dst: r, .. } | Instr::Cmov { dst: r, .. } => !names_x(c, r),
-        Instr::Mov { dst: Opnd::Mem(_), .. } | Instr::Setcc { dst: Opnd::Mem(_), .. } => !matches!(c, CmpFact::Slot { .. }),
+        Instr::Mov { dst: Opnd::Mem(_), .. } | Instr::Setcc { dst: Opnd::Mem(_), .. } => !matches!(c, CmpFact::Slot { .. } | CmpFact::SlotImm { .. }),
         _ => false,
     }
 }
@@ -83,6 +84,12 @@ fn gen_x(img: &Image, seed: &Seed, depth: u64, a: &AbsState, i: Instr, next: u64
                     },
                     _ => None,
                 }
+            } else {
+                None
+            },
+        Instr::Alu { op, w, dst: Opnd::Mem(m), src: Opnd::Imm(k) } =>
+            if matches!(op, Alu::Cmp) && matches!(w, Width::W8) {
+                match slot_off_x(img, seed, depth, a, m, next) { Some(o) => Some(CmpFact::SlotImm { o, k }), None => None }
             } else {
                 None
             },

@@ -4,9 +4,9 @@ use super::*;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
-/// Per space, the pieces polled and not yet recorded, or taken with their record and not yet reported: empty between
+/// Per space, the pieces polled and not yet recorded (a datagram's, until `record_built_b`), or taken with their record and not yet reported: empty between
 /// pub calls (`settled`), so it is ghost and bounded by one call (D10 (b); not `polled`, P8's ghost).
 pub ghost struct PendPieces {
     pub i: Multiset<PieceKey>,
@@ -67,14 +67,13 @@ pub proof fn lemma_padd(p: PendPieces, x: PendPieces, k: PacketKind, m: Multiset
     assert(msum(p.o, Multiset::empty()) =~= p.o);
 }
 
-/// QC6-CUT5: a send recorded on `rs` moves `pend`'s pieces of space `k` (all it holds) to `rs`'s space `k`.
+/// QC6-CUT5: a send recorded on `rs` moves `pend`'s pieces of space `k` to `rs`'s space `k`.
 pub proof fn lemma_sent_pend(r0: RecSpaces, r1: RecSpaces, p0: PendPieces, k: PacketKind)
     requires
-        pend_kept_but(pend_empty(), p0, k),
         r1.pieces(k) == msum(r0.pieces(k), pend_of(p0, k)),
         forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] r1.pieces(j) == r0.pieces(j),
     ensures
-        padd(pend_empty(), rs_pend_of(r1)) == padd(p0, rs_pend_of(r0)),
+        padd(pend_with(p0, k, Multiset::empty()), rs_pend_of(r1)) == padd(p0, rs_pend_of(r0)),
 {
     broadcast use vstd::multiset::group_multiset_axioms;
     reveal(padd);
@@ -94,9 +93,7 @@ pub proof fn lemma_sent_pend(r0: RecSpaces, r1: RecSpaces, p0: PendPieces, k: Pa
             assert(r1.pieces(h) == r0.pieces(h));
         },
     }
-    assert(msum(Multiset::empty(), r1.pieces(i)) =~= msum(p0.i, r0.pieces(i)));
-    assert(msum(Multiset::empty(), r1.pieces(h)) =~= msum(p0.h, r0.pieces(h)));
-    assert(msum(Multiset::empty(), r1.pieces(o)) =~= msum(p0.o, r0.pieces(o)));
+    assert(msum(Multiset::empty(), r1.pieces(k)) =~= msum(pend_of(p0, k), r0.pieces(k)));
 }
 
 /// The pieces the budgeted chain's recovery holds, per space (QC-6a1, D15): its stores' and its live batches'. Not
@@ -252,34 +249,6 @@ pub(super) proof fn lemma_tracks_append(sf: Seq<SpecFrame>, new: Seq<SpecFrame>,
     assert(frame_pieces(sf + new).add(m0) =~= frame_pieces(sf).add(m0.add(frame_pieces(new))));
 }
 
-/// The report loop's step: `pend` is the pieces of frames `j..` and `rest`; frame `j`'s piece is in it, and
-/// leaving it leaves frames `j + 1..` and `rest`.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_pend_step(sf: Seq<SpecFrame>, j: int, rest: Multiset<PieceKey>)
-    requires
-        0 <= j < sf.len(),
-    ensures
-        piece_of(sf[j]) matches Some(key) ==> frame_pieces(sf.subrange(j, sf.len() as int)).add(rest).count(key) > 0,
-        frame_pieces(sf.subrange(j, sf.len() as int)).add(rest).sub(ms_of(piece_of(sf[j]))) == frame_pieces(
-            sf.subrange(j + 1, sf.len() as int),
-        ).add(rest),
-{
-    broadcast use vstd::multiset::group_multiset_axioms;
-    lemma_frame_pieces_from(sf, j);
-    assert(frame_pieces(sf.subrange(j, sf.len() as int)).add(rest).sub(ms_of(piece_of(sf[j]))) =~= frame_pieces(
-        sf.subrange(j + 1, sf.len() as int),
-    ).add(rest));
-}
-
-/// `pend` is empty but for space `k`'s; with that empty too, it is settled.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_pend_settled(p: PendPieces, k: PacketKind)
-    ensures
-        pend_kept_but(pend_empty(), p, k) && pend_of(p, k) == Multiset::<PieceKey>::empty() ==> p == pend_empty(),
-        p == pend_empty() ==> pend_kept_but(pend_empty(), p, k) && pend_of(p, k) == Multiset::<PieceKey>::empty(),
-{
-}
-
 /// `p1` is `p0` but for space `k`'s.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_pend_kept(p0: PendPieces, p1: PendPieces, k: PacketKind)
@@ -341,92 +310,6 @@ pub(super) proof fn lemma_tracks_from_empty(a: Seq<SpecFrame>, b: Seq<SpecFrame>
         assert(frame_pieces(b).add(Multiset::<PieceKey>::empty()).count(x) == frame_pieces(a).add(m1).count(x));
     }
     assert(m1 =~= frame_pieces(b));
-}
-
-/// A record's frames have the packet's pieces: the frames it drops have none.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_retained_pieces(sf: Seq<SpecFrame>)
-    ensures
-        frame_pieces(retained(sf)) == frame_pieces(sf),
-    decreases sf.len(),
-{
-    broadcast use vstd::multiset::group_multiset_axioms;
-    if sf.len() > 0 {
-        lemma_retained_pieces(sf.drop_last());
-        lemma_frame_pieces_push(sf.drop_last(), sf.last());
-        assert(sf.drop_last().push(sf.last()) =~= sf);
-        if retransmittable(sf.last()) {
-            lemma_frame_pieces_push(retained(sf.drop_last()), sf.last());
-        } else {
-            assert(piece_of(sf.last()) is None);
-            assert(frame_pieces(sf.drop_last()).add(Multiset::<PieceKey>::empty()) =~= frame_pieces(sf.drop_last()));
-        }
-    } else {
-        reveal(frame_pieces);
-    }
-}
-
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_rec_pieces_add(a: Seq<SentPacket>, b: Seq<SentPacket>)
-    ensures
-        rec_pieces(a + b) == rec_pieces(a).add(rec_pieces(b)),
-    decreases b.len(),
-{
-    broadcast use vstd::multiset::group_multiset_axioms;
-    reveal(rec_pieces);
-    if b.len() == 0 {
-        assert(a + b =~= a);
-        assert(rec_pieces(a).add(rec_pieces(b)) =~= rec_pieces(a));
-    } else {
-        lemma_rec_pieces_add(a, b.drop_last());
-        assert((a + b).drop_last() =~= a + b.drop_last());
-        assert((a + b).last() == b.last());
-        assert(rec_pieces(a + b) =~= rec_pieces(a).add(rec_pieces(b)));
-    }
-}
-
-/// The frames from `j` on: frame `j`'s piece, then the rest's.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_frame_pieces_from(sf: Seq<SpecFrame>, j: int)
-    requires
-        0 <= j < sf.len(),
-    ensures
-        frame_pieces(sf.subrange(j, sf.len() as int)) == ms_of(piece_of(sf[j])).add(
-            frame_pieces(sf.subrange(j + 1, sf.len() as int)),
-        ),
-{
-    broadcast use vstd::multiset::group_multiset_axioms;
-    let one = seq![sf[j]];
-    lemma_frame_pieces_add(one, sf.subrange(j + 1, sf.len() as int));
-    assert(one + sf.subrange(j + 1, sf.len() as int) =~= sf.subrange(j, sf.len() as int));
-    lemma_frame_pieces_push(Seq::empty(), sf[j]);
-    assert(Seq::<SpecFrame>::empty().push(sf[j]) =~= one);
-    reveal(frame_pieces);
-    assert(frame_pieces(Seq::<SpecFrame>::empty()) == Multiset::<PieceKey>::empty());
-}
-
-/// An ACK's split: the acknowledged records' pieces and the rest's are all of them.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_rec_pieces_split(a: SpecAck, s: Seq<SentPacket>)
-    ensures
-        rec_pieces(s) == rec_pieces(acked_of(a, s)).add(rec_pieces(unacked_of(a, s))),
-    decreases s.len(),
-{
-    broadcast use vstd::multiset::group_multiset_axioms;
-    reveal(rec_pieces);
-    if s.len() == 0 {
-        assert(rec_pieces(s) =~= rec_pieces(acked_of(a, s)).add(rec_pieces(unacked_of(a, s))));
-    } else {
-        lemma_rec_pieces_split(a, s.drop_last());
-        let x = acked_of(a, s.drop_last());
-        let y = unacked_of(a, s.drop_last());
-        if ack_contains_capped(a, s.last().pn) {
-            assert(x.push(s.last()).drop_last() =~= x);
-        } else {
-            assert(y.push(s.last()).drop_last() =~= y);
-        }
-        assert(rec_pieces(s) =~= rec_pieces(acked_of(a, s)).add(rec_pieces(unacked_of(a, s))));
-    }
 }
 
 /// A CRYPTO poll in space `k`: the piece joins that context's flight and `pend`, fresh.

@@ -477,3 +477,33 @@ pub fn pass_on(x: u64) -> u64 {
 pub fn via_excl(x: u64) -> u64 {
     pass_on(x)
 }
+
+/// A secret among three words then viewed as a `Vec` through a pointer cast (a demo's source, never run): the `Vec`'s
+/// length would be the secret, read as public.
+#[inline(never)]
+pub fn pun_len(x: usize) -> usize {
+    let w = [8usize, 8, x];
+    let v = &w as *const [usize; 3] as *const Vec<u8>;
+    unsafe { (*v).len() }
+}
+
+/// A pointer to `x`'s bytes built into a slice of `Vec`s (a demo's source, never run): the same view, by a raw pointer
+/// aggregate.
+#[inline(never)]
+pub fn pun_slice(x: &[usize; 3]) -> usize {
+    let v: &[Vec<u8>] = unsafe { core::slice::from_raw_parts(x as *const [usize; 3] as *const Vec<u8>, 1) };
+    v.len() + v[0].len()
+}
+
+/// The length of an element of a `Vec` of secret buffers (a demo's source): std views the outer buffer, typed
+/// `NonNull<u8>`, as its elements, which the check allows for the buffer pointer of a `Vec` of that element type.
+#[inline(never)]
+pub fn elem_ok(v: &Vec<Vec<u8>>) -> usize {
+    v[0].len()
+}
+
+/// A `Vec<u8>`'s secret bytes viewed as a `Vec` (a demo's source, never run): the buffer holds `u8`s, so not allowed.
+#[inline(never)]
+pub fn elem_bad(v: &Vec<u8>) -> usize {
+    unsafe { (*(v.as_ptr() as *const Vec<u8>)).len() }
+}

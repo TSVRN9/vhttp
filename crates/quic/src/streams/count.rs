@@ -208,10 +208,13 @@ pub(super) proof fn lemma_release_noop(s: Streams, id: u64)
     s.lemma_tx_history();
 }
 
-/// Both peer limits as in `s0` (every op but `poll_frames`, which commits a MAX_STREAMS).
+/// Both peer limits and the connection's data limit as in `s0` (every op but `poll_frames`, which commits a MAX_STREAMS
+/// and a MAX_DATA).
 pub open spec fn peer_limits_kept(s0: Streams, s1: Streams) -> bool {
     &&& s1.peer_limit(true) == s0.peer_limit(true)
     &&& s1.peer_limit(false) == s0.peer_limit(false)
+    // §4.1: nor does the MAX_DATA enforced move, so it is the one sent (`credits_sent`).
+    &&& s1.conn_recv_spec().limit_spec() == s0.conn_recv_spec().limit_spec()
 }
 
 /// What every internal `&mut` fn on the frame, delivery, ACK and application paths keeps, for `peer_step`: the receive
@@ -236,6 +239,7 @@ pub(super) open spec fn qs4_rx_kept(s0: Streams, s1: Streams) -> bool {
     &&& s1.rx_uni == s0.rx_uni
     &&& s1.ids.peer_limit_spec(true) == s0.ids.peer_limit_spec(true)
     &&& s1.ids.peer_limit_spec(false) == s0.ids.peer_limit_spec(false)
+    &&& s1.conn_recv.limit_spec() == s0.conn_recv.limit_spec()
 }
 
 /// QS-4b: an op that ends no sending part itself: the FIN records unchanged, the reset records grown only by a
@@ -1175,34 +1179,59 @@ pub(super) proof fn lemma_frame_step(
     if f is StopSending || frame_stream_id(f) is None || r is Err {
         lemma_frame_quiet(s0, s1, f, r, n);
     } else {
-        let x = frame_stream_id(f)->0;
-        let u = if frame_recv_in(f) is Some && !s0.is_removed(x) {
-            frame_recv_ins(f)
-        } else {
-            Seq::<SpecRecvIn>::empty()
-        };
-        assert(s1.rx_trace(x) == rx_trace_after(s0, f, r, x) + stop_ins(s0, s1, f, x));
-        assert(s1.rx_trace(x) =~= s0.rx_trace(x) + u);
-        lemma_recv_ext(x, s0.rx_window(x), s0.rx_trace(x), u);
-        assert forall|k: int| 0 <= k < u.len() implies !(#[trigger] u[k] is Take || u[k] is PeerStop
-            || u[k] is TakeStop) by {}
-        lemma_ins_keep(x, s0.rx_window(x), s0.rx_trace(x), u);
-        let h0 = s0.rx_spec(x).events;
-        let h1 = s1.rx_spec(x).events;
-        assert(n == h1.skip(h0.len() as int));
-        assert(h1 =~= h0 + n);
-        assert forall|j: u64| j != x implies #[trigger] s1.rx_spec(j) == s0.rx_spec(j) by {
-            assert(s1.rx_trace(j) == rx_trace_after(s0, f, r, j) + stop_ins(s0, s1, f, j));
-            assert(s1.rx_trace(j) =~= s0.rx_trace(j));
-        }
-        assert forall|j: u64| #[trigger] s1.rx_spec(j).taken == s0.rx_spec(j).taken && s1.rx_spec(j).stop_ev
-            == s0.rx_spec(j).stop_ev by {
-            if j != x {
-                assert(s1.rx_spec(j) == s0.rx_spec(j));
-            }
-        }
-        lemma_peer_step_one(s0, s1, x, n);
+        lemma_frame_on_stream(s0, s1, f, r, n, frame_stream_id(f)->0);
     }
+}
+
+/// `lemma_frame_step` for a frame accepted on stream `x` that is not a STOP_SENDING: its receive inputs extend `x`'s
+/// trace only.
+proof fn lemma_frame_on_stream(s0: Streams, s1: Streams, f: SpecFrame, r: Result<(), u64>, n: Seq<SpecStreamEvent>,
+    x: u64)
+    requires
+        s1.wf(),
+        !(f is StopSending),
+        frame_stream_id(f) == Some(x),
+        r is Ok,
+        r == match rfc_stream_frame_check(s0.ids_spec(), f) {
+            Some(c) => Err(c),
+            None => rx_outcome(s0, f),
+        },
+        forall|j: u64| #[trigger] s1.rx_trace(j) == rx_trace_after(s0, f, r, j) + stop_ins(s0, s1, f, j),
+        forall|j: u64| #[trigger] s1.rx_window(j) == s0.rx_window(j),
+        forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
+        n == frame_events(s0, s1, f),
+        send_kept(s0, s1, n),
+        peer_limits_kept(s0, s1),
+        forall|y: u64| #[trigger] s1.is_released(y) == s0.is_released(y),
+    ensures
+        peer_step(s0, s1, n),
+{
+        let u = if frame_recv_in(f) is Some && !s0.is_removed(x) {
+        frame_recv_ins(f)
+    } else {
+        Seq::<SpecRecvIn>::empty()
+    };
+    assert(s1.rx_trace(x) == rx_trace_after(s0, f, r, x) + stop_ins(s0, s1, f, x));
+    assert(s1.rx_trace(x) =~= s0.rx_trace(x) + u);
+    lemma_recv_ext(x, s0.rx_window(x), s0.rx_trace(x), u);
+    assert forall|k: int| 0 <= k < u.len() implies !(#[trigger] u[k] is Take || u[k] is PeerStop
+        || u[k] is TakeStop) by {}
+    lemma_ins_keep(x, s0.rx_window(x), s0.rx_trace(x), u);
+    let h0 = s0.rx_spec(x).events;
+    let h1 = s1.rx_spec(x).events;
+    assert(n == h1.skip(h0.len() as int));
+    assert(h1 =~= h0 + n);
+    assert forall|j: u64| j != x implies #[trigger] s1.rx_spec(j) == s0.rx_spec(j) by {
+        assert(s1.rx_trace(j) == rx_trace_after(s0, f, r, j) + stop_ins(s0, s1, f, j));
+        assert(s1.rx_trace(j) =~= s0.rx_trace(j));
+    }
+    assert forall|j: u64| #[trigger] s1.rx_spec(j).taken == s0.rx_spec(j).taken && s1.rx_spec(j).stop_ev
+        == s0.rx_spec(j).stop_ev by {
+        if j != x {
+            assert(s1.rx_spec(j) == s0.rx_spec(j));
+        }
+    }
+    lemma_peer_step_one(s0, s1, x, n);
 }
 
 /// `lemma_frame_step` for a frame that appends no receive input: a STOP_SENDING (whose fresh reset of a peer

@@ -12,7 +12,8 @@ use crate::payload::*;
 
 verus! {
 
-// Ranges we *generate*; older ranges are forgotten and their PNs refused (§13.2.3; carryover sc-cf-ack-process).
+// Ranges we *generate*; older ranges are forgotten and their PNs refused below a minimum that only rises, which is
+// RFC 9000 §13.2.3's "minimum packet number that increases as ranges are discarded" (proved at the MUST below).
 pub const MAX_ACK_RANGES: usize = 32;
 
 /// The longest ACK frame `build_ack` can produce: type, Largest Acknowledged, ACK Delay and

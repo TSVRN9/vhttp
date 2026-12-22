@@ -29,7 +29,8 @@
 #                           a copy of it, or a pointer to it, carries no taint; the rule applies only where the field's
 #                           type is `usize` or a one-field wrapper of one (no pointer), checked at each read; every write
 #                           into it in an analysed fn is checked untainted (a field write, the struct's aggregate, a cast
-#                           into a type holding it, a pointer to it), so the entry claims only which field is a length
+#                           into a type holding it, a pointer to it, a pointer to other bytes viewed as one to it), so the entry
+#                           claims only which field is a length
 #   fresh   <path>          a fn with no body whose pointer result, and every pointer it writes through its arguments,
 #                           point only into its arguments' memory or a fresh allocation (crates/ctmir/src/taint_org.rs: a
 #                           call to any other fn with no body may hand out a pointer into memory the reach cannot follow,

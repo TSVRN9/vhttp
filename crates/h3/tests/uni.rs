@@ -51,6 +51,13 @@ fn control_rules() {
     assert_eq!(run(&[0x00, 0x04, 0x00, 0x04, 0x00], false).0, Err(H3_FRAME_UNEXPECTED));
     assert_eq!(run(&[0x00, 0x04, 0x00, 0x00, 0x00], false).0, Err(H3_FRAME_UNEXPECTED));
     assert_eq!(run(&[0x00, 0x04, 0x00, 0x03, 0x01, 0x00], false).0, Err(H3_ID_ERROR));
+    // CANCEL_PUSH waits for its payload: not exactly one varint (cut, empty, or with a byte left over) is
+    // H3_FRAME_ERROR (RFC 9114 7.1), and one longer than a varint can be is so from its header.
+    assert_eq!(run(&[0x00, 0x04, 0x00, 0x03, 0x01], false).0, Ok(()));
+    assert_eq!(run(&[0x00, 0x04, 0x00, 0x03, 0x01], true).0, Err(H3_CLOSED_CRITICAL_STREAM));
+    for f in [&[0x00u8, 0x04, 0x00, 0x03, 0x01, 0x40][..], &[0x00, 0x04, 0x00, 0x03, 0x00], &[0x00, 0x04, 0x00, 0x03, 0x02, 0x00, 0x00], &[0x00, 0x04, 0x00, 0x03, 0x09]] {
+        assert_eq!(run(f, false).0, Err(H3_FRAME_ERROR));
+    }
     assert_eq!(
         run(&[0x00, 0x04, 0x00, 0x0d, 0x01, 0x05, 0x0d, 0x01, 0x03], false),
         (
@@ -96,6 +103,7 @@ fn stream_types() {
     assert!(seen.encoder);
     assert_eq!(run_with(&[0x02], false, &mut seen).0, Err(H3_STREAM_CREATION_ERROR));
     assert_eq!(run(&[0x02, 0x3f, 0xbd, 0x01], false).0, Err(QPACK_ENCODER_STREAM_ERROR));
+    assert_eq!(run(&[0x02, 0x21], false).0, Err(QPACK_ENCODER_STREAM_ERROR));
     let mut s = UniStream::new();
     let mut seen = fresh();
     assert_eq!(s.on_data_b(&[0x03], false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));

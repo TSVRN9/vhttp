@@ -105,3 +105,12 @@ fn any_dcid() {
     initial_keys(&[0u8; 20]);
     initial_keys(&[]);
 }
+
+/// RFC 9001 Appendix A.5: the key update's next secret (`next_secret`'s label and derivation).
+#[test]
+fn a5_next_secret() {
+    let s = hex("9ac312a7f877468ebe69422748ad00a15443f18203a07d6060f688f30f21632b");
+    let s: [u8; 32] = s.try_into().unwrap();
+    let ku = hkdf_expand_label_32(&s, &LABEL_QUIC_KU, &[]);
+    assert_eq!(ku.to_vec(), hex("1223504755036d556342ee9361d253421a826c9ecdf3c7148684b36b714881f9"));
+}

@@ -69,7 +69,13 @@ use crate::amp::*;
 use wire::varint::*;
 
 mod parts;
+// COORD-CT121: records' sizes against the logged packets.
+mod sizes;
 mod log;
+// C8: the wire trace, the refusals stated over it (docs/design/rfcq-verus.md).
+mod rfcq;
+#[allow(unused_imports)]
+pub use rfcq::*;
 mod cid_log;
 mod cid_route;
 #[allow(unused_imports)]
@@ -84,6 +90,8 @@ mod tx_spec;
 pub use tx_spec::*;
 mod tx_collect;
 mod tx_commit;
+mod tx_record;
+pub use tx_record::*;
 mod tx_build;
 mod tx_close;
 mod getters;
@@ -91,6 +99,7 @@ mod helpers;
 mod rx;
 mod rx_frames;
 mod cids;
+mod hist;
 mod close;
 pub use close::*;
 mod tls;
@@ -111,6 +120,7 @@ mod rec_pump;
 mod rec_room;
 mod tx_probe;
 mod rec_ack;
+mod ack_exact;
 #[cfg(verus_keep_ghost)]
 pub use rec_pump::{c_bstep, c_pump_rec, lemma_bstep_fits};
 #[allow(unused_imports)]
@@ -138,7 +148,7 @@ mod test_support;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 /// The randomness each call that needs it takes: `rand[0..96]` is four 24-byte CID slices (CID
 /// and reset token), `rand[96..128]` four 8-byte PATH_CHALLENGE slices, `rand[128]` the spin bit.
@@ -346,6 +356,9 @@ pub struct Connection {
     paths: Paths,
     lc: Lifecycle,
     idle: IdleTimer,
+    /// When an unfinished handshake ends (`hs_deadline` of the accept time). `accept` sets it and nothing
+    /// writes it after, so no packet refreshes it.
+    hs_dl: u64,
     recv_i: RecvPns,
     recv_h: RecvPns,
     recv_1: RecvPns,
@@ -626,11 +639,11 @@ impl Connection {
         assert(max_entries() * (2058 * kw()) <= max_entries() * (1 + 2058 * kw()) + 1) by (nonlinear_arith);
         assert(max_entries() * (1 + 2058 * kw()) + 1 >= 0) by (nonlinear_arith);
         if let Some(s) = self.streams {
-            s.lemma_measure();
+            Streams::lemma_measure(&s);
             assert(self.dead is None);
             assert(self.streams_measure() + self.dead_measure() <= cap_q + cap_d);
         } else if let Some(d) = self.dead {
-            d.lemma_measure();
+            DeadStreams::lemma_measure(&d);
             assert(self.streams_measure() + self.dead_measure() <= cap_q + cap_d);
         }
         self.ctx_i.lemma_weight_max();
@@ -797,6 +810,7 @@ impl Connection {
         &&& self.crx_h == o.crx_h
         &&& self.crx_1 == o.crx_1
         &&& self.complete == o.complete
+        &&& self.hs_dl == o.hs_dl
         &&& self.peer_tp is Some ==> o.peer_tp is Some
         &&& self.live_i == o.live_i
         &&& self.live_h == o.live_h
@@ -1091,18 +1105,6 @@ impl Connection {
         &&& forall|k: PacketKind, p: nat| #[trigger] self.crypto_received(k, p) == o.crypto_received(k, p)
     }
 
-    /// `read_same`'s consequences.
-    pub proof fn lemma_read_same(c: Connection, o: Connection)
-        requires
-            c.read_same(o),
-        ensures
-            c.hs_known_same(o),
-            c.live(PacketKind::OneRtt) == o.live(PacketKind::OneRtt),
-            forall|k: PacketKind, p: nat| #[trigger] c.crypto_received(k, p) == o.crypto_received(k, p),
-    {
-        reveal(Connection::read_same);
-    }
-
     /// A completed, open connection has the peer's parameters and its stream table (`wf`).
     pub proof fn lemma_complete_known(c: Connection)
         requires
@@ -1204,6 +1206,21 @@ impl Connection {
         parts::wf_epoch(self.rs, self.paths)
     }
 
+    closed spec fn wf_hist(&self) -> bool {
+        parts::wf_hist(
+            self.paths,
+            self.peer_cids.entries(),
+            self.peer_cids.received_cids(),
+            self.lc.phase_spec() is Closed,
+            self.hs_path,
+            self.ids@.client_scid,
+        )
+    }
+
+    closed spec fn wf_solo(&self) -> bool {
+        parts::wf_solo(self.paths.ids(), self.complete, self.hs_path)
+    }
+
     closed spec fn wf_dcids(&self) -> bool {
         parts::wf_dcids(self.paths, self.peer_cids)
     }
@@ -1227,6 +1244,8 @@ impl Connection {
         &&& self.wf_pn()
         &&& self.wf_log_paths()
         &&& self.wf_dcids()
+        &&& self.wf_hist()
+        &&& self.wf_solo()
         &&& self.wf_epoch()
     }
 
@@ -1310,6 +1329,7 @@ impl Connection {
             c1.rs.view().cc.dom() == c0.rs.view().cc.dom(),
             timers::lt_ok(c1.rs),
             crate::recovery::spaces::epochs_kept(c0.rs.view(), c1.rs.view()),
+            parts::sizes_ok(c1.out_log@, c1.rs),
         ensures
             c1.wf(),
     {
@@ -1393,13 +1413,13 @@ impl Connection {
 
     /// QC6-CUT5: a send recorded on `rs` (`commit_record_b`): a record of space `k` joins its store (next numbers,
     /// largest acknowledged, generations, path slots and loss times kept) and `pend`'s pieces move to `rs`: `wf` holds
-    /// after, with `pend` empty.
+    /// after, with `pend`'s space `k` empty.
     #[verifier::spinoff_prover]
     proof fn lemma_sent_conn(c0: Connection, c1: Connection, k: PacketKind)
         requires
             c0.wf(),
             c1 == (Connection { rs: c1.rs, pend: c1.pend, idle: c1.idle, ..c0 }),
-            c1.pend@ == pend_empty(),
+            c1.pend@ == pend_with(c0.pend@, k, Multiset::empty()),
             c1.rs.wf(),
             forall|j: PacketKind| #[trigger] c1.rs.store(j).next_pn_spec() == c0.rs.store(j).next_pn_spec(),
             forall|j: PacketKind| #[trigger] c1.rs.store(j).largest_acked_spec() == c0.rs.store(j).largest_acked_spec(),
@@ -1409,11 +1429,11 @@ impl Connection {
             c1.rs.view().space_gen == c0.rs.view().space_gen,
             c1.rs.view().cc.dom() == c0.rs.view().cc.dom(),
             c1.rs.view().loss_time == c0.rs.view().loss_time,
-            pend_kept_but(pend_empty(), c0.pend@, k),
             c1.rs.pieces(k) == msum(c0.rs.pieces(k), pend_of(c0.pend@, k)),
             forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] c1.rs.pieces(j)
                 == c0.rs.pieces(j),
             crate::recovery::spaces::epochs_kept(c0.rs.view(), c1.rs.view()),
+            parts::sizes_ok(c1.out_log@, c1.rs),
         ensures
             c1.wf(),
     {
@@ -1859,23 +1879,6 @@ impl Connection {
         );
     }
 
-/// Every view `pieces_ok` reads, and `pend`, unchanged: it carries over (for fns that hide `wf_pieces`).
-    #[verifier::spinoff_prover]
-    proof fn lemma_views_same(c0: Connection, c1: Connection)
-        requires
-            c0.wf_pieces(),
-            c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec(),
-            c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
-            c1.streams == c0.streams,
-            c1.peer_tp == c0.peer_tp,
-            c1.rs == c0.rs,
-            c1.pend == c0.pend,
-        ensures
-            c1.wf_pieces(),
-    {
-        reveal(parts::wf_pieces);
-    }
-
     /// The conjunction of the opaque parts (design §8.1 form C): open to `conn` and its child modules, where an op that
     /// leaves a part's fields alone keeps it by argument equality; outside `conn` the fields are private, so it is closed.
     pub open(self) spec fn wf(&self) -> bool {
@@ -1887,6 +1890,8 @@ impl Connection {
         &&& self.wf_pn()
         &&& self.wf_log_paths()
         &&& self.wf_dcids()
+        &&& self.wf_hist()
+        &&& self.wf_solo()
         &&& self.wf_epoch()
         &&& self.wf_pieces()
     }
@@ -1973,33 +1978,6 @@ impl Connection {
         reveal(parts::wf_streams);
     }
 
-    /// `stream_write`, `stream_reset`, `stream_stop_sending`: only `streams` moved, and it stays well formed.
-    #[verifier::spinoff_prover]
-    proof fn stream_op_preserves_wf_parts(o: Connection, n: Connection)
-        requires
-            o.wf_parts(),
-            n == (Connection { streams: n.streams, ..o }),
-            o.streams is Some ==> n.streams is Some,
-        ensures
-            n.wf_parts(),
-    {
-        reveal(parts::wf_parts);
-    }
-
-    #[verifier::spinoff_prover]
-    proof fn stream_op_preserves_wf_streams(o: Connection, n: Connection)
-        requires
-            o.wf_streams(),
-            n == (Connection { streams: n.streams, ..o }),
-            o.streams is None ==> n.streams is None,
-            n.streams matches Some(s) ==> s.wf() && !s.failed_spec(),
-            n.streams matches Some(s1) ==> o.streams is Some && inits_kept(o.streams->0, s1),
-        ensures
-            n.wf_streams(),
-    {
-        reveal(parts::wf_streams);
-    }
-
     /// A path edited (`take_path_frames`): `paths` still well formed and holding the handshake path.
     #[verifier::spinoff_prover]
     proof fn paths_edit_preserves_wf_parts(o: Connection, n: Connection)
@@ -2043,6 +2021,8 @@ impl Connection {
         &&& r matches Some(c) ==> c.crypto_backlog() == 0
         // H34F-R8: a fresh connection: no streams yet (`on_peer_params` creates them), none closed, no stream event.
         &&& r matches Some(c) ==> c.streams_view() is None && c.dead_view() is None && c.events_spec().len() == 0
+        // The handshake's deadline, set here once (every other op's frame keeps it).
+        &&& r matches Some(c) ==> c.hs_dl_spec() == crate::api_spec::p10a::hs_deadline(now) && !c.live(PacketKind::OneRtt)
     }
 
     /// `on_datagram`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2127,6 +2107,8 @@ impl Connection {
                 && new.phase_spec() is Closed
         // A send moves no timer to `now` or before.
         &&& now < u64::MAX && old.timers_later(now) ==> new.timers_later(now)
+        // An open connection's clock is at least `now` (its closing period and a key update start from it).
+        &&& new.phase_spec() is Open ==> now <= new.now_spec()
         // §13.2.1: nothing more to send, so no ACK that could go is due.
         &&& r is None ==> new.acks_later(now)
         // QC6CUT5-R1 (RFC 9002 §6.2.4): nothing more to send, so no owed probe fits.

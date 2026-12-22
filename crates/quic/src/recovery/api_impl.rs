@@ -48,7 +48,7 @@ impl RecoveryApi for Recovery {
     }
 
     fn send_room(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: u64) {
-        Recovery::send_room(self, q, Tracked(b))
+        Recovery::window_room(self, q, Tracked(b))
     }
 
     fn probe_ok(&self, budget: u64, min_len: u64, validated: bool, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
@@ -139,6 +139,21 @@ impl RecoveryApi for Recovery {
 
     fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         Recovery::has_backlog(self, Tracked(b))
+    }
+}
+
+impl Recovery {
+    /// Every state `RecSpaces` holds (`wf_r`) is one the interface's `wf` admits, so `RecoveryApi::lemma_wf` is no
+    /// vacuous promise: `RecSpaces::lemma_wf` takes the invariant from here (C30).
+    pub proof fn lemma_api_wf(&self)
+        requires
+            self.wf_r(),
+        ensures
+            <Recovery as RecoveryApi>::wf(self),
+            <Recovery as RecoveryApi>::view(self) == self.v(),
+            rec_inv(self.v()),
+    {
+        <Recovery as RecoveryApi>::lemma_wf(self);
     }
 }
 

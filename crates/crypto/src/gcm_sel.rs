@@ -5,6 +5,7 @@
 use crate::aes::*;
 use crate::bytes::*;
 use crate::gcm::*;
+use byteq::wipe::*;
 use vstd::prelude::*;
 
 verus! {
@@ -45,6 +46,8 @@ fn eq_mask8(x: u8, c: u8) -> (r: u8)
     ((1 - nz) * 0xff) as u8
 }
 
+// Not inlined: seen as compares of `d`, a loop's selects can become a branch on it (docs/rca/2026-12-22-pn-len-unswitched.md).
+#[inline(never)]
 #[ct::secret(d)]
 fn masks(d: u8) -> (m: [u8; 4])
     requires
@@ -127,6 +130,7 @@ fn shift_sel(w: &[u8], m: &[u8; 4], Ghost(d): Ghost<u8>, lo: usize, end: usize, 
         d < 4,
         masks_ok(m@, d),
         lo + 4 <= end <= w@.len(),
+        end + 4 <= usize::MAX,
         end - lo - 1 <= old(x)@.len(),
     ensures
         final(x)@.len() == old(x)@.len(),
@@ -135,27 +139,37 @@ fn shift_sel(w: &[u8], m: &[u8; 4], Ghost(d): Ghost<u8>, lo: usize, end: usize, 
         wk@ == end - lo,
 {
     let n = end - lo - 1;
+    let ghost f = w@.subrange(lo + 1, end as int);
     let ghost mut work: nat = 1;
+    // v0..v2: `f`'s octets from `i` on, 0 past its end; each octet is read once, out of line (`byte_at`)
+    let mut v0 = byte_at(w, lo + 1);
+    let mut v1 = byte_at(w, lo + 2);
+    let mut v2 = byte_at(w, lo + 3);
     let mut i: usize = 0;
     while i < n
         invariant
             d < 4,
             masks_ok(m@, d),
             lo + 4 <= end <= w@.len(),
+            end + 4 <= usize::MAX,
             n == end - lo - 1,
+            f == w@.subrange(lo + 1, end as int),
             i <= n,
             n <= x@.len(),
             x@.len() == old(x)@.len(),
             work == 1 + i,
+            v0 == if i < n { f[i as int] } else { 0u8 },
+            v1 == if i + 1 < n { f[i + 1] } else { 0u8 },
+            v2 == if i + 2 < n { f[i + 2] } else { 0u8 },
             forall|k: int| 0 <= k < i ==> #[trigger] x@[k] == if k + d < n { w@[lo + 1 + d + k] } else { 0u8 },
         decreases n - i,
     {
-        let a0 = if i < n { w[lo + 1 + i] } else { 0u8 };
-        let a1 = if i < n - 1 { w[lo + 2 + i] } else { 0u8 };
-        let a2 = if i < n - 2 { w[lo + 3 + i] } else { 0u8 };
-        let a3 = if i < n - 3 { w[lo + 4 + i] } else { 0u8 };
-        let b = sel4(m, Ghost(d), a0, a1, a2, a3);
-        x[i] = b;
+        let v3 = if i + 3 < n { byte_at(w, lo + 1 + i + 3) } else { 0u8 };
+        let b = sel4(m, Ghost(d), v0, v1, v2, v3);
+        byte_put(x, i, b);
+        v0 = v1;
+        v1 = v2;
+        v2 = v3;
         i += 1;
         proof {
             work = work + 1;
@@ -199,7 +213,7 @@ fn keep_sel(y: &[u8], m: &[u8; 4], Ghost(d): Ghost<u8>, x: &mut [u8]) -> (wk: Gh
         let a2 = if i < n - 2 { v } else { 0u8 };
         let a3 = if i < n - 3 { v } else { 0u8 };
         let b = sel4(m, Ghost(d), a0, a1, a2, a3);
-        x[i] = b;
+        byte_put(x, i, b);
         i += 1;
         proof {
             work = work + 1;
@@ -369,6 +383,9 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
     let (t1, Ghost(w1)) = gcm_tag_exec(&rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 2), vstd::slice::slice_subrange(ys, 0, n - 1));
     let (t2, Ghost(w2)) = gcm_tag_exec(&rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 3), vstd::slice::slice_subrange(ys, 0, n - 2));
     let (t3, Ghost(w3)) = gcm_tag_exec(&rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 4), vstd::slice::slice_subrange(ys, 0, n - 3));
+    // the key schedule holds the key (tr-43)
+    wipe176(&mut rk);
+    assert(rk@ == zeroed(176));
     let (t, Ghost(ws)) = sel_block(&m, Ghost(d), &t0, &t1, &t2, &t3);
     // the key schedule, the shift, y's n + 1, GCTR, the four tags, the selection, out's allocation
     let ghost mut work: nat = wr + wx + (n as nat + 1) + wg + w0 + w1 + w2 + w3 + ws + 1;
@@ -380,26 +397,49 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
     }
     // w[..s], then C, then T
     let mut i: usize = 0;
-    while i < e
+    while i < lo + 1
+        invariant
+            lo + 4 <= e == w@.len(),
+            e + 16 <= usize::MAX,
+            i <= lo + 1,
+            out@.len() == e + 16,
+            forall|k: int| 0 <= k < i ==> #[trigger] out@[k] == w@[k],
+        decreases lo + 1 - i,
+    {
+        byte_put(out, i, byte_at(w, i));
+        i += 1;
+    }
+    // octet lo + 1 + p is w's while p < d, then ys[p - d]; u1..u3: ys's octets before p, each read once, out of line
+    let (mut u1, mut u2, mut u3) = (0u8, 0u8, 0u8);
+    let mut p: usize = 0;
+    while p < n
         invariant
             d < 4,
             masks_ok(m@, d),
-            lo + 4 <= e == w@.len() <= GCM_MAX_PT_LEN,
+            lo + 4 <= e == w@.len(),
+            e + 16 <= usize::MAX,
             n == e - lo - 1,
             s == lo + 1 + d,
             ys@.len() == n,
-            i <= e,
+            p <= n,
             out@.len() == e + 16,
-            forall|k: int| 0 <= k < i ==> #[trigger] out@[k] == if k < s { w@[k] } else { ys@[k - s] },
-        decreases e - i,
+            p >= 1 ==> u1 == ys@[p - 1],
+            p >= 2 ==> u2 == ys@[p - 2],
+            p >= 3 ==> u3 == ys@[p - 3],
+            forall|k: int| 0 <= k < lo + 1 + p ==> #[trigger] out@[k] == if k < s { w@[k] } else { ys@[k - s] },
+        decreases n - p,
     {
-        let a0 = if i < lo + 1 { w[i] } else { ys[i - (lo + 1)] };
-        let a1 = if i < lo + 2 { w[i] } else { ys[i - (lo + 2)] };
-        let a2 = if i < lo + 3 { w[i] } else { ys[i - (lo + 3)] };
-        let a3 = if i < lo + 4 { w[i] } else { ys[i - (lo + 4)] };
-        let b = sel4(&m, Ghost(d), a0, a1, a2, a3);
-        out[i] = b;
-        i += 1;
+        let x = byte_at(w, lo + 1 + p);
+        let u0 = byte_at(ys, p);
+        let a1 = if p < 1 { x } else { u1 };
+        let a2 = if p < 2 { x } else { u2 };
+        let a3 = if p < 3 { x } else { u3 };
+        let b = sel4(&m, Ghost(d), u0, a1, a2, a3);
+        byte_put(out, lo + 1 + p, b);
+        u3 = u2;
+        u2 = u1;
+        u1 = u0;
+        p += 1;
     }
     let mut j: usize = 0;
     while j < 16
@@ -410,11 +450,11 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
             forall|k: int| 0 <= k < j ==> #[trigger] out@[e + k] == t@[k],
         decreases 16 - j,
     {
-        out[e + j] = t[j];
+        byte_put(out, e + j, t[j]);
         j += 1;
     }
     proof {
-        // one unit per iteration of the two loops above: e, then 16
+        // one unit per iteration of the three loops above: lo + 1 and n, e together, then 16
         work = (work + e + 16) as nat;
         assert(c.len() == e - s);
         let want = w@.take(s as int) + (c + t@);
@@ -429,6 +469,21 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
         assert(out@ =~= want);
     }
     Ghost(work)
+}
+
+// The tag verdict of `aes128_gcm_open_sel` is its outcome, so it may be released.
+proof fn lemma_sel_verdict(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8, t: Seq<u8>)
+    requires
+        lo + 17 + d <= w@.len(),
+        t == gcm_tag(key@, nonce@, w@.take(lo + 1 + d), w@.skip(lo + 1 + d).subrange(0, w@.len() - lo - 17 - d)),
+    ensures
+        crate::ct::released(w@.subrange(w@.len() - 16, w@.len() as int) != t),
+{
+    hide(gcm_tag);
+    hide(gctr);
+    let ct = w@.skip(lo + 1 + d);
+    assert(ct.subrange(ct.len() - 16, ct.len() as int) =~= w@.subrange(w@.len() - 16, w@.len() as int));
+    crate::ct::outcome(crate::ct::Site::GcmOpenSel { key, nonce, w, lo, d });
 }
 
 /// SP 800-38D §7.2 at the secret split `s = lo + 1 + d` of `w`: `w[..s]` is the associated data and `w[s..]` the
@@ -481,6 +536,9 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
         assert(t@ == gcm_tag(key@, nonce@, w@.take(s as int), ct.subrange(0, ct.len() - 16)));
     }
     // SP 800-38D §7.2 step 8
+    proof {
+        lemma_sel_verdict(key, nonce, w, lo, d, t@);
+    }
     let (ne, Ghost(wn)) = tag_ne(&t, w, e);
     let ghost wt = wr + w0 + w1 + w2 + w3 + ws + wn;
     proof {
@@ -489,6 +547,8 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
     // the verdict is a value, not a constant at each return (ct-check's MIR model has no tuple constants)
     let ok = !ne;
     if ne {
+        wipe176(&mut rk);
+        assert(rk@ == zeroed(176));
         return (ok, Ghost(wt));
     }
     // SP 800-38D §7.2 step 4: P = GCTR_K(inc32(J0), C), only after the tag matched; C then d zeros staged in out
@@ -502,6 +562,8 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8,
     proof {
         lemma_gctr_len(key@, nonce@ + i2osp(2, 4), x@);
     }
+    wipe176(&mut rk);
+    assert(rk@ == zeroed(176));
     let ys = vstd::slice::slice_subrange(&*y, 0, n);
     let ghost c = w@.subrange(s as int, e as int);
     proof {

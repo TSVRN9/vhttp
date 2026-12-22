@@ -1,10 +1,12 @@
 //! What the frame helpers and the commit say of a transmit (spec fns and lemmas).
 
 use super::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::p6::has_response;
 
 verus! {
 
-broadcast use crate::crx::lemma_crx_ok_closed;
+broadcast use {crate::crx::lemma_crx_ok_closed, crate::conn::hist::lemma_hist_closed};
 
 /// What `poll_transmit` guarantees of a datagram it returns, `o` the connection before it and `c`
 /// after.
@@ -92,6 +94,53 @@ pub open spec fn has_eliciting_initial(s: Seq<SpecOutPacket>) -> bool {
         )
 }
 
+/// Ruling P6F3-R1: an ack-eliciting Initial is packet 0, with a 2-byte Length, so `pad_first` can pad
+/// it to 1200 by exactly the gap. Opaque: the build chain only forwards it.
+#[verifier::opaque]
+pub(super) open spec fn init_first(s: Seq<SpecOutPacket>) -> bool {
+    has_eliciting_initial(s) ==> s.len() >= 1 && s[0].kind is Initial && length_field(s[0]) >= 64
+}
+
+/// `init_first` survives a pushed packet of space `k`: an Initial only into an empty datagram.
+pub(super) proof fn lemma_init_first_push(s: Seq<SpecOutPacket>, v: SpecOutPacket, k: PacketKind, eliciting: bool)
+    requires
+        init_first(s),
+        v.kind == k,
+        k is Initial ==> s.len() == 0,
+        eliciting == exists|i: int| 0 <= i < v.frames.len() && ack_eliciting(spec_frame_type(#[trigger] v.frames[i])),
+        k is Initial && eliciting ==> length_field(v) >= 64,
+    ensures
+        init_first(s.push(v)),
+{
+    reveal(init_first);
+    let s2 = s.push(v);
+    assert(s2[s.len() as int] == v);
+    if has_eliciting_initial(s2) {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < s2.len() && s2[i].kind is Initial && 0 <= j < s2[i].frames.len() && ack_eliciting(
+                spec_frame_type(#[trigger] s2[i].frames[j]),
+            );
+        if i < s.len() {
+            assert(s2[i] == s[i]);
+            assert(has_eliciting_initial(s));
+            assert(s2[0] == s[0]);
+        } else {
+            assert(v.frames[j] == s2[i].frames[j]);
+            assert(eliciting);
+            if s.len() > 0 {
+                assert(s2[0] == s[0]);
+            }
+        }
+    }
+}
+
+pub(super) proof fn lemma_init_first_empty()
+    ensures
+        init_first(Seq::<SpecOutPacket>::empty()),
+{
+    reveal(init_first);
+}
+
 /// P2 (§14.1): an ack-eliciting Initial goes out in exactly 1200 bytes.
 pub open spec fn initial_padded(d: SpecOutDatagram) -> bool {
     has_eliciting_initial(d.packets) ==> out_datagram_len(d) == 1200
@@ -132,12 +181,22 @@ pub open spec fn only_path_frames(d: SpecOutDatagram) -> bool {
             is PathResponse || d.packets[i].frames[j] is PathChallenge
 }
 
-/// `d` has at most one PATH_RESPONSE frame.
-pub open spec fn one_response_at_most(d: SpecOutDatagram) -> bool {
-    forall|i1: int, j1: int, i2: int, j2: int|
-        0 <= i1 < d.packets.len() && 0 <= j1 < d.packets[i1].frames.len() && 0 <= i2 < d.packets.len() && 0 <= j2
-            < d.packets[i2].frames.len() && #[trigger] d.packets[i1].frames[j1] is PathResponse
-            && #[trigger] d.packets[i2].frames[j2] is PathResponse ==> i1 == i2 && j1 == j2
+/// P12's datagram half (§8.2.2), `a` and `b` its path before and after: if `d` carries a PATH_RESPONSE, its one packet
+/// starts with every response `a` owed, oldest first, each once, holds no other, and all of them are taken (ruling
+/// CONN-IF2-R4: a path's owed responses share a datagram).
+pub open spec fn responses_from(a: SpecPath, b: SpecPath, d: SpecOutDatagram) -> bool {
+    has_response(d) ==> {
+        &&& d.packets.len() == 1
+        &&& a.responses.len() <= d.packets[0].frames.len()
+        &&& forall|j: int|
+            0 <= j < d.packets[0].frames.len() ==> if j < a.responses.len() {
+                #[trigger] d.packets[0].frames[j] == SpecFrame::PathResponse(a.responses[j]@)
+            } else {
+                !(d.packets[0].frames[j] is PathResponse)
+            }
+        &&& b.responses.len() == 0
+        &&& b.responses_taken == a.responses_taken + a.responses
+    }
 }
 
 /// A PATH_CHALLENGE or PATH_RESPONSE in `d`.
@@ -167,10 +226,10 @@ pub(super) open spec fn polled_in_packet(polled: Seq<SpecFrame>, p: SpecOutPacke
     in_tail(polled, p.frames, 0)
 }
 
-/// `n` is `pn_encode_len`'s answer.
+/// `n` is `pn_encode_len`'s answer: 4 bytes, when they cover the range (a constant, RFC 9001 §9.5).
 pub(super) open spec fn min_pn_len(pn: u64, la: Option<u64>, n: nat) -> bool {
-    &&& pn_len_ok(pn, la, n)
-    &&& forall|m: nat| 1 <= m < n ==> !pn_len_ok(pn, la, m)
+    &&& n == 4
+    &&& pn_len_ok(pn, la, 4)
 }
 
 /// The frames so far: sendable in space `k`, ack-eliciting from `base` on, and with `left` bytes
@@ -204,7 +263,20 @@ pub(super) open spec fn in_tail(polled: Seq<SpecFrame>, sf: Seq<SpecFrame>, base
     forall|i: int| 0 <= i < polled.len() ==> frame_from(sf, #[trigger] polled[i], base)
 }
 
-/// `a` is the frame for every range `r` remembers, and reports only what it has seen.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.3
+//# A receiver can discard unacknowledged ACK
+//# Ranges to limit ACK frame size, at the cost of increased
+//# retransmissions from the sender.
+//
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.1
+//# Spuriously declaring packets as lost leads to unnecessary
+//# retransmissions
+/// `a` is the frame for every range `r` remembers, and reports only what it has seen. Every ACK we send is sound
+/// (`Connection::commit_space_packet_b` requires `ack_ok`, so this, of each packet it sends): it acknowledges only
+/// packet numbers this space processed (`seen`, which forgetting a range never shrinks). The ranges `RecvPns` forgets
+/// past `MAX_ACK_RANGES` are only left out, so the peer never drops a packet we did not get; at worst it declares one
+/// we got lost and retransmits its frames (RFC 9002 §6.1), the cost §13.2.3 names, and those frames arrive in new
+/// packet numbers, above the floor (`RecvPns`'s refused minimum only rises).
 pub(super) open spec fn ack_full(a: SpecAck, r: RecvPns) -> bool {
     &&& a.ranges.len() + 1 == r.range_count()
     &&& exists|d: u64| a == #[trigger] r.ack_candidate(a.ranges.len() as nat, d)
@@ -795,13 +867,19 @@ pub(super) proof fn lemma_kept_steps(a: Paths, b: Paths, c: Paths, id: PathId)
 {
 }
 
-/// The frames owed on a path, in the order they go: its oldest response, then its owed challenge.
+/// PATH_RESPONSE frames echoing `r`, in order.
+pub(super) open spec fn resp_frames(r: Seq<[u8; 8]>) -> Seq<SpecFrame> {
+    Seq::new(r.len(), |j: int| SpecFrame::PathResponse(r[j]@))
+}
+
+/// How many frames a path is owed.
+pub(super) open spec fn n_path_frames(a: SpecPath) -> nat {
+    a.responses.len() + if a.owed { 1nat } else { 0 }
+}
+
+/// The frames owed on a path, in the order they go: its responses, oldest first, then its owed challenge.
 pub(super) open spec fn path_frames_of(a: SpecPath) -> Seq<SpecFrame> {
-    (if a.responses.len() > 0 {
-        seq![SpecFrame::PathResponse(a.responses[0]@)]
-    } else {
-        Seq::empty()
-    }) + (if a.owed {
+    resp_frames(a.responses) + (if a.owed {
         seq![SpecFrame::PathChallenge(a.challenge.unwrap().0@)]
     } else {
         Seq::empty()
@@ -811,22 +889,13 @@ pub(super) open spec fn path_frames_of(a: SpecPath) -> Seq<SpecFrame> {
 /// `path_frames_of`, read frame by frame.
 pub(super) proof fn lemma_path_frames_of(a: SpecPath)
     ensures
-        forall|j: int|
-            0 <= j < path_frames_of(a).len() ==> (#[trigger] path_frames_of(a)[j] matches SpecFrame::PathResponse(x)
-                ==> j == 0 && a.responses.len() > 0 && x == a.responses[0]@),
-        forall|j: int|
-            0 <= j < path_frames_of(a).len() ==> (#[trigger] path_frames_of(a)[j] matches SpecFrame::PathChallenge(y)
-                ==> a.owed && y == a.challenge.unwrap().0@),
+        path_frames_of(a).len() == n_path_frames(a),
+        forall|j: int| 0 <= j < path_frames_of(a).len() ==> if j < a.responses.len() {
+            #[trigger] path_frames_of(a)[j] == SpecFrame::PathResponse(a.responses[j]@)
+        } else {
+            a.owed && path_frames_of(a)[j] == SpecFrame::PathChallenge(a.challenge.unwrap().0@)
+        },
 {
-    let f = path_frames_of(a);
-    if a.responses.len() > 0 && a.owed {
-        assert(f[0] == SpecFrame::PathResponse(a.responses[0]@));
-        assert(f[1] == SpecFrame::PathChallenge(a.challenge.unwrap().0@));
-    } else if a.responses.len() > 0 {
-        assert(f =~= seq![SpecFrame::PathResponse(a.responses[0]@)]);
-    } else if a.owed {
-        assert(f =~= seq![SpecFrame::PathChallenge(a.challenge.unwrap().0@)]);
-    }
 }
 
 /// PATH frames only, 9 bytes each.

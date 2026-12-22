@@ -129,6 +129,32 @@ pub proof fn lemma_shift_len(s: Seq<u8>, p: Pfx, n: nat)
 {
 }
 
+// `lemma_shift_sub`, the `sh_at` rows.
+proof fn lemma_sh_sub(s: Seq<u8>, e: nat, p: Pfx, n: nat)
+    requires e <= s.len(), n < e,
+    ensures
+        sh_at(s.subrange(0, e as int), p, n) is Some ==> sh_at(s, p, n) == sh_at(s.subrange(0, e as int), p, n),
+        sh_at(s, p, n) matches Some((i, l)) && l <= e ==> sh_at(s.subrange(0, e as int), p, n) == sh_at(s, p, n),
+{
+    hide(modrm);
+    let t = s.subrange(0, e as int);
+    assert forall|j: int| 0 <= j < t.len() implies #[trigger] t[j] == s[j] by {}
+    lemma_modrm_sub(s, 0, e, n + 1, p);
+}
+
+// `lemma_shift_sub`, the `shd_at` rows.
+proof fn lemma_shd_sub(s: Seq<u8>, e: nat, p: Pfx, n: nat)
+    requires e <= s.len(), n < e,
+    ensures
+        shd_at(s.subrange(0, e as int), p, n) is Some ==> shd_at(s, p, n) == shd_at(s.subrange(0, e as int), p, n),
+        shd_at(s, p, n) matches Some((i, l)) && l <= e ==> shd_at(s.subrange(0, e as int), p, n) == shd_at(s, p, n),
+{
+    hide(modrm);
+    let t = s.subrange(0, e as int);
+    assert forall|j: int| 0 <= j < t.len() implies #[trigger] t[j] == s[j] by {}
+    lemma_modrm_sub(s, 0, e, n + 2, p);
+}
+
 /// Reading a window `s[0..e]` agrees with reading `s` whenever either reads only inside the window.
 pub proof fn lemma_shift_sub(s: Seq<u8>, e: nat, p: Pfx, n: nat)
     requires e <= s.len(),
@@ -138,10 +164,14 @@ pub proof fn lemma_shift_sub(s: Seq<u8>, e: nat, p: Pfx, n: nat)
         dec_shift_at(s, p, n) matches Some((i, l)) && l <= e ==> dec_shift_at(s.subrange(0, e as int), p, n)
             == dec_shift_at(s, p, n),
 {
-    let t = s.subrange(0, e as int);
-    assert forall|j: int| 0 <= j < t.len() implies #[trigger] t[j] == s[j] by {}
-    lemma_modrm_sub(s, 0, e, n + 1, p);
-    lemma_modrm_sub(s, 0, e, n + 2, p);
+    hide(sh_at);
+    hide(shd_at);
+    if n < e {
+        assert(s.subrange(0, e as int)[n as int] == s[n as int]);
+        lemma_sh_sub(s, e, p, n);
+        lemma_shd_sub(s, e, p, n);
+    }
+    lemma_shift_len(s, p, n);
 }
 
 /// Two encodings, one a prefix of the other, are the same instruction and bytes (the plan's `lemma_unambiguous_G`).

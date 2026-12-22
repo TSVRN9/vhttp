@@ -220,6 +220,7 @@ pub open spec fn refine(a: AbsSt, c: Cond, taken: bool) -> AbsSt {
         Some(CmpFact::Test { w, a: x }) | Some(CmpFact::Res { w, a: x }) => refine_test(a, w, x, rel),
         Some(CmpFact::Slot { a: x, o, swap }) => refine_slot(a, x, o, swap, rel),
         Some(CmpFact::Car { a: x, .. }) => refine_test(a, Width::W8, x, rel),
+        Some(CmpFact::SlotImm { o, k }) => refine_simm(a, o, k, rel),
         _ => a,
     }
 }
@@ -234,6 +235,26 @@ pub open spec fn refine_slot(a: AbsSt, x: Gpr, o: i128, swap: bool, rel: Rel) ->
             if fits(Width::W8, vx) && fits(Width::W8, vy) {
                 put(a, x, if swap { cut2(vy.range, vx.range, rel).1 } else { cut2(vx.range, vy.range, rel).0 })
             } else { a }
+        },
+        None => a,
+    }
+}
+
+/// `refine` after `cmp [o], k` against stack slot `o` holding a length-relative value (LLVM leaves a length argument
+/// in its slot and tests it there: `cmpq $0, len; je; movzbl (ptr)`): its view's length range is cut as `put` cuts it.
+/// The slot keeps its claim, which is relative to that length; a slot of any other kind refines nothing.
+#[verifier::opaque]
+pub open spec fn refine_simm(a: AbsSt, o: i128, k: i64, rel: Rel) -> AbsSt {
+    match slot_at(a.stk, o as int) {
+        Some(v) => match v.kind {
+            Kind::Ptr(Region::Len(j)) => {
+                let vy = nvw(a.lens, v, Width::W8);
+                if j < a.lens.len() && fits(Width::W8, vy) {
+                    let rg = cut_imm(vy.range, rel, k as int % wmod(Width::W8) as int);
+                    AbsSt { lens: a.lens.update(j as int, len_cut(a.lens[j as int], v.range, rg)), ..a }
+                } else { a }
+            },
+            _ => a,
         },
         None => a,
     }

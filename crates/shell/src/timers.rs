@@ -1,4 +1,4 @@
-//! The timer index (design §9.2, `aud-F14`): each connection slot's earliest deadline, ordered by `(deadline, slot)`.
+//! The timer index (design §9.2): each connection slot's earliest deadline, ordered by `(deadline, slot)`.
 //! `earliest` is O(1); `set` and `remove` cost O(log n), ticked on the caller's budget (`tcost`).
 //!
 //! Ruling (F-SH3): an indexed binary heap over three fixed-length buffers, not a `byteq::avl` tree. The tree is keyed

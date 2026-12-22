@@ -7,6 +7,9 @@
 //! of a trait method lives here: the fills implement the traits (QC-*, QR-*, QREC-*).
 pub mod conn;
 pub mod cost;
+/// CONN-IF-2 (Phase 4d, 10a contracts).
+pub mod p10a;
+pub mod p4d;
 pub mod recovery;
 pub mod recovery_inv;
 pub mod route;
