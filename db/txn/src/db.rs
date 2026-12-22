@@ -400,7 +400,7 @@ impl<S: VersionedStore> TxnDb<S> {
                 &&& final(self).snapshot(t as nat) == old(self).state()
                 &&& final(self).seen(t as nat) == old(self).state()
             },
-            r is Err ==> final(self).history() == old(self).history(),
+            r matches Err(e) ==> e is Full && final(self).history() == old(self).history(),
     {
         if self.next == u64::MAX {
             return Err(DbError::Full);
