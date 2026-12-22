@@ -471,7 +471,7 @@ pub fn plan_insert_exec(sc: &Schema, name: &Vec<u8>, cols: &Vec<Vec<u8>>, rws: &
     Ok(out)
 }
 
-fn name_refs<'a>(ns: &'a Vec<Vec<u8>>) -> (r: Vec<&'a Vec<u8>>)
+pub fn name_refs<'a>(ns: &'a Vec<Vec<u8>>) -> (r: Vec<&'a Vec<u8>>)
     ensures
         rnames(r@) == names(ns@),
 {

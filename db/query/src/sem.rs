@@ -2640,6 +2640,166 @@ pub open spec fn insert_select_sem(table: Name, cols: Seq<Name>, q: SSelect, arg
     }
 }
 
+// ---- ON CONFLICT ----
+
+pub open spec fn excluded_name() -> Name {
+    b"excluded"@
+}
+
+/// The row `r` that an INSERT proposes, as a row of a query around that goes by the name `excluded`.
+pub open spec fn beside(args: SArgs, sc: SSchema, r: SRow) -> SArgs {
+    SArgs { outer: args.outer.push(SLevel { scope: scope_of(excluded_name(), sc.cols), row: r }), ..args }
+}
+
+/// The same columns in some order; `a` has none twice.
+pub open spec fn same_cols(a: Seq<usize>, b: Seq<usize>) -> bool {
+    a.len() == b.len() && forall|i: int| 0 <= i < a.len() ==> b.contains(#[trigger] a[i])
+}
+
+/// At most one row can have given values in the columns `cs`: they are the primary key, or those of a UNIQUE index.
+pub open spec fn unique_cols(sc: SSchema, cs: Seq<usize>) -> bool {
+    same_cols(cs, sc.pk) || exists|k: int| 0 <= k < sc.idx.len() && (#[trigger] sc.idx[k]).uniq && same_cols(cs, sc.idx[k].cols)
+}
+
+/// The condition that a row has what `r` has in the columns `cs`.
+pub open spec fn agrees(cs: Seq<usize>, r: SRow) -> SRExpr
+    decreases cs.len(),
+{
+    if cs.len() == 0 {
+        RExpr::Lit(Val::Bool(true))
+    } else {
+        RExpr::Bin(
+            BinOp::And,
+            Box::new(agrees(cs.drop_last(), r)),
+            Box::new(RExpr::Bin(BinOp::Eq, Box::new(RExpr::Col(cs.last())), Box::new(RExpr::Lit(cell(r, cs.last() as int))))),
+        )
+    }
+}
+
+/// Checks ON CONFLICT before any row is there, for a proposed row of NULLs: what is wrong with it does not depend on the rows.
+/// The columns that it names, if any.
+pub open spec fn bind_on(t: STable, name: Name, on: SOn, args: SArgs) -> Res<Option<Seq<usize>>> {
+    if on.cols.len() == 0 {
+        if on.act is Nothing {
+            Ok(None)
+        } else {
+            Err(SqlErr::NoSuchIndex)
+        }
+    } else {
+        match bind_cols(scope_of(name, t.schema.cols), on.cols) {
+            Err(e) => Err(e),
+            Ok(cs) => if !unique_cols(t.schema, cs) {
+                Err(SqlErr::NoSuchIndex)
+            } else {
+                match on.act {
+                    SOnAct::Nothing => Ok(Some(cs)),
+                    SOnAct::Update { sets, wher } => match bind_update(
+                        t,
+                        name,
+                        sets,
+                        wher,
+                        beside(args, t.schema, Seq::new(t.schema.cols.len(), |i: int| Val::Null)),
+                    ) {
+                        Err(e) => Err(e),
+                        Ok(_) => Ok(Some(cs)),
+                    },
+                }
+            },
+        }
+    }
+}
+
+/// An empty row for each row that meets the condition `k`.
+pub open spec fn matching(k: SRExpr, rows: Seq<SRow>) -> Acc {
+    collect(SStage { pred: k, out: Seq::empty(), cap: None }, rows)
+}
+
+/// A row is in the way of the proposed row `r`. DO UPDATE is the UPDATE of the row that has `r`'s values in the columns `cs`.
+pub open spec fn in_the_way(t: STable, name: Name, r: SRow, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs) -> Res<(Seq<SRow>, nat)> {
+    match cs {
+        None => Ok((t.rows, 0)),
+        Some(cs) => match matching(agrees(cs, r), t.rows) {
+            Err(e) => Err(e),
+            Ok(v) => if v.len() == 0 {
+                Err(SqlErr::Unique)
+            } else {
+                match act {
+                    SOnAct::Nothing => Ok((t.rows, 0)),
+                    SOnAct::Update { sets, wher } => match bind_update(t, name, sets, wher, beside(args, t.schema, r)) {
+                        Err(e) => Err(e),
+                        Ok((w, out)) => run_update(t, RExpr::Bin(BinOp::And, Box::new(agrees(cs, r)), Box::new(w)), out),
+                    },
+                }
+            },
+        },
+    }
+}
+
+/// One proposed row: the rows after it, and the number of rows written.
+pub open spec fn up_step(t: STable, name: Name, r: SRow, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs) -> Res<(Seq<SRow>, nat)> {
+    match check_row(t.schema.cols, r) {
+        Err(e) => Err(e),
+        Ok(_) => if taken(t.schema, t.rows, r) {
+            in_the_way(t, name, r, act, cs, args)
+        } else {
+            Ok((insert_key(t.schema, t.rows, r), 1))
+        },
+    }
+}
+
+/// The proposed rows one by one, each with the table as those before it left it. Counted are those that wrote.
+pub open spec fn up_all(t: STable, name: Name, new: Seq<SRow>, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs) -> Res<(Seq<SRow>, nat)>
+    decreases new.len(),
+{
+    if new.len() == 0 {
+        Ok((t.rows, 0))
+    } else {
+        match up_step(t, name, new[0], act, cs, args) {
+            Err(e) => Err(e),
+            Ok((rs, k)) => match up_all(STable { schema: t.schema, rows: rs }, name, new.skip(1), act, cs, args) {
+                Err(e) => Err(e),
+                Ok((rs, n)) => Ok((rs, n + if k > 0 { 1nat } else { 0nat })),
+            },
+        }
+    }
+}
+
+/// The table that an INSERT names.
+pub open spec fn into_table(src: SStmt) -> Name {
+    match src {
+        SStmt::Insert { table, .. } => table,
+        SStmt::InsertSelect { table, .. } => table,
+        _ => Seq::empty(),
+    }
+}
+
+/// The rows that an INSERT proposes.
+pub open spec fn proposed(src: SStmt, args: SArgs, db: SDb) -> Res<Seq<SRow>> {
+    match src {
+        SStmt::Insert { table, cols, rows } => plan_insert(db[table], table, cols, rows, args),
+        SStmt::InsertSelect { table, cols, q } => plan_select(db[table].schema, table, cols, q, args, db),
+        _ => Err(SqlErr::Syntax),
+    }
+}
+
+pub open spec fn upsert_sem(src: SStmt, on: SOn, args: SArgs, db: SDb) -> Res<(SDb, nat)> {
+    let n = into_table(src);
+    if !db.dom().contains(n) {
+        Err(SqlErr::NoSuchTable)
+    } else {
+        match bind_on(db[n], n, on, args) {
+            Err(e) => Err(e),
+            Ok(cs) => match proposed(src, args, db) {
+                Err(e) => Err(e),
+                Ok(new) => match up_all(db[n], n, new, on.act, cs, args) {
+                    Err(e) => Err(e),
+                    Ok((rs, k)) => Ok((with_rows(db, n, rs), k)),
+                },
+            },
+        }
+    }
+}
+
 /// SELECT: the names of the columns, and the rows.
 pub open spec fn select_sem(q: SSelect, args: SArgs, db: SDb) -> Res<(Seq<Name>, Seq<SRow>)> {
     match select_rows(q, None, args, db) {
@@ -2708,6 +2868,7 @@ pub open spec fn sem_one(s: SStmt, args: SArgs, db: SDb) -> Res<(SDb, SOut)> {
         SStmt::AddColumn { table, word: _, col } => out_done(add_column_sem(table, col, db)),
         SStmt::Insert { table, cols, rows } => out_count(insert_sem(table, cols, rows, args, db)),
         SStmt::InsertSelect { table, cols, q } => out_count(insert_select_sem(table, cols, q, args, db)),
+        SStmt::Upsert { src, on } => out_count(upsert_sem(*src, on, args, db)),
         SStmt::Select(q) => match select_sem(q, args, db) {
             Err(e) => Err(e),
             Ok((names, rs)) => Ok((db, SOut::Rows(names, rs))),

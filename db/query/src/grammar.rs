@@ -407,7 +407,43 @@ pub open spec fn wf_select(s: SSelect) -> bool {
     &&& s.limit matches Some(l) ==> wf_limit(l)
 }
 
-pub open spec fn y_stmt(s: SStmt) -> Seq<STok> {
+// CONFLICT, DO and NOTHING are no keywords: columns can have these names.
+
+pub open spec fn w_conflict() -> Name {
+    b"conflict"@
+}
+
+pub open spec fn w_do() -> Name {
+    b"do"@
+}
+
+pub open spec fn w_nothing() -> Name {
+    b"nothing"@
+}
+
+pub open spec fn y_act(a: SOnAct) -> Seq<STok> {
+    match a {
+        SOnAct::Nothing => seq![Tok::Id(w_nothing())],
+        SOnAct::Update { sets, wher } => seq![Tok::K(K::Update), Tok::K(K::Set)] + (y_list(sets, |x: SSetItem| y_set(x)) + y_where(wher)),
+    }
+}
+
+pub open spec fn y_on(on: SOn) -> Seq<STok> {
+    seq![Tok::K(K::On), Tok::Id(w_conflict())] + ((if on.cols.len() == 0 {
+        Seq::empty()
+    } else {
+        y_names(on.cols)
+    }) + (seq![Tok::Id(w_do())] + y_act(on.act)))
+}
+
+pub open spec fn wf_on(on: SOn) -> bool {
+    on.act matches SOnAct::Update { sets, wher } ==> sets.len() > 0 && wf_opt(wher) && forall|i: int|
+        0 <= i < sets.len() ==> wf_set(#[trigger] sets[i])
+}
+
+pub open spec fn y_stmt(s: SStmt) -> Seq<STok>
+    decreases s,
+{
     match s {
         SStmt::Create { name, cols, cons } => seq![Tok::K(K::Create), Tok::K(K::Table), Tok::Id(name), Tok::K(K::LParen)] + (y_list(
             cols,
@@ -446,6 +482,7 @@ pub open spec fn y_stmt(s: SStmt) -> Seq<STok> {
         } else {
             y_names(cols)
         }) + y_select(q)),
+        SStmt::Upsert { src, on } => y_stmt(*src) + y_on(on),
         SStmt::Select(q) => y_select(q),
         SStmt::Update { table, sets, wher } => seq![Tok::K(K::Update), Tok::Id(table), Tok::K(K::Set)] + (y_list(
             sets,
@@ -460,7 +497,9 @@ pub open spec fn y_stmt(s: SStmt) -> Seq<STok> {
     }
 }
 
-pub open spec fn wf_stmt(s: SStmt) -> bool {
+pub open spec fn wf_stmt(s: SStmt) -> bool
+    decreases s,
+{
     match s {
         SStmt::Create { name, cols, cons } => cols.len() > 0 && forall|i: int|
             0 <= i < cons.len() ==> wf_tabcon(#[trigger] cons[i]),
@@ -468,6 +507,7 @@ pub open spec fn wf_stmt(s: SStmt) -> bool {
         SStmt::Insert { table, cols, rows } => rows.len() > 0 && forall|i: int|
             0 <= i < rows.len() ==> wf_tuple(#[trigger] rows[i]),
         SStmt::InsertSelect { table, cols, q } => wf_select(q),
+        SStmt::Upsert { src, on } => (*src is Insert || *src is InsertSelect) && wf_stmt(*src) && wf_on(on),
         SStmt::Select(q) => wf_select(q),
         SStmt::Update { table, sets, wher } => sets.len() > 0 && wf_opt(wher) && forall|i: int|
             0 <= i < sets.len() ==> wf_set(#[trigger] sets[i]),

@@ -198,6 +198,118 @@ pub open spec fn insert_select_cost(sc: SSchema, name: Name, cols: Seq<Name>, q:
     }
 }
 
+/// Looking for the rows that meet `k`, which are held while they are counted.
+pub open spec fn find_cost(t: STable, k: SRExpr) -> Cost {
+    let st = pick_stage(k, Seq::empty(), t.schema.cols.len());
+    let c = collect_cost(st, seq![t]);
+    Cost { peak: c.peak + 2 * kept_of(st, seq![t]), ..c }
+}
+
+pub open spec fn both_conds(k: SRExpr, w: SRExpr) -> SRExpr {
+    RExpr::Bin(BinOp::And, Box::new(k), Box::new(w))
+}
+
+/// The update of the rows that meet `k` too.
+pub open spec fn meet_cost(t: STable, k: SRExpr, b: Res<(SRExpr, Seq<SRExpr>)>) -> Cost {
+    match b {
+        Err(_) => free_of_charge(),
+        Ok((w, out)) => update_cost(t, both_conds(k, w), out),
+    }
+}
+
+/// How many they are.
+pub open spec fn meets(t: STable, k: SRExpr, b: Res<(SRExpr, Seq<SRExpr>)>) -> nat {
+    match b {
+        Err(_) => 0,
+        Ok((w, out)) => given(pick_stage(both_conds(k, w), out, t.schema.cols.len()), seq![t]),
+    }
+}
+
+/// `sem::up_step`: the searches for a row in the way and the new row; or the row in the way is looked for, and then updated.
+pub open spec fn up_step_cost(t: STable, name: Name, r: SRow, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs) -> Cost {
+    let c = Cost { reads: 1 + 2 * t.schema.idx.len(), ..crate::store::row_cost(t.schema) };
+    match cs {
+        Some(cs) if check_row(t.schema.cols, r) is Ok && taken(t.schema, t.rows, r) => {
+            let k = agrees(cs, r);
+            then(
+                c,
+                then(
+                    find_cost(t, k),
+                    match act {
+                        SOnAct::Nothing => free_of_charge(),
+                        SOnAct::Update { sets, wher } => meet_cost(t, k, bind_update(t, name, sets, wher, beside(args, t.schema, r))),
+                    },
+                ),
+            )
+        },
+        _ => c,
+    }
+}
+
+/// What is kept to undo `sem::up_step`: a note, and for an update the new row and the old.
+pub open spec fn up_kept(t: STable, name: Name, r: SRow, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs) -> nat {
+    match (cs, act) {
+        (Some(cs), SOnAct::Update { sets, wher }) if check_row(t.schema.cols, r) is Ok && taken(t.schema, t.rows, r) => 1 + 2 * meets(
+            t,
+            agrees(cs, r),
+            bind_update(t, name, sets, wher, beside(args, t.schema, r)),
+        ),
+        _ => 1,
+    }
+}
+
+/// `sem::up_all`. For each row also what it takes to undo it, should a later one fail.
+pub open spec fn up_cost(t: STable, name: Name, new: Seq<SRow>, act: SOnAct, cs: Option<Seq<usize>>, args: SArgs) -> Cost
+    decreases new.len(),
+{
+    if new.len() == 0 {
+        free_of_charge()
+    } else {
+        let c = up_step_cost(t, name, new[0], act, cs, args);
+        match up_step(t, name, new[0], act, cs, args) {
+            Err(_) => c,
+            Ok((rs, _)) => {
+                let h = up_kept(t, name, new[0], act, cs, args);
+                let u = move_cost(t.schema, h);
+                let d = up_cost(STable { schema: t.schema, rows: rs }, name, new.skip(1), act, cs, args);
+                Cost {
+                    reads: c.reads + u.reads + d.reads,
+                    writes: c.writes + u.writes + d.writes,
+                    cmps: c.cmps + d.cmps,
+                    peak: h + most(c.peak, d.peak),
+                }
+            },
+        }
+    }
+}
+
+/// What it costs to know the rows that an INSERT proposes, and those of VALUES are in memory.
+pub open spec fn proposed_cost(src: SStmt, args: SArgs, db: SDb) -> Cost {
+    match src {
+        SStmt::Insert { table, cols, rows } => Cost { peak: rows.len(), ..free_of_charge() },
+        SStmt::InsertSelect { table, cols, q } => source_cost(db[table].schema, table, cols, q, args, db),
+        _ => free_of_charge(),
+    }
+}
+
+/// INSERT .. ON CONFLICT, once the schema is read.
+pub open spec fn upsert_cost(src: SStmt, on: SOn, args: SArgs, db: SDb) -> Cost {
+    let n = into_table(src);
+    match bind_on(db[n], n, on, args) {
+        Err(_) => free_of_charge(),
+        Ok(cs) => {
+            let c = proposed_cost(src, args, db);
+            match proposed(src, args, db) {
+                Err(_) => c,
+                Ok(new) => {
+                    let d = up_cost(db[n], n, new, on.act, cs, args);
+                    Cost { peak: c.peak + new.len() + d.peak, ..then(c, d) }
+                },
+            }
+        },
+    }
+}
+
 /// What UPDATE and DELETE read a table with: the new row, if any, and the old.
 pub open spec fn pick_stage(pred: SRExpr, out: Seq<SRExpr>, n: nat) -> SStage {
     SStage { pred, out: out + Seq::new(n, |i: int| RExpr::Col(i as usize)), cap: None }
@@ -277,6 +389,7 @@ pub open spec fn cost_one(s: SStmt, args: SArgs, db: SDb) -> Cost {
             |t: STable| Cost { peak: rows.len(), ..insert_cost(t.schema, rows.len()) },
         ),
         SStmt::InsertSelect { table, cols, q } => on_table(db, table, |t: STable| insert_select_cost(t.schema, table, cols, q, args, db)),
+        SStmt::Upsert { src, on } => on_table(db, into_table(*src), |t: STable| upsert_cost(*src, on, args, db)),
         SStmt::Select(q) => select_cost(q, None, args, db),
         SStmt::Update { table, sets, wher } => on_table(
             db,
@@ -368,6 +481,18 @@ pub proof fn lemma_cost_insert_select(table: Name, cols: Seq<Name>, q: SSelect, 
         ),
 {
     hide(insert_select_cost);
+    hide(select_cost);
+    reveal(cost_one);
+}
+
+pub proof fn lemma_cost_upsert(src: SStmt, on: SOn, args: SArgs, db: SDb)
+    ensures
+        cost_one(SStmt::Upsert { src: Box::new(src), on }, args, db) == after(
+            1,
+            if db.dom().contains(into_table(src)) { upsert_cost(src, on, args, db) } else { free_of_charge() },
+        ),
+{
+    hide(upsert_cost);
     hide(select_cost);
     reveal(cost_one);
 }

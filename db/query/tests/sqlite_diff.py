@@ -206,9 +206,30 @@ def index():
     return f"CREATE {rnd.choice(['', '', 'UNIQUE '])}INDEX {n} ON {t} ({', '.join(cols)})"
 
 
+def upsert():
+    t = rnd.choice("ttuv")
+    n = [c for c in COLS[t] if c != "c"]
+    k = rnd.randrange(3)
+    if k == 0:
+        s = rnd.choice("tuv")
+        m = [c for c in COLS[s] if c != "c"]
+        src = f"({', '.join(n)}) SELECT {num(m, 1)}, {num(m, 1)} FROM {s} WHERE {cond(m, [], 1)} ORDER BY a"
+    else:
+        src = "VALUES " + ", ".join(f"({value()}, {value()}{'' if t == 'u' else ', ' + repr(text())})" for _ in range(rnd.randrange(1, 5)))
+    at = "(d, c)" if t == "v" and rnd.random() < 0.4 else "(c, d)" if t == "v" and rnd.random() < 0.2 else "(a)"
+    if rnd.random() < 0.3:
+        return f"INSERT INTO {t} {src} ON CONFLICT {rnd.choice(['', at])} DO NOTHING"
+    e = n + [f"{t}.{n[0]}", f"excluded.{n[0]}", f"excluded.{n[1]}"]
+    sets = [f"{n[1]} = {num(e, 1)}"] + ([f"a = {rnd.choice(e)}"] if rnd.random() < 0.15 else []) + (["c = excluded.c"] if t != "u" and rnd.random() < 0.5 else [])
+    w = f" WHERE {cond(e, [], 1)}" if rnd.random() < 0.4 else ""
+    return f"INSERT INTO {t} {src} ON CONFLICT {at} DO UPDATE SET {', '.join(sets)}{w}"
+
+
 def change():
     if rnd.random() < 0.1:
         return index()
+    if rnd.random() < 0.2:
+        return upsert()
     k = rnd.randrange(8)
     if k == 6:
         rows = ", ".join(f"({value()}, {value()}, '{text()}')" for _ in range(rnd.randrange(1, 3)))

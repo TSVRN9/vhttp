@@ -1377,7 +1377,9 @@ pub open spec fn cl(t: STok) -> int {
         Tok::K(K::Having) => 5,
         Tok::K(K::Order) => 6,
         Tok::K(K::Limit) => 7,
-        Tok::K(K::Semi) => 8,
+        // of ON CONFLICT
+        Tok::K(K::On) => 8,
+        Tok::K(K::Semi) => 9,
         _ => 0,
     }
 }
@@ -1940,6 +1942,56 @@ pub open spec fn p_insert(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
     }
 }
 
+/// From DO on.
+pub open spec fn p_do(cols: Seq<Name>, s: Seq<STok>) -> Option<(SOn, Seq<STok>)> {
+    if s.len() > 1 && s[0] == Tok::Id(w_do()) {
+        if s[1] == Tok::Id(w_nothing()) {
+            Some((SOn { cols, act: SOnAct::Nothing }, s.skip(2)))
+        } else if s[1] == Tok::<Name>::K(K::Update) && starts(s.skip(2), K::Set) {
+            match p_list::<SetItem>(Seq::empty(), s.skip(3)) {
+                Some((sets, r)) => match p_opt::<PExpr>(K::Where, r) {
+                    Some((wher, u)) => Some((SOn { cols, act: SOnAct::Update { sets, wher } }, u)),
+                    None => None,
+                },
+                None => None,
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+pub open spec fn p_on(s: Seq<STok>) -> Option<(SOn, Seq<STok>)> {
+    if starts(s, K::On) && s.len() > 1 && s[1] == Tok::Id(w_conflict()) {
+        if starts(s.skip(2), K::LParen) {
+            match p_paren::<Vec<u8>>(s.skip(2)) {
+                Some((cols, r)) => p_do(cols, r),
+                None => None,
+            }
+        } else {
+            p_do(Seq::empty(), s.skip(2))
+        }
+    } else {
+        None
+    }
+}
+
+pub open spec fn p_upsert(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
+    match p_insert(s) {
+        Some((q, r)) => if starts(r, K::On) {
+            match p_on(r) {
+                Some((on, u)) => Some((SStmt::Upsert { src: Box::new(q), on }, u)),
+                None => None,
+            }
+        } else {
+            Some((q, r))
+        },
+        None => None,
+    }
+}
+
 pub open spec fn p_update(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
     if starts(s, K::Update) && s.len() > 1 && s[1] is Id && starts(s.skip(2), K::Set) {
         match p_list::<SetItem>(Seq::empty(), s.skip(3)) {
@@ -1981,7 +2033,7 @@ pub open spec fn p_stmt(s: Seq<STok>) -> Option<(SStmt, Seq<STok>)> {
                 p_drop(s)
             },
             Tok::K(K::Alter) => p_alter(s),
-            Tok::K(K::Insert) => p_insert(s),
+            Tok::K(K::Insert) => p_upsert(s),
             Tok::K(K::Select) => match p_select(s) {
                 Some((q, r)) => Some((SStmt::Select(q), r)),
                 None => None,
@@ -2276,6 +2328,205 @@ proof fn lemma_insert_complete(table: Name, cols: Seq<Name>, rows: Seq<Seq<SExpr
     }
 }
 
+proof fn lemma_do_sound(cols: Seq<Name>, s: Seq<STok>)
+    ensures
+        p_do(cols, s) matches Some((on, r)) ==> wf_on(on) && on.cols == cols && s == seq![Tok::Id(w_do())] + y_act(on.act) + r,
+{
+    if let Some((on, z)) = p_do(cols, s) {
+        if s[1] == Tok::Id(w_nothing()) {
+            assert(s =~= seq![Tok::Id(w_do())] + y_act(on.act) + z);
+        } else {
+            let fs = |x: SSetItem| y_set(x);
+            assert(s.skip(2)[0] == s[2]);
+            let h: Seq<STok> = seq![Tok::Id(w_do()), Tok::K(K::Update), Tok::K(K::Set)];
+            assert(s =~= h + s.skip(3));
+            lemma_list0_sound::<SetItem>(s.skip(3), fs);
+            let (sets, r) = p_list::<SetItem>(Seq::empty(), s.skip(3))->0;
+            lemma_opt_sound::<PExpr>(K::Where, r, |e: SExpr| y_expr(e));
+            assert forall|i: int| 0 <= i < sets.len() implies wf_set(#[trigger] sets[i]) by {
+                assert(SetItem::wf(sets[i]));
+            }
+            assert(s =~= seq![Tok::Id(w_do())] + y_act(on.act) + z);
+        }
+    }
+}
+
+proof fn lemma_do_complete(on: SOn, z: Seq<STok>)
+    requires
+        wf_on(on),
+        fol(z, 9),
+    ensures
+        p_do(on.cols, seq![Tok::Id(w_do())] + y_act(on.act) + z) == Some((on, z)),
+{
+    hide(y_expr);
+    hide(y_set);
+    let s = seq![Tok::Id(w_do())] + y_act(on.act) + z;
+    match on.act {
+        SOnAct::Nothing => {
+            assert(s.skip(2) =~= z);
+        },
+        SOnAct::Update { sets, wher } => {
+            let fs = |x: SSetItem| y_set(x);
+            let r = y_where(wher) + z;
+            assert(s[1] != Tok::Id(w_nothing()));
+            assert(s.skip(2)[0] == s[2]);
+            assert(s.skip(3) =~= y_list(sets, fs) + r);
+            lemma_fol(y_where(wher), z, 3);
+            lemma_opt_complete::<PExpr>(K::Where, wher, z, |e: SExpr| y_expr(e));
+            lemma_list0_complete::<SetItem>(sets, r, fs);
+        },
+    }
+}
+
+/// The text of ON CONFLICT with `z` after it.
+proof fn lemma_on_text(on: SOn, z: Seq<STok>)
+    ensures
+        ({
+            let d = seq![Tok::Id(w_do())] + y_act(on.act) + z;
+            y_on(on) + z == seq![Tok::K(K::On), Tok::Id(w_conflict())] + if on.cols.len() == 0 {
+                d
+            } else {
+                y_names(on.cols) + d
+            }
+        }),
+{
+    hide(y_act);
+    hide(y_names);
+    let h: Seq<STok> = seq![Tok::K(K::On), Tok::Id(w_conflict())];
+    let d = seq![Tok::Id(w_do())] + y_act(on.act);
+    let cs = if on.cols.len() == 0 {
+        Seq::empty()
+    } else {
+        y_names(on.cols)
+    };
+    lemma_assoc(cs, d, z);
+    lemma_assoc(h, cs + d, z);
+    if on.cols.len() == 0 {
+        assert(cs + (d + z) =~= d + z);
+    }
+}
+
+proof fn lemma_on_sound(s: Seq<STok>)
+    ensures
+        p_on(s) matches Some((on, r)) ==> wf_on(on) && s == y_on(on) + r,
+{
+    hide(p_do);
+    hide(p_paren);
+    hide(y_on);
+    hide(wf_on);
+    hide(y_act);
+    if let Some((on, z)) = p_on(s) {
+        let t = s.skip(2);
+        assert(s =~= seq![Tok::K(K::On), Tok::Id(w_conflict())] + t);
+        if starts(t, K::LParen) {
+            lemma_paren_sound::<Vec<u8>>(t, |n: Name| y_name(n));
+            let (cols, r) = p_paren::<Vec<u8>>(t)->0;
+            lemma_do_sound(cols, r);
+        } else {
+            lemma_do_sound(Seq::empty(), t);
+        }
+        lemma_on_text(on, z);
+    }
+}
+
+proof fn lemma_on_complete(on: SOn, z: Seq<STok>)
+    requires
+        wf_on(on),
+        fol(z, 9),
+    ensures
+        p_on(y_on(on) + z) == Some((on, z)),
+        starts(y_on(on) + z, K::On),
+{
+    hide(p_do);
+    hide(p_paren);
+    hide(y_on);
+    hide(wf_on);
+    hide(y_act);
+    let s = y_on(on) + z;
+    let d = seq![Tok::Id(w_do())] + y_act(on.act) + z;
+    lemma_on_text(on, z);
+    lemma_do_complete(on, z);
+    if on.cols.len() == 0 {
+        assert(s.skip(2) =~= d);
+        assert(d[0] == Tok::Id(w_do()));
+        assert(on.cols =~= Seq::empty());
+    } else {
+        assert(s.skip(2) =~= y_names(on.cols) + d);
+        lemma_paren_complete::<Vec<u8>>(on.cols, d, |n: Name| y_name(n));
+    }
+}
+
+proof fn lemma_upsert_sound(s: Seq<STok>)
+    ensures
+        p_upsert(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
+{
+    hide(p_insert);
+    hide(p_on);
+    hide(wf_on);
+    hide(y_on);
+    reveal_with_fuel(y_stmt, 1);
+    lemma_insert_sound(s);
+    lemma_insert_kind(s);
+    if let Some((q, r)) = p_insert(s) {
+        lemma_on_sound(r);
+        if let Some((on, z)) = p_on(r) {
+            lemma_assoc(y_stmt(q), y_on(on), z);
+        }
+    }
+}
+
+proof fn lemma_insert_kind(s: Seq<STok>)
+    ensures
+        p_insert(s) matches Some((q, r)) ==> q is Insert || q is InsertSelect,
+{
+    hide(p_paren);
+    hide(p_select);
+    hide(p_list);
+}
+
+proof fn lemma_upsert_complete(src: SStmt, on: SOn, z: Seq<STok>)
+    requires
+        wf_stmt(SStmt::Upsert { src: Box::new(src), on }),
+        fol(z, 9),
+    ensures
+        p_upsert(y_stmt(SStmt::Upsert { src: Box::new(src), on }) + z) == Some((SStmt::Upsert { src: Box::new(src), on }, z)),
+{
+    hide(p_insert);
+    hide(p_on);
+    hide(wf_on);
+    hide(y_on);
+    let r = y_on(on) + z;
+    lemma_assoc(y_stmt(src), y_on(on), z);
+    lemma_on_complete(on, z);
+    lemma_plain_insert_complete(src, r);
+}
+
+proof fn lemma_insert_first(src: SStmt)
+    requires
+        src is Insert || src is InsertSelect,
+    ensures
+        starts(y_stmt(src), K::Insert),
+{
+}
+
+proof fn lemma_plain_insert_complete(src: SStmt, r: Seq<STok>)
+    requires
+        wf_stmt(src),
+        src is Insert || src is InsertSelect,
+        fol(r, 8),
+    ensures
+        p_insert(y_stmt(src) + r) == Some((src, r)),
+{
+    hide(p_insert);
+    hide(y_stmt);
+    hide(wf_stmt);
+    match src {
+        SStmt::Insert { table, cols, rows } => lemma_insert_complete(table, cols, rows, r),
+        SStmt::InsertSelect { table, cols, q } => lemma_insert_select_complete(table, cols, q, r),
+        _ => {},
+    }
+}
+
 proof fn lemma_update_sound(s: Seq<STok>)
     ensures
         p_update(s) matches Some((q, r)) ==> wf_stmt(q) && s == y_stmt(q) + r,
@@ -2340,7 +2591,7 @@ proof fn lemma_stmt_sound(s: Seq<STok>)
 {
     hide(p_alter);
     hide(p_create);
-    hide(p_insert);
+    hide(p_upsert);
     hide(p_update);
     hide(p_select);
     hide(y_select);
@@ -2353,7 +2604,7 @@ proof fn lemma_stmt_sound(s: Seq<STok>)
                 lemma_create_sound(s);
             },
             Tok::K(K::Alter) => lemma_alter_sound(s),
-            Tok::K(K::Insert) => lemma_insert_sound(s),
+            Tok::K(K::Insert) => lemma_upsert_sound(s),
             Tok::K(K::Update) => lemma_update_sound(s),
             Tok::K(K::Select) => lemma_select_sound(s),
             Tok::K(K::Drop) => {
@@ -2505,7 +2756,7 @@ proof fn lemma_delete_complete(table: Name, wher: Option<SExpr>, z: Seq<STok>)
 proof fn lemma_stmt_complete(q: SStmt, z: Seq<STok>)
     requires
         wf_stmt(q),
-        fol(z, 8),
+        fol(z, 9),
     ensures
         p_stmt(y_stmt(q) + z) == Some((q, z)),
 {
@@ -2540,11 +2791,13 @@ proof fn lemma_stmt_complete(q: SStmt, z: Seq<STok>)
             lemma_drop_complete(name, z);
             assert(s.skip(1)[0] == s[1]);
         },
-        SStmt::Insert { table, cols, rows } => {
-            lemma_insert_complete(table, cols, rows, z);
+        SStmt::Insert { .. } | SStmt::InsertSelect { .. } => {
+            lemma_insert_first(q);
+            lemma_plain_insert_complete(q, z);
         },
-        SStmt::InsertSelect { table, cols, q } => {
-            lemma_insert_select_complete(table, cols, q, z);
+        SStmt::Upsert { src, on } => {
+            lemma_insert_first(*src);
+            lemma_upsert_complete(*src, on, z);
         },
         SStmt::Select(x) => {
             lemma_select_complete(x, z);
@@ -2753,6 +3006,107 @@ fn parse_insert(t: &Vec<Token>, i: usize) -> (r: Option<(Stmt, usize)>)
     }
 }
 
+fn word_at(t: &Vec<Token>, i: usize, w: &[u8]) -> (b: bool)
+    ensures
+        b == (i < t@.len() && t@[i as int]@ == Tok::Id(w@)),
+{
+    if i < t.len() {
+        match &t[i] {
+            Tok::Id(n) => same(n.as_slice(), w),
+            _ => false,
+        }
+    } else {
+        false
+    }
+}
+
+fn parse_do(cols: Vec<Vec<u8>>, t: &Vec<Token>, i: usize) -> (r: Option<(OnConflict, usize)>)
+    requires
+        i <= t@.len(),
+    ensures
+        match r {
+            Some((v, j)) => i <= j <= t@.len() && p_do(names(cols@), rest(t@, i as int)) == Some((v@, rest(t@, j as int))),
+            None => p_do(names(cols@), rest(t@, i as int)) is None,
+        },
+{
+    let ghost s = rest(t@, i as int);
+    let n = t.len();
+    if !word_at(t, i, b"do") || i + 1 >= n {
+        return None;
+    }
+    assert(s[1] == t@[i + 1]@);
+    if word_at(t, i + 1, b"nothing") {
+        return Some((OnConflict { cols, act: OnAct::Nothing }, i + 2));
+    }
+    if !at(t, i + 1, K::Update) || !at(t, i + 2, K::Set) {
+        return None;
+    }
+    let (sets, j) = match parse_list::<SetItem>(t, i + 3) {
+        Some(x) => x,
+        None => return None,
+    };
+    assert(vws(sets@) =~= sets@.map_values(|x: SetItem| x@));
+    match parse_opt::<PExpr>(K::Where, t, j) {
+        Some((wher, q)) => Some((OnConflict { cols, act: OnAct::Update { sets, wher } }, q)),
+        None => None,
+    }
+}
+
+fn parse_on(t: &Vec<Token>, i: usize) -> (r: Option<(OnConflict, usize)>)
+    requires
+        i <= t@.len(),
+    ensures
+        match r {
+            Some((v, j)) => i <= j <= t@.len() && p_on(rest(t@, i as int)) == Some((v@, rest(t@, j as int))),
+            None => p_on(rest(t@, i as int)) is None,
+        },
+{
+    hide(p_do);
+    let ghost s = rest(t@, i as int);
+    if !at(t, i, K::On) || !word_at(t, i + 1, b"conflict") {
+        assert(i + 1 < t@.len() ==> s[1] == t@[i + 1]@);
+        return None;
+    }
+    assert(s[1] == t@[i + 1]@);
+    if at(t, i + 2, K::LParen) {
+        match parse_paren::<Vec<u8>>(t, i + 2) {
+            Some((cols, j)) => {
+                assert(vws(cols@) =~= names(cols@));
+                parse_do(cols, t, j)
+            },
+            None => None,
+        }
+    } else {
+        let cols: Vec<Vec<u8>> = Vec::new();
+        assert(names(cols@) =~= Seq::empty());
+        parse_do(cols, t, i + 2)
+    }
+}
+
+fn parse_upsert(t: &Vec<Token>, i: usize) -> (r: Option<(Stmt, usize)>)
+    requires
+        i <= t@.len(),
+    ensures
+        match r {
+            Some((v, j)) => i <= j <= t@.len() && p_upsert(rest(t@, i as int)) == Some((v@, rest(t@, j as int))),
+            None => p_upsert(rest(t@, i as int)) is None,
+        },
+{
+    hide(p_insert);
+    hide(p_on);
+    match parse_insert(t, i) {
+        Some((q, j)) => if at(t, j, K::On) {
+            match parse_on(t, j) {
+                Some((on, u)) => Some((Stmt::Upsert { src: Box::new(q), on }, u)),
+                None => None,
+            }
+        } else {
+            Some((q, j))
+        },
+        None => None,
+    }
+}
+
 fn parse_update(t: &Vec<Token>, i: usize) -> (r: Option<(Stmt, usize)>)
     requires
         i <= t@.len(),
@@ -2852,7 +3206,7 @@ fn parse_stmt(t: &Vec<Token>) -> (r: Option<(Stmt, usize)>)
                 parse_drop_delete(t, 0, false)
             },
             K::Alter => parse_alter(t, 0),
-            K::Insert => parse_insert(t, 0),
+            K::Insert => parse_upsert(t, 0),
             K::Select => match parse_select(t, 0) {
                 Some((q, j)) => Some((Stmt::Select(q), j)),
                 None => None,

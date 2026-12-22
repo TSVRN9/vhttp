@@ -60,6 +60,16 @@ pub proof fn lemma_sem_insert_select(n: Name, cols: Seq<Name>, q: SSelect, args:
     hide(collect);
 }
 
+pub proof fn lemma_sem_upsert(src: SStmt, on: SOn, args: SArgs, db: SDb)
+    ensures
+        sem_one(SStmt::Upsert { src: Box::new(src), on }, args, db) == out_count(upsert_sem(src, on, args, db)),
+{
+    hide(upsert_sem);
+    hide(select_rows);
+    hide(insert_all);
+    hide(collect);
+}
+
 pub proof fn lemma_sem_update(n: Name, sets: Seq<SSetItem>, wher: Option<SExpr>, args: SArgs, db: SDb)
     ensures
         sem_one(SStmt::Update { table: n, sets, wher }, args, db) == if !db.dom().contains(n) {
