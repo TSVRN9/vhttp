@@ -5,7 +5,7 @@ This executable is built beside it and holds the same server.
 
 ```sh
 scripts/static-build.sh        # target/static/x86_64-unknown-linux-gnu/release/os-static; fails on any import or relocation
-X86_STATIC=$PWD/target/static/x86_64-unknown-linux-gnu/release/os-static cargo test --release -p x86 --test image
+X86_STATIC=$PWD/target/static/x86_64-unknown-linux-gnu/release/os-static cargo test --release -p x86 --test image --test stack
 scripts/static-interop.sh target/static/x86_64-unknown-linux-gnu/release/os-static target/release/os   # needs aioquic
 ```
 
@@ -18,6 +18,7 @@ scripts/static-interop.sh target/static/x86_64-unknown-linux-gnu/release/os-stat
 | `_start`, constant-time mode | `x86::rt_boot`, `x86::rt_boot_x`, bytes in `start.s` | proved on `step::run` |
 | Start-up, allocator set-up, system calls, `Io`, the message of a panic | the library `crates/rt` | proved with Verus over the wrappers' contracts (`x86::rt_call`), as is the rest of the server |
 | The calls into the assembly, the entry and the panic handler | `crates/rt/src/glue.rs`, `main.rs` | **not proved**: the boundary, §6 |
+| The stack is bounded | `x86::stk`, `x86::stk_ck`; the certificate from `crates/x86/tests/stack.rs` | proved on `step::run`, under `fair` (§7) |
 | The four checks on the built file | `crates/x86/tests/image.rs` | run by `scripts/verify.sh` |
 
 **The assembly files are not trusted.** `check_mem`, `check_alloc`, `check_sys` and `check_boot` read the linked file and compare
@@ -132,16 +133,30 @@ belongs to a writable and to another segment, and that `_start`'s bytes are the 
 
 **Every function of the library `crates/rt` is verified**, under the same flags as the other crates (`--no-cheating`): it has no
 `external_body`, no `assume_specification` and no `unsafe` (`#![forbid(unsafe_code)]`). What it needs from outside is the trait `rt::sys::Wrap`, as the
-shell needs `Io`. The five items below are not verified. Each is one call.
+shell needs `Io`. The five items below have no Verus body of their own. Each is one call, and for four of them the call is now a theorem about the
+image's bytes: the function the compiler made is walked by `tv`'s own steps (`tv_glue::walk`) to the assembly's entry, where the proved contract takes over.
+`crates/x86/tests/glue.rs` runs the five checks on the static executable, and on it with bytes changed.
 
-| Item, in `crates/rt/src` | What is believed | What it rests on | What removes it |
-|---|---|---|---|
-| `glue.rs`: `Asm::sys6` | the call reaches `rt_sys6` with the number and each slice's address, as the psABI passes them | `sys6_contract`, proved on the image's bytes; `Wrap::sys6` states that very contract | a `tv` row for a call to an assembly symbol whose arguments are slices |
-| `glue.rs`: `Asm::exit` | the call reaches `rt_exit` | `exit_ok`: every run entered there ends at the UD2 | the same row, for a callee that does not return |
-| `glue.rs`: `Heap::alloc`, `Heap::dealloc` | the calls reach `rt_alloc` and `rt_free` with the records and the layout, and nobody else writes the records | `alloc_contract` and `lemma_ready` | the rows for `__rust_alloc` and `__rust_dealloc`, with the heap of `tv` as `alloc_contract`'s `view` |
-| `main.rs`: `rt_start` | the state `_start` calls it in gives `rt::start::main`'s requires: the records and that they are mapped | `boot_ok`, proved on the image's bytes | the row of `main` with `booted` as its entry state |
-| `main.rs`: the panic handler | it hands the place to `rt::sys::die`, which is verified and exits | `die` | the row for a call that does not return; none is needed if `tv` shows that no panic is reached |
+| Item, in `crates/rt/src` | Theorem of the image | What it says |
+|---|---|---|
+| `glue.rs`: `Asm::sys6` | `rt_glue6::calls6`, by `check_sys6` | from every entry with six references to arguments that may be passed (`sys6_may`), one system call is made, `sys6_did` holds, the run returns as the psABI has it, and no byte changes but the function's frame and the `Out` slices. The leaks are a function of the load base, `rsp`, the references, their tags and what the kernel is told |
+| `glue.rs`: `Asm::exit` | `rt_glue_end::gone`, by `check_gone` | the run makes one system call, `exit_group` with the argument, and gets no further |
+| `glue.rs`: `Heap::alloc`, `Heap::dealloc` | `rt_glue::tails_ok`, by `check_tails` | `__rust_alloc` and `__rust_dealloc` do what `alloc_contract` says on the records, with Rust's arguments |
+| `main.rs`: `rt_start` | `rt_boot_main::main_ok`, by `check_main` | from every state the kernel hands over, the run comes to `rt::start::main` with the records zero, mapped and writable, and the ABI's alignment |
+| `main.rs`: the panic handler | none | it hands the place to `rt::sys::die`, which is verified and exits. No row is needed once `tv` shows that no panic is reached |
 
+What still joins these rows to the Rust above them is the CALL rule of `tv`: a row that calls `Asm::sys6` has to show `passed`, that is, how rustc lays
+out the enum `A` and that the slices are off the callee's frame. `Wrap` stays a trait until then.
+
+- **Two hypotheses of `main_ok`** (`main_stack`): `rsp` is a multiple of 16 when the process starts (psABI §3.4.1), and the 24 bytes below it are stack and
+  not the records. `rt_boot::handed` says it of 8 bytes and does not say the alignment. `TRUSTED.md` was not changed: its P-OS row speaks of "a sufficient stack".
+- **The frame of `Asm::sys6`** (`frame_ok`): the 16 bytes from `rsp`, the return address and the seventh argument, are writable, and the next 8 are mapped.
+  They are the caller's frame, which every caller has.
+- **The kernel writes in the `Out` slices and nowhere else** (`rt_glue6::lemma_outs`), from `sys6_may` alone: the precondition holds in every state the wrapper is
+  entered in, so also in the one where nothing but those slices is writable.
+- `__rust_realloc` and `__rust_alloc_zeroed` are `GlobalAlloc`'s default bodies, compiled from `core`. They call the two above and `memcpy` or `memset`; their rows are the CALL rule's.
+- **Words of the image that are code addresses.** The compiler calls through constant words in `.got`. In an image for fixed addresses they have no relocation, and `tv_rom`
+  now reads such a word as "load base plus offset" when it lies in an executable segment (the base is 0). Before, every indirect call of the static image was refused.
 - **How the contract crosses.** `x86::rt_call` reads `sys6_contract` at the states in which the registers hold the caller's numbers and
   slices: `sys6_may` is its precondition in every such state, `sys6_did` its postcondition from one of them. `lemma_may` and
   `lemma_told` turn the two into statements about bytes. They are proved, not believed.
@@ -155,10 +170,33 @@ shell needs `Io`. The five items below are not verified. Each is one call.
 - **Compared with `crates/os`**: that adapter is 126 unverified lines of code, with std and libc below them. Here it is 45, with
   proved assembly below them.
 
-## 7. What stays open
+## 7. The stack
 
-- The rows of §6, and those of the verified Rust above them, as of any other function: `tv`.
-- The size of the stack: nothing yet shows that 8 MiB suffice (D8).
+`x86::stk::lemma_bounded`: a run of the loaded image from `_start`, entered with `rsp >= bound`, never has `rsp`, or the lowest byte a step
+touches relative to `rsp`, under `rsp - bound`. The certificate lists, for each address and depth of frame the run can be at, the stack still
+needed there; `stk_ck::check_stack` reads the bytes of the image and refuses a point whose step leads to one not listed or listed with too
+little. Who writes the certificate does not matter. For the present build, vectorisers off:
+
+| | |
+|---|---|
+| Points, jump tables, functions that call themselves | 100,030, 53, 102 |
+| Bound | 244,264 bytes, against the 8 MiB Linux gives the first thread |
+| Deepest chain | `on_datagram` → `gc` → `avl::split` 127 deep → `join` → `bal` → `handle_alloc_error` → `die` → `rt_exit` |
+
+**What `fair` assumes of the run**, step by step, because the stack's contents are not followed:
+
+1. A RET goes back behind its CALL, with rbx, rbp and r12 to r15 as they were. The rows of `tv` prove this of each function (`ret_ok`).
+2. A jump through a table lands on one of the targets the certificate lists for it. The rows prove this too (jump tables).
+3. A function that calls itself is active at most 127 times at once. `byteq::avl::wf` proves a height of at most 126 for each tree
+   these functions walk; the machine code follows the source by its row.
+
+So the bound is unconditional only once those rows are there. Until then a wrong assumption 2 or 3 would show as a stack the run overruns.
+Recursion that walks no tree is refused by the test, and a cycle through two functions by the check itself, as no finite number fits.
+The guard page is reached only if the kernel gives less than the bound; the test refuses a bound over 1 MiB.
+
+## 8. What stays open
+
+- The rows of the verified Rust above those of §6, as of any other function: `tv`.
 - Making this build the default is the coordinator's decision (`cl-x86-land`). `scripts/ct-binary.sh` reads the std build until then.
 - **`docs/crypto-binary-digests.txt` has to be written again.** The features `std` and `nostd` of §1 moved crypto's crate hash, which
   the mangled names in the digested text contain. Built with one objdump (2.42), crypto at b8436aea and with the features has the

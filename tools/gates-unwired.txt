@@ -8,5 +8,7 @@ tools/vir.py	the VIR log reader of the rfc-quantity shadow, not a gate (carryove
 tools/mut.py	a hand tool for writing a mutant patch (one exact replacement); the patches it helps write are run by mutants.sh
 scripts/x86-inventory.sh	regenerates docs/x86/inventory.md, the facts the x86-64 model is designed from; reports, never passes or fails the code
 tools/x86_inventory.py	the disassembly reader of scripts/x86-inventory.sh, not a gate
+scripts/x86-mir.sh	dumps the MIR of the whole server and counts what sem_eff gives a meaning to (docs/x86/mir.md); reports, never passes or fails the code
 scripts/static-interop.sh	the interop and load runs of the static executable, with a client from PyPI (aioquic) that the gates cannot assume; hand-run (docs/x86/runtime.md)
 tools/h3-load.py	the HTTP/3 load client of scripts/static-interop.sh, not a gate
+scripts/eff-check.sh	the differential test of sem_eff: Rust programs run natively and through the verified twin (docs/x86/mir.md §6); over two minutes, hand-run

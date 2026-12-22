@@ -95,7 +95,7 @@ ctmir::lemma_may_be_exact	parked 2026-12-08: uncalled when the gate came (carryo
 ctmir::lemma_not_stub	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctmir::lemma_nv_add	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctmir::lemma_nv_sub	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::theorem_in_subset_no_unsup	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+ctmir::thm_agrees_plain	the final statement of cl-x86-mir (docs/x86/mir.md §5): sem_eff agrees with sem, without the strict checks and without Unsup; a theorem for review, no caller by design
 h3::lemma_bounded_refines	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 h3::lemma_chunks_mono	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 h3::lemma_h3_drain_live	QSG-R3 liveness theorem (at most 2*H3_MAX_PEER_STREAMS drain steps): a statement for review; pump_backlog's measure proof uses lemma_h3_drain_count per step

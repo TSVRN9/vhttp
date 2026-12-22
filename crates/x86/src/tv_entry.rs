@@ -538,6 +538,8 @@ proof fn lemma_entry_int(w: World, i: nat, sym: u64, lay: Layout, args: Seq<Val>
     let rd = value_rd(md, g, 0);
     assert(repr(w.m, b.locals@[j + 1].ty, args[j], rd, 0, s.mem, shared_ok(w, b, lay, cursor(w.m, b, b.arg_count as nat).1)));
     lemma_reg_le(g, n, n as nat, 0);
+    // the byte is 0 or 1, and the caller cleared the bits above it (`abi_pass::extended`)
+    assert(g % 0x1_0000_0000 < 0x100 && g % 0x100 < 2 ==> g % 0x1_0000_0000 < 2) by (bit_vector);
 }
 
 /// A shared region that `pointee_ok` accepts is `rg_ok`'s.
@@ -926,8 +928,10 @@ pub proof fn lemma_agg_rep(w: World, b: Body, lay: Layout, v: Val, slot: Val, j:
         arg_places(w.m, b, j) == if at is Two { seq![ArgAt::Reg(arg_reg(r)), ArgAt::Reg(arg_reg(r + 1))] } else { seq![ArgAt::Reg(arg_reg(r))] },
     ensures
         arg_rep(w, b, lay, v, slot, j, s)
-            == (lay.ptrs[j as int] == Seq::<u64>::empty() && holds(sh, v, par_rd(at, s.gpr[arg_reg(r)], s.gpr[arg_reg(r + 1)]), 0)),
+            == (lay.ptrs[j as int] == Seq::<u64>::empty() && holds(sh, v, par_rd(at, s.gpr[arg_reg(r)], s.gpr[arg_reg(r + 1)]), 0)
+                && extended(w.m, strip_pat(w.m, b.locals@[j + 1int].ty), s.gpr[arg_reg(r)], if at is Two { s.gpr[arg_reg(r + 1)] } else { 0 })),
 {
+    hide(extended);
     hide(repr);
     hide(shared_ok);
     hide(value_rd);

@@ -610,7 +610,7 @@ proof fn lemma_cut0(m: MirCrate, r: Row, en: En, c: Cut, a1: Arena)
 }
 
 /// The `n` bytes of an executable segment at `sym`.
-fn code_at(img: &Image, sym: u64, n: u64) -> (r: Option<Vec<u8>>) {
+pub fn code_at(img: &Image, sym: u64, n: u64) -> (r: Option<Vec<u8>>) {
     let mut k: usize = 0;
     while k < img.segs.len()
         decreases img.segs@.len() - k,
@@ -734,12 +734,6 @@ fn head1(m: &MirCrate, tb: &Tabs, r: &Row, cert: Vec<Cut>) -> (o: Option<(Sig, G
         o matches Some((g, en)) ==> en_ok(*m, r.inst as nat, en@) && cut0_ok(*m, *r, g.cuts@[0]) && g.gs@ == en@.gs@ && g.stk == r.stk && g.inst == r.inst && g.sym == r.sym
             && g.cuts@.len() > 0 && cuts_in(g.cuts@, g.stk) && fl0(g.gs@, g.cuts@[0].fl@) && ex_ok(*m, r.inst as nat, g.rk, g.ends, g.gs@),
 {
-    hide(cut0_ok);
-    hide(ex_ok);
-    hide(en_ok);
-    hide(cut_in);
-    hide(fl0);
-    hide(tabs_ok);
     let (c0, rk, ends, gs, en) = match cut0(m, tb, r) { Some(x) => x, None => return None };
     let cuts = match all_cuts(c0, cert, r.stk) { Some(c) => c, None => return None };
     Some((Sig { inst: r.inst, sym: r.sym, stk: r.stk, cuts, rk, ends, gs }, en))
@@ -831,11 +825,6 @@ proof fn lemma_claim_take(img: Image, m: MirCrate, pol: Policy, ps: Seq<Prog>, q
     requires claim(img, m, pol, ps, g, k, pb, n), pb2 ==> pb && k < ps.len() && k < qs.len() && forall|i: int| 0 <= i <= k ==> #[trigger] ps[i] == qs[i],
     ensures claim(img, m, pol, qs, g, k, pb2, n),
 {
-    hide(ent);
-    hide(mrun);
-    hide(leaks_as);
-    hide(at_ret);
-    hide(gos);
     assert forall|e: Env, lay: Layout, s: MState, a: Seq<Val>, f: Frame, fr: Frame, tr: Seq<Event>|
         #[trigger] ent(img, g, lay, s, a, f) && #[trigger] mrun(m, cpol(pol), g.inst as nat, f, n, fr, tr) implies #[trigger] did(img, qs, g, k, pb2, e, lay, s, a, fr, tr) by {
         assert(did(img, ps, g, k, pb, e, lay, s, a, fr, tr));
@@ -851,8 +840,6 @@ proof fn lemma_row_step(cx: Cx, g: Sig, p: Prog, pb: bool)
     requires row_facts(cx, g, p, pb), cx.pbs@.len() < cx.sigs@.len(), g == cx.sigs@[cx.pbs@.len() as int], cx.pbs@.len() == cx.gh@.ps.len(),
     ensures row_step(cx.gh@.img, *cx.x.m, *cx.x.pol, cx.sigs@, cx.gh@.ps, cx.pbs@, cx.pbs@.len(), p, pb),
 {
-    hide(claim);
-    hide(row_facts);
     let (img, m, pol, k) = (cx.gh@.img, *cx.x.m, *cx.x.pol, cx.pbs@.len());
     assert forall|ps: Seq<Prog>, pbs: Seq<bool>, n: nat| #[trigger] begun(cx.gh@.ps, cx.pbs@, p, pb, k, ps, pbs) && #[trigger] below(img, m, pol, cx.sigs@, ps, pbs, n)
         implies claim(img, m, pol, ps, g, k, pb, n) by {

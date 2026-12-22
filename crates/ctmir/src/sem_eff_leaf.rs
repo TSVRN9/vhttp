@@ -31,6 +31,7 @@ pub enum LRes { Val(Mem, Io, Seq<AB>), Exit(Io), Err(Er) }
 pub enum Leaf {
     Swap, SizeOf, AlignOf, Inhabited, ZeroValid, WriteBytes, Copy, PtrDist, ArithOffset, SatAdd, SatSub, Ctpop, Cttz, Bswap,
     ExactDiv, Known, Nop, RawEq, Load, Store, Xchg, Cxchg, Xsub, Alloc, AllocZ, Realloc, Dealloc, Syscall,
+    Ctlz, Select, Cmp, Exit,
 }
 
 /// `core::intrinsics`, by name.
@@ -48,11 +49,14 @@ pub open spec fn intrinsic(p: Seq<u8>) -> Option<Leaf> {
     else if p == b"::intrinsics::saturating_sub"@ { Some(Leaf::SatSub) }
     else if p == b"::intrinsics::ctpop"@ { Some(Leaf::Ctpop) }
     else if p == b"::intrinsics::cttz_nonzero"@ { Some(Leaf::Cttz) }
+    else if p == b"::intrinsics::ctlz"@ { Some(Leaf::Ctlz) }
+    else if p == b"::intrinsics::select_unpredictable"@ { Some(Leaf::Select) }
     else if p == b"::intrinsics::bswap"@ { Some(Leaf::Bswap) }
     else if p == b"::intrinsics::exact_div"@ { Some(Leaf::ExactDiv) }
     else if p == b"::intrinsics::is_val_statically_known"@ { Some(Leaf::Known) }
     else if p == b"::intrinsics::cold_path"@ || p == b"::intrinsics::atomic_fence"@ { Some(Leaf::Nop) }
     else if p == b"::intrinsics::raw_eq"@ { Some(Leaf::RawEq) }
+    else if p == b"::intrinsics::compare_bytes"@ { Some(Leaf::Cmp) }
     else if p == b"::intrinsics::atomic_load"@ { Some(Leaf::Load) }
     else if p == b"::intrinsics::atomic_store"@ { Some(Leaf::Store) }
     else if p == b"::intrinsics::atomic_xchg"@ { Some(Leaf::Xchg) }
@@ -61,11 +65,15 @@ pub open spec fn intrinsic(p: Seq<u8>) -> Option<Leaf> {
     else { None }
 }
 
-/// The one wrapper of the SYSCALL instruction: number and six arguments, all `usize`, to rax.
-pub open spec fn sys_key() -> Seq<u8> { b"os::sys::syscall6"@ }
+/// The wrapper of the SYSCALL instruction (`crates/rt`, proved on its bytes in `x86::rt_sys`): number and six arguments, all
+/// `u64`, to rax.
+pub open spec fn sys_key() -> Seq<u8> { b"os_static::glue::rt_sys6"@ }
 
-/// The functions declared without a body, by key: the allocator's symbols, the PAUSE of `spin_loop`, and the one wrapper
-/// of the SYSCALL instruction (`crates/os`, cl-x86-rt).
+/// The wrapper of `exit_group`, which does not return.
+pub open spec fn exit_key() -> Seq<u8> { b"os_static::glue::rt_exit"@ }
+
+/// The functions declared without a body, by key: the allocator's symbols, the PAUSE of `spin_loop`, and the two
+/// wrappers of the SYSCALL instruction.
 pub open spec fn extern_leaf(k: Seq<u8>) -> Option<Leaf> {
     if k == b"alloc::alloc::__rust_alloc"@ { Some(Leaf::Alloc) }
     else if k == b"alloc::alloc::__rust_alloc_zeroed"@ { Some(Leaf::AllocZ) }
@@ -73,13 +81,14 @@ pub open spec fn extern_leaf(k: Seq<u8>) -> Option<Leaf> {
     else if k == b"alloc::alloc::__rust_dealloc"@ { Some(Leaf::Dealloc) }
     else if k == b"alloc::alloc::__rust_no_alloc_shim_is_unstable_v2"@ || k == b"core::core_arch::x86::sse2::pause"@ { Some(Leaf::Nop) }
     else if k == sys_key() { Some(Leaf::Syscall) }
+    else if k == exit_key() { Some(Leaf::Exit) }
     else { None }
 }
 
 pub open spec fn leaf_of(x: Inst) -> Option<Leaf> {
     match x.kind {
         InstanceKind::Intrinsic => if x.krate@ == b"core"@ { intrinsic(x.path@) } else { None },
-        InstanceKind::Item => if x.body is None || x.key@ == sys_key() { extern_leaf(x.key@) } else { None },
+        InstanceKind::Item => if x.body is None { extern_leaf(x.key@) } else { None },
         _ => None,
     }
 }
@@ -161,6 +170,13 @@ pub open spec fn zeros(v: nat, n: nat) -> nat
     if n == 0 || v % 2 == 1 { 0 } else { 1 + zeros(v / 2, (n - 1) as nat) }
 }
 
+/// The number of leading zeros in the low `n` bits: `n` for 0.
+pub open spec fn leads(v: nat, n: nat) -> nat
+    decreases n,
+{
+    if n == 0 || (v / vstd::arithmetic::power2::pow2((n - 1) as nat)) % 2 == 1 { 0 } else { 1 + leads(v, (n - 1) as nat) }
+}
+
 /// The least and greatest value of `it`.
 pub open spec fn clamp(it: CTy, x: int) -> u128 {
     if in_range(it, x) { trunc(it, x) } else if x < 0 { if ctcore::sem::signed(it) { trunc(it, -(vstd::arithmetic::power2::pow2((bits(it) - 1) as nat) as int)) } else { 0 } }
@@ -175,6 +191,7 @@ pub open spec fn int_leaf(m: MirCrate, l: Leaf, vs: Seq<EV>) -> Result<Seq<AB>, 
                 Leaf::SatAdd => Ok(enc_int(it, clamp(it, ival(it, a) + ival(it, c)))),
                 Leaf::SatSub => Ok(enc_int(it, clamp(it, ival(it, a) - ival(it, c)))),
                 Leaf::Ctpop => Ok(enc(ones(a as nat, bits(it)), 4, None)),
+                Leaf::Ctlz => Ok(enc(leads(a as nat, bits(it)), 4, None)),
                 Leaf::Cttz => if a == 0 { Err(Er::Ub(Uk::Arith)) } else { Ok(enc(zeros(a as nat, bits(it)), 4, None)) },
                 Leaf::Bswap => Ok(vs[0].bs.reverse()),
                 Leaf::ExactDiv => {
@@ -218,6 +235,35 @@ pub open spec fn raw_eq(x: Seq<AB>, y: Seq<AB>) -> Result<Seq<AB>, Er> {
     if (forall|i: int| 0 <= i < x.len() ==> (#[trigger] x[i]) is By && x[i]->By_1 is None) && (forall|i: int| 0 <= i < y.len() ==> (#[trigger] y[i]) is By && y[i]->By_1 is None) {
         Ok(enc(if x == y { 1 } else { 0 }, 1, None))
     } else { Err(Er::Ub(Uk::Invalid)) }
+}
+
+/// The first difference from `i` on, as a sign: `x` against `y` as unsigned bytes.
+pub open spec fn cmp_bs(x: Seq<u8>, y: Seq<u8>, i: nat) -> int
+    decreases x.len() - i,
+{
+    if i >= x.len() || i >= y.len() { 0 } else if x[i as int] < y[i as int] { -1 } else if x[i as int] > y[i as int] { 1 } else { cmp_bs(x, y, i + 1) }
+}
+
+pub open spec fn plain_bs(x: Seq<AB>) -> bool { forall|i: int| 0 <= i < x.len() ==> (#[trigger] x[i]) is By && x[i]->By_1 is None }
+
+pub open spec fn nums(x: Seq<AB>) -> Seq<u8> { Seq::new(x.len(), |i: int| x[i]->By_0) }
+
+/// `compare_bytes` of two ranges' bytes: the environment's number, if its sign as an `i32` is the comparison's.
+pub open spec fn cmp_res(e: EEnv, x: Seq<AB>, y: Seq<AB>) -> Result<Seq<AB>, Er> {
+    if plain_bs(x) && plain_bs(y) {
+        let (c, s) = ((e.cmp)(nums(x), nums(y)), cmp_bs(nums(x), nums(y), 0));
+        if c < 0x1_0000_0000 && (c == 0 <==> s == 0) && (c >= 0x8000_0000 <==> s < 0) { Ok(enc(c, 4, None)) } else { Err(Er::Env) }
+    } else { Err(Er::Ub(Uk::Invalid)) }
+}
+
+/// `compare_bytes(p, q, n)`.
+pub open spec fn cmp_mem(e: EEnv, mem: Mem, p: EV, q: EV, n: EV) -> Result<Seq<AB>, Er> {
+    match (ptr_arg(p), ptr_arg(q), num_arg(n)) {
+        (Ok(p), Ok(q), Ok(n)) => match (load(e.strict, mem, p, n, 1), load(e.strict, mem, q, n, 1)) { (Ok(x), Ok(y)) => cmp_res(e, x, y), (Err(r), _) => Err(r), (_, Err(r)) => Err(r) },
+        (Err(r), _, _) => Err(r),
+        (_, Err(r), _) => Err(r),
+        (_, _, Err(r)) => Err(r),
+    }
 }
 
 // ------------------------------------------------------------------ atomics
@@ -299,14 +345,17 @@ pub open spec fn ptr_res(r: Result<(Mem, PV), Er>, io: Io) -> LRes { match r { O
 pub open spec fn nargs_of(l: Leaf) -> nat {
     match l {
         Leaf::Inhabited | Leaf::ZeroValid | Leaf::Nop => 0,
-        Leaf::SizeOf | Leaf::AlignOf | Leaf::Ctpop | Leaf::Cttz | Leaf::Bswap | Leaf::Known | Leaf::Load => 1,
+        Leaf::SizeOf | Leaf::AlignOf | Leaf::Ctpop | Leaf::Cttz | Leaf::Bswap | Leaf::Ctlz | Leaf::Known | Leaf::Load | Leaf::Exit => 1,
         Leaf::Swap | Leaf::PtrDist | Leaf::ArithOffset | Leaf::SatAdd | Leaf::SatSub | Leaf::ExactDiv | Leaf::RawEq | Leaf::Store | Leaf::Xchg | Leaf::Xsub
         | Leaf::Alloc | Leaf::AllocZ => 2,
-        Leaf::WriteBytes | Leaf::Copy | Leaf::Cxchg | Leaf::Dealloc => 3,
+        Leaf::WriteBytes | Leaf::Copy | Leaf::Cxchg | Leaf::Dealloc | Leaf::Select | Leaf::Cmp => 3,
         Leaf::Realloc => 4,
         Leaf::Syscall => 7,
     }
 }
+
+/// `select_unpredictable(b, x, y)`: `x` if `b`, else `y`.
+pub open spec fn select(b: EV, x: EV, y: EV) -> Result<Seq<AB>, Er> { match int_val(b.bs) { Ok(c) => Ok(if c != 0 { x.bs } else { y.bs }), Err(r) => Err(r) } }
 
 /// Calls whose first argument is a pointer to the type argument `t`.
 pub open spec fn ptr_leaf(m: MirCrate, e: EEnv, mem: Mem, io: Io, l: Leaf, t: Ty, p: PV, vs: Seq<EV>, rt: Ty) -> LRes {
@@ -385,8 +434,11 @@ pub open spec fn leaf(m: MirCrate, e: EEnv, mem: Mem, io: Io, l: Leaf, g: Option
     if l is Nop { unit_ok(mem, io) } else if vs.len() != nargs_of(l) { LRes::Err(Er::Unsup) } else {
         match l {
             Leaf::Syscall => crate::sem_eff_sys::sys_leaf(e, mem, io, vs),
+            Leaf::Exit => crate::sem_eff_sys::exit_leaf(e, io, vs[0]),
+            Leaf::Cmp => val_res(mem, cmp_mem(e, mem, vs[0], vs[1], vs[2]), io),
             Leaf::Alloc | Leaf::AllocZ | Leaf::Dealloc | Leaf::Realloc => heap_leaf(e, mem, io, l, vs),
-            Leaf::SatAdd | Leaf::SatSub | Leaf::Ctpop | Leaf::Cttz | Leaf::Bswap | Leaf::ExactDiv => val_res(mem, int_leaf(m, l, vs), io),
+            Leaf::SatAdd | Leaf::SatSub | Leaf::Ctpop | Leaf::Cttz | Leaf::Ctlz | Leaf::Bswap | Leaf::ExactDiv => val_res(mem, int_leaf(m, l, vs), io),
+            Leaf::Select => val_res(mem, select(vs[0], vs[1], vs[2]), io),
             Leaf::Known => LRes::Val(mem, io, enc(0, 1, None)),
             _ => match ty_arg(g) {
                 None => LRes::Err(Er::Unsup),

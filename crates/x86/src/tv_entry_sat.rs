@@ -30,9 +30,12 @@ use crate::tv_entry_sig::{x_sig, Par, WIT_BYTES};
 use crate::tv_entry::{lemma_agg_rep, par_ok};
 #[cfg(verus_keep_ghost)]
 use crate::tv_layout::holds;
+use crate::tv_mode::RM;
 use crate::tv_par::{x_read, x_reg_read, Src};
 #[cfg(verus_keep_ghost)]
 use crate::tv_par::{par_rd, reads};
+#[cfg(verus_keep_ghost)]
+use crate::tv_mode::mode_of;
 #[cfg(verus_keep_ghost)]
 use crate::tv_ret::RK;
 #[cfg(verus_keep_ghost)]
@@ -127,6 +130,25 @@ pub open spec fn wit_lay(lay: Layout, ps: Seq<Par>, rk: RK, rsp: u64) -> bool {
 /// A reference to `n` zeros.
 pub open spec fn zeros(n: nat) -> Val { Val::Shr(Box::new(Val::Arr(Seq::new(n, |i: int| Val::Int(0))))) }
 
+/// The words that hold one byte hold nothing above it, so `abi_pass::extended` whatever the byte is.
+pub open spec fn byte_words(at: RM, w0: u64, w1: u64) -> bool {
+    match at { RM::One(n) => n == 1 ==> w0 < 0x100, RM::Two(n0, _, n1) => (n0 == 1 ==> w0 < 0x100) && (n1 == 1 ==> w1 < 0x100), _ => true }
+}
+
+proof fn lemma_byte_words(m: MirCrate, t: Ty, at: RM, w0: u64, w1: u64)
+    requires byte_words(at, w0, w1), at is One || at is Two, pass_mode(m, t) == Some(mode_of(at)), strip_pat(m, t) == t, is_agg(m, t),
+    ensures extended(m, t, w0, if at is Two { w1 } else { 0 }),
+{
+    let l = layout(m, t)->Some_0;
+    if ext_words(m, t).0 || ext_words(m, t).1 {
+        if let Some(s) = jget(l.abi, b"Scalar"@) { assert(prim_size(s) == Some(1nat)); } else {
+            let v = jget(l.abi, b"ScalarPair"@)->Some_0->Arr_0;
+            assert(flag_scalar(v@[0]) ==> prim_size(v@[0]) == Some(1nat));
+            assert(flag_scalar(v@[1]) ==> prim_size(v@[1]) == Some(1nat));
+        }
+    }
+}
+
 /// `v`, a parameter `x` from the `r`th register on, is what the registers `vs` hold: an int within its width, or zeros at `rsp + 8`.
 pub open spec fn wit_at(v: Val, vs: Seq<u64>, x: Par, r: nat, rsp: u64) -> bool {
     match x {
@@ -134,7 +156,7 @@ pub open spec fn wit_at(v: Val, vs: Seq<u64>, x: Par, r: nat, rsp: u64) -> bool 
         Par::Slice(z) => vs[r as int] == rsp + 8 && v == zeros(vs[r as int + 1] as nat) && vs[r as int + 1] * z <= WIT_BYTES,
         Par::Array(z, n) => vs[r as int] == rsp + 8 && v == zeros(n as nat) && n * z <= WIT_BYTES,
         Par::Zst => true,
-        Par::Val { at, sh } => holds(sh, v, par_rd(at, vs[r as int], vs[r as int + 1]), 0),
+        Par::Val { at, sh } => holds(sh, v, par_rd(at, vs[r as int], vs[r as int + 1]), 0) && byte_words(at, vs[r as int], vs[r as int + 1]),
         Par::At { sh, own, .. } => if own { vs[r as int] == own_at(rsp, r) && reads(sh, v, Src::Zero, 0) }
             else { vs[r as int] == rsp + 8 && (v matches Val::Shr(u) && reads(sh, *u, Src::Zero, 0)) },
     }
@@ -372,6 +394,7 @@ proof fn lemma_witness_agg(w: World, b: Body, lay: Layout, s: MState, ps: Seq<Pa
     assert(s.gpr[arg_reg(r)] == vs[r as int]);
     assert(at is Two ==> s.gpr[arg_reg(r + 1)] == vs[r + 1int]);
     assert(lay.ptrs[j] =~= Seq::<u64>::empty());
+    lemma_byte_words(w.m, strip_pat(w.m, b.locals@[j + 1].ty), at, vs[r as int], vs[r as int + 1]);
     lemma_agg_rep(w, b, lay, v, slot, j as nat, s, at, ps[j]->Val_sh, r);
 }
 
@@ -822,7 +845,11 @@ fn x_val(m: &MirCrate, tb: &Tabs, t: Ty, x: &Par, c: u64, len: u64, rsp: u64) ->
             Some((x_ref(len), rsp + 8, len))
         },
         Par::Zst => match e_ul_val(m, tb, t) { Ok(v) => Some((v, 0, 0)), Err(_) => None },
-        Par::Val { at, sh } => match x_reg_read(*at, sh, c, c) { Some(v) => Some((v, c, c)), None => None },
+        Par::Val { at, sh } => {
+            let (b0, b1) = match at { RM::One(n) => (*n == 1, false), RM::Two(n0, _, n1) => (*n0 == 1, *n1 == 1), _ => (false, false) };
+            let (c0, c1) = (if b0 { c % 0x100 } else { c }, if b1 { c % 0x100 } else { c });
+            match x_reg_read(*at, sh, c0, c1) { Some(v) => Some((v, c0, c1)), None => None }
+        },
         Par::At { sh, own, .. } => match x_read(sh, Src::Zero, 0) {
             Some(v) => if *own { Some((v, 0, 0)) } else {
                 let ghost u = cv(v);

@@ -82,7 +82,7 @@ pub open spec fn sys6_contract() -> Contract {
 }
 
 /// The bytes a call hands to the kernel to write are writable.
-proof fn lemma_outputs_wr(s: MState, a: u64)
+pub proof fn lemma_outputs_wr(s: MState, a: u64)
     requires sys_pre(s), in_outputs(s, a),
     ensures s.wr.contains(a),
 {
@@ -167,16 +167,16 @@ proof fn sys6_head(z: Fix, s: MState) -> (t: Tr)
     t7
 }
 
-/// **`rt_sys6`**, from its entry to its return, 9 steps.
+/// **`rt_sys6`**, from its entry to its return, 9 steps, as part of any run `z` that does not end inside it.
 #[verifier::spinoff_prover]
-proof fn lemma_sys6(z: Fix, s: MState, k: nat) -> (r: MState)
+pub proof fn lemma_sys6(z: Fix, s: MState, k: nat) -> (r: MState)
     requires
-        inside(z, s), s.rip == z.at, z.bs == sys6_code(), sys6_pre(s), env_ok(z.e), z.ret == le_bytes(s.mem, s.gpr[4], 8), z.rsp0 == s.gpr[4],
+        inside(z, s), s.rip == z.at, z.bs == sys6_code(), sys6_pre(s), env_ok(z.e),
     ensures ({
         let c = sys6_call(s);
         let cs = seq![(c, (z.e.ans)(k, c))];
         &&& leads(z, s, k, r, sys6_leak(z.at, s.gpr[4], sys_args(c)), cs, 9)
-        &&& r.rip == z.ret && r.gpr[4] == wrap(z.rsp0 + 8)
+        &&& r.rip == le_bytes(s.mem, s.gpr[4], 8) && r.gpr[4] == wrap(s.gpr[4] + 8)
         &&& sys6_post(s, r, cs)
     }),
 {
@@ -234,8 +234,9 @@ pub open spec fn exit_ok(img: Image, sym: u64) -> bool {
         }
 }
 
+/// `rt_exit`, as part of any run `z`.
 #[verifier::spinoff_prover]
-proof fn lemma_exit(z: Fix, s: MState, n: nat)
+pub proof fn lemma_exit(z: Fix, s: MState, n: nat)
     requires inside(z, s), s.rip == z.at, z.bs == exit_code(), env_ok(z.e), n >= 3,
     ensures ({
         let o = run(z.ctx, z.e, s, z.ret, z.rsp0, 0, n);
