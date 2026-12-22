@@ -21,14 +21,19 @@ the signature, `requires`/`ensures` and doc comment of each fn marked `// SC-STU
 ## Status
 
 Filled on `phase-x86-fill`: `prim`, `xstate`, the nine groups, `elf`, `sys`, and `entry_rel`/`exit_rel` of `abi`. The
-differential test and the decoding of the shipped `.text` are `crates/x86/tests/diff.rs` and `decode_all.rs`; they are not
-yet called by `scripts/verify.sh`. `mem` is proved, `check_mem` included; its code is not yet in the
-image (`global_asm!`, with `cl-x86-rt`). Open: `eff`
-(needs `mir` and the allocator of `rt`), `tv`.
+differential test and the decoding of the shipped `.text` are `crates/x86/tests/diff.rs` and `decode_all.rs`. `mem` is proved, `check_mem` included.
+
+Done on `phase-x86-rt` (`docs/x86/runtime.md`): `rt` and `doit`. The static executable imports nothing; the allocator, the system-call
+wrappers and `_start` are proved on their bytes; `crates/x86/tests/image.rs` runs `check_mem`, `check_alloc`, `check_sys` and `check_boot` on it.
+The std build is still the default.
+
+Open: `eff`, `tv`.
 
 Findings on the frozen contracts, reported and not edited:
 - The dump has layouts only for the types of constants and what they hold; a tuple, struct or enum without one is refused.
-- `sys_post` of `exit_group` lets the run go on, so the image needs a UD2 after that SYSCALL, and nothing checks for it.
+- `sys_post` of `exit_group` lets the run go on, so the image needs a UD2 after that SYSCALL. It has one, and `rt_sys::check_sys` checks for it.
+- `sys` had no row for mprotect, without which nothing can establish `loaded` (RELRO). `phase-x86-rt` added one, in one shape
+  (`docs/x86/runtime.md` §4). It also gave `sys_ret` the clause that the constant-time mode survives a system call (§5).
 
 ## Order
 
@@ -97,8 +102,8 @@ contract and the rewrite-rule interface, frozen as stubs in `tv_*.rs`, one file 
 
 ## Imports still in the binary
 
-Open work of `cl-x86-rt` (and `cl-x86-mem` for the first line). None of these gets an accepted contract; a line is done when
-`nm -uD` no longer lists its names. The list is that of `docs/x86/inventory.md` §6.
+The static executable of `cl-x86-rt` has none of these; the std build, still the default, has them all. None gets an accepted
+contract. The list is that of `docs/x86/inventory.md` §6.
 
 | Imports | Leaves by |
 |---|---|
