@@ -145,6 +145,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-callgraph | proof-callers asks for a path from a shipped root, not just a caller; the proofs only unshipped exec fns use are listed and capped (`proof-unshipped.txt`); adapter_ok proved in textgate, `fn:` evidence names one fn by path | merged | 12 | e18e8805 |
 | cl-ptoloss | one loss detection timer for all spaces (`ld_timer`, RFC 9002 A.8, A.9): no PTO while a loss time is set; ptol-pc-spaces open | merged | 6 | 8034dedb |
 | cl-httpgapsh | the certificate names decide the authority (421), preconditions, 405 and 501, in the static handler (`static_response`); the rfcgap rows it closes say how | merged | 7 | 0718f6a0 |
+| cl-trusted | TRUSTED.md: no claim rests on a script; six script rows removed | merged | 12 | f2048a6c |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.
