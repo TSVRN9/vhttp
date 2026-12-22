@@ -39,7 +39,7 @@ ctcore::sanity_wrapping_events	spec sanity witness: checks what a spec means, no
 ctmir::lemma_flow_kflow	theorem about two specs: every fn the unrefined flow test (flow_ok) passes, kflow_ok passes; only statement of it, and no exec checks flow_ok
 ctmir::lemma_heap_fresh	heap model theorem tools/ct-driver/taint.txt and taint_org rest on (sc-ct-taint-fresh): what a returned pointer and the stored bytes come from; no code runs heap_step
 ctmir::lemma_heap_ok	heap model theorem: live blocks stay disjoint under an allocator that keeps its contract (apol_ok); only statement of it, no code runs heap_step
-ctmir::lemma_heap_out	heap model theorem taint_kind::kret's heap row and taint_heap::hsites_ok rest on (over lemma_heap_shape): one result for one shape and one argument list, whatever the blocks' bytes, and realloc keeps the old bytes in place; no code runs heap_step
+ctmir::lemma_heap_shape	heap model theorem taint_heap::hsites_ok rests on: outcome, address and shape depend only on the shape and the hshape arguments; no code runs heap_step
 ctmir::lemma_kwrite_pun	theorem about a rule: a pun write marks every kind table (docs/rca/2026-12-08-taint-pun-write.md); only statement of it
 ctmir::lemma_may_be_exact	theorem about a rule: item_may_be admits nothing beyond may_key, the converse of lemma_may_be_complete (docs/rca/2026-12-07-ct-generic-item-ambiguity.md)
 h3::lemma_h3_drain_live	QSG-R3 liveness theorem (at most 2*H3_MAX_PEER_STREAMS drain steps): a statement for review; pump_backlog's measure proof uses lemma_h3_drain_count per step

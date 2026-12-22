@@ -232,12 +232,12 @@ pub open spec fn am_post(a: Seq<bool>, c: Seq<bool>, ch0: bool, ch1: bool) -> bo
 
 /// `a_write` of `v` and kind bits `w` (over-approximating `sv` and `sw`) into place `p` of fn `i`.
 fn x_awrite(m: &MirCrate, b: &Body, t: &Vec<bool>, kx: &KX, ax: &mut Vec<bool>, off: &Vec<usize>, i: usize, p: &Place,
-    Ghost(sv): Ghost<bool>, v: bool, Ghost(sw): Ghost<KV>, w: XV, ch: &mut bool) -> (r: Result<(), ()>)
+    Ghost(sv): Ghost<bool>, v: bool, Ghost(sw): Ghost<KV>, w: (bool, bool, bool), ch: &mut bool) -> (r: Result<(), ()>)
     requires apre(t@, off@, *kx, old(ax)@, i), sv ==> v, kv_le(sw, w),
     ensures am_post(old(ax)@, final(ax)@, *old(ch), *final(ch)),
         r is Ok && !*final(ch) ==> a_write(*m, *b, tview(t@, off@), kview(*kx, off@), tview(final(ax)@, off@), i as nat, *p, sv, sw),
 {
-    if x_nd(&p.projection) == 0 && (v || (xany(w) && x_wpun(m, b, p)) || x_kld(t, kx, off, i, p)) { mk(t, ax, off, i, p.local, ch)?; }
+    if x_nd(&p.projection) == 0 && (v || ((w.0 || w.1 || w.2) && x_wpun(m, b, p)) || x_kld(t, kx, off, i, p)) { mk(t, ax, off, i, p.local, ch)?; }
     Ok(())
 }
 
@@ -279,7 +279,7 @@ fn a_stmt_pass(m: &MirCrate, tp: &TPol, b: &Body, fr: &Vec<bool>, t: &Vec<bool>,
             Ok(())
         },
         StatementKind::SetDiscriminant { place, variant_index: _ } =>
-            x_awrite(m, b, t, kx, ax, off, i, place, Ghost(false), false, Ghost(kall(false)), xall(false), ch),
+            x_awrite(m, b, t, kx, ax, off, i, place, Ghost(false), false, Ghost((false, false, false)), (false, false, false), ch),
         _ => Ok(()),
     }
 }
@@ -307,8 +307,8 @@ fn a_call_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<Fn
         None => rc,
     };
     let ghost sv = aret(*m, pol, *tp, tv, o@, av, i as nat, *func, args@);
-    let ghost sw = kall(ret_in(*m, pol, *tp, tv, o@, i as nat, *func, args@));
-    x_awrite(m, b, t, kx, ax, off, i, dest, Ghost(sv), v, Ghost(sw), xall(rc), ch)?;
+    let ghost sw = kret(*m, pol, *tp, tv, o@, kv, i as nat, *b, *func, args@);
+    x_awrite(m, b, t, kx, ax, off, i, dest, Ghost(sv), v, Ghost(sw), (rc, rc, rc), ch)?;
     proof { if !*ch { assert(ax@ == a0); } }
     if let Some(j) = tgt {
         proof { assert(tab_ok(*m, pol, *tp, j as nat, tabs@[j as int])); }
