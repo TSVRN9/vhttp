@@ -160,10 +160,37 @@ pub open spec fn mul_hi(xl: u64, xh: u64, yl: u64, yh: u64) -> u64 {
     op_val(Op::Add, op_val(Op::Add, op_val(Op::Mulh, xl, yl), op_val(Op::Mul, xl, yh)), op_val(Op::Mul, xh, yl))
 }
 
+/// The schoolbook product at base `b`.
+#[verifier::spinoff_prover]
+proof fn lemma_school(xl: int, xh: int, yl: int, yh: int, b: int)
+    ensures (xl + xh * b) * (yl + yh * b) == xl * yl + (xl * yh + xh * yl) * b + (xh * yh) * (b * b),
+{
+    use vstd::arithmetic::mul::*;
+    let (u, v) = (xh * b, yh * b);
+    lemma_mul_is_distributive_add_other_way(yl + v, xl, u);
+    lemma_mul_is_distributive_add(xl, yl, v);
+    lemma_mul_is_distributive_add(u, yl, v);
+    lemma_mul_is_associative(xl, yh, b);
+    assert(u * yl == (xh * yl) * b) by {
+        lemma_mul_is_associative(xh, b, yl);
+        lemma_mul_is_commutative(b, yl);
+        lemma_mul_is_associative(xh, yl, b);
+    }
+    assert(u * v == (xh * yh) * (b * b)) by {
+        lemma_mul_is_associative(u, yh, b);
+        lemma_mul_is_associative(xh, b, yh);
+        lemma_mul_is_commutative(b, yh);
+        lemma_mul_is_associative(xh, yh, b);
+        lemma_mul_is_associative(xh * yh, b, b);
+    }
+    lemma_mul_is_distributive_add_other_way(b, xl * yh, xh * yl);
+}
+
 #[verifier::spinoff_prover]
 pub proof fn lemma_wmul(xl: u64, xh: u64, yl: u64, yh: u64)
     ensures (wide(xl, xh) * wide(yl, yh) % b128()) as u128 == wide(op_val(Op::Mul, xl, yl), mul_hi(xl, xh, yl, yh)),
 {
+    hide(wide);
     let b = b64();
     let p = xl * yl;
     let (lo, h0) = (op_val(Op::Mul, xl, yl), op_val(Op::Mulh, xl, yl));
@@ -183,8 +210,7 @@ pub proof fn lemma_wmul(xl: u64, xh: u64, yl: u64, yh: u64)
     lemma_wide(xl, xh);
     lemma_wide(yl, yh);
     let e = wide(xl, xh) * wide(yl, yh);
-    assert(e == p + (m1 + m2) * b + (xh * yh) * (b * b)) by (nonlinear_arith)
-        requires e == (xl + xh * b) * (yl + yh * b), p == xl * yl, m1 == xl * yh, m2 == xh * yl;
+    lemma_school(xl as int, xh as int, yl as int, yh as int, b);
     assert(p == lo + h0 * b);
     assert(t * b == hi * b + k * (b * b)) by (nonlinear_arith) requires t == b * k + hi;
     assert(h0 * b + (m1 + m2) * b == t * b) by (nonlinear_arith) requires t == h0 + m1 + m2;

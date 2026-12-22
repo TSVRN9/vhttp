@@ -287,6 +287,15 @@ proof fn lemma_elem_inside(p: u64, len: u64, i: u64, w: u8, c: u64, n: u8, sv: u
     lemma_wrap_id((p + o + c) as u64);
 }
 
+/// A region does not wrap.
+proof fn lemma_rg_end(g: Rg, lay: Layout, s0: MState)
+    requires rg_ok(g, lay, s0),
+    ensures
+        s0.gpr[g.p as int] + rg_len(g, s0) * g.w <= 0x1_0000_0000_0000_0000,
+        g.w == 1 ==> rg_len(g, s0) * g.w == rg_len(g, s0),
+{
+}
+
 /// The access of `n` bytes at `at` lies in region `g`.
 #[verifier::spinoff_prover]
 fn in_rg(a: &Arena, fs: &Vec<Fact>, g: Rg, at: usize, n: u8) -> (r: bool)
@@ -336,8 +345,11 @@ fn in_rg(a: &Arena, fs: &Vec<Fact>, g: Rg, at: usize, n: u8) -> (r: bool)
             assert forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(a.ns@, q, at)]
                 pin(q, lay, s0) && rg_ok(g, lay, s0) && facts_ok(a.ns@, q, fs@) implies inside(q, g, s0, val(a.ns@, q, at), n) by {
                 let p = s0.gpr[g.p as int];
-                assert(p + rg_len(g, s0) * g.w <= 0x1_0000_0000_0000_0000) by { reveal(rg_ok); }
+                lemma_rg_end(g, lay, s0);
+                assert(c + n <= rg_len(g, s0) * g.w);
+                assert(p + rg_len(g, s0) * g.w <= 0x1_0000_0000_0000_0000);
                 lemma_wrap_id((p + c) as u64);
+                assert(val(a.ns@, q, at) == p + c);
             }
         }
         return true;
@@ -351,7 +363,9 @@ fn in_rg(a: &Arena, fs: &Vec<Fact>, g: Rg, at: usize, n: u8) -> (r: bool)
             assert forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(a.ns@, q, at)]
                 pin(q, lay, s0) && rg_ok(g, lay, s0) && facts_ok(a.ns@, q, fs@) implies inside(q, g, s0, val(a.ns@, q, at), n) by {
                 let p = s0.gpr[g.p as int];
-                assert(p + rg_len(g, s0) * g.w <= 0x1_0000_0000_0000_0000) by { reveal(rg_ok); }
+                lemma_rg_end(g, lay, s0);
+                assert(rg_len(g, s0) * g.w == s0.gpr[r as int]);
+                assert(p + rg_len(g, s0) * g.w <= 0x1_0000_0000_0000_0000);
                 assert(q.vars[V_GPR + r as int] == s0.gpr[r as int]);
                 assert(wrap(oval(a.ns@, q, rest) + c) < s0.gpr[r as int]);
                 lemma_byte_inside(p, s0.gpr[r as int], oval(a.ns@, q, rest), c, val(a.ns@, q, at));
@@ -368,7 +382,7 @@ fn in_rg(a: &Arena, fs: &Vec<Fact>, g: Rg, at: usize, n: u8) -> (r: bool)
             assert forall|q: Rho, lay: Layout, s0: MState| #![trigger pin(q, lay, s0), val(a.ns@, q, at)]
                 pin(q, lay, s0) && rg_ok(g, lay, s0) && facts_ok(a.ns@, q, fs@) implies inside(q, g, s0, val(a.ns@, q, at), n) by {
                 let p = s0.gpr[g.p as int];
-                assert(p + rg_len(g, s0) * g.w <= 0x1_0000_0000_0000_0000) by { reveal(rg_ok); }
+                lemma_rg_end(g, lay, s0);
                 assert(q.vars[V_GPR + r as int] == s0.gpr[r as int]);
                 assert(val(a.ns@, q, i) < s0.gpr[r as int]);
                 lemma_elem_inside(p, s0.gpr[r as int], val(a.ns@, q, i), g.w, c, n, val(a.ns@, q, s), val(a.ns@, q, at));

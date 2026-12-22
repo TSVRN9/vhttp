@@ -142,6 +142,26 @@ proof fn lemma_sbb_raw(w: Width, x: u64, y: u64, b: bool)
 {
 }
 
+/// `sx` and `msb` of a value below the width's modulus `2 * h`, with `wmod` hidden.
+#[verifier::spinoff_prover]
+proof fn lemma_sign(w: Width, x: u64, h: int)
+    requires x < wmod(w), wmod(w) == 2 * h,
+    ensures
+        x as nat % wmod(w) == x, h == (wmod(w) / 2) as int,
+        sx(w, x as nat) == (if x >= h { x - 2 * h } else { x as int }), msb(w, x as nat) == (x >= h),
+{
+    hide(wmod);
+    hide(sx);
+    hide(msb);
+    vstd::arithmetic::div_mod::lemma_small_mod(x as nat, wmod(w));
+    lemma_sx_msb(w, x);
+}
+
+proof fn lemma_half_mod(w: Width)
+    ensures wmod(w) == 2 * (wmod(w) as int / 2),
+{
+}
+
 #[verifier::spinoff_prover]
 proof fn lemma_adc_flags(w: Width, x: u64, y: u64, b: bool, r: u64)
     requires !(w is W16), x < wmod(w), y < wmod(w), r == (x + y + b2u(b)) % (wmod(w) as int),
@@ -161,18 +181,13 @@ proof fn lemma_adc_flags(w: Width, x: u64, y: u64, b: bool, r: u64)
     let c = b2u(b) as int;
     let m = wmod(w) as int;
     let h = m / 2;
-    assert(m == 2 * h && h == (wmod(w) / 2) as int && 0 <= c <= 1) by { reveal(wmod); }
+    lemma_half_mod(w);
     lemma_mod_once(x + y + c, m);
-    lemma_wmod(w, x as int);
-    lemma_wmod(w, y as int);
-    lemma_wmod(w, r as int);
-    lemma_adc_fields(w, x, y, b);
-    lemma_sx_msb(w, x);
-    lemma_sx_msb(w, y);
-    lemma_sx_msb(w, r);
-    assert(sx(w, x as nat) == if x >= h { x - 2 * h } else { x as int });
-    assert(sx(w, y as nat) == if y >= h { y - 2 * h } else { y as int });
     assert(r == if x + y + c >= 2 * h { x + y + c - 2 * h } else { x + y + c });
+    lemma_sign(w, x, h);
+    lemma_sign(w, y, h);
+    lemma_sign(w, r, h);
+    lemma_adc_fields(w, x, y, b);
     lemma_adc_of(x as int, y as int, c, r as int, h);
 }
 
@@ -233,18 +248,13 @@ proof fn lemma_sbb_flags(w: Width, x: u64, y: u64, b: bool, r: u64)
     let c = b2u(b) as int;
     let m = wmod(w) as int;
     let h = m / 2;
-    assert(m == 2 * h && h == (wmod(w) / 2) as int && 0 <= c <= 1) by { reveal(wmod); }
+    lemma_half_mod(w);
     lemma_mod_once(x - y - c, m);
-    lemma_wmod(w, x as int);
-    lemma_wmod(w, y as int);
-    lemma_wmod(w, r as int);
-    lemma_sbb_fields(w, x, y, b);
-    lemma_sx_msb(w, x);
-    lemma_sx_msb(w, y);
-    lemma_sx_msb(w, r);
-    assert(sx(w, x as nat) == if x >= h { x - 2 * h } else { x as int });
-    assert(sx(w, y as nat) == if y >= h { y - 2 * h } else { y as int });
     assert(r == if x < y + c { x - y - c + 2 * h } else { x - y - c });
+    lemma_sign(w, x, h);
+    lemma_sign(w, y, h);
+    lemma_sign(w, r, h);
+    lemma_sbb_fields(w, x, y, b);
     lemma_sbb_of(x as int, y as int, c, r as int, h);
 }
 

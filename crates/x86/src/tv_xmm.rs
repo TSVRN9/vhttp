@@ -282,6 +282,15 @@ pub fn x_load(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, mm:
     Some(((lo, hi), ad))
 }
 
+/// The second half's address, from the first's.
+proof fn lemma_at8(sp: u64, c: u64, at: u64)
+    requires at == wrap(sp + c),
+    ensures wrap(at + 8) == wrap(sp + wrap(c + 8)),
+{
+    lemma_add_wrap_l(sp + c, 8);
+    lemma_add_wrap_r(sp as int, c + 8);
+}
+
 /// Store a pair to the stack frame; the address.
 #[verifier::spinoff_prover]
 pub fn x_store(a: &mut Arena, stk: u64, m: &mut MS, mm: Mem, al: bool, p: (usize, usize)) -> (r: Option<usize>)
@@ -304,6 +313,8 @@ pub fn x_store(a: &mut Arena, stk: u64, m: &mut MS, mm: Mem, al: bool, p: (usize
     hide(mrel);
     hide(write_mem);
     hide(ea);
+    hide(wrap);
+    hide(wide);
     if mm.rip { return None; }
     let ghost a0 = *a;
     let ghost m0 = *m;
@@ -333,10 +344,7 @@ pub fn x_store(a: &mut Arena, stk: u64, m: &mut MS, mm: Mem, al: bool, p: (usize
             let at = ea(s, mm, s.rip);
             assert(at == wrap(lay.rsp + c));
             let at8 = wrap(at + 8);
-            assert(at8 == wrap(lay.rsp + c8)) by {
-                lemma_add_wrap_l(lay.rsp + c, 8);
-                lemma_add_wrap_r(lay.rsp as int, c + 8);
-            }
+            assert(at8 == wrap(lay.rsp + c8)) by { assert(c8 == wrap(c + 8)) by { reveal(wrap); } lemma_at8(lay.rsp, c, at); }
             if al { assert(lay.rsp % 16 == 8) by { reveal(mem_rel); } lemma_aligned(lay.rsp, c); }
             let (lo, hi) = (val(a0.ns@, q, p.0), val(a0.ns@, q, p.1));
             let v = wide(lo, hi) as nat;
