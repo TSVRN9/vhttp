@@ -228,4 +228,3 @@ quic::lemma_crypto_floor	RFC 9000 §7.5's floor stated over held bytes, the 9a T
 quic::lemma_rx_kp_none	open work P4D-QSG: caller is P4D-QSG (receive_mid_kp with no key phase reduces to h3s_step_receive), delete the line when called
 quic::lemma_protect_kp_len	open work P4D-QSG: caller is P4D-QSG (transmit, the seal length equality), delete the line when called
 x86::thm_contract	a final statement (docs/x86/source.md §2): the machine code of a row meets the Verus contract of its function; no caller by design
-x86::thm_word	the same for a function from an integer to a word, in registers; no caller by design

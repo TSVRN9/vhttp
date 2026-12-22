@@ -200,6 +200,7 @@ pub proof fn lemma_switch(m: MirCrate, e: EEnv, c: Cfg, mem: Mem, b: Body, f: EF
     g
 }
 
+#[verifier::spinoff_prover]
 pub proof fn lemma_term_assert(m: MirCrate, e: EEnv, c: Cfg, mem: Mem, b: Body, f: EFr, x: Operand, exp: bool, msg: Json, target: BasicBlockIdx, unwind: Json)
     ensures
         term(m, e, c, b, mem, f, TerminatorKind::Assert { cond: x, expected: exp, msg, target, unwind }) == match oper(m, e, b, mem, f, x) {
