@@ -280,6 +280,14 @@ As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
 - **Transfer contract** (`tv_step::transfers`). From every state the symbolic one describes, `step_instr` succeeds, leaks
   exactly the leaks given as terms, and ends in a state the new symbolic one describes. It may use the regions and the path's
   facts. One file per instruction group; `None` refuses and claims nothing.
+- **The image's constants** (`tv_rom`). A read-only word of the image is one more entry of the region list, `RLen::Rom`: its offset and value,
+  or the load base plus one where a RELATIVE relocation fills it (a GOT slot). `check_fn` picks the words by looking at the code; `rom_x`
+  reads each from the image and refuses one that may be written after start-up (RELRO counts as read-only) or that a relocation meets in part;
+  `lemma_rom` gives it in every state the image is `loaded` in. A load whose address is the base plus a constant under the path's
+  facts is then a constant (`tv_step_ro`), also after writes, and an indirect JMP to such an address is a jump.
+- **Case splits** (`tv_case`). A read through a table of the image at an index the facts do not fix is split over the values they
+  leave the term under the index (at most 1024; those a fact refutes are dropped). So is, once per path, a byte the facts compare, at a return
+  that does not match otherwise. Branches whose condition the facts decide after simplification (`decide`, `tv_lows`) are not split.
 - **MIR side** (`tv_mir*`, `tv_mt`). A tree of paths with their events; calls to loop-free bodies are unfolded in place. A path
   on which MIR panics is `Dead`: the machine code there is not looked at.
 - **Certificate** (`tv_fun::Cert`): the code length and a list of cuts. A cut (`tv_cut`) is a MIR block of the row's own body, an
@@ -302,15 +310,18 @@ As built for `fn_refines` rows. `eff` rows are refused until `eff_run` exists.
   reachable from the entry point lies in an accepted row or a byte routine.
 
 **Accepted so far**, on the bytes of the shipped binary: `wire::varint::varint_len`, `crypto::bignum::ct_mask`,
-`crypto::siphash::siphash24_16` and `crypto::mont::load_be64`, the read under every P-256 conversion, each with a leakage function of public words and the MIR trace.
+`crypto::siphash::siphash24_16`, `crypto::mont::load_be64`, the read under every P-256 conversion, `loader::load::big::mask8`,
+`h3::message::tchar_lc` (a jump table) and `h3::qpack::huffman_table::huff_sorted` (a 256-entry constant table).
 
 ### 8.1 What the checker refuses
 
 - **Every row of today's executable.** It imports from glibc, so `elf::loaded` holds of no state and no entry exists
   (`sat_row`, `mem_img::img_ok`). Rows can be accepted once the build has no libc (D8, `cl-x86-rt`). The tests drop those relocations.
-- **Types with no layout row.** `tests/tv_survey.rs` looks at the functions of `wire`, `crypto`, `h3`, `quic`, `tls` and `os` that are symbols of
-  their own: 253 have a signature that is not integers only, and 210 of those have a type whose layout is in none of the dumps.
-- **CALL**, direct and through the GOT, unless only panicking paths reach it; jump tables; reads of the image's constants.
+- **Census** (`tests/tv_survey.rs`, over the 1822 function symbols of the shipped `.text`, with every local's layout in the dump): 1047 have a
+  signature `tv_entry` does not take (525 of them `&mut` to a struct and no result, mostly drop glue), 759 have no MIR body of that name
+  in a dump (std, core, dependencies), 7 are accepted, 3 loop and need the producer's cuts, 3 stop at an instruction (CALL,
+  a 16-bit rotate, `|` where MIR adds), 2 on the MIR side, 1 (`loader::load::dershape::mask64`) reads bits of a `bool` argument the ABI model leaves open.
+- **CALL**, direct and through the GOT, unless only panicking paths reach it; a table read whose index may be one of more than 1024 values.
 - **Instructions**, by table (§8.4): DIV and IDIV, SHLD and SHRD by CL, BSF, BSR, TZCNT, LOCK, REP, SSE lanes.
 - **MIR**: `/` and `%` but by a constant power of two on an unsigned type, `i128`, a shift of a `u128` by a variable, results that are not one integer, writes through references. Parameters are integers, `bool`, and shared
   references to slices and arrays of integers.
@@ -383,6 +394,8 @@ Flags not listed become unknown, and an instruction that reads an unknown one is
 | `tv_step_bsw` | BSWAP at 4, 8 bytes | all stay |
 | `tv_step_sse` | MOVAPS, MOVDQA, MOVUPS, MOVDQU; PXOR, XORPS, PAND, POR; MOVD, MOVQ with a general register or memory | all stay |
 
+- A load by MOVUPS or MOVDQU may also come from the image's constants (`tv_rom`, two words); MOVAPS from there is refused, the load base's
+  alignment is not known.
 - An aligned SSE access is accepted at `rsp + c` for a constant `c` with `c % 16 == 8`, `rsp` the one at entry (the psABI's alignment,
   `mem_rel`); at any other address it is refused, since the access would fault if it were not aligned.
 - MIR's `u128`: `+ - * & | ^`, comparisons, checked `+` and `-`, `!`, casts, shifts by a constant, constants; checked `*` when both high halves are 0 constants.

@@ -4,7 +4,7 @@ use x86::decode::decode;
 use x86::state::Flags;
 use x86::step::step_x;
 use x86::tv_step::{sym_step, Go};
-use x86::tv_sym::{SFl, Slot, MS};
+use x86::tv_sym::{RLen, Rg, SFl, Slot, MS};
 use x86::tv_term::{op_x, Arena, Node};
 use x86::xstate::XState;
 
@@ -14,6 +14,13 @@ const RSP: u64 = BASE + 0x108; // 8 modulo 16, as at a function's entry
 const CF: usize = 20;
 const SLOT: usize = 24; // the 16 words from rsp - 128 up
 const XM: usize = 40;
+
+/// A constant of the image, two words at `BASE`.
+const ROM: [u64; 2] = [0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210];
+
+fn rom() -> Vec<Rg> {
+    (0..2).map(|i| Rg { arg: 0, p: 16, len: RLen::Rom { at: BASE + 8 * i as u64, v: ROM[i], rel: false }, w: 8, x: false }).collect()
+}
 
 fn ev(a: &Arena, v: &[u64], t: usize) -> u64 {
     match a.ns[t] {
@@ -37,6 +44,7 @@ fn sym() -> (Arena, MS) {
 
 fn vals(r: &mut impl FnMut() -> u64) -> Vec<u64> {
     let mut v: Vec<u64> = (0..XM + 32).map(|_| r()).collect();
+    v[0] = 0; // the load base: `RIP` is the offset in the image too
     v[3] = RSP;
     for f in 0..4 { v[CF + f] &= 1; }
     v
@@ -50,6 +58,7 @@ fn machine(v: &[u64]) -> XState {
         let at = (RSP - 128 - BASE) as usize + 8 * i;
         mem[at..at + 8].copy_from_slice(&v[SLOT + i].to_le_bytes());
     }
+    for i in 0..2 { mem[8 * i..8 * i + 8].copy_from_slice(&ROM[i].to_le_bytes()); }
     let b = |k: usize| Some(v[CF + k] == 1);
     let xmm = std::array::from_fn(|i| v[XM + 2 * i] as u128 | (v[XM + 1 + 2 * i] as u128) << 64);
     XState { rip: RIP, gpr, xmm, flags: Flags { cf: b(0), zf: b(1), sf: b(2), of: b(3), pf: None, af: None }, df: false, base: BASE, mem, wlo: 0, whi: 0x200 }
@@ -59,7 +68,7 @@ fn agrees(name: &str, code: &[u8]) {
     let (i, l) = decode(code, RIP).unwrap_or_else(|| panic!("{name} does not decode"));
     assert_eq!(l, code.len(), "{name}");
     let (mut a, mut m) = sym();
-    let (go, _) = sym_step(&mut a, 0x100, &vec![], &vec![], &mut m, &i, l as u64).unwrap_or_else(|| panic!("{name} is refused"));
+    let (go, _) = sym_step(&mut a, 0x100, &rom(), &vec![], &mut m, &i, l as u64).unwrap_or_else(|| panic!("{name} is refused"));
     assert!(matches!(go, Go::On) && m.pc == RIP + l as u64, "{name}");
     let mut z = 0x9e37_79b9_7f4a_7c15u64;
     let mut n = 0u64;
@@ -102,6 +111,7 @@ fn terms_are_the_machines_results() {
         ("rol cl, 3", &[0xc0, 0xc1, 3]), ("ror cl, 7", &[0xc0, 0xc9, 7]), ("rol cx, 8", &[0x66, 0xc1, 0xc1, 8]), ("ror cx, 3", &[0x66, 0xc1, 0xc9, 3]), ("rol ecx, 5", &[0xc1, 0xc1, 5]), ("rol rcx, 40", &[0x48, 0xc1, 0xc1, 40]),
         ("movaps xmm1, xmm2", &[0x0f, 0x28, 0xca]), ("movups xmm1, [rsp-128]", &[0x0f, 0x10, 0x4c, 0x24, 0x80]), ("movaps xmm1, [rsp-120]", &[0x0f, 0x28, 0x4c, 0x24, 0x88]),
         ("movups [rsp-128], xmm1", &[0x0f, 0x11, 0x4c, 0x24, 0x80]), ("movups [rsp-124], xmm1", &[0x0f, 0x11, 0x4c, 0x24, 0x84]), ("movaps [rsp-120], xmm1", &[0x0f, 0x29, 0x4c, 0x24, 0x88]),
+        ("movups xmm1, [rip+0x1eff9]", &[0x0f, 0x10, 0x0d, 0xf9, 0xef, 0x01, 0]),
         ("movdqa xmm1, [rsp-24]", &[0x66, 0x0f, 0x6f, 0x4c, 0x24, 0xe8]), ("movdqu xmm1, [rsp-32]", &[0xf3, 0x0f, 0x6f, 0x4c, 0x24, 0xe0]),
         ("xorps xmm1, xmm1", &[0x0f, 0x57, 0xc9]), ("xorps xmm15, xmm15", &[0x45, 0x0f, 0x57, 0xff]), ("pxor xmm1, xmm2", &[0x66, 0x0f, 0xef, 0xca]),
         ("pand xmm1, xmm2", &[0x66, 0x0f, 0xdb, 0xca]), ("por xmm1, [rsp-120]", &[0x66, 0x0f, 0xeb, 0x4c, 0x24, 0x88]),
@@ -119,11 +129,12 @@ fn refused() {
         ("a store over it", &[0x0f, 0x11, 0x4c, 0x24, 0xf8]), ("a store below the frame", &[0x0f, 0x11, 0x8c, 0x24, 0xf0, 0xfe, 0xff, 0xff]), ("a store to no stack address", &[0x0f, 0x11, 0x09]),
         ("a load from no region", &[0x0f, 0x10, 0x09]), ("punpcklbw", &[0x66, 0x0f, 0x60, 0xca]), ("bt of memory", &[0x48, 0x0f, 0xa3, 0x4c, 0x24, 0x80]),
         ("shld by cl", &[0x48, 0x0f, 0xa5, 0xca]), ("shld by 0", &[0x48, 0x0f, 0xa4, 0xca, 0]), ("shrd of 32 bits", &[0x0f, 0xac, 0xca, 9]), ("rol cl, 8", &[0xc0, 0xc1, 8]), ("rol cx, 16", &[0x66, 0xc1, 0xc1, 16]),
+        ("movaps from the image, at no known alignment", &[0x0f, 0x28, 0x0d, 0xf9, 0xef, 0x01, 0]), ("movups past the image's words", &[0x0f, 0x10, 0x0d, 0x01, 0xf0, 0x01, 0]),
         ("sar cx, 16", &[0x66, 0xc1, 0xf9, 16]), ("div rcx", &[0x48, 0xf7, 0xf1]),
     ] {
         let Some((i, l)) = decode(c, RIP) else { panic!("{n} does not decode") };
         let (mut a, mut m) = sym();
-        assert!(sym_step(&mut a, 0x100, &vec![], &vec![], &mut m, &i, l as u64).is_none(), "{n} is taken");
+        assert!(sym_step(&mut a, 0x100, &rom(), &vec![], &mut m, &i, l as u64).is_none(), "{n} is taken");
     }
     // ADC with the carry unknown
     let (mut a, mut m) = sym();

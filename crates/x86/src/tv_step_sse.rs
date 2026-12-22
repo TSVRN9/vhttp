@@ -139,7 +139,7 @@ fn sym_into(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, o
     } else {
         match src {
             Opnd::Xmm(y) => { proof { lemma_ext(a0, a0); } (x_get(m, y, Ghost(a0.ns@), Ghost(stk))?, None) },
-            Opnd::Mem(mm) => { let (p, ad) = x_load(a, stk, gs, fs, m, mm, al)?; (p, Some(ad)) },
+            Opnd::Mem(mm) => { let (p, ad) = if mm.rip && !al { x_load_ro(a, stk, gs, fs, m, mm, m.pc + l)? } else { x_load(a, stk, gs, fs, m, mm, al)? }; (p, Some(ad)) },
             _ => return None,
         }
     };
@@ -163,6 +163,7 @@ fn sym_into(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, o
             let s1 = next_of(s, l);
             lemma_pre_rel(a0.ns@, q, lay, s0, m0, stk, s, wrap(s.rip + l));
             assert(rel(a0.ns@, q, lay, s0, m0, stk, s1) && rel(a1.ns@, q, lay, s0, m0, stk, s1) && rel(a2.ns@, q, lay, s0, m0, stk, s1));
+            assert(s1.rip == wrap(lay.base + (m0.pc + l) as u64)) by { reveal(mrel); lemma_add_wrap_l(lay.base + m0.pc, l as int); }
             let d = s1.xmm[x as int];
             let lk = match ad { Some(t) => seq![Leak::Rd(val(a.ns@, q, t), 16)], None => Seq::<Leak>::empty() };
             let v = if zero { d } else { wval(a1.ns@, q, p) };

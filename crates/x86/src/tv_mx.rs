@@ -291,9 +291,20 @@ pub fn simp(a: &mut Arena, facts: &Vec<Fact>, i: usize, fuel: u8) -> (r: usize)
             r
         },
         Node::Low(n, x) => {
+            if let Some(c) = crate::tv_lows::lows(a, facts, n, x, 16) {
+                proof { assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a0.ns@, q, i) == c by { assert(val(a0.ns@, q, x) as nat % bmod(n) == c); } }
+                return konst(a, c);
+            }
             let u = simp(a, facts, x, fuel - 1);
             let ghost a1 = *a;
-            let r = low(a, n, u);
+            proof { lemma_facts_ext(a0, a1, facts@); }
+            let r = match crate::tv_lows::lows(a, facts, n, u, 16) {
+                Some(c) => {
+                    proof { assert forall|q: Rho| facts_ok(a1.ns@, q, facts@) implies #[trigger] val(a1.ns@, q, u) as nat % bmod(n) == c by {} }
+                    konst(a, c)
+                },
+                None => low(a, n, u),
+            };
             proof {
                 lemma_ext_trans(a0, a1, *a);
                 assert forall|q: Rho| facts_ok(a0.ns@, q, facts@) implies #[trigger] val(a.ns@, q, r) == val(a0.ns@, q, i) by {
@@ -479,7 +490,7 @@ proof fn lemma_lands_step(z: Fix, cx: Cx, cuts: Seq<Cut>, ns: Seq<Node>, q: Rho,
     assert(ends_at(z, cx, cuts, ns, q, lay, s0, g, at, XT::Lk(ls, w), s, s2, 1 + n));
 }
 
-proof fn lemma_lands_if(z: Fix, cx: Cx, cuts: Seq<Cut>, ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, g: SF, at: Option<usize>, c: usize, x: Box<XT>, y: Box<XT>, s: MState)
+pub proof fn lemma_lands_if(z: Fix, cx: Cx, cuts: Seq<Cut>, ns: Seq<Node>, q: Rho, lay: Layout, s0: MState, g: SF, at: Option<usize>, c: usize, x: Box<XT>, y: Box<XT>, s: MState)
     requires lands(z, cx, cuts, ns, q, lay, s0, g, at, if val(ns, q, c) != 0 { *x } else { *y }, s),
     ensures lands(z, cx, cuts, ns, q, lay, s0, g, at, XT::If(c, x, y), s),
 {
@@ -549,7 +560,7 @@ pub fn mx(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m: MS,
             &&& final(a).wf() && ext(*old(a), *final(a)) && xt_in(final(a).ns@, w) && final(facts)@ == old(facts)@
             &&& mx_right(*cx, cuts@, old(a).ns@, old(facts)@, m, *g, at, final(a).ns@, w)
         },
-    decreases fuel,
+    decreases fuel, 0int,
 {
     if fuel == 0 { return None; }
     let ghost (a0, f0) = (*a, facts@);
@@ -570,13 +581,43 @@ pub fn mx(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m: MS,
     }
     let mut m = m;
     let ghost m0 = m;
+    if let Some((t, ks)) = crate::tv_case::cases(cx, a, facts, &m) {
+        let ghost ac = *a;
+        proof { lemma_facts_ext(a0, ac, f0); lemma_ms_ext(a0, ac, cx.stk, m0); lemma_sframe_ext(a0, ac, *g); }
+        let w = match crate::tv_case::mx_cases(cx, cuts, a, facts, &m, g, at, t, &ks, 0, fuel - 1) { Some(w) => w, None => return None };
+        proof { lemma_ext_trans(a0, ac, *a); crate::tv_case::lemma_weaker(*cx, cuts@, a0, ac, *a, f0, f0, m0, *g, at, w); }
+        return Some(w);
+    }
+    proof { lemma_ext(*a, a0); assert(a.ns@ == a0.ns@); }
+    let keep = if crate::tv_case::at_c3(cx, &m) { Some(ms_clone(&m, m.pc)) } else { None };
     let (go, ls) = match one(cx, a, facts, &mut m) { Some(x) => x, None => return None };
     let ghost (a1, m1) = (*a, m);
     proof { lemma_sframe_ext(a0, a1, *g); lemma_facts_ext(a0, a1, f0); }
     match go {
         Go::Ret => {
             if at.is_some() { return None; }
-            if !ret_ok(cx, a, facts, &m, g) { return None; }
+            if !ret_ok(cx, a, facts, &m, g) {
+                let ghost ar = *a;
+                proof { lemma_ext_trans(a0, a1, ar); lemma_facts_ext(a0, ar, f0); }
+                let mk = match keep { Some(mk) => mk, None => return None };
+                let (t, ks) = match crate::tv_case::a_byte(a, facts) { Some(x) => x, None => return None };
+                let ghost ac = *a;
+                proof {
+                    lemma_ext_trans(a0, ar, ac);
+                    lemma_facts_ext(a0, ac, f0);
+                    lemma_sframe_ext(a0, ac, *g);
+                    lemma_ms_view(a0.ns@, cx.stk, m0, mk);
+                    lemma_ms_ext(a0, ac, cx.stk, mk);
+                    lemma_ms_ext(a0, ac, cx.stk, m0);
+                }
+                let w = match crate::tv_case::mx_cases(cx, cuts, a, facts, &mk, g, at, t, &ks, 0, fuel - 1) { Some(w) => w, None => return None };
+                proof {
+                    lemma_ext_trans(a0, ac, *a);
+                    crate::tv_case::lemma_ms_same(ac.ns@, *cx, cuts@, f0, m0, *g, at, a.ns@, w);
+                    crate::tv_case::lemma_weaker(*cx, cuts@, a0, ac, *a, f0, f0, m0, *g, at, w);
+                }
+                return Some(w);
+            }
             let e = Box::new(XT::End);
             let w = XT::Lk(ls, e);
             proof {
@@ -608,7 +649,7 @@ pub fn mx(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m: MS,
             Some(r)
         },
         Go::Br { c, t, f } => {
-            match known(a, facts, c) {
+            match crate::tv_case::decide(a, facts, c) {
                 Some(v) => {
                     if v > 1 { return None; }
                     let m2 = ms_clone(&m, if v == 1 { t } else { f });
@@ -660,7 +701,7 @@ pub fn mx(cx: &Cx, cuts: &Vec<Cut>, a: &mut Arena, facts: &mut Vec<Fact>, m: MS,
 }
 
 /// `ms_in` and `mrel` see only the views.
-proof fn lemma_ms_view(ns: Seq<Node>, stk: u64, m: MS, m2: MS)
+pub proof fn lemma_ms_view(ns: Seq<Node>, stk: u64, m: MS, m2: MS)
     requires m2.g@ == m.g@, m2.fl == m.fl, m2.stk@ == m.stk@, m2.log@ == m.log@, m2.x@ == m.x@,
     ensures
         ms_in(ns, stk, m) ==> ms_in(ns, stk, m2),

@@ -3,7 +3,7 @@
 use crate::abi::Layout;
 use crate::state::MState;
 #[cfg(verus_keep_ghost)]
-use crate::state::{put_bytes, wrap};
+use crate::state::{le_bytes, put_bytes, wrap};
 #[cfg(verus_keep_ghost)]
 use crate::tv_sym::{n_ok, own};
 use crate::tv_term::*;
@@ -11,23 +11,35 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The length of a region: the word register `r` holds at entry, fixed, or one value that is no array.
+/// The length of a region: the word register `r` holds at entry, fixed, or one value that is no array. `Rom`: no parameter's region but
+/// a read-only word of the image at offset `at` (`tv_rom`), which holds `v`, or `base + v` if `rel`; `p` is 16, no register.
 #[derive(Clone, Copy)]
-pub enum RLen { Reg(usize), Fix(u64), One }
+pub enum RLen { Reg(usize), Fix(u64), One, Rom { at: u64, v: u64, rel: bool } }
 
 /// What reference parameter `arg` points to: `len` elements of `w` bytes at the address register `p` holds at entry. `x`: the call
 /// may write them (a `&mut`, or the result area, whose `arg` is the parameter count).
 #[derive(Clone, Copy)]
 pub struct Rg { pub arg: usize, pub p: usize, pub len: RLen, pub w: u8, pub x: bool }
 
-pub open spec fn rg_len(g: Rg, s0: MState) -> u64 { match g.len { RLen::Reg(r) => s0.gpr[r as int], RLen::Fix(n) => n, RLen::One => 1 } }
+pub open spec fn rg_len(g: Rg, s0: MState) -> u64 { match g.len { RLen::Reg(r) => s0.gpr[r as int], RLen::Fix(n) => n, RLen::One => 1, RLen::Rom { .. } => 0 } }
 
 /// `a` is a byte of region `g`.
 pub open spec fn rg_has(g: Rg, s0: MState, a: u64) -> bool { s0.gpr[g.p as int] <= a < s0.gpr[g.p as int] + rg_len(g, s0) * g.w }
 
+/// The `w` bytes at image offset `at` are mapped, not writable, and hold `v`, or `base + v`.
+pub open spec fn rom_ok(at: u64, v: u64, rel: bool, w: u8, lay: Layout, s0: MState) -> bool {
+    &&& n_ok(w) && lay.base + at + w <= 0x1_0000_0000_0000_0000 && (rel ==> w == 8)
+    &&& forall|j: int| 0 <= j < w ==> s0.mem.dom().contains(#[trigger] wrap(lay.base + at + j)) && !s0.wr.contains(wrap(lay.base + at + j))
+    &&& le_bytes(s0.mem, wrap(lay.base + at), w as nat) == if rel { wrap(lay.base + v) as nat } else { v as nat % bmod(w) }
+}
+
 /// Region `g` in the entry state `s0`: it does not wrap, is mapped, and lies off the call's own stack. Its address and length words are
 /// those `lay.ptrs` holds. An exclusive one is writable and does not meet the return address.
 pub open spec fn rg_ok(g: Rg, lay: Layout, s0: MState) -> bool {
+    if let RLen::Rom { at, v, rel } = g.len { g.p == 16 && !g.x && rom_ok(at, v, rel, g.w, lay, s0) } else { par_ok(g, lay, s0) }
+}
+
+pub open spec fn par_ok(g: Rg, lay: Layout, s0: MState) -> bool {
     &&& g.p < 16 && n_ok(g.w) && g.arg < lay.ptrs.len()
     &&& lay.ptrs[g.arg as int].len() >= 1 && lay.ptrs[g.arg as int][0] == s0.gpr[g.p as int]
     &&& g.len matches RLen::Reg(r) ==> r < 16 && lay.ptrs[g.arg as int].len() >= 2 && lay.ptrs[g.arg as int][1] == s0.gpr[r as int]

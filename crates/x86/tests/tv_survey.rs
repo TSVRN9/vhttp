@@ -1,6 +1,7 @@
 //! The census of the shipped `.text`: which function symbols the segment checker accepts without cuts, and what stops the others.
 //! `TV_DUMPS=<mir-a.json,mir-b.json> TV_OS=<binary> TV_SYMS=<nm -S --demangle's text symbols, "addr size t name">
 //! cargo test --release -p x86 --test tv_survey -- --nocapture`; skipped when unset. It asserts nothing.
+//! `TV_TRACE=<hex address>` also runs that symbol's code under the facts of every end of its MIR tree and prints where each run stops.
 //! One line per symbol, `reason: name`, then the tally. A symbol in several dumps counts by the furthest it gets in one.
 use ctmir::eval_tab::{t_inst_body, t_int_ty, t_layout, t_rigid, tabs, Tabs};
 use ctmir::json::parse;
@@ -17,9 +18,9 @@ use x86::tv_mt::{mt, Mx};
 use x86::tv_entry::entry_of;
 use x86::tv_mx::Cx;
 use x86::tv_seg::segment;
-use x86::tv_step::sym_step;
-use x86::tv_sym::{MS, SFl};
-use x86::tv_term::{intern, Arena, Fact, Node};
+use x86::tv_step::{sym_step, Go};
+use x86::tv_sym::{Rg, MS, SFl};
+use x86::tv_term::{intern, Arena, Fact, Node, Op};
 
 fn arena() -> Arena { Arena { ns: (0..20).map(Node::Var).collect() } }
 
@@ -120,9 +121,11 @@ fn one(img: &x86::elf::Image, m: &MirCrate, tb: &Tabs, pol: &ctmir::policy::Poli
     let g = img.segs.iter().find(|g| g.x && g.vaddr <= at && at < g.vaddr + g.data.len() as u64).unwrap();
     let o = (at - g.vaddr) as usize;
     let code = g.data[o..(o + size as usize + 15).min(g.data.len())].to_vec();
-    let en = entry_of(m, tb, i);
-    let none = vec![];
-    let gs = en.as_ref().map_or(&none, |e| &e.gs);
+    let mut en = entry_of(m, tb, i);
+    let mut roms = vec![];
+    let gs = en.as_mut().map_or(&mut roms, |e| &mut e.gs);
+    x86::tv_rom::roms(img, &code, at, gs);
+    let gs = &gs.to_vec();
     let (mut p, mut bad) = (0, vec![]);
     while p < size as usize {
         let Some((ins, l)) = dis(&code[p..], at + p as u64) else { bad.push("undecoded".to_string()); break };
@@ -147,12 +150,96 @@ fn one(img: &x86::elf::Image, m: &MirCrate, tb: &Tabs, pol: &ctmir::policy::Poli
     let mut m0 = ms(at);
     m0.g = (0..16).map(|k| intern(&mut a, Node::Var(if k == 4 { 3 } else { 4 + k }))).collect();
     let c = Cut { a, m: m0, f, bb: 0, facts: copy(), src: vec![], fl: (0..20).map(|k| k < 4).collect() };
+    if std::env::var("TV_TRACE").ok().and_then(|n| u64::from_str_radix(&n, 16).ok()) == Some(at) {
+        let mut at_ = Arena { ns: c.a.ns.clone() };
+        let cx = Cx { code: code.clone(), sym: at, stk: 256, rk: en.rk, en: x86::tv_shape::Ends { res: None, muts: vec![] }, gs: gs.to_vec() };
+        if let Some(t) = mt(&mx, b, &vec![], &mut at_, &mut copy(), x86::tv_mt::sf_clone(&c.f), 0, true, 400) {
+            leaves(&mut at_, &t, &mut copy(), &mut |a, fs, g| trace(a, fs, &cx, x86::tv_mx::ms_clone(&c.m, at), g));
+        }
+    }
     let cx = Cx { code, sym: at, stk: 256, rk: en.rk, en: en.ends, gs: en.gs };
     if segment(&mx, b, &cx, &vec![c], 0).is_some() { return (9, "accepted".into(), more) }
     if loops(b) { return (3, "loop, needs the producer's cuts".into(), more) }
     if !mir { return (3, "MIR side".into(), more) }
     if !bad.is_empty() { return (4, "an instruction".into(), more) }
     (5, "both sides run, no match".into(), more)
+}
+
+/// Every end of the MIR tree with the facts on the way.
+fn leaves(a: &mut Arena, t: &x86::tv_mt::MT, fs: &mut Vec<Fact>, f: &mut dyn FnMut(&mut Arena, &Vec<Fact>, &x86::tv_sym::SF)) {
+    use x86::tv_mt::MT;
+    match t {
+        MT::Ev(_, t) => leaves(a, t, fs, f),
+        MT::If(c, t, e) => {
+            for (v, x) in [(1, t), (0, e)] {
+                let n = fs.len();
+                x86::tv_mx::add_fact(a, fs, *c, v);
+                leaves(a, x, fs, f);
+                fs.truncate(n);
+            }
+        },
+        MT::Dead => {},
+        MT::Ret(g) | MT::At(_, g) => f(a, fs, g),
+    }
+}
+
+/// Runs the machine under `fs` and prints where it stops.
+fn trace(a: &mut Arena, fs: &Vec<Fact>, cx: &Cx, mut m: MS, g: &x86::tv_sym::SF) {
+    let (code, at, gs): (&[u8], u64, &Vec<Rg>) = (&cx.code, cx.sym, &cx.gs);
+    let with = |t: usize, v: u64| fs.iter().map(|x| Fact { t: x.t, v: x.v }).chain([Fact { t, v }]).collect::<Vec<_>>();
+    let say = |a: &Arena, m: &MS, w: String| println!("  TRACE {:x} {w}; facts {}; regs {}", m.pc, fs.iter().map(|f| format!("{}={:x}", show(a, f.t, 5), f.v)).collect::<Vec<_>>().join(" "),
+        m.g.iter().enumerate().map(|(k, t)| format!("{k}:{}", show(a, *t, 5))).collect::<Vec<_>>().join(" "));
+    for _ in 0..4000 {
+        if let Some((t, ks)) = x86::tv_case::cases(cx, a, fs, &m) {
+            for k in ks { trace(a, &with(t, k), cx, x86::tv_mx::ms_clone(&m, m.pc), g); }
+            return;
+        }
+        let Some((i, l)) = m.pc.checked_sub(at).and_then(|o| dis(code.get(o as usize..)?, m.pc)) else { return say(a, &m, "left the code".into()) };
+        let pc = m.pc;
+        let before = x86::tv_mx::ms_clone(&m, pc);
+        match sym_step(a, 256, gs, fs, &mut m, &i, l as u64) {
+            None => { m.pc = pc; return say(a, &m, format!("refused {}", kind(&i))) },
+            Some((Go::Ret, _)) => {
+                let x = x86::tv_mx::simp(a, fs, m.g[0], 32);
+                let w = match &g.locals[0] {
+                    x86::tv_sym::SV::Int(t) => { let lo = x86::tv_term::low(a, en_n(cx), x); let x = x86::tv_mx::simp(a, fs, lo, 32); let y = x86::tv_mx::simp(a, fs, *t, 32); if x == y { return println!("  TRACE same"); } show(a, y, 6) },
+                    _ => "no int".into(),
+                };
+                if let Some((t, ks)) = x86::tv_case::a_byte(a, fs) {
+                    for k in ks { trace(a, &with(t, k), cx, x86::tv_mx::ms_clone(&before, pc), g); }
+                    return;
+                }
+                return say(a, &m, format!("ret with {} for {w}", show(a, x, 6)));
+            },
+            Some((Go::On, _)) => {},
+            Some((Go::Br { c, t, f }, _)) => match x86::tv_case::decide(a, fs, c) {
+                Some(v) => m.pc = if v == 1 { t } else { f },
+                None => {
+                    for (v, to) in [(1, t), (0, f)] {
+                        trace(a, &with(c, v), cx, x86::tv_mx::ms_clone(&m, to), g);
+                    }
+                    return;
+                },
+            },
+        }
+    }
+}
+
+fn show(a: &Arena, t: usize, d: usize) -> String {
+    if d == 0 { return "..".into(); }
+    match a.ns[t] {
+        Node::Var(k) => format!("v{k}"),
+        Node::Const(c) => format!("{c:x}"),
+        Node::Low(n, x) => format!("low{n}({})", show(a, x, d - 1)),
+        Node::Load(n, x) => format!("load{n}({})", show(a, x, d - 1)),
+        Node::Bin(o, x, y) => format!("({} {} {})", show(a, x, d - 1), opn(o), show(a, y, d - 1)),
+    }
+}
+
+fn en_n(cx: &Cx) -> u8 { cx.rk.n.max(1) }
+
+fn opn(o: Op) -> &'static str {
+    match o { Op::Add => "+", Op::Sub => "-", Op::Mul => "*", Op::Mulh => "*hi", Op::And => "&", Op::Or => "|", Op::Xor => "^", Op::Shl => "<<", Op::Shr => ">>", Op::Lt => "<", Op::Slt => "<s", Op::Eq => "==" }
 }
 
 /// A type's kind, `?` after one without a layout row.

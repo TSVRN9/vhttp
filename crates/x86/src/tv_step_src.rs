@@ -71,7 +71,7 @@ pub fn sym_src(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &MS, o:
     let ghost a0 = *a;
     let r = if off_stack(a, stk, m, o) {
         match o {
-            Opnd::Mem(mm) => match sym_rg_read(a, stk, gs, fs, m, mm, w) { Some((t, ad)) => Some((t, Some(ad))), None => None },
+            Opnd::Mem(mm) => if mm.rip { None } else { match sym_rg_read(a, stk, gs, fs, m, mm, w, 0) { Some((t, ad)) => Some((t, Some(ad))), None => None } },
             _ => None,
         }
     } else {
