@@ -1,8 +1,0 @@
-[package]
-name = "db-disk-file"
-version = "0.1.0"
-edition = "2021"
-
-# The plain-Rust adapter: built, never processed by Verus, like crates/os.
-[dependencies]
-db-disk = { path = "../db-disk" }

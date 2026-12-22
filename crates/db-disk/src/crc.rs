@@ -474,11 +474,16 @@ pub fn push_le32(d: &mut Vec<u8>, w: u32)
     assert(d@ =~= d0 + le32(w));
 }
 
-/// The word stored at `i`.
+/// The word stored at `i`, low byte first.
+pub open spec fn un32(d: Seq<u8>, i: int) -> u32 {
+    (d[i] as u32) | ((d[i + 1] as u32) << 8) | ((d[i + 2] as u32) << 16) | ((d[i + 3] as u32) << 24)
+}
+
 pub fn read_le32(d: &[u8], i: usize) -> (r: u32)
     requires
         i + 4 <= d@.len(),
     ensures
+        r == un32(d@, i as int),
         le32(r) == d@.subrange(i as int, i + 4),
 {
     let (a, b, c, e) = (d[i] as u32, d[i + 1] as u32, d[i + 2] as u32, d[i + 3] as u32);
@@ -494,6 +499,20 @@ pub fn read_le32(d: &[u8], i: usize) -> (r: u32)
     ;
     assert(le32(r) =~= d@.subrange(i as int, i + 4));
     r
+}
+
+pub proof fn lemma_un32(d: Seq<u8>, i: int, w: u32)
+    requires
+        0 <= i,
+        i + 4 <= d.len(),
+        d.subrange(i, i + 4) == le32(w),
+    ensures
+        un32(d, i) == w,
+{
+    let x = d.subrange(i, i + 4);
+    assert(d[i] == x[0] && d[i + 1] == x[1] && d[i + 2] == x[2] && d[i + 3] == x[3]);
+    assert(((w as u8) as u32) | (((w >> 8) as u8) as u32) << 8 | (((w >> 16) as u8) as u32) << 16 | (((w >> 24) as u8) as u32)
+        << 24 == w) by (bit_vector);
 }
 
 pub proof fn lemma_le32_inj(a: u32, b: u32)

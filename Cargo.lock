@@ -216,14 +216,23 @@ dependencies = [
 name = "db-disk"
 version = "0.1.0"
 dependencies = [
+ "dbos",
+ "dbspec",
  "vstd",
 ]
 
 [[package]]
-name = "db-disk-file"
+name = "dbos"
 version = "0.1.0"
 dependencies = [
- "db-disk",
+ "dbspec",
+]
+
+[[package]]
+name = "dbspec"
+version = "0.1.0"
+dependencies = [
+ "vstd",
 ]
 
 [[package]]

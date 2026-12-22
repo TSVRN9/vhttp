@@ -1,0 +1,8 @@
+[package]
+name = "dbos"
+version = "0.1.0"
+edition = "2021"
+
+# The plain-Rust adapter, never processed by Verus: `dbspec::disk::Disk` on a file (docs/db/TRUSTED.md, P-ADAPTER).
+[dependencies]
+dbspec = { path = "../spec" }
