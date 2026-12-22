@@ -293,7 +293,7 @@ name	quic::allowed_new_cid_err	quic::allowed_new_cid_err	e	the connection error 
 name	quic::allowed_new_cid_err	quic::allowed_new_cid_err	seq	the Sequence Number (RFC 9000 §19.15)
 name	quic::allowed_new_cid_err	quic::allowed_new_cid_err	rpt	the Retire Prior To field (RFC 9000 §19.15)
 name	quic::allowed_new_cid_err	quic::allowed_new_cid_err	limit	the active_connection_id_limit we advertised, which on_new_cid is passed (RFC 9000 §18.2)
-root	quic::allowed_new_cid_err	99ea85f96971be6119724932b2994ed80f2374a82a1894885f0802b0b7259f83
+root	quic::allowed_new_cid_err	90f303701bfe327cd68b969deffbde37e57c0d084714da4b63465e3796a69031
 name	quic::allowed_peer_scid_err	quic::allowed_peer_scid_err	e	the connection error code returned, a transport error code of RFC 9000 §20.1
 name	quic::allowed_peer_scid_err	quic::allowed_peer_scid_err	iscid	the client's initial_source_connection_id transport parameter, None when absent (RFC 9000 §18.2)
 name	quic::allowed_peer_scid_err	quic::allowed_peer_scid_err	client_scid	the Source Connection ID of the client's first Initial packet (RFC 9000 §7.3)
@@ -330,7 +330,7 @@ name	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	seq	the Sequence 
 name	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	retire_prior_to	the Retire Prior To field (RFC 9000 §19.15)
 name	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	cid	the Connection ID field (RFC 9000 §19.15)
 name	quic::allowed_conn_frame_err	quic::allowed_conn_frame_err	reset_token	the Stateless Reset Token field (RFC 9000 §19.15)
-root	quic::allowed_conn_frame_err	e2c9e4f9cd7078951115c227040c9a00cd639a5003d24a1dddbddf4c9b37c0e4
+root	quic::allowed_conn_frame_err	170c5fa9313489eb162709d5165c2f1302de073d20924a82fa8835cf42e66171
 call	quic::allowed_conn_stream_err	quic::allowed_conn_stream_err	quic::stream_check_allowed_err	the direction, creation and limit table, its own root (RFC 9000 §4.6, §19.4-§19.13)
 call	quic::allowed_conn_stream_err	quic::allowed_conn_stream_err	quic::recv_allowed_err	the flow-control and final-size rules, its own root (RFC 9000 §4.1, §4.5)
 call	quic::allowed_conn_stream_err	quic::allowed_conn_stream_err	quic::frame_stream_id	the Stream ID field of a frame that has one (RFC 9000 §19.4-§19.13)
