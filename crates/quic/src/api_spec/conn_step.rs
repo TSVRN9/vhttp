@@ -459,6 +459,7 @@ pub open spec fn conn_step_on_datagram(
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_within(old, new, path)
     &&& dgram_fx(old, new, path, datagram_len, packets)
+    &&& conn_chals_by(old, new, rand_chals(rand))
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
 }
@@ -514,6 +515,8 @@ pub open spec fn conn_step_on_handshake_complete(
     &&& conn_limits_kept(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
+    // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
+    &&& conn_chals_by(old, new, rand_chals(rand))
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
 }
@@ -652,6 +655,7 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& conn_rec_kept(old, new)
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_kept(old, new)
+    &&& conn_chals_by(old, new, rand_chals(rand))
     // N9 (SCT-R10): the CIDs issued grow by the op's draws only (conn/cid_log.rs).
     &&& conn_issued_by(old, new, rand_cids(rand))
 }
@@ -862,6 +866,7 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     // N7 (COORD-R3): the paths held (api_spec/conn_paths.rs).
     &&& conn_paths_kept(old, new)
     &&& conn_sent_held(old, r)
+    &&& conn_chals_by(old, new, Seq::empty())
 }
 
 /// `stream_release` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).

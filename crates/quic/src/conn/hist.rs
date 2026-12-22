@@ -236,7 +236,7 @@ pub(super) proof fn lemma_hist_set(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: Ci
         parts::wf_hist(a, e, rc, closed, h, sc),
         entries_recv(e, rc),
         a.has(q),
-        kept(a, b, q),
+        kept_but(a, b, q),
         b.path(q) == crate::path::dcid_set(a.path(q), d, !closed),
         !closed ==> dcid_free(a, e, q),
         d matches Some(c) ==> closed || {
@@ -298,7 +298,7 @@ proof fn lemma_hist_set_open(a: Paths, b: Paths, e: Seq<PeerEntry>, rc: CidRec, 
         hist_open(a, e, rc),
         entries_recv(e, rc),
         a.has(q),
-        kept(a, b, q),
+        kept_but(a, b, q),
         b.path(q).dcid == d,
         d matches Some(c) ==> cid_held(b, q, c),
         forall|r: PathId, y: Seq<u8>| #[trigger] cid_held(b, r, y) ==> cid_held(a, r, y) || (r == q && d == Some(y)),
@@ -366,7 +366,7 @@ pub(super) proof fn lemma_hist_first(ps: Paths, e: Seq<PeerEntry>, rc: CidRec, h
 pub(super) proof fn lemma_dgram_kept(a: Paths, b: Paths, id: PathId, d: SpecOutDatagram)
     requires
         dgram_held(a, d),
-        kept(a, b, id),
+        kept_but(a, b, id),
         forall|c: Seq<u8>| #[trigger] a.path(id).dcids.contains(c) ==> b.path(id).dcids.contains(c),
     ensures
         dgram_held(b, d),
@@ -419,7 +419,7 @@ impl Connection {
     pub(super) proof fn lemma_hist_edit(&self, o: Connection, id: PathId)
         requires
             o.wf_hist(),
-            kept(o.paths, self.paths, id),
+            kept_but(o.paths, self.paths, id),
             self.paths.path(id).dcid == o.paths.path(id).dcid,
             self.paths.path(id).dcids == o.paths.path(id).dcids,
             self.paths.path(id).peer_dcids == o.paths.path(id).peer_dcids,

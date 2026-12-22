@@ -1043,6 +1043,8 @@ impl Connection {
             // N7 (COORD-R3): the paths kept, and a datagram only on one of them.
             conn_paths_kept(old(self).view_spec(), final(self).view_spec()),
             conn_sent_held(old(self).view_spec(), match r { Some(d) => Some(d@), None => None }),
+            // §8.2.1: a send starts no challenge.
+            conn_chals_by(old(self).view_spec(), final(self).view_spec(), Seq::empty()),
     {
         // QC6CUT5-R4: a probe owed has its record slots before the datagram is built.
         self.free_room_b(Tracked(bud));

@@ -696,7 +696,7 @@ impl Connection {
             a.wf(),
             b.wf(),
             a.has(id),
-            kept(a, b, id),
+            kept_but(a, b, id),
             b.amp_trace(id).len() > 0 && b.amp_trace(id).drop_last() == a.amp_trace(id),
         ensures
             forall|q: PathId| #[trigger] a.state_spec(q) is Validated ==> b.state_spec(q) is Validated,
@@ -714,7 +714,7 @@ impl Connection {
             o.wf_log_paths(),
             o.paths.wf(),
             self.paths.wf(),
-            kept(o.paths, self.paths, id),
+            kept_but(o.paths, self.paths, id),
             sent_entries(self.paths.amp_trace(id)) == sent_entries(o.paths.amp_trace(id)),
             // the trace kept or continued, and no response owed without the slack for its datagram.
             o.paths.has(id),
@@ -771,7 +771,7 @@ impl Connection {
         requires
             o.wf_dcids(),
             o.wf_hist(),
-            kept(o.paths, self.paths, id),
+            kept_but(o.paths, self.paths, id),
             self.paths.path(id).dcid == o.paths.path(id).dcid,
             self.paths.path(id).peer_used == o.paths.path(id).peer_used,
             self.paths.path(id).dcids == o.paths.path(id).dcids,
@@ -963,6 +963,8 @@ impl Connection {
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), error_code(error), c)),
             // N9: the CIDs issued are `rand`'s.
             conn_issued_by(old(self).view_spec(), final(self).view_spec(), rand_cids(rand@)),
+            // §8.2.1: the challenges started carry `rand`'s data.
+            conn_chals_by(old(self).view_spec(), final(self).view_spec(), rand_chals(rand@)),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -972,7 +974,7 @@ impl Connection {
         proof {
             lemma_rs_kept_view(o_rk, *self);
             reveal(Connection::dgram_frame);
-            Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@));
+            Connection::lemma_issued_by_fields(o_rk, *self, rand_cids(rand@), rand_chals(rand@));
             lemma_rx_burst(o_rk.rs_view(), self.rs_view(), path, crate::protect::plains_view(packets@), self.now_spec(),
                 o_rk.peer_ack_tp_spec(), self.rx_rec_req(o_rk, path));
         }
@@ -1046,7 +1048,7 @@ impl Connection {
             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), error_code(error), c)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
     {
         let ghost pv = crate::protect::plains_view(packets@);
         proof {
@@ -1126,7 +1128,7 @@ impl Connection {
             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), error_code(error), c)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
     {
         let ghost pv = crate::protect::plains_view(packets@);
         let known = match self.arrive(path, datagram_len, now) {
@@ -1227,7 +1229,7 @@ impl Connection {
             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), error_code(error), c)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
     {
         proof {
             reveal(parts::wf_streams);
@@ -1332,7 +1334,7 @@ impl Connection {
             old(self).phase_spec() is Open && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), error_code(error), c)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
     {
         let ghost g = plains_crypto(crate::protect::plains_view(packets@));
         let mut known = known;
@@ -1464,7 +1466,7 @@ impl Connection {
             final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && datagram_refused(old(self).out_log(), crate::protect::plains_view(packets@), None, c)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
     {
         let ghost s1 = *self;
         let ghost b0 = bud.n();
@@ -1517,7 +1519,7 @@ impl Connection {
                 s1 == *old(self),
                 forall|j: int| 0 <= j < it.seq().len() ==> plain_wf(#[trigger] it.seq()[j]@),
                 s1.crypto_room(g),
-                Connection::n9_from(s1, *self, rand_cids(rand@)),
+                Connection::n9_from(s1, *self, rand_cids(rand@), rand_chals(rand@)),
         {
             let ghost i = it.index() as int;
             let ghost b = *self;
@@ -1538,7 +1540,7 @@ impl Connection {
             }
             let r = self.on_counted_one_b(path, datagram_len, known, first, p, now, rand, Tracked(bud), Ghost(cx), Ghost(i));
             proof {
-                Connection::lemma_n9_trans(s1, b, *self, rand_cids(rand@));
+                Connection::lemma_n9_trans(s1, b, *self, rand_cids(rand@), rand_chals(rand@));
                 if !(self.phase_spec() is Closing) {
                     lemma_pkts_fx_push(s1.view_spec(), b.view_spec(), self.view_spec(), path, datagram_len, first@,
                         crate::protect::plains_view(ps).take(i), pv);
@@ -1635,7 +1637,7 @@ impl Connection {
             r is None && final(self).phase_spec() is Closing ==> (final(self).close_spec() matches Some((false, c, _))
                 && packet_refused(old(self).out_log(), p@, c)),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
     {
         let ghost g = frames_crypto(p@.frames);
         proof {
@@ -1837,7 +1839,7 @@ impl Connection {
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             r matches Err(c) ==> packet_refused(old(self).out_log(), p@, c),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
     {
         let ghost g = frames_crypto(p@.frames);
         let ghost b0 = bud.n();
@@ -1960,7 +1962,7 @@ impl Connection {
             // QC6-LIFT (CONN-ACK): the record's events (the new burst allowance, the Initial discard).
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_after_work(*old(self), *final(self), e, cx, i),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
     {
         proof { reveal(parts::wf_parts); self.recv(k).lemma_wf(); crate::api::cost::lemma_rec_cost_values(); }
         proof { lemma_marks_refl(self.peer_cids); }
@@ -2079,7 +2081,7 @@ impl Connection {
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             r matches Err(c) ==> packet_refused(old(self).out_log(), cx.packets[i], c),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
     {
         let ghost fs = frames@;
         let ghost b0 = bud.n();
@@ -2126,7 +2128,7 @@ impl Connection {
                 dcid@.len() <= MAX_CID_LEN,
                 k is OneRtt ==> self.complete,
                 self.live(k),
-                Connection::n9_from(*old(self), *self, rand_cids(rand@)),
+                Connection::n9_from(*old(self), *self, rand_cids(rand@), rand_chals(rand@)),
         {
             let ghost x = it.index() as int;
             let ghost s0 = *self;
@@ -2146,7 +2148,7 @@ impl Connection {
             proof { self.lemma_slack_kept(*old(self), path); }
             let r = self.on_frame_b(k, path, dcid, &f, now, rand, Tracked(bud), Ghost(cx), Ghost(i), Ghost(x));
             proof {
-                Connection::lemma_n9_trans(*old(self), s0, *self, rand_cids(rand@));
+                Connection::lemma_n9_trans(*old(self), s0, *self, rand_cids(rand@), rand_chals(rand@));
                 if r is Ok {
                     lemma_frames_fx_push(old(self).view_spec(), s0.view_spec(), self.view_spec(), path, dcid@, frames_view(fs).take(x), f@);
                     assert(frames_view(fs).take(x).push(f@) =~= frames_view(fs).take(x + 1));
@@ -2245,7 +2247,7 @@ impl Connection {
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             r matches Err(c) ==> frame_refused(old(self).out_log(), k, f@, c),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
     {
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
         // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.
@@ -2398,7 +2400,7 @@ impl Connection {
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             r matches Err(c) ==> frame_refused(old(self).out_log(), k, f@, c),
             // N9: the CIDs issued are `rand`'s.
-            Connection::n9_from(*old(self), *final(self), rand_cids(rand@)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@)),
     {
         let ghost mut evs: Seq<RxRecEv> = Seq::empty();
         proof {

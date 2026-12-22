@@ -29,6 +29,21 @@ pub open spec fn rand_cids(rand: Seq<u8>) -> Seq<Seq<u8>> {
     Seq::new(4, |m: int| rand.subrange(24 * m, 24 * m + 8))
 }
 
+/// The PATH_CHALLENGE data `next_challenge` can draw from `rand`: its four 8-byte slices past the CIDs'.
+pub open spec fn rand_chals(rand: Seq<u8>) -> Seq<Seq<u8>> {
+    Seq::new(4, |m: int| rand.subrange(96 + 8 * m, 104 + 8 * m))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.1
+//# The endpoint MUST use unpredictable data in every PATH_CHALLENGE
+//# frame so that it can associate the peer's response with the
+//# corresponding PATH_CHALLENGE.
+/// The challenges a step starts carry data of `cs` only (the op's own draws, `rand_chals`). Every challenge a path
+/// holds, sent or owed, is in the log (`Paths::lemma_wf`, `chal_drawn`), which starts empty (`conn_accept_paths`).
+pub open spec fn conn_chals_by(o: SpecConn, n: SpecConn, cs: Seq<Seq<u8>>) -> bool {
+    issued_from(o.paths.paths.drawn_spec(), n.paths.paths.drawn_spec(), cs)
+}
+
 /// `i1` extends `i0` by CIDs of `ks` only.
 pub open spec fn issued_from(i0: Seq<Seq<u8>>, i1: Seq<Seq<u8>>, ks: Seq<Seq<u8>>) -> bool {
     &&& i0.len() <= i1.len()
@@ -333,11 +348,13 @@ impl Connection {
         &&& c.routed_g == o.routed_g
         &&& c.dirty_g == o.dirty_g
         &&& c.hs_dl == o.hs_dl
+        &&& c.paths.drawn_spec() == o.paths.drawn_spec()
     }
 
-    /// N9 inside an op: the CIDs issued grow by `ks`'s only, none polled.
-    pub(super) open(super) spec fn n9_from(o: Connection, c: Connection, ks: Seq<Seq<u8>>) -> bool {
+    /// N9 inside an op: the CIDs issued grow by `ks`'s only, none polled, and the challenges started by `cs`'s only.
+    pub(super) open(super) spec fn n9_from(o: Connection, c: Connection, ks: Seq<Seq<u8>>, cs: Seq<Seq<u8>>) -> bool {
         &&& issued_from(o.issued_g@, c.issued_g@, ks)
+        &&& issued_from(o.paths.drawn_spec(), c.paths.drawn_spec(), cs)
         &&& c.add_mark == o.add_mark
         &&& c.od_add == o.od_add
         &&& c.routed_g == o.routed_g
@@ -346,30 +363,34 @@ impl Connection {
     }
 
     /// `n9_from` composes (either step may be `n9_kept`).
-    pub(super) proof fn lemma_n9_trans(a: Connection, b: Connection, c: Connection, ks: Seq<Seq<u8>>)
+    pub(super) proof fn lemma_n9_trans(a: Connection, b: Connection, c: Connection, ks: Seq<Seq<u8>>, cs: Seq<Seq<u8>>)
         requires
-            Connection::n9_from(a, b, ks) || Connection::n9_kept(a, b),
-            Connection::n9_from(b, c, ks) || Connection::n9_kept(b, c),
+            Connection::n9_from(a, b, ks, cs) || Connection::n9_kept(a, b),
+            Connection::n9_from(b, c, ks, cs) || Connection::n9_kept(b, c),
         ensures
-            Connection::n9_from(a, c, ks),
+            Connection::n9_from(a, c, ks, cs),
     {
         if Connection::n9_kept(a, b) {
             assert(issued_from(a.issued_g@, b.issued_g@, ks));
+            assert(issued_from(a.paths.drawn_spec(), b.paths.drawn_spec(), cs));
         }
         if Connection::n9_kept(b, c) {
             assert(issued_from(b.issued_g@, c.issued_g@, ks));
+            assert(issued_from(b.paths.drawn_spec(), c.paths.drawn_spec(), cs));
         }
         lemma_issued_trans(a.issued_g@, b.issued_g@, c.issued_g@, ks);
+        lemma_issued_trans(a.paths.drawn_spec(), b.paths.drawn_spec(), c.paths.drawn_spec(), cs);
     }
 
     /// `conn_issued_by` from the fields, for an op that keeps `wf` and the poll marks.
-    pub(super) proof fn lemma_issued_by_fields(c0: Connection, c1: Connection, ks: Seq<Seq<u8>>)
+    pub(super) proof fn lemma_issued_by_fields(c0: Connection, c1: Connection, ks: Seq<Seq<u8>>, cs: Seq<Seq<u8>>)
         requires
             c0.wf(),
             c1.wf(),
-            Connection::n9_from(c0, c1, ks),
+            Connection::n9_from(c0, c1, ks, cs),
         ensures
             conn_issued_by(c0.view_spec(), c1.view_spec(), ks),
+            conn_chals_by(c0.view_spec(), c1.view_spec(), cs),
     {
         c0.lemma_cids_inv();
         c1.lemma_cids_inv();

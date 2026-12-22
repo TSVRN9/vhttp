@@ -300,6 +300,13 @@ pub struct Paths {
     nh: usize,
     /// The evicted paths and their amplification traces, in order.
     retired: Ghost<Seq<(PathId, Seq<AmpEv>)>>,
+    /// The data of every challenge `start_challenge` started, on any path, in order.
+    drawn: Ghost<Seq<Seq<u8>>>,
+}
+
+/// The path's challenge carries data of the log `d`.
+pub open spec fn chal_drawn(p: SpecPath, d: Seq<Seq<u8>>) -> bool {
+    p.challenge matches Some((c, _, _)) ==> d.contains(c@)
 }
 
 /// The validation history `h` without `id` (each path is in it at most once).
@@ -369,8 +376,14 @@ proof fn lemma_distinct_len(h: Seq<PathId>, ids: Seq<PathId>)
     vstd::set_lib::lemma_len_subset(h.to_set(), ids.to_set());
 }
 
-/// `b` differs from `a` at most on path `id` and the validation history.
+/// `b` differs from `a` at most on path `id` and the validation history, and no challenge was started.
 pub open spec fn kept(a: Paths, b: Paths, id: PathId) -> bool {
+    &&& b.drawn_spec() == a.drawn_spec()
+    &&& kept_but(a, b, id)
+}
+
+/// `b` differs from `a` at most on path `id`, the validation history and the challenges drawn.
+pub open spec fn kept_but(a: Paths, b: Paths, id: PathId) -> bool {
     &&& b.ids() == a.ids()
     &&& b.active_spec() == a.active_spec()
     &&& b.retired_spec() == a.retired_spec()
@@ -476,6 +489,11 @@ impl Paths {
         self.retired@
     }
 
+    /// The data of every challenge started, in order.
+    pub closed spec fn drawn_spec(&self) -> Seq<Seq<u8>> {
+        self.drawn@
+    }
+
     /// The newest entry of the validation history.
     pub open spec fn last_validated_spec(&self) -> Option<PathId> {
         if self.hist_spec().len() > 0 {
@@ -505,6 +523,7 @@ impl Paths {
             0 <= i < self.paths@.len() && 0 <= j < self.paths@.len() && #[trigger] self.paths@[i].id
                 == #[trigger] self.paths@[j].id ==> i == j
         &&& forall|i: int| 0 <= i < self.paths@.len() ==> path_wf(#[trigger] self.paths@[i])
+        &&& forall|i: int| 0 <= i < self.paths@.len() ==> chal_drawn((#[trigger] self.paths@[i])@, self.drawn@)
         &&& self.has(self.active)
         &&& forall|i: int| 0 <= i < self.retired@.len() ==> amp_ok((#[trigger] self.retired@[i]).1)
         &&& self.nh <= MAX_PATHS
@@ -588,6 +607,8 @@ impl Paths {
             self.hist_spec().no_duplicates(),
             forall|p: PathId| #[trigger] self.hist_spec().contains(p) <==> self.has(p) && usable(self.path(p)),
             forall|q: PathId| #[trigger] self.has(q) ==> path_ok(self.path(q)),
+            // §8.2.1: every challenge outstanding was started, so its data is one `start_challenge` was given.
+            forall|q: PathId| #[trigger] self.has(q) ==> chal_drawn(self.path(q), self.drawn_spec()),
             forall|q: PathId| #[trigger] self.has(q) ==> self.path(q).id == q,
             forall|q: PathId|
                 #[trigger] self.has(q) ==> is_subseq(
@@ -602,8 +623,10 @@ impl Paths {
         if h.len() > 1 {
             assert(h.contains(h[h.len() - 2]));
         }
-        assert forall|q: PathId| #[trigger] self.has(q) implies path_ok(self.path(q))
-            && self.path(q).id == q && is_subseq(
+        assert forall|q: PathId| #[trigger] self.has(q) implies path_ok(self.path(q)) && chal_drawn(
+            self.path(q),
+            self.drawn_spec(),
+        ) && self.path(q).id == q && is_subseq(
             self.path(q).responses_taken,
             self.path(q).challenges_rcvd,
         ) by {
@@ -627,6 +650,8 @@ impl Paths {
             forall|k: int| 0 <= k < a.paths@.len() && k != i ==> b.paths@[k] == a.paths@[k],
             b.paths@[i].id == a.paths@[i].id,
             path_wf(b.paths@[i]),
+            chal_drawn(b.paths@[i]@, b.drawn@),
+            b.drawn == a.drawn || exists|x: Seq<u8>| b.drawn@ == #[trigger] a.drawn@.push(x),
             b.active == a.active,
             b.retired == a.retired,
             b.nh <= MAX_PATHS,
@@ -638,7 +663,7 @@ impl Paths {
             }),
         ensures
             b.wf(),
-            kept(a, b, a.paths@[i].id),
+            kept_but(a, b, a.paths@[i].id),
             a.path(a.paths@[i].id) == a.paths@[i]@,
             b.path(a.paths@[i].id) == b.paths@[i]@,
     {
@@ -656,6 +681,17 @@ impl Paths {
         assert forall|k: int| 0 <= k < b.paths@.len() implies path_wf(#[trigger] b.paths@[k]) by {
             if k != i {
                 assert(b.paths@[k] == a.paths@[k]);
+            }
+        }
+        assert forall|k: int| 0 <= k < b.paths@.len() implies chal_drawn((#[trigger] b.paths@[k])@, b.drawn@) by {
+            if k != i {
+                assert(b.paths@[k] == a.paths@[k]);
+                assert(chal_drawn(a.paths@[k]@, a.drawn@));
+                if a.paths@[k]@.challenge is Some && b.drawn != a.drawn {
+                    let c = (a.paths@[k]@.challenge->0).0@;
+                    let j = choose|j: int| 0 <= j < a.drawn@.len() && a.drawn@[j] == c;
+                    assert(b.drawn@[j] == c);
+                }
             }
         }
         let (ha, hb) = (a.hist_spec(), b.hist_spec());
@@ -692,6 +728,7 @@ impl Paths {
             final(self).paths == old(self).paths,
             final(self).active == old(self).active,
             final(self).retired == old(self).retired,
+            final(self).drawn == old(self).drawn,
             final(self).nh <= MAX_PATHS,
             final(self).hist_spec() == hist_note(old(self).hist_spec(), id),
             final(self).last_validated_spec() == Some(id),
@@ -736,6 +773,7 @@ impl Paths {
             final(self).paths == old(self).paths,
             final(self).active == old(self).active,
             final(self).retired == old(self).retired,
+            final(self).drawn == old(self).drawn,
             final(self).nh <= MAX_PATHS,
             final(self).hist_spec() == hist_drop(old(self).hist_spec(), id),
     {
@@ -766,6 +804,7 @@ impl Paths {
                 self.paths == old(self).paths,
                 self.active == old(self).active,
                 self.retired == old(self).retired,
+                self.drawn == old(self).drawn,
                 n == self.nh <= MAX_PATHS,
                 h.len() == n,
                 0 <= at <= i < n,
@@ -863,10 +902,11 @@ impl Paths {
             r.last_validated_spec() is None,
             r.hist_spec() == Seq::<PathId>::empty(),
             r.path(first) == fresh_path(first),
+            r.drawn_spec() == Seq::<Seq<u8>>::empty(),
     {
         let mut paths = Vec::new();
         paths.push(Paths::fresh(first));
-        let r = Paths { paths, active: first, hist: [0; MAX_PATHS], nh: 0, retired: Ghost(Seq::empty()) };
+        let r = Paths { paths, active: first, hist: [0; MAX_PATHS], nh: 0, retired: Ghost(Seq::empty()), drawn: Ghost(Seq::empty()) };
         proof {
             assert(r.hist_spec().len() == 0);
             assert(r.ids() =~= seq![first]);
@@ -920,6 +960,7 @@ impl Paths {
                 &&& final(self).ids() == old(self).ids().push(id)
                 &&& final(self).active_spec() == old(self).active_spec()
                 &&& final(self).retired_spec() == old(self).retired_spec()
+                &&& final(self).drawn_spec() == old(self).drawn_spec()
                 &&& final(self).last_validated_spec() == old(self).last_validated_spec()
                 &&& final(self).hist_spec() == old(self).hist_spec()
                 &&& final(self).path(id) == fresh_path(id)
@@ -973,7 +1014,7 @@ impl Paths {
             }
             assert forall|k: int| 0 <= k < self.paths@.len() implies path_wf(
                 #[trigger] self.paths@[k],
-            ) by {
+            ) && chal_drawn(self.paths@[k]@, self.drawn@) by {
                 if k < n {
                     assert(self.paths@[k] == a.paths@[k]);
                 }
@@ -989,7 +1030,9 @@ impl Paths {
             a.wf(),
             0 <= n < a.paths@.len(),
             b.paths@ == a.paths@.remove(n),
+            b.drawn == a.drawn,
         ensures
+            forall|k: int| 0 <= k < b.paths@.len() ==> chal_drawn((#[trigger] b.paths@[k])@, b.drawn@),
             b.paths@.len() == a.paths@.len() - 1,
             forall|i: int, j: int|
                 0 <= i < b.paths@.len() && 0 <= j < b.paths@.len() && #[trigger] b.paths@[i].id
@@ -1006,7 +1049,7 @@ impl Paths {
             k
         } else {
             k + 1
-        }] && b.paths@[k].id != v && path_wf(b.paths@[k]) by {}
+        }] && b.paths@[k].id != v && path_wf(b.paths@[k]) && chal_drawn(b.paths@[k]@, b.drawn@) by {}
         assert forall|q: PathId| q != v implies #[trigger] b.has(q) == a.has(q) && b.path(q) == a.path(q) by {
             if a.has(q) {
                 let j = a.lemma_has(q);
@@ -1041,6 +1084,7 @@ impl Paths {
             !final(self).has(old(self).ids()[i as int]),
             final(self).active_spec() == old(self).active_spec(),
             final(self).hist_spec() == old(self).hist_spec(),
+            final(self).drawn_spec() == old(self).drawn_spec(),
             final(self).retired_spec() == old(self).retired_spec().push(
                 (old(self).ids()[i as int], old(self).amp_trace(old(self).ids()[i as int])),
             ),
@@ -1323,7 +1367,8 @@ impl Paths {
             old(self).has(id),
         ensures
             final(self).wf(),
-            kept(*old(self), *final(self), id),
+            kept_but(*old(self), *final(self), id),
+            final(self).drawn_spec() == old(self).drawn_spec().push(data@),
             final(self).last_validated_spec() == old(self).last_validated_spec(),
             final(self).hist_spec() == old(self).hist_spec(),
             final(self).path(id) == (SpecPath {
@@ -1345,6 +1390,10 @@ impl Paths {
             assert(path_wf(self.paths@[i as int]));
         }
         self.paths[i].challenge = Some((data, now, false));
+        self.drawn = Ghost(self.drawn@.push(data@));
+        proof {
+            assert(self.drawn@[a.drawn@.len() as int] == data@);
+        }
         self.paths[i].challenge_owed = true;
         if let PathState::Unvalidated = self.paths[i].state {
             self.paths[i].state = PathState::Validating;
@@ -1788,6 +1837,7 @@ impl Paths {
         ensures
             final(self).wf(),
             final(self).active_spec() == id,
+            final(self).drawn_spec() == old(self).drawn_spec(),
             final(self).ids() == old(self).ids(),
             final(self).timed_count() == old(self).timed_count(),
             final(self).retired_spec() == old(self).retired_spec(),

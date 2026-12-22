@@ -65,9 +65,12 @@ pub open spec fn local_tp_of(p: SpecTp, tp: TransportParams, dcid: Seq<u8>, scid
     })
 }
 
-/// An accepted connection holds its first path only.
+/// An accepted connection holds its first path only, and has started no challenge.
 pub open spec fn conn_accept_paths(r: Option<SpecConn>, p: PathId) -> bool {
-    r matches Some(c) ==> forall|q: PathId| #[trigger] c.paths.paths.has(q) == (q == p)
+    r matches Some(c) ==> {
+        &&& forall|q: PathId| #[trigger] c.paths.paths.has(q) == (q == p)
+        &&& c.paths.paths.drawn_spec() == Seq::<Seq<u8>>::empty()
+    }
 }
 
 } // verus!
