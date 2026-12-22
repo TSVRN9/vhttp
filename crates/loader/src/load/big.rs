@@ -854,8 +854,7 @@ pub fn mul_into(a: &[u8], b: &[u8], pb: &mut Prod) -> (r: Ghost<nat>)
 
 // `pad` allocates: `load::rsa_make` (outside the CT roots) pads d to n's length with it.
 
-/// `w - s.len()` zero octets, then `s`.
-#[ct::secret(s)] #[ct::public(w)]
+/// `w - s.len()` zero octets, then `s` (`pad_into`, the CT root). Unlabelled glue, as `der_shape`.
 pub fn pad(s: &[u8], w: usize) -> (res: (Vec<u8>, Ghost<nat>))
     requires
         s@.len() <= w,
@@ -865,33 +864,10 @@ pub fn pad(s: &[u8], w: usize) -> (res: (Vec<u8>, Ghost<nat>))
         res.0@.subrange((w - s@.len()) as int, w as int) == s@,
         res.1@ == c_pad(s@.len(), w as nat),
 {
-    let ghost mut work: nat = 0;
-    let off = w - s.len();
     let mut r: Vec<u8> = vec![0u8; w];
-    proof { work = work + w as nat; }
-    let mut k: usize = 0;
-    while k < s.len()
-        invariant
-            work == w + k,
-            off + s@.len() == w,
-            r@.len() == w,
-            k <= s@.len(),
-            forall|j: int| 0 <= j < off ==> r@[j] == 0,
-            forall|j: int| 0 <= j < k ==> r@[off + j] == s@[j],
-        decreases s@.len() - k,
-    {
-        r.set(off + k, s[k]);
-        proof { work = work + 1; }
-        k += 1;
-    }
-    proof {
-        let z = r@.subrange(0, off as int);
-        let t = r@.subrange(off as int, w as int);
-        assert(t =~= s@);
-        assert(r@ =~= z + t);
-        lemma_zeros_prefix(z, t);
-    }
-    (r, Ghost(work))
+    let k = pad_into(s, w, r.as_mut_slice());
+    assert(r@.subrange(0, w as int) =~= r@);
+    (r, k)
 }
 
 /// Octet `k` from the right of `s`, 0 past its left end.

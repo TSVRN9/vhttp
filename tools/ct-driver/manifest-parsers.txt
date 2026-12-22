@@ -34,6 +34,7 @@ root quictls::keys::next_keys
 root quic::pkt_ct::seal_ct_into
 root quic::pkt_ct::open_ct_into
 root quic::hp::hp_mask
+root quic::key_phase::peek_into
 # The packet number length sent is 4 bytes, a constant (RFC 9001 §9.5): whether they cover the range, and the padding to a
 # minimum span.
 root quic::pn::pn_fits
@@ -63,3 +64,4 @@ root loader::load::pemshape::pem_shape_into
 root loader::load::pem::pem_text_into
 root loader::load::b64::b64_pads
 root loader::load::b64::b64_dec_into
+root loader::load::big::pad_into
