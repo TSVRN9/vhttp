@@ -283,11 +283,11 @@ pub proof fn lemma_feed_cost_le(l: Level, m: nat)
 {
     tls::api::lemma_tls_cost_values();
     assert(EV_CAP == 6);
-    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b719000);
-    assert(x_apply(EV_CAP as nat, 0) == 0xbd19000);
-    assert(x_feed(Level::Initial, m) == 0x1089c8b3c8 + 0x100800 * m);
-    assert(x_feed(Level::Handshake, m) == 0x1a28b3c8 + 0x100800 * m);
-    assert(x_feed(Level::OneRtt, m) == 0x1a28b3c8 + 0x100800 * m);
+    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b72e00c);
+    assert(x_apply(EV_CAP as nat, 0) == 0xbd2e00c);
+    assert(x_feed(Level::Initial, m) == 0x1089ca2554 + 0x100800 * m);
+    assert(x_feed(Level::Handshake, m) == 0x1a2a2554 + 0x100800 * m);
+    assert(x_feed(Level::OneRtt, m) == 0x1a2a2554 + 0x100800 * m);
 }
 
 /// The refeed of a stashed datagram costs at most a full UDP payload's.
@@ -299,9 +299,9 @@ pub proof fn lemma_refeed_cost_le(d: nat)
 {
     tls::api::lemma_tls_cost_values();
     assert(EV_CAP == 6);
-    assert(x_apply(EV_CAP as nat, 0) == 0xbd19000);
-    assert(x_feed(Level::OneRtt, d) == 0x1a28b3c8 + 0x100800 * d);
-    assert(x_feed(Level::OneRtt, MAX_UDP_PAYLOAD as nat) == 0x1a28b3c8 + 0x100800 * MAX_UDP_PAYLOAD);
+    assert(x_apply(EV_CAP as nat, 0) == 0xbd2e00c);
+    assert(x_feed(Level::OneRtt, d) == 0x1a2a2554 + 0x100800 * d);
+    assert(x_feed(Level::OneRtt, MAX_UDP_PAYLOAD as nat) == 0x1a2a2554 + 0x100800 * MAX_UDP_PAYLOAD);
 }
 
 /// `pump_drain`'s charge: the phase, the droppable test and the drain step.
@@ -345,15 +345,15 @@ pub proof fn lemma_ledger_pump(e: nat, n: nat)
     tls::api::lemma_tls_cost_values();
     assert(EV_CAP == 6);
     assert(u_ev() == 0x30_0000 + 3 * k_h3s() + 0x2000);
-    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b719000);
-    assert(x_apply(EV_CAP as nat, 0) == 0xbd19000);
-    assert(x_feed(Level::Initial, B_PUMP as nat) == 0x1089c8b3c8 + 0x100800 * 4096);
-    assert(x_feed(Level::OneRtt, MAX_UDP_PAYLOAD as nat) == 0x1a28b3c8 + 0x100800 * 65535);
+    assert(x_apply(EV_CAP as nat, TLS_SEND_MAX as nat) == 0x107b72e00c);
+    assert(x_apply(EV_CAP as nat, 0) == 0xbd2e00c);
+    assert(x_feed(Level::Initial, B_PUMP as nat) == 0x1089ca2554 + 0x100800 * 4096);
+    assert(x_feed(Level::OneRtt, MAX_UDP_PAYLOAD as nat) == 0x1a2a2554 + 0x100800 * 65535);
     assert(x_aead() <= 0x300_0000);
     assert(k_rx(MAX_UDP_PAYLOAD as nat) <= 0x20_0000_0000);
     let l = e + B_PUMP as nat + 1 + MAX_UDP_PAYLOAD as nat;
-    assert((l + 1) * k_h3s() == 0x819000 * l + 0x819000);
-    assert(x_settle(l) == 0x203aaf000 + 0x919000 * l);
+    assert((l + 1) * k_h3s() == 0x81a000 * l + 0x81a000);
+    assert(x_settle(l) == 0x203ab6000 + 0x91a000 * l);
 }
 
 /// A closed h3 fed any events is left as it is (G13: `v_one_call` of a closed h3 changes nothing).
@@ -594,6 +594,28 @@ pub proof fn lemma_pump_refed(v0: SpecQuicServer, vf: SpecQuicServer, va: SpecQu
     assert(pump_refeed(v0, va, now, r)) by {
         reveal(pump_refeed);
     }
+}
+
+/// `pump_refeed`'s outcome when it refeeds nothing: nothing moved but the stash, kept or dropped.
+pub proof fn lemma_pump_unrefed(v0: SpecQuicServer, v1: SpecQuicServer, was: bool, now: u64, r: SpecRand)
+    requires
+        kp_pre(v0),
+        h3_load_ok(v0.h3s.h3),
+        v1 == (SpecQuicServer { stash: v1.stash, ..v0 }),
+        v1.stash is None || v1.stash == v0.stash,
+        was || !v0.h3s.conn.v_live(PacketKind::OneRtt) || !(v0.h3s.conn.v_phase_spec() is Open) || v0.stash is None,
+    ensures
+        refeed_post2(v0, v1, false),
+        pump_refeed(v0, v1, now, r),
+        exists|s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger] pump_refeed_post(was, v0, now, r, s2b, s3, v1),
+        kp_pre(v1),
+{
+    reveal(refeed_post2);
+    reveal(pump_refeed);
+    assert(pump_refeed_post(was, v0, now, r, v0, v0, v1));
+    super::paths::lemma_qs_paths_unstash(v0, v1);
+    lemma_kp_same(v0, v1);
+    lemma_kp_step_pre(v0, v1);
 }
 
 /// `pump_step`'s key-phase clauses from its steps' (`pump_mid_kp`).
@@ -874,22 +896,16 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             self.s.lemma_wf();
             lemma_cost_floor(self.s.mem_len(), 0, 0);
-            reveal(refeed_post2);
-            reveal(pump_refeed);
         }
         let live = self.s.is_live(PacketKind::OneRtt, Tracked(b));
         if was || !live {
             proof {
-                assert(pump_refeed_post(was, v0, now, qs_rand(*r), v0, v0, self.view()));
-                super::paths::lemma_qs_paths_unstash(v0, self.view());
-                lemma_kp_same(v0, self.view());
-                lemma_kp_step_pre(v0, self.view());
+                lemma_pump_unrefed(v0, self.view(), was, now, qs_rand(*r));
             }
             return false;
         }
         let st = self.stash.take();
         proof {
-            super::paths::lemma_qs_paths_unstash(v0, self.view());
             lemma_kp_same(v0, self.view());
             lemma_kp_step_pre(v0, self.view());
         }
@@ -897,16 +913,16 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         tick(Tracked(b), 1);
         match st {
             None => {
-                assert(pump_refeed_post(was, v0, now, qs_rand(*r), v0, v0, self.view()));
+                proof {
+                    lemma_pump_unrefed(v0, self.view(), was, now, qs_rand(*r));
+                }
                 false
             },
             Some((v, p)) => {
                 let ph = self.s.phase(Tracked(b));
                 if !matches!(ph, Phase::Open) {
                     proof {
-                        assert(pump_refeed_post(was, v0, now, qs_rand(*r), v0, v0, self.view()));
-                        lemma_kp_same(v0, self.view());
-                        lemma_kp_step_pre(v0, self.view());
+                        lemma_pump_unrefed(v0, self.view(), was, now, qs_rand(*r));
                     }
                     return false;
                 }

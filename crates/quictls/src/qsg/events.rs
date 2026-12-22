@@ -23,7 +23,7 @@ use super::inv::*;
 use super::*;
 use crate::api_spec::qs_ensures::*;
 use crate::glue::Rand;
-use byteq::budget::Budget;
+use byteq::budget::{tick, Budget};
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]
@@ -136,9 +136,10 @@ pub open spec fn apply_stop(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTl
     &&& c.v_close_spec() matches Some((false, code, why)) && why == Seq::<u8>::empty() && allowed_qs_apply_err(s, dv, code)
 }
 
-/// `apply`'s charge for `n` events carrying `sb` bytes to send: the pre-checks and each event.
+/// `apply`'s charge for `n` events carrying `sb` bytes to send: the pre-checks (which read each event once), then each
+/// event and the loop's step on it.
 pub open spec fn x_apply(n: nat, sb: nat) -> nat {
-    2 * k_h3s() + k_bytes(0) + n * u_ev() + 0x10_0000 * sb
+    2 * k_h3s() + k_bytes(0) + n * (u_ev() + 2) + 0x10_0000 * sb
 }
 
 /// The send bytes of a prefix grow by the next event's.
@@ -171,7 +172,7 @@ pub proof fn lemma_apply_le(n: nat, sb: nat, n2: nat, sb2: nat)
     ensures
         x_apply(n, sb) <= x_apply(n2, sb2),
 {
-    assert(n * u_ev() <= n2 * u_ev()) by (nonlinear_arith)
+    assert(n * (u_ev() + 2) <= n2 * (u_ev() + 2)) by (nonlinear_arith)
         requires n <= n2;
 }
 
@@ -532,6 +533,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         let ghost b0 = b.n();
         proof {
             self.s.lemma_wf();
+            let n = ev@.len();
+            let u = u_ev();
+            assert(n <= n * (u + 2)) by (nonlinear_arith);
         }
         if !self.key_changes(ev, now, Tracked(b)) {
             proof {
@@ -570,16 +574,19 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 s0 == old(self).view(),
                 b0 == old(b).n(),
                 b0 >= x_apply(ev@.len(), tls_send_bytes(dv)),
-                b0 - b.n() <= 2 * k_h3s() + k_bytes(0) + i * u_ev() + 0x10_0000 * tls_send_bytes(dv.take(i as int)),
+                b0 - b.n() <= 2 * k_h3s() + k_bytes(0) + ev@.len() + i * (u_ev() + 1) + 0x10_0000 * tls_send_bytes(dv.take(i as int)),
             decreases ev@.len() - i,
         {
             proof {
                 lemma_send_prefix(dv, i as int);
                 lemma_send_le(dv, i + 1);
-                assert(i * u_ev() + u_ev() == (i + 1) * u_ev()) by (nonlinear_arith);
-                assert((i + 1) * u_ev() <= ev@.len() * u_ev()) by (nonlinear_arith)
-                    requires i + 1 <= ev@.len();
+                let u = u_ev();
+                let n = ev@.len();
+                assert(i * (u + 1) + (u + 1) == (i + 1) * (u + 1)) by (nonlinear_arith);
+                assert(n + (i + 1) * (u + 1) <= n * (u + 2)) by (nonlinear_arith)
+                    requires i + 1 <= n;
             }
+            tick(Tracked(b), 1);
             let ghost cp = self.view().h3s.conn;
             let ok1 = self.apply_one(ev, i, now, r, Ghost(s1), Ghost(dv), Tracked(b));
             proof {
@@ -597,6 +604,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             i += 1;
         }
         proof {
+            let u = u_ev();
+            let n = ev@.len();
+            assert(n + n * (u + 1) == n * (u + 2)) by (nonlinear_arith);
             self.s.lemma_wf();
             lemma_batch_end(s1, self.view(), dv);
             reveal(apply_inv);
