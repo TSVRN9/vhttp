@@ -4,6 +4,8 @@
 use vstd::prelude::*;
 #[allow(unused_imports)]
 use crate::api_spec::qs_kp::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_compose::h3s_conn_only;
 #[allow(unused_imports)]
 use quic::api::p4d::H3sKpApi;
 #[cfg(verus_keep_ghost)]
@@ -147,6 +149,7 @@ pub open spec fn levels_post(v0: SpecQuicServer, v: SpecQuicServer, was: bool) -
     })
     &&& kp_step(v0, v)
     &&& v_fed_kept(v.h3s.conn, v0.h3s.conn)
+    &&& h3s_conn_only(v0.h3s, v.h3s)
     &&& v.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log()
     &&& v.tls.cfg == v0.tls.cfg
     &&& v.tls.hs.phase is Failed && !(v0.tls.hs.phase is Failed) && !was ==> v.keys[2] is None
@@ -282,6 +285,7 @@ pub proof fn lemma_tls_step_post(v0: SpecQuicServer, va: SpecQuicServer, vb: Spe
         v_loads_ok(v0.h3s.conn),
         va == (SpecQuicServer { h3s: va.h3s, ..v0 }),
         v_fed_kept(va.h3s.conn, v0.h3s.conn),
+        h3s_conn_only(v0.h3s, va.h3s),
         va.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log(),
         !(v0.level is Initial) && v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) > v0.init_end
             ==> !(va.h3s.conn.v_phase_spec() is Open) && vb == va,
@@ -361,6 +365,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
             qsg_core_ok(final(self).view()),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            h3s_conn_only(old(self).view().h3s, final(self).view().h3s),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
             cont ==> final(self).s == old(self).s,
             cont && !(old(self).view().level is Initial) ==> v_crypto_drained(final(self).view().h3s.conn, PacketKind::Initial),
