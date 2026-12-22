@@ -200,6 +200,26 @@ fn sv_same(b: &Arena, t: &SV, ids: &Vec<usize>, a: &mut Arena, x: &SV) -> (r: bo
             }
             r
         },
+        (SV::Arr { p, n, w }, SV::Arr { p: p1, n: n1, w: w1 }) => {
+            if *w != *w1 || !same(b, *p, ids, a, *p1) { return false; }
+            let ghost a1 = *a;
+            proof { lemma_inst_ext(a0, a1, ids@); }
+            let r = same(b, *n, ids, a, *n1);
+            proof {
+                lemma_ext_trans(a0, a1, *a);
+                if r {
+                    assert forall|q: Rho, q2: Rho| q.vars.len() >= V_CUT && q2.vars == next_vars(a0.ns@, q, ids@) && q2.mem == q.mem implies
+                        #[trigger] sval(a0.ns@, q, *x) == #[trigger] sval(b.ns@, q2, *t) by {
+                        lemma_ext_val(a0, a1, q, *n1);
+                        assert(next_vars(a1.ns@, q, ids@) == next_vars(a0.ns@, q, ids@));
+                        assert(val(a0.ns@, q, *p1) == val(b.ns@, q2, *p));
+                        assert(val(a1.ns@, q, *n1) == val(b.ns@, q2, *n));
+                        assert(sval(a0.ns@, q, *x)->Arr_0 =~= sval(b.ns@, q2, *t)->Arr_0);
+                    }
+                }
+            }
+            r
+        },
         (SV::Tup(us), SV::Tup(vs)) => {
             let r = svs_same(b, us, ids, a, vs);
             proof { if r { lemma_agg_is(b.ns@, *t, us@, ids@, a0.ns@, *x, vs@); } }
