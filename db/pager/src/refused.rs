@@ -133,6 +133,18 @@ pub fn unread(e: DbError) -> (r: Refused)
     }
 }
 
+/// The root names a size that this device of `blocks` blocks does not have, or none that can be.
+pub fn wrong_size(size: u64, blocks: u64) -> (r: Refused)
+    ensures
+        forall|d: DiskState| d.blocks() == blocks ==> #[trigger] fair(r, d),
+{
+    if size > blocks {
+        Refused::Shorter { was: size, is: blocks }
+    } else {
+        Refused::Log
+    }
+}
+
 /// The table of the tables could not be read.
 pub fn untold(e: PageError) -> (r: Refused)
     ensures

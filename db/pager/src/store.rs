@@ -1314,6 +1314,7 @@ impl<D: Disk> Store<D> {
         hide(opens);
         hide(found);
         hide(picks);
+        hide(fair);
         hide(begun);
         hide(after_crash);
         hide(covers);
@@ -1346,8 +1347,7 @@ impl<D: Disk> Store<D> {
         let (size, top) = match read_root(&recs[0], duo.log_len(), blocks) {
             Ok(x) => x,
             Err(size) => {
-                let e = if size > blocks { Refused::Shorter { was: size, is: blocks } } else { Refused::Log };
-                return Err((e, duo.into_dev()));
+                return Err((wrong_size(size, blocks), duo.into_dev()));
             },
         };
         let n0 = page_count_exec(size - 1 - duo.log_len());
@@ -1391,6 +1391,9 @@ impl<D: Disk> Store<D> {
             }
         }
         if r.is_err() {
+            assert(fair(Refused::Io, d0)) by {
+                reveal(fair);
+            }
             return Err((Refused::Io, duo.into_dev()));
         }
         if known && size == blocks {
