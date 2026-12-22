@@ -32,10 +32,18 @@ index 25dab7ee..50cf6359 100644
  scripts/ct-lib.sh	hang-guard	1	hang: RLIMIT_CPU per process; each caller's limit is at least 10x its measured CPU time (see scripts/ct-check.sh)
  scripts/gate-demos.sh	poll,fixture	11	the 0.1 s poll interval of until_or_ended (state, not time; no clock guard, see its comment) and demo text holding the forms the lint and hang demos feed those gates
 diff --git a/tools/proof-uncalled.txt b/tools/proof-uncalled.txt
-index 734eeccd..919b81c6 100644
+index 734eeccd..41a5fc5d 100644
 --- a/tools/proof-uncalled.txt
 +++ b/tools/proof-uncalled.txt
-@@ -230,3 +230,28 @@ tls::theorem_hs_floor	rule 5 witness (CCF-R5): a message within the 4096 bytes R
+@@ -95,7 +95,6 @@ ctmir::lemma_may_be_exact	parked 2026-12-08: uncalled when the gate came (carryo
+ ctmir::lemma_not_stub	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+ ctmir::lemma_nv_add	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+ ctmir::lemma_nv_sub	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+-ctmir::theorem_in_subset_no_unsup	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+ h3::lemma_bounded_refines	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+ h3::lemma_chunks_mono	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+ h3::lemma_h3_drain_live	QSG-R3 liveness theorem (at most 2*H3_MAX_PEER_STREAMS drain steps): a statement for review; pump_backlog's measure proof uses lemma_h3_drain_count per step
+@@ -230,3 +229,28 @@ tls::theorem_hs_floor	rule 5 witness (CCF-R5): a message within the 4096 bytes R
  quic::lemma_crypto_floor	RFC 9000 §7.5's floor stated over held bytes, the 9a T7 statement mutants T7-M1 and T7-M8 target; lemma_crypto_floor_held (FLOOR-R3, called by on_crypto_frame_b) proves the floor itself and no longer goes through it
  quic::lemma_rx_kp_none	open work P4D-QSG: caller is P4D-QSG (receive_mid_kp with no key phase reduces to h3s_step_receive), delete the line when called
  quic::lemma_protect_kp_len	open work P4D-QSG: caller is P4D-QSG (transmit, the seal length equality), delete the line when called
@@ -65,7 +73,7 @@ index 734eeccd..919b81c6 100644
 +x86::witness_sys	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
 +x86::witness_tv_mir	rule 5 witness: shows that the contracts it names can be met, or their value on a concrete case; no caller by design
 diff --git a/tools/proof_callers.py b/tools/proof_callers.py
-index 5d13f909..bfa57839 100644
+index 5d13f909..4a0db4af 100644
 --- a/tools/proof_callers.py
 +++ b/tools/proof_callers.py
 @@ -21,7 +21,7 @@ import re
@@ -73,7 +81,7 @@ index 5d13f909..bfa57839 100644
  from collections import Counter
  
 -MAX_UNCALLED = 230  # lower this in the commit that deletes lines
-+MAX_UNCALLED = 255  # lower this in the commit that deletes lines
++MAX_UNCALLED = 254  # lower this in the commit that deletes lines
  
  DEF = re.compile(r'\bproof\s+fn\s+(\w+)')
  TOK = re.compile(r'[A-Za-z_]\w*')
