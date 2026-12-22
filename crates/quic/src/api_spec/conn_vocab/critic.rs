@@ -167,6 +167,87 @@ pub proof fn lemma_a_close_len(c: u64)
     wire::varint::theorem_serialize_matches_rfc(0);
 }
 
+/// How many bytes a frame of the good run takes (`critic::get`).
+pub open spec fn plain_len(f: SpecFrame) -> nat {
+    match f {
+        SpecFrame::Ack(_) => 5,
+        SpecFrame::Crypto { data, .. } => 2 + wire::varint::rfc_varint_min_len(data.len() as u64) + data.len(),
+        SpecFrame::Stream { data, .. } => 2 + wire::varint::rfc_varint_min_len(data.len() as u64) + data.len(),
+        SpecFrame::HandshakeDone => 1,
+        _ => 4,
+    }
+}
+
+/// The frames the good run is made of: one packet acknowledged at once, data from offset 0, HANDSHAKE_DONE, and a close with
+/// H3_NO_ERROR.
+pub open spec fn is_plain(f: SpecFrame) -> bool {
+    match f {
+        SpecFrame::Ack(a) => a.largest < 64 && a.delay == 0 && a.first_range == 0 && a.ranges.len() == 0 && a.ecn is None,
+        SpecFrame::Crypto { offset, data } => offset == 0 && data.len() < 16384,
+        SpecFrame::Stream { stream_id, offset, data, .. } => stream_id < 64 && offset == 0 && data.len() < 16384,
+        SpecFrame::HandshakeDone => true,
+        SpecFrame::ConnectionClose { app, error_code, frame_type, reason } => app && error_code == 0x100 && frame_type == 0 && reason.len() == 0,
+        _ => false,
+    }
+}
+
+pub proof fn lemma_plain_len(f: SpecFrame)
+    requires
+        is_plain(f),
+    ensures
+        spec_frame_bytes(f).len() == plain_len(f),
+        frame_wf(f),
+{
+    lemma_frame_type_small(f);
+    wire::varint::theorem_serialize_matches_rfc(spec_frame_type(f));
+    wire::varint::theorem_serialize_matches_rfc(0);
+    match f {
+        SpecFrame::Ack(a) => {
+            wire::varint::theorem_serialize_matches_rfc(a.largest);
+            assert(wire::varint::spec_pairs_bytes(a.ranges).len() == 0);
+        },
+        SpecFrame::Crypto { data, .. } => {
+            wire::varint::theorem_serialize_matches_rfc(data.len() as u64);
+        },
+        SpecFrame::Stream { stream_id, data, .. } => {
+            wire::varint::theorem_serialize_matches_rfc(stream_id);
+            wire::varint::theorem_serialize_matches_rfc(data.len() as u64);
+        },
+        _ => {
+            wire::varint::theorem_serialize_matches_rfc(0x100);
+        },
+    }
+}
+
+proof fn lemma_pair_len(x: (u64, u64))
+    requires
+        x.0 <= wire::varint::VARINT_MAX && x.1 <= wire::varint::VARINT_MAX,
+    ensures
+        wire::varint::spec_pairs_bytes(seq![x]).len() <= 16,
+{
+    wire::varint::theorem_serialize_matches_rfc(x.0);
+    wire::varint::theorem_serialize_matches_rfc(x.1);
+    assert(seq![x].skip(1) =~= Seq::<(u64, u64)>::empty());
+    assert(wire::varint::spec_pairs_bytes(seq![x].skip(1)).len() == 0);
+}
+
+/// The SETTINGS take at most 100 bytes.
+pub proof fn lemma_preamble_len()
+    ensures
+        h3::conn::spec_control::ctrl_preamble().len() <= 100,
+{
+    let ps = h3::conn::spec_control::our_settings();
+    let b = wire::varint::spec_pairs_bytes(ps);
+    lemma_pair_len(ps[0]);
+    lemma_pair_len(ps[1]);
+    assert(ps.skip(1) =~= seq![ps[1]]);
+    wire::varint::theorem_serialize_matches_rfc(ps[0].0);
+    wire::varint::theorem_serialize_matches_rfc(ps[0].1);
+    assert(b.len() <= 32);
+    wire::varint::theorem_serialize_matches_rfc(h3::codes::FRAME_SETTINGS);
+    wire::varint::theorem_serialize_matches_rfc(b.len() as u64);
+}
+
 proof fn lemma_phase_clear(b: u8, spin: u8, n: u8)
     by (bit_vector)
     requires

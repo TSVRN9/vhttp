@@ -71,7 +71,7 @@ use quic::datagram::SpecOutPacket;
 verus! {
 
 /// Every open finding, called: each branch is the finding's own premise, so none is vacuous for want of a caller. The
-/// good run (`runs`) is called here too.
+/// good runs (`runs`, `get`) are called here too.
 pub proof fn lemma_open_findings(
     h: Seq<Ev>,
     cfg: SpecConfig,
@@ -89,7 +89,11 @@ pub proof fn lemma_open_findings(
     mids: (SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer),
     y: (SpecConn, SpecConn, usize, Seq<SpecPlain>, Option<(u64, SpecPlain)>, Seq<u8>, Lifecycle),
     w: (Life, Seq<Act>, (int, int), (u64, u64), SpecOutPacket),
+    r: get::run::Run,
 ) {
+    if get::calm::good_run(r) && get::built::sized(r) && get::built::wired_up(r) {
+        get::built::lemma_good_get_wire(r);
+    }
     account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4);
     lemma_open_slot_findings(v, t, c, d, from, now, rnd, x.1, x.2, x.3, mids, x.4, x.5);
     lemma_open_conn_findings(y.0, y.1, x.1, y.2, y.3, y.4, now, y.5, y.6);
