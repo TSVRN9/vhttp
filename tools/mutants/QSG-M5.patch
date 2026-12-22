@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/qsg/apply.rs b/crates/quictls/src/qsg/apply.rs
-index 6ab01bbf..b4043793 100644
+index 062b0887..d21699c7 100644
 --- a/crates/quictls/src/qsg/apply.rs
 +++ b/crates/quictls/src/qsg/apply.rs
-@@ -587,8 +587,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
+@@ -610,8 +610,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
              lemma_cost_floor(self.s.mem_len(), 0, 0);
              lemma_h3s_cost_values();
          }

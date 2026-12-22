@@ -1,12 +1,12 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index 99afc48e..21cf63b9 100644
+index ec725a74..862674ad 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -940,6 +940,7 @@ impl Connection {
+@@ -941,6 +941,7 @@ impl Connection {
              PacketKind::OneRtt => self.recv_1.on_packet_b(pn, eliciting, now, Tracked(bud)),
          }
          self.idle.on_packet_processed(now);
 +        self.hs_dl = crate::lifecycle::sat_add(now, 10_000_000);
-     }
- 
- }
+         proof {
+             assert(k is Handshake ==> self.recv_h.received_pns().contains(pn));
+         }
