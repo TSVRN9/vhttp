@@ -108,6 +108,8 @@ flush included. Each flush was made 1 ms longer than this machine's 40 us, as on
 - **A copy belongs to its reader.** `Reader::copier` gives a `Copying`, which reads that snapshot and no other; a type invariant has what `SqlSnap::finish` demands of its caller. `fetch` reads the source and `store` writes the copy, so
   a device of the copy that panics leaves the source alone.
 - **"All that had committed"** is what the client can name: `depart_after(p)`, `sync_after(p)` and `close_after(p)` give evidence that has all of `p`.
+- **How often a commit is alone.** Twice, if nobody else is about to commit: `run_off` runs the statement and lets the device depart in one step, and `land_with` brings it back, takes the snapshot for new readers and ends those that were
+  given back meanwhile (`Reader::shed` puts them in a bin and waits for nobody). If others wait to commit, the flight waits for them, so that they share it.
 - **A crash during a shared flush**: `sqllives::lemma_sql_in_flight` makes it a life of `theorem_sql_lives`.
 - **`Told`** is the evidence, as `Past` is for keys and values: the log of transactions so far, which explains all answers and leads to the committed tables. Of two one begins the other.
 - **`close`** gives the `Sql` back with that log, so `Sql::theorem`, `Sql::lemma_space` and `sqllives` go on from there. That is also how a crash enters: no second theorem about it.
