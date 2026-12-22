@@ -3,6 +3,7 @@
 //! its place. Ghost code only: nothing here runs.
 use vstd::prelude::*;
 
+pub mod conns;
 pub mod cost;
 pub mod frames;
 pub mod silent;
