@@ -86,3 +86,4 @@ pub mod sem_eff_ok;
 pub mod sem_eff_okx;
 pub mod sem_eff_okp;
 pub mod sem_eff_okr;
+pub mod sem_eff_oks;
