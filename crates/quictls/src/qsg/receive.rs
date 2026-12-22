@@ -324,7 +324,106 @@ pub proof fn lemma_rx_post(
     }
 }
 
+/// `qs_ensures_refeed` over the connections alone: `cb` after the pipeline took at most `dgram_g(d)` more CRYPTO bytes than
+/// `c0`, then `c` after the 1-RTT feed of at most `max` (apart from the steps' relations, for rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_refeed_conn(v0: SpecQuicServer, cb: SpecConn, v: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64,
+    r: SpecRand, max: nat)
+    requires
+        conn_inv(v0.h3s.conn),
+        conn_inv(v.h3s.conn),
+        v0.h3s.conn.v_live(PacketKind::OneRtt),
+        v0.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(v0.h3s.conn),
+        v_loads_ok(v0.h3s.conn),
+        cb.v_crypto_kept_g(v0.h3s.conn, dgram_g(d)),
+        dgram_g(d) <= max,
+        ev_load(cb) <= ev_load(v0.h3s.conn) + d.len(),
+        v_fed_kept(v.h3s.conn, cb),
+        v.h3s.conn.v_phase_spec() is Open && cb.v_crypto_held(PacketKind::OneRtt) <= MAX_CRYPTO_BUFFER + max
+            ==> v.h3s.conn.v_crypto_held(PacketKind::OneRtt) <= MAX_CRYPTO_BUFFER,
+    ensures
+        qs_ensures_refeed(v0, v, d, path, now, r, max),
+        ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
+{
+    let c0 = v0.h3s.conn;
+    let c = v.h3s.conn;
+    let g = dgram_g(d);
+    lemma_loads_g(cb, c0, g);
+    lemma_kept_g_elim(cb, c0, g);
+    lemma_ev_fed(c, cb);
+    assert(v_loads_ok(c)) by {
+        assert forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD by {
+            assert(cb.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD);
+        }
+    }
+    if c.v_phase_spec() is Open {
+        assert(c0.v_crypto_held(PacketKind::OneRtt) <= MAX_CRYPTO_BUFFER);
+        assert(cb.v_crypto_held(PacketKind::OneRtt) <= MAX_CRYPTO_BUFFER + max);
+        assert forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, k) by {
+            if !(k is OneRtt) {
+                assert(!c.v_live(k));
+            }
+        }
+        lemma_held_ok_of(c);
+    }
+}
+
+/// What `lemma_refeed_end` uses of the 1-RTT feed.
+#[verifier::spinoff_prover]
+proof fn lemma_refeed_feed(s2b: SpecQuicServer, v: SpecQuicServer, now: u64, r: SpecRand, max: nat, ok: bool,
+    w: SpecQuicServer, wb: Seq<u8>)
+    requires
+        qs_ensures_feed(s2b, v, Level::OneRtt, now, r, true, max, ok, w, wb),
+    ensures
+        v_fed_kept(v.h3s.conn, s2b.h3s.conn),
+        v.h3s.conn.v_phase_spec() is Open && s2b.h3s.conn.v_crypto_held(PacketKind::OneRtt) <= MAX_CRYPTO_BUFFER + max
+            ==> v.h3s.conn.v_crypto_held(PacketKind::OneRtt) <= MAX_CRYPTO_BUFFER,
+        v.keys[2] == s2b.keys[2],
+{
+}
+
+/// What `lemma_refeed_end` uses of the pipeline's step.
+#[verifier::spinoff_prover]
+proof fn lemma_refeed_opened(v0: SpecQuicServer, s2b: SpecQuicServer, d: Seq<u8>, path: PathId, now: u64, r: SpecRand)
+    requires
+        h3s_step_refeed_kp(v0.h3s, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, r.refeed, s2b.h3s, s2b.kp,
+            s2b.failed_lh),
+    ensures
+        s2b.h3s.conn.v_crypto_kept_g(v0.h3s.conn, dgram_g(d)),
+        ev_load(s2b.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
+{
+    reveal(h3s_step_refeed_kp);
+    lemma_refeed_pipe(v0.h3s.conn, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, r.refeed, s2b.h3s.conn, s2b.kp,
+        s2b.failed_lh);
+}
+
+/// `lemma_refeed_end` less the frame. No `hide` in these lemmas: its fuel axiom alone ran this proof past the rlimit; each
+/// lemma opens one step instead.
+#[verifier::spinoff_prover]
+proof fn lemma_refeed_num(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, path: PathId,
+    now: u64, r: SpecRand, max: nat, ok: bool, w: SpecQuicServer, wb: Seq<u8>)
+    requires
+        conn_inv(v0.h3s.conn),
+        v0.h3s.conn.v_live(PacketKind::OneRtt),
+        dgram_g(d) <= max,
+        v0.h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(v0.h3s.conn),
+        v_loads_ok(v0.h3s.conn),
+        h3s_step_refeed_kp(v0.h3s, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, r.refeed, s2b.h3s, s2b.kp,
+            s2b.failed_lh),
+        qs_ensures_feed(s2b, v, Level::OneRtt, now, r, true, max, ok, w, wb),
+        conn_inv(v.h3s.conn),
+    ensures
+        qs_ensures_refeed(v0, v, d, path, now, r, max),
+        ev_load(v.h3s.conn) <= ev_load(v0.h3s.conn) + d.len(),
+{
+    let cb = s2b.h3s.conn;
+    lemma_refeed_opened(v0, s2b, d, path, now, r);
+    lemma_refeed_feed(s2b, v, now, r, max, ok, w, wb);
+    lemma_refeed_conn(v0, cb, v, d, path, now, r, max);
+}
+
 /// `refeed`'s outcome from the pipeline's step and the feed's (split out of `refeed` for rlimit).
+#[verifier::spinoff_prover]
 proof fn lemma_refeed_end(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicServer, d: Seq<u8>, path: PathId,
     now: u64, r: SpecRand, max: nat, ok: bool, w: SpecQuicServer, wb: Seq<u8>)
     requires
@@ -358,31 +457,8 @@ proof fn lemma_refeed_end(v0: SpecQuicServer, s2b: SpecQuicServer, v: SpecQuicSe
     ensures
         refeed_post(v0, v, d, path, now, r, max, s2b),
 {
-    let c0 = v0.h3s.conn;
-    let cb = s2b.h3s.conn;
-    let g = dgram_g(d);
-    reveal(h3s_step_refeed_kp);
-    lemma_refeed_pipe(c0, v0.keys, v0.kp, v0.failed_lh, qs_nn(v0), d, path, now, r.refeed, cb, s2b.kp, s2b.failed_lh);
+    lemma_refeed_num(v0, s2b, v, d, path, now, r, max, ok, w, wb);
     lemma_kp_step_glue(s2b, v);
-    lemma_loads_g(cb, c0, g);
-    lemma_kept_g_elim(cb, c0, g);
-    reveal(qs_ensures_feed);
-    let c = v.h3s.conn;
-    lemma_ev_fed(c, cb);
-    if c.v_phase_spec() is Open {
-        assert(cb.v_crypto_held(PacketKind::OneRtt) <= MAX_CRYPTO_BUFFER + max);
-        assert forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= MAX_CRYPTO_BUFFER || v_crypto_drained(c, k) by {
-            if !(k is OneRtt) {
-                assert(!c.v_live(k));
-            }
-        }
-        lemma_held_ok_of(c);
-    }
-    assert(v_loads_ok(c)) by {
-        assert forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD by {
-            assert(cb.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD);
-        }
-    }
     reveal(refeed_post);
 }
 
