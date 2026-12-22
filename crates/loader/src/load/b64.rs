@@ -555,9 +555,7 @@ pub fn b64(s: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
         (Some(out), Ghost(work))
     } else {
         // what was decoded before the refusal may be a key's (tr-43)
-        let n = out.len();
-        let Ghost(wz) = byteq::wipe::wipe_prefix(&mut out, n);
-        assert(out@ == byteq::wipe::zeroed(n as nat));
+        let Ghost(wz) = byteq::wipe::wipe_bytes(out.as_mut_slice());
         (None, Ghost(work + wz))
     }
 }

@@ -14,8 +14,8 @@ use crate::header::{parse_long_header, put_slice, Header, LongType};
 use crate::tp::TransportParams;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
-use crypto::gcm_sel::aes128_gcm_seal_sel;
-use crypto::hmac::hmac_sha256_work;
+use crypto::gcm::aes128_gcm_tag;
+use crypto::hmac_fix::hmac_pub;
 #[cfg(verus_keep_ghost)]
 use crypto::gcm::spec_gcm_seal;
 #[cfg(verus_keep_ghost)]
@@ -385,12 +385,11 @@ fn pseudo_packet(dcid: &[u8], scid: &[u8], odcid: &[u8], addr: &[u8], e: u64, m:
 }
 
 /// The Retry Integrity Tag of pseudo-packet `w` (RFC 9001 §5.8), with its work.
-pub fn integrity_tag(w: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn integrity_tag(w: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
     requires
         8 <= w@.len() <= 162,
     ensures
         r.0@ == spec_gcm_seal(retry_key(), retry_nonce(), w@, Seq::empty()),
-        r.0@.len() == 16,
         r.1@ <= 0x7_0000,
 {
     hide(spec_gcm_seal);
@@ -398,20 +397,11 @@ pub fn integrity_tag(w: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
         0xbe, 0x0c, 0x69, 0x0b, 0x9f, 0x66, 0x57, 0x5a, 0x1d, 0x76, 0x6b, 0x54, 0xe3, 0x68, 0xc8, 0x4e,
     ];
     let nonce: [u8; 12] = [0x46, 0x15, 0x99, 0xd3, 0x5d, 0x63, 0x2b, 0xf2, 0x23, 0x98, 0x25, 0xbb];
-    let n = w.len();
     proof {
         assert(key@ =~= retry_key());
         assert(nonce@ =~= retry_nonce());
-        assert(w@.take(n as int) =~= w@);
-        assert(w@.skip(n as int) =~= Seq::<u8>::empty());
     }
-    let mut s: Vec<u8> = vec![0u8; n + 16];
-    let mut y: [u8; 3] = [0u8; 3];
-    let Ghost(ws) = aes128_gcm_seal_sel(key.as_slice(), nonce.as_slice(), w, n - 4, 3, s.as_mut_slice(), &mut y);
-    let mut tag: Vec<u8> = Vec::with_capacity(16);
-    put_slice(vstd::slice::slice_subrange(s.as_slice(), n, s.len()), &mut tag);
-    assert(tag@ =~= spec_gcm_seal(retry_key(), retry_nonce(), w@, Seq::empty()));
-    (tag, Ghost(ws + 32))
+    aes128_gcm_tag(&key, &nonce, w)
 }
 
 /// A client Initial's header fields an admission reads (`initial_of`).
@@ -468,7 +458,7 @@ impl RetryKey {
             odcid@.len() <= 20,
         ensures
             r.0@ == spec_hmac_sha256(self.key(), retry_mac_input(e, addr@, odcid@)),
-            // 3 * (32 + 62) + 1400: the key and an input of at most 8 + 21 + 33 bytes
+            // an input of at most 8 + 21 + 33 bytes, two blocks
             r.1@ <= 1682,
     {
         let mut m: Vec<u8> = Vec::with_capacity(10 + odcid.len() + addr.len());
@@ -477,8 +467,8 @@ impl RetryKey {
         put_lv(addr, &mut m);
         assert(m@ =~= retry_mac_input(e, addr@, odcid@));
         // the key's one read (bind-retry: where the secret-reach check can take it as a source)
-        let k = self.key.as_slice();
-        hmac_sha256_work(k, m.as_slice())
+        let k = &self.key;
+        hmac_pub(k, m.as_slice())
     }
 
     /// `token_check`: what `token` from `addr` is, by one MAC.

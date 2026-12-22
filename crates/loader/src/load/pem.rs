@@ -879,8 +879,7 @@ pub fn forget(v: &mut Vec<u8>) -> (w: Ghost<nat>)
         final(v)@ == zeroed(old(v)@.len()),
         w@ == old(v)@.len(),
 {
-    let n = v.len();
-    wipe_prefix(v, n)
+    wipe_bytes(v.as_mut_slice())
 }
 
 /// Every block's octets zeroed: a key file's blocks are its keys. One unit per block and per octet.

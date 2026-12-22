@@ -4,7 +4,6 @@
 use byteq::capvec::CapVec;
 use crypto::ecdsa::{ecdsa_der_len, serialize_ecdsa_der, serialize_ecdsa_der_cap};
 use crypto::gcm::{aes128_gcm_open, aes128_gcm_seal};
-use crypto::hkdf::hkdf_expand;
 use crypto::rsa::{rsa_pss_sha256_sign, RsaPrivateKey};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -72,19 +71,6 @@ fn measure<R>(f: impl FnOnce() -> R) -> (R, Vec<usize>) {
     assert!(n <= LOG, "{n} allocations, more than the log holds");
     assert_eq!(RE.with(|r| r.get()), 0, "a realloc");
     (r, SIZES.with(|s| s.get())[..n].to_vec())
-}
-
-#[test]
-fn hkdf_expand_exact() {
-    let prk = [7u8; 32];
-    for (il, len) in [(0, 0), (10, 1), (10, 32), (10, 33), (520, 100), (520, 8160)] {
-        let info = vec![3u8; il];
-        let (r, sizes) = measure(|| hkdf_expand(&prk, &info, len));
-        // out (none when empty), then hkdf_expand_into's scratch buffer: the root allocates nothing (CTASM-R17)
-        let want = if len == 0 { vec![il + 33] } else { vec![len, il + 33] };
-        assert_eq!(sizes, want, "info {il} len {len}");
-        assert_eq!((r.len(), r.capacity()), (len, len));
-    }
 }
 
 #[test]

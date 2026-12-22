@@ -19,8 +19,7 @@ use vstd::prelude::*;
 verus! {
 
 /// A 16-byte aligned address: an exact stack offset congruent to 8 (the entry `rsp + 8` is 16-aligned, H1), or an
-/// exact image offset that is (the load bias is a multiple of 4096, `seed::entry_ok`;
-/// `seed::lemma_base_align16`). A view's base alignment is unknown.
+/// exact image offset that is (the load bias is a multiple of 4096, `seed::entry_ok`). A view's base alignment is unknown.
 pub open spec fn aligned(r: Region, rg: Range) -> bool {
     exact(rg) && match r { Region::Stack => (rg.lo + 8) % 16 == 0, Region::Image => rg.lo % 16 == 0, _ => false }
 }

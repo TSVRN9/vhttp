@@ -953,6 +953,38 @@ pub(crate) fn gcm_tag_exec(rk: &[u8; 176], Ghost(key): Ghost<Seq<u8>>, nonce: &[
     (t, Ghost(w0 + w))
 }
 
+/// AES-128-GCM of an empty plaintext, which is the tag of the associated data `aad` alone, with its work: the Retry
+/// Integrity Tag (RFC 9001 §5.8).
+#[ct::secret(key, nonce, aad)]
+#[inline(never)]
+pub fn aes128_gcm_tag(key: &[u8; 16], nonce: &[u8; 12], aad: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
+    requires
+        aad@.len() <= MAX_INPUT_LEN,
+    ensures
+        r.0@ == spec_gcm_seal(key@, nonce@, aad@, Seq::empty()),
+        r.1@ <= 10 * aad@.len() + 100_000,
+{
+    hide(spec_aes128_encrypt);
+    hide(gcm_tag);
+    hide(key_word);
+    let mut rk = [0u8; 176];
+    let Ghost(w0) = expand_key(key.as_slice(), &mut rk);
+    let (h, mut ks, Ghost(w1)) = gcm_tag_keys(&rk, Ghost(key@), nonce.as_slice());
+    let (t, Ghost(w2)) = gcm_tag_fin(0, 0, &h, &ks, Ghost(key@), Ghost(nonce@), aad, aad.len(), aad);
+    // the round keys and E_K(J0), the tag's mask (tr-43)
+    wipe176(&mut rk);
+    wipe16(&mut ks);
+    proof {
+        reveal(c_tag_w);
+        reveal(c_tag_keys);
+        assert(rk@ == zeroed(176) && ks@ == zeroed(16));
+        assert(aad@.take(aad@.len() as int) =~= aad@ && aad@.subrange(0, 0) =~= Seq::<u8>::empty());
+        assert(gctr(key@, inc32(gcm_j0(nonce@)), Seq::<u8>::empty()) =~= Seq::<u8>::empty());
+        assert(spec_gcm_seal(key@, nonce@, aad@, Seq::empty()) =~= gcm_tag(key@, nonce@, aad@, Seq::empty()));
+    }
+    (t, Ghost(w0 + w1 + w2))
+}
+
 /// The tag from H and E_K(J0) (`gcm_tag_keys`), of the associated data `ab[..al]` and the ciphertext `cb[from..to]`.
 #[ct::secret(h, ks, ab, cb)] #[ct::public(al, from, to)]
 #[inline(never)]

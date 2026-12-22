@@ -473,7 +473,9 @@ x=$(LC_ALL=C comm -23 "$a/pending.txt" "$a/roots.txt")
 # manifests less the other roots' lines, and each root must come back with exactly one line.
 lanes=$(nproc)
 mkdir -p "$a/m"
-grep -v '^root ' "$cm" > "$a/m/cm" && grep -v '^root ' "$pm" > "$a/m/pm" || fail "asm: a manifest holds nothing but roots"
+awk '$1 != "root"' "$cm" > "$a/m/cm"
+awk '$1 != "root"' "$pm" > "$a/m/pm"
+[ -s "$a/m/cm" ] && [ -s "$a/m/pm" ] || { fail "asm: a manifest holds nothing but roots"; }
 asm_one() { # EXE ROOT OUT: infer allocates many small vectors, and a deep thread cache keeps them off malloc's locked paths (25 to 43 % less CPU)
     arc=0
     { cat "$a/m/cm"; grep -Fx "root $2" "$cm" || true; } > "$3.cm"

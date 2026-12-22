@@ -66,8 +66,6 @@ checked crypto::gcm::ghash_padded secret=y0,h,data ret=p
 checked crypto::gcm::load_be128 secret=src ret=s
 checked crypto::gcm::store_be128 secret=x ret=s
 checked crypto::gcm::tag_is secret=t,ct ret=p
-checked crypto::hkdf::copy_t secret=buf,t ret=p
-checked crypto::hkdf::hkdf_expand_into secret=prk,info,buf,out ret=p
 checked crypto::hkdf::hkdf_extract secret=salt,ikm ret=s
 checked crypto::hmac::hmac_sha256 secret=key,msg ret=s
 checked crypto::hmac::hmac_sha256_core secret=key,msg ret=s
@@ -78,7 +76,9 @@ checked crypto::hmac_fix::hmac_2 secret=key,a,b ret=s
 checked crypto::hmac_fix::hmac_32 secret=key,m ret=s
 checked crypto::hmac_fix::hmac_33 secret=key,m ret=s
 checked crypto::hmac_fix::hmac_97 secret=key,v,x,y ret=s
+checked crypto::hmac_fix::hmac_pub secret=key ret=s
 checked crypto::hmac_fix::hmac_run secret=key,a,b ret=s
+checked crypto::hmac_fix::pad_at secret= ret=p
 checked crypto::hmac_fix::pad_key secret=key ret=s
 checked crypto::hmac_fix::put_len secret=b ret=p
 checked crypto::mont::adc secret=a,b,cin ret=s

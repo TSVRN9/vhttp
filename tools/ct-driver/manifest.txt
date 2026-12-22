@@ -11,7 +11,6 @@ root crypto::sha256::sha256
 root crypto::sha256::sha256_block
 root crypto::hmac::hmac_sha256
 root crypto::hkdf::hkdf_extract
-root crypto::hkdf::hkdf_expand_into
 # SipHash-2-4 (CR-5): the reset-token index's keyed PRF (quic route, design §9.4, fill QR-2).
 root crypto::siphash::siphash24_16
 root crypto::siphash::token_key
@@ -23,6 +22,9 @@ root crypto::ecdsa::p256_ecdsa_sign
 root crypto::rsa::rsa_pss_sign_inner_into
 root crypto::sha256::words_be
 root crypto::hmac_fix::put_len
+# the Retry token's MAC (RFC 9000 §8.1.4) and the Retry Integrity Tag (RFC 9001 §5.8), which quic calls outside its roots
+root crypto::hmac_fix::hmac_pub
+root crypto::gcm::aes128_gcm_tag
 root crypto::bytes::byte_at
 root crypto::bytes::byte_put
 root crypto::bytes::copy_at

@@ -1282,7 +1282,7 @@ pub fn forget_cert(c: &mut KeyCert) -> (w: Ghost<nat>)
         w@ == old(c).oct@.len() + old(c).es@.len(),
 {
     let Ghost(w0) = forget(&mut c.oct);
-    let Ghost(w1) = wipe_u16s(&mut c.es);
+    let Ghost(w1) = wipe_u16s(c.es.as_mut_slice());
     Ghost(w0 + w1)
 }
 

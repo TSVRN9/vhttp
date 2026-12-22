@@ -299,8 +299,8 @@ The spec is `judge::cert_ok` over `judge_post::post` (`judge_mem`, `judge_ctl`, 
   claim nothing. `le` compares claims pointwise, so intervals need not be disjoint or merged.
 - **Entry facts** (ruling 2026-12-13, Task B1b): `seed::entry_ok` states that every mapped address lies in the lower
   canonical half (< 2^47: P-CPU's canonical addressing and the narrowed OS role), that the load bias is a multiple of
-  4096 (page-granular mapping, P-OS 2), and H2's stack by offsets from `rsp`. `lemma_view_no_wrap` (E1),
-  `lemma_stack_no_wrap` (E2) and `lemma_base_align16` (E3) derive what the memory rule and the aligned SSE rule read.
+  4096 (page-granular mapping, P-OS 2), and H2's stack by offsets from `rsp`. `lemma_view_no_wrap` (E1)
+  and `lemma_stack_no_wrap` (E2) derive what the memory rule reads; the aligned SSE rule reads the bias's alignment itself.
 - **`rsp` public at every entry** (Task B3a, 2026-12-13). `run_root` stops on `rsp`'s value (`rsp == rsp0 + 8` at
   `rip == ret`), so two runs whose `rsp` differed could stop at different steps: a cert with a secret `rsp` at a pc
   equal to `ret - b` would pass B1's rules and break lockstep. `post` refuses any state whose `rsp` has a secret lane.

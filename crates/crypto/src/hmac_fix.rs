@@ -1,7 +1,7 @@
 //! HMAC-SHA-256 under a 32-octet key over padded blocks of fixed number: what HKDF-Expand-Label, HKDF-Extract, the Finished
 //! MAC and RFC 6979 need. `hmac`'s general code hashes a message of any length, so its shipped code carries a loop, a
 //! tail and a padding case per call; here every loop has a constant bound and each MAC is a fixed run of `compress`, which
-//! `ctmir`'s relative cost bounds by a constant and CT-ASM judges in a fraction of the steps (docs/areas/cl-ctasmmerge.md).
+//! `ctmir`'s relative cost bounds by a constant and CT-ASM judges in a fraction of the steps (docs/design/ct-asm.md).
 #[allow(unused_imports)]
 use crate::bytes::*;
 #[allow(unused_imports)]
@@ -331,6 +331,111 @@ pub fn hmac_2(key: &[u8; 32], a: &[u8; 64], Ghost(m): Ghost<Seq<u8>>, b: &[u8; 6
         lemma_blocks_one(hmac_pads(key@).0, a@);
     }
     hmac_run(key, a, b, true)
+}
+
+/// Octet `i` of the padding of the public message `m` (FIPS 180-4 §5.1.1) but for its length field: `m`, 0x80, zeros.
+#[ct::public(m, i)]
+#[inline(never)]
+fn pad_at(m: &[u8], i: usize) -> (r: u8)
+    ensures
+        r == if i < m@.len() { m@[i as int] } else if i == m@.len() { 0x80u8 } else { 0u8 },
+{
+    if i < m.len() {
+        m[i]
+    } else if i == m.len() {
+        0x80
+    } else {
+        0
+    }
+}
+
+/// HMAC-SHA-256 under a secret key of a public message of at most 119 octets (two blocks), with its work: the Retry
+/// token's MAC (RFC 9000 §8.1.4).
+#[ct::secret(key)] #[ct::public(m)]
+#[verifier::spinoff_prover]
+#[inline(never)]
+pub fn hmac_pub(key: &[u8; 32], m: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
+    requires
+        m@.len() <= 119,
+    ensures
+        r.0@ == spec_hmac_sha256(key@, m@),
+        r.1@ <= 128 + c_hmac_n(2),
+{
+    hide(sha256_compress);
+    hide(spec_hmac_sha256);
+    let n = m.len();
+    let two = n > 55;
+    let mut a = [0u8; 64];
+    let mut b = [0u8; 64];
+    let mut i: usize = 0;
+    while i < 64
+        invariant
+            i <= 64,
+            two == (m@.len() > 55),
+            forall|j: int| 0 <= j < i ==> #[trigger] a@[j] == pad_oct(m@, j),
+            forall|j: int| 0 <= j < i ==> #[trigger] b@[j] == pad_oct(m@, if two { j + 64 } else { j }),
+        decreases 64 - i,
+    {
+        a[i] = pad_at(m, i);
+        b[i] = pad_at(m, if two { i + 64 } else { i });
+        i += 1;
+    }
+    put_len(&mut b, 8 * (64 + n as u64));
+    proof {
+        lemma_i2osp_len(8 * (64 + m@.len()), 8);
+        if two {
+            lemma_hmac2(key@, m@, a@, b@);
+        } else {
+            let e = Seq::<u8>::empty();
+            lemma_hmac(key@, e, m@);
+            assert(e + m@ =~= m@);
+            assert(sha256_blocks(hmac_pads(key@).0, e) == hmac_pads(key@).0);
+            assert(b@ =~= pad_block(64, m@));
+        }
+    }
+    let (r, Ghost(w)) = hmac_run(key, &a, &b, two);
+    assert(c_hmac_n(1) <= c_hmac_n(2)) by (compute);
+    (r, Ghost(128 + w))
+}
+
+/// `pad_at`'s value.
+spec fn pad_oct(m: Seq<u8>, i: int) -> u8 {
+    if i < m.len() { m[i] } else if i == m.len() { 0x80 } else { 0 }
+}
+
+/// HMAC of a message whose padding ends in its second block: `a` and `b` are the two blocks.
+proof fn lemma_hmac2(key: Seq<u8>, m: Seq<u8>, a: Seq<u8>, b: Seq<u8>)
+    requires
+        key.len() == 32,
+        55 < m.len() <= 119,
+        a.len() == 64,
+        b.len() == 64,
+        forall|j: int| 0 <= j < 64 ==> #[trigger] a[j] == pad_oct(m, j),
+        forall|j: int| 0 <= j < 56 ==> #[trigger] b[j] == pad_oct(m, j + 64),
+        forall|j: int| 56 <= j < 64 ==> #[trigger] b[j] == i2osp(8 * (64 + m.len()), 8)[j - 56],
+    ensures
+        spec_hmac_sha256(key, m) == hmac_fin(
+            sha256_compress(sha256_compress(hmac_pads(key).0, a), b),
+            hmac_pads(key).1,
+        ),
+{
+    hide(sha256_compress);
+    let k0 = hmac_k0(key);
+    let ps = xor_bytes(k0, Seq::new(64, |i: int| 0x36u8));
+    let qs = xor_bytes(k0, Seq::new(64, |i: int| 0x5cu8));
+    let x = ps + m;
+    lemma_i2osp_len(8 * x.len(), 8);
+    assert((55 - x.len() as int) % 64int == 119 - m.len());
+    assert(sha256_pad(x) =~= ps + (a + b));
+    lemma_blocks_concat(SHA256_H0@, ps, a + b);
+    lemma_blocks_one(SHA256_H0@, ps);
+    lemma_blocks_concat(sha256_compress(SHA256_H0@, ps), a, b);
+    lemma_blocks_one(sha256_compress(SHA256_H0@, ps), a);
+    lemma_blocks_one(sha256_compress(sha256_compress(SHA256_H0@, ps), a), b);
+    let d = spec_sha256(x);
+    lemma_spec_sha256_len(x);
+    lemma_sha_tail(qs, d);
+    lemma_blocks_one(SHA256_H0@, qs);
 }
 
 /// HMAC-SHA-256 of 32 octets, with its work: HKDF-Extract under a 32-octet salt, the Finished MAC, RFC 6979's `V`.

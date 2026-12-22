@@ -641,18 +641,19 @@ proof fn lemma_mont_r2_p()
     lemma_mont_consts_p();
 }
 
-// The field element encoded by b[off..off + 32], or None if that integer is >= p.
+// The field element encoded by b[off..off + 32], and whether that integer is below p; zeros if it is not, so that both of a
+// caller's paths find the element's octets written (docs/design/ct-asm.md: the judge takes unwritten stack for secret).
 // ct: public b, off (peer input only; never call on secret data)
 // `d` is read only by proof code, which a plain `cargo build` erases.
 #[inline(never)]
 #[allow(unused_variables)]
 #[verifier::spinoff_prover]
-pub(crate) fn fe_from_be(b: &[u8], off: usize) -> (r: Option<[u64; 4]>)
+pub(crate) fn fe_from_be(b: &[u8], off: usize) -> (r: (bool, [u64; 4]))
     requires
         off + 32 <= b@.len(),
     ensures
-        r.is_none() == (os2ip(b@.subrange(off as int, off + 32)) >= p256_p()),
-        r matches Some(x) ==> fe_ok(x) && fe(x) == os2ip(b@.subrange(off as int, off + 32)),
+        r.0 == (os2ip(b@.subrange(off as int, off + 32)) < p256_p()),
+        r.0 ==> fe_ok(r.1) && fe(r.1) == os2ip(b@.subrange(off as int, off + 32)),
 {
     hide(v4);
     hide(mdec);
@@ -667,13 +668,13 @@ pub(crate) fn fe_from_be(b: &[u8], off: usize) -> (r: Option<[u64; 4]>)
     }
     // ct: branch on public input (x >= p, computed from public b)
     if bo == 0 {
-        None
+        (false, [0, 0, 0, 0])
     } else {
         let r = mont_mul(&x, &R2_P, &P_LIMBS, P_MP);
         proof {
             lemma_to_mont(x, r);
         }
-        Some(r)
+        (true, r)
     }
 }
 
@@ -978,13 +979,14 @@ pub(crate) fn sec1_decode_exec(b: &[u8]) -> (r: Option<AffPt>)
         return None;
     }
     // ct: branch on public input
-    if let (Some(x), Some(y)) = (fe_from_be(b, 1), fe_from_be(b, 33)) {
-        // ct: branch on public input (the on-curve check, computed from public b)
-        if on_curve_fe(x, y) {
-            Some(AffPt { x, y, inf: 0 })
-        } else {
-            None
-        }
+    let (xk, x) = fe_from_be(b, 1);
+    let (yk, y) = fe_from_be(b, 33);
+    if !xk || !yk {
+        return None;
+    }
+    // ct: branch on public input (the on-curve check, computed from public b)
+    if on_curve_fe(x, y) {
+        Some(AffPt { x, y, inf: 0 })
     } else {
         None
     }

@@ -2,7 +2,7 @@
 //! together it is one HMAC of one message block, four SHA-256 blocks (`crypto::hmac_fix`). The key schedule's longest
 //! message, Derive-Secret's with a 12-octet label and a 32-octet hash, just fits (55 octets), so TLS and QUIC derive every
 //! secret here. Every loop has a constant bound, so `ctmir`'s relative-cost run bounds a budgeted caller by a constant
-//! (sc-budget-unticked), which `hkdf_expand_label_w`'s length-driven loops do not allow.
+//! (sc-budget-unticked), which loops driven by the output's length would not allow.
 use crate::codes::*;
 use crate::hkdf_label::*;
 #[allow(unused_imports)]

@@ -129,7 +129,7 @@ pub open spec fn user_top() -> int { 0x8000_0000_0000 }
 ///   narrowed OS role, whose user mappings live there. `lemma_view_no_wrap` and `lemma_stack_no_wrap` derive from it
 ///   that no view and no stack range wraps 2^64;
 /// - the load bias is a multiple of 4096: page-granular mapping (CPU paging) and the OS role's loading of the ELF
-///   (P-OS 2). `lemma_base_align16` derives the 16-byte alignment the aligned SSE rule reads.
+///   (P-OS 2). The aligned SSE rule reads the 16-byte alignment that follows.
 /// H2 states its stack by offsets from `rsp` (`wrap(rsp + o)`), so a stack that would reach below address 0 is not
 /// mapped rather than vacuously so.
 pub open spec fn entry_ok(img: Image, b: u64, sym: u64, ret: u64, seed: Seed, d: nat, s: MState) -> bool {
@@ -234,22 +234,6 @@ pub proof fn lemma_stack_range(dom: Set<u64>, r: u64, d: nat, sa: nat)
         assert(wrap(r + o) == user_top() as u64);
         assert(dom.contains(wrap(r + o)));
     }
-}
-
-/// E3: the load base is 16-byte aligned.
-pub proof fn lemma_base_align16(img: Image, b: u64, sym: u64, ret: u64, seed: Seed, d: nat, s: MState)
-    requires entry_ok(img, b, sym, ret, seed, d, s),
-    ensures b % 16 == 0,
-{
-    vstd::arithmetic::div_mod::lemma_mod_mod(b as int, 16, 256);
-}
-
-/// The image lies in the canonical half (what `seed_wit::img_low` asks of a witness's layout, at a lower bound).
-pub proof fn lemma_image_low(img: Image, b: u64, sym: u64, ret: u64, seed: Seed, d: nat, s: MState, a: u64)
-    requires entry_ok(img, b, sym, ret, seed, d, s), in_image(img, b, a),
-    ensures (a as int) < user_top(),
-{
-    assert(s.mem.dom().contains(a));
 }
 
 } // verus!

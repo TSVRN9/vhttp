@@ -135,17 +135,6 @@ impl View for HsSecrets {
     }
 }
 
-/// The key schedule's secrets, wiped by the flight that held them (tr-43): a CT root of this crate, since the claims
-/// cover the roots of the crates crypto to loader, and `byteq`'s own fn is none of them.
-#[ct::secret(a)]
-#[inline(never)]
-pub fn wipe_secret(a: &mut [u8; 32])
-    ensures
-        final(a)@ == byteq::wipe::zeroed(32),
-{
-    wipe32(a);
-}
-
 /// `Derive-Secret(secret, "derived", "")`.
 #[ct::secret(secret)]
 fn derived(secret: &[u8; 32]) -> (r: [u8; 32])

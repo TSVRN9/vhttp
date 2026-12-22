@@ -1115,6 +1115,19 @@ pub fn first_byte_pn_len(b0: u8) -> (n: u8)
     (b0 & 3) + 1
 }
 
+/// `first_byte_pn_len` of a packet that authenticated: its first byte is public then, as its payload's length is, which this
+/// gives.
+pub fn opened_pn_len(b0: u8) -> (n: u8)
+    ensures
+        n == spec_pn_len(b0),
+        1 <= n <= 4,
+{
+    proof {
+        assert(b0 & 3u8 <= 3) by (bit_vector);
+    }
+    (b0 & 3) + 1
+}
+
 /// The Key Phase bit of an unprotected short-header first byte.
 pub fn first_byte_key_phase(b0: u8) -> (k: bool)
     ensures
