@@ -156,6 +156,7 @@ macro crates/ctmir/src/schema.rs macro_rules
 mod crates/h3/src/api_spec/mod.rs pub h3_codes ;
 mod crates/h3/src/api_spec/mod.rs pub h3_glue ;
 mod crates/h3/src/api_spec/mod.rs pub h3_must ;
+mod crates/h3/src/api_spec/mod.rs pub h3_refused ;
 mod crates/h3/src/api_spec/mod.rs pub h3_wlen ;
 mod crates/h3/src/api_spec/mod.rs pub h3_wtgt ;
 mod crates/h3/src/api_spec/mod.rs pub h3_height ;
@@ -507,6 +508,7 @@ attr crates/quic/src/tp.rs # [ cfg ( feature = "test-support" ) ]
 debug crates/quic/src/tp.rs for TransportParams
 mod crates/quictls/src/api_spec/mod.rs pub qs_ensures ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_kp ;
+mod crates/quictls/src/api_spec/mod.rs pub qs_refused ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_step ;
 mod crates/quictls/src/api_spec/mod.rs pub qs_view ;
 attr crates/quictls/src/lib.rs # ! [ cfg_attr ( not ( verus_keep_ghost ) , feature ( register_tool ) ) ]
