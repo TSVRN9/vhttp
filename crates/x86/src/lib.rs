@@ -69,6 +69,7 @@ pub mod contract_row;
 pub mod contract_int;
 pub mod refined_table;
 pub mod ef_begin;
+pub mod ef_die_fx;
 pub mod ef_run;
 pub mod ef_sim;
 pub mod eff;
