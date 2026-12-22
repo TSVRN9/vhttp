@@ -68,7 +68,7 @@ verus! {
 
 pub open spec fn wargs(rm: Rm, vs: Seq<EV>) -> bool { forall|i: int| 0 <= i < vs.len() ==> wbs(rm, (#[trigger] vs[i]).bs) }
 
-pub open spec fn zeros(ls: Seq<usize>) -> bool { forall|x: int| 0 <= x < ls.len() ==> #[trigger] ls[x] == 0 }
+pub open spec fn zlocs(ls: Seq<usize>) -> bool { forall|x: int| 0 <= x < ls.len() ==> #[trigger] ls[x] == 0 }
 
 /// The world's cells.
 pub proof fn lemma_cut0(c: Cert, x: int, n: nat)
@@ -98,8 +98,6 @@ pub open spec fn wps(m: MirCrate, b: Body, ks: Seq<Seq<Cb>>) -> Seq<Seq<Cb>> {
     match b.spread_arg { None => ks, Some(l) => ks.take(l - 1).push(wcl(match szal(m, b.locals@[l as int].ty) { Some((n, _)) => n, None => 0 })) }
 }
 
-pub open spec fn pbs(ks: Seq<Seq<Cb>>) -> bool { forall|i: int| 0 <= i < ks.len() ==> pb(#[trigger] ks[i]) }
-
 proof fn lemma_wps(m: MirCrate, b: Body, ks: Seq<Seq<Cb>>)
     requires
         pbs(ks),
@@ -128,7 +126,7 @@ proof fn lemma_wcopies(c: Cert, m: MirCrate, b: Body, ls: Seq<usize>, ps: Seq<Se
     requires
         regs_ok(c),
         ls.len() == b.locals@.len(),
-        zeros(ls),
+        zlocs(ls),
         pbs(ps),
         ps.len() < ls.len(),
     ensures
@@ -182,7 +180,7 @@ proof fn lemma_wparam_bytes(c: Cert, rm: Rm, m: MirCrate, mem: Mem, b: Body, ls:
     requires
         regs_ok(c),
         wargs(rm, vs),
-        zeros(ls),
+        zlocs(ls),
         ls.len() == b.locals@.len(),
         n <= vs.len() < ls.len(),
     ensures
@@ -211,7 +209,7 @@ pub proof fn lemma_wenter(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, b: Bo
         glob_w(m, rm),
         !e.strict,
         ls_ok(c, m, b, ls),
-        zeros(ls),
+        zlocs(ls),
         pbs(ks),
         ks.len() == us.len(),
         wargs(rm, us),
@@ -220,7 +218,7 @@ pub proof fn lemma_wenter(c: Cert, rm: Rm, m: MirCrate, e: EEnv, mem: Mem, b: Bo
         inok(c, rm, m, e, mem, b, ls, j, dest, next, enter(m, e, mem, j, b, us, dest, next)),
 {
     hide(glob_w); hide(lcs); hide(params); hide(params_to); hide(param_bytes); hide(new_locals); hide(muts_of); hide(copies_to); hide(muts_pub); hide(sized); hide(args_apart); hide(args_cover);
-    hide(muts_ok); hide(mok); hide(labs); hide(regs_ok); hide(argok); hide(lcl); hide(wps); hide(pbs); hide(wargs); hide(zeros);
+    hide(muts_ok); hide(mok); hide(labs); hide(regs_ok); hide(argok); hide(lcl); hide(wps); hide(pbs); hide(wargs); hide(zlocs);
     let l = lcl(c, m, b, ls);
     let ps = if b.spread_arg matches Some(l) && !(0 < l <= ks.len() + 1) { Seq::empty() } else { wps(m, b, ks) };
     assert(pbs(ps) && params_to(m, b, ks, ps)) by {
