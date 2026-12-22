@@ -341,12 +341,12 @@ pub open spec fn agg_st(m: MirCrate, ak: AggregateKind, ts: Seq<Ty>, dt: Ty) -> 
 pub open spec fn addr_st(m: MirCrate, q: SP, dt: Ty) -> bool { pointee(m, dt) == Some(q.ty) && sz(m, dt) == Some(if q.meta { 16nat } else { 8 }) }
 
 pub open spec fn ref_st(m: MirCrate, q: SP, shared: bool, dt: Ty) -> bool {
-    addr_st(m, q, dt) && dsz_st(m, q.ty, q.meta, tfuel(m)) && (rigid(m, dt) matches Some(RigidTy::Ref(_, _, mu)) && (mu is Not) == shared)
+    addr_st(m, q, dt) && dsz_st(m, q.ty, q.meta, tfuel(m)) && (rigid(m, dt) matches Some(RigidTy::Ref(_, _, mu)) && if shared { mu is Not } else { mu is Mut })
 }
 
 pub open spec fn discr_st(m: MirCrate, t: Ty, dt: Ty) -> bool {
     match (prim(m, dt), adt_row(m, t)) {
-        (Some(it), Some(row)) => isp(m, dt, it) && (row.kind is Enum ==> szal(m, t) is Some && act_st(m, t) && forall|k: int| 0 <= k < row.variants@.len() ==> discr_fit(it, #[trigger] row.variants@[k])),
+        (Some(it), Some(row)) => isp(m, dt, it) && rigid(m, t) is Some && rigid(m, t)->Some_0 is Adt && (row.kind is Enum ==> szal(m, t) is Some && act_st(m, t) && forall|k: int| 0 <= k < row.variants@.len() ==> discr_fit(it, #[trigger] row.variants@[k])),
         _ => false,
     }
 }
@@ -385,8 +385,8 @@ pub open spec fn rval_st(m: MirCrate, w: Wit, b: Body, rv: Rvalue, dt: Ty) -> bo
 
 pub open spec fn stmt_st(m: MirCrate, w: Wit, b: Body, s: StatementKind) -> bool {
     match s {
-        StatementKind::Assign(p, rv) => place_st(m, w, b, p) matches Some(q) && szal(m, q.ty) is Some && rval_st(m, w, b, rv, q.ty),
-        StatementKind::SetDiscriminant { place, variant_index } => place_st(m, w, b, place) matches Some(q) && szal(m, q.ty) is Some && act_st(m, q.ty)
+        StatementKind::Assign(p, rv) => place_st(m, w, b, p) matches Some(q) && !q.meta && szal(m, q.ty) is Some && rval_st(m, w, b, rv, q.ty),
+        StatementKind::SetDiscriminant { place, variant_index } => place_st(m, w, b, place) matches Some(q) && !q.meta && szal(m, q.ty) is Some && act_st(m, q.ty)
             && variant_index < adt_row(m, q.ty)->Some_0.variants@.len(),
         StatementKind::StorageLive(x) | StatementKind::StorageDead(x) => x < b.locals@.len(),
         StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => oper_st(m, w, b, x) is Some,
@@ -488,7 +488,7 @@ pub open spec fn term_st(m: MirCrate, w: Wit, b: Body, j: nat, t: TerminatorKind
         TerminatorKind::Drop { place, target, .. } => rb(w, j, target as nat) && (place_st(m, w, b, place) matches Some(q) && drop_st(m, w, q)),
         TerminatorKind::Call { func, args, destination, target, .. } => (target matches Some(k) ==> rb(w, j, k as nat))
             && match (oper_st(m, w, b, func), opers_st(m, w, b, args@, args@.len()), place_st(m, w, b, destination)) {
-                (Some(f), Some(ts), Some(q)) => call_st(m, w, f, ts, q.ty, target is Some),
+                (Some(f), Some(ts), Some(q)) => !q.meta && call_st(m, w, f, ts, q.ty, target is Some),
                 _ => false,
             },
         TerminatorKind::Assert { cond, target, .. } => rb(w, j, target as nat) && (oper_st(m, w, b, cond) matches Some(t) && (sz(m, t) matches Some(n) && n <= 16)),

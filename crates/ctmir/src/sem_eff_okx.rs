@@ -36,7 +36,7 @@ pub enum Why {
     /// An operand; `Global`: a constant that points at a `TypeId` or a static without a value.
     Global(Ty), Const(Ty), Checks, Oper,
     /// An rvalue, by its operand's or its destination's type.
-    Use(Ty), Binary(Ty), Unary(Ty), IntCast(Ty), PtrCast(Ty), Transmute(Ty), Reify(Ty), Unsize(Ty, Ty), Cast(Ty), Aggregate(Ty), Repeat(Ty), Borrow(Ty), Address(Ty),
+    Use(Ty), Wide(Ty), Binary(Ty), Unary(Ty), IntCast(Ty), PtrCast(Ty), Transmute(Ty), Reify(Ty), Unsize(Ty, Ty), Cast(Ty), Aggregate(Ty), Repeat(Ty), Borrow(Ty), Address(Ty),
     Len(Ty), Discriminant(Ty), ThreadLocal, Rvalue,
     Stmt, SetDiscr(Ty), Copy(Ty),
     /// A call of an instance without a body; of a leaf at types it does not take; one that the dump does not resolve.
@@ -643,7 +643,7 @@ pub fn x_checked(cx: &Cx, op: &BinOp, x: Ty, y: Ty, dt: Ty) -> (r: bool)
 {
     match (x_prim(cx, x), x_sz(cx, dt), t_layout(cx.m, cx.tb, dt), t_rigid(cx.m, cx.tb, dt)) {
         (Some(it), Some(n), Some(l), Some(RigidTy::Tuple(ts))) => x_cmp_prim(cx, y) && matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul)
-            && ts.len() == 2 && ts[0] == x && matches!(x_prim(cx, ts[1]), Some(CTy::Bool))
+            && ts.len() == 2 && ts[0] == x && matches!(x_prim(cx, ts[1]), Some(CTy::Bool)) && x_szal(cx, ts[1]).is_some()
             && match x_offs_of(&l.fields) { Some(os) => os.len() == 2 && x_room(os, 0, x_pbytes(&it), n) && x_room(os, 1, 1, n), None => false },
         _ => false,
     }
@@ -780,7 +780,7 @@ pub fn x_agg_of(cx: &Cx, ak: &AggregateKind, dt: Ty) -> (r: bool)
     match t_rigid(cx.m, cx.tb, dt) {
         Some(RigidTy::Tuple(_)) => matches!(ak, AggregateKind::Tuple),
         Some(RigidTy::Closure(_, _)) => matches!(ak, AggregateKind::Closure(_, _)),
-        Some(RigidTy::Adt(_, _)) => matches!(ak, AggregateKind::Adt(_, _, _, _, _)),
+        Some(RigidTy::Adt(_, _)) => matches!(ak, AggregateKind::Adt(_, _, _, _, _)) && !matches!(x_plain(cx, dt), Some(true)),
         _ => false,
     }
 }
@@ -830,7 +830,7 @@ pub fn x_ref(cx: &Cx, q: &XP, shared: bool, dt: Ty) -> (r: bool)
     requires cx_ok(*cx),
     ensures r ==> ref_st(*cx.m, sp(*q), shared, dt),
 {
-    x_addr(cx, q, dt) && x_dsz(cx, q.ty, q.meta, cx.tf) && match t_rigid(cx.m, cx.tb, dt) { Some(RigidTy::Ref(_, _, mu)) => matches!(mu, Mutability::Not) == shared, _ => false }
+    x_addr(cx, q, dt) && x_dsz(cx, q.ty, q.meta, cx.tf) && match t_rigid(cx.m, cx.tb, dt) { Some(RigidTy::Ref(_, _, mu)) => if shared { matches!(mu, Mutability::Not) } else { matches!(mu, Mutability::Mut) }, _ => false }
 }
 
 /// `d` fits in `n` bytes.
@@ -847,7 +847,7 @@ pub fn x_discr(cx: &Cx, t: Ty, dt: Ty) -> (r: bool)
 {
     match (x_prim(cx, dt), t_adt_row(cx.m, cx.tb, t)) {
         (Some(it), Some(row)) => {
-            if !x_isp(cx, dt, &it) { return false; }
+            if !x_isp(cx, dt, &it) || !matches!(t_rigid(cx.m, cx.tb, t), Some(RigidTy::Adt(_, _))) { return false; }
             if !matches!(row.kind, AdtKind::Enum) { return true; }
             if x_szal(cx, t).is_none() || !x_act_st(cx, t) { return false; }
             for k in 0..row.variants.len()
@@ -913,10 +913,10 @@ pub fn x_stmt(cx: &Cx, b: &Body, s: &StatementKind) -> (r: Result<(), Why>)
     ensures r is Ok ==> stmt_st(*cx.m, *cx.w, *b, *s),
 {
     match s {
-        StatementKind::Assign(p, rv) => { let q = x_place(cx, b, p)?; if x_szal(cx, q.ty).is_none() { Err(Why::Local(q.ty)) } else { x_rval(cx, b, rv, q.ty) } },
+        StatementKind::Assign(p, rv) => { let q = x_place(cx, b, p)?; if x_szal(cx, q.ty).is_none() { Err(Why::Local(q.ty)) } else if q.meta { Err(Why::Wide(q.ty)) } else { x_rval(cx, b, rv, q.ty) } },
         StatementKind::SetDiscriminant { place, variant_index } => {
             let q = x_place(cx, b, place)?;
-            yes(x_szal(cx, q.ty).is_some() && x_act_st(cx, q.ty) && match t_adt_row(cx.m, cx.tb, q.ty) { Some(row) => *variant_index < row.variants.len(), None => false }, Why::SetDiscr(q.ty))
+            yes(!q.meta && x_szal(cx, q.ty).is_some() && x_act_st(cx, q.ty) && match t_adt_row(cx.m, cx.tb, q.ty) { Some(row) => *variant_index < row.variants.len(), None => false }, Why::SetDiscr(q.ty))
         },
         StatementKind::StorageLive(x) | StatementKind::StorageDead(x) => yes(*x < b.locals.len(), Why::Stmt),
         StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(x)) => { let _ = x_oper(cx, b, x)?; Ok(()) },
@@ -1184,6 +1184,7 @@ pub fn x_term(cx: &Cx, b: &Body, j: usize, t: &TerminatorKind) -> (r: Result<(),
             let f = x_oper(cx, b, func)?;
             let ts = x_opers(cx, b, args)?;
             let q = x_place(cx, b, destination)?;
+            if q.meta { return Err(Why::Wide(q.ty)); }
             x_call(cx, f, ts, q.ty, target.is_some())
         },
         TerminatorKind::Assert { cond, target, .. } => if !x_rb(w, j, *target) { Err(Why::Block) } else { x_small(cx, b, cond) },
