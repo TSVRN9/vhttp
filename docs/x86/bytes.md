@@ -38,7 +38,7 @@ casts of a pointer value read no memory: they stay defined, with MIR's address.
 | Piece | File | Mirrors |
 |---|---|---|
 | The state (defined: `SSt`, meaning `st_ok`; `local` proved): private objects as chunks, seen ones by the machine's address (a term), activations, MIR's writes to seen objects as a log on the machine's memory at the cut, with `mem_rep` to that | `ef_state.rs` | `Cfg`, `EFr`, `Mem` |
-| Places: locals, fields, downcasts, derefs, indices; load and store on both kinds of object | `ef_place.rs` | `sem_eff_ev::place`, `get`, `set` |
+| Places. Proved on both kinds of pointer: a move by a displacement (`moved` = `shift`), `field`, `element`, and `load_own`, a load from a private object. To do: derefs, downcasts, subslices, stores, loads from seen objects | `ef_place.rs` | `sem_eff_ev::place`, `get`, `set` |
 | Typed copies: `Word` to `Int` (open, §1), padding, niches; the facts a valid value gives | `ef_norm.rs` | `sem_eff_ty::tnorm` |
 | Operands and rvalues | `ef_rv.rs` | `oper`, `rval` |
 | Statements | `ef_stmt.rs` | `sem_eff_run::stmts` |
