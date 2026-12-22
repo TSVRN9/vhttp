@@ -261,6 +261,31 @@ pub proof fn lemma_refused_ok(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, t
     reveal(accepted_ok);
 }
 
+/// `lemma_refused_ok` where the glue below refused the datagram.
+pub proof fn lemma_refused_step(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams)
+    requires
+        accept_datagram_step(d, path, now, r.conn, tp, accept_keys(d), None),
+    ensures
+        accepted_ok(d, path, now, r, tp, None, Seq::<AppEvent>::empty()),
+{
+    reveal(accept_datagram_step);
+    lemma_refused_ok(d, path, now, r, tp);
+}
+
+/// `lemma_refused_ok` where `d` begins with no Initial header.
+pub proof fn lemma_refused_header(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams)
+    requires
+        !(quic::header::rfc_long_header(d) matches Some(quic::header::SpecHeader::Long {
+            ty: quic::header::LongType::Initial,
+            ..
+        })),
+    ensures
+        accepted_ok(d, path, now, r, tp, None, Seq::<AppEvent>::empty()),
+{
+    reveal(allowed_accept_err);
+    lemma_refused_ok(d, path, now, r, tp);
+}
+
 /// An accepted connection's outcome, from its witness.
 pub proof fn lemma_accepted_ok(
     d: Seq<u8>,
@@ -338,8 +363,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             Some(x) => x,
             None => {
                 proof {
-                    reveal(allowed_accept_err);
-                    lemma_refused_ok(d@, path, now, qs_rand(*r), *tp);
+                    lemma_refused_header(d@, path, now, qs_rand(*r), *tp);
                 }
                 tick(Tracked(b), 1);
                 return (None, CapVec::empty());
@@ -363,8 +387,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 forget_pair(&mut keys[0], Tracked(b));
                 proof {
                     lemma_ledger_accept_refused(d@.len() as nat);
-                    reveal(accept_datagram_step);
-                    lemma_refused_ok(d@, path, now, qs_rand(*r), *tp);
+                    lemma_refused_step(d@, path, now, qs_rand(*r), *tp);
                 }
                 tick(Tracked(b), 1);
                 return (None, CapVec::empty());
