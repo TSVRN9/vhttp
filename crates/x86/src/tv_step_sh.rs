@@ -267,20 +267,6 @@ pub fn sym_shift(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut 
         r matches Some((vt, ev)) ==> done_x(gs@, fs@, *old(a), *old(m), *final(a), *final(m), stk,
             Instr::Sh { op, w, dst, count }, l as nat, vt, ev@),
 {
-    hide(op_val);
-    hide(mrel);
-    hide(facts_ok);
-    hide(read_opnd);
-    hide(write_opnd);
-    hide(shift_val);
-    hide(flags_shift);
-    hide(sl_vals);
-    hide(rd_ev);
-    hide(exec_instr);
-    hide(doit);
-    hide(data_operands);
-    hide(sh_out);
-    hide(count_val);
     if matches!(w, Width::W16) || !matches!(op, Shift::Shl | Shift::Shr | Shift::Sar) {
         return None;
     }

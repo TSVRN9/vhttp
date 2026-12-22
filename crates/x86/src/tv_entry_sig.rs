@@ -183,7 +183,8 @@ fn x_ret(m: &MirCrate, tb: &Tabs, t: Ty, slots: usize, Ghost(b): Ghost<Body>) ->
         if z == 0 || z > WIT_BYTES || !(al == 1 || al == 2 || al == 4 || al == 8 || al == 16) { return None; }
     }
     let sh = x_shape(m, tb, t, tf, SHAPE_DEPTH);
-    Some(RK { sh, at, slots, z })
+    let unit = match t_rigid(m, tb, t) { Some(RigidTy::Tuple(ts)) => ts.len() == 0, _ => false };
+    Some(RK { sh, at, slots, z, unit })
 }
 
 /// How deep a type's fields are followed.

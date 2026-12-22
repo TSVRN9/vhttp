@@ -118,13 +118,6 @@ fn sym_into(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, o
         r matches Some(ev) ==> done_x(gs@, fs@, *old(a), *old(m), *final(a), *final(m), stk, Instr::Sse { op, ps, dst: Opnd::Xmm(x), src, imm },
             l as nat, None, ev@),
 {
-    hide(op_val);
-    hide(mrel);
-    hide(facts_ok);
-    hide(read_mem);
-    hide(ea);
-    hide(sl_vals);
-    hide(exec_instr);
     let logic = matches!(op, Sse::Pxor | Sse::Xorps | Sse::Pand | Sse::Por);
     if !logic && !matches!(op, Sse::Movaps | Sse::Movdqa | Sse::Movups | Sse::Movdqu) || x >= 16 { return None; }
     let al = !matches!(op, Sse::Movups | Sse::Movdqu);
@@ -234,11 +227,6 @@ fn sym_gin(a: &mut Arena, stk: u64, gs: &Vec<Rg>, fs: &Vec<Fact>, m: &mut MS, q8
         r matches Some(ev) ==> done_x(gs@, fs@, *old(a), *old(m), *final(a), *final(m), stk,
             Instr::Sse { op: if q8 { Sse::Movq } else { Sse::Movd }, ps, dst: Opnd::Xmm(x), src, imm }, l as nat, None, ev@),
 {
-    hide(op_val);
-    hide(mrel);
-    hide(facts_ok);
-    hide(ea);
-    hide(sl_vals);
     if x >= 16 || !matches!(src, Opnd::Reg(_) | Opnd::Mem(_)) { return None; }
     let w = if q8 { Width::W8 } else { Width::W4 };
     let ghost i = Instr::Sse { op: if q8 { Sse::Movq } else { Sse::Movd }, ps, dst: Opnd::Xmm(x), src, imm };

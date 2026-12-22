@@ -40,7 +40,8 @@ verus! {
 
 /// The result's shape and place, and the number of parameters.
 /// `z`: the bytes of the result area, for `RM::Area`; its address is `lay.ptrs[slots][0]`.
-pub struct RK { pub sh: Sh, pub at: RM, pub slots: usize, pub z: u64 }
+/// `unit`: the result is `()`, which its callers rely on.
+pub struct RK { pub sh: Sh, pub at: RM, pub slots: usize, pub z: u64, pub unit: bool }
 
 /// The bytes that hold the result in `s2`.
 pub open spec fn ret_rd(at: RM, s2: MState) -> spec_fn(int) -> u8 { value_rd(mode_of(at), s2.gpr[0], s2.gpr[2]) }

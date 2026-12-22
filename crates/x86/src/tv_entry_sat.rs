@@ -418,9 +418,6 @@ proof fn lemma_arg_rep_int(w: World, b: Body, lay: Layout, v: Val, slot: Val, j:
         v == Val::Int(w0 as u128), w0 < pow2(wj as nat), lay.ptrs[j as int] == Seq::<u64>::empty(),
     ensures arg_rep(w, b, lay, v, slot, j, s),
 {
-    hide(shared_ok);
-    hide(cursor);
-    hide(arg_places);
     lemma_par(w.m, b, j as int, wj);
     lemma_widths();
     let n = nbytes(wj) as u8;
@@ -706,8 +703,6 @@ proof fn lemma_wit_lay(lay: Layout, ps: Seq<Par>, rk: RK, vs: Seq<u64>, rsp: u64
     requires vals_are(hid(rk), args, vs, ps, rsp), lay.ptrs == wit_ptrs(hid(rk), ps, vs),
     ensures wit_lay(lay, ps, rk, rsp),
 {
-    hide(regs);
-    hide(reads);
     reveal(vals_are);
     reveal(wit_lay);
     assert forall|j: int| 0 <= j < ps.len() && is_own(#[trigger] ps[j]) implies lay.ptrs[j][0] == own_at(rsp, regs(hid(rk), ps, j as nat)) by {
@@ -724,8 +719,6 @@ proof fn lemma_witness_owned(w: World, b: Body, lay: Layout, s: MState, ps: Seq<
         below(w.img, (rsp - lay.stk) as u64), lay.base == 0,
     ensures owned_ok(w, b, lay, 0, s, k),
 {
-    hide(excl);
-    hide(clear);
     lemma_witness_excl(w, b, lay, ps, rk, k);
     reveal(wit_lay);
     let a = lay.ptrs[k][0] as int;

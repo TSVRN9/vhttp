@@ -260,6 +260,7 @@ pub fn spent(fuel: usize, t: &MT) -> (r: usize)
 }
 
 /// The paths of block `bb` from `f` under `facts`: to a return, to the head of a block in `stops` (not `bb` itself when `first`), or to a call of a row (`tv_mt::ML`).
+#[verifier::spinoff_prover]
 pub fn mt(x: &Mx, bi: usize, b: &Body, stops: &Vec<usize>, a: &mut Arena, facts: &mut Vec<Fact>, f: SF, bb: usize, first: bool, fuel: usize) -> (r: Option<MT>)
     requires tabs_ok(*x.m, *x.tb), old(a).wf(), sf_in(old(a).ns@, f), facts_in(old(a).ns@, old(facts)@), inst_body(*x.m, bi as nat) == Some(*b),
     ensures

@@ -50,18 +50,6 @@ pub proof fn x_ldd(t: Tr, o: int, r: Gpr, q: Gpr, d: i64, l: nat) -> (u: Tr)
         u.tr == t.tr.push(p(t.z.at, o)).push(Leak::Rd(ad(t.s, q, d), 8)),
         u.s == set_r(t, o + l, r, le_bytes(t.s.mem, ad(t.s, q, d), 8) as u64, t.s.flags),
 {
-    hide(step_instr);
-    hide(exec_instr);
-    hide(doit);
-    hide(gpr_index);
-    hide(le_bytes);
-    hide(put_bytes);
-    hide(mapped);
-    hide(writable);
-    hide(ea);
-    hide(read_opnd);
-    hide(write_opnd);
-    hide(dec0);
     let (z, s, fs) = (t.z, t.s, t.z.ctx.fs);
     let i = Instr::Mov { w: Width::W8, dst: rg(r), src: mdd(q, d) };
     let s1 = at_rip(s, wrap(s.rip + l));

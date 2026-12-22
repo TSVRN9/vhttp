@@ -64,7 +64,7 @@ pub open spec fn gos(z: Fix, s: MState, s2: MState, ls: Seq<Leak>, n: nat) -> bo
 }
 
 /// A unit result is `()` in MIR.
-pub open spec fn unit0(rk: RK, fr: Frame) -> bool { rk.at is Ignore ==> fr.locals[0] == Val::Unit }
+pub open spec fn unit0(rk: RK, fr: Frame) -> bool { rk.unit ==> fr.locals[0] == Val::Unit }
 
 pub open spec fn did_at(ps: Seq<Prog>, g: Sig, k: nat, pb: bool, lay: Layout, s: MState, a: Seq<Val>, fr: Frame, tr: Seq<Event>, z: Fix, s2: MState, ls: Seq<Leak>, n: nat) -> bool {
     &&& gos(z, s, s2, ls, n) && at_ret(g.rk, g.ends, g.gs@, fr, lay, s, s2) && unit0(g.rk, fr)

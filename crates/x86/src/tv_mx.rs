@@ -478,12 +478,13 @@ fn unit_x(rk: &RK, g: &SF) -> (r: bool)
     requires g.locals@.len() > 0,
     ensures r ==> forall|ns: Seq<Node>, q: Rho| unit0(*rk, #[trigger] sframe(ns, q, *g)),
 {
-    let r = !matches!(rk.at, crate::tv_mode::RM::Ignore) || match &g.locals[0] { SV::C(CVal::Unit) => true, _ => false };
+    let r = !rk.unit || match &g.locals[0] { SV::C(CVal::Unit) => true, _ => false };
     proof { if r { assert forall|ns: Seq<Node>, q: Rho| unit0(*rk, #[trigger] sframe(ns, q, *g)) by { assert(sframe(ns, q, *g).locals[0] == sval(ns, q, g.locals@[0])); } } }
     r
 }
 
 /// The path is at cut `c`, and the MIR run too.
+#[verifier::spinoff_prover]
 proof fn lemma_mx_goto(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, facts: Seq<Fact>, m: MS, bb: usize, g: SF, c: usize, ids: Vec<usize>)
     requires
         ext(a0, a1), sf_in(a0.ns@, g), c < cuts.len(), cuts[c as int].bb == bb, enters(cuts[c as int], a0.ns@, facts, m, g, a1.ns@, ids@),
@@ -505,6 +506,7 @@ proof fn lemma_mx_goto(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, facts: Seq<
 }
 
 /// The last step returns, and so does the MIR run.
+#[verifier::spinoff_prover]
 proof fn lemma_mx_ret(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, a2: Arena, facts: Seq<Fact>, m0: MS, m1: MS, g: SF, ls: Vec<SL>, e: Box<PT>)
     requires
         ext(a0, a1), ext(a1, a2), sf_in(a0.ns@, g), facts_in(a0.ns@, facts), sls_in(a1.ns@, ls@), *e == PT::End,
@@ -668,6 +670,7 @@ pub open spec fn leads(m1: MS, go: Go, m2: MS, v: u64) -> bool {
 pub open spec fn cond_of(ns: Seq<Node>, q: Rho, go: Go) -> u64 { if let Go::Br { c, .. } = go { val(ns, q, c) } else { 0 } }
 
 /// One step, then the rest from the state `m2` it leads to.
+#[verifier::spinoff_prover]
 proof fn lemma_after(cx: Cx, cuts: Seq<Cut>, a0: Arena, a1: Arena, a2: Arena, f0: Seq<Fact>, m0: MS, m1: MS, m2: MS, go: Go, ls: Vec<SL>, l: ML, w: Box<PT>)
     requires
         ext(a0, a1), ext(a1, a2), sls_in(a1.ns@, ls@), facts_in(a0.ns@, f0), ml_in(a0.ns@, l),

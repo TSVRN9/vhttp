@@ -36,15 +36,15 @@ const VARINT_LEN: [u8; 46] = [
 
 struct In { m: MirCrate, tb: Tabs, pol: Policy }
 
+const fn word(slots: usize) -> RK { RK { sh: x86::tv_layout::Sh::Int(8, u64::MAX), at: x86::tv_mode::RM::One(8), slots, z: 0, unit: false } }
+static WORD: [RK; 3] = [word(0), word(1), word(2)];
+
 static ENDS: x86::tv_shape::Ends = x86::tv_shape::Ends { res: None, muts: vec![] };
 static NONE: (Vec<Sig>, Vec<bool>, Vec<usize>) = (vec![], vec![], vec![]);
 
-/// A `u64` in rax.
-fn rk(slots: usize) -> RK { RK { sh: Sh::Int(8, u64::MAX), at: RM::One(8), slots, z: 0 } }
-
 /// The function `code` at `sym`, alone, one word or less in rax.
 fn cx_of<'a>(x: &'a Mx<'a>, bi: usize, stops: &'a Vec<usize>, code: Vec<u8>, sym: u64, slots: usize, gs: Vec<Rg>) -> Cx<'a> {
-    Cx { code, sym, stk: 64, rk: Box::leak(Box::new(rk(slots))), en: &ENDS, gs, x, bi, b: t_inst_body(x.m, x.tb, bi).expect("body"), stops, sigs: &NONE.0, pbs: &NONE.1, gh: no_gh() }
+    Cx { code, sym, stk: 64, rk: &WORD[slots], en: &ENDS, gs, x, bi, b: t_inst_body(x.m, x.tb, bi).expect("body"), stops, sigs: &NONE.0, pbs: &NONE.1, gh: no_gh() }
 }
 
 fn load() -> Option<In> { Some(load_from(&std::env::var("TV_MIR_DUMP").ok()?)) }
@@ -201,7 +201,7 @@ fn varint_len_by_call() {
     let one_int = |i: usize| t_inst_body(&x.m, &x.tb, i).is_some_and(|b| b.arg_count == 1 && b.blocks.len() > 4
         && t_int_ty(&x.m, &x.tb, b.locals[1].ty).is_some() && t_int_ty(&x.m, &x.tb, b.locals[0].ty).is_some());
     let inst = (0..x.m.insts.len()).find(|&i| i != outer && one_int(i) && check(&x, i, &VARINT_LEN).is_some()).expect("callee");
-    let sigs = |stk: u64| vec![Sig { inst, sym: SYM, stk, cuts: vec![cut0(&x, inst)], rk: rk(1), ends: x86::tv_shape::Ends { res: None, muts: vec![] }, gs: vec![] }];
+    let sigs = |stk: u64| vec![Sig { inst, sym: SYM, stk, cuts: vec![cut0(&x, inst)], rk: word(1), ends: x86::tv_shape::Ends { res: None, muts: vec![] }, gs: vec![] }];
     let at = SYM + 0x100;
     let run = |code: &[u8], stk: u64, need: u64, row: bool, pb: bool| -> Option<bool> {
         let mut code = code.to_vec();
