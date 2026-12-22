@@ -352,7 +352,7 @@ budget_roots() { sed -nE 's/^cost-rel (.*)$/cost-root \1/p; s/^none (.*) [A-Za-z
 bc='byteq wire h3 quic quictls tls shell os-bin'
 for c in $bc; do
     case $c in
-        os-bin) printf 'translate-crate %s\n' verus_builtin shell quictls quic h3 ;;
+        os-bin) echo 'translate-crate verus_builtin' ;;
         *) cat "$b/manifest.txt" ;;
     esac > "$b/manifest-$c.txt"
     sed -n "s/^$c //p" "$xi" | budget_roots >> "$b/manifest-$c.txt"
