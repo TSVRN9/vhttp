@@ -12,6 +12,8 @@ use crate::policy::*;
 use crate::rel::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem::*;
+#[cfg(verus_keep_ghost)]
+use ctcore::sem::Frame;
 use ctcore::syntax as c;
 use vstd::prelude::*;
 
@@ -1078,7 +1080,8 @@ fn may_be(m: &MirCrate, k: usize, root: &[u8]) -> (r: (bool, Option<usize>))
 
 /// The root: exactly one local fn item that may be `root`, and it is monomorphic.
 pub fn root_inst(m: &MirCrate, root: &[u8]) -> (r: Result<usize, Vec<u8>>)
-    ensures r matches Ok(j) ==> root_of(*m, root@, j as nat) && j < m.insts@.len(),
+    ensures r matches Ok(j) ==> root_of(*m, root@, j as nat) && j < m.insts@.len()
+        && forall|k: int| 0 <= k < m.items@.len() && !item_ghost(*m, k) && (#[trigger] m.items@[k]).inst is None ==> !may_key(m.items@[k].name@, root@),
 {
     let mut hit: Option<(usize, Option<usize>)> = None;
     let mut n: usize = 0;
@@ -1102,7 +1105,7 @@ pub fn root_inst(m: &MirCrate, root: &[u8]) -> (r: Result<usize, Vec<u8>>)
     if n > 1 { return Err(msg(b"root is ambiguous: several fns of the crate share its key")); }
     match hit {
         Some((_h, Some(j))) => {
-            proof { assert(item_may_be(*m, _h as int, root@) && item_inst(*m, _h as int) == Some(j as nat)); }
+            proof { assert(item_may_be(*m, _h as int, root@) && item_inst(*m, _h as int) == Some(j as nat)); lemma_root_unique(*m, root@, j as nat); }
             Ok(j)
         },
         _ => Err(msg(b"root matches no monomorphic fn of the crate")),
@@ -1182,11 +1185,12 @@ proof fn lemma_body_in(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, cb: c:
 }
 
 /// **`lowers` puts every translated fn in the subset**: the fns' instances and their reachable
-/// blocks are a closed set (`sem::closed`), so `theorem_in_subset_no_unsup` applies to each, and a
+/// blocks are a closed set (`sem::closed`), so no run of one is `Unsup` (`theorem_in_subset_no_unsup`): a
 /// `None` from `mir_run_fn` there is a panic or fuel.
 pub proof fn theorem_lowers_in_subset(m: MirCrate, pol: Policy, root: Seq<u8>, p: c::Program, infos: Seq<FnInfo>, g: int)
     requires lowers(m, pol, root, p, infos), 0 <= g < infos.len(),
     ensures in_subset(m, cpol(pol), infos[g].inst as nat),
+        forall|fr: Frame, fuel: nat| !(#[trigger] mir_run(m, cpol(pol), infos[g].inst as nat, fr, fuel) is Unsup),
 {
     let rs = choose|rs: Seq<Seq<bool>>| lowers_rs(m, pol, root, p, infos, rs);
     let ord = ords(infos);
@@ -1204,6 +1208,9 @@ pub proof fn theorem_lowers_in_subset(m: MirCrate, pol: Policy, root: Seq<u8>, p
     assert(closed(m, cpol(pol), s, rf));
     assert(w[g] == infos[g].inst as nat);
     assert(s.contains(infos[g].inst as nat));
+    assert forall|fr: Frame, fuel: nat| !(#[trigger] mir_run(m, cpol(pol), infos[g].inst as nat, fr, fuel) is Unsup) by {
+        crate::sem_subset::theorem_in_subset_no_unsup(m, cpol(pol), infos[g].inst as nat, fr, fuel);
+    }
 }
 
 } // verus!

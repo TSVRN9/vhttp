@@ -64,6 +64,10 @@ cost-rel quic::codec_c::put_u8
 cost-rel quic::recovery::state::helpers::fold_all
 cost-rel quic::recovery::state::helpers::reset_runs
 cost-rel quic::ring::Page::write_new_b
+cost-rel quictls::keys::next_keys
+cost-rel quictls::keys::next_secret
+cost-rel quictls::keys::packet_keys_b
+cost-rel quictls::qsg::kp::derive_next
 cost-rel tls::flight_s::c_vec_b
 cost-rel tls::flight_s::concat4_b
 cost-rel tls::flight_s::ser_36_b
@@ -454,7 +458,7 @@ none quic::h3s_held::held_first Unsupported
 none quic::h3s_held::held_put Unsupported
 none quic::h3s_held::held_remove Unsupported
 none quic::h3s_held::held_take Unsupported
-none quic::h3s_kp::count_accept_failed Unsupported
+none quic::h3s_kp::open_accept Unsupported
 none quic::h3s_queue::<impl quic::h3s_glue::PendQ>::new Unsupported
 none quic::h3s_send::resp_over Unsupported
 none quic::key_phase::KeyPhase::note_sent Unresolved
@@ -657,7 +661,10 @@ none quic::streams::pend::ix_rm_b Unsupported
 none quic::streams::pend::ix_set_b Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::commit_reset_at_b Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::ctl_at_b Unsupported
+none quic::streams::poll::<impl quic::streams::Streams>::ctl_credit_b Unsupported
+none quic::streams::poll::<impl quic::streams::Streams>::ctl_reset_b Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::ctl_round_b Unsupported
+none quic::streams::poll::<impl quic::streams::Streams>::ctl_stop_b Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::poll_ctls_b Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::poll_ctrl_b Unsupported
 none quic::streams::poll::<impl quic::streams::Streams>::poll_frames_b Unsupported
@@ -692,13 +699,13 @@ none quic::tp::put_tp_int_c Unresolved
 none quic::tp::serialize_server_params_c Unresolved
 none quic::tp_parse_b::parse_transport_params_b Unsupported
 none quictls::keys::initial_keys_b UnpaidCycle
-none quictls::keys::next_keys UnpaidCycle
-none quictls::keys::next_secret UnpaidCycle
-none quictls::keys::packet_keys_b UnpaidCycle
+none shell::backlog::IdRing::pop Unresolved
+none shell::backlog::IdRing::push Unresolved
 none shell::timers::TimerIndex::remove Unresolved
 none shell::timers::TimerIndex::set Unresolved
 none shell::timers::TimerIndex::sift_down Unresolved
 none shell::timers::TimerIndex::sift_up Unresolved
+none shell::units_g::impl_units::path_for Unresolved
 none tls::flight_s::build_flight_s_b Unresolved
 none tls::flight_s::flight_end_b Unresolved
 none tls::flight_s::flight_events_b Unresolved

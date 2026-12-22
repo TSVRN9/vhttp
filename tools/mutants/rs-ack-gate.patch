@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/conn/rec_ack.rs b/crates/quic/src/conn/rec_ack.rs
-index 3175a367..b7af36a9 100644
+index 3175a36..b7af36a 100644
 --- a/crates/quic/src/conn/rec_ack.rs
 +++ b/crates/quic/src/conn/rec_ack.rs
 @@ -197,7 +197,7 @@ fn rs_ack_ok(

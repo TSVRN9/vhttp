@@ -66,6 +66,7 @@ impl Connection {
             paths,
             lc,
             idle: _,
+            hs_dl: _,
             recv_i,
             recv_h,
             recv_1,

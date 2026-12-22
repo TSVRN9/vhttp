@@ -27,6 +27,22 @@ fn labels_rfc8448() {
     assert_eq!(hkdf_label(b"quic key", &[], 16), hex("00100e746c7331332071756963206b657900"));
 }
 
+/// `label_1`'s fixed blocks against the general expansion and RFC 9001 A.1's client packet keys.
+#[test]
+fn label_1_is_expand_label() {
+    let s = s32("3403e781e2af7b6508da28574f6e95a1abf162de83a97927c37672a4a0cef8a1");
+    for ll in 1..=44usize {
+        let label = vec![b'a' + (ll % 26) as u8; ll];
+        for len in [1u8, 12, 16, 31, 32] {
+            assert_eq!(tls::label_block::label_1(&s, &label, len).0[..len as usize], hkdf_expand_label(&s, &label, &[], len as usize)[..]);
+        }
+    }
+    let c = s32("c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea");
+    assert_eq!(tls::label_block::label_1(&c, b"quic key", 16).0[..16], hex("1f369613dd76d5467730efcbe3b1a22d")[..]);
+    assert_eq!(tls::label_block::label_1(&c, b"quic iv", 12).0[..12], hex("fa044b2f42a3fd3b46fb255c")[..]);
+    assert_eq!(tls::label_block::label_1(&c, b"quic hp", 16).0[..16], hex("9f50449e04a0e810283a1e9933adedd2")[..]);
+}
+
 #[test]
 fn expand_label_rfc8448_s5() {
     let s = s32("3403e781e2af7b6508da28574f6e95a1abf162de83a97927c37672a4a0cef8a1");

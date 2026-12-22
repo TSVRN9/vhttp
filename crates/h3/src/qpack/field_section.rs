@@ -694,7 +694,7 @@ fn scan_string(n: u8, b: &[u8]) -> (r: (Option<(Option<Vec<u8>>, usize, usize)>,
         },
         r.1@ <= c_str() * (b@.len() + 1),
 {
-    let (pi, Ghost(cp)) = parse_prefix_int_w(n, b);
+    let (pi, Ghost(cp)) = parse_prefix_int(n, b);
     match pi {
         PrefixInt::Value { value: len, consumed: c } => {
             proof {
@@ -709,7 +709,7 @@ fn scan_string(n: u8, b: &[u8]) -> (r: (Option<(Option<Vec<u8>>, usize, usize)>,
                 (Some((None, c, end)), Ghost(cp + 1))
             } else {
                 let raw = slice_subrange(b, c, end);
-                let (hd, Ghost(ch)) = huffman_decode_w(raw);
+                let (hd, Ghost(ch)) = huffman_decode(raw);
                 match hd {
                     Some(s) => {
                         proof {
@@ -823,7 +823,7 @@ fn decode_field_line(b: &[u8]) -> (r: (Option<(FieldLine, usize)>, Ghost<nat>))
         if b0 & 0x40 == 0 {
             return (None, Ghost(1));
         }
-        let (pi, Ghost(cp)) = parse_prefix_int_w(6, b);
+        let (pi, Ghost(cp)) = parse_prefix_int(6, b);
         match pi {
             PrefixInt::Value { value, consumed } => match static_entry(value) {
                 Some((n, v)) => {
@@ -838,7 +838,7 @@ fn decode_field_line(b: &[u8]) -> (r: (Option<(FieldLine, usize)>, Ghost<nat>))
         if b0 & 0x10 == 0 {
             return (None, Ghost(1));
         }
-        let (pi, Ghost(cp)) = parse_prefix_int_w(4, b);
+        let (pi, Ghost(cp)) = parse_prefix_int(4, b);
         match pi {
             PrefixInt::Value { value, consumed } => match static_entry(value) {
                 Some((n, _)) => {
@@ -896,7 +896,7 @@ pub fn decode_field_section(b: &[u8]) -> (r: (Result<Vec<FieldLine>, u64>, Ghost
         },
         r.1@ <= c_sec() * (b@.len() + 1),
 {
-    let (p1, Ghost(w1)) = parse_prefix_int_w(8, b);
+    let (p1, Ghost(w1)) = parse_prefix_int(8, b);
     let c = match p1 {
         PrefixInt::Value { value, consumed } => {
             if value != 0 {
@@ -910,7 +910,7 @@ pub fn decode_field_section(b: &[u8]) -> (r: (Result<Vec<FieldLine>, u64>, Ghost
         lemma_prefix_int_consumed(8, b@);
     }
     let rest = slice_subrange(b, c, b.len());
-    let (p2, Ghost(w2)) = parse_prefix_int_w(7, rest);
+    let (p2, Ghost(w2)) = parse_prefix_int(7, rest);
     let c2 = match p2 {
         PrefixInt::Value { consumed, .. } => consumed,
         _ => return (Err(QPACK_DECOMPRESSION_FAILED), Ghost(w1 + w2 + 1)),
@@ -1249,7 +1249,7 @@ fn indexed_line(b: &[u8], left: u64) -> (r: (Result<(FieldLine, usize), BoundedE
         r.0 matches Err(e) ==> line_allowed_err(b@, left, e),
         line_cost_ok(b@, r.0, r.1@),
 {
-    let (pi, Ghost(cp)) = parse_prefix_int_w(6, b);
+    let (pi, Ghost(cp)) = parse_prefix_int(6, b);
     match pi {
         PrefixInt::Value { value, consumed } => match static_entry(value) {
             Some((n, v)) => if fits(n.len(), v.len(), left) {
@@ -1280,7 +1280,7 @@ fn name_ref_line(b: &[u8], left: u64) -> (r: (Result<(FieldLine, usize), Bounded
     if b[0] & 0x10 == 0 {
         return (Err(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED)), Ghost(1));
     }
-    let (pi, Ghost(cp)) = parse_prefix_int_w(4, b);
+    let (pi, Ghost(cp)) = parse_prefix_int(4, b);
     match pi {
         PrefixInt::Value { value, consumed } => match static_entry(value) {
             Some((n, _)) => {
@@ -1481,7 +1481,7 @@ fn section_start(b: &[u8]) -> (r: (Option<usize>, Ghost<nat>))
         },
         r.1@ <= 23,
 {
-    let (p1, Ghost(w1)) = parse_prefix_int_w(8, b);
+    let (p1, Ghost(w1)) = parse_prefix_int(8, b);
     let c = match p1 {
         PrefixInt::Value { value, consumed } => {
             if value != 0 {
@@ -1495,7 +1495,7 @@ fn section_start(b: &[u8]) -> (r: (Option<usize>, Ghost<nat>))
         lemma_prefix_int_consumed(8, b@);
     }
     let rest = slice_subrange(b, c, b.len());
-    let (p2, Ghost(w2)) = parse_prefix_int_w(7, rest);
+    let (p2, Ghost(w2)) = parse_prefix_int(7, rest);
     let c2 = match p2 {
         PrefixInt::Value { consumed, .. } => consumed,
         _ => return (None, Ghost(w1 + w2 + 1)),
@@ -2653,6 +2653,8 @@ fn section_start_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u
     Some(c + c2)
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9204#section-4.5.1.2
+//# The value of Base MUST NOT be negative.
 /// `decode_field_section_bounded` on the Budget API.
 pub fn decode_field_section_bounded_b(b: &[u8], budget: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
     Vec<FieldLine>,

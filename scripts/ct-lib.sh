@@ -29,8 +29,8 @@ hang() {
 # budget <run> <pin file> <report>: the `pass <path> steps=<n>` lines of <report> total exactly <run>'s line of <pin file>
 # (`<run> <steps>`). MIR steps are deterministic (fixed vectors, fixed MIR), so any difference is a real change in what a
 # vector does: review it, then re-pin in the same commit with the reason. Every `pass` line must be `pass <path> steps=<n>` or
-# `pass <path> panic`; a panic vector adds no steps (steps_diff pins it). Fails if <run> has no line, <report> is missing or
-# holds no steps line.
+# `pass <path> panic`; a panic vector adds no steps. Fails if <run> has no line, <report> is missing or
+# holds no steps line. semconf's run only: the crates' runs are ctmir::claim's.
 budget() {
     [ $# -eq 3 ] || fail "budget: usage: budget RUN PINFILE REPORT"
     [ -f "$2" ] && [ -f "$3" ] || fail "budget: no $2 or $3"
@@ -42,21 +42,6 @@ budget() {
     [ -n "$bused" ] || fail "$1: no 'pass .. steps=' line in $3"
     [ "$bused" -eq "$bmax" ] || fail "$1: the selftest took $bused MIR steps, $2 pins $bmax (review the change, then re-pin it with its reason)"
     echo "ct-check: $1 steps $bused (pinned)"
-}
-
-# steps_diff <run> <expected file> <report>: the `pass` lines of <report> equal the lines `<run> <pass line>` of <expected file>,
-# vector by vector, in order. Fails if the expected file has no line for <run>.
-steps_diff() {
-    [ $# -eq 3 ] || fail "steps_diff: usage: steps_diff RUN EXPECTED REPORT"
-    [ -f "$2" ] && [ -f "$3" ] || fail "steps_diff: no $2 or $3"
-    sd=$(mktemp -d)
-    awk -v r="$1" '$1 == r { sub(/^[^ ]+ /, ""); print }' "$2" > "$sd/want"
-    awk '/^pass / { print }' "$3" > "$sd/got"
-    [ -s "$sd/want" ] || { rm -rf "$sd"; fail "steps_diff: $2 has no '$1' lines"; }
-    sdr=0
-    diff -u "$sd/want" "$sd/got" >&2 || sdr=$?
-    rm -rf "$sd"
-    [ "$sdr" -eq 0 ] || fail "$1: the selftest's per-vector steps differ from $2 (diff above: < pinned, > run; review, then re-pin with the reason)"
 }
 
 # verdicts <report>: one line per root, `ok <path>` or `reject <path> <K1,K2,..>` (kinds sorted
@@ -73,22 +58,6 @@ no_missing() {
     awk '{ print $2 }' "$2" | LC_ALL=C sort -u > "$2.paths"
     missing=$(awk '$1 == "root" { print $2 }' "$1" | LC_ALL=C sort | LC_ALL=C comm -23 - "$2.paths")
     [ -z "$missing" ] || fail "roots with no verdict: $missing"
-}
-
-# glue_covered <manifest> <crate>..: every `root` line's crate is one of <crate>.. (ct-check.sh's glue runs), so no root goes
-# unchecked; the taint run's `verdict` entries take a root's bool result as public on that ground.
-glue_covered() {
-    gc_m=$1
-    shift
-    gc_un=$(awk -v cs=" $* " '$1 == "root" { split($2, a, "::"); if (index(cs, " " a[1] " ") == 0) print $2 }' "$gc_m")
-    [ -z "$gc_un" ] || fail "glue: roots no glue run checks: $gc_un"
-}
-
-# roots_for <crate> <manifest>: the manifest with only <crate>'s `root` lines (ct-front checks only the analysed crate's
-# roots; this keeps no_missing and the root counts to them too). Fails if <crate> has none.
-roots_for() {
-    awk -v c="$1::" '$1 != "root" || index($2, c) == 1' "$2"
-    awk -v c="$1::" '$1 == "root" && index($2, c) == 1 { n++ } END { exit !n }' "$2" || fail "roots_for: no $1 root in $2"
 }
 
 # ct_labels <dump>..: a manifest `label` line per fn of the dumps whose own ct:: attributes label it (`label <path>
@@ -122,19 +91,13 @@ for l in sorted(set(out)):
 PY
 }
 
-# cost_verdicts <report> [atoms]: its lines without coefficients, a first error's text or a
-# `CalleeNone` or `Validator` index (the closure's own numbering), sorted. With a second argument a
-# `bounded` line keeps its non-constant monomials' atoms (`bounded p deg=1 len(b)`), so a bound that
-# stops being in `len(..)` atoms shows as a diff.
+# cost_verdicts <report>: its lines without coefficients, atoms, a first error's text or a
+# `CalleeNone` or `Validator` index (the closure's own numbering), sorted.
 cost_verdicts() {
     sed -E 's/^(bounded .* deg=[012]) steps <= (.*)$/\1 \2/
             s/^(none .* (Unsupported|Unresolved)) .*$/\1/
             s/ (CalleeNone|Validator)\([0-9]+\)$/ \1/' "$1" |
-        awk -v atoms="${2:-}" '$1 == "bounded" { out = $1 " " $2 " " $3
-                if (atoms == "") { print out; next }
-                sub(/^bounded [^ ]+ deg=[012] ?/, ""); n = split($0, t, / \+ /); seen = ""
-                for (i = 1; i <= n; i++) { m = t[i]; sub(/^[0-9]+\*/, "", m); if (m ~ /[a-z_#]/) seen = seen " " m }
-                print out seen; next } { print }' | LC_ALL=C sort
+        awk '$1 == "bounded" { print $1 " " $2 " " $3; next } { print }' | LC_ALL=C sort
 }
 
 # cost_no_missing <manifest> <report>..: every cost-root has a verdict line in some report. Grepped

@@ -209,9 +209,6 @@ fn rs_ack_ok(
         return;
     }
     proof {
-        // `rec_ack_step` allows what follows only here; stated before the pass, whose facts make a failed search
-        // for it exceed the rlimit.
-        assert(cnt > 0);
         o.lemma_wf();
         r.lemma_wf();
     }
@@ -911,6 +908,8 @@ impl Connection {
             r matches Err(c) ==> c <= VARINT_MAX,
             r is Err ==> crate::sent_store::allowed_ack_largest_err(a.largest, old(self).sent(k).next_pn_spec()),
             r is Err ==> r == Err::<(), u64>(crate::codes::PROTOCOL_VIOLATION),
+            // C8: the refusal in the RFC's quantities, the wire trace and the frame's field.
+            r matches Err(c) ==> frame_refused(old(self).out_log(), k, SpecFrame::Ack(a@), c),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
             final(self).events == old(self).events,
@@ -941,6 +940,9 @@ impl Connection {
         proof {
             lemma_ack_conn(c0, *self);
             Connection::lemma_rx_cut(c0, *self);
+            if res is Err {
+                lemma_ack_largest_rfc(c0.out_log@, k, a.largest, r0.store(k).next_pn_spec());
+            }
             if res is Ok {
                 lemma_rec_ack_step_now(r0.view(), self.rs.view(), k, a@, t, now, mad);
             }

@@ -19,7 +19,7 @@ use crate::header::*;
 verus! {
 
 /// The transport parameters of one endpoint. An absent parameter holds its RFC default.
-#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
+#[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub struct TransportParams {
     pub original_destination_connection_id: Option<Vec<u8>>,
     pub max_idle_timeout: u64,
@@ -1918,8 +1918,13 @@ pub fn serialize_server_params_c(p: &TransportParams, out: &mut CapVec<u8>, Trac
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + spec_server_tp_bytes(p@),
+        // What is written parses back to `p`.
+        rfc_transport_params(spec_server_tp_bytes(p@), false) == Ok::<SpecTp, u64>(p@),
         old(bud).n() - final(bud).n() <= x_tp_ser(),
 {
+    proof {
+        theorem_server_tp_roundtrip(p@);
+    }
     let ghost s = p@;
     let ghost ei = spec_tp_entry(TP_INITIAL_SOURCE_CONNECTION_ID, s.initial_source_connection_id.unwrap());
     let ghost ek = spec_tp_entry(TP_STATELESS_RESET_TOKEN, s.stateless_reset_token.unwrap());
@@ -1960,3 +1965,27 @@ pub fn serialize_server_params_c(p: &TransportParams, out: &mut CapVec<u8>, Trac
 }
 
 } // verus!
+
+/// Test builds only; never prints the reset token.
+#[cfg(feature = "test-support")]
+impl core::fmt::Debug for TransportParams {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("TransportParams")
+            .field("original_destination_connection_id", &self.original_destination_connection_id)
+            .field("max_idle_timeout", &self.max_idle_timeout)
+            .field("stateless_reset_token", &self.stateless_reset_token.is_some().then_some("redacted"))
+            .field("max_udp_payload_size", &self.max_udp_payload_size)
+            .field("initial_max_data", &self.initial_max_data)
+            .field("initial_max_stream_data_bidi_local", &self.initial_max_stream_data_bidi_local)
+            .field("initial_max_stream_data_bidi_remote", &self.initial_max_stream_data_bidi_remote)
+            .field("initial_max_stream_data_uni", &self.initial_max_stream_data_uni)
+            .field("initial_max_streams_bidi", &self.initial_max_streams_bidi)
+            .field("initial_max_streams_uni", &self.initial_max_streams_uni)
+            .field("ack_delay_exponent", &self.ack_delay_exponent)
+            .field("max_ack_delay", &self.max_ack_delay)
+            .field("disable_active_migration", &self.disable_active_migration)
+            .field("active_connection_id_limit", &self.active_connection_id_limit)
+            .field("initial_source_connection_id", &self.initial_source_connection_id)
+            .finish()
+    }
+}

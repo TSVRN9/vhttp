@@ -47,6 +47,7 @@ quictls checked crypto::sha256::ch_exec secret=x,y,z ret=s
 quictls checked crypto::sha256::compress secret=h,src ret=p
 quictls checked crypto::sha256::maj_exec secret=x,y,z ret=s
 quictls checked crypto::sha256::schedule secret=src ret=s
+quictls checked crypto::sha256::sha256_block secret=h,block ret=p
 quictls checked crypto::sha256::sha256_cat secret=prefix,msg ret=s
 quictls checked crypto::sha256::sha256_work secret=msg ret=s
 quictls checked crypto::sha256::ssig0_exec secret=x ret=s
@@ -61,6 +62,11 @@ quictls checked quictls::keys::packet_keys_w secret=secret ret=s
 quictls checked tls::hkdf_label::hkdf_expand_label_32_w secret=secret,context ret=s
 quictls checked tls::hkdf_label::hkdf_expand_label_w secret=secret,context ret=s
 quictls checked tls::hkdf_label::hkdf_label_w secret=context ret=s
+quictls checked tls::label_block::digest_block secret=d ret=s
+quictls checked tls::label_block::label_1 secret=secret ret=s
+quictls checked tls::label_block::label_block secret= ret=s
+quictls checked tls::transcript::put_len secret=b ret=p
+quictls checked tls::transcript::words_be secret=h ret=s
 quictls checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
 quic checked crypto::aes::add_round_key_exec secret=s,rk ret=s
 quic checked crypto::aes::aes128_encrypt_block_work secret=key,block ret=s
