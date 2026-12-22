@@ -128,3 +128,7 @@ pub mod leak_ev;
 pub mod leak_rv;
 pub mod leak_rval;
 pub mod leak_leaf;
+pub mod leak_sys;
+pub mod leak_leaves;
+pub mod leak_stm;
+pub mod leak_call;
