@@ -50,8 +50,9 @@ pub struct SpecKeyPhase {
     /// The next phase's keys, always held (§6.3: "endpoints MUST be able to retain two sets of packet protection keys
     /// for receiving packets: the current and the next").
     pub next: SpecKeyPair,
-    /// The previous phase's receive keys (§6.5), until `prev_until`.
+    /// The previous phase's receive keys (§6.5), until `kp_prev_due`.
     pub prev_rx: Option<SpecKeys>,
+    /// 3 PTO after the first packet received with the current keys (read only once there is one, `first_rx`).
     pub prev_until: u64,
     /// The lowest packet number sent with the current keys (§6.1).
     pub first_tx: Option<u64>,
@@ -199,15 +200,31 @@ pub open spec fn allowed_open_1rtt_err(c: u64, payload: Option<u64>, unacked: bo
         && allowed_key_update_err(unacked, next)
 }
 
+/// `now` plus three times the PTO.
+pub open spec fn pto3_after(now: u64, pto: u64) -> u64 {
+    crate::recovery::sat_add(now, crate::recovery::sat_add(pto, crate::recovery::sat_add(pto, pto)))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# An endpoint MUST retain old keys until it has successfully
+//# unprotected a packet sent using the new keys.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.5
+//# An endpoint SHOULD retain old read keys for no more than three times
+//# the PTO after having received a packet protected using the new keys.
+/// The previous receive keys may go: a packet under the current keys was unprotected, 3 PTO ago.
+pub open spec fn kp_prev_due(v: SpecKeyPhase, now: u64) -> bool {
+    v.first_rx is Some && now >= v.prev_until
+}
+
 /// The state after a rotation to the next phase at `now`: the next keys become current, `nn` (the phase after,
-/// derived by the caller with `next_secret`) next, the current receive keys previous for 3 PTO (§6.5's SHOULD).
+/// derived by the caller with `next_secret`) next, the current receive keys previous until `kp_prev_due`.
 pub open spec fn rotated(v: SpecKeyPhase, nn: SpecKeyPair, now: u64, pto: u64) -> SpecKeyPhase {
     SpecKeyPhase {
         phase: !v.phase,
         cur: v.next,
         next: nn,
         prev_rx: Some(v.cur.rx),
-        prev_until: crate::recovery::sat_add(now, crate::recovery::sat_add(pto, crate::recovery::sat_add(pto, pto))),
+        prev_until: pto3_after(now, pto),
         first_tx: None,
         first_rx: None,
         sent: 0,
@@ -247,6 +264,11 @@ pub open spec fn kp_rx_step(
                         None => pn,
                     },
                 ),
+                prev_until: if old.first_rx is None {
+                    pto3_after(now, pto)
+                } else {
+                    old.prev_until
+                },
                 ..old
             },
             KeySel::Prev => new == old,
@@ -321,7 +343,7 @@ pub open spec fn kp_tx_step(old: SpecKeyPhase, new: SpecKeyPhase, p: SpecOutPack
 pub open spec fn may_initiate(v: SpecKeyPhase, confirmed: bool, acked: Option<u64>, now: u64) -> bool {
     &&& confirmed
     &&& v.first_tx matches Some(f) && acked matches Some(a) && a >= f
-    &&& v.prev_rx is None || now >= v.prev_until
+    &&& v.prev_rx is None || kp_prev_due(v, now)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
@@ -360,19 +382,18 @@ pub open spec fn allowed_aead_limit_err(failed: nat, sent: nat, may: bool) -> bo
         && !may  // rfc-quantity: may: RFC 9001 §6.1's permission to initiate a key update (may_initiate), "a key update is not possible" when false
 }
 
-/// The old receive keys are dropped at their deadline (§6.5: "SHOULD retain old read keys for no more than three
-/// times the PTO").
+/// The old receive keys are dropped at their deadline (§6.1, §6.5; `kp_prev_due`).
 pub open spec fn kp_timeout_step(old: SpecKeyPhase, new: SpecKeyPhase, now: u64) -> bool {
-    if old.prev_rx is Some && now >= old.prev_until {
+    if old.prev_rx is Some && kp_prev_due(old, now) {
         new == SpecKeyPhase { prev_rx: None, ..old }
     } else {
         new == old
     }
 }
 
-/// The key state's next deadline.
+/// The key state's next deadline (none while no packet under the current keys came: the old keys stay).
 pub open spec fn kp_deadline(v: SpecKeyPhase) -> Option<u64> {
-    if v.prev_rx is Some {
+    if v.prev_rx is Some && v.first_rx is Some {
         Some(v.prev_until)
     } else {
         None

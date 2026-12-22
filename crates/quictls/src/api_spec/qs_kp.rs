@@ -223,7 +223,7 @@ pub open spec fn qs_kp_deadline(v: SpecQuicServer) -> Option<u64> {
 
 /// `kp_timeout_step`'s new state (`lemma_kp_timeout_next`, fill P4D-QSG).
 pub open spec fn kp_timeout_next(k: SpecKeyPhase, now: u64) -> SpecKeyPhase {
-    if k.prev_rx is Some && now >= k.prev_until {
+    if k.prev_rx is Some && kp_prev_due(k, now) {
         SpecKeyPhase { prev_rx: None, ..k }
     } else {
         k
