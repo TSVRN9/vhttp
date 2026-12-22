@@ -332,7 +332,7 @@ proof fn lemma_ptr_leaf(m: MirCrate, e: EEnv, mem: Mem, io: Io, l: Leaf, t: Ty, 
 proof fn lemma_sys(e: EEnv, mem: Mem, io: Io, vs: Seq<EV>)
     ensures sys_leaf(e, mem, io, vs) == sys_leaf(lax(e), mem, io, vs),
 {
-    hide(scall); hide(write_outs); hide(delivered); hide(ret_ok); hide(num_arg);
+    hide(scall); hide(named); hide(write_outs); hide(delivered); hide(ret_ok); hide(num_arg);
 }
 
 proof fn lemma_leaf(m: MirCrate, e: EEnv, mem: Mem, io: Io, l: Leaf, g: Option<GenericArgs>, vs: Seq<EV>, rt: Ty)
