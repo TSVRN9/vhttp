@@ -321,19 +321,18 @@ fn e_meta(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, Ghost(rv): G
 {
     let ghost a0 = *a;
     let v = match e_op(m, tb, a, f, x) { Some(v) => v, None => return None };
-    let n = match &v {
-        SV::Shr(bx) => match &**bx { SV::Arr { n, .. } => *n, _ => return None },
-        _ => return None,
-    };
+    let ghost a1 = *a;
+    let n = match crate::tv_mir_agg::shr_n(a, &v) { Some(n) => n, None => return None };
     proof {
-        assert(sv_in(a.ns@, *v->Shr_0));
-        assert(n < a.ns@.len());
+        lemma_ext_trans(a0, a1, *a);
         assert forall|q: Rho| (#[trigger] eval_rv(*m, *b, sframe(a0.ns@, q, *f), rv)) is Some implies
             (eval_rv(*m, *b, sframe(a0.ns@, q, *f), rv) matches Some((w, evs, k))
                 ==> (w == sval(a.ns@, q, SV::Int(n)) && evs == opt_ev(a.ns@, q, None))) by {
             let fr = sframe(a0.ns@, q, *f);
             let cur = sval(a.ns@, q, v);
-            assert(cur == Val::Shr(Box::new(sval(a.ns@, q, *v->Shr_0))));
+            lemma_sval_ext(a1, *a, q, v);
+            assert(cur is Shr);
+            assert(cur == Val::Shr(Box::new(Val::Arr(cur->Shr_0->Arr_0))));
             lemma_meta(*m, *b, fr, *x, cur->Shr_0->Arr_0);
         }
     }
@@ -568,10 +567,12 @@ fn e_copy(m: &MirCrate, tb: &Tabs, b: &Body, a: &mut Arena, f: &SF, rv: &Rvalue)
         },
         Rvalue::Len(p) => {
             let v = match e_read(Ghost(a.ns@), f, p) { Some(v) => v, None => return None };
-            let n = match v { SV::Arr { n, .. } => n, _ => return None };
+            let n = match crate::tv_mir_agg::arr_n(a, &v) { Some(n) => n, None => return None };
             proof {
+                assert forall|q: Rho| #[trigger] sval(a.ns@, q, v) == sval(a0.ns@, q, v) by { lemma_sval_ext(a0, *a, q, v); }
                 assert forall|q: Rho| (#[trigger] eval_rv(*m, *b, sframe(a0.ns@, q, *f), *rv)) is Some implies (eval_rv(*m, *b, sframe(a0.ns@, q, *f), *rv) matches Some((w, evs, k)) ==> (w == sval(a.ns@, q, SV::Int(n)) && evs == opt_ev(a.ns@, q, None))) by {
                     assert(eval_place(sframe(a0.ns@, q, *f), *p) is Some);
+                    assert(sval(a.ns@, q, v) is Arr);
                 }
             }
             Some((SV::Int(n), None))

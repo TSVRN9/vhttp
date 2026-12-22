@@ -148,6 +148,60 @@ pub fn arr_len(a: &Arena, v: &SV) -> (r: Option<u64>)
     }
 }
 
+/// `t` is the length of the array `v`.
+pub open spec fn count_is(ns: Seq<Node>, v: SV, t: usize) -> bool {
+    t < ns.len() && forall|q: Rho| (#[trigger] sval(ns, q, v)) matches Val::Arr(vs) && vs.len() == val(ns, q, t)
+}
+
+/// The length of an array, as a term.
+pub fn arr_n(a: &mut Arena, v: &SV) -> (r: Option<usize>)
+    requires old(a).wf(), sv_in(old(a).ns@, *v),
+    ensures final(a).wf(), ext(*old(a), *final(a)), r matches Some(t) ==> count_is(final(a).ns@, *v, t),
+{
+    let ghost a0 = *a;
+    if let SV::Arr { p: _, n, w: _ } = v { return Some(*n); }
+    let k = match arr_len(a, v) { Some(k) => k, None => return None };
+    let t = konst(a, k);
+    proof {
+        assert forall|q: Rho| (#[trigger] sval(a.ns@, q, *v)) matches Val::Arr(vs) && vs.len() == val(a.ns@, q, t) by {
+            lemma_sval_ext(a0, *a, q, *v);
+            assert(sval(a0.ns@, q, *v) is Arr);
+        }
+    }
+    Some(t)
+}
+
+/// The length of the array a shared reference points to.
+pub fn shr_n(a: &mut Arena, v: &SV) -> (r: Option<usize>)
+    requires old(a).wf(), sv_in(old(a).ns@, *v),
+    ensures
+        final(a).wf(), ext(*old(a), *final(a)),
+        r matches Some(t) ==> t < final(a).ns@.len()
+            && forall|q: Rho| (#[trigger] sval(final(a).ns@, q, *v)) matches Val::Shr(x) && (*x matches Val::Arr(vs) && vs.len() == val(final(a).ns@, q, t)),
+{
+    match v {
+        SV::Shr(b) => {
+            let r = arr_n(a, &**b);
+            proof {
+                if let Some(t) = r {
+                    assert forall|q: Rho| (#[trigger] sval(a.ns@, q, *v)) matches Val::Shr(x) && (*x matches Val::Arr(vs) && vs.len() == val(a.ns@, q, t)) by {
+                        assert(sval(a.ns@, q, **b) is Arr);
+                    }
+                }
+            }
+            r
+        },
+        SV::C(CVal::Shr(b)) => match &**b {
+            CVal::Arr(cs) => {
+                proof { lemma_cv(CVal::Shr(*b)); lemma_cv(**b); }
+                Some(konst(a, cs.len() as u64))
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 // ---- arrays built ----
 
 /// `n` ints 0.
