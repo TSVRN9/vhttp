@@ -22,6 +22,7 @@ pub mod grp_flag;
 pub mod grp_sse;
 pub mod grp_sse_val;
 pub mod grp_sse_dec;
+pub mod grp_sse_lane;
 pub mod grp_str;
 pub mod grp_atomic;
 pub mod decode;
