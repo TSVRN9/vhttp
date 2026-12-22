@@ -14,6 +14,11 @@ history is accounted for.
 statement stands as written, and a row that is not proved is listed here, never weakened there. A proved part may be
 ensured on its own before the rest is.
 
+Ensured today by `boot` and by every turn: `mem_bounded`, `cost_ok`, and `accounted` (shell/outs.rs), which is what is proved
+of `accounts` so far: `one_clock`, and lives that every clock read ticks until they are over and that own every datagram
+sent but the Version Negotiation packets and the Retries, each datagram one life's. Their `Sent` acts are, packet by packet,
+what the connection has sent (`v_out_log`). They have as yet no act but the first packet, the clock reads, the sends and the end.
+
 ## Reading it
 
 `master.rs` holds the witness, the account and the statement. Each clause is a file of `crates/shell/src/master/`:

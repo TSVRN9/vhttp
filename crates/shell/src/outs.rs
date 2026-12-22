@@ -670,23 +670,38 @@ proof fn lemma_told_boot(s: SpecServer)
     lemma_world_boot(s);
 }
 
-/// The lives of a run, by its views.
-pub proof fn lemma_told_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k: int) -> (w: World)
+/// The lives of a run at view `k`, from those at an earlier view `k0`: they only grow.
+pub proof fn lemma_told_from(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, k0: int, w0: World, k: int) -> (w: World)
     requires
         run_ok(h, cfg, run, units),
-        0 <= k < run.len(),
+        0 <= k0 <= k < run.len(),
+        sends_told(run[k0], w0),
     ensures
         sends_told(run[k], w),
+        grows(w0.ls, w.ls),
     decreases k,
 {
-    if k == 0 {
-        lemma_told_boot(run[0]);
-        World { ls: Seq::empty(), who: Map::empty(), owner: Map::empty() }
+    if k == k0 {
+        lemma_grows_refl(w0.ls);
+        w0
     } else {
-        let w = lemma_told_run(h, cfg, run, units, k - 1);
+        let w = lemma_told_from(h, cfg, run, units, k0, w0, k - 1);
         assert(unit_ok(run[k - 1], units[k - 1], run[k - 1 + 1]));
-        lemma_told_unit(run[k - 1], units[k - 1], run[k], w)
+        let w2 = lemma_told_unit(run[k - 1], units[k - 1], run[k], w);
+        lemma_grows_trans(w0.ls, w.ls, w2.ls);
+        w2
     }
+}
+
+/// The lives of a run from its start.
+pub proof fn lemma_told_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>) -> (w: World)
+    requires
+        run_ok(h, cfg, run, units),
+    ensures
+        sends_told(run.last(), w),
+{
+    lemma_told_boot(run[0]);
+    lemma_told_from(h, cfg, run, units, 0, World { ls: Seq::empty(), who: Map::empty(), owner: Map::empty() }, run.len() - 1)
 }
 
 /// Every clock read of a life is an act of it, until it is over (`life_ok`).
@@ -727,7 +742,7 @@ pub proof fn lemma_accounted(v: SpecServer, run: Seq<SpecServer>, units: Seq<Uni
     reveal(accounted);
     crate::master_proof::lemma_one_clock(v, run, units);
     reveal(crate::compose::explained);
-    let w = lemma_told_run(v.hist, v.cfg, run, units, run.len() - 1);
+    let w = lemma_told_run(v.hist, v.cfg, run, units);
     lemma_world_accounts(v, w);
     assert(lives_told(v.hist, v.cfg, w.ls));
 }
