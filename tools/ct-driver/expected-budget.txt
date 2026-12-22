@@ -65,6 +65,9 @@ cost-rel quic::codec_c::put_u8
 cost-rel quic::recovery::state::helpers::fold_all
 cost-rel quic::recovery::state::helpers::reset_runs
 cost-rel quic::ring::Page::write_new_b
+cost-rel quic::route::table::vn_part
+cost-rel quic::route::table::vn_write_b
+cost-rel quictls::keys::initial_keys_b
 cost-rel quictls::keys::key_pair_b
 cost-rel quictls::keys::next_keys
 cost-rel quictls::keys::next_secret
@@ -72,13 +75,20 @@ cost-rel quictls::keys::packet_keys_b
 cost-rel quictls::qsg::kp::derive_next
 cost-rel tls::flight_s::c_vec_b
 cost-rel tls::flight_s::concat4_b
+cost-rel tls::flight_s::flight_end_b
+cost-rel tls::flight_s::flight_mid_b
+cost-rel tls::flight_s::flight_tail_b
 cost-rel tls::flight_s::ser_36_b
 cost-rel tls::flight_s::ser_cv_b
 cost-rel tls::flight_s::ser_ee_b
 cost-rel tls::flight_s::ser_hrr_b
 cost-rel tls::flight_s::ser_server_hello_b
 cost-rel tls::flight_s::snap_b
+cost-rel tls::hs_exec::ServerHandshake::nego_b
 cost-rel tls::hs_exec::hrr_msgs_b
+cost-rel tls::negotiate::negotiate_ch_b
+cost-rel tls::negotiate::scan_m_b
+cost-rel tls::negotiate::select_chain_m_b
 cost-rel tls::transcript::Sha256Stream::absorb_b
 cost-rel tls::transcript::Sha256Stream::push_block_b
 cost-rel tls::transcript::Sha256Stream::push_byte_b
@@ -608,7 +618,6 @@ none quic::route::table::RouteTable::reset_part Unsupported
 none quic::route::table::RouteTable::tok_owner Unsupported
 none quic::route::table::drain_cids Unsupported
 none quic::route::table::drain_toks Unsupported
-none quic::route::table::vn_part UnpaidCycle
 none quic::send_stream::SendStream::ack_piece_b Unsupported
 none quic::send_stream::SendStream::close_slots_b Unsupported
 none quic::send_stream::SendStream::drop_prefix_b Unsupported
@@ -727,7 +736,6 @@ none quic::tp_ids::IdSet::new Unsupported
 none quic::tp_ids::Words::new Unsupported
 none quic::tp_ids::Words::push Unresolved
 none quic::tp_ids::Words::set Unsupported
-none quictls::keys::initial_keys_b UnpaidCycle
 none shell::backlog::IdRing::pop Unresolved
 none shell::backlog::IdRing::push Unresolved
 none shell::timers::TimerIndex::remove Unresolved
@@ -738,17 +746,14 @@ none shell::units_g::events::drop_event Unresolved
 none shell::units_g::events::drop_events Unsupported
 none shell::units_g::impl_units::path_for Unresolved
 none tls::flight_s::build_flight_s_b Unresolved
-none tls::flight_s::flight_end_b Unresolved
 none tls::flight_s::flight_events_b Unresolved
 none tls::flight_s::flight_kx_b Unresolved
-none tls::flight_s::flight_mid_b Unresolved
 none tls::flight_s::flight_rest_b Unresolved
 none tls::flight_s::flight_sig_b Unresolved
-none tls::flight_s::flight_tail_b UnpaidCycle
 none tls::hs_exec::ServerHandshake::ch1_done_b Unresolved
 none tls::hs_exec::ServerHandshake::ch1_nego_b Unresolved
 none tls::hs_exec::ServerHandshake::ch2_done_b Unresolved
-none tls::hs_exec::ServerHandshake::ch2_nego_b Unresolved
+none tls::hs_exec::ServerHandshake::ch2_nego_b Unsupported
 none tls::hs_exec::ServerHandshake::complete_b Unresolved
 none tls::hs_exec::ServerHandshake::feed_b Unsupported
 none tls::hs_exec::ServerHandshake::feed_loop_b Unsupported
@@ -756,12 +761,8 @@ none tls::hs_exec::ServerHandshake::fin_done_b Unresolved
 none tls::hs_exec::ServerHandshake::hrr_b Unresolved
 none tls::hs_exec::ServerHandshake::msg_b Unsupported
 none tls::hs_exec::ServerHandshake::msg_dec_b Unsupported
-none tls::hs_exec::ServerHandshake::nego_b Unresolved
 none tls::hs_exec::ServerHandshake::new_b Unsupported
 none tls::hs_exec::ServerHandshake::on_crypto_cv_b Unsupported
 none tls::hs_exec::ServerHandshake::proceed_b Unsupported
 none tls::hs_exec::ServerHandshake::proceed_ch_b Unsupported
 none tls::hs_exec::ServerHandshake::step_msg_b Unsupported
-none tls::negotiate::negotiate_ch_b Unresolved
-none tls::negotiate::scan_m_b Unsupported
-none tls::negotiate::select_chain_m_b Unsupported

@@ -200,14 +200,18 @@ pub fn hkdf_expand_label_32_w(secret: &[u8; 32], label: &[u8], context: &[u8]) -
     (r, Ghost(we + wt))
 }
 
+/// Over fixed blocks (`label_block`): §7.1's labels are at most 12 octets.
 #[ct::secret(secret, transcript_hash)] #[ct::public(label)]
 pub fn derive_secret(secret: &[u8; 32], label: &[u8], transcript_hash: &[u8; 32]) -> (r: [u8; 32])
     requires
-        label_ok(label@),
+        1 <= label@.len() <= 12,
     ensures
         r@ == spec_hkdf_expand_label(secret@, label@, transcript_hash@, 32),
 {
-    hkdf_expand_label_32(secret, label, transcript_hash.as_slice())
+    hide(spec_hkdf_expand_label);
+    let (r, _) = crate::label_block::label_ctx_1(secret, label, transcript_hash.as_slice(), 32);
+    assert(r@ =~= r@.take(32));
+    r
 }
 
 } // verus!

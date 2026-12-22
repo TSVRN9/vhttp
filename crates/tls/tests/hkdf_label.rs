@@ -27,6 +27,28 @@ fn labels_rfc8448() {
     assert_eq!(hkdf_label(b"quic key", &[], 16), hex("00100e746c7331332071756963206b657900"));
 }
 
+/// `label_ctx_1`, `hmac_1`, `extract_1` and `sha256_empty` against the general forms, at every length they take.
+#[test]
+fn fixed_blocks_are_the_general_forms() {
+    use crypto::{hkdf::hkdf_extract, hmac::hmac_sha256};
+    use tls::label_block::*;
+    let s = s32("3403e781e2af7b6508da28574f6e95a1abf162de83a97927c37672a4a0cef8a1");
+    let msg: Vec<u8> = (0..64u8).map(|i| i.wrapping_mul(37) ^ 0xa5).collect();
+    for ll in 1..=44usize {
+        for cl in [0, 1, 31, 32, 44].into_iter().filter(|cl| ll + cl <= 44) {
+            let got = label_ctx_1(&s, &msg[..ll], &msg[20..20 + cl], 32).0;
+            assert_eq!(got[..], hkdf_expand_label(&s, &msg[..ll], &msg[20..20 + cl], 32)[..], "label {ll} context {cl}");
+        }
+    }
+    for k in 0..=64usize {
+        for m in 0..=55usize {
+            assert_eq!(hmac_1(&msg[..k], &msg[..m]).0, hmac_sha256(&msg[..k], &msg[..m]), "key {k} msg {m}");
+        }
+        assert_eq!(extract_1(&msg[..k], &msg[..20]).0, hkdf_extract(&msg[..k], &msg[..20]), "salt {k}");
+    }
+    assert_eq!(sha256_empty(), sha256(b""));
+}
+
 /// `label_1`'s fixed blocks against the general expansion and RFC 9001 A.1's client packet keys.
 #[test]
 fn label_1_is_expand_label() {
