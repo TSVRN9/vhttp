@@ -1060,6 +1060,25 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
 
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
 impl Connection {
+    /// What `commit_record_b` leaves alone: it moves only `rs`, `pend` and `idle` (split from it for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_commit_kept(c0: Connection, c1: Connection)
+        requires
+            c1 == (Connection { rs: c1.rs, pend: c1.pend, idle: c1.idle, ..c0 }),
+            forall|j: PacketKind| #[trigger] c1.rs.store(j).next_pn_spec() == c0.rs.store(j).next_pn_spec(),
+            forall|j: PacketKind| #[trigger] c1.rs.store(j).largest_acked_spec() == c0.rs.store(j).largest_acked_spec(),
+            rec_left(c1.rs.view()) <= rec_left(c0.rs.view()),
+        ensures
+            Connection::tx_frame(c0, c1),
+            c1.sends_kept(c0),
+            c1.seen_kept(c0),
+            forall|j: PacketKind| #[trigger] c1.recv(j) == c0.recv(j),
+            Connection::streams_cut(c0, c1),
+            Connection::pns_kept(c1, c0),
+    {
+        reveal(Connection::tx_frame);
+    }
+
     /// QC6-CUT5: records ack-eliciting packet `p`, final (`record_built_b`), on `rs` (RFC 9002 A.5 `OnPacketSent`): its
     /// descriptors (D19), sent on path `q` at `max(now, clock)` (QC6A2-R4); an owed probe of its space is
     /// consumed (A.9), else `q`'s window pays for its length (§7), as always for a path datagram (`pd`). The mirrors keep
@@ -1128,7 +1147,7 @@ impl Connection {
         self.pend = Ghost(pend_with(self.pend@, k, Multiset::empty()));
         self.idle.on_eliciting_sent(now);
         proof {
-            assert(Connection::tx_frame(c0, *self)) by { reveal(Connection::tx_frame); }
+            Connection::lemma_commit_kept(c0, *self);
             super::sizes::lemma_sizes_ok_rec(c0.out_log@, r0, self.rs, k, p@.pn);
             Connection::lemma_sent_conn(c0, *self, k);
             self.lemma_sent_timers(c0, k, now, p@.pn, t, path_slot(q), out_packet_len(p@) as u64, !pd && r0.view().probes_owed[crate::api::recovery::sp(k)] > 0);
