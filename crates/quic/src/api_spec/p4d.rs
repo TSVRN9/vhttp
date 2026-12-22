@@ -337,9 +337,20 @@ pub open spec fn kp_tx_step(old: SpecKeyPhase, new: SpecKeyPhase, p: SpecOutPack
 //# the handshake (Section 4.1.2).  An endpoint MUST NOT initiate a
 //# subsequent key update unless it has received an acknowledgment for a
 //# packet that was sent protected with keys from the current key phase.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
+//# An endpoint MUST retain old keys until it has successfully
+//# unprotected a packet sent using the new keys.
+//= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
+//# It is RECOMMENDED that endpoints immediately close the
+//# connection with a connection error of type AEAD_LIMIT_REACHED before
+//# reaching a state where key updates are not possible.
 /// §6.1's permission: the handshake confirmed (a server's at completion, RFC 9001 §4.1.2) and an acknowledgment, the
 /// 1-RTT space's largest acknowledged `acked`, of a packet sent in this phase; and the previous keys gone or due, so a
 /// rotation never drops keys a delayed packet still needs (§6.5).
+/// With a packet of this phase acknowledged but none received, an update would drop old keys that MUST be retained, so
+/// it is not possible, and near the confidentiality limit AEAD_LIMIT_REACHED is allowed (`allowed_aead_limit_err`'s
+/// `!may`). A peer following §6.2 does not produce that state: it updates its send keys before it acknowledges, so
+/// its acknowledgment comes in a packet of this phase (`lemma_may_initiate_rejects`).
 pub open spec fn may_initiate(v: SpecKeyPhase, confirmed: bool, acked: Option<u64>, now: u64) -> bool {
     &&& confirmed
     &&& v.first_tx matches Some(f) && acked matches Some(a) && a >= f
@@ -375,13 +386,7 @@ pub open spec fn aead_close_due(v: SpecKeyPhase, may: bool) -> bool {
 //# packets.  It is RECOMMENDED that endpoints immediately close the
 //# connection with a connection error of type AEAD_LIMIT_REACHED before
 //# reaching a state where key updates are not possible.
-//= https://www.rfc-editor.org/rfc/rfc9001#section-6.1
-//# An endpoint MUST retain old keys until it has successfully
-//# unprotected a packet sent using the new keys.
-/// AEAD_LIMIT_REACHED's acceptance clause (rule 5), the close's trigger as the RFC states it. "Not possible" (`!may`)
-/// includes §6.1's retention (`kp_prev_due`): while no packet under the current keys was opened, another update would
-/// drop old keys that must stay, so near the confidentiality limit the close is allowed though a packet of this phase
-/// was acknowledged.
+/// AEAD_LIMIT_REACHED's acceptance clause (rule 5), the close's trigger as the RFC states it.
 pub open spec fn allowed_aead_limit_err(failed: nat, sent: nat, may: bool) -> bool {
     ||| failed > integ_limit()  // rfc-quantity: failed: RFC 9001 §6.6's "received packets that fail authentication within the connection, across all keys", SpecKeyPhase::failed
     ||| sent >= ku_close_at()  // rfc-quantity: sent: RFC 9001 §6.6's "number of encrypted packets for each set of keys" for the current keys, SpecKeyPhase::sent
@@ -428,6 +433,42 @@ pub proof fn lemma_allowed_aead_limit_err_rejects()
         !allowed_aead_limit_err(0, 0, false),
         !allowed_aead_limit_err(0, ku_close_at() as nat, true),
         allowed_aead_limit_err(integ_limit() + 1, 0, true),
+{
+}
+
+/// `may_initiate` with the retention counted from the update alone (`until`, `rotated`'s 3 PTO), whether or not a packet
+/// under the current keys was opened: what §6.1's MUST rules out.
+pub open spec fn may_initiate_by_clock(v: SpecKeyPhase, confirmed: bool, acked: Option<u64>, now: u64, until: u64) -> bool {
+    &&& confirmed
+    &&& v.first_tx matches Some(f) && acked matches Some(a) && a >= f
+    &&& v.prev_rx is None || now >= until
+}
+
+/// Rule 5 for the retention in `may_initiate`. First, the state it adds to AEAD_LIMIT_REACHED's acceptance exists: `w`,
+/// confirmed, a packet of the phase acknowledged, none received, at `ku_close_at`. Then nothing else is added, for any
+/// state, against the clock alone: only that state, or a first packet of the phase opened less than 3 PTO ago (§6.5's
+/// wait, which now starts at that packet).
+pub proof fn lemma_may_initiate_rejects(cur: SpecKeyPair, next: SpecKeyPair, nn: SpecKeyPair)
+    ensures
+        ({
+            let w = SpecKeyPhase { first_tx: Some(7), sent: ku_close_at(), ..rotated(kp_init(cur, next), nn, 0, 1) };
+            &&& hp_same(cur, next) && hp_same(next, nn) ==> kp_inv(w)
+            &&& w.first_rx is None
+            &&& !may_initiate(w, true, Some(7), 3)
+            &&& may_initiate_by_clock(w, true, Some(7), 3, 3)
+            &&& allowed_aead_limit_err(0, w.sent, may_initiate(w, true, Some(7), 3))
+            &&& !allowed_aead_limit_err(0, w.sent, may_initiate_by_clock(w, true, Some(7), 3, 3))
+        }),
+        forall|v: SpecKeyPhase, confirmed: bool, acked: Option<u64>, now: u64, until: u64|
+            allowed_aead_limit_err(v.failed, v.sent, #[trigger] may_initiate(v, confirmed, acked, now))
+                && !allowed_aead_limit_err(v.failed, v.sent, #[trigger] may_initiate_by_clock(v, confirmed, acked, now, until))
+                ==> {
+                &&& v.sent >= ku_close_at()
+                &&& confirmed
+                &&& v.first_tx is Some && acked is Some && acked->0 >= v.first_tx->0
+                &&& v.prev_rx is Some
+                &&& v.first_rx is None || now < v.prev_until
+            },
 {
 }
 
