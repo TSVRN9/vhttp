@@ -15,6 +15,9 @@ cost-root ct_rel::rel_box_drop
 cost-root ct_rel::rel_box_new
 cost-root ct_rel::rel_copy
 cost-root ct_rel::rel_extend
+cost-root ct_rel::rel_alloc
+cost-root ct_rel::rel_alloc_beside
+cost-root ct_rel::rel_tick_once
 cost-root ct_rel::rel_tracked_args
 cost-root ct_rel::rel_mint_root
 cost-root ct_rel::rel_mint_twice

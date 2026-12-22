@@ -8,7 +8,7 @@
 # the real tree's E9 report against tools/ct-driver/expected-e9.txt; the selftest vectors
 # (tools/ct-driver/selftest.txt) over crypto and over the parser crates (wire, h3, quic); the
 # fixtures' and the parser targets' step bounds against their expected-cost.txt; the relative-cost fixtures
-# (tools/ct-fixtures/rel) against expected-cost-rel.txt; crypto's roots
+# (tools/ct-fixtures/rel) against expected-cost-rel.txt; every shipped fn that takes the Budget against expected-budget.txt; crypto's roots
 # (all must be ok) with every `checked` line pinned by tools/ct-driver/expected-labels.txt; the
 # negative control (--cfg ct_negative; exactly its one reject); the glue roots of tls, quictls and quic (9t3) and
 # shell's RSA key checks (SH-CT), each crate's in its own run, all ok, their `checked` lines pinned by
@@ -362,6 +362,40 @@ cost_no_missing "$fx/rel-turn/manifest.txt" "$r"
 LC_ALL=C sort "$r" > "$CT_OUT/rel-turn/costrel-lines.txt"
 diff -u "$fx/expected-cost-rel-turn.txt" "$CT_OUT/rel-turn/costrel-lines.txt" || fail "rel-turn fixture: lines differ from expected-cost-rel-turn.txt"
 echo "ct-check: turn-root fixture $(wc -l < "$fx/expected-cost-rel-turn.txt" | tr -d ' ')"
+
+# The coverage control: the same run without rel_alloc's cost-root must be refused, naming it (budget_cover::uncovered).
+grep -v '^cost-root ct_rel::rel_alloc$' "$rx/manifest.txt" > "$CT_OUT/rel/manifest-uncovered.txt"
+if hang $t "$front_bin" costrel "$CT_OUT/rel/mir-ct_rel.json" "$CT_OUT/rel/uncovered.txt" "$CT_OUT/rel/manifest-uncovered.txt" 2> "$CT_OUT/rel/uncovered.log"; then
+    fail "costrel: a budgeted fn that is no cost-root was accepted"
+fi
+grep -qF 'a fn that takes the Budget is no cost-root: ct_rel::rel_alloc' "$CT_OUT/rel/uncovered.log" || fail "costrel: the uncovered run failed for another reason: $(cat "$CT_OUT/rel/uncovered.log")"
+
+# Every shipped fn that takes the Budget (carryover sc-budget-unticked), as a relative-cost root over the shipped dumps.
+# The verified pipeline refuses a crate with a budgeted item that is no cost-root (budget_cover::budget_covered), so a new
+# one must be added to expected-budget.txt, whose lines are both the roots and their pinned verdicts: `cost-rel <path>`
+# (its ticks pay its steps, `cost_rel_mir`: an unticked loop or a budget-less callee's work makes it `none .. Unpaid*`),
+# or `none <path> <kind>`: `Unresolved` and `Unsupported` are bodies the MIR model does not cover (sc-budget-roots), and
+# `Unpaid*` work no tick pays. The unpaid lines are capped at the six known: tick the work, never raise the cap.
+xb=$ct/expected-budget.txt
+b=$CT_OUT/budget
+rm -rf "${b:?}"
+mkdir -p "$b"
+{ echo 'translate-crate verus_builtin'; sed -nE 's/^cost-rel (.*)$/cost-root \1/p; s/^none (.*) [A-Za-z]+$/cost-root \1/p' "$xb"; } > "$b/manifest.txt"
+[ "$(grep -c '^cost-root ' "$b/manifest.txt")" -eq "$(wc -l < "$xb")" ] || fail "expected-budget.txt: a line is neither 'cost-rel PATH' nor 'none PATH KIND'"
+# one front per crate, side by side (quic's is the longest, 95 s of CPU)
+pids=
+for c in byteq wire h3 quic quictls tls shell; do
+    front 1500 costrel "$shp/mir-$c.json" "$b/$c.txt" "$pm" "$b/manifest.txt" &
+    pids="$pids $!"
+done
+bad=0
+for p in $pids; do wait "$p" || bad=1; done
+[ "$bad" -eq 0 ] || fail "budget: a costrel run failed (above)"
+cat "$b/byteq.txt" "$b/wire.txt" "$b/h3.txt" "$b/quic.txt" "$b/quictls.txt" "$b/tls.txt" "$b/shell.txt" | sed -E 's/^(cost-rel .*) k1=[0-9]+ k0=[0-9]+$/\1/; s/^(none .*) (Unsupported|Unresolved) .*$/\1 \2/' | LC_ALL=C sort > "$b/verdicts.txt"
+diff -u "$xb" "$b/verdicts.txt" || fail "budget: verdicts differ from expected-budget.txt (a cost-rel line that became Unpaid has work no tick pays: tick it)"
+nu=$(grep -c ' Unpaid[A-Za-z]*$' "$xb" || true)
+[ "$nu" -le 6 ] || fail "budget: $nu unpaid fns, at most 6 allowed"
+echo "ct-check: budget $(grep -c '^cost-rel ' "$xb")/$(wc -l < "$xb" | tr -d ' ') budgeted fns paid by their ticks ($nu unpaid)"
 
 # The parser targets' step bounds: tools/ct-driver/cost-targets.txt through wire, h3 and quic. A
 # header index moves with any edit to the function, so NotCounted payloads are stripped here (the

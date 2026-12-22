@@ -1034,7 +1034,7 @@ fn x_angle_frames(name: &[u8], root: &[u8]) -> (r: bool)
     x_eq_at(root, 0, name, 0, h) && x_eq_at(root, root.len() - tl, name, t, tl)
 }
 
-fn x_item_ghost(m: &MirCrate, k: usize) -> (r: bool)
+pub fn x_item_ghost(m: &MirCrate, k: usize) -> (r: bool)
     requires k < m.items@.len(),
     ensures r == item_ghost(*m, k as int),
 {
