@@ -338,6 +338,8 @@ pub proof fn lemma_rx_post(
     ensures
         rx_post(v0, v, d, path, now, r, s1, s2, s2b),
 {
+    hide(qsg_core_ok);
+    hide(quic::api::conn::conn_inv);
     reveal(rx_post);
     reveal(rx_step_post);
     reveal(refeed_maybe);

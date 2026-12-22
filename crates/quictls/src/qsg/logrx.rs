@@ -60,6 +60,7 @@ pub proof fn lemma_quiet_one(o: SpecQuicServer, n: SpecQuicServer, e: TlsCall)
     lemma_told_logged(o.log, e, o.tls);
     if qsg_core_ok(o) {
         lemma_told_entry(o, n, e, Level::Initial, Seq::empty(), answers(o.log).len() as int);
+        lemma_new_data_push(o.log, o.tls, n.tls, e);
         reveal(qsg_log_ok);
         assert forall|i: int| 0 <= i < n.log.len() && i < o.log.len() implies #[trigger] n.log[i] == o.log[i] by {}
     }
@@ -442,6 +443,31 @@ pub proof fn lemma_receive_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, p
     b
 }
 
+/// A refeed that did something is `on_datagram` on the packets the walk opened under the 1-RTT keys alone.
+#[verifier::spinoff_prover]
+proof fn lemma_refeed_walk(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecQuicServer)
+    -> (r: (Seq<SpecPlain>, Option<(u64, SpecPlain)>))
+    requires
+        v.keys.len() == 3,
+        h3s_step_refeed_kp(v.h3s, v.keys, v.kp, v.failed_lh, nn, d, path, now, rand, m.h3s, m.kp, m.failed_lh),
+        m.h3s.conn != v.h3s.conn,
+    ensures
+        walk_ok(d, refeed_keys(v), v.kp, largest3(v.h3s.conn), r.0, r.1),
+        conn_step_on_datagram(v.h3s.conn, m.h3s.conn, path, 0, r.0, r.1, now, rand),
+{
+    hide(conn_step_on_datagram);
+    reveal(h3s_step_refeed_kp);
+    let c0 = v.h3s.conn;
+    let rx = rx_of_kp(c0, seq![None, None, v.keys[2]], v.kp, v.failed_lh, nn, d, now).0;
+    lemma_walk_opened(d, refeed_keys(v), v.kp, v.failed_lh, largest3(c0), nn, now, c0.v_pto_spec());
+    (rx.packets, rx.error)
+}
+
+/// The keys a refeed opens under.
+spec fn refeed_keys(v: SpecQuicServer) -> Seq<Option<SpecKeyPair>> {
+    rx_keys(seq![None, None, v.keys[2]], v.h3s.conn.v_live(PacketKind::OneRtt))
+}
+
 /// The log after the refeed's.
 #[verifier::spinoff_prover]
 pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>, m: SpecQuicServer)
@@ -455,18 +481,16 @@ pub proof fn lemma_refeed_log(v: SpecQuicServer, nn: SpecKeyPair, d: Seq<u8>, pa
     ensures
         logs(v, m.h3s.conn, b, d),
 {
-    reveal(h3s_step_refeed_kp);
+    hide(conn_step_on_datagram);
+    hide(qsg_core_ok);
     let (c0, n) = (v.h3s.conn, m.h3s.conn);
-    let k1 = seq![None, None, v.keys[2]];
-    let ks = rx_keys(k1, c0.v_live(PacketKind::OneRtt));
     if n == c0 {
         lemma_logs_none(v, n, d);
         v.log
     } else {
-        let rx = rx_of_kp(c0, k1, v.kp, v.failed_lh, nn, d, now).0;
+        let (ps, e) = lemma_refeed_walk(v, nn, d, path, now, rand, m);
         lemma_keys_from(v);
-        lemma_walk_opened(d, ks, v.kp, v.failed_lh, largest3(c0), nn, now, c0.v_pto_spec());
-        lemma_dgram_log(v, ks, d, rx.packets, rx.error, n, path, 0, now, rand)
+        lemma_dgram_log(v, refeed_keys(v), d, ps, e, n, path, 0, now, rand)
     }
 }
 
