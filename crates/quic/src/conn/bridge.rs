@@ -1843,6 +1843,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_paths_kept(old.view_spec(), new.view_spec()),
         conn_sent_held(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
+        conn_limited(new.view_spec(), match r { Some(d) => Some(d@), None => None }),
         crate::api_spec::crypto_log::hs_same(old.view_spec(), new.view_spec()),
         close_tx_ok(old.view_spec(), match r { Some(d) => Some(d@), None => None }),
     ensures

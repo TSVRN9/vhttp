@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index 25457ed4..e8d29425 100644
+index e19dd5e8..d1064541 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -830,7 +830,7 @@ impl CryptoStream {
+@@ -836,7 +836,7 @@ impl CryptoStream {
          }
          // `h` counts the unread in-order run `[base, contig)` too (`lemma_ooo_count`).
          let io = self.contig - self.base;

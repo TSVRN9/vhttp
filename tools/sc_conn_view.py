@@ -290,7 +290,7 @@ PATHS_STEP = {
     'accept': ['conn_accept_paths(r, path)', 'conn_accept_tp(r, first.dcid, local_tp)'],
     'on_datagram': ['conn_paths_within(old, new, path)'],
     'on_timeout': ['conn_paths_kept(old, new)'],
-    'poll_transmit': ['conn_paths_kept(old, new)', 'conn_sent_held(old, r)'],
+    'poll_transmit': ['conn_paths_kept(old, new)', 'conn_sent_held(old, r)', 'conn_limited(new, r)'],
 }
 # RFC 9001 §4.9 (api_spec/crypto_log.rs): which ops end the handshake or process a Handshake packet, so that the CRYPTO
 # bytes TLS writes find their space live. Every other op's frame keeps `live.complete` and `recv_h`.
