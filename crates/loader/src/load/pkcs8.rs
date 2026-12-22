@@ -1356,11 +1356,11 @@ mod tests {
     #[test]
     fn key_and_cert_files() {
         let k = std::fs::read("../os/tests/data/key.pem").unwrap();
-        let blocks = pem(&k).0.unwrap();
+        let blocks = pem(&k, Tracked::assume_new()).0.unwrap();
         assert_eq!(blocks.len(), 1);
         assert!(matches!(pkcs8(&blocks[0].der).0, Some(KeyDer::P256 { .. })));
         let c = std::fs::read("../os/tests/data/cert.pem").unwrap();
-        assert!(!pem(&c).0.unwrap().is_empty());
+        assert!(!pem(&c, Tracked::assume_new()).0.unwrap().is_empty());
     }
 
     #[test]

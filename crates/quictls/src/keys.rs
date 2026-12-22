@@ -1,7 +1,6 @@
 //! QUIC Initial secrets and packet keys (RFC 9001 §5.1, §5.2), for any destination connection ID.
 use tls::hkdf_label::*;
 use tls::label_block::*;
-use byteq::wipe::*;
 #[allow(unused_imports)]
 use crypto::hkdf::*;
 use quic::aead::*;

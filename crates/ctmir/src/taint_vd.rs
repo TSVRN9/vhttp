@@ -7,7 +7,7 @@ use crate::json_inj::jeq;
 use crate::json::*;
 use crate::look::*;
 use crate::lower::FnInfo;
-use crate::lower_fn::{attrs_of, param_names, root_inst};
+use crate::lower_fn::{attrs_of, item_root_x, param_names};
 use crate::mir::*;
 use crate::pipeline::{attrs_for, cat};
 #[allow(unused_imports)]
@@ -221,6 +221,7 @@ fn x_unit_ty(m: &MirCrate, t: Ty) -> (r: bool)
                 let n = a.name.as_slice();
                 bytes_eq(n, b"vstd::prelude::Ghost") || bytes_eq(n, b"vstd::prelude::Tracked")
                     || bytes_eq(n, b"vest_lib::prelude::Ghost") || bytes_eq(n, b"vest_lib::prelude::Tracked")
+                    || bytes_eq(n, b"verus_builtin::Ghost") || bytes_eq(n, b"verus_builtin::Tracked")
             },
             None => false,
         },
@@ -295,14 +296,14 @@ fn root_table(ms: &Vec<MirCrate>, pol: &Policy) -> (rt: Vec<(Vec<u8>, Vec<bool>)
             decreases pol.roots.len() - k,
         {
             let p = &pol.roots[k];
-            if let Ok(j) = root_inst(m, p.as_slice()) {
+            if let Ok(j) = item_root_x(m, p.as_slice()) {
                 if bytes_eq(x_fn_path(m, j).as_slice(), p.as_slice()) {
                     if let Some(b) = x_inst_body(m, j) {
                         if let Some(v) = root_okp(m, pol, j, b) {
                             let ghost o = rt@;
                             rt.push((copy(p), v));
                             proof {
-                                assert(root_of(ms@[y as int], rtv(rt@)[o.len() as int].0, j as nat));
+                                assert(item_root(ms@[y as int], rtv(rt@)[o.len() as int].0, j as nat));
                                 assert forall|r: int| 0 <= r < rt@.len() implies root_entry(ms@, *pol, #[trigger] rtv(rt@)[r]) by {
                                     if r < o.len() { assert(rtv(rt@)[r] == rtv(o)[r]); }
                                 }

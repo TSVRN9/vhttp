@@ -344,14 +344,13 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 proof {
                     assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
                 }
-                wipe32(&mut sn.0);
-                wipe32(&mut sn.1);
-                next.wipe();
+                wipe_sec(&mut sn, Tracked(b));
+                wipe_pair(&mut next, Tracked(b));
                 assert(sn.0@ == zeroed(32) && sn.1@ == zeroed(32) && next@.rx.key == zeroed(16));
             },
         }
         // the slots hold the keys now
-        kp.wipe();
+        wipe_pair(&mut kp, Tracked(b));
         assert(kp@.rx.key == zeroed(16) && kp@.tx.key == zeroed(16));
         proof {
             assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());

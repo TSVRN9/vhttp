@@ -182,38 +182,6 @@ pub fn hkdf_expand_label_w(secret: &[u8; 32], label: &[u8], context: &[u8], len:
     (r, Ghost(wl + we))
 }
 
-/// HKDF-Expand-Label with Length = Hash.length = 32, as an array.
-#[ct::secret(secret, context)] #[ct::public(label)]
-pub fn hkdf_expand_label_32(secret: &[u8; 32], label: &[u8], context: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: [u8; 32])
-    requires
-        old(bud).n() >= c_expand_label(label@.len(), context@.len(), 32) + 32,
-        label_ok(label@),
-        context@.len() <= 255,
-    ensures
-        r@ == spec_hkdf_expand_label(secret@, label@, context@, 32),
-        old(bud).n() - final(bud).n() <= c_expand_label(label@.len(), context@.len(), 32) + 32,
-{
-    hkdf_expand_label_32_w(secret, label, context, Tracked(bud)).0
-}
-
-/// `hkdf_expand_label_32`, with its work: the expansion and the 32-octet copy.
-#[ct::secret(secret, context)] #[ct::public(label)]
-pub fn hkdf_expand_label_32_w(secret: &[u8; 32], label: &[u8], context: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: ([u8; 32], Ghost<nat>))
-    requires
-        old(bud).n() >= c_expand_label(label@.len(), context@.len(), 32) + 32,
-        label_ok(label@),
-        context@.len() <= 255,
-    ensures
-        r.0@ == spec_hkdf_expand_label(secret@, label@, context@, 32),
-        r.1@ <= c_expand_label(label@.len(), context@.len(), 32) + 32,
-        final(bud).n() == old(bud).n() - r.1@,
-{
-    let (mut v, Ghost(we)) = hkdf_expand_label_w(secret, label, context, 32, Tracked(bud));
-    let (r, Ghost(wt)) = take32(&mut v, Tracked(bud));
-    assert(v@ == zeroed(32));
-    (r, Ghost(we + wt))
-}
-
 /// Over fixed blocks (`label_block`): §7.1's labels are at most 12 octets.
 #[ct::secret(secret, transcript_hash)] #[ct::public(label)]
 pub fn derive_secret(secret: &[u8; 32], label: &[u8], transcript_hash: &[u8; 32], Tracked(bud): Tracked<&mut Budget>) -> (r: [u8; 32])

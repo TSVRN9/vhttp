@@ -2229,7 +2229,7 @@ fn insert_sorted(v: &mut Vec<Vec<u8>>, x: Vec<u8>)
 pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Result<Vec<u8>, Vec<u8>>)
     ensures
         r is Ok ==> report_sound(dump@, manifests@, *mode, r->Ok_0@),
-        // a relative-cost run leaves no budgeted item out
+        // a relative-cost run leaves no budgeted body out
         r is Ok && *mode is CostRel ==> exists|j: Json, m: MirCrate, pol: Policy|
             #![trigger decode_crate(j, m), policy_of(views(manifests@), pol)]
             print(j) == dump@ && decode_crate(j, m) && policy_of(views(manifests@), pol)
@@ -2282,7 +2282,7 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
         },
         Mode::CostRel => {
             if let Some(q) = crate::budget_cover::uncovered(&m, &pol) {
-                return Err(cat(b"a fn that takes the Budget is no cost-root: ", m.insts[q].key.as_slice()));
+                return Err(cat(b"a fn that takes the Budget is no cost-root: ", crate::budget_cover::x_root_name(&m, q).as_slice()));
             }
             let mut k: usize = 0;
             while k < pol.cost_roots.len()
@@ -2290,7 +2290,9 @@ pub fn pipeline(dump: &[u8], manifests: &Vec<Vec<u8>>, mode: &Mode) -> (r: Resul
                 decreases pol.cost_roots.len() - k,
             {
                 if has_prefix_root(&pol.cost_roots[k], &m.crate_name) || crate::budget_cover::own_key(&m, &pol.cost_roots[k]) {
-                    cost_rel_root(&m, &pol, &pol.cost_roots[k], &mut keys, &mut acc)?;
+                    // a key map per root: two roots' programs may read one generic key at different types
+                    let mut ks: Keys = Vec::new();
+                    cost_rel_root(&m, &pol, &pol.cost_roots[k], &mut ks, &mut acc)?;
                 }
                 k += 1;
             }

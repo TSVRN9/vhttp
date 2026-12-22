@@ -165,30 +165,6 @@ pub fn hkdf_extract(salt: &[u8], ikm: &[u8], Tracked(bud): Tracked<&mut Budget>)
     hmac_sha256(salt, ikm, Tracked(bud))
 }
 
-/// RFC 5869 §2.2, with its work.
-#[ct::secret(salt, ikm)]
-pub fn hkdf_extract_work(salt: &[u8], ikm: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: ([u8; 32], Ghost<nat>))
-    requires
-        old(bud).n() >= 3 * (salt@.len() + ikm@.len()) + 1400,
-        salt@.len() <= MAX_INPUT_LEN,
-        ikm@.len() <= MAX_INPUT_LEN,
-    ensures
-        r.0@ == spec_hkdf_extract(salt@, ikm@),
-        // RFC 5869 §2.2: an empty salt is the absent salt, HashLen zeros
-        salt@.len() == 0 ==> r.0@ == spec_hkdf_extract(Seq::new(32, |i: int| 0u8), ikm@),
-        // one HMAC (one unit per loop iteration)
-        r.1@ <= 3 * (salt@.len() + ikm@.len()) + 1400,
-        final(bud).n() == old(bud).n() - r.1@,
-{
-    proof {
-        lemma_hkdf_extract_absent_salt(ikm@);
-        if salt@.len() == 0 {
-            assert(salt@ =~= Seq::<u8>::empty());
-        }
-    }
-    hmac_sha256_work(salt, ikm, Tracked(bud))
-}
-
 /// RFC 5869 §2.3; verified against spec_hkdf_expand. 8160 = 255 * HashLen is the output bound.
 #[ct::secret(prk, info)] #[ct::public(len)]
 pub fn hkdf_expand(prk: &[u8], info: &[u8], len: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>)

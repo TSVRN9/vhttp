@@ -166,7 +166,7 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
         q
     }
 
-    /// Where `PeerParams` is in `ev`, if it is.
+    /// Where `PeerParams` is in `ev`, if it is: one unit an event.
     fn find(ev: &CapVec<TlsEvent>, Tracked(b): Tracked<&mut Budget>) -> (r: Option<usize>)
         requires
             ev.wf(),
@@ -185,10 +185,10 @@ impl<'a, T: TlsApi<'a>> TlsTp<T> {
                 ev.wf(),
                 ev@.len() <= EV_CAP,
                 old(b).n() >= 0x20,
-                old(b).n() - b.n() == i,
+                b.n() == old(b).n() - i,
                 i <= ev@.len(),
                 forall|j: int| 0 <= j < i ==> !((#[trigger] tls_events(ev@)[j]) is PeerParams),
-            decreases ev@.len() - i,
+            decreases b.n(),
         {
             tick(Tracked(b), 1);
             assert(tls_events(ev@)[i as int] == ev@[i as int].deep_view());

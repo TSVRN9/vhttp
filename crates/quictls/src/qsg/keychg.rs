@@ -37,11 +37,11 @@ use crate::glue::level_rank;
 
 verus! {
 
-/// Whether `ev` holds `Secrets { Handshake }`, and whether it holds `Complete`.
+/// Whether `ev` holds `Secrets { Handshake }`, and whether it holds `Complete`: one unit an event.
 pub fn key_events(ev: &CapVec<TlsEvent>, Tracked(b): Tracked<&mut Budget>) -> (r: (bool, bool))
     requires
-        old(b).n() >= ev@.len(),
         ev.wf(),
+        old(b).n() >= ev@.len(),
     ensures
         r == v_spec_key_events(tls_events(ev@)),
         old(b).n() - final(b).n() == ev@.len(),
@@ -54,10 +54,10 @@ pub fn key_events(ev: &CapVec<TlsEvent>, Tracked(b): Tracked<&mut Budget>) -> (r
             ev.wf(),
             i <= ev@.len(),
             old(b).n() >= ev@.len(),
-            old(b).n() - b.n() == i,
+            b.n() == old(b).n() - i,
             hs == exists|j: int| 0 <= j < i && #[trigger] spec_secrets_level(tls_events(ev@)[j], Level::Handshake),
             done == exists|j: int| #![trigger tls_events(ev@)[j]] 0 <= j < i && tls_events(ev@)[j] is Complete,
-        decreases ev@.len() - i,
+        decreases b.n(),
     {
         tick(Tracked(b), 1);
         let ghost dv = tls_events(ev@);
