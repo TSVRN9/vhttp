@@ -15,6 +15,7 @@ Judged as someone choosing a database would. In this order; each line is true wh
 | log records that hold what changed in a page, not all of it (`pager/interface.md`): a commit of one row writes 15 KiB, was 28; SQLite 9 | *done* |
 | the log is emptied during a flush, outside the lock (`kvdb/threads.md`) | *done* |
 | one flush a commit without a new premise (below) | designed; a second format, since it gives up noticing a lost last write |
+| a file from anywhere as a SQL database, or a refusal (`dbkv::session::adopt`, below) | *done* |
 | what a reader of `README.md` could believe that `dbkv::db::theorem` does not say (below) | in work |
 
 **State** (whoever picks this up): a commit with a line `Ready: <sha>` passed the gate on five seeds; what is after it may not have.  Verify whole crates after a change to a trait of `dbspec::seams` or `db_txn::store`, not only the modules touched.
@@ -28,6 +29,13 @@ Found by reading each sentence of `README.md` and asking which `ensures` it is:
   `Sql::answered` now, and `Sql::one_more` says that a call commits one transaction at most, after all others.
 - *"What was deleted leaves no page lost"* and how much fits: `lemma_space`, tied to the size of the file by its header (`sized`).
 - Said by no theorem, and said so in the README: that `Full` is not said too early in practice, that a full database can be emptied, time, what `db-guard`, the backup's file handling and the shell do.
+
+## A SQL file that nobody vouches for
+
+`Sql::open` requires that the file holds tables, which plain Rust cannot be made to keep. A verified check of the layout would need a decoder of schemas, rows and index entries proved right on any bytes, and
+each clause of `table_wf` checked. Instead: a reader that nobody trusts turns the entries into ordinary statements, a new database (the model) runs them, and `Sql::adopt` compares both entry by entry, each way.
+The model holds tables because every `Sql` does, so the file does too if they are equal. That is some 100 lines of proof, and stays right when the layout changes. It works because the layout is canonical
+(`rel::lemma_same_map`): the same tables are the same entries, whatever statements led to them. The price is time and a second file. Opening one's own files stays as fast as it is.
 
 ## One flush a commit, on the premises there are
 

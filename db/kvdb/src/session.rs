@@ -16,6 +16,7 @@
 //!   caught. Then the `Sql` must not be used again.
 //! * The log has the transactions of BEGIN and COMMIT and the statements that ran alone; what a statement answered is also in `run`'s own
 //!   clause (`answered`). Each `open` begins a new log.
+pub mod adopt;
 pub mod copy;
 
 use crate::again::*;
