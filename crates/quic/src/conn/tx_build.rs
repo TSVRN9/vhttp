@@ -2099,6 +2099,32 @@ impl Connection {
         }
     }
 
+    /// `poll_transmit_body_b` from Draining or Closed (split for the rlimit): nothing is sent.
+    #[verifier::spinoff_prover]
+    fn poll_silent(&mut self, now: u64) -> (r: Option<OutDatagram>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(self).phase_spec() is Draining || old(self).phase_spec() is Closed,
+        ensures
+            r is None,
+            Connection::tx_frame(Connection { polled: Ghost(Seq::empty()), ..*old(self) }, *final(self)),
+            Self::poll_transmit_ensures(*old(self), *final(self), now, r),
+            Connection::close_tx(*old(self), r),
+            Connection::streams_tx(*old(self), *final(self)),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
+        if now > self.now {
+            self.now = now;
+        }
+        self.polled = Ghost(Seq::empty());
+        proof {
+            Connection::lemma_stx_cut(*old(self), *self);
+            Connection::lemma_probes_out_shut(*self);
+        }
+        None
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn poll_transmit_body_b(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
@@ -2168,8 +2194,17 @@ impl Connection {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
         let ghost o = *old(self);
         let ghost n0 = now;
-        if matches!(self.lc.phase(), Phase::Closing) {
-            return self.poll_closing_b(now);
+        match self.lc.phase() {
+            //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.2
+            //# While otherwise identical to the closing state, an
+            //# endpoint in the draining state MUST NOT send any packets.
+            Phase::Draining | Phase::Closed => {
+                return self.poll_silent(now);
+            },
+            Phase::Closing => {
+                return self.poll_closing_b(now);
+            },
+            Phase::Open => {},
         }
         proof {
             reveal(Connection::path_rules);
@@ -2178,25 +2213,6 @@ impl Connection {
             self.now = now;
         }
         self.polled = Ghost(Seq::empty());
-        match self.lc.phase() {
-            //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.2
-            //# While otherwise identical to the closing state, an
-            //# endpoint in the draining state MUST NOT send any packets.
-            Phase::Draining | Phase::Closed => {
-                proof {
-                    Connection::lemma_stx_cut(*old(self), *self);
-                    Connection::lemma_probes_out_shut(*self);
-                }
-                return None;
-            },
-            Phase::Closing => {
-                proof {
-                    assert(false);
-                }
-                return None;
-            },
-            Phase::Open => {},
-        }
         //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
         //# If the packet number for sending
         //# reaches 2^62-1, the sender MUST close the connection without sending
