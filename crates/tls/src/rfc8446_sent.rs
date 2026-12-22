@@ -343,6 +343,28 @@ proof fn lemma_entries_front(chain: Seq<Seq<u8>>)
     }
 }
 
+/// One entry with no extension, then entries that parse.
+proof fn lemma_cert_cons(cert: Seq<u8>, rest: Seq<u8>)
+    requires
+        1 <= cert.len() <= 0xff_ffff,
+        rfc_cert_list(rest) is Some,
+    ensures
+        rfc_cert_list(spec_vec_bytes(0xff_ffff, cert) + (spec_vec_bytes(0xffff, seq![]) + rest)) == Some(
+            seq![(cert, Seq::<u8>::empty())] + rfc_cert_list(rest)->Some_0,
+        ),
+{
+    hide(rfc_vec);
+    hide(spec_vec_bytes);
+    let e = Seq::<u8>::empty();
+    let r = spec_vec_bytes(0xffff, e) + rest;
+    let b = spec_vec_bytes(0xff_ffff, cert) + r;
+    crate::flight::lemma_vlen(0xff_ffff, cert);
+    lemma_vec_roundtrip(cert, r, 1, 0xff_ffff);
+    lemma_vec_roundtrip(e, rest, 0, 0xffff);
+    reveal_with_fuel(rfc_cert_list, 1);
+    assert(b.len() > 0);
+}
+
 pub proof fn lemma_cert_list_parse(chain: Seq<Seq<u8>>)
     requires
         forall|i: int| 0 <= i < chain.len() ==> 1 <= #[trigger] chain[i].len() <= 0xff_ffff,
@@ -350,19 +372,19 @@ pub proof fn lemma_cert_list_parse(chain: Seq<Seq<u8>>)
         rfc_cert_list(spec_cert_entries_bytes(chain)) == Some(plain_entries(chain)),
     decreases chain.len(),
 {
+    hide(rfc_vec);
+    hide(spec_vec_bytes);
     if chain.len() == 0 {
         assert(plain_entries(chain) =~= seq![]);
     } else {
         let t = chain.skip(1);
-        let e = Seq::<u8>::empty();
         lemma_entries_front(chain);
         assert forall|i: int| 0 <= i < t.len() implies 1 <= #[trigger] t[i].len() <= 0xff_ffff by {
             assert(t[i] == chain[i + 1]);
         }
         lemma_cert_list_parse(t);
-        lemma_vec_roundtrip(chain[0], spec_vec_bytes(0xffff, e) + spec_cert_entries_bytes(t), 1, 0xff_ffff);
-        lemma_vec_roundtrip(e, spec_cert_entries_bytes(t), 0, 0xffff);
-        assert(seq![(chain[0], e)] + plain_entries(t) =~= plain_entries(chain));
+        lemma_cert_cons(chain[0], spec_cert_entries_bytes(t));
+        assert(seq![(chain[0], Seq::<u8>::empty())] + plain_entries(t) =~= plain_entries(chain));
     }
 }
 
