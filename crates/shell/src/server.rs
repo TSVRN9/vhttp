@@ -24,6 +24,8 @@ use crate::units::*;
 use crate::cost::mem_shipped;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::wake::*;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crate::requests::{lemma_rested, rested};
 use byteq::budget::{mint, Budget};
 #[allow(unused_imports)]
 use quic::datagram::MAX_DATAGRAM;
@@ -247,6 +249,10 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             // `crate::wake`: every connection's deadline is in the timer index, and a turn with a
             // timer due moves a due one past the turn's clock.
             timers_armed(r.view()),
+            // `crate::requests`: no request is owed an answer once the backlog is empty, and only then the next turn waits
+            rested(r.view()),
+            // `crate::requests`: the next turn sleeps only if no request is owed an answer
+            rested(r.view()),
             r.now_spec() < u64::MAX && timer_due(s.view(), r.now_spec()) ==> woke_ok(s.view(), r.view()),
             // a stopping server: no new connection, and who was told or ended stays so
             told_kept(s.view(), r.view()),
@@ -308,6 +314,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
             lemma_told_trans(v0, v2, v3);
             lemma_told_trans(v0, v3, v4);
+            lemma_explained_held(v4, run4, units4);
+            lemma_rested(v4);
             if now < u64::MAX && timer_due(v0, now) {
                 let c = choose|c: ConnId| #[trigger] v0.timers.contains_key(c) && v0.timers[c] <= now;
                 assert(v2.timers.contains_key(c) && v2.timers[c] <= now);
@@ -411,6 +419,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             r.mem_len() <= MEM_TOTAL(),
             r.last_used() <= X_TURN(),
             timers_armed(r.view()),
+            // `crate::requests`: no request is owed an answer once the backlog is empty, and only then the next turn waits
+            rested(r.view()),
     {
         proof {
             use_type_invariant(&s);
@@ -422,6 +432,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
             assert(v0.hist.take(v0.hist.len() as int) =~= v0.hist);
             lemma_told_refl(v0);
             lemma_explained_server_ok(v0, run@, units@);
+            lemma_explained_held(v0, run@, units@);
+            lemma_rested(v0);
         }
         if !u.stopping() || !u.holds(c) {
             return Server { u, cfg, last_now, used: Ghost(0), run, units, rx, held };
@@ -442,6 +454,8 @@ impl<'a, U: Units<'a>> Server<'a, U> {
         proof {
             u.lemma_wf();
             lemma_told_trans(v0, v3, v4);
+            lemma_explained_held(v4, run4, units4);
+            lemma_rested(v4);
             lemma_explained_server_ok(v4, run4, units4);
             reveal(told_kept);
         }

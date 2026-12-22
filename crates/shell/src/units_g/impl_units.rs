@@ -901,7 +901,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         &&& pumped ==> a.backlog.items().len() > 0 && a.backlog.items()[0] == c as u32
         &&& kept ==> (self.backlog.items() == i1 || self.backlog.items() == i1.push(c as u32))
         &&& !kept ==> self.backlog.items() == i1
-        &&& kept && qs.last().v_conn_spec().v_phase_spec() is Closed ==> self.backlog.items().contains(c as u32)
+        &&& kept && work_due(qs.last()) ==> self.backlog.items().contains(c as u32)
         &&& self.free.wf() && self.free.cap() == MAX_CONNS
         &&& kept ==> self.free.items().len() + base0.slots.dom().len() == MAX_CONNS && forall|d: ConnId|
             d < MAX_CONNS ==> (#[trigger] self.free.items().contains(d as u32) <==> !base0.slots.contains_key(d))
@@ -1035,15 +1035,15 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             pumped ==> a.backlog.items().len() > 0 && a.backlog.items()[0] == c as u32,
             kept ==> (self.backlog.items() == i1 || self.backlog.items() == i1.push(c as u32)),
             !kept ==> self.backlog.items() == i1,
-            kept && qs.last().v_conn_spec().v_phase_spec() is Closed ==> self.backlog.items().contains(c as u32),
+            kept && work_due(qs.last()) ==> self.backlog.items().contains(c as u32),
         ensures
             base_ok(a.v@, base, c as u64),
             base.slots[c as u64].mem <= mem_conn(),
             forall|i: int| 0 <= i < base.backlog.len() ==> base.slots.contains_key(#[trigger] base.backlog[i]),
             forall|d: ConnId| #[trigger]
-                a.v@.slots.contains_key(d) && d != c as u64 && a.v@.slots[d].q.v_conn_spec().v_phase_spec() is Closed
+                a.v@.slots.contains_key(d) && d != c as u64 && work_due(a.v@.slots[d].q)
                     ==> base.backlog.contains(d),
-            kept && qs.last().v_conn_spec().v_phase_spec() is Closed ==> base.backlog.contains(c as u64),
+            kept && work_due(qs.last()) ==> base.backlog.contains(c as u64),
             !kept ==> !base.timers.contains_key(c as u64) && !base.backlog.contains(c as u64) && drop_ok(
                 base,
                 c as u64,
@@ -1133,7 +1133,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             pumped ==> a.backlog.items().len() > 0 && a.backlog.items()[0] == c as u32,
             kept ==> (self.backlog.items() == i1 || self.backlog.items() == i1.push(c as u32)),
             !kept ==> self.backlog.items() == i1,
-            kept && qs.last().v_conn_spec().v_phase_spec() is Closed ==> self.backlog.items().contains(c as u32),
+            kept && work_due(qs.last()) ==> self.backlog.items().contains(c as u32),
             // the free ring
             self.free.wf() && self.free.cap() == MAX_CONNS,
             kept ==> self.free.items().len() + base0.slots.dom().len() == MAX_CONNS && forall|d: ConnId|

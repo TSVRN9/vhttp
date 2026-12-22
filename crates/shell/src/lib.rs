@@ -14,6 +14,7 @@ pub mod handler;
 pub mod host;
 pub mod io;
 mod rfc9110;
+pub mod requests;
 pub mod server;
 pub mod sockaddr;
 pub mod sys;

@@ -461,6 +461,18 @@ pub proof fn lemma_explained_server_ok(v: SpecServer, run: Seq<SpecServer>, unit
     assert(server_ok_run(v.hist, v.cfg, run, units));
 }
 
+/// A run explaining the view holds every request h3 lets the application answer (`requests_ok`).
+pub proof fn lemma_explained_held(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        explained(v, run, units),
+    ensures
+        slots_held(v),
+{
+    reveal(explained);
+    reveal(requests_ok);
+    assert(slots_held(run[run.len() - 1]));
+}
+
 /// Boot's run: the booted view, then the DF request's result (`Server::boot`).
 pub proof fn lemma_explained_boot(s0: SpecServer, e: Ev, s1: SpecServer)
     requires

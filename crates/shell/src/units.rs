@@ -31,6 +31,8 @@ use byteq::budget::Budget;
 use quic::datagram::MAX_DATAGRAM;
 #[allow(unused_imports)]
 use quic::h3s_event::AppEvent;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quic::h3_server_api::h3s_req_due;
 use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api_spec::qs_step::{pump_step, timeout_step};
@@ -57,16 +59,25 @@ verus! {
 
 /// The invariants every `wf` implies, over the view: T7's per-slot bound (`mem_ok`), the size
 /// within `n_max()` (so `X_TURN` bounds every turn), every timer and backlog entry naming a slot (so a due timer or
-/// a backlog entry always has a slot step to take), and teardown's hook (rule 7): a Closed connection's slot is in the
-/// backlog ring until it is removed, so its drain steps are scheduled.
+/// a backlog entry always has a slot step to take), and every connection with work left on the backlog ring (`work_due`), so
+/// that the server sleeps on none.
 pub open spec fn units_inv(s: SpecServer) -> bool {
     &&& mem_ok(s)
     &&& s.size <= n_max()
     &&& forall|c: ConnId| #[trigger] s.timers.contains_key(c) ==> s.slots.contains_key(c)
     &&& forall|i: int| 0 <= i < s.backlog.len() ==> s.slots.contains_key(#[trigger] s.backlog[i])
-    &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) && s.slots[c].q.v_conn_spec().v_phase_spec() is Closed
+    &&& forall|c: ConnId| #[trigger] s.slots.contains_key(c) && work_due(s.slots[c].q)
         ==> s.backlog.contains(c)
     &&& hs_armed(s.slots, s.timers)
+}
+
+/// Connection `q` has work for the shell with no datagram and no timer: bytes received and not yet read, a request held that the
+/// application can answer now (C34), or its teardown, from Closed until its slot is removed (rule 7).
+#[verifier::opaque]
+pub open spec fn work_due(q: SpecQuicServer) -> bool {
+    ||| q.v_conn_spec().v_phase_spec() is Closed
+    ||| q.v_has_backlog_spec()
+    ||| h3s_req_due(q.h3s)
 }
 
 /// The handshake deadline (docs/rca/2026-12-22-handshake-no-deadline.md), per slot: it is `hs_deadline` of the slot's
@@ -579,7 +590,7 @@ pub proof fn sat_Units_timer(
         s.timers.contains_key(c),
         s.timers[c] <= now,
         timeout_step(s.slots[c].q, now, rand_of(rnd).conn, q1, ev),
-        q1.v_conn_spec().v_phase_spec() is Closed ==> s.backlog.contains(c),
+        work_due(q1) ==> s.backlog.contains(c),
     ensures
         ({
             let s2 = sat_moved(s, c, q1);
