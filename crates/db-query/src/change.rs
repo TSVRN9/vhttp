@@ -1,5 +1,6 @@
 //! Lists of rows put into a table and taken out again, in terms of `sem::insert_all` and `Seq::filter`.
 use crate::ast::Name;
+#[cfg(verus_only)]
 use crate::layout::*;
 use crate::map::*;
 use crate::schema::*;
@@ -7,6 +8,7 @@ use crate::sem::*;
 use crate::sort::*;
 use crate::store::*;
 use crate::val::*;
+#[cfg(verus_only)]
 use core::cmp::Ordering;
 use vstd::prelude::*;
 
@@ -349,6 +351,7 @@ fn put_one<M: OrderedMap>(m: &mut M, key: &Vec<u8>, r: &Row, Ghost(n): Ghost<Nam
         row_ok(db[n].schema, vals(r@)),
         !has_key(db[n].schema, cur, key_of(db[n].schema, vals(r@))),
     ensures
+        final(m).base() == old(m).base(),
         match x {
             Ok(_) => ready(*final(m), with_rows(db, n, insert_key(db[n].schema, cur, vals(r@)))),
             Err(_) => broken(*final(m)),
@@ -371,6 +374,7 @@ fn del_one<M: OrderedMap>(m: &mut M, key: &Vec<u8>, Ghost(r): Ghost<SRow>, Ghost
         key@ == row_key(n, key_of(db[n].schema, r)),
         !has_key(db[n].schema, cur, key_of(db[n].schema, r)),
     ensures
+        final(m).base() == old(m).base(),
         match x {
             Ok(_) => ready(*final(m), with_rows(db, n, cur)),
             Err(_) => broken(*final(m)),
@@ -395,6 +399,7 @@ pub fn del_rows<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, hs: &Vec<Ro
         fresh(sc@, base, rows(hs@).take(k as int)),
         ready(*old(m), with_rows(db, n, grow(sc@, base, rows(hs@).take(k as int)))),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(_) => ready(*final(m), with_rows(db, n, base)),
             Err(_) => broken(*final(m)),
@@ -411,6 +416,7 @@ pub fn del_rows<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, hs: &Vec<Ro
             w == rows(hs@),
             fresh(sc@, base, w.take(i as int)),
             ready(*m, with_rows(db, n, grow(sc@, base, w.take(i as int)))),
+            m.base() == old(m).base(),
         decreases i,
     {
         i -= 1;
@@ -435,6 +441,7 @@ pub fn put_rows<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, hs: &Vec<Ro
         fresh(sc@, base, rows(hs@)),
         ready(*old(m), with_rows(db, n, base)),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(_) => ready(*final(m), with_rows(db, n, grow(sc@, base, rows(hs@)))),
             Err(_) => broken(*final(m)),
@@ -451,6 +458,7 @@ pub fn put_rows<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, hs: &Vec<Ro
             w == rows(hs@),
             fresh(sc@, base, w),
             ready(*m, with_rows(db, n, grow(sc@, base, w.take(i as int)))),
+            m.base() == old(m).base(),
         decreases hs@.len() - i,
     {
         proof {
@@ -474,6 +482,7 @@ fn insert_one<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, r: &Row, Ghos
         r@.len() == sc@.cols.len(),
         ready(*old(m), with_rows(db, n, cur)),
     ensures
+        final(m).base() == old(m).base(),
         match x {
             Ok(_) => {
                 &&& row_ok(sc@, vals(r@))
@@ -518,6 +527,7 @@ pub fn insert_rows<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, new: &Ve
         wide(new@, sc@.cols.len()),
         ready(*old(m), with_rows(db, n, base)),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(_) => insert_all(sc@, base, rows(new@)) matches Ok(rs) && ready(*final(m), with_rows(db, n, rs)),
             Err(DbErr::Sql(e)) => insert_all(sc@, base, rows(new@)) == Err::<Seq<SRow>, SqlErr>(e) && ready(
@@ -544,6 +554,7 @@ pub fn insert_rows<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, sc: &Schema, new: &Ve
             w == rows(new@),
             fresh(sc@, base, w.take(i as int)),
             ready(*m, with_rows(db, n, grow(sc@, base, w.take(i as int)))),
+            m.base() == old(m).base(),
             insert_all(sc@, base, w) == insert_all(sc@, grow(sc@, base, w.take(i as int)), w.skip(i as int)),
         decreases new@.len() - i,
     {
@@ -587,11 +598,12 @@ proof fn lemma_insert_all_step(sc: SSchema, cur: Seq<SRow>, w: Seq<SRow>, i: int
 }
 
 /// Takes out every row, then the table itself.
-pub fn drop_rows<M: OrderedMap>(m: &mut M, name: &Vec<u8>, sc: &Schema, Ghost(db): Ghost<SDb>) -> (r: Result<(), M::Error>)
+pub fn drop_rows<M: OrderedMap>(m: &mut M, name: &Vec<u8>, Ghost(sc): Ghost<SSchema>, Ghost(db): Ghost<SDb>) -> (r: Result<(), M::Error>)
     requires
-        at_table(db, name@, sc@, head(true, name@)),
+        at_table(db, name@, sc, head(true, name@)),
         ready(*old(m), db),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(_) => ready(*final(m), db.remove(name@)),
             Err(_) => broken(*final(m)),
@@ -606,12 +618,14 @@ pub fn drop_rows<M: OrderedMap>(m: &mut M, name: &Vec<u8>, sc: &Schema, Ghost(db
     }
     loop
         invariant
-            at_table(db, n, sc@, hd@),
-            table_wf(tbl(sc@, cur)),
+            at_table(db, n, sc, hd@),
+            table_wf(tbl(sc, cur)),
             ready(*m, with_rows(db, n, cur)),
+            m.base() == old(m).base(),
         ensures
             cur.len() == 0,
             ready(*m, with_rows(db, n, cur)),
+            m.base() == old(m).base(),
         decreases cur.len(),
     {
         let ghost d2 = with_rows(db, n, cur);
@@ -622,7 +636,7 @@ pub fn drop_rows<M: OrderedMap>(m: &mut M, name: &Vec<u8>, sc: &Schema, Ghost(db
             assert(crate::codec::enc_vals(Seq::<SVal>::empty()) =~= Seq::<u8>::empty());
             assert(row_key(n, Seq::empty()) =~= hd@);
             if i > 0 {
-                assert(row_cmp(Seq::empty(), key_of(sc@, cur[0])) != Ordering::Greater);
+                assert(row_cmp(Seq::empty(), key_of(sc, cur[0])) != Ordering::Greater);
             }
         }
         match next_row(m, &hd, &hd, Ghost(n), Ghost(0), Ghost(d2)) {
@@ -630,7 +644,7 @@ pub fn drop_rows<M: OrderedMap>(m: &mut M, name: &Vec<u8>, sc: &Schema, Ghost(db
             Ok(None) => break,
             Ok(Some((k, _))) => {
                 proof {
-                    lemma_first(sc@, cur);
+                    lemma_first(sc, cur);
                 }
                 del_one(m, &k, Ghost(cur[0]), Ghost(n), Ghost(db), Ghost(cur.skip(1)))?;
                 proof {

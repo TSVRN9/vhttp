@@ -5,6 +5,7 @@ use crate::eval::*;
 use crate::schema::*;
 use crate::sem::*;
 use crate::sort::*;
+#[cfg(verus_only)]
 use crate::stage::*;
 use crate::val::*;
 use core::cmp::Ordering;

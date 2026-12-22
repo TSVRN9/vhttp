@@ -2,6 +2,7 @@
 use crate::eval::*;
 use crate::sem::*;
 use crate::sort::*;
+#[cfg(verus_only)]
 use crate::val::*;
 use vstd::prelude::*;
 

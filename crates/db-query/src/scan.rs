@@ -2,6 +2,7 @@
 //! primary key, ended early once LIMIT is reached.
 use crate::ast::Name;
 use crate::codec::*;
+#[cfg(verus_only)]
 use crate::layout::*;
 use crate::map::*;
 use crate::plan::*;
@@ -11,6 +12,7 @@ use crate::sort::*;
 use crate::stage::*;
 use crate::store::*;
 use crate::val::*;
+#[cfg(verus_only)]
 use core::cmp::Ordering;
 use vstd::prelude::*;
 
@@ -169,6 +171,7 @@ pub fn scan<M: OrderedMap>(m: &mut M, q: &Stage, s: &mut Sink, tabs: &Vec<Tab>, 
         d <= tabs@.len(),
         wide(old(s).rows@, q.out@.len()),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(_) => {
                 &&& ready(*final(m), db)
@@ -203,6 +206,7 @@ fn scan_row<M: OrderedMap>(m: &mut M, q: &Stage, s: &mut Sink, tabs: &Vec<Tab>, 
         d <= tabs@.len(),
         wide(old(s).rows@, q.out@.len()),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(_) => {
                 &&& ready(*final(m), db)
@@ -248,6 +252,7 @@ fn scan_table<M: OrderedMap>(
         wide(old(s).rows@, q.out@.len()),
         ts == tab_rows(tabs@, db).skip(d as int),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(_) => {
                 &&& ready(*final(m), db)
@@ -296,6 +301,7 @@ fn scan_table<M: OrderedMap>(
     loop
         invariant
             ready(*m, db),
+            m.base() == old(m).base(),
             m.view() == view0,
             tabs_ok(tabs@, db),
             d < tabs@.len() <= usize::MAX,
@@ -318,6 +324,7 @@ fn scan_table<M: OrderedMap>(
             steps(q@, s.acc(), cross_rows(w, rs.skip(i), ts)) == want,
         ensures
             ready(*m, db),
+            m.base() == old(m).base(),
             m.view() == view0,
             row@ == row0,
             wide(s.rows@, q.out@.len()),
@@ -395,6 +402,7 @@ pub fn collect_scan<M: OrderedMap>(m: &mut M, q: &Stage, tabs: &Vec<Tab>, Ghost(
         ready(*old(m), db),
         tabs_ok(tabs@, db),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(x) => ready(*final(m), db) && final(m).view() == old(m).view() && match x {
                 Ok(v) => collect(q@, cross(Seq::empty(), tab_rows(tabs@, db))) == Ok::<Seq<SRow>, SqlErr>(rows(v@)) && wide(

@@ -1,7 +1,9 @@
 //! The statement parser, category by category, and the proof that it decides `grammar::says`.
 use crate::ast::*;
+#[cfg(verus_only)]
 use crate::grammar::*;
 use crate::lex::*;
+#[cfg(verus_only)]
 use crate::parse_expr::*;
 use crate::syn::*;
 use crate::val::copy_bytes;
@@ -477,6 +479,14 @@ impl Syn for TableRef {
     }
 }
 
+proof fn lemma_after(x: K, r: Seq<STok>)
+    ensures
+        starts(k(x) + r, x),
+        (k(x) + r).skip(1) == r,
+{
+    assert((k(x) + r).skip(1) =~= r);
+}
+
 pub open spec fn p_join(s: Seq<STok>) -> Option<(SJoinItem, Seq<STok>)> {
     if starts(s, K::Comma) {
         match p_tref(s.skip(1)) {
@@ -547,17 +557,24 @@ impl Syn for JoinItem {
     }
 
     proof fn complete(v: SJoinItem, r: Seq<STok>) {
-        let s = y_join(v) + r;
+        hide(p_tref);
         match v.on {
             Some(e) => {
                 let u = k(K::On) + (y_expr(e) + r);
-                assert(s.skip(1) =~= y_tref(v.t) + u);
+                let w = k(K::On) + y_expr(e);
+                lemma_assoc(k(K::On), y_expr(e), r);
+                lemma_assoc(y_tref(v.t), w, r);
+                lemma_assoc(k(K::Join), y_tref(v.t) + w, r);
+                lemma_assoc(k(K::Join), y_tref(v.t), w);
+                lemma_assoc(k(K::Join) + y_tref(v.t), k(K::On), y_expr(e));
+                lemma_after(K::Join, y_tref(v.t) + u);
+                lemma_after(K::On, y_expr(e) + r);
                 TableRef::complete(v.t, u);
-                assert(u.skip(1) =~= y_expr(e) + r);
                 PExpr::complete(e, r);
             },
             None => {
-                assert(s.skip(1) =~= y_tref(v.t) + r);
+                lemma_assoc(k(K::Comma), y_tref(v.t), r);
+                lemma_after(K::Comma, y_tref(v.t) + r);
                 TableRef::complete(v.t, r);
             },
         }

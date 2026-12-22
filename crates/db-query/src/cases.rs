@@ -1,7 +1,11 @@
 //! `sem::sem`, one statement at a time.
+#[cfg(verus_only)]
 use crate::ast::*;
+#[cfg(verus_only)]
 use crate::change::kept;
+#[cfg(verus_only)]
 use crate::sem::*;
+#[cfg(verus_only)]
 use crate::val::*;
 use vstd::prelude::*;
 
@@ -149,6 +153,51 @@ pub proof fn lemma_no_table(f: SFrom, t: STableRef, on: Option<SExpr>, params: S
         !db.dom().contains(t.table) ==> add_table(f, t, on, params, db) == Err::<SFrom, SqlErr>(SqlErr::NoSuchTable),
 {
     hide(bind_cond);
+}
+
+pub proof fn lemma_sem_create(name: Name, cols: Seq<SColDef>, pk: Seq<Name>, params: Seq<SVal>, db: SDb)
+    ensures
+        sem(SStmt::Create { name, cols, pk }, params, db) == if db.dom().contains(name) {
+            Err(SqlErr::TableExists)
+        } else {
+            match make_schema(cols, pk) {
+                Err(e) => Err(e),
+                Ok(schema) => Ok((db.insert(name, STable { schema, rows: Seq::empty() }), SOut::Done)),
+            }
+        },
+{
+    hide(make_schema);
+    hide(plan_insert);
+    hide(insert_all);
+    hide(bind_select);
+    hide(run_query);
+    hide(bind_update);
+    hide(run_update);
+    hide(bind_cond);
+    hide(run_delete);
+    hide(collect);
+    hide(with_rows);
+}
+
+pub proof fn lemma_sem_drop(name: Name, params: Seq<SVal>, db: SDb)
+    ensures
+        sem(SStmt::Drop { name }, params, db) == if !db.dom().contains(name) {
+            Err(SqlErr::NoSuchTable)
+        } else {
+            Ok((db.remove(name), SOut::Done))
+        },
+{
+    hide(make_schema);
+    hide(plan_insert);
+    hide(insert_all);
+    hide(bind_select);
+    hide(run_query);
+    hide(bind_update);
+    hide(run_update);
+    hide(bind_cond);
+    hide(run_delete);
+    hide(collect);
+    hide(with_rows);
 }
 
 } // verus!

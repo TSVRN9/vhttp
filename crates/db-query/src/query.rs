@@ -6,11 +6,14 @@ use crate::change::*;
 use crate::eval::*;
 use crate::map::*;
 use crate::scan::*;
+#[cfg(verus_only)]
 use crate::schema::*;
 use crate::sem::*;
 use crate::sort::*;
 use crate::stage::*;
+#[cfg(verus_only)]
 use crate::store::*;
+#[cfg(verus_only)]
 use crate::val::*;
 use vstd::prelude::*;
 
@@ -175,6 +178,7 @@ pub fn run_query_exec<M: OrderedMap>(m: &mut M, q: Query, tabs: &Vec<Tab>, Ghost
         tab_rows(tabs@, db) == q@.tables.map_values(|n: Name| db[n].rows),
         q.desc@.len() <= q.out@.len(),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(v) => ready(*final(m), db) && final(m).view() == old(m).view() && run_query(q@, db) == Ok::<Seq<SRow>, SqlErr>(
                 rows(v.1@),
@@ -313,6 +317,7 @@ pub fn pick<M: OrderedMap>(m: &mut M, t: &Vec<Tab>, pred: XExpr, out: Vec<XExpr>
         tabs_ok(t@, db),
         t@.len() == 1,
     ensures
+        final(m).base() == old(m).base(),
         ({
             let rs = db[t@[0].name@].rows;
             let want = collect(SStage { pred: rv(pred), out: rvs(out@), cap: None }, rs);

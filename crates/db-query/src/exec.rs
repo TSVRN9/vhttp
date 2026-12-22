@@ -2,10 +2,12 @@
 //! exactly the database that `sem::sem` says.
 use crate::ast::*;
 use crate::bind::*;
+#[cfg(verus_only)]
 use crate::cases::*;
 use crate::change::*;
 use crate::dml::*;
 use crate::eval::*;
+#[cfg(verus_only)]
 use crate::layout::*;
 use crate::map::*;
 use crate::parse_stmt::*;
@@ -161,12 +163,17 @@ fn exec_create<M: OrderedMap>(m: &mut M, name: &Vec<u8>, cols: &Vec<ColDef>, pk:
     requires
         ready(*old(m), db),
     ensures
+        final(m).base() == old(m).base(),
         ran(*old(m), *final(m), db, sem(SStmt::Create { name: name@, cols: defsv(cols@), pk: names(pk@) }, params, db), r),
 {
+    hide(sem);
     hide(schema_wf);
     hide(db_wf);
     hide(stores);
     hide(make_schema);
+    proof {
+        lemma_sem_create(name@, defsv(cols@), names(pk@), params, db);
+    }
     match load_schema(m, name, Ghost(db)) {
         Err(e) => return Err(DbErr::Store(e)),
         Ok(Some(_)) => return Err(DbErr::Sql(SqlErr::TableExists)),
@@ -189,6 +196,7 @@ fn need_schema<M: OrderedMap>(m: &mut M, name: &Vec<u8>, Ghost(db): Ghost<SDb>) 
     requires
         ready(*old(m), db),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(sc) => ready(*final(m), db) && final(m).view() == old(m).view() && db.dom().contains(name@) && sc@
                 == db[name@].schema && at_table(db, name@, sc@, head(true, name@)),
@@ -217,13 +225,18 @@ fn exec_drop<M: OrderedMap>(m: &mut M, name: &Vec<u8>, Ghost(params): Ghost<Seq<
     requires
         ready(*old(m), db),
     ensures
+        final(m).base() == old(m).base(),
         ran(*old(m), *final(m), db, sem(SStmt::Drop { name: name@ }, params, db), r),
 {
+    hide(sem);
     hide(schema_wf);
     hide(db_wf);
     hide(stores);
-    let sc = need_schema(m, name, Ghost(db))?;
-    match drop_rows(m, name, &sc, Ghost(db)) {
+    proof {
+        lemma_sem_drop(name@, params, db);
+    }
+    let _sc = need_schema(m, name, Ghost(db))?;
+    match drop_rows(m, name, Ghost(_sc@), Ghost(db)) {
         Err(e) => Err(DbErr::Store(e)),
         Ok(_) => Ok(Out::Done),
     }
@@ -240,6 +253,7 @@ fn exec_insert<M: OrderedMap>(
     requires
         ready(*old(m), db),
     ensures
+        final(m).base() == old(m).base(),
         ran(
             *old(m),
             *final(m),
@@ -314,6 +328,7 @@ fn replace_rows<M: OrderedMap>(
         wide(gone@, sc@.cols.len()),
         wide(new@, sc@.cols.len()),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(_) => insert_all(sc@, kept(pred, db[n].rows), rows(new@)) matches Ok(rs) && ready(*final(m), with_rows(db, n, rs)),
             Err(DbErr::Sql(e)) => insert_all(sc@, kept(pred, db[n].rows), rows(new@)) == Err::<Seq<SRow>, SqlErr>(e) && ready(
@@ -365,6 +380,7 @@ fn exec_update<M: OrderedMap>(
     requires
         ready(*old(m), db),
     ensures
+        final(m).base() == old(m).base(),
         ran(
             *old(m),
             *final(m),
@@ -414,6 +430,7 @@ fn remove_rows<M: OrderedMap>(
         rows(gone@) == hits(pred, db[n].rows),
         wide(gone@, sc@.cols.len()),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(_) => ready(*final(m), with_rows(db, n, kept(pred, db[n].rows))),
             Err(_) => broken(*final(m)),
@@ -437,6 +454,7 @@ fn exec_delete<M: OrderedMap>(m: &mut M, table: &Vec<u8>, wher: &Option<PExpr>, 
     requires
         ready(*old(m), db),
     ensures
+        final(m).base() == old(m).base(),
         ran(*old(m), *final(m), db, sem(SStmt::Delete { table: table@, wher: oev(*wher) }, vals(params@), db), r),
 {
     hide(schema_wf);
@@ -492,6 +510,7 @@ fn exec_table<M: OrderedMap>(
         tabs_ok(old(tabs)@, db),
         tab_names(old(tabs)@) == f@.tables,
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(g) => {
                 &&& ready(*final(m), db)
@@ -540,6 +559,7 @@ fn exec_from<M: OrderedMap>(m: &mut M, q: &Select, params: &Vec<Value>, Ghost(db
     requires
         ready(*old(m), db),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok((f, tabs)) => {
                 &&& ready(*final(m), db)
@@ -575,6 +595,7 @@ fn exec_from<M: OrderedMap>(m: &mut M, q: &Select, params: &Vec<Value>, Ghost(db
     while i < q.joins.len()
         invariant
             ready(*m, db),
+            m.base() == old(m).base(),
             m.view() == view0,
             i <= q.joins@.len(),
             js == joinsv(q.joins@),
@@ -599,6 +620,7 @@ fn exec_select<M: OrderedMap>(m: &mut M, q: &Select, params: &Vec<Value>, Ghost(
     requires
         ready(*old(m), db),
     ensures
+        final(m).base() == old(m).base(),
         ran(*old(m), *final(m), db, sem(SStmt::Select(q@), vals(params@), db), r),
 {
     hide(schema_wf);
@@ -629,6 +651,149 @@ fn exec_select<M: OrderedMap>(m: &mut M, q: &Select, params: &Vec<Value>, Ghost(
     Ok(Out::Rows(cols, rs))
 }
 
+// ---- the database stays well formed ----
+
+proof fn lemma_eval_rows_len(rs: Seq<Seq<SRExpr>>, n: nat)
+    requires
+        forall|i: int| 0 <= i < rs.len() ==> (#[trigger] rs[i]).len() == n,
+    ensures
+        eval_rows(rs) matches Ok(v) ==> forall|i: int| 0 <= i < v.len() ==> (#[trigger] v[i]).len() == n,
+    decreases rs.len(),
+{
+    if rs.len() > 0 {
+        let d = rs.drop_last();
+        assert(rs.last() == rs[rs.len() - 1]);
+        assert forall|i: int| 0 <= i < d.len() implies (#[trigger] d[i]).len() == n by {
+            assert(d[i] == rs[i]);
+        }
+        lemma_eval_rows_len(d, n);
+        crate::stage::lemma_eval_all_len(rs.last(), Seq::empty());
+    }
+}
+
+proof fn lemma_steps_width(q: SStage, acc: Acc, s: Seq<SRow>)
+    requires
+        acc matches Ok(v) ==> forall|i: int| 0 <= i < v.len() ==> (#[trigger] v[i]).len() == q.out.len(),
+    ensures
+        steps(q, acc, s) matches Ok(v) ==> forall|i: int| 0 <= i < v.len() ==> (#[trigger] v[i]).len() == q.out.len(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        crate::stage::lemma_eval_all_len(q.out, s[0]);
+        lemma_steps_width(q, step(q, acc, s[0]), s.skip(1));
+    }
+}
+
+/// Whatever a statement does, the database after it is well formed: every row has its table's columns, of their types, NULL
+/// only where allowed, and rows are in strict primary-key order, so that no two rows have the same key.
+pub proof fn lemma_sem_wf(q: SStmt, params: Seq<SVal>, db: SDb)
+    requires
+        db_wf(db),
+    ensures
+        sem(q, params, db) matches Ok(w) ==> db_wf(w.0),
+{
+    hide(sem);
+    hide(table_wf);
+    match q {
+        SStmt::Create { name, cols, pk } => {
+            lemma_sem_create(name, cols, pk, params, db);
+            lemma_make_schema(cols, pk);
+            if let Ok(schema) = make_schema(cols, pk) {
+                let t = STable { schema, rows: Seq::empty() };
+                assert(table_wf(t)) by {
+                    reveal(table_wf);
+                }
+                lemma_db_insert(db, name, t);
+            }
+        },
+        SStmt::Drop { name } => {
+            lemma_sem_drop(name, params, db);
+        },
+        SStmt::Insert { table, cols, rows } => {
+            lemma_sem_insert(table, cols, rows, params, db);
+            if db.dom().contains(table) {
+                let t = db[table];
+                lemma_plan_width(t, table, cols, rows, params);
+                if let Ok(new) = plan_insert(t, table, cols, rows, params) {
+                    lemma_insert_all_wf(t.schema, t.rows, new);
+                    if let Ok(rs) = insert_all(t.schema, t.rows, new) {
+                        lemma_db_insert(db, table, tbl(t.schema, rs));
+                    }
+                }
+            }
+        },
+        SStmt::Select(s) => {
+            lemma_sem_select(s, params, db);
+        },
+        SStmt::Update { table, sets, wher } => {
+            lemma_sem_update(table, sets, wher, params, db);
+            if db.dom().contains(table) {
+                let t = db[table];
+                if let Ok((pred, out)) = bind_update(t, table, sets, wher, params) {
+                    assert(out.len() == t.schema.cols.len());
+                    let st = SStage { pred, out, cap: None };
+                    lemma_steps_width(st, Ok(Seq::empty()), t.rows);
+                    lemma_split(t.schema, t.rows, pred);
+                    if let Ok(new) = collect(st, t.rows) {
+                        lemma_insert_all_wf(t.schema, kept(pred, t.rows), new);
+                        if let Ok(rs) = insert_all(t.schema, kept(pred, t.rows), new) {
+                            lemma_db_insert(db, table, tbl(t.schema, rs));
+                        }
+                    }
+                }
+            }
+        },
+        SStmt::Delete { table, wher } => {
+            lemma_sem_delete(table, wher, params, db);
+            if db.dom().contains(table) {
+                let t = db[table];
+                let cx = Cx { scope: scope_of(table, t.schema.cols), params, group: None };
+                if let Ok(w) = bind_cond(wher, cx, Seq::empty()) {
+                    lemma_split(t.schema, t.rows, w.e);
+                    lemma_db_insert(db, table, tbl(t.schema, kept(w.e, t.rows)));
+                }
+            }
+        },
+        SStmt::Begin | SStmt::Commit | SStmt::Rollback => {
+            lemma_sem_txn(params, db);
+        },
+    }
+}
+
+proof fn lemma_db_insert(db: SDb, n: Name, t: STable)
+    requires
+        db_wf(db),
+        table_wf(t),
+    ensures
+        db_wf(db.insert(n, t)),
+{
+    hide(table_wf);
+    assert forall|x: Name| #[trigger] db.insert(n, t).dom().contains(x) implies table_wf(db.insert(n, t)[x]) by {
+        if x != n {
+            assert(db.dom().contains(x));
+        }
+    }
+}
+
+proof fn lemma_plan_width(t: STable, n: Name, cols: Seq<Name>, rws: Seq<Seq<SExpr>>, params: Seq<SVal>)
+    ensures
+        plan_insert(t, n, cols, rws, params) matches Ok(new) ==> forall|i: int|
+            0 <= i < new.len() ==> (#[trigger] new[i]).len() == t.schema.cols.len(),
+{
+    let tc = t.schema.cols;
+    let cs = if cols.len() == 0 {
+        Ok(all_cols(tc.len()))
+    } else {
+        bind_cols(scope_of(n, tc), cols)
+    };
+    if let Ok(cs) = cs {
+        if let Ok(rs) = bind_rows(rws, cs, tc, Cx { scope: Seq::empty(), params, group: None }) {
+            let full = rs.map_values(|es: Seq<SRExpr>| place(cs, es, tc.len(), |j: int| RExpr::<Seq<u8>>::Lit(Val::Null)));
+            lemma_eval_rows_len(full, tc.len());
+        }
+    }
+}
+
 // ---- the entry points ----
 
 /// Runs a statement that is already parsed (a prepared statement).
@@ -636,6 +801,7 @@ pub fn execute_stmt<M: OrderedMap>(m: &mut M, q: &Stmt, params: &Vec<Value>, Gho
     requires
         ready(*old(m), db),
     ensures
+        final(m).base() == old(m).base(),
         ran(*old(m), *final(m), db, sem(q@, vals(params@), db), r),
 {
     hide(db_wf);
@@ -660,6 +826,7 @@ pub fn execute<M: OrderedMap>(m: &mut M, sql: &[u8], params: &Vec<Value>, Ghost(
     requires
         ready(*old(m), db),
     ensures
+        final(m).base() == old(m).base(),
         ran(*old(m), *final(m), db, sem_text(sql@, vals(params@), db), r),
 {
     match parse(sql) {
@@ -668,6 +835,53 @@ pub fn execute<M: OrderedMap>(m: &mut M, sql: &[u8], params: &Vec<Value>, Ghost(
             assert(is_text(sql@, q@));
             execute_stmt(m, &q, params, Ghost(db))
         },
+    }
+}
+
+/// A map together with the database it holds, for callers that do not track that themselves.
+pub struct Session<M: OrderedMap> {
+    pub map: M,
+    pub db: Ghost<SDb>,
+}
+
+impl<M: OrderedMap> Session<M> {
+    pub open spec fn ok(&self) -> bool {
+        ready(self.map, self.db@)
+    }
+
+    /// A map without entries is the database without tables.
+    pub fn empty(map: M) -> (r: Session<M>)
+        requires
+            map.inv(),
+            !map.failed(),
+            map.view() == Map::<Bytes, Bytes>::empty(),
+        ensures
+            r.ok(),
+            r.db@ == Map::<Name, STable>::empty(),
+            r.map == map,
+    {
+        proof {
+            lemma_stores_empty();
+        }
+        Session { map, db: Ghost(Map::empty()) }
+    }
+
+    pub fn run(&mut self, sql: &[u8], params: &Vec<Value>) -> (r: Result<Out, DbErr<M::Error>>)
+        requires
+            old(self).ok(),
+        ensures
+            final(self).map.base() == old(self).map.base(),
+            ran(old(self).map, final(self).map, old(self).db@, sem_text(sql@, vals(params@), old(self).db@), r),
+            !(r matches Err(DbErr::Store(_))) ==> final(self).ok(),
+            r is Ok ==> final(self).db@ == sem_text(sql@, vals(params@), old(self).db@)->Ok_0.0,
+            r is Err ==> final(self).db == old(self).db,
+    {
+        let ghost want = sem_text(sql@, vals(params@), self.db@);
+        let r = execute(&mut self.map, sql, params, Ghost(self.db@));
+        if r.is_ok() {
+            self.db = Ghost(want->Ok_0.0);
+        }
+        r
     }
 }
 

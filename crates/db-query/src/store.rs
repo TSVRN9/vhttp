@@ -3,6 +3,7 @@ use crate::ast::*;
 use crate::codec::*;
 #[cfg(verus_only)]
 use crate::layout::*;
+#[cfg(verus_only)]
 use crate::lex::same;
 use crate::map::*;
 use crate::schema::*;
@@ -177,6 +178,7 @@ pub fn load_schema<M: OrderedMap>(m: &mut M, name: &Vec<u8>, Ghost(db): Ghost<SD
     requires
         ready(*old(m), db),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(o) => ready(*final(m), db) && final(m).view() == old(m).view() && match o {
                 Some(sc) => db.dom().contains(name@) && db[name@].schema == sc@ && schema_wf(sc@),
@@ -222,6 +224,7 @@ pub fn create_table<M: OrderedMap>(m: &mut M, name: &Vec<u8>, sc: &Schema, Ghost
         !db.dom().contains(name@),
         schema_wf(sc@),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(_) => ready(*final(m), db.insert(name@, STable { schema: sc@, rows: Seq::empty() })),
             Err(_) => broken(*final(m)),
@@ -242,6 +245,7 @@ pub fn drop_table<M: OrderedMap>(m: &mut M, name: &Vec<u8>, Ghost(db): Ghost<SDb
         db.dom().contains(name@),
         db[name@].rows.len() == 0,
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(_) => ready(*final(m), db.remove(name@)),
             Err(_) => broken(*final(m)),
@@ -380,6 +384,7 @@ pub fn has_key_exec<M: OrderedMap>(m: &mut M, key: &Vec<u8>, Ghost(n): Ghost<Nam
         db.dom().contains(n),
         key@ == row_key(n, k),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(b) => ready(*final(m), db) && final(m).view() == old(m).view() && b == has_key(db[n].schema, db[n].rows, k),
             Err(_) => broken(*final(m)),
@@ -443,6 +448,7 @@ pub fn put_row<M: OrderedMap>(m: &mut M, key: &Vec<u8>, r: &Row, Ghost(n): Ghost
         row_ok(db[n].schema, vals(r@)),
         !has_key(db[n].schema, db[n].rows, key_of(db[n].schema, vals(r@))),
     ensures
+        final(m).base() == old(m).base(),
         match x {
             Ok(_) => ready(*final(m), with_rows(db, n, insert_key(db[n].schema, db[n].rows, vals(r@)))),
             Err(_) => broken(*final(m)),
@@ -467,6 +473,7 @@ pub fn del_row<M: OrderedMap>(m: &mut M, key: &Vec<u8>, Ghost(r): Ghost<SRow>, G
         !has_key(db[n].schema, db[n].rows, key_of(db[n].schema, r)),
         ready(*old(m), with_rows(db, n, insert_key(db[n].schema, db[n].rows, r))),
     ensures
+        final(m).base() == old(m).base(),
         match x {
             Ok(_) => ready(*final(m), db),
             Err(_) => broken(*final(m)),
@@ -589,6 +596,7 @@ pub fn next_row<M: OrderedMap>(m: &mut M, hd: &Vec<u8>, from: &Vec<u8>, Ghost(n)
         hd@ == head(true, n),
         scan_at(db, n, from@, i),
     ensures
+        final(m).base() == old(m).base(),
         match r {
             Ok(o) => ready(*final(m), db) && final(m).view() == old(m).view() && match o {
                 Some((k, x)) => row_at(db, n, i) && k@ == key_at(db, n, i) && vals(x@) == db[n].rows[i] && x@.len()
