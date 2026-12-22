@@ -486,6 +486,29 @@ impl Connection {
         reveal(parts::wf_parts);
     }
 
+    /// `pn_inv` of the view, from `wf_pn`.
+    pub(super) proof fn lemma_pn_inv(&self)
+        requires
+            self.wf(),
+        ensures
+            crate::api_spec::p4d_pipe::pn_inv(self.view_spec()),
+    {
+        reveal(crate::api_spec::p4d_pipe::pn_inv);
+        reveal(parts::wf_parts);
+        reveal(parts::wf_pn);
+        let v = self.view_spec();
+        super::bridge::lemma_bridge_sent();
+        crate::api_spec::conn_vocab::unfold::lemma_unfold_v_out_log(v);
+        assert(self.wf_pn());
+        assert forall|k: PacketKind| #[trigger] v.v_sent(k).next_pn_spec() <= pn_cap(k) && pns_ok(
+            log_pns(v.v_out_log(), k),
+            v.v_sent(k).next_pn_spec(),
+        ) by {
+            reveal(Connection::sent);
+            match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+        }
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
     //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
     //# more than one destination address.

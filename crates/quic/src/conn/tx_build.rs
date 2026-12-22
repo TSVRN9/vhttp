@@ -1978,6 +1978,32 @@ impl Connection {
         r
     }
 
+    /// A space that may send has no packet number left (`pn_cap`): RFC 9000 §12.3, and RFC 9001 §6.6's limit on the
+    /// Initial and Handshake keys.
+    #[verifier::spinoff_prover]
+    fn pn_spent(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == exists|k: PacketKind| #[trigger] self.tx_live(k) && self.sent(k).next_pn_spec() >= pn_cap(k),
+    {
+        let i = self.live_i && self.sent_next_pn(PacketKind::Initial) >= HS_PN_CAP;
+        let h = self.live_h && self.sent_next_pn(PacketKind::Handshake) >= HS_PN_CAP;
+        let o = self.is_tx_live(PacketKind::OneRtt) && self.sent_next_pn(PacketKind::OneRtt) >= PN_MAX;
+        proof {
+            assert(i ==> self.tx_live(PacketKind::Initial));
+            assert(h ==> self.tx_live(PacketKind::Handshake));
+            assert forall|k: PacketKind| #[trigger] self.tx_live(k) && self.sent(k).next_pn_spec() >= pn_cap(k) implies i || h || o by {
+                match k {
+                    PacketKind::Initial => {},
+                    PacketKind::Handshake => {},
+                    PacketKind::OneRtt => {},
+                }
+            }
+        }
+        i || h || o
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn poll_transmit_body_b(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
@@ -2078,11 +2104,7 @@ impl Connection {
         //# a Stateless Reset (Section 10.3) in response to further packets that
         //# it receives.
         // Checked for every space that may send before anything is polled.
-        // Initial and Handshake stop at their keys' AEAD limit (RFC 9001 §6.6).
-        if (self.live_i && self.sent_next_pn(PacketKind::Initial) >= HS_PN_CAP) || (self.live_h && self.sent_next_pn(
-            PacketKind::Handshake,
-        ) >= HS_PN_CAP) || (self.is_tx_live(PacketKind::OneRtt)
-            && self.sent_next_pn(PacketKind::OneRtt) >= PN_MAX) {
+        if self.pn_spent() {
             self.lc.close_silently();
             let ghost cs = *self;
             self.bury_streams();
@@ -2094,16 +2116,13 @@ impl Connection {
             return None;
         }
         proof {
-            assert forall|k: PacketKind| #[trigger] o.tx_live(k) implies o.sent(k).next_pn_spec() < pn_cap(k) by {
-                match k {
-                    PacketKind::Initial => {},
-                    PacketKind::Handshake => {},
-                    PacketKind::OneRtt => {},
-                }
-            }
-        }
-        proof {
             assert(self.tx_kept(o));
+            assert forall|k: PacketKind| #[trigger] o.tx_live(k) implies o.sent(k).next_pn_spec() < pn_cap(k) by {
+                assert(self.tx_live(k) && self.sent(k) == o.sent(k));
+            }
+            assert forall|k: PacketKind| #[trigger] o.live(k) implies o.sent(k).next_pn_spec() < pn_cap(k) by {
+                assert(o.tx_live(k));
+            }
         }
         let ghost c = *self;
         proof { Connection::lemma_stx_cut(*old(self), c); }

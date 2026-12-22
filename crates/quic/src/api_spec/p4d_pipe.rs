@@ -433,6 +433,30 @@ pub open spec fn h3s_step_refeed_kp(
     &&& h3s_conn_only(old, new)
 }
 
+// ---- packet numbers ------------------------------------------------------------------------------------------------
+
+/// Every packet ever sent took a number of its own, in order and below the next one, and no space is past its cap
+/// (`pn_cap`: for Initial and Handshake their keys' confidentiality limit, RFC 9001 §6.6). A conjunct of `conn_inv`.
+#[verifier::opaque]
+pub open spec fn pn_inv(v: SpecConn) -> bool {
+    forall|k: PacketKind| #[trigger] v.v_sent(k).next_pn_spec() <= pn_cap(k) && pns_ok(
+        log_pns(v.v_out_log(), k),
+        v.v_sent(k).next_pn_spec(),
+    )
+}
+
+/// Nothing sent: `pn_inv` holds.
+pub proof fn lemma_pn_inv_empty(v: SpecConn)
+    requires
+        v.out_log.len() == 0,
+        forall|k: PacketKind| #[trigger] v.v_sent(k).next_pn_spec() <= pn_cap(k),
+    ensures
+        pn_inv(v),
+{
+    reveal(pn_inv);
+    super::conn_vocab::unfold::lemma_unfold_v_out_log(v);
+}
+
 // ---- transmit ------------------------------------------------------------------------------------------------------
 
 /// The 1-RTT packets of `ps`.

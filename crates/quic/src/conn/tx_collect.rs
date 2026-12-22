@@ -865,6 +865,7 @@ impl Connection {
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), old(self).pend@.o, final(self).pend@.o),
             old(bud).n() - final(bud).n() <= c_tx_poll(left as nat),
             Connection::streams_tx(*old(self), *final(self)),
+            final(self).hs_done == old(self).hs_done,
             // ruling POLLC-R1: nothing polled with a record slot and `POLL_MIN` bytes of room: nothing owed.
             final(fs)@.len() == old(fs)@.len() && old(fs)@.len() < crate::sent::MAX_REC_FRAMES && left
                 >= crate::streams::POLL_MIN ==> (final(self).streams matches Some(s) ==> s.tx_clear()),
@@ -878,16 +879,7 @@ impl Connection {
                 s.poll_frames_b(left, fs, Tracked(bud));
                 proof {
                     lemma_polled(s0, out0, fs@, base, left as nat, room);
-                    let (a, b) = (frames_view(out0), frames_view(fs@));
-                    assert forall|i: int| hd_ok(a, false) && 0 <= i < b.len() implies !(#[trigger] b[i] is HandshakeDone) by {
-                        if i < a.len() {
-                            assert(b[i] == a[i]);
-                        } else {
-                            let new = fs@.skip(out0.len() as int);
-                            assert(new[i - out0.len()]@ == b[i]);
-                            assert(polled_rule(s0, new[i - out0.len()]@));
-                        }
-                    }
+                    lemma_polled_no_hd(s0, out0, fs@);
                 }
             },
             None => {

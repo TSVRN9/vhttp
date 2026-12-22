@@ -466,18 +466,43 @@ proof fn lemma_unprotect_reach(
     }
 }
 
+/// `rfc_open`'s packet number is `kp_pn`'s.
+proof fn lemma_open_pn(pkt: Seq<u8>, o: nat, k: SpecKeys, largest: Option<u64>)
+    ensures
+        crate::protect::rfc_open(pkt, crate::payload::PacketKind::OneRtt, o, k, largest) matches Some((pn, _)) ==> pn == kp_pn(
+            pkt,
+            o,
+            k.hp,
+            largest,
+        ),
+{
+    hide(crate::pn::rfc_decode_pn);
+    hide(crate::pn::be_val);
+    hide(crate::hp::rfc_hp_remove);
+    hide(crate::hp::rfc_hp_mask);
+    hide(crypto::gcm::spec_gcm_open);
+    hide(crate::payload::rfc_payload);
+    hide(crate::aead::rfc_nonce);
+}
+
 /// The keys `rfc_open_1rtt` opened a packet with are `key_sel`'s for its packet number.
 proof fn lemma_open_sel(pkt: Seq<u8>, o: nat, h: KpHist, largest: Option<u64>, now: u64)
     ensures
         kp_ev_ok(h, KpEv::Rx(rfc_open_1rtt(pkt, o, h.k, largest)), now),
 {
-    hide(unmasked);
-    hide(crate::pn::rfc_decode_pn);
-    if let Some((pn, _, sel)) = rfc_open_1rtt(pkt, o, h.k, largest) {
-        let hp = h.k.cur.rx.hp;
-        let bit = kp_bit(pkt, o, hp);
-        assert(sel == key_sel(h.k, bit, kp_pn(pkt, o, hp, largest)));
+    hide(crate::protect::rfc_open);
+    hide(kp_pn);
+    hide(kp_bit);
+    let hp = h.k.cur.rx.hp;
+    let bit = kp_bit(pkt, o, hp);
+    let sel = key_sel(h.k, bit, kp_pn(pkt, o, hp, largest));
+    lemma_open_pn(pkt, o, sel_keys(h.k, sel), largest);
+    if let Some((pn, _, s1)) = rfc_open_1rtt(pkt, o, h.k, largest) {
+        assert(s1 == sel);
         assert(pn == kp_pn(pkt, o, hp, largest));
+        assert(sel_of(h.k, s1, pn)) by {
+            assert(s1 == key_sel(h.k, bit, pn));
+        }
     }
 }
 
@@ -611,7 +636,7 @@ proof fn lemma_protect_keyed_reach(ps: Seq<SpecOutPacket>, keys: Seq<Option<Spec
     if p.kind is OneRtt {
         assert(pns_1rtt_in(p0, lo, p.pn));
         let m = lemma_protect_keyed_reach(p0, keys, h, lo, p.pn);
-        if keys[crate::protect::space_idx(p.kind)] is Some && m.k.sent + 1 < conf_limit() {
+        if keys[crate::conn::space_idx(p.kind)] is Some && m.k.sent + 1 < conf_limit() {
             let x = KpAt { e: KpEv::Tx(p), nn: h.k.next, now: 0, pto: 0 };
             assert(kp_ev_ok(m, x.e, 0));
             lemma_kp_reach_step(h, m, x);

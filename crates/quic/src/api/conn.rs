@@ -129,6 +129,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& crate::api_spec::p6::resp_ratio_ok(v)
     // §9.5: over every datagram ever sent, one peer CID to two addresses only on the peer's own reuse.
     &&& crate::api_spec::cid_hist::cid_reuse_ok(v)
+    // RFC 9000 §12.3, RFC 9001 §6.6: each packet sent has its own number, below its space's cap.
+    &&& crate::api_spec::p4d_pipe::pn_inv(v)
     // RFC 9002 §6.2.1: the probe timeout is at least the granularity, so a period of it from `now` ends later.
     &&& v.v_pto_spec() > 0
     // RFC 9002 §7.7: the burst limit never stops an Open connection with nothing in flight.
@@ -947,7 +949,7 @@ pub open spec fn sat_h2() -> Seq<u8> {
 /// - `zp`, the connection `accept` builds (Open, no parameters, no streams);
 /// - `zq`, `on_peer_params` accepted the client's parameters, which install the stream table;
 /// - `zo`, `on_handshake_complete` with ALPN `h3` (complete, 1-RTT live); `zx`, `zq` closed for a non-h3 ALPN;
-/// - `zy`, `zo` with the recovery holding one sent record (`poll_transmit` without a datagram: a send may raise the
+/// - `zy`, `zo` with the recovery holding one sent record and HANDSHAKE_DONE sent (`poll_transmit` without a datagram: a send may raise the
 ///   recovery's weight, no other op may);
 /// - `zs`, a datagram `pkt` on path 0 whose STREAM frame opened peer stream 0, its ACK leaving an acknowledged record
 ///   to the recovery pump;
@@ -1277,7 +1279,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         hs: SpecHs { hs_done: HsDone::Pending, ..zq.hs },
         ..zq
     };
-    let ghost zy = SpecConn { rs: Some(sat_v1()), ..zo };
+    let ghost zy = SpecConn { rs: Some(sat_v1()), hs: SpecHs { hs_done: HsDone::Sent, ..zo.hs }, ..zo };
     let ghost zs = SpecConn {
         paths: SpecPaths { paths, ..zy.paths },
         streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },

@@ -173,6 +173,23 @@ proof fn lemma_sat_crypto(z: SpecConn)
     }
 }
 
+/// `pn_inv` of a view that sent nothing.
+proof fn lemma_sat_pn(z: SpecConn)
+    requires
+        z.out_log.len() == 0,
+        z.spaces.sent_i.next_pn_spec() == 0,
+        z.spaces.sent_h.next_pn_spec() == 0,
+        z.spaces.sent_1.next_pn_spec() == 0,
+    ensures
+        crate::api_spec::p4d_pipe::pn_inv(z),
+{
+    assert forall|k: PacketKind| #[trigger] z.v_sent(k).next_pn_spec() <= crate::api_spec::p4d::pn_cap(k) by {
+        super::unfold::lemma_unfold_v_sent(z, k);
+        match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+    }
+    crate::api_spec::p4d_pipe::lemma_pn_inv_empty(z);
+}
+
 /// `conn_inv` of `z` and `zc`.
 proof fn lemma_sat_inv(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: TransportParams)
     requires
@@ -185,8 +202,10 @@ proof fn lemma_sat_inv(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
     crate::conn::lemma_cids_inv_empty(z);
     crate::api_spec::p6::lemma_resp_ratio_empty(z);
     crate::api_spec::cid_hist::lemma_cid_reuse_empty(z);
+    lemma_sat_pn(z);
     crate::api_spec::p6::lemma_resp_ratio_empty(zc);
     crate::api_spec::cid_hist::lemma_cid_reuse_empty(zc);
+    lemma_sat_pn(zc);
     lemma_sat_crypto(z);
     lemma_sat_crypto(zc);
     super::trans::lemma_v_pto_pos(z);
@@ -445,7 +464,11 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
         hs: SpecHs { hs_done: crate::conn::HsDone::Pending, ..w.zq.hs },
         ..w.zq
     }
-    &&& w.zy == SpecConn { rs: Some(sat_v1()), ..w.zo }
+    &&& w.zy == SpecConn {
+        rs: Some(sat_v1()),
+        hs: SpecHs { hs_done: crate::conn::HsDone::Sent, ..w.zo.hs },
+        ..w.zo
+    }
     &&& w.zs == SpecConn {
         paths: SpecPaths { paths: w.zs.paths.paths, ..w.zy.paths },
         streams: SpecStreams { streams: Some(p.s1), dead: None, events: p.ev1 },
@@ -675,6 +698,9 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.cids.cid_updates.len() == 0,
         crate::conn::n9_empty(z),
         z.out_log.len() == 0,
+        z.spaces.sent_i.next_pn_spec() == 0,
+        z.spaces.sent_h.next_pn_spec() == 0,
+        z.spaces.sent_1.next_pn_spec() == 0,
         z.paths.paths.ids().len() > 0,
         // RFC 9002 §7.7: one packet sent at most, so the allowance has room.
         z.rs matches Some(v) ==> !crate::api::recovery::burst_spent(v),
@@ -684,6 +710,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
     reveal(crate::api::recovery::burst_ok);
     crate::api_spec::p6::lemma_resp_ratio_empty(z);
     crate::api_spec::cid_hist::lemma_cid_reuse_empty(z);
+    lemma_sat_pn(z);
     super::trans::lemma_v_pto_pos(z);
     crate::conn::lemma_cids_inv_empty(z);
     lemma_sat_crypto(z);
@@ -984,6 +1011,7 @@ proof fn lemma_sat_open_tx(z: SpecConn, tp_peer: TransportParams)
     requires
         sat_open_ready(z, tp_peer),
         z.streams.streams->0.tx_clear(),
+        !(z.hs.hs_done is Pending),
     ensures
         conn_step_poll_transmit(z, z, 0, None),
 {
@@ -1066,11 +1094,15 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     crate::api_spec::conn_vocab::unfold::lemma_unfold_v_has_path(w.zy, 0);
     assert(w.zy.paths.paths.ids()[0] == 0u64);
     lemma_sat_rx_quiet(w.zy, w.zs, 0, seq![w.pkt], w.zs.v_now_spec(), w.zy.v_peer_mad_spec());
-    // The send is the recovery's alone: `zy` is `zo` but for `rs`, which no accessor of the relation reads.
+    // The send is the recovery's and HANDSHAKE_DONE's: `zd` is `zo` with it sent, and `zy` is `zd` but for `rs`, which no
+    // accessor of the relation reads.
+    let zd = SpecConn { hs: SpecHs { hs_done: crate::conn::HsDone::Sent, ..w.zo.hs }, ..w.zo };
     assert(sat_open_ready(w.zo, w.tp_peer));
     lemma_sat_open_at(w.zo, w.tp_peer);
     assert(w.zo.streams.streams->0 == p.s0);
-    lemma_sat_open_tx(w.zo, w.tp_peer);
+    assert(sat_open_ready(zd, w.tp_peer));
+    lemma_sat_open_tx(zd, w.tp_peer);
+    assert(conn_step_poll_transmit(zd, w.zy, 0, None));
     assert(conn_step_poll_transmit(w.zo, w.zy, 0, None));
     assert(spec_frame_type(sat_frame()) == 0x0a) by {
         assert(0x08u64 | 0u64 | 0x02u64 | 0u64 == 0x0au64) by (bit_vector);

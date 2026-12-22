@@ -720,6 +720,17 @@ impl Connection {
                 is HandshakeDone implies self.live(PacketKind::OneRtt) by {
             assert(o.packet_built(d.packets[i]));
         }
+        c.lemma_built_dcid(o, d);
+    }
+
+    /// P6: a built datagram's packets go to one Destination Connection ID. An early 1-RTT packet is alone.
+    #[verifier::spinoff_prover]
+    proof fn lemma_built_dcid(&self, o: Connection, d: SpecOutDatagram)
+        requires
+            self.built_ok(o, d.packets),
+        ensures
+            same_dcid(d),
+    {
         assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets.len() implies #[trigger] d.packets[i].dcid
             == #[trigger] d.packets[j].dcid by {
             assert(o.packet_built(d.packets[i]));
