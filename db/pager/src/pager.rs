@@ -335,6 +335,16 @@ pub open spec fn working(s: Pgs, dirty: Map<u64, Seq<u8>>) -> Pgs {
     Seq::new(s.len(), |b: int| or(at(dirty, b), s[b]))
 }
 
+proof fn lemma_whole_formed(s: Pgs)
+    requires
+        is_formed(trim(s)),
+    ensures
+        is_formed(s),
+{
+    let (a, gl) = choose|m: Meta, fl: Seq<u64>| #[trigger] formed(trim(s), m, fl);
+    lemma_formed_trim(s, a, gl);
+}
+
 impl<D: Disk> Pager<D> {
     pub closed spec fn inv(&self) -> bool {
         &&& self.vol.inv()
@@ -837,6 +847,10 @@ impl<D: Disk> Pager<D> {
                 &&& dev@.faulty || dev@.blocks() > usize::MAX
             },
     {
+        hide(steps);
+        hide(unhurt);
+        hide(atomic);
+        hide(after_crash);
         let ghost m0 = dev@.media;
         proof {
             lemma_readable(m0);
@@ -848,9 +862,7 @@ impl<D: Disk> Pager<D> {
         proof {
             vol.lemma_came_from(m0);
             assert(is_formed(trim(s)));
-            let (a, gl) = choose|m: Meta, fl: Seq<u64>| #[trigger] formed(trim(s), m, fl);
-            lemma_formed_trim(s, a, gl);
-            assert(is_formed(s));
+            lemma_whole_formed(s);
             lemma_meta(m);
         }
         let d = match vol.read(0) {
@@ -907,9 +919,7 @@ impl<D: Disk> Pager<D> {
             if all_formed(d0.media) {
                 v.lemma_came_from(d0.media);
                 assert(is_formed(trim(s)));
-                let (a, gl) = choose|m: Meta, fl: Seq<u64>| #[trigger] formed(trim(s), m, fl);
-                lemma_formed_trim(s, a, gl);
-                assert(is_formed(s));
+                lemma_whole_formed(s);
             }
         }
         let r = crate::check::allocator(&mut vol);
