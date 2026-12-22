@@ -152,7 +152,7 @@ pub open spec fn accept_mid(
 /// transport parameters `tp` are not ones we can run (`local_tp_ok`).
 #[verifier::opaque]
 pub open spec fn allowed_accept_err(d: Seq<u8>, tp: TransportParams, keys: Seq<Option<SpecKeyPair>>) -> bool {
-    let rx = rfc_open_datagram(d, rx_keys(keys, false), seq![None, None, None]);
+    let rx = rfc_open_datagram(d, rx_keys(keys, false), seq![None, None, None]);  // rfc-quantity: seq!: the largest packet number received in each space, none before the first datagram (RFC 9000 §17.1)
     let p = if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 };
     ||| !(rfc_long_header(d) matches Some(SpecHeader::Long { ty: LongType::Initial, .. }))
     ||| d.len() > MAX_UDP_PAYLOAD || d.len() < MIN_INITIAL_DATAGRAM
