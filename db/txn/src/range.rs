@@ -57,22 +57,75 @@ impl KeyRange {
     }
 }
 
-/// The observed keys, as intervals; a scan that continues where the last one stopped extends it.
+/// Some range of `s` holds `k`.
+pub open spec fn held(s: Seq<KeyRange>, k: Bytes) -> bool {
+    exists|i: int| 0 <= i < s.len() && #[trigger] s[i].has(k)
+}
+
+/// `h`, the upper end of a range, lies below `k`.
+pub open spec fn ends_below(h: Option<Bytes>, k: Bytes) -> bool {
+    h matches Some(e) && lex_lt(e, k)
+}
+
+/// In key order, none empty, and with keys between any two: the shortest list of the keys it holds.
+pub open spec fn spread(s: Seq<KeyRange>) -> bool {
+    &&& forall|i: int| 0 <= i < s.len() ==> !ends_below(val_view((#[trigger] s[i]).hi), s[i].lo@) && val_view(s[i].hi) != Some(s[i].lo@)
+    &&& forall|i: int, j: int| 0 <= i < j < s.len() ==> ends_below(val_view((#[trigger] s[i]).hi), (#[trigger] s[j]).lo@)
+}
+
+fn is_below(h: &Option<Vec<u8>>, k: &[u8]) -> (b: bool)
+    ensures
+        b == ends_below(val_view(*h), k@),
+{
+    match h {
+        Some(e) => matches!(cmp(e, k), Ord3::Less),
+        None => false,
+    }
+}
+
+/// Whether the upper end `a` is at or below the upper end `b`.
+fn no_higher(a: &Option<Vec<u8>>, b: &Option<Vec<u8>>) -> (r: bool)
+    ensures
+        r == (val_view(*b) matches Some(y) ==> (val_view(*a) matches Some(x) && lex_le(x, y))),
+{
+    match b {
+        None => true,
+        Some(y) => match a {
+            None => false,
+            Some(x) => {
+                let c = cmp(x, y);
+                proof {
+                    broadcast use group_key;
+
+                    lemma_lex_total(x@, y@);
+                }
+                !matches!(c, Ord3::More)
+            },
+        },
+    }
+}
+
+/// The observed keys, as intervals. Its size is that of what was observed, however often: ranges that touch are one.
 pub struct ReadSet {
     pub spans: Vec<KeyRange>,
 }
 
 impl ReadSet {
     pub open spec fn has(&self, k: Bytes) -> bool {
-        exists|i: int| 0 <= i < self.spans@.len() && #[trigger] self.spans@[i].has(k)
+        held(self.spans@, k)
     }
 
     pub open spec fn view(&self) -> ISet<Bytes> {
         ISet::new(|k: Bytes| self.has(k))
     }
 
+    pub open spec fn inv(&self) -> bool {
+        spread(self.spans@)
+    }
+
     pub fn new() -> (r: ReadSet)
         ensures
+            r.inv(),
             r.view() == ISet::<Bytes>::empty(),
     {
         let r = ReadSet { spans: Vec::new() };
@@ -82,75 +135,341 @@ impl ReadSet {
         r
     }
 
-    /// Adds `[lo, hi)`; it may add more, never lose any.
-    pub fn add(&mut self, r: KeyRange)
+    /// The first span that does not end below `k`.
+    fn first(&self, k: &[u8]) -> (n: usize)
+        requires
+            self.inv(),
         ensures
+            n <= self.spans@.len(),
+            forall|i: int| 0 <= i < n ==> ends_below(val_view((#[trigger] self.spans@[i]).hi), k@),
+            forall|i: int| n <= i < self.spans@.len() ==> !ends_below(val_view((#[trigger] self.spans@[i]).hi), k@),
+    {
+        broadcast use group_key;
+
+        let s = &self.spans;
+        let n = s.len();
+        // observing in key order is the common case
+        if n == 0 || is_below(&s[n - 1].hi, k) {
+            proof {
+                assert forall|i: int| 0 <= i < n implies ends_below(val_view((#[trigger] s@[i]).hi), k@) by {
+                    if i < n - 1 {
+                        lemma_ends(s@, i, n - 1);
+                    }
+                }
+            }
+            return n;
+        }
+        let mut lo = 0usize;
+        let mut hi = n - 1;
+        while lo < hi
+            invariant
+                spread(s@),
+                s@ == self.spans@,
+                lo <= hi < n == s@.len(),
+                forall|i: int| 0 <= i < lo ==> ends_below(val_view((#[trigger] s@[i]).hi), k@),
+                forall|i: int| hi <= i < n ==> !ends_below(val_view((#[trigger] s@[i]).hi), k@),
+            decreases hi - lo,
+        {
+            broadcast use group_key;
+
+            let mid = lo + (hi - lo) / 2;
+            if is_below(&s[mid].hi, k) {
+                assert forall|i: int| 0 <= i < mid + 1 implies ends_below(val_view((#[trigger] s@[i]).hi), k@) by {
+                    if i < mid {
+                        lemma_ends(s@, i, mid as int);
+                    }
+                }
+                lo = mid + 1;
+            } else {
+                assert forall|i: int| mid <= i < n implies !ends_below(val_view((#[trigger] s@[i]).hi), k@) by {
+                    if i > mid {
+                        lemma_ends(s@, mid as int, i);
+                    }
+                }
+                hi = mid;
+            }
+        }
+        lo
+    }
+
+    /// Adds `[lo, hi)`.
+    pub fn add(&mut self, r: KeyRange)
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
             forall|k: Bytes| #[trigger] final(self).view().contains(k) <==> old(self).view().contains(k) || r.has(k),
     {
         let ghost s0 = self.spans@;
+        let ghost r0 = r;
+        if no_higher(&r.hi, &Some(copy(&r.lo))) {
+            proof {
+                lemma_empty(r0);
+            }
+            return;
+        }
+        let i = self.first(&r.lo);
         let n = self.spans.len();
-        if n > 0 {
-            let joins = match &self.spans[n - 1].hi {
-                Some(h) => matches!(cmp(h, &r.lo), Ord3::Same) && matches!(cmp(&self.spans[n - 1].lo, h), Ord3::Less)
-                    && match &r.hi {
-                    Some(e) => matches!(cmp(h, e), Ord3::Less),
-                    None => true,
-                },
-                None => false,
-            };
-            if joins {
-                let last = self.spans.pop().unwrap();
-                let ghost rv = r;
-                let ghost lv = last;
-                let j = KeyRange { lo: last.lo, hi: r.hi };
-                self.spans.push(j);
-                proof {
-                    broadcast use group_key;
-
-                    assert forall|k: Bytes| #[trigger] j.has(k) <==> lv.has(k) || rv.has(k) by {
-                        lemma_lex_total(k, rv.lo@);
-                    }
-                    let s1 = self.spans@;
-                    assert forall|k: Bytes| #[trigger] self.view().contains(k) <==> old(self).view().contains(k) || rv.has(k) by {
-                        if self.has(k) {
-                            let i = choose|i: int| 0 <= i < s1.len() && #[trigger] s1[i].has(k);
-                            if i < n - 1 {
-                                assert(s0[i].has(k));
-                            } else {
-                                assert(s0[n - 1].has(k) || rv.has(k));
-                            }
-                        }
-                        if old(self).has(k) {
-                            let i = choose|i: int| 0 <= i < s0.len() && #[trigger] s0[i].has(k);
-                            assert(s1[i].has(k));
-                        }
-                        if rv.has(k) {
-                            assert(s1[n - 1].has(k));
-                        }
-                    }
-                }
-                return;
+        if i < n && !matches!(cmp(&r.lo, &self.spans[i].lo), Ord3::Less) && no_higher(&r.hi, &self.spans[i].hi) {
+            proof {
+                lemma_inside(s0[i as int], r0);
+            }
+            return;
+        }
+        // spans `i .. j` touch `r`: all become one
+        let mut j = i;
+        while j < n && !is_below(&r.hi, &self.spans[j].lo)
+            invariant
+                i <= j <= n == self.spans@.len(),
+                self.spans@ == s0,
+                forall|x: int| i <= x < j ==> !ends_below(val_view(r.hi), (#[trigger] s0[x]).lo@),
+            ensures
+                j < n ==> ends_below(val_view(r.hi), s0[j as int].lo@),
+            decreases n - j,
+        {
+            j += 1;
+        }
+        let KeyRange { mut lo, mut hi } = r;
+        if i < j {
+            if matches!(cmp(&self.spans[i].lo, &lo), Ord3::Less) {
+                lo = copy(&self.spans[i].lo);
+            }
+            if !no_higher(&self.spans[j - 1].hi, &hi) {
+                hi = copy_opt(&self.spans[j - 1].hi);
             }
         }
-        let ghost rv = r;
-        self.spans.push(r);
+        let m = KeyRange { lo, hi };
+        let mut tail = self.spans.split_off(j);
+        let _mid = self.spans.split_off(i);
+        self.spans.push(m);
+        self.spans.append(&mut tail);
         proof {
-            let s1 = self.spans@;
-            assert forall|k: Bytes| #[trigger] self.view().contains(k) <==> old(self).view().contains(k) || rv.has(k) by {
-                if self.has(k) {
-                    let i = choose|i: int| 0 <= i < s1.len() && #[trigger] s1[i].has(k);
-                    if i < n {
-                        assert(s0[i].has(k));
-                    }
-                }
-                if old(self).has(k) {
-                    let i = choose|i: int| 0 <= i < s0.len() && #[trigger] s0[i].has(k);
-                    assert(s1[i].has(k));
-                }
-                if rv.has(k) {
-                    assert(s1[n as int].has(k));
-                }
+            broadcast use group_key;
+
+            if i < n {
+                lemma_lex_total(r0.lo@, s0[i as int].lo@);
             }
+            if let Some(h) = val_view(r0.hi) {
+                lemma_lex_total(r0.lo@, h);
+            }
+            let s1 = self.spans@;
+            assert(s1 =~= s0.take(i as int).push(m) + s0.skip(j as int));
+            lemma_joined(s0, r0, m, i as int, j as int);
+            lemma_replaced(s0, s1, r0, m, i as int, j as int);
+            assert forall|k: Bytes| #[trigger] self.view().contains(k) <==> old(self).view().contains(k) || r0.has(k) by {
+                assert(held(s1, k) <==> r0.has(k) || held(s0, k));
+            }
+        }
+    }
+}
+
+/// Upper ends climb.
+proof fn lemma_ends(s: Seq<KeyRange>, i: int, j: int)
+    requires
+        spread(s),
+        0 <= i < j < s.len(),
+    ensures
+        val_view(s[i].hi) is Some,
+        val_view(s[j].hi) matches Some(e) ==> lex_lt(val_view(s[i].hi)->0, e),
+{
+    broadcast use group_key;
+
+    assert(ends_below(val_view(s[i].hi), s[j].lo@));
+    if let Some(e) = val_view(s[j].hi) {
+        lemma_lex_total(e, s[j].lo@);
+    }
+}
+
+proof fn lemma_empty(r: KeyRange)
+    requires
+        val_view(r.hi) matches Some(h) && lex_le(h, r.lo@),
+    ensures
+        forall|k: Bytes| !#[trigger] r.has(k),
+{
+    broadcast use group_key;
+
+}
+
+proof fn lemma_inside(a: KeyRange, r: KeyRange)
+    requires
+        lex_le(a.lo@, r.lo@) || !lex_lt(r.lo@, a.lo@),
+        val_view(a.hi) matches Some(y) ==> (val_view(r.hi) matches Some(x) && lex_le(x, y)),
+    ensures
+        forall|k: Bytes| #[trigger] r.has(k) ==> a.has(k),
+{
+    broadcast use group_key;
+
+    lemma_lex_total(a.lo@, r.lo@);
+}
+
+/// `m` spans `r` and the spans `i .. j` of `s`, each of which touches `r`.
+spec fn joins(s: Seq<KeyRange>, r: KeyRange, m: KeyRange, i: int, j: int) -> bool {
+    &&& 0 <= i <= j <= s.len()
+    &&& spread(s)
+    &&& val_view(r.hi) matches Some(h) ==> lex_lt(r.lo@, h)
+    &&& forall|x: int| 0 <= x < i ==> ends_below(val_view((#[trigger] s[x]).hi), r.lo@)
+    &&& forall|x: int| i <= x < s.len() ==> !ends_below(val_view((#[trigger] s[x]).hi), r.lo@)
+    &&& forall|x: int| i <= x < j ==> !ends_below(val_view(r.hi), (#[trigger] s[x]).lo@)
+    &&& j < s.len() ==> ends_below(val_view(r.hi), s[j].lo@)
+    &&& m.lo@ == (if i < j && lex_lt(s[i].lo@, r.lo@) {
+        s[i].lo@
+    } else {
+        r.lo@
+    })
+    &&& val_view(m.hi) == (if i < j && !(val_view(r.hi) matches Some(y) ==> (val_view(s[j - 1].hi) matches Some(x) && lex_le(x, y))) {
+        val_view(s[j - 1].hi)
+    } else {
+        val_view(r.hi)
+    })
+}
+
+/// `m` holds the keys of `r` and of the spans it replaces, and no others.
+proof fn lemma_joined(s: Seq<KeyRange>, r: KeyRange, m: KeyRange, i: int, j: int)
+    requires
+        joins(s, r, m, i, j),
+    ensures
+        forall|k: Bytes| #[trigger] m.has(k) <==> r.has(k) || exists|x: int| i <= x < j && #[trigger] s[x].has(k),
+        val_view(m.hi) matches Some(h) ==> lex_lt(m.lo@, h),
+{
+    broadcast use group_key;
+
+    let (rl, rh, ml, mh) = (r.lo@, val_view(r.hi), m.lo@, val_view(m.hi));
+    if i < j {
+        assert(s[i].lo@ == s[i].lo@ && s[j - 1].lo@ == s[j - 1].lo@);
+        lemma_lex_total(s[i].lo@, rl);
+        if let (Some(a), Some(b)) = (val_view(s[j - 1].hi), rh) {
+            lemma_lex_total(a, b);
+        }
+        if let Some(a) = val_view(s[j - 1].hi) {
+            lemma_lex_total(rl, a);
+        }
+    }
+    assert forall|k: Bytes| #[trigger] m.has(k) implies r.has(k) || exists|x: int| i <= x < j && #[trigger] s[x].has(k) by {
+        lemma_lex_total(k, rl);
+        if let Some(h) = rh {
+            lemma_lex_total(k, h);
+        }
+        if !r.has(k) {
+            if lex_lt(k, rl) {
+                // below `r`: in the first span, which does not end below `r`
+                if let Some(e) = val_view(s[i].hi) {
+                    lemma_lex_total(e, rl);
+                }
+                assert(s[i].has(k));
+            } else {
+                // above `r`: in the last, which does not begin above it
+                lemma_lex_total(s[j - 1].lo@, rh->0);
+                assert(s[j - 1].has(k));
+            }
+        }
+    }
+    assert forall|k: Bytes, x: int| i <= x < j && #[trigger] s[x].has(k) implies #[trigger] m.has(k) by {
+        if x > i {
+            lemma_starts(s, i, x);
+        }
+        if x < j - 1 {
+            lemma_ends(s, x, j - 1);
+        }
+    }
+    assert forall|k: Bytes| #[trigger] r.has(k) implies m.has(k) by {}
+}
+
+/// Lower ends climb.
+proof fn lemma_starts(s: Seq<KeyRange>, i: int, j: int)
+    requires
+        spread(s),
+        0 <= i < j < s.len(),
+    ensures
+        lex_lt(s[i].lo@, s[j].lo@),
+{
+    broadcast use group_key;
+
+    assert(ends_below(val_view(s[i].hi), s[j].lo@));
+    lemma_lex_total(val_view(s[i].hi)->0, s[i].lo@);
+}
+
+/// The list with `m` in place of the spans `i .. j`.
+proof fn lemma_replaced(s: Seq<KeyRange>, t: Seq<KeyRange>, r: KeyRange, m: KeyRange, i: int, j: int)
+    requires
+        joins(s, r, m, i, j),
+        t == s.take(i).push(m) + s.skip(j),
+        forall|k: Bytes| #[trigger] m.has(k) <==> r.has(k) || exists|x: int| i <= x < j && #[trigger] s[x].has(k),
+        val_view(m.hi) matches Some(h) ==> lex_lt(m.lo@, h),
+    ensures
+        spread(t),
+        forall|k: Bytes| #[trigger] held(t, k) <==> r.has(k) || held(s, k),
+{
+    broadcast use group_key;
+
+    let n = s.len() as int;
+    let d = i + 1 - j;
+    assert forall|x: int| 0 <= x < t.len() implies #[trigger] t[x] == (if x < i {
+        s[x]
+    } else if x == i {
+        m
+    } else {
+        s[x - d]
+    }) by {}
+    assert forall|x: int| 0 <= x < t.len() implies !ends_below(val_view((#[trigger] t[x]).hi), t[x].lo@) && val_view(t[x].hi)
+        != Some(t[x].lo@) by {
+        if x == i {
+        } else if x < i {
+            assert(t[x] == s[x]);
+        } else {
+            assert(t[x] == s[x - d]);
+        }
+    }
+    // the spans before `m` end below it, those after begin above it
+    assert forall|x: int| 0 <= x < i implies ends_below(val_view((#[trigger] s[x]).hi), m.lo@) by {
+        if i < j {
+            assert(ends_below(val_view(s[x].hi), s[i].lo@));
+        }
+    }
+    assert forall|y: int| j <= y < n implies ends_below(val_view(m.hi), (#[trigger] s[y]).lo@) by {
+        if y > j {
+            lemma_starts(s, j, y);
+        }
+        if i < j {
+            assert(ends_below(val_view(s[j - 1].hi), s[y].lo@));
+        }
+    }
+    assert forall|x: int, y: int| 0 <= x < y < t.len() implies ends_below(val_view((#[trigger] t[x]).hi), (#[trigger] t[y]).lo@) by {
+        let a = if x < i { x } else { x - d };
+        let b = if y < i { y } else { y - d };
+        if x == i {
+            assert(t[y] == s[b]);
+        } else if y == i {
+            assert(t[x] == s[a]);
+        } else {
+            assert(t[x] == s[a] && t[y] == s[b]);
+        }
+    }
+    assert forall|k: Bytes| #[trigger] held(t, k) <==> r.has(k) || held(s, k) by {
+        assert(t[i] == m);
+        if held(t, k) {
+            let x = choose|x: int| 0 <= x < t.len() && #[trigger] t[x].has(k);
+            if x < i {
+                assert(s[x].has(k));
+            } else if x > i {
+                assert(s[x - d].has(k));
+            } else {
+                assert(m.has(k));
+            }
+        }
+        if held(s, k) {
+            let x = choose|x: int| 0 <= x < s.len() && #[trigger] s[x].has(k);
+            if x < i {
+                assert(t[x].has(k));
+            } else if x < j {
+                assert(m.has(k));
+                assert(t[i].has(k));
+            } else {
+                assert(t[x + d].has(k));
+            }
+        }
+        if r.has(k) {
+            assert(m.has(k));
+            assert(t[i].has(k));
         }
     }
 }

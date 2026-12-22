@@ -143,6 +143,7 @@ impl<S: VersionedStore> TxnDb<S> {
         let t = x.id as nat;
         &&& self.m@.acts.contains_key(t)
         &&& self.m@.acts[t] == (Act { reads: x.reads.view(), writes: x.writes@ })
+        &&& x.reads.inv()
         &&& x.writes.inv()
         &&& x.snap == self.v0@ + self.m@.snap[t]
         &&& self.store.view().base <= x.snap <= self.store.view().latest()
@@ -477,6 +478,7 @@ impl<S: VersionedStore> TxnDb<S> {
             forall|j: int| 0 <= j < a.txns@.len() && j != i ==> b.txns@[j] == a.txns@[j],
             b.txns@[i].id == a.txns@[i].id,
             b.txns@[i].snap == a.txns@[i].snap,
+            b.txns@[i].reads.inv(),
             b.txns@[i].writes.inv(),
             act == (Act { reads: b.txns@[i].reads.view(), writes: b.txns@[i].writes@ }),
             b.m@ == a.m@.call(a.txns@[i].id as nat, ev, act),
