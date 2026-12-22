@@ -15,6 +15,8 @@ use quic::conn::{cids_kept, conn_cids_by, lemma_cids_by_trans};
 use crate::api_spec::qs_view::qs_rand_cids;
 
 use super::cost::*;
+#[cfg(verus_keep_ghost)]
+use super::hello::lemma_hello_order;
 use super::inv::*;
 use super::*;
 use byteq::budget::{tick, Budget};
@@ -152,8 +154,8 @@ pub proof fn lemma_log_fed(log: Seq<TlsCall>, l: Level, cur: Level)
     }
 }
 
-/// TLS's step does not raise its phase rank, so `qsg_phase_ok` holds of the new handshake; nor what it may still send
-/// past the connection's room (`TlsApi::on_crypto`'s bound).
+/// TLS's step does not raise its phase rank, so `qsg_phase_ok` holds of the new handshake, nor what it may still send
+/// past the connection's room (`TlsApi::on_crypto`'s bound); `qsg_known_ok` waits for its events.
 pub proof fn lemma_core_tls(v0: SpecQuicServer, v1: SpecQuicServer)
     requires
         qsg_core_ok(v0),
@@ -162,7 +164,7 @@ pub proof fn lemma_core_tls(v0: SpecQuicServer, v1: SpecQuicServer)
         spec_rank(v1.tls.hs.phase) <= spec_rank(v0.tls.hs.phase),
         tls::send_bound::send_pot(v1.tls.hs.phase) <= v0.h3s.conn.v_tls_left_spec(),
     ensures
-        qsg_core_ok(v1),
+        qsg_batch_ok(v1),
 {
     reveal(qsg_phase_ok);
     reveal(qsg_send_ok);
@@ -425,6 +427,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             }
         }
         proof {
+            lemma_tp_kept_same(self.view().h3s.conn, v0.h3s.conn);
             lemma_core_read(v0, self.view(), l, r@.len());
         }
         r
@@ -454,7 +457,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 log: final(self).view().log,
                 ..old(self).view()
             }),
-            qsg_core_ok(final(self).view()),
+            qsg_batch_ok(final(self).view()),
             final(self).view().tls == (SpecTls {
                 hs: spec_on_crypto(old(self).view().tls.cfg, old(self).view().tls.tp, old(self).view().tls.hs, l, data@,
                     r.tls@).0,
@@ -479,8 +482,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         proof {
             lemma_fed(t0.cfg, t0.tp, t0.hs, l, data@, r.tls@);
             lemma_log_fed(self.log@, l, self.level);
+            lemma_hello_order(t0.cfg, t0.tp, t0.hs, l, data@, r.tls@);
             reveal(qsg_phase_ok);
             reveal(qsg_send_ok);
+            reveal(qsg_known_ok);
         }
         self.log = Ghost(self.log@.push(TlsCall::Fed { level: l, current: self.level }));
         let res = self.tls.on_crypto(l, data.as_slice(), &r.tls, Tracked(b));
@@ -501,7 +506,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
     fn tls_failed(&mut self, code: u64, was: bool, now: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).s.wf(),
-            qsg_core_ok(old(self).view()),
+            qsg_batch_ok(old(self).view()),
             old(b).n() >= k_bytes(0),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.
@@ -553,7 +558,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         Ghost(data): Ghost<Seq<u8>>, Ghost(rt): Ghost<Seq<u8>>, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).s.wf(),
-            qsg_core_ok(old(self).view()),
+            qsg_batch_ok(old(self).view()),
             old(self).view() == (SpecQuicServer { tls: old(self).view().tls, log: old(self).view().log, ..v0 }),
             old(self).view().tls == (SpecTls {
                 hs: spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, rt).0,
@@ -590,7 +595,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             ev.wf(),
             ev@.len() <= EV_CAP,
             tls_send_bytes(tls_events(ev@)) <= send_max(l),
-            qsg_core_ok(old(self).view()),
+            qsg_batch_ok(old(self).view()),
             old(self).view() == (SpecQuicServer { tls: old(self).view().tls, log: old(self).view().log, ..v0 }),
             old(self).view().tls == (SpecTls {
                 hs: spec_on_crypto(v0.tls.cfg, v0.tls.tp, v0.tls.hs, l, data, r.tls@).0,

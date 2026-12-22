@@ -108,7 +108,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-cryptotr | tr-52-58, tr-67, tr-70: outcome declassifies proved the return; SHA-256 constants and P256_P derived | merged | 8 | `bf55e200` |
 | cl-textgate | the conflict-marker, escape and pin gates decided by a verified crate (`textgate`); no derived Debug on a type holding a key or reset token (cat-C17) | merged | 8 | `d5f05977` |
 | cl-accept-h3 | cat-C5 and cat-C7, h3 parts: every h3 error site carries an `allowed_*err` clause, and each violation RFC 9114/9204 says MUST close closes with its code | merged | 8 | `920d2964` |
-| cl-accept-quictls | cat-C5 and cat-C6, quictls parts: every refusal predicate has a proved non-vacuity witness and a mutant; pump_backlog's contract names its steps, so each close carries its step's code | merged | 8 | `66be3105`, `8642692a` (the refusal predicates are `allowed_qs_*_err`, read by the acceptance and rfc-quantity gates) |
+| cl-accept-quictls | cat-C5 and cat-C6, quictls parts: every refusal predicate has a proved non-vacuity witness and a mutant; pump_backlog's contract names its steps, so each close carries its step's code; `on_complete` stays Open, its INTERNAL_ERROR allowance deleted | merged | 8 | `66be3105`, `8642692a`, `7eacd985`, `0495af61` (the refusal predicates are `allowed_qs_*_err`, read by the acceptance and rfc-quantity gates) |
 | cl-digestkey | aud-F16 part: ct-binary keys imported anonymous constants by content (section, size, bytes, relocations) in place of LLVM's module-hash suffix | merged | 8 | `ae036546` |
 | cl-shellcheck | every gate runs under `#!/bin/bash --posix` and passes the pinned ShellCheck (0.11.0), both in lint-scripts.sh | merged | 8 | `6e66281c` |
 | cl-e2e | tr-38: RFC 9000 §9.5 proved over `out_log`'s history of sends, a conjunct of `conn_inv`, for each CID the peer issued once; its TRUSTED.md row deleted | merged | 8 | `4fb83d73` |
@@ -126,6 +126,10 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-retry | the Retry token (`quic::admission`): keyed MAC over an injective encoding, compared in constant time; its transport parameter read back only from our own parameters | merged | 8 | `b5170a89` |
 | cl-smalltests | tests only: h3 and quic operation-count ratios, and RCA burst-never-reset (its row stays open for cl-burst) | merged | 8 | `44375727` |
 | cl-declassreq | every `ct::declassify` requires its bit released: a function of the fn's proved outcome (`ct::outcome`) or a row only (`ct::row_only`) | merged | 8 | `163b2d65` |
+| cl-neverstuck | Typed roots never get Stuck in the cost evaluator (`typed_x`); calls with no return target run their operands and callee | merged | 8 | edb55992 |
+| cl-budget | Every shipped fn that takes the Budget is a cost root with a pinned verdict (3 unpaid, capped); `label_1` in place of the HKDF label buffers | merged | 8 | 6e5fe7a7 |
+| cl-turnaround | `scripts/prepush.sh` and `scripts/cloud-setup.sh`: a cloud session runs the merge checks itself before it pushes | merged | 8 | 5a7468b1 |
+| cl-pollmerge | `poll_transmit` terminates (cl-pollterm) and the burst limit resets when nothing is in flight or a timer fires (cl-burst); sc-cf-poll-termination and aud-s4 closed; the exec-callers gate | merged | 8 | 86b14ab3 |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.

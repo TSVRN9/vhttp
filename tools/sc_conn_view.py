@@ -148,7 +148,7 @@ def defs_of(lines):
 
 def closure(d):
     # the op relations, and the API-level relations' extra vocabulary (next_timeout's)
-    roots = [n for n in d if n.endswith('_ensures')] + ['timers_cover', 'crypto_held_ok', 'rec_armed']
+    roots = [n for n in d if n.endswith('_ensures')] + ['timers_cover', 'crypto_held_ok', 'rec_armed', 'burst_armed']
     seen, st = set(), list(roots)
     while st:
         n = st.pop()

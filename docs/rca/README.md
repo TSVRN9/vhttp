@@ -31,6 +31,7 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 
 ## Files
 
+- `2026-12-22-budget-fill-beside-tick.md`: 26 budgeted fns ticked a fill beside the budget-less `CapVec::new` that did it, and the relative-cost run skipped trait-impl roots; every shipped budgeted fn is now a cost root, the coverage proved (C15).
 - `catalog.md`: root causes of every bug found by review so far, the 22 classes with their catches and owners.
 - `2026-11-06-empty-crypto.md`: first RCA entry.
 - `2026-11-06-acceptance-parser.md`: RCA of the R4 parser's own bugs; the baseline history walk (closed, 9r2 R5).
@@ -96,6 +97,7 @@ If a change to crates/ makes a patch stop applying, or apply only at an offset, 
 
 Trust boundary (accepted): the run file is plain text that git alone can produce (audit F4). On main it is no longer an unchecked attestation: verify.sh at main's tip re-runs every mutant under the pinned Verus and fails unless the fresh run kills each one and equals the committed file. On a branch it is still trusted: `gate-branch` checks only that the file is fresh (this tree, tsv, patches, Verus version, every id `pass`), and only the run's own log ties a `pass` line to a run; a forged branch file fails at main's tip after the merge, not before. The fresh run assumes each kill is deterministic under the pinned Verus and rlimit.
 - `2026-12-22-callers-bare-names.md`: the uncalled-lemma gate counted a lemma as called when any lemma of its name was (C30); tools/rust_names.py now resolves each call, and five other gates refuse duplicate names.
+- `2026-12-22-burst-never-reset.md`: nothing called `RecoveryApi::burst_reset`, so the 12,000-byte burst limit bounded a connection's life; the composed steps now state the reset and the gate's liveness is an invariant, and `scripts/exec-callers.sh` lists every exec trait method nothing calls (C9).
 - `2026-12-22-evidence-off-history.md`: four carryover rows were closed on a commit of an unmerged local branch; carryovers.py now requires `commit:` evidence to be an ancestor of HEAD (C3).
 - `2026-12-22-llvm-suffix-digests.md`: ct-binary listed imported anonymous constants under LLVM's `.llvm.<module hash>` suffix, which moves with any line of crypto's source; the `I` lines now hold the constant's content (C13).
 - `2026-12-22-shellcheck.md`: the gates asked `/bin/sh` for `pipefail`, a `for x in $(cmd)` hid cmd's failure in two gates, and a check passed when it could read no script; one shell (`#!/bin/bash --posix`) and ShellCheck, both in lint-scripts.sh (C4).

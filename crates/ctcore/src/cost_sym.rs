@@ -41,7 +41,10 @@ pub open spec fn writer_place(b: Body, pl: Place) -> bool {
 /// The widths an exact `Elems` value is read at: unsigned, at least 64 bits.
 pub open spec fn wide(ty: IntTy) -> bool { ty is U64 || ty is Usize || ty is U128 }
 
-/// `ValEq(Val(y, ty), k)` holds at `ty` only; `ValEq(Const(c), 0)` bounds every width; `ValEq(Elems(y), k)` (a
+/// The two 64-bit unsigned types, between which a cast keeps the value.
+pub open spec fn word(ty: IntTy) -> bool { ty is U64 || ty is Usize }
+
+/// `ValEq(Val(y, ty), k)` holds at `ty` only (so at both `word` types when `ty` is one); `ValEq(Const(c), 0)` bounds every width; `ValEq(Elems(y), k)` (a
 /// `u64`) is exact at the `wide` widths and bounds every width.
 pub open spec fn val_eq_sound(a: Atom, k: u64, w: Val, pre: Frame) -> bool {
     match a {
@@ -176,6 +179,8 @@ pub open spec fn rel_cast(rels: Seq<Rel>, from: IntTy, to: IntTy, op: Operand) -
     match op_local(op) {
         Some(y) => match rel_at(rels, y) {
             Rel::ValEq(Atom::Elems(z), k) => if wide(from) && wide(to) { Rel::ValEq(Atom::Elems(z), k) } else { Rel::Unknown },
+            Rel::ValEq(Atom::Val(z, t), k) => if word(t) && word(from) && word(to) { Rel::ValEq(Atom::Val(z, t), k) } else { Rel::Unknown },
+            Rel::Same => if word(from) && word(to) { Rel::ValEq(Atom::Val(y, from), 0) } else { Rel::Unknown },
             _ => Rel::Unknown,
         },
         None => Rel::Unknown,
@@ -1023,6 +1028,17 @@ proof fn lemma_rel_exact_int(n: nat, w: Val, e: nat)
     }
 }
 
+/// A cast between the `word` types keeps the value, read at either.
+proof fn lemma_cast_word(from: IntTy, to: IntTy, a: u128)
+    requires word(from), word(to),
+    ensures forall|t: IntTy| word(t) ==> #[trigger] uval(t, cast(from, to, a)) == uval(from, a),
+{
+    reveal(cast);
+    lemma_uval_bounds(from, a);
+    lemma_unsigned_width(from);
+    lemma_small_mod(uval(from, a) as nat, pow2(64));
+}
+
 /// `x = y as to`: `rel_cast`'s claim.
 proof fn lemma_rule_cast(p: Program, ls: Seq<FnLab>, f: nat, rels: Seq<Rel>, x: nat, from: IntTy, to: IntTy, a: Operand, pre: Frame, cur: Frame, post: Frame)
     requires
@@ -1031,6 +1047,21 @@ proof fn lemma_rule_cast(p: Program, ls: Seq<FnLab>, f: nat, rels: Seq<Rel>, x: 
     ensures rel_sound(rel_cast(rels, from, to, a), x, pre, post),
 {
     if let Some(y) = op_local(a) {
+        if word(from) && word(to) {
+            lemma_op_local(p, ls, f, cur, a);
+            lemma_rel_at(rels, y, pre, cur);
+            let v = nth(cur.locals, y as nat);
+            let n = as_int(v);
+            lemma_cast_word(from, to, n);
+            let w = nth(post.locals, x);
+            assert(w == Val::Int(cast(from, to, n)));
+            assert forall|t: IntTy| word(t) implies #[trigger] val_nat(t, w) == val_nat(from, v) && val_nat(t, v) == val_nat(from, v) by {
+                assert(uval(t, cast(from, to, n)) == uval(from, n));
+                lemma_unsigned_width(t);
+                lemma_uval_bounds(t, 0);
+                lemma_uval_bounds(from, 0);
+            }
+        }
         if let Rel::ValEq(Atom::Elems(z), k) = rel_at(rels, y) {
             if wide(from) && wide(to) {
                 lemma_op_local(p, ls, f, cur, a);

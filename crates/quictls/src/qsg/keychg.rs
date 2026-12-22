@@ -105,7 +105,7 @@ pub proof fn lemma_log_key_change(log: Seq<TlsCall>, lower: Level)
 /// Initial's data all consumed, on an open connection: its end is at the read offset, which is what TLS was handed.
 pub proof fn lemma_consumed_initial(v: SpecQuicServer)
     requires
-        qsg_core_ok(v),
+        qsg_batch_ok(v),
         conn_inv(v.h3s.conn),
         v.h3s.conn.v_phase_spec() is Open,
         !v_tls_unconsumed(v, Level::Initial, PacketKind::Initial),
@@ -172,7 +172,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             old(self).tls.wf(),
             ev.wf(),
-            qsg_core_ok(old(self).view()),
+            qsg_batch_ok(old(self).view()),
             old(b).n() >= 2 * k_h3s() + k_bytes(0),
         ensures
             // N9 (SCT-R10): no CID issued, none polled.
@@ -187,7 +187,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 log: final(self).view().log,
                 ..old(self).view()
             }),
-            qsg_core_ok(final(self).view()),
+            qsg_batch_ok(final(self).view()),
             ok ==> final(self).s == old(self).s,
             !ok ==> final(self).view().log == old(self).view().log,
             ok && (v_spec_key_events(tls_events(ev@)).0 || v_spec_key_events(tls_events(ev@)).1) ==> !v_tls_unconsumed(

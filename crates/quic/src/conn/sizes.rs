@@ -55,6 +55,25 @@ pub open spec fn rs_sub(a: RecSpaces, b: RecSpaces) -> bool {
     &&& ents_sub(a.store(PacketKind::OneRtt).ents(), b.store(PacketKind::OneRtt).ents())
 }
 
+/// A store that only lost records stays empty once it is.
+pub(crate) proof fn lemma_rs_sub_empty(a: RecSpaces, b: RecSpaces)
+    requires
+        rs_sub(a, b),
+    ensures
+        forall|k: PacketKind| a.store(k).ents().len() == 0 ==> (#[trigger] b.store(k)).ents().len() == 0,
+{
+    reveal(rs_sub);
+    reveal(ents_sub);
+    assert forall|k: PacketKind| a.store(k).ents().len() == 0 implies (#[trigger] b.store(k)).ents().len() == 0 by {
+        assert(ents_sub(a.store(k).ents(), b.store(k).ents())) by {
+            match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+        }
+        if b.store(k).ents().len() > 0 {
+            assert(has_rec(a.store(k).ents(), b.store(k).ents()[0]));
+        }
+    }
+}
+
 pub(crate) proof fn lemma_sub_refl(e: Ents)
     ensures
         ents_sub(e, e),

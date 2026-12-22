@@ -781,11 +781,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
         let unread = self.conn.crypto_unread(level, Tracked(b));
         let cap: u64 = if max <= unread { max } else { unread };
-        tick(Tracked(b), 1);
-        if cap > 0 {
-            tick(Tracked(b), cap);
-        }
-        let mut out: CapVec<u8> = CapVec::new(cap as usize);
+        let mut out: CapVec<u8> = CapVec::with_slots_b(cap as usize, Tracked(b));
         let ghost c0 = self.conn.view();
         self.conn.crypto_read(level, max, &mut out, Tracked(b));
         proof {

@@ -8,11 +8,13 @@
 # the shipped build's claims (`ct-front claim`, decided in verified code, ctmir::claim: the selftests, the step bounds, the CT
 # roots of crypto and of the glue crates, E9 over the real tree, the secret-reach check, their pins under tools/ct-driver and
 # the coverage join); the fixtures' step bounds against their expected-cost.txt; the relative-cost fixtures
-# (tools/ct-fixtures/rel) against expected-cost-rel.txt; the negative control (--cfg ct_negative; exactly its one reject); and
+# (tools/ct-fixtures/rel) against expected-cost-rel.txt; every shipped fn that takes the Budget against
+# tools/ct-driver/expected-budget.txt; the negative control (--cfg ct_negative; exactly its one reject); and
 # the semconf conformance check: its native vectors (tools/ct-fixtures/semconf) are regenerated and diffed against
 # vectors.txt, and every vector must pass ct-front's verified selftest (which runs ctmir::sem through the verified evaluator)
 # within a MIR step budget; finally every dump must parse and decode with no `Unknown` (ctmir's `dumps` tests). What this
-# script still decides is about tests of the checker (fixtures, controls, semconf) and how the dumps are built. Every ct-front
+# script still decides is about tests of the checker (fixtures, controls, semconf), how the dumps are built and, not yet moved to
+# claim (sc-budget-unticked), the budget verdicts' comparison and cap. Every ct-front
 # run is under a CPU-time hang guard and must exit 0 and write its report into a freshly emptied run dir. Target
 # dirs live under CT_TARGET_DIR (default $root/target/ct), one subdir per run; dumps and reports
 # under $CT_OUT/<run>.
@@ -307,6 +309,44 @@ cost_no_missing "$fx/rel-turn/manifest.txt" "$r"
 LC_ALL=C sort "$r" > "$CT_OUT/rel-turn/costrel-lines.txt"
 diff -u "$fx/expected-cost-rel-turn.txt" "$CT_OUT/rel-turn/costrel-lines.txt" || fail "rel-turn fixture: lines differ from expected-cost-rel-turn.txt"
 echo "ct-check: turn-root fixture $(wc -l < "$fx/expected-cost-rel-turn.txt" | tr -d ' ')"
+
+# The coverage control: the same run without one budgeted fn's cost-root must be refused, naming it (budget_cover::uncovered):
+# rel_alloc takes `Tracked<&mut Budget>`; the rel_held_* take it behind a reference, in a tuple and in a struct's field.
+for f in rel_alloc rel_held_ref rel_held_tuple rel_held_field; do
+    u=$CT_OUT/rel/uncovered-$f
+    grep -v "^cost-root ct_rel::$f\$" "$rx/manifest.txt" > "$u.manifest"
+    if hang $t "$front_bin" costrel "$CT_OUT/rel/mir-ct_rel.json" "$u.txt" "$u.manifest" 2> "$u.log"; then
+        fail "costrel: $f takes the Budget, is no cost-root and was accepted"
+    fi
+    grep -qF "a fn that takes the Budget is no cost-root: ct_rel::$f" "$u.log" || fail "costrel: the run without $f failed for another reason: $(cat "$u.log")"
+done
+
+# Every shipped fn that takes the Budget (carryover sc-budget-unticked), as a relative-cost root over the shipped dumps.
+# The verified pipeline refuses a crate with a budgeted item that is no cost-root (budget_cover::budget_covered), so a new
+# one must be added to expected-budget.txt, whose lines are both the roots and their pinned verdicts: `cost-rel <path>`
+# (its ticks pay its steps, `cost_rel_mir`: an unticked loop or a budget-less callee's work makes it `none .. Unpaid*`),
+# or `none <path> <kind>`: `Unresolved` and `Unsupported` are bodies the MIR model does not cover (sc-budget-roots), and
+# `Unpaid*` work no tick pays. The unpaid lines are capped at three, today's count: tick the work, never raise the cap.
+xb=$ct/expected-budget.txt
+b=$CT_OUT/budget
+rm -rf "${b:?}"
+mkdir -p "$b"
+{ echo 'translate-crate verus_builtin'; sed -nE 's/^cost-rel (.*)$/cost-root \1/p; s/^none (.*) [A-Za-z]+$/cost-root \1/p' "$xb"; } > "$b/manifest.txt"
+[ "$(grep -c '^cost-root ' "$b/manifest.txt")" -eq "$(wc -l < "$xb")" ] || fail "expected-budget.txt: a line is neither 'cost-rel PATH' nor 'none PATH KIND'"
+# one front per crate, side by side (quic's is the longest, 95 s of CPU)
+pids=
+for c in byteq wire h3 quic quictls tls shell; do
+    front 1500 costrel "$shp/mir-$c.json" "$b/$c.txt" "$pm" "$b/manifest.txt" &
+    pids="$pids $!"
+done
+bad=0
+for p in $pids; do wait "$p" || bad=1; done
+[ "$bad" -eq 0 ] || fail "budget: a costrel run failed (above)"
+cat "$b/byteq.txt" "$b/wire.txt" "$b/h3.txt" "$b/quic.txt" "$b/quictls.txt" "$b/tls.txt" "$b/shell.txt" | sed -E 's/^(cost-rel .*) k1=[0-9]+ k0=[0-9]+$/\1/; s/^(none .*) (Unsupported|Unresolved) .*$/\1 \2/' | LC_ALL=C sort > "$b/verdicts.txt"
+diff -u "$xb" "$b/verdicts.txt" || fail "budget: verdicts differ from expected-budget.txt (a cost-rel line that became Unpaid has work no tick pays: tick it)"
+nu=$(grep -c ' Unpaid[A-Za-z]*$' "$xb" || true)
+[ "$nu" -le 3 ] || fail "budget: $nu unpaid fns, at most 3 allowed"
+echo "ct-check: budget $(grep -c '^cost-rel ' "$xb")/$(wc -l < "$xb" | tr -d ' ') budgeted fns paid by their ticks ($nu unpaid)"
 
 # The secret-reach check's fixtures (tools/ct-fixtures/taint; the shipped dumps' own run is one of claim's): the passing input
 # exits 0, and with one exclusion dropped (a fn that indexes by a secret) ct-front must exit 3 naming that fn (the live

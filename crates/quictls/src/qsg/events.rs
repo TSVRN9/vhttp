@@ -30,7 +30,7 @@ use quic::api_spec::conn_vocab::*;
 use quic::api_spec::conn_vocab::unfold::*;
 #[cfg(verus_keep_ghost)]
 use quic::api::conn::conn_inv;
-use quic::codes::{INTERNAL_ERROR, TRANSPORT_PARAMETER_ERROR};
+use quic::codes::TRANSPORT_PARAMETER_ERROR;
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use tls::api::tls_events;
@@ -79,6 +79,12 @@ pub open spec fn events_ok(s: SpecQuicServer, dv: Seq<SpecTlsEvent>) -> bool {
     &&& forall|k: int, j: int|
         0 <= k < dv.len() && 0 <= j < dv.len() && #[trigger] dv[k] is PeerParams && #[trigger] dv[j] is PeerParams
             ==> k == j
+    // `lemma_hello_order`: `Complete` only from a call that found the parameters known, and a call that left the
+    // ClientHello phases gives them.
+    &&& s.h3s.conn.v_phase_spec() is Open ==> forall|k: int|
+        0 <= k < dv.len() && #[trigger] dv[k] is Complete ==> tp_known(s.h3s.conn)
+    &&& s.h3s.conn.v_phase_spec() is Open && past_hello(s.tls.hs.phase) ==> tp_known(s.h3s.conn) || exists|k: int|
+        0 <= k < dv.len() && #[trigger] dv[k] is PeerParams
 }
 
 /// The connection facts `allowed_qs_apply_err` reads, carried from `s`: the client's Source Connection ID and the peer's
@@ -94,7 +100,7 @@ pub open spec fn ids_kept(c: SpecConn, o: SpecConn) -> bool {
 pub open spec fn apply_inv(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTlsEvent>, i: int) -> bool {
     let c = v.h3s.conn;
     let o = s.h3s.conn;
-    &&& qsg_core_ok(v)
+    &&& qsg_batch_ok(v)
     &&& v == (SpecQuicServer {
         h3s: v.h3s,
         keys: v.keys, kp: v.kp, sec: v.sec,
@@ -193,6 +199,35 @@ pub proof fn lemma_fed_kept_trans(c: SpecConn, b: SpecConn, a: SpecConn)
         assert forall|k: PacketKind| #[trigger] v_crypto_drained(a, k) implies v_crypto_drained(c, k) by {
             assert(v_crypto_drained(b, k));
         }
+    }
+}
+
+/// The parameters stay known through a batch that began with them, and are once its `PeerParams` is applied.
+pub proof fn lemma_batch_known(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTlsEvent>, i: int)
+    requires
+        apply_inv(s, v, dv, i),
+        conn_inv(v.h3s.conn),
+        tp_known(s.h3s.conn) || !no_pp_before(dv, i),
+    ensures
+        tp_known(v.h3s.conn),
+{
+    reveal(apply_inv);
+}
+
+/// The whole batch applied: `qsg_core_ok` again.
+pub proof fn lemma_batch_end(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTlsEvent>)
+    requires
+        events_ok(s, dv),
+        s.h3s.conn.v_phase_spec() is Open,
+        apply_inv(s, v, dv, dv.len() as int),
+        conn_inv(v.h3s.conn),
+    ensures
+        qsg_core_ok(v),
+{
+    reveal(apply_inv);
+    reveal(qsg_known_ok);
+    if past_hello(s.tls.hs.phase) {
+        lemma_batch_known(s, v, dv, dv.len() as int);
     }
 }
 
@@ -360,18 +395,21 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 assert(allowed_qs_apply_err(s, dv, TRANSPORT_PARAMETER_ERROR));
             }
             reveal(apply_inv);
+            reveal(qsg_known_ok);
         }
         ok
     }
 
-    /// `Complete` at index `i`.
+    /// `Complete` at index `i`: the connection holds the parameters, so it never stops the batch.
     #[verifier::spinoff_prover]
     fn ev_complete(&mut self, now: u64, r: &Rand, Ghost(s): Ghost<SpecQuicServer>,
-        Ghost(dv): Ghost<Seq<SpecTlsEvent>>, Ghost(i): Ghost<int>, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
+        Ghost(dv): Ghost<Seq<SpecTlsEvent>>, Ghost(i): Ghost<int>, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).s.wf(),
             0 <= i < dv.len(),
             dv[i] is Complete,
+            events_ok(s, dv),
+            s.h3s.conn.v_phase_spec() is Open,
             apply_inv(s, old(self).view(), dv, i),
             old(b).n() >= u_ev(),
         ensures
@@ -381,8 +419,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             final(self).tls == old(self).tls,
             final(self).stash == old(self).stash,
             opt_kp_wf(old(self).kp) ==> opt_kp_wf(final(self).kp),
-            ok ==> apply_inv(s, final(self).view(), dv, i + 1),
-            !ok ==> apply_stop(s, final(self).view(), dv),
+            apply_inv(s, final(self).view(), dv, i + 1),
             old(b).n() - final(b).n() <= u_ev(),
     {
         let ghost v0 = self.view();
@@ -392,8 +429,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             reveal(apply_inv);
             self.s.lemma_wf();
             assert(v_spec_key_events(dv).1);
+            assert(tp_known(s.h3s.conn));
+            lemma_batch_known(s, v0, dv, i);
         }
-        let ok = self.on_complete(now, r, Tracked(b));
+        self.on_complete(now, r, Tracked(b));
         proof {
             let c = self.view().h3s.conn;
             self.s.lemma_wf();
@@ -404,18 +443,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                     assert forall|j: int| 0 <= j < i + 1 implies !(#[trigger] dv[j] is PeerParams) by {}
                 }
             }
-            if !ok {
-                // Not complete and lacking the parameters: no `PeerParams` came before, so the facts are `s`'s.
-                assert(no_pp_before(dv, i));
-                assert(ids_kept(c0, s.h3s.conn));
-                assert(allowed_qs_complete_err(s.h3s.conn));
-                assert(0 <= i < dv.len() && dv[i] is Complete && (forall|j: int| 0 <= j < i ==> !(dv[j] is PeerParams))
-                    && allowed_qs_complete_err(s.h3s.conn));
-                assert(allowed_qs_apply_err(s, dv, INTERNAL_ERROR));
-            }
             reveal(apply_inv);
         }
-        ok
     }
 
     /// The event at index `i`, by kind.
@@ -428,6 +457,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             i < ev@.len(),
             dv == tls_events(ev@),
             events_ok(s, dv),
+            s.h3s.conn.v_phase_spec() is Open,
             apply_inv(s, old(self).view(), dv, i as int),
             old(b).n() >= u_ev() + 0x10_0000 * send_len(dv[i as int]),
         ensures
@@ -457,7 +487,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 true
             },
             TlsEvent::PeerParams(tp) => self.ev_params(tp, now, Ghost(s), Ghost(dv), Ghost(i as int), Tracked(b)),
-            TlsEvent::Complete => self.ev_complete(now, r, Ghost(s), Ghost(dv), Ghost(i as int), Tracked(b)),
+            TlsEvent::Complete => {
+                self.ev_complete(now, r, Ghost(s), Ghost(dv), Ghost(i as int), Tracked(b));
+                true
+            },
         }
     }
 
@@ -469,7 +502,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             old(self).s.wf(),
             old(self).tls.wf(),
             ev.wf(),
-            qsg_core_ok(old(self).view()),
+            qsg_batch_ok(old(self).view()),
             events_ok(old(self).view(), tls_events(ev@)),
             old(self).view().h3s.conn.v_phase_spec() is Open,
             old(b).n() >= x_apply(ev@.len(), tls_send_bytes(tls_events(ev@))),
@@ -511,7 +544,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         }
         if !self.key_changes(ev, now, Tracked(b)) {
             proof {
-                let c = self.view().h3s.conn;
+                reveal(qsg_known_ok);
                 assert(allowed_qs_apply_err(s0, dv, PROTOCOL_VIOLATION));
             }
             return false;
@@ -538,6 +571,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
                 dv == tls_events(ev@),
                 i <= ev@.len(),
                 events_ok(s1, dv),
+                s1.h3s.conn.v_phase_spec() is Open,
                 apply_inv(s1, self.view(), dv, i as int),
                 conn_cids_by(s0.h3s.conn, self.view().h3s.conn, qs_rand_cids(qs_rand(*r))),
                 s1 == (SpecQuicServer { log: s1.log, ..s0 }),
@@ -571,6 +605,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
             i += 1;
         }
         proof {
+            self.s.lemma_wf();
+            lemma_batch_end(s1, self.view(), dv);
             reveal(apply_inv);
             assert(s1.h3s == s0.h3s);
             assert(dv.take(i as int) =~= dv);

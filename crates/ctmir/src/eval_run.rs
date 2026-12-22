@@ -886,6 +886,22 @@ fn e_drop_glue(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>,
     }
 }
 
+/// `diverge_step`.
+fn e_diverge(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>, Ghost(rs): Ghost<spec_fn(nat) -> Set<nat>>,
+    b: &Body, func: &Operand, args: &Vec<Operand>, dest: &Place, fr: &mut CFrame, fuel: u64) -> (r: St)
+    requires tabs_ok(*m, *tb), closed(*m, cpol(*pol), s, rs),
+        callee_of(*m, *func) matches Some((j2, g)) ==> is_leaf(*m, cpol(*pol), m.insts@[j2 as int].key@, g) || s.contains(j2)
+            || bodyless(*m, cpol(*pol), j2, g),
+    ensures st_ok(fv(*final(fr)), r, diverge_step(*m, cpol(*pol), *b, *func, args@, *dest, fv(*old(fr)), fuel as nat)), !(r is Jump),
+    decreases fuel, 4nat,
+{
+    let (j2, g) = match t_callee_of(m, tb, func) { Some(x) => x, None => return St::GaveUp };
+    if t_inst_body(m, tb, j2).is_none() && !crate::look::x_is_leaf(m, pol, m.insts[j2].key.as_slice(), g) {
+        return match e_eval_ops(m, tb, fr, args) { Ok(_) => St::Panic, Err(Halt::Panic) => St::Stuck, Err(Halt::GaveUp) => St::GaveUp };
+    }
+    match e_call_step(m, tb, pol, Ghost(s), Ghost(rs), b, func, args, dest, 0, fr, fuel) { St::Jump(..) => St::Stuck, st => st }
+}
+
 /// `step_term`.
 #[allow(unused_variables)] // used in the specs
 fn e_step_term(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>, Ghost(rs): Ghost<spec_fn(nat) -> Set<nat>>,
@@ -897,7 +913,7 @@ fn e_step_term(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>,
     ensures
         st_ok(fv(*final(fr)), r, step_term(*m, cpol(*pol), *b, b.blocks@[bb as int].terminator.kind, fv(*old(fr)), fuel as nat)),
         r matches St::Jump(t, _) ==> rs(j as nat).contains(t as nat),
-    decreases fuel, 4nat,
+    decreases fuel, 5nat,
 {
     match &b.blocks[bb].terminator.kind {
         TerminatorKind::Goto { target } => St::Jump(*target, 1),
@@ -909,7 +925,7 @@ fn e_step_term(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>,
         TerminatorKind::Drop { place, target, unwind: _ } => e_drop_step(m, tb, pol, Ghost(s), Ghost(rs), b, place, *target, fr, fuel),
         TerminatorKind::Call { func, args, destination, target, unwind: _ } => match target {
             Some(t) => e_call_step(m, tb, pol, Ghost(s), Ghost(rs), b, func, args, destination, *t, fr, fuel),
-            None => St::Panic,
+            None => e_diverge(m, tb, pol, Ghost(s), Ghost(rs), b, func, args, destination, fr, fuel),
         },
         _ => St::GaveUp,
     }
@@ -935,7 +951,7 @@ fn e_blocks(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>, Gh
     requires
         tabs_ok(*m, *tb), closed(*m, cpol(*pol), s, rs), s.contains(j as nat), inst_body(*m, j as nat) == Some(*b),
     ensures ev_ok(run_block(*m, cpol(*pol), *b, 0, fv(fr), fuel as nat), r),
-    decreases fuel, 5nat,
+    decreases fuel, 6nat,
 {
     let ghost p = cpol(*pol);
     let ghost o0 = run_block(*m, p, *b, 0, fv(fr), fuel as nat);
@@ -984,7 +1000,7 @@ pub fn e_run(m: &MirCrate, tb: &Tabs, pol: &Policy, Ghost(s): Ghost<Set<nat>>, G
     j: usize, fr: CFrame, fuel: u64) -> (r: Ev)
     requires tabs_ok(*m, *tb), closed(*m, cpol(*pol), s, rs), s.contains(j as nat),
     ensures ev_ok(mir_run(*m, cpol(*pol), j as nat, fv(fr), fuel as nat), r),
-    decreases fuel, 6nat,
+    decreases fuel, 7nat,
 {
     match t_inst_body(m, tb, j) {
         Some(b) => e_blocks(m, tb, pol, Ghost(s), Ghost(rs), j, b, fr, fuel),
