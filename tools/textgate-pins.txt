@@ -142,6 +142,8 @@ mod crates/ctmir/src/lib.rs pub taint_vd ;
 mod crates/ctmir/src/lib.rs pub taint_nr ;
 mod crates/ctmir/src/lib.rs pub taint_ni ;
 mod crates/ctmir/src/lib.rs pub taint_ind ;
+mod crates/ctmir/src/lib.rs pub taint_lp ;
+mod crates/ctmir/src/lib.rs pub taint_lk ;
 mod crates/ctmir/src/lib.rs pub shape ;
 mod crates/ctmir/src/lib.rs pub declass ;
 mod crates/ctmir/src/lib.rs pub schema_fun ;

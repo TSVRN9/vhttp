@@ -43,8 +43,8 @@ use crate::ub::{op_ub, ops_ub, place_ub, stmt_ub};
 #[cfg(verus_keep_ghost)]
 use ctcore::ct::shape_eq;
 #[cfg(verus_keep_ghost)]
-use ctcore::sem::{mark_ev, Loc, Root, PE};
-use ctcore::sem::{Event, Frame, Val};
+use ctcore::sem::{mark_ev, Root, PE};
+use ctcore::sem::{Event, Frame, Loc, Val};
 use vstd::prelude::*;
 
 verus! {
@@ -197,17 +197,23 @@ pub open spec fn fits(m: MirCrate, b: Body, fr: Frame) -> bool {
 
 // ------------------------------------------------------------------ one memory: calls rename locations
 
-/// A renaming of locations. `Out(k)`: into the frame a call enters, whose slots are the caller's `k` slots, then its
-/// locals. `Back(k)`: the way back; a callee's own local has no place in the caller's frame.
-pub ghost enum Ren { Out(nat), Back(nat) }
+/// A renaming of locations. `Out(k, n)`: from a frame of `k` slots and `n` locals into the frame a call enters, whose slots
+/// are the caller's slots, then its locals. `Back(k)`: the way back; a callee's own local has no place in the caller's frame.
+/// `Sub(sg, n)`: from a frame of `n` locals of `sem`'s, which holds copies in its slots, to one of `nrun`'s, where slot `j` is
+/// at `sg[j]` (`taint_lk`); a slot that stands for no `&mut` is nowhere.
+pub ghost enum Ren { Out(nat, nat), Back(nat), Sub(Seq<Option<Loc>>, nat) }
 
-/// Location `l` renamed, as a value (`Unit`: it is gone).
+/// Location `l` renamed, as a value (`Unit`: it is gone, or never was a cell of the frame).
 pub open spec fn mv(r: Ren, l: Loc) -> Val {
     match (r, l.root) {
-        (Ren::Out(k), Root::Local(x)) => Val::Mut(Loc { root: Root::Slot(k + x), path: l.path }),
-        (Ren::Out(_), Root::Slot(_)) => Val::Mut(l),
+        (Ren::Out(k, n), Root::Local(x)) => if x < n { Val::Mut(Loc { root: Root::Slot(k + x), path: l.path }) } else { Val::Unit },
+        (Ren::Out(k, _), Root::Slot(j)) => if j < k { Val::Mut(l) } else { Val::Unit },
         (Ren::Back(k), Root::Slot(n)) => Val::Mut(if n < k { l } else { Loc { root: Root::Local((n - k) as nat), path: l.path } }),
         (Ren::Back(_), Root::Local(_)) => Val::Unit,
+        (Ren::Sub(_, n), Root::Local(x)) => if x < n { Val::Mut(l) } else { Val::Unit },
+        (Ren::Sub(sg, _), Root::Slot(j)) => if j < sg.len() && sg[j as int] is Some {
+            Val::Mut(Loc { root: sg[j as int]->Some_0.root, path: sg[j as int]->Some_0.path + l.path })
+        } else { Val::Unit },
     }
 }
 
@@ -229,9 +235,10 @@ pub open spec fn ren(r: Ren, v: Val) -> Val
 /// cell of the frames below, so a `&mut`, alone or inside a value, still points where it did.
 pub open spec fn enter(m: MirCrate, cb: Body, fr: Frame, vs: Seq<Val>) -> Frame {
     let k = fr.slots.len();
+    let o = Ren::Out(k, fr.locals.len());
     Frame {
-        locals: Seq::new(cb.locals@.len(), |x: int| if 1 <= x <= vs.len() { ren(Ren::Out(k), vs[x - 1]) } else { ul_val(m, cb.locals@[x].ty) }),
-        slots: Seq::new(k + fr.locals.len(), |n: int| ren(Ren::Out(k), if n < k { fr.slots[n] } else { fr.locals[n - k] })),
+        locals: Seq::new(cb.locals@.len(), |x: int| if 1 <= x <= vs.len() { ren(o, vs[x - 1]) } else { ul_val(m, cb.locals@[x].ty) }),
+        slots: Seq::new(k + fr.locals.len(), |n: int| ren(o, if n < k { fr.slots[n] } else { fr.locals[n - k] })),
     }
 }
 

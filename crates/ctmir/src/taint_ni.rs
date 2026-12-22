@@ -3,8 +3,8 @@
 //! (a spec fn claims nothing: the row stays open until a proof fn ensures it).
 //!
 //! **The runs** are `taint_nr::nrun`'s: `sem`'s, with one memory for all frames, so that a `&mut` in a struct is followed;
-//! which runs it leaves out (`None`), `ni_run` says nothing about, and that file's header lists. No lemma ties them to
-//! `sem::mir_run` yet (the row's text).
+//! which runs it leaves out (`None`), `ni_run` says nothing about, and that file's header lists. `taint_lk`
+//! ties the unobserved ones to `sem::mir_run`, under a premise on the run that nothing checks yet (`taint_lk::run_sol`).
 //!
 //! **The claim** (`ni_run`): two such runs of a followed fn, from frames that agree by the tables (`agree`), have equal
 //! traces, or traces that first differ at two different releases (`ctcore::ct::diverge`, as `pipeline::ct_out`).
