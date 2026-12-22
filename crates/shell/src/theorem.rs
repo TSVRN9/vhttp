@@ -65,6 +65,8 @@ use h3::request::{ReqError, SpecReqEvent};
 use quictls::talked::{answered, said};
 #[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
 use crate::handler::spec_answer;
+#[cfg(verus_keep_ghost)]  // a spec and a proof fn: erased in a plain build
+use crate::said::{lemma_wire_ok, wire_ok};
 
 verus! {
 
@@ -780,6 +782,7 @@ pub open spec fn server_ok_run(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecServer>
     &&& admission_ok(run, units)  // T6
     &&& requests_ok(run)  // C34
     &&& answers_ok(run)  // every byte given to a stream
+    &&& wire_ok(run, units)  // every STREAM frame sent
     &&& handshakes_ok(run, units)  // the handshake deadline
 }
 
@@ -1025,6 +1028,7 @@ pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
     reveal(handshakes_ok);
     assert(hs_slots(s0));
     assert(run_ok(seq![Ev::Start { cfg }], cfg, run, units));
+    lemma_wire_ok(run, units);
     assert(server_ok_run(seq![Ev::Start { cfg }], cfg, run, units));
 }
 
@@ -1071,6 +1075,7 @@ pub proof fn lemma_boot_run(cfg: SpecConfig, s0: SpecServer)
     reveal(handshakes_ok);
     assert(hs_slots(s0));
     assert(run_ok(s0.hist, cfg, seq![s0], Seq::<Unit>::empty()));
+    lemma_wire_ok(seq![s0], Seq::<Unit>::empty());
 }
 
 /// `handshakes_ok` after one step, from the step's own clauses.
@@ -1208,6 +1213,7 @@ pub proof fn lemma_run_observe(
             assert(run2[i] == run[i]);
         }
     }
+    lemma_wire_ok(run2, units2);
     lemma_handshakes_push(run, units, Unit::Observe { e }, new);
 }
 

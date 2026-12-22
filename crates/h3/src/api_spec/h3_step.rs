@@ -60,6 +60,9 @@ pub open spec fn h3_step_shutdown(old: SpecH3, new: SpecH3, o0: Seq<Output>, o1:
             <= VARINT_MAX ==> new.v_goaways() == old.v_goaways().push(
             goaway_id(old.v_highest_accepted(), old.v_goaways()) as u64,
         )
+    // No GOAWAY past the largest request ID (RFC 9114 §5.2), nor from a closed h3.
+    &&& old.v_closed() || goaway_id(old.v_highest_accepted(), old.v_goaways()) > VARINT_MAX ==> new.v_goaways()
+        == old.v_goaways()
     &&& !old.v_closed() ==> new.v_ctrl_bytes().len() > 0
     &&& added(o0, o1) == v_shutdown_outs(old)
     &&& new.v_highest_accepted() == old.v_highest_accepted()

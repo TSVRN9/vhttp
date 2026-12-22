@@ -246,6 +246,7 @@ proof fn lemma_shut_emits(h0: SpecH3, h1: SpecH3, o1: Seq<Output>)
         h3s_h3_grew(h0, h1),
         h3s_h3_told(h1),
         h1.v_highest_accepted() == h0.v_highest_accepted(),
+        h1.v_goaways().len() <= h0.v_goaways().len() + 1,
         !h3s_h3_told(h0) ==> {
             let id = goaway_id(h0.v_highest_accepted(), Seq::empty());
             &&& h1.v_goaways() == seq![id as u64]

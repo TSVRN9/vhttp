@@ -223,6 +223,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         &&& h3s_qsize(self.pend.view(), self.goaways as nat)
         // A counted GOAWAY was sent, unless h3 closed or no request ID was left.
         &&& self.goaways >= 1 ==> h3s_h3_told(self.h3.view())
+        // The count covers every GOAWAY sent, so our control stream stays short.
+        &&& self.h3.view().v_goaways().len() <= self.goaways
         // C34 (ruling COORD-R6): the held heads, and no request lost between h3 and the application.
         &&& held_wf(self.held)
         &&& h3s_held_at(self.h3.view(), held_view(self.held), ex)

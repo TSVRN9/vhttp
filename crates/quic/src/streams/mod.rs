@@ -5390,6 +5390,8 @@ pub open spec fn stream_from(s: Streams, id: u64, offset: u64, data: Seq<u8>, fi
     &&& offset + data.len() <= s.wrote(id).len()
     &&& data == s.wrote(id).subrange(offset as int, offset + data.len())
     &&& fin ==> offset + data.len() == s.wrote(id).len() && s.fin_sent(id)
+    // A frame says something: bytes, or the end.
+    &&& data.len() > 0 || fin
 }
 
 /// `p` is stream `id`'s sending part as `s` records it.
