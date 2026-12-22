@@ -470,6 +470,9 @@ impl Connection {
             None => false,
             Some(c) => {
                 proof {
+                    assert(marks_only(s0.peer_cids, self.peer_cids)) by {
+                        reveal(marks_only);
+                    }
                     self.lemma_marked(s0, c@);
                     self.lemma_marked_hist(s0, c@);
                     assert(!super::hist::cid_in_use(self.paths, c@));
@@ -533,6 +536,7 @@ impl Connection {
             self.fresh_dcid(q);
         }
         proof {
+            reveal(Connection::moved_dcid);
             assert forall|r: PathId| #[trigger] self.paths.has(r) implies self.not_stale(r) by {
                 assert(s0.paths.has(r));
                 assert(s0.not_stale(r));
@@ -646,6 +650,7 @@ impl Connection {
             old(self).pairs_except(path),
             old(self).paths.has(path),
         ensures
+            Connection::moved_dcid(*old(self), *final(self)),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
@@ -667,12 +672,13 @@ impl Connection {
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_parts); reveal(Connection::moved_dcid); }
         let n = self.paths.len();
         let ghost ids = self.paths.ids();
         let mut i: usize = 0;
         while i < n
             invariant
+                Connection::moved_dcid(*old(self), *self),
                 self.lc == old(self).lc,
                 Connection::n9_kept(*old(self), *self),
                 self.streams == old(self).streams,
@@ -701,7 +707,7 @@ impl Connection {
                 Connection::rx_quiet(*old(self), *self),
             decreases n - i,
         {
-            proof { reveal(parts::wf_parts); }
+            proof { reveal(parts::wf_parts); reveal(Connection::moved_dcid); }
             let q = self.path_at(i);
             if self.pair_conflict(q, path) {
                 let ghost sq = *self;
@@ -738,6 +744,7 @@ impl Connection {
             old(self).paths.ids()[i] == q,
             0 <= i < old(self).paths.ids().len(),
         ensures
+            Connection::moved_dcid(*old(self), *final(self)),
             final(self).lc == old(self).lc,
             Connection::n9_kept(*old(self), *final(self)),
             final(self).amp_grew(*old(self)),
@@ -891,6 +898,7 @@ impl Connection {
         let ghost s1 = *self;
         self.repair_pairs(path);
         proof {
+            reveal(Connection::moved_dcid);
             self.lemma_grew_trans(s1, s0);
             assert forall|q: PathId| #[trigger] self.paths.has(q) implies self.not_stale(q) by {
                 assert(s0.paths.has(q));
@@ -1209,7 +1217,7 @@ impl Connection {
             f@ is PathChallenge ==> frame_fx(old(self).view_spec(), final(self).view_spec(), path, dcid, f@),
             // C8: no close here (docs/design/rfcq-verus.md).
             final(self).lc == old(self).lc,
-            Connection::n9_kept(*old(self), *final(self)),
+            Connection::n9_from(*old(self), *final(self), rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1220,7 +1228,7 @@ impl Connection {
             // QC6-LIFT (CONN-ACK).
             f@ is PathChallenge ==> Connection::rx_quiet(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_parts); Connection::lemma_n9_trans(*self, *self, *self, rand_cids(rand@), rand_chals(rand@), rand_spin(rand@)); }
         match f {
             Frame::PathChallenge(d) => {
                 let ghost s0 = *self;
@@ -1297,6 +1305,10 @@ impl Connection {
                     if p == q {
                         assert(s1.paths.state_spec(q) is Validated);
                     }
+                }
+                assert forall|p: PathId| #[trigger] Connection::newly_validated(s0, *self, p) implies (s0.paths.path(p).challenge matches Some((x, _, _))
+                    && x == data && !s0.paths.path(p).owed) by {
+                    assert(Connection::newly_validated(s0, s1, p));
                 }
             }
         }
@@ -1503,6 +1515,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            *final(self) == (Connection { chal_used: final(self).chal_used, ..*old(self) }),
             Connection::n9_kept(*old(self), *final(self)),
             final(self).paths == old(self).paths,
             final(self).wf(),

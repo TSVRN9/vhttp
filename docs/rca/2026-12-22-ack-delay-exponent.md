@@ -9,7 +9,7 @@ late. Fixed in d0f8197a.
 Escape: the recovery spec named the frame's raw field `ack_delay` and the exec code matched it, so the proof held:
 spec and code shared the reading. The rule had a citation, at the frame parser, which returns the field and decodes
 nothing; the parameter was parsed, validated (at most 20) and stored, and no gate asks whether a stored parameter
-is ever read.  No test gave a nonzero delay to an RTT sample.
+is ever read. No test gave a nonzero delay to an RTT sample.
 
 Class: C6 (a MUST not in any proved statement), here behind a citation that did not say it.
 
@@ -18,6 +18,12 @@ max_ack_delay and the exponent into the recovery step together, and `conn_step_o
 `v_peer_ack_tp_spec`, the peer's own parameters. For the class, a citation that does not state its sentence: every
 citation of RFC 8446, 9000, 9001 and 9002 was read against its ensures on 2026-12-22, and what fell short is a
 `dq-*` row. No tool can judge a sentence against a formula, so this reading is a review, not a gate.
+
+The others of its kind, a received number that needs a unit or scale, read in the same pass: the peer's max_ack_delay
+and max_idle_timeout are milliseconds (RFC 9000 §18.2) and reach every deadline only through `spec_ms_to_us`
+(`v_peer_mad_spec`, `v_idle_term`); our own ACK Delay is written with our exponent (`ack_delay_field`); before the
+peer's parameters arrive its exponent is 3 and its max_ack_delay 25 ms, §18.2's defaults (`v_peer_ack_tp_spec`). Each
+is named in a relation of the connection's API, so code in the wrong scale does not verify against it.
 
 Evidence: `rec_step_sample`'s delay argument is `ack_delay_us(field, exponent)`, so code that passes the raw
 field owes a proof that the two are equal, false for any exponent above 0 (read off the relation; not run as a

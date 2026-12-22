@@ -106,7 +106,7 @@ pub open spec fn rx_evs_in_order(packets: Seq<SpecPlain>, evs: Seq<RxRecEv>) -> 
 }
 
 /// RFC 9002 A.7 (`OnAckReceived`) for an ACK frame `a` of space `k`, at the call's time `now`, with the peer's
-/// `max_ack_delay` `tp`:
+/// parameters `tp`:
 /// - the in-flight records the frame acknowledges move to the backlog as acknowledged batches, each record inside one
 ///   of the frame's ranges (`rec_acked_batches`);
 /// - if none was newly acknowledged, nothing else changes (A.7 returns; ruling CIMPL-R2, RFC 9002 §6.2.1 read with
@@ -224,7 +224,7 @@ pub open spec fn rec_acked_batches(o: SpecRecovery, m: SpecRecovery, k: PacketKi
 }
 
 /// Event `e` takes `o` to `n`, drawn from the datagram (`path`, `packets`), at the call's time `now`, with the peer's
-/// `max_ack_delay` `tp`.
+/// parameters `tp`.
 pub open spec fn rx_rec_ev_ok(
     o: SpecRecovery,
     n: SpecRecovery,

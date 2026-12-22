@@ -36,7 +36,7 @@ pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -
     // §13.2.1: an owed ACK is forgotten only when sent, and a lone ACK answers an ack-eliciting packet.
     &&& forall|k: PacketKind| #[trigger] acks_told(o.recv(k), c.recv(k), k, d.packets)
     // §4.1: within the peer's limits.
-    &&& within_limits(c.streams, d.packets)
+    &&& within_limits(c.streams_view(), d.packets)
 }
 
 /// A packet of `s` is in its space's packet number list.

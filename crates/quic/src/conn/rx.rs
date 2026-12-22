@@ -205,6 +205,8 @@ impl Connection {
             final(self).amp_grew(*old(self)),
             final(self).paths.ids() == old(self).paths.ids(),
             forall|q: PathId| #[trigger] final(self).paths.state_spec(q) == old(self).paths.state_spec(q),
+            // N9: no CID issued.
+            Connection::n9_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         self.stamp(now);
@@ -264,6 +266,7 @@ impl Connection {
             old(self).complete,
             cx.path == path,
         ensures
+            Connection::pns_kept(*final(self), *old(self)),
             *final(self) == (Connection { paths: final(self).paths, rs: final(self).rs, ..*old(self) }),
             !ok ==> old(self).paths.ids().len() >= MAX_PATHS,
             Connection::paths_within(*old(self), *final(self), path),
@@ -332,6 +335,7 @@ impl Connection {
             code <= VARINT_MAX,
             plain_wf(h@),
         ensures
+            final(self).phase_spec() is Closing || *final(self) == *old(self),
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -389,6 +393,7 @@ impl Connection {
             old(self).settled(),
             old(self).paths.has(path) || old(self).complete,
         ensures
+            Connection::pns_kept(*final(self), *old(self)),
             !ok ==> old(self).paths.ids().len() >= MAX_PATHS,
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
@@ -436,6 +441,9 @@ impl Connection {
             !old(self).paths.has(path),
             old(self).complete,
         ensures
+            Connection::pns_kept(*final(self), *old(self)),
+            // N9: no CID issued.
+            Connection::n9_kept(*old(self), *final(self)),
             !ok ==> old(self).paths.ids().len() >= MAX_PATHS,
             Connection::paths_within(*old(self), *final(self), path),
             final(self).amp_grew(*old(self)),
@@ -1154,6 +1162,7 @@ impl Connection {
             None => {
                 proof {
                     Connection::lemma_rx_cut(*old(self), *self);
+                    Connection::lemma_n9_trans(*old(self), *self, *self, rand_cids(rand@), rand_chals(rand@), rand_spin(rand@));
                     reveal(Connection::dgram_frame);
                     reveal(dgram_fx);
                     let cx = RxCx { path, packets: pv, now: self.now, tp: old(self).peer_ack_tp_spec() };
@@ -1174,6 +1183,7 @@ impl Connection {
         let ghost cx = RxCx { path, packets: pv, now: sc.now, tp: sc.peer_ack_tp_spec() };
         self.on_counted_b(path, datagram_len, known, packets, error, rand, Tracked(bud), Ghost(cx));
         proof {
+            Connection::lemma_n9_trans(*old(self), sc, *self, rand_cids(rand@), rand_chals(rand@), rand_spin(rand@));
             Connection::lemma_work_arrive(*old(self), sc, *self, cx);
             assert(dgram_fx(old(self).view_spec(), self.view_spec(), path, datagram_len, pv)) by {
                 reveal(dgram_fx);
@@ -1694,6 +1704,15 @@ impl Connection {
                 known = true;
             }
             let ghost b2 = *self;
+            proof {
+                assert(path_only(old(self).view_spec(), b2.view_spec())) by {
+                    let (a, m) = (old(self).view_spec(), b2.view_spec());
+                    assert(Connection::pns_kept(b2, *old(self)));
+                    assert(m.spaces.sent_i == a.spaces.sent_i && m.spaces.sent_h == a.spaces.sent_h && m.spaces.sent_1 == a.spaces.sent_1);
+                    assert(m.spaces == a.spaces);
+                    assert(none_validated(a, m));
+                }
+            }
             //= https://www.rfc-editor.org/rfc/rfc9000#section-5.2
             //# An
             //# endpoint MUST generate a connection error if processing the contents
@@ -1857,6 +1876,7 @@ impl Connection {
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_packet_work(*old(self), *final(self), e, cx, i),
             // C8: a close carries the error returned (docs/design/rfcq-verus.md).
             final(self).close_carried(r),
+            r is Err ==> final(self).phase_spec() is Open || final(self).phase_spec() is Closing,
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             r matches Err(c) ==> packet_refused(old(self).out_log(), p@, c),
             // N9: the CIDs issued are `rand`'s.
@@ -2049,6 +2069,14 @@ impl Connection {
                 assert(!(s2.paths.state_spec(q) is Validated));
             }
             crate::api_spec::conn_vocab::unfold::lemma_unfold_v_recv(self.view_spec(), k);
+            let (vm, vb) = (old(self).view_spec(), self.view_spec());
+            assert(vb.lc.lc == vm.lc.lc);
+            assert(vb.streams.streams == vm.streams.streams);
+            assert(vb.streams.events == vm.streams.events);
+            assert(vb.cids.local_cids == vm.cids.local_cids);
+            assert(marks_only(vm.cids.peer_cids, vb.cids.peer_cids));
+            assert(self.recv(k).received_pns().contains(pn));
+            assert(vb.v_recv(k).received_pns().contains(pn));
         }
     }
 
@@ -2105,6 +2133,7 @@ impl Connection {
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_frames_work(*old(self), *final(self), e, cx, i, r is Ok),
             // C8: a close carries the error returned (docs/design/rfcq-verus.md).
             final(self).close_carried(r),
+            r is Err ==> final(self).phase_spec() is Open || final(self).phase_spec() is Closing,
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             r matches Err(c) ==> packet_refused(old(self).out_log(), cx.packets[i], c),
             // N9: the CIDs issued are `rand`'s.
@@ -2271,6 +2300,7 @@ impl Connection {
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_frame_work(*old(self), *final(self), e, cx, i, j, r is Ok),
             // C8: a close carries the error returned (docs/design/rfcq-verus.md).
             final(self).close_carried(r),
+            r is Err ==> final(self).phase_spec() is Open || final(self).phase_spec() is Closing,
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             r matches Err(c) ==> frame_refused(old(self).out_log(), k, f@, c),
             // N9: the CIDs issued are `rand`'s.
@@ -2424,6 +2454,7 @@ impl Connection {
             exists|e: Seq<RxRecEv>| #[trigger] Connection::rx_frame_work(*old(self), *final(self), e, cx, i, j, r is Ok),
             // C8: a close carries the error returned (docs/design/rfcq-verus.md).
             final(self).close_carried(r),
+            r is Err ==> final(self).phase_spec() is Open || final(self).phase_spec() is Closing,
             // C8: the RFC's reason for the close (docs/design/rfcq-verus.md).
             r matches Err(c) ==> frame_refused(old(self).out_log(), k, f@, c),
             // N9: the CIDs issued are `rand`'s.

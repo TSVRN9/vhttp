@@ -1084,7 +1084,7 @@ pub open spec fn v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutDatagram) -> 
     // §13.2.1: an owed ACK is forgotten only when sent, and a lone ACK answers an ack-eliciting packet.
     &&& forall|k: PacketKind| #[trigger] acks_told(o.v_recv(k), c.v_recv(k), k, d.packets)
     // §4.1: within the peer's limits.
-    &&& within_limits(c.streams.streams, d.packets)
+    &&& within_limits(c.v_streams_view(), d.packets)
 }
 
 } // verus!

@@ -42,7 +42,7 @@ impl Connection {
             r matches Some(c) ==> c.wf() && c.out_log() == Seq::<SpecOutDatagram>::empty(),
             r matches Some(c) ==> c.settled(),
             r matches Some(c) ==> c.hs_dl_spec() == hs_deadline(now) && !c.live(PacketKind::OneRtt),
-            r matches Some(c) ==> c.paths.ids() == seq![path],
+            r matches Some(c) ==> c.paths.ids() == seq![path] && c.paths.drawn_spec() == Seq::<Seq<u8>>::empty(),
             r matches Some(c) ==> c.odcid_spec() == first.dcid@,
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
             //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3

@@ -1301,12 +1301,18 @@ proof fn lemma_extend_down(r: Seq<(u64, u64)>, i: int, pn: u64, m: u64)
     ensures
         insert_post(r, r.update(i - 1, (pn, r[i - 1].1)), pn, m),
 {
+    // The ranges' quantifiers are opened only for the range used (as in `lemma_new_range`).
     hide(insert_post);
+    hide(ranges_ok);
+    hide(lo_ge);
     let x = (pn, r[i - 1].1);
     lemma_eq_update(r, i - 1, x);
-    if i > 1 {
-        assert(r[i - 1].1 + 1 < r[i - 2].0);
+    assert(ranges_ok(r) && lo_ge(r, m));
+    assert(r[i - 1].0 <= r[i - 1].1 <= PN_MAX && (i > 1 ==> r[i - 1].1 + 1 < r[i - 2].0)) by {
+        reveal(ranges_ok);
+        assert(i > 1 ==> r[i - 1].1 + 1 < r[i - 2].0);
     }
+    assert(covers(r, i - 1, i, x, pn));
     assert(r[0].1 > pn);
     lemma_splice_insert(r, i - 1, i, x, pn, m);
 }

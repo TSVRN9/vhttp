@@ -3,7 +3,9 @@
 use super::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::frame_fx::{frame_fx, lemma_marks_refl, lemma_marks_trans, new_cid_taken};
+use crate::cid::local_has_seq;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::frame_fx::{frame_fx, lemma_marks_refl, lemma_marks_trans, marks_only, new_cid_taken};
 
 verus! {
 
@@ -53,6 +55,7 @@ impl Connection {
             f@ is NewConnectionId || f@ is RetireConnectionId,
             dcid@.len() <= MAX_CID_LEN,
         ensures
+            r is Err ==> final(self).lc == old(self).lc,
             // What the frame did (api_spec/frame_fx.rs).
             r is Ok ==> frame_fx(old(self).view_spec(), final(self).view_spec(), path, dcid@, f@),
             // C8: a close here is silent, so it sends no code (docs/design/rfcq-verus.md).
@@ -95,6 +98,13 @@ impl Connection {
                     reveal(frame_fx);
                     lemma_marks_trans(p1, p2, self.peer_cids);
                     assert(new_cid_taken(s0.peer_cids, p1, *seq, *retire_prior_to, cid@, reset_token@));
+                    let (a, b) = (s0.view_spec(), self.view_spec());
+                    assert(marks_only(p1, b.cids.peer_cids) && new_cid_taken(a.cids.peer_cids, p1, *seq, *retire_prior_to, cid@, reset_token@));
+                    assert forall|q: PathId| #[trigger] a.paths.paths.has(q) && b.paths.paths.state_spec(q) is Validated
+                        implies a.paths.paths.state_spec(q) is Validated by {
+                        assert(s0.paths.ids() == self.paths.ids());
+                    }
+                    assert(frame_fx(a, b, path, dcid@, f@));
                 }
                 Ok(())
             },
@@ -120,7 +130,14 @@ impl Connection {
                             self.ids@.odcid, a0, i, self.cid_updates@.last());
                     }
                     // §5.1.1 SHOULD replace.
+                    let ghost l1 = self.local_cids;
                     self.issue_cids(rand);
+                    proof {
+                        assert(*s < l1.next_seq_spec());
+                        assert(!local_has_seq(l1.active_spec(), *s));
+                        assert(!local_has_seq(self.local_cids.active_spec(), *s));
+                        assert(frame_fx(old(self).view_spec(), self.view_spec(), path, dcid@, f@));
+                    }
                     Ok(())
                 },
                 }

@@ -73,6 +73,7 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.paths.paths.ids() == seq![0u64]
     &&& z.paths.paths.active_spec() == 0
     &&& z.paths.paths.path(0) == fresh_path(0)
+    &&& z.paths.paths.drawn_spec() == Seq::<Seq<u8>>::empty()
     &&& z.lc.lc.phase_spec() is Closing
     &&& z.lc.lc.deadline_spec() matches Some(d) && d > 0
     &&& sat_crx(z.crypto.crx_i)
@@ -235,6 +236,7 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
         conn_step_on_timeout(z, z, 0, sat_rand()),
         conn_step_on_reset_candidate(z, z, Seq::new(16, |_i: int| 0u8), 0),
 {
+    reveal(crate::api_spec::frame_fx::dgram_fx);
     crate::conn::lemma_cids_inv_empty(z);
     crate::conn::lemma_rec_kept_refl(z);
     lemma_sat_rx_quiet(z, z, 1, Seq::empty(), z.v_now_spec(), z.v_peer_ack_tp_spec());
@@ -326,6 +328,20 @@ proof fn lemma_sat_only_path0(z: SpecConn)
     }
 }
 
+/// `accept`'s transport parameters: `z`'s own, already filled in for its original DCID (`sat_tp_retry`).
+proof fn lemma_sat_accept_tp(z: SpecConn, tp: TransportParams)
+    requires
+        z.hs.local_tp == tp,
+        sat_tp_retry(z),
+        server_tp_wf(tp@),
+    ensures
+        crate::api_spec::conn_paths::conn_accept_tp(Some(z), z.hs.ids@.odcid, tp),
+{
+    let p = z.hs.local_tp@;
+    assert(p.original_destination_connection_id == Some(crate::handshake::tp_odcid(tp@, z.hs.ids@.odcid)));
+    assert(p.retry_source_connection_id == crate::handshake::tp_retry_scid(tp@, z.hs.ids@.odcid));
+}
+
 /// `accept`'s relation: a client Initial with `z`'s DCID accepted into `z`.
 proof fn lemma_sat_accept(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: TransportParams)
     requires
@@ -338,6 +354,7 @@ proof fn lemma_sat_accept(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     lemma_sat_crypto(z);
     assert(z.v_client_scid_spec() =~= Seq::<u8>::empty());
     assert(z.v_out_log() =~= Seq::<crate::datagram::SpecOutDatagram>::empty());
+    lemma_sat_accept_tp(z, tp);
 }
 
 /// Every conjunct of `conn_sat`.
@@ -397,6 +414,7 @@ pub open spec fn sat_open_zp(w: SatOpen) -> bool {
     &&& z.paths.paths.ids() == seq![0u64]
     &&& z.paths.paths.active_spec() == 0
     &&& z.paths.paths.path(0) == fresh_path(0)
+    &&& z.paths.paths.drawn_spec() == Seq::<Seq<u8>>::empty()
     &&& z.lc.lc.phase_spec() is Open
     &&& sat_crx(z.crypto.crx_i)
     &&& sat_crx(z.crypto.crx_h)
@@ -523,6 +541,7 @@ pub open spec fn sat_open_lcs(w: SatOpen) -> bool {
     &&& w.zs.spaces.recv_1.eliciting_since_ack() == 0
     &&& w.zs.paths.paths.ids() == seq![0u64]
     &&& w.zs.paths.paths.active_spec() == 0
+    &&& w.zs.paths.paths.drawn_spec() == Seq::<Seq<u8>>::empty()
     &&& w.zs.paths.paths.path(0) == (SpecPath {
         amp_trace: seq![AmpEv::Recv(1200)],
         budget: w.zs.paths.paths.path(0).budget,
@@ -948,7 +967,8 @@ pub proof fn lemma_probes_out_nonvacuous(w: SatOpen, p: SatOpenParts, pp: crate:
     super::unfold::lemma_unfold_v_probe_fits(z, k);
     super::unfold::lemma_unfold_v_probe_owed_spec(z, k);
     super::unfold::lemma_unfold_v_probes_out(z);
-    assert(z.spaces == w.zp.spaces);
+    assert(z.spaces == w.zs.spaces);
+    assert(z.spaces.sent_1 == w.zp.spaces.sent_1);
     assert(z.live == w.zo.live);
     assert(z.v_left_for_ack() == 1200);
     assert(z.v_header_bytes_spec(k) == 1);
@@ -964,6 +984,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
         conn_sat_open_at(z, tp_peer),
 {
     reveal(crate::api::recovery::burst_ok);
+    reveal(crate::api_spec::frame_fx::dgram_fx);
     crate::conn::lemma_cids_inv_empty(z);
     super::unfold::lemma_unfold_v_updates_spec(z);
     assert(z.cids.cid_updates =~= Seq::<crate::route::CidUpdate>::empty());
@@ -1047,6 +1068,7 @@ proof fn lemma_sat_open_hs(w: SatOpen, p: SatOpenParts)
     lemma_sat_crypto(w.zq);
     let (zp, zq) = (w.zp, w.zq);
     assert(zp.v_client_scid_spec() =~= Seq::<u8>::empty());
+    lemma_sat_accept_tp(zp, w.tp);
     assert(zp.v_out_log() =~= Seq::<crate::datagram::SpecOutDatagram>::empty());
     // on_peer_params: the fresh table is its own `streams_fresh` start.
     let s0 = p.s0;

@@ -136,7 +136,8 @@ pub open spec fn frames_fx(a: SpecConn, b: SpecConn, path: PathId, dcid: Seq<u8>
     if fs.len() == 0 {
         b == a
     } else {
-        exists|m: SpecConn| #[trigger] frames_fx(a, m, path, dcid, fs.drop_last()) && frame_fx(m, b, path, dcid, fs.last())
+        // The trigger is not the recursive call: Verus does not match that one through the fuel.
+        exists|m: SpecConn| frames_fx(a, m, path, dcid, fs.drop_last()) && #[trigger] frame_fx(m, b, path, dcid, fs.last())
     }
 }
 
@@ -154,8 +155,11 @@ pub proof fn lemma_frames_fx_push(a: SpecConn, m: SpecConn, b: SpecConn, path: P
     ensures
         frames_fx(a, b, path, dcid, fs.push(f)),
 {
+    let t = fs.push(f);
+    assert(t.drop_last() =~= fs);
+    assert(t.last() == f);
     reveal(frames_fx);
-    assert(fs.push(f).drop_last() =~= fs);
+    assert(frames_fx(a, m, path, dcid, t.drop_last()) && frame_fx(m, b, path, dcid, t.last()));
 }
 
 /// The frames of a packet processed in order: all of them, unless one ended the connection (a CONNECTION_CLOSE; §5.1.2's
@@ -182,7 +186,8 @@ pub proof fn lemma_frames_done(a: SpecConn, b: SpecConn, path: PathId, dcid: Seq
 pub open spec fn packet_recorded(m: SpecConn, b: SpecConn, p: SpecPlain) -> bool {
     &&& b.v_recv(p.kind).received_pns().contains(p.pn)
     &&& b.lc.lc == m.lc.lc
-    &&& b.streams == m.streams
+    &&& b.streams.streams == m.streams.streams
+    &&& b.streams.events == m.streams.events
     &&& b.cids.local_cids == m.cids.local_cids
     &&& marks_only(m.cids.peer_cids, b.cids.peer_cids)
     // §8.1: only a Handshake packet, and only the handshake's own path.
@@ -260,7 +265,7 @@ pub open spec fn pkts_fx(a: SpecConn, b: SpecConn, path: PathId, len: usize, fir
     if ps.len() == 0 {
         b == a
     } else {
-        exists|m: SpecConn| #[trigger] pkts_fx(a, m, path, len, first, ps.drop_last()) && one_fx(m, b, path, len, first, ps.last())
+        exists|m: SpecConn| pkts_fx(a, m, path, len, first, ps.drop_last()) && #[trigger] one_fx(m, b, path, len, first, ps.last())
     }
 }
 
@@ -278,8 +283,11 @@ pub proof fn lemma_pkts_fx_push(a: SpecConn, m: SpecConn, b: SpecConn, path: Pat
     ensures
         pkts_fx(a, b, path, len, first, ps.push(p)),
 {
+    let t = ps.push(p);
+    assert(t.drop_last() =~= ps);
+    assert(t.last() == p);
     reveal(pkts_fx);
-    assert(ps.push(p).drop_last() =~= ps);
+    assert(pkts_fx(a, m, path, len, first, t.drop_last()) && one_fx(m, b, path, len, first, t.last()));
 }
 
 /// The packets processed in order from `a`: all of them, unless one ended the connection or found the path table full.

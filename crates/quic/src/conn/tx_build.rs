@@ -321,6 +321,7 @@ impl Connection {
         // `kept`'s quantifier meets every path term of `wf`: it is opened only for the two `ids`
         // facts below, in `lemma_kept_steps` and in `lemma_path_timers`. The DCID and frame facts are the lemmas'.
         hide(kept);
+        hide(kept_but);
         hide(path_frames_ok);
         proof { reveal(Connection::tx_frame); }
         let ghost s0 = *self;
@@ -333,6 +334,7 @@ impl Connection {
         proof {
             assert(p1.ids() == s0.paths.ids()) by {
                 reveal(kept);
+                reveal(kept_but);
             }
         }
         if let Some(y) = self.paths.take_challenge(q, padded, now) {
@@ -349,10 +351,18 @@ impl Connection {
             lemma_kept_steps(s0.paths, p1, self.paths, q);
             assert(self.paths.ids() == s0.paths.ids()) by {
                 reveal(kept);
+                reveal(kept_but);
+            }
+            assert(self.paths.drawn_spec() == s0.paths.drawn_spec()) by {
+                reveal(kept);
+            }
+            assert(kept_but(s0.paths, self.paths, q)) by {
+                reveal(kept);
             }
             self.lemma_path_edit(s0, q);
             assert(self.paths.has(self.hs_path)) by {
                 reveal(kept);
+                reveal(kept_but);
             }
             Connection::paths_edit_preserves_wf_parts(s0, *self);
             self.lemma_dcids_same(s0, q);
@@ -629,6 +639,7 @@ impl Connection {
             Some(w.dcid) == s1.paths.path(d.path).dcid,
             d.packets == seq![w],
             w.kind is OneRtt,
+            w.spin == self.spin,
             w.pn == s0.sent(PacketKind::OneRtt).next_pn_spec(),
             w.frames == path_frames_of(s0.paths.path(d.path)),
             out_packet_wf(w, s0.sent(PacketKind::OneRtt).largest_acked_spec()),
@@ -869,6 +880,9 @@ impl Connection {
             Connection::lemma_tx_frame_trans(s0, s1, *self);
             assert(s1.poll_left() == s0.poll_left());
             self.lemma_tx_trans(s1, s0, now);
+            assert(w.spin == self.spin) by {
+                reveal(Connection::tx_frame);
+            }
             self.lemma_path_sent(o, s0, s1, d@, w);
         }
         d
@@ -1530,6 +1544,9 @@ impl Connection {
         let ghost v = p@;
         Self::push_built(k, p, eliciting, d, pad, n);
         proof {
+            assert(self.spin == old(self).spin) by {
+                reveal(Connection::tx_frame);
+            }
             self.lemma_added(*old(self), o, d0, v, d@, k, left, room, budget, *old(pad), *pad, eliciting);
         }
     }

@@ -1082,6 +1082,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
@@ -1100,6 +1101,7 @@ impl Connection {
         let mut active_failed = false;
         loop
             invariant
+                Connection::n9_kept(s, *self),
                 self.wf(),
                 self.frames_kept(s),
                 *self == (Connection { paths: self.paths, ..s }),
@@ -1108,6 +1110,7 @@ impl Connection {
                 !active_failed ==> self.paths.path(a) == s.paths.path(a),
                 active_failed ==> expired(s.paths.path(a), now, pto0),
             ensures
+                Connection::n9_kept(s, *self),
                 self.wf(),
                 self.frames_kept(s),
                 *self == (Connection { paths: self.paths, ..s }),
@@ -1209,6 +1212,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             // The frame (G2).
             Connection::moved_paths(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),
@@ -1260,6 +1264,7 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             Connection::moved_paths(*old(self), *final(self)),
             Connection::moved_phase(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),
@@ -1290,6 +1295,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.last_validated_spec() == Some(v),
         ensures
+            Connection::n9_kept(*old(self), *final(self)),
             // The frame (G2).
             Connection::moved_paths(*old(self), *final(self)),
             Connection::streams_opened(*old(self), *final(self)),
