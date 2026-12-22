@@ -99,8 +99,7 @@ pub open spec fn served_in(r: Run, m: int, n: int, c: ConnId) -> bool {
 
 /// Clause E6: no connection waits longer than `round()` turns (204), and as many more for each bad draw among them, whatever
 /// the other connections do. (At the clock's last value, 2^64 - 1 microseconds, no timer can be moved past it.)
-/// It counts turns. An aside (`Server::stop`, or a stopping server's `Server::part`) is none, and how many the caller makes
-/// between two turns is not said here.
+/// It counts turns. An aside (`Server::stop`, or a stopping server's `Server::part`) is none; `few_asides` bounds them.
 #[verifier::opaque]
 pub open spec fn no_wait_over(r: Run) -> bool {
     forall|m: int, n: int, c: ConnId|
@@ -109,6 +108,41 @@ pub open spec fn no_wait_over(r: Run) -> bool {
             m,
             n,
         ) + 1) ==> #[trigger] served_in(r, m, n, c)
+}
+
+/// The asides are no more than the turns, and one: any stretch of the run is at most `2 * turns + 1` steps long.
+#[verifier::opaque]
+pub open spec fn few_asides(r: Run) -> bool {
+    forall|m: int, n: int| 0 <= m <= n <= r.ts.len() ==> n - m <= 2 * #[trigger] turns(r, m, n) + 1
+}
+
+pub proof fn theorem_few_asides(r: Run)
+    requires
+        asides_apart(r.ts),
+    ensures
+        few_asides(r),
+{
+    reveal(few_asides);
+    assert forall|m: int, n: int| 0 <= m <= n <= r.ts.len() implies n - m <= 2 * #[trigger] turns(r, m, n) + 1 by {
+        lemma_few_asides(r, m, n);
+    }
+}
+
+proof fn lemma_few_asides(r: Run, m: int, n: int)
+    requires
+        asides_apart(r.ts),
+        0 <= m <= n <= r.ts.len(),
+    ensures
+        n - m <= 2 * turns(r, m, n) + if m < n && !is_turn(r, m) { 1int } else { 0int },
+    decreases n - m,
+{
+    if m < n {
+        lemma_few_asides(r, m + 1, n);
+        reveal(asides_apart);
+        if m + 1 < n {
+            assert(!both_aside(r.ts, m));
+        }
+    }
 }
 
 /// What the run says of its step `k`.

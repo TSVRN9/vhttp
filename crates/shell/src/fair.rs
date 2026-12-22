@@ -1016,6 +1016,57 @@ pub open spec fn run_aside(r: Run, r2: Run) -> bool {
     &&& r2.ts.last().src is Aside
 }
 
+/// No two asides in a row: the caller (`crate::run`) makes a turn between any two.
+#[verifier::opaque]
+pub open spec fn asides_apart(ts: Seq<Turn>) -> bool {
+    forall|k: int| 0 <= k < ts.len() - 1 ==> !#[trigger] both_aside(ts, k)
+}
+
+pub open spec fn both_aside(ts: Seq<Turn>, k: int) -> bool {
+    ts[k].src is Aside && ts[k + 1].src is Aside
+}
+
+pub proof fn lemma_apart_new(v: SpecServer, next: bool)
+    ensures
+        asides_apart(run_new(v, next).ts),
+{
+    reveal(asides_apart);
+}
+
+/// A turn, and then at most one aside, keep it.
+pub proof fn lemma_asides_apart(r: Run, r2: Run, r3: Run, due: bool)
+    requires
+        run_step(r, r2, due),
+        r3 == r2 || run_aside(r2, r3),
+        asides_apart(r.ts),
+    ensures
+        asides_apart(r3.ts),
+{
+    reveal(run_step);
+    reveal(run_aside);
+    let t = r2.ts.last();
+    lemma_apart_push(r.ts, t);
+    if r3 != r2 {
+        lemma_apart_push(r2.ts, r3.ts.last());
+    }
+}
+
+proof fn lemma_apart_push(ts: Seq<Turn>, t: Turn)
+    requires
+        asides_apart(ts),
+        !(t.src is Aside) || ts.len() > 0 && !(ts.last().src is Aside),
+    ensures
+        asides_apart(ts.push(t)),
+{
+    reveal(asides_apart);
+    let z = ts.push(t);
+    assert forall|k: int| 0 <= k < z.len() - 1 implies !#[trigger] both_aside(z, k) by {
+        if k < ts.len() - 1 {
+            assert(!both_aside(ts, k));
+        }
+    }
+}
+
 /// What holds of the server between any two steps: every timer and every backlogged slot is a connection's, the timers are the
 /// connections' own deadlines (`wake`), and only connections with nothing to do are off the ring (`requests`).
 pub open spec fn view_sound(v: SpecServer) -> bool {
