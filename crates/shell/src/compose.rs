@@ -174,6 +174,7 @@ proof fn lemma_moved_held(a: SpecQuicServer, b: SpecQuicServer)
     reveal(respond_step);
     reveal(send_body_step);
     reveal(quic::api_spec::h3s_compose::h3s_step_transmit);
+    reveal(quictls::api_spec::qs_kp::qs_tx_kp);
 }
 
 /// C34: a slot a unit creates is a connection `accept` returned (`dispatch_ok`'s NewInitial), which owes nothing yet.
