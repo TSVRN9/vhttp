@@ -33,6 +33,20 @@ verus! {
 
 pub open spec fn vargs(s: Seq<Vec<XB>>) -> Seq<Seq<AB>> { Seq::new(s.len(), |i: int| vbs(s[i]@)) }
 
+fn x_offs_ok(os: &Vec<MachineSize>) -> (r: bool)
+    ensures r == (forall|k: nat| k < os@.len() ==> (#[trigger] off_at(os@, k)) is Some),
+{
+    let mut k: usize = 0;
+    while k < os.len()
+        invariant k <= os@.len(), forall|j: nat| j < k ==> (#[trigger] off_at(os@, j)) is Some,
+        decreases os.len() - k,
+    {
+        if x_off_at(os, k).is_none() { return false; }
+        k += 1;
+    }
+    true
+}
+
 /// `params`.
 fn x_params(c: &Cx, b: &Body, vs: Vec<XEV>) -> (r: X<Vec<XEV>>)
     requires cx_ok(*c),
@@ -40,12 +54,13 @@ fn x_params(c: &Cx, b: &Body, vs: Vec<XEV>) -> (r: X<Vec<XEV>>)
 {
     let l = match b.spread_arg { Some(l) => l, None => return Ok(vs) };
     let n = vs.len();
-    if l < 1 || l - 1 > n || l >= b.locals.len() || l != b.arg_count { return unsup(); }
+    if l < 1 || l >= b.locals.len() || l != b.arg_count { return unsup(); }
+    if l - 1 > n { return ub(Uk::Abi); }
     let t = b.locals[l].ty;
     let (z, y) = match (x_szal(c, t), x_layout(c, t)) { (Some((z, _)), Some(y)) => (z, y), _ => return unsup() };
     let os = match x_offs_of(&y.fields) { Some(os) => os, None => return unsup() };
     if os.len() != n - (l - 1) { return ub(Uk::Abi); }
-    let bs = x_build(os, &vs, l - 1, z)?;
+    let bs = match x_build(os, &vs, l - 1, z) { Ok(bs) => bs, Err(Halt::Gave) => return Err(Halt::Gave), Err(h) => return if x_offs_ok(os) { ub(Uk::Abi) } else { Err(h) } };
     let mut ps = vs;
     let ghost p0 = ps@;
     ps.truncate(l - 1);

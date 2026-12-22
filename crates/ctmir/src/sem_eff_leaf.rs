@@ -31,6 +31,7 @@ pub enum LRes { Val(Mem, Io, Seq<AB>), Exit(Io), Err(Er) }
 pub enum Leaf {
     Swap, SizeOf, AlignOf, Inhabited, ZeroValid, WriteBytes, Copy, PtrDist, ArithOffset, SatAdd, SatSub, Ctpop, Cttz, Bswap,
     ExactDiv, Known, Nop, RawEq, Load, Store, Xchg, Cxchg, Xsub, Alloc, AllocZ, Realloc, Dealloc, Syscall,
+    Ctlz, Select,
 }
 
 /// `core::intrinsics`, by name.
@@ -48,6 +49,8 @@ pub open spec fn intrinsic(p: Seq<u8>) -> Option<Leaf> {
     else if p == b"::intrinsics::saturating_sub"@ { Some(Leaf::SatSub) }
     else if p == b"::intrinsics::ctpop"@ { Some(Leaf::Ctpop) }
     else if p == b"::intrinsics::cttz_nonzero"@ { Some(Leaf::Cttz) }
+    else if p == b"::intrinsics::ctlz"@ { Some(Leaf::Ctlz) }
+    else if p == b"::intrinsics::select_unpredictable"@ { Some(Leaf::Select) }
     else if p == b"::intrinsics::bswap"@ { Some(Leaf::Bswap) }
     else if p == b"::intrinsics::exact_div"@ { Some(Leaf::ExactDiv) }
     else if p == b"::intrinsics::is_val_statically_known"@ { Some(Leaf::Known) }
@@ -161,6 +164,13 @@ pub open spec fn zeros(v: nat, n: nat) -> nat
     if n == 0 || v % 2 == 1 { 0 } else { 1 + zeros(v / 2, (n - 1) as nat) }
 }
 
+/// The number of leading zeros in the low `n` bits: `n` for 0.
+pub open spec fn leads(v: nat, n: nat) -> nat
+    decreases n,
+{
+    if n == 0 || (v / vstd::arithmetic::power2::pow2((n - 1) as nat)) % 2 == 1 { 0 } else { 1 + leads(v, (n - 1) as nat) }
+}
+
 /// The least and greatest value of `it`.
 pub open spec fn clamp(it: CTy, x: int) -> u128 {
     if in_range(it, x) { trunc(it, x) } else if x < 0 { if ctcore::sem::signed(it) { trunc(it, -(vstd::arithmetic::power2::pow2((bits(it) - 1) as nat) as int)) } else { 0 } }
@@ -175,6 +185,7 @@ pub open spec fn int_leaf(m: MirCrate, l: Leaf, vs: Seq<EV>) -> Result<Seq<AB>, 
                 Leaf::SatAdd => Ok(enc_int(it, clamp(it, ival(it, a) + ival(it, c)))),
                 Leaf::SatSub => Ok(enc_int(it, clamp(it, ival(it, a) - ival(it, c)))),
                 Leaf::Ctpop => Ok(enc(ones(a as nat, bits(it)), 4, None)),
+                Leaf::Ctlz => Ok(enc(leads(a as nat, bits(it)), 4, None)),
                 Leaf::Cttz => if a == 0 { Err(Er::Ub(Uk::Arith)) } else { Ok(enc(zeros(a as nat, bits(it)), 4, None)) },
                 Leaf::Bswap => Ok(vs[0].bs.reverse()),
                 Leaf::ExactDiv => {
@@ -299,14 +310,17 @@ pub open spec fn ptr_res(r: Result<(Mem, PV), Er>, io: Io) -> LRes { match r { O
 pub open spec fn nargs_of(l: Leaf) -> nat {
     match l {
         Leaf::Inhabited | Leaf::ZeroValid | Leaf::Nop => 0,
-        Leaf::SizeOf | Leaf::AlignOf | Leaf::Ctpop | Leaf::Cttz | Leaf::Bswap | Leaf::Known | Leaf::Load => 1,
+        Leaf::SizeOf | Leaf::AlignOf | Leaf::Ctpop | Leaf::Cttz | Leaf::Bswap | Leaf::Ctlz | Leaf::Known | Leaf::Load => 1,
         Leaf::Swap | Leaf::PtrDist | Leaf::ArithOffset | Leaf::SatAdd | Leaf::SatSub | Leaf::ExactDiv | Leaf::RawEq | Leaf::Store | Leaf::Xchg | Leaf::Xsub
         | Leaf::Alloc | Leaf::AllocZ => 2,
-        Leaf::WriteBytes | Leaf::Copy | Leaf::Cxchg | Leaf::Dealloc => 3,
+        Leaf::WriteBytes | Leaf::Copy | Leaf::Cxchg | Leaf::Dealloc | Leaf::Select => 3,
         Leaf::Realloc => 4,
         Leaf::Syscall => 7,
     }
 }
+
+/// `select_unpredictable(b, x, y)`: `x` if `b`, else `y`.
+pub open spec fn select(b: EV, x: EV, y: EV) -> Result<Seq<AB>, Er> { match int_val(b.bs) { Ok(c) => Ok(if c != 0 { x.bs } else { y.bs }), Err(r) => Err(r) } }
 
 /// Calls whose first argument is a pointer to the type argument `t`.
 pub open spec fn ptr_leaf(m: MirCrate, e: EEnv, mem: Mem, io: Io, l: Leaf, t: Ty, p: PV, vs: Seq<EV>, rt: Ty) -> LRes {
@@ -386,7 +400,8 @@ pub open spec fn leaf(m: MirCrate, e: EEnv, mem: Mem, io: Io, l: Leaf, g: Option
         match l {
             Leaf::Syscall => crate::sem_eff_sys::sys_leaf(e, mem, io, vs),
             Leaf::Alloc | Leaf::AllocZ | Leaf::Dealloc | Leaf::Realloc => heap_leaf(e, mem, io, l, vs),
-            Leaf::SatAdd | Leaf::SatSub | Leaf::Ctpop | Leaf::Cttz | Leaf::Bswap | Leaf::ExactDiv => val_res(mem, int_leaf(m, l, vs), io),
+            Leaf::SatAdd | Leaf::SatSub | Leaf::Ctpop | Leaf::Cttz | Leaf::Ctlz | Leaf::Bswap | Leaf::ExactDiv => val_res(mem, int_leaf(m, l, vs), io),
+            Leaf::Select => val_res(mem, select(vs[0], vs[1], vs[2]), io),
             Leaf::Known => LRes::Val(mem, io, enc(0, 1, None)),
             _ => match ty_arg(g) {
                 None => LRes::Err(Er::Unsup),

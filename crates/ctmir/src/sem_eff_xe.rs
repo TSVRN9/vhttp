@@ -1,6 +1,6 @@
 //! The executable twin of `sem_eff`, part four: the dump's allocations, places and operands (`sem_eff_ev`).
 use crate::eval_tab::*;
-use crate::json::Json;
+use crate::json::{bytes_eq, Json};
 #[cfg(verus_keep_ghost)]
 use crate::look::{lemma_find, lemma_find_spec};
 use crate::mir::*;
@@ -419,6 +419,12 @@ fn x_thin_ok(c: &Cx, pl: &XPl) -> (r: bool)
     pl.meta.is_some() || x_szal(c, pl.ty).is_some()
 }
 
+pub fn x_absent(l: &LayoutShape, k: usize) -> (r: bool)
+    ensures r == absent(*l, k as nat),
+{
+    match &l.variants { VariantsShape::Single { index } => *index != k, VariantsShape::Empty => true, _ => false }
+}
+
 /// `fld_pl`.
 pub fn x_fld_pl(c: &Cx, mem: &XMem, pl: XPl, i: usize, ft: Ty) -> (r: X<XPl>)
     requires cx_ok(*c), mem_ok(*mem),
@@ -433,7 +439,10 @@ pub fn x_fld_pl(c: &Cx, mem: &XMem, pl: XPl, i: usize, ft: Ty) -> (r: X<XPl>)
             _ => None,
         },
     };
-    let (o, fl) = match (o, x_layout(c, ft)) { (Some(o), Some(fl)) => (o, fl), _ => return unsup() };
+    let (o, fl) = match (o, x_layout(c, ft)) {
+        (Some(o), Some(fl)) => (o, fl),
+        _ => return match pl.var { Some(k) => if x_absent(l, k) { ub(Uk::Invalid) } else { unsup() }, None => unsup() },
+    };
     if !x_fld_is(c, &pl, i, ft) || !x_thin_ok(c, &pl) { return unsup(); }
     let uns = x_unsz(fl);
     let al = if uns { x_dsz(c, mem, ft, &pl.meta, c.fuel)?.1 } else { 1 };
@@ -624,15 +633,31 @@ pub fn x_const_ev(c: &Cx, k: &ConstOperand) -> (r: X<XEV>)
     }
 }
 
+pub fn x_ub_checks(j: &Json) -> (r: bool)
+    ensures r == ub_checks(*j),
+{
+    match j { Json::Str(s) => bytes_eq(s.as_slice(), b"UbChecks"), _ => false }
+}
+
+fn x_rt_check(c: &Cx, j: &Json) -> (r: X<XEV>)
+    requires cx_ok(*c),
+    ensures forall|e: EEnv, b: Body, mem: Mem, fr: EFr| r_ev(r, #[trigger] oper(*c.m, e, b, mem, fr, Operand::RuntimeChecks(*j))),
+{
+    match c.bool_ty { Some(t) => if x_ub_checks(j) { Ok(XEV { ty: t, bs: x_enc(0, 1, &None) }) } else { unsup() }, None => unsup() }
+}
+
 /// `oper`.
 pub fn x_oper(c: &Cx, b: &Body, mem: &XMem, fr: &XFr, x: &Operand) -> (r: X<XEV>)
     requires st_ok(*c, *mem),
     ensures r_ev(r, oper(*c.m, ev(c.env), *b, mem.g@, vfr(*fr), *x)),
 {
+    hide(get);
+    hide(place);
+    hide(const_ev);
     match x {
-        Operand::Copy(p) => { let pl = x_place(c, b, mem, fr, p)?; x_get(c, mem, &pl) },
-        Operand::Move(p) => { let pl = x_place(c, b, mem, fr, p)?; x_get(c, mem, &pl) },
+        Operand::Copy(p) | Operand::Move(p) => { let pl = x_place(c, b, mem, fr, p)?; x_get(c, mem, &pl) },
         Operand::Constant(k) => x_const_ev(c, k),
+        Operand::RuntimeChecks(j) => x_rt_check(c, j),
         _ => unsup(),
     }
 }

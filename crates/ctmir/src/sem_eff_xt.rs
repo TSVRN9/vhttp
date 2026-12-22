@@ -25,13 +25,14 @@ verus! {
 
 // ------------------------------------------------------------------ the context
 
-/// A dump with its tables, sizes by type id, vtable rows (type, trait object type, row) and environment.
+/// A dump with its tables, sizes by type id, vtable rows (type, trait object type, row), the id of `bool` and environment.
 pub struct Cx<'a> {
     pub m: &'a MirCrate,
     pub tb: Tabs,
     pub fuel: usize,
     pub sz: Vec<Option<(usize, u64)>>,
     pub vts: Vec<(u128, u128, usize)>,
+    pub bool_ty: Option<Ty>,
     pub env: XEnv,
 }
 
@@ -42,6 +43,7 @@ pub open spec fn cx_ok(c: Cx) -> bool {
     &&& c.fuel as nat == tfuel(*c.m)
     &&& forall|t: usize| (t as int) < c.sz@.len() ==> vsz(#[trigger] c.sz@[t as int]) == szal(*c.m, t)
     &&& vts_ok(*c.m, c.vts@)
+    &&& c.bool_ty == crate::sem_eff_ev::bool_ty(*c.m)
 }
 
 /// The rows of `allocs` that are vtables, in order.
@@ -122,6 +124,22 @@ fn mk_vts(m: &MirCrate) -> (r: Vec<(u128, u128, usize)>)
     v
 }
 
+#[verifier::loop_isolation(false)]
+fn x_bool_ty(m: &MirCrate) -> (r: Option<Ty>)
+    ensures r == crate::sem_eff_ev::bool_ty(*m),
+{
+    broadcast use crate::look::lemma_find_spec;
+    let mut k: usize = 0;
+    while k < m.tys.len()
+        invariant k <= m.tys@.len(), forall|j: int| 0 <= j < k ==> (#[trigger] m.tys@[j]).kind != TyKind::RigidTy(RigidTy::Bool),
+        decreases m.tys.len() - k,
+    {
+        if matches!(&m.tys[k].kind, TyKind::RigidTy(RigidTy::Bool)) { proof { assert(m.tys@[k as int].kind == TyKind::RigidTy(RigidTy::Bool)); } return Some(m.tys[k].id); }
+        k += 1;
+    }
+    None
+}
+
 /// The context of a dump; `None` when an id is past the tables' cap.
 pub fn x_cx<'a>(m: &'a MirCrate, env: XEnv) -> (r: Option<Cx<'a>>)
     ensures r matches Some(c) ==> cx_ok(c) && c.m == m && c.env == env,
@@ -130,7 +148,8 @@ pub fn x_cx<'a>(m: &'a MirCrate, env: XEnv) -> (r: Option<Cx<'a>>)
     let fuel = x_tfuel(m)?;
     let sz = mk_sz(m, &tb);
     let vts = mk_vts(m);
-    Some(Cx { m, tb, fuel, sz, vts, env })
+    let bool_ty = x_bool_ty(m);
+    Some(Cx { m, tb, fuel, sz, vts, bool_ty, env })
 }
 
 pub fn x_szal(c: &Cx, t: Ty) -> (r: Option<(usize, u64)>)

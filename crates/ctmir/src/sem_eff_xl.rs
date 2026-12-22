@@ -49,6 +49,8 @@ pub fn x_intrinsic(p: &[u8]) -> (r: Option<Leaf>)
     else if bytes_eq(p, b"::intrinsics::saturating_sub") { Some(Leaf::SatSub) }
     else if bytes_eq(p, b"::intrinsics::ctpop") { Some(Leaf::Ctpop) }
     else if bytes_eq(p, b"::intrinsics::cttz_nonzero") { Some(Leaf::Cttz) }
+    else if bytes_eq(p, b"::intrinsics::ctlz") { Some(Leaf::Ctlz) }
+    else if bytes_eq(p, b"::intrinsics::select_unpredictable") { Some(Leaf::Select) }
     else if bytes_eq(p, b"::intrinsics::bswap") { Some(Leaf::Bswap) }
     else if bytes_eq(p, b"::intrinsics::exact_div") { Some(Leaf::ExactDiv) }
     else if bytes_eq(p, b"::intrinsics::is_val_statically_known") { Some(Leaf::Known) }
@@ -223,6 +225,16 @@ fn x_zeros(v: u128, n: u32) -> (r: u32)
     if n == 0 || v % 2 == 1 { 0 } else { 1 + x_zeros(v / 2, n - 1) }
 }
 
+fn x_leads(v: u128, n: u32) -> (r: u32)
+    requires n <= 128,
+    ensures r as nat == leads(v as nat, n as nat), r <= n,
+    decreases n,
+{
+    if n == 0 { return 0; }
+    proof { vstd::bits::lemma_u128_shr_is_div(v, (n - 1) as u128); }
+    if (v >> (n - 1)) % 2 == 1 { 0 } else { 1 + x_leads(v, n - 1) }
+}
+
 /// `clamp` of the sum (`sub`: the difference) of two readings.
 fn x_sat(it: &CTy, a: u128, c: u128, sub: bool) -> (r: u128)
     ensures r == clamp(*it, if sub { ival(*it, a) - ival(*it, c) } else { ival(*it, a) + ival(*it, c) }),
@@ -293,6 +305,7 @@ pub fn x_int_leaf(c: &Cx, l: &Leaf, vs: &Vec<XEV>) -> (r: X<Vec<XB>>)
         Leaf::SatSub => Ok(x_enc_int(&it, x_sat(&it, a, b, true))),
         Leaf::Ctpop => Ok(x_num(x_ones(a, bits_exec(&it)) as u64, 4)),
         Leaf::Cttz => if a == 0 { ub(Uk::Arith) } else { Ok(x_num(x_zeros(a, bits_exec(&it)) as u64, 4)) },
+        Leaf::Ctlz => Ok(x_num(x_leads(a, bits_exec(&it)) as u64, 4)),
         Leaf::Bswap => Ok(x_rev(&vs[0].bs)),
         Leaf::ExactDiv => x_exact_div(&it, a, b),
         _ => unsup(),
@@ -513,10 +526,10 @@ fn x_nargs(l: &Leaf) -> (r: usize)
 {
     match l {
         Leaf::Inhabited | Leaf::ZeroValid | Leaf::Nop => 0,
-        Leaf::SizeOf | Leaf::AlignOf | Leaf::Ctpop | Leaf::Cttz | Leaf::Bswap | Leaf::Known | Leaf::Load => 1,
+        Leaf::SizeOf | Leaf::AlignOf | Leaf::Ctpop | Leaf::Cttz | Leaf::Bswap | Leaf::Ctlz | Leaf::Known | Leaf::Load => 1,
         Leaf::Swap | Leaf::PtrDist | Leaf::ArithOffset | Leaf::SatAdd | Leaf::SatSub | Leaf::ExactDiv | Leaf::RawEq | Leaf::Store | Leaf::Xchg | Leaf::Xsub
         | Leaf::Alloc | Leaf::AllocZ => 2,
-        Leaf::WriteBytes | Leaf::Copy | Leaf::Cxchg | Leaf::Dealloc => 3,
+        Leaf::WriteBytes | Leaf::Copy | Leaf::Cxchg | Leaf::Dealloc | Leaf::Select => 3,
         Leaf::Realloc => 4,
         Leaf::Syscall => 7,
     }
@@ -696,6 +709,18 @@ fn x_leaf_ty(c: &Cx, mem: &mut XMem, l: &Leaf, g: Option<&GenericArgs>, vs: &Vec
     }
 }
 
+fn x_select(vs: &Vec<XEV>) -> (r: X<XL>)
+    requires vs@.len() == 3,
+    ensures forall|mem: Mem, io: Io| r_l(r, mem, io, #[trigger] val_res(mem, select(vevs(vs@)[0], vevs(vs@)[1], vevs(vs@)[2]), io)),
+{
+    proof { assert forall|i: int| 0 <= i < 3 implies #[trigger] vevs(vs@)[i] == vev(vs@[i]) by {}; }
+    let c = x_int_val(&vs[0].bs)?;
+    let b = if c != 0 { &vs[1].bs } else { &vs[2].bs };
+    let r = x_sub(b, 0, b.len());
+    proof { assert(vbs(r@) =~= vbs(b@)); }
+    Ok(XL::Val(r))
+}
+
 /// **A leaf call.**
 pub fn x_leaf(c: &Cx, mem: &mut XMem, io: &mut Vec<(XCall, XRet)>, l: &Leaf, g: Option<&GenericArgs>, vs: &Vec<XEV>, rt: Ty) -> (r: X<XL>)
     requires st_ok(*c, *old(mem)),
@@ -714,7 +739,8 @@ pub fn x_leaf(c: &Cx, mem: &mut XMem, io: &mut Vec<(XCall, XRet)>, l: &Leaf, g: 
     match l {
         Leaf::Syscall => return x_sys_leaf(c, mem, io, vs),
         Leaf::Alloc | Leaf::AllocZ | Leaf::Dealloc | Leaf::Realloc => return x_heap_leaf(c, mem, l, vs, Ghost(vio(io@))),
-        Leaf::SatAdd | Leaf::SatSub | Leaf::Ctpop | Leaf::Cttz | Leaf::Bswap | Leaf::ExactDiv => return val(x_int_leaf(c, l, vs)),
+        Leaf::SatAdd | Leaf::SatSub | Leaf::Ctpop | Leaf::Cttz | Leaf::Ctlz | Leaf::Bswap | Leaf::ExactDiv => return val(x_int_leaf(c, l, vs)),
+        Leaf::Select => return x_select(vs),
         Leaf::Known => return Ok(XL::Val(x_num(0, 1))),
         _ => {},
     }

@@ -561,7 +561,7 @@ pub fn x_ragg(c: &Cx, ak: &AggregateKind, vs: Vec<XEV>, dt: Ty) -> (r: X<Vec<XB>
                     proof { let y = set_tag(*c.m, dt, *v as nat, b)->Ok_0; assert(over(b, 0, y) =~= y); }
                     Ok(out)
                 } else { unsup() },
-                None => unsup(),
+                None => if x_absent(l, *v) { ub(Uk::Invalid) } else { unsup() },
             },
         },
         AggregateKind::RawPtr(_, _) => {
