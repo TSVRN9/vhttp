@@ -16,6 +16,7 @@ impl Connection {
             *final(self) == (Connection { streams: final(self).streams, events: final(self).events, ..*old(self) }),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -39,7 +40,7 @@ impl Connection {
                 self.lemma_keeps_streams(o);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
         r_rk
     }
 
@@ -386,6 +387,7 @@ impl Connection {
         vec_into_cap(&mut v, &mut r, Tracked(bud));
         proof {
             assert(r@ =~= v1@);
+            Connection::lemma_rx_ended_kept(o, *self);
             super::bridge::lemma_step_poll_cid_updates(o, *self, v0, v1);
             assert(Seq::<CidUpdate>::empty() + r@ =~= r@);
         }

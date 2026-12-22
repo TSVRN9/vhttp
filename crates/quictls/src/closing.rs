@@ -6,7 +6,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api::{qs_poll_cids_step, qs_reset_step, qs_retire_step};
+use crate::api::{qs_end_step, qs_goaway_step, qs_poll_cids_step, qs_reset_step, qs_retire_step};
 use crate::api_spec::qs_kp::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::api_spec::qs_ensures::qs_ensures_settle;
@@ -14,19 +14,22 @@ use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::*;
 #[cfg(verus_keep_ghost)]  // the lemmas are erased in a plain build
 use crate::cids::{
-    lemma_issues_body, lemma_issues_of, lemma_issues_receive, lemma_issues_reset, lemma_issues_respond,
-    lemma_issues_retire, lemma_issues_timeout, lemma_issues_transmit, lemma_refeed_cids, lemma_settle_cids, routed_kept,
+    lemma_issues_body, lemma_issues_end, lemma_issues_goaway, lemma_issues_of, lemma_issues_receive, lemma_issues_reset,
+    lemma_issues_respond, lemma_issues_retire, lemma_issues_timeout, lemma_issues_transmit, lemma_refeed_cids, lemma_routed,
+    lemma_settle_cids, routed_kept,
 };
 #[cfg(verus_keep_ghost)]  // the lemmas are erased in a plain build
 use crate::qsg::kp::lemma_aead_close_kept;
 use h3::message::SpecResponse;
 use quic::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_close_spec, lemma_unfold_v_phase_spec};
+use quic::api_spec::conn_vocab::unfold::{lemma_unfold_v_close_spec, lemma_unfold_v_deadline_passed, lemma_unfold_v_now_spec, lemma_unfold_v_phase_spec, lemma_unfold_v_timed_out};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_vocab::v_transmit_ok;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::h3s_compose::h3s_step_transmit;
+use quic::api_spec::h3s_compose::{h3s_conn_only, h3s_step_on_timeout, h3s_step_pump, h3s_step_transmit};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::conn_step::conn_step_on_timeout;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::p4d_pipe::{h3s_step_receive_kp, h3s_step_refeed_kp, rfc_protect_datagram_kp, rx_of_kp};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -42,9 +45,10 @@ use quic::cid::LOCAL_CID_LEN;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::rfc_conn::conn_frames_lawful;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::conn::{conn_close_kept, conn_close_refused, conn_error_ends, conn_frames_judged, error_code_v};
+use quic::conn::{conn_close_kept, conn_close_refused, conn_error_ends, conn_frames_judged, conn_pn_spent, conn_stranded, error_code_v};
 use quic::datagram::{PathId, SpecOutDatagram, SpecOutPacket};
 use quic::h3_server_api::SendError;
+use quic::api_spec::h3s_view::SpecH3Server;
 use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::payload::{non_padding, rfc_payload, theorem_payload_padded, PacketKind};
@@ -501,6 +505,158 @@ pub proof fn lemma_after_pipe(
     }
     lemma_aead_close_kept(s3, s3c, now);
     lemma_settle_cids(SpecQuicServer { stash: new.stash, ..s3c }, new, Seq::empty(), ev);
+}
+
+/// One of the deadlines that end `c` without a word has passed at `t`: the idle timeout (RFC 9000 §10.1), the
+/// handshake's while it is not complete, or the closing or draining period's end (§10.2). Or the validation of the
+/// path in use has failed and `n`, the connection after, has no path left to send on (§8.2.4, §9.3.2).
+pub open spec fn timer_ground(c: SpecConn, n: SpecConn, t: u64) -> bool {
+    ||| c.v_deadline_passed(t)
+    ||| quic::path::expired(c.paths.paths.path(c.paths.paths.active_spec()), t, c.v_pto_spec()) && quic::api_spec::p10a::no_fallback(
+        n.paths.paths,
+        n.cids.peer_cids.entries(),
+    )
+}
+
+/// The later of the call's time and the connection's clock.
+pub open spec fn clock_at(c: SpecConn, now: u64) -> u64 {
+    if now > c.v_now_spec() { now } else { c.v_now_spec() }
+}
+
+/// Why a call ended a connection silently (its phase Closed, no CONNECTION_CLOSE owed): it has nowhere to send, or, on
+/// the timer's call only (`at`), a deadline has passed, or, on a poll for a datagram only (`poll`), no packet number.
+pub open spec fn end_ground(c: SpecConn, n: SpecConn, at: Option<u64>, poll: bool) -> bool {
+    ||| conn_stranded(n)
+    ||| at matches Some(now) && timer_ground(c, n, clock_at(c, now))
+    ||| poll && exists|k: PacketKind| #[trigger] conn_pn_spent(n, k)
+}
+
+/// The connection has ended: it sends nothing more, not even a CONNECTION_CLOSE.
+pub open spec fn conn_ended(q: SpecQuicServer) -> bool {
+    q.v_conn_spec().v_phase_spec() is Closed
+}
+
+/// `end_ground` for a connection that was not Closed and is.
+pub open spec fn end_ok(old: SpecQuicServer, new: SpecQuicServer, at: Option<u64>, poll: bool) -> bool {
+    conn_ended(new) && !conn_ended(old) ==> end_ground(old.v_conn_spec(), new.v_conn_spec(), at, poll)
+}
+
+/// The timer's call: `on_timeout`, whose own ends are `v_timed_out`'s, then h3's pump.
+#[verifier::spinoff_prover]
+proof fn lemma_end_timeout(old: SpecQuicServer, now: u64, rand: Seq<u8>, new: SpecQuicServer, ev: Seq<AppEvent>)
+    requires
+        timeout_step(old, now, rand, new, ev),
+    ensures
+        end_ok(old, new, Some(now), false),
+{
+    reveal(timeout_step);
+    reveal(h3s_step_on_timeout);
+    let m = choose|m: SpecH3Server| #[trigger] conn_step_on_timeout(old.h3s.conn, m.conn, now, rand)
+        && h3s_conn_only(old.h3s, m) && h3s_step_pump(m, new.h3s, Seq::empty(), ev);
+    reveal(h3s_step_pump);
+    let c = old.h3s.conn;
+    lemma_unfold_v_timed_out(m.conn, c, now);
+    lemma_unfold_v_now_spec(m.conn);
+    lemma_unfold_v_deadline_passed(c, m.conn.v_now_spec());
+    lemma_unfold_v_deadline_passed(c, clock_at(c, now));
+    lemma_unfold_v_phase_spec(c);
+    lemma_unfold_v_phase_spec(m.conn);
+}
+
+/// A poll for a datagram: the key phase's step and the AEAD limit's close end nothing silently, so the end is
+/// `poll_transmit`'s.
+#[verifier::spinoff_prover]
+pub proof fn lemma_end_transmit(old: SpecQuicServer, now: u64, new: SpecQuicServer, p: Option<PathId>, o: Seq<u8>)
+    requires
+        transmit_step(old, now, new, p, o),
+    ensures
+        end_ok(old, new, None, true),
+{
+    reveal(transmit_step);
+    let i = qs_initiate(old, now);
+    let m = choose|m: SpecQuicServer| #[trigger] qs_aead_close(i, m, now) && qs_tx_kp(m, now, new, p, o);
+    reveal(qs_tx_kp);
+    let dg = choose|dg: Option<SpecOutDatagram>| #[trigger] h3s_step_transmit(m.h3s, new.h3s, now, dg) && (p is Some
+        <==> dg is Some) && (dg matches Some(x) ==> p == Some(x.path));
+    reveal(h3s_step_transmit);
+}
+
+/// Every silent end has its ground, whatever the call.
+pub proof fn lemma_end_ground(
+    old: SpecQuicServer,
+    new: SpecQuicServer,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    r: SpecRand,
+    rand: Seq<u8>,
+    ev: Seq<AppEvent>,
+    prog: (nat, nat, nat),
+    p: Option<PathId>,
+    o: Seq<u8>,
+)
+    ensures
+        receive_step(old, d, path, now, r, new, ev) ==> end_ok(old, new, None, false),
+        pump_step(old, now, r, new, ev, prog) ==> end_ok(old, new, None, false),
+        crate::api_spec::qs_ensures::qs_ensures_on_reset_candidate(old, new, d, now, Seq::empty(), ev) ==> end_ok(old, new, None, false),
+        forall|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(old, new, out) ==> end_ok(old, new, None, false),
+        qs_retire_step(old, new) ==> end_ok(old, new, None, false),
+        timeout_step(old, now, rand, new, ev) ==> end_ok(old, new, Some(now), false),
+        transmit_step(old, now, new, p, o) ==> end_ok(old, new, None, true),
+        forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+            respond_step(old, id, resp, fin, new, e, x) ==> end_ok(old, new, None, false),
+        forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
+            send_body_step(old, id, data, fin, new, e, x) ==> end_ok(old, new, None, false),
+        forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) ==> end_ok(old, new, None, false),
+        forall|t: u64| #[trigger] qs_end_step(old, new, t) ==> end_ok(old, new, None, false),
+{
+    if receive_step(old, d, path, now, r, new, ev) {
+        lemma_issues_receive(old, d, path, now, r, new, ev);
+    }
+    if pump_step(old, now, r, new, ev, prog) {
+        reveal(pump_step);
+    }
+    if qs_retire_step(old, new) {
+        lemma_issues_retire(old, new);
+    }
+    if timeout_step(old, now, rand, new, ev) {
+        lemma_end_timeout(old, now, rand, new, ev);
+    }
+    if transmit_step(old, now, new, p, o) {
+        lemma_end_transmit(old, now, new, p, o);
+    }
+    assert forall|id: u64, resp: SpecResponse, fin: bool, e: Seq<AppEvent>, x: Result<(), SendError>| #[trigger]
+        respond_step(old, id, resp, fin, new, e, x) implies end_ok(old, new, None, false) by {
+        lemma_issues_respond(old, id, resp, fin, new, e, x);
+    }
+    assert forall|id: u64, data: Seq<u8>, fin: bool, e: Seq<AppEvent>, x: Result<usize, SendError>| #[trigger]
+        send_body_step(old, id, data, fin, new, e, x) implies end_ok(old, new, None, false) by {
+        lemma_issues_body(old, id, data, fin, new, e, x);
+    }
+    assert forall|e: Seq<AppEvent>| #[trigger] qs_goaway_step(old, new, e) implies end_ok(old, new, None, false) by {
+        lemma_issues_goaway(old, new, e);
+    }
+    assert forall|t: u64| #[trigger] qs_end_step(old, new, t) implies end_ok(old, new, None, false) by {
+        lemma_issues_end(old, new, t);
+    }
+}
+
+/// A connection `accept` returned ended: it had nowhere to send.
+pub proof fn lemma_accept_end(
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    r: SpecRand,
+    tp: quic::tp::TransportParams,
+    new: SpecQuicServer,
+    ev: Seq<AppEvent>,
+)
+    requires
+        accepted_ok(d, path, now, r, tp, Some(new), ev),
+    ensures
+        conn_ended(new) ==> conn_stranded(new.v_conn_spec()),
+{
+    crate::cids::lemma_accept_state(d, path, now, r, tp, new, ev);
 }
 
 } // verus!

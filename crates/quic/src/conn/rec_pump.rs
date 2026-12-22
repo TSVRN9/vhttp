@@ -462,6 +462,7 @@ impl Connection {
                 ..*old(self)
             }),
             done_kept(old(self).hs_done, final(self).hs_done),
+            final(self).peer_cids.entries() == old(self).peer_cids.entries(),
             final(self).hs_done == done_report(old(self).hs_done, pump_report(old(self).rs.view())),
             done_moved(old(self).rs_view(), old(self).hs_done, final(self).hs_done),
             Connection::ids_kept(*old(self), *final(self)),
