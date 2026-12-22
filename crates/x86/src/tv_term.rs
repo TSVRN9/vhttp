@@ -7,6 +7,7 @@
 use crate::state::{le_bytes, wrap};
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
+use ctcore::sem::Val;
 use vstd::prelude::*;
 
 verus! {
@@ -21,8 +22,8 @@ pub enum Node { Var(usize), Const(u64), Bin(Op, usize, usize), Low(u8, usize), L
 
 pub struct Arena { pub ns: Vec<Node> }
 
-/// A valuation: the variables and the memory at entry.
-pub struct Rho { pub vars: Seq<u64>, pub mem: Map<u64, u8> }
+/// A valuation: the variables, the memory at entry, and the MIR values no term describes (`tv_sym::SV::Free`).
+pub struct Rho { pub vars: Seq<u64>, pub mem: Map<u64, u8>, pub vals: Seq<Val> }
 
 pub open spec fn s64(x: u64) -> int { if x >= 0x8000_0000_0000_0000 { x - 0x1_0000_0000_0000_0000 } else { x as int } }
 
