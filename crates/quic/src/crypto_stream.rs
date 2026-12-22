@@ -450,6 +450,9 @@ impl CryptoStream {
         &&& self.core()
         &&& self.end_spec() > 0 ==> self.received((self.end_spec() - 1) as nat)
         &&& forall|p: nat| #[trigger] self.received(p) ==> rfc_received(self.ins@).contains_key(p)
+        // What is still unread is what arrived: `retire`'s record lies below `base`.
+        &&& forall|p: nat| p >= self.base && #[trigger] rfc_received(self.ins@).contains_key(p) ==> self.received(p)
+            && rfc_received(self.hist@)[p] == rfc_received(self.ins@)[p]
     }
 
     /// `core`'s consequences: the received bytes end at `hi`, and the byte before it was received;
@@ -649,6 +652,7 @@ impl CryptoStream {
                 ==> *final(self) == *old(self),
             (r is Ok && offset + data@.len() > old(self).base_spec() && data@.len() > 0) ==> {
                 &&& final(self).inserted_frames() == old(self).inserted_frames().push((offset as nat, data@))
+                &&& final(self).history() == old(self).history().push((offset as nat, data@))
                 &&& final(self).base_spec() == old(self).base_spec()
             },
             // The record of what arrived only grows, and so does its end.
@@ -682,6 +686,7 @@ impl CryptoStream {
                 ==> *final(self) == *old(self),
             (r.0 is Ok && offset + data@.len() > old(self).base_spec() && data@.len() > 0) ==> {
                 &&& final(self).inserted_frames() == old(self).inserted_frames().push((offset as nat, data@))
+                &&& final(self).history() == old(self).history().push((offset as nat, data@))
                 &&& final(self).base_spec() == old(self).base_spec()
             },
             // The record of what arrived only grows, and so does its end.
@@ -882,6 +887,13 @@ impl CryptoStream {
                 rfc_received(old(self).inserted_frames()),
                 old(self).base_spec() + crypto_take(*old(self), max),
             ).subrange(old(self).base_spec() as int, (old(self).base_spec() + crypto_take(*old(self), max)) as int),
+            // They arrived, in the frames of `history`.
+            forall|p: nat| old(self).base_spec() <= p < old(self).base_spec() + crypto_take(*old(self), max)
+                ==> #[trigger] old(self).received(p),
+            final(out)@ == rfc_prefix(
+                rfc_received(old(self).history()),
+                old(self).base_spec() + crypto_take(*old(self), max),
+            ).subrange(old(self).base_spec() as int, (old(self).base_spec() + crypto_take(*old(self), max)) as int),
             final(self).end_spec() == old(self).end_spec(),
             final(self).inserted_frames() == old(self).inserted_frames(),
             final(self).history() == old(self).history(),
@@ -914,6 +926,15 @@ impl CryptoStream {
                 assert(a.st.view().contains_key((a.base + i) as nat));
             }
             assert(out@ =~= rfc_prefix(m, (a.base + k) as nat).subrange(a.base as int, a.base + k));
+            let h = rfc_received(self.hist@);
+            assert forall|p: nat| a.base <= p < a.base + k implies #[trigger] a.received(p) && h[p] == m[p] by {
+                assert(a.st.view().contains_key(p));
+                assert(m.contains_key(p));
+            }
+            assert forall|i: int| 0 <= i < k implies #[trigger] out@[i] == h[(a.base + i) as nat] by {
+                assert(a.received((a.base + i) as nat));
+            }
+            assert(out@ =~= rfc_prefix(h, (a.base + k) as nat).subrange(a.base as int, a.base + k));
             self.st.lemma_wf();
             a.st.lemma_wf();
             self.st.lemma_nodes_le_held();
@@ -1177,6 +1198,7 @@ proof fn lemma_walk_chunks(w: nat, d: nat)
 spec fn stepped(b: CryptoStream, a: CryptoStream, off: u64, d: Seq<u8>) -> bool {
     &&& b.wf()
     &&& b.ins@ == a.ins@.push((off as nat, d))
+    &&& b.hist@ == a.hist@.push((off as nat, d))
     &&& b.base == a.base
     &&& forall|p: nat| #[trigger] a.received(p) ==> b.received(p)
     &&& b.end_spec() >= a.end_spec()
@@ -1506,6 +1528,15 @@ proof fn lemma_hist_step(a: CryptoStream, b: CryptoStream, off: u64, d: Seq<u8>)
             assert(a.received(p));
         }
     }
+    assert forall|p: nat| p >= b.base && #[trigger] rfc_received(b.ins@).contains_key(p) implies b.received(p)
+        && rfc_received(b.hist@)[p] == rfc_received(b.ins@)[p] by {
+        assert(rfc_received(b.hist@).contains_key(p) || !(off <= p < off + d.len()));
+        if rfc_received(a.ins@).contains_key(p) {
+            assert(a.received(p));
+        } else {
+            assert(!a.received(p));
+        }
+    }
 }
 
 // ---- The budget forms (FD-7 T17, L-QB): twins of the cost carriers above, ticking a `Budget` in place of the `Ghost<nat>`.
@@ -1621,6 +1652,7 @@ impl CryptoStream {
             (r is Err || offset + data@.len() <= old(self).base_spec() || data@.len() == 0) ==> *final(self) == *old(self),
             (r is Ok && offset + data@.len() > old(self).base_spec() && data@.len() > 0) ==> {
                 &&& final(self).inserted_frames() == old(self).inserted_frames().push((offset as nat, data@))
+                &&& final(self).history() == old(self).history().push((offset as nat, data@))
                 &&& final(self).base_spec() == old(self).base_spec()
             },
             forall|p: nat| #[trigger] old(self).received(p) ==> final(self).received(p),
@@ -1812,6 +1844,13 @@ impl CryptoStream {
                 rfc_received(old(self).inserted_frames()),
                 old(self).base_spec() + crypto_take(*old(self), max),
             ).subrange(old(self).base_spec() as int, (old(self).base_spec() + crypto_take(*old(self), max)) as int),
+            // They arrived, in the frames of `history`.
+            forall|p: nat| old(self).base_spec() <= p < old(self).base_spec() + crypto_take(*old(self), max)
+                ==> #[trigger] old(self).received(p),
+            final(out)@ == rfc_prefix(
+                rfc_received(old(self).history()),
+                old(self).base_spec() + crypto_take(*old(self), max),
+            ).subrange(old(self).base_spec() as int, (old(self).base_spec() + crypto_take(*old(self), max)) as int),
             final(self).end_spec() == old(self).end_spec(),
             final(self).inserted_frames() == old(self).inserted_frames(),
             final(self).history() == old(self).history(),
@@ -1844,6 +1883,15 @@ impl CryptoStream {
                 assert(a.st.view().contains_key((a.base + i) as nat));
             }
             assert(out@ =~= rfc_prefix(m, (a.base + k) as nat).subrange(a.base as int, a.base + k));
+            let h = rfc_received(self.hist@);
+            assert forall|p: nat| a.base <= p < a.base + k implies #[trigger] a.received(p) && h[p] == m[p] by {
+                assert(a.st.view().contains_key(p));
+                assert(m.contains_key(p));
+            }
+            assert forall|i: int| 0 <= i < k implies #[trigger] out@[i] == h[(a.base + i) as nat] by {
+                assert(a.received((a.base + i) as nat));
+            }
+            assert(out@ =~= rfc_prefix(h, (a.base + k) as nat).subrange(a.base as int, a.base + k));
             self.st.lemma_wf();
             a.st.lemma_wf();
             self.st.lemma_nodes_le_held();
