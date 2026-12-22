@@ -85,11 +85,19 @@ pub open spec fn has_work(t: Turn) -> bool {
 }
 
 /// The run's steps from view `m` to view `n` are turn `t`'s: at most one of them is work, it is the one `t` names, and it is
-/// there if `t` names one. `None`: no step is work.
+/// there if `t` names one. A backlog step served its connection (`units::tail_served`): the shell's own calls on it follow in
+/// the same stretch, and answer its next request or finish its teardown. `None`: no step is work.
 pub open spec fn stretch(run: Seq<SpecServer>, units: Seq<Unit>, m: int, n: int, t: Option<Turn>) -> bool {
     &&& forall|i: int| m <= i < n && is_work(#[trigger] units[i]) ==> (t matches Some(t) && works_as(run[i], units[i], run[i + 1], t))
     &&& forall|i: int, j: int| m <= i < n && m <= j < n && is_work(#[trigger] units[i]) && is_work(#[trigger] units[j]) ==> i == j
     &&& (t matches Some(t) && has_work(t)) ==> exists|i: int| m <= i < n && is_work(#[trigger] units[i])
+    &&& t matches Some(t) ==> (t.pumped matches Some(c) ==> exists|i: int, e: int| #[trigger] served_at(run, units, m, n, c, i, e))
+}
+
+/// Step `i` of the run, among those from view `m` to view `n`, is a backlog step, and the views after it up to `e` are its
+/// unit's on connection `c`, which served it.
+pub open spec fn served_at(run: Seq<SpecServer>, units: Seq<Unit>, m: int, n: int, c: ConnId, i: int, e: int) -> bool {
+    m <= i < n && i + 1 < e <= n + 1 && units[i] is Pump && tail_served(c, run.subrange(i + 1, e))
 }
 
 /// Run `run` is `run0` with more steps after it, those of turn `t` (`stretch`).
@@ -122,6 +130,7 @@ pub proof fn lemma_ran_push(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit
         } else {
             t matches Some(t) ==> !has_work(t)
         },
+        t matches Some(t) ==> t.pumped is None,
     ensures
         ran(run, units, run.push(new), units.push(u), t),
 {
@@ -132,6 +141,51 @@ pub proof fn lemma_ran_push(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit
     assert(r2.take(run.len() as int) =~= run);
     assert(u2.take(units.len() as int) =~= units);
     assert(u2[m] == u && r2[m] == v && r2[m + 1] == new);
+}
+
+/// A backlog step `u` and its unit's views `vs`, to run `run2`: turn `t`'s work.
+#[verifier::spinoff_prover]
+pub proof fn lemma_ran_pump(
+    v: SpecServer,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    u: Unit,
+    vs: Seq<SpecServer>,
+    run2: Seq<SpecServer>,
+    units2: Seq<Unit>,
+    c: ConnId,
+    t: Turn,
+)
+    requires
+        explained(v, run, units),
+        u is Pump,
+        vs.len() > 0,
+        works_as(v, u, vs[0], t),
+        t.pumped == Some(c),
+        tail_served(c, vs),
+        ran(run.push(vs[0]), units.push(u), run2, units2, None),
+        run2.skip(run.len() as int) == vs,
+    ensures
+        ran(run, units, run2, units2, Some(t)),
+{
+    reveal(explained);
+    reveal(ran);
+    let (r1, u1) = (run.push(vs[0]), units.push(u));
+    let (m, n) = (run.len() - 1, run2.len() - 1);
+    assert(run2.take(r1.len() as int).take(run.len() as int) =~= run2.take(run.len() as int));
+    assert(r1.take(run.len() as int) =~= run);
+    assert(units2.take(u1.len() as int).take(units.len() as int) =~= units2.take(units.len() as int));
+    assert(u1.take(units.len() as int) =~= units);
+    assert(units2[m] == u) by {
+        assert(units2.take(u1.len() as int)[m] == u1[m]);
+    }
+    assert(run2[m] == v && run2[m + 1] == vs[0]) by {
+        assert(run2.take(r1.len() as int)[m] == r1[m]);
+        assert(run2.take(r1.len() as int)[m + 1] == r1[m + 1]);
+    }
+    assert forall|i: int| m <= i < n && is_work(#[trigger] units2[i]) implies i == m by {}
+    assert(run2.subrange(m + 1, n + 1) =~= run2.skip(run.len() as int));
+    assert(served_at(run2, units2, m, n, c, m, n + 1));
 }
 
 /// Of two stretches in a row at most one has work: `t` is its turn.
@@ -193,6 +247,17 @@ pub proof fn lemma_ran_trans(
         } else {
             let i = choose|i: int| m <= i < n && is_work(#[trigger] units2[i]);
             assert(l <= i < n);
+        }
+    }
+    if t is Some && t->Some_0.pumped is Some {
+        let c = t->Some_0.pumped->Some_0;
+        if a is Some {
+            let (i, e) = choose|i: int, e: int| #[trigger] served_at(run1, units1, l, m, c, i, e);
+            assert(run2.subrange(i + 1, e) =~= run1.subrange(i + 1, e));
+            assert(served_at(run2, units2, l, n, c, i, e));
+        } else {
+            let (i, e) = choose|i: int, e: int| #[trigger] served_at(run2, units2, m, n, c, i, e);
+            assert(served_at(run2, units2, l, n, c, i, e));
         }
     }
 }
@@ -910,11 +975,14 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
     ensures
         explained(vs.last(), r.0, r.1),
         ran(run, units, r.0, r.1, None),
+        r.0.skip(run.len() - 1) == vs,
         vs.last().hist == vs[0].hist,
         told_kept(vs[0], vs.last()),
     decreases vs.len(),
 {
+    reveal(explained);
     if vs.len() == 1 {
+        assert(run.skip(run.len() - 1) =~= vs);
         lemma_told_refl(vs[0]);
         lemma_ran_refl(vs[0], run, units);
         (run, units)
@@ -933,6 +1001,12 @@ pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c
         lemma_told_trans(vs[0], vs[i], vs[i + 1]);
         lemma_ran_push(vs[i], r0, u0, Unit::Slot { c }, vs[n], None);
         lemma_ran_trans(run, units, r0, u0, r0.push(vs[n]), u0.push(Unit::Slot { c }), None, None);
+        assert(r0.push(vs[n]).skip(run.len() - 1) =~= vs) by {
+            assert(r0.len() >= run.len()) by {
+                reveal(ran);
+            }
+            assert(r0.push(vs[n]).skip(run.len() - 1) =~= r0.skip(run.len() - 1).push(vs[n]));
+        }
         (r0.push(vs[n]), u0.push(Unit::Slot { c }))
     }
 }
@@ -1325,46 +1399,6 @@ pub open spec fn unit_hist(h2: Seq<Ev>, h3: Seq<Ev>, din: nat) -> bool {
     ||| h3 == h2 && din == 0
     ||| exists|now: u64, from: Addr, d: Seq<u8>|
         d.len() == din && #[trigger] dispatch_hist(h2, Ev::Recv { now, from, bytes: d }, h3)
-}
-
-/// The turn's first two events and the unit's: `h4` (after `transmit`) starts with `h0`, the clock read, the pool,
-/// and agrees with `h3` (after the unit) on `h3`'s length.
-pub proof fn lemma_turn_prefix(h0: Seq<Ev>, h2: Seq<Ev>, h3: Seq<Ev>, h4: Seq<Ev>, din: nat, e1: Ev, e2: Ev)
-    requires
-        h2 == h0.push(e1).push(e2),
-        unit_hist(h2, h3, din),
-        h4.len() >= h3.len(),
-        h4.take(h3.len() as int) == h3,
-    ensures
-        h3.len() >= h0.len() + 2,
-        forall|i: int| 0 <= i < h3.len() ==> #[trigger] h4[i] == h3[i],
-        h4.take(h0.len() as int) == h0,
-        h4[h0.len() as int] == e1,
-        h4[h0.len() + 1int] == e2,
-        h4.subrange(h0.len() as int, h0.len() + 2int) == seq![e1, e2],
-{
-    let n = h0.len() as int;
-    let m = h3.len() as int;
-    assert(h3.take(n + 2) =~= h2) by {
-        if h3 != h2 {
-            let (now, from, d) = choose|now: u64, from: Addr, d: Seq<u8>|
-                d.len() == din && #[trigger] dispatch_hist(h2, Ev::Recv { now, from, bytes: d }, h3);
-            assert(h3.take(n + 3).take(n + 2) =~= h3.take(n + 2));
-            assert(h2.push(Ev::Recv { now, from, bytes: d }).take(n + 2) =~= h2);
-        }
-    }
-    assert forall|i: int| 0 <= i < m implies #[trigger] h4[i] == h3[i] by {
-        assert(h4.take(m)[i] == h4[i]);
-    }
-    assert(h4.take(n) =~= h0) by {
-        assert forall|i: int| 0 <= i < n implies h4[i] == h0[i] by {
-            assert(h3.take(n + 2)[i] == h3[i]);
-            assert(h2[i] == h0[i]);
-        }
-    }
-    assert(h3.take(n + 2)[n] == h3[n]);
-    assert(h3.take(n + 2)[n + 1] == h3[n + 1]);
-    assert(h4.subrange(n, n + 2) =~= seq![e1, e2]);
 }
 
 /// A unit's events, then its transmit's, are a half's.

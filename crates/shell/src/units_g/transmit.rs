@@ -667,6 +667,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         let w = self.v@;
         let base = w;
         a.backlog.lemma_unique();
+        self.backlog.lemma_unique();
         lemma_timers_at(a.timers.view(), v0.timers, self.timers.view(), slot);
         lemma_ring(v0.backlog, a.backlog.items(), self.backlog.items(), slot as u32, false, w.slots);
         lemma_theorem_mem_values();

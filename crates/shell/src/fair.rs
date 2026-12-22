@@ -23,7 +23,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::compose::{
-    all_sent, dispatch_hist, explained, has_work, is_work, lemma_ran_aside, lemma_ran_trans, ran, slot_tail, stretch, works_as,
+    all_sent, dispatch_hist, explained, has_work, is_work, lemma_ran_aside, lemma_ran_trans, ran, served_at, slot_tail, stretch, works_as,
 };
 #[cfg(verus_keep_ghost)]
 use crate::wake::{timer_served, timers_armed, woke_ok};
@@ -747,16 +747,16 @@ pub open spec fn wait_left(i: int, next: bool) -> int {
     }
 }
 
-/// One step that does not pump `d`: it still waits, and for less after a turn that did its work.
-proof fn lemma_turn_waits(v0: SpecServer, an: bool, t: Turn, v1: SpecServer, zn: bool, d: ConnId, i: int) -> (j: int)
+/// One step that does not pump `d`: it still waits, and for less after a turn that did its work. A turn whose work was put off
+/// costs two: itself, and the datagrams' turn it is followed by.
+pub proof fn lemma_turn_waits(v0: SpecServer, an: bool, t: Turn, v1: SpecServer, zn: bool, d: ConnId, i: int) -> (j: int)
     requires
         step_fair(v0, an, t, v1, zn),
         waits(v0.backlog, d, i),
         t.pumped != Some(d),
-        !t.starved,
     ensures
         waits(v1.backlog, d, j),
-        wait_left(j, zn) + worked(seq![t]) <= wait_left(i, an),
+        wait_left(j, zn) + worked(seq![t]) <= wait_left(i, an) + if t.starved { 2int } else { 0 },
 {
     reveal(step_fair);
     reveal(aside_ok);
@@ -770,7 +770,7 @@ proof fn lemma_turn_waits(v0: SpecServer, an: bool, t: Turn, v1: SpecServer, zn:
         i
     } else {
         assert(t.fore.take(v0.backlog.len() as int)[i] == t.fore[i]);
-        let j = if t.src is Backlog {
+        let j = if t.src is Backlog && !t.starved {
             assert(t.fore[0] != d);
             assert(t.mid[i - 1] == d);
             i - 1
@@ -926,7 +926,7 @@ pub open spec fn timers_looked(r: Run) -> bool {
             ==> #[trigger] looked_in(r, m, n, c)
 }
 
-proof fn lemma_count_push(ts: Seq<Turn>, t: Turn)
+pub proof fn lemma_count_push(ts: Seq<Turn>, t: Turn)
     ensures
         turn_count(ts.push(t)) == turn_count(ts) + if t.src is Aside { 0nat } else { 1nat },
 {
@@ -1124,7 +1124,7 @@ proof fn lemma_stretch_same(
         stretch(run0, units0, m, n, t),
         0 <= m,
         n < run0.len(),
-        run0.len() == units0.len() + 1,
+        run0.len() == units0.len() + 1 && run0.len() <= run.len(),
         forall|i: int| 0 <= i < run0.len() ==> #[trigger] run[i] == run0[i],
         forall|i: int| 0 <= i < units0.len() ==> #[trigger] units[i] == units0[i],
     ensures
@@ -1142,6 +1142,12 @@ proof fn lemma_stretch_same(
     if t matches Some(t) && has_work(t) {
         let i = choose|i: int| m <= i < n && is_work(#[trigger] units0[i]);
         assert(is_work(units[i]));
+    }
+    if t is Some && t->Some_0.pumped is Some {
+        let c = t->Some_0.pumped->Some_0;
+        let (i, e) = choose|i: int, e: int| #[trigger] served_at(run0, units0, m, n, c, i, e);
+        assert(run.subrange(i + 1, e) =~= run0.subrange(i + 1, e));
+        assert(served_at(run, units, m, n, c, i, e));
     }
 }
 

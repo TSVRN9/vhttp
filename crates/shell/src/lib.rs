@@ -26,6 +26,7 @@ pub mod taken;
 pub mod theorem;
 pub mod units;
 pub mod units_g;
+pub mod waits;
 pub mod wake;
 pub mod wire;
 
