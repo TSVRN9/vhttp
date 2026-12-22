@@ -3,6 +3,8 @@
 #![deny(unsafe_code)]
 pub mod count;
 pub mod files;
+pub mod random;
 pub mod shell;
+pub mod sim;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;

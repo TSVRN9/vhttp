@@ -23,3 +23,8 @@ name = "db-bench"
 path = "src/bin/bench.rs"
 required-features = ["sqlite"]
 
+
+[[bin]]
+name = "db-stress"
+path = "src/bin/stress.rs"
+required-features = ["sqlite"]

@@ -3,6 +3,7 @@
 use db_cli::count::{Io, Tallies};
 use db_cli::files::{self, FileSql, Size};
 use db_cli::shell::Shell;
+use db_cli::sim::Rng;
 use db_cli::sqlite::{self, Got, Sqlite};
 use db_query::exec::Out;
 use dbkv::api::Database;
@@ -50,17 +51,6 @@ impl Engine for Sqlite {
 
     fn io(&self) -> (Io, Io) {
         sqlite::io()
-    }
-}
-
-struct Rng(u64);
-
-impl Rng {
-    fn below(&mut self, n: u64) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0 % n
     }
 }
 
@@ -148,7 +138,7 @@ fn statements(dir: &Path, n: u64) {
     for (who, mut e) in engines(dir, &format!("sql{n}"), Size::default()) {
         e.sql("CREATE TABLE t (id INTEGER PRIMARY KEY, k INT NOT NULL, v TEXT NOT NULL)");
         e.sql("CREATE INDEX tk ON t (k)");
-        let mut rng = Rng(42);
+        let mut rng = Rng::new(42);
         let mut at = 0;
         let mut go = |what: &'static str, max: u64, op: &mut dyn FnMut(&mut dyn Engine, u64)| {
             let c = time(&mut e, |e| e.io(), max, |e, i| op(e.as_mut(), i));
@@ -197,7 +187,7 @@ fn keys(dir: &Path, n: u64) {
     println!("\n### Keys and values, {n} entries of 16 + 100 bytes\n\n{HEAD}");
     let key = |i: u64| format!("{:016}", i * 7919 % n).into_bytes();
     let val = |i: u64| format!("{i:09}{}", &PAD[..90]).into_bytes();
-    let mut rng = Rng(7);
+    let mut rng = Rng::new(7);
     let size = Size::default();
     let make = |d, log| Database::create(d, log).map_err(|e| format!("{e:?}"));
     let (mut db, tally) = files::create_with(&dir.join("kv"), size, make).unwrap();
