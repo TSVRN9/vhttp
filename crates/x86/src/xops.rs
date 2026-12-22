@@ -393,7 +393,7 @@ pub fn add_wrap(x: u128, d: i64) -> (r: u64)
 }
 
 /// The two's complement of `i`, whose low `w` bytes are `i` modulo the width.
-fn add_wrap_imm(i: i64, w: Width) -> (r: u64)
+pub fn add_wrap_imm(i: i64, w: Width) -> (r: u64)
     requires !(w is W16),
     ensures r as int % (wmod(w) as int) == i as int % (wmod(w) as int),
 {
@@ -412,11 +412,11 @@ fn add_wrap_imm(i: i64, w: Width) -> (r: u64)
 // ---- proof ----
 
 /// The `n` bytes at `a` lie in `[lo, hi)`.
-spec fn in_window(lo: int, hi: int, a: u64, n: nat) -> bool { n == 0 || lo <= a && a + n <= hi }
+pub open spec fn in_window(lo: int, hi: int, a: u64, n: nat) -> bool { n == 0 || lo <= a && a + n <= hi }
 
 /// Below 2^64 - 1 a run of wrapped addresses lies in a window iff it does not wrap and its ends do.
-proof fn lemma_window(lo: int, hi: int, a: u64, n: nat)
-    requires 0 <= lo <= hi <= u64::MAX, n <= 16,
+pub proof fn lemma_window(lo: int, hi: int, a: u64, n: nat)
+    requires 0 <= lo <= hi <= u64::MAX,
     ensures in_window(lo, hi, a, n) <==> forall|k: int| 0 <= k < n ==> lo <= #[trigger] wrap(a + k) < hi,
 {
     if in_window(lo, hi, a, n) {
