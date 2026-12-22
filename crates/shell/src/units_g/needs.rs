@@ -137,6 +137,12 @@ pub trait QsNeeds<'a>: QuicServerApi<'a> {
             shell_moved(old, new) ==> Self::qs_paths(new).subset_of(Self::qs_paths(old)),
     ;
 
+    /// `qs_paths` is quictls's, which `paths_held` decides and the run's steps name.
+    proof fn lemma_paths_are(v: SpecQuicServer)
+        ensures
+            Self::qs_paths(v) == quictls::api_spec::qs_view::qs_paths(v),
+    ;
+
     /// A stopping server's step (`part_step`) adds no path, issues no CID and leaves the routed ones.
     proof fn lemma_part(old: SpecQuicServer, new: SpecQuicServer, end: bool, now: u64)
         ensures

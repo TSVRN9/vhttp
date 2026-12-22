@@ -1,6 +1,7 @@
 //! Getters and test-support reads of `Connection` (spec views and plain accessors).
 
 use super::*;
+use crate::path::{HELD_OPS, MAX_PATHS};
 
 verus! {
 
@@ -17,6 +18,21 @@ impl Connection {
             PacketKind::Handshake => self.recv_h.largest(),
             PacketKind::OneRtt => self.recv_1.largest(),
         }
+    }
+
+    /// Which of the first `MAX_PATHS` path IDs name a path the connection holds.
+    pub fn paths_held(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [bool; MAX_PATHS])
+        requires
+            self.wf(),
+            old(b).n() >= HELD_OPS,
+        ensures
+            forall|p: PathId| p < MAX_PATHS ==> r@[p as int] == #[trigger] self.has_path(p),
+            old(b).n() - final(b).n() <= HELD_OPS,
+    {
+        proof {
+            reveal(parts::wf_parts);
+        }
+        self.paths.held(Tracked(b))
     }
 
     pub fn phase(&self) -> (r: Phase)

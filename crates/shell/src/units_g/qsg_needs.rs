@@ -195,6 +195,9 @@ impl<'a> QsNeeds<'a> for Shipped<'a> {
         qs_paths(v)
     }
 
+    proof fn lemma_paths_are(v: SpecQuicServer) {
+    }
+
     proof fn lemma_paths(old: SpecQuicServer, new: SpecQuicServer, path: PathId) {
         lemma_qsg_paths(old, new, path);
     }

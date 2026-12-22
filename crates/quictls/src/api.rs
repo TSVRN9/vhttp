@@ -37,6 +37,7 @@ use quic::api_spec::h3s_view::SpecH3Server;
 use quic::codes::MAX_CID_LEN;
 use quic::conn::{B_PUMP, RAND_LEN};
 use quic::datagram::{PathId, MAX_DATAGRAM};
+use quic::path::{HELD_OPS, MAX_PATHS};
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
 use quic::h3_server_api::*;
@@ -533,6 +534,17 @@ pub trait QuicServerApi<'a>: Sized {
         ensures
             r == self.view().v_conn_spec().v_live(PacketKind::OneRtt),
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    ;
+
+    /// Which of the first `MAX_PATHS` path IDs `qs_paths` holds: the shell gives another ID's address away
+    /// (docs/rca/2026-12-22-shell-address-slots.md).
+    fn paths_held(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [bool; MAX_PATHS])
+        requires
+            self.wf(),
+            old(b).n() >= HELD_OPS,
+        ensures
+            forall|p: PathId| p < MAX_PATHS ==> r@[p as int] == #[trigger] qs_paths(self.view()).contains(p),
+            old(b).n() - final(b).n() <= HELD_OPS,
     ;
 
     /// N3 (UNITS-C): `drop_empty`'s requires (nothing backlogged, `conn_droppable`), in O(1).

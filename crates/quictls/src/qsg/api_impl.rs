@@ -16,6 +16,7 @@ use byteq::capvec::CapVec;
 use h3::message::Response;
 use quic::conn::RAND_LEN;
 use quic::datagram::PathId;
+use quic::path::MAX_PATHS;
 use quic::h3_server_api::SendError;
 use quic::h3s_event::AppEvent;
 use quic::route::CidUpdate;
@@ -129,6 +130,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerApi<'a> for
 
     fn is_established(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         QuicServerG::<'a, C, T, H, S>::is_established(self, Tracked(b))
+    }
+
+    fn paths_held(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [bool; MAX_PATHS]) {
+        QuicServerG::<'a, C, T, H, S>::paths_held(self, Tracked(b))
     }
 
     fn is_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {

@@ -30,7 +30,7 @@ verus! {
 pub const RESP_PER_UNIT: u64 = 1;
 
 /// What the shell's own table work in one unit ticks at most: the slot taken out and put back, a ring pop and two pushes
-/// (one unit each, exact in their ensures) and the path scan (`PATH_SCAN`). It fits the slack between a connection
+/// (one unit each, exact in their ensures), the paths held (`HELD_OPS`) and the path scan (`PATH_SCAN`). It fits the slack between a connection
 /// call's stated cost and its share `x_q` (`lemma_q_le`), so no share grew for it.
 pub const SHELL_OPS: u64 = 0x100;
 

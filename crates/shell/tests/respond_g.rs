@@ -1042,6 +1042,40 @@ fn load(r: &mut Rig) {
     }
 }
 
+/// A short-header packet to `dcid` that no key opens.
+fn garbage(dcid: &[u8], fill: u8) -> Vec<u8> {
+    let mut d = vec![0x40];
+    d.extend_from_slice(dcid);
+    d.resize(60, fill);
+    d
+}
+
+/// Whether the client's next packet, from a new address of its own (a NAT rebinding, RFC 9000 §9.3), is taken as such: a
+/// PATH_CHALLENGE goes there. First `spoofed` datagrams that name its connection and that no key opens, each from another
+/// address.
+fn rebinds(spoofed: u16) -> bool {
+    let mut r = Rig::new();
+    let mut c = Client::new();
+    let mut got = Vec::new();
+    handshake(&mut r, &mut c, &addr(50000), &mut got);
+    let ds = c.datagrams(Some(vec![Frame::Ping]));
+    step(&mut r, &mut c, addr(50000), ds, &mut got);
+    for i in 0..spoofed {
+        assert!(r.answers(addr(600 + i), vec![garbage(&c.dcid, i as u8)]).is_empty());
+    }
+    let ds = c.datagrams(Some(vec![Frame::Ping]));
+    let out = r.answers(addr(50001), ds);
+    out.iter().flat_map(|d| c.absorb(d)).any(|(_, fs)| fs.iter().any(|f| matches!(f, Frame::PathChallenge(_))))
+}
+
+/// docs/rca/2026-12-22-shell-address-slots.md
+#[test]
+fn spoofed_garbage_takes_no_address_slot() {
+    for n in [0, 2, 3, 40] {
+        assert!(rebinds(n), "after {n} spoofed datagrams");
+    }
+}
+
 /// The new SCID and the token of the one Retry packet in `out`, which answers an Initial from SCID `qc::C1`.
 fn retry_of(out: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>) {
     assert_eq!(out.len(), 1);

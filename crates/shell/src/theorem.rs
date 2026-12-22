@@ -45,6 +45,8 @@ use tls::codes::TLS_RAND_LEN;
 use quictls::api_spec::qs_step::*;
 use quic::api_spec::h3s_view::SpecH3Server;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use quictls::api_spec::qs_view::qs_paths;
 use tls::config::SpecCertChain;
 use h3::message::{SpecRequest, SpecRequestHead, SpecResponse};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -238,19 +240,34 @@ pub open spec fn in_handshake(q: SpecQuicServer) -> bool {
     ).v_live(PacketKind::OneRtt)  // rfc-quantity: (..).v_live(PacketKind::OneRtt): 1-RTT keys installed, which RFC 9001 §4.1.1 ties to the handshake's completion
 }
 
-/// The path `from` takes on slot `c`: one it already has, or a free one now recorded (aud-s6: at most MAX_PATHS).
+/// Path `p` of slot `s` is `a`'s: the connection holds it (`qs_paths`), and `a` is its address. An address recorded for a
+/// path the connection does not hold (no datagram from it was authentic) stands for nothing.
+pub open spec fn path_held(s: SpecSlot, p: PathId, a: Addr) -> bool {
+    qs_paths(s.q).contains(p) && s.addrs.contains_key(p) && s.addrs[p] == a
+}
+
+/// Path `path` is free for `from`: its own when it has one, else one the connection does not hold.
+pub open spec fn path_taken(old: SpecSlot, from: Addr, path: PathId) -> bool {
+    &&& qs_paths(old.q).contains(path) ==> path_held(old, path, from)
+    &&& (exists|q: PathId| q < MAX_PATHS && #[trigger] path_held(old, q, from)) ==> path_held(old, path, from)
+}
+
+/// The path `from` takes on slot `c` (`path_taken`), now recorded (aud-s6: at most MAX_PATHS). A held path keeps its
+/// address.
 pub open spec fn path_of(old: SpecSlot, from: Addr, path: PathId, new: SpecSlot) -> bool {
     &&& path < MAX_PATHS
+    &&& path_taken(old, from, path)
     &&& new.addrs.contains_key(path) && new.addrs[path] == from
-    &&& old.addrs.contains_key(path) ==> old.addrs[path] == from
     &&& forall|q: PathId| q != path ==> (#[trigger] new.addrs.contains_key(q) <==> old.addrs.contains_key(q))
     &&& forall|q: PathId| q != path && #[trigger] old.addrs.contains_key(q) ==> new.addrs[q] == old.addrs[q]
 }
 
-/// Every path of slot `s` is taken by an address other than `from` (aud-s6): a datagram from a further address has
-/// no path to take, and is dropped.
+/// The connection holds every path of slot `s`, each at an address other than `from` (aud-s6): a datagram from a further
+/// address has no path to take, and is dropped. An address alone fills no path: the connection holds one only once a
+/// packet from it was authentic, or its datagram waits for keys (docs/rca/2026-12-22-shell-address-slots.md).
 pub open spec fn paths_full(s: SpecSlot, from: Addr) -> bool {
-    forall|p: PathId| p < MAX_PATHS ==> #[trigger] s.addrs.contains_key(p) && s.addrs[p] != from
+    forall|p: PathId| p < MAX_PATHS ==> #[trigger] qs_paths(s.q).contains(p) && s.addrs.contains_key(p) && s.addrs[p]
+        != from
 }
 
 /// The datagram unit's slot step when the route names existing connection `c` (RFC 9000 §5.2): `receive` on its

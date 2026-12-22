@@ -47,6 +47,8 @@ use quic::datagram::PathId;
 use quictls::api_spec::qs_step::{accepted_ok, receive_step};
 #[allow(unused_imports)]
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
+#[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_view::qs_paths;
 
 #[cfg(verus_keep_ghost)]
 use crate::wire::*;
@@ -56,18 +58,55 @@ use crate::io::kept;
 
 verus! {
 
-/// Every path holds another address: the slot's paths are full for `from`.
-proof fn lemma_full(a: [Option<Addr>; MAX_PATHS], s: SpecSlot, from: Addr)
+/// `held` says which paths the connection holds, each of which has an address.
+pub open spec fn held_ok(held: [bool; MAX_PATHS], s: SpecSlot) -> bool {
+    &&& forall|p: PathId| p < MAX_PATHS ==> held@[p as int] == #[trigger] qs_paths(s.q).contains(p)
+    &&& qs_paths(s.q).subset_of(s.addrs.dom())
+}
+
+/// Every path is held at another address: the slot's paths are full for `from`.
+proof fn lemma_full(a: [Option<Addr>; MAX_PATHS], held: [bool; MAX_PATHS], s: SpecSlot, from: Addr)
     requires
         addrs_ok(a, s.addrs),
-        forall|p: int| 0 <= p < MAX_PATHS ==> #[trigger] a@[p] is Some && a@[p] != Some(from),
+        held_ok(held, s),
+        forall|p: int| 0 <= p < MAX_PATHS ==> #[trigger] held@[p] && a@[p] != Some(from),
     ensures
         paths_full(s, from),
 {
-    assert forall|p: PathId| p < MAX_PATHS implies #[trigger] s.addrs.contains_key(p) && s.addrs[p] != from by {
-        assert(a@[p as int] is Some);
-        assert(s.addrs.contains_key(p));
+    assert forall|p: PathId| p < MAX_PATHS implies #[trigger] qs_paths(s.q).contains(p) && s.addrs.contains_key(p)
+        && s.addrs[p] != from by {
+        assert(held@[p as int]);
+        assert(s.addrs.dom().contains(p));
         assert(a@[p as int] == Some(s.addrs[p]));
+    }
+}
+
+/// What `path_for` found is the path `from` takes (`path_of`'s clauses on the old slot).
+proof fn lemma_takes(a: [Option<Addr>; MAX_PATHS], held: [bool; MAX_PATHS], s: SpecSlot, from: Addr, p: usize)
+    requires
+        addrs_ok(a, s.addrs),
+        held_ok(held, s),
+        p < MAX_PATHS,
+        if held@[p as int] {
+            a@[p as int] == Some(from)
+        } else {
+            forall|q: int| 0 <= q < MAX_PATHS && #[trigger] held@[q] ==> a@[q] != Some(from)
+        },
+    ensures
+        path_taken(s, from, p as u64),
+{
+    if held@[p as int] {
+        assert(qs_paths(s.q).contains(p as u64));
+        assert(s.addrs.dom().contains(p as u64));
+        assert(path_held(s, p as u64, from));
+    } else {
+        assert(!qs_paths(s.q).contains(p as u64));
+        assert forall|q: PathId| q < MAX_PATHS implies !#[trigger] path_held(s, q, from) by {
+            if path_held(s, q, from) {
+                assert(held@[q as int]);
+                assert(a@[q as int] == Some(s.addrs[q]));
+            }
+        }
     }
 }
 
@@ -379,7 +418,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).v == a.v && old(self).backlog == a.backlog && old(self).free == a.free && old(self).hs == a.hs,
             route_spec(a.v@.route, d@) == quic::route::SpecRoute::Existing(c as u64),
             d@.len() <= MAX_RECV,
-            p < MAX_PATHS && (g.addrs@[p as int] == Some(from) || g.addrs@[p as int] is None),
+            p < MAX_PATHS && path_taken(a.v@.slots[c as u64], from, p as u64),
             fresh_pool(rnd@, a.v@.route, None),
             old(b).n() >= x_q(d@.len() + QS_EVENTS_CAP as nat + quic::conn::B_PUMP as nat) + x_finish(),
         ensures
@@ -534,12 +573,19 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             },
         };
         let ghost s0 = v0.slots[cc];
-        match path_for(&g.addrs, &from, Tracked(b)) {
+        proof {
+            assert(slot_ok(a.slots@[c as int]->Some_0, s0));
+            assert(addrs_ok(g.addrs, s0.addrs));
+            S::lemma_paths_are(s0.q);
+        }
+        let held = g.q.paths_held(Tracked(b));
+        proof {
+            assert(held_ok(held, s0));
+        }
+        match path_for(&g.addrs, &held, &from, Tracked(b)) {
             None => {
                 proof {
-                    assert(slot_ok(a.slots@[c as int]->Some_0, s0));
-                    assert(addrs_ok(g.addrs, s0.addrs));
-                    lemma_full(g.addrs, s0, from);
+                    lemma_full(g.addrs, held, s0, from);
                 }
                 self.set_slot(c, Some(g), Tracked(b));
                 proof {
@@ -550,6 +596,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             },
             Some(p) => {
                 let ghost p0 = rnd@;
+                proof {
+                    lemma_takes(g.addrs, held, s0, from, p);
+                }
                 let none: Option<Vec<u8>> = None;
                 if !draw(rnd, &self.route, &none, Tracked(b)) {
                     self.set_slot(c, Some(g), Tracked(b));

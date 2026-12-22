@@ -8,6 +8,7 @@ use crate::api::conn::ConnApi;
 use crate::api_spec::h3s_view::SpecH3Server;
 use crate::conn::RAND_LEN;
 use crate::datagram::{OutDatagram, PathId, PlainPacket};
+use crate::path::MAX_PATHS;
 use crate::h3_server_api::SendError;
 use crate::h3_server_api::*;
 use crate::h3s_event::AppEvent;
@@ -241,6 +242,10 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
 
     fn conn_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
         H3ServerG::<C, H>::conn_droppable(self, Tracked(b))
+    }
+
+    fn paths_held(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [bool; MAX_PATHS]) {
+        H3ServerG::<C, H>::paths_held(self, Tracked(b))
     }
 
     fn teardown_pending(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {

@@ -34,6 +34,9 @@ pub const MAX_PATHS: usize = 4;
 /// `response_room`, so a challenge is never lost inside a packet that is acknowledged.
 pub const MAX_RESPONSES: usize = 4;
 
+/// What `Paths::held` ticks at most: one per path.
+pub const HELD_OPS: u64 = MAX_PATHS as u64;
+
 #[derive(Clone, Copy)]
 #[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum PathState {
@@ -2264,6 +2267,59 @@ impl Paths {
     {
         let i = self.find(id);
         self.paths.index(i).challenge_owed
+    }
+
+    /// Which of the first `MAX_PATHS` IDs name a path.
+    pub fn held(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [bool; MAX_PATHS])
+        requires
+            self.wf(),
+            old(b).n() >= HELD_OPS,
+        ensures
+            forall|p: PathId| p < MAX_PATHS ==> r@[p as int] == #[trigger] self.has(p),
+            old(b).n() - final(b).n() <= HELD_OPS,
+    {
+        let mut r = [false; MAX_PATHS];
+        let mut i: usize = 0;
+        while i < self.paths.len()
+            invariant
+                self.wf(),
+                i <= self.paths@.len() <= MAX_PATHS,
+                old(b).n() >= HELD_OPS,
+                old(b).n() - b.n() == i,
+                forall|p: int| 0 <= p < MAX_PATHS ==> (#[trigger] r@[p] <==> exists|k: int|
+                    0 <= k < i && #[trigger] self.paths@[k].id == p),
+            decreases self.paths@.len() - i,
+        {
+            tick(Tracked(b), 1);
+            let id = self.paths.index(i).id;
+            let ghost r0 = r@;
+            if id < MAX_PATHS as u64 {
+                r[id as usize] = true;
+            }
+            proof {
+                assert forall|p: int| 0 <= p < MAX_PATHS implies (#[trigger] r@[p] <==> exists|k: int|
+                    0 <= k < i + 1 && #[trigger] self.paths@[k].id == p) by {
+                    if p == id {
+                        assert(self.paths@[i as int].id == p);
+                    } else if r@[p] {
+                        assert(r0[p]);
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof {
+            assert forall|p: PathId| p < MAX_PATHS implies r@[p as int] == #[trigger] self.has(p) by {
+                assert(self.ids().len() == self.paths@.len());
+                if r@[p as int] {
+                    let k = choose|k: int| 0 <= k < self.paths@.len() && #[trigger] self.paths@[k].id == p;
+                    assert(self.ids()[k] == p);
+                } else if self.has(p) {
+                    let k = self.lemma_has(p);
+                }
+            }
+        }
+        r
     }
 
     /// How many paths there are.

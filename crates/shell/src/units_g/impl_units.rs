@@ -120,15 +120,22 @@ pub(crate) fn pool_rand(p: &[u8; RAND_POOL]) -> (r: Rand)
     Rand { conn: pool_part(p, 0), refeed: pool_part(p, RAND_LEN), complete: pool_part(p, 2 * RAND_LEN), tls: t }
 }
 
-/// The path a datagram from `from` takes: the one holding `from`, else the first free one; `None` when every path
-/// holds another address (aud-s6).
-pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): Tracked<&mut Budget>) -> (r: Option<usize>)
+/// The path a datagram from `from` takes, of a connection that holds the paths `held` (`paths_held`): the held one whose
+/// address is `from`, else the first not held, whatever address it was last tried with; `None` when every path is held at
+/// another address (aud-s6).
+pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], held: &[bool; MAX_PATHS], from: &Addr, Tracked(b): Tracked<
+    &mut Budget,
+>) -> (r: Option<usize>)
     requires
         old(b).n() >= PATH_SCAN,
     ensures
         old(b).n() - final(b).n() <= PATH_SCAN,
-        r matches Some(p) ==> p < MAX_PATHS && (a@[p as int] == Some(*from) || a@[p as int] is None),
-        r is None ==> forall|p: int| 0 <= p < MAX_PATHS ==> #[trigger] a@[p] is Some && a@[p] != Some(*from),
+        r matches Some(p) ==> p < MAX_PATHS && (if held@[p as int] {
+            a@[p as int] == Some(*from)
+        } else {
+            forall|q: int| 0 <= q < MAX_PATHS && #[trigger] held@[q] ==> a@[q] != Some(*from)
+        }),
+        r is None ==> forall|p: int| 0 <= p < MAX_PATHS ==> #[trigger] held@[p] && a@[p] != Some(*from),
 {
     let ghost b0 = b.n();
     let mut free: Option<usize> = None;
@@ -139,23 +146,20 @@ pub(crate) fn path_for(a: &[Option<Addr>; MAX_PATHS], from: &Addr, Tracked(b): T
             b0 == old(b).n(),
             b0 >= PATH_SCAN,
             b0 - b.n() == i * ADDR_CMP,
-            free matches Some(p) ==> p < i && a@[p as int] is None,
-            free is None ==> forall|p: int| 0 <= p < i ==> #[trigger] a@[p] is Some,
-            forall|p: int| 0 <= p < i ==> #[trigger] a@[p] != Some(*from),
+            free matches Some(p) ==> p < i && !held@[p as int],
+            free is None ==> forall|p: int| 0 <= p < i ==> #[trigger] held@[p],
+            forall|p: int| 0 <= p < i && #[trigger] held@[p] ==> a@[p] != Some(*from),
         decreases MAX_PATHS - i,
     {
         tick(Tracked(b), ADDR_CMP);
-        match &a[i] {
-            Some(x) => {
+        if held[i] {
+            if let Some(x) = &a[i] {
                 if addr_eq(x, from) {
                     return Some(i);
                 }
-            },
-            None => {
-                if free.is_none() {
-                    free = Some(i);
-                }
-            },
+            }
+        } else if free.is_none() {
+            free = Some(i);
         }
         i += 1;
     }

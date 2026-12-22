@@ -51,7 +51,10 @@ use quic::api_spec::conn_step::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::next_timeout_ok;
 use quic::conn::{B_PUMP, RAND_LEN};
-use quic::datagram::{OutDatagram, MAX_DATAGRAM};
+use quic::datagram::{OutDatagram, PathId, MAX_DATAGRAM};
+use quic::path::{HELD_OPS, MAX_PATHS};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::qs_view::qs_paths;
 #[cfg(verus_keep_ghost)]
 use quic::datagram::out_datagram_len;
 use quic::aead::KeyPair;
@@ -668,6 +671,27 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3sKpApi> QuicServerG<'a, C, T,
         };
         proof {
             lemma_next_timeout_kp(self.view(), a, r);
+        }
+        r
+    }
+
+    /// Which of the first `MAX_PATHS` path IDs the connection or the stash holds.
+    pub fn paths_held(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [bool; MAX_PATHS])
+        requires
+            self.wf(),
+            old(b).n() >= HELD_OPS,
+        ensures
+            forall|p: PathId| p < MAX_PATHS ==> r@[p as int] == #[trigger] qs_paths(self.view()).contains(p),
+            old(b).n() - final(b).n() <= HELD_OPS,
+    {
+        proof {
+            quic::api_spec::conn_paths::lemma_conn_paths(self.view().v_conn_spec());
+        }
+        let mut r = self.s.paths_held(Tracked(b));
+        if let Some((_, p)) = &self.stash {
+            if *p < MAX_PATHS as u64 {
+                r[*p as usize] = true;
+            }
         }
         r
     }

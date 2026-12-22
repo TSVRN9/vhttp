@@ -29,7 +29,7 @@ use crate::datagram::plain_wf;
 #[cfg(verus_keep_ghost)]
 use crate::conn::{conn_peer_inv, conn_rec_kept, v_rec_backlog};
 use crate::lifecycle::Phase;
-use crate::path::PathState;
+use crate::path::{PathState, HELD_OPS, MAX_PATHS};
 use crate::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use crate::protect::{error_view, plains_view};
@@ -756,6 +756,16 @@ pub trait ConnApi: Sized {
                 None
             },
             old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
+    /// Which of the first `MAX_PATHS` path IDs name a path the connection holds.
+    fn paths_held(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [bool; MAX_PATHS])
+        requires
+            self.wf(),
+            old(b).n() >= HELD_OPS,
+        ensures
+            forall|p: PathId| p < MAX_PATHS ==> r@[p as int] == #[trigger] self.view().paths.paths.has(p),
+            old(b).n() - final(b).n() <= HELD_OPS,
     ;
 
     /// Some teardown slot holds something.

@@ -23,6 +23,7 @@ use crate::codes::MAX_CID_LEN;
 use crate::aead::KeyPair;
 use crate::cid::eq_bytes;
 use crate::datagram::PathId;
+use crate::path::{HELD_OPS, MAX_PATHS};
 use crate::h3s_kp::open_accept;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::p4d_pipe::accept_failed;
@@ -633,6 +634,17 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_conn_le_glue(0, self.mem_len());
         }
         self.conn.has_stream_backlog(Tracked(b))
+    }
+
+    pub fn paths_held(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [bool; MAX_PATHS])
+        requires
+            self.wf(),
+            old(b).n() >= HELD_OPS,
+        ensures
+            forall|p: PathId| p < MAX_PATHS ==> r@[p as int] == #[trigger] self.view().conn.paths.paths.has(p),
+            old(b).n() - final(b).n() <= HELD_OPS,
+    {
+        self.conn.paths_held(Tracked(b))
     }
 
     pub fn teardown_pending(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)

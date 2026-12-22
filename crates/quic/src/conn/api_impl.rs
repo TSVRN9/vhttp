@@ -3,6 +3,7 @@
 use vstd::prelude::*;
 
 use super::*;
+use crate::path::MAX_PATHS;
 use super::bridge::*;
 use super::api_lemmas::*;
 use crate::api::conn::*;
@@ -323,6 +324,18 @@ impl ConnApi for Connection {
     fn path_state(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: Option<PathState>) {
         proof { lemma_bridge_has_path(); }
         Connection::path_state(self, q)
+    }
+
+    fn paths_held(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [bool; MAX_PATHS]) {
+        let r = Connection::paths_held(self, Tracked(b));
+        proof {
+            lemma_bridge_has_path();
+            assert forall|p: PathId| p < MAX_PATHS implies r@[p as int] == #[trigger] self.view().paths.paths.has(p) by {
+                unfold::lemma_unfold_v_has_path(self.view(), p);
+                assert(self.view().v_has_path(p) == self.has_path(p));
+            }
+        }
+        r
     }
 
     fn teardown_pending(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {

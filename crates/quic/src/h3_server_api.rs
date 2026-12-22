@@ -35,6 +35,7 @@ use crate::codes::MAX_CID_LEN;
 use crate::conn::{B_PUMP, RAND_LEN};
 #[allow(unused_imports)]
 use crate::conn::*;
+use crate::path::{HELD_OPS, MAX_PATHS};
 use crate::datagram::{OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPlain, MAX_DATAGRAM};
 use crate::h3s_event::AppEvent;
 use crate::lifecycle::Phase;
@@ -1012,6 +1013,16 @@ pub trait H3ServerApi: Sized {
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
             r == conn_droppable(self.view().conn),
+    ;
+
+    /// Which of the first `MAX_PATHS` path IDs name a path the connection holds.
+    fn paths_held(&self, Tracked(b): Tracked<&mut Budget>) -> (r: [bool; MAX_PATHS])
+        requires
+            self.wf(),
+            old(b).n() >= HELD_OPS,
+        ensures
+            forall|p: PathId| p < MAX_PATHS ==> r@[p as int] == #[trigger] self.view().conn.paths.paths.has(p),
+            old(b).n() - final(b).n() <= HELD_OPS,
     ;
 
     fn teardown_pending(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
