@@ -21,7 +21,7 @@ use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_close_spec;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_phase_spec;
 #[cfg(verus_keep_ghost)]
-use crate::conn::{conn_no_revival, conn_rec_kept};
+use crate::conn::{conn_no_revival, conn_rec_kept, conn_rx_ended};
 use crate::payload::PacketKind;
 use crate::recv_stream::{StreamEvent, SpecStreamEvent};
 use crate::api::conn::ConnApi;
@@ -103,6 +103,8 @@ pub open spec fn pump_kept(c1: SpecConn, c0: SpecConn) -> bool {
 pub open spec fn pump_tp_kept(c1: SpecConn, c0: SpecConn) -> bool {
     &&& c1.hs.peer_tp == c0.hs.peer_tp
     &&& conn_no_revival(c0, c1)
+    &&& conn_rx_ended(c0, c1)
+    &&& c1.paths == c0.paths
 }
 
 pub proof fn lemma_pump_kept_refl(c: SpecConn)
@@ -144,6 +146,8 @@ pub proof fn lemma_pump_kept_ensures(c1: SpecConn, c0: SpecConn)
         c1.hs.hs_dl == c0.hs.hs_dl,
         c1.hs.peer_tp == c0.hs.peer_tp,
         conn_no_revival(c0, c1),
+        conn_rx_ended(c0, c1),
+        c1.paths == c0.paths,
 {
     lemma_keeps_later_crypto_kept(c1, c0);
     lemma_keeps_later_live_drained(c1, c0);
