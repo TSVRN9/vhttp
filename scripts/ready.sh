@@ -25,15 +25,19 @@ base=${1:-origin/phase-cl-stage}
 scripts/cloud-setup.sh
 case $base in origin/*) git fetch -q origin "${base#origin/}" ;; esac
 mb=$(git merge-base HEAD "$base") || fail "no merge base with $base"
-# what is not committed: tracked edits, and files under crates/ that were never added
-dirty() { git status --porcelain --untracked-files=no; git ls-files -o --exclude-standard -- crates; }
+# what is not committed: tracked edits and files never added, anywhere (a test may read any of them)
+dirty() { git status --porcelain; }
 [ -z "$(dirty)" ] || { dirty; fail "uncommitted changes: commit them, a Ready line names a commit"; }
+[ "$mb" != "$(git rev-parse HEAD)" ] || fail "HEAD has nothing that $base lacks"
 sha=$(git rev-parse HEAD)
 behind=$(git rev-list --count "HEAD..$base")
 seen=$(git rev-parse --git-common-dir)/prepush
 mkdir -p "$seen"
 d=$(mktemp -d)
-trap '[ -z "$(jobs -p)" ] || kill $(jobs -p) 2> /dev/null || true' EXIT
+set -m  # each background job a process group of its own, so a stopped run takes its Verus along
+j=
+trap 'for j in $(jobs -p); do kill -- "-$j" 2> /dev/null || true; done' EXIT
+trap 'exit 130' INT TERM HUP
 git diff --name-only --no-renames -z "$mb" HEAD > "$d/paths"
 cargo metadata --no-deps --locked --format-version 1 > "$d/meta.json"
 crates=$(python3 -I tools/quick.py scope "$d/meta.json" "$d/paths" | sed -n 1p)
@@ -49,15 +53,15 @@ run() {
     name=$1 t=$(date +%s)
     shift
     if "$@" > "$d/$name.log" 2>&1; then
+        : > "$d/$name.ok"
         echo "ready: $name ok ($(($(date +%s) - t)) s)$(sed -n 's/^\(incr\|dear\): /; /p' "$d/$name.log" | tr -d '\n')"
     else
-        : > "$d/$name.failed"
         { echo "ready: $name FAILED ($(($(date +%s) - t)) s), $d/$name.log:"; tail -25 "$d/$name.log"; }
     fi
 }
 # key NAME: the hash of what NAME (tests-CRATES or verus-CRATE) reads of the commit
 key() {
-    { echo "$1 ${VERUS_Z3_PATH-} ${RUSTFLAGS-} ${CARGO_ENCODED_RUSTFLAGS-}"
+    { echo "$1 ${VERUS_HOME-} ${INCR_Z3-} ${VERUS_Z3_PATH-} ${RUSTFLAGS-} ${CARGO_ENCODED_RUSTFLAGS-}"
     case $1 in
         tests-*) # the whole tree but the files no test reads
             git ls-tree -r HEAD | awk -F'\t' '$2 !~ /^docs\/|^[^\/]*\.md$|^tools\/(mutants|textgate-pins|proof-uncalled|rfc-quantity)/' ;;
@@ -75,11 +79,16 @@ key() {
 once() {
     k=$1-$(key "$1")
     if [ -f "$seen/$k" ]; then
+        : > "$d/$1.ok"
         echo "ready: $1 skipped: passed before on the same inputs"
         return 0
     fi
     run "$@"
-    [ -f "$d/$1.failed" ] || [ -n "$(dirty)" ] || [ "$(git rev-parse HEAD)" != "$sha" ] || : > "$seen/$k"
+    # a Verus run on a cold cache tried fewer seeds: it passes, but is not remembered
+    if [ -f "$d/$1.ok" ] && ! awk '/^dear: cold cache/ { c = 1 } END { exit !c }' "$d/$1.log" && [ -z "$(dirty)" ] &&
+        [ "$(git rev-parse HEAD)" = "$sha" ]; then
+        : > "$seen/$k"
+    fi
 }
 gates() {
     for g in textgate deps-gate cost-charge gates-wired carryovers requirements proof-callers exec-callers shell-calls stub-gate; do
@@ -114,7 +123,7 @@ t() {
     # shellcheck disable=SC2086 # $pkgs is a word list
     run build cargo check --locked -q $pkgs
     # shellcheck disable=SC2086 # $pkgs is a word list
-    once "tests$(printf '%s' "$pkgs" | sed 's/ -p /-/g')" cargo test --locked -q $pkgs
+    once "$tests" cargo test --locked -q $pkgs
 }
 # g K: every second line of `gates`, from line K
 g() {
@@ -125,12 +134,18 @@ g() {
         run "$n" $c < /dev/null
     done < "$d/gates-$1"
 }
+tests=tests$(printf '%s' "$pkgs" | sed 's/ -p /-/g')
 v & t & g 0 & g 1 &
 wait
-[ -z "$(dirty)" ] && [ "$(git rev-parse HEAD)" = "$sha" ] || { echo "ready: the tree changed during the run"; : > "$d/tree.failed"; }
+[ -z "$(dirty)" ] && [ "$(git rev-parse HEAD)" = "$sha" ] || { echo "ready: the tree changed during the run"; rm -f "$d"/*.ok; }
+# every step that was due must have left its .ok: a job that died left none
+due=$(gates | cut -d' ' -f1; cut -d' ' -f1 "$d/plan" | sed 's/^/verus-/'; [ -z "$pkgs" ] || printf 'build\n%s\n' "$tests")
+bad=
+for n in $due; do [ -f "$d/$n.ok" ] || bad="$bad $n"; done
 s=$(($(date +%s) - t0))
-for f in "$d"/*.failed; do
-    [ -e "$f" ] || { rm -rf "$d"; echo "ready: ok ($s s) $sha"; exit 0; }
-done
-echo "ready: FAILED ($s s): $(cd "$d" && echo *.failed | sed 's/\.failed//g'); logs in $d"
-exit 1
+if [ -n "$bad" ] || [ -z "$due" ]; then
+    echo "ready: FAILED ($s s):${bad:- nothing ran}; logs in $d"
+    exit 1
+fi
+rm -rf "$d"
+echo "ready: ok ($s s) $sha"
