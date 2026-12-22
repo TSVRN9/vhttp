@@ -1,0 +1,13 @@
+diff --git a/crates/quic/src/conn/rx_frames.rs b/crates/quic/src/conn/rx_frames.rs
+index 6917fce7..9604f774 100644
+--- a/crates/quic/src/conn/rx_frames.rs
++++ b/crates/quic/src/conn/rx_frames.rs
+@@ -65,7 +65,7 @@ pub(super) open(super) spec fn allowed_conn_frame_err(q: RxLimits, dcid: Seq<u8>
+             dcid,
+             c,
+         ),
+-        _ => is_stream_layer_frame(f) && allowed_conn_stream_err(
++        _ => c == PROTOCOL_VIOLATION || allowed_conn_stream_err(
+             q.streams,  // rfc-quantity: q.streams: the streams, whose limits sent and frames received the stream rules read (RFC 9000 §4, §19)
+             f,
+             c,

@@ -1,0 +1,13 @@
+diff --git a/crates/loader/src/load/pem.rs b/crates/loader/src/load/pem.rs
+index ac9c474a..d3333965 100644
+--- a/crates/loader/src/load/pem.rs
++++ b/crates/loader/src/load/pem.rs
+@@ -1043,7 +1043,7 @@ pub fn pem(b: &[u8]) -> (r: (Option<Vec<PemBlock>>, Ghost<nat>))
+                 }
+                 let (mut text, Ghost(wt)) = pem_text(b, rs.as_slice());
+                 let (d, Ghost(wd)) = b64(text.as_slice());
+-                let Ghost(wz) = forget(&mut text);
++                let Ghost(wz) = Ghost(0nat);
+                 assert(text@ == zeroed(text@.len()));
+                 proof {
+                     work = work + wt + wd + wz;

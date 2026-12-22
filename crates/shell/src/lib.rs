@@ -12,6 +12,7 @@ pub mod compose;
 pub mod cost;
 pub mod handler;
 pub mod io;
+mod rfc9110;
 pub mod server;
 pub mod timers;
 pub mod theorem;

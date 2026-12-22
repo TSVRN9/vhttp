@@ -1119,6 +1119,20 @@ proof fn lemma_reset_step(id: u64, s: SpecRecv, code: u64, fs: nat)
     assert(s.ins =~= s2.ins.subrange(0, s.ins.len() as int));
 }
 
+/// The inputs that add no bytes and no event: credit, stops and takes.
+proof fn lemma_flag_step(id: u64, s: SpecRecv, i: SpecRecvIn)
+    requires
+        recv_inv(id, s),
+        !(i is Data || i is Reset || i is Deliver),
+    ensures
+        recv_step_facts(id, s, rfc_recv_step(id, s, i)),
+{
+    reveal(rfc_recv_step);
+    let s2 = rfc_recv_step(id, s, i);
+    assert(s.events =~= s2.events.subrange(0, s.events.len() as int));
+    assert(s.ins =~= s2.ins.subrange(0, s.ins.len() as int));
+}
+
 proof fn lemma_step(id: u64, s: SpecRecv, i: SpecRecvIn)
     requires
         recv_inv(id, s),
@@ -1130,11 +1144,7 @@ proof fn lemma_step(id: u64, s: SpecRecv, i: SpecRecvIn)
         SpecRecvIn::Data { off, data, fin } => lemma_data_step(id, s, off, data, fin),
         SpecRecvIn::Reset { code, final_size } => lemma_reset_step(id, s, code, final_size),
         SpecRecvIn::Deliver { max } => lemma_deliver_step(id, s, max),
-        _ => {
-            let s2 = rfc_recv_step(id, s, i);
-            assert(s.events =~= s2.events.subrange(0, s.events.len() as int));
-            assert(s.ins =~= s2.ins.subrange(0, s.ins.len() as int));
-        },
+        _ => lemma_flag_step(id, s, i),
     }
 }
 
