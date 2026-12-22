@@ -22,7 +22,8 @@ the signature, `requires`/`ensures` and doc comment of each fn marked `// SC-STU
 
 Filled on `phase-x86-fill`: `prim`, `xstate`, the nine groups, `elf`, `sys`, and `entry_rel`/`exit_rel` of `abi`. The
 differential test and the decoding of the shipped `.text` are `crates/x86/tests/diff.rs` and `decode_all.rs`; they are not
-yet called by `scripts/verify.sh`. `mem` is proved up to `check_mem` (`mem::lemma_mem_returns`), which refuses. Open: `eff`
+yet called by `scripts/verify.sh`. `mem` is proved, `check_mem` included; its code is not yet in the
+image (`global_asm!`, with `cl-x86-rt`). Open: `eff`
 (needs `mir` and the allocator of `rt`), `tv`.
 
 Findings on the frozen contracts, reported and not edited:

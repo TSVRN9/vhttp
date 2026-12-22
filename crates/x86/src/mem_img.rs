@@ -143,6 +143,114 @@ pub proof fn lemma_holds(img: Image, sym: u64, z: Fix, base: u64, s: MState)
     }
 }
 
+// ---- an image that can be loaded ----
+
+/// `img` can be loaded at 0: every relocation is RELATIVE, each segment is `seg_loadable` and no two overlap.
+pub open spec fn img_ok(img: Image) -> bool {
+    &&& forall|k: int| 0 <= k < img.rels@.len() ==> (#[trigger] img.rels@[k]).kind is Relative
+    &&& forall|k: int| 0 <= k < img.segs@.len() ==> seg_loadable(#[trigger] img.segs@[k], 0)
+    &&& forall|j: int, k: int| 0 <= j < k < img.segs@.len() ==> apart(#[trigger] img.segs@[j], #[trigger] img.segs@[k])
+}
+
+pub open spec fn apart(g: Seg, h: Seg) -> bool { g.vaddr + g.memsz <= h.vaddr || h.vaddr + h.memsz <= g.vaddr }
+
+pub fn img_ok_x(img: &Image) -> (r: bool)
+    ensures r ==> img_ok(*img),
+{
+    let mut k: usize = 0;
+    while k < img.rels.len()
+        invariant k <= img.rels@.len(), forall|i: int| 0 <= i < k ==> (#[trigger] img.rels@[i]).kind is Relative,
+        decreases img.rels@.len() - k,
+    {
+        if !matches!(img.rels[k].kind, RelKind::Relative) {
+            return false;
+        }
+        k += 1;
+    }
+    let mut k: usize = 0;
+    while k < img.segs.len()
+        invariant
+            k <= img.segs@.len(),
+            forall|i: int| 0 <= i < k ==> seg_loadable(#[trigger] img.segs@[i], 0),
+            forall|i: int, j: int| 0 <= i < j < k ==> apart(#[trigger] img.segs@[i], #[trigger] img.segs@[j]),
+        decreases img.segs@.len() - k,
+    {
+        let h = &img.segs[k];
+        // a segment that ends exactly at 2^64 is refused too
+        if h.memsz > u64::MAX - h.vaddr || !h.r || (h.w && h.x) {
+            return false;
+        }
+        let mut j: usize = 0;
+        while j < k
+            invariant
+                j <= k < img.segs@.len(), *h == img.segs@[k as int], h.vaddr + h.memsz <= u64::MAX,
+                forall|i: int| 0 <= i < k ==> seg_loadable(#[trigger] img.segs@[i], 0),
+                forall|i: int| 0 <= i < j ==> apart(#[trigger] img.segs@[i], *h),
+            decreases k - j,
+        {
+            let g = &img.segs[j];
+            assert(seg_loadable(img.segs@[j as int], 0));
+            let below = g.vaddr <= h.vaddr && h.vaddr - g.vaddr >= g.memsz;
+            if !below && h.vaddr + h.memsz > g.vaddr {
+                return false;
+            }
+            j += 1;
+        }
+        k += 1;
+    }
+    true
+}
+
+pub open spec fn hit(img: Image, a: u64) -> bool { exists|k: int| 0 <= k < img.segs@.len() && #[trigger] seg_hit(img.segs@[k], 0, a as int) }
+
+pub open spec fn hit_at(img: Image, a: u64) -> int { choose|k: int| 0 <= k < img.segs@.len() && #[trigger] seg_hit(img.segs@[k], 0, a as int) }
+
+/// `img` loaded at 0 with every address mapped, those outside its segments writable, `rip` at `sym`, the registers 0.
+pub open spec fn state0(img: Image, sym: u64) -> MState {
+    let all = Set::<u64>::from_finite_type(|a: u64| true);
+    MState {
+        rip: sym, gpr: Seq::new(16, |i: int| 0u64), xmm: Seq::new(16, |i: int| 0u128),
+        flags: Flags { cf: None, pf: None, af: None, zf: None, sf: None, of: None },
+        mem: Map::<u64, u8>::new(all, |a: u64| if hit(img, a) {
+            rel_byte(img.rels@, 0, a as int, file_byte(img.segs@[hit_at(img, a)], 0, a as int), img.rels@.len())
+        } else { 0u8 }),
+        wr: Set::<u64>::from_finite_type(|a: u64| hit(img, a) ==> stays_w(img, 0, img.segs@[hit_at(img, a)], a as int)),
+        df: false,
+    }
+}
+
+pub proof fn lemma_state0(img: Image, sym: u64)
+    requires img_ok(img),
+    ensures
+        loaded(img, 0, state0(img, sym)), state_ok(state0(img, sym)),
+        forall|a: u64| #[trigger] state0(img, sym).mem.dom().contains(a),
+{
+    hide(rel_byte);
+    hide(file_byte);
+    broadcast use vstd::set_lib::full_set_properties;
+    broadcast use vstd::set::group_set_lemmas;
+    let s = state0(img, sym);
+    assert forall|k: int, a: u64| 0 <= k < img.segs@.len() && #[trigger] seg_hit(img.segs@[k], 0, a as int) implies {
+        let g = img.segs@[k];
+        &&& s.mem.dom().contains(a)
+        &&& s.wr.contains(a) <==> stays_w(img, 0, g, a as int)
+        &&& !stays_w(img, 0, g, a as int) ==>
+            s.mem[a] == rel_byte(img.rels@, 0, a as int, file_byte(g, 0, a as int), img.rels@.len())
+    } by {
+        assert(hit(img, a));
+        let h = hit_at(img, a);
+        if h < k { assert(apart(img.segs@[h], img.segs@[k])); }
+        if k < h { assert(apart(img.segs@[k], img.segs@[h])); }
+        assert(h == k);
+    }
+    assert forall|j: int, k: int| 0 <= j < k < img.segs@.len() implies {
+        let (g, h) = (#[trigger] img.segs@[j], #[trigger] img.segs@[k]);
+        g.vaddr + g.memsz <= h.vaddr || h.vaddr + h.memsz <= g.vaddr
+    } by {
+        assert(apart(img.segs@[j], img.segs@[k]));
+    }
+}
+
 /// What a routine's proof (`goes` from entry to the return state) says of `run`.
 pub proof fn lemma_returned(z: Fix, s: MState, r: MState, tr: Seq<Leak>, m: nat)
     requires goes(z, s, r, tr, m), r.rip == z.ret, r.gpr[4] == wrap(z.rsp0 + 8),

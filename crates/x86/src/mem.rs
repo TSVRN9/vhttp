@@ -19,8 +19,9 @@ use crate::mem_cmp::{cmp_leak, lemma_cmp};
 use crate::mem_code::*;
 #[cfg(verus_keep_ghost)]
 use crate::mem_cpy::{cpy_leak, lemma_cpy};
+use crate::mem_img::{cmp_code_x, cpy_code_x, holds_x, img_ok_x, set_code_x};
 #[cfg(verus_keep_ghost)]
-use crate::mem_img::*;
+use crate::mem_img::{holds, img_ok, lemma_holds, lemma_returned, lemma_state0, state0};
 #[cfg(verus_keep_ghost)]
 use crate::mem_run::*;
 #[cfg(verus_keep_ghost)]
@@ -139,11 +140,65 @@ pub proof fn lemma_mem_returns(img: Image, sym: u64, f: MemFn, e: Env, lay: Layo
     assert(asm_returns(img, mem_contract(f), e, lay, s, m));
 }
 
-// SC-STUB: cl-x86-mem
+/// The other half: `f` has an entry in an image that can be loaded, of length 0 at `mem_img::state0`.
+#[verifier::spinoff_prover]
+proof fn lemma_mem_entry(img: Image, sym: u64, f: MemFn)
+    requires img_ok(img),
+    ensures exists|e: Env, lay: Layout, s: MState| #[trigger] asm_entry(img, sym, mem_contract(f), e, lay, s),
+{
+    hide(crate::elf::loaded);
+    hide(env_ok);
+    hide(le_bytes);
+    lemma_state0(img, sym);
+    crate::sys::lemma_env_sat();
+    let e = choose|e: Env| env_ok(e);
+    let s = state0(img, sym);
+    let lay = Layout { base: 0, fs: 0, ret: le_bytes(s.mem, s.gpr[4], 8) as u64, rsp: s.gpr[4], stk: 0, ptrs: seq![] };
+    crate::xops::lemma_le_bound(s.mem, s.gpr[4], 8);
+    assert(vstd::arithmetic::power2::pow2(64) == 0x1_0000_0000_0000_0000) by { vstd::arithmetic::power2::lemma2_to64(); }
+    assert(mem_pre(f, s));
+    assert(asm_entry(img, sym, mem_contract(f), e, lay, s));
+}
+
+proof fn lemma_mem_row(img: Image, sym: u64, f: MemFn)
+    requires img_ok(img), holds(img, sym, mem_code(f)),
+    ensures asm_row(img, sym, mem_contract(f)),
+{
+    hide(holds);
+    hide(asm_entry);
+    hide(asm_returns);
+    hide(mem_code);
+    hide(mem_contract);
+    let c = mem_contract(f);
+    lemma_mem_entry(img, sym, f);
+    assert forall|e: Env, lay: Layout, s: MState| #[trigger] asm_entry(img, sym, c, e, lay, s) implies
+        exists|n: nat| #[trigger] asm_returns(img, c, e, lay, s, n) by {
+        lemma_mem_returns(img, sym, f, e, lay, s);
+    }
+}
+
+/// The image can be loaded and holds `mem_code(f)` at each of the four symbols.
 pub fn check_mem(img: &Image, t: &MemTab) -> (r: bool)
     ensures r ==> mem_ok(*img, *t),
 {
-    false
+    hide(asm_row);
+    hide(mem_contract);
+    hide(img_ok);
+    hide(holds);
+    hide(cpy_code);
+    hide(set_code);
+    hide(cmp_code);
+    let (cpy, set, cmp) = (cpy_code_x(), set_code_x(), cmp_code_x());
+    let ok = img_ok_x(img) && holds_x(img, t.memcpy, &cpy) && holds_x(img, t.memmove, &cpy)
+        && holds_x(img, t.memset, &set) && holds_x(img, t.bcmp, &cmp);
+    proof {
+        if ok {
+            assert forall|f: MemFn| asm_row(*img, #[trigger] mem_sym(*t, f), mem_contract(f)) by {
+                lemma_mem_row(*img, mem_sym(*t, f), f);
+            }
+        }
+    }
+    ok
 }
 
 } // verus!
