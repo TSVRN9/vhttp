@@ -7,7 +7,11 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::route_spec;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::p10a::{initial_of, token_check};
+use quic::api_spec::p10a::{initial_of, token_check, tp_for};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::allowed_accept_err;
+#[cfg(verus_keep_ghost)]
+use quic::handshake::local_tp_ok;
 #[allow(unused_imports)]
 use quic::api_spec::p10a::Token;
 #[cfg(verus_keep_ghost)]
@@ -17,16 +21,18 @@ use quic::route::{ConnId, MAX_CONNS};
 #[cfg(verus_keep_ghost)]
 use quic::tp::TransportParams;
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_step::{accepted_ok, timeout_step};
+use quictls::api_spec::qs_step::{accept_keys, accepted_ok, timeout_step};
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_view::SpecRand;
 
 verus! {
 
-/// MC-4: `accepted_ok` holds of a refusal of every datagram, so it is no reason to refuse one.
-pub proof fn lemma_refusal_needs_no_reason(d: Seq<u8>, now: u64, r: SpecRand, tp: TransportParams)
+/// MC-4 (fixed): `accepted_ok` holds of a refusal only on a ground of `allowed_accept_err`.
+pub proof fn lemma_refusal_needs_no_reason_rejects(d: Seq<u8>, now: u64, r: SpecRand, tp: TransportParams, ev: Seq<AppEvent>)
+    requires
+        !allowed_accept_err(d, tp, accept_keys(d)),
     ensures
-        accepted_ok(d, 0, now, r, tp, None, Seq::empty()),
+        !accepted_ok(d, 0, now, r, tp, None, ev),
 {
     reveal(accepted_ok);
 }
@@ -36,16 +42,29 @@ pub open spec fn untokened(cfg: SpecConfig, d: Seq<u8>, from: Addr, now: u64) ->
     !(token_check(cfg.retry_key, initial_of(d)->Some_0.2, from.b@, now) is Valid)
 }
 
-/// MC-4, wherever no Retry is owed: the silent refusal is `dispatch_ok`.
+/// There is a ground to make no connection of `d`, which brings no token: none of its packets opens, say.
+pub open spec fn refusable(cfg: SpecConfig, d: Seq<u8>, from: Addr, now: u64) -> bool {
+    &&& untokened(cfg, d, from, now)
+    &&& exists|tp: TransportParams| #[trigger] tp_for(tp, cfg.params, None) && local_tp_ok(tp@) && allowed_accept_err(d, tp, accept_keys(d))
+}
+
+/// Such a datagram may be refused in silence wherever no Retry is owed (RFC 9000 §5.2.2).
 pub proof fn lemma_refused_unasked(s: SpecServer, d: Seq<u8>, from: Addr, now: u64, r: SpecRand)
     requires
         route_spec(s.route, d) is NewInitial,
-        untokened(s.cfg, d, from, now),
+        refusable(s.cfg, d, from, now),
         !(initial_adm(s, d, from, now) is Retry),
     ensures
         dispatch_ok(s, d, from, now, r, SpecServer { hist: s.hist.push(Ev::Recv { now, from, bytes: d }), ..s }),
 {
-    lemma_refusal_needs_no_reason(d, now, r, s.cfg.params);
+    let tp = choose|tp: TransportParams| #[trigger] tp_for(tp, s.cfg.params, None) && local_tp_ok(tp@) && allowed_accept_err(d, tp, accept_keys(d));
+    assert(accepted_ok(d, 0, now, r, tp, None, Seq::empty())) by {
+        reveal(accepted_ok);
+    }
+    if initial_adm(s, d, from, now) is New {
+        assert(token_od(s, d, from, now) is None);
+        assert(accept_refused(s, d, from, now, r));
+    }
 }
 
 /// With no connection there is no load, so no Retry is owed.
@@ -56,22 +75,6 @@ pub proof fn lemma_no_load(s: SpecServer, d: Seq<u8>, from: Addr, now: u64)
         !(initial_adm(s, d, from, now) is Retry),
 {
     assert(handshakes(s) =~= Set::<ConnId>::empty());
-}
-
-/// MC-4, in the datagram unit: every client's first Initial may be refused in silence, on a server with no connection and no
-/// load (`allowed_refuse_err` false), by the main branch of `dispatch_ok` and not by `Unit::Dropped`.
-pub proof fn lemma_every_initial_refused(s: SpecServer, d: Seq<u8>, from: Addr, now: u64, r: SpecRand)
-    requires
-        route_spec(s.route, d) is NewInitial,
-        s.slots == Map::<ConnId, SpecSlot>::empty(),
-        untokened(s.cfg, d, from, now),
-    ensures
-        !allowed_refuse_err(s),
-        dispatch_ok(s, d, from, now, r, SpecServer { hist: s.hist.push(Ev::Recv { now, from, bytes: d }), ..s }),
-{
-    lemma_allowed_refuse_err_rejects(s);
-    lemma_no_load(s, d, from, now);
-    lemma_refused_unasked(s, d, from, now, r);
 }
 
 /// `s` with slot `c`'s memory, the size and slot `c`'s timer replaced.

@@ -8,9 +8,13 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_refused::rfc_h3_abort;
 #[cfg(verus_keep_ghost)]
+use h3::conn::ctrl_preamble;
+#[cfg(verus_keep_ghost)]
 use quic::ack::ack_contains;
 #[cfg(verus_keep_ghost)]
 use quic::ack_track::ack_delay_field;
+#[allow(unused_imports)]
+use quic::api::recovery::BURST;
 #[allow(unused_imports)]
 use quic::api_spec::p10a::Token;
 #[cfg(verus_keep_ghost)]
@@ -67,6 +71,8 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
             &&& !reset_by(s, stream_id)
             &&& is_piece(data, l.out[stream_id], offset)
             &&& fin ==> stream_id % 4 == 0 && offset + data.len() == l.out[stream_id].len()
+            // the control stream goes on past its SETTINGS, with a GOAWAY, only once the server was asked to stop
+            &&& stream_id == 3 && offset + data.len() > ctrl_preamble().len() ==> (last_tick(a) matches Some(t) && stopped(h, t))
             &&& stream_id % 4 == 3 ==> stream_id / 4 < max_streams(g, false, their_tp(ev).initial_max_streams_uni)
             &&& offset + data.len() <= may_send(ev, g, stream_id)
             &&& high_all(s.push(Fr { k, pn, now: 0, peer: arbitrary(), f })) <= may_send_all(ev, g)
@@ -117,8 +123,12 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
         SpecFrame::DataBlocked(m) => m == may_send_all(ev, g),
         SpecFrame::StreamDataBlocked { stream_id, max } => !reset_by(s, stream_id) && l.out.contains_key(stream_id) && max == may_send(ev, g, stream_id),
         SpecFrame::StreamsBlocked { bidi, max } => !bidi && max == max_streams(g, false, their_tp(ev).initial_max_streams_uni),
-        // a sequence number names one ID, and the client holds no more than it allows (RFC 9000 §5.1.1)
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.1
+        //# The sequence number on
+        //# each newly issued connection ID MUST increase by 1.
+        // it names one ID, and the client holds no more than it allows
         SpecFrame::NewConnectionId { seq, cid, .. } => {
+            &&& seq > 0 && (seqs_issued(s).contains(seq) || seq == seqs_issued(s).len())
             &&& forall|i: int| 0 <= i < s.len() ==> ((#[trigger] s[i]).f matches SpecFrame::NewConnectionId { seq: q, cid: d, .. }
                 ==> (q == seq) == (d == cid))
             &&& our_seqs(s, g).insert(seq).len() <= their_tp(ev).active_connection_id_limit
@@ -126,8 +136,11 @@ pub open spec fn frame_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, s: 
         // an ID the client gave
         SpecFrame::RetireConnectionId(q) => q == 0 || exists|i: int| 0 <= i < g.len() && ((#[trigger] g[i]).f matches
             SpecFrame::NewConnectionId { seq, .. } && seq == q),
-        // its data is one address's (`fresh_ok`)
-        SpecFrame::PathChallenge(x) => x.len() == 8,
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+        //# PATH_CHALLENGE frames include a different
+        //# payload each time they are sent.
+        // and it is one address's (`fresh_ok`)
+        SpecFrame::PathChallenge(x) => x.len() == 8 && times_in(s, f) == 0,
         //= https://www.rfc-editor.org/rfc/rfc9000#section-8.2.2
         //# An endpoint MUST NOT send more than one PATH_RESPONSE frame in
         //# response to one PATH_CHALLENGE frame; see Section 13.3.
@@ -273,6 +286,7 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     let now = ev_now(h[at]);
     let d = ev_data(h[at]);
     let some = exists|i: int| 0 <= i < ps.len() && eliciting((#[trigger] ps[i]).frames);
+    let counts = exists|i: int| 0 <= i < ps.len() && (#[trigger] pkt_of(now, to, ps[i])).counts;
     let ends = ending(h, cfg, l, a);
     &&& 0 <= at < h.len() && h[at] is Sent && now == time_of(h, a)
     &&& ps.len() > 0 && gens.len() == ps.len()
@@ -309,12 +323,39 @@ pub open spec fn sent_allowed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
     //# (see Appendix B.2) to be larger than the congestion window, unless
     //# the packet is sent on a PTO timer expiration (see Section 6.2) or
     //# when entering recovery (see Section 7.3.2).
-    &&& some ==> flight_bytes(h, cfg, l, a, to) + d.len() <= cc(h, a, to).cwnd || probes(h, a) > 0
+    &&& counts ==> flight_bytes(h, cfg, l, a, to) + d.len() <= cc(h, a, to).cwnd || probes(h, a) > 0
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
+    //# Senders MUST either use pacing or limit such bursts.
+    &&& counts ==> burst(h, a) + d.len() <= BURST || probes(h, a) > 0
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-13.2.1
+    //# An endpoint MUST NOT send a non-ack-eliciting packet in response to a
+    //# non-ack-eliciting packet, even if there are packet gaps that precede
+    //# the received packet.
+    &&& some || ends || exists|i: int| 0 <= i < a.len() && #[trigger] unacked(h, cfg, l, a, i)
     // D: once it is ending, only its close, and at most one if the client closed (RFC 9000 §10.2.2)
     &&& ends ==> forall|i: int, j: int| #![trigger ps[i].frames[j]]
         0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> ps[i].frames[j] is ConnectionClose
     &&& closed_by_them(h, a) ==> closed_by_us(h, a) is None
     &&& !was_reset(a) && !spent(h, cfg, l, a)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2.1
+//# If
+//# no additional data can be sent, the server's PTO timer MUST NOT be
+//# armed until datagrams have been received from the client because
+//# packets sent on PTO count against the anti-amplification limit.
+/// The amplification limit lets nothing at all go to the client, whatever came by the end of this turn.
+pub open spec fn shut_in(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
+    let to = current_path(h, cfg, l, a);
+    !validated(h, a, to) && bytes_to(h, a, to) >= 3 * bytes_from(h, cfg, l, turn_end(h, a), to)
+}
+
+/// Where the turn that the connection is in after `a` ends in the history.
+pub open spec fn turn_end(h: Seq<Ev>, a: Seq<Act>) -> nat {
+    match last_tick(a) {
+        Some(t) => next_clock(h, t) as nat,
+        None => h.len(),
+    }
 }
 
 /// The amplification limit lets a datagram of 1200 bytes go to `to`, as of the first `n` events.

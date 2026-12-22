@@ -98,7 +98,7 @@ pub open spec fn probing(fs: Seq<SpecFrame>) -> bool {
 pub open spec fn may_go(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
     let to = current_path(h, cfg, l, a);
     &&& flight_bytes(h, cfg, l, a, to) + MIN_INITIAL_DATAGRAM <= cc(h, a, to).cwnd
-    &&& burst(a) + MIN_INITIAL_DATAGRAM <= BURST
+    &&& burst(h, a) + MIN_INITIAL_DATAGRAM <= BURST
     &&& roomy(h, cfg, l, a, h.len(), to)
 }
 
@@ -240,25 +240,16 @@ pub open spec fn unacked(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: i
 /// Everything the connection may be waiting for with the client silent, and when: `t` is a time by which it must act.
 pub open spec fn due_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
     if ending(h, cfg, l, a) {
-        end_at(h, cfg, l, a) == Some(t)
+        end_at(h, cfg, l, a, true) == Some(t)
     } else {
-        // the probe timeout (RFC 9002 §6.2), which waits for no 1-RTT packet before the handshake is confirmed and is not
-        // set while the amplification limit leaves nothing to send
-        ||| exists|k: PacketKind| #[trigger] pto_at(h, cfg, l, a, k) == Some(t) && (k is OneRtt ==> hs_complete(h, cfg, l, a)) && (
-        validated(h, a, current_path(h, cfg, l, a)) || may_go(h, cfg, l, a))
-        // a packet passed by an acknowledged one is lost in time (§6.1.2)
-        ||| exists|i: int| 0 <= i < pkts(h, a).len() && passed_by(a, #[trigger] pkts(h, a)[i], 1) && outstanding(
-            h,
-            cfg,
-            l,
-            a,
-            pkts(h, a)[i],
-        ) && t == pkts(h, a)[i].time + loss_delay_spec(rtt(h, cfg, l, a, pkts(h, a)[i].to))
+        // the probe timeout (RFC 9002 §6.2), not set while the amplification limit leaves nothing to send
+        ||| exists|k: PacketKind| #[trigger] pto_at(h, cfg, l, a, k) == Some(t) && (validated(h, a, current_path(h, cfg, l, a)) || may_go(h, cfg, l, a))
+        ||| lost_at(h, cfg, l, a, t)
         // an acknowledgement goes out within our max_ack_delay, at once before the handshake is confirmed (RFC 9000 §13.2.1)
         ||| exists|i: int| 0 <= i < a.len() && #[trigger] unacked(h, cfg, l, a, i) && t == time_of(h, a.take(i)) + if a[i]->Opened_p.kind
             is OneRtt { cfg.params@.max_ack_delay * 1000 } else { 0 }
         // the idle timeout (RFC 9000 §10.1)
-        ||| idle_at(h, cfg, l, a) == Some(t)
+        ||| idle_at(h, cfg, l, a, true) == Some(t)
     }
 }
 
@@ -269,17 +260,48 @@ pub open spec fn three_ptos(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -
     3 * rtt_base(rtt(h, cfg, l, a, current_path(h, cfg, l, a)), their_mad(tls(h, cfg, l, a).1), PacketKind::OneRtt)
 }
 
-/// The first act after which the connection is ending.
-pub open spec fn end_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> Option<int>
+/// The same by the longest PTO of the first `n` acts' addresses.
+pub open spec fn longest_ptos(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat) -> int
+    decreases n,
+{
+    if n == 0 || n > a.len() {
+        0
+    } else {
+        let r = longest_ptos(h, cfg, l, a, (n - 1) as nat);
+        match a[n - 1] {
+            Act::Opened { at, .. } => {
+                let p = 3 * rtt_base(rtt(h, cfg, l, a, ev_peer(h[at])), their_mad(tls(h, cfg, l, a).1), PacketKind::OneRtt);
+                if p > r { p } else { r }
+            },
+            _ => r,
+        }
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+//# These states SHOULD persist for at least three times the current PTO
+//# interval as defined in [QUIC-RECOVERY].
+/// How long a connection that ends, or is idle, is kept: at least three times the PTO of its path, and with `long` at most
+/// three times the longest of its paths.
+pub open spec fn kept_for(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool) -> int {
+    if long {
+        longest_ptos(h, cfg, l, a, a.len())
+    } else {
+        three_ptos(h, cfg, l, a)
+    }
+}
+
+/// When the end is over that began with the first act after which the connection is ending.
+pub open spec fn end_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool) -> Option<int>
     decreases a.len(),
 {
     if a.len() == 0 {
         None
     } else {
-        match end_at(h, cfg, l, a.drop_last()) {
+        match end_at(h, cfg, l, a.drop_last(), long) {
             Some(t) => Some(t),
             None => if ending(h, cfg, l, a) {
-                Some(time_of(h, a) + three_ptos(h, cfg, l, a))
+                Some(time_of(h, a) + kept_for(h, cfg, l, a, long))
             } else {
                 None
             },
@@ -323,14 +345,15 @@ pub open spec fn eliciting_since(a: Seq<Act>) -> bool
 }
 
 /// The idle timeout: the smaller of the two advertised, a zero standing for none, but at least three PTOs.
-pub open spec fn idle_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> Option<int> {
+pub open spec fn idle_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool) -> Option<int> {
     let x = cfg.params@.max_idle_timeout;
     let y = their_tp(tls(h, cfg, l, a).1).max_idle_timeout;
     let m = if x == 0 { y } else if y == 0 || x < y { x } else { y };
+    let p = kept_for(h, cfg, l, a, long);
     if m == 0 {
         None
     } else {
-        Some(last_active(h, a) + if m * 1000 < three_ptos(h, cfg, l, a) { three_ptos(h, cfg, l, a) } else { m * 1000 })
+        Some(last_active(h, a) + if m * 1000 < p { p } else { m * 1000 })
     }
 }
 
@@ -404,8 +427,8 @@ pub open spec fn no_path(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> b
 
 /// The state is dropped only once the connection's end is over, it has been idle too long, or it can send nothing.
 pub open spec fn gone_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> bool {
-    ||| end_at(h, cfg, l, a) matches Some(t) && t <= time_of(h, a)
-    ||| idle_at(h, cfg, l, a) matches Some(t) && t <= time_of(h, a)
+    ||| end_at(h, cfg, l, a, false) matches Some(t) && t <= time_of(h, a)
+    ||| idle_at(h, cfg, l, a, false) matches Some(t) && t <= time_of(h, a)
     ||| spent(h, cfg, l, a) || no_path(h, cfg, l, a)
     //= https://www.rfc-editor.org/rfc/rfc9000#section-21.6
     //# imposing restrictions on the minimum
@@ -452,19 +475,19 @@ pub open spec fn all_opened(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b
             k,
             g,
             largest_opened(a, k),
-        ) matches Ok((Some(q), _)) && q == p) ==> was_opened(b, k, p.pn) || ending(h, cfg, l, b)
+        ) matches Ok((Some(q), _)) && q == p) ==> was_opened(b, k, p.pn) || forgotten(a, k, p.pn) || ending(h, cfg, l, b)
 }
 
 /// A packet of the datagram `h[at]` that opens to a connection error ends the connection.
 pub open spec fn errors_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int) -> bool {
-    forall|off: nat, g: nat, c: u64| #[trigger] refused_ok(h, cfg, l, a, at, off, g, a.len(), c) && tries_gen(
+    forall|off: nat, g: nat, p: SpecPlain, c: u64| #[trigger] refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c) && tries_gen(
         h,
         cfg,
         l,
         a,
-        PacketKind::OneRtt,
+        p.kind,
         g,
-    ) ==> ending(h, cfg, l, b)
+    ) ==> forgotten(a, p.kind, p.pn) || ending(h, cfg, l, b)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
@@ -527,7 +550,7 @@ pub open spec fn asleep_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, un
             a,
             pkts(h, a)[i],
         )
-        &&& forall|to: Addr, i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) ==> persisted(h, a, to, j)
+        &&& forall|to: Addr, i: int, j: int| #[trigger] persistent_seen(h, cfg, l, a, to, i, j) ==> persisted(h, a, to, j)
         // every request that is here has its response, unless RFC 9114 has the stream aborted
         &&& forall|id: u64| (#[trigger] owed_reply(h, cfg, a, id)) is Some && !stream_stopped(h, a, id) && !reset_by(g, id) ==> answered(h, cfg, l, a, id)
         &&& may_answer(h, cfg, l, a) ==> forall|k: PacketKind| !discarded(h, cfg, l, a, k) ==> !#[trigger] owes_probe(a, k)

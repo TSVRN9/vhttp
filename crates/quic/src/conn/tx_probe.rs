@@ -6,81 +6,13 @@ use super::*;
 
 verus! {
 
-/// HANDSHAKE_DONE is one of `fs`.
-#[verifier::opaque]
-pub open spec fn has_done(fs: Seq<SpecFrame>) -> bool {
-    exists|i: int| 0 <= i < fs.len() && #[trigger] fs[i] is HandshakeDone
-}
-
-/// A 1-RTT packet of `ps` carries HANDSHAKE_DONE.
-#[verifier::opaque]
-pub open spec fn done_in(ps: Seq<SpecOutPacket>) -> bool {
-    exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt && has_done(ps[i].frames)
-}
-
-/// The recovery's backlog holds a record an ACK acknowledged (RFC 9002 A.7), not yet reported.
-pub open spec fn acked_waiting(v: Option<crate::api_spec::conn_api::SpecRecovery>) -> bool {
-    v matches Some(v) && exists|i: int| 0 <= i < v.backlog.len() && !(#[trigger] v.backlog[i]).lost
-}
-
-/// A frame of `a` is one of any `b` that extends it.
-pub(super) proof fn lemma_done_extends(a: Seq<SpecFrame>, b: Seq<SpecFrame>)
-    requires
-        extends(a, b),
-    ensures
-        has_done(a) ==> has_done(b),
-{
-    reveal(has_done);
-    if has_done(a) {
-        let i = choose|i: int| 0 <= i < a.len() && #[trigger] a[i] is HandshakeDone;
-        assert(b[i] == a[i]);
-    }
-}
-
-pub(super) proof fn lemma_done_push(ps: Seq<SpecOutPacket>, p: SpecOutPacket)
-    ensures
-        done_in(ps) || (p.kind is OneRtt && has_done(p.frames)) ==> done_in(ps.push(p)),
-{
-    reveal(done_in);
-    if done_in(ps) {
-        let i = choose|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).kind is OneRtt && has_done(ps[i].frames);
-        assert(ps.push(p)[i] == ps[i]);
-    }
-    assert(ps.push(p)[ps.len() as int] == p);
-}
-
-/// Packets of the same kinds and frames (padding aside) carry HANDSHAKE_DONE alike.
-pub(super) proof fn lemma_done_same(a: Seq<SpecOutPacket>, b: Seq<SpecOutPacket>)
-    requires
-        a.len() == b.len(),
-        forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]).kind == b[i].kind && a[i].frames == b[i].frames,
-    ensures
-        done_in(a) ==> done_in(b),
-{
-    reveal(done_in);
-    if done_in(a) {
-        let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]).kind is OneRtt && has_done(a[i].frames);
-        assert(b[i].kind == a[i].kind);
-    }
-}
-
-/// HANDSHAKE_DONE elicits an ACK (RFC 9000 §13.2.1): a packet without an ack-eliciting frame has none.
-pub(super) proof fn lemma_done_elicits(fs: Seq<SpecFrame>)
-    requires
-        forall|i: int| 0 <= i < fs.len() ==> !ack_eliciting(spec_frame_type(#[trigger] fs[i])),
-    ensures
-        !has_done(fs),
-{
-    reveal(has_done);
-}
-
 impl Connection {
     /// QC6CUT5-R1: an owed probe of space `k` fits the datagram the next `poll_transmit` builds: the space is live with
     /// a packet number left (§12.3), the active path's MTU did not fail, its amplification budget leaves a byte of
     /// frames after the packet's overhead, and an Initial can be padded to 1200 bytes (§14.1).
     pub open(super) spec fn probe_fits(&self, k: PacketKind) -> bool {
         &&& self.live(k)
-        &&& self.sent(k).next_pn_spec() < PN_MAX
+        &&& self.sent(k).next_pn_spec() < pn_end(k)
         &&& !self.paths.mtu_failed_spec(self.paths.active_spec())
         &&& self.room_spec(k, self.left_for_ack() as nat) matches Some(r) && r >= 1
         &&& k is Initial ==> self.left_for_ack() >= MIN_INITIAL_DATAGRAM
@@ -91,6 +23,9 @@ impl Connection {
         self.rs_view() matches Some(v) && v.probes_owed[crate::api::recovery::sp(k)] > 0
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.4
+    //# When a PTO timer expires, a sender MUST send at least one ack-
+    //# eliciting packet in the packet number space as a probe.
     /// QC6CUT5-R1: a `poll_transmit` that sends nothing leaves no owed probe that fits (RFC 9002 §6.2.4: "When a PTO
     /// timer expires, a sender MUST send at least one ack-eliciting packet in the packet number space as a probe").
     pub open(super) spec fn probes_out(&self) -> bool {
@@ -110,6 +45,21 @@ impl Connection {
             + crate::streams::POLL_MIN
     }
 
+    /// HANDSHAKE_DONE's state.
+    pub open(super) spec fn done_state(&self) -> HsDone {
+        self.hs_done
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+    //# The server MUST send a HANDSHAKE_DONE
+    //# frame as soon as the handshake is complete.
+    /// No owed HANDSHAKE_DONE and no owed stream frame (`Streams::tx_clear`): what a `poll_transmit` that sends nothing
+    /// leaves when a 1-RTT packet fits (`streams_out`).
+    pub open(super) spec fn owed_clear(&self) -> bool {
+        &&& !(self.hs_done is Pending)
+        &&& self.streams matches Some(s) ==> s.tx_clear()
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-3.1
     //# From any state that is one of "Ready", "Send", or "Data Sent", an
     //# application can signal that it wishes to abandon transmission of
@@ -117,40 +67,13 @@ impl Connection {
     //# frame from its peer.  In either case, the endpoint sends a
     //# RESET_STREAM frame, which causes the stream to enter the "Reset Sent"
     //# state.
-    /// ruling POLLC-R1: a `poll_transmit` that sends nothing leaves no owed stream frame that fits: no MAX_DATA,
+    /// ruling POLLC-R1: a `poll_transmit` that sends nothing leaves no owed HANDSHAKE_DONE (RFC 9001
+    /// §4.1.2, RFC 9000 §13.3) and no owed stream frame that fits: no MAX_DATA,
     /// MAX_STREAMS, RESET_STREAM, STOP_SENDING or MAX_STREAM_DATA pending, no lost STREAM range or lone FIN, and no new
     /// STREAM bytes within their stream's credit while the connection's is at least `FLOOR` (`Streams::tx_clear`; RFC
     /// 9000 §3.1, §3.5, §4, §13.3).
     pub open(super) spec fn streams_out(&self) -> bool {
-        self.lc.phase_spec() is Open && self.stream_fits() ==> self.out_clear()
-    }
-
-    /// Nothing the streams owe is left (`Streams::tx_clear`), and no HANDSHAKE_DONE.
-    pub open(super) spec fn out_clear(&self) -> bool {
-        &&& self.streams matches Some(s) ==> s.tx_clear()
-        &&& !(self.hs_done is Pending)
-    }
-
-    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
-    //# The server MUST send a HANDSHAKE_DONE
-    //# frame as soon as the handshake is complete.
-    /// HANDSHAKE_DONE's state from `o`: as it was, or no longer owed because it is sent (`sent`).
-    pub open(super) spec fn done_by(&self, o: Connection, sent: bool) -> bool {
-        self.hs_done == o.hs_done || (o.hs_done is Pending && self.hs_done is Sent && sent)
-    }
-
-    /// HANDSHAKE_DONE's state from `o` across a recovery pump step: owed or acknowledged as it was, or its record was
-    /// reported: lost, so it is owed again, or acknowledged, by a record `o`'s backlog held as acknowledged.
-    pub open(super) spec fn done_pumped(&self, o: Connection) -> bool {
-        ||| self.hs_done == o.hs_done
-        ||| self.hs_done is Pending && !(o.hs_done is Acked)
-        ||| self.hs_done is Acked && acked_waiting(o.rs_view())
-    }
-
-    /// HANDSHAKE_DONE's state from `o` across a `poll_transmit` that sent `d`: `done_pumped`, or sent in `d`.
-    pub open(super) spec fn done_polled(&self, o: Connection, d: SpecOutDatagram) -> bool {
-        ||| self.done_pumped(o)
-        ||| self.hs_done is Sent && !(o.hs_done is Acked) && done_in(d.packets)
+        self.lc.phase_spec() is Open && self.stream_fits() ==> self.owed_clear()
     }
 
     /// `tx_kept` keeps `stream_fits`.
@@ -256,7 +179,9 @@ impl Connection {
             forall|i: int| 0 <= i < r.2 ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(r.0@)[i])),
             r.2 == 1 ==> frames_view(r.0@)[0] is Ack,
             ack_ok(frames_view(r.0@), self.recv(k)),
+            no_stream(frames_view(r.0@)),
             frame_pieces(frames_view(r.0@)) == Multiset::<PieceKey>::empty(),
+            crypto_of(frames_view(r.0@), k, self.tls_out@),
             r.0@.len() == r.2 + (if probe { 1int } else { 0int }),
             !probe && self.recv(k).has_new_spec() && self.recv(k).full_ack_fits(now, self.local_tp.ack_delay_exponent, room as int)
                 ==> r.2 == 1,
@@ -295,13 +220,13 @@ impl Connection {
     pub(super) fn frames_b(&mut self, k: PacketKind, room: usize, can_pad: bool, m: u64, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (Vec<Frame>, usize))
         requires
             old(self).wf(),
+            old(self).phase_spec() is Open,
             old(self).polled@.len() == 0,
             room <= MAX_DATAGRAM,
             pend_of(old(self).pend@, k) == Multiset::<PieceKey>::empty(),
             m <= 3,
             old(bud).n() >= c_tx_col(k),
         ensures
-            final(self).done_by(*old(self), k is OneRtt && has_done(frames_view(r.0@))),
             Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
@@ -312,6 +237,7 @@ impl Connection {
             forall|i: int| 0 <= i < r.1 ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(r.0@)[i])),
             r.1 == 1 ==> frames_view(r.0@)[0] is Ack,
             ack_ok(frames_view(r.0@), old(self).recv(k)),
+            frames_written(old(self).streams, frames_view(r.0@)),
             in_tail(final(self).polled@, frames_view(r.0@), r.1 as int),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
             pend_kept_but(old(self).pend@, final(self).pend@, k),
@@ -327,11 +253,14 @@ impl Connection {
                 && room >= 1 && (k is Initial ==> can_pad) ==> r.0@.len() > r.1,
             old(bud).n() - final(bud).n() <= c_tx_col(k),
             Connection::streams_tx(*old(self), *final(self)),
+            crypto_of(frames_view(r.0@), k, old(self).tls_out@),
             // ruling POLLC-R1: a 1-RTT packet that may elicit, with room for the ACK, a PING and `POLL_MIN` bytes,
             // and no ack-eliciting frame, had a stream poll that found nothing owed.
             k is OneRtt && old(self).room_after(k, m as nat) && room >= FULL_ACK_LEN + 1 + crate::streams::POLL_MIN && r.0@.len()
-                == r.1 ==> final(self).out_clear(),
+                == r.1 ==> final(self).owed_clear(),
     {
+        // Passed from `ping_start` and `collect_others_b` unopened (rlimit).
+        hide(crypto_of);
         proof {
             reveal(Connection::tx_frame);
             // N8: an owed probe's space is live (`rec_inv`), so `rec_room_ok`'s generation conjunct holds.

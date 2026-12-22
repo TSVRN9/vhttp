@@ -9,8 +9,6 @@ use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use quic::ack::SpecAck;
 #[cfg(verus_keep_ghost)]
-use quic::api::recovery::pc_duration;
-#[cfg(verus_keep_ghost)]
 use quic::datagram::MAX_DATAGRAM;
 #[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
@@ -19,61 +17,34 @@ use quic::payload::PacketKind;
 
 verus! {
 
-//= https://www.rfc-editor.org/rfc/rfc9002#section-5.2
-//# Endpoints SHOULD set the min_rtt to the newest RTT sample after
-//# persistent congestion is established.
-/// MM-41, too strict: persistent congestion leaves the statement's estimate as it was, `min` with it, so a server that sets
-/// `min_rtt` to the newest sample (ours: `pc_apply`) has other timers from the next sample on.
-pub proof fn lemma_min_rtt_stays(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
+/// MM-41 (fixed), which was too strict: persistent congestion sets `min_rtt` to the newest sample (RFC 9002 §5.2).
+pub proof fn lemma_min_rtt_stays_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr)
     ensures
-        rtt(h, cfg, l, a.push(Act::Persist { to }), to) == rtt(h, cfg, l, a, to),
+        rtt(h, cfg, l, a.push(Act::Persist { to }), to).min == rtt(h, cfg, l, a, to).latest,
 {
     assert(a.push(Act::Persist { to }).drop_last() =~= a);
 }
 
-/// Losing packets `i` to `j` is no persistent congestion by the estimate of `a`: they lie too close together.
-pub open spec fn close_losses(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, i: int, j: int) -> bool {
-    let xs = pkts(h, a);
-    &&& 0 <= i < j < xs.len()
-    &&& xs[i].to == to && xs[j].to == to && xs[i].eliciting && xs[j].eliciting
-    &&& forall|m: int| i <= m <= j ==> is_lost(a, (#[trigger] xs[m]).k, xs[m].pn)
-    &&& xs[j].time - xs[i].time <= pc_duration(rtt(h, cfg, l, a, to), their_mad(tls(h, cfg, l, a).1))
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
-//# A sender establishes persistent congestion after the receipt of an
-//# acknowledgment if two packets that are ack-eliciting are declared
-//# lost, and:
-/// MM-42, too strict: losses judged when they were declared, and found too close together, are judged again by every later
-/// estimate. When a packet `x` brings a sample that shortens the period, the server must collapse its window for them before
-/// it sleeps. Ours judges a batch of losses once (`rec_step_pump`).
-pub proof fn lemma_old_losses_judged_again(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, to: Addr, i: int, j: int, t: u64, until: Option<u64>)
+/// MM-42 (fixed), which was too strict: losses judged before the packet `x` came are not judged again by its estimate.
+pub proof fn lemma_old_losses_judged_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, to: Addr, i: int, j: int)
     requires
-        close_losses(h, cfg, l, a, to, i, j),
         x is Opened,
-        rtt(h, cfg, l, a.push(x), to).first_sample_time == Some(t) && t < pkts(h, a)[i].time,
-        pkts(h, a)[j].time - pkts(h, a)[i].time > pc_duration(rtt(h, cfg, l, a.push(x), to), their_mad(tls(h, cfg, l, a.push(x)).1)),
-        !persisted(h, a.push(x), to, j),
-        !ending(h, cfg, l, a.push(x)),
-        !no_path(h, cfg, l, a.push(x)),
+        0 <= i < pkts(h, a.push(x)).len(),
+        is_lost(a, pkts(h, a.push(x))[i].k, pkts(h, a.push(x))[i].pn),
     ensures
-        !persistent_loss(h, cfg, l, a, to, i, j),
-        !asleep_ok(h, cfg, l, a.push(x), until),
+        !persistent_seen(h, cfg, l, a.push(x), to, i, j),
 {
     let b = a.push(x);
-    assert(b.drop_last() =~= a);
-    assert(pkts(h, b) =~= pkts(h, a));
-    lemma_losses_kept(a, x);
-    assert(persistent_loss(h, cfg, l, b, to, i, j));
-}
-
-proof fn lemma_losses_kept(a: Seq<Act>, x: Act)
-    ensures
-        forall|k: PacketKind, pn: u64| #[trigger] is_lost(a, k, pn) ==> is_lost(a.push(x), k, pn),
-{
-    assert forall|k: PacketKind, pn: u64| #[trigger] is_lost(a, k, pn) implies is_lost(a.push(x), k, pn) by {
-        let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Lost { k: k2, pn: n } && k2 == k && n == pn);
-        assert(a.push(x)[i] == a[i]);
+    let y = pkts(h, b)[i];
+    let m = choose|m: int| 0 <= m < a.len() && ((#[trigger] a[m]) matches Act::Lost { k: k2, pn: n } && k2 == y.k && n == y.pn);
+    assert(b[a.len() as int] is Opened);
+    assert forall|n: int| 0 <= n <= b.len() && (forall|q: int| n <= q < b.len() ==> !((#[trigger] b[q]) is Opened)) implies is_lost(
+        #[trigger] b.take(n),
+        y.k,
+        y.pn,
+    ) by {
+        assert(n > a.len());
+        assert(b.take(n)[m] == a[m]);
     }
 }
 
@@ -91,6 +62,7 @@ pub proof fn lemma_lost_packet_sampled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: 
             k.largest,
         ) && !is_acked(a, p.kind, k.largest) && newly_eliciting(h, a, p.kind, k),
         y.to == to,
+        !too_old(h, a.push(x), y),
     ensures
         rtt(h, cfg, l, a.push(x), to).latest == (time_of(h, a.push(x)) - y.time) as u64,
 {
@@ -106,6 +78,7 @@ pub proof fn lemma_second_ack_unsampled(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
             p.kind,
             k.largest,
         ),
+        !confirms(h, a.push(x), to),
     ensures
         rtt(h, cfg, l, a.push(x), to) == rtt(h, cfg, l, a, to),
 {
@@ -121,25 +94,11 @@ pub proof fn lemma_paced_window_stays(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
     requires
         a.len() > 0,
         find_pkt(pkts(h, a), k, pn) == Some(y),
-        burst(a) + MAX_DATAGRAM > quic::api::recovery::BURST,
+        burst(h, a) + MAX_DATAGRAM > quic::api::recovery::BURST,
         forall|n: int| 0 <= n <= a.len() ==> #[trigger] flight_bytes(h, cfg, l, a.take(n), y.to) + MAX_DATAGRAM <= cc(h, a.take(n), y.to).cwnd,
     ensures
         !act_ok(h, cfg, l, a, Act::Acked { k, pn, grow: true }),
 {
-}
-
-/// MM-41 and MM-42, called.
-proof fn lemma_persist_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, to: Addr, i: int, j: int, t: u64)
-{
-    lemma_min_rtt_stays(h, cfg, l, a, to);
-    let r = rtt(h, cfg, l, a.push(x), to);
-    if close_losses(h, cfg, l, a, to, i, j) && x is Opened && r.first_sample_time == Some(t) && t < pkts(h, a)[i].time && pkts(h, a)[j].time - pkts(
-        h,
-        a,
-    )[i].time > pc_duration(r, their_mad(tls(h, cfg, l, a.push(x)).1)) && !persisted(h, a.push(x), to, j) && !ending(h, cfg, l, a.push(x))
-        && !no_path(h, cfg, l, a.push(x)) {
-        lemma_old_losses_judged_again(h, cfg, l, a, x, to, i, j, t, None);
-    }
 }
 
 /// MM-43 and MM-44, called.
@@ -148,22 +107,25 @@ proof fn lemma_sample_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
     if let Act::Opened { p, .. } = x {
         if let Some(k) = first_ack(p.frames) {
             if find_pkt(pkts(h, a), p.kind, k.largest) == Some(y) && is_lost(a, p.kind, k.largest) && !is_acked(a, p.kind, k.largest)
-                && newly_eliciting(h, a, p.kind, k) && y.to == to {
+                && newly_eliciting(h, a, p.kind, k) && y.to == to && !too_old(h, a.push(x), y) {
                 lemma_lost_packet_sampled(h, cfg, l, a, x, y, to);
             }
         }
-        if p.frames.len() >= 2 && p.frames[0] is Ack && p.frames[1] is Ack && is_acked(a, p.kind, p.frames[0]->Ack_0.largest) {
+        if p.frames.len() >= 2 && p.frames[0] is Ack && p.frames[1] is Ack && is_acked(a, p.kind, p.frames[0]->Ack_0.largest) && !confirms(
+            h,
+            a.push(x),
+            to,
+        ) {
             lemma_second_ack_unsampled(h, cfg, l, a, x, p.frames[0]->Ack_0, p.frames[1]->Ack_0, to);
         }
     }
 }
 
 /// The findings of this file, for `account::lemma_account_findings`.
-pub proof fn lemma_rtt_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, y: Pkt, i: int, j: int, t: u64)
+pub proof fn lemma_rtt_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, y: Pkt)
 {
-    lemma_persist_findings(h, cfg, l, a, x, y.to, i, j, t);
     lemma_sample_findings(h, cfg, l, a, x, y, y.to);
-    if a.len() > 0 && find_pkt(pkts(h, a), y.k, y.pn) == Some(y) && burst(a) + MAX_DATAGRAM > quic::api::recovery::BURST && (forall|n: int|
+    if a.len() > 0 && find_pkt(pkts(h, a), y.k, y.pn) == Some(y) && burst(h, a) + MAX_DATAGRAM > quic::api::recovery::BURST && (forall|n: int|
         0 <= n <= a.len() ==> #[trigger] flight_bytes(h, cfg, l, a.take(n), y.to) + MAX_DATAGRAM <= cc(h, a.take(n), y.to).cwnd) {
         lemma_paced_window_stays(h, cfg, l, a, y.k, y.pn, y);
     }

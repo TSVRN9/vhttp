@@ -25,6 +25,8 @@ use quic::cid::LOCAL_CID_LEN;
 #[cfg(verus_keep_ghost)]
 use quic::route::{ConnId, SpecRoute};
 #[cfg(verus_keep_ghost)]
+use quictls::api_spec::qs_view::SpecRand;
+#[cfg(verus_keep_ghost)]
 use quic::stateless::{rfc_version_negotiation, spec_vn_bytes};
 
 verus! {
@@ -214,6 +216,114 @@ pub open spec fn asks_vn(e: Ev) -> bool {
     e matches Ev::Recv { bytes, .. } && route_spec(route_empty(), bytes) is VersionNegotiation
 }
 
+/// A datagram that opens no connection leaves a server that has none with none.
+proof fn lemma_clean_datagram(s: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, t: SpecServer)
+    requires
+        s.slots == Map::<ConnId, SpecSlot>::empty(),
+        s.route == route_empty(),
+        !opener(d),
+        dispatch_ok(s, d, from, now, rnd, t),
+    ensures
+        t.slots == s.slots,
+        t.route == s.route,
+        !(route_spec(route_empty(), d) is VersionNegotiation) ==> t.hist == s.hist.push(Ev::Recv { now, from, bytes: d }),
+{
+}
+
+/// Nor does any other unit make one.
+proof fn lemma_clean_slots(s: SpecServer, u: Unit, t: SpecServer)
+    requires
+        s.slots == Map::<ConnId, SpecSlot>::empty(),
+        s.route == route_empty(),
+        unit_ok(s, u, t),
+        u matches Unit::Datagram { d, .. } ==> !opener(d),
+    ensures
+        t.slots == Map::<ConnId, SpecSlot>::empty(),
+        t.route == route_empty(),
+{
+    if let Unit::Datagram { d, from, now, rnd } = u {
+        lemma_clean_datagram(s, d, from, now, rnd, t);
+    }
+}
+
+/// What a unit adds to the history of a server with no connection: `t` has the events of `s` and then these.
+spec fn adds_clean(s: SpecServer, t: SpecServer) -> bool {
+    let n = s.hist.len() as int;
+    let g = t.hist;
+    &&& !(g.len() > n && g[n] is Start) && !(g.len() > n && g[n] is Sent)
+    &&& g.len() > n && !(g[n] matches Ev::Recv { bytes, .. } && opener(bytes)) ==> if asks_vn(g[n]) {
+        g.len() == n + 2 && vn_answer(g, n + 1)
+    } else {
+        g.len() == n + 1
+    }
+}
+
+proof fn lemma_adds_datagram(s: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, t: SpecServer)
+    requires
+        s.route == route_empty(),
+        s.slots == Map::<ConnId, SpecSlot>::empty(),
+        dispatch_ok(s, d, from, now, rnd, t),
+        t.hist.take(s.hist.len() as int) == s.hist,
+        s.hist.len() < t.hist.len(),
+    ensures
+        adds_clean(s, t),
+{
+    let n = s.hist.len() as int;
+    lemma_heard(s, d, from, now, rnd, t);
+    if !opener(d) {
+        lemma_clean_datagram(s, d, from, now, rnd, t);
+    }
+}
+
+proof fn lemma_adds_other(s: SpecServer, u: Unit, t: SpecServer)
+    requires
+        s.slots == Map::<ConnId, SpecSlot>::empty(),
+        !(u is Datagram),
+        unit_step(s, u, t),
+        s.route == route_empty(),
+        s.hist.len() < t.hist.len(),
+    ensures
+        adds_clean(s, t),
+{
+    let n = s.hist.len() as int;
+    match u {
+        Unit::Observe { e } => {
+            assert(t.hist[n] == e);
+        },
+        Unit::Dropped { d, from, now, pool } => {
+            assert(t.hist[n] == Ev::Recv { now, from, bytes: d });
+        },
+        _ => {},
+    }
+}
+
+/// `adds_clean`, over the whole history `h`.
+proof fn lemma_clean_events(h: Seq<Ev>, s: SpecServer, t: SpecServer)
+    requires
+        clean(h, s),
+        no_client(h, s.hist.len() as int),
+        adds_clean(s, t),
+        t.hist.take(s.hist.len() as int) == s.hist,
+        s.hist.len() < t.hist.len() <= h.len(),
+        t.hist == h.take(t.hist.len() as int),
+        no_client(h, t.hist.len() as int) ==> t.slots == Map::<ConnId, SpecSlot>::empty() && t.route == route_empty(),
+    ensures
+        clean(h, t),
+{
+    let n = s.hist.len() as int;
+    let m = t.hist.len() as int;
+    assert(t.hist[n] == h[n]);
+    if m > n + 1 {
+        assert(t.hist[n + 1] == h[n + 1]);
+    }
+    assert forall|i: int| 1 <= i < m && no_client(h, i) implies !(#[trigger] h[i] is Start) && (h[i] is Sent ==> vn_answer(h, i)) && (asks_vn(h[i])
+        ==> i + 1 < m && vn_answer(h, i + 1)) by {
+        if i > n {
+            assert(!(h[n] matches Ev::Recv { bytes, .. } && opener(bytes)));
+        }
+    }
+}
+
 /// One unit keeps `clean`.
 proof fn lemma_clean_step(h: Seq<Ev>, s: SpecServer, u: Unit, t: SpecServer)
     requires
@@ -226,19 +336,38 @@ proof fn lemma_clean_step(h: Seq<Ev>, s: SpecServer, u: Unit, t: SpecServer)
         clean(h, t),
 {
     let n = s.hist.len() as int;
-    let m = t.hist.len() as int;
-    assert forall|i: int| 0 <= i < m implies t.hist[i] == #[trigger] h[i] by {}
     if no_client(h, n) {
         if let Unit::Datagram { d, from, now, rnd } = u {
-            assert(t.hist.take(n + 1)[n] == t.hist[n]);
-            assert(h[n] == Ev::Recv { now, from, bytes: d });
-            if no_client(h, m) {
-                assert(!opener(d));
-            }
+            lemma_heard(s, d, from, now, rnd, t);
+            assert(t.hist[n] == h[n]);
+            lemma_adds_datagram(s, d, from, now, rnd, t);
+        } else if t.hist.len() > n {
+            lemma_adds_other(s, u, t);
         }
-        if no_client(h, m) {
-            assert(t.slots =~= Map::<ConnId, SpecSlot>::empty());
+        if no_client(h, t.hist.len() as int) {
+            lemma_clean_slots(s, u, t);
         }
+        if t.hist.len() > n {
+            lemma_clean_events(h, s, t);
+        }
+    }
+}
+
+/// A datagram's unit puts it in the history.
+proof fn lemma_heard(s: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, t: SpecServer)
+    requires
+        s.route == route_empty(),
+        s.slots == Map::<ConnId, SpecSlot>::empty(),
+        dispatch_ok(s, d, from, now, rnd, t),
+    ensures
+        t.hist.len() > s.hist.len(),
+        t.hist[s.hist.len() as int] == (Ev::Recv { now, from, bytes: d }),
+{
+    let n = s.hist.len() as int;
+    let e = Ev::Recv { now, from, bytes: d };
+    assert(s.hist.push(e)[n] == e);
+    if t.hist != s.hist.push(e) {
+        assert(t.hist.take(n + 1)[n] == t.hist[n]);
     }
 }
 

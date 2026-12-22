@@ -170,6 +170,7 @@ pub open spec fn hello_life(l: Life, p: SpecPlain) -> bool {
     &&& l.acts.len() == 1
     &&& l.acts[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p })
     &&& l.tp == Seq::<u8>::empty()
+    &&& l.out == Map::<u64, Seq<u8>>::empty()
 }
 
 /// `d` opens to `p` with the client's Initial keys for `odcid`, whatever other keys there are.
@@ -218,7 +219,7 @@ pub proof fn lemma_first_keys(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
 proof fn lemma_first_taken(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, read: u64, from: Addr, d: Seq<u8>)
     requires
         hello(h, cfg, read, from, d),
-        d.len() > 0,
+        d.len() >= 1200,
         a.len() == 0,
         p.kind is Initial,
         p.dcid == l.odcid,

@@ -41,7 +41,9 @@ impl Connection {
                 > MAX_CID_LEN || !local_tp_ok(local_tp@)),
             r matches Some(c) ==> c.wf() && c.out_log() == Seq::<SpecOutDatagram>::empty(),
             r matches Some(c) ==> c.settled(),
+            r matches Some(c) ==> c.tls_left_spec() == CRYPTO_SEND_CAP,
             r matches Some(c) ==> c.hs_dl_spec() == hs_deadline(now) && !c.live(PacketKind::OneRtt),
+            r matches Some(c) ==> c.phase_spec() is Open,
             r matches Some(c) ==> c.paths.ids() == seq![path],
             r matches Some(c) ==> c.odcid_spec() == first.dcid@,
             conn_accept_tp(match r { Some(c) => Some(c.view_spec()), None => None }, first@.dcid, *local_tp),
@@ -124,6 +126,7 @@ impl Connection {
             crx_1: CryptoStream::new(),
             ctx_i: SendStream::with_cap(VARINT_MAX, CRYPTO_SEND_CAP),
             ctx_h: SendStream::with_cap(VARINT_MAX, CRYPTO_SEND_CAP),
+            tls_left: Ghost(CRYPTO_SEND_CAP as nat),
             streams: None,
             dead: None,
             // H34F-R15 (rule 7): reserved once at its proved bound; `poll_stream_events` empties it in place.
@@ -142,10 +145,12 @@ impl Connection {
             chal_used: 0,
             out_log: Ghost(Seq::empty()),
             polled: Ghost(Seq::empty()),
+            tls_out: Ghost(SpecTlsOut::none()),
             rs,
             pend: Ghost(pend_empty()),
         };
         proof {
+            reveal(parts::wf_written);
             lemma_pieces_init();
             lemma_padd(pend_empty(), pend_empty(), PacketKind::Initial, Multiset::empty());
             reveal(rs_pend_of);
@@ -241,6 +246,7 @@ impl Connection {
             Some(r) => {
                 tick(Tracked(bud), 2);
                 proof {
+                    super::bridge::lemma_bridge_phase_spec();
                     crate::api::recovery::lemma_burst_open(r.rs.view());
                     assert forall|q: PathId| #[trigger] r.paths.has(q) == (q == path) by {
                         assert(r.paths.ids() == seq![path]);

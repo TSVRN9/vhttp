@@ -6,11 +6,14 @@
 /// RFC 9000 §9.5 over the history of sends.
 pub mod cid_hist;
 pub mod conn_api;
+/// RFC 9001 §4, §4.9: TLS's bytes over the history of sends.
+pub mod crypto_log;
 /// Proof only (RCA 2026-12-07-h3s-contract-gaps §4).
 #[cfg(verus_keep_ghost)]
 pub mod conn_ended;
 /// N7 (ruling COORD-R3).
 pub mod conn_paths;
+pub mod conn_rx;
 /// Proof only (ruling H34F-R14).
 #[cfg(verus_keep_ghost)]
 pub mod conn_events;

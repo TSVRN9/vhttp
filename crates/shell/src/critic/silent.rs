@@ -1,8 +1,7 @@
 //! The silent server: `server_ok` accepts a server that answers nothing, whatever it receives.
 //!
-//! - `lemma_silent_deaf` (finding MC-1): every history of received datagrams, clock reads and random pools with no `Sent`
-//!   at all is accepted, unless a datagram asks for Version Negotiation: each client Initial is refused, and a refusal
-//!   needs no reason (MC-4). Until e8812ebe it could also be `Unit::Dropped` on an invented pool.
+//! - `lemma_silent_deaf`: every history of received datagrams, clock reads and random pools with no `Sent` at all is
+//!   accepted, if there is a ground to refuse each datagram (`frames::refusable`). Until MC-4 was fixed none was needed.
 //! - `lemma_stop_dead` (MC-1 from any state): after any history the statement accepts, handshakes done and requests
 //!   whole, the server may stop for good. No unit is ever required to run, so no timer, no backlog, no transmit.
 //! - `lemma_silent_turn`: the same against all of `Server::turn`'s ensures over the history, not `server_ok` alone.
@@ -55,9 +54,9 @@ pub open spec fn heard(h: Seq<Ev>, i: int) -> bool {
     }
 }
 
-/// No client brings a valid token of ours: the server sent no Retry.
+/// No client brings a valid token of ours, for the server sent no Retry, nor a datagram it must make a connection of.
 pub open spec fn tokenless(cfg: SpecConfig, e: Ev) -> bool {
-    e matches Ev::Recv { now, from, bytes } ==> super::frames::untokened(cfg, bytes, from, now)
+    e matches Ev::Recv { now, from, bytes } ==> super::frames::refusable(cfg, bytes, from, now)
 }
 
 /// `h` is a boot and then only what the server heard: it never sent a byte.
@@ -186,9 +185,8 @@ pub proof fn lemma_mute_run(h: Seq<Ev>, cfg: SpecConfig, t: SpecTable) -> (r: (S
     }
 }
 
-/// MC-1: `server_ok` accepts every history without a `Sent`, the clocks and pools as they
-/// must be: client Initials that open, any number of them, none ever answered (RFC 9000 §5.2.2 lets a server refuse; it
-/// gives no reason to refuse everyone).
+/// `server_ok` accepts every history without a `Sent`, the clocks and pools as they must be, if there is a ground to refuse
+/// each datagram (RFC 9000 §5.2.2). What is left of MC-1 is `lemma_stop_dead`.
 pub proof fn lemma_silent_deaf(h: Seq<Ev>, cfg: SpecConfig)
     requires
         mute(h, cfg),
@@ -209,7 +207,7 @@ pub proof fn lemma_silent_turn(h: Seq<Ev>, cfg: SpecConfig, read: u64, pool: Seq
         pool.len() == crate::io::RAND_POOL,
         d.len() <= MAX_RECV,
         !(route_spec(route_empty(), d) is VersionNegotiation),
-        super::frames::untokened(cfg, d, from, if read > clock_after(h) { read } else { clock_after(h) }),
+        super::frames::refusable(cfg, d, from, if read > clock_after(h) { read } else { clock_after(h) }),
     ensures
         ({
             let now = if read > clock_after(h) { read } else { clock_after(h) };
@@ -292,7 +290,7 @@ pub open spec fn unheard(v: SpecServer, g: Seq<Ev>, i: int) -> bool {
         Ev::Recv { now, from, bytes } => bytes.len() <= MAX_RECV && route_spec(v.route, bytes) is NewInitial && now == later_clock(
             v.last_now,
             g.take(i),
-        ) && drew(g, i - 1) && clock_read(v.hist + g.take(i)) && super::frames::untokened(v.cfg, bytes, from, now) && !(initial_adm(
+        ) && drew(g, i - 1) && clock_read(v.hist + g.take(i)) && super::frames::refusable(v.cfg, bytes, from, now) && !(initial_adm(
             v,
             bytes,
             from,

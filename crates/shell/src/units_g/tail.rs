@@ -13,6 +13,8 @@ use super::state::idx_of;
 use super::routes::*;
 use crate::backlog::IdRing;
 use crate::timers::TimerIndex;
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::units::work_due;
 #[cfg(verus_keep_ghost)]
 use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
@@ -402,7 +404,7 @@ pub fn settle<'a, S: QsNeeds<'a>>(
         final(backlog).wf(),
         final(backlog).cap() == old(backlog).cap(),
         final(backlog).items() == old(backlog).items() || final(backlog).items() == old(backlog).items().push(c),
-        final(g).q.view().v_conn_spec().v_phase_spec() is Closed ==> final(backlog).items().contains(c),
+        work_due(final(g).q.view()) ==> final(backlog).items().contains(c),
         // the timer set by the handshake's deadline
         quictls::api::hs_open(final(g).q.view()) ==> final(timers).view().contains_key(c)
             && final(timers).view()[c] <= final(g).q.view().v_conn_spec().v_hs_dl_spec(),
@@ -434,6 +436,9 @@ pub fn settle<'a, S: QsNeeds<'a>>(
     }
     let closed = g.q.is_closed(Tracked(b));
     let held = g.q.has_backlog(Tracked(b));
+    proof {
+        reveal(work_due);
+    }
     if closed || held {
         backlog.push(c, Tracked(b));
         proof {

@@ -1,4 +1,4 @@
-//! What limits each act of a `Life` (docs/areas, mastercheck): the acts no clause limits.
+//! What limits each act of a `Life` (docs/areas, mastercheck): when a packet may be opened or refused.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -7,230 +7,131 @@ use crate::master::*;
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
 use quic::datagram::SpecPlain;
-#[cfg(verus_keep_ghost)]
-use quic::payload::PacketKind;
 
 verus! {
 
-/// An act that opens and sends nothing and gives TLS nothing.
-pub open spec fn quiet(x: Act) -> bool {
-    x is Tick || x is Refused
-}
-
-proof fn lemma_quiet_sent(h: Seq<Ev>, a: Seq<Act>, x: Act)
-    requires
-        quiet(x),
-    ensures
-        frames_out(h, a.push(x)) == frames_out(h, a),
-{
-    assert(a.push(x).drop_last() =~= a);
-    assert(frames_out(h, a.push(x)) =~= frames_out(h, a));
-}
-
-proof fn lemma_quiet_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
-    requires
-        quiet(x),
-    ensures
-        tls(h, cfg, l, a.push(x)) == tls(h, cfg, l, a),
-{
-    assert(a.push(x).drop_last() =~= a);
-}
-
-proof fn lemma_quiet_ours(h: Seq<Ev>, l: Life, a: Seq<Act>, x: Act, cid: Seq<u8>)
-    requires
-        quiet(x),
-    ensures
-        ours(h, l, a.push(x), cid) == ours(h, l, a, cid),
-{
-    let b = a.push(x);
-    lemma_quiet_sent(h, a, x);
-    assert(b.take(a.len() as int) =~= a);
-    if ours(h, l, a, cid) {
-        lemma_ours_in(h, l, a, b, cid);
-    }
-    if ours(h, l, b, cid) {
-        lemma_ours_in(h, l, b, a, cid);
-    }
-}
-
-/// Every datagram sent by `a` is one sent by `b`.
-proof fn lemma_ours_in(h: Seq<Ev>, l: Life, a: Seq<Act>, b: Seq<Act>, cid: Seq<u8>)
-    requires
-        frames_out(h, a) == frames_out(h, b),
-        forall|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is Sent ==> i < b.len() && b[i] == a[i],
-        ours(h, l, a, cid),
-    ensures
-        ours(h, l, b, cid),
-{
-    if exists|i: int, j: int| #![trigger a[i]->Sent_ps[j]] 0 <= i < a.len() && a[i] is Sent && 0 <= j < a[i]->Sent_ps.len()
-        && !(a[i]->Sent_ps[j].kind is OneRtt) && a[i]->Sent_ps[j].scid == cid {
-        let (i, j) = choose|i: int, j: int| #![trigger a[i]->Sent_ps[j]] 0 <= i < a.len() && a[i] is Sent && 0 <= j
-            < a[i]->Sent_ps.len() && !(a[i]->Sent_ps[j].kind is OneRtt) && a[i]->Sent_ps[j].scid == cid;
-        assert(b[i]->Sent_ps[j].scid == cid);
-    }
-}
-
-proof fn lemma_quiet_unprotected(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, d: Seq<u8>, off: nat, k: PacketKind, g: nat,
-    lg: Option<u64>)
-    requires
-        quiet(x),
-    ensures
-        unprotected(h, cfg, l, a.push(x), d, off, k, g, lg) == unprotected(h, cfg, l, a, d, off, k, g, lg),
-{
-    lemma_quiet_tls(h, cfg, l, a, x);
-    let f = |z: Seq<Act>| Seq::new(3, |i: int| if i == quic::conn::space_idx(k) { keys_of(h, cfg, l, z, k, g) } else { None });
-    assert(f(a) =~= f(a.push(x)));
-}
-
-/// No packet of a newer key generation than `gen` has a smaller number than `pn`.
-pub open spec fn in_order(a: Seq<Act>, gen: nat, pn: u64) -> bool {
-    forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { gen: n, p: q, .. } ==> q.kind is OneRtt && n > gen ==> pn < q.pn)
-}
-
-proof fn lemma_quiet_opened(a: Seq<Act>, x: Act, k: PacketKind, gen: nat, pn: u64)
-    requires
-        quiet(x),
-    ensures
-        was_opened(a.push(x), k, pn) == was_opened(a, k, pn),
-        in_order(a.push(x), gen, pn) == in_order(a, gen, pn),
-{
-    let b = a.push(x);
-    assert forall|i: int| 0 <= i < a.len() implies #[trigger] a[i] == b[i] by {}
-    if was_opened(a, k, pn) {
-        let i = choose|i: int| 0 <= i < a.len() && ((#[trigger] a[i]) matches Act::Opened { p: q, .. } && q.kind == k && q.pn == pn);
-        assert(b[i] == a[i]);
-    }
-    if in_order(b, gen, pn) {
-        assert forall|i: int| 0 <= i < a.len() implies ((#[trigger] a[i]) matches Act::Opened { gen: n, p: q, .. } ==> q.kind is OneRtt && n > gen
-            ==> pn < q.pn) by {
-            assert(b[i] == a[i]);
-        }
-    }
-}
-
-/// `taken_ok` rests on the acts only through these.
-proof fn lemma_taken_same(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
-    requires
-        taken_ok(h, cfg, l, a, at, off, gen, seen, p),
-        seen <= b.len(),
-        b.take(seen as int) == a.take(seen as int),
-        forall|i: int| seen <= i < b.len() ==> ((#[trigger] b[i]) matches Act::Opened { at: c, .. } ==> c == at),
-        ours(h, l, b, p.dcid),
-        !was_opened(b, p.kind, p.pn),
-        p.kind is OneRtt ==> in_order(b, gen, p.pn),
-        tls(h, cfg, l, b) == tls(h, cfg, l, a),
-    ensures
-        taken_ok(h, cfg, l, b, at, off, gen, seen, p),
-{
-    assert(keys_of(h, cfg, l, b, p.kind, gen) == keys_of(h, cfg, l, a, p.kind, gen));
-}
-
-proof fn lemma_quiet_after(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
-    requires
-        quiet(x),
-        seen <= a.len(),
-        taken_ok(h, cfg, l, a, at, off, gen, seen, p),
-    ensures
-        taken_ok(h, cfg, l, a.push(x), at, off, gen, seen, p),
-{
-    let b = a.push(x);
-    assert(b.take(seen as int) =~= a.take(seen as int));
-    lemma_quiet_tls(h, cfg, l, a, x);
-    lemma_quiet_ours(h, l, a, x, p.dcid);
-    lemma_quiet_opened(a, x, p.kind, gen, p.pn);
-    assert forall|i: int| seen <= i < b.len() implies ((#[trigger] b[i]) matches Act::Opened { at: c, .. } ==> c == at) by {
-        if i < a.len() {
-            assert(a[i] == b[i]);
-        }
-    }
-    lemma_taken_same(h, cfg, l, a, b, at, off, gen, seen, p);
-}
-
-proof fn lemma_quiet_before(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
-    requires
-        quiet(x),
-        seen <= a.len(),
-        taken_ok(h, cfg, l, a.push(x), at, off, gen, seen, p),
-    ensures
-        taken_ok(h, cfg, l, a, at, off, gen, seen, p),
-{
-    let b = a.push(x);
-    assert(b.take(seen as int) =~= a.take(seen as int));
-    lemma_quiet_tls(h, cfg, l, a, x);
-    lemma_quiet_ours(h, l, a, x, p.dcid);
-    lemma_quiet_opened(a, x, p.kind, gen, p.pn);
-    assert forall|i: int| seen <= i < a.len() implies ((#[trigger] a[i]) matches Act::Opened { at: c, .. } ==> c == at) by {
-        assert(b[i] == a[i]);
-    }
-    lemma_taken_same(h, cfg, l, b, a, at, off, gen, seen, p);
-}
-
-/// MM-14: a packet may be opened before it came: nothing ties `Opened`'s datagram to the turn the act stands in, so if it
-/// may be opened after the clock read `h[c]` it may be opened before it. Its time is then the older one: the round trip its
-/// ACK measures is shorter than any that was (RFC 9002 §5.1: latest_rtt = ack_time - send_time_of_largest_acked), and so
-/// are the probe timeout, the loss delay and the idle timeout that follow.
-pub proof fn lemma_opened_early(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: int, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
+/// MM-3 (fixed): one packet that opens to an error is refused again and again, so that a server that must close and does not
+/// has something to do for `moves` in every turn (RFC 9000 §11.1).
+pub proof fn lemma_refused_again_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
     requires
         a.len() > 0,
-        !(a.last() is Gone),
-        seen <= a.len(),
-        opened_ok(h, cfg, l, a.push(Act::Tick { at: c }), at, off, gen, seen, p),
+        a.last() is Refused,
+        x is Refused,
     ensures
-        act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),
-        time_of(h, a.push(Act::Opened { at, off, gen, seen, p })) == time_of(h, a),
+        !act_ok(h, cfg, l, a, x),
 {
-    let x = Act::Tick { at: c };
-    assert(a.push(x).take(seen as int) =~= a.take(seen as int));
-    lemma_quiet_before(h, cfg, l, a, x, at, off, gen, seen, p);
-    lemma_quiet_unprotected(h, cfg, l, a, x, ev_data(h[at]), off, p.kind, gen, largest_opened(a.take(seen as int), p.kind));
-    assert(opened_ok(h, cfg, l, a, at, off, gen, seen, p));
-    assert(a.push(Act::Opened { at, off, gen, seen, p }).drop_last() =~= a);
+    let c = a.last()->Refused_code;
+    assert(a[a.len() - 1] is Refused);
+    assert(broken(h, cfg, l, a, false, c));
 }
 
-/// MM-3, what is left of it: one packet that opens to an error may be refused again and again, `Refused` using nothing up. A
-/// server that must close, and neither closes nor sleeps, does something for `moves` in every turn: no clause makes it send
-/// its CONNECTION_CLOSE (RFC 9000 §11.1), for `asleep_ok` is asked of a server that sleeps.
-pub proof fn lemma_refused_again(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, code: u64)
+/// MM-14 (fixed): a packet is opened before it came, or after its turn, and a round trip is measured shorter than any was (RFC
+/// 9002 §5.1).
+pub proof fn lemma_opened_early_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
     requires
-        a.len() > 0,
-        !(a.last() is Gone),
-        seen <= a.len(),
-        refused_ok(h, cfg, l, a, at, off, gen, seen, code),
+        last_tick(a) == Some(t),
+        t < tick_of(h, at),
     ensures
-        act_ok(h, cfg, l, a, Act::Refused { at, off, gen, seen, code }),
-        refused_ok(h, cfg, l, a.push(Act::Refused { at, off, gen, seen, code }), at, off, gen, seen, code),
+        !act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),
 {
-    let x = Act::Refused { at, off, gen, seen, code };
-    let b = a.push(x);
-    assert(b.take(seen as int) =~= a.take(seen as int));
-    let p = choose|p: SpecPlain| #[trigger] taken_ok(h, cfg, l, a, at, off, gen, seen, p) && unprotected(
-        h,
-        cfg,
-        l,
-        a,
-        ev_data(h[at]),
-        off,
-        p.kind,
-        gen,
-        largest_opened(a.take(seen as int), p.kind),
-    ) == Err::<(Option<SpecPlain>, nat), (u64, SpecPlain)>((code, p));
-    lemma_quiet_after(h, cfg, l, a, x, at, off, gen, seen, p);
-    lemma_quiet_unprotected(h, cfg, l, a, x, ev_data(h[at]), off, p.kind, gen, largest_opened(a.take(seen as int), p.kind));
-    assert(taken_ok(h, cfg, l, b, at, off, gen, seen, p));
 }
 
-/// Both findings, for `account::lemma_account_findings`.
-pub proof fn lemma_act_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, c: int, x: Act)
+//= https://www.rfc-editor.org/rfc/rfc9001#section-5.7
+//# Received
+//# packets protected with 1-RTT keys MAY be stored and later decrypted
+//# and used once the handshake is complete.
+/// MM-49, too strict: such a packet, kept until the handshake completed in a later turn, may not be opened then. Ours keeps one
+/// datagram so (`stash_after`) and opens it in the pump that ends the handshake (`took_stash`).
+pub proof fn lemma_kept_packet_lost(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
+    requires
+        last_tick(a) == Some(t),
+        tick_of(h, at) < t,
+        a.len() > 0 && !(a.last() is Gone),
+        p.kind is OneRtt,
+        opened_ok(h, cfg, l, a, at, off, gen, seen, p),
+    ensures
+        !act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),
 {
-    if a.len() > 0 && !(a.last() is Gone) {
-        match x {
-            Act::Opened { at, off, gen, seen, p } => if seen <= a.len() && opened_ok(h, cfg, l, a.push(Act::Tick { at: c }), at, off, gen, seen, p) {
-                lemma_opened_early(h, cfg, l, a, c, at, off, gen, seen, p);
-            },
-            Act::Refused { at, off, gen, seen, code } => if seen <= a.len() && refused_ok(h, cfg, l, a, at, off, gen, seen, code) {
-                lemma_refused_again(h, cfg, l, a, at, off, gen, seen, code);
-            },
-            _ => {},
+}
+
+/// The PTOs of the addresses packets were opened from, when none was opened.
+proof fn lemma_no_longest(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, n: nat)
+    requires
+        n <= a.len(),
+        forall|i: int| 0 <= i < a.len() ==> !((#[trigger] a[i]) is Opened),
+    ensures
+        longest_ptos(h, cfg, l, a, n) == 0,
+    decreases n,
+{
+    if n > 0 {
+        lemma_no_longest(h, cfg, l, a, (n - 1) as nat);
+        assert(!(a[n - 1] is Opened));
+    }
+}
+
+/// The end of a life that a refused packet began: due at once, and over three PTOs later.
+proof fn lemma_refused_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool)
+    requires
+        a.len() == 1,
+        a[0] is Refused,
+    ensures
+        ending(h, cfg, l, a),
+        end_at(h, cfg, l, a, long) == Some(time_of(h, a) + kept_for(h, cfg, l, a, long)),
+{
+    assert(broken(h, cfg, l, a, false, a[0]->Refused_code));
+    assert(must_close(h, cfg, l, a));
+    assert(end_at(h, cfg, l, a.drop_last(), long) is None);
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2
+//# These states SHOULD persist for at least three times the current PTO
+//# interval as defined in [QUIC-RECOVERY].
+/// MM-48, too strict: a life begun by a refused packet has no `Opened`, so `longest_ptos` is 0 and its closing period is due as
+/// it begins, while `gone_ok` keeps it for three PTOs: the server may neither sleep through them nor drop it. `y` is what it did
+/// since, its CONNECTION_CLOSE say.
+pub proof fn lemma_refused_birth_wakes(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Act, y: Act, until: Option<u64>)
+    requires
+        x is Refused,
+        until matches Some(u) ==> time_of(h, Seq::empty().push(x)) < u,
+    ensures
+        ({
+            let a = Seq::empty().push(x).push(y);
+            &&& ending(h, cfg, l, a) ==> !asleep_ok(h, cfg, l, a, until)
+            &&& end_at(h, cfg, l, a, false) == Some(time_of(h, Seq::empty().push(x)) + three_ptos(h, cfg, l, Seq::empty().push(x)))
+        }),
+{
+    let b = Seq::<Act>::empty().push(x);
+    let a = b.push(y);
+    assert(a.drop_last() =~= b);
+    lemma_refused_end(h, cfg, l, b, true);
+    lemma_refused_end(h, cfg, l, b, false);
+    lemma_no_longest(h, cfg, l, b, 1);
+    let t = time_of(h, b) as int;
+    assert(end_at(h, cfg, l, a, true) == Some(t));
+    if ending(h, cfg, l, a) {
+        assert(due_at(h, cfg, l, a, t));
+    }
+}
+
+/// The findings of this file, for `account::lemma_account_findings`.
+pub proof fn lemma_act_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, y: Act, until: Option<u64>)
+{
+    if x is Refused && (until matches Some(u) ==> time_of(h, Seq::empty().push(x)) < u) {
+        lemma_refused_birth_wakes(h, cfg, l, x, y, until);
+    }
+    if let Act::Opened { at, off, gen, seen, p } = y {
+        if last_tick(a) is Some && tick_of(h, at) < last_tick(a)->0 && a.len() > 0 && !(a.last() is Gone) && p.kind is OneRtt && opened_ok(
+            h,
+            cfg,
+            l,
+            a,
+            at,
+            off,
+            gen,
+            seen,
+            p,
+        ) {
+            lemma_kept_packet_lost(h, cfg, l, a, last_tick(a)->0, at, off, gen, seen, p);
         }
     }
 }

@@ -185,6 +185,7 @@ quic::lemma_sat_open_inv1
 quic::lemma_sat_open_inv_a
 quic::lemma_sat_open_inv_b
 quic::lemma_sat_open_limits
+quic::lemma_sat_open_send
 quic::lemma_sat_open_timers
 quic::lemma_sat_open_tx
 quic::lemma_sat_rec_amended
@@ -198,6 +199,7 @@ quic::lemma_sat_teardown
 quic::lemma_sat_timers
 quic::lemma_sat_tls
 quic::lemma_sat_took
+quic::lemma_sat_took_one
 quic::lemma_slot_next
 quic::lemma_step_free_teardown
 quic::lemma_step_on_tls_alert

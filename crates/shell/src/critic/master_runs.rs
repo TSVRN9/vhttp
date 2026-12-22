@@ -116,9 +116,9 @@ proof fn lemma_opened_recv(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at
     assert(taken_ok(h, cfg, l, a, at, off, gen, seen, p));
 }
 
-proof fn lemma_refused_recv(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, code: u64)
+proof fn lemma_refused_recv(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: quic::datagram::SpecPlain, code: u64)
     requires
-        refused_ok(h, cfg, l, a, at, off, gen, seen, code),
+        refused_ok(h, cfg, l, a, at, off, gen, seen, p, code),
     ensures
         0 <= at < h.len(),
         h[at] is Recv,
@@ -138,8 +138,8 @@ pub proof fn lemma_first_act(h: Seq<Ev>, cfg: SpecConfig, l: Life, x: Act)
         Act::Opened { at, off, gen, seen, p } => {
             lemma_opened_recv(h, cfg, l, Seq::empty(), at, off, gen, seen, p);
         },
-        Act::Refused { at, off, gen, seen, code } => {
-            lemma_refused_recv(h, cfg, l, Seq::empty(), at, off, gen, seen, code);
+        Act::Refused { at, off, gen, seen, p, code } => {
+            lemma_refused_recv(h, cfg, l, Seq::empty(), at, off, gen, seen, p, code);
         },
         _ => {},
     }
@@ -160,8 +160,8 @@ proof fn lemma_sent_after(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, y: 
         Act::Opened { at, off, gen, seen, p } => {
             lemma_opened_recv(h, cfg, l, a, at, off, gen, seen, p);
         },
-        Act::Refused { at, off, gen, seen, code } => {
-            lemma_refused_recv(h, cfg, l, a, at, off, gen, seen, code);
+        Act::Refused { at, off, gen, seen, p, code } => {
+            lemma_refused_recv(h, cfg, l, a, at, off, gen, seen, p, code);
         },
         Act::Sent { at, ps, gens } => {
             lemma_sent_before(h, cfg, l, a, at, ps, gens);

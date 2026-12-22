@@ -35,6 +35,9 @@ impl Connection {
             }
             proof {
                 s.lemma_measure();
+                if o.wf_ev() {
+                    s.lemma_heap_ev_bytes(event_views(o.events@));
+                }
             }
             self.dead = Some(s.into_dead());
         }
@@ -73,7 +76,7 @@ impl Connection {
             assert(event_views(self.events@) =~= Seq::<SpecStreamEvent>::empty());
             assert(crate::streams::sev_bytes(Seq::<SpecStreamEvent>::empty()) == 0);
             assert(crate::streams::ev_bytes(self.events@) == 0);
-            assert(parts::wf_ev(self.streams, self.events@, self.peer_tp is None));
+            assert(parts::wf_ev(self.streams, self.dead, self.events@, self.peer_tp is None));
         }
     }
 
@@ -250,11 +253,13 @@ impl Connection {
         ensures
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            conn_rx_ended(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_close(old(self).view_spec(), final(self).view_spec()),
             Self::close_ensures(*old(self), *final(self), code, app, reason, now),
             // QS-4b (G1): the streams close with no event (RFC 9000 §10; `conn_peer_step`'s `Some` to `None` arm).
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_hist_step(old(self).view_spec(), final(self).view_spec(), ISet::empty(), None),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
@@ -265,7 +270,7 @@ impl Connection {
                 Connection::lemma_conn_opened(o, *self);
             }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); }
+        proof { lemma_rs_kept_view(o_rk, *self); Connection::lemma_rx_ended_kept(o_rk, *self); }
         r_rk
     }
 
@@ -385,6 +390,30 @@ impl Connection {
                 None => 25,
             },
         )
+    }
+
+    /// What the peer's parameters say of its ACK frames (`AckTp`); the defaults (§18.2) until TLS delivers them.
+    pub open(super) spec fn peer_ack_tp_spec(&self) -> crate::api::recovery::AckTp {
+        crate::api::recovery::AckTp {
+            mad: self.peer_mad_spec(),
+            exp: match self.peer_tp {
+                Some(t) => t.ack_delay_exponent,
+                None => 3u64,
+            },
+        }
+    }
+
+    pub(super) fn peer_ack_tp(&self) -> (r: crate::api::recovery::AckTp)
+        ensures
+            r == self.peer_ack_tp_spec(),
+    {
+        crate::api::recovery::AckTp {
+            mad: self.peer_mad(),
+            exp: match &self.peer_tp {
+                Some(t) => t.ack_delay_exponent,
+                None => 3,
+            },
+        }
     }
 
     /// The current 1-RTT probe timeout (RFC 9002 §6.2.1; QC6CUT5-R2, ruling QC6CUT6-R6): the largest of `rs`'s over the
@@ -564,7 +593,7 @@ impl Connection {
         requires
             old(self).wf(),
             !(k is OneRtt),
-            old(self).settled(),
+            old(self).pend@ == pend_empty(),
             old(bud).n() >= c_disc_one(),
         ensures
             // The frame (G2).
@@ -575,7 +604,8 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).paths == old(self).paths,
             final(self).wf(),
-            final(self).settled(),
+            final(self).pend@ == pend_empty(),
+            old(self).settled() || k is Initial ==> final(self).settled(),
             !final(self).live(k),
             k is Initial ==> final(self).live(PacketKind::Handshake) == old(self).live(
                 PacketKind::Handshake,

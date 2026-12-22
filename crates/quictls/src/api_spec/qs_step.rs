@@ -15,7 +15,13 @@ use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
 use quic::api_spec::h3s_compose::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::api_spec::pipe_step::accept_datagram_step;
+use quic::api_spec::pipe_step::{accept_datagram_step, allowed_accept_err};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quic::header::rfc_long_header;
+#[allow(unused_imports)]
+use quic::header::{LongType, SpecHeader};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use crate::keys::rfc_initial_keys;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_step::conn_step_backlog_step;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -103,7 +109,9 @@ pub open spec fn transmit_step(
     r: Option<PathId>,
     out: Seq<u8>,
 ) -> bool {
-    exists|m: SpecQuicServer| #[trigger] qs_aead_close(qs_initiate(old, now), m, now) && qs_tx_kp(m, now, new, r, out)
+    &&& exists|m: SpecQuicServer| #[trigger] qs_aead_close(qs_initiate(old, now), m, now) && qs_tx_kp(m, now, new, r, out)
+    // C34 (ruling COORD-R6): every request h3 lets the application answer is held, every byte h3 emitted sent or queued.
+    &&& h3s_held_ok(new.h3s)
 }
 
 /// `accept`'s fresh glue state around the accepted connection `c`: TLS at its start, nothing fed, no stash, no log.
@@ -118,6 +126,20 @@ pub open spec fn accept_fresh(s: SpecQuicServer, c: SpecConn) -> bool {
     // Nothing heard on any stream, nothing written.
     &&& forall|j: u64| #[trigger] s.h3s.v_heard(j) == Seq::<u8>::empty()
     &&& forall|j: u64| #[trigger] s.h3s.v_emitted(j) == Seq::<u8>::empty()
+}
+
+/// The Initial keys of the client's datagram `d` (RFC 9001 §5.2: from the Destination Connection ID of its first Initial),
+/// in the key slots of a fresh connection.
+#[verifier::opaque]
+pub open spec fn accept_keys(d: Seq<u8>) -> Seq<Option<SpecKeyPair>> {
+    seq![
+        match rfc_long_header(d) {
+            Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. }) => Some(rfc_initial_keys(dcid)),
+            _ => None,
+        },
+        None,
+        None,
+    ]
 }
 
 /// `accept(d, path, now, r, tp) -> (q, ev)`: today's ensures; and a connection only through `accept_datagram` under
@@ -137,6 +159,8 @@ pub open spec fn accepted_ok(
     &&& ev.len() <= qs_ev_cap()
     &&& res matches Some(q) ==> exists|k: Seq<Option<SpecKeyPair>>, c: SpecConn, s1: SpecQuicServer, s2: SpecQuicServer|
         #[trigger] accept_mid_kp(d, path, now, r, tp, q, ev, k, c, s1, s2)
+    // Refused only for a reason of `allowed_accept_err`.
+    &&& res is None ==> allowed_accept_err(d, tp, accept_keys(d))
     // C34 (ruling COORD-R6): nothing owed yet is lost.
     &&& res matches Some(q) ==> h3s_held_ok(q.h3s)
 }
@@ -154,7 +178,7 @@ pub open spec fn accept_mid(
     s1: SpecQuicServer,
     s2: SpecQuicServer,
 ) -> bool {
-    &&& k.len() == 3 && k[1] is None && k[2] is None
+    &&& k == accept_keys(d) && k.len() == 3 && k[1] is None && k[2] is None
     &&& accept_datagram_step(d, path, now, r.conn, tp, k, Some(c))
     &&& accept_fresh(s1, c)
     &&& s1.keys == k
@@ -223,6 +247,8 @@ pub open spec fn pump_mid(old: SpecQuicServer, now: u64, r: SpecRand, new: SpecQ
     &&& qs_kp_glue(old, v1)
     &&& pump_feed(v1, v2, now, r)
     &&& qs_kp_glue(v1, v2)
+    // The CRYPTO feed keeps the stash: the datagram refed is the one stashed.
+    &&& v2.stash == v1.stash
     &&& pump_refeed(v2, v3, now, r)
     &&& qs_ensures_settle(v3, new, Seq::empty(), ev)
     &&& qs_kp_glue(v3, new)
@@ -245,6 +271,8 @@ pub open spec fn pump_step(
     &&& ev.len() <= qs_ev_cap()
     // N7 (COORD-R3b): no path the connection has not received on (the stash's refeed may admit the stash's).
     &&& qs_paths(new).subset_of(qs_paths(old))
+    // A connection no longer open stays so (RFC 9000 §10).
+    &&& new.v_conn_spec().v_phase_spec() is Open ==> old.v_conn_spec().v_phase_spec() is Open
     // Acceptance (rule 5): on an open connection, every close is one of these steps', with its code.
     &&& old.v_conn_spec().v_phase_spec() is Open ==> exists|v1: SpecQuicServer, v2: SpecQuicServer, v3: SpecQuicServer|
         #[trigger] pump_mid(old, now, r, new, ev, v1, v2, v3)

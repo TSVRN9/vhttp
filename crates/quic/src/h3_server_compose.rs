@@ -56,6 +56,39 @@ pub proof fn lemma_h3s_fed_push(
     assert(evs.push(e).last() == e);
 }
 
+/// Nothing fed, nothing emitted.
+pub proof fn lemma_h3s_fed_em_none(h: SpecH3, m: spec_fn(u64) -> Seq<u8>)
+    ensures
+        h3s_fed_em(h, m, Seq::empty(), h, m),
+{
+    reveal(h3s_fed_em);
+}
+
+/// `lemma_h3s_fed_push`, with what h3 emitted.
+pub proof fn lemma_h3s_fed_em_push(
+    h0: SpecH3,
+    m0: spec_fn(u64) -> Seq<u8>,
+    evs: Seq<SpecStreamEvent>,
+    hm: SpecH3,
+    mm: spec_fn(u64) -> Seq<u8>,
+    e: SpecStreamEvent,
+    h1: SpecH3,
+    m1: spec_fn(u64) -> Seq<u8>,
+    o0: Seq<Output>,
+    o1: Seq<Output>,
+)
+    requires
+        h3s_fed_em(h0, m0, evs, hm, mm),
+        v_one_call(hm, h1, e, o0, o1),
+        h3s_em_step(mm, h3::conn::added(o0, o1), m1),
+    ensures
+        h3s_fed_em(h0, m0, evs.push(e), h1, m1),
+{
+    reveal(h3s_fed_em);
+    assert(evs.push(e).drop_last() =~= evs);
+    assert(evs.push(e).last() == e);
+}
+
 // =====================================================================================================================
 // The glue's relations from the connection's steps
 // =====================================================================================================================
@@ -202,21 +235,20 @@ pub proof fn lemma_h3s_cost_covers()
     crate::h3_server_api::lemma_h3s_cost_values();
 }
 
-/// T7 bottom-up: the glue's cap holds the connection's, h3's and its own (the pending queue's entries and the write
-/// history, 1 MiB); h3's cap holds the stream buffers the transport admits: every request stream's at `2 ·
-/// REQ_BUF_CAP` and every peer uni stream's at `2 · UNI_BUF_CAP` (BQF's fixed buffers, made at creation), at most
-/// `MAX_LOCAL_STREAMS` of each (our `initial_max_streams_*`, `local_tp_ok`), and 1 MiB for its tables; and the held
+/// T7 bottom-up: the glue's cap holds the connection's, h3's and its own (the pending queue's bytes, 1 MiB, its slots
+/// and the glue's fields, `h3s_fixed`); h3's cap
+/// holds its stream tables full (`h3_conn_parts`: `H3_MAX_PEER_STREAMS` request and `H3_MAX_PEER_UNI` uni streams); and the held
 /// request heads (C34, ruling REQ2-R2: at most `H3_MAX_PEER_STREAMS`, `held_max`). The connection's cap covers
 /// recovery's.
 pub proof fn lemma_h3s_mem_parts()
     ensures
         crate::api::cost::conn_mem_cap() + h3::api::mem_h3() + 0x10_0000 + crate::h3s_held::held_max()
-            <= crate::h3_server_api::mem_h3s(),
-        (crate::streams::MAX_LOCAL_STREAMS as nat) * (2 * (h3::request::REQ_BUF_CAP as nat) + 2 * (
-        h3::uni::UNI_BUF_CAP as nat)) + 0x10_0000 <= h3::api::mem_h3(),
+            + crate::h3s_glue::h3s_fixed() <= crate::h3_server_api::mem_h3s(),
+        h3::conn::h3_conn_parts() <= h3::api::mem_h3(),
         crate::api::cost::rec_mem_cap() <= crate::api::cost::conn_mem_cap(),
 {
     crate::api::cost::lemma_rec_mem_within_conn();
+    h3::conn::lemma_h3_conn_parts();
     crate::api::cost::lemma_conn_cost_values();
     h3::api::lemma_h3_cost_values();
     crate::h3_server_api::lemma_h3s_cost_values();
@@ -225,10 +257,11 @@ pub proof fn lemma_h3s_mem_parts()
 
 /// h3's stream-count requires (`H3Api::on_stream_data`, ruling G1) names the transport's limit: the peer streams of
 /// each type our transport parameters and MAX_STREAMS credit allow (`initial_max_streams_bidi`/`_uni` <=
-/// `MAX_LOCAL_STREAMS`, `local_tp_ok`; RFC 9000 §4.6).
+/// `MAX_LOCAL_STREAMS`/`MAX_LOCAL_UNI`, `local_tp_ok`; RFC 9000 §4.6).
 pub proof fn lemma_h3_peer_streams()
     ensures
         crate::streams::MAX_LOCAL_STREAMS == h3::limits::H3_MAX_PEER_STREAMS,
+        crate::streams::MAX_LOCAL_UNI == h3::limits::H3_MAX_PEER_UNI,
 {
 }
 

@@ -79,7 +79,7 @@ proof fn lemma_unmeasured(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to:
 }
 
 /// The closing period runs from the first act: every act of the turn has its time.
-proof fn lemma_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, read: u64)
+proof fn lemma_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, read: u64, long: bool)
     requires
         1 <= a.len() <= 2,
         a[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
@@ -88,12 +88,16 @@ proof fn lemma_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: Spec
         p.frames == seq![SpecFrame::Crypto { offset: 0, data: ch }],
         tls(h, cfg, l, a).1.len() == 0,
     ensures
-        time_of(h, a) + three_ptos(h, cfg, l, a) == read + first_closing(),
+        time_of(h, a) + kept_for(h, cfg, l, a, long) == read + first_closing(),
 {
     lemma_unmeasured(h, cfg, l, a, current_path(h, cfg, l, a), p, ch);
+    lemma_unmeasured(h, cfg, l, a, ev_peer(h[3]), p, ch);
     lemma_first_period();
     assert(peer_params(tls(h, cfg, l, a).1) is None);
     assert(their_mad(tls(h, cfg, l, a).1) == 25_000);
+    assert(longest_ptos(h, cfg, l, a, 0) == 0);
+    assert(longest_ptos(h, cfg, l, a, 1) == first_closing());
+    assert(longest_ptos(h, cfg, l, a, a.len()) == first_closing());
     if a.len() == 2 {
         assert(a.drop_last().last() == a[0]);
         assert(time_of(h, a.drop_last()) == read);
@@ -101,7 +105,7 @@ proof fn lemma_period(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: Spec
 }
 
 /// The connection's end is that period after the packet that broke it, from the act that shows it broken on.
-proof fn lemma_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, read: u64)
+proof fn lemma_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, read: u64, long: bool)
     requires
         a.len() == 2,
         a[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p }),
@@ -110,27 +114,18 @@ proof fn lemma_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPla
         ch.len() == 241 && ch[0] != tls::codes::HT_CLIENT_HELLO,
         p.frames == seq![SpecFrame::Crypto { offset: 0, data: ch }],
     ensures
-        end_at(h, cfg, l, a) == Some(read + first_closing()),
+        end_at(h, cfg, l, a, long) == Some(read + first_closing()),
 {
     lemma_alert_stops(h, cfg, l, a, ch);
     lemma_alert_owed(h, cfg, l, a);
     lemma_is_ending(h, cfg, l, a);
     let b = a.drop_last();
     lemma_no_tls(h, cfg, l, b);
-    lemma_no_end(h, cfg, l, b.drop_last());
-    lemma_period(h, cfg, l, a, p, ch, read);
-    lemma_period(h, cfg, l, b, p, ch, read);
-    lemma_end_step(h, cfg, l, b, read + first_closing());
-    lemma_end_step(h, cfg, l, a, read + first_closing());
-}
-
-proof fn lemma_is_ending(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
-    requires
-        broken(h, cfg, l, a, false, tls::codes::ALERT_UNEXPECTED_MESSAGE),
-    ensures
-        ending(h, cfg, l, a),
-{
-    assert(must_close(h, cfg, l, a));
+    lemma_no_end(h, cfg, l, b.drop_last(), long);
+    lemma_period(h, cfg, l, a, p, ch, read, long);
+    lemma_period(h, cfg, l, b, p, ch, read, long);
+    lemma_end_step(h, cfg, l, b, read + first_closing(), long);
+    lemma_end_step(h, cfg, l, a, read + first_closing(), long);
 }
 
 proof fn lemma_no_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>)
@@ -144,32 +139,32 @@ proof fn lemma_no_tls(h: Seq<Ev>, cfg: SpecConfig, l: Life, b: Seq<Act>)
     assert(tls(h, cfg, l, b.drop_last()).1.len() == 0);
 }
 
-proof fn lemma_no_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+proof fn lemma_no_end(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, long: bool)
     requires
         a.len() == 0,
     ensures
-        end_at(h, cfg, l, a) is None,
+        end_at(h, cfg, l, a, long) is None,
 {
 }
 
 /// The end begins with `a`, or began before it with the same time.
-proof fn lemma_end_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: int)
+proof fn lemma_end_step(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, e: int, long: bool)
     requires
         a.len() > 0,
-        end_at(h, cfg, l, a.drop_last()) matches Some(t) ==> t == e,
-        time_of(h, a) + three_ptos(h, cfg, l, a) == e,
+        end_at(h, cfg, l, a.drop_last(), long) matches Some(t) ==> t == e,
+        time_of(h, a) + kept_for(h, cfg, l, a, long) == e,
     ensures
-        end_at(h, cfg, l, a) matches Some(t) ==> t == e,
-        ending(h, cfg, l, a) ==> end_at(h, cfg, l, a) == Some(e),
+        end_at(h, cfg, l, a, long) matches Some(t) ==> t == e,
+        ending(h, cfg, l, a) ==> end_at(h, cfg, l, a, long) == Some(e),
 {
 }
 
 /// An end once reached stays.
-proof fn lemma_end_stays(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act)
+proof fn lemma_end_stays(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act, long: bool)
     requires
-        end_at(h, cfg, l, a) is Some,
+        end_at(h, cfg, l, a, long) is Some,
     ensures
-        end_at(h, cfg, l, a.push(x)) == end_at(h, cfg, l, a),
+        end_at(h, cfg, l, a.push(x), long) == end_at(h, cfg, l, a, long),
 {
     assert(a.push(x).drop_last() =~= a);
 }
@@ -188,17 +183,17 @@ pub open spec fn parted(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: 
 }
 
 /// The three acts of the turn that closed it.
-proof fn lemma_closed(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, w: Seq<u8>)
+proof fn lemma_closed(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr, d: Seq<u8>, w: Seq<u8>, long: bool)
     requires
         alert_first(h, cfg, l, p, ch, read, pool, from, d, w),
     ensures
-        end_at(h, cfg, l, l.acts.take(3)) == Some(read + first_closing()),
+        end_at(h, cfg, l, l.acts.take(3), long) == Some(read + first_closing()),
         closed_by_us(h, l.acts.take(3)) is Some,
 {
     let b = l.acts.take(2);
     assert(l.acts.take(3) =~= b.push(l.acts[2]));
-    lemma_end(h, cfg, l, b, p, ch, read);
-    lemma_end_stays(h, cfg, l, b, l.acts[2]);
+    lemma_end(h, cfg, l, b, p, ch, read, long);
+    lemma_end_stays(h, cfg, l, b, l.acts[2], long);
     lemma_close_seen(h, b, b_close(pool, p.scid), 4, Seq::empty().push(0));
 }
 
@@ -228,7 +223,7 @@ proof fn lemma_sleeps(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: Se
     reveal(asleep_fine);
     let g = h.take(5);
     assert(alert_first(g, cfg, l, p, ch, read, pool, from, d, w));
-    lemma_closed(g, cfg, l, p, ch, read, pool, from, d, w);
+    lemma_closed(g, cfg, l, p, ch, read, pool, from, d, w, true);
     assert(ending(g, cfg, l, l.acts.take(3)));
 }
 
@@ -240,8 +235,8 @@ proof fn lemma_dropped(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain, ch: S
         gone_ok(h, cfg, l, l.acts.take(4)),
 {
     let a = l.acts.take(3);
-    lemma_closed(h, cfg, l, p, ch, read, pool, from, d, w);
-    lemma_end_stays(h, cfg, l, a, l.acts[3]);
+    lemma_closed(h, cfg, l, p, ch, read, pool, from, d, w, false);
+    lemma_end_stays(h, cfg, l, a, l.acts[3], false);
     assert(l.acts.take(4) =~= a.push(l.acts[3]));
     assert(time_of(h, l.acts.take(4)) == later);
 }
@@ -390,6 +385,7 @@ proof fn lemma_parted_life(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         l.acts.len() == 5,
         forall|i: int| 0 <= i < 5 && i != 3 ==> !((#[trigger] l.acts[i]) is Tick),
         tokens_fine(h, l),
+        !l.out.contains_key(3),
         acts_fine(h, cfg, l),
     ensures
         life_fine(h, cfg, l),

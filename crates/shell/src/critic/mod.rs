@@ -29,7 +29,7 @@ pub mod timers;
 #[cfg(verus_keep_ghost)]
 use crate::compose::explained;
 #[cfg(verus_keep_ghost)]
-use crate::master::{Act, Fr, Life};
+use crate::master::{Act, Life};
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
@@ -47,17 +47,13 @@ use quic::api_spec::conn_view::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::critic as conn;
 #[cfg(verus_keep_ghost)]
-use quic::datagram::{SpecOutDatagram, SpecPlain};
+use quic::datagram::SpecPlain;
 #[cfg(verus_keep_ghost)]
 use quic::lifecycle::Lifecycle;
 #[cfg(verus_keep_ghost)]
 use quic::route::SpecRoute;
 #[cfg(verus_keep_ghost)]
-use h3::message::SpecRequest;
-#[cfg(verus_keep_ghost)]
 use quic::api_spec::h3s_compose::h3s_step_pump;
-#[cfg(verus_keep_ghost)]
-use quic::h3_server_api::SendError;
 #[cfg(verus_keep_ghost)]
 use quic::aead::SpecKeyPair;
 #[cfg(verus_keep_ghost)]
@@ -65,7 +61,7 @@ use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_kp::receive_mid_kp;
 #[cfg(verus_keep_ghost)]
-use quictls::api_spec::qs_step::{receive_step, send_body_step};
+use quictls::api_spec::qs_step::receive_step;
 #[cfg(verus_keep_ghost)]
 use quictls::api_spec::qs_view::*;
 #[cfg(verus_keep_ghost)]
@@ -88,18 +84,17 @@ pub proof fn lemma_open_findings(
     rnd: SpecRand,
     t: SpecServer,
     c: ConnId,
-    x: (u64, SpecRequest, PathId, SpecQuicServer, Seq<AppEvent>, SpecKeyPair, (Seq<u8>, Seq<u8>)),
+    x: (u64, PathId, SpecQuicServer, Seq<AppEvent>, SpecKeyPair, (Seq<u8>, Seq<u8>)),
     mids: (SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer),
-    y: (SpecConn, SpecConn, usize, Seq<SpecPlain>, Option<(u64, SpecPlain)>, Seq<u8>, Lifecycle, SpecOutDatagram, (int, int)),
-    z: Result<usize, SendError>,
-    w: (Life, Seq<Act>, (int, int), (u64, u64), Seq<Fr>, SpecOutPacket, (Seq<u8>, Seq<u8>)),
+    y: (SpecConn, SpecConn, usize, Seq<SpecPlain>, Option<(u64, SpecPlain)>, Seq<u8>, Lifecycle),
+    w: (Life, Seq<Act>, (int, int), (u64, u64), SpecOutPacket),
 ) {
-    account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4, w.5, w.6);
-    lemma_open_slot_findings(v, c, x.0, x.1, d, from, now, rnd, x.2, x.3, x.4, mids, x.5, x.6, z);
-    lemma_open_conn_findings(y.0, y.1, x.2, y.2, y.3, y.4, now, y.5, y.6, y.7, y.8);
+    account::lemma_account_findings(h, cfg, w.0, w.1, w.2, w.3, w.4);
+    lemma_open_slot_findings(v, c, d, from, now, rnd, x.1, x.2, x.3, mids, x.4, x.5);
+    lemma_open_conn_findings(y.0, y.1, x.1, y.2, y.3, y.4, now, y.5, y.6);
     if silent::mute(h, cfg) && silent::no_vn(h, route_empty()) {
         silent::lemma_silent_deaf(h, cfg);
-        if d.len() <= MAX_RECV && g.len() > 0 && silent::drew(g, 0) && !(route_spec(route_empty(), d) is VersionNegotiation) && frames::untokened(
+        if d.len() <= MAX_RECV && g.len() > 0 && silent::drew(g, 0) && !(route_spec(route_empty(), d) is VersionNegotiation) && frames::refusable(
             cfg,
             d,
             from,
@@ -116,9 +111,6 @@ pub proof fn lemma_open_findings(
         runs::lemma_good_vn(cfg, now, d, from, true);
     }
     master_runs::lemma_master_good_vn(cfg, now, d, from, true);
-    if route_spec(v.route, d) is NewInitial && v.slots == Map::<ConnId, SpecSlot>::empty() && frames::untokened(v.cfg, d, from, now) {
-        frames::lemma_every_initial_refused(v, d, from, now, rnd);
-    }
     if frames::timed(v, c, now, rnd, t) {
         frames::lemma_timer_unwinds(v, c, now, rnd, t, 0, 0, 0);
     }
@@ -139,12 +131,10 @@ pub proof fn lemma_open_findings(
     }
 }
 
-/// `lemma_open_findings` for a slot's relations (MC-14 to MC-17, MC-27, MC-28).
+/// `lemma_open_findings` for a slot's relations (MC-14 to MC-17, MC-28).
 proof fn lemma_open_slot_findings(
     s: SpecServer,
     c: ConnId,
-    id: u64,
-    req: SpecRequest,
     d: Seq<u8>,
     from: Addr,
     now: u64,
@@ -155,11 +145,7 @@ proof fn lemma_open_slot_findings(
     mids: (SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer, SpecQuicServer),
     k: SpecKeyPair,
     sec: (Seq<u8>, Seq<u8>),
-    a: Result<usize, SendError>,
 ) {
-    if a is Ok && send_body_step(s.slots[c].q, id, d, true, new, ev, a) {
-        http::lemma_body_forgets_requests(s.slots[c].q, id, d, true, new, ev, a);
-    }
     if h3s_step_pump(s.slots[c].q.h3s, new.h3s, Seq::empty(), ev) {
         http::lemma_pump_swaps_queue(s.slots[c].q.h3s, new.h3s, Seq::empty(), ev, Seq::empty(), new.h3s.held);
     }
@@ -179,7 +165,7 @@ proof fn lemma_open_slot_findings(
     }
 }
 
-/// `lemma_open_findings` for the connection's relations (MC-18 to MC-20, MC-29).
+/// `lemma_open_findings` for the connection's relations (MC-18 to MC-20).
 proof fn lemma_open_conn_findings(
     old: SpecConn,
     new: SpecConn,
@@ -190,13 +176,7 @@ proof fn lemma_open_conn_findings(
     now: u64,
     rand: Seq<u8>,
     lc: Lifecycle,
-    dg: SpecOutDatagram,
-    at: (int, int),
 ) {
-    if conn_step_poll_transmit(old, new, now, Some(dg)) && 0 <= at.0 < dg.packets.len() && 0 <= at.1
-        < dg.packets[at.0].frames.len() && conn::tells(dg.packets[at.0].frames[at.1], rand) {
-        conn::lemma_poll_sends_other_bytes(old, new, now, dg, at.0, at.1, rand);
-    }
     if conn_step_poll_transmit(old, new, now, None) && lc.phase_spec() is Closed && old.v_phase_spec() is Open {
         conn::lemma_poll_closes_silently(old, new, now, lc);
     }

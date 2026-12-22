@@ -27,6 +27,8 @@ use quic::api_spec::p10a::{Admission, Token};
 use quictls::api::{hs_dl_kept, hs_open};
 #[allow(unused_imports)]
 use quic::datagram::{PathId, MAX_DATAGRAM};
+#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
+use quic::handshake::local_tp_ok;
 use quic::h3_server_api::SendError;
 #[cfg(verus_keep_ghost)]
 use quic::h3_server_api::{h3s_held_ok, h3s_next_req};
@@ -348,10 +350,19 @@ pub open spec fn accepted(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd
             == Map::empty().insert(0, from) && new.slots[c].started == now && units_frame(old, new, Some(c))
 }
 
-/// The connection refused `d` (`accept` returned none).
+/// The connection refused `d` (`accept` returned none: `allowed_accept_err`), and not for the server's own transport
+/// parameters, which are ones it can run.
 pub open spec fn accept_refused(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand) -> bool {
     exists|tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
-        tp_for(tp, old.cfg.params, token_od(old, d, from, now)) && #[trigger] accepted_ok(d, 0, now, rnd, tp, None, ev)
+        tp_for(tp, old.cfg.params, token_od(old, d, from, now)) && local_tp_ok(tp@) && #[trigger] accepted_ok(
+            d,
+            0,
+            now,
+            rnd,
+            tp,
+            None,
+            ev,
+        )
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-8.1.2
@@ -1531,7 +1542,7 @@ pub closed spec fn mem_conn() -> nat {
 }
 
 pub closed spec fn mem_tables() -> nat {
-    0x100_0000
+    0xab_0000
 }
 
 #[allow(non_snake_case)]
@@ -1542,7 +1553,7 @@ pub open spec fn MEM_TOTAL() -> nat {
 /// The closed constants' values, for `compose` (T7's and T8's sums).
 pub proof fn lemma_theorem_mem_values()
     ensures
-        mem_tables() == 0x100_0000,
+        mem_tables() == 0xab_0000,
         mem_conn() == quictls::api::mem_qs(),
         n_max() == 0x100_0000,
 {
@@ -1633,7 +1644,7 @@ pub open spec fn draw_od(t: SpecTable, d: Seq<u8>) -> Option<Seq<u8>> {
     }
 }
 
-/// A client Initial's DCID (`quic::pipeline::initial_dcid`).
+/// A client Initial's DCID (`quic::header::initial_dcid`).
 pub open spec fn initial_od(d: Seq<u8>) -> Option<Seq<u8>> {
     match rfc_long_header(d) {
         Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. }) => Some(dcid),

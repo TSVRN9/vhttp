@@ -15,7 +15,7 @@ use quic::api_spec::p10a::hs_deadline;
 #[cfg(verus_keep_ghost)]
 use quic::codes::*;
 #[cfg(verus_keep_ghost)]
-use quic::datagram::SpecOutPacket;
+use quic::datagram::{SpecOutPacket, SpecPlain};
 #[cfg(verus_keep_ghost)]
 use quic::frame::SpecFrame;
 #[cfg(verus_keep_ghost)]
@@ -91,10 +91,11 @@ pub proof fn lemma_silent_violation_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life
 }
 
 /// MM-6: a packet that opens to a connection error is passed over.
-pub proof fn lemma_error_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, c: u64)
+pub proof fn lemma_error_ignored_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, g: nat, p: SpecPlain, c: u64)
     requires
-        refused_ok(h, cfg, l, a, at, off, g, a.len(), c),
-        tries_gen(h, cfg, l, a, PacketKind::OneRtt, g),
+        refused_ok(h, cfg, l, a, at, off, g, a.len(), p, c),
+        tries_gen(h, cfg, l, a, p.kind, g),
+        !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
     ensures
         !errors_seen(h, cfg, l, a, b, at),
@@ -179,9 +180,9 @@ pub proof fn lemma_early_drop_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: S
         a.len() > 0,
         !(a.last() is Gone),
         !hs_complete(h, cfg, l, a),
-        end_at(h, cfg, l, a) is None,
+        end_at(h, cfg, l, a, false) is None,
         !spent(h, cfg, l, a),
-        idle_at(h, cfg, l, a) matches Some(t) ==> time_of(h, a) < t,
+        idle_at(h, cfg, l, a, false) matches Some(t) ==> time_of(h, a) < t,
     ensures
         act_ok(h, cfg, l, a, Act::Gone) == (hs_deadline(time_of(h, a.take(1))) <= time_of(h, a)),
 {

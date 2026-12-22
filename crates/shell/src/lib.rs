@@ -11,17 +11,20 @@ pub mod backlog;
 pub mod compose;
 pub mod cost;
 pub mod critic;
+pub mod ended;
 pub mod handler;
 pub mod host;
 pub mod io;
 pub mod master;
 pub mod master_proof;
 mod rfc9110;
+pub mod requests;
 pub mod server;
 pub mod sockaddr;
 pub mod sys;
 pub mod turns;
 pub mod timers;
+pub mod taken;
 pub mod theorem;
 pub mod units;
 pub mod units_g;
@@ -76,11 +79,13 @@ pub open spec fn ended_below(s: theorem::SpecServer, c: u64) -> bool {
 #[verifier::exec_allows_no_decreases_clause]
 pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &mut I) -> (r: server::Server<'a, U>)
     ensures
-        final(io).origin() == old(io).origin(),
+        io::kept(*old(io), *final(io)),
         r.cfg_spec() == s0.cfg_spec(),
         // the history lists every datagram that went through `io`, in order
         server::carried(s0, *old(io)) ==> server::carried(r, *final(io)),
         theorem::all_ended(r.view()),
+        // the operator asked for the end
+        final(io).asked(),
         theorem::server_ok(r.hist(), r.cfg_spec()),
 {
     let mut s = s0;
@@ -88,7 +93,8 @@ pub fn run<'a, U: units::Units<'a>, I: io::Io>(s0: server::Server<'a, U>, io: &m
     loop
         invariant
             phase_ok(s.view(), p),
-            io.origin() == old(io).origin(),
+            io::kept(*old(io), *io),
+            p is Serve || io.asked(),
             s.cfg_spec() == s0.cfg_spec(),
             server::carried(s0, *old(io)) ==> server::carried(s, *io),
     {

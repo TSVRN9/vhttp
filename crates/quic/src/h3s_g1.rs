@@ -21,9 +21,15 @@ use crate::streams::{poll_steps, rx_same_but_take, release_step, ev_appended, ev
 use crate::recv_stream::{event_views, recv_events_ok, ends_stream};
 #[cfg(verus_keep_ghost)]
 use h3::api::h3_inv;
+#[cfg(verus_keep_ghost)]
+use crate::conn::conn_hist_step;
+#[cfg(verus_keep_ghost)]
+use crate::frame::SpecFrame;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_tx::{conn_tx_kept, lemma_tx_kept_of};
 use h3::api_spec::h3_view::SpecH3;
 #[cfg(verus_keep_ghost)]
-use h3::limits::H3_MAX_PEER_STREAMS;
+use h3::limits::{H3_MAX_PEER_STREAMS, H3_MAX_PEER_UNI};
 #[cfg(verus_keep_ghost)]
 use h3::api_spec::h3_vocab::v_frame;
 
@@ -38,7 +44,7 @@ pub open spec fn h3s_in_room(s: Streams, h: SpecH3) -> bool {
 }
 
 /// G1, as `H3Api::on_stream_data` states it: a request stream the streams hold that h3 does not track yet fits under
-/// `H3_MAX_PEER_STREAMS` (and a uni stream likewise).
+/// `H3_MAX_PEER_STREAMS` (a uni stream under `H3_MAX_PEER_UNI`).
 pub proof fn lemma_g1_pigeonhole(s: Streams, h: SpecH3, x: u64)
     requires
         s.wf(),
@@ -47,7 +53,7 @@ pub proof fn lemma_g1_pigeonhole(s: Streams, h: SpecH3, x: u64)
         x % 4 == 2 ==> s.peer_room(false).contains(x),
     ensures
         x % 4 == 0 && !h.v_req_known(x) ==> h.v_req_count() < H3_MAX_PEER_STREAMS,
-        x % 4 == 2 && !h.v_uni_known(x) ==> h.v_uni_count() < H3_MAX_PEER_STREAMS,
+        x % 4 == 2 && !h.v_uni_known(x) ==> h.v_uni_count() < H3_MAX_PEER_UNI,
 {
     s.lemma_peer_room();
     crate::h3_server_compose::lemma_h3_peer_streams();
@@ -324,7 +330,13 @@ pub proof fn lemma_rx_step_of(c0: SpecConn, c1: SpecConn)
         conn_peer_step(c0, c1),
     ensures
         h3s_rx_step(c0, c1),
+        // Master clause A: an op that writes nothing keeps the bytes written.
+        (exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None)) ==> conn_tx_kept(c0, c1),
 {
+    if exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None) {
+        let src = choose|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None);
+        lemma_tx_kept_of(c0, c1, src, None);
+    }
     reveal(peer_step);
     let n = ev_pushed(c0.streams.events, c1.streams.events);
     match (c0.streams.streams, c1.streams.streams) {
@@ -345,7 +357,12 @@ pub proof fn lemma_rx_step_of_by(c0: SpecConn, c1: SpecConn, fin: Option<u64>, r
         conn_peer_step_by(c0, c1, fin, rst),
     ensures
         h3s_rx_step(c0, c1),
+        fin is None && (exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None)) ==> conn_tx_kept(c0, c1),
 {
+    if fin is None && exists|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None) {
+        let src = choose|src: ISet<SpecFrame>| #[trigger] conn_hist_step(c0, c1, src, None);
+        lemma_tx_kept_of(c0, c1, src, rst);
+    }
     reveal(peer_step_by);
     let n = ev_pushed(c0.streams.events, c1.streams.events);
     match (c0.streams.streams, c1.streams.streams) {
@@ -504,6 +521,30 @@ pub proof fn lemma_batch_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<
     }
 }
 
+/// Stream `x`'s events in the batch minus its first event are still the end of its history.
+#[verifier::spinoff_prover]
+proof fn lemma_suf_skip(s: Streams, rest: Seq<SpecStreamEvent>, x: u64)
+    requires
+        rest.len() > 0,
+        h3s_suf_one(s, rest, x),
+    ensures
+        h3s_suf_one(s, rest.skip(1), x),
+{
+    lemma_rx_of_add(rest.take(1), rest.skip(1), x);
+    assert(rest.take(1) + rest.skip(1) =~= rest);
+    let r = rx_of(rest, x);
+    let r1 = rx_of(rest.skip(1), x);
+    let hh = s.rx_spec(x).events;
+    assert(r.len() >= r1.len());
+    assert(r1 =~= r.subrange(r.len() - r1.len(), r.len() as int));
+    let a = hh.len() - r.len();
+    assert(hh.subrange(hh.len() - r1.len(), hh.len() as int) =~= r1) by {
+        assert forall|i: int| 0 <= i < r1.len() implies hh.subrange(hh.len() - r1.len(), hh.len() as int)[i] == r1[i] by {
+            assert(hh.subrange(a, hh.len() as int)[r.len() - r1.len() + i] == r[r.len() - r1.len() + i]);
+        }
+    }
+}
+
 /// The batch minus its first event is a batch.
 pub proof fn lemma_batch_skip(es: Option<Streams>, rest: Seq<SpecStreamEvent>)
     requires
@@ -517,20 +558,8 @@ pub proof fn lemma_batch_skip(es: Option<Streams>, rest: Seq<SpecStreamEvent>)
         assert(rest.skip(1)[k] == rest[k + 1]);
     }
     assert forall|x: u64| #[trigger] h3s_suf_one(s, rest.skip(1), x) by {
-        lemma_rx_of_add(rest.take(1), rest.skip(1), x);
-        assert(rest.take(1) + rest.skip(1) =~= rest);
-        let r = rx_of(rest, x);
-        let r1 = rx_of(rest.skip(1), x);
-        let hh = s.rx_spec(x).events;
         assert(h3s_suf_one(s, rest, x));
-        assert(r.len() >= r1.len());
-        assert(r1 =~= r.subrange(r.len() - r1.len(), r.len() as int));
-        let a = hh.len() - r.len();
-        assert(hh.subrange(hh.len() - r1.len(), hh.len() as int) =~= r1) by {
-            assert forall|i: int| 0 <= i < r1.len() implies hh.subrange(hh.len() - r1.len(), hh.len() as int)[i] == r1[i] by {
-                assert(hh.subrange(a, hh.len() as int)[r.len() - r1.len() + i] == r[r.len() - r1.len() + i]);
-            }
-        }
+        lemma_suf_skip(s, rest, x);
     }
 }
 
@@ -546,7 +575,7 @@ pub proof fn lemma_feed_room(s: Streams, h: SpecH3, e: SpecStreamEvent)
         e is Data,
     ensures
         e->Data_id % 4 == 0 && !h.v_req_known(e->Data_id) ==> h.v_req_count() < H3_MAX_PEER_STREAMS,
-        e->Data_id % 4 == 2 && !h.v_uni_known(e->Data_id) ==> h.v_uni_count() < H3_MAX_PEER_STREAMS,
+        e->Data_id % 4 == 2 && !h.v_uni_known(e->Data_id) ==> h.v_uni_count() < H3_MAX_PEER_UNI,
 {
     let x = e->Data_id;
     lemma_g1_room(s, h);

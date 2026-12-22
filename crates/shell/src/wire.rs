@@ -1,12 +1,18 @@
-//! The history against the system calls: the datagrams a history records received and sent (`got_of`, `sent_of`) and the
-//! ones the calls gave and took (`gets`, `sends`), each in order. `Io` carries both through the turns (`carried`), so what
+//! The history against the system calls: the datagrams a history records received and sent, its clock reads and its random
+//! pools (`got_of`, `sent_of`, `reads_of`, `pools_of`), and what the calls gave and took (`seen_by`), each in order. `Io` carries both through the turns (`carried`), so what
 //! the theorem says of the history it says of the kernel's calls.
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::compose::dispatch_hist;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::host::{joined, micros, random_calls, Strs};
+#[allow(unused_imports)]
+use crate::io::RAND_POOL;
 #[allow(unused_imports)]
 use crate::sockaddr::*;
 #[allow(unused_imports)]
-use crate::sys::Call;
+use crate::sys::{Call, RAND_CHUNK};
 #[allow(unused_imports)]
 use crate::theorem::{Addr, Ev};
 
@@ -67,6 +73,36 @@ pub open spec fn got_of(h: Seq<Ev>) -> Seq<Came>
     }
 }
 
+/// The clock's values a history records, before they are made monotone, in order.
+#[verifier::opaque]
+pub open spec fn reads_of(h: Seq<Ev>) -> Seq<u64>
+    decreases h.len(),
+{
+    if h.len() == 0 {
+        Seq::empty()
+    } else {
+        match h.last() {
+            Ev::Clock { read, .. } => reads_of(h.drop_last()).push(read),
+            _ => reads_of(h.drop_last()),
+        }
+    }
+}
+
+/// The random pools a history records, in order.
+#[verifier::opaque]
+pub open spec fn pools_of(h: Seq<Ev>) -> Seq<Seq<u8>>
+    decreases h.len(),
+{
+    if h.len() == 0 {
+        Seq::empty()
+    } else {
+        match h.last() {
+            Ev::Rand { bytes } => pools_of(h.drop_last()).push(bytes),
+            _ => pools_of(h.drop_last()),
+        }
+    }
+}
+
 /// The datagrams the calls `l` sent, in order: every `sendmsg`.
 #[verifier::opaque]
 pub open spec fn sends(l: Seq<Call>) -> Seq<Went>
@@ -109,6 +145,73 @@ pub open spec fn gets(l: Seq<Call>) -> Seq<Came>
     }
 }
 
+/// The times the calls `l` read for the server, in order: every `clock_gettime` but one right before a wait with a
+/// limit, which only turns a deadline into that limit (`waited`).
+#[verifier::opaque]
+pub open spec fn reads(l: Seq<Call>) -> Seq<u64>
+    decreases l.len(),
+{
+    if l.len() == 0 {
+        Seq::empty()
+    } else {
+        let p = l.drop_last();
+        match l.last() {
+            Call::Clock { r } => reads(p).push(micros(r.0, r.1) as u64),
+            Call::Wait { timeout: Some(_), .. } if p.len() > 0 && p.last() is Clock => reads(p.drop_last()),
+            _ => reads(p),
+        }
+    }
+}
+
+/// The draws of one pool.
+pub const DRAWS: usize = (RAND_POOL + RAND_CHUNK - 1) / RAND_CHUNK;
+
+/// `l` ends with a whole pool's draws.
+pub open spec fn drawn(l: Seq<Call>) -> bool {
+    &&& l.len() >= DRAWS
+    &&& forall|i: int| l.len() - DRAWS <= i < l.len() ==> #[trigger] l[i] is Random
+}
+
+/// The random pools the calls `l` drew, in order: `DRAWS` results of `getrandom` in a row make one, cut to its length.
+#[verifier::opaque]
+pub open spec fn pools(l: Seq<Call>) -> Seq<Seq<u8>>
+    decreases l.len(),
+{
+    if l.len() == 0 {
+        Seq::empty()
+    } else if drawn(l) {
+        let n = l.len() - DRAWS;
+        pools(l.take(n)).push(joined(Seq::new(DRAWS as nat, |i: int| l[n + i]->Random_got)).take(RAND_POOL as int))
+    } else {
+        pools(l.drop_last())
+    }
+}
+
+/// How often the calls `l` waited: every `ppoll`, the one call that sleeps.
+#[verifier::opaque]
+pub open spec fn waits(l: Seq<Call>) -> nat
+    decreases l.len(),
+{
+    if l.len() == 0 {
+        0
+    } else {
+        waits(l.drop_last()) + if l.last() is Wait { 1nat } else { 0 }
+    }
+}
+
+pub broadcast proof fn lemma_waits_push(l: Seq<Call>, c: Call)
+    ensures
+        #[trigger] waits(l.push(c)) == waits(l) + if c is Wait { 1nat } else { 0 },
+{
+    reveal_with_fuel(waits, 2);
+    assert(l.push(c).drop_last() =~= l);
+}
+
+/// What the calls `l` moved, read and drew.
+pub open spec fn seen_by(l: Seq<Call>) -> Seen {
+    Seen { sent: sends(l), got: gets(l), reads: reads(l), pools: pools(l), waits: waits(l) }
+}
+
 /// One more event.
 pub broadcast proof fn lemma_sent_push(h: Seq<Ev>, e: Ev)
     ensures
@@ -131,6 +234,28 @@ pub broadcast proof fn lemma_got_push(h: Seq<Ev>, e: Ev)
 {
     reveal_with_fuel(sent_of, 2);
     reveal_with_fuel(got_of, 2);
+    assert(h.push(e).drop_last() =~= h);
+}
+
+pub proof fn lemma_reads_push(h: Seq<Ev>, e: Ev)
+    ensures
+        reads_of(h.push(e)) == match e {
+            Ev::Clock { read, .. } => reads_of(h).push(read),
+            _ => reads_of(h),
+        },
+{
+    reveal_with_fuel(reads_of, 2);
+    assert(h.push(e).drop_last() =~= h);
+}
+
+pub proof fn lemma_pools_push(h: Seq<Ev>, e: Ev)
+    ensures
+        pools_of(h.push(e)) == match e {
+            Ev::Rand { bytes } => pools_of(h).push(bytes),
+            _ => pools_of(h),
+        },
+{
+    reveal_with_fuel(pools_of, 2);
     assert(h.push(e).drop_last() =~= h);
 }
 
@@ -159,72 +284,232 @@ pub broadcast proof fn lemma_gets_push(l: Seq<Call>, c: Call)
     assert(l.push(c).drop_last() =~= l);
 }
 
+/// One more call that is no clock read, no wait and no draw.
+pub broadcast proof fn lemma_seen_push(l: Seq<Call>, c: Call)
+    requires
+        !(c is Clock) && !(c is Random) && !(c matches Call::Wait { timeout: Some(_), .. }),
+    ensures
+        #[trigger] reads(l.push(c)) == reads(l),
+        pools(l.push(c)) == pools(l),
+{
+    reveal_with_fuel(reads, 2);
+    assert(l.push(c).drop_last() =~= l);
+    lemma_pools_skip(l, c);
+}
+
+pub broadcast proof fn lemma_pools_skip(l: Seq<Call>, c: Call)
+    requires
+        !(c is Random),
+    ensures
+        #[trigger] pools(l.push(c)) == pools(l),
+{
+    reveal_with_fuel(pools, 2);
+    assert(l.push(c).drop_last() =~= l);
+    assert(l.push(c)[l.len() as int] == c);
+}
+
+/// One more clock read.
+pub broadcast proof fn lemma_reads_clock(l: Seq<Call>, r: (i64, i64))
+    ensures
+        #[trigger] reads(l.push(Call::Clock { r })) == reads(l).push(micros(r.0, r.1) as u64),
+{
+    reveal_with_fuel(reads, 2);
+    assert(l.push(Call::Clock { r }).drop_last() =~= l);
+}
+
+/// A clock read and the wait it is for are no read of the server's.
+pub proof fn lemma_reads_wait(l: Seq<Call>, r: (i64, i64), w: Call)
+    requires
+        w matches Call::Wait { timeout: Some(_), .. },
+    ensures
+        reads(l.push(Call::Clock { r }).push(w)) == reads(l),
+{
+    let m = l.push(Call::Clock { r });
+    reveal_with_fuel(reads, 2);
+    assert(m.push(w).drop_last() =~= m);
+    assert(m.drop_last() =~= l);
+}
+
+/// A pool's draws make one pool more.
+pub proof fn lemma_pools_drawn(l: Seq<Call>, got: Strs)
+    requires
+        got.len() == DRAWS,
+    ensures
+        pools(random_calls(l, got)) == pools(l).push(joined(got).take(RAND_POOL as int)),
+        reads(random_calls(l, got)) == reads(l),
+{
+    let m = random_calls(l, got);
+    let n = m.len() - DRAWS;
+    reveal_with_fuel(pools, 2);
+    assert forall|i: int| n <= i < m.len() implies #[trigger] m[i] is Random by {
+        assert(m[i] == Call::Random { got: got[i - n] });
+    }
+    assert(m.take(n) =~= l);
+    assert(Seq::new(DRAWS as nat, |i: int| m[n + i]->Random_got) =~= got);
+    lemma_reads_drawn(l, got);
+}
+
+proof fn lemma_reads_drawn(l: Seq<Call>, got: Strs)
+    ensures
+        reads(random_calls(l, got)) == reads(l),
+    decreases got.len(),
+{
+    let m = random_calls(l, got);
+    if got.len() == 0 {
+        assert(m =~= l);
+    } else {
+        reveal_with_fuel(reads, 2);
+        assert(m.drop_last() =~= random_calls(l, got.drop_last()));
+        assert(m.last() == Call::Random { got: got.last() });
+        lemma_reads_drawn(l, got.drop_last());
+    }
+}
+
 pub broadcast group group_wire {
+    lemma_seen_push,
+    lemma_pools_skip,
+    lemma_reads_clock,
     lemma_sent_push,
     lemma_got_push,
     lemma_sends_push,
     lemma_gets_push,
+    lemma_waits_push,
 }
 
-/// `sent` and `got` are what the history `h` lists, with `w` received since and not yet in it.
+/// What went through an `Io`: the datagrams each way, the clock's values and the random pools, each in order, and how often it
+/// waited.
+pub ghost struct Seen {
+    pub sent: Seq<Went>,
+    pub got: Seq<Came>,
+    pub reads: Seq<u64>,
+    pub pools: Seq<Seq<u8>>,
+    pub waits: nat,
+}
+
+impl Seen {
+    pub open spec fn none() -> Seen {
+        Seen { sent: Seq::empty(), got: Seq::empty(), reads: Seq::empty(), pools: Seq::empty(), waits: 0 }
+    }
+
+    pub open spec fn went(self, x: Went) -> Seen {
+        Seen { sent: self.sent.push(x), ..self }
+    }
+
+    pub open spec fn came(self, x: Came) -> Seen {
+        Seen { got: self.got.push(x), ..self }
+    }
+
+    pub open spec fn read(self, t: u64) -> Seen {
+        Seen { reads: self.reads.push(t), ..self }
+    }
+
+    pub open spec fn drew(self, p: Seq<u8>) -> Seen {
+        Seen { pools: self.pools.push(p), ..self }
+    }
+
+    pub open spec fn waited(self) -> Seen {
+        Seen { waits: self.waits + 1, ..self }
+    }
+
+    /// Only datagrams were sent since `old`.
+    pub open spec fn only_sent(self, old: Seen) -> bool {
+        self == (Seen { sent: self.sent, ..old })
+    }
+}
+
+/// What went through is what the history `h` lists, with `w` received since and not yet in it.
 #[verifier::opaque]
-pub open spec fn tallies(sent: Seq<Went>, got: Seq<Came>, h: Seq<Ev>, w: Seq<Came>) -> bool {
-    &&& sent == sent_of(h)
-    &&& got == got_of(h) + w
+pub open spec fn tallies(io: Seen, h: Seq<Ev>, w: Seq<Came>) -> bool {
+    &&& io.sent == sent_of(h)
+    &&& io.got == got_of(h) + w
+    &&& io.reads == reads_of(h)
+    &&& io.pools == pools_of(h)
 }
 
-/// Two events that are no datagrams.
-pub proof fn lemma_tally_quiet(h: Seq<Ev>, a: Ev, b: Ev)
-    requires
-        !(a is Sent) && !(a is Recv) && !(b is Sent) && !(b is Recv),
-    ensures
-        forall|s: Seq<Went>, g: Seq<Came>, w: Seq<Came>| #[trigger]
-            tallies(s, g, h, w) ==> tallies(s, g, h.push(a).push(b), w),
-{
-    reveal(tallies);
-    lemma_sent_push(h, a);
-    lemma_sent_push(h.push(a), b);
-    lemma_got_push(h, a);
-    lemma_got_push(h.push(a), b);
+/// The event `e` on both sides: `b` is `a` with it.
+pub open spec fn seen_with(a: Seen, e: Ev, b: Seen) -> bool {
+    match e {
+        Ev::Sent { .. } | Ev::Recv { .. } => false,
+        Ev::Clock { read, .. } => b == a.read(read),
+        Ev::Rand { bytes } => b == a.drew(bytes),
+        _ => b == a,
+    }
 }
 
-pub proof fn lemma_tally_quiet_one(h: Seq<Ev>, a: Ev)
+/// An observation, recorded.
+pub proof fn lemma_tally_seen(a: Seen, h: Seq<Ev>, e: Ev, b: Seen)
     requires
-        !(a is Sent) && !(a is Recv),
+        seen_with(a, e, b),
     ensures
-        forall|s: Seq<Went>, g: Seq<Came>, w: Seq<Came>| #[trigger]
-            tallies(s, g, h, w) ==> tallies(s, g, h.push(a), w),
+        forall|w: Seq<Came>| #[trigger] tallies(a, h, w) ==> tallies(b, h.push(e), w),
 {
     reveal(tallies);
-    lemma_sent_push(h, a);
-    lemma_got_push(h, a);
+    lemma_sent_push(h, e);
+    lemma_got_push(h, e);
+    lemma_reads_push(h, e);
+    lemma_pools_push(h, e);
 }
 
 /// Datagrams sent, all of them recorded.
-pub proof fn lemma_tally_sent(s0: Seq<Went>, s1: Seq<Went>, h0: Seq<Ev>, h1: Seq<Ev>)
+pub proof fn lemma_tally_sent(a: Seen, b: Seen, h0: Seq<Ev>, h1: Seq<Ev>)
     requires
-        s0 == sent_of(h0) ==> s1 == sent_of(h1),
+        a.sent == sent_of(h0) ==> b.sent == sent_of(h1),
+        b.only_sent(a),
         h0.len() <= h1.len(),
         h1.take(h0.len() as int) == h0,
         forall|i: int| h0.len() <= i < h1.len() ==> #[trigger] h1[i] is Sent,
     ensures
-        forall|g: Seq<Came>, w: Seq<Came>| #[trigger] tallies(s0, g, h0, w) ==> tallies(s1, g, h1, w),
+        forall|w: Seq<Came>| #[trigger] tallies(a, h0, w) ==> tallies(b, h1, w),
 {
     reveal(tallies);
     lemma_got_none(h1, h0.len() as int);
+    lemma_seen_none(h1, h0.len() as int);
 }
 
 /// The datagram that waited is in the history now, with what was sent for it.
-pub proof fn lemma_tally_taken(s0: Seq<Went>, s1: Seq<Went>, g: Seq<Came>, h0: Seq<Ev>, h1: Seq<Ev>, x: Came)
+pub proof fn lemma_tally_taken(a: Seen, b: Seen, h0: Seq<Ev>, h1: Seq<Ev>, now: u64, from: Addr, d: Seq<u8>)
     requires
-        s0 == sent_of(h0) ==> s1 == sent_of(h1),
-        got_of(h1) == got_of(h0).push(x),
-        tallies(s0, g, h0, seq![x]),
+        a.sent == sent_of(h0) ==> b.sent == sent_of(h1),
+        b.only_sent(a),
+        dispatch_hist(h0, Ev::Recv { now, from, bytes: d }, h1),
+        tallies(a, h0, seq![came(from, d)]),
     ensures
-        tallies(s1, g, h1, Seq::empty()),
+        tallies(b, h1, Seq::empty()),
 {
+    let e = Ev::Recv { now, from, bytes: d };
+    let n = h0.len() as int;
+    let m = h0.push(e);
     reveal(tallies);
-    assert(got_of(h0) + seq![x] =~= got_of(h1) + Seq::<Came>::empty());
+    assert forall|i: int| n + 1 <= i < h1.len() implies #[trigger] h1[i] is Sent by {
+        assert(h1.last() == h1[i]);
+    }
+    lemma_seen_none(h1, n + 1);
+    lemma_got_none(h1, n + 1);
+    lemma_got_push(h0, e);
+    lemma_reads_push(h0, e);
+    lemma_pools_push(h0, e);
+    assert(got_of(h0) + seq![came(from, d)] =~= got_of(h1) + Seq::<Came>::empty());
+}
+
+/// Events that are neither clock reads nor pools leave both as they are.
+pub proof fn lemma_seen_none(h: Seq<Ev>, n: int)
+    requires
+        0 <= n <= h.len(),
+        forall|i: int| n <= i < h.len() ==> !((#[trigger] h[i]) is Clock) && !(h[i] is Rand),
+    ensures
+        reads_of(h) == reads_of(h.take(n)),
+        pools_of(h) == pools_of(h.take(n)),
+    decreases h.len() - n,
+{
+    reveal(reads_of);
+    reveal(pools_of);
+    if n == h.len() {
+        assert(h.take(n) =~= h);
+    } else {
+        assert(h.drop_last().take(n) =~= h.take(n));
+        assert(h.last() == h[h.len() - 1]);
+        lemma_seen_none(h.drop_last(), n);
+    }
 }
 
 /// Events that send nothing leave `sent_of` as it is.
@@ -270,9 +555,9 @@ pub proof fn lemma_no_dgrams(h: Seq<Ev>)
     requires
         forall|i: int| 0 <= i < h.len() ==> !((#[trigger] h[i]) is Sent) && !(h[i] is Recv),
     ensures
-        tallies(Seq::empty(), Seq::empty(), h, Seq::empty()),
+        sent_of(h) == Seq::<Went>::empty(),
+        got_of(h) == Seq::<Came>::empty(),
 {
-    reveal(tallies);
     reveal(sent_of);
     reveal(got_of);
     lemma_sent_none(h, 0);
@@ -280,23 +565,54 @@ pub proof fn lemma_no_dgrams(h: Seq<Ev>)
     assert(h.take(0) =~= Seq::<Ev>::empty());
 }
 
-/// Calls among which there is no datagram.
+/// Boot's history: one pool drawn.
+pub proof fn lemma_tally_boot(a: Ev, b: Ev, p: Seq<u8>)
+    requires
+        a is Start && b is DfRequested,
+    ensures
+        tallies(Seen::none().drew(p), seq![a, b, Ev::Rand { bytes: p }], Seq::empty()),
+{
+    let h = seq![a, b, Ev::Rand { bytes: p }];
+    let e = Seq::<Ev>::empty();
+    lemma_no_dgrams(h);
+    assert(h =~= e.push(a).push(b).push(Ev::Rand { bytes: p }));
+    lemma_reads_push(e, a);
+    lemma_reads_push(e.push(a), b);
+    lemma_reads_push(e.push(a).push(b), Ev::Rand { bytes: p });
+    lemma_pools_push(e, a);
+    lemma_pools_push(e.push(a), b);
+    lemma_pools_push(e.push(a).push(b), Ev::Rand { bytes: p });
+    reveal(tallies);
+    reveal(reads_of);
+    reveal(pools_of);
+    assert(Seq::<Came>::empty() + Seq::<Came>::empty() =~= Seq::<Came>::empty());
+}
+
+/// A call that is none of a turn's: no datagram, clock read, wait or draw.
+pub open spec fn still(c: Call) -> bool {
+    !(c is Send) && !(c is Recv) && !(c is Clock) && !(c is Wait) && !(c is Random)
+}
+
+/// Calls of start-up alone.
 pub proof fn lemma_no_wire(l: Seq<Call>)
     requires
-        forall|i: int| 0 <= i < l.len() ==> !((#[trigger] l[i]) is Send) && !(l[i] is Recv),
+        forall|i: int| 0 <= i < l.len() ==> #[trigger] still(l[i]),
     ensures
-        sends(l) == Seq::<Went>::empty(),
-        gets(l) == Seq::<Came>::empty(),
+        seen_by(l) == Seen::none(),
     decreases l.len(),
 {
     reveal(sends);
     reveal(gets);
+    reveal(waits);
+    reveal(reads);
+    reveal(pools);
     if l.len() > 0 {
         assert(l.last() == l[l.len() - 1]);
-        assert forall|i: int| 0 <= i < l.drop_last().len() implies !((#[trigger] l.drop_last()[i]) is Send) && !(
-        l.drop_last()[i] is Recv) by {
+        assert forall|i: int| 0 <= i < l.drop_last().len() implies #[trigger] still(l.drop_last()[i]) by {
             assert(l.drop_last()[i] == l[i]);
         }
+        assert(still(l[l.len() - 1]));
+        assert(!drawn(l));
         lemma_no_wire(l.drop_last());
     }
 }

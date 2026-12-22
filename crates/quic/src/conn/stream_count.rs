@@ -2,8 +2,8 @@
 //! view `SpecConn`, for the glue (H3-4) to discharge `H3Api::on_stream_data`'s requires without a runtime check.
 //!
 //! - (a) `lemma_v_peer_open_le_limit`: per peer stream type, the streams open (and the room the peer has under the
-//!   MAX_STREAMS we sent) number at most our `initial_max_streams_*`, at most `MAX_LOCAL_STREAMS`, which is h3's
-//!   `H3_MAX_PEER_STREAMS` (RFC 9000 §4.6; RFC 9114 §6.2).
+//!   MAX_STREAMS we sent) number at most our `initial_max_streams_*`, at most `local_streams_max(b)`, which is h3's
+//!   `H3_MAX_PEER_STREAMS` and `H3_MAX_PEER_UNI` (RFC 9000 §4.6; RFC 9114 §6.2).
 //! - (b) `conn_peer_step`, the history form: an op appends events to `events`, each stream's receive history grows by
 //!   exactly its events among them, and a removed stream's receiving part is terminal, so it left the open set only
 //!   after its terminal event (FIN data or Reset, RFC 9000 §3.2) was appended. Every appended receive event names a
@@ -11,7 +11,7 @@
 //!
 //! The glue's pigeonhole, per op, from its start state `s0`, per type b:
 //! - a stream h3 starts tracking is in `s0.peer_room(b)` (`push_ok`; its history was empty, so it was not removed);
-//! - |`s0.peer_room(b)`| <= `MAX_LOCAL_STREAMS` = `H3_MAX_PEER_STREAMS`;
+//! - |`s0.peer_room(b)`| <= `local_streams_max(b)`: `H3_MAX_PEER_STREAMS`, `H3_MAX_PEER_UNI`;
 //! - every stream h3 already tracks must also be in `s0.peer_room(b)`, i.e. not transport-removed. For a
 //!   unidirectional stream this follows from (b): its removal follows its terminal event, which h3 untracks on. For a
 //!   bidirectional (request) stream it does NOT follow from (b) alone: h3 keeps a request until its own send side
@@ -36,6 +36,43 @@ pub open spec fn streams_fresh(s: Streams) -> bool {
     &&& forall|x: u64| !#[trigger] s.send_ended(x)
     // H34F-R9: nothing released yet (`Streams::new`), so `rel_ok` (released ==> receive side ended) holds of them.
     &&& forall|x: u64| !#[trigger] s.is_released(x)
+    // Master clause A: nothing received, nothing written.
+    &&& hist_fresh(s)
+}
+
+/// The frames of a datagram's 1-RTT packets.
+pub open spec fn packets_frames(ps: Seq<SpecPlain>) -> ISet<SpecFrame> {
+    ISet::new(|f: SpecFrame| exists|i: int, j: int|
+        0 <= i < ps.len() && 0 <= j < ps[i].frames.len() && #[trigger] ps[i].frames[j] == f && ps[i].kind is OneRtt)
+}
+
+/// Master clause A: what one connection op does to the byte histories an application depends on (streams/hist.rs), while
+/// it has streams: it receives only frames of `src`, and writes only `w`. Streams it creates have neither.
+pub open spec fn conn_hist_step(old: SpecConn, new: SpecConn, src: ISet<SpecFrame>, w: Option<(u64, Seq<u8>)>) -> bool {
+    match new.streams.streams {
+        Some(s1) => match old.streams.streams {
+            Some(s0) => hist_step(s0, s1, src, w),
+            None => hist_fresh(s1),
+        },
+        None => true,
+    }
+}
+
+/// The bytes a `stream_write` that returned `r` wrote.
+pub open spec fn write_of(id: u64, data: Seq<u8>, r: Result<usize, ()>) -> Option<(u64, Seq<u8>)> {
+    match r {
+        Ok(n) => Some((id, data.take(n as int))),
+        Err(_) => None,
+    }
+}
+
+/// A `stream_write` that wrote bytes or a FIN on request stream `id` wrote on one not reset (RFC 9000 §3.1: nothing is
+/// sent after the reset).
+pub open spec fn write_open(s: Option<Streams>, id: u64, len: nat, fin: bool, r: Result<usize, ()>) -> bool {
+    (r matches Ok(n) && (n > 0 || (fin && n == len)) && id % 4 == 0) ==> match s {
+        Some(s0) => !s0.send_reset(id),
+        None => true,
+    }
 }
 
 /// What `ConnApi::wf` gives of the view's streams (`conn_inv`'s conjunct): `Connection::wf`'s `wf_streams`, which
@@ -76,6 +113,44 @@ pub open spec fn v_peer_room(v: SpecConn, b: bool) -> Set<u64> {
 /// recorded, so every CONNECTION_CLOSE it sends (`close_tx_ok`) carries the code it closed with.
 pub open spec fn conn_close_kept(old: SpecConn, new: SpecConn) -> bool {
     !(old.v_phase_spec() is Open) ==> !(new.v_phase_spec() is Open) && new.v_close_spec() == old.v_close_spec()
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10
+//# An endpoint MAY discard connection state if it does not have a
+//# validated path on which it can send packets; see Section 8.2.
+/// No path but the active one may be sent on under a connection ID the peer has not retired, and none it issued is
+/// unused (§9.5): the connection has nowhere to go when the active path's ID is retired.
+pub open spec fn conn_stranded(c: SpecConn) -> bool {
+    let e = c.cids.peer_cids.entries();
+    let ps = c.paths.paths;
+    &&& forall|i: int| 0 <= i < e.len() ==> (#[trigger] e[i]).3
+    &&& forall|q: PathId| #[trigger] ps.has(q) && q != ps.active_spec() ==> !(crate::path::usable(ps.path(q)) && (ps.path(q).dcid
+        matches Some(d) && crate::cid::peer_has_cid(e, d)))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+//# If the packet number for sending
+//# reaches 2^62-1, the sender MUST close the connection without sending
+//# a CONNECTION_CLOSE frame or any further packets; an endpoint MAY send
+//# a Stateless Reset (Section 10.3) in response to further packets that
+//# it receives.
+/// Live space `k` can number no packet more: its numbers are used up (`pn_end`: 2^62 - 1 for 1-RTT; for Initial and
+/// Handshake their one key's AEAD limit, RFC 9001 §6.6), or four bytes no longer tell the next one from those the peer has
+/// not acknowledged (§17.1).
+pub open spec fn conn_pn_spent(c: SpecConn, k: PacketKind) -> bool {
+    let s = c.v_sent(k);
+    c.v_live(k) && (s.next_pn_spec() >= pn_end(k) || !crate::pn::pn_len_ok(s.next_pn_spec(), s.largest_acked_spec(), 4))
+}
+
+/// The ground of a silent end off the timers, for every op but `poll_transmit` and `on_timeout` (`v_timed_out`): a
+/// connection it Closed is `conn_stranded`. It composes, as a Closed connection keeps its paths and the peer's IDs.
+pub open spec fn conn_rx_ended(old: SpecConn, new: SpecConn) -> bool {
+    new.v_phase_spec() is Closed && (old.v_phase_spec() is Closed ==> conn_stranded(old)) ==> conn_stranded(new)
+}
+
+/// The same for `poll_transmit`: a connection it Closed had a live space that can number no packet.
+pub open spec fn conn_tx_ended(old: SpecConn, new: SpecConn) -> bool {
+    new.v_phase_spec() is Closed && !(old.v_phase_spec() is Closed) ==> exists|k: PacketKind| #[trigger] conn_pn_spent(new, k)
 }
 
 /// H34F-R7 (no revival, RFC 9000 §10: a closed connection's streams end with it): the phase never returns to Open,
@@ -224,24 +299,25 @@ pub open spec fn conn_poll_step(old: SpecConn, new: SpecConn) -> bool {
     }
 }
 
-/// (a) over the view: per type, open <= room <= our `initial_max_streams_*` <= `MAX_LOCAL_STREAMS` =
-/// `H3_MAX_PEER_STREAMS` (RFC 9000 §4.6, RFC 9114 §6.2).
+/// (a) over the view: per type, open <= room <= our `initial_max_streams_*` <= `local_streams_max(b)`:
+/// `H3_MAX_PEER_STREAMS`, `H3_MAX_PEER_UNI` (RFC 9000 §4.6, RFC 9114 §6.2).
 pub proof fn lemma_v_peer_open_le_limit(v: SpecConn)
     requires
         conn_peer_inv(v),
     ensures
         forall|b: bool|
             {
-                &&& #[trigger] v_peer_room(v, b).len() <= MAX_LOCAL_STREAMS
+                &&& #[trigger] v_peer_room(v, b).len() <= local_streams_max(b)
                 &&& v_peer_open(v, b).subset_of(v_peer_room(v, b))
                 &&& v_peer_open(v, b).len() <= v_peer_room(v, b).len()
             },
         MAX_LOCAL_STREAMS == h3::limits::H3_MAX_PEER_STREAMS,
+        MAX_LOCAL_UNI == h3::limits::H3_MAX_PEER_UNI,
 {
     crate::h3_server_compose::lemma_h3_peer_streams();
     assert forall|b: bool|
         {
-            &&& #[trigger] v_peer_room(v, b).len() <= MAX_LOCAL_STREAMS
+            &&& #[trigger] v_peer_room(v, b).len() <= local_streams_max(b)
             &&& v_peer_open(v, b).subset_of(v_peer_room(v, b))
             &&& v_peer_open(v, b).len() <= v_peer_room(v, b).len()
         } by {
@@ -448,6 +524,67 @@ impl Connection {
         &&& !(o.phase_spec() is Open) ==> c.close_spec() == o.close_spec()
     }
 
+    /// `rx_ended` over the view.
+    pub(super) proof fn lemma_conn_rx_ended(o: Connection, c: Connection)
+        ensures
+            Connection::rx_ended(o, c) <==> conn_rx_ended(o.view_spec(), c.view_spec()),
+    {
+        super::bridge::lemma_bridge_phase_spec();
+        Connection::lemma_stranded_view(o);
+        Connection::lemma_stranded_view(c);
+    }
+
+    proof fn lemma_stranded_view(c: Connection)
+        ensures
+            c.stranded() <==> conn_stranded(c.view_spec()),
+    {
+        let v = c.view_spec();
+        assert(v.paths.paths == c.paths && v.cids.peer_cids == c.peer_cids);
+        assert(forall|q: PathId| #[trigger] c.is_home(q) == (crate::path::usable(c.paths.path(q)) && (c.paths.path(q).dcid
+            matches Some(d) && crate::cid::peer_has_cid(c.peer_cids.entries(), d))));
+        if conn_stranded(v) {
+            assert forall|q: PathId| #[trigger] c.paths.has(q) && q != c.paths.active_spec() implies !c.is_home(q) by {
+                assert(v.paths.paths.has(q));
+            }
+        }
+        if c.stranded() {
+            assert forall|q: PathId| #[trigger] v.paths.paths.has(q) && q != v.paths.paths.active_spec() implies !(crate::path::usable(
+                v.paths.paths.path(q)) && (v.paths.paths.path(q).dcid matches Some(d) && crate::cid::peer_has_cid(v.cids.peer_cids.entries(), d))) by {
+                assert(c.paths.has(q) && !c.is_home(q));
+            }
+        }
+    }
+
+    /// `tx_ended` over the view.
+    pub(super) proof fn lemma_conn_tx_ended(o: Connection, c: Connection)
+        requires
+            Connection::tx_ended(o, c),
+        ensures
+            conn_tx_ended(o.view_spec(), c.view_spec()),
+    {
+        reveal(Connection::pn_out);
+        super::bridge::lemma_bridge_phase_spec();
+        super::bridge::lemma_bridge_live();
+        super::bridge::lemma_bridge_sent();
+        if c.phase_spec() is Closed && !(o.phase_spec() is Closed) {
+            let k = choose|k: PacketKind| #[trigger] c.live(k) && c.pn_spent(k);
+            assert(conn_pn_spent(c.view_spec(), k)) by {
+                match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            }
+        }
+    }
+
+    /// An op that closes nothing silently, and keeps the paths and the peer's IDs.
+    pub(super) proof fn lemma_rx_ended_kept(o: Connection, c: Connection)
+        requires
+            c.phase_spec() is Closed ==> o.phase_spec() is Closed && c.paths == o.paths && c.peer_cids.entries() == o.peer_cids.entries(),
+        ensures
+            conn_rx_ended(o.view_spec(), c.view_spec()),
+    {
+        assert(c.phase_spec() is Closed ==> forall|q: PathId| #[trigger] c.is_home(q) == o.is_home(q));
+        Connection::lemma_conn_rx_ended(o, c);
+    }
+
     /// `no_revival` is `conn_no_revival` over the view: streams appear only while Open (`wf_streams`).
     pub(super) proof fn lemma_no_revival(o: Connection, c: Connection)
         requires
@@ -479,9 +616,15 @@ impl Connection {
 
     /// QS-4b: an application op's streams (`stream_write`, `stream_reset`): kept, or a `peer_app` step that may end
     /// stream `fin`'s sending part with our FIN or stream `rst`'s with our reset; none created or dropped.
-    pub open(super) spec fn streams_app(o: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>) -> bool {
+    pub open(super) spec fn streams_app(o: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>, w: Option<(u64, Seq<u8>)>) -> bool {
         &&& o.streams is None ==> c.streams is None
-        &&& o.streams matches Some(s0) ==> (c.streams matches Some(s1) && (s1 == s0 || peer_app(s0, s1, fin, rst)))
+        &&& o.streams matches Some(s0) ==> (c.streams matches Some(s1) && (s1 == s0 && (w matches Some(d) ==> d.1.len() == 0) || peer_app(
+            s0,
+            s1,
+            fin,
+            rst,
+            w,
+        )))
     }
 
     /// QS-4b: an op's streams that end no sending part (`stream_stop_sending`, a flush): kept, or a `peer_quiet` step.
@@ -503,13 +646,14 @@ impl Connection {
         ensures
             conn_release_step(o.view_spec(), c.view_spec(), id),
             conn_limits_kept(o.view_spec(), c.view_spec()),
+            conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), None),
     {
     }
 
     /// QS-4b: `backlog_step`'s streams: a `deliver_some` step that appended its events, or none and nothing appended.
     pub open(super) spec fn streams_delivered(o: Connection, c: Connection) -> bool {
         &&& o.streams is None ==> c.streams is None && c.events@ == o.events@
-        &&& o.streams matches Some(s0) ==> (c.streams matches Some(s1) && peer_step(
+        &&& o.streams matches Some(s0) ==> (c.streams matches Some(s1) && hist_quiet(s0, s1) && peer_step(
             s0,
             s1,
             ev_pushed(o.events@, c.events@),
@@ -529,14 +673,16 @@ impl Connection {
     }
 
     /// QS4-R2: the receive chain's streams (`on_datagram_b`): Streams ops that appended their events, each a
-    /// `peer_step` keeping the peer limits, then at most a close (to `dead`), after which nothing is appended.
-    pub open(super) spec fn streams_rx(o: Connection, c: Connection) -> bool {
+    /// `peer_step` keeping the peer limits and receiving only frames of `src`, then at most a close (to `dead`), after which nothing is appended.
+    pub open(super) spec fn streams_rx(o: Connection, c: Connection, src: ISet<SpecFrame>) -> bool {
         let n = ev_pushed(o.events@, c.events@);
         &&& ev_appended(o.events@, c.events@)
         &&& Connection::no_revival(o, c)
+        // RFC 9000 §10: a silent end has its ground (cids.rs).
+        &&& Connection::rx_ended(o, c)
         &&& match o.streams {
             Some(s0) => match c.streams {
-                Some(s1) => peer_step(s0, s1, n) && peer_limits_kept(s0, s1),
+                Some(s1) => peer_step(s0, s1, n) && peer_limits_kept(s0, s1) && hist_step(s0, s1, src, None),
                 None => exists|s1: Streams| s1.wf() && #[trigger] peer_step(s0, s1, n),
             },
             None => c.streams is None && n.len() == 0,
@@ -560,8 +706,9 @@ impl Connection {
         requires
             o.wf(),
             Connection::streams_cut(o, c),
+            Connection::rx_ended(o, c),
         ensures
-            Connection::streams_rx(o, c),
+            forall|src: ISet<SpecFrame>| #[trigger] Connection::streams_rx(o, c, src),
             Connection::ev_load(o, c) == 0,
     {
         reveal(parts::wf_streams);
@@ -573,6 +720,9 @@ impl Connection {
         if let Some(s0) = o.streams {
             lemma_peer_step_refl(s0, ev_pushed(e, e));
             assert(s0.wf() && peer_step(s0, s0, ev_pushed(e, e)));
+            assert forall|src: ISet<SpecFrame>| #[trigger] hist_step(s0, s0, src, None) by {
+                lemma_hist_same(s0, s0, src);
+            }
         }
     }
 
@@ -592,6 +742,7 @@ impl Connection {
                 lemma_peer_quiet(s0, s1);
                 lemma_peer_quiet(s1, s2);
                 lemma_peer_step_trans(s0, s1, s2, e, e);
+                lemma_hist_quiet_trans(s0, s1, s2);
                 assert(e + e =~= e);
                 reveal(peer_quiet);
             }
@@ -613,18 +764,19 @@ impl Connection {
             if s1 != s2 {
                 lemma_peer_quiet(s1, s2);
                 lemma_peer_step_trans_empty(s0, s1, s2, ev_pushed(o.events@, c1.events@));
+                lemma_hist_quiet_trans(s0, s1, s2);
             }
         }
     }
 
     /// `streams_rx` composes.
-    pub(super) proof fn lemma_rx_trans(a: Connection, b: Connection, c: Connection)
+    pub(super) proof fn lemma_rx_trans(a: Connection, b: Connection, c: Connection, src: ISet<SpecFrame>)
         requires
             b.wf(),
-            Connection::streams_rx(a, b),
-            Connection::streams_rx(b, c),
+            Connection::streams_rx(a, b, src),
+            Connection::streams_rx(b, c, src),
         ensures
-            Connection::streams_rx(a, c),
+            Connection::streams_rx(a, c, src),
             Connection::ev_load(a, c) == Connection::ev_load(a, b) + Connection::ev_load(b, c),
     {
         reveal(parts::wf_streams);
@@ -643,6 +795,7 @@ impl Connection {
             if let Some(s1) = b.streams {
                 if let Some(s2) = c.streams {
                     lemma_peer_step_trans(s0, s1, s2, n1, n2);
+                    lemma_hist_trans(s0, s1, s2, src, src, src, None, None);
                 } else {
                     let s2 = choose|s2: Streams| s2.wf() && #[trigger] peer_step(s1, s2, n2);
                     lemma_peer_step_trans(s0, s1, s2, n1, n2);
@@ -659,13 +812,14 @@ impl Connection {
     }
 
     /// `streams_rx` is `conn_peer_step` and `conn_limits_kept` over the view.
-    pub(super) proof fn lemma_conn_rx(o: Connection, c: Connection)
+    pub(super) proof fn lemma_conn_rx(o: Connection, c: Connection, src: ISet<SpecFrame>)
         requires
             c.wf(),
-            Connection::streams_rx(o, c),
+            Connection::streams_rx(o, c, src),
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_limits_kept(o.view_spec(), c.view_spec()),
+            conn_hist_step(o.view_spec(), c.view_spec(), src, None),
     {
         Connection::lemma_no_revival(o, c);
         let n = ev_pushed(o.events@, c.events@);
@@ -682,9 +836,10 @@ impl Connection {
     pub open(super) spec fn streams_tx(o: Connection, c: Connection) -> bool {
         &&& c.events == o.events
         &&& Connection::no_revival(o, c)
+        &&& Connection::tx_ended(o, c)
         &&& match o.streams {
             Some(s0) => match c.streams {
-                Some(s1) => peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
+                Some(s1) => peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()) && hist_quiet(s0, s1),
                 None => exists|s1: Streams| s1.wf() && #[trigger] peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
             },
             None => c.streams is None,
@@ -696,6 +851,7 @@ impl Connection {
         requires
             o.wf(),
             Connection::streams_cut(o, c),
+            Connection::tx_ended(o, c),
         ensures
             Connection::streams_tx(o, c),
     {
@@ -703,6 +859,7 @@ impl Connection {
         assert(o.wf_streams());
         if let Some(s0) = o.streams {
             lemma_peer_step_refl(s0, Seq::<SpecStreamEvent>::empty());
+            lemma_hist_same(s0, s0, ISet::empty());
         }
     }
 
@@ -719,11 +876,24 @@ impl Connection {
             if let Some(s1) = b.streams {
                 if let Some(s2) = c.streams {
                     lemma_peer_step_trans_empty(s0, s1, s2, e);
+                    lemma_hist_quiet_trans(s0, s1, s2);
                 } else {
                     let s2 = choose|s2: Streams| s2.wf() && #[trigger] peer_step(s1, s2, e);
                     lemma_peer_step_trans_empty(s0, s1, s2, e);
                 }
             }
+        }
+    }
+
+    /// A send writes nothing on a stream.
+    pub(super) proof fn lemma_stx_writes(o: Connection, c: Connection)
+        requires
+            Connection::streams_tx(o, c),
+        ensures
+            writes_kept(o.streams, c.streams),
+    {
+        if o.streams is Some && c.streams is Some {
+            lemma_quiet_writes(o.streams->0, c.streams->0);
         }
     }
 
@@ -734,6 +904,7 @@ impl Connection {
             Connection::streams_tx(o, c),
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
+            conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), None),
     {
         Connection::lemma_no_revival(o, c);
         let ev = o.events@;
@@ -742,35 +913,36 @@ impl Connection {
     }
 
     /// An application op followed by a quiet one (`stream_write`'s write, then its flush).
-    pub(super) proof fn lemma_app_then_quiet(a: Connection, b: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>)
+    pub(super) proof fn lemma_app_then_quiet(a: Connection, b: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>, w: Option<(u64, Seq<u8>)>)
         requires
-            Connection::streams_app(a, b, fin, rst),
+            Connection::streams_app(a, b, fin, rst, w),
             Connection::streams_quiet(b, c),
         ensures
-            Connection::streams_app(a, c, fin, rst),
+            Connection::streams_app(a, c, fin, rst, w),
     {
         if let Some(s0) = a.streams {
             let s1 = b.streams->0;
             let s2 = c.streams->0;
-            if s2 != s1 && s1 == s0 {
-                lemma_quiet_app(s0, s2, fin, rst);
+            if s2 != s1 && !peer_app(s0, s1, fin, rst, w) {
+                lemma_quiet_app(s0, s2, fin, rst, w);
             } else if s2 != s1 {
-                lemma_peer_app_quiet(s0, s1, s2, fin, rst);
+                lemma_peer_app_quiet(s0, s1, s2, fin, rst, w);
             }
         }
     }
 
     /// `streams_app` with the events unchanged is `conn_peer_step_by` over the view.
-    pub(super) proof fn lemma_conn_app(o: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>)
+    pub(super) proof fn lemma_conn_app(o: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>, w: Option<(u64, Seq<u8>)>)
         requires
             o.wf(),
             c.wf(),
-            Connection::streams_app(o, c, fin, rst),
+            Connection::streams_app(o, c, fin, rst, w),
             c.events@ == o.events@,
             Connection::no_revival(o, c),
         ensures
             conn_peer_step_by(o.view_spec(), c.view_spec(), fin, rst),
             conn_limits_kept(o.view_spec(), c.view_spec()),
+            conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), w),
     {
         Connection::lemma_no_revival(o, c);
         o.lemma_conn_peer_inv();
@@ -779,11 +951,15 @@ impl Connection {
         assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
         if let Some(s0) = o.streams {
             let s1 = c.streams->0;
-            if s1 == s0 {
+            if !peer_app(s0, s1, fin, rst, w) {
                 lemma_peer_step_refl(s0, ev_pushed(e, e));
                 lemma_peer_step_by(s0, s0, ev_pushed(e, e), fin, rst);
+                assert forall|x: u64| #[trigger] s0.wrote(x) == s0.wrote(x) + write_on(w, x) by {
+                    assert(s0.wrote(x) + write_on(w, x) =~= s0.wrote(x));
+                }
+                lemma_hist_app(s0, s0, w);
             } else {
-                lemma_peer_app(s0, s1, fin, rst);
+                lemma_peer_app(s0, s1, fin, rst, w);
             }
         }
     }
@@ -799,6 +975,7 @@ impl Connection {
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_limits_kept(o.view_spec(), c.view_spec()),
+            conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), None),
     {
         Connection::lemma_no_revival(o, c);
         o.lemma_conn_peer_inv();
@@ -809,6 +986,7 @@ impl Connection {
             let s1 = c.streams->0;
             if s1 == s0 {
                 lemma_peer_step_refl(s0, ev_pushed(e, e));
+                lemma_hist_same(s0, s0, ISet::empty());
             } else {
                 lemma_peer_quiet(s0, s1);
             }
@@ -824,6 +1002,7 @@ impl Connection {
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_limits_kept(o.view_spec(), c.view_spec()),
+            conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), None),
     {
         Connection::lemma_no_revival(o, c);
         if o.streams is None {
@@ -843,11 +1022,15 @@ impl Connection {
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_limits_kept(o.view_spec(), c.view_spec()),
+            conn_hist_step(o.view_spec(), c.view_spec(), ISet::empty(), None),
     {
         Connection::lemma_no_revival(o, c);
         o.lemma_conn_peer_inv();
         if c.streams == o.streams {
             lemma_conn_peer_step_same(o.view_spec(), c.view_spec());
+            if let Some(s) = o.streams {
+                lemma_hist_same(s, s, ISet::empty());
+            }
         } else if c.streams is None {
             lemma_conn_peer_step_close(o.view_spec(), c.view_spec());
         } else {

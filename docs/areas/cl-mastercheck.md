@@ -13,10 +13,10 @@ Verus lemma in `crates/shell/src/critic/`: a history the statement accepts and s
 
 | id | What the statement allows | Lemma | RFC | State |
 |----|---------------------------|-------|-----|-------|
-| MC-1 | A server that never answers. A drop now needs a pool the turn drew (e8812ebe), but a refusal needs no reason (MC-4), so every client Initial without a valid token of ours may be refused unless a Retry is owed, and no unit is ever obliged to run (no timer, pump or transmit): after any history the server may stop for good. | `silent::lemma_silent_deaf`, `lemma_stop_dead`, `lemma_silent_turn` | 9000 §13.2.1, 9114 §4.1 | open |
+| MC-1 | No unit is ever obliged to run (no timer, pump or transmit): after any history the server may stop for good, its connections left as they are, and take only datagrams it may refuse. | `silent::lemma_stop_dead`; `lemma_silent_deaf` and `lemma_silent_turn` now need a ground to refuse each datagram (MC-4) | 9000 §13.2.1, 9114 §4.1 | open here; `master`'s `asleep_ok` and `received_ok` have it |
 | MC-2 | The first view was free: with invented reset tokens not even Version Negotiation was owed. | `runs::lemma_vn_unanswered_rejects` | 9000 §6.1 | fixed, e8812ebe |
 | MC-3 | A datagram's and a unit's time was unrelated to the clock. | `random::lemma_off_time_rejects`, `lemma_free_time_rejects` | 9000 §10.1 | fixed, e8812ebe |
-| MC-4 | Every client's first Initial may be refused, without load and without reason (1c13ba54: from 8 handshakes on a Retry is owed instead): `accepted_ok(.., None, ..)` holds of every datagram, so `allowed_refuse_err` beside it says nothing. | `frames::lemma_every_initial_refused` | 9000 §5.2.2 | open |
+| MC-4 | Every client's first Initial could be refused without reason. | `frames::lemma_refusal_needs_no_reason_rejects` | 9000 §5.2.2 | fixed on phase-cl-stage: `accepted_ok(.., None, ..)` holds only on a ground of `allowed_accept_err` |
 | MC-5 | A timer or pump unit could give its connection any peer addresses. | `frames::lemma_readdress_rejects` | 9000 §8, §9 | fixed, e8812ebe |
 | MC-6 | A clock could run back and the backlog vanish: fixed, e8812ebe. Left: a unit may set its own slot's timer and memory, and `size`, to anything. | `random::lemma_off_time_rejects`; `frames::lemma_timer_unwinds` | - | partly open |
 | MC-7 | The cost bound is a constant of about 1.4e17 ticks (over 4 years at 1 ns); its `d` and `log n` terms are under 1/500 of it, so a turn quadratic in its bytes fits. And `n` is the number of slots (`view_ok`: `size == slots.len()`), not what the connections hold. | `cost::*` | - | open |
@@ -31,9 +31,9 @@ Verus lemma in `crates/shell/src/critic/`: a history the statement accepts and s
 | MC-20 | A datagram with one authentic packet may close an open connection, with any code. | `..::lemma_datagram_closes` | 9000 §10.2 | open |
 | MC-9 | The randomness drawn meant nothing. Now a datagram is taken only just after a pool is drawn, and its unit runs on that pool (`unit_tied`). | `random::lemma_off_time_rejects` | 9000 §5.1, §10.3, 8446 C.1 | fixed, e8812ebe |
 | MC-10 | Any response answers the next request, whatever it asked. | `http::lemma_any_response_rejects` | 9110 §9.3.1 | closed by phase-cl-httpgapsh: over the run, what a request stream was sent is nothing or the whole response its bytes are owed (`answers_ok`) |
-| MC-27 | A body call that is not `Busy` may close h3 and forget every held request, other streams' too. | `http::lemma_body_forgets_requests` | 9114 §4.1 | open |
-| MC-28 | h3's pump may empty the queue of responses not yet written, or put other bytes in it. | `http::lemma_pump_swaps_queue` | 9114 §4.1 | open |
-| MC-29 | The bytes of any STREAM frame sent may be any others of the same length, first sent or sent again: no response need reach its client. | quic `conn_vocab::critic::lemma_poll_sends_other_bytes` | 9000 §2.2, 9114 §4.1 | open |
+| MC-27 | A body call that is not `Busy` could close h3 and forget every held request, other streams' too. | `http::lemma_body_forgets_requests_rejects` | 9114 §4.1 | fixed on phase-cl-stage: `held` is framed, `h3s_app_call` |
+| MC-28 | h3's pump may empty the queue of responses not yet written, or put other bytes in it, and forget the requests held. What h3 emitted is exact since `h3s_pump_emits`; the queue (`pending`) is not tied to it. | `http::lemma_pump_swaps_queue` | 9114 §4.1 | open |
+| MC-29 | The bytes of any STREAM frame sent could be any others of the same length. | quic `conn_vocab::critic::lemma_poll_sends_other_bytes_rejects` | 9000 §2.2, 9114 §4.1 | fixed on phase-cl-stage: `frame_written` |
 
 MC-14 and MC-15 are steps of `unit_ok`; MC-16 to MC-20, MC-28 and MC-29 are steps of the relations it is made of, taken alone:
 `conn_inv` and the server's `inv` hold of the real server but are not in `server_ok`, so they do not help its reader.
@@ -60,46 +60,24 @@ Read, not yet lemmas:
   `sat_qs_receive` holds no key), so a contradiction in the accepting branch would go unseen by the proof. What says it
   can be met is the shipped server run by rustls in `respond_g.rs`: a run, not a proof.
 
-## Findings against `master::master` (statement at 3b41c653; `turn` ensures its clauses T1, F and G)
+## Findings against `master::master` (statement at a7d064ad; `turn` ensures its clauses T1, F and G)
 
-Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `critic/acks.rs`, `critic/acts.rs`, `critic/rtt.rs`, `critic/timers.rs`, `critic/goaway.rs`, `critic/drops.rs`,
-`critic/paths.rs`):
+Open, each with a lemma `critic::lemma_open_findings` calls (`critic/account.rs`, `acts.rs`, `rtt.rs`, `timers.rs`, `drops.rs`):
 
 | id | What the statement allows | Lemma | RFC |
 |----|---------------------------|-------|-----|
-| MM-3 | Rest: `Refused` uses nothing up, so a server that must close, and neither closes nor sleeps, does something for `moves` for ever. | `acts::lemma_refused_again` | 9000 §11.1 |
 | MM-10 | The measurements `r` are anyone's: zeros meet F and G. About the server only through `turn`'s `res()`. | `lemma_free_measurements` | - |
-| MM-14 | A packet may be opened before it came: nothing ties `Opened`'s datagram to its act's turn, so a round trip may be measured shorter than any real one. | `acts::lemma_opened_early` | 9002 §5.1 |
-| MM-20 | The first NEW_CONNECTION_ID may bear any sequence number, 0 too; they need not go up by 1. | `lemma_any_sequence_number` | 9000 §5.1.1 |
-| MM-23 | Too strict: a connection whose first packet is refused cannot send its close to a client with a connection ID. | `lemma_refused_birth_mute` | 9000 §7.2, §12.4 |
-| MM-24 | The 1-RTT probe timeout may expire before the handshake is confirmed (`due_at` has the guard, `act_ok` has not), and nor does `act_ok` ask that the amplification limit leaves something to send. | `timers::lemma_pto_unconfirmed` | 9002 §6.2.1, §6.2.2.1 |
-| MM-25 | A PTO counts, and wakes the server, while a packet waits for its loss time; then no PTO timer may be set, in any space. | `timers::lemma_pto_beside_loss` | 9002 §6.2.1 |
-| MM-26 | Too strict: the backoff stays when keys are discarded. Our server resets it (`rec_step_discard`), so its next probe is refused. | `timers::lemma_backoff_outlives_keys` | 9002 §6.2.2, A.11 |
-| MM-27 | Too strict: after a move, the PTO of a packet sent to the old address is by the old path's round trip; ours uses the active path's (`LdEnv::active`), so it wakes too late for the statement. | `timers::lemma_pto_of_old_path` | 9002 A.8, 9000 §9.4 |
-| MM-28 | A burst has no limit but the window's: `burst` only excuses a sleep (`may_go`). | `timers::lemma_burst_unlimited` | 9002 §7.7 |
-| MM-29 | The control stream may hold a GOAWAY with any number, for no reason: 0 refuses every request, 1 is an ID no client may accept. Our shell never calls `shutdown`, so stream 3 is `ctrl_preamble()`. | `goaway::lemma_any_goaway` | 9114 §5.2, §7.2.6 |
-| MM-30 | True and useless: after GOAWAY 0 every request may be reset as H3_REQUEST_REJECTED, and none is owed an answer, on every connection. | `goaway::lemma_goaway_serves_none` | 9114 §5.2 |
-| MM-31 | A later Initial packet in a datagram under 1200 bytes may be opened, and must be: ours drops it (`gate_spec`), as the RFC has it, and so breaks `received_ok`. | `drops::lemma_small_initial_owed` | 9000 §14.1 |
-| MM-32 | The same of a later Initial with another Source Connection ID. | `drops::lemma_other_scid_owed` | 9000 §7.2 |
-| MM-33 | Too strict: two closes the RFC lets a server make, and ours makes, have no ground: more IDs in need of retirement than the limit, and a client that retires the ID its packet came to. | `drops::lemma_no_retirement_limit`, `drops::lemma_no_retired_own_id` | 9000 §5.1.2, §19.16 |
-| MM-34 | The integrity limit is on the length of the whole history: past it every connection may be closed; a connection past its own count need not be. | `drops::lemma_integrity_by_history` | 9001 §6.6 |
-| MM-35 | A path's validation resets neither the window nor the round trip, a MUST; ours resets both (`rec_step_validated`) and so is held to the old ones. | `paths::lemma_validation_resets_nothing` | 9000 §9.4 |
-| MM-36 | Too strict: a lost packet of PATH_CHALLENGE and PATH_RESPONSE alone halves the window; ours takes it for no congestion signal (`path_datagram`). | `paths::lemma_probe_loss_counts` | 9000 §9.4 |
-| MM-37 | Datagrams that elicit no acknowledgment have no limit and need no cause: ACKs sent again and again, to nothing received. | `acks::lemma_ack_unasked` | 9000 §13.2.1 |
-| MM-38 | A padded packet that elicits nothing is in flight, and goes past the window: the clause looks at `eliciting`, not `counts`. | `acks::lemma_padding_past_window` | 9002 §2, §7 |
-| MM-39 | Too strict: every packet number ever received must be remembered, in bounded memory: a late packet below 32 remembered ranges is owed. Ours drops it (`is_duplicate_spec`), as §12.3 has it. | `acks::lemma_every_number_kept` | 9000 §12.3, §13.2.3 |
-| MM-40 | Too strict: the closing period and the idle timeout are exact, by the current path's PTO; the RFC has "at least", and ours waits by the longest over its paths (`pto_spec`). | `acks::lemma_waits_at_least`, `acks::lemma_due_wakes` | 9000 §10.1, §10.2 |
-| MM-41 | Too strict: persistent congestion leaves `min_rtt` as it was; the RFC has it set to the newest sample, and ours does (`pc_apply`). | `rtt::lemma_min_rtt_stays` | 9002 §5.2 |
-| MM-42 | Too strict: losses found too close together for persistent congestion are judged again by every later estimate, and a shorter round trip then owes a collapsed window. Ours judges a batch once. | `rtt::lemma_old_losses_judged_again` | 9002 §7.6.2 |
 | MM-43 | Too strict: the late acknowledgment of a packet declared lost must be sampled. Ours and A.7 keep no record of it. | `rtt::lemma_lost_packet_sampled` | 9002 §5.1, A.7 |
 | MM-44 | Too strict: only the first ACK frame of a packet gives a sample; ours takes each. | `rtt::lemma_second_ack_unsampled` | 9002 §5.1 |
 | MM-45 | Too strict: old read keys are owed until three PTOs after the client's first packet under the new ones ("no more than" in the RFC); ours counts from its own update. | `drops::lemma_old_keys_kept_longer` | 9001 §6.5 |
 | MM-46 | Too strict: a window not full may not grow, also when the burst limit held the server back; the RFC excepts pacing, and ours does (`under_used`, phase-cl-stage). | `rtt::lemma_paced_window_stays` | 9002 §7.8 |
 | MM-47 | The datagram that begins a connection owes only its first packet: others coalesced in it are passed over, their violations too (`received_ok` asks nothing where `until_tick` is None). | `drops::lemma_first_datagram_rest` | 9000 §12.2 |
+| MM-48 | Too strict: a life begun by a refused packet has no `Opened`, so `longest_ptos` is 0: its closing period is due as it begins (`due_at`), while `gone_ok` keeps the state three PTOs. The server may neither sleep nor drop it. | `acts::lemma_refused_birth_wakes` | 9000 §10.2 |
+| MM-49 | Too strict: `this_turns` refuses a 1-RTT packet kept until the handshake completes in a later turn. Ours keeps one datagram so (`stash_after`, `took_stash`). | `acts::lemma_kept_packet_lost` | 9001 §5.7 |
+| MM-50 | Too strict: only a packet of the client's opens a new burst allowance, however long the server waited: no sender that paces fits, nor ours, which opens one when its loss detection timer was due (`rs_timeout_b`). | `timers::lemma_burst_never_over` | 9002 §7.7 |
 
 Read, no lemma: MM-15, a datagram that `wait` took while a timer was due is `held`, and in no `Recv` until its unit runs, so
-`received_ok` cannot oblige the server to take it. MM-17, what is left: one draw may be every challenge to one address, so an
-answer that came late to an old one validates the new (9000 §8.2.1, "unpredictable data in every PATH_CHALLENGE frame").
+`received_ok` cannot oblige the server to take it.
 
 Closed by 7c538c9b, each with its `*_rejects` lemma in `critic/fixed.rs`: MM-1 (hanging up on everyone), MM-2 (clock reads left
 out of a life that is over), MM-3's idle read, MM-4 (no probe after a PTO), MM-6 (a violation met by silence), MM-7 (IDs from
@@ -110,6 +88,10 @@ token in the transport parameters), MM-13 (persistent congestion counted twice).
 Closed by 3b41c653 (live's second review found them too: R1, R2, R7, R11 to R13), same file: MM-5 (SETTINGS never sent), MM-16
 (nothing owed after a NAT rebinding), MM-17 (one challenge for two addresses), MM-18 (STREAM after RESET_STREAM), MM-19 (a retired
 ID sent to), MM-21 (PATH_RESPONSE to any address), MM-22 (a challenge in a small datagram).
+
+Closed by 3c4034ed (live's third review, `docs/master-theorem.md`), each with a `*_rejects` lemma in the file that had the finding: MM-3
+(`acts`), MM-14 (`acts`), MM-20 and MM-23 (`account`), MM-24 to MM-28 (`timers`), MM-29 and MM-30 (`goaway`), MM-31 to MM-34 (`drops`),
+MM-35 and MM-36 (`paths`), MM-37 to MM-40 (`acks`), MM-41 and MM-42 (`rtt`); MM-17's rest by reading.
 
 Rows marked proved, by reading (2026-12-22): T1 has no gap I found (the wait comes before the clock read, and all of a turn has
 its read's time). F is as MM-10 says. G leaves out the work of `wait`, `observe`, `wipe579` and `boot`, which take no meter.

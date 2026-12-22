@@ -48,6 +48,9 @@ use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use crate::wire::{got_of, sent_of};
 
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::io::kept;
+
 verus! {
 
 /// One more send recorded.
@@ -235,9 +238,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             old(self).v@.slots.contains_key(slot),
             old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(self).v@.size),
         ensures
-            final(io).origin() == old(io).origin(),
-            final(io).got() == old(io).got(),
-            old(io).sent() == sent_of(old(self).v@.hist) ==> final(io).sent() == sent_of(
+            kept(*old(io), *final(io)),
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(old(self).v@.hist) ==> final(io).seen().sent == sent_of(
                 final(self).v@.hist,
             ),
             final(self).inv(),
@@ -333,9 +336,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             no_adds(qlog(s0.q)),
             old(b).n() >= MAX_POLLS as nat * x_unit(n),
         ensures
-            final(io).origin() == old(io).origin(),
-            final(io).got() == old(io).got(),
-            old(io).sent() == sent_of(h0) ==> final(io).sent() == sent_of(
+            kept(*old(io), *final(io)),
+            final(io).seen().only_sent(old(io).seen()),
+            old(io).seen().sent == sent_of(h0) ==> final(io).seen().sent == sent_of(
                 r.3@,
             ),
             final(g).q.wf(),
@@ -370,9 +373,9 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
         }
         while !done
             invariant
-                io.origin() == old(io).origin(),
-                io.got() == old(io).got(),
-                old(io).sent() == sent_of(h0) ==> io.sent() == sent_of(h),
+                kept(*old(io), *io),
+                io.seen().only_sent(old(io).seen()),
+                old(io).seen().sent == sent_of(h0) ==> io.seen().sent == sent_of(h),
                 g.q.wf(),
                 g.addrs == old(g).addrs,
                 g.hshake == old(g).hshake,
@@ -515,7 +518,7 @@ impl<'a, S: QsNeeds<'a>, R: RouteApi> UnitsG<'a, S, R> {
             self.backlog.wf() && self.backlog.cap() == MAX_CONNS,
             i1 == a.backlog.items(),
             self.backlog.items() == i1 || self.backlog.items() == i1.push(slot as u32),
-            chain.last().v_conn_spec().v_phase_spec() is Closed ==> self.backlog.items().contains(slot as u32),
+            work_due(chain.last()) ==> self.backlog.items().contains(slot as u32),
             S::cid_routed(chain.last()) == S::cid_routed(a.v@.slots[slot].q),
             S::cid_clean(chain.last()) == S::cid_clean(a.v@.slots[slot].q),
             no_adds(qlog(chain.last())),

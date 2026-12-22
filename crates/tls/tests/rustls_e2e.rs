@@ -1,6 +1,7 @@
 //! The handshake against rustls 0.23.45 (ring) as a real QUIC client, in memory.
 mod common;
 
+use vstd::prelude::Tracked;
 use common::*;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::ring::{cipher_suite, default_provider, kx_group};
@@ -256,7 +257,7 @@ fn cv_scheme(calls: &[Vec<TlsEvent>]) -> [u8; 2] {
 #[test]
 fn rustls_hrr_ecdsa() {
     let cfg = cfg(vec![ecdsa_chain()]);
-    let mut hs = ServerHandshake::new(&cfg, LOCAL_TP.to_vec());
+    let mut hs = ServerHandshake::new_b(&cfg, LOCAL_TP.to_vec(), Tracked::assume_new());
     let kx = vec![kx_group::X25519, kx_group::SECP256R1];
     let (mut c, log) = client(kx, default_suites(), h3(), vec![SignatureScheme::ECDSA_NISTP256_SHA256]);
     let calls = run(&mut c, &mut hs, None).unwrap();
@@ -272,7 +273,7 @@ fn rustls_hrr_ecdsa() {
 #[test]
 fn rustls_direct_rsa() {
     let cfg = cfg(vec![rsa_chain()]);
-    let mut hs = ServerHandshake::new(&cfg, LOCAL_TP.to_vec());
+    let mut hs = ServerHandshake::new_b(&cfg, LOCAL_TP.to_vec(), Tracked::assume_new());
     let (mut c, log) =
         client(vec![kx_group::SECP256R1], default_suites(), h3(), vec![SignatureScheme::RSA_PSS_SHA256]);
     let calls = run(&mut c, &mut hs, None).unwrap();
@@ -288,7 +289,7 @@ fn rustls_two_chains() {
     for (scheme, want) in
         [(SignatureScheme::RSA_PSS_SHA256, [8, 4]), (SignatureScheme::ECDSA_NISTP256_SHA256, [4, 3])]
     {
-        let mut hs = ServerHandshake::new(&cfg, LOCAL_TP.to_vec());
+        let mut hs = ServerHandshake::new_b(&cfg, LOCAL_TP.to_vec(), Tracked::assume_new());
         let (mut c, log) = client(vec![kx_group::SECP256R1], default_suites(), h3(), vec![scheme]);
         let calls = run(&mut c, &mut hs, None).unwrap();
         assert_eq!(cv_scheme(&calls), want, "{scheme:?}");
@@ -310,11 +311,11 @@ fn rustls_doomed() {
     ];
     for (i, (cfg, suites, alpn, schemes, want)) in cases.into_iter().enumerate() {
         let kx = || default_provider().kx_groups;
-        let mut hs = ServerHandshake::new(cfg, LOCAL_TP.to_vec());
+        let mut hs = ServerHandshake::new_b(cfg, LOCAL_TP.to_vec(), Tracked::assume_new());
         let (mut c, _) = client(kx(), suites.clone(), alpn.clone(), schemes.clone());
         assert!(matches!(run(&mut c, &mut hs, None), Err(Fail::Server(e)) if e == want), "case {i}");
         // The same ClientHello fails on the first call, with no events.
-        let mut hs = ServerHandshake::new(cfg, LOCAL_TP.to_vec());
+        let mut hs = ServerHandshake::new_b(cfg, LOCAL_TP.to_vec(), Tracked::assume_new());
         let (mut c, _) = client(kx(), suites, alpn, schemes);
         let mut ch = Vec::new();
         assert!(c.write_hs(&mut ch).is_none());
@@ -327,7 +328,7 @@ fn rustls_doomed() {
 #[test]
 fn rustls_tampered_finished() {
     let cfg = cfg(vec![ecdsa_chain()]);
-    let mut hs = ServerHandshake::new(&cfg, LOCAL_TP.to_vec());
+    let mut hs = ServerHandshake::new_b(&cfg, LOCAL_TP.to_vec(), Tracked::assume_new());
     let (mut c, _) =
         client(vec![kx_group::SECP256R1], default_suites(), h3(), vec![SignatureScheme::ECDSA_NISTP256_SHA256]);
     fn flip(l: Level, d: &mut Vec<u8>) {
@@ -342,7 +343,7 @@ fn rustls_tampered_finished() {
 #[test]
 fn verifier_is_live() {
     let cfg = cfg(vec![(ECDSA_CERT.to_vec(), SigningKey::EcdsaP256([0x42; 32]))]);
-    let mut hs = ServerHandshake::new(&cfg, LOCAL_TP.to_vec());
+    let mut hs = ServerHandshake::new_b(&cfg, LOCAL_TP.to_vec(), Tracked::assume_new());
     let (mut c, _) =
         client(vec![kx_group::SECP256R1], default_suites(), h3(), vec![SignatureScheme::ECDSA_NISTP256_SHA256]);
     let r = run(&mut c, &mut hs, None);

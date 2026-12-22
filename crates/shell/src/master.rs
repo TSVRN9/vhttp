@@ -81,8 +81,8 @@ pub enum Act {
     /// The packet at offset `off` of the datagram `h[at]`, opened with key generation `gen`. `seen` acts had been done
     /// when its datagram was taken up: packet numbers are decoded against the largest of those.
     Opened { at: int, off: nat, gen: nat, seen: nat, p: SpecPlain },
-    /// A packet that opens and whose payload or header is a connection error `code` (RFC 9000 §12.4).
-    Refused { at: int, off: nat, gen: nat, seen: nat, code: u64 },
+    /// Packet `p`, which opens and whose payload or header is a connection error `code` (RFC 9000 §12.4).
+    Refused { at: int, off: nat, gen: nat, seen: nat, p: SpecPlain, code: u64 },
     /// TLS is handed `data`, the next CRYPTO bytes of `level`, with the random bytes of `h[rand]`.
     Tls { level: Level, data: Seq<u8>, rand: int },
     /// HTTP/3 has read stream `id` up to `n` bytes, and to its end if `fin`.
@@ -124,27 +124,35 @@ pub struct Life {
 pub open spec fn act_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, x: Act) -> bool {
     &&& a.len() == 0 ==> match x {
         // RFC 9000 §7.2, §14.1: a connection begins with a client's Initial, in a datagram of at least 1200 bytes
-        Act::Opened { at, off, p, .. } => off == 0 && p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8 && ev_data(
-            h[at],
-        ).len() >= MIN_INITIAL_DATAGRAM,
-        Act::Refused { at, off, .. } => off == 0 && ev_data(h[at]).len() >= MIN_INITIAL_DATAGRAM,
+        Act::Opened { off, p, .. } => off == 0 && p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8,
+        Act::Refused { off, p, .. } => off == 0 && p.kind is Initial && p.dcid == l.odcid && l.odcid.len() >= 8,
         _ => false,
     }
     &&& a.len() > 0 ==> !(a.last() is Gone)
     &&& match x {
         Act::Tick { at } => 0 <= at < h.len() && h[at] is Clock,
-        Act::Opened { at, off, gen, seen, p } => opened_ok(h, cfg, l, a, at, off, gen, seen, p),
-        Act::Refused { at, off, gen, seen, code } => refused_ok(h, cfg, l, a, at, off, gen, seen, code),
+        Act::Opened { at, off, gen, seen, p } => this_turns(h, a, at) && opened_ok(h, cfg, l, a, at, off, gen, seen, p),
+        // one is enough: it ends the connection
+        Act::Refused { at, off, gen, seen, p, code } => this_turns(h, a, at) && !ending(h, cfg, l, a) && refused_ok(h, cfg, l, a, at, off, gen, seen, p, code),
         Act::Tls { level, data, rand } => tls_ok(h, a, level, data, rand),
         Act::Read { id, n, fin } => id % 2 == 0 && read_ok(h, a, id, n, fin),
         Act::Acked { k, pn, grow } => find_pkt(pkts(h, a), k, pn) is Some && !is_acked(a, k, pn) && ack_got(h, a, k, pn) && (grow
             ==> window_used(h, cfg, l, a, k, pn)),
         Act::Lost { k, pn } => lost_ok(h, cfg, l, a, k, pn),
-        Act::Pto { k } => pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a),
+        Act::Pto { k } => (pto_at(h, cfg, l, a, k) matches Some(t) && t <= time_of(h, a)) && !shut_in(h, cfg, l, a),
         Act::Persist { to } => exists|i: int, j: int| #[trigger] persistent_loss(h, cfg, l, a, to, i, j) && !persisted(h, a, to, j),
         Act::Sent { at, ps, gens } => sent_allowed(h, cfg, l, a, at, ps, gens),
-        Act::Reset { at } => reset_ok(h, a, at),
+        Act::Reset { at } => this_turns(h, a, at) && reset_ok(h, a, at),
         Act::Gone => gone_ok(h, cfg, l, a),
+    }
+}
+
+/// The datagram `h[at]` came in the turn the connection is in, which after `a` its last clock read began, or its first
+/// datagram.
+pub open spec fn this_turns(h: Seq<Ev>, a: Seq<Act>, at: int) -> bool {
+    match last_tick(a) {
+        Some(t) => tick_of(h, at) == t,
+        None => forall|i: int| 0 <= i < a.len() ==> ((#[trigger] a[i]) matches Act::Opened { at: b, .. } ==> b == at),
     }
 }
 
@@ -186,6 +194,7 @@ pub open spec fn tick_of(h: Seq<Ev>, at: int) -> int
 pub open spec fn life_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life) -> bool {
     &&& l.acts.len() > 0
     &&& tokens_ok(h, l)
+    &&& goaways_ok(h, l)
     &&& forall|i: int| 0 <= i < l.acts.len() ==> act_ok(h, cfg, l, l.acts.take(i), #[trigger] l.acts[i])
     &&& forall|i: int, j: int| 0 <= i < j < l.acts.len() ==> ((#[trigger] l.acts[i]) matches Act::Tick { at } ==> ((
     #[trigger] l.acts[j]) matches Act::Tick { at: b } ==> at < b))

@@ -1,0 +1,311 @@
+//! Master clause A1, received side: the pieces each receiving part holds are the STREAM frames of the packets processed,
+//! in the order they came. `rx_took(s0, s1, fs)` says it of one step given the frames `fs`; it composes
+//! (`lemma_took_trans`), so over a connection's life `rx_spec(x).ins` is `chunks_in` of every frame taken so far, or a
+//! prefix of it once the part is terminal (RFC 9000 §3.2: "Data Read" or "Reset Read"; later frames change nothing).
+use super::*;
+
+verus! {
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-2.2
+//# STREAM frames (Section 19.8) encapsulate data sent by an application.  An
+//# endpoint uses the Stream ID and Offset fields in STREAM frames to place
+//# data in order.
+/// The pieces (offset, bytes) the STREAM frames of `fs` carry for stream `id`, in order.
+pub open spec fn chunks_in(fs: Seq<SpecFrame>, id: u64) -> Seq<(nat, Seq<u8>)>
+    decreases fs.len(),
+{
+    if fs.len() == 0 {
+        Seq::empty()
+    } else {
+        match fs.last() {
+            SpecFrame::Stream { stream_id, offset, data, .. } if stream_id == id => chunks_in(fs.drop_last(), id).push(
+                (offset as nat, data),
+            ),
+            _ => chunks_in(fs.drop_last(), id),
+        }
+    }
+}
+
+/// A STREAM frame of `fs` ends stream `id` at `n` bytes (RFC 9000 §4.5).
+pub open spec fn fin_in(fs: Seq<SpecFrame>, id: u64, n: nat) -> bool {
+    exists|i: int| 0 <= i < fs.len() && (#[trigger] fs[i] matches SpecFrame::Stream { stream_id, offset, data, fin } && stream_id
+        == id && fin && offset + data.len() == n)
+}
+
+/// Receiving part `r0` of stream `id` became `r1` by the frames `fs`: their pieces appended, none dropped unless the part
+/// is terminal, and a terminal part stays as it was. A final size is a FIN's of `fs`, or a reset's.
+pub open spec fn part_took(r0: SpecRecv, r1: SpecRecv, fs: Seq<SpecFrame>, id: u64) -> bool {
+    &&& r0.ins.is_prefix_of(r1.ins)
+    &&& r1.ins.is_prefix_of(r0.ins + chunks_in(fs, id))
+    &&& r1.ins == r0.ins + chunks_in(fs, id) || terminal(r1.state)
+    &&& terminal(r0.state) ==> r1.ins == r0.ins && r1.state == r0.state && r1.final_size == r0.final_size
+    &&& match r1.final_size {
+        Some(n) => r0.final_size == Some(n) || r1.state is ResetRead || fin_in(fs, id, n),
+        None => r0.final_size is None,
+    }
+}
+
+/// `part_took` of every stream.
+#[verifier::opaque]
+pub open spec fn rx_took(s0: Streams, s1: Streams, fs: Seq<SpecFrame>) -> bool {
+    forall|x: u64| part_took(s0.rx_spec(x), #[trigger] s1.rx_spec(x), fs, x)
+}
+
+/// The streams of a connection that stayed open took the frames `fs`: before it has streams it takes no STREAM frame.
+pub open spec fn streams_took(o: Option<Streams>, c: Option<Streams>, fs: Seq<SpecFrame>) -> bool {
+    match (o, c) {
+        (Some(s0), Some(s1)) => rx_took(s0, s1, fs),
+        (None, None) => no_stream(fs),
+        _ => false,
+    }
+}
+
+pub proof fn lemma_chunks_cat(a: Seq<SpecFrame>, b: Seq<SpecFrame>, id: u64)
+    ensures
+        chunks_in(a + b, id) == chunks_in(a, id) + chunks_in(b, id),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+        assert(chunks_in(a, id) + chunks_in(b, id) =~= chunks_in(a, id));
+    } else {
+        lemma_chunks_cat(a, b.drop_last(), id);
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+        assert(chunks_in(a + b, id) =~= chunks_in(a, id) + chunks_in(b, id));
+    }
+}
+
+/// Frames none of which is a STREAM frame carry no piece.
+pub proof fn lemma_chunks_none(fs: Seq<SpecFrame>, id: u64)
+    requires
+        no_stream(fs),
+    ensures
+        chunks_in(fs, id) == Seq::<(nat, Seq<u8>)>::empty(),
+    decreases fs.len(),
+{
+    if fs.len() > 0 {
+        assert(!(fs[fs.len() - 1] is Stream));
+        assert forall|i: int| 0 <= i < fs.drop_last().len() implies !(#[trigger] fs.drop_last()[i] is Stream) by {
+            assert(!(fs[i] is Stream));
+        }
+        lemma_chunks_none(fs.drop_last(), id);
+    }
+}
+
+pub proof fn lemma_part_trans(r0: SpecRecv, r1: SpecRecv, r2: SpecRecv, a: Seq<SpecFrame>, b: Seq<SpecFrame>, id: u64)
+    requires
+        part_took(r0, r1, a, id),
+        part_took(r1, r2, b, id),
+    ensures
+        part_took(r0, r2, a + b, id),
+{
+    lemma_chunks_cat(a, b, id);
+    let (ca, cb) = (chunks_in(a, id), chunks_in(b, id));
+    assert(r0.ins + (ca + cb) =~= r0.ins + ca + cb);
+    if let Some(n) = r2.final_size {
+        if fin_in(a, id, n) {
+            let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i] matches SpecFrame::Stream { stream_id, offset, data, fin }
+                && stream_id == id && fin && offset + data.len() == n);
+            assert((a + b)[i] == a[i]);
+        } else if fin_in(b, id, n) {
+            let i = choose|i: int| 0 <= i < b.len() && (#[trigger] b[i] matches SpecFrame::Stream { stream_id, offset, data, fin }
+                && stream_id == id && fin && offset + data.len() == n);
+            assert((a + b)[a.len() + i] == b[i]);
+        }
+    }
+}
+
+pub proof fn lemma_took_trans(s0: Streams, s1: Streams, s2: Streams, a: Seq<SpecFrame>, b: Seq<SpecFrame>)
+    requires
+        rx_took(s0, s1, a),
+        rx_took(s1, s2, b),
+    ensures
+        rx_took(s0, s2, a + b),
+{
+    reveal(rx_took);
+    assert forall|x: u64| part_took(s0.rx_spec(x), #[trigger] s2.rx_spec(x), a + b, x) by {
+        assert(part_took(s0.rx_spec(x), s1.rx_spec(x), a, x));
+        lemma_part_trans(s0.rx_spec(x), s1.rx_spec(x), s2.rx_spec(x), a, b, x);
+    }
+}
+
+pub proof fn lemma_streams_took_trans(
+    o: Option<Streams>,
+    b: Option<Streams>,
+    c: Option<Streams>,
+    f1: Seq<SpecFrame>,
+    f2: Seq<SpecFrame>,
+)
+    requires
+        streams_took(o, b, f1),
+        streams_took(b, c, f2),
+    ensures
+        streams_took(o, c, f1 + f2),
+{
+    match (o, b, c) {
+        (Some(s0), Some(s1), Some(s2)) => lemma_took_trans(s0, s1, s2, f1, f2),
+        _ => {},
+    }
+}
+
+/// A part whose pieces, final size and state are as they were took any frames that carry no piece.
+pub proof fn lemma_took_same(s0: Streams, s1: Streams, fs: Seq<SpecFrame>)
+    requires
+        rx_same(s0, s1),
+        no_stream(fs),
+    ensures
+        rx_took(s0, s1, fs),
+{
+    reveal(rx_took);
+    assert forall|x: u64| part_took(s0.rx_spec(x), #[trigger] s1.rx_spec(x), fs, x) by {
+        lemma_chunks_none(fs, x);
+        assert(s0.rx_spec(x).ins + chunks_in(fs, x) =~= s0.rx_spec(x).ins);
+    }
+}
+
+/// The same streams took any frames that carry no piece.
+pub proof fn lemma_streams_took_same(o: Option<Streams>, fs: Seq<SpecFrame>)
+    requires
+        no_stream(fs),
+    ensures
+        streams_took(o, o, fs),
+{
+    if let Some(s) = o {
+        lemma_took_same(s, s, fs);
+    }
+}
+
+/// An op given no frame (`hist_quiet`) took frames that carry no piece.
+pub proof fn lemma_took_quiet(s0: Streams, s1: Streams, fs: Seq<SpecFrame>)
+    requires
+        hist_quiet(s0, s1),
+        no_stream(fs),
+    ensures
+        rx_took(s0, s1, fs),
+{
+    reveal(hist_step);
+    lemma_took_same(s0, s1, fs);
+}
+
+/// One input of a receiving part that did not fail.
+proof fn lemma_input_took(id: u64, w: u64, t: Seq<SpecRecvIn>, i: SpecRecvIn, f: SpecFrame)
+    requires
+        rfc_recv(id, w, t.push(i)).err is None,
+        match i {
+            SpecRecvIn::Data { off, data, fin } => f matches SpecFrame::Stream { stream_id, offset, data: d, fin: e } && stream_id
+                == id && offset == off && d == data && e == fin,
+            _ => !(f is Stream),
+        },
+    ensures
+        part_took(rfc_recv(id, w, t), rfc_recv(id, w, t.push(i)), seq![f], id),
+{
+    let (r0, r1) = (rfc_recv(id, w, t), rfc_recv(id, w, t.push(i)));
+    lemma_recv_push(id, w, t, i);
+    assert(seq![f].drop_last() =~= Seq::<SpecFrame>::empty());
+    assert(chunks_in(seq![f].drop_last(), id) =~= Seq::<(nat, Seq<u8>)>::empty());
+    assert(seq![f].last() == f);
+    match i {
+        SpecRecvIn::Data { off, data, .. } => {
+            assert(chunks_in(seq![f], id) =~= seq![(off, data)]);
+            assert(r0.ins + seq![(off, data)] =~= r0.ins.push((off, data)));
+            assert(seq![f][0] == f);
+        },
+        _ => {
+            if let SpecRecvIn::Deliver { max } = i {
+                lemma_deliver_fields(id, r0, max);
+            }
+            assert(chunks_in(seq![f], id) =~= Seq::<(nat, Seq<u8>)>::empty());
+            assert(r0.ins + chunks_in(seq![f], id) =~= r0.ins);
+        },
+    }
+}
+
+/// One frame accepted (`on_frame`'s `frame_post`).
+pub(super) proof fn lemma_frame_took(
+    s0: Streams,
+    s1: Streams,
+    f: SpecFrame,
+    v0: Seq<SpecStreamEvent>,
+    v1: Seq<SpecStreamEvent>,
+    r: Result<(), u64>,
+)
+    requires
+        s0.wf(),
+        s1.wf(),
+        frame_post(s0, s1, f, v0, v1, r),
+        forall|j: u64| #[trigger] s1.rx_window(j) == s0.rx_window(j),
+        r is Ok,
+    ensures
+        rx_took(s0, s1, seq![f]),
+{
+    reveal(rx_took);
+    s0.lemma_rx_history();
+    s1.lemma_rx_history();
+    assert forall|x: u64| part_took(s0.rx_spec(x), #[trigger] s1.rx_spec(x), seq![f], x) by {
+        let w = s0.rx_window(x);
+        let t0 = s0.rx_trace(x);
+        let (r0, r1) = (s0.rx_spec(x), s1.rx_spec(x));
+        assert(s1.rx_window(x) == w);
+        assert(s1.rx_trace(x) == rx_trace_after(s0, f, r, x) + stop_ins(s0, s1, f, x));
+        assert(r1.err is None);
+        assert(seq![f].drop_last() =~= Seq::<SpecFrame>::empty());
+        assert(chunks_in(seq![f].drop_last(), x) =~= Seq::<(nat, Seq<u8>)>::empty());
+        assert(seq![f].last() == f);
+        if frame_stream_id(f) == Some(x) && frame_recv_in(f) is Some && !s0.is_removed(x) {
+            let u = frame_recv_ins(f);
+            assert(s1.rx_trace(x) =~= t0 + u);
+            if u.len() == 1 {
+                assert(t0 + u =~= t0.push(u[0]));
+                lemma_input_took(x, w, t0, u[0], f);
+            } else {
+                assert(u.len() == 2);
+                assert(t0 + u =~= t0.push(u[0]).push(u[1]));
+                let m = t0.push(u[0]);
+                lemma_recv_push(x, w, m, u[1]);
+                assert(rfc_recv(x, w, m).err is None);
+                lemma_input_took(x, w, t0, u[0], f);
+                lemma_input_took(x, w, m, u[1], SpecFrame::Ping);
+                lemma_part_trans(r0, rfc_recv(x, w, m), r1, seq![f], seq![SpecFrame::Ping], x);
+                lemma_part_drop(r0, r1, f, x);
+            }
+        } else if stop_ins(s0, s1, f, x).len() > 0 {
+            assert(s1.rx_trace(x) =~= t0.push(SpecRecvIn::PeerStop));
+            lemma_input_took(x, w, t0, SpecRecvIn::PeerStop, f);
+        } else {
+            // Another stream's frame, or one on a removed stream, whose receiving part is terminal.
+            assert(s1.rx_trace(x) =~= t0);
+            if f is Stream && frame_stream_id(f) == Some(x) {
+                assert(s0.is_removed(x));
+                assert(s0.rx_ended(x));
+                assert(r0.ins.is_prefix_of(r0.ins + chunks_in(seq![f], x)));
+            } else {
+                assert(chunks_in(seq![f], x) =~= Seq::<(nat, Seq<u8>)>::empty());
+                assert(r0.ins + chunks_in(seq![f], x) =~= r0.ins);
+            }
+        }
+    }
+}
+
+/// A PING after `f` adds nothing.
+proof fn lemma_part_drop(r0: SpecRecv, r1: SpecRecv, f: SpecFrame, id: u64)
+    requires
+        part_took(r0, r1, seq![f] + seq![SpecFrame::Ping], id),
+    ensures
+        part_took(r0, r1, seq![f], id),
+{
+    lemma_chunks_cat(seq![f], seq![SpecFrame::Ping], id);
+    lemma_chunks_none(seq![SpecFrame::Ping], id);
+    assert(chunks_in(seq![f], id) + Seq::<(nat, Seq<u8>)>::empty() =~= chunks_in(seq![f], id));
+    let p = seq![f] + seq![SpecFrame::Ping];
+    if let Some(n) = r1.final_size {
+        if fin_in(p, id, n) {
+            let i = choose|i: int| 0 <= i < p.len() && (#[trigger] p[i] matches SpecFrame::Stream { stream_id, offset, data, fin }
+                && stream_id == id && fin && offset + data.len() == n);
+            assert(i == 0);
+            assert(seq![f][0] == f);
+        }
+    }
+}
+
+} // verus!

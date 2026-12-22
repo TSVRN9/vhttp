@@ -1,6 +1,6 @@
 //! The IO boundary (design §5.2). `shell::host::Host` implements it over the system calls, and says of each method which
 //! calls it made; a test implements it without any. No method has a requires; the ensures
-//! say that the process stays the one that began and that `got` and `sent` list its datagrams, and nothing of the values
+//! say that the process stays the one that began and that `seen` lists its datagrams, clock reads and pools and counts its waits, and nothing of the values
 //! returned but that a datagram fits the buffer, so the turn holds for any of them; every fact the theorem needs is enforced
 //! in verified code (`turn` clamps the clock, `recv`'s length is checked against the buffer, every `Io` call is
 //! recorded in the history). Every argument is owned, `Copy`, or a buffer owned by the call (rule 2), so no method can
@@ -10,7 +10,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::host::Began;
 #[cfg(verus_keep_ghost)]
-use crate::wire::{came, went, Came, Went};
+use crate::wire::{came, went, Seen};
 use crate::theorem::{Addr, MAX_RECV};
 use quic::conn::RAND_LEN;
 #[allow(unused_imports)]
@@ -23,66 +23,73 @@ verus! {
 /// `DRAW_K` 8-byte spares a unit redraws colliding CID ranges from (SCT-R10).
 pub const RAND_POOL: usize = crate::theorem::SPARE_OFF + 8 * crate::theorem::DRAW_K;
 
+/// The same process behind it, and a stop once asked for stays so.
+pub open spec fn kept<I: Io>(a: I, b: I) -> bool {
+    &&& b.origin() == a.origin()
+    &&& a.asked() ==> b.asked()
+}
+
 pub trait Io {
     /// What the process behind it began with (`shell::host::Host::since`).
     spec fn origin(&self) -> Began;
 
-    /// Every datagram it was given to send so far, with its result.
-    spec fn sent(&self) -> Seq<Went>;
+    /// The operator asked for the stop.
+    spec fn asked(&self) -> bool;
 
-    /// Every datagram it returned so far.
-    spec fn got(&self) -> Seq<Came>;
+    /// Every datagram, clock read and random pool that went through it so far, and how often it waited.
+    spec fn seen(&self) -> Seen;
 
-    /// One datagram into `buf`, waiting at most until `wait_until` (µs on `clock`'s scale; `None`: no deadline), with
+    /// The one method that waits: one datagram into `buf`, waiting at most until `wait_until` (µs on `clock`'s scale; `None`: no deadline), with
     /// its length and sender; `None` when nothing arrived.
     fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> (r: Option<(usize, Addr)>)
         ensures
             final(self).origin() == old(self).origin(),
-            r matches Some((len, from)) ==> len <= MAX_RECV && final(self).got() == old(self).got().push(
+            old(self).asked() ==> final(self).asked(),
+            r matches Some((len, from)) ==> len <= MAX_RECV && final(self).seen() == old(self).seen().waited().came(
                 came(from, final(buf)@.take(len as int)),
             ),
-            r is None ==> final(self).got() == old(self).got(),
-            final(self).sent() == old(self).sent(),
+            r is None ==> final(self).seen() == old(self).seen().waited(),
     ;
 
     /// Sends `d` to `to`; the result is recorded and trusted for nothing: a failed send is a lost datagram.
     fn send(&mut self, d: &[u8], to: Addr) -> (r: bool)
         ensures
             final(self).origin() == old(self).origin(),
-            final(self).got() == old(self).got(),
-            final(self).sent() == old(self).sent().push(went(to, d@, r)),
+            old(self).asked() ==> final(self).asked(),
+            final(self).seen() == old(self).seen().went(went(to, d@, r)),
     ;
 
     /// The time in µs; any value is accepted (`turn` makes it monotone).
     fn clock(&mut self) -> (r: u64)
         ensures
             final(self).origin() == old(self).origin(),
-            final(self).got() == old(self).got(),
-            final(self).sent() == old(self).sent(),
+            old(self).asked() ==> final(self).asked(),
+            final(self).seen() == old(self).seen().read(r),
     ;
 
     /// Fresh random bytes; any bytes are accepted (§5.5).
     fn random(&mut self, out: &mut [u8; RAND_POOL])
         ensures
             final(self).origin() == old(self).origin(),
-            final(self).got() == old(self).got(),
-            final(self).sent() == old(self).sent(),
+            old(self).asked() ==> final(self).asked(),
+            final(self).seen() == old(self).seen().drew(final(out)@),
     ;
 
     /// Whether the operator has asked the server to stop; once it has, always.
     fn stopped(&mut self) -> (r: bool)
         ensures
             final(self).origin() == old(self).origin(),
-            final(self).got() == old(self).got(),
-            final(self).sent() == old(self).sent(),
+            old(self).asked() ==> final(self).asked(),
+            final(self).seen() == old(self).seen(),
+            r ==> final(self).asked(),
     ;
 
     /// From now on no `recv` waits past `t` (µs on `clock`'s scale).
     fn wake_by(&mut self, t: u64)
         ensures
             final(self).origin() == old(self).origin(),
-            final(self).got() == old(self).got(),
-            final(self).sent() == old(self).sent(),
+            old(self).asked() ==> final(self).asked(),
+            final(self).seen() == old(self).seen(),
     ;
 
     /// One log line (§11.2 aud-prod). Output only: it returns nothing and no verified state reads what the OS does with
@@ -90,8 +97,8 @@ pub trait Io {
     fn log(&mut self, line: &[u8])
         ensures
             final(self).origin() == old(self).origin(),
-            final(self).got() == old(self).got(),
-            final(self).sent() == old(self).sent(),
+            old(self).asked() ==> final(self).asked(),
+            final(self).seen() == old(self).seen(),
     ;
 }
 

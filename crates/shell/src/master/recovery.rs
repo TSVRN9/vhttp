@@ -96,6 +96,24 @@ pub open spec fn find_pkt(xs: Seq<Pkt>, k: PacketKind, pn: u64) -> Option<Pkt>
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.4
+//# On confirming a peer's ownership of its new address, an endpoint MUST
+//# immediately reset the congestion controller and round-trip time
+//# estimator for the new path to initial values
+/// The last act of `a` confirmed the new address `to`. (The first address is the handshake's, and nothing is reset.)
+pub open spec fn confirms(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> bool {
+    a.len() > 0 && validated(h, a, to) && !validated(h, a.drop_last(), to) && (a.last() matches Act::Opened { p, .. } && p.kind is OneRtt)
+}
+
+/// Packet `x` left before its address was confirmed, so it says nothing of the window or the round trip since.
+pub open spec fn too_old(h: Seq<Ev>, a: Seq<Act>, x: Pkt) -> bool {
+    exists|n: int| 0 <= n <= a.len() && #[trigger] confirms(h, a.take(n), x.to) && find_pkt(pkts(h, a.take(n)), x.k, x.pn) is Some
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.4
+//# A sender can make exceptions for probe packets so that their loss
+//# detection is independent and does not unduly cause the congestion
+//# controller to reduce its sending rate.
 pub open spec fn record_of(x: Pkt) -> SpecRecord {
     SpecRecord {
         pn: x.pn,
@@ -104,7 +122,7 @@ pub open spec fn record_of(x: Pkt) -> SpecRecord {
         size: x.size as u64,
         ack_eliciting: x.eliciting,
         epoch: 0,
-        path_datagram: false,
+        path_datagram: x.probe,
         acked_before: false,
         frames: Seq::empty(),
     }
@@ -121,11 +139,11 @@ pub open spec fn cc(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> SpecPathCc
         let c = cc(h, p, to);
         match a.last() {
             Act::Acked { k, pn, grow } => match find_pkt(pkts(h, p), k, pn) {
-                Some(x) if x.to == to && x.counts => cc_on_acked(SpecPathCc { app_limited: !grow, ..c }, record_of(x)),
+                Some(x) if x.to == to && x.counts && !too_old(h, p, x) => cc_on_acked(SpecPathCc { app_limited: !grow, ..c }, record_of(x)),
                 _ => c,
             },
             Act::Lost { k, pn } => match find_pkt(pkts(h, p), k, pn) {
-                Some(x) if x.to == to && x.counts => cc_on_lost(c, record_of(x), time_of(h, p)),
+                Some(x) if x.to == to && x.counts && !too_old(h, p, x) => cc_on_lost(c, record_of(x), time_of(h, p)),
                 _ => c,
             },
             //= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
@@ -133,7 +151,8 @@ pub open spec fn cc(h: Seq<Ev>, a: Seq<Act>, to: Addr) -> SpecPathCc
             //# window MUST be reduced to the minimum congestion window
             //# (kMinimumWindow), similar to a TCP sender's response on an RTO
             //# [RFC5681].
-            Act::Persist { to: q } if q == to => SpecPathCc { cwnd: MIN_CWND, recovery_start: None, ..c },
+            Act::Persist { to: q } if q == to => SpecPathCc { cwnd: MIN_CWND, recovery_start: None, ca_acked: 0, ..c },
+            _ if confirms(h, a, to) => cc_init(0),
             _ => c,
         }
     }
@@ -197,7 +216,7 @@ pub open spec fn rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr
         match a.last() {
             Act::Opened { p, .. } => match first_ack(p.frames) {
                 Some(x) => match find_pkt(pkts(h, q), p.kind, x.largest) {
-                    Some(y) if y.to == to && !is_acked(q, p.kind, x.largest) && newly_eliciting(h, q, p.kind, x) => {
+                    Some(y) if y.to == to && !too_old(h, a, y) && !is_acked(q, p.kind, x.largest) && newly_eliciting(h, q, p.kind, x) => {
                         let ev = tls(h, cfg, l, q).1;
                         let d = u64_capped((x.delay as nat) * pow2(their_tp(ev).ack_delay_exponent as nat));
                         rtt_update(
@@ -207,26 +226,36 @@ pub open spec fn rtt(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr
                             time_of(h, a),
                         )
                     },
-                    _ => r,
+                    _ => if confirms(h, a, to) { rtt_init() } else { r },
                 },
-                None => r,
+                None => if confirms(h, a, to) { rtt_init() } else { r },
             },
+            //= https://www.rfc-editor.org/rfc/rfc9002#section-5.2
+            //# Endpoints SHOULD set the min_rtt to the newest RTT sample after
+            //# persistent congestion is established.
+            Act::Persist { to: x } if x == to => SpecPathRtt { min: r.latest, ..r },
             _ => r,
         }
     }
 }
 
-/// The PTOs that have expired since the last acknowledgement (RFC 9002 §6.2.1's backoff).
-pub open spec fn pto_count(a: Seq<Act>) -> nat
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2
+//# When
+//# Initial or Handshake keys are discarded, the PTO and loss detection
+//# timers MUST be reset, because discarding keys indicates forward
+//# progress and the loss detection timer might have been set for a now-
+//# discarded packet number space.
+/// The PTOs that have expired since the last acknowledgement (RFC 9002 §6.2.1's backoff), or since keys were discarded.
+pub open spec fn pto_count(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>) -> nat
     decreases a.len(),
 {
-    if a.len() == 0 {
+    if a.len() == 0 || exists|k: PacketKind| #[trigger] discarded(h, cfg, l, a, k) && !discarded(h, cfg, l, a.drop_last(), k) {
         0
     } else {
         match a.last() {
-            Act::Pto { .. } => pto_count(a.drop_last()) + 1,
+            Act::Pto { .. } => pto_count(h, cfg, l, a.drop_last()) + 1,
             Act::Acked { .. } => 0,
-            _ => pto_count(a.drop_last()),
+            _ => pto_count(h, cfg, l, a.drop_last()),
         }
     }
 }
@@ -247,14 +276,28 @@ pub open spec fn last_eliciting(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
 //# When an ack-eliciting packet is transmitted, the sender schedules a
 //# timer for the PTO period as follows:
-/// When `k`'s probe timeout expires.
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+//# An endpoint MUST NOT set its PTO timer for the Application Data
+//# packet number space until the handshake is confirmed.
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+//# The PTO timer MUST NOT be set if a timer is set for time threshold
+//# loss detection; see Section 6.1.2.
+/// When `k`'s probe timeout expires, by the round trip of the path the connection is on (A.8 has one estimate).
 pub open spec fn pto_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: PacketKind) -> Option<int> {
     match last_eliciting(h, cfg, l, a, pkts(h, a), k) {
-        Some(x) => Some(
-            x.time + rtt_base(rtt(h, cfg, l, a, x.to), their_mad(tls(h, cfg, l, a).1), k) * pow2(pto_count(a)),
+        Some(x) if (k is OneRtt ==> hs_complete(h, cfg, l, a)) && !(exists|t: int| #[trigger] lost_at(h, cfg, l, a, t)) => Some(
+            x.time + rtt_base(rtt(h, cfg, l, a, current_path(h, cfg, l, a)), their_mad(tls(h, cfg, l, a).1), k) * pow2(
+                pto_count(h, cfg, l, a),
+            ),
         ),
-        None => None,
+        _ => None,
     }
+}
+
+/// A packet passed by an acknowledged one is declared lost at time `t` (RFC 9002 §6.1.2).
+pub open spec fn lost_at(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, t: int) -> bool {
+    exists|i: int| 0 <= i < pkts(h, a).len() && passed_by(a, #[trigger] pkts(h, a)[i], 1) && outstanding(h, cfg, l, a, pkts(h, a)[i]) && t
+        == pkts(h, a)[i].time + loss_delay_spec(rtt(h, cfg, l, a, pkts(h, a)[i].to))
 }
 
 /// A packet of `x`'s space sent later is acknowledged.
@@ -270,16 +313,43 @@ pub open spec fn lost_ok(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, k: P
         && x.time + loss_delay_spec(rtt(h, cfg, l, a, x.to)) <= time_of(h, a))
 }
 
-/// `x` and `y`, ack-eliciting packets to `to` sent after the first RTT sample, are lost with everything between them,
-/// and lie further apart than the persistent congestion duration (RFC 9002 §7.6.1, §7.6.2).
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
+//# *  across all packet number spaces, none of the packets sent between
+//# the send times of these two packets are acknowledged;
+/// Packets `i` and `j`, ack-eliciting packets to `to` sent after the first RTT sample, are lost with none between them
+/// acknowledged, and lie further apart than the persistent congestion duration (RFC 9002 §7.6.1). Path probes do not count.
 pub open spec fn persistent_loss(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, i: int, j: int) -> bool {
     let xs = pkts(h, a);
     let r = rtt(h, cfg, l, a, to);
     &&& 0 <= i < j < xs.len()
     &&& xs[i].to == to && xs[j].to == to && xs[i].eliciting && xs[j].eliciting
-    &&& forall|m: int| i <= m <= j ==> is_lost(a, (#[trigger] xs[m]).k, xs[m].pn)
+    &&& !xs[i].probe && !xs[j].probe && !too_old(h, a, xs[i])
+    &&& is_lost(a, xs[i].k, xs[i].pn) && is_lost(a, xs[j].k, xs[j].pn)
+    &&& forall|m: int| i <= m <= j ==> !is_acked(a, (#[trigger] xs[m]).k, xs[m].pn)
     &&& r.first_sample_time matches Some(t) && t < xs[i].time
     &&& xs[j].time - xs[i].time > quic::api::recovery::pc_duration(r, their_mad(tls(h, cfg, l, a).1))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
+//# A sender that does not have state for all packet
+//# number spaces or an implementation that cannot compare send times
+//# across packet number spaces MAY use state for just the packet number
+//# space that was acknowledged.
+/// The pairs a server must find: of one space, both declared lost since the last packet came, and sent after the last
+/// packet that acknowledged one of another space.
+pub open spec fn persistent_seen(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, to: Addr, i: int, j: int) -> bool {
+    let xs = pkts(h, a);
+    &&& persistent_loss(h, cfg, l, a, to, i, j) && xs[i].k == xs[j].k
+    &&& exists|n: int| 0 <= n <= a.len() && (forall|m: int| n <= m < a.len() ==> !((#[trigger] a[m]) is Opened)) && !is_lost(
+        #[trigger] a.take(n),
+        xs[i].k,
+        xs[i].pn,
+    ) && !is_lost(a.take(n), xs[j].k, xs[j].pn)
+    &&& forall|n: int| 0 <= n < a.len() && ((#[trigger] a[n]) matches Act::Acked { k, .. } && k != xs[i].k) ==> find_pkt(
+        pkts(h, a.take(n)),
+        xs[i].k,
+        xs[i].pn,
+    ) is None
 }
 
 /// Persistent congestion on the path to `to` was counted since packet `j` was sent.
@@ -313,8 +383,8 @@ pub open spec fn ps_len(ps: Seq<SpecOutPacket>) -> nat {
     quic::datagram::packets_len(ps)
 }
 
-/// Bytes sent since the last packet was received (RFC 9002 §7.7's bursts).
-pub open spec fn burst(a: Seq<Act>) -> nat
+/// Bytes in flight sent since the last packet was received (RFC 9002 §7.7's bursts), the probes of a PTO apart.
+pub open spec fn burst(h: Seq<Ev>, a: Seq<Act>) -> nat
     decreases a.len(),
 {
     if a.len() == 0 {
@@ -322,8 +392,12 @@ pub open spec fn burst(a: Seq<Act>) -> nat
     } else {
         match a.last() {
             Act::Opened { .. } => 0,
-            Act::Sent { ps, .. } => burst(a.drop_last()) + ps_len(ps),
-            _ => burst(a.drop_last()),
+            Act::Sent { ps, .. } if probes(h, a.drop_last()) == 0 && exists|i: int| 0 <= i < ps.len() && (#[trigger] pkt_of(
+                0,
+                arbitrary(),
+                ps[i],
+            )).counts => burst(h, a.drop_last()) + ps_len(ps),
+            _ => burst(h, a.drop_last()),
         }
     }
 }

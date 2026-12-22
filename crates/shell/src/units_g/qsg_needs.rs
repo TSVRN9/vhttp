@@ -244,3 +244,5 @@ impl<'a> QsNeeds<'a> for Shipped<'a> {
 }
 
 } // verus!
+
+const _: () = assert!(core::mem::size_of::<Option<super::state::SlotG<Shipped<'static>>>>() <= super::state::SLOT_BYTES);

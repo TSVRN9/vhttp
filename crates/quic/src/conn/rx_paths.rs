@@ -215,7 +215,7 @@ pub(super) proof fn lemma_took_challenge(o: crate::path::Paths, c: crate::path::
 }
 
 /// A frame that is no PATH_CHALLENGE: as nothing taken.
-pub(super) proof fn lemma_took_other(o: crate::path::Paths, c: crate::path::Paths, hs: PathId, path: PathId, f: SpecFrame)
+pub proof fn lemma_took_other(o: crate::path::Paths, c: crate::path::Paths, hs: PathId, path: PathId, f: SpecFrame)
     requires
         paths_took(o, c, hs, path, Seq::empty()),
         c.has(path),
@@ -320,22 +320,86 @@ pub(super) proof fn lemma_took_cat(a: crate::path::Paths, b: crate::path::Paths,
     }
 }
 
-/// Frame `x` of `fs`, after those before it (`on_frames_b`'s loop). The paths' ids stay.
-pub(super) proof fn lemma_took_next(a: crate::path::Paths, b: crate::path::Paths, c: crate::path::Paths, hs: PathId, path: PathId, fs: Seq<SpecFrame>, x: int)
-    requires
-        0 <= x < fs.len(),
-        paths_took(a, b, hs, path, fs.take(x)),
-        paths_took(b, c, hs, path, seq![fs[x]]),
-        b.ids() == a.ids(),
-        c.ids() == a.ids(),
-    ensures
-        paths_took(a, c, hs, path, fs.take(x + 1)),
-{
-    lemma_took_cat(a, b, c, hs, path, fs.take(x), seq![fs[x]]);
-    assert(fs.take(x) + seq![fs[x]] =~= fs.take(x + 1));
+/// A frame that touches no table: PADDING, PING, CONNECTION_CLOSE.
+pub(super) open(super) spec fn frame_still(f: SpecFrame) -> bool {
+    f is Padding || f is Ping || f is ConnectionClose
 }
 
 impl Connection {
+    /// `on_frames_b`'s loop: the first `x` of its frames `fs` taken by the paths and the streams, one opaque fact.
+    #[verifier::opaque]
+    pub(super) open(super) spec fn frames_took(o: Connection, c: Connection, path: PathId, fs: Seq<SpecFrame>, x: int) -> bool {
+        &&& paths_took(o.paths, c.paths, o.hs_path, path, fs.take(x))
+        &&& streams_took(o.streams, c.streams, fs.take(x))
+    }
+
+    pub(super) proof fn lemma_frames_took_nil(o: Connection, path: PathId, fs: Seq<SpecFrame>)
+        requires
+            o.paths.wf(),
+        ensures
+            Connection::frames_took(o, o, path, fs, 0),
+    {
+        reveal(Connection::frames_took);
+        lemma_took_idle(o.paths, o.paths, o.hs_path, path);
+        lemma_streams_took_same(o.streams, Seq::empty());
+        assert(fs.take(0) =~= Seq::<SpecFrame>::empty());
+    }
+
+    pub(super) proof fn lemma_frames_took_step(o: Connection, b: Connection, c: Connection, path: PathId, fs: Seq<SpecFrame>, x: int)
+        requires
+            Connection::frames_took(o, b, path, fs, x),
+            0 <= x < fs.len(),
+            paths_took(b.paths, c.paths, b.hs_path, path, seq![fs[x]]),
+            streams_took(b.streams, c.streams, seq![fs[x]]),
+            b.hs_path == o.hs_path,
+            b.paths.ids() == o.paths.ids(),
+            c.paths.ids() == b.paths.ids(),
+        ensures
+            Connection::frames_took(o, c, path, fs, x + 1),
+    {
+        reveal(Connection::frames_took);
+        lemma_took_cat(o.paths, b.paths, c.paths, o.hs_path, path, fs.take(x), seq![fs[x]]);
+        lemma_streams_took_trans(o.streams, b.streams, c.streams, fs.take(x), seq![fs[x]]);
+        assert(fs.take(x) + seq![fs[x]] =~= fs.take(x + 1));
+    }
+
+    /// A step that received nothing (`streams_rx` for every set of frames, the empty one too) and left the connection open:
+    /// the streams took no frame, or any frame `f` that is not a STREAM frame.
+    pub(super) proof fn lemma_quiet_streams(a: Connection, b: Connection, f: SpecFrame)
+        requires
+            forall|src: ISet<SpecFrame>| #[trigger] Connection::streams_rx(a, b, src),
+            b.phase_spec() is Open,
+        ensures
+            streams_took(a.streams, b.streams, Seq::empty()),
+            !(f is Stream) ==> streams_took(a.streams, b.streams, seq![f]),
+    {
+        assert(Connection::streams_rx(a, b, ISet::empty()));
+        if let (Some(s0), Some(s1)) = (a.streams, b.streams) {
+            lemma_took_quiet(s0, s1, Seq::empty());
+            if !(f is Stream) {
+                lemma_took_quiet(s0, s1, seq![f]);
+            }
+        }
+    }
+
+    /// `lemma_quiet_streams` of a step that leaves the streams alone or closes.
+    pub(super) proof fn lemma_cut_streams(a: Connection, b: Connection, f: SpecFrame)
+        requires
+            a.wf(),
+            Connection::streams_cut(a, b),
+            Connection::rx_ended(a, b),
+            !(f is Stream),
+        ensures
+            forall|src: ISet<SpecFrame>| #[trigger] Connection::streams_rx(a, b, src),
+            Connection::ev_load(a, b) == 0,
+            b.phase_spec() is Open ==> streams_took(a.streams, b.streams, seq![f]),
+    {
+        Connection::lemma_rx_cut(a, b);
+        if b.phase_spec() is Open {
+            Connection::lemma_quiet_streams(a, b, f);
+        }
+    }
+
     /// A frame that is no PATH frame, or no frame: the paths left alone.
     pub(super) proof fn lemma_quiet_took(a: Connection, b: Connection, path: PathId, f: SpecFrame)
         requires
@@ -357,6 +421,28 @@ impl Connection {
         }
     }
 
+    /// `on_frame_b`'s arms but ACK and PATH_RESPONSE: what each took of the streams and the paths (the paths of a
+    /// PATH_CHALLENGE are `lemma_took_challenge`'s, and a CONNECTION_CLOSE leaves the connection closed).
+    pub(super) proof fn lemma_arm_took(a: Connection, b: Connection, path: PathId, f: SpecFrame, src: ISet<SpecFrame>)
+        requires
+            a.wf(),
+            a.paths.has(path),
+            !is_stream_layer_frame(f) ==> Connection::streams_cut(a, b) && Connection::rx_ended(a, b),
+            !(f is ConnectionClose) && !(f is PathChallenge) ==> Connection::rx_quiet(a, b) && b.paths.ids() == a.paths.ids(),
+        ensures
+            !is_stream_layer_frame(f) ==> Connection::streams_rx(a, b, src) && Connection::ev_load(a, b) == 0 && (
+            b.phase_spec() is Open ==> streams_took(a.streams, b.streams, seq![f])),
+            !(f is ConnectionClose) && !(f is PathChallenge) ==> paths_took(a.paths, b.paths, a.hs_path, path, seq![f]),
+    {
+        reveal(parts::wf_parts);
+        if !is_stream_layer_frame(f) {
+            Connection::lemma_cut_streams(a, b, f);
+        }
+        if !(f is ConnectionClose) && !(f is PathChallenge) {
+            Connection::lemma_quiet_took(a, b, path, f);
+        }
+    }
+
     /// The path admitted for a packet (`b`), then the packet.
     pub(super) proof fn lemma_admit_took(a: Connection, b: Connection, c: Connection, path: PathId, p: SpecPlain, t: bool)
         requires
@@ -371,6 +457,7 @@ impl Connection {
         reveal(Connection::packet_took);
         let f2 = if t { p.frames } else { Seq::<SpecFrame>::empty() };
         lemma_took_cat(a.paths, b.paths, c.paths, a.hs_path, path, Seq::empty(), f2);
+        lemma_streams_took_trans(a.streams, b.streams, c.streams, Seq::empty(), f2);
         assert(Seq::<SpecFrame>::empty() + f2 =~= f2);
         assert(b.recv(p.kind).received_pns() == a.recv(p.kind).received_pns());
         assert forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == if t && k == p.kind {
@@ -387,6 +474,8 @@ impl Connection {
         requires
             paths_took(a.paths, b.paths, a.hs_path, path, p.frames),
             paths_took(b.paths, c.paths, b.hs_path, path, Seq::empty()),
+            streams_took(a.streams, b.streams, p.frames),
+            streams_took(b.streams, c.streams, Seq::empty()),
             b.hs_path == a.hs_path,
             b.paths.ids() == a.paths.ids(),
             c.paths.ids() == b.paths.ids(),
@@ -402,6 +491,7 @@ impl Connection {
     {
         reveal(Connection::packet_took);
         lemma_took_cat(a.paths, b.paths, c.paths, a.hs_path, path, p.frames, Seq::empty());
+        lemma_streams_took_trans(a.streams, b.streams, c.streams, p.frames, Seq::empty());
         assert(p.frames + Seq::<SpecFrame>::empty() =~= p.frames);
         assert forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == if k == p.kind {
             a.recv(k).received_pns().insert(p.pn)
@@ -417,6 +507,7 @@ impl Connection {
         requires
             a.paths.wf(),
             paths_idle(a.paths, b.paths),
+            streams_took(a.streams, b.streams, Seq::empty()),
             forall|q: PathId| #[trigger] b.paths.has(q) && b.paths.state_spec(q) is Validated ==> known_path(a.paths, q).state is Validated,
             forall|k: PacketKind| #[trigger] b.recv(k) == a.recv(k),
         ensures
@@ -427,10 +518,12 @@ impl Connection {
     }
 
     /// The datagram `ps` received on `path` moved `o` to `self`: `took` marks the packets processed, each with a number new
-    /// to its space, and no other number was recorded; the path table took their frames (`paths_took`).
+    /// to its space, and no other number was recorded; the path table (`paths_took`) and the streams (`streams_took`,
+    /// streams/took.rs) took their frames, all of them, in order.
     #[verifier::opaque]
     pub open(super) spec fn dgram_took(&self, o: Connection, path: PathId, ps: Seq<SpecPlain>, took: Seq<bool>) -> bool {
         &&& paths_took(o.paths, self.paths, o.hs_path, path, taken_frames(ps, took))
+        &&& streams_took(o.streams, self.streams, taken_frames(ps, took))
         &&& forall|k: PacketKind, pn: u64| #[trigger] self.recv(k).received_pns().contains(pn) <==> o.recv(k).received_pns().contains(pn)
             || took_pn(ps, took, k, pn)
         &&& forall|i: int| 0 <= i < took.len() && #[trigger] took[i] ==> !o.recv(ps[i].kind).received_pns().contains(ps[i].pn)
@@ -442,6 +535,7 @@ impl Connection {
     #[verifier::opaque]
     pub(super) open(super) spec fn packet_took(o: Connection, c: Connection, path: PathId, p: SpecPlain, t: bool) -> bool {
         &&& paths_took(o.paths, c.paths, o.hs_path, path, if t { p.frames } else { Seq::empty() })
+        &&& streams_took(o.streams, c.streams, if t { p.frames } else { Seq::empty() })
         &&& forall|k: PacketKind| #[trigger] c.recv(k).received_pns() == if t && k == p.kind {
             o.recv(k).received_pns().insert(p.pn)
         } else {
@@ -460,6 +554,7 @@ impl Connection {
         reveal(Connection::dgram_took);
         reveal(Connection::packet_took);
         lemma_took_idle(o.paths, o.paths, o.hs_path, path);
+        lemma_streams_took_same(o.streams, Seq::empty());
         assert(taken_frames(ps, Seq::<bool>::empty()) =~= Seq::<SpecFrame>::empty());
     }
 
@@ -483,6 +578,7 @@ impl Connection {
         let f2 = if t { p.frames } else { Seq::<SpecFrame>::empty() };
         assert(taken_frames(ps, took2) =~= taken_frames(ps, took) + f2);
         lemma_took_cat(o.paths, b.paths, c.paths, o.hs_path, path, taken_frames(ps, took), f2);
+        lemma_streams_took_trans(o.streams, b.streams, c.streams, taken_frames(ps, took), f2);
         assert forall|k: PacketKind, pn: u64| #[trigger] c.recv(k).received_pns().contains(pn) <==> o.recv(k).received_pns().contains(pn)
             || took_pn(ps, took2, k, pn) by {
             assert(b.recv(k).received_pns().contains(pn) <==> o.recv(k).received_pns().contains(pn) || took_pn(ps, took, k, pn));
@@ -545,6 +641,7 @@ impl Connection {
         requires
             o.paths.wf(),
             paths_idle(o.paths, b.paths),
+            streams_took(o.streams, b.streams, Seq::empty()),
             b.paths.ids() == o.paths.ids(),
             forall|q: PathId| #[trigger] b.paths.state_spec(q) == o.paths.state_spec(q),
             forall|k: PacketKind| #[trigger] b.recv(k).received_pns() == o.recv(k).received_pns(),
@@ -557,6 +654,7 @@ impl Connection {
         reveal(Connection::dgram_took);
         lemma_took_idle(o.paths, b.paths, o.hs_path, path);
         lemma_took_cat(o.paths, b.paths, c.paths, o.hs_path, path, Seq::empty(), taken_frames(ps, took));
+        lemma_streams_took_trans(o.streams, b.streams, c.streams, Seq::empty(), taken_frames(ps, took));
         assert(Seq::<SpecFrame>::empty() + taken_frames(ps, took) =~= taken_frames(ps, took));
     }
 }

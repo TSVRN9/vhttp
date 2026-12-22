@@ -6,7 +6,7 @@ use crate::master::*;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::p4d::integ_limit;
+use quic::api_spec::p4d::{integ_limit, ku_close_at};
 #[cfg(verus_keep_ghost)]
 use quic::codes::*;
 #[cfg(verus_keep_ghost)]
@@ -18,141 +18,56 @@ use quic::payload::PacketKind;
 
 verus! {
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-14.1
-//# A server MUST discard an Initial packet that is carried in a UDP
-//# datagram with a payload that is smaller than the smallest allowed
-//# maximum datagram size of 1200 bytes.
-/// MM-31: an Initial packet after the first, in a datagram under 1200 bytes, may be opened; and the server that drops it, as
-/// ours does (`Connection::gate_spec`), breaks `received_ok`.
-pub proof fn lemma_small_initial_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain)
+/// MM-31 (fixed): an Initial packet after the first is opened out of a datagram under 1200 bytes (RFC 9000 §14.1).
+pub proof fn lemma_small_initial_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
     requires
-        a.len() > 0 && !(a.last() is Gone),
         p.kind is Initial,
         ev_data(h[at]).len() < MIN_INITIAL_DATAGRAM,
-        // what `taken_ok` asks of an Initial packet
-        0 <= at < h.len() && h[at] is Recv,
-        packet_at(ev_data(h[at]), off),
-        ours(h, l, a, p.dcid),
-        !discarded(h, cfg, l, a, p.kind),
-        !was_opened(a, p.kind, p.pn),
-        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, 0, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
-        !was_opened(b, p.kind, p.pn),
-        !ending(h, cfg, l, b),
     ensures
-        act_ok(h, cfg, l, a, Act::Opened { at, off, gen: 0, seen: a.len(), p }),
-        !all_opened(h, cfg, l, a, b, at),
+        !act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),
 {
-    assert(a.take(a.len() as int) =~= a);
-    assert(taken_ok(h, cfg, l, a, at, off, 0, a.len(), p));
-    assert(tries_gen(h, cfg, l, a, p.kind, 0));
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-7.2
-//# Any further changes to the Destination Connection ID are only
-//# permitted if the values are taken from NEW_CONNECTION_ID frames; if
-//# subsequent Initial packets include a different Source Connection ID,
-//# they MUST be discarded.
-/// MM-32: the same of an Initial packet with another Source Connection ID than the first's.
-pub proof fn lemma_other_scid_owed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain)
+/// MM-32 (fixed): an Initial packet with another Source Connection ID than the first's is opened (§7.2).
+pub proof fn lemma_other_scid_owed_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, at: int, off: nat, gen: nat, seen: nat, p: SpecPlain)
     requires
-        a.len() > 0 && !(a.last() is Gone),
+        a.len() > 0,
         p.kind is Initial,
         p.scid != first_scid(a),
-        // what `taken_ok` asks of an Initial packet
-        0 <= at < h.len() && h[at] is Recv,
-        packet_at(ev_data(h[at]), off),
-        ours(h, l, a, p.dcid),
-        !discarded(h, cfg, l, a, p.kind),
-        !was_opened(a, p.kind, p.pn),
-        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, 0, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
-        !was_opened(b, p.kind, p.pn),
-        !ending(h, cfg, l, b),
     ensures
-        act_ok(h, cfg, l, a, Act::Opened { at, off, gen: 0, seen: a.len(), p }),
-        !all_opened(h, cfg, l, a, b, at),
-{
-    assert(a.take(a.len() as int) =~= a);
-    assert(taken_ok(h, cfg, l, a, at, off, 0, a.len(), p));
-    assert(tries_gen(h, cfg, l, a, p.kind, 0));
-}
-
-//= https://www.rfc-editor.org/rfc/rfc9000#section-5.1.2
-//# An endpoint MUST NOT forget a connection ID without retiring it,
-//# though it MAY choose to treat having connection IDs in need of
-//# retirement that exceed this limit as a connection error of type
-//# CONNECTION_ID_LIMIT_ERROR.
-/// MM-33, too strict: that close has no ground here whatever the client did; ours makes it (`allowed_new_cid_err`,
-/// `repeat_limit_hit`, `cid_limit_hit`).
-pub proof fn lemma_no_retirement_limit(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
-    ensures
-        !may_close(h, cfg, l, a, false, CONNECTION_ID_LIMIT_ERROR),
+        !act_ok(h, cfg, l, a, Act::Opened { at, off, gen, seen, p }),
 {
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9000#section-19.16
-//# The sequence number specified in a RETIRE_CONNECTION_ID frame MUST
-//# NOT refer to the Destination Connection ID field of the packet in
-//# which the frame is contained.  The peer MAY treat this as a
-//# connection error of type PROTOCOL_VIOLATION.
-/// MM-33: nor has the close of a client that retires the ID its packet came to (ours makes it, `rfc_retire_cid_bad`): `q` was
-/// issued.
-pub proof fn lemma_no_retired_own_id(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, no_id: bool, g: Seq<Fr>, s: Seq<Fr>, x: Fr, q: u64, i: int)
+/// MM-33 (fixed), which was too strict: the close for a client that lets IDs to retire pile up has its ground (§5.1.2), and no
+/// other.
+pub proof fn lemma_no_retirement_limit_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    ensures
+        may_close(h, cfg, l, a, false, CONNECTION_ID_LIMIT_ERROR) == (seqs_issued(frames_in(h, a)).filter(
+            |q: u64| told_to_retire(frames_in(h, a), q) && !retire_acked(h, a, q),
+        ).len() > 2 * cfg.params@.active_connection_id_limit),
+{
+}
+
+/// MM-33 (fixed): so has the close of a client that retires the ID its packet came to (§19.16).
+pub proof fn lemma_no_retired_own_id_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, i: int, j: int, q: u64)
     requires
-        x.f == SpecFrame::RetireConnectionId(q),
-        0 <= i < s.len() && (s[i].f matches SpecFrame::NewConnectionId { seq, .. } && seq >= q),
-        forall|j: int| 0 <= j < frames_in(h, a).len() ==> !((#[trigger] frames_in(h, a)[j]).f is NewConnectionId),
+        0 <= i < a.len() && a[i] is Opened && 0 <= j < a[i]->Opened_p.frames.len(),
+        a[i]->Opened_p.frames[j] == SpecFrame::RetireConnectionId(q),
+        our_id(h, a, q, a[i]->Opened_p.dcid),
     ensures
-        !frame_broken(cfg, no_id, g, s, x, PROTOCOL_VIOLATION),
-        !may_close(h, cfg, l, a, false, PROTOCOL_VIOLATION),
+        may_close(h, cfg, l, a, false, PROTOCOL_VIOLATION),
 {
 }
 
-//= https://www.rfc-editor.org/rfc/rfc9001#section-6.6
-//# If the total number of received packets that fail
-//# authentication within the connection, across all keys, exceeds the
-//# integrity limit for the selected AEAD, the endpoint MUST immediately
-//# close the connection with a connection error of type
-//# AEAD_LIMIT_REACHED and not process any more packets.
-/// MM-34: the count is of everything the server ever did, not of one connection's failures: past it any connection may be
-/// closed. Nothing says that a connection past its own count must be (a MUST; it is no `broken`).
-pub proof fn lemma_integrity_by_history(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+/// MM-34 (fixed): a connection is closed for the integrity limit that its own packets are far from (RFC 9001 §6.6).
+pub proof fn lemma_integrity_by_history_rejects(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
     requires
-        h.len() > integ_limit(),
+        packets_got(h, cfg, l, turn_end(h, a)) <= integ_limit(),
+        sealed(a, PacketKind::OneRtt, gen_sent(a)) < ku_close_at(),
     ensures
-        may_close(h, cfg, l, a, false, AEAD_LIMIT_REACHED),
+        !may_close(h, cfg, l, a, false, AEAD_LIMIT_REACHED),
 {
-}
-
-/// The findings of this file, for `account::lemma_account_findings`.
-pub proof fn lemma_drop_findings(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, p: SpecPlain, x: Fr, s: Seq<Fr>, i: int)
-{
-    lemma_no_retirement_limit(h, cfg, l, a);
-    if h.len() > integ_limit() {
-        lemma_integrity_by_history(h, cfg, l, a);
-    }
-    if x.f is RetireConnectionId && 0 <= i < s.len() && s[i].f is NewConnectionId && s[i].f->NewConnectionId_seq >= x.f->RetireConnectionId_0 && (
-    forall|j: int| 0 <= j < frames_in(h, a).len() ==> !((#[trigger] frames_in(h, a)[j]).f is NewConnectionId)) {
-        lemma_no_retired_own_id(h, cfg, l, a, false, Seq::empty(), s, x, x.f->RetireConnectionId_0, i);
-    }
-    if a.len() > 0 && !(a.last() is Gone) && p.kind is Initial && taken_ok(h, cfg, l, a, at, off, 0, a.len(), p) && (unprotected(
-        h,
-        cfg,
-        l,
-        a,
-        ev_data(h[at]),
-        off,
-        p.kind,
-        0,
-        largest_opened(a, p.kind),
-    ) matches Ok((Some(q), _)) && q == p) && !was_opened(b, p.kind, p.pn) && !ending(h, cfg, l, b) {
-        assert(a.take(a.len() as int) =~= a);
-        if ev_data(h[at]).len() < MIN_INITIAL_DATAGRAM {
-            lemma_small_initial_owed(h, cfg, l, a, b, at, off, p);
-        }
-        if p.scid != first_scid(a) {
-            lemma_other_scid_owed(h, cfg, l, a, b, at, off, p);
-        }
-    }
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9001#section-6.5
@@ -170,6 +85,23 @@ pub proof fn lemma_old_keys_kept_longer(h: Seq<Ev>, cfg: SpecConfig, l: Life, a:
         taken_ok(h, cfg, l, a, at, off, gen, a.len(), p),
         unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
         !was_opened(b, p.kind, p.pn),
+        !forgotten(a, p.kind, p.pn),
+        !ending(h, cfg, l, b),
+    ensures
+        !all_opened(h, cfg, l, a, b, at),
+{
+    assert(tries_gen(h, cfg, l, a, p.kind, gen));
+    lemma_owed_open(h, cfg, l, a, b, at, off, gen, p);
+}
+
+/// A packet that opens under keys to be tried, and was not opened, breaks `all_opened`.
+proof fn lemma_owed_open(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Seq<Act>, at: int, off: nat, gen: nat, p: SpecPlain)
+    requires
+        tries_gen(h, cfg, l, a, p.kind, gen),
+        taken_ok(h, cfg, l, a, at, off, gen, a.len(), p),
+        unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, gen, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p,
+        !was_opened(b, p.kind, p.pn),
+        !forgotten(a, p.kind, p.pn),
         !ending(h, cfg, l, b),
     ensures
         !all_opened(h, cfg, l, a, b, at),
@@ -198,7 +130,7 @@ pub proof fn lemma_key_finding(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>
         l.acts,
         p.kind,
         p.pn,
-    ) && !ending(h, cfg, l, l.acts) {
+    ) && !forgotten(a, p.kind, p.pn) && !ending(h, cfg, l, l.acts) {
         lemma_old_keys_kept_longer(h, cfg, l, a, l.acts, at, 0, gen, p);
     }
 }
@@ -210,6 +142,7 @@ pub open spec fn missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, b: Se
     &&& taken_ok(h, cfg, l, a, at, off, 0, a.len(), p)
     &&& unprotected(h, cfg, l, a, ev_data(h[at]), off, p.kind, 0, largest_opened(a, p.kind)) matches Ok((Some(q), _)) && q == p
     &&& !was_opened(b, p.kind, p.pn)
+    &&& !forgotten(a, p.kind, p.pn)
     &&& !ending(h, cfg, l, b)
 }
 
@@ -222,6 +155,7 @@ pub proof fn lemma_packet_missed(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Ac
 {
     reveal(missed);
     assert(tries_gen(h, cfg, l, a, p.kind, 0));
+    lemma_owed_open(h, cfg, l, a, b, at, off, 0, p);
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2

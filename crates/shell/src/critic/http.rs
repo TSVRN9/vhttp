@@ -5,8 +5,6 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::theorem::*;
 #[cfg(verus_keep_ghost)]
-use h3::api_spec::h3_view::SpecH3;
-#[cfg(verus_keep_ghost)]
 use h3::conn::spec_responses::response_wire;
 #[cfg(verus_keep_ghost)]
 use h3::message::SpecRequest;
@@ -15,7 +13,9 @@ use quic::api_spec::h3s_compose::{h3s_step_pump, h3s_step_send_body};
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::h3s_view::{SpecH3Server, SpecPending};
 #[cfg(verus_keep_ghost)]
-use quic::h3_server_api::{h3s_held_at, h3s_held_ok, SendError};
+use quic::h3_server_api::SendError;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_ensures::h3s_pump_emits;
 #[cfg(verus_keep_ghost)]
 use quic::h3s_event::AppEvent;
 #[cfg(verus_keep_ghost)]
@@ -27,14 +27,8 @@ use quictls::api_spec::qs_view::SpecQuicServer;
 
 verus! {
 
-/// `q` with every request forgotten and h3 closed.
-pub open spec fn hushed(q: SpecQuicServer) -> SpecQuicServer {
-    super::conns::with_h3(q, SpecH3 { closed: true, ..q.h3s.h3 }, Map::empty())
-}
-
-/// MC-27: a body call that is not `Busy` may close h3 and forget every request held, those of the other streams too,
-/// whether it wrote the piece or refused it: `h3s_step_send_body` frames neither `h3` nor `held`.
-pub proof fn lemma_body_forgets_requests(
+/// MC-27 (fixed): a body call forgets a request held, or closes h3.
+pub proof fn lemma_body_forgets_requests_rejects(
     a: SpecQuicServer,
     id: u64,
     data: Seq<u8>,
@@ -44,17 +38,12 @@ pub proof fn lemma_body_forgets_requests(
     r: Result<usize, SendError>,
 )
     requires
-        send_body_step(a, id, data, fin, b, ev, r),
-        r != Err::<usize, SendError>(SendError::Busy),
+        b.h3s.held != a.h3s.held || b.h3s.h3.v_closed() != a.h3s.h3.v_closed(),
     ensures
-        send_body_step(a, id, data, fin, hushed(b), ev, r),
+        !send_body_step(a, id, data, fin, b, ev, r),
 {
     reveal(send_body_step);
     reveal(h3s_step_send_body);
-    reveal(h3s_held_at);
-    let h = hushed(b).h3s;
-    assert forall|j: u64| #[trigger] h.v_emitted(j) == b.h3s.v_emitted(j) by {}
-    assert(h3s_step_send_body(a.h3s, h, id, data, fin, Seq::empty(), ev, r));
 }
 
 /// MC-28: h3's pump may throw away every response queued, or put any other bytes in the queue: `h3s_ensures_pump` says
@@ -72,7 +61,13 @@ pub proof fn lemma_pump_swaps_queue(
     ensures
         h3s_step_pump(old, SpecH3Server { pending, held, ..new }, a0, a1),
 {
+    let n2 = SpecH3Server { pending, held, ..new };
     reveal(h3s_step_pump);
+    assert(h3s_pump_emits(old, n2)) by {
+        reveal(h3s_pump_emits);
+        assert(n2.v_conn_spec() == new.v_conn_spec() && n2.v_started_spec() == new.v_started_spec() && n2.v_h3_spec() == new.v_h3_spec());
+        assert forall|j: u64| new.v_emitted(j) == old.v_emitted(j) implies #[trigger] n2.v_emitted(j) == old.v_emitted(j) by {}
+    }
 }
 
 /// MC-10 (closed by phase-cl-httpgapsh): a request stream was sent something that is not, whole, the response the bytes heard

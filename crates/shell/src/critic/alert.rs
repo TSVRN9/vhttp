@@ -35,6 +35,8 @@ use quictls::keys::rfc_initial_keys;
 use tls::codes::ALERT_UNEXPECTED_MESSAGE;
 #[cfg(verus_keep_ghost)]
 use tls::flight::Level;
+#[cfg(verus_keep_ghost)]
+use vstd::arithmetic::power2::pow2;
 
 verus! {
 
@@ -105,7 +107,7 @@ pub open spec fn alert_first(h: Seq<Ev>, cfg: SpecConfig, l: Life, p: SpecPlain,
     &&& hello(h, cfg, read, from, d)
     &&& h.len() >= 5 && h[2] == (Ev::Rand { bytes: pool })
     &&& h[4] == (Ev::Sent { now: read, to: from, bytes: w, ok: true })
-    &&& l.odcid == p.dcid && l.tp == b_tp(cfg, pool, p.dcid)
+    &&& l.odcid == p.dcid && l.tp == b_tp(cfg, pool, p.dcid) && l.out == Map::<u64, Seq<u8>>::empty()
     &&& l.tokens == Map::<u64, (int, int)>::empty().insert(0, (2, 8))
     &&& l.acts.len() >= 3
     &&& l.acts[0] == (Act::Opened { at: 3, off: 0, gen: 0, seen: 0, p })
@@ -551,12 +553,37 @@ pub proof fn lemma_alert_only(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>,
         !spent(h, cfg, l, a),
 {
     lemma_nothing_out(h, a);
+    lemma_none_sent(h, a);
     let b = a.drop_last();
     assert(b =~= Seq::empty().push(a[0]));
     lemma_alert_frames(h, b, p, ch);
     let g = frames_in(h, a);
     assert(g =~= frames_in(h, b));
     assert(last_close(g.drop_last()) is None);
+}
+
+pub proof fn lemma_is_ending(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>)
+    requires
+        broken(h, cfg, l, a, false, tls::codes::ALERT_UNEXPECTED_MESSAGE),
+    ensures
+        ending(h, cfg, l, a),
+{
+    assert(must_close(h, cfg, l, a));
+}
+
+/// With no packet sent, none waits for its acknowledgment.
+proof fn lemma_none_sent(h: Seq<Ev>, a: Seq<Act>)
+    requires
+        pkts(h, a).len() == 0,
+    ensures
+        forall|k: PacketKind| #[trigger] sent_since_ack(h, a, k) == 0,
+        count_of(pkts(h, a), PacketKind::OneRtt) == 0,
+        1 < pow2(31),
+{
+    vstd::arithmetic::power2::lemma2_to64();
+    assert forall|k: PacketKind| #[trigger] sent_since_ack(h, a, k) == 0 by {
+        pkts(h, a).lemma_filter_len(|x: Pkt| x.k == k && forall|n: u64| #[trigger] is_acked(a, k, n) ==> n < x.pn);
+    }
 }
 
 proof fn lemma_alert_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: SpecPlain, ch: Seq<u8>, read: u64, pool: Seq<u8>, from: Addr,
@@ -575,6 +602,7 @@ proof fn lemma_alert_sent(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, p: 
 {
     lemma_alert_stops(h, cfg, l, a, ch);
     lemma_alert_owed(h, cfg, l, a);
+    lemma_is_ending(h, cfg, l, a);
     lemma_alert_only(h, cfg, l, a, p, ch);
     lemma_alert_tp(h, cfg, l, p, ch, read, pool, from, d, w);
     lemma_alert_fits(h, cfg, l, a, p, ch, pool, read, from, ps, gens);
@@ -618,8 +646,10 @@ proof fn lemma_alert_one(h: Seq<Ev>, l: Life, ps: Seq<SpecOutPacket>)
         ps.len() == 1,
         ps[0].frames.len() == 1 && ps[0].frames[0] is ConnectionClose,
         !eliciting(ps[0].frames),
+        ps[0].padding == 0,
         fresh_ok(h, l, 4, ps[0]),
     ensures
+        forall|i: int, t: u64, to: Addr| 0 <= i < ps.len() ==> !(#[trigger] pkt_of(t, to, ps[i])).counts,
         forall|j: int| 0 <= j < ps.len() ==> fresh_ok(h, l, 4, #[trigger] ps[j]),
         forall|i: int| 0 <= i < ps.len() ==> !eliciting((#[trigger] ps[i]).frames),
         forall|i: int, j: int| #![trigger ps[i].frames[j]] 0 <= i < ps.len() && 0 <= j < ps[i].frames.len() ==> ps[i].frames[j] is ConnectionClose,
@@ -660,6 +690,8 @@ proof fn lemma_sent_parts(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps:
         !closed_by_them(h, a),
         !was_reset(a),
         !spent(h, cfg, l, a),
+        ending(h, cfg, l, a),
+        forall|i: int, t: u64, to: Addr| 0 <= i < ps.len() ==> !(#[trigger] pkt_of(t, to, ps[i])).counts,
     ensures
         sent_allowed(h, cfg, l, a, 4, ps, gens),
 {
@@ -677,6 +709,8 @@ proof fn lemma_alert_sizes(h: Seq<Ev>, cfg: SpecConfig, l: Life, a: Seq<Act>, ps
         ps.len() == 1 && gens.len() == 1,
         ps[0].frames.len() == 1 && ps[0].frames[0] is ConnectionClose,
         !eliciting(ps[0].frames),
+        ps[0].padding == 0,
+        ending(h, cfg, l, a),
         time_of(h, a) == read,
         w == wire(h, cfg, l, a, ps, gens),
         w.len() <= 100,
@@ -846,6 +880,7 @@ proof fn lemma_alert_life(h: Seq<Ev>, cfg: SpecConfig, l: Life)
         l.acts.len() == 3,
         forall|i: int| 0 <= i < l.acts.len() ==> !((#[trigger] l.acts[i]) is Tick),
         tokens_fine(h, l),
+        !l.out.contains_key(3),
         born(l) == 3,
         acts_fine(h, cfg, l),
         forall|at: int| #[trigger] until_tick(l, at) is None,

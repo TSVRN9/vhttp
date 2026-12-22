@@ -24,6 +24,7 @@ pub(crate) open spec fn wf_parts(
     complete: bool,
     ctx_i: SendStream,
     ctx_h: SendStream,
+    tls_left: nat,
     local_cids: LocalCids,
     peer_cids: PeerCids,
     local_tp: TransportParams,
@@ -49,7 +50,7 @@ pub(crate) open spec fn wf_parts(
     &&& crate::crx::crx_ok(crx_i, crx_h, crx_1, live_i, live_h, complete, lc.phase_spec() is Open)
     &&& ctx_i.wf()
     &&& ctx_h.wf()
-    &&& ctxs_done(ctx_i, live_i, ctx_h, live_h)
+    &&& ctxs_done(ctx_i, live_i, ctx_h, live_h, tls_left)
     &&& local_cids.wf()
     &&& peer_cids.wf()
     &&& local_tp_ok(local_tp@)
@@ -109,16 +110,28 @@ pub(crate) open spec fn wf_streams(
     &&& dead matches Some(d) ==> d.wf() && !(lc.phase_spec() is Open)
 }
 
+/// T7: a closed connection's streams and the events it still queues fit `STREAMS_MEM_CAP` together, as they did open:
+/// a received byte is in a ring or in an event, never both (`Streams::lemma_heap_ev_bytes`).
+pub(crate) open spec fn dead_ev_ok(dead: Option<DeadStreams>, events: Seq<StreamEvent>) -> bool {
+    dead matches Some(d) ==> d.heap_bytes() + ev_bytes(events) <= STREAMS_MEM_CAP as nat
+}
+
 /// H34F-R15 (rule 7): the event queue is exactly the streams' pending events (`ev_match`), so it holds at most
 /// `EV_CAP` of them (`lemma_ev_bound`); the bound carries once the streams close. No event before the peer's transport
 /// parameters (no streams yet).
 #[verifier::opaque]
-pub(crate) open spec fn wf_ev(streams: Option<Streams>, events: Seq<StreamEvent>, no_peer_tp: bool) -> bool {
+pub(crate) open spec fn wf_ev(
+    streams: Option<Streams>,
+    dead: Option<DeadStreams>,
+    events: Seq<StreamEvent>,
+    no_peer_tp: bool,
+) -> bool {
+    &&& dead_ev_ok(dead, events)
     &&& events.len() <= EV_CAP
     // T7 (CONN-MEM): the payloads' bytes, within the window while matched (`lemma_ev_bytes_match`), carried past close.
     &&& ev_bytes(events) <= EV_DATA_CAP as nat
     &&& streams matches Some(s) ==> ev_match(s, event_views(events))
-    &&& no_peer_tp ==> events.len() == 0 && streams is None
+    &&& no_peer_tp ==> events.len() == 0 && streams is None && dead is None
 }
 
 /// §8.1, per path there ever was: the budget's `Sent` entries are exactly the logged datagrams, and PATH_RESPONSE datagrams, sent or
@@ -147,6 +160,9 @@ pub(crate) open spec fn wf_pn(
     &&& pns_ok(log_pns(out_log, PacketKind::Initial), r.store(PacketKind::Initial).next_pn_spec())
     &&& pns_ok(log_pns(out_log, PacketKind::Handshake), r.store(PacketKind::Handshake).next_pn_spec())
     &&& pns_ok(log_pns(out_log, PacketKind::OneRtt), r.store(PacketKind::OneRtt).next_pn_spec())
+    // RFC 9001 §5.3: the keys below 1-RTT seal at most the confidentiality limit.
+    &&& r.store(PacketKind::Initial).next_pn_spec() <= pn_end(PacketKind::Initial)
+    &&& r.store(PacketKind::Handshake).next_pn_spec() <= pn_end(PacketKind::Handshake)
     &&& r.wf()
     &&& live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0
     &&& live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0
@@ -238,6 +254,14 @@ pub(crate) open spec fn wf_dcids(paths: Paths, peer_cids: PeerCids) -> bool {
     &&& forall|q1: PathId, q2: PathId|
         #[trigger] paths.has(q1) && #[trigger] paths.has(q2) && q1 != q2 && paths.path(q1).dcid is Some
             && paths.path(q1).dcid == paths.path(q2).dcid ==> paths.path(q1).peer_used == paths.path(q2).peer_used
+}
+
+/// RFC 9001 §4, §4.9: each send context was written exactly what TLS wrote at its level, and every CRYPTO
+/// frame logged is its level's bytes (api_spec/crypto_log.rs).
+#[verifier::opaque]
+pub(crate) open spec fn wf_written(log: Seq<SpecOutDatagram>, w: SpecTlsOut, i: Seq<u8>, h: Seq<u8>) -> bool {
+    &&& w == SpecTlsOut { i, h }
+    &&& log_crypto(log, w)
 }
 
 /// D10 (b): the records' pieces and `pend`'s are the pieces in flight, per space, each once.
