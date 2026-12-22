@@ -118,8 +118,8 @@ fn accept_transmit_a2() {
     let mut c = accepted_a2();
     let mut out = vec![0xff; 5];
     assert_eq!(transmit(&mut c, 0, &K, &mut out), Some(0));
-    // 3d2's 47-byte ACK-only Initial without its 8-byte DCID: A.2's SCID is empty.
-    assert_eq!(out.len(), 39);
+    // 3d2's 47-byte ACK-only Initial without its 8-byte DCID (A.2's SCID is empty), its packet number in 4 bytes, not 1.
+    assert_eq!(out.len(), 42);
     let want = PlainPacket {
         kind: PacketKind::Initial,
         dcid: vec![],
@@ -128,7 +128,7 @@ fn accept_transmit_a2() {
         pn: 0,
         frames: vec![ack(2)],
     };
-    assert_eq!(unprotect(&out, &KC, &NL).0, Ok((Some(want), 39)));
+    assert_eq!(unprotect(&out, &KC, &NL).0, Ok((Some(want), 42)));
     assert_eq!(transmit(&mut c, 0, &K, &mut out), None);
     assert!(out.is_empty());
 }

@@ -134,18 +134,14 @@ quic::frame::parse_frame_type 01 => #0((0x1u64,0x1usize))
 quic::pkt_ct::seal_ct #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2) 0x2u64 0x2u8 40aa 01 0x16usize => (47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2d,())
 quic::pkt_ct::open_ct 47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2d 0x2usize #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2) Some(0x1u64) => (Some((0x2u64,0x41u8,010000)),())
 quic::pkt_ct::open_ct 47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2c 0x2usize #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2) Some(0x1u64) => (None,())
-# the packet number length on send: RFC 9000 A.2's two examples, no length for 2^31 unacknowledged, and 256 with nothing
-# acknowledged (a2_encode in crates/quic/tests/pn.rs)
-quic::pn::pn_len_sel 0xac5c02u64 true 0xabe8b3u64 => 0x2u8
-quic::pn::pn_len_sel 0xace8feu64 true 0xabe8b3u64 => 0x3u8
-quic::pn::pn_len_sel 0x80000000u64 true 0x0u64 => 0x0u8
-quic::pn::pn_len_sel 0x100u64 false 0x0u64 => 0x2u8
-quic::pn::pn_len_fit 0xac5c02u64 true 0xabe8b3u64 => (true,0x2u8)
-quic::pn::pn_len_fit 0x80000000u64 true 0x0u64 => (false,0x4u8)
+# whether a 4-byte packet number covers the range: RFC 9000 A.2's first example, 2^31 - 1 and 2^31 unacknowledged, and
+# 2^32 with nothing acknowledged (a2_encode in crates/quic/tests/pn.rs); then the padding (pad_to_edges)
+quic::pn::pn_fits 0xac5c02u64 true 0xabe8b3u64 => true
+quic::pn::pn_fits 0x7fffffffu64 true 0x0u64 => true
+quic::pn::pn_fits 0x80000000u64 true 0x0u64 => false
+quic::pn::pn_fits 0x100000000u64 false 0x0u64 => false
 quic::pn::pad_to 0x1u8 0x1usize 0x0usize 0x4usize => 0x2usize
 quic::pn::pad_to 0x4u8 0x64usize 0x3usize 0x30usize => 0x3usize
-quic::pn::room_after_pn 0x4b0usize 0x28usize 0x2u8 => (true,0x486usize)
-quic::pn::room_after_pn 0x1eusize 0x1dusize 0x2u8 => (false,0x0usize)
 # reset-token scan: two entries, only the second live (reset_scan_vectors in crates/quic/tests/pkt_ct.rs)
 quic::cid::reset_scan 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403020100 0001 0f0e0d0c0b0a09080706050403020100 => true
 quic::cid::reset_scan 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403020100 0001 00112233445566778899aabbccddeeff => false

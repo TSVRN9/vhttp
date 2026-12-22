@@ -164,8 +164,8 @@ impl Connection {
         }
     }
 
-    /// The frame room a packet of space `k` has in `left` bytes of datagram; None on underflow. An
-    /// unencodable packet number takes the longest encoding here: `collect_frames` closes on it.
+    /// The frame room a packet of space `k` has in `left` bytes of datagram; None on underflow. The
+    /// packet number takes 4 bytes whatever it is (`collect_frames` closes on one they cannot encode).
     #[verifier::spinoff_prover]
     pub(super) fn room_for(&self, k: PacketKind, left: usize) -> (r: Option<usize>)
         requires
@@ -183,22 +183,11 @@ impl Connection {
         proof { reveal(parts::wf_parts); }
         proof {
         }
-        let pn_len = pn_room_len(self.sent_next_pn(k), self.sent_largest_acked(k));
-        proof {
-            let pn = self.sent(k).next_pn_spec();
-            let la = self.sent(k).largest_acked_spec();
-            if pn_len < 4 {
-                assert(!pn_len_ok(pn, la, 1) ==> pn_len != 1);
-            }
-            assert(pn_len as nat == (if pn_len_ok(pn, la, 1) { 1nat } else if pn_len_ok(pn, la, 2) { 2nat } else if pn_len_ok(pn, la, 3) { 3nat } else { 4nat })) by {
-                assert(pn_len_ok(pn, la, pn_len as nat) || !pn_len_ok(pn, la, 3));
-            }
-        }
-        let (fits, room) = room_after_pn(left, self.header_bytes(k) + AEAD_TAG_LEN + 3, pn_len);
-        if !fits {
+        let need = self.header_bytes(k) + 4 + AEAD_TAG_LEN + 3;
+        if left < need {
             return None;
         }
-        Some(room)
+        Some(left - need)
     }
 
     /// The ACK for space `k`, if one goes in this packet: only with room for every remembered range
