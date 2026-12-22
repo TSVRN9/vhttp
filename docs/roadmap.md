@@ -82,6 +82,10 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | t1 | toolchain upgrade procedure (design only) | unplanned | - | none; audit F12 |
 | q1 | scripts/quick.sh, a scoped inner-loop check (owner request 2026-11-10) | merged | - | none (owner request); ef028ea |
 | q2 | mutants.sh run in parallel worktrees (owner request 2026-11-10) | merged | - | none (owner request); 8f50ea8 |
+| cl-uncalled-crypto | sc-proof-uncalled, crates/crypto and crates/loader: of their 13 parked proof fns, 2 called (`lemma_b_range`, `lemma_config_wf`), 10 deleted as restatements, `lemma_n_prime` kept with its reason; MAX_UNCALLED 230 to 218 | in progress | - | none; branch `phase-cl-uncalled-crypto`; sc-proof-uncalled stays open (other crates' parked lines) |
+| cl-unc-ctcore | sc-proof-uncalled for `crates/ctcore`, first item: two parked proof fns called | merged | 8 | `d37e5e98` |
+| cl-tlsrlimit | rlimit: `tls::ch_raw::lemma_rw_entry` split under the cap on seeds 0-4 | merged | 8 | `7b60a624` |
+| rlimit-seeds | rlimit: `push_w_b` and `add_built_b` split under the cap on seeds 0-4 | merged | 8 | `521f1f31` |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.

@@ -270,15 +270,6 @@ pub open spec fn spec_pkcs8(b: Seq<u8>) -> Option<SpecKeyDer> {
     }
 }
 
-proof fn lemma_tlv_in(b: Seq<u8>, i: int)
-    ensures
-        match spec_tlv(b, i) {
-            Some((t, s, e)) => 0 <= s <= e <= b.len(),
-            None => true,
-        },
-{
-}
-
 /// An element starts past its header and ends within the input.
 proof fn lemma_tlv_adv(b: Seq<u8>, i: int)
     ensures
