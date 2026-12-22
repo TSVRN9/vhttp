@@ -2313,15 +2313,10 @@ fn unit(a: i128) -> (r: bool)
     ensures r == (a == 1 || a == -1),
 { a == 1 || a == -1 }
 
-fn ttog(c: char, dd: u64) -> bool {
-    static T: std::sync::OnceLock<(String, u64)> = std::sync::OnceLock::new();
-    let t = T.get_or_init(|| { let v = std::env::var("CT_X").unwrap_or_default(); let n = v.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(8); (v, n) });
-    dd >= t.1 && t.0.contains(c)
-}
 /// Adds to `out`, while below `cap`, the facts of `cand` whose turn is `now` and that the other side (facts `y`, its
 /// rows and windows `ry`, classes `cy`) entails; returns the ones left for later turns.
 fn join_facts(cand: Vec<GF>, now: usize, y: &GRel, ry: &Vec<Row>, cy: &Vec<(Var, Var, i128)>, wj: &Vec<Row>, cap: usize, out: &mut GRel,
-    fuel: &mut u64, dd: u64) -> Vec<GF>
+    fuel: &mut u64) -> Vec<GF>
 {
     let mut late: Vec<GF> = Vec::new();
     let mut k = 0;
@@ -2338,7 +2333,7 @@ fn join_facts(cand: Vec<GF>, now: usize, y: &GRel, ry: &Vec<Row>, cy: &Vec<(Var,
             } else {
                 // INF-5: a fact the other side holds as strongly needs no search
                 let held = has_fact(&y.fs, &f.ts, f.c) || by_class(ry, cy, f);
-                if held || (!(ttog('A', dd) && f.ts.len() > 2) && !ttog('B', dd) && !(ttog('C', dd) && now >= 3) && ent(ry, f, fuel)) { out.fs.push(clone_gf(f)); }
+                if held || ent(ry, f, fuel) { out.fs.push(clone_gf(f)); }
             }
         }
         k += 1;
@@ -2385,8 +2380,8 @@ fn gjoin(g: &GRel, c: &AbsState, f: &GRel, b: &AbsState, j: &AbsState, widen: bo
         invariant c.gpr.len() == 16, b.gpr.len() == 16, j.gpr.len() == 16,
         decreases TURNS - now,
     {
-        xg = join_facts(xg, now, f, &rb, &cf, &wj, if widen { usize::MAX } else { cap }, &mut out, fuel, c.depth);
-        xf = join_facts(xf, now, g, &rc, &cg, &wj, cap, &mut out, fuel, c.depth);
+        xg = join_facts(xg, now, f, &rb, &cf, &wj, if widen { usize::MAX } else { cap }, &mut out, fuel);
+        xf = join_facts(xf, now, g, &rc, &cg, &wj, cap, &mut out, fuel);
         if now == 0 {
             end_links(&rb, &cf, c, b, j, cap, &mut out);
             if !widen { end_links(&rc, &cg, b, c, j, cap, &mut out); }
