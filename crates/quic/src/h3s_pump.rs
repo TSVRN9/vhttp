@@ -23,6 +23,8 @@ use crate::recv_stream::{StreamEvent, SpecStreamEvent};
 use crate::api::conn::ConnApi;
 use crate::api::cost::*;
 use crate::conn::B_PUMP;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_bytes::*;
 use crate::h3s_glue::*;
 use crate::h3s_g1::*;
 use crate::h3s_pend::*;
@@ -367,9 +369,17 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             assert(h3s_entry_ok(c1, self.h3.view(), self.es@, v0[0].id, v0[0].data.len()));
         }
+        let ghost (em, wr, dr) = (self.emitted@, self.written@, self.dropped@);
         if done {
             self.pend.pop_front();
             proof {
+                if r is Ok {
+                    self.written@ = grown(wr, id, v0[0].data.skip(off as int));
+                    lemma_ledger_pop(em, wr, dr, v0);
+                } else {
+                    self.dropped@ = dr.insert(id);
+                    lemma_ledger_drop(em, wr, dr, v0);
+                }
                 lemma_within_skip1(v0);
                 lemma_pend_within(c1, self.h3.view(), self.es@, v0, self.pend.view(), Seq::empty());
                 lemma_qsize_within(v0, self.pend.view(), self.goaways as nat);
@@ -398,7 +408,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 Err(_) => 0,
             };
             self.pend.rotate(off + w);
+            self.written = Ghost(grown(wr, id, v0[0].data.subrange(off as int, (off + w) as int)));
             proof {
+                lemma_ledger_rotate(em, wr, dr, v0, (off + w) as nat);
                 lemma_within_rotated(v0, (off + w) as nat);
                 lemma_pend_within(c1, self.h3.view(), self.es@, v0, self.pend.view(), Seq::empty());
                 lemma_qsize_within(v0, self.pend.view(), self.goaways as nat);
@@ -664,12 +676,19 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
         let ghost c0 = self.conn.view();
         let ghost v0 = self.pend.view();
+        let ghost (em, wr, dr) = (self.emitted@, self.written@, self.dropped@);
         self.pend.remove_id(stream_id);
+        proof {
+            if pq_has(v0, stream_id) {
+                self.dropped@ = dr.insert(stream_id);
+            }
+        }
         proof {
             let v1 = self.pend.view();
             if pq_has(v0, stream_id) {
                 let k = choose|k: int|
                     0 <= k < v0.len() && v0[k].id == stream_id && pq_swapped(v0, v1, k);
+                lemma_ledger_swapped(em, wr, dr, v0, v1, k);
                 lemma_within_swapped(v0, v1, k);
                 lemma_order_swapped(v0, v1, k);
                 lemma_ra_swapped(c0, self.h3.view(), self.es@, v0, v1, k, rest, ex);
@@ -772,8 +791,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     lemma_write_push(c0, self.h3.view(), self.es@, self.pend.view(), tail, ov, self.goaways as nat);
                 }
                 let ghost v0 = self.pend.view();
+                let ghost e0 = self.emitted@;
                 self.pend.push_new(PEntry { id: stream_id, data, off: 0, fin });
+                self.emitted = Ghost(grown(e0, stream_id, data@));
                 proof {
+                    lemma_ledger_push(e0, self.emitted@, self.written@, self.dropped@, v0, self.pend.view().last());
                     lemma_order_push(v0, self.pend.view().last());
                     assert(v0.push(self.pend.view().last()) =~= self.pend.view());
                     lemma_ra_push(c0, self.h3.view(), self.es@, v0, self.pend.view().last(), rest, ex);

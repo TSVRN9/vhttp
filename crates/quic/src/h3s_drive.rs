@@ -44,6 +44,8 @@ use crate::h3_server_api::*;
 use crate::h3s_event::*;
 use wire::varint::VARINT_MAX;
 use crate::h3s_g1::*;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_bytes::*;
 use crate::h3s_glue::*;
 use crate::h3s_pend::*;
 use crate::h3s_pump::*;
@@ -249,6 +251,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
     }
     let outs = g.h3.start(Tracked(b));
     let ghost h1 = g.h3.view();
+    let ghost oa = outs_view(outs@);
     proof {
         g.h3.lemma_wf();
         lemma_start_wf(c0, h0, h1, g.es@, p0, outs@);
@@ -286,6 +289,10 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
             }
             g.pend.push_new(e);
             proof {
+                assert forall|j: u64| #[trigger] g.emitted@(j) == grown(e0, 3, ctrl_preamble())(j) by {
+                    lemma_writes_one(oa, j);
+                }
+                lemma_ledger_push(e0, g.emitted@, g.written@, g.dropped@, p0, g.pend.view().last());
                 lemma_path_one(p0, g.pend.view());
             }
         },
