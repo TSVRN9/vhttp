@@ -23,7 +23,7 @@ use db_txn::history::*;
 use db_txn::key::copy;
 #[cfg(verus_only)]
 use db_txn::serial::{lemma_push, lemma_unborn_calls};
-use dbpager::duo::Content;
+pub use dbpager::duo::Content;
 #[cfg(verus_only)]
 use dbpager::kv::recovers_to;
 #[cfg(verus_only)]

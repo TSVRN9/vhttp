@@ -100,7 +100,7 @@ fn main() -> Result<(), String> {
 - **A backup while the database is in use:** `dbkv::copy` (keys and values) and `dbkv::session::copy` (SQL) copy a snapshot in steps, with other
   transactions between them, and `backup` of `db_guard::Db` and `db_guard::sql::Sql` beside other threads; `db_cli::backup` does it for files, and `compact` puts a small copy in the place of a file. The copy is proved to be the snapshot, what
   is around it is tested: `kvdb/backup.md`.
-- **Memory for pages:** 8 MiB, or what `set_cache(pages)` says, and the pages that are in the log, at most as many as it has blocks.
+- **Memory for pages:** 8 MiB, or what `set_cache(pages)` or `dbsh --cache-mib` says, and the pages that are in the log, at most as many as it has blocks.
 - **After `Io`** the database is dead. Open it again to see whether the last commit is in it: it is there whole or not at all.
 - **SQL from many threads:** `db_guard::sql::Sql`. Each thread takes a `session`, whose `run` is the one above, or a `reader`: a snapshot for any number of statements that only read, with every commit that
   anybody was told of before. Readers run side by side and beside whoever writes, however long a SELECT takes, and go on while a COMMIT flushes, as long as what they read is in memory; the statements of
