@@ -1,4 +1,4 @@
-//! The load of the benchmark alone, for a profiler: `prof_sql DIR ROWS`.
+//! The load of the benchmark alone, for a profiler, and then transactions of 100 UPDATEs: `prof_sql DIR ROWS [TRANSACTIONS]`.
 use db_disk_file::FileDisk;
 use dbkv::session::Sql;
 fn main() {
@@ -20,4 +20,16 @@ fn main() {
         run("COMMIT".into());
     }
     println!("{:.1} us a row", t0.elapsed().as_secs_f64() * 1e6 / n as f64);
+    let m: u64 = a.get(3).map_or(0, |x| x.parse().unwrap());
+    let t0 = std::time::Instant::now();
+    for i in 0..m {
+        run("BEGIN".into());
+        for j in 0..100 {
+            run(format!("UPDATE t SET k = {} WHERE id = {}", i * 100 + j, (i * 100 + j) * 7919 % n));
+        }
+        run("COMMIT".into());
+    }
+    if m > 0 {
+        println!("{:.1} us an update", t0.elapsed().as_secs_f64() * 1e4 / m as f64);
+    }
 }
