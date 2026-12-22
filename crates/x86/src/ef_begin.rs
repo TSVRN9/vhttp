@@ -127,14 +127,14 @@ pub open spec fn cfg0(m: MirCrate, i: nat, b: Body, e: EEnv, at: spec_fn(nat) ->
 }
 
 /// The addresses settled at the start.
-pub open spec fn ch0(m: MirCrate, b: Body, at: spec_fn(nat) -> nat) -> Ch { Ch { ob: Seq::new(first(m) + b.locals@.len(), |k: int| Some(slot(at, k as nat))), mp: seq![] } }
+pub open spec fn ch0(m: MirCrate, b: Body, at: spec_fn(nat) -> nat) -> Ch { Ch { ob: Seq::new(first(m) + b.locals@.len(), |k: int| Some(slot(at, k as nat))), mp: seq![], nu: Map::empty() } }
 
 /// `fx` places the globals so.
 pub open spec fn fx_at(m: MirCrate, fx: Fx, at: spec_fn(nat) -> nat) -> bool { forall|k: nat| k < m.allocs@.len() ==> #[trigger] (fx.glob)(k) == slot(at, k) }
 
 /// An environment that places the globals and functions as `fx` does.
 pub open spec fn env_fx(fx: Fx) -> EEnv {
-    EEnv { io: |_i, _c| arbitrary(), map: |_s, _n| arbitrary(), heap: |_s, _n, _a| None, stack: |_s, _n, _a| None, glob: fx.glob, func: fx.func, cmp: fx.cmp, strict: false, whole: true }
+    EEnv { io: |_i, _c| arbitrary(), map: |_s, _n| arbitrary(), heap: |_s, _n, _a| None, stack: |_s, _n, _a| None, glob: fx.glob, func: fx.func, cmp: fx.cmp, strict: false, num: Some(|_m, _p| arbitrary()) }
 }
 
 /// **The first pair.**
@@ -162,7 +162,7 @@ pub open spec fn stepped(img: Image, m: MirCrate, t: Boot, i: nat, stk: nat) -> 
 // ---- the proof ----
 
 /// The globals do not depend on more than `fx`.
-proof fn lemma_same_globals(m: MirCrate, e: EEnv, d: EEnv, recs: nat)
+pub proof fn lemma_same_globals(m: MirCrate, e: EEnv, d: EEnv, recs: nat)
     requires e.glob == d.glob, e.func == d.func,
     ensures main_mem(m, e, recs) == main_mem(m, d, recs),
 {
@@ -374,7 +374,7 @@ proof fn lemma_seat(at: spec_fn(nat) -> nat, k: nat, n: nat, al: nat)
     vstd::arithmetic::div_mod::lemma_mod_multiples_basic(c * v + d, al as int);
 }
 
-proof fn lemma_seats(m: MirCrate, t: Boot, i: nat, at: spec_fn(nat) -> nat)
+pub proof fn lemma_seats(m: MirCrate, t: Boot, i: nat, at: spec_fn(nat) -> nat)
     requires begin_ok(m, t, i), seats(m, m.insts@[i as int].body->Some_0, at),
     ensures at_ok(m, m.insts@[i as int].body->Some_0, at),
 {

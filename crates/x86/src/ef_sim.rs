@@ -25,7 +25,7 @@ use crate::step::run;
 #[cfg(verus_keep_ghost)]
 use crate::whole::*;
 use ctmir::mir::{InstanceDef, MirCrate};
-use ctmir::sem_eff::{Cfg, EEnv, EOut, Er, St};
+use ctmir::sem_eff::{Cfg, EEnv, EOut, Er, Mem, St, PV};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_heap::BShape;
 #[cfg(verus_keep_ghost)]
@@ -37,26 +37,27 @@ verus! {
 /// The addresses fixed before the run, and what `compare_bytes` returns.
 pub struct Fx { pub glob: spec_fn(nat) -> nat, pub func: spec_fn(InstanceDef) -> nat, pub cmp: spec_fn(Seq<u8>, Seq<u8>) -> nat }
 
-/// What the pieces have settled of the placement: the addresses of the objects by number (the entries of the globals are not read), and the
-/// kernel's answers to `mmap`, in order.
-pub struct Ch { pub ob: Seq<Option<nat>>, pub mp: Seq<nat> }
+/// What the pieces have settled of the placement: the addresses of the objects by number (the entries of the globals are not read), the
+/// kernel's answers to `mmap`, in order, and the numbers that reads of pointers' bytes gave, by memory and place (`EEnv::num`).
+pub struct Ch { pub ob: Seq<Option<nat>>, pub mp: Seq<nat>, pub nu: Map<(Mem, PV), Seq<u8>> }
 
 /// `b` settles what `a` does, and maybe more.
-pub open spec fn ch_le(a: Ch, b: Ch) -> bool { prefix(a.ob, b.ob) && prefix(a.mp, b.mp) }
+pub open spec fn ch_le(a: Ch, b: Ch) -> bool { prefix(a.ob, b.ob) && prefix(a.mp, b.mp) && a.nu.submap_of(b.nu) }
 
-proof fn lemma_ch_refl(a: Ch)
+pub proof fn lemma_ch_refl(a: Ch)
     ensures ch_le(a, a),
 {
     lemma_prefix_refl(a.ob);
     lemma_prefix_refl(a.mp);
 }
 
-proof fn lemma_ch_trans(a: Ch, b: Ch, c: Ch)
+pub proof fn lemma_ch_trans(a: Ch, b: Ch, c: Ch)
     requires ch_le(a, b), ch_le(b, c),
     ensures ch_le(a, c),
 {
     lemma_prefix_trans(a.ob, b.ob, c.ob);
     lemma_prefix_trans(a.mp, b.mp, c.mp);
+    assert forall|k: (Mem, PV)| a.nu.contains_key(k) implies #[trigger] c.nu.contains_key(k) && a.nu[k] == c.nu[k] by { assert(b.nu.contains_key(k)); }
 }
 
 pub type EIo = ctmir::sem_eff::Io;
@@ -69,10 +70,11 @@ pub struct Side { pub m: MirCrate, pub fx: Fx, pub z: Fix }
 
 /// `e` answers the exchanges `io` as they were answered, and places the objects and mappings of `ch` as it does.
 pub open spec fn follows(fx: Fx, e: EEnv, ch: Ch, io: EIo) -> bool {
-    &&& !e.strict && e.whole && e.glob == fx.glob && e.func == fx.func && e.cmp == fx.cmp
+    &&& !e.strict && e.glob == fx.glob && e.func == fx.func && e.cmp == fx.cmp
     &&& forall|sh: Seq<BShape>, n: nat, al: nat| sh.len() < ch.ob.len() ==> #[trigger] (e.heap)(sh, n, al) == ch.ob[sh.len() as int]
     &&& forall|sh: Seq<BShape>, n: nat, al: nat| sh.len() < ch.ob.len() ==> #[trigger] (e.stack)(sh, n, al) == ch.ob[sh.len() as int]
     &&& forall|sh: Seq<(nat, nat)>, n: nat| sh.len() < ch.mp.len() ==> #[trigger] (e.map)(sh, n) == ch.mp[sh.len() as int]
+    &&& e.num matches Some(f) && forall|mem: Mem, p: PV| ch.nu.contains_key((mem, p)) ==> #[trigger] f(mem, p) == ch.nu[(mem, p)]
     &&& forall|j: int| 0 <= j < io.len() ==> (e.io)(io.take(j), (#[trigger] io[j]).0) == io[j].1
 }
 
@@ -215,6 +217,11 @@ pub open spec fn limit_mp(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt, id: nat) ->
     if exists|n: nat| id < (#[trigger] chs(w, inv, p0, n)).mp.len() { chs(w, inv, p0, choose|n: nat| id < (#[trigger] chs(w, inv, p0, n)).mp.len()).mp[id as int] } else { 0 }
 }
 
+/// The numbers of a read that some piece settled.
+pub open spec fn limit_nu(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt, k: (Mem, PV)) -> Seq<u8> {
+    if exists|n: nat| (#[trigger] chs(w, inv, p0, n)).nu.contains_key(k) { chs(w, inv, p0, choose|n: nat| (#[trigger] chs(w, inv, p0, n)).nu.contains_key(k)).nu[k] } else { seq![] }
+}
+
 /// The settled parts agree, whichever goes further.
 proof fn lemma_chs_two(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt, n: nat, k: nat)
     requires inv(p0), closed(w, inv),
@@ -249,11 +256,20 @@ proof fn lemma_limit(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt, n: nat, id: nat)
     }
 }
 
+proof fn lemma_limit_nu(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt, n: nat, key: (Mem, PV))
+    requires inv(p0), closed(w, inv), chs(w, inv, p0, n).nu.contains_key(key),
+    ensures limit_nu(w, inv, p0, key) == chs(w, inv, p0, n).nu[key],
+{
+    let k = choose|n: nat| (#[trigger] chs(w, inv, p0, n)).nu.contains_key(key);
+    lemma_chs_two(w, inv, p0, n, k);
+}
+
 /// The objects lie as the pieces put them.
 pub open spec fn places(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt) -> Places {
     Places {
         heap: |sh: Seq<BShape>, n: nat, al: nat| limit(w, inv, p0, sh.len()), stack: |sh: Seq<BShape>, n: nat, al: nat| limit(w, inv, p0, sh.len()),
         map: |sh: Seq<(nat, nat)>, n: nat| limit_mp(w, inv, p0, sh.len()), glob: w.fx.glob, func: w.fx.func, cmp: w.fx.cmp,
+        num: |mem: Mem, p: PV| limit_nu(w, inv, p0, (mem, p)),
     }
 }
 
@@ -281,7 +297,7 @@ proof fn lemma_in_prefix(a: EIo, b: EIo)
 }
 
 /// What a placement and answers that extend `ch` and `io` follow.
-proof fn lemma_follows_less(fx: Fx, e: EEnv, ch: Ch, io: EIo, ch2: Ch, io2: EIo)
+pub proof fn lemma_follows_less(fx: Fx, e: EEnv, ch: Ch, io: EIo, ch2: Ch, io2: EIo)
     requires follows(fx, e, ch2, io2), ch_le(ch, ch2), prefix(io, io2),
     ensures follows(fx, e, ch, io),
 {
@@ -408,6 +424,7 @@ proof fn lemma_env(w: Side, inv: spec_fn(Pt) -> bool, p0: Pt, me: MirEnv, n: nat
         lemma_limit(w, inv, p0, n, sh.len());
         assert(all.mp.take(ch.mp.len() as int)[sh.len() as int] == ch.mp[sh.len() as int]);
     }
+    assert forall|mem: Mem, p: PV| ch.nu.contains_key((mem, p)) implies #[trigger] (e.num->Some_0)(mem, p) == ch.nu[(mem, p)] by { lemma_limit_nu(w, inv, p0, n, (mem, p)); }
     let f = mio(w, p0);
     assert forall|j: int| 0 <= j < io.len() implies (e.io)(io.take(j), (#[trigger] io[j]).0) == io[j].1 by {
         assert(f(b)[j] == io_in(io)[j]);

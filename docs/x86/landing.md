@@ -25,7 +25,6 @@ environment, is never empty.
 | `boot_ok(img, t)` | `_start` reaches `rt_start` in a loaded image, with the records zero | `whole::check_start`, proved, run by `tests/image.rs`: **holds** |
 | `main_refines(img, m, t, i, stk)` | the row of `rt_start`: from every entry `_start` can make, the exchanges of its MIR body | open, and the only one: no function that makes system calls has a row yet, and the server loops for ever (`cl-x86-live`) |
 | `defined(m, i)`, for `runs_exactly` only | the MIR of `rt_start` never comes to undefined behaviour | open: Verus shows it for the verified crates' source, not for the MIR of `core`, `alloc` and the glue |
-| **no read strips provenance**, a part of `defined` and `keeps`, and of what `runs_as_mir` is silent after | `EEnv::whole` (set by `whole::env_of`) makes undefined a typed read from memory in which a byte of a pointer becomes a number (`sem_eff_ev::stripped`). Rust defines such a read, so until this row is closed `main_refines` says nothing of the shipped server from the first one on | **open**. To close it: a check, proved in Verus and run on the shipped MIR, that no body reachable from `rt_start` makes such a read, or that its result is never used, so that the hypothesis comes from the checker and not from the reader. Tested only: of the programs of `eff-check` only the two written for it lose their result under the flag |
 
 `check_start` returns true only if all of this holds of the file but the two open hypotheses (`start_right`). It takes the row of `rt_start` in either form:
 `main_refines`, or `ef_begin::begin_ok`, which `check_begin` decides on the dump, with `ef_begin::stepped`, which a check of all pieces is to give. It also proves that the kernel can start the file so
@@ -45,6 +44,9 @@ The rest of the claim is in the definitions, to be read as part of it:
   serve, and neither does an allocation the choice of `Places` lets fail. What is written to stderr then is not in the claim. A panic can happen: a failed
   allocation is one (`source.md` §1).
 - **After undefined behaviour the claim is empty**, which is why `defined` is a hypothesis of its own.
+- **The number that a pointer's bytes show is a choice, like the address itself** (`EEnv::num`, `Places::num`). A program may read an integer from memory that holds a
+  pointer. The file has another address there than MIR, so the claim is that the exchanges are those of MIR for some numbers, at least as many as the read has bytes (fewer count as a placement that breaks its contract, `Er::Env`). It is never silent about such a read, and no hypothesis
+  excludes one. One case is undefined: an enum whose tag is itself read from the bytes of a pointer, if the number changes which fields are pointers (`sem_eff_ev::shown`).
 - **`step::run` is the CPU** (P-CPU), one thread, no signal handler.
 
 **What the theorem does not need**, and so is no part of this landing: rows for functions that only a panic reaches, the std build, position-independent
@@ -90,7 +92,7 @@ New and self-contained: `crates/{x86,rt,heap,nostd}`, `docs/x86/`, `scripts/{sta
 | `tools/ct-driver/src/{dump,raw,main}.rs` | `CT_LAYOUTS=all` adds layouts, statics and std bodies. Without it the dump is as before |
 | `scripts/verify.sh` | the static build, and the image and stack tests on it |
 | `scripts/{escape-gate,gate-demos,acceptance,rlimit-*,quick}.sh`, `scripts/wallclock-allow.txt` | the new crates; `RS_JOBS`. `docs/carryovers.tsv` has the `cl-x86-*` rows |
-| `tools/{test-floor,deps-allow,gates-unwired,proof-uncalled}.txt`, `tools/proof_callers.py` | the new crates' lines. `MAX_UNCALLED` stays 230 |
+| `tools/{test-floor,deps-allow,gates-unwired,proof-uncalled}.txt`, `tools/proof_callers.py` | the new crates' lines. `MAX_UNCALLED` falls to 228 |
 | `docs/crypto-binary-digests.txt`, `tools/ct-binary-shape.txt` | to be written again under binutils 2.47: §6 |
 
 No source file of a verified crate that the server's branch has changes, but for two items of `ctmir::eval_tab` made `pub`. The rest of the

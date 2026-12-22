@@ -43,6 +43,8 @@ is the trait `Repr`, whose instances are part of the statement.
 - *Statics that changed.* `call_ok` has the globals as the program starts with them, so after the first write to a static the predicate
   is silent. In the static executable the only one is the allocator's records, which
   no contract speaks of.
+- *Runs in which a pointer's bytes show other numbers* (`EEnv::num`, `landing.md` §1). `mem_ok` asks for none, and `sem` has none. The claim about the executable is of runs with them, so
+  a step from `meets` to it must first show that the function reads no such number, or extend the premise. No such step exists yet.
 - *The gaps of our semantics.* A run that ends in `Unsup` claims nothing here. `sem_eff_ok::closed` excludes it. A dump with a global that
   points to a `TypeId` or a foreign static is left out (`globs_read`).
 - *Termination.* A run that has not ended claims nothing. Verus proves termination, but `shell::run` is exempt.

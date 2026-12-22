@@ -6,8 +6,7 @@
 //! objects lie is not the program's to say, so the claim is that some placement fits (`Places`); it is chosen after the machine's run, and one that breaks
 //! the semantics' contract for it (`Er::Env`) does not count.
 //!
-//! **What it leaves open.** After undefined behaviour of the MIR nothing is claimed, nor after an integer was read from memory that holds a pointer
-//! (`EEnv::whole`), as the executable has another address there; `defined` says that there is none, and with it the claim is exact
+//! **What it leaves open.** After undefined behaviour of the MIR nothing is claimed; `defined` says that there is none, and with it the claim is exact
 //! (`runs_exactly`). After a panic the machine may only write to stderr and exit with 101, as the panic handler does (`rt::sys::die`): so a run that goes on
 //! to serve is not excused by a panic, nor by an allocation the placement lets fail.
 #[cfg(verus_keep_ghost)]
@@ -45,7 +44,7 @@ use crate::step::{Ctx, Env};
 #[cfg(verus_keep_ghost)]
 use crate::whole_keep::{file_keeps, grows, keeps, theorem_keeps};
 use ctmir::mir::{InstanceDef, MirCrate};
-use ctmir::sem_eff::{EEnv, Mem, OKind, Obj, Place3, AB, EOut, EV};
+use ctmir::sem_eff::{EEnv, Mem, OKind, Obj, Place3, AB, EOut, EV, PV};
 #[cfg(verus_keep_ghost)]
 use ctmir::sem_eff::{enc, enc_pv, obj_pv, room, Er};
 #[cfg(verus_keep_ghost)]
@@ -60,7 +59,8 @@ verus! {
 
 // ---- the MIR side ----
 
-/// Where the machine has the program's objects and areas: heap blocks, locals, globals and functions; and the number `compare_bytes` returns.
+/// Where the machine has the program's objects and areas: heap blocks, locals, globals and functions; the number `compare_bytes` returns, and
+/// the numbers that a read of a pointer's bytes as an integer gives (`EEnv::num`): an address of the machine, which MIR has another for.
 pub struct Places {
     /// The kernel's answers to `mmap`, by those so far and the length.
     pub map: spec_fn(Seq<(nat, nat)>, nat) -> nat,
@@ -69,13 +69,14 @@ pub struct Places {
     pub glob: spec_fn(nat) -> nat,
     pub func: spec_fn(InstanceDef) -> nat,
     pub cmp: spec_fn(Seq<u8>, Seq<u8>) -> nat,
+    pub num: spec_fn(Mem, PV) -> Seq<u8>,
 }
 
 /// The environment of a MIR run: the kernel answers as `me`, objects lie as `pl` says.
 pub open spec fn env_of(me: MirEnv, pl: Places) -> EEnv {
     EEnv {
         io: |io: ctmir::sem_eff::Io, c: ctmir::sem_eff::IoCall| { let r = me(io_in(io), call_in(c)); ctmir::sem_eff::IoRet { ret: r.ret, got: r.got } },
-        map: pl.map, heap: pl.heap, stack: pl.stack, glob: pl.glob, func: pl.func, cmp: pl.cmp, strict: false, whole: true,
+        map: pl.map, heap: pl.heap, stack: pl.stack, glob: pl.glob, func: pl.func, cmp: pl.cmp, strict: false, num: Some(pl.num),
     }
 }
 
