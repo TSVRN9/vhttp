@@ -51,5 +51,8 @@ pub mod tv;
 pub mod tv_bits;
 pub mod tv_mir;
 pub mod tv_step;
+pub mod tv_step_base;
+pub mod tv_step_mov;
+pub mod tv_step_opnd;
 pub mod tv_sym;
 pub mod tv_term;
