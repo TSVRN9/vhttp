@@ -146,6 +146,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | cl-ptoloss | one loss detection timer for all spaces (`ld_timer`, RFC 9002 A.8, A.9): no PTO while a loss time is set; ptol-pc-spaces open | merged | 6 | 8034dedb |
 | cl-httpgapsh | the certificate names decide the authority (421), preconditions, 405 and 501, in the static handler (`static_response`); the rfcgap rows it closes say how | merged | 7 | 0718f6a0 |
 | cl-trusted | TRUSTED.md: checks behind a claim are open work until proved; development tools have no row | merged | 12 | b79c90d9 |
+| cl-membound | the memory bound per connection and for the server at the shipped limits (theorem_mem_shipped), the connection's drop charged, crypto_write requires its bytes to fit | merged | 9b4 | 20fbf7d2 |
 
 "design spec" is `docs/superpowers/specs/2026-10-27-verified-http3-design.md`; "Phase 9 spec" is
 `docs/superpowers/specs/2026-11-05-phase-9-acceptance-and-closes-design.md`; "audit" is `docs/audit-2026-11-09.md`.

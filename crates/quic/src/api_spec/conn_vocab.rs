@@ -281,6 +281,52 @@ impl SpecConn {
     /// `crypto_kept_but`, the positions held growing by at most `g` at each level, and the positions held plus
     /// the teardown slots' nodes by at most `g` in all.
     pub closed spec fn v_crypto_kept_bg(&self, o: SpecConn, skip: Option<PacketKind>, g: nat) -> bool {
+        &&& self.v_crypto_recv_kept(o, skip, g)
+        &&& self.v_tls_left_spec() >= o.v_tls_left_spec()
+    }
+
+    /// The frame of `crypto_kept_base`, but level `skip`'s read offset may move (`crypto_read`):
+    /// the Initial offset and end do not go back, the Initial history only grows, completion is
+    /// not undone, the connection does not reopen, no space comes back, and while open the read
+    /// offset of a live Initial or Handshake space other than `skip` stays where it was.
+    pub closed spec fn v_crypto_kept_but(&self, o: SpecConn, skip: Option<PacketKind>) -> bool {
+        self.v_crypto_kept_bg(o, skip, 0)
+    }
+
+    /// `crypto_kept`, but the positions held may grow by `g` at each level and in all (a datagram's CRYPTO
+    /// frames, `g` their bytes).
+    pub closed spec fn v_crypto_kept_g(&self, o: SpecConn, g: nat) -> bool {
+        &&& self.v_crypto_kept_bg(o, None, g)
+        &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
+    }
+
+    /// `crypto_kept` past a write (`crypto_write`): all of it but the bytes TLS may still write, which a write spends.
+    pub closed spec fn v_crypto_kept_sent(&self, o: SpecConn) -> bool {
+        &&& self.v_crypto_recv_kept(o, None, 0)
+        &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
+    }
+
+    /// Level `k`'s positions held plus its slot's nodes.
+    pub closed spec fn v_crypto_load(&self, k: PacketKind) -> nat {
+        self.v_crx_spec(k).load()
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
+    //# *  If the packet is from a previously installed encryption level, it
+    //# MUST NOT contain data that extends past the end of previously
+    //# received data in that flow.
+    /// Byte `p` of level `k`'s CRYPTO stream arrived in a CRYPTO frame. The Initial record
+    /// survives the space's discard (`CryptoStream::restart`).
+    pub closed spec fn v_crypto_received(&self, k: PacketKind, p: nat) -> bool {
+        match k {
+            PacketKind::Initial => self.crypto.crx_i.received(p),
+            PacketKind::Handshake => self.crypto.crx_h.received(p),
+            PacketKind::OneRtt => self.crypto.crx_1.received(p),
+        }
+    }
+
+    /// `crypto_kept_bg` of the receive side, the phase and the live spaces.
+    pub closed spec fn v_crypto_recv_kept(&self, o: SpecConn, skip: Option<PacketKind>, g: nat) -> bool {
         &&& self.crypto.crx_i.held_spec() <= o.crypto.crx_i.held_spec() + g
         &&& self.crypto.crx_h.held_spec() <= o.crypto.crx_h.held_spec() + g
         &&& self.crypto.crx_1.held_spec() <= o.crypto.crx_1.held_spec() + g
@@ -306,40 +352,6 @@ impl SpecConn {
             == o.crypto.crx_h.base_spec()
     }
 
-    /// The frame of `crypto_kept_base`, but level `skip`'s read offset may move (`crypto_read`):
-    /// the Initial offset and end do not go back, the Initial history only grows, completion is
-    /// not undone, the connection does not reopen, no space comes back, and while open the read
-    /// offset of a live Initial or Handshake space other than `skip` stays where it was.
-    pub closed spec fn v_crypto_kept_but(&self, o: SpecConn, skip: Option<PacketKind>) -> bool {
-        self.v_crypto_kept_bg(o, skip, 0)
-    }
-
-    /// `crypto_kept`, but the positions held may grow by `g` at each level and in all (a datagram's CRYPTO
-    /// frames, `g` their bytes).
-    pub closed spec fn v_crypto_kept_g(&self, o: SpecConn, g: nat) -> bool {
-        &&& self.v_crypto_kept_bg(o, None, g)
-        &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
-    }
-
-    /// Level `k`'s positions held plus its slot's nodes.
-    pub closed spec fn v_crypto_load(&self, k: PacketKind) -> nat {
-        self.v_crx_spec(k).load()
-    }
-
-    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
-    //# *  If the packet is from a previously installed encryption level, it
-    //# MUST NOT contain data that extends past the end of previously
-    //# received data in that flow.
-    /// Byte `p` of level `k`'s CRYPTO stream arrived in a CRYPTO frame. The Initial record
-    /// survives the space's discard (`CryptoStream::restart`).
-    pub closed spec fn v_crypto_received(&self, k: PacketKind, p: nat) -> bool {
-        match k {
-            PacketKind::Initial => self.crypto.crx_i.received(p),
-            PacketKind::Handshake => self.crypto.crx_h.received(p),
-            PacketKind::OneRtt => self.crypto.crx_1.received(p),
-        }
-    }
-
     /// The three CRYPTO streams, and the handshake's completion, are as in `o`; no transport
     /// parameters appeared.
     pub closed spec fn v_crypto_same(&self, o: SpecConn) -> bool {
@@ -348,6 +360,7 @@ impl SpecConn {
         &&& self.crypto.crx_1 == o.crypto.crx_1
         &&& self.live.complete == o.live.complete
         &&& self.hs.hs_dl == o.hs.hs_dl
+        &&& self.crypto.tls_left == o.crypto.tls_left
         &&& self.hs.peer_tp is Some ==> o.hs.peer_tp is Some
         &&& self.live.live_i == o.live.live_i
         &&& self.live.live_h == o.live.live_h
@@ -357,6 +370,15 @@ impl SpecConn {
     /// The nodes in the three teardown slots.
     pub closed spec fn v_crypto_td_total(&self) -> nat {
         self.crypto.crx_i.td_nodes() + self.crypto.crx_h.td_nodes() + self.crypto.crx_1.td_nodes()
+    }
+
+    /// Every byte ever queued for level `k`'s CRYPTO stream, in order (RFC 9000 §19.6); 1-RTT's queues none.
+    pub closed spec fn v_crypto_written_spec(&self, k: PacketKind) -> Seq<u8> {
+        match k {
+            PacketKind::Initial => self.crypto.ctx_i.all_written(),
+            PacketKind::Handshake => self.crypto.ctx_h.all_written(),
+            PacketKind::OneRtt => Seq::empty(),
+        }
     }
 
     pub closed spec fn v_ctx_weight(&self) -> nat {
@@ -965,6 +987,11 @@ impl SpecConn {
             },
             Phase::Closed => true,
         }
+    }
+
+    /// The CRYPTO bytes TLS may still write.
+    pub closed spec fn v_tls_left_spec(&self) -> nat {
+        self.crypto.tls_left
     }
 
     /// `tokens_registered`, as a set, is `peer_cids.used_tokens()` (none once Closed: N8, RFC 9000 §10.2, a Closed

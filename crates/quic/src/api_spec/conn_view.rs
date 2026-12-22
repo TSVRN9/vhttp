@@ -95,6 +95,8 @@ pub struct SpecCrypto {
     pub crx_1: CryptoStream,
     pub ctx_i: SendStream,
     pub ctx_h: SendStream,
+    /// The CRYPTO bytes TLS may still write, which only `crypto_write` lowers.
+    pub tls_left: nat,
 }
 
 /// The application streams, a closed connection's dead streams, and the stream events not yet polled.
