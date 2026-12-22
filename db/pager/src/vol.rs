@@ -478,9 +478,10 @@ impl<D: Disk> Vol<D> {
     /// and that were in flight at the crash hold nothing until `settle`. If recovery is sure to succeed, or the device
     /// does not fail, what is found is what the crash could leave (`came_from`); and in the first case a crash meanwhile, or
     /// after this failed, has no outcome that one before could not.
-    pub fn open(dev: D) -> (r: Result<Self, NotOpened<D>>)
+    pub fn open(dev: D, known: bool) -> (r: Result<Self, NotOpened<D>>)
         requires
             dev@.ready(),
+            known ==> file_sure(dev@.media),
         ensures
             r matches Ok(v) ==> {
                 &&& v.inv()
@@ -509,7 +510,7 @@ impl<D: Disk> Vol<D> {
             }
             return Err(NotOpened { why: DbError::Full, dev });
         }
-        let (store, recs) = match Store::open(dev) {
+        let (store, recs) = match Store::open(dev, known) {
             Ok(x) => x,
             Err((e, dev)) => {
                 proof {

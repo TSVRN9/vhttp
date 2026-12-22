@@ -881,7 +881,7 @@ impl<D: Disk> Pager<D> {
         proof {
             lemma_readable(m0);
         }
-        let vol = Vol::open(dev)?;
+        let vol = Vol::open(dev, true)?;
         let n = vol.len();
         let ghost s = vol.pgs();
         let ghost (m, fl) = choose|m: Meta, fl: Seq<u64>| #[trigger] formed(s, m, fl);
@@ -944,7 +944,7 @@ impl<D: Disk> Pager<D> {
                 lemma_readable(d0.media);
             }
         }
-        let mut vol = Vol::open(dev)?;
+        let mut vol = Vol::open(dev, false)?;
         let ghost v = vol;
         let ghost s = vol.pgs();
         proof {

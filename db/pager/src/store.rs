@@ -1,6 +1,7 @@
 //! The file as the volume sees it: numbered pages, each known to be the newest one written (`tree`), and a log of batches. The root, the
 //! first record of the log, is this module's: it says how large the device was, and which tables count. What recovery makes of a device is
 //! defined here (`rec`).
+use crate::cache::*;
 use crate::duo::*;
 use crate::redo::*;
 #[cfg(verus_only)]
@@ -1111,14 +1112,16 @@ impl<D: Disk> Store<D> {
         Ok(Store { duo, tree })
     }
 
-    /// Opens a file, whatever is on the device; also the batches in its log. Every table is read once and written anew. If recovery is
+    /// Opens a file, whatever is on the device; also the batches in its log. Every table is read once and written anew,
+    /// unless it is `known` that recovery is sure and the device is as large as it was: then they stay. If recovery is
     /// sure to succeed, or the device does not fail, what is found is what the crash could leave; and in the first case a
     /// crash meanwhile, or after this failed, has no outcome that one before could not. It is refused if a table is not the one the root
     /// leads to, or if the device is smaller than it was.
-    pub fn open(dev: D) -> (r: Result<(Self, Vec<Vec<u8>>), (WalError, D)>)
+    pub fn open(dev: D, known: bool) -> (r: Result<(Self, Vec<Vec<u8>>), (WalError, D)>)
         requires
             dev@.ready(),
             dev@.blocks() <= usize::MAX,
+            known ==> file_sure(dev@.media),
         ensures
             r matches Ok((d, bs)) ==> {
                 &&& d.inv()
@@ -1175,12 +1178,13 @@ impl<D: Disk> Store<D> {
             duo.lemma_quiet();
             lemma_open_calls(duo.n() as int, d0.blocks() as int);
         }
-        Self::rooted_open(duo, recs, Ghost(d0))
+        Self::rooted_open(duo, recs, known, Ghost(d0))
     }
 
     /// The rest of `open`, once there is a log.
-    fn rooted_open(duo: Duo<D>, recs: Vec<Vec<u8>>, Ghost(d0): Ghost<DiskState>) -> (r: Result<(Self, Vec<Vec<u8>>), (WalError, D)>)
+    fn rooted_open(duo: Duo<D>, recs: Vec<Vec<u8>>, known: bool, Ghost(d0): Ghost<DiskState>) -> (r: Result<(Self, Vec<Vec<u8>>), (WalError, D)>)
         requires
+            known ==> file_sure(d0.media),
             d0.media.may.len() <= usize::MAX,
             begun(duo, d0.media, file_sure(d0.media) || !d0.faulty),
             duo.faulty() == d0.faulty,
@@ -1284,7 +1288,76 @@ impl<D: Disk> Store<D> {
         if r.is_err() {
             return Err((WalError::Io, duo.into_dev()));
         }
+        if known && size == blocks {
+            return Ok(Self::resume(duo, recs, was, Ghost(d0), Ghost(o), Ghost(mr), Ghost(a0)));
+        }
         Self::retable(duo, recs, was, n, Ghost(d0), Ghost(o), Ghost(mr), Ghost(a0))
+    }
+
+    /// The store with the tables `was`, where they are. They are durable: what was in flight at the crash was flushed when the header was
+    /// read, and nothing was written there since. The turn before this has taken the generation the crash may have cut off, so
+    /// no later checkpoint writes a version that is in the file already.
+    fn resume(
+        duo: Duo<D>,
+        recs: Vec<Vec<u8>>,
+        was: Tree,
+        Ghost(d0): Ghost<DiskState>,
+        Ghost(o): Ghost<Duo<D>>,
+        Ghost(mr): Ghost<Pgs>,
+        Ghost(a0): Ghost<Maps>,
+    ) -> (r: (Self, Vec<Vec<u8>>))
+        requires
+            d0.media.may.len() <= usize::MAX,
+            file_sure(d0.media),
+            begun(o, d0.media, true),
+            o.faulty() == d0.faulty,
+            rooted(o.log()@.synced, a0, o.file().pages, o.n() as int, d0.media.may.len() as int),
+            retakes(o, duo, recs_of(recs@), was, mr),
+            root_size(recs_of(recs@)[0]) == d0.media.may.len(),
+        ensures
+            ({
+                let (d, bs) = r;
+                &&& d.inv()
+                &&& !d.dead()
+                &&& d.duo == duo
+                &&& d.synced() == recs_of(bs@)
+                &&& d.buffered().len() == 0
+                &&& covers(d.file(), d.synced())
+                &&& forall|t: Pgs| #[trigger] picks(d.file(), t) ==> after_crash(d0.media, Some(trim(redo(t, d.synced()))))
+            }),
+    {
+        hide(journal_good);
+        hide(journal_reads);
+        hide(found);
+        hide(picks);
+        hide(begun);
+        hide(after_crash);
+        let ghost m0 = d0.media;
+        let ghost rs1 = recs_of(recs@);
+        let ghost n = was.n as int;
+        let mut recs = recs;
+        let _ = recs.remove(0);
+        proof {
+            lemma_begun(o, m0, true);
+            duo.lemma_quiet();
+            lemma_still_rests(o, duo, m0, a0);
+            lemma_loaded(a0, o.file(), mr, was, n, o.faulty());
+            assert(recs_of(recs@) =~= rs1.skip(1));
+        }
+        let tree = Tree { n: was.n, top: was.top, mids: was.mids, lows: Ghost(a0.lows), cache: Cache::new(Ghost(clean_lows(a0.lows, duo.faulty()))) };
+        let d = Store { duo, tree };
+        proof {
+            assert(tree.maps() == a0);
+            assert(forall|p: int| 0 <= p < o.file().pages.len() && o.file().pages[p] is Some ==> #[trigger] o.file().settled[p]) by {
+                reveal(begun);
+                o.lemma_quiet();
+            }
+            lemma_kept_covers(a0, o.file(), duo.file(), n, rs1.skip(1));
+            assert forall|t: Pgs| #[trigger] picks(d.file(), t) implies after_crash(m0, Some(trim(redo(t, d.synced())))) by {
+                lemma_came_so(o, duo, m0, a0, o.file().pages, true, a0, a0, duo.file(), n, was, rs1, t);
+            }
+        }
+        (d, recs)
     }
 
     /// Writes the tables `was` anew, for `n` pages, and has a new root name them.
@@ -1751,6 +1824,23 @@ proof fn lemma_turn_image(k: u64, new: Records, rs: Records, m1: Maps, m: Maps, 
 }
 
 /// The file seen through the tables stays, but that more may be settled.
+/// Every page found was settled, and still is.
+proof fn lemma_kept_covers(m: Maps, f1: PagesView, f2: PagesView, n: int, bs: Records)
+    requires
+        0 <= n <= page_count(f1.pages.len() as int),
+        lens(f1, f1.pages.len()),
+        lens(f2, f1.pages.len()),
+        f2.pages == f1.pages,
+        f2.gives == f1.gives,
+        forall|p: int| 0 <= p < f1.pages.len() && f1.pages[p] is Some ==> #[trigger] f1.settled[p],
+        forall|p: int| 0 <= p < f1.pages.len() && f1.settled[p] ==> #[trigger] f2.settled[p],
+    ensures
+        covers(through(m, f2, n), bs),
+{
+    lemma_flushed_covers(m, f1, n, bs);
+    lemma_settled_through(m, f1, f2, n);
+}
+
 proof fn lemma_settled_through(m: Maps, f1: PagesView, f2: PagesView, n: int)
     requires
         0 <= n <= page_count(f1.pages.len() as int),
