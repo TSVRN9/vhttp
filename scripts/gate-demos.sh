@@ -985,7 +985,7 @@ expect_fail "rlimit-seeds: an empty seed log" "seed 1: 0 verification-results ob
 # fixture (seed 1's perturbed); a non-zero exit under one seed fails the gate after every seed is read.
 rsd=$tmp/rsd
 mkdir -p "$rsd/scripts" "$rsd/tools" "$rsd/crates/h3/src" "$rsd/bin"
-cp "$root/scripts/rlimit-seeds.sh" "$root/scripts/verus-features.sh" "$rsd/scripts/"; cp "$root/tools/rlseeds.py" "$root/tools/verus-pin.txt" "$rsd/tools/"; printf '# fixture: no features\n' > "$rsd/tools/verus-features.txt"
+cp "$root/scripts/rlimit-seeds.sh" "$root/scripts/verus-features.sh" "$rsd/scripts/"; cp "$root/tools/rlseeds.py" "$root/tools/rlreplay.py" "$root/tools/verus-pin.txt" "$rsd/tools/"; printf '# fixture: no features\n' > "$rsd/tools/verus-features.txt"
 : > "$rsd/tools/rlimit-ceilings.txt"
 cp "$tmp/rs-base.json" "$rsd/fixture.json"
 cat > "$rsd/bin/cargo" <<'STUB'
@@ -995,7 +995,19 @@ case $1 in
     clean) ;;
     verus)
         s=0
-        for a in "$@"; do case $a in smt.random_seed=*) s=${a#*=} ;; esac; done
+        l= p=
+        for a in "$@"; do
+            case $a in smt.random_seed=*) s=${a#*=} ;; esac
+            [ "$p" != --log-dir ] || l=$a
+            p=$a
+        done
+        if [ -n "${RSD_LOGS:-}" ]; then
+            echo "$s" >> "$RSD/verus-runs"
+            [ -z "$l" ] || python3 -I "$RSD_LOGS/mk.py" "$l" "$RSD/mk.json" "$RSD/fixture.json"
+            sed "s/\"rlimit\": 1050/\"rlimit\": 1${s}50/g" "$RSD/mk.json"
+            if [ "$s" = "${RSD_FAIL:-none}" ]; then exit 1; fi
+            exit 0
+        fi
         sed "s/\"rlimit\": 120000,/\"rlimit\": 12000$s,/" "$RSD/fixture.json"
         if [ "$s" = "${RSD_FAIL:-none}" ]; then exit 1; fi ;;
 esac
@@ -1004,6 +1016,60 @@ chmod +x "$rsd/bin/cargo"
 rsh() { env RSD="$rsd" RSD_FAIL="${1:-none}" VERUS_HOME="$rsd/bin" RS_OUT="$rsd/out" "$rsd/scripts/rlimit-seeds.sh" h3 3; }
 expect_pass "rlimit-seeds.sh (stub cargo)" rsh
 expect_fail "rlimit-seeds.sh: verus exits non-zero under seed 2 only" "verus exited non-zero under seed(s) 2" rsh 2
+rs1; sed -i 's/h3::conn::small/h3::conn::smoll/' "$tmp/rs-1.json"; cp "$tmp/rs-base.json" "$tmp/rs-0.json"
+expect_fail "rlimit-seeds: a fn with no row under seed 1" "seed 1: its rows are not seed 0's: 0 of h3::h3::conn::small, seed 0 has 1" rs
+# the replayed seeds (tools/rlreplay.py): a tiny seed-0 run's logs and a stand-in Z3 (tools/gate-demos/rlreplay). Each way a
+# replay could stand for a run it is not writes no result for the seed, which then goes to Verus.
+rx=$fx/rlreplay
+rpl=$tmp/rpl
+rplfresh() { rm -rf "${rpl:?}"; mkdir -p "$rpl/l" "$rpl/o"; python3 -I "$rx/mk.py" "$rpl/l" "$rpl/o/seed-0.json" "$tmp/rs-base.json"; echo 0 > "$rpl/done"; }
+rpl() { python3 -I "$root/tools/rlreplay.py" --logs "$rpl/l" --out "$rpl/o" --done "$rpl/done" --z3 "$rx/z3" --seeds 3; }
+rplnone() { [ ! -e "$rpl/o/seed-1.json" ] && [ ! -e "$rpl/o/seed-2.json" ] || die "rlreplay: $1: a seed's file was written"; }
+rplfresh
+expect_pass "rlreplay" rpl
+grep -F '"h3::conn::walk", "rlimit": 2500,' "$rpl/o/seed-2.json" > /dev/null || die "rlreplay: seed 2's own count is not in its file"
+for m in "unknown:2|Z3 answered 'unknown'" "error:2|Z3 answered '(error" "short:2|not five per check" "exit:2|Z3 exited 1"; do
+    rplfresh
+    expect_fail "rlreplay: under seed 2 only, ${m%%:*}" "${m#*|}" env STUB="${m%%|*}" python3 -I "$root/tools/rlreplay.py" --logs "$rpl/l" --out "$rpl/o" --done "$rpl/done" --z3 "$rx/z3" --seeds 3
+    [ -e "$rpl/o/seed-1.json" ] && [ ! -e "$rpl/o/seed-2.json" ] || die "rlreplay: ${m%%:*}: not exactly seed 1 was written"
+done
+rplfresh
+expect_fail "rlreplay: another Z3 than seed 0's" "does not give its recorded answers" env STUB=skew:0 python3 -I "$root/tools/rlreplay.py" --logs "$rpl/l" --out "$rpl/o" --done "$rpl/done" --z3 "$rx/z3" --seeds 3
+rplnone "another Z3"
+# rplbad <name> <message> <edit..>: the logs or the results after <edit> give no seed a file
+rplbad() { name=$1 msg=$2; shift 2; rplfresh; "$@"; expect_fail "rlreplay: $name" "$msg" rpl; rplnone "$name"; }
+rplbad "seed 0's Verus failed" "seed 0: Verus failed" sh -c 'echo 1 > "$1"' - "$rpl/done"
+rplbad "seed 0's run not clean" "seed 0: run not clean" sed -i 's/"errors": 0/"errors": 1/' "$rpl/o/seed-0.json"
+rplbad "a partial seed-0 run" "seed 0: run not clean" sed -i 's/"is-verifying-entire-crate": true/"is-verifying-entire-crate": false/' "$rpl/o/seed-0.json"
+rplbad "a FAIL row in seed 0" "is not a success" sed -i 's/"rlimit": 2100, "success": true/"rlimit": 2100, "success": false/' "$rpl/o/seed-0.json"
+rplbad "no log of one Z3 process" "5 checks logged, Verus counts 6 verified" rm "$rpl/l/bits__and.smt2" "$rpl/l/bits__and.smt_transcript"
+rplbad "a transcript without its .smt2" "not the same names" rm "$rpl/l/spec.smt2"
+rplbad "an empty transcript of a module with checks" "a query without an answer" cp /dev/null "$rpl/l/conn.smt_transcript"
+rplbad "logs whose counts are not Verus's row" "0 ways to give the logs'" sed -i 's/"rlimit": 2100/"rlimit": 2101/' "$rpl/o/seed-0.json"
+rplbad "one name's two rows that the logs cannot make" "0 ways to give the logs'" sed -i '0,/len", "rlimit": 1050/s//len", "rlimit": 1051/' "$rpl/o/seed-0.json"
+rplbad "a fn in the logs with no row" "is not in both the logs and Verus's rows" sed -i 's/h3::conn::walk/h3::conn::wolk/' "$rpl/o/seed-0.json"
+rplbad "a .smt2 that is not the text sent" "is not the text Z3 was sent" sed -i 's/^(declare-sort D 0)$/(declare-sort E 0)/' "$rpl/l/conn.smt2"
+rplbad "a check in the .smt2 outside any fn" "a check that names no fn" sed -i '$a (check-sat)' "$rpl/l/conn.smt2"
+rpltrunc() { awk '{ print } /^;;;<<<$/ && ++k == 40 { exit }' "$rpl/l/conn.smt_transcript" > "$tmp/rpl-cut"; cp "$tmp/rpl-cut" "$rpl/l/conn.smt_transcript"; }
+rplbad "a transcript that lost its last check" "is not the text Z3 was sent" rpltrunc
+rplbad "a check with no fn named" "with no fn and span before it" sed -i '0,/^;; Function-Def .*/s//;; Something else/' "$rpl/l/conn.smt2"
+rplbad "a recorded answer not unsat" "Z3 answered 'unknown'" sed -i '0,/^unsat$/s//unknown/' "$rpl/l/conn.smt_transcript"
+rplbad "no seed line" "not exactly one seed line" sed -i '/random_seed/d' "$rpl/l/conn.smt2" "$rpl/l/conn.smt_transcript"
+rplbad "two seed lines" "not exactly one seed line" sed -i 's/^(set-option :smt.random_seed 0)$/&\n&/' "$rpl/l/conn.smt2" "$rpl/l/conn.smt_transcript"
+# the whole script: seeds 1 and 2 are replayed (Verus runs once); a check unproved under seed 2 has Verus judge seed 2, whose
+# exit fails the gate; a replayed count over the cap fails it; a replay that crashes fails it.
+rshl() { : > "$rsd/verus-runs"; env RSD="$rsd" RSD_LOGS="$rx" STUB="$1" RSD_FAIL="$2" VERUS_Z3_PATH="$rx/z3" VERUS_HOME="$rsd/bin" RS_OUT="$rsd/out" "$rsd/scripts/rlimit-seeds.sh" h3 3; }
+rshruns() { [ "$(tr '\n' ' ' < "$rsd/verus-runs")" = "$1" ] || die "rlimit-seeds.sh: Verus ran under seeds '$(tr '\n' ' ' < "$rsd/verus-runs")', not '$1'"; }
+expect_pass "rlimit-seeds.sh: seeds 1 and 2 replayed" rshl none:9 none
+rshruns "0 "
+expect_fail "rlimit-seeds.sh: a check unproved in seed 2's replay" "verus exited non-zero under seed(s) 2" rshl unknown:2 2
+rshruns "0 2 "
+expect_fail "rlimit-seeds.sh: over the cap in seed 1's replay only" "(seed 1) is above its cap 8000000" rshl big:1 none
+expect_fail "rlimit-seeds.sh: seed 0 fails, so Verus runs every seed" "verus exited non-zero under seed(s) 0" rshl none:9 0
+rshruns "0 1 2 "
+cp "$rsd/tools/rlreplay.py" "$tmp/rlreplay.py"; echo 'import sys; sys.exit(1)' > "$rsd/tools/rlreplay.py"
+expect_fail "rlimit-seeds.sh: the replay crashes" "rlreplay.py crashed (exit 1)" rshl none:9 none
+cp "$tmp/rlreplay.py" "$rsd/tools/rlreplay.py"
 
 # clean-tree.sh (F5): an untracked file, a modified tracked file and a non-repo dir fail; a clean repo passes.
 ct() { "$root/scripts/clean-tree.sh" "$tmp/ctree"; }
@@ -1502,6 +1568,18 @@ $wl" ;; esac
 # ends by itself (its Verus runs finish), and that is what ends this loop. `kill -0` sees an ended child only because /bin/sh
 # here is bash, which reaps background jobs; under dash an unreaped zombie would keep the loop going.
 until_or_ended() { up=$1; shift; until "$@"; do kill -0 "$up" 2> /dev/null || return 1; sleep 0.1; done; }
+# rlreplay.py starts on a log that stopped growing: one it replayed too early is replayed again when it is complete.
+rplfresh; rm "$rpl/done"; cp "$rpl/l/conn.smt_transcript" "$tmp/rpl-full"
+awk '{ print } /^;;;<<<$/ && ++k == 10 { exit }' "$tmp/rpl-full" > "$rpl/l/conn.smt_transcript"
+STUB_LOG="$tmp/rpl-runs" rpl > "$tmp/rpl-early.log" 2>&1 &
+rp=$!
+rplran() { [ -e "$tmp/rpl-runs" ] && [ "$(wc -l < "$tmp/rpl-runs")" -ge 4 ]; }
+until_or_ended "$rp" rplran || die "rlreplay: ended before its early replays: $(cat "$tmp/rpl-early.log")"
+cp "$tmp/rpl-full" "$rpl/l/conn.smt_transcript"; echo 0 > "$rpl/done"
+wait "$rp" || die "rlreplay: a log completed after its early replay: $(cat "$tmp/rpl-early.log")"
+cp "$rpl/o/seed-2.json" "$tmp/rpl-2.json"; rplfresh; rpl > /dev/null
+cmp "$rpl/o/seed-2.json" "$tmp/rpl-2.json" || die "rlreplay: an early replay of a log that grew stood"
+echo "gate-demos: rlreplay: a log replayed before it was complete is replayed again"
 mrepo m1
 expect_pass "mutants check" mut m1 check
 sed -i 's/if n > 10 { Err(7) }/if n > 10 { Err(9) }/' "$tmp/m1/crates/demo/src/acc.rs"
