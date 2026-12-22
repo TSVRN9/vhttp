@@ -114,3 +114,7 @@ nothing else (mprotect(2)). It is part of the boundary P-OS describes, and `TRUS
 - The Rust side of the runtime (`rt::start`, `rt::alloc`, `os::raw_io`) has no rows until `tv` accepts it.
   `alloc_wit::lemma_setup` is ready for the first of them: the records that `heap::setup` writes give `heap_ok` and an empty heap.
 - Making this build the default is the coordinator's decision. `scripts/ct-binary.sh` reads the std build until then.
+- **`docs/crypto-binary-digests.txt` has to be written again.** The features `std` and `nostd` of §1 moved crypto's crate hash, which
+  the mangled names in the digested text contain. Built with one objdump (2.42), crypto at b8436aea and with the features has the
+  same 222 functions, equal modulo the crate hash and the `anon` hashes, and the same shape file; 28 digests move. The tracked file
+  was written with objdump 2.47, so `scripts/ct-binary.sh --update` has to run where that is installed.
