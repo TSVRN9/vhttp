@@ -3,6 +3,7 @@ pub mod agg;
 pub mod ast;
 pub mod bind;
 pub mod codec;
+pub mod dml;
 pub mod eval;
 pub mod grammar;
 pub mod lex;
